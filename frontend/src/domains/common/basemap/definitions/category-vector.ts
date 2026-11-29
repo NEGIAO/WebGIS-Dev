@@ -571,6 +571,55 @@ const definitions: TileLayerDefinition[] = [
         engines: ['ol'],
         maxZoom: 14,
     },
+
+    // 2026-11-29 实测通过：Maptoolkit 无 key MVT（OpenMapTiles schema，含等高线/晕渲变体）
+    {
+        order: 286,
+        id: 'vector_maptoolkit_summer',
+        name: '夏日矢量图',
+        catalogCategory: 'vector',
+        provider: 'Maptoolkit',
+        coord: 'WGS84',
+        description: 'Maptoolkit Summer 矢量样式 · Maptoolkit / WGS84 · 无 key',
+        url: 'https://tiles.maptoolkit.org/v71553a6bebf9/mtk-contours/{z}/{x}/{y}.mvt',
+        styleUrl: 'https://styles.maptoolkit.org/summer.json',
+        styleSource: 'mtk',
+        method: 'mvt',
+        engines: ['ol'],
+        maxZoom: 15,
+    },
+    {
+        order: 287,
+        id: 'vector_maptoolkit_hiking',
+        name: '徒步矢量图',
+        catalogCategory: 'vector',
+        provider: 'Maptoolkit',
+        coord: 'WGS84',
+        description: 'Maptoolkit Hiking 矢量样式(等高线+晕渲) · Maptoolkit / WGS84 · 无 key',
+        url: 'https://tiles.maptoolkit.org/v71553a6bebf9/mtk-contours/{z}/{x}/{y}.mvt',
+        styleUrl: 'https://styles.maptoolkit.org/hiking.json',
+        styleSource: 'mtk',
+        method: 'mvt',
+        engines: ['ol'],
+        maxZoom: 15,
+    },
+
+    // 2026-11-29 实测通过：Tracestrack Topo 矢量样式（底图数据走 vt/carto，样式走 topo）
+    {
+        order: 303,
+        id: 'vector_tracestrack_topo',
+        name: '地形矢量图',
+        catalogCategory: 'vector',
+        provider: 'Tracestrack',
+        coord: 'WGS84',
+        description: 'Tracestrack Topo 矢量样式 · Tracestrack / WGS84',
+        url: 'https://tile.tracestrack.com/vt/carto/{z}/{x}/{y}.pbf?key=53a4281ae6466d5122ec82e1c6d20f74',
+        styleUrl: 'https://tile.tracestrack.com/v/maps/topo/style.json?key=53a4281ae6466d5122ec82e1c6d20f74',
+        styleSource: 'openmaptiles',
+        method: 'mvt',
+        engines: ['ol'],
+        maxZoom: 14,
+    },
 ];
 
 export default definitions;

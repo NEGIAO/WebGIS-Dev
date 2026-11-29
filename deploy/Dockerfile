@@ -74,6 +74,11 @@ RUN uv sync --no-cache
 # 4. 后端代码 + 运行配置（L1；本地 compose 另挂载覆盖以热更）
 COPY --chown=user backend/ ./
 COPY --chown=user deploy/.env ./
+# V3.7.18：后端 app.py 的 _read_app_version() 在运行时读取
+# Path(__file__).parent.parent / README.md → 容器内解析为 /README.md。
+# 运行时阶段此前未拷 README，导致 app.version 恒回退 V0.0.0、版本比对失效。
+# 复用 web-build 阶段已拷入的 /src/README.md，保证前后端版本号同源（同一 README）。
+COPY --from=web-build --chown=user /src/README.md /README.md
 
 # 5. 前端产物 + nginx 配置（全部归 user；日志/临时目录指向 /tmp 免 root）
 USER root

@@ -6,6 +6,31 @@
 
 ## 版本记录
 
+### V3.7.18 (2026-11-29) — 暂存区批次统一：版本过期提醒 + 底图扩充与叠序修复（L2）
+
+> **版本归并说明**：按用户明确指令，本批暂存区所有改动（版本过期提醒、底图预设叠序与注记修复、NASA/NOAA/EUMETSAT/Thunderforest/Tracestrack 等新增图层）统一归并为唯一版本 **V3.7.18**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。
+> 日志：[版本过期提醒](../LLM_record/26-11/2026-11-29/2026-11-29-version-staleness-notice.md) · [底图预设叠序与注记修复](../LLM_record/26-11/2026-11-29/2026-11-29-basemap-preset-stack-order-fix.md) · [Stadia 矢量样式源核对](../LLM_record/26-11/2026-11-29/2026-11-29-stadia-vector-style-source-mismatch.md)。
+
+#### 一、底图扩充、预设叠序与注记修复
+
+**问题**：21 条 NASA/OSM 专题叠加预设的 `stack` 把专题层写在影像底座之前。stack 语义为「底 → 顶」（OL 激活列表反转、Cesium 依次 `addImageryProvider`），导致透明专题层被不透明底座遮盖；原注释误将 `order` 当作 zIndex 依据（实际仅用于目录排序与 URL `l` 编号）。另外，新增批次给矢量瓦片及自带注记的栅格底图无差别追加 `label_nasa_reference`，会叠出双套标注。
+
+**修复**：受影响预设统一改为 `[底座, 专题/叠加, 注记]`，覆盖 NASA 地形/生态 7 条、海洋/大气 7 条、2026-11-29 新增 NOAA/EUMETSAT/OSM 路线 7 条；同步重写注释，明确 stack 底 → 顶且 `order` 不参与 zIndex。另按「底图是否自带注记」移除 9 条冗余注记：OSM France/HOT、Mella 国家、德国 basemap.de、TopPlusOpen、荷兰 PDOK、日本 GSI、Maptoolkit 夏日/徒步矢量（Maptoolkit 样式实测含 36/41 个文字图层，EOX 地形浅色实测无文字故保留注记）。纯数据改动，双引擎共用，无接口/配置/编号变化。
+
+**验证**：`vue-tsc --noEmit` 0 错误；ESLint 通过；`check:basemap-catalog` 288 presets、`check:layer-definitions` 303 条栈引用全部解析；CheckStructureTree 772/772、CheckConfigRegistry 七项通过；栈序断言 21/21、注记策略断言本批 22 条全通过；Maptoolkit 样式 JSON 与 EOX/Mella 样本瓦片已实测核对。实页切换预设待用户复验。
+
+#### 二、版本过期提醒
+
+**问题**：用户长期开着旧标签页时不知道后台已部署新版本；URL 的 `?v=` 是只写展示参数、无人比对；后端版本号在容器里因缺 README 恒回退 `V0.0.0`，不具备供数能力。
+
+**修复**：
+1. **后端版本源修复**：`deploy/Dockerfile` 运行时阶段复用 web-build 已拷入的 `/src/README.md` → `/README.md`，`_read_app_version()` 得以读到真实版本（与前端 `__APP_VERSION__` 同源）。
+2. **公开配置供数**：`/api/config/public` 的 `data` 增加 `version`（取 FastAPI `app.version`）；无新端点、无新配置 key，不触碰 `.env.example` / `catalog.py`。
+3. **前端过期检查**：新增 `domains/common/app/useAppVersionCheck.ts`，数字分段比较 `__APP_VERSION__` 与后端下发版本（规避 `V3.7.9 > V3.7.17` 的字符串误判），远端更高时用 `useMessage().warning` 弹持久提示；同一远端版本在 sessionStorage 内只提醒一次，网络失败/版本回退一律静默。
+4. **接入与文案**：`main.ts` 在 message 宿主就位后调用检查；zh-CN / en-US 的 `misc.versionCheck.staleNotice` 提供双语提示。
+
+**验证**：`vue-tsc --noEmit` 0 错误；`vitest run tests/version-check/useAppVersionCheck.test.ts` 4/4 通过（含 9 vs 17 数字分段回归）；实机刷新验证待用户执行。
+
 ### V3.7.17 (2026-11-29) — 暂存区批次统一 Code Review 修复（L3）
 
 > **版本归并说明**：按用户明确指令，本批暂存区 V3.7.17–V3.7.37 共 21 个内部迭代号（另含一度误写为独立版本的「分享模式游客签发死循环修复」）统一归并至 **V3.7.17**，README / CHANGELOG / 架构文档 / 结构树均只以 V3.7.17 为当前版本。下方 `#### 子项` 保留原始标题与内容作为追溯链，不再作为独立版本；过程日志保留原文件名与内容不迁移、不改写。

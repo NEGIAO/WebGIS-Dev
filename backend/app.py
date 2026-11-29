@@ -593,7 +593,11 @@ async def health_check():
 @app.get("/api/config/public")
 async def get_public_config():
     """功能：下发前端可安全消费的公开配置（非密值 + 功能可用性布尔，无任何 secret 明文）。"""
-    return {"code": 200, "message": "success", "data": build_public_config()}
+    data = build_public_config()
+    # V3.7.18：附带当前已部署版本（_read_app_version → FastAPI app.version，与前端构建期
+    # __APP_VERSION__ 同源）。前端据此识别过期 bundle；非密信息，不新增配置 key。
+    data["version"] = app.version
+    return {"code": 200, "message": "success", "data": data}
 
 # --- 信息接口 ---
 # 返回后端服务的概览信息和核心端点目录，方便前端调试和开发者了解 API 结构。

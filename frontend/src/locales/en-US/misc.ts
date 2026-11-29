@@ -390,6 +390,9 @@ export default {
         filterWarn: 'View extent unavailable; view filter inactive',
         selectionActive: 'A feature highlight is active',
     },
+    versionCheck: {
+        staleNotice: 'New version {latest} detected (current {current}). Refresh the page to get the latest features.',
+    },
     mapControls: {
         editCoordTip: 'Click to enter lon/lat, press Enter to jump',
         copyCoord: 'Copy coordinates',

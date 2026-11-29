@@ -395,6 +395,9 @@ export default {
         filterWarn: '视图范围不可用，范围筛选未生效',
         selectionActive: '要素当前具备高亮活跃目标',
     },
+    versionCheck: {
+        staleNotice: '检测到新版本 {latest}（当前 {current}）。请刷新页面以使用最新功能。',
+    },
     mapControls: {
         editCoordTip: '单击输入经纬度并回车跳转',
         copyCoord: '复制坐标',

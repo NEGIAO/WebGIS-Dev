@@ -73,7 +73,9 @@ const VALID_COORDS = new Set(['WGS84', 'GCJ02', 'BD09', 'NONE', 'MIXED']);
 const VALID_PROVIDERS = new Set([
     'AMAP', 'Google', 'Tianditu', 'Tuxin', 'Baidu', 'Tencent', 'ESRI', 'MapTiler', 'Mapbox',
     'OSM', 'Carto', 'Stadia', 'Stamen', 'OpenFreeMap', 'VersaTiles', 'MapLibre', 'Jawg', 'Protomaps', 'MFF', 'MineMap', 'GeoQ', 'Windy',
-    'Sentinel', 'ESRI Wayback', 'NASA', 'Bing', 'OpenSeaMap', 'OpenRailwayMap', 'Local', 'Custom', 'Other',
+    'Sentinel', 'ESRI Wayback', 'NASA', 'Bing', 'OpenSeaMap', 'OpenRailwayMap',
+    'NOAA', 'EUMETSAT', 'GEBCO', 'USGS', 'IGN', 'BKG', 'PDOK', 'GSI', 'EOX',
+    'Maptoolkit', 'Thunderforest', 'Tracestrack', 'Mella', 'Local', 'Custom', 'Other',
 ]);
 // 与 validate.ts 同源：coord = 纠偏后输出坐标系，错位会在模块加载时被拒。
 const EXPECTED_OUTPUT_COORD = {

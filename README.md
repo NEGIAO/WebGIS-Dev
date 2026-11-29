@@ -131,7 +131,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是一个功能完整、架构清晰的前后端分离 WebGIS 平台（当前版本 V3.7.17），前端托管于 GitHub Pages（正式域名 webgis.negiao.cn），后端以 Docker 部署在 Hugging Face Spaces，通过 RESTful API 通信，支持独立扩展。
+**NEGIAO's WebGIS** 是一个功能完整、架构清晰的前后端分离 WebGIS 平台（当前版本 V3.7.18），前端托管于 GitHub Pages（正式域名 webgis.negiao.cn），后端以 Docker 部署在 Hugging Face Spaces，通过 RESTful API 通信，支持独立扩展。
 
 > 📚 本 README 仅保留核心概览与导航。完整文档已模块化至 [`Docs/Guide/`](Docs/Guide/)，详见下方「文档导航」。
 >
@@ -620,9 +620,8 @@ tiles.negiao.cc.cd"]
 
 | 版本 | 日期 | 概要 |
 |------|------|------|
+| **V3.7.18** | 2026-11-29 | **暂存区批次统一：版本过期提醒 + 底图大批量扩充与叠序修复**：修复后端缺 README 导致 `V0.0.0`，`/api/config/public` 供数、前端数字分段比对并持久提醒（同版本只提示一次）；新增 NASA GIBS / NOAA / EUMETSAT / Thunderforest / Tracestrack 等 85 条底图与预设，修正 21 条专题叠序与 9 条冗余注记，新增 WMS `dimensions` 与 13 个 provider。完整说明见 [CHANGELOG](Docs/Guide/CHANGELOG.md) |
 | **V3.7.17** | 2026-11-29 | **暂存区批次统一 Code Review 修复**：V3.7.17–V3.7.37 共 21 个内部迭代号（含分享模式游客签发死循环修复）归并为本批唯一版本；修复 URL 底图编号漂移与停用编号回退、OGC 高级参数与 WMS GetFeatureInfo 投影/自定义 WMS 路由、URL 实时同步限流、WMTS URL 构造、样式图层组换源崩溃与移动端命中区；CI 升级 Node 22。完整追溯见 [CHANGELOG](Docs/Guide/CHANGELOG.md) |
-| **V3.7.16** | 2026-11-28 | **底图定义层重构与批次统一**：205→199 条定义迁入 `common/basemap/definitions` 并双引擎共用；目录/纠偏/代理 SSOT 化；新增多源公共底图；废除无 token 匿名游客通道、在线镜像收敛为有效 session 子集。完整说明见 [CHANGELOG](Docs/Guide/CHANGELOG.md) |
-| **V3.7.15** | 2026-11-27 | Agent 能力系统整合（上一批统一版本）：能力注册表与 20 工具按意图分发，提示词传输缺口与 Markdown/样式渲染缺陷修复。完整说明见 [CHANGELOG](Docs/Guide/CHANGELOG.md) |
 
 ---
 
@@ -644,6 +643,6 @@ tiles.negiao.cc.cd"]
 |:------:|:--------:|:--------:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn)（正式域名，GitHub Pages 托管） | [Hugging Face](https://NEGIAO-WebGIS.hf.space) |
 
-<sub>V3.7.17 · 开发中 · 最后更新 2026-11-29</sub>
+<sub>V3.7.18 · 开发中 · 最后更新 2026-11-29</sub>
 
 </div>

@@ -499,6 +499,12 @@ export function createCesiumImageryProvider(
                     console.warn(`[CesiumProvider] WMS 图源 "${descriptor.id}" 缺少 layers 参数`);
                     return null;
                 }
+                // V3.7.18：与 OL 侧 xyzSource.ts 对齐，透传 WMS 额外维度（如 NASA GIBS TIME=default）。
+                // 键名统一大写，避免同一个图层在双引擎请求参数不一致。
+                const dimensionParams: Record<string, string> = {};
+                for (const [key, value] of Object.entries(wmsParams.dimensions || {})) {
+                    dimensionParams[key.toUpperCase()] = String(value);
+                }
                 provider = new Cesium.WebMapServiceImageryProvider({
                     url: templateUrl || descriptor.url,
                     layers: wmsParams.layers,
@@ -508,6 +514,7 @@ export function createCesiumImageryProvider(
                         format: wmsParams.format || 'image/png',
                         styles: wmsParams.styles || '',
                         transparent: wmsParams.transparent !== false,
+                        ...dimensionParams,
                     },
                 });
                 break;

@@ -68,6 +68,8 @@ export interface TileLayerDefinition {
         format?: string;
         styles?: string;
         transparent?: boolean;
+        /** 额外 WMS 维度参数（如 NASA GIBS 的 TIME），键名自动转大写 */
+        dimensions?: Record<string, string>;
         /** GetFeatureInfo 输出格式；提供即声明图层可查询 */
         infoFormat?: string;
         featureCount?: number;

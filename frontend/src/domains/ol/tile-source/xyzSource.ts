@@ -266,12 +266,16 @@ export function createConfiguredServiceSource(
     const endpoint = parsed ? `${parsed.origin}${parsed.pathname}` : url;
     const version = definition.wms?.version || DEFAULT_WMS_VERSION;
 
+    const dimensionParams = Object.fromEntries(
+        Object.entries(definition.wms?.dimensions || {}).map(([key, value]) => [key.toUpperCase(), String(value)]),
+    );
     const params: Record<string, string> = {
         LAYERS: String(definition.wms?.layers || ''),
         STYLES: String(definition.wms?.styles || ''),
         FORMAT: String(definition.wms?.format || 'image/png'),
         TRANSPARENT: definition.wms?.transparent === false ? 'false' : 'true',
         VERSION: version,
+        ...dimensionParams,
     };
 
     if (!params.LAYERS) {

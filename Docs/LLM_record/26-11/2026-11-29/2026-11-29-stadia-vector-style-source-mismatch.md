@@ -219,3 +219,196 @@ flowchart LR
 - `frontend-structure.md`：影像类 28→26、电子类 117→119、推荐清单计数与说明同步。
 
 **验证**：eslint 0；`vue-tsc --noEmit`（排除外部并发文件）exit 0；`check-layer-definitions.mjs` OK（235 条、orders 1..235、stacks resolve）；`check-basemap-catalog.mjs` OK（221 presets、23 recommended，含 custom 口径）；CheckStructureTree 771/771；CheckConfigRegistry 七项；CheckVueParadigm 73 组件。未升版本（外部会话已统一归并版本）。
+
+## NASA GIBS 底图扩充（15:23–15:40，L2）
+
+**来源**：NASA GIBS 官方 WMTS GetCapabilities（epsg3857/best，1332 个图层），用户提供 27 个已核实 ID，另补 4 个同类高价值层。官方主域 `gibs.earthdata.nasa.gov`，用户给的 `gitc.earthdata.nasa.gov` 为镜像，模板相同。
+
+**新增 30 条定义**（order 236–265，全部走 `gibs.earthdata.nasa.gov/wmts/epsg3857/best/.../{z}/{y}/{x}`，动态层日期用 `default` 取最新）：
+
+- **影像类 9 条**：蓝弹珠无云 / 蓝弹珠晕渲 / 蓝弹珠海陆浮雕 / 黑弹珠每日夜光 / MODIS Terra 真彩色 / VIIRS NOAA-20 真彩色 / VIIRS Suomi NPP 真彩色 / MODIS 假彩色 7-2-1 / Landsat WELD 全球真彩色月更。
+- **地形类 9 条**：SRTM 高程彩色 / ASTER 彩色晕渲 / GEDI 地上生物量 / MODIS 积雪 NDSI / MODIS 积雪日产品 / VIIRS NDVI 8 日 / Landsat NDVI 年 / Landsat NDVI 月 / SMAP 根区土壤水分。
+- **电子专题 11 条**：MUR 海表温度 / MODIS 叶绿素 A / MODIS 气溶胶 / AIRS 降水 / MODIS 云量 / MERRA2 沙尘 / OSM 注记 / OSM 精细注记 / OSM 参考要素 / OSM 海岸线 / OSM 精细海岸线。
+- **矢量 1 条**：VIIRS Suomi NPP 火点（MVT），使用官方 GIBS Mapbox GL 样式 `FIRMS_VIIRS_Thermal_Anomalies.json` 并显式绑定 source `VIIRS_SNPP_Thermal_Anomalies_375m_Day`。
+
+**已有层不重复新增**：`VIIRS_CityLights_2012` 已由 `imagery_nasa_viirs_night` 覆盖，保留原定义。
+
+**预设与精选**：追加 30 个预设到末尾（保持 URL l 编号锚点）；精选清单新增 6 条（蓝弹珠海陆浮雕、黑弹珠夜光、MODIS 真彩色、Landsat 全球真彩色、GEDI 生物量、SRTM 高程）。
+
+**验证**：eslint 0；`vue-tsc --noEmit`（排除外部并发文件）exit 0；CheckStructureTree 771/771；CheckConfigRegistry 七项；CheckVueParadigm 73 组件；`check-layer-definitions.mjs` OK（265 条、orders 1..265、stacks resolve）；`check-basemap-catalog.mjs` OK（251 presets、29 recommended）。未升版本。
+
+## NASA FIRMS 火点无效修复（15:42–15:55，L2）
+
+**问题**：用户反馈新增的 NASA VIIRS 火点 MVT 无效。实测 GIBS `epsg3857/best` 的 MVT 端点对所有测试日期（2015–2026）、层级和瓦片坐标均返回 404；能力文档虽声明 ResourceURL，但服务未实际提供。`gitc` 镜像与 `.pbf` / 省略时间 / `nrt` / `epsg4326` 路径同样失败（400/404）。
+
+**修复**：改用同一图层的官方 WMS 透明 PNG：
+`https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi` + `LAYERS=VIIRS_SNPP_Thermal_Anomalies_375m_Day` + `TIME=default`，实测 GetMap 200。
+- `definitions/types.ts` 与 `ol/tile-source/types.ts`：WMS 配置新增 `dimensions?: Record<string,string>`。
+- `ol/tile-source/xyzSource.ts`：WMS params 合并 dimensions（键名转大写），使 `TIME=default` 进入 GetMap 请求。
+- `category-vector.ts` 删除无效 MVT 定义；`category-electronic.ts` 以 order 265 新增 `theme_nasa_firms_viirs_snpp_day`（WMS，electronic）。
+- `basemapPresets.ts` 预设重命名为 `theme_nasa_firms_viirs_snpp_day_preset`（仍追加在末尾，不影响 URL 锚点）。
+- `frontend-structure.md`：电子类 130→131、矢量类 40→39，并同步精选清单计数（外部会话同时并发精简了推荐清单至 23 条生效）。
+
+**验证**：`eslint` 0、`vue-tsc --noEmit`（排除外部并发文件）exit 0；`check-layer-definitions.mjs` OK（265 条、orders 1..265）；`check-basemap-catalog.mjs` OK（251 presets、24 recommended）；结构树/配置登记/Vue 范式门禁通过。实页渲染待用户复验。
+
+## NASA 预设叠加顺序修正（15:51–16:00，L2）
+
+**问题**：用户指出专题层若单独成 preset，缺少底图底座，视觉效果差。
+
+**根因**：带内 zIndex 由 `allocateBasemapZIndex()` 按 layerList（定义 order）分配，order 越小 zIndex 越高；此前新 NASA 层全部排在 236–265，专题层 order 大于影像底座，实际会被底座盖住。
+
+**修复**：
+
+1. 重排 30 条新定义的 order：注记/专题 236–256，影像底座 257–265，确保专题层在底座之上。
+2. 重写 NASA preset stack：
+   - 影像底座 + `label_nasa_reference`（Landsat 月更用 `label_nasa_reference_15m`）；
+   - 地形/生态专题 + `imagery_nasa_blue_marble_bathymetry` + 注记；
+   - 大气/海洋专题、火点 WMS + `imagery_nasa_blue_marble` + 注记；
+   - 注记/海岸线 preset + 蓝弹珠海陆浮雕底座。
+3. 新增顺序自检脚本口径：所有 NASA preset stack 的 layer order 必须递增（已验证 `NASA STACK ORDER OK`）。
+
+**验证**：`eslint` 0；`check-layer-definitions.mjs` OK（265 条、orders 1..265、stacks resolve）；`check-basemap-catalog.mjs` OK（251 presets、24 recommended）；NASA stack order 自检 OK。未升版本。
+
+## free-basemaps 文档核对与实测添加（16:04–16:25，L2）
+
+**输入**：用户提供 `E:\Google\free-basemaps-20261129.md`（70+ 条候选），明确要求「fetch 实测，确认可行后再添加」。
+
+**核对结论**：项目已有并跳过——NASA GIBS、CARTO、Stadia、Jawg、Protomaps、OpenFreeMap、VersaTiles colorful、OpenTopoMap、CyclOSM、OSM 标准、OpenRailwayMap、OpenSeaMap、Esri 多数专题服务、USGS Topo/ImageryOnly、EOX s2cloudless 年产品、Wikimedia（文档标注第三方 403，项目已有但不再扩展）。
+
+**实测方式**：PowerShell `Invoke-WebRequest` 真实 GET，按代表瓦片坐标（多为 z6/x49/y26，WMS 用对应 bbox）验证状态码与 Content-Type。
+
+**实测通过并新增 22 条**（order 266–287）：
+
+- WMS 专题：`theme_noaa_nowcoast_radar`（weather_radar:base_reflectivity_mosaic）、`theme_eumetview_mtg_rgb`（mtg_fd:rgb_geocolour）、`theme_gebco_latest`（GEBCO_LATEST）、`imagery_usgs_naip_wms`（USGSNAIPPlus:NaturalColor）——均返回 200 image/png。
+- OSM 社区层：Waymarked Trails hiking/cycling/mtb/slopes、OpenSnowMap pistes、OSM France、OSM HOT——200 image/png，fair-use 备注写入 description。
+- 全球/国家级影像：ESRI World Imagery、EOX terrain-light、Mella countries、France IGN Ortho、Germany basemap.de、BKG TopPlusOpen、Netherlands PDOK、Japan GSI std、Spain IGN PNOA——200 image/jpeg 或 image/png。
+- 无 key MVT：Maptoolkit summer/hiking（tilejson `mtk-contours` + 版本化 `.mvt` 模板 200 application/x-protobuf，style JSON 200）。
+
+**实测失败未添加**：EOX bluemarble（404）、DWD WMS（403）、mundialis TOPO-WMS / SRTM30 hillshade（404）、EEA Corine（无响应）、Swiss swisstopo 样例（400）、Austria basemap.at 样例（404）、OpenAIP（TLS 失败）；需 key 的 Thunderforest / OS Data Hub / Tracestrack / FIRMS MAP_KEY / Copernicus / NLS / Lantmäteriet 按文档要求未前置到前端。
+
+**预设**：追加 22 条 preset，均按「专题在上、影像底座在下、注记最上」stack：WMS/社区叠加 + Esri 影像或 NASA 蓝弹珠 + `label_nasa_reference`；影像底座 + 注记。
+
+**验证**：`eslint` 0；`vue-tsc --noEmit`（排除外部并发文件）exit 0；`check-layer-definitions.mjs` OK（287 条、orders 1..287、stacks resolve）；`check-basemap-catalog.mjs` OK（273 presets、24 recommended）；全仓 stack order 自检 OK；结构树/配置登记/Vue 范式门禁通过。未升版本。
+
+## 22 个图层逐条复核与分类纠正（16:16–16:35，L2）
+
+**用户指正**：上一批 22 个图层中多项属于地形/电子专题，却被归到影像类；要求逐个 fetch 实测后再修正分类。
+
+**逐条 fetch 结果**（22/22 有效图像/瓦片；WMS 按 PNG 文件签名确认，避免 Content-Type 误报）：
+
+| 分类（修正后） | 图层 | 实测 |
+|---|---|---|
+| 电子 | theme_noaa_nowcoast_radar | 200 PNG 15652B |
+| 电子 | theme_eumetview_mtg_rgb | 200 PNG 77462B |
+| 地形 | theme_gebco_latest | 200 PNG 144969B |
+| 影像 | imagery_usgs_naip_wms | 200 PNG 73514B |
+| 电子 | electronic_waymarked_hiking / cycling / mtb / slopes | 200 image/png |
+| 电子 | electronic_opensnowmap_pistes | 200 image/png |
+| 电子 | electronic_osm_france / osm_hot | 200 image/png |
+| 影像 | imagery_esri_world_imagery | 200 image/jpeg |
+| 地形 | terrain_eox_terrain_light | 200 image/jpeg |
+| 电子 | electronic_mella_countries | 200 image/png |
+| 影像 | imagery_france_ign_ortho | 200 image/jpeg |
+| 电子 | electronic_germany_basemapde / bkg_topplusopen / netherlands_pdok / japan_gsi_std | 200 image/png |
+| 影像 | imagery_spain_ign_pnoa | 200 image/jpeg |
+| 矢量 | vector_maptoolkit_summer / hiking | 200 application/x-protobuf |
+
+**分类纠正 7 处**（order 不变，定义块迁移并按语义改名）：
+- `imagery_eox_terrain_light` → `terrain_eox_terrain_light`（影像→地形）
+- `theme_gebco_latest` 定义块从 electronic 迁到 terrain，preset 改名为 `terrain_gebco_latest_preset`（电子→地形）
+- `imagery_mella_countries` → `electronic_mella_countries`（影像→电子）
+- `imagery_germany_basemapde` → `electronic_germany_basemapde`
+- `imagery_bkg_topplusopen` → `electronic_bkg_topplusopen`
+- `imagery_netherlands_pdok` → `electronic_netherlands_pdok`
+- `imagery_japan_gsi_std` → `electronic_japan_gsi_std`
+- 对应 preset id 同步改名；stack 引用同步更新；URL l 编号不变（追加段）。
+
+**门禁**：eslint/vue-tsc（排除外部并发文件）、`check-layer-definitions.mjs` 287 条、`check-basemap-catalog.mjs` 273 presets、结构树/配置登记/Vue 范式全通过。未升版本。
+
+## Mella CORS 修复（16:28–16:40，L1）
+
+**现象**：用户截图显示 `basemap.queeniemella.cc/tiles/countries/5/26/12.png` 浏览器侧 404 + CORS 错误。
+
+**定位**：服务端直接 GET 返回 200 image/png，但响应头为 `access-control-allow-origin: *,*`（重复通配符），浏览器视为非法 CORS 头并拒绝。经项目代理 `https://vpn.negiao.cn/proxy/basemap.queeniemella.cc/tiles/countries/5/26/12.png` 实测 200 image/png 71594B。
+
+**修复**：`electronic_mella_countries` 加 `proxy: 'proxy'` 强制走代理；按图层定义门禁要求补 `electronic_mella_countries_raw` 直连原始版（order 288，`defaultVisible: false`）配对。结构树电子类计数 145→146。
+
+**验证**：eslint、`check-layer-definitions.mjs` 288 条、`check-basemap-catalog.mjs` 273 presets、结构树门禁通过。未升版本。
+
+## Thunderforest 10 种样式添加（16:31–16:45，L2）
+
+**输入**：用户提供 10 个 Thunderforest 样式 URL（cycle / transport / landscape / outdoors / transport-dark / spinal-map / pioneer / mobile-atlas / neighbourhood / atlas）及 Hobby key。
+
+**实测**：10 个 URL 逐个真实 GET，全部 200 image/png；样本瓦片 z6/x49/y26 返回 23706 / 6192 / 23037 / 15069 / 9475 / 34916 / 24451 / 4415 / 18871 / 15660 字节；CORS `Access-Control-Allow-Origin: *`，无需代理。
+
+**改动**：`category-electronic.ts` 追加 order 289–298 的 10 条定义（电子类，provider 统一 Other，maxZoom 20，描述标注 Thunderforest）；`basemapPresets.ts` 追加 10 个 preset，均 stack `['<layer>', 'label_nasa_reference']`；结构树电子类 146→156，总定义 298。
+
+**验证**：eslint 0；`vue-tsc --noEmit`（排除外部并发文件）exit 0；`check-layer-definitions.mjs` 298 条；`check-basemap-catalog.mjs` 283 presets；结构树/配置登记/Vue 范式门禁通过。未升版本。
+
+## Tracestrack 底图添加（16:34–16:50，L2）
+
+**输入**：用户提供 Tracestrack 官方文档 `https://tracestrack.com/docs/` 与 API key。
+
+**文档要点**：栅格模板 `/{mapname}/{z}/{x}/{y}.{ext}?key=...`；mapname 支持语言码、`topo_` 前缀、`auto` 等；webp 推荐；style 滤镜可选。矢量模板 `/vt/{name}/{z}/{x}/{y}.pbf?key=...`；样式 `/v/maps/{mapName}/style.json?key=...`；`topo` 样式底层数据实际走 `carto` tilejson。
+
+**实测**（用户 key，z6/x49/y26）：
+- `topo_zh-hans` 200 image/webp 81390B；`topo_en` 200 85400B；`zh-hans` 200 33704B；`topo_auto` 200 85948B；全部 `ACAO=*`。
+- `vt/topo` 404；`vt/carto` 200 application/x-protobuf 749030B（10/525/336）；`v/maps/topo/style.json` 200。
+- 采用 `vt/carto` 作为矢量源、`topo/style.json` 作为样式，`styleSource: 'openmaptiles'`。
+
+**改动**：`category-electronic.ts` 追加 order 299–302 的 4 条栅格（中文地形/英文地形/中文标准/自动语言地形，maxZoom 12/19/12/12）；`category-vector.ts` 追加 order 303 的 1 条矢量；`basemapPresets.ts` 追加 5 个 preset。结构树电子类 156→160、矢量 41→42，总定义 303、preset 288。
+
+**验证**：eslint 0；`vue-tsc --noEmit`（排除外部并发文件）exit 0；`check-layer-definitions.mjs` 303 条；`check-basemap-catalog.mjs` 288 presets；结构树/配置登记/Vue 范式门禁通过。未升版本。
+
+## Provider 体系与属性信息纠正（16:38–16:55，L2）
+
+**用户指正**：新增图层不应无脑填 `Other`，也不应无脑叠 `label_nasa_reference`；属性信息要按真实厂商与用途编辑。
+
+**Provider 体系补全**：
+- `catalog/types.ts` 的 `BasemapProvider` 与 `catalog/taxonomy.ts` 的 `PROVIDER_ORDER` 新增 `NOAA / EUMETSAT / GEBCO / USGS / IGN / BKG / PDOK / GSI / EOX / Maptoolkit / Thunderforest / Tracestrack / Mella`。
+- `taxonomy.ts` 新增对应 `PROVIDER_MATCHERS`；`scripts/check-layer-definitions.mjs` 的 `VALID_PROVIDERS` 同步。
+
+**逐条属性纠正**：
+- NOAA 雷达 `NASA`→`NOAA`；EUMET MTG `Sentinel`→`EUMETSAT`；GEBCO `Other`→`GEBCO`。
+- EOX terrain-light `Sentinel`→`EOX`；USGS NAIP `NASA`→`USGS`；法国/西班牙正射 `Other`→`IGN`。
+- Mella / 德国 basemap.de / BKG / PDOK / 日本 GSI `Other`→`Mella / BKG / BKG / PDOK / GSI`。
+- Thunderforest 10 条、Tracestrack 4 条栅格、Tracestrack 矢量、Maptoolkit 2 条 `Other`→真实厂商。
+- name / description 同步改为更具体语义（含覆盖范围与是否自带注记提示）。
+
+**Stack 复核**：自带注记样式（OSM 全样式、矢量样式、国家地形/背景底图、Thunderforest、Tracestrack、Mella、德国/BKG/PDOK/GSI）不再叠 `label_nasa_reference`；仅无注记影像/正射与透明专题叠加保留注记。
+
+**验证**：eslint 0；`vue-tsc --noEmit`（排除外部并发文件）exit 0；`check-layer-definitions.mjs` 303 条；`check-basemap-catalog.mjs` 288 presets；结构树/配置登记/Vue 范式全通过。未升版本。
+
+## 地形/电子语义再分类（16:46–17:00，L2）
+
+**用户截图指正**：Thunderforest 组内 Outdoors 等户外/自然样式仍归电子类，分类不合理。
+
+**处理**：按 Thunderforest 官方样式说明拆分：
+- 迁入地形类（order/URL 不变，ID 改为 `terrain_*`）：`terrain_thunderforest_landscape`（自然地貌/乡村背景）、`terrain_thunderforest_outdoors`（徒步/滑雪户外）、`terrain_thunderforest_spinal`（极简地形骨架）。
+- 保留电子类：OpenCycleMap、Transport、Transport Dark、Pioneer、Mobile Atlas、Neighbourhood、Atlas。
+- 同步将 Tracestrack Topo 三种栅格（`topo_zh-hans` / `topo_en` / `topo_auto`）从电子迁到地形，ID 改为 `terrain_tracestrack_topo_*`；标准中文图保留电子；Tracestrack 矢量保留矢量类。
+- preset id / stack 引用同步改名，preset label 同步为更具体名称；无额外注记 stack。
+
+**计数**：electronic 160→154，terrain 50→56，总定义 303、preset 288 不变。
+
+**验证**：eslint、`check-layer-definitions.mjs` 303 条、`check-basemap-catalog.mjs` 288 presets、结构树/配置登记/Vue 范式全通过。未升版本。
+
+## 样式语义核实与命名去重（16:46–17:10，L2）
+
+**用户再次指正**：name 重复 provider 前缀冗余，且要核实这些样式到底是什么、分类是否合理。
+
+**官方语义核实**：
+- Thunderforest 官方页：Landscape = 自然世界/乡村背景（地形）；Outdoors = 徒步/滑雪等户外活动（地形）；Spinal Map = 致敬《This Is Spinal Tap》的自定义主题图，底层 `transport-v2` 交通矢量（**不是地形，改回电子**）；Pioneer = 复古主题的现代铁路图（电子）；其余为交通/骑行/城市/导航样式（电子）。
+- Tracestrack 文档：`topo_*` 为带等高线/晕渲的地形底图（地形）；`zh-hans` 为标准样式（电子）；Topo 矢量样式仍归矢量类。
+
+**分类修正**：Spinal Map 从 terrain 回 electronic；最终 Thunderforest 2 条在地形（Landscape/Outdoors）、8 条在电子；Tracestrack 3 条 topo 栅格在地形、标准中文图在电子、Topo 矢量在矢量类。
+
+**命名去重**（name 不再重复 provider 分组）：
+- Thunderforest：骑行地图 / 交通地图 / 自然地貌图 / 户外地形图 / 深色交通图 / 重金属主题图 / 复古铁路图 / 高对比图集 / 社区街道图 / 通用图集。
+- Tracestrack：中文地形图 / 英文地形图 / 中文标准图 / 自动语言地形图 / 地形矢量图。
+- 其他新增层同步去重：浅色地形镶嵌、海底地形、天气雷达拼图、MTG全圆盘、NAIP航片、法国正射影像、西班牙PNOA正射、德国地形图、TopPlusOpen地形图、荷兰标准背景图、日本标准图、全球影像、深色国家图等。
+- preset label 同步；Mella 直连原始版 name 改为「深色国家图(直连)」。
+
+**计数**：electronic 154→155、terrain 56→55，总定义 303、preset 288 不变。
+
+**验证**：eslint、`check-layer-definitions.mjs` 303 条、`check-basemap-catalog.mjs` 288 presets、结构树/配置登记/Vue 范式全通过。未升版本。

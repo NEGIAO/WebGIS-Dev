@@ -15,6 +15,7 @@ import { getGuestToken } from '@common/user/services/guestTokenStore';
 import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
 import { markIpLocationFromBackend } from '@common/map-view/services/autoLocationMark';
 import { injectAppVersionToUrl } from '@common/url-state/appVersionQuery';
+import { checkAppVersionStale } from '@common/app/useAppVersionCheck';
 
 // V3.7.12：首页加载即把构建版本写入 URL search（?v=3.7.12），
 // 供缓存标识与人工排查；replaceState 不新增历史记录、不触发路由重建。
@@ -80,5 +81,8 @@ router.isReady().finally(() => {
     queueMicrotask(() => {
         const message = useMessage();
         message.ensureMessageHost('top-center');
+        // V3.7.18：宿主就位后再查版本，过期时由 useMessage 弹持久提示。
+        // 内部全程静默降级（后端未就绪 / 超时 / 版本回退均跳过），不阻断首屏。
+        void checkAppVersionStale();
     });
 });

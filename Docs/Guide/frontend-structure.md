@@ -419,6 +419,7 @@ frontend/src/
 │   │   │       └── useAttrStore.ts  # 属性表状态（跨引擎共享：2D / 3D 共用同一份数据）
 │   │   ├── app/
 │   │   │   ├── useLocale.ts
+│   │   │   ├── useAppVersionCheck.ts  # 前端 bundle 版本 vs 后端 /api/config/public 版本分段比对，旧标签页提醒刷新（只提醒一次、失败静默）
 │   │   │   ├── visitorStats.ts  # 51.la 访客数据（第三方口径）的纯函数：接口地址 + fetchVisitorStats()（返回 { metrics, updatedAt }，8s 超时、失败返回 null）+ formatVisitorNumber()（千分位/过亿降级）+ formatUpdatedAt()（ISO → 访客本地时区 MM-DD HH:mm）；不持有状态、不做缓存 —— Worker 已输出结构化 JSON，各组件自行 fetch 与渲染
 │   │   │   ├── home/
 │   │   │   │   ├── index.ts  # barrel export
@@ -451,12 +452,12 @@ frontend/src/
 │   │   │   │   ├── resolveTileUrl.ts  # 纯函数：占位符替换 + 纠偏/代理拼 URL（不读 publicRuntime）
 │   │   │   │   ├── validate.ts  # 定义校验：id/order 唯一、order 连续、correction+direct 冲突等
 │   │   │   │   ├── category-service.ts  # 服务类定义（2 条）
-│   │   │   │   ├── category-imagery.ts  # 影像类定义（26 条，ESRI Ocean Base/Reference 已迁电子类）
-│   │   │   │   ├── category-terrain.ts  # 地形类定义（39 条，含 Maps-for-Free 12 条）
-│   │   │   │   ├── category-electronic.ts  # 电子类定义（119 条，含纠偏/proxy/skipHighResTile 声明；ESRI Ocean Base/Reference、MapTiler ocean-v4、Stamen 水彩、Stadia 户外/水彩属电子专题）
+│   │   │   │   ├── category-imagery.ts  # 影像类定义（39 条，含 NASA GIBS 9 条与 ESRI World Imagery / 法国 IGN / 西班牙 PNOA / USGS NAIP 实测影像；ESRI Ocean Base/Reference 已迁电子类）
+│   │   │   │   ├── category-terrain.ts  # 地形类定义（55 条，含 Maps-for-Free 12 条、NASA GIBS 9 条、EOX terrain-light / GEBCO，以及 Thunderforest 自然地貌/户外地形与 Tracestrack Topo 3 种栅格）
+│   │   │   │   ├── category-electronic.ts  # 电子类定义（155 条，含纠偏/proxy/skipHighResTile 声明；NASA GIBS 12 条专题/透明注记/WMS 火点、NOAA/EUMET WMS、Waymarked/OpenSnowMap/OSM 社区层、Thunderforest 8 种交通/城市/主题样式、Tracestrack 标准中文图、Mella 代理/直连配对、德国 basemap.de/BKG/PDOK/日本 GSI 电子底图、ESRI Ocean Base/Reference 等电子专题）
 │   │   │   │   ├── category-historical.ts  # 历史类定义（10 条）
-│   │   │   │   ├── category-vector.ts  # 矢量类定义（39 条，MVT，仅 OL；含 Stadia 7 种官方矢量样式，水彩已迁电子类）
-│   │   │   │   ├── category-recommended.ts  # 精选底图显式清单（21 条生效 preset id，含 Stadia 地形、NASA VIIRS 夜间灯光、MFF 地形浮雕、ESRI 地形底色；门禁按文本另计 2 条注释占位显示 23；可自由增删改，与预设顺序解耦）
+│   │   │   │   ├── category-vector.ts  # 矢量类定义（42 条，MVT，仅 OL；含 Stadia 7 种官方矢量样式、Maptoolkit 无 key 夏日/徒步 MVT、Tracestrack Topo 矢量，NASA FIRMS 火点因 GIBS MVT 端点 404 改走 WMS，水彩已迁电子类）
+│   │   │   │   ├── category-recommended.ts  # 精选底图显式清单（23 条生效 preset id，含 NASA SRTM 高程；门禁按文本另计 1 条注释占位显示 24；可自由增删改，与预设顺序解耦）
 │   │   │   │   └── index.ts  # 聚合 TILE_LAYER_DEFINITIONS（按 order 排序）+ getDescriptorById / resolveRuntimeTokenPoolKey
 │   │   │   ├── ui/
 │   │   │   │   └── useBasemapCatalogUi.ts  # 底图目录树 UI 状态（搜索 + 三层展开，OL/Cesium 共用，零引擎依赖）
@@ -1043,4 +1044,4 @@ frontend/src/
     └── tiffWorker.ts  # TIF 解码 Worker（TS 类型化消息协议 + Transferable 契约）
 ```
 
-> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[subset-fontawesome.py](../../frontend/scripts/subset-fontawesome.py)：扫描源码在用 fa-* 图标并生成 `src/assets/fontawesome-subset.css`，`npm run fonts:subset` 调用，`--check` 校验产物，字体本身走 BootCDN 不生成；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`npm test` 由 Vitest 执行。
+> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[subset-fontawesome.py](../../frontend/scripts/subset-fontawesome.py)：扫描源码在用 fa-* 图标并生成 `src/assets/fontawesome-subset.css`，`npm run fonts:subset` 调用，`--check` 校验产物，字体本身走 BootCDN 不生成；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`npm test` 由 Vitest 执行。

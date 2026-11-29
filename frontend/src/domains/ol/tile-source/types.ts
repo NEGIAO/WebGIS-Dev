@@ -48,6 +48,7 @@ export type ConfiguredTileServiceDefinition = {
         transparent?: boolean;
         srs?: string;
         crs?: string;
+        dimensions?: Record<string, string>;
     };
     wmts?: {
         layer?: string;

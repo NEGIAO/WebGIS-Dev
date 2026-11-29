@@ -130,6 +130,11 @@
 
 ## P3 — 可维护性债（穿插进行，每次只拆一个）
 
+### P3-13 后端版本展示三处不一致（V3.7.18 版本过期提醒任务顺带发现）
+- `backend/app.py:632` `/api/info` 的 `"version": "0.1.0"` 硬编码；`backend/pyproject.toml:3` 同为 `0.1.0`（包版本，可保留）。
+- 现 `/api/config/public` 已下发真实 `app.version`（Dockerfile 拷入 README 修复），`/api/info` 仍回旧值。后续统一改为 `app.version` 即可，避免在版本供数链路中出现两个口径。
+- 本任务按 §2.5 未顺手改，留待独立 L1 处理。
+
 ### P3-1 巨型文件渐进拆分与 Vue 组件视图/逻辑分离（✅ 2026-11-14 已完成）
 > **状态**：**✅ 已完成**。全仓 36 个有效逻辑行 `> 150` 的 Vue 组件均已完成「`X.vue`（DOM 模板 + 内联样式）+ `X.ts`（`class Instance` 逻辑实例层）」物理分离，且所有 `.ts` 实例层经功能域 Composable 拆分后全部控制在 `< 700` 行以内（`HomeView.ts` 375 行、`RegisterView.ts` 561 行、`CesiumContainer.ts` 587 行、`MapContainer.ts` 604 行、`FluidSimulationPanel.ts` 637 行、`LandingView.ts` 659 行、`CesiumAdvancedEffects.ts` 677 行、`FloatingAccountPanel.ts` 688 行、`LayerControlPanel.ts` 695 行）。
 > **规范强调**：`.vue` 组件完整承担 DOM 组织（`<template>`）与样式（内联 `<style>`），仅剥离 `<script>` 到同名 `.ts` 文件，**不将 `<style>` 剥离为外部 `.scss` 文件**。详见 [`2026-11-13-vue-component-refactor-plan.md`](2026-11-13-vue-component-refactor-plan.md)。

@@ -45,6 +45,7 @@ export const RECOMMENDED_BASEMAPS: readonly RecommendedBasemapEntry[] = [
     { presetId: 'imagery_nasa_viirs_night_preset', note: 'NASA VIIRS夜间灯光 [imagery_nasa_viirs_night]' },
     { presetId: 'mff_relief_preset', note: '地形浮雕(MFF) [terrain_relief]' },
     { presetId: 'arcgis_terrain_base_preset', note: 'ESRI地形底色 [theme_arcgis_terrain_base]' },
+    { presetId: 'terrain_nasa_srtm_color_preset', note: 'NASA SRTM高程彩色 [terrain_nasa_srtm_color]' },
 ] as const;
 
 /** 推荐 preset id 集合（O(1) 判定；模块加载时构建一次） */
