@@ -10,6 +10,7 @@ import { getCapabilitiesProxyBuilder } from '../capabilitiesProxy';
 import type { ServiceRequestOptions } from './types';
 
 const CAPABILITIES_FETCH_TIMEOUT_MS = 10000;
+const MAX_CAPABILITIES_CHARS = 5 * 1024 * 1024;
 
 // ==================== 点查请求通道：超时 + 后端代理兜底 ====================
 // 背景：目标服务常无 CORS 头（瓦片正是靠后端 /proxy/{url} 兜底才能加载）。
@@ -97,13 +98,21 @@ export async function requestServiceJson(url: string, options: ServiceRequestOpt
     }
 }
 
+async function readLimitedText(response: Response): Promise<string> {
+    const text = await response.text();
+    if (text.length > MAX_CAPABILITIES_CHARS) {
+        throw new Error(`Capabilities 响应过大（${text.length} > ${MAX_CAPABILITIES_CHARS}）`);
+    }
+    return text;
+}
+
 export async function fetchCapabilitiesText(capabilitiesUrl: string): Promise<string> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), CAPABILITIES_FETCH_TIMEOUT_MS);
     try {
         const response = await fetch(capabilitiesUrl, { signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return await response.text();
+        return await readLimitedText(response);
     } catch (directError) {
         // 直连失败（自签证书 / CORS / 断网）→ 后端代理兜底重试一次（与瓦片同通道）
         const buildProxyUrl = getCapabilitiesProxyBuilder();
@@ -114,7 +123,7 @@ export async function fetchCapabilitiesText(capabilitiesUrl: string): Promise<st
         try {
             const response = await fetch(proxiedUrl, { signal: retryController.signal });
             if (!response.ok) throw directError; // 代理也失败 → 维持原始直连错误语义
-            return await response.text();
+            return await readLimitedText(response);
         } finally {
             clearTimeout(retryTimeout);
         }

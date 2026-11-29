@@ -446,17 +446,17 @@ frontend/src/
 │   │   │   │   ├── taxonomy.ts  # 底图分类判定（仅改 metadata，不改 id/顺序/编号）
 │   │   │   │   └── types.ts  # 统一底图目录类型（引擎无关，纯数据）
 │   │   │   ├── comboBasemaps.ts  # 组合底图 id 判定 isComboBasemapId（纯数据；组合条目经 catalog tags 进入目录树）
-│   │   │   ├── definitions/  # 瓦片底图层定义 SSOT（205 条，OL/Cesium 共用，零引擎依赖）
+│   │   │   ├── definitions/  # 瓦片底图层定义 SSOT（235 条，OL/Cesium 共用，零引擎依赖）
 │   │   │   │   ├── types.ts  # TileLayerDefinition（含 zBand 渲染带）/ TileLoadMethod / CoordCorrection / ProxyMode / TileLayerContext
 │   │   │   │   ├── resolveTileUrl.ts  # 纯函数：占位符替换 + 纠偏/代理拼 URL（不读 publicRuntime）
 │   │   │   │   ├── validate.ts  # 定义校验：id/order 唯一、order 连续、correction+direct 冲突等
 │   │   │   │   ├── category-service.ts  # 服务类定义（2 条）
-│   │   │   │   ├── category-imagery.ts  # 影像类定义（25 条）
-│   │   │   │   ├── category-terrain.ts  # 地形类定义（37 条，含 Maps-for-Free 12 条）
-│   │   │   │   ├── category-electronic.ts  # 电子类定义（97 条，含纠偏 24 条、proxy 3 条、skipHighResTile 9 条）
-│   │   │   │   ├── category-historical.ts  # 历史类定义（11 条）
-│   │   │   │   ├── category-vector.ts  # 矢量类定义（2 条，MVT，仅 OL）
-│   │   │   │   ├── category-recommended.ts  # 精选底图显式清单（20 条 preset id，可自由增删改，与预设顺序解耦）
+│   │   │   │   ├── category-imagery.ts  # 影像类定义（26 条，ESRI Ocean Base/Reference 已迁电子类）
+│   │   │   │   ├── category-terrain.ts  # 地形类定义（39 条，含 Maps-for-Free 12 条）
+│   │   │   │   ├── category-electronic.ts  # 电子类定义（119 条，含纠偏/proxy/skipHighResTile 声明；ESRI Ocean Base/Reference、MapTiler ocean-v4、Stamen 水彩、Stadia 户外/水彩属电子专题）
+│   │   │   │   ├── category-historical.ts  # 历史类定义（10 条）
+│   │   │   │   ├── category-vector.ts  # 矢量类定义（39 条，MVT，仅 OL；含 Stadia 7 种官方矢量样式，水彩已迁电子类）
+│   │   │   │   ├── category-recommended.ts  # 精选底图显式清单（21 条生效 preset id，含 Stadia 地形、NASA VIIRS 夜间灯光、MFF 地形浮雕、ESRI 地形底色；门禁按文本另计 2 条注释占位显示 23；可自由增删改，与预设顺序解耦）
 │   │   │   │   └── index.ts  # 聚合 TILE_LAYER_DEFINITIONS（按 order 排序）+ getDescriptorById / resolveRuntimeTokenPoolKey
 │   │   │   ├── ui/
 │   │   │   │   └── useBasemapCatalogUi.ts  # 底图目录树 UI 状态（搜索 + 三层展开，OL/Cesium 共用，零引擎依赖）
@@ -467,6 +467,7 @@ frontend/src/
 │   │   │   │   ├── geoBbox.ts  # 经纬度 bbox 校验与并集、Web 墨卡托换算
 │   │   │   │   ├── transport.ts  # Capabilities 文本与点查 JSON 取数通道（超时 + 代理兜底）
 │   │   │   │   ├── types.ts  # 服务元信息 WmsServiceInfo 与请求策略契约
+│   │   │   │   ├── getFeatureInfo.ts  # OGC WMS GetFeatureInfo（1.1.1 X/Y / 1.3.0 I/J + CRS 轴序）
 │   │   │   │   └── urlDetect.ts  # URL 形态识别、候选端点构建、查询参数工具
 │   │   │   ├── wmsService.ts  # WMS/ArcGIS 服务解析入口（解析顺序编排 + 结果缓存）
 │   │   │   ├── xyzWmtsCapabilities.ts  # XYZ 行序判定 + WMTS GetCapabilities 轻量解析（纯 JS 零 OL 依赖）
@@ -752,6 +753,7 @@ frontend/src/
 │   │   │   ├── compassThemeCode.ts  # 五种罗盘主题 cid ↔ cs 主题编号共享映射
 │   │   │   ├── crypto.ts  # URL 状态短码编解码入口（re-export codec/*）
 │   │   │   ├── index.ts  # 路由与守卫
+│   │   │   ├── querySyncScheduler.ts  # URL 参数逐帧合并写回调度器（request/flush/cancel；外部并发改动文件，本次仅补登记）
 │   │   │   ├── urlConstants.ts  # URL 常量
 │   │   │   ├── urlParamSanitizer.ts  # URL 占位参数清洗（s/loc/p/cs 空值剔除）
 │   │   │   ├── urlQueryReader.ts  # hash/query 参数统一读取
@@ -1041,4 +1043,4 @@ frontend/src/
     └── tiffWorker.ts  # TIF 解码 Worker（TS 类型化消息协议 + Transferable 契约）
 ```
 
-> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[subset-fontawesome.py](../../frontend/scripts/subset-fontawesome.py)：扫描源码在用 fa-* 图标并生成 `src/assets/fontawesome-subset.css`，`npm run fonts:subset` 调用，`--check` 校验产物，字体本身走 BootCDN 不生成；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验），不属于本树扫描范围，改动时仍需保持与本文件注释一致。
+> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[subset-fontawesome.py](../../frontend/scripts/subset-fontawesome.py)：扫描源码在用 fa-* 图标并生成 `src/assets/fontawesome-subset.css`，`npm run fonts:subset` 调用，`--check` 校验产物，字体本身走 BootCDN 不生成；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`npm test` 由 Vitest 执行。

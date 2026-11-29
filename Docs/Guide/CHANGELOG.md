@@ -6,11 +6,265 @@
 
 ## 版本记录
 
+### V3.7.17 (2026-11-29) — 暂存区批次统一 Code Review 修复（L3）
+
+> **版本归并说明**：按用户明确指令，本批暂存区 V3.7.17–V3.7.37 共 21 个内部迭代号（另含一度误写为独立版本的「分享模式游客签发死循环修复」）统一归并至 **V3.7.17**，README / CHANGELOG / 架构文档 / 结构树均只以 V3.7.17 为当前版本。下方 `#### 子项` 保留原始标题与内容作为追溯链，不再作为独立版本；过程日志保留原文件名与内容不迁移、不改写。
+
+#### 本批 Code Review 修复
+
+1. **URL 底图编号契约**：7 个已删除预设改为 `hidden` 占位保留原数组槽位，恢复 115 个后续预设的 1-based `l` 编号；目录树/搜索/Agent 清单过滤占位；`check-basemap-catalog.mjs` 新增跨区间编号锚点，防止后续删除再次漂移。
+2. **OGC 高级参数生效**：`handleLayerChange` 此前丢弃 `ogcOptions`，导致 WMS STYLES/VERSION/CRS/GetFeatureInfo、WMTS matrixSet/style/format、XYZ yScheme 与服务类型选择全部无效；现完整透传，并支持强制服务类型与显式行序。
+3. **URL 实时同步节流**：`querySyncScheduler` 以 150ms 最小间隔替代逐帧写入，规避浏览器 `history.replaceState` 频率限制导致的“实时几秒→冻结几秒→恢复”循环；终态写入推进节流窗口，抑制写入不占配额。
+4. **WMS GetFeatureInfo**：保留端点鉴权参数；EPSG:3857 声明下先投影度范围；1.3.0 + EPSG:4326 按 lat,lon 轴序计算 I/J。
+5. **WMTS URL 构造**：OL 侧 KVP 端点移除残留瓦片占位符并正确区分 KVP/REST；Cesium 侧带查询串端点改用 `&` 追加，避免鉴权参数被吞。
+6. **OGC 图层枚举**：Capabilities 探测失败也结束 loading，选择框不再永久停留「枚举中…」。
+7. **CI 门禁**：Node 20 升级为 Node 22，匹配 Vitest 5 的引擎要求。
+8. **分享模式游客签发死循环**：`s=1` 仅在 `/home` 生效，移除旧 hash 回退；签发失败由 999+ 次重试收敛为单次并干净跳转 `/register`。需配置 L3 `GUEST_TOKEN_SECRET`，日志：[2026-11-29-share-mode-guest-issuance-loop-fix](../LLM_record/26-11/2026-11-29/2026-11-29-share-mode-guest-issuance-loop-fix.md)。
+9. **二次 Code Review 收口（本次）**：修复 WMS 1.3.0 + EPSG:4326 的 I/J 像素换算（此前点击被钳制到地图角落）、自定义 WMS 被误判为 ArcGIS 导致 GetFeatureInfo 失效、样式图层组在栅格换源时调用 `setSource` 抛错、已停用预设的 URL 编号解析为空底图（现回退默认）、窄屏 `min-width` 挤占鹰眼图与真机触屏命中区被 36px 覆盖。新增 2 组 Vitest 回归断言，累计 5 文件 20 项通过；`vue-tsc --noEmit` 0 错误。本次日志：[2026-11-29-staged-code-review-v3.7.17](../LLM_record/26-11/2026-11-29/2026-11-29-staged-code-review-v3.7.17.md)。
+
+#### 子项 V3.7.37 · 字体 CDN 404 修复（L1）
+
+> 日志：[2026-11-29-stadia-vector-style-source-mismatch](../LLM_record/26-11/2026-11-29/2026-11-29-stadia-vector-style-source-mismatch.md)。
+
+**问题**：用户 Network 面板出现三条 `@fontsource/.../700.css`、`400.css`、`400-italic.css` 请求失败。源头是 `ol-mapbox-style` 的自动字体加载把样式里的字体栈（如 `pt-sans-bold, inter`）当成单一字体名拼出无效 CDN 路径。
+
+**修复**：在 `applyStyle()` / `apply()` 选项中传入 `webfonts: 'data:text/css,'`，用空 CSS 替代外部 @fontsource 模板，标注回退本地系统字体，不再产生无效网络请求。
+
+**验证**：eslint / 类型检查通过；CheckStructureTree / CheckConfigRegistry / CheckVueParadigm 通过；图层定义门禁因外部并发的 preset/定义改动报五个 stack 引用未定义图层（TODO T3，非本任务改动）；Network 面板待用户复验。
+
+#### 子项 V3.7.36 · Hillshade 独立合成（L2）
+
+> 日志：[2026-11-29-stadia-vector-style-source-mismatch](../LLM_record/26-11/2026-11-29/2026-11-29-stadia-vector-style-source-mismatch.md)。
+
+**问题**：用户提供 Mapbox GL 正确渲染图，OL 侧仍无地形阴影。`ol-mapbox-style.apply()` 对全部 source 一次性 `Promise.all`，任一 source finalize 失败会拖累 hillshade 层。
+
+**修复**：新增 `splitHillshadeStyle()`，把 hillshade 层及其依赖的 `raster-dem` 源拆出，单独 `apply()` 到图层组；基础样式剔除 hillshade 后并行合成；两者都完成后按官方样式层级把 hillshade 插回原索引。仅当图层组整体为空才降级单源。
+
+**验证**：eslint / 类型 / 门禁见日志；实页复验待用户执行。
+
+#### 子项 V3.7.35 · 多源样式部分合成保护（L2）
+
+> 日志：[2026-11-29-stadia-vector-style-source-mismatch](../LLM_record/26-11/2026-11-29/2026-11-29-stadia-vector-style-source-mismatch.md)。
+
+**问题**：用户提供官方同区域对比图（hillshade 明显），当前 195 仍无山体阴影。`ol-mapbox-style.apply()` 按 source 分批 finalize，任一 source 失败即整体 reject；旧降级逻辑清空整个 Group，把已合成的 hillshade 一并抹掉。
+
+**修复**：`createStyleGroupBasemapLayer()` 的失败处理改为：Group 已有子图层则保留部分合成结果并重断言显示属性，只有 Group 为空才降级单源矢量图层。
+
+**验证**：`eslint` exit 0；排除外部并发改动文件后 `vue-tsc --noEmit` exit 0；CheckStructureTree 771/771、CheckConfigRegistry 七项、CheckVueParadigm 73 组件、图层定义门禁 235 条均通过。实页复验待用户执行。
+
+#### 子项 V3.7.34 · 多源样式元数据透传修复（L2）
+
+> 日志：[2026-11-29-stadia-vector-style-source-mismatch](../LLM_record/26-11/2026-11-29/2026-11-29-stadia-vector-style-source-mismatch.md)。
+
+**问题**：用户实页截图显示 195 Stadia 地形仍是矢量面/水系 + 白底，没有 hillshade，V3.7.33 的多源合成未生效。
+
+**根因**：`useBasemapLayerBootstrap.ts` 以 `serviceType === 'vector-tile'` 判断是否直接创建矢量图层，但定义层给出的 `serviceType` 是 `mvt`，实际走 `createBasemapLayerFromSource()` 分支；`styleUrl` / `styleSource` / `styleGroup` / `definitionId` 只写在未命中的分支 options 里，导致 `createVectorTileBasemapLayer()` 收不到 `styleGroup`，退回单源 `applyStyle` 路径。
+
+**修复**：两个分支共用同一 `layerOptions`，样式元数据对 `createBasemapLayerFromSource()` 分支同样可见。
+
+**验证**：`eslint` exit 0；排除外部并发改动文件后 `vue-tsc --noEmit` exit 0；CheckStructureTree 771/771、CheckConfigRegistry 七项、CheckVueParadigm 73 组件、图层定义门禁 235 条均通过。实页复验待用户执行。
+
+#### 子项 V3.7.33 · Stadia 多源样式完整合成（L3）
+
+> 方案：[basemap-multisource-style-plan](../Architecture/basemap-multisource-style-plan.md)；延续日志：[2026-11-29-stadia-vector-style-source-mismatch](../LLM_record/26-11/2026-11-29/2026-11-29-stadia-vector-style-source-mismatch.md)。
+
+**问题**：V3.7.32 仅绑定主源，191/192 的 `global_landcover_v1`、195 的 `terrarium` hillshade 与 `stamen_null` 仍未渲染；194/195 靠 `style=` 查询参数绕过「同 URL 重复定义」门禁。
+
+**修复**：定义层新增 `styleGroup`，OL 侧以 `ol/layer/Group + apply(group, styleUrl)` 让官方库按样式 JSON 自动合成全部子图层（含栅格 DEM hillshade 与 symbol），失败时降级回单源矢量路径；换源重建继承 styleGroup 元数据并标记旧组停用。图层定义门禁对 MVT 改为按「URL + styleUrl」判重，194/195 去掉 `style=` 参数。Watercolor 保持电子底图栅格分类（设计澄清，不回迁）。
+
+**验证**：`eslint` 0 错误；排除工作区外部并发改动文件后 `vue-tsc --noEmit` exit 0（该文件 TS6133 已记入 TODO T2）；图层定义门禁 235 条连续；CheckStructureTree / CheckConfigRegistry / CheckVueParadigm 见日志。浏览器实页复验待用户执行。
+
+#### 子项 V3.7.32 · Stadia 矢量样式源错配修复（L2）
+
+> 日志：[2026-11-29-stadia-vector-style-source-mismatch](../LLM_record/26-11/2026-11-29/2026-11-29-stadia-vector-style-source-mismatch.md)。
+
+**问题**：八条 Stadia 底图中 Alidade Bright / Outdoors / Stamen Terrain 不出图，Stamen Toner 样式错误；Watercolor 的官方样式实际是 raster 源，却被登记为 MVT。
+
+**根因**：`applyStyle()` 未显式指定 `source` 时选取样式中第一个矢量源；多源样式选中 `global_landcover_v1`，与瓦片 `openmaptiles` 源不匹配。Stamen 系列实际使用 `stamen-omt` 源，当前 URL 仍写 `openmaptiles`。
+
+**修复**：定义层新增 `styleSource`，贯通到 OL source 与样式适配器，并作为 `applyStyle({ source })` 的显式绑定；降级编译器按同源过滤。修正 Stamen 主源 URL；Watercolor 改回官方栅格 JPG 并迁至电子底图分类（id/order/preset 引用不变）。多源样式的附加 landcover / hillshade 暂不渲染，已记入日志遗留项。
+
+**验证**：远端八个 style JSON 与 `stamen-omt` TileJSON 已核查；`eslint` 0 错误；`vue-tsc --noEmit` exit 0；图层定义门禁 235 条连续、CheckStructureTree 770/770、CheckConfigRegistry 七项通过、CheckVueParadigm 73 组件通过。浏览器实页复验待用户执行。
+
+#### 子项 V3.7.31 · 底图浮层主题色面板与视觉规范对齐（L2）
+
+> 日志：[2026-11-29-layer-switcher-glass-redesign](../LLM_record/26-11/2026-11-29/2026-11-29-layer-switcher-glass-redesign.md)。
+
+**问题**：底图浮层配色与全站视觉语言割裂，面板/目录弹层/分组卡使用常驻 1px 描边违反视觉层次规范；触屏下自定义表单控件仅 32–34px；展开目录被右下角地图控件压盖；深色面板上标签与图标对比不足。
+
+**修复**：`layer-switcher` 回归主题底色 `var(--brand-primary-dark)`（绿/蓝主题自动联动），深底统一浅字白图标（标签 #f0f0f0、图标钮白/半透明白底、激活态白色内环、Cesium overlay 浅色），自定义瓦片卡改 `--bg-brand-light` 浅色分组；搜索输入与按钮合并为 #DDDDDD 一体化搜索条 + 渐变 CTA；面板与目录弹层 `border` 环状阴影化、分组卡去描边；触屏档加载按钮 40px、输入壳 44px、高级参数控件 40px；移动端面板收窄避让左上鹰眼图；目录展开时面板抬到 `--z-popover` 修复层叠遮挡。二次迭代：面板定宽 320px、HD 按钮归入控制钮组、目录搜索吸顶 + 选中项品牌色左标、触屏图标钮/搜索目标统一 40px。
+
+**验证**：`eslint` 0 错误；`vue-tsc --noEmit` exit 0；三门禁全通过；chrome-devtools 桌面 1440 / 触屏 390 两档核对计算样式与命中区（搜索 40px / 图标钮 40px / 输入壳 44px），截图确认默认、目录展开、自定义卡五态；真机复验待用户执行。
+
+**后续迭代**：移动端面板与左上鹰眼图等高（固定 125px，展开态用 `:has()` 自动增高），搜索 32 / 触发器 36 / 图标钮 36 三行压入；搜索条与底图选择器拼成一张白色卡片（细线分隔、聚焦独立浮起），图标行改为 HD 在左、图层/经纬线在右；窄屏选择器回显「底图」前缀（桌面由独立标签承担、不重复）；HD 激活色恢复 `#38BDF8`，标签/触发器字号恢复 14px、编号恢复纯绿无底片；修复 HD 钮独立占行导致的面板溢出；`MapContainer.vue` 比例尺窄屏纵向留白重排（顶部 16 / 底部 12 / 文字 -11），文字距顶 5.8、色条距底 12.8。移动端实测面板 242.4×125 无溢出、白卡无缝拼接；360px 窄屏选择器无溢出；桌面规则未动；真机复验待用户执行。
+
+#### 子项 V3.7.30 · 低频入口瘦身与精选条目对齐修复（L2）
+
+> 日志：[2026-11-28-low-frequency-entry-alignment-fix](../LLM_record/26-11/2026-11-28/2026-11-28-low-frequency-entry-alignment-fix.md)。
+
+**问题**：用户反馈高级参数入口仍太大（低频功能），且精选底图条目被「单独居中」，与其它分类左对齐不一致。
+
+**修复**：高级入口去掉徽标，说明移入 `title`，高度 40→30px（触屏 36px），字体/箭头/圆点同步缩小。精选条目的服务类型徽标原复用 `entry-coord-tag`（带 `margin-left:auto`），导致名称被挤到中间；拆出独立 `.entry-service-tag` 后恢复左对齐，坐标徽标仍右对齐。
+
+**验证**：`vue-tsc` 0 错误；静态核查 class 职责分离；`dist-preview3` 构建成功。精选对齐修复后未再截图（Not verified）。临时构建目录不应提交。
+
+#### 子项 V3.7.29 · 折叠入口视觉重构（L2）
+
+> 日志：[2026-11-28-ogc-advanced-summary-redesign](../LLM_record/26-11/2026-11-28/2026-11-28-ogc-advanced-summary-redesign.md)。
+
+**问题**：V3.7.28 的 summary 在真实地图顶栏下呈绿底绿字，对比度与层级不足；箭头缺少独立命中区与状态容器。
+
+**修复**：按 make-interfaces-feel-better 做 full review 后重构：中性白底卡片 + `--text-primary` 深色标题 + 中性徽标；24×24 独立箭头容器，hover/open 才少量使用品牌色；补 `:focus-visible` 2px 描边，精确限定过渡属性；内联网格样式迁入 scoped CSS。运行逻辑零变化。
+
+**验证**：`vue-tsc` 0 错误；结构树 770/770；Vite 构建成功；浏览器实机截图核对默认态与展开态均符合预期。临时构建目录 `dist-preview2/` 不应提交。
+
+#### 子项 V3.7.28 · 高级参数折叠入口 UI 重设计（L2）
+
+> 日志：[2026-11-28-ogc-advanced-summary-ui](../LLM_record/26-11/2026-11-28/2026-11-28-ogc-advanced-summary-ui.md)。
+
+**问题**：`<summary>` 入口缺少层级与可点击感，原生/旧图标状态不统一，hover/focus/open 反馈不足。
+
+**修复**：改为「品牌圆点 + 高级参数 + 仅特殊服务徽标 + ChevronDown」三段式；补 `:focus-visible` 描边、hover 浅底、open 态边框/背景、箭头 180° 旋转与按下 `scale: 0.96`；外 12px / 内 8px 同心圆角，触屏 44px 命中区；移除内联网格样式。运行逻辑与载荷零变化。
+
+**验证**：`vue-tsc` 0 错误；静态检查（无 `transition: all`、stroke 2、focus 环、触屏命中区）通过；浏览器逐态动画未回放（Not verified）。
+
+#### 子项 V3.7.27 · 自定义底图表单收敛（L2）
+
+> 日志：[2026-11-28-custom-service-ui-simplify](../LLM_record/26-11/2026-11-28/2026-11-28-custom-service-ui-simplify.md)。
+
+**问题**：V3.7.26 暴露 9 个 OGC 高级参数，普通用户实际只需 URL 与可选样式 URL，首屏认知负担过高。
+
+**修复**：默认只保留服务地址与样式地址输入框；高级参数收入 `<details>` 折叠区（默认关闭），文案改为「高级设置（仅特殊服务需要）」。保留全部自动探测与空值默认语义，运行逻辑零变化；局部样式沿用品牌变量与 150ms 精确属性过渡。
+
+**验证**：`vue-tsc` 0 错误；高级字段绑定与空值语义静态复核通过；浏览器逐态动画未回放（Not verified）。
+
+#### 子项 V3.7.26 · OGC 标准地图服务补齐（WMS / WMTS / MVT / XYZ，L3）
+
+> 方案：[2026-11-28-ogc-map-services-complete-plan](../TODO/2026-11-28-ogc-map-services-complete-plan.md)；日志：[2026-11-28-ogc-map-services-audit](../LLM_record/26-11/2026-11-28/2026-11-28-ogc-map-services-audit.md)。
+
+**问题**：WMTS preset 被压成 XYZ，未使用 TileMatrixSet；WMS 无 GetFeatureInfo，1.3.0 CRS 字段为死分支；MVT 未解析 TileJSON；XYZ 子域/maxZoom/TMS 处理不完整；目录与 Cesium 未按 `engines` 通用过滤。
+
+**修复**：
+1. 定义层补 OGC 元数据：WMS `crs/infoFormat/featureCount`、WMTS `capabilitiesUrl/tileMatrixSet/dimensions/yOriginTop`、MVT `tileJsonUrl/sourceLayer`，并加启动/脚本双重校验。
+2. OL 真 WMTS：`createWmtsSourceFromDefinition` 生成 tileGrid 与 `ol/source/WMTS`，支持 3857/4326 与显式矩阵集；不再把 preset 压成 XYZ。
+3. WMS `GetFeatureInfo`：支持 1.1.1 `X/Y` 与 1.3.0 `I/J`（EPSG:4326 轴序），从 Capabilities 解析输出格式，注册表 WMS 服务可点查。
+4. 元数据贯通：目录条目与 layer config 透传 `serviceType/engines/styleUrl/tileJsonUrl`，Cesium 用通用 `engines` 过滤；Cesium 自定义 WMTS 走原生 Provider。
+5. MVT TileJSON 通用解析、XYZ 子域展开与 maxZoom 贯通；Capabilities 加 TTL 与响应体上限。
+6. 结构化自定义服务表单（服务类型 / STYLES / VERSION / CRS / INFO_FORMAT / TileMatrixSet / Y 方案）；新增 Vitest 单测并接入 pre-check CI。
+
+**验证**：`vue-tsc` 0 错误；layer-definitions / basemap-catalog 门禁通过；`npm test` 3/3 通过；结构树/配置/跨域/后端路由门禁通过；平台红线 §11 未新增禁项。
+
+#### 子项 V3.7.25 · CARTO Basemaps 全量接入（7 栅格 + 6 矢量，L2）
+
+> 日志：[2026-11-28-carto-basemaps-full-integration](../LLM_record/26-11/2026-11-28/2026-11-28-carto-basemaps-full-integration.md)。V3.7.24 已被并发会话占用，按 §5 顺延。
+
+**问题**：既有 5 条 CARTO 栅格定义未带 key，缺 2 种官方栅格变体，且无 CARTO 矢量瓦片；原矢量条目误用 tileJSON 地址而非 MVT 模板，OL 无法加载。
+
+**修复**：按官方文档接入 7 种栅格 PNG + 6 种 MapLibre 矢量样式（用户确认 key 可明文写 URL）。矢量 URL 改用官方 tileJSON 解析出的版本化 MVT 模板 `v/20261118-01/.../{z}/{x}/{y}.mvt?key=…&style=…`，`styleUrl` 指向对应官方 style JSON。新增 8 个 CARTO 预设，定义数 196→203、预设数 177→182。
+
+**验证**：7 个栅格样例均 200 image/png；6 个 style JSON 均 200；MVT 样例 200 application/x-protobuf；`vue-tsc` 0 错误；`check:layer-definitions` OK（203，order 1..203）；`check:basemap-catalog` OK（182 presets）。
+
+#### 子项 V3.7.24 · 删除重复的 Google 标准电子(WGS) 预设（L2）
+
+> 日志：[2026-11-28-remove-duplicate-google-standard-wgs](../LLM_record/26-11/2026-11-28/2026-11-28-remove-duplicate-google-standard-wgs.md)。V3.7.23 已被同会话前一任务占用，顺延。
+
+**问题**：用户指出「19 谷歌电子地图」与「119 标准电子」重复。
+
+**根因**：两者同为 Google `lyrs=m` 标准电子样式；#119 的 WGS 纠偏能力已由 #161「Google标准电子(WGS)」覆盖，且 #119 的 stack 定义无其他引用。反之 #19 被语义规则（`tileIntentPresets.ts`）、意图兜底（`chatIntentFallback.ts`）与精选清单（`category-recommended.ts`）引用，不可删除。
+
+**修复**：删除 `vector_google_combo_standard_wgs_preset` 与 `vector_google_combo_standard_wgs` 定义（原 order 62）。门禁随即拦截：`vector_google_combo_standard_gcj` 按硬约束必须配有同 URL 的 WGS 派生版，故同组删除其预设（#118）与定义（原 order 61），避免留下孤立 GCJ 条目。其后定义 order 顺延恢复 1..196；预设护栏 179→177、Google 组合数 30→28（GCJ/WGS 各 15→14）；计数文档同步为 196 定义 / 177 预设。
+
+**契约变更**：预设数组顺序即 URL `l` 编号，删除点后编号前移一位。
+
+**验证**：见过程日志「测试方案」章节。
+
+#### 子项 V3.7.23 · Stadia 户外底图分类纠正（L2）
+
+> 日志：[2026-11-28-stadia-outdoors-category-fix](../LLM_record/26-11/2026-11-28/2026-11-28-stadia-outdoors-category-fix.md)。V3.7.22 已被同会话前一任务占用，顺延。
+
+**问题**：底图目录把「Stadia户外」归入地形底图，用户指出应为电子地图类。
+
+**根因**：源定义 `terrain_outdoors` 的 `catalogCategory` 显式写为 `terrain`；`taxonomy.ts` 地形正则含 `terrain`，该 id 以 `terrain_` 开头，缺省推断同样误判。
+
+**修复**：定义从 `category-terrain.ts` 迁入 `category-electronic.ts`（order 179 不变）并改 `catalogCategory: 'electronic'`；`CATEGORY_OVERRIDES` 精确覆盖 `terrain_outdoors[_preset]`，不删除全局 terrain 规则（Mapbox 户外等仍为地形）；结构树计数同步（地形 39→38、电子 117→118）。
+
+**验证**：见过程日志「测试方案」章节。
+
+#### 子项 V3.7.22 · 删除重复的 Google 山体阴影预设（L2）
+
+> 日志：[2026-11-28-remove-duplicate-google-hillshade-preset](../LLM_record/26-11/2026-11-28/2026-11-28-remove-duplicate-google-hillshade-preset.md)。V3.7.21 已被同会话前一任务占用，顺延。
+
+**问题**：「山体」与「PB山体阴影」两条目录项的 URL 完全相同。
+
+**根因**：两个预设 `terrain_google_preset` 与 `vector_google_combo_pb_hillshade_wgs_preset` 都指向同一个定义 `vector_google_combo_pb_hillshade_wgs`，属预设层重复登记；该定义还被另外两个组合预设引用，不能删定义。
+
+**修复**：删除泛化的 `terrain_google_preset`，保留 id 与 stack 对应、命名更精确的「PB山体阴影」；预设护栏 180→179；README 与两篇现行态架构文档计数同步。定义仍为 198 条，order 不变。
+
+**契约变更**：预设数组顺序即 URL `l` 编号，删除后其后预设编号前移一位。
+
+**验证**：见过程日志「测试方案」章节。
+
+#### 子项 V3.7.21 · 删除失效底图 USGS影像地形（L2）
+
+> 日志：[2026-11-28-remove-usgs-imagery-topo](../LLM_record/26-11/2026-11-28/2026-11-28-remove-usgs-imagery-topo.md)。V3.7.20 已被同会话前一任务占用，顺延。
+
+**问题**：用户反馈「USGS影像地形」底图已失效，要求删除。
+
+**修复**：删除 `imagery_usgs_topo` 定义（原 order 154）与 `imagery_usgs_topo_preset` 预设；其后 45 条定义 order 整体 -1，恢复 1..198 连续；预设数量护栏由 181 下调为 180；README、结构树、交接文档与两篇现行态架构文档的数量同步。USGS 影像 / USGS 地形图两条保留。
+
+**契约变更**：预设数组顺序即 URL `l` 参数编号，删除后其后的预设编号整体前移一位，历史 `?l=` 链接可能指向相邻底图。
+
+**验证**：见过程日志「测试方案」章节。
+
+#### 子项 V3.7.20 · Stamen 水彩底图分类纠正（L2）
+
+> 日志：[2026-11-28-stamen-watercolor-category-fix](../LLM_record/26-11/2026-11-28/2026-11-28-stamen-watercolor-category-fix.md)。V3.7.19 已被同会话前一任务占用，顺延。
+
+**问题**：底图目录把「Stamen水彩」及其预设归入影像底图，用户指出应为电子底图。
+
+**根因**：源定义 `theme_stamen_watercolor` 的 `catalogCategory` 显式写为 `imagery`，registry 优先采用该字段。`taxonomy.ts` 的推断规则对 `theme_` 前缀本就会返回 `electronic`，故无需新增覆盖。
+
+**修复**：定义从 `category-imagery.ts` 迁入 `category-electronic.ts`（order 145 不变）并改 `catalogCategory: 'electronic'`，与同系列 Stamen Toner 对齐；结构树计数同步（影像 30→29、电子 116→117）。
+
+**验证**：见过程日志「测试方案」章节。
+
+#### 子项 V3.7.19 · MapTiler 海洋底图分类纠正（L2）
+
+> 日志：[2026-11-28-maptiler-ocean-category-fix](../LLM_record/26-11/2026-11-28/2026-11-28-maptiler-ocean-category-fix.md)。V3.7.18 已被并发会话占用，按 Force_command §5 顺延。
+
+**问题**：底图目录中「MapTiler海洋」及其预设被归入影像底图；`ocean-v4` 实为电子专题样式，应归电子底图。
+
+**根因**：源定义 `theme_maptiler_ocean` 的 `catalogCategory` 显式写为 `imagery`（registry 优先采用）；`taxonomy.ts` 影像正则含 `ocean`，先于 `theme_` 电子规则命中，双重误判。
+
+**修复**：定义从 `category-imagery.ts` 迁入 `category-electronic.ts` 并改 `catalogCategory: 'electronic'`（order 144 不变）；新增 `CATEGORY_OVERRIDES` 精确覆盖 `theme_maptiler_ocean[_preset]`，保留 ESRI Ocean 等真影像的 ocean 规则；同步结构树分类条目计数（影像 31→30、电子 115→116）。
+
+**验证**：见过程日志「测试方案」章节。
+
+#### 子项 V3.7.18 · 架构文档按实际代码全量核对（L2）
+
+> 日志：[2026-11-28-architecture-docs-audit](../LLM_record/26-11/2026-11-28/2026-11-28-architecture-docs-audit.md)。V3.7.17 已被并发会话占用，按 Force_command §5 顺延。
+
+**问题**：24 篇现行态架构文档存在过时 SSOT（仍引用已删除的 `basemapConfig.ts` / `group-1~4.ts`）、错误数量（205 定义 / 92 预设 / 146 key）、相反流程（无 token 自动铸造游客）、过时能力（3D 不支持 GeoTIFF、Cesium 无可见性/透明度）与旧日期。
+
+**修复**：四组只读审计后原地回写现行态文档，`decisions/` 历史记录不改写。统一加 `V3.7.17 / 2026-11-29` 核对标记；`basemap-source-system.md` 按 `common/basemap` SSOT 全量重写；鉴权游客、3D GeoTIFF/CSV/TXT/WKT、Cesium 图层能力、Agent schema/提示词、配置键数、域名表、Node 22、下载节点、README 与三份 Guide 结构文档逐项对齐代码。
+
+**验证**：`vue-tsc` 0 错误；basemap-catalog 181 OK；layer-definitions 199 OK；结构树 769/769、配置登记、跨域依赖、平台红线 9 全绿。
+
+#### 子项 V3.7.17 · 聊天空回复字面 HTML 标签泄漏修复（L2）
+
+**问题**：用户实机截图显示，AI 助手空回复气泡把 `<p>（未返回有效内容）</p>` 当作字面文本展示，思考过程块正常。
+
+**根因**：`useMarkdownRenderer.ts` 的 `sanitizeHtml()` 在 DOMPurify 未就绪 / 动态 import 失败时走 fail-closed 转义兜底，但传入的是 `marked.parse()` 已生成的 HTML（`<p>…</p>`），导致结构标签被转义为可见字符。
+
+**修复**：`sanitizeHtml(html, plainFallback?)` 降级时改传原始纯文本重新转义；marked 回答路径与 think 路径均传入原文。不降低 XSS 防护级别，仍不放行未消毒 HTML。
+
+**验证**：见 [过程日志](../LLM_record/26-11/2026-11-28/2026-11-28-chat-empty-reply-html-leak.md)。
+
 ### V3.7.16 (2026-11-28) — 底图定义层重构与暂存区批次统一（本批统一版本，L3）
 
-> **版本归并说明**：按用户明确指令，本批 V3.7.17–V3.7.39 共 23 个内部迭代号统一归并至 **V3.7.16**；过程日志保留原文件名与内容不迁移、不改写，仅作为追溯链。V3.7.16 曾作为 V3.7.15 批的内部号，但其「废弃」语义仅限上一批；本批依用户指令复用为正式统一版本号。方案与日志见条目末尾链接。
+> **历史归并说明**：上一批（V3.7.16）曾把当时的内部号 V3.7.17–V3.7.39 归并至 V3.7.16；本批依用户新指令以 **V3.7.17** 为唯一统一版本，与此历史结论不冲突。
 
-**问题**：暂存区积累 24 次不规范迭代：底图定义散落 OL 域且 URL 与工厂双写，OL/Cesium 元数据两份副本；目录分类靠位置规则推断；纠偏/代理与原始版本大量缺失；鉴权与在线镜像存在匿名通道与幽灵会话；多次 code review 发现重复 id、坐标系误标与启动校验漏洞；版本与文档被拆成 V3.7.17–39 共 23 个中间号，不符合单批单版本要求。
+**问题**：暂存区积累 24 次不规范迭代：底图定义散落 OL 域且 URL 与工厂双写，OL/Cesium 元数据两份副本；目录分类靠位置规则推断；纠偏/代理与原始版本大量缺失；鉴权与在线镜像存在匿名通道与幽灵会话；多次 code review 发现重复 id、坐标系误标与启动校验漏洞；版本与文档曾被拆成多个中间号（历史批次问题，本批已按用户指令统一为 V3.7.17）。
 
 **统一修复**：
 

@@ -104,15 +104,13 @@ function readShareFlagFromRoute(route: RouteLocationNormalized) {
 
     if (typeof window === 'undefined') return false;
 
-    const hash = String(window.location.hash || '');
-    const queryStart = hash.indexOf('?');
-    const hashParams =
-        queryStart >= 0 ? new URLSearchParams(hash.slice(queryStart + 1)) : new URLSearchParams();
+    // hash 内的查询参数已由 vue-router 解析进 route.query；此处再读 window.location.hash
+    // 会在守卫重定向期间读到尚未更新的旧分享 URL（s=1），导致反复签发/重定向。
+    // 仅保留 hash 外层 search 的兜底（兼容 ?s=1#/home 形式）。
     const searchParams = new URLSearchParams(
         String(window.location.search || '').replace(/^\?/, ''),
     );
-
-    const shareFlag = hashParams.get('s') ?? searchParams.get('s');
+    const shareFlag = searchParams.get('s');
     return normalizeBinaryFlag(shareFlag, '0') === '1';
 }
 
@@ -132,9 +130,10 @@ function cacheRoutePositionCode(route: RouteLocationNormalized) {
 
 router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormalized) => {
     const requiresAuth = !!to.meta?.requiresAuth;
-    const shareModeEnabled = readShareFlagFromRoute(to);
-    const shouldCheckAuth = (requiresAuth || to.name === 'register') && !to.meta?.skipAuthCheck;
     const isHomeRoute = to.name === 'home';
+    // 分享模式仅对 /home 生效：避免重定向到 /register 期间仍按旧 URL 的 s=1 反复注入。
+    const shareModeEnabled = isHomeRoute && readShareFlagFromRoute(to);
+    const shouldCheckAuth = (requiresAuth || to.name === 'register') && !to.meta?.skipAuthCheck;
     let shouldRelayLoadingToHome = false;
 
     const urlParamStore = useUrlParamStore();

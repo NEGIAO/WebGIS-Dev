@@ -5,8 +5,9 @@
  */
 
 import WMTS, { optionsFromCapabilities } from 'ol/source/WMTS';
+import WMTSGrid from 'ol/tilegrid/WMTS';
 import WMTSCapabilities from 'ol/format/WMTSCapabilities';
-import { DEFAULT_WMTS_VERSION, type AutoTileSourceResult, type NonStandardXYZAdapter } from './types';
+import { DEFAULT_WMTS_VERSION, type AutoTileSourceResult, type NonStandardXYZAdapter, type TileSourceLike } from './types';
 import {
     parseUrlSafe,
     getSearchParamCaseInsensitive,
@@ -16,6 +17,7 @@ import {
 } from './urlUtils';
 import { prioritizeTileSourceRequest, buildRequestProxyUrl } from './tileLifecycle';
 import { createXYZSourceFromUrl } from './xyzSource';
+import type { TileLayerDefinition } from '@common/basemap/definitions/types';
 
 export function detectWmtsByUrl(urlObj: URL): boolean {
     const service = getSearchParamCaseInsensitive(urlObj, 'SERVICE').toUpperCase();
@@ -197,4 +199,85 @@ export async function createWmtsSourceStrict(
         kind: 'wmts',
         detail: `WMTS 模板: ${layerId}`,
     };
+}
+
+/**
+ * 由定义层 wmts 元数据构造真正的 ol/source/WMTS（不再把 WMTS 压成 XYZ）。
+ *
+ * - 标准矩阵集：GoogleMapsCompatible/EPSG:3857、EPSG:4326 直接生成 tileGrid。
+ * - 非标准矩阵集：定义中显式提供 tileMatrixSet（resolutions/matrixIds/origin）时按之构造。
+ * - URL 模板：{z}/{y}/{x} 归一化为 WMTS 的 {TileMatrix}/{TileRow}/{TileCol}。
+ */
+export function createWmtsSourceFromDefinition(
+    rawUrl: string,
+    wmts: NonNullable<TileLayerDefinition['wmts']>,
+    maxZoom = 20,
+): TileSourceLike {
+    const explicit = wmts.tileMatrixSet;
+    const is3857 = /3857|900913|googlemapscompatible/i.test(`${wmts.matrixSet} ${explicit?.crs || ''}`);
+    const is4326 = /4326/i.test(`${wmts.matrixSet} ${explicit?.crs || ''}`);
+    const levelCount = explicit ? explicit.resolutions.length : Math.max(1, Math.min(maxZoom, 22) + 1);
+
+    let matrixIds: string[];
+    let resolutions: number[];
+    let origin: [number, number];
+    let tileSize: [number, number];
+
+    if (explicit) {
+        matrixIds = explicit.matrixIds;
+        resolutions = explicit.resolutions;
+        origin = explicit.origin;
+        tileSize = explicit.tileSize || [256, 256];
+    } else if (is3857) {
+        matrixIds = Array.from({ length: levelCount }, (_, z) => String(z));
+        resolutions = Array.from({ length: levelCount }, (_, z) => 156543.03392804097 / 2 ** z);
+        origin = [20037508.342789244, 20037508.342789244];
+        tileSize = [256, 256];
+    } else if (is4326) {
+        matrixIds = Array.from({ length: levelCount }, (_, z) => String(z));
+        resolutions = Array.from({ length: levelCount }, (_, z) => 180 / 2 ** z);
+        origin = [0, 90];
+        tileSize = [256, 256];
+    } else {
+        // 未知矩阵集不猜测 scale，退化为标准 3857 网格，但保留原 matrixSet id。
+        console.warn(`[WMTS] 未知矩阵集 ${wmts.matrixSet}；按标准 3857 网格近似，建议补 tileMatrixSet 元数据。`);
+        matrixIds = Array.from({ length: levelCount }, (_, z) => String(z));
+        resolutions = Array.from({ length: levelCount }, (_, z) => 156543.03392804097 / 2 ** z);
+        origin = [20037508.342789244, 20037508.342789244];
+        tileSize = [256, 256];
+    }
+
+    const sourceUrl = String(rawUrl || '');
+    // V3.7.17：KVP 端点由 ol/source/WMTS 追加 GetTile 参数，URL 里不能残留
+    // {TileMatrix}/{TileRow}/{TileCol} 字面量；REST 端点才需要保留模板占位符。
+    const isKvp = /SERVICE\s*=\s*WMTS|REQUEST\s*=\s*GetTile/i.test(sourceUrl);
+    let template: string;
+    if (isKvp) {
+        const [base, query = ''] = sourceUrl.split('?');
+        const kept = new URLSearchParams(query);
+        ['SERVICE', 'REQUEST', 'VERSION', 'LAYER', 'STYLE', 'TILEMATRIXSET', 'FORMAT',
+            'TILEMATRIX', 'TILEROW', 'TILECOL'].forEach((key) => kept.delete(key));
+        template = kept.toString() ? `${base}?${kept.toString()}` : base;
+    } else {
+        template = sourceUrl
+            .replace(/\{z\}/gi, '{TileMatrix}')
+            .replace(/\{y\}/gi, '{TileRow}')
+            .replace(/\{x\}/gi, '{TileCol}');
+    }
+
+    const projection = is4326 ? 'EPSG:4326' : 'EPSG:3857';
+    const source = new WMTS({
+        url: template,
+        requestEncoding: isKvp ? 'KVP' : 'REST',
+        layer: wmts.layer,
+        style: wmts.style,
+        matrixSet: wmts.matrixSet,
+        format: wmts.format,
+        version: wmts.version || DEFAULT_WMTS_VERSION,
+        projection,
+        tileGrid: new WMTSGrid({ origin, resolutions, matrixIds, tileSize }),
+        zDirection: -1,
+        ...(wmts.dimensions ? { dimensions: wmts.dimensions } : {}),
+    });
+    return prioritizeTileSourceRequest(source);
 }

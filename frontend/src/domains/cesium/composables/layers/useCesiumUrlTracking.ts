@@ -13,6 +13,7 @@ import {
     encodeCesiumPoseState,
 } from '@common/url-state/crypto';
 import { getCurrentQuerySnapshot, readQueryValue as readQueryFromSnapshot } from '@common/url-state/urlQueryReader';
+import { createQuerySyncScheduler } from '@common/url-state/querySyncScheduler';
 import { isSearchOnlyQueryKey } from '@common/url-state/urlParamSanitizer';
 import { normalizeLocationFlag } from '@common/utils/normalize';
 import { URL_LAYER_OPTIONS } from '@common/basemap/basemapOptions';
@@ -82,9 +83,18 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
     const route = useRoute();
     const router = useRouter();
     let removeMoveEndListener: any = null;
+    let removeChangeEventListener: any = null;
+
+    // camera.changed 在推进过程中每帧触发；调度器按 ≤150ms 节流写 URL，
+    // 既避免 history.replaceState 被浏览器限流，也防止 3D→2D 静默同步风暴
+    // （重的 view-sync 载荷仍只在 moveEnd 时发出）。
+    const cameraUrlSyncScheduler = createQuerySyncScheduler<{
+        activePresetId?: any;
+        emitViewSync: boolean;
+    }>((payload) => syncCameraViewToUrl(payload));
 
     function readQueryValue(key: any) {
-        return readQueryFromSnapshot(key, route.query);
+        return readQueryFromSnapshot(key, readLocationQuerySnapshot());
     }
 
     /**
@@ -201,7 +211,7 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
     /** Restore basemap identity from numeric l; layerId is legacy read compatibility only. */
     function restoreBasemapFromUrl() {
         const selection = deserializeBasemapSelection(
-            getCurrentQuerySnapshot(route.query),
+            readLocationQuerySnapshot(),
             (index) => getBasemapUrlMapping().getLayerIdByIndex(index),
         );
         if (!selection?.id) return null;
@@ -209,31 +219,55 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
         return selection;
     }
 
-    /** Bind camera moveEnd; URL writes explicitly remove the legacy customUrl field. */
+    /**
+     * 绑定相机变化：camera.changed 逐帧写 URL，moveEnd 立即落定最终状态并同步隐藏的 OL 视图。
+     * 两者共用帧合并调度器，避免重复写入。
+     */
     function bindCameraViewSync({ initialSync = false, getActivePresetId }: { initialSync?: boolean; getActivePresetId?: () => any } = {}) {
         const camera = getCamera();
         if (!camera?.moveEnd || removeMoveEndListener) return;
-        removeMoveEndListener = camera.moveEnd.addEventListener(() => {
-            syncCameraViewToUrl({ activePresetId: getActivePresetId?.() });
-        });
+
+        const handleCameraChange = () => {
+            cameraUrlSyncScheduler.request({
+                activePresetId: getActivePresetId?.(),
+                emitViewSync: false,
+            });
+        };
+        const handleMoveEnd = () => {
+            cameraUrlSyncScheduler.cancel();
+            const wrote = syncCameraViewToUrl({
+                activePresetId: getActivePresetId?.(),
+                emitViewSync: true,
+            });
+            if (wrote) cameraUrlSyncScheduler.markWritten();
+        };
+
+        if (camera.changed?.addEventListener) {
+            removeChangeEventListener = camera.changed.addEventListener(handleCameraChange);
+        }
+        removeMoveEndListener = camera.moveEnd.addEventListener(handleMoveEnd);
+
         if (initialSync) {
-            syncCameraViewToUrl({ activePresetId: getActivePresetId?.() });
+            syncCameraViewToUrl({ activePresetId: getActivePresetId?.(), emitViewSync: true });
         }
     }
 
     function cleanupCameraViewSync() {
+        if (typeof removeChangeEventListener === 'function') removeChangeEventListener();
         if (typeof removeMoveEndListener === 'function') removeMoveEndListener();
+        removeChangeEventListener = null;
         removeMoveEndListener = null;
+        cameraUrlSyncScheduler.cancel();
     }
 
     /** 将 Cesium 相机姿态和当前底图选择写回 URL。 */
-    function syncCameraViewToUrl({ activePresetId }: { activePresetId?: any } = {}) {
+    function syncCameraViewToUrl({ activePresetId, emitViewSync = true }: { activePresetId?: any; emitViewSync?: boolean } = {}): boolean {
         const Cesium = getCesium?.();
         const camera = getCamera();
-        if (!Cesium || !camera?.position) return;
+        if (!Cesium || !camera?.position) return false;
 
         const cartographic = Cesium.Cartographic.fromCartesian(camera.position);
-        if (!cartographic) return;
+        if (!cartographic) return false;
 
         const lng = Cesium.Math.toDegrees(cartographic.longitude);
         const lat = Cesium.Math.toDegrees(cartographic.latitude);
@@ -241,11 +275,11 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
         const heading = Cesium.Math.toDegrees(Number(camera.heading) || 0);
         const pitch = Cesium.Math.toDegrees(Number(camera.pitch) || 0);
         const roll = Cesium.Math.toDegrees(Number(camera.roll) || 0);
-        if (!Number.isFinite(lng) || !Number.isFinite(lat) || !Number.isFinite(height)) return;
+        if (!Number.isFinite(lng) || !Number.isFinite(lat) || !Number.isFinite(height)) return false;
 
         const safeHeight = Math.max(MIN_CAMERA_HEIGHT, height);
         const encodedCameraView = encodeCesiumPoseState({ heading, pitch, roll });
-        if (!encodedCameraView || encodedCameraView === '0') return;
+        if (!encodedCameraView || encodedCameraView === '0') return false;
 
         const nextQuery: { view: string; cv: string; lng: string; lat: string; z: string; layerId: string; customUrl: string; l?: any } = {
             view: MAP_VIEW_CESIUM,
@@ -263,11 +297,14 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
             if (urlLayerNumber !== null) nextQuery.l = String(urlLayerNumber);
         }
 
-        replaceUrlQuery(nextQuery);
-        onCameraViewSync?.({
-            view: MAP_VIEW_CESIUM,
-            camera: { lng, lat, height: safeHeight, heading, pitch, roll },
-        });
+        const wrote = replaceUrlQuery(nextQuery);
+        if (emitViewSync) {
+            onCameraViewSync?.({
+                view: MAP_VIEW_CESIUM,
+                camera: { lng, lat, height: safeHeight, heading, pitch, roll },
+            });
+        }
+        return wrote;
     }
 
     function getCamera() {
@@ -292,7 +329,7 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
      * 使用 router.replace 统一写入 URL（与 OL 侧 useMapState 保持一致）。
      * 不使用 window.history.replaceState 以避免 route.query 与实际 hash 分裂。
      */
-    function replaceUrlQuery(nextQuery: any) {
+    function replaceUrlQuery(nextQuery: any): boolean {
         const mergedQuery: Record<string, any> = {
             ...readLocationQuerySnapshot(),
             ...nextQuery,
@@ -311,11 +348,12 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
         });
 
         const currentSnapshot = readLocationQuerySnapshot();
-        if (isSameQuerySnapshot(currentSnapshot, mergedQuery)) return;
+        if (isSameQuerySnapshot(currentSnapshot, mergedQuery)) return false;
 
         void router
             .replace({ path: route.path || '/home', query: mergedQuery })
             .catch(() => {});
+        return true;
     }
 
     return {

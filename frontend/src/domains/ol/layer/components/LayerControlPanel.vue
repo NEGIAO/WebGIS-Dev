@@ -1,5 +1,8 @@
 <template>
-    <div class="layer-switcher">
+    <div
+        class="layer-switcher"
+        :class="{ 'dropdown-open': isSelectDropdownOpen }"
+    >
         <LocationSearch
             :fetcher="fetchLocationResults"
             :services="serviceOptions"
@@ -11,27 +14,33 @@
         <div class="main-row">
             <div class="layer-label-row">
                 <span class="layer-label">底图</span>
-                <button
-                    type="button"
-                    class="icon-toggle"
-                    :class="{ 'hd-on': tileHDRendering }"
-                    title="高清渲染：开启后请求上一瓦片层级并缩小渲染，牺牲性能与流量换取清晰度。"
-                    @click.stop="onToggleHD"
-                >
-                    <ImageIcon
-                        :size="16"
-                        :stroke-width="2"
-                    />
-                </button>
             </div>
 
+            <button
+                type="button"
+                class="icon-toggle"
+                :class="{ 'hd-on': tileHDRendering }"
+                title="高清渲染：开启后请求上一瓦片层级并缩小渲染，牺牲性能与流量换取清晰度。"
+                @click.stop="onToggleHD"
+            >
+                <ImageIcon
+                    :size="16"
+                    :stroke-width="2"
+                />
+            </button>
             <div
                 ref="customSelectRef"
                 class="custom-select-container"
                 @click="toggleSelectDropdown"
             >
                 <div class="custom-select-trigger">
-                    <span class="preset-label-text"><span class="preset-index">{{ currentLayerLabel.split(' ')[0] }}</span> <span class="preset-name">{{ currentLayerLabel.slice(currentLayerLabel.indexOf(' ') + 1) }}</span></span>
+                    <span class="preset-prefix">底图</span>
+                    <span
+                        class="preset-divider"
+                        aria-hidden="true"
+                    ></span>
+                    <span class="preset-label-text"><span class="preset-index">{{ currentLayerLabel.split(' ')[0]
+                            }}</span> <span class="preset-name">{{ currentLayerLabel.slice(currentLayerLabel.indexOf(' ') + 1) }}</span></span>
                     <ChevronDown
                         class="dropdown-arrow"
                         :class="{ 'arrow-up': isSelectDropdownOpen }"
@@ -39,125 +48,167 @@
                         :stroke-width="2.2"
                     />
                 </div>
-            <div v-show="isSelectDropdownOpen" class="custom-select-dropdown">
-                <!-- V3.7.16 修复：搜索栏整块阻断点击冒泡——容器上的 toggleSelectDropdown
-                 * 会把「点击输入框」误判为开关下拉，导致输入框一点就收起、来不及输入 -->
                 <div
-                    class="catalog-search-bar"
-                    @click.stop
-                    @mousedown.stop
+                    v-show="isSelectDropdownOpen"
+                    class="custom-select-dropdown"
                 >
-                    <SearchIcon
-                        :size="14"
-                        :stroke-width="2"
-                    />
-                    <input
-                        v-model="basemapQuery"
-                        class="catalog-search-input"
-                        placeholder="搜索编号 / ID / 名称 / 服务商 / 坐标系"
-                    />
-                    <button
-                        v-if="isSearchActive"
-                        type="button"
-                        class="close-search-btn"
-                        aria-label="清空搜索"
-                        @click.stop="basemapQuery = ''"
-                    >
-                        <X
-                            :size="13"
-                            :stroke-width="2.2"
-                        />
-                    </button>
-                </div>
-
-                <template v-if="isSearchActive">
-                    <div v-if="!searchResults.length" class="history-empty">没有匹配的底图</div>
+                    <!-- V3.7.16 修复：搜索栏整块阻断点击冒泡——容器上的 toggleSelectDropdown
+                 * 会把「点击输入框」误判为开关下拉，导致输入框一点就收起、来不及输入 -->
                     <div
-                        v-for="entry in searchResults"
-                        :key="`${entry.id}:${entry.customUrl || ''}`"
-                        class="custom-select-option catalog-result"
-                        :class="{ selected: entry.customUrl ? entry.customUrl === customMapUrl : entry.id === selectedLayer }"
-                        :title="entryTitle(entry)"
-                        @click.stop="selectCatalogEntry(entry)"
+                        class="catalog-search-bar"
+                        @click.stop
+                        @mousedown.stop
                     >
-                        <span class="preset-index">{{ entry.number || '—' }}</span>
-                        <span v-if="entry.proxied" class="entry-proxy-tag" title="经 VPS 瓦片代理（纠偏/代理转发）">proxy</span>
-                        <span class="preset-name">{{ entry.label }}</span>
-                        <span class="catalog-crumb">{{ categoryLabel(entry.category) }} / {{ entry.provider }} / {{ coordLabel(entry.coord) }}</span>
-                    </div>
-                </template>
-
-                <template v-else>
-                    <div v-for="cat in catalogTree" :key="cat.category" class="catalog-category-group">
+                        <SearchIcon
+                            :size="14"
+                            :stroke-width="2"
+                        />
+                        <input
+                            v-model="basemapQuery"
+                            class="catalog-search-input"
+                            placeholder="搜索编号 / ID / 名称 / 服务商 / 坐标系"
+                        />
                         <button
+                            v-if="isSearchActive"
                             type="button"
-                            class="history-year-toggle catalog-category-toggle"
-                            @click.stop="cat.category === 'service' ? activateCustomBasemap() : toggleCategory(cat.category)"
+                            class="close-search-btn"
+                            aria-label="清空搜索"
+                            @click.stop="basemapQuery = ''"
                         >
-                            <span class="catalog-heading"><span class="catalog-ordinal-l1">{{ categoryOrdinal(cat.category) }}</span>{{ categoryLabel(cat.category) }}<span v-if="cat.category !== 'service'" class="catalog-count">{{ categoryEntryCount(cat) }}</span></span>
-                            <ChevronRight
-                                v-if="cat.category !== 'service'"
-                                class="year-chevron"
-                                :class="{ open: isCategoryOpen(cat.category) }"
-                                :size="14"
+                            <X
+                                :size="13"
                                 :stroke-width="2.2"
                             />
-                            <span v-else class="catalog-trigger-chip">输入 URL →</span>
                         </button>
-                        <template v-if="cat.category !== 'service' && isCategoryOpen(cat.category)">
-                            <template v-if="cat.category === 'recommended'">
-                                <div
-                                    v-for="entry in cat.entries || []"
-                                    :key="entry.id"
-                                    class="custom-select-option history-option catalog-entry"
-                                    :class="{ selected: entry.id === selectedLayer }"
-                                    :title="entryTitle(entry)"
-                                    @click.stop="selectCatalogEntry(entry)"
-                                >
-                                    <span class="preset-index">{{ entry.number }}</span>
-                                    <span v-if="entry.proxied" class="entry-proxy-tag" title="经 VPS 瓦片代理（纠偏/代理转发）">proxy</span>
-                                    <span class="preset-name">{{ entry.label }}</span>
-                                    <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
-                                </div>
-                            </template>
-                            <template v-else>
-                                <div v-for="prov in cat.providers" :key="prov.provider" class="combo-provider-group">
-                                    <button
-                                        type="button"
-                                        class="history-year-toggle combo-provider-toggle"
-                                        @click.stop="toggleProvider(cat.category, prov.provider)"
-                                    >
-                                        <span class="catalog-heading"><span class="catalog-ordinal-l2">{{ providerOrdinal(cat.category, prov.provider) }}</span>{{ prov.provider }}<span class="catalog-count">{{ providerEntryCount(prov) }}</span></span>
-                                        <ChevronRight
-                                            class="year-chevron"
-                                            :class="{ open: isProviderOpen(cat.category, prov.provider) }"
-                                            :size="13"
-                                            :stroke-width="2.2"
-                                        />
-                                    </button>
-                                    <template v-if="isProviderOpen(cat.category, prov.provider)">
-                                        <!-- V3.7.16：第三级坐标目录已整体移除，条目平铺在服务商层，坐标由条目徽标承载 -->
-                                        <div
-                                            v-for="entry in prov.entries"
-                                            :key="`${entry.id}:${entry.customUrl || ''}`"
-                                            class="custom-select-option history-option catalog-entry"
-                                            :class="{ selected: entry.customUrl ? entry.customUrl === customMapUrl : entry.id === selectedLayer }"
-                                            :title="entryTitle(entry)"
-                                            @click.stop="selectCatalogEntry(entry)"
-                                        >
-                                            <span class="preset-index">{{ entry.number || '—' }}</span>
-                                            <span v-if="entry.proxied" class="entry-proxy-tag" title="经 VPS 瓦片代理（纠偏/代理转发）">proxy</span>
-                                            <span class="preset-name">{{ entry.label }}</span>
-                                            <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
-                                        </div>
-                                    </template>
-                                </div>
-                            </template>
-                        </template>
                     </div>
-                </template>
+
+                    <template v-if="isSearchActive">
+                        <div
+                            v-if="!searchResults.length"
+                            class="history-empty"
+                        >没有匹配的底图</div>
+                        <div
+                            v-for="entry in searchResults"
+                            :key="`${entry.id}:${entry.customUrl || ''}`"
+                            class="custom-select-option catalog-result"
+                            :class="{ selected: entry.customUrl ? entry.customUrl === customMapUrl : entry.id === selectedLayer }"
+                            :title="entryTitle(entry)"
+                            @click.stop="selectCatalogEntry(entry)"
+                        >
+                            <span class="preset-index">{{ entry.number || '—' }}</span>
+                            <span
+                                v-if="entry.proxied"
+                                class="entry-proxy-tag"
+                                title="经 VPS 瓦片代理（纠偏/代理转发）"
+                            >proxy</span>
+                            <span class="preset-name">{{ entry.label }}</span>
+                            <span class="catalog-crumb">{{ categoryLabel(entry.category) }} / {{ entry.provider }} / {{
+                                coordLabel(entry.coord) }}</span>
+                        </div>
+                    </template>
+
+                    <template v-else>
+                        <div
+                            v-for="cat in catalogTree"
+                            :key="cat.category"
+                            class="catalog-category-group"
+                        >
+                            <button
+                                type="button"
+                                class="history-year-toggle catalog-category-toggle"
+                                @click.stop="cat.category === 'service' ? activateCustomBasemap() : toggleCategory(cat.category)"
+                            >
+                                <span class="catalog-heading"><span class="catalog-ordinal-l1">{{
+                                        categoryOrdinal(cat.category) }}</span>{{ categoryLabel(cat.category) }}<span
+                                        v-if="cat.category !== 'service'"
+                                        class="catalog-count"
+                                    >{{ categoryEntryCount(cat) }}</span></span>
+                                <ChevronRight
+                                    v-if="cat.category !== 'service'"
+                                    class="year-chevron"
+                                    :class="{ open: isCategoryOpen(cat.category) }"
+                                    :size="14"
+                                    :stroke-width="2.2"
+                                />
+                                <span
+                                    v-else
+                                    class="catalog-trigger-chip"
+                                >输入 URL →</span>
+                            </button>
+                            <template v-if="cat.category !== 'service' && isCategoryOpen(cat.category)">
+                                <template v-if="cat.category === 'recommended'">
+                                    <div
+                                        v-for="entry in cat.entries || []"
+                                        :key="entry.id"
+                                        class="custom-select-option history-option catalog-entry"
+                                        :class="{ selected: entry.id === selectedLayer }"
+                                        :title="entryTitle(entry)"
+                                        @click.stop="selectCatalogEntry(entry)"
+                                    >
+                                        <span class="preset-index">{{ entry.number }}</span>
+                                        <span
+                                            v-if="entry.proxied"
+                                            class="entry-proxy-tag"
+                                            title="经 VPS 瓦片代理（纠偏/代理转发）"
+                                        >proxy</span>
+                                        <span
+                                            v-if="entry.serviceType"
+                                            class="entry-service-tag"
+                                            :title="`服务类型：${entry.serviceType}`"
+                                        >{{ entry.serviceType.toUpperCase() }}</span>
+                                        <span class="preset-name">{{ entry.label }}</span>
+                                        <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
+                                    </div>
+                                </template>
+                                <template v-else>
+                                    <div
+                                        v-for="prov in cat.providers"
+                                        :key="prov.provider"
+                                        class="combo-provider-group"
+                                    >
+                                        <button
+                                            type="button"
+                                            class="history-year-toggle combo-provider-toggle"
+                                            @click.stop="toggleProvider(cat.category, prov.provider)"
+                                        >
+                                            <span class="catalog-heading"><span class="catalog-ordinal-l2">{{
+                                                    providerOrdinal(cat.category, prov.provider) }}</span>{{
+                                                prov.provider }}<span class="catalog-count">{{ providerEntryCount(prov)
+                                                    }}</span></span>
+                                            <ChevronRight
+                                                class="year-chevron"
+                                                :class="{ open: isProviderOpen(cat.category, prov.provider) }"
+                                                :size="13"
+                                                :stroke-width="2.2"
+                                            />
+                                        </button>
+                                        <template v-if="isProviderOpen(cat.category, prov.provider)">
+                                            <!-- V3.7.16：第三级坐标目录已整体移除，条目平铺在服务商层，坐标由条目徽标承载 -->
+                                            <div
+                                                v-for="entry in prov.entries"
+                                                :key="`${entry.id}:${entry.customUrl || ''}`"
+                                                class="custom-select-option history-option catalog-entry"
+                                                :class="{ selected: entry.customUrl ? entry.customUrl === customMapUrl : entry.id === selectedLayer }"
+                                                :title="entryTitle(entry)"
+                                                @click.stop="selectCatalogEntry(entry)"
+                                            >
+                                                <span class="preset-index">{{ entry.number || '—' }}</span>
+                                                <span
+                                                    v-if="entry.proxied"
+                                                    class="entry-proxy-tag"
+                                                    title="经 VPS 瓦片代理（纠偏/代理转发）"
+                                                >proxy</span>
+                                                <span class="preset-name">{{ entry.label }}</span>
+                                                <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </template>
+                            </template>
+                        </div>
+                    </template>
+                </div>
             </div>
-        </div>
 
             <div
                 v-if="engine === 'ol'"
@@ -172,7 +223,6 @@
                     <Layers
                         :size="16"
                         :stroke-width="1.9"
-                        :color="'white'"
                     />
                 </button>
                 <button
@@ -225,58 +275,213 @@
             v-if="selectedLayer === 'custom'"
             class="custom-url-wrapper"
         >
-            <input
-                v-model="customUrlInput"
-                class="custom-url-input"
-                placeholder="支持 XYZ / WMS / WMTS / 矢量切片 URL"
-            />
-            <input
-                v-model="customStyleUrlInput"
-                class="custom-url-input"
-                placeholder="MapLibre 样式 URL（矢量切片可选）"
-            />
-            <button
-                class="custom-url-btn"
-                title="加载"
-                @click="submitCustomUrl"
-            >
-                <Check
-                    :size="16"
-                    :stroke-width="2.4"
-                />
-            </button>
-        </div>
-        <div
-            v-if="selectedLayer === 'custom' && detectedServiceInfo"
-            class="detected-format-hint"
-        >
-            已识别: {{ detectedServiceInfo.name }}
-        </div>
+            <div class="custom-url-head">
+                <span class="custom-url-head-title">
+                    <Link2
+                        :size="12"
+                        :stroke-width="2.2"
+                    />
+                    自定义瓦片服务
+                </span>
+                <span class="custom-url-head-badge">自动识别</span>
+            </div>
 
-        <!-- WMS / WMTS 图层选择器：输入服务地址后自动枚举可选图层 -->
-        <div
-            v-if="selectedLayer === 'custom' && (wmsLayersLoading || wmsLayerOptions.length)"
-            class="wms-layer-picker"
-        >
-            <label class="wms-layer-label">{{ detectedServiceInfo?.kind === 'wmts' ? 'WMTS 图层' : 'WMS 图层' }}<span
-                v-if="wmsLayersLoading"
-                class="wms-layer-loading"
-            >（枚举中…）</span></label>
-            <select
-                v-if="!wmsLayersLoading && wmsLayerOptions.length"
-                v-model="selectedWmsLayer"
-                class="wms-layer-select"
-                @change="onWmsLayerChange"
-            >
-                <option
-                    v-for="option in wmsLayerOptions"
-                    :key="option.name"
-                    :value="option.name"
-                    :title="option.path || option.title"
+            <div class="custom-url-field">
+                <label
+                    class="custom-field-label"
+                    for="custom-tile-url"
+                >瓦片地址</label>
+                <div class="custom-input-shell">
+                    <Globe2
+                        class="custom-input-icon"
+                        :size="13"
+                        :stroke-width="2"
+                    />
+                    <input
+                        id="custom-tile-url"
+                        v-model="customUrlInput"
+                        class="custom-url-input"
+                        type="text"
+                        inputmode="url"
+                        spellcheck="false"
+                        placeholder="XYZ / WMS / WMTS / MVT 服务地址"
+                        @keyup.enter="submitCustomUrl"
+                    />
+                    <button
+                        class="custom-url-btn"
+                        type="button"
+                        title="加载瓦片服务"
+                        @click="submitCustomUrl"
+                    >
+                        <Check
+                            :size="13"
+                            :stroke-width="2.6"
+                        />
+                        <span>加载</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="custom-url-field">
+                <label
+                    class="custom-field-label"
+                    for="custom-style-url"
                 >
-                    {{ option.label }}
-                </option>
-            </select>
+                    样式地址
+                    <span class="custom-field-hint">可选 · 矢量瓦片</span>
+                </label>
+                <div class="custom-input-shell">
+                    <Palette
+                        class="custom-input-icon"
+                        :size="13"
+                        :stroke-width="2"
+                    />
+                    <input
+                        id="custom-style-url"
+                        v-model="customStyleUrlInput"
+                        class="custom-url-input"
+                        type="text"
+                        inputmode="url"
+                        spellcheck="false"
+                        placeholder="MapLibre / Mapbox style.json"
+                    />
+                </div>
+            </div>
+
+            <details class="ogc-advanced">
+                <summary title="仅特殊服务才需要">
+                    <SlidersHorizontal
+                        class="ogc-advanced-icon"
+                        :size="12"
+                        :stroke-width="2"
+                    />
+                    <span class="ogc-advanced-title">高级参数</span>
+                    <span class="ogc-advanced-hint">仅特殊服务</span>
+                    <ChevronDown
+                        class="ogc-advanced-arrow"
+                        :size="12"
+                        :stroke-width="2"
+                    />
+                </summary>
+                <div class="ogc-options-grid">
+                    <label class="ogc-field">
+                        <span class="ogc-field-label">服务类型</span>
+                        <select
+                            v-model="ogcServiceType"
+                            class="ogc-control"
+                            title="服务类型（auto = 自动探测）"
+                        >
+                            <option value="auto">自动识别</option>
+                            <option value="xyz">XYZ</option>
+                            <option value="wms">WMS 1.1.1 / 1.3.0</option>
+                            <option value="wmts">WMTS 1.0.0</option>
+                            <option value="mvt">MVT / Vector Tile</option>
+                        </select>
+                    </label>
+                    <label class="ogc-field">
+                        <span class="ogc-field-label">XYZ 行序</span>
+                        <select
+                            v-model="ogcYScheme"
+                            class="ogc-control"
+                            title="XYZ 瓦片行序（zxy = Slippy 标准，zyx = ArcGIS，tms = 南起）"
+                        >
+                            <option value="auto">自动</option>
+                            <option value="zxy">zxy（Slippy）</option>
+                            <option value="zyx">zyx（ArcGIS）</option>
+                            <option value="tms">tms（南起）</option>
+                        </select>
+                    </label>
+                    <label class="ogc-field">
+                        <span class="ogc-field-label">WMS STYLES</span>
+                        <input
+                            v-model="ogcStyles"
+                            class="ogc-control"
+                            placeholder="可选"
+                        />
+                    </label>
+                    <label class="ogc-field">
+                        <span class="ogc-field-label">WMTS Style</span>
+                        <input
+                            v-model="ogcStyle"
+                            class="ogc-control"
+                            placeholder="可选"
+                        />
+                    </label>
+                    <label class="ogc-field">
+                        <span class="ogc-field-label">VERSION</span>
+                        <input
+                            v-model="ogcVersion"
+                            class="ogc-control"
+                            placeholder="如 1.3.0"
+                        />
+                    </label>
+                    <label class="ogc-field">
+                        <span class="ogc-field-label">CRS / SRS</span>
+                        <input
+                            v-model="ogcCrs"
+                            class="ogc-control"
+                            placeholder="如 EPSG:3857"
+                        />
+                    </label>
+                    <label class="ogc-field">
+                        <span class="ogc-field-label">GetFeatureInfo</span>
+                        <input
+                            v-model="ogcInfoFormat"
+                            class="ogc-control"
+                            placeholder="如 text/html"
+                        />
+                    </label>
+                    <label class="ogc-field">
+                        <span class="ogc-field-label">TileMatrixSet</span>
+                        <input
+                            v-model="ogcMatrixSet"
+                            class="ogc-control"
+                            placeholder="WMTS 矩阵集"
+                        />
+                    </label>
+                    <label class="ogc-field ogc-field--wide">
+                        <span class="ogc-field-label">瓦片格式</span>
+                        <input
+                            v-model="ogcFormat"
+                            class="ogc-control"
+                            placeholder="image/png"
+                        />
+                    </label>
+                </div>
+            </details>
+
+            <div
+                v-if="detectedServiceInfo"
+                class="detected-format-hint"
+            >
+                <span class="detected-format-text">已识别 · {{ detectedServiceInfo.name }}</span>
+            </div>
+
+            <!-- WMS / WMTS 图层选择器：输入服务地址后自动枚举可选图层 -->
+            <div
+                v-if="wmsLayersLoading || wmsLayerOptions.length"
+                class="wms-layer-picker"
+            >
+                <label class="wms-layer-label">{{ detectedServiceInfo?.kind === 'wmts' ? 'WMTS 图层' : 'WMS 图层' }}<span
+                        v-if="wmsLayersLoading"
+                        class="wms-layer-loading"
+                    >（枚举中…）</span></label>
+                <select
+                    v-if="!wmsLayersLoading && wmsLayerOptions.length"
+                    v-model="selectedWmsLayer"
+                    class="wms-layer-select"
+                    @change="onWmsLayerChange"
+                >
+                    <option
+                        v-for="option in wmsLayerOptions"
+                        :key="option.name"
+                        :value="option.name"
+                        :title="option.path || option.title"
+                    >
+                        {{ option.label }}
+                    </option>
+                </select>
+            </div>
         </div>
 
         <Teleport
@@ -449,11 +654,9 @@
                         title="调整图层透明度"
                         @input="updateLayerOpacity($event)"
                     />
-                    <span class="opacity-value"
-                        >{{
-                            Math.round((layerOpacityMap.get(contextMenuLayer?.id) ?? 1) * 100)
-                        }}%</span
-                    >
+                    <span class="opacity-value">{{
+                        Math.round((layerOpacityMap.get(contextMenuLayer?.id) ?? 1) * 100)
+                    }}%</span>
                 </div>
 
                 <button
@@ -476,39 +679,113 @@
 <script lang="ts" src="./LayerControlPanel.ts"></script>
 
 <style scoped>
-/* 浅色玻璃拟态浮层：与全站面板语言一致 */
+/* 主题色浮层：背景随绿/蓝主题联动，面板内深底控件统一浅字白图标 */
 .layer-switcher {
     position: absolute;
     top: 8px;
     right: 8px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
+    width: 320px;
+    max-width: calc(100vw - 16px);
     background: var(--brand-primary-dark);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
-    padding: 5px;
-    border-radius: 10px;
+    backdrop-filter: blur(12px) saturate(160%);
+    -webkit-backdrop-filter: blur(12px) saturate(160%);
+    border: 0;
+    padding: 8px;
+    border-radius: 14px;
     box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.22),
         var(--toc-shadow-md),
-        inset 0 1px 0 rgba(255, 255, 255, 0.6);
+        inset 0 1px 0 rgba(255, 255, 255, 0.7);
     z-index: 10;
 }
 
-@media (max-width: 768px) {
-    .layer-switcher {
-        right: 5px;
-        top: 10px;
-        padding: 6px;
-    }
+/* 展开目录时整面板上浮到弹层档：backdrop-filter 形成层叠上下文，
+ * 内部 dropdown 的 z-index 无法越过地图控件，故由面板本体抬层 */
+.layer-switcher.dropdown-open {
+    z-index: var(--z-popover);
+}
+
+/* 移动端面板尺寸与换行规则统一放在样式表末尾（须晚于基础规则，避免被同权重覆盖） */
+
+/* 搜索条与主行间距：抵消 LocationSearch 根节点的百分比底座，仅保留面板 flex gap */
+.layer-switcher :deep(.location-search) {
+    padding-bottom: 0;
+}
+
+/* 搜索区：输入与按钮合并为一体化白色搜索条（外层描边属表单控件例外） */
+.layer-switcher :deep(.search-form) {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 0;
+    padding: 3px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.18);
+    border-radius: 10px;
+    background: #ffffff;
+    transition:
+        border-color var(--toc-transition-slow),
+        box-shadow var(--toc-transition-slow);
+}
+
+.layer-switcher :deep(.search-form:focus-within) {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22);
+}
+
+.layer-switcher :deep(.search-form .search-input) {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 6px 6px 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    box-shadow: none;
+    font-size: 13px;
+}
+
+.layer-switcher :deep(.search-form .search-input:focus) {
+    outline: none;
+    box-shadow: none;
+}
+
+.layer-switcher :deep(.search-action) {
+    flex-shrink: 0;
+}
+
+.layer-switcher :deep(.search-form .search-btn) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 7px;
+    background: var(--brand-gradient);
+    color: #ffffff;
+    box-shadow: 0 1px 2px rgba(var(--brand-primary-dark-rgb), 0.22);
+    transition:
+        filter 0.15s ease,
+        transform 0.12s ease;
+}
+
+.layer-switcher :deep(.search-form .search-btn:hover) {
+    background: var(--brand-gradient);
+    color: #ffffff;
+    filter: brightness(1.06);
+}
+
+.layer-switcher :deep(.search-form .search-btn:active) {
+    transform: scale(0.94);
 }
 
 /* ===== 主行：标签 + 选择器 + 控制钮 ===== */
 .main-row {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
 }
 
 .layer-label-row {
@@ -518,7 +795,7 @@
     flex-shrink: 0;
 }
 
-.layer-label{
+.layer-label {
     color: #f0f0f0;
 }
 
@@ -528,13 +805,13 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    min-width: 24px;
-    height: 24px;
+    min-width: 30px;
+    height: 30px;
     padding: 0 4px;
     border: none;
-    border-radius: 7px;
+    border-radius: 8px;
     background: transparent;
-    color: white;
+    color: #ffffff;
     cursor: pointer;
     font-size: 12px;
     transition:
@@ -544,8 +821,8 @@
 }
 
 .icon-toggle:hover {
-    color: #ffffff92;
-    background: var(--toc-primary-bg-hover);
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.14);
 }
 
 .icon-toggle:active {
@@ -554,7 +831,7 @@
 
 .icon-toggle.hd-on,
 .icon-toggle.active {
-    color:#38BDF8;
+    color: #38bdf8;
     background: #38bff836;
     box-shadow: 0 2px 6px rgba(var(--brand-primary-dark-rgb), 0.3);
 }
@@ -597,8 +874,8 @@
 }
 
 .custom-url-btn svg {
-    width: 16px;
-    height: 16px;
+    width: 13px;
+    height: 13px;
 }
 
 .drag-handle {
@@ -628,10 +905,11 @@
 .custom-select-trigger {
     display: flex;
     align-items: center;
-    gap: 5px;
-    padding: 4px 7px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
-    border-radius: 8px;
+    gap: 6px;
+    min-height: 32px;
+    padding: 5px 8px 5px 9px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.18);
+    border-radius: 9px;
     background: #ffffff;
     cursor: pointer;
     transition:
@@ -640,22 +918,31 @@
 }
 
 .custom-select-trigger:hover {
-    color:rgb(16, 161, 40);
-    border-color: rgba(var(--brand-primary-rgb), 0.32);
-    box-shadow: 0 3px 9px rgba(var(--brand-primary-rgb), 0.14);
+    color: var(--brand-accent-dark);
+    border-color: rgba(var(--brand-primary-rgb), 0.34);
+    box-shadow: 0 3px 9px rgba(var(--brand-primary-rgb), 0.12);
 }
 
 .preset-label-text {
+    display: flex;
+    align-items: center;
+    gap: 5px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+/* 选择器内「底图」前缀仅窄屏显示：桌面由独立标签承担，避免重复 */
+.preset-prefix,
+.preset-divider {
+    display: none;
+}
+
 .controls-row {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
     margin-left: auto;
     flex-shrink: 0;
 }
@@ -686,9 +973,11 @@
     max-width: calc(100vw - 16px);
     max-height: 450px;
     background: rgba(255, 255, 255, 0.98);
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
+    border: 0;
     border-radius: 11px;
-    box-shadow: var(--toc-shadow-lg);
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.2),
+        var(--toc-shadow-lg);
     z-index: var(--z-modal-high);
     /* V3.7.16：纵向为主、横向仅作兜底；原生横向滚动条默认约 15px，与目录行高相比过重 */
     overflow-x: auto;
@@ -753,6 +1042,7 @@
     background: var(--toc-primary-bg-hover);
     color: var(--brand-accent-dark);
     font-weight: 600;
+    box-shadow: inset 2px 0 0 var(--brand-primary);
 }
 
 .custom-select-option.selected .preset-index {
@@ -808,7 +1098,7 @@
     white-space: nowrap;
 }
 
-.history-year-group + .history-year-group {
+.history-year-group+.history-year-group {
     border-top: 1px solid rgba(var(--brand-primary-rgb), 0.09);
 }
 
@@ -839,21 +1129,25 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 8px;
-    background: var(--bg-brand-light);
-    border-bottom: 1px solid var(--brand-primary-lighter);
+    padding: 7px 8px;
+    background: #ffffff;
+    border-bottom: 1px solid rgba(var(--brand-primary-rgb), 0.10);
+    color: var(--brand-accent-muted);
 }
 
 .catalog-search-input {
     flex: 1;
     min-width: 0;
-    padding: 4px 6px;
-    border: 1px solid var(--brand-primary-lighter);
-    border-radius: 4px;
+    padding: 5px 8px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.16);
+    border-radius: 7px;
     background: #ffffff;
     color: var(--toc-text-primary);
-    font-size: 11px;
+    font-size: 12px;
     outline: none;
+    transition:
+        border-color var(--toc-transition-slow),
+        box-shadow var(--toc-transition-slow);
 }
 
 .catalog-search-input:focus {
@@ -915,6 +1209,17 @@
     min-width: 16px;
     color: var(--toc-text-light);
     font-size: 11px;
+}
+
+/* 精选条目的服务类型徽标：不能复用 entry-coord-tag（其 margin-left:auto 会把名称挤到中间） */
+.entry-service-tag {
+    flex: 0 0 auto;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--toc-text-light);
+    font-size: 10px;
+    line-height: 15px;
 }
 
 .entry-coord-tag {
@@ -1029,51 +1334,158 @@
 }
 
 @keyframes fadeIn {
-    from { opacity: 0; transform: translateY(-4px); }
-    to { opacity: 1; transform: translateY(0); }
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }
 
-/* ===== 自定义 URL ===== */
+/* ===== 自定义瓦片服务（浅绿分组表单） ===== */
 .custom-url-wrapper {
     display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--bg-brand-light);
+}
+
+.custom-url-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 1px 6px;
+    border-bottom: 1px solid rgba(var(--brand-primary-rgb), 0.12);
+}
+
+.custom-url-head-title {
+    display: inline-flex;
+    align-items: center;
     gap: 5px;
+    color: #24402c;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.custom-url-head-title svg {
+    color: var(--brand-primary-dark);
+}
+
+.custom-url-head-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: inset 0 0 0 1px rgba(var(--brand-primary-rgb), 0.16);
+    color: var(--brand-accent-muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.custom-url-head-badge::before {
+    content: '';
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--brand-primary);
+}
+
+.custom-url-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.custom-field-label {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+    padding-left: 1px;
+    color: #64796c;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.custom-field-hint {
+    overflow: hidden;
+    color: #9aab9f;
+    font-size: 10px;
+    font-weight: 400;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.custom-input-shell {
+    display: flex;
+    align-items: center;
+    height: 32px;
+    padding: 2px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.20);
+    border-radius: 8px;
+    background: #ffffff;
+    transition:
+        border-color var(--toc-transition-slow),
+        background-color var(--toc-transition-slow),
+        box-shadow var(--toc-transition-slow);
+}
+
+.custom-url-field:focus-within .custom-input-shell {
+    border-color: var(--brand-primary);
+    background: #ffffff;
+    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.12);
+}
+
+.custom-input-icon {
+    flex: 0 0 auto;
+    margin: 0 1px 0 6px;
+    color: #8aa094;
 }
 
 .custom-url-input {
     flex: 1;
     min-width: 0;
-    padding: 4px 8px;
-    border-radius: 9px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
+    height: 100%;
+    padding: 0 6px;
+    border: none;
+    background: transparent;
+    color: #22352a;
     font-size: 12px;
-    background: #ffffff;
-    color: var(--text-brand-dark);
     outline: none;
-    transition:
-        border-color var(--toc-transition-slow),
-        box-shadow var(--toc-transition-slow);
 }
 
 .custom-url-input::placeholder {
-    color: var(--toc-text-light);
-}
-
-.custom-url-input:focus {
-    border-color: var(--brand-primary-light);
-    box-shadow: 0 0 0 3px var(--toc-primary-bg-hover);
+    color: #9fb0a4;
 }
 
 .custom-url-btn {
     flex-shrink: 0;
-    width: 32px;
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    border-radius: 9px;
+    gap: 3px;
+    height: 26px;
+    padding: 0 9px;
     border: none;
+    border-radius: 6px;
     background: var(--brand-gradient);
     color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
     cursor: pointer;
+    box-shadow: 0 1px 2px rgba(var(--brand-primary-dark-rgb), 0.25);
     transition:
         filter 0.12s ease,
         transform 0.12s ease;
@@ -1087,16 +1499,173 @@
     transform: scale(0.96);
 }
 
-.detected-format-hint {
-    margin-top: -1px;
-    padding: 4px 9px;
-    background: var(--toc-primary-bg);
-    border-left: 3px solid var(--brand-primary);
-    border-radius: 6px;
-    color: white;
+/* 高级参数：折叠时是一条轻量工具行，展开后是浅绿参数面板 */
+.ogc-advanced {
+    margin-top: 1px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    transition:
+        border-color var(--toc-transition-slow),
+        background-color var(--toc-transition-slow);
+}
+
+.ogc-advanced[open] {
+    border-color: rgba(var(--brand-primary-rgb), 0.16);
+    background: rgba(255, 255, 255, 0.72);
+}
+
+.ogc-advanced summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    padding: 2px 4px;
+    border-radius: 7px;
+    cursor: pointer;
+    list-style: none;
+    color: #55705f;
     font-size: 11px;
-    white-space: nowrap;
+    transition:
+        color var(--toc-transition-fast),
+        background-color var(--toc-transition-fast);
+}
+
+.ogc-advanced summary::-webkit-details-marker {
+    display: none;
+}
+
+.ogc-advanced summary:hover {
+    color: var(--brand-accent-dark);
+    background: rgba(255, 255, 255, 0.7);
+}
+
+.ogc-advanced summary:focus-visible {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.5);
+    outline-offset: 1px;
+}
+
+.ogc-advanced-icon {
+    flex-shrink: 0;
+    color: #7c9186;
+}
+
+.ogc-advanced-title {
+    flex-shrink: 0;
+    font-weight: 600;
+}
+
+.ogc-advanced-hint {
     overflow: hidden;
+    color: #9fb0a4;
+    font-size: 10px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.ogc-advanced-arrow {
+    flex-shrink: 0;
+    margin-left: auto;
+    color: #8aa094;
+    transition: transform 0.18s ease;
+}
+
+.ogc-advanced[open] .ogc-advanced-arrow {
+    transform: rotate(180deg);
+}
+
+.ogc-advanced summary:active .ogc-advanced-arrow {
+    scale: 0.94;
+}
+
+.ogc-options-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 2px;
+    padding: 6px;
+    border-top: 1px solid rgba(var(--brand-primary-rgb), 0.10);
+}
+
+.ogc-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.ogc-field--wide {
+    grid-column: span 2;
+}
+
+.ogc-field-label {
+    padding-left: 1px;
+    overflow: hidden;
+    color: #7b9086;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.ogc-control {
+    width: 100%;
+    min-width: 0;
+    height: 26px;
+    padding: 0 7px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.20);
+    border-radius: 6px;
+    background: #ffffff;
+    color: #22352a;
+    font-size: 11px;
+    outline: none;
+    transition:
+        border-color var(--toc-transition-fast),
+        box-shadow var(--toc-transition-fast);
+}
+
+.ogc-control::placeholder {
+    color: #a9b8ae;
+}
+
+.ogc-control:focus {
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.12);
+}
+
+select.ogc-control {
+    padding-right: 20px;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%237c9186' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 6px center;
+    cursor: pointer;
+}
+
+.detected-format-hint {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: #eef8f0;
+    color: var(--brand-accent-dark);
+    font-size: 10px;
+    font-weight: 500;
+}
+
+.detected-format-hint::before {
+    content: '';
+    flex: 0 0 auto;
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--brand-primary);
+}
+
+.detected-format-text {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
     text-overflow: ellipsis;
 }
 
@@ -1104,36 +1673,44 @@
 .wms-layer-picker {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    margin-top: 4px;
+    gap: 3px;
 }
 
 .wms-layer-label {
-    color: wheat;
-    font-size: 11px;
+    padding-left: 1px;
+    color: #64796c;
+    font-size: 10px;
     font-weight: 600;
-    padding-left: 2px;
 }
 
 .wms-layer-loading {
     font-weight: 400;
-    opacity: 0.7;
+    color: #9fb0a4;
 }
 
 .wms-layer-select {
     width: 100%;
-    height: 28px;
-    padding: 0 6px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
-    border-radius: 8px;
-    background: #fff;
-    color: var(--toc-text-primary, #333);
-    font-size: 12px;
+    height: 26px;
+    padding: 0 20px 0 6px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.20);
+    border-radius: 6px;
+    background-color: #ffffff;
+    color: #22352a;
+    font-size: 11px;
     outline: none;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%237c9186' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 6px center;
+    cursor: pointer;
+    transition:
+        border-color var(--toc-transition-fast),
+        box-shadow var(--toc-transition-fast);
 }
 
 .wms-layer-select:focus {
     border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.12);
 }
 
 /* ===== 图层管理浮层 ===== */
@@ -1526,35 +2103,308 @@
 /* 根本修复：触摸样式与 JS 的 isTouchDevice 同源对齐。
  * 窄屏命中前者（覆盖 F12 模拟），粗指针命中后者（覆盖真机/平板横屏触摸）。
  * 任一命中即放大，桌面细指针宽屏不受影响。 */
-@media (max-width: 768px), (pointer: coarse) {
-    .layer-manager-panel { width: 240px; max-height: 60vh; }
-    .layer-item { padding: 8px; gap: 10px; font-size: 14px; }
-    .panel-header { padding: 10px 10px 10px 12px; }
-    .panel-header svg { width: 18px; height: 18px; }
-    .visibility-btn { width: 32px; height: 32px; }
-    .visibility-btn svg { width: 20px; height: 20px; }
-    .close-panel-btn { width: 30px; height: 30px; }
-    .close-panel-btn svg { width: 18px; height: 18px; }
+@media (max-width: 768px),
+(pointer: coarse) {
+    .layer-manager-panel {
+        width: 240px;
+        max-height: 60vh;
+    }
+
+    .layer-item {
+        padding: 8px;
+        gap: 10px;
+        font-size: 14px;
+    }
+
+    .panel-header {
+        padding: 10px 10px 10px 12px;
+    }
+
+    .panel-header svg {
+        width: 18px;
+        height: 18px;
+    }
+
+    .visibility-btn {
+        width: 32px;
+        height: 32px;
+    }
+
+    .visibility-btn svg {
+        width: 20px;
+        height: 20px;
+    }
+
+    .close-panel-btn {
+        width: 30px;
+        height: 30px;
+    }
+
+    .close-panel-btn svg {
+        width: 18px;
+        height: 18px;
+    }
+
     /* 主行与下拉：触摸目标与箭头同步放大（drag-handle 系桌面专属，不进本块） */
-    .icon-toggle { min-width: 30px; height: 30px; }
-    .icon-toggle svg { width: 19px; height: 19px; }
-    .dropdown-arrow { width: 16px; height: 16px; }
-    .year-chevron { width: 16px; height: 16px; }
-    .submenu-arrow { width: 16px; height: 16px; }
-    .custom-url-btn svg { width: 18px; height: 18px; }
-    .drag-handle svg { width: 18px; height: 18px; }
+    .icon-toggle {
+        min-width: 40px;
+        height: 40px;
+    }
+
+    .icon-toggle svg {
+        width: 20px;
+        height: 20px;
+    }
+
+    .layer-switcher :deep(.search-form .search-input) {
+        min-height: 40px;
+        padding: 8px 6px 8px 10px;
+        font-size: 14px;
+    }
+
+    .layer-switcher :deep(.search-form .search-btn) {
+        width: 40px;
+        height: 40px;
+        border-radius: 8px;
+    }
+
+    .layer-switcher :deep(.search-form .search-btn svg) {
+        width: 18px;
+        height: 18px;
+    }
+
+    .dropdown-arrow {
+        width: 16px;
+        height: 16px;
+    }
+
+    .year-chevron {
+        width: 16px;
+        height: 16px;
+    }
+
+    .submenu-arrow {
+        width: 16px;
+        height: 16px;
+    }
+
+    /* 自定义瓦片服务表单触屏档：可点击目标按基线 ≥40px，控件同步加高 */
+    .custom-input-shell {
+        height: 44px;
+    }
+
+    .custom-url-input {
+        font-size: 13px;
+    }
+
+    .custom-url-btn {
+        height: 40px;
+        padding: 0 14px;
+        font-size: 12px;
+    }
+
+    .custom-url-btn svg {
+        width: 15px;
+        height: 15px;
+    }
+
+    .custom-select-trigger {
+        min-height: 40px;
+    }
+
+    .ogc-advanced summary {
+        min-height: 36px;
+    }
+
+    .ogc-field-label,
+    .wms-layer-label {
+        font-size: 11px;
+    }
+
+    .ogc-control,
+    .wms-layer-select {
+        height: 40px;
+        font-size: 12px;
+    }
+
+    .drag-handle svg {
+        width: 18px;
+        height: 18px;
+    }
+
     /* V3.7.16：统一目录树新增控件同步放大（折叠行 / 关闭钮 / 搜索框触屏目标 ≥40px） */
-    .close-search-btn { width: 40px; height: 40px; }
-    .close-search-btn svg { width: 16px; height: 16px; }
+    .close-search-btn {
+        width: 40px;
+        height: 40px;
+    }
+
+    .close-search-btn svg {
+        width: 16px;
+        height: 16px;
+    }
+
     .catalog-search-input,
-    .layer-search-input { min-height: 40px; font-size: 14px; }
-    .history-year-toggle { min-height: 40px; }
-    .custom-select-option { min-height: 40px; }
+    .layer-search-input {
+        min-height: 40px;
+        font-size: 14px;
+    }
+
+    .history-year-toggle {
+        min-height: 40px;
+    }
+
+    .custom-select-option {
+        min-height: 40px;
+    }
+
     /* V3.7.16：小屏限制下拉高度，条目徽标（entry-coord-tag）字号同步放大保证可读 */
-    .custom-select-dropdown { max-height: min(450px, 62vh); }
-    .entry-coord-tag, .entry-proxy-tag { font-size: 11px; padding: 2px 7px; }
+    .custom-select-dropdown {
+        max-height: min(450px, 62vh);
+    }
+
+    .entry-coord-tag,
+    .entry-service-tag,
+    .entry-proxy-tag {
+        font-size: 11px;
+        padding: 2px 7px;
+    }
+
     /* V3.7.16：标题搜索入口此前约 35px，补齐触屏目标 ≥40px */
-    .panel-search-toggle { min-height: 40px; display: inline-flex; align-items: center; }
+    .panel-search-toggle {
+        min-height: 40px;
+        display: inline-flex;
+        align-items: center;
+    }
+}
+
+/* 窄屏：面板右侧贴边并与鹰眼图等高（120 内容 + 1px 边框/1.5px 内距 ≈ 125px）。
+ * 搜索条与底图选择器合并为一张白色卡片（细线分隔），图标行左右分置；
+ * 面板 gap 归零以让白色卡片连续，行高在触摸档 40px 基础上收紧到 36px */
+@media (max-width: 768px) {
+    .layer-switcher {
+        right: 5px;
+        top: 5px;
+        width: min(280px, calc(100vw - 148px));
+        max-width: calc(100vw - 148px);
+        /* V3.7.17 Code Review：min-width 会覆盖 max-width，320px 窄屏下挤占鹰眼图空间。 */
+        min-width: min(180px, calc(100vw - 148px));
+        height: 125px;
+        padding: 4px;
+        gap: 0;
+        justify-content: center;
+    }
+
+    /* 展开自定义表单 / Cesium 开关时内容变高，解除固定高度避免溢出面板 */
+    .layer-switcher:has(.custom-url-wrapper),
+    .layer-switcher:has(.cesium-overlay-toggles) {
+        height: auto;
+    }
+
+    .layer-switcher > .custom-url-wrapper,
+    .layer-switcher > .cesium-overlay-toggles {
+        margin-top: 6px;
+    }
+
+    .layer-label-row {
+        display: none;
+    }
+
+    .main-row {
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2px;
+    }
+
+    .custom-select-container {
+        flex: 1 1 100%;
+        order: 1;
+    }
+
+    /* HD 钮在模板中是 main-row 的独立子元素（桌面位于标签与选择器之间），
+     * 窄屏换行后置于图标行左端，与控制钮分列两侧，避免全部挤在右侧 */
+    .main-row > .icon-toggle {
+        order: 2;
+        flex: 0 0 auto;
+        margin-left: 0;
+    }
+
+    /* 选择器顶部与搜索条拼接：去上边框、去上圆角，形成下半张卡片 */
+    .custom-select-trigger {
+        min-height: 36px;
+        padding: 2px 6px 2px 8px;
+        border-top: 0;
+        border-radius: 0 0 9px 9px;
+    }
+
+    /* 桌面隐藏的「底图」前缀在窄屏回显，选择器自述用途 */
+    .preset-prefix {
+        display: inline-flex;
+        align-items: center;
+        flex-shrink: 0;
+        color: var(--toc-text-secondary);
+        font-size: 13px;
+        font-weight: 500;
+    }
+
+    .preset-divider {
+        display: block;
+        flex-shrink: 0;
+        width: 1px;
+        height: 14px;
+        background: rgba(0, 0, 0, 0.12);
+    }
+
+    .controls-row {
+        flex: 0 0 auto;
+        order: 3;
+        justify-content: flex-end;
+        margin-left: 0;
+        gap: 2px;
+    }
+
+    /* V3.7.17 Code Review：窄屏块在触屏块之后声明，36px 会把真机 ≥40px 命中区压回去。 */
+    .icon-toggle {
+        min-width: 40px;
+        height: 40px;
+    }
+
+    .icon-toggle svg {
+        width: 20px;
+        height: 20px;
+    }
+
+    /* 搜索条 = 白色卡片上半：下边框即分隔线（根节点 1% 底座已由上方全局规则归零） */
+    .layer-switcher :deep(.search-form) {
+        padding: 2px;
+        border-bottom-color: rgba(var(--brand-primary-rgb), 0.16);
+        border-radius: 9px 9px 0 0;
+    }
+
+    /* 聚焦时独立浮起为完整圆角，避免与下半卡片拼接出怪角 */
+    .layer-switcher :deep(.search-form:focus-within) {
+        position: relative;
+        z-index: 1;
+        border-color: rgba(var(--brand-primary-rgb), 0.45);
+        border-radius: 9px;
+        box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.2);
+    }
+
+    .layer-switcher :deep(.search-form .search-input) {
+        min-height: 32px;
+        padding: 4px 6px 4px 9px;
+        font-size: 13px;
+    }
+
+    .layer-switcher :deep(.search-form .search-btn) {
+        width: 34px;
+        height: 34px;
+        border-radius: 7px;
+    }
+
+    .layer-switcher :deep(.search-form .search-btn svg) {
+        width: 17px;
+        height: 17px;
+    }
 }
 
 /* Cesium overlay 开关 */

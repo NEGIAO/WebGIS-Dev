@@ -73,9 +73,22 @@ export interface LayerControlHandlersOptions {
 }
 
 /** loadCustomMap 的参数载荷 */
+export interface OgcServiceOptions {
+    serviceType?: string;
+    styles?: string;
+    version?: string;
+    crs?: string;
+    infoFormat?: string;
+    matrixSet?: string;
+    format?: string;
+    style?: string;
+    yScheme?: 'zxy' | 'zyx' | 'tms';
+}
+
 export interface LoadCustomMapPayload {
     wmsLayers?: string;
     customMapStyleUrl?: string;
+    ogcOptions?: OgcServiceOptions;
 }
 
 /** handleLayerChange 的参数载荷 */
@@ -85,6 +98,7 @@ export interface LayerChangePayload {
     customMapStyleUrl?: string;
     source?: string;
     wmsLayers?: string;
+    ogcOptions?: OgcServiceOptions;
 }
 
 /** handleLayerOrderUpdate 的参数载荷 */
@@ -141,7 +155,15 @@ export function createLayerControlHandlers({
             candidates.push({ serviceTitle: arcgisIdentifyInfo.title || '自定义服务', info: arcgisIdentifyInfo });
         }
         for (const record of remoteStore.records.value) {
-            if (record.kind !== 'arcgis' || !record.visible || !record.queryable) continue;
+            if (!record.visible || !record.queryable) continue;
+            if (record.kind === 'wms') {
+                candidates.push({
+                    serviceTitle: record.title || record.url,
+                    info: { ...record, wms: true },
+                });
+                continue;
+            }
+            if (record.kind !== 'arcgis') continue;
             for (const name of renderOrderedIds(record)) {
                 candidates.push({
                     serviceTitle: record.title || record.url,
@@ -347,6 +369,7 @@ export function createLayerControlHandlers({
         }
 
         const preferredWmsLayers = String(payload?.wmsLayers || '').trim();
+        const ogcOptions = payload?.ogcOptions || {};
         // 服务端样式 URL：优先本次提交的载荷，回退共享 ref（刷新后从 localStorage 恢复的场景）
         const styleUrl = String(
             payload?.customMapStyleUrl ?? customMapStyleUrlRef?.value ?? '',
@@ -367,6 +390,12 @@ export function createLayerControlHandlers({
                 // 那样会把随后输入的普通栅格 XYZ/WMS 误判成 MVT 并套上不匹配的样式。
                 // 无扩展名的二次封装 MVT（如 .../tdt-mvt/mvt/{z}/{x}/{y}）由 urlUtils 路径特征覆盖。
                 forceVectorTile: looksLikeVectorTileUrl(normalizedUrl),
+                // V3.7.17：高级参数里显式选择的服务类型优先于自动探测。
+                forcedKind: (() => {
+                    const kind = String(ogcOptions.serviceType || 'auto').trim().toLowerCase();
+                    if (kind === 'mvt') return 'vector-tile';
+                    return kind === 'xyz' || kind === 'wms' || kind === 'wmts' ? kind : undefined;
+                })(),
             });
             const customLayer = layerInstances?.custom;
             const layerState = resolveLayerPresentation('custom', customLayer);
@@ -476,10 +505,13 @@ export function createLayerControlHandlers({
                         tileMode: svcInfo.tileMode,
                         maxLevel: svcInfo.maxLevel,
                         format: svcInfo.format,
-                        version: svcInfo.version,
-                        srs: svcInfo.srs,
+                        version: ogcOptions.version || svcInfo.version,
+                        srs: ogcOptions.crs || svcInfo.srs,
+                        styles: ogcOptions.styles || '',
+                        infoFormat: ogcOptions.infoFormat || svcInfo.infoFormat,
+                        featureCount: 10,
                         geographicBbox: svcInfo.geographicBbox as [number, number, number, number],
-                        queryable: svcInfo.queryable === true,
+                        queryable: svcInfo.arcgis ? svcInfo.queryable === true : Boolean(svcInfo.infoFormat),
                     });
                     message?.info?.('已同步至图层面板「在线服务」分组', { duration: 2500 });
                     retireCustomBasemapInstance();
@@ -506,11 +538,11 @@ export function createLayerControlHandlers({
                         sublayers: svcInfo.layerOptions,
                         selectedIds: [selectedLayer],
                         layersParam: selectedLayer,
-                        matrixSet: matchedOption?.matrixSet || svcInfo.matrixSet,
-                        style: matchedOption?.style || svcInfo.style || 'default',
-                        format: matchedOption?.format || svcInfo.format,
-                        version: svcInfo.version,
-                        srs: matchedOption?.srs || svcInfo.srs,
+                        matrixSet: ogcOptions.matrixSet || matchedOption?.matrixSet || svcInfo.matrixSet,
+                        style: ogcOptions.style || matchedOption?.style || svcInfo.style || 'default',
+                        format: ogcOptions.format || matchedOption?.format || svcInfo.format,
+                        version: ogcOptions.version || svcInfo.version,
+                        srs: ogcOptions.crs || matchedOption?.srs || svcInfo.srs,
                         queryable: false,
                     });
                     message?.info?.('已同步至图层面板「在线服务」分组', { duration: 2500 });
@@ -538,7 +570,7 @@ export function createLayerControlHandlers({
                     sublayers: [],
                     selectedIds: [],
                     layersParam: '',
-                    yScheme: detectTileYScheme(normalizedUrl),
+                    yScheme: ogcOptions.yScheme || detectTileYScheme(normalizedUrl),
                     queryable: false,
                 });
                 message?.info?.('已同步至图层面板「在线服务」分组', { duration: 2500 });
@@ -592,6 +624,7 @@ export function createLayerControlHandlers({
                 // 未显式携带样式字段时传 undefined，让 loadCustomMap 回退到 ref/localStorage 的持久化样式
                 customLoadResult = await loadCustomMap({
                     wmsLayers: payload.wmsLayers,
+                    ogcOptions: payload.ogcOptions,
                     customMapStyleUrl:
                         payload.customMapStyleUrl !== undefined ? normalizedStyleUrl : undefined,
                 });
@@ -621,6 +654,7 @@ export function createLayerControlHandlers({
         if (resolvedLayerId === 'custom' && customMapUrlRef?.value && !isCustomUrlSelection) {
             customLoadResult = await loadCustomMap({
                 wmsLayers: payload.wmsLayers,
+                ogcOptions: payload.ogcOptions,
                 customMapStyleUrl:
                     payload.customMapStyleUrl !== undefined
                         ? normalizedStyleUrl

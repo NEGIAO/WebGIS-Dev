@@ -64,18 +64,20 @@ export function createBasemapLayerBootstrap({
             const zBand = config?.zBand === 'label' ? Z_BAND.LABEL : Z_BAND.BASEMAP;
             const zIndex = zIndexById.get(String(item.id)) ?? zBand;
             const isVectorTile = config?.serviceType === 'vector-tile';
+            // V3.7.34：mvt 定义走 createBasemapLayerFromSource 分支（serviceType='mvt'），
+            // 样式元数据必须对该分支同样可见，否则 styleGroup 退化为单源渲染（hillshade 丢失）
+            const layerOptions = {
+                visible: item.visible,
+                zIndex,
+                opacity: typeof item.opacity === 'number' ? item.opacity : 1,
+                styleUrl: config?.styleUrl,
+                styleSource: config?.styleSource,
+                styleGroup: config?.styleGroup,
+                definitionId: item.id,
+            };
             const layer = isVectorTile
-                ? createVectorTileBasemapLayer(source, {
-                      visible: item.visible,
-                      zIndex,
-                      opacity: typeof item.opacity === 'number' ? item.opacity : 1,
-                      styleUrl: config?.styleUrl,
-                  })
-                : createBasemapLayerFromSource(source, {
-                      visible: item.visible,
-                      zIndex,
-                      opacity: typeof item.opacity === 'number' ? item.opacity : 1,
-                  });
+                ? createVectorTileBasemapLayer(source, layerOptions)
+                : createBasemapLayerFromSource(source, layerOptions);
 
             if (item.visible && source) {
                 // 仅对非默认预设图层启用容灾监控（默认底图瓦片不完整，报错无意义）

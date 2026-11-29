@@ -215,14 +215,17 @@ function compileStyleLayer(styleLayer: any) {
  *
  * @param {Object} styleJson - root.json 解析对象
  * @param {Function} [fallbackStyleFn] - 未命中要素的兜底样式函数
+ * @param {string} [sourceId] - 多源样式中只编译该源的图层；缺省编译全部
  * @returns {Function|null} OL 样式函数；样式 JSON 非法时返回 null
  */
-export function createVectorTileStyleFunction(styleJson: any, fallbackStyleFn?: any) {
+export function createVectorTileStyleFunction(styleJson: any, fallbackStyleFn?: any, sourceId?: string) {
     const styleLayers = Array.isArray(styleJson?.layers) ? styleJson.layers : [];
 
     // 按 source-layer 分组的编译缓存（依序叠加，与 Mapbox 绘制次序一致）
     const entriesBySourceLayer = new Map();
     for (const sl of styleLayers) {
+        // 多源样式必须按源过滤，避免把 landcover / hillshade 的 source-layer 误套到主源瓦片
+        if (sourceId && sl?.source && sl.source !== sourceId) continue;
         const sourceLayer = sl?.['source-layer'];
         if (!sourceLayer) continue; // background 等无 source-layer 条目跳过
         const styles = compileStyleLayer(sl);
@@ -266,6 +269,115 @@ export function createVectorTileStyleFunction(styleJson: any, fallbackStyleFn?: 
 }
 
 /**
+ * 确定 MapLibre 样式中应与当前瓦片源绑定的 sourceId。
+ *
+ * 优先级：显式声明 > 瓦片 URL 中的 /data/<tileset>/ 推断 > 首个矢量源。
+ * 显式声明存在但样式中无此源时按无效处理，回落到推断逻辑。
+ *
+ * @param {Object} styleJson - 已解析的 MapLibre 样式
+ * @param {string} tileUrl - 当前瓦片 URL 模板
+ * @param {string} [explicitSource] - 定义层声明的源名
+ * @returns {string|null} 可用 sourceId；raster-only 样式返回 null
+ */
+function resolveStyleSourceId(styleJson: any, tileUrl: string, explicitSource?: string): string | null {
+    const sources = styleJson?.sources && typeof styleJson.sources === 'object' ? styleJson.sources : {};
+    const layers = Array.isArray(styleJson?.layers) ? styleJson.layers : [];
+
+    if (explicitSource && sources[explicitSource]) return explicitSource;
+
+    const tileset = /\/data\/([^/?]+)\//.exec(String(tileUrl || ''))?.[1];
+    if (tileset) {
+        const inferred = Object.keys(sources).find(
+            (key) => key === tileset || String(sources[key]?.url || '').includes(`/data/${tileset}.json`),
+        );
+        if (inferred) return inferred;
+    }
+
+    // 无矢量源（如 watercolor 的 raster-only 样式）不得取 layers.find(...).source，避免 TypeError
+    const firstVector = layers.find((layer: any) => layer?.source && sources[layer.source]?.type === 'vector');
+    return firstVector?.source || null;
+}
+
+/**
+ * 将 hillshade 图层从 MapLibre 样式中拆出，避免其他 source 失败时连带丢失地形阴影。
+ *
+ * @param {Object} styleJson - 已解析的 MapLibre 样式
+ * @returns {{hillshadeStyle: Object|null, baseStyle: Object, hillshadeIndex: number}}
+ *          hillshadeStyle 仅含 hillshade 层与其依赖源；baseStyle 为剔除 hillshade 后的样式
+ */
+export function splitHillshadeStyle(styleJson: any) {
+    const layers = Array.isArray(styleJson?.layers) ? styleJson.layers : [];
+    const hillshadeLayers = layers.filter((layer: any) => layer?.type === 'hillshade');
+    if (!hillshadeLayers.length) {
+        return { hillshadeStyle: null, baseStyle: styleJson, hillshadeIndex: -1 };
+    }
+
+    const hillshadeSources = new Set(hillshadeLayers.map((layer: any) => layer.source));
+    const sources = styleJson?.sources && typeof styleJson.sources === 'object' ? styleJson.sources : {};
+    const hillshadeSourceEntries = Object.fromEntries(
+        Object.entries(sources).filter(([key]) => hillshadeSources.has(key)),
+    );
+    const baseSourceEntries = Object.fromEntries(
+        Object.entries(sources).filter(([key]) => !hillshadeSources.has(key)),
+    );
+
+    return {
+        hillshadeStyle: {
+            ...styleJson,
+            sources: hillshadeSourceEntries,
+            layers: hillshadeLayers,
+        },
+        baseStyle: {
+            ...styleJson,
+            sources: baseSourceEntries,
+            layers: layers.filter((layer: any) => layer?.type !== 'hillshade'),
+        },
+        hillshadeIndex: layers.findIndex((layer: any) => layer?.type === 'hillshade'),
+    };
+}
+
+/**
+ * 将 raster-dem 源的远程 TileJSON 内联，并显式固定样式声明的 tileSize。
+ *
+ * ol-mapbox-style 13.9.0 的 sourceOptionsFromTileJSON 用 `tileJSON.tileSize`（缺省 512）
+ * 计算瓦片网格；Stadia terrarium 的 TileJSON 未声明 tileSize，样式里声明的 256 因此被忽略，
+ * 导致 DEM 瓦片按 512 网格请求（坐标翻倍、404）。内联 tiles + tileSize 可绕开该缺陷。
+ *
+ * @param {Object} style - 待修正的 MapLibre 样式
+ * @returns {Promise<Object>} 修正后的样式（无 raster-dem 源时原样返回）
+ */
+export async function normalizeRasterDemSources(style: any) {
+    const sources = style?.sources && typeof style.sources === 'object' ? { ...style.sources } : {};
+    const demEntries = Object.entries(sources).filter(
+        ([, src]: [string, any]) => src?.type === 'raster-dem' && src?.url && !src?.tiles,
+    );
+    if (!demEntries.length) return style;
+
+    await Promise.all(
+        demEntries.map(async ([key, src]: [string, any]) => {
+            try {
+                const resp = await fetch(src.url, { credentials: 'omit' });
+                if (!resp.ok) return;
+                const tileJson = await resp.json();
+                const tileSize = Number(src.tileSize || tileJson.tileSize || 256);
+                sources[key] = {
+                    ...src,
+                    url: undefined,
+                    tiles: Array.isArray(tileJson.tiles) ? tileJson.tiles : [],
+                    tileSize,
+                    minzoom: tileJson.minzoom ?? src.minzoom,
+                    maxzoom: tileJson.maxzoom ?? src.maxzoom,
+                };
+            } catch {
+                // 获取失败时保留原 url，由 ol-mapbox-style 走原路径
+            }
+        }),
+    );
+
+    return { ...style, sources };
+}
+
+/**
  * 异步拉取矢量瓦片服务端样式并应用到图层（渐进增强）。
  *
  * 流程：从 source 的瓦片 URL 模板推导 root.json 地址 → 带超时 fetch →
@@ -276,10 +388,19 @@ export function createVectorTileStyleFunction(styleJson: any, fallbackStyleFn?: 
  * @param {import('ol/layer/VectorTile').default} layer - 目标矢量瓦片图层
  * @param {import('ol/source/VectorTile').default} source - 图层 source（取 URL 模板用）
  * @param {Function} fallbackStyleFn - 兜底样式函数（未命中要素的回退）
+ * @param {string} [explicitStyleUrl] - 显式样式地址
+ * @param {string} [explicitStyleSource] - 多源样式中显式绑定的源名
  */
-export function applyVectorTileServerStyleAsync(layer: any, source: any, fallbackStyleFn?: any, explicitStyleUrl?: string) {
+export function applyVectorTileServerStyleAsync(
+    layer: any,
+    source: any,
+    fallbackStyleFn?: any,
+    explicitStyleUrl?: string,
+    explicitStyleSource?: string,
+) {
     const urls = typeof source?.getUrls === 'function' ? source.getUrls() : [];
     const sourceStyleUrl = typeof source?.get === 'function' ? source.get('styleUrl') : source?.styleUrl;
+    const sourceStyleSource = typeof source?.get === 'function' ? source.get('styleSource') : source?.styleSource;
     const styleUrl = explicitStyleUrl || sourceStyleUrl || deriveArcgisVectorTileStyleUrl(urls[0] || '');
     if (!styleUrl) return;
 
@@ -302,17 +423,30 @@ export function applyVectorTileServerStyleAsync(layer: any, source: any, fallbac
                 layer.setBackground(bgColor);
             }
 
-            // 2. 方案 B：使用官方 ol-mapbox-style 渲染全量 Mapbox 样式（529 层，含 symbol/text/雪碧图/表达式）
+            // 2. 解析绑定源：多源样式必须显式指定，否则 applyStyle 会选中第一个矢量源并错配瓦片
+            const sourceId = resolveStyleSourceId(styleJson, urls[0] || '', explicitStyleSource || sourceStyleSource);
+
+            // 3. 方案 B：使用官方 ol-mapbox-style 渲染全量 Mapbox 样式（529 层，含 symbol/text/雪碧图/表达式）
             try {
                 // updateSource: false 保持现有 VectorTileSource 的 URL 与 MVT 解码配置
-                await applyStyle(layer, styleJson, { updateSource: false, styleUrl });
+                await applyStyle(layer, styleJson, {
+                    updateSource: false,
+                    styleUrl,
+                    // 禁用 ol-mapbox-style 自动注入的 @fontsource CDN CSS：
+                    // 它会把字体栈（如 "pt-sans-bold, inter"）当作单一字体名拼出无效 URL
+                    webfonts: 'data:text/css,',
+                    ...(sourceId ? { source: sourceId } : {}),
+                });
                 return;
             } catch (olmsErr) {
                 console.warn('[vectorTileStyleAdapter] ol-mapbox-style 渲染异常，降级回退到内置解析器:', olmsErr);
             }
 
-            // 3. 降级回退路径：内置轻量样式编译器
-            const styleFn = createVectorTileStyleFunction(styleJson, fallbackStyleFn);
+            // 4. 降级回退路径：内置轻量样式编译器
+            console.warn(
+                '[vectorTileStyleAdapter] 完整 MapLibre 样式渲染失败，降级为轻量解析器；symbol/text/sprite/glyph 可能不完整。',
+            );
+            const styleFn = createVectorTileStyleFunction(styleJson, fallbackStyleFn, sourceId || undefined);
             if (styleFn) layer.setStyle(styleFn);
         })
         .catch(() => {

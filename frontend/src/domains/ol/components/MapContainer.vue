@@ -841,7 +841,7 @@
     :deep(.ol-scale-line) {
         bottom: 30px;
         left: 4px;
-        padding: 22px 28px 8px 10px;
+        padding: 16px 28px 16px 10px;
         min-width: 180px;
     }
 
@@ -853,7 +853,7 @@
     :deep(.ol-scale-line .ol-scale-text),
     :deep(.ol-scale-text) {
         font-size: 11px !important;
-        top: -10px !important;
+        top: -11px !important;
     }
 
     :deep(.ol-scale-step-text) {

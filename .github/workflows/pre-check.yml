@@ -16,7 +16,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       # 如果 frontend 目录下有 Node 项目，这里会进行检查构建
       - name: Install & Build Frontend
@@ -25,4 +25,8 @@ jobs:
             cd frontend
             npm ci || npm install
             npm run build --if-present
+            npm run typecheck --if-present
+            npm run test --if-present
+            npm run check:layer-definitions --if-present
+            npm run check:basemap-catalog --if-present
           fi

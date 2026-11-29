@@ -132,6 +132,7 @@
     gap: 6px;
     align-items: center;
     flex-wrap: wrap;
+    
 }
 
 .search-input {

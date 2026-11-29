@@ -58,25 +58,54 @@ export interface TileLayerDefinition {
     correction?: CoordCorrection;
     /** 默认 'auto'；correction != 'none' 时强制走代理（见 validate.ts） */
     proxy?: ProxyMode;
-    /** WMS 专属参数 */
+    /** WMS 专属参数（OGC WMS 1.1.1 / 1.3.0） */
     wms?: {
         layers: string;
         version?: string;
         srs?: string;
+        /** WMS 1.3.0 使用 CRS；1.1.1 兼容落到 SRS */
+        crs?: string;
         format?: string;
         styles?: string;
         transparent?: boolean;
+        /** GetFeatureInfo 输出格式；提供即声明图层可查询 */
+        infoFormat?: string;
+        featureCount?: number;
     };
-    /** WMTS 专属参数 */
+    /** WMTS 专属参数（OGC WMTS 1.0.0） */
     wmts?: {
         layer: string;
         style: string;
         matrixSet: string;
         format: string;
         version: string;
+        /** 可选：Capabilities 地址，存在时由 optionsFromCapabilities 精确构造 tileGrid */
+        capabilitiesUrl?: string;
+        /** 可选：KVP/RESTful GetTile 服务基址；缺省用定义 url */
+        serviceUrl?: string;
+        /** 显式矩阵集定义（非标准 matrixSet 时使用，P2） */
+        tileMatrixSet?: {
+            crs: string;
+            origin: [number, number];
+            resolutions: number[];
+            matrixIds: string[];
+            tileSize?: [number, number];
+        };
+        /** 显式时间/维度参数，如 { TIME: '2026-11-28' } */
+        dimensions?: Record<string, string>;
+        /** RESTful 模板是否 Y 原点在顶部（默认 true） */
+        yOriginTop?: boolean;
     };
-    /** mvt 样式地址 */
+    /** mvt 样式地址（OGC API – Tiles / MapLibre Style） */
     styleUrl?: string;
+    /** 多源样式中显式绑定的源名；缺省时沿用 applyStyle「首个矢量源」行为 */
+    styleSource?: string;
+    /** 样式含多源时由 ol-mapbox-style.apply(group, styleUrl) 合成完整图层组 */
+    styleGroup?: boolean;
+    /** TileJSON 地址：存在时由它解析真实 MVT 模板与 vector_layers */
+    tileJsonUrl?: string;
+    /** 矢量源图层名（单一来源时用于样式绑定） */
+    sourceLayer?: string;
     /** 最大缩放级别 */
     maxZoom?: number;
     /** 瓦片像素比：HD/@2x 瓦片实际为 512×512 叠在 256 网格上时设为 2 */

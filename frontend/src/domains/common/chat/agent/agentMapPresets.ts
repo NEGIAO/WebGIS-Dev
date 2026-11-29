@@ -17,7 +17,8 @@ export interface AgentBasemapPreset {
 }
 
 export const AGENT_BASEMAP_PRESETS: readonly AgentBasemapPreset[] = Object.freeze(
-    BASEMAP_PRESETS.map((preset): AgentBasemapPreset => ({
+    // V3.7.17：hidden 为 URL 编号占位（已停用预设），不暴露给 Agent 选择。
+    BASEMAP_PRESETS.filter((preset) => !preset.hidden).map((preset): AgentBasemapPreset => ({
         id: preset.id,
         label: preset.label
     })),

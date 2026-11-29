@@ -67,13 +67,22 @@ function buildProvider(Cesium: any, record: RemoteServiceRecord) {
         });
     }
 
-    // WMTS（限 WebMercator 系标准四叉树矩阵集，注册阶段已过滤）
+    // WMTS 1.0.0（Cesium 原生 Provider）；KVP GetTile 参数按 OGC 占位符显式构造。
     if (record.kind === 'wmts') {
         if (typeof Cesium.WebMapTileServiceImageryProvider !== 'function') return null;
+        // V3.7.17：端点可能已带 token/key 等查询参数，必须用 & 追加，否则第二个 ? 会被吞进鉴权值。
+        const querySeparator = endpoint.includes('?') ? '&' : '?';
+        const wmtsUrl = /\{tilematrix\}/i.test(endpoint)
+            ? endpoint
+            : `${endpoint}${querySeparator}SERVICE=WMTS&REQUEST=GetTile&VERSION=${encodeURIComponent(String(record.version || '1.0.0'))}`
+                + `&LAYER=${encodeURIComponent(layersParam)}&STYLE=${encodeURIComponent(String(record.style || 'default'))}`
+                + `&TILEMATRIXSET=${encodeURIComponent(String(record.matrixSet || 'EPSG:3857'))}`
+                + `&FORMAT=${encodeURIComponent(String(record.format || 'image/png'))}`
+                + '&TILEMATRIX={TileMatrix}&TILEROW={TileRow}&TILECOL={TileCol}';
         return new Cesium.WebMapTileServiceImageryProvider({
-            url: endpoint,
+            url: wmtsUrl,
             layer: layersParam,
-            style: record.style || '',
+            style: record.style || 'default',
             format: record.format || 'image/png',
             tileMatrixSetID: record.matrixSet || 'EPSG:3857',
             tilingScheme: new Cesium.WebMercatorTilingScheme(),
@@ -89,7 +98,7 @@ function buildProvider(Cesium: any, record: RemoteServiceRecord) {
             service: 'WMS',
             version,
             request: 'GetMap',
-            styles: '',
+            styles: String((record as any).styles || ''),
             format: record.format || 'image/png',
             transparent: true,
             [version.startsWith('1.3') ? 'crs' : 'srs']: record.srs || 'EPSG:3857',

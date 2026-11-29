@@ -534,3 +534,9 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - [x] ~~**【文档漂移 S2】两篇现行架构文档仍引用已删除底图文件**：~~（V3.7.16 已修复）`runtime-map-token-pool.md` 改指向 `common/basemap/definitions/resolveTileUrl.ts` 与 `createOlSource`；`tile-rectify-system.md` 改指向 `CORRECTION_PROXY_SEGMENT` 与 `basemap-catalog-redesign.md`。
 - [x] ~~**【契约确认 S3】游客 session payload 字段变更**：~~（V3.7.16 已修复）`_build_temporary_guest_session_async` 显式写回 `is_temporary=False` / `temporary_credential=""`，保持 `/auth/me` 与在线镜像 payload 形状不变，并在代码中注明语义。
 - [x] ~~**【门禁脆弱 S4】`check-basemap-catalog.mjs` 末项 id 与总数断言硬编码**：~~（V3.7.16 已修复）总数断言改为 `MIN_PRESET_COUNT=181` 下界（追加不失败、回退才失败），末项断言改为非空；首部锚点与组合数量契约保留。
+
+## 2026-11-29 UI 规范复查顺带发现（本批未越权修改）
+
+- [ ] **【视觉规范 T1】`.layer-manager-panel` 仍为常驻 `1px` 描边**：`frontend/src/domains/ol/layer/components/LayerControlPanel.vue`（图层管理浮层，`border: 1px solid rgba(var(--brand-primary-rgb), 0.18)`）。该浮层悬于地图影像之上，按 dev-conventions「视觉层次规范」第二条应改环状阴影 `0 0 0 1px`；V3.7.31 仅收敛 layer-switcher 与目录弹层，本浮层留待后续单独处理。
+- [x] ~~**【类型错误 T2（2026-11-29 L3 任务顺带发现，非本次改动）】**~~（URL 实时同步改动已收尾）`removeChangeEventListener` 与 `cameraUrlSyncScheduler` 已接入 `camera.changed` 帧合并写入及 `cleanupCameraViewSync()`；全量 `vue-tsc --noEmit` exit 0。
+- [ ] **【图层定义 T3（2026-11-29 14:30 顺带发现，非本次改动）】** `node scripts/check-layer-definitions.mjs` 报 `vector_google_combo_standard_gcj`、`vector_google_combo_standard_wgs`、`vector_google_combo_pb_roadline_gcj`、`vector_google_combo_pb_roadline_wgs`、`imagery_usgs_topo` 五个 preset stack 引用未定义图层。工作区存在外部并发的定义/preset 改动，本次未越权修复，待其归属会话收尾。

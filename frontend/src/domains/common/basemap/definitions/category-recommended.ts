@@ -27,8 +27,6 @@ export const RECOMMENDED_BASEMAPS: readonly RecommendedBasemapEntry[] = [
     { presetId: 'imagery_tianditu_preset', note: '天地图影像 [imagery_tianditu, label_tianditu]' },
     { presetId: 'vector_tianditu_preset', note: '天地图矢量 [vector_tianditu, label_tianditu]' },
     { presetId: 'vector_tianditu_mvt_preset', note: '天地图MVT矢量 [vector_tianditu_mvt]' },
-    { presetId: 'imagery_tuxin_preset', note: '星图影像 [imagery_tuxin, label_tuxin]' },
-    { presetId: 'vector_tuxin_preset', note: '星图矢量 [vector_tuxin, label_tuxin]' },
     { presetId: 'imagery_gac_preset', note: '谷歌影像(gac) [imagery_gac, label_tianditu]' },
     { presetId: 'imagery_google_preset', note: '谷歌影像原版 [imagery_google, terrain_google, label_tianditu]' },
     { presetId: 'imagery_amap_preset', note: '高德影像原版 [imagery_amap]' },
@@ -42,6 +40,11 @@ export const RECOMMENDED_BASEMAPS: readonly RecommendedBasemapEntry[] = [
     { presetId: 'arcgis_imagery_preset', note: 'ESRI影像 [theme_arcgis_imagery_root, label_tianditu]' },
     { presetId: 'imagery_google_standard_preset', note: 'Google标准电子(GCJ) [imagery_google_standard]' },
     { presetId: 'vector_Google_clean_preset', note: 'Google简洁地形(WGS) [vector_Google_clean]' },
+    { presetId: 'custom_China_Blender_preset_2', note: 'China Blender2 [custom_China_Blender, label_tianditu_vector]' },
+    { presetId: 'vector_stadia_stamen_terrain_preset', note: 'Stadia地形(矢量瓦片+山体阴影) [vector_stadia_stamen_terrain]' },
+    { presetId: 'imagery_nasa_viirs_night_preset', note: 'NASA VIIRS夜间灯光 [imagery_nasa_viirs_night]' },
+    { presetId: 'mff_relief_preset', note: '地形浮雕(MFF) [terrain_relief]' },
+    { presetId: 'arcgis_terrain_base_preset', note: 'ESRI地形底色 [theme_arcgis_terrain_base]' },
 ] as const;
 
 /** 推荐 preset id 集合（O(1) 判定；模块加载时构建一次） */

@@ -16,6 +16,7 @@
         "check:basemap-catalog": "node scripts/check-basemap-catalog.mjs",
         "check:layer-definitions": "node scripts/check-layer-definitions.mjs",
         "check:basemap-migration": "node scripts/check-basemap-migration.mjs",
+        "test": "vitest run",
         "lint": "eslint src/ --fix",
         "format": "prettier --write src/",
         "docs:index": "node scripts/generate-boundary-index.mjs",
@@ -69,9 +70,10 @@
         "terser": "^5.51.2",
         "typescript": "^6.0.3",
         "typescript-eslint": "^8.72.0",
-        "vue-tsc": "^3.1.5",
         "vite": "^8.3.5",
-        "vite-plugin-vue-devtools": "^8.2.1"
+        "vite-plugin-vue-devtools": "^8.2.1",
+        "vitest": "^5.1.2",
+        "vue-tsc": "^3.1.5"
     },
     "allowScripts": {
         "@parcel/watcher@2.6.0": true,

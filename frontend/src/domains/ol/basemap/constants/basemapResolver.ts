@@ -100,6 +100,13 @@ export function createLayerConfigs(
         id: definition.id,
         name: definition.name,
         zBand: definition.zBand,
+        serviceType: definition.method,
+        engines: definition.engines,
+        styleUrl: definition.styleUrl,
+        styleSource: definition.styleSource,
+        styleGroup: definition.styleGroup,
+        tileJsonUrl: definition.tileJsonUrl,
+        maxZoom: definition.maxZoom,
         visible:
             DEFAULT_VISIBLE_LAYER_ID_SET.size > 0
                 ? DEFAULT_VISIBLE_LAYER_ID_SET.has(definition.id)

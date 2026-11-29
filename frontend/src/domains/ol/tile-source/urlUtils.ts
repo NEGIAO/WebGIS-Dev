@@ -6,6 +6,8 @@
 
 import { CAPABILITIES_FETCH_TIMEOUT_MS } from './types';
 
+const MAX_CAPABILITIES_CHARS = 5 * 1024 * 1024;
+
 export function normalizeCustomServiceUrl(rawUrl: string): string {
     return String(rawUrl || '').trim();
 }
@@ -106,7 +108,11 @@ export async function fetchTextWithTimeout(url: string): Promise<string> {
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}`);
         }
-        return await response.text();
+        const text = await response.text();
+        if (text.length > MAX_CAPABILITIES_CHARS) {
+            throw new Error(`Capabilities 响应过大（${text.length} > ${MAX_CAPABILITIES_CHARS}）`);
+        }
+        return text;
     } finally {
         clearTimeout(timeoutId);
     }

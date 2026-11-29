@@ -39,6 +39,7 @@ const defs = [...defText.matchAll(blockRe)].map((m) => {
         name: field('name'),
         url,
         method,
+        styleUrl: field('styleUrl'),
         correction,
         proxy,
         catalogCategory: field('catalogCategory'),
@@ -71,7 +72,7 @@ const VALID_CATEGORIES = new Set(['service', 'imagery', 'terrain', 'electronic',
 const VALID_COORDS = new Set(['WGS84', 'GCJ02', 'BD09', 'NONE', 'MIXED']);
 const VALID_PROVIDERS = new Set([
     'AMAP', 'Google', 'Tianditu', 'Tuxin', 'Baidu', 'Tencent', 'ESRI', 'MapTiler', 'Mapbox',
-    'OSM', 'Carto', 'Stadia', 'Stamen', 'OpenFreeMap', 'MFF', 'MineMap', 'GeoQ', 'Windy',
+    'OSM', 'Carto', 'Stadia', 'Stamen', 'OpenFreeMap', 'VersaTiles', 'MapLibre', 'Jawg', 'Protomaps', 'MFF', 'MineMap', 'GeoQ', 'Windy',
     'Sentinel', 'ESRI Wayback', 'NASA', 'Bing', 'OpenSeaMap', 'OpenRailwayMap', 'Local', 'Custom', 'Other',
 ]);
 // 与 validate.ts 同源：coord = 纠偏后输出坐标系，错位会在模块加载时被拒。
@@ -102,11 +103,27 @@ for (const d of defs) {
     }
     if (d.proxy && !VALID_PROXY_MODES.has(d.proxy)) failures.push(`${d.id} 的 proxy 非法：${d.proxy}`);
     if (d.correction && d.proxy === 'direct') failures.push(`${d.id} 纠偏 ${d.correction} 时 proxy 不得为 'direct'`);
-    if (d.method === 'wms' && !/wms:\s*\{[^}]*layers:/.test(d.block)) failures.push(`${d.id} 的 wms 缺少 layers 参数`);
-    if (d.method === 'wmts' && (!/wmts:\s*\{[^}]*layer:/.test(d.block) || !/wmts:\s*\{[^}]*matrixSet:/.test(d.block))) {
-        failures.push(`${d.id} 的 wmts 缺少 layer 或 matrixSet 参数`);
+    if (d.method === 'wms') {
+        if (!/wms:\s*\{[^}]*layers:/.test(d.block)) failures.push(`${d.id} 的 wms 缺少 layers 参数`);
+        const wmsVersion = d.block.match(/wms:\s*\{[^}]*version:\s*'([^']+)'/)?.[1];
+        if (wmsVersion && !/^1\.(1\.1|3\.0)$/.test(wmsVersion)) failures.push(`${d.id} 的 wms.version 非法：${wmsVersion}`);
+    }
+    if (d.method === 'wmts') {
+        if (!/wmts:\s*\{[^}]*layer:/.test(d.block) || !/wmts:\s*\{[^}]*matrixSet:/.test(d.block)) {
+            failures.push(`${d.id} 的 wmts 缺少 layer 或 matrixSet 参数`);
+        }
+        const wmtsVersion = d.block.match(/wmts:\s*\{[^}]*version:\s*'([^']+)'/)?.[1];
+        if (wmtsVersion && wmtsVersion !== '1.0.0') failures.push(`${d.id} 的 wmts.version 仅支持 1.0.0：${wmtsVersion}`);
+    }
+    if (d.method === 'mvt') {
+        if (!d.block.match(/styleUrl:\s*'[^']+'/)) failures.push(`${d.id} 的 mvt 缺少 styleUrl`);
+        const enginesBlock = d.block.match(/engines:\s*\[([^\]]*)\]/)?.[1] || '';
+        if (!/^\s*'ol'\s*,?\s*$/.test(enginesBlock)) {
+            failures.push(`${d.id} 的 mvt 只允许 engines:['ol']，实际 [${enginesBlock}]`);
+        }
     }
     const engines = d.block.match(/engines:\s*\[([^\]]*)\]/)?.[1] || '';
+    if (/engines:\s*\[\s*\]/.test(d.block)) failures.push(`${d.id} 的 engines 为空`);
     for (const engine of engines.match(/'[a-z]+'/g) || []) {
         if (!['ol', 'cesium'].includes(engine.slice(1, -1))) failures.push(`${d.id} 的 engines 含非法值：${engine}`);
     }
@@ -149,10 +166,13 @@ for (const d of defs) {
 const isRaw = (d) => (!d.correction || d.correction === 'none') && d.proxy !== 'proxy';
 // 同 URL 且 correction/proxy/method/coord/category/provider 全同 = 重复定义，
 // 会在目录树中出现两个等价入口（原始/纠偏配对允许同 URL，必须保留）。
+// V3.7.33：MVT 允许同一瓦片源配不同 styleUrl（如 Stamen Toner / Terrain 共用 stamen-omt），
+// 判重键纳入 styleUrl，避免用 style= 查询参数人为制造 URL 差异。
 for (const [urlKey, siblings] of byUrl) {
     const seen = new Map();
     for (const d of siblings) {
-        const payload = [d.correction || 'none', d.proxy || 'auto', d.method, d.coord, d.catalogCategory, d.provider].join('|');
+        const styleKey = d.method === 'mvt' ? (d.styleUrl || '') : '';
+        const payload = [d.correction || 'none', d.proxy || 'auto', d.method, d.coord, d.catalogCategory, d.provider, styleKey].join('|');
         if (seen.has(payload)) {
             failures.push(`同 URL 重复定义：${seen.get(payload)} 与 ${d.id}（${urlKey}）`);
         } else {
@@ -175,7 +195,9 @@ for (const d of defs) {
 }
 
 const layerIds = new Set(ids);
-const stacks = [...presetText.matchAll(/stack: \[([^\]]*)\]/g)]
+// V3.7.17：hidden 预设只是 URL 编号占位，其 stack 指向已移除定义，不参与引用完整性校验。
+const visiblePresetText = presetText.replace(/\{\s*id: '[^']+',[^{}]*hidden: true[^{}]*\}/g, '');
+const stacks = [...visiblePresetText.matchAll(/stack: \[([^\]]*)\]/g)]
     .flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
 const missing = [...new Set(stacks.filter((id) => !layerIds.has(id)))];
 expect(missing.length === 0, `preset stack 引用了未定义图层：${missing.join(', ')}`);

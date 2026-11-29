@@ -111,6 +111,25 @@ function extractGetMapFormats(root: Element): string[] {
     return formats;
 }
 
+function extractGetFeatureInfoFormat(root: Element): string | undefined {
+    for (const node of Array.from(root.getElementsByTagName('*'))) {
+        if (!/getfeatureinfo$/i.test(node.localName || node.tagName)) continue;
+        const formats = Array.from(node.children || [])
+            .filter((child) => hasLocalName(child, 'Format'))
+            .map((child) => textOf(child))
+            .filter(Boolean);
+        if (!formats.length) continue;
+        return (
+            formats.find((f) => /application\/json/i.test(f)) ||
+            formats.find((f) => /text\/html/i.test(f)) ||
+            formats.find((f) => /text\/plain/i.test(f)) ||
+            formats.find((f) => /text\/xml/i.test(f)) ||
+            formats[0]
+        );
+    }
+    return undefined;
+}
+
 function pickPreferredFormat(formats: string[]): string {
     return (
         formats.find((fmt) => /png/i.test(fmt)) ||
@@ -253,6 +272,7 @@ export function parseCapabilitiesXml(xmlText: string, fallbackEndpoint: string):
         version,
         format,
         crsList,
+        infoFormat: extractGetFeatureInfoFormat(doc.documentElement),
         ...strategy,
         endpoint: extractGetMapEndpoint(doc.documentElement, fallbackEndpoint),
         source: 'capabilities',

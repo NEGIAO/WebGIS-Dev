@@ -56,6 +56,9 @@ function buildEntries(): BasemapCatalogEntry[] {
         const description = layer?.description ?? buildDescription(id, label, provider, coord);
         // V3.7.16：纠偏/代理标识透传（登记方已判定：correction≠none 或 proxy='proxy'）
         const proxied = layer?.proxied === true;
+        const serviceType = (layer?.serviceType === 'vector-tile' ? 'mvt' : layer?.serviceType) as BasemapCatalogEntry['serviceType'];
+        const engines = layer?.engines;
+        const supportsQuery = layer?.serviceType === 'wms' && Boolean(layer.wms?.infoFormat);
         const tags: string[] = [];
         // 源定义的主分类同时作为标签：推荐条目仍出现在其原始分类中（快捷入口允许重复）
         if (layer?.catalogCategory) tags.push(layer.catalogCategory);
@@ -79,6 +82,10 @@ function buildEntries(): BasemapCatalogEntry[] {
             ...(layer?.source ? { source: layer.source } : {}),
             recommended: category === 'recommended',
             ...(proxied ? { proxied: true } : {}),
+            ...(serviceType ? { serviceType } : {}),
+            ...(engines ? { engines } : {}),
+            ...(supportsQuery ? { supportsQuery: true } : {}),
+            ...(preset.hidden ? { hidden: true } : {}),
             ...(id === 'custom' ? { dynamic: 'custom-service' as const } : {}),
         };
     });
@@ -106,8 +113,10 @@ export function getBasemapEntryByNumber(number: number): BasemapCatalogEntry | u
 export function getBasemapTree(): BasemapCategoryNode[] {
     const entries = buildEntries();
     const nodes: BasemapCategoryNode[] = [];
+    // V3.7.17：URL 编号占位的停用预设不展示，但仍保留编号供 getBasemapEntryByNumber 使用。
+    const visibleEntries = entries.filter((entry) => !entry.hidden);
     for (const category of CATEGORY_ORDER) {
-        const categoryEntries = entries.filter((entry) => entry.category === category || entry.tags.includes(category));
+        const categoryEntries = visibleEntries.filter((entry) => entry.category === category || entry.tags.includes(category));
         // service 是触发按钮，即使没有预设条目也必须保留节点
         if (!categoryEntries.length && category !== 'service') continue;
 
@@ -141,7 +150,7 @@ export function searchBasemapCatalog(
     extraEntries: readonly BasemapCatalogEntry[] = [],
 ): BasemapCatalogEntry[] {
     const tokens = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const entries = buildEntries();
+    const entries = buildEntries().filter((entry) => !entry.hidden);
     const source = extraEntries.length ? [...entries, ...extraEntries] : entries;
     if (!tokens.length) return source;
     return source.filter((entry) => {

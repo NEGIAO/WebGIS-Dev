@@ -15,9 +15,13 @@ import {
 } from '@common/basemap/basemapOptions';
 import { normalizeBinaryFlag, normalizeLocationFlag, normalizeText } from '@common/utils/normalize';
 import { DEFAULT_SEARCH_ZOOM } from '@common/utils/mapDefaults';
-import { getCurrentQuerySnapshot as getSnapshot, readQueryValue as readQueryFromSnapshot } from '@common/url-state/urlQueryReader';
+import {
+    getCurrentQuerySnapshot as getSnapshot,
+    readHashQueryValue,
+} from '@common/url-state/urlQueryReader';
 import { sanitizeUrlParams } from '@common/url-state/urlParamSanitizer';
-import { debounce, formatNumber, formatZParam, isSameQuerySnapshot, parseInteger, parseNumber, resolvePreferredDefaultLayerIndex } from './useMapStateHelpers';
+import { createQuerySyncScheduler } from '@common/url-state/querySyncScheduler';
+import { formatNumber, formatZParam, isSameQuerySnapshot, parseInteger, parseNumber, resolvePreferredDefaultLayerIndex } from './useMapStateHelpers';
 import { useMapDecorations } from './useMapDecorations';
 import { useMapBasemapInstances } from './useMapBasemapInstances';
 
@@ -27,8 +31,6 @@ export interface UseMapStateOptions {
     defaultZoom?: number;
     /** 飞行动画时长（ms） */
     flyDuration?: number;
-    /** URL 同步防抖（ms） */
-    syncDebounceMs?: number;
     /** 当前底图序号读取器 */
     getLayerIndex?: () => any;
     /** 当前底图 id 读取器 */
@@ -58,7 +60,6 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
     const {
         defaultZoom = 17,
         flyDuration = 700,
-        syncDebounceMs = 500,
         getLayerIndex = () => null,
         getLayerId = () => '',
         getCustomUrl = () => '',
@@ -72,8 +73,11 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
     } = options;
 
     let moveEndKey: any = null;
+    let viewChangeKeys: any[] = [];
     let locationContextChangeHandler: any = null;
-    let suppressNextUrlSync = false;
+    // 3D 引擎静默回写 OL 视图期间禁止 URL 写回；由下一次 moveend 或兜底计时器清除。
+    let suppressUrlSync = false;
+    let suppressTimer: any = null;
 
     // ---------- 地图装饰图层（经纬网 + 中心点，见 ./useMapDecorations） ----------
     const { setGraticuleActive, toggleGraticule, stopGraticule, stopCenterPoint } = useMapDecorations(mapInstance);
@@ -88,16 +92,26 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
         vectorLayers,
     });
 
-    const debouncedSyncUrlFromMap = debounce(() => {
-        syncUrlFromMap();
-    }, syncDebounceMs);
+    // 视图变化后按 ≤150ms 节流写回，取代原有 500ms 尾部防抖；moveend 时再立即写入最终值。
+    // 节流是为了避免高频 history.replaceState 触发浏览器限流（表现为冻结几秒后恢复）。
+    const urlSyncScheduler = createQuerySyncScheduler<void>(() => syncUrlFromMap());
+
+    function clearSuppressUrlSync() {
+        suppressUrlSync = false;
+        if (suppressTimer !== null) {
+            clearTimeout(suppressTimer);
+            suppressTimer = null;
+        }
+    }
 
     function readQueryValue(key: any) {
-        return readQueryFromSnapshot(key, route.query) || null;
+        // 直接读地址栏 hash，避免 history.replaceState 写入 cs/ut 后 route.query 仍是旧值。
+        return readHashQueryValue(key) || null;
     }
 
     function getCurrentQuerySnapshot() {
-        return getSnapshot(route?.query);
+        // 不传 route.query：hash 才是地图 URL 的唯一真相，避免已删除的 cs 等参数从过期 route 快照复活。
+        return getSnapshot();
     }
 
     function resolveLocationState() {
@@ -202,10 +216,11 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
         };
     }
 
-    function replaceUrlQuery(nextQuery: any) {
+    /** @returns {boolean} 是否真正发起了 URL 写回（供节流调度器判断是否推进窗口） */
+    function replaceUrlQuery(nextQuery: any): boolean {
         // V3.7.13：只校验地图核心字段；s/loc/p 的占位值（'0'）不再作为必填门槛，
         // 改由 sanitizeUrlParams 统一剔除——未分享、未定位、未编码时不写入 URL。
-        if (!nextQuery?.lng || !nextQuery?.lat || !nextQuery?.z || !nextQuery?.l) return;
+        if (!nextQuery?.lng || !nextQuery?.lat || !nextQuery?.z || !nextQuery?.l) return false;
 
         const mergedQuery: Record<string, any> = {
             ...getCurrentQuerySnapshot(),
@@ -232,7 +247,7 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
         const cleanQuery = Object.fromEntries(sanitizedParams.entries());
 
         const currentSnapshot = getCurrentQuerySnapshot();
-        if (isSameQuerySnapshot(currentSnapshot, cleanQuery)) return;
+        if (isSameQuerySnapshot(currentSnapshot, cleanQuery)) return false;
 
         if (router && route) {
             void router
@@ -241,21 +256,22 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
                     query: cleanQuery,
                 })
                 .catch(() => {});
-            return;
+            return true;
         }
 
-        if (typeof window === 'undefined') return;
+        if (typeof window === 'undefined') return false;
 
         const hashPath = String(window.location.hash || '#/home').split('?')[0] || '#/home';
         const params = new URLSearchParams(cleanQuery);
         const nextUrl = `${window.location.pathname}${window.location.search}${hashPath}?${params.toString()}`;
         window.location.replace(nextUrl);
+        return true;
     }
 
     function bindLocationContextSync() {
         if (typeof window === 'undefined' || locationContextChangeHandler) return;
         locationContextChangeHandler = () => {
-            debouncedSyncUrlFromMap();
+            syncUrlFromMap();
         };
         window.addEventListener(USER_LOCATION_CONTEXT_CHANGE_EVENT, locationContextChangeHandler);
     }
@@ -269,45 +285,67 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
         locationContextChangeHandler = null;
     }
 
-    function syncUrlFromMap() {
-        if (suppressNextUrlSync) {
-            suppressNextUrlSync = false;
-            debouncedSyncUrlFromMap.cancel();
-            return;
-        }
+    function syncUrlFromMap(): boolean {
+        if (suppressUrlSync) return false;
 
         const map = mapInstance?.value;
-        if (!map) return;
+        if (!map) return false;
 
         const view = map.getView?.();
         const center = view?.getCenter?.();
         const zoom = view?.getZoom?.();
-        if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(zoom)) return;
+        if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(zoom)) return false;
 
         const [lng, lat] = toLonLat(center);
         const layerIndex = getLayerIndex();
         const nextQuery = buildQuery({ lng, lat, zoom, layerIndex });
-        replaceUrlQuery(nextQuery);
+        return replaceUrlQuery(nextQuery);
     }
 
     function bindMapViewSync() {
         const map = mapInstance?.value;
         if (!map || moveEndKey) return;
         bindLocationContextSync();
-        moveEndKey = map.on('moveend', () => {
-            debouncedSyncUrlFromMap();
-        });
+
+        // View 的 center/resolution 变化覆盖拖拽、滚轮、惯性滚动与程序化 flyTo；
+        // 调度器按节流间隔写回，交互结束的 moveend 再即时落定最终状态。
+        const handleViewChange = () => urlSyncScheduler.request(undefined);
+        const handleMoveEnd = () => {
+            if (suppressUrlSync) {
+                clearSuppressUrlSync();
+                urlSyncScheduler.cancel();
+                return;
+            }
+            urlSyncScheduler.cancel();
+            if (syncUrlFromMap()) urlSyncScheduler.markWritten();
+        };
+
+        const view = map.getView?.();
+        if (view?.on) {
+            viewChangeKeys = [
+                view.on('change:center', handleViewChange),
+                view.on('change:resolution', handleViewChange),
+            ].filter(Boolean);
+        }
+        moveEndKey = map.on('moveend', handleMoveEnd);
     }
 
     function stopMapViewSync() {
-        if (!moveEndKey) return;
-        unByKey(moveEndKey);
-        moveEndKey = null;
-        debouncedSyncUrlFromMap.cancel();
+        urlSyncScheduler.cancel();
+        if (viewChangeKeys.length) {
+            unByKey(viewChangeKeys);
+            viewChangeKeys = [];
+        }
+        if (moveEndKey) {
+            unByKey(moveEndKey);
+            moveEndKey = null;
+        }
         stopLocationContextSync();
     }
 
     function flyToView({ lng, lat, zoom, z, layerIndex, l, duration } = {} as any) {
+        // 主动定位意味着 OL 重新成为写入方，解除 3D 静默同步留下的抑制。
+        clearSuppressUrlSync();
         const normalizedLayerIndex = parseInteger(layerIndex ?? l);
         if (normalizedLayerIndex !== null) {
             onLayerIndexChange(normalizedLayerIndex);
@@ -405,8 +443,14 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
             return false;
         }
 
-        suppressNextUrlSync = true;
-        debouncedSyncUrlFromMap.cancel();
+        suppressUrlSync = true;
+        urlSyncScheduler.cancel();
+        if (suppressTimer !== null) clearTimeout(suppressTimer);
+        // 兜底：若 silent setCenter 未触发 moveend，避免抑制状态长期滞留。
+        suppressTimer = setTimeout(() => {
+            suppressTimer = null;
+            suppressUrlSync = false;
+        }, 500);
         view.setCenter?.(fromLonLat([normalizedLng, normalizedLat]));
         view.setZoom?.(normalizedZoom);
         return true;
@@ -504,7 +548,7 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
 
     onUnmounted(() => {
         stopMapViewSync();
-        stopLocationContextSync();
+        clearSuppressUrlSync();
         stopGraticule();
         stopCenterPoint();
     });

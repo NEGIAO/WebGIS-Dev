@@ -7,6 +7,8 @@
  * - getLayerIndexById(layerId)
  */
 
+import { HIDDEN_BASEMAP_URL_IDS } from '@common/basemap/basemapOptions';
+
 /**
  * 工厂函数 - 返回底图映射相关的导出函数
  * @param {Array<string>} urlLayerOptions - URL 图层索引映射数组
@@ -14,20 +16,23 @@
  */
 export function createBasemapUrlMappingFeature({
 	urlLayerOptions = [] as string[],
+	hiddenIds = HIDDEN_BASEMAP_URL_IDS,
 }: {
 	urlLayerOptions?: string[];
+	hiddenIds?: ReadonlySet<string>;
 } = {}) {
     /**
      * 根据图层索引获取底图 ID
      * 在 URL 参数中使用图层索引而非 ID，提供更简洁的 URL 格式
      * @param {number} index - 图层索引
-     * @returns {string|null} 底图 ID 或 null
+     * @returns {string|null} 底图 ID 或 null；已停用的编号占位返回 null（回退默认底图）
      */
     function getLayerIdByIndex(index: any) {
         const normalizedIndex = Number(index);
         if (!Number.isInteger(normalizedIndex)) return null;
         if (normalizedIndex < 1 || normalizedIndex > urlLayerOptions.length) return null;
-        return urlLayerOptions[normalizedIndex - 1] || null;
+        const id = urlLayerOptions[normalizedIndex - 1] || null;
+        return id && hiddenIds.has(id) ? null : id;
     }
 
     /**

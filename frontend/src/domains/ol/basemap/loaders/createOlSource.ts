@@ -9,9 +9,8 @@
  * - xyz（无适配器）：prioritizeTileSourceRequest(new XYZ({url, maxZoom, tilePixelRatio}))
  * - xyz（nonStandardAdapter）：createXYZSourceFromUrl(url, {adapters})，不套 prioritize
  *   （旧 MFF / custom 定义同样不套，行为保持一致）
- * - wmts：经 createConfiguredServiceSource 走 XYZ（GetTile 模板形态）——旧
- *   createConfiguredServiceSource 的 wmts 分支本就返回 XYZ，同步工厂无法拉取
- *   Capabilities、手写 tileGrid 属猜测，故不改成真正的 ol WMTS（见日志）
+ * - wmts：由 wmts.matrixSet / tileMatrixSet 生成 tileGrid，走真正的 ol/source/WMTS；
+ *   旧「压成 XYZ」路径仅保留给自定义 GetTile 模板检测（createWmtsSourceStrict）
  * - wms：经 createConfiguredServiceSource 走 TileWMS（与旧一致）
  * - mvt：createVectorTileSourceFromUrl + styleUrl（旧一致；不套 prioritize）
  * - osm：prioritizeTileSourceRequest(new OSM())（旧一致）
@@ -30,6 +29,7 @@ import type { TileSourceLike } from '@ol/tile-source';
 import {
     createConfiguredServiceSource,
     createVectorTileSourceFromUrl,
+    createWmtsSourceFromDefinition,
     createXYZSourceFromUrl,
     prioritizeTileSourceRequest,
 } from '@ol/tile-source';
@@ -95,29 +95,41 @@ export function createOlSource(
             if (!ctx.customUrl) return null;
             source = createXYZSourceFromUrl(ctx.customUrl, {
                 adapters: NON_STANDARD_XYZ_ADAPTERS,
+                ...(typeof definition.maxZoom === 'number' ? { maxZoom: definition.maxZoom } : {}),
+                ...(definition.subdomains?.length ? { subdomains: definition.subdomains } : {}),
             });
             break;
         }
         case 'mvt': {
             const vectorSource = createVectorTileSourceFromUrl(url);
             if (definition.styleUrl) vectorSource.set('styleUrl', definition.styleUrl);
+            if (definition.styleSource) vectorSource.set('styleSource', definition.styleSource);
             source = vectorSource;
             break;
         }
-        case 'wms':
-        case 'wmts': {
-            // 与旧 createConfiguredServiceSource 完全一致：wms → TileWMS，
-            // wmts（GetTile 模板）→ XYZ；adapters 透传（对两条河南 WMTS 是 no-op）。
+        case 'wms': {
             source = createConfiguredServiceSource(
                 {
                     id: definition.id,
                     name: definition.name,
-                    serviceType: definition.method,
+                    serviceType: 'wms',
                     url,
                     ...(definition.wms ? { wms: definition.wms } : {}),
-                    ...(definition.wmts ? { wmts: definition.wmts } : {}),
                 },
                 { adapters: NON_STANDARD_XYZ_ADAPTERS },
+            );
+            break;
+        }
+        case 'wmts': {
+            if (!definition.wmts) {
+                throw new Error(`WMTS 图层 ${definition.id} 缺少 wmts 元数据`);
+            }
+            // OGC WMTS 1.0.0：由 matrixSet 生成 tileGrid，真正使用 ol/source/WMTS，
+            // 不再把 GetTile 模板压成 xyz。
+            source = createWmtsSourceFromDefinition(
+                url,
+                definition.wmts,
+                typeof definition.maxZoom === 'number' ? definition.maxZoom : 20,
             );
             break;
         }
@@ -127,9 +139,8 @@ export function createOlSource(
                 // maps-for-free 等非标准 URL：由适配器改写 tileUrlFunction（旧一致，不套 prioritize）
                 source = createXYZSourceFromUrl(url, {
                     adapters: NON_STANDARD_XYZ_ADAPTERS,
-                    ...(typeof xyzOptions.tilePixelRatio === 'number'
-                        ? { tilePixelRatio: xyzOptions.tilePixelRatio }
-                        : {}),
+                    ...xyzOptions,
+                    ...(definition.subdomains?.length ? { subdomains: definition.subdomains } : {}),
                 });
             } else {
                 source = prioritizeTileSourceRequest(new XYZ({ url, ...xyzOptions }));

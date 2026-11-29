@@ -100,6 +100,7 @@ Docs/
 │   ├── ol-cesium-coordinate-transform-spec.md # 双引擎视图尺度高精度双向转换实现规范（V3.6.37 自 TODO 迁入）
 │   ├── basemap-source-system.md       # 底图源系统：20+ 图源、熔断回退、GCJ-02 纠偏
 │   ├── basemap-catalog-redesign.md    # 底图目录统一元数据与分类重构现状（V3.7.16 本批）
+│   ├── basemap-multisource-style-plan.md # 多源矢量样式（styleGroup）合成方案（V3.7.17 本批已实施）
 │   ├── multi-format-data-import.md    # 多格式数据导入：拖拽加载，2D/3D 双管线
 │   ├── spatial-analysis-backend.md    # 空间分析：单端点分发，Shapely 后端 8 算子
 │   ├── route-planning.md              # 路径规划：驾车/公交双管线
@@ -169,6 +170,8 @@ Docs/
 └── TODO/                              # 方案与待办（⚠️ 入口：README.md）
     ├── README.md                      # 索引 + 状态机（唯一索引入口，先读这个）
     ├── bugfix-optimization-plan.md    # 滚动修复主规划（P0–P3，顺带发现的登记处）
+    ├── 2026-11-28-ogc-map-services-complete-plan.md        # OGC 标准服务补齐方案（🟢 已实施，L3）
+    ├── 2026-11-28-ogc-standard-map-services-alignment-plan.md # OGC 服务对齐方案底稿（🔵 已被 complete-plan 取代）
     ├── 2026-11-13-vue-component-refactor-plan.md # Vue 组件范式化与巨型文件瘦身重构方案
     ├── 2026-10-31-turnstile-auth-hardening-plan.md     # Turnstile 人机校验加固（待批准）
     ├── 2026-10-25-tileset-large-area-terrain-fit-plan.md # 3D Tiles 大面积地形贴合（待确认）
@@ -195,4 +198,5 @@ Docs/
 
 | 版本 | 变更 |
 |---|---|
+| V3.7.17 | 架构文档核对标记随本批统一为 V3.7.17；基线 V3.7.16 已将底图定义层迁入 `common/basemap/` 并新增 `basemap-catalog-redesign.md` / `frontend/scripts/check-*.mjs`。 |
 | V3.6.37 | 新增「目录治理约定」；`Scripts/archive/`、`Architecture/decisions/`、`TODO/README.md`、`Demo/README.md`、`Guide/bot-pr-playbook.md` 入库；`TODO/` 全量重列（原仅列 7/23 且含已归档项）；补齐 `Architecture/` 漏列的 `cesium-planar-route` / `download-service` / `tile-rectify-system`；`Demo/` 补 `draw_manager` / `first_person_fly` 并标注非文档 |

@@ -23,6 +23,7 @@ export interface LayerCustomWmsAndSearchDeps {
 		customUrl?: string;
 		customMapStyleUrl?: string;
 		wmsLayers?: string;
+		ogcOptions?: Record<string, any>;
 	}) => void;
 	emitSearchJump: (payload: {
 		lng: number;
@@ -38,6 +39,16 @@ export interface LayerCustomWmsAndSearchDeps {
 export function useLayerCustomWmsAndSearch(deps: LayerCustomWmsAndSearchDeps) {
 	const customUrlInput = ref(deps.customMapUrl() || '');
 	const customStyleUrlInput = ref(deps.customMapStyleUrl() || '');
+	// OGC 显式服务参数（留空 = 自动探测/服务默认值）
+	const ogcServiceType = ref('auto');
+	const ogcStyles = ref('');
+	const ogcVersion = ref('');
+	const ogcCrs = ref('');
+	const ogcInfoFormat = ref('');
+	const ogcMatrixSet = ref('');
+	const ogcFormat = ref('');
+	const ogcStyle = ref('');
+	const ogcYScheme = ref('auto');
 	const detectedServiceInfo = ref<any>(null);
 	const wmsLayerOptions = ref<any[]>([]);
 	const selectedWmsLayer = ref('');
@@ -53,33 +64,50 @@ export function useLayerCustomWmsAndSearch(deps: LayerCustomWmsAndSearchDeps) {
 
 	const fetchWmsLayerOptions = async (url: string) => {
 		const token = wmsLayersToken.next();
+		const normalizedUrl = String(url || '').trim();
 		wmsLayersLoading.value = true;
 		wmsLayerOptions.value = [];
 		selectedWmsLayer.value = '';
 
-		const info: any = await ensureWmsServiceInfo(url);
-		if (!wmsLayersToken.isCurrent(token) || !looksLikeWmsSourceUrl(customUrlInput.value)) return;
-
-		wmsLayersLoading.value = false;
-		if (info?.layerOptions?.length) {
-			wmsLayerOptions.value = info.layerOptions;
-			selectedWmsLayer.value = info.layers || info.layerOptions[0]?.name || '';
+		try {
+			const info: any = await ensureWmsServiceInfo(normalizedUrl);
+			if (!wmsLayersToken.isCurrent(token) || !looksLikeWmsSourceUrl(customUrlInput.value.trim())) return;
+			if (info?.layerOptions?.length) {
+				wmsLayerOptions.value = info.layerOptions;
+				selectedWmsLayer.value = info.layers || info.layerOptions[0]?.name || '';
+			}
+		} catch {
+			// 探测失败也要结束 loading，否则图层选择框永久停留在「枚举中…」
+			if (wmsLayersToken.isCurrent(token)) {
+				wmsLayerOptions.value = [];
+				selectedWmsLayer.value = '';
+			}
+		} finally {
+			if (wmsLayersToken.isCurrent(token)) wmsLayersLoading.value = false;
 		}
 	};
 
 	const fetchWmtsLayerOptions = async (url: string) => {
 		const token = wmsLayersToken.next();
+		const normalizedUrl = String(url || '').trim();
 		wmsLayersLoading.value = true;
 		wmsLayerOptions.value = [];
 		selectedWmsLayer.value = '';
 
-		const info: any = await ensureWmtsServiceInfo(url);
-		if (!wmsLayersToken.isCurrent(token) || !looksLikeWmtsUrl(customUrlInput.value)) return;
-
-		wmsLayersLoading.value = false;
-		if (info?.layerOptions?.length) {
-			wmsLayerOptions.value = info.layerOptions;
-			selectedWmsLayer.value = info.layerOptions[0]?.name || '';
+		try {
+			const info: any = await ensureWmtsServiceInfo(normalizedUrl);
+			if (!wmsLayersToken.isCurrent(token) || !looksLikeWmtsUrl(customUrlInput.value.trim())) return;
+			if (info?.layerOptions?.length) {
+				wmsLayerOptions.value = info.layerOptions;
+				selectedWmsLayer.value = info.layerOptions[0]?.name || '';
+			}
+		} catch {
+			if (wmsLayersToken.isCurrent(token)) {
+				wmsLayerOptions.value = [];
+				selectedWmsLayer.value = '';
+			}
+		} finally {
+			if (wmsLayersToken.isCurrent(token)) wmsLayersLoading.value = false;
 		}
 	};
 
@@ -90,6 +118,17 @@ export function useLayerCustomWmsAndSearch(deps: LayerCustomWmsAndSearchDeps) {
 			customUrl: customUrlInput.value,
 			customMapStyleUrl: customStyleUrlInput.value.trim(),
 			wmsLayers: wmsLayerOptions.value.length ? selectedWmsLayer.value : undefined,
+			ogcOptions: {
+				serviceType: ogcServiceType.value,
+				styles: ogcStyles.value.trim() || undefined,
+				version: ogcVersion.value.trim() || undefined,
+				crs: ogcCrs.value.trim() || undefined,
+				infoFormat: ogcInfoFormat.value.trim() || undefined,
+				matrixSet: ogcMatrixSet.value.trim() || undefined,
+				format: ogcFormat.value.trim() || undefined,
+				style: ogcStyle.value.trim() || undefined,
+				yScheme: ogcYScheme.value === 'auto' ? undefined : ogcYScheme.value as any,
+			},
 		});
 	};
 
@@ -177,6 +216,15 @@ export function useLayerCustomWmsAndSearch(deps: LayerCustomWmsAndSearchDeps) {
 	return {
 		customUrlInput,
 		customStyleUrlInput,
+		ogcServiceType,
+		ogcStyles,
+		ogcVersion,
+		ogcCrs,
+		ogcInfoFormat,
+		ogcMatrixSet,
+		ogcFormat,
+		ogcStyle,
+		ogcYScheme,
 		detectedServiceInfo,
 		wmsLayerOptions,
 		selectedWmsLayer,

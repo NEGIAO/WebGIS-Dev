@@ -105,16 +105,34 @@ export function validateTileLayerDefinitions(
             errors.push(`${tag} 的 coord 与 correction 不一致：correction=${correction} 要求 coord=${expectedCoord}，实际=${def.coord}`);
         }
 
-        if (def.method === 'wms' && !def.wms?.layers) {
-            errors.push(`${tag} 的 wms 缺少 layers 参数`);
+        if (def.method === 'wms') {
+            if (!def.wms?.layers) errors.push(`${tag} 的 wms 缺少 layers 参数`);
+            if (def.wms?.version && !/^1\.(1\.1|3\.0)$/.test(def.wms.version)) {
+                errors.push(`${tag} 的 wms.version 非法：${def.wms.version}`);
+            }
+            if (def.wms?.infoFormat && !/^(text\/html|text\/plain|application\/json|text\/xml)$/i.test(def.wms.infoFormat)) {
+                errors.push(`${tag} 的 wms.infoFormat 非 OGC 常用值：${def.wms.infoFormat}`);
+            }
         }
-        if (def.method === 'wmts' && (!def.wmts?.layer || !def.wmts?.matrixSet)) {
-            errors.push(`${tag} 的 wmts 缺少 layer 或 matrixSet 参数`);
+        if (def.method === 'wmts') {
+            if (!def.wmts?.layer || !def.wmts?.matrixSet) {
+                errors.push(`${tag} 的 wmts 缺少 layer 或 matrixSet 参数`);
+            }
+            if (def.wmts?.version && def.wmts.version !== '1.0.0') {
+                errors.push(`${tag} 的 wmts.version 仅支持 1.0.0：${def.wmts.version}`);
+            }
+        }
+        if (def.method === 'mvt') {
+            if (!def.styleUrl) errors.push(`${tag} 的 mvt 缺少 styleUrl`);
+            if (def.engines && (def.engines.length !== 1 || def.engines[0] !== 'ol')) {
+                errors.push(`${tag} 的 mvt 只允许 engines:['ol']，实际 ${JSON.stringify(def.engines)}`);
+            }
         }
         if (def.nonStandardAdapter && def.method !== 'xyz') {
             errors.push(`${tag} 的 nonStandardAdapter 只允许 method='xyz'`);
         }
         if (def.engines) {
+            if (def.engines.length === 0) errors.push(`${tag} 的 engines 为空`);
             for (const engine of def.engines) {
                 if (engine !== 'ol' && engine !== 'cesium') {
                     errors.push(`${tag} 的 engines 含非法值：${engine}`);

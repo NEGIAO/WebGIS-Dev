@@ -4,8 +4,8 @@
  * 方案：Docs/TODO/guest-identity-governance-plan.md §3.2/§3.5
  * - 身份唯一铸造入口：POST /api/auth/guest/session（后端按 (XFF末跳IP, UA) 限频）；
  * - token 存 localStorage（guestTokenStore），client.ts 拦截器经 X-Guest-Token 头携带；
- * - 签发失败（未配置 GUEST_TOKEN_SECRET / 限频 / 网络异常）一律静默降级：
- *   后端对无 token 请求按确定性派生桶 H(末跳IP|UA) 识别身份，浏览不受影响。
+ * - V3.7.18 起无 token 不再匿名放行：签发失败（未配置 GUEST_TOKEN_SECRET / 限频 / 网络异常）
+ *   返回 false，由路由守卫重定向 /register。
  */
 import { apiAuthGuestSession } from '@/api/backend/auth';
 import {
@@ -56,7 +56,7 @@ export async function ensureGuestSession(options: { force?: boolean } = {}): Pro
                 syncUserRoleToUrl(user);
                 return { token, user, expires_in_hours: Number(result?.expires_in_hours) || undefined };
             } catch {
-                // 401/429/503/网络失败均静默：游客身份属增强而非阻塞项
+                // 401/429/503/网络失败统一返回 null；是否阻塞由调用方（路由守卫）决定。
                 return null;
             } finally {
                 ensurePromise = null;
@@ -70,13 +70,13 @@ export async function ensureGuestSession(options: { force?: boolean } = {}): Pro
  * 为分享模式（?s=1）注入游客身份：调后端真实签发并落本地存储。
  * 取代 V3.7.6 之前的本地伪 token（guest_<ts>_<deviceId>）铸造。
  *
- * @returns 是否就绪（true 表示已持有游客身份；false 仅代表走了派生兜底，不阻塞浏览）
+ * @returns 是否就绪；false 表示签发失败（503/429/网络异常），调用方应重定向 /register
  */
 export async function injectGuestTokenForShareMode(): Promise<boolean> {
     try {
         const session = await ensureGuestSession({ force: !getGuestToken() });
         if (!session) {
-            console.warn('[Auth] Guest identity issuance unavailable for share mode; fallback to derived identity');
+            console.warn('[Auth] Guest identity issuance unavailable for share mode; router will redirect to register');
             return false;
         }
         console.warn('[Auth] Guest identity ready for share mode', {

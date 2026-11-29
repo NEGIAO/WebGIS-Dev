@@ -29,7 +29,17 @@ export function detectTileYScheme(rawUrl: any) {
     return 'zxy';
 }
 
-const capsCache = new Map(); // 归一化地址 → Promise<info>
+const WMTS_CAPS_TTL_MS = 10 * 60 * 1000;
+const capsCache = new Map<string, { promise: Promise<any>; expires: number }>(); // 归一化地址 → Promise<info>
+const MAX_CAPABILITIES_CHARS = 5 * 1024 * 1024;
+
+async function readLimitedText(res: Response): Promise<string> {
+    const text = await res.text();
+    if (text.length > MAX_CAPABILITIES_CHARS) {
+        throw new Error(`Capabilities 响应过大（${text.length} > ${MAX_CAPABILITIES_CHARS}）`);
+    }
+    return text;
+}
 
 /** 带超时与代理兜底的文本拉取（直连失败 → 后端 /proxy/{url} 重试一次） */
 async function fetchCapsText(url: any) {
@@ -38,7 +48,7 @@ async function fetchCapsText(url: any) {
     try {
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return await res.text();
+        return await readLimitedText(res);
     } catch (directError) {
         const buildProxyUrl = getCapabilitiesProxyBuilder();
         const proxiedUrl = buildProxyUrl?.(url);
@@ -48,7 +58,7 @@ async function fetchCapsText(url: any) {
         try {
             const res2 = await fetch(proxiedUrl, { signal: retryController.signal });
             if (!res2.ok) throw new Error(`HTTP ${res2.status}`, { cause: directError });
-            return await res2.text();
+            return await readLimitedText(res2);
         } finally {
             clearTimeout(retryTimeout);
         }
@@ -150,10 +160,11 @@ export async function ensureWmtsServiceInfo(rawUrl: any) {
     capabilitiesUrl.searchParams.set('REQUEST', 'GetCapabilities');
     const capsUrl = capabilitiesUrl.toString();
 
-    if (!capsCache.has(capsUrl)) {
-        capsCache.set(
-            capsUrl,
-            (async () => {
+    let cached = capsCache.get(capsUrl);
+    if (!cached || cached.expires <= Date.now()) {
+        cached = {
+            expires: Date.now() + WMTS_CAPS_TTL_MS,
+            promise: (async () => {
                 const text = await fetchCapsText(capsUrl);
                 const doc = new DOMParser().parseFromString(text, 'text/xml');
                 if (elementsByLocalName(doc, 'Exception')[0]) {
@@ -202,10 +213,11 @@ export async function ensureWmtsServiceInfo(rawUrl: any) {
                     version,
                 };
             })(),
-        );
+        };
+        capsCache.set(capsUrl, cached);
     }
     try {
-        return await capsCache.get(capsUrl);
+        return await cached.promise;
     } catch (error) {
         capsCache.delete(capsUrl); // 失败不缓存，允许重试
         console.warn('[RemoteServices] WMTS Capabilities 解析失败:', error);

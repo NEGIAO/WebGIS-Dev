@@ -81,3 +81,5 @@ flowchart LR
 ## 零散修补（2026-11-28 13:05，L1）
 
 - **下拉搜索栏「一点就收起」交互 bug 修复**（用户截图报告）：`.custom-select-container` 上挂着 `@click="toggleSelectDropdown"`，点击搜索输入框的事件冒泡到容器被误判为开关下拉 → 面板瞬间收起、来不及输入。修复：搜索栏整块 `@click.stop` + `@mousedown.stop`（`LayerControlPanel.vue`，2 行）。`vue-tsc` 0 错误。
+- **自定义服务 URL 输入区改为两行**（18:07，L1）：`LayerControlPanel.vue` 的 `.custom-url-wrapper` 由横向 flex 改为纵向，第一行放瓦片地址输入 + 加载按钮，第二行放可选样式地址；占位文案改为「瓦片服务地址（XYZ / WMS / WMTS / MVT）」与「样式地址（可选，MapLibre / Mapbox style.json）」，按钮 title 同步为「加载瓦片服务」。未改逻辑。
+- **高级设置 summary 行优化**（18:29，L1）：标签改为「高级参数」并加「可选」徽标；隐藏原生 details 箭头，改用已有 `ChevronDown` 图标（展开时旋转 180°），保持原生 `details` 交互与触屏 44px 命中高度。

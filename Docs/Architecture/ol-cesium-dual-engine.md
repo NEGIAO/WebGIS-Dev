@@ -1,4 +1,6 @@
 # OpenLayers × Cesium 2D/3D 双引擎架构说明
+> 架构核对：2026-11-29 · V3.7.17（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
+
 
 日期：2026-07-21
 
@@ -443,7 +445,7 @@ flowchart LR
 
 ## 8. 竞态保护
 
-双引擎共享一条 URL，多个写回源（OL moveend、Cesium moveEnd、切换调度、定位回写）可能互相覆盖，故设两道守卫。
+双引擎共享一条 URL，多个写回源（OL 视图变化、Cesium 相机变化、切换调度、定位回写）可能互相覆盖，故设三道机制：实时写回、启动守卫、跨引擎静默抑制。
 
 ### 8.1 启动守卫 startupUrlRestoreGuard
 
@@ -457,18 +459,26 @@ canSyncNow()                  // isUrlSyncEnabled && !initialRestorePending 才�
 
 `MapContainer` 的 `syncUrlFromActiveMap` 仅在 `canSyncNow()` 为真时写回；`bindActiveMapViewSync` 在 `hasPendingRestore()` 期间不绑定 moveend；`useStartupViewResolver.ts` 的 `applyDeferredUrlParams` 在 `flyToView` 之后才 `markInitialRestoreApplied` 并绑定 moveend——避免飞行动画产生的首次 moveend 覆盖分享链接。
 
-### 8.2 抑制下一次同步 suppressNextUrlSync
+### 8.2 跨引擎静默抑制 suppressUrlSync
 
-`useMapState.syncViewFromCesium` 在静默更新隐藏 OL 视图（中心 + zoom）前置 `suppressNextUrlSync = true` 并取消挂起的防抖同步：
+`useMapState.syncViewFromCesium` 在静默更新隐藏 OL 视图（中心 + zoom）前置 `suppressUrlSync = true` 并取消挂起的帧同步：
 
 ```ts
-suppressNextUrlSync = true;
-debouncedSyncUrlFromMap.cancel();
+suppressUrlSync = true;
+urlSyncScheduler.cancel();
 view.setCenter?.(fromLonLat([lng, lat]));
 view.setZoom?.(zoom);
 ```
 
-`syncUrlFromMap` 开头检测到该标志即消费它（置回 `false`）并直接返回，从而避免"隐藏的 2D 面板被 Cesium 等效视图更新后，下一次 moveend 又把 OL 状态写回 URL、覆盖 Cesium 相机编码"的循环覆盖。
+`syncUrlFromMap` 检测到该标志即返回；由这次静默更新触发的 `moveend` 负责清除标志并丢弃待写入状态（另有 500ms 兜底计时器，防止未触发 moveend 时抑制残留）。这样可避免"隐藏的 2D 面板被 Cesium 等效视图更新后，又把 OL 状态写回 URL、覆盖 Cesium 相机编码"的循环覆盖。
+
+### 8.2.1 实时写回
+
+`createQuerySyncScheduler`（`domains/common/url-state/querySyncScheduler.ts`）统一提供"合并 + 节流"能力：短时间多次请求只保留最后一次，按最小间隔（默认 150ms ≈ 6.7 次/秒）写回，不设尾部防抖。节流下限刻意低于浏览器对 `history.replaceState` 的频率限制（约 100 次/10 秒）；若按每帧 60 次写入，浏览器会在数秒后静默丢弃更新，时间窗重置后再恢复，表现为"实时几秒 → 冻结几秒 → 恢复"的循环。
+
+- OL：`useMapState` 监听 View 的 `change:center` / `change:resolution`，节流写回；`moveend` 取消待写调度并立即落定最终值。
+- Cesium：`useCesiumUrlTracking` 监听 `camera.changed`，节流写回 `lng/lat/z/cv`；`camera.moveEnd` 立即落定并发出 `onCameraViewSync`（推进中不发送，避免 3D→2D 静默同步风暴）。
+- 快照读取统一以地址栏 hash 为准，避免 `history.replaceState` 写入的 `cs/ut` 被过期 `route.query` 复活；根 search 的 `v` 不并入 hash。
 
 ### 8.3 写回前的快照比对
 

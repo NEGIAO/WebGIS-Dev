@@ -29,6 +29,8 @@ export interface WmsServiceInfo {
     format: string;
     /** 服务声明的 CRS/SRS 原文列表 */
     crsList: string[];
+    /** GetFeatureInfo 首选输出格式；未声明即不支持点查 */
+    infoFormat?: string;
     /** 归一化后的首选坐标系（EPSG:3857 / EPSG:4326） */
     srs: string;
     /** 是否按 Web 墨卡托出图 */

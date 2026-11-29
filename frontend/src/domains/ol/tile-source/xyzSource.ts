@@ -7,6 +7,8 @@
 import XYZ from 'ol/source/XYZ';
 import VectorTileSource from 'ol/source/VectorTile';
 import MVT from 'ol/format/MVT';
+import { createFromTemplates } from 'ol/tileurlfunction';
+import TileGrid from 'ol/tilegrid/TileGrid';
 import {
     type TileYNormalizeMode,
     type CustomTileSourceKind,
@@ -29,6 +31,7 @@ import { prioritizeTileSourceRequest } from './tileLifecycle';
 import { detectWmsByUrl, createTileWmsSource, createWmsSourceStrict, toOlProjection } from './wmsSource';
 import { matchArcgisRestServiceUrl } from '@common/basemap/wmsService';
 import { detectWmtsByUrl, createWmtsSourceStrict } from './wmtsSource';
+import { toBaiduTileXY } from './tileSourceAdapters';
 
 // ==================== Y 轴归一化 ====================
 
@@ -94,6 +97,25 @@ export function buildBingQuadKeyAdapter(
     };
 }
 
+/**
+ * 百度特有切片适配器：百度使用自有网格（x 减半区偏移 + y 反转），
+ * 不能套标准 XYZ 模板。仅改写坐标，不做代理或纠偏。
+ * @param displayName 适配器展示名
+ */
+export function buildBaiduTileAdapter(displayName: string): NonStandardXYZAdapter {
+    return {
+        pattern: /bdimg\.com\/tile\/.*qt=vtile/i,
+        name: displayName,
+        urlFunction: (tileCoord: number[]) => {
+            const z = tileCoord[0];
+            const x = tileCoord[1];
+            const y = normalizeTileY(z, tileCoord[2], 'auto');
+            const bd = toBaiduTileXY(x, y, z);
+            return `https://maponline0.bdimg.com/tile/?qt=vtile&x=${bd.x}&y=${bd.y}&z=${z}&styles=pl&scaler=1&from=jsapi2_0`;
+        },
+    };
+}
+
 export const DEFAULT_NON_STANDARD_XYZ_ADAPTERS: Record<string, NonStandardXYZAdapter> = {};
 
 export function detectNonStandardXYZ(
@@ -112,7 +134,12 @@ export function detectNonStandardXYZ(
 
 export function createXYZSourceFromUrl(
     rawUrl: string,
-    options: { adapters?: Record<string, NonStandardXYZAdapter>; tilePixelRatio?: number } = {},
+    options: {
+        adapters?: Record<string, NonStandardXYZAdapter>;
+        tilePixelRatio?: number;
+        maxZoom?: number;
+        subdomains?: string[];
+    } = {},
 ): XYZ {
     const url = normalizeTemplateTokens(normalizeCustomServiceUrl(rawUrl));
     const adapters = options.adapters || DEFAULT_NON_STANDARD_XYZ_ADAPTERS;
@@ -121,6 +148,25 @@ export function createXYZSourceFromUrl(
     // HD/@2x 瓦片实际 512×512 叠在 256 网格上，需告知 OL 渲染器按 256 网格缩放还原
     if (typeof options.tilePixelRatio === 'number' && options.tilePixelRatio > 0) {
         xyzOptions.tilePixelRatio = options.tilePixelRatio;
+    }
+    if (typeof options.maxZoom === 'number' && options.maxZoom >= 0) {
+        xyzOptions.maxZoom = options.maxZoom;
+    }
+
+    // OGC/XYZ 事实标准：{s}/{a-c} 子域展开；OL 自身不展开 {s}。
+    const subdomains = Array.isArray(options.subdomains) && options.subdomains.length
+        ? options.subdomains
+        : undefined;
+    const hasSubdomainToken = /\{s\}/i.test(url) || /\{[a-z]-[a-z]\}/i.test(url);
+    if (hasSubdomainToken && subdomains?.length) {
+        const templates = subdomains.map((sub) =>
+            url.replace(/\{s\}/gi, sub).replace(/\{[a-z]-[a-z]\}/i, sub),
+        );
+        const grid = new TileGrid({
+            origin: [20037508.342789244, 20037508.342789244],
+            resolutions: Array.from({ length: 23 }, (_, z) => 156543.03392804097 / 2 ** z),
+        });
+        return new XYZ({ tileUrlFunction: createFromTemplates(templates, grid), ...xyzOptions });
     }
 
     const nonStandard = detectNonStandardXYZ(url, adapters);
@@ -153,8 +199,41 @@ export function createVectorTileSourceFromUrl(rawUrl: string): VectorTileSource 
  * 已是 `/latest/`、带版本戳、或其它矢量源原样返回，不影响既有行为。
  * 保留 async 签名以兼容调用方的 await/.then（无 IO，实际同步返回）。
  */
+const tileJsonUrlCache = new Map<string, Promise<string>>();
+
+async function fetchTileJsonTemplate(url: string): Promise<string | null> {
+    if (!/tiles\.json($|\?)/i.test(url)) return null;
+    let pending = tileJsonUrlCache.get(url);
+    if (!pending) {
+        pending = (async () => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            try {
+                const resp = await fetch(url, { signal: controller.signal, credentials: 'omit' });
+                if (!resp.ok) throw new Error(`TileJSON HTTP ${resp.status}`);
+                const json = await resp.json();
+                const template = Array.isArray(json?.tiles) ? String(json.tiles[0] || '') : '';
+                if (!/\{z\}/i.test(template) || !/\{x\}/i.test(template) || !/\{y\}/i.test(template)) {
+                    throw new Error('TileJSON 未提供合法 {z}/{x}/{y} 瓦片模板');
+                }
+                return template;
+            } catch (error) {
+                tileJsonUrlCache.delete(url);
+                throw error;
+            } finally {
+                clearTimeout(timer);
+            }
+        })();
+        tileJsonUrlCache.set(url, pending);
+    }
+    return pending;
+}
+
 export async function resolveVectorTileUrl(rawUrl: string): Promise<string> {
     const url = normalizeTemplateTokens(normalizeCustomServiceUrl(rawUrl));
+    // OGC API – Tiles / TileJSON：由元数据解析真实瓦片模板，避免手写 URL 与 style 漂移。
+    const fromTileJson = await fetchTileJsonTemplate(url);
+    if (fromTileJson) return fromTileJson;
     // 仅官方 OpenFreeMap 主机支持 /planet/latest/；其它自托管 planet 服务保持原 URL
     const ofmPlanet = /^(https?:\/\/tiles\.openfreemap\.org\/planet)\/\{z\}\/\{x\}\/\{y\}\.pbf(\?.*)?$/i.exec(url);
     if (!ofmPlanet) return url;
@@ -316,41 +395,51 @@ export async function createAutoTileSourceFromUrl(
 
     const adapters = options.adapters || DEFAULT_NON_STANDARD_XYZ_ADAPTERS;
     const errors: string[] = [];
+    const forced = options.forcedKind;
 
-    try {
-        return await createVectorTileSourceStrict(normalizedUrl, options.forceVectorTile === true);
-    } catch (error) {
-        errors.push(`VectorTile: ${toErrorMessage(error)}`);
+    if (!forced || forced === 'vector-tile') {
+        try {
+            return await createVectorTileSourceStrict(normalizedUrl, options.forceVectorTile === true);
+        } catch (error) {
+            errors.push(`VectorTile: ${toErrorMessage(error)}`);
+        }
     }
 
-    try {
-        // createXyzSourceStrict 内部已 prioritize，避免二次包装
-        return createXyzSourceStrict(normalizedUrl, adapters);
-    } catch (error) {
-        errors.push(`XYZ: ${toErrorMessage(error)}`);
+    if (!forced || forced === 'xyz') {
+        try {
+            // createXyzSourceStrict 内部已 prioritize，避免二次包装
+            return createXyzSourceStrict(normalizedUrl, adapters);
+        } catch (error) {
+            errors.push(`XYZ: ${toErrorMessage(error)}`);
+        }
     }
 
-    try {
-        const wmsResult = await createWmsSourceStrict(normalizedUrl, {
-            preferredLayers: options.preferredLayers,
-        });
-        // 部分 WMS 路径内部不套生命周期；prioritize 现已幂等，安全兜底
-        return { ...wmsResult, source: prioritizeTileSourceRequest(wmsResult.source) };
-    } catch (error) {
-        errors.push(`WMS: ${toErrorMessage(error)}`);
+    if (!forced || forced === 'wms') {
+        try {
+            const wmsResult = await createWmsSourceStrict(normalizedUrl, {
+                preferredLayers: options.preferredLayers,
+            });
+            // 部分 WMS 路径内部不套生命周期；prioritize 现已幂等，安全兜底
+            return { ...wmsResult, source: prioritizeTileSourceRequest(wmsResult.source) };
+        } catch (error) {
+            errors.push(`WMS: ${toErrorMessage(error)}`);
+        }
     }
 
-    try {
-        const wmtsResult = await createWmtsSourceStrict(
-            normalizedUrl,
-            adapters,
-            options.preferredLayers,
-        );
-        // WMTS GetTile/模板路径可能未套生命周期；prioritize 幂等，安全兜底
-        return { ...wmtsResult, source: prioritizeTileSourceRequest(wmtsResult.source) };
-    } catch (error) {
-        errors.push(`WMTS: ${toErrorMessage(error)}`);
+    if (!forced || forced === 'wmts') {
+        try {
+            const wmtsResult = await createWmtsSourceStrict(
+                normalizedUrl,
+                adapters,
+                options.preferredLayers,
+            );
+            // WMTS GetTile/模板路径可能未套生命周期；prioritize 幂等，安全兜底
+            return { ...wmtsResult, source: prioritizeTileSourceRequest(wmtsResult.source) };
+        } catch (error) {
+            errors.push(`WMTS: ${toErrorMessage(error)}`);
+        }
     }
 
-    throw new Error(`无法解析该图源，已依次尝试 XYZ -> WMS -> WMTS。${errors.join(' | ')}`);
+    const attempted = forced ? String(forced) : 'XYZ -> WMS -> WMTS';
+    throw new Error(`无法解析该图源，已尝试 ${attempted}。${errors.join(' | ')}`);
 }

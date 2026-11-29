@@ -484,6 +484,9 @@ export class Instance {
 	 */
 	public isCatalogEntryDisabled = (entry: any) => {
 		if (!entry) return true;
+		// OGC 能力贯通：优先使用定义层 engines/serviceType；旧 tags 判定保留为兼容兜底。
+		if (Array.isArray(entry.engines) && entry.engines.length > 0 && !entry.engines.includes('cesium')) return true;
+		if (entry.serviceType === 'mvt') return true;
 		if (entry.tags?.includes('vector') || entry.category === 'vector') return true;
 		if (entry.id === 'custom' && !this.customBasemapUrl) return true;
 		return false;

@@ -46,6 +46,10 @@ export function useMapBasemapInstances(
             source: newSource,
             map: mapInstance?.value ?? null,
             visible: isVisible,
+            styleUrl: cfg.styleUrl,
+            styleSource: cfg.styleSource,
+            styleGroup: cfg.styleGroup,
+            definitionId: layerId,
         });
         if (replacedLayer) {
             instanceMap[layerId] = replacedLayer;

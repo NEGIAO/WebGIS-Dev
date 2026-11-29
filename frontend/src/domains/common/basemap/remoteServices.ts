@@ -61,6 +61,11 @@ export interface RemoteServiceRecord {
     format?: string;
     version?: string;
     srs?: string;
+    /** WMS 命名样式（逗号分隔，与服务声明一致） */
+    styles?: string;
+    /** WMS GetFeatureInfo 输出格式与最大返回条数 */
+    infoFormat?: string;
+    featureCount?: number;
     /** XYZ 行序：zxy 标准 slippy（默认）/ zyx ArcGIS 式 {z}/{y}/{x} / tms 南起 y 反算 */
     yScheme?: 'zxy' | 'zyx' | 'tms';
     /** WMTS TileMatrixSet 标识（优先 3857 系标准四叉树矩阵集） */
@@ -282,6 +287,9 @@ export function registerRemoteService(payload: {
     format?: string;
     version?: string;
     srs?: string;
+    styles?: string;
+    infoFormat?: string;
+    featureCount?: number;
     yScheme?: 'zxy' | 'zyx' | 'tms';
     matrixSet?: string;
     style?: string;

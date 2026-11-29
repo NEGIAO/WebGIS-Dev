@@ -25,7 +25,8 @@ import {
 } from './wms/urlDetect';
 import type { WmsServiceInfo } from './wms/types';
 
-const WMS_INFO_CACHE = new Map<string, WmsServiceInfo>();
+const WMS_INFO_TTL_MS = 5 * 60 * 1000;
+const WMS_INFO_CACHE = new Map<string, { value: WmsServiceInfo; expires: number }>();
 
 // WMS 控制参数由 OL/Cesium 另行生成；其余 token / key / auth 等查询参数必须原样保留
 const WMS_CONTROL_PARAMS = new Set([
@@ -108,9 +109,9 @@ export async function ensureWmsServiceInfo(rawUrl: string): Promise<WmsServiceIn
     }
 
     const cacheKey = `${urlObj.origin}${urlObj.pathname}?${urlObj.searchParams.toString()}`;
-    if (WMS_INFO_CACHE.has(cacheKey)) {
-        return WMS_INFO_CACHE.get(cacheKey) ?? null;
-    }
+    const cached = WMS_INFO_CACHE.get(cacheKey);
+    if (cached && cached.expires > Date.now()) return cached.value;
+    if (cached) WMS_INFO_CACHE.delete(cacheKey);
 
     try {
         let info = buildInfoFromQuery(urlObj);
@@ -158,7 +159,7 @@ export async function ensureWmsServiceInfo(rawUrl: string): Promise<WmsServiceIn
 
         if (!info) return null;
 
-        WMS_INFO_CACHE.set(cacheKey, info);
+        WMS_INFO_CACHE.set(cacheKey, { value: info, expires: Date.now() + WMS_INFO_TTL_MS });
         return info;
     } catch (error) {
         console.warn('[wmsService] 解析 WMS 服务失败:', error);
@@ -179,7 +180,9 @@ export function getCachedWmsInfo(rawUrl: string): WmsServiceInfo | null {
         const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
         const urlObj = new URL(source, base);
         const cacheKey = `${urlObj.origin}${urlObj.pathname}?${urlObj.searchParams.toString()}`;
-        return WMS_INFO_CACHE.get(cacheKey) || null;
+        const cached = WMS_INFO_CACHE.get(cacheKey);
+        if (!cached || cached.expires <= Date.now()) return null;
+        return cached.value;
     } catch {
         return null;
     }

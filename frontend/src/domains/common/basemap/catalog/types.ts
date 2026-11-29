@@ -29,6 +29,10 @@ export type BasemapProvider =
     | 'Stadia'
     | 'Stamen'
     | 'OpenFreeMap'
+    | 'VersaTiles'
+    | 'MapLibre'
+    | 'Jawg'
+    | 'Protomaps'
     | 'MFF'
     | 'MineMap'
     | 'GeoQ'
@@ -83,7 +87,8 @@ export interface BasemapLayerDefinition {
     subdomains?: string[];
     adapters?: unknown;
     styleUrl?: string;
-    wms?: unknown;
+    engines?: ('ol' | 'cesium')[];
+    wms?: { infoFormat?: string };
     wmts?: unknown;
     nonStandardAdapter?: string;
     fallbackLayerId?: string;
@@ -112,6 +117,14 @@ export interface BasemapCatalogEntry {
     recommended: boolean;
     /** V3.7.16：纠偏/代理标识（correction≠none 或 proxy='proxy'），条目渲染 proxy 徽标 */
     proxied?: boolean;
+    /** OGC 服务类型（与 layer definition.method 对齐），用于目录徽标与引擎过滤 */
+    serviceType?: 'xyz' | 'wms' | 'wmts' | 'mvt' | 'osm' | 'custom';
+    /** 可用引擎；缺省视为双引擎 */
+    engines?: ('ol' | 'cesium')[];
+    /** 是否支持 GetFeatureInfo（WMS/WMTS 可查询图层） */
+    supportsQuery?: boolean;
+    /** V3.7.17：已停用的 URL 编号占位；保留编号但不进入目录树/搜索/推荐清单 */
+    hidden?: boolean;
     dynamic?: 'wayback' | 'custom-service';
     /** 动态目录项（如 ESRI Wayback 快照）选中时直接使用的 URL */
     customUrl?: string;

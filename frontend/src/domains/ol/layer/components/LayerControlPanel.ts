@@ -24,12 +24,16 @@ import {
 	ChevronRight,
 	Eye,
 	EyeOff,
+	Globe2,
 	Grid3x3,
 	GripVertical,
 	Image as ImageIcon,
 	Layers,
+	Link2,
+	Palette,
 	RotateCcw,
 	Search as SearchIcon,
+	SlidersHorizontal,
 	X,
 } from '@lucide/vue';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
@@ -96,13 +100,17 @@ export default defineComponent({
 		ChevronRight,
 		Eye,
 		EyeOff,
+		Globe2,
 		Grid3x3,
 		GripVertical,
 		ImageIcon,
 		Layers,
+		Link2,
 		LocationSearch,
+		Palette,
 		RotateCcw,
 		SearchIcon,
+		SlidersHorizontal,
 		X,
 	},
 	props: propDefine,
@@ -193,6 +201,15 @@ export class Instance {
 	// ── 自定义 URL / WMS 与地名检索（useLayerCustomWmsAndSearch 能力层成员） ──
 	public customUrlInput!: Ref<string>;
 	public customStyleUrlInput!: Ref<string>;
+	public ogcServiceType!: Ref<string>;
+	public ogcStyles!: Ref<string>;
+	public ogcVersion!: Ref<string>;
+	public ogcCrs!: Ref<string>;
+	public ogcInfoFormat!: Ref<string>;
+	public ogcMatrixSet!: Ref<string>;
+	public ogcFormat!: Ref<string>;
+	public ogcStyle!: Ref<string>;
+	public ogcYScheme!: Ref<string>;
 	public detectedServiceInfo!: Ref<any>;
 	public wmsLayerOptions!: Ref<any[]>;
 	public selectedWmsLayer!: Ref<string>;
@@ -264,6 +281,15 @@ export class Instance {
 		});
 		this.customUrlInput = customWmsAndSearch.customUrlInput;
 		this.customStyleUrlInput = customWmsAndSearch.customStyleUrlInput;
+		this.ogcServiceType = customWmsAndSearch.ogcServiceType;
+		this.ogcStyles = customWmsAndSearch.ogcStyles;
+		this.ogcVersion = customWmsAndSearch.ogcVersion;
+		this.ogcCrs = customWmsAndSearch.ogcCrs;
+		this.ogcInfoFormat = customWmsAndSearch.ogcInfoFormat;
+		this.ogcMatrixSet = customWmsAndSearch.ogcMatrixSet;
+		this.ogcFormat = customWmsAndSearch.ogcFormat;
+		this.ogcStyle = customWmsAndSearch.ogcStyle;
+		this.ogcYScheme = customWmsAndSearch.ogcYScheme;
 		this.detectedServiceInfo = customWmsAndSearch.detectedServiceInfo;
 		this.wmsLayerOptions = customWmsAndSearch.wmsLayerOptions;
 		this.selectedWmsLayer = customWmsAndSearch.selectedWmsLayer;

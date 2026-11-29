@@ -1,14 +1,21 @@
 import TileLayer from 'ol/layer/Tile';
 import VectorTileLayer from 'ol/layer/VectorTile';
+import LayerGroup from 'ol/layer/Group';
 import VectorTileSource from 'ol/source/VectorTile';
 import { Circle as CircleStyle, Fill, Stroke, Style } from 'ol/style';
+import { apply as applyMapboxStyle } from 'ol-mapbox-style';
 import { tileHDRendering } from '@ol/layer/composables/useTileHDRendering';
 import { Z_BAND } from '@ol/layer/zIndexBands';
-import { applyVectorTileServerStyleAsync } from './vectorTileStyleAdapter';
+import {
+    applyVectorTileServerStyleAsync,
+    normalizeRasterDemSources,
+    splitHillshadeStyle,
+} from './vectorTileStyleAdapter';
 
 // Basemap layer factory helpers for raster vs vector tile sources.
 const VECTOR_TILE_LAYER_KIND = 'vector-tile';
 const RASTER_LAYER_KIND = 'raster';
+const STYLE_GROUP_LAYER_KIND = 'style-group';
 
 const vectorTileStyles: Record<string, Style> = {
     Point: new Style({
@@ -70,6 +77,11 @@ export function createVectorTileBasemapLayer(source: any, options: any = {}) {
         styleUrl,
     } = options;
 
+    const groupStyleUrl = styleUrl || (typeof source?.get === 'function' ? source.get('styleUrl') : source?.styleUrl);
+    if (options.styleGroup && groupStyleUrl) {
+        return createStyleGroupBasemapLayer(source, { ...options, styleUrl: groupStyleUrl });
+    }
+
     const layer = new VectorTileLayer({
         source,
         visible,
@@ -84,9 +96,128 @@ export function createVectorTileBasemapLayer(source: any, options: any = {}) {
     // 渐进增强：异步拉取服务端样式（支持显式 styleUrl 或从 ArcGIS VectorTileServer 推导 root.json）
     // 并编译为 StyleFunction 应用；成功前/失败时保持上方通用兜底样式渲染，不阻塞不报错
     const explicitStyleUrl = styleUrl || (typeof source?.get === 'function' ? source.get('styleUrl') : source?.styleUrl);
-    applyVectorTileServerStyleAsync(layer, source, resolveVectorTileStyle, explicitStyleUrl);
+    const explicitStyleSource = typeof source?.get === 'function' ? source.get('styleSource') : undefined;
+    applyVectorTileServerStyleAsync(layer, source, resolveVectorTileStyle, explicitStyleUrl, explicitStyleSource);
 
     return layer;
+}
+
+// 多源样式图层组：由 ol-mapbox-style.apply 按样式 JSON 合成全部子图层。
+export function isStyleGroupLayer(layer: any) {
+    return layer?.get?.('basemapLayerKind') === STYLE_GROUP_LAYER_KIND;
+}
+
+/** 标记图层组已退出使用，阻止异步 apply 回调继续填充已卸载的组 */
+export function disposeStyleGroupLayer(layer: any) {
+    if (isStyleGroupLayer(layer)) layer.set('styleGroupActive', false);
+}
+
+/**
+ * 创建多源样式图层组，并在官方合成失败时降级为单源矢量图层。
+ *
+ * @param source 主源（仅用于降级；成功时 apply 会按样式自行建源）
+ * @param options visible/zIndex/opacity/styleUrl/styleSource/definitionId
+ * @returns ol/layer/Group，元数据与 TOC 操作在异步合成期间即可用
+ */
+function createStyleGroupBasemapLayer(source: any, options: any = {}) {
+    const {
+        visible = true,
+        zIndex = Z_BAND.BASEMAP,
+        opacity = 1,
+        styleUrl,
+        styleSource,
+        definitionId,
+    } = options;
+
+    const group = new LayerGroup({ layers: [], visible, zIndex, opacity });
+    group.set('basemapLayerKind', STYLE_GROUP_LAYER_KIND);
+    group.set('definitionId', definitionId);
+    group.set('styleUrl', styleUrl);
+    group.set('styleSource', styleSource);
+    group.set('styleGroupActive', true);
+
+    const fallbackToSingleSource = (reason: any) => {
+        if (!group.get('styleGroupActive')) return;
+        const layers = group.getLayers();
+        if (layers.getLength() > 0) {
+            // apply() 按 source 分批 finalize；后续源失败不应抹掉已合成的 hillshade / landcover
+            console.warn('[basemapLayerFactory] 多源样式部分合成成功，保留已生成图层:', reason);
+            group.setVisible(visible);
+            group.setZIndex(zIndex);
+            group.setOpacity(opacity);
+            return;
+        }
+        console.warn('[basemapLayerFactory] 多源样式合成失败，降级为单源矢量图层:', reason);
+        layers.clear();
+        layers.push(
+            createVectorTileBasemapLayer(source, {
+                visible: true,
+                zIndex: 0,
+                opacity: 1,
+                styleUrl,
+                styleGroup: false,
+            }),
+        );
+    };
+
+    try {
+        fetch(styleUrl, { credentials: 'omit' })
+            .then((resp) => {
+                if (!resp.ok) throw new Error(`style http ${resp.status}`);
+                return resp.json();
+            })
+            .then(async (styleJson) => {
+                // hillshade 单独合成：其他 source finalize 失败时不再连带丢失地形阴影
+                const { hillshadeStyle, baseStyle, hillshadeIndex } = splitHillshadeStyle(styleJson);
+                const normalizedHillshadeStyle = hillshadeStyle
+                    ? await normalizeRasterDemSources(hillshadeStyle)
+                    : null;
+                const tasks: Promise<any>[] = [];
+                // data:text/css 空样式：阻止 ol-mapbox-style 注入 @fontsource CDN（字体栈 URL 无效）
+                const applyOptions = { styleUrl, webfonts: 'data:text/css,' };
+                if (normalizedHillshadeStyle) {
+                    tasks.push(applyMapboxStyle(group, normalizedHillshadeStyle, applyOptions));
+                }
+                tasks.push(applyMapboxStyle(group, baseStyle, applyOptions));
+
+                const results = await Promise.allSettled(tasks);
+                if (!group.get('styleGroupActive')) return;
+
+                // apply 是追加式；按官方样式层级把 hillshade 插回原索引
+                if (hillshadeStyle && hillshadeIndex >= 0) {
+                    const collection = group.getLayers();
+                    const hillshadeIds = new Set(hillshadeStyle.layers.map((l: any) => l.id));
+                    const hillshadeLayer = collection
+                        .getArray()
+                        .find((l: any) => (l.get?.('mapbox-layers') || []).some((id: string) => hillshadeIds.has(id)));
+                    if (hillshadeLayer) {
+                        collection.remove(hillshadeLayer);
+                        collection.insertAt(Math.min(hillshadeIndex, collection.getLength()), hillshadeLayer);
+                    }
+                }
+
+                // apply 可能重建内部集合；重新断言组级显示属性
+                group.setVisible(visible);
+                group.setZIndex(zIndex);
+                group.setOpacity(opacity);
+
+                const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+                if (rejected.length) {
+                    console.warn(
+                        '[basemapLayerFactory] 多源样式部分 source 合成失败，已保留成功图层:',
+                        rejected.map((r) => r.reason),
+                    );
+                }
+                if (group.getLayers().getLength() === 0) {
+                    fallbackToSingleSource(rejected[0]?.reason);
+                }
+            })
+            .catch(fallbackToSingleSource);
+    } catch (error) {
+        fallbackToSingleSource(error);
+    }
+
+    return group;
 }
 
 /**
@@ -187,6 +318,10 @@ export interface ApplyBasemapSourceOptions {
     visible?: boolean | null;
     zIndex?: number | null;
     opacity?: number | null;
+    styleUrl?: string;
+    styleSource?: string;
+    styleGroup?: boolean;
+    definitionId?: string;
 }
 
 export function applyBasemapSourceToLayer({
@@ -196,6 +331,10 @@ export function applyBasemapSourceToLayer({
     visible = null,
     zIndex = null,
     opacity = null,
+    styleUrl,
+    styleSource,
+    styleGroup,
+    definitionId,
 }: ApplyBasemapSourceOptions) {
     if (!layer) return null;
 
@@ -208,8 +347,12 @@ export function applyBasemapSourceToLayer({
 
     const needVectorLayer = isVectorTileSource(source);
     const layerIsVector = isVectorTileLayer(layer);
+    const layerIsStyleGroup = isStyleGroupLayer(layer);
+    const needStyleGroupRebuild = !!styleGroup && !layerIsStyleGroup;
 
-    if (needVectorLayer === layerIsVector) {
+    // V3.7.17 Code Review：LayerGroup 没有 setSource，即使新旧 source 都是栅格也不能走轻量路径；
+    // 否则定义从 mvt 切回栅格且调用方未带 styleGroup 时会抛 TypeError。
+    if (needVectorLayer === layerIsVector && !layerIsStyleGroup && !needStyleGroupRebuild) {
         // 类型一致：轻量路径，直接换 source 即可
         layer.setSource(source);
         if (needVectorLayer) {
@@ -218,7 +361,9 @@ export function applyBasemapSourceToLayer({
             const explicitStyleUrl =
                 typeof source?.get === 'function' ? source.get('styleUrl') : undefined;
             if (explicitStyleUrl) {
-                applyVectorTileServerStyleAsync(layer, source, resolveVectorTileStyle, explicitStyleUrl);
+                const explicitStyleSource =
+                    typeof source?.get === 'function' ? source.get('styleSource') : undefined;
+                applyVectorTileServerStyleAsync(layer, source, resolveVectorTileStyle, explicitStyleUrl, explicitStyleSource);
             }
         }
         return null;
@@ -230,7 +375,24 @@ export function applyBasemapSourceToLayer({
     const effectiveZIndex = zIndex !== null ? zIndex : (typeof layer.getZIndex === 'function' ? layer.getZIndex() : Z_BAND.BASEMAP);
     const effectiveOpacity = opacity !== null ? opacity : (typeof layer.getOpacity === 'function' ? (layer.getOpacity() ?? 1) : 1);
 
+    // 多源样式元数据：调用方显式参数优先，其次继承旧图层组，最后回落 source 自带属性
+    const wasStyleGroup = isStyleGroupLayer(layer);
+    const inheritedStyleGroup = {
+        styleGroup: styleGroup ?? (wasStyleGroup || undefined),
+        styleUrl:
+            styleUrl ||
+            (wasStyleGroup ? layer.get('styleUrl') : undefined) ||
+            (typeof source?.get === 'function' ? source.get('styleUrl') : undefined),
+        styleSource:
+            styleSource ||
+            (wasStyleGroup ? layer.get('styleSource') : undefined) ||
+            (typeof source?.get === 'function' ? source.get('styleSource') : undefined),
+        definitionId: definitionId || layer.get?.('definitionId'),
+    };
+    disposeStyleGroupLayer(layer);
+
     const nextLayer = createBasemapLayerFromSource(source, {
+        ...inheritedStyleGroup,
         visible: effectiveVisible,
         zIndex: effectiveZIndex,
         opacity: effectiveOpacity,

@@ -71,6 +71,8 @@ export type AutoDetectOptions = {
     preferredLayers?: string;
     /** 强制按矢量瓦片(MVT/PBF)处理；如用户提供了服务端样式 URL（栅格 XYZ 不需要样式） */
     forceVectorTile?: boolean;
+    /** V3.7.17：用户显式选择的服务类型（xyz/wms/wmts/vector-tile）；auto/undefined 走顺序探测 */
+    forcedKind?: 'xyz' | 'wms' | 'wmts' | 'vector-tile';
 };
 
 export const DEFAULT_WMS_VERSION = '1.1.1';

@@ -15,6 +15,7 @@ import {
     matchArcgisRestServiceUrl,
 } from './urlDetect';
 import { fetchCapabilitiesText, requestServiceJson } from './transport';
+import { queryWmsFeatureInfo } from './getFeatureInfo';
 
 /**
  * 解析 ArcGIS REST 服务元数据（…/MapServer?f=json）
@@ -110,7 +111,7 @@ export async function queryArcgisLayerAtPoint(
 }
 
 /** 属性对象归一化：非纯对象（null/原始值）一律落空表，杜绝下游 Object.entries 抛错 */
-function normalizeFeatureAttributes(value: any): Record<string, any> {
+export function normalizeFeatureAttributes(value: any): Record<string, any> {
     return value && typeof value === 'object' ? value : {};
 }
 
@@ -191,6 +192,21 @@ export async function queryCandidateAtPoint(
     const lat = Number(lonLat?.[1]);
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
         throw new Error('查询坐标无效');
+    }
+
+    // OGC WMS GetFeatureInfo：注册表 WMS、显式标记 wms 的候选，或自定义底图解析出的
+    // 非 ArcGIS WMS（带 infoFormat 且未声明 arcgis）均走此分支。
+    // V3.7.17 Code Review：此前自定义 WMS 的 WmsServiceInfo 无 kind/wms 字段，
+    // 落进 identifyArcgisFeatures 后直接返回「该服务未开放 Query 能力」，GetFeatureInfo 形同失效。
+    const info = candidate?.info;
+    const isWms = info?.kind === 'wms' || info?.wms === true
+        || (!info?.arcgis && Boolean(info?.infoFormat));
+    if (isWms) {
+        const wmsInfo = info.queryable === undefined
+            ? { ...info, queryable: Boolean(info.infoFormat) }
+            : info;
+        const hits = await queryWmsFeatureInfo(wmsInfo, [lon, lat], view, requestOptions);
+        return { candidate, hits };
     }
 
     // 自定义底图通道：无具体子层 → 走 identify（服务端裁决全部可见层）

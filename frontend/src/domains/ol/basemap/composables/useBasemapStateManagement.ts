@@ -149,6 +149,10 @@ export function createBasemapStateManagementFeature({
                 layer,
                 source: newSource,
                 map: mapInstanceRef?.value ?? null,
+                styleUrl: cfg.styleUrl,
+                styleSource: cfg.styleSource,
+                styleGroup: cfg.styleGroup,
+                definitionId: id,
             });
             if (replacedLayer) {
                 layerInstances[id] = replacedLayer;
