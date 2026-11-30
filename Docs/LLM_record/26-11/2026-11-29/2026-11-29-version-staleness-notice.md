@@ -110,4 +110,6 @@ flowchart LR
 | `README.md` | 版本三处统一为 V3.7.18，版本演进表首行为本批归并摘要 |
 | `Docs/Guide/CHANGELOG.md` | 顶部 V3.7.18 归并条目（含版本提醒与底图扩充两部分） |
 | `Docs/Guide/frontend-structure.md` | 补 `tests/version-check/` 说明（`useAppVersionCheck.ts` 条目由并行会话补入） |
+| `frontend/src/domains/common/basemap/basemapPresets.ts` | Code Review：5 条 NASA 注记/要素预设 stack 由 `[label, imagery]` 改为 `[imagery, label]`（底→顶语义） |
+| `frontend/src/domains/cesium/constants/basemapProviderFactory.ts` | Code Review：WMS 透传 `dimensions`，并按版本选择 `crs`/`srs` 参数名，与 OL 对齐 |
 | 本日志 | 本次任务完整分析与交接记录 |

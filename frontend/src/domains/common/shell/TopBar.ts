@@ -1,7 +1,7 @@
 /**
  * 功能名称：顶部导航栏
  * 日    期：2026/11/13
- * 说    明：视图层逻辑入口。工具菜单 / 魔法菜单、快捷地点跳转、分享链接构建与
+ * 说    明：视图层逻辑入口。工具菜单 / 魔法菜单、快捷地点跳转、分享链接复制与
  *          日志监控开关集中于此；无跨组件复用逻辑，故不额外拆 composable。
  */
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
@@ -37,8 +37,6 @@ import { useAppStore } from '@common/app/stores/useAppStore';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { DEFAULT_BASEMAP_URL_LAYER_NUMBER, getBasemapIdByUrlLayerNumber } from '@common/basemap/basemapOptions';
 import { sanitizeUrlParams } from '@common/url-state/urlParamSanitizer';
-import { apiReverseGeocode } from '@/api';
-import { getGlobalUserLocationContext } from '@common/map-view/services/userLocationContext';
 
 // 一、Emits 类型
 type EmitsType = (
@@ -79,6 +77,7 @@ const QUICK_LOCATION_COORDS = Object.freeze([
  * loc = 定位授权来源（gps/ip）
  * p   = 编码后的 GPS 精准位置
  * 其余参数（lng、lat、z、l、view、cv、cs 等）全部保留，用于还原分享者的视图与位置状态。
+ * 生成的链接仅写入剪贴板，不写回分享者当前地址栏。
  */
 const SHARE_EXCLUDED_PARAMS = ['ut', 'loc', 'p', 'customUrl', 'layerId'];
 
@@ -301,42 +300,6 @@ export class Instance {
 
 	//#region 分享
 
-	/**
-	 * 由 URL 经纬度解析具体地名（复用高德逆地理编码，高德优先、WGS-84 入参）。
-	 * 失败按「定位上下文 → 经纬度文本 → 兜底词」三级降级，不阻断分享。
-	 * @param lng 经度（来自 URL）
-	 * @param lat 纬度（来自 URL）
-	 * @returns 用于分享文案的地点描述
-	 */
-	private async resolvePlaceLabel(lng: number, lat: number): Promise<string> {
-		if (Number.isFinite(lng) && Number.isFinite(lat)) {
-			try {
-				const response: any = await apiReverseGeocode(lng, lat, { silent: true });
-				const data: any = response?.data || response || {};
-				const formatted = String(data?.formattedAddress || '').trim();
-				const city = String(data?.city || '').trim();
-				const district = String(data?.district || '').trim();
-				const place = formatted || [city, district].filter(Boolean).join('');
-				if (place) return place;
-			} catch {
-				// 高德逆地理编码失败：静默降级到定位上下文/坐标文本
-			}
-		}
-
-		try {
-			const context: any = getGlobalUserLocationContext();
-			const cached = String(context?.encodedLocation?.formattedAddress || '').trim();
-			if (cached) return cached;
-		} catch {
-			// 定位上下文不可用时继续降级
-		}
-
-		if (Number.isFinite(lng) && Number.isFinite(lat)) {
-			return `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-		}
-		return this.t('topbar.sharePlaceFallback');
-	}
-
 	/** execCommand 兜底复制（保留并恢复用户原有选区） */
 	private fallbackCopyViaExecCommand(text: string) {
 		const textarea = document.createElement('textarea');
@@ -378,39 +341,10 @@ export class Instance {
 		return String(DEFAULT_BASEMAP_URL_LAYER_NUMBER);
 	}
 
-	/** 在浏览器地址栏就地写入分享标记（不刷新页面） */
-	private syncShareFlagInCurrentUrl() {
-		if (typeof window === 'undefined') return;
-
-		try {
-			const hash = String(window.location.hash || '#/home');
-			const hashWithoutSharp = hash.startsWith('#') ? hash.slice(1) : hash;
-			const [hashPathRaw, hashQueryRaw = ''] = hashWithoutSharp.split('?');
-			const hashPath = hashPathRaw || '/home';
-			const hashParams = new URLSearchParams(hashQueryRaw);
-
-			for (const key of SHARE_EXCLUDED_PARAMS) hashParams.delete(key);
-			// layer 是 l 的历史别名，统一归一化为 l
-			hashParams.set(
-				'l',
-				this.normalizeLayerIndex(hashParams.get('l') ?? hashParams.get('layer'), DEFAULT_BASEMAP_URL_LAYER_NUMBER)
-			);
-			hashParams.delete('layer');
-			hashParams.set('s', '1');
-			sanitizeUrlParams(hashParams);
-
-			const nextHashQuery = hashParams.toString();
-			const normalizedHashPath = hashPath.startsWith('/') ? hashPath : `/${hashPath}`;
-			const nextHash = nextHashQuery ? `#${normalizedHashPath}?${nextHashQuery}` : `#${normalizedHashPath}`;
-			const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
-
-			window.history.replaceState(window.history.state, '', nextUrl);
-		} catch {
-			// 忽略 URL 更新失败，保持分享流程不受影响
-		}
-	}
-
-	/** 构建分享链接：清空私有参数，其余参数全部保留以还原视图状态 */
+	/**
+	 * 构建分享链接：清空私有参数，其余参数全部保留以还原视图状态，并写入 s=1。
+	 * 仅用于剪贴板输出，不写回当前地址栏（分享标记只属于被分享出去的链接）。
+	 */
 	private buildShareMarkedUrl(rawHref: string) {
 		try {
 			const url = new URL(rawHref, window.location.origin);
@@ -443,39 +377,25 @@ export class Instance {
 	}
 
 	/**
-	 * 分享当前视图：解析 URL 经纬度为具体地名，生成「说明文本 + URL」并复制到剪贴板。
-	 * V3.7.13：不再调用 navigator.share（桌面不兼容且行为不可控），
-	 * 纯文本复制最通用——用户粘贴即是一段可直接发送的分享语。
+	 * 分享当前视图：把「当前视图链接 + s=1」复制到剪贴板。
+	 * - 只输出 URL，不生成地名文案，避免逆地理编码延迟与文案偏差；
+	 * - 不调用 history.replaceState，当前地址栏保持原样；
+	 * - 接收者打开含 s=1 的链接后，由路由守卫自动签发游客 session token。
 	 */
 	public handleShareView = async () => {
-		const url = this.buildShareMarkedUrl(window.location.href);
-		// 逆地理编码可能耗时，先给即时反馈，避免点击后看似无响应
-		this.message.info(this.t('topbar.shareResolving'), { duration: 2000 });
-
-		// 从分享 URL 的 hash query 读取视图坐标（与当前定位上下文可能不同）
-		let lng = NaN;
-		let lat = NaN;
-		try {
-			const parsed = new URL(url, window.location.origin);
-			const hash = String(parsed.hash || '');
-			const queryIndex = hash.indexOf('?');
-			const params = new URLSearchParams(queryIndex >= 0 ? hash.slice(queryIndex + 1) : '');
-			lng = Number(params.get('lng'));
-			lat = Number(params.get('lat'));
-		} catch {
-			// 解析失败时按无坐标处理，地点走兜底词
-		}
-
-		const place = await this.resolvePlaceLabel(lng, lat);
-		const shareText = this.t('topbar.shareText', { place, url });
+		const shareUrl = this.buildShareMarkedUrl(window.location.href);
 
 		try {
 			if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-				await navigator.clipboard.writeText(shareText);
+				try {
+					await navigator.clipboard.writeText(shareUrl);
+				} catch {
+					// 权限被拒等非安全上下文场景：再走 execCommand 兜底，避免直接提示失败
+					this.fallbackCopyViaExecCommand(shareUrl);
+				}
 			} else {
-				this.fallbackCopyViaExecCommand(shareText);
+				this.fallbackCopyViaExecCommand(shareUrl);
 			}
-			this.syncShareFlagInCurrentUrl();
 			this.message.success(this.t('topbar.shareCopied'));
 		} catch (error: any) {
 			this.message.error(this.t('topbar.shareCopyFailed'), error);

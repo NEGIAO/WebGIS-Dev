@@ -545,3 +545,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - [ ] **【视觉规范 T1】`.layer-manager-panel` 仍为常驻 `1px` 描边**：`frontend/src/domains/ol/layer/components/LayerControlPanel.vue`（图层管理浮层，`border: 1px solid rgba(var(--brand-primary-rgb), 0.18)`）。该浮层悬于地图影像之上，按 dev-conventions「视觉层次规范」第二条应改环状阴影 `0 0 0 1px`；V3.7.31 仅收敛 layer-switcher 与目录弹层，本浮层留待后续单独处理。
 - [x] ~~**【类型错误 T2（2026-11-29 L3 任务顺带发现，非本次改动）】**~~（URL 实时同步改动已收尾）`removeChangeEventListener` 与 `cameraUrlSyncScheduler` 已接入 `camera.changed` 帧合并写入及 `cleanupCameraViewSync()`；全量 `vue-tsc --noEmit` exit 0。
 - [ ] **【图层定义 T3（2026-11-29 14:30 顺带发现，非本次改动）】** `node scripts/check-layer-definitions.mjs` 报 `vector_google_combo_standard_gcj`、`vector_google_combo_standard_wgs`、`vector_google_combo_pb_roadline_gcj`、`vector_google_combo_pb_roadline_wgs`、`imagery_usgs_topo` 五个 preset stack 引用未定义图层。工作区存在外部并发的定义/preset 改动，本次未越权修复，待其归属会话收尾。
+
+## 2026-11-30 51.la 统计口径修正顺带发现（本批未越权修改）
+
+- [ ] **【埋点口径 T4】性能监控 `sendSpaPv: true` 同样把地图状态写回计为 SPA PV**：`frontend/public/min-enhanced.js` 中 `LingQue.Monitor().init({ sendSpaPv: true })`。经核对官方 `js-sdk-perf.min.js` 源码，`sendSpaPv` 走 `registerHistoryHandler()`，同样劫持 `history.pushState` / `replaceState` 并 `record({ dt: PV })`；本批已关闭流量统计的 `hashMode`，但性能监控属另一个产品、另一个 ID（3RqgbbZKGnrTOJ2i），且该开关同时驱动 FPS / 卡顿分段重置，贸然关闭会改变性能数据语义。故本次按 §2.5 只登记不改。后续若灵雀后台出现同样虚高的路由 PV，再单独评估改为 `sendSpaPv: false` 或按真实路由切换手动分段。

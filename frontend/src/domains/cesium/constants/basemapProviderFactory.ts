@@ -499,21 +499,26 @@ export function createCesiumImageryProvider(
                     console.warn(`[CesiumProvider] WMS 图源 "${descriptor.id}" 缺少 layers 参数`);
                     return null;
                 }
-                // V3.7.18：与 OL 侧 xyzSource.ts 对齐，透传 WMS 额外维度（如 NASA GIBS TIME=default）。
-                // 键名统一大写，避免同一个图层在双引擎请求参数不一致。
+                // V3.7.18：与 OL 侧 xyzSource.ts 对齐——① 透传 WMS 额外维度
+                // （如 NASA GIBS TIME=default，键名统一大写）；② 按 WMS 版本选择
+                // CRS/SRS 参数名：1.3.0 必须用 crs，1.1.1 用 srs。此前 3D 侧恒传 srs，
+                // 对 1.3.0 服务会附带多余参数，严格服务可拒绝；且新增的 wms.crs 被忽略。
                 const dimensionParams: Record<string, string> = {};
                 for (const [key, value] of Object.entries(wmsParams.dimensions || {})) {
                     dimensionParams[key.toUpperCase()] = String(value);
                 }
+                const wmsVersion = String(wmsParams.version || '1.1.1');
+                const crsParamName = wmsVersion.startsWith('1.3') ? 'crs' : 'srs';
+                const crsValue = String(wmsParams.crs || wmsParams.srs || 'EPSG:3857');
                 provider = new Cesium.WebMapServiceImageryProvider({
                     url: templateUrl || descriptor.url,
                     layers: wmsParams.layers,
                     parameters: {
-                        version: wmsParams.version || '1.1.1',
-                        srs: wmsParams.srs || 'EPSG:3857',
+                        version: wmsVersion,
                         format: wmsParams.format || 'image/png',
                         styles: wmsParams.styles || '',
                         transparent: wmsParams.transparent !== false,
+                        [crsParamName]: crsValue,
                         ...dimensionParams,
                     },
                 });

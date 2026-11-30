@@ -7,6 +7,10 @@
  *   频率限制（约 100 次/10 秒），避免高速写入触发浏览器静默丢弃、表现为
  *   "实时几秒 → 冻结几秒 → 恢复"的循环；
  * - 交互结束时可 flush() 立即写入最终状态，cancel() 可丢弃待写入状态（跨引擎静默同步）。
+ *
+ * 统计口径约束：本调度器通过 history.replaceState 写回 URL。51.la 的 hashMode
+ * 会劫持 replaceState 并把每次 URL 变化上报为 PV，因此 public/min-enhanced.js
+ * 中 LA.init({ hashMode: false }) 不得改回 true，否则地图操作会让访问量虚增。
  */
 
 export interface QuerySyncSchedulerOptions {

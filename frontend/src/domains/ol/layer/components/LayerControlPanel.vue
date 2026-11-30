@@ -1,39 +1,131 @@
 <template>
     <div
         class="layer-switcher"
-        :class="{ 'dropdown-open': isSelectDropdownOpen }"
+        :class="{ 'dropdown-open': isSelectDropdownOpen, 'is-collapsed': isPanelCollapsed }"
     >
-        <LocationSearch
-            :fetcher="fetchLocationResults"
-            :services="serviceOptions"
-            storage-key="map_search_selected_service"
-            @select-result="handleSearchJump"
-        />
+        <!-- V3.7.19 折叠态：整面板缩为胶囊，保留当前底图名供识别，点击任意处展开 -->
+        <button
+            v-if="isPanelCollapsed"
+            type="button"
+            class="collapsed-chip"
+            title="展开图层面板"
+            aria-label="展开图层面板"
+            :aria-expanded="false"
+            @click.stop="togglePanelCollapse"
+        >
+            <Layers
+                :size="15"
+                :stroke-width="2"
+            />
+            <span class="collapsed-chip-label">{{ currentLayerLabel }}</span>
+            <ChevronsLeft
+                :size="14"
+                :stroke-width="2.2"
+            />
+        </button>
 
-        <!-- 主行：底图标签 + 选择器 + 控制钮（紧凑单行） -->
+        <template v-if="!isPanelCollapsed">
+            <LocationSearch
+                :fetcher="fetchLocationResults"
+                :services="serviceOptions"
+                storage-key="map_search_selected_service"
+                @select-result="handleSearchJump"
+            />
+
         <div class="main-row">
             <div class="layer-label-row">
                 <span class="layer-label">底图</span>
             </div>
 
-            <button
-                type="button"
-                class="icon-toggle"
-                :class="{ 'hd-on': tileHDRendering }"
-                title="高清渲染：开启后请求上一瓦片层级并缩小渲染，牺牲性能与流量换取清晰度。"
-                @click.stop="onToggleHD"
-            >
-                <ImageIcon
-                    :size="16"
-                    :stroke-width="2"
-                />
-            </button>
+            <div class="mobile-toolbar">
+                <button
+                    type="button"
+                    class="icon-toggle icon-hd"
+                    :class="{ 'hd-on': tileHDRendering }"
+                    title="高清渲染：开启后请求上一瓦片层级并缩小渲染，牺牲性能与流量换取清晰度。"
+                    aria-label="高清渲染"
+                    :aria-pressed="tileHDRendering"
+                    @click.stop="onToggleHD"
+                >
+                    <ImageIcon
+                        :size="16"
+                        :stroke-width="1.8"
+                    />
+                </button>
+
+                <div
+                    v-if="engine === 'ol'"
+                    class="controls-row"
+                >
+                    <button
+                        ref="layerManageButtonRef"
+                        type="button"
+                        class="icon-toggle icon-layers"
+                        title="底图排序与显示"
+                        aria-label="底图排序与显示"
+                        :aria-expanded="showLayerManager"
+                        @click="toggleLayerManager"
+                    >
+                        <Layers
+                            :size="16"
+                            :stroke-width="1.7"
+                        />
+                    </button>
+                    <button
+                        type="button"
+                        class="icon-toggle text-toggle icon-graticule"
+                        :class="{ active: activeGraticule }"
+                        title="经纬度分割线"
+                        aria-label="经纬度分割线"
+                        :aria-pressed="activeGraticule"
+                        @click="emit('toggle-graticule')"
+                    >
+                        <Grid3x3
+                            :size="14"
+                            :stroke-width="2.2"
+                        />
+                        <span>经纬线</span>
+                    </button>
+                    <button
+                        v-if="basemapCircuitOpen"
+                        type="button"
+                        class="icon-toggle danger icon-reset"
+                        title="当前网络异常，点击重置底图链路"
+                        aria-label="重置底图链路"
+                        @click="emit('reset-basemap-chain')"
+                    >
+                        <RotateCcw
+                            :size="14"
+                            :stroke-width="2"
+                        />
+                    </button>
+                    <button
+                        type="button"
+                        class="icon-toggle icon-collapse"
+                        title="收起图层面板"
+                        aria-label="收起图层面板"
+                        :aria-expanded="true"
+                        @click.stop="togglePanelCollapse"
+                    >
+                        <ChevronsRight
+                            :size="16"
+                            :stroke-width="2"
+                        />
+                    </button>
+                </div>
+            </div>
+
             <div
                 ref="customSelectRef"
                 class="custom-select-container"
-                @click="toggleSelectDropdown"
             >
-                <div class="custom-select-trigger">
+                <button
+                    type="button"
+                    class="custom-select-trigger"
+                    :aria-expanded="isSelectDropdownOpen"
+                    aria-controls="basemap-select-dropdown"
+                    @click.stop="toggleSelectDropdown"
+                >
                     <span class="preset-prefix">底图</span>
                     <span
                         class="preset-divider"
@@ -47,9 +139,10 @@
                         :size="14"
                         :stroke-width="2.2"
                     />
-                </div>
+                </button>
                 <div
                     v-show="isSelectDropdownOpen"
+                    id="basemap-select-dropdown"
                     class="custom-select-dropdown"
                 >
                     <!-- V3.7.16 修复：搜索栏整块阻断点击冒泡——容器上的 toggleSelectDropdown
@@ -210,45 +303,6 @@
                 </div>
             </div>
 
-            <div
-                v-if="engine === 'ol'"
-                class="controls-row"
-            >
-                <button
-                    ref="layerManageButtonRef"
-                    class="icon-toggle"
-                    title="底图排序与显示"
-                    @click="toggleLayerManager"
-                >
-                    <Layers
-                        :size="16"
-                        :stroke-width="1.9"
-                    />
-                </button>
-                <button
-                    class="icon-toggle text-toggle"
-                    :class="{ active: activeGraticule }"
-                    title="经纬度分割线"
-                    @click="emit('toggle-graticule')"
-                >
-                    <Grid3x3
-                        :size="14"
-                        :stroke-width="2"
-                    />
-                    <span>经纬线</span>
-                </button>
-                <button
-                    v-if="basemapCircuitOpen"
-                    class="icon-toggle danger"
-                    title="当前网络异常，点击重置底图链路"
-                    @click="emit('reset-basemap-chain')"
-                >
-                    <RotateCcw
-                        :size="14"
-                        :stroke-width="2"
-                    />
-                </button>
-            </div>
         </div>
 
         <!-- Cesium 引擎：3D overlay 开关 -->
@@ -673,6 +727,7 @@
                 </button>
             </div>
         </Teleport>
+        </template>
     </div>
 </template>
 
@@ -788,6 +843,14 @@
     gap: 6px;
 }
 
+.mobile-toolbar {
+    display: contents;
+}
+
+.mobile-toolbar > .icon-toggle {
+    order: 1;
+}
+
 .layer-label-row {
     display: flex;
     align-items: center;
@@ -823,6 +886,11 @@
 .icon-toggle:hover {
     color: #ffffff;
     background: rgba(255, 255, 255, 0.14);
+}
+
+.icon-toggle:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.95);
+    outline-offset: 2px;
 }
 
 .icon-toggle:active {
@@ -899,6 +967,7 @@
      * （closest('.custom-select-container')）不受影响，dropdown 仍是其 DOM 子节点。 */
     flex: 1;
     min-width: 0;
+    order: 2;
     user-select: none;
 }
 
@@ -906,12 +975,16 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    width: 100%;
     min-height: 32px;
     padding: 5px 8px 5px 9px;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.18);
     border-radius: 9px;
     background: #ffffff;
+    color: inherit;
     cursor: pointer;
+    font: inherit;
+    text-align: left;
     transition:
         border-color var(--toc-transition-slow),
         box-shadow var(--toc-transition-slow);
@@ -921,6 +994,11 @@
     color: var(--brand-accent-dark);
     border-color: rgba(var(--brand-primary-rgb), 0.34);
     box-shadow: 0 3px 9px rgba(var(--brand-primary-rgb), 0.12);
+}
+
+.custom-select-trigger:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.95);
+    outline-offset: 2px;
 }
 
 .preset-label-text {
@@ -945,6 +1023,57 @@
     gap: 4px;
     margin-left: auto;
     flex-shrink: 0;
+    order: 3;
+}
+
+/* 折叠态胶囊：收起后只保留一行，宽度随内容收缩，绝不挤占鹰眼图 */
+.collapsed-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.28);
+    border-radius: 999px;
+    background: #ffffff;
+    color: var(--brand-accent-dark);
+    cursor: pointer;
+    font-size: 12px;
+    box-shadow: 0 2px 8px rgba(var(--brand-primary-dark-rgb), 0.22);
+    transition:
+        filter var(--toc-transition-fast),
+        transform var(--toc-transition-fast);
+}
+
+.collapsed-chip:hover {
+    filter: brightness(0.97);
+}
+
+.collapsed-chip:active {
+    transform: scale(0.97);
+}
+
+.collapsed-chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+}
+
+.collapsed-chip svg {
+    flex-shrink: 0;
+}
+
+.layer-switcher.is-collapsed {
+    right: 8px;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    padding: 4px;
+    gap: 0;
 }
 
 .dropdown-arrow {
@@ -2156,6 +2285,18 @@ select.ogc-control {
         height: 20px;
     }
 
+    /* V3.7.19 折叠态胶囊触屏档：命中区 ≥40px，图标同步放大 */
+    .collapsed-chip {
+        min-height: 40px;
+        padding: 0 12px;
+        font-size: 13px;
+    }
+
+    .collapsed-chip svg {
+        width: 18px;
+        height: 18px;
+    }
+
     .layer-switcher :deep(.search-form .search-input) {
         min-height: 40px;
         padding: 8px 6px 8px 10px;
@@ -2169,8 +2310,8 @@ select.ogc-control {
     }
 
     .layer-switcher :deep(.search-form .search-btn svg) {
-        width: 18px;
-        height: 18px;
+        width: 15px;
+        height: 15px;
     }
 
     .dropdown-arrow {
@@ -2277,24 +2418,50 @@ select.ogc-control {
     }
 }
 
-/* 窄屏：面板右侧贴边并与鹰眼图等高（120 内容 + 1px 边框/1.5px 内距 ≈ 125px）。
- * 搜索条与底图选择器合并为一张白色卡片（细线分隔），图标行左右分置；
- * 面板 gap 归零以让白色卡片连续，行高在触摸档 40px 基础上收紧到 36px */
-@media (max-width: 768px) {
+@media (max-width: 768px),
+(max-height: 500px) and (pointer: coarse) {
     .layer-switcher {
-        right: 5px;
+        /* ===== V3.7.25 设计令牌：高度与间距的唯一来源 =====
+         * 面板总高由「三行 + 两道间距 + 上下内距」推导；改任一行高度，总高自动跟随，
+         * 不会出现「行高改了、面板高度仍写死 125px」的静默溢出。 */
+        --ls-pad: 6px;
+        --ls-gap: 4px;
+        --ls-row-search: 33px;
+        --ls-row-basemap: 32px;
+        --ls-row-tools: 40px;
+        --ls-panel-radius: 12px;
+        --ls-card-radius: 8px;
         top: 5px;
-        width: min(280px, calc(100vw - 148px));
-        max-width: calc(100vw - 148px);
-        /* V3.7.17 Code Review：min-width 会覆盖 max-width，320px 窄屏下挤占鹰眼图空间。 */
-        min-width: min(180px, calc(100vw - 148px));
-        height: 125px;
-        padding: 4px;
-        gap: 0;
-        justify-content: center;
+        right: 3px;
+        width: min(288px, calc(100vw - 152px));
+        max-width: calc(100vw - 152px);
+        min-width: 0;
+        height: calc(
+            var(--ls-row-search) + var(--ls-row-basemap) + var(--ls-row-tools) +
+            var(--ls-gap) * 2 + var(--ls-pad) * 2
+        ); /* = 125px，与鹰眼图齐平 */
+        padding: var(--ls-pad);
+        gap: var(--ls-gap);
+        box-sizing: border-box;
+        justify-content: flex-start;
+        border-radius: var(--ls-panel-radius);
     }
 
-    /* 展开自定义表单 / Cesium 开关时内容变高，解除固定高度避免溢出面板 */
+    .layer-switcher.is-collapsed {
+        right: 10px;
+        width: auto;
+        min-width: 0;
+        height: auto;
+        padding: 4px;
+        border-radius: 12px;
+    }
+
+    .collapsed-chip {
+        min-height: var(--ls-row-tools);
+    }
+
+    /* Code Review 修复：面板高度由 calc 固定为 125px，展开自定义 URL 或 Cesium
+     * 叠加开关时内容会溢出。恢复 :has() 解除固定高度（V3.7.25 重构时误删）。 */
     .layer-switcher:has(.custom-url-wrapper),
     .layer-switcher:has(.cesium-overlay-toggles) {
         height: auto;
@@ -2302,7 +2469,7 @@ select.ogc-control {
 
     .layer-switcher > .custom-url-wrapper,
     .layer-switcher > .cesium-overlay-toggles {
-        margin-top: 6px;
+        margin-top: 8px;
     }
 
     .layer-label-row {
@@ -2310,33 +2477,52 @@ select.ogc-control {
     }
 
     .main-row {
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 2px;
+        flex: 1;
+        min-height: 0;
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--ls-gap);
+    }
+
+    /* 工具行：显式 40px 高 + space-evenly 均布。四枚按钮总宽 160px，
+     * 320px 视口内容区 168px 仍有余量，故不再需要 overflow-x 横向滚动兜底。 */
+    .mobile-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-evenly;
+        gap: 0;
+        width: 100%;
+        height: var(--ls-row-tools);
+        flex: 0 0 var(--ls-row-tools);
+        padding: 0;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.12);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+        box-sizing: border-box;
+        order: 2;
+    }
+
+    .mobile-toolbar > .icon-toggle {
+        flex: 0 0 var(--ls-row-tools);
+        margin-left: 0;
+        order: 0;
     }
 
     .custom-select-container {
-        flex: 1 1 100%;
+        flex: 0 0 auto;
+        width: 100%;
         order: 1;
     }
 
-    /* HD 钮在模板中是 main-row 的独立子元素（桌面位于标签与选择器之间），
-     * 窄屏换行后置于图标行左端，与控制钮分列两侧，避免全部挤在右侧 */
-    .main-row > .icon-toggle {
-        order: 2;
-        flex: 0 0 auto;
-        margin-left: 0;
-    }
-
-    /* 选择器顶部与搜索条拼接：去上边框、去上圆角，形成下半张卡片 */
     .custom-select-trigger {
-        min-height: 36px;
-        padding: 2px 6px 2px 8px;
+        height: var(--ls-row-basemap);
+        min-height: var(--ls-row-basemap);
+        padding: 0 10px;
         border-top: 0;
-        border-radius: 0 0 9px 9px;
+        border-radius: 0 0 var(--ls-card-radius) var(--ls-card-radius);
+        box-sizing: border-box;
     }
 
-    /* 桌面隐藏的「底图」前缀在窄屏回显，选择器自述用途 */
     .preset-prefix {
         display: inline-flex;
         align-items: center;
@@ -2354,56 +2540,127 @@ select.ogc-control {
         background: rgba(0, 0, 0, 0.12);
     }
 
+    /* 嵌套容器不参与排版：三枚按钮直接成为工具行的 flex 子项，与 HD 一起均布 */
     .controls-row {
-        flex: 0 0 auto;
-        order: 3;
-        justify-content: flex-end;
-        margin-left: 0;
-        gap: 2px;
+        display: contents;
     }
 
-    /* V3.7.17 Code Review：窄屏块在触屏块之后声明，36px 会把真机 ≥40px 命中区压回去。 */
+    .icon-toggle.text-toggle span {
+        display: none;
+    }
+
     .icon-toggle {
-        min-width: 40px;
-        height: 40px;
+        width: var(--ls-row-tools);
+        min-width: 0;
+        height: var(--ls-row-tools);
+        padding: 0;
+        border-radius: 10px;
+        background: transparent;
+        box-sizing: border-box;
     }
 
+    /* 激活态恢复基线天蓝；高亮块内缩 4px（background-clip: content-box），
+     * 视觉上是 32×32 的小色块，而点击区仍是整块 40×40，不会「白砖通高」。 */
+    .icon-toggle.hd-on,
+    .icon-toggle.active {
+        color: #38bdf8;
+        padding: 4px;
+        background: rgba(56, 189, 248, 0.21);
+        background-clip: content-box;
+        box-shadow: none;
+    }
+
+    .icon-toggle.danger {
+        padding: 4px;
+        background: rgba(var(--danger-rgb), 0.14);
+        background-clip: content-box;
+    }
+
+    /* 光学重量校准：图标收到 16px，配合内缩高亮块留出呼吸；收起再小一级 */
     .icon-toggle svg {
-        width: 20px;
-        height: 20px;
+        width: 16px;
+        height: 16px;
     }
 
-    /* 搜索条 = 白色卡片上半：下边框即分隔线（根节点 1% 底座已由上方全局规则归零） */
+    .icon-collapse {
+        opacity: 0.8;
+    }
+
+    .icon-collapse svg {
+        width: 15px;
+        height: 15px;
+    }
+
+    /* 行高显式声明（令牌），左内距归零与底图行共用左基线，右内距 8px 对齐箭头 */
     .layer-switcher :deep(.search-form) {
-        padding: 2px;
+        height: var(--ls-row-search);
+        padding: 3px 8px 3px 0;
+        box-sizing: border-box;
         border-bottom-color: rgba(var(--brand-primary-rgb), 0.16);
-        border-radius: 9px 9px 0 0;
+        border-radius: var(--ls-card-radius) var(--ls-card-radius) 0 0;
     }
 
-    /* 聚焦时独立浮起为完整圆角，避免与下半卡片拼接出怪角 */
     .layer-switcher :deep(.search-form:focus-within) {
         position: relative;
         z-index: 1;
         border-color: rgba(var(--brand-primary-rgb), 0.45);
-        border-radius: 9px;
+        border-radius: var(--ls-card-radius);
         box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.2);
     }
 
     .layer-switcher :deep(.search-form .search-input) {
-        min-height: 32px;
-        padding: 4px 6px 4px 9px;
+        height: 25px;
+        min-height: 25px;
+        padding: 0 6px 0 10px;
         font-size: 13px;
     }
 
     .layer-switcher :deep(.search-form .search-btn) {
-        width: 34px;
-        height: 34px;
-        border-radius: 7px;
+        width: 25px;
+        height: 25px;
+        border-radius: 8px;
     }
 
     .layer-switcher :deep(.search-form .search-btn svg) {
-        width: 17px;
-        height: 17px;
+        width: 15px;
+        height: 15px;
+    }
+
+    .layer-switcher :deep(.search-form .search-btn:active) {
+        transform: scale(0.96);
+    }
+}
+
+/* 320–380px 需同时避让鹰眼图，仅收紧外距，不再增加面板高度。 */
+@media (max-width: 380px) {
+    .layer-switcher {
+        right: 6px;
+        width: min(288px, calc(100vw - 144px));
+        max-width: calc(100vw - 144px);
+    }
+
+    .custom-select-trigger {
+        padding: 0 8px;
+    }
+}
+
+@media (max-width: 340px) {
+    .layer-switcher {
+        right: 4px;
+        width: calc(100vw - 140px);
+        max-width: calc(100vw - 140px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .layer-switcher .icon-toggle,
+    .layer-switcher :deep(.search-form .search-btn) {
+        transition-duration: 0.01ms;
+    }
+
+    .layer-switcher .icon-toggle:active,
+    .layer-switcher :deep(.search-form .search-btn:active) {
+        transform: none;
     }
 }
 

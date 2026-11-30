@@ -21,6 +21,8 @@ import {
 import {
 	Check,
 	ChevronDown,
+	ChevronsLeft,
+	ChevronsRight,
 	ChevronRight,
 	Eye,
 	EyeOff,
@@ -97,6 +99,8 @@ export default defineComponent({
 	components: {
 		Check,
 		ChevronDown,
+		ChevronsLeft,
+		ChevronsRight,
 		ChevronRight,
 		Eye,
 		EyeOff,
@@ -228,6 +232,28 @@ export class Instance {
 	// ── 自定义底图下拉 ──
 	public isSelectDropdownOpen = ref(false);
 	public customSelectRef = ref<HTMLElement | null>(null);
+
+	// ── 面板折叠（V3.7.19）：收起后整面板缩为右上角胶囊，释放地图视野 ──
+	// V3.7.24：移动端默认折叠。判据与样式媒体查询同源（窄屏或粗指针），
+	// 用 matchMedia 在构造期取值，避免首帧展开后再折叠的闪烁。
+	public isPanelCollapsed = ref(
+		typeof window !== 'undefined' &&
+			window.matchMedia?.('(max-width: 768px), (pointer: coarse)').matches === true
+	);
+
+	/**
+	 * 切换图层面板折叠状态。
+	 * 收起时同步关闭底图下拉、图层管理器与右键菜单，避免弹层残留在地图上方。
+	 */
+	public togglePanelCollapse = (): void => {
+		this.isPanelCollapsed.value = !this.isPanelCollapsed.value;
+		if (this.isPanelCollapsed.value) {
+			this.isSelectDropdownOpen.value = false;
+			this.showLayerManager.value = false;
+			this.showLayerContextMenu.value = false;
+			this.showUrlSubmenu.value = false;
+		}
+	};
 
 	// ── 触摸设备（长按识别由 common/composables/useLongPress 承担） ──
 	public isTouchDevice = ref(false);

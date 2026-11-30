@@ -21,7 +21,7 @@
 - **距离/面积测量**：基于测地线算法的交互式量测
 - **坐标拾取与格式化**：实时鼠标坐标显示、6 种格式切换、WGS84/GCJ-02 纠偏
 - **风水罗盘导航**：矢量/HUD 双模式罗盘，支持陀螺仪方向同步
-- **分享链接**：一键生成脱敏视角分享 URL
+- **分享链接**：一键复制脱敏视角分享链接（含 `s=1` 分享标记）
 - ~~在线底图下载 / 后端瓦片纠偏~~ → **已迁出**（开源仓 `tile-proxy` / 自建部署；本仓无 `/api/download`、无 `/proxy/*`）
 
 这些工具彼此解耦，各自通过独立的 composable / service 实现，可单独启用或移除。
@@ -39,7 +39,7 @@
 | `domains/common/compass/stores/useCompassStore.ts` | 罗盘 Pinia 状态：模式/位置/旋转/主题/宫位选中 |
 | `domains/common/compass/services/urlState.ts` | 罗盘 URL 状态读写：cs 参数编解码桥接 |
 | `domains/common/url-state/crypto.ts` | 编解码 re-export 门面；实现拆分到 `codec/positions.ts`（位置/罗盘）与 `codec/cesiumPose.ts`（相机位姿） |
-| `domains/common/shell/TopBar.vue` | 分享链接：私有参数排除、s=1 标记、Native Share / 剪贴板 |
+| `domains/common/shell/TopBar.ts` | 分享链接：私有参数排除、s=1 标记、仅复制链接到剪贴板 |
 | `backend/core/coord_transform.py` | 点坐标 GCJ/BD 纯数学（本仓残留；`location` 用 `wgs2gcj`） |
 | ~~`backend/domains/tiles/**`~~ | **已迁出** → 开源仓 `tile-proxy`；线上 `https://vpn.negiao.cn/proxy/*` |
 
@@ -183,7 +183,7 @@ Pinia store 管理罗盘全部状态：
 ```mermaid
 flowchart TD
     URL(["当前地址栏 URL"]) --> PARSE["解析 hash route 查询参数"]
-    PARSE --> EXCLUDE["删除 SHARE_EXCLUDED_PARAMS<br/>(TopBar.ts:83，共 5 项)"]
+    PARSE --> EXCLUDE["删除 SHARE_EXCLUDED_PARAMS<br/>(TopBar.ts，共 5 项)"]
     EXCLUDE -->|"ut = 用户身份"| DEL1["删除"]
     EXCLUDE -->|"loc = 定位来源"| DEL2["删除"]
     EXCLUDE -->|"p = GPS 精准位置"| DEL3["删除"]
@@ -192,6 +192,7 @@ flowchart TD
     EXCLUDE --> NORM["历史别名 layer → l"]
     NORM --> APPEND["追加 s=1 分享标记"]
     APPEND --> ASSEMBLE(["重新组装分享 URL"])
+    ASSEMBLE --> CLIP(["写入剪贴板（不写回当前地址栏）"])
 ```
 
 | 参数 | 含义 |
@@ -202,7 +203,7 @@ flowchart TD
 | `customUrl` | 自定义底图 URL（按参数名推断 ⚠️，代码无注释） |
 | `layerId` | 图层 ID（按参数名推断 ⚠️，代码无注释） |
 
-黑名单定义见 `TopBar.ts:83`，共 5 项。其余参数（`lng`、`lat`、`z`、`l`、`view`、`cv`、`cs` 等）全部保留，用于还原分享者的视图与位置状态。
+黑名单定义见 `TopBar.ts` 的 `SHARE_EXCLUDED_PARAMS`，共 5 项。其余参数（`lng`、`lat`、`z`、`l`、`view`、`cv`、`cs` 等）全部保留，用于还原分享者的视图与位置状态。
 
 ### 6.2 分享标记
 
@@ -213,14 +214,15 @@ flowchart TD
 4. 追加分享入口标记 `s=1`
 5. 重新组装 URL
 
-`syncShareFlagInCurrentUrl()` 在分享成功后同步更新当前地址栏 URL（`replaceState`），使当前页面也带上 `s=1` 标记。
+生成的分享链接**只写入剪贴板**，不写回分享者当前地址栏：`s=1` 是「这是一条分享链接」的标记，只应存在于被分享出去的 URL 中。接收者打开含 `s=1` 的链接后，由路由守卫自动以游客身份签发 session token（见 [identity-auth-security.md](identity-auth-security.md)）。
 
 ### 6.3 分享渠道
 
-`handleShareView()` 按优先级选择分享方式：
-1. **Native Share API**：移动端（Android/iOS）唤起系统分享面板
-2. **Clipboard API**：桌面端优先 `navigator.clipboard.writeText`
-3. **execCommand 回退**：非 HTTPS 环境降级为隐藏 textarea + `document.execCommand('copy')`
+`handleShareView()` 只复制「当前视图链接 + `s=1`」，按优先级选择复制方式：
+1. **Clipboard API**：优先 `navigator.clipboard.writeText`
+2. **execCommand 回退**：API 不可用时降级为隐藏 textarea + `document.execCommand('copy')`
+
+不再调用 `navigator.share`（桌面不兼容且行为不可控），也不再为分享文案调用逆地理编码——剪贴板内容就是可直接粘贴发送的完整 URL。
 
 ## 7. 在线底图下载（已迁出）
 

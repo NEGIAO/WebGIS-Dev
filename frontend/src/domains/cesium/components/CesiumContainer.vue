@@ -505,6 +505,9 @@
         padding: 8px 6px;
         border-radius: 999px;
         transform: scale(0.8);
+        /* V3.7.24：与 OL 同步——右锚保留 10px 右边距，底锚让缩放后视觉底边
+         * 停在 bottom:30px，与比例尺基线齐平（原 right center 会上移约 15px）。 */
+        transform-origin: right bottom;
     }
 
     /* 展开坐标时恢复桌面式横向一行；收起时保持竖列 */

@@ -585,6 +585,9 @@
         right: 10px;
         bottom: 30px;
         transform: scale(0.8);
+        /* V3.7.24：右锚保留 10px 右边距；底锚把缩放后的视觉底边钉在 bottom:30px，
+         * 与左侧比例尺（移动端 bottom:30px）齐平。原 right center 会使底边上移约 15px。 */
+        transform-origin: right bottom;
     }
 
     /* 展开坐标时恢复为桌面式横向一行；隐藏时保持右侧竖列 */

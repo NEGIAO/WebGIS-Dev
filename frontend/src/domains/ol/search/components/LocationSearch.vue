@@ -17,6 +17,8 @@
                 <button
                     class="search-btn"
                     type="submit"
+                    aria-label="搜索"
+                    title="搜索"
                 >
                     <span class="btn-icon">
                         <search-icon

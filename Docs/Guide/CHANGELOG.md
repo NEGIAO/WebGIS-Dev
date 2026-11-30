@@ -6,6 +6,38 @@
 
 ## 版本记录
 
+### V3.7.19 (2026-11-30) — 暂存区批次统一：图层面板移动端重构 + 分享/统计口径修正（L2）
+
+> **版本归并说明**：按用户明确指令，本批暂存区所有改动（V3.7.19–V3.7.26 共 8 个内部迭代号）统一归并为唯一版本 **V3.7.19**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。
+
+> 日志：[图层面板折叠按钮](../LLM_record/26-11/2026-11-29/2026-11-29-layer-switcher-collapse-button.md) · [51.la 统计口径](../LLM_record/26-11/2026-11-30/2026-11-30-51la-pageview-statistics-scope.md) · [分享链接](../LLM_record/26-11/2026-11-30/2026-11-30-share-button-copy-view-url.md) · [UI 精修](../LLM_record/26-11/2026-11-30/2026-11-30-layer-switcher-mobile-ui-polish.md) · [紧凑化](../LLM_record/26-11/2026-11-30/2026-11-30-layer-switcher-mobile-compact.md) · [默认折叠与控件对齐](../LLM_record/26-11/2026-11-30/2026-11-30-mobile-default-collapse-and-control-alignment.md) · [工具行重构](../LLM_record/26-11/2026-11-30/2026-11-30-layer-switcher-mobile-toolbar-refactor.md)。
+
+#### 一、图层面板移动端重构
+
+**问题**：原面板常驻右上角占据视野、无收起手段；三轮移动端精修后仍有 390px 下工具栏溢出、行高与面板高度各写各的（改任一行静默溢出）、窄屏可横向滚动把最后一枚按钮推出可点区、激活态硬编码天蓝与绿主题撞色等问题；实机截图另反馈第三行图标偏大、高亮块通高如「白砖」。
+
+**修复**：
+1. 新增 `isPanelCollapsed` 状态与 `togglePanelCollapse()`：收起时整面板缩为胶囊（图层图标 + 当前底图名 + `ChevronsLeft`），同步关闭底图下拉、图层管理器、右键菜单、URL 子菜单；移动端按 `matchMedia('(max-width: 768px), (pointer: coarse)')` 构造期默认折叠。展开态在 `controls-row` 末尾留单个 `ChevronsRight` 图标收起钮。
+2. 引入设计令牌 `--ls-pad / --ls-gap / --ls-row-search / --ls-row-basemap / --ls-row-tools / --ls-panel-radius / --ls-card-radius`；面板总高由三行 + 两道间距 + 上下内距 `calc` 推导（=125px，与鹰眼图齐平），改任一行总高自动跟随。
+3. 三行显式高 33 / 32 / 40；工具行 `flex + space-evenly` 均布、显式 40px 触控行、取消 `overflow-x`；`controls-row` 用 `display:contents` 让三枚嵌套按钮与 HD 同级均布。图标按图形密度校准线宽（1.8/1.7/2.2/2.0），实机反馈后收至 16px（收起 15px），高亮块改 `padding:4px + background-clip:content-box` 内缩 32px 色块并恢复基线天蓝 `#38bdf8`；圆角统一面板 12 / 卡 8 / 工具行与按钮 10 / 搜索按钮 8。
+4. 底图触发器改原生 `<button>` 并补 `aria-expanded` / `aria-controls`，HD、图层、经纬线、重置、收起各钮补 `aria-label` / `aria-pressed` 与 `:focus-visible`；窄屏「经纬线」文字隐藏为纯图标。
+5. **Code Review 修复**：恢复窄屏 `:has(.custom-url-wrapper)` / `:has(.cesium-overlay-toggles)` 的 `height:auto` 规则——V3.7.25 令牌化时误删，会使自定义底图或 3D 叠加开关展开时内容溢出 125px 面板。
+6. OL `MapControlsBar` 与 Cesium `coordinate-display` 触屏档缩放锚点由 `right center` 改为 `right bottom`：右缘恒 10px，视觉底边钉在 `bottom:30px` 与比例尺齐平（原 `right center` 底边上移约 15px）。
+
+#### 二、分享链接与统计口径
+
+7. `TopBar.handleShareView()` 改为只把「当前视图链接 + `s=1`」写入剪贴板：删除 `resolvePlaceLabel()` 逆地理编码与 `syncShareFlagInCurrentUrl()`（不再改写分享者地址栏），保留私有参数剥离与底图层号归一化；剪贴板权限被拒时 `execCommand` 兜底。清理 `shareText` / `sharePlaceFallback` / `shareResolving` 三个死键。
+8. `min-enhanced.js` 的 `LA.init({ hashMode: false })`：51.la 不再劫持 `history.replaceState`，地图状态写回不再被计为 PV；`querySyncScheduler.ts` 文件头补防回退注释。展示层与 Worker 未改。
+
+#### 三、底图与依赖
+
+9. Cesium WMS 按版本选 CRS 参数名：1.3.0 用 `crs`、1.1.1 用 `srs`，并透传 `dimensions`（键名大写）；修正在 PRESET 中 NASA 海岸线专题层被不透明影像底座遮盖的叠序（`stack` 语义为「底 → 顶」）。
+10. `backend/uv.lock` 的 `httpx` 由 0.28.1 升至 0.29.0（仍满足 `pyproject.toml` 的 `httpx>=0.24.0` 约束，未改依赖声明）。
+
+**影响**：前端 OL/Cesium 图层面板触屏表现、TopBar 分享、统计口径与 WMS 请求参数；后端业务代码、数据源注册零改动。异常态第 5 枚按钮在 320px 下约 32px，属有意识降级。
+
+**验证**：六项门禁见日志；浏览器实测未完成（本地无游客令牌链路 / DevTools profile 占用），不声称已视觉复核，需用户设备模式与真机确认。
+
 ### V3.7.18 (2026-11-29) — 暂存区批次统一：版本过期提醒 + 底图扩充与叠序修复（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区所有改动（版本过期提醒、底图预设叠序与注记修复、NASA/NOAA/EUMETSAT/Thunderforest/Tracestrack 等新增图层）统一归并为唯一版本 **V3.7.18**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。

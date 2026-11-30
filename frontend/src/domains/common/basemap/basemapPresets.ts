@@ -787,8 +787,8 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
     { id: 'label_nasa_reference_preset', label: 'NASA OSM注记', stack: ['imagery_nasa_blue_marble_bathymetry', 'label_nasa_reference'] },
     { id: 'label_nasa_reference_15m_preset', label: 'NASA OSM精细注记', stack: ['imagery_nasa_blue_marble_bathymetry', 'label_nasa_reference_15m'] },
     { id: 'theme_nasa_reference_features_preset', label: 'NASA OSM要素', stack: ['imagery_nasa_blue_marble_bathymetry', 'theme_nasa_reference_features'] },
-    { id: 'theme_nasa_coastlines_preset', label: 'NASA OSM海岸线', stack: ['theme_nasa_coastlines', 'imagery_nasa_blue_marble_bathymetry'] },
-    { id: 'theme_nasa_coastlines_15m_preset', label: 'NASA OSM精细海岸线', stack: ['theme_nasa_coastlines_15m', 'imagery_nasa_blue_marble_bathymetry'] },
+    { id: 'theme_nasa_coastlines_preset', label: 'NASA OSM海岸线', stack: ['imagery_nasa_blue_marble_bathymetry', 'theme_nasa_coastlines'] },
+    { id: 'theme_nasa_coastlines_15m_preset', label: 'NASA OSM精细海岸线', stack: ['imagery_nasa_blue_marble_bathymetry', 'theme_nasa_coastlines_15m'] },
 
     // 2026-11-29 实测通过：free-basemaps-20261129.md 候选（追加末尾，保持 l 编号锚点）
     // 叠加注记前先判定底图是否自带注记：矢量瓦片样式、OSM 全样式、带注记的国家/地区底图均已自带，
