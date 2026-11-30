@@ -46,14 +46,14 @@ import {
 /** 网格线：淡青白细虚线，只负责分区，不与底图影像争夺焦点 */
 const GRID_LINE_STYLE = new Style({
     stroke: new Stroke({
-        color: 'rgba(205, 238, 255, 0.40)',
+        color: 'rgba(165, 13, 13, 0.4)',
         width: 1,
         lineDash: [3, 5],
     }),
 });
 /** 瓦片左上角 L 形角标：亮青短实线，负责定位，亮度高于虚线 */
 const TICK_STYLE = new Style({
-    stroke: new Stroke({ color: 'rgba(125, 220, 255, 0.78)', width: 1.2 }),
+    stroke: new Stroke({ color: 'rgb(226, 3, 3)', width: 1.2 }),
 });
 /** 角标长度相对瓦片跨度比例 */
 const TICK_RATIO = 0.08;
