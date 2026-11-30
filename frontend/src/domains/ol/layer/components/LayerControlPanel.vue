@@ -40,7 +40,8 @@
             <div class="mobile-toolbar">
                 <button
                     type="button"
-                    class="icon-toggle icon-hd"
+                    class="icon-toggle has-hover-label icon-hd"
+                    data-label="高清渲染"
                     :class="{ 'hd-on': tileHDRendering }"
                     title="高清渲染：开启后请求上一瓦片层级并缩小渲染，牺牲性能与流量换取清晰度。"
                     aria-label="高清渲染"
@@ -60,7 +61,8 @@
                     <button
                         ref="layerManageButtonRef"
                         type="button"
-                        class="icon-toggle icon-layers"
+                        class="icon-toggle has-hover-label icon-layers"
+                        data-label="底图排序"
                         title="底图排序与显示"
                         aria-label="底图排序与显示"
                         :aria-expanded="showLayerManager"
@@ -73,7 +75,8 @@
                     </button>
                     <button
                         type="button"
-                        class="icon-toggle text-toggle icon-graticule"
+                        class="icon-toggle has-hover-label icon-graticule"
+                        data-label="经纬线"
                         :class="{ active: activeGraticule }"
                         title="经纬度分割线"
                         aria-label="经纬度分割线"
@@ -84,12 +87,27 @@
                             :size="14"
                             :stroke-width="2.2"
                         />
-                        <span>经纬线</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="icon-toggle has-hover-label icon-tile-grid"
+                        data-label="瓦片网格"
+                        :class="{ active: activeTileGrid }"
+                        title="瓦片网格：显示当前级别标准 XYZ 分割、编号与 m/px"
+                        aria-label="瓦片网格"
+                        :aria-pressed="activeTileGrid"
+                        @click="emit('toggle-tile-grid')"
+                    >
+                        <Grid2X2
+                            :size="14"
+                            :stroke-width="2"
+                        />
                     </button>
                     <button
                         v-if="basemapCircuitOpen"
                         type="button"
-                        class="icon-toggle danger icon-reset"
+                        class="icon-toggle danger has-hover-label icon-reset"
+                        data-label="重置链路"
                         title="当前网络异常，点击重置底图链路"
                         aria-label="重置底图链路"
                         @click="emit('reset-basemap-chain')"
@@ -101,7 +119,8 @@
                     </button>
                     <button
                         type="button"
-                        class="icon-toggle icon-collapse"
+                        class="icon-toggle has-hover-label icon-collapse"
+                        data-label="收起面板"
                         title="收起图层面板"
                         aria-label="收起图层面板"
                         :aria-expanded="true"
@@ -847,9 +866,14 @@
     display: contents;
 }
 
-.mobile-toolbar > .icon-toggle {
-    order: 1;
-}
+/* 工具行顺序（桌面/触屏同源）：底图标签 0 → HD 1 → 图层排序 2 →
+ * 底图选择器 3 → 经纬线 4 → 瓦片网格 5 → 重置 6 → 收起 7 */
+.icon-hd { order: 1; }
+.icon-layers { order: 2; }
+.icon-graticule { order: 4; }
+.icon-tile-grid { order: 5; }
+.icon-reset { order: 6; }
+.icon-collapse { order: 7; }
 
 .layer-label-row {
     display: flex;
@@ -862,8 +886,9 @@
     color: #f0f0f0;
 }
 
-/* 幽灵图标钮（HD / 图层管理 / 经纬线 / 重置） */
+/* 幽灵图标钮（HD / 图层管理 / 经纬线 / 瓦片网格 / 重置） */
 .icon-toggle {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -881,6 +906,35 @@
         color var(--toc-transition-fast),
         background var(--toc-transition-fast),
         transform var(--toc-transition-fast);
+}
+
+/* 图标按钮文字仅在 hover / 键盘聚焦时浮现，常态不占工具行宽度 */
+.icon-toggle.has-hover-label::after {
+    content: attr(data-label);
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    z-index: 30;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: rgba(9, 24, 38, 0.92);
+    color: #ffffff;
+    font-size: 11px;
+    line-height: 1.4;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(-50%);
+    transition:
+        opacity var(--toc-transition-fast),
+        visibility var(--toc-transition-fast);
+}
+
+.icon-toggle.has-hover-label:hover::after,
+.icon-toggle.has-hover-label:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
 }
 
 .icon-toggle:hover {
@@ -967,7 +1021,7 @@
      * （closest('.custom-select-container')）不受影响，dropdown 仍是其 DOM 子节点。 */
     flex: 1;
     min-width: 0;
-    order: 2;
+    order: 3;
     user-select: none;
 }
 
@@ -1017,13 +1071,9 @@
     display: none;
 }
 
+/* V3.7.24：解除独立 flex 容器身份，让内部按钮与选择器交错排序 */
 .controls-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
-    flex-shrink: 0;
-    order: 3;
+    display: contents;
 }
 
 /* 折叠态胶囊：收起后只保留一行，宽度随内容收缩，绝不挤占鹰眼图 */
@@ -2234,6 +2284,11 @@ select.ogc-control {
  * 任一命中即放大，桌面细指针宽屏不受影响。 */
 @media (max-width: 768px),
 (pointer: coarse) {
+    /* 悬停提示在触屏无意义，且会遮挡相邻按钮；语义由 aria-label 承担 */
+    .icon-toggle.has-hover-label::after {
+        display: none;
+    }
+
     .layer-manager-panel {
         width: 240px;
         max-height: 60vh;
@@ -2484,8 +2539,8 @@ select.ogc-control {
         gap: var(--ls-gap);
     }
 
-    /* 工具行：显式 40px 高 + space-evenly 均布。四枚按钮总宽 160px，
-     * 320px 视口内容区 168px 仍有余量，故不再需要 overflow-x 横向滚动兜底。 */
+    /* 工具行：显式 40px 高 + space-evenly 均布。新增瓦片网格后常态五枚；
+     * 触屏档每枚保持 ≥40px 触达区，窄于 200px 时横向滚动兜底。 */
     .mobile-toolbar {
         display: flex;
         align-items: center;
@@ -2499,13 +2554,16 @@ select.ogc-control {
         background: rgba(255, 255, 255, 0.12);
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
         box-sizing: border-box;
+        overflow-x: auto;
+        scrollbar-width: none;
         order: 2;
     }
 
     .mobile-toolbar > .icon-toggle {
-        flex: 0 0 var(--ls-row-tools);
+        flex: 0 0 40px;
+        min-width: 40px;
+        max-width: var(--ls-row-tools);
         margin-left: 0;
-        order: 0;
     }
 
     .custom-select-container {

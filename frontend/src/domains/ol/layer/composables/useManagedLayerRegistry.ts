@@ -1,4 +1,136 @@
+import { toLonLat } from 'ol/proj';
 import { Z_BAND } from '../zIndexBands';
+import { normalizeHtmlAttributes } from '@common/attribute/useLayerMetadataNormalization';
+import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
+import {
+    buildQueryEnvelope,
+    registerQuerySource,
+    type QueryField,
+    type QueryResultEnvelope,
+    type QuerySourceRegistration,
+} from '@common/data-protocol/querySource';
+
+/**
+ * 矢量图层查询解析：优先用要素业务属性，无属性时用要素 ID/图层名/坐标兜底
+ * @param source 注册项（提供 id/name/kind）
+ * @param ctx 点击上下文
+ * @param layerId TOC 图层 id
+ * @param name 图层名
+ * @returns 查询信封
+ */
+function resolveVectorQuery(
+    source: QuerySourceRegistration,
+    ctx: { feature?: any; layer?: any; coordinate?: [number, number] },
+    layerId: string,
+    name: string,
+): QueryResultEnvelope | null {
+    const feature = ctx.feature;
+    if (!feature) return null;
+    const { geometry: _geometry, style: _style, ...props } = feature.getProperties();
+    const normalized = normalizeHtmlAttributes(props) as Record<string, any>;
+    const fields: QueryField[] = Object.entries(normalized)
+        .filter(([key, value]) => key !== 'tileGridInfo' && value !== null && value !== undefined && value !== '')
+        .map(([key, value]): QueryField => ({
+            key,
+            label: key,
+            value,
+            kind: typeof value === 'string' && /^https?:\/\//.test(value) ? ('url' as const) : ('text' as const),
+        }));
+    if (!fields.length) {
+        const featureId = getFeatureIdFromFeature(feature) || feature.getId?.() || '—';
+        fields.push({ key: '要素ID', label: '要素ID', value: String(featureId), kind: 'text' });
+        fields.push({ key: '图层名称', label: '图层名称', value: name, kind: 'text' });
+        if (ctx.coordinate?.every(Number.isFinite)) {
+            const [lon, lat] = toLonLat(ctx.coordinate);
+            fields.push({ key: '经度', label: '经度', value: Number(lon.toFixed(6)), kind: 'coordinate' });
+            fields.push({ key: '纬度', label: '纬度', value: Number(lat.toFixed(6)), kind: 'coordinate' });
+        }
+    }
+    return buildQueryEnvelope(source, fields, {
+        meta: { layerId, featureId: getFeatureIdFromFeature(feature) },
+    });
+}
+
+/**
+ * 栅格图层查询解析：调注册期持有的 sampler 取波段值
+ * @param source 注册项
+ * @param ctx 点击上下文
+ * @param layerId TOC 图层 id
+ * @param name 图层名
+ * @param metadata 图层元数据（含 rasterSampler）
+ * @returns 查询信封
+ */
+async function resolveRasterQuery(
+    source: QuerySourceRegistration,
+    ctx: { coordinate?: [number, number]; projection?: any },
+    layerId: string,
+    name: string,
+    metadata: Record<string, any> | null,
+): Promise<QueryResultEnvelope | null> {
+    const sampler = metadata?.rasterSampler;
+    if (!sampler || !ctx.coordinate?.every(Number.isFinite)) return null;
+    try {
+        const sampled = await sampler(ctx.coordinate, ctx.projection);
+        if (!sampled || sampled.allNoData) return null;
+        const [lon, lat] = toLonLat(ctx.coordinate);
+        const fields = [
+            { key: '图层名称', label: '图层名称', value: name, kind: 'text' as const },
+            { key: '图层类型', label: '图层类型', value: '栅格', kind: 'text' as const },
+            { key: '像元列行', label: '像元列行', value: `${sampled.pixel?.[0]}, ${sampled.pixel?.[1]}`, kind: 'text' as const },
+            { key: '经度', label: '点击经度', value: Number(lon.toFixed(6)), kind: 'coordinate' as const },
+            { key: '纬度', label: '点击纬度', value: Number(lat.toFixed(6)), kind: 'coordinate' as const },
+            ...(sampled.values || []).map((value: any, index: number) => ({
+                key: `波段${index + 1}`,
+                label: `波段${index + 1}`,
+                value: Number.isFinite(value) ? Number(value.toFixed(6)) : String(value),
+                kind: 'number' as const,
+            })),
+        ];
+        return buildQueryEnvelope(source, fields, { meta: { layerId } });
+    } catch (error) {
+        console.warn('[QuerySource] 栅格采样失败：', layerId, error);
+        return null;
+    }
+}
+
+/**
+ * 注册用户矢量图层的查询源（供两条建档路径共用）：
+ * - addManagedLayerRecord：栅格/路线等
+ * - createManagedVectorLayer：共享资源/上传/绘制的普通矢量图层
+ *
+ * @param options 图层身份与渲染句柄
+ */
+export function registerManagedVectorQuerySource({
+    id,
+    name,
+    layer,
+    labelLayer = null,
+}: {
+    id: string;
+    name: string;
+    layer: any;
+    labelLayer?: any;
+}): void {
+    const descriptor: QuerySourceRegistration = {
+        id,
+        nodeId: id,
+        kind: 'vector',
+        engine: 'ol',
+        name,
+        queryable: true,
+        matcher: (ctx) => ctx.nodeId === id
+            || ctx.layer === layer
+            || ctx.layer === labelLayer
+            || ctx.layer?.get?.('managedLayerId') === id
+            || ctx.layer?.getSource?.() === layer?.getSource?.(),
+        resolve: () => null,
+        capabilities: { attributeTable: true },
+    };
+    registerQuerySource({
+        ...descriptor,
+        resolve: (ctx) => resolveVectorQuery(descriptor, ctx as any, id, name),
+    });
+}
 
 export interface ManagedLayerRegistryDeps {
     emit: (event: string, ...args: any[]) => void;
@@ -35,6 +167,10 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
      * features 数组（或在此扩展比较维度），否则修订号不会递增、下游将读到旧数据。
      */
     const layerContentStamps = new Map();
+    /** 查询源运行时状态：与注册项共享引用，供点击期按可见性/叠序筛选栅格源 */
+    const queryRuntimeStates = new Map<string, { visible: boolean; order: number }>();
+    /** 本 composable 创建的查询源描述：重命名时同步 sourceName */
+    const queryDescriptors = new Map<string, QuerySourceRegistration>();
 
     function resolveLayerRevision(item: any) {
         const id = String(item?.id || '');
@@ -66,6 +202,12 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
         layerContentStamps.forEach((_value, id) => {
             if (!liveIds.has(id)) layerContentStamps.delete(id);
         });
+        queryRuntimeStates.forEach((_value, id) => {
+            if (!liveIds.has(id)) queryRuntimeStates.delete(id);
+        });
+        queryDescriptors.forEach((_value, id) => {
+            if (!liveIds.has(id)) queryDescriptors.delete(id);
+        });
     }
 
     function normalizeEmittedStandardTocItem(item: any) {
@@ -85,6 +227,17 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
 
     function emitUserLayersChange() {
         pruneLayerContentStamps();
+        // 同步查询源运行时状态：隐藏图层不参与栅格兜底，多源按 TOC 叠序取最上层
+        userDataLayers.forEach((item: any) => {
+            const key = String(item.id);
+            const state = queryRuntimeStates.get(key);
+            if (state) {
+                state.visible = item.visible !== false;
+                state.order = Number(item.order) || 0;
+            }
+            const descriptor = queryDescriptors.get(key);
+            if (descriptor && item.name) descriptor.name = String(item.name);
+        });
         emit(
             'user-layers-change',
             userDataLayers.map((item: any) => ({
@@ -181,6 +334,35 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
         refreshUserLayerZIndex();
         emitUserLayersChange();
         emitGraphicsOverview();
+
+        // 注册期声明查询能力：点击期只需按 nodeId/matcher 命中并 resolve
+        const isRaster = typeof metadata?.rasterSampler === 'function';
+        const runtimeState = { visible: true, order: userDataLayers.length - 1 };
+        queryRuntimeStates.set(id, runtimeState);
+        const descriptor: QuerySourceRegistration = {
+            id: isRaster ? `raster_${id}` : id,
+            nodeId: id,
+            kind: isRaster ? 'raster' : 'vector',
+            engine: 'ol',
+            name,
+            queryable: true,
+            matcher: (ctx) => ctx.nodeId === id
+                || ctx.layer?.get?.('managedLayerId') === id
+                || ctx.layer?.getSource?.() === layer?.getSource?.(),
+            resolve: () => null,
+            capabilities: { attributeTable: !isRaster },
+            state: runtimeState,
+        };
+        queryDescriptors.set(id, descriptor);
+        const registration: QuerySourceRegistration = {
+            ...descriptor,
+            // 名称在 resolve 期读取：重命名后 panels 的来源标签与兜底字段同步更新
+            resolve: (ctx) => isRaster
+                ? resolveRasterQuery(descriptor, ctx as any, id, descriptor.name, metadata)
+                : resolveVectorQuery(descriptor, ctx as any, id, descriptor.name),
+        };
+        registerQuerySource(registration);
+
         return id;
     }
 

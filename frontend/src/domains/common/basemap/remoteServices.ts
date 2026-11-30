@@ -12,6 +12,7 @@
  */
 
 import { computed, ref } from 'vue';
+import { registerQuerySource, unregisterQuerySource } from '@common/data-protocol/querySource';
 
 /** 子图层描述 */
 export interface RemoteServiceSublayer {
@@ -267,6 +268,26 @@ export function renderSignature(record: RemoteServiceRecord): string {
 }
 
 /**
+ * 同步在线服务的查询源注册：注册期声明 queryable 与 identify 能力，
+ * 点击期的实际点查由 useLayerControlHandlers 复用该注册项组装信封。
+ * @param record 在线服务记录
+ */
+function syncServiceQuerySource(record: RemoteServiceRecord): void {
+    registerQuerySource({
+        id: `rsvc:${record.id}`,
+        nodeId: `rsvc:${record.id}`,
+        kind: 'service',
+        engine: 'common',
+        name: record.title || record.url,
+        queryable: !!record.queryable && (record.kind === 'wms' || record.kind === 'arcgis'),
+        matcher: (ctx) => String(ctx.nodeId || '').startsWith(`rsvc:${record.id}`),
+        // 在线服务点查是异步请求链路，结果由 handleMapIdentify 生成信封
+        resolve: () => null,
+        capabilities: { identify: true, attributeTable: false },
+    });
+}
+
+/**
  * 注册（或更新）在线服务
  * 相同 url 视为同一服务：更新元数据与选择而非新增，避免重复堆积
  *
@@ -327,6 +348,7 @@ export function registerRemoteService(payload: {
         // 更新路径不覆盖 layerOrder：保留用户已拖拽的顺序，仅裁掉已不存在的子图层
         const validNames = new Set((existing.sublayers || []).map((s) => s.name));
         existing.layerOrder = (existing.layerOrder || []).filter((name) => validNames.has(name));
+        syncServiceQuerySource(existing);
         return existing.id;
     }
 
@@ -352,11 +374,13 @@ export function registerRemoteService(payload: {
         createdAt: Date.now(),
     };
     records.value = [...records.value, record].slice(-MAX_RECORDS);
+    syncServiceQuerySource(record);
     return record.id;
 }
 
 export function unregisterRemoteService(id: string): void {
     records.value = records.value.filter((item) => item.id !== id);
+    unregisterQuerySource(`rsvc:${id}`);
 }
 
 export function setRemoteServiceVisible(id: string, visible: boolean): void {

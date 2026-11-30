@@ -3,6 +3,7 @@ import VectorSource from 'ol/source/Vector';
 import { Z_BAND } from '../zIndexBands';
 import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
+import { registerManagedVectorQuerySource } from './useManagedLayerRegistry';
 
 // WebGL 渲染阈值：当要素数量超过此值时自动使用 WebGL 渲染
 const WEBGL_RENDER_THRESHOLD = 5000;
@@ -269,7 +270,10 @@ export function useCreateManagedVectorLayer({
             dataManagerId,
         });
 
-        // 8. 触发层索引刷新和外部事件
+        // 8. 注册查询能力：共享资源/上传/绘制矢量图层全部走这条建档路径
+        registerManagedVectorQuerySource({ id, name, layer, labelLayer });
+
+        // 9. 触发层索引刷新和外部事件
         refreshUserLayerZIndex();
         emitUserLayersChange();
         emitGraphicsOverview();

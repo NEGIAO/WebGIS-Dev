@@ -131,7 +131,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是一个功能完整、架构清晰的前后端分离 WebGIS 平台（当前版本 V3.7.19），前端托管于 GitHub Pages（正式域名 webgis.negiao.cn），后端以 Docker 部署在 Hugging Face Spaces，通过 RESTful API 通信，支持独立扩展。
+**NEGIAO's WebGIS** 是一个功能完整、架构清晰的前后端分离 WebGIS 平台（当前版本 V3.7.20），前端托管于 GitHub Pages（正式域名 webgis.negiao.cn），后端以 Docker 部署在 Hugging Face Spaces，通过 RESTful API 通信，支持独立扩展。
 
 > 📚 本 README 仅保留核心概览与导航。完整文档已模块化至 [`Docs/Guide/`](Docs/Guide/)，详见下方「文档导航」。
 >
@@ -620,9 +620,9 @@ tiles.negiao.cc.cd"]
 
 | 版本 | 日期 | 概要 |
 |------|------|------|
+| **V3.7.20** | 2026-11-30 | **暂存区批次统一：瓦片网格可视化 + 统一查询注册契约 + Code Review 修复**：V3.7.20–V3.7.30 共 11 个内部迭代号归并为本批唯一版本；图层面板新增瓦片网格调试层（z/x/y、m/px、真实请求 URL），点查链路统一为注册源信封并清理旧双事件；审查修复栅格投影/可见性、命名与生命周期、面板联动、查询注册泄漏与样式缓存等潜在 Bug。完整说明见 [CHANGELOG](Docs/Guide/CHANGELOG.md) |
 | **V3.7.19** | 2026-11-30 | **暂存区批次统一：图层面板移动端重构 + 分享/统计口径修正**：V3.7.19–V3.7.26 共 8 个内部迭代号归并为本批唯一版本；图层面板新增折叠胶囊、移动端工具行重构为令牌化 125px 布局并修复窄屏展开溢出；分享改为只复制当前视图链接，51.la 关闭 `hashMode` 修正 PV 口径，WMS 按版本选 `crs`/`srs`，51.la 与 OL/Cesium 控件对齐。完整说明见 [CHANGELOG](Docs/Guide/CHANGELOG.md) |
 | **V3.7.18** | 2026-11-29 | **暂存区批次统一：版本过期提醒 + 底图大批量扩充与叠序修复**：修复后端缺 README 导致 `V0.0.0`，`/api/config/public` 供数、前端数字分段比对并持久提醒（同版本只提示一次）；新增 NASA GIBS / NOAA / EUMETSAT / Thunderforest / Tracestrack 等 85 条底图与预设，修正 21 条专题叠序与 9 条冗余注记，新增 WMS `dimensions` 与 13 个 provider。完整说明见 [CHANGELOG](Docs/Guide/CHANGELOG.md) |
-| **V3.7.17** | 2026-11-29 | **暂存区批次统一 Code Review 修复**：V3.7.17–V3.7.37 共 21 个内部迭代号（含分享模式游客签发死循环修复）归并为本批唯一版本；修复 URL 底图编号漂移与停用编号回退、OGC 高级参数与 WMS GetFeatureInfo 投影/自定义 WMS 路由、URL 实时同步限流、WMTS URL 构造、样式图层组换源崩溃与移动端命中区；CI 升级 Node 22。完整追溯见 [CHANGELOG](Docs/Guide/CHANGELOG.md) |
 
 ---
 
@@ -644,6 +644,6 @@ tiles.negiao.cc.cd"]
 |:------:|:--------:|:--------:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn)（正式域名，GitHub Pages 托管） | [Hugging Face](https://NEGIAO-WebGIS.hf.space) |
 
-<sub>V3.7.19 · 开发中 · 最后更新 2026-11-30</sub>
+<sub>V3.7.20 · 开发中 · 最后更新 2026-11-30</sub>
 
 </div>

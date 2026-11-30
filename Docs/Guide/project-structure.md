@@ -189,7 +189,7 @@ Docs/
     ├── plan-download-feature-git-marker.md # 底图下载代码位置标记（搁置）
     ├── backend-reorg-plan.md           # 后端包结构重构（⚠️ 待人工确认）
     ├── OverPassApiIntegration/         # OverPass API 集成调研
-    └── archive/                        # 已实施 / 已废弃方案（只迁移不删除，10 篇）
+    └── archive/                        # 已实施 / 已废弃方案（只迁移不删除，14 篇）
 ```
 
 ---

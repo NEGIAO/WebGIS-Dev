@@ -14,6 +14,12 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { layerActionFailed, layerActionOk, type LayerActionResult } from '@common/map-adapter/types';
+import {
+    buildQueryEnvelope,
+    registerQuerySource,
+    unregisterQuerySource,
+    type QuerySourceRegistration,
+} from '@common/data-protocol/querySource';
 
 /**
  * 支持透明度调节的类型（二期已放开矢量类：per-entity 原色快照缩放，
@@ -185,6 +191,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     ): void {
         const now = Date.now();
         const nextIds = new Set(sources.map((item) => String(item.id)));
+        const previousIds = new Set(records.value.map((item) => item.id));
         // 差量修剪豁免：draw / route 类记录由管理器句柄表驱动生命周期，
         // 不随 loadedDataSources 变化被清除
         const kept = records.value.filter(
@@ -232,6 +239,33 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             });
 
         records.value = [...kept, ...added];
+
+        // 注册期声明查询能力：Cesium 侧无属性表，仅提供元数据展示
+        // 仅注销真正被移除的记录；kept 中的 draw/route 豁免记录不得被误注销
+        for (const id of previousIds) {
+            if (!nextIds.has(id) && !keptIds.has(id)) unregisterQuerySource(`cesium:${id}`);
+        }
+        for (const record of added) {
+            const descriptor: QuerySourceRegistration = {
+                id: `cesium:${record.id}`,
+                nodeId: `cesium:${record.id}`,
+                kind: 'vector',
+                engine: 'cesium',
+                name: record.name,
+                queryable: true,
+                matcher: (ctx) => String(ctx.nodeId || '').startsWith(`cesium:${record.id}`),
+                resolve: () => null,
+                capabilities: { attributeTable: false, identify: false },
+            };
+            registerQuerySource({
+                ...descriptor,
+                resolve: () => buildQueryEnvelope(descriptor, [
+                    { key: '图层名称', label: '图层名称', value: record.name },
+                    { key: '图层类型', label: '图层类型', value: record.type },
+                    { key: '要素数量', label: '要素数量', value: record.featureCount ?? '—' },
+                ]),
+            });
+        }
     }
 
     /**

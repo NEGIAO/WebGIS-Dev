@@ -661,7 +661,8 @@ frontend/src/
 │   │   │   └── stores/
 │   │   │       └── useDownloadStore.ts  # 下载任务状态
 │   │   ├── data-protocol/
-│   │   │   └── featureKey.ts  # 要素唯一键生成
+│   │   │   ├── featureKey.ts  # 要素唯一键生成
+│   │   │   └── querySource.ts  # 统一数据源查询注册契约（注册期声明能力，点击期 resolve 统一信封）
 │   │   ├── layer-tree/
 │   │   │   ├── factory.ts  # 标准节点工厂
 │   │   │   ├── index.ts  # 路由与守卫
@@ -897,6 +898,8 @@ frontend/src/
 │       │   ├── useMapState.ts  # 2D 地图状态（URL 同步/图层切换/视图动画编排）
 │       │   ├── useMapStateHelpers.ts  # 纯工具（debounce/参数解析格式化/默认底图序号）
 │       │   ├── useMapDecorations.ts  # 地图装饰图层（经纬网 + 中心点标记）
+│       │   ├── tileGridMath.ts  # 标准 XYZ 瓦片网格纯计算（索引范围/投影与地面分辨率/标签，零 OL 依赖）
+│       │   ├── useMapTileGridOverlay.ts  # 瓦片网格实时可视化（OL 矢量网格 + z/x/y 与 m/px 标签 + HUD，实际瓦片像元宽度判定）
 │       │   ├── useMapBasemapInstances.ts  # 2D 底图图层实例管理（按需挂载源、显隐/ZIndex 刷新与隐藏层清理）
 │       │   ├── useMapSwipe.ts
 │       │   ├── useMapUIEventHandlers.ts

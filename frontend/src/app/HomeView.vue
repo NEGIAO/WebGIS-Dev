@@ -82,8 +82,7 @@
                             @map-core-failed="handleMapCoreFailed"
                             @location-change="handleLocationChange"
                             @search-poi-selected="handleSearchPoiSelected"
-                            @feature-selected="handleFeatureSelected"
-                            @service-feature-query="handleServiceFeatureQuery"
+                            @query-result="handleQueryResult"
                             @user-layers-change="handleUserLayersChange"
                             @graphics-overview="handleGraphicsOverview"
                             @upload-progress-change="handleUploadProgressChange"
@@ -125,25 +124,40 @@
                                     class="eco-tag eco-tag-source"
                                     :title="featureQueryMeta.title"
                                 >{{ featureQueryMeta.title }}</span>
+                                <span
+                                    v-if="queryEnvelope?.sourceName"
+                                    class="eco-tag"
+                                    :title="queryEnvelope.sourceId"
+                                >{{ queryEnvelope.sourceName }}</span>
                                 <span class="eco-tag">{{ t('home.drawTag', { n: toolboxOverview.drawCount }) }}</span>
                                 <span class="eco-tag">{{ t('home.uploadTag', { n: toolboxOverview.uploadCount }) }}</span>
                             </div>
 
                             <div class="eco-list-container">
-                                <div
-                                    v-for="([key, value], idx) in Object.entries(
-                                        featureQueryResult || {},
-                                    )"
-                                    :key="`${key}_${idx}`"
-                                    class="eco-item"
-                                >
-                                    <div class="eco-key">{{ key }}</div>
-                                    <div class="eco-val">{{ value }}</div>
-                                </div>
+                                <!-- V3.7.28：统一查询信封（注册源 → 分组字段） -->
+                                <template v-if="queryEnvelope">
+                                    <div
+                                        v-for="(field, idx) in queryEnvelope.fields"
+                                        :key="`${field.key}_${idx}`"
+                                        class="eco-item"
+                                    >
+                                        <div class="eco-key">{{ field.label }}</div>
+                                        <div class="eco-val">
+                                            <a
+                                                v-if="field.kind === 'url' && typeof field.value === 'string'"
+                                                class="eco-link"
+                                                :href="field.value"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >{{ field.value }}</a>
+                                            <template v-else>{{ field.value }}</template>
+                                        </div>
+                                    </div>
+                                </template>
 
-                                <!-- 空状态 -->
+                                <!-- 空状态：统一信封路径不会出现无字段面板 -->
                                 <div
-                                    v-if="Object.keys(featureQueryResult || {}).length === 0"
+                                    v-if="!queryEnvelope || !queryEnvelope.fields.length"
                                     class="eco-empty"
                                 >
                                     {{ t('home.noAttrData') }}
@@ -579,6 +593,17 @@
     color: var(--brand-accent-muted);
     font-weight: 500;
     word-break: break-all;
+}
+
+.eco-link {
+    color: var(--brand-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.eco-link:hover {
+    color: var(--brand-primary);
 }
 
 /* 空状态 */

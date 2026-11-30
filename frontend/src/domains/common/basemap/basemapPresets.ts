@@ -56,7 +56,7 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
     {
         id: 'imagery_google_preset',
         label: '谷歌影像原版',
-        stack: ['imagery_google', 'vector_google_combo_pb_hillshade_wgs', 'label_tianditu'],
+        stack: ['imagery_google', 'label_tianditu'],
     },
     { id: 'imagery_amap_preset', label: '高德影像', stack: ['imagery_amap'] },
     {

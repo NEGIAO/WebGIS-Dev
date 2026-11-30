@@ -6,6 +6,11 @@ import { Circle as CircleStyle, Fill, Stroke, Style } from 'ol/style';
 import { apply as applyMapboxStyle } from 'ol-mapbox-style';
 import { tileHDRendering } from '@ol/layer/composables/useTileHDRendering';
 import { Z_BAND } from '@ol/layer/zIndexBands';
+import { toLonLat } from 'ol/proj';
+import {
+    createSystemEnvelope,
+    registerQuerySource,
+} from '@common/data-protocol/querySource';
 import {
     applyVectorTileServerStyleAsync,
     normalizeRasterDemSources,
@@ -68,6 +73,68 @@ export function isVectorTileLayer(layer: any) {
     return layer?.get?.('basemapLayerKind') === VECTOR_TILE_LAYER_KIND;
 }
 
+/** 无 definitionId 的临时矢量瓦片层（如卷帘对比层）需唯一 id，避免互相覆盖注册项 */
+let anonymousVectorTileQuerySeq = 0;
+
+/**
+ * 为矢量瓦片图层注册查询能力：点击 MVT 要素时按注册源解析属性
+ * @param layer 矢量瓦片图层
+ * @param definitionId 底图定义 id
+ */
+function registerVectorTileQuerySource(layer: any, definitionId?: string) {
+    // 同一 id 幂等覆盖：无定义 id 的卷帘/临时层必须各自独立，否则后者会顶掉前者的 matcher
+    const id = definitionId
+        ? `basemap:${definitionId}`
+        : `basemap:vector-tile:${++anonymousVectorTileQuerySeq}`;
+    const name = definitionId || '矢量瓦片';
+    const unregister = registerQuerySource({
+        id,
+        nodeId: id,
+        kind: 'vector',
+        engine: 'ol',
+        name,
+        queryable: true,
+        // 命中图层本身或其 source 一致的图层（样式组子图层）
+        matcher: (ctx) => ctx.layer === layer
+            || ctx.layer?.getSource?.() === layer.getSource?.()
+            || (!!definitionId && ctx.layer?.get?.('definitionId') === definitionId),
+        resolve: (ctx) => {
+            const feature = ctx.feature;
+            if (!feature) return null;
+            const { geometry: _geometry, style: _style, ...props } = feature.getProperties();
+            const payload: Record<string, any> = {};
+            Object.entries(props).forEach(([key, value]) => {
+                if (value === null || value === undefined || value === '') return;
+                if (typeof value === 'object') return;
+                payload[key] = value;
+            });
+            if (!Object.keys(payload).length) {
+                payload['要素ID'] = feature.getId?.() ?? '—';
+                payload['图层名称'] = name;
+                if (ctx.coordinate?.every(Number.isFinite)) {
+                    const [lon, lat] = toLonLat(ctx.coordinate);
+                    payload['经度'] = Number(lon.toFixed(6));
+                    payload['纬度'] = Number(lat.toFixed(6));
+                }
+            }
+            return createSystemEnvelope(id, name, payload, name);
+        },
+    });
+    layer.set('querySourceUnregister', unregister);
+}
+
+/**
+ * 释放矢量瓦片图层的查询源注册：图层替换/卸载时必须调用，防止注册项随切源累积。
+ * 注销函数幂等，重复调用无副作用。
+ * @param layer 即将退出使用的矢量瓦片图层
+ */
+export function disposeVectorTileQuerySource(layer: any): void {
+    const unregister = layer?.get?.('querySourceUnregister');
+    if (typeof unregister !== 'function') return;
+    unregister();
+    layer.set('querySourceUnregister', null);
+}
+
 // Create a vector tile basemap layer with a safe default style.
 export function createVectorTileBasemapLayer(source: any, options: any = {}) {
     const {
@@ -75,6 +142,7 @@ export function createVectorTileBasemapLayer(source: any, options: any = {}) {
         zIndex = Z_BAND.BASEMAP,
         opacity = 1,
         styleUrl,
+        definitionId,
     } = options;
 
     const groupStyleUrl = styleUrl || (typeof source?.get === 'function' ? source.get('styleUrl') : source?.styleUrl);
@@ -92,6 +160,8 @@ export function createVectorTileBasemapLayer(source: any, options: any = {}) {
     });
 
     layer.set('basemapLayerKind', VECTOR_TILE_LAYER_KIND);
+    layer.set('definitionId', definitionId);
+    registerVectorTileQuerySource(layer, definitionId);
 
     // 渐进增强：异步拉取服务端样式（支持显式 styleUrl 或从 ArcGIS VectorTileServer 推导 root.json）
     // 并编译为 StyleFunction 应用；成功前/失败时保持上方通用兜底样式渲染，不阻塞不报错
@@ -390,6 +460,8 @@ export function applyBasemapSourceToLayer({
         definitionId: definitionId || layer.get?.('definitionId'),
     };
     disposeStyleGroupLayer(layer);
+    // 旧层的查询注册随图层一起退出：否则切源后旧 matcher 仍驻留注册表并抢占点击
+    disposeVectorTileQuerySource(layer);
 
     const nextLayer = createBasemapLayerFromSource(source, {
         ...inheritedStyleGroup,

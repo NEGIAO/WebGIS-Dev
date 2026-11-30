@@ -26,7 +26,7 @@ export interface DeferredUserLayerApisDeps {
     refreshLayersState?: () => void;
     isRouteManagedLayer?: (options: { layerId: string; removed: any }) => boolean;
     onRouteManagedLayerRemoved?: (options: { layerId: string; removed: any }) => void;
-    emitFeatureSelected?: (payload?: any) => void;
+    emitQueryResult?: (payload?: any) => void;
 }
 
 export function createDeferredUserLayerApis({
@@ -49,7 +49,7 @@ export function createDeferredUserLayerApis({
     refreshLayersState,
     isRouteManagedLayer,
     onRouteManagedLayerRemoved,
-    emitFeatureSelected,
+    emitQueryResult,
 }: DeferredUserLayerApisDeps) {
     let layerDataImportApiPromise: any = null;
     let userLayerActionsApiPromise: any = null;
@@ -93,7 +93,7 @@ export function createDeferredUserLayerApis({
                     selectedLayer: selectedLayerRef,
                     refreshLayersState,
                     projectExtentToMapView: dataImportApi.projectExtentToMapView,
-                    emitFeatureSelected,
+                    emitQueryResult,
                     isRouteManagedLayer,
                     onRouteManagedLayerRemoved,
                 }),

@@ -29,8 +29,6 @@ export function useHomeTocAndAttributeActions({
     userLayers,
     baseLayers,
     toolboxOverview,
-    featureQueryResult,
-    showQueryPanel,
     setMapView,
     waitForAgentMapViewReady,
     message,
@@ -45,8 +43,6 @@ export function useHomeTocAndAttributeActions({
     userLayers: Ref<any[]>;
     baseLayers: Ref<any[]>;
     toolboxOverview: Ref<{ drawCount: number; uploadCount: number; layers: any[] }>;
-    featureQueryResult: Ref<Record<string, any> | null>;
-    showQueryPanel: Ref<boolean>;
     setMapView: (view: string, opts?: { writeUrl?: boolean }) => Promise<boolean>;
     waitForAgentMapViewReady: (view: string, opts?: { timeoutMs?: number }) => Promise<boolean>;
     message: any;
@@ -449,20 +445,22 @@ export function useHomeTocAndAttributeActions({
 
     function handleLayerSelected(layerId: string): void {
         if (focusDistrictLayer(layerId)) return;
-        mapContainerRef.value?.highlightUserLayer?.(layerId);
+        // TOC 图层点击即展示该图层信息：复用统一查询信封
+        mapContainerRef.value?.viewUserLayer?.(layerId);
     }
 
-    function handleFeatureSelected(properties: any): void {
-        if (!properties) return;
-        featureQueryResult.value = properties;
-        showQueryPanel.value = true;
-
+    /**
+     * 查询结果信封的属性表联动：由 HomeView 在打开面板后调用
+     * @param envelope 统一查询信封
+     */
+    function syncQueryResultSelection(envelope: any): void {
+        const meta = envelope?.meta || {};
         if (
-            properties.layerId &&
-            properties.featureId &&
-            attrStore.activeLayerId === String(properties.layerId)
+            meta.layerId &&
+            meta.featureId &&
+            attrStore.activeLayerId === String(meta.layerId)
         ) {
-            attrStore.setSelectedFeature(String(properties.featureId));
+            attrStore.setSelectedFeature(String(meta.featureId));
         }
     }
 
@@ -615,7 +613,7 @@ export function useHomeTocAndAttributeActions({
         handleUserLayersChange,
         handleBaseLayersChange,
         handleLayerSelected,
-        handleFeatureSelected,
+        syncQueryResultSelection,
         executeVisitLogAsync,
     };
 }

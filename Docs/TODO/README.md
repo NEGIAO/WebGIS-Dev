@@ -79,6 +79,7 @@
 | `2026-11-28-tile-order-and-tuxin-correction-fix.md` | V3.7.16 | 206 条定义 order 连续 1..206（`check:layer-definitions` OK）；图新 geovisearth 三条 WGS 变体无 correction；`imagery_tuxin_wgs` 定义已删、preset stack 改指 `imagery_tuxin` |
 | `2026-11-28-tile-proxy-architecture-review.md` | V3.7.16 | 架构文档 §3.4 三层代理已落地；`resolveTileUrl` 的 `tileProxyMode` 死参数零残留；临时 `renumber.cjs` 已清理 |
 | `2026-11-01-docs-organization-governance-plan.md` | V3.6.37 | 文档治理（目录按生命周期分层 / TODO 索引 / Force_command 精炼），方案已全量落地 |
+| `2026-11-30-unified-query-source-registration-plan.md` | V3.7.20（原 V3.7.28–V3.7.29） | `common/data-protocol/querySource.ts` 存在；MapContainer 仅 emit `query-result`；旧 `feature-selected`/`service-feature-query` 零残留 |
 
 ---
 

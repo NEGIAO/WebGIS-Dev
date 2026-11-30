@@ -10,6 +10,7 @@ import { abortTileSourceRequests, buildRequestProxyUrl, looksLikeVectorTileUrl }
 import { createBasemapLayerFromSource, isVectorTileLayer, buildRasterBasemapSource } from '@ol/basemap/composables/basemapLayerFactory';
 import { ensureWmsServiceInfo, queryCandidateAtPoint } from '@common/basemap/wmsService';
 import { composeIdentifyHeading } from '@common/basemap/identifyPresentation';
+import { getQuerySource } from '@common/data-protocol/querySource';
 import { detectTileYScheme, ensureWmtsServiceInfo } from '@common/basemap/xyzWmtsCapabilities';
 import {
     registerRemoteService,
@@ -235,9 +236,19 @@ export function createLayerControlHandlers({
             const { candidate, hits } = entry.value;
             const hit = hits?.[0];
             if (!hit) continue;
+            const attributes = hit.attributes && Object.keys(hit.attributes).length
+                ? hit.attributes
+                : {
+                    服务名称: candidate.serviceTitle || '在线服务',
+                    图层名称: hit.layerName || '—',
+                    提示: '该服务未返回可查询属性',
+                };
+            const registered = getQuerySource(`rsvc:${candidate.info?.id || ''}`);
             onIdentifyResult?.({
                 title: composeIdentifyHeading(candidate.serviceTitle, hit.layerName),
-                attributes: hit.attributes || {},
+                attributes,
+                sourceId: registered?.id,
+                sourceName: registered?.name || candidate.serviceTitle,
             });
             return;
         }

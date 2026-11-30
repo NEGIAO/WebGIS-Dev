@@ -9,6 +9,7 @@ import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import { MAP_VIEW_OL } from '@ol/url-state/useMapViewUrlState';
+import type { QueryResultEnvelope } from '@common/data-protocol/querySource';
 
 export const DEFAULT_SIDE_PANEL_RATIO = 30;
 export const MIN_SIDE_PANEL_RATIO = 20;
@@ -47,8 +48,9 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
     const activeSidePanelTab = ref('info');
     const toolboxTab = ref('layers');
     const userLayers = ref<any[]>([]);
-    const featureQueryResult = ref<Record<string, any> | null>(null);
     const featureQueryMeta = ref<{ title?: string } | null>(null);
+    /** V3.7.28：统一查询信封；存在时面板优先按分组字段渲染 */
+    const queryEnvelope = ref<QueryResultEnvelope | null>(null);
     const showQueryPanel = ref(false);
     const toolboxOverview = ref({ drawCount: 0, uploadCount: 0, layers: [] as any[] });
     const baseLayers = ref<any[]>([]);
@@ -291,14 +293,20 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
     function closeQueryPanel(): void {
         showQueryPanel.value = false;
         featureQueryMeta.value = null;
+        queryEnvelope.value = null;
     }
 
-    function handleServiceFeatureQuery(payload: any): void {
-        const attrs = payload?.attributes;
-        if (!attrs || typeof attrs !== 'object' || !Object.keys(attrs).length) return;
-        featureQueryResult.value = attrs;
-        featureQueryMeta.value = payload.title ? { title: payload.title } : null;
+    /**
+     * 统一查询信封入口：由 MapContainer 的 query-result 事件驱动
+     * @param envelope 查询信封
+     */
+    function handleQueryResult(envelope: QueryResultEnvelope | null): boolean {
+        if (!envelope || envelope.schemaVersion !== 1 || !Array.isArray(envelope.fields) || !envelope.fields.length) return false;
+        if (typeof envelope.sourceId !== 'string' || typeof envelope.sourceName !== 'string') return false;
+        queryEnvelope.value = envelope;
+        featureQueryMeta.value = envelope.title ? { title: envelope.title } : null;
         showQueryPanel.value = true;
+        return true;
     }
 
     return {
@@ -314,8 +322,8 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         activeSidePanelTab,
         toolboxTab,
         userLayers,
-        featureQueryResult,
         featureQueryMeta,
+        queryEnvelope,
         showQueryPanel,
         toolboxOverview,
         baseLayers,
@@ -350,6 +358,6 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         handleUploadProgressChange,
         handleSearchPoiSelected,
         closeQueryPanel,
-        handleServiceFeatureQuery,
+        handleQueryResult,
     };
 }

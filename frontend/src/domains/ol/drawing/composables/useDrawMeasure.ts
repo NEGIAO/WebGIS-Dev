@@ -14,6 +14,7 @@ import { toLonLat } from 'ol/proj';
 import { getArea, getLength } from 'ol/sphere';
 import { unByKey } from 'ol/Observable';
 import { formatAreaMeasure, formatDistanceMeasure } from '@common/map-view/units';
+import { unregisterQuerySource } from '@common/data-protocol/querySource';
 import { useOlMeasureStore } from '@ol/stores/useOlMeasureStore';
 import {
     applyDrawingFeatureStyle,
@@ -223,9 +224,9 @@ export function createDrawMeasureFeature({
     /**
      * 激活指定类型的交互（绘图或测量）
      * @param {string} type - 交互类型：Point/LineString/Polygon/MeasureDistance/MeasureArea
-     * @param {Function} _emitFeatureSelected - 发出要素选中事件的回调
+     * @param {Function} _emitQueryResult - 发出要素选中事件的回调
      */
-    function activateInteraction(type: any, _emitFeatureSelected: (payload?: any) => void = () => {}) {
+    function activateInteraction(type: any, _emitQueryResult: (payload?: any) => void = () => {}) {
         clearInteractions();
         const map = mapInstanceRef.value;
         if (!map || !drawSource) return;
@@ -281,6 +282,12 @@ export function createDrawMeasureFeature({
             drawListenerKeys.push(drawInteraction.on('drawend', () => {
                 // 先落库再清空 sketchFeature：Agent 要能读到这次测量（V3.7.10）
                 recordMeasureResult(sketchFeature?.getGeometry?.(), type);
+                // 测量结果同步进属性面板，避免面板链路空转
+                _emitQueryResult?.({
+                    操作: '测量完成',
+                    测量类型: type === 'MeasureDistance' ? '距离' : '面积',
+                    测量结果: measureTooltipEl?.innerHTML || '—',
+                });
                 if (measureTooltipEl) {
                     measureTooltipEl.className = 'ol-tooltip ol-tooltip-static';
                 }
@@ -305,8 +312,9 @@ export function createDrawMeasureFeature({
                 setDrawingFeatureMetadata(feature, drawType, styleParams);
                 applyDrawingFeatureStyle(feature);
 
+                const layerName = `绘制_${geomType}_${drawGraphicSeedRef.value++}`;
                 await createManagedVectorLayer({
-                    name: `绘制_${geomType}_${drawGraphicSeedRef.value++}`,
+                    name: layerName,
                     type: geomType,
                     sourceType: 'draw',
                     features: [feature],
@@ -319,6 +327,11 @@ export function createDrawMeasureFeature({
                     fitView: false,
                 });
                 emitGraphicsOverview();
+                _emitQueryResult?.({
+                    操作: '绘制完成',
+                    图形类型: geomType,
+                    图层名称: layerName,
+                });
             }));
         }
     }
@@ -346,7 +359,10 @@ export function createDrawMeasureFeature({
         } else {
             for (let i = userDataLayers.length - 1; i >= 0; i--) {
                 if (userDataLayers[i].sourceType === 'draw') {
+                    const layerId = userDataLayers[i].id;
                     map.removeLayer(userDataLayers[i].layer);
+                    unregisterQuerySource(layerId);
+                    unregisterQuerySource(`raster_${layerId}`);
                     userDataLayers.splice(i, 1);
                 }
             }

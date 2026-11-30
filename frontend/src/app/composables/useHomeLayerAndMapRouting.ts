@@ -26,8 +26,6 @@ export interface UseHomeLayerAndMapRoutingDeps {
     userLayers: Ref<any[]>;
     baseLayers: Ref<any[]>;
     toolboxOverview: Ref<{ drawCount: number; uploadCount: number; layers: any[] }>;
-    featureQueryResult: Ref<Record<string, any> | null>;
-    showQueryPanel: Ref<boolean>;
     getCurrentMapView: () => string;
     setMapView: (view: string, opts?: { writeUrl?: boolean }) => Promise<boolean>;
     waitForAgentMapViewReady: (view: string, opts?: { timeoutMs?: number }) => Promise<boolean>;
@@ -44,8 +42,6 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         userLayers,
         baseLayers,
         toolboxOverview,
-        featureQueryResult,
-        showQueryPanel,
         getCurrentMapView,
         setMapView,
         waitForAgentMapViewReady,
@@ -353,7 +349,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleUserLayersChange,
         handleBaseLayersChange,
         handleLayerSelected,
-        handleFeatureSelected,
+        syncQueryResultSelection,
         executeVisitLogAsync,
     } = useHomeTocAndAttributeActions({
         mapContainerRef,
@@ -362,8 +358,6 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         userLayers,
         baseLayers,
         toolboxOverview,
-        featureQueryResult,
-        showQueryPanel,
         setMapView,
         waitForAgentMapViewReady,
         message,
@@ -478,7 +472,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleUserLayersChange,
         handleBaseLayersChange,
         handleLayerSelected,
-        handleFeatureSelected,
+        syncQueryResultSelection,
         handleMapCoreReady,
         handleMapCoreFailed,
     };

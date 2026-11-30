@@ -6,6 +6,7 @@
 import { ref } from 'vue';
 import { useMapSwipe } from '@ol/composables/useMapSwipe';
 import { Z_BAND, Z_BASEMAP_SWIPE_OFFSET } from '@ol/layer/zIndexBands';
+import { disposeVectorTileQuerySource } from './basemapLayerFactory';
 
 const SWIPE_COMPARE_LAYER_PREFIX = '__swipe_compare_layer__';
 
@@ -104,7 +105,10 @@ export function createBasemapSwipe({
                 String(layer.get('name') || '').startsWith(SWIPE_COMPARE_LAYER_PREFIX),
             );
 
-        toRemove.forEach((layer: any) => mapInstance.value.removeLayer(layer));
+        toRemove.forEach((layer: any) => {
+            disposeVectorTileQuerySource(layer);
+            mapInstance.value.removeLayer(layer);
+        });
     }
 
     function resolveVisibleTileLayersByIds(layerIds: any) {

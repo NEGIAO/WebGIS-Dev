@@ -6,6 +6,36 @@
 
 ## 版本记录
 
+### V3.7.20 (2026-11-30) — 暂存区批次统一：瓦片网格可视化 + 统一查询注册契约 + Code Review 修复（L2）
+
+> **版本归并说明**：按用户明确指令，本批暂存区所有改动（V3.7.20–V3.7.30 共 11 个内部迭代号）统一归并为唯一版本 **V3.7.20**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。
+
+> 本次审查：[2026-11-30-staged-code-review-v3.7.20.md](../LLM_record/26-11/2026-11-30/2026-11-30-staged-code-review-v3.7.20.md) · 方案：[2026-11-30-unified-query-source-registration-plan.md](../TODO/archive/2026-11-30-unified-query-source-registration-plan.md) · 过程日志：[瓦片网格](../LLM_record/26-11/2026-11-30/2026-11-30-tile-grid-overlay.md) · [高清层级](../LLM_record/26-11/2026-11-30/2026-11-30-tile-grid-hd-level-and-label-style.md) · [标签视觉](../LLM_record/26-11/2026-11-30/2026-11-30-tile-grid-label-visual-polish.md) · [线段精修](../LLM_record/26-11/2026-11-30/2026-11-30-tile-grid-line-style-refinement.md) · [工具行排序](../LLM_record/26-11/2026-11-30/2026-11-30-layer-toolbar-order-and-hover-labels.md) · [像元宽度探测](../LLM_record/26-11/2026-11-30/2026-11-30-tile-grid-pixel-width-detection-fix.md) · [标签与 URL](../LLM_record/26-11/2026-11-30/2026-11-30-tile-grid-label-info-url.md) · [无效载荷审计](../LLM_record/26-11/2026-11-30/2026-11-30-query-panel-invalid-payload-audit.md) · [统一注册契约](../LLM_record/26-11/2026-11-30/2026-11-30-unified-query-source-registration.md) · [兼容桥清理](../LLM_record/26-11/2026-11-30/2026-11-30-query-bridge-cleanup.md) · [注册回归修复](../LLM_record/26-11/2026-11-30/2026-11-30-query-source-registration-regression-fix.md) · [矢量注册补漏](../LLM_record/26-11/2026-11-30/2026-11-30-vector-layer-query-registration-fix.md)
+
+#### 一、OL 瓦片网格调试覆盖层
+
+1. 图层面板新增「瓦片网格」开关（Lucide `Grid2X2`）：按实际请求层级绘制标准 XYZ 分割线，逐瓦片标注 `z/x/y` 与 `m/px`；高清渲染开启且非整数 zoom 时按 `z+1` 计算。
+2. 逻辑拆为纯计算 `tileGridMath.ts` 与 OL 控制器 `useMapTileGridOverlay.ts`，事件 rAF 节流，开关关闭/地图重置/组件卸载时统一解绑；网格层属系统调试覆盖层，不入 TOC。
+3. 标签两行分离（编号白色 10px / 分辨率青色 9px），无底色描边文字 + 亮青 L 形角标，网格线裁切到当前视野；标签携带瓦片编号、实际层级、像元宽度、地面分辨率与真实请求 URL。
+4. 像元宽度以实测瓦片图像宽度优先，`getTilePixelRatio × 256` 回退；补主动探测与 `add/remove`、`change:source`、`change:visible` 监听。
+
+#### 二、统一查询注册契约与事件链
+
+5. 新增 `common/data-protocol/querySource.ts`：注册期声明查询能力，点击期统一 `matchQuerySource → resolve → query-result` 信封；未注册对象不弹面板。用户矢量/栅格、在线服务、瓦片网格、Cesium 数据源、矢量瓦片均纳入注册，删除时同步注销。
+6. 移除 `feature-selected` / `service-feature-query` 双事件与面板旧载荷分支；绘图、测量、在线服务、用户图层动作统一由 `createSystemEnvelope` 产出信封，属性表联动走 `syncQueryResultSelection(envelope)`。
+7. 无效载荷统一校验：无业务属性要素补 `要素ID / 图层名称 / 经度 / 纬度`，栅格空采样不再 emit，在线服务空属性给出可读提示；面板来源标签不再残留。
+8. TOC 图层点击恢复图层信息面板；用户图层 matcher 支持 source 一致性匹配，覆盖标注子图层。
+
+#### 三、本次 Code Review 修复
+
+9. 修复栅格点查未传地图投影导致 EPSG:4326 数据无法重投影采样；修复栅格兜底忽略可见性与叠序（隐藏图层不再抢答，取最上层）。
+10. 修复重命名后来源名陈旧、瓦片像元宽度探测因 `getTile` 传入字符串投影而静默失效、瓦片地址因坐标数组多余的 dpr 元素导致子域漂移、开关早于地图初始化时网格不出现、切源后旧监听与回退宽度残留、角标误用红色。
+11. 修复非法查询信封仍联动属性表、`queryEnvelope` 弱类型、Cesium 豁免记录被误注销、`clearAllGraphics` 兜底路径查询源泄漏、过期内部字段黑名单、`remoteServices.ts` import 位置破坏 JSDoc；恢复触屏档按钮 ≥40px 触达区与横向滚动兜底。
+12. 修复普通矢量图层查询源漏注册：`createManagedVectorLayer`（共享资源/上传/绘制图层建档路径）与 `addManagedLayerRecord` 共用 `registerManagedVectorQuerySource`；此前该路径直接 push `userDataLayers`，导致地图点击与 TOC 查询均找不到注册源。
+13. 补充审查再修 4 处：`remoteServices.ts` 的函数顺序使 `registerRemoteService` 的 JSDoc 错绑到新函数；矢量瓦片查询源无 `definitionId` 时共用 `basemap:vector-tile` id 互相覆盖、且图层替换/卷帘清理时不注销；瓦片网格标签样式缓存按瓦片编号无上限累积；查询解析异常被空 `catch` 静默吞掉。另将面板信封入口收敛为真实类型并校验来源字段。
+
+**影响**：OL 图层面板工具行与瓦片网格覆盖层、全链路属性查询面板与 TOC 联动；底图请求策略与后端零改动。实机验证待用户执行。
+
 ### V3.7.19 (2026-11-30) — 暂存区批次统一：图层面板移动端重构 + 分享/统计口径修正（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区所有改动（V3.7.19–V3.7.26 共 8 个内部迭代号）统一归并为唯一版本 **V3.7.19**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。

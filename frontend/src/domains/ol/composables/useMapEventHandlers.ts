@@ -11,10 +11,10 @@
  * - mapInstanceRef: OpenLayers Map 实例 ShallowRef
  * - currentCoordinateRef: 当前坐标响应式状态 ref
  * - currentZoomRef: 当前缩放级别响应式状态 ref
- * - emit: Vue emit 函数（用于 feature-selected）
+ * - emit: Vue emit 函数（用于 query-result）
  * - getDrawInteraction: 获取绘图交互的函数
  * - getSketchFeature: 获取草稿要素的函数
- * - queryRasterValueAtCoordinateRef: 栅格值查询函数的 ref（支持延迟初始化）
+ * - queryRasterValueAtCoordinateRef: 已废弃的栅格查询桥（V3.7.20 起由查询注册表接管，保留仅为兼容调用方）
  * - rightDragZoomControllerRef: 右拖缩放控制器 ref { value: controller }
  * - isAttributeQueryEnabledRef: 属性查询启用状态 ref
  * - tooltipRef: 提示工具对象 { helpTooltipEl, helpTooltipOverlay }
@@ -31,10 +31,31 @@ import { toLonLat } from 'ol/proj';
 import Feature from 'ol/Feature';
 import { Point, Polygon } from 'ol/geom';
 import { unByKey } from 'ol/Observable';
-import { normalizeHtmlAttributes } from '@common/attribute/useLayerMetadataNormalization';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
+import {
+    listQuerySources,
+    matchQuerySource,
+    type QueryContext,
+    type QueryResultEnvelope,
+} from '@common/data-protocol/querySource';
 import { tileHDRendering } from '@ol/layer/composables/useTileHDRendering';
 import { shouldSkipIdentifyForCompass } from '@ol/layer/composables/useLayerControlHandlers';
+
+/**
+ * 按注册源解析点击上下文；未注册返回 null（不弹面板）
+ * @param ctx 点击上下文
+ * @returns 查询信封
+ */
+async function resolveRegisteredQuery(ctx: QueryContext): Promise<QueryResultEnvelope | null> {
+    const source = matchQuerySource(ctx);
+    if (!source) return null;
+    try {
+        return await source.resolve(ctx);
+    } catch (error) {
+        console.warn('[QuerySource] 查询源解析失败：', source.id, error);
+        return null;
+    }
+}
 
 export interface MapEventHandlersDeps {
     mapInstanceRef: any;
@@ -43,6 +64,7 @@ export interface MapEventHandlersDeps {
     emit: (event: string, ...args: any[]) => void;
     getDrawInteraction?: () => any;
     getSketchFeature?: () => any;
+    /** @deprecated 栅格点查已改走查询注册表；保留字段仅为兼容现有调用方 */
     queryRasterValueAtCoordinateRef?: any;
     rightDragZoomControllerRef?: any;
     isAttributeQueryEnabledRef?: any;
@@ -61,7 +83,6 @@ export function createMapEventHandlers({
     emit,
     getDrawInteraction,
     getSketchFeature,
-    queryRasterValueAtCoordinateRef,
     rightDragZoomControllerRef,
     isAttributeQueryEnabledRef,
     tooltipRef,
@@ -88,7 +109,7 @@ export function createMapEventHandlers({
         const _mouseoutHandler = () => {
             if (tooltipRef?.helpTooltipEl) tooltipRef.helpTooltipEl.classList.add('hidden');
         };
-        const _contextmenuHandler = (e: any) => {
+        const _contextmenuHandler = async (e: any) => {
             const controller = rightDragZoomControllerRef?.value;
             if (controller?.shouldSuppressContextMenu?.()) {
                 e.preventDefault();
@@ -97,13 +118,21 @@ export function createMapEventHandlers({
             if (!isAttributeQueryEnabledRef?.value) return;
             e.preventDefault();
             const pixel = map.getEventPixel(e);
-            const feature = map.forEachFeatureAtPixel(pixel, (f: any) => f);
-            if (!feature) return;
-            const { geometry: _geometry, style: _style, ...props } = feature.getProperties();
-            emit?.('feature-selected', {
-                ...normalizeHtmlAttributes(props),
-                操作提示: '右键选择，可在工具箱中编辑样式',
+            let contextLayer: any = null;
+            const feature = map.forEachFeatureAtPixel(pixel, (f: any, layer: any) => {
+                if (!f || f.get?.('tileGridDebugOnly')) return undefined;
+                contextLayer = layer;
+                return f;
             });
+            if (!feature) return;
+            const coordinate = map.getEventCoordinate?.(e) as [number, number] | undefined;
+            const nodeId = String(contextLayer?.get?.('managedLayerId') || contextLayer?.get?.('layerId') || '');
+            const envelope = await resolveRegisteredQuery({
+                feature, layer: contextLayer, coordinate, nodeId,
+                projection: map.getView().getProjection(),
+            });
+            if (!envelope) return;
+            emit?.('query-result', envelope);
         };
         const _touchmoveHandler = () => {
             updateCurrentCoordinate(map.getView().getCenter());
@@ -204,11 +233,11 @@ export function createMapEventHandlers({
                     ? 'range'
                     : 'replace';
 
-            const hits = [];
+            const hits: Array<{ feature: any; layer: any }> = [];
             let clickedFeature: any = null;
             let clickedLayer: any = null;
             map.forEachFeatureAtPixel(evt.pixel, (f: any, layer: any) => {
-                if (!f) return false;
+                if (!f || f.get?.('tileGridDebugOnly')) return false;
                 hits.push({ feature: f, layer });
                 // 取第一个作为默认响应（避免点空：必须有一个被高亮的）
                 if (!clickedFeature) {
@@ -218,27 +247,41 @@ export function createMapEventHandlers({
                 return false; // false 才会继续遍历；truthy 会让 OL 提前停止
             });
 
+            // 瓦片网格标签优先：避免细线/角标抢占查询结果
+            const tileLabelHit = hits.find((hit: any) => hit.feature.get?.('tileGridInfo'));
+            if (tileLabelHit) {
+                clickedFeature = tileLabelHit.feature;
+                clickedLayer = tileLabelHit.layer;
+            }
+
             if (clickedFeature) {
-                const { geometry: _geometry, style: _style, ...props } = clickedFeature.getProperties();
                 const layerId = String(clickedLayer?.get?.('managedLayerId') || clickedLayer?.get?.('layerId') || '');
                 const featureId = getFeatureIdFromFeature(clickedFeature);
                 if (layerId && featureId) {
                     highlightManagedFeature?.({ layerId, featureId, mode: selectionMode });
                 }
-                emit?.('feature-selected', {
-                    ...normalizeHtmlAttributes(props),
-                    layerId,
-                    featureId,
-                    mode: selectionMode,
-                    totalHits: hits.length,
+                const envelope = await resolveRegisteredQuery({
+                    feature: clickedFeature,
+                    layer: clickedLayer,
+                    coordinate: evt.coordinate,
+                    nodeId: layerId,
+                    projection: map.getView().getProjection(),
                 });
+                if (envelope?.fields.length) emit?.('query-result', envelope);
                 return;
             }
 
-            const queryRasterFn = queryRasterValueAtCoordinateRef?.value;
-            if (queryRasterFn) {
-                const rasterInfo = await queryRasterFn(evt.coordinate);
-                if (rasterInfo) emit?.('feature-selected', rasterInfo);
+            // 无要素命中：按可见性 + TOC 叠序取最上层已注册栅格源（未注册不弹面板）
+            const projection = map.getView().getProjection();
+            const rasterSources = listQuerySources()
+                .filter((item) => item.kind === 'raster' && item.queryable && item.state?.visible !== false)
+                .sort((a, b) => (b.state?.order ?? 0) - (a.state?.order ?? 0));
+            for (const source of rasterSources) {
+                const envelope = await source.resolve({ coordinate: evt.coordinate, projection });
+                if (envelope?.fields.length) {
+                    emit?.('query-result', envelope);
+                    break;
+                }
             }
         }));
 

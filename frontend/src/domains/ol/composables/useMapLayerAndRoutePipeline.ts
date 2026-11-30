@@ -259,7 +259,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         layerListRef,
         selectedLayerRef,
         refreshLayersState,
-        emitFeatureSelected: (payload: any) => emit('feature-selected', payload),
+        emitQueryResult: (payload: any) => emit('query-result', payload),
         isRouteManagedLayer: ({ layerId, removed }: { layerId: string; removed: any }) =>
             layerId === busRouteManagedLayerIdRef.value ||
             removed?.metadata?.category === 'bus-route' ||

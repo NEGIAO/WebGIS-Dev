@@ -27,6 +27,7 @@ import {
 	Eye,
 	EyeOff,
 	Globe2,
+	Grid2X2,
 	Grid3x3,
 	GripVertical,
 	Image as ImageIcon,
@@ -51,6 +52,7 @@ type EmitsType = (
 	| 'change-layer'
 	| 'update-order'
 	| 'toggle-graticule'
+	| 'toggle-tile-grid'
 	| 'search-jump'
 	| 'reset-basemap-chain'
 	| 'layer-context-action'
@@ -62,6 +64,8 @@ const propDefine = {
 	mapInstance: { type: Object as PropType<any>, default: null },
 	layerList: { type: Array as PropType<any[]>, default: () : any => [] },
 	activeGraticule: { type: Boolean, default: false },
+	/** 标准 XYZ 瓦片网格覆盖层开关状态 */
+	activeTileGrid: { type: Boolean, default: false },
 	basemapCircuitOpen: { type: Boolean, default: false },
 	selectedLayer: { type: String, default: 'google' },
 	customMapUrl: { type: String, default: '' },
@@ -105,6 +109,7 @@ export default defineComponent({
 		Eye,
 		EyeOff,
 		Globe2,
+		Grid2X2,
 		Grid3x3,
 		GripVertical,
 		ImageIcon,
@@ -122,6 +127,7 @@ export default defineComponent({
 		'change-layer',
 		'update-order',
 		'toggle-graticule',
+		'toggle-tile-grid',
 		'search-jump',
 		'reset-basemap-chain',
 		'layer-context-action',
@@ -140,6 +146,7 @@ export class Instance {
 			| 'change-layer'
 			| 'update-order'
 			| 'toggle-graticule'
+			| 'toggle-tile-grid'
 			| 'search-jump'
 			| 'reset-basemap-chain'
 			| 'layer-context-action'

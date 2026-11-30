@@ -1,6 +1,7 @@
 import { useMessage } from '@common/shell/useMessage';
 import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
+import { createSystemEnvelope, unregisterQuerySource } from '@common/data-protocol/querySource';
 import { forgetSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import { layerActionFailed, layerActionOk, type LayerActionResult } from '@common/map-adapter/types';
 
@@ -21,7 +22,7 @@ export interface UserLayerActionsDeps {
     selectedLayer?: any;
     refreshLayersState?: () => void;
     projectExtentToMapView?: (extent: any, sourceProjection?: string) => any;
-    emitFeatureSelected?: (payload?: any) => void;
+    emitQueryResult?: (payload?: any) => void;
 }
 
 export function useUserLayerActions({
@@ -41,7 +42,7 @@ export function useUserLayerActions({
     selectedLayer,
     refreshLayersState,
     projectExtentToMapView,
-    emitFeatureSelected,
+    emitQueryResult,
 }: UserLayerActionsDeps) {
     const message = useMessage();
 
@@ -166,6 +167,8 @@ export function useUserLayerActions({
         // 图层一旦移除，导入期留存的原始几何即失去归属：同步释放，避免 id 复用时张冠李戴。
         // 放在此处而非各 return 前，是因为下面两条分支（有记录 / 只剩地图图层）都以「该 id 已不存在」收场。
         forgetSourceSnapshot(id);
+        unregisterQuerySource(id);
+        unregisterQuerySource(`raster_${id}`);
 
         if (idx < 0) {
             const managedLayers = findMapLayersByManagedId(id);
@@ -430,7 +433,8 @@ export function useUserLayerActions({
             payload.经度 = Number(target.metadata.longitude).toFixed(6);
             payload.纬度 = Number(target.metadata.latitude).toFixed(6);
         }
-        emitFeatureSelected?.(payload);
+        const envelope = createSystemEnvelope('system:user-layer', '图层信息', payload);
+        if (envelope) emitQueryResult?.(envelope);
     }
 
     return {

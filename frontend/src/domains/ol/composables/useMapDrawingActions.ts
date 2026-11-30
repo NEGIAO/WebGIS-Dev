@@ -16,6 +16,7 @@ import {
     isSelectEditTool,
     normalizeDrawingStyleParams,
 } from '@ol/drawing/registry/drawingToolRegistry';
+import { createSystemEnvelope } from '@common/data-protocol/querySource';
 import { wgs84ToGcj02 } from '@common/data-import/crs/coordTransform';
 import { apiReverseGeocodeWithFallback } from '@/api';
 import { STYLE_TEMPLATES } from '@/constants';
@@ -132,11 +133,12 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         removeManagedLayerById: (...args: any[]) => getRemoveManagedLayerById()(...args),
         onSelectionChange: (payload: any) => {
             if (!payload) return;
-            emit('feature-selected', {
+            const envelope = createSystemEnvelope('system:geometry-edit', '几何编辑', {
                 编辑模式: '几何编辑',
                 绘制类型: payload.drawType || '未知',
                 图层名称: payload.layerItem?.name || '未知',
             });
+            if (envelope) emit('query-result', envelope);
         },
     });
 
@@ -305,7 +307,7 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
 
     // [隶属] 组件交互-绘图与测量
     // [作用] 根据工具类型激活绘图、测量、清理、属性查询等交互。
-    // [交互] 对外 emit(feature-selected/graphics-overview) 并被父组件工具箱调用。
+    // [交互] 对外 emit(query-result) 并被父组件工具箱调用。
     function activateInteraction(type: string): void {
         clearAllDrawingInteractions();
         if (!mapInstanceRef.value) return;
@@ -371,11 +373,12 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
 
         if (type === 'ViewGraphics') {
             emitGraphicsOverview();
-            emit('feature-selected', {
+            const envelope = createSystemEnvelope('system:graphics', '图形概览', {
                 绘制图形数量: drawSource.getFeatures().length,
                 上传图层数量: userDataLayers.length,
                 上传图层名称: userDataLayers.map((item) => item.name).join('、') || '无',
             });
+            if (envelope) emit('query-result', envelope);
             return;
         }
 
@@ -408,9 +411,15 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         }
 
         // 其他类型则激活基础绘图/测量（Point/LineString/Polygon/MeasureDistance/MeasureArea）
-        (activateDrawMeasure as (...args: any[]) => void)(type, (propsPayload: any) =>
-            emit('feature-selected', propsPayload),
-        );
+        (activateDrawMeasure as (...args: any[]) => void)(type, (propsPayload: any) => {
+            if (!propsPayload) return;
+            const envelope = createSystemEnvelope(
+                'system:drawing',
+                '绘图与测量',
+                propsPayload,
+            );
+            if (envelope) emit('query-result', envelope);
+        });
     }
 
     // [隶属] 组件交互-绘图与测量

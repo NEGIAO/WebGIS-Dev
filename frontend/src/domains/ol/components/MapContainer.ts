@@ -20,6 +20,7 @@ import 'ol/ol.css';
 import type Map from 'ol/Map';
 import VectorSource from 'ol/source/Vector';
 
+import { isDisplayableField } from '@common/data-protocol/querySource';
 import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';
 import { setCapabilitiesProxyBuilder } from '@common/basemap/capabilitiesProxy';
 import { useMessage } from '@common/shell/useMessage';
@@ -38,6 +39,7 @@ import { createOlRemoteServiceAdapter } from '@ol/services/olRemoteServiceAdapte
 import { createMapEventHandlers } from '@ol/composables/useMapEventHandlers';
 import { createMapInteractionPickers } from '@ol/composables/useMapInteractionPickers';
 import { createMapUIEventHandlers } from '@ol/composables/useMapUIEventHandlers';
+import { useMapTileGridOverlay } from '@ol/composables/useMapTileGridOverlay';
 import { INITIAL_VIEW, useMapBootstrap } from '@ol/composables/useMapBootstrap';
 import { createMapDrawingActions } from '@ol/composables/useMapDrawingActions';
 import { createMapContainerActions } from '@ol/composables/useMapContainerActions';
@@ -73,8 +75,7 @@ type EmitsType = {
     'search-poi-selected': [payload?: any];
     'coordinate-jump': [payload?: any];
     'update-news-image': [payload?: any];
-    'feature-selected': [payload?: any];
-    'service-feature-query': [payload?: any];
+    'query-result': [payload?: any];
     'user-layers-change': [payload?: any];
     'graphics-overview': [payload?: any];
     'base-layers-change': [payload?: any];
@@ -112,8 +113,7 @@ export default defineComponent({
         'search-poi-selected',
         'coordinate-jump',
         'update-news-image',
-        'feature-selected',
-        'service-feature-query',
+        'query-result',
         'user-layers-change',
         'graphics-overview',
         'base-layers-change',
@@ -145,6 +145,8 @@ export class Instance {
     public customMapUrl!: Ref<string>;
     public customMapStyleUrl!: Ref<string>;
     public showDynamicSplitLines = ref(false);
+    /** 标准 XYZ 瓦片网格覆盖层开关（图层面板按钮驱动） */
+    public showTileGridOverlay = ref(false);
     public basemapCircuitOpen = ref(false);
     public currentZoom = ref(17);
     public currentCoordinate = ref<{ lng: number; lat: number } | null>(null);
@@ -175,6 +177,7 @@ export class Instance {
     public handleResetBasemapChain!: () => void;
     public handleCloseExplanation!: () => void;
     public handleToggleGraticule!: (...args: any[]) => any;
+    public handleToggleTileGrid!: (...args: any[]) => any;
     public handleSearchJump!: (...args: any[]) => any;
     public resetView!: () => void;
     public zoomToUser!: (opts?: any) => Promise<any>;
@@ -298,6 +301,12 @@ export class Instance {
         let containerActions: ReturnType<typeof createMapContainerActions> | null = null;
         let removeManagedLayerById: (...args: any[]) => any = () => undefined;
         let setDrawStyleBridge: (styleCfg: any) => void = () => undefined;
+
+        // 标准 XYZ 瓦片网格：独立调试覆盖层，状态与生命周期由本容器聚合
+        const tileGridOverlay = useMapTileGridOverlay(this.mapInstance);
+        this.handleToggleTileGrid = () => {
+            this.showTileGridOverlay.value = tileGridOverlay.toggle();
+        };
 
         const basemapPipeline = createMapBasemapPipeline({
             mapInstanceRef: this.mapInstance,
@@ -456,7 +465,26 @@ export class Instance {
             message,
             mapInstanceRef: this.mapInstance,
             emitBaseLayersChange: basemapPipeline.emitBaseLayersChangeBatched,
-            onIdentifyResult: (payload: any) => emit('service-feature-query', payload),
+            onIdentifyResult: (payload: any) => {
+                if (payload?.schemaVersion === 1) {
+                    emit('query-result', payload);
+                    return;
+                }
+                const attrs = payload?.attributes || {};
+                const fields = Object.entries(attrs)
+                    .filter(([key, value]) => isDisplayableField(key, value))
+                    .map(([key, value]) => ({ key, label: key, value }));
+                if (!fields.length) return;
+                emit('query-result', {
+                    schemaVersion: 1,
+                    sourceId: payload.sourceId || 'rsvc:unknown',
+                    sourceName: payload.sourceName || payload.title || '在线服务',
+                    sourceKind: 'service',
+                    title: payload.title,
+                    fields,
+                    meta: {},
+                });
+            },
         });
         this.handleLayerChange = handleLayerChange;
         this.handleLayerOrderUpdate = handleLayerOrderUpdate;
@@ -607,6 +635,9 @@ export class Instance {
                 busRouteLayerRef = layer;
             },
             onResetRuntimeState: () => {
+                // 地图实例会被重建：先拆除网格层与 HUD，避免残留监听指向旧 map
+                tileGridOverlay.dispose();
+                this.showTileGridOverlay.value = false;
                 removeManagedLayerById = layerAndRoute.userLayerFacade.removeUserLayer;
                 layerAndRoute.resetRouteBuilderApiCache();
             },
@@ -619,6 +650,7 @@ export class Instance {
         registerMapEngineAdapter(olAdapter);
 
         onUnmounted(() => {
+            tileGridOverlay.dispose();
             unregisterMapEngineAdapter('openlayers');
         });
 

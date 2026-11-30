@@ -11,6 +11,7 @@ import { useAppStore } from '@/stores';
 import { translate as t, useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';
+import type { QueryResultEnvelope } from '@common/data-protocol/querySource';
 import { MAP_VIEW_CESIUM, useMapViewUrlState } from '@ol/url-state/useMapViewUrlState';
 
 import TopBar from '@common/shell/TopBar.vue';
@@ -105,8 +106,8 @@ export class Instance {
     public activeSidePanelTab!: Ref<string>;
     public toolboxTab!: Ref<string>;
     public userLayers!: Ref<any[]>;
-    public featureQueryResult!: Ref<Record<string, any> | null>;
     public featureQueryMeta!: Ref<{ title?: string } | null>;
+    public queryEnvelope!: Ref<QueryResultEnvelope | null>;
     public showQueryPanel!: Ref<boolean>;
     public toolboxOverview!: Ref<{ drawCount: number; uploadCount: number; layers: any[] }>;
     public baseLayers!: Ref<any[]>;
@@ -148,7 +149,7 @@ export class Instance {
     public handleUploadProgressChange!: (progress: any) => void;
     public handleSearchPoiSelected!: (poiPayload: any) => void;
     public closeQueryPanel!: () => void;
-    public handleServiceFeatureQuery!: (payload: any) => void;
+    public handleQueryResult!: (payload: any) => void;
 
     public handleCesiumReady!: () => void;
     public handleCesiumLoadFailed!: () => void;
@@ -208,7 +209,6 @@ export class Instance {
     public handleUserLayersChange!: (layers: any[]) => void;
     public handleBaseLayersChange!: (layers: any[]) => void;
     public handleLayerSelected!: (layerId: string) => void;
-    public handleFeatureSelected!: (properties: any) => void;
     public handleMapCoreReady!: () => void;
     public handleMapCoreFailed!: (payload?: any) => void;
 
@@ -246,8 +246,8 @@ export class Instance {
         this.activeSidePanelTab = panels.activeSidePanelTab;
         this.toolboxTab = panels.toolboxTab;
         this.userLayers = panels.userLayers;
-        this.featureQueryResult = panels.featureQueryResult;
         this.featureQueryMeta = panels.featureQueryMeta;
+        this.queryEnvelope = panels.queryEnvelope;
         this.showQueryPanel = panels.showQueryPanel;
         this.toolboxOverview = panels.toolboxOverview;
         this.baseLayers = panels.baseLayers;
@@ -282,7 +282,10 @@ export class Instance {
         this.handleUploadProgressChange = panels.handleUploadProgressChange;
         this.handleSearchPoiSelected = panels.handleSearchPoiSelected;
         this.closeQueryPanel = panels.closeQueryPanel;
-        this.handleServiceFeatureQuery = panels.handleServiceFeatureQuery;
+        this.handleQueryResult = (payload: any) => {
+            // 仅当面板接受该信封时才联动属性表，避免非法载荷改动选中态
+            if (panels.handleQueryResult(payload)) routing.syncQueryResultSelection?.(payload);
+        };
 
         const engineSwitch = useHomeEngineSwitch({
             mapContainerRef: this.mapContainerRef,
@@ -312,8 +315,6 @@ export class Instance {
             userLayers: panels.userLayers,
             baseLayers: panels.baseLayers,
             toolboxOverview: panels.toolboxOverview,
-            featureQueryResult: panels.featureQueryResult,
-            showQueryPanel: panels.showQueryPanel,
             getCurrentMapView,
             setMapView: engineSwitch.setMapView,
             waitForAgentMapViewReady: engineSwitch.waitForAgentMapViewReady,
@@ -371,7 +372,6 @@ export class Instance {
         this.handleUserLayersChange = routing.handleUserLayersChange;
         this.handleBaseLayersChange = routing.handleBaseLayersChange;
         this.handleLayerSelected = routing.handleLayerSelected;
-        this.handleFeatureSelected = routing.handleFeatureSelected;
         this.handleMapCoreReady = routing.handleMapCoreReady;
         this.handleMapCoreFailed = routing.handleMapCoreFailed;
     }
