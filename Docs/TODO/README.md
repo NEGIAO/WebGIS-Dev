@@ -38,6 +38,8 @@
 | `2026-11-28-remove-legacy-basemap-category-group-plan.md` | 🟢 已实施 | **移除 legacy `category/group` 字段**：统一目录直接读 `catalogCategory`，`zBand` 承载渲染带（V3.7.16 本批） | 定义层与目录层零残留 |
 | `2026-11-27-basemap-catalog-requirements.md` | 🟢 已实施 | **底图系统重构需求整理**：常驻搜索、三级菜单、图层属性定义、OL/Cesium 共享管理 | 方案与实施记录见 `Architecture/basemap-catalog-redesign.md` |
 | `guest-identity-governance-plan.md` | 🔵 实施中 | 游客身份治理：require_login fail-closed + 服务端签发游客 token（限频）+ 废随机 uid + 记录 90 天清理（P1-4 三项打包，V3.7.6 已落地） | 实机八步验证待用户（含 HF Secrets 配置 `GUEST_TOKEN_SECRET`） |
+| `2026-11-30-five-level-administrative-divisions-plan.md` | 🔵 实施中 | **五级行政区划扩展**（省/市/县/乡镇/村，L3）：阿里云 DataV + ruiduobao 开源接口，经 CF Worker 代理 | V3.7.21 批次已落地（含年份贯通、懒加载、虚拟聚合节点降级）；未实施层级徽标、搜索入口（T6）；待 `wrangler deploy` 与实机验证后归档 |
+| `2026-12-01-layer-geometry-metrics-plan.md` | 🟢 已实施 | **图层几何属性计算**（面积/长度，L3）：TOC 右键触发，结果双写活要素与快照，贯通属性表 / 查询窗口 / 导出 | V3.7.21 已实施（OL 完整；Cesium 因矢量只读暂不开放，条件见方案 3.6） |
 | `2026-11-28-ogc-map-services-complete-plan.md` | 🟢 已实施 | **OGC 标准地图服务补齐**（WMS/WMTS/MVT/XYZ 全量方案，L3） | V3.7.17 批次已实施；本文为唯一现行方案 |
 | `2026-11-28-ogc-standard-map-services-alignment-plan.md` | 🔵 已被取代 | **OGC 标准地图服务对齐方案底稿**（L3） | 已由 complete-plan 取代，保留追溯；勿按本文「待批准」状态执行 |
 | `2026-11-08-per-model-terrain-clamp-plan.md` | 🟡 待批准 | 3D Tiles 与多模型 GLB 逐体按真实地形高程贴地引擎（L3 架构） | 待用户批准后施工 |

@@ -148,6 +148,11 @@ export function dispatchContextMenuCommand({
         return events;
     }
 
+    if (commandKey === TOC_MENU_COMMANDS.CALC_GEOMETRY) {
+        events.push({ type: 'calc-layer-geometry', payload: { layerId: nodeId } });
+        return events;
+    }
+
     if (commandKey === TOC_MENU_COMMANDS.EDIT) {
         events.push({ type: 'edit-layer', payload: { layerId: nodeId } });
         return events;

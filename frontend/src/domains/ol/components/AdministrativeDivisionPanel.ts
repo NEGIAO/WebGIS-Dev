@@ -5,6 +5,7 @@ import { computed, defineComponent, ref, watch, type ComputedRef, type Ref } fro
 import { Globe, Search, X } from '@lucide/vue';
 import { useTOCStore } from '@/stores';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
+import { DISTRICT_YEAR_OPTIONS } from '@common/district/fiveLevelDistrictTypes';
 import AdministrativeDivisionTreeNode from './AdministrativeDivisionTreeNode.vue';
 
 export class Instance {
@@ -17,10 +18,13 @@ export class Instance {
     public filteredTreeData: ComputedRef<any[]>;
     public matchedNodeCount: ComputedRef<number>;
     public autoExpand: ComputedRef<boolean>;
+    public years: readonly string[];
 
     constructor(props: any, emit: any) {
         this.emit = emit;
         this.tocStore = useTOCStore();
+        // 年份选项来自数据契约常量（与上游 /get-years 一致），不在组件内另写一份
+        this.years = DISTRICT_YEAR_OPTIONS;
 
         this.searchKeyword = ref('');
         this.selectedAdcode = ref('');
@@ -41,6 +45,14 @@ export class Instance {
                 void this.tocStore.loadDistrictTree(ASSET_BASE_URL);
             },
             { immediate: true },
+        );
+
+        // 年份切换后重建树骨架，后续展开按新年重新拉五级子节点
+        watch(
+            () => this.tocStore.districtYear,
+            () => {
+                void this.tocStore.loadDistrictTree(ASSET_BASE_URL, true);
+            },
         );
     }
 

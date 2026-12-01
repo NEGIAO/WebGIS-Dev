@@ -167,6 +167,14 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             zoomToRemoteService(serviceId),
         redeclareLayerCrs: ({ layerId, crs }: { layerId: string; crs: string }) =>
             redeclareLayerCrs({ layerId, crs }),
+        /**
+         * 标注开关（V3.7.21 纳入统一路由）
+         *
+         * 此前标注开关绕过本路由直调二维容器，三维节点因处理表中无此方法而静默失效。
+         * 现由元数据店 `setLabelVisible` 统一改写记录并广播 adapter。
+         */
+        setUserLayerLabelVisibility: ({ layerId, visible }: { layerId: string; visible: boolean }) =>
+            cesiumLayersStore.setLabelVisible(stripCesiumPrefix(layerId), !!visible),
     });
 
     // 导入列表 → 元数据店差量同步

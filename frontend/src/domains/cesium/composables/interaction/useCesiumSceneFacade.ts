@@ -6,6 +6,11 @@
 import { nextTick, ref, type Ref } from 'vue';
 import { getUrlLayerNumberByBasemapId } from '@common/basemap/basemapOptions';
 import { TOC_LAYER_DRAG_MIME } from '@common/layer-tree/protocol';
+import { DISTRICT_BOUNDARY_BASE_URL } from '@/config/publicRuntime';
+import { districtLevelOf, fetchDistrictGeoJson } from '@common/district/fiveLevelDistrictClient';
+import { DEFAULT_DISTRICT_YEAR } from '@common/district/fiveLevelDistrictTypes';
+import { DISTRICT_MIN_VIEW_RANGE, readDistrictBounds } from '@common/district/districtViewScale';
+import { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
 import { getCesiumGroundResolution } from '@common/utils/viewScale/browserAdapter';
 import { olZoomToCesiumHeight } from '@common/utils/viewScale';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
@@ -67,6 +72,8 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
         handleDataImport,
     } = deps;
 
+    // 行政区年份由面板统一维护，与 OL 侧 DistrictManager 读同一状态
+    const tocStore = useTOCStore();
     const { later } = useTimerRegistry();
 
     /**
@@ -197,22 +204,31 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
             return false;
         }
 
+        const level = districtLevelOf(adcode);
+        if (!level) {
+            message.warning('行政区代码必须是 6 位（省市县）或 12 位（乡镇村）数字');
+            return false;
+        }
+
         const { gcj02ToWgs84 } = await import('@common/data-import/crs/coordTransform');
-        const endpoint = 'https://geo.datav.aliyun.com/areas_v3/bound';
-        const sourceUrl = `${endpoint}/${adcode}.json`;
 
         try {
-            const response = await fetch(sourceUrl, {
-                method: 'GET',
-                referrerPolicy: 'no-referrer',
-            });
-
-            if (!response.ok) {
-                message.warning(`行政区边界请求失败（${response.status}）`);
-                return false;
+            // 乡镇 / 村级：阿里云 DataV 无对应文件，走 CF Worker ruiduobao 代理（几何可能是点或面）
+            const isLowerLevel = level === 'town' || level === 'village';
+            const year = String(tocStore.districtYear || DEFAULT_DISTRICT_YEAR);
+            let rawGeoJSON: any;
+            if (isLowerLevel) {
+                rawGeoJSON = (await fetchDistrictGeoJson(adcode, year)).geojson;
+            } else {
+                const response = await fetch(`${DISTRICT_BOUNDARY_BASE_URL}/${adcode}.json`, {
+                    method: 'GET',
+                    referrerPolicy: 'no-referrer',
+                });
+                if (!response.ok) {
+                    throw new Error(`行政区边界请求失败（HTTP ${response.status}）`);
+                }
+                rawGeoJSON = await response.json();
             }
-
-            const rawGeoJSON = await response.json();
             const features = Array.isArray(rawGeoJSON?.features)
                 ? rawGeoJSON.features
                 : rawGeoJSON?.type === 'Feature'
@@ -224,14 +240,20 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
                 return false;
             }
 
+            // 阿里云 DataV 为 GCJ-02 需转换；ruiduobao gson 已是 WGS84
+            // （源站前端零坐标转换 + WKB SRID 4326），二次转换会造成约 500m 偏移
             const wgs84GeoJSON = {
                 type: 'FeatureCollection',
                 features: features.map((f: any) => ({
                     ...f,
-                    geometry: transformGcj02Geometry(f?.geometry, gcj02ToWgs84),
+                    geometry: isLowerLevel
+                        ? f?.geometry
+                        : transformGcj02Geometry(f?.geometry, gcj02ToWgs84),
                 })),
             };
 
+            // 村级可能是点也可能是面：GeoJsonDataSource 按每个 feature 的 geometry 自动分流，
+            // marker* 只作用于点、stroke/fill 只作用于面，因此两套参数同时给出即可。
             const dataSource = await Cesium.GeoJsonDataSource.load(wgs84GeoJSON, {
                 clampToGround: true,
                 stroke: Cesium.Color.fromCssColorString('#21bcff'),
@@ -252,11 +274,24 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
             }
 
             const entities = dataSource.entities.values;
-            if (entities.length) {
-                await viewer.flyTo(entities, {
+            // 取景：按数据实际范围算包围球，再与级别的最小距离取较大者。
+            // 旧实现固定 maximumHeight=50000（≈ 县尺度），乡镇 / 村一律被压到县级视野。
+            const bounds = readDistrictBounds(wgs84GeoJSON);
+            if (bounds) {
+                const { west, south, east, north } = bounds;
+                const sphere = Cesium.BoundingSphere.fromPoints([
+                    Cesium.Cartesian3.fromDegrees(west, south),
+                    Cesium.Cartesian3.fromDegrees(west, north),
+                    Cesium.Cartesian3.fromDegrees(east, south),
+                    Cesium.Cartesian3.fromDegrees(east, north),
+                ]);
+                const range = Math.max(sphere.radius * 2.2, DISTRICT_MIN_VIEW_RANGE[level]);
+                viewer.camera.flyToBoundingSphere(sphere, {
                     duration: 1.2,
-                    maximumHeight: 50000,
+                    offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-60), range),
                 });
+            } else if (entities.length) {
+                await viewer.flyTo(entities, { duration: 1.2 });
             }
 
             message.success(`已定位到行政区：${districtName}`);

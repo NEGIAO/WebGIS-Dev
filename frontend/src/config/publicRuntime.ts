@@ -125,6 +125,8 @@ export const CESIUM_ASSET_ATTEMPT_TIMEOUT_MS: number = positiveNumberEnv('VITE_C
 export const TIANDITU_API_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_TIANDITU_API_BASE_URL || 'https://api.tianditu.gov.cn'));
 export const TIANDITU_SEARCH_DEFAULT_BOUND: string = String(import.meta.env.VITE_TIANDITU_SEARCH_DEFAULT_BOUND || '73.5,18.2,135.0,53.5');
 export const DISTRICT_BOUNDARY_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_DISTRICT_BOUNDARY_BASE_URL || 'https://geo.datav.aliyun.com/areas_v3/bound'));
+/** 五级行政区划代理基址（CF Worker negiao-api；源站无 CORS，禁止浏览器直连） */
+export const DISTRICT_FIVE_LEVEL_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_DISTRICT_FIVE_LEVEL_BASE_URL || 'https://api.negiao.cn/api/district'));
 
 /** 第三方数据接口基址（Cloudflare Worker `negiao-api`，源码见 NEGIAO.github.io 仓库 workers/github-stats/）。
  * 落地页的 Stars / Forks / 版本号 / Star History 趋势图、页脚访客数据统一走它：

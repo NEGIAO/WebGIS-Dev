@@ -263,7 +263,8 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         const adcode = String(payload?.value || '').trim();
         const districtName = String(payload?.label || '').trim() || adcode;
 
-        if (!/^\d{6}$/.test(adcode)) {
+        // 五级：前三级 6 位，乡镇 / 村 12 位
+        if (!/^\d{6}(\d{6})?$/.test(adcode)) {
             message.warning(t('home.districtAdcodeInvalid'));
             return;
         }
@@ -340,6 +341,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleHighlightAttributeFeature,
         handleZoomAttributeFeature,
         handleToggleLayerLabelVisibility,
+        handleCalcLayerGeometry,
         handleDrawPointByCoordinates,
         handleDrawAmapAoiFromJson,
         handleToggleLayerCRS,
@@ -463,6 +465,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleHighlightAttributeFeature,
         handleZoomAttributeFeature,
         handleToggleLayerLabelVisibility,
+        handleCalcLayerGeometry,
         handleDrawPointByCoordinates,
         handleDrawAmapAoiFromJson,
         handleToggleLayerCRS,

@@ -153,6 +153,13 @@ export function handleLayerTreeContextAction({
         return true;
     }
 
+    if (type === 'calc-layer-geometry') {
+        // 计算动作由引擎侧执行（需读图层要素），此处只做转发；
+        // 执行完成后由 Home 层负责打开属性表，避免 common 直接依赖属性表 store。
+        emit?.('calc-layer-geometry', { layerId: evt.layerId });
+        return true;
+    }
+
     if (type === 'set-style-target') {
         setStyleTarget?.(evt.layerId);
         return true;

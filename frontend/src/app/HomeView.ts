@@ -200,6 +200,8 @@ export class Instance {
     public handleHighlightAttributeFeature!: (payload: any) => void;
     public handleZoomAttributeFeature!: (payload: any) => void;
     public handleToggleLayerLabelVisibility!: (payload: any) => void;
+    /** 计算图层几何属性（面算面积、线算长度） */
+    public handleCalcLayerGeometry!: (payload: any) => Promise<void>;
     public handleDrawPointByCoordinates!: (payload: any) => void;
     public handleDrawAmapAoiFromJson!: (payload: any) => void;
     public handleToggleLayerCRS!: (payload: any) => void;
@@ -363,6 +365,7 @@ export class Instance {
         this.handleHighlightAttributeFeature = routing.handleHighlightAttributeFeature;
         this.handleZoomAttributeFeature = routing.handleZoomAttributeFeature;
         this.handleToggleLayerLabelVisibility = routing.handleToggleLayerLabelVisibility;
+        this.handleCalcLayerGeometry = routing.handleCalcLayerGeometry;
         this.handleDrawPointByCoordinates = routing.handleDrawPointByCoordinates;
         this.handleDrawAmapAoiFromJson = routing.handleDrawAmapAoiFromJson;
         this.handleToggleLayerCRS = routing.handleToggleLayerCRS;

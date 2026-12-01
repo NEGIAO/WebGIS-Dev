@@ -9,6 +9,8 @@ export class Instance {
     public emit: any;
     public expanded: Ref<boolean>;
     public hasChildren: ComputedRef<boolean>;
+    public childrenLoading: ComputedRef<boolean>;
+    public childrenError: ComputedRef<boolean>;
     public isSelected: ComputedRef<boolean>;
 
     constructor(props: any, emit: any) {
@@ -17,8 +19,12 @@ export class Instance {
         this.expanded = ref(false);
 
         this.hasChildren = computed(() => {
-            return Array.isArray(props.node?.children) && props.node.children.length > 0;
+            const node = props.node || {};
+            return node.expandable === true || (Array.isArray(node.children) && node.children.length > 0);
         });
+
+        this.childrenLoading = computed(() => !!props.node?.childrenLoading);
+        this.childrenError = computed(() => !!props.node?.childrenError);
 
         this.isSelected = computed(() => {
             const activeAdcode = String(props.selectedAdcode || '').trim();
@@ -30,7 +36,11 @@ export class Instance {
             () => props.autoExpand,
             (nextAutoExpand) => {
                 if (nextAutoExpand) {
-                    this.expanded.value = true;
+                    // 搜索态只自动展开「子节点已就绪」的层级：未加载的懒加载节点若一并展开，
+                    // 会一次性对 Worker 打出上百个请求且展开后是空列表；留给用户点击触发。
+                    const lazyUnloaded =
+                        props.node?.expandable === true && !props.node?.childrenLoaded;
+                    this.expanded.value = !lazyUnloaded;
                     return;
                 }
 
@@ -45,11 +55,24 @@ export class Instance {
     public toggleExpand = () => {
         if (!this.hasChildren.value) return;
         this.expanded.value = !this.expanded.value;
+        if (
+            this.expanded.value &&
+            this.props.node?.expandable &&
+            !this.props.node?.childrenLoaded &&
+            !this.props.node?.childrenLoading
+        ) {
+            this.emit('load-children', this.props.node);
+        }
     };
 
     public selectNode = () => {
         const label = String(this.props.node?.label || '').trim();
         const value = String(this.props.node?.value || '').trim();
+        // 虚拟聚合节点（市辖区 / 省直辖县级行政区划）没有独立边界：点击只做展开，不派发选中
+        if (this.props.node?.selectable === false) {
+            this.toggleExpand();
+            return;
+        }
         if (!value) return;
 
         this.emit('select', {
@@ -61,6 +84,11 @@ export class Instance {
 
     public emitSelect = (payload: any) => {
         this.emit('select', payload);
+    };
+
+    /** 子节点懒加载事件冒泡（递归组件） */
+    public emitLoadChildren = (payload: any) => {
+        this.emit('load-children', payload);
     };
 }
 
@@ -90,7 +118,7 @@ export default defineComponent({
             default: '',
         },
     },
-    emits: ['select'],
+    emits: ['select', 'load-children'],
     setup(props, { emit }) {
         return new Instance(props, emit);
     },

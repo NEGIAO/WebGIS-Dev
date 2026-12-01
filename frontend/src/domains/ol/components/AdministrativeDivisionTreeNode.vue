@@ -55,6 +55,23 @@
                     class="node-value"
                     >{{ node.value }}</span
                 >
+                <span
+                    v-if="node.selectable === false"
+                    class="node-group-tag"
+                    title="分组节点，无独立边界"
+                    >分组</span
+                >
+                <span
+                    v-if="childrenLoading"
+                    class="node-loading"
+                    >加载中</span
+                >
+                <span
+                    v-if="childrenError"
+                    class="node-error"
+                    title="展开可重试"
+                    >加载失败</span
+                >
             </button>
         </div>
 
@@ -70,6 +87,7 @@
                 :auto-expand="autoExpand"
                 :selected-adcode="selectedAdcode"
                 @select="emitSelect"
+                @load-children="emitLoadChildren"
             />
         </ul>
     </li>
@@ -235,6 +253,37 @@
 
 .node-select-button:hover .node-value {
     color: var(--toc-primary);
+}
+
+/* 分组节点标记：无独立边界，点击只展开；10px 小字用深色档保证对比度 */
+.node-group-tag {
+    flex-shrink: 0;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--bg-brand-light);
+    color: var(--text-brand-dark);
+    font-size: var(--toc-font-xs);
+}
+
+/* 懒加载状态：不占额外宽度；10px 小字必须用高对比档（--brand-accent 在浅底约 2.5:1，不达 AA） */
+.node-loading {
+    flex-shrink: 0;
+    font-size: var(--toc-font-xs);
+    color: var(--text-brand-dark);
+}
+
+/* 加载失败：与加载中同位置，展开动作即重试 */
+.node-error {
+    flex-shrink: 0;
+    font-size: var(--toc-font-xs);
+    color: var(--danger-dark);
+}
+
+@media (pointer: coarse) {
+    .node-loading,
+    .node-error {
+        font-size: 12px;
+    }
 }
 
 .node-row.selected .node-label {

@@ -546,6 +546,14 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - [x] ~~**【类型错误 T2（2026-11-29 L3 任务顺带发现，非本次改动）】**~~（URL 实时同步改动已收尾）`removeChangeEventListener` 与 `cameraUrlSyncScheduler` 已接入 `camera.changed` 帧合并写入及 `cleanupCameraViewSync()`；全量 `vue-tsc --noEmit` exit 0。
 - [ ] **【图层定义 T3（2026-11-29 14:30 顺带发现，非本次改动）】** `node scripts/check-layer-definitions.mjs` 报 `vector_google_combo_standard_gcj`、`vector_google_combo_standard_wgs`、`vector_google_combo_pb_roadline_gcj`、`vector_google_combo_pb_roadline_wgs`、`imagery_usgs_topo` 五个 preset stack 引用未定义图层。工作区存在外部并发的定义/preset 改动，本次未越权修复，待其归属会话收尾。
 
+## 2026-11-30 V3.7.21 暂存区 Code Review（本批未越权修改）
+
+- [ ] **【功能接线 T6】跨层级搜索与坐标落区 API 无 UI 调用方**：`fiveLevelDistrictClient.ts` 导出的 `searchDistricts` / `queryDistrictByPoint` 全仓 0 消费者；行政区划面板搜索框仍为 `filterTreeNodes` 本地过滤（只能搜已展开节点）。Worker 的 `/api/district/search` 与 `/point` 已实测可用。建议将搜索框防抖后接 `searchDistricts`，结果点击落到 `handleControlsDistrictSelect`；坐标落区可接入右键或地图点选。预估 0.5 人日。
+
+## 2026-11-30 五级行政区划扩展顺带发现（本批未越权修改）
+
+- [ ] **【配置漂移 T5】`deploy/.env` 残留孤儿 key `DOWNLOAD_TOKEN_LIFETIME_MINUTES=60`**：全仓代码已无消费方（V3.x 删除 `DEFAULT_DOWNLOAD_TOKEN_LIFETIME_MINUTES` 常量后的残留），且未登记 `backend/config/catalog.py` / `.env.example`。本次 env 同步只补了 `VITE_DISTRICT_FIVE_LEVEL_BASE_URL`，按 §2.5 未顺手删除该孤儿。建议后续确认无外部部署脚本引用后清理，并同步核对 `.env.example` 中 25 个绝密项（.env 留空由平台 Secrets 注入属正确设计，不应回填）。
+
 ## 2026-11-30 51.la 统计口径修正顺带发现（本批未越权修改）
 
 - [ ] **【埋点口径 T4】性能监控 `sendSpaPv: true` 同样把地图状态写回计为 SPA PV**：`frontend/public/min-enhanced.js` 中 `LingQue.Monitor().init({ sendSpaPv: true })`。经核对官方 `js-sdk-perf.min.js` 源码，`sendSpaPv` 走 `registerHistoryHandler()`，同样劫持 `history.pushState` / `replaceState` 并 `record({ dt: PV })`；本批已关闭流量统计的 `hashMode`，但性能监控属另一个产品、另一个 ID（3RqgbbZKGnrTOJ2i），且该开关同时驱动 FPS / 卡顿分段重置，贸然关闭会改变性能数据语义。故本次按 §2.5 只登记不改。后续若灵雀后台出现同样虚高的路由 PV，再单独评估改为 `sendSpaPv: false` 或按真实路由切换手动分段。

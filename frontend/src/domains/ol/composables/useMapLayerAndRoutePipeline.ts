@@ -10,6 +10,7 @@ import type VectorSource from 'ol/source/Vector';
 import { createLayerMetadataNormalizationFeature } from '@common/attribute/useLayerMetadataNormalization';
 import { wgs84ToGcj02, gcj02ToWgs84 } from '@common/data-import/crs/coordTransform';
 import { isVectorManagedLayer } from '@common/layer-tree/actions/layerExportService';
+import { registerEngineHandlers } from '@common/layer-tree/actions/unifiedActionRouter';
 
 import { createRouteRenderingFeature } from '@ol/routing/renderers/useRouteRendering';
 import { createRouteStepInteraction } from '@ol/routing/renderers/useRouteStepInteraction';
@@ -280,6 +281,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
     const {
         focusDistrictByAdcode,
         setDistrictLayerVisibility,
+        setDistrictLabelVisibility,
         removeDistrictLayer,
         disposeDistrictManager,
     } = createDistrictManagerFeature({
@@ -289,6 +291,38 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         emitUserLayersChange,
         emitGraphicsOverview,
         serializeManagedFeatures,
+    });
+
+    /**
+     * 二维标注开关（V3.7.21 纳入统一动作路由）
+     *
+     * 收敛前，标注开关在 Home 层直调容器并**特判行政区**，形成「托管图层 / 区划图层 /
+     * 三维图层」三条互不相同的路径：三维无处理器直接失效，区划靠 Home 层分支续命。
+     * 现统一为一条路由 + 一个处理器，区划差异在本处理器内部消化。
+     *
+     * 判据用 `tocStore` 元数据的 `sourceType`，而非图层是否在 `userDataLayers` 中：
+     * 区划记录同样会入 `userDataLayers`，仅凭存在性无法区分两者。
+     */
+    registerEngineHandlers('ol', {
+        setUserLayerLabelVisibility: ({
+            layerId,
+            visible,
+        }: {
+            layerId: string;
+            visible: boolean;
+        }) => {
+            const meta = tocStore.getLayerMeta(layerId);
+            const adcode = String(meta?.adcode || '').trim();
+            if (String(meta?.sourceType || '') === 'district-boundary' && adcode) {
+                // 区划名称文字烘焙在图层 style 函数内，无独立 labelLayer，
+                // 必须走 DistrictManager 自持状态（详见 setDistrictLabelVisibility 注释）
+                setDistrictLabelVisibility(adcode, !!visible);
+                return true;
+            }
+            // 区划元数据缺 adcode 时回落到托管通道：直接 return true 会让用户
+            // 「点了没反应」且无任何提示（§2.8 禁止静默降级）
+            return userLayerFacade.setUserLayerLabelVisibility({ layerId, visible: !!visible });
+        },
     });
 
     return {
@@ -327,6 +361,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         userLayerFacade,
         focusDistrictByAdcode,
         setDistrictLayerVisibility,
+        setDistrictLabelVisibility,
         removeDistrictLayer,
         disposeDistrictManager,
     };

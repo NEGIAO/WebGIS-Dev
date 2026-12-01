@@ -33,6 +33,8 @@ export interface TocMenuCapabilities {
     canSolo?: boolean;
     canEdit?: boolean;
     canOpenAttributeTable?: boolean;
+    /** 是否可计算几何属性（面算面积、线算长度；需矢量且可写属性） */
+    canCalcGeometry?: boolean;
     canStyle?: boolean;
     canOpenAoiPanel?: boolean;
     canToggleLabel?: boolean;

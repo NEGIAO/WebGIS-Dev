@@ -18,6 +18,8 @@ export type LayerHandlers = {
 
 export type StandardLayerCapabilities = {
     attribute?: boolean;
+    /** 几何量算能力（面算面积、线算长度）：结果写入要素属性并进属性表 */
+    calcGeometry?: boolean;
     /** 几何编辑能力（V3.4.9 编辑泛化引入，V3.4.40 补类型声明） */
     edit?: boolean;
     style?: boolean;
@@ -105,9 +107,34 @@ export function hasAttributeFeatures(layer: any): boolean {
 }
 
 /**
- * 判断是否可以切换标签
+ * 支持「标注」开关的图层分组（唯一白名单）
+ *
+ * 收敛前这条白名单在 `resolveLayerCapabilities`（search|upload）与
+ * `toLayerNode`（search|upload|district）各写一份：区划能否标注取决于走哪条分支，
+ * 属于典型的「同一规则两处维护、迟早漂移」。现集中在此，新增分组只改这一处。
+ */
+export const LABEL_CAPABLE_GROUPS: readonly string[] = ['search', 'upload', 'district'];
+
+/**
+ * 分组是否允许标注开关
+ * @param group 图层分组（upload / search / draw / route / district）
+ */
+export function isLabelGroupCapable(group: string): boolean {
+    return LABEL_CAPABLE_GROUPS.includes(String(group || ''));
+}
+
+/**
+ * 判断图层是否具备标注能力（图层级判据，与分组白名单正交）
+ *
+ * WebGL 大数据图层（要素数 > 5000）只有一个 WebGLVectorLayer：既没有独立的 DATA_LABEL
+ * 标注层，其 style 契约也是扁平对象而非 OL Style。标注开关走到这里只会把 OL Style 塞进
+ * WebGL 图层而静默失效，因此直接不开放该项，避免「开关点了没反应」。
  */
 export function canToggleLabel(layer: any): boolean {
+    const olLayer = layer?.layer;
+    const isWebGL =
+        olLayer?.get?.('_useWebGL') === true || olLayer?.getProperties?.()?._useWebGL === true;
+    if (isWebGL) return false;
     return (
         !!layer?.autoLabel || String(layer?.sourceType || '').toLowerCase() === 'district-boundary'
     );
@@ -254,8 +281,13 @@ export function resolveLayerCapabilities(
 
     const defaults: StandardLayerCapabilities = {
         attribute: hasAttributeFeatures(layer),
+        // 量算需可写要素属性：矢量、非栅格、且确有要素；路线层不参与
+        calcGeometry:
+            group !== 'route' &&
+            !isRasterLayer(layer) &&
+            (hasAttributeFeatures(layer) || Array.isArray(layer?.features)),
         style: group !== 'route' && !isRasterLayer(layer),
-        label: (group === 'search' || group === 'upload') && canToggleLabel(layer),
+        label: isLabelGroupCapable(group) && canToggleLabel(layer),
         copyCoordinates: coordinateOpsSupported && layerHasCoordinates(layer),
         toggleLayerCRS: coordinateOpsSupported,
         exportLayerData: coordinateOpsSupported,

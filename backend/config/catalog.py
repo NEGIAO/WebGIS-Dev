@@ -306,6 +306,12 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "secret": False,
         "description": "行政区划边界数据基址（构建期 VITE_）",
     },
+    "VITE_DISTRICT_FIVE_LEVEL_BASE_URL": {
+        "layer": "L1",
+        "default": 'https://api.negiao.cn/api/district',
+        "secret": False,
+        "description": "五级行政区划（省市县乡村）代理基址（CF Worker，构建期 VITE_）",
+    },
     "VITE_DEV_PROXY_TARGET": {
         "layer": "L1",
         "default": '',

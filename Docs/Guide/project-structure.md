@@ -89,7 +89,8 @@ Docs/
 │   ├── 26-08/                         # 2026-08（底图 SSOT 重构、Review 修复、结构树同步）
 │   ├── 26-09/                         # 2026-09（瓦片代理 VPS 迁移、在线 presence 身份修复）
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
-│   └── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
+│   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
+│   └── 26-12/                         # 2026-12（五级行政区划扩展与暂存区 Code Review 修复）
 │
 ├── Architecture/                      # 架构设计文档（仅现行态）
 │   ├── system-architecture.md         # 系统架构总览（五层：源码→CI/CD→部署→运行时→用户）
@@ -170,6 +171,8 @@ Docs/
 └── TODO/                              # 方案与待办（⚠️ 入口：README.md）
     ├── README.md                      # 索引 + 状态机（唯一索引入口，先读这个）
     ├── bugfix-optimization-plan.md    # 滚动修复主规划（P0–P3，顺带发现的登记处）
+    ├── 2026-11-30-five-level-administrative-divisions-plan.md # 五级行政区划扩展方案（🔵 实施中，L3，含接口逆向清单）
+    ├── 2026-12-01-layer-geometry-metrics-plan.md # 图层几何属性计算方案（🟢 已实施，L3，面积/长度→属性表）
     ├── 2026-11-28-ogc-map-services-complete-plan.md        # OGC 标准服务补齐方案（🟢 已实施，L3）
     ├── 2026-11-28-ogc-standard-map-services-alignment-plan.md # OGC 服务对齐方案底稿（🔵 已被 complete-plan 取代）
     ├── 2026-11-13-vue-component-refactor-plan.md # Vue 组件范式化与巨型文件瘦身重构方案

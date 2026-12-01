@@ -6,6 +6,7 @@ import Style from 'ol/style/Style';
 import Stroke from 'ol/style/Stroke';
 import Fill from 'ol/style/Fill';
 import Text from 'ol/style/Text';
+import CircleStyle from 'ol/style/Circle';
 import { getCenter as getExtentCenter } from 'ol/extent';
 import { isEmpty as isExtentEmpty } from 'ol/extent';
 import { toLonLat } from 'ol/proj';
@@ -14,6 +15,23 @@ import Feature from 'ol/Feature';
 import { gcj02ToWgs84 as convertGCJ02ToWGS84 } from '@common/data-import/crs/coordTransform';
 import type { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
 import { Z_BAND } from '@ol/layer/zIndexBands';
+import { DISTRICT_BOUNDARY_BASE_URL, DISTRICT_FIVE_LEVEL_BASE_URL } from '@/config/publicRuntime';
+import {
+    districtLevelOf,
+    fetchDistrictGeoJson,
+} from '@common/district/fiveLevelDistrictClient';
+import { DEFAULT_DISTRICT_YEAR } from '@common/district/fiveLevelDistrictTypes';
+import {
+    DISTRICT_FIT_MAX_ZOOM,
+    DISTRICT_POINT_ZOOM,
+} from '@common/district/districtViewScale';
+import {
+    buildQueryEnvelope,
+    registerQuerySource,
+    type QueryField,
+    type QueryResultEnvelope,
+    type QuerySourceRegistration,
+} from '@common/data-protocol/querySource';
 
 type TOCStore = ReturnType<typeof useTOCStore>;
 
@@ -40,7 +58,8 @@ type DistrictLoadResult = {
     extent: number[];
 };
 
-const DISTRICT_ENDPOINT_BASE = 'https://geo.datav.aliyun.com/areas_v3/bound';
+/** 前三级沿用阿里云 DataV（唯一环境入口在 publicRuntime） */
+const DISTRICT_ENDPOINT_BASE = DISTRICT_BOUNDARY_BASE_URL;
 
 function normalizeAdcode(rawAdcode: unknown): string {
     return String(rawAdcode || '').trim();
@@ -76,16 +95,19 @@ function transformCoordinateValue(rawCoordinates: unknown): unknown {
 }
 
 /**
- * 递归处理 Feature Geometry，确保所有坐标点从 GCJ-02 转换为 WGS84。
+ * 递归处理 Feature Geometry：仅当数据源为 GCJ-02 时转换到 WGS84。
+ * ruiduobao 的 gson 已是 WGS84（源站前端零转换 + WKB SRID 4326），不得二次转换。
+ * @param geometry 几何对象
+ * @param transform 是否执行 GCJ-02→WGS84
  */
-function transformGeometry(geometry: any): any {
+function transformGeometry(geometry: any, transform: boolean): any {
     if (!geometry || typeof geometry !== 'object') return geometry;
 
     if (String(geometry.type || '') === 'GeometryCollection') {
         return {
             ...geometry,
             geometries: Array.isArray(geometry.geometries)
-                ? geometry.geometries.map((item: any) => transformGeometry(item))
+                ? geometry.geometries.map((item: any) => transformGeometry(item, transform))
                 : [],
         };
     }
@@ -94,11 +116,18 @@ function transformGeometry(geometry: any): any {
 
     return {
         ...geometry,
-        coordinates: transformCoordinateValue(geometry.coordinates),
+        coordinates: transform
+            ? transformCoordinateValue(geometry.coordinates)
+            : geometry.coordinates,
     };
 }
 
-function normalizeBoundaryGeoJSON(payload: any): any {
+/**
+ * 归一化 GeoJSON 并按数据源决定是否做坐标转换。
+ * @param payload 上游 GeoJSON
+ * @param needsGcj02Conversion 阿里云 DataV 为 GCJ-02 需转换；ruiduobao gson 已是 WGS84
+ */
+function normalizeBoundaryGeoJSON(payload: any, needsGcj02Conversion = true): any {
     const rawFeatures = Array.isArray(payload?.features)
         ? payload.features
         : payload?.type === 'Feature'
@@ -109,7 +138,7 @@ function normalizeBoundaryGeoJSON(payload: any): any {
         type: 'FeatureCollection',
         features: rawFeatures.map((feature: any) => ({
             ...feature,
-            geometry: transformGeometry(feature?.geometry),
+            geometry: transformGeometry(feature?.geometry, needsGcj02Conversion),
         })),
     };
 }
@@ -130,6 +159,47 @@ function resolveFeatureName(feature: Feature): string {
     return '';
 }
 
+/**
+ * 行政区图层查询解析：业务属性优先，空属性时用行政区名与编码兜底
+ * @param source 查询注册项
+ * @param ctx 点击上下文
+ * @param layerName 图层名称（TOC 重命名前的初始名）
+ * @param adcode 行政区代码
+ * @param nameProvider 读取当前名称的回调（TOC 重命名后仍取到新名）
+ * @returns 查询信封
+ */
+function resolveDistrictQuery(
+    source: QuerySourceRegistration,
+    ctx: { feature?: any },
+    layerName: string,
+    adcode: string,
+    nameProvider?: () => string,
+): QueryResultEnvelope | null {
+    const displayName = String(nameProvider?.() || '').trim() || layerName;
+    const fields: QueryField[] = [];
+    const feature = ctx.feature;
+    if (typeof feature?.getProperties === 'function') {
+        const { geometry: _geometry, style: _style, ...props } = feature.getProperties();
+        Object.entries(props).forEach(([key, value]) => {
+            if (value === null || value === undefined || value === '' || Array.isArray(value)) return;
+            fields.push({
+                key,
+                label: key,
+                value,
+                kind: typeof value === 'string' && /^https?:\/\//.test(value) ? 'url' : 'text',
+            });
+        });
+    }
+    if (!fields.length) {
+        fields.push({ key: '行政区名称', label: '行政区名称', value: displayName, kind: 'text' });
+        fields.push({ key: '行政区代码', label: '行政区代码', value: adcode, kind: 'text' });
+    }
+    // 信封来源名与兜底字段都取实时名称：TOC 重命名后不陈旧
+    return buildQueryEnvelope({ ...source, name: displayName }, fields, {
+        meta: { layerId: source.id, adcode },
+    });
+}
+
 export class DistrictManager {
     private readonly map: OlMap;
     private readonly tocStore: TOCStore;
@@ -140,6 +210,15 @@ export class DistrictManager {
     private readonly format: GeoJSON;
     private readonly districtLayers: Map<string, VectorLayer<VectorSource>> = new Map();
     private readonly districtSources: Map<string, VectorSource> = new Map();
+    /** 行政区图层查询源注销函数：图层移除 / clear 时同步释放 */
+    private readonly districtQueryDisposers = new Map<string, () => void>();
+    /**
+     * 行政区标注可见性（逐图层，缺省视为显示）
+     *
+     * 区划名称文字与几何共用同一个 style 函数，没有独立 labelLayer，
+     * 因此可见性只能由本状态驱动，不能依赖托管图层的 labelLayer 机制。
+     */
+    private readonly districtLabelVisible = new Map<string, boolean>();
 
     constructor(options: DistrictManagerOptions) {
         this.map = options.map;
@@ -170,17 +249,32 @@ export class DistrictManager {
             source,
             zIndex: Z_BAND.DISTRICT,
             style: (feature) => {
-                const districtName = resolveFeatureName(feature as Feature);
-                const boundaryStyle = new Style({
-                    stroke: new Stroke({
-                        color: 'rgba(33, 188, 255, 0.95)',
-                        width: 2.2,
-                    }),
-                    fill: new Fill({
-                        color: 'rgba(33, 188, 255, 0.10)',
-                    }),
-                });
+                const geometryType = String(feature?.getGeometry?.()?.getType?.() || '');
+                // 按实际 geometry 自适应：乡镇/村都可能是点或面，不能按层级推断
+                const isPoint = geometryType === 'Point' || geometryType === 'MultiPoint';
+                const boundaryStyle = isPoint
+                    ? new Style({
+                          image: new CircleStyle({
+                              radius: 6,
+                              fill: new Fill({ color: 'rgba(33, 188, 255, 0.92)' }),
+                              stroke: new Stroke({ color: '#ffffff', width: 1.4 }),
+                          }),
+                      })
+                    : new Style({
+                          stroke: new Stroke({
+                              color: 'rgba(33, 188, 255, 0.95)',
+                              width: 2.2,
+                          }),
+                          fill: new Fill({
+                              color: 'rgba(33, 188, 255, 0.10)',
+                          }),
+                      });
 
+                // 标注开关：文字与几何共用同一个 style 函数（区划无独立 labelLayer），
+                // 只能在此分流。状态由 setDistrictLabelVisibility 写入，缺省显示。
+                if (this.districtLabelVisible.get(layerId) === false) return boundaryStyle;
+
+                const districtName = resolveFeatureName(feature as Feature);
                 if (!districtName) return boundaryStyle;
 
                 const textStyle = new Style({
@@ -220,6 +314,7 @@ export class DistrictManager {
             longitude?: number;
             latitude?: number;
             features?: any[];
+            endpoint?: string;
         },
     ): void {
         const _layer = this.districtLayers.get(layerId);
@@ -237,7 +332,7 @@ export class DistrictManager {
             features: Array.isArray(meta.features) ? meta.features : [],
             updatedAt: new Date().toISOString(),
             metadata: {
-                endpoint: DISTRICT_ENDPOINT_BASE,
+                endpoint: meta.endpoint || DISTRICT_ENDPOINT_BASE,
                 projection: 'WGS84->WebMercator',
                 fitApplied: true,
             },
@@ -301,7 +396,7 @@ export class DistrictManager {
             featureCount: features.length,
             features: serializedFeatures,
             autoLabel: true,
-            labelVisible: true,
+            labelVisible: this.districtLabelVisible.get(layerId) !== false,
             styleConfig:
                 existingIndex >= 0 ? this.userDataLayers[existingIndex].styleConfig : undefined,
             metadata: {
@@ -340,28 +435,39 @@ export class DistrictManager {
 
     async loadBoundary(options: DistrictLoadOptions): Promise<DistrictLoadResult> {
         const adcode = normalizeAdcode(options?.adcode);
-        if (!/^\d{6}$/.test(adcode)) {
-            throw new Error('行政区 adcode 必须是 6 位数字');
+        const level = districtLevelOf(adcode);
+        if (!level) {
+            throw new Error('行政区 adcode 必须是 6 位（省市县）或 12 位（乡镇村）数字');
         }
 
         const layerId = `district_${adcode}`;
-        const sourceUrl = `${DISTRICT_ENDPOINT_BASE}/${adcode}.json`;
+        // 乡镇 / 村级在阿里云 DataV 无对应文件，必须走 CF Worker 代理的 ruiduobao gson
+        const isLowerLevel = level === 'town' || level === 'village';
+        const endpoint = isLowerLevel ? DISTRICT_FIVE_LEVEL_BASE_URL : DISTRICT_ENDPOINT_BASE;
+        // 年份由行政区划面板统一选择：树与矢量共用同一状态，避免面板显示 2018、图层却是 2023
+        const year = String(this.tocStore.districtYear || DEFAULT_DISTRICT_YEAR);
+        const sourceUrl = isLowerLevel
+            ? `${endpoint}/geojson?code=${adcode}&year=${year}`
+            : `${endpoint}/${adcode}.json`;
         const layerName = String(options?.name || `行政区-${adcode}`).trim();
 
-        // 创建或获取图层和数据源
-        const { source } = this.createLayerForDistrict(adcode, layerName);
-
-        const response = await fetch(sourceUrl, {
-            method: 'GET',
-            referrerPolicy: 'no-referrer',
-        });
-
-        if (!response.ok) {
-            throw new Error(`行政区边界请求失败（${response.status}）`);
+        // 先取数据并确认有可绘制要素，再创建图层：
+        // 避免请求失败 / 空数据时把未进 TOC 的「幽灵图层」留在地图上（§3 数据源注册前置）
+        let rawGeoJSON: any;
+        if (isLowerLevel) {
+            rawGeoJSON = (await fetchDistrictGeoJson(adcode, year)).geojson;
+        } else {
+            const response = await fetch(sourceUrl, {
+                method: 'GET',
+                referrerPolicy: 'no-referrer',
+            });
+            if (!response.ok) {
+                throw new Error(`行政区边界请求失败（${response.status}）`);
+            }
+            rawGeoJSON = await response.json();
         }
-
-        const rawGeoJSON = await response.json();
-        const normalizedGeoJSON = normalizeBoundaryGeoJSON(rawGeoJSON);
+        // 阿里云 DataV = GCJ-02（必须转换）；ruiduobao gson = WGS84（源站零转换 + WKB SRID 4326）
+        const normalizedGeoJSON = normalizeBoundaryGeoJSON(rawGeoJSON, !isLowerLevel);
 
         const features = this.format.readFeatures(normalizedGeoJSON, {
             dataProjection: 'EPSG:4326',
@@ -372,8 +478,35 @@ export class DistrictManager {
             throw new Error('当前行政区没有可绘制边界要素');
         }
 
+        const { source } = this.createLayerForDistrict(adcode, layerName);
         source.clear();
         source.addFeatures(features);
+
+        // 数据源注册前置：任何可入图的行政区都必须有查询源，点击才能走统一信封
+        const descriptor: QuerySourceRegistration = {
+            id: layerId,
+            nodeId: layerId,
+            kind: 'vector',
+            engine: 'ol',
+            name: layerName,
+            queryable: true,
+            matcher: (ctx) => ctx.nodeId === layerId
+                || ctx.layer?.get?.('layerId') === layerId
+                || ctx.layer?.get?.('adcode') === adcode,
+            resolve: () => null,
+            capabilities: { attributeTable: true, identify: true },
+        };
+        this.districtQueryDisposers.get(layerId)?.();
+        this.districtQueryDisposers.set(
+            layerId,
+            registerQuerySource({
+                ...descriptor,
+                // 名称在 resolve 期从 TOC 实时读取：重命名后来源名与兜底字段不陈旧
+                resolve: (ctx) => resolveDistrictQuery(descriptor, ctx as any, layerName, adcode, () =>
+                    String(this.tocStore.getLayerMeta(layerId)?.name || '').trim(),
+                ),
+            }),
+        );
 
         const extent = normalizeExtent(source.getExtent());
         const geometryCenter =
@@ -386,11 +519,25 @@ export class DistrictManager {
         const fitEnabled = options?.fit !== false;
 
         if (fitEnabled && extent.length === 4 && !isExtentEmpty(extent)) {
-            this.map.getView().fit(extent, {
-                padding: [72, 72, 72, 72],
-                duration: 760,
-                maxZoom: 10,
-            });
+            const view = this.map.getView();
+            const spanX = extent[2] - extent[0];
+            const spanY = extent[3] - extent[1];
+            if (spanX <= 0 && spanY <= 0) {
+                // 点要素（村级为 Point）没有范围可 fit：fit 会把零面积 extent 直接冲到
+                // maxZoom，表现为「村级沿用县级尺度」或「贴脸」。按级别给默认尺度。
+                view.animate({
+                    center: getExtentCenter(extent as [number, number, number, number]),
+                    zoom: DISTRICT_POINT_ZOOM[level],
+                    duration: 760,
+                });
+            } else {
+                // 面要素按**实际范围**取景；maxZoom 只作护栏，防止极小面被拉到最大级
+                view.fit(extent, {
+                    padding: [72, 72, 72, 72],
+                    duration: 760,
+                    maxZoom: DISTRICT_FIT_MAX_ZOOM[level],
+                });
+            }
         }
 
         this.pushLayerMeta(layerId, {
@@ -401,6 +548,7 @@ export class DistrictManager {
             extent,
             longitude,
             latitude,
+            endpoint,
             features:
                 typeof this.serializeManagedFeatures === 'function'
                     ? this.serializeManagedFeatures(features, layerName)
@@ -432,8 +580,45 @@ export class DistrictManager {
         }
     }
 
+    /**
+     * 设置行政区标注（区划名称文字）可见性
+     *
+     * 区划图层的文字与几何在同一个 style 函数内生成，没有独立 labelLayer，
+     * 因此不能走通用托管图层通道：`applyManagedLayerStyle` 会用默认样式整体
+     * `setStyle`，既无法控制文字显隐，又会覆盖区划专用配色与逐要素名称。
+     * 此处改自持状态后触发重绘，并同步 userDataLayers 记录与 TOC 元数据，
+     * 保证菜单文案（开启/关闭标注）与实际渲染同源。
+     * @param adcode 行政区代码
+     * @param visible 是否显示标注
+     */
+    setDistrictLabelVisibility(adcode: string, visible: boolean): void {
+        const layerId = `district_${adcode}`;
+        const _layer = this.districtLayers.get(layerId);
+        if (!_layer) return;
+
+        this.districtLabelVisible.set(layerId, !!visible);
+        // OL 不会因外部 Map 变化自动重绘：显式 changed 触发 style 函数重新求值
+        _layer.changed();
+
+        const record = this.userDataLayers.find((item) => item?.id === layerId);
+        if (record) record.labelVisible = !!visible;
+
+        const meta = this.tocStore.getLayerMeta(layerId);
+        if (meta) {
+            this.tocStore.upsertLayerMeta({
+                ...meta,
+                labelVisible: !!visible,
+            });
+        }
+
+        this.emitUserLayersChange?.();
+    }
+
     removeDistrictLayer(adcode: string): void {
         const layerId = `district_${adcode}`;
+        this.districtQueryDisposers.get(layerId)?.();
+        this.districtQueryDisposers.delete(layerId);
+        this.districtLabelVisible.delete(layerId);
         const _layer = this.districtLayers.get(layerId);
         const source = this.districtSources.get(layerId);
 
@@ -452,6 +637,9 @@ export class DistrictManager {
     }
 
     clear(): void {
+        this.districtQueryDisposers.forEach((dispose) => dispose());
+        this.districtQueryDisposers.clear();
+        this.districtLabelVisible.clear();
         Array.from(this.districtLayers.keys()).forEach((layerId) => {
             const _layer = this.districtLayers.get(layerId);
             if (_layer) {

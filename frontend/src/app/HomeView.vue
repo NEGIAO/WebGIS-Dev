@@ -263,6 +263,7 @@
                     @change-layer-opacity="handleChangeLayerOpacity"
                     @rename-layer="handleRenameLayer"
                     @toggle-layer-label-visibility="handleToggleLayerLabelVisibility"
+                    @calc-layer-geometry="handleCalcLayerGeometry"
                     @zoom-layer="handleZoomLayer"
                     @view-layer="handleViewLayer"
                     @remove-layer="handleRemoveLayer"

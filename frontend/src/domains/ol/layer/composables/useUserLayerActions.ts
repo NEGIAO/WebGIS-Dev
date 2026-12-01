@@ -2,6 +2,7 @@ import { useMessage } from '@common/shell/useMessage';
 import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import { createSystemEnvelope, unregisterQuerySource } from '@common/data-protocol/querySource';
+import { measureOlLayerFeatures } from '@ol/layer/feature/useLayerGeometryMeasure';
 import { forgetSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import { layerActionFailed, layerActionOk, type LayerActionResult } from '@common/map-adapter/types';
 
@@ -292,9 +293,74 @@ export function useUserLayerActions({
         emitUserLayersChange();
     }
 
+    /**
+     * 计算图层几何属性（面算面积、线算长度）
+     *
+     * **两个写入目标，缺一不可**：
+     * - 活要素（`feature.set`）：识别面板 / 查询属性窗口的 `querySource.resolve`
+     *   读的是 `feature.getProperties()`，不写这里就「算完看不到」；
+     * - 序列化快照（`target.features` 重建）：属性表 `attrStore` 读的是 `layer.features`，
+     *   且 `resolveLayerRevision` 只认数组引用变化，不重建则表格不刷新。
+     *
+     * 量算以**活要素**为准：几何位于地图投影（EPSG:3857），由 `measureOlLayerFeatures`
+     * 转 WGS-84 后再算；序列化快照里的坐标同样是 3857，直接当经纬度会得出错误数值。
+     * @param options.layerId 目标图层 id
+     * @returns 动作结果；成功时附带量算摘要（measuredCount / fieldKeys / description）
+     */
+    function calcLayerGeometry({ layerId }: { layerId?: any } = {}) {
+        const id = normalizeLayerId(layerId);
+        const target = findUserLayer(id);
+        if (!target) {
+            return layerActionFailed('LAYER_NOT_FOUND', '目标图层不存在或已移除', id);
+        }
+
+        const olFeatures = target.layer?.getSource?.()?.getFeatures?.() || [];
+        if (!olFeatures.length) {
+            return layerActionFailed('NO_FEATURES', '当前图层没有可量算的要素', target.id);
+        }
+
+        const { byId, summary } = measureOlLayerFeatures(olFeatures);
+        if (!summary.measuredCount) {
+            return layerActionFailed('NO_MEASURABLE_GEOMETRY', summary.description, target.id);
+        }
+
+        // ① 写回活要素：识别面板 / 查询属性窗口读这里
+        olFeatures.forEach((feature: any, index: number) => {
+            const key = String(feature?.getId?.() ?? feature?.get?.('_gid') ?? `#${index}`);
+            const metrics = byId.get(key);
+            if (!metrics) return;
+            Object.entries(metrics).forEach(([field, value]) => feature?.set?.(field, value));
+        });
+
+        // ② 重建序列化数组（新引用）：属性表读这里，revision 也据此递增
+        const serialized = Array.isArray(target.features) ? target.features : [];
+        target.features = serialized.map((item: any) => {
+            const key = String(item?.id ?? item?.properties?._gid ?? '');
+            const metrics = byId.get(key);
+            if (!metrics) return item;
+            return {
+                ...item,
+                properties: { ...(item?.properties || {}), ...metrics },
+            };
+        });
+        target.featureCount = target.features.length;
+        emitUserLayersChange();
+        emitGraphicsOverview?.();
+
+        return layerActionOk(target.id, {
+            measuredCount: summary.measuredCount,
+            fieldKeys: summary.fieldKeys,
+            description: summary.description,
+        });
+    }
+
     function setUserLayerLabelVisibility({ layerId, visible }: { layerId: any; visible: boolean }) {
         const target = findUserLayer(layerId);
-        if (!target) return;
+        if (!target) {
+            // 静默 return 会让「开关点了没反应」无从排查（§2.8 禁止静默降级）
+            console.warn('[userLayers] 标注开关找不到目标图层（id 未建档或已移除）', { layerId });
+            return;
+        }
         // 标注能力（autoLabel）与可见（labelVisible）已解耦：默认能力开、默认不可见，手动开关只改可见
         target.labelVisible = !!visible;
         if (target.labelLayer) {
@@ -445,6 +511,7 @@ export function useUserLayerActions({
         soloUserLayer,
         setUserLayerStyle,
         setUserLayerLabelVisibility,
+        calcLayerGeometry,
         applyStyleTemplate,
         setBaseLayerActive,
         setLayerVisibility,

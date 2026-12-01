@@ -663,6 +663,13 @@ frontend/src/
 │   │   ├── data-protocol/
 │   │   │   ├── featureKey.ts  # 要素唯一键生成
 │   │   │   └── querySource.ts  # 统一数据源查询注册契约（注册期声明能力，点击期 resolve 统一信封）
+│   │   ├── district/
+│   │   │   ├── fiveLevelDistrictTypes.ts  # 五级行政区数据契约与常量（树/信封/搜索/落区/层级判定/年份）
+│   │   │   ├── fiveLevelDistrictClient.ts # 五级行政区数据客户端（唯一访问 CF Worker /api/district/* 的入口）
+│   │   │   └── districtViewScale.ts       # 五级视图尺度（OL 缩放上限/点尺度 + Cesium 最小取景距离 + 包围盒解析）
+│   │   ├── geometry/
+│   │   │   ├── geometryMetrics.ts         # 几何量算纯函数（球面面积/周长/Haversine 长度/顶点数 + 属性字段名常量）
+│   │   │   └── layerGeometryMetrics.ts    # 整层几何量算（重建要素数组 + 汇总摘要，满足 revision 契约）
 │   │   ├── layer-tree/
 │   │   │   ├── factory.ts  # 标准节点工厂
 │   │   │   ├── index.ts  # 路由与守卫
@@ -949,6 +956,7 @@ frontend/src/
 │       │   │   ├── useUserLayerActions.ts
 │       │   │   └── useUserLayerApiFacade.ts
 │       │   ├── feature/
+│       │   │   ├── useLayerGeometryMeasure.ts  # 几何量算适配器（OL 投影→WGS-84，复用 common 算法）
 │       │   │   ├── useManagedFeatureHighlight.ts
 │       │   │   ├── useManagedFeatureOperations.ts
 │       │   │   └── useManagedFeatureSerialization.ts

@@ -101,6 +101,10 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
         actions: {
             // 属性表：矢量类可读 entity.properties（只读表格 + 行定位）
             attribute: vector,
+            // 几何量算：三维矢量导入为只读，entity.properties 无批量回写通道，
+            // 强行接入会出现「表里改了、场景没变」的假成功，故先不开放
+            // （方案与后续接入条件见 Docs/TODO/2026-12-01-layer-geometry-metrics-plan.md 3.6）
+            calcGeometry: false,
             // 要素编辑：仅「有独立顶点自由度」的绘制成品（判据与管理器共用 EDITABLE_TYPES）；
             // 矩形 / 圆 / 测高距 / 方位角无此自由度，菜单不出现，避免「点了提示不支持」
             edit: record.category === 'draw' && EDITABLE_TYPES.has(String(record.shapeType || '')),

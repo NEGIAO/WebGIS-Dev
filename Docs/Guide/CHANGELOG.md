@@ -6,6 +6,54 @@
 
 ## 版本记录
 
+### V3.7.21 (2026-12-01) — 五级行政区划扩展 + 标注链路架构收敛 + 图层几何量算（L3）
+
+> **版本归并说明**：按用户明确指令，本批暂存区所有改动（内部迭代号 V3.7.21–V3.7.28 共 8 个）统一归并为唯一版本 **V3.7.21**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。
+>
+> 方案：[五级行政区划](../TODO/2026-11-30-five-level-administrative-divisions-plan.md) · [几何量算](../TODO/2026-12-01-layer-geometry-metrics-plan.md) · 架构：[图层动作分发](../Architecture/layer-action-dispatch.md)
+
+#### 一、五级行政区划扩展（省 / 市 / 县 / 乡镇 / 村）
+
+1. **数据源与代理**：逆向并实测 `map.ruiduobao.com` 五级树 / 按需 gson / SSE 搜索 / 坐标落区接口；在 CF Worker `negiao-api` 新增 `/api/district/{tree,geojson,search,point}`，统一信封、有限重试、剥离 PostGIS WKB `geom` 冗余属性并按级设边缘缓存。源站无 CORS，前端不直连；HF Space 零改动。
+2. **前端数据层**：新增 `common/district/{fiveLevelDistrictTypes,fiveLevelDistrictClient}.ts`，`VITE_DISTRICT_FIVE_LEVEL_BASE_URL` 按「登记 → 读取 → 门禁」顺序落地；提供 6/12 位层级判定、五级树、矢量、搜索与落区四类方法，统一超时与信封校验。
+3. **五级树**：行政区划面板新增年份选择（2023/2021/2018/2017/2010），省市县静态骨架保留、展开时懒加载乡镇与村；树节点显示加载态与失败态（失败可再次展开重试）。面板搜索框仍为已加载节点的本地过滤；跨层级搜索与坐标落区 API 已封装，UI 接线待后续（TODO T6）。
+4. **双引擎加载**：OL `DistrictManager` 与 Cesium scene facade 均支持 12 位 adcode；乡镇/村可能返回点或面，两端均按 feature 实际 geometry 类型自适应样式（点用圆点、面用描边填充）；行政区新增查询源注册并在移除时注销，全部入 TOC。**坐标系按源分流**：阿里云 DataV（GCJ-02）执行 GCJ-02→WGS-84，ruiduobao gson 本身已是 WGS-84（源站零转换 + WKB SRID 4326）原样透传，避免二次转换造成约 500m 偏移。
+5. **年份贯通**：`districtYear` 此前只驱动五级树，矢量加载固定 `year=2023`；现树 / 矢量 / Cesium 读取同一 store 状态，消除「树显示 2018、图层仍是 2023」。
+6. **层级判定改按 adcode**：静态树此前按深度标注层级，直辖市的区县（北京市→东城区）与省直辖县级市会被误标为「市」，使 tree 查询带错 `level`；改用 `districtLevelOf` 判定，父级名称按节点自身 level 取。静态骨架的 `childrenLoaded` 按实际子级初始化，展开省/市不再重复请求 Worker 并覆盖静态树。
+7. **搜索态懒加载**：`filterTreeNodes` 搜索时生成节点**副本**，`load-children` 写入副本导致子节点在关键词变化后丢失、`childrenLoaded` 永不置位；改为回到原树定位规范节点再写入。搜索态自动展开不再展开「未加载」的懒加载节点，避免一次关键词变更对 Worker 打出上百请求。
+8. **虚拟聚合节点**：上游把「市辖区」（如 `410201`）当县级条目返回，但它无 DataV 边界（实测 404）也无下级乡镇；「省直辖/自治区直辖县级行政区划」（`419000` / `659000`）同属无边界聚合。现于数据层剔除「市辖区」，并把上述聚合节点标记 `selectable: false` 降级为分组（点击只展开、不派发选中），其真实下级仍可加载。
+9. **契约与健壮性**：新增 `DistrictGeoJsonEnvelope` 描述 Worker 顶层要素统计，客户端移除 3 处 `as any`；层级顺序、单复数映射、年份常量收为数据契约常量；`getEnvelope` 补非 JSON 响应与相对基址兜底，错误信息携带路由路径。
+
+#### 二、标注能力：从三条路径收敛为一条
+
+10. **三套并行分发机制**：统一动作路由（`dispatchLayerAction`）、引擎树端口（`dispatchToEngineTree`，仅批量）、容器直调（`mapContainerRef.xxx`）并存。标注开关是**唯一绕过前两者、直调二维容器**的能力：三维处理器表里根本没有该方法 → 三维标注必然失效；区划又靠 Home 层 `sourceType` 特判续命，形成第三条路径。
+11. **处理器表覆盖注册**：`registerEngineHandlers` 后注册者整体覆盖先注册表，多个组合函数分别补充方法时会静默丢方法，表现为「某动作时灵时不灵，取决于挂载顺序」。改为**合并注册**。
+12. **能力裁决三处维护**：分组白名单在 `resolveLayerCapabilities`（`search|upload`）与 `toLayerNode`（`search|upload|district`）各写一份；`TOCTreeItem` 又用 `isValidLabel(图层名)` 做二次门禁——而标注文本实际来自**要素属性**，与图层名无关。抽出 `LABEL_CAPABLE_GROUPS` + `isLabelGroupCapable` 单一入口，删除图层名门禁；WebGL 大数据图层（无独立标注层）仍不开放。
+13. **引擎硬编码**：显隐/透明度/重命名/定位/移除均写死 `engine: 'ol'`，三维节点被派给二维处理器。新增 `resolveActionEngine(layerId)` 按节点前缀判定，五处调用统一替换。
+14. **区划标注机制错配**：区划名称与几何共用 `DistrictManager` 同一个 `style` 函数，**没有独立 `labelLayer`**；走通用托管通道会因 `labelLayer` 为空而执行 `layer.setStyle(buildManagedLayerStyle(...))`，既控制不了文字显隐，又用默认样式覆盖了区划专用配色与逐要素名称。现由 `DistrictManager` 自持 `districtLabelVisible` 状态、style 函数按状态分流，区划差异下沉到二维处理器内部。
+15. **状态回写（只能关、不能开）**：`tocStore.upsertLayerMeta` 按**字段白名单**重建记录，`labelVisible` 未登记 → 标注状态被静默丢弃 → TOC 节点恒读到「已显示」→ 每次点击都算出 `visible: false`。现将 `labelVisible` 纳入白名单（未传时回落上次值），并对白名单外入参**显式告警**。
+16. **五级取景尺度**：原 `DISTRICT_POINT_ZOOM.town = 13` 与 `DISTRICT_FIT_MAX_ZOOM.county = 13` 重合，而乡镇/村常为 Point（extent 退化只能走固定 zoom），使点状乡镇与县级面落在同一 zoom。现改为面尺度上限 省 9 / 市 12 / 县 14 / 镇 16 / 村 18，点尺度 省 6 / 市 9 / 县 12 / 镇 15 / 村 17，Cesium 最小取景 300km / 90km / 30km / 8km / 2.5km，并写入「**任一级点尺度必须严格大于上一级面尺度上限**」的次序约束。
+
+#### 三、图层几何属性计算（面积 / 长度）
+
+17. **能力缺口**：TOC 右键菜单没有几何量算入口，面要素取不到面积、线要素取不到长度。
+18. **纯量算模块（common 域）**：新增 `common/geometry/geometryMetrics.ts` —— 球面多边形面积（Chamberlain–Duquette 球面盈余，与 `ol/sphere.getArea` 同源，外环减内环）+ Haversine 长度/周长 + 顶点数；支持 `Polygon / MultiPolygon / LineString / MultiLineString / Point / MultiPoint / GeometryCollection`。半径取 6371008.8 m 与 OL 默认椭球一致。**不 import ol / cesium**，为 3D 复用留通道。
+19. **字段契约单一真相源**：`GEOMETRY_FIELDS` 集中定义 `面积(平方米)` / `面积(亩)` / `面积(平方千米)` / `周长(米)` / `长度(米)` / `长度(千米)` / `顶点数`；按几何类型**只写适用字段**，避免整列空白。
+20. **入口与贯通**：新增命令 `CALC_GEOMETRY`、能力 `canCalcGeometry`、菜单项「计算几何属性」（紧随「打开属性表」，图标 `Calculator`）；成功后**自动打开属性表**。重复点击为重算覆盖，不产生同义重复列。
+21. **坐标系错用（数值错误）**：`serializeManagedFeature` 存的是 `geometry.getCoordinates()`，即**地图投影米制坐标**；直接当经纬度喂给球面算法会导致面积/长度全部失真。新增 `ol/layer/feature/useLayerGeometryMeasure.ts`，按几何自身投影（非硬编码 3857）转 WGS-84 后复用 common 算法，`Circle` 按真实地面半径离散为 64 边形。
+22. **只写快照、未写活要素（查询窗口看不到）**：识别面板/查询属性窗口的 `querySource.resolve` 读的是 `feature.getProperties()`，而量算只写了 `layer.features` 序列化快照 → 属性表有列、点击要素却看不到。现同时写两处：活要素 `feature.set()`（查询窗口）+ 重建序列化数组（属性表，`resolveLayerRevision` 依赖数组引用变化）。
+23. **Cesium 未开放**：三维矢量导入为只读、`entity.properties` 无批量回写通道，接入会产出「表里改了、场景没变」的假成功，故 `calcGeometry` 显式置 `false`，接入条件见方案 3.6。
+
+#### 四、TOC 与其他
+
+24. **TOC 图标与菜单**：补 `calc-geometry` 的 `MENU_ICONS` 精确映射（`Calculator`），修复该项图标位留白。
+25. **瓦片网格配色（用户指定）**：调试网格线与 L 形角标由青白改为警示红（`rgba(165,13,13,.4)` / `rgb(226,3,3)`），同步修正与之矛盾的样式注释。
+26. **文档 SSOT**：新增 `Docs/Architecture/layer-action-dispatch.md`（图层动作分发唯一权威）与两份方案文档；`frontend-structure.md` 补 `common/district/`、`common/geometry/`、`ol/layer/feature/useLayerGeometryMeasure.ts`；`project-structure.md` 补 `26-12/` 日志目录与新方案。
+
+**影响**：行政区划面板与五级树、OL/Cesium 边界加载与取景、TOC 全部单层动作的引擎路由、标注开关（2D / 3D / 区划统一）、图层几何量算、属性表与识别面板、瓦片网格调试层、配置登记（新增 `VITE_DISTRICT_FIVE_LEVEL_BASE_URL`）与 Worker 外部仓库。后端业务代码、数据库与部署面零改动。
+
+**待用户操作**：在 `workers/github-stats` 执行 `wrangler deploy` 后五级数据才可用；实机验证步骤见各日志。
+
 ### V3.7.20 (2026-11-30) — 暂存区批次统一：瓦片网格可视化 + 统一查询注册契约 + Code Review 修复（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区所有改动（V3.7.20–V3.7.30 共 11 个内部迭代号）统一归并为唯一版本 **V3.7.20**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。

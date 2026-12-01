@@ -37,6 +37,8 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     SOLO: 'solo',
     EDIT: 'edit',
     ATTRIBUTE: 'attribute',
+    /** 计算几何属性（面积 / 长度）：结果写入要素属性并打开属性表 */
+    CALC_GEOMETRY: 'calc-geometry',
     STYLE: 'style',
     OPEN_AOI_PANEL: 'open-aoi-panel',
     LABEL: 'label',

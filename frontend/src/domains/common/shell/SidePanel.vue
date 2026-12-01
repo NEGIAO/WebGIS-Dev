@@ -95,6 +95,7 @@
                     @toggle-layer-visibility="$emit('toggle-layer-visibility', $event)"
                     @change-layer-opacity="$emit('change-layer-opacity', $event)"
                     @toggle-layer-label-visibility="$emit('toggle-layer-label-visibility', $event)"
+                    @calc-layer-geometry="$emit('calc-layer-geometry', $event)"
                     @zoom-layer="$emit('zoom-layer', $event)"
                     @view-layer="$emit('view-layer', $event)"
                     @remove-layer="$emit('remove-layer', $event)"

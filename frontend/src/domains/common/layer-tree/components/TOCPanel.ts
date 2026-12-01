@@ -78,6 +78,7 @@ type EmitsType = (
 	| 'reorder-user-layers'
 	| 'solo-layer'
 	| 'toggle-layer-label-visibility'
+	| 'calc-layer-geometry'
 	| 'apply-style-template'
 	| 'update-draw-style'
 	| 'update-layer-style'
@@ -148,6 +149,7 @@ export default defineComponent({
 		'reorder-user-layers',
 		'solo-layer',
 		'toggle-layer-label-visibility',
+		'calc-layer-geometry',
 		'apply-style-template',
 		'update-draw-style',
 		'update-layer-style',

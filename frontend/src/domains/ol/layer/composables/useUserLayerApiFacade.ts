@@ -97,6 +97,14 @@ export function createUserLayerApiFacadeFeature({
     }
 
     /**
+     * 计算图层几何属性（面算面积、线算长度）
+     */
+    async function calcLayerGeometry(...args: any[]) {
+        const api = await ensureUserLayerActionsApi();
+        return api.calcLayerGeometry(...args);
+    }
+
+    /**
      * 应用样式模板
      */
     async function applyStyleTemplate(...args: any[]) {
@@ -114,6 +122,7 @@ export function createUserLayerApiFacadeFeature({
         soloUserLayer,
         setUserLayerStyle,
         setUserLayerLabelVisibility,
+        calcLayerGeometry,
         applyStyleTemplate,
     };
 }

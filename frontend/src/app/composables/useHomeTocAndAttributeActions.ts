@@ -10,6 +10,7 @@ import { showLoading, hideLoading } from '@common/ui/loading';
 import {
     dispatchLayerAction,
     lastDispatchError,
+    resolveActionEngine,
 } from '@common/layer-tree/actions/unifiedActionRouter';
 import {
     RSVC_NODE_PREFIX,
@@ -159,7 +160,7 @@ export function useHomeTocAndAttributeActions({
         dispatchLayerAction({
             method: 'setUserLayerVisibility',
             payload: { layerId, visible },
-            engine: 'ol',
+            engine: resolveActionEngine(layerId),
         });
     }
 
@@ -180,7 +181,7 @@ export function useHomeTocAndAttributeActions({
         dispatchLayerAction({
             method: 'setUserLayerOpacity',
             payload: { layerId, opacity },
-            engine: 'ol',
+            engine: resolveActionEngine(layerId),
         });
     }
 
@@ -203,7 +204,7 @@ export function useHomeTocAndAttributeActions({
         const dispatched = dispatchLayerAction({
             method: 'renameUserLayer',
             payload: { layerId: id, newName: name },
-            engine: 'ol',
+            engine: resolveActionEngine(id),
         });
         if (!dispatched) {
             layerStore.renameLayer(id, name);
@@ -224,7 +225,7 @@ export function useHomeTocAndAttributeActions({
         dispatchLayerAction({
             method: 'zoomToUserLayer',
             payload: { layerId },
-            engine: 'ol',
+            engine: resolveActionEngine(layerId),
         });
     }
 
@@ -248,7 +249,7 @@ export function useHomeTocAndAttributeActions({
         const dispatched = dispatchLayerAction({
             method: 'removeUserLayer',
             payload: { layerId },
-            engine: 'ol',
+            engine: resolveActionEngine(layerId),
         });
         if (!dispatched) {
             const reason = lastDispatchError?.message || String(lastDispatchError || '未知原因');
@@ -323,8 +324,69 @@ export function useHomeTocAndAttributeActions({
         mapContainerRef.value?.zoomToManagedFeature?.(payload);
     }
 
+    /**
+     * 标注开关：经统一动作路由按引擎分发
+     *
+     * 图层树是双引擎共用的，节点 id 前缀即引擎归属。收敛前此处直调二维容器，
+     * 三维节点被派给二维处理器后静默失败（三维处理表当时也没有该方法）；
+     * 行政区则靠 Home 层特判续命，形成第三条路径。现统一为一条路由，
+     * 区划差异下沉到二维处理器内部（见 useMapLayerAndRoutePipeline 注册处）。
+     * @param payload.layerId 目标图层 id
+     * @param payload.visible 是否显示标注
+     */
     function handleToggleLayerLabelVisibility(payload: any): void {
-        mapContainerRef.value?.setUserLayerLabelVisibility(payload);
+        const layerId = String(payload?.layerId || '').trim();
+        if (!layerId) return;
+
+        const consumed = dispatchLayerAction({
+            method: 'setUserLayerLabelVisibility',
+            payload: { layerId, visible: !!payload?.visible },
+            engine: resolveActionEngine(layerId),
+        });
+        if (consumed) return;
+
+        // 兜底：路由未注册（容器尚未挂载完成）时退回二维容器直调，避免点了完全无反应
+        mapContainerRef.value?.setUserLayerLabelVisibility?.({
+            layerId,
+            visible: !!payload?.visible,
+        });
+    }
+
+    /**
+     * 计算图层几何属性（面算面积、线算长度）
+     *
+     * 计算由引擎侧完成（需读图层要素），结果写入要素属性；此处负责提示与打开属性表，
+     * 让用户立刻看到新增列，而不是只收到一条 toast。
+     * @param payload.layerId 目标图层 id
+     */
+    async function handleCalcLayerGeometry(payload: any): Promise<void> {
+        const layerId = String(payload?.layerId || '').trim();
+        if (!layerId) return;
+
+        if (is3DMode.value) {
+            message.warning?.('三维图层暂不支持几何量算（矢量导入为只读）');
+            return;
+        }
+
+        const layerName =
+            (userLayers.value || []).find((item: any) => item.id === layerId)?.name || '';
+
+        try {
+            const result = await mapContainerRef.value?.calcLayerGeometry?.({ layerId });
+            if (!result) {
+                message.warning?.('地图尚未就绪');
+                return;
+            }
+            if (result.success === false) {
+                message.warning?.(result.message || '几何量算失败');
+                return;
+            }
+            message.success?.(result.description || '几何属性已计算');
+            // 计算完成后直接打开属性表：新列即本次结果，避免用户还要再点一次
+            attrStore.openTable(layerId, layerName);
+        } catch (error: any) {
+            message.error?.(`几何量算失败：${error?.message || '未知错误'}`);
+        }
     }
 
     function handleDrawPointByCoordinates(payload: any): void {
@@ -604,6 +666,7 @@ export function useHomeTocAndAttributeActions({
         handleHighlightAttributeFeature,
         handleZoomAttributeFeature,
         handleToggleLayerLabelVisibility,
+        handleCalcLayerGeometry,
         handleDrawPointByCoordinates,
         handleDrawAmapAoiFromJson,
         handleToggleLayerCRS,

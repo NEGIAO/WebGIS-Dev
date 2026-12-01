@@ -11,15 +11,38 @@
 
 const handlers = new Map(); // engine → { methodName: fn }
 
-/** 引擎挂载时注入处理器表（后注册覆盖先注册） */
+/**
+ * 引擎挂载时注入处理器表
+ *
+ * **合并而非覆盖**（V3.7.21 修正）：处理器表可能由多个组合函数分别补充
+ * （容器级基础动作 + 业务级动作），覆盖语义会让后注册方静默丢掉先注册的方法，
+ * 表现为「某个动作时灵时不灵，取决于挂载顺序」。卸载时统一 `unregister` 清理。
+ */
 export function registerEngineHandlers(engine: string, api: Record<string, any>) {
     if (!engine || !api || typeof api !== 'object') return;
-    handlers.set(String(engine).toLowerCase(), api);
+    const key = String(engine).toLowerCase();
+    const current = handlers.get(key) || {};
+    handlers.set(key, { ...current, ...api });
 }
 
 /** 引擎卸载时反注册，避免 stale closure 被再次调度 */
 export function unregisterEngineHandlers(engine: any) {
     handlers.delete(String(engine || '').toLowerCase());
+}
+
+/**
+ * 由 TOC 节点 id 推断目标引擎
+ *
+ * 图层树是**双引擎共用**的，节点 id 前缀即引擎归属（`cesium:` / `rsvc:` / 其余为二维）。
+ * 所有经本路由的动作都应据此选引擎，禁止在调用方硬编码 `'ol'`——否则三维节点
+ * 会被派发给二维处理器，表现为「右键点了没反应」。
+ * @param layerId TOC 节点 id
+ * @returns 引擎名；无法识别时回落 'ol'
+ */
+export function resolveActionEngine(layerId: any): string {
+    const id = String(layerId || '').trim();
+    if (id.startsWith('cesium:')) return 'cesium';
+    return 'ol';
 }
 
 /**

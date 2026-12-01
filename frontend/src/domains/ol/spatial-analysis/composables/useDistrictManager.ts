@@ -49,14 +49,15 @@ export function createDistrictManagerFeature({
     /**
      * 根据 adcode 加载行政区边界
      * @param {Object} payload - 参数对象
-     * @param {string} payload.adcode - 6位行政区划代码
+     * @param {string} payload.adcode - 6 位（省市县）或 12 位（乡镇村）行政区划代码
      * @param {string} payload.name - 行政区名称
      * @param {boolean} payload.fit - 是否自动聚焦
      */
     async function focusDistrictByAdcode(payload: any = {}) {
         const adcode = String(payload?.adcode || payload?.value || '').trim();
-        if (!/^\d{6}$/.test(adcode)) {
-            throw new Error('行政区 adcode 必须是 6 位数字');
+        // 五级：前三级 6 位，乡镇 / 村 12 位
+        if (!/^\d{6}(\d{6})?$/.test(adcode)) {
+            throw new Error('行政区 adcode 必须是 6 位（省市县）或 12 位（乡镇村）数字');
         }
 
         const manager = ensureDistrictManager();
@@ -80,6 +81,19 @@ export function createDistrictManagerFeature({
         const manager = ensureDistrictManager();
         if (manager) {
             manager.setDistrictLayerVisibility(adcode, visible);
+        }
+    }
+
+    /**
+     * 设置行政区标注可见性
+     * 区划文字烘焙在图层 style 函数内，必须由 DistrictManager 自持状态驱动
+     * @param {string} adcode - 行政区划代码
+     * @param {boolean} visible - 是否显示标注
+     */
+    function setDistrictLabelVisibility(adcode: any, visible: boolean) {
+        const manager = ensureDistrictManager();
+        if (manager) {
+            manager.setDistrictLabelVisibility(adcode, visible);
         }
     }
 
@@ -109,6 +123,7 @@ export function createDistrictManagerFeature({
         ensureDistrictManager,
         focusDistrictByAdcode,
         setDistrictLayerVisibility,
+        setDistrictLabelVisibility,
         removeDistrictLayer,
         disposeDistrictManager,
     };

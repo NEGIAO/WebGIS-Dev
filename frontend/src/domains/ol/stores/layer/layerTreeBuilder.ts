@@ -13,6 +13,7 @@ import {
     hasAttributeFeatures,
     isRasterLayer,
     canToggleLabel,
+    isLabelGroupCapable,
     supportsCoordinateOperations,
     layerHasCoordinates,
 } from './layerHelpers';
@@ -321,6 +322,9 @@ export function toDistrictLayerNode(meta: any, level: number): any {
             type: 'geojson',
             sourceType: 'district-boundary',
             visible,
+            // 标注状态透传：toLayerNode 据此决定菜单文案（开启/关闭标注），
+            // 缺省为显示，与 DistrictManager 的初始渲染一致
+            labelVisible: meta?.labelVisible !== false,
             featureCount,
             opacity: 1,
             capabilities,
@@ -391,12 +395,17 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
         droppable: group === 'upload',
         actions: {
             attribute: capabilities.attribute !== false && hasAttributeFeatures(layer),
+            // 几何量算：面算面积、线算长度；结果写入要素属性，属性表/识别面板/导出共用
+            calcGeometry:
+                capabilities.calcGeometry !== false &&
+                group !== 'route' &&
+                !isRasterLayer(layer),
             // 编辑要素：矢量图层统一开放（绘制/上传/搜索/区划），路线与栅格图层除外
             edit: capabilities.edit !== false && group !== 'route' && !isRasterLayer(layer),
             style: capabilities.style !== false && group !== 'route' && !isRasterLayer(layer),
             label:
                 capabilities.label !== false &&
-                (group === 'search' || group === 'upload' || group === 'district') &&
+                isLabelGroupCapable(group) &&
                 canToggleLabel(layer),
             copyCoordinates:
                 capabilities.copyCoordinates !== false &&

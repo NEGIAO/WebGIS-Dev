@@ -36,6 +36,20 @@
                     />
                     <span class="search-icon"><Search :size="14" /></span>
                 </div>
+                <label class="eco-year-row">
+                    <span>年份</span>
+                    <select
+                        v-model="tocStore.districtYear"
+                        class="eco-year-select"
+                        aria-label="行政区划年份"
+                    >
+                        <option
+                            v-for="year in years"
+                            :key="year"
+                            :value="year"
+                        >{{ year }}</option>
+                    </select>
+                </label>
             </div>
 
             <!-- 数据统计：浅绿色胶囊 -->
@@ -99,6 +113,7 @@
                             :auto-expand="autoExpand"
                             :selected-adcode="selectedAdcode"
                             @select="handleNodeSelect"
+                            @load-children="tocStore.loadDistrictChildren"
                         />
                     </ul>
                     <div
@@ -225,6 +240,35 @@
     pointer-events: none;
     opacity: 1;
     color: var(--text-muted, #999);
+}
+
+/* 年份选择：五级数据按年份切换，触屏档保证 40px 触达区 */
+.eco-year-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    color: var(--text-brand);
+    font-size: 12px;
+}
+
+.eco-year-select {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 8px;
+    border: 1px solid var(--border-brand-light);
+    border-radius: var(--panel-radius);
+    background: var(--bg-brand-light);
+    color: var(--text-brand-dark);
+    font-size: 12px;
+}
+
+@media (pointer: coarse) {
+    .eco-year-select {
+        height: 40px;
+        font-size: 13px;
+    }
 }
 
 /* 统计条：浅绿色胶囊样式 */

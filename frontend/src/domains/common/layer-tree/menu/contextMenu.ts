@@ -159,6 +159,8 @@ export function buildContextMenuItems({
         edit.push({ key: TOC_MENU_COMMANDS.RENAME, label: '重命名' });
         if (capabilities.canOpenAttributeTable)
             edit.push({ key: TOC_MENU_COMMANDS.ATTRIBUTE, label: '打开属性表' });
+        if (capabilities.canCalcGeometry)
+            edit.push({ key: TOC_MENU_COMMANDS.CALC_GEOMETRY, label: '计算几何属性' });
         if (capabilities.canStyle) edit.push({ key: TOC_MENU_COMMANDS.STYLE, label: '样式设置' });
         if (capabilities.canOpenAoiPanel)
             edit.push({ key: TOC_MENU_COMMANDS.OPEN_AOI_PANEL, label: '打开 AOI 面板' });

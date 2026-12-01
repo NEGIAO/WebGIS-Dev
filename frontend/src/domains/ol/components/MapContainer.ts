@@ -210,6 +210,8 @@ export class Instance {
     public setUserLayerVisibility!: (...args: any[]) => any;
     public setUserLayerOpacity!: (...args: any[]) => any;
     public setUserLayerLabelVisibility!: (...args: any[]) => any;
+    /** 计算图层几何属性（面算面积、线算长度），结果写入要素属性 */
+    public calcLayerGeometry!: (...args: any[]) => any;
     public setBaseLayerActive!: (layerId: string) => Promise<void>;
     public setLayerVisibility!: (...args: any[]) => any;
     public zoomToUserLayer!: (...args: any[]) => any;
@@ -226,6 +228,7 @@ export class Instance {
     public zoomToGraphics!: () => void;
     public focusDistrictByAdcode!: (...args: any[]) => any;
     public setDistrictLayerVisibility!: (...args: any[]) => any;
+    public setDistrictLabelVisibility!: (...args: any[]) => any;
     public removeDistrictLayer!: (...args: any[]) => any;
     public drawPointByCoordinatesInput!: (...args: any[]) => any;
     public drawAmapAoiByDetailJsonInput!: (...args: any[]) => any;
@@ -687,6 +690,7 @@ export class Instance {
         this.setUserLayerVisibility = layerAndRoute.userLayerFacade.setUserLayerVisibility;
         this.setUserLayerOpacity = layerAndRoute.userLayerFacade.setUserLayerOpacity;
         this.setUserLayerLabelVisibility = layerAndRoute.userLayerFacade.setUserLayerLabelVisibility;
+        this.calcLayerGeometry = layerAndRoute.userLayerFacade.calcLayerGeometry;
         this.setBaseLayerActive = containerActions.setBaseLayerActive;
         this.setLayerVisibility = layerAndRoute.setLayerVisibility;
         this.zoomToUserLayer = layerAndRoute.zoomToUserLayer;
@@ -703,6 +707,7 @@ export class Instance {
         this.zoomToGraphics = drawingActions.zoomToGraphics;
         this.focusDistrictByAdcode = layerAndRoute.focusDistrictByAdcode;
         this.setDistrictLayerVisibility = layerAndRoute.setDistrictLayerVisibility;
+        this.setDistrictLabelVisibility = layerAndRoute.setDistrictLabelVisibility;
         this.removeDistrictLayer = layerAndRoute.removeDistrictLayer;
         this.drawPointByCoordinatesInput = layerAndRoute.searchFeature.drawPointByCoordinatesInput;
         this.drawAmapAoiByDetailJsonInput = layerAndRoute.searchFeature.drawAmapAoiByDetailJsonInput;

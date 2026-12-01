@@ -17,6 +17,7 @@ import {
 import {
 	ArrowLeftRight,
 	Boxes,
+	Calculator,
 	ChevronRight,
 	Copy,
 	Droplet,
@@ -43,7 +44,6 @@ import {
 	Trash2,
 	ZoomIn,
 } from '@lucide/vue';
-import { isValidLabel } from '@common/utils/labelValidator';
 import { useMessage } from '@common/shell/useMessage';
 import { buildContextMenuItems, dispatchContextMenuCommand, resolveFolderSelectionState } from '../';
 import { TOC_LAYER_DRAG_MIME } from '../protocol';
@@ -69,6 +69,7 @@ const MENU_ICONS: Record<string, any> = {
 	edit: PencilLine,
 	rename: Pencil,
 	attribute: Table,
+	'calc-geometry': Calculator,
 	style: Paintbrush,
 	'open-aoi-panel': MapPin,
 	label: Tag,
@@ -198,7 +199,16 @@ export class Instance {
 
 	public menuCapabilities = computed(() => {
 		const actions = this.props.node?.actions || {};
-		const canToggleLabel = !!actions.label && isValidLabel(this.props.node?.raw?.name || this.props.node?.name, 100).valid;
+		/**
+		 * 标注可用性判据：**只看能力位**（`actions.label`）。
+		 *
+		 * 标注文本来自要素属性（`metadata.labelField` → 常见名键 → 首个可用属性），
+		 * 与「图层名是否合法」无关。旧实现额外用 `isValidLabel(图层名)` 作二次门禁，
+		 * 属判据错位：文件名带特殊符号的数据图层会被整项判掉，而它的要素属性
+		 * 明明可以正常出标注。能力位已由 `isLabelGroupCapable + canToggleLabel`
+		 * 在二维侧统一裁决，此处不再重复判定（重复即漂移源）。
+		 */
+		const canToggleLabel = !!actions.label;
 		const canExportData = !!actions.exportLayerData;
 		const canExportCSV = actions.canExportCSV !== false && canExportData;
 		const canExportTXT = actions.canExportTXT !== false && canExportData;
@@ -210,6 +220,7 @@ export class Instance {
 			canSolo: !!actions.soloEvent,
 			canEdit: !!actions.edit,
 			canOpenAttributeTable: !!actions.attribute,
+			canCalcGeometry: !!actions.calcGeometry,
 			canStyle: !!actions.style,
 			canOpenAoiPanel: !!actions.openAoiPanel,
 			canToggleLabel,
