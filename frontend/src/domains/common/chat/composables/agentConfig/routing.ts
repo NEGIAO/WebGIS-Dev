@@ -184,7 +184,7 @@ export function createRoutingMethods(
                             ? '今日对话额度已达上限，请明日再试。'
                             : '后端 Agent 已连接，前端不会暴露任何对话密钥。';
                     } else {
-                        config.statusHint = '后端 Agent 未完成配置。请在 ⚙️ 配置中填写个人 API Key 启用直连模式。';
+                        config.statusHint = '后端 Agent 未完成配置。请在配置中填写个人 API Key 启用直连模式。';
                     }
                 }
 

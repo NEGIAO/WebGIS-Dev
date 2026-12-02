@@ -717,7 +717,7 @@ export class Instance {
 							list[finalIdx].isError = true;
 							await this.config.reloadAgentConfig(false);
 						} else if (!list[finalIdx]?.content) {
-							list[finalIdx].content = `✅ ${this.t('chat.opDone')}：\n${lastUserResultSummary}`;
+							list[finalIdx].content = `${this.t('chat.opDone')}：\n${lastUserResultSummary}`;
 						}
 						break;
 					}
@@ -741,7 +741,7 @@ export class Instance {
 								await this.typewriterReveal(finalIdx, nextText, seq);
 							}
 						} else {
-							list[finalIdx].content = `✅ ${this.t('chat.opDone')}：\n${lastUserResultSummary}`;
+							list[finalIdx].content = `${this.t('chat.opDone')}：\n${lastUserResultSummary}`;
 						}
 						pendingCalls = [];
 						break;
@@ -757,15 +757,14 @@ export class Instance {
 					if (signature === previousSignature) {
 						// 同一组调用重复出现 = 模型在原地打转，继续只会烧 token
 						console.warn('[Chat] 检测到重复的工具调用，终止多轮编排');
-						list[finalIdx].content =
-							'⚠️ 检测到重复的工具调用，已中止以避免死循环。已执行结果见上方卡片；如需继续，请补充信息后再试。';
+						list[finalIdx].content = '检测到重复的工具调用，已中止以避免死循环。已执行结果见上方卡片；如需继续，请补充信息后再试。';
 						break;
 					}
 					previousSignature = signature;
 
 					if (roundNo >= MAX_TOOL_ROUNDS) {
 						list[finalIdx].content =
-							`⚠️ 已达单次对话最多 ${MAX_TOOL_ROUNDS} 步工具调用，任务可能尚未完成。已执行结果见上方卡片；如需继续，请再发一条指令。`;
+							`已达单次对话最多 ${MAX_TOOL_ROUNDS} 步工具调用，任务可能尚未完成。已执行结果见上方卡片；如需继续，请再发一条指令。`;
 						break;
 					}
 					roundNo++;

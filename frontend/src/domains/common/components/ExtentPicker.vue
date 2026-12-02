@@ -53,10 +53,15 @@
         </div>
         <div class="extent-hint">
             <template v-if="picking">
-                <span class="hint-picking">{{ t('extent.hintPicking') }}</span>
+                <span class="hint-picking">
+                    <BoxSelect
+                        :size="12"
+                        aria-hidden="true"
+                    />{{ t('extent.hintPicking') }}
+                </span>
             </template>
             <template v-else-if="hasExtent">
-                <span class="hint-success">✓ {{ extentLabel }}</span>
+                <span class="hint-success"><CircleCheck :size="12" aria-hidden="true" />{{ extentLabel }}</span>
             </template>
             <template v-else>
                 <span class="hint-muted">{{ t('extent.hintIdle') }}</span>
@@ -144,12 +149,18 @@
 }
 
 .hint-picking {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     color: #e74c3c;
     font-weight: 600;
     animation: blink 1s infinite;
 }
 
 .hint-success {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     color: var(--brand-accent, #2d8a4e);
     font-weight: 500;
     font-size: 10px;
@@ -159,5 +170,13 @@
 @keyframes blink {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.5; }
+}
+
+/* 触屏档：新增提示图标 glyph 同步放大（判据 pointer: coarse） */
+@media (pointer: coarse) {
+    .hint-picking svg {
+        width: 14px;
+        height: 14px;
+    }
 }
 </style>

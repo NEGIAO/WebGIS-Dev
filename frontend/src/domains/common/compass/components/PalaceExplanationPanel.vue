@@ -22,7 +22,7 @@
                             :title="t('compass.close')"
                             @click="handleClose"
                         >
-                            ✕
+                            <X :size="16" aria-hidden="true" />
                         </button>
                         <h2 class="palace-name">{{ palaceName }}</h2>
                         <div class="layer-badge">{{ t('compass.layerBadge', { index: selectedPalace.layerIndex + 1 }) }}</div>
@@ -90,7 +90,7 @@
                             class="explanation-section"
                         >
                             <div class="section-header">
-                                <span class="section-icon">⬛</span>
+                                <span class="section-icon"><Moon :size="14" aria-hidden="true" /></span>
                                 <h3>{{ darkExplanation.category }}</h3>
                             </div>
                             <div class="section-content">
@@ -126,11 +126,11 @@
                         class="btn-ask-agent"
                         @click="handleAskAgent"
                     >
-                        <span class="ask-icon">✦</span>
+                        <span class="ask-icon"><Sparkles :size="13" aria-hidden="true" /></span>
                         <span>{{ t('compass.askAgent') }}</span>
                     </button>
                     <div class="feng-shui-tips">
-                        <span class="tip-icon">✦</span>
+                        <span class="tip-icon"><Sparkles :size="14" aria-hidden="true" /></span>
                         <span class="tip-text">{{ t('compass.tip') }}</span>
                     </div>
                 </div>

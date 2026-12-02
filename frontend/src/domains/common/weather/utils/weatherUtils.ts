@@ -4,6 +4,22 @@
  * - 无 Vue 组件副作用、无 API 调用
  * - 展示文案可走 translate（星期标签）
  */
+import type { Component } from 'vue';
+import {
+    Cloud,
+    CloudFog,
+    CloudLightning,
+    CloudRain,
+    CloudRainWind,
+    CloudSnow,
+    CloudSun,
+    CloudSunRain,
+    Haze,
+    Snowflake,
+    Sun,
+    Tornado,
+    Wind,
+} from '@lucide/vue';
 import { translate as t } from '@common/app/useLocale';
 
 /* ------------------------------------------------------------------ */
@@ -11,29 +27,40 @@ import { translate as t } from '@common/app/useLocale';
 /* ------------------------------------------------------------------ */
 
 /**
- * 天气文本 → Emoji 图标映射
- * @type {Record<string, string>}
+ * 天气文本 → Lucide 图标组件映射
+ * 图标随 currentColor 适配主题，尺寸由消费方 `:size` 控制（emoji 无法做到，且跨平台字形不一致）
+ * @type {Record<string, Component>}
  */
-export const WEATHER_ICON_MAP: Record<string, string> = {
-    '晴': '☀️',
-    '多云': '⛅',
-    '阴': '☁️',
-    '阵雨': '🌦️',
-    '雷阵雨': '⛈️',
-    '小雨': '🌧️',
-    '中雨': '🌧️',
-    '大雨': '🌧️',
-    '暴雨': '🌧️',
-    '小雪': '🌨️',
-    '中雪': '🌨️',
-    '大雪': '❄️',
-    '雾': '🌫️',
-    '霾': '🌫️',
-    '有风': '🌬️',
-    '大风': '🌬️',
-    '台风': '🌪️',
-    '沙尘暴': '🌪️',
+export const WEATHER_ICON_MAP: Record<string, Component> = {
+    '晴': Sun,
+    '多云': CloudSun,
+    '阴': Cloud,
+    '阵雨': CloudSunRain,
+    '雷阵雨': CloudLightning,
+    '小雨': CloudRain,
+    '中雨': CloudRain,
+    '大雨': CloudRainWind,
+    '暴雨': CloudRainWind,
+    '小雪': CloudSnow,
+    '中雪': CloudSnow,
+    '大雪': Snowflake,
+    '雾': CloudFog,
+    '霾': Haze,
+    '有风': Wind,
+    '大风': Wind,
+    '台风': Tornado,
+    '沙尘暴': Tornado,
 };
+
+/** 无法识别天气文本时的兜底图标 */
+export const DEFAULT_WEATHER_ICON: Component = CloudSun;
+
+/** 降雨聚焦面板三态图标（未知 / 有雨 / 无雨） */
+export const RAIN_FOCUS_ICONS = {
+    unknown: CloudFog,
+    rain: CloudRain,
+    clear: Sun,
+} as const;
 
 /**
  * 星期数字 → 中文标签映射（静态兜底；展示优先走 formatWeekLabel → weather.weekdays.*）
@@ -60,15 +87,15 @@ export const RAIN_KEYWORD_REGEXP = /雨|雷|暴雨|阵雨|冻雨|雨夹雪|毛�
 /* ------------------------------------------------------------------ */
 
 /**
- * 根据天气文本返回对应的 Emoji 图标
- * 优先精确匹配，失败则模糊包含匹配，最终兜底 '🌤️'
+ * 根据天气文本返回对应的 Lucide 图标组件
+ * 优先精确匹配，失败则模糊包含匹配，最终兜底 {@link DEFAULT_WEATHER_ICON}
  *
  * @param {string} weatherText 天气描述文本（如 "小雨"、"晴转多云"）
- * @returns {string} 对应的天气 Emoji 图标
+ * @returns {Component} 对应的天气图标组件
  */
-export function resolveWeatherIcon(weatherText: any) {
+export function resolveWeatherIcon(weatherText: any): Component {
     const text = String(weatherText || '').trim();
-    if (!text) return '🌤️';
+    if (!text) return DEFAULT_WEATHER_ICON;
 
     // 精确匹配
     const exact = WEATHER_ICON_MAP[text];
@@ -76,7 +103,7 @@ export function resolveWeatherIcon(weatherText: any) {
 
     // 模糊包含匹配
     const matchedKey = Object.keys(WEATHER_ICON_MAP).find((key) => text.includes(key));
-    return matchedKey ? WEATHER_ICON_MAP[matchedKey] : '🌤️';
+    return matchedKey ? WEATHER_ICON_MAP[matchedKey] : DEFAULT_WEATHER_ICON;
 }
 
 /**

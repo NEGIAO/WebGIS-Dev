@@ -26,15 +26,15 @@ async function main() {
   const isJson = args.includes("--json");
   const isCode = args.includes("--code");
 
-  console.error("🔄 正在从 ESRI 服务拉取 Wayback 历史影像数据...");
+  console.error("正在从 ESRI 服务拉取 Wayback 历史影像数据...");
   const resp = await fetch(SOURCE_URL, { headers: { "User-Agent": "curl/8.0" } });
   if (!resp.ok) {
-    console.error(`❌ 网络错误: HTTP ${resp.status}`);
+    console.error(`网络错误: HTTP ${resp.status}`);
     process.exit(1);
   }
   const data = await resp.json();
   const selection = data.Selection || [];
-  console.error(`✅ 成功获取 ${selection.length} 个时间快照\n`);
+  console.error(`成功获取 ${selection.length} 个时间快照\n`);
 
   // 解析条目
   const entries = selection
@@ -115,6 +115,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("❌ 错误:", err.message);
+  console.error("错误:", err.message);
   process.exit(1);
 });

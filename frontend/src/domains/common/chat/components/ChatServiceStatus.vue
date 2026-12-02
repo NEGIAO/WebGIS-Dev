@@ -23,6 +23,12 @@
                     :title="t('chat.clickToSwitchMode')"
                     @click="config.toggleRoutingMode()"
                 >
+                    <component
+                        :is="modeIcon"
+                        :size="11"
+                        class="pill-icon mode-icon"
+                        aria-hidden="true"
+                    />
                     <span class="pill-text">{{ modeLabel }}</span>
                     <ArrowLeftRight
                         :size="10"
@@ -371,6 +377,12 @@
     .detail-toggle svg {
         width: 20px;
         height: 20px;
+    }
+
+    /* 模式徽章新增图标：触屏 glyph 同步放大，按钮沿用既有点击区 */
+    .mode-icon {
+        width: 14px;
+        height: 14px;
     }
 }
 

@@ -174,8 +174,18 @@
                     </div>
                     <div class="upload-tip">{{ t('layer.uploadTip') }}</div>
                     <div class="upload-crs-tip">
-                        <span>{{ t('layer.fileSizeLimit', { size: MAX_FILE_SIZE_MB }) }}</span>
-                        <span>{{ t('layer.dataFormats') }}</span>
+                        <span>
+                            <AlertTriangle
+                                :size="12"
+                                aria-hidden="true"
+                            />{{ t('layer.fileSizeLimit', { size: MAX_FILE_SIZE_MB }) }}
+                        </span>
+                        <span>
+                            <Info
+                                :size="12"
+                                aria-hidden="true"
+                            />{{ t('layer.dataFormats') }}
+                        </span>
                     </div>
                     <div
                         v-if="shouldShowUploadProgress"
@@ -273,7 +283,7 @@
                             @click="scanSharedResources"
                         >
                             <span v-if="!sharedLoader.isScanning.value"><FolderOpen :size="14" /> {{ t('layer.loadResources') }}</span>
-                            <span v-else>⏳ {{ t('layer.scanning') }}</span>
+                            <span v-else><Loader2 class="spin" :size="14" aria-hidden="true" /> {{ t('layer.scanning') }}</span>
                         </button>
                         <div
                             v-if="sharedLoader.hasResources.value"
@@ -1162,6 +1172,12 @@ svg {
         height: 40px;
         font-size: 13px;
     }
+
+    /* 上传提示新增图标：触屏 glyph 同步放大 */
+    .upload-crs-tip svg {
+        width: 14px;
+        height: 14px;
+    }
 }
 
 .upload-tip {
@@ -1182,7 +1198,9 @@ svg {
 }
 
 .upload-crs-tip span {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 4px;
     line-height: 1.4;
 }
 
@@ -1928,6 +1946,15 @@ svg {
 
 .shared-resource-btn svg {
     color: var(--toc-primary-dark);
+}
+
+/* 扫描态旋转指示（替代 emoji 沙漏，随 currentColor 适配主题） */
+.shared-resource-btn .spin {
+    animation: toc-spin 0.9s linear infinite;
+}
+
+@keyframes toc-spin {
+    to { transform: rotate(360deg); }
 }
 
 .shared-resource-btn:hover {

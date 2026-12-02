@@ -15,23 +15,33 @@
             <span class="themed-select-value">{{ selectedLabel }}</span>
             <ChevronDown :size="14" class="themed-select-chevron" />
         </button>
-        <div v-if="open" :id="menuId" class="themed-select-menu" role="listbox">
-            <button
-                v-for="(option, index) in options"
-                :id="optionId(index)"
-                :key="String(option.value)"
-                class="themed-select-option"
-                :class="{ selected: option.value === modelValue, active: index === activeIndex }"
-                type="button"
-                role="option"
-                tabindex="-1"
-                :aria-selected="option.value === modelValue"
-                @click="choose(option)"
-                @mouseenter="activeIndex = index"
+        <!-- 弹层 Teleport 到 body：脱离用户中心 .panel-body 等 overflow 滚动容器的裁切 -->
+        <Teleport to="body">
+            <div
+                v-if="open"
+                :id="menuId"
+                ref="menuRef"
+                class="themed-select-menu"
+                :style="menuStyle"
+                role="listbox"
             >
-                {{ option.label }}
-            </button>
-        </div>
+                <button
+                    v-for="(option, index) in options"
+                    :id="optionId(index)"
+                    :key="String(option.value)"
+                    class="themed-select-option"
+                    :class="{ selected: option.value === modelValue, active: index === activeIndex }"
+                    type="button"
+                    role="option"
+                    tabindex="-1"
+                    :aria-selected="option.value === modelValue"
+                    @click="choose(option)"
+                    @mouseenter="activeIndex = index"
+                >
+                    {{ option.label }}
+                </button>
+            </div>
+        </Teleport>
     </div>
 </template>
 
@@ -84,13 +94,13 @@
     transform: rotate(180deg);
 }
 .themed-select-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    right: 0;
-    z-index: 60;
-    max-height: 260px;
+    /* 坐标由 menuStyle 内联给定：Teleport 到 body 后用 fixed 摆脱祖先 overflow 裁切 */
+    position: fixed;
+    /* 高于全屏用户中心面板（z-index 5001），否则弹层会被面板盖住 */
+    z-index: 10000;
+    max-height: min(260px, calc(100vh - 16px));
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 4px;
     border: 1px solid var(--border-light);
     border-radius: var(--radius-md);

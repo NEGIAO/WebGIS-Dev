@@ -18,6 +18,7 @@ import { getRuntimeMapTokensSync, loadRuntimeMapTokens } from '@common/services/
 import { useWeatherStore } from '@common/weather/stores/useWeatherStore';
 import {
     hasRainSignal,
+    RAIN_FOCUS_ICONS,
     resolveWeatherIcon,
     formatDateLabel,
     toFixedNumber,
@@ -191,7 +192,7 @@ export function useWeatherData(chartCallbacks: any = {}) {
             return {
                 hasRain: false,
                 level: 'unknown',
-                icon: '🌫️',
+                icon: RAIN_FOCUS_ICONS.unknown,
                 badge: t('weather.rainPending'),
                 title: t('weather.rainNoText'),
                 subtitle: t('weather.rainRetry'),
@@ -203,13 +204,10 @@ export function useWeatherData(chartCallbacks: any = {}) {
             return {
                 hasRain: true,
                 level: 'rain',
-                icon: '🌧️',
+                icon: RAIN_FOCUS_ICONS.rain,
                 badge: t('weather.rainSignal'),
                 title: liveHasRain
-                    ? t('weather.liveCurrent', {
-                          icon: resolveWeatherIcon(liveText),
-                          text: liveText,
-                      })
+                    ? t('weather.liveCurrent', { text: liveText })
                     : t('weather.rainForecastTitle'),
                 subtitle: hits.length
                     ? t('weather.rainHitsSubtitle', { count: hits.length })
@@ -221,7 +219,7 @@ export function useWeatherData(chartCallbacks: any = {}) {
         return {
             hasRain: false,
             level: 'clear',
-            icon: '☀️',
+            icon: RAIN_FOCUS_ICONS.clear,
             badge: t('weather.noRainSignal'),
             title: t('weather.noRainTitle'),
             subtitle: t('weather.noRainSubtitle'),

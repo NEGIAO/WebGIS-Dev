@@ -4,7 +4,7 @@
  *           承载按用户配额消耗、模型调用统计、调用日志分页排序、统一 API 额度池编辑与密钥管理页签。
  */
 import { computed, defineComponent, markRaw, onMounted, ref, type Ref } from 'vue';
-import { BarChart3, Info, KeyRound, Link2, ScrollText, Settings } from '@lucide/vue';
+import { BarChart3, Info, KeyRound, Link2, ScrollText, Search as SearchIcon, Settings } from '@lucide/vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import {
     apiAdminApiLogs,
@@ -61,6 +61,7 @@ export default defineComponent({
     name: 'ApiManagementPanel',
     components: {
         Info,
+        SearchIcon,
         ApiKeysManagementPanel,
         ThemedSelect,
     },
@@ -181,6 +182,13 @@ export class Instance {
     public selectTab = (tabId: string) => {
         if (!this.tabs.some((tab) => tab.id === tabId)) return;
         this.activeTab.value = tabId;
+    };
+
+    /** 切换页签并把目标页签滚入可视区（窄屏横向滚动时避免选中项留在屏外） */
+    public selectTabAndReveal = (tabId: string, event: MouseEvent) => {
+        this.selectTab(tabId);
+        const el = event.currentTarget as HTMLElement | null;
+        el?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
     };
 
     public toggleSort = (key: string) => {

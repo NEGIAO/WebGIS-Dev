@@ -5,7 +5,7 @@
  *          承担，本类只保留页签导航、横向拖拽滚动与生命周期编排。
  */
 import { computed, defineComponent, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
-import { Bot, Check, Database, Globe, LayoutDashboard, Megaphone, MonitorDot, NotebookPen, Plus, Settings, X } from '@lucide/vue';
+import { Bot, Check, ChevronLeft, ChevronRight, Database, Download, Globe, LayoutDashboard, Megaphone, MonitorDot, NotebookPen, Plus, RefreshCw, RotateCcw, Save, Search as SearchIcon, Settings, ShieldCheck, Timer, X } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { BASEMAP_OPTIONS } from '@common/basemap/basemapOptions';
@@ -37,7 +37,7 @@ type AdminPanelBindings = Instance
 export default defineComponent({
 	name: 'AdminControlPanel',
 	// 模板中直接以标签形式使用的图标组件，必须在此注册（<script src> 下无编译期自动注入）
-	components: { Bot, Check, Database, Globe, LayoutDashboard, Megaphone, MonitorDot, NotebookPen, Plus, Settings, ThemedSelect, X },
+	components: { Bot, Check, ChevronLeft, ChevronRight, Database, Download, Globe, LayoutDashboard, Megaphone, MonitorDot, NotebookPen, Plus, RefreshCw, RotateCcw, Save, SearchIcon, Settings, ShieldCheck, ThemedSelect, Timer, X },
 	props: propDefine,
 	emits: [],
 	setup(props, ctx): AdminPanelBindings {

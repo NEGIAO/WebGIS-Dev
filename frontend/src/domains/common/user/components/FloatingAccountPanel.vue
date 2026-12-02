@@ -699,7 +699,7 @@
     min-height: 0;
     max-height: none;
     overflow-y: auto;
-    padding: 16px 18px;
+    padding: 10px 10px;
     background: var(--bg-secondary);
     position: relative;
 }

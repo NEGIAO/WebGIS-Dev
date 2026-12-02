@@ -204,7 +204,7 @@ def main() -> int:
     if violations:
         print(f"\n结论：发现 {violations} 处违规（登记规则见deploy/.env.example 头部与 Docs/Guide/configuration.md）")
         return 1
-    print("\n结论：配置登记门禁全部通过 ✅")
+    print("\n结论：配置登记门禁全部通过")
     return 0
 
 

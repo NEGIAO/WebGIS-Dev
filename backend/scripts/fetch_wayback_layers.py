@@ -50,10 +50,10 @@ def fetch_selection():
             data = json.loads(resp.read().decode("utf-8"))
             return data.get("Selection", [])
     except urllib.error.URLError as e:
-        print(f"❌ 网络错误: {e}", file=sys.stderr)
+        print(f"网络错误: {e}", file=sys.stderr)
         sys.exit(1)
     except json.JSONDecodeError as e:
-        print(f"❌ JSON 解析失败: {e}", file=sys.stderr)
+        print(f"JSON 解析失败: {e}", file=sys.stderr)
         sys.exit(1)
 
 
@@ -167,10 +167,10 @@ def output_code(entries):
 
 
 def main():
-    print("🔄 正在从 ESRI 服务拉取 Wayback 历史影像数据...", file=sys.stderr)
+    print("正在从 ESRI 服务拉取 Wayback 历史影像数据...", file=sys.stderr)
     selection = fetch_selection()
     entries = parse_entries(selection)
-    print(f"✅ 成功获取 {len(entries)} 个时间快照\n", file=sys.stderr)
+    print(f"成功获取 {len(entries)} 个时间快照\n", file=sys.stderr)
 
     if "--json" in sys.argv:
         output_json(entries)

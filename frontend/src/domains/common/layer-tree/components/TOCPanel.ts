@@ -20,13 +20,16 @@ import {
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
 import type { useSharedResourceLoader } from '@common/data-import/useSharedResourceLoader';
 import {
+	AlertTriangle,
 	CircleDot,
 	Crosshair,
 	Download,
 	Eraser,
 	FolderOpen,
 	Hexagon,
+	Info,
 	Layers,
+	Loader2,
 	LocateFixed,
 	Maximize,
 	Navigation,
@@ -115,13 +118,16 @@ const TAB_VALUES = ['layers', 'draw', 'style', 'download'];
 export default defineComponent({
 	name: 'TOCPanel',
 	components: {
+		AlertTriangle,
 		AmapAoiInjectDialog,
 		Crosshair,
 		Eraser,
 		FolderOpen,
+		Info,
 		LayerPanel,
 		LayerPropertiesDialog,
 		Layers,
+		Loader2,
 		LocateFixed,
 		MapDownloader,
 		Maximize,

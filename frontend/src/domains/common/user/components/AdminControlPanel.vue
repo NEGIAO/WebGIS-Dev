@@ -96,7 +96,7 @@
                 <div class="card accent-left-emerald">
                     <div class="card-header">
                         <div>
-                            <h3 class="card-title">{{ t('admin.envStatusTitle') }}</h3>
+                            <h3 class="card-title"><ShieldCheck :size="16" /> {{ t('admin.envStatusTitle') }}</h3>
                             <p class="card-subtitle">
                                 {{ t('admin.envStatusDesc') }}
                                 {{ t('admin.envStatusNote') }}
@@ -192,7 +192,7 @@
                     <div class="card accent-top-blue">
                         <div class="card-header">
                             <div>
-                                <h3 class="card-title">⏱️ 资源与缓存限额设置</h3>
+                                <h3 class="card-title"><Timer :size="16" /> 资源与缓存限额设置</h3>
                                 <p class="card-subtitle">控制后台任务过期销毁与 AI Agent Token 单位计算</p>
                             </div>
                         </div>
@@ -459,11 +459,12 @@
                         </div>
                         <div class="inline-buttons">
                             <button
-                                class="btn btn-secondary"
+                                class="btn btn-ghost"
                                 type="button"
                                 :disabled="submittingBasemap"
                                 @click="resetDefaultBasemapIndex"
                             >
+                                <RotateCcw :size="14" aria-hidden="true" />
                                 {{ t('admin.resetDefault') }}
                             </button>
                             <button
@@ -472,6 +473,7 @@
                                 :disabled="submittingBasemap"
                                 @click="saveDefaultBasemapIndex"
                             >
+                                <Save :size="14" aria-hidden="true" />
                                 {{ submittingBasemap ? t('common.saving') : t('admin.save') }}
                             </button>
                         </div>
@@ -496,7 +498,7 @@
                         </div>
                         <div class="header-actions">
                             <button
-                                class="btn btn-secondary btn-sm"
+                                class="btn btn-ghost"
                                 type="button"
                                 :disabled="loadingTables"
                                 @click="loadTables"
@@ -506,9 +508,10 @@
                         </div>
                     </div>
 
-                    <!-- Database Controls Toolbar -->
+                    <!-- Database Controls Toolbar：窄容器下按「表选择 + 操作 / 搜索 / 翻页」三行排布 -->
                     <div class="db-toolbar">
                         <div class="select-wrapper">
+                            <Database class="select-leading-icon" :size="16" aria-hidden="true" />
                             <label class="toolbar-label">切换当前操作表：</label>
                             <ThemedSelect
                                 class="table-select"
@@ -521,27 +524,81 @@
                         </div>
 
                         <div class="toolbar-stats">
-                            <input
-                                v-model="dbSearch"
-                                class="toolbar-search"
-                                type="text"
-                                :placeholder="t('admin.searchRows')"
-                            />
+                            <div class="search-field">
+                                <SearchIcon class="search-field-icon" :size="14" aria-hidden="true" />
+                                <input
+                                    v-model="dbSearch"
+                                    class="toolbar-search"
+                                    type="text"
+                                    :placeholder="t('admin.searchRows')"
+                                    :aria-label="t('admin.searchRows')"
+                                />
+                            </div>
                             <span class="badge info">{{ filteredRowCount }}</span>
                             <span v-if="selectedTableMeta" class="badge secondary">
                                 {{ t('admin.columnCount', { count: selectedTableMeta.columns?.length || 0 }) }}
                             </span>
+                        </div>
+
+                        <div class="toolbar-actions">
                             <button
-                                class="btn btn-secondary btn-sm"
+                                class="btn btn-ghost toolbar-action"
                                 type="button"
+                                :title="t('admin.refreshRows')"
+                                :aria-label="t('admin.refreshRows')"
                                 :disabled="loadingRows"
                                 @click="loadRows"
                             >
-                                {{ t('admin.refreshRows') }}
+                                <RefreshCw :size="16" aria-hidden="true" />
+                                <span class="toolbar-action-text">{{ t('admin.refreshRows') }}</span>
+                            </button>
+                            <button
+                                class="btn btn-ghost toolbar-action"
+                                type="button"
+                                :title="t('admin.exportCsv')"
+                                :aria-label="t('admin.exportCsv')"
+                                :disabled="exportingCsv || loadingRows"
+                                @click="exportCsv"
+                            >
+                                <span v-if="exportingCsv" class="spinner" aria-hidden="true"></span>
+                                <Download v-else :size="16" aria-hidden="true" />
+                                <span class="toolbar-action-text">
+                                    {{ exportingCsv ? t('admin.exportingCsv') : t('admin.exportCsv') }}
+                                </span>
                             </button>
                         </div>
 
                         <div class="toolbar-pager">
+                            <!-- 翻页三段合为一个分段控件：3 个边框降为 1 个，窄屏更安静 -->
+                            <div class="pager-group">
+                                <button
+                                    class="btn btn-ghost toolbar-action pager-step"
+                                    type="button"
+                                    :title="t('admin.prevPage')"
+                                    :aria-label="t('admin.prevPage')"
+                                    :disabled="loadingRows || !tablePageSize || tablePage <= 1"
+                                    @click="goToPage(tablePage - 1)"
+                                >
+                                    <ChevronLeft :size="16" aria-hidden="true" />
+                                    <span class="toolbar-action-text">{{ t('admin.prevPage') }}</span>
+                                </button>
+                                <span v-if="!loadingRows" class="pager-info">
+                                    {{ t('admin.pageInfo', { current: tablePage, total: totalPages }) }}
+                                </span>
+                                <span v-else class="spinner"></span>
+                                <button
+                                    class="btn btn-ghost toolbar-action pager-step"
+                                    type="button"
+                                    :title="t('admin.nextPage')"
+                                    :aria-label="t('admin.nextPage')"
+                                    :disabled="loadingRows || !tablePageSize || tablePage >= totalPages"
+                                    @click="goToPage(tablePage + 1)"
+                                >
+                                    <ChevronRight :size="16" aria-hidden="true" />
+                                    <span class="toolbar-action-text">{{ t('admin.nextPage') }}</span>
+                                </button>
+                            </div>
+                            <span class="pager-size-label">{{ t('admin.pageSizeLabel') }}</span>
                             <ThemedSelect
                                 compact
                                 :model-value="tablePageSize"
@@ -549,34 +606,6 @@
                                 :aria-label="t('admin.pageSizeLabel')"
                                 @change="selectPageSize(Number($event))"
                             />
-                            <button
-                                class="btn btn-secondary btn-sm"
-                                type="button"
-                                :disabled="loadingRows || !tablePageSize || tablePage <= 1"
-                                @click="goToPage(tablePage - 1)"
-                            >
-                                {{ t('admin.prevPage') }}
-                            </button>
-                            <span v-if="!loadingRows" class="pager-info">
-                                {{ t('admin.pageInfo', { current: tablePage, total: totalPages }) }}
-                            </span>
-                            <span v-else class="spinner"></span>
-                            <button
-                                class="btn btn-secondary btn-sm"
-                                type="button"
-                                :disabled="loadingRows || !tablePageSize || tablePage >= totalPages"
-                                @click="goToPage(tablePage + 1)"
-                            >
-                                {{ t('admin.nextPage') }}
-                            </button>
-                            <button
-                                class="btn btn-secondary btn-sm"
-                                type="button"
-                                :disabled="exportingCsv || loadingRows"
-                                @click="exportCsv"
-                            >
-                                {{ exportingCsv ? t('admin.exportingCsv') : t('admin.exportCsv') }}
-                            </button>
                         </div>
                     </div>
 
@@ -797,13 +826,15 @@
     display: flex;
     flex-direction: column;
     width: 100%;
-    height: 100%;
-    min-height: 0;
+    /* 高度交给内容撑开，滚动统一交给宿主 .panel-body；
+       原 height:100% + overflow:hidden 会迫使 .admin-body 自建第二滚动区并叠加内边距 */
+    height: auto;
+    min-height: 100%;
     box-sizing: border-box;
-    background-color: var(--bg-secondary);
+    background-color: transparent;
     color: var(--text-primary);
     font-family: var(--font-base);
-    overflow: hidden;
+    overflow: visible;
     /* 容器查询基准（V3.6.38）：
        本组件恒挂在 FloatingAccountPanel 内，宽度被宿主锁死为 min(430px, 96vw)，
        与视口宽度无关。原适配规则用 @media (max-width: 768px)，在 1920px 桌面视口下
@@ -816,80 +847,71 @@
 /* ==========================================================================
    Tabs Navigation
    ========================================================================== */
+/* 分段控件式页签：单行、无渐变无阴影，选中态用白底 + 品牌色文字 */
 .tabs-nav {
     display: flex;
     flex-wrap: nowrap;
-    gap: 10px;
-    padding: 10px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.14);
+    gap: 4px;
+    padding: 4px;
+    border: 0;
     border-radius: var(--radius-lg);
-    background:
-        linear-gradient(135deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.6)),
-        radial-gradient(circle at 10% 0%, rgba(var(--brand-primary-rgb), 0.08), transparent 34%);
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.03);
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-float);
+    /* 与宿主 .panel-body 的 10px 内边距对齐，不再自建一层缩进 */
+    margin: 0 0 10px;
     flex-shrink: 0;
+    /* 滚动统一交给宿主 .panel-body 后，页签会随内容一起滚出视野，长表格 / 长配置页
+       将失去唯一的导航入口；吸附在滚动区顶部恢复重构前「页签常驻」的可达性 */
+    position: sticky;
+    top: 0;
+    z-index: 2;
     overflow-x: auto;
     overflow-y: hidden;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(var(--brand-primary-rgb), 0.3) transparent;
+    scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
     scroll-behavior: smooth;
 }
 
-.tabs-nav::-webkit-scrollbar { height: 4px; }
-.tabs-nav::-webkit-scrollbar-track { background: transparent; }
-.tabs-nav::-webkit-scrollbar-thumb { background: rgba(var(--brand-primary-rgb), 0.3); border-radius: 2px; }
+.tabs-nav::-webkit-scrollbar { height: 0; }
 
 .tab-btn {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 10px;
-    flex: 1 1 auto;
-    min-width: 180px;
-    min-height: 60px;
-    padding: 10px 14px;
-    border: 1px solid rgba(0, 0, 0, 0.06);
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.7);
+    justify-content: center;
+    gap: 8px;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 42px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: calc(var(--radius-lg) - 4px);
+    background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
     text-align: left;
 
-    transition: background 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .tab-btn:hover {
     color: var(--text-primary);
-    background: var(--bg-primary);
-    transform: translateY(-1px);
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.05);
+    background: var(--bg-hover);
 }
 
+/* 轨道为白底，选中态改用品牌色浅底胶囊（白底胶囊在白轨道上不可见） */
 .tab-btn.active {
-    border-color: rgba(var(--brand-primary-rgb), 0.4);
-    background: linear-gradient(135deg, var(--bg-primary), rgba(var(--brand-primary-rgb), 0.06));
+    background: rgba(var(--brand-primary-rgb), 0.12);
     color: var(--brand-primary-dark);
-    box-shadow: 0 8px 20px rgba(var(--brand-primary-rgb), 0.15);
+    box-shadow: none;
 }
 
 .tab-btn__icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: 0 0 34px;
-    width: 34px;
-    height: 34px;
-    border-radius: var(--radius-md);
-    background: rgba(0, 0, 0, 0.04);
-    color: var(--text-secondary);
-    font-size: 16px;
-}
-
-.tab-btn.active .tab-btn__icon {
-    color: var(--brand-primary);
-    background: var(--bg-primary);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+    flex: 0 0 auto;
+    color: currentColor;
 }
 
 .tab-btn__body {
@@ -901,8 +923,8 @@
 
 .tab-btn__label {
     overflow: hidden;
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 12px;
+    font-weight: 600;
     line-height: 1.2;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -910,27 +932,28 @@
 
 .tab-btn__desc {
     overflow: hidden;
-    color: var(--text-secondary);
-    font-size: 11px;
+    color: var(--text-muted);
+    font-size: 10px;
     line-height: 1.2;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 /* ==========================================================================
-   Main Body Scroll Region
+   Main Body — 不再自建滚动/内边距，统一复用 .panel-body
    ========================================================================== */
 .admin-body {
-    flex: 1;
-    overflow-y: auto;
-    padding: 12px;
-    box-sizing: border-box;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    overflow: visible;
 }
 
 .tab-panel {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
     width: 100%;
 }
 
@@ -939,22 +962,26 @@
    ========================================================================== */
 .card {
     background: var(--bg-primary);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-lg);
-    padding: 18px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
+    /* 常驻描边改为分层投影：接触层定边界，大扩散负责浮起（dev-conventions 第七节） */
+    border: 0;
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: var(--shadow-float);
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
     position: relative;
     overflow: hidden;
+    transition: box-shadow 0.18s ease, transform 0.18s ease;
 }
 
-.card[class*="accent-"] { border-color: var(--border-light); }
-.card.accent-left-emerald,
-.card.accent-left-purple { border-left: 4px solid var(--brand-primary); }
-.card.accent-top-blue,
-.card.accent-top-amber { border-top: 3px solid var(--brand-primary); }
+.card:hover {
+    box-shadow: var(--shadow-float-hover);
+    transform: translateY(-2px);
+}
+
+/* 卡片标识由标题图标（Lucide + 品牌色）承担；accent 变体不再携带描边语义。 */
+.card[class*="accent-"] { box-shadow: var(--shadow-float); }
 
 .card-header {
     display: flex;
@@ -998,20 +1025,34 @@
    ========================================================================== */
 .kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
     gap: 12px;
 }
 
 .kpi-card {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 16px;
-    border-radius: var(--radius-lg);
+    gap: 12px;
+    padding: 14px;
+    border-radius: 16px;
     background: var(--bg-primary);
-    border: 1px solid var(--border-light);
-    border-bottom: 3px solid var(--brand-primary);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
+    border: 0;
+    box-shadow: var(--shadow-float);
+    transition: box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.kpi-card:hover {
+    box-shadow: var(--shadow-float-hover);
+    transform: translateY(-2px);
+}
+
+/* 触屏无悬停：避免 :hover 粘滞导致卡片一直处于抬升态 */
+@media (pointer: coarse) {
+    .card:hover,
+    .kpi-card:hover {
+        box-shadow: var(--shadow-float);
+        transform: none;
+    }
 }
 
 .kpi-card .kpi-icon {
@@ -1023,33 +1064,45 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: var(--radius-md);
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
 }
 
-.kpi-body { display: flex; flex-direction: column; }
+.kpi-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .kpi-label { font-size: 12px; color: var(--text-secondary); font-weight: 500; }
-.kpi-value { font-size: 22px; font-weight: 800; color: var(--text-primary); line-height: 1.2; }
+.kpi-value {
+    font-family: var(--font-num);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--text-primary);
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
 
 /* ==========================================================================
    Environment Status Badges Grid
    ========================================================================== */
+/* 环境密钥：改为分隔线列表，去掉每行独立描边（原 4 个盒子叠在卡片里） */
 .env-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 10px;
+    gap: 0 20px;
 }
 
 .env-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-light);
+    gap: 10px;
+    padding: 9px 0;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--border-light);
 }
+
+.env-item:last-child { border-bottom: 0; }
 
 .env-name { font-size: 12px; font-weight: 600; color: var(--text-primary); }
 
@@ -1086,14 +1139,19 @@
     gap: 16px;
 }
 
+/* 分组不再套盒子：小标题 + 一条发丝线即可，减少一层嵌套描边 */
 .section-box {
-    padding: 12px 14px;
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-md);
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
 }
 
 .section-box-tag {
+    display: block;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-light);
     font-size: 11px;
     font-weight: 700;
     color: var(--text-secondary);
@@ -1123,8 +1181,9 @@
 .form-textarea,
 .form-select {
     width: 100%;
-    padding: 8px 12px;
-    border-radius: var(--radius-md);
+    min-height: 40px;
+    padding: 9px 12px;
+    border-radius: 8px;
     border: 1px solid var(--border-light);
     background: var(--bg-primary);
     color: var(--text-primary);
@@ -1185,7 +1244,7 @@
 
 .divider {
     border: none;
-    border-top: 1px dashed var(--border-light);
+    border-top: 1px solid var(--border-light);
     margin: 4px 0;
 }
 
@@ -1217,6 +1276,19 @@
     color: var(--text-primary);
 }
 .btn-secondary:hover:not(:disabled) { background: var(--bg-hover); }
+
+/* 轻量按钮：无边框、无底色，仅 hover 时给一层品牌色浅底。
+   用于工具栏图标与次级操作，避免「每个动作都是一个描边框」的视觉噪音。 */
+.btn-ghost {
+    padding: 6px 8px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-secondary);
+}
+.btn-ghost:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--brand-primary);
+}
 
 .btn-sm { padding: 4px 10px; font-size: 12px; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -1262,32 +1334,75 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 10px 14px;
+    gap: 10px;
+    padding: 10px 12px;
     background: var(--bg-secondary);
     border-radius: var(--radius-md);
     border: 1px solid var(--border-light);
     flex-wrap: wrap;
 }
 
-.select-wrapper { display: flex; align-items: center; gap: 8px; }
-.toolbar-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.select-wrapper { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* 窄容器下替代文字标签的位置提示（宽容器仍用文字标签） */
+.select-leading-icon { display: none; }
+.toolbar-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
 .inline-select { width: auto; min-width: 180px; }
 
 .toolbar-stats { display: flex; align-items: center; gap: 8px; }
 
+.search-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 180px;
+}
+.search-field-icon {
+    position: absolute;
+    left: 10px;
+    color: var(--text-muted);
+    pointer-events: none;
+}
+
+.toolbar-actions { display: flex; align-items: center; gap: 8px; }
+
 .toolbar-pager { display: flex; align-items: center; gap: 8px; }
+/* 上一页 / 页码 / 下一页：不加外框，靠紧凑间距与 hover 底色成组 */
+.pager-group {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.pager-group .pager-info {
+    display: flex;
+    align-items: center;
+    padding: 0 6px;
+}
+.pager-size-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
 .page-size-select { min-width: 88px; }
 .pager-info { font-size: 12px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
 
 .toolbar-search {
-    padding: 5px 10px;
+    padding: 5px 10px 5px 30px;
     border: 1px solid var(--border-light);
     border-radius: var(--radius-md);
     font-size: 12px;
     background: var(--bg-primary);
     color: var(--text-primary);
-    width: 180px;
+    width: 100%;
+    min-width: 0;
 }
 .toolbar-search:focus {
     border-color: var(--brand-primary);
@@ -1559,46 +1674,124 @@
         grid-template-columns: 1fr;
     }
 
-    /* 工具栏三组（表选择 / 统计 / 分页）竖排堆叠，组内再按需换行 */
+    /* 页签：窄容器只保留图标 + 标签，描述行让位给内容 */
+    .tab-btn__desc {
+        display: none;
+    }
+
+    /* 数据管理卡片：标题块与「刷新表」同排，避免按钮独占一行白耗 40px 高度 */
+    #admin-panel-database .card-header {
+        flex-direction: row;
+        align-items: flex-start;
+        gap: 10px;
+    }
+    #admin-panel-database .card-header > div:first-child {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+    #admin-panel-database .header-actions {
+        flex: 0 0 auto;
+    }
+
+    /* 三行控制带：① 表选择 + 操作图标 ② 搜索 ③ 翻页
+       不再套一层带底色的盒子——控件直接落在卡片上，边框只留给表单控件 */
     .db-toolbar {
-        flex-direction: column;
-        align-items: stretch;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            'table actions'
+            'search search'
+            'pager pager';
+        align-items: center;
         gap: 8px;
-        padding: 10px;
+        padding: 0;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
     }
     .select-wrapper {
+        grid-area: table;
         gap: 6px;
+        min-width: 0;
     }
-    /* 下拉框吃掉标签之外的剩余宽度，不再依赖 min-width:180px 撑开 */
-    .select-wrapper .inline-select {
+    .select-leading-icon {
+        display: block;
+        flex: 0 0 auto;
+        color: var(--text-muted);
+    }
+    /* 标签降为视觉隐藏：窄屏把 96px 让给表名，可访问名由 ThemedSelect 的 aria-label 承担 */
+    .toolbar-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+    }
+    /* 下拉框吃掉图标之外的剩余宽度，不再依赖 min-width:180px 撑开 */
+    .select-wrapper .table-select {
         flex: 1 1 auto;
         width: auto;
         min-width: 0;
     }
+
     .toolbar-stats {
-        flex-wrap: wrap;
-        gap: 6px;
-    }
-    /* 搜索框独占一行：与两个徽标 + 刷新按钮同行时会被压到 120px 以下 */
-    .toolbar-search {
-        flex: 1 1 100%;
-        width: auto;
+        grid-area: search;
         min-width: 0;
     }
-    .toolbar-pager {
-        flex-wrap: wrap;
+    /* 行数/字段数徽标在窄屏下线：行数由表格顶部信息条承担，字段数由表头列呈现 */
+    .toolbar-stats .badge {
+        display: none;
+    }
+    .search-field {
+        width: 100%;
+    }
+    .toolbar-search {
+        min-height: 40px;
+        font-size: 13px;
+    }
+
+    .toolbar-actions {
+        grid-area: actions;
+        justify-self: end;
         gap: 6px;
     }
-    /* 导出按钮先于页码信息换行（order 5 < 10），页码信息独占末行居中 */
-    .toolbar-pager .btn:last-child {
-        order: 5;
-        margin-left: auto;
+    /* 图标按钮：文字降为视觉隐藏（aria-label 保留可访问名），点击区 40px 见方 */
+    .toolbar-action {
+        position: relative;
+        width: 40px;
+        height: 40px;
+        padding: 0;
+        gap: 0;
     }
-    .toolbar-pager .pager-info {
-        order: 10;
-        flex: 1 1 100%;
-        display: flex;
-        justify-content: center;
+    /* 下拉与图标按钮统一 40px 高，同一行内不再高低错位（触屏档原本也是 40px） */
+    .select-wrapper :deep(.themed-select-trigger),
+    .toolbar-pager :deep(.themed-select-trigger) {
+        min-height: 40px;
+    }
+    .toolbar-action-text {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    .toolbar-pager {
+        grid-area: pager;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+    /* 每页条数靠右成组；英文标签过长时整组换行右对齐，不挤压翻页按钮 */
+    .pager-size-label {
+        margin-left: auto;
     }
 
     /* 行区高度封顶：避免内层滚动区吃掉整块可视高度，把工具栏挤出视野 */
@@ -1608,36 +1801,26 @@
 }
 
 @container admin-panel (max-width: 440px) {
-    /* 页签降为 2×2 网格：4×180px 在 394px 面板内需横向滚动才能点到「数据管理」，
-       且滚动条仅 4px 高、无视觉提示。两行排布换取零滚动。 */
-    .tabs-nav {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-        padding: 8px;
-        overflow: hidden;
-    }
+    /* 页签维持单行均分：图标 + 短标签已能容纳 4 项，不再降为 2×2 卡片 */
     .tab-btn {
-        min-width: 0;
-        min-height: 46px;
-        padding: 6px 8px;
-        gap: 8px;
+        min-height: 40px;
+        padding: 6px 4px;
+        gap: 4px;
     }
     .tab-btn__icon {
-        flex: 0 0 26px;
-        width: 26px;
-        height: 26px;
+        width: 15px;
+        height: 15px;
     }
     .tab-btn__label {
-        font-size: 12px;
-    }
-    .tab-btn__desc {
-        font-size: 10px;
+        font-size: 11px;
     }
 
-    /* 内边距压缩：把宽度还给数据表（18+12+18 → 14+10+14，净得 10px） */
+    /* 内边距与滚动统一由宿主 .panel-body 提供，这里只保留页签与内容的间距 */
     .admin-body {
-        padding: 10px;
+        padding: 0;
+    }
+    .tabs-nav {
+        margin: 0 0 8px;
     }
     .card {
         padding: 14px;
@@ -1645,6 +1828,24 @@
     }
     .card-subtitle {
         font-size: 11px;
+    }
+
+    /* KPI 改 2×2：4 张全宽卡片竖排会吃掉近 380px 高度 */
+    .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+    .kpi-card {
+        padding: 12px;
+        gap: 10px;
+    }
+    .kpi-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+    }
+    .kpi-value {
+        font-size: 20px;
     }
 
     /* 数据表加密度：行号列 46→30px，单元格左右留白 10→6px */
@@ -1730,6 +1931,14 @@
 }
 .btn-danger:hover {
     background: rgba(220, 53, 69, 0.26);
+}
+
+/* 极窄屏（≤368px）：4 等分后每格不足 82px（图标 15 + 间隙 4 + 五字标签 55 + 内边距 8），
+   「模型与地图」会被挤成省略号，此时去掉图标只留标签 */
+@container admin-panel (max-width: 368px) {
+    .tab-btn__icon {
+        display: none;
+    }
 }
 
 </style>

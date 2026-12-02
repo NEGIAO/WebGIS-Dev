@@ -752,7 +752,7 @@ frontend/src/
 │   │   ├── ui/
 │   │   │   ├── index.ts  # 路由与守卫
 │   │   │   ├── loading.ts  # 全局 loading 控制（文案由调用方 t('loading.*')）
-│   │   │   ├── ThemedSelect.ts  # 系统主题下拉控件逻辑（替代原生 select）
+│   │   │   ├── ThemedSelect.ts  # 系统主题下拉控件逻辑（替代原生 select；菜单 Teleport 到 body + fixed 定位，按视口空间翻转/夹取/限高）
 │   │   │   └── ThemedSelect.vue  # 系统主题下拉控件视图
 │   │   ├── url-state/
 │   │   │   ├── codec/  # 短码编解码分片
@@ -777,7 +777,7 @@ frontend/src/
 │   │   │   │   ├── ApiKeysManagementPanel.vue
 │   │   │   │   ├── ApiKeysManagementPanel.ts  # 密钥面板实例层（掩码显隐/复制/备份增删/默认 AI 配置）
 │   │   │   │   ├── ApiManagementPanel.vue
-│   │   │   │   ├── ApiManagementPanel.ts  # API 文档管理面板实例层（接口筛选与详情复制）
+│   │   │   │   ├── ApiManagementPanel.ts  # API 配额/统计面板实例层（用户配额、模型调用统计、调用日志分页排序、页签滚动定位）
 │   │   │   │   ├── FloatingAccountPanel.vue
 │   │   │   │   ├── FloatingAccountPanel.ts  # 账户面板实例层（开关/全屏、15s 轮询、会话时长递增、分页懒加载）
 │   │   │   │   └── tabs/

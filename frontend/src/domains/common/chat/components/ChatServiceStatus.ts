@@ -3,8 +3,8 @@
  * V3.7.8：移动端信息栏瘦身——默认简洁模式（仅就绪/模式徽章一行），
  * 点击展开按钮查看模型/消耗/额度/说明详情；偏好持久化到 localStorage。
  */
-import { computed, defineComponent, ref, watch, type ComputedRef, type Ref } from 'vue';
-import { ArrowLeftRight, ChevronDown, ChevronUp, Coins, Cpu, Gauge } from '@lucide/vue';
+import { computed, defineComponent, ref, watch, type Component, type ComputedRef, type Ref } from 'vue';
+import { ArrowLeftRight, Bot, ChevronDown, ChevronUp, Coins, Cpu, Gauge, KeyRound, ShieldCheck } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 
@@ -26,6 +26,8 @@ export class Instance {
     public isProxyMode: ComputedRef<boolean>;
     public modeTone: ComputedRef<string>;
     public modeLabel: ComputedRef<string>;
+    /** 路由模式图标：替代原文案内嵌 emoji，按模式返回 Lucide 组件 */
+    public modeIcon: ComputedRef<Component>;
     public modelText: ComputedRef<string>;
     public sourceLabel: ComputedRef<string>;
     public modelTitle: ComputedRef<string>;
@@ -52,6 +54,12 @@ export class Instance {
         this.modeLabel = computed(() => {
             if (props.config.isDefaultAIMode) return this.t('chat.defaultAIMode');
             return props.config.isPersonalMode ? this.t('chat.personalKeyMode') : this.t('chat.backendProxy');
+        });
+
+        this.modeIcon = computed(() => {
+            if (props.config.isDefaultAIMode) return Bot;
+            if (props.config.isPersonalMode) return KeyRound;
+            return ShieldCheck;
         });
 
         this.modelText = computed(() => props.config.modelName || this.t('chat.notConfigured'));
@@ -114,11 +122,14 @@ export default defineComponent({
     name: 'ChatServiceStatus',
     components: {
         ArrowLeftRight,
+        Bot,
         ChevronDown,
         ChevronUp,
         Coins,
         Cpu,
         Gauge,
+        KeyRound,
+        ShieldCheck,
     },
     props: {
         config: { type: Object, required: true },

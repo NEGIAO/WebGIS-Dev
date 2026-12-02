@@ -102,7 +102,7 @@ export function createAnalysisRuntime({
         if (controlId === 'visEnabled') {
             if (value) {
                 syncParams(ensureVisibility(), VIS_PARAM_MAP, params);
-                onStateChange({ statusText: '通视：点击「📍 地图选点」设置观察点' });
+                onStateChange({ statusText: '通视：点击「地图选点」设置观察点' });
             } else if (visibility) {
                 visibility.destroy();
                 visibility = null;
@@ -112,7 +112,7 @@ export function createAnalysisRuntime({
         if (controlId === 'limitEnabled') {
             if (value) {
                 syncParams(ensureHeightLimit(), LIMIT_PARAM_MAP, params);
-                onStateChange({ statusText: '限高：「📦 自动框选」或「✍️ 手绘区域」开始分析' });
+                onStateChange({ statusText: '限高：「自动框选」或「手绘区域」开始分析' });
             } else if (heightLimit) {
                 heightLimit.destroy();
                 heightLimit = null;

@@ -12,7 +12,8 @@
                 :class="{ active: activeTab === tab.id }"
                 :aria-selected="activeTab === tab.id"
                 :aria-controls="`api-panel-${tab.id}`"
-                @click="selectTab(tab.id)"
+                :title="tab.desc ? `${tab.label} · ${tab.desc}` : tab.label"
+                @click="selectTabAndReveal(tab.id, $event)"
             >
                 <component :is="tab.icon" class="tab-btn__icon" :size="18" aria-hidden="true" />
                 <span class="tab-btn__body">
@@ -35,12 +36,20 @@
                 <div class="panel-header">
                     <h2>用户配额消耗统计</h2>
                     <div class="filter-controls">
-                        <input
-                            v-model="userStatsSearch"
-                            type="text"
-                            placeholder="搜索用户名..."
-                        />
-                        <label>统计天数：</label>
+                        <div class="search-field">
+                            <SearchIcon
+                                class="search-field-icon"
+                                :size="14"
+                                aria-hidden="true"
+                            />
+                            <input
+                                v-model="userStatsSearch"
+                                type="text"
+                                placeholder="搜索用户名"
+                                aria-label="搜索用户名"
+                            />
+                        </div>
+                        <span class="filter-label">统计天数</span>
                         <ThemedSelect
                             v-model="userStatsFilter.days"
                             :options="dayFilterOptions"
@@ -123,7 +132,7 @@
                 <div class="panel-header">
                     <h2>模型调用统计</h2>
                     <div class="filter-controls">
-                        <label>统计天数：</label>
+                        <span class="filter-label">统计天数</span>
                         <ThemedSelect
                             v-model="endpointStatsFilter.days"
                             :options="dayFilterOptions"
@@ -207,18 +216,34 @@
                 <div class="panel-header">
                     <h2>API 调用日志</h2>
                     <div class="filter-controls">
-                        <input
-                            v-model="logsFilter.username"
-                            type="text"
-                            placeholder="按用户名过滤..."
-                            @change="loadLogs"
-                        />
-                        <input
-                            v-model="logsFilter.endpoint"
-                            type="text"
-                            placeholder="按 API 端点过滤..."
-                            @change="loadLogs"
-                        />
+                        <div class="search-field">
+                            <SearchIcon
+                                class="search-field-icon"
+                                :size="14"
+                                aria-hidden="true"
+                            />
+                            <input
+                                v-model="logsFilter.username"
+                                type="text"
+                                placeholder="按用户名过滤"
+                                aria-label="按用户名过滤"
+                                @change="loadLogs"
+                            />
+                        </div>
+                        <div class="search-field">
+                            <SearchIcon
+                                class="search-field-icon"
+                                :size="14"
+                                aria-hidden="true"
+                            />
+                            <input
+                                v-model="logsFilter.endpoint"
+                                type="text"
+                                placeholder="按端点过滤"
+                                aria-label="按 API 端点过滤"
+                                @change="loadLogs"
+                            />
+                        </div>
                         <ThemedSelect
                             v-model="logsFilter.days"
                             :options="dayFilterOptions"
@@ -458,155 +483,113 @@
     max-width: 100%;
     box-sizing: border-box;
     color: var(--acc-text-strong, #214a31);
+    /* 用户中心是弹窗面板：视口宽 ≠ 面板宽，尺寸档必须用容器查询而非 @media，
+       否则「宽视口 + 窄面板」时窄屏规则不触发，5 段页签被等分压成「配…」 */
+    container-type: inline-size;
+    container-name: api-panel;
 }
 
 .management-header {
     display: none;
 }
 
-/* Tabs Navigation */
+/* Tabs Navigation —— 与用户中心管理面板同款分段控件：
+   白底浮层 + 品牌色浅底胶囊选中态，去渐变 / 去阴影 / 去下划线指示条 */
 .tabs-nav {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(148px, 1fr));
-    gap: 10px;
-    margin-bottom: 22px;
-    padding: 10px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.14);
-    border-radius: 20px;
-    background:
-        linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.48)),
-        radial-gradient(circle at 10% 0%, rgba(var(--brand-primary-rgb), 0.12), transparent 34%);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.72),
-        0 14px 34px rgba(49, 111, 69, 0.08);
+    display: flex;
+    gap: 4px;
+    margin-bottom: 16px;
+    padding: 4px;
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-float);
+    /* 5 个页签在窄面板放不下：按内容宽度排布并横向滚动，
+       不做等分压缩（会把「模型调用统计」挤成省略号或孤字折行） */
     overflow-x: auto;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(var(--brand-primary-rgb), 0.26) transparent;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    scroll-behavior: smooth;
 }
 
 .tabs-nav::-webkit-scrollbar {
-    height: 6px;
-}
-
-.tabs-nav::-webkit-scrollbar-thumb {
-    background: rgba(var(--brand-primary-rgb), 0.25);
-    border-radius: 999px;
+    height: 0;
 }
 
 .tab-btn {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-width: 0;
-    min-height: 64px;
-    padding: 11px 12px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.1);
-    border-radius: 16px;
-    background: rgba(255, 255, 255, 0.54);
-    color: var(--acc-text-soft, #5d7f6a);
+    justify-content: center;
+    gap: 6px;
+    /* 一条规则兼顾两种宽度：
+       · 轨道有余量 → 按 grow 铺满（否则 5 段挤在左侧、右边空一大片）
+       · 轨道放不下 → min-width: max-content 兜底，标签永不截断，改由轨道横向滚动 */
+    flex: 1 1 auto;
+    min-width: max-content;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: calc(var(--radius-lg) - 4px);
+    background: transparent;
+    color: var(--text-secondary);
     cursor: pointer;
+    white-space: nowrap;
     text-align: left;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.66);
-    transition:
-        color 0.22s ease,
-        background 0.22s ease,
-        border-color 0.22s ease,
-        box-shadow 0.22s ease,
-        transform 0.22s ease;
-}
-
-.tab-btn::after {
-    content: '';
-    position: absolute;
-    inset: auto 14px 8px;
-    height: 3px;
-    border-radius: 999px;
-    background: linear-gradient(90deg, var(--brand-primary-light), var(--brand-primary));
-    opacity: 0;
-    transform: scaleX(0.45);
-
-    transition: opacity 0.22s ease, transform 0.22s ease;
+    transition: background 0.18s ease, color 0.18s ease;
 }
 
 .tab-btn:hover {
-    color: var(--acc-text-main, #2c5f3e);
-    background: rgba(255, 255, 255, 0.82);
-    border-color: rgba(var(--brand-primary-rgb), 0.22);
-    transform: translateY(-1px);
-    box-shadow: 0 10px 24px rgba(49, 111, 69, 0.1);
+    color: var(--text-primary);
+    background: var(--bg-hover);
 }
 
 .tab-btn.active {
-    color: var(--acc-text-strong, #214a31);
-    background:
-        linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(241, 250, 244, 0.92)),
-        radial-gradient(circle at 20% 0%, rgba(var(--brand-primary-rgb), 0.18), transparent 48%);
-    border-color: rgba(var(--brand-primary-rgb), 0.32);
-    box-shadow:
-        0 12px 28px rgba(58, 129, 76, 0.16),
-        inset 0 1px 0 rgba(255, 255, 255, 0.86);
-    transform: translateY(-1px);
-}
-
-.tab-btn.active::after {
-    opacity: 1;
-    transform: scaleX(1);
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
 }
 
 .tab-btn:focus-visible {
     outline: 2px solid var(--brand-primary);
-    outline-offset: 3px;
+    outline-offset: 2px;
 }
 
 .tab-btn__icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: 0 0 34px;
-    width: 34px;
-    height: 34px;
-    border-radius: 12px;
-    background: rgba(var(--brand-primary-rgb), 0.09);
-    font-size: 17px;
-    box-shadow: inset 0 0 0 1px rgba(var(--brand-primary-rgb), 0.08);
-}
-
-.tab-btn.active .tab-btn__icon {
-    background: linear-gradient(135deg, var(--brand-primary-light), var(--brand-primary));
-    box-shadow: 0 8px 18px rgba(58, 129, 76, 0.22);
+    flex: 0 0 auto;
+    color: currentColor;
 }
 
 .tab-btn__body {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
     min-width: 0;
 }
 
 .tab-btn__label {
     overflow: hidden;
     color: inherit;
-    font-size: 13px;
-    font-weight: 800;
-    line-height: 1.15;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .tab-btn__desc {
     overflow: hidden;
-    color: var(--acc-text-soft, #5d7f6a);
-    font-size: 11px;
+    color: var(--text-muted);
+    font-size: 10px;
     font-weight: 500;
     line-height: 1.2;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.tab-btn.active .tab-btn__desc {
-    color: var(--acc-text-main, #2c5f3e);
-}
 
 /* Tab Content */
 .tabs-content {
@@ -624,74 +607,105 @@
     box-sizing: border-box;
 }
 
+/* 面板头部：标题 + 右侧筛选条，统一 40px 控件高度与发丝线描边 */
 .panel-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 16px;
-    margin-bottom: 16px;
+    gap: 12px;
+    margin-bottom: 14px;
     min-width: 0;
+    flex-wrap: wrap;
 }
 
 .panel-header h2 {
     margin: 0;
-    font-size: 16px;
-    color: var(--acc-text-strong, #214a31);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    color: var(--text-primary);
     min-width: 0;
 }
 
 .filter-controls {
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     flex-wrap: wrap;
     min-width: 0;
 }
 
-.filter-controls label {
-    font-weight: 500;
-    color: var(--acc-text-main, #2c5f3e);
-    font-size: 13px;
+.filter-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+/* 带图标的搜索框：图标绝对定位，输入框左侧留 30px */
+.search-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 0 1 200px;
+    min-width: 0;
+}
+
+.search-field-icon {
+    position: absolute;
+    left: 10px;
+    color: var(--text-muted);
+    pointer-events: none;
 }
 
 .filter-controls select,
 .filter-controls input {
+    width: 100%;
+    min-height: 40px;
     min-width: 0;
-    padding: 6px 12px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.3);
+    padding: 8px 12px;
+    border: 1px solid var(--border-light);
     border-radius: 8px;
     font-size: 13px;
-    background: rgba(255, 255, 255, 0.9);
+    background: var(--bg-primary);
     color: var(--text-primary);
     outline: none;
     box-sizing: border-box;
 
-    transition: border-color 0.2s;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.filter-controls .search-field input {
+    padding-left: 30px;
+}
+
+/* 下拉与输入框、按钮同高（触屏档 ThemedSelect 自带 40px，此处补齐桌面档） */
+.filter-controls :deep(.themed-select-trigger) {
+    min-height: 40px;
 }
 
 .filter-controls select:focus,
 .filter-controls input:focus {
-    border-color: var(--brand-primary-light);
-    box-shadow: 0 0 0 3px rgba(89, 182, 106, 0.15);
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.12);
 }
 
 .btn-refresh {
-    padding: 6px 16px;
-    background: linear-gradient(135deg, var(--brand-primary-light) 0%, var(--brand-primary) 100%);
-    color: white;
+    min-height: 40px;
+    padding: 8px 16px;
+    background: var(--brand-primary);
+    color: var(--text-on-brand);
     border: none;
     border-radius: 8px;
     cursor: pointer;
-    font-weight: 500;
+    font-weight: 600;
     font-size: 13px;
 
-    transition: background 0.3s ease, border-radius 0.3s ease, box-shadow 0.3s ease, color 0.3s ease, font-size 0.3s ease, font-weight 0.3s ease, padding 0.3s ease;
-    box-shadow: 0 2px 6px rgba(58, 129, 76, 0.2);
+    transition: background 0.18s ease;
 }
 
 .btn-refresh:hover {
-    background: linear-gradient(135deg, var(--brand-primary-lighter) 0%, var(--brand-accent) 100%);
-    transform: translateY(-1px);
+    background: var(--brand-primary-dark);
 }
 
 /* Data Table */
@@ -1079,42 +1093,24 @@
     margin-top: 12px;
 }
 
-@media (max-width: 768px) {
+@container api-panel (max-width: 768px) {
     .tabs-nav {
-        grid-template-columns: repeat(5, minmax(132px, 1fr));
-        gap: 8px;
-        margin-bottom: 14px;
-        padding: 8px;
-        border-radius: 16px;
-        -webkit-overflow-scrolling: touch;
+        margin-bottom: 12px;
     }
 
     .tab-btn {
-        min-height: 54px;
-        gap: 8px;
-        padding: 9px 10px;
-        border-radius: 14px;
+        min-height: 40px;
+        gap: 5px;
+        padding: 7px 10px;
     }
 
-    .tab-btn::after {
-        inset: auto 12px 6px;
-        height: 2px;
-    }
-
-    .tab-btn__icon {
-        flex-basis: 30px;
-        width: 30px;
-        height: 30px;
-        border-radius: 10px;
-        font-size: 15px;
+    /* 描述行在窄屏隐藏；图标 + 标签保持单行，靠横向滚动容纳 5 项 */
+    .tab-btn__desc {
+        display: none;
     }
 
     .tab-btn__label {
         font-size: 12px;
-    }
-
-    .tab-btn__desc {
-        font-size: 10px;
     }
 
     .tab-panel {
@@ -1133,8 +1129,9 @@
         gap: 8px;
     }
 
-    .filter-controls label {
-        width: 100%;
+    /* 搜索框在窄屏吃掉剩余宽度，与「统计天数 + 下拉」同排 */
+    .search-field {
+        flex: 1 1 140px;
     }
 
     .filter-controls select,
@@ -1184,30 +1181,17 @@
     }
 }
 
-@media (max-width: 560px) {
-    .tabs-nav {
-        grid-template-columns: repeat(5, minmax(112px, 1fr));
-        padding: 7px;
-    }
-
+@container api-panel (max-width: 360px) {
     .tab-btn {
-        min-height: 46px;
-        padding: 8px;
+        padding: 7px 8px;
     }
 
-    .tab-btn__icon {
-        flex-basis: 28px;
-        width: 28px;
-        height: 28px;
-        font-size: 14px;
-    }
-
-    .tab-btn__desc {
-        display: none;
+    .tab-btn__label {
+        font-size: 11px;
     }
 }
 
-@media (max-width: 480px) {
+@container api-panel (max-width: 480px) {
     .tab-panel {
         padding: 12px;
     }

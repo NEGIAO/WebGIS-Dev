@@ -22,7 +22,7 @@ import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import Feature from 'ol/Feature';
 import { Fill, Stroke, Style } from 'ol/style';
-import { Crosshair, Eraser, Eye } from '@lucide/vue';
+import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye } from '@lucide/vue';
 import { formatCoordinateValue } from '@common/map-view/coordinateFormatter';
 import { useLocale } from '@common/app/useLocale';
 
@@ -54,6 +54,8 @@ export type ExtentPickerProps = ExtractPropTypes<typeof propDefine>;
 export default defineComponent({
     name: 'ExtentPicker',
     components: {
+        BoxSelect,
+        CircleCheck,
         Crosshair,
         Eraser,
         Eye,

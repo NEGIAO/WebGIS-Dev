@@ -375,8 +375,8 @@ export function createChatSession() {
         messages.value.forEach((m) => {
             if (m.isToolStatus) {
                 const items = (m.toolCalls || []).map((tc: any) => {
-                    const mark = tc.status === 'success' ? '✅' : tc.status === 'error' ? '❌' : '⏳';
-                    return `> - ${mark} ${tc.label}${tc.message ? `：${tc.message}` : ''}`;
+                    const state = tc.status === 'success' ? '成功' : tc.status === 'error' ? '失败' : '进行中';
+                    return `> - ${tc.label}（${state}）${tc.message ? `：${tc.message}` : ''}`;
                 });
                 lines.push('> 工具调用', ...items, '');
                 return;
@@ -385,7 +385,7 @@ export function createChatSession() {
                 .replace(/<think>[\s\S]*?<\/think>/g, '')
                 .trim();
             if (!content) return;
-            const who = m.role === 'user' ? '🙋 用户' : '🤖 AI 助手';
+            const who = m.role === 'user' ? '用户' : 'AI 助手';
             const time = m.time ? ` · ${new Date(m.time).toLocaleString()}` : '';
             lines.push(`## ${who}${time}`, '', content, '');
         });

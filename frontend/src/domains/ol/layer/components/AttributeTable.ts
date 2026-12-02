@@ -5,6 +5,7 @@
  *          `readonly` 为 true 时禁止改值与删要素（3D 实体无回写通道，避免假成功）。
  */
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type ExtractPropTypes, type SetupContext } from 'vue';
+import { Check } from '@lucide/vue';
 import { useAttrStore, type AttrRow } from '@/stores';
 import { buildAttributeCsv, buildCsvFilename, downloadCsv } from '@ol/utils/attributeTableCsv';
 import { useLocale } from '@common/app/useLocale';
@@ -37,6 +38,8 @@ const ACTIONS_COL_WIDTH = 88;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'AttributeTable',
+	// 模板中以标签形式使用的图标组件（<script src> 下无编译期自动注入）
+	components: { Check },
 	props: propDefine,
 	emits: ['focus-feature', 'highlight-feature', 'cell-edit', 'delete-feature'],
 	setup(props, ctx) {

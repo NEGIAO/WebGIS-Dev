@@ -245,7 +245,7 @@ function buildDescription(snapshot: any) {
     const base = t('cesium.module.routeFly.description');
     // 错误优先展示（导入失败/无路线等），4 秒后自动清除
     if (snapshot.errorText) {
-        return `${base}｜⚠ ${snapshot.errorText}`;
+        return `${base}｜${snapshot.errorText}`;
     }
     const stats = [];
     if (snapshot.pointCount > 0) {

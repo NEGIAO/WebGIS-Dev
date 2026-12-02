@@ -4,7 +4,7 @@
  * 说    明：视图层逻辑入口。密钥状态加载、掩码显隐、备份增删、默认 AI 配置编辑。
  */
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
-import { AlertTriangle } from '@lucide/vue';
+import { AlertTriangle, Bot, CheckCircle2, Globe2, KeyRound, MapPinned, RefreshCcw, Settings2, Snowflake } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { formatDateTime } from '@common/utils/datetime';
@@ -46,7 +46,7 @@ function emptyKeyValues() {
 // 三、组件注册入口
 export default defineComponent({
 	name: 'ApiKeysManagementPanel',
-	components: { AlertTriangle },
+	components: { AlertTriangle, Bot, CheckCircle2, Globe2, KeyRound, MapPinned, RefreshCcw, Settings2, Snowflake },
 	props: propDefine,
 	emits: [],
 	setup(props, ctx) {

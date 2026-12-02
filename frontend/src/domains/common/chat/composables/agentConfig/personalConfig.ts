@@ -78,7 +78,7 @@ export function createPersonalConfigMethods(
                     const data = response?.data || response || {};
                     models = Array.isArray(data?.models) ? data.models : [];
                     config.modelLoadHint = models.length
-                        ? `✅ 已加载 ${models.length} 个模型（默认 AI 模式）`
+                        ? `已加载 ${models.length} 个模型（默认 AI 模式）`
                         : '未从默认 AI 上游返回可用模型，请检查管理员配置的 Base URL / API Key。';
 
                     // 恢复该模式下用户已保存的模型选择（仅当它在上游列表内，避免跨模式误用），
@@ -101,7 +101,7 @@ export function createPersonalConfigMethods(
                     const data = response?.data || response || {};
                     models = Array.isArray(data?.models) ? data.models : [];
                     config.modelLoadHint = models.length
-                        ? `✅ 已加载 ${models.length} 个模型（个人 Key 模式）`
+                        ? `已加载 ${models.length} 个模型（个人 Key 模式）`
                         : '未从上游返回可用模型，请检查 Base URL / API Key 是否正确。';
                 } else {
                     const overrideOptions: Record<string, any> = {};
@@ -126,7 +126,7 @@ export function createPersonalConfigMethods(
                             config.modelLoadHint += `（${data.fallback_reason}）`;
                         }
                     } else {
-                        config.modelLoadHint = `✅ 已加载 ${models.length} 个模型`;
+                        config.modelLoadHint = `已加载 ${models.length} 个模型`;
                     }
                 }
 
@@ -173,7 +173,7 @@ export function createPersonalConfigMethods(
                     }
                 }
             } catch (error: unknown) {
-                config.modelLoadHint = `❌ 加载模型列表失败: ${(error as { message?: string })?.message || String(error)}`;
+                config.modelLoadHint = `加载模型列表失败: ${(error as { message?: string })?.message || String(error)}`;
                 config.configuredModels = [];
                 config.upstreamModels = [];
 

@@ -6,6 +6,51 @@
 
 ## 版本记录
 
+### V3.7.22 (2026-12-02) — 文档体系重构 + 全站 emoji 图标化 + 用户中心视觉与弹层修复（L2）
+
+> **版本归并说明**：按用户明确指令，本批暂存区所有改动（内部迭代号 V3.7.22–V3.7.27 共 6 个）统一归并为唯一版本 **V3.7.22**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。
+>
+> 日志：[README 重构](../LLM_record/26-12/2026-12-01/2026-12-01-readme-restructure.md) · [关联文档同步](../LLM_record/26-12/2026-12-01/2026-12-01-linked-docs-sync.md) · [zh-CN 图标化](../LLM_record/26-12/2026-12-02/2026-12-02-zh-cn-emoji-to-lucide-icons.md) · [en-US 与天气图标](../LLM_record/26-12/2026-12-02/2026-12-02-emoji-sweep-en-us-and-icons.md) · [ThemedSelect 弹层](../LLM_record/26-12/2026-12-02/2026-12-02-themed-select-teleport-fix.md) · [管理后台视觉](../LLM_record/26-12/2026-12-02/2026-12-02-weather-icon-and-admin-ui-polish.md) · [管理后台布局](../LLM_record/26-12/2026-12-02/2026-12-02-admin-panel-visual-refresh.md)
+
+#### 一、文档体系重构（README / 英文版 / 关联文档）
+
+1. **根 README 信息架构重构**：删除首屏 9 枚技术徽章与 7 项 51.la 指标，改为「标题 + 一句话定位 + 在线演示 / 快速开始 / 文档导航」开场；4 张能力表（31 行）压缩为「特别之处」5 条 + 模块全景 3 行；30 项目录改「按意图导航」8 行；架构 Mermaid 图与 API / 域名表改为指向 `Docs/Architecture/` 既有权威文件，消除半复制；约 650 行 → 242 行，30 个 `Docs/` 相对链接逐条验证存在。
+2. **英文 README 重写**：`Docs/README_EN.md` 原停留 V3.6.42（2026-11-07），落后 20+ 版本；按中文版结构与代码事实完整重写，597 → 274 行，技术栈徽章、能力描述、功能预览、已知限制、版本演进全部对齐，31 个 Docs 相对链接验证有效。
+3. **后端说明文档纠错**：`backend/README.md` 原声称含 Google 瓦片代理、通用 `/proxy/*`、GCJ-02 纠偏与 `/api/download/*` 四处已迁出能力；据 `backend/api/` 实际路由核实后重写能力清单为 15 组 `/api/*`，历史 API 示例以 HTML 注释保留追溯，第 7 节「裸 uvicorn」改为 Docker 运行。
+4. **前端说明文档纠错**：`frontend/README.md` 的 Node 18+ → 20 LTS+、npm 9+ → 10+、AI 助手「三层降级」→ 三种 Key 模式；中英文「八大功能架构」措辞统一为「架构文档」。
+5. **Guide 文档纠错**：`faq.md` 技术栈据 `package.json` / `pyproject.toml` 全量更新（Vite 8.3 / OL 10.11 / Cesium 1.146 / Vue 3.5.44 / Rapier 0.21 等），Q&A 中「直接运行 Uvicorn」「导入格式」修正；`handover.md` 基线版本 V3.4.46 硬编码改为指向根 README 的 SSOT 写法。
+6. **架构文档 SSOT 修正**：`Architecture/agent-capability-system.md` 硬编码「现行版本 V3.7.17」改为指向根 README 项目简介行，与其余架构文档一致。
+
+#### 二、全站 emoji 图标化（zh-CN → en-US → 硬编码与模板符号）
+
+7. **zh-CN 文案去 emoji（30 处）**：`zh-CN/{ui,misc,search-shell,cesium-basic,admin}.ts` 装饰性 emoji 全部清理为纯文本；箭头 / 掩码点 / 勾选符等非 emoji 符号保留。
+8. **zh-CN 消费点补 Lucide 图标**：`ChatServiceStatus` 模式徽章按路由模式渲染 `Bot / KeyRound / ShieldCheck`；`ExtentPicker` 与 `CesiumExtentPicker` 框选提示补 `BoxSelect / CircleCheck`；`TOCPanel` 上传提示补 `AlertTriangle / Info`、扫描态 `⏳ → Loader2`（新增 `toc-spin`）；`ApiKeysManagementPanel` 标题、5 张密钥卡、3 个区块标题及默认 AI 状态补 9 类图标。
+9. **en-US 文案去 emoji（28 处）**：`locales/en-US/{admin,cesium-basic,misc,search-shell,ui}.ts` 清理 19 类 emoji；API 密钥等消费点图标由组件侧渲染，文案去 emoji 即自动获得图标。
+10. **硬编码 UI 字符串（12 处）**：聊天编排完成 / 重复调用中止 / 步数上限提示、Agent 模型加载提示、路由配置提示、Cesium 通视与限高状态文案、路线错误行；Markdown 导出把状态符改为「成功 / 失败 / 进行中」文字。
+11. **模板符号 → Lucide（8 处）**：罗盘释义面板 `✕ → X`、`⬛ → Moon`、`✦ → Sparkles`；属性表列头 `✓ → Check`。
+12. **后端与脚本**：`email_service.py` 邮件模板去掉标题 `🌍` 与有效期提示 `⏰`；`fetch_wayback_layers.{js,py}` 与 `CheckConfigRegistry.py` 的控制台输出去 emoji（邮件客户端与终端字体回退差异最大）。
+13. **保留项**：注释内 emoji、八卦卦象字符（`☷☳☲☱☰☴☵☶`）、箭头与勾选符等非 emoji 符号不改；Cesium lil-gui 按钮标签等无插槽的纯文本场景仅去 emoji，不臆造渲染能力。
+
+#### 三、天气图标改为 Vue Component
+
+14. **string → Component**：`WEATHER_ICON_MAP` 改为 `Record<string, Component>`（18 项映射 Sun / CloudSun / CloudRain / CloudSnow / CloudFog / Wind / Tornado 等），新增 `DEFAULT_WEATHER_ICON` 与 `RAIN_FOCUS_ICONS`；`weatherIcon` prop 改 `PropType<Component>`；实况卡片、降雨聚焦、7 日预报三处渲染改 `<component :is>`；`weather.liveCurrent` 中英双语去掉 `{icon}` 占位。
+15. **文本插值泄漏修复**：`WeatherLiveCards.vue` 的 `{{ hit.icon }}` 仍按字符串插值，页面直接输出 `(props, { slots }) => h(Icon, …)` 函数源码；改为 `<component :is="hit.icon" :size="12" />`，并补 inline-flex 对齐与 svg 不收缩。
+
+#### 四、用户中心与共享控件
+
+16. **ThemedSelect 弹层裁切修复**：菜单由组件内 `position: absolute` 改为 `<Teleport to="body">` + `position: fixed`，按触发按钮 rect 计算坐标；下方空间不足时翻转到上方，左右夹取到视口内，首帧先落估算坐标避免闪烁；外部点击判定同时排除触发根与 Teleport 菜单；`scroll` / `resize` 捕获阶段跟随重定位（菜单自身滚动除外）；`z-index: 10000`（高于全屏用户中心 5001），补 `overscroll-behavior: contain`。
+17. **弹层高度自适应**：渲染后按真实内容高度（`scrollHeight`，不受 `max-height` 截断）精修坐标；视口过矮时把菜单高度压到可用空间内并选空间更大的一侧——否则夹取 `top` 会把菜单顶回触发按钮上方形成遮挡。
+18. **管理后台视觉重构**：页签改单行分段控件（白底 + `--shadow-float`，选中态品牌色浅底胶囊）；KPI 由 `minmax(210px)` 竖排改 2×2（`minmax(160px)`）；`.section-box` / `.env-grid` 去嵌套盒子改「小标题 + 发丝线 + 分隔线列表」；卡片去常驻描边改 16px 圆角 + `--shadow-float` + hover 抬升；`admin-body` 加极淡品牌顶光 + 浅灰底；表单控件统一 40px 高 / 8px 圆角。
+19. **API 管理页签同源改造**：5 个页签由「渐变卡片 + `::after` 指示条 + `repeat(5, minmax(148px,1fr))`」改为同款分段控件，布局改 `flex: 1 1 auto` + `min-width: max-content` + 轨道横向滚动（390px 约 3.7 项可见，被截断项即滚动提示）；新增 `selectTabAndReveal()` 让选中项自动滚入视野；页签补 `title` 供桌面悬停查看全名。
+20. **容器查询替代视口断点**：`.api-management-container` 加 `container-type: inline-size` + `container-name: api-panel`，三处 `@media` 改 `@container api-panel`——用户中心是弹窗面板，视口宽 ≠ 面板宽，原断点在「宽视口 + 窄面板」时不触发，5 段被等分压成「配…」。
+21. **面板头部与筛选条**：`.panel-header` 标题降至 15px/700；搜索框改带 Lucide `Search` 图标的 `.search-field`；输入框与 ThemedSelect 统一 40px 高 / 8px 圆角 / `--border-light` 描边 + 品牌聚焦环；`<label>统计天数：</label>` 改 `.filter-label` 并去全角冒号；`.btn-refresh` 去渐变改品牌实色；配额 / 模型统计 / 调用日志三个页签共用同一套规则。
+22. **数据管理工具栏三行控制带**：窄容器按「表选择 + 操作图标 / 搜索 / 翻页」三行网格排布，文字降为视觉隐藏（`aria-label` 保留可访问名），点击区 40px 见方；导出按钮由翻页组移入操作组；翻页三段合为分段控件。
+23. **滚动归属统一**：`.admin-layout` 由 `height: 100%` + `overflow: hidden` 改为 `height: auto` + `min-height: 100%` + `overflow: visible`，`.admin-body` 去自建滚动与内边距，滚动统一交给宿主 `.panel-body`；`FloatingAccountPanel` 的 `.panel-body` 内边距 16/18 → 10/10。
+24. **页签常驻修复**：滚动改由宿主承担后页签会随内容滚出视野，长表格 / 长配置页失去唯一导航入口；`.tabs-nav` 补 `position: sticky` + `top: 0`，恢复重构前「页签常驻」的可达性。
+25. **触屏基线**：新增图标均写入 `@media (pointer: coarse)` glyph 放大档；触屏下禁用卡片 hover 粘滞抬升，避免点击后长期处于浮起态。
+
+**验证**：`vue-tsc --noEmit` 0 错误；`eslint` 0 error；`vite build` 通过；结构树门禁 781/781、配置登记门禁 B1–B4 / F1–F3 全绿；平台红线自查无命中。实机验证待用户确认天气面板、用户中心各页签与下拉弹层。
+
 ### V3.7.21 (2026-12-01) — 五级行政区划扩展 + 标注链路架构收敛 + 图层几何量算（L3）
 
 > **版本归并说明**：按用户明确指令，本批暂存区所有改动（内部迭代号 V3.7.21–V3.7.28 共 8 个）统一归并为唯一版本 **V3.7.21**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。

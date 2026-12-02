@@ -2,7 +2,7 @@
 
 > 基于 Vue 3 + Vite + OpenLayers + Cesium 的专业级 WebGIS 前端工程
 
-> 🧭 **文档导航**：项目总览见 [根 README](../README.md) · 完整版本历史见 [更新日志 CHANGELOG](../Docs/Guide/CHANGELOG.md) · 八大功能架构见 [Docs/Architecture/](../Docs/Architecture/) · 开发约定见 [dev-conventions.md](../Docs/Guide/dev-conventions.md)
+> 🧭 **文档导航**：项目总览见 [根 README](../README.md) · 完整版本历史见 [CHANGELOG](../Docs/Guide/CHANGELOG.md) · 架构文档见 [Docs/Architecture/](../Docs/Architecture/) · 开发约定见 [dev-conventions.md](../Docs/Guide/dev-conventions.md)
 
 ---
 
@@ -26,7 +26,7 @@
 - 🎨 **可视化**：热力图、等高线、3D 要素、电影级效果（HDR/FXAA/HBAO/体积云/大气散射）
 - 🔍 **交互**：富绘制（点/线/面/矩形/椭圆/圆/箭头/风向/军标 + 选择编辑）、测量、路线规划、地点搜索、卷帘分析
 - 🌤️ **天气**：实时天气 + 趋势预报（ECharts 容器查询自适应）
-- 🤖 **AI 助手**：LLM 集成地理问答，支持 Function Calling（三层降级）
+- 🤖 **AI 助手**：LLM 集成地理问答，支持 Function Calling（管理员 Key / 个人 Key / 后端代理三种模式）
 - 🧭 **风水罗盘**：HUD 模式 + 传统模式，5 种主题，宫位解释系统
 - ⚡ **性能**：ESM 分包、动态加载、30-50% 首屏加速
 
@@ -36,8 +36,8 @@
 
 ### 环境要求
 
-- Node.js 18+
-- npm 9+
+- Node.js 20 LTS+（Vite 8 要求 `^20.19.0 || >=22.12.0`）
+- npm 10+
 
 ### 安装与运行
 

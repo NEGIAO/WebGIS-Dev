@@ -1,7 +1,12 @@
 <template>
     <div class="api-keys-container">
         <div class="keys-header">
-            <h2>{{ t('apiKeys.title') }}</h2>
+            <h2>
+                <KeyRound
+                    :size="20"
+                    aria-hidden="true"
+                />{{ t('apiKeys.title') }}
+            </h2>
             <p class="subtitle">{{ t('apiKeys.subtitle') }}</p>
             <p class="subtitle layer-note">{{ t('apiKeys.keyNote') }}</p>
         </div>
@@ -14,7 +19,12 @@
             <div v-else class="keys-grid">
                 <div class="key-card">
                     <div class="key-header">
-                        <h3>{{ t('apiKeys.amapKey') }}</h3>
+                        <h3>
+                            <MapPinned
+                                :size="16"
+                                aria-hidden="true"
+                            />{{ t('apiKeys.amapKey') }}
+                        </h3>
                         <span :class="['status-badge', keysStatus.amap_key?.is_set ? 'set' : 'unset']">
                             {{ keysStatus.amap_key?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
                         </span>
@@ -78,7 +88,12 @@
 
                 <div class="key-card">
                     <div class="key-header">
-                        <h3>{{ t('apiKeys.agentKey') }}</h3>
+                        <h3>
+                            <Bot
+                                :size="16"
+                                aria-hidden="true"
+                            />{{ t('apiKeys.agentKey') }}
+                        </h3>
                         <span :class="['status-badge', keysStatus.agent_api_key?.is_set ? 'set' : 'unset']">
                             {{ keysStatus.agent_api_key?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
                         </span>
@@ -134,7 +149,12 @@
 
                 <div class="key-card">
                     <div class="key-header">
-                        <h3>{{ t('apiKeys.tiandituKey') }}</h3>
+                        <h3>
+                            <Globe2
+                                :size="16"
+                                aria-hidden="true"
+                            />{{ t('apiKeys.tiandituKey') }}
+                        </h3>
                         <span :class="['status-badge', keysStatus.tianditu_tk?.is_set ? 'set' : 'unset']">
                             {{ keysStatus.tianditu_tk?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
                         </span>
@@ -190,7 +210,12 @@
 
                 <div class="key-card">
                     <div class="key-header">
-                        <h3>{{ t('apiKeys.ovitalKey') }}</h3>
+                        <h3>
+                            <KeyRound
+                                :size="16"
+                                aria-hidden="true"
+                            />{{ t('apiKeys.ovitalKey') }}
+                        </h3>
                         <span :class="['status-badge', keysStatus.ovital_tdtkey?.is_set ? 'set' : 'unset']">
                             {{ keysStatus.ovital_tdtkey?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
                         </span>
@@ -246,7 +271,12 @@
 
                 <div class="key-card">
                     <div class="key-header">
-                        <h3>{{ t('apiKeys.cesiumKey') }}</h3>
+                        <h3>
+                            <Snowflake
+                                :size="16"
+                                aria-hidden="true"
+                            />{{ t('apiKeys.cesiumKey') }}
+                        </h3>
                         <span :class="['status-badge', keysStatus.cesium_ion_token?.is_set ? 'set' : 'unset']">
                             {{ keysStatus.cesium_ion_token?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
                         </span>
@@ -303,7 +333,12 @@
 
             <div v-if="!loading" class="backup-token-section">
                 <div class="section-header-row">
-                    <h3>{{ t('apiKeys.backupPoolTitle') }}</h3>
+                    <h3>
+                        <RefreshCcw
+                            :size="16"
+                            aria-hidden="true"
+                        />{{ t('apiKeys.backupPoolTitle') }}
+                    </h3>
                     <p class="config-note">{{ t('apiKeys.backupPoolNote') }}</p>
                 </div>
                 <div class="backup-grid">
@@ -355,7 +390,12 @@
 
         <div class="agent-config-section">
             <div class="section-header-row">
-                <h3>{{ t('apiKeys.agentParamsTitle') }}</h3>
+                <h3>
+                    <Settings2
+                        :size="16"
+                        aria-hidden="true"
+                    />{{ t('apiKeys.agentParamsTitle') }}
+                </h3>
                 <div class="section-actions">
                     <button class="btn btn-edit" @click="loadAgentConfigWrapper">{{ t('apiKeys.refresh') }}</button>
                     <button
@@ -534,7 +574,12 @@
 
         <div class="agent-config-section">
             <div class="section-header-row">
-                <h3>{{ t('apiKeys.defaultAITitle') }}</h3>
+                <h3>
+                    <Bot
+                        :size="16"
+                        aria-hidden="true"
+                    />{{ t('apiKeys.defaultAITitle') }}
+                </h3>
                 <span :class="['status-badge', defaultAIConfig.is_configured ? 'set' : 'unset']">
                     {{ defaultAIConfig.is_configured ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
                 </span>
@@ -622,6 +667,16 @@
                 </div>
 
                 <p class="config-note">
+                    <CheckCircle2
+                        v-if="defaultAIConfig.is_configured"
+                        :size="14"
+                        aria-hidden="true"
+                    />
+                    <AlertTriangle
+                        v-else
+                        :size="14"
+                        aria-hidden="true"
+                    />
                     {{
                         defaultAIConfig.is_configured
                             ? t('apiKeys.defaultAIReady')
@@ -687,6 +742,15 @@
 .keys-header {
     margin-bottom: 30px;
     text-align: center;
+}
+
+/* 标题图标对齐：emoji 替换为 Lucide 后的统一排版基线 */
+.keys-header h2,
+.key-header h3,
+.section-header-row h3 {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .keys-header h2 {
@@ -1064,6 +1128,9 @@ textarea.key-input {
 }
 
 .config-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     margin: 0;
     font-size: 12px;
     color: #4b8b60;
@@ -1428,5 +1495,16 @@ textarea.key-input {
 }
 .btn-danger:hover {
     background: rgba(220, 53, 69, 0.26);
+}
+
+/* 触屏档：标题/状态注释新增图标 glyph 同步放大（判据 pointer: coarse） */
+@media (pointer: coarse) {
+    .keys-header h2 svg,
+    .key-header h3 svg,
+    .section-header-row h3 svg,
+    .config-note svg {
+        width: 18px;
+        height: 18px;
+    }
 }
 </style>

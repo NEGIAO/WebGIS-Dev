@@ -9,7 +9,7 @@
         <!-- 实况天气卡片组 -->
         <div class="live-cards">
             <div class="live-main-card">
-                <div class="live-main-icon">{{ weatherIcon }}</div>
+                <div class="live-main-icon"><component :is="weatherIcon" :size="26" aria-hidden="true" /></div>
                 <div class="live-main-content">
                     <div class="live-city">{{ liveCityLabelResolved }}</div>
                     <div class="live-weather-text">{{ liveWeatherTextResolved }}</div>
@@ -42,7 +42,7 @@
             :class="{ 'has-rain': rainFocusResolved.hasRain, unknown: rainFocusResolved.level === 'unknown' }"
         >
             <div class="rain-focus-left">
-                <div class="rain-focus-icon">{{ rainFocusResolved.icon }}</div>
+                <div class="rain-focus-icon"><component :is="rainFocusResolved.icon" :size="22" aria-hidden="true" /></div>
                 <div class="rain-focus-text">
                     <div class="rain-focus-title">{{ rainFocusResolved.title }}</div>
                     <div class="rain-focus-subtitle">{{ rainFocusResolved.subtitle }}</div>
@@ -61,7 +61,12 @@
                         :key="`${hit.date}_${hit.period}_${idx}`"
                         class="rain-hit"
                     >
-                        {{ hit.date }} {{ hit.period }} {{ hit.icon }} {{ hit.weather }}
+                        {{ hit.date }} {{ hit.period }}
+                        <component
+                            :is="hit.icon"
+                            :size="12"
+                            aria-hidden="true"
+                        />{{ hit.weather }}
                     </span>
                 </div>
             </div>
@@ -103,7 +108,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 27px;
+    color: var(--brand-primary);
     flex-shrink: 0;
     background: linear-gradient(135deg, rgba(var(--brand-primary-rgb), 0.16), rgba(var(--brand-primary-rgb), 0.06));
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
@@ -259,6 +264,9 @@
 }
 
 .rain-hit {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     padding: 2px 8px;
     border-radius: 999px;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
@@ -266,6 +274,9 @@
     color: var(--brand-accent-dark);
     font-size: 11px;
     white-space: nowrap;
+}
+.rain-hit svg {
+    flex: 0 0 auto;
 }
 
 .rain-hit.empty {

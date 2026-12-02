@@ -63,8 +63,8 @@
                 </div>
                 <div class="meta-item">
                     <span class="meta-key">weather</span>
-                    <span class="meta-val"
-                        >{{ resolveWeatherIcon(liveWeather?.weather) }}
+                    <span class="meta-val weather-cell"
+                        ><component :is="resolveWeatherIcon(liveWeather?.weather)" :size="14" aria-hidden="true" />
                         {{ liveWeather?.weather || '--' }}</span
                     >
                 </div>
@@ -136,12 +136,16 @@
                             <td>{{ cast.date || '--' }}</td>
                             <td>{{ formatWeekLabel(cast.week) }}</td>
                             <td>
-                                {{ resolveWeatherIcon(cast.dayWeather) }}
-                                {{ cast.dayWeather || '--' }}
+                                <span class="weather-cell"
+                                    ><component :is="resolveWeatherIcon(cast.dayWeather)" :size="14" aria-hidden="true" />
+                                    {{ cast.dayWeather || '--' }}</span
+                                >
                             </td>
                             <td>
-                                {{ resolveWeatherIcon(cast.nightWeather) }}
-                                {{ cast.nightWeather || '--' }}
+                                <span class="weather-cell"
+                                    ><component :is="resolveWeatherIcon(cast.nightWeather)" :size="14" aria-hidden="true" />
+                                    {{ cast.nightWeather || '--' }}</span
+                                >
                             </td>
                             <td>{{ cast.dayTemp ?? '--' }} °C</td>
                             <td>{{ cast.nightTemp ?? '--' }} °C</td>
@@ -258,6 +262,13 @@
     font-weight: 600;
     word-break: break-word;
     font-variant-numeric: tabular-nums;
+}
+
+/* 天气图标 + 文案同排（图标为 Lucide 组件，随 currentColor 变色与主题联动） */
+.weather-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
 }
 
 /* 预报表格：横向行分隔 + 悬停高亮，去网格线 */

@@ -12,6 +12,7 @@ import {
 	type SetupContext,
 } from 'vue';
 import type { SelectedPalace } from '@common/compass/stores/useCompassStore';
+import { Moon, Sparkles, X } from '@lucide/vue';
 import { getThemeExplanationByConfig } from '@common/compass/utils/themeExplanationMapper';
 import { ExplanationLookup, type ExplanationResult } from '@common/compass/utils/explanationLookup';
 import { useLocale } from '@common/app/useLocale';
@@ -37,6 +38,8 @@ export type PalaceExplanationPanelProps = ExtractPropTypes<typeof propDefine>;
 
 export default defineComponent({
 	name: 'PalaceExplanationPanel',
+	// 模板中以标签形式使用的图标组件（<script src> 下无编译期自动注入）
+	components: { Moon, Sparkles, X },
 	props: propDefine,
 	emits: ['close'],
 	setup(props, ctx) {

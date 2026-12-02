@@ -5,7 +5,7 @@
  *          拾取期间禁用相机旋转，结束/卸载时恢复，避免交互状态残留。
  */
 import { defineComponent, onUnmounted, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
-import { Crosshair, Eraser } from '@lucide/vue';
+import { BoxSelect, CircleCheck, Crosshair, Eraser } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 
@@ -29,7 +29,7 @@ export type CesiumExtentPickerProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'CesiumExtentPicker',
-	components: { Crosshair, Eraser },
+	components: { BoxSelect, CircleCheck, Crosshair, Eraser },
 	props: propDefine,
 	emits: ['extent-change', 'extent-clear'],
 	setup(props, ctx) {

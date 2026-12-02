@@ -31,6 +31,9 @@ export default defineComponent({
     setup(props, { emit }) {
         const open = ref(false);
         const root = ref<HTMLElement | null>(null);
+        /** Teleport 后的菜单节点与 fixed 定位样式 */
+        const menuRef = ref<HTMLElement | null>(null);
+        const menuStyle = ref<Record<string, string>>({});
         const activeIndex = ref(-1);
         _selectSeq += 1;
         const menuId = `themed-select-menu-${_selectSeq}`;
@@ -61,8 +64,69 @@ export default defineComponent({
             if (option) choose(option);
         }
 
+        /**
+         * 计算 Teleport 菜单的 fixed 坐标。
+         * 下方空间不足时翻转到触发按钮上方；左右夹取到视口内，避免弹层越界。
+         * 视口过矮（两侧都放不下）时把菜单高度压到可用空间内——否则夹取 top 会把菜单顶回
+         * 触发按钮上方，弹层直接盖住按钮，用户看不到当前选中项。
+         * @param actualHeight 渲染后的真实菜单高度（取 scrollHeight，不受 max-height 截断）；缺省时按选项数估算
+         */
+        function computeMenuStyle(actualHeight?: number): Record<string, string> {
+            const triggerRect = root.value?.getBoundingClientRect();
+            if (!triggerRect) return {};
+            const viewportH = window.innerHeight || document.documentElement.clientHeight;
+            const viewportW = window.innerWidth || document.documentElement.clientWidth;
+            const margin = 8;
+            const gap = 4;
+            const maxMenuHeight = 260;
+            /** 矮视口下的最小可见高度：约 3 个选项，再小就失去可用性 */
+            const minMenuHeight = 96;
+            const desiredHeight = Math.min(
+                actualHeight || props.options.length * 32 + 8,
+                maxMenuHeight,
+            );
+            // 可用空间扣掉与触发按钮之间的 gap，避免贴边时仍压住按钮
+            const spaceBelow = viewportH - triggerRect.bottom - margin - gap;
+            const spaceAbove = triggerRect.top - margin - gap;
+            // 优先下方；下方放不下时，仅当上方也放不下才退到空间更大的一侧
+            const placeBelow = spaceBelow >= desiredHeight
+                || (spaceAbove < desiredHeight && spaceBelow >= spaceAbove);
+            const menuHeight = Math.max(
+                Math.min(desiredHeight, placeBelow ? spaceBelow : spaceAbove),
+                minMenuHeight,
+            );
+            const rawTop = placeBelow
+                ? triggerRect.bottom + gap
+                : triggerRect.top - menuHeight - gap;
+            const top = Math.max(margin, Math.min(rawTop, viewportH - menuHeight - margin));
+            const left = Math.max(
+                margin,
+                Math.min(triggerRect.left, viewportW - triggerRect.width - margin),
+            );
+            return {
+                position: 'fixed',
+                top: `${top}px`,
+                left: `${left}px`,
+                width: `${triggerRect.width}px`,
+                maxHeight: `${menuHeight}px`,
+            };
+        }
+
+        /**
+         * 渲染后按真实菜单高度精修坐标；滚动 / 缩放时用触发按钮新位置重算。
+         * 取 scrollHeight 而非 offsetHeight：后者已被 max-height 截断，矮视口下会把
+         * 「可用高度」越算越小，视口恢复后菜单无法再长回原高度。
+         */
+        async function refreshMenuPosition() {
+            if (!open.value) return;
+            await nextTick();
+            menuStyle.value = computeMenuStyle(menuRef.value?.scrollHeight);
+        }
+
         function openMenu() {
             if (props.disabled || !props.options.length) return;
+            // 先落坐标再展开，避免 Teleport 首帧出现在 (0,0)
+            menuStyle.value = computeMenuStyle();
             open.value = true;
             activeIndex.value = selectedIndex.value >= 0 ? selectedIndex.value : 0;
         }
@@ -134,8 +198,14 @@ export default defineComponent({
         watch(activeIndex, async (index) => {
             if (index < 0) return;
             await nextTick();
-            const node = root.value?.querySelector<HTMLElement>(`#${optionId(index)}`);
+            // 菜单已 Teleport 到 body，不再是 root 的后代
+            const node = menuRef.value?.querySelector<HTMLElement>(`#${optionId(index)}`);
             node?.scrollIntoView({ block: 'nearest' });
+        });
+
+        /** Teleport 渲染完成后按真实高度精修一次位置（估算高度仅用于首帧）。 */
+        watch(open, (isOpen) => {
+            if (isOpen) void refreshMenuPosition();
         });
 
         watch(
@@ -147,16 +217,35 @@ export default defineComponent({
 
         function onDocumentPointerDown(event: PointerEvent) {
             if (!open.value) return;
-            if (root.value && event.target instanceof Node && root.value.contains(event.target)) return;
+            const target = event.target;
+            // 菜单 Teleport 后不在 root 内：两处都要排除，否则点选项会先被判定为外部点击
+            if (target instanceof Node && (root.value?.contains(target) || menuRef.value?.contains(target))) return;
             closeMenu();
         }
 
-        onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown, true));
-        onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown, true));
+        /** 宿主面板滚动 / 窗口缩放时跟随触发按钮重定位；菜单自身滚动不触发重算。 */
+        function onViewportChange(event?: Event) {
+            if (!open.value) return;
+            if (event?.target && menuRef.value?.contains(event.target as Node)) return;
+            void refreshMenuPosition();
+        }
+
+        onMounted(() => {
+            document.addEventListener('pointerdown', onDocumentPointerDown, true);
+            window.addEventListener('scroll', onViewportChange, true);
+            window.addEventListener('resize', onViewportChange);
+        });
+        onBeforeUnmount(() => {
+            document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+            window.removeEventListener('scroll', onViewportChange, true);
+            window.removeEventListener('resize', onViewportChange);
+        });
 
         return {
             open,
             root,
+            menuRef,
+            menuStyle,
             activeIndex,
             activeOptionId,
             menuId,

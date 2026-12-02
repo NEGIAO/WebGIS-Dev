@@ -1,8 +1,9 @@
 /**
  * WeatherLiveCards.vue 实例逻辑（实况天气卡片与降雨聚焦面板）
  */
-import { computed, defineComponent, type ComputedRef } from 'vue';
+import { computed, defineComponent, type Component, type ComputedRef, type PropType } from 'vue';
 import { useLocale } from '@common/app/useLocale';
+import { DEFAULT_WEATHER_ICON, RAIN_FOCUS_ICONS } from '@common/weather/utils/weatherUtils';
 
 export class Instance {
     public t: any;
@@ -18,7 +19,7 @@ export class Instance {
         this.rainFocusDefaults = computed(() => ({
             hasRain: false,
             level: 'unknown',
-            icon: '🌫️',
+            icon: RAIN_FOCUS_ICONS.unknown,
             badge: this.t('weather.rainPending'),
             title: this.t('weather.rainNoText'),
             subtitle: this.t('weather.rainRetry'),
@@ -48,7 +49,7 @@ export class Instance {
 export default defineComponent({
     name: 'WeatherLiveCards',
     props: {
-        weatherIcon: { type: String, default: '🌤️' },
+        weatherIcon: { type: Object as PropType<Component>, default: () => DEFAULT_WEATHER_ICON },
         liveCityLabel: { type: String, default: '' },
         liveWeatherText: { type: String, default: '' },
         liveTemperatureText: { type: String, default: '--°C' },

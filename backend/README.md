@@ -12,18 +12,20 @@ pinned: false
 # WebGIS Backend
 Powered by FastAPI and Docker.
 
-WebGIS 后端服务，当前包含五大核心能力：
-- Google 瓦片代理：GET /api/tile/{z}/{x}/{y}
-- 通用流式代理：GET /proxy/{target_url:path}（Provider Agnostic）
-- 访客地理统计：POST /api/log-visit
-- 真实用户登录系统：/api/auth/*（邮箱账号、Google/GitHub OAuth 一键注册登录、第三方账号绑定/解绑、旧用户绑定迁移、三类身份）
-- Agent 对话后端代理：/api/agent/chat/*（按身份配额）
-- 运行时地图 Token 配置：GET /api/runtime-config/map-tokens 下发天地图/Cesium 主备 token 池，前端直连第三方服务
-- 🆕 在线底图下载：POST /api/download/tasks（异步任务 + GeoTIFF 输出）
-- 🆕 GCJ-02 实时纠偏：GET /proxy/gcj2wgs/* 和 /proxy/wgs2gcj/*
-- 🆕 空间分析 API：POST /api/v1/spatial/analysis（缓冲区/叠加/凸包/泰森多边形/空间聚合/多环缓冲区/几何简化/渔网分析），统一 EPSG:3857 平面坐标系，基于 Shapely 2.x + pyproj
+WebGIS 后端服务（FastAPI，Python 3.12），15 组 `/api/*` 路由。HF Space 政策禁止 `/proxy/*` 与 `/tiles/*`，故本仓**不含**通用代理、瓦片代理、GCJ-02 纠偏与底图下载服务——这些能力由独立仓 `tile-proxy`（`vpn.negiao.cn`）与远端下载节点（`gis.negiao.cn:8443`）承接。
 
-> 🧭 **文档导航**：项目总览见 [根 README](../README.md) · 完整版本历史见 [更新日志 CHANGELOG](../Docs/Guide/CHANGELOG.md) · 八大功能架构见 [Docs/Architecture/](../Docs/Architecture/) · 开发约定见 [dev-conventions.md](../Docs/Guide/dev-conventions.md)
+实际路由（据 2026-12-01 代码核对）：
+- 认证：`/api/auth/*`（邮箱、Google / GitHub / Hugging Face OAuth、游客签发与配额）
+- Agent 对话：`/api/agent/*`、`/api/admin/agent/*`（三种 Key 模式 + 配额）
+- 空间分析：`/api/v1/spatial`（8 算子，Shapely 2.x + pyproj）
+- 外部代理：`/api/proxy/*`（**仅白名单** `amap/*`、`search/nominatim`、`geo/epsg`、`ipapi/country`）
+- 历史影像：`/api/historical-imagery/*`（ESRI Wayback 目录，SQLite 缓存）
+- 统计与实时：`/api/statistics/*`、`/api/log-visit`、`/api/monitor/*`（UV/PV、SSE 日志流、在线 presence）
+- 管理：`/api/admin/*`、`/api/admin/api-keys/*`、`/api/runtime-config/*`（运行时配置、Key 池）、`/api/webhook`
+
+详见根 README「系统架构 · 后端 API 面」与 [deployment-relationship.md](../Docs/Architecture/deployment-relationship.md)。
+
+> 🧭 **文档导航**：项目总览见 [根 README](../README.md) · 完整版本历史见 [CHANGELOG](../Docs/Guide/CHANGELOG.md) · 架构文档见 [Docs/Architecture/](../Docs/Architecture/) · 开发约定见 [dev-conventions.md](../Docs/Guide/dev-conventions.md)
 
 ## 数据库损坏-挽救措施(Git Bash 运行)
 ### 1、dump
@@ -46,7 +48,7 @@ sqlite3 webgis_auth.db.corrupted ".recover" > repair.sql
 
 ## 🏛️ 架构文档
 
-平台八大核心功能的架构说明统一沉淀于 [`Docs/Architecture/`](../Docs/Architecture/)，完整跳转索引表见根 [README「架构文档」章节](../README.md#-架构文档)。
+平台各功能架构说明统一沉淀于 [`Docs/Architecture/`](../Docs/Architecture/)，完整跳转索引表见根 README「按意图导航」。
 
 后端重点相关（含实现详解）：
 
@@ -193,43 +195,17 @@ curl -X POST "http://localhost:7860/api/auth/change-display-name" \
 
 ## 2. 现有 API 如何使用
 
-这两个接口的使用示例也已写在对应后端文件顶部注释中：
-- api/proxy.py
-- api/statistics.py
+路由定义见 `backend/api/`，各文件顶部注释含使用示例。常用接口：
 
-### 2.1 瓦片代理 API
+### 2.1 外部代理 API（白名单）
 
-接口：
-- GET /api/tile/{z}/{x}/{y}?lyrs=s
+仅四类白名单，非通用代理：
+- `GET /api/proxy/amap/*`（地名 / 地理编码 / 天气 / IP）
+- `GET /api/proxy/search/nominatim`
+- `GET /api/proxy/geo/epsg/{code}/proj4`
+- `GET /api/proxy/ipapi/country`
 
-示例：
-```bash
-# 默认卫星图层
-curl "http://localhost:7860/api/tile/16/53576/25999"
-
-# 指定混合图层
-curl "http://localhost:7860/api/tile/16/53576/25999?lyrs=y"
-```
-
-前端模板 URL：
-```text
-http://localhost:7860/api/tile/{z}/{x}/{y}?lyrs=s
-```
-
-### 2.1.1 GCJ/WGS 纠偏瓦片代理
-
-接口：
-- GET /proxy/gcj2wgs/{target_url:path}
-- GET /proxy/wgs2gcj/{target_url:path}
-
-示例：
-```bash
-# GCJ02 -> WGS84
-curl "http://localhost:7860/proxy/gcj2wgs/mt1.google.com/vt?x=53576&y=25999&z=16&lyrs=s"
-
-# WGS84 -> GCJ02
-curl "http://localhost:7860/proxy/wgs2gcj/mt1.google.com/vt?x=53576&y=25999&z=16&lyrs=s"
-```
+瓦片代理与 GCJ-02 纠偏**不在本仓**，由 `tile-proxy`（`vpn.negiao.cn`）承接，见 [tile-rectify-system.md](../Docs/Architecture/tile-rectify-system.md)。
 
 ### 2.2 访客统计 API
 
@@ -256,24 +232,19 @@ curl -X POST "http://localhost:7860/api/log-visit" \
 
 ## 3. 受保护接口
 
-以下接口已强制登录校验（防止跳过登录直接使用 URL）：
-- GET /api/news
-- GET /api/process-points
-- GET /api/data
-- GET /api/info
-- POST /api/log-visit
-- GET /api/agent/chat/config
-- POST /api/agent/chat/completions
+鉴权实现见 `backend/api/auth/`；三级身份 `guest` / `registered` / `admin`，游客配额与 AI 配额独立计数。
+
+主要受保护接口：
+- `POST /api/log-visit`
+- `/api/agent/*`（对话与配额）
+- `/api/admin/*`、`/api/admin/api-keys/*`（管理）
+- `/api/statistics/*`（统计看板）
 
 公开接口：
-- GET /
-- GET /health
-- GET /api/tile/{z}/{x}/{y}
-- POST /api/auth/send-code
-- POST /api/auth/verify-code
-- POST /api/auth/register
-- POST /api/auth/login
-- POST /api/auth/reset-password
+- `GET /`、`GET /health`
+- `/api/auth/*`（注册、登录、OAuth 回调、游客签发）
+- `/api/proxy/*`（四类白名单）
+- `/api/runtime-config/*`（公开运行时配置）
 
 受限绑定 session 可访问：
 - POST /api/auth/bind-email
@@ -325,9 +296,18 @@ SUPABASE_KEY=your-anon-public-key
 AUTH_DB_PATH=/data/webgis_auth.db
 ```
 
-## 5. 🆕 在线底图下载 API
+## 5–6. 已迁出本仓的能力（下载 / 纠偏）
 
-### 功能概述
+以下两项能力**已从本仓迁出**，原 API 文档不再适用，保留章节编号仅为历史追溯：
+
+- **在线底图下载（GeoTIFF）**：由远端节点 `gis.negiao.cn:8443` 承接，前端经 `VITE_DOWNLOAD_SERVICE_URL` 直连；本仓无 `/api/download/*` 路由。见 [download-service.md](../Docs/Architecture/download-service.md)。
+- **GCJ-02 / BD-09 瓦片纠偏**：由独立仓 `tile-proxy`（`vpn.negiao.cn/proxy/*`）承接；HF Space 政策禁止在本仓挂载 `/proxy/*`、`/tiles/*`。见 [tile-rectify-system.md](../Docs/Architecture/tile-rectify-system.md)。
+
+---
+
+<!-- 以下为迁出前的历史 API 文档，仅供追溯，不再适用于当前部署：
+
+### 功能概述（历史）
 支持从任意 Web Mercator (EPSG:3857) 瓦片源异步下载指定范围的底图，并输出为地理参考的 GeoTIFF 格式。
 
 #### API 端点
@@ -424,14 +404,16 @@ curl -O http://localhost:7860/api/download/tasks/abc123/file
 - 前端透明调用，无需修改业务逻辑
 - 支持单点转换和批量转换（后期扩展）
 
+-->
+
 ---
 
 ## 7. 本地启动
 
+后端**不支持裸 `uvicorn`**，须通过 Docker 单容器运行：
+
 ```bash
-cd backend
-uv sync
-uv run uvicorn app:app --reload --port 8000
+docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
 文档地址：

@@ -265,7 +265,7 @@
                     </div>
                     <div class="pro-field-grid">
                         <div class="field-header">
-                            <span class="ch-wrap">✓</span>
+                            <span class="ch-wrap"><Check :size="12" aria-hidden="true" /></span>
                             <span>{{ t('attrTable.colOriginal') }}</span>
                             <span>{{ t('attrTable.colAlias') }}</span>
                             <span>{{ t('attrTable.colType') }}</span>
@@ -1048,7 +1048,9 @@
     color: #5b6660;
 }
 .ch-wrap {
-    justify-self: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 .native-cb {
     accent-color: var(--brand-accent);
