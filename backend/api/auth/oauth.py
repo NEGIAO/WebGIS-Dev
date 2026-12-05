@@ -30,6 +30,7 @@ from .constants import (
     ROLE_GUEST,
     ROLE_REGISTERED,
     SUPPORTED_OAUTH_PROVIDERS as AUTH_SUPPORTED_OAUTH_PROVIDERS,
+    _normalize_avatar_url,
     _normalize_display_name,
     normalize_role,
 )
@@ -272,7 +273,7 @@ def _normalize_google_profile(data: Dict[str, Any]) -> OAuthProfile:
         "email": str(data.get("email") or "").strip().lower(),
         "email_verified": bool(data.get("email_verified")),
         "display_name": _normalize_display_name(data.get("name") or data.get("email") or "Google User"),
-        "avatar_url": str(data.get("picture") or "").strip(),
+        "avatar_url": _normalize_avatar_url(data.get("picture")),
     }
 
 
@@ -354,7 +355,7 @@ async def _fetch_github_profile(access_token: str) -> OAuthProfile:
         "email": verified_email,
         "email_verified": bool(verified_email),
         "display_name": _normalize_display_name(display_name),
-        "avatar_url": str(profile.get("avatar_url") or "").strip(),
+        "avatar_url": _normalize_avatar_url(profile.get("avatar_url")),
     }
 
 
@@ -395,7 +396,7 @@ def _normalize_huggingface_profile(data: Dict[str, Any]) -> OAuthProfile:
         "email": email,
         "email_verified": bool(email),
         "display_name": _normalize_display_name(name or "Hugging Face User"),
-        "avatar_url": str(data.get("avatarUrl") or "").strip(),
+        "avatar_url": _normalize_avatar_url(data.get("avatarUrl"), provider="huggingface"),
     }
 
 

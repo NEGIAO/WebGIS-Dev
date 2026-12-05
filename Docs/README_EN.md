@@ -33,7 +33,7 @@
 
 ## 🎯 Overview
 
-**NEGIAO's WebGIS** is a full-stack, front-end/back-end separated WebGIS platform with dual 2D/3D engines (version V3.7.22): the same data can be switched and synchronized between OpenLayers 2D and Cesium 3D.
+**NEGIAO's WebGIS** is a full-stack, front-end/back-end separated WebGIS platform with dual 2D/3D engines (version V3.7.23): the same data can be switched and synchronized between OpenLayers 2D and Cesium 3D.
 
 <details>
 <summary><strong>Project details</strong> — <sub>positioning · highlights · tech stack · module map · docs</sub></summary>
@@ -48,7 +48,7 @@
 | **Non-standard tile rectification** | GCJ-02 / BD-09 resampled per tile to WGS-84, zero changes in either engine |
 | **Three-source building footprints** | Tencent / Amap / Tianditu share one decoding pipeline, auto-registered into TOC |
 | **AI conversational map control** | Three key modes + function calling + dual-engine command adapters |
-| **Basemaps & analysis** | 214 basemap presets, 9 draw types, 8 spatial operators, 3D effects and route planning |
+| **Basemaps & analysis** | 285 basemap presets, 9 draw types, 8 spatial operators, 3D effects and route planning |
 
 **Tech stack**
 
@@ -198,9 +198,9 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 
 | Version | Date | Summary |
 |---|---|---|
+| **V3.7.23** | 2026-12-05 | Tianditu MVT basemap expanded to 5 themes (one tile source, style switch); HF OAuth avatar relative-path fix; dev-only admin hint on the sign-in page; admin tabs scroll away again |
 | **V3.7.22** | 2026-12-02 | Docs overhaul (root/English README + linked docs corrections); project-wide emoji→Lucide sweep; weather icons as components; user-center visual refresh and dropdown clipping fix |
 | **V3.7.21** | 2026-12-01 | Five-level administrative divisions, single label-dispatch path, layer geometry metrics (area / length) |
-| **V3.7.20** | 2026-11-30 | Tile-grid debug overlay, unified query-source envelope across the attribute pipeline, code-review fixes |
 
 ---
 
@@ -269,6 +269,6 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) (GitHub Pages) | [Hugging Face](https://NEGIAO-WebGIS.hf.space) |
 
-<sub>V3.7.22 · in development · last updated 2026-12-02</sub>
+<sub>V3.7.23 · in development · last updated 2026-12-05</sub>
 
 </div>

@@ -6,6 +6,50 @@
 
 ## 版本记录
 
+### V3.7.23 (2026-12-05) — 天地图 MVT 主题族 + HF OAuth 头像修复 + 登录页开发提示 + 管理页签滚动行为（L2）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.23–V3.7.25 共 3 个）统一归并为唯一版本 **V3.7.23**。四份过程日志保留原文件名与内容不迁移、不改写，仅在文首补记归并说明，作为追溯链。
+>
+> 日志：[天地图 MVT 主题族](../LLM_record/26-12/2026-12-05/2026-12-05-tianditu-mvt-theme-family.md) · [HF 头像 URL 归一化](../LLM_record/26-12/2026-12-05/2026-12-05-fix-hf-oauth-avatar-url.md) · [管理页签取消 sticky](../LLM_record/26-12/2026-12-05/2026-12-05-unsticky-admin-tabs.md) · [开发管理员提示](../LLM_record/26-12/2026-12-05/2026-12-05-dev-admin-login-hint.md)
+
+#### 一、底图 · 天地图 MVT 主题族（OL 2D / Cesium 降级）
+
+1. **新增 4 种主题定义**：`category-vector.ts` 追加 `vector_tianditu_mvt_amap` / `_default` / `_google` / `_dark`（order 304–307），与既有 `vector_tianditu_mvt`（科技深蓝）共用同一 MVT 瓦片源 `.../tdt-mvt/mvt/{z}/{x}/{y}`，仅 `styleUrl` 不同；命名统一为「天地图矢量(MVT·风格名)」，描述补全风格语义。
+2. **预设追加**：`basemapPresets.ts` 末尾追加 4 条预设（URL `l` 编号 289–292），遵守「新增只能追加到末尾」的编号冻结约束，既有 1–288 编号不变；`vector_tianditu_mvt_preset` 标签同步为「天地图MVT(科技深蓝)」。
+3. **精选清单**：`category-recommended.ts` 补入「官方默认」「高德素雅」两款，精选区共 3 款 MVT 主题。
+4. **Cesium 降级改为前缀规则**：`basemapProviderFactory.ts` 以 `isTiandituMvtLayerId()` + `resolveCesiumFallbackSourceIds()` 取代原 `CESIUM_SOURCE_FALLBACK_MAP` 单条硬编码；主题族任一成员在 3D 端自动降级为 `vector_tianditu + label_tianditu`，后续新增主题无需再改代码。
+
+#### 二、认证 · HF OAuth 头像 URL 未补全修复（后端）
+
+1. **根因**：HF `whoami-v2` 的 `avatarUrl` 返回相对路径（官方 SDK 测试用例即为 `/avatars/xxx.svg`），原实现原样落库；前端头像消费点只接受 `^https?://`，导致第三方头像始终回退到预设图。
+2. **写入层归一化**：新增 `_normalize_avatar_url` / `_huggingface_base_url` 纯工具函数，HF 相对路径按站点基址补全为绝对 URL；Google/GitHub 接入协议白名单校验；HF 基址从已登记的 `HUGGINGFACE_OAUTH_PROFILE_URL` 推导，未新增配置 key。
+3. **读取层兜底**：`_public_user_payload` 输出前对存量 `/avatars/` 相对路径按 HF 基址补全，无需数据库迁移，旧账号（如 id=88）即时生效。
+4. **协议白名单不降级**：裸相对路径与 `javascript:` / `data:` 等伪协议一律置空，维持前端防线。
+5. **回归测试**：新增 `tests/test_oauth_avatar_url.py` 7 项测试，覆盖相对/绝对 URL、自定义基址、伪协议拦截与 Google 头像保留；文件自插 `sys.path`，与其余测试一致可在任意 cwd 直接运行。
+
+#### 三、登录页 · 本地开发管理员凭据提示（前端）
+
+1. **用户反馈**：本地开发或首次部署时 `admin` / `123456` 管理员凭据生效，但登录页无提示，不看 README 的使用者无从得知。
+2. **安全设计**：拒绝后端接口下发凭据状态（会向公网暴露「默认口令可用」线索）与运行时硬编码，改用 `import.meta.env.DEV` 构建期常量折叠——生产构建中凭据对象被 tree-shake，密码串不进 bundle。
+3. **实现**：`publicRuntime.ts` 导出 `DEV_ADMIN_HINT`（仅 dev 构造 `{username,password}`）；`RegisterView.vue` 登录模式密码 hint 区追加一条普通 `.hint` 提示（不额外强调品牌色）；i18n 模板仅含 `{username}` / `{password}` 占位符，无密码明文。
+4. **首屏 i18n 补齐**：`locales/core/{zh-CN,en-US}.ts` 同步登记 `auth.devAdminNote`。core 包承担登录页首屏渲染，缺失该 key 会在完整语言包异步合并前闪现原始 key。
+5. **文案一致性**：zh-CN / en-US 同步移除「旧用户可暂用原用户名」措辞，两语言仅提示输入邮箱，消除同一表单的跨语言指引分歧。
+
+#### 四、用户中心 · 管理后台页签恢复随滚动隐藏
+
+1. **用户反馈**：用户中心「管理后台页签」（概览与环境 / 系统配置 / 模型与地图 / 数据管理）在滚动面板内容时被 sticky 置顶常驻，用户期望页签随内容一起向上滑出视野。
+2. **修复**：移除 `AdminControlPanel.vue` 中 `.tabs-nav` 的 `position: sticky` / `top: 0` / `z-index: 2`；保留 `overflow-x: auto` 供窄面板横向滚动，`flex-shrink: 0` 防止页签被压缩。
+3. **范围控制**：`.rows-info-bar` 与 `.data-table thead` 的 sticky 属局部表格内滚动，未改动；`ApiManagementPanel.vue` 的 `.tabs-nav` 原本就无 sticky，未改动。
+4. **历史决策覆盖**：V3.7.22 曾为「长表格可达性」加入页签常驻，本次按用户当前指令（§0 优先级最高）回滚该行为。
+
+#### 五、文档与口径修正
+
+1. **底图数量口径重算**：README 与架构文档原写「214 底图预设 / 235 条图层定义」已长期漂移，按实际重算为 **292 条预设（含 7 个 hidden 编号占位）→ 可见 285 条**、**307 条图层定义**；`check-layer-definitions` / `check-basemap-catalog` 均以实际数量为准，故一并校正文档。
+2. **MVT 瓦片模板统一**：`vector_tianditu_mvt` / `_amap` 两条定义原被改为带 `.pbf` 后缀，与其余 3 个主题及历史 tilejson 契约（`.../mvt/{z}/{x}/{y}`）不一致，本次统一回无扩展名形式，避免同源不同路径导致部分主题 404。
+3. **结构树**：`frontend-structure.md` 的 `category-vector.ts` 条数注释 42 → 46，并补记 MVT 主题族；`project-structure.md` 的 26-12 月度摘要补入本批主题。
+
+**验证**：`vue-tsc --noEmit` 0 错误；`eslint`（11 个改动文件）0 error；`vite build` 通过，生产 bundle 中 `devAdminHint=null` 且 `123456` 零命中；`unittest discover` 150 项全绿（含新增 7 项）；`check-layer-definitions` 307 条 order 1..307 连续、preset stack 全解析；`check-basemap-catalog` 292 预设全通过；结构树门禁 781/781；配置登记门禁 B1–B4 / F1–F3 全绿。实机验证待用户确认：5 种 MVT 主题切换、HF 头像显示、dev 登录页提示、管理页签随滚动隐藏。
+
 ### V3.7.22 (2026-12-02) — 文档体系重构 + 全站 emoji 图标化 + 用户中心视觉与弹层修复（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区所有改动（内部迭代号 V3.7.22–V3.7.27 共 6 个）统一归并为唯一版本 **V3.7.22**。各过程日志保留原文件名与内容不迁移、不改写，作为追溯链。

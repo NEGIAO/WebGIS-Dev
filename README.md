@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.22）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.23）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -42,7 +42,7 @@
 | **非标准瓦片纠偏** | GCJ-02 / BD-09 逐瓦片重采样到 WGS-84，双引擎零改造 |
 | **三源建筑白模抓取** | 腾讯 / 高德 / 天地图共用解码链路，自动入库 TOC |
 | **AI 对话式控图** | 三种 Key 模式 + function calling + 双引擎命令适配器 |
-| **底图与分析** | 214 底图预设、9 类绘制、8 空间算子、三维特效与航线规划 |
+| **底图与分析** | 285 底图预设、9 类绘制、8 空间算子、三维特效与航线规划 |
 
 **技术栈**
 
@@ -193,9 +193,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.23** | 2026-12-05 | 天地图 MVT 底图扩展为 5 种主题（同一瓦片源切样式）；修复 HF OAuth 头像相对路径不显示；登录页 dev 管理员凭据提示；管理后台页签恢复随滚动隐藏 |
 | **V3.7.22** | 2026-12-02 | 文档体系重构（根/英文 README + 关联文档纠错）；全站 emoji 改 Lucide 图标；天气图标改组件；用户中心视觉重构与下拉弹层裁切修复 |
 | **V3.7.21** | 2026-12-01 | 五级行政区划扩展、标注链路收敛为单一分发路径、图层几何量算（面积 / 长度） |
-| **V3.7.20** | 2026-11-30 | 瓦片网格调试覆盖层 + 全链路属性查询统一注册源信封 + Code Review 修复 |
 
 ---
 
@@ -264,6 +264,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.22 · 开发中 · 最后更新 2026-12-02</sub>
+<sub>V3.7.23 · 开发中 · 最后更新 2026-12-05</sub>
 
 </div>

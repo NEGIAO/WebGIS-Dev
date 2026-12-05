@@ -464,8 +464,8 @@ export function createCesiumImageryProvider(
         url = mffUrl;
     }
 
-    // 单源调用降级（直接传入 vector_tianditu_mvt 时降级为栅格天地图矢量）
-    if (descriptor.id === 'vector_tianditu_mvt') {
+    // 单源调用降级（天地图 MVT 主题族任一层级直传时，降级为栅格天地图矢量）
+    if (isTiandituMvtLayerId(descriptor.id)) {
         const fallbackDesc = getDescriptorById('vector_tianditu');
         if (fallbackDesc) {
             return createCesiumImageryProvider(Cesium, fallbackDesc, ctx);
@@ -662,13 +662,28 @@ export function createCesiumImageryProvidersFromStack(
 // ========== 便捷出口函数 ==========
 
 /**
- * Cesium 专属降级源映射表：
- * 针对 Cesium 暂不支持的服务类型（如 MVT 矢量瓦片），自动映射到对应的经典栅格切片源
+ * 天地图 MVT 主题族 id 前缀：同一套 MVT 瓦片源，仅样式表不同
+ * （vector_tianditu_mvt / _default / _google / _amap / _dark …）。
  */
-const CESIUM_SOURCE_FALLBACK_MAP: Record<string, string[]> = {
-    // 天地图 MVT 矢量切片降级为经典天地图栅格矢量 + 高清注记
-    vector_tianditu_mvt: ['vector_tianditu', 'label_tianditu'],
-};
+const TIANDITU_MVT_ID_PREFIX = 'vector_tianditu_mvt';
+
+/** 天地图 MVT 在 Cesium 的降级目标：经典栅格天地图矢量 + 高清注记 */
+const TIANDITU_MVT_CESIUM_FALLBACK: readonly string[] = ['vector_tianditu', 'label_tianditu'];
+
+/** 是否天地图 MVT 主题族图层（Cesium 不支持 MVT，须降级为栅格） */
+function isTiandituMvtLayerId(id: string): boolean {
+    return String(id || '').startsWith(TIANDITU_MVT_ID_PREFIX);
+}
+
+/**
+ * 解析降级后的源 id 列表；无需降级返回 null。
+ * 天地图 MVT 走前缀规则（新增主题无需改代码）；后续其他不支持类型的个案
+ * 在此按 id 追加分支即可，保持「降级决策」单点可读。
+ */
+function resolveCesiumFallbackSourceIds(id: string): string[] | null {
+    if (isTiandituMvtLayerId(id)) return [...TIANDITU_MVT_CESIUM_FALLBACK];
+    return null;
+}
 
 /**
  * 根据预设 ID 和堆叠的源 ID 列表创建 Cesium 底图
@@ -686,11 +701,12 @@ export function buildCesiumImageryProvidersForPreset(
 ): ImageryProviderInstance[] {
     if (!Cesium || !Array.isArray(sourceIds)) return [];
 
-    // 处理 Cesium 不支持源的降级映射（如 vector_tianditu_mvt -> vector_tianditu + label_tianditu）
+    // 处理 Cesium 不支持源的降级映射（如天地图 MVT 主题族 -> vector_tianditu + label_tianditu）
     const effectiveSourceIds: string[] = [];
     for (const id of sourceIds) {
-        if (CESIUM_SOURCE_FALLBACK_MAP[id]) {
-            effectiveSourceIds.push(...CESIUM_SOURCE_FALLBACK_MAP[id]);
+        const fallbackIds = resolveCesiumFallbackSourceIds(id);
+        if (fallbackIds) {
+            effectiveSourceIds.push(...fallbackIds);
         } else {
             effectiveSourceIds.push(id);
         }

@@ -860,11 +860,9 @@
     /* 与宿主 .panel-body 的 10px 内边距对齐，不再自建一层缩进 */
     margin: 0 0 10px;
     flex-shrink: 0;
-    /* 滚动统一交给宿主 .panel-body 后，页签会随内容一起滚出视野，长表格 / 长配置页
-       将失去唯一的导航入口；吸附在滚动区顶部恢复重构前「页签常驻」的可达性 */
-    position: sticky;
-    top: 0;
-    z-index: 2;
+    /* 页签随面板内容一起滚动、滑出视野：用户偏好「滑动隐藏」而非常驻置顶。
+       早期曾加 position:sticky 置顶保证长表格可达性，但与用户中心整体滚动体验冲突，
+       故移除；此处的 overflow-x:auto 仅用于窄面板下页签横向滚动，不影响纵向随滚。 */
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;

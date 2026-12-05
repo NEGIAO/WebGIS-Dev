@@ -12,12 +12,12 @@ const definitions: TileLayerDefinition[] = [
     {
         order: 193,
         id: 'vector_tianditu_mvt',
-        name: '天地图矢量(MVT)',
+        name: '天地图矢量(MVT·科技深蓝)',
         catalogCategory: 'vector',
         provider: 'Tianditu',
         coord: 'WGS84',
-        description: '天地图矢量(MVT) · Tianditu / WGS84',
-        url: 'https://vpn.negiao.cn/tdt-mvt/mvt/{z}/{x}/{y}',
+        description: '天地图矢量(MVT) 科技深蓝风格 · Tianditu / WGS84',
+        url: 'https://vpn.negiao.cn/tdt-mvt/mvt/{z}/{x}/{y}.pbf',
         styleUrl: 'https://vpn.negiao.cn/tdt-mvt/style-tech-blue.json',
         method: 'mvt',
         engines: ['ol'],
@@ -619,6 +619,66 @@ const definitions: TileLayerDefinition[] = [
         method: 'mvt',
         engines: ['ol'],
         maxZoom: 14,
+    },
+
+    // 2026-12-04 新增：天地图 MVT 高德风格——与 vector_tianditu_mvt 同一瓦片源，
+    // 仅样式表切换为 amap 主题（服务端 buildUnifiedStyle 产物，sources 同为
+    // base-tdt-vector-tile 单源）。order 追加为 304，既有 1..303 顺序不动。
+    {
+        order: 304,
+        id: 'vector_tianditu_mvt_amap',
+        name: '天地图矢量(MVT·高德风)',
+        catalogCategory: 'vector',
+        provider: 'Tianditu',
+        coord: 'WGS84',
+        description: '天地图矢量(MVT) 高德风格 · Tianditu / WGS84',
+        url: 'https://vpn.negiao.cn/tdt-mvt/mvt/{z}/{x}/{y}.pbf',
+        styleUrl: 'https://vpn.negiao.cn/tdt-mvt/style-amap.json',
+        method: 'mvt',
+        engines: ['ol'],
+    },
+
+    // 2026-12-04 新增：天地图 MVT 其余官方主题（默认 / 谷歌 / 暗夜）。
+    // 服务端 buildUnifiedStyle 以同一套 MVT 瓦片出多主题样式表，sources 恒为单源
+    // base-tdt-vector-tile，故各主题仅 styleUrl 不同，其余字段完全一致。
+    {
+        order: 305,
+        id: 'vector_tianditu_mvt_default',
+        name: '天地图矢量(MVT·官方默认)',
+        catalogCategory: 'vector',
+        provider: 'Tianditu',
+        coord: 'WGS84',
+        description: '天地图矢量(MVT) 官方默认风格 · Tianditu / WGS84',
+        url: 'https://vpn.negiao.cn/tdt-mvt/mvt/{z}/{x}/{y}.pbf',
+        styleUrl: 'https://vpn.negiao.cn/tdt-mvt/style.json',
+        method: 'mvt',
+        engines: ['ol'],
+    },
+    {
+        order: 306,
+        id: 'vector_tianditu_mvt_google',
+        name: '天地图矢量(MVT·谷歌清新)',
+        catalogCategory: 'vector',
+        provider: 'Tianditu',
+        coord: 'WGS84',
+        description: '天地图矢量(MVT) 谷歌清新风格 · Tianditu / WGS84',
+        url: 'https://vpn.negiao.cn/tdt-mvt/mvt/{z}/{x}/{y}.pbf',
+        styleUrl: 'https://vpn.negiao.cn/tdt-mvt/style-google.json',
+        method: 'mvt',
+        engines: ['ol'],
+    },
+    {
+        order: 307,
+        id: 'vector_tianditu_mvt_dark',
+        name: '天地图矢量(MVT·暗夜黑金)',
+        catalogCategory: 'vector',
+        provider: 'Tianditu',
+        coord: 'WGS84',
+        description: '天地图矢量(MVT) 暗夜黑金风格 · Tianditu / WGS84',
+        url: 'https://vpn.negiao.cn/tdt-mvt/mvt/{z}/{x}/{y}.pbf',
+        styleUrl: 'https://vpn.negiao.cn/tdt-mvt/style-dark.json',
+        method: 'mvt',
+        engines: ['ol'],
     },
 ];
 

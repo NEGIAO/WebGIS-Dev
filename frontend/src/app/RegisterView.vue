@@ -208,6 +208,13 @@
                             <ShieldCheck :size="13" />
                             {{ t('auth.passwordRuleNote') }}
                         </div>
+                        <div
+                            v-if="mode === 'login' && devAdminHint"
+                            class="hint dev-admin-hint"
+                        >
+                            <Info :size="13" />
+                            {{ t('auth.devAdminNote', devAdminHint) }}
+                        </div>
                     </div>
 
                     <div
@@ -1168,6 +1175,11 @@ input:disabled {
     margin-top: 2px;
     font-size: 12px;
     flex-shrink: 0;
+}
+
+/* 本地开发管理员提示：仅 dev 构建出现，用品牌色与普通 hint 区分 */
+.dev-admin-hint {
+    color: var(--brand-primary-dark);
 }
 
 .username-check {

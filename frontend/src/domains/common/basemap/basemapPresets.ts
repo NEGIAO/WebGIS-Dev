@@ -43,7 +43,7 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
     },
     {
         id: 'vector_tianditu_mvt_preset',
-        label: '天地图MVT矢量',
+        label: '天地图MVT(科技深蓝)',
         stack: ['vector_tianditu_mvt'],
     },
 
@@ -834,6 +834,29 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
     { id: 'electronic_tracestrack_standard_zh_preset', label: '中文标准图', stack: ['electronic_tracestrack_standard_zh'] },
     { id: 'terrain_tracestrack_topo_auto_preset', label: '自动语言地形图', stack: ['terrain_tracestrack_topo_auto'] },
     { id: 'vector_tracestrack_topo_preset', label: '地形矢量图', stack: ['vector_tracestrack_topo'] },
+
+    // 2026-12-04 新增：天地图 MVT 主题族（同一瓦片源，样式表切换）。
+    // 只允许追加到末尾——插入中间会使后续预设的 URL l 编号整体漂移，历史分享链接失效。
+    {
+        id: 'vector_tianditu_mvt_amap_preset',
+        label: '天地图MVT(高德素雅)',
+        stack: ['vector_tianditu_mvt_amap'],
+    },
+    {
+        id: 'vector_tianditu_mvt_default_preset',
+        label: '天地图MVT(官方默认)',
+        stack: ['vector_tianditu_mvt_default'],
+    },
+    {
+        id: 'vector_tianditu_mvt_google_preset',
+        label: '天地图MVT(谷歌清新)',
+        stack: ['vector_tianditu_mvt_google'],
+    },
+    {
+        id: 'vector_tianditu_mvt_dark_preset',
+        label: '天地图MVT(暗夜黑金)',
+        stack: ['vector_tianditu_mvt_dark'],
+    },
 ];
 
 /** Preset labels use the public 1-based URL layer number. */

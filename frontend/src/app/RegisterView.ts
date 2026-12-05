@@ -48,7 +48,7 @@ import { commitLoginSession } from '@common/user/services/sessionCommit';
 // 深导入：注册页与落地页同属首屏入口，禁止经 '../stores' 聚合桶取 store
 import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
 import { apiAuthLogin, apiAuthRegister, apiLocationTrackVisit, redirectToOAuthProvider } from '../api/backend';
-import { ASSET_BASE_URL, GUEST_PASSWORD } from '../config/publicRuntime';
+import { ASSET_BASE_URL, DEV_ADMIN_HINT, GUEST_PASSWORD } from '../config/publicRuntime';
 import AuthDecorBackground from './components/AuthDecorBackground.vue';
 import AuthGlobeStage from './components/AuthGlobeStage.vue';
 import { useAuthVerificationFlows } from './composables/useAuthVerificationFlows';
@@ -103,6 +103,9 @@ export default defineComponent({
 // 四、组件实例
 export class Instance {
     public languageOptions = LANGUAGE_OPTIONS;
+
+    /** 本地开发管理员凭据提示；生产构建为 null，登录页据此决定是否渲染 hint */
+    public devAdminHint = DEV_ADMIN_HINT;
 
     /** 模板以 :is 形式消费的图标（components 注册不会进入实例类型，需显式暴露） */
     public AlertCircleIcon = AlertCircle;

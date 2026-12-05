@@ -85,7 +85,7 @@ frontend/src/
 │   └── fonts/
 │       └── noto-serif-sc-700.woff2  # 思源宋体 700 子集（122 字符，落地页标题用字；相对路径经 Vite 打包）
 ├── config/
-│   └── publicRuntime.ts  # 后端/瓦片代理基址单点派生（VITE_* → URL 拼接 helper，禁止硬编码域名）
+│   └── publicRuntime.ts  # 后端/瓦片代理基址单点派生（VITE_* → URL 拼接 helper，禁止硬编码域名）；另导出 dev-only 常量 DEV_ADMIN_HINT（import.meta.env.DEV 常量折叠，生产为 null）
 ├── constants/
 │   └── index.ts  # 路由与守卫
 ├── data/
@@ -456,8 +456,8 @@ frontend/src/
 │   │   │   │   ├── category-terrain.ts  # 地形类定义（55 条，含 Maps-for-Free 12 条、NASA GIBS 9 条、EOX terrain-light / GEBCO，以及 Thunderforest 自然地貌/户外地形与 Tracestrack Topo 3 种栅格）
 │   │   │   │   ├── category-electronic.ts  # 电子类定义（155 条，含纠偏/proxy/skipHighResTile 声明；NASA GIBS 12 条专题/透明注记/WMS 火点、NOAA/EUMET WMS、Waymarked/OpenSnowMap/OSM 社区层、Thunderforest 8 种交通/城市/主题样式、Tracestrack 标准中文图、Mella 代理/直连配对、德国 basemap.de/BKG/PDOK/日本 GSI 电子底图、ESRI Ocean Base/Reference 等电子专题）
 │   │   │   │   ├── category-historical.ts  # 历史类定义（10 条）
-│   │   │   │   ├── category-vector.ts  # 矢量类定义（42 条，MVT，仅 OL；含 Stadia 7 种官方矢量样式、Maptoolkit 无 key 夏日/徒步 MVT、Tracestrack Topo 矢量，NASA FIRMS 火点因 GIBS MVT 端点 404 改走 WMS，水彩已迁电子类）
-│   │   │   │   ├── category-recommended.ts  # 精选底图显式清单（23 条生效 preset id，含 NASA SRTM 高程；门禁按文本另计 1 条注释占位显示 24；可自由增删改，与预设顺序解耦）
+│   │   │   │   ├── category-vector.ts  # 矢量类定义（46 条，MVT，仅 OL；天地图 MVT 主题族 5 条共用同一瓦片模板、仅样式表切换，Stadia 7 种官方矢量样式、Maptoolkit 无 key 夏日/徒步 MVT、Tracestrack Topo 矢量，NASA FIRMS 火点因 GIBS MVT 端点 404 改走 WMS，水彩已迁电子类）
+│   │   │   │   ├── category-recommended.ts  # 精选底图显式清单（24 条生效 preset id，含 NASA SRTM 高程与天地图 MVT 三款主题；门禁按文本计数 26，含 2 条注释占位；可自由增删改，与预设顺序解耦）
 │   │   │   │   └── index.ts  # 聚合 TILE_LAYER_DEFINITIONS（按 order 排序）+ getDescriptorById / resolveRuntimeTokenPoolKey
 │   │   │   ├── ui/
 │   │   │   │   └── useBasemapCatalogUi.ts  # 底图目录树 UI 状态（搜索 + 三层展开，OL/Cesium 共用，零引擎依赖）

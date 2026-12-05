@@ -11,10 +11,11 @@ import logging
 import re
 import secrets
 from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, status
 
-from config import get_settings
+from config import get_settings, get_str
 from config import is_development_env as _config_is_development_env
 
 logger = logging.getLogger(__name__)
@@ -326,6 +327,51 @@ def _normalize_avatar_index(raw_avatar_index: Any) -> int:
         return MAX_AVATAR_INDEX
 
     return value
+
+
+def _huggingface_base_url() -> str:
+    """
+    从已登记的 HUGGINGFACE_OAUTH_PROFILE_URL 推导 HF 站点基址（scheme://netloc）。
+    复用配置 key，避免新增登记项与硬编码域名；配置异常时返回空串。
+    """
+    profile_url = get_str("HUGGINGFACE_OAUTH_PROFILE_URL")
+    try:
+        parsed = urlsplit(profile_url)
+    except Exception:
+        return ""
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return f"{parsed.scheme.lower()}://{parsed.netloc}"
+
+
+def _normalize_avatar_url(raw_avatar_url: Any, provider: str = "") -> str:
+    """
+    规范化第三方头像 URL 为前端可直接渲染的绝对地址。
+
+    参数：
+    - raw_avatar_url: OAuth provider 返回的头像地址
+    - provider: provider 标识，仅 huggingface 需要补全相对路径
+
+    返回：
+    - http(s) 绝对 URL 原样返回；HF 相对路径按站点基址补全；
+      无 provider 基址的相对路径与其它协议一律返回空串（维持前端协议白名单防线）。
+
+    核心逻辑：HF whoami-v2 的 avatarUrl 可能是 /avatars/xxx.svg 相对路径，
+    必须补全为 https://huggingface.co/avatars/xxx.svg 才能被前端 <img> 加载。
+    """
+    value = str(raw_avatar_url or "").strip()
+    if not value:
+        return ""
+    lowered = value.lower()
+    if lowered.startswith("http://") or lowered.startswith("https://"):
+        return value
+    if value.startswith("//"):
+        return f"https:{value}"
+    if value.startswith("/") and str(provider or "").strip().lower() == "huggingface":
+        base = _huggingface_base_url()
+        if base:
+            return f"{base}{value}"
+    return ""
 
 
 def _normalize_default_basemap(raw_value: Any) -> str:

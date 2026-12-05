@@ -26,6 +26,7 @@ from .constants import (
     _extract_identity_ip,
     _get_admin_password,
     _normalize_avatar_index,
+    _normalize_avatar_url,
     _normalize_display_name,
     _normalize_guest_device_id,
     _normalize_username,
@@ -176,9 +177,13 @@ def _public_user_payload(
     elif user:
         resolved_avatar_index = user.get("avatar_index")
     # 第三方头像 URL：仅注册用户可能有值；空串表示回退到 avatar_index 预设头像。
+    # 存量 HF 记录可能仍为 /avatars/xxx.svg 相对路径（修复前落库），输出时按 HF 基址补全；
+    # 已存绝对 URL 原样保留，其它协议/裸相对路径一律置空（维持前端协议白名单防线）。
     resolved_avatar_url = ""
     if resolved_role == ROLE_REGISTERED:
-        resolved_avatar_url = str((user.get("avatar_url") if user else session.get("avatar_url")) or "").strip()
+        raw_avatar_url = str((user.get("avatar_url") if user else session.get("avatar_url")) or "").strip()
+        detected_provider = "huggingface" if raw_avatar_url.lower().startswith("/avatars/") else ""
+        resolved_avatar_url = _normalize_avatar_url(raw_avatar_url, provider=detected_provider)
     display_name = str(user.get("display_name") or session.get("display_name") or username or "").strip()
     email = str(user.get("email") or session.get("email") or "").strip()
     email_verified = bool(int(user.get("email_verified") or 0)) if user else bool(session.get("email_verified"))

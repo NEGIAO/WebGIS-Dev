@@ -20,6 +20,67 @@ import { applyStyle } from 'ol-mapbox-style';
 const STYLE_FETCH_TIMEOUT_MS = 8000;
 
 /**
+ * 连字符字体族名 → 空格分隔，规避 mapbox-to-css-font 的解析缺陷。
+ *
+ * 背景：ol-mapbox-style 13.9.0 用 mapbox-to-css-font 把 Mapbox `text-font`
+ * 转为 CSS font shorthand。该库的 italicRE 分支对 `Americana-Italic` 这类
+ * 无空格的连字符名，会把整个 token 误判为 font-style（大小写不匹配导致
+ * replace 失效），拼出 `Americana-Italic 400 16px "Americana-Italic"`，
+ * 被 document.fonts.load() 判为非法 shorthand 并抛 SyntaxError。
+ *
+ * 仅处理白名单后缀；大小写保持原样，不改变字体族本身。
+ */
+const FONT_STYLE_SUFFIXES = ['Bold-Italic', 'Italic', 'Bold', 'Regular', 'Medium', 'Light'] as const;
+
+function normalizeFontNameToken(token: string): string {
+    for (const suffix of FONT_STYLE_SUFFIXES) {
+        const marker = `-${suffix}`;
+        if (token.toLowerCase().endsWith(marker.toLowerCase()) && token.length > marker.length) {
+            const family = token.slice(0, -marker.length);
+            // 复合后缀拆成独立 token：Americana-Bold-Italic → Americana Bold Italic
+            // mapbox-to-css-font 按空格拆 token，逐个识别 Bold(700)/Italic(style)。
+            const styleTokens = suffix.split('-').join(' ');
+            return `${family} ${styleTokens}`;
+        }
+    }
+    return token;
+}
+
+/**
+ * 递归规范化样式 JSON 中的 text-font 值（字符串 / 数组 / Mapbox 表达式）。
+ *
+ * 只改 `text-font` 键下的字符串 token；其它字段（如 layer.id、source-layer）不碰。
+ * 返回新对象，不修改入参。
+ *
+ * @param styleJson Mapbox/MapLibre 样式对象
+ * @returns 规范化后的样式对象（无 text-font 时原样返回）
+ */
+export function normalizeStyleFontNames(styleJson: any): any {
+    if (!styleJson || typeof styleJson !== 'object') return styleJson;
+
+    const normalizeValue = (value: any): any => {
+        if (typeof value === 'string') return normalizeFontNameToken(value);
+        if (Array.isArray(value)) return value.map(normalizeValue);
+        return value;
+    };
+
+    const layers = Array.isArray(styleJson.layers) ? styleJson.layers : null;
+    if (!layers) return styleJson;
+
+    let changed = false;
+    const nextLayers = layers.map((layer: any) => {
+        const layout = layer?.layout;
+        if (!layout || !('text-font' in layout)) return layer;
+        const normalized = normalizeValue(layout['text-font']);
+        if (JSON.stringify(normalized) === JSON.stringify(layout['text-font'])) return layer;
+        changed = true;
+        return { ...layer, layout: { ...layout, 'text-font': normalized } };
+    });
+
+    return changed ? { ...styleJson, layers: nextLayers } : styleJson;
+}
+
+/**
  * 从瓦片 URL 模板推导 ArcGIS VectorTileServer 的样式地址。
  *
  * ArcGIS 约定：`.../VectorTileServer/tile/{z}/{y}/{x}.pbf`
@@ -429,7 +490,9 @@ export function applyVectorTileServerStyleAsync(
             // 3. 方案 B：使用官方 ol-mapbox-style 渲染全量 Mapbox 样式（529 层，含 symbol/text/雪碧图/表达式）
             try {
                 // updateSource: false 保持现有 VectorTileSource 的 URL 与 MVT 解码配置
-                await applyStyle(layer, styleJson, {
+                // 字体名规范化：避免连字符族名（如 Americana-Italic）被 mapbox-to-css-font
+                // 误判为 font-style，导致 document.fonts.load() 抛 SyntaxError（unhandled rejection）
+                await applyStyle(layer, normalizeStyleFontNames(styleJson), {
                     updateSource: false,
                     styleUrl,
                     // 禁用 ol-mapbox-style 自动注入的 @fontsource CDN CSS：

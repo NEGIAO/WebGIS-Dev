@@ -14,6 +14,7 @@ import {
 import {
     applyVectorTileServerStyleAsync,
     normalizeRasterDemSources,
+    normalizeStyleFontNames,
     splitHillshadeStyle,
 } from './vectorTileStyleAdapter';
 
@@ -238,7 +239,10 @@ function createStyleGroupBasemapLayer(source: any, options: any = {}) {
             })
             .then(async (styleJson) => {
                 // hillshade 单独合成：其他 source finalize 失败时不再连带丢失地形阴影
-                const { hillshadeStyle, baseStyle, hillshadeIndex } = splitHillshadeStyle(styleJson);
+                // 字体名规范化：连字符族名（如 Americana-Italic）会被 mapbox-to-css-font
+                // 误判为 font-style，拼出非法 shorthand 令 document.fonts.load() 抛 SyntaxError
+                const fontNormalizedStyle = normalizeStyleFontNames(styleJson);
+                const { hillshadeStyle, baseStyle, hillshadeIndex } = splitHillshadeStyle(fontNormalizedStyle);
                 const normalizedHillshadeStyle = hillshadeStyle
                     ? await normalizeRasterDemSources(hillshadeStyle)
                     : null;

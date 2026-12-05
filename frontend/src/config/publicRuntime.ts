@@ -146,6 +146,19 @@ export const GOOGLE_OAUTH_CLIENT_ID: string = String(
 export const GUEST_PASSWORD: string = String(import.meta.env.VITE_GUEST_PASSWORD || '').trim();
 
 /**
+ * 本地开发环境的管理员凭据提示（仅 npm run dev 时存在）。
+ *
+ * 安全约束：
+ * - 后端管理员密码属 L3（SUPER_USER），生产环境未配置时管理员登录直接禁用；
+ * - 生产构建时 Vite 将 import.meta.env.DEV 折叠为 false，整条表达式被 tree-shake，
+ *   密码字符串不会进入生产 bundle，避免静态分析提取与公网暴露「默认口令可用」线索。
+ * - 与后端 DEV_DEFAULT_ADMIN_PASSWORD（catalog.py）保持一致，仅本地兜底场景有效。
+ */
+export const DEV_ADMIN_HINT: { username: string; password: string } | null = import.meta.env.DEV
+    ? { username: 'admin', password: '123456' }
+    : null;
+
+/**
  * 拼接后端 API URL
  * @param path 以 / 开头的路径，如 /api/config/public
  */
