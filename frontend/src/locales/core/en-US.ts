@@ -31,6 +31,7 @@ export default {
         noData: 'No data',
         success: 'Success',
         failed: 'Failed',
+        loadFailed: 'Failed to load',
         warning: 'Warning',
         error: 'Error',
         copy: 'Copy',

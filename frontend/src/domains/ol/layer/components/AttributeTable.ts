@@ -9,6 +9,7 @@ import { Check } from '@lucide/vue';
 import { useAttrStore, type AttrRow } from '@/stores';
 import { buildAttributeCsv, buildCsvFilename, downloadCsv } from '@ol/utils/attributeTableCsv';
 import { useLocale } from '@common/app/useLocale';
+import { confirm } from '@common/ui/confirm';
 import { useVirtualRows } from '@common/composables/useVirtualRows';
 import { usePanelDragResize, type ResizeDirection } from '@common/composables/usePanelDragResize';
 import { useCellEditing } from '@common/composables/useCellEditing';
@@ -388,9 +389,14 @@ export class Instance {
 		});
 	};
 
-	public deleteFeatureRow = (row: AttrRow): void => {
+	public deleteFeatureRow = async (row: AttrRow): Promise<void> => {
 		if (this.props.readonly) return;
-		if (!window.confirm(this.t('attrTable.confirmDeleteFeature'))) return;
+		// V3.7.26：确认框 Promise 化；await 期间用户仍可操作表格，故确认后再校验一次 readonly
+		const confirmed = await confirm({
+			message: this.t('attrTable.confirmDeleteFeature'),
+			danger: true,
+		});
+		if (!confirmed || this.props.readonly) return;
 		this.emit('delete-feature', {
 			layerId: this.store.activeDataset?.layerId || '',
 			featureId: row.featureId,
@@ -412,7 +418,7 @@ export class Instance {
 		const fid = this.selectedFeatureId.value;
 		if (!fid) return;
 		const row = this.rows.value.find((r: AttrRow) => r.featureId === fid);
-		if (row) this.deleteFeatureRow(row);
+		if (row) void this.deleteFeatureRow(row);
 	};
 
 	//#endregion

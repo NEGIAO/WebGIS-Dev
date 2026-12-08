@@ -14,6 +14,7 @@ import {
     apiAdminUpdateApiQuota,
 } from '@/api/backend';
 import { useMessage } from '@common/shell/useMessage';
+import { useLocale } from '@common/app/useLocale';
 import { formatDateTime } from '@common/utils/datetime';
 import ApiKeysManagementPanel from './ApiKeysManagementPanel.vue';
 
@@ -71,12 +72,26 @@ export default defineComponent({
 });
 
 export class Instance {
+    /**
+     * 翻译入口：本组件的可见文案仍以中文硬编码（历史遗留，见 TODO 的 i18n 收敛项），
+     * 但新增的**无障碍文案**（表格骨架的 aria-label）必须走 i18n —— 读屏用户拿到的
+     * 语言应与界面语言一致，不能再新增硬编码。
+     */
+    public t: ReturnType<typeof useLocale>['t'];
     /** 统计天数筛选项（系统主题下拉，不使用浏览器原生 select） */
     public dayFilterOptions = [
         { value: 7, label: '最近 7 天' },
         { value: 30, label: '最近 30 天' },
         { value: 90, label: '最近 90 天' },
     ];
+    /**
+     * 表格骨架的列宽节奏（V3.7.25）。
+     * 按 6 列设计，实际列数更少时取前 N 项 —— 四张表（用户配额 / 模型统计 / 调用日志）
+     * 共用一套比例，避免每张表各写一串魔法数字。
+     */
+    public skColWidths = ['16%', '12%', '20%', '16%', '14%', '22%'];
+    /** 表格骨架预占行数：与首屏默认分页可见行数同量级，加载完成时高度变化最小 */
+    public skRowCount = 6;
     public activeTab = ref('by-user');
     public tabs = [
         { id: 'by-user', icon: markRaw(BarChart3), label: '配额消耗', desc: '统一配额池用量' },
@@ -154,6 +169,9 @@ export class Instance {
     private message = useMessage();
 
     constructor() {
+        const { t } = useLocale();
+        this.t = t;
+
         const filteredUserStats = computed(() => {
             const keyword = this.userStatsSearch.value.trim().toLowerCase();
             return keyword

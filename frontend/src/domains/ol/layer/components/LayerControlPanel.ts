@@ -95,6 +95,8 @@ export type LayerControlPanelProps = ExtractPropTypes<typeof propDefine>;
 const LocationSearch = defineResilientAsync(() => import('@ol/search/components/LocationSearch.vue'), {
 	label: '搜索框加载失败，请检查网络后重试',
 	minHeight: 38,
+	// 搜索框体量小：单行列表骨架即可，避免大块灰面撑开顶部工具条
+	variant: 'list',
 });
 
 // 三、组件注册入口

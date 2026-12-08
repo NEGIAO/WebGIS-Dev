@@ -31,6 +31,7 @@ export default {
         noData: '暂无数据',
         success: '操作成功',
         failed: '操作失败',
+        loadFailed: '加载失败',
         warning: '警告',
         error: '错误',
         copy: '复制',

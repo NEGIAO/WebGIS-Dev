@@ -53,8 +53,10 @@ WebGIS_Dev/
 │   ├── CheckConfigRegistry.py         # 配置登记门禁（裸 getenv / 未登记 key / 散落 VITE_ / 硬编码域名）
 │   ├── CheckDomainDeps.py             # 前端领域单向依赖门禁（禁止 common→ol/cesium、ol↔cesium）
 │   ├── CheckStructureTree.py          # 结构树漂移门禁（structure 文件 ⇄ 磁盘双向 diff）
+│   ├── CheckUiConventions.py          # UI 约定门禁（硬错误 window.confirm/alert、transition:all + 四项棘轮指标：z-index 魔数 / 原生 select / 内联 svg / 硬编码色值）
 │   ├── CheckVueParadigm.py            # Vue 视图/实例分离范式完整性门禁（单 script src / 样式内聚禁外置 src / 零宏 / 零保留前缀 / 零原型公有方法）
 │   ├── SyncStructureTree.py           # 结构树文档 .js → .ts 批量同步辅助脚本
+│   ├── ui-conventions-baseline.json   # CheckUiConventions 的棘轮基线（四项指标当前值，--update 收紧）
 │   └── archive/                       # 已废弃脚本，仅留档不执行
 │       └── UpdateReadmeTree.py        # [已废弃 V3.6.37] 生成 FileTree.md（该文件已不存在）
 │
@@ -90,7 +92,7 @@ Docs/
 │   ├── 26-09/                         # 2026-09（瓦片代理 VPS 迁移、在线 presence 身份修复）
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
-│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复）
+│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并）
 │
 ├── Architecture/                      # 架构设计文档（仅现行态）
 │   ├── system-architecture.md         # 系统架构总览（五层：源码→CI/CD→部署→运行时→用户）
@@ -171,6 +173,8 @@ Docs/
 └── TODO/                              # 方案与待办（⚠️ 入口：README.md）
     ├── README.md                      # 索引 + 状态机（唯一索引入口，先读这个）
     ├── bugfix-optimization-plan.md    # 滚动修复主规划（P0–P3，顺带发现的登记处）
+    ├── 2026-12-08-ui-primitives-plan.md # UI 原语层建设方案（🟢 P0 已实施，L3，不引入组件库：3 个行为 hook + UiDialog + confirm()）
+    ├── 2026-12-08-sidepanel-ui-alignment-plan.md # SidePanel 工具面板 UI 对齐方案（🟢 已实施，L3，tool-panel-theme.css 共享骨架 + 五面板迁移）
     ├── 2026-11-30-five-level-administrative-divisions-plan.md # 五级行政区划扩展方案（🔵 实施中，L3，含接口逆向清单）
     ├── 2026-12-01-layer-geometry-metrics-plan.md # 图层几何属性计算方案（🟢 已实施，L3，面积/长度→属性表）
     ├── 2026-11-28-ogc-map-services-complete-plan.md        # OGC 标准服务补齐方案（🟢 已实施，L3）
@@ -201,5 +205,6 @@ Docs/
 
 | 版本 | 变更 |
 |---|---|
+| V3.7.24 | `Scripts/` 补登记 `CheckUiConventions.py` 与 `ui-conventions-baseline.json`；`TODO/` 补登记 `2026-12-08-ui-primitives-plan.md` / `2026-12-08-sidepanel-ui-alignment-plan.md` 并标注已实施；`26-12/` 目录说明补 GeoJSON 严格合规 / 骨架屏体系 / UI 原语层 / 工具面板 UI 对齐 / 天气取点与 429 防护 / 四面板重构 / 批次版本归并主题。 |
 | V3.7.17 | 架构文档核对标记随本批统一为 V3.7.17；基线 V3.7.16 已将底图定义层迁入 `common/basemap/` 并新增 `basemap-catalog-redesign.md` / `frontend/scripts/check-*.mjs`。 |
 | V3.6.37 | 新增「目录治理约定」；`Scripts/archive/`、`Architecture/decisions/`、`TODO/README.md`、`Demo/README.md`、`Guide/bot-pr-playbook.md` 入库；`TODO/` 全量重列（原仅列 7/23 且含已归档项）；补齐 `Architecture/` 漏列的 `cesium-planar-route` / `download-service` / `tile-rectify-system`；`Demo/` 补 `draw_manager` / `first_person_fly` 并标注非文档 |

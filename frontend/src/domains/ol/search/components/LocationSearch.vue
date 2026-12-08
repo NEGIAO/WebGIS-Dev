@@ -42,12 +42,34 @@
             </div>
         </form>
 
-        <div
+        <!-- 搜索结果骨架（V3.7.25）：原实现是一行英文 "Loading..."，
+             与最终列表形状无关；这里按 .result-list 的条目结构（名称 + 地址 + ID 胶囊）
+             预占 3 行，结果返回时列表高度不跳。 -->
+        <ul
             v-if="loading"
-            class="status loading"
+            class="result-list result-list--skeleton"
+            role="status"
+            aria-busy="true"
+            :aria-label="t('search.searching')"
         >
-            Loading...
-        </div>
+            <li
+                v-for="i in 3"
+                :key="`sk-poi-${i}`"
+                aria-hidden="true"
+            >
+                <div class="sk-row">
+                    <span
+                        class="sk sk-line"
+                        :style="{ width: `${64 - i * 8}%` }"
+                    ></span>
+                    <span class="sk sk-pill poi-sk-id"></span>
+                </div>
+                <span
+                    class="sk sk-line-sm"
+                    :style="{ width: `${88 - i * 6}%` }"
+                ></span>
+            </li>
+        </ul>
         <div
             v-else-if="searched && !items.length"
             class="status empty"
@@ -209,9 +231,24 @@
     padding: 8px 10px;
 }
 
-.status.loading {
-    color: var(--text-brand);
-    background: rgba(221, 247, 232, 0.9);
+.result-list--skeleton li {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 12px;
+    border-bottom: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.045);
+}
+
+.result-list--skeleton li:last-child {
+    border-bottom: none;
+}
+
+/* ID 胶囊占位：对齐 .poi-id 的 10px 字号 + 内边距宽度 */
+.poi-sk-id {
+    width: 58px;
+    height: 14px;
+    margin-left: auto;
+    border-radius: 4px;
 }
 
 .status.empty {

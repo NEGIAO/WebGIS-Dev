@@ -41,6 +41,7 @@ export default {
         refreshTables: '刷新表',
         selectTable: '请选择数据表',
         refreshRows: '刷新行',
+        loadingRows: '正在读取数据表行记录...',
         columnCount: '字段数：{count}',
         edit: '编辑',
         delete: '删除',
@@ -98,6 +99,7 @@ export default {
         modelRandomPlaceholder: '留空则按 available_models 随机调度',
         insertJsonExample: '例如：{"username":"demo","content":"hello"}',
         envStatusDocsHint: '与 Docs/Guide/configuration.md。',
+        envConfiguredSummary: '已配置 {configured} / {total}',
         // V3.4.88 useAgentConfig 校验 / toast
         extraBodyInvalidJson: 'Extra Body 必须是合法的 JSON',
         baseUrlSystemPromptRequired: 'Base URL、System Prompt 不能为空',
@@ -163,6 +165,11 @@ export default {
         last90d: '最近 90 天',
         loading: '加载中...',
         noData: '暂无数据',
+        // 表格骨架的读屏文案：四张表各自说明「正在加载什么」，避免统一读成「加载中」
+        loadingUserStats: '用户配额统计加载中',
+        loadingEndpointStats: '端点调用统计加载中',
+        loadingLogs: '调用日志加载中',
+        loadingQuota: '配额配置加载中',
         username: '用户名',
         role: '角色',
         callCount: '调用次数',

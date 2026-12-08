@@ -6,7 +6,7 @@
  */
 import { computed, defineComponent, reactive, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import MapPointPickerCard from './MapPointPickerCard.vue';
-import { Bus, Car, Route, TriangleAlert, X } from '@lucide/vue';
+import { Bus, Car, LoaderCircle, Route, TriangleAlert, X } from '@lucide/vue';
 import { parseDriveRouteXml } from '@ol/routing/utils/driveXmlParser';
 import { locationToAddress } from '@/api';
 import { showLoading, hideLoading } from '@common/ui/loading';
@@ -120,7 +120,7 @@ export type RoutePlannerPanelProps = ExtractPropTypes<typeof propDefine>;
 // ── 组件注册入口 ──
 export default defineComponent({
 	name: 'RoutePlannerPanel',
-	components: { MapPointPickerCard, Bus, Car, Route, TriangleAlert, X },
+	components: { MapPointPickerCard, Bus, Car, LoaderCircle, Route, TriangleAlert, X },
 	props: propDefine,
 	emits: ['close'],
 	setup(props, ctx) {

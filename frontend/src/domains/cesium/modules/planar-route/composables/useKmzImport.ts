@@ -5,6 +5,7 @@
 import Cesium from 'cesium';
 import { Ref } from 'vue';
 import { useMessage } from '@common/shell/useMessage';
+import { confirm } from '@common/ui/confirm';
 import { translate as t } from '@common/app/useLocale';
 import { calculateCameraFieldOfView, M3TD_WIDE_CAMERA } from '../config/cameraConfig';
 import globeConfig, { calculateMaxFlightSpeed, PLANAR_EDIT_DEFAULTS, PLANAR_SPEED_HARD_MAX } from '../config/planarConfig';
@@ -181,7 +182,11 @@ export class KmzImportHandler {
 		if (!this.ctx.entityObjPolygonObj && !this.ctx.hasRoute.value) {
 			return true;
 		}
-		return window.confirm(t('cesium.module.planarRoute.msg.importReplaceConfirm'));
+		// V3.7.26：改用系统主题确认框（Promise 化），替代阻塞式 window.confirm
+		return confirm({
+			message: t('cesium.module.planarRoute.msg.importReplaceConfirm'),
+			danger: true,
+		});
 	}
 
 	/**

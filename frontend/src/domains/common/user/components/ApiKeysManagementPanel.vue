@@ -12,8 +12,31 @@
         </div>
 
         <div class="keys-section">
-            <div v-if="loading" class="loading-state">
-                <span class="spinner"></span> {{ t('apiKeys.loading') }}
+            <!-- 密钥卡骨架（V3.7.25）：按 .keys-grid 的列模板预占 3 张卡，
+                 每张卡复刻「头部标题 + 状态徽标 + 两行内容」的真实结构 -->
+            <div
+                v-if="loading"
+                class="keys-grid keys-skeleton"
+                role="status"
+                aria-busy="true"
+                :aria-label="t('apiKeys.loading')"
+            >
+                <div
+                    v-for="i in 3"
+                    :key="`sk-key-${i}`"
+                    class="sk-card"
+                    aria-hidden="true"
+                >
+                    <div class="sk-row">
+                        <span class="sk sk-line-lg sk-w-40"></span>
+                        <span class="sk sk-pill keys-sk-badge"></span>
+                    </div>
+                    <div class="sk-stack">
+                        <span class="sk sk-line sk-w-90"></span>
+                        <span class="sk sk-line sk-w-60"></span>
+                        <span class="sk sk-bar sk-w-70"></span>
+                    </div>
+                </div>
             </div>
 
             <div v-else class="keys-grid">
@@ -408,8 +431,23 @@
                 </div>
             </div>
 
-            <div v-if="agentConfigLoading" class="loading-state">
-                <span class="spinner"></span> {{ t('apiKeys.loadingConfig') }}
+            <!-- 配置字段骨架（V3.7.25）：4 组「标签 + 输入框」，高度对齐 .config-item -->
+            <div
+                v-if="agentConfigLoading"
+                class="config-skeleton"
+                role="status"
+                aria-busy="true"
+                :aria-label="t('apiKeys.loadingConfig')"
+            >
+                <div
+                    v-for="i in 4"
+                    :key="`sk-cfg-${i}`"
+                    class="sk-stack"
+                    aria-hidden="true"
+                >
+                    <span class="sk sk-line-sm sk-w-30"></span>
+                    <span class="sk sk-field"></span>
+                </div>
             </div>
 
             <div v-else-if="editingAgentConfig" class="edit-form">
@@ -597,8 +635,23 @@
 
             <p class="config-note" style="margin-bottom: 12px">{{ t('apiKeys.defaultAIDesc') }}</p>
 
-            <div v-if="defaultAILoading" class="loading-state">
-                <span class="spinner"></span> {{ t('apiKeys.loadingConfig') }}
+            <!-- 默认 AI 配置骨架：同上，字段更多（含 API Key / Base URL / 模型 / 提示词） -->
+            <div
+                v-if="defaultAILoading"
+                class="config-skeleton"
+                role="status"
+                aria-busy="true"
+                :aria-label="t('apiKeys.loadingConfig')"
+            >
+                <div
+                    v-for="i in 5"
+                    :key="`sk-cfg-${i}`"
+                    class="sk-stack"
+                    aria-hidden="true"
+                >
+                    <span class="sk sk-line-sm sk-w-30"></span>
+                    <span class="sk sk-field"></span>
+                </div>
             </div>
 
             <div v-else-if="editingDefaultAI" class="edit-form">
@@ -701,22 +754,7 @@
             </div>
         </div>
 
-        <!-- 系统主题确认弹窗：替代浏览器原生 confirm -->
-        <div v-if="confirmVisible" class="key-confirm-mask" @click.self="resolveConfirm(false)">
-            <div class="key-confirm-dialog" role="dialog" aria-modal="true">
-                <div class="key-confirm-icon"><AlertTriangle :size="20" /></div>
-                <h3 class="key-confirm-title">{{ t('admin.delete') }}</h3>
-                <p class="key-confirm-message">{{ confirmMessage }}</p>
-                <div class="key-confirm-actions">
-                    <button class="btn btn-secondary btn-sm" type="button" @click="resolveConfirm(false)">
-                        {{ t('admin.cancel') }}
-                    </button>
-                    <button class="btn btn-danger btn-sm" type="button" @click="resolveConfirm(true)">
-                        {{ t('admin.delete') }}
-                    </button>
-                </div>
-            </div>
-        </div>
+        <!-- 确认弹窗已收敛到全局 confirm()（V3.7.26），本组件不再自绘 -->
     </div>
 </template>
 
@@ -773,30 +811,31 @@
     line-height: 1.5;
 }
 
-.loading-state {
-    text-align: center;
-    padding: 40px;
-    color: #4b8b60;
+/* ===== 骨架屏（V3.7.25）=====
+   密钥卡与配置字段的占位尺寸；基元（.sk / .sk-card / .sk-stack）见 assets/skeleton.css。
+   原 .loading-state / .spinner / @keyframes spin 已随三处 loading 一并移除。 */
+.keys-skeleton {
+    margin-bottom: 30px;
 }
 
-.spinner {
-    display: inline-block;
-    width: 12px;
-    height: 12px;
-    border: 2px solid rgba(var(--brand-primary-rgb), 0.1);
-    border-top: 2px solid var(--brand-primary);
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-    margin-right: 8px;
+.keys-sk-badge {
+    width: 56px;
+    height: 18px;
+    margin-left: auto;
 }
 
-@keyframes spin {
-    0% {
-        transform: rotate(0deg);
-    }
-    100% {
-        transform: rotate(360deg);
-    }
+.config-skeleton {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 14px;
+    margin-bottom: 12px;
+}
+
+/* 输入框占位：对齐 .key-input 的 40px 高度 */
+.sk-field {
+    width: 100%;
+    height: 40px;
+    border-radius: 8px;
 }
 
 .keys-grid {
@@ -1441,61 +1480,7 @@ textarea.key-input {
     }
 }
 
-/* ── 系统主题确认弹窗（替代 window.confirm） ── */
-.key-confirm-mask {
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    background: rgba(0, 0, 0, 0.48);
-}
-.key-confirm-dialog {
-    width: min(360px, 92vw);
-    padding: 22px;
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius-lg);
-    background: var(--bg-secondary);
-    color: var(--text-primary);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.32);
-}
-.key-confirm-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    margin-bottom: 10px;
-    border-radius: var(--radius-md);
-    background: rgba(220, 53, 69, 0.14);
-    color: #ff8b95;
-}
-.key-confirm-title {
-    margin: 0 0 8px;
-    font-size: 16px;
-    font-weight: 600;
-}
-.key-confirm-message {
-    margin: 0 0 20px;
-    font-size: 13px;
-    line-height: 1.6;
-    color: var(--text-secondary);
-}
-.key-confirm-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-}
-.btn-danger {
-    border: 1px solid rgba(220, 53, 69, 0.5);
-    background: rgba(220, 53, 69, 0.16);
-    color: #ff8b95;
-}
-.btn-danger:hover {
-    background: rgba(220, 53, 69, 0.26);
-}
+/* 确认弹窗样式已移除（V3.7.26）：改由 ui/UiDialog + ui/UiConfirmHost 统一承载 */
 
 /* 触屏档：标题/状态注释新增图标 glyph 同步放大（判据 pointer: coarse） */
 @media (pointer: coarse) {

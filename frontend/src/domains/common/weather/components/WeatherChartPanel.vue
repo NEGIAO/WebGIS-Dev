@@ -1,23 +1,23 @@
 <template>
     <div class="weather-panel">
-        <!-- 工具栏 -->
-        <div class="weather-toolbar">
-            <div class="weather-toolbar-left">
-                <span class="weather-badge">
-                    <CloudSun
-                        :size="16"
-                        :stroke-width="1.9"
-                    />
-                </span>
-                <div class="weather-heading">
-                    <h2 class="weather-title">{{ t('weather.title') }}</h2>
-                    <p class="weather-subtitle">{{ t('weather.subtitle') }}</p>
-                </div>
+        <!-- 头栏：共享渐变横幅 + 刷新次级动作 + 关闭钮（tool-panel-theme.css 共享骨架） -->
+        <div class="panel-header-bar">
+            <span class="panel-header-icon">
+                <CloudSun
+                    :size="16"
+                    :stroke-width="1.9"
+                />
+            </span>
+            <div class="panel-header-text">
+                <div class="panel-header-title">{{ t('weather.title') }}</div>
+                <div class="panel-header-subtitle">{{ t('weather.subtitle') }}</div>
             </div>
             <button
-                class="refresh-btn"
+                type="button"
+                class="panel-header-action"
                 :class="{ busy: isBusy }"
                 :disabled="isBusy"
+                :title="t('weather.refresh')"
                 @click="refreshWeather"
             >
                 <RefreshCw
@@ -26,106 +26,222 @@
                 />
                 <span>{{ isBusy ? t('weather.refreshing') : t('weather.refresh') }}</span>
             </button>
-        </div>
-
-        <!-- 查询条：Adcode / 城市 -->
-        <div class="join-bar">
-            <span class="join-lead">
-                <Hash
-                    :size="13"
-                    :stroke-width="2"
-                />
-            </span>
-            <input
-                v-model.trim="adcodeInput"
-                class="join-field"
-                type="text"
-                maxlength="6"
-                :placeholder="t('weather.adcodePlaceholder')"
-                @keyup.enter="applyAdcodeQuery"
-            />
             <button
-                class="join-go"
-                :disabled="isBusy"
-                @click="applyAdcodeQuery"
+                type="button"
+                class="panel-header-close"
+                :aria-label="t('common.close')"
+                :title="t('common.close')"
+                @click="$emit('close')"
             >
-                {{ t('weather.query') }}
+                <X :size="14" />
             </button>
         </div>
 
-        <div class="join-bar">
-            <span class="join-lead">
-                <MapPin
-                    :size="13"
-                    :stroke-width="2"
-                />
-            </span>
-            <input
-                v-model.trim="cityInput"
-                class="join-field"
-                type="text"
-                :placeholder="t('weather.cityPlaceholder')"
-                @keyup.enter="resolveCityAndQuery"
-            />
-            <button
-                class="join-go soft"
-                :disabled="isBusy"
-                @click="resolveCityAndQuery"
+        <!-- 查询区（V3.7.26）：分段切换（地图取点 / 城市名）+ 单行操作。
+             adcode 手动输入已移除 —— 改为点击地图任意位置，由逆地理编码自动解析 adcode。
+             侧栏默认宽度仅约 400–580px，两条独立查询条会占掉两行首屏高度；
+             改为「分段 + 单行」后查询区收敛为 1 行分段 + 1 行操作。 -->
+        <section class="wx-query">
+            <div class="panel-tabs">
+                <button
+                    type="button"
+                    class="panel-tab"
+                    :class="{ active: queryMode === 'pick' }"
+                    :disabled="isBusy"
+                    @click="queryMode = 'pick'"
+                >
+                    <Crosshair
+                        :size="12"
+                        :stroke-width="2"
+                    />
+                    <span>{{ t('weather.queryPick') }}</span>
+                </button>
+                <button
+                    type="button"
+                    class="panel-tab"
+                    :class="{ active: queryMode === 'city' }"
+                    :disabled="isBusy"
+                    @click="queryMode = 'city'"
+                >
+                    <MapPin
+                        :size="12"
+                        :stroke-width="2"
+                    />
+                    <span>{{ t('weather.queryCity') }}</span>
+                </button>
+            </div>
+
+            <!-- 地图取点：等待点击时给出明确指示 + 取消出口 -->
+            <div
+                v-if="queryMode === 'pick'"
+                class="wx-query-row"
             >
-                {{ t('weather.resolve') }}
-            </button>
-        </div>
-
-        <!-- 实况天气卡片 + 降雨聚焦面板 -->
-        <WeatherLiveCards
-            :weather-icon="weatherIcon"
-            :live-city-label="liveCityLabel"
-            :live-weather-text="liveWeatherText"
-            :live-temperature-text="liveTemperatureText"
-            :live-humidity-text="liveHumidityText"
-            :live-wind-direction-text="liveWindDirectionText"
-            :live-wind-power-text="liveWindPowerText"
-            :live-report-time-text="liveReportTimeText"
-            :current-adcode="weatherStore.currentAdcode"
-            :rain-focus="rainFocus"
-        />
-
-        <!-- 图表区 -->
-        <div class="charts-layout">
-            <div class="chart-panel trend-panel">
-                <div class="chart-title">{{ t('weather.tempTrend') }}</div>
                 <div
-                    ref="trendChartRef"
-                    class="chart-canvas"
-                ></div>
+                    class="wx-pick-hint"
+                    :class="{
+                        active: isPicking,
+                        busy: isResolvingLocation,
+                        blocked: isQuotaBlocked,
+                    }"
+                    role="status"
+                >
+                    <Crosshair
+                        :size="13"
+                        :stroke-width="2"
+                        class="wx-pick-icon"
+                    />
+                    <span class="wx-pick-text">
+                        {{
+                            isQuotaBlocked
+                                ? t('weather.quotaBlockedHint')
+                                : isResolvingLocation
+                                  ? t('weather.pickResolving')
+                                  : isPicking
+                                    ? t('weather.pickWaiting')
+                                    : t('weather.pickIdle')
+                        }}
+                    </span>
+                </div>
+                <button
+                    v-if="isPicking"
+                    type="button"
+                    class="panel-btn wx-query-go"
+                    @click="cancelMapPick"
+                >
+                    {{ t('weather.pickCancel') }}
+                </button>
+                <button
+                    v-else
+                    type="button"
+                    class="panel-btn panel-btn-primary wx-query-go"
+                    :disabled="isBusy || isResolvingLocation || isQuotaBlocked"
+                    @click="startMapPick"
+                >
+                    {{ t('weather.pickStart') }}
+                </button>
             </div>
 
-            <div class="chart-panel side-panel">
-                <div class="chart-title">{{ t('weather.windGauge') }}</div>
-                <div
-                    ref="windChartRef"
-                    class="chart-canvas"
-                ></div>
+            <!-- 城市名解析 -->
+            <div
+                v-else
+                class="wx-query-row"
+            >
+                <input
+                    v-model.trim="cityInput"
+                    class="wx-input"
+                    type="text"
+                    :placeholder="t('weather.cityPlaceholder')"
+                    @keyup.enter="resolveCityAndQuery"
+                />
+                <button
+                    type="button"
+                    class="panel-btn panel-btn-primary wx-query-go"
+                    :disabled="isBusy || isQuotaBlocked"
+                    @click="resolveCityAndQuery"
+                >
+                    {{ t('weather.resolve') }}
+                </button>
             </div>
+
+            <!-- 配额耗尽持续说明（V3.7.30）：一次性 toast 会被用户当成「自己点错位置」而忽略，
+                 故在查询区给出常驻说明 —— 与「上游限流（稍后重试即可）」区分开。 -->
+            <p
+                v-if="isQuotaBlocked"
+                class="wx-quota-note"
+                role="alert"
+            >
+                {{ t('weather.quotaExhausted') }}
+            </p>
+        </section>
+
+        <!-- 首屏骨架（V3.7.25）：实况 / 降雨 / 图表 / 预报四段结构预占。
+             数据到达后整体替换为真实组件，图表区高度不塌陷；
+             骨架只在「尚无实况数据」时出现，刷新（已有数据）走图表自身的 loading 遮罩。 -->
+        <div
+            v-if="isInitialLoading"
+            class="weather-skeleton"
+            role="status"
+            aria-busy="true"
+            :aria-label="t('weather.chartsLoading')"
+        >
+            <span
+                class="sk sk-hero"
+                aria-hidden="true"
+            ></span>
+            <span
+                class="sk sk-rain"
+                aria-hidden="true"
+            ></span>
+            <span
+                class="sk sk-charts"
+                aria-hidden="true"
+            ></span>
+            <span
+                class="sk sk-forecast"
+                aria-hidden="true"
+            ></span>
         </div>
 
-        <!-- 预报表格 + API 元信息 -->
-        <WeatherForecastTable
-            :live-weather="liveWeather"
-            :forecast-weather="forecastWeather"
-            :casts="casts"
-            :base-api-meta="baseApiMeta"
-            :forecast-api-meta="forecastApiMeta"
-            :base-raw-json="baseRawJson"
-            :forecast-raw-json="forecastRawJson"
-        />
+        <template v-else>
+            <!-- 实况 hero 表面 + 降雨条 -->
+            <WeatherLiveCards
+                :weather-icon="weatherIcon"
+                :live-city-label="liveCityLabel"
+                :live-weather-text="liveWeatherText"
+                :live-temperature-text="liveTemperatureText"
+                :live-humidity-text="liveHumidityText"
+                :live-wind-direction-text="liveWindDirectionText"
+                :live-wind-power-text="liveWindPowerText"
+                :live-report-time-text="liveReportTimeText"
+                :current-adcode="weatherStore.currentAdcode"
+                :rain-focus="rainFocus"
+            />
+
+            <!-- 图表区：单一表面内两张图，窄面板纵向堆叠、宽面板左右分栏 -->
+            <section class="panel-surface wx-charts">
+                <div class="wx-plot trend-plot">
+                    <div class="panel-surface-title wx-plot-title">
+                        <span class="wx-dot"></span>
+                        {{ t('weather.tempTrend') }}
+                    </div>
+                    <div
+                        ref="trendChartRef"
+                        class="wx-canvas"
+                    ></div>
+                </div>
+
+                <div class="wx-plot wind-plot">
+                    <div class="panel-surface-title wx-plot-title">
+                        <span class="wx-dot"></span>
+                        {{ t('weather.windGauge') }}
+                    </div>
+                    <div
+                        ref="windChartRef"
+                        class="wx-canvas"
+                    ></div>
+                </div>
+            </section>
+
+            <!-- 预报行列表 + 折叠调试区 -->
+            <WeatherForecastTable
+                :live-weather="liveWeather"
+                :forecast-weather="forecastWeather"
+                :casts="casts"
+                :base-api-meta="baseApiMeta"
+                :forecast-api-meta="forecastApiMeta"
+                :base-raw-json="baseRawJson"
+                :forecast-raw-json="forecastRawJson"
+            />
+        </template>
     </div>
 </template>
 
 <script lang="ts" src="./WeatherChartPanel.ts"></script>
 
 <style scoped>
-/* 天气面板 - 启用容器查询 */
+/* 天气面板 - 启用容器查询
+   背景纪律（V3.7.28）：原「双径向光斑 + 品牌浅绿底」在窄侧栏里会与白卡互相抢色，
+   改为「自上而下的极淡品牌晕染 + 白底」——保留品牌温度，明度差全部让给卡片。 */
 .weather-panel {
     height: 100%;
     width: 100%;
@@ -133,13 +249,16 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     padding: 12px;
     box-sizing: border-box;
     background:
-        radial-gradient(circle at 20% 10%, rgba(86, 184, 118, 0.24), transparent 40%),
-        radial-gradient(circle at 90% 80%, rgba(44, 133, 76, 0.22), transparent 35%),
-        linear-gradient(145deg, var(--bg-brand-light) 0%, var(--bg-brand-light) 100%);
+        linear-gradient(
+            180deg,
+            rgba(var(--brand-primary-rgb), 0.07) 0%,
+            rgba(var(--brand-primary-rgb), 0.025) 100%
+        ),
+        var(--bg-primary);
     border-radius: 12px;
     overflow: auto;
     overscroll-behavior: contain;
@@ -149,325 +268,281 @@
     container-name: weather-panel;
 }
 
-/* ===== 工具栏：去卡片化 ===== */
-.weather-toolbar {
+/* ===== 查询区 ===== */
+.wx-query {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 2px 2px 0;
-}
-
-.weather-toolbar-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    gap: 8px;
     min-width: 0;
 }
 
-.weather-badge {
-    flex-shrink: 0;
-    width: 34px;
-    height: 34px;
-    display: inline-flex;
+.wx-query-row {
+    display: flex;
     align-items: center;
-    justify-content: center;
-    border-radius: 11px;
-    background: var(--brand-gradient);
-    color: #ffffff;
-    box-shadow:
-        0 4px 10px rgba(var(--brand-primary-dark-rgb), 0.28),
-        inset 0 1px 0 rgba(255, 255, 255, 0.28);
-}
-
-.weather-heading {
+    gap: 8px;
     min-width: 0;
 }
 
-.weather-title {
-    margin: 0;
-    font-size: 17px;
-    line-height: 1.25;
-    color: var(--brand-accent-dark);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.weather-subtitle {
-    margin: 1px 0 0;
-    font-size: 11px;
-    color: var(--brand-accent-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-/* 刷新按钮：幽灵胶囊，忙碌时图标旋转 */
-.refresh-btn {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 12px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.35);
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.72);
-    color: var(--toc-primary);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition:
-        background var(--toc-transition-fast),
-        color var(--toc-transition-fast),
-        transform var(--toc-transition-fast);
-}
-
-.refresh-btn:hover:not(:disabled) {
-    background: #ffffff;
-    color: var(--brand-accent-dark);
-    transform: translateY(-1px);
-}
-
-.refresh-btn:active:not(:disabled) {
-    transform: scale(0.96);
-}
-
-.refresh-btn.busy svg {
-    animation: refreshSpin 0.9s linear infinite;
-}
-
-@keyframes refreshSpin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-/* ===== 一体式查询条 ===== */
-.join-bar {
-    display: flex;
-    align-items: stretch;
-    min-height: 34px;
-    background: rgba(255, 255, 255, 0.82);
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
-    border-radius: 11px;
-    overflow: hidden;
-    transition:
-        border-color 0.2s ease-out,
-        box-shadow 0.2s ease-out,
-        background 0.2s ease-out;
-}
-
-.join-bar:focus-within {
-    border-color: var(--brand-primary-light);
-    background: rgba(255, 255, 255, 0.95);
-    box-shadow: 0 0 0 3px rgba(60, 165, 101, 0.14);
-}
-
-.join-lead {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    padding-left: 11px;
-    color: var(--brand-accent-muted);
-    opacity: 0.7;
-    transition: opacity 0.16s ease;
-}
-
-.join-bar:focus-within .join-lead {
-    opacity: 1;
-}
-
-.join-field {
+/* 输入框描边属「表单控件」例外（视觉层次规范第四节），保留 */
+.wx-input {
     flex: 1;
     min-width: 0;
-    border: none;
-    background: transparent;
-    padding: 8px 10px;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
+    border-radius: 8px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: inherit;
     font-size: 12px;
-    color: var(--brand-primary-dark);
     outline: none;
-}
-
-.join-field::placeholder {
-    color: var(--brand-accent-muted);
-    opacity: 0.65;
-}
-
-/* 条尾操作段：主查询渐变 / 次解析软着色 */
-.join-go {
-    flex-shrink: 0;
-    border: none;
-    background: var(--brand-gradient);
-    color: #ffffff;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 0 14px;
-    cursor: pointer;
-    white-space: nowrap;
     transition:
-        filter 0.12s ease,
-        opacity 0.12s ease;
+        border-color 0.2s ease,
+        box-shadow 0.2s ease;
 }
 
-.join-go:hover:not(:disabled) {
-    filter: brightness(1.06);
+.wx-input::placeholder {
+    color: var(--text-muted);
 }
 
-.join-go.soft {
-    background: rgba(var(--brand-primary-rgb), 0.1);
-    color: var(--brand-accent-dark);
+.wx-input:focus {
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.14);
 }
 
-.join-go.soft:hover:not(:disabled) {
-    background: rgba(var(--brand-primary-rgb), 0.18);
-    filter: none;
+.wx-query-go {
+    flex-shrink: 0;
+    min-width: 64px;
 }
 
-/* 图表布局 */
-.charts-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1.08fr) minmax(280px, 0.92fr);
-    grid-auto-rows: minmax(clamp(230px, 32dvh, 390px), 1fr);
-    gap: 10px;
-    align-items: stretch;
-    position: relative;
-    width: 100%;
+/* ===== 地图取点提示条（V3.7.26）=====
+   弱底承载（不占投影层级），等待点击时用品牌色描边强调，
+   与视觉层次规范「描边仅用于表单控件 / 结构性分隔」的例外一致。 */
+.wx-pick-hint {
+    flex: 1;
     min-width: 0;
-    /* 图表区随可用页面高度伸缩，同时保留详情区的滚动空间 */
-    flex: 0 0 auto;
-    min-height: clamp(250px, 34dvh, 410px);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: rgba(var(--shadow-rgb), 0.04);
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    font-size: 12px;
+    transition:
+        border-color 0.2s ease,
+        background-color 0.2s ease,
+        color 0.2s ease;
+}
+
+.wx-pick-hint.active {
+    border-color: rgba(var(--brand-primary-rgb), 0.45);
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--text-primary);
+}
+
+.wx-pick-hint.busy {
+    color: var(--text-muted);
+}
+
+/* 配额耗尽（V3.7.30）：与 active 同构的「状态提示条」，但用 warning 色描边 + 弱底。
+   文字仍走 --text-secondary：--warning 对白仅约 1.8:1、不达 WCAG AA，
+   按项目既有做法（见 theme.css --danger-dark 注释）警示色只用于图标/描边/色块。 */
+.wx-pick-hint.blocked {
+    border-color: rgba(var(--warning-rgb), 0.45);
+    background: rgba(var(--warning-rgb), 0.08);
+    color: var(--text-secondary);
+}
+
+.wx-pick-hint.blocked .wx-pick-icon {
+    color: var(--warning);
+}
+
+/* 配额耗尽常驻说明：弱底 + 无描边，与 .panel-disclosure 同层级（不占投影层级） */
+.wx-quota-note {
+    margin: 0;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: rgba(var(--warning-rgb), 0.08);
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.wx-pick-icon {
+    flex-shrink: 0;
+}
+
+.wx-pick-hint.active .wx-pick-icon {
+    color: var(--brand-primary);
+}
+
+.wx-pick-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ===== 首屏骨架（V3.7.25）=====
+   四块尺寸对齐真实区块（hero / 降雨条 / 图表表面 / 预报列表），
+   骨架让位时高度不跳。 */
+.weather-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.weather-skeleton .sk {
+    border-radius: 16px;
+}
+
+.sk-hero {
+    height: 152px;
+}
+
+.sk-rain {
+    height: 88px;
+}
+
+.sk-charts {
+    height: calc(clamp(210px, 30dvh, 300px) * 2 + 28px);
+}
+
+.sk-forecast {
+    height: 248px;
+}
+
+/* ===== 图表表面 ===== */
+.wx-charts {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 12px;
+    min-width: 0;
+    position: relative;
     container-type: inline-size;
     container-name: weather-charts;
 }
 
-.chart-panel {
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
-    border-radius: 12px;
-    background:
-        linear-gradient(180deg, rgba(246, 253, 248, 0.98) 0%, rgba(255, 255, 255, 0.98) 44%),
-        #ffffff;
+.wx-plot {
     display: flex;
     flex-direction: column;
+    gap: 6px;
     min-width: 0;
-    min-height: 0;
-    position: relative;
-    overflow: hidden;
-    box-shadow: var(--toc-shadow-sm);
+    min-height: clamp(210px, 30dvh, 300px);
 }
 
-.trend-panel {
-    --chart-accent: #3cb46b;
-}
-
-.side-panel {
-    --chart-accent: #2d8cff;
-}
-
-.chart-title {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 11px 12px 5px;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--brand-primary-dark);
+.wx-plot-title {
     flex-shrink: 0;
-    line-height: 1.25;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-/* 标题前主题色圆点，取代顶部渐变条 */
-.chart-title::before {
-    content: '';
+.wx-dot {
     flex-shrink: 0;
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    background: var(--chart-accent);
-    box-shadow: 0 0 6px var(--chart-accent);
+    background: var(--brand-primary);
 }
 
-.chart-canvas {
+.trend-plot .wx-dot {
+    background: var(--success);
+}
+
+.wind-plot .wx-dot {
+    background: var(--info);
+}
+
+.wx-canvas {
+    flex: 1 1 auto;
     width: 100%;
-    height: 100%;
     min-width: 0;
-    min-height: 0;
+    min-height: 190px;
     position: relative;
     overflow: hidden;
-    /* 占满 chart-panel 减去 title 的剩余空间 */
-    flex: 1 1 auto;
 }
 
-/* 禁用状态 */
-.refresh-btn:disabled,
-.join-go:disabled {
-    opacity: 0.62;
-    cursor: not-allowed;
+/* 宽面板：两张图左右分栏，中缝用结构性分隔线（视觉层次规范第四节例外） */
+@container weather-panel (min-width: 860px) {
+    .wx-charts {
+        grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+        gap: 0;
+    }
+
+    .wx-plot + .wx-plot {
+        padding-left: 12px;
+        border-left: 1px solid rgba(var(--shadow-rgb), 0.08);
+    }
+
+    .sk-charts {
+        height: clamp(210px, 30dvh, 300px);
+    }
 }
 
-/* 容器查询 - 根据父容器宽度自适应（优先级高于媒体查询） */
-@container weather-panel (max-width: 900px) {
-    .charts-layout {
-        grid-template-columns: 1fr;
-        grid-auto-rows: minmax(clamp(220px, 38dvh, 340px), auto);
-        min-height: 0;
+/* 窄面板：纵向堆叠时用上分隔线区隔两张图 */
+@container weather-panel (max-width: 859px) {
+    .wx-plot + .wx-plot {
+        padding-top: 12px;
+        border-top: 1px solid rgba(var(--shadow-rgb), 0.08);
     }
 }
 
 @container weather-panel (max-width: 600px) {
-    .weather-toolbar {
-        flex-wrap: wrap;
+    .wx-charts {
+        padding: 10px;
     }
 
-    .refresh-btn {
-        flex: 1 0 auto;
-        justify-content: center;
-        height: 32px;
+    .wx-plot {
+        min-height: clamp(190px, 46cqw, 260px);
     }
 
-    .charts-layout {
-        gap: 8px;
-        grid-auto-rows: minmax(clamp(190px, 50cqw, 280px), auto);
-    }
-
-    .chart-title {
-        padding: 9px 10px 4px;
+    .wx-canvas {
+        min-height: 170px;
     }
 }
 
 @container weather-panel (max-width: 400px) {
-    .weather-title {
+    .panel-header-title {
         font-size: 16px;
     }
 
-    .weather-subtitle {
+    .panel-header-subtitle {
         font-size: 11px;
     }
 
-    .chart-title {
-        font-size: 12px;
-    }
-
-    .charts-layout {
-        grid-auto-rows: minmax(clamp(170px, 58cqw, 240px), auto);
+    .wx-query-go {
+        min-width: 56px;
     }
 }
 
 /* 媒体查询 - 作为兜底（视口级响应） */
 @media (max-width: 768px) {
     .weather-panel {
-        padding: 9px;
-        gap: 8px;
+        padding: 10px;
+        gap: 10px;
     }
 }
 
-@media (max-width: 480px) {
-    .weather-panel {
-        padding: 8px;
+/* 触屏基线：可点击目标 ≥40px（判据用触屏能力，不用宽度断点） */
+@media (pointer: coarse) {
+    .wx-input {
+        height: 40px;
+        font-size: 14px;
+    }
+
+    .wx-query-go {
+        min-height: 40px;
+    }
+
+    .wx-pick-hint {
+        height: 40px;
+        font-size: 13px;
     }
 }
 </style>

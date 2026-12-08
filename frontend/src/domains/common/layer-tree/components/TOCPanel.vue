@@ -285,6 +285,28 @@
                             <span v-if="!sharedLoader.isScanning.value"><FolderOpen :size="14" /> {{ t('layer.loadResources') }}</span>
                             <span v-else><Loader2 class="spin" :size="14" aria-hidden="true" /> {{ t('layer.scanning') }}</span>
                         </button>
+                        <!-- 扫描中骨架（V3.7.25）：原实现只有按钮内的转圈，下方是空白；
+                             这里按资源树的「图标 + 名称」行高预占 3 行，扫描完成时不再撑开容器 -->
+                        <div
+                            v-if="sharedLoader.isScanning.value"
+                            class="resource-tree-skeleton"
+                            role="status"
+                            aria-busy="true"
+                            :aria-label="t('layer.scanning')"
+                        >
+                            <div
+                                v-for="i in 3"
+                                :key="`res-sk-${i}`"
+                                class="resource-sk-row"
+                                aria-hidden="true"
+                            >
+                                <span class="sk resource-sk-icon"></span>
+                                <span
+                                    class="sk sk-line"
+                                    :style="{ width: `${72 - i * 8}%` }"
+                                ></span>
+                            </div>
+                        </div>
                         <div
                             v-if="sharedLoader.hasResources.value"
                             class="resource-tree-root"
@@ -1976,6 +1998,31 @@ svg {
     border: 1px solid var(--toc-primary-bg-hover);
     border-radius: 8px;
     background: var(--toc-primary-bg);
+}
+
+/* 资源树骨架：与 .resource-tree-root 同底同内边距，行高对齐真实树节点（约 30px） */
+.resource-tree-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px;
+    border-radius: 8px;
+    background: var(--toc-primary-bg);
+}
+
+.resource-sk-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 0 4px;
+}
+
+.resource-sk-icon {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    flex: none;
 }
 
 .resource-empty {

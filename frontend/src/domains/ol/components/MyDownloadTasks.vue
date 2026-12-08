@@ -31,10 +31,32 @@
             </button>
         </div>
 
-        <!-- 加载状态 -->
-        <div v-if="store.loadingMyTasks" class="loading-state">
-            <span class="spinner-ring"></span>
-            <span class="loading-text">{{ t('common.loading') }}</span>
+        <!-- 加载骨架（V3.7.25）：3 张任务卡占位。
+             结构对齐 .task-card：任务 ID 行（含状态徽标）+ 进度条 + 操作按钮行，
+             加载完成后列表高度基本不变，不再出现「转圈 → 列表整体撑开」。 -->
+        <div
+            v-if="store.loadingMyTasks"
+            class="my-tasks-list"
+            role="status"
+            aria-busy="true"
+            :aria-label="t('common.loading')"
+        >
+            <div
+                v-for="i in 3"
+                :key="`sk-task-${i}`"
+                class="task-card task-card--skeleton"
+                aria-hidden="true"
+            >
+                <div class="sk-row">
+                    <span class="sk sk-line sk-w-40"></span>
+                    <span class="sk sk-pill task-sk-badge"></span>
+                </div>
+                <span class="sk sk-bar sk-w-full"></span>
+                <div class="sk-row">
+                    <span class="sk sk-pill task-sk-btn"></span>
+                    <span class="sk sk-pill task-sk-btn"></span>
+                </div>
+            </div>
         </div>
 
         <!-- 空数据状态 -->
@@ -464,6 +486,25 @@
 }
 
 /* 空状态与加载中 */
+/* 任务卡骨架（V3.7.25）：保留 .task-card 的外框与内边距，只把内容换成灰块。
+   去掉 hover 位移与描边高亮，避免用户对占位卡产生可交互预期。 */
+.task-card--skeleton {
+    pointer-events: none;
+    border-color: rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+}
+
+.task-sk-badge {
+    width: 64px;
+    height: 18px;
+    margin-left: auto;
+}
+
+.task-sk-btn {
+    width: 56px;
+    height: 22px;
+    border-radius: 6px;
+}
+
 .loading-state, .empty-state {
     display: flex;
     flex-direction: column;

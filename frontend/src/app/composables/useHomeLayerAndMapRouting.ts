@@ -95,6 +95,36 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         return mapContainerRef.value?.startBusPointPick?.(type);
     }
 
+    /**
+     * 启动天气取点（V3.7.26）
+     * 天气看板打开时恒为 2D（toggleWeatherBoardMode 强制切 OL），
+     * 故仅桥接 OL；3D 下直接拒绝，避免面板停在「等待点击」而永远无响应。
+     * @returns {Promise<{lng:number,lat:number}>} 取点结果（WGS-84）
+     */
+    function startWeatherPointPick() {
+        if (is3DMode.value) {
+            return Promise.reject(new Error('三维模式下暂不支持天气取点，请切换到二维地图'));
+        }
+        const host = mapContainerRef.value;
+        if (typeof host?.startWeatherPointPick !== 'function') {
+            return Promise.reject(new Error('二维地图尚未就绪'));
+        }
+        return Promise.resolve(host.startWeatherPointPick());
+    }
+
+    /**
+     * 取消进行中的天气取点（V3.7.26）
+     * @returns {boolean} 是否确实取消了一次进行中的取点
+     */
+    function cancelWeatherPointPick(): boolean {
+        return !!mapContainerRef.value?.cancelWeatherPointPick?.();
+    }
+
+    /** 清除天气取点标记（V3.7.26） */
+    function clearWeatherPickMarker(): void {
+        mapContainerRef.value?.clearWeatherPickMarker?.();
+    }
+
     function drawRouteOnMap(route: any) {
         if (is3DMode.value) {
             return callCesiumBridge('drawCesiumBusRoute', route);
@@ -427,6 +457,9 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         getCesiumNamespaceForPicker,
         getMapUserLocation,
         startBusPointPick,
+        startWeatherPointPick,
+        cancelWeatherPointPick,
+        clearWeatherPickMarker,
         drawRouteOnMap,
         zoomToBusRouteStep,
         previewBusRouteStep,

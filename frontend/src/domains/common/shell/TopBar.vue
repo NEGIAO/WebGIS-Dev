@@ -23,6 +23,8 @@
                     class="nav-btn"
                     :class="{ 'is-open': showToolMenu }"
                     :title="t('topbar.menuTitle')"
+                    :aria-expanded="showToolMenu"
+                    aria-haspopup="dialog"
                     @click="toggleToolMenu"
                 >
                     <span class="btn-icon">
@@ -36,24 +38,38 @@
                 <div
                     v-if="showToolMenu"
                     class="floating-menu tools-menu"
+                    role="dialog"
+                    :aria-label="t('topbar.featureMenu')"
                 >
                     <div class="menu-header">
                         <span class="menu-header-title">{{ t('topbar.featureMenu') }}</span>
+                        <button
+                            type="button"
+                            class="menu-header-close"
+                            :aria-label="t('topbar.closeMenu')"
+                            :title="t('topbar.closeMenu')"
+                            @click="showToolMenu = false"
+                        >
+                            <x-icon :size="14" />
+                        </button>
                     </div>
                     <div class="menu-body">
-                        <!-- 主操作：全面板唯一的实底块 -->
+                        <!-- 主操作：全菜单唯一的强调块（图层管理是所有工具的总入口） -->
                         <button
                             class="menu-item menu-primary"
                             @click="handleOpenToolbox"
                         >
-                            <layers-icon
-                                :size="16"
-                                class="m-icon"
+                            <span class="menu-primary-icon">
+                                <layers-icon :size="18" />
+                            </span>
+                            <span class="menu-primary-label">{{ t('topbar.layerManage') }}</span>
+                            <chevron-right-icon
+                                :size="15"
+                                class="menu-primary-arrow"
                             />
-                            {{ t('topbar.layerManage') }}
                         </button>
 
-                        <!-- 分析工具 -->
+                        <!-- 工具：分析 + 路线合并为一个 2×2 区块，避免「两行两标题」的碎片感 -->
                         <div class="menu-section-title">{{ t('topbar.sectionTools') }}</div>
                         <div class="menu-grid-layout">
                             <button
@@ -76,11 +92,6 @@
                                 />
                                 {{ t('topbar.buildings') }}
                             </button>
-                        </div>
-
-                        <!-- 路线规划 -->
-                        <div class="menu-section-title">{{ t('topbar.sectionRoute') }}</div>
-                        <div class="menu-grid-layout">
                             <button
                                 class="menu-item"
                                 @click="handleOpenBusPlanner"
@@ -103,15 +114,15 @@
                             </button>
                         </div>
 
-                        <!-- 视图与调试：开关项，状态点表达开/关 -->
+                        <!-- 视图与调试：开关项，图标 + 标题 + 右侧状态点表达开/关 -->
                         <div class="menu-section-title">{{ t('topbar.sectionView') }}</div>
                         <div class="menu-toggle-row">
                             <button
                                 class="menu-toggle"
                                 :class="{ 'is-on': isWeatherBoardMode }"
+                                :aria-pressed="isWeatherBoardMode"
                                 @click="handleToggleWeatherBoard"
                             >
-                                <span class="toggle-dot"></span>
                                 <component
                                     :is="isWeatherBoardMode ? MapIcon : CloudSunIcon"
                                     :size="15"
@@ -120,13 +131,14 @@
                                 <span class="menu-toggle-label">{{
                                     isWeatherBoardMode ? t('topbar.backToMap') : t('topbar.weatherBoard')
                                 }}</span>
+                                <span class="toggle-dot"></span>
                             </button>
                             <button
                                 class="menu-toggle"
                                 :class="{ 'is-on': logMonitorVisible }"
+                                :aria-pressed="logMonitorVisible"
                                 @click="handleToggleLogMonitor"
                             >
-                                <span class="toggle-dot"></span>
                                 <activity-icon
                                     :size="15"
                                     class="m-icon"
@@ -134,6 +146,7 @@
                                 <span class="menu-toggle-label">{{
                                     logMonitorVisible ? t('topbar.closeLogMonitor') : t('topbar.logMonitor')
                                 }}</span>
+                                <span class="toggle-dot"></span>
                             </button>
                         </div>
 
@@ -600,7 +613,7 @@
 }
 
 /* 菜单宽度 */
-.tools-menu { width: 280px; }
+.tools-menu { width: min(320px, calc(100vw - 24px)); }
 .magic-menu { width: 260px; }
 
 /* ---- 品牌渐变顶栏（与 DrawPanel panel-header 一致） ---- */
@@ -788,6 +801,226 @@
 .menu-item-quick:hover {
     background: rgba(var(--brand-primary-rgb), 0.14);
     color: var(--text-brand-dark);
+}
+
+/* ===================================================== */
+/* ===== 工具菜单：表面化分区 + 令牌化（V3.7.32）======== */
+/* ===================================================== */
+
+/* 容器：去描边，改用浮层标准投影；宽度随视口收窄，窄屏不溢出 */
+.tools-menu {
+    border: 1px solid rgba(var(--shadow-rgb), 0.12);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--bg-primary) 96%, transparent);
+    box-shadow: var(--shadow-float);
+}
+
+/* 头栏：标题 + 关闭钮（触屏 / 键盘可达，不必点空白处收起） */
+.tools-menu .menu-header {
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 10px 10px 14px;
+    color: var(--text-on-brand);
+}
+
+.menu-header-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.menu-header-close:hover {
+    background: color-mix(in srgb, var(--text-on-brand) 22%, transparent);
+}
+
+/* 图标默认带 8px 右间距，这里按元素角色复位 */
+.tools-menu .menu-header-close :deep(svg),
+.tools-menu .menu-primary-icon :deep(svg),
+.tools-menu .menu-primary-arrow,
+.tools-menu .menu-soup :deep(svg) {
+    margin-right: 0;
+}
+
+.tools-menu .menu-body {
+    padding: 12px;
+}
+
+/* 主操作：图标瓦片 + 标题 + 箭头，全菜单唯一的强调块 */
+.tools-menu .menu-primary {
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--brand-primary-dark);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.tools-menu .menu-primary:hover {
+    background: rgba(var(--brand-primary-rgb), 0.16);
+    color: var(--brand-primary-dark);
+}
+
+.menu-primary-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--brand-gradient);
+    color: var(--text-on-brand);
+}
+
+.menu-primary-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.menu-primary-arrow {
+    flex: none;
+    opacity: 0.55;
+}
+
+/* 分组标题：与瓦片左缘对齐，只负责归类与节奏 */
+.tools-menu .menu-section-title {
+    padding: 14px 4px 6px;
+    letter-spacing: 0.08em;
+}
+
+/* 工具瓦片：2×2 弱底块，悬停转品牌淡底 */
+.tools-menu .menu-grid-layout {
+    gap: 8px;
+}
+
+.tools-menu .menu-grid-layout .menu-item {
+    min-height: 42px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(var(--shadow-rgb), 0.045);
+    color: var(--text-primary);
+}
+
+.tools-menu .menu-grid-layout .menu-item:hover {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--text-brand-dark);
+}
+
+/* 开关项：同一套瓦片语言，状态点靠右对齐成列 */
+.tools-menu .menu-toggle-row {
+    gap: 8px;
+}
+
+.tools-menu .menu-toggle {
+    min-height: 40px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: rgba(var(--shadow-rgb), 0.045);
+    color: var(--text-primary);
+}
+
+.tools-menu .menu-toggle:hover {
+    background: rgba(var(--shadow-rgb), 0.09);
+    color: var(--text-brand-dark);
+}
+
+.tools-menu .menu-toggle.is-on {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
+}
+
+.tools-menu .menu-toggle-label {
+    flex: 1;
+    min-width: 0;
+}
+
+.tools-menu .menu-toggle .toggle-dot {
+    margin-left: auto;
+}
+
+/* 常用地点：胶囊 */
+.tools-menu .quick-loc-container {
+    gap: 6px;
+    padding: 0;
+}
+
+.tools-menu .menu-item-quick {
+    min-height: 28px;
+    padding: 5px 11px;
+    border-radius: 999px;
+}
+
+/* 彩蛋：保持最弱一级 */
+.tools-menu .menu-soup {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 12px;
+    border-radius: 10px;
+}
+
+/* 键盘焦点环（原先只有浏览器默认 outline，与菜单风格不统一） */
+.tools-menu .menu-item:focus-visible,
+.tools-menu .menu-toggle:focus-visible,
+.tools-menu .menu-soup:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+}
+
+.menu-header-close:focus-visible {
+    outline: 2px solid var(--text-on-brand);
+    outline-offset: 2px;
+}
+
+/* 触屏档：命中区 ≥40px */
+@media (pointer: coarse) {
+    .tools-menu .menu-grid-layout .menu-item,
+    .tools-menu .menu-toggle {
+        min-height: 46px;
+    }
+
+    .tools-menu .menu-item-quick {
+        min-height: 36px;
+    }
+
+    .menu-header-close {
+        width: 32px;
+        height: 32px;
+    }
+}
+
+/* 动效降级 */
+@media (prefers-reduced-motion: reduce) {
+    .floating-menu {
+        animation: none;
+    }
+
+    .tools-menu .menu-item,
+    .tools-menu .menu-toggle,
+    .tools-menu .menu-soup,
+    .menu-header-close,
+    .floating-menu :deep(svg) {
+        transition: none;
+    }
+
+    .menu-item:hover :deep(svg) {
+        transform: none;
+    }
 }
 
 /* ---- 分割线（魔法菜单仍在用） ---- */

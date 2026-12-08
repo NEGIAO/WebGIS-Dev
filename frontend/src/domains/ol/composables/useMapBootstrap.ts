@@ -49,6 +49,7 @@ const Z_INDEX = {
     USER_LOCATION: Z_BAND.SYSTEM + 20,
     BUS_ROUTE: Z_BAND.DATA + 300,
     BUS_PICK: Z_BAND.DATA + 310,
+    WEATHER_PICK: Z_BAND.DATA + 320,
     SEARCH: Z_BAND.DATA + 150,
 };
 
@@ -75,6 +76,8 @@ export interface UseMapBootstrapDeps {
     drawSource: VectorSource;
     userLocationSource: VectorSource;
     busPickSource: VectorSource;
+    /** 天气取点标记源（V3.7.26） */
+    weatherPickSource: VectorSource;
     busRouteSource: VectorSource;
     drawStyleConfig: Ref<any>;
     rightDragZoomControllerRef: ShallowRef<any>;
@@ -151,6 +154,7 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         drawSource,
         userLocationSource,
         busPickSource,
+        weatherPickSource,
         busRouteSource,
         drawStyleConfig,
         rightDragZoomControllerRef,
@@ -295,6 +299,12 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
             style: (feature) =>
                 feature.get('busPickType') === 'end' ? styles.busEnd : styles.busStart,
         });
+        // 天气取点标记（V3.7.26）：临时交互产物，与 busPickLayer 同构，不进图层树 TOC
+        const weatherPickLayer = new VectorLayer({
+            source: weatherPickSource,
+            zIndex: Z_INDEX.WEATHER_PICK,
+            style: styles.weatherPick,
+        });
         const busRouteLayer = new VectorLayer({
             source: busRouteSource,
             zIndex: Z_INDEX.BUS_ROUTE,
@@ -375,6 +385,7 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
                 userLayer,
                 busRouteLayer,
                 busPickLayer,
+                weatherPickLayer,
                 searchLayer,
             ],
             view: new View({

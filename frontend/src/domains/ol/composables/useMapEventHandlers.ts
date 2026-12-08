@@ -21,7 +21,9 @@
  * - syncAttributeTableMapExtent: 属性表范围同步函数
  * - pendingBusPickRef: 待处理的公交选点 ref
  * - pendingReverseGeocodePickRef: 待处理的逆地理编码选点 ref
+ * - pendingWeatherPickRef: 待处理的天气取点 ref（V3.7.26）
  * - busPickSource: 公交选点图层的 VectorSource
+ * - weatherPickSource: 天气取点标记图层的 VectorSource（V3.7.26）
  */
 /**
  * 地图事件处理统一库
@@ -72,7 +74,11 @@ export interface MapEventHandlersDeps {
     syncAttributeTableMapExtent?: (options?: any) => void;
     pendingBusPickRef?: any;
     pendingReverseGeocodePickRef?: any;
+    /** 天气取点待处理 ref（V3.7.26） */
+    pendingWeatherPickRef?: any;
     busPickSource?: any;
+    /** 天气取点标记源（V3.7.26） */
+    weatherPickSource?: any;
     highlightManagedFeature?: (options: any) => void;
 }
 
@@ -89,7 +95,9 @@ export function createMapEventHandlers({
     syncAttributeTableMapExtent,
     pendingBusPickRef,
     pendingReverseGeocodePickRef,
+    pendingWeatherPickRef,
     busPickSource,
+    weatherPickSource,
     highlightManagedFeature,
 }: MapEventHandlersDeps) {
     function updateCurrentCoordinate(olCoordinate: any) {
@@ -205,6 +213,23 @@ export function createMapEventHandlers({
                     lat: Number(lonLat[1].toFixed(6)),
                 });
                 pendingReverseGeocodePickRef.value = null;
+                return;
+            }
+
+            // 天气取点（V3.7.26）：优先消费并 return，阻断后续要素属性查询 / 栅格点查。
+            // 标记只保留一个（每次取点替换旧标记），不进图层树 TOC。
+            const pendingWeatherPick = pendingWeatherPickRef?.value;
+            if (pendingWeatherPick) {
+                const lonLat = toLonLat(evt.coordinate);
+                weatherPickSource?.clear?.();
+                weatherPickSource?.addFeature?.(
+                    new Feature({ geometry: new Point(evt.coordinate), weatherPick: true }),
+                );
+                pendingWeatherPick.resolve({
+                    lng: Number(lonLat[0].toFixed(6)),
+                    lat: Number(lonLat[1].toFixed(6)),
+                });
+                pendingWeatherPickRef.value = null;
                 return;
             }
 

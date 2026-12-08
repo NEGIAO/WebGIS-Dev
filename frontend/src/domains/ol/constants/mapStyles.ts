@@ -89,6 +89,15 @@ export function createMapStylesObject() {
             }),
         }),
 
+        // 天气取点样式（V3.7.26）：品牌色定位点，与公交起终点区分
+        weatherPick: new Style({
+            image: new CircleStyle({
+                radius: 8,
+                fill: new Fill({ color: '#0ea5e9' }),
+                stroke: new Stroke({ color: '#fff', width: 2 }),
+            }),
+        }),
+
         // 公交路线样式
         busRouteTransit: new Style({
             stroke: new Stroke({

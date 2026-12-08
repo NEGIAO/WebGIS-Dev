@@ -474,7 +474,7 @@ const definitions: TileLayerDefinition[] = [
         provider: 'Custom',
         coord: 'WGS84',
         description: 'China Blender · Custom / WGS84',
-        url: 'https://webgis.henu.edu.cn/server/rest/services/Hosted/China_Blender/MapServer/WMTS/tile/1.0.0/China_Blender/default/GoogleMapsCompatible/{z}/{y}/{x}.png',
+        url: 'https://webgis.henu.edu.cn/server/rest/services/Hosted/China_Blender/MapServer/WMTS/tile/1.0.0/China_Blender/default/GoogleMapsCompatible/{z}/{y}/{x}.png?token=0OujBCLUBtGB3OvBGZ_vHDLtmueJyYGj9e7_GMYhuLDO85rlOLVFSOZgYAiJR4c2EvQNeXcFCsqcnK1R6EHRiphMLpA1fyXDYZ3b2pLanNU3cSHOk-ZHu2EIQ28t4t_O98PaPCaB42zTysWi-bHibVr62nprLlTEuk_Uje8teiqB1ZUMUF08vM871LtXphRIEd89vwZeX19g0UNydW1U0gennOwinqO27zDeKV12CYQ.',
         method: 'xyz',
     },
 

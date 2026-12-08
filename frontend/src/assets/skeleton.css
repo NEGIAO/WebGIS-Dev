@@ -1,0 +1,222 @@
+/**
+ * 骨架屏（Skeleton Screen）全局基元
+ * ---------------------------------------------------------------------------
+ * 定位：本文件只提供「灰色块 + 扫光」的**视觉基元**与**组合容器**，
+ *       具体结构（几行、几列、卡片排布）由各组件按自己的真实布局拼装。
+ *       这样颜色 / 圆角 / 动画节奏 / 动效降级只有一份真相源，改一处全站生效。
+ *
+ * 用法（三步）：
+ *   1) 任意占位元素加 `sk` 类 —— 获得底色 + 扫光；
+ *   2) 用尺寸修饰符描述形态：`sk-line` / `sk-line-sm` / `sk-line-lg` / `sk-bar`
+ *      / `sk-square` / `sk-circle` / `sk-pill`；宽度用 `sk-w-40` 等或内联 `width`；
+ *   3) 用容器组合：`sk-stack`（纵向）/ `sk-row`（横向）/ `sk-card` / `sk-table`。
+ *
+ * 无障碍约定（调用方负责）：
+ *   - 骨架容器：`aria-busy="true"` + `aria-label="正在加载…"`（或 `role="status"`）；
+ *   - 骨架本体：`aria-hidden="true"` —— 读屏用户不应逐条朗读空 span。
+ *
+ * 颜色纪律（见 dev-conventions「视觉层次规范」）：
+ *   底色取 `--shadow-rgb` 而非中性黑 —— 绿主题为冷绿灰、蓝主题为冷蓝灰，
+ *   切主题自动跟随；不新增第四套灰阶。
+ *
+ * 动效纪律：
+ *   - 扫光只动 `transform`（合成层），不参与布局、不触发重排；
+ *   - `prefers-reduced-motion: reduce` 下关闭动画并隐藏高光，退化为静态灰块；
+ *   - 不写 `transition: all`（本文件无 transition，动画走 animation）。
+ * ---------------------------------------------------------------------------
+ */
+
+/* ==========================================================================
+   一、基元
+   ========================================================================== */
+
+/* 基础块：所有骨架的根。相对定位 + 溢出裁切是扫光成立的前提 */
+.sk {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    flex: none;
+    border-radius: 6px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.09);
+}
+
+/* 扫光高光：一条 100° 斜向白带，从左侧移出到右侧。
+   只挂 transform，GPU 合成；宽度 100% 时视觉上是一道掠过的光泽。 */
+.sk::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        100deg,
+        transparent 20%,
+        rgba(255, 255, 255, 0.55) 50%,
+        transparent 80%
+    );
+    transform: translateX(-100%);
+    animation: sk-sweep 1.4s ease-in-out infinite;
+    pointer-events: none;
+}
+
+@keyframes sk-sweep {
+    to {
+        transform: translateX(100%);
+    }
+}
+
+/* 动效降级：用户要求减少动态效果时，隐藏高光并停掉动画 */
+@media (prefers-reduced-motion: reduce) {
+    .sk::after {
+        animation: none;
+        opacity: 0;
+    }
+}
+
+/* ==========================================================================
+   二、形态修饰符（尺寸 / 圆角）
+   ========================================================================== */
+
+/* 文本行：默认 10px 高（对应 12–13px 正文的行高观感） */
+.sk-line {
+    height: 10px;
+    border-radius: 999px;
+}
+
+/* 细行：辅助信息（时间、备注） */
+.sk-line-sm {
+    height: 7px;
+    border-radius: 999px;
+}
+
+/* 粗行：标题 / 主数值 */
+.sk-line-lg {
+    height: 14px;
+    border-radius: 999px;
+}
+
+/* 标题块：面板 h2/h3 的占位 */
+.sk-title {
+    height: 16px;
+    border-radius: 5px;
+}
+
+/* 进度条 / 细长指示条 */
+.sk-bar {
+    height: 6px;
+    border-radius: 999px;
+}
+
+/* 胶囊：徽标、状态 pill、时间戳 */
+.sk-pill {
+    height: 16px;
+    border-radius: 999px;
+}
+
+/* 方块：图标、头像底、缩略图 */
+.sk-square {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+}
+
+/* 圆形：头像 */
+.sk-circle {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+}
+
+/* ==========================================================================
+   三、宽度工具类（覆盖常见行宽；非常规宽度用内联 style）
+   ========================================================================== */
+
+.sk-w-20 { width: 20%; }
+.sk-w-30 { width: 30%; }
+.sk-w-40 { width: 40%; }
+.sk-w-50 { width: 50%; }
+.sk-w-60 { width: 60%; }
+.sk-w-70 { width: 70%; }
+.sk-w-80 { width: 80%; }
+.sk-w-90 { width: 90%; }
+.sk-w-full { width: 100%; }
+
+/* ==========================================================================
+   四、组合容器
+   ========================================================================== */
+
+/* 纵向堆叠：标题 + 若干行 */
+.sk-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+/* 横向排列：图标 + 文本列 */
+.sk-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+/* 卡片容器：半透明浅底 + 大圆角，**不加描边**（层次由明度差与留白建立） */
+.sk-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.028);
+    min-width: 0;
+}
+
+/* 面板容器：骨架整体外壳（侧栏 / 抽屉内的首屏占位） */
+.sk-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px;
+    min-width: 0;
+}
+
+/* ==========================================================================
+   五、表格骨架
+   ========================================================================== */
+
+.sk-table {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    border-radius: 10px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.55);
+}
+
+/* 表头：浅底区分 + 与数据行的结构性分隔线（表格线属规范例外，保留） */
+.sk-table-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 14px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.035);
+    border-bottom: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+}
+
+/* 数据行：行高与真实表格行（约 38–40px）对齐，避免加载完成时的高度跳变 */
+.sk-table-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 14px;
+    border-bottom: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.045);
+}
+
+.sk-table-row:last-child {
+    border-bottom: none;
+}
+
+/* 单元格：默认均分，调用方用内联 width 或 flex 调整 */
+.sk-table-cell {
+    min-width: 0;
+}

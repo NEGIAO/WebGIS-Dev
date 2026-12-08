@@ -5,7 +5,7 @@
  *          三个数据源各持一个 composable 实例，`cur` 按当前源路由，桥接后模板写法与单源一致。
  */
 import { computed, defineComponent, onMounted, reactive, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
-import { Building2, Download, MapPin, TriangleAlert, X } from '@lucide/vue';
+import { Building2, CircleCheck, Download, Layers, Map as MapIcon, TriangleAlert, X } from '@lucide/vue';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import CesiumExtentPicker from '@common/components/CesiumExtentPicker.vue';
 import { useLocale } from '@common/app/useLocale';
@@ -42,7 +42,7 @@ export type BuildingFetchPanelProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'BuildingFetchPanel',
-	components: { ExtentPicker, CesiumExtentPicker, Building2, Download, MapPin, TriangleAlert, X },
+	components: { ExtentPicker, CesiumExtentPicker, Building2, CircleCheck, Download, Layers, MapIcon, TriangleAlert, X },
 	props: propDefine,
 	emits: ['upload-data', 'close'],
 	setup(props, ctx) {

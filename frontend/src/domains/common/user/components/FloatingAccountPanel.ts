@@ -32,14 +32,19 @@ import { defineResilientAsync } from '@common/utils/defineResilientAsync';
 const AdminControlPanel = defineResilientAsync(() => import('./AdminControlPanel.vue'), {
 	label: '管理面板加载失败，请检查网络后重试',
 	minHeight: 240,
+	// 管理面板首屏即数据表：用表格骨架占位，行高与真实行对齐
+	variant: 'table',
 });
 const ApiManagementPanel = defineResilientAsync(() => import('./ApiManagementPanel.vue'), {
 	label: 'API 面板加载失败，请检查网络后重试',
 	minHeight: 240,
+	variant: 'table',
 });
 const OverviewTab = defineResilientAsync(() => import('./tabs/OverviewTab.vue'), {
 	label: '总览加载失败，请检查网络后重试',
 	minHeight: 260,
+	// 总览首屏为指标卡 + 图表：看板形态
+	variant: 'cards',
 });
 const SecurityTab = defineResilientAsync(() => import('./tabs/SecurityTab.vue'), {
 	label: '安全设置加载失败，请检查网络后重试',

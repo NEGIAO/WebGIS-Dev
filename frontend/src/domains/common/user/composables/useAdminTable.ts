@@ -3,9 +3,11 @@
  * 日    期：2026/11/13
  * 说    明：从 AdminControlPanel.vue 抽出的表格能力层，不持有组件生命周期，
  *          仅通过 deps 注入 message / t / 变更回调，便于独立复用与测试。
- *          唯一例外：确认弹窗的 Esc 监听与卸载时释放未决 Promise（防调用方永久挂起）。
+ *          确认框改为调用全局 confirm()（V3.7.26），本层不再持有弹窗状态与 Esc 监听，
+ *          生命周期钩子随之移除，回归「纯能力层」定位。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { confirm } from '@common/ui/confirm';
 import { useCellEditing } from '@common/composables/useCellEditing';
 import { useRequestToken } from '@common/composables/useRequestToken';
 import {
@@ -58,10 +60,8 @@ export function useAdminTable(deps: AdminTableDeps) {
 	const insertRowData = ref<Record<string, string>>({});
 	const showInsertRow = ref(false);
 
-	// ── 系统自绘控件（杜绝浏览器原生 confirm / select）──
-	const deleteConfirmVisible = ref(false);
-	const deleteConfirmMessage = ref('');
-	let pendingDeleteResolve: ((confirmed: boolean) => void) | null = null;
+	// ── 系统自绘控件（杜绝浏览器原生 select）──
+	// 确认框已收敛到全局 confirm()（V3.7.26），此处不再维护 visible / message / resolver
 	// 分页选项用 computed：切换语言时“全部”标签需立即跟随，不能在 setup 期一次性求值
 	const pageSizeOptions = computed(() => [
 		{ value: 30, label: '30' },
@@ -132,6 +132,15 @@ export function useAdminTable(deps: AdminTableDeps) {
 
 	/** 表格首行行号列起始值（配合 v-for index 渲染连续序号） */
 	const rowStartIndex = computed(() => rowRange.value?.start || 1);
+
+	/**
+	 * 行骨架的列数（V3.7.25）。
+	 * 取当前表的真实列数并封顶 6 —— 宽表（10+ 列）若逐列铺骨架会碎成一片细条，
+	 * 反而读不出「这是一张表」；4 是列信息缺失时的兜底。
+	 */
+	const skeletonColumnCount = computed(() =>
+		Math.min(6, selectedTableMeta.value?.columns?.length || 4),
+	);
 
 	//#endregion
 
@@ -407,35 +416,13 @@ export function useAdminTable(deps: AdminTableDeps) {
 		}
 	}
 
-	/** 系统主题确认弹窗：替代 window.confirm，返回用户选择 */
+	/**
+	 * 删除确认：委托全局 confirm()（Promise 化、系统主题、Esc/遮罩即取消）。
+	 * 函数签名保持不变，AdminControlPanel 的调用点无需改动。
+	 */
 	function requestDeleteConfirm(_row: Record<string, any>): Promise<boolean> {
-		deleteConfirmMessage.value = t('admin.deleteConfirm');
-		deleteConfirmVisible.value = true;
-		return new Promise<boolean>((resolve) => {
-			pendingDeleteResolve = resolve;
-		});
+		return confirm({ message: t('admin.deleteConfirm'), danger: true });
 	}
-
-	function resolveDeleteConfirm(confirmed: boolean) {
-		deleteConfirmVisible.value = false;
-		const resolve = pendingDeleteResolve;
-		pendingDeleteResolve = null;
-		resolve?.(confirmed);
-	}
-
-	/** Esc 关闭确认弹窗并视为取消（与系统弹窗交互一致） */
-	function onConfirmKeydown(event: KeyboardEvent) {
-		if (event.key !== 'Escape' || !deleteConfirmVisible.value) return;
-		event.preventDefault();
-		resolveDeleteConfirm(false);
-	}
-
-	onMounted(() => document.addEventListener('keydown', onConfirmKeydown));
-	// 卸载时释放未决 Promise，避免 handleDeleteRow 永久 await
-	onBeforeUnmount(() => {
-		document.removeEventListener('keydown', onConfirmKeydown);
-		if (deleteConfirmVisible.value) resolveDeleteConfirm(false);
-	});
 
 	function selectTable(name: string) {
 		selectedTable.value = name;
@@ -554,8 +541,6 @@ export function useAdminTable(deps: AdminTableDeps) {
 		editingJsonText,
 		editingCell,
 		editingCellValue,
-		deleteConfirmVisible,
-		deleteConfirmMessage,
 		tableSelectOptions,
 		pageSizeOptions,
 		// 派生
@@ -565,6 +550,7 @@ export function useAdminTable(deps: AdminTableDeps) {
 		totalPages,
 		rowRange,
 		rowStartIndex,
+		skeletonColumnCount,
 		// 方法
 		setCellInputRef,
 		resetInsertRow,
@@ -580,7 +566,6 @@ export function useAdminTable(deps: AdminTableDeps) {
 		goToPage,
 		handleInsertRow,
 		requestDeleteConfirm,
-		resolveDeleteConfirm,
 		selectTable,
 		selectPageSize,
 		handleDeleteRow,

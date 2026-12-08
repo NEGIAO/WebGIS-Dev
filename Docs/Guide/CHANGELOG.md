@@ -6,6 +6,131 @@
 
 ## 版本记录
 
+### V3.7.24 (2026-12-06 ~ 2026-12-08) — UI 原语层 + 骨架屏体系 + 工具面板对齐 + 五面板与顶栏功能菜单 UI 重构 + GeoJSON 严格合规（L2/L3）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.24–V3.7.31 共 8 个）统一归并为唯一版本 **V3.7.24**。各过程日志保留原文件名与内容不迁移、不改写，仅在文首补记归并说明，作为追溯链。归并收口后追加的「顶栏功能菜单 UI 重构」「空间分析面板 UI 重构」按同一口径并入 V3.7.24，不新起修订号。
+>
+> 方案与日志：[GeoJSON 导出](../LLM_record/26-12/2026-12-06/2026-12-06-geojson-export-rfc7946.md) · [骨架屏体系](../LLM_record/26-12/2026-12-08/2026-12-08-skeleton-screen-system.md) · [UI 原语层方案](../TODO/2026-12-08-ui-primitives-plan.md) / [日志](../LLM_record/26-12/2026-12-08/2026-12-08-ui-primitives-p0.md) · [工具面板方案](../TODO/2026-12-08-sidepanel-ui-alignment-plan.md) / [日志](../LLM_record/26-12/2026-12-08/2026-12-08-sidepanel-ui-alignment.md) · [天气面板 UI](../LLM_record/26-12/2026-12-08/2026-12-08-weather-panel-ui-refactor.md) · [天气地图取点](../LLM_record/26-12/2026-12-08/2026-12-08-weather-map-pick-query.md) · [天气 429 防护](../LLM_record/26-12/2026-12-08/2026-12-08-weather-429-guard.md) · [路线规划面板](../LLM_record/26-12/2026-12-08/2026-12-08-route-planner-ui-refactor.md) · [罗盘控制面板](../LLM_record/26-12/2026-12-08/2026-12-08-compass-panel-ui-refactor.md) · [建筑抓取面板](../LLM_record/26-12/2026-12-08/2026-12-08-building-fetch-panel-ui-refactor.md) · [顶栏功能菜单](../LLM_record/26-12/2026-12-08/2026-12-08-topbar-menu-ui-refactor.md) · [空间分析面板](../LLM_record/26-12/2026-12-08/2026-12-08-spatial-analysis-panel-ui-refactor.md)
+
+#### 一、GeoJSON 导出收敛为严格 RFC 7946
+
+1. **根对象去 `metadata`**：原实现额外写入 `crs` / `sourceLayerId` / `sourceLayerName` / `featureCount` / `generatedAt`。RFC 7946 §6.1 视其为 foreign member，GDAL / QGIS 静默忽略，Esri 系解析器更严。坐标系信息已逐要素落在 `坐标系` 属性，溯源信息由文件名承载。
+2. **外环绕向归一**：新增 `normalizeGeoJsonRing`，按 §3.1.6 右手定则强制外环逆时针、内环顺时针；同时补闭合、去取整后产生的相邻重复点、剔除退化环。
+3. **修复非法几何输出**：原 `Circle` 会导出 `{"type":"Circle","coordinates":[x,y,r]}`、`GeometryCollection` 会导出 `coordinates: []`、未知类型兜底成 `{type:'Point',coordinates:[]}`。新增 `normalizeExportGeometry` 在源投影（3857）下把 Circle 离散为 64 边多边形再转换，`GeometryCollection` 改用 `geometries`。
+4. **删除死分支**：GeoJSON 分支原四个 `if` 条件互斥但函数体完全相同，`Circle` / `GeometryCollection` 的缺陷正藏于此。
+5. **精度与体积**：坐标统一保留 7 位小数，样例文件 85174 B → 72024 B（-15.4%），逐点偏差 ≤ 5.5 mm。
+6. **CSV / TXT 连带修复**：`collectFeatureVertices` 接入同一归一化，Circle 图层导出折点不再静默丢要素。
+7. **排查结论 · ArcGIS Pro 导入失败**：`Add data` 不是 GeoJSON 的受支持入口，Esri 官方仅为 GeoJSON 提供 **JSON To Features** 一条转换路径；文件本身经审计无 RFC 违规、无自相交、环精确闭合，QGIS 可正常打开，删除 `metadata` 后 `Add data` 仍报同一错误，故**内容非阻塞点**——此结论在日志中记录为一次误判修正。
+
+#### 二、骨架屏体系化落地
+
+1. **新增 `assets/skeleton.css`**：`.sk` 基元（底色 + 扫光）+ 形态修饰符（`sk-line` / `sk-line-sm` / `sk-line-lg` / `sk-bar` / `sk-pill` / `sk-square` / `sk-circle`）+ 宽度工具类 + 组合容器（`sk-stack` / `sk-row` / `sk-card` / `sk-panel` / `sk-table`）。颜色走 `rgba(var(--shadow-rgb, 20, 45, 25), …)`，绿/蓝主题自动换调，不引入中性黑灰阶；`var()` 带兜底色，令牌缺失时仍可见。
+2. **扫光与降级**：`::after` 白带只做 `translateX`，不参与布局；`prefers-reduced-motion: reduce` 下停动画、隐藏高光，退化为静态灰块。
+3. **`defineResilientAsync` 增加 `variant`**（`panel` / `chat` / `cards` / `table` / `list`）：21 处懒加载面板的占位从「一块灰矩形 + 居中文字」升级为**复刻目标结构**的骨架，行高与卡片数预占，首屏不再塌陷。布局用内联样式（组件样式分片失败时仍成立），观感走全局 `.sk` 类。
+4. **面板加载态改造（10 处）**：新闻流（8 条新闻卡骨架，25 条列表不再一次性撑开面板）；AI 对话（`chat` 形态 + 模型下拉 3 行骨架，原本点开是空白）；天气看板（`useWeatherData.hasRequested` + `isInitialLoading`，并修复骨架让位后图表实例未创建的连带缺陷——`ensureChartInstances` 在数据到达后补调一次）；工具箱共享资源（扫描中按资源树行高预占 3 行）；用户中心（总览私有 `.skeleton`/keyframes 迁到全局基元，类名 `ov-sk-*` 防撞名；API 管理 4 张表、管理后台行记录改用 `sk-table`，列数取真实列数、封顶 6）；地图周边（下载任务 3 张任务卡、POI 搜索 3 行结果骨架）。
+5. **文案与清理**：新增 `admin.loadingRows`、`search.searching` 两组中英文案供骨架 `aria-label` 使用；删除随改造失效的 `.loading-state` / `.spinner` / `@keyframes spin` / `.loading-dot-pulse` 等死样式。
+
+#### 三、UI 原语层 P0：对话框 / 确认服务 / 行为 hook + 约定门禁
+
+1. **行为层 3 个 hook**：`useFocusTrap`（Tab/Shift+Tab 首尾循环、`[data-autofocus]` 优先的初始焦点、`focusin` 逃逸拉回、关闭时归还焦点）；`useScrollLock`（引用计数 + 滚动条宽度补偿 + 原内联值还原 + 卸载兜底释放）；`useDismissable`（模块级层级栈保证 Esc 只关最顶层、`pointerdown` 捕获 + `composedPath()` 判定外部点击以兼容 Shadow DOM）。
+2. **`UiDialog`**：Teleport + `role="dialog"` + `aria-modal` + `aria-labelledby`，三档尺寸（440/560/760）、`header`/`footer` 插槽、`padded` 开关；无描边（环状阴影定界）、复用 `--panel-shadow`、`prefers-reduced-motion` 降级、`pointer: coarse` 关闭按钮 40px。
+3. **`confirm()`**：Promise API + 模块级单例 + 全局宿主（`App.vue` 挂载一次）；重复调用先取消上一个未决 Promise，避免调用方永久挂起；默认焦点落「取消」。`ui` 命名空间新增 `dialog` 段（title/confirm/cancel/close，中英各一）。
+4. **6 套确认框收敛为 1 套**：`useKmzImport`（KMZ 导入替换）、`AttributeTable.deleteFeatureRow`（删除要素）由 `window.confirm` 改为 `await confirm({ danger: true })`，后者 await 后补校验一次 `readonly`；`useAdminTable` / `AdminControlPanel`、`ApiKeysManagementPanel` 删除自绘弹窗的状态、Esc 监听、生命周期兜底、模板与样式（`requestDeleteConfirm` / `requestConfirm` 签名不变，调用点零改动）；`LayerPropertiesDialog` 外壳替换为 `UiDialog`，保留品牌渐变头部，删除 2 个 keyframes 与嵌套滚动容器。合计消除 2 处 `z-index: 1000` 魔数与 2 处 `1px` 描边。
+5. **唯一豁免**：`useMapSearchAndCoordinateInput` 保留同步 `window.confirm`（`ui-confirm-exempt`）——异步确认会丢失用户手势，导致随后 `window.open` 被弹窗拦截。
+6. **门禁 `Scripts/CheckUiConventions.py`**：硬错误 `window.confirm/alert`（支持豁免、注释行不参与判定）与 `transition: all`；棘轮指标 `z-index` 魔数 / 原生 `<select>` / 内联 `<svg>` / 硬编码色值，超基线即失败，`--update` 收紧。`dev-conventions.md` 新增「UI 原语约定」7 条作为门禁文档依据。
+
+#### 四、工具面板共享骨架与五面板迁移
+
+1. **根因**：`tools-menu` 下四个工具面板 UI 偏移是**结构性而非色值性**——建筑抓取用「整条品牌渐变头 + 白卡容器 + 双列字段栅格 + 统一按钮族」，其余四家是「白底小徽章 + 散落控件」，四套私有头栏类名互不相干（`txb-header` / `panel-header` / `panel-head` / `weather-toolbar`）。补色值无法解决，必须重构模板骨架。
+2. **新增 `assets/tool-panel-theme.css`**：把建筑抓取范式提炼为 `panel-*` 通用类（头栏 / 白卡容器 / 分段控件 / 字段栅格 / 行内输入条 / 按钮三态 / 进度 / 状态），全部消费 `theme.css` 与 `toc-theme.css` 既有令牌，不新增第四套；`App.vue` 引入顺序排在两者之后。
+3. **五面板迁移**：风水罗盘白底徽章头 → 渐变横幅 + 关闭钮，`seg/seg-btn` → `panel-tabs/panel-tab`，`field-block` → `panel-field`，硬编码色（`#1c62b9` 等 9 处）全清；公交 / 驾车移除私有 `--accent-gradient` 与径向渐变背景，保留 `--accent-*` 作为模式语义，硬编码色改令牌，副标题硬编码英文改 `routing.busSubtitle` / `routing.driveSubtitle`；天气看板头栏统一、`refresh` 降为头栏次级动作、补齐 close 契约（`emits: []` → `['close']`）并由 `SidePanel.vue` 接线回到热点新闻 tab；建筑抓取 `txb-*` 骨架类迁为 `panel-*`（视觉零变化，保留凭证遮蔽 / 图层多选 / 合规弹窗 / 高德 tab 语义绿），并在后续迭代中进一步重构为四分区（见第五节）。
+4. **接口边界**：面板↔宿主统一 `emits: ['close']`；业务能力接口（路线回调 / Cesium viewer / token）不强行抽象——无语义对应关系，硬凑会造假接口。
+
+#### 五、建筑白模抓取面板 UI 重构
+
+1. **根因**：头栏之下一个 `.panel-card` 里平铺 14 个块，「从哪抓 / 抓哪里 / 抓什么 / 抓取与结果」四类语义混在一张卡；合规声明（抓取的前置条件）排在抓取按钮与结果**之后**；级别用原生 `<select>`；天地图 20 层多选是虚线框里的两列 checkbox 列表；腾讯无需凭证却渲染了一个「填了也不生效、格式不符还会中止抓取」的输入框；另有高德 tab 硬编码 `#f0fdf4` / `#15803d` 与对话框遮罩 `rgba(15, 23, 42, 0.46)` / `#ffffff` 回退。
+2. **四分区**：`.panel-card` 外壳 → 「数据源 / 范围 / 矢量图层（仅天地图）/ 抓取与结果」四个共享 `.panel-surface`，小节标题用 `.panel-surface-title` + 6px 品牌圆点；面板底色改极淡品牌晕染；`.txb-layers` 虚线框与 `.txb-compliance` 描边框两套私有容器语言删除。
+3. **任务流归位**：合规块前移到抓取按钮上方（弱底）；估算 → 动作 → 进度（含百分比）→ 错误 → 结果（分层明细改双列、计数右对齐）依次排在同一分区内；免责声明扁平置底。
+4. **控件改造**：级别原生 `<select>` → 共享 `.panel-tabs` 分段（`role="group"` + `aria-pressed`），高德保留固定 z14 说明胶囊；20 层多选 → 芯片栅格（层码徽标 + 中文名，勾选框保留在 DOM 仅视觉隐藏）+ 全选开关行 + 「已选 N / 20」计数胶囊；源 tab 去掉不完整的 `role="tablist"`，三源统一共享 active 样式并靠图标区分。
+5. **减法**：腾讯源不再渲染凭证输入框（同时删除两个失效 i18n 键 `sourceCredential` / `sourceCredentialTencentPlaceholder`）。
+6. **令牌化与子组件对齐**：高德 tab 硬编码绿、对话框遮罩 / 背景回退全部回令牌；共享 `ExtentPicker` 在面板内用 `:deep()` 对齐（去描边、品牌 / 中性 / 危险三色、30px 高），组件本身零改动（空间分析、底图下载两个消费方不受影响）。
+7. **自适应**：`container-type` + `@container (max-width: 280px)` 源分段隐藏图标；面板自身成为滚动容器（`overscroll-behavior: contain` + `scrollbar-gutter: stable`）；`.bf-surface > *` 与经纬度栅格 `min-width` 清零，修掉 270px 档输入框溢出面板的既有缺陷；`pointer: coarse` 命中区 ≥40px；`prefers-reduced-motion` 关动画。
+
+#### 六、天气看板：单表面层次 + 地图交互式取点 + 429 防护
+
+1. **单表面层次**：面板内 9 个区块原为「白底 + 1px 描边 + 12px 圆角」，底色双径向绿光斑与白卡抢色，布局按宽面板假设设计（图表双列、预报表格 `min-width: 940px`），而侧栏默认宽度只有视口 30%（1440 屏 ≈ 432px）。共享骨架补 `.panel-surface` / `.panel-disclosure` / `.panel-surface-title` 三个原语（全部消费既有令牌，未新增第四套投影）；卡片 9 → 4；预报 10 列横向滚动表格 → 响应式行列表（`≥560px` 容器切「日期左列 + 昼/夜并排」）；接口元信息 8 项 + 实况全字段 9 项收进 `<details>` 默认收起。顺带删除一条永不生效的规则（容器不能给自身设样式）。
+2. **地图交互式取点**：链路两端早已存在、中间断线——OL `singleclick` 已抛 `map-click` 却无消费者，天气侧已 watch `weatherStore.mapPointTrigger` 并实现「逆地理编码 → adcode → 天气双请求」，但 `setMapPointTrigger` 全项目零调用。本次补生产者接线：`useMapInteractionPickers` 新增 `startWeatherPointPick` / `cancelWeatherPointPick`，三条选点通道互斥（后启动者 reject 先启动者）；`singleclick` 职责链在逆地理编码之后插入天气分支，命中即 `return`，不触发要素属性查询与栅格点查；点击处打独立 `VectorLayer` 定位标记（`Z_BAND.DATA + 320`，与 `busPickLayer` 同构，**不进图层树 TOC**——临时交互产物）；能力桥接 `MapContainer → useHomeLayerAndMapRouting → HomeView → SidePanel → WeatherChartPanel`，3D 下显式拒绝（天气看板恒为 2D）；查询区收敛为「地图选点 / 城市名称」两段；`useWeatherData` 新增 `isResolvingLocation`（逆地理编码异步期间既无数据也无 `isBusy`，面板需独立判据）与 `resolveAdcodeByLonLat` 的 `notify` 选项（主动取点失败提示，地图联动保持静默）；面板卸载强制取消取点并清标记，避免地图停在「等待点击」且点击被天气通道吞掉。
+3. **429 防护**：取点把操作成本从「手输 6 位 adcode」降为零，频率随之上升。核查确认一次取点**固定消耗 3 次后端配额**（regeo ×1 + weather base/all ×2，`require_api_access_or_guest` 在 handler 前即扣费），而 429 在整条链路上**完全静默**（`client.ts` 429 分支提前 reject 绕过 `showError`，`weather.ts` 仅 `console.warn`，`loadWeatherByAdcode` catch 全部吞掉），用户表现为「点了地图界面不动」。本次区分「平台额度耗尽」（`detailCode=QUOTA_EXCEEDED`，当日不可恢复）与「上游限流」（同为 429 但可稍后重试）并分别提示，替换误导性的「请换个位置再试」；新增 `isQuotaBlocked` + 查询区常驻说明条（一次性 toast 会被当成「自己点错位置」而忽略），耗尽后取点与城市名入口均禁用，且不持久化（避免次日额度恢复仍被锁死）；解析在途时**直接丢弃**新取点请求而非 abort——请求一旦到达后端配额已落库，abort 只释放浏览器连接槽位，「不发」是纯前端唯一能真正减少配额消耗的手段。纯前端，`backend/` 与 `deploy/` 零改动。
+
+#### 七、路线规划面板（公交 / 驾车）UI 重构
+
+1. **根因**：结构性而非色值性——起终点区「双按钮 + 双列坐标卡」4 块并排，把侧栏默认 30%（1440 屏 ≈ 432px）下的搜索框压到不足 190px；结果区候选路线 / 分段步骤左右双栏且用**视口断点**（侧栏宽度由 `sidePanelRatio` 决定，与视口无固定关系）；`.panel-card → .result-pane → .result-card → .seg-tag` 四层常驻描边；同一面板三套强调色（头栏品牌绿 / 驾车 `--info` 蓝 / 取点卡硬编码 `#1f6a3f`·`#2563eb`）；调试信息夹在表单与结果之间。
+2. **起终点**：`MapPointPickerCard` 改为单列两行（左侧轨线串起起点实心点 / 终点空心点 + 标签 + 搜索框 + 地图取点钮 + 地址 / 坐标），取点态改行内提示 + 输入框语义态绿环，颜色全部回 `theme.css` 令牌；props / emits / 搜索逻辑不变。
+3. **策略与主操作**：原生 `<select>` → `.panel-tabs` 分段（`aria-pressed`），选项文案去掉接口编号前缀；主按钮整行宽，忙碌态图标旋转。
+4. **结果区**：去掉 `.panel-card` 外壳与双栏 `.planner-main`，改共享 `.panel-surface`——公交 = 候选路线 + 分段步骤时间轴；驾车 = 总耗时 / 总距离指标块 + 导航步骤时间轴（节点环色跟随地图分段配色）；空态与错误分列，不再互相顶替。
+5. **调试信息**：`panel-disclosure` 折叠区移到面板末尾，默认收起。
+6. **窄侧栏优先**：宽度自适应改走 `@container route-planner`——`≥640px` 公交结果左右分栏，`≤320px` 策略分段 2×2、概览单列；`pointer: coarse` 下主按钮 ≥40px、结果行 ≥44px。
+
+#### 八、风水罗盘控制面板 UI 重构
+
+1. **根因**：头栏之下一个 `.panel-card` 平铺 10 个控件块，开关 / 外观 / 位置三类语义混在一张卡；主题这一纯视觉属性用原生 `<select>`（要先点开才看得到）；传感器权限、配置加载 / 错误三枚胶囊堆在卡片最底部，与主体分离；另有 `rgba(255,255,255,…)` / `#ffffff` 硬编码与五组状态色 `rgba()`。
+2. **四分区**：`.panel-card` 外壳 → 「显示 / 主题 / 尺寸与外观 / 位置」四个共享 `.panel-surface`，小节标题用 `.panel-surface-title` + 6px 品牌圆点；未启用分区整体降透明度。
+3. **主题色板直选**：原生 `<select>` → 5 枚色板按钮（迷你盘面：底色 = `line.borderColor`、内环 = `line.scaleColor`、指针 = `line.scaleHighlightColor`，与地图盘面同源，经 `getCompassThemeIndex` 取主题配置，不会过期）；`role="group"` + `aria-pressed`，加载中整组禁用并显示旋转 `LoaderCircle`。未使用仓库里已过期的 `svg/themes/images/*.png` 预览图。
+4. **状态归位**：传感器权限 → 「硬件朝向同步」开关下方说明行；配置加载 → 主题标题右侧；配置错误 → 主题区下方共享 `.panel-error`。
+5. **控件与文案**：私有 `.join-bar` 全部删除，坐标改带可见标签的双列 `.panel-input`；「应用坐标」/「GPS」改共享 `.panel-btn` 等宽并排；模式分段文案缩短为「地理实体 / 设备 HUD」并补图标；滑杆补 `:focus-visible` 焦点环。
+6. **自适应**：`container-type` + `@container (max-width: 370px)` 主题色板 5 列 → 3 列；`scrollbar-gutter: stable` + `overscroll-behavior: contain`；`pointer: coarse` 命中区 ≥40px；`prefers-reduced-motion` 关动画。
+
+#### 九、顶栏功能菜单 UI 重构
+
+1. **根因**：结构性而非色值性——「分析工具 / 路线规划」两个分区各只有 2 项，标题密度高于内容；工具项与开关项是透明底幽灵按钮，整张菜单没有可读的分组块面；开关项状态点排在图标左侧（`圆点 → 图标 → 文案`），与其它项不对齐且随文案长度错位；主操作「图层管理」只是淡绿条，缺少入口语义；容器仍是 `1px` 描边 + `rgba(255,255,255,0.96)` 硬编码底色 + 手写投影。
+2. **分区合并**：「分析工具 / 路线规划」合并为单个 2×2「工具」栅格；`topbar.sectionTools` 文案改为「工具 / Tools」，删除失效键 `topbar.sectionRoute`（全库检索零引用）。
+3. **入口卡与表面化**：「图层管理」改为渐变图标瓦片 + 标题 + 右箭头，仍是全菜单唯一强调块；工具项与开关项统一弱底圆角瓦片（悬停转品牌淡底）；常用地点改胶囊；彩蛋「鸡汤」保持最弱一级。
+4. **状态点右移**：开关项改为 `图标 → 文案 → 状态点`，两点成列对齐并补 `aria-pressed`。
+5. **容器令牌化（仅 `.tools-menu` 作用域）**：去描边、圆角 16px、底色 `color-mix(--bg-primary 96%)`、投影改 `--shadow-float`；宽度 `280px` → `min(320px, calc(100vw - 24px))`，6 字标签（返回地图视图 / 关闭日志监控）不再吃紧。
+6. **可达性**：头栏新增关闭钮（新增 `topbar.closeMenu` 中英键）；触发按钮补 `aria-expanded` + `aria-haspopup`；菜单补 `role="dialog"` + `aria-label`；新增 Esc 收起（与点击空白处等价，同时作用于两个菜单）；统一 `:focus-visible` 焦点环；`pointer: coarse` 命中区 ≥40px；`prefers-reduced-motion` 关动画。共享 `.menu-*` 类零改动，「屏幕特效」菜单视觉不变。
+
+#### 十、空间分析面板 UI 重构
+
+1. **根因**：用户反馈「操作逻辑不顺、是竖向的」，核对后确认是结构性问题——8 个工具竖排成约 450px 的长列表，参数区排在列表**之后**（点完工具要往下滚才看得到），每个字段又是「标签在上控件在下」的单列纵排，执行按钮随参数多少上下漂移。
+2. **工具轨横向化**：8 行竖排列表 → 4×2 横向瓦片（图标在上、短名在下，新增 `spatial.toolsShort.*`），列表高度 450px → 约 136px；全名与说明改在参数区顶部一行显示。
+3. **参数行内化**：字段统一为「标签在左 88px + 控件在右」；「目标图层」的点要素约束改用标签下的次级小字（新增 `spatial.pointOnly`），不再断字换行。
+4. **底部固定动作栏**：8 个执行按钮收敛为 1 个（按当前工具派发），结果条紧贴按钮上方，提示条置于最底部——「选工具 → 填参数 → 执行」三段位置恒定，任何工具都不必滚动找按钮。
+5. **字段共享**：目标图层下拉由 6 处合并为 1 处（原生 `<select>` 7 → 3）；空间聚合与渔网**共用同一份 BBox 与同一个 `ExtentPicker`**，切换工具不必重新框选（8 个 ref → 4 个、4 个回调 → 2 个）。
+6. **控件与令牌**：叠加方式 / 网格类型 / 几何类型改共享 `.panel-tabs` 分段；输入与下拉改共享 `.panel-input` / `.panel-select`；BBox 四宫格补可见标签；8 个工具硬编码色与必填星号 `#e74c3c` 删除；容器去描边、圆角 16px、`--shadow-float`；共享 `ExtentPicker` 仅用 `:deep()` 对齐，组件本身零改动。
+7. **宽度与自适应**：220px → `min(320px, calc(100vw - 80px))`（扣除宿主 `left: 68px` 偏移，窄屏不溢出）；`@container` ≤280px 工具轨 4 → 3 列、≤220px 2 列且字段转纵排；`pointer: coarse` 命中区 ≥40px；`prefers-reduced-motion` 关动画。
+8. **可达性与文案**：工具瓦片补 `aria-pressed`、结果条补 `role="status"`、统一 `:focus-visible` 焦点环；删除 5 个失效键（`convexHullTarget` / `multiRingTarget` / `simplifyTarget` / `voronoiTarget` / `aggregateTarget`，全库检索零引用），`multiRingDistance` 去掉重复的「逗号分隔」说明。**`analysis` / `close` 事件契约与各载荷字段不变。**
+
+#### 十一、批次 Code Review 修复（本版收口时补，10 项）
+
+1. **`WeatherChartPanel` 关闭钮取到不存在的 i18n 键**：原写 `t('close')`，全库无根级 `close` 键，`getMessage` 会回退成字面量 `close`（提示气泡与读屏文案双语下均显示英文 `close`）。改为 `t('common.close')`。
+2. **`useDismissable` 的 Esc 会吃掉内层键盘事件**：原实现于 `document` 捕获阶段 `stopPropagation()`，事件到不了内层控件——`ThemedSelect` 下拉打开时按 Esc，下拉关不掉、弹层反被关掉；且同一节点上的其它捕获监听不受 `stopPropagation` 约束。改为冒泡阶段监听 + `defaultPrevented` 判定。
+3. **`useFocusTrap` 把 `tabindex="-1"` 元素算进 Tab 循环**：并集选择器里 `button:not([disabled])` 会命中 `tabindex="-1"` 的按钮。补 `tabIndex < 0` 过滤。
+4. **`ApiManagementPanel` 四处骨架 `aria-label` 硬编码中文**：英文界面下读屏仍读中文。补 `apiManagement.loading{UserStats,EndpointStats,Logs,Quota}` 中英四键并改为 `t(...)`。
+5. **`exportFormatting.ts` / `layerExportService.ts` 文件尾为孤立 `CR`**：git 记为「末尾无换行」，与全仓 LF 不一致。已归一为 `\n`。
+6. **`UiDialog` 的 `closeOnEsc` 只在注册时读取一次**：原把 `props.closeOnEsc` 作为布尔传给 `useDismissable({ escape })`，`register()` 时决定是否挂 `keydown`，运行期改 prop 不生效。`useDismissable` 的 `escape` / `outside` 扩展为 `boolean | (() => boolean)`，监听恒定挂载、事件内经 `resolvePolicy()` 求值；`UiDialog` 改传 `escape: () => this.props.closeOnEsc`。（原第 6 项「`submitQuery()` 原型方法」已随地图交互式取点方案移除该方法，不再作为本批变更项。）
+7. **`defineResilientAsync` 承诺了一个从未存在的「点击重试」入口**：失败态把 `onClick` / `onKeydown` / `role="button"` / `tabindex` 全部写进了 `style` 对象（Vue 只把 `style` 里的键当 CSS 属性，事件与 ARIA 属性一律不生效），且 `defineAsyncComponent` 只向 `errorComponent` 注入 `{ error }`、**从不注入 `retry`**——`props.retry` 恒为 `null`，整个分支永不执行。已删除该假入口与死 prop，失败态改为静态 `role="alert"` 文案（`common.loadFailed`），并在注释中写明真实自愈边界：`loadWithRetry` 3 次尝试 + 线性退避，耗尽后需刷新页面。
+8. **`useFocusTrap` 缺少层级隔离，嵌套弹层会无限抢焦点**：`useDismissable` 有 `layerStack` 而焦点陷阱没有，确认框压在对话框上时两者互相把焦点拉回自己（A 看到焦点落在 B 内 → 拉回 A → B 看到落在 A 内 → 拉回 B），形成 `focusin` 死循环，表现为界面卡死。补模块级 `trapStack`，只有栈顶处理 Tab 与 `focusin`；卸载时同步出栈，避免栈顶停在一个已销毁的陷阱上。
+9. **`MapPointPickerCard` 新增 `z-index: 1` 触发 UI 门禁回退**：`.pp-rail::after` 在 DOM 顺序上晚于 `.pp-marker`，连接线会盖住圆点，原实现用 `z-index` 抬起圆点。改为 `::before`（生成盒先于子节点绘制），圆点天然压线，魔数删除，`z-index` 棘轮指标回到基线。
+10. **骨架 `aria-label` 硬编码中文**：`createSkeletonTree` 的 `aria-label: '内容加载中'` 在英文界面下仍读中文，与同批 `AdminControlPanel` / `LocationSearch` 的做法不一致。改为 `translate('common.loading')`（`translate` 在 render 期读取 `messages` ref，切换语言会重渲染）；`locales/core` 中英同步补 `common.loadFailed`。
+
+> **门禁归属更正**：`CheckUiConventions` 的 `z-index` 回退（90 → 91）曾在 V3.7.27 / V3.7.30 两份日志中被归到 `app/HomeView.vue`（该文件 5 处魔数为存量，非本批引入）。逐文件比对 HEAD 与工作区后确认真正的新增项在 `MapPointPickerCard.vue`，即第 9 项。该脚本的失败明细固定打印「全仓前 5 处」而非「新增处」，易致误判，已在交接块记为工具待改进项。
+
+#### 十一·补、用户中心全 tab 统一 + 终审修复（工作区批次并入 V3.7.24）
+
+> 用户中心（账号浮窗）重构在工作区曾以内部号 V3.7.25 推进（README 三处 + 一份过程日志），按本次「统一为 V3.7.24」指令并入本条，不新起修订号。
+
+1. **用户中心共享原语层**：新增 `assets/user-center-theme.css`（`uc-*` 前缀），概览 / 偏好 / 安全三个 tab 与 API 管理、密钥管理、管理后台收敛到同一套卡片、指标条、设置行、按钮族、输入组与空态；去描边 + `--shadow-float` 双层投影，`pointer: coarse` 触屏档与 `prefers-reduced-motion` 降级齐备；缩小态（浮窗）与放大态（全屏）靠容器查询共用一套版式。
+2. **结构树一致性与门禁误报修复**：核实 `user-center-theme.css` 已登记进 `frontend-structure.md`（`CheckStructureTree` 792/792 通过，工作区曾因并发写入短暂显示 791/792）；该文件第 14 行注释原文含 `transition: all` 字面量，`CheckUiConventions` 仅跳过 `*`/`/*`/`//` 开头的行，未识别 `·` 列表符号的 CSS 注释块，导致误报硬错误。已将注释措辞改为不含该字面量的等价表述（检测器缺陷另记 TODO，不在本批扩大范围）。
+3. **终审复核**：全量 `vue-tsc --noEmit` 0 错误（前序日志所记 `AdminControlPanel.vue` 15 条错误已随工作区后续改写消除）；模板调用方法与 store API 逐一核对，无臆造；i18n 新增键（`common.loadFailed`、`dialog.*`、`weather.quota*`）中英双语齐全；README 版本演进表恢复恒定 3 行。
+
+#### 十二、验证测试
+
+- **Agent 已执行**：`vue-tsc --noEmit` 首轮 0 错误（最终复跑的 15 条错误全部来自并行会话未暂存的 `AdminControlPanel.vue` 改写，非本批改动）；`CheckStructureTree.py` 791/791（漏登记 0 · 幽灵条目 0）；`CheckConfigRegistry.py` B1–B4 / F1–F3 全通过（catalog 162 key · 前端 VITE_ 13 个）；`CheckDomainDeps.py` common→ol / common→cesium / cesium→ol / ol→cesium 四向 0 违规；`CheckVueParadigm.py` 75/75；`CheckUiConventions.py` 通过（`z-index` 90 = 基线 90、原生 `<select>` 24 = 24、内联 `<svg>` 70 = 70、硬编码色值 1046 = 1046）；`ESLint` 对改动目录零告警；i18n 键全量校验（64 个改动文件、0 缺失，`zh-CN` / `en-US` 各 2283 键完全对齐）；`panel-*` / `sk-*` 类名全部有定义（唯一未命中项位于 HTML 注释内，属误报）。
+- **空间分析面板补充复验（归并后追加）**：`vue-tsc --noEmit` 0 错误；`ESLint`（面板 `.vue` / `.ts` + 中英 `ui.ts`）0 problem；`CheckVueParadigm.py` 75/75；`CheckStructureTree.py` 792/792（本批补登 `user-center-theme.css`）；`CheckConfigRegistry.py` 全通过；`CheckUiConventions.py` 基线已收紧为 `z-index` 89 / 原生 `<select>` 19 / 内联 `<svg>` 66 / 硬编码色值 1037（工作区 `user-center-theme.css` 以令牌为主，实测色值进一步降至 1031，属下降非回退）。离线 SSR 预览覆盖 11 个状态 × 3 档宽度（340 / 270 / 200）逐态核验。
+- **终审复验（V3.7.24 统一后）**：`vue-tsc --noEmit` 0 错误；`CheckStructureTree.py` 792/792；`CheckConfigRegistry.py` B1–B4 / F1–F3 全通过；`CheckUiConventions.py` 四项指标均 ≤ 基线硬错误 0。
+- **待用户实机验证**：五个工具面板在桌面与触屏下的头栏 / 字段对齐；顶栏功能菜单 320px 宽度、关闭钮与 Esc 收起、开关状态点右对齐；天气关闭按钮回到新闻 tab；建筑抓取视觉零回归（四分区 / 芯片栅格 / 270px 档输入框）；公交 / 驾车模式色区分；对话框 Tab 循环、Esc 关闭、嵌套确认框（对话框内触发删除确认）焦点不抖动；确认框在管理后台删除、密钥删除、要素删除三处的文案与默认焦点；骨架屏在慢网（DevTools 3G）下的高度稳定性；天气取点四态（空闲 / 等待点击 / 解析中 / 配额耗尽）；路线规划在 320px 窄侧栏下的分段与时间轴；罗盘主题色板 5 → 3 列换行；空间分析八个工具逐一执行、聚合与渔网共用已框选范围、叠加分析同图层报错、英文界面短名与「Point features only」、窄屏不溢出左侧控件轨。
+- 未执行任何 Git 写操作。
+
 ### V3.7.23 (2026-12-05) — 天地图 MVT 主题族 + HF OAuth 头像修复 + 登录页开发提示 + 管理页签滚动行为（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.23–V3.7.25 共 3 个）统一归并为唯一版本 **V3.7.23**。四份过程日志保留原文件名与内容不迁移、不改写，仅在文首补记归并说明，作为追溯链。

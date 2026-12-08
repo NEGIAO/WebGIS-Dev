@@ -47,6 +47,8 @@
 <template>
     <RouterView />
     <GlobalLoading />
+    <!-- 全局确认框宿主：confirm() 的 Promise 在这里落地，全站只挂一次 -->
+    <UiConfirmHost />
 </template>
 
 <script lang="ts" src="./App.ts"></script>
@@ -55,9 +57,15 @@
 /* Font Awesome 最小子集（图标规则，生成器 scripts/subset-fontawesome.py） */
 @import './assets/fontawesome-subset.css';
 @import './assets/theme.css';
+/* 骨架屏基元：依赖 theme.css 的 --shadow-rgb，必须排在其后 */
+@import './assets/skeleton.css';
 @import './assets/ui-panel-theme.css';
 @import './assets/toc-theme.css';
+/* 工具面板共享骨架：依赖 theme.css / toc-theme.css 令牌，必须排在其后 */
+@import './assets/tool-panel-theme.css';
 @import './assets/cesium-tool-theme.css';
+/* 用户中心共享原语：依赖 theme.css / skeleton.css 令牌，必须排在其后 */
+@import './assets/user-center-theme.css';
 
 /* Global Styles */
 html,

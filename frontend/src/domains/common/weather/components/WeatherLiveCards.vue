@@ -1,396 +1,353 @@
 <!--
   WeatherLiveCards.vue
-  实况天气卡片 + 降雨聚焦面板
+  实况 hero 表面 + 降雨聚焦条
   - 纯展示组件，通过 props 接收数据
   - 不包含任何 API 调用或业务逻辑
+  - V3.7.28：原「主卡 + 4 张迷你卡」5 张描边白卡合并为 1 个表面，
+    层次改由分层投影 + 明度差建立（dev-conventions「视觉层次规范」）
 -->
 <template>
     <div class="live-cards-wrapper">
-        <!-- 实况天气卡片组 -->
-        <div class="live-cards">
-            <div class="live-main-card">
-                <div class="live-main-icon"><component :is="weatherIcon" :size="26" aria-hidden="true" /></div>
-                <div class="live-main-content">
-                    <div class="live-city">{{ liveCityLabelResolved }}</div>
-                    <div class="live-weather-text">{{ liveWeatherTextResolved }}</div>
-                    <div class="live-report-time">{{ liveReportTimeText }}</div>
+        <!-- 实况 hero：天气图标 + 城市/天气/上报时间 + 主温度，下接 4 项指标条 -->
+        <section class="panel-surface wx-hero">
+            <div class="hero-top">
+                <div class="hero-icon">
+                    <component
+                        :is="weatherIcon"
+                        :size="26"
+                        aria-hidden="true"
+                    />
                 </div>
-                <div class="live-temp">{{ liveTemperatureText }}</div>
+                <div class="hero-meta">
+                    <div class="hero-city">{{ liveCityLabelResolved }}</div>
+                    <div class="hero-weather">{{ liveWeatherTextResolved }}</div>
+                    <div class="hero-time">{{ liveReportTimeText }}</div>
+                </div>
+                <div class="hero-temp">{{ liveTemperatureText }}</div>
             </div>
 
-            <div class="live-mini-card">
-                <span class="mini-label">{{ t('weather.humidity') }}</span>
-                <span class="mini-value">{{ liveHumidityText }}</span>
+            <div class="hero-metrics">
+                <div class="metric">
+                    <span class="metric-label">{{ t('weather.humidity') }}</span>
+                    <span class="metric-value">{{ liveHumidityText }}</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ t('weather.windDir') }}</span>
+                    <span class="metric-value">{{ liveWindDirectionText }}</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ t('weather.windPower') }}</span>
+                    <span class="metric-value">{{ liveWindPowerText }}</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ t('weather.currentAdcode') }}</span>
+                    <span class="metric-value">{{ currentAdcode }}</span>
+                </div>
             </div>
-            <div class="live-mini-card">
-                <span class="mini-label">{{ t('weather.windDir') }}</span>
-                <span class="mini-value">{{ liveWindDirectionText }}</span>
-            </div>
-            <div class="live-mini-card">
-                <span class="mini-label">{{ t('weather.windPower') }}</span>
-                <span class="mini-value">{{ liveWindPowerText }}</span>
-            </div>
-            <div class="live-mini-card">
-                <span class="mini-label">{{ t('weather.currentAdcode') }}</span>
-                <span class="mini-value">{{ currentAdcode }}</span>
-            </div>
-        </div>
+        </section>
 
-        <!-- 降雨聚焦面板 -->
-        <div
-            class="rain-focus-panel"
+        <!-- 降雨聚焦条：扁平着色条（不占投影层级），按状态换调 -->
+        <section
+            class="wx-rain"
             :class="{ 'has-rain': rainFocusResolved.hasRain, unknown: rainFocusResolved.level === 'unknown' }"
         >
-            <div class="rain-focus-left">
-                <div class="rain-focus-icon"><component :is="rainFocusResolved.icon" :size="22" aria-hidden="true" /></div>
-                <div class="rain-focus-text">
-                    <div class="rain-focus-title">{{ rainFocusResolved.title }}</div>
-                    <div class="rain-focus-subtitle">{{ rainFocusResolved.subtitle }}</div>
+            <div class="rain-head">
+                <span class="rain-icon">
+                    <component
+                        :is="rainFocusResolved.icon"
+                        :size="18"
+                        aria-hidden="true"
+                    />
+                </span>
+                <div class="rain-text">
+                    <div class="rain-title">{{ rainFocusResolved.title }}</div>
+                    <div class="rain-subtitle">{{ rainFocusResolved.subtitle }}</div>
                 </div>
-            </div>
-            <div class="rain-focus-right">
                 <span class="rain-badge">{{ rainFocusResolved.badge }}</span>
-                <div class="rain-hit-list">
-                    <span
-                        v-if="!rainFocusResolved.hits.length"
-                        class="rain-hit empty"
-                        >{{ t('weather.rainNoKeyword') }}</span
-                    >
-                    <span
-                        v-for="(hit, idx) in rainFocusResolved.hits"
-                        :key="`${hit.date}_${hit.period}_${idx}`"
-                        class="rain-hit"
-                    >
-                        {{ hit.date }} {{ hit.period }}
-                        <component
-                            :is="hit.icon"
-                            :size="12"
-                            aria-hidden="true"
-                        />{{ hit.weather }}
-                    </span>
-                </div>
             </div>
-        </div>
+
+            <div class="rain-hits">
+                <span
+                    v-if="!rainFocusResolved.hits.length"
+                    class="rain-hit empty"
+                    >{{ t('weather.rainNoKeyword') }}</span
+                >
+                <span
+                    v-for="(hit, idx) in rainFocusResolved.hits"
+                    :key="`${hit.date}_${hit.period}_${idx}`"
+                    class="rain-hit"
+                >
+                    {{ hit.date }} {{ hit.period }}
+                    <component
+                        :is="hit.icon"
+                        :size="12"
+                        aria-hidden="true"
+                    />{{ hit.weather }}
+                </span>
+            </div>
+        </section>
     </div>
 </template>
 
 <script lang="ts" src="./WeatherLiveCards.ts"></script>
 
 <style scoped>
-/* 实况卡片容器 - 启用容器查询 */
+/* 容器：自身不设视觉，启用容器查询让子块按面板宽度换排 */
 .live-cards-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
     container-type: inline-size;
     container-name: live-cards;
 }
 
-/* 实况卡片组 */
-.live-cards {
-    display: grid;
-    grid-template-columns: minmax(180px, 2.1fr) repeat(4, minmax(0, 1fr));
-    gap: 8px;
+/* ===== 实况 hero ===== */
+.wx-hero {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px;
+    min-width: 0;
 }
 
-.live-main-card {
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
-    border-radius: 12px;
-    background: linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(232, 246, 237, 0.94));
-    padding: 10px 12px;
+.hero-top {
     display: flex;
     align-items: center;
-    gap: 10px;
-    box-shadow: var(--toc-shadow-sm);
+    gap: 12px;
+    min-width: 0;
 }
 
-.live-main-icon {
+.hero-icon {
     width: 48px;
     height: 48px;
-    border-radius: 13px;
+    border-radius: 14px;
     display: flex;
     align-items: center;
     justify-content: center;
     color: var(--brand-primary);
     flex-shrink: 0;
-    background: linear-gradient(135deg, rgba(var(--brand-primary-rgb), 0.16), rgba(var(--brand-primary-rgb), 0.06));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    background: linear-gradient(
+        135deg,
+        rgba(var(--brand-primary-rgb), 0.16),
+        rgba(var(--brand-primary-rgb), 0.05)
+    );
 }
 
-.live-main-content {
+.hero-meta {
     min-width: 0;
     flex: 1;
 }
 
-.live-city {
+.hero-city {
     font-size: 15px;
     font-weight: 700;
-    color: var(--brand-primary-dark);
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.live-weather-text {
-    margin-top: 3px;
+.hero-weather {
+    margin-top: 2px;
     font-size: 12px;
-    color: var(--brand-accent-muted);
+    color: var(--text-secondary);
 }
 
-.live-report-time {
+.hero-time {
     margin-top: 2px;
     font-size: 11px;
-    color: var(--brand-accent-muted);
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
 }
 
-.live-temp {
-    font-size: 28px;
-    font-weight: 700;
-    color: var(--brand-primary-dark);
+.hero-temp {
     flex-shrink: 0;
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--brand-primary-dark);
+    font-variant-numeric: tabular-nums;
 }
 
-.live-mini-card {
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.16);
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.78);
-    padding: 8px 9px;
+/* 指标条：4 项等分，靠浅底色块区分，不加描边 */
+.hero-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+.metric {
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: 4px;
-    transition:
-        border-color var(--toc-transition-fast),
-        transform var(--toc-transition-fast),
-        box-shadow var(--toc-transition-fast);
+    gap: 3px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(var(--brand-primary-rgb), 0.055);
+    min-width: 0;
 }
 
-.live-mini-card:hover {
-    border-color: rgba(var(--brand-primary-dark-rgb), 0.4);
-    background: #ffffff;
-    transform: translateY(-2px);
-    box-shadow: 0 5px 12px rgba(var(--brand-primary-rgb), 0.12);
-}
-
-.mini-label {
+.metric-label {
     font-size: 11px;
-    color: var(--brand-accent-muted);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
-.mini-value {
-    font-size: 15px;
+.metric-value {
+    font-size: 14px;
     font-weight: 700;
-    color: var(--brand-primary-dark);
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
     word-break: break-word;
 }
 
-/* 降雨聚焦面板 */
-.rain-focus-panel {
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
-    border-radius: 12px;
-    background: linear-gradient(135deg, rgba(245, 252, 247, 0.95), rgba(232, 246, 237, 0.92));
-    padding: 10px 12px;
+/* ===== 降雨聚焦条 ===== */
+.wx-rain {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: rgba(var(--brand-primary-rgb), 0.06);
+    min-width: 0;
 }
 
-.rain-focus-panel.has-rain {
-    border-color: rgba(34, 126, 192, 0.4);
-    background: linear-gradient(135deg, rgba(236, 248, 255, 0.92), rgba(228, 241, 252, 0.95));
+.wx-rain.has-rain {
+    background: rgba(var(--info-rgb), 0.09);
 }
 
-.rain-focus-panel.unknown {
-    border-color: rgba(122, 152, 139, 0.32);
-    background: linear-gradient(135deg, rgba(243, 248, 245, 0.95), rgba(233, 241, 237, 0.92));
+.wx-rain.unknown {
+    background: rgba(var(--shadow-rgb), 0.05);
 }
 
-.rain-focus-left {
+.rain-head {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 10px;
     min-width: 0;
 }
 
-.rain-focus-icon {
-    width: 44px;
-    height: 44px;
-    border-radius: 13px;
+.rain-icon {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 24px;
-    flex-shrink: 0;
-    background: linear-gradient(135deg, rgba(var(--brand-primary-rgb), 0.15), rgba(var(--brand-primary-rgb), 0.05));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    color: var(--brand-primary-dark);
+    background: rgba(255, 255, 255, 0.7);
 }
 
-.rain-focus-title {
-    font-size: 15px;
+.wx-rain.has-rain .rain-icon {
+    color: var(--info);
+}
+
+.wx-rain.unknown .rain-icon {
+    color: var(--text-secondary);
+}
+
+.rain-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.rain-title {
+    font-size: 13px;
     font-weight: 700;
-    color: var(--brand-accent-dark);
+    color: var(--text-primary);
 }
 
-.rain-focus-subtitle {
-    margin-top: 3px;
+.rain-subtitle {
+    margin-top: 2px;
     font-size: 12px;
-    color: var(--brand-accent-muted);
-}
-
-.rain-focus-right {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 6px;
-    min-width: 200px;
+    line-height: 1.45;
+    color: var(--text-secondary);
 }
 
 .rain-badge {
+    flex-shrink: 0;
     display: inline-flex;
     align-items: center;
-    justify-content: center;
     padding: 3px 10px;
     border-radius: 999px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.35);
-    color: var(--brand-accent-dark);
+    background: rgba(255, 255, 255, 0.78);
+    color: var(--brand-primary-dark);
     font-size: 12px;
     font-weight: 700;
-    background: rgba(255, 255, 255, 0.75);
+    white-space: nowrap;
 }
 
-.rain-hit-list {
+.wx-rain.has-rain .rain-badge {
+    color: var(--info);
+}
+
+.wx-rain.unknown .rain-badge {
+    color: var(--text-secondary);
+}
+
+.rain-hits {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    justify-content: flex-end;
+    min-width: 0;
 }
 
 .rain-hit {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 8px;
+    padding: 3px 9px;
     border-radius: 999px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
-    background: rgba(255, 255, 255, 0.75);
-    color: var(--brand-accent-dark);
+    background: rgba(255, 255, 255, 0.78);
+    color: var(--text-primary);
     font-size: 11px;
     white-space: nowrap;
 }
+
 .rain-hit svg {
     flex: 0 0 auto;
 }
 
 .rain-hit.empty {
-    border-style: dashed;
-    color: var(--brand-accent-muted);
+    background: transparent;
+    color: var(--text-secondary);
 }
 
-/* 响应式 */
-@media (max-width: 1200px) {
-    .live-cards {
-        grid-template-columns: 1fr 1fr;
-    }
-
-    .live-main-card {
-        grid-column: 1 / -1;
-    }
-}
-
-@media (max-width: 768px) {
-    .live-cards {
-        grid-template-columns: 1fr;
-    }
-
-    .live-main-card {
-        grid-column: auto;
-    }
-
-    .live-main-icon {
-        width: 42px;
-        height: 42px;
-        font-size: 24px;
-    }
-
-    .live-temp {
-        font-size: 24px;
-    }
-
-    .rain-focus-panel {
-        flex-direction: column;
-        align-items: flex-start;
-    }
-
-    .rain-focus-right {
-        min-width: 0;
-        width: 100%;
-        align-items: flex-start;
-    }
-
-    .rain-hit-list {
-        justify-content: flex-start;
-    }
-}
-
-@media (max-width: 480px) {
-    .live-city {
-        font-size: 14px;
-    }
-
-    .mini-value {
-        font-size: 14px;
-    }
-}
-
-/* 容器查询 - 根据父容器宽度自适应（优先级高于媒体查询） */
+/* 窄面板：指标条 2×2，徽标换行到标题下 */
 @container live-cards (max-width: 600px) {
-    .live-cards {
-        grid-template-columns: 1fr;
+    .hero-metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .live-main-card {
-        grid-column: auto;
+    .hero-temp {
+        font-size: 26px;
     }
 
-    .live-main-icon {
-        width: 42px;
-        height: 42px;
-        font-size: 24px;
+    .rain-head {
+        flex-wrap: wrap;
     }
 
-    .live-temp {
-        font-size: 24px;
-    }
-
-    .rain-focus-panel {
-        flex-direction: column;
-        align-items: flex-start;
-    }
-
-    .rain-focus-right {
-        min-width: 0;
-        width: 100%;
-        align-items: flex-start;
-    }
-
-    .rain-hit-list {
-        justify-content: flex-start;
+    .rain-badge {
+        order: 3;
     }
 }
 
 @container live-cards (max-width: 400px) {
-    .live-city {
+    .hero-icon {
+        width: 42px;
+        height: 42px;
+    }
+
+    .hero-city {
         font-size: 14px;
     }
 
-    .mini-value {
-        font-size: 14px;
-    }
-
-    .rain-focus-title {
-        font-size: 14px;
-    }
-
-    .rain-focus-subtitle {
-        font-size: 11px;
+    .hero-temp {
+        font-size: 24px;
     }
 }
 </style>

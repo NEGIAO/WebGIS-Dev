@@ -5,7 +5,7 @@
  *          承担，本类只保留页签导航、横向拖拽滚动与生命周期编排。
  */
 import { computed, defineComponent, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
-import { Bot, Check, ChevronLeft, ChevronRight, Database, Download, Globe, LayoutDashboard, Megaphone, MonitorDot, NotebookPen, Plus, RefreshCw, RotateCcw, Save, Search as SearchIcon, Settings, ShieldCheck, Timer, X } from '@lucide/vue';
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, Bot, Check, ChevronLeft, ChevronRight, Database, Download, Globe, Inbox, LayoutDashboard, Megaphone, MessageSquareText, MonitorDot, NotebookPen, RefreshCw, RotateCcw, Save, Search as SearchIcon, Settings, ShieldCheck, Table2, Timer, Users, X } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { BASEMAP_OPTIONS } from '@common/basemap/basemapOptions';
@@ -37,7 +37,7 @@ type AdminPanelBindings = Instance
 export default defineComponent({
 	name: 'AdminControlPanel',
 	// 模板中直接以标签形式使用的图标组件，必须在此注册（<script src> 下无编译期自动注入）
-	components: { Bot, Check, ChevronLeft, ChevronRight, Database, Download, Globe, LayoutDashboard, Megaphone, MonitorDot, NotebookPen, Plus, RefreshCw, RotateCcw, Save, SearchIcon, Settings, ShieldCheck, ThemedSelect, Timer, X },
+	components: { Activity, ArrowDown, ArrowUp, ArrowUpDown, Bot, Check, ChevronLeft, ChevronRight, Database, Download, Globe, Inbox, LayoutDashboard, Megaphone, MessageSquareText, MonitorDot, NotebookPen, RefreshCw, RotateCcw, Save, SearchIcon, Settings, ShieldCheck, Table2, ThemedSelect, Timer, Users, X },
 	props: propDefine,
 	emits: [],
 	setup(props, ctx): AdminPanelBindings {
@@ -53,6 +53,24 @@ export class Instance {
 	/** 模板用于 v-for key 与单元格编辑键，直接复用表格纯函数 */
 	public getRowKey = getRowKey;
 
+	/**
+	 * 行骨架的列宽节奏（V3.7.25）：按 6 列设计，实际列数由 useAdminTable 的
+	 * skeletonColumnCount 给出并取前 N 项，避免与列数绑定的魔法数字散落在模板里。
+	 */
+	public skColWidths = ['14%', '18%', '22%', '16%', '12%', '18%'];
+
+	/**
+	 * 表头排序图标：当前排序列按方向返回上/下箭头，其余列返回双向箭头。
+	 * 返回图标组件本身，供模板 `<component :is="sortIcon(col.name)">` 使用
+	 * （模板内的三元表达式无法通过实例类型检查）。
+	 */
+	public sortIcon = (columnName: string) => {
+		const sortKey = (this as any).dbSortKey?.value ?? '';
+		const sortDir = (this as any).dbSortDir?.value ?? 'desc';
+		if (sortKey !== columnName) return ArrowUpDown;
+		return sortDir === 'asc' ? ArrowUp : ArrowDown;
+	};
+
 	/** 默认底图下拉选项（ThemedSelect 用）：标签随语言实时求值，避免切换语言后不刷新 */
 	public basemapSelectOptions = computed(() =>
 		BASEMAP_OPTIONS.map((opt: any, i: number) => ({
@@ -60,6 +78,16 @@ export class Instance {
 			label: this.t('admin.basemapOptionLabel', { label: opt.label, index: i }),
 		}))
 	);
+
+	/**
+	 * 环境密钥配置概况（已配置 / 总数）：供概览页标题右侧摘要展示。
+	 * overview 由构造函数 Object.assign 注入，computed 惰性求值时已就绪。
+	 */
+	public envSummary = computed(() => {
+		const status = ((this as any).overview?.value?.l3_env_status || {}) as Record<string, unknown>;
+		const labels = Object.keys(status);
+		return { total: labels.length, configured: labels.filter((label) => Boolean(status[label])).length };
+	});
 
 	// ── 页签导航 ──
 	public activeTab = ref('overview');

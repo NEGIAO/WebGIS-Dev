@@ -1,409 +1,442 @@
 <template>
-    <div class="compass-panel">
-        <!-- 头部 -->
-        <div class="panel-header">
-            <div class="header-left">
-                <span class="panel-badge">
-                    <Compass
-                        :size="16"
-                        :stroke-width="1.9"
-                    />
-                </span>
-                <div>
-                    <div class="panel-title">{{ t('compass.title') }}</div>
-                    <div class="panel-subtitle">{{ t('compass.subtitle') }}</div>
-                </div>
+    <div class="panel-shell compass-panel">
+        <!-- 头栏：共享渐变横幅 -->
+        <div class="panel-header-bar">
+            <span class="panel-header-icon">
+                <Compass
+                    :size="16"
+                    :stroke-width="1.9"
+                />
+            </span>
+            <div class="panel-header-text">
+                <div class="panel-header-title">{{ t('compass.title') }}</div>
+                <div class="panel-header-subtitle">{{ t('compass.subtitle') }}</div>
             </div>
             <button
-                class="back-btn"
+                type="button"
+                class="panel-header-close"
+                :aria-label="t('compass.back')"
+                :title="t('compass.back')"
                 @click="$emit('close')"
             >
-                <ArrowLeft
-                    :size="13"
-                    :stroke-width="2"
-                />
-                <span>{{ t('compass.back') }}</span>
+                <X :size="14" />
             </button>
         </div>
 
-        <!-- 开关组 -->
-        <div class="switch-group">
-            <label class="switch-row">
-                <span class="switch-label">{{ t('compass.enable') }}</span>
+        <!-- ① 显示：总开关 + 显示模式 + 硬件朝向 -->
+        <section class="panel-surface cp-surface">
+            <div class="cp-surface-head">
+                <span class="panel-surface-title">
+                    <i class="cp-dot"></i>
+                    {{ t('compass.sectionDisplay') }}
+                </span>
+            </div>
+            <label class="cp-switch-row">
+                <span class="cp-switch-label">{{ t('compass.enable') }}</span>
                 <input
                     type="checkbox"
-                    class="switch-input"
+                    class="cp-switch"
                     :checked="compassStore.enabled"
                     @change="handleEnabledChange"
                 />
             </label>
-            <label class="switch-row">
-                <span class="switch-label">{{ t('compass.placement') }}</span>
+            <div
+                class="cp-display-body"
+                :class="{ 'is-off': !compassStore.enabled }"
+            >
+                <div
+                    class="panel-tabs"
+                    role="group"
+                    :aria-label="t('compass.displayMode')"
+                >
+                    <button
+                        type="button"
+                        class="panel-tab"
+                        :class="{ active: compassStore.mode === 'vector' }"
+                        :aria-pressed="compassStore.mode === 'vector'"
+                        :disabled="!compassStore.enabled"
+                        :title="t('compass.modeVectorTip')"
+                        @click="compassStore.setMode('vector')"
+                    >
+                        <MapIcon
+                            :size="13"
+                            :stroke-width="1.9"
+                            aria-hidden="true"
+                        />
+                        <span>{{ t('compass.modeVector') }}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="panel-tab"
+                        :class="{ active: compassStore.mode === 'hud' }"
+                        :aria-pressed="compassStore.mode === 'hud'"
+                        :disabled="!compassStore.enabled"
+                        :title="t('compass.modeHudTip')"
+                        @click="compassStore.setMode('hud')"
+                    >
+                        <Smartphone
+                            :size="13"
+                            :stroke-width="1.9"
+                            aria-hidden="true"
+                        />
+                        <span>{{ t('compass.modeHud') }}</span>
+                    </button>
+                </div>
+                <label class="cp-switch-row">
+                    <span class="cp-switch-label">{{ t('compass.sensorSync') }}</span>
+                    <input
+                        type="checkbox"
+                        class="cp-switch"
+                        :checked="compassStore.sensorEnabled"
+                        :disabled="!compassStore.enabled"
+                        @change="handleSensorToggle"
+                    />
+                </label>
+                <div
+                    class="cp-sensor-status"
+                    :class="`is-${compassStore.sensorPermission}`"
+                >
+                    <i class="cp-status-dot"></i>
+                    <span>{{ sensorStatusText }}</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- ② 主题：色板直选（色值取自各主题 line 配置，与盘面一致） -->
+        <section class="panel-surface cp-surface">
+            <div class="cp-surface-head">
+                <span class="panel-surface-title">
+                    <i class="cp-dot"></i>
+                    {{ t('compass.theme') }}
+                </span>
+                <span
+                    v-if="compassStore.isConfigLoading"
+                    class="cp-loading"
+                >
+                    <LoaderCircle
+                        class="cp-spin"
+                        :size="12"
+                        :stroke-width="2"
+                        aria-hidden="true"
+                    />
+                    {{ t('compass.loading') }}
+                </span>
+            </div>
+            <div
+                class="cp-theme-grid"
+                role="group"
+                :aria-label="t('compass.theme')"
+            >
+                <button
+                    v-for="item in themeChoices"
+                    :key="item.cid"
+                    type="button"
+                    class="cp-theme-tile"
+                    :class="{ active: compassStore.cid === item.cid }"
+                    :aria-pressed="compassStore.cid === item.cid"
+                    :disabled="compassStore.isConfigLoading"
+                    @click="handleThemePick(item.cid)"
+                >
+                    <span
+                        class="cp-theme-disc"
+                        :style="{
+                            '--disc-bg': item.swatch.bg,
+                            '--disc-ring': item.swatch.ring,
+                            '--disc-mark': item.swatch.mark,
+                        }"
+                        aria-hidden="true"
+                    ></span>
+                    <span class="cp-theme-name">{{ item.name }}</span>
+                </button>
+            </div>
+            <div
+                v-if="compassStore.configError"
+                class="panel-error cp-error"
+            >
+                <CircleAlert
+                    :size="13"
+                    :stroke-width="2"
+                    aria-hidden="true"
+                />
+                <span>{{ compassStore.configError }}</span>
+            </div>
+        </section>
+
+        <!-- ③ 尺寸与外观：半径 / 透明度 / HUD 尺寸 / 渐变基色 -->
+        <section
+            class="panel-surface cp-surface"
+            :class="{ 'is-off': !compassStore.enabled }"
+        >
+            <div class="cp-surface-head">
+                <span class="panel-surface-title">
+                    <i class="cp-dot"></i>
+                    {{ t('compass.sectionAppearance') }}
+                </span>
+            </div>
+
+            <!-- 半径：滑杆精调 + 手动输入（km） -->
+            <div class="cp-field">
+                <div class="cp-field-head">
+                    <span class="cp-field-label">{{ t('compass.radius') }}</span>
+                    <span class="cp-radius-input">
+                        <input
+                            type="number"
+                            class="cp-radius-number"
+                            :min="radiusMinKm"
+                            :max="radiusMaxKm"
+                            step="any"
+                            inputmode="decimal"
+                            :disabled="!compassStore.enabled"
+                            :title="formatMeters(compassStore.physicalRadiusMeters)"
+                            :value="radiusKmInput"
+                            @focus="handleRadiusKmFocus"
+                            @input="handleRadiusKmInput"
+                            @change="handleRadiusKmCommit"
+                            @blur="handleRadiusKmCommit"
+                            @keyup.enter="handleRadiusKmCommit"
+                        />
+                        <span class="cp-radius-unit">km</span>
+                    </span>
+                </div>
+                <input
+                    type="range"
+                    min="100"
+                    max="20000000"
+                    step="0.5"
+                    class="cp-range"
+                    :aria-label="t('compass.radius')"
+                    :disabled="!compassStore.enabled"
+                    :value="compassStore.physicalRadiusMeters"
+                    :style="{ '--fill': `${((Number(compassStore.physicalRadiusMeters) - 100) / (20000000 - 100)) * 100}%` }"
+                    @input="handleRadiusInput"
+                />
+            </div>
+
+            <!-- 透明度 -->
+            <div class="cp-field">
+                <div class="cp-field-head">
+                    <span class="cp-field-label">{{ t('compass.opacity') }}</span>
+                    <span class="cp-value-pill">{{ (Number(compassStore.opacity) * 100).toFixed(0) }}%</span>
+                </div>
+                <input
+                    type="range"
+                    min="0.1"
+                    max="1"
+                    step="0.01"
+                    class="cp-range"
+                    :aria-label="t('compass.opacity')"
+                    :disabled="!compassStore.enabled"
+                    :value="compassStore.opacity"
+                    :style="{ '--fill': `${((Number(compassStore.opacity) - 0.1) / 0.9) * 100}%` }"
+                    @input="handleOpacityInput"
+                />
+            </div>
+
+            <!-- HUD 尺寸 -->
+            <div
+                v-if="compassStore.mode === 'hud'"
+                class="cp-field"
+            >
+                <div class="cp-field-head">
+                    <span class="cp-field-label">{{ t('compass.hudSize') }}</span>
+                    <span class="cp-value-pill">{{ Number(compassStore.hudSizePx).toFixed(0) }}px</span>
+                </div>
+                <input
+                    type="range"
+                    min="240"
+                    max="560"
+                    step="1"
+                    class="cp-range"
+                    :aria-label="t('compass.hudSize')"
+                    :disabled="!compassStore.enabled"
+                    :value="compassStore.hudSizePx"
+                    :style="{ '--fill': `${((Number(compassStore.hudSizePx) - 240) / 320) * 100}%` }"
+                    @input="handleHudSizeInput"
+                />
+            </div>
+
+            <!-- 渐变基色 -->
+            <label class="cp-color-row">
+                <span class="cp-color-label">{{ t('compass.gradientBase') }}</span>
+                <span class="cp-color-hex">{{ compassStore.bgColor }}</span>
+                <input
+                    type="color"
+                    class="cp-color-swatch"
+                    :disabled="!compassStore.enabled"
+                    :value="compassStore.bgColor"
+                    @input="handleBgColorInput"
+                />
+            </label>
+        </section>
+
+        <!-- ④ 位置：地图点选 + 坐标输入 + GPS -->
+        <section
+            class="panel-surface cp-surface"
+            :class="{ 'is-off': !compassStore.enabled }"
+        >
+            <div class="cp-surface-head">
+                <span class="panel-surface-title">
+                    <i class="cp-dot"></i>
+                    {{ t('compass.sectionPosition') }}
+                </span>
+            </div>
+            <label class="cp-switch-row">
+                <span class="cp-switch-label">{{ t('compass.placement') }}</span>
                 <input
                     type="checkbox"
-                    class="switch-input"
+                    class="cp-switch"
                     :checked="compassStore.placementMode"
                     :disabled="!compassStore.enabled || compassStore.mode !== 'vector'"
                     @change="handlePlacementModeChange"
                 />
             </label>
-            <label class="switch-row">
-                <span class="switch-label">{{ t('compass.sensorSync') }}</span>
-                <input
-                    type="checkbox"
-                    class="switch-input"
-                    :checked="compassStore.sensorEnabled"
-                    :disabled="!compassStore.enabled"
-                    @change="handleSensorToggle"
-                />
-            </label>
-        </div>
-
-        <!-- 显示模式：分段控件 -->
-        <div
-            class="field-block"
-            :class="{ disabled: !compassStore.enabled }"
-        >
-            <label class="field-label">{{ t('compass.displayMode') }}</label>
-            <div class="seg">
-                <button
-                    type="button"
-                    class="seg-btn"
-                    :class="{ active: compassStore.mode === 'vector' }"
-                    :disabled="!compassStore.enabled"
-                    @click="compassStore.setMode('vector')"
-                >
-                    {{ t('compass.modeVector') }}
-                </button>
-                <button
-                    type="button"
-                    class="seg-btn"
-                    :class="{ active: compassStore.mode === 'hud' }"
-                    :disabled="!compassStore.enabled"
-                    @click="compassStore.setMode('hud')"
-                >
-                    {{ t('compass.modeHud') }}
-                </button>
-            </div>
-        </div>
-
-        <!-- 主题 -->
-        <div class="join-bar">
-            <span class="join-lead">
-                <Palette
-                    :size="13"
-                    :stroke-width="1.9"
-                />
-            </span>
-            <select
-                class="join-select"
-                :value="compassStore.cid"
-                :disabled="compassStore.isConfigLoading"
-                @change="handleThemeChange"
+            <p
+                v-if="compassStore.placementMode"
+                class="cp-hint"
             >
-                <option
-                    v-for="item in compassStore.themeOptions"
-                    :key="item.cid"
-                    :value="item.cid"
-                >
-                    {{ item.name }}
-                </option>
-            </select>
-        </div>
-
-        <!-- 半径：滑杆精调 + 手动输入（km） -->
-        <div class="field-block">
-            <div class="slider-head">
-                <label>{{ t('compass.radius') }}</label>
-                <span class="radius-input-group">
+                {{ t('compass.placementHint') }}
+            </p>
+            <div class="cp-coord-grid">
+                <label class="cp-coord">
+                    <span class="cp-coord-label">{{ t('compass.longitude') }}</span>
                     <input
+                        v-model="lngInput"
                         type="number"
-                        class="radius-number"
-                        :min="radiusMinKm"
-                        :max="radiusMaxKm"
-                        step="any"
-                        inputmode="decimal"
+                        step="0.000001"
+                        class="panel-input"
                         :disabled="!compassStore.enabled"
-                        :title="formatMeters(compassStore.physicalRadiusMeters)"
-                        :value="radiusKmInput"
-                        @focus="handleRadiusKmFocus"
-                        @input="handleRadiusKmInput"
-                        @change="handleRadiusKmCommit"
-                        @blur="handleRadiusKmCommit"
-                        @keyup.enter="handleRadiusKmCommit"
                     />
-                    <span class="radius-unit">km</span>
-                </span>
+                </label>
+                <label class="cp-coord">
+                    <span class="cp-coord-label">{{ t('compass.latitude') }}</span>
+                    <input
+                        v-model="latInput"
+                        type="number"
+                        step="0.000001"
+                        class="panel-input"
+                        :disabled="!compassStore.enabled"
+                    />
+                </label>
             </div>
-            <input
-                type="range"
-                min="100"
-                max="20000000"
-                step="0.5"
-                class="range-slider"
-                :disabled="!compassStore.enabled"
-                :value="compassStore.physicalRadiusMeters"
-                :style="{ '--fill': `${((Number(compassStore.physicalRadiusMeters) - 100) / (20000000 - 100)) * 100}%` }"
-                @input="handleRadiusInput"
-            />
-        </div>
-
-        <!-- 透明度 -->
-        <div class="field-block">
-            <div class="slider-head">
-                <label>{{ t('compass.opacity') }}</label>
-                <span class="slider-value">{{ (Number(compassStore.opacity) * 100).toFixed(0) }}%</span>
+            <div class="cp-actions">
+                <button
+                    type="button"
+                    class="panel-btn panel-btn-primary"
+                    :disabled="!compassStore.enabled"
+                    @click="applyLonLat"
+                >
+                    {{ t('compass.applyCoord') }}
+                </button>
+                <button
+                    type="button"
+                    class="panel-btn panel-btn-ghost"
+                    :disabled="!compassStore.enabled || !getUserLocation"
+                    @click="useGps"
+                >
+                    <Satellite
+                        :size="13"
+                        :stroke-width="2"
+                        aria-hidden="true"
+                    />
+                    GPS
+                </button>
             </div>
-            <input
-                type="range"
-                min="0.1"
-                max="1"
-                step="0.01"
-                class="range-slider"
-                :disabled="!compassStore.enabled"
-                :value="compassStore.opacity"
-                :style="{ '--fill': `${((Number(compassStore.opacity) - 0.1) / 0.9) * 100}%` }"
-                @input="handleOpacityInput"
-            />
-        </div>
-
-        <!-- HUD 尺寸 -->
-        <div
-            v-if="compassStore.mode === 'hud'"
-            class="field-block"
-        >
-            <div class="slider-head">
-                <label>{{ t('compass.hudSize') }}</label>
-                <span class="slider-value">{{ Number(compassStore.hudSizePx).toFixed(0) }}px</span>
-            </div>
-            <input
-                type="range"
-                min="240"
-                max="560"
-                step="1"
-                class="range-slider"
-                :disabled="!compassStore.enabled"
-                :value="compassStore.hudSizePx"
-                :style="{ '--fill': `${((Number(compassStore.hudSizePx) - 240) / 320) * 100}%` }"
-                @input="handleHudSizeInput"
-            />
-        </div>
-
-        <!-- 渐变基色 -->
-        <label
-            class="color-card"
-            :class="{ disabled: !compassStore.enabled }"
-        >
-            <input
-                type="color"
-                class="swatch-color"
-                :disabled="!compassStore.enabled"
-                :value="compassStore.bgColor"
-                @input="handleBgColorInput"
-            />
-            <span class="color-meta">
-                <span class="color-label">{{ t('compass.gradientBase') }}</span>
-                <span class="color-hex">{{ compassStore.bgColor }}</span>
-            </span>
-        </label>
-
-        <!-- 坐标定位 -->
-        <div class="join-bar">
-            <span class="join-lead">
-                <MapPin
-                    :size="13"
-                    :stroke-width="2"
-                />
-            </span>
-            <input
-                v-model="lngInput"
-                type="number"
-                step="0.000001"
-                class="join-field"
-                :aria-label="t('compass.longitude')"
-                :disabled="!compassStore.enabled"
-            />
-            <span class="join-sep"></span>
-            <input
-                v-model="latInput"
-                type="number"
-                step="0.000001"
-                class="join-field"
-                :aria-label="t('compass.latitude')"
-                :disabled="!compassStore.enabled"
-            />
-            <button
-                class="join-go"
-                :disabled="!compassStore.enabled"
-                @click="applyLonLat"
-            >
-                {{ t('compass.applyCoord') }}
-            </button>
-        </div>
-
-        <button
-            class="gps-btn"
-            :disabled="!compassStore.enabled || !getUserLocation"
-            @click="useGps"
-        >
-            <Satellite
-                :size="13"
-                :stroke-width="2"
-            />
-            GPS
-        </button>
-
-        <!-- 状态 -->
-        <div class="status-row">
-            <div
-                class="status-chip"
-                :class="`status-${compassStore.sensorPermission}`"
-            >
-                {{ sensorStatusText }}
-            </div>
-            <div
-                v-if="compassStore.isConfigLoading"
-                class="status-chip status-loading"
-            >
-                {{ t('compass.loading') }}
-            </div>
-            <div
-                v-if="compassStore.configError"
-                class="status-chip status-error"
-            >
-                {{ compassStore.configError }}
-            </div>
-        </div>
+        </section>
     </div>
 </template>
 
 <script lang="ts" src="./CompassControlPanel.ts"></script>
 
 <style scoped>
+/* 共享骨架见 assets/tool-panel-theme.css；此处仅保留罗盘特有控件样式 */
 .compass-panel {
     height: 100%;
-    overflow-y: auto;
-    padding: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    background: linear-gradient(180deg, #f8fff8 0%, #eef8ef 100%);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    container-type: inline-size;
+    container-name: compass-panel;
+    background:
+        linear-gradient(
+            180deg,
+            rgba(var(--brand-primary-rgb), 0.07) 0%,
+            rgba(var(--brand-primary-rgb), 0.025) 100%
+        ),
+        var(--bg-primary);
 }
 
-/* ===== 头部 ===== */
-.panel-header {
+/* ── 表面小节 ── */
+.cp-surface {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px 14px;
+}
+
+.cp-surface-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cp-dot {
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--brand-primary);
+}
+
+/* 分区未启用：整体降透明度，避免逐控件重复变淡 */
+.cp-surface.is-off,
+.cp-display-body.is-off {
+    opacity: 0.5;
+}
+
+.is-off .panel-tab:disabled,
+.is-off .panel-btn:disabled,
+.is-off .cp-switch:disabled {
+    opacity: 1;
+}
+
+.cp-display-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* ── 开关行 ── */
+.cp-switch-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-}
-
-.header-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-}
-
-.panel-badge {
-    flex-shrink: 0;
-    width: 34px;
-    height: 34px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 11px;
-    background: var(--brand-gradient);
-    color: #ffffff;
-    box-shadow:
-        0 4px 10px rgba(var(--brand-primary-dark-rgb), 0.28),
-        inset 0 1px 0 rgba(255, 255, 255, 0.28);
-}
-
-.panel-title {
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--brand-accent-dark);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.panel-subtitle {
-    margin-top: 1px;
-    font-size: 11px;
-    color: var(--brand-accent-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.back-btn {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 30px;
-    padding: 0 12px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.35);
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.72);
-    color: var(--toc-primary);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition:
-        background 0.12s ease,
-        color 0.12s ease,
-        transform 0.12s ease;
-}
-
-.back-btn:hover {
-    background: #ffffff;
-    transform: translateY(-1px);
-}
-
-.back-btn:active {
-    transform: scale(0.96);
-}
-
-/* ===== 开关组 ===== */
-.switch-group {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-
-.switch-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 4px 2px;
+    min-height: 28px;
     cursor: pointer;
 }
 
-.switch-label {
+.cp-switch-label {
     font-size: 12px;
     font-weight: 500;
-    color: var(--text-brand-dark);
+    color: var(--text-primary);
 }
 
-/* 自绘开关 */
-.switch-input {
+.cp-switch {
     appearance: none;
     position: relative;
     flex-shrink: 0;
-    width: 34px;
+    width: 36px;
     height: 20px;
     margin: 0;
+    border: none;
     border-radius: 999px;
-    background: rgba(var(--brand-primary-rgb), 0.22);
+    background: rgba(var(--brand-primary-rgb), 0.24);
     cursor: pointer;
     transition: background 0.18s ease;
 }
 
-.switch-input::after {
+.cp-switch::after {
     content: '';
     position: absolute;
     top: 2px;
@@ -411,293 +444,207 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #ffffff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    background: var(--bg-primary);
+    box-shadow: 0 1px 3px rgba(var(--shadow-rgb), 0.28);
     transition: left 0.18s cubic-bezier(0.34, 1.4, 0.44, 1);
 }
 
-.switch-input:checked {
+.cp-switch:checked {
     background: var(--brand-gradient);
 }
 
-.switch-input:checked::after {
-    left: 16px;
+.cp-switch:checked::after {
+    left: 18px;
 }
 
-.switch-input:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
-/* ===== 字段块通用 ===== */
-.field-block {
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-}
-
-.field-block.disabled {
-    opacity: 0.55;
-    pointer-events: none;
-}
-
-.field-label,
-.slider-head label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--brand-primary-dark);
-}
-
-/* 分段控件 */
-.seg {
-    display: flex;
-    gap: 2px;
-    padding: 3px;
-    border-radius: 10px;
-    background: rgba(var(--brand-primary-rgb), 0.08);
-}
-
-.seg-btn {
-    flex: 1;
-    border: none;
-    background: transparent;
-    padding: 6px 0;
-    font-size: 12px;
-    color: var(--brand-accent-muted);
-    border-radius: 8px;
-    cursor: pointer;
-    transition:
-        background 0.14s ease,
-        color 0.14s ease,
-        box-shadow 0.14s ease;
-}
-
-.seg-btn:hover:not(:disabled):not(.active) {
-    color: var(--brand-accent-dark);
-}
-
-.seg-btn.active {
-    background: #ffffff;
-    color: var(--brand-accent-dark);
-    font-weight: 600;
-    box-shadow: 0 1px 4px rgba(35, 105, 61, 0.18);
-}
-
-.seg-btn:disabled {
-    cursor: not-allowed;
-}
-
-/* ===== 一体式输入条 ===== */
-.join-bar {
-    display: flex;
-    align-items: stretch;
-    min-height: 34px;
-    background: rgba(255, 255, 255, 0.82);
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
-    border-radius: 11px;
-    overflow: hidden;
-    transition:
-        border-color 0.2s ease-out,
-        box-shadow 0.2s ease-out,
-        background 0.2s ease-out;
-}
-
-.join-bar:focus-within {
-    border-color: var(--brand-primary-light);
-    background: rgba(255, 255, 255, 0.95);
-    box-shadow: 0 0 0 3px rgba(60, 165, 101, 0.14);
-}
-
-.join-lead {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    padding-left: 11px;
-    color: var(--brand-accent-muted);
-    transition: color 0.16s ease;
-}
-
-.join-bar:focus-within .join-lead {
-    color: var(--brand-primary);
-}
-
-.join-field,
-.join-select {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    background: transparent;
-    padding: 8px 10px;
-    font-size: 12px;
-    color: var(--text-brand-dark);
-    outline: none;
-}
-
-.join-field::-webkit-outer-spin-button,
-.join-field::-webkit-inner-spin-button {
-    opacity: 0.35;
-}
-
-.join-sep {
-    flex-shrink: 0;
-    width: 1px;
-    margin: 7px 0;
-    background: rgba(var(--brand-primary-rgb), 0.16);
-}
-
-.join-select {
-    appearance: none;
-    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238faa9b' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 10px center;
-    cursor: pointer;
-}
-
-.join-go {
-    flex-shrink: 0;
-    border: none;
-    background: var(--brand-gradient);
-    color: #ffffff;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 0 14px;
-    cursor: pointer;
-    white-space: nowrap;
-    transition:
-        filter 0.12s ease,
-        opacity 0.12s ease;
-}
-
-.join-go:hover:not(:disabled) {
-    filter: brightness(1.06);
-}
-
-/* ===== GPS 软按钮 ===== */
-.gps-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: 32px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.35);
-    border-radius: 999px;
-    background: rgba(var(--brand-primary-rgb), 0.08);
-    color: var(--brand-accent-dark);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition:
-        background 0.12s ease,
-        transform 0.12s ease;
-}
-
-.gps-btn:hover:not(:disabled) {
-    background: rgba(var(--brand-primary-rgb), 0.16);
-    transform: translateY(-1px);
-}
-
-.gps-btn:active:not(:disabled) {
-    transform: scale(0.97);
-}
-
-/* ===== 滑杆：渐变填充轨道 ===== */
-.slider-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-}
-
-.slider-value {
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 15px;
-    color: var(--toc-primary);
-    background: rgba(var(--brand-primary-rgb), 0.1);
-    border-radius: 999px;
-    padding: 1px 8px;
-    font-variant-numeric: tabular-nums;
-}
-
-/* ===== 半径手动输入（km）===== */
-.radius-input-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.radius-number {
-    width: 68px;
-    box-sizing: border-box;
-    padding: 1px 8px;
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 15px;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    font-family: inherit;
-    color: var(--toc-primary);
-    background: rgba(var(--brand-primary-rgb), 0.1);
-    border: 1px solid transparent;
-    border-radius: 999px;
-    outline: none;
-    transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.radius-number:hover:not(:disabled) {
-    border-color: rgba(var(--brand-primary-rgb), 0.28);
-}
-
-.radius-number:focus {
-    border-color: var(--brand-primary);
-    background: rgba(var(--brand-primary-rgb), 0.16);
-}
-
-.radius-number:disabled {
+.cp-switch:disabled {
     opacity: 0.5;
     cursor: not-allowed;
 }
 
-/* 去掉原生数字步进箭头：窄胶囊内会挤压数值 */
-.radius-number::-webkit-outer-spin-button,
-.radius-number::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
+.cp-switch:focus-visible,
+.cp-theme-tile:focus-visible,
+.cp-range:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
 }
 
-.radius-number {
-    -moz-appearance: textfield;
-    appearance: textfield;
+/* ── 显示模式分段：补键盘焦点环 ── */
+.cp-display-body .panel-tab:focus-visible,
+.compass-panel .panel-btn:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 1px;
 }
 
-.radius-unit {
-    font-size: 10px;
+/* ── 传感器权限：跟随开关的说明行 ── */
+.cp-sensor-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: -4px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.cp-status-dot {
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-muted);
+}
+
+.cp-sensor-status.is-granted .cp-status-dot {
+    background: var(--brand-primary);
+}
+
+.cp-sensor-status.is-denied .cp-status-dot {
+    background: var(--danger);
+}
+
+.cp-sensor-status.is-unknown .cp-status-dot {
+    background: var(--brand-gold-dark);
+}
+
+/* ── 主题色板 ── */
+.cp-theme-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 84px));
+    justify-content: start;
+    gap: 6px;
+}
+
+.cp-theme-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 2px 7px;
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    transition:
+        background-color 0.16s ease,
+        box-shadow 0.16s ease;
+}
+
+.cp-theme-tile:hover:not(:disabled) {
+    background: rgba(var(--brand-primary-rgb), 0.08);
+}
+
+.cp-theme-tile.active {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    box-shadow: inset 0 0 0 1.5px var(--brand-primary);
+    color: var(--brand-accent-dark);
     font-weight: 600;
-    color: var(--toc-primary);
-    opacity: 0.65;
 }
 
-/* 触屏：可点击目标 ≥40px，字号与 glyph 同步放大 */
-@media (pointer: coarse) {
-    .radius-number {
-        width: 86px;
-        min-height: 40px;
-        padding: 8px 10px;
-        font-size: 13px;
-        line-height: 1.3;
-    }
+.cp-theme-tile:disabled {
+    opacity: 0.6;
+    cursor: progress;
+}
 
-    .radius-unit {
-        font-size: 12px;
+.cp-theme-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 迷你盘面：底色 = 主题边框色，内环 = 刻度色，指针 = 高亮色 */
+.cp-theme-disc {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: var(--disc-bg);
+    box-shadow: inset 0 0 0 2px var(--disc-ring);
+}
+
+.cp-theme-disc::before {
+    content: '';
+    position: absolute;
+    inset: 7px;
+    border: 1.5px solid var(--disc-ring);
+    border-radius: 50%;
+    opacity: 0.8;
+}
+
+.cp-theme-disc::after {
+    content: '';
+    position: absolute;
+    top: 5px;
+    left: 50%;
+    width: 2px;
+    height: 10px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: var(--disc-mark);
+}
+
+.cp-loading {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.cp-spin {
+    animation: cp-spin 0.9s linear infinite;
+}
+
+@keyframes cp-spin {
+    to {
+        transform: rotate(360deg);
     }
 }
 
-.range-slider {
+.cp-error {
+    word-break: break-word;
+}
+
+/* ── 滑杆字段 ── */
+.cp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cp-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cp-field-label {
+    font-size: 12px;
+    color: var(--text-primary);
+}
+
+.cp-value-pill {
+    padding: 0 8px;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--brand-accent-dark);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+}
+
+.cp-range {
     -webkit-appearance: none;
     appearance: none;
     width: 100%;
     height: 4px;
+    margin: 4px 0;
     border-radius: 999px;
-    outline: none;
     cursor: pointer;
     background: linear-gradient(
         90deg,
@@ -706,170 +653,272 @@
     );
 }
 
-.range-slider::-webkit-slider-thumb {
+.cp-range::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
     width: 14px;
     height: 14px;
-    border-radius: 50%;
-    background: #ffffff;
     border: 2px solid var(--brand-primary);
+    border-radius: 50%;
+    background: var(--bg-primary);
     box-shadow: 0 1px 4px rgba(var(--brand-primary-dark-rgb), 0.32);
     transition: transform 0.15s ease;
 }
 
-.range-slider::-webkit-slider-thumb:hover {
+.cp-range::-webkit-slider-thumb:hover {
     transform: scale(1.15);
 }
 
-.range-slider::-moz-range-thumb {
+.cp-range::-moz-range-thumb {
     width: 12px;
     height: 12px;
-    border-radius: 50%;
-    background: #ffffff;
     border: 2px solid var(--brand-primary);
+    border-radius: 50%;
+    background: var(--bg-primary);
     box-shadow: 0 1px 4px rgba(var(--brand-primary-dark-rgb), 0.32);
 }
 
-.range-slider:disabled {
-    opacity: 0.5;
+.cp-range:disabled {
     cursor: not-allowed;
 }
 
-/* ===== 颜色卡片 ===== */
-.color-card {
+/* ── 半径手动输入（km）── */
+.cp-radius-input {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px 0 2px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    transition:
+        border-color 0.15s ease,
+        background-color 0.15s ease;
+}
+
+.cp-radius-input:focus-within {
+    border-color: var(--brand-primary);
+    background: rgba(var(--brand-primary-rgb), 0.14);
+}
+
+.cp-radius-number {
+    width: 62px;
+    height: 20px;
+    padding: 0 4px;
+    border: none;
+    background: transparent;
+    outline: none;
+    color: var(--brand-accent-dark);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.cp-radius-number:disabled {
+    cursor: not-allowed;
+}
+
+/* 去掉原生数字步进箭头：窄胶囊内会挤压数值 */
+.cp-radius-number::-webkit-outer-spin-button,
+.cp-radius-number::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.cp-radius-unit {
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+/* ── 渐变基色 ── */
+.cp-color-row {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 7px 10px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.16);
-    background: rgba(255, 255, 255, 0.72);
-    border-radius: 11px;
+    gap: 10px;
+    min-height: 32px;
     cursor: pointer;
-    transition:
-        border-color 0.12s ease,
-        background 0.12s ease;
 }
 
-.color-card:hover {
-    border-color: rgba(var(--brand-primary-dark-rgb), 0.42);
-    background: #ffffff;
+.cp-color-label {
+    flex: 1;
+    font-size: 12px;
+    color: var(--text-primary);
 }
 
-.color-card.disabled {
-    opacity: 0.55;
-    pointer-events: none;
+.cp-color-hex {
+    font-family: monospace;
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--text-secondary);
 }
 
-.swatch-color {
+.cp-color-swatch {
     -webkit-appearance: none;
     appearance: none;
     flex-shrink: 0;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     border: none;
     background: none;
     cursor: pointer;
 }
 
-.swatch-color::-webkit-color-swatch-wrapper {
+.cp-color-swatch:disabled {
+    cursor: not-allowed;
+}
+
+.cp-color-swatch::-webkit-color-swatch-wrapper {
     padding: 0;
 }
 
-.swatch-color::-webkit-color-swatch {
+.cp-color-swatch::-webkit-color-swatch {
+    border: none;
     border-radius: 8px;
-    border: 2px solid #ffffff;
     box-shadow:
-        0 0 0 1px rgba(var(--brand-primary-rgb), 0.28),
-        0 2px 5px rgba(0, 0, 0, 0.14);
+        0 0 0 1px rgba(var(--shadow-rgb), 0.22),
+        0 1px 3px rgba(var(--shadow-rgb), 0.18);
 }
 
-.swatch-color::-moz-color-swatch {
+.cp-color-swatch::-moz-color-swatch {
+    border: none;
     border-radius: 8px;
-    border: 2px solid #ffffff;
     box-shadow:
-        0 0 0 1px rgba(var(--brand-primary-rgb), 0.28),
-        0 2px 5px rgba(0, 0, 0, 0.14);
+        0 0 0 1px rgba(var(--shadow-rgb), 0.22),
+        0 1px 3px rgba(var(--shadow-rgb), 0.18);
 }
 
-.color-meta {
+/* ── 位置 ── */
+.cp-hint {
+    margin: -4px 0 0;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.cp-coord-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.cp-coord {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 4px;
     min-width: 0;
 }
 
-.color-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--brand-primary-dark);
-}
-
-.color-hex {
+.cp-coord-label {
     font-size: 11px;
-    font-family: monospace;
-    text-transform: uppercase;
-    color: var(--brand-accent-muted);
+    color: var(--text-secondary);
 }
 
-/* ===== 状态条 ===== */
-.status-row {
+.cp-coord .panel-input {
+    width: 100%;
+    font-variant-numeric: tabular-nums;
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.cp-coord .panel-input::-webkit-outer-spin-button,
+.cp-coord .panel-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.compass-panel .panel-input:focus-visible {
+    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.18);
+}
+
+.cp-actions {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+    gap: 8px;
 }
 
-.status-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border-radius: 999px;
-    padding: 4px 10px;
-    font-size: 11px;
-    font-weight: 600;
-    background: rgba(35, 129, 67, 0.14);
-    color: var(--brand-primary-dark);
+.cp-actions .panel-btn {
+    flex: 1;
 }
 
-.status-chip::before {
-    content: '';
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: currentColor;
-    opacity: 0.75;
+/* ── 窄侧栏：主题色板改 3 列 ── */
+@container compass-panel (max-width: 370px) {
+    .cp-theme-grid {
+        grid-template-columns: repeat(3, minmax(0, 84px));
+    }
 }
 
-.status-granted {
-    background: rgba(35, 129, 67, 0.16);
-    color: #1e6a39;
+/* ── 触屏：可点击目标 ≥40px，字号与 glyph 同步放大 ── */
+@media (pointer: coarse) {
+    .cp-switch-row {
+        min-height: 40px;
+    }
+
+    .cp-switch {
+        width: 44px;
+        height: 26px;
+    }
+
+    .cp-switch::after {
+        width: 22px;
+        height: 22px;
+    }
+
+    .cp-switch:checked::after {
+        left: 20px;
+    }
+
+    .cp-theme-tile {
+        min-height: 64px;
+        padding: 10px 4px;
+        font-size: 12px;
+    }
+
+    .cp-actions .panel-btn {
+        min-height: 40px;
+        font-size: 13px;
+    }
+
+    .cp-range {
+        height: 6px;
+    }
+
+    .cp-range::-webkit-slider-thumb {
+        width: 20px;
+        height: 20px;
+    }
+
+    .cp-range::-moz-range-thumb {
+        width: 18px;
+        height: 18px;
+    }
+
+    .cp-radius-number {
+        width: 76px;
+        height: 32px;
+        font-size: 13px;
+    }
+
+    .cp-radius-unit {
+        font-size: 12px;
+    }
 }
 
-.status-denied {
-    background: rgba(220, 80, 80, 0.16);
-    color: #a02626;
-}
+/* ── 动效降级 ── */
+@media (prefers-reduced-motion: reduce) {
+    .cp-switch,
+    .cp-switch::after,
+    .cp-theme-tile,
+    .cp-radius-input,
+    .cp-range::-webkit-slider-thumb {
+        transition: none;
+    }
 
-.status-unsupported {
-    background: rgba(150, 150, 150, 0.18);
-    color: #555;
-}
-
-.status-unknown {
-    background: rgba(255, 193, 7, 0.22);
-    color: #805b00;
-}
-
-.status-loading {
-    background: rgba(45, 140, 255, 0.14);
-    color: #1c62b9;
-}
-
-.status-error {
-    max-width: 100%;
-    background: rgba(220, 80, 80, 0.14);
-    color: #9b2424;
+    .cp-spin {
+        animation: none;
+    }
 }
 </style>

@@ -209,7 +209,25 @@ box-shadow:
 
 #### 九、实施顺序（先补令牌，再改表面）
 
-**`--shadow-rgb` 目前尚未在 `theme.css` 中定义**。执行视觉改造前，必须先在 `:root` 与 `[data-theme="blue"]` 补上该变量，否则 `rgba(var(--shadow-rgb), …)` 整体解析失败，表现为**阴影全部消失**（比保留描边更糟）。顺序恒为：补令牌 → 改共享卡片（`.ui-card` / `.ui-panel`）→ 改页面级卡片 → 逐页收敛 `transition: all`。
+**`--shadow-rgb` 已在 `theme.css` 的 `:root`（`20, 45, 25`）与 `[data-theme="blue"]`（`12, 35, 64`）定义**，可直接消费；仍须带兜底写法 `rgba(var(--shadow-rgb, 20, 45, 25), α)` —— 令牌被误删或样式分片加载顺序异常时，`var()` 无兜底会让整条 `box-shadow` / `background` 声明解析失败（表现为**阴影全部消失**，比保留描边更糟）。新增视觉改造的顺序恒为：确认令牌存在 → 改共享卡片（`.ui-card` / `.ui-panel`）→ 改页面级卡片 → 逐页收敛 `transition: all`。
+
+### UI 原语约定（不引入组件库）
+
+> **触发场景**：新增或改造任何弹层、下拉、确认框、选择器。
+> **权威实现**：`frontend/src/domains/common/ui/`（组件原语）+ `frontend/src/domains/common/composables/ui/`（行为 hook）。
+> **门禁**：`python Scripts/CheckUiConventions.py`（硬错误 + 四项棘轮指标，基线见 `Scripts/ui-conventions-baseline.json`）。
+
+项目**不引入视觉组件库**（评估结论见 [UI 原语层建设方案](../TODO/2026-12-08-ui-primitives-plan.md)）：视觉层自持（令牌 + 去描边 + 分层投影），只把「焦点 / 键盘 / 定位 / 关闭策略」外包给自建原语。因此：
+
+1. **弹层一律用 `UiDialog`**（后续 `UiPopover`）。禁止再手写 `position: fixed` 遮罩 + 自己监听 Esc —— 这类实现 19 处里有 18 处没有焦点管理。
+2. **确认框一律用 `confirm()`**（`@common/ui/confirm`），禁止 `window.confirm` / `window.alert`。
+   确需同步阻塞时（如确认后立刻 `window.open`，异步会丢失用户手势被拦截），在调用行前加
+   `// ui-confirm-exempt: <原因>`，门禁据此放行；**全项目只允许这一种豁免理由**。
+3. **行为只从 hook 取**：`useFocusTrap` / `useScrollLock` / `useDismissable`。业务组件内不得再复制一份 Tab 循环、body 锁滚或层级判断。
+4. **`z-index` 只用 `--z-*` 令牌**（`--z-float` / `--z-panel` / `--z-popover` / `--z-modal` / `--z-modal-high` / `--z-overlay-top` / `--z-toast`）。新增数字魔数会被棘轮门禁拦下。
+5. **原生 `<select>` 只减不增**（当前 27 处，逐批迁移到 `ThemedSelect`）；新增选择器直接用 `ThemedSelect`。
+6. **每个交互组件必须定义 8 态**：`default / hover / active / focus-visible / disabled / loading / error / selected`；触屏 `pointer: coarse` 下可点目标 ≥40px；`prefers-reduced-motion` 下动效降级。
+7. **棘轮机制**：门禁把 `z-index` 魔数、原生 `<select>`、内联 `<svg>`、硬编码十六进制色值四项计数与基线比对，**只降不增**。降低后运行 `python Scripts/CheckUiConventions.py --update` 收紧基线，并在日志中记录新值。
 
 ### 动效与合成约束（iOS Safari）
 

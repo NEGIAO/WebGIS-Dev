@@ -192,6 +192,12 @@ export class Instance {
     public clearInteractions!: () => void;
     public getCurrentLocation!: (...args: any[]) => any;
     public startBusPointPick!: (...args: any[]) => any;
+    /** 启动天气取点（V3.7.26）：下一次 singleclick 优先消费并 resolve 经纬度 */
+    public startWeatherPointPick!: () => Promise<{ lng: number; lat: number }>;
+    /** 取消进行中的天气取点（V3.7.26） */
+    public cancelWeatherPointPick!: () => boolean;
+    /** 清除天气取点标记（V3.7.26） */
+    public clearWeatherPickMarker!: () => void;
     public drawRouteOnMap!: (...args: any[]) => any;
     public zoomToBusRouteStep!: (...args: any[]) => any;
     public previewBusRouteStep!: (...args: any[]) => any;
@@ -292,6 +298,8 @@ export class Instance {
         const userLocationSource = new VectorSource();
         const busPickSource = new VectorSource();
         const busRouteSource = new VectorSource();
+        /** 天气取点标记源（V3.7.26）：点击处打点，不进图层树 TOC */
+        const weatherPickSource = new VectorSource();
 
         let busRouteLayerRef: any = null;
         let drawLayerInstance: any = null;
@@ -394,8 +402,11 @@ export class Instance {
         const {
             pendingBusPickRef,
             pendingReverseGeocodePickRef,
+            pendingWeatherPickRef,
             startBusPointPick,
             startReverseGeocodePick,
+            startWeatherPointPick,
+            cancelWeatherPointPick,
             disposeAll: disposeInteractionPickers,
         } = createMapInteractionPickers({ mapInstance: this.mapInstance });
 
@@ -516,7 +527,9 @@ export class Instance {
             syncAttributeTableMapExtent,
             pendingBusPickRef,
             pendingReverseGeocodePickRef,
+            pendingWeatherPickRef,
             busPickSource,
+            weatherPickSource,
             highlightManagedFeature: layerAndRoute.highlightManagedFeature,
         });
 
@@ -584,6 +597,7 @@ export class Instance {
             drawSource,
             userLocationSource,
             busPickSource,
+            weatherPickSource,
             busRouteSource,
             drawStyleConfig: drawingActions.drawStyleConfig,
             rightDragZoomControllerRef,
@@ -672,6 +686,9 @@ export class Instance {
         this.clearInteractions = drawingActions.clearInteractions;
         this.getCurrentLocation = getCurrentLocation;
         this.startBusPointPick = startBusPointPick;
+        this.startWeatherPointPick = startWeatherPointPick;
+        this.cancelWeatherPointPick = cancelWeatherPointPick;
+        this.clearWeatherPickMarker = () => weatherPickSource.clear();
         this.drawRouteOnMap = layerAndRoute.drawRouteOnMap;
         this.zoomToBusRouteStep = layerAndRoute.routeStepFeature.zoomToBusRouteStep;
         this.previewBusRouteStep = layerAndRoute.routeStepFeature.previewBusRouteStep;

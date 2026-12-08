@@ -151,6 +151,28 @@
                             >{{ t('chat.upstreamTag') }}</span>
                         </div>
                     </div>
+                    <!-- 模型列表骨架（V3.7.25）：拉取中且尚无结果时，下拉框原本完全不渲染，
+                         用户点开只看到空白。这里按 .model-dropdown-item 的行高预占 3 行。 -->
+                    <div
+                        v-if="showModelDropdown && !filteredModels.length && config.isLoadingModels"
+                        class="model-dropdown model-dropdown--skeleton"
+                        role="status"
+                        aria-busy="true"
+                        :aria-label="t('chat.refreshModels')"
+                    >
+                        <div
+                            v-for="i in 3"
+                            :key="`sk-model-${i}`"
+                            class="model-sk-row"
+                            aria-hidden="true"
+                        >
+                            <span
+                                class="sk sk-line"
+                                :style="{ width: `${58 - i * 8}%` }"
+                            ></span>
+                            <span class="sk sk-pill model-sk-tag"></span>
+                        </div>
+                    </div>
                 </div>
                 <span class="cfg-hint">{{ config.modelLoadHint || t('chat.modelLoadHint') }}</span>
             </div>
@@ -604,6 +626,22 @@
 .model-dropdown-item.selected .model-name {
     color: var(--brand-primary-dark);
     font-weight: 600;
+}
+
+/* 模型列表骨架（V3.7.25）：行高对齐 .model-dropdown-item 的 7px 内边距 + 12px 字号 */
+.model-sk-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 10px;
+    min-height: 30px;
+}
+
+.model-sk-tag {
+    width: 34px;
+    height: 12px;
+    margin-left: auto;
+    border-radius: 4px;
 }
 
 .model-name {

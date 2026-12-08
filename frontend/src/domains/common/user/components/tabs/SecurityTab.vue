@@ -1,176 +1,329 @@
 <!--
   SecurityTab.vue
   Purpose: Displays the security tab of the floating account panel.
-  Allows registered users to change their password.
+  Allows registered users to change their display name, manage third-party
+  bindings and change their password.
   Guest and admin roles see appropriate warning messages instead.
-  Parent passes the user object and submission state; password change
-  requests bubble up via the 'change-password' emit.
+  Parent passes the user object and submission state; all mutations bubble up
+  via the 'change-display-name' / 'change-password' / 'bind-oauth' / 'unlink-oauth' emits.
 -->
 <template>
-    <div class="view-content security-view">
-        <div v-if="user?.role === 'guest'" class="guest-warning">
-            <i class="fas fa-exclamation-triangle"></i>
+    <div class="uc-view security-view">
+        <!-- 访客 / 管理员：不提供改密，仅提示 -->
+        <div
+            v-if="user?.role === 'guest'"
+            class="uc-note uc-note--warn"
+        >
+            <i
+                class="fas fa-exclamation-triangle"
+                aria-hidden="true"
+            ></i>
             <p>{{ t('security.guestWarning') }}</p>
         </div>
-        <div v-else-if="user?.role === 'admin'" class="guest-warning">
-            <i class="fas fa-user-shield"></i>
+        <div
+            v-else-if="user?.role === 'admin'"
+            class="uc-note uc-note--warn"
+        >
+            <i
+                class="fas fa-user-shield"
+                aria-hidden="true"
+            ></i>
             <p>{{ t('security.adminWarning') }}</p>
         </div>
-        <div v-else class="password-form-container">
-            <h4 class="section-title">{{ t('security.displayNameTitle') }}</h4>
-            <!-- form 包裹：回车即提交（V3.4.62 A5） -->
-            <form class="stack-form" @submit.prevent="handleDisplayNameSubmit">
-                <div class="modern-input-group">
-                    <i class="fas fa-user input-icon"></i>
-                    <input
-                        v-model="displayName"
-                        type="text"
-                        maxlength="40"
-                        :placeholder="t('security.displayNamePlaceholder')"
-                        :aria-label="t('security.displayNameTitle')"
-                    />
-                </div>
-                <button
-                    class="btn-primary w-100"
-                    type="submit"
-                    :disabled="isSubmitting"
-                >
-                    <i
-                        class="fas"
-                        :class="isSubmitting ? 'fa-spinner fa-spin' : 'fa-id-card'"
-                    ></i>
-                    {{ isSubmitting ? t('security.submitting') : t('security.saveDisplayName') }}
-                </button>
-            </form>
+        <div
+            v-else
+            class="uc-cols uc-cols--even"
+        >
+            <div class="uc-col">
+                <!-- 显示名 -->
+                <section class="uc-card">
+                    <div class="uc-card-head">
+                        <h4 class="uc-card-title">
+                            {{ t('security.displayNameTitle') }}
+                        </h4>
+                    </div>
+                    <!-- form 包裹：回车即提交（V3.4.62 A5） -->
+                    <form
+                        class="uc-stack"
+                        @submit.prevent="handleDisplayNameSubmit"
+                    >
+                        <div class="uc-input-group">
+                            <i
+                                class="fas fa-user"
+                                aria-hidden="true"
+                            ></i>
+                            <input
+                                v-model="displayName"
+                                class="uc-input"
+                                type="text"
+                                maxlength="40"
+                                :placeholder="t('security.displayNamePlaceholder')"
+                                :aria-label="t('security.displayNameTitle')"
+                            />
+                        </div>
+                        <button
+                            class="uc-btn uc-btn--primary uc-btn--block"
+                            type="submit"
+                            :disabled="isSubmitting"
+                        >
+                            <i
+                                class="fas"
+                                :class="isSubmitting ? 'fa-spinner fa-spin' : 'fa-id-card'"
+                                aria-hidden="true"
+                            ></i>
+                            {{
+                                isSubmitting
+                                    ? t('security.submitting')
+                                    : t('security.saveDisplayName')
+                            }}
+                        </button>
+                    </form>
+                </section>
 
-            <h4 class="section-title">{{ t('security.oauthTitle') }}</h4>
-            <p class="oauth-bind-desc">{{ t('security.oauthDesc') }}</p>
-            <div class="oauth-bind-list">
-                <button
-                    v-for="provider in ['google', 'github', 'huggingface']"
-                    :key="provider"
-                    type="button"
-                    class="oauth-bind-btn"
-                    :class="[provider, { 'confirm-unlink': pendingUnlink === provider }]"
-                    :disabled="isSubmitting || oauthLoading"
-                    :aria-label="getBoundAccount(provider)
-                        ? t('security.unlinkProvider', { provider: PROVIDER_LABELS[provider] })
-                        : t('security.bindProvider', { provider: PROVIDER_LABELS[provider] })"
-                    @click="handleOAuthAction(provider)"
-                >
-                    <i
-                        v-if="provider !== 'huggingface'"
-                        :class="provider === 'google' ? 'fab fa-google' : 'fab fa-github'"
-                    ></i>
-                    <img
-                        v-else
-                        :src="hfLogoUrl"
-                        class="hf-logo"
-                        alt=""
-                    />
-                    <span v-if="pendingUnlink === provider">
-                        {{ t('security.confirmUnlink', { provider: PROVIDER_LABELS[provider] }) }}
-                    </span>
-                    <span v-else>
-                        {{ getBoundAccount(provider)
-                            ? t('security.unlinkProvider', { provider: PROVIDER_LABELS[provider] })
-                            : t('security.bindProvider', { provider: PROVIDER_LABELS[provider] }) }}
-                    </span>
-                    <small v-if="getBoundAccount(provider) && pendingUnlink !== provider">
-                        {{ getBoundAccount(provider)?.email || getBoundAccount(provider)?.display_name || t('security.bound') }}
-                    </small>
-                </button>
+                <!-- 第三方账号绑定 -->
+                <section class="uc-card">
+                    <div class="uc-card-head">
+                        <h4 class="uc-card-title">
+                            {{ t('security.oauthTitle') }}
+                        </h4>
+                    </div>
+                    <p class="uc-card-desc">{{ t('security.oauthDesc') }}</p>
+                    <div class="oauth-list">
+                        <button
+                            v-for="provider in ['google', 'github', 'huggingface']"
+                            :key="provider"
+                            type="button"
+                            class="oauth-row"
+                            :class="[provider, { 'is-confirm': pendingUnlink === provider }]"
+                            :disabled="isSubmitting || oauthLoading"
+                            :aria-label="
+                                getBoundAccount(provider)
+                                    ? t('security.unlinkProvider', {
+                                          provider: PROVIDER_LABELS[provider],
+                                      })
+                                    : t('security.bindProvider', {
+                                          provider: PROVIDER_LABELS[provider],
+                                      })
+                            "
+                            @click="handleOAuthAction(provider)"
+                        >
+                            <span class="oauth-row__brand">
+                                <i
+                                    v-if="provider !== 'huggingface'"
+                                    :class="provider === 'google' ? 'fab fa-google' : 'fab fa-github'"
+                                ></i>
+                                <img
+                                    v-else
+                                    :src="hfLogoUrl"
+                                    class="hf-logo"
+                                    alt=""
+                                />
+                            </span>
+                            <span class="oauth-row__copy">
+                                <span
+                                    v-if="pendingUnlink === provider"
+                                    class="oauth-row__title"
+                                >
+                                    {{
+                                        t('security.confirmUnlink', {
+                                            provider: PROVIDER_LABELS[provider],
+                                        })
+                                    }}
+                                </span>
+                                <span
+                                    v-else
+                                    class="oauth-row__title"
+                                >
+                                    {{
+                                        getBoundAccount(provider)
+                                            ? t('security.unlinkProvider', {
+                                                  provider: PROVIDER_LABELS[provider],
+                                              })
+                                            : t('security.bindProvider', {
+                                                  provider: PROVIDER_LABELS[provider],
+                                              })
+                                    }}
+                                </span>
+                                <span
+                                    v-if="getBoundAccount(provider) && pendingUnlink !== provider"
+                                    class="oauth-row__desc"
+                                >
+                                    {{
+                                        getBoundAccount(provider)?.email ||
+                                        getBoundAccount(provider)?.display_name ||
+                                        t('security.bound')
+                                    }}
+                                </span>
+                            </span>
+                        </button>
+                    </div>
+                </section>
             </div>
 
-            <h4 class="section-title">{{ t('security.passwordTitle') }}</h4>
-            <!-- form 包裹：回车提交 + 隐藏用户名字段供密码管理器关联账号（V3.4.62 A5） -->
-            <form class="stack-form" @submit.prevent="handlePasswordSubmit">
-                <input
-                    class="visually-hidden-input"
-                    type="text"
-                    name="username"
-                    autocomplete="username"
-                    :value="user?.username || ''"
-                    readonly
-                    tabindex="-1"
-                    aria-hidden="true"
-                />
-                <div class="modern-input-group">
-                    <i class="fas fa-lock input-icon"></i>
-                    <input
-                        v-model="currentPassword"
-                        :type="showPwd.current ? 'text' : 'password'"
-                        autocomplete="current-password"
-                        :placeholder="t('security.currentPassword')"
-                    />
-                    <button
-                        type="button"
-                        class="pwd-toggle"
-                        :title="showPwd.current ? t('security.hidePassword') : t('security.showPassword')"
-                        @click="togglePwd('current')"
+            <div class="uc-col">
+                <!-- 修改密码 -->
+                <section class="uc-card">
+                    <div class="uc-card-head">
+                        <h4 class="uc-card-title">
+                            {{ t('security.passwordTitle') }}
+                        </h4>
+                    </div>
+                    <!-- form 包裹：回车提交 + 隐藏用户名字段供密码管理器关联账号（V3.4.62 A5） -->
+                    <form
+                        class="uc-stack"
+                        @submit.prevent="handlePasswordSubmit"
                     >
-                        <i :class="showPwd.current ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
-                    </button>
-                </div>
-                <div class="modern-input-group">
-                    <i class="fas fa-key input-icon"></i>
-                    <input
-                        v-model="nextPassword"
-                        :type="showPwd.next ? 'text' : 'password'"
-                        autocomplete="new-password"
-                        :placeholder="t('security.newPassword')"
-                    />
-                    <button
-                        type="button"
-                        class="pwd-toggle"
-                        :title="showPwd.next ? t('security.hidePassword') : t('security.showPassword')"
-                        @click="togglePwd('next')"
-                    >
-                        <i :class="showPwd.next ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
-                    </button>
-                </div>
-                <!-- 新密码强度提示（仅输入后显示） -->
-                <div
-                    v-if="pwdStrength > 0"
-                    class="pwd-strength"
-                    :class="`level-${pwdStrength}`"
-                    aria-live="polite"
-                >
-                    <span class="strength-bars">
-                        <span v-for="n in 3" :key="n" class="bar" :class="{ on: pwdStrength >= n }"></span>
-                    </span>
-                    <span class="strength-text">{{ t('security.strength', { level: pwdStrengthText }) }}</span>
-                </div>
-                <div class="modern-input-group">
-                    <i class="fas fa-check-double input-icon"></i>
-                    <input
-                        v-model="confirmPassword"
-                        :type="showPwd.confirm ? 'text' : 'password'"
-                        autocomplete="new-password"
-                        :placeholder="t('security.confirmPassword')"
-                    />
-                    <button
-                        type="button"
-                        class="pwd-toggle"
-                        :title="showPwd.confirm ? t('security.hidePassword') : t('security.showPassword')"
-                        @click="togglePwd('confirm')"
-                    >
-                        <i :class="showPwd.confirm ? 'fas fa-eye-slash' : 'fas fa-eye'"></i>
-                    </button>
-                </div>
+                        <input
+                            class="visually-hidden-input"
+                            type="text"
+                            name="username"
+                            autocomplete="username"
+                            :value="user?.username || ''"
+                            readonly
+                            tabindex="-1"
+                            aria-hidden="true"
+                        />
+                        <div class="uc-input-group">
+                            <i
+                                class="fas fa-lock"
+                                aria-hidden="true"
+                            ></i>
+                            <input
+                                v-model="currentPassword"
+                                class="uc-input"
+                                :type="showPwd.current ? 'text' : 'password'"
+                                autocomplete="current-password"
+                                :placeholder="t('security.currentPassword')"
+                            />
+                            <button
+                                type="button"
+                                class="uc-input-group__action"
+                                :title="
+                                    showPwd.current
+                                        ? t('security.hidePassword')
+                                        : t('security.showPassword')
+                                "
+                                :aria-label="
+                                    showPwd.current
+                                        ? t('security.hidePassword')
+                                        : t('security.showPassword')
+                                "
+                                @click="togglePwd('current')"
+                            >
+                                <i
+                                    class="fas"
+                                    :class="showPwd.current ? 'fa-eye-slash' : 'fa-eye'"
+                                    aria-hidden="true"
+                                ></i>
+                            </button>
+                        </div>
+                        <div class="uc-input-group">
+                            <i
+                                class="fas fa-key"
+                                aria-hidden="true"
+                            ></i>
+                            <input
+                                v-model="nextPassword"
+                                class="uc-input"
+                                :type="showPwd.next ? 'text' : 'password'"
+                                autocomplete="new-password"
+                                :placeholder="t('security.newPassword')"
+                            />
+                            <button
+                                type="button"
+                                class="uc-input-group__action"
+                                :title="
+                                    showPwd.next
+                                        ? t('security.hidePassword')
+                                        : t('security.showPassword')
+                                "
+                                :aria-label="
+                                    showPwd.next
+                                        ? t('security.hidePassword')
+                                        : t('security.showPassword')
+                                "
+                                @click="togglePwd('next')"
+                            >
+                                <i
+                                    class="fas"
+                                    :class="showPwd.next ? 'fa-eye-slash' : 'fa-eye'"
+                                    aria-hidden="true"
+                                ></i>
+                            </button>
+                        </div>
+                        <!-- 新密码强度提示（仅输入后显示） -->
+                        <div
+                            v-if="pwdStrength > 0"
+                            class="pwd-strength"
+                            :class="`level-${pwdStrength}`"
+                            aria-live="polite"
+                        >
+                            <span class="strength-bars">
+                                <span
+                                    v-for="n in 3"
+                                    :key="n"
+                                    class="bar"
+                                    :class="{ on: pwdStrength >= n }"
+                                ></span>
+                            </span>
+                            <span class="strength-text">{{
+                                t('security.strength', { level: pwdStrengthText })
+                            }}</span>
+                        </div>
+                        <div class="uc-input-group">
+                            <i
+                                class="fas fa-check-double"
+                                aria-hidden="true"
+                            ></i>
+                            <input
+                                v-model="confirmPassword"
+                                class="uc-input"
+                                :type="showPwd.confirm ? 'text' : 'password'"
+                                autocomplete="new-password"
+                                :placeholder="t('security.confirmPassword')"
+                            />
+                            <button
+                                type="button"
+                                class="uc-input-group__action"
+                                :title="
+                                    showPwd.confirm
+                                        ? t('security.hidePassword')
+                                        : t('security.showPassword')
+                                "
+                                :aria-label="
+                                    showPwd.confirm
+                                        ? t('security.hidePassword')
+                                        : t('security.showPassword')
+                                "
+                                @click="togglePwd('confirm')"
+                            >
+                                <i
+                                    class="fas"
+                                    :class="showPwd.confirm ? 'fa-eye-slash' : 'fa-eye'"
+                                    aria-hidden="true"
+                                ></i>
+                            </button>
+                        </div>
 
-                <button
-                    class="btn-primary w-100"
-                    type="submit"
-                    :disabled="isSubmitting"
-                >
-                    <i
-                        class="fas"
-                        :class="isSubmitting ? 'fa-spinner fa-spin' : 'fa-save'"
-                    ></i>
-                    {{ isSubmitting ? t('security.submitting') : t('security.savePassword') }}
-                </button>
-            </form>
+                        <button
+                            class="uc-btn uc-btn--primary uc-btn--block"
+                            type="submit"
+                            :disabled="isSubmitting"
+                        >
+                            <i
+                                class="fas"
+                                :class="isSubmitting ? 'fa-spinner fa-spin' : 'fa-save'"
+                                aria-hidden="true"
+                            ></i>
+                            {{
+                                isSubmitting
+                                    ? t('security.submitting')
+                                    : t('security.savePassword')
+                            }}
+                        </button>
+                    </form>
+                </section>
+            </div>
         </div>
     </div>
 </template>
@@ -178,26 +331,157 @@
 <script lang="ts" src="./SecurityTab.ts"></script>
 
 <style scoped>
-/* 安全页（浅色单套设计，与账号中心壳统一视觉语言） */
-.security-view {
-    display: flex;
-    flex-direction: column;
+/*
+  安全页：显示名 / 第三方绑定 / 修改密码
+  卡片 / 输入组 / 按钮 / 说明条消费 assets/user-center-theme.css 的 uc-* 原语，
+  本文件只保留第三方绑定行与密码强度条两处本页特有排版。
+  放大态（容器 ≥860px）自动分两栏：左「显示名 + 绑定」，右「修改密码」。
+*/
+
+.uc-card-desc {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm, 12px);
+    line-height: 1.5;
 }
 
-.password-form-container {
+/* ── 第三方绑定行：品牌标识 + 动作文案 + 已绑邮箱 ── */
+.oauth-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    min-width: 0;
 }
 
-/* form 化后的纵向栈（与容器同 gap，视觉零变化） */
-.stack-form {
+.oauth-row {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    min-height: 48px;
+    padding: 8px 10px;
+    border: 1px solid var(--uc-hairline-strong);
+    border-radius: var(--uc-radius-ctl);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.oauth-row + .oauth-row {
+    margin-top: 8px;
+}
+
+.oauth-row:hover:not(:disabled) {
+    border-color: rgba(var(--brand-primary-rgb), 0.4);
+    background: var(--bg-hover);
+}
+
+.oauth-row:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+}
+
+.oauth-row:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* 解绑二次确认态：整行转危险语义，避免误触 */
+.oauth-row.is-confirm {
+    border-color: rgba(var(--danger-rgb), 0.45);
+    background: rgba(var(--danger-rgb), 0.06);
+}
+
+.oauth-row__brand {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--uc-tint);
+    color: var(--text-primary);
+    font-size: 14px;
+}
+
+.oauth-row__copy {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 1px;
+    min-width: 0;
 }
 
-/* 密码管理器关联用的隐藏用户名字段：视觉与交互双隐藏，但保留在可访问性树外 */
+.oauth-row__title {
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: var(--fs-md, 13px);
+    font-weight: 600;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.oauth-row.is-confirm .oauth-row__title {
+    color: var(--danger-dark);
+}
+
+.oauth-row__desc {
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs, 11px);
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hf-logo {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+}
+
+/* ── 密码强度条 ── */
+.pwd-strength {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs, 11px);
+    font-weight: 600;
+}
+
+.strength-bars {
+    display: inline-flex;
+    gap: 3px;
+}
+
+.strength-bars .bar {
+    width: 18px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
+}
+
+.strength-bars .bar.on {
+    background: currentColor;
+}
+
+.pwd-strength.level-1 {
+    color: var(--danger-dark);
+}
+
+.pwd-strength.level-2 {
+    color: var(--text-brand-dark);
+}
+
+.pwd-strength.level-3 {
+    color: var(--success);
+}
+
+/* 供密码管理器关联账号的隐藏用户名字段：保留在 DOM 中但不可见、不可聚焦 */
 .visually-hidden-input {
     position: absolute;
     width: 1px;
@@ -210,266 +494,10 @@
     white-space: nowrap;
 }
 
-/* 新密码强度条：三段指示 + 文案 */
-.pwd-strength {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: -6px 2px 0;
-}
-
-.strength-bars {
-    display: flex;
-    gap: 4px;
-}
-
-.strength-bars .bar {
-    width: 26px;
-    height: 4px;
-    border-radius: 999px;
-    background: var(--border-light);
-
-    transition: background 0.2s ease;
-}
-
-.pwd-strength.level-1 .bar.on { background: var(--danger); }
-.pwd-strength.level-2 .bar.on { background: var(--warning); }
-.pwd-strength.level-3 .bar.on { background: var(--brand-primary); }
-
-.strength-text {
-    font-size: 11px;
-    color: var(--text-muted);
-}
-
-.pwd-strength.level-1 .strength-text { color: var(--danger); }
-.pwd-strength.level-2 .strength-text { color: var(--warning); }
-.pwd-strength.level-3 .strength-text { color: var(--brand-primary-dark); }
-
-/* 分区标题：品牌左条 */
-.section-title {
-    margin: 6px 0 2px;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text-primary);
-    border-left: 3px solid var(--brand-primary);
-    padding-left: 9px;
-    letter-spacing: 0.3px;
-}
-
-.section-title:first-child {
-    margin-top: 0;
-}
-
-.oauth-bind-desc {
-    margin: -2px 0 2px;
-    color: var(--text-secondary);
-    font-size: 12px;
-    line-height: 1.55;
-}
-
-.oauth-bind-list {
-    display: grid;
-    gap: 8px;
-}
-
-.oauth-bind-btn {
-    width: 100%;
-    min-height: 44px;
-    border: 1px solid var(--border-light);
-    border-radius: 10px;
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    cursor: pointer;
-    display: grid;
-    grid-template-columns: auto 1fr;
-    align-items: center;
-    gap: 10px;
-    padding: 9px 12px;
-    text-align: left;
-    font-size: 13px;
-    font-weight: 600;
-
-    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
-    box-shadow: 0 1px 3px rgba(34, 50, 38, 0.04);
-}
-
-.oauth-bind-btn i {
-    font-size: 15px;
-}
-
-/* Hugging Face 品牌 logo：官方彩色 SVG（public/images/hf-logo.svg） */
-.oauth-bind-btn .hf-logo {
-    width: 15px;
-    height: 15px;
-}
-
-.oauth-bind-btn.google i {
-    color: #4285f4;
-}
-
-.oauth-bind-btn.github i {
-    color: #24292f;
-}
-
-.oauth-bind-btn:hover:not(:disabled) {
-    border-color: rgba(var(--brand-primary-rgb), 0.5);
-    background: rgba(var(--brand-primary-rgb), 0.04);
-    transform: translateY(-1px);
-}
-
-.oauth-bind-btn small {
-    grid-column: 2;
-    color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 400;
-}
-
-.oauth-bind-btn:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-}
-
-/* 解绑二段确认态：转危险色提示，3s 未确认自动还原 */
-.oauth-bind-btn.confirm-unlink {
-    border-color: rgba(var(--danger-rgb), 0.55);
-    background: rgba(var(--danger-rgb), 0.06);
-    color: var(--danger);
-}
-
-.oauth-bind-btn.confirm-unlink i {
-    color: var(--danger);
-}
-
-.oauth-bind-btn.confirm-unlink:hover:not(:disabled) {
-    border-color: var(--danger);
-    background: rgba(var(--danger-rgb), 0.1);
-}
-
-/* 输入组 */
-.modern-input-group {
-    position: relative;
-    display: flex;
-    align-items: center;
-}
-
-.input-icon {
-    position: absolute;
-    left: 13px;
-    color: var(--text-muted);
-    font-size: 13px;
-    pointer-events: none;
-
-    transition: color 0.15s;
-}
-
-.modern-input-group:focus-within .input-icon {
-    color: var(--brand-primary);
-}
-
-.modern-input-group input {
-    width: 100%;
-    height: 42px;
-    border: 1px solid var(--border-light);
-    border-radius: 10px;
-    padding: 0 38px 0 38px;
-    font-size: 13px;
-    color: var(--text-primary);
-    background: var(--bg-secondary);
-
-    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
-    box-sizing: border-box;
-}
-
-.modern-input-group input::placeholder {
-    color: var(--text-muted);
-}
-
-.modern-input-group input:focus {
-    outline: none;
-    border-color: var(--brand-primary);
-    background: var(--bg-primary);
-    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.1);
-}
-
-/* 密码显隐切换 */
-.pwd-toggle {
-    position: absolute;
-    right: 6px;
-    width: 28px;
-    height: 28px;
-    border: none;
-    background: none;
-    border-radius: 7px;
-    color: var(--text-muted);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12px;
-
-    transition: background 0.15s, border-radius 0.15s, color 0.15s, font-size 0.15s, height 0.15s, right 0.15s, width 0.15s;
-}
-
-.pwd-toggle:hover {
-    background: rgba(var(--brand-primary-rgb), 0.1);
-    color: var(--brand-primary-dark);
-}
-
-/* 角色提示卡（游客/管理员） */
-.guest-warning {
-    background: rgba(var(--warning-rgb), 0.07);
-    border: 1px solid rgba(var(--warning-rgb), 0.35);
-    color: #8a6100;
-    padding: 18px 16px;
-    border-radius: 12px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 10px;
-}
-
-.guest-warning i {
-    font-size: 24px;
-    color: var(--warning);
-}
-
-.guest-warning p {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.6;
-}
-
-/* 主按钮 */
-.btn-primary {
-    background: linear-gradient(135deg, var(--brand-primary), var(--brand-primary-dark));
-    color: #fff;
-    border: none;
-    height: 40px;
-    border-radius: 10px;
-    font-size: 13.5px;
-    font-weight: 600;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    box-shadow: 0 3px 10px rgba(var(--brand-primary-rgb), 0.28);
-
-    transition: background 0.18s ease, border-radius 0.18s ease, box-shadow 0.18s ease, color 0.18s ease, font-size 0.18s ease, font-weight 0.18s ease, gap 0.18s ease, height 0.18s ease;
-}
-
-.btn-primary:hover:not(:disabled) {
-    filter: brightness(1.06);
-    transform: translateY(-1px);
-}
-
-.btn-primary:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-}
-
-.w-100 {
-    width: 100%;
+/* ── 触屏档 ── */
+@media (pointer: coarse) {
+    .oauth-row {
+        min-height: 56px;
+    }
 }
 </style>

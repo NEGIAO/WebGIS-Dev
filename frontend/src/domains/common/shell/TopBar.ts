@@ -13,6 +13,7 @@ import {
 	Building2 as Building2Icon,
 	Bus as BusIcon,
 	Car as CarIcon,
+	ChevronRight as ChevronRightIcon,
 	Circle as CircleIcon,
 	CircleDot as CircleDotIcon,
 	CircleX as CircleXIcon,
@@ -30,6 +31,7 @@ import {
 	User as UserIcon,
 	Waves as WavesIcon,
 	Wind as WindIcon,
+	X as XIcon,
 } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
@@ -91,6 +93,7 @@ export default defineComponent({
 		Building2Icon,
 		BusIcon,
 		CarIcon,
+		ChevronRightIcon,
 		CircleIcon,
 		CircleDotIcon,
 		CircleXIcon,
@@ -108,6 +111,7 @@ export default defineComponent({
 		UserIcon,
 		WavesIcon,
 		WindIcon,
+		XIcon,
 	},
 	props: propDefine,
 	emits: [
@@ -181,9 +185,11 @@ export class Instance {
 	private init() {
 		onMounted(() => {
 			document.addEventListener('click', this.handleDocumentClick);
+			document.addEventListener('keydown', this.handleDocumentKeydown);
 		});
 		onBeforeUnmount(() => {
 			document.removeEventListener('click', this.handleDocumentClick);
+			document.removeEventListener('keydown', this.handleDocumentKeydown);
 		});
 	}
 
@@ -294,6 +300,13 @@ export class Instance {
 		const target = event.target as Node;
 		if (this.showToolMenu.value && !this.menuHostRef.value?.contains(target)) this.showToolMenu.value = false;
 		if (this.showMagicMenu.value && !this.magicMenuHostRef.value?.contains(target)) this.showMagicMenu.value = false;
+	};
+
+	/** Esc 收起两个下拉菜单（键盘可达，与点击空白处收起等价） */
+	public handleDocumentKeydown = (event: KeyboardEvent) => {
+		if (event.key !== 'Escape') return;
+		this.showToolMenu.value = false;
+		this.showMagicMenu.value = false;
 	};
 
 	//#endregion

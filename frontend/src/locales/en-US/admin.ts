@@ -30,6 +30,7 @@ export default {
         saveLLMParams: 'Save LLM Params', reload: 'Reload',
         dbManagement: 'Database Management', refreshTables: 'Refresh Tables',
         selectTable: 'Please select a table', refreshRows: 'Refresh Rows',
+        loadingRows: 'Loading table rows...',
         columnCount: 'Columns: {count}', edit: 'Edit', delete: 'Delete',
         insertJsonPlaceholder: 'New data (JSON object)', addRowTitle: 'Add a new row',
         editJsonPrompt: 'Enter updated JSON object (replace entire row)',
@@ -81,6 +82,7 @@ export default {
         modelRandomPlaceholder: 'Leave empty to pick randomly from available_models',
         insertJsonExample: 'e.g. {"username":"demo","content":"hello"}',
         envStatusDocsHint: 'and Docs/Guide/configuration.md.',
+        envConfiguredSummary: '{configured} / {total} configured',
         // V3.4.88 useAgentConfig validation / toasts
         extraBodyInvalidJson: 'Extra Body must be valid JSON',
         baseUrlSystemPromptRequired: 'Base URL and System Prompt are required',
@@ -136,6 +138,11 @@ export default {
         logsTitle: 'API Call Logs', quotaTitle: 'API Quota Configuration',
         statsDays: 'Stats period:', last7d: 'Last 7 days', last30d: 'Last 30 days', last90d: 'Last 90 days',
         loading: 'Loading...', noData: 'No data',
+        // Screen-reader labels for the table skeletons: each names what is loading
+        loadingUserStats: 'Loading user quota statistics',
+        loadingEndpointStats: 'Loading endpoint call statistics',
+        loadingLogs: 'Loading call logs',
+        loadingQuota: 'Loading quota configuration',
         username: 'Username', role: 'Role', callCount: 'Calls',
         activeDays: 'Active Days', avgResponseTime: 'Avg Response Time', lastCall: 'Last Call',
         endpoint: 'API Endpoint', success: 'Success', error: 'Error',

@@ -4,6 +4,7 @@
  * 说    明：起点与终点的联想搜索共用 usePlaceSearch，仅选择回调与事件名不同。
  */
 import { computed, defineComponent, onBeforeUnmount, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import { Crosshair, Search as SearchIcon } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
 import { usePlaceSearch } from '../composables/usePlaceSearch';
 
@@ -33,6 +34,7 @@ export type MapPointPickerCardProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'MapPointPickerCard',
+	components: { Crosshair, SearchIcon },
 	props: propDefine,
 	emits: ['pick-start', 'pick-end', 'select-start-result', 'select-end-result'],
 	setup(props, ctx) {

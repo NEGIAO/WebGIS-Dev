@@ -3,9 +3,10 @@
  * 日    期：2026/11/13
  * 说    明：视图层逻辑入口。密钥状态加载、掩码显隐、备份增删、默认 AI 配置编辑。
  */
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
+import { computed, defineComponent, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
 import { AlertTriangle, Bot, CheckCircle2, Globe2, KeyRound, MapPinned, RefreshCcw, Settings2, Snowflake } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
+import { confirm } from '@common/ui/confirm';
 import { useLocale } from '@common/app/useLocale';
 import { formatDateTime } from '@common/utils/datetime';
 import { useAgentConfig } from '@common/chat/composables/useAgentConfig';
@@ -59,10 +60,7 @@ export class Instance {
 
 
 	public loading = ref(false);
-	/** 系统主题确认弹窗（替代浏览器原生 confirm） */
-	public confirmVisible = ref(false);
-	public confirmMessage = ref('');
-	private confirmResolve: ((confirmed: boolean) => void) | null = null;
+	// 确认框已收敛到全局 confirm()（V3.7.26），本组件不再维护 visible / message / resolver
 	public copiedKey = ref('');
 	public revealedKeys = ref<Record<string, boolean>>({});
 	/** 已显式拉取的密钥明文缓存（V3.7.6：后端默认只发掩码，reveal 按需拉明文） */
@@ -123,24 +121,11 @@ export class Instance {
 	/** 生命周期集中注册 */
 	private init() {
 		onMounted(async () => {
-			document.addEventListener('keydown', this.onConfirmKeydown);
 			await this.loadKeysStatus();
 			await this.loadAgentConfigWrapped();
 			await this.loadDefaultAIConfig();
 		});
-		// 卸载时释放未决确认 Promise，避免调用方永久挂起
-		onBeforeUnmount(() => {
-			document.removeEventListener('keydown', this.onConfirmKeydown);
-			if (this.confirmVisible.value) this.resolveConfirm(false);
-		});
 	}
-
-	/** Esc 关闭确认弹窗并视为取消 */
-	private onConfirmKeydown = (event: KeyboardEvent) => {
-		if (event.key !== 'Escape' || !this.confirmVisible.value) return;
-		event.preventDefault();
-		this.resolveConfirm(false);
-	};
 
 	//#region 密钥展示
 
@@ -319,20 +304,12 @@ export class Instance {
 		}
 	};
 
-	/** 系统统一确认弹窗：返回用户选择，不依赖 window.confirm */
+	/**
+	 * 统一确认：委托全局 confirm()（Promise 化、系统主题、Esc/遮罩即取消）。
+	 * 保留原方法签名，删除备份等调用点无需改动。
+	 */
 	public requestConfirm = (message: string): Promise<boolean> => {
-		this.confirmMessage.value = message;
-		this.confirmVisible.value = true;
-		return new Promise<boolean>((resolve) => {
-			this.confirmResolve = resolve;
-		});
-	};
-
-	public resolveConfirm = (confirmed: boolean) => {
-		this.confirmVisible.value = false;
-		const resolve = this.confirmResolve;
-		this.confirmResolve = null;
-		resolve?.(confirmed);
+		return confirm({ message, danger: true });
 	};
 
 	public deleteBackupKey = async (keyName: string, backupId: any) => {

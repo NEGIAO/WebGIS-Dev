@@ -51,6 +51,14 @@ export function useWeatherData(chartCallbacks: any = {}) {
     const cityInput = ref('');
     /** 是否正在加载天气数据 */
     const isBusy = ref(false);
+    /**
+     * 是否已发起过至少一次请求（V3.7.25）。
+     * 用途：首屏骨架屏的判据。onMounted 里要先 `await hydrateRuntimeMapTokens()` 才真正
+     * 发请求，这段时间 isBusy 仍为 false、liveWeather 为 null —— 只看 isBusy 会先闪一帧
+     * 空卡片再切骨架。加上本标记后，「请求发起前」也归入初始加载态；
+     * 请求失败时它保持 true，骨架让位给既有空态（不会永久转圈）。
+     */
+    const hasRequested = ref(false);
     /** 实况天气数据 */
     const liveWeather = ref<any>(null);
     /** 预报天气数据 */
@@ -63,6 +71,77 @@ export function useWeatherData(chartCallbacks: any = {}) {
     const baseRawPayload = ref<any>(null);
     /** all 原始返回载荷 */
     const forecastRawPayload = ref<any>(null);
+    /**
+     * 是否正在把经纬度解析为 adcode（V3.7.26）。
+     * 地图取点后逆地理编码是异步的，期间既没有天气数据也没有 isBusy，
+     * 面板需要独立判据才能给出「解析中」反馈。
+     */
+    const isResolvingLocation = ref(false);
+    /**
+     * 今日平台 API 额度是否已耗尽（V3.7.30）。
+     *
+     * 用途：配额耗尽与「上游限流」在 HTTP 层同为 429，但语义完全不同 ——
+     * 前者当日不可恢复、继续重试只是白扣额度，后者稍后重试即可。
+     * 用一次性 toast 告知用户会被忽略（用户往往以为是自己点错了位置），
+     * 故需要本状态在查询区给出持续可见的说明，并禁用取点入口。
+     *
+     * 不持久化：跨会话保留会导致次日额度已恢复却仍被锁死。
+     */
+    const isQuotaBlocked = ref(false);
+
+    /* ------------------------------------------------------------ */
+    /*  429 分流（V3.7.30）                                           */
+    /* ------------------------------------------------------------ */
+
+    /**
+     * 判定错误是否属于「今日平台额度耗尽」。
+     *
+     * 判据来源：`api/backend/client.ts` 解析后端 detail 时，结构化 detail 会填
+     * `detailCode`（配额耗尽为 `QUOTA_EXCEEDED`），字符串 detail 只填 message
+     * 而 `detailCode` 为空（上游限流走这条）。故两者可区分。
+     *
+     * @param {unknown} error 捕获到的错误对象
+     * @returns {boolean} 是否为不可重试的平台配额耗尽
+     */
+    function isQuotaExhaustedError(error: unknown): boolean {
+        if (typeof error !== 'object' || error === null) return false;
+        const err = error as { status?: number; detailCode?: string; isQuotaExceeded?: boolean };
+        return Number(err.status) === 429 && String(err.detailCode || '') === 'QUOTA_EXCEEDED';
+    }
+
+    /**
+     * 判定错误是否属于「上游限流」（可稍后重试）。
+     * 与配额耗尽的区别：同样是 429，但后端配额已扣、额度池未满，稍后重试即可恢复。
+     *
+     * @param {unknown} error 捕获到的错误对象
+     * @returns {boolean} 是否为可重试的上游限流
+     */
+    function isUpstreamRateLimitedError(error: unknown): boolean {
+        if (typeof error !== 'object' || error === null) return false;
+        const err = error as { status?: number; isQuotaExceeded?: boolean };
+        if (isQuotaExhaustedError(error)) return false;
+        return Number(err.status) === 429 || err.isQuotaExceeded === true;
+    }
+
+    /**
+     * 按 429 分类给出用户提示；非 429 错误不处理（交由调用方既有分支）。
+     *
+     * @param {unknown} error 捕获到的错误对象
+     * @param {{ silent?: boolean }} [options] silent=true 时不弹 toast，仅更新状态
+     * @returns {boolean} 是否为 429（已给出提示）
+     */
+    function notifyIfRateLimited(error: unknown, options: { silent?: boolean } = {}): boolean {
+        if (isQuotaExhaustedError(error)) {
+            isQuotaBlocked.value = true;
+            if (!options.silent) message.warning(t('weather.quotaExhausted'), { duration: 8000 });
+            return true;
+        }
+        if (isUpstreamRateLimitedError(error)) {
+            if (!options.silent) message.warning(t('weather.upstreamRateLimited'), { duration: 6000 });
+            return true;
+        }
+        return false;
+    }
 
     /* ------------------------------------------------------------ */
     /*  内部状态（非响应式）                                             */
@@ -277,6 +356,7 @@ export function useWeatherData(chartCallbacks: any = {}) {
         }
 
         const requestId = ++lastWeatherRequestId;
+        hasRequested.value = true;
         isBusy.value = true;
 
         try {
@@ -323,8 +403,13 @@ export function useWeatherData(chartCallbacks: any = {}) {
                 source: String(options.source || 'weather-fetch'),
             });
 
-            // 数据就绪后刷新图表
+            // 数据就绪后刷新图表。
+            // V3.7.25：首屏骨架期间图表容器尚未挂载（模板被骨架整体替代），
+            // 请求开始时那次 ensureChartInstances 会因 ref 为空而静默跳过；
+            // 数据到达、骨架让位后必须再 ensure 一次，否则实例永远不会被创建，
+            // renderTrendChart / renderWindChart 会因 chart 为空而空转（图表空白）。
             await nextTick();
+            await invokeChartCallback('ensureChartInstances');
             invokeChartCallback('resizeCharts');
             invokeChartCallback('renderTrendChart');
             invokeChartCallback('renderWindChart');
@@ -333,7 +418,12 @@ export function useWeatherData(chartCallbacks: any = {}) {
             if (typeof error === 'object' && error !== null && (error as { name?: string }).name === 'AbortError') {
                 return;
             }
-            // getWeather 内部已完成错误提示，这里吞掉异常以避免 watcher 链路产生未处理拒绝
+            // V3.7.30：429 必须给出反馈。此前 429 在整条链路上完全静默
+            //（client.ts 提前 reject 绕过 showError → weather.ts 仅 console.warn →
+            //  本 catch 全部吞掉），用户表现是「点了地图界面不动」。
+            // 非 429 错误保持既有静默：getWeather 内部已 console.warn，
+            // 且 watcher 链路不应产生未处理拒绝。
+            notifyIfRateLimited(error);
         } finally {
             if (requestId === lastWeatherRequestId) {
                 isBusy.value = false;
@@ -367,12 +457,34 @@ export function useWeatherData(chartCallbacks: any = {}) {
      * @param {number} lon 经度
      * @param {number} lat 纬度
      * @param {string} source 来源标识
+     * @param {Object} options
+     * @param {boolean} options.notify 解析失败时是否提示用户（地图取点为 true，地图联动为 false）
+     * @returns {Promise<boolean>} 是否成功解析出有效 adcode
      */
-    async function resolveAdcodeByLonLat(lon: number | string, lat: number | string, source = 'map-event') {
+    async function resolveAdcodeByLonLat(
+        lon: number | string,
+        lat: number | string,
+        source = 'map-event',
+        options: { notify?: boolean } = {},
+    ) {
         const longitude = Number(lon);
         const latitude = Number(lat);
-        if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return;
+        if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return false;
 
+        const notify = !!options.notify;
+
+        // V3.7.30 在途门控：已有解析在途时**直接丢弃**新请求，不发出去。
+        // 不能用 abort —— 后端 require_api_access_or_guest 在 handler 之前就扣配额，
+        // 请求一旦到达后端配额已落库，abort 只能释放浏览器连接槽位、省不了配额。
+        // 「不发」是纯前端唯一能真正减少配额消耗的手段。
+        if (isResolvingLocation.value) return false;
+        // 配额已耗尽时同样不发：当日不可恢复，继续重试只是白扣额度。
+        if (isQuotaBlocked.value) {
+            if (notify) message.warning(t('weather.quotaExhausted'), { duration: 8000 });
+            return false;
+        }
+
+        isResolvingLocation.value = true;
         try {
             const reverseResponse = await apiReverseGeocodeWithFallback(longitude, latitude, {
                 tiandituTk: TIANDITU_TK,
@@ -381,7 +493,10 @@ export function useWeatherData(chartCallbacks: any = {}) {
             const reverseResult = reverseResponse?.data || null;
 
             const nextAdcode = String(reverseResult?.adcode || '').trim();
-            if (!/^\d{6}$/.test(nextAdcode)) return;
+            if (!/^\d{6}$/.test(nextAdcode)) {
+                if (notify) message.warning(t('weather.pickResolveFailed'));
+                return false;
+            }
 
             weatherStore.setAdcode(nextAdcode, {
                 city: reverseResult?.city || weatherStore.currentCity,
@@ -389,8 +504,17 @@ export function useWeatherData(chartCallbacks: any = {}) {
                 source,
             });
             adcodeInput.value = nextAdcode;
-        } catch {
-            // 地图联动解析失败时不打断主流程
+            return true;
+        } catch (error: unknown) {
+            // V3.7.30：429 必须与「位置无效」区分开。
+            // 此前两者共用 pickResolveFailed（"请换个位置再试"），429 时这句话是错的 ——
+            // 用户会不断换位置、不断 429，永远找不到真实原因。
+            if (notifyIfRateLimited(error, { silent: !notify })) return false;
+            // 地图联动解析失败时不打断主流程；主动取点则需要明确反馈
+            if (notify) message.warning(t('weather.pickResolveFailed'));
+            return false;
+        } finally {
+            isResolvingLocation.value = false;
         }
     }
 
@@ -446,6 +570,10 @@ export function useWeatherData(chartCallbacks: any = {}) {
 
             adcodeInput.value = nextAdcode;
             await loadWeatherByAdcode(nextAdcode, { force: true, source: 'city-input' });
+        } catch (error: unknown) {
+            // V3.7.30：城市名路径同样会 429，需与「地名无效」区分。
+            // 非 429 保持既有静默（apiAddressGeocode 内部已 console.warn）。
+            notifyIfRateLimited(error);
         } finally {
             isBusy.value = false;
         }
@@ -489,12 +617,17 @@ export function useWeatherData(chartCallbacks: any = {}) {
     );
 
     // 监听地图点击触发（经纬度 → adcode → 天气）
+    // V3.7.26：天气面板主动取点（source = weather-map-pick）时解析失败要提示用户，
+    // 其余地图联动来源（坐标跳转 / 彩蛋）保持静默。
     watch(
         () => weatherStore.mapPointTrigger?.timestamp,
         () => {
             const payload = weatherStore.mapPointTrigger;
             if (!payload) return;
-            void resolveAdcodeByLonLat(payload.lon, payload.lat, payload.source || 'map-event');
+            const source = payload.source || 'map-event';
+            void resolveAdcodeByLonLat(payload.lon, payload.lat, source, {
+                notify: source === 'weather-map-pick',
+            });
         },
     );
 
@@ -545,6 +678,9 @@ export function useWeatherData(chartCallbacks: any = {}) {
         cityInput,
         // 加载状态
         isBusy,
+        hasRequested,
+        isResolvingLocation,
+        isQuotaBlocked,
         // 天气数据
         liveWeather,
         forecastWeather,

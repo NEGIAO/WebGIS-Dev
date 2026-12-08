@@ -59,11 +59,38 @@
                     </div>
                 </div>
 
+                <!-- 表格骨架（V3.7.25）：表头 + 6 行数据，行高对齐 .data-table 的真实行 -->
                 <div
                     v-if="loadingUserStats"
-                    class="loading-state"
+                    class="sk-table"
+                    role="status"
+                    aria-busy="true"
+                    :aria-label="t('apiManagement.loadingUserStats')"
                 >
-                    <span class="spinner"></span> 加载中...
+                    <div
+                        class="sk-table-head"
+                        aria-hidden="true"
+                    >
+                        <span
+                            v-for="c in userStatsColumns.length"
+                            :key="`sk-h-${c}`"
+                            class="sk sk-line-sm"
+                            :style="{ width: skColWidths[(c - 1) % skColWidths.length] }"
+                        ></span>
+                    </div>
+                    <div
+                        v-for="r in skRowCount"
+                        :key="`sk-r-${r}`"
+                        class="sk-table-row"
+                        aria-hidden="true"
+                    >
+                        <span
+                            v-for="c in userStatsColumns.length"
+                            :key="`sk-c-${r}-${c}`"
+                            class="sk sk-line"
+                            :style="{ width: skColWidths[(c - 1) % skColWidths.length] }"
+                        ></span>
+                    </div>
                 </div>
 
                 <div
@@ -142,11 +169,38 @@
                     </div>
                 </div>
 
+                <!-- 表格骨架（V3.7.25）：表头 + 6 行数据，行高对齐 .data-table 的真实行 -->
                 <div
                     v-if="loadingEndpointStats"
-                    class="loading-state"
+                    class="sk-table"
+                    role="status"
+                    aria-busy="true"
+                    :aria-label="t('apiManagement.loadingEndpointStats')"
                 >
-                    <span class="spinner"></span> 加载中...
+                    <div
+                        class="sk-table-head"
+                        aria-hidden="true"
+                    >
+                        <span
+                            v-for="c in endpointStatsColumns.length"
+                            :key="`sk-h-${c}`"
+                            class="sk sk-line-sm"
+                            :style="{ width: skColWidths[(c - 1) % skColWidths.length] }"
+                        ></span>
+                    </div>
+                    <div
+                        v-for="r in skRowCount"
+                        :key="`sk-r-${r}`"
+                        class="sk-table-row"
+                        aria-hidden="true"
+                    >
+                        <span
+                            v-for="c in endpointStatsColumns.length"
+                            :key="`sk-c-${r}-${c}`"
+                            class="sk sk-line"
+                            :style="{ width: skColWidths[(c - 1) % skColWidths.length] }"
+                        ></span>
+                    </div>
                 </div>
 
                 <div
@@ -259,11 +313,38 @@
                     </div>
                 </div>
 
+                <!-- 表格骨架（V3.7.25）：表头 + 6 行数据，行高对齐 .data-table 的真实行 -->
                 <div
                     v-if="loadingLogs"
-                    class="loading-state"
+                    class="sk-table"
+                    role="status"
+                    aria-busy="true"
+                    :aria-label="t('apiManagement.loadingLogs')"
                 >
-                    <span class="spinner"></span> 加载中...
+                    <div
+                        class="sk-table-head"
+                        aria-hidden="true"
+                    >
+                        <span
+                            v-for="c in logsColumns.length"
+                            :key="`sk-h-${c}`"
+                            class="sk sk-line-sm"
+                            :style="{ width: skColWidths[(c - 1) % skColWidths.length] }"
+                        ></span>
+                    </div>
+                    <div
+                        v-for="r in skRowCount"
+                        :key="`sk-r-${r}`"
+                        class="sk-table-row"
+                        aria-hidden="true"
+                    >
+                        <span
+                            v-for="c in logsColumns.length"
+                            :key="`sk-c-${r}-${c}`"
+                            class="sk sk-line"
+                            :style="{ width: skColWidths[(c - 1) % skColWidths.length] }"
+                        ></span>
+                    </div>
                 </div>
 
                 <div
@@ -375,11 +456,38 @@
                     </div>
                 </div>
 
+                <!-- 表格骨架（V3.7.25）：表头 + 6 行数据，行高对齐 .data-table 的真实行 -->
                 <div
                     v-if="loadingQuota"
-                    class="loading-state"
+                    class="sk-table"
+                    role="status"
+                    aria-busy="true"
+                    :aria-label="t('apiManagement.loadingQuota')"
                 >
-                    <span class="spinner"></span> 加载中...
+                    <div
+                        class="sk-table-head"
+                        aria-hidden="true"
+                    >
+                        <span
+                            v-for="c in 4"
+                            :key="`sk-h-${c}`"
+                            class="sk sk-line-sm"
+                            :style="{ width: skColWidths[(c - 1) % skColWidths.length] }"
+                        ></span>
+                    </div>
+                    <div
+                        v-for="r in skRowCount"
+                        :key="`sk-r-${r}`"
+                        class="sk-table-row"
+                        aria-hidden="true"
+                    >
+                        <span
+                            v-for="c in 4"
+                            :key="`sk-c-${r}-${c}`"
+                            class="sk sk-line"
+                            :style="{ width: skColWidths[(c - 1) % skColWidths.length] }"
+                        ></span>
+                    </div>
                 </div>
 
                 <div
@@ -893,33 +1001,8 @@
     color: #0d47a1;
 }
 
-.loading-state {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 40px;
-    color: var(--acc-text-soft, #5d7f6a);
-}
-
-.spinner {
-    display: inline-block;
-    width: 18px;
-    height: 18px;
-    border: 2px solid rgba(var(--brand-primary-rgb), 0.2);
-    border-top: 2px solid var(--brand-primary);
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-    margin-right: 10px;
-}
-
-@keyframes spin {
-    0% {
-        transform: rotate(0deg);
-    }
-    100% {
-        transform: rotate(360deg);
-    }
-}
+/* V3.7.25：原 .loading-state / .spinner / @keyframes spin 已随四处表格 loading 一并移除
+   —— 转圈被 .sk-table 骨架取代，本文件内不再有引用点。 */
 
 .empty-state {
     text-align: center;

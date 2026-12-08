@@ -39,6 +39,7 @@ import {
 	listUtmPresets,
 } from '@common/data-import/crs/crsPresets';
 import { getSourceSnapshot, hasSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
+import UiDialog from '@common/ui/UiDialog.vue';
 
 type EmitsType = ('close' | 'reproject')[];
 
@@ -68,6 +69,8 @@ const GEOMETRY_META: Record<string, { label: string; icon: any }> = {
 export default defineComponent({
 	name: 'LayerPropertiesDialog',
 	components: {
+		// V3.7.26：外壳改用对话框原语（焦点陷阱 / Esc / 滚动锁 / 焦点归还）
+		UiDialog,
 		Crosshair,
 		Eye,
 		EyeOff,

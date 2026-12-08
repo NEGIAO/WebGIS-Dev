@@ -38,10 +38,13 @@ let notifySidePanelLoadError = (_msg: string) => {};
 const LogMonitor = defineResilientAsync(() => import('@ol/components/LogMonitor.vue'), {
 	label: '日志监控加载失败，请检查网络后重试',
 	minHeight: 120,
+	variant: 'list',
 });
 const AttributeTable = defineResilientAsync(() => import('@ol/layer/components/AttributeTable.vue'), {
 	label: '属性表加载失败，请检查网络后重试',
 	minHeight: 200,
+	// 属性表首屏即数据网格：表格骨架预占行高，避免打开瞬间的塌陷
+	variant: 'table',
 });
 const SidePanel = defineAsyncComponent({
     loader: loadSidePanelModule,
@@ -161,6 +164,12 @@ export class Instance {
     public getCesiumNamespaceForPicker!: () => any;
     public getMapUserLocation!: (enableHighAccuracy?: boolean) => any;
     public startBusPointPick!: (type: string) => any;
+    /** 启动天气取点（V3.7.26） */
+    public startWeatherPointPick!: () => Promise<{ lng: number; lat: number }>;
+    /** 取消进行中的天气取点（V3.7.26） */
+    public cancelWeatherPointPick!: () => boolean;
+    /** 清除天气取点标记（V3.7.26） */
+    public clearWeatherPickMarker!: () => void;
     public drawRouteOnMap!: (route: any) => any;
     public zoomToBusRouteStep!: (stepIndex: number) => any;
     public previewBusRouteStep!: (stepIndex: number) => any;
@@ -327,6 +336,9 @@ export class Instance {
         this.getCesiumNamespaceForPicker = routing.getCesiumNamespaceForPicker;
         this.getMapUserLocation = routing.getMapUserLocation;
         this.startBusPointPick = routing.startBusPointPick;
+        this.startWeatherPointPick = routing.startWeatherPointPick;
+        this.cancelWeatherPointPick = routing.cancelWeatherPointPick;
+        this.clearWeatherPickMarker = routing.clearWeatherPickMarker;
         this.drawRouteOnMap = routing.drawRouteOnMap;
         this.zoomToBusRouteStep = routing.zoomToBusRouteStep;
         this.previewBusRouteStep = routing.previewBusRouteStep;

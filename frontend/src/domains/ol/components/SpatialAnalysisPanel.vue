@@ -1,352 +1,382 @@
 <template>
     <div class="spatial-panel">
         <div class="panel-header">
-            <span class="panel-title">{{ t('spatial.title') }}</span>
-            <button class="close-btn" :title="t('common.close')" @click="$emit('close')">
+            <span class="panel-header-lead">
+                <Shapes :size="15" />
+                <span class="panel-title">{{ t('spatial.title') }}</span>
+            </span>
+            <button
+                type="button"
+                class="close-btn"
+                :title="t('common.close')"
+                :aria-label="t('common.close')"
+                @click="$emit('close')"
+            >
                 <X :size="14" />
             </button>
         </div>
 
-        <div class="panel-scroll-body">
-        <!-- 分析工具列表 -->
-        <div class="analysis-list">
+        <!-- 工具轨：横向 4×2 瓦片。点选后参数就在正下方，不必在长列表里上下找 -->
+        <div
+            class="sa-tools"
+            role="group"
+            :aria-label="t('spatial.toolsTitle')"
+        >
             <button
                 v-for="tool in analysisTools"
                 :key="tool.id"
-                class="analysis-item"
+                type="button"
+                class="sa-tool"
                 :class="{ active: activeTool === tool.id }"
+                :aria-pressed="activeTool === tool.id"
                 @click="selectTool(tool.id)"
             >
-                <div class="item-icon" :style="{ background: tool.color }">
-                    <component :is="tool.icon" :size="16" color="white" />
+                <span class="sa-tool-icon">
+                    <component
+                        :is="tool.icon"
+                        :size="16"
+                    />
+                </span>
+                <span class="sa-tool-label">{{ tool.short }}</span>
+            </button>
+        </div>
+
+        <div class="panel-scroll-body">
+            <div
+                v-if="!activeTool"
+                class="sa-empty"
+            >
+                <MousePointerClick :size="14" />
+                <span>{{ t('spatial.pickTool') }}</span>
+            </div>
+
+            <template v-else>
+                <!-- 当前工具：全名 + 一句说明（瓦片上只放短名） -->
+                <div class="sa-current">
+                    <span class="sa-current-name">{{ activeToolMeta.label }}</span>
+                    <span class="sa-current-desc">{{ activeToolMeta.description }}</span>
                 </div>
-                <div class="item-info">
-                    <span class="item-label">{{ tool.label }}</span>
-                    <span class="item-desc">{{ tool.description }}</span>
+
+                <!-- 参数：标签在左、控件在右，一行一项 -->
+                <div class="sa-params">
+                    <!-- 目标图层：缓冲区 / 凸包 / 泰森 / 聚合 / 多环 / 简化 共用 -->
+                    <label
+                        v-if="needsTargetLayer"
+                        class="sa-field"
+                    >
+                        <span class="sa-field-label">
+                            {{ t('spatial.targetLayer') }}
+                            <span
+                                v-if="pointOnly"
+                                class="sa-field-sub"
+                            >{{ t('spatial.pointOnly') }}</span>
+                        </span>
+                        <select
+                            v-model="targetLayerId"
+                            class="panel-select sa-control"
+                        >
+                            <option value="">{{ t('spatial.selectLayer') }}</option>
+                            <option
+                                v-for="layer in availableLayers"
+                                :key="layer.id"
+                                :value="layer.id"
+                            >
+                                {{ layer.name }}
+                            </option>
+                        </select>
+                    </label>
+
+                    <!-- 范围：空间聚合 / 渔网共用同一份 bbox 与同一个框选器，切换工具不必重新框选 -->
+                    <div
+                        v-if="needsBbox"
+                        class="sa-bbox"
+                    >
+                        <span class="sa-bbox-title">{{
+                            activeTool === 'fishnet' ? t('spatial.fishnetRange') : t('spatial.bboxRange')
+                        }}</span>
+                        <div class="sa-bbox-grid">
+                            <label class="sa-bbox-cell">
+                                <span>{{ t('spatial.minLon') }}</span>
+                                <input
+                                    v-model.number="bboxMinLon"
+                                    type="number"
+                                    class="panel-input"
+                                    step="0.1"
+                                />
+                            </label>
+                            <label class="sa-bbox-cell">
+                                <span>{{ t('spatial.minLat') }}</span>
+                                <input
+                                    v-model.number="bboxMinLat"
+                                    type="number"
+                                    class="panel-input"
+                                    step="0.1"
+                                />
+                            </label>
+                            <label class="sa-bbox-cell">
+                                <span>{{ t('spatial.maxLon') }}</span>
+                                <input
+                                    v-model.number="bboxMaxLon"
+                                    type="number"
+                                    class="panel-input"
+                                    step="0.1"
+                                />
+                            </label>
+                            <label class="sa-bbox-cell">
+                                <span>{{ t('spatial.maxLat') }}</span>
+                                <input
+                                    v-model.number="bboxMaxLat"
+                                    type="number"
+                                    class="panel-input"
+                                    step="0.1"
+                                />
+                            </label>
+                        </div>
+                        <ExtentPicker
+                            @extent-change="fillBbox"
+                            @extent-clear="clearBbox"
+                        />
+                    </div>
+
+                    <!-- 缓冲区：半径 -->
+                    <label
+                        v-if="activeTool === 'buffer'"
+                        class="sa-field"
+                    >
+                        <span class="sa-field-label">{{ t('spatial.bufferRadius') }}</span>
+                        <input
+                            v-model.number="bufferRadius"
+                            type="number"
+                            class="panel-input sa-control"
+                            min="1"
+                            max="100000"
+                            :placeholder="t('spatial.bufferRadiusPlaceholder')"
+                        />
+                    </label>
+
+                    <!-- 叠加：方式 + 图层 A / B -->
+                    <template v-if="activeTool === 'overlay'">
+                        <div class="sa-field">
+                            <span class="sa-field-label">{{ t('spatial.overlayMethod') }}</span>
+                            <div
+                                class="panel-tabs sa-control"
+                                role="group"
+                                :aria-label="t('spatial.overlayMethod')"
+                            >
+                                <button
+                                    v-for="mode in overlayModes"
+                                    :key="mode.id"
+                                    type="button"
+                                    class="panel-tab"
+                                    :class="{ active: overlayMode === mode.id }"
+                                    :aria-pressed="overlayMode === mode.id"
+                                    @click="overlayMode = mode.id"
+                                >
+                                    {{ mode.label }}
+                                </button>
+                            </div>
+                        </div>
+                        <label class="sa-field">
+                            <span class="sa-field-label">{{ t('spatial.layerA') }}</span>
+                            <select
+                                v-model="layerA"
+                                class="panel-select sa-control"
+                            >
+                                <option value="">{{ t('spatial.selectLayer') }}</option>
+                                <option
+                                    v-for="layer in availableLayers"
+                                    :key="layer.id"
+                                    :value="layer.id"
+                                >
+                                    {{ layer.name }}
+                                </option>
+                            </select>
+                        </label>
+                        <label class="sa-field">
+                            <span class="sa-field-label">{{ t('spatial.layerB') }}</span>
+                            <select
+                                v-model="layerB"
+                                class="panel-select sa-control"
+                            >
+                                <option value="">{{ t('spatial.selectLayer') }}</option>
+                                <option
+                                    v-for="layer in availableLayers"
+                                    :key="layer.id"
+                                    :value="layer.id"
+                                >
+                                    {{ layer.name }}
+                                </option>
+                            </select>
+                        </label>
+                    </template>
+
+                    <!-- 空间聚合：网格类型 + 网格大小 -->
+                    <template v-if="activeTool === 'aggregation'">
+                        <div class="sa-field">
+                            <span class="sa-field-label">{{ t('spatial.gridType') }}</span>
+                            <div
+                                class="panel-tabs sa-control"
+                                role="group"
+                                :aria-label="t('spatial.gridType')"
+                            >
+                                <button
+                                    type="button"
+                                    class="panel-tab"
+                                    :class="{ active: gridType === 'grid' }"
+                                    :aria-pressed="gridType === 'grid'"
+                                    @click="gridType = 'grid'"
+                                >
+                                    {{ t('spatial.squareGrid') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="panel-tab"
+                                    :class="{ active: gridType === 'hexbin' }"
+                                    :aria-pressed="gridType === 'hexbin'"
+                                    @click="gridType = 'hexbin'"
+                                >
+                                    {{ t('spatial.hexGrid') }}
+                                </button>
+                            </div>
+                        </div>
+                        <label class="sa-field">
+                            <span class="sa-field-label">{{ t('spatial.gridSize') }}</span>
+                            <input
+                                v-model.number="gridSize"
+                                type="number"
+                                class="panel-input sa-control"
+                                min="1"
+                                max="1000000"
+                                step="100"
+                                :placeholder="t('spatial.gridSizePlaceholder')"
+                            />
+                        </label>
+                    </template>
+
+                    <!-- 多环缓冲区：距离序列 -->
+                    <div
+                        v-if="activeTool === 'multiRingBuffer'"
+                        class="sa-field"
+                    >
+                        <span class="sa-field-label">{{ t('spatial.multiRingDistance') }}</span>
+                        <div class="sa-field-control">
+                            <input
+                                v-model="distancesInput"
+                                type="text"
+                                class="panel-input sa-control"
+                                :aria-label="t('spatial.multiRingDistance')"
+                                :placeholder="t('spatial.multiRingPlaceholder')"
+                            />
+                            <span class="sa-field-hint">{{ t('spatial.multiRingHint') }}</span>
+                        </div>
+                    </div>
+
+                    <!-- 几何简化：容差 -->
+                    <div
+                        v-if="activeTool === 'simplify'"
+                        class="sa-field"
+                    >
+                        <span class="sa-field-label">{{ t('spatial.simplifyTolerance') }}</span>
+                        <div class="sa-field-control">
+                            <input
+                                v-model.number="simplifyTolerance"
+                                type="number"
+                                class="panel-input sa-control"
+                                min="0.1"
+                                max="100000"
+                                step="1"
+                                :aria-label="t('spatial.simplifyTolerance')"
+                                :placeholder="t('spatial.simplifyPlaceholder')"
+                            />
+                            <span class="sa-field-hint">{{ t('spatial.simplifyHint') }}</span>
+                        </div>
+                    </div>
+
+                    <!-- 渔网：网格大小 + 几何类型 + 中心点 -->
+                    <template v-if="activeTool === 'fishnet'">
+                        <label class="sa-field">
+                            <span class="sa-field-label">{{ t('spatial.fishnetGridSize') }}<i class="sa-required">*</i></span>
+                            <input
+                                v-model.number="fishnetGridSize"
+                                type="number"
+                                class="panel-input sa-control"
+                                min="1"
+                                max="1000000"
+                                :placeholder="t('spatial.fishnetGridSizePlaceholder')"
+                            />
+                        </label>
+                        <div class="sa-field">
+                            <span class="sa-field-label">{{ t('spatial.fishnetGeomType') }}</span>
+                            <div
+                                class="panel-tabs sa-control"
+                                role="group"
+                                :aria-label="t('spatial.fishnetGeomType')"
+                            >
+                                <button
+                                    type="button"
+                                    class="panel-tab"
+                                    :class="{ active: fishnetGeometryType === 'polygon' }"
+                                    :aria-pressed="fishnetGeometryType === 'polygon'"
+                                    @click="fishnetGeometryType = 'polygon'"
+                                >
+                                    {{ t('spatial.fishnetPolygon') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="panel-tab"
+                                    :class="{ active: fishnetGeometryType === 'line' }"
+                                    :aria-pressed="fishnetGeometryType === 'line'"
+                                    @click="fishnetGeometryType = 'line'"
+                                >
+                                    {{ t('spatial.fishnetLine') }}
+                                </button>
+                            </div>
+                        </div>
+                        <label class="sa-check">
+                            <input
+                                v-model="fishnetCreatePoints"
+                                type="checkbox"
+                            />
+                            <span>{{ t('spatial.fishnetCreateCenter') }}</span>
+                        </label>
+                    </template>
                 </div>
-            </button>
-        </div>
+            </template>
 
-        <!-- 缓冲区分析参数 -->
-        <div v-if="activeTool === 'buffer'" class="params-section">
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.bufferRadius') }}</label>
-                <input
-                    v-model.number="bufferRadius"
-                    type="number"
-                    class="param-input"
-                    min="1"
-                    max="100000"
-                    :placeholder="t('spatial.bufferRadiusPlaceholder')"
+            <!-- 结果：紧贴主操作上方，提交后原地可见 -->
+            <div
+                v-if="resultMessage"
+                class="sa-result"
+                :class="resultType"
+                role="status"
+            >
+                <CheckCircle2
+                    v-if="resultType === 'success'"
+                    :size="14"
                 />
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.targetLayer') }}</label>
-                <select v-model="targetLayerId" class="param-select">
-                    <option value="">{{ t('spatial.selectLayer') }}</option>
-                    <option
-                        v-for="layer in availableLayers"
-                        :key="layer.id"
-                        :value="layer.id"
-                    >
-                        {{ layer.name }}
-                    </option>
-                </select>
-            </div>
-            <button class="run-btn" :disabled="!canRun" @click="runBuffer">
-                <Play :size="14" />
-                {{ t('spatial.executeAnalysis') }}
-            </button>
-        </div>
-
-        <!-- 叠加分析参数 -->
-        <div v-if="activeTool === 'overlay'" class="params-section">
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.overlayMethod') }}</label>
-                <div class="overlay-mode-grid">
-                    <button
-                        v-for="mode in overlayModes"
-                        :key="mode.id"
-                        class="mode-btn"
-                        :class="{ active: overlayMode === mode.id }"
-                        @click="overlayMode = mode.id"
-                    >
-                        {{ mode.label }}
-                    </button>
-                </div>
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.layerA') }}</label>
-                <select v-model="layerA" class="param-select">
-                    <option value="">{{ t('spatial.selectLayer') }}</option>
-                    <option
-                        v-for="layer in availableLayers"
-                        :key="layer.id"
-                        :value="layer.id"
-                    >
-                        {{ layer.name }}
-                    </option>
-                </select>
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.layerB') }}</label>
-                <select v-model="layerB" class="param-select">
-                    <option value="">{{ t('spatial.selectLayer') }}</option>
-                    <option
-                        v-for="layer in availableLayers"
-                        :key="layer.id"
-                        :value="layer.id"
-                    >
-                        {{ layer.name }}
-                    </option>
-                </select>
-            </div>
-            <button class="run-btn" :disabled="!canRunOverlay" @click="runOverlay">
-                <Play :size="14" />
-                {{ t('spatial.executeAnalysis') }}
-            </button>
-        </div>
-
-        <!-- 凸包分析参数 -->
-        <div v-if="activeTool === 'convexHull'" class="params-section">
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.convexHullTarget') }}</label>
-                <select v-model="targetLayerId" class="param-select">
-                    <option value="">{{ t('spatial.selectLayer') }}</option>
-                    <option
-                        v-for="layer in availableLayers"
-                        :key="layer.id"
-                        :value="layer.id"
-                    >
-                        {{ layer.name }}
-                    </option>
-                </select>
-            </div>
-            <button class="run-btn" :disabled="!targetLayerId" @click="runConvexHull">
-                <Play :size="14" />
-                {{ t('spatial.executeAnalysis') }}
-            </button>
-        </div>
-
-        <!-- 泰森多边形分析参数 -->
-        <div v-if="activeTool === 'voronoi'" class="params-section">
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.voronoiTarget') }}</label>
-                <select v-model="targetLayerId" class="param-select">
-                    <option value="">{{ t('spatial.selectLayer') }}</option>
-                    <option
-                        v-for="layer in availableLayers"
-                        :key="layer.id"
-                        :value="layer.id"
-                    >
-                        {{ layer.name }}
-                    </option>
-                </select>
-            </div>
-            <button class="run-btn" :disabled="!targetLayerId" @click="runVoronoi">
-                <Play :size="14" />
-                {{ t('spatial.executeAnalysis') }}
-            </button>
-        </div>
-
-        <!-- 空间聚合分析参数 -->
-        <div v-if="activeTool === 'aggregation'" class="params-section">
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.aggregateTarget') }}</label>
-                <select v-model="targetLayerId" class="param-select">
-                    <option value="">{{ t('spatial.selectLayer') }}</option>
-                    <option
-                        v-for="layer in availableLayers"
-                        :key="layer.id"
-                        :value="layer.id"
-                    >
-                        {{ layer.name }}
-                    </option>
-                </select>
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.gridType') }}</label>
-                <div class="overlay-mode-grid">
-                    <button
-                        class="mode-btn"
-                        :class="{ active: gridType === 'grid' }"
-                        @click="gridType = 'grid'"
-                    >
-                        {{ t('spatial.squareGrid') }}
-                    </button>
-                    <button
-                        class="mode-btn"
-                        :class="{ active: gridType === 'hexbin' }"
-                        @click="gridType = 'hexbin'"
-                    >
-                        {{ t('spatial.hexGrid') }}
-                    </button>
-                </div>
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.gridSize') }}</label>
-                <input
-                    v-model.number="gridSize"
-                    type="number"
-                    class="param-input"
-                    min="1"
-                    max="1000000"
-                    step="100"
-                    :placeholder="t('spatial.gridSizePlaceholder')"
+                <AlertCircle
+                    v-else
+                    :size="14"
                 />
+                <span>{{ resultMessage }}</span>
             </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.bboxRange') }}</label>
-                <div class="bbox-inputs">
-                    <input v-model.number="bboxMinLon" type="number" class="param-input bbox-input" :placeholder="t('spatial.minLon')" step="0.1" />
-                    <input v-model.number="bboxMinLat" type="number" class="param-input bbox-input" :placeholder="t('spatial.minLat')" step="0.1" />
-                    <input v-model.number="bboxMaxLon" type="number" class="param-input bbox-input" :placeholder="t('spatial.maxLon')" step="0.1" />
-                    <input v-model.number="bboxMaxLat" type="number" class="param-input bbox-input" :placeholder="t('spatial.maxLat')" step="0.1" />
-                </div>
-                <ExtentPicker
-                    @extent-change="fillAggregationBbox"
-                    @extent-clear="clearAggregationBbox"
-                />
-            </div>
-            <button class="run-btn" :disabled="!canRunAggregation" @click="runAggregation">
+        </div>
+
+        <!-- 主操作恒在底部：参数怎么增减都不用找按钮 -->
+        <div class="sa-footer">
+            <button
+                type="button"
+                class="panel-btn panel-btn-primary sa-run"
+                :disabled="!canRunActive"
+                @click="runActive"
+            >
                 <Play :size="14" />
                 {{ t('spatial.executeAnalysis') }}
             </button>
-        </div>
-
-        <!-- 多环缓冲区分析参数 -->
-        <div v-if="activeTool === 'multiRingBuffer'" class="params-section">
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.multiRingTarget') }}</label>
-                <select v-model="targetLayerId" class="param-select">
-                    <option value="">{{ t('spatial.selectLayer') }}</option>
-                    <option
-                        v-for="layer in availableLayers"
-                        :key="layer.id"
-                        :value="layer.id"
-                    >
-                        {{ layer.name }}
-                    </option>
-                </select>
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.multiRingDistance') }}</label>
-                <input
-                    v-model="distancesInput"
-                    type="text"
-                    class="param-input"
-                    :placeholder="t('spatial.multiRingPlaceholder')"
-                />
-                <span class="param-hint">{{ t('spatial.multiRingHint') }}</span>
-            </div>
-            <button class="run-btn" :disabled="!canRunMultiRing" @click="runMultiRingBuffer">
-                <Play :size="14" />
-                {{ t('spatial.executeAnalysis') }}
-            </button>
-        </div>
-
-        <!-- 几何简化分析参数 -->
-        <div v-if="activeTool === 'simplify'" class="params-section">
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.simplifyTarget') }}</label>
-                <select v-model="targetLayerId" class="param-select">
-                    <option value="">{{ t('spatial.selectLayer') }}</option>
-                    <option
-                        v-for="layer in availableLayers"
-                        :key="layer.id"
-                        :value="layer.id"
-                    >
-                        {{ layer.name }}
-                    </option>
-                </select>
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.simplifyTolerance') }}</label>
-                <input
-                    v-model.number="simplifyTolerance"
-                    type="number"
-                    class="param-input"
-                    min="0.1"
-                    max="100000"
-                    step="1"
-                    :placeholder="t('spatial.simplifyPlaceholder')"
-                />
-                <span class="param-hint">{{ t('spatial.simplifyHint') }}</span>
-            </div>
-            <button class="run-btn" :disabled="!canRunSimplify" @click="runSimplify">
-                <Play :size="14" />
-                {{ t('spatial.executeAnalysis') }}
-            </button>
-        </div>
-
-        <!-- 渔网分析参数 -->
-        <div v-if="activeTool === 'fishnet'" class="params-section">
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.fishnetRange') }}</label>
-                <div class="bbox-inputs">
-                    <input v-model.number="fishnetMinLon" type="number" class="param-input bbox-input" :placeholder="t('spatial.minLon')" step="0.1" />
-                    <input v-model.number="fishnetMinLat" type="number" class="param-input bbox-input" :placeholder="t('spatial.minLat')" step="0.1" />
-                    <input v-model.number="fishnetMaxLon" type="number" class="param-input bbox-input" :placeholder="t('spatial.maxLon')" step="0.1" />
-                    <input v-model.number="fishnetMaxLat" type="number" class="param-input bbox-input" :placeholder="t('spatial.maxLat')" step="0.1" />
-                </div>
-                <ExtentPicker
-                    @extent-change="fillFishnetBbox"
-                    @extent-clear="clearFishnetBbox"
-                />
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.fishnetGridSize') }}<span class="required">*</span></label>
-                <input
-                    v-model.number="fishnetGridSize"
-                    type="number"
-                    class="param-input"
-                    min="1"
-                    max="1000000"
-                    :placeholder="t('spatial.fishnetGridSizePlaceholder')"
-                />
-            </div>
-            <div class="param-group">
-                <label class="param-label">{{ t('spatial.fishnetGeomType') }}</label>
-                <div class="overlay-mode-grid">
-                    <button
-                        class="mode-btn"
-                        :class="{ active: fishnetGeometryType === 'polygon' }"
-                        @click="fishnetGeometryType = 'polygon'"
-                    >
-                        {{ t('spatial.fishnetPolygon') }}
-                    </button>
-                    <button
-                        class="mode-btn"
-                        :class="{ active: fishnetGeometryType === 'line' }"
-                        @click="fishnetGeometryType = 'line'"
-                    >
-                        {{ t('spatial.fishnetLine') }}
-                    </button>
-                </div>
-            </div>
-            <div class="param-group">
-                <label class="param-label checkbox-label">
-                    <input v-model="fishnetCreatePoints" type="checkbox" class="param-checkbox" />
-                    {{ t('spatial.fishnetCreateCenter') }}
-                </label>
-            </div>
-            <button class="run-btn" :disabled="!canRunFishnet" @click="runFishnet">
-                <Play :size="14" />
-                {{ t('spatial.executeAnalysis') }}
-            </button>
-        </div>
-
-        <!-- 结果信息 -->
-        <div v-if="resultMessage" class="result-section" :class="resultType">
-            <CheckCircle2 v-if="resultType === 'success'" :size="14" />
-            <AlertCircle v-else :size="14" />
-            <span>{{ resultMessage }}</span>
-        </div>
-
-        <div class="panel-hint">
-            <Info :size="12" />
-            <span>{{ t('spatial.resultHint') }}</span>
-        </div>
+            <p class="sa-hint">
+                <Info :size="12" />
+                <span>{{ t('spatial.resultHint') }}</span>
+            </p>
         </div>
     </div>
 </template>
@@ -355,17 +385,19 @@
 
 <style scoped>
 .spatial-panel {
-    width: 220px;
-    background: var(--panel-bg);
-    backdrop-filter: blur(12px);
-    border-radius: var(--panel-radius);
-    box-shadow: var(--panel-shadow);
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.12);
-    overflow: hidden;
-    animation: slideIn 0.2s ease-out;
+    /* 宿主把面板定位在左侧控件轨右侧（left: 68px），故可用宽度要扣掉这段偏移 */
+    width: min(320px, calc(100vw - 80px));
     max-height: calc(100vh - 120px);
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+    border: 1px solid rgba(var(--shadow-rgb), 0.08);
+    border-radius: 16px;
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-float);
+    container-type: inline-size;
+    container-name: spatial-panel;
+    animation: slideIn 0.2s ease-out;
 }
 
 @keyframes slideIn {
@@ -379,21 +411,125 @@
     }
 }
 
-
+/* ── 头栏 ── */
 .panel-header {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    padding: 10px 12px;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 10px 10px 12px;
     background: var(--brand-gradient-header);
-    color: white;
+    color: var(--text-on-brand);
     flex-shrink: 0;
 }
 
+.panel-header-lead {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.panel-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--text-on-brand) 18%, transparent);
+    color: inherit;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.close-btn:hover {
+    background: color-mix(in srgb, var(--text-on-brand) 32%, transparent);
+}
+
+/* ── 工具轨：横向瓦片 ── */
+.sa-tools {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(var(--shadow-rgb), 0.06);
+    flex-shrink: 0;
+}
+
+.sa-tool {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 7px 4px 6px;
+    border: none;
+    border-radius: 12px;
+    background: rgba(var(--shadow-rgb), 0.045);
+    color: var(--text-secondary);
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.sa-tool:hover {
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--text-brand-dark);
+}
+
+.sa-tool.active {
+    background: rgba(var(--brand-primary-rgb), 0.14);
+    color: var(--brand-primary-dark);
+}
+
+.sa-tool-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: var(--bg-primary);
+    color: inherit;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.sa-tool.active .sa-tool-icon {
+    background: var(--brand-gradient);
+    color: var(--text-on-brand);
+}
+
+.sa-tool-label {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── 滚动主体 ── */
 .panel-scroll-body {
     flex: 1;
-    overflow-y: auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
     overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
 }
 
 .panel-scroll-body::-webkit-scrollbar {
@@ -405,309 +541,329 @@
     border-radius: 4px;
 }
 
-.panel-title {
-    font-size: 13px;
-    font-weight: 600;
-}
-
-.close-btn {
-    background: rgba(255, 255, 255, 0.2);
-    border: none;
-    color: white;
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
+.sa-empty {
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 6px;
+    padding: 16px 8px;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.sa-current {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.sa-current-name {
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.sa-current-desc {
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+/* ── 参数：标签在左、控件在右 ── */
+.sa-params {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.sa-field {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.sa-field-label {
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.sa-field-sub {
+    display: block;
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: 500;
+}
+
+.sa-field-control {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.sa-control {
+    width: 100%;
+    min-width: 0;
+}
+
+.sa-field-hint {
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.sa-required {
+    margin-left: 2px;
+    color: var(--danger);
+    font-style: normal;
+}
+
+.sa-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 98px;
+    color: var(--text-secondary);
+    font-size: 12px;
     cursor: pointer;
-
-    transition: background 0.2s;
 }
 
-.close-btn:hover {
-    background: rgba(255, 255, 255, 0.4);
+.sa-check input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: var(--brand-primary);
+    cursor: pointer;
 }
 
-/* 分析工具列表 */
-.analysis-list {
-    padding: 8px;
+/* ── 范围：2×2 带标签输入 + 共享框选器 ── */
+.sa-bbox {
     display: flex;
     flex-direction: column;
     gap: 6px;
+    padding: 8px;
+    border-radius: 12px;
+    background: rgba(var(--shadow-rgb), 0.035);
 }
 
-.analysis-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border: 2px solid var(--bg-brand-light);
-    border-radius: 8px;
-    background: white;
-    color: var(--brand-accent-muted);
-    cursor: pointer;
-
-    transition: background 0.2s, border-color 0.2s, box-shadow 0.2s, color 0.2s;
-    text-align: left;
+.sa-bbox-title {
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
 }
 
-.analysis-item:hover {
-    border-color: var(--brand-accent);
-    background: var(--bg-hover);
+.sa-bbox-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
 }
 
-.analysis-item.active {
-    border-color: var(--brand-accent);
-    background: linear-gradient(135deg, rgba(var(--brand-accent-rgb), 0.1) 0%, var(--bg-active) 100%);
-    color: var(--brand-accent-dark);
-    box-shadow: 0 2px 8px rgba(var(--brand-accent-rgb), 0.25);
-}
-
-.item-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.item-info {
+.sa-bbox-cell {
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
 }
 
-.item-label {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--brand-accent-muted);
-}
-
-.item-desc {
-    font-size: 11px;
+.sa-bbox-cell span {
     color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size: 10px;
+    line-height: 1.3;
 }
 
-/* 参数区域 */
-.params-section {
-    padding: 10px 12px;
-    border-top: 1px solid var(--bg-brand-light);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-
-.param-group {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.param-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--brand-accent-muted);
-}
-
-.param-input,
-.param-select {
+.sa-bbox-cell .panel-input {
     width: 100%;
-    padding: 7px 10px;
-    border: 2px solid var(--bg-brand-light);
-    border-radius: 8px;
-    font-size: 13px;
-    background: white;
-    color: var(--brand-accent-muted);
-    box-sizing: border-box;
-
-    transition: border-color 0.2s;
-}
-
-.param-input:focus,
-.param-select:focus {
-    outline: none;
-    border-color: var(--brand-accent);
-    box-shadow: 0 0 0 2px var(--bg-active);
-}
-
-.param-hint {
-    font-size: 11px;
-    color: var(--text-muted);
-    margin-top: 2px;
-}
-
-.bbox-inputs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-}
-
-.bbox-input {
     min-width: 0;
 }
 
-.fetch-bbox-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding: 4px 8px;
-    margin-top: 4px;
-    border: 1px dashed var(--brand-accent);
-    border-radius: 4px;
-    background: var(--bg-hover);
-    color: var(--brand-accent-muted);
-    font-size: 11px;
-    cursor: pointer;
-
-    transition: background 0.2s, border-radius 0.2s, color 0.2s, font-size 0.2s, gap 0.2s, margin-top 0.2s, padding 0.2s;
-}
-
-.fetch-bbox-btn:hover:not(:disabled) {
-    background: var(--bg-active);
-    border-color: var(--brand-accent-dark);
-}
-
-.fetch-bbox-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-
-.overlay-mode-grid {
-    display: flex;
-    gap: 6px;
-}
-
-.mode-btn {
-    flex: 1;
-    padding: 6px 8px;
-    border: 2px solid var(--bg-brand-light);
-    border-radius: 8px;
-    background: white;
-    color: var(--brand-accent-muted);
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-
-    transition: background 0.2s, border-color 0.2s, box-shadow 0.2s, color 0.2s;
-}
-
-.mode-btn:hover {
-    border-color: var(--brand-accent);
-    background: var(--bg-hover);
-}
-
-.mode-btn.active {
-    border-color: var(--brand-accent);
-    background: linear-gradient(135deg, rgba(var(--brand-accent-rgb), 0.1) 0%, var(--bg-active) 100%);
-    color: var(--brand-accent-dark);
-    box-shadow: 0 2px 8px rgba(var(--brand-accent-rgb), 0.25);
-}
-
-.run-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 8px 16px;
-    background: var(--brand-gradient);
+/* 框选子组件是共享组件（建筑抓取 / 底图下载也在用），只在本面板内对齐视觉，不改其全局样式 */
+.sa-bbox :deep(.extent-btn) {
+    height: 28px;
+    padding: 0 10px;
     border: none;
-    border-radius: 6px;
-    color: white;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-
-    transition: background 0.2s, border-radius 0.2s, color 0.2s, font-size 0.2s, font-weight 0.2s, gap 0.2s, padding 0.2s;
-}
-
-.run-btn:hover:not(:disabled) {
-    transform: translateY(-1px);
-    box-shadow: 0 2px 8px rgba(var(--brand-accent-rgb), 0.3);
-}
-
-.run-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-/* 结果 */
-.result-section {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
+    border-radius: 9px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--brand-accent-dark);
     font-size: 12px;
-    font-weight: 500;
-    border-top: 1px solid var(--bg-brand-light);
+    transition: background-color 0.18s ease, color 0.18s ease;
 }
 
-.result-section.success {
-    background: var(--bg-brand-light);
-    color: var(--brand-primary-dark);
+.sa-bbox :deep(.extent-btn:hover:not(:disabled)) {
+    background: rgba(var(--brand-primary-rgb), 0.18);
+    color: var(--brand-accent-dark);
 }
 
-.result-section.error {
-    background: rgba(var(--danger-rgb), 0.06);
-    border: 1px solid var(--danger-light);
+.sa-bbox :deep(.view-btn) {
+    background: rgba(var(--shadow-rgb), 0.06);
+    color: var(--text-secondary);
+}
+
+.sa-bbox :deep(.view-btn:hover:not(:disabled)) {
+    background: rgba(var(--shadow-rgb), 0.1);
+    color: var(--text-primary);
+}
+
+.sa-bbox :deep(.clear-btn) {
+    background: rgba(var(--danger-rgb), 0.1);
     color: var(--danger);
 }
 
-.panel-hint {
+.sa-bbox :deep(.clear-btn:hover:not(:disabled)) {
+    background: rgba(var(--danger-rgb), 0.16);
+    color: var(--danger);
+}
+
+.sa-bbox :deep(.hint-picking) {
+    color: var(--danger);
+}
+
+.sa-bbox :deep(.hint-success) {
+    color: var(--brand-accent-dark);
+    font-size: 11px;
+}
+
+/* ── 结果 ── */
+.sa-result {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 7px 9px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.45;
+}
+
+.sa-result svg {
+    flex: none;
+    margin-top: 1px;
+}
+
+.sa-result.success {
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--brand-primary-dark);
+}
+
+.sa-result.error {
+    background: rgba(var(--danger-rgb), 0.08);
+    color: var(--danger);
+}
+
+/* ── 底部动作栏 ── */
+.sa-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-top: 1px solid rgba(var(--shadow-rgb), 0.06);
+    flex-shrink: 0;
+}
+
+.sa-run {
+    width: 100%;
+    min-height: 34px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.sa-hint {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    background: rgba(var(--brand-primary-rgb), 0.04);
+    gap: 5px;
+    margin: 0;
     color: var(--text-muted);
     font-size: 11px;
-    border-top: 1px solid var(--bg-brand-light);
+    line-height: 1.4;
 }
 
-.bbox-actions {
-    display: flex;
-    gap: 6px;
-    margin-top: 4px;
+.sa-hint svg {
+    flex: none;
 }
 
-/* 平板/移动端适配 */
-@media (max-width: 768px) {
-    .spatial-panel {
-        width: 180px;
+/* ── 键盘焦点环 ── */
+.sa-tool:focus-visible,
+.sa-run:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+}
+
+.close-btn:focus-visible {
+    outline: 2px solid var(--text-on-brand);
+    outline-offset: 2px;
+}
+
+/* ── 窄宽度档：面板自身是容器，列数随实际宽度收 ── */
+@container spatial-panel (max-width: 280px) {
+    .sa-tools {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .sa-field {
+        grid-template-columns: 76px minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    .sa-check {
+        padding-left: 84px;
     }
 }
 
-.bbox-actions .fetch-bbox-btn {
-    flex: 1;
-    margin-top: 0;
+@container spatial-panel (max-width: 220px) {
+    .sa-tools {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .sa-field {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 3px;
+    }
+
+    .sa-check {
+        padding-left: 0;
+    }
 }
 
-.checkbox-label {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    font-size: 12px;
+/* ── 触屏档：命中区 ≥40px ── */
+@media (pointer: coarse) {
+    .sa-tool {
+        min-height: 56px;
+    }
+
+    .sa-run {
+        min-height: 42px;
+    }
+
+    .close-btn {
+        width: 32px;
+        height: 32px;
+    }
+
+    .sa-bbox :deep(.extent-btn) {
+        height: 40px;
+        padding: 0 12px;
+    }
 }
 
-.param-checkbox {
-    width: 14px;
-    height: 14px;
-    accent-color: var(--brand-accent);
-    cursor: pointer;
-}
+/* ── 动效降级 ── */
+@media (prefers-reduced-motion: reduce) {
+    .spatial-panel {
+        animation: none;
+    }
 
-.required {
-    color: #e74c3c;
-    margin-left: 2px;
+    .sa-tool,
+    .sa-tool-icon,
+    .close-btn,
+    .sa-run,
+    .sa-bbox :deep(.extent-btn) {
+        transition: none;
+    }
+
+    .sa-bbox :deep(.hint-picking) {
+        animation: none;
+    }
 }
 </style>
-
-

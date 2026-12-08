@@ -12,10 +12,12 @@ import {
 	type PropType,
 	type SetupContext,
 } from 'vue';
-import { ArrowLeft, Compass, MapPin, Palette, Satellite } from '@lucide/vue';
+import { CircleAlert, Compass, LoaderCircle, Map as MapIcon, Satellite, Smartphone, X } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
+import { getCompassThemeIndex } from '@common/url-state/compassThemeCode';
 import { useCompassStore } from '@/stores';
+import localThemes from '../svg/themes';
 
 type EmitsType = 'close'[];
 
@@ -34,7 +36,7 @@ export type CompassControlPanelProps = ExtractPropTypes<typeof propDefine>;
 
 export default defineComponent({
 	name: 'CompassControlPanel',
-	components: { ArrowLeft, Compass, MapPin, Palette, Satellite },
+	components: { CircleAlert, Compass, LoaderCircle, MapIcon, Satellite, Smartphone, X },
 	props: propDefine,
 	emits: ['close'],
 	setup(props, ctx) {
@@ -69,6 +71,25 @@ export class Instance {
 		if (this.compassStore.sensorPermission === 'unsupported') return this.t('compass.sensorUnsupported');
 		return this.t('compass.sensorUnknown');
 	});
+
+	/**
+	 * 主题色板：每个主题取其 line 配置的边框色 / 刻度色 / 高亮色，
+	 * 渲染成迷你盘面（底色 + 内环 + 指针），与地图上的真实盘面配色同源、不会过期。
+	 */
+	public themeChoices = computed(() =>
+		this.compassStore.themeOptions.map((item) => {
+			const line = localThemes[getCompassThemeIndex(item.cid)]?.line;
+			return {
+				cid: item.cid,
+				name: item.name,
+				swatch: {
+					bg: String(line?.borderColor || 'var(--text-primary)'),
+					ring: String(line?.scaleColor || 'var(--text-muted)'),
+					mark: String(line?.scaleHighlightColor || 'var(--brand-primary)'),
+				},
+			};
+		}),
+	);
 
 	constructor(
 		private props: CompassControlPanelProps,
@@ -193,9 +214,10 @@ export class Instance {
 		this.compassStore.setPlacementMode(checked);
 	};
 
-	public handleThemeChange = async (event: any) => {
-		const nextCid = String(event?.target?.value || '').trim();
-		if (!nextCid) return;
+	/** 主题色板点选：切到指定 cid 并加载配置（重复点当前主题不触发重载） */
+	public handleThemePick = async (cid: string) => {
+		const nextCid = String(cid || '').trim();
+		if (!nextCid || nextCid === this.compassStore.cid) return;
 		await this.compassStore.setCidAndLoad(nextCid);
 	};
 

@@ -79,9 +79,12 @@ frontend/src/
 │   ├── fontawesome-subset.css  # FA 最小图标样式（50 个在用图标 + 基础布局 + fa-spin，3.6KB；
 │   │   # 由 scripts/subset-fontawesome.py 生成，替代官方 102KB all.min.css，勿手改）
 │   ├── logo.svg
+│   ├── skeleton.css  # 骨架屏基元（.sk 底色/扫光 + 形态与宽度修饰符 + sk-stack/sk-card/sk-table 组合容器；颜色走 --shadow-rgb 随主题切换，prefers-reduced-motion 下降级为静态灰块）
 │   ├── theme.css  # 全局主题令牌（含自托管思源宋体 @font-face + box-sizing 重置 + 移动端基线）
+│   ├── tool-panel-theme.css  # 工具面板共享骨架（panel-* 头栏/白卡/字段/按钮族；从 BuildingFetchPanel 范式提炼，四面板共同消费，视觉零新增）
 │   ├── toc-theme.css
 │   ├── ui-panel-theme.css  # 通用 UI 面板模板（白色面板 + 品牌渐变横幅 + 经纬网格，全局面板观感基准）
+│   ├── user-center-theme.css  # 用户中心共享原语（uc-* 前缀：卡片/指标条/设置行/分段导航/按钮/表格/输入组/状态胶囊/空态；缩小态与放大态共用一套版式，靠 @container uc-panel 切换档位；App.vue 全局引入）
 │   └── fonts/
 │       └── noto-serif-sc-700.woff2  # 思源宋体 700 子集（122 字符，落地页标题用字；相对路径经 Vite 打包）
 ├── config/
@@ -581,6 +584,10 @@ frontend/src/
 │   │   │       ├── useSingularity.ts
 │   │   │       └── useWave.ts
 │   │   ├── composables/
+│   │   │   ├── ui/  # 弹层行为 hook（原语层与业务弹层共用）
+│   │   │   │   ├── useDismissable.ts  # Esc + 外部指针关闭（模块级层级栈，只有最顶层响应）
+│   │   │   │   ├── useFocusTrap.ts  # 焦点陷阱（Tab 循环 / 初始焦点 / 关闭归还 / 逃逸拉回）
+│   │   │   │   └── useScrollLock.ts  # 滚动锁（引用计数 + 滚动条宽度补偿 + 原值还原）
 │   │   │   ├── useAnchoredMenu.ts  # 锚点弹层视口定位（菜单内联样式 + 子菜单左右展开判定）
 │   │   │   ├── useCellEditing.ts  # 单元格就地编辑状态机
 │   │   │   ├── useDragSort.ts  # 拖拽排序状态机（鼠标 + 触摸）
@@ -749,9 +756,14 @@ frontend/src/
 │   │   │   └── useMessageIslandMotion.ts
 │   │   ├── services/
 │   │   │   └── runtimeMapTokens.ts  # 运行时地图 token 池（纯基础设施，仅依赖 @/api/backend，自 ol 域迁入）
-│   │   ├── ui/
-│   │   │   ├── index.ts  # 路由与守卫
+│   │   ├── ui/  # UI 原语层：弹层行为与跨组件控件（不引入第三方组件库）
+│   │   │   ├── index.ts  # 原语层出口（loading / confirm；跨组件弹层行为统一从这里取）
 │   │   │   ├── loading.ts  # 全局 loading 控制（文案由调用方 t('loading.*')）
+│   │   │   ├── confirm.ts  # 统一确认服务（Promise API + 模块级单例；替代 window.confirm 与各处自绘弹窗）
+│   │   │   ├── UiDialog.ts  # 对话框原语逻辑层（焦点陷阱 / 滚动锁 / Esc / 焦点归还；open 驱动三个 ui hook）
+│   │   │   ├── UiDialog.vue  # 对话框原语视图（Teleport + aria-modal + 三档尺寸 + header/footer 插槽）
+│   │   │   ├── UiConfirmHost.ts  # 确认框宿主逻辑（渲染 confirmState，默认焦点落「取消」）
+│   │   │   ├── UiConfirmHost.vue  # 确认框宿主视图（App.vue 全局挂载一次）
 │   │   │   ├── ThemedSelect.ts  # 系统主题下拉控件逻辑（替代原生 select；菜单 Teleport 到 body + fixed 定位，按视口空间翻转/夹取/限高）
 │   │   │   └── ThemedSelect.vue  # 系统主题下拉控件视图
 │   │   ├── url-state/
@@ -808,7 +820,7 @@ frontend/src/
 │   │   │   ├── browserDownload.ts  # 浏览器下载触发工具（Blob / URL 两种模式）
 │   │   │   ├── clipboard.ts  # 剪贴板工具（复制文本，降级 execCommand）
 │   │   │   ├── datetime.ts  # 日期时间格式化单源（parseDateValue/formatDateTime/formatTimeShort/formatDateEpoch）
-│   │   │   ├── defineResilientAsync.ts  # 异步组件韧性工厂（占位 + 线性退避重试 + 超时兜底；内联样式占位不依赖样式分片）
+│   │   │   ├── defineResilientAsync.ts  # 异步组件韧性工厂（结构化骨架占位 + 线性退避重试 + 超时兜底；variant 选 panel/chat/cards/table/list，布局内联、观感走 skeleton.css）
 │   │   │   ├── labelValidator.ts  # 标签校验
 │   │   │   ├── mapDefaults.ts  # 跨域地图默认参数单源（DEFAULT_SEARCH_ZOOM/MAX_SEARCH_ZOOM）
 │   │   │   ├── normalize.ts  # 二值标记规范化

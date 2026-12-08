@@ -91,6 +91,8 @@ export function createMapSearchAndCoordinateInputFeature({
         if (typeof window === 'undefined') return false;
 
         const finalUrl = String(verifyUrl || '').trim() || 'https://www.amap.com';
+        // ui-confirm-exempt: 异步确认会丢失用户手势，随后的 window.open 会被弹窗拦截；
+        // 此处必须保留同步 confirm（全项目唯一豁免点，由 CheckUiConventions 白名单放行）。
         const shouldOpen = window.confirm(
             '高德触发验证，浏览器可能拦截了自动弹窗。是否立即手动打开验证窗口？',
         );

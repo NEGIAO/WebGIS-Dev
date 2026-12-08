@@ -30,6 +30,8 @@ import { tileProxyUrl } from '@/config/publicRuntime';
 const ChatPanelContent = defineResilientAsync(() => import('@common/chat/components/ChatPanelContent.vue'), {
 	label: 'AI 对话加载失败，请检查网络后重试',
 	minHeight: 300,
+	// 对话面板：用气泡形态占位，避免首屏出现与最终布局无关的灰块
+	variant: 'chat',
 });
 // ToolboxPanel 预加载：与 defineResilientAsync 共享同一个模块 Promise。
 // 首屏就绪后延迟预取资源（不打开面板），用户点击工具箱时无需再等待动态分块加载。
@@ -40,11 +42,11 @@ function preloadToolboxPanel() {
 	}
 	return toolboxModulePromise;
 }
-const ToolboxPanel = defineResilientAsync(() => preloadToolboxPanel(), { label: '工具箱加载失败，请检查网络后重试', minHeight: 300 });
+const ToolboxPanel = defineResilientAsync(() => preloadToolboxPanel(), { label: '工具箱加载失败，请检查网络后重试', minHeight: 300, variant: 'list' });
 const RoutePlannerPanel = defineResilientAsync(() => import('@ol/routing/components/RoutePlannerPanel.vue'), { label: '路线规划加载失败，请检查网络后重试', minHeight: 240 });
 const CompassControlPanel = defineResilientAsync(() => import('@common/compass/components/CompassControlPanel.vue'), { label: '罗盘面板加载失败，请检查网络后重试', minHeight: 200 });
 const BuildingFetchPanel = defineResilientAsync(() => import('@common/data-import/components/BuildingFetchPanel.vue'), { label: '建筑抓取面板加载失败，请检查网络后重试', minHeight: 240 });
-const WeatherChartPanel = defineResilientAsync(() => import('@common/weather/components/WeatherChartPanel.vue'), { label: '天气看板加载失败，请检查网络后重试', minHeight: 240 });
+const WeatherChartPanel = defineResilientAsync(() => import('@common/weather/components/WeatherChartPanel.vue'), { label: '天气看板加载失败，请检查网络后重试', minHeight: 240, variant: 'cards' });
 
 // ========== 1. 热点新闻平台配置（label 随语言切换）==========
 const NEWS_PLATFORM_KEYS = [
@@ -90,6 +92,12 @@ const propDefine = {
 	/** 三维框选的 Cesium 命名空间提供器 */
 	getCesiumNamespace: { type: Function as PropType<any>, default: null },
 	startBusPointPick: { type: Function as PropType<any>, default: null },
+	/** 启动天气取点（V3.7.26，透传给 WeatherChartPanel） */
+	startWeatherPointPick: { type: Function as PropType<any>, default: null },
+	/** 取消进行中的天气取点（V3.7.26） */
+	cancelWeatherPointPick: { type: Function as PropType<any>, default: null },
+	/** 清除天气取点标记（V3.7.26） */
+	clearWeatherPickMarker: { type: Function as PropType<any>, default: null },
 	drawRouteOnMap: { type: Function as PropType<any>, default: null },
 	zoomToBusRouteStep: { type: Function as PropType<any>, default: null },
 	previewBusRouteStep: { type: Function as PropType<any>, default: null },
@@ -260,6 +268,15 @@ export class Instance {
 	}
 	get startBusPointPick() {
 		return this.props.startBusPointPick;
+	}
+	get startWeatherPointPick() {
+		return this.props.startWeatherPointPick;
+	}
+	get cancelWeatherPointPick() {
+		return this.props.cancelWeatherPointPick;
+	}
+	get clearWeatherPickMarker() {
+		return this.props.clearWeatherPickMarker;
 	}
 	get drawRouteOnMap() {
 		return this.props.drawRouteOnMap;

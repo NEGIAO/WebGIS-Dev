@@ -1,0 +1,414 @@
+/* ============================================================
+   tool-panel-theme.css —— 工具面板共享骨架
+
+   定位：把 BuildingFetchPanel 的「渐变头 + 白卡容器 + 双列字段栅格 +
+   统一按钮族」范式提炼为通用类，供 SidePanel 下各工具面板共同消费。
+   这是 ui-panel-theme.css「项目通用 UI 模板」定位在工具面板场景的补全，
+   不是新设计——所有颜色/圆角/投影一律走 theme.css 与 toc-theme.css 令牌。
+
+   消费方：
+     - BuildingFetchPanel（标准源，迁移为消费方，视觉零变化）
+     - CompassControlPanel
+     - RoutePlannerPanel（公交 / 驾车双 mode）
+     - WeatherChartPanel
+
+   依赖顺序：必须在 theme.css / toc-theme.css 之后引入。
+   类名约定：panel-* 前缀，避免与组件私有类碰撞。
+   ============================================================ */
+
+/* ── 面板外壳 ── */
+.panel-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    color: var(--toc-text-primary);
+    font-size: 12px;
+}
+
+/* ── 头栏：整条品牌渐变横幅（标准范式） ── */
+.panel-header-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--brand-gradient);
+    color: #ffffff;
+}
+
+.panel-header-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.panel-header-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.panel-header-title {
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.panel-header-subtitle {
+    font-size: 11px;
+    opacity: 0.85;
+}
+
+.panel-header-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.panel-header-close:hover {
+    background: rgba(255, 255, 255, 0.32);
+}
+
+/* ── 头栏内的次级动作（如天气刷新）——不与关闭钮混淆 ── */
+.panel-header-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 24px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background-color 0.2s ease;
+}
+
+.panel-header-action:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.32);
+}
+
+.panel-header-action:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+/* 忙碌态图标旋转：消费方挂 .busy 即可（如天气刷新） */
+.panel-header-action.busy svg {
+    animation: panel-action-spin 0.9s linear infinite;
+}
+
+@keyframes panel-action-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* ── 白卡容器 ── */
+.panel-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
+    border-radius: 10px;
+    background: #ffffff;
+}
+
+/* ── 去描边表面（dev-conventions「视觉层次规范」一/二节）──
+   层次由「分层投影 + 明度差 + 留白」建立，不由常驻 1px 描边建立。
+   与 .panel-card 的区别：.panel-card 是「白底 + 描边」的存量范式，
+   .panel-surface 是新范式——用于需要一屏多卡、避免贴纸化的面板。
+   投影直接用 --shadow-float 合成令牌，禁止各自手写一份双层投影。 */
+.panel-surface {
+    border: 0;
+    border-radius: 16px;
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-float);
+}
+
+/* ── 折叠区（details）：调试 / 次要信息收纳，弱底不抢主信息 ── */
+.panel-disclosure {
+    border-radius: 12px;
+    background: rgba(var(--shadow-rgb), 0.04);
+    padding: 9px 12px;
+}
+
+.panel-disclosure > summary {
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    transition: color 0.2s ease;
+}
+
+.panel-disclosure > summary:hover {
+    color: var(--text-primary);
+}
+
+.panel-disclosure[open] > summary {
+    margin-bottom: 8px;
+    color: var(--text-primary);
+}
+
+/* ── 面板内小节标题（表面内的分组标题，弱于 .panel-section-title）── */
+.panel-surface-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+/* ── 分组标题 ── */
+.panel-section-title {
+    color: var(--brand-accent-dark);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+/* ── 分段控件（源切换 / 模式切换通用） ── */
+.panel-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 9px;
+    background: rgba(var(--brand-primary-rgb), 0.08);
+}
+
+.panel-tab {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 5px 6px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--toc-text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.panel-tab.active {
+    background: #ffffff;
+    color: var(--brand-accent-dark);
+    font-weight: 700;
+    box-shadow: 0 1px 3px rgba(var(--brand-primary-dark-rgb), 0.18);
+}
+
+.panel-tab:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* ── 描述条 ── */
+.panel-desc {
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--toc-primary-bg);
+    color: var(--toc-text-secondary);
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+/* ── 字段：标签 + 控件纵排 ── */
+.panel-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--toc-text-secondary);
+    font-size: 11px;
+}
+
+.panel-field.disabled {
+    opacity: 0.55;
+    pointer-events: none;
+}
+
+.panel-field input,
+.panel-field select,
+.panel-input,
+.panel-select {
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--toc-text-primary, #333);
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+}
+
+.panel-field input:focus,
+.panel-field select:focus,
+.panel-input:focus,
+.panel-select:focus {
+    border-color: var(--brand-primary);
+}
+
+/* ── 双列字段栅格 ── */
+.panel-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+}
+
+/* ── 行内字段组（图标 + 输入 + 动作） ──
+   各面板原有的 .join-bar 私有实现语义一致，统一到此类。 */
+.panel-inline {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.panel-inline-lead {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--brand-primary);
+    flex-shrink: 0;
+}
+
+.panel-inline .panel-input,
+.panel-inline .panel-select {
+    flex: 1;
+    min-width: 0;
+}
+
+/* ── 按钮族 ── */
+.panel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color 0.2s ease, filter 0.2s ease;
+}
+
+.panel-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.panel-btn-primary {
+    background: var(--brand-gradient);
+    color: #ffffff;
+}
+
+.panel-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+}
+
+.panel-btn-ghost {
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
+    background: #ffffff;
+    color: var(--brand-accent-dark);
+}
+
+.panel-btn-ghost:hover:not(:disabled) {
+    background: var(--toc-primary-bg-hover);
+}
+
+.panel-btn-danger {
+    background: rgba(var(--danger-rgb), 0.12);
+    color: var(--danger);
+}
+
+.panel-actions {
+    display: flex;
+    gap: 8px;
+}
+
+/* ── 进度条 ── */
+.panel-progress-track {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: rgba(var(--brand-primary-rgb), 0.12);
+}
+
+.panel-progress-fill {
+    height: 100%;
+    border-radius: 3px;
+    background: var(--brand-gradient);
+    transition: width 0.2s ease;
+}
+
+.panel-progress-text {
+    margin-top: 4px;
+    color: var(--toc-text-secondary);
+    font-size: 11px;
+}
+
+/* ── 状态：错误 / 结果 / 说明 ── */
+.panel-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: rgba(var(--danger-rgb), 0.08);
+    color: var(--danger);
+    font-size: 11px;
+}
+
+.panel-result-text {
+    color: var(--brand-accent-dark);
+    font-weight: 600;
+}
+
+.panel-note {
+    color: var(--toc-text-light);
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+/* ── 移动端基线：宽度档兜底 + 触屏能力档 ──
+   判据用 pointer: coarse，不用宽度断点（Force_command §3）。 */
+@media (max-width: 768px) {
+    .panel-shell {
+        padding: 10px;
+    }
+
+    .panel-btn {
+        min-height: 36px;
+        font-size: 13px;
+    }
+}
+
+@media (pointer: coarse) {
+    .panel-header-close,
+    .panel-header-action {
+        min-width: 40px;
+        min-height: 40px;
+    }
+
+    .panel-field input,
+    .panel-field select,
+    .panel-input,
+    .panel-select,
+    .panel-tab {
+        min-height: 40px;
+    }
+}

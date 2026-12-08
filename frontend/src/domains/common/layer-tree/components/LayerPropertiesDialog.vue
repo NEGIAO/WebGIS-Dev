@@ -1,294 +1,252 @@
 <template>
-    <teleport to="body">
+    <UiDialog
+        :open="visible"
+        size="sm"
+        aria-label="图层属性"
+        :show-close="false"
+        :padded="false"
+        @close="$emit('close')"
+    >
+        <template #header>
+            <!-- 头部：与 FloatingAccountPanel 同 DNA（140° 品牌渐变 + 经纬网格纹理） -->
+            <header class="lp-header">
+                <div class="lp-header-icon">
+                    <component
+                        :is="geometryIcon"
+                        :size="18"
+                        :stroke-width="2"
+                    />
+                </div>
+                <div class="lp-heading">
+                    <h2 class="lp-title">图层属性</h2>
+                    <p class="lp-subtitle">{{ sourceTypeLabel }} · {{ geometryLabel }}</p>
+                </div>
+                <button
+                    class="lp-close"
+                    type="button"
+                    aria-label="关闭"
+                    @click="$emit('close')"
+                >
+                    <X :size="15" :stroke-width="2.4" />
+                </button>
+            </header>
+        </template>
+
+
         <div
-            v-if="visible"
-            class="lp-overlay"
-            @click.self="$emit('close')"
+            v-if="layer"
+            class="lp-body"
         >
-            <div
-                class="lp-dialog"
-                role="dialog"
-                aria-modal="true"
-                aria-label="图层属性"
-            >
-                <!-- 头部：与 FloatingAccountPanel 同 DNA（140° 品牌渐变 + 经纬网格纹理） -->
-                <header class="lp-header">
-                    <div class="lp-header-icon">
+            <!-- 概要区：图层名 + 属性徽章 -->
+            <section class="lp-hero">
+                <div
+                    class="lp-hero-name"
+                    :title="layer.name"
+                >
+                    {{ layer.name || '未命名图层' }}
+                </div>
+                <div class="lp-chips">
+                    <span class="lp-chip">
                         <component
                             :is="geometryIcon"
-                            :size="18"
-                            :stroke-width="2"
+                            :size="11"
+                            :stroke-width="2.4"
                         />
-                    </div>
-                    <div class="lp-heading">
-                        <h2 class="lp-title">图层属性</h2>
-                        <p class="lp-subtitle">{{ sourceTypeLabel }} · {{ geometryLabel }}</p>
-                    </div>
+                        {{ geometryLabel }}
+                    </span>
+                    <span class="lp-chip">
+                        <Tag :size="11" :stroke-width="2.4" />
+                        {{ sourceTypeLabel }}
+                    </span>
+                    <span
+                        v-if="layer.format"
+                        class="lp-chip"
+                    >
+                        <FileType :size="11" :stroke-width="2.4" />
+                        {{ layer.format }}
+                    </span>
+                </div>
+            </section>
+
+            <!-- 统计卡：要素数量 / 可见性 / 透明度 -->
+            <section class="lp-stats">
+                <div class="lp-stat">
+                    <span class="lp-stat-label">
+                        <Table :size="11" :stroke-width="2.4" />
+                        要素数量
+                    </span>
+                    <span class="lp-stat-value">{{ layer.featureCount ?? '—' }}</span>
+                </div>
+                <div class="lp-stat">
+                    <span class="lp-stat-label">
+                        <component
+                            :is="layer.visible !== false ? Eye : EyeOff"
+                            :size="11"
+                            :stroke-width="2.4"
+                        />
+                        可见性
+                    </span>
+                    <span
+                        class="lp-badge"
+                        :class="layer.visible !== false ? 'is-on' : 'is-off'"
+                    >
+                        <i class="lp-dot" />
+                        {{ layer.visible !== false ? '可见' : '隐藏' }}
+                    </span>
+                </div>
+                <div class="lp-stat">
+                    <span class="lp-stat-label">
+                        <Percent :size="11" :stroke-width="2.4" />
+                        透明度
+                    </span>
+                    <span class="lp-stat-value">{{ opacityPercent }}%</span>
+                    <span class="lp-opbar">
+                        <i :style="{ width: opacityPercent + '%' }" />
+                    </span>
+                </div>
+            </section>
+
+            <!-- 明细区：ID / 几何 / 坐标系 / 中心点 / 范围 -->
+            <section class="lp-details">
+                <div class="lp-row">
+                    <span class="lp-key">
+                        <Hash :size="11" :stroke-width="2.4" />
+                        图层 ID
+                    </span>
+                    <span class="lp-val mono">{{ layer.id }}</span>
+                </div>
+                <div class="lp-row">
+                    <span class="lp-key">
+                        <Shapes :size="11" :stroke-width="2.4" />
+                        几何类型
+                    </span>
+                    <span class="lp-val">{{ geometryLabel }}</span>
+                </div>
+                <div class="lp-row">
+                    <span class="lp-key">
+                        <Globe :size="11" :stroke-width="2.4" />
+                        坐标系
+                    </span>
+                    <span class="lp-val">{{ crsLabel }}</span>
+                </div>
+                <div
+                    v-if="centerLongitude != null && centerLatitude != null"
+                    class="lp-row"
+                >
+                    <span class="lp-key">
+                        <Crosshair :size="11" :stroke-width="2.4" />
+                        中心经度
+                    </span>
+                    <span class="lp-val mono">{{ Number(centerLongitude).toFixed(6) }}</span>
+                </div>
+                <div
+                    v-if="centerLongitude != null && centerLatitude != null"
+                    class="lp-row"
+                >
+                    <span class="lp-key">
+                        <Crosshair :size="11" :stroke-width="2.4" />
+                        中心纬度
+                    </span>
+                    <span class="lp-val mono">{{ Number(centerLatitude).toFixed(6) }}</span>
+                </div>
+                <div
+                    v-if="extent"
+                    class="lp-row"
+                >
+                    <span class="lp-key">
+                        <Ruler :size="11" :stroke-width="2.4" />
+                        范围 (WSEN)
+                    </span>
+                    <span class="lp-val mono">{{ extent }}</span>
+                </div>
+            </section>
+
+            <!-- 重设源坐标系：只在导入期保留了原始几何时出现（见 crs/sourceSnapshot）。
+                 判定错了就地改，不必重新上传 —— 补上「导入后不可逆」那半个缺口。
+                 二维全类型留存快照；三维仅 GeoJSON（KML 坐标在解析期已变换、SHP 已按
+                 .prj / override 走完），其余类型自然不渲染，不做基于已投影坐标的伪反推 -->
+            <section
+                v-if="canResetCrs"
+                class="lp-crs"
+            >
+                <div class="lp-crs-head">
+                    <span class="lp-crs-title">
+                        <Globe :size="11" :stroke-width="2.4" />
+                        重设源坐标系
+                    </span>
+                    <span class="lp-crs-tip">判定有误时改这里，按原始数值重新投影</span>
+                </div>
+                <div class="lp-crs-body">
+                    <select
+                        v-model="crsDraft"
+                        class="lp-crs-select"
+                    >
+                        <option value="">预置坐标系…</option>
+                        <optgroup label="常用">
+                            <option
+                                v-for="preset in BASIC_CRS_PRESETS"
+                                :key="preset.code"
+                                :value="preset.code"
+                            >
+                                {{ preset.label }} · {{ preset.code.slice(5) }}
+                            </option>
+                        </optgroup>
+                        <optgroup label="CGCS2000 三度带">
+                            <option
+                                v-for="preset in cgcsPresets"
+                                :key="preset.code"
+                                :value="preset.code"
+                            >
+                                {{ preset.hint }} · {{ preset.code.slice(5) }}
+                            </option>
+                        </optgroup>
+                        <optgroup label="UTM">
+                            <option
+                                v-for="preset in utmPresets"
+                                :key="preset.code"
+                                :value="preset.code"
+                            >
+                                {{ preset.hint }} · {{ preset.code.slice(5) }}
+                            </option>
+                        </optgroup>
+                    </select>
+                    <input
+                        v-model="crsCustom"
+                        class="lp-crs-input"
+                        type="text"
+                        spellcheck="false"
+                        placeholder="或 EPSG:4547 / +proj=…"
+                    />
                     <button
-                        class="lp-close"
+                        class="lp-crs-apply"
                         type="button"
-                        aria-label="关闭"
-                        @click="$emit('close')"
+                        :disabled="!crsNext"
+                        @click="applyCrsReset"
                     >
-                        <X :size="15" :stroke-width="2.4" />
+                        重新投影
                     </button>
-                </header>
-
-                <div
-                    v-if="layer"
-                    class="lp-body"
-                >
-                    <!-- 概要区：图层名 + 属性徽章 -->
-                    <section class="lp-hero">
-                        <div
-                            class="lp-hero-name"
-                            :title="layer.name"
-                        >
-                            {{ layer.name || '未命名图层' }}
-                        </div>
-                        <div class="lp-chips">
-                            <span class="lp-chip">
-                                <component
-                                    :is="geometryIcon"
-                                    :size="11"
-                                    :stroke-width="2.4"
-                                />
-                                {{ geometryLabel }}
-                            </span>
-                            <span class="lp-chip">
-                                <Tag :size="11" :stroke-width="2.4" />
-                                {{ sourceTypeLabel }}
-                            </span>
-                            <span
-                                v-if="layer.format"
-                                class="lp-chip"
-                            >
-                                <FileType :size="11" :stroke-width="2.4" />
-                                {{ layer.format }}
-                            </span>
-                        </div>
-                    </section>
-
-                    <!-- 统计卡：要素数量 / 可见性 / 透明度 -->
-                    <section class="lp-stats">
-                        <div class="lp-stat">
-                            <span class="lp-stat-label">
-                                <Table :size="11" :stroke-width="2.4" />
-                                要素数量
-                            </span>
-                            <span class="lp-stat-value">{{ layer.featureCount ?? '—' }}</span>
-                        </div>
-                        <div class="lp-stat">
-                            <span class="lp-stat-label">
-                                <component
-                                    :is="layer.visible !== false ? Eye : EyeOff"
-                                    :size="11"
-                                    :stroke-width="2.4"
-                                />
-                                可见性
-                            </span>
-                            <span
-                                class="lp-badge"
-                                :class="layer.visible !== false ? 'is-on' : 'is-off'"
-                            >
-                                <i class="lp-dot" />
-                                {{ layer.visible !== false ? '可见' : '隐藏' }}
-                            </span>
-                        </div>
-                        <div class="lp-stat">
-                            <span class="lp-stat-label">
-                                <Percent :size="11" :stroke-width="2.4" />
-                                透明度
-                            </span>
-                            <span class="lp-stat-value">{{ opacityPercent }}%</span>
-                            <span class="lp-opbar">
-                                <i :style="{ width: opacityPercent + '%' }" />
-                            </span>
-                        </div>
-                    </section>
-
-                    <!-- 明细区：ID / 几何 / 坐标系 / 中心点 / 范围 -->
-                    <section class="lp-details">
-                        <div class="lp-row">
-                            <span class="lp-key">
-                                <Hash :size="11" :stroke-width="2.4" />
-                                图层 ID
-                            </span>
-                            <span class="lp-val mono">{{ layer.id }}</span>
-                        </div>
-                        <div class="lp-row">
-                            <span class="lp-key">
-                                <Shapes :size="11" :stroke-width="2.4" />
-                                几何类型
-                            </span>
-                            <span class="lp-val">{{ geometryLabel }}</span>
-                        </div>
-                        <div class="lp-row">
-                            <span class="lp-key">
-                                <Globe :size="11" :stroke-width="2.4" />
-                                坐标系
-                            </span>
-                            <span class="lp-val">{{ crsLabel }}</span>
-                        </div>
-                        <div
-                            v-if="centerLongitude != null && centerLatitude != null"
-                            class="lp-row"
-                        >
-                            <span class="lp-key">
-                                <Crosshair :size="11" :stroke-width="2.4" />
-                                中心经度
-                            </span>
-                            <span class="lp-val mono">{{ Number(centerLongitude).toFixed(6) }}</span>
-                        </div>
-                        <div
-                            v-if="centerLongitude != null && centerLatitude != null"
-                            class="lp-row"
-                        >
-                            <span class="lp-key">
-                                <Crosshair :size="11" :stroke-width="2.4" />
-                                中心纬度
-                            </span>
-                            <span class="lp-val mono">{{ Number(centerLatitude).toFixed(6) }}</span>
-                        </div>
-                        <div
-                            v-if="extent"
-                            class="lp-row"
-                        >
-                            <span class="lp-key">
-                                <Ruler :size="11" :stroke-width="2.4" />
-                                范围 (WSEN)
-                            </span>
-                            <span class="lp-val mono">{{ extent }}</span>
-                        </div>
-                    </section>
-
-                    <!-- 重设源坐标系：只在导入期保留了原始几何时出现（见 crs/sourceSnapshot）。
-                         判定错了就地改，不必重新上传 —— 补上「导入后不可逆」那半个缺口。
-                         二维全类型留存快照；三维仅 GeoJSON（KML 坐标在解析期已变换、SHP 已按
-                         .prj / override 走完），其余类型自然不渲染，不做基于已投影坐标的伪反推 -->
-                    <section
-                        v-if="canResetCrs"
-                        class="lp-crs"
-                    >
-                        <div class="lp-crs-head">
-                            <span class="lp-crs-title">
-                                <Globe :size="11" :stroke-width="2.4" />
-                                重设源坐标系
-                            </span>
-                            <span class="lp-crs-tip">判定有误时改这里，按原始数值重新投影</span>
-                        </div>
-                        <div class="lp-crs-body">
-                            <select
-                                v-model="crsDraft"
-                                class="lp-crs-select"
-                            >
-                                <option value="">预置坐标系…</option>
-                                <optgroup label="常用">
-                                    <option
-                                        v-for="preset in BASIC_CRS_PRESETS"
-                                        :key="preset.code"
-                                        :value="preset.code"
-                                    >
-                                        {{ preset.label }} · {{ preset.code.slice(5) }}
-                                    </option>
-                                </optgroup>
-                                <optgroup label="CGCS2000 三度带">
-                                    <option
-                                        v-for="preset in cgcsPresets"
-                                        :key="preset.code"
-                                        :value="preset.code"
-                                    >
-                                        {{ preset.hint }} · {{ preset.code.slice(5) }}
-                                    </option>
-                                </optgroup>
-                                <optgroup label="UTM">
-                                    <option
-                                        v-for="preset in utmPresets"
-                                        :key="preset.code"
-                                        :value="preset.code"
-                                    >
-                                        {{ preset.hint }} · {{ preset.code.slice(5) }}
-                                    </option>
-                                </optgroup>
-                            </select>
-                            <input
-                                v-model="crsCustom"
-                                class="lp-crs-input"
-                                type="text"
-                                spellcheck="false"
-                                placeholder="或 EPSG:4547 / +proj=…"
-                            />
-                            <button
-                                class="lp-crs-apply"
-                                type="button"
-                                :disabled="!crsNext"
-                                @click="applyCrsReset"
-                            >
-                                重新投影
-                            </button>
-                        </div>
-                        <p class="lp-crs-warn">
-                            以「原始数值」重新解释为所选坐标系，当前图层随即替换为换算结果；原始数值仍留在内存中，可反复改判。
-                        </p>
-                    </section>
                 </div>
-
-                <div
-                    v-else
-                    class="lp-empty"
-                >
-                    <Info :size="26" :stroke-width="1.8" />
-                    <p>暂无图层数据</p>
-                </div>
-            </div>
+                <p class="lp-crs-warn">
+                    以「原始数值」重新解释为所选坐标系，当前图层随即替换为换算结果；原始数值仍留在内存中，可反复改判。
+                </p>
+            </section>
         </div>
-    </teleport>
+
+        <div
+            v-else
+            class="lp-empty"
+        >
+            <Info :size="26" :stroke-width="1.8" />
+            <p>暂无图层数据</p>
+        </div>
+    </UiDialog>
 </template>
 
 <script lang="ts" src="./LayerPropertiesDialog.ts"></script>
 
 <style scoped>
-.lp-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-modal, 2000);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    background: rgba(15, 23, 20, 0.45);
-    backdrop-filter: blur(3px);
-    animation: lpFadeIn var(--toc-transition-normal, 0.16s) ease-out;
-}
-
-@keyframes lpFadeIn {
-    from { opacity: 0; }
-    to { opacity: 1; }
-}
-
-.lp-dialog {
-    display: flex;
-    flex-direction: column;
-    width: min(440px, 100%);
-    max-height: min(84vh, 720px);
-    overflow: hidden;
-    background: var(--toc-bg-dialog, #ffffff);
-    border: var(--panel-border, 1px solid rgba(0, 0, 0, 0.06));
-    border-radius: var(--panel-radius, 12px);
-    box-shadow: var(--panel-shadow, 0 8px 32px rgba(0, 0, 0, 0.15));
-    animation: lpPopIn 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-@keyframes lpPopIn {
-    from {
-        opacity: 0;
-        transform: translateY(12px) scale(0.97);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
+/* V3.7.26：外壳（遮罩 / 尺寸 / 圆角 / 投影 / 入场动画 / 焦点与 Esc）已交给 UiDialog，
+   本文件只保留内容样式。原 .lp-overlay / .lp-dialog 与两个 keyframes 一并移除。 */
 
 /* ===== 头部：140° 品牌渐变 + 经纬网格纹理（全局主题联动） ===== */
 .lp-header {
@@ -382,7 +340,7 @@
     flex-direction: column;
     gap: 14px;
     padding: 16px 18px 18px;
-    overflow-y: auto;
+    /* 滚动由 UiDialog 的内容区统一负责，此处不再嵌套滚动容器 */
 }
 
 /* 概要区 */
@@ -670,12 +628,8 @@
     }
 }
 
-/* 窄屏适配 */
+/* 窄屏适配（遮罩内边距由 UiDialog 的 520px 断点接管） */
 @media (max-width: 480px) {
-    .lp-overlay {
-        padding: 12px;
-    }
-
     .lp-stats {
         grid-template-columns: 1fr 1fr;
     }

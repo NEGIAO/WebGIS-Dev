@@ -17,6 +17,7 @@ import {
     sanitizeExportFileName,
     stripGeometryFromProperties,
     toCsvCell,
+    toGeoJsonGeometry,
     triggerTextDownload,
 } from './exportFormatting';
 /**
@@ -98,7 +99,7 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
             return;
         }
 
-        // GeoJSON 保持原始几何导出
+        // GeoJSON 严格按 RFC 7946 输出
         if (format === 'geojson') {
             const geojsonFeatures: any[] = [];
             features.forEach((feature: any, index: number) => {
@@ -107,22 +108,9 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
                 const geometry = feature?.getGeometry?.();
                 if (!geometry) return;
 
-                const lonLatGeometry = geometry.clone();
-                lonLatGeometry.transform('EPSG:3857', 'EPSG:4326');
-                const geomType = geometry.getType?.();
-
-                let coordinates;
-                if (geomType === 'Point') {
-                    coordinates = lonLatGeometry.getCoordinates();
-                } else if (geomType === 'MultiPoint' || geomType === 'LineString') {
-                    coordinates = lonLatGeometry.getCoordinates();
-                } else if (geomType === 'MultiLineString' || geomType === 'Polygon') {
-                    coordinates = lonLatGeometry.getCoordinates();
-                } else if (geomType === 'MultiPolygon') {
-                    coordinates = lonLatGeometry.getCoordinates();
-                } else {
-                    coordinates = [];
-                }
+                const geojsonGeometry = toGeoJsonGeometry(geometry);
+                // 不支持的几何直接跳过，绝不兜底成 {type:'Point', coordinates:[]}
+                if (!geojsonGeometry) return;
 
                 geojsonFeatures.push({
                     type: 'Feature',
@@ -131,25 +119,28 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
                         ...stripGeometryFromProperties(feature),
                         ID: featureId,
                         名称: name,
-                        几何类型: geomType || '未知',
+                        几何类型: geojsonGeometry.type,
                         坐标系: currentCrs,
                     },
-                    geometry: {
-                        type: geomType || 'Point',
-                        coordinates: coordinates,
-                    },
+                    geometry: geojsonGeometry,
                 });
             });
 
+            if (!geojsonFeatures.length) {
+                message.warning('图层中没有可导出的有效几何');
+                return;
+            }
+
+            // 根对象只保留 RFC 7946 定义的 type / features（bbox 可选）。
+            // 原实现额外写了 metadata（crs/sourceLayerId/featureCount/generatedAt）：
+            // §6.1 虽把它算作 foreign member 并要求解析器忽略，但 Esri 的 GeoJSON 解析器
+            // 对根级非核心成员不容忍（同类已知案例：遗留的 crs 成员会让
+            // FeatureCollection.fromJson 失败），GDAL / QGIS 则静默忽略。
+            // 注意：这属于规范合规 + 防御性修正。实测 ArcGIS Pro 的「Add data」失败另有原因 ——
+            // 该入口本身不读 GeoJSON（须走 JSON To Features），去掉 metadata 并不能单独解决。
+            // 坐标系信息已逐要素写在 `坐标系` 属性里，溯源信息由文件名承载。
             const geojson = {
                 type: 'FeatureCollection',
-                metadata: {
-                    crs: currentCrs,
-                    sourceLayerId: layerData.id,
-                    sourceLayerName: layerData.name,
-                    featureCount: geojsonFeatures.length,
-                    generatedAt: new Date().toISOString(),
-                },
                 features: geojsonFeatures,
             };
 
@@ -273,4 +264,4 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
             `已导出 ${exportRows.length} 条折点记录（${format.toUpperCase()} / ${currentCrs.toUpperCase()} / ${formatBytes(fileSize)}）`,
         );
     };
-}
+}

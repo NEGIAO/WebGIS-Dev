@@ -186,7 +186,13 @@
                 v-show="activeTab === 'weather'"
                 class="toolbox-content weather-tab-content"
             >
-                <WeatherChartPanel v-if="loadedTabs.has('weather') && shouldLoadWeather" />
+                <WeatherChartPanel
+                    v-if="loadedTabs.has('weather') && shouldLoadWeather"
+                    :start-weather-point-pick="startWeatherPointPick"
+                    :cancel-weather-point-pick="cancelWeatherPointPick"
+                    :clear-weather-pick-marker="clearWeatherPickMarker"
+                    @close="$emit('switch-tab', 'info')"
+                />
             </div>
 
             <!-- 模式 8: 热点新闻 -->
@@ -212,13 +218,35 @@
                     </button>
                 </div>
 
-                <!-- 加载状态 -->
+                <!-- 加载骨架（V3.7.25）：复刻新闻卡结构 —— 序号方块 + 两行标题 + 时间胶囊。
+                     相比原「圆点 + 一行文字」，加载完成后列表高度基本不变，
+                     25 条内容不会一次性把面板撑开，消除首屏跳动。 -->
                 <div
                     v-if="newsLoading"
-                    class="news-loading"
+                    class="news-list"
+                    role="status"
+                    aria-busy="true"
+                    :aria-label="t('shell.loadingNews')"
                 >
-                    <div class="loading-dot-pulse"></div>
-                    <span>{{ t('shell.loadingNews') }}</span>
+                    <div
+                        v-for="i in 8"
+                        :key="`news-sk-${i}`"
+                        class="news-skeleton-item"
+                        aria-hidden="true"
+                    >
+                        <span class="sk news-sk-rank"></span>
+                        <div class="news-sk-body">
+                            <span
+                                class="sk sk-line"
+                                :style="{ width: i % 3 === 0 ? '74%' : '94%' }"
+                            ></span>
+                            <span
+                                class="sk sk-line-sm"
+                                :style="{ width: i % 2 ? '56%' : '80%' }"
+                            ></span>
+                        </div>
+                        <span class="sk news-sk-score"></span>
+                    </div>
                 </div>
 
                 <!-- 新闻列表 -->
@@ -621,24 +649,36 @@
     font-weight: 600;
 }
 
-.news-loading {
+/* 新闻骨架（V3.7.25）：与 .news-card 同一套间距（12px gap / 10px 8px 内边距），
+   保证骨架 → 真列表的高度切换不产生位移。基元样式见 assets/skeleton.css */
+.news-skeleton-item {
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    align-items: flex-start;
     gap: 12px;
-    padding: 40px 16px;
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-    font-size: 12px;
+    padding: 10px 8px;
 }
 
-.loading-dot-pulse {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--brand-primary);
-    animation: dotPulse 1.2s ease-out infinite;
+.news-sk-rank {
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+}
+
+.news-sk-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-top: 3px;
+}
+
+/* 时间胶囊：对齐 .score-value 的 10px 字号 + 2px 8px 内边距所占的宽度 */
+.news-sk-score {
+    width: 42px;
+    height: 16px;
+    border-radius: 10px;
+    flex: none;
 }
 
 /* 波纹改用品牌色：原起点 #0dcd4a / rgba(5,165,59,.6) 是硬编码绿，

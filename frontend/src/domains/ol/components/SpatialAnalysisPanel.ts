@@ -1,6 +1,6 @@
 /**
  * 功能名称：空间分析面板（缓冲区 / 叠加 / 凸包 / 泰森多边形 / 聚合 / 多环 / 简化 / 渔网）
- * 日    期：2026/11/13（范式化改造）
+ * 日    期：2026/11/13（范式化改造）· 2026/12/08（横向工具轨 + 行内参数 + 底部动作栏重构）
  * 说    明：工具切换 + 参数表单 + 可运行判定 + 结果提示；分析计算全部经 emit 上抛。
  */
 import { computed, defineComponent, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
@@ -13,8 +13,10 @@ import {
 	Grid3x3,
 	Info,
 	LayoutGrid,
+	MousePointerClick,
 	Network,
 	Play,
+	Shapes,
 	Shrink,
 	Target,
 	X,
@@ -46,8 +48,10 @@ export default defineComponent({
 		Grid3x3,
 		Info,
 		LayoutGrid,
+		MousePointerClick,
 		Network,
 		Play,
+		Shapes,
 		Shrink,
 		Target,
 		X,
@@ -77,6 +81,8 @@ export class Instance {
 	// ── 空间聚合 ──
 	public gridType = ref('grid');
 	public gridSize = ref(500);
+
+	// ── 范围（空间聚合 / 渔网共用：切换工具不必重新框选）──
 	public bboxMinLon = ref<any>(null);
 	public bboxMinLat = ref<any>(null);
 	public bboxMaxLon = ref<any>(null);
@@ -89,10 +95,6 @@ export class Instance {
 	public simplifyTolerance = ref(100);
 
 	// ── 渔网分析 ──
-	public fishnetMinLon = ref<any>(null);
-	public fishnetMinLat = ref<any>(null);
-	public fishnetMaxLon = ref<any>(null);
-	public fishnetMaxLat = ref<any>(null);
 	public fishnetGridSize = ref<any>(null);
 	public fishnetGeometryType = ref('polygon');
 	public fishnetCreatePoints = ref(false);
@@ -112,17 +114,34 @@ export class Instance {
 
 	//#region 派生
 
-	/** 分析工具列表：label/description 随语言切换 */
+	/** 分析工具列表：label / short / description 随语言切换；瓦片只放 short，全名与说明在参数区顶部 */
 	public analysisTools = computed(() => [
-		{ id: 'buffer', label: this.t('spatial.tools.buffer'), description: this.t('spatial.tools.bufferDesc'), icon: CircleDot, color: '#1890ff' },
-		{ id: 'overlay', label: this.t('spatial.tools.overlay'), description: this.t('spatial.tools.overlayDesc'), icon: Combine, color: '#52c41a' },
-		{ id: 'convexHull', label: this.t('spatial.tools.convexHull'), description: this.t('spatial.tools.convexHullDesc'), icon: BoxSelect, color: '#fa8c16' },
-		{ id: 'voronoi', label: this.t('spatial.tools.voronoi'), description: this.t('spatial.tools.voronoiDesc'), icon: Network, color: '#722ed1' },
-		{ id: 'aggregation', label: this.t('spatial.tools.aggregate'), description: this.t('spatial.tools.aggregateDesc'), icon: LayoutGrid, color: '#13c2c2' },
-		{ id: 'multiRingBuffer', label: this.t('spatial.tools.multiRing'), description: this.t('spatial.tools.multiRingDesc'), icon: Target, color: '#eb2f96' },
-		{ id: 'simplify', label: this.t('spatial.tools.simplify'), description: this.t('spatial.tools.simplifyDesc'), icon: Shrink, color: '#faad14' },
-		{ id: 'fishnet', label: this.t('spatial.tools.fishnet'), description: this.t('spatial.tools.fishnetDesc'), icon: Grid3x3, color: '#8b5cf6' },
+		{ id: 'buffer', label: this.t('spatial.tools.buffer'), short: this.t('spatial.toolsShort.buffer'), description: this.t('spatial.tools.bufferDesc'), icon: CircleDot },
+		{ id: 'overlay', label: this.t('spatial.tools.overlay'), short: this.t('spatial.toolsShort.overlay'), description: this.t('spatial.tools.overlayDesc'), icon: Combine },
+		{ id: 'convexHull', label: this.t('spatial.tools.convexHull'), short: this.t('spatial.toolsShort.convexHull'), description: this.t('spatial.tools.convexHullDesc'), icon: BoxSelect },
+		{ id: 'voronoi', label: this.t('spatial.tools.voronoi'), short: this.t('spatial.toolsShort.voronoi'), description: this.t('spatial.tools.voronoiDesc'), icon: Network },
+		{ id: 'aggregation', label: this.t('spatial.tools.aggregate'), short: this.t('spatial.toolsShort.aggregate'), description: this.t('spatial.tools.aggregateDesc'), icon: LayoutGrid },
+		{ id: 'multiRingBuffer', label: this.t('spatial.tools.multiRing'), short: this.t('spatial.toolsShort.multiRing'), description: this.t('spatial.tools.multiRingDesc'), icon: Target },
+		{ id: 'simplify', label: this.t('spatial.tools.simplify'), short: this.t('spatial.toolsShort.simplify'), description: this.t('spatial.tools.simplifyDesc'), icon: Shrink },
+		{ id: 'fishnet', label: this.t('spatial.tools.fishnet'), short: this.t('spatial.toolsShort.fishnet'), description: this.t('spatial.tools.fishnetDesc'), icon: Grid3x3 },
 	]);
+
+	/** 当前工具元信息（全名 + 说明），未选工具时回落到首项，模板在 v-else 分支内使用 */
+	public activeToolMeta = computed(() => {
+		const tools = this.analysisTools.value;
+		return tools.find((tool) => tool.id === this.activeTool.value) ?? tools[0];
+	});
+
+	/** 六个工具共用同一个「目标图层」下拉（叠加用 A/B，渔网不需要） */
+	public needsTargetLayer = computed(() =>
+		['buffer', 'convexHull', 'voronoi', 'aggregation', 'multiRingBuffer', 'simplify'].includes(this.activeTool.value)
+	);
+
+	/** 空间聚合 / 渔网共用同一份范围与同一个框选器 */
+	public needsBbox = computed(() => ['aggregation', 'fishnet'].includes(this.activeTool.value));
+
+	/** 点要素类工具（泰森 / 聚合）在「目标图层」标签下补一行约束 */
+	public pointOnly = computed(() => ['voronoi', 'aggregation'].includes(this.activeTool.value));
 
 	public overlayModes = computed(() => [
 		{ id: 'intersection', label: this.t('spatial.modes.intersection') },
@@ -152,12 +171,35 @@ export class Instance {
 
 	public canRunFishnet = computed(
 		() =>
-			this.isValidBboxVal(this.fishnetMinLon.value) &&
-			this.isValidBboxVal(this.fishnetMinLat.value) &&
-			this.isValidBboxVal(this.fishnetMaxLon.value) &&
-			this.isValidBboxVal(this.fishnetMaxLat.value) &&
+			this.isValidBboxVal(this.bboxMinLon.value) &&
+			this.isValidBboxVal(this.bboxMinLat.value) &&
+			this.isValidBboxVal(this.bboxMaxLon.value) &&
+			this.isValidBboxVal(this.bboxMaxLat.value) &&
 			(this.fishnetGridSize.value as number) > 0
 	);
+
+	/** 底部主操作的可用态：按当前工具派发到各自的判定 */
+	public canRunActive = computed(() => {
+		switch (this.activeTool.value) {
+			case 'buffer':
+				return this.canRun.value;
+			case 'overlay':
+				return this.canRunOverlay.value;
+			case 'convexHull':
+			case 'voronoi':
+				return Boolean(this.targetLayerId.value);
+			case 'aggregation':
+				return this.canRunAggregation.value;
+			case 'multiRingBuffer':
+				return this.canRunMultiRing.value;
+			case 'simplify':
+				return this.canRunSimplify.value;
+			case 'fishnet':
+				return this.canRunFishnet.value;
+			default:
+				return false;
+		}
+	});
 
 	//#endregion
 
@@ -171,6 +213,30 @@ export class Instance {
 	public selectTool = (id: string) => {
 		this.activeTool.value = this.activeTool.value === id ? '' : id;
 		this.resultMessage.value = '';
+	};
+
+	/** 底部主操作：按当前工具派发，模板只有一个执行入口 */
+	public runActive = () => {
+		switch (this.activeTool.value) {
+			case 'buffer':
+				return this.runBuffer();
+			case 'overlay':
+				return this.runOverlay();
+			case 'convexHull':
+				return this.runConvexHull();
+			case 'voronoi':
+				return this.runVoronoi();
+			case 'aggregation':
+				return this.runAggregation();
+			case 'multiRingBuffer':
+				return this.runMultiRingBuffer();
+			case 'simplify':
+				return this.runSimplify();
+			case 'fishnet':
+				return this.runFishnet();
+			default:
+				return undefined;
+		}
 	};
 
 	public runBuffer = () => {
@@ -245,7 +311,7 @@ export class Instance {
 		if (!this.canRunFishnet.value) return;
 		this.emit('analysis', {
 			type: 'fishnet',
-			bbox: [this.fishnetMinLon.value, this.fishnetMinLat.value, this.fishnetMaxLon.value, this.fishnetMaxLat.value],
+			bbox: [this.bboxMinLon.value, this.bboxMinLat.value, this.bboxMaxLon.value, this.bboxMaxLat.value],
 			gridSizeMeters: this.fishnetGridSize.value,
 			geometryType: this.fishnetGeometryType.value,
 			createCenterPoints: this.fishnetCreatePoints.value,
@@ -266,24 +332,8 @@ export class Instance {
 
 	//#region BBox 填充
 
-	/** 渔网：从 ExtentPicker 接收 [minLon, minLat, maxLon, maxLat] */
-	public fillFishnetBbox = ({ extent }: any) => {
-		if (extent?.length !== 4) return;
-		this.fishnetMinLon.value = formatCoordinateValue(extent[0]);
-		this.fishnetMinLat.value = formatCoordinateValue(extent[1]);
-		this.fishnetMaxLon.value = formatCoordinateValue(extent[2]);
-		this.fishnetMaxLat.value = formatCoordinateValue(extent[3]);
-	};
-
-	public clearFishnetBbox = () => {
-		this.fishnetMinLon.value = null;
-		this.fishnetMinLat.value = null;
-		this.fishnetMaxLon.value = null;
-		this.fishnetMaxLat.value = null;
-	};
-
-	/** 空间聚合：从 ExtentPicker 接收 [minLon, minLat, maxLon, maxLat] */
-	public fillAggregationBbox = ({ extent }: any) => {
+	/** 从 ExtentPicker 接收 [minLon, minLat, maxLon, maxLat]（空间聚合 / 渔网共用） */
+	public fillBbox = ({ extent }: any) => {
 		if (extent?.length !== 4) return;
 		this.bboxMinLon.value = formatCoordinateValue(extent[0]);
 		this.bboxMinLat.value = formatCoordinateValue(extent[1]);
@@ -291,7 +341,7 @@ export class Instance {
 		this.bboxMaxLat.value = formatCoordinateValue(extent[3]);
 	};
 
-	public clearAggregationBbox = () => {
+	public clearBbox = () => {
 		this.bboxMinLon.value = null;
 		this.bboxMinLat.value = null;
 		this.bboxMaxLon.value = null;
