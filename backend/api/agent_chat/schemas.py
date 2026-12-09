@@ -11,6 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # _history.content_ 仍保持 8000，避免把系统指令伪装成用户消息。
 MAX_AGENT_SYSTEM_PROMPT_CHARS = 16000
 
+# V3.7.25：流式模式三态。stream 是传输层参数而非模型能力，故以「用户显式覆盖 +
+# auto 运行时判定」取代硬编码 stream=True。非法值由后端归一化为 auto。
+STREAM_MODE_LITERAL = Literal["auto", "on", "off"]
+
 
 class AgentChatHistoryItem(BaseModel):
     role: str = Field(..., pattern="^(user|assistant|tool)$")
@@ -151,6 +155,8 @@ class AgentChatRequest(BaseModel):
     tools: Optional[List[Dict[str, Any]]] = Field(default=None, description="Function Calling 工具声明（OpenAI 格式）")
     # tool_choice 支持字符串 ("auto"/"none"/"required") 或对象 ({"type":"function","function":{"name":"xxx"}})
     tool_choice: Optional[Union[str, Dict[str, Any]]] = Field(default=None, description="工具选择策略")
+    # V3.7.25：流式模式（auto 运行时判定 / on 强制流式 / off 强制非流式）
+    stream_mode: Optional[STREAM_MODE_LITERAL] = Field(default=None, description="流式模式")
 
 
 class AgentChatProxyRequest(BaseModel):
@@ -170,6 +176,8 @@ class AgentChatProxyRequest(BaseModel):
     extra_body: Optional[Dict[str, Any]] = Field(default=None, description="上游请求体附加字段")
     tools: Optional[List[Dict[str, Any]]] = Field(default=None, description="Function Calling 工具声明（OpenAI 格式）")
     tool_choice: Optional[Union[str, Dict[str, Any]]] = Field(default=None, description="工具选择策略")
+    # V3.7.25：流式模式（auto 运行时判定 / on 强制流式 / off 强制非流式）
+    stream_mode: Optional[STREAM_MODE_LITERAL] = Field(default=None, description="流式模式")
 
 
 class AgentConfigUpdateRequest(BaseModel):
@@ -182,6 +190,8 @@ class AgentConfigUpdateRequest(BaseModel):
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     top_p: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     extra_body: Optional[Dict[str, Any]] = Field(default=None, description="上游请求体附加字段")
+    # V3.7.25：管理员侧流式默认值（用户偏好为 default 时继承此值）
+    stream_mode: Optional[STREAM_MODE_LITERAL] = Field(default=None, description="管理员流式默认值")
 
 
 class AgentUserConfigUpdateRequest(BaseModel):

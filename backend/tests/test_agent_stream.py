@@ -18,11 +18,16 @@ from api.agent_chat.upstream import (  # noqa: E402
     _ip_location_cache_get,
     _ip_location_cache_put,
     _merge_stream_tool_calls,
+    _one_shot_has_output,
+    _one_shot_payload_to_events,
+    _parse_non_sse_payload,
+    _sanitize_extra_body,
     _sanitize_temperature,
     _sse_event,
     _stream_extract_delta,
     _stream_extract_reasoning,
     _stream_has_reasoning,
+    normalize_stream_mode,
 )
 
 
@@ -192,6 +197,7 @@ class _FakeAsyncClient:
     """按 plan 顺序返回响应或抛出异常；记录每次 stream() 的 URL。"""
 
     calls = []
+    payloads = []
     plan = []
 
     def __init__(self, **kwargs):
@@ -205,6 +211,7 @@ class _FakeAsyncClient:
 
     def stream(self, method, url, **kwargs):
         _FakeAsyncClient.calls.append(url)
+        _FakeAsyncClient.payloads.append(kwargs.get("json"))
         entry = _FakeAsyncClient.plan.pop(0) if _FakeAsyncClient.plan else _FakeResponse()
         if isinstance(entry, Exception):
             raise entry
@@ -368,6 +375,314 @@ class ReasoningStreamingTests(unittest.TestCase):
         self.assertEqual(final["reply"], "正文")
         types = [p if p == "[DONE]" else p.get("type") for p in out]
         self.assertEqual(types[-1], "[DONE]")
+
+
+class StreamModePolicyTests(unittest.TestCase):
+    """V3.7.25：流式模式三态归一 + 运行时非 SSE 降级判定。"""
+
+    def test_normalize_stream_mode(self):
+        self.assertEqual(normalize_stream_mode("auto"), "auto")
+        self.assertEqual(normalize_stream_mode("ON"), "on")
+        self.assertEqual(normalize_stream_mode(" off "), "off")
+        self.assertEqual(normalize_stream_mode(None), "auto")
+        self.assertEqual(normalize_stream_mode("bogus"), "auto")
+        self.assertEqual(normalize_stream_mode(123), "auto")
+
+    def test_parse_non_sse_payload_one_shot(self):
+        payload = {"choices": [{"message": {"role": "assistant", "content": "你好"}}]}
+        line = json.dumps(payload, ensure_ascii=False)
+        self.assertEqual(_parse_non_sse_payload([line]), payload)
+        self.assertEqual(_parse_non_sse_payload(["{", '"choices": [{"message": {}}]', "}"]),
+                         {"choices": [{"message": {}}]})
+
+    def test_parse_non_sse_payload_rejects_delta_and_junk(self):
+        # 增量块（delta）不得判为非 SSE，避免误伤正常流
+        delta_chunk = json.dumps({"choices": [{"delta": {"content": "hi"}}]})
+        self.assertIsNone(_parse_non_sse_payload([delta_chunk]))
+        self.assertIsNone(_parse_non_sse_payload(["not-json"]))
+        self.assertIsNone(_parse_non_sse_payload([]))
+        self.assertIsNone(_parse_non_sse_payload([json.dumps({"choices": []})]))
+
+    def test_one_shot_events_shape(self):
+        payload = {
+            "model": "meta/muse-ember-1.1:free",
+            "choices": [{"message": {"role": "assistant", "reasoning_content": "让我想想", "content": "答案"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }
+        events = _one_shot_payload_to_events(payload, "fallback-model")
+        self.assertEqual([e["type"] for e in events], ["reasoning", "delta", "final"])
+        self.assertEqual(events[0]["delta"], "让我想想")
+        self.assertEqual(events[1]["delta"], "答案")
+        final = events[2]
+        self.assertEqual(final["reply"], "答案")
+        self.assertEqual(final["reasoning"], "让我想想")
+        self.assertEqual(final["rawData"]["usage"], {"prompt_tokens": 10, "completion_tokens": 5})
+        self.assertNotIn("tool_calls", final["rawData"])  # 空工具 call 不得无中生有
+
+    def test_one_shot_has_output_guard(self):
+        """降级路径的产出判据：正文 / 思考 / 工具调用任一存在才算有产出。"""
+        content = _one_shot_payload_to_events({"choices": [{"message": {"content": "答案"}}]}, "m")
+        self.assertTrue(_one_shot_has_output(content))
+
+        empty = _one_shot_payload_to_events(
+            {"choices": [{"finish_reason": "length", "message": {"content": ""}}]}, "m"
+        )
+        self.assertFalse(_one_shot_has_output(empty))
+
+        tool_only = _one_shot_payload_to_events({
+            "choices": [{"message": {"content": "", "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}},
+            ]}}],
+        }, "m")
+        self.assertTrue(_one_shot_has_output(tool_only))
+
+
+class NonSseModeRegressionTests(unittest.TestCase):
+    """CR 修复回归：上游忽略 stream 返回一次性 JSON 时，auto 降级 / on 报错，两者都不得重复请求。"""
+
+    NON_SSE_LINE = json.dumps({
+        "model": "m1",
+        "choices": [{"message": {"role": "assistant", "content": "一次性答案"}}],
+    })
+
+    def _run(self, mode, candidates=("k1", "k2"), line=None):
+        from api.agent_chat import upstream
+
+        _FakeAsyncClient.calls = []
+        _FakeAsyncClient.plan = [_FakeResponse(lines=[line or self.NON_SSE_LINE])]
+
+        async def _collect():
+            events = []
+            gen = upstream._stream_upstream_chat_events(
+                mock.Mock(),
+                base_url="https://upstream.test/v1",
+                api_keys=list(candidates),
+                model="m1",
+                messages=[{"role": "user", "content": "hi"}],
+                timeout_seconds=30,
+                max_tokens=64,
+                temperature=0.2,
+                stream_mode=mode,
+            )
+            async for evt in gen:
+                events.append(evt)
+            return events
+
+        with mock.patch.object(upstream.httpx, "AsyncClient", _FakeAsyncClient):
+            events = asyncio.run(_collect())
+        parsed = []
+        for e in events:
+            body = e[6:].strip() if e.startswith("data: ") else e.strip()
+            parsed.append("[DONE]" if body == "[DONE]" else json.loads(body))
+        return parsed, list(_FakeAsyncClient.calls)
+
+    def test_on_mode_non_sse_errors_once_without_retry(self):
+        # CR-1：原实现 break 穿透到候选轮换，会对同一上游重复请求；修复后应单次请求 + error 即终止
+        events, calls = self._run("on")
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(events[0]["type"], "error")
+        self.assertIn("强制流式", events[0]["message"])
+        self.assertEqual(events[-1], "[DONE]")
+
+    def test_auto_mode_non_sse_falls_back_once_without_retry(self):
+        events, calls = self._run("auto")
+        self.assertEqual(len(calls), 1, calls)
+        final = next(e for e in events if isinstance(e, dict) and e.get("type") == "final")
+        self.assertEqual(final["stream_fallback"], "non_sse")
+        self.assertEqual(final["reply"], "一次性答案")
+        self.assertEqual(events[-1], "[DONE]")
+
+    def test_auto_mode_zero_content_one_shot_reports_cause(self):
+        """CR-2：一次性响应零正文（推理耗尽 max_tokens）不得发出空 final，
+        应报出可自诊断的原因摘要，避免前端只得到空气泡。"""
+        zero_line = json.dumps({
+            "model": "m1",
+            "choices": [{"finish_reason": "length", "message": {"role": "assistant", "content": ""}}],
+            "usage": {"completion_tokens": 64},
+        })
+        events, calls = self._run("auto", line=zero_line)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(events[0]["type"], "error")
+        self.assertIn("max_tokens", events[0]["message"])
+        self.assertFalse(any(isinstance(e, dict) and e.get("type") == "final" for e in events))
+        self.assertEqual(events[-1], "[DONE]")
+
+
+class ReasoningKeyNormalizationTests(unittest.TestCase):
+    """V3.7.25：三种思考字段名统一识别（SSOT 字段表）。"""
+
+    def test_all_three_keys_detected(self):
+        for key in ("reasoning_content", "reasoning", "thinking"):
+            chunk = {"choices": [{"delta": {key: "思考"}}]}
+            self.assertTrue(_stream_has_reasoning(chunk), key)
+            self.assertEqual(_stream_extract_reasoning(chunk), "思考", key)
+
+    def test_precedence_and_non_string(self):
+        chunk = {"choices": [{"delta": {"reasoning": "次选", "thinking": "首选"}}]}
+        # SSOT 顺序：reasoning_content > reasoning > thinking
+        self.assertEqual(_stream_extract_reasoning(chunk), "次选")
+        self.assertFalse(_stream_has_reasoning(
+            {"choices": [{"delta": {"reasoning_content": 123}}]}
+        ))
+
+
+class ThinkingExtraBodyPassthroughTests(unittest.TestCase):
+    """V3.7.25：三种代理模式共用同一套逻辑，思考参数按配置原样透传，不做 URL 方言分流。"""
+
+    def test_nested_config_passthrough(self):
+        raw = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_budget": 16384}
+        self.assertEqual(_sanitize_extra_body(raw), raw)
+
+    def test_top_level_config_passthrough(self):
+        self.assertEqual(_sanitize_extra_body({"enable_thinking": True}), {"enable_thinking": True})
+
+    def test_top_level_false_passthrough(self):
+        self.assertEqual(_sanitize_extra_body({"enable_thinking": False}), {"enable_thinking": False})
+
+    def test_custom_and_nested_keys_preserved(self):
+        raw = {"custom_field": "value", "chat_template_kwargs": {"enable_thinking": False, "clear_thinking": False}}
+        self.assertEqual(_sanitize_extra_body(raw), raw)
+
+    def test_mixed_shapes_passthrough(self):
+        raw = {"chat_template_kwargs": {"enable_thinking": True}, "enable_thinking": False, "reasoning_budget": 100}
+        self.assertEqual(_sanitize_extra_body(raw), raw)
+
+    def test_invalid_keys_dropped(self):
+        raw = {"reasoning_budge": 1, "budget_tokens": 2, "thinking": {}, "output_config": {}, "safe": 1}
+        self.assertEqual(_sanitize_extra_body(raw), {"safe": 1})
+
+    def test_non_dict_returns_empty(self):
+        self.assertEqual(_sanitize_extra_body(None), {})
+        self.assertEqual(_sanitize_extra_body("not-a-dict"), {})
+
+    def test_stream_payload_preserves_config_shape(self):
+        """流式端点：NVIDIA 嵌套配置原样进 payload，不改写、不提升顶层。"""
+        from api.agent_chat import upstream
+
+        _FakeAsyncClient.calls = []
+        _FakeAsyncClient.payloads = []
+        _FakeAsyncClient.plan = [_FakeResponse(lines=SUCCESS_LINES)]
+
+        async def _collect():
+            gen = upstream._stream_upstream_chat_events(
+                mock.Mock(),
+                base_url="https://integrate.api.nvidia.com/v1",
+                api_keys=["test-key"],
+                model="nvidia/nemotron-3.5-bolt-e4b",
+                messages=[{"role": "user", "content": "hi"}],
+                timeout_seconds=30,
+                max_tokens=64,
+                temperature=0.2,
+                extra_body={"chat_template_kwargs": {"enable_thinking": True}, "reasoning_budget": 16384},
+            )
+            async for _ in gen:
+                pass
+
+        with mock.patch.object(upstream.httpx, "AsyncClient", _FakeAsyncClient):
+            asyncio.run(_collect())
+
+        self.assertTrue(_FakeAsyncClient.payloads)
+        payload = _FakeAsyncClient.payloads[0]
+        self.assertEqual(payload.get("chat_template_kwargs"), {"enable_thinking": True})
+        self.assertEqual(payload.get("reasoning_budget"), 16384)
+        self.assertNotIn("enable_thinking", payload)
+
+    def test_stream_payload_preserves_top_level_shape(self):
+        """同一个端点换成顶层 enable_thinking 配置也原样进 payload（配置可随时切换）。"""
+        from api.agent_chat import upstream
+
+        _FakeAsyncClient.calls = []
+        _FakeAsyncClient.payloads = []
+        _FakeAsyncClient.plan = [_FakeResponse(lines=SUCCESS_LINES)]
+
+        async def _collect():
+            gen = upstream._stream_upstream_chat_events(
+                mock.Mock(),
+                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                api_keys=["test-key"],
+                model="qwen3-max",
+                messages=[{"role": "user", "content": "hi"}],
+                timeout_seconds=30,
+                max_tokens=64,
+                temperature=0.2,
+                extra_body={"enable_thinking": True},
+            )
+            async for _ in gen:
+                pass
+
+        with mock.patch.object(upstream.httpx, "AsyncClient", _FakeAsyncClient):
+            asyncio.run(_collect())
+
+        self.assertTrue(_FakeAsyncClient.payloads)
+        payload = _FakeAsyncClient.payloads[0]
+        self.assertEqual(payload.get("enable_thinking"), True)
+        self.assertNotIn("chat_template_kwargs", payload)
+
+
+class FinalUsageTopLevelTests(unittest.TestCase):
+    """V3.7.25 T16：final 事件必须带顶层 usage。
+
+    回归背景：`routes.agent_chat_completions_stream` 按 `evt_data.get("usage")`（顶层）折算配额，
+    而上游此前只把 usage 放在 `rawData.usage` 内 → 恒得 {} → total_tokens=0 → 流式一律只扣
+    最低 1 额度，与「按流式累计 usage 折算」的注释语义不符。两条产出路径（正常 SSE 与非 SSE
+    降级）都必须补发顶层 usage。
+    """
+
+    def test_stream_final_carries_top_level_usage(self):
+        from api.agent_chat import upstream
+
+        _FakeAsyncClient.calls = []
+        _FakeAsyncClient.plan = [_FakeResponse(lines=[
+            'data: {"choices":[{"delta":{"content":"hello"}}]}',
+            'data: {"choices":[{"delta":{}}],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}',
+            "data: [DONE]",
+        ])]
+
+        async def _collect():
+            events = []
+            gen = upstream._stream_upstream_chat_events(
+                mock.Mock(),
+                base_url="https://upstream.test/v1",
+                api_keys=["k1"],
+                model="m1",
+                messages=[{"role": "user", "content": "hi"}],
+                timeout_seconds=30,
+                max_tokens=64,
+                temperature=0.2,
+            )
+            async for evt in gen:
+                events.append(evt)
+            return events
+
+        with mock.patch.object(upstream.httpx, "AsyncClient", _FakeAsyncClient):
+            events = asyncio.run(_collect())
+
+        parsed = [
+            json.loads(e[6:].strip())
+            for e in events
+            if e.startswith("data: ") and e[6:].strip() != "[DONE]"
+        ]
+        final = next(p for p in parsed if p.get("type") == "final")
+        self.assertEqual(final["usage"], {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18})
+        # 顶层与 rawData 内保持同源，避免两处口径再次分叉
+        self.assertEqual(final["rawData"]["usage"], final["usage"])
+
+    def test_one_shot_final_carries_top_level_usage(self):
+        payload = {
+            "model": "m1",
+            "choices": [{"message": {"role": "assistant", "content": "答案"}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+        }
+        events = _one_shot_payload_to_events(payload, "fallback-model")
+        final = events[-1]
+        self.assertEqual(final["type"], "final")
+        self.assertEqual(final["usage"], {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7})
+        self.assertEqual(final["rawData"]["usage"], final["usage"])
+
+    def test_usage_absent_stays_none(self):
+        """上游不给 usage 时顶层为 None，由路由兜底成 {} → 按最低 1 额度计费，不得抛错。"""
+        events = _one_shot_payload_to_events({"choices": [{"message": {"content": "x"}}]}, "m")
+        self.assertIsNone(events[-1]["usage"])
 
 
 if __name__ == "__main__":

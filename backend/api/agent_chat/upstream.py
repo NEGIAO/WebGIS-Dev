@@ -16,31 +16,68 @@ from .constants import DEFAULT_AGENT_SYSTEM_PROMPT, logger
 from .schemas import AgentChatHistoryItem
 
 
-# OpenAI-compatible /chat/completions providers differ on reasoning/thinking fields.
-# These keys are easy to leave in stale admin/user extra_body configs and some
-# upstreams reject the whole request with "Unsupported parameter(s)".
-UNSUPPORTED_EXTRA_BODY_KEYS = {
+# 三种代理模式（默认 AI / 后端代理 / 个人 Key）共用同一套请求逻辑，只差 base_url /
+# api_key / model 三个从 db 读取的参数。思考开关（chat_template_kwargs / reasoning_budget /
+# enable_thinking）的形状由配置本身决定、随时可切换，上游按自己支持的形状接收；
+# 后端不做任何按 URL / 模型名的方言判定或形状改写，只做原样透传。
+# 这里仅丢弃历史上确认无语义、必然导致 400 的脏字段（含拼写错误）。
+INVALID_EXTRA_BODY_KEYS = {
     "reasoning_budge",  # common typo seen in upstream validation errors
-    "reasoning_budget",
     "budget_tokens",
     "thinking",
     "output_config",
-    "chat_template_kwargs",
 }
+
+# V3.7.25：思考字段归一化 SSOT。OpenAI 兼容上游对推理 token 的字段名无统一标准：
+# reasoning_content（阿里云 MaaS）/ reasoning（DeepSeek 官方、OpenRouter 归一化后）
+# / thinking（部分中转网关）。三处判定（诊断计数、增量透传、空响应归因）共用本表，
+# 避免新增一种形状时漏改其中一处。
+REASONING_DELTA_KEYS = ("reasoning_content", "reasoning", "thinking")
+
+# V3.7.25：流式模式三态。stream 是传输层参数而非模型能力（OpenRouter 440 个模型的
+# supported_parameters 无一列出 stream），故不存在「模型是否支持流式」的可查字段。
+# auto = 先请求 SSE，若上游 200 但返回一次性 JSON 则同轮降级解析（不换 Key、不二次计费）；
+# on = 强制 SSE，上游非 SSE 时明确报错；off = 前端直接走非流式端点（后端不参与）。
+STREAM_MODES = ("auto", "on", "off")
+
+
+def normalize_stream_mode(value: Any) -> str:
+    """把任意输入归一化为三态流式模式，非法值回落 auto。"""
+    mode = str(value or "").strip().lower()
+    return mode if mode in STREAM_MODES else "auto"
+
+
+def _extract_reasoning_from_mapping(mapping: Any) -> str:
+    """从 delta/message 映射中按 SSOT 字段表取思考文本，取首个非空字符串。"""
+    if not isinstance(mapping, dict):
+        return ""
+    for key in REASONING_DELTA_KEYS:
+        value = mapping.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
 
 
 def _sanitize_extra_body(extra_body: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Drop provider-specific or unsupported extra_body keys before upstream merge."""
+    """原样透传 extra_body，仅丢弃确认无语义的脏字段。
+
+    三种代理模式共用同一套请求逻辑，思考参数形状完全由管理员/用户配置决定：
+    当前上游是 NVIDIA 就配嵌套 chat_template_kwargs，换成百炼就配顶层 enable_thinking，
+    随时切换、后端不按 URL 猜测也不改写。后端只做两件事：丢掉已知脏键、避免覆盖
+    payload 关键字段（后者在调用点处理）。
+    """
     if not isinstance(extra_body, dict):
         return {}
 
     sanitized: Dict[str, Any] = {}
     dropped_keys: List[str] = []
+
     for raw_key, value in extra_body.items():
         key = str(raw_key or "").strip()
-        if not key or key in UNSUPPORTED_EXTRA_BODY_KEYS:
-            if key:
-                dropped_keys.append(key)
+        if not key:
+            continue
+        if key in INVALID_EXTRA_BODY_KEYS:
+            dropped_keys.append(key)
             continue
         sanitized[key] = value
 
@@ -492,7 +529,7 @@ def describe_empty_upstream(payload: Any) -> str:
             content_repr = f"空字符串(len=0)" if not raw_content else f"len={len(raw_content)}"
         else:
             content_repr = type(raw_content).__name__
-        reasoning = message.get("reasoning_content") or message.get("reasoning")
+        reasoning = _extract_reasoning_from_mapping(message)
         if isinstance(reasoning, str):
             reasoning_len = len(reasoning)
 
@@ -1180,32 +1217,26 @@ def _stream_extract_delta(chunk: Dict[str, Any]) -> str:
         return ""
 
 
-def _stream_has_reasoning(chunk: Dict[str, Any]) -> bool:
-    """V3.7.8：检测流式 chunk 是否携带思考内容（阿里云 qwen/deepseek 等思考型
-    模型把推理 token 放在 delta.reasoning_content 字段，不透传给用户，仅诊断计数）。"""
+def _stream_delta_mapping(chunk: Dict[str, Any]) -> Dict[str, Any]:
+    """取流式 chunk 首个 choice 的 delta 映射；结构不合规时返回空字典。"""
     try:
         choices = chunk.get("choices") or []
         if not choices:
-            return False
-        delta = choices[0].get("delta") or {}
-        rc = delta.get("reasoning_content")
-        return bool(isinstance(rc, str) and rc.strip())
+            return {}
+        delta = choices[0].get("delta")
+        return delta if isinstance(delta, dict) else {}
     except (AttributeError, TypeError):
-        return False
+        return {}
+
+
+def _stream_has_reasoning(chunk: Dict[str, Any]) -> bool:
+    """V3.7.25：检测流式 chunk 是否携带思考增量，字段表统一走 REASONING_DELTA_KEYS。"""
+    return bool(_extract_reasoning_from_mapping(_stream_delta_mapping(chunk)).strip())
 
 
 def _stream_extract_reasoning(chunk: Dict[str, Any]) -> str:
-    """V3.7.8：提取思考型模型的思考增量（兼容 reasoning_content / reasoning 两种字段名，
-    覆盖阿里云 MaaS 与 DeepSeek 官方 API 两种形状）；无思考内容返回空串。"""
-    try:
-        choices = chunk.get("choices") or []
-        if not choices:
-            return ""
-        delta = choices[0].get("delta") or {}
-        rc = delta.get("reasoning_content") or delta.get("reasoning")
-        return str(rc) if isinstance(rc, str) else ""
-    except (AttributeError, TypeError):
-        return ""
+    """V3.7.25：提取思考增量（reasoning_content / reasoning / thinking 三形状，SSOT 见 REASONING_DELTA_KEYS）。"""
+    return _extract_reasoning_from_mapping(_stream_delta_mapping(chunk))
 
 
 def _sanitize_temperature(value) -> float:
@@ -1279,6 +1310,96 @@ def _sse_event(data: Dict[str, Any]) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _parse_non_sse_payload(raw_lines: List[str]) -> Optional[Dict[str, Any]]:
+    """在上游未发任何 data: 帧时，把累积原始行解析为一次性 JSON 响应。
+
+    判定标准：可 json.loads 为 dict，且首个 choice 携带 message（非流式形状），
+    而非 delta（增量形状）。兼容单行紧凑与多行 pretty JSON。无法判定返回 None。
+    """
+    text = "".join(str(line or "") for line in raw_lines).strip()
+    if not text:
+        return None
+    try:
+        payload = json.loads(text)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    inner = _unwrap_chat_envelope(payload)
+    choices = inner.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    if not isinstance(first, dict):
+        return None
+    # 一次性响应带 message；增量块带 delta。只认前者，避免把正常 SSE 误判。
+    return payload if isinstance(first.get("message"), dict) else None
+
+
+def _one_shot_payload_to_events(payload: Dict[str, Any], model: str) -> List[Dict[str, Any]]:
+    """把一次性 JSON 响应合成为与流式同构的 SSE 事件列表（auto 模式降级用）。
+
+    产出顺序：reasoning（如有）→ delta（如有）→ final（含 rawData）；
+    rawData 形状与非流式 _extract_reply_and_tools 消费的结构一致，前端工具链路无感。
+    """
+    inner = _unwrap_chat_envelope(payload) if isinstance(payload, dict) else {}
+    choices = inner.get("choices") if isinstance(inner.get("choices"), list) else []
+    message = {}
+    if choices and isinstance(choices[0], dict):
+        candidate = choices[0].get("message")
+        if isinstance(candidate, dict):
+            message = candidate
+    reply_text = _extract_assistant_reply(payload)
+    reasoning_text = _extract_reasoning_from_mapping(message)
+    tool_calls = _extract_tool_calls(payload)
+
+    events: List[Dict[str, Any]] = []
+    if reasoning_text:
+        events.append({"type": "reasoning", "delta": reasoning_text})
+    if reply_text:
+        events.append({"type": "delta", "delta": reply_text})
+
+    raw_data: Dict[str, Any] = {
+        "choices": [{"message": {"role": "assistant", "content": reply_text, **({"tool_calls": tool_calls} if tool_calls else {})}}],
+        "model": str(inner.get("model") or model),
+        "usage": inner.get("usage") if isinstance(inner.get("usage"), dict) else None,
+    }
+    final_reply, normalized_tool_calls = _extract_reply_and_tools(raw_data)
+    final_event: Dict[str, Any] = {
+        "type": "final",
+        "reply": final_reply,
+        "rawData": {"reply": final_reply, "model": str(inner.get("model") or model), "usage": raw_data["usage"]},
+        "model": str(inner.get("model") or model),
+        # V3.7.25 T16：顶层补 usage——routes.agent_chat_completions_stream 按顶层 usage 折算配额，
+        # 此前只放在 rawData 内导致流式恒扣最低 1 额度（降级路径同样受影响）。
+        "usage": raw_data["usage"],
+    }
+    if normalized_tool_calls:
+        final_event["rawData"]["tool_calls"] = normalized_tool_calls
+    if reasoning_text:
+        final_event["reasoning"] = reasoning_text
+    events.append(final_event)
+    return events
+
+
+def _one_shot_has_output(events: List[Dict[str, Any]]) -> bool:
+    """判定一次性响应合成的事件序列是否含可展示产出（思考 / 正文 / 工具调用）。
+
+    降级路径不能用「事件非空」当产出判据：零正文的响应同样会合成一个 final
+    事件（reply 为空串），照常下发会让前端只得到一个空气泡且看不到成因。
+    """
+    for evt in events:
+        if not isinstance(evt, dict):
+            continue
+        if evt.get("type") in ("delta", "reasoning"):
+            return True
+        if evt.get("type") == "final":
+            raw = evt.get("rawData") if isinstance(evt.get("rawData"), dict) else {}
+            if evt.get("reply") or evt.get("reasoning") or raw.get("tool_calls"):
+                return True
+    return False
+
+
 async def _stream_upstream_chat_events(
     request: Request,
     *,
@@ -1293,11 +1414,11 @@ async def _stream_upstream_chat_events(
     extra_body: Optional[Dict[str, Any]] = None,
     tools: Optional[List[Dict[str, Any]]] = None,
     tool_choice: Optional[str] = None,
+    stream_mode: str = "auto",
 ) -> AsyncGenerator[str, None]:
     """流式调用上游 /chat/completions 并以 SSE 事件帧转发（V3.7.7 批次 E）。
 
     事件协议（data: <json>\n\n）：
-      {"type":"meta","model":...}                        建连成功后首发
       {"type":"delta","delta":"..."}                     内容增量（可多次）
       {"type":"final","reply":...,"rawData":...,"model":...}  终态：rawData 与非流式
                                                           响应结构一致（含拼装后的
@@ -1308,11 +1429,19 @@ async def _stream_upstream_chat_events(
     候选轮换策略：首个 delta 产出前，任一候选失败（HTTP 非 200 / 连接错误 / 零输出）
     即静默切换下一候选；产出首个 delta 后即「锁定」该候选，中途错误以 error 事件
     上报（此时前端已收到部分内容，无法无损换道）。
+
+    V3.7.25 流式模式（stream_mode，见模块顶部 STREAM_MODES）：
+      auto（默认）→ 请求 SSE；若上游 200 但零 data 帧且为一次性 JSON，同轮降级解析
+                    为同构事件（final 附 stream_fallback=non_sse 诊断标记），不换 Key；
+      on          → 恒 SSE，上游非 SSE 时以 error 明确提示切「自动」；
+      off         → 前端直接走非流式端点，本函数不参与。
     """
     candidates = _normalize_key_candidates(api_keys)
     if not candidates:
         yield _sse_event({"type": "error", "message": "Agent key is not configured on backend. Please contact admin."})
         return
+
+    mode = normalize_stream_mode(stream_mode)
 
     normalized_base = str(base_url or "").strip().rstrip("/")
     endpoints = [f"{normalized_base}/chat/completions"]
@@ -1394,10 +1523,13 @@ async def _stream_upstream_chat_events(
                             first_data_preview = ""
                             last_finish_reason = None
                             stream_done = False
+                            non_sse_buffer: List[str] = []  # V3.7.25：上游忽略 stream 时的原始行
                             async for raw_line in resp.aiter_lines():
                                 raw_line_count += 1
                                 line = raw_line.strip()
                                 if not line.startswith("data:"):
+                                    if line:
+                                        non_sse_buffer.append(line)
                                     continue
                                 data_line_count += 1
                                 data_str = line[5:].strip()
@@ -1439,6 +1571,53 @@ async def _stream_upstream_chat_events(
                                     _merge_stream_tool_calls(
                                         tool_acc, choices[0].get("delta", {}).get("tool_calls")
                                     )
+
+                            # V3.7.25：运行时能力判定——上游 200 却零 data 帧时，
+                            # 尝试把原始行解析为一次性 JSON 响应（说明上游忽略 stream:true）。
+                            if data_line_count == 0 and non_sse_buffer and not committed and not emitted_any:
+                                one_shot = _parse_non_sse_payload(non_sse_buffer)
+                                if one_shot is not None:
+                                    if mode == "on":
+                                        message = (
+                                            "上游未返回 SSE 流（忽略了 stream=true），"
+                                            "当前为强制流式模式。请将流式模式改为「自动」或「关闭」。"
+                                        )
+                                        logger.warning("[agent-stream] non-SSE response under mode=on: %s", endpoint)
+                                        # CR 修复：原实现设 stream_locked=True 后 break 只跳出内层
+                                        # aiter_lines 循环，会穿透到下方的候选轮换 continue，导致同一
+                                        # 上游被重复请求。强制流式下非 SSE 属确定性失败，直接产出 error
+                                        # 并终止（换端点/换 Key 都不会改变上游忽略 stream 的事实）。
+                                        yield _sse_event({"type": "error", "message": message})
+                                        yield "data: [DONE]\n\n"
+                                        return
+                                    # auto：同轮降级，合成流式同构事件，不换 Key、不二次计费
+                                    fallback_events = _one_shot_payload_to_events(one_shot, model)
+                                    # V3.7.25：一次性响应也可能零产出（推理模型把 max_tokens 耗尽在
+                                    # 思维链上、或 finish_reason=content_filter）。此时若照常发 final，
+                                    # 前端只得到一个空气泡、看不到成因，故改报可自诊断的原因摘要。
+                                    if not _one_shot_has_output(fallback_events):
+                                        logger.warning(
+                                            "[agent-stream] non-SSE fallback produced no content: %s | %s",
+                                            endpoint, describe_empty_upstream(one_shot),
+                                        )
+                                        yield _sse_event({
+                                            "type": "error",
+                                            "message": describe_empty_upstream(one_shot),
+                                        })
+                                        yield "data: [DONE]\n\n"
+                                        return
+                                    logger.info(
+                                        "[agent-stream] non-SSE fallback applied (mode=auto): %s | preview=%r",
+                                        endpoint, "".join(non_sse_buffer)[:120],
+                                    )
+                                    for fallback_evt in fallback_events:
+                                        # 仅在 final 上附诊断标记，事件序列与正常流式完全同构，前端无感
+                                        if fallback_evt.get("type") == "final":
+                                            fallback_evt["stream_fallback"] = "non_sse"
+                                        yield _sse_event(fallback_evt)
+                                    yield "data: [DONE]\n\n"
+                                    return  # 完整序列已发出，避免穿透到底部重复 final
+
                             if not committed and not tool_acc and not emitted_any:
                                 logger.warning(
                                     "[agent-stream] candidate produced nothing: %s | lines=%d data=%d "
@@ -1517,6 +1696,9 @@ async def _stream_upstream_chat_events(
             "reply": reply_text,
             "rawData": final_data,
             "model": model,
+            # V3.7.25 T16：顶层补 usage（此前只在 rawData 内），否则路由读顶层恒得 {}、
+            # 流式配额恒扣最低 1 额度，与「按实际 usage 折算」的语义不符。
+            "usage": usage_acc,
         }
         if reasoning_parts:
             # V3.7.8：回传权威完整思考文本（前端以 final 为准落定思考块，防增量丢包）

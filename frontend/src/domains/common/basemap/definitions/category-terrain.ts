@@ -474,6 +474,11 @@ const definitions: TileLayerDefinition[] = [
         provider: 'Custom',
         coord: 'WGS84',
         description: 'China Blender · Custom / WGS84',
+        // V3.7.25 T13：该 URL 带河南大学 ArcGIS Enterprise 的 token，**有效期未知**（服务端策略决定）。
+        // 2026-12-09 实测：z=3/x=6/y=3 返回 HTTP 200 · image/png（token 仍有效）。
+        // 失效表现：瓦片静默 404，底图空白且无报错——排查时先在 Network 面板看该图层的 tile 请求状态码。
+        // 处置：① 到 ArcGIS Enterprise 重新签发 token 替换此处；② 或改为经自有后端代理（需新增端点，
+        // 涉及 SSRF 白名单与限频，属独立 L2/L3 任务，本批未做）。切勿在此处写死"永不过期"假设。
         url: 'https://webgis.henu.edu.cn/server/rest/services/Hosted/China_Blender/MapServer/WMTS/tile/1.0.0/China_Blender/default/GoogleMapsCompatible/{z}/{y}/{x}.png?token=0OujBCLUBtGB3OvBGZ_vHDLtmueJyYGj9e7_GMYhuLDO85rlOLVFSOZgYAiJR4c2EvQNeXcFCsqcnK1R6EHRiphMLpA1fyXDYZ3b2pLanNU3cSHOk-ZHu2EIQ28t4t_O98PaPCaB42zTysWi-bHibVr62nprLlTEuk_Uje8teiqB1ZUMUF08vM871LtXphRIEd89vwZeX19g0UNydW1U0gennOwinqO27zDeKV12CYQ.',
         method: 'xyz',
     },

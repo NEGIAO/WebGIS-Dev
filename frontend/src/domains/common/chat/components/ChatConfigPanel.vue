@@ -243,6 +243,21 @@
                     </label>
                 </div>
 
+                <!-- V3.7.25：流式模式（default 跟随管理员配置，用户可覆盖）
+                     V3.7.25 CR：用 ThemedSelect 替代原生 <select>——CheckUiConventions 门禁
+                     统计「原生 <select>」为只降不增的棘轮指标，本批新增会直接导致门禁失败，
+                     且原生下拉在触屏档无法保证 ≥40px 触达区。 -->
+                <label class="cfg-field">
+                    <span class="cfg-label">流式模式</span>
+                    <ThemedSelect
+                        :model-value="config.streamMode"
+                        :options="streamModeOptions"
+                        aria-label="流式模式"
+                        @change="onStreamModeChange"
+                    />
+                    <span class="cfg-hint">{{ config.adminStreamMode === 'off' ? '管理员默认：关闭流式' : '跟随管理员时继承后台设置；选自动时上游不支持 SSE 会无缝降级' }}</span>
+                </label>
+
                 <!-- V3.7.8：Extra Body（高级）——自备端点的思考开关等上游特定参数注入通道 -->
                 <label class="cfg-field">
                     <span class="cfg-label">Extra Body（高级，JSON）</span>
@@ -495,6 +510,9 @@
 .cfg-input.with-icon {
     padding-left: 28px;
 }
+
+/* V3.7.25 CR：原 .cfg-select（原生 <select> 行高对齐）已随控件换成 ThemedSelect 而删除——
+   ThemedSelect 自带主题样式与触屏档 ≥40px 触达区，无需再叠一层。 */
 
 .cfg-input:hover {
     border-color: rgba(var(--brand-primary-rgb), 0.5);

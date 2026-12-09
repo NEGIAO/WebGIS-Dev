@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.24）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.25）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -193,10 +193,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.25** | 2026-12-09 | Agent 流式模式统一规范：纠正「stream 是模型能力」的前提（实为传输层参数），建立「管理员默认（后端 `system_config`）+ 用户覆盖（localStorage v2 四态：跟随管理员 / 自动 / 强制流式 / 关闭）」两层模型；auto 运行时判定上游 SSE，一次性 JSON 同轮降级解析不换 Key、不二次计费；思考字段归一为三形状 SSOT；补齐默认 AI 模式管理员 `agent_extra_body` 读取链路；思考参数按配置原样透传（三种代理模式共用一套逻辑，只差 base_url / key / model）；修复 Stream 死字段、管理员/用户两层割裂与强制流式失败重复请求缺陷 |
 | **V3.7.24** | 2026-12-06 ~ 12-08 | 批次统一：UI 原语层（UiDialog / confirm / 焦点·滚动·关闭 hook）与骨架屏体系落地；工具面板共享 `panel-*` 骨架，建筑抓取 / 罗盘 / 公交驾车 / 天气 / 顶栏功能菜单 / 空间分析六处重构；用户中心（账号浮窗）全 tab 统一到 `uc-*` 共享原语层；天气改地图交互取点并补 429 分流提示与配额锁；GeoJSON 导出收敛为严格 RFC 7946；收口修掉 12 处缺陷 |
 | **V3.7.23** | 2026-12-05 | 天地图 MVT 底图扩展为 5 种主题（同一瓦片源切样式）；修复 HF OAuth 头像相对路径不显示；登录页 dev 管理员凭据提示；管理后台页签恢复随滚动隐藏 |
-| **V3.7.22** | 2026-12-02 | 文档体系重构（根/英文 README + 关联文档纠错）；全站 emoji 改 Lucide 图标；天气图标改组件；用户中心视觉重构与下拉弹层裁切修复 |
-
 ---
 
 ## 📊 项目数据
@@ -264,6 +263,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.24 · 开发中 · 最后更新 2026-12-08</sub>
+<sub>V3.7.25 · 开发中 · 最后更新 2026-12-09</sub>
 
 </div>

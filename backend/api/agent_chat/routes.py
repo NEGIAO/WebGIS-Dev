@@ -72,6 +72,7 @@ from .upstream import (
     _sanitize_history,
     _try_get_location_from_ip_async,
     describe_empty_upstream,
+    normalize_stream_mode,
 )
 from .utils import (
     _model_dump_compat,
@@ -111,6 +112,7 @@ async def get_agent_chat_config(
 
     runtime = await asyncio.to_thread(_resolve_effective_agent_runtime_sync, username)
     quota = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
+    provider = await asyncio.to_thread(_get_agent_provider_config_sync)
 
     return {
         "status": "success",
@@ -135,6 +137,8 @@ async def get_agent_chat_config(
                 "temperature": float(runtime.get("temperature")) if runtime.get("temperature") is not None else DEFAULT_AGENT_TEMPERATURE,
                 "top_p": float(runtime.get("top_p")) if runtime.get("top_p") is not None else DEFAULT_AGENT_TOP_P,
                 "extra_body": runtime.get("extra_body") or DEFAULT_AGENT_EXTRA_BODY,
+                # V3.7.25：管理员流式默认值（用户偏好 default 时继承）
+                "stream_mode": normalize_stream_mode(provider.get("stream_mode")),
             },
         },
     }
@@ -467,7 +471,13 @@ async def agent_chat_default_proxy(
     override_max_tokens = int(payload.override_max_tokens) if payload.override_max_tokens is not None else DEFAULT_AGENT_MAX_TOKENS
     override_temp = float(payload.override_temperature) if payload.override_temperature is not None else DEFAULT_AGENT_TEMPERATURE
     override_top_p = float(payload.override_top_p) if payload.override_top_p is not None else float(DEFAULT_AGENT_TOP_P)
-    override_extra_body = payload.override_extra_body if payload.override_extra_body is not None else DEFAULT_AGENT_EXTRA_BODY
+    # V3.7.25：默认 AI 模式读取管理员配置的 extra_body（思考开关在此），
+    # 旧实现恒用空常量 {}，导致默认 AI 模式思考过程消失。
+    override_extra_body = (
+        payload.override_extra_body
+        if payload.override_extra_body is not None
+        else (default_config.get("extra_body") or DEFAULT_AGENT_EXTRA_BODY)
+    )
 
     history_items = _sanitize_history(payload.history)
 
@@ -600,7 +610,13 @@ async def agent_chat_default_proxy_stream(
     override_max_tokens = int(payload.override_max_tokens) if payload.override_max_tokens is not None else DEFAULT_AGENT_MAX_TOKENS
     override_temp = float(payload.override_temperature) if payload.override_temperature is not None else DEFAULT_AGENT_TEMPERATURE
     override_top_p = float(payload.override_top_p) if payload.override_top_p is not None else float(DEFAULT_AGENT_TOP_P)
-    override_extra_body = payload.override_extra_body if payload.override_extra_body is not None else DEFAULT_AGENT_EXTRA_BODY
+    # V3.7.25：默认 AI 模式读取管理员配置的 extra_body（思考开关在此），
+    # 旧实现恒用空常量 {}，导致默认 AI 模式思考过程消失。
+    override_extra_body = (
+        payload.override_extra_body
+        if payload.override_extra_body is not None
+        else (default_config.get("extra_body") or DEFAULT_AGENT_EXTRA_BODY)
+    )
 
     history_items = _sanitize_history(payload.history)
 
@@ -656,6 +672,7 @@ async def agent_chat_default_proxy_stream(
                 extra_body=override_extra_body,
                 tools=payload.tools,
                 tool_choice=payload.tool_choice or "auto",
+                stream_mode=normalize_stream_mode(payload.stream_mode),
             ):
                 try:
                     if evt.startswith("data:") and evt[5:].strip() not in ("[DONE]", ""):
@@ -751,6 +768,7 @@ async def agent_chat_proxy_stream(
                 extra_body=payload.extra_body,
                 tools=payload.tools,
                 tool_choice=payload.tool_choice,
+                stream_mode=normalize_stream_mode(payload.stream_mode),
             ):
                 try:
                     if evt.startswith("data:") and evt[5:].strip() not in ("[DONE]", ""):
@@ -890,6 +908,7 @@ async def agent_chat_completions_stream(
                 extra_body=override_extra_body,
                 tools=payload.tools,
                 tool_choice=payload.tool_choice,
+                stream_mode=normalize_stream_mode(payload.stream_mode),
             ):
                 try:
                     if evt.startswith("data:"):
@@ -899,9 +918,18 @@ async def agent_chat_completions_stream(
                             continue
                         evt_data = json.loads(evt_text)
                         if evt_data.get("type") == "final":
-                            # 配额：按流式累计 usage 折算（缺失按最低 1 额度），语义与非流式一致
-                            usage = evt_data.get("usage") or {}
-                            total_tokens = int(usage.get("total_tokens") or 0) if isinstance(usage, dict) else 0
+                            # 配额：按流式累计 usage 折算（缺失按最低 1 额度），语义与非流式一致。
+                            # V3.7.25 T16 修复：上游 final 事件的 usage 此前只放在 rawData.usage 内、
+                            # 顶层无该键，而这里读的是顶层 → 恒 {} → total_tokens=0 → 恒扣最低 1 额度，
+                            # 与本函数注释「按流式累计 usage 折算」不符。现上游已补发顶层 usage，
+                            # 这里同时兜底 rawData.usage（旧形状 / 其他产出方仍可正确计费）。
+                            usage = evt_data.get("usage")
+                            if not isinstance(usage, dict) or not usage:
+                                raw_data = evt_data.get("rawData")
+                                usage = raw_data.get("usage") if isinstance(raw_data, dict) else None
+                            if not isinstance(usage, dict):
+                                usage = {}
+                            total_tokens = int(usage.get("total_tokens") or 0)
                             tokens_per_unit = await asyncio.to_thread(_get_agent_tokens_per_unit)
                             agent_cost = max(1, (total_tokens + tokens_per_unit - 1) // tokens_per_unit)
                             quota_after = await asyncio.to_thread(

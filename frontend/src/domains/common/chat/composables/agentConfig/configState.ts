@@ -7,6 +7,7 @@
  */
 
 import { computed, reactive } from 'vue';
+import { streamModeRef } from './streamPolicy';
 
 /** localStorage 键名模板：按路由模式隔离（避免跨模式模型误用）。
  * direct 模式（默认 AI/个人 Key）使用 :v2 后缀——旧 key 曾被"选中即生效"与
@@ -35,6 +36,11 @@ export function defaultDraft() {
         temperature: 1,
         top_p: 0.95,
         extra_body: {},
+        // V3.7.25 CR 修复：草稿不再携带 stream_mode。该字段既不被 saveUserConfig 的
+        // backendPayload 读取（后端 AgentUserConfigUpdateRequest 也无此字段），也不参与
+        // localStorage 持久化（用户偏好唯一来源是 streamPolicy.ts 的 chat:streamMode:v2），
+        // 且 loadUserConfig 重建草稿时并不写回它——三处口径不一，留着只会让后续维护者
+        // 误以为「草稿里的 stream_mode 是生效值」。用户偏好请统一读 config.streamMode。
     };
 }
 
@@ -109,6 +115,10 @@ export function createConfigState(): any {
         modelLoadHint: '',
         configuredModels: [],
         upstreamModels: [],
+        /** V3.7.25：用户流式模式偏好（default/auto/on/off），与配置面板共享响应式引用 */
+        streamMode: streamModeRef,
+        /** V3.7.25：管理员流式默认值（auto/on/off），由 /chat/config 下发；用户偏好 default 时继承此值 */
+        adminStreamMode: 'auto',
 
         // ── 计算属性（reactive 内自动解包） ──
         /**

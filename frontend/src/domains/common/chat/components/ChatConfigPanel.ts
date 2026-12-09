@@ -17,6 +17,12 @@ import {
     Trash2,
 } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import {
+    saveStreamMode,
+    STREAM_MODE_LABELS,
+    type StreamMode,
+} from '@common/chat/composables/agentConfig/streamPolicy';
 
 export class Instance {
     public config: Record<string, any>;
@@ -29,6 +35,11 @@ export class Instance {
     public filteredModels: ComputedRef<any[]>;
     /** V3.7.8：Extra Body 文本 ↔ draft 对象的双向适配（对象 → 美化 JSON；输入 → 原样保留，保存时校验） */
     public extraBodyText: WritableComputedRef<string>;
+    /** V3.7.25：流式模式四态选项（default 跟随管理员 / auto / on / off） */
+    public streamModeOptions = (Object.keys(STREAM_MODE_LABELS) as StreamMode[]).map((value) => ({
+        value,
+        label: STREAM_MODE_LABELS[value],
+    }));
 
     constructor() {
         this.config = inject<Record<string, any>>('chatAgentConfig', reactive({}));
@@ -79,6 +90,12 @@ export class Instance {
         this.extraBodyText.value = (event.target as HTMLTextAreaElement).value;
     };
 
+    /** V3.7.25：流式模式切换即时持久化，改动对所有通道立即生效
+     *  V3.7.25 CR：改用 ThemedSelect 后 @change 直接回传选项 value（不再是 DOM Event） */
+    public onStreamModeChange = (value: StreamMode) => {
+        saveStreamMode(value);
+    };
+
     public onModelQueryInput = (event: Event) => {
         this.modelQuery.value = (event.target as HTMLInputElement | null)?.value || '';
     };
@@ -123,6 +140,7 @@ export default defineComponent({
         RotateCcw,
         Save,
         SlidersHorizontal,
+        ThemedSelect,
         Trash2,
     },
     setup() {

@@ -14,6 +14,7 @@ from config import get_settings
 
 from .constants import (
     AGENT_API_KEY_PRIMARY,
+    CONFIG_KEY_AGENT_STREAM_MODE,
     CONFIG_KEY_AVAILABLE_MODELS,
     CONFIG_KEY_BASE_URL,
     CONFIG_KEY_DEFAULT_AI_API_KEY,
@@ -37,6 +38,7 @@ from .constants import (
     USER_CONFIG_TABLE,
     logger,
 )
+from .upstream import normalize_stream_mode
 from .utils import (
     _iso_now,
     _normalize_available_models,
@@ -381,6 +383,7 @@ def _get_agent_provider_config_sync() -> Dict[str, Any]:
             CONFIG_KEY_TEMPERATURE,
             CONFIG_KEY_TOP_P,
             CONFIG_KEY_EXTRA_BODY,
+            CONFIG_KEY_AGENT_STREAM_MODE,
         ]
     )
 
@@ -433,6 +436,8 @@ def _get_agent_provider_config_sync() -> Dict[str, Any]:
         "temperature": temperature,
         "top_p": top_p,
         "extra_body": extra_body,
+        # V3.7.25：管理员流式默认值（三态，非法值回落 auto）。用户偏好为 default 时继承此值。
+        "stream_mode": normalize_stream_mode(config_values.get(CONFIG_KEY_AGENT_STREAM_MODE)),
     }
 
 
@@ -510,6 +515,14 @@ def _set_agent_provider_config_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
             (
                 CONFIG_KEY_EXTRA_BODY,
                 json.dumps(extra_body_val, ensure_ascii=False) if extra_body_val is not None else "",
+                now_iso,
+            )
+        )
+    if "stream_mode" in updates:
+        rows_to_upsert.append(
+            (
+                CONFIG_KEY_AGENT_STREAM_MODE,
+                normalize_stream_mode(updates["stream_mode"]),
                 now_iso,
             )
         )
@@ -707,6 +720,7 @@ def _get_default_ai_config_sync() -> Dict[str, Any]:
             CONFIG_KEY_DEFAULT_AI_API_KEY,
             CONFIG_KEY_DEFAULT_AI_BASE_URL,
             CONFIG_KEY_DEFAULT_AI_MODEL,
+            CONFIG_KEY_EXTRA_BODY,
         ]
     )
 
@@ -714,10 +728,24 @@ def _get_default_ai_config_sync() -> Dict[str, Any]:
     base_url = str(config_values.get(CONFIG_KEY_DEFAULT_AI_BASE_URL, "")).strip()
     model = str(config_values.get(CONFIG_KEY_DEFAULT_AI_MODEL, "")).strip()
 
+    # V3.7.25：默认 AI 模式必须与后端代理通道一样读取管理员 extra_body，
+    # 否则管理员配置的思考开关（enable_thinking 等）对默认 AI 模式失效——
+    # 表现为思考过程消失。旧实现只返回 api_key/base_url/model 三个键。
+    extra_body_raw = str(config_values.get(CONFIG_KEY_EXTRA_BODY, "") or "").strip()
+    extra_body: Dict[str, Any] = {}
+    if extra_body_raw:
+        try:
+            parsed = json.loads(extra_body_raw)
+            if isinstance(parsed, dict):
+                extra_body = parsed
+        except (json.JSONDecodeError, ValueError):
+            pass
+
     return {
         "api_key": api_key,
         "base_url": base_url,
         "model": model,
+        "extra_body": extra_body,
         "is_configured": bool(api_key and base_url and model),
     }
 

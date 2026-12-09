@@ -79,9 +79,23 @@ def test_extract_stage_and_failure_set():
     assert "RUNNING" not in FAILURE_STAGES
 
 
-async def test_shutdown_webhook_watches_noop_when_idle():
-    """关闭钩子在无任务时应安全返回。"""
+async def _shutdown_webhook_watches_noop_when_idle():
+    """关闭钩子在无任务时应安全返回（协程本体）。
+
+    V3.7.25 T14 修复：本函数原名 `test_...` 且为 `async def`，pytest 会把它当用例收集，
+    而仓库未启用 pytest-asyncio（`backend/pyproject.toml` 无 `[tool.pytest.ini_options]`
+    asyncio_mode 配置），于是报 `async def functions are not natively supported`，
+    是全量后端测试里唯一的失败项。改为「非 test 前缀的协程 + 同步包装用例」后，
+    不依赖任何异步插件即可在任意环境稳定通过。
+    """
     await shutdown_webhook_watches()
+
+
+def test_shutdown_webhook_watches_noop_when_idle():
+    """关闭钩子在无任务时应安全返回（同步包装，asyncio.run 驱动协程）。"""
+    import asyncio
+
+    asyncio.run(_shutdown_webhook_watches_noop_when_idle())
 
 
 if __name__ == "__main__":
@@ -93,5 +107,5 @@ if __name__ == "__main__":
     test_watch_space_id_ignores_payload_repo()
     test_space_id_regex_rejects_injection()
     test_extract_stage_and_failure_set()
-    asyncio.run(test_shutdown_webhook_watches_noop_when_idle())
+    asyncio.run(_shutdown_webhook_watches_noop_when_idle())
     print("webhook unit checks OK")

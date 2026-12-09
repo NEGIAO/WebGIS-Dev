@@ -203,8 +203,15 @@ export async function apiAdminUpdateAgentConfig(payload: any = {}) {
         safePayload.temperature = Number(payload.temperature);
     if (typeof payload.top_p !== 'undefined' && payload.top_p !== null)
         safePayload.top_p = Number(payload.top_p);
-    if (typeof payload.stream !== 'undefined' && payload.stream !== null)
-        safePayload.stream = Boolean(payload.stream);
+    // V3.7.25 CR 修复：本函数是字段白名单，V3.7.25 新增的管理员流式默认值 stream_mode
+    // 未登记即被静默丢弃——管理后台选「自动/强制流式/关闭」保存后后端永远收不到，
+    // system_config.agent_stream_mode 恒为默认 auto，整条「管理员默认」链路形同虚设。
+    // 与后端 AgentConfigUpdateRequest.stream_mode（Literal["auto","on","off"]）对齐：
+    // 这里只做大小写/空白归一，非法值交由后端 422 拦下，不擅自兜底成合法值。
+    if (typeof payload.stream_mode !== 'undefined' && payload.stream_mode !== null)
+        safePayload.stream_mode = String(payload.stream_mode).trim().toLowerCase();
+    // V3.7.25 CR：旧版 stream 布尔开关已彻底移除——后端 AgentConfigUpdateRequest 自始就没有
+    // 此字段（pydantic 按 extra 忽略），AdminControlPanel 那个从未生效的复选框也已一并删除。
     if (typeof payload.extra_body !== 'undefined' && payload.extra_body !== null)
         safePayload.extra_body = payload.extra_body;
 

@@ -13,6 +13,7 @@ import {
     apiAgentChatCompletionsStream,
     defaultProxyChatStream,
 } from '@/api/backend';
+import { resolveStreamMode, shouldUseStream } from './streamPolicy';
 
 /**
  * 创建 LLM 调用方法
@@ -54,6 +55,10 @@ export function createLlmCallMethod(config: any) {
             let rawData: any;
             let quotaData: any = null;
             let callCost = 0;
+            // V3.7.25：先解析两层（用户偏好 default 继承管理员默认），得到最终三态；
+            // off 时下面三处不走流式端点，非流式 handler 忽略该字段也不会产生副作用。
+            const effectiveMode = resolveStreamMode(config.streamMode, config.adminStreamMode);
+            const streamMode = shouldUseStream(effectiveMode) ? effectiveMode : 'off';
 
             // System Prompt 只走专用 system_prompt 字段。
             // 旧实现把它伪装成 history[0] 的 user 消息，提示词扩展后触发
@@ -73,12 +78,16 @@ export function createLlmCallMethod(config: any) {
                     system_prompt: systemPrompt,
                     override_model: finalModel || undefined,
                     override_top_p: dc.top_p,
-                    override_extra_body: dc.extra_body,
+                    // V3.7.25：默认 AI 模式不传空 extra_body——后端拿到非 None 就采信，
+                    // 会覆盖管理员配置的思考开关（enable_thinking），导致思考过程消失。
+                    override_extra_body:
+                        dc.extra_body && Object.keys(dc.extra_body).length > 0 ? dc.extra_body : undefined,
                     tools,
                     tool_choice: 'auto',
+                    stream_mode: streamMode,
                 };
                 // V3.7.7 批次 E：传入 onDelta 时走流式通道（SSE 渐进渲染，首字秒回）
-                if (onDelta) {
+                if (onDelta && shouldUseStream(effectiveMode)) {
                     return await defaultProxyChatStream(streamPayload, { onDelta, onReasoning, signal });
                 }
                 const result = await apiAgentChatDefaultProxy(streamPayload);
@@ -111,9 +120,10 @@ export function createLlmCallMethod(config: any) {
                     extra_body: dc.extra_body,
                     tools,
                     tool_choice: 'auto',
+                    stream_mode: streamMode,
                 };
                 // V3.7.7 批次 F：传入 onDelta 时走流式通道
-                if (onDelta) {
+                if (onDelta && shouldUseStream(effectiveMode)) {
                     return await apiAgentChatProxyStream(streamPayload, { onDelta, onReasoning, signal });
                 }
                 const result = await apiAgentChatProxy(streamPayload);
@@ -129,6 +139,7 @@ export function createLlmCallMethod(config: any) {
                     system_prompt: systemPrompt,
                     tools,
                     tool_choice: 'auto',
+                    stream_mode: streamMode,
                 };
 
                 const d = config.userConfigDraft;
@@ -154,7 +165,7 @@ export function createLlmCallMethod(config: any) {
                     chatPayload.override_extra_body = d.extra_body;
 
                 // V3.7.7 批次 F：传入 onDelta 时走流式通道（配额语义与非流式一致）
-                if (onDelta) {
+                if (onDelta && shouldUseStream(effectiveMode)) {
                     return await apiAgentChatCompletionsStream(chatPayload, { onDelta, onReasoning, signal });
                 }
                 const result = await apiAgentChatCompletions(chatPayload);

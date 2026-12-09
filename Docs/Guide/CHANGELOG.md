@@ -6,6 +6,30 @@
 
 ## 版本记录
 
+### V3.7.25 (2026-12-09) — Agent 流式模式统一规范 + 默认 AI 思考链路 + Code Review 收口（L2）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.25–V3.7.28）统一归并为唯一版本 **V3.7.25**。各过程日志保留原文件名与内容不迁移、不改写，仅作版本号口径收敛，作为追溯链。
+
+日志：[三态与运行时判定](../LLM_record/26-12/2026-12-09/2026-12-09-agent-stream-mode-policy.md) · [管理员默认与用户覆盖](../LLM_record/26-12/2026-12-09/2026-12-09-chat-panel-stream-mode-admin-default.md) · [默认 AI 思考开关链路](../LLM_record/26-12/2026-12-09/2026-12-09-default-ai-thinking-switch-fix.md) · [思考参数方言尝试（已被原样透传取代）](../LLM_record/26-12/2026-12-09/2026-12-09-thinking-param-dialect-fix.md) · [原样透传修复](../LLM_record/26-12/2026-12-09/2026-12-09-extra-body-passthrough.md) · [Code Review 收口与版本归并](../LLM_record/26-12/2026-12-09/2026-12-09-v3725-code-review-consolidation.md) · [管理员默认值链路断点修复](../LLM_record/26-12/2026-12-09/2026-12-09-admin-stream-mode-persistence-fix.md) · [遗留项全量清零](../LLM_record/26-12/2026-12-09/2026-12-09-v3725-legacy-debt-full-fix.md)
+
+1. **纠正前提**：`stream` 是 OpenAI 兼容协议的传输层参数，不是模型能力位——实测 OpenRouter 440 个模型的 `supported_parameters` 无一列出 `stream`，故「后端按模型判断支不支持流式」在协议层不存在可查字段。
+2. **两层流式模式**：管理员默认落 `system_config.agent_stream_mode`（三态 auto/on/off，经 `/chat/config.provider.stream_mode` 下发），用户覆盖存 localStorage（`chat:streamMode:v2` 四态：跟随管理员 / 自动 / 强制流式 / 关闭）；`resolveStreamMode()` 把两层解析为最终三态再决定端点，修复原三态单例无法区分管理员/用户、Stream 复选框死字段的缺陷。
+3. **auto 运行时判定**：后端流式循环在零 `data:` 帧时尝试把上游原始行解析为一次性 JSON（首 choice 带 `message` 而非 `delta`），成功则同轮降级为同构 SSE 事件序列（final 附 `stream_fallback=non_sse`），不换 Key、不二次计费；`off` 模式前端直接走非流式端点。
+4. **思考字段归一化 SSOT**：新增 `REASONING_DELTA_KEYS`（reasoning_content / reasoning / thinking），诊断计数、增量透传、空响应归因三处共用同一函数，消除重复判断；前端三通道 body builder 统一透传 `stream_mode`；补 7 项前端 + 6 项后端单测。
+5. **Code Review 修复**：`on` 模式遇上游非 SSE 时原实现 `break` 只跳出 `aiter_lines()` 内层循环、穿透到候选轮换 `continue`，导致同一上游被重复请求；改为直接产出 error 事件并终止，符合强制流式「明确报错、不重试」语义。
+6. **实测边界如实标注**：`meta/muse-ember-1.1:free` 的 SSE 帧因我方出口被 OpenRouter 地域拦截（HTTP 403，连 gpt-4o-mini 同样 403）未能实测，日志标 `⚠️ 未验证`；后端全量单测终态 `224 passed / 0 failed`（原唯一失败项已随 T14 修复），前端 typecheck 0 错误、37 项单测全绿。
+7. **默认 AI 思考链路补齐**：管理员把思考开关存在 `system_config.agent_extra_body`，默认 AI 两个端点此前恒用空常量、从不读取，导致该模式思考消失；现 `db._get_default_ai_config_sync` 读取解析 `extra_body`，前端空对象不覆盖管理员配置，**流式 UI 与用户/管理员四态选择能力原样保留**。
+8. **思考参数回归配置原样透传**：三种代理模式（默认 AI / 后端代理 / 个人 Key）本就是同一套代码、只差 base_url / api_key / model 三个 db 参数。曾按 URL 判定「上游方言」改写思考参数形状，属把临时上游固化为代码分支的错误设计，已整体撤销；`_sanitize_extra_body` 现只丢已知脏键（`reasoning_budge` / `budget_tokens` / `thinking` / `output_config`），其余原样透传、配置随时可切。真实 NVIDIA 上游实测 200 + 思考 669 字符。
+9. **本轮 Code Review 收口**：`stream` 布尔死字段已彻底清除（见第 13 条）；`useAgentConfig` / `routing` 的管理员三态解析统一复用 `normalizeAdminStreamMode` SSOT，消除重复硬编码数组与未归一化赋值；后端三流式端点默认值改走 `normalize_stream_mode`、删除死常量 `DEFAULT_AGENT_STREAM_MODE`。
+10. **终审补修两处潜在缺陷**：① `reloadAgentConfig()` 一轮刷新内重复请求 `/chat/config`（个人 Key 与后端代理模式各 2 次：顶部取管理员流式默认值 1 次 + 分支 1 次），改为单次 Promise 缓存并共享给三个分支，失败同样缓存以保持原有 try/catch 语义；② 非 SSE 降级路径原按「事件非空」判定产出，一次性响应零正文（推理耗尽 `max_tokens`、`content_filter`）时会下发空 `final`，前端只得到空气泡且看不到成因，改为经 `_one_shot_has_output()` 判定后报出 `describe_empty_upstream()` 的可自诊断摘要，补 2 项后端回归单测。
+11. **管理员默认值链路断点修复（阻断级）**：`apiAdminUpdateAgentConfig()` 是显式字段白名单，V3.7.25 新增的 `stream_mode` 未登记即被静默丢弃——管理后台选「自动 / 强制流式 / 关闭」保存后后端永远收不到，`system_config.agent_stream_mode` 恒为默认 `auto`，前端也无任何报错，「用户偏好=跟随管理员」整条链路形同虚设。现补入白名单并做去空白 + 小写归一（后端 `Literal` 只认小写），新增 6 项载荷白名单回归单测（`adminAgentConfigPayload.test.ts`：必须转发 / 归一 / 未提供不凭空出现 / 未知字段仍丢弃 / 旧 `stream` 不得转发）。
+12. **草稿死字段清理**：`defaultDraft()` 里的 `stream_mode: 'auto'` 既不被 `saveUserConfig` 的 `backendPayload` 读取（后端 `AgentUserConfigUpdateRequest` 无此字段），也不参与 localStorage 持久化（用户偏好唯一来源是 `streamPolicy.ts` 的 `chat:streamMode:v2`），且 `loadUserConfig` 重建草稿时并不写回它——三处口径不一，留着会误导后续维护者以为「草稿里的 `stream_mode` 是生效值」，故移除并注明用户偏好统一读 `config.streamMode`。
+13. **「开启 Stream」死控件彻底清除（原 TODO T15）**：`git show HEAD:backend/api/agent_chat/schemas.py` 证明后端 `AgentConfigUpdateRequest` **自始就没有** `stream` 字段，`AdminControlPanel.vue` 那个「开启 Stream 流式增量响应」复选框自上线起从未生效（勾选/取消不改变任何行为）。现已删除该 `switch-row`、删除 `useAgentConfig` 的 `stream` 接口字段/默认值/hydrate/载荷四处、删除 `admin.ts` 的 `stream` 转发、删除 `locales/{zh-CN,en-US}/admin.ts` 的 `streamOn` / `streamOff`（已无引用）；真正的开关是 API 密钥管理里的「流式模式（管理员默认）」三态下拉。
+14. **流式配额按实际 usage 折算（原 TODO T16，计费语义修正）**：上游 `final` 事件此前只把 `usage` 放在 `rawData.usage` 内、顶层无该键，而 `routes.agent_chat_completions_stream` 读的是顶层 → 恒得 `{}` → `total_tokens=0` → 无论回复多长一律只扣最低 1 额度，与「按流式累计 usage 折算」的注释语义不符。现正常 SSE 与非 SSE 降级两条路径的 `final` 事件均补发顶层 `usage`（与 `rawData.usage` 同源），路由同时兜底读 `rawData.usage`（兼容旧形状/其他产出方），上游不给 usage 时仍按最低 1 额度。补 3 项后端单测（流式 final 带顶层 usage / 降级 final 带顶层 usage / 缺失时为 None 不抛错）。
+15. **后端唯一失败用例修复（原 TODO T14）**：`test_webhook_helpers.py` 的 `async def test_shutdown_webhook_watches_noop_when_idle` 被 pytest 当用例收集，而仓库未配置 pytest-asyncio（`backend/pyproject.toml` 无 `[tool.pytest.ini_options]`），报 `async def functions are not natively supported`，是全量测试里唯一失败项。改为「非 `test_` 前缀协程 + 同步包装用例（`asyncio.run` 驱动）」，不引入任何异步插件依赖；全量由 `220 passed / 1 failed` 变为 **`224 passed / 0 failed`**。
+16. **UI 约定门禁转绿（本批新增违规 + 检测器误报一并修）**：① 本批在 `ChatConfigPanel.vue` 与 `ApiKeysManagementPanel.vue` 各新增 1 处原生 `<select>`，使 `CheckUiConventions` 的「原生 `<select>`」棘轮由 19 涨到 21 **门禁失败**——两处均改为项目原语 `ThemedSelect`（自带 combobox/listbox 键盘可访问性与触屏档 ≥40px 触达区），并删除随之失效的 `.cfg-select` 样式；② 检测器 T12 误报修复：`scan()` 原只跳过行首 `*` / `/*` / `//`，CSS 块注释内以 `·` 开头的续行与 `.vue` 模板 `<!-- -->` 里的文案都会被当成代码，改为维护「CSS 块注释 / HTML 注释 / 行注释」状态机（行注释不改变块注释状态，避免 `// … /proxy/*` 把后续整段吞成注释造成漏判），并按修正后的真实计数收紧基线（z-index 89→84、内联 svg 66→65、硬编码色值 1037→990、原生 select 保持 19）。门禁终态通过。
+17. **底图 token 失效风险（原 TODO T13）已核实并标注**：`category-terrain.ts` 的 China Blender 底图 URL 带河南大学 ArcGIS Enterprise token，2026-12-09 实测 z=3/x=6/y=3 返回 **HTTP 200 · image/png**（token 仍有效，有效期由服务端策略决定、不可从代码侧判定）。已在定义处写明失效表现（瓦片静默 404、底图空白无报错）、排查入口（Network 面板看 tile 状态码）与两条处置路径（重新签发 token / 改自有后端代理——后者需新增端点并涉及 SSRF 白名单与限频，属独立 L2/L3 任务，本批未做）。
+
 ### V3.7.24 (2026-12-06 ~ 2026-12-08) — UI 原语层 + 骨架屏体系 + 工具面板对齐 + 五面板与顶栏功能菜单 UI 重构 + GeoJSON 严格合规（L2/L3）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.24–V3.7.31 共 8 个）统一归并为唯一版本 **V3.7.24**。各过程日志保留原文件名与内容不迁移、不改写，仅在文首补记归并说明，作为追溯链。归并收口后追加的「顶栏功能菜单 UI 重构」「空间分析面板 UI 重构」按同一口径并入 V3.7.24，不新起修订号。

@@ -112,10 +112,9 @@ export default {
         loadAgentFailed: '加载 Agent 配置失败: {error}',
         saveAgentSuccess: 'Agent LLM 参数已保存，后端运行时动态读取，即时生效',
         saveAgentFailed: '保存 Agent 配置失败: {error}',
-        /* streamOn 原先缺失：模板 `stream ? t('admin.streamOn') : t('admin.streamOff')`
-           在"开启"分支会直接渲染出 key 名 —— 与 streamOff 成对补上 */
-        streamOn: '开启',
-        streamOff: '关闭',
+        /* V3.7.25：streamOn / streamOff 已随「开启 Stream」死复选框一并删除——
+           后端自始无 stream 字段，该开关从未生效；流式开关改由
+           ApiKeysManagementPanel 的「流式模式（管理员默认）」三态下拉承担。 */
         secondsUnit: '{n} 秒',
         // V3.5.13 下载任务 TTL 配置
         downloadTtlLabel: '下载任务存活时间（分钟）',

@@ -92,7 +92,7 @@ Docs/
 │   ├── 26-09/                         # 2026-09（瓦片代理 VPS 迁移、在线 presence 身份修复）
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
-│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并）
+│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传）
 │
 ├── Architecture/                      # 架构设计文档（仅现行态）
 │   ├── system-architecture.md         # 系统架构总览（五层：源码→CI/CD→部署→运行时→用户）
@@ -205,6 +205,7 @@ Docs/
 
 | 版本 | 变更 |
 |---|---|
+| V3.7.25 | `26-12/` 目录说明补 Agent 流式模式统一规范 / 默认 AI 思考链路 / 思考参数原样透传主题；前端树补 `agentConfig/streamPolicy.ts` 与 `tests/agent-config/`；后端树 `tests/test_agent_stream.py` 注释补流式三态、非 SSE 降级与零产出诊断覆盖面。 |
 | V3.7.24 | `Scripts/` 补登记 `CheckUiConventions.py` 与 `ui-conventions-baseline.json`；`TODO/` 补登记 `2026-12-08-ui-primitives-plan.md` / `2026-12-08-sidepanel-ui-alignment-plan.md` 并标注已实施；`26-12/` 目录说明补 GeoJSON 严格合规 / 骨架屏体系 / UI 原语层 / 工具面板 UI 对齐 / 天气取点与 429 防护 / 四面板重构 / 批次版本归并主题。 |
 | V3.7.17 | 架构文档核对标记随本批统一为 V3.7.17；基线 V3.7.16 已将底图定义层迁入 `common/basemap/` 并新增 `basemap-catalog-redesign.md` / `frontend/scripts/check-*.mjs`。 |
 | V3.6.37 | 新增「目录治理约定」；`Scripts/archive/`、`Architecture/decisions/`、`TODO/README.md`、`Demo/README.md`、`Guide/bot-pr-playbook.md` 入库；`TODO/` 全量重列（原仅列 7/23 且含已归档项）；补齐 `Architecture/` 漏列的 `cesium-planar-route` / `download-service` / `tile-rectify-system`；`Demo/` 补 `draw_manager` / `first_person_fly` 并标注非文档 |

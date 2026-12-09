@@ -14,6 +14,7 @@ import {
     apiAdminGetAgentConfig,
     apiAdminUpdateAgentConfig,
 } from '@/api/backend';
+import { normalizeAdminStreamMode } from './agentConfig/streamPolicy';
 
 /**
  * Agent 配置对象：后端返回结构的类型契约
@@ -28,7 +29,8 @@ export interface AgentConfig {
     temperature?: number;
     top_p?: number;
     extra_body?: any;
-    stream?: boolean;
+    /** V3.7.25：管理员流式默认值（auto/on/off）；旧 stream 布尔字段已彻底移除（后端自始无此字段） */
+    stream_mode?: 'auto' | 'on' | 'off';
     system_prompt?: string;
     provider?: Record<string, any>;
     is_configured?: boolean;
@@ -54,7 +56,7 @@ export const DEFAULT_AGENT_CONFIG = {
     temperature: 1,
     top_p: 0.95,
     extra_body: JSON.stringify(getDefaultExtraBody(), null, 2),
-    stream: true,
+    stream_mode: 'auto' as const,
     system_prompt: '',
 };
 
@@ -91,7 +93,7 @@ export function hydrateAgentConfigDraft(agentConfig: any, agentConfigDraft: { va
         extra_body: provider.extra_body
             ? JSON.stringify(provider.extra_body, null, 2)
             : JSON.stringify(getDefaultExtraBody(), null, 2),
-        stream: Boolean(provider.stream ?? true),
+        stream_mode: normalizeAdminStreamMode(provider.stream_mode),
         system_prompt: String(provider.system_prompt || ''),
     };
 }
@@ -121,7 +123,7 @@ export function buildSavePayload(agentConfigDraft: any) {
         temperature: Number(agentConfigDraft.value.temperature ?? 1),
         top_p: Number(agentConfigDraft.value.top_p ?? 0.95),
         extra_body: extraBodyParsed,
-        stream: Boolean(agentConfigDraft.value.stream ?? true),
+        stream_mode: normalizeAdminStreamMode(agentConfigDraft.value.stream_mode),
         system_prompt: String(agentConfigDraft.value.system_prompt || '').trim(),
     };
 

@@ -64,6 +64,69 @@ def rel(path):
     return os.path.relpath(path, SRC).replace(os.sep, '/')
 
 
+def strip_block_comments(line, state):
+    """剥离一行里的注释，返回可参与判定的代码文本；块注释状态就地更新在 state 里。
+
+    state = {'css': bool, 'html': bool}，分别表示当前是否处于 `/* ... */` 与 `<!-- ... -->` 内。
+
+    V3.7.25 T12 修复：原实现只跳过以 `*` / `/*` / `//` 开头的整行，于是
+      · CSS/JS 块注释里以 `·` 等字符开头的续行（user-center-theme.css 的设计约束说明）
+      · .vue 模板 `<!-- ... -->` 里引用约定写法的文案
+    都会被当成代码，命中 `transition: all` / `<select` 等正则产生误报
+    （后者甚至会让「把原生 <select> 换成 ThemedSelect」的说明注释本身被计成一次违规）。
+
+    三条规则：
+      1. 块注释内（CSS/JS 的 `/* */`、模板的 `<!-- -->`）一律不参与判定；
+      2. `/* ... */` 与代码同行时只判定注释之外的代码部分；
+      3. 块注释之外遇到 `//` 即视为行注释：本行其余内容不判定，且**不改变块注释状态**——
+         否则 `// ... /proxy/*（说明）` 这类行注释里的 `/*` 会把后续整段代码吞进
+         「注释中」状态，造成大范围漏判（比误报危险得多）。
+
+    已知取舍：字符串字面量里的 `/*`、`<!--`、`//`（如 URL）会被当作注释起点，
+    代价是漏判而非误报——门禁宁可少报，不可因注释文案卡住整批提交。
+    """
+    out = []
+    index = 0
+    length = len(line)
+    while index < length:
+        if state['css']:
+            end = line.find('*/', index)
+            if end == -1:
+                return ''.join(out)
+            index = end + 2
+            state['css'] = False
+            continue
+        if state['html']:
+            end = line.find('-->', index)
+            if end == -1:
+                return ''.join(out)
+            index = end + 3
+            state['html'] = False
+            continue
+
+        candidates = []
+        pos = line.find('/*', index)
+        if pos != -1:
+            candidates.append((pos, 'css'))
+        pos = line.find('<!--', index)
+        if pos != -1:
+            candidates.append((pos, 'html'))
+        pos = line.find('//', index)
+        if pos != -1:
+            candidates.append((pos, 'line'))
+        if not candidates:
+            out.append(line[index:])
+            break
+
+        start, kind = min(candidates)
+        out.append(line[index:start])
+        if kind == 'line':
+            break  # 行注释：其余内容不判定，也不进入任何块注释状态
+        index = start + (2 if kind == 'css' else 4)
+        state[kind] = True
+    return ''.join(out)
+
+
 def scan():
     """扫描源码，返回 (硬错误列表, 指标计数字典, 指标明细)。"""
     hard_errors = []
@@ -75,8 +138,11 @@ def scan():
         with open(path, encoding='utf-8', errors='ignore') as fh:
             text = fh.read()
         lines = text.replace('\r\n', '\n').split('\n')
+        comment_state = {'css': False, 'html': False}
 
-        for index, line in enumerate(lines):
+        for index, raw_line in enumerate(lines):
+            # 先剥离注释（CSS/JS 块注释、模板 HTML 注释、行注释），注释文案不参与任何判定
+            line = strip_block_comments(raw_line, comment_state)
             # 注释行跳过：文档里引用约定写法（如「不写 transition: all」）不应被判定为违规
             stripped = line.strip()
             if stripped.startswith(('*', '/*', '//')):

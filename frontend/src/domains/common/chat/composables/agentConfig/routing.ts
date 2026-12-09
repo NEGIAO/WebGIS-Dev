@@ -12,6 +12,7 @@ import {
 } from '@/api/backend';
 import { readCachedPreferredAgentModel } from '@common/user/stores/useUserPreferencesStore';
 import { emptyDirectConfig, normalizeQuota, readSavedModel } from './configState';
+import { normalizeAdminStreamMode } from './streamPolicy';
 
 export interface RoutingMethodDeps {
     /** useMessage 实例（toast 提示） */
@@ -102,6 +103,32 @@ export function createRoutingMethods(
         /** 刷新服务状态（三种模式分别处理模型/额度/提示语） */
         async reloadAgentConfig(showToast = false) {
             try {
+                // V3.7.25：本轮刷新内 /chat/config 只请求一次——管理员流式默认值与各模式的
+                // 服务状态 / 额度共用同一份结果。旧实现除顶部这次外，「个人 Key」与「后端代理」
+                // 分支各再请求一次（两种模式均为 2 次/轮），且两次快照可能互相不一致。
+                // 缓存 Promise（而非结果）：失败同样缓存，各调用点沿用原有 try/catch 语义
+                // （个人 Key 分支吞掉、后端代理分支抛给外层），错误行为不变。
+                let chatConfigPromise: Promise<any> | null = null;
+                const loadChatConfig = () => {
+                    if (!chatConfigPromise) {
+                        chatConfigPromise = apiAgentGetChatConfig().then(
+                            (res: any) => res?.data || res || {},
+                        );
+                    }
+                    return chatConfigPromise;
+                };
+
+                // 管理员流式默认值（用户偏好 default 时继承）。独立 try：该读取失败不得
+                // 影响服务状态刷新主流程，保留上次值或默认 auto。
+                try {
+                    const adminMode = (await loadChatConfig())?.provider?.stream_mode;
+                    if (adminMode !== undefined && adminMode !== null) {
+                        config.adminStreamMode = normalizeAdminStreamMode(adminMode);
+                    }
+                } catch {
+                    /* noop：保留上次值或默认 auto */
+                }
+
                 if (config.isDefaultAIMode) {
                     config.serviceReady = true;
                     // 实际请求模型 = 用户在默认 AI 模式下的选择（defaultAIModel）优先于管理员默认值
@@ -156,15 +183,13 @@ export function createRoutingMethods(
                     }
 
                     try {
-                        const result = await apiAgentGetChatConfig();
-                        const data = result?.data || result || {};
+                        const data = await loadChatConfig();
                         config.applyQuota(data?.quota);
                     } catch {
                         // ignore
                     }
                 } else {
-                    const result = await apiAgentGetChatConfig();
-                    const data = result?.data || result || {};
+                    const data = await loadChatConfig();
 
                     config.serviceReady = !!data?.service_ready;
                     config.modelName = String(data?.model || '');

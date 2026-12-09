@@ -92,8 +92,9 @@ export default {
         loadAgentFailed: 'Failed to load Agent config: {error}',
         saveAgentSuccess: 'Agent LLM parameters saved; backend reads them at runtime, effective immediately',
         saveAgentFailed: 'Failed to save Agent config: {error}',
-        streamOn: 'On',
-        streamOff: 'Off',
+        // V3.7.25: streamOn / streamOff removed together with the dead "Stream" switch
+        // (backend never had a `stream` field); the stream toggle is now the three-state
+        // "Stream mode (admin default)" select in ApiKeysManagementPanel.
         secondsUnit: '{n} s',
         // V3.5.13 download task TTL config
         downloadTtlLabel: 'Download Task Lifetime (min)',

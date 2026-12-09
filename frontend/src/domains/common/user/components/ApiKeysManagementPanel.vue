@@ -529,13 +529,17 @@
                         ></textarea>
                     </label>
                     <label class="config-item">
-                        <span>Stream</span>
-                        <input
-                            v-model="agentConfigDraft.stream"
-                            type="checkbox"
-                            class="key-input"
-                            style="width: auto; margin-top: 8px;"
+                        <span>流式模式（管理员默认）</span>
+                        <!-- V3.7.25 CR：改用 ThemedSelect——原生 <select> 是 CheckUiConventions
+                             的只降不增棘轮指标，本批新增会直接导致门禁失败；ThemedSelect 同时
+                             提供键盘可访问性（combobox/listbox）与触屏档 ≥40px 触达区。 -->
+                        <ThemedSelect
+                            v-model="agentConfigDraft.stream_mode"
+                            :options="streamModeOptions"
+                            aria-label="流式模式（管理员默认）"
+                            style="margin-top: 8px;"
                         />
+                        <small class="config-hint">作为平台默认值：用户配置面板选「跟随管理员」时继承此设置。自动：优先流式并无缝降级；强制流式：非 SSE 时报错；关闭：非流式</small>
                     </label>
                     <label class="config-item config-item-full">
                         <span>System Prompt</span>
@@ -599,8 +603,8 @@
                         }}</strong>
                     </div>
                     <div class="config-item">
-                        <span>Stream</span>
-                        <strong>{{ agentConfig.stream ? t('admin.streamOn') : t('admin.streamOff') }}</strong>
+                        <span>流式模式（管理员默认）</span>
+                        <strong>{{ streamModeLabels[agentConfig.stream_mode || 'auto'] }}</strong>
                     </div>
                     <div class="config-item config-item-full">
                         <span>System Prompt</span>
@@ -1156,6 +1160,14 @@ textarea.key-input {
 
 .config-item-full {
     grid-column: 1 / -1;
+}
+
+.config-hint {
+    color: currentColor;
+    opacity: 0.72;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 
 .edit-form,

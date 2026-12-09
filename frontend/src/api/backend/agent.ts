@@ -78,6 +78,10 @@ function buildDefaultProxyBody(payload: any = {}): Record<string, any> {
     if (payload.tool_choice) {
         body.tool_choice = String(payload.tool_choice).trim();
     }
+    // V3.7.25：流式模式（auto/on/off）随请求下发，后端三态归一
+    if (payload.stream_mode) {
+        body.stream_mode = String(payload.stream_mode).trim();
+    }
 
     return body;
 }
@@ -361,6 +365,10 @@ function buildAgentCompletionsBody(payload: any = {}): Record<string, any> {
     if (payload.tool_choice) {
         body.tool_choice = String(payload.tool_choice).trim();
     }
+    // V3.7.25：流式模式（auto/on/off）随请求下发，后端三态归一
+    if (payload.stream_mode) {
+        body.stream_mode = String(payload.stream_mode).trim();
+    }
 
     return body;
 }
@@ -440,6 +448,10 @@ function buildAgentProxyBody(payload: any = {}): Record<string, any> {
     }
     if (payload.tool_choice) {
         body.tool_choice = String(payload.tool_choice).trim();
+    }
+    // V3.7.25：流式模式（auto/on/off）随请求下发，后端三态归一
+    if (payload.stream_mode) {
+        body.stream_mode = String(payload.stream_mode).trim();
     }
 
     return body;

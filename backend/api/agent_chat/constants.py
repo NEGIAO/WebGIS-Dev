@@ -47,6 +47,9 @@ CONFIG_KEY_MAX_TOKENS = "agent_max_tokens"
 CONFIG_KEY_TEMPERATURE = "agent_temperature"
 CONFIG_KEY_TOP_P = "agent_top_p"
 CONFIG_KEY_EXTRA_BODY = "agent_extra_body"
+# V3.7.25：管理员侧流式默认值（user 偏好为 default 时继承此值）。
+# 纯常量而非 get_str：该值是 system_config L2 键，不新增 env 配置项。
+CONFIG_KEY_AGENT_STREAM_MODE = "agent_stream_mode"
 
 # 默认 AI 专属配置键（管理员配置，前端默认使用的 base_url / model / api_key）
 CONFIG_KEY_DEFAULT_AI_API_KEY = "default_ai_api_key"

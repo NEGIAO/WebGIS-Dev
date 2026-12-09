@@ -522,15 +522,11 @@
                                         placeholder="{}"
                                     ></textarea>
                                 </div>
+                                <!-- V3.7.25：原「开启 Stream 流式增量响应」开关已删除。
+                                     后端 AgentConfigUpdateRequest 自始就没有 stream 字段，
+                                     该复选框自上线起从未生效（勾选/取消都不改变任何行为），
+                                     真正的开关是 API 密钥管理里的「流式模式（管理员默认）」三态下拉。 -->
                             </div>
-                            <label class="switch-row">
-                                <input
-                                    v-model="agentConfigDraft.stream"
-                                    type="checkbox"
-                                    role="switch"
-                                />
-                                <span class="switch-label">开启 Stream 流式增量响应</span>
-                            </label>
                         </div>
 
                         <div class="form-actions-right border-top-pt">

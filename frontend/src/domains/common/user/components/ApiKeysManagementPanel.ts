@@ -10,6 +10,11 @@ import { confirm } from '@common/ui/confirm';
 import { useLocale } from '@common/app/useLocale';
 import { formatDateTime } from '@common/utils/datetime';
 import { useAgentConfig } from '@common/chat/composables/useAgentConfig';
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import {
+	ADMIN_STREAM_MODE_LABELS,
+	type AdminStreamMode,
+} from '@common/chat/composables/agentConfig/streamPolicy';
 import {
 	apiAdminAppendApiKeyBackup,
 	apiAdminDeleteApiKey,
@@ -47,7 +52,7 @@ function emptyKeyValues() {
 // 三、组件注册入口
 export default defineComponent({
 	name: 'ApiKeysManagementPanel',
-	components: { AlertTriangle, Bot, CheckCircle2, Globe2, KeyRound, MapPinned, RefreshCcw, Settings2, Snowflake },
+	components: { AlertTriangle, Bot, CheckCircle2, Globe2, KeyRound, MapPinned, RefreshCcw, Settings2, Snowflake, ThemedSelect },
 	props: propDefine,
 	emits: [],
 	setup(props, ctx) {
@@ -92,6 +97,15 @@ export class Instance {
 	public saveAgentConfig = this.agentApi.save;
 	public startEditAgentConfig = this.agentApi.startEdit;
 	public cancelEditAgentConfig = this.agentApi.cancelEdit;
+
+	// ── 流式模式（V3.7.25：管理后台设置的是管理员默认值，随「保存参数」提交后端） ──
+	/** 管理员默认三态文案映射（供只读展示区复用） */
+	public streamModeLabels = ADMIN_STREAM_MODE_LABELS;
+	/** 管理员默认三态选项（value + 中文展示），不含 default（避免循环引用） */
+	public streamModeOptions = (Object.keys(ADMIN_STREAM_MODE_LABELS) as AdminStreamMode[]).map((value) => ({
+		value,
+		label: ADMIN_STREAM_MODE_LABELS[value],
+	}));
 
 	public t!: (key: string, params?: Record<string, any>) => string;
 	public language!: any;
