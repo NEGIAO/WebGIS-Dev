@@ -256,12 +256,20 @@ export async function apiAdminGetApiQuota() {
     return backendAPI.get('/api/admin/config/api-quota');
 }
 
-/** 更新 API 配额配置 */
-export async function apiAdminUpdateApiQuota(guestQuota: number | string, registeredQuota: number | string) {
-    return backendAPI.post('/api/admin/config/api-quota', {
+/** 更新 API 配额配置（admin 参数可选，兼容旧调用） */
+export async function apiAdminUpdateApiQuota(
+    guestQuota: number | string,
+    registeredQuota: number | string,
+    adminQuota?: number | string,
+) {
+    const payload: Record<string, number> = {
         guest_daily_quota: Number(guestQuota),
         registered_daily_quota: Number(registeredQuota),
-    });
+    };
+    if (adminQuota !== undefined && adminQuota !== null && adminQuota !== '') {
+        payload.admin_daily_quota = Number(adminQuota);
+    }
+    return backendAPI.post('/api/admin/config/api-quota', payload);
 }
 
 // ==================== Agent tokens_per_unit 配置 ====================

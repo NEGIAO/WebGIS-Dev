@@ -1900,9 +1900,12 @@ select.ogc-control {
     width: 216px;
     max-width: calc(100vw - 16px);
     background: rgba(255, 255, 255, 0.97);
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.18);
+    /* 视觉层次规范：浮层去常驻描边，硬边界改环状阴影（不参与布局，跟随圆角） */
+    border: 0;
     border-radius: 12px;
-    box-shadow: var(--toc-shadow-lg);
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.18),
+        var(--toc-shadow-lg);
     padding: 0;
     max-height: 300px;
     overflow-y: auto;

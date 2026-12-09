@@ -14,6 +14,13 @@ export const CAMERA_VIEW_PARAM_KEY = 'cv';
 export const CAMERA_STATE_QUERY_KEYS = ['heading', 'pitch', 'roll'];
 
 /**
+ * OL 默认缩放级别（URL 缺省 z 时回落）。
+ * 单点定义：`getValidCoordinateParams` 与引擎切换的 URL 语义兜底共用，
+ * 避免两处各写 17 导致改一处漏另一处（见 TODO P2「默认缩放 17 两处硬编码」）。
+ */
+export const DEFAULT_OL_ZOOM = 17;
+
+/**
  * 规范化地图视图参数。
  * @param {*} value - URL 或业务侧传入的视图值
  * @returns {'ol'|'cesium'} 规范化后的视图值

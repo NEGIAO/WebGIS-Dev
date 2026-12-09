@@ -124,10 +124,30 @@ FORBIDDEN_PATH_PREFIXES = (
 )
 
 
+def _iter_routes(routes):
+    """展开 FastAPI 0.165+ 的延迟路由占位（`_IncludedRouter`）。
+
+    新版 `include_router()` 不再平铺子路由，而是追加仅持 `original_router` 的占位，
+    直接遍历 `app.routes` 会漏掉全部业务路由（本脚本因此误报「核心路由缺失 / 总数偏少」）。
+    递归展开占位；旧版平铺结构走同一分支，行为不变。
+    """
+    for route in routes:
+        original = getattr(route, "original_router", None)
+        if original is not None and getattr(original, "routes", None):
+            yield from _iter_routes(original.routes)
+            continue
+        nested = getattr(route, "routes", None)
+        if isinstance(nested, list) and nested and not hasattr(route, "endpoint"):
+            yield from _iter_routes(nested)
+            continue
+        yield route
+
+
 def check_routes(app_module) -> list[str]:
     """断言路由表不变量，返回错误列表（空=通过）。"""
     errors: list[str] = []
-    paths = [getattr(route, "path", None) for route in app_module.app.routes]
+    all_routes = list(_iter_routes(app_module.app.routes))
+    paths = [getattr(route, "path", None) for route in all_routes]
     for p in paths:
         if not p:
             continue
@@ -160,7 +180,7 @@ def main() -> int:
         for err in errors:
             print(f"  - {err}")
         return 1
-    n_routes = len(list(app_module.app.routes))
+    n_routes = len(list(_iter_routes(app_module.app.routes)))
     # 说明：断言仅禁 /proxy/* 与 /tiles/*（瓦片中转）与 /api/download。
     # V3.6.6 恢复的 external_proxy 挂在 /api/proxy/*（高德/Nominatim/EPSG/IP JSON），
     # 不在本不变量内；是否部署到 HF 仍由用户决策（政策灰区）。

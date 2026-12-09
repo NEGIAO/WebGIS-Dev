@@ -4,6 +4,27 @@ import vue from 'eslint-plugin-vue';
 import tseslint from 'typescript-eslint';
 import globals from 'globals';
 
+/**
+ * OL 桶导入禁令（TODO P2「ol 桶导入会绕过 tree-shaking」）。
+ * Vite dev 预打包按 import 说明符整包处理且不做 tree-shaking，`ol/geom` 这类桶会把
+ * 同目录全部模块（含 GeoTIFF 等重依赖）带进首屏模块图；生产构建虽能 tree-shake，
+ * 但 dev 表现极易被误判为「代码有问题」。一律走子路径（`ol/geom/Polygon.js`）。
+ *
+ * 用 `paths` 而非 `patterns`：gitignore 语义下 `ol/geom` 会连 `ol/geom/Polygon.js`
+ * 一并命中（目录模式覆盖其下所有文件），无法表达「只禁桶、放行子路径」。
+ */
+const OL_BARREL_MESSAGE =
+    '禁止 OL 桶导入（dev 预打包不做 tree-shaking，会把整个子目录带进首屏）：请改子路径，如 ol/geom/Polygon.js。';
+
+const OL_BARREL_PATHS = [
+    'ol/geom',
+    'ol/control',
+    'ol/source',
+    'ol/layer',
+    'ol/format',
+    'ol/interaction',
+].map((name) => ({ name, message: OL_BARREL_MESSAGE }));
+
 export default [
     // 1. 全局忽略配置
     {
@@ -86,10 +107,18 @@ export default [
     //    允许：ol -> common、cesium -> common；禁止：common -> ol/cesium、ol <-> cesium。
     //    跨引擎互通必须经 common 的协议层（如 layer-tree/engineTreePort、basemap/catalogProjection）。
     //    等价的可执行审计脚本：python Scripts/CheckDomainDeps.py frontend/src
+    //    OL 桶导入禁令对全部 src 生效，故先声明全局块，再由下方域块叠加域约束。
+    {
+        files: ['src/**/*.{js,ts,vue}'],
+        rules: {
+            'no-restricted-imports': ['error', { paths: OL_BARREL_PATHS }],
+        },
+    },
     {
         files: ['src/domains/common/**/*.{js,ts,vue}'],
         rules: {
             'no-restricted-imports': ['error', {
+                paths: OL_BARREL_PATHS,
                 patterns: [{
                     group: ['@ol/*', '@cesium-domain/*', '**/domains/ol/**', '**/domains/cesium/**'],
                     message: 'common 不得依赖 ol / cesium 域：请改走 common 的协议层（engineTreePort / catalogProjection / data-protocol）。',
@@ -101,6 +130,7 @@ export default [
         files: ['src/domains/cesium/**/*.{js,ts,vue}'],
         rules: {
             'no-restricted-imports': ['error', {
+                paths: OL_BARREL_PATHS,
                 patterns: [{
                     group: ['@ol/*', '**/domains/ol/**'],
                     message: 'cesium 不得依赖 ol 域：共享能力请上移 common（如 basemap/catalogProjection）。',
@@ -112,6 +142,7 @@ export default [
         files: ['src/domains/ol/**/*.{js,ts,vue}'],
         rules: {
             'no-restricted-imports': ['error', {
+                paths: OL_BARREL_PATHS,
                 patterns: [{
                     group: ['@cesium-domain/*', '**/domains/cesium/**'],
                     message: 'ol 不得依赖 cesium 域：共享能力请上移 common（如 layer-tree/engineTreePort）。',

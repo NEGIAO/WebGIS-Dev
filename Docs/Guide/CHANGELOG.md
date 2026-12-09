@@ -6,6 +6,21 @@
 
 ## 版本记录
 
+### V3.7.26 (2026-12-09) — 暂存区批次统一 Code Review 收口（L2）
+
+> **版本归并说明**：按用户明确指令，本批暂存区改动（内部迭代号 V3.7.26 / V3.7.27）统一归并为唯一版本 **V3.7.26**。前序过程日志保留原文件名与正文不改写，仅作追溯链。
+
+日志：[API Key 自动填充修复](../LLM_record/26-12/2026-12-09/2026-12-09-api-key-autofill-fix.md) · [管理员配额扣减修复](../LLM_record/26-12/2026-12-09/2026-12-09-admin-quota-deduction-fix.md) · [TODO 全量核实](../LLM_record/26-12/2026-12-09/2026-12-09-todo-reconciliation-audit.md) · [本批 Code Review 终审](../LLM_record/26-12/2026-12-09/2026-12-09-v3726-staged-code-review.md)
+
+1. **API Key 自动回填**：输入框改 `new-password` + 独立 `name`，挂载后清空非个人 Key 模式草稿值；「保存配置」未填 Key 时提交 `clear_personal_key: true`，清除后端残留旧 Key。
+2. **管理员配额**：移除映射层 `None` 与扣减层提前返回两处豁免，admin 按每日 9999（L2 `api_admin_daily_quota` 可配）正常扣减；修复 `get_role_daily_quota` 二次归一化把 admin 降级为 registered 的隐藏缺陷；管理面板新增管理员卡片与编辑项。
+3. **今日用量口径**：`_get_user_today_usage_sync` 先解析身份，游客经 `guest_identity_records` 映射回 `guest_uid` 后查询 `api_usage_daily`，修正游客用量恒 0 与限额口径错配。
+4. **后端版本与路由**：`/api/info` 的 `version` 改 `app.version`（与 `/api/config/public` 同源）；新增 `_iter_registered_routes()` 展开 FastAPI 0.165 的 `_IncludedRouter` 占位，`check_app_import.py` 同步修正，恢复 126 条真实路由可见。
+5. **前端工程收口**：OL 桶导入改子路径并加 ESLint `no-restricted-imports` 禁令；`DEFAULT_OL_ZOOM` 单点定义；新增 `npm run dev:reset`（清 Vite 预构建缓存后 `--force` 启动）。
+6. **终审修复**：① 版本一致性门禁失败（README 版本表 4 行）→ 归并后恒 3 行；② `test_admin_quota` 扣减用例读真实 L2 配置，本机已存 999 导致 2 项失败 → mock 配置读取隔离；③ `dev:reset` 未触发 `predev` 端口守卫 → 补 `predev:reset`。
+7. **TODO 全量核实**：`bugfix-optimization-plan.md` 由「193 未勾 / 102 已勾」核实为「159 未勾 / 138 已勾」，逐项补代码级核验依据；文末新增「已修复 / 待完成 / 需决策」三分类（10 项待用户决策、8 项待 L3 批准），并新增 `Scripts/CheckVersionConsistency.py` 防版本 SSOT 再次漂移。
+7. **验证**：终审实测后端全量 182 passed、前端 8 文件 37 项、结构树 793/793、配置登记、UI 约定、版本一致性四门禁、`vue-tsc`、`eslint src`、`vite build`、`check_app_import`（126 条路由）与平台红线自查全绿。
+
 ### V3.7.25 (2026-12-09) — Agent 流式模式统一规范 + 默认 AI 思考链路 + Code Review 收口（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.25–V3.7.28）统一归并为唯一版本 **V3.7.25**。各过程日志保留原文件名与内容不迁移、不改写，仅作版本号口径收敛，作为追溯链。

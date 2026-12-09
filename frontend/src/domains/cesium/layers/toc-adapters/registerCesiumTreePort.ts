@@ -5,8 +5,9 @@
  * 由应用编排层（HomeView）在启动时调用一次，把「三维记录 + 动作处理器 + 分组构建」
  * 注册到 common 的 `engineTreePort`，使图层树（common）无需 import 三维实现。
  *
- * 注意：注册必须早于图层树首次渲染；`listRecords` / `buildGroup` 内部即时读取
- * Pinia 状态，因此保持响应式追踪，不得改为一次性快照。
+ * 注意：端口表为 shallowReactive（V3.7.1），注册可晚于图层树首次渲染——三维端口由
+ * 懒加载的 CesiumContainer 模块注册，不再要求「早于首次渲染」；`listRecords` / `buildGroup`
+ * 内部即时读取 Pinia 状态，因此保持响应式追踪，不得改为一次性快照。
  */
 import { registerEngineTreePort } from '@common/layer-tree/engineTreePort';
 import { CESIUM_NODE_PREFIX } from '@common/layer-tree/protocol';

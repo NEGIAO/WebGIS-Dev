@@ -30,11 +30,13 @@
                     <span class="cfg-label">API Key</span>
                     <div class="cfg-input-wrap">
                         <input
+                            ref="apiKeyInputRef"
                             v-model="config.userConfigDraft.api_key"
                             :type="showKey ? 'text' : 'password'"
                             class="cfg-input"
                             :placeholder="t('chat.apiKeyPlaceholder')"
-                            autocomplete="off"
+                            name="agent-personal-api-key"
+                            autocomplete="new-password"
                         />
                         <button
                             class="cfg-input-btn"

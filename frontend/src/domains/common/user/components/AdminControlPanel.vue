@@ -946,12 +946,13 @@
                                                     </button>
                                                 </div>
                                                 <!-- 内容先经 escapeHtmlText 转义、再拼自产 <mark> 高亮标签，无外部 HTML 注入面 -->
-                                                <!-- eslint-disable-next-line vue/no-v-html -->
+                                                <!-- eslint-disable vue/no-v-html -->
                                                 <span
                                                     v-else
                                                     class="cell-value"
                                                     v-html="highlightCell(row, col.name)"
                                                 ></span>
+                                                <!-- eslint-enable vue/no-v-html -->
                                             </td>
                                             <td class="actions-cell">
                                                 <button

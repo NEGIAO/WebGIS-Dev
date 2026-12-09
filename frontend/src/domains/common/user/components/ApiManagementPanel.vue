@@ -515,6 +515,16 @@
                                 class="key-input"
                             />
                         </label>
+                        <label class="config-item">
+                            <span>管理员每日限额</span>
+                            <input
+                                v-model.number="quotaDraft.admin_limit"
+                                type="number"
+                                min="1"
+                                max="100000"
+                                class="key-input"
+                            />
+                        </label>
                     </div>
                     <div class="button-group">
                         <button
@@ -558,6 +568,18 @@
                             <div class="quota-item">
                                 <label>每日限额：</label>
                                 <span class="quota-value">{{ apiQuota.registered }} 次</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="quota-card">
+                        <div class="quota-header">
+                            <h3>管理员</h3>
+                            <span class="role-badge admin">Admin</span>
+                        </div>
+                        <div class="quota-body">
+                            <div class="quota-item">
+                                <label>每日限额：</label>
+                                <span class="quota-value">{{ apiQuota.admin }} 次</span>
                             </div>
                         </div>
                     </div>
@@ -1166,8 +1188,28 @@
     color: var(--acc-text-default, #2d5a3a);
 }
 
+/* 配额输入框：本组件为 scoped，`ApiKeysManagementPanel` 里的 .key-input 不会作用到这里，
+   此前只写了 max-width，三个配额输入框实际是无样式原生控件。这里补齐与用户中心一致的
+   输入框外观（10px 内边距 / 8px 圆角 / 40px 触达高度 / 品牌色聚焦环）。 */
 .config-item .key-input {
+    width: 100%;
     max-width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 10px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.3);
+    border-radius: 8px;
+    box-sizing: border-box;
+    background: rgba(255, 255, 255, 0.9);
+    color: var(--acc-text-strong, var(--text-primary));
+    font-size: 14px;
+    font-family: inherit;
+}
+
+.config-item .key-input:focus {
+    outline: none;
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.2);
 }
 
 .button-group {

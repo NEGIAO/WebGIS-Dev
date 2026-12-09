@@ -3,7 +3,7 @@
  * 从 basemap DrawingToolbar 提取并加固，不依赖 Vue / Map 实例。
  */
 
-import { Polygon } from 'ol/geom';
+import Polygon from 'ol/geom/Polygon.js';
 
 /**
  * 校验二维坐标点

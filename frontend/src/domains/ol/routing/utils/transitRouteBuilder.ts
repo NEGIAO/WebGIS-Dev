@@ -1,6 +1,6 @@
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
-import { LineString } from 'ol/geom';
+import LineString from 'ol/geom/LineString.js';
 import { fromLonLat } from 'ol/proj';
 import {
     createEmpty,

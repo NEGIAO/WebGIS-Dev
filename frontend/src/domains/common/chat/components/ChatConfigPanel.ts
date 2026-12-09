@@ -1,7 +1,7 @@
 /**
  * ChatConfigPanel.vue 实例逻辑（个人 Agent 配置面板）
  */
-import { computed, defineComponent, inject, reactive, ref, type ComputedRef, type Ref, type WritableComputedRef } from 'vue';
+import { computed, defineComponent, inject, nextTick, onMounted, reactive, ref, type ComputedRef, type Ref, type WritableComputedRef } from 'vue';
 import {
     Boxes,
     ChevronDown,
@@ -28,6 +28,8 @@ export class Instance {
     public config: Record<string, any>;
     public t: any;
     public modelInputRef: Ref<HTMLInputElement | null>;
+    /** V3.7.26：API Key 输入框 ref，用于挂载时清除浏览器密码管理器的自动回填 */
+    public apiKeyInputRef: Ref<HTMLInputElement | null>;
     public showModelDropdown: Ref<boolean>;
     public showKey: Ref<boolean>;
     public openSections: Record<string, boolean>;
@@ -47,6 +49,7 @@ export class Instance {
         this.t = t;
 
         this.modelInputRef = ref<HTMLInputElement | null>(null);
+        this.apiKeyInputRef = ref<HTMLInputElement | null>(null);
         this.showModelDropdown = ref(false);
         this.showKey = ref(false);
 
@@ -78,6 +81,23 @@ export class Instance {
                 // 输入过程仅暂存原始文本（非法 JSON 不打断打字），保存时统一校验转换
                 this.config.userConfigDraft.extra_body = raw;
             },
+        });
+
+        // V3.7.26：浏览器密码管理器对 password 输入框的自动回填不可靠地忽略 autocomplete=off，
+        // 会把历史错误 Key 写入 draft 进而透传 override_api_key 导致请求持续失败。
+        // 这里在挂载后清空「非个人 Key 模式」下的草稿值；个人 Key 模式的合法草稿予以保留。
+        //
+        // 判据必须是 isPersonalMode 而非 isDirectMode：后者 = isDefaultAIMode || isPersonalMode，
+        // 若用它作守卫，「默认 AI 模式」（最常见的免费模式）会被一并跳过——自动回填的旧 Key
+        // 留在草稿里，保存时 personalApiKey 非空即误切个人 Key 模式，正是本缺陷要修的场景。
+        onMounted(() => {
+            void nextTick(() => {
+                if (this.config.isPersonalMode) return;
+                this.config.userConfigDraft.api_key = '';
+                if (this.apiKeyInputRef.value) {
+                    this.apiKeyInputRef.value.value = '';
+                }
+            });
         });
     }
 

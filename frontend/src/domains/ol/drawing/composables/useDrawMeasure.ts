@@ -9,7 +9,7 @@
 import Draw from 'ol/interaction/Draw';
 import Snap from 'ol/interaction/Snap';
 import Overlay from 'ol/Overlay';
-import { Polygon } from 'ol/geom';
+import Polygon from 'ol/geom/Polygon.js';
 import { toLonLat } from 'ol/proj';
 import { getArea, getLength } from 'ol/sphere';
 import { unByKey } from 'ol/Observable';

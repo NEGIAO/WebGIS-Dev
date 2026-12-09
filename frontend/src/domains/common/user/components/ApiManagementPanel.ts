@@ -156,11 +156,11 @@ export class Instance {
     ];
 
     // 统一 API 额度池
-    public apiQuota = ref({ guest: 100, registered: 1000 });
+    public apiQuota = ref({ guest: 100, registered: 1000, admin: 9999 });
     public loadingQuota = ref(false);
     public editingQuota = ref(false);
     public savingQuota = ref(false);
-    public quotaDraft = ref({ guest_limit: 100, registered_limit: 1000 });
+    public quotaDraft = ref({ guest_limit: 100, registered_limit: 1000, admin_limit: 9999 });
 
     public sortedUserStats: ReturnType<typeof createSortedComputed>;
     public sortedEndpointStats: ReturnType<typeof createSortedComputed>;
@@ -317,9 +317,11 @@ export class Instance {
                 this.apiQuota.value = {
                     guest: src.guest_daily_quota,
                     registered: src.registered_daily_quota,
+                    // V3.7.26：兼容旧后端未返回 admin 字段的场景，回落默认 9999
+                    admin: typeof src.admin_daily_quota === 'number' ? src.admin_daily_quota : 9999,
                 };
             } else {
-                this.apiQuota.value = { guest: 100, registered: 1000 };
+                this.apiQuota.value = { guest: 100, registered: 1000, admin: 9999 };
             }
         } catch (error: any) {
             console.warn('[ApiManagementPanel] 读取 API 额度失败:', error);
@@ -333,6 +335,7 @@ export class Instance {
         this.quotaDraft.value = {
             guest_limit: this.apiQuota.value.guest,
             registered_limit: this.apiQuota.value.registered,
+            admin_limit: this.apiQuota.value.admin,
         };
         this.editingQuota.value = true;
     };
@@ -344,6 +347,7 @@ export class Instance {
     public saveQuotaConfig = async () => {
         const guestLimit = Number(this.quotaDraft.value.guest_limit);
         const registeredLimit = Number(this.quotaDraft.value.registered_limit);
+        const adminLimit = Number(this.quotaDraft.value.admin_limit);
 
         if (!Number.isFinite(guestLimit) || guestLimit < 1) {
             this.message.error('游客每日限额必须 ≥ 1');
@@ -353,10 +357,14 @@ export class Instance {
             this.message.error('注册用户每日限额必须 ≥ 1');
             return;
         }
+        if (!Number.isFinite(adminLimit) || adminLimit < 1) {
+            this.message.error('管理员每日限额必须 ≥ 1');
+            return;
+        }
 
         this.savingQuota.value = true;
         try {
-            await apiAdminUpdateApiQuota(guestLimit, registeredLimit);
+            await apiAdminUpdateApiQuota(guestLimit, registeredLimit, adminLimit);
             this.message.success('API 额度已保存');
             this.editingQuota.value = false;
             await this.loadQuotaConfig();

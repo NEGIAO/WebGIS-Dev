@@ -261,6 +261,10 @@ export function createPersonalConfigMethods(
                     // 未填 Key：仅修改模型/参数，仍保持当前路由模式（后端代理），不算个人 Key
                     config.isPersonalMode = false;
                     config.directConfig = emptyDirectConfig();
+                    // V3.7.26：显式请求清除后端已存的个人 Key。此前保存只提交模型/参数，
+                    // 后端 _upsert 在缺 api_key 字段时保留旧值 + runtime 个人 Key 优先，
+                    // 导致用户清空输入框后请求仍用旧 Key 持续失败。与「清除个人 Key」按钮同口径。
+                    backendPayload.clear_personal_key = true;
                 }
 
                 try {

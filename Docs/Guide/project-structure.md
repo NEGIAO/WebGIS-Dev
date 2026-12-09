@@ -55,6 +55,7 @@ WebGIS_Dev/
 │   ├── CheckStructureTree.py          # 结构树漂移门禁（structure 文件 ⇄ 磁盘双向 diff）
 │   ├── CheckUiConventions.py          # UI 约定门禁（硬错误 window.confirm/alert、transition:all + 四项棘轮指标：z-index 魔数 / 原生 select / 内联 svg / 硬编码色值）
 │   ├── CheckVueParadigm.py            # Vue 视图/实例分离范式完整性门禁（单 script src / 样式内聚禁外置 src / 零宏 / 零保留前缀 / 零原型公有方法）
+│   ├── CheckVersionConsistency.py     # 版本号一致性门禁（README 简介行/版本表首行/页脚 ⇄ CHANGELOG 首条；版本表恒定 3 行）
 │   ├── SyncStructureTree.py           # 结构树文档 .js → .ts 批量同步辅助脚本
 │   ├── ui-conventions-baseline.json   # CheckUiConventions 的棘轮基线（四项指标当前值，--update 收紧）
 │   └── archive/                       # 已废弃脚本，仅留档不执行
@@ -92,7 +93,7 @@ Docs/
 │   ├── 26-09/                         # 2026-09（瓦片代理 VPS 迁移、在线 presence 身份修复）
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
-│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传）
+│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实）
 │
 ├── Architecture/                      # 架构设计文档（仅现行态）
 │   ├── system-architecture.md         # 系统架构总览（五层：源码→CI/CD→部署→运行时→用户）
@@ -205,6 +206,7 @@ Docs/
 
 | 版本 | 变更 |
 |---|---|
+| V3.7.26 | `Scripts/` 补登记 `CheckVersionConsistency.py`；`26-12/` 目录说明补 API Key 自动回填 / 管理员配额扣减 / TODO 全量核实主题；`TODO/` 索引更新 `bugfix-optimization-plan.md` 的待办计数与三分类入口。 |
 | V3.7.25 | `26-12/` 目录说明补 Agent 流式模式统一规范 / 默认 AI 思考链路 / 思考参数原样透传主题；前端树补 `agentConfig/streamPolicy.ts` 与 `tests/agent-config/`；后端树 `tests/test_agent_stream.py` 注释补流式三态、非 SSE 降级与零产出诊断覆盖面。 |
 | V3.7.24 | `Scripts/` 补登记 `CheckUiConventions.py` 与 `ui-conventions-baseline.json`；`TODO/` 补登记 `2026-12-08-ui-primitives-plan.md` / `2026-12-08-sidepanel-ui-alignment-plan.md` 并标注已实施；`26-12/` 目录说明补 GeoJSON 严格合规 / 骨架屏体系 / UI 原语层 / 工具面板 UI 对齐 / 天气取点与 429 防护 / 四面板重构 / 批次版本归并主题。 |
 | V3.7.17 | 架构文档核对标记随本批统一为 V3.7.17；基线 V3.7.16 已将底图定义层迁入 `common/basemap/` 并新增 `basemap-catalog-redesign.md` / `frontend/scripts/check-*.mjs`。 |

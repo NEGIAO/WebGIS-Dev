@@ -2,7 +2,7 @@ import 'ol/ol.css';
 import Map from 'ol/Map';
 import View from 'ol/View';
 import { fromLonLat, toLonLat } from 'ol/proj';
-import { defaults as defaultControls } from 'ol/control';
+import { defaults as defaultControls } from 'ol/control/defaults.js';
 import ScaleLine from 'ol/control/ScaleLine';
 import OverviewMap from 'ol/control/OverviewMap';
 import { createEmpty, extend as extendExtent, isEmpty as isExtentEmpty } from 'ol/extent';

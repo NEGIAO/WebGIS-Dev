@@ -6,12 +6,13 @@ API 配额追踪：消耗、快照查询。
   - Agent 对话：消耗 1
   - 底图下载：消耗 = ceil(tile_count / tiles_per_unit)
 
-管理员不受配额限制。
+V3.7.26：管理员同样纳入配额池（每日默认 9999，可经 L2 system_config 调整），
+不再免扣；此前 admin 在扣减层提前返回、不写 api_usage_daily，导致今日额度恒不变。
 """
 
 from typing import Any, Dict, Optional
 
-from .constants import ROLE_ADMIN, get_role_daily_quota, normalize_role
+from .constants import get_role_daily_quota, normalize_role
 from .db import _db_connection, _iso, _utc_date_str, _utc_now
 from .user import _ensure_user_metric_row_sync
 
@@ -60,17 +61,7 @@ def _consume_api_quota_sync(
     normalized_role = normalize_role(role, username)
     resolved_quota_subject = str(quota_subject or "").strip() or str(username or "").strip() or "unknown"
 
-    # 管理员不受配额限制
-    if normalized_role == ROLE_ADMIN:
-        return {
-            "allowed": True,
-            "limit": None,
-            "used": 0,
-            "remaining": None,
-            "usage_date": _utc_date_str(),
-            "quota_subject": resolved_quota_subject,
-        }
-
+    # V3.7.26：管理员不再豁免，与其他角色共用同一扣减/封顶链路（默认额度 9999）。
     daily_limit = get_role_daily_quota(normalized_role)
     usage_date = _utc_date_str()
     now_iso = _iso(_utc_now())

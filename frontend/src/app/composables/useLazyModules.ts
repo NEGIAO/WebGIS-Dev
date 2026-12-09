@@ -21,6 +21,9 @@ function loadCesiumContainer() {
 /**
  * 判断是否为「瞬态模块获取失败」——即重试有意义的那一类错误。
  * 各浏览器的措辞不同，逐一覆盖；其他错误（语法错误、依赖缺失等）不重试。
+ *
+ * ⚠️ 匹配基于浏览器私有文案，属**尽力而为**：上游改文案后退化为「不重试」，
+ * 不影响正确性（仍会把错误抛给调用方），不会误重试。新增浏览器/文案时在此追加。
  * @param error 捕获到的异常
  */
 function isTransientModuleFetchError(error: unknown): boolean {
@@ -43,6 +46,12 @@ function wait(ms: number): Promise<void> {
  *
  * 重试始终复用同一个静态 specifier：失败的模块不会进入浏览器模块表缓存，
  * 重新 import 会真实重发请求，无需（也无法）用查询参数破缓存。
+ *
+ * **适用范围（重要）**：默认 `maxRetries=2` + `150ms × n` 退避，总窗口仅约 450ms，
+ * 只覆盖毫秒级抖动。以下两类真实场景**不在覆盖范围**，需另行处理：
+ *   1. Vite 预构建触发的 full-reload（秒级）——建议 `npm run dev:reset`；
+ *   2. 发版后旧 chunk 已删除（重试同一 specifier 必然 404）——需整页 reload 兜底，
+ *      属产品决策（会丢失用户输入态），暂未实现。
  *
  * @param maxRetries 最大重试次数（不含首次尝试），默认 2
  * @returns CesiumContainer 的模块命名空间

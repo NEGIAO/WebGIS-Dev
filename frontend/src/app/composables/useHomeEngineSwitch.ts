@@ -17,6 +17,7 @@ import {
     olZoomToCesiumHeight,
 } from '@common/utils/viewScale';
 import { encodeCesiumPoseState } from '@common/url-state/crypto';
+import { DEFAULT_OL_ZOOM } from '@common/url-state/urlConstants';
 import {
     readQueryValue as readQueryFromSnapshot,
     getCurrentQuerySnapshot,
@@ -340,7 +341,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         return {
             lng,
             lat,
-            zoom: rawZoom !== null ? rawZoom : 17,
+            zoom: rawZoom !== null ? rawZoom : DEFAULT_OL_ZOOM,
             resolution: null,
             size: Array.isArray(fallbackSize) ? fallbackSize : null,
         };
@@ -391,6 +392,9 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
             // 诊断输出：仅在 localStorage.__zdebug=1 时触发，属刻意保留的排查开关，故豁免 no-console
             // eslint-disable-next-line no-console
             console.info('[zdebug][FWD OL→3D]', {
+                // 换算输入来源：'live' = 实时视图；'url' = 启动视图未稳定时回退 URL 坐标。
+                // 后者在用户已平移但 URL 尚处防抖窗口时可能用旧坐标覆盖视野，留痕便于事后追溯。
+                viewSource: settled ? 'live' : 'url',
                 olZoom: state.zoom,
                 olResolution: state.resolution,
                 G_target: converted?.canonicalResolution ?? null,

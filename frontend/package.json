@@ -6,6 +6,8 @@
     "scripts": {
         "predev": "node scripts/ensure-dev-port.mjs",
         "dev": "vite",
+        "dev:reset": "node scripts/reset-vite-cache.mjs",
+        "predev:reset": "node scripts/ensure-dev-port.mjs",
         "build": "vite build",
         "build:analyze": "vite build --mode analyze",
         "build:webgis-dev": "node scripts/build-with-base.mjs /WebGIS-Dev/ dist-webgis-dev",

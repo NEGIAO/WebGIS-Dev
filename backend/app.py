@@ -600,7 +600,30 @@ async def get_public_config():
     return {"code": 200, "message": "success", "data": data}
 
 # --- 信息接口 ---
-# 返回后端服务的概览信息和核心端点目录，方便前端调试和开发者了解 API 结构。
+def _iter_registered_routes(routes):
+    """展开 FastAPI 的延迟路由占位（`_IncludedRouter`）。
+
+    FastAPI 0.165 起 `include_router()` 不再把子路由平铺进 `app.routes`，
+    而是追加 `_IncludedRouter` 占位（仅持有 `original_router`），真正展开发生在
+    首次匹配/构建 effective context 时。因此直接遍历 `app.routes` 只能看到
+    十几个占位对象、拿不到 `path` / `methods` / `endpoint`：
+      - `/api/info` 的接口清单会退化为「23 条 + 一堆无 path 项」；
+      - `scripts/check_app_import.py` 的核心路由断言会误报缺失。
+    本函数递归展开占位，兼容新旧 FastAPI（旧版子路由本就平铺，走同一分支）。
+    """
+    for route in routes:
+        original = getattr(route, "original_router", None)
+        if original is not None and getattr(original, "routes", None):
+            yield from _iter_registered_routes(original.routes)
+            continue
+        nested = getattr(route, "routes", None)
+        if isinstance(nested, list) and nested and not hasattr(route, "endpoint"):
+            yield from _iter_registered_routes(nested)
+            continue
+        if hasattr(route, "endpoint") and hasattr(route, "path"):
+            yield route
+
+
 @app.get("/api/info")
 async def get_api_info():
     """
@@ -608,8 +631,8 @@ async def get_api_info():
     """
     api_list = []
     
-    # 遍历 FastAPI 注册的所有路由
-    for route in app.routes:
+    # 遍历 FastAPI 注册的所有路由（含延迟展开的 _IncludedRouter 占位）
+    for route in _iter_registered_routes(app.routes):
         # 确保是普通的 API 路由（排除静态文件或重定向路由）
         if hasattr(route, "endpoint") and hasattr(route, "path"):
             # 提取函数的 docstring (注释)
@@ -633,7 +656,9 @@ async def get_api_info():
 
     return {
         "name": "WebGIS Backend",
-        "version": "0.1.0",
+        # V3.7.26：与 /api/config/public 同源（app.version ← _read_app_version），
+        # 避免版本供数链路出现「0.1.0 包版本」与「真实发布版本」两个口径。
+        "version": app.version,
         "description": "WebGIS 后端 API 服务",
         "total_endpoints": len(api_list),
         "endpoints": api_list

@@ -52,7 +52,6 @@
 
     /* ===== 实色（尽量引用 --brand-* 实现主题联动） ===== */
     --ctp-green: var(--brand-primary);         /* 主强调绿（跟随主题） */
-    --ctp-green-alt: var(--brand-accent);      /* 活性绿实色 */
     --ctp-green-bright: var(--brand-primary-light); /* 滑块悬停亮绿 */
     --ctp-cyan: var(--brand-accent);           /* 青蓝 → 品牌强调 */
     --ctp-text: var(--text-primary);           /* 主文本 #333 */

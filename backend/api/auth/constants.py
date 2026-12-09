@@ -103,6 +103,8 @@ def get_oauth_frontend_redirect_url(success: bool) -> str:
 # ─── 配额常量 ───
 GUEST_DAILY_API_QUOTA = 100
 REGISTERED_DAILY_API_QUOTA = 1000
+# V3.7.26：管理员不再免配额，改为高额度默认池（可按 L2 system_config 调整）
+ADMIN_DAILY_API_QUOTA = 9999
 
 # ─── 验证正则 ───
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,24}$")
@@ -280,12 +282,19 @@ def resolve_quota_subject(
 
 # ─── 角色配额映射 ───
 def get_role_daily_quota(role: Optional[str]) -> Optional[int]:
-    """从 system_config 读取每日 API 配额，fallback 到硬编码常量。"""
-    normalized = normalize_role(role, None)
-    if normalized == ROLE_ADMIN:
-        return None
+    """从 system_config 读取每日 API 配额，fallback 到硬编码常量。
+
+    V3.7.26：入参必须是已由 normalize_role 归一化的角色（或 ROLE_* 常量），
+    此处不得再调用 normalize_role(role, None)——后者仅以 username 判定 admin，
+    对已归一化的 "admin" 字符串会二次降级为 registered，导致管理员额度错配为
+    注册用户额度。所有调用点（quota / api_management）传入的均是归一化结果。
+    """
+    normalized = str(role or "").strip().lower()
     try:
         from .system_config import _get_system_config_value_sync
+        if normalized == ROLE_ADMIN:
+            raw = _get_system_config_value_sync("api_admin_daily_quota", "")
+            return max(1, int(raw)) if raw else max(1, int(ADMIN_DAILY_API_QUOTA))
         if normalized == ROLE_GUEST:
             raw = _get_system_config_value_sync("api_guest_daily_quota", "")
             return max(1, int(raw)) if raw else max(1, int(GUEST_DAILY_API_QUOTA))
@@ -294,6 +303,8 @@ def get_role_daily_quota(role: Optional[str]) -> Optional[int]:
             return max(1, int(raw)) if raw else max(1, int(REGISTERED_DAILY_API_QUOTA))
     except (ValueError, TypeError, Exception):
         pass
+    if normalized == ROLE_ADMIN:
+        return max(1, int(ADMIN_DAILY_API_QUOTA))
     if normalized == ROLE_GUEST:
         return max(1, int(GUEST_DAILY_API_QUOTA))
     if normalized == ROLE_REGISTERED:

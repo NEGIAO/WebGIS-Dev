@@ -93,6 +93,8 @@ backend/
 ├── tests/                                         # 单元测试（按域分组；子目录无 __init__，各文件自插 backend 到 sys.path）
 │   ├── test_agent_map_context.py                  # AgentMapContextV1 Schema 与 prompt 格式测试
 │   ├── test_agent_stream.py                       # Agent 流式单测（delta 提取/工具调用拼装/SSE 帧/IP 定位缓存，V3.7.7；流式模式三态归一、非 SSE 同轮降级与零产出诊断、思考字段 SSOT、extra_body 原样透传，V3.7.25）
+│   ├── test_api_usage_subject.py                  # 管理面「今日用量」按配额主体查询（游客 guest_uid 映射/正式用户直查/未知用户降级，V3.7.26）
+│   ├── test_api_info_route_expansion.py           # /api/info 路由展开（FastAPI 0.165 延迟 include_router 占位展开、核心路由可达，V3.7.26）
 │   ├── test_config_env_loading.py                 # 配置与环境变量加载测试
 │   ├── test_conn_reuse.py                         # 线程本地连接复用（复用/代际丢弃/线程隔离/损坏恢复/自愈，V3.7.7-8）
 │   ├── test_db_transient_corruption.py            # 执行期瞬态损坏自愈（分类器/只读退避重试/写透传/耗尽抛出，V3.7.9）

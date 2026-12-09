@@ -31,7 +31,8 @@
 
 import { toLonLat } from 'ol/proj';
 import Feature from 'ol/Feature';
-import { Point, Polygon } from 'ol/geom';
+import Point from 'ol/geom/Point.js';
+import Polygon from 'ol/geom/Polygon.js';
 import { unByKey } from 'ol/Observable';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import {

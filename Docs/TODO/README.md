@@ -32,7 +32,7 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
-| `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3 分级），所有「顺带发现」的登记处 | 136 项待办，持续勾选 |
+| `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3 分级），所有「顺带发现」的登记处 | 159 项待办 / 138 项已闭环（2026-12-09 全量核实，见文末「已修复 / 待完成 / 需决策」三分类） |
 | `2026-11-28-online-mirror-session-subset-plan.md` | 🔵 实施中 | **在线镜像表收敛为 sessions 子集**：tracker 候选 + session 指纹双闸，剔除幽灵在线行（V3.7.16 已落地） | P1 已实施；P2（标活前校验 session_sig）待做 |
 | `2026-11-28-no-anonymous-token-plan.md` | 🔵 实施中 | **废除无 token 匿名通道**：所有身份必须持有 sessions 有效 token，仅 `s=1` 前端无感签发（V3.7.16 已落地） | 已实施；应急游客开关待评估 |
 | `2026-11-28-remove-legacy-basemap-category-group-plan.md` | 🟢 已实施 | **移除 legacy `category/group` 字段**：统一目录直接读 `catalogCategory`，`zBand` 承载渲染带（V3.7.16 本批） | 定义层与目录层零残留 |

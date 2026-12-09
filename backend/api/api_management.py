@@ -410,25 +410,48 @@ def _get_api_quota_summary_sync() -> Dict[str, Any]:
 
 
 def _get_user_today_usage_sync(username: str) -> Dict[str, Any]:
-    """获取用户今日的 API 调用统计"""
+    """获取用户今日的 API 调用统计。
+
+    V3.7.26 修复：`api_usage_daily.username` 实际存的是**配额主体**（`quota_subject`），
+    游客为 `guest_uid` 而非展示名 `guest_<no>`。原实现直接按展示名查询，导致：
+      1. 游客今日用量恒为 0（永远查不到行）；
+      2. 游客不在 `users` 表 → 角色回落 `registered` → 限额口径错。
+    现先解析身份（正式用户按 username；游客经 `guest_identity_records` 映射回
+    `guest_uid` 并判定 guest 角色），再按配额主体查询。
+    """
     today = _utc_date_str()
 
     with _db_connection() as conn:
-        usage_row = conn.execute(
-            """
-            SELECT calls FROM api_usage_daily
-            WHERE username = ? AND usage_date = ?
-            """,
-            (username, today),
-        ).fetchone()
+        usage_subject = username
+        role = ""
 
         user_row = conn.execute(
             "SELECT role FROM users WHERE username = ?",
             (username,),
         ).fetchone()
 
+        if user_row:
+            role = str(dict(user_row).get("role") or "")
+        else:
+            # 非正式用户：尝试按游客展示名映射配额主体
+            guest_row = conn.execute(
+                "SELECT guest_uid, role FROM guest_identity_records WHERE username = ? LIMIT 1",
+                (username,),
+            ).fetchone()
+            if guest_row:
+                guest = dict(guest_row)
+                usage_subject = str(guest.get("guest_uid") or "").strip() or username
+                role = str(guest.get("role") or "") or ROLE_GUEST
+
+        usage_row = conn.execute(
+            """
+            SELECT calls FROM api_usage_daily
+            WHERE username = ? AND usage_date = ?
+            """,
+            (usage_subject, today),
+        ).fetchone()
+
     calls = int((dict(usage_row).get("calls") if usage_row else 0) or 0)
-    role = str((dict(user_row).get("role") if user_row else "") or "registered")
     normalized_role = normalize_role(role, username)
     daily_limit = get_role_daily_quota(normalized_role)
     remaining = None if daily_limit is None else max(0, daily_limit - calls)

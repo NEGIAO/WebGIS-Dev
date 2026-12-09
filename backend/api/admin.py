@@ -8,7 +8,7 @@ import logging
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 # 北京时间（UTC+8）
 _BEIJING_TZ = timezone(timedelta(hours=8))
@@ -598,6 +598,9 @@ class UpdateApiQuotaRequest(BaseModel):
     """管理员设置每日 API 配额"""
     guest_daily_quota: int = Field(..., ge=1, le=100000)
     registered_daily_quota: int = Field(..., ge=1, le=100000)
+    # V3.7.26：admin 也纳入配额池（默认 9999）。可选兼容旧前端请求体——
+    # 缺省时沿用已存值/默认值，不清零。
+    admin_daily_quota: Optional[int] = Field(default=None, ge=1, le=100000)
 
 
 @router.get("/config/api-quota")
@@ -607,7 +610,15 @@ async def get_api_quota(
     """获取当前 API 配额配置"""
     guest = await asyncio.to_thread(_get_system_config_value_sync, "api_guest_daily_quota", "100")
     registered = await asyncio.to_thread(_get_system_config_value_sync, "api_registered_daily_quota", "1000")
-    return {"status": "success", "data": {"guest_daily_quota": int(guest), "registered_daily_quota": int(registered)}}
+    admin = await asyncio.to_thread(_get_system_config_value_sync, "api_admin_daily_quota", "9999")
+    return {
+        "status": "success",
+        "data": {
+            "guest_daily_quota": int(guest),
+            "registered_daily_quota": int(registered),
+            "admin_daily_quota": int(admin),
+        },
+    }
 
 
 @router.post("/config/api-quota")
@@ -620,7 +631,12 @@ async def update_api_quota(
     registered = int(payload.registered_daily_quota)
     await asyncio.to_thread(_set_system_config_value_sync, "api_guest_daily_quota", str(guest))
     await asyncio.to_thread(_set_system_config_value_sync, "api_registered_daily_quota", str(registered))
-    return {"status": "success", "message": f"API 配额已更新（游客 {guest} / 注册用户 {registered}）"}
+    detail = f"游客 {guest} / 注册用户 {registered}"
+    if payload.admin_daily_quota is not None:
+        admin = int(payload.admin_daily_quota)
+        await asyncio.to_thread(_set_system_config_value_sync, "api_admin_daily_quota", str(admin))
+        detail += f" / 管理员 {admin}"
+    return {"status": "success", "message": f"API 配额已更新（{detail}）"}
 
 
 # ========== Agent tokens_per_unit 配置 ==========
