@@ -306,6 +306,24 @@ export class Instance {
 		return rt.online_users_db || 0;
 	});
 
+	/**
+	 * 在线人数拆分文案（V3.7.28）：注册 N · 游客 z。
+	 *
+	 * 速览胶囊宽度仅约 1/3 面板（窄侧栏约 130px），完整文案会被省略号截断，
+	 * 因此胶囊只显示总数，本文案挂在 title 上作为悬停/读屏可得的明细。
+	 * 展示口径：管理员并入注册一侧（`online_login` = admin + registered），不单列管理员。
+	 */
+	public onlineBreakdown = computed(() => {
+		const rt = this.realtimeStats.value || {};
+		const users = rt.online_login;
+		const guests = rt.online_guest;
+		if (users === null || users === undefined || guests === null || guests === undefined) return '';
+		return this.t('overview.onlineBreakdown', {
+			users: Number(users) || 0,
+			guests: Number(guests) || 0,
+		});
+	});
+
 	public adminContact = computed(() => String(this.centerData.value?.admin_contact || '').trim());
 
 	public recentMessages = computed(() => {

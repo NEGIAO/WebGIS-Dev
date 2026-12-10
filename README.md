@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.27）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.28）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -193,9 +193,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.28** | 2026-12-10 | 在线人数统计加固（P0+P1）：`touch_connection` 接线 SSE 写出路径，把「服务端写出证据」与「客户端心跳证据」拆成两个时间戳（可观测半开连接，且不回退 TTL 剔除）；`/statistics/realtime` 与用户中心不再返回在线用户名名单（仅 admin 调试端点保留）；`/presence/ping` 按「身份 + 标签页」1 次/5s 节流并对单身份设 8 标签页上限；SSE ticket 设备 ID 落到每条连接记录（同浏览器登录/游客去重不再依赖 ping 时序）；在线 SQL 补 4 小时会话硬闸；新增 `online_login` / `online_guest` 拆分字段并在用户中心展示「注册 N · 游客 z」（管理员并入注册一侧）；DB 口径改单一身份源（多标签只计 1 人、游客不进用户数） |
 | **V3.7.27** | 2026-12-10 | 额度体系三项修复：平台额度耗尽改用专属 HTTP 402（与上游限流 429 彻底分离），前端集中弹「登录/注册提升额度」引导并停止用「地点搜索失败」掩盖真实原因；管理端点（`require_admin`）不再误扣额度；计费边界校正——进站埋点 / 站内留言 / 运行时配置改免扣，逆地理与 IP 定位补扣；新增计费调用前置额度预检与统一额度提示模块 |
 | **V3.7.26** | 2026-12-09 | 暂存区批次统一 Code Review：阻断 API Key 输入框自动回填并清除后端残留 Key；admin 按每日 9999 正常扣减（修复角色二次归一化降级）；管理面今日用量按配额主体查询；FastAPI 0.165 路由展开、版本一致性门禁、OL 子路径导入与 dev 缓存重置脚本收口 |
-| **V3.7.25** | 2026-12-09 | Agent 流式模式统一规范：纠正「stream 是模型能力」的前提（实为传输层参数），建立「管理员默认（后端 `system_config`）+ 用户覆盖（localStorage v2 四态：跟随管理员 / 自动 / 强制流式 / 关闭）」两层模型；auto 运行时判定上游 SSE，一次性 JSON 同轮降级解析不换 Key、不二次计费；思考字段归一为三形状 SSOT；补齐默认 AI 模式管理员 `agent_extra_body` 读取链路；思考参数按配置原样透传（三种代理模式共用一套逻辑，只差 base_url / key / model）；修复 Stream 死字段、管理员/用户两层割裂与强制流式失败重复请求缺陷 |
 ---
 
 ## 📊 项目数据
@@ -263,6 +263,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.27 · 开发中 · 最后更新 2026-12-10</sub>
+<sub>V3.7.28 · 开发中 · 最后更新 2026-12-10</sub>
 
 </div>

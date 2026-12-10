@@ -106,7 +106,10 @@
                     <span class="quick-item">
                         <i class="fas fa-stopwatch"></i>{{ t('account.onlineFor', { duration: sessionDurationText }) }}
                     </span>
-                    <span class="quick-item">
+                    <span
+                        class="quick-item"
+                        :title="onlineBreakdown || undefined"
+                    >
                         <i class="fas fa-users"></i>{{ t('account.usersOnline', { count: displayOnlineUsers }) }}
                     </span>
                 </div>

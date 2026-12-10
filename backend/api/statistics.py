@@ -18,6 +18,8 @@ from pydantic import BaseModel, Field
 from api.auth import (
     ONLINE_WINDOW_MINUTES,
     ROLE_ADMIN,
+    ROLE_GUEST,
+    ROLE_REGISTERED,
     _extract_client_ip,
     _get_admin_avatar_index_sync,
     _iso,
@@ -32,6 +34,7 @@ from api.auth import (
     require_api_access_or_guest_readonly,
     resolve_quota_subject,
 )
+from api.auth.constants import SESSION_EXPIRE_HOURS
 from api.auth.user import _guest_visible_username
 from api.realtime_stats import device_presence_id, get_online_tracker
 from services import ip_geo_service
@@ -903,6 +906,10 @@ def _get_realtime_global_stats_sync() -> Dict[str, Any]:
     # 在线 = 未过期 且 最近 ONLINE_WINDOW_MINUTES 内有鉴权请求（V3.4.60）。
     # 原判定仅看 expires_at（TTL 72h），导致 3 天内登录未退出者恒被计为在线。
     online_cutoff_iso = _iso(now - timedelta(minutes=ONLINE_WINDOW_MINUTES))
+    # V3.7.28：4 小时硬闸必须在 SQL 侧复刻。`_get_session_sync` 的硬截止只在读路径
+    # 生效，旧版签发的 72h token 若「最后一次心跳后 5 分钟内无任何请求」，会一直
+    # 留在 sessions 表里被本查询计入在线（读路径永远等不到它来被作废）。
+    session_created_cutoff_iso = _iso(now - timedelta(hours=SESSION_EXPIRE_HOURS))
 
     # 命中缓存直接返回（复制防下游修改共享对象）
     cache_ts = _stats_db_cache.get("ts") or 0.0
@@ -910,14 +917,12 @@ def _get_realtime_global_stats_sync() -> Dict[str, Any]:
         return dict(_stats_db_cache["data"])
 
     with _db_connection() as conn:
-        online_users = conn.execute(
-            "SELECT COUNT(DISTINCT username) AS cnt FROM sessions WHERE expires_at > ? AND last_seen_at > ?",
-            (now_iso, online_cutoff_iso),
-        ).fetchone()
-
         online_sessions = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM sessions WHERE expires_at > ? AND last_seen_at > ?",
-            (now_iso, online_cutoff_iso),
+            """
+            SELECT COUNT(*) AS cnt FROM sessions
+            WHERE expires_at > ? AND last_seen_at > ? AND created_at > ?
+            """,
+            (now_iso, online_cutoff_iso, session_created_cutoff_iso),
         ).fetchone()
 
         total_registered_users = conn.execute(
@@ -936,27 +941,53 @@ def _get_realtime_global_stats_sync() -> Dict[str, Any]:
             "SELECT COUNT(*) AS cnt FROM user_messages WHERE is_visible = 1"
         ).fetchone()
 
+        # V3.7.28 单一身份源：DISTINCT (username, role) 去重后按角色归一。
+        # `online_users` / `online_guests` / `online_by_role` 全部由这一份映射派生，
+        # 三者不可能互相矛盾（旧实现用 `COUNT(*) GROUP BY (username, role)` 统计
+        # **会话数**，与 tracker 的**身份数**同名不同义，长期对不上数）。
+        # 游客判据用 normalize_role（同时认 role='guest' 的遗留行），
+        # 而非 `username LIKE 'guest_%'` 前缀，避免遗留游客被算进注册用户。
         role_rows = conn.execute(
             """
-            SELECT username, role, COUNT(*) AS cnt
+            SELECT DISTINCT username, role
             FROM sessions
-            WHERE expires_at > ? AND last_seen_at > ?
-            GROUP BY username, role
+            WHERE expires_at > ? AND last_seen_at > ? AND created_at > ?
             """,
-            (now_iso, online_cutoff_iso),
+            (now_iso, online_cutoff_iso, session_created_cutoff_iso),
         ).fetchall()
 
-    role_online: Dict[str, int] = {}
+    # 同一 username 可能存在多条不同 role 的会话行（旧数据/异常写入）。按
+    # admin > registered > guest 的优先级归一，既保证结果与行序无关（确定性），
+    # 也避免真实账号被一条残留的 guest 会话行降级成游客。
+    roles_by_username: Dict[str, set] = {}
     for row in role_rows:
         row_data = dict(row)
+        username = str(row_data.get("username") or "")
+        if not username:
+            continue
         # 必须带 username 归一：normalize_role 仅凭用户名判定 admin（不信任 DB role 字段）。
         # 原按 role 聚合并传 None，令在线管理员会话永远落不进 admin 档、被并入 registered，
-        # 用户中心「在线管理员」恒为 0。改为按 (username, role) 聚合后逐组归一再累加。
-        normalized = normalize_role(row_data.get("role"), row_data.get("username"))
-        role_online[normalized] = int(role_online.get(normalized, 0) + int(row_data.get("cnt") or 0))
+        # 用户中心「在线管理员」恒为 0。
+        roles_by_username.setdefault(username, set()).add(
+            normalize_role(row_data.get("role"), username)
+        )
+
+    role_online: Dict[str, int] = {}
+    for normalized_roles in roles_by_username.values():
+        if ROLE_ADMIN in normalized_roles:
+            resolved = ROLE_ADMIN
+        elif ROLE_REGISTERED in normalized_roles:
+            resolved = ROLE_REGISTERED
+        else:
+            resolved = ROLE_GUEST
+        role_online[resolved] = int(role_online.get(resolved, 0) + 1)
+    online_guests_count = int(role_online.get(ROLE_GUEST, 0))
+    # 用户数 = 去重身份数 - 游客身份数（不再用 SQL LIKE 前缀判定）
+    online_users_count = len(roles_by_username) - online_guests_count
 
     result = {
-        "online_users": int((dict(online_users).get("cnt") if online_users else 0) or 0),
+        "online_users": online_users_count,
+        "online_guests": online_guests_count,
         "online_sessions": int((dict(online_sessions).get("cnt") if online_sessions else 0) or 0),
         "total_registered_users": int((dict(total_registered_users).get("cnt") if total_registered_users else 0) or 0),
         "total_visit_count": int((dict(total_visits).get("cnt") if total_visits else 0) or 0),
@@ -967,13 +998,19 @@ def _get_realtime_global_stats_sync() -> Dict[str, Any]:
     }
 
     # 写入缓存（供后续 TTL 内命中）
-    _stats_db_cache["data"] = result
+    # 缓存与返回值必须是两个互不共享的副本：调用方 `_merge_online_tracker` 会就地
+    # 改写 `online_users` / `online_by_role` 为 tracker 口径。若把缓存本体返回出去，
+    # 下一次缓存命中就会把「tracker 口径」当成「DB 口径」回填进 `online_users_db` /
+    # `online_by_role_db`（实测：2 个去重用户 → 命中后变成 0）。
+    _stats_db_cache["data"] = dict(result, online_by_role=dict(role_online))
     _stats_db_cache["ts"] = now.timestamp()
 
-    return result
+    return dict(result, online_by_role=dict(role_online))
 
 
-def _merge_online_tracker(stats: Dict[str, Any]) -> Dict[str, Any]:
+def _merge_online_tracker(
+    stats: Dict[str, Any], include_userlist: bool = False
+) -> Dict[str, Any]:
     """
     将内存实时在线口径（OnlineUserTracker）合并进 DB 口径快照。
 
@@ -983,13 +1020,20 @@ def _merge_online_tracker(stats: Dict[str, Any]) -> Dict[str, Any]:
     - online_users / realtime_online_users：窗口内有显式心跳/API 活跃的身份数，
       三类身份（admin / registered / guest）同口径，与是否游客无关；
     - online_by_role：按身份真实 role 分类计数（不再用 `u:admin` 字符串判断）；
+    - online_login / online_guest：V3.7.28 新增的登录/游客拆分，二者之和恒等于
+      online_users。`online_users` 保持「总数」语义不变（前端按降级链消费），
+      拆分只以新增字段承载；
     - online_sessions：保留 sessions 表口径（会话数），实时在线数另见
       `online_sessions_presence`。
+
+    V3.7.28 隐私：`realtime_online_userlist` 含真实用户名，公开路由（用户中心、
+    实时统计）一律不返回（`include_userlist=False`）；仅管理员调试端点显式开启。
     """
     tracker = get_online_tracker()
     realtime_count, realtime_list, realtime_by_role = tracker.snapshot_online_with_roles()
 
     db_online = int(stats.get("online_users") or 0)
+    db_guests = int(stats.get("online_guests") or 0)
     db_sessions = stats.get("online_sessions")
     db_by_role = stats.get("online_by_role")
     guest_online = 0
@@ -1012,12 +1056,24 @@ def _merge_online_tracker(stats: Dict[str, Any]) -> Dict[str, Any]:
 
     # 保留 DB 口径供管理对比；展示主字段统一为 tracker 口径。
     stats["online_users_db"] = db_online
+    stats["online_guests_db"] = db_guests
     stats["online_sessions_db"] = db_sessions
     stats["online_by_role_db"] = db_by_role
-    stats["online_guests_db"] = guest_online
+    # 旧字段 `online_guests_db` 的语义是 guest_identity_records 窗口计数，与本次新增的
+    # 「sessions 去重游客身份数」不同源，改名为 *_records_db 以免两个 guest 口径混用。
+    stats["online_guest_records_db"] = guest_online
     stats["realtime_online_users"] = realtime_count
-    stats["realtime_online_userlist"] = realtime_list
+    if include_userlist:
+        stats["realtime_online_userlist"] = realtime_list
+    else:
+        # 显式清除：调用方可能复用了含名单的快照对象，避免越权字段被顺手带出。
+        stats.pop("realtime_online_userlist", None)
     stats["online_users"] = realtime_count
+    # V3.7.28：登录/游客拆分（只增不改）。管理员 + 注册 = 登录，与 guest 相加恒等于总数。
+    admin_online = int(realtime_by_role.get(ROLE_ADMIN, 0) or 0)
+    registered_online = int(realtime_by_role.get(ROLE_REGISTERED, 0) or 0)
+    stats["online_login"] = admin_online + registered_online
+    stats["online_guest"] = int(realtime_by_role.get(ROLE_GUEST, 0) or 0)
     # online_sessions 保持 sessions 表原义（会话数），实时在线数另开字段，
     # 避免同一字段在不同调用点被解释成两种口径。
     stats["online_sessions_presence"] = realtime_count
@@ -1610,7 +1666,8 @@ async def get_center_statistics(
         "user": _build_center_user_payload(session, username, role),
         "quota": quota,
         "self_stats": self_stats,
-        "realtime": _merge_online_tracker(realtime),
+        # V3.7.28 隐私：用户中心是任意访客可达路由，不返回在线用户名名单。
+        "realtime": _merge_online_tracker(realtime, include_userlist=False),
         "admin_contact": admin_contact,
         "messages": messages,
         "announcement": announcement,
@@ -1621,11 +1678,15 @@ async def get_center_statistics(
 async def get_realtime_statistics(
     _session: Dict[str, Any] = Depends(require_api_access_or_guest_readonly),
 ) -> Dict[str, Any]:
-    """功能：获取全站实时统计快照。"""
+    """功能：获取全站实时统计快照。
+
+    V3.7.28 隐私：本端点仅需只读访问权（游客可调），因此不返回
+    `realtime_online_userlist`；在线名单只保留在管理员调试端点。
+    """
     realtime = await asyncio.to_thread(_get_realtime_global_stats_sync)
     return {
         "status": "success",
-        "data": _merge_online_tracker(realtime),
+        "data": _merge_online_tracker(realtime, include_userlist=False),
     }
 
 

@@ -6,6 +6,22 @@
 
 ## 版本记录
 
+### V3.7.28 (2026-12-10) — 在线人数统计加固：口径一致性 + 隐私 + 防刷（L2）
+
+日志：[在线人数统计加固](../LLM_record/26-12/2026-12-10/2026-12-10-online-presence-hardening.md)
+
+> **口径变更日期：2026-12-10**。本版起 `online_by_role`（DB 版）由**会话数**改为**身份数**，`online_users`（DB 版）排除游客，历史截图/导出数据不可直接比较。
+
+1. **`touch_connection` 从死代码接线**：此前定义后从未被调用，`sse_conn_age_seconds` 实际恒等于心跳年龄，「SSE 连接还在但客户端已不应答」无法观测。现在 keep-alive 与事件写出各调用一次，但**只刷新 `last_write`（服务端写出证据）**，与 `last_seen`（客户端心跳证据）分离：后者仍是 TTL 剔除与在线判定的唯一依据，V3.7.11「半开连接不得被写出动作无限保活」的结论不回退。调试快照同步拆为 `sse_conn_age_seconds`（写出年龄）与 `sse_heartbeat_age_seconds`（心跳年龄）。
+2. **在线用户名名单不再公开**：`/api/statistics/realtime` 与 `/api/statistics/center` 均以 `include_userlist=False` 合并，响应中不再出现 `realtime_online_userlist`（含真实用户名）；仅 `/api/statistics/admin/online-debug` 保留名单。已全仓检索确认前端从未消费该字段，无 UI 影响。
+3. **`/presence/ping` 入口节流**：按「身份 + 标签页」做 1 次/5s 内存节流，并对同一身份加 8 个标签页的硬上限（防 `client_id` 轮换绕过）。超限请求只返回当前在线数，不写 tracker、不触发广播（响应新增 `throttled` 字段）。前端实际 25s 一次，正常用户不会命中。**维度必须是「身份 + 标签页」而非仅身份**：只按身份节流会让后开的标签页永远落在先开标签页的 5s 窗口内、永远写不进自己的心跳，先开标签页一关就整人掉线（关一个页签 → 在线数归零）。
+4. **SSE ticket 设备 ID 落到连接记录**：后端把设备派生键落到每条 conn 记录（此前仅 `u:` 身份保留），`mark_heartbeat` 亦在缺失时回填。前端无需改动——`backendAPI` 拦截器早已为 ticket 请求附带 `X-Guest-Device-Id` 头，走查询参数反而会把浏览器稳定标识写进 URL 与访问日志。
+5. **在线 SQL 补 4 小时会话硬闸**：在线统计的两条查询（`COUNT(*)` 会话数 + `DISTINCT (username, role)` 身份行）统一加 `created_at > now-4h`。此前 4h 硬闸只在 `_get_session_sync` 读路径生效，旧版 72h token 在「最后一次心跳后 5 分钟内无请求」时会被统计侧一直计入在线。
+6. **口径一致性（P1）**：新增 `online_login`（= admin + registered）与 `online_guest`，与 `online_users` 保持「总数 = 注册 + 游客」不变（只增不改）；用户中心总览 KPI 与速览胶囊展示「注册 N · 游客 z」（管理员并入注册一侧，前端不单列管理员档——管理员是权限而非用户类型；副行不写「注册用户」全称，避免与相邻的「注册用户」KPI 撞名）；DB 版改为**单一身份源**——`SELECT DISTINCT (username, role)` 去重后按 `normalize_role` 归一，`online_users` / `online_guests` / `online_by_role` 三者由同一份映射派生（多标签只计 1 人，遗留游客即使 username 不带 `guest_` 前缀也归入游客档，恒等关系不可破）；旧 `online_guests_db`（`guest_identity_records` 窗口计数）改名 `online_guest_records_db` 以免与新 guest 口径混用。
+7. **兜底心跳打标**：`mark_authenticated_activity` 写入的 beat 带 `fallback=True`，与显式 ping 区分，调试快照新增 `fallback_only_presence_ids`——SSE 被企业代理拦截的用户仍计入在线（覆盖率不牺牲），但「是否真正 ping 过」可判。
+8. **快照缓存不再被 merge 污染**：`_get_realtime_global_stats_sync` 此前把缓存本体返回出去，`_merge_online_tracker` 就地改写 `online_users` / `online_by_role` 为 tracker 口径，导致 10s TTL 内下一次命中把 tracker 数当成 DB 数回填进 `*_db` 字段（实测：2 个去重用户 → 命中后变 0）。现缓存与返回值各存独立副本。
+9. **验证**：后端 `unittest discover` 210 passed（新增 12 项于 `tests/test_online_presence.py`），pytest 262 passed（含函数式用例）；前端 `vue-tsc` 0 错误、ESLint 0 问题、vitest 37 passed；结构树 795/795、域依赖 0、配置登记、UI 约定、版本一致性五门禁全绿；平台红线自查两条命令无命中（仅 `maxRayDistance` 已知误报）。
+
 ### V3.7.27 (2026-12-10) — 额度体系：402 专属状态码 + 管理端点免扣 + 计费边界校正（L2）
 
 日志：[额度体系三项修复](../LLM_record/26-12/2026-12-10/2026-12-10-quota-402-split-and-admin-exemption.md)

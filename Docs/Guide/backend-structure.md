@@ -21,8 +21,8 @@ backend/
 │   ├── external_proxy.py                          # 外部 JSON API 代理（高德/Nominatim/EPSG/IP）· V3.6.6 自 V3.6.5 删除后恢复挂载
 │   ├── location.py                                # 定位相关接口
 │   ├── monitor.py                                 # 日志监控接口
-│   ├── statistics.py                              # 访问统计接口（center/realtime 合并 tracker presence；online_users 统一实时口径）
-│   ├── realtime_stats.py                          # 实时在线统计 SSE（conn_id / presence_id tracker + 同浏览器去重 + 广播回收 + beacon JSON + admin debug）
+│   ├── statistics.py                              # 访问统计接口（center/realtime 合并 tracker presence；online_users 统一实时口径；V3.7.28 名单仅 admin 可见 + online_login/online_guest 拆分 + DB 4h 硬闸与身份去重）
+│   ├── realtime_stats.py                          # 实时在线统计 SSE（conn_id / presence_id tracker + 同浏览器去重 + 广播回收 + beacon JSON + admin debug；V3.7.28 写出证据与心跳证据分离 + ping 1 次/5s 节流）
 │   ├── historical_imagery.py                      # 历史影像公开目录接口（ESRI Wayback 只读缓存目录）
 │   ├── webhook.py                                 # Hugging Face Hub Webhook 接收 + Space 失败邮件告警
 │   ├── agent_chat/                                # AI 对话代理（模块化拆分）
@@ -103,6 +103,7 @@ backend/
 │   ├── test_secret_masking.py                     # 管理面敏感值掩码（列判定/行掩码/掩码回写拦截，V3.7.6）
 │   ├── test_webhook_helpers.py                    # HF Webhook 密钥头 / Space id 信任边界 / stage 提取单元测试
 │   ├── test_realtime_stats.py                     # 实时在线追踪回归（多标签隔离/同浏览器去重/注销清理/TTL/beacon/is_disconnected await 21 例）
+│   ├── test_online_presence.py                    # 在线统计加固回归（写出证据接线/名单隐私/ping 节流/设备 ID 落库/4h 硬闸/角色身份去重，V3.7.28）
 │   ├── test_sqlite_recovery.py                    # SQL 清理、维护事件、恢复成功/失败与激活回滚测试
 │   ├── test_quota_status_and_boundaries.py        # 402 状态码 / 预检只读 / admin 免扣 / 扣费边界依赖核对（V3.7.27）
 │   ├── test_statistics_supabase.py                # Supabase 访客同步 payload 测试（event_id 映射/默认值/经纬度透传/quota_subject 回退，V3.7.18）
