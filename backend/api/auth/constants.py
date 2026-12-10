@@ -106,6 +106,16 @@ REGISTERED_DAILY_API_QUOTA = 1000
 # V3.7.26：管理员不再免配额，改为高额度默认池（可按 L2 system_config 调整）
 ADMIN_DAILY_API_QUOTA = 9999
 
+# ─── 平台配额耗尽专用状态码 ───
+# V3.7.27：额度耗尽与「限流」是两种完全不同的语义，必须用不同状态码表达：
+#   - 402 Payment Required：本系统配额池已耗尽，被平台主动拦截。
+#     用户唯一出路是「登录/升级账号」或「等次日重置」，重试无意义；
+#   - 429 Too Many Requests：上游服务限流（高德 infocode 限流、LLM 上游 429 等），
+#     稍后重试可恢复，保持官方语义。
+# 二者此前混用 429，前端只能靠 detail.code 猜，导致「额度没了」被误当成
+# 「被限流，再试试」，搜索链路甚至退化成通用「地点搜索失败」。
+STATUS_QUOTA_EXHAUSTED = 402
+
 # ─── 验证正则 ───
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,24}$")
 PASSWORD_PATTERN = re.compile(r"^(?=.*[A-Za-z])(?=.*\d).{6,64}$")

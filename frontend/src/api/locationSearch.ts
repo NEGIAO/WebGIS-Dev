@@ -406,8 +406,15 @@ async function searchWithAmap({
         const httpStatus = apiError.status || apiError.originalError?.response?.status || 0;
 
         if (apiError.isQuotaExceeded) {
-            // 拦截器已提示配额用完，此处仅重新抛出，避免双重 toast
-            throw new Error('高德API配额已用完，请升级账户或稍后重试', { cause: error });
+            // V3.7.27：状态 402 平台配额耗尽。拦截器已用后端结构化 message 弹 warning
+            // （含「登录可提升至 X 次/日」引导），此处重抛必须保留 isQuotaExceeded 标记，
+            // 供最终消费点（LocationSearch）识别后不再叠加「地点搜索失败」泛化提示。
+            const quotaError = new Error(apiError.message || 'API 额度已用完，请登录提升额度', { cause: error });
+            (quotaError as any).isQuotaExceeded = true;
+            (quotaError as any).isQuotaExhausted = true;
+            (quotaError as any).status = httpStatus;
+            (quotaError as any).__notified = true;
+            throw quotaError;
         }
 
         // 使用统一状态码映射处理 HTTP 错误

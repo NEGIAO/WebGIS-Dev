@@ -10,7 +10,9 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from api.auth import (
+    STATUS_QUOTA_EXHAUSTED,
     normalize_role,
+    quota_exceeded_detail,
     require_account,
     require_admin,
     require_api_access_or_guest_noconsume,
@@ -158,11 +160,10 @@ async def agent_chat_completions(
     # 统一 API 配额预检（只读快照，不消耗；扣费仅在真正成功调用上游之后执行）
     quota_snapshot = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
     if quota_snapshot["remaining"] is not None and quota_snapshot["remaining"] <= 0:
-        limit = quota_snapshot["limit"]
-        used = quota_snapshot["used"]
+        # V3.7.27：额度耗尽用 402（区别于上游限流 429），前端据此提示登录提升额度
         raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"今日 API 额度已达上限（{used}/{limit}），请明日再试。",
+            status_code=STATUS_QUOTA_EXHAUSTED,
+            detail=quota_exceeded_detail(quota_snapshot, role),
         )
 
     runtime = await asyncio.to_thread(_resolve_effective_agent_runtime_sync, username)
@@ -280,7 +281,7 @@ async def agent_chat_completions(
 
         # 扣费在 upstream 成功后执行。此处不拦截 allowed=False：上游已成功、答案已生成，
         # 正常交付；超限时 _consume_api_quota_sync 封顶到每日限额（used=limit / remaining=0），
-        # 下一次请求由上方配额预检以 429 拦截，不会再出现「余额不足仍可继续请求」。
+        # 下一次请求由上方配额预检以 402 拦截，不会再出现「余额不足仍可继续请求」。
         quota_after = await asyncio.to_thread(
             _consume_api_quota_sync, username, role, quota_subject, cost=agent_cost, action="agent",
         )
@@ -802,18 +803,17 @@ async def agent_chat_completions_stream(
     session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> StreamingResponse:
     """流式版后端代理通道（V3.7.7 批次 F）：配额语义与非流式一致——
-    预检 429 在建连前；扣费在流正常结束后按实际 usage 折算（缺失按最低 1 额度）。"""
+    预检 402 在建连前（额度耗尽专用码，与上游限流 429 区分）；扣费在流正常结束后
+    按实际 usage 折算（缺失按最低 1 额度）。"""
     username = str(session.get("username") or "")
     role = normalize_role(session.get("role"), username)
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
 
     quota_snapshot = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
     if quota_snapshot["remaining"] is not None and quota_snapshot["remaining"] <= 0:
-        limit = quota_snapshot["limit"]
-        used = quota_snapshot["used"]
         raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"今日 API 额度已达上限（{used}/{limit}），请明日再试。",
+            status_code=STATUS_QUOTA_EXHAUSTED,
+            detail=quota_exceeded_detail(quota_snapshot, role),
         )
 
     runtime = await asyncio.to_thread(_resolve_effective_agent_runtime_sync, username)

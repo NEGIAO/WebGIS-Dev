@@ -37,14 +37,14 @@ backend/
 │   │   ├── __init__.py                            # 门面 re-export
 │   │   ├── constants.py                           # 常量、角色、邮箱/昵称/密码校验常量
 │   │   ├── db.py                                  # 保守连接配置、只读损坏检测与自动恢复编排
-│   │   ├── dependencies.py                        # FastAPI 依赖注入 + EMAIL_BINDING_REQUIRED 拦截
+│   │   ├── dependencies.py                        # FastAPI 依赖注入 + EMAIL_BINDING_REQUIRED 拦截 + 计费前置预检；admin 管理端点免扣（V3.7.27）
 │   │   ├── email_service.py                       # 阿里云邮件推送 SMTP 代理转发服务
 │   │   ├── models.py                              # Pydantic 请求模型（邮箱账号/绑定/昵称）
 │   │   ├── oauth.py                               # Google/GitHub/Hugging Face OAuth 登录、自动注册与账号绑定服务（授权码 + Google OneTap 双通道）
 │   │   ├── guest_token.py                         # 游客身份签名 token（HMAC 签发/验签/限频器，V3.7.6）
 │   │   ├── password.py                            # 密码哈希/验证
 │   │   ├── preferences.py                         # 用户偏好
-│   │   ├── quota.py                               # 配额追踪
+│   │   ├── quota.py                               # 配额追踪、只读预检、402 额度耗尽 detail 构造（V3.7.27）
 │   │   ├── routes.py                              # 认证路由（邮箱注册/登录/绑定/重置/OAuth/游客身份签发）
 │   │   ├── schema.py                              # DDL、邮箱账号迁移与数据库维护事件同步
 │   │   ├── session.py                             # 会话管理、邮箱与受限绑定 session
@@ -104,7 +104,8 @@ backend/
 │   ├── test_webhook_helpers.py                    # HF Webhook 密钥头 / Space id 信任边界 / stage 提取单元测试
 │   ├── test_realtime_stats.py                     # 实时在线追踪回归（多标签隔离/同浏览器去重/注销清理/TTL/beacon/is_disconnected await 21 例）
 │   ├── test_sqlite_recovery.py                    # SQL 清理、维护事件、恢复成功/失败与激活回滚测试
-│   └── test_statistics_supabase.py                # Supabase 访客同步 payload 测试（event_id 映射/默认值/经纬度透传/quota_subject 回退，V3.7.18）
+│   ├── test_quota_status_and_boundaries.py        # 402 状态码 / 预检只读 / admin 免扣 / 扣费边界依赖核对（V3.7.27）
+│   ├── test_statistics_supabase.py                # Supabase 访客同步 payload 测试（event_id 映射/默认值/经纬度透传/quota_subject 回退，V3.7.18）
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化

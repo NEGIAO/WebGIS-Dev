@@ -12,6 +12,7 @@ from fastapi import HTTPException, Request, status
 from .constants import (
     ROLE_ADMIN,
     ROLE_GUEST,
+    STATUS_QUOTA_EXHAUSTED,
     _extract_token,
     normalize_role,
     resolve_quota_subject,
@@ -22,7 +23,11 @@ from .guest_token import (
     GuestTokenDbUnavailable,
     verify_guest_token_active_strict,
 )
-from .quota import _consume_api_quota_sync
+from .quota import (
+    _consume_api_quota_sync,
+    _precheck_api_quota_sync,
+    quota_exceeded_detail,
+)
 from .session import _create_session_sync, _get_session_sync
 from .user import _get_or_create_guest_username_sync
 
@@ -77,6 +82,14 @@ def _mark_active_safe(session: Dict[str, Any], request: Optional[Request] = None
 def _auth_error_detail(code: str, message: str) -> Dict[str, Any]:
     """构建结构化认证错误响应体，前端根据 code 字段做差异化处理。"""
     return {"code": code, "message": message}
+
+
+def _raise_quota_exceeded(quota: Dict[str, Any], role: str) -> None:
+    """以专用状态码 402 拒绝请求（区别于限流 429）。"""
+    raise HTTPException(
+        status_code=STATUS_QUOTA_EXHAUSTED,
+        detail=quota_exceeded_detail(quota, role),
+    )
 
 
 def _extract_guest_token(request: Request) -> str:
@@ -224,6 +237,11 @@ async def resolve_optional_session(request: Request) -> Optional[Dict[str, Any]]
 
 
 async def require_api_access(request: Request) -> Dict[str, Any]:
+    """计费端点依赖：登录 + 邮箱绑定 + 配额预检 + 扣减 1 次额度。
+
+    V3.7.27：额度不足一律以 402 拒绝（不再用 429），预检为只读查询，
+    额度够用才落库扣减；扣减侧仍保留原子封顶兜底并发。
+    """
     session = await require_login(request)
 
     if bool(session.get("requires_email_binding")):
@@ -232,27 +250,30 @@ async def require_api_access(request: Request) -> Dict[str, Any]:
             detail=_auth_error_detail("EMAIL_BINDING_REQUIRED", "请先绑定并验证邮箱后再使用完整功能"),
         )
 
+    username = str(session.get("username") or "")
+    role = normalize_role(session.get("role"), username)
+    quota_subject = resolve_quota_subject(
+        session.get("username"),
+        session.get("role"),
+        session.get("guest_uid"),
+    )
+
+    precheck = await asyncio.to_thread(
+        _precheck_api_quota_sync, username, role, quota_subject
+    )
+    if not bool(precheck.get("sufficient")):
+        _raise_quota_exceeded(precheck, role)
+
     quota = await asyncio.to_thread(
         _consume_api_quota_sync,
         str(session.get("username") or ""),
         str(session.get("role") or ""),
-        resolve_quota_subject(
-            session.get("username"),
-            session.get("role"),
-            session.get("guest_uid"),
-        ),
+        quota_subject,
     )
 
     if not bool(quota.get("allowed")):
-        limit = quota.get("limit")
-        used = quota.get("used")
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=_auth_error_detail(
-                "QUOTA_EXCEEDED",
-                f"今日 API 调用额度已用完（{used}/{limit}），请明日再试或使用更高权限账号",
-            ),
-        )
+        # 并发下预检通过但扣减撞上限：仍按 402 处理，语义与预检失败一致
+        _raise_quota_exceeded(quota, role)
 
     session["quota"] = quota
     session["quota_subject"] = quota.get("quota_subject")
@@ -312,31 +333,34 @@ async def _authenticate_login_or_guest(
 
 async def require_api_access_or_guest(request: Request) -> Dict[str, Any]:
     """与 require_api_access 相同，但无 token 时自动创建 guest session 而非 401。
-    适用于允许游客有限使用的端点（天气、搜索、AI 等）。每次调用消耗配额。"""
+    适用于允许游客有限使用的端点（天气、搜索、AI 等）。每次调用消耗配额，
+    额度不足时以 402 拒绝（区别于限流 429）。"""
     session = await _authenticate_login_or_guest(request)
 
-    # 统一走配额检查
+    username = str(session.get("username") or "")
+    role = normalize_role(session.get("role"), username)
+    quota_subject = resolve_quota_subject(
+        session.get("username"),
+        session.get("role"),
+        session.get("guest_uid"),
+    )
+
+    # 统一走配额预检（只读）→ 扣减，额度不足 402
+    precheck = await asyncio.to_thread(
+        _precheck_api_quota_sync, username, role, quota_subject
+    )
+    if not bool(precheck.get("sufficient")):
+        _raise_quota_exceeded(precheck, role)
+
     quota = await asyncio.to_thread(
         _consume_api_quota_sync,
         str(session.get("username") or ""),
         str(session.get("role") or ""),
-        resolve_quota_subject(
-            session.get("username"),
-            session.get("role"),
-            session.get("guest_uid"),
-        ),
+        quota_subject,
     )
 
     if not bool(quota.get("allowed")):
-        limit = quota.get("limit")
-        used = quota.get("used")
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=_auth_error_detail(
-                "QUOTA_EXCEEDED",
-                f"今日 API 调用额度已用完（{used}/{limit}），请明日再试或注册使用更多额度",
-            ),
-        )
+        _raise_quota_exceeded(quota, role)
 
     session["quota"] = quota
     session["quota_subject"] = quota.get("quota_subject")
@@ -375,7 +399,17 @@ async def require_account(request: Request) -> Dict[str, Any]:
 
 
 async def require_admin(request: Request) -> Dict[str, Any]:
-    session = await require_api_access(request)
+    """管理员端点依赖：只校验登录态 + 管理员身份，**不消耗 API 配额**。
+
+    V3.7.27 修正：此前委托 require_api_access，导致管理员每打开一次后台列表
+    （数据库浏览、配额配置、API Key 状态、在线调试等）都被扣 1 次额度。
+    这些端点只读写本地库/配置，不触发任何上游计费调用，不应计入配额；
+    配额只对「真实上游调用」（搜索、天气、逆地理、LLM、下载）计费。
+
+    副作用差异：不再执行邮箱绑定校验——管理员账号不走邮箱体系，
+    且管理能力不应被绑定状态阻断（管理端另有 SUPER_USER 口令保护）。
+    """
+    session = await require_login(request)
 
     if normalize_role(session.get("role"), session.get("username")) != ROLE_ADMIN:
         raise HTTPException(

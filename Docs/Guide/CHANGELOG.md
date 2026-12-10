@@ -6,6 +6,18 @@
 
 ## 版本记录
 
+### V3.7.27 (2026-12-10) — 额度体系：402 专属状态码 + 管理端点免扣 + 计费边界校正（L2）
+
+日志：[额度体系三项修复](../LLM_record/26-12/2026-12-10/2026-12-10-quota-402-split-and-admin-exemption.md)
+
+1. **额度耗尽改用专属状态码 402**：此前平台额度耗尽与上游限流（高德 infocode 限流、LLM 上游 429）共用 HTTP 429，前端只能靠 `detail.code` 猜，猜错就把「额度没了」提示成「请求过于频繁」或反之。现平台额度耗尽统一返回 **402 Payment Required** + 结构化 detail（`code/limit/used/remaining/role/can_upgrade/registered_limit`），429 仅保留限流语义；`external_proxy`、`agent_chat/upstream`、`ip_geo` 的上游 429 一律不动。
+2. **管理端点不再误扣额度**：`require_admin` 原委托 `require_api_access`，管理员每刷一次后台列表（数据库浏览、配额配置、API Key 状态、在线调试）都扣 1 次额度。现改为 `require_login` + 角色校验，不触碰配额池；admin 调用搜索/天气/LLM/下载等**真实上游**接口仍按 V3.7.26 语义计入用量（不推翻该决策，只修正依赖复用错误）。
+3. **计费边界校正（双向）**：不该扣的改免扣——进站埋点 `POST /api/log-visit`、站内留言 `POST /api/statistics/messages`、启动期配置 `GET /api/runtime-config/{map-tokens,defaults}`（每次进站白扣 2 次额度的根因）；该扣的补上——`POST /api/v1/location/{reverse,ip-locate}` 此前挂可选鉴权完全不扣费，与 `/api/proxy/amap/geocode/regeo` 形成「同一能力两条路径、一条计费一条免计费」的漏洞。
+4. **计费前置预检**：新增只读 `_precheck_api_quota_sync`，计费依赖先判断额度是否够用再落库扣减（不足直接 402，避免「先递增再回滚」的无谓写入）；扣减侧原子封顶保留，作为并发兜底。
+5. **前端统一额度提示**：新增 `api/quotaNotice.ts`（按 `limit/used` 10s 节流 + 常驻展示 + 按角色给「登录提额 / 明日再试 / 后台调额」不同出路）与 `api/quotaGuard.ts`（`/auth/me` 快照 20s 缓存 + `ensureApiQuota()` 前置判断）。搜索链路接入前置预检，额度耗尽不再显示「地点搜索失败，请稍后重试」；`useUserLocation` / 天气面板的重复额度 toast 收敛到同一出口；`handleApiError` 区分 402（额度，warning 常驻）与 429（限流，warning 6s）。
+6. **修复错误体字段丢失（实机首测暴露）**：`app.py::http_exception_handler` 原先只取 `code` + `message`，把 402 的 `limit/used/role/can_upgrade` 全部丢弃，前端只能显示「今日 API 调用额度已用完（?/?）」。现处理器保留除 `code/message` 外的业务字段于 `detail` 键（无额外字段的旧错误体不新增键，契约不变）；前端增加后端原文兜底；展示口径 `used = min(used, limit)` 避免「1500/1000」。
+7. **验证**：后端全量 198 passed（新增 16 项：402 detail 文案、预检只读、`require_admin` 不触碰配额池、并发撞顶仍 402、按真实注册路由核对扣费依赖、402 字段穿过全局处理器、旧错误体不多出 `detail` 键、`used` 钳制）；前端 `vue-tsc` 0 错误、ESLint 0 问题、vitest 37 passed；结构树 795/795、域依赖 0、配置登记、UI 约定、版本一致性四门禁全绿。
+
 ### V3.7.26 (2026-12-09) — 暂存区批次统一 Code Review 收口（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区改动（内部迭代号 V3.7.26 / V3.7.27）统一归并为唯一版本 **V3.7.26**。前序过程日志保留原文件名与正文不改写，仅作追溯链。

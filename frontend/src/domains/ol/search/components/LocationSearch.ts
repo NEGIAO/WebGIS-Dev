@@ -10,7 +10,7 @@ import { useMessage } from '@common/shell/useMessage';
 import { isAuthenticated } from '@common/user/services/auth';
 import { Search as SearchIcon } from '@lucide/vue';
 import { globalAbortManager } from '@common/utils/abortManager';
-import { apiAuthMe } from '@/api/backend';
+import { ensureApiQuota, fetchQuotaSnapshot } from '@/api/quotaGuard';
 
 // 一、Emits
 type EmitsType = ['select-result'];
@@ -183,7 +183,19 @@ export class Instance {
 			return;
 		}
 
+		// V3.7.27：计费调用前先判断额度是否够用（只读快照，20s 缓存）。
+		// 额度不足时直接弹「登录提升额度」警告并中止——不再发一次注定被 402
+		// 拦截的请求，也避免用户对着「地点搜索失败」反复重试。
+		// 先置 loading：预检本身是一次网络请求，不能让界面在这段时间里毫无反馈。
 		this.loading.value = true;
+		if (!(await ensureApiQuota())) {
+			this.items.value = [];
+			this.total.value = 0;
+			this.searched.value = false;
+			this.loading.value = false;
+			return;
+		}
+
 		this.searched.value = true;
 		this.page.value = targetPage;
 
@@ -206,7 +218,12 @@ export class Instance {
 		} catch (error: any) {
 			// AbortError 表示被新请求取代，静默忽略
 			if (error?.name === 'AbortError') return;
-			this.message.warning('地点搜索失败，请稍后重试');
+			// V3.7.27：平台配额耗尽（402）由拦截器/API 层已弹「登录提额」提示，
+			// 此处不再叠加「地点搜索失败，请稍后重试」——那句泛化文案曾掩盖真实的
+			// 额度耗尽原因，误导用户反复重试（重试对额度耗尽无意义）。
+			if (!error?.isQuotaExceeded) {
+				this.message.warning('地点搜索失败，请稍后重试');
+			}
 			this.items.value = [];
 			this.total.value = 0;
 		} finally {
@@ -219,14 +236,21 @@ export class Instance {
 		}
 	};
 
-	/** 仅登录用户有 /me 权限；游客直接跳过，避免每次搜索触发 401 toast 轰炸 */
+	/**
+	 * 刷新当日额度快照。
+	 *
+	 * 仅登录用户刷新：无 token 的游客调 /me 会触发 401 提示，故直接跳过
+	 * （游客的额度判断由 `ensureApiQuota` 承担）。
+	 * V3.7.27：改走 `fetchQuotaSnapshot(true)`，与搜索前置预检共用同一份缓存，
+	 * 避免同一次搜索打两次 /auth/me。
+	 */
 	public refreshQuota = async () => {
 		if (!isAuthenticated()) return;
 		try {
-			const data: any = await apiAuthMe();
-			const q = data?.quota || {};
-			this.quotaRemaining.value = q?.remaining == null ? '∞' : String(q.remaining);
-			this.quotaUsed.value = q?.used == null ? null : Number(q.used);
+			const snapshot = await fetchQuotaSnapshot(true);
+			if (!snapshot) return;
+			this.quotaRemaining.value = snapshot.remaining == null ? '∞' : String(snapshot.remaining);
+			this.quotaUsed.value = snapshot.used == null ? null : Number(snapshot.used);
 		} catch {
 			// 配额查询失败不影响搜索功能
 		}

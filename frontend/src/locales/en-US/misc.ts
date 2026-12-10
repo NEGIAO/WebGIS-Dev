@@ -424,4 +424,13 @@ export default {
         inputPlaceholder: '114.302E, 34.814N or 114°18\'08.64"E, 34°48\'52.56"N',
         toggleCoord: 'Show or hide coordinates',
     },
+    // Platform quota exhaustion (HTTP 402): assembled by api/quotaNotice.ts whenever a
+    // billable call is blocked, with a role-specific way out.
+    apiQuota: {
+        exhausted: "Today's API quota is used up ({used}/{limit})",
+        guestHint: 'Sign in or register to raise it to {registered} calls/day',
+        guestHintGeneric: 'Sign in or register for a higher quota',
+        memberHint: 'Please try again tomorrow, or contact the administrator to raise it',
+        adminHint: 'Please try again tomorrow, or adjust the admin daily quota in the admin panel',
+    },
 } as Record<string, any>;

@@ -21,7 +21,12 @@ _BEIJING_TZ = timezone(timedelta(hours=8))
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from api.auth import auth_db_generation, get_auth_db_connection, require_admin, require_api_access_or_guest
+from api.auth import (
+    auth_db_generation,
+    get_auth_db_connection,
+    require_admin,
+    require_api_access_or_guest_noconsume,
+)
 from config import get_str
 
 logger = logging.getLogger(__name__)
@@ -722,9 +727,13 @@ async def reveal_api_key(
 @runtime_config_router.get("/map-tokens")
 async def get_runtime_map_tokens(
     request: Request,
-    _session: Dict[str, Any] = Depends(require_api_access_or_guest),
+    _session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> Dict[str, Any]:
-    """返回前端直连地图服务所需的运行时 token。"""
+    """返回前端直连地图服务所需的运行时 token。
+
+    V3.7.27：本端点是前端启动期的本地配置读取（不调上游、不计费），
+    改为免配额依赖。此前每次进站都扣 1 次额度，与「额度只计上游调用」冲突。
+    """
     _assert_runtime_config_origin_allowed(request)
     token_map = await asyncio.to_thread(_get_api_keys_sync, FRONTEND_RUNTIME_KEYS)
     token_pools = {
@@ -753,9 +762,12 @@ async def get_runtime_map_tokens(
 
 @runtime_config_router.get("/defaults")
 async def get_runtime_defaults(
-    _session: Dict[str, Any] = Depends(require_api_access_or_guest),
+    _session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> Dict[str, Any]:
-    """返回管理员配置的全局默认值（当前仅 default_basemap_index）。"""
+    """返回管理员配置的全局默认值（当前仅 default_basemap_index）。
+
+    V3.7.27：同为启动期本地配置读取，不消耗配额。
+    """
     from api.auth.system_config import _get_default_basemap_index_sync
 
     index = await asyncio.to_thread(_get_default_basemap_index_sync)

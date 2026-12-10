@@ -12,12 +12,77 @@ V3.7.26：管理员同样纳入配额池（每日默认 9999，可经 L2 system_
 
 from typing import Any, Dict, Optional
 
-from .constants import get_role_daily_quota, normalize_role
+from .constants import (
+    ROLE_ADMIN,
+    ROLE_GUEST,
+    ROLE_REGISTERED,
+    get_role_daily_quota,
+    normalize_role,
+)
 from .db import _db_connection, _iso, _utc_date_str, _utc_now
 from .user import _ensure_user_metric_row_sync
 
 # 默认每份额度可下载的瓦片数（L2 配置，管理员可调）
 DEFAULT_TILES_PER_UNIT = 100
+
+
+def quota_exceeded_detail(quota: Dict[str, Any], role: str) -> Dict[str, Any]:
+    """构建 402 配额耗尽响应体（结构化，前端据此给「登录提升额度」引导）。
+
+    与 429 的分工：本 detail 只随 STATUS_QUOTA_EXHAUSTED(402) 返回；
+    上游限流仍走 429 且不带 code=QUOTA_EXCEEDED，前端不会混淆。
+
+    Args:
+        quota: 预检/扣减返回的配额快照（limit / used / remaining）
+        role: 已归一化的角色字符串（不可再传 normalize_role(role, None)，
+            该调用只认 username，会把 "admin" 二次降级为 registered）
+    """
+    limit = quota.get("limit")
+    used = quota.get("used")
+    remaining = quota.get("remaining")
+    normalized_role = str(role or "").strip().lower()
+
+    # 展示口径钳制：管理员下调额度后历史 calls 可能大于新 limit（如 1500/1000），
+    # 直接显示「1500/1000」会让用户以为系统算错，统一按「已用不超过上限」呈现。
+    if limit is not None and used is not None:
+        try:
+            used = min(int(used), int(limit))
+        except (TypeError, ValueError):
+            pass
+
+    if normalized_role == ROLE_GUEST:
+        # 游客唯一的自助升级路径是登录/注册，额度提升幅度必须写清楚
+        registered_limit = get_role_daily_quota(ROLE_REGISTERED)
+        message = (
+            f"今日 API 调用额度已用完（{used}/{limit}）。"
+            f"登录/注册账号可提升至 {registered_limit} 次/日。"
+        )
+        can_upgrade = True
+    elif normalized_role == ROLE_ADMIN:
+        message = (
+            f"今日 API 调用额度已用完（{used}/{limit}）。"
+            "请明日再试，或在管理后台调整管理员每日额度。"
+        )
+        registered_limit = None
+        can_upgrade = False
+    else:
+        message = (
+            f"今日 API 调用额度已用完（{used}/{limit}）。"
+            "请明日再试，或联系管理员提升额度。"
+        )
+        registered_limit = None
+        can_upgrade = False
+
+    return {
+        "code": "QUOTA_EXCEEDED",
+        "message": message,
+        "limit": limit,
+        "used": used,
+        "remaining": 0 if remaining is None else remaining,
+        "role": normalized_role,
+        "can_upgrade": can_upgrade,
+        "registered_limit": registered_limit,
+    }
 
 
 def _get_tiles_per_unit() -> int:
@@ -88,7 +153,7 @@ def _consume_api_quota_sync(
         # 原因：整单回滚 + allowed=False 在「先调用后扣费」的 Agent 对话路径上，
         # 路由层不会拦截返回值（上游已成功、答案已生成），结果余额原封不动、服务白送，
         # 用户可反复发起超限请求绕过配额。封顶后 used=limit / remaining=0：
-        # 本次请求正常交付，但下一次请求会被各端点的配额预检以 429 拦截。
+        # 本次请求正常交付，但下一次请求会被各端点的配额预检以 402 拦截。
         if daily_limit is not None and current_used > daily_limit:
             conn.execute(
                 "UPDATE api_usage_daily SET calls = ?, updated_at = ? WHERE username = ? AND usage_date = ?",
@@ -125,6 +190,36 @@ def _consume_api_quota_sync(
         "remaining": remaining,
         "usage_date": usage_date,
         "quota_subject": resolved_quota_subject,
+    }
+
+
+def _precheck_api_quota_sync(
+    username: str,
+    role: str,
+    quota_subject: Optional[str] = None,
+    cost: int = 1,
+) -> Dict[str, Any]:
+    """只读配额预检：判断本次调用的额度是否够用，**不写库、不递增**。
+
+    V3.7.27：所有计费端点在真正扣减前必须先预检，额度不足直接以 402 拦截，
+    避免「先写库再回滚」的无谓写入，也让「额度是否够用」成为显式判断而非副作用。
+
+    与 _consume_api_quota_sync 的关系：预检只是快路径，扣减侧仍有原子封顶兜底
+    （并发下预检可能同时通过，由 SQL 层保证 used 不超过 limit）。
+
+    Args:
+        cost: 本次操作需要的额度（下载按瓦片折算，普通调用为 1）
+
+    Returns:
+        配额快照 + sufficient（是否够用）+ required（本次需要多少）
+    """
+    required = max(1, int(cost))
+    snapshot = get_user_quota_snapshot_sync(username, role, quota_subject)
+    remaining = snapshot.get("remaining")
+    return {
+        **snapshot,
+        "required": required,
+        "sufficient": remaining is None or int(remaining) >= required,
     }
 
 

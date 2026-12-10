@@ -66,8 +66,10 @@ if (USE_REMOTE_SERVICE) {
             const apiError = new Error(message || error?.message || '瓦片下载服务请求失败');
             (apiError as any).status = status;
             (apiError as any).detailCode = detailCode;
-            (apiError as any).isQuotaExceeded = status === 429;
-            (apiError as any).isQuotaInsufficient = detailCode === 'DOWNLOAD_QUOTA_INSUFFICIENT' || status === 429;
+            // V3.7.27：主后端额度耗尽改用 402；独立下载节点仍可能返回 429 + 专用 code。
+            // 两者都识别，兼容「远端节点」与「本机后端降级」两条路径。
+            (apiError as any).isQuotaExceeded = status === 402 || status === 429;
+            (apiError as any).isQuotaInsufficient = detailCode === 'DOWNLOAD_QUOTA_INSUFFICIENT' || status === 402 || status === 429;
             (apiError as any).originalError = error;
             return Promise.reject(apiError);
         },

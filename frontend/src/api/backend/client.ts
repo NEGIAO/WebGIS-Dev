@@ -17,6 +17,7 @@ import {
 import { getHttpStatusMessage, buildHttpErrorMessage } from '../httpStatusMap';
 import { getGuestToken } from '@common/user/services/guestTokenStore';
 import { readErrorPayload } from '../blobError';
+import { notifyQuotaExhausted, setCachedQuotaSnapshot } from '../quotaNotice';
 import { BACKEND_BASE_URL as PUBLIC_BACKEND_BASE_URL, BACKEND_REQUEST_TIMEOUT_MS } from '../../config/publicRuntime';
 import { useMessage } from '@common/shell/useMessage';
 
@@ -229,19 +230,60 @@ backendAPI.interceptors.response.use(
                 return Promise.reject(apiError);
             }
 
-            // ⭐ 特殊处理 429 配额用完（含统一 API 配额池的下载额度不足）
-            if (status === 429) {
-                // 本分支在下方立即 reject 返回，故不再置 isQuotaExceeded 标记
-                // （赋值后无任何读取点，属 eslint no-useless-assignment）；标记由 apiError.isQuotaExceeded 直接给出
-                // 优先用后端返回的 message（结构化 detail），避免显示"请求过于频繁"误导用户
-                message = detailMsg || getHttpStatusMessage(429);
+            // ⭐ 特殊处理 402：平台配额耗尽（V3.7.27 从 429 拆出的专属状态码）
+            // 语义：本系统当日额度池已用完，被平台主动拦截，重试无意义，唯一出路是
+            // 登录/升级提高额度或等次日重置。后端 detail 为结构化对象，message 已含
+            // 「登录/注册可提升至 X 次/日」引导，detailCode=QUOTA_EXCEEDED。
+            // 与下游 429（上游限流，稍后重试可恢复）严格区分，不再混淆。
+            if (status === 402) {
+                message = detailMsg || getHttpStatusMessage(402);
                 const apiError = new Error(message);
                 (apiError as any).isQuotaExceeded = true;
+                (apiError as any).isQuotaExhausted = true;
+                (apiError as any).detailCode = detailCode || 'QUOTA_EXCEEDED';
+                (apiError as any).status = status;
+                (apiError as any).statusText = getHttpStatusMessage(status);
+                // 透传结构化额度信息，供消费点定制「建议登录提额」文案
+                const quotaDetail = {
+                    limit: data?.detail?.limit ?? null,
+                    used: data?.detail?.used ?? null,
+                    remaining: data?.detail?.remaining ?? 0,
+                    role: String(data?.detail?.role || ''),
+                    can_upgrade: data?.detail?.can_upgrade === true,
+                    registered_limit: data?.detail?.registered_limit ?? null,
+                    // 后端原文兜底：结构化字段被中间层丢弃时，提示不至于退化成「(?/?)」
+                    message: detailMsg,
+                };
+                (apiError as any).canUpgrade = quotaDetail.can_upgrade;
+                (apiError as any).registeredLimit = Number(quotaDetail.registered_limit) || 0;
+                (apiError as any).quotaRole = quotaDetail.role;
+                // 统一挂在 .quota 下：消费点可直接传给 notifyQuotaExhausted 复用同一文案/节流
+                (apiError as any).quota = quotaDetail;
+                (apiError as any).originalError = error;
+                // 402 带回的是权威额度值，回填快照缓存供事前预检复用。
+                setCachedQuotaSnapshot(quotaDetail);
+                // 统一提示：quotaNotice 内部按 limit/used 10s 节流 + 常驻展示 +
+                // 按角色给「登录提额 / 明日再试 / 后台调额」不同出路，避免并发请求刷屏。
+                // 多引擎降级链路（silent）仍静默，避免中途弹 toast 打断用户。
+                if (!error.config?.silent) {
+                    notifyQuotaExhausted(quotaDetail);
+                }
+                return Promise.reject(apiError);
+            }
+
+            // ⭐ 特殊处理 429：上游服务限流（高德 infocode 限流 / LLM 上游 429 等）
+            // 后端配额照扣但额度池未满，稍后重试可恢复——保持静默 reject，
+            // 让多引擎降级链路（高德→天地图）继续工作，不弹红色报错。
+            // 注意：不再标记 isQuotaExceeded（那是 402 的专属语义）。
+            if (status === 429) {
+                message = detailMsg || getHttpStatusMessage(429);
+                const apiError = new Error(message);
+                (apiError as any).isUpstreamRateLimited = true;
                 (apiError as any).detailCode = detailCode;
                 (apiError as any).status = status;
                 (apiError as any).statusText = getHttpStatusMessage(status);
                 (apiError as any).originalError = error;
-                // 下载额度不足时标记为 isQuotaInsufficient，便于上层区分提示
+                // 下载额度不足（独立下载节点仍可能用 429 + 专用 code）时标记，便于上层区分提示
                 if (detailCode === 'DOWNLOAD_QUOTA_INSUFFICIENT') {
                     (apiError as any).isQuotaInsufficient = true;
                 }
@@ -261,8 +303,8 @@ backendAPI.interceptors.response.use(
             message = error.message || '未知错误，请稍后重试';
         }
 
-        // 配额用完（429）已在上面提前 reject 返回，能走到这里的都不是配额错误，
-        // 故不再用 isQuotaExceeded 做分支判断（该标记此前恒为 false，属死逻辑）。
+        // 平台配额耗尽（402）与上游限流（429）均已在上面提前 reject 返回，
+        // 能走到这里的都不是这两类错误，故下方 apiError.isQuotaExceeded 恒为 false。
         // 用户提示由下方 showError 负责；错误对象保留在 rejected 的 apiError.originalError 便于排查，不输出 console.error
         // 后端已返回结构化 message 时，拼接状态码前缀：「401，登录状态已失效，请重新登录」
         // 避免直接抛字典原始字符串或仅显示 HTTP 状态描述
@@ -310,7 +352,7 @@ async function parseBlobError(response: any) {
 
 /**
  * 错误处理工具函数
- * 用于区分配额用完（429）和其他错误
+ * 用于区分平台配额耗尽（402）、上游限流（429）和其他错误
  *
  * @param {Error} error - API 错误对象（含 status / statusText 字段）
  * @param {Function} messageHandler - message 通知函数
@@ -322,6 +364,9 @@ export function handleApiError(error: any, messageHandler: any, defaultErrorMsg 
     const isGuestInsufficient = error.isGuestInsufficient === true;
     const isEmailBindingRequired = error.isEmailBindingRequired === true;
     const status = error.status || 0;
+    // V3.7.27：429 语义收敛为「上游限流」——用 warning 呈现（可稍后重试），
+    // 不再与 402 额度耗尽共用 isQuotaExceeded 标记。
+    const isRateLimited = error.isUpstreamRateLimited === true || status === 429;
     const statusText = error.statusText || '';
     const errorMessage = error.message || defaultErrorMsg;
 
@@ -335,6 +380,12 @@ export function handleApiError(error: any, messageHandler: any, defaultErrorMsg 
         messageHandler.warning(errorMessage, {
             closable: true,
             duration: 0, // 不自动关闭，让用户主动关闭
+        });
+    } else if (isRateLimited) {
+        // 上游限流：可稍后重试，用 warning 而非 error（与额度耗尽区分）
+        messageHandler.warning(errorMessage, {
+            closable: true,
+            duration: 6000,
         });
     } else if (isGuestInsufficient) {
         // 游客权限不足：显示 warning，引导注册

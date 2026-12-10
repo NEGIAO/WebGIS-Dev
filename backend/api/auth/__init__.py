@@ -13,6 +13,7 @@ from .constants import (
     ROLE_ADMIN,
     ROLE_GUEST,
     ROLE_REGISTERED,
+    STATUS_QUOTA_EXHAUSTED,
     _extract_client_ip,
     _extract_token,
     _normalize_avatar_index,
@@ -85,7 +86,12 @@ from .session import (
 )
 
 # ─── 配额 ───
-from .quota import _consume_api_quota_sync, get_user_quota_snapshot_sync
+from .quota import (
+    _consume_api_quota_sync,
+    _precheck_api_quota_sync,
+    get_user_quota_snapshot_sync,
+    quota_exceeded_detail,
+)
 
 # ─── 邮件服务 ───
 from .email_service import check_smtp_configured
@@ -108,6 +114,7 @@ __all__ = [
     "ROLE_GUEST",
     "ROLE_REGISTERED",
     "ROLE_ADMIN",
+    "STATUS_QUOTA_EXHAUSTED",
     "GUEST_USERNAME",
     "GUEST_PASSWORD",
     "MAX_AVATAR_INDEX",
@@ -159,7 +166,9 @@ __all__ = [
     "_update_user_avatar_index_sync",
     # 配额
     "_consume_api_quota_sync",
+    "_precheck_api_quota_sync",
     "get_user_quota_snapshot_sync",
+    "quota_exceeded_detail",
     # 依赖
     "require_login",
     "require_account",

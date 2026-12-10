@@ -13,6 +13,7 @@ import type VectorSource from 'ol/source/Vector';
 import { fromLonLat } from 'ol/proj';
 import type { Ref } from 'vue';
 import { apiAddressGeocode, apiIpCountry, apiLocationReverse } from '@/api';
+import { notifyQuotaExhausted } from '@/api/quotaNotice';
 import { useMessage } from '@common/shell/useMessage';
 import { saveUserPositionToCache } from '@common/map-view/services/userPositionCache';
 import { setGlobalUserLocationContext } from '@common/map-view/services/userLocationContext';
@@ -524,10 +525,10 @@ export function useUserLocation({
             if (signal.aborted) return null;
 
             if (error?.isQuotaExceeded) {
-                message.warning(error.message || 'IP 定位：API 调用额度已用完，部分功能受限', {
-                    closable: true,
-                    duration: 0,
-                });
+                // V3.7.27：额度耗尽统一由 quotaNotice 提示（内部按 limit/used 节流 +
+                // 按角色给「登录提额 / 明日再试」出路）。此处不再自弹一条文案不同的
+                // warning，避免同一次失败出现两条互相矛盾的提示。
+                notifyQuotaExhausted(error?.quota || {});
             } else if (!silent) {
                 // console.error('[useUserLocation] 定位异常:', error);
                 message.error(`定位失败: ${error?.message || '未知错误'}`);

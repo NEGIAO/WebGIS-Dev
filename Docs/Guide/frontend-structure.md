@@ -26,6 +26,8 @@ frontend/src/
 │   ├── ipLocation.ts  # IP 定位 API
 │   ├── locationSearch.ts  # 地点搜索 API
 │   ├── map.ts  # 地图业务 API
+│   ├── quotaGuard.ts  # 计费调用前置额度检查（/auth/me 快照 20s 缓存）
+│   ├── quotaNotice.ts  # 402 额度耗尽统一提示与快照缓存（按角色给提额出路）
 │   ├── weather.ts  # 高德天气业务封装（前端直连；与 backend/weather.ts 后端代理同名不同义）
 │   └── backend/
 │       ├── admin.ts  # 管理后台接口

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from config import get_str
 
-from api.auth import resolve_optional_session
+from api.auth import require_api_access_or_guest, resolve_optional_session
 from services import ip_geo_service
 from core.coord_transform import wgs2gcj
 
@@ -205,7 +205,7 @@ router = APIRouter(prefix="/api/v1", tags=["location"])
 async def ip_locate(
     request_data: IpLocateRequest,
     request: Request,
-    current_user: Optional[Dict[str, Any]] = Depends(resolve_optional_session),
+    current_user: Dict[str, Any] = Depends(require_api_access_or_guest),
 ):
     """
     统一 IP 定位接口
@@ -214,6 +214,11 @@ async def ip_locate(
     - 多服务降级：高德 → ip-api.com → ipapi.co
     - 内存缓存（TTL 1小时）
     - 自动选择最优服务
+
+    V3.7.27 计费口径：本端点会调用高德 IP 定位（上游计费接口），故与
+    /api/proxy/* 保持一致，**消耗 1 次配额**。此前挂 resolve_optional_session
+    完全不扣费，属「该扣未扣」；额度不足时返回 402。
+    调用方若只是进站自动定位，可传 prefer_free_service=true 走免费服务。
     """
     import ipaddress
 
@@ -272,7 +277,7 @@ async def ip_locate(
 async def reverse_geocode(
     request_data: ReverseGeocodeRequest,
     request: Request,
-    current_user: Optional[Dict[str, Any]] = Depends(resolve_optional_session),
+    current_user: Dict[str, Any] = Depends(require_api_access_or_guest),
 ):
     """
     反向地理编码接口，支持多个服务
@@ -281,6 +286,10 @@ async def reverse_geocode(
     - "auto": 自动选择（高德 > Nominatim）
     - "amap": 仅使用高德
     - "nominatim": 仅使用 Nominatim
+
+    V3.7.27 计费口径：与 /api/proxy/amap/geocode/regeo 同源（同一高德上游），
+    此前本端点挂 resolve_optional_session 完全不扣费，形成「同一能力两条路径、
+    一条计费一条免计费」的漏洞；现统一消耗 1 次配额，不足返回 402。
     """
     client = request.app.state.http_client
 

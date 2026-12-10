@@ -28,7 +28,6 @@ from api.auth import (
     get_user_quota_snapshot_sync,
     normalize_role,
     require_admin,
-    require_api_access_or_guest,
     require_api_access_or_guest_noconsume,
     require_api_access_or_guest_readonly,
     resolve_quota_subject,
@@ -1374,10 +1373,14 @@ router = APIRouter(prefix="/api", tags=["statistics"])
 async def log_visit(
     request: Request,
     visit_payload: Optional[VisitLogRequest] = None,
-    session: Dict[str, Any] = Depends(require_api_access_or_guest),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> VisitLogResponse:
     """
     功能：记录访问日志（IP/GPS）并写入本地统计表，可选同步 Supabase。
+
+    V3.7.27：本端点由前端进站自动触发，不调用任何上游计费接口，**不消耗配额**。
+    此前挂 require_api_access_or_guest，导致每次进入站点都白扣 1 次额度——
+    用户「什么都没干，额度就少了」的根因之一。
 
     参数：
     - visit_payload: 前端上报的 GPS 与权限信息（可选）。
@@ -1629,10 +1632,13 @@ async def get_realtime_statistics(
 @router.post("/statistics/messages")
 async def create_user_message(
     payload: UserMessageCreateRequest,
-    session: Dict[str, Any] = Depends(require_api_access_or_guest),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> Dict[str, Any]:
     """
     功能：发布用户留言。
+
+    V3.7.27：留言是站内写库操作，不触发上游计费调用，故不消耗配额
+    （此前挂计费依赖，用户发一条留言即扣 1 次额度）。
 
     参数：
     - payload.content: 留言内容（1~500 字）。

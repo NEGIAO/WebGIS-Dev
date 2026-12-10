@@ -155,6 +155,7 @@
                                 id="username"
                                 v-model="username"
                                 type="text"
+                                autocomplete="username"
                                 :placeholder="mode === 'login'
                                         ? t('auth.usernamePlaceholderLogin')
                                         : t('auth.usernamePlaceholderRegister')
@@ -189,6 +190,7 @@
                                 id="password"
                                 v-model="password"
                                 type="password"
+                                :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
                                 :placeholder="mode === 'login' ? t('auth.passwordPlaceholderLogin') : t('auth.passwordPlaceholderRegister')
                                     "
                                 required
@@ -231,6 +233,7 @@
                                 id="confirmPassword"
                                 v-model="confirmPassword"
                                 type="password"
+                                autocomplete="new-password"
                                 :placeholder="t('auth.confirmPasswordPlaceholder')"
                                 required
                             />
@@ -252,6 +255,7 @@
                                 id="email"
                                 v-model="email"
                                 type="email"
+                                autocomplete="email"
                                 :placeholder="t('auth.emailPlaceholder')"
                                 required
                             />
@@ -289,6 +293,7 @@
                                     id="emailCode"
                                     v-model="emailCode"
                                     type="text"
+                                    autocomplete="one-time-code"
                                     inputmode="numeric"
                                     pattern="[0-9]*"
                                     maxlength="6"
@@ -470,6 +475,7 @@
                                 id="bindEmail"
                                 v-model="bindEmail"
                                 type="email"
+                                autocomplete="email"
                                 :placeholder="t('auth.emailPlaceholder')"
                                 required
                             />
@@ -488,6 +494,7 @@
                                     id="bindCode"
                                     v-model="bindCode"
                                     type="text"
+                                    autocomplete="one-time-code"
                                     inputmode="numeric"
                                     pattern="[0-9]*"
                                     maxlength="6"
@@ -525,6 +532,7 @@
                                 id="bindPassword"
                                 v-model="bindCurrentPassword"
                                 type="password"
+                                autocomplete="current-password"
                                 :placeholder="t('auth.currentPasswordPlaceholder')"
                                 required
                             />
@@ -586,6 +594,7 @@
                             <input
                                 v-model="resetEmail"
                                 type="email"
+                                autocomplete="email"
                                 :placeholder="t('auth.resetEmailPlaceholder')"
                             />
                         </div>
@@ -624,6 +633,7 @@
                             <input
                                 v-model="resetCode"
                                 type="text"
+                                autocomplete="one-time-code"
                                 inputmode="numeric"
                                 pattern="[0-9]*"
                                 maxlength="6"
@@ -638,6 +648,7 @@
                             <input
                                 v-model="resetNewPassword"
                                 type="password"
+                                autocomplete="new-password"
                                 :placeholder="t('auth.resetNewPasswordPlaceholder')"
                             />
                         </div>
@@ -649,6 +660,7 @@
                             <input
                                 v-model="resetConfirmPassword"
                                 type="password"
+                                autocomplete="new-password"
                                 :placeholder="t('auth.resetConfirmPasswordPlaceholder')"
                             />
                         </div>

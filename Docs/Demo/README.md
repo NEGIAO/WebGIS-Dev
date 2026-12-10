@@ -8,22 +8,25 @@
 
 | 内容 | 数量 | 说明 |
 |---|---:|---|
-| `*.html` | 20 | 独立可打开的功能演示页（无需构建，直接用浏览器打开） |
-| `DrawManager.js` | 1 | 绘制管理器参考实现，被 `draw_manager.html` 引用 |
-| `data/` | 381 `.b3dm` + 285 `.json` + 13 `.glb` | 3D Tiles 瓦片与模型样例，供演示页加载 |
-| `textures/` | 图片资源 | 演示用贴图 |
+| `Demo.zip` | 1 | **完整归档**：20 个演示页 + `DrawManager.js` + `data/` + `textures/`（86 MB，解压后约 258 MB / 709 个文件） |
+| `data/` | 381 `.b3dm` + 285 `.json` + 13 `.glb` | 3D Tiles 瓦片与模型样例，供演示页加载（**散文件不入库，仅随归档提供**） |
+| `textures/` | 图片资源 | 演示用贴图（**散文件不入库，仅随归档提供**） |
+
+> **为什么改成压缩包**：演示页由 20 个 HTML + 1 个 `DrawManager.js` 组成，且依赖 260 MB 的 `data/` / `textures/`。逐文件入库既让 clone 变慢，又因 `.gitignore` 排除数据目录导致「clone 下来也跑不起来」；收敛为单一归档后，解压即得可运行的完整演示环境。
 
 **演示页清单（按能力归类）**：
 
 - **三维特效**：`atmosphere.html`（大气）、`mapTheme.html`（地图主题）、`buildingShade.html`（建筑阴影）
 - **空间分析**：`slopeAnaysis.html`（坡度）、`submergeAnalysis.html`（淹没）、`height_limit_analysis.html`（限高）、`3dHeatMap.html`（热力）
 - **数据可视化**：`2dWindField.html`（风场）、`odFlyLine.html`（OD 飞线）、`immensePointLoader.html`（海量点）、`dynamicLable.html`（动态标注）、`customDashArrow.html`（虚线箭头）
-- **交互与漫游**：`first_person_fly.html`（第一人称漫游）、`draw_manager.html`（绘制管理）、`nearGroundBox.html`（近地面盒）
+- **交互与漫游**：`first_person_fly.html`（第一人称漫游）、`draw_manager.html`（绘制管理，依赖 `DrawManager.js`）、`nearGroundBox.html`（近地面盒）
 - **坐标与底图**：`amapRectify.html`（高德纠偏）、`beidou.html`（北斗）
+
+**使用方式**：`unzip Docs/Demo/Demo.zip -d Docs/Demo/`，压缩包内是单一 `Demo/` 目录，解压后得到 `Docs/Demo/Demo/*.html` 与配套 `data/`、`textures/`；把该目录内容移到本目录（或直接在其中）用浏览器打开对应 HTML 即可。
 
 ---
 
-## 二、`data/` 与 `textures/` 不在仓库里
+## 二、`data/` 与 `textures/` 以散文件形式不入库
 
 这两个目录被根 `.gitignore` 排除：
 
@@ -32,9 +35,9 @@ Docs/Demo/data
 Docs/Demo/textures
 ```
 
-**因此 clone 后演示页会加载失败**——这是预期行为，不是 bug。需要复现某个演示时，自行把对应瓦片 / 模型放进 `data/`。
+**但 `Demo.zip` 里包含它们**：解压后即可得到 20 个演示页 + 全部瓦片/贴图，开箱可运行。若只想要页面、不想占磁盘，也可只解压 `Demo/*.html` 与 `Demo/DrawManager.js`，此时演示页会因缺数据而加载失败——这是预期行为，不是 bug。
 
-> 全量数据约 **260 MB**，不适合入库。
+> 全量数据约 **260 MB**，因此只以压缩归档（约 86 MB）入库，散文件保持 gitignore。
 
 ---
 
@@ -46,7 +49,7 @@ V3.6.37 文档治理时评估过把 `Docs/Demo/` 迁到根级 `sandbox/` 或 `ex
 2. `data/` 与 `textures/` 已被 gitignore，**不在仓库内**，迁移对仓库体积零收益；
 3. 迁到根级会给根目录新增一个非标准目录，与「根级目录树唯一权威」的简洁性冲突。
 
-**替代做法**：就地保留 + 本文件声明语义 + 在 `Guide/project-structure.md` 中标注「非文档」。
+**替代做法**：就地保留 + 本文件声明语义 + 在 `Guide/project-structure.md` 中标注「非文档」；演示页本身收敛为 `Demo.zip` 单一归档。
 
 ---
 

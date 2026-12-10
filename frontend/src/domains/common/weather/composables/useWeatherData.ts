@@ -96,9 +96,11 @@ export function useWeatherData(chartCallbacks: any = {}) {
     /**
      * 判定错误是否属于「今日平台额度耗尽」。
      *
-     * 判据来源：`api/backend/client.ts` 解析后端 detail 时，结构化 detail 会填
-     * `detailCode`（配额耗尽为 `QUOTA_EXCEEDED`），字符串 detail 只填 message
-     * 而 `detailCode` 为空（上游限流走这条）。故两者可区分。
+     * V3.7.27 起判据变更：平台额度耗尽改用专属状态码 402（此前与上游限流同为 429，
+     * 只能靠 detailCode=QUOTA_EXCEEDED 区分，易混淆）。现在：
+     *   - 402 + detailCode=QUOTA_EXCEEDED → 平台额度耗尽（不可重试）
+     *   - 429 → 上游限流（可重试），不再带 QUOTA_EXCEEDED
+     * 兼容旧后端：仍接受 429 + QUOTA_EXCEEDED 的历史组合。
      *
      * @param {unknown} error 捕获到的错误对象
      * @returns {boolean} 是否为不可重试的平台配额耗尽
@@ -106,12 +108,16 @@ export function useWeatherData(chartCallbacks: any = {}) {
     function isQuotaExhaustedError(error: unknown): boolean {
         if (typeof error !== 'object' || error === null) return false;
         const err = error as { status?: number; detailCode?: string; isQuotaExceeded?: boolean };
-        return Number(err.status) === 429 && String(err.detailCode || '') === 'QUOTA_EXCEEDED';
+        const code = String(err.detailCode || '');
+        if (Number(err.status) === 402) return true;
+        // 兼容旧后端：429 + QUOTA_EXCEEDED 仍视为额度耗尽
+        return Number(err.status) === 429 && code === 'QUOTA_EXCEEDED';
     }
 
     /**
      * 判定错误是否属于「上游限流」（可稍后重试）。
-     * 与配额耗尽的区别：同样是 429，但后端配额已扣、额度池未满，稍后重试即可恢复。
+     * 与配额耗尽的区别：429 为上游服务限流，后端配额已扣但额度池未满，稍后重试可恢复；
+     * 402 为平台额度耗尽，重试无意义。两者由状态码严格区分。
      *
      * @param {unknown} error 捕获到的错误对象
      * @returns {boolean} 是否为可重试的上游限流
@@ -132,8 +138,9 @@ export function useWeatherData(chartCallbacks: any = {}) {
      */
     function notifyIfRateLimited(error: unknown, options: { silent?: boolean } = {}): boolean {
         if (isQuotaExhaustedError(error)) {
+            // V3.7.27：额度耗尽已由 axios 拦截器统一弹「登录提升额度」常驻警告，
+            // 此处只更新面板状态（查询区持续说明 + 禁用取点），不再叠加一条文案不同的 toast。
             isQuotaBlocked.value = true;
-            if (!options.silent) message.warning(t('weather.quotaExhausted'), { duration: 8000 });
             return true;
         }
         if (isUpstreamRateLimitedError(error)) {

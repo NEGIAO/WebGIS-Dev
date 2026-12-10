@@ -502,15 +502,26 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     if isinstance(detail, dict):
         # detail 是结构化字典（如 {"code": "SESSION_EXPIRED", "message": "..."}）：
         # 透传 message，并单独保留业务 code（detail_code）供前端差异化处理（会话过期/游客不足/邮箱绑定等）。
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={
-                "code": exc.status_code,
-                "detail_code": str(detail.get("code") or ""),
-                "message": detail.get("message", str(detail)),
-                "data": None,
-            },
-        )
+        #
+        # V3.7.27：除 code/message 外的业务字段必须原样保留（放在 detail 下）。
+        # 此前只取 code+message，把 402 配额响应里的 limit/used/role/can_upgrade
+        # 全部丢弃，前端只能显示「今日 API 调用额度已用完（?/?）」——用户看不出
+        # 用掉多少、还能不能自助提升。无额外字段的旧错误体（仅 code+message）
+        # 不会多出 detail 键，保持既有契约不变。
+        extra_detail = {
+            key: value
+            for key, value in detail.items()
+            if key not in ("code", "message")
+        }
+        content = {
+            "code": exc.status_code,
+            "detail_code": str(detail.get("code") or ""),
+            "message": detail.get("message", str(detail)),
+            "data": None,
+        }
+        if extra_detail:
+            content["detail"] = extra_detail
+        return JSONResponse(status_code=exc.status_code, content=content)
     # detail 是字符串，直接作为 message
     return JSONResponse(
         status_code=exc.status_code,
