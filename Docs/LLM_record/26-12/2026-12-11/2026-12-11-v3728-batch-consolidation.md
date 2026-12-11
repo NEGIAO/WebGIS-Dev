@@ -190,3 +190,16 @@
 6. **`frontend/public/ShareData/河南大学金明校区/Henu_动漫风格.tif`（7.6MB）**：本批新增并登记进 `manifest.json`，是坐标往返的示例产物。仓库体积增加 7.6MB 且会进入 Pages 产物，若只是本地验证用，建议后续移出仓库或压缩；本轮未擅自删除。
 7. **10 篇过程日志内部仍写 V3.7.29–V3.7.37**：按归并口径保留原文不改写，CHANGELOG 与 README 已说明其为内部迭代号。
 8. **`_load_live_session_rows_sync` 仍硬编码 `timedelta(hours=4)`**：`statistics.py` 已引入 `SESSION_EXPIRE_HOURS`，该函数未同步（行为一致，仅口径重复），属既有小漂移，未在本次合并任务中改。
+
+---
+
+## 零散修补（L1）
+
+### 2026-12-11 14:45 · HF 全栈部署的 LFS 规则路径错位
+
+- **症状**：V3.7.28 推送后 `sync-to-huggingface` 的 `Track large binaries with LFS` 步骤失败：`以下二进制文件未走 LFS，HF 会拒收` → `frontend/public/ShareData/河南大学金明校区/Henu_动漫风格.tif`。
+- **根因**：该 job 的 `hf_deploy` 由 `git archive` 生成，仓库根是**源码仓布局**，ShareData 位于 `frontend/public/` 之下；但规则照搬了「推送静态 dist」job 的裸 `ShareData/**`（那个 job 的根才是 ShareData 的父目录）。于是 `.tif` 既不命中路径规则、也不命中任何扩展名规则 → 裸 blob → 自家兜底校验拦下。
+- **验证**（临时仓复现，不触碰项目仓历史）：同一文件下 `git lfs track "ShareData/**"` 的 `git diff --cached --numstat` 为 `-  -`（裸 blob，与线上报错一致）；改用 `*.tif` + `frontend/public/ShareData/**` 后为 `3  0`（LFS 指针，含 `oid` / `size`）。
+- **改动**：`.github/workflows/deploy.yml`（+12 −1）——全栈 job 增加 `*.tif` / `*.tiff`，`ShareData/**` 改为 `frontend/public/ShareData/**` 并注明两种布局的差异；静态 dist job 同步补 `*.tif` / `*.tiff` 兜底。
+- **刻意不做**：**没有**把 LFS 规则写进仓库根的 `.gitattributes`。本仓约定是「LFS 只在部署 job 内启用」，仓库里所有既有二进制（png / wasm / woff2）都是裸 blob；若在 `.gitattributes` 里声明 LFS，而 `actions/checkout` 未开 `lfs: true`，构建拿到的是 131 字节指针，会同时污染 GitHub Pages 产物与 HF 静态站。
+- **遗留**：`Henu_动漫风格.tif` 仍以裸 blob 形式存在仓库并随 Pages 发布（7.6MB，合法但属体积浪费）。若确认只是本地验证产物，删除文件 + 回退 `manifest.json` 条目即可彻底消除该依赖。
