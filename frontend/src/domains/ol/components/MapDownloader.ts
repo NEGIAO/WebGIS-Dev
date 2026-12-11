@@ -1,7 +1,7 @@
 /**
  * 功能名称：底图下载面板
  * 日    期：2026/11/13（范式化改造）
- * 说    明：⚠️ 底图下载依赖 /api/download/*，后端 V3.6.5 已删除该模块，当前 HF Space 返回 404。
+ * 说    明：底图下载依赖主后端 /api/download/*（V3.7.28 恢复）。本地走同源 vite proxy，线上走 HF URL。
  */
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type ExtractPropTypes, type SetupContext } from 'vue';
 import { apiDownloadCancelTask, apiDownloadTaskFile } from '@/api/download';
@@ -12,7 +12,8 @@ import { useDownloadStore } from '@common/data-import/stores/useDownloadStore';
 import { triggerBrowserDownload, triggerUrlDownload } from '@common/utils/browserDownload';
 import { DOWNLOAD_SERVICE_BASE_URL } from '@/config/publicRuntime';
 import { copyToClipboard } from '@common/utils/clipboard';
-import { BASEMAP_OPTIONS, createLayerConfigs, resolvePresetLayerIds } from '@/constants';
+import { resolvePresetTemplate } from '@common/data-import/utils/basemapTemplate';
+import { BASEMAP_OPTIONS, createLayerConfigs } from '@/constants';
 import { getRuntimeMapTokensSync, loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import MyDownloadTasks from './MyDownloadTasks.vue';
@@ -119,7 +120,7 @@ export class Instance {
 		const sourceOptions = this.layerConfigVersion.value >= 0 ? BASEMAP_OPTIONS : [];
 		return sourceOptions
 			.map((option: any) => {
-				const template = this.resolvePresetTemplate(option.value);
+				const template = resolvePresetTemplate(option.value, this.layerConfigMap);
 				const isCustom = option.value === 'custom';
 				const downloadable = isCustom || Boolean(template);
 				return { id: option.value, label: option.label, template, downloadable, isCustom };
@@ -187,6 +188,140 @@ export class Instance {
 
 	//#endregion
 
+	//#region 进度坞派生（纯展示，不改任务行为）
+
+	/** 前端可视化传输阶段是否展示：仅 progressive 模式且已有传输状态 */
+	public showTransferStage = computed(
+		() =>
+			this.store.downloadMode === 'progressive' &&
+			(this.transferState.value.active || this.transferState.value.total > 0 || this.transferState.value.error !== '')
+	);
+
+	/** 进度坞可见条件：后端任务、提交中、前端传输，或提交失败（失败原因需就地可见） */
+	public showTaskDock = computed(
+		() =>
+			Boolean(this.store.taskId) ||
+			this.store.isSubmitting ||
+			this.showTransferStage.value ||
+			(this.store.status === 'failed' && this.displayLastError.value !== '')
+	);
+
+	public dockTone = computed(() => {
+		if (this.transferState.value.error || this.store.status === 'failed' || this.store.status === 'expired') return 'tone-error';
+		if (this.transferState.value.active || this.store.isRunning) return 'tone-active';
+		if (this.store.status === 'success') return 'tone-success';
+		return '';
+	});
+
+	/** 进度坞里的任务 ID 缩写（完整 ID 悬停可见，点击复制完整 ID） */
+	public shortTaskId = computed(() => {
+		const id = String(this.store.taskId || '');
+		return id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id;
+	});
+
+	/** 后端文件就绪后的「立即下载」入口；传输阶段可见时由「重新下载」统一承接，避免同屏两个重复按钮 */
+	public canDownloadNow = computed(
+		() =>
+			Boolean(this.store.taskId) && this.store.status === 'success' && this.store.fileReady && !this.showTransferStage.value
+	);
+
+	/** 传输阶段已结束（成功 / 失败 / 手动取消）后的重新下载入口 */
+	public canRedownload = computed(
+		() =>
+			this.showTransferStage.value &&
+			!this.transferState.value.active &&
+			(this.store.status === 'success' || this.transferState.value.error !== '')
+	);
+
+	public hasBackendActions = computed(() => this.store.isPolling || this.canDownloadNow.value);
+
+	public hasTransferActions = computed(() => this.transferState.value.active || this.canRedownload.value);
+
+	public transferBytesText = computed(() => {
+		const { downloaded, total } = this.transferState.value;
+		return total > 0
+			? `${this.formatBytes(downloaded)} / ${this.formatBytes(total)}`
+			: this.t('mapDownload.transferredComputing', { downloaded: this.formatBytes(downloaded) });
+	});
+
+	//#endregion
+
+	//#region 范围与配额派生（纯展示，不改 store）
+
+	/** BBox 跨度与有效性（空值按 NaN 处理，避免被当成 0 参与计算） */
+	public bboxInfo = computed(() => {
+		const { minLon, minLat, maxLon, maxLat } = this.store.bbox;
+		const values = [minLon, minLat, maxLon, maxLat].map((value: any) =>
+			value === '' || value === null || value === undefined ? Number.NaN : Number(value)
+		);
+		const finite = values.every((value: number) => Number.isFinite(value));
+		const dx = finite ? Math.abs(values[2] - values[0]) : 0;
+		const dy = finite ? Math.abs(values[3] - values[1]) : 0;
+		return { finite, dx, dy, valid: finite && dx > 0 && dy > 0 };
+	});
+
+	public bboxError = computed(() => {
+		const info = this.bboxInfo.value;
+		if (!info.finite) return this.t('mapDownload.errBboxNumbers');
+		if (!info.valid) return this.t('mapDownload.errBboxZeroArea');
+		return '';
+	});
+
+	public spanText = computed(() => {
+		const { dx, dy, valid } = this.bboxInfo.value;
+		if (!valid) return '—';
+		if (this.store.bboxCrs === 'EPSG:4326') {
+			return this.t('mapDownload.spanDegree', { dx: this.trimNumber(dx), dy: this.trimNumber(dy) });
+		}
+		return `${this.trimNumber(dx)} × ${this.trimNumber(dy)}`;
+	});
+
+	/** 近似地面尺寸（仅 EPSG:4326 有意义）：经度 1° 随纬度收缩 */
+	public sizeText = computed(() => {
+		const { dx, dy, valid } = this.bboxInfo.value;
+		if (!valid || this.store.bboxCrs !== 'EPSG:4326') return '';
+		const midLat = Math.max(-90, Math.min(90, (Number(this.store.bbox.minLat) + Number(this.store.bbox.maxLat)) / 2));
+		const kmPerDegLon = 111.32 * Math.cos((midLat * Math.PI) / 180);
+		return this.t('mapDownload.approxSize', {
+			w: this.formatKm(dx * kmPerDegLon),
+			h: this.formatKm(dy * 110.574),
+		});
+	});
+
+	/** 范围预览矩形：按跨度比例缩放进固定框内，形状与真实范围一致 */
+	public bboxPreviewStyle = computed(() => {
+		const { dx, dy, valid } = this.bboxInfo.value;
+		const MAX_W = 44;
+		const MAX_H = 28;
+		const MIN = 4;
+		if (!valid) return { width: `${MIN}px`, height: `${MIN}px` };
+		const scale = Math.min(MAX_W / dx, MAX_H / dy);
+		return {
+			width: `${Math.max(MIN, Math.round(dx * scale))}px`,
+			height: `${Math.max(MIN, Math.round(dy * scale))}px`,
+		};
+	});
+
+	public quotaInsufficient = computed(
+		() =>
+			this.currentQuotaCost.value !== null &&
+			this.quotaRemaining.value !== null &&
+			this.currentQuotaCost.value > this.quotaRemaining.value
+	);
+
+	/** 最多保留 4 位小数并去掉尾随 0 */
+	private trimNumber(value: number) {
+		return String(Number(value.toFixed(4)));
+	}
+
+	private formatKm(value: number) {
+		if (value >= 100) return String(Math.round(value));
+		if (value >= 10) return value.toFixed(1);
+		return value.toFixed(2);
+	}
+
+	//#endregion
+
 	//#region 生命周期
 
 	private init() {
@@ -214,7 +349,7 @@ export class Instance {
 		);
 
 		watch(
-			() => [this.store.bbox.minLon, this.store.bbox.minLat, this.store.bbox.maxLon, this.store.bbox.maxLat, this.store.resolutionM],
+			() => [this.store.bbox.minLon, this.store.bbox.minLat, this.store.bbox.maxLon, this.store.bbox.maxLat, this.store.resolutionM, this.store.tileMode, this.store.zoomLevel],
 			() => this.store.updateEstimatedTileCount()
 		);
 
@@ -230,11 +365,16 @@ export class Instance {
 			{ immediate: true }
 		);
 
-		watch(this.selectedPreset, (presetId) => {
-			const preset: any = this.tilePresets.value.find((item: any) => item.id === presetId);
-			if (preset && preset.template) this.store.setTileUrlTemplate(preset.template);
-			if (!this.useCustomBasemapName.value) this.store.basemapName = preset?.label || '';
-		});
+		// immediate：初始预设由上面的 watch 写入时本 watch 尚未注册，不加会把首屏底图名留空
+		watch(
+			this.selectedPreset,
+			(presetId) => {
+				const preset: any = this.tilePresets.value.find((item: any) => item.id === presetId);
+				if (preset && preset.template) this.store.setTileUrlTemplate(preset.template);
+				if (!this.useCustomBasemapName.value) this.store.basemapName = preset?.label || '';
+			},
+			{ immediate: true }
+		);
 
 		onMounted(async () => {
 			this.loadDownloadQuota();
@@ -312,34 +452,6 @@ export class Instance {
 		this.layerConfigVersion.value += 1;
 	}
 
-	/** 从图层 source 中提取可用的 {z}/{x}/{y} 模板；含 {-y} 的不可用 */
-	private extractTileTemplate(source: any) {
-		if (!source) return '';
-		const directUrl = typeof source.getUrl === 'function' ? source.getUrl() : '';
-		const urls = typeof source.getUrls === 'function' ? source.getUrls() : null;
-		const candidate = directUrl || (Array.isArray(urls) ? urls[0] : '');
-		if (!candidate) return '';
-		if (candidate.includes('{-y}')) return '';
-		if (candidate.includes('{z}') && candidate.includes('{x}') && candidate.includes('{y}')) return candidate;
-		return '';
-	}
-
-	private resolvePresetTemplate(presetId: string) {
-		const layerIds = resolvePresetLayerIds(presetId);
-		for (const layerId of layerIds) {
-			const config = this.layerConfigMap.get(layerId);
-			if (!config || config.zBand === 'label') continue;
-			try {
-				const source = config.createSource?.();
-				const template = this.extractTileTemplate(source);
-				if (template) return template;
-			} catch {
-				continue;
-			}
-		}
-		return '';
-	}
-
 	public onBasemapNameToggle = (event: Event) => {
 		this.useCustomBasemapName.value = (event.target as HTMLInputElement).checked;
 		if (!this.useCustomBasemapName.value) {
@@ -353,11 +465,11 @@ export class Instance {
 	//#region 下载 URL 与浏览器托管下载
 
 	/**
-	 * 构建浏览器托管下载 URL（下载节点 /file 端点无需登录）
+	 * 构建浏览器托管下载 URL（/file 端点走网关签名，无需浏览器带登录态）
 	 *
-	 * 必须用 DOWNLOAD_SERVICE_BASE_URL 而不是 BACKEND_BASE_URL：
-	 * 下载任务由独立节点（gis.negiao.cn）执行与存储，主后端（V3.6.5+）
-	 * 已删除 /api/download/*，拼到 BACKEND_BASE_URL 会直接 404。
+	 * V3.7.28 起下载已回主后端，DOWNLOAD_SERVICE_BASE_URL 默认跟随 BACKEND_BASE_URL：
+	 * 本地 dev 为同源相对路径（vite proxy → 7860），线上为 HF URL。
+	 * 保留该变量而非直接用 BACKEND_BASE_URL，是为了未来可单独指向独立下载节点。
 	 */
 	private buildDownloadUrl(taskId: string) {
 		const safeId = encodeURIComponent(String(taskId || '').trim());
@@ -410,7 +522,7 @@ export class Instance {
 		return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 	};
 
-	/** 生成可读文件名：预设名_分辨率_月_日_时.tif */
+	/** 生成可读文件名：预设名_质量标识_月_日_时.tif（层级模式用 z{N}，分辨率模式用 {N}m） */
 	private buildReadableFilename() {
 		const activePreset = this.layerConfigMap.get(this.selectedPreset.value);
 		const presetName = String(activePreset?.label || this.selectedPreset.value || 'basemap')
@@ -419,13 +531,15 @@ export class Instance {
 			.replace(/\s+/g, '_')
 			.replace(/_+/g, '_')
 			.replace(/^_+|_+$/g, '');
-		const resolution = Number(this.store.resolutionM || 0);
-		const resolutionPart = Number.isFinite(resolution) ? `${resolution}m` : '0m';
+		// 层级模式下 resolutionM 不参与请求，若仍拼进去会给出与产物不符的质量标识
+		const qualityPart = this.store.tileMode === 'zoom'
+			? `z${Number(this.store.zoomLevel) || 0}`
+			: `${Number(this.store.resolutionM || 0)}m`;
 		const now = new Date();
 		const mm = String(now.getMonth() + 1).padStart(2, '0');
 		const dd = String(now.getDate()).padStart(2, '0');
 		const hh = String(now.getHours()).padStart(2, '0');
-		return `${presetName}_${resolutionPart}_${mm}_${dd}_${hh}.tif`;
+		return `${presetName}_${qualityPart}_${mm}_${dd}_${hh}.tif`;
 	}
 
 	public cancelTransfer = () => {
@@ -472,7 +586,15 @@ export class Instance {
 			if (disposition.includes('attachment')) {
 				const filenameRegex = /filename\*?=(?:UTF-8''|['"])?([^;'"\n]+)/i;
 				const matches = filenameRegex.exec(disposition);
-				if (matches && matches[1]) filename = decodeURIComponent(matches[1].replace(/['"]/g, '').trim());
+				if (matches && matches[1]) {
+					// 头部由后端 quote() 生成，但畸形 % 序列会让 decodeURIComponent 抛错；
+					// 文件此时已下载完成，绝不能因文件名解析失败而丢掉整次传输。
+					try {
+						filename = decodeURIComponent(matches[1].replace(/['"]/g, '').trim());
+					} catch {
+						filename = this.buildReadableFilename();
+					}
+				}
 			}
 
 			triggerBrowserDownload(blob, filename);

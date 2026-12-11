@@ -1,0 +1,290 @@
+# -*- coding: utf-8 -*-
+"""/api/georef/* 路由：底图 → PNG → AI 编辑 → GeoTIFF 的坐标往返。
+
+功能：提供 estimate（预览层级/尺寸）、export（导出带坐标元数据 PNG）、
+      restore（把编辑后的 PNG/JPEG 无损回注为 GeoTIFF）三个端点。
+
+约束：按用户 2026-12-11 决策，三个端点均**不扣下载配额**；仅复用登录态与 SSRF 校验。
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import logging
+import math
+import re
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+from PIL import Image
+from pydantic import BaseModel, Field
+
+from api.auth import require_login
+from api.auth.constants import resolve_quota_subject
+from ..download.download import _normalize_bbox, _validate_tile_template
+from .georef_engine import (
+    DEFAULT_MAX_EDGE,
+    export_png,
+    plan_export,
+    restore_geotiff,
+)
+from .metadata import GeorefMetadata, parse_metadata
+from .throttle import MAX_REQUESTS as RATE_LIMIT_MAX
+from .throttle import WINDOW_SECONDS as RATE_LIMIT_WINDOW
+from .throttle import try_acquire
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/georef", tags=["Georef"])
+
+# 北京时间（与下载任务状态一致）
+_BEIJING_TZ = timezone(timedelta(hours=8))
+# 上传图片 32MB 上限：1024² PNG 通常 < 3MB，留出 AI 输出 2048² 的余量
+_MAX_UPLOAD_BYTES = 32 * 1024 * 1024
+# sidecar `.georef.json` 上限：与前端校验一致（纯文本坐标契约，正常 < 10KB）
+_MAX_SIDECAR_BYTES = 1024 * 1024
+_ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
+
+
+class GeorefExportRequest(BaseModel):
+    """PNG 导出请求。"""
+
+    tile_url_template: str = Field(..., min_length=1, max_length=500)
+    bbox: List[float] = Field(..., min_length=4, max_length=4)
+    bbox_crs: str = Field(default="EPSG:4326", max_length=32)
+    max_edge: int = Field(default=DEFAULT_MAX_EDGE, ge=512, le=2048)
+    basemap_name: Optional[str] = Field(default="", max_length=100)
+
+
+def _enforce_rate_limit(current_user: dict) -> None:
+    """对 export / restore 做按主体的频率限制（不扣配额，只拦频率）。
+
+    Args:
+        current_user: `require_login` 注入的用户上下文。
+
+    Raises:
+        HTTPException: 429，`detail` 含 `code` / `retry_after`，并带 `Retry-After` 头。
+
+    核心逻辑：这两个端点单次开销可达「256 片瓦片」或「8192px 图片解码」，且按
+    用户决策不计入下载配额；没有频率闸时登录账号可无限刷，等同免费算力/带宽。
+    `estimate` 不在此列——它是纯算术，且前端框选防抖会高频调用。
+    """
+
+    subject = resolve_quota_subject(
+        current_user.get("username"),
+        current_user.get("role") or "",
+        current_user.get("guest_uid"),
+    )
+    allowed, retry_after = try_acquire(subject)
+    if allowed:
+        return
+    raise HTTPException(
+        status_code=429,
+        detail={
+            "code": "GEOREF_RATE_LIMITED",
+            "message": (
+                f"操作过于频繁：每 {RATE_LIMIT_WINDOW} 秒最多 {RATE_LIMIT_MAX} 次导出/回注，"
+                f"请 {retry_after} 秒后重试。"
+            ),
+            "retry_after": retry_after,
+        },
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+def _parse_bbox_query(bbox: str) -> List[float]:
+    """把 `minLon,minLat,maxLon,maxLat` 查询串解析为数值列表。"""
+
+    parts = [part.strip() for part in str(bbox or "").split(",") if part.strip()]
+    if len(parts) != 4:
+        raise HTTPException(status_code=400, detail="bbox 格式错误，需要 4 个数值：minLon,minLat,maxLon,maxLat")
+    try:
+        values = [float(part) for part in parts]
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="bbox 含非数值项") from exc
+    if not all(math.isfinite(value) for value in values):
+        raise HTTPException(status_code=400, detail="bbox 含非有限数值")
+    return values
+
+
+def _safe_name(value: str) -> str:
+    """把底图显示名清成安全的文件名片段。"""
+
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", str(value or "").strip()).strip("-")
+    return (cleaned[:40] or "basemap")
+
+
+def _read_embedded_metadata(image_bytes: bytes) -> GeorefMetadata:
+    """从 PNG tEXt 块读取 `georef` 元数据。
+
+    Args:
+        image_bytes: 上传图片原始字节。
+
+    Returns:
+        校验通过的元数据模型。
+
+    Raises:
+        ValueError: 图片无内嵌元数据或内容非法。
+    """
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            raw = image.info.get("georef")
+    except Exception as exc:
+        raise ValueError(f"无法读取图片元数据：{exc}") from exc
+    if not raw:
+        raise ValueError("图片内未找到坐标元数据，请同时上传 .georef.json")
+    return parse_metadata(raw)
+
+
+async def _read_upload_metadata(upload: Optional[UploadFile], image_bytes: bytes) -> GeorefMetadata:
+    """优先使用 sidecar 文件，缺失时回落到 PNG 内嵌 tEXt。
+
+    Args:
+        upload: 用户可选上传的 `.georef.json`。
+        image_bytes: 图片原始字节。
+
+    Returns:
+        通过校验的元数据模型。
+
+    核心逻辑：sidecar 是权威通道；外部平台重编码图片常清掉 tEXt，故按此优先级读取。
+    """
+
+    if upload is not None:
+        # 只读上限 +1 字节即可判定超限：sidecar 是纯文本契约，正常 < 10KB。
+        # 不限量会让任意大文件先落内存再校验（本端点不扣配额，仅靠频率闸兜底）。
+        raw_meta = await upload.read(_MAX_SIDECAR_BYTES + 1)
+        if len(raw_meta) > _MAX_SIDECAR_BYTES:
+            raise ValueError(f"坐标元数据超过 {_MAX_SIDECAR_BYTES // 1024}KB 上限")
+        return parse_metadata(raw_meta)
+    return _read_embedded_metadata(image_bytes)
+
+
+@router.get("/estimate")
+async def estimate(
+    bbox: str = Query(..., description="minLon,minLat,maxLon,maxLat"),
+    max_edge: int = Query(DEFAULT_MAX_EDGE, ge=512, le=2048),
+    _current_user: dict = Depends(require_login),
+):
+    """预览自动选择的瓦片层级、输出尺寸与地面分辨率（不请求瓦片、不扣配额）。"""
+
+    try:
+        if max_edge not in (512, 1024, 1536, 2048):
+            raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
+        plan = plan_export(_parse_bbox_query(bbox), max_edge)
+        return {
+            "status": "success",
+            "zoom": plan["zoom"],
+            "tile_count": plan["tile_count"],
+            "out_w": plan["out_w"],
+            "out_h": plan["out_h"],
+            "resolution_m": plan["resolution_m"],
+            "ground_width_m": plan["width_m"],
+            "ground_height_m": plan["height_m"],
+            "clipped": True,
+        }
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("坐标导出预览失败")
+        raise HTTPException(status_code=400, detail=f"预览失败：{str(exc)[:100]}") from exc
+
+
+@router.post("/export")
+async def export(
+    payload: GeorefExportRequest,
+    _current_user: dict = Depends(require_login),
+):
+    """按框选范围与底图导出带内嵌坐标元数据的 RGB PNG（不扣配额）。
+
+    Returns:
+        `{image_base64, image_filename, metadata_filename, metadata, info}`。
+        响应用 JSON 而非文件流，便于前端同时落 PNG 与 sidecar 两个文件。
+    """
+
+    _enforce_rate_limit(_current_user)
+    try:
+        if payload.max_edge not in (512, 1024, 1536, 2048):
+            raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
+        # 与下载域共用 SSRF 校验：模板必须含 {z}/{x}/{y} 且目标非内网
+        _validate_tile_template(payload.tile_url_template)
+        bbox4326 = _normalize_bbox(payload.bbox, payload.bbox_crs)
+        plan = plan_export(bbox4326, payload.max_edge)
+        exported_at = datetime.now(_BEIJING_TZ).isoformat(timespec="seconds")
+        result = await export_png(
+            payload.tile_url_template,
+            plan,
+            basemap_name=payload.basemap_name or "",
+            exported_at=exported_at,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("坐标 PNG 导出失败")
+        raise HTTPException(status_code=500, detail=f"导出失败：{str(exc)[:120]}") from exc
+
+    stem = f"georef_{_safe_name(payload.basemap_name)}_{result['info']['out_w']}"
+    encoded = base64.b64encode(result["png_bytes"]).decode("ascii")
+    return {
+        "image_base64": encoded,
+        "image_filename": f"{stem}.png",
+        "metadata_filename": f"{stem}.georef.json",
+        "metadata": result["metadata"].model_dump(),
+        "info": result["info"],
+    }
+
+
+@router.post("/restore")
+async def restore(
+    image: UploadFile = File(..., description="编辑后的 PNG/JPEG"),
+    metadata: Optional[UploadFile] = File(None, description="可选 .georef.json"),
+    _current_user: dict = Depends(require_login),
+):
+    """把编辑后的图片按同一地理范围无损写回 GeoTIFF（不扣配额）。"""
+
+    _enforce_rate_limit(_current_user)
+    # 限量读：`await image.read()` 会把整个请求体先读进内存再判大小，
+    # 无配额端点可被一个超大文件直接顶到内存上限。多读 1 字节即可判定超限。
+    image_bytes = await image.read(_MAX_UPLOAD_BYTES + 1)
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="上传图片为空")
+    if len(image_bytes) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="上传图片超过 32MB 上限")
+    content_type = str(image.content_type or "").lower()
+    if content_type and content_type not in _ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="仅支持 PNG / JPEG / WebP 图片")
+
+    try:
+        meta = await _read_upload_metadata(metadata, image_bytes)
+        result = restore_geotiff(image_bytes, meta)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("坐标回注失败")
+        raise HTTPException(status_code=500, detail=f"回注失败：{str(exc)[:120]}") from exc
+
+    base_name = re.sub(r"\.[^.]+$", "", str(image.filename or "edited"))
+    filename = f"{_safe_name(base_name)}_restored.tif"
+    encoded_name = quote(filename.encode("utf-8"), safe="")
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+    }
+    if result["aspect_warning"]:
+        headers["X-Georef-Aspect-Warning"] = "1"
+    # AI 输出低于导出像素数时范围仍然守恒，但细节已被降采样；必须明确告知用户。
+    if result["downscaled"]:
+        headers["X-Georef-Downscaled-Warning"] = "1"
+    return Response(content=result["tif_bytes"], media_type="image/tiff", headers=headers)

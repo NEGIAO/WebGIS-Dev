@@ -53,6 +53,7 @@
                     activeTab === 'drive' ||
                     activeTab === 'compass' ||
                     activeTab === 'buildings' ||
+                    activeTab === 'georef' ||
                     activeTab === 'info',
             }"
         >
@@ -178,6 +179,18 @@
                     :active-engine="activeEngine"
                     @upload-data="$emit('upload-data', $event)"
                     @close="$emit('switch-tab', 'info')"
+                />
+            </div>
+
+            <!-- 影像坐标往返：导出 PNG → 外部编辑 → 回注 GeoTIFF -->
+            <div
+                v-show="activeTab === 'georef'"
+                class="toolbox-content"
+            >
+                <GeorefStudioPanel
+                    v-if="loadedTabs.has('georef')"
+                    @close="$emit('switch-tab', 'info')"
+                    @restore-ready="$emit('georef-restored', $event)"
                 />
             </div>
 

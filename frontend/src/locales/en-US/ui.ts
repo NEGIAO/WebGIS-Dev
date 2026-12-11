@@ -64,6 +64,7 @@ export default {
         busPlanner: 'Transit',
         drivePlanner: 'Driving',
         buildings: 'Buildings',
+        georefStudio: 'Georef Studio',
         weatherBoard: 'Weather board',
         backToMap: 'Back to map',
         logMonitor: 'Log monitor',

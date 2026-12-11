@@ -20,6 +20,7 @@ import {
 	Compass as CompassIcon,
 	CloudSun as CloudSunIcon,
 	Globe as GlobeIcon,
+	Images as ImagesIcon,
 	Layers as LayersIcon,
 	List as ListIcon,
 	Map as MapIcon,
@@ -51,6 +52,7 @@ type EmitsType = (
 	| 'open-bus'
 	| 'open-drive'
 	| 'open-buildings'
+	| 'open-georef'
 	| 'toggle-weather-board'
 	| 'activate-feature'
 	| 'jump-view'
@@ -100,6 +102,7 @@ export default defineComponent({
 		CompassIcon,
 		CloudSunIcon,
 		GlobeIcon,
+		ImagesIcon,
 		LayersIcon,
 		ListIcon,
 		MapIcon,
@@ -124,6 +127,7 @@ export default defineComponent({
 		'open-bus',
 		'open-drive',
 		'open-buildings',
+		'open-georef',
 		'toggle-weather-board',
 		'activate-feature',
 		'jump-view',
@@ -223,6 +227,13 @@ export class Instance {
 		this.showToolMenu.value = false;
 		this.ctx.emit('activate-feature', { key: 'buildings', label: this.t('topbar.buildings') });
 		this.ctx.emit('open-buildings');
+	};
+
+	/** 打开影像坐标往返面板：关闭菜单并通知宿主切换侧栏页签。 */
+	public handleOpenGeoref = () => {
+		this.showToolMenu.value = false;
+		this.ctx.emit('activate-feature', { key: 'georef', label: this.t('topbar.georefStudio') });
+		this.ctx.emit('open-georef');
 	};
 
 	public handleToggleWeatherBoard = () => {

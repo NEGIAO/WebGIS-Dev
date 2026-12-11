@@ -113,13 +113,10 @@ backendAPI.interceptors.request.use(
 backendAPI.interceptors.response.use(
     (response: any) => {
         // Keep full response for binary downloads so callers can read headers.
-        // 但仍需检查 HTTP 状态码：401/403 等错误可能以 blob 形式返回（后端 FastAPI 默认行为）。
+        // 注意：axios 对 4xx/5xx 直接 reject，非 2xx 永远不会走到这里；blob/arraybuffer
+        // 的错误体由下方 onRejected 统一解析（此处只负责把 2xx 的完整响应交还调用方）。
         if (response?.config?.responseType === 'blob' || response?.config?.responseType === 'arraybuffer') {
-            if (response.status >= 200 && response.status < 300) {
-                return response;
-            }
-            // 错误响应：尝试将 Blob 解析为 JSON 错误信息
-            return parseBlobError(response).then((parsedError) => Promise.reject(parsedError));
+            return response;
         }
 
         // 返回数据中的 data 字段
@@ -142,7 +139,31 @@ backendAPI.interceptors.response.use(
         // 返回原始数据
         return data;
     },
-    (error: any) => {
+    async (error: any) => {
+        // 用户主动取消（AbortController）不是故障：原样抛出，既不弹「网络异常」toast，
+        // 也保留 CanceledError.code（调用方靠 code === 'ERR_CANCELED' 区分「已取消」与「真失败」）。
+        // 若落到下方分支，取消会被归入「请求已发出但没有响应」并被改写成通用 Error，code 丢失。
+        if (axios.isCancel?.(error) || error?.code === 'ERR_CANCELED') {
+            return Promise.reject(error);
+        }
+
+        // 4xx/5xx 由 axios 直接 reject，进入 onRejected；上面 resolve 拦截器里的
+        // parseBlobError() 对 HTTP 错误永远是死代码。responseType=blob/arraybuffer
+        // 时 error.response.data 是二进制，data?.detail 恒为空，必须在这里先解析。
+        const rawData = error?.response?.data;
+        if (rawData instanceof Blob || rawData instanceof ArrayBuffer) {
+            const binary = rawData instanceof Blob ? rawData : new Blob([rawData]);
+            const { message: blobMessage, detailCode: blobDetailCode } =
+                await readErrorPayload(binary, error.response.status);
+            // 回填成普通对象，让下方既有的 detail / detail_code 提取逻辑照常工作；
+            // 原始二进制留在 originalData 便于排查，不被覆盖丢失。
+            (error.response as any).originalData = rawData;
+            error.response.data = {
+                detail: blobMessage,
+                ...(blobDetailCode ? { detail_code: blobDetailCode } : {}),
+            };
+        }
+
         // 处理网络错误、超时等
         // 不预置文案：下方 error.response / error.request / 其他 三条分支必然赋值后才读取（eslint no-useless-assignment）
         let message;
@@ -323,32 +344,6 @@ backendAPI.interceptors.response.use(
         return Promise.reject(apiError);
     },
 );
-
-/**
- * 将错误响应体解析为 Error 对象。
- * 后端 FastAPI 返回 4xx 时，若前端请求设置了 responseType: 'blob'，
- * 响应体是 Blob 而非 JSON，需要先读文本再解析。
- * 解析逻辑已抽到 `api/blobError.ts`，与独立下载节点客户端共用同一套文案契约。
- * @param {import('axios').AxiosResponse} response
- * @returns {Promise<Error>}
- */
-async function parseBlobError(response: any) {
-    const { message, detailCode } = await readErrorPayload(response.data, response.status);
-
-    // 注意：不在此处调用 showError，避免与调用方的错误处理重复弹窗。
-    // 调用方可通过 apiError.detailCode / apiError.isGuestInsufficient / apiError.isQuotaInsufficient
-    // 判断错误类型并自行提示用户。
-
-    const apiError = new Error(message);
-    (apiError as any).status = response.status;
-    (apiError as any).statusText = getHttpStatusMessage(response.status);
-    (apiError as any).detailCode = detailCode;
-    (apiError as any).isGuestInsufficient =
-        detailCode === 'GUEST_NO_TOKEN' || detailCode === 'LOGIN_REQUIRED';
-    (apiError as any).isQuotaInsufficient = detailCode === 'DOWNLOAD_QUOTA_INSUFFICIENT';
-    (apiError as any).originalError = { response };
-    return apiError;
-}
 
 /**
  * 错误处理工具函数

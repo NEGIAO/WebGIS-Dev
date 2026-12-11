@@ -1,11 +1,12 @@
-# 瓦片下载服务（独立节点）
-> 架构核对：2026-11-29 · V3.7.17（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
+# 瓦片下载服务
+> 架构核对：2026-12-11 · V3.7.28（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
 
-
-> **状态**：✅ 可用。走 `VITE_DOWNLOAD_SERVICE_URL` 配置值（历史部署为 `https://gis.negiao.cn:8443`，443 被备案拦截、8443 不触发，见 §5）。`deploy/.env.example` 保留空模板，但 `deploy/.env` 已给出实际值 `https://gis.negiao.cn:8443`，本仓可核验。
+> **状态**：✅ 可用，**能力已回归主后端**。V3.7.28 起 `/api/download/*` 由本仓 `domains/tiles/download/` 承担（抓取 / GeoTIFF 拼装 / 重采样 / 裁剪 / 存储均在主后端本地完成）；前端基址跟随 `VITE_BACKEND_URL`——本地 dev 走同源 `/api/download/*`（vite proxy → 7860），线上走 HF URL `https://negiao-webgis.hf.space`。`VITE_DOWNLOAD_SERVICE_URL` 已清空（历史独立节点 `gis.negiao.cn:8443` 不再使用）。
 > **引入版本**：见根 [README 版本演进](../../README.md#-版本演进)（本文不硬编码版本号）。
-> **相关配置**：`VITE_DOWNLOAD_SERVICE_URL`（见 `deploy/.env.example` 模板与 `deploy/.env` 实际值）。
-> **⚠️ 临时性**：节点为腾讯云活动赠送、**有效期一个月**，仅用于验证与过渡；到期需迁移（§5.4）。
+> **相关配置**：`VITE_BACKEND_URL`（主后端基址，下载默认跟随）；`VITE_DOWNLOAD_SERVICE_URL`（可选独立节点覆盖，当前留空）。
+> **⚠️ 部署边界（与代码一致）**：`download_router` 由 `backend/app.py` **无条件挂载**，本地与 HF 部署是同一份入口，因此 HF 上该路由**是可达的**。本仓不含任何 `/proxy/*`、`/tiles/*` 中转路由——下载是「抓瓦片→本地合成 GeoTIFF」的本地计算，不是内容中转。是否在 HF 侧开放该能力属部署方的平台政策决策；当前**没有**开关，如需关闭必须改代码加环境闸。
+
+> **历史提示**：§1–§5 保留当初"独立节点 gis.negiao.cn"的方案记录与踩坑（临时资源到期、443 备案拦截等），仅作追溯；现行架构以本节状态框与 V3.7.28 恢复日志为准。
 
 ---
 
@@ -15,63 +16,76 @@
 前端下载入口随之失效（调用返回 404）。本仓 `Docs/TODO/plan-download-feature-git-marker.md`
 记录了当时的临时处置。
 
-现方案：**下载能力迁到独立节点**，本仓只调接口，不参与抓取、拼装、存储与清理。
+**现行方案（V3.7.28）**：下载能力已迁回主后端 `domains/tiles/download/`，前端与主站共用同源 `/api/download/*`，不再经独立节点。以下为当时的独立节点方案记录（追溯用）。
 
 **两个节点的职责严格分离**（勿混用）：
 
 | 域名 | 归属 | 职责 |
 |---|---|---|
 | `vpn.negiao.cn` | 香港 VPS（长期） | 仅**瓦片纠偏 / 直通代理**（`/proxy/*`），可代理任意境外瓦片 |
-| `gis.negiao.cn` | 腾讯云大陆（**临时一个月**） | 仅**下载任务接口**（`/api/download/*`），内存大适合 GeoTIFF 拼装 |
+| `gis.negiao.cn` | 腾讯云大陆（**临时一个月，已弃用**） | 曾承接下载任务接口；V3.7.28 起由主后端承担 |
 
-> 下载节点是活动赠送的临时资源，**不作为长期基础设施**；迁移路径见 §5.4。
+> 下载节点是活动赠送的临时资源，**不作为长期基础设施**；V3.7.28 已迁回主后端，§5.4 迁移路径不再适用。
 
 ```mermaid
 flowchart LR
-    FE["前端<br/>api/download.ts"] -->|"① VITE_DOWNLOAD_SERVICE_URL 已配置"| NODE["下载节点<br/>gis.negiao.cn（腾讯云）"]
-    FE -->|"② 未配置时回落"| BE["本机后端<br/>/api/download/*（已无此路由，必然 404）"]
-    NODE -->|"抓取瓦片"| UP["瓦片上游<br/>高德 / 天地图 / OSM …"]
-    NODE -->|"拼装 GeoTIFF"| DISK["节点侧磁盘<br/>TTL 30 分钟后过期"]
-    FE -->|"轮询状态 / 下载文件"| NODE
+    FE["前端<br/>api/download.ts"] -->|"默认：VITE_DOWNLOAD_SERVICE_URL 留空<br/>跟随 VITE_BACKEND_URL"| BE["主后端<br/>/api/download/*"]
+    FE -.->|"历史路径（已弃用）"| NODE["下载节点 gis.negiao.cn"]
+    BE -->|"抓取瓦片"| UP["瓦片上游<br/>高德 / 天地图 / OSM …"]
+    BE -->|"拼装 / 重采样 / 裁剪 GeoTIFF"| DISK["主后端磁盘<br/>TTL 30 分钟后过期"]
+    FE -->|"轮询状态 / 下载文件"| BE
 ```
 
-**设计要点**：
+**现行设计要点**：
 
-- 节点侧承担全部重活，前端只做「建任务 → 轮询 → 取文件」三段式；
-- 两条路径（远端节点 / 本机后端）**方法、路径、请求体一致**，调用方无需感知差异；
-- 前端不复用主站 `backendAPI`（那套会注入主站 token / 设备头并弹全局 toast），
-  而是独立 axios 实例，错误提示交由调用方 `useDownloadStore` 负责。
+- 主后端承担全部重活，前端只做「建任务 → 轮询 → 取文件」三段式；
+- 本地 dev 走同源相对路径（vite proxy → 7860），线上走 HF URL，均无端口错配；
+- 前端复用主站 `backendAPI`（注入登录 token / 设备头），端点 `require_login` 鉴权统一生效。
 
 ---
 
 ## 2. 接口契约
 
-基址：`VITE_DOWNLOAD_SERVICE_URL`（`deploy/.env` 实际值 **`https://gis.negiao.cn:8443`**，端口不可省略；`.env.example` 为空模板）。
+基址：默认 `BACKEND_BASE_URL`（即 `VITE_BACKEND_URL`）——`deploy/.env` 实际值 `https://negiao-webgis.hf.space`，`deploy/.env.local` 为 `/`（同源，vite proxy 转发到 7860）；`deploy/.env.example` 中 `VITE_DOWNLOAD_SERVICE_URL` 为空模板。
 所有路径均为 `/api/download/*`，与旧后端完全一致。
 
 | 方法 | 路径 | 用途 | 关键返回 |
 |---|---|---|---|
-| `GET` | `/api/download/estimate-tiles?bbox=&resolution_m=` | 预估瓦片数（只读） | `{"status":"success","tile_count":24}` |
+| `GET` | `/api/download/estimate-tiles?bbox=&resolution_m=&zoom=&bbox_crs=` | 预估瓦片数（只读，`resolution_m` 与 `zoom` 二选一） | `{"status":"success","tile_count":24}` |
 | `POST` | `/api/download/tasks` | 创建下载任务 | 任务对象（见下） |
 | `GET` | `/api/download/tasks/{task_id}` | 查询进度 | 任务对象 |
 | `GET` | `/api/download/tasks/{task_id}/file` | 下载产物 | `image/tiff` 流 + `Content-Disposition` |
 | `POST` | `/api/download/tasks/{task_id}/cancel` | 取消任务 | `200` |
-| `GET` | `/api/download/tasks` | 任务列表 | `{"tasks":[...]}` |
+| `GET` | `/api/download/tasks` | 当前用户任务列表（登录态） | `{"tasks":[...]}` |
 
 ### 2.1 创建任务的请求体
+
+**双模式互斥**：`resolution_m`（分辨率模式）与 `zoom`（瓦片层级模式）必须**恰好提供一个**，同时提供或都不提供均 400。
 
 ```json
 {
   "tile_url_template": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
   "bbox": [116.30, 39.90, 116.32, 39.92],
-  "resolution_m": 100,
+  "zoom": 15,
   "bbox_crs": "EPSG:4326",
   "clip_to_extent": false,
   "basemap_name": "verify-test"
 }
 ```
 
-约束（前端 `buildTaskPayload` 已校验）：模板必须含 `{z}` `{x}` `{y}`；`resolution_m ∈ [0.5, 1000]`。
+```json
+{
+  "tile_url_template": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  "bbox": [116.30, 39.90, 116.32, 39.92],
+  "resolution_m": 100,
+  "resample_to_target": false,
+  "bbox_crs": "EPSG:4326",
+  "clip_to_extent": true
+}
+```
+
+约束（前端 `buildTaskPayload` 已校验，后端二次校验）：模板必须含 `{z}` `{x}` `{y}`；`resolution_m ∈ [0.5, 1000]`；`zoom ∈ [0, 22]`。
+`bbox_crs` 默认 `EPSG:4326`，传 `EPSG:3857` 时 bbox 为米制 x/y——**估算与建任务都会先归一化到 4326 再算瓦片数**，否则米制范围会被裁到 ±180 而恒算 1 片（预扣额度严重偏低）。
 
 ### 2.2 任务对象
 
@@ -100,24 +114,24 @@ HTTP/1.1 200 OK
 Content-Type: image/tiff
 Content-Length: 951
 content-disposition: attachment; filename*=UTF-8''verify-test_100m_10_26_10.tif
-Access-Control-Expose-Headers: Content-Disposition, Content-Length
+access-control-expose-headers: Content-Disposition, X-Georef-Aspect-Warning, X-Georef-Downscaled-Warning, Retry-After
 ```
 
-`Access-Control-Expose-Headers` 必须包含 `Content-Disposition`，否则跨域下前端读不到文件名
-（`download.ts` 的 blob 分支依赖它）。节点侧已正确配置。
+`Access-Control-Expose-Headers` 由 `backend/app.py` 的 CORS 中间件统一声明（`expose_headers`），
+跨域下前端才能读到 `Content-Disposition`。**未声明时 JS 拿到的是 `null` 而不是报错**，
+表现为「下载文件名永远退回前端自拼名」——这类静默降级极难定位，改动 CORS 配置时勿删。
 
 ### 2.4 CORS 契约
 
-节点对请求来源做**反射式放行**（非 `*`），并允许凭据：
+主后端按 `CORS_ALLOWED_ORIGINS` 白名单回显**精确来源**（非 `*`），并允许凭据：
 
 ```
 access-control-allow-origin: https://webgis.negiao.cn
 access-control-allow-credentials: true
-Access-Control-Expose-Headers: Content-Disposition, Content-Length
+access-control-expose-headers: Content-Disposition, X-Georef-Aspect-Warning, X-Georef-Downscaled-Warning, Retry-After
 ```
 
-> 前端 axios 实例**未**开启 `withCredentials`，节点侧当前为无状态接口（实测无 Cookie 也可全流程通过）。
-> 若日后节点引入会话，需同步打开 `withCredentials`，否则会出现「接口 200 但业务失败」。
+> 前端 axios 实例**未**开启 `withCredentials`；登录态靠 `Authorization` 头传递，不依赖 Cookie。
 
 ---
 
@@ -139,8 +153,11 @@ const downloadAPI = USE_REMOTE_SERVICE ? axios.create({ baseURL: DOWNLOAD_SERVIC
 
 | 场景 | `VITE_DOWNLOAD_SERVICE_URL` | 行为 |
 |---|---|---|
-| 生产 / 联调 | ✅ `https://gis.negiao.cn:8443`（`deploy/.env` 已配置） | 直连节点（**必须带 `:8443`**，漏端口会回到被拦截的 443） |
-| 本地开发（节点未就绪） | 留空 | 回落 `VITE_BACKEND_URL` 同源 `/api/download/*`（当前必 404，仅作降级占位） |
+| 生产（HF / 线上） | 留空（`deploy/.env`） | 跟随 `VITE_BACKEND_URL=https://negiao-webgis.hf.space`，同源调用 `/api/download/*` |
+| 本地开发 | 留空（`deploy/.env.local`） | 跟随 `VITE_BACKEND_URL=/`，同源相对路径 → vite proxy → `127.0.0.1:7860` |
+| 未来独立节点（当前无） | 填绝对地址 | 走 `USE_REMOTE_SERVICE` 分支，独立 axios 实例（不携带主站登录态，需节点侧自行鉴权） |
+
+> 历史行（已失效）：`https://gis.negiao.cn:8443` 曾作为独立下载节点，节点停用后该值会把请求导向错误端口，已在 `deploy/.env` / `.env.local` 中清空。
 
 ---
 
@@ -231,14 +248,14 @@ CF 回源必须携带 `SNI = gis.negiao.cn`（免费/Pro 无 SNI Override），`
 
 ## 6. 运维注意
 
-1. **上游选型**：优先国内可达源（高德 `webrd0x.is.autonavi.com`、天地图）。OSM 在国内节点上单片可达数十秒，任务 TTL 只有 30 分钟，大批量下载容易超时。
-2. **任务 TTL**：产物 30 分钟后失效。前端若在过期后取文件会得到 4xx，需重新建任务（`useDownloadStore` 已有 `isExpired` 处理）。
-3. **磁盘**：存储与清理在节点侧，本仓不感知。节点侧需自带过期清理，否则长期堆积。
-4. **配额**：节点可能返回 `429` / `detail.code = DOWNLOAD_QUOTA_INSUFFICIENT`，前端已映射为 `isQuotaExceeded` / `isQuotaInsufficient`。
-5. **CORS 白名单**：节点对来源做反射放行，新增前端部署域名时需确认节点侧已加入，否则下载会 403（与瓦片代理的 `TILE_PROXY_ALLOWED_ORIGINS` 是两套独立配置）。
-6. **⚠️ 节点到期**：腾讯云机器为活动赠送，**有效期一个月**。到期后 `gis.negiao.cn:8443` 全部接口失效，前端下载功能会整体不可用——需提前按 §5.4 迁移。
-7. **证书续期**：`CN=gis.negiao.cn` 为 Let's Encrypt，**2027-01-24 到期**（90 天）。续期由节点侧负责，本仓不感知；过期后浏览器会直接拒绝连接。
-8. **端口不可省略**：`deploy/.env` 已配置 `VITE_DOWNLOAD_SERVICE_URL=https://gis.negiao.cn:8443`；漏掉 `:8443` 会回到 443，表现为请求全部 `000`（RST），且错误信息不会提示「端口错了」。
+1. **上游选型**：优先国内可达源（高德 `webrd0x.is.autonavi.com`、天地图）。OSM 在国内网络下单片可达数十秒，任务 TTL 只有 30 分钟，大批量下载容易超时。
+2. **任务 TTL**：产物 30 分钟后失效（从最后活动时间起算，管理员面板可调）。前端若在过期后取文件会得到 4xx，需重新建任务（`useDownloadStore` 已有 `isExpired` 处理）。
+3. **磁盘**：存储与清理都在主后端——`DOWNLOAD_OUTPUT_DIR` 落文件、`DOWNLOAD_TASK_DB_PATH` 落任务表，`task_scheduler` 每分钟清理终态超时任务并删除文件、同步释放进程内元数据缓存。
+4. **配额**：走统一 API 配额池，提交时按估算瓦片数预扣、完成后按实际瓦片数多退少补，失败/取消全额退还。额度耗尽返回 **402**（`code=DOWNLOAD_QUOTA_INSUFFICIENT`），前端映射为 `isQuotaInsufficient`。
+5. **CORS 白名单**：新增前端部署域名时须加入 `CORS_ALLOWED_ORIGINS`，否则浏览器侧直接失败（与瓦片代理的 `TILE_PROXY_ALLOWED_ORIGINS` 是两套独立配置）。
+6. ~~**⚠️ 节点到期**~~：已失效——独立节点停用，能力回到主后端，不再有「节点到期即整体不可用」的单点。
+7. ~~**证书续期**~~：已失效——`gis.negiao.cn` 不再参与下载链路。
+8. **`VITE_DOWNLOAD_SERVICE_URL` 必须留空**：填任何已停用节点地址都会把请求导向错误端口；该 key 只保留给未来真正存在的独立节点。
 
 ---
 
@@ -248,6 +265,6 @@ CF 回源必须携带 `SNI = gis.negiao.cn`（免费/Pro 无 SNI Override），`
 |---|---|---|---|
 | 1 | ~~域名备案拦截~~ | 已通过 **8443 非标端口**规避（§5） | ✅ 已解决；长期仍需备案或迁香港 |
 | 2 | ~~远端路径的 **blob 错误体未解析**：`responseType: 'blob'` 请求失败时 `error.response.data` 是 Blob，`resp?.data?.detail` 取不到，错误信息退化~~ | （历史影响）配额/过期等错误提示不精确 | ✅ **已解决**：拦截器经 `readErrorPayload` 解析 Blob 错误体，并映射 `isQuotaExceeded` / `isQuotaInsufficient`（`download.ts:57-70`、`blobError.ts:57-76`） |
-| 3 | 本地回退路径与本机后端返回结构不同：`backendAPI` 会解包 `{code,data}` 信封，远端路径直接取 `response.data` | 当前本机后端已无该路由，无实际影响；若日后恢复需对齐 | 已记入 TODO |
+| 3 | ~~本地回退路径与本机后端返回结构不同：`backendAPI` 会解包 `{code,data}` 信封，远端路径直接取 `response.data`~~ | （历史影响） | ✅ **已解决**：`VITE_DOWNLOAD_SERVICE_URL` 留空后统一走 `backendAPI`，不再有双信封差异 |
 | 4 | 节点 `allow-credentials: true` 但前端未开 `withCredentials` | 当前无状态接口无影响；引入会话后会失效 | 已记入本文档 §2.4 |
 | 5 | **节点与证书均为临时资源**（服务器 1 个月、证书 90 天） | 到期即整体不可用，且无自动兜底 | 待迁移（§5.4） |

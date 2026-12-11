@@ -114,6 +114,7 @@ export default {
         lastLogin: 'Last Login', currentSession: 'This Session',
         currentStatus: 'Status', online: 'Online', realtime: 'Realtime',
         onlineUsers: 'Online Users', registeredUsers: 'Registered Users',
+        onlineBreakdown: 'Registered {users} · guests {guests}',
         totalVisits: 'Total Visits', totalApiCalls: 'Total API Calls',
         thirdPartyLabel: 'Third-party · 51.la',
         todayVisitors: 'Today Visitors', todayPv: 'Today Pageviews', totalPv: 'Total Pageviews',

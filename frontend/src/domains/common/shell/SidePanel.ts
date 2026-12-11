@@ -46,6 +46,7 @@ const ToolboxPanel = defineResilientAsync(() => preloadToolboxPanel(), { label: 
 const RoutePlannerPanel = defineResilientAsync(() => import('@ol/routing/components/RoutePlannerPanel.vue'), { label: '路线规划加载失败，请检查网络后重试', minHeight: 240 });
 const CompassControlPanel = defineResilientAsync(() => import('@common/compass/components/CompassControlPanel.vue'), { label: '罗盘面板加载失败，请检查网络后重试', minHeight: 200 });
 const BuildingFetchPanel = defineResilientAsync(() => import('@common/data-import/components/BuildingFetchPanel.vue'), { label: '建筑抓取面板加载失败，请检查网络后重试', minHeight: 240 });
+const GeorefStudioPanel = defineResilientAsync(() => import('@common/data-import/components/GeorefStudio.vue'), { label: '影像坐标往返面板加载失败，请检查网络后重试', minHeight: 240 });
 const WeatherChartPanel = defineResilientAsync(() => import('@common/weather/components/WeatherChartPanel.vue'), { label: '天气看板加载失败，请检查网络后重试', minHeight: 240, variant: 'cards' });
 
 // ========== 1. 热点新闻平台配置（label 随语言切换）==========
@@ -142,12 +143,13 @@ type EmitsType = [
 	'import-to-3d',
 	'rename-layer',
 	'layer-selected',
+	'georef-restored',
 ];
 
 // 三、组件注册入口
 export default defineComponent({
 	name: 'SidePanel',
-	components: { ChatPanelContent, ToolboxPanel, RoutePlannerPanel, CompassControlPanel, BuildingFetchPanel, WeatherChartPanel },
+	components: { ChatPanelContent, ToolboxPanel, RoutePlannerPanel, CompassControlPanel, BuildingFetchPanel, GeorefStudioPanel, WeatherChartPanel },
 	props: propDefine,
 	emits: [
 		'toggle-panel',
@@ -178,6 +180,7 @@ export default defineComponent({
 		'import-to-3d',
 		'rename-layer',
 		'layer-selected',
+		'georef-restored',
 	],
 	setup(props, ctx) {
 		return new Instance(props, ctx);

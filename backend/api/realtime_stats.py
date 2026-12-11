@@ -10,6 +10,15 @@
   150s 窗口内判在线（容忍后台标签页定时器被浏览器节流到 60-120s）；
 - 连接成功时清除同身份旧活跃记录，确保正常断开后不会被过期记录长期保活。
 
+V3.7.28（P0/P1 加固）：
+- `touch_connection` 接线到 SSE 写出路径，但只刷新 `last_write`（服务端写出证据），
+  与 `last_seen`（客户端心跳证据）分离——前者可观测「连接在但客户端不应答」，
+  后者仍是 TTL 剔除唯一依据，V3.7.11 的半开连接防护不被回退；
+- `/presence/ping` 按身份 1 次/5s 节流，超限不写 tracker、不广播；
+- SSE ticket 携带设备 ID 并落到每条 conn 记录，同浏览器去重不再依赖 ping 回填；
+- 兜底活跃（`mark_authenticated_activity`）写入的 beat 打 `fallback=True`，
+  与显式 ping 区分，调试快照可判「是否真正 ping 过」。
+
 架构：
 - OnlineUserTracker：内存记录身份 → 连接引用计数 + 最后活跃时刻。
 - StatsBroadcaster：单例管理器，持有客户端 asyncio.Queue 与身份归属。
@@ -92,6 +101,17 @@ STREAM_TICKET_TTL_SECONDS = 60
 # SSE 仅承担"实时数据推送"通道，不再参与在线判定（在线只看心跳）；
 # keep-alive 仍用于防止代理空闲切断推送通道。
 SSE_KEEPALIVE_SECONDS = 10
+
+# ─── presence ping 入口节流 ───
+# /presence/ping 是唯一「不扣配额、不写业务库，却需要 tracker 全局锁并可能触发广播」
+# 的写路径，无限频即为放大面（持有效 token 的脚本可高频 ping）。
+# 前端实际间隔 25s，1 次/5s 留足 5 倍余量，正常用户不会被误节流。
+PRESENCE_PING_MIN_INTERVAL_SECONDS = 5
+# 同一身份在窗口内允许独立续期的标签页上限：正常用户远达不到，
+# 脚本轮换 client_id 绕过节流时在此被硬性截断。
+PRESENCE_PING_MAX_TABS_PER_IDENTITY = 8
+# 节流表容量上限：超限时先清过期项，仍超限则整体清空，避免被大量随机身份撑爆内存。
+_PRESENCE_PING_STATE_MAX = 4096
 
 _CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{6,64}$")
 
@@ -271,10 +291,12 @@ class OnlineUserTracker:
             return ""
         resolved_conn_id = conn_id or f"conn_{secrets.token_hex(8)}"
         resolved_client_id = normalize_client_id(client_id)
+        # V3.7.28：设备 ID 必须落到每条 conn 记录（此前仅 u: 身份保留），否则
+        # `sse_device_presence_ids` 非空率无法作为去重可靠性的验收依据。
+        # 只校验形态（必须是 g: 设备派生键），游客身份记录自身设备键无副作用：
+        # 同浏览器去重压制逻辑只读取 u: 记录，见 _resolve_online_and_suppressed_locked。
         resolved_device_pid = (
-            device_presence_id
-            if user_id.startswith("u:") and device_presence_id.startswith("g:")
-            else ""
+            device_presence_id if device_presence_id.startswith("g:") else ""
         )
         now = _time.monotonic()
         superseded_conns: List[str] = []
@@ -306,7 +328,10 @@ class OnlineUserTracker:
                 "client_id": resolved_client_id,
                 "session_sig": session_sig,
                 "device_presence_id": resolved_device_pid,
+                # 客户端存活证据（心跳/鉴权活跃刷新）：TTL 剔除与在线判定唯一依据
                 "last_seen": now,
+                # 服务端写出证据（keep-alive/事件写出刷新）：仅观测，不参与剔除
+                "last_write": now,
             }
             self._roles[user_id] = normalize_presence_role(role, user_id)
             self._pid_conns.setdefault(user_id, set()).add(resolved_conn_id)
@@ -384,9 +409,19 @@ class OnlineUserTracker:
             request_immediate_broadcast()
 
     def touch_connection(self, user_id: str, conn_id: str = "") -> None:
-        """刷新连接侧活跃时刻（仅由显式客户端心跳路径调用）。
+        """刷新连接侧的「服务端写出」时刻（SSE keep-alive / 事件写出后调用）。
 
-        V3.7.11：SSE 写出成功与 keep-alive 不再调用本方法，避免代理下半开连接被无限保活。
+        V3.7.28：本方法此前定义后从未被调用，`sse_conn_age_seconds` 实际恒等于
+        心跳年龄，「连接还在但客户端已不应答」无法观测。现接线到 SSE 写出路径，
+        但与 `last_seen` 严格分离：
+
+        - `last_write`：仅证明服务端确实写出了数据，用于观测与后续「心跳 AND 连接」
+          双信号判定，**不参与** TTL 剔除；
+        - `last_seen`：仍只由客户端心跳/鉴权活跃刷新，是 TTL 剔除的唯一证据，
+          保留 V3.7.11 结论——代理下的半开连接不得因服务端写出动作被无限保活。
+
+        写出发生在 `yield` 之前：一旦套接字阻塞，生成器停在 yield 不再推进，
+        `last_write` 自然停止刷新，不会自证存活。
         """
         if not user_id and not conn_id:
             return
@@ -395,16 +430,15 @@ class OnlineUserTracker:
             if conn_id:
                 rec = self._connections.get(conn_id)
                 if rec is not None:
-                    rec["last_seen"] = now
-                    self._sync_pid_conn_summary_locked(rec["presence_id"])
+                    rec["last_write"] = now
                 return
             cids = self._pid_conns.get(user_id)
             if not cids:
                 return
             for cid in cids:
-                if cid in self._connections:
-                    self._connections[cid]["last_seen"] = now
-            self._sync_pid_conn_summary_locked(user_id)
+                rec = self._connections.get(cid)
+                if rec is not None:
+                    rec["last_write"] = now
 
     def prune_stale_connections_with_ids(self, ttl: int = SSE_CONNECTION_TTL_SECONDS) -> List[str]:
         """剔除超过 TTL 无活动的 SSE 连接，返回被剔除的 conn_id 列表。"""
@@ -436,7 +470,12 @@ class OnlineUserTracker:
         device_presence_id: str = "",
         role: str = "",
     ) -> None:
-        """记录普通鉴权活跃；对应标签页/身份已有存活 SSE 连接时不创建兜底心跳。"""
+        """记录普通鉴权活跃（兜底信号）；对应标签页/身份已有存活 SSE 连接时不创建兜底心跳。
+
+        V3.7.28：兜底分支写入的 beat 带 `fallback=True` 标记，与显式 presence ping
+        （`mark_heartbeat`，`fallback=False`）区分。SSE 被企业代理/插件拦截的用户
+        仍能被计入在线（覆盖率不牺牲），但「是否真正 ping 过」在调试快照里可判。
+        """
         if not user_id:
             return
         now = _time.monotonic()
@@ -445,10 +484,10 @@ class OnlineUserTracker:
         # 不再写 _default，避免脚本/诊断请求制造无法精确撤销的幽灵在线。
         if not resolved_client_id:
             return
+        # V3.7.28：设备键形态校验与身份无关，游客身份记录自身设备键无副作用
+        # （同浏览器压制只读 u: 记录）。
         resolved_device_pid = (
-            device_presence_id
-            if user_id.startswith("u:") and device_presence_id.startswith("g:")
-            else ""
+            device_presence_id if device_presence_id.startswith("g:") else ""
         )
         changed = False
         with self._lock:
@@ -482,6 +521,7 @@ class OnlineUserTracker:
                 "ts": now,
                 "session_sig": session_sig,
                 "device_presence_id": resolved_device_pid,
+                "fallback": True,
             }
             self._roles[user_id] = normalize_presence_role(role, user_id)
             self._sync_pid_beat_summary_locked(user_id)
@@ -501,7 +541,7 @@ class OnlineUserTracker:
         device_presence_id: str = "",
         role: str = "",
     ) -> None:
-        """记录显式降级心跳；在线集合变更时触发即时广播。"""
+        """记录显式降级心跳（presence ping）；在线集合变更时触发即时广播。"""
         if not user_id:
             return
         now = _time.monotonic()
@@ -509,10 +549,9 @@ class OnlineUserTracker:
         # 同 mark_authenticated_activity：所有心跳必须带标签页标识，禁止 _default 兜底。
         if not resolved_client_id:
             return
+        # V3.7.28：设备键形态校验与身份无关，游客身份记录自身设备键无副作用。
         resolved_device_pid = (
-            device_presence_id
-            if user_id.startswith("u:") and device_presence_id.startswith("g:")
-            else ""
+            device_presence_id if device_presence_id.startswith("g:") else ""
         )
         changed = False
         with self._lock:
@@ -528,6 +567,8 @@ class OnlineUserTracker:
                 "ts": now,
                 "session_sig": session_sig,
                 "device_presence_id": resolved_device_pid,
+                # 显式 ping 是「真正在线」的强证据，与兜底活跃区分（V3.7.28）
+                "fallback": False,
             }
             self._roles[user_id] = normalize_presence_role(role, user_id)
             self._sync_pid_beat_summary_locked(user_id)
@@ -540,6 +581,10 @@ class OnlineUserTracker:
                         continue
                     if rec.get("client_id") == resolved_client_id:
                         rec["last_seen"] = now
+                        # V3.7.28：ticket 阶段设备 ID 缺失时由 ping 回填，
+                        # 保证 conn 记录的 device_presence_id 最终非空。
+                        if resolved_device_pid and not rec.get("device_presence_id"):
+                            rec["device_presence_id"] = resolved_device_pid
                 self._sync_pid_conn_summary_locked(user_id)
 
             if now - self._last_cleanup > 60:
@@ -620,9 +665,24 @@ class OnlineUserTracker:
                 for pid, ts in self._users.items()
                 if now - ts <= self._active_window
             }
-            conn_age = {
+            # 客户端存活证据年龄（心跳/鉴权活跃刷新）：TTL 剔除依据
+            conn_beat_age = {
                 pid: round(now - ts, 1) for pid, ts in self._conn_seen.items()
             }
+            # 服务端写出证据年龄（keep-alive/事件写出刷新）：同一身份取最新一条
+            conn_write_age: Dict[str, float] = {}
+            for rec in self._connections.values():
+                pid = rec["presence_id"]
+                written = float(rec.get("last_write", rec.get("last_seen", now)))
+                age = round(now - written, 1)
+                if pid not in conn_write_age or age < conn_write_age[pid]:
+                    conn_write_age[pid] = age
+            # 只有兜底活跃、从未显式 ping 的身份：用于区分「真在线」与「仅 API 搭车」
+            fallback_only = sorted(
+                pid
+                for pid, clients in self._beat_clients.items()
+                if clients and all(meta.get("fallback") for meta in clients.values())
+            )
             online, suppressed = self._resolve_online_and_suppressed_locked(now)
         return {
             "online_count": len(online),
@@ -630,7 +690,9 @@ class OnlineUserTracker:
             "suppressed_guest_ids": sorted(suppressed),
             "sse_connections": conns,
             "sse_conn_count_total": sum(conns.values()),
-            "sse_conn_age_seconds": conn_age,
+            # V3.7.28：语义拆分为「写出年龄」与「心跳年龄」两组，不再共用同一字段
+            "sse_conn_age_seconds": conn_write_age,
+            "sse_heartbeat_age_seconds": conn_beat_age,
             # 身份去重排查：每条 SSE 连接实际携带的 device_presence_id
             "sse_device_presence_ids": {
                 cid: rec.get("device_presence_id", "")
@@ -641,6 +703,7 @@ class OnlineUserTracker:
                 for cid, rec in self._connections.items()
             },
             "fallback_heartbeat_age_seconds": beats,
+            "fallback_only_presence_ids": fallback_only,
             "window_seconds": self._active_window,
             "conn_ttl_seconds": SSE_CONNECTION_TTL_SECONDS,
         }
@@ -1317,6 +1380,71 @@ def _is_countable_presence(presence_id: str) -> bool:
     return bool(presence_id) and not presence_id.startswith("e:")
 
 
+# ─── presence ping 节流状态（进程内存）───
+# 键为 (presence_id, client_id)：同账号多标签必须各自独立续期，详见 allow_presence_ping。
+_presence_ping_last: Dict[Tuple[str, str], float] = {}
+# presence_id -> {client_id: 上次放行时刻}，用于「同一身份最多 N 个标签页」的硬上限
+_presence_ping_tabs: Dict[str, Dict[str, float]] = {}
+_presence_ping_lock = _ThreadLock()
+
+
+def _prune_presence_ping_state_locked(now: float) -> None:
+    """容量兜底：先清过期项；仍超限则整体清空。
+
+    「宁可多放行一次，也不让表无界增长」——被清掉的只是节流记忆，
+    下一次请求最多多写一次 tracker，对在线判定无影响。
+    """
+    if (
+        len(_presence_ping_last) <= _PRESENCE_PING_STATE_MAX
+        and len(_presence_ping_tabs) <= _PRESENCE_PING_STATE_MAX
+    ):
+        return
+    cutoff = now - PRESENCE_PING_MIN_INTERVAL_SECONDS
+    for stale_key in [k for k, ts in _presence_ping_last.items() if ts < cutoff]:
+        _presence_ping_last.pop(stale_key, None)
+    for stale_pid in [
+        pid for pid, tabs in _presence_ping_tabs.items() if not tabs or max(tabs.values()) < cutoff
+    ]:
+        _presence_ping_tabs.pop(stale_pid, None)
+    if len(_presence_ping_last) > _PRESENCE_PING_STATE_MAX:
+        _presence_ping_last.clear()
+    if len(_presence_ping_tabs) > _PRESENCE_PING_STATE_MAX:
+        _presence_ping_tabs.clear()
+
+
+def allow_presence_ping(presence_id: str, client_id: str = "") -> bool:
+    """判断该身份/该标签页的本次 presence ping 是否放行（1 次/5s）。
+
+    节流维度是「身份 + 标签页」而非仅身份。只按身份节流会造成一个真实故障：
+    同账号开两个标签页时，后开的标签页每次 ping 都落在先开标签页的 5s 窗口内，
+    于是它永远写不进自己的 beat；一旦先开的标签页关闭，剩下那个标签页会在最多
+    25s 内被误判离线（关一个页签 → 整人掉线）。
+
+    为防止脚本轮换 client_id 绕过，再对同一身份加「窗口内最多
+    PRESENCE_PING_MAX_TABS_PER_IDENTITY 个标签页」的硬上限：轮换到第 9 个即被拒，
+    写入频率被截断在 N/5s，且每个身份的心跳条目数同样有界。
+    """
+    if not presence_id:
+        return False
+    now = _time.monotonic()
+    window_start = now - PRESENCE_PING_MIN_INTERVAL_SECONDS
+    key = (presence_id, client_id)
+    with _presence_ping_lock:
+        last = _presence_ping_last.get(key)
+        if last is not None and now - last < PRESENCE_PING_MIN_INTERVAL_SECONDS:
+            return False
+        tabs = _presence_ping_tabs.setdefault(presence_id, {})
+        # 先清掉本身份窗口外的标签页记录，避免长期占位挤掉新标签页
+        for stale_cid in [cid for cid, ts in tabs.items() if ts < window_start]:
+            tabs.pop(stale_cid, None)
+        if client_id not in tabs and len(tabs) >= PRESENCE_PING_MAX_TABS_PER_IDENTITY:
+            return False
+        tabs[client_id] = now
+        _presence_ping_last[key] = now
+        _prune_presence_ping_state_locked(now)
+    return True
+
+
 async def _parse_presence_beacon(request: Request) -> Dict[str, str]:
     """解析 /presence/{ping,offline} 附带的 client_id 与 guest_device_id（兼容 sendBeacon JSON body）。"""
     client_id = normalize_client_id(
@@ -1518,16 +1646,20 @@ async def statistics_stream(
                         logger.debug("SSE 客户端已断开（事件推送前探测）")
                         break
                     # V3.7.11：写出成功不等于客户端仍在线。HF 代理下
-                    # is_disconnected() 可能滞后，若在此刷新 last_seen，半开连接
-                    # 会被广播事件无限保活，TTL 永远无法清理。客户端改由
-                    # presence/ping 每 25s 显式续期（mark_heartbeat 会刷新连接）。
+                    # is_disconnected() 可能滞后，故 `last_seen`（客户端存活证据）
+                    # 仍只由 presence/ping 每 25s 显式续期（mark_heartbeat 会刷新连接）。
+                    # V3.7.28：此处仅刷新 `last_write`（服务端写出证据），用于观测
+                    # 「连接还在但客户端不应答」；它不参与 TTL 剔除，因此不会让
+                    # 半开连接被写出动作无限保活。
+                    _online_tracker.touch_connection(presence_id, conn_id)
                     yield payload
                 except asyncio.TimeoutError:
                     # 读路径探活：is_disconnected 为协程，必须 await
                     if await request.is_disconnected():
                         logger.debug("SSE 客户端已断开（disconnect 探测）")
                         break
-                    # keep-alive 同样是服务端写出，不作为存活证据。
+                    # keep-alive 同样是服务端写出，只刷新 last_write，不作存活证据。
+                    _online_tracker.touch_connection(presence_id, conn_id)
                     yield ": keep-alive\n\n"
         except asyncio.CancelledError:
             pass
@@ -1596,19 +1728,31 @@ async def statistics_presence_ping(request: Request):
 
     三类身份同口径——只要身份已签发且在 sessions 表有效即计入在线，
     与「是否为游客」无关。不写统计/会话 DB、不消耗配额，仅刷新内存 tracker。
+
+    V3.7.28：按「身份 + 标签页」做 1 次/PRESENCE_PING_MIN_INTERVAL_SECONDS 内存节流，
+    并对同一身份加标签页数上限（防 client_id 轮换绕过）。超限请求只返回当前在线数，
+    不写 tracker、不触发广播（前端 25s 一次，正常用户不会命中）。
     """
     pid, client_id, sig, device_pid, role = await _resolve_presence_context(
         request, require_identity=True
     )
+    allowed = False
     if pid:
-        _online_tracker.mark_heartbeat(
-            pid,
-            client_id=client_id,
-            session_sig=sig,
-            device_presence_id=device_pid,
-            role=role,
-        )
-    return {"ok": True, "online": _online_tracker.get_online_count(), "presence_id": pid}
+        allowed = allow_presence_ping(pid, client_id)
+        if allowed:
+            _online_tracker.mark_heartbeat(
+                pid,
+                client_id=client_id,
+                session_sig=sig,
+                device_presence_id=device_pid,
+                role=role,
+            )
+    return {
+        "ok": True,
+        "online": _online_tracker.get_online_count(),
+        "presence_id": pid,
+        "throttled": bool(pid) and not allowed,
+    }
 
 
 @router.post("/statistics/presence/offline")
@@ -1630,8 +1774,14 @@ async def statistics_presence_offline(request: Request):
 async def statistics_online_debug(
     _session: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
-    """管理员排查：内存 tracker 在线身份明细（presence_id / SSE 计数 / 心跳年龄）。"""
+    """管理员排查：内存 tracker 在线身份明细（presence_id / SSE 计数 / 心跳年龄）。
+
+    V3.7.28：在线用户名名单已从公开路由移除，仅本管理员端点保留
+    （`online_presence_ids` 与 `realtime_online_userlist` 同源）。
+    """
+    snapshot = _online_tracker.snapshot_debug()
+    snapshot["realtime_online_userlist"] = list(snapshot.get("online_presence_ids") or [])
     return {
         "status": "success",
-        "data": _online_tracker.snapshot_debug(),
+        "data": snapshot,
     }

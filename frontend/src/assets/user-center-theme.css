@@ -292,6 +292,17 @@
     font-size: 10.5px;
 }
 
+/* 指标副行（如在线人数的注册/游客拆分）：允许折行，
+   窄侧栏下不被省略号吞掉关键拆分信息 */
+.uc-kpi-sub {
+    max-width: 100%;
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 /* ── 设置行 / 信息行 ── */
 .uc-row {
     display: grid;

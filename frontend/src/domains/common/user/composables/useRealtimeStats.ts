@@ -138,6 +138,10 @@ function _scheduleNotify(data: any, at: number = Date.now()) {
 
 async function _fetchTicket() {
     const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
+    // 设备 ID 不在这里显式传递：backendAPI 请求拦截器已为每个请求附带
+    // X-Guest-Device-Id 头，ticket 端点「头优先、查询参数兜底」，走查询参数
+    // 反而会把浏览器稳定标识写进 URL 与访问日志。同浏览器去重的可靠性由
+    // 后端在 ticket → conn 记录链路上保证（V3.7.28）。
     const resp = await backendAPI.get(TICKET_ENDPOINT, {
         params: clientId ? { client_id: clientId } : undefined,
     });

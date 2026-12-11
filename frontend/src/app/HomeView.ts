@@ -138,6 +138,8 @@ export class Instance {
     public openBusPlanner!: () => void;
     public openDrivePlanner!: () => void;
     public openBuildingsPanel!: () => void;
+    public openGeorefPanel!: () => Promise<void>;
+    public handleGeorefRestored!: (payload: any) => Promise<void>;
     public handleActivateFeature!: (feature: any) => void;
     public handleSwitchSidePanelTab!: (tab: string) => void;
     public handleControlsOpenTab!: (tab: string) => void;
@@ -279,6 +281,8 @@ export class Instance {
         this.openBusPlanner = panels.openBusPlanner;
         this.openDrivePlanner = panels.openDrivePlanner;
         this.openBuildingsPanel = panels.openBuildingsPanel;
+        this.openGeorefPanel = panels.openGeorefPanel;
+        this.handleGeorefRestored = panels.handleGeorefRestored;
         this.handleActivateFeature = panels.handleActivateFeature;
         this.handleSwitchSidePanelTab = panels.handleSwitchSidePanelTab;
         this.handleControlsOpenTab = panels.handleControlsOpenTab;

@@ -3,7 +3,9 @@
 """全量 import app 门禁（目录搬迁强制项）。
 
 背景：HF 合规要求 Space 无第三方内容中转。本脚本 import 全量 app 并断言
-禁止出现 /proxy/*、/tiles/*、/api/download 等路由。
+禁止出现 /proxy/*、/tiles/* 等中转路由。/api/download 与 /api/georef 是
+本地计算管线（抓瓦片→本地合成 / 回注，非中转），不在禁令内；两者由 app.py
+无条件挂载，故 HF 上同样可达，是否开放属部署方平台政策决策。
 `api/location.py` 旧 import 直到 Docker 启动才爆炸。本脚本保证：
 任何包移动/改名后，`import app` 在**缺三方依赖的环境也能完整执行**
 （三方缺件自动桩，第一方缺件则 loud 失败），并断言路由表不变量。
@@ -116,11 +118,14 @@ def import_app_with_stubs(max_rounds: int = 30):
     raise RuntimeError("桩迭代超限仍未导入成功，请人工检查")
 
 
-# HF 合规：本应用不得出现任何瓦片/通用中转路由
+# HF 合规：本应用不得出现任何瓦片/通用中转路由。
+# /api/download 于 2026-12-11 恢复为「本地下载管线」：后端 httpx 直连瓦片模板
+# 并用 rasterio 在本地合成 GeoTIFF，不是中转代理，故移出禁令；
+# /api/georef 同理（本地回注，无出站中转）。两者均由 app.py 无条件挂载，
+# HF 上同样可达——是否开放属部署方平台政策决策，不是本脚本能表达的约束。
 FORBIDDEN_PATH_PREFIXES = (
     "/proxy/",
     "/tiles/",
-    "/api/download",
 )
 
 
@@ -181,7 +186,9 @@ def main() -> int:
             print(f"  - {err}")
         return 1
     n_routes = len(list(_iter_routes(app_module.app.routes)))
-    # 说明：断言仅禁 /proxy/* 与 /tiles/*（瓦片中转）与 /api/download。
+    # 说明：断言仅禁 /proxy/* 与 /tiles/*（瓦片中转）。
+    # /api/download 是本地瓦片下载合成管线、/api/georef 是本地坐标回注，均非中转，
+    # 2026-12-11 起放行；两者由 app.py 无条件挂载，HF 上同样可达。
     # V3.6.6 恢复的 external_proxy 挂在 /api/proxy/*（高德/Nominatim/EPSG/IP JSON），
     # 不在本不变量内；是否部署到 HF 仍由用户决策（政策灰区）。
     print(f"[OK] 路由断言通过（共 {n_routes} 条，无 /proxy/* 与 /tiles/* 瓦片中转）")

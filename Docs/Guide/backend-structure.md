@@ -21,8 +21,8 @@ backend/
 │   ├── external_proxy.py                          # 外部 JSON API 代理（高德/Nominatim/EPSG/IP）· V3.6.6 自 V3.6.5 删除后恢复挂载
 │   ├── location.py                                # 定位相关接口
 │   ├── monitor.py                                 # 日志监控接口
-│   ├── statistics.py                              # 访问统计接口（center/realtime 合并 tracker presence；online_users 统一实时口径）
-│   ├── realtime_stats.py                          # 实时在线统计 SSE（conn_id / presence_id tracker + 同浏览器去重 + 广播回收 + beacon JSON + admin debug）
+│   ├── statistics.py                              # 访问统计接口（center/realtime 合并 tracker presence；online_users 统一实时口径；V3.7.28 名单仅 admin 可见 + online_login/online_guest 拆分 + DB 4h 硬闸与身份去重）
+│   ├── realtime_stats.py                          # 实时在线统计 SSE（conn_id / presence_id tracker + 同浏览器去重 + 广播回收 + beacon JSON + admin debug；V3.7.28 写出证据与心跳证据分离 + ping 1 次/5s 节流）
 │   ├── historical_imagery.py                      # 历史影像公开目录接口（ESRI Wayback 只读缓存目录）
 │   ├── webhook.py                                 # Hugging Face Hub Webhook 接收 + Space 失败邮件告警
 │   ├── agent_chat/                                # AI 对话代理（模块化拆分）
@@ -76,6 +76,26 @@ backend/
 │   ├── public.py                                  # 前端可见公开配置构建
 │   └── runtime.py                                 # L2 运行时覆盖（Admin 面板 + system_config，绝密项禁止 DB 覆盖）
 │
+├── domains/                                       # 领域模块
+│   └── tiles/                                     # 瓦片下载域（仅下载管线，非代理；V3.7.28 从 tiles-full 分支恢复）
+│       ├── __init__.py                            # 包出口与布局说明（不导出路由，避免宿主误挂代理栈）
+│       ├── infra/                                 # 出站头 + SSRF 护栏 shim（转接 core/net_guard）
+│       │   ├── __init__.py
+│       │   ├── http_headers.py                    # 浏览器兼容出站头 + 防盗链 Referer 白名单
+│       │   └── net_guard.py                       # SSRF 护栏 shim（转接 core.net_guard 单点）
+│       ├── download/                              # 底图下载（httpx 直连瓦片 + rasterio 合成 GeoTIFF）
+│       │   ├── __init__.py
+│       │   ├── download.py                        # /api/download/* 路由：双模式任务、配额预扣/退还、进度/取消
+│       │   ├── download_task.py                   # SQLite 任务表（SQLModel）+ TTL 迁移
+│       │   ├── tile_engine.py                     # 瓦片拉取/合并/可选重采样/可选裁剪核心算法
+│       │   └── task_scheduler.py                  # APScheduler 过期任务清理调度器
+│       └── georef/                                # 坐标往返（V3.7.28：PNG 导出 / 回注 GeoTIFF，不扣配额）
+│           ├── __init__.py                        # 子域出口
+│           ├── router.py                          # /api/georef/{estimate,export,restore} 路由与上传校验
+│           ├── georef_engine.py                   # 自动选 z / PNG+tEXt 导出 / 现算分辨率回注与四角自检
+│           ├── metadata.py                        # .georef.json v1 契约（Pydantic 解析/校验）
+│           └── throttle.py                        # export/restore 按配额主体的进程内滑动窗口限流（不扣配额）
+│
 ├── data/                                          # 运行时数据目录
 │   └── webgis_auth.db                             # SQLite 认证库（HF 网络挂载默认 DELETE journal）
 │
@@ -103,6 +123,7 @@ backend/
 │   ├── test_secret_masking.py                     # 管理面敏感值掩码（列判定/行掩码/掩码回写拦截，V3.7.6）
 │   ├── test_webhook_helpers.py                    # HF Webhook 密钥头 / Space id 信任边界 / stage 提取单元测试
 │   ├── test_realtime_stats.py                     # 实时在线追踪回归（多标签隔离/同浏览器去重/注销清理/TTL/beacon/is_disconnected await 21 例）
+│   ├── test_online_presence.py                    # 在线统计加固回归（写出证据接线/名单隐私/ping 节流/设备 ID 落库/4h 硬闸/角色身份去重，V3.7.28）
 │   ├── test_sqlite_recovery.py                    # SQL 清理、维护事件、恢复成功/失败与激活回滚测试
 │   ├── test_quota_status_and_boundaries.py        # 402 状态码 / 预检只读 / admin 免扣 / 扣费边界依赖核对（V3.7.27）
 │   ├── test_statistics_supabase.py                # Supabase 访客同步 payload 测试（event_id 映射/默认值/经纬度透传/quota_subject 回退，V3.7.18）
@@ -117,5 +138,5 @@ backend/
     └── time_utils.py                              # 北京时间工具 + 整点报时后台任务
 ```
 
-> **`backend/domains/` 已删除**：瓦片纠偏/代理不在本仓库。开源实现见独立仓 `tile-proxy`；线上入口 `https://vpn.negiao.cn/proxy/*`。业务说明见 [`Docs/Architecture/tile-rectify-system.md`](../Architecture/tile-rectify-system.md)。HF Space 禁止任何第三方内容中转路由。
+> **`backend/domains/tiles/` 仅含本地计算子域**：`download/`（V3.7.28 恢复的瓦片直连下载）与 `georef/`（V3.7.28 新增的坐标往返：PNG 导出与 GeoTIFF 回注，不扣配额），**不含纠偏/直通代理**（`/proxy/*`、`/tiles/*` 仍未在仓库，属平台红线禁项）。瓦片纠偏/代理的开源实现见独立仓 `tile-proxy`，前端地图显示仍走 `https://vpn.negiao.cn/proxy/*`。业务说明见 [`Docs/Architecture/tile-rectify-system.md`](../Architecture/tile-rectify-system.md)。`download_router` 与 `georef_router` 由 `app.py` **无条件挂载**（本地与 HF 同一份入口），故 HF 上这两组路由可达；是否开放属部署方平台政策决策。
 

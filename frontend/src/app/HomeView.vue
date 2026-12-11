@@ -19,6 +19,7 @@
                 @open-bus="openBusPlanner"
                 @open-drive="openDrivePlanner"
                 @open-buildings="openBuildingsPanel"
+                @open-georef="openGeorefPanel"
                 @toggle-weather-board="toggleWeatherBoardMode"
                 @activate-feature="handleActivateFeature"
                 @jump-view="handleTopBarJumpView"
@@ -287,6 +288,7 @@
                     @export-layer-data="handleExportLayerData"
                     @import-to-3d="handleImportOlLayerTo3D"
                     @switch-tab="handleSwitchSidePanelTab"
+                    @georef-restored="handleGeorefRestored"
                     @toggle-panel="toggleSidePanel"
                     @close-chat="handleCloseChat"
                 />

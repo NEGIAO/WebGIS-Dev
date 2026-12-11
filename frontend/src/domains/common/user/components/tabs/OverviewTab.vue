@@ -164,6 +164,11 @@
                         <div class="uc-kpi-cell">
                             <span class="uc-kpi-num">{{ formatNumber(displayOnlineUsers) }}</span>
                             <span class="uc-kpi-label">{{ t('overview.onlineUsers') }}</span>
+                            <span
+                                v-if="onlineBreakdown"
+                                class="uc-kpi-sub"
+                                >{{ onlineBreakdown }}</span
+                            >
                         </div>
                         <div class="uc-kpi-cell">
                             <span class="uc-kpi-num">{{

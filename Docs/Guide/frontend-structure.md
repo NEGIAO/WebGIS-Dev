@@ -20,6 +20,7 @@ frontend/src/
 │   ├── backend.ts  # ⚠️ DEPRECATED 转发壳（删除后 api/backend 自动解析目录 index，待 git rm）
 │   ├── blobError.ts  # blob/JSON 错误体解析（后端文案还原；主站 client 与下载节点共用）
 │   ├── download.ts  # 底图下载任务 API
+│   ├── georef.ts  # 坐标往返 API（estimate / export PNG / restore GeoTIFF，不扣下载配额）
 │   ├── geocoding.ts  # 天地图/高德地理编码
 │   ├── httpStatusMap.ts  # HTTP 状态码 + 高德 infocode 统一映射
 │   ├── index.ts  # 路由与守卫
@@ -666,8 +667,13 @@ frontend/src/
 │   │   │   │   ├── tencentBuildingFetcher.ts  # 腾讯建筑白模矢量抓取（浏览器直跑，输出 WGS-84 GeoJSON）
 │   │   │   │   └── tifLoader.ts  # GeoTIFF 加载
 │   │   │   ├── components/
-│   │   │   │   └── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 天地图分层多选 + 入库/下载）
-│   │   │   │   └── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/合规确认/范围表单/入库）
+│   │   │   │   ├── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 天地图分层多选 + 入库/下载）
+│   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/合规确认/范围表单/入库）
+│   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：导出 PNG → 外部编辑 → 回注 GeoTIFF 三段式向导
+│   │   │   │   └── GeorefStudio.ts  # 坐标往返实例层（框选/底图预设/estimate/export/restore 编排）
+│   │   │   ├── utils/
+│   │   │   │   ├── basemapTemplate.ts  # 通用底图模板解析（下载面板与坐标往返面板共用）
+│   │   │   │   └── georefTransfer.ts  # 坐标往返字节/元数据/文件名纯函数
 │   │   │   └── stores/
 │   │   │       └── useDownloadStore.ts  # 下载任务状态
 │   │   ├── data-protocol/
@@ -751,10 +757,10 @@ frontend/src/
 │   │   │   ├── PersistentAnnouncementBar.ts  # 持久公告条实例层（跑马灯轮播与已读折叠）
 │   │   │   ├── ResizeHandle.vue  # 面板拖拽调整手柄
 │   │   │   ├── ResizeHandle.ts  # 面板拖拽手柄实例层（指针捕获与宽度阈值钳制）
-│   │   │   ├── SidePanel.vue  # 侧边面板（Chat/工具箱/路线/罗盘/天气）
+│   │   │   ├── SidePanel.vue  # 侧边面板（Chat/工具箱/路线/罗盘/天气/影像坐标往返）
 │   │   │   ├── SidePanel.ts  # 侧边面板实例层（新闻双通道竞速/缓存兜底/页签懒挂载）
-│   │   │   ├── TopBar.vue  # 顶栏（Logo + 搜索 + 用户菜单 + 引擎切换）
-│   │   │   ├── TopBar.ts  # 顶栏实例层（工具/魔法菜单、快捷地点、分享链接、日志监控开关）
+│   │   │   ├── TopBar.vue  # 顶栏（Logo + 功能菜单 + 分享 + AI + 引擎切换）
+│   │   │   ├── TopBar.ts  # 顶栏实例层（功能/魔法菜单含影像坐标往返入口、快捷地点、分享链接、日志监控开关）
 │   │   │   ├── useMessage.ts
 │   │   │   └── useMessageIslandMotion.ts
 │   │   ├── services/
@@ -899,9 +905,9 @@ frontend/src/
 │       │   ├── MapContainer.ts  # OL 地图容器实例层（图层/底图/绘制/测量/视图状态导出）
 │       │   ├── MapControlsBar.vue  # 地图控件栏（缩放/旋转/重置）
 │       │   ├── MapControlsBar.ts  # 控件条实例层（坐标格式化/编辑/复制、缩放显示、主页单击双击）
-│       │   ├── MapDownloader.vue  # 底图下载器（框选范围 + 任务提交）⚠️ /api/download/* 后端 V3.6.5 已删，HF 404；见 Docs/TODO/plan-download-feature-git-marker.md
+│       │   ├── MapDownloader.vue  # 底图下载器（框选范围 + 双模式：指定分辨率 / 指定瓦片层级 + 任务提交；进度坞与配额提示）
 │       │   ├── MapDownloader.ts  # 下载器实例层（配额估算/底图预设解析/倒计时/可视化传输）
-│       │   ├── MyDownloadTasks.vue  # 我的下载任务列表（查看/取消/下载）⚠️ 同上，接口暂不可用
+│       │   ├── MyDownloadTasks.vue  # 我的下载任务列表（查看/取消/下载）
 │       │   ├── MyDownloadTasks.ts  # 下载任务列表实例层（状态轮询、取消任务与文件下载）
 │       │   ├── MapSwipeController.vue  # 卷帘对比控制器
 │       │   ├── MapSwipeController.ts  # 卷帘对比控制器实例层（分屏分割位置与图层同步）

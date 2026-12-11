@@ -136,6 +136,7 @@ export default {
         online: '在线',
         realtime: '全站实时',
         onlineUsers: '在线用户',
+        onlineBreakdown: '注册 {users} · 游客 {guests}',
         registeredUsers: '注册用户',
         totalVisits: '总浏览量',
         totalApiCalls: '总 API 调用',

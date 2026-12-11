@@ -78,10 +78,13 @@ export const TILE_AUTO_PROXY_ENABLED: boolean =
 export const DOWNLOAD_REQUEST_TIMEOUT_MS: number = positiveNumberEnv('VITE_DOWNLOAD_REQUEST_TIMEOUT', 2000000);
 
 /**
- * 瓦片下载服务基址（独立节点，如 https://gis.negiao.cn）。
+ * 瓦片下载服务基址（默认跟随主后端，不再有独立节点）。
  *
- * 下载的抓取/拼装/存储/清理都在节点完成，本应用只调接口；
- * 留空则回落到 VITE_BACKEND_URL 的同源 /api/download/*（开发期或节点未就绪时的降级路径）。
+ * V3.7.28 起下载管线已恢复主后端 /api/download/*，抓取/拼装/裁剪/存储均由主后端完成，
+ * 前端只调同一 origin 的接口。故默认回落 VITE_BACKEND_URL：
+ * - 本地 dev：VITE_BACKEND_URL=/ → 同源相对路径，由 vite proxy 转发到后端 7860；
+ * - 线上 HF：VITE_BACKEND_URL 指向主后端 Space 地址 → 同一 origin，无端口错配。
+ * 仅当未来确需直连独立下载节点时才显式配置 VITE_DOWNLOAD_SERVICE_URL。
  */
 export const DOWNLOAD_SERVICE_BASE_URL: string = stripTrailingSlash(
     String(import.meta.env.VITE_DOWNLOAD_SERVICE_URL || '').trim() || BACKEND_BASE_URL,

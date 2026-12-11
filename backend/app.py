@@ -8,6 +8,10 @@ WebGIS Backend - FastAPI 主应用入口
 ⚠️ HF 合规：瓦片纠偏/直通代理已完全迁出本仓库（开源仓 tile-proxy + VPS
 vpn.negiao.cn/proxy/*）。本 Space **不得**再挂任何 /proxy/*、/tiles/* 中转路由。
 坐标纠偏纯数学见 core/coord_transform.py（无网络 IO）。
+瓦片下载（domains/tiles/download）与坐标往返（domains/tiles/georef）是**本地计算管线**
+（抓瓦片 → rasterio 本地合成 GeoTIFF，不做第三方内容中转），两者在下方**无条件挂载**：
+本地与 HF 部署共用同一份入口，因此 HF 上这两组路由是可达的。是否在 HF 侧开放属
+部署方的平台政策决策——当前没有开关，若需关闭必须在此处加环境闸。
 """
 
 import asyncio
@@ -48,6 +52,14 @@ from services.historical_imagery import (
     init_historical_imagery_storage,
     shutdown_historical_imagery_scheduler,
     start_historical_imagery_scheduler,
+)
+# 瓦片下载域（本地下载管线，非代理；只挂 download/georef，不挂任何 /proxy/*、/tiles/*）
+from domains.tiles.download.download import router as download_router
+from domains.tiles.georef.router import router as georef_router
+from domains.tiles.download.download_task import init_download_task_db
+from domains.tiles.download.task_scheduler import (
+    start_task_cleanup_scheduler,
+    shutdown_task_cleanup_scheduler,
 )
 
 # ==================== 日志配置 ====================
@@ -178,6 +190,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error("历史影像同步服务启动失败: %s", str(e), exc_info=True)
 
+    # 瓦片下载域：初始化任务库 + TTL 清理调度器（本地下载管线，非代理路由）
+    try:
+        init_download_task_db()
+        app.state.task_scheduler = start_task_cleanup_scheduler()
+        logger.info("瓦片下载任务库与清理调度器已启动")
+    except Exception as e:
+        logger.error("瓦片下载服务启动失败: %s", str(e), exc_info=True)
+
     # follow_redirects=False：共享 client 同时供 external_proxy / agent_upstream 使用，
     # 禁止自动跟随跳转以防 SSRF-via-redirect（V3.6.6 review）。
     app.state.http_client = httpx.AsyncClient(
@@ -257,6 +277,14 @@ async def lifespan(app: FastAPI):
             shutdown_historical_imagery_scheduler(historical_scheduler)
         except Exception as e:
             logger.warning("历史影像同步调度器关闭异常: %s", e)
+
+    # 关闭瓦片下载 TTL 清理调度器
+    task_scheduler = getattr(app.state, "task_scheduler", None)
+    if task_scheduler is not None:
+        try:
+            shutdown_task_cleanup_scheduler(task_scheduler)
+        except Exception as e:
+            logger.warning("瓦片下载清理调度器关闭异常: %s", e)
 
     # 关闭 IP 定位服务（释放连接池，打印缓存统计）
     try:
@@ -463,6 +491,19 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # V3.7.28：跨源时浏览器默认只放行 CORS 安全列表内的响应头，业务头必须显式暴露，
+    # 否则前端 JS 读到的值是 null（不是报错，静默降级，最难排查）：
+    # - Content-Disposition：下载类端点（/api/download/*/file、/api/georef/restore）
+    #   的后端可读文件名，读不到就只能回落到前端自拼名；
+    # - X-Georef-Aspect-Warning / -Downscaled-Warning：回注后的构图/降采样告警，
+    #   读不到则「AI 改了宽高比」「像素被降采样」两个安全提示永不出现；
+    # - Retry-After：429 节流的建议等待秒数（额度/坐标往返节流）。
+    expose_headers=[
+        "Content-Disposition",
+        "X-Georef-Aspect-Warning",
+        "X-Georef-Downscaled-Warning",
+        "Retry-After",
+    ],
 )
 
 
@@ -591,6 +632,14 @@ logger.info("已注册历史影像目录路由")
 # 挂载 Hugging Face Hub Webhook 接收路由
 app.include_router(webhook_router)
 logger.info("已注册 HF Webhook 接收路由")
+
+# 挂载瓦片下载路由（本地下载管线：httpx 直连瓦片 + rasterio 合成，非代理中转）
+app.include_router(download_router)
+logger.info("已注册瓦片下载路由")
+
+# 挂载坐标往返路由（PNG 导出 / 回注 GeoTIFF；本地计算，不扣配额、非代理中转）
+app.include_router(georef_router)
+logger.info("已注册坐标往返路由")
 
 # --- 功能：健康检查 ---
 @app.get("/")

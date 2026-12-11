@@ -89,6 +89,7 @@ export default {
         busPlanner: '公交规划',
         drivePlanner: '驾车规划',
         buildings: '建筑抓取',
+        georefStudio: '影像坐标往返',
         weatherBoard: '天气看板',
         backToMap: '返回地图视图',
         logMonitor: '日志监控',

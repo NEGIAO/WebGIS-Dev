@@ -9,18 +9,17 @@ import {
 import { readErrorPayload } from './blobError';
 
 // ────────────────────────────────────────────────────────────────
-// 瓦片下载服务（独立节点 gis.negiao.cn）
+// 瓦片下载服务（V3.7.28 起回归主后端）
 //
-// V3.6.5 起后端删除了 domains/tiles/download/ 与 /proxy/*（HF Space 政策）。
-// 下载能力由独立节点承担，本应用只调接口：
-//   - 瓦片抓取、GeoTIFF 拼装、磁盘存储、缓存与过期清理，全部在节点完成；
-//   - 本应用不参与计算与存储，也不转发文件流。
+// 下载管线已恢复到主后端 /api/download/*：瓦片抓取、GeoTIFF 拼装、裁剪、
+// 磁盘存储与过期清理全部在主后端完成，前端只调同一 origin 的接口。
 //
 // 基址由 VITE_DOWNLOAD_SERVICE_URL 指定（见 src/config/publicRuntime.ts）：
-//   已配置 → 直连节点（节点侧已按来源放行，并暴露 Content-Disposition）
-//   未配置 → 回落本机后端同源 /api/download/*（开发期 / 节点未就绪的降级路径）
+//   留空（默认）→ 跟随 VITE_BACKEND_URL：本地走同源 /api/download/*（vite proxy），
+//                线上走主后端 HF Space 地址，带主站登录态；
+//   显式配置    → 仅在未来确有独立下载节点时使用（当前无此节点，勿填）。
 //
-// 两条路径的方法、路径、请求体与返回结构完全一致，调用方无需感知差异。
+// 默认路径走 backendAPI，可复用登录 token 与统一错误提示，端点 require_login 鉴权生效。
 // ────────────────────────────────────────────────────────────────
 
 /** 是否使用远端下载节点（已配置且与主后端基址不同） */
@@ -66,8 +65,8 @@ if (USE_REMOTE_SERVICE) {
             const apiError = new Error(message || error?.message || '瓦片下载服务请求失败');
             (apiError as any).status = status;
             (apiError as any).detailCode = detailCode;
-            // V3.7.27：主后端额度耗尽改用 402；独立下载节点仍可能返回 429 + 专用 code。
-            // 两者都识别，兼容「远端节点」与「本机后端降级」两条路径。
+            // V3.7.27：主后端额度耗尽改用 402；下载额度不足仍可能返回 429 + 专用 code。
+            // 两者都识别，兼容默认主后端路径与未来可能的独立节点路径。
             (apiError as any).isQuotaExceeded = status === 402 || status === 429;
             (apiError as any).isQuotaInsufficient = detailCode === 'DOWNLOAD_QUOTA_INSUFFICIENT' || status === 402 || status === 429;
             (apiError as any).originalError = error;
@@ -139,14 +138,29 @@ export async function apiDownloadCancelTask(taskId: any) {
 }
 
 /**
- * 根据 bbox + 分辨率估算瓦片总数（与后端 _estimate_tile_count 使用相同算法）
- * @param {number[]} bbox [minLon, minLat, maxLon, maxLat]
- * @param {number} resolutionM 分辨率（米/像素）
+ * 根据 bbox 估算瓦片总数（与后端 _estimate_tile_count 使用相同算法）
+ * @param {number[]} bbox [minLon, minLat, maxLon, maxLat]（`bboxCrs=EPSG:3857` 时为米制 x/y）
+ * @param {number} resolutionM 分辨率（米/像素），层级模式可传 0
+ * @param {number} [zoom] 指定瓦片层级；提供时后端按层级模式估算
+ * @param {string} [bboxCrs] bbox 坐标系，默认 EPSG:4326
  * @returns {Promise<{ status: string, tile_count: number }>}
  */
-export async function apiEstimateTileCount(bbox: number[] | string, resolutionM: number) {
+export async function apiEstimateTileCount(
+    bbox: number[] | string,
+    resolutionM: number,
+    zoom?: number,
+    bboxCrs?: string,
+) {
     const bboxStr = Array.isArray(bbox) ? bbox.join(',') : String(bbox || '');
-    return downloadAPI.get('/api/download/estimate-tiles', { params: { bbox: bboxStr, resolution_m: resolutionM } });
+    const params: Record<string, string | number> = { bbox: bboxStr, resolution_m: resolutionM };
+    if (zoom !== undefined && zoom !== null) {
+        params.zoom = zoom;
+    }
+    // 3857 米制范围若不声明 CRS，后端会按经纬度裁剪成 1 片瓦片，预览与预扣额度都会失真
+    if (bboxCrs) {
+        params.bbox_crs = bboxCrs;
+    }
+    return downloadAPI.get('/api/download/estimate-tiles', { params });
 }
 
 /**

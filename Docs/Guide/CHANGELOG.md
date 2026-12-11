@@ -6,6 +6,74 @@
 
 ## 版本记录
 
+### V3.7.28 (2026-12-11) — 在线人数统计加固 + 瓦片下载回主后端 + GeoTIFF ↔ PNG 坐标往返（L2/L3）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.28–V3.7.37，共 10 次迭代）统一归并为唯一版本 **V3.7.28**——HEAD 为 V3.7.27，本版即下一个正式修订号。10 篇过程日志保留原文件名与正文不改写，仅作追溯链；日志正文里出现的 V3.7.29–V3.7.37 均为当时的内部迭代号，**不代表已发布版本**（历史批次 V3.7.20 / V3.7.24 同样借用过这两个号段作内部编号，正式版本号一律以根 README 为准）。
+> **合规边界**：本批恢复的是**本地下载管线**——后端 `httpx` 直连瓦片模板、`rasterio` 在本地合成 GeoTIFF，不是代理中转；**不恢复** `/proxy/*`、`/tiles/*` 纠偏/直通代理（平台红线禁项）。`download_router` 与 `georef_router` 由 `backend/app.py` **无条件挂载**（本地与 HF 共用同一份入口），因此 HF 上这两组路由是可达的；是否开放属部署方的平台政策决策，当前**没有**环境开关。
+
+日志：[在线人数统计加固](../LLM_record/26-12/2026-12-10/2026-12-10-online-presence-hardening.md) · [恢复瓦片下载后端与双模式增强](../LLM_record/26-12/2026-12-11/2026-12-11-restore-tile-download.md) · [影像坐标往返](../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md) · [导出画质三档](../LLM_record/26-12/2026-12-11/2026-12-11-export-quality-tiers.md) · [拖拽上传与自定义文件名](../LLM_record/26-12/2026-12-11/2026-12-11-georef-dropzone-and-filename.md) · [修复回注上传 422](../LLM_record/26-12/2026-12-11/2026-12-11-fix-georef-restore-422.md) · [高档位真实提清 / 错误回显 / 自动加载](../LLM_record/26-12/2026-12-11/2026-12-11-georef-tier-zoom-and-autoload.md) · [提示词补默认任务](../LLM_record/26-12/2026-12-11/2026-12-11-prompt-default-task.md) · [blob 错误体解析位置](../LLM_record/26-12/2026-12-11/2026-12-11-fix-blob-error-interceptor.md) · [导出与重建进度反馈](../LLM_record/26-12/2026-12-11/2026-12-11-georef-progress-feedback.md) · [本批归并与 Code Review](../LLM_record/26-12/2026-12-11/2026-12-11-v3728-batch-consolidation.md)
+方案：[下载回主后端增强](../TODO/2026-12-11-download-backend-restore-enhance-plan.md) · [坐标往返](../TODO/2026-12-11-geotiff-ai-roundtrip-plan.md)
+
+#### 一、在线人数统计加固：口径一致性 + 隐私 + 防刷
+
+> **口径变更日期：2026-12-10**。本版起 `online_by_role`（DB 版）由**会话数**改为**身份数**，`online_users`（DB 版）排除游客，历史截图/导出数据不可直接比较。
+
+1. **`touch_connection` 从死代码接线**：此前定义后从未被调用，`sse_conn_age_seconds` 实际恒等于心跳年龄，「SSE 连接还在但客户端已不应答」无法观测。现在 keep-alive 与事件写出各调用一次，但**只刷新 `last_write`（服务端写出证据）**，与 `last_seen`（客户端心跳证据）分离：后者仍是 TTL 剔除与在线判定的唯一依据，V3.7.11「半开连接不得被写出动作无限保活」的结论不回退。调试快照同步拆为 `sse_conn_age_seconds`（写出年龄）与 `sse_heartbeat_age_seconds`（心跳年龄）。
+2. **在线用户名名单不再公开**：`/api/statistics/realtime` 与 `/api/statistics/center` 均以 `include_userlist=False` 合并，响应中不再出现 `realtime_online_userlist`（含真实用户名）；仅 `/api/statistics/admin/online-debug` 保留名单。已全仓检索确认前端从未消费该字段，无 UI 影响。
+3. **`/presence/ping` 入口节流**：按「身份 + 标签页」做 1 次/5s 内存节流，并对同一身份加 8 个标签页的硬上限（防 `client_id` 轮换绕过）。超限请求只返回当前在线数，不写 tracker、不触发广播（响应新增 `throttled` 字段）。前端实际 25s 一次，正常用户不会命中。**维度必须是「身份 + 标签页」而非仅身份**：只按身份节流会让后开的标签页永远落在先开标签页的 5s 窗口内、永远写不进自己的心跳，先开标签页一关就整人掉线（关一个页签 → 在线数归零）。
+4. **SSE ticket 设备 ID 落到连接记录**：后端把设备派生键落到每条 conn 记录（此前仅 `u:` 身份保留），`mark_heartbeat` 亦在缺失时回填。前端无需改动——`backendAPI` 拦截器早已为 ticket 请求附带 `X-Guest-Device-Id` 头，走查询参数反而会把浏览器稳定标识写进 URL 与访问日志。
+5. **在线 SQL 补 4 小时会话硬闸**：在线统计的两条查询（`COUNT(*)` 会话数 + `DISTINCT (username, role)` 身份行）统一加 `created_at > now-4h`。此前 4h 硬闸只在 `_get_session_sync` 读路径生效，旧版 72h token 在「最后一次心跳后 5 分钟内无请求」时会被统计侧一直计入在线。
+6. **口径一致性（P1）**：新增 `online_login`（= admin + registered）与 `online_guest`，与 `online_users` 保持「总数 = 注册 + 游客」不变（只增不改）；用户中心总览 KPI 与速览胶囊展示「注册 N · 游客 z」（管理员并入注册一侧，前端不单列管理员档——管理员是权限而非用户类型；副行不写「注册用户」全称，避免与相邻的「注册用户」KPI 撞名）；DB 版改为**单一身份源**——`SELECT DISTINCT (username, role)` 去重后按 `normalize_role` 归一，`online_users` / `online_guests` / `online_by_role` 三者由同一份映射派生（多标签只计 1 人，遗留游客即使 username 不带 `guest_` 前缀也归入游客档，恒等关系不可破）；旧 `online_guests_db`（`guest_identity_records` 窗口计数）改名 `online_guest_records_db` 以免与新 guest 口径混用。
+7. **兜底心跳打标**：`mark_authenticated_activity` 写入的 beat 带 `fallback=True`，与显式 ping 区分，调试快照新增 `fallback_only_presence_ids`——SSE 被企业代理拦截的用户仍计入在线（覆盖率不牺牲），但「是否真正 ping 过」可判。
+8. **快照缓存不再被 merge 污染**：`_get_realtime_global_stats_sync` 此前把缓存本体返回出去，`_merge_online_tracker` 就地改写 `online_users` / `online_by_role` 为 tracker 口径，导致 10s TTL 内下一次命中把 tracker 数当成 DB 数回填进 `*_db` 字段（实测：2 个去重用户 → 命中后变 0）。现缓存与返回值各存独立副本。
+
+#### 二、瓦片下载回归主后端
+
+1. **后端下载域恢复（10 文件）**：从 `tiles-full-v3.6.18` 取回 `domains/tiles/download/{download,download_task,tile_engine,task_scheduler}.py` + `infra/{http_headers,net_guard}.py` + 各级 `__init__.py`，`app.py` 挂 `download_router` 并在 lifespan 初始化任务库与 TTL 清理调度器。依赖（rasterio / numpy / httpx / sqlmodel / apscheduler）、配额函数、4 个配置 key、前端面板与 i18n 在 main 上本就保留，缺失的只是后端瓦片域本身。
+2. **双模式 API**：`POST /api/download/tasks` 新增 `zoom`（指定瓦片层级）与 `resample_to_target`（可选重采样），与 `resolution_m` 互斥二选一；`GET /estimate-tiles` 同步支持 `zoom`。分辨率模式口径为**中心纬度地面分辨率** `z = ceil(log2(R0·cos(lat)/resolution_m))`，保证请求层级实际分辨率优于期望（实测 5m→z15 实际 3.67m/px、10m→z14 实际 7.34m/px）。`clip_to_extent=true` 时按精确 4326 bbox 裁剪；无论裁剪与重采样如何选择，请求的瓦片数与配额完全相同。
+3. **下载基址回归主后端**：清除 `deploy/.env` 与 `.env.local` 的 `VITE_DOWNLOAD_SERVICE_URL=https://gis.negiao.cn:8443`（临时节点已停用，留着会把请求导向错误端口），`DOWNLOAD_SERVICE_BASE_URL` 改为跟随 `VITE_BACKEND_URL`——本地 dev 走同源 `/api/download/*`（vite proxy → 7860），线上走 HF URL；`USE_REMOTE_SERVICE=false` 复用 `backendAPI` 以携带登录态。同步修正 `publicRuntime.ts` / `api/download.ts` / `MapDownloader.ts` 注释与中英 README、backend README、catalog.py、download-service.md 的过时说明。
+4. **下载面板 UI 重构**：`MapDownloader` 增加「分辨率 / 瓦片层级」分段控件与重采样开关，新增进度坞（后端任务、前端可视化传输、提交失败三态收敛到同一处）与配额条（实时消耗、剩余额度、超额预警），文件名按模式输出 `z{N}` 或 `{N}m`。
+
+#### 三、GeoTIFF ↔ PNG 坐标往返
+
+1. **坐标往返后端**：新增 `domains/tiles/georef/{router,georef_engine,metadata}.py` 与 `.georef.json` v1 契约，复用下载域的瓦片拼装、精确裁剪与 SSRF 模板校验，**不复用也不触碰配额与任务库**（按用户 2026-12-11 决策，estimate / export / restore 均不扣配额）。`estimate` 预览层级与输出尺寸；`export` 拼装 → 裁剪 → 必要时 lanczos 降采样 → Pillow 写 RGB PNG 并把坐标写进 `tEXt` 块，响应 JSON 同时返回 base64 PNG 与 sidecar；`restore` 按 `sx = width_m / W_actual`、`sy = height_m / H_actual` 现算分辨率，rasterio 只写 GeoTIFF 标签不重采样，回读断言四角偏差 < 1e-6。
+2. **坐标往返前端**：TopBar 功能菜单新增入口 → `HomeView.openGeorefPanel()`（框选依赖 `olMap`，故强制切回二维）→ SidePanel 懒加载独立面板（非 TOC 页签）。`GeorefStudio` 为三段式向导：框选与底图预设、estimate 预览、PNG + sidecar 下载、外部平台引导与可复制的硬约束提示词、编辑图回注；上传区支持拖拽/点击/键盘三种入口并统一校验（图片 PNG/JPEG/WebP ≤32MB、sidecar `.json` ≤1MB），输出名可自定义且只在前端下载环节生效。抽出 `basemapTemplate.ts` 与下载面板共用，新增 `georefTransfer.ts` 与 `api/georef.ts`，双语 i18n 补齐 `georef.*` 与 `topbar.georefStudio`。
+3. **画质三档与真实提清**：UI 由原始像素改为语义化三档——标准 1024 px（默认）/ 高清 1536 px / 超清 2048 px，512 仅保留 API 兼容。`plan_export()` 改用地面分辨率（3857 米 × cos(lat) ÷ 像素）选层，修复纬度约 35° 时少算约 18%、高档位少请求一层瓦片的问题；`MAX_EXPORT_TILES` 提升到 256，超限**直接报错要求缩小框选，不再静默降 z**。用户真实范围实测：标准 z17/30 片/824×1024、高清 z18/88 片/1236×1536、超清 z18/88 片/1648×2048。
+4. **错误回显两处根因**：① `apiGeorefRestore()` 复用共享 `backendAPI` 时默认带 `Content-Type: application/json`，axios 1.20 会把 FormData 整体 `JSON.stringify` 导致文件字段丢失、后端 422；置 `headers: { 'Content-Type': null }` 让浏览器生成 multipart boundary。② blob 错误体解析原写在响应 `onFulfilled`，而 axios 对 4xx/5xx 直接 reject，那段是死代码；改到 `onRejected` 中 `await readErrorPayload()` 回填 `{detail, detail_code}`，原始二进制留在 `error.response.originalData`——所有 blob/arraybuffer 类错误请求均受益。
+5. **还原后自动加载与告警**：`GeorefStudio` 上抛 `restore-ready` → `SidePanel` → `HomeView` → app 层复用 `mapContainerRef.addUserDataLayer()`，由该管线内部完成视野缩放与 TOC 登记（common 域不得反向 import ol）。新增降采样警示（编辑图像素低于原始 PNG）与宽高比变化警示（`X-Georef-Aspect-Warning` / `X-Georef-Downscaled-Warning`），自动加载失败回落到「请通过数据导入手动加载」提示。
+
+#### 四、本批 Code Review 补修
+
+**首轮（暂存区既有改动内）**：
+
+1. 用户主动取消传输被错误拦截器改写成通用 `Error` 并弹「网络异常」toast、`code` 丢失，`MapDownloader` 无法区分「已取消」与「真失败」——`onRejected` 顶部放行 `CanceledError` 原样抛出。
+2. `create_download_task` 与 `/estimate-tiles` 直接用原始 bbox 估算瓦片数，`EPSG:3857` 米制范围被裁到 ±180 而恒算 1 片（实测同一范围误算 1 片 vs 正确 70 片），预扣额度严重偏低且「补扣差额」必然失败——现统一先转 4326 再估算、`_estimate_tile_count` 增加非 4326 输入直接 `ValueError` 的防御，前端估算接口同步带 `bbox_crs`。
+3. `_download_task_metadata` / `_cancelled_tasks` 两个进程内字典无回收路径，TTL 清理后仍残留每条任务的 URL 模板与文件名——新增 `forget_task_metadata()` 由清理调度器同步移除。
+4. `domains/tiles/__init__.py` 的包说明与 PEP 562 惰性导出仍描述已迁出的纠偏/直通代理子域（`_router` / `routes_rectify` / `proxy_shared` / `cache_cleanup`），访问即 `ModuleNotFoundError`——改写为实际的 `download` / `georef` / `infra` 布局。
+5. **`/api/georef/{export,restore}` 无配额也无频率闸**——单次 `export` 最多抓 256 片瓦片、`restore` 要解码 8192px 图片，登录账号可无限刷，等同免费瓦片抓取 / 图片解码服务。新增 `georef/throttle.py` 进程内滑动窗口（`GEOREF_RATE_LIMIT_MAX=12` / `GEOREF_RATE_LIMIT_WINDOW_SECONDS=60`，按配额主体计数，被拒请求不写窗口以免重试滚雪球），超限返回 429 + `Retry-After` + `code=GEOREF_RATE_LIMITED`；`estimate` 因前端框选防抖高频调用而不限流。
+6. 删除已成死代码的 `parseBlobError()`——axios 对 4xx 直接 reject，`onFulfilled` 的 blob 错误分支永不执行，只保留 2xx 直通。
+7. `MapDownloader` 层级模式下文件名仍拼分辨率（`5m`），改为按模式输出 `z{N}`；`Content-Disposition` 解码失败会连已下载完成的文件一起丢弃，改为回落到自生成文件名。
+8. `GeorefStudio` 在运行时 token 为空时直接跳过底图配置构建，导致 OSM / 高德 / 星图等**免 token 底图全部消失**、预设列表只剩「自定义 URL」——改为首次必构建、并由 `basemapTemplate` 的空令牌检测（`&tk=` / `?key=`）排除缺 token 的源。
+9. 还原后的降采样警示同时弹 toast 与内联常驻、同文案出现两次——移除 toast 只保留内联。
+
+**二轮（本版归并时复审新增，5 项）**：
+
+10. **单波段瓦片会终止整个下载任务**：`_decode_tile()` 用 `if colormap is not None` 判断「有无调色板」，但 `dataset.colormap(1)` 在无调色板时**抛 `ValueError: NULL color table`**（实测），不是返回 `None`。种子瓦片在 try 之外、批量瓦片只捕获 `CancelledError`，因此任何灰度瓦片源（1 波段且无 palette）会让任务直接 failed，且错误信息与「瓦片抓取失败」混淆。改为显式 `try/except ValueError` 兜住，按灰度保留后由 `_write_tile_array` 复制成 3 波段。
+11. **「留空输出名」永远失效**：`GeorefStudio.outputBase` 直接调 `safeFileName()`，而该函数对空串返回兜底值 `georef`，于是 `outputBase` 恒为真——用户不填名称时 PNG 恒被命名为 `georef.png`、sidecar 恒为 `georef.georef.json`、回注产物恒为 `georef.tif`，后端生成的可读文件名（含底图名与尺寸）与 `Content-Disposition` 全部被丢弃，与「留空回落后端生成名」的设计相反。改为空输入返回空串，由调用方回落。
+12. **跨域读不到业务响应头**：CORS 中间件未声明 `expose_headers`，浏览器只放行 CORS 安全列表内的响应头，JS 读到的是 `null`（不报错、静默降级）。受影响：`Content-Disposition`（下载/回注文件名）、`X-Georef-Aspect-Warning` / `X-Georef-Downscaled-Warning`（回注构图与降采样告警，生产环境恒不触发）、`Retry-After`（429 节流等待秒数）。现于 `app.py` 统一声明这四个头。
+13. **上传体积上限失效 + 预扣额度可能静默丢失**：`/api/georef/restore` 用 `await image.read()` 整读后才判 32MB，超大请求会先顶满内存（该端点不扣配额，仅靠频率闸兜底）；sidecar 侧此前完全不限量。改为 `read(上限+1)` 限量读，超限即 413 / 400。同时 `create_download_task` 的 `pre_deducted` 原先定义在 try 内部，若「落任务行」阶段抛异常，任务不存在、后台终态退款永不执行，已扣额度静默消失——现提到 try 外并在兜底分支退还。
+14. **文档与代码矛盾（合规相关）**：`app.py` 无条件挂载 `download_router` / `georef_router`，但 `app.py` 头注释、`domains/tiles/__init__.py`、`backend/README.md`、`Docs/Guide/backend-structure.md`、`Docs/Architecture/download-service.md`、`check_app_import.py` 六处均声称「HF 部署基线不挂 `download_router`」。该表述会误导后续会话以为 HF 上该路由不可达。现统一改为事实口径：两组路由随 `app.py` 无条件挂载，HF 上可达，是否开放属部署方政策决策、当前无开关。同时修正 `download-service.md` 中已失效的段落（基址仍是 `gis.negiao.cn:8443`、缺双模式契约、CORS 暴露头、节点到期/证书续期），补登 `georef/throttle.py` 到包目录树，并清掉 `frontend-structure.md` 里「MapDownloader ⚠️ 后端 V3.6.5 已删，HF 404」的过期注释。
+
+#### 五、门禁与验证
+
+1. `check_app_import.py` 从 `FORBIDDEN_PATH_PREFIXES` 移除 `/api/download`（保留 `/proxy/*`、`/tiles/*`）并修正头注释；`import app` 通过（135 条路由，下载与坐标往返路由均已注册，无中转路由）；后端 `py_compile` 全通过。
+2. 后端单测 **218 passed**（新增 8 项：3 项锁定「估算前必须归一化到 EPSG:4326」、5 项锁定限流窗口语义）。
+3. 本地假瓦片服务端到端验证三模式产物与 restore 前后像素数组 MD5 一致、四角偏差 `0.000000000`；单波段瓦片路径由 `_decode_tile` 的异常兜底覆盖（复审修复项 10）。
+4. 前端 `vue-tsc --noEmit` 0 错误、`eslint` 0 问题；vitest 37 passed。
+5. 五门禁全绿：结构树 800/800、配置登记 164 key、域依赖 0、范式组件 76、版本一致性（README 三处 + CHANGELOG + 版本表 3 行）。
+6. UI 棘轮：`MapDownloader.vue` 字面色值全部改用令牌（`var(--bg-primary)`、`var(--text-on-brand)`，并在 `theme.css` 登记 `--state-success-bg` / `--state-success-gradient` / `--state-danger-bg`），硬编码色值由 1005 回落到 **976**（基线 990）。
+7. 平台红线自查两条命令无命中（仅 `maxRayDistance` 已知误报）。
+
 ### V3.7.27 (2026-12-10) — 额度体系：402 专属状态码 + 管理端点免扣 + 计费边界校正（L2）
 
 日志：[额度体系三项修复](../LLM_record/26-12/2026-12-10/2026-12-10-quota-402-split-and-admin-exemption.md)

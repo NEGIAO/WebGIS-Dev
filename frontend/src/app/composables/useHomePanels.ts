@@ -162,6 +162,40 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         openSidePanelTab('buildings');
     }
 
+    /**
+     * 打开影像坐标往返面板。
+     * 框选组件依赖 OL 地图实例（provide('olMap')），故强制切回二维后再展开侧栏。
+     */
+    async function openGeorefPanel(): Promise<void> {
+        is3DMode.value = false;
+        await replaceMapView(MAP_VIEW_OL);
+        openSidePanelTab('georef');
+        activeFeature.value = { key: 'georef', label: t('topbar.georefStudio') };
+    }
+
+    /**
+     * 坐标往返还原完成后自动加载 GeoTIFF。
+     * 复用既有 addUserDataLayer 管线：TIF 分支会 fitView 并通过 addManagedLayerRecord 登记 TOC，
+     * 因此这里不需要（也不能从 app 层）直接操作 ol 图层树。
+     */
+    async function handleGeorefRestored(payload: { blob: Blob; filename: string }): Promise<void> {
+        const blob = payload?.blob;
+        if (!(blob instanceof Blob) || !blob.size) return;
+        const name = String(payload?.filename || '').trim() || `georef_restored_${Date.now()}.tif`;
+        const addLayer = mapContainerRef.value?.addUserDataLayer;
+        if (typeof addLayer !== 'function') {
+            message.warning(t('georef.restoreAutoLoadFailed'));
+            return;
+        }
+        try {
+            const file = new File([blob], name, { type: 'image/tiff' });
+            const content = await blob.arrayBuffer();
+            await addLayer({ content, type: 'image/tiff', name, file, fitView: true });
+        } catch {
+            message.warning(t('georef.restoreAutoLoadFailed'));
+        }
+    }
+
     function handleActivateFeature(feature: any): void {
         activeFeature.value = feature || { key: 'info', label: t('shell.news') };
     }
@@ -344,6 +378,8 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         openBusPlanner,
         openDrivePlanner,
         openBuildingsPanel,
+        openGeorefPanel,
+        handleGeorefRestored,
         handleActivateFeature,
         handleSwitchSidePanelTab,
         handleControlsOpenTab,

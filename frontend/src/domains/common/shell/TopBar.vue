@@ -94,6 +94,16 @@
                             </button>
                             <button
                                 class="menu-item"
+                                @click="handleOpenGeoref"
+                            >
+                                <images-icon
+                                    :size="16"
+                                    class="m-icon"
+                                />
+                                {{ t('topbar.georefStudio') }}
+                            </button>
+                            <button
+                                class="menu-item"
                                 @click="handleOpenBusPlanner"
                             >
                                 <bus-icon

@@ -104,6 +104,10 @@
     --info-rgb: 24, 144, 255;
     --success: #52c41a;
     --success-rgb: 82, 196, 26;
+    /* 状态浅底与传输进度渐变：任务坞/进度条专用，避免业务组件再写字面色值 */
+    --state-success-bg: #f7fbf8;
+    --state-success-gradient: linear-gradient(90deg, #2f8f58, #56c47b);
+    --state-danger-bg: #fff8f8;
 
     /* ===== 圆角 ===== */
     --radius-sm: 4px;

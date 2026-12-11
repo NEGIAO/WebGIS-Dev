@@ -126,6 +126,29 @@ export class Instance {
 	});
 
 	/**
+	 * 在线人数拆分（V3.7.28）：注册 N · 游客 z。
+	 *
+	 * `online_users` 保持总数语义（注册 + 游客），拆分只读新增字段
+	 * `online_login` / `online_guest`；旧快照（无这两个字段）时返回空串，
+	 * 模板据此不渲染副行，避免出现「注册 0 · 游客 0」的误导。
+	 *
+	 * 展示口径：只分「注册 / 游客」两类，管理员并入注册一侧
+	 * （`online_login` 本身即 admin + registered）。不单列管理员，因为管理员是
+	 * 一种权限而非用户类型；文案也不写「注册用户」全称，否则会与右侧相邻的
+	 * 「注册用户」KPI（注册总数）撞名。
+	 */
+	public onlineBreakdown = computed(() => {
+		const rt = this.props.realtimeStats || {};
+		const users = rt.online_login;
+		const guests = rt.online_guest;
+		if (users === null || users === undefined || guests === null || guests === undefined) return '';
+		return this.t('overview.onlineBreakdown', {
+			users: Number(users) || 0,
+			guests: Number(guests) || 0,
+		});
+	});
+
+	/**
 	 * 第三方口径（51.la）：与后端口径并列展示。
 	 * 两者统计范围不同（后端只覆盖本站 API 与已登录会话，51.la 覆盖全站 UV/PV），
 	 * 必须分行并标注来源，避免被误读成「同一指标的两个不同数值」。

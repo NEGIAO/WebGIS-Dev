@@ -4,6 +4,8 @@ import { defineStore } from 'pinia';
 import { apiDownloadCreateTask, apiDownloadTaskStatus, apiDownloadCancelTask, apiDownloadListMyTasks, apiEstimateTileCount } from '@/api/download';
 
 type DownloadMode = 'native' | 'progressive'; // native: browser native download, progressive: front-end visualization
+// 瓦片请求模式：resolution 按目标分辨率推导层级；zoom 直接指定瓦片层级
+type TileMode = 'resolution' | 'zoom';
 
 type DownloadStatus =
     | 'idle'
@@ -74,6 +76,17 @@ function clampBboxByCrs(bbox: BBoxInput, crs: string): BBoxInput {
 }
 
 /** Store 侧统一抛 i18n path（mapDownload.*），UI 再 t()；避免 EN 界面露中文硬编码。 */
+type DownloadPayload = {
+    tile_url_template: string;
+    bbox: number[];
+    bbox_crs: string;
+    clip_to_extent: boolean;
+    basemap_name: string;
+    resolution_m?: number;
+    zoom?: number;
+    resample_to_target?: boolean;
+};
+
 function buildTaskPayload(
     tileUrlTemplate: string,
     bbox: BBoxInput,
@@ -81,7 +94,10 @@ function buildTaskPayload(
     bboxCrs: string,
     clipToExtent: boolean = false,
     basemapName: string = '',
-): { tile_url_template: string; bbox: number[]; resolution_m: number; bbox_crs: string; clip_to_extent: boolean; basemap_name: string } {
+    mode: TileMode = 'resolution',
+    zoomLevel: number = 14,
+    resampleToTarget: boolean = false,
+): DownloadPayload {
     // Validate inputs and build the backend payload.
     const template = String(tileUrlTemplate || '').trim();
     if (!template) {
@@ -93,17 +109,27 @@ function buildTaskPayload(
         throw new Error('mapDownload.errTemplatePlaceholders');
     }
 
-    const normalizedResolution = Number(resolutionM);
-    if (!Number.isFinite(normalizedResolution) || normalizedResolution <= 0) {
-        throw new Error('mapDownload.errResolutionPositive');
-    }
-
-    // 限制分辨率范围（0.5m 到 1000m）
-    if (normalizedResolution < 0.5) {
-        throw new Error('mapDownload.errResolutionTooHigh');
-    }
-    if (normalizedResolution > 1000) {
-        throw new Error('mapDownload.errResolutionTooLow');
+    // 分辨率模式校验分辨率；层级模式校验 zoom（后端仍要求 resolution_m 或 zoom 二选一）
+    let normalizedResolution: number | undefined;
+    let normalizedZoom: number | undefined;
+    if (mode === 'zoom') {
+        const z = Number(zoomLevel);
+        if (!Number.isInteger(z) || z < 0 || z > 22) {
+            throw new Error('mapDownload.errZoomRange');
+        }
+        normalizedZoom = z;
+    } else {
+        normalizedResolution = Number(resolutionM);
+        if (!Number.isFinite(normalizedResolution) || normalizedResolution <= 0) {
+            throw new Error('mapDownload.errResolutionPositive');
+        }
+        // 限制分辨率范围（0.5m 到 1000m）
+        if (normalizedResolution < 0.5) {
+            throw new Error('mapDownload.errResolutionTooHigh');
+        }
+        if (normalizedResolution > 1000) {
+            throw new Error('mapDownload.errResolutionTooLow');
+        }
     }
 
     const parsedBBox: BBoxInput = {
@@ -140,7 +166,10 @@ function buildTaskPayload(
             normalizedBBox.maxLon,
             normalizedBBox.maxLat,
         ],
-        resolution_m: normalizedResolution,
+        // 二选一：层级模式发 zoom，分辨率模式发 resolution_m + 重采样开关
+        ...(mode === 'zoom'
+            ? { zoom: normalizedZoom }
+            : { resolution_m: normalizedResolution, resample_to_target: resampleToTarget }),
         bbox_crs: String(bboxCrs || 'EPSG:4326').trim() || 'EPSG:4326',
         clip_to_extent: clipToExtent,
         basemap_name: String(basemapName || '').trim(),
@@ -157,7 +186,11 @@ export const useDownloadStore = defineStore('downloadStore', () => {
     });
     const bboxCrs = ref<'EPSG:4326' | 'EPSG:3857'>('EPSG:4326');
     const extentSet = ref(false); // 用户是否已框选过范围
+    // 瓦片请求模式与参数：resolution 用 resolutionM；zoom 用 zoomLevel
+    const tileMode = ref<TileMode>('resolution');
+    const zoomLevel = ref(14);
     const resolutionM = ref(DEFAULT_RESOLUTION);
+    const resampleToTarget = ref(false); // 分辨率模式下是否降采样到目标分辨率
     const clipToExtent = ref(false);
     const basemapName = ref('');
 
@@ -192,13 +225,21 @@ export const useDownloadStore = defineStore('downloadStore', () => {
         }
         estimateTileTimer = setTimeout(async () => {
             const bboxArr = [bbox.value.minLon, bbox.value.minLat, bbox.value.maxLon, bbox.value.maxLat];
-            if (!bboxArr.every(v => typeof v === 'number' && isFinite(v)) || !resolutionM.value) {
+            const modeValid = tileMode.value === 'zoom'
+                ? Number.isFinite(zoomLevel.value) && zoomLevel.value >= 0 && zoomLevel.value <= 22
+                : Boolean(resolutionM.value);
+            if (!bboxArr.every(v => typeof v === 'number' && isFinite(v)) || !modeValid) {
                 estimatedTileCount.value = 0;
                 return;
             }
             estimatingTiles.value = true;
             try {
-                const res = await apiEstimateTileCount(bboxArr, resolutionM.value);
+                const res = await apiEstimateTileCount(
+                    bboxArr,
+                    tileMode.value === 'resolution' ? resolutionM.value : 0,
+                    tileMode.value === 'zoom' ? zoomLevel.value : undefined,
+                    bboxCrs.value,
+                );
                 if (res?.status === 'success') {
                     estimatedTileCount.value = Number(res.tile_count || 0);
                 }
@@ -293,6 +334,9 @@ export const useDownloadStore = defineStore('downloadStore', () => {
                 bboxCrs.value,
                 clipToExtent.value,
                 basemapName.value,
+                tileMode.value,
+                zoomLevel.value,
+                resampleToTarget.value,
             );
             const response = await apiDownloadCreateTask(payload);
 
@@ -482,7 +526,10 @@ export const useDownloadStore = defineStore('downloadStore', () => {
         tileUrlTemplate,
         bbox,
         bboxCrs,
+        tileMode,
+        zoomLevel,
         resolutionM,
+        resampleToTarget,
         downloadMode,
         clipToExtent,
         taskId,

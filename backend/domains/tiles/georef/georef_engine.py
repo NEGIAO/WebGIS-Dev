@@ -1,0 +1,375 @@
+# -*- coding: utf-8 -*-
+"""GeoTIFF ↔ PNG 坐标往返的核心算法（不扣配额、不碰任务库）。
+
+功能：
+    - `plan_export()`：按框选范围自动选瓦片层级与导出像素尺寸；
+    - `export_png()`：复用下载域的瓦片拼装 → 精确裁剪 → 降采样到 API 友好尺寸，
+      写出内嵌 georef tEXt 的 PNG，并生成 sidecar 元数据；
+    - `restore_geotiff()`：把编辑后的 PNG/JPEG 按同一地理范围无损写回 GeoTIFF。
+
+核心数学（与文章一致）：
+    范围守衡是回注成立的充要条件。还原时分辨率必须由「范围 ÷ 实际像素数」现算：
+        sx = width_m / W_actual,  sy = height_m / H_actual
+    绝不照抄源分辨率；回注过程不做任何重采样，只写 IFD 元数据。
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import math
+import os
+import tempfile
+from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Tuple
+
+import numpy as np
+import rasterio
+from PIL import Image, ImageOps, PngImagePlugin
+from rasterio.enums import Resampling
+from rasterio.io import MemoryFile
+from rasterio.warp import reproject, transform_bounds
+from rasterio.transform import Affine
+
+from ..download.tile_engine import (
+    INITIAL_RESOLUTION,
+    MAX_LATITUDE,
+    WEB_MERCATOR_EXTENT,
+    bbox4326_to_tile_range,
+    build_geotiff_from_tiles,
+    clip_geotiff_to_bbox,
+    resolution_to_zoom,
+)
+from .metadata import GeorefMetadata, metadata_to_json
+
+logger = logging.getLogger(__name__)
+
+# 导出上限：既不让瓦片请求失控，也保证 PNG 适合作为多模态模型输入
+DEFAULT_MAX_EDGE = 1024
+MAX_EXPORT_TILES = 256
+MIN_EXPORT_EDGE = 256
+# 还原端可接受的编辑图上限（防止恶意超大图耗尽内存）
+MAX_IMAGE_EDGE = 8192
+# 宽高比偏差超过该阈值时，提示用户模型可能加了边框或裁切
+ASPECT_WARN_RATIO = 0.02
+
+ProgressCallback = Callable[[int, int, str], Optional[Awaitable[None]]]
+
+
+def normalize_bbox_4326(bbox: Sequence[float]) -> Tuple[float, float, float, float]:
+    """把 WGS84 bbox 规范成 (minLon, minLat, maxLon, maxLat) 并裁剪到合法纬度。
+
+    Args:
+        bbox: 4 个数值，顺序任意。
+
+    Returns:
+        排序裁剪后的四元组。
+
+    核心逻辑：先排序再按 Web Mercator 可表达范围截断，避免反面范围导致瓦片数为 0。
+    """
+
+    if len(bbox) != 4:
+        raise ValueError("bbox 必须包含 4 个数值")
+    values = [float(value) for value in bbox]
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("bbox 含非有限数值")
+    min_lon, max_lon = sorted((values[0], values[2]))
+    min_lat, max_lat = sorted((values[1], values[3]))
+    min_lon = max(-180.0, min(180.0, min_lon))
+    max_lon = max(-180.0, min(180.0, max_lon))
+    min_lat = max(-MAX_LATITUDE, min(MAX_LATITUDE, min_lat))
+    max_lat = max(-MAX_LATITUDE, min(MAX_LATITUDE, max_lat))
+    if max_lon - min_lon <= 0 or max_lat - min_lat <= 0:
+        raise ValueError("bbox 面积为零")
+    return min_lon, min_lat, max_lon, max_lat
+
+
+def plan_export(
+    bbox: Sequence[float],
+    max_edge: int = DEFAULT_MAX_EDGE,
+) -> Dict[str, Any]:
+    """规划导出层级与输出尺寸（estimate 与 export 共用，避免预览漂移）。
+
+    Args:
+        bbox: WGS84 范围。
+        max_edge: PNG 长边上限像素。UI 三档为 1024（标准）/ 1536（高清）/ 2048（超清）；
+            512 仅保留 API 兼容，不再在 UI 暴露。
+
+    Returns:
+        含 zoom / tile_count / out_w / out_h / 3857 幅面等字段的字典。
+
+    核心逻辑：
+        1. 目标分辨率 = 地面长边 / max_edge；
+        2. `resolution_to_zoom` 用 ceil 选「不劣于目标」的层级——**高档位必须真正请求更精细的瓦片**；
+        3. 若该层级瓦片数超过 256，直接报错要求缩小框选范围，**不静默降级到低清层级**；
+        4. 输出长边取 min(max_edge, 裁剪后原生长边)，因 z 由 ceil 选出，原生长边已 ≥ max_edge；
+        5. 幅面过小（< MIN_EXPORT_EDGE）直接报错。
+    """
+
+    if max_edge not in (512, 1024, 1536, 2048):
+        raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
+
+    bbox4326 = normalize_bbox_4326(bbox)
+    center_lat = (bbox4326[1] + bbox4326[3]) / 2.0
+    left, bottom, right, top = transform_bounds(
+        "EPSG:4326", "EPSG:3857", *bbox4326, densify_pts=21,
+    )
+    width_m = right - left
+    height_m = top - bottom
+    if width_m <= 0 or height_m <= 0:
+        raise ValueError("bbox 在 EPSG:3857 下幅面无效")
+
+    # resolution_to_zoom 的入参是「地面分辨率」（3857 米 × cos(lat) ÷ 像素），
+    # 不能直接用 3857 平面幅面——否则高档位会少请求一层瓦片，实际输出达不到所选档位。
+    target_res = max(width_m, height_m) * math.cos(math.radians(center_lat)) / float(max_edge)
+    zoom = resolution_to_zoom(target_res, center_lat)
+
+    min_x, max_x, min_y, max_y = bbox4326_to_tile_range(bbox4326, zoom)
+    tile_count = (max_x - min_x + 1) * (max_y - min_y + 1)
+    if tile_count > MAX_EXPORT_TILES:
+        raise ValueError(
+            f"该范围在 {max_edge}px 档需要 {tile_count} 片瓦片，超过 {MAX_EXPORT_TILES} 片上限；"
+            "请缩小框选范围后重试（不会自动降级为低清瓦片）"
+        )
+
+    planar_res = INITIAL_RESOLUTION / (2 ** zoom)
+    native_long_px = max(width_m, height_m) / planar_res
+    out_long = min(max_edge, native_long_px)
+    out_w = max(1, int(round(out_long * width_m / max(width_m, height_m))))
+    out_h = max(1, int(round(out_long * height_m / max(width_m, height_m))))
+    if max(out_w, out_h) < MIN_EXPORT_EDGE:
+        raise ValueError("框选范围过大，导出分辨率过低；请缩小范围后重试")
+
+    return {
+        "bbox_4326": list(bbox4326),
+        "zoom": zoom,
+        "tile_count": tile_count,
+        "x0": left,
+        "y0": top,
+        "width_m": width_m,
+        "height_m": height_m,
+        "planar_resolution": planar_res,
+        # 展示口径 = 最终 PNG 的地面分辨率（幅面 ÷ 输出像元数 × cos(lat)），
+        # 与 export 返回的 info.resolution_m 保持一致；瓦片原生平面分辨率另存 planar_resolution。
+        "resolution_m": (max(width_m, height_m) / out_long)
+        * math.cos(math.radians(center_lat)),
+        "native_long_px": native_long_px,
+        "out_w": out_w,
+        "out_h": out_h,
+        "max_edge": max_edge,
+    }
+
+
+async def export_png(
+    tile_url_template: str,
+    plan: Dict[str, Any],
+    basemap_name: str = "",
+    exported_at: str = "",
+    progress_callback: Optional[ProgressCallback] = None,
+) -> Dict[str, Any]:
+    """按规划拼装瓦片并导出带内嵌坐标元数据的 RGB PNG。
+
+    Args:
+        tile_url_template: 含 {z}/{x}/{y} 的瓦片模板（路由层已做 SSRF 校验）。
+        plan: `plan_export()` 的输出。
+        basemap_name: 写入 sidecar 的底图显示名（不写 URL，避免泄露 token）。
+        exported_at: ISO 时间字符串。
+        progress_callback: 可选 (done, total, phase) 进度回调。
+
+    Returns:
+        `{png_bytes, metadata, info}`；png_bytes 为可直接下载的 PNG 字节。
+
+    核心逻辑：
+        zoom 模式拼装 → 精确裁剪到 bbox → 仅在需要时 lanczos 降采样 → Pillow 写 PNG；
+        坐标从**裁剪后**栅格的 transform 现算，sidecar 与 tEXt 完全一致。
+    """
+
+    bbox4326 = tuple(plan["bbox_4326"])
+    with tempfile.TemporaryDirectory(prefix="webgis-georef-") as tmp_dir:
+        tif_path = os.path.join(tmp_dir, "mosaic.tif")
+        result = await build_geotiff_from_tiles(
+            tile_url_template,
+            bbox4326,
+            float(plan["resolution_m"]),
+            tif_path,
+            zoom=int(plan["zoom"]),
+            resample_to_target=False,
+            progress_callback=progress_callback,
+            progress_step=5,
+        )
+        if int(result.get("downloaded_tiles", 0)) <= 0:
+            raise RuntimeError("范围内未成功下载任何瓦片，无法导出 PNG")
+
+        clip_geotiff_to_bbox(tif_path, bbox4326)
+
+        with rasterio.open(tif_path) as src:
+            native_w, native_h = src.width, src.height
+            transform = src.transform
+            crs_wkt = src.crs.wkt if src.crs else "EPSG:3857"
+            left, bottom, right, top = (
+                src.bounds.left, src.bounds.bottom, src.bounds.right, src.bounds.top,
+            )
+            # tile_engine 统一输出 3 波段；防御性处理 1/4 波段的异常瓦片源
+            indexes = (1, 2, 3) if src.count >= 3 else (1, 1, 1)
+            data = src.read(indexes=indexes)
+
+        width_m = right - left
+        height_m = top - bottom
+        max_edge = int(plan["max_edge"])
+        out_long = min(max_edge, max(native_w, native_h))
+        out_w = max(1, int(round(out_long * width_m / max(width_m, height_m))))
+        out_h = max(1, int(round(out_long * height_m / max(width_m, height_m))))
+
+        if (out_w, out_h) != (native_w, native_h):
+            # 降采样保持 bounds 不变：目标 transform 由实际幅面 / 目标像素数反推
+            dst_transform = Affine(
+                width_m / out_w, 0.0, left,
+                0.0, -height_m / out_h, top,
+            )
+            resized = np.empty((3, out_h, out_w), dtype=np.uint8)
+            reproject(
+                source=data,
+                destination=resized,
+                src_transform=transform,
+                src_crs=crs_wkt,
+                dst_transform=dst_transform,
+                dst_crs=crs_wkt,
+                resampling=Resampling.lanczos,
+            )
+            data = resized
+
+        metadata = GeorefMetadata(
+            version=1,
+            crs="EPSG:3857",
+            crs_wkt=crs_wkt,
+            x0=left,
+            y0=top,
+            width_m=width_m,
+            height_m=height_m,
+            out_w=out_w,
+            out_h=out_h,
+            bbox_4326=list(bbox4326),
+            basemap_name=str(basemap_name or "")[:100],
+            exported_at=str(exported_at or "")[:64],
+        )
+        metadata.validate_bounds()
+
+        png_info = PngImagePlugin.PngInfo()
+        png_info.add_text("georef", metadata_to_json(metadata))
+        image = Image.fromarray(np.transpose(data, (1, 2, 0)).astype(np.uint8), "RGB")
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG", optimize=True, pnginfo=png_info)
+
+        info = {
+            "zoom": int(result.get("zoom", plan["zoom"])),
+            "tile_count": int(result.get("tile_count", plan["tile_count"])),
+            "downloaded_tiles": int(result.get("downloaded_tiles", 0)),
+            "out_w": out_w,
+            "out_h": out_h,
+            "native_w": native_w,
+            "native_h": native_h,
+            # 最终地面分辨率按实际幅面 / 实际像素数现算
+            "resolution_m": (width_m / out_w)
+            * math.cos(math.radians((bbox4326[1] + bbox4326[3]) / 2.0)),
+            "resampled": (out_w, out_h) != (native_w, native_h),
+        }
+        logger.info(
+            "坐标 PNG 导出完成：z=%d | 瓦片=%d | %dx%d → %dx%d | 范围=%.4f x %.4f",
+            info["zoom"], info["tile_count"], native_w, native_h, out_w, out_h,
+            width_m, height_m,
+        )
+        return {"png_bytes": buffer.getvalue(), "metadata": metadata, "info": info}
+
+
+def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, Any]:
+    """把任意编辑后的 PNG/JPEG 按元数据范围无损写回 GeoTIFF。
+
+    Args:
+        image_bytes: 用户上传的 PNG/JPEG 原始字节。
+        metadata: 已通过校验的坐标元数据。
+
+    Returns:
+        `{tif_bytes, width, height, aspect_warning}`；tif_bytes 可直接下载。
+
+    核心逻辑：
+        PIL 解码为 RGB（EXIF 方向已归一化）→ 分辨率由范围 ÷ 实际像素数现算 →
+        rasterio 只写 GeoTIFF 标签不做重采样 → 回读断言四角偏差为 0。
+    """
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as opened:
+            image = ImageOps.exif_transpose(opened)
+            if image.mode in ("RGBA", "LA") or "A" in image.getbands():
+                rgba = image.convert("RGBA")
+                canvas = Image.new("RGB", rgba.size, (255, 255, 255))
+                canvas.paste(rgba, mask=rgba.getchannel("A"))
+                image = canvas
+            else:
+                image = image.convert("RGB")
+            width, height = image.size
+            array = np.asarray(image, dtype=np.uint8)
+    except Exception as exc:
+        raise ValueError(f"无法解析上传图片（仅支持 PNG / JPEG）：{exc}") from exc
+
+    if width <= 0 or height <= 0:
+        raise ValueError("上传图片尺寸无效")
+    if width > MAX_IMAGE_EDGE or height > MAX_IMAGE_EDGE:
+        raise ValueError(f"上传图片超过 {MAX_IMAGE_EDGE}px 上限")
+
+    sx = metadata.width_m / width
+    sy = metadata.height_m / height
+    transform = Affine(
+        sx, 0.0, metadata.x0,
+        0.0, -sy, metadata.y0,
+    )
+    profile: Dict[str, Any] = {
+        "driver": "GTiff",
+        "width": width,
+        "height": height,
+        "count": 3,
+        "dtype": "uint8",
+        "crs": metadata.crs_wkt or metadata.crs,
+        "transform": transform,
+        "compress": "LZW",
+    }
+    # 小图用条带存储；tiled 要求 16 的倍数且大图才有随机访问收益
+    if width >= 256 and height >= 256:
+        profile.update(tiled=True, blockxsize=256, blockysize=256)
+    if width * height > 20_000_000:
+        profile["BIGTIFF"] = "IF_SAFER"
+
+    with MemoryFile() as mem:
+        with mem.open(**profile) as dst:
+            dst.write(np.transpose(array, (2, 0, 1)))
+        tif_bytes = mem.read()
+
+    # 几何自检：六参数是纯算术推导，任何非零偏差都意味着逻辑写错
+    with MemoryFile(tif_bytes) as check_mem:
+        with check_mem.open() as check_ds:
+            actual = (
+                check_ds.bounds.left, check_ds.bounds.bottom,
+                check_ds.bounds.right, check_ds.bounds.top,
+            )
+    expected = metadata.extent()
+    drift = max(abs(a - b) for a, b in zip(actual, expected))
+    if drift > 1e-6:
+        raise RuntimeError(f"回注后范围校验失败，最大偏差 {drift:.9f}")
+
+    expected_ratio = metadata.out_w / float(metadata.out_h)
+    actual_ratio = width / float(height)
+    aspect_warning = abs(actual_ratio / expected_ratio - 1.0) > ASPECT_WARN_RATIO
+    # 分辨率只允许提高不允许降低：低于导出像素数意味着 AI 做了降采样，范围仍正确但细节丢失
+    downscaled = width < metadata.out_w or height < metadata.out_h
+
+    logger.info(
+        "坐标回注完成：%dx%d | 新分辨率=%.6f/%.6f | 范围偏差=%.9f | 宽高比警告=%s | 降采样警告=%s",
+        width, height, sx, sy, drift, aspect_warning, downscaled,
+    )
+    return {
+        "tif_bytes": tif_bytes,
+        "width": width,
+        "height": height,
+        "resolution": (sx, sy),
+        "extent_drift": drift,
+        "aspect_warning": aspect_warning,
+        "downscaled": downscaled,
+    }

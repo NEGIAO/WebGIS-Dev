@@ -33,7 +33,7 @@
 
 ## 🎯 Overview
 
-**NEGIAO's WebGIS** is a full-stack, front-end/back-end separated WebGIS platform with dual 2D/3D engines (version V3.7.23): the same data can be switched and synchronized between OpenLayers 2D and Cesium 3D.
+**NEGIAO's WebGIS** is a full-stack, front-end/back-end separated WebGIS platform with dual 2D/3D engines (version V3.7.28): the same data can be switched and synchronized between OpenLayers 2D and Cesium 3D.
 
 <details>
 <summary><strong>Project details</strong> — <sub>positioning · highlights · tech stack · module map · docs</sub></summary>
@@ -161,7 +161,7 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 
 | Item | Status | Notes |
 |---|---|---|
-| Online basemap export (GeoTIFF) | Remote node available | `VITE_DOWNLOAD_SERVICE_URL` → `gis.negiao.cn:8443`; no route in this repo, see [download-service.md](Architecture/download-service.md) |
+| Online basemap export (GeoTIFF) | Main backend available (local) | Since V3.7.28 `/api/download/*` is back on the main backend; frontend base follows `VITE_BACKEND_URL` (same-origin locally / HF URL online). It is a local synthesis pipeline (not a relay) and the router is mounted unconditionally by `app.py`, see [download-service.md](Architecture/download-service.md) |
 | Tile rectification (BD-09 / GCJ-02) | Moved out of repo, capability online | Moved to `tile-proxy`; HF Space policy forbids `/proxy/*`, see [tile-rectify-system.md](Architecture/tile-rectify-system.md) |
 | News feed `cls` (CLS) | Upstream always 504 | Tab is empty; other 21 platforms work |
 | News / tile direct connection | Intermittently unreachable in CN | Main channel is `vpn.negiao.cn` proxy |
@@ -198,9 +198,9 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 
 | Version | Date | Summary |
 |---|---|---|
-| **V3.7.23** | 2026-12-05 | Tianditu MVT basemap expanded to 5 themes (one tile source, style switch); HF OAuth avatar relative-path fix; dev-only admin hint on the sign-in page; admin tabs scroll away again |
-| **V3.7.22** | 2026-12-02 | Docs overhaul (root/English README + linked docs corrections); project-wide emoji→Lucide sweep; weather icons as components; user-center visual refresh and dropdown clipping fix |
-| **V3.7.21** | 2026-12-01 | Five-level administrative divisions, single label-dispatch path, layer geometry metrics (area / length) |
+| **V3.7.28** | 2026-12-11 | Three tracks in one release: ① **online-presence hardening** — `touch_connection` wired into the SSE write path with server-write evidence split from client-heartbeat evidence (half-open connections become observable without weakening TTL eviction), online username lists removed from `/statistics/realtime` and the user center, `/presence/ping` throttled per identity+tab (1/5s), 4-hour session hard gate in the online SQL, plus `online_login` / `online_guest` split and a single identity source for DB counts; ② **tile download back on the main backend** — `/api/download/*` restored under `domains/tiles/download/` (local synthesis pipeline, not a proxy) with resolution/zoom dual mode and optional resampling, frontend base following `VITE_BACKEND_URL`; ③ **GeoTIFF↔PNG georef round-trip** — new `/api/georef/{estimate,export,restore}` and an in-app studio (select extent → export a coordinate-embedded PNG → edit externally → restore as GeoTIFF and auto-register in the TOC) with three quality tiers and per-subject rate limiting. The same batch fixes 14 defects including EPSG:3857 bbox quota under-estimation (always 1 tile), user-cancel reported as a network error, dead-code blob error parsing, single-band tiles aborting the whole task, and business response headers being unreadable cross-origin |
+| **V3.7.27** | 2026-12-10 | Quota system fixes: platform quota exhaustion now returns HTTP 402 (split from upstream 429), admin endpoints no longer consume quota, billing boundaries corrected, and pre-check + unified quota notices added |
+| **V3.7.26** | 2026-12-09 | Staged-batch unified code review closeout: API-key input switched to `new-password` with the draft value cleared on mount and an explicit `clear_personal_key` when saving without a key; admin quota now deducted at 9999, fixing a double-normalization bug that silently downgraded admin to registered, plus an admin card in the management panel |
 
 ---
 
@@ -269,6 +269,6 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) (GitHub Pages) | [Hugging Face](https://NEGIAO-WebGIS.hf.space) |
 
-<sub>V3.7.23 · in development · last updated 2026-12-05</sub>
+<sub>V3.7.28 · in development · last updated 2026-12-11</sub>
 
 </div>

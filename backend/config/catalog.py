@@ -226,7 +226,7 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "layer": "L1",
         "default": '',
         "secret": False,
-        "description": "瓦片下载节点基址（构建期 VITE_，空则回落本机后端）",
+        "description": "瓦片下载基址（构建期 VITE_，空则回落主后端 VITE_BACKEND_URL；V3.7.28 起下载回主后端，勿填旧节点）",
     },
     "VITE_TILE_PROXY_MODE": {
         "layer": "L1",
@@ -462,6 +462,18 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "default": 30,
         "secret": False,
         "description": "下载任务存活分钟数（从最后活动时间起算，管理员面板可调，写入 system_config）",
+    },
+    "GEOREF_RATE_LIMIT_MAX": {
+        "layer": "L1",
+        "default": 12,
+        "secret": False,
+        "description": "坐标往返 export/restore 每主体每窗口允许的请求次数（不扣配额，仅防刷；estimate 不计入）",
+    },
+    "GEOREF_RATE_LIMIT_WINDOW_SECONDS": {
+        "layer": "L1",
+        "default": 60,
+        "secret": False,
+        "description": "坐标往返请求节流的滑动窗口秒数",
     },
     "DOWNLOAD_TILES_PER_UNIT": {
         "layer": "L2",

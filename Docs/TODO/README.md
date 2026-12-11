@@ -42,6 +42,8 @@
 | `2026-12-01-layer-geometry-metrics-plan.md` | 🟢 已实施 | **图层几何属性计算**（面积/长度，L3）：TOC 右键触发，结果双写活要素与快照，贯通属性表 / 查询窗口 / 导出 | V3.7.21 已实施（OL 完整；Cesium 因矢量只读暂不开放，条件见方案 3.6） |
 | `2026-12-08-ui-primitives-plan.md` | 🟢 P0 已实施 | **UI 原语层建设**（L3，不引入组件库）：3 个行为 hook + `UiDialog` + `confirm()`，6 套确认框收敛为 1 套 | V3.7.24 已实施 P0（含 `CheckUiConventions.py` 棘轮门禁）；P1–P3（UiPopover / 原生 select 迁移 / 8 态补全）待排期 |
 | `2026-12-08-sidepanel-ui-alignment-plan.md` | 🟢 已实施 | **SidePanel 工具面板 UI 对齐**（L3）：`tool-panel-theme.css` 共享骨架 + 五面板迁移 | V3.7.24 已实施；实机复验（桌面 / 触屏头栏与字段对齐）待用户 |
+| `2026-12-11-download-backend-restore-enhance-plan.md` | 🟢 已实施 | **瓦片下载回归主后端 + 双模式增强**（L3）：`domains/tiles/download/` 恢复、`zoom` / `resample_to_target` 二选一、基址跟随 `VITE_BACKEND_URL` | V3.7.28 已实施；HF 侧是否开放 `/api/download/*` 待用户决策（`app.py` 无条件挂载，无开关） |
+| `2026-12-11-geotiff-ai-roundtrip-plan.md` | 🟢 已实施 | **GeoTIFF ↔ PNG 坐标往返**（L3）：`/api/georef/{estimate,export,restore}` + `GeorefStudio` 三段式向导，不扣配额、只做频率限制 | V3.7.28 已实施；实机全链路（导出 → 外部编辑 → 回注自动入 TOC）待用户验证 |
 | `2026-11-28-ogc-map-services-complete-plan.md` | 🟢 已实施 | **OGC 标准地图服务补齐**（WMS/WMTS/MVT/XYZ 全量方案，L3） | V3.7.17 批次已实施；本文为唯一现行方案 |
 | `2026-11-28-ogc-standard-map-services-alignment-plan.md` | 🔵 已被取代 | **OGC 标准地图服务对齐方案底稿**（L3） | 已由 complete-plan 取代，保留追溯；勿按本文「待批准」状态执行 |
 | `2026-11-08-per-model-terrain-clamp-plan.md` | 🟡 待批准 | 3D Tiles 与多模型 GLB 逐体按真实地形高程贴地引擎（L3 架构） | 待用户批准后施工 |
@@ -57,7 +59,7 @@
 | `tencent-building-import-plan.md` | 🟡 待批准 | 腾讯建筑白模抓取入库（**V3.6.37 自 Architecture 迁入**） | 未施工 |
 | `2026-10-25-tileset-large-area-terrain-fit-plan.md` | 🟡 待确认 | 3D Tiles 大面积地形贴合优化（**V3.6.37 自 Architecture 迁入**） | 未施工 |
 | `remote-service-sublayer-independent-layers-plan.md` | 🟡 待实施 | 在线服务子图层独立成层 + 统一排序 | 未施工 |
-| `plan-download-feature-git-marker.md` | ⏸ 搁置 | 底图下载代码位置标记 | 搁置理由：HF 禁第三方瓦片中转 + VPS 内存风险 |
+| `plan-download-feature-git-marker.md` | ⏸ 搁置 | 底图下载代码位置标记 | 搁置理由已失效：V3.7.28 起下载域已回归主仓（`domains/tiles/download/`），不再需要「标记代码位置」；本文件仅留作历史追溯 |
 | `backend-reorg-plan.md` | ⚠️ 待人工确认 | 后端包结构重构 | 状态行称「已批准逐步执行」，但方案目标中的 `backend/utils/` **不存在**；实际结构为 `api/core/services/config/tests/scripts`。需确认是「已按变体落地」还是「未完成」 |
 | `2026-10-17-landing-njnu-14-items-plan.md` | ⚠️ 待人工确认 | 南师大 14 条借鉴清单落地 LandingView | 无状态行；`LandingView.vue` 已 5379 行（基线 2930），疑似已实施但无日志佐证 |
 | `OverPassApiIntegration/` | 🔵 调研 | OverPass API 集成调研目录 | 非方案文件，保留 |

@@ -12,7 +12,7 @@ pinned: false
 # WebGIS Backend
 Powered by FastAPI and Docker.
 
-WebGIS 后端服务（FastAPI，Python 3.12），15 组 `/api/*` 路由。HF Space 政策禁止 `/proxy/*` 与 `/tiles/*`，故本仓**不含**通用代理、瓦片代理、GCJ-02 纠偏与底图下载服务——这些能力由独立仓 `tile-proxy`（`vpn.negiao.cn`）与远端下载节点（`gis.negiao.cn:8443`）承接。
+WebGIS 后端服务（FastAPI，Python 3.12），17 组 `/api/*` 路由。HF Space 政策禁止 `/proxy/*` 与 `/tiles/*` 中转，故本仓**不含**通用代理、瓦片代理与 GCJ-02 纠偏——这些能力由独立仓 `tile-proxy`（`vpn.negiao.cn`）承接。底图下载与坐标往返是**本地计算管线**（抓瓦片 → rasterio 本地合成 GeoTIFF，不做内容中转），V3.7.28 起已回归本仓 `domains/tiles/`。
 
 实际路由（据 2026-12-01 代码核对）：
 - 认证：`/api/auth/*`（邮箱、Google / GitHub / Hugging Face OAuth、游客签发与配额）
@@ -296,11 +296,10 @@ SUPABASE_KEY=your-anon-public-key
 AUTH_DB_PATH=/data/webgis_auth.db
 ```
 
-## 5–6. 已迁出本仓的能力（下载 / 纠偏）
+## 5–6. 能力归属（下载已回归本仓 / 纠偏已迁出）
 
-以下两项能力**已从本仓迁出**，原 API 文档不再适用，保留章节编号仅为历史追溯：
-
-- **在线底图下载（GeoTIFF）**：由远端节点 `gis.negiao.cn:8443` 承接，前端经 `VITE_DOWNLOAD_SERVICE_URL` 直连；本仓无 `/api/download/*` 路由。见 [download-service.md](../Docs/Architecture/download-service.md)。
+- **在线底图下载（GeoTIFF）**：V3.7.28 起 `/api/download/*` **已恢复本仓** `domains/tiles/download/`，由 `app.py` 无条件挂载（本地与 HF 同一份入口，故 HF 上该路由可达；本仓不含 `/proxy/*`、`/tiles/*` 中转）。支持指定分辨率 / 指定瓦片层级双模式、可选重采样与范围裁剪；前端基址跟随 `VITE_BACKEND_URL`（本地同源 vite proxy，线上 HF URL），`VITE_DOWNLOAD_SERVICE_URL` 留空。见 [download-service.md](../Docs/Architecture/download-service.md)。
+- **影像坐标往返**：`/api/georef/{estimate,export,restore}`（V3.7.28 新增）把框选底图导出为内嵌坐标的 PNG，外部 AI 编辑后无损回注 GeoTIFF。按用户决策**不扣下载配额**，仅按配额主体做 `GEOREF_RATE_LIMIT_*` 频率限制（`estimate` 不计入）。
 - **GCJ-02 / BD-09 瓦片纠偏**：由独立仓 `tile-proxy`（`vpn.negiao.cn/proxy/*`）承接；HF Space 政策禁止在本仓挂载 `/proxy/*`、`/tiles/*`。见 [tile-rectify-system.md](../Docs/Architecture/tile-rectify-system.md)。
 
 ---
