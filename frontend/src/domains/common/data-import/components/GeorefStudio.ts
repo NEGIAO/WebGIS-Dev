@@ -98,6 +98,8 @@ export class Instance {
     // ── 还原表单 ──
     public editedFile = ref<File | null>(null);
     public sidecarFile = ref<File | null>(null);
+    /** 当前 sidecar 是否来自本会话的导出自动回填（区别于用户手动选择） */
+    public sidecarAutoFilled = ref(false);
     public imageDragging = ref(false);
     public sidecarDragging = ref(false);
     public fileError = ref('');
@@ -190,6 +192,26 @@ export class Instance {
         // 使「留空」永远被判为已填写，后端生成的可读文件名（含底图名与尺寸）
         // 会被无意义地覆盖成 georef.png / georef.tif。
         return raw ? safeFileName(raw) : '';
+    });
+
+    /**
+     * 自动回填提示文案：带上本次导出的尺寸与地理范围。
+     *
+     * 只写「已自动带入」不够——用户若导出两次（换档位/改范围）后拿前一次的图回注，
+     * 侧栏里的元数据已属于另一次导出，范围不一致会静默错位。把 {w}×{h} 与 bbox
+     * 写在提示里，用户能一眼对照手里的图是否同一次导出。
+     */
+    public sidecarAutoHint = computed(() => {
+        const meta = this.exported.value?.meta;
+        if (!meta) return this.t('georef.sidecarAutoFilled');
+        const box = Array.isArray(meta.bbox_4326) && meta.bbox_4326.length === 4
+            ? meta.bbox_4326.map((value) => formatMetric(value, 4)).join(', ')
+            : '';
+        return this.t('georef.sidecarAutoFilled', {
+            w: meta.out_w,
+            h: meta.out_h,
+            box: box || '—',
+        });
     });
 
     public canExport = computed(() =>
@@ -354,6 +376,20 @@ export class Instance {
                 imageFilename: base,
                 metaFilename: base,
             };
+            // 把本次导出的坐标元数据直接回填进第 3 步的「坐标文件」输入。
+            // 外部平台重编码会清掉 PNG 内嵌 tEXt，而元数据本来就在内存里——
+            // 让用户先下载再手动选回来等于凭空多两步，且极易漏做（漏了就只能
+            // 靠用户补传 JSON，否则回注直接 400）。
+            // 只在「空位」或「上次也是自动回填」时覆盖：用户手动选过的文件代表
+            // 明确意图（可能就是要拿旧坐标回注新图），不能被一次导出悄悄替换。
+            if (!this.sidecarFile.value || this.sidecarAutoFilled.value) {
+                this.sidecarFile.value = new File(
+                    [this.exported.value.metaBlob],
+                    `${base}.georef.json`,
+                    { type: 'application/json' },
+                );
+                this.sidecarAutoFilled.value = true;
+            }
             triggerBrowserDownload(this.exported.value.pngBlob, `${base}.png`);
             this.message.success(this.t('georef.exportSuccess'));
         } catch (error) {
@@ -410,6 +446,8 @@ export class Instance {
                 return;
             }
             this.sidecarFile.value = file;
+            // 用户手动选择即接管自动回填的元数据，提示文案随之消失
+            this.sidecarAutoFilled.value = false;
         }
     }
 
@@ -481,6 +519,7 @@ export class Instance {
     /** 移除已选 sidecar 并重置隐藏 input。 */
     public removeSidecar = (): void => {
         this.sidecarFile.value = null;
+        this.sidecarAutoFilled.value = false;
         this.fileError.value = '';
         if (this.sidecarInput.value) this.sidecarInput.value.value = '';
     };

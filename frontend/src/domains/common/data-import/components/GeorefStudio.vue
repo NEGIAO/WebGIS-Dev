@@ -191,6 +191,7 @@
                             @click.stop
                         />
                     </div>
+                    <span v-if="sidecarAutoFilled" class="field-hint auto">{{ sidecarAutoHint }}</span>
                 </div>
                 <p v-if="fileError" class="field-hint warning mt-8">{{ fileError }}</p>
                 <div class="action-row mt-12">
@@ -311,6 +312,11 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    color: var(--brand-primary-dark);
+}
+
+/* 自动回填提示：用主色区分「系统已带入」与普通灰提示 */
+.field-hint.auto {
     color: var(--brand-primary-dark);
 }
 
