@@ -6,6 +6,72 @@
 
 ## 版本记录
 
+### V3.7.29 (2026-12-12) — 栅格背景透明（NoData）+ 坐标回注保留 PNG 透明通道 + 移动端图层面板修复 + 坐标文件自动回填（L2）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.29–V3.7.31，共 3 次迭代）统一归并为唯一版本 **V3.7.29**——HEAD 为 V3.7.28，本版即下一个正式修订号。过程日志保留原文件名与正文不改写，仅在文首补记归并说明作为追溯链；日志正文里出现的 V3.7.29–V3.7.31 均为当时的内部迭代号，**不代表已发布版本**（正式版本号一律以根 README 为准）。
+
+日志：[栅格 NoData 与回注透明保留](../LLM_record/26-12/2026-12-12/2026-12-12-raster-nodata-transparency.md) · [修复回注响应头遗留 nodata 读取](../LLM_record/26-12/2026-12-12/2026-12-12-fix-georef-restore-nodata-keyerror.md) · [三维接回文件 alpha 波段](../LLM_record/26-12/2026-12-12/2026-12-12-cesium-raster-alpha-band.md) · [修复三维忽略透明通道](../LLM_record/26-12/2026-12-12/2026-12-12-fix-cesium-ignore-raster-alpha.md) · [移动端面板溢出修复](../LLM_record/26-12/2026-12-11/2026-12-11-fix-mobile-layer-panel-overflow.md) · [坐标文件自动回填](../LLM_record/26-12/2026-12-11/2026-12-11-georef-sidecar-autofill.md) · [本批归并与 Code Review](../LLM_record/26-12/2026-12-12/2026-12-12-v3730-batch-consolidation-and-review.md) · [暂存区 Code Review 与 V3.7.29 归并](../LLM_record/26-12/2026-12-12/2026-12-12-v3729-staged-code-review.md) · [暂存区 Code Review：全黑与 NoData 解析修复](../LLM_record/26-12/2026-12-12/2026-12-12-raster-nodata-code-review-fixes.md)
+
+#### 一、栅格背景透明（NoData）与坐标回注透明保留
+
+1. **症状**：导入的 TIF 里 `0` / `255` 这类背景值被当成正常像素渲染成黑/白实心块；系统没有任何入口把某个值声明为背景。坐标往返更严重——AI 输出的透明底 PNG 回注后，alpha 被合成到白底，透明区直接变成一块白斑，且无法还原。
+2. **根因（渲染侧）**：单波段路径本来就有 NoData 掩膜（`style.color` 的 `case` 分支），但**多波段完全没有**：`convertToRGB: 'auto'` + 无 `style` 时由 OL 默认着色器直通 RGB，既不看 GDAL NoData，也没有用户可改的入口。更隐蔽的是：一旦给多波段补上显式 `style`，OL 自动挂接的 alpha 通道（`color.a = getBandValue(nodataBandIndex)`）就会失效——两件事必须同时做对，否则「设了 NoData 但透明没了」。
+3. **根因（回注侧）**：`restore_geotiff()` 里 `canvas.paste(rgba, mask=rgba.getchannel("A"))` 把 alpha 合成到白底，只写 3 波段 RGB。透明信息在第一步就被丢弃，之后无论前端怎么渲染都救不回来。
+4. **新增右键菜单**：TOC 图层右键 → 「背景透明（NoData）」，菜单内嵌输入（支持单值 / 多值 / 连续区间，见第 16 条；含 `0` / `255` 两个常用值一键试、留空=清除）。只在栅格图层出现（`actions.nodata`），改完立即重算渲染并回写 TOC 显示当前规格。
+5. **多波段统一 `normalize: false` + 显式颜色缩放（「整幅全黑」的根因修正）**：第一版用自定义 `style.color` 表达透明度，实机导入后整幅全黑。根因是**归一化口径不一致**——`normalize: true` 下 OL 把 tile 数据写成 `Uint8Array`，`['band', n]` 返回的是**已归一化的 0~1**，而样式又按 0~255 口径写 `['/', ['band', n], 255]`，结果恒约 0.002 → 黑。现改为：source 一律 `normalize: false`（`['band', n]` 拿到原始值，NoData 比较是精确整数比较），颜色缩放由 `resolveBandBounds()` 按数据类型值域（uint8 → 0~255、int16 → -32768~32767、float → 0~1）在表达式里显式完成。代价是单/多波段都必须给显式 style（OL 默认 style 在原始值域下会溢出成白/黑），换来的是「一个值域口径」贯穿 NoData 判定与颜色渲染。
+6. **多波段掩膜语义是「所有数据波段同时命中」**：逐波段求「是否命中规格」，再取 `all`。用「任一命中」会把纯红像素（G=B=0）整片判成背景——这是这类功能最典型的视觉事故。
+7. **回注改为 4 波段 RGBA**：只要 PNG 有 alpha 且**确有**非不透明像元，就写 `count=4` + `photometric=RGB` + `ALPHA=YES`（GDAL 把第 4 波段登记为 `ColorInterp.alpha`），并保留 0~255 的真实 alpha 值；alpha 全 255 时仍写 3 波段（不给普通照片白付 25% 体积）。**不写 GDAL 内部 mask**：GTiff 的内部 mask 会被压成 1 bit，半透明软边缘会被削平成 0/255，而 alpha 波段能保住原值。
+8. **为什么这样就够**：OL 的 `GeoTIFFSource` 在「4 波段 + 无 mask」时 `bandCount=4`、`nodataBandIndex` 未定义，纹理按 `gl.RGBA` 上传，默认 style 直接用第 4 通道做 alpha 合成——透明区导入后仍然是透明，且软边缘不被削平。已用 geotiff.js 实测回读：`spp=4`、`ExtraSamples=[2]`、`PhotometricInterpretation=2`、无 nodata。
+9. **配套**：新增响应头 `X-Georef-Alpha-Preserved`（并加入 CORS `expose_headers`，否则跨源下前端读到 `null`，属静默降级）；面板据此显示「已识别透明背景」提示。非地理参考栅格改 NoData 时重绘预览并整体换 `ImageStatic` 源（OL 的 `ImageStatic` 没有 `setUrl`）。
+10. **顺带修掉的隐患**：① `buildRgbaFromBands` 的分块渲染进度文案引用了不存在的 `name`（>400 万像素的非地理参考图一进分块就抛 `ReferenceError`）；② 采样器闭包捕获创建期的 NoData 值，改值后点选仍报旧值——改为读取可变容器。
+11. **实机反馈修正——「导入后什么都没有」**：Gemini 这类平台被要求「框选要素并上色」时，产物常是**透明画布 + 只在被标注要素处不透明**的 PNG（实测样例 96.8% 像元 `alpha=0`，只剩几条深绿水系）。忠实保留 alpha 的结果就是「地图上几乎什么都没有」。新增 `evaluateAlphaLayout()`：透明占比 ≥90% **且**透明区 RGB 仍有影像内容（亮度标准差 ≥6，纯色衬底不算）时，**默认按 RGB 显示**并弹一条可关闭的说明提示（附一键改回的路径）；同时右键菜单新增「忽略透明通道（按 RGB 显示）」勾选项与「96.8% 透明」提示，用户可随时来回切换。**该默认值已回退**——实机验证自动忽略会把透明区底下那层低对比度灰层整幅揭开，反而更奇怪，现一律默认按文件 alpha 显示（详见第 15 条末段）。检测只对 ≤500 万像元的影像做（AI 回注产物长边 ≤2048，而 geotiff.js 的 `width/height` 重采样会先全量解码，不能对两万见方的正射影像开这个口子）。
+12. **验证**：`vue-tsc --noEmit` 0 错误、`eslint` 0 问题；新增前端单测 13 例（source 选项形状 + 单波段色带掩膜 + 退化产物判定，`npx vitest run tests/raster`）与后端回归 6 例（`pytest tests/test_georef_restore_alpha.py`，覆盖透明/不透明/RGB/半透明/透明像素 RGB 不被改写/路由响应头契约）全部通过；结构树 / 域依赖 / 范式 / 配置登记 / UI 约定（色值 976↓）/ 版本一致性全绿。
+13. **修复回注 500（同批收尾）**：路由层仍按上一版 nodata 方案读 `result["nodata"]`，而引擎改为只返回 `alpha_preserved` / `transparent_ratio` / `band_count`，导致 GeoTIFF 明明写成功却在组装响应头时抛 `KeyError: 'nodata'`、HTTP 500。删除该遗留响应头块并修正 alpha 注释（第 4 波段是 GDAL alpha，不是 1-bit 内部 mask），透明底回注恢复 200 且 `X-Georef-Alpha-Preserved` 可被前端读取；新增 HTTP 层回归 1 例，`pytest tests/test_georef_restore_alpha.py` 6/6 通过（含原引擎 5 例）。
+14. **三维接回文件 alpha 波段（同批收尾）**：Cesium 侧 `renderGeoTiffToCanvas()` 此前只取前 3 个样本作颜色、alpha 恒为 255，回注产物在 3D 里透明区会退化成实心色块。新增 `readAlphaBandIndex()`（`ExtraSamples` 含 1/2 且波段数为 4 或 2）与 `applyAlphaBandToImageData()`，alpha 原样取自文件波段；NoData 判定同步改为**只比数据波段**（alpha 不参与「全部波段都等于」），与二维口径一致。附带修正：geotiff.js 的 `fileDirectory` 字段是延迟解析的，直接属性访问恒为 `undefined`，原光度解释读取使「调色板 / CMYK / YCbCr 走 `readRGB()`」分支永不命中，改为 `getValue()`。新增 12 例单测（`npx vitest run tests/raster` 共 23 passed）。
+15. **修复三维「忽略透明通道」勾选态（同批收尾）**：三维虽已能读文件 alpha，但 `ignoreAlpha` 整条链缺失——`CesiumLayerRecord` / TOC 节点无 `rasterAlphaBand` 与 `ignoreRasterAlpha` 字段（菜单 `v-if="item.alphaBand"` 恒 false），`cesiumTocActions` 丢弃 `ignoreAlpha`，`renderGeoTiffToCanvas()` 也没有忽略开关。补齐字段透传（store → adapter → dataImport → renderer）并把勾选态写回 record 触发 TOC 刷新；忽略时 alpha 恒 255，但 NoData 仍只比数据波段（新增 `nodataBandCount` 形参，避免 alpha 被重新算进「全波段同值」）。三维默认仍忠实保留透明度，是否忽略由用户主动勾选。**同批另修二维最后一公里**：`useMapBootstrap` 注册到 Action Router 的 `setUserLayerNodata` 包装此前只解构 `layerId` / `nodataValue`，把 `ignoreAlpha` 丢掉，导致二维菜单同样点了不取消；现与三参契约对齐。**实机图反馈后追加**：取消二维「透明占比 ≥90% 且透明区 RGB 有内容 → 自动忽略 alpha」的默认值，二维/非地理参考两条路径一律默认忠实按文件 alpha 显示；该信号只保留为提示，用户想看 RGB 底图再主动勾选——此前自动忽略会把 AI 产物透明区底下保存的灰色原影像整幅揭开，出现灰底与灰白毛边。**最终按用户要求删净提示**：移除 `sampleAlphaLayout()` / `evaluateAlphaLayout()` 在两条导入链路的调用与透明占比警告，正常读取 alpha 不再弹「96.8% 透明」提示。
+16. **最终形态（按用户口径收敛）**：用户明确「有透明波段就自动读取；没有的话就指定 NoData 值」，据此把方案收敛为两条规则——① **有 alpha 波段自动按 alpha 显示**，不需要任何开关；② **没有 alpha 才用 NoData**，且 NoData 输入升级为**规格文本**：单值 `5`、多值 `0,255`、连续区间 `0-10`（`~` / `..` 同义）、可混写 `0,255,100-120`。规格由 `parseNodataSpec()` 统一解析（负数区间 `-10--5` 不会被拆成两个单值；非法写法**报错而非静默丢弃**），匹配由 `nodataSpecMatchesAll()` 保证「所有数据波段都命中」。配套**删除「忽略透明通道」整条链路**（菜单勾选项、`ignoreAlpha` 参数、`bands` 裁剪、二维/三维字段透传），因为该开关在「有 alpha 自动读」之后没有任何使用场景。改 NoData 现在**只换 style**：不重建 source、不重载瓦片、无并发重入，输入即所见。`vue-tsc --noEmit` 0 错误、改动文件 eslint 0 问题；`vitest run tests/raster` 44 passed、`vitest run` 全量 81 passed。
+17. **暂存区 Code Review 修复（本版收尾，不 +1 修订号）**：按 §0 优先级 1（本批已由用户明确指令归并为唯一版本 V3.7.29），本次修复并入本条目不新开版本。
+    ① **阻断级：三/四波段 TIF 整幅全黑**。`buildMultibandColorExpression()` 把颜色缩放到 0~1 后传给 `['color', r, g, b, a]`，而 OL 编译 GLSL 时会把 r/g/b **再除以 255**（`vec4(r / 255.0, …)`，alpha 不除）→ 8 位值 169 变成 169/255/255 ≈ 0.0026 → 量化后为 0。修复：缩放目标改为 **0~255**，编译后每个通道只除一次（单波段色带用的是 0~255 字面量，故一直正常，与实机现象吻合）。
+    ② **`parseNodataSpec()` 拒绝指数写法**：GDAL 把 float32 NoData 写成 `-3.4028234663852886e+38`，number 经 `String()` 往返必然指数化，早期正则一律报错 → 调用方丢弃规格 → float 影像「声明了 NoData 却没生效」。单值正则已扩展（区间仍不支持指数，避免与「两个单值」歧义）。
+    ③ **二维 `GDAL_NODATA` 截尾**：`getGDALNoData()` 无条件截掉最后一个字符（`-9999` → `-999`）。读取器下沉到 `@common/data-import/rasterUtils` 并二维/三维共用。
+    ④ **不可表达字面量显式化**：`|v| ≥ 1e21` 的字面量在 JS 里必然是指数写法，写进 style 会让着色器编译失败（整幅消失），故只能跳过；原注释谎称「source 级掩膜仍生效」而该机制已删。现改为导入期 `console.warn`、改值期直接抛 `NODATA_APPLY_FAILED`，根治方案记 TODO **P0-6**（改回 source 级 `nodata`）。
+    验证：新增 GLSL 编译断言 3 例（直接调 OL `buildExpression` 断言「每通道只除一次」）+ `readGdalNoData` 4 例 + 指数写法用例；`vitest run tests/raster` **53 passed**、`vitest run` **84 passed**、`vue-tsc --noEmit` 0 错误、`pytest tests/test_georef_restore_alpha.py` 8 passed、六项门禁全绿。
+
+#### 二、移动端图层面板修复
+
+1. **根因**：窄屏（`max-width:768px` 或 `pointer:coarse`）下 `.layer-switcher` 用**固定 `height: calc(...)` = 125px** 把三行压平。搜索出结果后 `LocationSearch` 插入结果列表（`max-height:210px`）+ 扣费条 + 分页，内容约 330px；`flex` 子项的 `min-height:auto` 不允许收缩到内容以下，`.main-row`（`flex:1; min-height:0`）被压到 0，于是**分页与工具行溢出到面板背景之外**。面板没有 `overflow:hidden`，两者直接画在地图上——工具行本身只有 `rgba(255,255,255,.12)` 的浅色蒙层，离开深色底就成了「透明」。
+2. **修复**：`height` → **`min-height`**。三行 + 间距 + 内距之和恰好等于 125px，故常态外观逐像素不变，有结果时自然长高；`.is-collapsed` 补 `min-height: 0`（否则折叠胶囊被托到 125px）。V3.7.25 的令牌体系保留，`height:auto` 的 `:has()` 兜底规则保留为显式声明。
+3. **面板不出屏**：`LocationSearch` 新增触屏媒体查询，结果列表 `max-height: min(210px, 32vh)`；否则长列表会把面板顶出屏幕下沿（横屏 `max-height:500px` 也命中同一档）。
+4. **顺带修对比度**：分页页码默认 `#4f6157`（为浅底设计），而本组件只在深绿面板里使用，实测几乎读不出——由宿主 `.layer-switcher :deep(.page-text)` 改为 `rgba(255,255,255,.86)`，不动子组件默认值。分页按钮同时补到 ≥40px 触屏目标（原约 26px 高）。
+5. **验证**：用最小复现页（复刻面板 CSS + 390×844 移动视口）在 Chrome 中前后截图对比——修复前面板背景在扣费条处截断、结果列表/分页/工具行悬在地图条纹上；修复后三者全部落在连续深色面板内，页码清晰可读。`vue-tsc` 0 错误、`eslint` 0 问题、UI 约定门禁色值仍 976↓、版本一致性恢复通过。
+#### 三、坐标文件自动回填
+
+1. **导出即回填**：`exportPng()` 成功后，把本次导出的 `.georef.json` 以 `File` 形式写入第 3 步的「坐标文件」输入，用户不再需要「下载 sidecar → 再手动选回来」两步。元数据本来就在内存里（`metadataToBlob` 的产物），此前却要求用户先落盘再上传，属纯流程冗余；而外部平台重编码会清掉 PNG 内嵌 `tEXt`，漏做这一步会直接让回注 400。
+2. **覆盖策略**：仅在「空位」或「上次也是自动回填」时覆盖。用户手动选过的文件代表明确意图（例如要拿旧坐标回注新图），不能被一次导出悄悄替换；移除文件或手动重选即清除「自动」状态与提示。
+3. **防静默错位**：自动回填的提示文案带上本次导出的 `{w}×{h}` 与 WGS84 范围。若用户导出两次（换档位或改框选）后拿前一次的图回注，侧栏元数据已属于另一次导出，范围不一致会造成静默错位——把尺寸与 bbox 写进提示即可一眼对照。
+4. **文案**：新增 `georef.sidecarAutoFilled`（中英，带 `{w}`/`{h}`/`{box}` 占位符）；`sidecarHint` 由「请同时保存此文件，还原时可补传」改为「本次会话已自动带入，仅刷新页面/换设备时才需下载补传」，与新行为一致。
+5. **验证**：`vue-tsc --noEmit` 0 错误、`eslint` 0 问题、`georef.*` 中英键 50/50 对齐（无缺键/多余键）、结构树 800/800 / 配置登记 164 key / 域依赖 0 / 范式 76 / UI 约定（色值 976↓）/ 版本一致性全绿。
+
+#### 四、本批 Code Review 修复与归并收尾（V3.7.29）
+
+1. **NoData 失败不再静默**：统一动作路由新增 `dispatchLayerActionAsync(action) → { handled, result, error }`——同步版只回答「是否被消费」，异步处理器的结果与 rejection 都被压进 `lastDispatchError` + `console.warn`，调用方无从判断。`handleSetLayerNodata` 改用它，`result.success === false` 或未消费时 `message.error`（`NODATA_INVALID` / `NODATA_APPLY_FAILED` / `NOT_RASTER` / `LAYER_NOT_FOUND` 全部有提示），不再出现「点了没反应也不报错」。
+2. **非法 NoData 输入不再静默清除**：分发层原先把非有限数值兜底成 `null`（null = 清除），会把用户已调好的背景值悄悄抹掉；现在改为 `message.warning` + 终止。菜单输入框同步由 `type="number" step="any"` 改为 `type="text" inputmode="decimal"`——`number` 输入框会先把非法文本清空，用户只会看到「值被清掉了」；触屏档的输入框 / 应用按钮 / 常用值胶囊 / 勾选行统一补到 ≥40px。
+3. **2 波段（LA / 双波段数据）预览拉伸区间修正**：`buildRgbaFromBands` 在非 RGB 时三通道都取第 1 波段，但 G/B 用了**第 2 波段**的 min/max 做拉伸，灰度被按另一个波段（可能是 alpha）的量级重映射 → 颜色整体跑偏；现改为非 RGB 时三通道统一用第 1 波段自己的统计。
+4. **回注接口不再回显内部异常文本**：导出 / 回注两处 500 由 `detail=f"...：{str(exc)[:120]}"` 改为通用文案 + `logger.exception`；`Image.open` 的异常不再拼进 `ValueError`。尺寸校验同时**前置到解码之前**（`Image.open` 只读文件头，像素尚未进内存），`DecompressionBombError` 单独报错，`MemoryError` / `KeyboardInterrupt` 不再被降级成业务错误；回读校验新增「波段数一致」与「第 4 波段已登记为 alpha」两条断言。
+5. **三维 NoData 的重入与失败一致性**：新增 `rasterNoData.ts`——per-id 重入令牌（连点只让最后一次落地）、await 前取好图层句柄、await 后校验「令牌未过期 / 记录未销档 / 图层仍在 `imageryLayers` 内」、整段 try/catch + `finally` 回收未被接管的 Blob URL（防泄漏）；`cesiumLayers.setNoData` 改 async，**只有 adapter 返回 `true` 才回写** `nodataValue` / `ignoreRasterAlpha`；`geoTiffUtils.ts` 补 LA（`spp===2` 且文件带 alpha）分支，灰度 + alpha 不套高程色带。
+6. **移动端分页不再溢出**：`LocationSearch.vue` 的 `.pagination` 补 `flex-wrap: wrap`——面板在窄屏下会收缩，不换行时三个子项会被挤到容器外。
+7. **验证**（归并后的最终状态）：`vue-tsc --noEmit` exit 0；`eslint src tests` exit 0；`npx vitest run` **10 files / 81 passed**（`tests/raster` 44 例）；后端 `pytest tests/test_georef_restore_alpha.py tests/test_georef_throttle.py tests/test_cors_middleware.py` **19 passed**；版本一致性 OK V3.7.29 / 结构树 801=801 / 配置登记 164 key / 域依赖 0 / 范式 76 / UI 约定（84·19·63·976 全部持平或低于基线）全绿；平台红线 §11.2 自查仅命中已知假阳性（`xray` → 体积云 `maxRayDistance`），`deploy/.env` 生产基线未被触碰。
+8. **两条链路的收尾合并**：本会话（review/加固）与并行会话（二维渲染重构）最终收敛到同一套口径，收尾时完成三件事——① **三维侧同步删除 `ignoreAlpha`**：`cesiumTocActions` / `useCesiumLayerAdapter` / `cesiumLayers` / `cesiumLayerNodeBuilder` / `rasterNoData` / `geoTiffUtils` 全链路清空，`renderGeoTiffToCanvas(image, nodataSpec)` 只收规格；② **三维 NoData 支持多值/区间**：原实现 `Number(nodataValue)` 会把 `0,255` 判成非法并静默拒绝，现改为 `parseNodataSpec` + `nodataSpecMatchesAll`，`geoTiffUtils` 的 4 处 `isNoDataValue` 全部换掉；③ **测试同步**：`tests/raster/rasterNodataStyle.test.ts` 与 `cesiumRasterAlpha.test.ts` 改断言到新契约（`setNoData(id, '0,255')`、`specOf()` 辅助），`tests/raster` 44 例全绿。侧发现（非地理参考预览未接入 LA alpha、`/estimate` 与 `_read_embedded_metadata` 仍回显异常片段、`rasterAlphaBand` 在二维已无消费方）已记入 [bugfix-optimization-plan.md](../TODO/bugfix-optimization-plan.md)。
+
+#### 五、遗留 Bug 修复（本版收尾，按用户要求把侧发现全部落地，不 +1 修订号）
+
+1. **P0-6 float32 影像 NoData 静默失效**：OL 的 `numberToGlsl` 只对不含 `.` 的字符串追加 `.0`，故 `1e-7` 会被拼成非法 GLSL `1e-7.0`，但 `-3.4028234663852886e+38` 尾数带 `.` 会原样输出、是合法 GLSL 字面量。旧 `isGlslSafeNumber` 用 `/e/i` 一刀切，误杀 float32 哨兵 → 二维 float 影像声明的 NoData 完全无效。判据改为与 OL 一致，哨兵现在生成「所有数据波段都命中」掩膜；新增 GLSL 编译断言验证字面量可编译。
+2. **非地理参考预览忽略 LA（2 波段）alpha**：alpha 判据下沉为 `rasterUtils.detectAlphaBandIndex` SSOT（ExtraSamples 1/2 且波段数 4/2，不按波段数猜）；Worker 透传 `alphaBandIndex`，小文件 / Worker 两条路径都算出 alpha 统计并传给 `buildRgbaFromBands`；RGB+NIR 四波段无 alpha 时不再把 NIR 当透明度。新增 6 例判据单测。
+3. **后端两处异常回显**：`_read_embedded_metadata` 的 PIL 解码异常、`/estimate` 的兜底异常不再拼进响应 detail，统一改通用文案 + `logger.exception`；新增 HTTP 层回归 1 例锁定内部路径不泄露。
+4. **三维 NoData 异步时序**：`cesiumTocActions` 的 `set-layer-nodata` 分支改为 `void Promise.resolve(...).catch(...)` 消费异步结果，消除未处理 rejection（分发器保持同步 boolean 契约）。
+5. **死字段与测试补齐**：删除三维侧只写不读的 `rasterAlphaBand`（5 处，全仓 0 命中）；把重入令牌 / Blob 回收抽成纯函数 `createNoDataRunGuard` / `shouldRevokeBlobUrl` 并补 3 例单测；修正 `rasterLayerFactory` 悬空且过时的 JSDoc。
+6. **验证**：`vue-tsc --noEmit` 0 错误；改动文件 eslint 0 问题；`vitest run` **10 files / 100 passed**（`tests/raster` 63 例）；后端 `pytest tests/test_georef_restore_alpha.py` **9 passed**；版本一致性 OK V3.7.29 / 结构树 801=801 / 配置 164 key / 域依赖 0 / 范式 76 / UI 约定全绿；平台红线 §11.2 自查禁项 0 命中、生产基线未被触碰。
+
 ### V3.7.28 (2026-12-11) — 在线人数统计加固 + 瓦片下载回主后端 + GeoTIFF ↔ PNG 坐标往返（L2/L3）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.28–V3.7.37，共 10 次迭代）统一归并为唯一版本 **V3.7.28**——HEAD 为 V3.7.27，本版即下一个正式修订号。10 篇过程日志保留原文件名与正文不改写，仅作追溯链；日志正文里出现的 V3.7.29–V3.7.37 均为当时的内部迭代号，**不代表已发布版本**（历史批次 V3.7.20 / V3.7.24 同样借用过这两个号段作内部编号，正式版本号一律以根 README 为准）。

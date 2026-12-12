@@ -497,11 +497,14 @@ app.add_middleware(
     #   的后端可读文件名，读不到就只能回落到前端自拼名；
     # - X-Georef-Aspect-Warning / -Downscaled-Warning：回注后的构图/降采样告警，
     #   读不到则「AI 改了宽高比」「像素被降采样」两个安全提示永不出现；
+    # - X-Georef-Alpha-Preserved：透明底 PNG 是否已按 RGBA 写回（V3.7.29），
+    #   读不到则「透明背景已保留」提示不出现，用户无法判断白底是回注丢的还是渲染丢的；
     # - Retry-After：429 节流的建议等待秒数（额度/坐标往返节流）。
     expose_headers=[
         "Content-Disposition",
         "X-Georef-Aspect-Warning",
         "X-Georef-Downscaled-Warning",
+        "X-Georef-Alpha-Preserved",
         "Retry-After",
     ],
 )

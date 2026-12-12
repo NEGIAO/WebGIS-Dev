@@ -98,6 +98,9 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
         // 二者都由 CesiumContainer 的导入投影写入，节点构建不再关心类型差异
         baseHeight: supportsOffset && Number.isFinite(record.baseHeight) ? record.baseHeight : 0,
         materialMode: record.materialMode ?? undefined,
+        // 栅格背景透明（NoData）：菜单内嵌输入框要显示当前规格文本与波段数
+        nodataValue: String(record.nodataValue ?? '').trim() || null,
+        rasterBandCount: Number(record.rasterBandCount) || 0,
         actions: {
             // 属性表：矢量类可读 entity.properties（只读表格 + 行定位）
             attribute: vector,
@@ -143,6 +146,8 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
             reposition: isGltf,
             // TIF 独有：拉伸
             stretchHeight: isTif,
+            // TIF 独有：背景透明（NoData）
+            nodata: isTif,
         },
     };
 }

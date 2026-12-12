@@ -393,6 +393,18 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
         parentId: standardItem?.parentId || null,
         draggable: group === 'upload',
         droppable: group === 'upload',
+        /**
+         * 栅格 NoData（背景透明）规格文本。
+         *
+         * 取值来源是 standardTocItem.metadata：图层记录本身不随 user-layers-change
+         * 出站（emitUserLayersChange 只带白名单字段），而 standard item 的 metadata
+         * 会整体透传，故写在这里才能在 TOC 侧读到「当前值」。
+         *
+         * 注意是**字符串**（`0` / `0,255` / `0-10`）：早先按 `Number.isFinite` 过滤，
+         * 多值/区间规格会被判成非法 → 菜单输入框恒为空，看起来像「没设置过」。
+         */
+        nodataValue: String(standardItem?.metadata?.nodataValue ?? '').trim() || null,
+        rasterBandCount: Number(standardItem?.metadata?.rasterBandCount) || 0,
         actions: {
             attribute: capabilities.attribute !== false && hasAttributeFeatures(layer),
             // 几何量算：面算面积、线算长度；结果写入要素属性，属性表/识别面板/导出共用
@@ -425,6 +437,8 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
                 poiid,
             },
             zoom: capabilities.zoom !== false,
+            // 栅格背景透明：仅栅格图层开放（矢量无 NoData 语义）
+            nodata: isRasterLayer(layer),
             // 导入到 3D：非栅格图层开放（经 GeoJSON 序列化投递 Cesium，自带属性与拔高）
             importTo3D: !isRasterLayer(layer),
             remove: capabilities.remove !== false,

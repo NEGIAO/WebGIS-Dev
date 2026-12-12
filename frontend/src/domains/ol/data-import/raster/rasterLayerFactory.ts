@@ -3,9 +3,22 @@
  *
  * 只处理「有坐标参考的 GeoTIFF → WebGLTileLayer」：元数据探测、波段合成、
  * 单波段拉伸、图层树登记；无坐标参考的情况交给 nonGeorefTiffLayer 兜底。
+ *
+ * 透明（NoData）统一由 style 掩膜表达，单波段与多波段都给显式 style：
+ * - source 设 `normalize: false`，`['band', n]` 拿到的是**原始值**（float 纹理直通），
+ *   NoData 比较因此是精确的原始值比较，与位深无关；
+ * - **`['color', r, g, b, a]` 的 r/g/b 是 0~255 口径**：OL 编译成 GLSL 时会再除以 255
+ *   （`ol/expr/gpu.js` → `vec4(r / 255.0, g / 255.0, b / 255.0, a)`），alpha 不做除法。
+ *   所以颜色缩放必须落在 0~255；按 0~1 传入会被二次归一化，整幅压成黑色
+ *   （V3.7.31 三波段 / 四波段全黑事故的根因）；
+ * - 「忽略透明通道」用 `bands` 只读数据波段实现：纹理没有 alpha 通道即不透明。
+ *
+ * 单波段的 style 负责色带、越界与 NoData 掩膜：只有尾数无小数点的指数写法
+ * （`1e-7`）会被 numberToGlsl 拼成非法 GLSL 而跳过；float32 哨兵
+ * `-3.4028234663852886e+38` 尾数带小数点，原样输出为合法 GLSL，可精确掩膜。
  */
 
-import { detectDataRange } from '@common/data-import/rasterUtils';
+import { detectAlphaBandIndex, detectDataRange, parseNodataSpec, readGdalNoData, type NodataSpec } from '@common/data-import/rasterUtils';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 
 /** 地图 fit 动画持续时间（毫秒） */
@@ -16,6 +29,16 @@ const FIT_PADDING = [50, 50, 50, 50];
 
 /** 地图 fit 动画最大缩放级别 */
 const FIT_MAX_ZOOM = 18;
+
+/** 单波段渲染色带：低 → 中 → 高 */
+const SINGLE_BAND_COLORS = [
+    ['color', 32, 164, 72, 1],
+    ['color', 254, 224, 139, 1],
+    ['color', 215, 25, 28, 1],
+];
+
+/** 完全透明色（掩膜用） */
+const TRANSPARENT_COLOR = ['color', 0, 0, 0, 0];
 
 export interface RasterLayerFactoryDeps {
     mapInstance: { value: any };
@@ -32,6 +55,8 @@ export interface RasterLayerFactoryDeps {
     getGeoTIFFSourceCtor: () => Promise<any>;
     createGeoTiffSampler: (...args: any[]) => any;
     projectExtentToMapView: (...args: any[]) => any;
+    /** 提示通道：透明画布产物的兜底提示需要主动告知用户 */
+    message?: any;
 }
 
 export interface CreateManagedRasterLayerParams {
@@ -43,6 +68,264 @@ export interface CreateManagedRasterLayerParams {
     fitView?: boolean;
     packet?: any;
     file?: File | null;
+}
+
+/**
+ * 该数字能否安全写成 GLSL 浮点字面量（OL `numberToGlsl`：`s.includes('.') ? s : s + '.0'`）。
+ *
+ * - `1e-7` / `1e+21`：尾数无小数点，`String()` 含 e 且无 '.' → 被拼成 `1e-7.0` → 非法 GLSL；
+ * - `-3.4028234663852886e+38`（float32 哨兵）、`1.5e-7`：尾数带小数点 → 原样输出，
+ *   GLSL ES 3.00 支持 `e±nn` 指数字面量 → **安全**，可精确比较。
+ *
+ * 早期用 `/e/i.test()` 一刀切，把合法的 float32 哨兵也判为不可表达 →
+ * 二维 float 影像声明的 NoData 静默失效（P0-6 根因）。
+ */
+function isGlslSafeNumber(value: number): boolean {
+    if (!Number.isFinite(value)) return false;
+    const s = String(value);
+    return s.includes('.') || !/[eE]/.test(s);
+}
+
+/** 拉伸边界等派生值：不可安全表示时收敛到合法量级，绝不让着色器编译失败 */
+function glslSafeBound(value: number, fallback: number): number {
+    if (!Number.isFinite(value)) return fallback;
+    if (isGlslSafeNumber(value)) return value;
+    return Math.abs(value) < 1e-6 ? 0 : Math.sign(value) * 1e20;
+}
+
+/**
+ * 探测文件自带的 alpha 波段号（1-based）。
+ *
+ * 判据收敛到 rasterUtils.detectAlphaBandIndex（SSOT）：OL 受管链路、非地理参考
+ * 兜底链路与 Worker 共用同一口径。不能只按波段数猜——4 波段也可能是 RGB + NIR
+ * 多光谱，把 NIR 当 alpha 会让整幅按近红外亮度变透明。
+ *
+ * @param firstImage geotiff.js 的 GeoTIFFImage
+ * @param bandCount 文件波段数
+ * @returns alpha 波段号；无内嵌 alpha 时返回 null
+ */
+export function detectFileAlphaBand(firstImage: any, bandCount: number): number | null {
+    return detectAlphaBandIndex(firstImage, bandCount);
+}
+
+/**
+ * 按 GeoTIFF 的数据类型推断显示值域（用于把原始值缩放到 0~1）。
+ *
+ * `normalize: false` 之后颜色缩放要自己做，这里用**数据类型值域**而不是逐波段统计：
+ * 与 OL 原先 `normalize` 的兜底口径一致，且不需要额外读一遍像素。
+ * float 数据取 0~1（反射率惯例）——OL 的 1.2e-38 / 3.4e38 会让浮点影像直接变黑。
+ *
+ * @param image geotiff.js 的 GeoTIFFImage
+ * @returns `{ min, max }`
+ */
+export function resolveBandBounds(image: any): { min: number; max: number } {
+    let sampleFormat: number;
+    let bits: number;
+    try {
+        const formats = image?.getSampleFormat?.();
+        sampleFormat = Array.isArray(formats) ? Number(formats[0]) : Number(formats ?? 1);
+        const bitsPerSample = image?.getBitsPerSample?.();
+        bits = Array.isArray(bitsPerSample) ? Number(bitsPerSample[0]) : Number(bitsPerSample ?? 8);
+    } catch {
+        sampleFormat = 1;
+        bits = 8;
+    }
+    if (!Number.isFinite(bits) || bits <= 0) bits = 8;
+    if (!Number.isFinite(sampleFormat)) sampleFormat = 1;
+    // 3 = IEEE float
+    if (sampleFormat === 3) return { min: 0, max: 1 };
+    const span = 2 ** Math.min(bits, 32);
+    // 2 = 有符号整数
+    if (sampleFormat === 2) return { min: -span / 2, max: span / 2 - 1 };
+    return { min: 0, max: span - 1 };
+}
+
+/**
+ * 由 NoData 规格生成掩膜条件（单个波段维度）。
+ *
+ * @param spec 解析后的规格
+ * @param bandExpr 该波段的取值表达式（如 `['band', 1]`）
+ * @returns 掩膜条件；规格为空、或全部字面量都无法表达时返回 null
+ *
+ * 核心逻辑：单值与区间都展开成「any」，因此 `0, 255, 100-120` 这类混写天然支持。
+ *
+ * ⚠️ 仅**尾数无小数点的指数写法**（`1e-7`、`1e+21`）无法表达：
+ * OL 的 `numberToGlsl` 只给字符串补 `.0`，这类值会被拼成非法的 `1e-7.0`，
+ * 片元着色器编译失败 → **整幅图层消失**（比不掩膜更糟），故跳过并显式告警
+ * （见 `warnUnrepresentable`），绝不静默。
+ *
+ * 尾数带小数点的指数写法（float32 哨兵 `-3.4028234663852886e+38`、
+ * `1.5e-7`）会原样输出，GLSL ES 3.00 合法，可精确比较——这是 V3.7.29
+ * P0-6（float 影像 NoData 静默失效）的修复点。
+ */
+function buildBandNodataCondition(spec: NodataSpec | null | undefined, bandExpr: any): any {
+    if (!spec) return null;
+    const items: any[] = [];
+    for (const value of spec.values) {
+        if (isGlslSafeNumber(value)) items.push(['==', bandExpr, value]);
+        else warnUnrepresentable(value);
+    }
+    for (const [lo, hi] of spec.ranges) {
+        if (!isGlslSafeNumber(lo) || !isGlslSafeNumber(hi)) {
+            warnUnrepresentable(`${lo}-${hi}`);
+            continue;
+        }
+        items.push(['all', ['>=', bandExpr, lo], ['<=', bandExpr, hi]]);
+    }
+    if (!items.length) return null;
+    return items.length === 1 ? items[0] : ['any', ...items];
+}
+
+/**
+ * 规格里是否至少有一项能写成 GLSL 字面量。
+ *
+ * 用于「用户改值」这条路径：整条规格都表达不出来时必须报错，而不是静默成功
+ * （否则表现为「点了应用，菜单显示已设置，画面完全没变」）。
+ *
+ * @param spec 解析后的规格
+ * @returns 是否至少一项可落地
+ */
+function hasExpressibleNodata(spec: NodataSpec | null | undefined): boolean {
+    if (!spec) return false;
+    if (spec.values.some((value) => isGlslSafeNumber(value))) return true;
+    return spec.ranges.some(([lo, hi]) => isGlslSafeNumber(lo) && isGlslSafeNumber(hi));
+}
+
+/** 已告警过的字面量：同一次会话内不重复刷屏 */
+const warnedLiterals = new Set<string>();
+
+/**
+ * 尾数无小数点的指数写法字面量无法进着色器时的显式告警（每次会话每个值只报一次）。
+ * 这类值被 numberToGlsl 拼成非法的 `1e-7.0`；float32 哨兵尾数带点，可原样编译，不触发。
+ * @param value 被跳过的字面量
+ */
+function warnUnrepresentable(value: number | string) {
+    const key = String(value);
+    if (warnedLiterals.has(key)) return;
+    warnedLiterals.add(key);
+    console.warn(
+        `[rasterLayerFactory] NoData 值 ${key} 无法写成 GLSL 字面量`
+        + '（尾数无小数点的指数写法会被拼成非法的「1e-7.0」，导致着色器编译失败），'
+        + '本次仅对其余取值生效',
+    );
+}
+
+/**
+ * 多波段（RGB / RGBA / LA）的 color 表达式。
+ *
+ * 与单波段同口径：**不做归一化**（source 设 `normalize: false`），
+ * 因此 `['band', n]` 拿到的是原始值，NoData 比较是精确整数比较，
+ * 不受 `normalize` 的 0~1 域影响（V3.7.29 全黑事故的根因）。
+ * 颜色缩放由数据类型的值域（`bounds`）显式完成，等价于 OL 的 normalize。
+ *
+ * **`['color', r, g, b, a]` 的 r/g/b 是 0~255 口径**：OL 编译成 GLSL 时会再除以 255
+ * （`ol/expr/gpu.js` → `vec4(r / 255.0, g / 255.0, b / 255.0, a)`），alpha 不做除法。
+ * 因此缩放目标必须是 0~255；按 0~1 传入会被二次归一化，整幅压成黑色
+ * （V3.7.31 三波段 / 四波段全黑事故的根因）。
+ *
+ * @param options.bandCount 文件波段数（2 = LA，3 = RGB，4 = RGBA…）
+ * @param options.hasAlpha 是否带 alpha 波段（第 bandCount 个波段）
+ * @param options.nodataSpec NoData 规格；null 表示不掩膜
+ * @param options.bounds 数据类型值域，用于把原始值缩放到 0~255
+ * @returns color 表达式；波段数非法时返回 null
+ */
+export function buildMultibandColorExpression({
+    bandCount,
+    hasAlpha,
+    nodataSpec,
+    bounds,
+}: {
+    bandCount: number;
+    hasAlpha: boolean;
+    nodataSpec: NodataSpec | null;
+    bounds: { min: number; max: number };
+}): any {
+    if (!Number.isFinite(bandCount) || bandCount < 2) return null;
+    const minVal = glslSafeBound(bounds?.min ?? 0, 0);
+    const maxVal = glslSafeBound(bounds?.max ?? 255, 255);
+    const range = maxVal > minVal ? maxVal - minVal : 1;
+    /** 原始值 → 0~255（`['color']` 内部再除 255，合成后才是 0~1 的显示值） */
+    const scale = (band: number) => [
+        '*',
+        ['/', ['-', ['band', band], minVal], range],
+        255,
+    ];
+    const hasRgb = bandCount >= 3;
+
+    // LA：灰度铺满三通道；RGB/RGBA：前三波段直通
+    const redExpr = scale(1);
+    const greenExpr = hasRgb ? scale(2) : scale(1);
+    const blueExpr = hasRgb ? scale(3) : scale(1);
+    // alpha 恒为 8 位（ExtraSamples 不跟随主数据位深），直接按 0~255 缩放；alpha 不被 color 除
+    const alphaExpr = hasAlpha ? ['/', ['band', bandCount], 255] : 1;
+    const baseColorExpr = ['color', redExpr, greenExpr, blueExpr, alphaExpr];
+
+    // 逐波段求「该像元是否命中 NoData」，再取「全部波段都命中」——
+    // 用「任一命中」会把纯红像素（G=B=0）整片判成背景
+    const dataBandCount = hasRgb ? 3 : 1;
+    const conditions: any[] = [];
+    for (let band = 1; band <= dataBandCount; band += 1) {
+        const condition = buildBandNodataCondition(nodataSpec, ['band', band]);
+        if (condition) conditions.push(condition);
+    }
+    if (!conditions.length) return baseColorExpr;
+    return ['case', ['all', ...conditions], TRANSPARENT_COLOR, baseColorExpr];
+}
+
+/**
+ * 构造**单波段**栅格渲染 style 的 color 表达式（色带拉伸 + 越界 / NoData 掩膜）。
+ *
+ * NoData 掩膜在此 style 表达式内表达（不再依赖 source 级 `nodata`）：
+ * 规格先于单值；字面量必须能安全写成 GLSL，否则跳过（详见 buildBandNodataCondition）。
+ *
+ * @param options.nodataValue 单个 NoData 值（规格缺省时的回退）；null 表示不掩膜
+ * @param options.nodataSpec NoData 规格（单值 / 多值 / 区间），优先于 nodataValue
+ * @param options.stretchRange 单波段拉伸范围（原始值域）
+ * @returns color 表达式
+ */
+export function buildSingleBandColorExpression({
+    nodataValue,
+    nodataSpec,
+    stretchRange,
+}: {
+    nodataValue?: number | null;
+    nodataSpec?: NodataSpec | null;
+    stretchRange: any;
+}): any {
+    const minVal = glslSafeBound(
+        Number.isFinite(stretchRange?.min) ? stretchRange.min : 0,
+        0,
+    );
+    const rawMax = glslSafeBound(
+        Number.isFinite(stretchRange?.max) ? stretchRange.max : 1,
+        1,
+    );
+    // min === max 会让 interpolate 生成 (x - s) / (s - s) → NaN，整条色带失效
+    const maxVal = rawMax > minVal ? rawMax : minVal + 1;
+    const midVal = (minVal + maxVal) / 2;
+    const baseColorExpr = [
+        'interpolate',
+        ['linear'],
+        ['band', 1],
+        minVal,
+        SINGLE_BAND_COLORS[0],
+        midVal,
+        SINGLE_BAND_COLORS[1],
+        maxVal,
+        SINGLE_BAND_COLORS[2],
+    ];
+    const maskedConditions = [
+        ['<', ['band', 1], minVal],
+        ['>', ['band', 1], maxVal],
+    ];
+    // NoData 规格（单值 / 多值 / 区间）优先；未给规格时回落到单个数值
+    const specCondition = buildBandNodataCondition(nodataSpec, ['band', 1]);
+    if (specCondition) {
+        maskedConditions.unshift(specCondition);
+    } else if (nodataValue !== null && nodataValue !== undefined && isGlslSafeNumber(nodataValue)) {
+        maskedConditions.unshift(['==', ['band', 1], nodataValue]);
+    }
+    return ['case', ['any', ...maskedConditions], TRANSPARENT_COLOR, baseColorExpr];
 }
 
 /**
@@ -127,8 +410,11 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                     firstImage?.fileDirectory?.SamplesPerPixel ??
                     0,
             );
-            const nd = firstImage?.getGDALNoData?.();
-            nodataValue = Number.isFinite(nd) ? nd : null;
+            // 必须用共享的 readGdalNoData：geotiff.js 的 getGDALNoData() 会无条件截掉
+            // 字符串最后一个字符（`-9999` → `-999`、`-3.4e38` → `-3402.8`），
+            // 值错了就永远匹配不上，表现为「声明了 NoData 但背景没透明」
+            const nd = readGdalNoData(firstImage);
+            nodataValue = nd === null ? null : nd;
 
             // 单波段：智能检测 nodata 并计算全有效范围的渲染拉伸参数
             if (sampleBandCount === 1) {
@@ -148,21 +434,38 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         // 阶段 2：创建 GeoTIFFSource
         // URL 模式：直接传 URL，OL 通过 Range Requests 按需加载瓦片
         // Blob 模式：传 Blob，OL 在内存中按需读取
-        const sourceOpts: Record<string, any> = {};
-        if (sampleBandCount === 1 && nodataValue !== null) {
-            sourceOpts.nodata = nodataValue;
-        }
-        if (url) {
-            sourceOpts.url = url;
-        } else {
-            sourceOpts.blob = blob || new Blob([data as ArrayBuffer], { type: 'image/tiff' });
-        }
+        //
+        // NoData 不走 source.nodata，而是统一由 style 掩膜表达——这样「单值 / 多值 /
+        // 连续区间」可以共用一套判据，且改值只换 style（不必重建 source、不重载瓦片）。
+        //
+        // `normalize: false` 是关键：它让 `['band', n]` 返回**原始值**，
+        // NoData 比较因此是精确的整数比较。若用 `normalize: true`，
+        // `['band', n]` 返回的是已归一化的 0~1，按 0~255 口径写掩膜会全部落空
+        // （V3.7.29 实机「整幅全黑」即此）。代价是颜色缩放要自己做（见 bounds）。
+        const baseSourceOpts: Record<string, any> = url
+            ? { url }
+            : { blob: blob || new Blob([data as ArrayBuffer], { type: 'image/tiff' }) };
         const source = new GeoTIFFSource({
             convertToRGB: 'auto',
-            normalize: sampleBandCount === 1 ? false : undefined,
-            sources: [sourceOpts],
+            // 波段数探测失败时退回 OL 默认归一化：此时给不出颜色缩放，原始值会整幅溢出成白
+            normalize: sampleBandCount >= 1 ? false : undefined,
+            sources: [baseSourceOpts],
             maximumConnections: 6,
         });
+        /** 数据类型值域：把原始值显式缩放到 0~1，等价于 OL 原先的 normalize */
+        const bandBounds = resolveBandBounds(firstImageRef);
+        /** 文件自带 alpha 波段号（1-based）：只有它存在时才把最后一个波段当不透明度 */
+        const alphaBandIndex = detectFileAlphaBand(firstImageRef, sampleBandCount);
+        // NoData 规格用可变容器承载：右键菜单改值后，采样器读到的必须是新值
+        const nodataState: { spec: NodataSpec | null; text: string } = {
+            spec: null,
+            text: '',
+        };
+        {
+            const initial = parseNodataSpec(nodataValue === null ? '' : nodataValue);
+            nodataState.spec = initial.error ? null : initial.spec;
+            nodataState.text = initial.error ? '' : initial.spec.raw;
+        }
 
         let viewCfg: any = null;
         let hasGeorefExtent;
@@ -208,32 +511,30 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             zIndex: Z_BAND.DATA,
             properties: { name },
         };
-        if (sampleBandCount === 1) {
-            const minVal = Number.isFinite(singleBandStretch?.min) ? singleBandStretch.min : 0;
-            const maxVal = Number.isFinite(singleBandStretch?.max) ? singleBandStretch.max : 1;
-            const midVal = (minVal + maxVal) / 2;
-            const baseColorExpr = [
-                'interpolate',
-                ['linear'],
-                ['band', 1],
-                minVal,
-                ['color', 32, 164, 72, 1],
-                midVal,
-                ['color', 254, 224, 139, 1],
-                maxVal,
-                ['color', 215, 25, 28, 1],
-            ];
-            const transparentExpr = ['color', 0, 0, 0, 0];
-            const maskedConditions = [
-                ['<', ['band', 1], minVal],
-                ['>', ['band', 1], maxVal],
-            ];
-            if (nodataValue !== null) {
-                maskedConditions.unshift(['==', ['band', 1], nodataValue]);
+        /**
+         * 统一在这里构造 color 表达式。
+         *
+         * `normalize: false` 后 OL 默认 style 不可用（原始值会溢出成白/黑），
+         * 所以单波段与多波段都必须给显式 style。
+         */
+        const buildColorExpression = (): any => {
+            if (sampleBandCount === 1) {
+                return buildSingleBandColorExpression({
+                    nodataValue: null,
+                    nodataSpec: nodataState.spec,
+                    stretchRange: singleBandStretch,
+                });
             }
-            layerOptions.style = {
-                color: ['case', ['any', ...maskedConditions], transparentExpr, baseColorExpr],
-            };
+            return buildMultibandColorExpression({
+                bandCount: sampleBandCount,
+                hasAlpha: alphaBandIndex !== null,
+                nodataSpec: nodataState.spec,
+                bounds: bandBounds,
+            });
+        };
+        const initialColorExpression = buildColorExpression();
+        if (initialColorExpression) {
+            layerOptions.style = { color: initialColorExpression };
         }
 
         const { default: WebGLTileLayer } = await import('ol/layer/WebGLTile.js');
@@ -243,7 +544,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         const rasterSampler = createGeoTiffSampler({
             image: firstImageRef,
             projection: sourceProjection,
-            nodataValue,
+            getNodataSpec: () => nodataState.spec,
             stretchRange: sampleBandCount === 1 ? singleBandStretch : null,
         });
         const standardTocItem = buildStandardLayerItem({
@@ -255,6 +556,8 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             metadata: {
                 sourceProjection,
                 sourceExtent: viewCfg?.extent,
+                nodataValue: nodataState.text,
+                rasterBandCount: sampleBandCount,
             },
         });
         const id = addManagedLayerRecord({
@@ -267,10 +570,44 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 standardTocItem,
                 rasterSampler,
                 rasterBandCount: sampleBandCount,
-                nodataValue,
+                nodataValue: nodataState.text,
                 stretchRange: sampleBandCount === 1 ? singleBandStretch : null,
                 sourceProjection,
                 sourceExtent: viewCfg?.extent,
+                /**
+                 * 右键「设置 NoData」的唯一落地入口。
+                 *
+                 * NoData 只影响 style（不碰 source）：改值即时生效，不重建 source、
+                 * 不重载瓦片，也不存在并发重入。
+                 * 但**必须先校验可表达性再改状态**：仅尾数无小数点的指数写法
+                 * （如 `1e-7`，会被拼成非法 GLSL）不可表达；float32 哨兵
+                 * `-3.4028234663852886e+38` 尾数带点，可原样编译、支持精确掩膜。
+                 * 若先改 `nodataState` 再发现表达不出来，就会出现「元数据显示已设置、
+                 * 画面完全没变」的不一致。此处直接抛错，由调用方转成
+                 * NODATA_APPLY_FAILED 明确告知用户。
+                 * @param value NoData 规格文本（如 `0`、`0,255`、`0-10`）；null / 空串 = 清除
+                 * @returns 实际生效的规格文本
+                 */
+                applyRasterNodata: async (value: string | null) => {
+                    const parsed = parseNodataSpec(value ?? '');
+                    if (parsed.error) {
+                        throw new Error(parsed.error);
+                    }
+                    const nextSpec = parsed.spec.values.length || parsed.spec.ranges.length
+                        ? parsed.spec
+                        : null;
+                    if (nextSpec && !hasExpressibleNodata(nextSpec)) {
+                        throw new Error(
+                            `NoData 值 ${parsed.spec.raw} 无法在二维着色器中表达（指数写法），`
+                            + '本次未改动；如需该值请改用文件自带 alpha 或整数型 NoData',
+                        );
+                    }
+                    nodataState.spec = nextSpec;
+                    nodataState.text = nextSpec ? parsed.spec.raw : '';
+                    const nextColorExpression = buildColorExpression();
+                    layer.setStyle(nextColorExpression ? { color: nextColorExpression } : {});
+                    return { nodataValue: nodataState.text };
+                },
             },
             layer,
         });

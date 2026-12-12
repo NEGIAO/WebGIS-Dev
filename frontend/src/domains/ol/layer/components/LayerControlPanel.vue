@@ -789,6 +789,13 @@
     padding-bottom: 0;
 }
 
+/* 分页页码：LocationSearch 自身默认 #4f6157（为浅底设计），但本组件只在深色
+ * 面板里使用，深灰绿压在深绿上几乎读不出（实测对比度不足）。由宿主适配底色，
+ * 不动子组件默认值——若日后复用到浅色面板，子组件的原值仍然成立。 */
+.layer-switcher :deep(.page-text) {
+    color: rgba(255, 255, 255, 0.86);
+}
+
 /* 搜索区：输入与按钮合并为一体化白色搜索条（外层描边属表单控件例外） */
 .layer-switcher :deep(.search-form) {
     display: flex;
@@ -2494,10 +2501,17 @@ select.ogc-control {
         width: min(288px, calc(100vw - 152px));
         max-width: calc(100vw - 152px);
         min-width: 0;
-        height: calc(
+        /* 必须是 min-height 而不是 height：搜索出结果后 LocationSearch 会插入
+         * 结果列表（max-height 210px）+ 扣费条 + 分页，内容远超 125px。
+         * 用固定 height 时 flex 子项无法收缩到内容以下（min-height:auto），
+         * 超出的部分会**溢出到面板背景之外**——面板没有 overflow:hidden，
+         * 于是分页与工具行直接画在地图上：工具行本身只有 rgba(255,255,255,.12)
+         * 的浅色蒙层，离开深色面板底就成了「透明」。改 min-height 后常态仍是
+         * 125px（三行 + 间距 + 内距正好等于该值），有结果时自然长高。 */
+        min-height: calc(
             var(--ls-row-search) + var(--ls-row-basemap) + var(--ls-row-tools) +
             var(--ls-gap) * 2 + var(--ls-pad) * 2
-        ); /* = 125px，与鹰眼图齐平 */
+        ); /* = 125px，与鹰眼图齐平（下限） */
         padding: var(--ls-pad);
         gap: var(--ls-gap);
         box-sizing: border-box;
@@ -2510,6 +2524,8 @@ select.ogc-control {
         width: auto;
         min-width: 0;
         height: auto;
+        /* 必须清零 min-height：基础规则用 min-height 托底 125px，折叠态只应包住胶囊 */
+        min-height: 0;
         padding: 4px;
         border-radius: 12px;
     }
@@ -2518,8 +2534,9 @@ select.ogc-control {
         min-height: var(--ls-row-tools);
     }
 
-    /* Code Review 修复：面板高度由 calc 固定为 125px，展开自定义 URL 或 Cesium
-     * 叠加开关时内容会溢出。恢复 :has() 解除固定高度（V3.7.25 重构时误删）。 */
+    /* 自定义 URL / Cesium 叠加开关会追加行：min-height 已允许自然长高，
+     * 这里保留 height:auto 作为显式声明（若日后有人把 min-height 改回 height，
+     * 这两条仍能兜住，不至于把追加行溢出到面板外）。 */
     .layer-switcher:has(.custom-url-wrapper),
     .layer-switcher:has(.cesium-overlay-toggles) {
         height: auto;

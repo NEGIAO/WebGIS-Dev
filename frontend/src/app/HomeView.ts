@@ -193,6 +193,7 @@ export class Instance {
     public handleUploadData!: (data: any) => Promise<void>;
     public handleToggleLayerVisibility!: (payload: { layerId: string; visible: boolean }) => void;
     public handleChangeLayerOpacity!: (payload: { layerId: string; opacity: number }) => void;
+    public handleSetLayerNodata!: (payload: { layerId: string; nodataValue: string | null }) => void;
     public handleRenameLayer!: (payload: { layerId: string; newName: string }) => void;
     public handleZoomLayer!: (layerId: string) => void;
     public handleViewLayer!: (layerId: string) => void;
@@ -363,6 +364,7 @@ export class Instance {
         this.handleUploadData = routing.handleUploadData;
         this.handleToggleLayerVisibility = routing.handleToggleLayerVisibility;
         this.handleChangeLayerOpacity = routing.handleChangeLayerOpacity;
+        this.handleSetLayerNodata = routing.handleSetLayerNodata;
         this.handleRenameLayer = routing.handleRenameLayer;
         this.handleZoomLayer = routing.handleZoomLayer;
         this.handleViewLayer = routing.handleViewLayer;

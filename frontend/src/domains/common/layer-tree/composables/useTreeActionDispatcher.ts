@@ -247,6 +247,15 @@ export function useTreeActionDispatcher({
             emit('change-layer-opacity', { layerId: evt.layerId, opacity: evt.opacity });
             return;
         }
+        if (type === 'set-layer-nodata') {
+            // nodataValue 是**规格文本**（如 `0` / `0,255` / `0-10`），null 表示清除。
+            // 这里不做数值转换：规格语法由 rasterUtils.parseNodataSpec 统一解析，
+            // 转换点只保留一处，避免两边口径不一致。
+            const raw = evt.nodataValue;
+            const text = raw === null || raw === undefined ? '' : String(raw).trim();
+            emit('set-layer-nodata', { layerId: evt.layerId, nodataValue: text || null });
+            return;
+        }
         if (type === 'show-layer-properties') {
             const node = layerStore.findLayerTreeNodeById(evt.layerId);
             if (node) {

@@ -55,6 +55,7 @@ export function loadTifInWorker(file: any, onProgress?: (progress: number, phase
           bandCount: msg.bandCount,
           data: msg.data,
           nodata: msg.nodata,
+          alphaBandIndex: msg.alphaBandIndex,
           stats: msg.stats,
           elapsed: msg.elapsed,
         });

@@ -6,6 +6,7 @@
  */
 
 import { toRaw } from 'vue';
+import { nodataSpecMatches, parseNodataSpec } from '@common/data-import/rasterUtils';
 import { revokeBlobUrl } from './loaders/utils';
 
 /** 最大高程网格尺寸（超过此尺寸自动降采样） */
@@ -47,6 +48,14 @@ export function createRasterHeightMeshBuilder({
         if (!Cesium || !viewer) return false;
 
         const { data, width, height, bbox, canvas } = cache;
+        // cache.nodataValue 是**规格文本**（`0` / `0,255` / `0-10`）；直接 Number() 会得到
+        // NaN → 判定恒 null → 背景像元被当成有效高程，网格会出现深坑/尖刺。
+        const parsedSpec = cache.nodataValue ? parseNodataSpec(cache.nodataValue) : null;
+        const nodataSpec =
+            parsedSpec && !parsedSpec.error &&
+            (parsedSpec.spec.values.length || parsedSpec.spec.ranges.length)
+                ? parsedSpec.spec
+                : null;
         const exaggeration = options.exaggeration ?? 1.0;
         const gridW = Math.min(width, MAX_MESH_SIZE);
         const gridH = Math.min(height, MAX_MESH_SIZE);
@@ -57,10 +66,14 @@ export function createRasterHeightMeshBuilder({
 
         let dataMin = Infinity, dataMax = -Infinity;
         for (let i = 0; i < data.length; i++) {
-            if (Number.isFinite(data[i])) {
-                if (data[i] < dataMin) dataMin = data[i];
-                if (data[i] > dataMax) dataMax = data[i];
-            }
+            if (!Number.isFinite(data[i])) continue;
+            if (nodataSpec && nodataSpecMatches(nodataSpec, data[i])) continue;
+            if (data[i] < dataMin) dataMin = data[i];
+            if (data[i] > dataMax) dataMax = data[i];
+        }
+        if (!Number.isFinite(dataMin) || !Number.isFinite(dataMax)) {
+            dataMin = 0;
+            dataMax = 0;
         }
 
         const { west, south, east, north } = bbox;
@@ -76,7 +89,13 @@ export function createRasterHeightMeshBuilder({
             for (let col = 0; col < cols; col++) {
                 const srcX = Math.min(col * stepX, width - 1);
                 const rawVal = data[srcY * width + srcX];
-                const h = Number.isFinite(rawVal) ? rawVal * exaggeration : 0;
+                // 背景像元压到最低有效高程：既不让它成为「深坑」，也不让它参与起伏
+                const isBackground = nodataSpec !== null && nodataSpecMatches(nodataSpec, rawVal);
+                const h = isBackground
+                    ? dataMin * exaggeration
+                    : Number.isFinite(rawVal)
+                      ? rawVal * exaggeration
+                      : 0;
                 const lng = west + col * lngStep;
                 const lat = south + row * latStep;
                 const cartesian = Cesium.Cartesian3.fromDegrees(lng, lat, h);
@@ -125,7 +144,8 @@ export function createRasterHeightMeshBuilder({
         const appearance = canvas
             ? new Cesium.MaterialAppearance({
                 material: Cesium.Material.fromType('Image', { image: canvas }),
-                translucent: false,
+                // 掩膜后 / 文件自带 alpha 的 canvas 含透明像元，不开半透明会被渲染成黑块
+                translucent: nodataSpec !== null || cache.hasAlphaBand === true,
                 closed: false,
             })
             : new Cesium.MaterialAppearance({

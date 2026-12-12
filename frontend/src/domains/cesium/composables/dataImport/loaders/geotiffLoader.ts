@@ -1,3 +1,4 @@
+import { parseNodataSpec } from '@common/data-import/rasterUtils';
 /**
  * geotiffLoader.js
  * GeoTIFF 影像加载器
@@ -15,8 +16,8 @@ import {
     isGeographicBbox,
     detectCRS,
     transformMercatorTo4326,
-    renderSingleBandToImageData,
-    renderRGBToImageData,
+    readGdalNoData,
+    renderGeoTiffToCanvas,
 } from '../geoTiffUtils';
 
 // ---- 主加载函数 ----
@@ -65,43 +66,35 @@ export async function loadGeoTIFF({
     const tiff = await fromArrayBuffer(buffer);
     const image = await tiff.getImage();
 
-    const width = image.getWidth();
-    const height = image.getHeight();
-    const samplesPerPixel = image.getSamplesPerPixel();
+    // 文件自带 GDAL_NODATA 时导入即生效（用户决策：导入即自动应用）；
+    // 解析成规格后再下发，与右键菜单的手动输入共用同一套判据
+    const gdalNodata = readGdalNoData(image);
+    const nodataSpec = gdalNodata === null ? null : parseNodataSpec(gdalNodata).spec;
+    const {
+        canvas: canvasImageData,
+        width,
+        height,
+        samplesPerPixel,
+        singleBandRaster,
+        hasAlphaBand,
+    } = await renderGeoTiffToCanvas(image, nodataSpec);
     const isMultiBand = samplesPerPixel >= 3;
 
-    let canvasImageData: HTMLCanvasElement;
     let pendingEntry: any = null;
-
-    if (isMultiBand) {
-        const rgb = await image.readRGB({ interleave: true });
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('无法创建 2D Canvas 上下文');
-        const imageData = ctx.createImageData(width, height);
-        renderRGBToImageData(rgb, width, height, imageData);
-        ctx.putImageData(imageData, 0, 0);
-        canvasImageData = canvas;
-    } else {
-        const rasters = await image.readRasters({ samples: [0] });
-        const raster = rasters[0];
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('无法创建 2D Canvas 上下文');
-        const imageData = ctx.createImageData(width, height);
-        // 第 5 参 range 为可选（geoTiffUtils 内部用 range?.min/max 自动计算），显式传 undefined 保持行为一致
-        renderSingleBandToImageData(raster, width, height, imageData, undefined);
-        ctx.putImageData(imageData, 0, 0);
-        canvasImageData = canvas;
-
+    if (singleBandRaster) {
         const rasterLen = width * height;
         const rawData = new Float32Array(rasterLen);
-        for (let i = 0; i < rasterLen; i++) rawData[i] = raster[i];
-        pendingEntry = { id: null, data: rawData, width, height, canvas: canvasImageData };
+        for (let i = 0; i < rasterLen; i++) rawData[i] = singleBandRaster[i];
+        pendingEntry = {
+            id: null,
+            data: rawData,
+            width,
+            height,
+            canvas: canvasImageData,
+            nodataValue: nodataSpec ? nodataSpec.raw : null,
+            /** 文件是否自带 alpha 波段：高程网格据此判断贴图含透明像元 */
+            hasAlphaBand,
+        };
     }
 
     // 提取地理包围盒
@@ -155,13 +148,20 @@ export async function loadGeoTIFF({
         blobUrl,
         rectangle,
         samplesPerPixel,
+        /** 右键「背景透明（NoData）」重算渲染所需的原始文件句柄 */
+        file,
+        /** 当前生效的 NoData 规格文本（null = 未掩膜） */
+        nodataValue: nodataSpec ? nodataSpec.raw : null,
+        /** 文件 alpha 波段号（1-based）；0 = 无 alpha */
     };
     loadedDataSources.value = [...loadedDataSources.value, record];
 
     viewer.camera.flyTo({ destination: rectangle, duration: 2 });
 
     const bandInfo = isMultiBand ? `${samplesPerPixel}波段RGB` : '单波段（可拉伸到高程）';
-    message.success(`GeoTIFF "${file.name}" 加载成功（${bandInfo}）`);
+    const nodataInfo = nodataSpec ? `，背景值 ${nodataSpec.raw} 已透明` : '';
+    const alphaInfo = hasAlphaBand ? '，文件透明通道已生效' : '';
+    message.success(`GeoTIFF "${file.name}" 加载成功（${bandInfo}${nodataInfo}${alphaInfo}）`);
 
     return record;
 }

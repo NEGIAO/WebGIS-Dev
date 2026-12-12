@@ -22,6 +22,8 @@
     --toc-text-dark: #2f4a3b;
     --toc-text-light: #8faa9b;
     --toc-text-muted: #8a9d92;
+    /* 主色按钮上的文字（如 NoData 编辑器的「应用」）：主色块恒定深色底，故恒用亮字 */
+    --toc-text-on-primary: #ffffff;
 
     /* ===== 背景色 ===== */
     --toc-bg-white: rgba(255, 255, 255, 0.8);

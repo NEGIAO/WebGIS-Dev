@@ -260,6 +260,17 @@ export function dispatchContextMenuCommand({
         return events;
     }
 
+    // 栅格背景透明：**提交走菜单内嵌输入行**（TOCTreeItem 直接 emitAction），
+    // 因为值来自输入框而不是菜单项本身。这里保留一条等价命令，供程序化调用
+    // 与将来接入键盘/批量入口使用：不带新值时按「重放当前值」处理（幂等）。
+    if (commandKey === TOC_MENU_COMMANDS.NODATA) {
+        events.push({
+            type: 'set-layer-nodata',
+            payload: { layerId: nodeId, nodataValue: node?.nodataValue ?? null },
+        });
+        return events;
+    }
+
     if (commandKey === TOC_MENU_COMMANDS.PROPERTIES) {
         events.push({ type: 'show-layer-properties', payload: { layerId: nodeId } });
         return events;

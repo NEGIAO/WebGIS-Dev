@@ -294,3 +294,173 @@ export function isTiffType(type: any) {
     const normalized = String(type || '').toLowerCase();
     return normalized === 'tif' || normalized === 'tiff';
 }
+
+/**
+ * 读取文件自带的 GDAL_NODATA 标记值（二维 / 三维共用）。
+ *
+ * 优先读原始 TIFF 标签，而不是 `image.getGDALNoData()`：
+ * geotiff.js 的该方法**无条件截掉字符串最后一个字符**（假定以 NUL 结尾），
+ * 标签缺 NUL 终止符时 `-9999` 会被读成 `-999`、`-3.4028234663852886e+38` 会被读成
+ * `-3.4028234663852886e+3`——值错了就永远匹配不上，表现为「声明了 NoData 但没生效」。
+ * 原始标签 + `parseFloat` 两种写法都能正确取值。
+ *
+ * @param image geotiff.js 的 GeoTIFFImage
+ * @returns 标记值；文件未声明或无法解析时返回 null
+ */
+export function readGdalNoData(image: any): number | null {
+    let raw: any;
+    try {
+        raw = image?.fileDirectory?.getValue?.('GDAL_NODATA');
+    } catch {
+        raw = null;
+    }
+    if (raw === null || raw === undefined) {
+        // 兜底：标签读取不可用时退回官方 API（虽有截尾缺陷，仍好过完全没有）
+        try {
+            raw = image?.getGDALNoData?.();
+        } catch {
+            raw = null;
+        }
+    }
+    if (raw === null || raw === undefined) return null;
+    const value = Number.parseFloat(String(raw).replace(/\0/g, '').trim());
+    return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * 探测文件自带的 alpha 波段号（1-based），无可信声明时返回 null。
+ *
+ * 唯一判据是 TIFF 的 `ExtraSamples` 标签（1 = 预乘 alpha、2 = 非预乘 alpha），
+ * 且波段数必须是 4（RGBA）或 2（LA）。**不能按波段数猜**：4 波段也可能是
+ * RGB + NIR 多光谱，把 NIR 当 alpha 会让影像按近红外亮度整幅变透明。
+ *
+ * 该函数是 OL 受管链路、非地理参考兜底链路与 Worker 共用的判据 SSOT。
+ *
+ * @param image geotiff.js 的 GeoTIFFImage
+ * @param bandCount 文件波段数
+ * @returns alpha 波段号（1-based）；无可信 alpha 声明时返回 null
+ */
+export function detectAlphaBandIndex(image: any, bandCount: number): number | null {
+    if (bandCount !== 4 && bandCount !== 2) return null;
+    let extraSamples: any;
+    try {
+        extraSamples = image?.fileDirectory?.getValue?.('ExtraSamples');
+    } catch {
+        extraSamples = null;
+    }
+    if (!extraSamples || !extraSamples.length) return null;
+    const values = Array.from(extraSamples as ArrayLike<number>).map((v) => Number(v));
+    return values.some((v) => v === 1 || v === 2) ? bandCount : null;
+}
+
+
+/**
+ * NoData 规格：一组「值」与一组「闭区间」。
+ *
+ * 语法（用户在右键菜单里输入）：
+ * - 单值：`5`、`-9999`
+ * - 多值：`0, 255`、`0 255 -9999`（逗号 / 分号 / 空格分隔）
+ * - 连续区间：`0-10`、`-10--5`、`1.5~2.5`、`0..100`
+ * - 混写：`0, 255, 100-120`
+ */
+export interface NodataSpec {
+    /** 原始输入（去空白），空串表示未设置 */
+    raw: string;
+    /** 单值集合 */
+    values: number[];
+    /** 闭区间集合 */
+    ranges: Array<[number, number]>;
+}
+
+const NODATA_RANGE_RE = /^(-?\d+(?:\.\d+)?)\s*(?:-|~|\.\.)\s*(-?\d+(?:\.\d+)?)$/;
+/**
+ * 单值：允许指数写法（`1e-7` / `-3.4028234663852886e+38`）。
+ *
+ * 这是**必需**的：GDAL 把 float32 的 NoData 写成 `-3.4028234663852886e+38`，
+ * geotiff.js 的 `getGDALNoData()` / 本仓库的 `readGdalNoData()` 读出来是 number，
+ * 经 `String()` 往返必然是指数写法。早期正则只认 `\d+(\.\d+)?`，这类值一律报
+ * 「无法识别」→ 调用方把规格丢掉 → 用户明明声明了 NoData 却完全没生效（静默降级）。
+ *
+ * 区间**不**支持指数写法：`1e-7-2e-7` 无法与「两个单值」可靠区分，宁可报错。
+ */
+const NODATA_SINGLE_RE = /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/;
+
+/**
+ * 解析 NoData 输入串。
+ *
+ * @param input 用户输入（可能为 null / 数字 / 字符串）
+ * @returns `{ spec, error }`；`error` 非空时调用方应拒绝提交，`spec` 为可用的部分结果
+ *
+ * 核心逻辑：先按分隔符切分，再逐项尝试「区间 → 单值」。
+ * 区间正则放在前面，是为了让 `-10--5` 这类负数区间不被误判成两个单值。
+ * 任何一项无法解析都返回 error（**不做静默丢弃**：静默丢掉一项会让用户以为
+ * 某个背景值生效了，实际没有）。
+ */
+export function parseNodataSpec(input: any): { spec: NodataSpec; error: string } {
+    const raw = String(input ?? '').trim();
+    const spec: NodataSpec = { raw, values: [], ranges: [] };
+    if (!raw) return { spec, error: '' };
+
+    const tokens = raw
+        .split(/[,;，；\s]+/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+    if (!tokens.length) return { spec, error: '' };
+
+    for (const token of tokens) {
+        const rangeMatch = NODATA_RANGE_RE.exec(token);
+        if (rangeMatch) {
+            const lo = Number(rangeMatch[1]);
+            const hi = Number(rangeMatch[2]);
+            if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+                return { spec, error: `无法识别「${token}」` };
+            }
+            if (lo > hi) return { spec, error: `区间「${token}」的起点大于终点` };
+            spec.ranges.push([lo, hi]);
+            continue;
+        }
+        if (!NODATA_SINGLE_RE.test(token)) {
+            return { spec, error: `无法识别「${token}」，支持 5 / 0,255 / 0-10 这类写法` };
+        }
+        const value = Number(token);
+        if (!Number.isFinite(value)) {
+            return { spec, error: `无法识别「${token}」` };
+        }
+        spec.values.push(value);
+    }
+    return { spec, error: '' };
+}
+
+/**
+ * 单个像元值是否命中 NoData 规格。
+ * @param spec 解析后的规格
+ * @param value 原始像元值
+ * @returns 是否应视为背景
+ */
+export function nodataSpecMatches(spec: NodataSpec | null | undefined, value: number): boolean {
+    if (!spec) return false;
+    if (!Number.isFinite(value)) return true;
+    for (const item of spec.values) {
+        if (value === item) return true;
+    }
+    for (const [lo, hi] of spec.ranges) {
+        if (value >= lo && value <= hi) return true;
+    }
+    return false;
+}
+
+/**
+ * 判断一组波段值是否整体命中 NoData（**所有波段都命中**才算背景）。
+ *
+ * 用「全部命中」而不是「任一命中」：纯红像素的 G/B 恰好是 0，
+ * 用「任一命中」会把整片红色地物判成背景。
+ *
+ * @param spec 解析后的规格
+ * @param values 各波段值
+ * @returns 是否视为背景
+ */
+export function nodataSpecMatchesAll(spec: NodataSpec | null | undefined, values: number[]): boolean {
+    if (!spec || (!spec.values.length && !spec.ranges.length)) return false;
+    if (!values.length) return false;
+    return values.every((value) => nodataSpecMatches(spec, value));
+}

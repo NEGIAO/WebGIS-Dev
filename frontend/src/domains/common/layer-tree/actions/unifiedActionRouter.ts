@@ -52,6 +52,40 @@ export function resolveActionEngine(layerId: any): string {
 export let lastDispatchError: any = null;
 
 /**
+ * 异步感知版分发：把处理器的最终返回值 / 异常交回调用方。
+ *
+ * 同步版只回答「是否被消费」，异步处理器的结果与 rejection 都被压进 `lastDispatchError`，
+ * 调用方无从判断——NoData 重建栅格数据源（解码 / 视图校验失败）就表现为「点了没反应也不报错」。
+ * @param {{method:string, payload?:object, engine?:string}} action
+ * @returns {Promise<{handled:boolean, result?:any, error?:any}>}
+ */
+export async function dispatchLayerActionAsync(action: any) {
+    const method = String(action?.method || '').trim();
+    if (!method) {
+        lastDispatchError = new Error('空 method');
+        return { handled: false, error: lastDispatchError };
+    }
+    const engine = String(action?.engine || 'ol').toLowerCase();
+    const api = handlers.get(engine);
+    if (!api || typeof api[method] !== 'function') {
+        lastDispatchError = new Error(
+            `引擎 [${engine}] 未注册或不支持 ${method}（可能容器未挂载/已卸载）`,
+        );
+        console.warn(`[ActionRouter] ${engine} 引擎不支持 ${method}`);
+        return { handled: false, error: lastDispatchError };
+    }
+    try {
+        const result = await api[method](action.payload || {});
+        lastDispatchError = null;
+        return { handled: result !== false, result };
+    } catch (error) {
+        lastDispatchError = error;
+        console.warn(`[ActionRouter] ${engine}.${method} 执行失败:`, error);
+        return { handled: false, error };
+    }
+}
+
+/**
  * 分发一个图层操作
  * @param {{method:string, payload?:object, engine?:string}} action
  * @returns {boolean} 是否被某引擎处理器消费

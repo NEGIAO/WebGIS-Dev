@@ -173,6 +173,15 @@ export function buildContextMenuItems({
         if (capabilities.canCopyCoordinates)
             edit.push({ key: TOC_MENU_COMMANDS.COPY, label: '复制坐标' });
         edit.push({ key: TOC_MENU_COMMANDS.OPACITY, label: '透明度', opacity: capabilities.currentOpacity ?? 1 });
+        // 栅格：背景透明（NoData）。菜单内嵌数值输入，避免再开一层对话框
+        if (capabilities.canSetNoData) {
+            edit.push({
+                key: TOC_MENU_COMMANDS.NODATA,
+                label: '背景透明（NoData）',
+                value: capabilities.nodataValue ?? '',
+                bandCount: capabilities.rasterBandCount ?? 0,
+            });
+        }
         edit.push({ key: TOC_MENU_COMMANDS.PROPERTIES, label: '图层属性' });
 
         if (capabilities.canToggleLayerCRS) {

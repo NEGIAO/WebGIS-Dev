@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.28）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.29）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -193,9 +193,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
-| **V3.7.28** | 2026-12-11 | 三线合一：①**在线人数统计加固**——`touch_connection` 接线 SSE 写出路径并把「服务端写出证据 / 客户端心跳证据」拆成两个时间戳（可观测半开连接且不回退 TTL 剔除），`/statistics/realtime` 与用户中心不再返回在线用户名名单，`/presence/ping` 按「身份 + 标签页」1 次/5s 节流，在线 SQL 补 4 小时会话硬闸，新增 `online_login` / `online_guest` 拆分与 DB 单一身份源；②**瓦片下载回主后端**——`/api/download/*` 落 `domains/tiles/download/`（本地合成管线，非中转），支持「分辨率 / 瓦片层级」双模式与可选重采样，前端基址跟随 `VITE_BACKEND_URL`；③**GeoTIFF↔PNG 坐标往返**——新增 `/api/georef/{estimate,export,restore}` 与影像坐标往返面板（框选 → 导出带坐标 PNG → 外部 AI 编辑 → 回注 GeoTIFF 并自动入 TOC），含画质三档与按主体频率限制；同批修复 3857 bbox 配额估算恒算 1 片、取消被误报为网络异常、blob 错误体解析写在死分支、单波段瓦片终止整任务、跨域读不到业务响应头等 14 项缺陷 |
-| **V3.7.27** | 2026-12-10 | 额度体系三项修复：平台额度耗尽改用专属 HTTP 402（与上游限流 429 彻底分离），前端集中弹「登录/注册提升额度」引导并停止用「地点搜索失败」掩盖真实原因；管理端点（`require_admin`）不再误扣额度；计费边界校正——进站埋点 / 站内留言 / 运行时配置改免扣，逆地理与 IP 定位补扣；新增计费调用前置额度预检与统一额度提示模块 |
-| **V3.7.26** | 2026-12-09 | 暂存区批次统一 Code Review 收口：API Key 输入框改 `new-password` 并在挂载后清空草稿值，「保存配置」未填 Key 时显式提交 `clear_personal_key`；管理员配额改为按 9999 正常扣减，修复 `get_role_daily_quota` 二次归一化把 admin 降级为 registered 的隐藏缺陷，管理面板补管理员卡片 |
+| **V3.7.29** | 2026-12-12 | 本批暂存区统一归并（原内部迭代号 V3.7.29–V3.7.31）：① 栅格背景透明（NoData）——TIF/GeoTIFF 右键菜单新增「背景透明（NoData）」，单波段按值掩膜、多波段按「三波段同值」判背景（用 `any` 会吃掉纯红像素），4 波段 RGBA 自动接回 alpha 通道，二维/三维口径一致；② 坐标往返增强——回注时识别 PNG 透明背景，改写 4 波段 RGBA GeoTIFF（`ALPHA=YES` + `ExtraSamples`），透明区在 2D/3D 导入后仍是透明，不再被合成成白底实心块；③ 修复移动端图层面板搜索出结果后「分页与工具行变透明」（固定 `height` 改 `min-height`、结果列表按 `32vh` 收口、分页按钮补 ≥40px 触屏目标）；④ 导出 PNG 后本次 `.georef.json` 自动回填为第 3 步「坐标文件」输入 |
+| **V3.7.28** | 2026-12-11 | 在线人数统计加固（口径一致性 + 隐私 + 防刷）+ 瓦片下载回归主后端（双模式 API / 下载面板重构）+ GeoTIFF ↔ PNG 影像坐标往返 |
+| **V3.7.27** | 2026-12-10 | 额度体系：402 专属状态码 + 管理端点免扣 + 计费边界校正 |
 ---
 
 ## 📊 项目数据
@@ -263,6 +263,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.28 · 开发中 · 最后更新 2026-12-11</sub>
+<sub>V3.7.29 · 开发中 · 最后更新 2026-12-12</sub>
 
 </div>

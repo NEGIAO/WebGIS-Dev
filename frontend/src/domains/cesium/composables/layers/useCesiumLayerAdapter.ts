@@ -203,6 +203,14 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                         base.materialMode = String(item.materialMode || 'baimo');
                     } else if (item.type === 'gltf') {
                         base.baseHeight = Number(item.modelHeightOffset) || 0;
+                    } else if (item.type === 'tif') {
+                        // 栅格背景透明：TOC 菜单要显示当前 NoData 值、波段数与 alpha 勾选态
+                        const nodataText =
+                            item.nodataValue === null || item.nodataValue === undefined
+                                ? ''
+                                : String(item.nodataValue).trim();
+                        base.nodataValue = nodataText || null;
+                        base.rasterBandCount = Number(item.samplesPerPixel) || 0;
                     }
                     return base;
                 }),
@@ -386,6 +394,10 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         },
         stretchToHeight(id: string) {
             getRsvcHandlers().stretchHeight?.({ id });
+        },
+        setNoData(id: string, nodataValue: string | null) {
+            // 重算渲染由 dataImport 侧持有原始文件句柄；返回 promise 让调用方判读失败，不静默吞掉
+            return dataImport.setRasterNoData?.(id, nodataValue);
         },
         setStyle(id: string, patch: any) {
             if (drawMeasureFeature.isManaged(id)) {

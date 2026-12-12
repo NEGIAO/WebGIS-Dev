@@ -83,6 +83,11 @@ export interface CesiumLayerRecord {
     featureCount?: number;
     /** GLTF 相对地形的高度偏移（米，TOC 高程滑杆值源；正值抬升，用于修正原点在几何中心的模型） */
     modelHeightOffset?: number;
+    /** 栅格当前生效的 NoData 值（null = 未掩膜）；TOC 右键菜单取值源 */
+    nodataValue?: string | null;
+    /** 栅格波段数（1 = 单波段色带，≥3 = 多波段 RGB） */
+    rasterBandCount?: number;
+    /** 是否忽略文件 alpha 按 RGB 显示（坐标系：TOC 菜单勾选态） */
 }
 
 /** 矢量样式补丁（与 OL drawingToolRegistry 的字段口径对齐） */
@@ -110,6 +115,11 @@ export interface CesiumLayerAdapter {
     reposition?: (id: string) => void;
     /** GeoTIFF 单波段拉伸至高程（可选） */
     stretchToHeight?: (id: string) => void;
+    /** 栅格 NoData 重算渲染（可选）；返回是否已生效，供调用方决定是否回写元数据 */
+    setNoData?: (
+        id: string,
+        nodataValue: string | null,
+    ) => Promise<boolean | undefined> | boolean | undefined;
     /** 矢量样式应用（draw 走绘制管理器，导入矢量走 DataSource 遍历） */
     setStyle?: (id: string, patch: CesiumLayerStylePatch) => void;
     /** 标注显隐切换（可选） */
@@ -187,6 +197,8 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             heightRange?: { min: number; max: number };
             materialMode?: string;
             featureCount?: number;
+            nodataValue?: string | null;
+            rasterBandCount?: number;
         }> = [],
     ): void {
         const now = Date.now();
@@ -212,6 +224,27 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             if (next !== undefined && record.featureCount !== next) record.featureCount = next;
         }
 
+        // 栅格 NoData 状态回填：右键改值后要刷新已有记录，否则菜单一直显示旧值
+        const nodataById = new Map<string, string | null>();
+        const bandCountById = new Map<string, number>();
+        for (const item of sources) {
+            if (String(item.type) !== 'tif') continue;
+            const nodataText =
+                item.nodataValue === null || item.nodataValue === undefined
+                    ? ''
+                    : String(item.nodataValue).trim();
+            nodataById.set(String(item.id), nodataText || null);
+            if (Number.isFinite(item.rasterBandCount)) {
+                bandCountById.set(String(item.id), Number(item.rasterBandCount));
+            }
+        }
+        for (const record of kept) {
+            if (!nodataById.has(record.id)) continue;
+            record.nodataValue = nodataById.get(record.id) ?? null;
+            const bands = bandCountById.get(record.id);
+            if (bands !== undefined) record.rasterBandCount = bands;
+        }
+
         const added: CesiumLayerRecord[] = sources
             .filter((item) => !keptIds.has(String(item.id)))
             .map((item) => {
@@ -235,6 +268,16 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
                     heightRange: type === '3dtiles' ? item.heightRange : undefined,
                     materialMode:
                         type === '3dtiles' && item.materialMode ? String(item.materialMode) : undefined,
+                    nodataValue:
+                        type === 'tif'
+                            ? item.nodataValue === null || item.nodataValue === undefined
+                                ? null
+                                : String(item.nodataValue).trim() || null
+                            : undefined,
+                    rasterBandCount:
+                        type === 'tif' && Number.isFinite(item.rasterBandCount)
+                            ? Number(item.rasterBandCount)
+                            : undefined,
                 };
             });
 
@@ -464,6 +507,40 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         adapter?.stretchToHeight?.(id);
     }
 
+    /**
+     * 设置三维栅格图层的 NoData 规格（背景透明）
+     * @param id 图层 id
+     * @param nodataValue 规格文本（`0` / `0,255` / `0-10`）；null 表示清除
+     * @returns 是否已生效（false = 适配器缺实现 / 重算失败）
+     */
+    async function setNoData(id: string, nodataValue: string | null): Promise<boolean> {
+        const record = getRecord(id);
+        if (!record) {
+            console.warn('[cesiumLayers] setNoData 找不到记录（id 未建档或已销档）', { id });
+            return false;
+        }
+        const text = nodataValue === null || nodataValue === undefined
+            ? ''
+            : String(nodataValue).trim();
+        if (!adapter?.setNoData) {
+            console.warn('[cesiumLayers] setNoData 未生效：adapter 未注册或缺该方法，元数据保持原值', { id });
+            return false;
+        }
+        try {
+            const applied = await adapter.setNoData(id, text || null);
+            // 只有明确成功才回写：undefined（适配器缺实现）与 false 一律按未生效处理
+            if (applied !== true) {
+                console.warn('[cesiumLayers] setNoData 场景重算未生效，元数据保持原值', { id, text });
+                return false;
+            }
+        } catch (error) {
+            console.error('[cesiumLayers] setNoData 场景重算异常，元数据保持原值', { id, error });
+            return false;
+        }
+        record.nodataValue = text || null;
+        return true;
+    }
+
     // ────────────────────────── 矢量样式 / 标注 / 坐标（TOC 右键与样式页签） ──────────────────────────
 
     /**
@@ -602,6 +679,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         setMaterialMode,
         requestReposition,
         requestStretchHeight,
+        setNoData,
         setStyle,
         setLabelVisible,
         solo,

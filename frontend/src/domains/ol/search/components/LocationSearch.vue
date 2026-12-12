@@ -363,6 +363,8 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    /* 面板在窄屏下会收缩：不换行时三个子项会被挤到溢出容器外 */
+    flex-wrap: wrap;
     gap: 6px;
 }
 
@@ -383,5 +385,26 @@
 .page-text {
     font-size: 12px;
     color: #4f6157;
+}
+
+/* 移动端：本组件挂在图层面板内，面板在触屏档由 min-height 托底 125px，
+ * 结果列表 + 扣费条 + 分页一旦过高会把面板顶出屏幕下沿。
+ * 这里按视口高度收口列表，同时把分页按钮补到 ≥40px 触屏目标
+ * （原 padding 5px/10px 只有约 26px 高，窄屏上点不准）。 */
+@media (max-width: 768px), (pointer: coarse) {
+    .result-list {
+        max-height: min(210px, 32vh);
+    }
+
+    .page-btn {
+        min-height: 40px;
+        min-width: 64px;
+        padding: 8px 12px;
+        font-size: 13px;
+    }
+
+    .page-text {
+        font-size: 13px;
+    }
 }
 </style>

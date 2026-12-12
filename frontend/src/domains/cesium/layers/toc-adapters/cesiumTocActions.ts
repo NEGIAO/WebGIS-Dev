@@ -138,6 +138,17 @@ export function handleCesiumLayerTreeAction(evt: any, cesiumStore: any) {
             // GeoTIFF 单波段拉伸至高程
             cesiumStore.requestStretchHeight?.(id);
             return true;
+        case 'set-layer-nodata':
+            // 栅格背景透明：payload 是 NoData 规格文本（单值 / 多值 / 区间），null 表示清除。
+            // setNoData 是异步的（重解码 + 换层），成功/失败提示与元数据回写由 store 层负责；
+            // 此分发器必须保持同步返回 boolean，故用 void + catch 消费 promise，
+            // 避免未处理的 rejection（重入令牌被更新的调用取代时返回 false，非抛错）。
+            void Promise.resolve(
+                cesiumStore.setNoData?.(id, readPayloadField(evt, 'nodataValue') ?? null),
+            ).catch((error: unknown) => {
+                console.error('[cesiumTocActions] setNoData 未捕获异常', { id, error });
+            });
+            return true;
         case 'terrain-fit':
             // 贴合地形：按类型分派（矢量 clamp / 3D Tiles 配准 / glTF 相对地形），异步
             void cesiumStore.fitToTerrain?.(id);

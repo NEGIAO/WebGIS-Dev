@@ -5,6 +5,12 @@
  * 从 useCesiumDataImport.js 中提取的顶层辅助函数，不依赖 Vue 或 Cesium 实例。
  */
 
+import {
+    nodataSpecMatches,
+    nodataSpecMatchesAll,
+    type NodataSpec,
+} from '@common/data-import/rasterUtils';
+
 // ── 懒加载缓存 ──────────────────────────────────────────
 let proj4Cache: any = null;
 let geotiffCache: any = null;
@@ -110,6 +116,78 @@ export function rampLookup(t: any, out: { r: number; g: number; b: number }) {
 }
 
 /**
+ * 读取文件自带的 GDAL_NODATA 标记值
+ *
+ * 实现已下沉到 `@common/data-import/rasterUtils`：二维侧（`rasterLayerFactory`）
+ * 同样需要绕开 geotiff.js `getGDALNoData()` 的截尾缺陷，两处必须同一口径。
+ * 这里保留再导出，兼容既有 import 路径。
+ */
+export { readGdalNoData } from '@common/data-import/rasterUtils';
+
+/**
+ * 交错样本中「所有参与判定的波段都命中 NoData 规格」才判为背景。
+ *
+ * 与二维侧同口径：规格支持单值 / 多值 / 区间，且必须用 `all`（用 `any` 会把
+ * 纯红像素这类「只有部分波段为 0」的像元整片吃掉）。
+ */
+function isAllSamplesNoData(
+    raw: any,
+    offset: number,
+    bandCount: number,
+    nodataSpec: NodataSpec | null,
+): boolean {
+    if (!nodataSpec) return false;
+    const values: number[] = [];
+    for (let band = 0; band < bandCount; band += 1) values.push(raw[offset + band]);
+    return nodataSpecMatchesAll(nodataSpec, values);
+}
+
+/**
+ * 读取文件自带的 alpha 波段下标（0-based），没有则返回 -1
+ *
+ * 判据与二维侧一致：TIFF 的 `ExtraSamples` 含 1（预乘）或 2（非预乘），
+ * 且波段数是 4（RGBA）或 2（LA）——其它波段数的附加样本不一定是整幅不透明度。
+ * 坐标回注（/api/georef/restore）写出的 RGBA GeoTIFF 正是这种布局。
+ *
+ * @param {import('geotiff').GeoTIFFImage} image
+ * @returns {number} alpha 样本下标；文件无 alpha 波段时返回 -1
+ */
+export function readAlphaBandIndex(image: any): number {
+    const samplesPerPixel = Number(image?.getSamplesPerPixel?.()) || 1;
+    if (samplesPerPixel !== 4 && samplesPerPixel !== 2) return -1;
+    let extraSamples: any;
+    try {
+        extraSamples = image?.fileDirectory?.getValue?.('ExtraSamples');
+    } catch {
+        return -1;
+    }
+    if (!extraSamples?.length) return -1;
+    const values = Array.from(extraSamples as ArrayLike<number>).map((v) => Number(v));
+    return values.some((v) => v === 1 || v === 2) ? samplesPerPixel - 1 : -1;
+}
+
+/**
+ * 读取光度解释（PhotometricInterpretation），读不到时返回 null
+ *
+ * geotiff.js 的 fileDirectory 字段是延迟解析的，直接取属性恒为 undefined，
+ * 必须走 getValue —— 否则「调色板 / CMYK / YCbCr 需要 readRGB 转换」这条分支永不命中。
+ *
+ * @param {import('geotiff').GeoTIFFImage} image
+ * @returns {number|null}
+ */
+function readPhotometricInterpretation(image: any): number | null {
+    let raw: any;
+    try {
+        raw = image?.fileDirectory?.getValue?.('PhotometricInterpretation');
+    } catch {
+        return null;
+    }
+    if (raw === null || raw === undefined) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+}
+
+/**
  * 将单波段 TypedArray 渲染为 RGBA ImageData（经典高程色带）
  * 自动拉伸栅格值到 [0, 1] 后映射到色带
  *
@@ -118,30 +196,49 @@ export function rampLookup(t: any, out: { r: number; g: number; b: number }) {
  * @param {number} height
  * @param {ImageData} imageData
  * @param {{ min?: number, max?: number }} [range] - 可选的显式拉伸范围
+ * @param {Object|null} [nodataSpec] - NoData 规格：命中的像元输出全透明，且不参与拉伸统计
  */
-export function renderSingleBandToImageData(raster: any, width: number, height: number, imageData: any, range?: { min?: number; max?: number }) {
+export function renderSingleBandToImageData(
+    raster: any,
+    width: number,
+    height: number,
+    imageData: any,
+    range?: { min?: number; max?: number },
+    nodataSpec: NodataSpec | null = null,
+) {
     let min = range?.min ?? Infinity;
     let max = range?.max ?? -Infinity;
     const len = Math.min(raster.length, width * height);
+    const hasNodata = Boolean(nodataSpec?.values?.length || nodataSpec?.ranges?.length);
 
-    // 未指定范围时自动计算
+    // 未指定范围时自动计算；背景像元必须排除，否则大面积背景会把有效值的色带压扁
     if (range?.min === undefined) {
         for (let i = 0; i < len; i++) {
             const v = raster[i];
-            if (Number.isFinite(v)) {
-                if (v < min) min = v;
-                if (v > max) max = v;
-            }
+            if (!Number.isFinite(v)) continue;
+            if (hasNodata && nodataSpecMatches(nodataSpec, v)) continue;
+            if (v < min) min = v;
+            if (v > max) max = v;
         }
+    }
+    // 整幅都是背景（或全是 NaN）时没有任何有效值，退回单位范围避免色带除零
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+        min = 0;
+        max = 1;
     }
 
     const rangeVal = max - min || 1;
     const color = { r: 0, g: 0, b: 0 };
 
     for (let i = 0; i < len; i++) {
-        const t = (raster[i] - min) / rangeVal;
-        rampLookup(t, color);
         const idx = i * 4;
+        const v = raster[i];
+        if (hasNodata && nodataSpecMatches(nodataSpec, v)) {
+            imageData.data[idx + 3] = 0;
+            continue;
+        }
+        const t = (v - min) / rangeVal;
+        rampLookup(t, color);
         imageData.data[idx] = color.r;
         imageData.data[idx + 1] = color.g;
         imageData.data[idx + 2] = color.b;
@@ -166,6 +263,204 @@ export function renderRGBToImageData(rgbData: any, width: number, height: number
         imageData.data[idx + 2] = rgbData[srcIdx + 2];
         imageData.data[idx + 3] = 255;
     }
+}
+
+/**
+ * 原始交错样本 → RGBA：颜色取前 3 个样本，alpha 由 alpha 波段或 NoData 掩膜决定
+ *
+ * 仅用于 PhotometricInterpretation = RGB（或未声明）的影像——此时样本值即显示值，
+ * ImageData 的 Uint8ClampedArray 会自动钳位到 0~255。
+ *
+ * @param {TypedArray} raw - readRasters({ interleave: true }) 的结果
+ * @param {number} samplesPerPixel - 每像元样本数
+ * @param {number} width
+ * @param {number} height
+ * @param {ImageData} imageData
+ * @param {Object|null} [nodataSpec] - NoData 规格；所有数据波段都命中时输出全透明
+ * @param {number} [alphaBandIndex] - alpha 样本下标（-1 = 不接文件 alpha）
+ * @param {number} [nodataBandCount] - 参与 NoData 判定的数据波段数；缺省按 alphaBandIndex 推导，
+ *        忽略 alpha 时须显式传入，避免把第 4 波段重新算进「全部波段都等于」的比较
+ */
+export function renderRawInterleavedToImageData(
+    raw: any,
+    samplesPerPixel: number,
+    width: number,
+    height: number,
+    imageData: any,
+    nodataSpec: NodataSpec | null = null,
+    alphaBandIndex = -1,
+    nodataBandCount?: number,
+) {
+    const spp = Math.max(1, Number(samplesPerPixel) || 1);
+    // alpha 波段不是数据波段，不参与「全部波段都等于 NoData」的判定
+    const dataBandCount = Number.isFinite(Number(nodataBandCount))
+        ? Math.max(1, Math.min(Number(nodataBandCount), spp))
+        : alphaBandIndex >= 0
+          ? Math.max(1, spp - 1)
+          : spp;
+    const len = Math.min(Math.floor(raw.length / spp), width * height);
+    const hasNodata = Boolean(nodataSpec?.values?.length || nodataSpec?.ranges?.length);
+
+    for (let i = 0; i < len; i++) {
+        const src = i * spp;
+        const idx = i * 4;
+        imageData.data[idx] = raw[src];
+        imageData.data[idx + 1] = dataBandCount > 1 ? raw[src + 1] : raw[src];
+        imageData.data[idx + 2] = dataBandCount > 2 ? raw[src + 2] : raw[src];
+        let alpha = alphaBandIndex >= 0 ? raw[src + alphaBandIndex] : 255;
+        if (hasNodata && isAllSamplesNoData(raw, src, dataBandCount, nodataSpec)) alpha = 0;
+        imageData.data[idx + 3] = alpha;
+    }
+}
+
+/**
+ * 只改 alpha：把文件自带的 alpha 波段写进 ImageData
+ *
+ * 颜色已由色带 / readRGB() 写入，alpha 波段必须单独接回，
+ * 否则坐标回注写出的透明背景会在三维里退化成实心色块。
+ *
+ * @param {TypedArray} raw - readRasters({ interleave: true }) 的结果
+ * @param {number} samplesPerPixel
+ * @param {number} alphaBandIndex - alpha 样本下标（-1 时直接返回）
+ * @param {number} width
+ * @param {number} height
+ * @param {ImageData} imageData
+ */
+export function applyAlphaBandToImageData(
+    raw: any,
+    samplesPerPixel: number,
+    alphaBandIndex: number,
+    width: number,
+    height: number,
+    imageData: any,
+) {
+    if (alphaBandIndex < 0) return;
+    const spp = Math.max(1, Number(samplesPerPixel) || 1);
+    const len = Math.min(Math.floor(raw.length / spp), width * height);
+    for (let i = 0; i < len; i++) {
+        imageData.data[i * 4 + 3] = raw[i * spp + alphaBandIndex];
+    }
+}
+
+/**
+ * 只改 alpha：把「所有参与判定的波段都等于 NoData」的像元置为全透明
+ *
+ * 颜色已由 readRGB() 写入（调色板 / CMYK / YCbCr 等非 RGB 光度解释需要它做转换），
+ * 但值掩膜必须基于**原始样本**，故单独读一次原始栅格。
+ *
+ * @param {TypedArray} raw - readRasters({ interleave: true }) 的结果
+ * @param {number} samplesPerPixel
+ * @param {number} width
+ * @param {number} height
+ * @param {ImageData} imageData
+ * @param {Object|null} nodataSpec - NoData 规格
+ * @param {number} [bandCount] - 参与判定的波段数（默认全部样本；alpha 波段须排除）
+ */
+export function applyNoDataMaskToImageData(
+    raw: any,
+    samplesPerPixel: number,
+    width: number,
+    height: number,
+    imageData: any,
+    nodataSpec: NodataSpec | null,
+    bandCount: number = samplesPerPixel,
+) {
+    if (!nodataSpec?.values?.length && !nodataSpec?.ranges?.length) return;
+    const spp = Math.max(1, Number(samplesPerPixel) || 1);
+    const compareCount = Math.max(1, Math.min(Number(bandCount) || spp, spp));
+    const len = Math.min(Math.floor(raw.length / spp), width * height);
+    for (let i = 0; i < len; i++) {
+        if (isAllSamplesNoData(raw, i * spp, compareCount, nodataSpec)) {
+            imageData.data[i * 4 + 3] = 0;
+        }
+    }
+}
+
+/**
+ * 把 GeoTIFF 影像渲染成 canvas（单波段高程色带 / 多波段 RGB），可选 NoData 透明
+ *
+ * 导入与右键改值共用同一入口，保证两条链路的渲染口径完全一致。
+ * 文件自带 alpha 波段（坐标回注写出的 RGBA）时，alpha 直接取自该波段，
+ * 透明背景在三维里不会退化成实心色块。
+ *
+ * @param {import('geotiff').GeoTIFFImage} image
+ * @param {Object|null} [nodataSpec] - NoData 规格；null 表示不掩膜
+ * @returns {Promise<{ canvas: HTMLCanvasElement, width: number, height: number, samplesPerPixel: number, singleBandRaster: any, hasAlphaBand: boolean }>}
+ *          singleBandRaster 仅单波段与 2 波段 LA 时返回（拉伸到高程需要原始值），3 波段及以上为 null；
+ *          hasAlphaBand 反映文件真实标签（决定 alpha 是否参与合成）
+ */
+export async function renderGeoTiffToCanvas(
+    image: any,
+    nodataSpec: NodataSpec | null = null,
+) {
+    const width = image.getWidth();
+    const height = image.getHeight();
+    const samplesPerPixel = Number(image.getSamplesPerPixel()) || 1;
+    const fileAlphaBandIndex = readAlphaBandIndex(image);
+    // 有 alpha 波段就自动接回，不再提供「忽略」开关（与二维侧同口径）
+    const alphaBandIndex = fileAlphaBandIndex;
+    /** 参与 NoData 判定的波段数：alpha 波段不是数据波段，忽略显示时也必须排除 */
+    const nodataBandCount =
+        fileAlphaBandIndex >= 0 ? Math.max(1, samplesPerPixel - 1) : samplesPerPixel;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('无法创建 2D Canvas 上下文');
+    const imageData = ctx.createImageData(width, height);
+
+    let singleBandRaster: any = null;
+
+    /** 2 波段 LA（灰度 + alpha）：样本值即显示值，套高程色带会把影像染成地形色 */
+    const isGrayAlpha = samplesPerPixel === 2 && fileAlphaBandIndex >= 0;
+
+    if (samplesPerPixel >= 3) {
+        // 光度解释为 RGB（2）或未声明时样本值即显示值，单次读取即可同时出颜色与掩膜
+        const photometric = readPhotometricInterpretation(image);
+        const rawIsDisplay = photometric === null || photometric === 2;
+        if (rawIsDisplay) {
+            const raw = await image.readRasters({ interleave: true });
+            renderRawInterleavedToImageData(
+                raw, samplesPerPixel, width, height, imageData, nodataSpec,
+                alphaBandIndex, nodataBandCount,
+            );
+        } else {
+            const rgb = await image.readRGB({ interleave: true });
+            renderRGBToImageData(rgb, width, height, imageData);
+            if (nodataSpec || alphaBandIndex >= 0) {
+                const raw = await image.readRasters({ interleave: true });
+                applyAlphaBandToImageData(raw, samplesPerPixel, alphaBandIndex, width, height, imageData);
+                applyNoDataMaskToImageData(
+                    raw, samplesPerPixel, width, height, imageData, nodataSpec, nodataBandCount,
+                );
+            }
+        }
+    } else if (isGrayAlpha) {
+        const raw = await image.readRasters({ interleave: true });
+        renderRawInterleavedToImageData(
+            raw, samplesPerPixel, width, height, imageData, nodataSpec,
+            alphaBandIndex, nodataBandCount,
+        );
+        // 灰度波段仍单独缓存，「拉伸到高程」沿用单波段口径
+        const pixelCount = Math.min(width * height, Math.floor(raw.length / samplesPerPixel));
+        singleBandRaster = new Float32Array(pixelCount);
+        for (let i = 0; i < pixelCount; i += 1) singleBandRaster[i] = raw[i * samplesPerPixel];
+    } else {
+        const rasters = await image.readRasters({ samples: [0] });
+        singleBandRaster = rasters[0];
+        renderSingleBandToImageData(singleBandRaster, width, height, imageData, undefined, nodataSpec);
+    }
+
+    ctx.putImageData(imageData, 0, 0);
+    return {
+        canvas,
+        width,
+        height,
+        samplesPerPixel,
+        singleBandRaster,
+        hasAlphaBand: fileAlphaBandIndex >= 0,
+    };
 }
 
 /**

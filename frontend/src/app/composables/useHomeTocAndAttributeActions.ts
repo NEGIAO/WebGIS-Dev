@@ -9,6 +9,7 @@ import { sanitizeUrlParams } from '@common/url-state/urlParamSanitizer';
 import { showLoading, hideLoading } from '@common/ui/loading';
 import {
     dispatchLayerAction,
+    dispatchLayerActionAsync,
     lastDispatchError,
     resolveActionEngine,
 } from '@common/layer-tree/actions/unifiedActionRouter';
@@ -182,6 +183,42 @@ export function useHomeTocAndAttributeActions({
             method: 'setUserLayerOpacity',
             payload: { layerId, opacity },
             engine: resolveActionEngine(layerId),
+        });
+    }
+
+    /**
+     * 栅格图层背景透明：设置 NoData 值（null = 清除）
+     *
+     * 仅 2D 栅格可用：3D 地形 / glTF 没有 NoData 语义，强行下发只会得到「引擎不支持」的噪音。
+     */
+    function handleSetLayerNodata({
+        layerId,
+        nodataValue,
+    }: {
+        layerId: string;
+        nodataValue: string | null;
+    }): void {
+        const engine = resolveActionEngine(layerId);
+        if (engine !== 'ol') {
+            message.warning('背景透明（NoData）仅支持二维栅格图层');
+            return;
+        }
+        // 重建栅格数据源是异步且可能失败的（解码 / 视图校验失败）：
+        // 必须把结果回传成提示，否则表现为「点了没反应也不报错」
+        dispatchLayerActionAsync({
+            method: 'setUserLayerNodata',
+            payload: { layerId, nodataValue },
+            engine,
+        }).then(({ handled, result, error }) => {
+            if (!handled) {
+                message?.error?.(
+                    `背景透明（NoData）未生效：${error?.message || error || '未知原因'}`,
+                );
+                return;
+            }
+            if (result && result.success === false) {
+                message?.error?.(`背景透明（NoData）未生效：${result.message || result.code}`);
+            }
         });
     }
 
@@ -648,6 +685,7 @@ export function useHomeTocAndAttributeActions({
         handleUploadData,
         handleToggleLayerVisibility,
         handleChangeLayerOpacity,
+        handleSetLayerNodata,
         handleRenameLayer,
         handleZoomLayer,
         handleViewLayer,

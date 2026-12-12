@@ -3,13 +3,27 @@
  *
  * 无坐标参考的 TIF 无法落真实地理范围：按当前视图中心临时落图，
  * 支持单波段灰度渲染与 Worker 解码大文件；不属于受管 GeoTIFF 链路。
+ *
+ * 透明（NoData）语义：
+ * - 单波段：像素值等于 NoData 或越出拉伸范围 → alpha = 0；
+ * - 多波段：**所有参与显示的波段同时等于 NoData** → alpha = 0（不能用 any：
+ *   纯红像素的 G/B 恰为 0，用 any 会把正常像素判成背景）；
+ * - 4 波段 RGBA：第 4 波段按 alpha 直接参与合成（NoData 仍可叠加）。
+ * 改 NoData 需要重绘预览图，因此波段数组与统计量都保留到图层元数据里
+ * （采样器本就闭包持有 bands，这里不额外增加内存峰值）。
  */
 
 import ImageLayer from 'ol/layer/Image';
 import ImageStatic from 'ol/source/ImageStatic';
 import { fromLonLat } from 'ol/proj';
 import { loadTifInWorker, isLargeFile } from '@common/data-import/tifUtils';
-import { getBandMinMax, detectDataRange } from '@common/data-import/rasterUtils';
+import {
+    getBandMinMax,
+    detectDataRange,
+    detectAlphaBandIndex,
+    parseNodataSpec,
+    type NodataSpec,
+} from '@common/data-import/rasterUtils';
 import { renderBandsToCanvas } from '@common/data-import/webglRasterRenderer';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 
@@ -21,6 +35,17 @@ const FIT_MAX_ZOOM = 18;
 
 /** 短动画（非地理参考落图后 fit） */
 const FIT_DURATION_SHORT = 700;
+
+/**
+ * 图片加载完成后回收 Blob URL
+ * @param source ImageStatic 源
+ * @param url 待回收的对象 URL
+ */
+function revokeAfterLoad(source: any, url: string) {
+    const revoke = () => URL.revokeObjectURL(url);
+    source.once('imageloadend', revoke);
+    source.once('imageloaderror', revoke);
+}
 
 export interface NonGeorefTiffDeps {
     mapInstance: { value: any };
@@ -75,6 +100,8 @@ export function createNonGeorefTiffLayerFactory({
         if (!mapInstance.value) return null;
 
         let width, height, bands, workerNodata;
+        /** 文件自带 alpha 波段号（1-based）；null = 无可信声明，按无 alpha 处理 */
+        let alphaBandIndex: number | null = null;
 
         // 大文件（>50MB）：用 Worker 解码，不阻塞主线程
         if (file && isLargeFile(file)) {
@@ -92,6 +119,7 @@ export function createNonGeorefTiffLayerFactory({
             height = (decoded as any).height;
             bands = (decoded as any).data; // Float32Array[]
             workerNodata = (decoded as any).nodata;
+            alphaBandIndex = (decoded as any).alphaBandIndex ?? null;
             if (nodataValue === null && workerNodata !== null && workerNodata !== undefined) {
                 nodataValue = workerNodata;
             }
@@ -107,13 +135,18 @@ export function createNonGeorefTiffLayerFactory({
             const image = await tiff.getImage();
             width = image.getWidth();
             height = image.getHeight();
+            alphaBandIndex = detectAlphaBandIndex(image, image.getSamplesPerPixel());
 
             const readOpts = pool ? { pool } : {};
             const rasters = await image.readRasters(readOpts);
             bands = Array.isArray(rasters) ? rasters : [rasters];
         }
         const bandStats = bands.slice(0, 3).map(getBandMinMax);
-        const alphaStats = bands.length >= 4 ? getBandMinMax(bands[3]) : null;
+        // alpha 波段由 ExtraSamples 判据确定（4 波段 RGBA 或 2 波段 LA），不按波段数猜
+        const alphaStats =
+            alphaBandIndex !== null && bands[alphaBandIndex - 1]
+                ? getBandMinMax(bands[alphaBandIndex - 1])
+                : null;
         const isSingleBand = bands.length === 1;
         let singleBandStretch: any = null;
         if (stretchRange && Number.isFinite(stretchRange.min) && Number.isFinite(stretchRange.max)) {
@@ -128,64 +161,68 @@ export function createNonGeorefTiffLayerFactory({
 
         const pixelCount = width * height;
 
-        // 渲染策略：
-        // - 多波段（3/4 波段）：WebGL 着色器，原始数据直接上传 GPU，着色器做全部拉伸
-        // - 单波段：CPU 循环已足够快（<100ms），WebGL 纹理上传开销反而更大
-        let canvas: HTMLCanvasElement | null = null;
-        let pngBlob: Blob;
+        // NoData 规格（单值 / 多值 / 区间）用可变容器承载：改值后重绘读到的必须是新值
+        const initialSpec = parseNodataSpec(nodataValue === null ? '' : nodataValue);
+        const nodataState: { spec: NodataSpec | null; text: string } = {
+            spec: initialSpec.error ? null : initialSpec.spec,
+            text: initialSpec.error ? '' : initialSpec.spec.raw,
+        };
+        /**
+         * 渲染预览 PNG。
+         *
+         * 渲染策略：
+         * - 多波段（3/4 波段）且**未指定 NoData**：WebGL 着色器，原始数据直接上传 GPU；
+         * - 单波段 或 指定了 NoData：CPU 循环（WebGL 路径不做值掩膜，交给 CPU 保证正确性）。
+         */
+        const renderPreviewBlob = async (): Promise<Blob> => {
+            const activeSpec = nodataState.spec;
+            let canvas: HTMLCanvasElement | null = null;
 
-        if (!isSingleBand && bands.length >= 3) {
-            canvas = renderBandsToCanvas({
-                bands,
-                width,
-                height,
-                bandStats,
-                alphaStats,
-            });
-        }
+            if (!isSingleBand && bands.length >= 3 && activeSpec === null) {
+                canvas = renderBandsToCanvas({
+                    bands,
+                    width,
+                    height,
+                    bandStats,
+                    alphaStats,
+                });
+            }
 
-        if (canvas) {
-            pngBlob = await new Promise<Blob>((resolve, reject) => {
-                canvas!.toBlob((out: Blob | null) => {
-                    if (out) resolve(out);
+            if (!canvas) {
+                const rgba = await buildRgbaFromBands({
+                    bands,
+                    pixelCount,
+                    isSingleBand,
+                    singleBandStretch,
+                    stretchMin,
+                    stretchMax,
+                    nodataSpec: activeSpec,
+                    bandStats,
+                    alphaStats,
+                    alphaBandIndex,
+                    name,
+                });
+
+                canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) throw new Error('无法创建画布渲染上下文');
+                ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
+            }
+
+            const out = await new Promise<Blob>((resolve, reject) => {
+                canvas!.toBlob((value: Blob | null) => {
+                    if (value) resolve(value);
                     else reject(new Error('无法生成影像预览'));
                 }, 'image/png');
             });
             canvas.width = 0;
             canvas.height = 0;
-        } else {
-            // CPU 回退路径（单波段 或 WebGL 不可用）
-            const rgba = await buildRgbaFromBands({
-                bands,
-                pixelCount,
-                isSingleBand,
-                singleBandStretch,
-                stretchMin,
-                stretchMax,
-                nodataValue,
-                bandStats,
-                alphaStats,
-            });
+            return out;
+        };
 
-            canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) throw new Error('无法创建画布渲染上下文');
-            ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
-
-            pngBlob = await new Promise<Blob>((resolve, reject) => {
-                canvas!.toBlob((out: Blob | null) => {
-                    if (out) resolve(out);
-                    else reject(new Error('无法生成影像预览'));
-                }, 'image/png');
-            });
-
-            ctx.clearRect(0, 0, width, height);
-            canvas.width = 0;
-            canvas.height = 0;
-        }
-
+        const pngBlob = await renderPreviewBlob();
         if (!pngBlob) {
             throw new Error('无法生成影像预览 Blob');
         }
@@ -205,18 +242,22 @@ export function createNonGeorefTiffLayerFactory({
                       center[1] + (height * resolution) / 2,
                   ];
 
-        const imageSource = new ImageStatic({
-            url: pngUrl,
-            imageExtent: extent,
-            projection: layerProjection,
-        });
-        // Revoke the Blob URL once the image has been loaded to free memory
-        imageSource.once('imageloadend', () => {
-            URL.revokeObjectURL(pngUrl);
-        });
-        imageSource.once('imageloaderror', () => {
-            URL.revokeObjectURL(pngUrl);
-        });
+        /**
+         * 构造 ImageStatic 源。
+         *
+         * 为什么不用 `source.setUrl()`：OL 的 `ImageStatic` 没有暴露 setUrl
+         * （只有 getUrl），刷新预览图必须整体换源。
+         */
+        const createImageSource = (objectUrl: string) => {
+            const src = new ImageStatic({
+                url: objectUrl,
+                imageExtent: extent,
+                projection: layerProjection,
+            });
+            revokeAfterLoad(src, objectUrl);
+            return src;
+        };
+        const imageSource = createImageSource(pngUrl);
 
         const layer = new ImageLayer({
             source: imageSource,
@@ -231,7 +272,7 @@ export function createNonGeorefTiffLayerFactory({
             height,
             extent,
             projection: layerProjection,
-            nodataValue,
+            getNodataSpec: () => nodataState.spec,
             stretchRange: isSingleBand ? singleBandStretch : null,
         });
         const standardTocItem = buildStandardLayerItem({
@@ -243,6 +284,8 @@ export function createNonGeorefTiffLayerFactory({
             metadata: {
                 sourceProjection: layerProjection,
                 sourceExtent: extent,
+                nodataValue: nodataState.text,
+                rasterBandCount: bands.length,
             },
         });
         const id = addManagedLayerRecord({
@@ -256,9 +299,24 @@ export function createNonGeorefTiffLayerFactory({
                 standardTocItem,
                 rasterSampler,
                 rasterBandCount: bands.length,
+                nodataValue: nodataState.text,
                 stretchRange: isSingleBand ? singleBandStretch : null,
                 sourceProjection: layerProjection,
                 sourceExtent: extent,
+                /** 右键「设置 NoData」入口：重绘预览图并整体替换 ImageStatic 源 */
+                applyRasterNodata: async (value: string | null) => {
+                    const parsed = parseNodataSpec(value ?? '');
+                    if (parsed.error) {
+                        throw new Error(parsed.error);
+                    }
+                    nodataState.spec = parsed.spec.values.length || parsed.spec.ranges.length
+                        ? parsed.spec
+                        : null;
+                    nodataState.text = nodataState.spec ? parsed.spec.raw : '';
+                    const nextBlob = await renderPreviewBlob();
+                    layer.setSource(createImageSource(URL.createObjectURL(nextBlob)));
+                    return { nodataValue: nodataState.text };
+                },
             },
             layer,
         });

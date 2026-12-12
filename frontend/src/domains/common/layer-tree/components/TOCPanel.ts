@@ -74,6 +74,7 @@ type EmitsType = (
 	| 'layer-selected'
 	| 'toggle-layer-visibility'
 	| 'change-layer-opacity'
+	| 'set-layer-nodata'
 	| 'zoom-layer'
 	| 'view-layer'
 	| 'remove-layer'
@@ -148,6 +149,7 @@ export default defineComponent({
 		'layer-selected',
 		'toggle-layer-visibility',
 		'change-layer-opacity',
+		'set-layer-nodata',
 		'zoom-layer',
 		'view-layer',
 		'remove-layer',

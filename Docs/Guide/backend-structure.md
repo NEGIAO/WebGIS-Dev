@@ -118,6 +118,7 @@ backend/
 │   ├── test_config_env_loading.py                 # 配置与环境变量加载测试
 │   ├── test_conn_reuse.py                         # 线程本地连接复用（复用/代际丢弃/线程隔离/损坏恢复/自愈，V3.7.7-8）
 │   ├── test_db_transient_corruption.py            # 执行期瞬态损坏自愈（分类器/只读退避重试/写透传/耗尽抛出，V3.7.9）
+│   ├── test_georef_restore_alpha.py               # 坐标回注透明背景回归（4 波段 RGBA + ALPHA=YES/不透明仍 3 波段/半透明不二值化/透明像素 RGB 不被改写/路由响应头契约，V3.7.29）
 │   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6）
 │   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成测试
 │   ├── test_secret_masking.py                     # 管理面敏感值掩码（列判定/行掩码/掩码回写拦截，V3.7.6）

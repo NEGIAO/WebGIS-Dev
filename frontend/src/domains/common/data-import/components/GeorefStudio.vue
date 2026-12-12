@@ -191,6 +191,7 @@
                             @click.stop
                         />
                     </div>
+                    <span v-if="sidecarAutoFilled" class="field-hint auto">{{ sidecarAutoHint }}</span>
                 </div>
                 <p v-if="fileError" class="field-hint warning mt-8">{{ fileError }}</p>
                 <div class="action-row mt-12">
@@ -208,6 +209,9 @@
                 </p>
                 <p v-if="downscaledWarning" class="field-hint warning mt-8">
                     <TriangleAlert :size="13" /> {{ t('georef.restoreDownscaledWarn') }}
+                </p>
+                <p v-if="alphaPreserved" class="field-hint mt-8">
+                    <CheckCircle2 :size="13" /> {{ t('georef.restoreAlphaPreserved') }}
                 </p>
             </div>
         </section>
@@ -311,6 +315,11 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    color: var(--brand-primary-dark);
+}
+
+/* 自动回填提示：用主色区分「系统已带入」与普通灰提示 */
+.field-hint.auto {
     color: var(--brand-primary-dark);
 }
 

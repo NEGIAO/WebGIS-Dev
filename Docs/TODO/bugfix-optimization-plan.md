@@ -53,6 +53,25 @@
   - b) 撤销该能力 → 删除 workflow 文件并恢复 `dependabot.yml` 的 `ignore` 块（仅跟 major）。
 - **验收**：文档禁令与仓库实际行为一致，`rg "pr merge --auto" .github/ Docs/` 结果与选定方案相符。
 
+### ✅ P0-6 二维栅格 NoData 的指数写法字面量无法进着色器（V3.7.29 遗留修复，已解决）
+- **问题**：V3.7.29 把二维栅格掩膜从「source 级 `nodata`」改为「style 表达式掩膜」，掩膜条件要写成 GLSL 字面量。
+  OL 的 `numberToGlsl` 只给**不含小数点**的字符串补 `.0`，早期 `isGlslSafeNumber` 用 `/e/i.test()`
+  一刀切跳过所有指数写法。float32 的 GDAL NoData 恒为 `-3.4028234663852886e+38`（尾数带小数点），
+  被误判为「无法表达」→ 这类影像的 NoData 掩膜在二维静默失效。
+- **修复**（V3.7.29 遗留修复）：读 OL 源码确认 `numberToGlsl(v) = s.includes('.') ? s : s + '.0'`，
+  且 GLSL ES 3.00 支持 `e±nn` 指数字面量。`isGlslSafeNumber` 判据改为
+  `s.includes('.') || !/[eE]/.test(s)`：只有尾数无小数点的写法（`1e-7`、`1e+21`，会被拼成非法
+  `1e-7.0`）才跳过；float32 哨兵原样输出、可精确比较。单测改为断言哨兵生成掩膜且编译出的
+  GLSL 合法。三维（JS 精确比较）与非地理参考 CPU 预览本就正常，口径现已统一。
+- **历史处置**（V3.7.29 初版，已被上条取代）：曾在「用户改值」路径抛 `NODATA_APPLY_FAILED`、
+  导入期 `console.warn`，并以单测锁定「不生成掩膜」；这些断言已随本次修复反转。
+- **根治方案**：二维改回 **source 级 `sources[0].nodata`**（OL 在 `composeTile_` 里按原始值精确比较，
+  不经着色器、与位深无关），style 只保留单波段色带与「多值 / 区间」这类 source 表达不了的规格。
+  代价是改单值需要重建 source（需恢复 `createGeoTiffSource` + `getView()` 校验 + 重入令牌），
+  且必须同时接回 OL 自动追加的 alpha 波段（`bandCount + 1`），否则「设了 NoData 但透明没了」。
+- **工作量**：2–3h ｜ **验收**：float32 哨兵 NoData 的 DEM 导入二维后背景透明；
+  `0`/`255`/`0-10` 三种规格行为与现状一致；`vitest run tests/raster` 全绿。
+
 ## P1 — 安全与稳定（本周内）
 
 ### ✅ P1-1 后端 CORS 全开收敛 【已完成 · 日志 2026-07-26-p1-cors-style-batch.md】
@@ -641,3 +660,16 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 ### 四、并行会话协作提示
 
 本批期间存在并行会话同时写入 `Docs/TODO/bugfix-optimization-plan.md`、`README.md`、`CHANGELOG.md` 与管理员配额相关后端文件（`api/admin.py`、`auth/constants.py`、`auth/quota.py`、`tests/test_admin_quota.py`）。版本号经双方归并统一为 **V3.7.26**；若后续再动本文，请先 `git status` + `ls -l` 复核 mtime，避免覆盖对方刚写入的段落。
+
+### 五、V3.7.29 批次 Code Review 侧发现（2026-12-12，均已修复）
+
+> 用户 2026-12-12 明确要求"修复遗留的 bug"，以下 5 项已在本批同版本内实施并验证（不新开版本号）。
+
+| 条目 | 修复方式 |
+|---|---|
+| ✅ 非地理参考预览未接入 LA（2 波段）alpha | `rasterUtils.detectAlphaBandIndex` 作为 alpha 判据 SSOT（OL 受管链路 / 非地理参考兜底 / Worker 三处共用）；`tiffWorker` 透传 `alphaBandIndex`，`nonGeorefTiffLayer` 两条解码路径均算 alpha 统计并传给 `buildRgbaFromBands`；后者严格按判据取波段，不再按波段数猜。新增 6 例判据单测。 |
+| ✅ `rasterAlphaBand` 死字段 | 三维侧 5 处（接口 / loader / rasterNoData / adapter / nodeBuilder）全部删除，全仓 0 命中。 |
+| ✅ `/estimate` 与 `_read_embedded_metadata` 回显异常片段 | 两处改为通用文案 + `logger.exception`；新增 HTTP 层回归 1 例锁定内部路径不泄露。 |
+| ✅ `cesiumTocActions.ts` 调 `setNoData` 未消费 promise | 分发器保持同步返回 boolean，改用 `void Promise.resolve(...).catch(...)` 消费异步结果，避免未处理 rejection；提示与元数据回写仍由 store 层负责。 |
+| ✅ 三维 `rasterNoData` 重入 / 回收无单测 | 抽出纯函数 `createNoDataRunGuard` / `shouldRevokeBlobUrl`，新增 3 例单测覆盖连点只让最后一次落地、跨图层令牌隔离、未接管 URL 必回收。 |
+| ✅ P0-6 float32 哨兵掩膜缺失（详见上文 P0-6 条目） | `isGlslSafeNumber` 判据改为与 OL `numberToGlsl` 一致；float32 哨兵原样输出为合法 GLSL，单测反转。 |

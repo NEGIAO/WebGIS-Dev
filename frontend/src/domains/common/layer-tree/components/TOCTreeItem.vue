@@ -217,6 +217,57 @@
                             </option>
                         </select>
                     </div>
+                    <!-- 栅格背景透明：菜单内嵌数值输入，改完即重算渲染，不另开对话框 -->
+                    <div
+                        v-else-if="item.key === 'set-nodata'"
+                        class="menu-nodata-item"
+                    >
+                        <div class="nodata-head">
+                            <span class="menu-item-label">{{ item.label }}</span>
+                            <span class="nodata-hint">{{ (item.bandCount || 0) > 1
+                                ? '多波段同值'
+                                : '单波段' }}</span>
+                        </div>
+                        <div class="nodata-controls">
+                            <input
+                                class="nodata-input"
+                                type="text"
+                                inputmode="decimal"
+                                placeholder="如 0 或 0,255 或 0-10"
+                                :value="nodataInput"
+                                @input="handleNodataInput"
+                                @keydown.enter="applyNodata"
+                                @click.stop
+                            />
+                            <button
+                                class="nodata-btn primary"
+                                type="button"
+                                @click.stop="applyNodata"
+                            >应用</button>
+                            <button
+                                class="nodata-btn"
+                                type="button"
+                                title="清除 NoData，恢复默认渲染"
+                                @click.stop="clearNodata"
+                            >清除</button>
+                        </div>
+                        <p class="nodata-tip">支持单值 5、多值 0,255、区间 0-10（可混写）</p>
+                        <div class="nodata-presets">
+                            <span class="nodata-preset-label">常用</span>
+                            <button
+                                class="nodata-chip"
+                                type="button"
+                                title="以 0 为背景值（黑底）"
+                                @click.stop="applyNodataPreset(0)"
+                            >0</button>
+                            <button
+                                class="nodata-chip"
+                                type="button"
+                                title="以 255 为背景值（白底）"
+                                @click.stop="applyNodataPreset(255)"
+                            >255</button>
+                        </div>
+                    </div>
                     <!-- 分组项（如「导出数据」）：点击就地展开格式子项，不占主菜单常驻空间 -->
                     <template v-else-if="item.children?.length">
                         <button
@@ -783,6 +834,129 @@
     cursor: pointer;
 }
 
+/* ===== 栅格 NoData（背景透明）内嵌编辑器 ===== */
+.menu-nodata-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: var(--toc-spacing-sm) 11px;
+    font-size: var(--toc-font-sm);
+    color: var(--toc-text-primary);
+}
+
+.nodata-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.nodata-hint {
+    flex-shrink: 0;
+    font-size: 10px;
+    color: var(--toc-text-light);
+}
+
+.nodata-controls {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.nodata-input {
+    flex: 1;
+    min-width: 0;
+    height: 26px;
+    padding: 0 7px;
+    border: 1px solid var(--toc-border-light);
+    border-radius: 6px;
+    background: var(--toc-bg-input);
+    color: var(--toc-text-primary);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+    transition:
+        border-color var(--toc-transition-fast),
+        box-shadow var(--toc-transition-fast);
+}
+
+.nodata-input:focus {
+    border-color: var(--toc-primary);
+    box-shadow: 0 0 0 2px var(--toc-primary-bg-hover);
+}
+
+.nodata-btn {
+    flex-shrink: 0;
+    height: 26px;
+    padding: 0 9px;
+    border: 1px solid var(--toc-border-light);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--toc-text-secondary);
+    font-size: 11px;
+    cursor: pointer;
+    transition:
+        background var(--toc-transition-fast),
+        color var(--toc-transition-fast);
+}
+
+.nodata-btn:hover {
+    background: var(--toc-primary-bg-hover);
+    color: var(--toc-primary);
+}
+
+.nodata-btn.primary {
+    border-color: transparent;
+    background: var(--toc-primary);
+    color: var(--toc-text-on-primary);
+}
+
+.nodata-btn.primary:hover {
+    filter: brightness(1.06);
+    color: var(--toc-text-on-primary);
+}
+
+.nodata-tip {
+    margin: 0;
+    font-size: 10px;
+    line-height: 1.4;
+    color: var(--toc-text-light);
+}
+
+.nodata-presets {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.nodata-preset-label {
+    font-size: 10px;
+    color: var(--toc-text-light);
+}
+
+.nodata-chip {
+    height: 20px;
+    padding: 0 8px;
+    border: 1px solid var(--toc-border-light);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.5);
+    color: var(--toc-text-secondary);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition:
+        background var(--toc-transition-fast),
+        color var(--toc-transition-fast),
+        border-color var(--toc-transition-fast);
+}
+
+.nodata-chip:hover {
+    border-color: var(--toc-border-active);
+    background: var(--toc-primary-bg-hover);
+    color: var(--toc-primary);
+}
+
+
 /* 触屏设备（真机手机/平板）：手指目标至少 40px，且图标同步放大。
  * 注：F12 只拉窄窗口测不出 iOS 问题，真机以触屏+窄视口双条件为准，
  * 故用 pointer: coarse 而不用宽度断点。 */
@@ -806,6 +980,17 @@
 
     .menu-item {
         min-height: 44px;
+    }
+
+    /* NoData 输入行在触屏上同样要够得着：手指目标不小于 40px */
+    .nodata-input,
+    .nodata-btn {
+        height: 40px;
+    }
+
+    .nodata-chip {
+        height: 40px;
+        padding: 0 14px;
     }
 
     .toc-context-menu {

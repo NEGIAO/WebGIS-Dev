@@ -205,6 +205,10 @@ jobs:
             git lfs track "*.geojson"
             # 共享资源
             git lfs track "ShareData/**"
+            # GeoTIFF / 影像：与全栈 job 保持同一份扩展名清单，避免 TIF 落在
+            # ShareData 之外时漏配（dist 布局下 ShareData/** 已覆盖，此为兜底）
+            git lfs track "*.tif"
+            git lfs track "*.tiff"
             # 图标
             git lfs track "*.ico"
             # WebAssembly 二进制（Cesium basis/draco/gaussian-splat 转码器；
@@ -312,7 +316,14 @@ jobs:
             # 字体：frontend/public/fontawesome/webfonts/*.woff2 会随 git archive 一起进包，
             # 另有 frontend/src/assets/fonts/noto-serif-sc-700.woff2；漏配同样整次拒收
             git lfs track "*.woff2" "*.woff" "*.ttf" "*.otf" "*.eot"
-            git lfs track "ShareData/**"
+            # GeoTIFF / 影像：坐标往返产物与共享示例数据（裸 blob 必被 HF 拒收）
+            git lfs track "*.tif" "*.tiff"
+            # ⚠️ 本 job 的仓库根是**源码仓布局**（hf_deploy 由 git archive 生成），
+            # ShareData 位于 frontend/public/ 之下，因此必须写全路径。
+            # 上面「推送静态 dist」那个 job 的根是 dist 布局，那里才是裸 `ShareData/**`。
+            # 曾把 dist 布局的规则照搬到本 job，导致
+            # frontend/public/ShareData/**.tif 未命中 → 裸 blob → pre-receive 拒收。
+            git lfs track "frontend/public/ShareData/**"
 
         - name: Push Fullstack to Hugging Face Space
           env:

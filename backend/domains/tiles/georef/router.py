@@ -135,7 +135,9 @@ def _read_embedded_metadata(image_bytes: bytes) -> GeorefMetadata:
         with Image.open(io.BytesIO(image_bytes)) as image:
             raw = image.info.get("georef")
     except Exception as exc:
-        raise ValueError(f"无法读取图片元数据：{exc}") from exc
+        # 不回显 exc：PIL 异常含文件路径/解码器内部细节，会沿 ValueError 透传到前端
+        logger.exception("读取 PNG 内嵌坐标元数据失败")
+        raise ValueError("图片元数据读取失败，请确认文件未损坏或补传 .georef.json") from exc
     if not raw:
         raise ValueError("图片内未找到坐标元数据，请同时上传 .georef.json")
     return parse_metadata(raw)
@@ -193,7 +195,8 @@ async def estimate(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("坐标导出预览失败")
-        raise HTTPException(status_code=400, detail=f"预览失败：{str(exc)[:100]}") from exc
+        # 不回显 exc：plan_export 的内部异常含实现细节，详情只留服务端日志
+        raise HTTPException(status_code=400, detail="预览失败，请检查 bbox 与档位参数") from exc
 
 
 @router.post("/export")
@@ -231,7 +234,8 @@ async def export(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("坐标 PNG 导出失败")
-        raise HTTPException(status_code=500, detail=f"导出失败：{str(exc)[:120]}") from exc
+        # 同上：不回显原始异常文本
+        raise HTTPException(status_code=500, detail="导出失败，请稍后重试") from exc
 
     stem = f"georef_{_safe_name(payload.basemap_name)}_{result['info']['out_w']}"
     encoded = base64.b64encode(result["png_bytes"]).decode("ascii")
@@ -273,7 +277,8 @@ async def restore(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("坐标回注失败")
-        raise HTTPException(status_code=500, detail=f"回注失败：{str(exc)[:120]}") from exc
+        # 不回显 str(exc)：内部路径/实现细节不得随 500 泄露给前端，详情只留服务端日志
+        raise HTTPException(status_code=500, detail="回注失败，请稍后重试") from exc
 
     base_name = re.sub(r"\.[^.]+$", "", str(image.filename or "edited"))
     filename = f"{_safe_name(base_name)}_restored.tif"
@@ -287,4 +292,9 @@ async def restore(
     # AI 输出低于导出像素数时范围仍然守恒，但细节已被降采样；必须明确告知用户。
     if result["downscaled"]:
         headers["X-Georef-Downscaled-Warning"] = "1"
+    # 透明底 PNG 已按 4 波段 RGBA 写回，第 4 波段登记为 GDAL alpha（不写 1-bit 内部 mask，
+    # 否则半透明边缘会被二值化）。前端据此提示「透明背景已保留」，也便于排查
+    # 「导进来还是一块白底」是回注丢了 alpha 还是渲染没接住。
+    if result.get("alpha_preserved"):
+        headers["X-Georef-Alpha-Preserved"] = "1"
     return Response(content=result["tif_bytes"], media_type="image/tiff", headers=headers)

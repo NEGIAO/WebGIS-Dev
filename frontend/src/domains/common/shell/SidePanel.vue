@@ -95,6 +95,7 @@
                     @interaction="$emit('interaction', $event)"
                     @toggle-layer-visibility="$emit('toggle-layer-visibility', $event)"
                     @change-layer-opacity="$emit('change-layer-opacity', $event)"
+                    @set-layer-nodata="$emit('set-layer-nodata', $event)"
                     @toggle-layer-label-visibility="$emit('toggle-layer-label-visibility', $event)"
                     @calc-layer-geometry="$emit('calc-layer-geometry', $event)"
                     @zoom-layer="$emit('zoom-layer', $event)"

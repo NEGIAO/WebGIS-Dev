@@ -1,4 +1,5 @@
 import { useMessage } from '@common/shell/useMessage';
+import { parseNodataSpec } from '@common/data-import/rasterUtils';
 import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import { createSystemEnvelope, unregisterQuerySource } from '@common/data-protocol/querySource';
@@ -137,6 +138,71 @@ export function useUserLayerActions({
         }
         emitUserLayersChange();
         return layerActionOk(target.id, { opacity: target.opacity });
+    }
+
+    /**
+     * 设置栅格图层的 NoData 规格（背景透明）。
+     *
+     * 规格文本支持单值 / 多值 / 连续区间（`0`、`0,255`、`0-10`、`0,255,100-120`），
+     * 解析与校验统一在 `parseNodataSpec`，这里只做一次前置校验拿到明确失败码。
+     *
+     * 具体怎么重算渲染（单波段色带掩膜 / 多波段 RGB 掩膜 / 非地理参考重绘预览）
+     * 由导入期写在 `metadata.applyRasterNodata` 的闭包决定，
+     * 这里只负责找到图层、转交规格文本、把结果写回两处状态并通知 TOC 重建。
+     *
+     * @param layerId 目标图层 id
+     * @param nodataValue NoData 规格文本；null / 空串表示清除
+     * @returns 统一结果；非栅格或图层不存在时返回对应失败码
+     */
+    async function setUserLayerNodata({
+        layerId,
+        nodataValue,
+    }: {
+        layerId?: any;
+        nodataValue?: string | null;
+    } = {}): Promise<LayerActionResult> {
+        const id = normalizeLayerId(layerId);
+        const target = findUserLayer(id);
+        if (!target) {
+            return layerActionFailed('LAYER_NOT_FOUND', `No user layer matches id "${id}"`, id);
+        }
+
+        const apply = target.metadata?.applyRasterNodata;
+        if (typeof apply !== 'function') {
+            return layerActionFailed(
+                'NOT_RASTER',
+                '当前图层不是栅格，或该栅格未提供 NoData 重算入口',
+                id,
+            );
+        }
+
+        const text = nodataValue === null || nodataValue === undefined
+            ? ''
+            : String(nodataValue).trim();
+        const { error } = parseNodataSpec(text);
+        if (error) {
+            return layerActionFailed('NODATA_INVALID', error, id);
+        }
+        let applied: { nodataValue: string | null } | null;
+        try {
+            applied = await apply(text || null);
+        } catch (error: any) {
+            return layerActionFailed(
+                'NODATA_APPLY_FAILED',
+                `重算栅格渲染失败：${error?.message || error}`,
+                id,
+            );
+        }
+
+        const appliedNodata = applied?.nodataValue ?? null;
+        target.metadata = { ...(target.metadata || {}), nodataValue: appliedNodata };
+        // TOC 菜单读的是 standardTocItem.metadata（图层记录不出站），必须同步写
+        const standardItem = target.standardTocItem || target.metadata?.standardTocItem;
+        if (standardItem) {
+            standardItem.metadata = { ...(standardItem.metadata || {}), nodataValue: appliedNodata };
+        }
+        emitUserLayersChange();
+        return layerActionOk(id, { nodataValue: appliedNodata });
     }
 
     /**
@@ -506,6 +572,7 @@ export function useUserLayerActions({
     return {
         setUserLayerVisibility,
         setUserLayerOpacity,
+        setUserLayerNodata,
         removeUserLayer,
         reorderUserLayers,
         soloUserLayer,

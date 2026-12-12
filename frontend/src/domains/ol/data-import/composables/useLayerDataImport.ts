@@ -183,6 +183,7 @@ export function useLayerDataImport({
 
     const { createManagedRasterLayer } = createRasterLayerFactory({
         mapInstance,
+        message,
         addManagedLayerRecord,
         createNonGeorefTiffLayer,
         buildStandardLayerItem,

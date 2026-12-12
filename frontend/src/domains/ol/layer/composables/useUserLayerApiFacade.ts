@@ -57,6 +57,14 @@ export function createUserLayerApiFacadeFeature({
     }
 
     /**
+     * 设置栅格图层 NoData（背景透明）
+     */
+    async function setUserLayerNodata(...args: any[]) {
+        const api = await ensureUserLayerActionsApi();
+        return api.setUserLayerNodata(...args);
+    }
+
+    /**
      * 移除用户图层
      */
     async function removeUserLayer(...args: any[]) {
@@ -117,6 +125,7 @@ export function createUserLayerApiFacadeFeature({
         queryRasterValueAtCoordinate,
         setUserLayerVisibility,
         setUserLayerOpacity,
+        setUserLayerNodata,
         removeUserLayer,
         reorderUserLayers,
         soloUserLayer,

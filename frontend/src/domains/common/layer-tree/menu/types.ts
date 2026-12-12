@@ -25,6 +25,8 @@ export interface TocMenuItem {
     slider?: { min?: number; max?: number; step?: number } | null;
     /** 内嵌下拉选项（材质模式等） */
     choices?: Array<{ value: string; label: string }>;
+    /** 栅格波段数（NoData 项据此给出单/多波段语义提示） */
+    bandCount?: number;
 }
 
 /** 菜单能力开关：由 TOC 节点 actions 声明，决定哪些项出现 */
@@ -51,6 +53,12 @@ export interface TocMenuCapabilities {
     canRemove?: boolean;
     removeLabel?: string;
     currentOpacity?: number;
+    /** 栅格图层：是否可设置 NoData（背景透明） */
+    canSetNoData?: boolean;
+    /** 栅格图层：当前生效的 NoData 值（null 表示未设置） */
+    nodataValue?: string | null;
+    /** 栅格图层：波段数（菜单据此提示单/多波段语义） */
+    rasterBandCount?: number;
     /** 三维数据专属 */
     canSetHeight?: boolean;
     canSetMaterial?: boolean;

@@ -215,6 +215,8 @@ export class Instance {
     public applyStyleTemplate!: (...args: any[]) => any;
     public setUserLayerVisibility!: (...args: any[]) => any;
     public setUserLayerOpacity!: (...args: any[]) => any;
+    /** 栅格背景透明：设置 NoData 值（null = 清除） */
+    public setUserLayerNodata!: (...args: any[]) => any;
     public setUserLayerLabelVisibility!: (...args: any[]) => any;
     /** 计算图层几何属性（面算面积、线算长度），结果写入要素属性 */
     public calcLayerGeometry!: (...args: any[]) => any;
@@ -640,6 +642,7 @@ export class Instance {
             setCustomBasemapByUrl: containerActions.setCustomBasemapByUrl,
             setUserLayerVisibility: layerAndRoute.userLayerFacade.setUserLayerVisibility,
             setUserLayerOpacity: layerAndRoute.userLayerFacade.setUserLayerOpacity,
+            setUserLayerNodata: layerAndRoute.userLayerFacade.setUserLayerNodata,
             removeUserLayer: layerAndRoute.userLayerFacade.removeUserLayer,
             renameUserLayer: containerActions.renameUserLayer,
             zoomToUserLayer: layerAndRoute.zoomToUserLayer,
@@ -706,6 +709,7 @@ export class Instance {
         this.applyStyleTemplate = layerAndRoute.userLayerFacade.applyStyleTemplate;
         this.setUserLayerVisibility = layerAndRoute.userLayerFacade.setUserLayerVisibility;
         this.setUserLayerOpacity = layerAndRoute.userLayerFacade.setUserLayerOpacity;
+        this.setUserLayerNodata = layerAndRoute.userLayerFacade.setUserLayerNodata;
         this.setUserLayerLabelVisibility = layerAndRoute.userLayerFacade.setUserLayerLabelVisibility;
         this.calcLayerGeometry = layerAndRoute.userLayerFacade.calcLayerGeometry;
         this.setBaseLayerActive = containerActions.setBaseLayerActive;

@@ -27,6 +27,7 @@ import { loadGeoTIFF } from './loaders/geotiffLoader';
 import { loadTilesetJSON, loadTilesetFromZip, importTilesetFromDirectory, TILESET_JSON_INDICATOR, MATERIAL_MODES, applyTilesetMaterial, loadSampleTileset, loadSampleBaimoTileset, loadSampleIonTileset, loadSampleI3sTileset, loadSampleDiscreteLODTileset } from './loaders/tilesetLoader';
 import { createGltfRepositionTools } from './gltfReposition';
 import { createRasterHeightMeshBuilder } from './rasterHeightMesh';
+import { createRasterNoDataSetter } from './rasterNoData';
 import { createDataSourceLifecycle } from './dataSourceLifecycle';
 import { createDataSourceOps } from './dataSourceOps';
 /**
@@ -106,6 +107,14 @@ export function useCesiumDataImport({
     });
 
     const { stretchRasterToHeight } = createRasterHeightMeshBuilder({
+        getCesium,
+        getViewer,
+        message,
+        loadedDataSources,
+        rasterCache,
+    });
+
+    const { setRasterNoData } = createRasterNoDataSetter({
         getCesium,
         getViewer,
         message,
@@ -387,6 +396,8 @@ export function useCesiumDataImport({
         confirmGltfReposition,
         cancelGltfReposition,
         stretchRasterToHeight,
+        /** 栅格背景透明（NoData）运行时重算 */
+        setRasterNoData,
         setTilesetHeight,
         MATERIAL_MODES,
         applyTilesetMaterial,

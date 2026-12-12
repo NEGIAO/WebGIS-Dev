@@ -51,6 +51,13 @@ MIN_EXPORT_EDGE = 256
 MAX_IMAGE_EDGE = 8192
 # 宽高比偏差超过该阈值时，提示用户模型可能加了边框或裁切
 ASPECT_WARN_RATIO = 0.02
+# 已知「一定不带透明信息」的 PIL 模式；不在此集合内一律按「有透明」保守处理
+_KNOWN_OPAQUE_MODES = frozenset({
+    "1", "L", "I", "I;16", "I;16B", "I;16L", "F",
+    "RGB", "CMYK", "YCbCr", "LAB", "HSV", "P",
+})
+# 与 router._ALLOWED_IMAGE_TYPES 保持一致的上传格式提示（router 允许 webp）
+_UNSUPPORTED_IMAGE_MSG = "无法解析上传图片（仅支持 PNG / JPEG / WebP）"
 
 ProgressCallback = Callable[[int, int, str], Optional[Awaitable[None]]]
 
@@ -280,40 +287,117 @@ async def export_png(
         return {"png_bytes": buffer.getvalue(), "metadata": metadata, "info": info}
 
 
-def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, Any]:
-    """把任意编辑后的 PNG/JPEG 按元数据范围无损写回 GeoTIFF。
+def _transparency_state(*images: Image.Image) -> Tuple[bool, bool]:
+    """保守判定图片是否带透明信息。
 
     Args:
-        image_bytes: 用户上传的 PNG/JPEG 原始字节。
+        images: 待检查的 PIL 图像（原图与 EXIF 归一化后的副本）。
+
+    Returns:
+        `(has_alpha, unverified)`：`has_alpha` 表示必须走 RGBA 分支；
+        `unverified` 表示透明信息无法通过解码后的 alpha 确认（未知模式）。
+
+    判定口径（任一命中即按「有透明」处理，宁可多写一个 alpha 波段也不静默丢透明）：
+        - 波段名含 A/a：RGBA / LA / PA / RGBa / La（预乘模式的 alpha 波段是小写 a）；
+        - `info["transparency"]`：PNG tRNS 透明色与调色板透明（P / L / RGB 都会出现），
+          Pillow 在 `convert("RGBA")` 时会应用它，因此 alpha 数组可信；
+        - 模式不在 `_KNOWN_OPAQUE_MODES` 内：无法确认，按「有透明」处理并保留 4 波段。
+    """
+
+    has_alpha = False
+    unverified = False
+    for image in images:
+        if any(str(band).upper() == "A" for band in image.getbands()):
+            has_alpha = True
+        elif image.info.get("transparency") is not None:
+            has_alpha = True
+        elif image.mode not in _KNOWN_OPAQUE_MODES:
+            has_alpha = True
+            unverified = True
+    return has_alpha, unverified
+
+
+def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, Any]:
+    """把任意编辑后的 PNG/JPEG/WebP 按元数据范围无损写回 GeoTIFF。
+
+    Args:
+        image_bytes: 用户上传的 PNG/JPEG/WebP 原始字节。
         metadata: 已通过校验的坐标元数据。
 
     Returns:
-        `{tif_bytes, width, height, aspect_warning}`；tif_bytes 可直接下载。
+        `{tif_bytes, width, height, aspect_warning, alpha_preserved, ...}`；
+        tif_bytes 可直接下载。
 
     核心逻辑：
-        PIL 解码为 RGB（EXIF 方向已归一化）→ 分辨率由范围 ÷ 实际像素数现算 →
+        PIL 解码为 RGB/RGBA（EXIF 方向已归一化）→ 分辨率由范围 ÷ 实际像素数现算 →
         rasterio 只写 GeoTIFF 标签不做重采样 → 回读断言四角偏差为 0。
+
+    透明背景：
+        AI 生图平台常输出「透明底 PNG」。旧实现把 alpha 直接合成到白底，
+        回注后透明背景变成白色实心块，再导入系统就是一块白斑。
+        现在改为：只要 alpha 通道存在且**确有**非不透明像元，就写 4 波段 RGBA
+        （`ALPHA=YES` → 第 4 波段登记为 ColorInterp.alpha，`ExtraSamples` 非预乘）。
+        不额外写 GDAL 内部 mask：GTiff 的内部 mask 会被压成 1 bit，
+        半透明边缘会二值化成 0/255，而 alpha 波段能保住 0~255 的真实不透明度；
+        OpenLayers 的 GeoTIFFSource 在「4 波段 + 无 mask」时把第 4 波段当 RGBA 的 A
+        直接上传纹理，`WebGLTileLayer` 默认 style 就会按它合成 ——
+        于是「处理完毕后透明值仍然是透明值」，且软边缘不被削平。
+        alpha 全为 255（即不透明）时不写第 4 波段，避免给普通照片白付 25% 体积。
     """
 
+    alpha_preserved = False
+    transparent_ratio = 0.0
     try:
-        with Image.open(io.BytesIO(image_bytes)) as opened:
+        opened = Image.open(io.BytesIO(image_bytes))
+    except (MemoryError, KeyboardInterrupt):
+        raise
+    except Image.DecompressionBombError as exc:
+        raise ValueError(
+            f"上传图片超过 {MAX_IMAGE_EDGE}px 上限（像素量过大），请先缩小后再回注"
+        ) from exc
+    except Exception as exc:
+        logger.exception("回注图片解析失败（%d 字节）", len(image_bytes))
+        raise ValueError(_UNSUPPORTED_IMAGE_MSG) from exc
+
+    with opened:
+        # 尺寸校验必须发生在解码之前：Image.open 只读文件头，此时像素尚未进内存，
+        # 若等解码成 ndarray 再判上限，超大图会先把内存打爆再报错。
+        src_width, src_height = opened.size
+        if src_width <= 0 or src_height <= 0:
+            raise ValueError("上传图片尺寸无效")
+        if src_width > MAX_IMAGE_EDGE or src_height > MAX_IMAGE_EDGE:
+            raise ValueError(
+                f"上传图片 {src_width}x{src_height} 超过 {MAX_IMAGE_EDGE}px 上限，"
+                "请先缩小后再回注"
+            )
+        try:
             image = ImageOps.exif_transpose(opened)
-            if image.mode in ("RGBA", "LA") or "A" in image.getbands():
+            has_alpha, unverified = _transparency_state(opened, image)
+            if has_alpha:
                 rgba = image.convert("RGBA")
-                canvas = Image.new("RGB", rgba.size, (255, 255, 255))
-                canvas.paste(rgba, mask=rgba.getchannel("A"))
-                image = canvas
+                width, height = rgba.size
+                array = np.asarray(rgba, dtype=np.uint8)
+                alpha = array[..., 3]
+                # 「确有透明」才值得保留：全 255 的 alpha 等价于不透明，
+                # 写成 RGBA 只是白白多出一个波段；unverified 时无法确认，保守保留。
+                alpha_preserved = unverified or bool((alpha < 255).any())
+                if alpha_preserved:
+                    transparent_ratio = float((alpha == 0).sum()) / float(alpha.size)
+                else:
+                    # 全不透明：丢掉 alpha 通道，按普通 RGB 写，避免多出一个全 255 波段
+                    array = array[..., :3].copy()
             else:
                 image = image.convert("RGB")
-            width, height = image.size
-            array = np.asarray(image, dtype=np.uint8)
-    except Exception as exc:
-        raise ValueError(f"无法解析上传图片（仅支持 PNG / JPEG）：{exc}") from exc
-
-    if width <= 0 or height <= 0:
-        raise ValueError("上传图片尺寸无效")
-    if width > MAX_IMAGE_EDGE or height > MAX_IMAGE_EDGE:
-        raise ValueError(f"上传图片超过 {MAX_IMAGE_EDGE}px 上限")
+                width, height = image.size
+                array = np.asarray(image, dtype=np.uint8)
+        except (MemoryError, KeyboardInterrupt):
+            # 内存耗尽/中断不能被降级成「图片无法解析」这种业务错误
+            raise
+        except Exception as exc:
+            logger.exception(
+                "回注图片解码失败（%d 字节，模式=%s）", len(image_bytes), opened.mode,
+            )
+            raise ValueError(_UNSUPPORTED_IMAGE_MSG) from exc
 
     sx = metadata.width_m / width
     sy = metadata.height_m / height
@@ -321,16 +405,22 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
         sx, 0.0, metadata.x0,
         0.0, -sy, metadata.y0,
     )
+    band_count = 4 if alpha_preserved else 3
     profile: Dict[str, Any] = {
         "driver": "GTiff",
         "width": width,
         "height": height,
-        "count": 3,
+        "count": band_count,
         "dtype": "uint8",
         "crs": metadata.crs_wkt or metadata.crs,
         "transform": transform,
         "compress": "LZW",
+        "photometric": "RGB",
     }
+    if alpha_preserved:
+        # ALPHA=YES 让 GDAL 把第 4 波段登记为 alpha（ColorInterp.alpha），
+        # 外部工具据此按不透明度合成，而不是把它当成第四条数据波段。
+        profile["alpha"] = "yes"
     # 小图用条带存储；tiled 要求 16 的倍数且大图才有随机访问收益
     if width >= 256 and height >= 256:
         profile.update(tiled=True, blockxsize=256, blockysize=256)
@@ -349,10 +439,16 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
                 check_ds.bounds.left, check_ds.bounds.bottom,
                 check_ds.bounds.right, check_ds.bounds.top,
             )
+            actual_band_count = check_ds.count
+            actual_alpha_band = actual_band_count == 4 and check_ds.colorinterp[3].name == "alpha"
     expected = metadata.extent()
     drift = max(abs(a - b) for a, b in zip(actual, expected))
     if drift > 1e-6:
         raise RuntimeError(f"回注后范围校验失败，最大偏差 {drift:.9f}")
+    if actual_band_count != band_count:
+        raise RuntimeError(f"回注后波段数校验失败：期望 {band_count}，实际 {actual_band_count}")
+    if alpha_preserved and not actual_alpha_band:
+        raise RuntimeError("回注后第 4 波段未被登记为 alpha，透明背景会退化为实心块")
 
     expected_ratio = metadata.out_w / float(metadata.out_h)
     actual_ratio = width / float(height)
@@ -361,13 +457,18 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
     downscaled = width < metadata.out_w or height < metadata.out_h
 
     logger.info(
-        "坐标回注完成：%dx%d | 新分辨率=%.6f/%.6f | 范围偏差=%.9f | 宽高比警告=%s | 降采样警告=%s",
-        width, height, sx, sy, drift, aspect_warning, downscaled,
+        "坐标回注完成：%dx%d | 波段=%d | 透明背景=%s（全透明像元 %.1f%%）| "
+        "新分辨率=%.6f/%.6f | 范围偏差=%.9f | 宽高比警告=%s | 降采样警告=%s",
+        width, height, band_count, alpha_preserved, transparent_ratio * 100.0,
+        sx, sy, drift, aspect_warning, downscaled,
     )
     return {
         "tif_bytes": tif_bytes,
         "width": width,
         "height": height,
+        "band_count": band_count,
+        "alpha_preserved": alpha_preserved,
+        "transparent_ratio": transparent_ratio,
         "resolution": (sx, sy),
         "extent_drift": drift,
         "aspect_warning": aspect_warning,

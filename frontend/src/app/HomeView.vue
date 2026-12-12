@@ -265,6 +265,7 @@
                     @interaction="handleInteraction"
                     @toggle-layer-visibility="handleToggleLayerVisibility"
                     @change-layer-opacity="handleChangeLayerOpacity"
+                    @set-layer-nodata="handleSetLayerNodata"
                     @rename-layer="handleRenameLayer"
                     @toggle-layer-label-visibility="handleToggleLayerLabelVisibility"
                     @calc-layer-geometry="handleCalcLayerGeometry"

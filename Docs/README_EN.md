@@ -33,7 +33,7 @@
 
 ## 🎯 Overview
 
-**NEGIAO's WebGIS** is a full-stack, front-end/back-end separated WebGIS platform with dual 2D/3D engines (version V3.7.28): the same data can be switched and synchronized between OpenLayers 2D and Cesium 3D.
+**NEGIAO's WebGIS** is a full-stack, front-end/back-end separated WebGIS platform with dual 2D/3D engines (version V3.7.29): the same data can be switched and synchronized between OpenLayers 2D and Cesium 3D.
 
 <details>
 <summary><strong>Project details</strong> — <sub>positioning · highlights · tech stack · module map · docs</sub></summary>
@@ -198,9 +198,9 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 
 | Version | Date | Summary |
 |---|---|---|
-| **V3.7.28** | 2026-12-11 | Three tracks in one release: ① **online-presence hardening** — `touch_connection` wired into the SSE write path with server-write evidence split from client-heartbeat evidence (half-open connections become observable without weakening TTL eviction), online username lists removed from `/statistics/realtime` and the user center, `/presence/ping` throttled per identity+tab (1/5s), 4-hour session hard gate in the online SQL, plus `online_login` / `online_guest` split and a single identity source for DB counts; ② **tile download back on the main backend** — `/api/download/*` restored under `domains/tiles/download/` (local synthesis pipeline, not a proxy) with resolution/zoom dual mode and optional resampling, frontend base following `VITE_BACKEND_URL`; ③ **GeoTIFF↔PNG georef round-trip** — new `/api/georef/{estimate,export,restore}` and an in-app studio (select extent → export a coordinate-embedded PNG → edit externally → restore as GeoTIFF and auto-register in the TOC) with three quality tiers and per-subject rate limiting. The same batch fixes 14 defects including EPSG:3857 bbox quota under-estimation (always 1 tile), user-cancel reported as a network error, dead-code blob error parsing, single-band tiles aborting the whole task, and business response headers being unreadable cross-origin |
-| **V3.7.27** | 2026-12-10 | Quota system fixes: platform quota exhaustion now returns HTTP 402 (split from upstream 429), admin endpoints no longer consume quota, billing boundaries corrected, and pre-check + unified quota notices added |
-| **V3.7.26** | 2026-12-09 | Staged-batch unified code review closeout: API-key input switched to `new-password` with the draft value cleared on mount and an explicit `clear_personal_key` when saving without a key; admin quota now deducted at 9999, fixing a double-normalization bug that silently downgraded admin to registered, plus an admin card in the management panel |
+| **V3.7.29** | 2026-12-12 | This staged batch is consolidated into one version (internal iteration numbers V3.7.29–V3.7.31): (1) raster background transparency (NoData) — a context-menu action for TIF/GeoTIFF layers, single-band masks by value, multi-band treats a pixel as background only when all three display bands equal the value (`any` would eat pure-red pixels), and 4-band RGBA reconnects the alpha channel, with 2D/3D parity; (2) the georef round-trip detects a transparent PNG background and writes a 4-band RGBA GeoTIFF (`ALPHA=YES` + `ExtraSamples`), so transparent areas stay transparent after import in both engines instead of being flattened onto white; (3) fixed the mobile layer panel turning translucent once search results appear (fixed `height` → `min-height`, list capped at `32vh`, pagination buttons ≥40px touch target); (4) the exported `.georef.json` is auto-filled into the step-3 coordinates input |
+| **V3.7.28** | 2026-12-11 | Online-presence hardening (consistent metrics + privacy + anti-abuse) + tile download back on the main backend (dual-mode API / panel rework) + GeoTIFF ↔ PNG georef round-trip |
+| **V3.7.27** | 2026-12-10 | Quota system: dedicated 402 status code + admin endpoints exempt from deduction + billing boundary corrections |
 
 ---
 
@@ -269,6 +269,6 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) (GitHub Pages) | [Hugging Face](https://NEGIAO-WebGIS.hf.space) |
 
-<sub>V3.7.28 · in development · last updated 2026-12-11</sub>
+<sub>V3.7.29 · in development · last updated 2026-12-12</sub>
 
 </div>

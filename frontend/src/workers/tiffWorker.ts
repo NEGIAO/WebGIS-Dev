@@ -10,6 +10,7 @@
 // geotiff 的 ESM 默认导出是 GeoTIFF 类（仅有静态 fromSource），fromArrayBuffer 是具名导出；
 // 原先 `GeoTIFF.fromArrayBuffer(buffer)` 在 ESM 解析下为 undefined，改用官方具名 API。
 import { fromArrayBuffer } from 'geotiff';
+import { detectAlphaBandIndex } from '../domains/common/data-import/rasterUtils';
 
 /** 主线程 → Worker 的请求载荷 */
 type TiffWorkerRequest = {
@@ -32,6 +33,8 @@ type TiffWorkerResponse =
       dataType: 'Float32';
       data: Float32Array[];
       nodata: number | null;
+      /** 文件自带 alpha 波段号（1-based），无声明时为 null；供非地理参考预览正确合成 LA/RGBA */
+      alphaBandIndex: number | null;
       stats: BandStats[];
       elapsed: number;
     }
@@ -103,8 +106,9 @@ workerScope.onmessage = async (e) => {
     const height = image.getHeight();
     const bandCount = image.getSamplesPerPixel();
 
-    // 获取 nodata 值
+    // 获取 nodata 值与 alpha 波段号（ExtraSamples 判据，不按波段数猜）
     const nodata = image.getGDALNoData();
+    const alphaBandIndex = detectAlphaBandIndex(image, bandCount);
 
     // 判断是否是大文件，决定解码策略
     const isLarge = width * height * bandCount > 100 * 1024 * 1024; // >100M 像素
@@ -200,6 +204,7 @@ workerScope.onmessage = async (e) => {
         dataType: 'Float32',
         data,
         nodata,
+        alphaBandIndex,
         stats,
         elapsed,
       },

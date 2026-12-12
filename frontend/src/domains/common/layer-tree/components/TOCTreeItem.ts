@@ -21,6 +21,7 @@ import {
 	ChevronRight,
 	Copy,
 	Droplet,
+	Eraser,
 	Eye,
 	EyeOff,
 	FileDown,
@@ -44,6 +45,7 @@ import {
 	Trash2,
 	ZoomIn,
 } from '@lucide/vue';
+import { parseNodataSpec } from '@common/data-import/rasterUtils';
 import { useMessage } from '@common/shell/useMessage';
 import { buildContextMenuItems, dispatchContextMenuCommand, resolveFolderSelectionState } from '../';
 import { TOC_LAYER_DRAG_MIME } from '../protocol';
@@ -75,6 +77,7 @@ const MENU_ICONS: Record<string, any> = {
 	label: Tag,
 	copy: Copy,
 	opacity: Droplet,
+	'set-nodata': Eraser,
 	properties: Info,
 	zoom: ZoomIn,
 	'import-to-3d': Boxes,
@@ -114,6 +117,8 @@ export class Instance {
 	public isRenaming = ref(false);
 	public renameValue = ref('');
 	public renameInputRef = ref<HTMLInputElement | null>(null);
+	/** NoData 输入框的待提交值（字符串：允许输入负号/小数点中间态） */
+	public nodataInput = ref('');
 
 	/**
 	 * 触屏设备判定（pointer: coarse）：
@@ -237,6 +242,10 @@ export class Instance {
 			canRemove: !!actions.remove,
 			removeLabel: actions.removeTip || '移除图层',
 			currentOpacity: this.props.node?.opacity ?? 1,
+			// 栅格专属：背景透明（NoData）
+			canSetNoData: !!actions.nodata,
+			nodataValue: String(this.props.node?.nodataValue ?? '').trim() || null,
+			rasterBandCount: Number(this.props.node?.rasterBandCount) || 0,
 			// 三维数据专属（cesium:* 节点扩展字段）
 			canSetHeight: !!actions.setHeight && !!this.props.node?.heightRange,
 			canSetMaterial: !!actions.setMaterial,
@@ -347,6 +356,51 @@ export class Instance {
 		this.emitAction('change-layer-opacity', { layerId: this.props.node.id, opacity });
 	};
 
+	//#region 栅格 NoData（背景透明）
+
+	/** NoData 输入：事件取值（模板不写 TS 断言，避免运行时不支持 as 表达式） */
+	public handleNodataInput = (event: Event) => {
+		this.nodataInput.value = (event.target as HTMLInputElement).value;
+	};
+
+	/**
+	 * 提交 NoData：留空 = 清除（恢复默认渲染，保留文件自带的 mask/alpha）。
+	 * 非法输入只提示不改动——静默回落成 0 会把正常像素吃掉。
+	 */
+	public applyNodata = () => {
+		const raw = String(this.nodataInput.value ?? '').trim();
+		// 校验放在 UI 层：动作层失败只会进 console，用户看不到任何反馈
+		const { spec, error } = parseNodataSpec(raw);
+		if (error) {
+			this.message.warning(error);
+			return;
+		}
+		this.emitAction('set-layer-nodata', {
+			layerId: this.props.node.id,
+			nodataValue: spec.raw || null,
+		});
+		this.closeContextMenu();
+	};
+
+	/** 常见背景值一键试（0 = 黑底 / 255 = 白底） */
+	public applyNodataPreset = (value: number) => {
+		this.nodataInput.value = String(value);
+		this.emitAction('set-layer-nodata', {
+			layerId: this.props.node.id,
+			nodataValue: String(value),
+		});
+		this.closeContextMenu();
+	};
+
+	/** 清除 NoData */
+	public clearNodata = () => {
+		this.nodataInput.value = '';
+		this.emitAction('set-layer-nodata', { layerId: this.props.node.id, nodataValue: null });
+		this.closeContextMenu();
+	};
+
+	//#endregion
+
 	/** 三维数据：调整 3D Tiles 基座高程（滑杆连续交互，不经命令分发） */
 	public handleHeightChange = (event: Event) => {
 		const value = (event.target as HTMLInputElement).value;
@@ -411,6 +465,8 @@ export class Instance {
 		this.menuY.value = Number(y) || 0;
 		// 每次打开都从「全部收起」开始，避免上一次的展开态带进来把菜单撑高
 		this.openSubmenuKey.value = '';
+		// NoData 输入框回填当前生效值，用户改一个字符即可，不必重敲
+		this.nodataInput.value = String(this.props.node?.nodataValue ?? '').trim();
 		this.menuVisible.value = true;
 		nextTick(() => this.normalizeMenuPosition());
 	};
