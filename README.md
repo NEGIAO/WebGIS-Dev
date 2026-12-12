@@ -89,8 +89,8 @@
 <p align="center"><a href="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6"><img width="1280" height="718" alt="建筑白模抓取演示" src="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6" /></a></p>
 
 <p align="center"><strong>✨ AI 影像地理重建 · 打通普通 PNG/JPG 与 GIS 坐标数据的最后一步</strong></p>
-<p align="center"><sub>上图为 AI 超分辨率重建后一键还原 GeoTIFF 坐标并叠加底图的效果；同一工作流亦可用于 AI 要素提取、变化检测、目标识别与地图风格化，充分发挥模型能力与个人创意。</sub></p>
-<p align="center"><a href="./frontend/public/images/georef-ai-preview.jpg"><img width="1280" alt="AI 影像地理重建效果演示" src="./frontend/public/images/georef-ai-preview.jpg" /></a></p>
+<p align="center"><sub>下图为 AI 超分辨率重建后一键还原 GeoTIFF 坐标并叠加底图的效果；同一工作流亦可用于 AI 要素提取、变化检测、目标识别与地图风格化，充分发挥模型能力与个人创意。</sub></p>
+<p align="center"><a href="./frontend/public/images/georef-ai-preview.webp"><img width="1280" alt="AI 影像地理重建效果演示" src="./frontend/public/images/georef-ai-preview.webp" /></a></p>
 
 </div>
 
