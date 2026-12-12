@@ -37,6 +37,7 @@ import { useOlMeasureStore } from '@ol/stores/useOlMeasureStore';
 import { setActiveEngineType } from '@common/map-adapter';
 import { MAP_VIEW_CESIUM, MAP_VIEW_OL } from '@ol/url-state/useMapViewUrlState';
 import { importCesiumContainerWithRetry } from './useLazyModules';
+import { resolveOlViewForConversion } from './resolveOlViewForConversion';
 
 export interface UseHomeEngineSwitchDeps {
     mapContainerRef: Ref<any>;
@@ -361,7 +362,9 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         }
 
         const settled = mapContainerRef.value?.isStartupViewSettled?.() !== false;
-        const state = settled ? liveState : readOlViewFromUrl(liveState?.size) || liveState;
+        const { state, source: viewSource } = resolveOlViewForConversion({
+            settled, liveState, urlView: readOlViewFromUrl(liveState?.size),
+        });
 
         if (!state || !Number.isFinite(state.lng) || !Number.isFinite(state.lat)) {
             return {
@@ -394,7 +397,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
             console.info('[zdebug][FWD OL→3D]', {
                 // 换算输入来源：'live' = 实时视图；'url' = 启动视图未稳定时回退 URL 坐标。
                 // 后者在用户已平移但 URL 尚处防抖窗口时可能用旧坐标覆盖视野，留痕便于事后追溯。
-                viewSource: settled ? 'live' : 'url',
+                viewSource,
                 olZoom: state.zoom,
                 olResolution: state.resolution,
                 G_target: converted?.canonicalResolution ?? null,

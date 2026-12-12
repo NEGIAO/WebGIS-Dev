@@ -1,5 +1,7 @@
 import { buildRasterBasemapSource, applyBasemapSourceToLayer } from '@ol/basemap/composables/basemapLayerFactory';
 import { Z_BAND, allocateBasemapZIndex } from '@ol/layer/zIndexBands';
+import { isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
+import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';
 
 /**
  * OpenLayers 底图图层实例管理（按需挂载数据源、刷新显隐/层级/透明度、切换底图并回收隐藏层队列）
@@ -22,6 +24,7 @@ export function useMapBasemapInstances(
         vectorLayers?: string[];
     } = {},
 ) {
+    const { customBasemapUrl } = useSharedCustomBasemapUrl();
     function findLayerConfigById(layerId: any, configs = layerConfigs) {
         if (!Array.isArray(configs)) return null;
         return configs.find((cfg) => cfg?.id === layerId) || null;
@@ -64,6 +67,12 @@ export function useMapBasemapInstances(
         configs = layerConfigs,
     } = {}) {
         if (!Array.isArray(layerList) || !instanceMap) return;
+
+        // 已恢复的自定义 XYZ/MVT 服务由远程服务 adapter 渲染，避免 custom 底图重复叠加。
+        if (isCustomRemoteServiceUrl(customBasemapUrl.value)) {
+            const customItem = layerList.find((item: any) => item.id === 'custom');
+            if (customItem) customItem.visible = false;
+        }
 
         // 带内 zIndex 只按「可见层」编号：全量列表现有 110 项，标注瓦片带仅 50 槽位，
         // 沿用全量索引（length-1-index）会溢出到数据几何带。语义不变：列表靠前 = 带内更高 z。

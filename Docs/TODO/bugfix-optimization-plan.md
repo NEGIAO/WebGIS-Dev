@@ -45,7 +45,9 @@
 - 验收口径：每项修复附「复现步骤 → 修后表现」到日志；**B 簇全清后打 V3.5.0 小版本线**（属性表 + 配置 + 架构治理聚合里程碑）。
 - 📌 状态（2026-07-27 V3.4.62）：**B1–B6 代码侧全清**。V3.5.0 打线前置条件 = B1（4 步）/B3（7 步）/B4（6 步）实机清单验证通过（见各日志），由用户冒烟后拍板。
 
-### P0-5 Dependabot 自动合并与 §12.7.1 禁令冲突（待用户裁决，Agent 不擅自处置）
+### ✅ P0-5 Dependabot 自动合并策略冲突（V3.7.30 已修）
+
+- **当前实现**：已删除自动合并 workflow，恢复 npm/uv 常规更新仅跟 major；安全更新不受该忽略规则影响。以下为历史问题与方案对比。
 - **问题**：暂存区新增 `.github/workflows/dependabot-automerge.yml`（`gh pr merge --auto --squash` patch/minor）并移除 `.github/dependabot.yml` 的 `ignore` 块，等同于开启依赖自动合并；与 `Force_command.md` §12.7.1「禁止开启仓库级 auto-merge 或使用 `gh pr merge --auto`」及 §12.1「`allow_auto_merge=false`、机器人不自行合并」的事实基线冲突，且属 §2.3 部署面改动。
 - **现象边界**：仓库 `allow_auto_merge` 仍为 `false` 时该 workflow 会因无法启用 auto-merge 而失败（噪音但无害）；一旦用户在 GitHub 设置中打开该开关，patch/minor 依赖将在仅有检查通过的情况下自动进入 `main`。
 - **方案**（二选一，需用户明确选择）：
@@ -97,10 +99,8 @@
   高德 IP 定位 URL 注入、`online_by_role` 在线管理员计数恒 0。**均无 schema/配置 key/文件增删**。
 
 ### P1-4 后端 code review 遗留安全/性能簇（V3.4.53 未纳入，需设计决策 / 行为变更 / 实机验证）
-- **[P0 安全] 代理 SSRF 加固**：`/proxy/{target_url:path}`（无 host 白名单、默认 `PROXY_RATE_LIMIT=0` 无限流、
-  私网 IP 过滤可被 `2130706433`/`127.1` 等非点分十进制字面量绕过）、`/proxy/gcj2wgs/`（无界磁盘缓存 +
-  无响应体大小上限 + Pillow 解压炸弹）、`download_xyz` 瓦片模板无 host 校验。方案：统一 host 白名单 +
-  `getaddrinfo` 解析后拒私网 + 响应体/像素上限 + 缓存 LRU/TTL。**需先定「允许代理的瓦片源」清单（L3）**。
+- ✅ **[P0 安全] 代理 SSRF 历史项已被替代（2026-12-12）**：当前后端通用代理与 GCJ 纠偏缓存对象已移除，S3/S4 不再作为当前仓库任务；保留方案中的历史分析，现行下载模块使用共享出站校验及鉴权/配额，不恢复 HF 代理路由。
+
 - ✅ **[P0 安全] agent `override_base_url` 致平台 Key 外泄** 【已完成 V3.4.63 · L3 方案 `archive/agent-override-key-leak-plan.md`
   · 日志 2026-07-27-agent-override-base-url-key-leak-fix.md】成立面经逐行核实纠偏为 `/chat/completions` + `/models`
   两处（`/chat/default-proxy` 只接受 override_model 不成立；漏列的 `/chat/proxy` 无 Key 泄漏，其 SSRF 面归上一条）。
@@ -110,8 +110,8 @@
 - ✅ **[P1] Agent 配额 check-then-consume 竞态 + 可伪造 quota_subject** 【已完成 V3.7.6 · 日志 [2026-11-21-guest-identity-governance.md](../LLM_record/26-11/2026-11-21/2026-11-21-guest-identity-governance.md)】consume 侧原子扣减+封顶已在早期版本落地；伪造面 V3.7.6 收敛：服务端 HMAC 签发游客 token（/auth/guest/session，按 XFF末跳IP+UA 限频）+ 无 token 桶改 `H(末跳IP|UA)` 确定性派生，轮换 device_id 不再产生新桶。实机验证待用户。
 - ✅ **[P1] `require_login` 的 `?s=1`/`X-Share-Mode` 分享模式旁路** 【已完成 V3.7.6 · 同上日志】`require_login` 删游客兜底恢复 fail-closed（401 `LOGIN_REQUIRED`）；11 个游客可达端点显式转 `require_api_access_or_guest_noconsume`（含方案外发现的 preferences/oauth-accounts 两个未登录挂载即调的 GET）；分享模式身份改走真实签发端点。
 - ✅ **[P1] 游客 uid 无 device-id 时随机化** 【已完成 V3.7.6 · 同上日志】随机回退废除（`_build_guest_uid` 仅保留给在线 presence 去重并加限用警告）；无 token 桶 = `H(XFF末跳IP|UA)` 确定性派生；`guest_identity_records` 90 天保留期清理任务落地。
-- **[P1] SMTP 明文（无 STARTTLS）**：`email_service` 走明文端口 `login`，凭据与验证码可被链路监听。
-  方案：改 `SMTP_SSL(465)` 或 `starttls()`；需按阿里云 DirectMail 实际端口/TLS 实机验证。
+- ✅ **[P1] SMTP 明文保护已修（V3.7.30）**：465 使用 SMTP_SSL，其他端口经证书校验的 STARTTLS 后再 AUTH，TLS 失败直接终止。80 STARTTLS 与 465 隐式 TLS 均已完成真实握手；未发送认证凭据或邮件。
+  回归：邮件 TLS 3 项单测通过；实际邮件投递仍需使用受控测试账号验收。
 - ✅ **[P1] 损坏恢复锁外竞态** 【已闭环 V3.7.6 核验销项 · 证据见 [2026-11-21-admin-secret-masking.md](../LLM_record/26-11/2026-11-21/2026-11-21-admin-secret-masking.md) 遗留节】当前代码（2026-11-21 读码）：损坏检查已在 `_recovery_lock` 内（`db.py` `_db_connection` 拿锁后检查，`_attempt_db_recovery` 拿锁后再验一次，RLock 双保险）；`.dump`「行式导入丢换行」为过时描述——现行恢复管线把整个 dump 文件经 `sqlite3` CLI stdin 导入（`sqlite_recovery.py:_import_sql`），CLI 自身正确解析多行 TEXT 字面量，不存在 Python 行切分路径。
 - ✅ **[P2 性能] SQLite 每请求新建连接 + 重复 DDL** 【已完成 V3.7.7 · 日志 [2026-11-21-sqlite-conn-reuse.md](../LLM_record/26-11/2026-11-21/2026-11-21-sqlite-conn-reuse.md)】线程本地连接 + 代际计数器（恢复/重建推进，所有线程丢弃旧连接）+ 四处热路径 DDL（api_keys/agent_chat/api_log/location）代际守卫；实施前审计 98 个开启函数零嵌套、`.close()` 3 处已处理（location close→rollback）。方案基于单 worker 前提（与 LOGIN_THROTTLE 同），多 worker 形态变化需重估。实机验证待用户。
 - ✅ **[P2] 管理员 GET 回显 L3 明文 / 表浏览器裸 dump 密钥** 【已完成 V3.7.6 · 日志 [2026-11-21-admin-secret-masking.md](../LLM_record/26-11/2026-11-21/2026-11-21-admin-secret-masking.md)】`core/secret_masking.py` 统一掩码器；`/status`、`GET /{name}`、表浏览器 rows 全部掩码下发；明文改经新增 `GET /{name}/reveal` 逐 key 显式拉取（保留面板查看/复制 UX）；update/insert 增掩码占位值回写拦截（防 UI 误存掩码值静默污染密钥）；备份列表原已脱敏。实机验证待用户。
@@ -140,7 +140,9 @@
 - 列宽持久化 localStorage（跨会话记忆）；CSV 导出增加「全部行/当前视图」选项；
 - 横向列虚拟化（>50 列场景；现全列渲染）。
 
-### P2-5 在线服务 XYZ 刷新后 TOC 组与地图状态不一致（V3.5.37 遗留，需产品决策）
+### ✅ P2-5 自定义 XYZ/MVT 刷新后 TOC 恢复（V3.7.30 已修）
+
+- **当前实现**：自定义 URL 保持唯一源标识；配对元数据持久化并启动回灌，旧 URL 自动迁移，删除后清理旧键，保留 MVT 全关状态；双引擎避免重复 custom 底图。9 项回归通过，真实图源仍待验收。以下为历史问题。
 - **问题**：XYZ 经注册表接入后，记录存会话态（刷新即清）+ custom 底图实例退位；但用户自定义 XYZ URL 若走旧持久化通道，
   F5 后地图仍渲染该层而「远程服务」TOC 分组消失，出现"看得见图层、管不了图层"的体验断层。
 - **方案候选**：a) XYZ 注册信息持久化到 localStorage 并启动时回灌注册表；b) 明确 XYZ 属临时会话能力，刷新即失效并在 UI 提示。
@@ -168,7 +170,9 @@
 - 两处 `dataImport/` 目录消歧（2D 与 Cesium 同名）。挂载盘禁 rm/mv，须用户本机执行移动。｜ 半天
 - 死文件清理（P2-1 核验结论）：`assets/data/compass-metadata/` 两文件全 src 零引用，本机 `git rm` 后同步结构树。
 
-### P3-4 门禁进 CI（并入自原 next-sprint O4）
+### ✅ P3-4 门禁进 CI（V3.7.30 已修）
+
+- **当前实现**：PR workflow 已接入 7 项仓库门禁、9 项门禁 fixture 测试、ESLint（禁止告警）、vue-tsc、前端单测、构建和底图定义检查。以下为原始任务说明。
 - `CheckStructureTree.py` + `CheckConfigRegistry.py` 加入 GitHub Actions（deploy.yml 前置 job，advisory→强制分两阶段）。｜ 1h
 
 ### P3-5 Cesium 库级代码迁 `src/lib/`
@@ -200,11 +204,11 @@
 - **方案**：注释改为「端口表响应式，可晚于图层树首次渲染注册」。L1 微改。日志 `Docs/LLM_record/26-11/2026-11-14/2026-11-14-fix-cesium-draw-toc-registration.md`。
 - **V3.7.26 已修**：注释改为「端口表为 shallowReactive（V3.7.1），注册可晚于图层树首次渲染——三维端口由懒加载的 CesiumContainer 模块注册」，并保留「`listRecords`/`buildGroup` 必须即时读取 Pinia 状态」的响应式约束。
 
-### P3-12 注销后 SSE 静默停摆（V3.7.1 发现，只记不改）
+### ✅ P3-12 注销后 SSE 停止（现行退出流程已核验）
 - **问题**：`useAccountSecurityAndActions` 的 `handleLogout` / `forceBackToLogin` 调用 `useRealtimeStats().disconnect()`，该函数会把 `_dead` 置 `true`、清掉鉴权监听与轮询句柄；若用户停留在同一路由（不触发 `HomeView` 重挂载），SSE 不会以游客身份自动恢复，该用户在在线统计中静默消失直至刷新页面。
-- **当前判定**：可接受的折衷（注销后不再计入在线）。不建议复用 `disconnect()` 承担「切身份」语义。
-- **方案**：新增 `suspendForIdentitySwitch()`：上送 offline beacon → 关闭 EventSource → 保留监听与 `_dead=false`，由 `AUTH_CHANGED_EVENT` 驱动重连。
-- **验收**：注销后 5s 内以 `g:` 身份重连；同浏览器另一已登录页签计数不受影响。
+- **2026-12-12 核验**：当前 forceBackToLogin 始终导航 /register，离开 HomeView 时停止统计符合生命周期；再次进入 HomeView 后 onMounted 显式 reconnect，重置 _dead 并重新绑定监听。原记录的“注销后停留同一路由”前提不适用于当前标准入口；未新增假设性的身份切换接口。
+- **后续边界**：如果将来产品新增“保留地图的原地注销”，应单独实现身份切换而不是复用永久 disconnect；这是未来入口的契约，不计当前标准退出流程缺陷。
+- **核验方式**：读取退出入口、路由表与 useHomeLayerAndMapRouting 的挂载/卸载链路；真实多标签页在线计数仍未实机验证。
 
 ---
 
@@ -313,7 +317,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
   - [x] (P2) **默认缩放 17 两处硬编码** ✅ V3.7.26 销项：新增 `DEFAULT_OL_ZOOM = 17` 于 `@common/url-state/urlConstants`，`useUrlParamStore.getValidCoordinateParams` 与 `useHomeEngineSwitch.readOlViewFromUrl` 统一引用；`grep -rn "DEFAULT_OL_ZOOM"` 命中定义 1 + 引用 2，两处裸 `17` 已清零。预估 0.1 人日
   - [x] (P2) **懒加载重试覆盖范围被高估** ✅ V3.7.26 销项（文档口径）：`useLazyModules.ts` 头注释补「默认 2 次 + 150ms×n ≈ 450ms 总窗口，仅覆盖毫秒级抖动」并显式列出两类不在覆盖范围的场景（Vite 预构建 full-reload → `npm run dev:reset`；发版后旧 chunk 404 → 需整页 reload，属产品决策未实现）。预估 0.1 人日（文档）/ 0.5 人日（含 reload，未做）
   - [x] (P2) **未稳定时改用 URL 坐标无留痕** ✅ V3.7.26 销项：`__zdebug` 门控的 `[zdebug][FWD OL→3D]` 增加 `viewSource: 'live' | 'url'` 字段，并注明「后者可能用旧坐标覆盖视野」。预估 0.1 人日
-  - [ ] (P2) **三处时序修复无自动化回归** —— `isStartupViewSettled` / `isEngineSwitching` / URL 兜底均仅靠手测；`buildCesiumQueryPatchFromOl` 依赖组件 ref 难以单测。建议抽出纯函数 `resolveOlViewForConversion({settled, liveState, urlView})` 并补 3 个用例。预估 0.5 人日
+  - [x] (P2) **三处时序修复自动化回归** ✅ 2026-12-12：提取 resolveOlViewForConversion 并对真实 useHomeEngineSwitch 编排增加 8 项测试，覆盖启动未稳定、零/非有限坐标、加载期冻结、完整 query 回滚、replace 异常释放及 Cesium 米制高度边界；真实 GPU 视野仍待实机验收。
   - [x] (P3) **文档记录构建哈希易过时** ✅ V3.7.26 复核已闭环：`grep -rn "CesiumContainer-[A-Za-z0-9_-]*\.js" Docs/` 0 命中，写死的产物哈希已从 CHANGELOG 移除
   - [x] (P3) **浏览器错误文案匹配脆弱** ✅ V3.7.26 销项：`isTransientModuleFetchError` 注释补「匹配基于浏览器私有文案，属尽力而为；上游改文案后退化为不重试，不影响正确性、不会误重试」
   - [ ] (P3) **新增 expose 未进结构树描述** —— `MapContainer.vue:2125` 的 `isStartupViewSettled` 未体现在 `frontend-structure.md` 的 MapContainer 条目（该条目为一行概述、不含 expose 清单，不构成门禁漂移）。预估 0.05 人日。**V3.7.26 判定：不处理**——结构树条目按设计只写一行概述，逐个补 expose 清单会与其「目录树」定位冲突，且无门禁收益
@@ -413,13 +417,10 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
   - [x] (记录矛盾·已修) **认证页 `.auth-decor__ring--outer::after` 修法两说冲突**：`2026-11-02-ios-ring-black-fix.md` 遗留节建议「按同样方式拆成兄弟节点」，而 V3.6.40 CHANGELOG 的二分实验第 9 项实测「点从 `::after` 拆成兄弟节点（只留一层旋转）→ 仍黑」。二者不可同时成立，且 iPad / 桌面 Safari 未真机复验 —— **禁止按任一说法猜测性改动**。候选：① 按 `@supports (-webkit-touch-callout: none)` 隐藏点层（能力判据、零桌面影响）；② 结构性改造（去掉「整块透明 + 圆角裁剪 + 绕圆心旋转」组合）；③ 维持现状。**✅ 2026-11-03 V3.6.40 采用候选 ①**：判据经 caniuse/MDN 查证（仅 iOS WebKit 解析该属性，桌面 Safari/Chrome/Firefox 全不命中），iPad 隐藏两点、桌面零影响；矛盾表述已在 11-02 日志遗留节订正；iPad 真机复验待用户执行，若仍黑升级为非旋转画法（dev-conventions 第 16 条）
   - [x] (无效产物·已删除) **`frontend/public/fontawesome/`（396 KB）已无任何引用**：V3.6.35 自托管、V3.6.36 回退 CDN 后遗留；`public/` 会被原样拷进 `dist/`，属无效产物体积。**✅ 2026-11-03 V3.6.40 已 `git rm -r`（6 文件）**：对象库完整保留，commit 前 `git restore --staged && git checkout --` 可恢复；`index.html` 注释补记目录已删；结构树不逐文件登记 public 资源，门禁复验 525:525 无漂移
   - [x] (记录过时·已更正) **`handover.md` §8「存量 tsc 错误」已不成立** ✅ 2026-11-03：`npx tsc --noEmit` 实测 0 错误，文档已改为实测结论 + 复现判据
-  - [ ] (门禁缺口) **`eslint src` 未进 CI，缺「不再新增告警」棘轮**：~~当前 30 条散在 23 个文件~~ **30 条已于 V3.6.40 清零**（见上），基线已就绪；剩余动作是把 `eslint src`（不加 `--fix`）接入 CI workflow——涉及部署面（`.github/workflows/`），按 Force_command §2.3 需单独批准
+  - [x] **ESLint CI 缺口已关闭（V3.7.30）**：PR workflow 执行 eslint src tests --max-warnings=0，不使用自动修复。
   - [ ] (构建告警·既有) **`ol/layer/WebGLTile.js` 被 `tifUtils.js` 动态 import、同时被 `useLayerDataImport.js` 静态 import**：Vite 报 `INEFFECTIVE_DYNAMIC_IMPORT`，动态导入无法独立分块。若 TIF 懒加载确有体积诉求，需把静态侧改为动态或抽出共享入口
 
-- [ ] **前端天地图拓扑的属性白名单与 CLI 不一致**（2026-11-05 · V3.6.42 顺带发现，按 §2.5 只记不改，日志 [2026-11-05-tdt-vector-layer-list.md](../LLM_record/26-11/2026-11-05/2026-11-05-tdt-vector-layer-list.md)）：
-  - [ ] (现象) 同日 CLI `tdt_vector_fetch.mjs` 已改为「原始键全保留 + 派生键追加」（CE 输出 `elemid/A6/h/floor/Z5/I8` + `height_m/floors/name`），而前端 `tdtVectorTopology.js` 的 CE 分支仍只输出 `{_layer, height_m, floors, A6, name}`，AP 分支只输出 `{_layer, objectid}`；CK/BM 的 `fuseByS8` 同样只留 `S8`。
-  - [ ] (影响) 同一范围「前端抓取」与「CLI 抓取」得到的属性表不一致；用户在面板里看不到 `Z5` 楼名原键、`I8`（如「无底座」）等字段，也无法与 CLI 产物做字段级对拍。
-  - [ ] (建议) 按 CLI 同一策略改造：`extra.raw = {...record.props}`，`props(ex)` 以 raw 为基底再追加派生键；CK/BM 环片携带 props 后取并集。属 L2，估算 1 人日含回归。
+- [x] **前端天地图拓扑原始属性保留（V3.7.30 已修）**：CE 在数字化前保存原始快照；CE/AP/CK/BM 原字段与派生字段共同输出，几何去重与环片合并不再吞属性，respt 挂名顺序已修。10 项单测通过；真实数据属性表待验收，详见 Architecture/2026-12-12-tdt-properties-alignment.md。
 
 - [ ] **IDE 诊断快照漂移与会话内并发写盘**（2026-11-13 · V3.6.47 顺带发现，按 Force_command §2.5 只记不改，日志 [2026-11-13-fix-cesium-tool-panel-lint.md](../LLM_record/26-11/2026-11-13/2026-11-13-fix-cesium-tool-panel-lint.md)）：
   - [x] (已闭环·无需处理) 首轮 `npx eslint`（5 文件）实检出 `useCesiumLayers.ts` **8 条** `@typescript-eslint/no-unused-vars`（5 个 V3.6.46 重构残留 import + 3 个未消费解构变量：`queueTerrainFallback` / `ensureTdtBoundaryLayer` / `ensureTdtTextLabelLayer`）。它们**不在**用户提交的诊断列表内，按 §2.5 未擅自删改；复跑时已全部消失，核查为该文件 import 块被**外部写入**（IDE 保存 / 并行会话）清理，非本会话修改。终态 `eslint --no-cache` 与 `tsc --noEmit` 均 0 问题。若再次出现，按 lint 清理即可；但需先确认这 3 个解构变量是否本应被调用（可能是重构漏调用，而非单纯可删）。
@@ -428,7 +429,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 
 - [ ] **`Object.assign(this, ...)` 注入成员的模板类型检查缺口**（2026-11-13 · V3.6.50 顺带发现，按 Force_command §2.5 只记不改，日志 [2026-11-13-fix-admin-panel-template-types.md](../LLM_record/26-11/2026-11-13/2026-11-13-fix-admin-panel-template-types.md)）：
   - [ ] (同类风险·未复验) `frontend/src/domains/common/layer-tree/components/TOCPanel.ts` 有 **4 处** `Object.assign(this, ...)`（L231 `geocoding` / L253 `dispatcher` / L265 `fileUpload` / L273 `sharedResources`）。与 V3.6.48 `LayerControlPanel`、V3.6.50 `AdminControlPanel` 已修的问题同源：运行时平铺但静态类型不可见，`tsc --noEmit` 不解析 SFC 模板因而全绿，Volar 才会在模板里报 TS2339。建议用户打开 `TOCPanel.vue` 看 Problems 面板确认；若确有报错，按已验证的两种写法之一补类型（V3.6.48 的 `public …!` 逐条声明 / V3.6.50 的 `setup` 返回类型交集）。
-  - [ ] (门禁缺口) 项目**未安装 `vue-tsc`**，`npx tsc --noEmit` 不覆盖 `.vue` 模板，导致此类缺陷只有在 IDE 里才可见。建议：评估把 `vue-tsc --noEmit` 纳入门禁（属 L3 依赖增删 + CI 配置变更，须先提交方案并获批准，且涉及 `.github/workflows/` 部署面），或至少在 `dev-conventions.md` 写明「范式化组件新增 `Object.assign` 注入必须同步补静态类型」。
+  - [x] **Vue 模板类型门禁已存在并通过（2026-12-12 核验）**：当前 package.json 已安装 vue-tsc，typecheck 为 vue-tsc --noEmit，PR workflow 已执行；当前 tsconfig 的 strict/noImplicitAny 均为 true。
   - [ ] (范式统一) V3.6.48 用 `public …!` 逐条声明、V3.6.50 用 `setup` 返回类型 `ReturnType` 派生，两者都有效但写法不一。若后续要求统一，应作为独立重构任务评估，不要在功能修复里顺手归并。
 
 - [ ] **js→ts 迁移多会话并行期的范围外 tsc 错误快照**（2026-11-13 · V3.6.55 顺带发现，按 Force_command §2.5 只记不改，日志 [2026-11-13-fix-useCesiumHeightSampler-ts-errors.md](../LLM_record/26-11/2026-11-13/2026-11-13-fix-useCesiumHeightSampler-ts-errors.md)）：
@@ -462,10 +463,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
   - [x] (影响) 仅多 key 候选配置触发（completions 通道 `api_key_candidates` ≥2；default-proxy / personal proxy 单候选不受影响）：回复文本按候选数重复拼接（前端气泡内容成倍重复）+ 上游重复计费；NVIDIA 空输出排障场景（单候选）不受影响。
   - [x] (建议·已落地) **V3.7.26 复核**：现版本已实现 `stream_locked` 闸门——内层 `if committed or tool_acc or stream_done or emitted_any: stream_locked = True`（≈:1639），内层循环结束后 `if stream_locked: break`（≈:1653）同步跳出外层候选循环；文件头注释亦标明该语义（:1496）。缺口关闭
 
-- [ ] **在线服务带与卷帘对比带数值区间重叠（2D 底图层级）**（2026-11-24 · V3.7.10 改 `Z_BAND` 时发现，按 Force_command §2.5 只记不改）：
-  - [ ] (现象) `olRemoteServiceAdapter.ts:50` 的 `REMOTE_CAPACITY = 50` 使在线服务子带实际可用 `100~149`，而 `Z_BASEMAP_SWIPE_OFFSET = 120` 的卷帘对比层占 `120 + index`（index 为栈内序号，实测 ≤2）。两者在 `120~149` 区间重叠：卷帘开启且在线服务注册数较多时，对比层可能被在线服务层覆盖。
-  - [ ] (成因) 历史上在线服务带标称容量 20（`100~119`），后放宽到 50 但未同步卷帘偏移；`zIndexBands.ts` 旧注释仍写「100~119」，与代码不符（V3.7.10 已校正该注释为 `100~149`，数值未改）。
-  - [ ] (建议) 三选一：① 卷帘偏移改 `150`（但会与新的 `LABEL = 150` 冲突，需先重排带）；② `REMOTE_CAPACITY` 回落到 20（限制在线服务注册数）；③ 卷帘层不再走底图带，改为独立带（需评估 OL 卷帘 clip 实现是否依赖带内邻近）。倾向 ③，但需先确认 `useBasemapSwipe` 的 clip 逻辑是否假设对比层紧邻底图层。
+- [x] **在线服务带与卷帘对比带重叠（V3.7.30 已修）**：底图 0–49、卷帘 50–99、在线服务 100–149、标注 150–199、业务数据 200+，极端索引限幅；单测验证区间互斥。
 
 - [x] ~~**罗盘半径 UI 上限（20,000 km）远超 URL 编码上限（500 km）**~~（2026-11-24 · V3.7.10 加手动输入时发现，**同批已解决**）：
   - [x] (解决) `codec/positions.ts` 半径位宽 23→28 bit、上限 500 km→20,000 km，新增 `r.` V2 短码前缀；无前缀旧码仍按 23 bit 解码，历史分享链接不失效。UI 与编码上限现已对齐。
@@ -572,7 +570,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 
 ## 2026-11-30 V3.7.21 暂存区 Code Review（本批未越权修改）
 
-- [ ] **【功能接线 T6】跨层级搜索与坐标落区 API 无 UI 调用方**：`fiveLevelDistrictClient.ts` 导出的 `searchDistricts` / `queryDistrictByPoint` 全仓 0 消费者；行政区划面板搜索框仍为 `filterTreeNodes` 本地过滤（只能搜已展开节点）。Worker 的 `/api/district/search` 与 `/point` 已实测可用。建议将搜索框防抖后接 `searchDistricts`，结果点击落到 `handleControlsDistrictSelect`；坐标落区可接入右键或地图点选。预估 0.5 人日。
+- [x] **【功能接线 T6】跨层级搜索与坐标落区已接线（V3.7.30）**：名称搜索两字符起防抖请求，支持取消过期结果；坐标输入和年份透传；层级徽标与既有选择链路复用。外部 Worker 返回 403/1010，真实结果定位待服务可达后验收。
 
 ## 2026-11-30 五级行政区划扩展顺带发现（本批未越权修改）
 
@@ -585,7 +583,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 ## 2026-12-08 V3.7.24 批次 Code Review 顺带发现（本批未越权修改）
 
 - [x] **【原语行为 T7】`UiDialog` 的 `closeOnEsc` 只在 `useDismissable` 注册时读一次**：原实现把 `this.props.closeOnEsc` 作为布尔传给 `useDismissable({ escape })`，`register()` 时决定是否挂 `keydown` 监听，运行期改 prop 不生效。**V3.7.24 已修**：`useDismissable` 的 `escape` / `outside` 扩展为 `boolean | (() => boolean)`，`register()` 恒定挂监听、事件内通过 `resolvePolicy()` 求值；`UiDialog` 改传 `escape: () => this.props.closeOnEsc`。`closeOnOverlay` 原本就在 `onOverlayPointerDown` 内读取 props，不受此缺陷影响。
-- [ ] **【i18n 债 T8】`ApiManagementPanel` 可见文案硬编码中文，与 `apiManagement` 命名空间并存但未接线**：页签名（`tabs`）、列头（`columns`）、分页选项（`dayFilterOptions`）全部中文字面量，`zh-CN/admin.ts` 与 `en-US/admin.ts` 里的 `apiManagement` 段实际无消费方。V3.7.24 只把该批**新增**的 4 处骨架 `aria-label` 接上 i18n（并为此补 `public t`），整体收敛需独立任务：先接 `tabs`/`columns`，再核对 `en-US` 键名与中文语义是否一一对应。
+- [x] **【i18n 债 T8】ApiManagementPanel 文案已接入中英文（V3.7.30）**：页签、日期选项、列头、额度设置与提示使用 apiManagement 命名空间，语义已与现有中文功能对齐，并补齐模型成功率列。
 - [x] **【i18n 债 T9】`defineResilientAsync` 骨架的 `aria-label` 硬编码 `'内容加载中'`**：`createSkeletonTree()` 在工具函数内构造 VNode，无 `t` 上下文，21 处懒加载面板的读屏文案因此恒为中文。**V3.7.24 已修**：`import { translate }` 后取 `common.loading`（`translate` 在 render 期读取 `messages` ref，切换语言会触发重渲染）；同时把失败态文案改为 `common.loadFailed`（`locales/core` 中英同步登记）。原记录中的「工具函数内无 `t` 上下文」判断不成立——`translate` 是模块级纯函数，不依赖组件实例。
 - [x] **【缺陷 T11】`defineResilientAsync` 的「点击重试」入口从未存在**：失败态把 `onClick` / `onKeydown` / `role="button"` / `tabindex` 写进了 `style` 对象（Vue 只把 `style` 内的键当 CSS 属性，事件与 ARIA 属性一律不生效），且 `defineAsyncComponent` 只向 `errorComponent` 注入 `{ error }`、**从不注入 `retry`**，`props.retry` 恒为 `null`。**V3.7.24 已修**：删除假入口与死 prop，失败态改为静态 `role="alert"`。**遗留能力缺口**：若确实需要手动重试，`defineAsyncComponent` 无法支持（其内部 `retry()` 仅在该次 `load()` 的 catch 内调用才有效，外部再调只会重新拉分片而无人消费结果）；需替换为自建异步边界组件（自行持有 loader 状态 + remount key），属独立任务。
 - [x] **【并发协作 T10】并行会话写入的版本归属**：V3.7.24 收口期间检测到并行会话连续写入 V3.7.25–V3.7.31（天气面板 / 路线规划 / 罗盘 / 建筑抓取 / 429 防护），合计约 3000 行。按用户指令全部归并到唯一版本 V3.7.24，CHANGELOG 与日志归并说明已同步；当前暂存区已包含上述全部文件。原记录中的「`submitQuery()` 原型方法已修」已失效——该方案被地图交互式取点取代，方法中途移除，不再作为本批变更项。
@@ -637,24 +635,24 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 | README 版本表 4 行 | 收敛回 3 行；新增 `Scripts/CheckVersionConsistency.py` 门禁（实测 OK） |
 | 懒加载旧模块图残留 | 新增 `npm run dev:reset`（清 `node_modules/.vite` 后 `--force`） |
 
-### 二、待完成——可自主实施但本轮未做（工作量 / 风险 >0.5 人日）
+### 二、可自主实施项（V3.7.30 状态已追记）
 
 | 条目 | 阻塞点 |
 |---|---|
-| T6 跨层级搜索与坐标落区接线 | 0.5 人日功能开发，需 UI 交互与防抖设计；API 已可用 |
-| T8 `ApiManagementPanel` i18n 收敛 | **命名空间文案已与组件漂移**（locales 写「用户统计/端点统计/配额配置」，组件实际为「配额消耗/模型调用统计/API 额度设置」），直接接线会改变可见文案，须先对齐语义再接线 |
-| 前端天地图拓扑属性白名单 | 1 人日，需按上游 schema 逐字段核对 |
+| ✅ T6 跨层级搜索与坐标落区接线 | V3.7.30 已实施；外部 Worker 访问与真机验收仍待完成 |
+| ✅ T8 ApiManagementPanel i18n 收敛 | V3.7.30 已实施，中英文语义对齐后接线 |
+| ✅ 前端天地图拓扑属性保留 | V3.7.30 已改为原始属性快照 + 派生键，CE/AP/CK/BM 及几何合并均保留原字段；10 项回归通过 |
 | 三处时序修复的自动化回归 | 0.5 人日，需抽 `resolveOlViewForConversion` 纯函数 |
-| P3-12 注销后 SSE 静默停摆 | L2：需设计「身份切换挂起/恢复」语义，避免与在线统计去重冲突 |
-| 在线服务带与卷帘对比带重叠 | 三选一方案（改偏移 / 回落容量 / 独立带）需先确认 OL clip 是否依赖带内邻近 |
+| ✅ P3-12 注销后 SSE 停止 | 当前标准退出会离开 HomeView，重入时 reconnect；同路由退出假设暂不成立，见上文核验依据 |
+| ✅ 在线服务带与卷帘对比带重叠 | V3.7.30 已分为独立区间，并对极端索引限幅；单测通过 |
 | orders 146/150 纠偏方向存疑 | 必须实测两条图层偏移方向，禁止猜测性改动 |
-| `TOCPanel.ts` 4 处 `Object.assign` 类型缺口 | 需 IDE（Volar）复核模板报错；`tsc` 不覆盖 SFC 模板 |
+| ✅ TOCPanel 模板类型缺口核验 | 当前全量 vue-tsc --noEmit 已通过，不能按旧 IDE 快照重复修复 |
 | 在线服务子图层独立成层 / CesiumToolPanel 迁入 TOC 等 | 独立方案，未批准 |
 
 ### 三、待用户决策 / 需批准（本轮不代决）
 
-- **需用户决策**：XYZ 刷新语义（P2-5）、`public/cesium/index.js` 误拷贝、`njnu-media` 疑似多余资源、`.github/traffic.json` 是否随批、baimo 白膜 CDN 去向、离线底图 307MB、HF Space 国内可达性、CE 3 上游残余自相交、Cloudflare Rocket Loader、游客可打开建筑抓取面板。
-- **需批准（L3 / 部署面）**：代理 SSRF S3/S4、CI 接入门禁棘轮、`vue-tsc` 纳入门禁、Cesium 库迁 `lib/`、`strict` 全量、`cesium.d.ts`、`ControlsPanel` 域归属迁移、3D Tiles 分区多实例。
+- **仍需产品或资源确认**：public/cesium/index.js 误拷贝、njnu-media 疑似多余资源、.github/traffic.json 是否随批、baimo 白膜 CDN 去向、离线底图 307MB、HF Space 国内可达性、CE 3 上游残余自相交、Cloudflare Rocket Loader、游客可打开建筑抓取面板。XYZ 刷新语义已于 V3.7.30 落地。
+- **独立架构或产品方案**：Cesium 库迁 lib/、cesium.d.ts、ControlsPanel 域归属迁移、3D Tiles 分区多实例。代理 S3/S4 已失去原治理对象；CI 门禁、vue-tsc 与 strict/noImplicitAny 已核实落地，不再重复待办。
 - **观察项（低优先）**：T4 `sendSpaPv`、目录树 i18n 缺口、`P3-2` 上游 TODO、`decompressor.ts` normalizePath 副本、`--ctp-*` 令牌语义塌缩、FontAwesome 迁移、`@lucide/vue` size 单位规则、TopBar 36px、测量记录清图不清记录。
 
 ### 四、并行会话协作提示
@@ -673,3 +671,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 | ✅ `cesiumTocActions.ts` 调 `setNoData` 未消费 promise | 分发器保持同步返回 boolean，改用 `void Promise.resolve(...).catch(...)` 消费异步结果，避免未处理 rejection；提示与元数据回写仍由 store 层负责。 |
 | ✅ 三维 `rasterNoData` 重入 / 回收无单测 | 抽出纯函数 `createNoDataRunGuard` / `shouldRevokeBlobUrl`，新增 3 例单测覆盖连点只让最后一次落地、跨图层令牌隔离、未接管 URL 必回收。 |
 | ✅ P0-6 float32 哨兵掩膜缺失（详见上文 P0-6 条目） | `isGlslSafeNumber` 判据改为与 OL `numberToGlsl` 一致；float32 哨兵原样输出为合法 GLSL，单测反转。 |
+
+### 2026-12-12 第二批续修
+
+引擎时序回归、远程子层透明度、可配置 Turnstile、UI P3 分类迁移与 auth 惰性门面已实施；详细范围与仍待外部验收项见 [第二批方案](2026-12-12-legacy-todo-followthrough-plan.md)。Vite 的大 chunk 告警仍存在，本批仅消除 auth 动静态导入冲突，未提高告警阈值。

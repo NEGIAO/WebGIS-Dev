@@ -38,7 +38,7 @@
     position: absolute;
     top: 12px;
     right: 12px;
-    z-index: 1300;
+    z-index: calc(var(--z-popover) + 100);
     pointer-events: none;
 }
 

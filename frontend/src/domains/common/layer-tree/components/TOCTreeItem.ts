@@ -1,3 +1,4 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：图层树节点（递归组件）
  * 日    期：2026/11/13
@@ -40,6 +41,7 @@ import {
 	Paintbrush,
 	Pencil,
 	PencilLine,
+	Scan,
 	Table,
 	Tag,
 	Trash2,
@@ -78,6 +80,7 @@ const MENU_ICONS: Record<string, any> = {
 	copy: Copy,
 	opacity: Droplet,
 	'set-nodata': Eraser,
+	'toggle-raster-extent': Scan,
 	properties: Info,
 	zoom: ZoomIn,
 	'import-to-3d': Boxes,
@@ -96,7 +99,8 @@ const MENU_ICONS: Record<string, any> = {
 // 三、组件注册入口（name 同时用于模板自引用）
 export default defineComponent({
 	name: 'TOCTreeItem',
-	components: { ChevronRight, Eye, EyeOff, Folder, FolderOpen, GripVertical, Layers, MoreHorizontal },
+	components: {
+        ThemedSelect, ChevronRight, Eye, EyeOff, Folder, FolderOpen, GripVertical, Layers, MoreHorizontal },
 	props: propDefine,
 	emits: ['action'],
 	setup(props, ctx) {
@@ -246,6 +250,9 @@ export class Instance {
 			canSetNoData: !!actions.nodata,
 			nodataValue: String(this.props.node?.nodataValue ?? '').trim() || null,
 			rasterBandCount: Number(this.props.node?.rasterBandCount) || 0,
+			// 影像/瓦片边框
+			canToggleRasterExtent: !!actions.rasterExtent,
+			isRasterExtentVisible: this.props.node?.rasterExtentVisible === true,
 			// 三维数据专属（cesium:* 节点扩展字段）
 			canSetHeight: !!actions.setHeight && !!this.props.node?.heightRange,
 			canSetMaterial: !!actions.setMaterial,
@@ -299,7 +306,11 @@ export class Instance {
 	private handleGlobalPointerDown = (event: PointerEvent) => {
 		if (!this.menuVisible.value) return;
 		const menuEl = this.menuRef.value;
-		if (menuEl && menuEl.contains(event.target as Node)) return;
+		const target = event.target as Node | null;
+		if (menuEl && target && menuEl.contains(target)) return;
+		// 菜单内嵌 ThemedSelect 的下拉面板 Teleport 到 body，点击其选项不得先关掉 TOC 右键菜单
+		const targetEl = target instanceof Element ? target : target?.parentElement;
+		if (targetEl?.closest('.themed-select-menu')) return;
 		this.closeContextMenu();
 	};
 
@@ -409,8 +420,10 @@ export class Instance {
 	};
 
 	/** 三维数据：切换 3D Tiles 材质模式 */
-	public handleMaterialChange = (event: Event) => {
-		const mode = (event.target as HTMLSelectElement).value;
+	public handleMaterialChange = (event: Event | string | number) => {
+		const mode = event && typeof event === 'object' && 'target' in event
+			? (event.target as HTMLSelectElement).value
+			: String(event);
 		this.emitAction('data-set-material', { layerId: this.props.node.id, mode });
 	};
 

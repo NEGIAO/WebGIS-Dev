@@ -1,3 +1,4 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：图层属性详情弹窗（LayerPropertiesDialog）实例层
  * 日    期：2026/11/14
@@ -69,6 +70,7 @@ const GEOMETRY_META: Record<string, { label: string; icon: any }> = {
 export default defineComponent({
 	name: 'LayerPropertiesDialog',
 	components: {
+        ThemedSelect,
 		// V3.7.26：外壳改用对话框原语（焦点陷阱 / Esc / 滚动锁 / 焦点归还）
 		UiDialog,
 		Crosshair,

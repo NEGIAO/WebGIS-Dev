@@ -182,6 +182,13 @@ export function buildContextMenuItems({
                 bandCount: capabilities.rasterBandCount ?? 0,
             });
         }
+        // 影像/瓦片：计算并切换显示数据边框
+        if (capabilities.canToggleRasterExtent) {
+            edit.push({
+                key: TOC_MENU_COMMANDS.RASTER_EXTENT,
+                label: capabilities.isRasterExtentVisible ? '隐藏影像边框' : '显示影像边框',
+            });
+        }
         edit.push({ key: TOC_MENU_COMMANDS.PROPERTIES, label: '图层属性' });
 
         if (capabilities.canToggleLayerCRS) {

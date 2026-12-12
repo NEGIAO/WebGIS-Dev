@@ -10,6 +10,7 @@ from .constants import MAX_AVATAR_INDEX
 
 
 class RegisterRequest(BaseModel):
+    turnstile_token: str = Field(default="", max_length=2048)
     username: Optional[str] = Field(default=None, max_length=40)
     display_name: Optional[str] = Field(default=None, max_length=40)
     password: str = Field(..., min_length=6, max_length=64)
@@ -19,6 +20,7 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    turnstile_token: str = Field(default="", max_length=2048)
     username: Optional[str] = Field(default=None, max_length=120)
     email: Optional[str] = Field(default=None, max_length=120)
     password: str = Field(..., min_length=1, max_length=128)
@@ -53,6 +55,7 @@ class UpdatePreferencesRequest(BaseModel):
 
 class SendCodeRequest(BaseModel):
     """发送邮箱验证码请求"""
+    turnstile_token: str = Field(default="", max_length=2048)
     email: str = Field(..., min_length=5, max_length=120)
     purpose: str = Field(..., min_length=1, max_length=32)
     username: Optional[str] = Field(default=None, max_length=40)

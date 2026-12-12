@@ -27,6 +27,19 @@ export function stableProps(props: any) {
     return JSON.stringify(o);
 }
 
+/**
+ * 把源属性补到目标：按输入顺序保留首个非 null/undefined 值，0/false/空串仍有效。
+ * @param target 累积属性（原地补齐）
+ * @param source 当前片的原始属性；只处理自身可枚举键，不改变输入对象或目标原型。
+ */
+export function mergeRawProperties(target: Record<string, any>, source: Record<string, any> | null | undefined): void {
+    for (const [key, value] of Object.entries(source || {})) {
+        if (!Object.prototype.hasOwnProperty.call(target, key) || target[key] == null) {
+            Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+        }
+    }
+}
+
 /** record.paths → 闭合环组（≥3 点自动闭合；对齐 mjs CE/AP 环预处理）。 */
 export function closedRingsOf(record: any) {
     const rings: any[] = [];

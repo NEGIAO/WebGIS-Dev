@@ -1,3 +1,4 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：左侧控制面板（图层 / 新闻 / 绘制 / 测量 / 标注 / 更多 / 行政区 / 下载 / 分析 / 日志）
  * 日    期：2026/11/13（范式化改造）
@@ -7,6 +8,7 @@ import { computed, defineComponent, inject, ref, watch, type ExtractPropTypes, t
 import { storeToRefs } from 'pinia';
 import { useMessage } from '@common/shell/useMessage';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
+import { createRegisteredDomainPanel } from '@common/shell/domainPanelRegistry';
 import { useLocale } from '@common/app/useLocale';
 import AdministrativeDivisionPanel from './AdministrativeDivisionPanel.vue';
 import {
@@ -30,10 +32,9 @@ const MeasurePanel = defineResilientAsync(() => import('./MeasurePanel.vue'), { 
 const SpatialAnalysisPanel = defineResilientAsync(() => import('./SpatialAnalysisPanel.vue'), { label: '空间分析面板加载失败，请检查网络后重试', minHeight: 240 });
 /**
  * 3D 绘制/测量面板（引擎感知）：按当前引擎切换 UI 与功能集。
- * 域边界说明：侧栏 shell 历史上落在 @ol/components，此处按 engine 异步引入
- * @cesium-domain 面板，与 SidePanel.vue 异步引入 @ol 路由面板的既有做法一致。
+ * 域边界说明：loader 由组合根 `app/HomeView.ts` 经 `domainPanelRegistry` 注入，避免 @ol 直接耦合 @cesium-domain。
  */
-const CesiumDrawMeasurePanel = defineResilientAsync(() => import('@cesium-domain/components/CesiumDrawMeasurePanel.vue'), { label: '三维绘制测量面板加载失败，请检查网络后重试', minHeight: 240 });
+const CesiumDrawMeasurePanel = createRegisteredDomainPanel('cesium-draw-measure', { label: '三维绘制测量面板加载失败，请检查网络后重试', minHeight: 240 });
 
 /** 卷帘分析支持的底图 */
 const SWIPE_SUPPORTED_BASEMAPS = BASEMAP_OPTIONS;
@@ -66,6 +67,7 @@ export type ControlsPanelProps = ExtractPropTypes<typeof propDefine>;
 export default defineComponent({
 	name: 'ControlsPanel',
 	components: {
+        ThemedSelect,
 		AdministrativeDivisionPanel,
 		CesiumDrawMeasurePanel,
 		DrawPanel,

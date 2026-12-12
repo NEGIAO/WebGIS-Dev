@@ -1,3 +1,4 @@
+import { districtLevelOf } from '@common/district/fiveLevelDistrictClient';
 /**
  * AdministrativeDivisionTreeNode.vue 实例逻辑（行政区划树节点）
  */
@@ -12,6 +13,7 @@ export class Instance {
     public childrenLoading: ComputedRef<boolean>;
     public childrenError: ComputedRef<boolean>;
     public isSelected: ComputedRef<boolean>;
+    public levelLabel: ComputedRef<string>;
 
     constructor(props: any, emit: any) {
         this.props = props;
@@ -25,6 +27,11 @@ export class Instance {
 
         this.childrenLoading = computed(() => !!props.node?.childrenLoading);
         this.childrenError = computed(() => !!props.node?.childrenError);
+
+        this.levelLabel = computed(() => {
+            const level = districtLevelOf(String(props.node?.value || ''));
+            return level ? ({ province: '省', city: '市', county: '县区', town: '乡镇', village: '村' }[level] || '') : '';
+        });
 
         this.isSelected = computed(() => {
             const activeAdcode = String(props.selectedAdcode || '').trim();

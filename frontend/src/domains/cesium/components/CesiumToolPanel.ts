@@ -1,3 +1,4 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：Cesium 工具面板
  * 日    期：2026/11/13（范式化改造）
@@ -68,7 +69,6 @@ type EmitsType = (
 	| 'overlay-toggle'
 	| 'custom-basemap-submit'
 	| 'remote-service-submit'
-	| 'update:customIonHeightOffset'
 	| 'data-import'
 	| 'import-tileset-zip'
 	| 'import-tileset-folder'
@@ -85,8 +85,6 @@ const propDefine = {
 	activeBasemap: { type: String, default: '' },
 	activeTerrain: { type: String, default: '' },
 	customBasemapUrl: { type: String, default: '' },
-	customIonHeightOffset: { type: Number, default: 0 },
-	customIonTilesetReady: { type: Boolean, default: false },
 	modules: { type: Array as PropType<any[]>, default: () : any => [] },
 	storageKey: { type: String, default: 'cesium_tool_panel_ui' },
 } as const;
@@ -103,6 +101,7 @@ const SUPPORTED_FORMATS = '.geojson,.json,.kml,.kmz,.shp,.dbf,.shx,.prj,.cpg,.gl
 export default defineComponent({
 	name: 'CesiumToolPanel',
 	components: {
+        ThemedSelect,
 		Box,
 		Building,
 		Check,
@@ -137,7 +136,6 @@ export default defineComponent({
 		'overlay-toggle',
 		'custom-basemap-submit',
 		'remote-service-submit',
-		'update:customIonHeightOffset',
 		'data-import',
 		'import-tileset-zip',
 		'import-tileset-folder',
@@ -256,12 +254,6 @@ export class Instance {
 	}
 	get customBasemapUrl() {
 		return this.props.customBasemapUrl;
-	}
-	get customIonHeightOffset() {
-		return this.props.customIonHeightOffset;
-	}
-	get customIonTilesetReady() {
-		return this.props.customIonTilesetReady;
 	}
 	get modules() {
 		return this.props.modules;
@@ -570,15 +562,15 @@ export class Instance {
 		this.ctx.emit('overlay-toggle', { overlayId: overlay.value, value: !overlay.active });
 	};
 
-	// ── 叠加层扩展操作（当前 overlay 数据无 hasLocation 字段，按钮不会渲染；预留实现防 undefined） ──
+	/** 叠加层扩展动作必须由实际能力回调提供；无回调时不展示控件。 */
 	public emitOverlayFlyTo = (overlay: any) => {
-		console.warn('[CesiumToolPanel] 叠加层定位未实现:', overlay?.value);
+		if (typeof overlay?.flyTo === 'function') overlay.flyTo();
 	};
 
 	public updateOverlayOpacity = (overlay: any, event: any) => {
 		const value = Number(event?.target?.value ?? event);
-		if (!Number.isFinite(value)) return;
-		this.ctx.emit('overlay-toggle', { overlayId: overlay.value, value: true, opacity: value });
+		if (!Number.isFinite(value) || typeof overlay?.setOpacity !== 'function') return;
+		overlay.setOpacity(Math.max(0, Math.min(1, value)));
 	};
 
 	public handleFileSelect = (event: Event) => {

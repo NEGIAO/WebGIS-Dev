@@ -31,6 +31,10 @@ function createSortedComputed(
         return list.sort((a, b) => {
             let va = a[key];
             let vb = b[key];
+            if (key === 'success_rate') {
+                va = Number(a.call_count) > 0 ? Number(a.success_count) / Number(a.call_count) : 0;
+                vb = Number(b.call_count) > 0 ? Number(b.success_count) / Number(b.call_count) : 0;
+            }
 
             if (typeof va === 'string' && typeof vb === 'string') {
                 return multiplier * (va < vb ? -1 : va > vb ? 1 : 0);
@@ -72,18 +76,16 @@ export default defineComponent({
 });
 
 export class Instance {
-    /**
-     * 翻译入口：本组件的可见文案仍以中文硬编码（历史遗留，见 TODO 的 i18n 收敛项），
-     * 但新增的**无障碍文案**（表格骨架的 aria-label）必须走 i18n —— 读屏用户拿到的
-     * 语言应与界面语言一致，不能再新增硬编码。
-     */
+    /** 所有可见与无障碍文案共用翻译入口，getter 保证切换语言后刷新。 */
     public t: ReturnType<typeof useLocale>['t'];
     /** 统计天数筛选项（系统主题下拉，不使用浏览器原生 select） */
-    public dayFilterOptions = [
-        { value: 7, label: '最近 7 天' },
-        { value: 30, label: '最近 30 天' },
-        { value: 90, label: '最近 90 天' },
-    ];
+    public get dayFilterOptions() {
+        return [
+            { value: 7, label: this.t('apiManagement.last7d') },
+            { value: 30, label: this.t('apiManagement.last30d') },
+            { value: 90, label: this.t('apiManagement.last90d') },
+        ];
+    }
     /**
      * 表格骨架的列宽节奏（V3.7.25）。
      * 按 6 列设计，实际列数更少时取前 N 项 —— 四张表（用户配额 / 模型统计 / 调用日志）
@@ -93,13 +95,15 @@ export class Instance {
     /** 表格骨架预占行数：与首屏默认分页可见行数同量级，加载完成时高度变化最小 */
     public skRowCount = 6;
     public activeTab = ref('by-user');
-    public tabs = [
-        { id: 'by-user', icon: markRaw(BarChart3), label: '配额消耗', desc: '统一配额池用量' },
-        { id: 'by-endpoint', icon: markRaw(Link2), label: '模型调用统计', desc: 'Base URL / 模型维度' },
-        { id: 'logs', icon: markRaw(ScrollText), label: '调用日志', desc: '请求明细追踪' },
-        { id: 'quota', icon: markRaw(Settings), label: 'API 额度设置', desc: '统一 API 额度池' },
-        { id: 'api-keys', icon: markRaw(KeyRound), label: '密钥管理', desc: '第三方密钥池' },
-    ];
+    public get tabs() {
+        return [
+            { id: 'by-user', icon: markRaw(BarChart3), label: this.t('apiManagement.tabs.byUser'), desc: this.t('apiManagement.tabs.byUserDesc') },
+            { id: 'by-endpoint', icon: markRaw(Link2), label: this.t('apiManagement.tabs.byEndpoint'), desc: this.t('apiManagement.tabs.byEndpointDesc') },
+            { id: 'logs', icon: markRaw(ScrollText), label: this.t('apiManagement.tabs.logs'), desc: this.t('apiManagement.tabs.logsDesc') },
+            { id: 'quota', icon: markRaw(Settings), label: this.t('apiManagement.tabs.quota'), desc: this.t('apiManagement.tabs.quotaDesc') },
+            { id: 'api-keys', icon: markRaw(KeyRound), label: this.t('apiManagement.tabs.apiKeys'), desc: this.t('apiManagement.tabs.apiKeysDesc') },
+        ];
+    }
 
     // 用户统计
     public userStats = ref<any[]>([]);
@@ -108,14 +112,16 @@ export class Instance {
     public userStatsSearch = ref('');
     public sortKey = ref('total_cost');
     public sortDir = ref('desc');
-    public userStatsColumns = [
-        { key: 'username', label: '用户名' },
-        { key: 'role', label: '角色' },
-        { key: 'total_cost', label: '总消耗配额' },
-        { key: 'today_cost', label: '今日消耗' },
-        { key: 'active_days', label: '活跃天数' },
-        { key: 'last_used_at', label: '最后使用' },
-    ];
+    public get userStatsColumns() {
+        return [
+            { key: 'username', label: this.t('apiManagement.username') },
+            { key: 'role', label: this.t('apiManagement.role') },
+            { key: 'total_cost', label: this.t('apiManagement.totalCost') },
+            { key: 'today_cost', label: this.t('apiManagement.todayCost') },
+            { key: 'active_days', label: this.t('apiManagement.activeDays') },
+            { key: 'last_used_at', label: this.t('apiManagement.lastUsed') },
+        ];
+    }
 
     // 模型调用统计
     public endpointStats = ref<any[]>([]);
@@ -123,16 +129,19 @@ export class Instance {
     public endpointStatsFilter = ref({ days: 7 });
     public endpointSortKey = ref('call_count');
     public endpointSortDir = ref('desc');
-    public endpointStatsColumns = [
-        { key: 'base_url', label: 'Base URL' },
-        { key: 'model', label: '模型' },
-        { key: 'call_count', label: '调用次数' },
-        { key: 'success_count', label: '成功' },
-        { key: 'error_count', label: '错误' },
-        { key: 'avg_response_time_ms', label: '平均响应时间' },
-        { key: 'max_response_time_ms', label: '最大/最小响应时间' },
-        { key: 'last_used_at', label: '最后使用' },
-    ];
+    public get endpointStatsColumns() {
+        return [
+            { key: 'base_url', label: this.t('apiManagement.baseUrl') },
+            { key: 'model', label: this.t('apiManagement.model') },
+            { key: 'call_count', label: this.t('apiManagement.callCount') },
+            { key: 'success_count', label: this.t('apiManagement.success') },
+            { key: 'error_count', label: this.t('apiManagement.errorCount') },
+            { key: 'success_rate', label: this.t('apiManagement.successRate') },
+            { key: 'avg_response_time_ms', label: this.t('apiManagement.avgResponseTime') },
+            { key: 'max_response_time_ms', label: this.t('apiManagement.maxMinResponseTime') },
+            { key: 'last_used_at', label: this.t('apiManagement.lastUsed') },
+        ];
+    }
 
     // API 日志
     public apiLogs = ref<any[]>([]);
@@ -146,14 +155,16 @@ export class Instance {
     });
     public logsSortKey = ref('timestamp');
     public logsSortDir = ref('desc');
-    public logsColumns = [
-        { key: 'timestamp', label: '时间' },
-        { key: 'username', label: '用户' },
-        { key: 'role', label: '角色' },
-        { key: 'api_endpoint', label: 'API 端点' },
-        { key: 'status_code', label: '状态码' },
-        { key: 'response_time_ms', label: '响应时间' },
-    ];
+    public get logsColumns() {
+        return [
+            { key: 'timestamp', label: this.t('apiManagement.time') },
+            { key: 'username', label: this.t('apiManagement.username') },
+            { key: 'role', label: this.t('apiManagement.role') },
+            { key: 'api_endpoint', label: this.t('apiManagement.endpoint') },
+            { key: 'status_code', label: this.t('apiManagement.statusCode') },
+            { key: 'response_time_ms', label: this.t('apiManagement.responseTime') },
+        ];
+    }
 
     // 统一 API 额度池
     public apiQuota = ref({ guest: 100, registered: 1000, admin: 9999 });
@@ -253,7 +264,7 @@ export class Instance {
             const result = await apiAdminQuotaUsageByUser(this.userStatsFilter.value.days, 100);
             this.userStats.value = result?.data || [];
         } catch (error: any) {
-            this.message.error(`加载配额统计失败: ${error.message}`);
+            this.message.error(this.t('apiManagement.loadUserStatsFailed', { error: error.message }));
         } finally {
             this.loadingUserStats.value = false;
         }
@@ -265,7 +276,7 @@ export class Instance {
             const result = await apiAdminApiUsageByModel(this.endpointStatsFilter.value.days, 50);
             this.endpointStats.value = result?.data || [];
         } catch (error: any) {
-            this.message.error(`加载模型统计失败: ${error.message}`);
+            this.message.error(this.t('apiManagement.loadEndpointStatsFailed', { error: error.message }));
         } finally {
             this.loadingEndpointStats.value = false;
         }
@@ -283,7 +294,7 @@ export class Instance {
             );
             this.apiLogs.value = result?.data || [];
         } catch (error: any) {
-            this.message.error(`加载日志失败: ${error.message}`);
+            this.message.error(this.t('apiManagement.loadLogsFailed', { error: error.message }));
         } finally {
             this.loadingLogs.value = false;
         }
@@ -325,7 +336,7 @@ export class Instance {
             }
         } catch (error: any) {
             console.warn('[ApiManagementPanel] 读取 API 额度失败:', error);
-            this.message.error(`加载额度失败: ${error.message}`);
+            this.message.error(this.t('apiManagement.loadQuotaFailed', { error: error.message }));
         } finally {
             this.loadingQuota.value = false;
         }
@@ -350,26 +361,26 @@ export class Instance {
         const adminLimit = Number(this.quotaDraft.value.admin_limit);
 
         if (!Number.isFinite(guestLimit) || guestLimit < 1) {
-            this.message.error('游客每日限额必须 ≥ 1');
+            this.message.error(this.t('apiManagement.guestMinQuota'));
             return;
         }
         if (!Number.isFinite(registeredLimit) || registeredLimit < 1) {
-            this.message.error('注册用户每日限额必须 ≥ 1');
+            this.message.error(this.t('apiManagement.registeredMinQuota'));
             return;
         }
         if (!Number.isFinite(adminLimit) || adminLimit < 1) {
-            this.message.error('管理员每日限额必须 ≥ 1');
+            this.message.error(this.t('apiManagement.adminMinQuota'));
             return;
         }
 
         this.savingQuota.value = true;
         try {
             await apiAdminUpdateApiQuota(guestLimit, registeredLimit, adminLimit);
-            this.message.success('API 额度已保存');
+            this.message.success(this.t('apiManagement.quotaSaved'));
             this.editingQuota.value = false;
             await this.loadQuotaConfig();
         } catch (error: any) {
-            this.message.error(`保存额度失败: ${error.message}`);
+            this.message.error(this.t('apiManagement.saveQuotaFailed', { error: error.message }));
         } finally {
             this.savingQuota.value = false;
         }

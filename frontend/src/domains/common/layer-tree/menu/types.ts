@@ -55,6 +55,10 @@ export interface TocMenuCapabilities {
     currentOpacity?: number;
     /** 栅格图层：是否可设置 NoData（背景透明） */
     canSetNoData?: boolean;
+    /** 影像/瓦片图层：是否可计算并显示边框 */
+    canToggleRasterExtent?: boolean;
+    /** 影像/瓦片图层：当前是否已显示边框 */
+    isRasterExtentVisible?: boolean;
     /** 栅格图层：当前生效的 NoData 值（null 表示未设置） */
     nodataValue?: string | null;
     /** 栅格图层：波段数（菜单据此提示单/多波段语义） */

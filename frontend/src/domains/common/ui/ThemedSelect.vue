@@ -24,21 +24,30 @@
                 class="themed-select-menu"
                 :style="menuStyle"
                 role="listbox"
+                tabindex="-1"
+                :aria-activedescendant="activeOptionId"
+                :aria-label="ariaLabel || undefined"
+                :aria-multiselectable="multiple || undefined"
+                @keydown="onTriggerKeydown"
             >
+                <input v-if="showSearch" ref="searchRef" v-model="query" class="themed-select-search" type="search" role="combobox" :aria-controls="menuId" :aria-expanded="open" :aria-activedescendant="activeOptionId" :placeholder="t('controls.search')" :aria-label="ariaLabel || t('controls.search')" />
+                <UiEmpty v-if="!filteredOptions.length" :label="t('controls.noResults')" compact />
                 <button
-                    v-for="(option, index) in options"
+                    v-for="(option, index) in filteredOptions"
                     :id="optionId(index)"
                     :key="String(option.value)"
                     class="themed-select-option"
-                    :class="{ selected: option.value === modelValue, active: index === activeIndex }"
+                    :class="{ selected: isSelected(option), active: index === activeIndex }"
                     type="button"
                     role="option"
                     tabindex="-1"
-                    :aria-selected="option.value === modelValue"
+                    :aria-selected="isSelected(option)"
+                    :disabled="option.disabled"
+                    :aria-disabled="option.disabled || undefined"
                     @click="choose(option)"
-                    @mouseenter="activeIndex = index"
+                    @mouseenter="!option.disabled && (activeIndex = index)"
                 >
-                    {{ option.label }}
+                    <span v-if="option.group" class="themed-select-group">{{ option.group }} · </span>{{ option.label }}
                 </button>
             </div>
         </Teleport>
@@ -50,6 +59,7 @@
 <style scoped>
 .themed-select {
     position: relative;
+    box-sizing: border-box;
     min-width: 140px;
     width: 100%;
 }
@@ -62,6 +72,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    box-sizing: border-box;
     width: 100%;
     min-height: 32px;
     padding: 5px 10px;
@@ -70,6 +81,7 @@
     background: var(--bg-primary);
     color: var(--text-primary);
     font-size: 12px;
+    text-align: left;
     cursor: pointer;
 }
 .themed-select-trigger:hover:not(:disabled),
@@ -96,8 +108,11 @@
 .themed-select-menu {
     /* 坐标由 menuStyle 内联给定：Teleport 到 body 后用 fixed 摆脱祖先 overflow 裁切 */
     position: fixed;
-    /* 高于全屏用户中心面板（z-index 5001），否则弹层会被面板盖住 */
-    z-index: 10000;
+    box-sizing: border-box;
+    outline: none;
+    scrollbar-width: thin;
+    /* 高于全屏用户中心面板（z-index 5001）与模态遮罩，否则弹层会被盖住 */
+    z-index: calc(var(--z-toast) + 1);
     max-height: min(260px, calc(100vh - 16px));
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -105,7 +120,7 @@
     border: 1px solid var(--border-light);
     border-radius: var(--radius-md);
     background: var(--bg-primary);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+    box-shadow: var(--panel-shadow);
 }
 .themed-select-option {
     display: block;
@@ -138,4 +153,27 @@
         padding: 11px 10px;
     }
 }
+.themed-select-search {
+    box-sizing: border-box;
+    width: 100%;
+    height: 28px;
+    min-height: 28px;
+    margin-bottom: 4px;
+    padding: 4px 8px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 12px;
+    outline: none;
+}
+.themed-select-search:focus {
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.14);
+}
+.themed-select-option:disabled { opacity: .5; cursor: not-allowed; background: transparent; color: var(--text-secondary); }
+.themed-select-trigger:focus-visible, .themed-select-option:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.themed-select-group { color: var(--text-secondary); font-size: 11px; }
+@media (pointer: coarse) { .themed-select { min-width: 0; } .themed-select-search { height: auto; min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .themed-select-chevron { transition: none; } }
 </style>

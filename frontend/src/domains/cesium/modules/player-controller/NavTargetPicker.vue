@@ -104,7 +104,7 @@
 .nav-dialog-overlay {
     position: fixed;
     inset: 0;
-    z-index: 10000;
+    z-index: var(--z-overlay-top);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -220,7 +220,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    z-index: 1; /* 保证在扫描线之上 */
+    z-index: var(--z-local-content); /* 保证在扫描线之上 */
 }
 
 /* 状态矩阵 V2：更有工业控制面板感 */
@@ -288,7 +288,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    z-index: 1;
+    z-index: var(--z-local-content);
 }
 
 /* 不对称几何装饰 */

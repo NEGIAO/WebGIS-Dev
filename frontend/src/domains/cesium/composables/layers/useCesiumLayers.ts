@@ -10,7 +10,7 @@ import {
     looksLikeWmsSourceUrl,
     ensureWmsServiceInfo,
 } from '@common/basemap/wmsService';
-import { registerRemoteService } from '@common/basemap/remoteServices';
+import { registerRemoteService, isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
 import { createCesiumRemoteServiceAdapter } from '../../services/cesiumRemoteServiceAdapter';
 import { setCapabilitiesProxyBuilder } from '@common/basemap/capabilitiesProxy';
 import { tileProxyUrl } from '@/config/publicRuntime';
@@ -442,6 +442,13 @@ export function useCesiumLayers({
         ensureRemoteServiceAdapter();
         abortAllDescriptorRequests();
         clearBaseImageryLayers();
+
+        // A persisted custom XYZ/MVT source belongs to the remote-service TOC.
+        // Creating a second base provider would bypass its visibility and opacity.
+        if (value === CUSTOM_XYZ_BASEMAP_ID && isCustomRemoteServiceUrl(customXyzBasemapUrl.value)) {
+            syncBasemapSideEffects();
+            return true;
+        }
 
         const pickerViewModel = viewer.baseLayerPicker?.viewModel;
         const providerViewModel = imageryProviderViewModelById.get(value);

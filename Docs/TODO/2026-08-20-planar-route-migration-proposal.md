@@ -1,6 +1,13 @@
 # 方案：面状航线模块迁移并融入 CesiumToolPanel（L3）
 
-> 状态：**待批准**（未批准前不施工）
+> 状态：🔵 实施中（V3.5.27 已集成；原浮层方案被无头控制器取代，待真实地形与 KMZ 往返实机验收）
+
+## 2026-12-12 状态核实
+
+当前 `modules/planar-route/planarRouteController.ts` 与规划、地形、KMZ 导入导出工具已落地；现行结构为工具面板卡片直驱的无头控制器。依据：[CHANGELOG V3.5.27](../Guide/CHANGELOG.md) 与 [现行架构](../Architecture/cesium-planar-route.md)。不应按原稿再新增五个依赖或全局 Viewer；剩余为真实地形 AGL、面板操作、KMZ 往返与退出清理验收。
+
+> 下文保留起草时设计、路径与测试基线供追溯；其中“待批准/待施工”不代表当前实现状态。当前待办以本节和 [TODO 索引](README.md) 为准。
+
 > 日期：2026-08-20
 > 提出：AI Agent（本次会话）
 > 涉及：`frontend/src/domains/cesium/modules/planar-route/`（新增集成层）、`useCesiumToolModules.js`、`CesiumContainer.vue`、`package.json`、`vite.config.js`、`cesium.d.ts`、i18n、结构树文档

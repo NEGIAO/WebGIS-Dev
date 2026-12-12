@@ -145,7 +145,7 @@
     linear-gradient(90deg, rgba(0, 255, 102, 0.015) 1px, transparent 1px);
   background-size: 50px 50px;
   background-position: center;
-  z-index: 1;
+  z-index: var(--z-local-content);
 }
 
 /* CRT 扫描线效果 */
@@ -162,7 +162,7 @@
     rgba(0, 255, 102, 0.015) 2px,
     rgba(0, 255, 102, 0.015) 4px
   );
-  z-index: 2;
+  z-index: var(--z-local-raised);
   pointer-events: none;
   animation: scanMove 8s linear infinite;
 }
@@ -172,7 +172,7 @@
   border-radius: 50%;
   filter: blur(140px);
   opacity: 0.25;
-  z-index: 1;
+  z-index: var(--z-local-content);
   pointer-events: none;
 }
 
@@ -198,7 +198,7 @@
 .glass-card {
   position: relative;
   text-align: center;
-  z-index: 10;
+  z-index: var(--z-local-overlay);
   background: rgba(8, 18, 11, 0.85); /* 微绿透明背景 */
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
@@ -421,7 +421,7 @@
   position: absolute;
   width: 30px;
   height: 30px;
-  z-index: 5;
+  z-index: var(--z-local-toolbar);
   pointer-events: none;
 }
 
@@ -483,7 +483,7 @@
 
 .btn-text {
   position: relative;
-  z-index: 2;
+  z-index: var(--z-local-raised);
   color: #00ff66;
   font-size: 0.88rem;
   font-weight: 700;
@@ -503,7 +503,7 @@
   transform: translate(-50%, -50%);
 
   transition: background 0.4s ease, border-radius 0.4s ease, height 0.4s ease, left 0.4s ease, top 0.4s ease, transform 0.4s ease, width 0.4s ease;
-  z-index: 1;
+  z-index: var(--z-local-content);
 }
 
 /* 悬停与激活状态 */
@@ -534,7 +534,7 @@
   background: rgba(0, 255, 102, 0.12);
   border-radius: 50%;
   pointer-events: none;
-  z-index: 1;
+  z-index: var(--z-local-content);
 }
 
 .particle-1  { width: 3px; height: 3px; left: 8%;  top: 15%; animation: floatUp 9s infinite linear; }

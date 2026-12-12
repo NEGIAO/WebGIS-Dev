@@ -271,6 +271,11 @@ export function dispatchContextMenuCommand({
         return events;
     }
 
+    if (commandKey === TOC_MENU_COMMANDS.RASTER_EXTENT) {
+        events.push({ type: 'toggle-raster-extent', payload: { layerId: nodeId } });
+        return events;
+    }
+
     if (commandKey === TOC_MENU_COMMANDS.PROPERTIES) {
         events.push({ type: 'show-layer-properties', payload: { layerId: nodeId } });
         return events;

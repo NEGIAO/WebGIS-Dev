@@ -15,26 +15,7 @@
             @click="$emit('toggle-panel')"
         >
             <!-- 只用一个向左的箭头，通过动态 class 控制旋转 -->
-            <svg
-                class="handle-icon"
-                :class="{ 'is-flipped': !isCollapsed }"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-            >
-                <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M11 19l-7-7 7-7"
-                />
-                <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M19 19l-7-7 7-7"
-                />
-            </svg>
+            <ChevronLeft :size="24" class="handle-icon" :class="{ 'is-flipped': !isCollapsed }" aria-hidden="true" />
         </div>
 
         <!-- 内层：overflow hidden + border-radius，子元素背景被圆角裁切 -->
@@ -96,6 +77,7 @@
                     @toggle-layer-visibility="$emit('toggle-layer-visibility', $event)"
                     @change-layer-opacity="$emit('change-layer-opacity', $event)"
                     @set-layer-nodata="$emit('set-layer-nodata', $event)"
+                    @toggle-raster-extent="$emit('toggle-raster-extent', $event)"
                     @toggle-layer-label-visibility="$emit('toggle-layer-label-visibility', $event)"
                     @calc-layer-geometry="$emit('calc-layer-geometry', $event)"
                     @zoom-layer="$emit('zoom-layer', $event)"

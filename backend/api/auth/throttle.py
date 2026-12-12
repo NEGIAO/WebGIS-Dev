@@ -1,5 +1,5 @@
 """
-登录失败节流（进程内滑动窗口，单 worker 部署适用）。
+认证短周期节流（进程内滑动窗口，单 worker 部署适用）。
 
 参数全部走 L1 环境变量（登记于 `backend/config/catalog.py` 与 `deploy/.env.example`），
 启动时读取一次，修改后需重启服务：
@@ -20,8 +20,10 @@
 - check_login_allowed(account, ip) -> (allowed, retry_after_seconds, reason)
 - record_login_failure(account, ip) -> None
 - clear_login_failures(account) -> None
+- try_acquire_send_code(ip) -> (allowed, retry_after_seconds)，独立发码请求桶
 """
 
+import math
 import threading
 import time
 from typing import Dict, List, Tuple
@@ -33,12 +35,43 @@ ACCOUNT_MAX_FAILURES = get_int("LOGIN_THROTTLE_ACCOUNT_MAX_FAILURES", 5, minimum
 IP_MAX_FAILURES = get_int("LOGIN_THROTTLE_IP_MAX_FAILURES", 30, minimum=1, maximum=10000)
 WINDOW_SECONDS = get_int("LOGIN_THROTTLE_WINDOW_SECONDS", 60, minimum=5, maximum=86400)
 LOCK_SECONDS = get_int("LOGIN_THROTTLE_LOCK_SECONDS", 60, minimum=5, maximum=86400)
+SEND_CODE_MAX_REQUESTS = get_int("SEND_CODE_IP_MAX_REQUESTS", 5, minimum=1, maximum=1000)
+SEND_CODE_WINDOW_SECONDS = get_int("SEND_CODE_IP_WINDOW_SECONDS", 60, minimum=1, maximum=86400)
 
 # 桶数量上限，超过后清理陈旧条目，避免长期运行内存缓慢增长
 _MAX_TRACKED_BUCKETS = 20000
 
 _lock = threading.Lock()
 _buckets: Dict[str, Dict[str, object]] = {}
+_send_code_buckets: Dict[str, List[float]] = {}
+
+
+def try_acquire_send_code(ip: str) -> Tuple[bool, int]:
+    """原子获取一次发码请求名额，返回是否允许与 Retry-After 秒数。
+
+    与登录失败桶完全独立，仅按身份 IP 分桶；无公网身份 IP 时共用保守桶。
+    调用方负责受控代理链的 IP 提取。本进程状态适用于当前单 worker 部署。
+    被拒请求不续长窗口，活动桶容量耗尽时拒绝新桶而非淘汰活动限额。
+    """
+    key = str(ip or "").strip() or "unknown"
+    with _lock:
+        now = _now()
+        cutoff = now - SEND_CODE_WINDOW_SECONDS
+        if key not in _send_code_buckets and len(_send_code_buckets) >= _MAX_TRACKED_BUCKETS:
+            stale = [name for name, stamps in _send_code_buckets.items()
+                     if not stamps or stamps[-1] <= cutoff]
+            for name in stale:
+                _send_code_buckets.pop(name, None)
+            if len(_send_code_buckets) >= _MAX_TRACKED_BUCKETS:
+                return False, SEND_CODE_WINDOW_SECONDS
+        stamps = [stamp for stamp in _send_code_buckets.get(key, []) if stamp > cutoff]
+        if len(stamps) >= SEND_CODE_MAX_REQUESTS:
+            _send_code_buckets[key] = stamps
+            return False, max(1, min(SEND_CODE_WINDOW_SECONDS,
+                                    math.ceil(stamps[0] + SEND_CODE_WINDOW_SECONDS - now)))
+        stamps.append(now)
+        _send_code_buckets[key] = stamps
+    return True, 0
 
 
 def _now() -> float:

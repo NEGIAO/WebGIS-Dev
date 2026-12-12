@@ -16,6 +16,8 @@ import {
     RSVC_NODE_PREFIX,
     RSVC_GROUP_NODE_ID,
     effectiveSelectedIds,
+    usesPerSublayerRequests,
+    remoteSublayerOpacity,
 } from './remoteServices';
 
 /** kind → 展示元信息（layerType / 格式标签），服务节点与子图层叶子共用 */
@@ -83,8 +85,8 @@ function toRemoteServiceNode(record: RemoteServiceRecord, expandedState: Record<
             sourceType: 'remote-service-sublayer',
             layerType: kindMeta(record).layerType,
             format: record.tileMode === 'tiles' ? kindMeta(record).formatLabel : kindMeta(record).formatLabel,
-            opacity: 1,
-            supportsOpacity: false,
+            opacity: remoteSublayerOpacity(record, sub.name),
+            supportsOpacity: usesPerSublayerRequests(record),
             selected: false,
             parentId: nodeId,
             // WMS / ArcGIS 动态 / WMTS 子图层可拖拽调整叠放次序（XYZ、MVT、ArcGIS 缓存不适用）

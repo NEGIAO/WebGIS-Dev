@@ -20,6 +20,7 @@ import {
     setRemoteServiceVisible,
     setRemoteServiceSublayer,
     setRemoteServiceOpacity,
+    setRemoteServiceSublayerOpacity,
     removeRemoteServiceSublayer,
 } from '@common/basemap/remoteServices';
 import { MAP_VIEW_CESIUM } from '@ol/url-state/useMapViewUrlState';
@@ -173,10 +174,9 @@ export function useHomeTocAndAttributeActions({
         opacity: number;
     }): void {
         if (String(layerId).startsWith(RSVC_NODE_PREFIX)) {
-            setRemoteServiceOpacity(
-                String(layerId).slice(RSVC_NODE_PREFIX.length),
-                Number(opacity),
-            );
+            const { serviceId, subLayerName } = parseRsvcNodeId(String(layerId));
+            if (subLayerName) setRemoteServiceSublayerOpacity(serviceId, subLayerName, Number(opacity));
+            else setRemoteServiceOpacity(serviceId, Number(opacity));
             return;
         }
         dispatchLayerAction({
@@ -218,6 +218,41 @@ export function useHomeTocAndAttributeActions({
             }
             if (result && result.success === false) {
                 message?.error?.(`背景透明（NoData）未生效：${result.message || result.code}`);
+            }
+        });
+    }
+
+    /**
+     * 计算并切换显示影像/瓦片图层边框
+     */
+    function handleToggleLayerExtent({ layerId }: { layerId: string }): void {
+        const engine = resolveActionEngine(layerId);
+        if (engine !== 'ol') {
+            message.warning('影像边框显示目前仅支持二维图层');
+            return;
+        }
+        dispatchLayerActionAsync({
+            method: 'toggleUserLayerExtent',
+            payload: { layerId },
+            engine,
+        }).then(({ handled, result, error }) => {
+            if (!handled) {
+                message?.error?.(
+                    `计算影像边框失败：${error?.message || error || '未知原因'}`,
+                );
+                return;
+            }
+            if (result && result.success === false) {
+                message?.error?.(`计算影像边框失败：${result.message || result.code}`);
+                return;
+            }
+            if (result?.visible) {
+                const box = Array.isArray(result.extent4326) && result.extent4326.length >= 4
+                    ? result.extent4326.slice(0, 4).map((v: number) => Number(v).toFixed(5)).join(', ')
+                    : '';
+                message?.success?.(box ? `已显示影像边框（WGS84: ${box}）` : '已显示影像边框');
+            } else {
+                message?.info?.('已隐藏影像边框');
             }
         });
     }
@@ -686,6 +721,7 @@ export function useHomeTocAndAttributeActions({
         handleToggleLayerVisibility,
         handleChangeLayerOpacity,
         handleSetLayerNodata,
+        handleToggleLayerExtent,
         handleRenameLayer,
         handleZoomLayer,
         handleViewLayer,

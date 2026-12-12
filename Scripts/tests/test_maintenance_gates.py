@@ -1,0 +1,156 @@
+"""维护门禁集成 fixture：故意违规必须以非零退出，而非只打印告警。"""
+from __future__ import annotations
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+
+
+class GateFixtures(unittest.TestCase):
+    """用独立临时源码/文档树检验扫描器边界，不触碰实际工作区。"""
+
+    def run_gate(self, script: str, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        """以真实 CLI 运行门禁，捕获退出码与 UTF-8 诊断输出。"""
+        return subprocess.run(
+            [sys.executable, "-X", "utf8", "-B", str(SCRIPTS / script), *args],
+            cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False,
+        )
+
+    def put(self, root: Path, relative: str, content: str = "") -> Path:
+        """写入 fixture 文件，自动建立限定在临时目录中的父目录。"""
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def domain_fixture(self, domain: str, source: str, suffix: str = "ts") -> subprocess.CompletedProcess[str]:
+        """构造单文件领域源码并调用实际 CLI。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.put(root, f"domains/{domain}/case.{suffix}", source)
+            return self.run_gate("CheckDomainDeps.py", str(root))
+
+    def test_domain_blocks_single_double_dynamic_and_reexports(self):
+        """引号样式、类型导入、动态导入和重导出都不能穿过领域边界。"""
+        cases = (
+            "import value from '@ol/value';",
+            'import type { Value } from "@cesium-domain/value";',
+            'const panel = import("@ol/panel.vue");',
+            "import '@ol/side-effect';",
+            "export { value } from '@ol/value';",
+            "export * from \"@cesium-domain/value\";",
+            "const view = import(`@ol/view.vue`);",
+            "import value from '../ol/value';",
+            "import value from '@/domains/ol/value';",
+        )
+        for source in cases:
+            with self.subTest(source=source):
+                result = self.domain_fixture("common", source)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("TOTAL: 1", result.stdout)
+
+    def test_domain_blocks_engine_cross_imports(self):
+        """OL 与 Cesium 互相依赖也必须阻断。"""
+        for domain, source in (("ol", "import x from '@cesium-domain/x';"), ("cesium", "import x from '@ol/x';")):
+            with self.subTest(domain=domain):
+                self.assertEqual(self.domain_fixture(domain, source).returncode, 1)
+
+    def test_comments_strings_and_vue_markup_do_not_report(self):
+        """说明注释、普通字符串和 Vue 模板不是模块依赖。"""
+        source = """// import value from '@ol/ignored';
+/* export { value } from "@cesium-domain/ignored"; */
+const example = "import value from '@ol/ignored';";
+const url = "https://example.test/*keep-string*/";
+import value from '@common/value';
+"""
+        result = self.domain_fixture("common", source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        vue = """<!-- <script>import x from '@ol/comment';</script> -->
+<template><p>import x from '@ol/template';</p></template>
+<script lang="ts">import value from '@common/value';</script>
+"""
+        result = self.domain_fixture("common", vue, "vue")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_comment_between_dynamic_import_tokens_is_still_checked(self):
+        """跳过注释不应吞掉真正的动态导入。"""
+        result = self.domain_fixture("common", 'const p = import(/* chunk */ "@ol/panel.vue");')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_allowed_common_import_and_missing_root(self):
+        """允许引擎消费 common；错误路径不能作为通过。"""
+        self.assertEqual(self.domain_fixture("ol", "import x from '@common/x';").returncode, 0)
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.run_gate("CheckDomainDeps.py", str(Path(directory) / "missing"))
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+    def documentation_fixture(self, root: Path) -> None:
+        """建立最小后端结构与索引，注释中的 ghost 路径不应触发检查。"""
+        self.put(root, "backend/app.py", "pass")
+        self.put(root, "backend/api/routes.py", "pass")
+        self.put(root, "backend/data/runtime.json", "{}")
+        self.put(root, "backend/.venv/private.py", "pass")
+        self.put(root, "Docs/Guide/backend-structure.md", """# 后端
+正文引用 `ghost.py` 不属于树条目。
+```text
+backend/
+├── app.py # 示例引用 omitted.py
+└── api/
+    └── routes.py
+```
+""")
+        self.put(root, "Docs/TODO/work-plan.md", "# plan")
+        self.put(root, "Docs/TODO/README.md", "| 文件 | 状态 |\n|---|---|\n| `work-plan.md` | 实施中 |\n")
+
+    def test_documentation_valid_tree_excludes_runtime_and_explanations(self):
+        """真正树条目通过，运行时/虚拟环境与正文引用均不计入。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.documentation_fixture(root)
+            result = self.run_gate("CheckDocumentation.py", "--root", str(root))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_documentation_new_source_and_ghost_relative_path_fail(self):
+        """漏后端文件与错误目录条目即使同名，也必须失败。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.documentation_fixture(root)
+            self.put(root, "backend/api/unregistered.py", "pass")
+            result = self.run_gate("CheckDocumentation.py", "--root", str(root))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("api/unregistered.py", result.stdout)
+            (root / "backend/api/unregistered.py").unlink()
+            tree = root / "Docs/Guide/backend-structure.md"
+            tree.write_text(tree.read_text(encoding="utf-8").replace("    └── routes.py", "    └── deeper/routes.py"), encoding="utf-8")
+            result = self.run_gate("CheckDocumentation.py", "--root", str(root))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("api/deeper/routes.py", result.stdout)
+
+    def test_documentation_missing_todo_index_fails(self):
+        """正文提到方案名不足以满足表格索引覆盖。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.documentation_fixture(root)
+            index = root / "Docs/TODO/README.md"
+            index.write_text("正文提到 `work-plan.md`，但未登记索引表。", encoding="utf-8")
+            result = self.run_gate("CheckDocumentation.py", "--root", str(root))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("work-plan.md", result.stdout)
+
+    def test_linked_forwarding_plan_is_indexed(self):
+        """归档正文的旧路径转向页允许通过链接形式索引。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.documentation_fixture(root)
+            index = root / "Docs/TODO/README.md"
+            index.write_text("| [`work-plan.md`](archive/work-plan.md) | 已归档 |", encoding="utf-8")
+            result = self.run_gate("CheckDocumentation.py", "--root", str(root))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

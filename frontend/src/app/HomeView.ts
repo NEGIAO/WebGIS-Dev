@@ -32,6 +32,11 @@ import {
 import { useHomeEngineSwitch } from './composables/useHomeEngineSwitch';
 import { useHomeLayerAndMapRouting } from './composables/useHomeLayerAndMapRouting';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
+import { registerDomainPanelLoader } from '@common/shell/domainPanelRegistry';
+
+registerDomainPanelLoader('map-downloader', () => import('@ol/components/MapDownloader.vue'));
+registerDomainPanelLoader('route-planner', () => import('@ol/routing/components/RoutePlannerPanel.vue'));
+registerDomainPanelLoader('cesium-draw-measure', () => import('@cesium-domain/components/CesiumDrawMeasurePanel.vue'));
 
 let notifySidePanelLoadError = (_msg: string) => {};
 
@@ -194,6 +199,7 @@ export class Instance {
     public handleToggleLayerVisibility!: (payload: { layerId: string; visible: boolean }) => void;
     public handleChangeLayerOpacity!: (payload: { layerId: string; opacity: number }) => void;
     public handleSetLayerNodata!: (payload: { layerId: string; nodataValue: string | null }) => void;
+    public handleToggleLayerExtent!: (payload: { layerId: string }) => void;
     public handleRenameLayer!: (payload: { layerId: string; newName: string }) => void;
     public handleZoomLayer!: (layerId: string) => void;
     public handleViewLayer!: (layerId: string) => void;
@@ -365,6 +371,7 @@ export class Instance {
         this.handleToggleLayerVisibility = routing.handleToggleLayerVisibility;
         this.handleChangeLayerOpacity = routing.handleChangeLayerOpacity;
         this.handleSetLayerNodata = routing.handleSetLayerNodata;
+        this.handleToggleLayerExtent = routing.handleToggleLayerExtent;
         this.handleRenameLayer = routing.handleRenameLayer;
         this.handleZoomLayer = routing.handleZoomLayer;
         this.handleViewLayer = routing.handleViewLayer;

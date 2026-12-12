@@ -172,7 +172,7 @@
                 <div
                     v-if="is3DMode && isCesiumLoaded && !isAccountPanelFullscreen"
                     class="cesium-wrapper"
-                    style="position: absolute; width: 100%; height: 100%; inset: 0; z-index: 5"
+                    style="position: absolute; width: 100%; height: 100%; inset: 0; z-index: var(--z-local-toolbar)"
                 >
                     <component
                         :is="CesiumContainer"
@@ -266,6 +266,7 @@
                     @toggle-layer-visibility="handleToggleLayerVisibility"
                     @change-layer-opacity="handleChangeLayerOpacity"
                     @set-layer-nodata="handleSetLayerNodata"
+                    @toggle-raster-extent="handleToggleLayerExtent"
                     @rename-layer="handleRenameLayer"
                     @toggle-layer-label-visibility="handleToggleLayerLabelVisibility"
                     @calc-layer-geometry="handleCalcLayerGeometry"
@@ -342,8 +343,8 @@
     /* Fixed height for top bar */
     flex-shrink: 0;
     width: 100%;
-    background: #f5f5f5;
-    z-index: 50;
+    background: var(--bg-secondary);
+    z-index: var(--z-map-overlay);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
@@ -383,7 +384,7 @@
     /* 展示使用0边距 */
     margin: 0px;
     /* margin-right: 0px; */
-    z-index: 1;
+    z-index: var(--z-local-content);
     /* Important for flex items to shrink */
 }
 
@@ -422,7 +423,7 @@
     height: 100% !important;
     max-height: none !important;
     /* 豁免非全屏态的 calc(100% - 10px) 上界，否则全屏会矮 10px（V3.4.53） */
-    z-index: 5000 !important;
+    z-index: var(--z-fullscreen-panel) !important;
     /* 在 map-wrapper 内封顶 */
     gap: 0 !important;
 }
@@ -432,7 +433,7 @@
     inset: 0 !important;
     width: 100% !important;
     height: 100% !important;
-    z-index: 5001 !important;
+    z-index: calc(var(--z-fullscreen-panel) + 1) !important;
     /* 与面板自身 20px 大容器圆角档对齐（原 12px 是第三档，与 16/20 混排） */
     border-radius: 20px !important;
     clip-path: none !important;
@@ -525,8 +526,10 @@
 /* 内容区：可滚动 */
 .eco-body {
     padding: 12px;
+    overflow-x: hidden;
     overflow-y: auto;
     flex: 1;
+    min-width: 0;
 }
 
 .eco-body::-webkit-scrollbar {
@@ -541,8 +544,10 @@
 /* 统计标签：DrawPanel 白卡片风格 */
 .eco-stats {
     display: flex;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
     margin-bottom: 10px;
+    min-width: 0;
 }
 
 .eco-tag {
@@ -552,15 +557,18 @@
     border-radius: 20px;
     font-size: 11px;
     font-weight: 600;
-    border: 2px solid #e8f0e8;
+    border: 2px solid var(--bg-brand-light);
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* 来源标签（在线服务点查）：长标题截断 */
 .eco-tag-source {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    flex: 0 1 auto;
 }
 
 /* 属性列表 */
@@ -568,17 +576,19 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    min-width: 0;
 }
 
 /* 属性单项：DrawPanel 白卡片风格 */
 .eco-item {
     padding: 8px 10px;
-    border: 2px solid #e8f0e8;
+    border: 2px solid var(--bg-brand-light);
     border-radius: 8px;
     background: white;
     display: flex;
     flex-direction: column;
     gap: 2px;
+    min-width: 0;
 
     transition: border-color 0.2s;
 }
@@ -593,13 +603,15 @@
     color: var(--text-muted);
     text-transform: uppercase;
     font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .eco-val {
     font-size: 13px;
     color: var(--brand-accent-muted);
     font-weight: 500;
-    word-break: break-all;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .eco-link {
@@ -636,7 +648,7 @@
 .side-panel-wrapper {
     width: 30%;
     flex-shrink: 0;
-    background: #f5f5f5;
+    background: var(--bg-secondary);
     border-radius: 10px;
     overflow: visible !important;
     position: relative;
@@ -647,7 +659,7 @@
         height 0.3s ease,
         box-shadow 0.3s ease;
     box-shadow: var(--shadow-float);
-    z-index: 2;
+    z-index: var(--z-local-raised);
     min-width: 200px;
 }
 

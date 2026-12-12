@@ -51,6 +51,8 @@ import { apiAuthLogin, apiAuthRegister, apiLocationTrackVisit, redirectToOAuthPr
 import { ASSET_BASE_URL, DEV_ADMIN_HINT, GUEST_PASSWORD } from '../config/publicRuntime';
 import AuthDecorBackground from './components/AuthDecorBackground.vue';
 import AuthGlobeStage from './components/AuthGlobeStage.vue';
+import TurnstileWidget from '@common/user/components/TurnstileWidget.vue';
+import type { TurnstileAction } from '@common/user/composables/useTurnstile';
 import { useAuthVerificationFlows } from './composables/useAuthVerificationFlows';
 import { useGoogleOneTapAuth } from './composables/useGoogleOneTapAuth';
 import { consumeViewTransitionNavFlag } from './composables/useViewTransitionNavigation';
@@ -74,6 +76,7 @@ export default defineComponent({
     components: {
         AuthDecorBackground,
         AuthGlobeStage,
+        TurnstileWidget,
         AlertCircle,
         Check,
         CheckCircle2,
@@ -102,6 +105,14 @@ export default defineComponent({
 
 // 四、组件实例
 export class Instance {
+    public turnstileWidgetRef = ref<{ requestToken: (action: TurnstileAction) => Promise<string> } | null>(null);
+    public resetTurnstileWidgetRef = ref<{ requestToken: (action: TurnstileAction) => Promise<string> } | null>(null);
+    /** 挑战挂在当前可交互表单内；重置弹层关闭会卸载并取消其挑战。 */
+    public getTurnstileToken = async (action: TurnstileAction): Promise<string> => {
+        const widget = this.showResetPanel.value ? this.resetTurnstileWidgetRef.value : this.turnstileWidgetRef.value;
+        if (!widget) throw new Error(this.t('auth.turnstileUnavailable'));
+        return widget.requestToken(action);
+    };
     public languageOptions = LANGUAGE_OPTIONS;
 
     /** 本地开发管理员凭据提示；生产构建为 null，登录页据此决定是否渲染 hint */
@@ -200,6 +211,7 @@ export class Instance {
         this.brandLogoUrl = this.resolvePublicAssetPath('images/icon.webp');
 
         const verificationFlows = useAuthVerificationFlows({
+            getTurnstileToken: this.getTurnstileToken,
             username: this.username,
             t: this.t,
             message: this.message,
@@ -456,6 +468,8 @@ export class Instance {
             if (normalizedUsername) payload.username = normalizedUsername;
             if (normalizedUsername.toLowerCase() === 'user') {
                 payload.guest_device_id = getOrCreateGuestDeviceId() || undefined;
+            } else {
+                payload.turnstile_token = await this.getTurnstileToken('login');
             }
 
             const result: any = await apiAuthLogin(payload);
@@ -521,6 +535,7 @@ export class Instance {
         this.setFormState('', '');
         try {
             await apiAuthRegister({
+                turnstile_token: await this.getTurnstileToken('register'),
                 email: normalizedEmail,
                 email_code: this.emailCode.value,
                 password: normalizedPassword,

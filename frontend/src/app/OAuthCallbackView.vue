@@ -92,7 +92,7 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    z-index: 0;
+    z-index: var(--z-local-background);
 }
 .aurora-blob {
     position: absolute;
@@ -129,7 +129,7 @@
 /* ＝卡片容器＝ */
 .oauth-card {
     position: relative;
-    z-index: 10;
+    z-index: var(--z-local-overlay);
     width: min(420px, 100%);
     background: rgba(255, 255, 255, 0.82);
     backdrop-filter: blur(20px);

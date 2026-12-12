@@ -127,27 +127,50 @@ class AccessSerializationTests(unittest.TestCase):
     """V3.7.8：with 块访问级串行化——并发峰值恒为 1、异常路径放锁、同线程可重入。"""
 
     def test_with_block_serializes_concurrent_access(self):
-        conn = sqlite3.connect(":memory:", factory=_SelfHealingConnection)
+        # 专门验证 _SelfHealingConnection 的访问锁；共享测试连接须与生产 _try_connect
+        # 一样允许跨线程使用，不能让 sqlite 的线程检查在退出 with 时先终止 worker。
+        conn = sqlite3.connect(":memory:", check_same_thread=False, factory=_SelfHealingConnection)
         try:
-            stats = {"active": 0, "peak": 0}
+            stats = {"active": 0, "peak": 0, "completed": 0}
+            errors = []
             stats_lock = threading.Lock()
+            thread_count = 4
+            iterations = 25
+            start = threading.Barrier(thread_count)
 
             def worker():
-                for _ in range(25):
-                    with conn:
+                try:
+                    start.wait(timeout=10)
+                    for _ in range(iterations):
+                        with conn:
+                            with stats_lock:
+                                stats["active"] += 1
+                                stats["peak"] = max(stats["peak"], stats["active"])
+                            try:
+                                # 不只在锁内 sleep：实际执行并回读，确保连接确实可用于 worker。
+                                if conn.execute("SELECT 1").fetchone() != (1,):
+                                    raise AssertionError("worker SQLite roundtrip failed")
+                                _time.sleep(0.001)
+                            finally:
+                                with stats_lock:
+                                    stats["active"] -= 1
+                        # 包含 with 的提交/回滚退出完成后才记数，防 worker 半途失败假绿。
                         with stats_lock:
-                            stats["active"] += 1
-                            stats["peak"] = max(stats["peak"], stats["active"])
-                        _time.sleep(0.001)
-                        with stats_lock:
-                            stats["active"] -= 1
+                            stats["completed"] += 1
+                except BaseException as error:
+                    # worker 异常必须返回主线程断言，而不是只产生 pytest thread warning。
+                    with stats_lock:
+                        errors.append(error)
 
-            threads = [threading.Thread(target=worker) for _ in range(4)]
+            threads = [threading.Thread(target=worker) for _ in range(thread_count)]
             for th in threads:
                 th.start()
             for th in threads:
                 th.join(timeout=10)
             self.assertFalse(any(th.is_alive() for th in threads), "疑似死锁")
+            self.assertEqual(errors, [], f"worker exceptions: {errors!r}")
+            self.assertEqual(stats["completed"], thread_count * iterations)
+            self.assertEqual(stats["active"], 0)
             self.assertEqual(stats["peak"], 1)
         finally:
             conn.close()

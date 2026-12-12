@@ -1,6 +1,13 @@
 # 奥维 tdtkey L2 密钥池化 实施方案（V3.5.24，并入综合版本）
 
-> **状态**：⏳ 待用户批准（L3 架构级，批准后实施）
+> 状态：🔵 实施中（奥维 L2 主/备用池及失败自动轮换均已于 V3.5.24 综合版落地；待真实 key 验收）
+
+## 2026-12-12 状态核实
+
+后端 `api_keys_management.py`、前端 `runtimeMapTokens.ts`、`useRuntimeMapTokenPool.ts`、密钥面板及 OL/Cesium 模板注入均有 `ovital_tdtkey` 链路。第五节决策 2 已记 `retryRuntimeTokenLayersWithNextToken` 泛化完成，第七节“未接入”是过期遗留。依据：[failover 日志](../LLM_record/26-08/2026-08-20/2026-08-20-ovital-tdtkey-failover.md) 与 [CHANGELOG V3.5.24](../Guide/CHANGELOG.md)。剩余为第六节真实密钥、备用轮换、双引擎和下载器验收。
+
+> 下文保留起草时设计、路径与测试基线供追溯；其中“待批准/待施工”不代表当前实现状态。当前待办以本节和 [TODO 索引](README.md) 为准。
+
 > **建议等级**：L3（跨 后端密钥管理 / 前端运行时 token 池 / OL 底图配置 / Cesium 上下文 / 管理员面板）
 > **创建**：2026-08-20
 
@@ -98,5 +105,5 @@ flowchart LR
 
 ## 7. 遗留与风险
 
-- 失败自动轮换备用 key 未接入（见决策 2），已记 TODO
+- 失败自动轮换备用 key 已由 V3.5.24 泛化实现（见决策 2）；真实服务限流与过期 key 的轮换仍待验收。
 - 并行会话可能撞 README 版本号，实施时先 `grep 当前版本 README.md` 复核

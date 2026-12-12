@@ -1,6 +1,6 @@
 # 五级行政区划扩展方案（省 / 市 / 县 / 乡镇 / 村）
 
-> 状态：🔵 实施中（P1–P4 代码已落地；**未实施**：层级徽标、搜索入口接线（T6）；待用户 `wrangler deploy` 与实机验证后归档）
+> 状态：🔵 实施中（P1–P4、层级徽标、跨层级搜索与坐标落区入口均已落地；外部 Worker 访问与真机验收待完成）
 > 任务等级：L3（跨模块：新增数据源 + Worker 路由 + 配置 key + 双引擎 UI）
 > 落地版本：V3.7.21（用户 2026-11-30 明确批准后实施）
 > 编写时间：2026-11-30 19:05
@@ -94,7 +94,7 @@ sequenceDiagram
 | `frontend/src/domains/common/layer-tree/stores/useTOCStore.ts` | 静态树保留为三级骨架，展开时按需挂载乡镇 / 村子节点，标记 `level` 与 `hasChildren` |
 | `frontend/src/domains/ol/services/DistrictManager.ts` | `loadBoundary` 接受 6/12 位；6 位走阿里云、12 位走 Worker；按实际 geometry 类型选点/面样式；补查询源注册 |
 | `frontend/src/domains/cesium/composables/interaction/useCesiumSceneFacade.ts` | 同步支持 12 位与点/面混合要素，保证双引擎一致 |
-| `frontend/src/domains/ol/components/AdministrativeDivisionPanel.vue` / `AdministrativeDivisionTreeNode.vue` | 年份选择器 + 懒加载展开 + 加载中 / 加载失败态；`@media (pointer: coarse)` 触达区 ≥40px。**未实施**：层级徽标、搜索入口（见 T6） |
+| `frontend/src/domains/ol/components/AdministrativeDivisionPanel.vue` / `AdministrativeDivisionTreeNode.vue` | 年份选择器 + 懒加载展开 + 加载中 / 加载失败态；`@media (pointer: coarse)` 触达区 ≥40px。**V3.7.30 已实施**：层级徽标、名称搜索与坐标落区入口（T6） |
 | `frontend/src/app/composables/useHomeLayerAndMapRouting.ts` | adcode 校验从 6 位放宽到 6/12 位，透传 level |
 
 ### 4.3 配置 key 登记（顺序强制：先登记 → 再读取 → 再跑门禁）
@@ -115,7 +115,7 @@ sequenceDiagram
 ## 六、验收标准
 
 - [ ] 五级树可逐级展开到村，年份切换生效：**年份已贯通树与矢量（V3.7.21）**；端到端待 Worker 部署后验证。
-- [ ] 搜索返回跨层级结果：**未实施** —— 面板搜索仍为已加载节点本地过滤，跨层级搜索 UI 接线见 TODO T6。
+- [x] 跨层级搜索与坐标落区已接线（V3.7.30）：两字符起服务端搜索、防抖、取消过期请求、年份透传、结果复用原选择链路。公开 Worker 实测返回 Cloudflare 403/1010，端到端验收仍受外部访问限制。
 - [ ] 点击乡镇显示面、点击村显示点；OL 与 Cesium 均可加载且进入 TOC：代码已实现，待实机。
 - [ ] 12 位 adcode 不再被「必须是 6 位」拦截；点/面要素按实际 geometry 自适应样式：代码已实现，待实机。
 - [x] 代理不落在 HF Space；无新增密钥；上游无 CORS 问题。

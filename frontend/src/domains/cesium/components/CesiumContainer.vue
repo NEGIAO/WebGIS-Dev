@@ -84,12 +84,10 @@
         v-model:open="cesiumToolPanelOpen"
         v-model:active-basemap="activeBasemap"
         v-model:active-terrain="activeTerrain"
-        v-model:custom-ion-height-offset="customIonHeightOffset"
         :basemap-options="basemapOptions"
         :terrain-options="terrainOptions"
         :overlay-options="overlayOptions"
         :custom-basemap-url="customXyzBasemapUrl"
-        :custom-ion-tileset-ready="customIonTilesetReady"
         :modules="toolModules"
         @module-action="handleToolAction"
         @control-change="handleToolControlChange"
@@ -247,7 +245,7 @@
     position: absolute;
     top: 0;
     left: 0;
-    z-index: 1;
+    z-index: var(--z-local-content);
 }
 
 /* 坐标 HUD（右下角，圆角胶囊）：左侧显隐开关 + 右侧「位置 / 姿态 / 相机海拔」三组数据。
@@ -708,7 +706,7 @@
 
 
 :global(.cesium-geocoder .search-results) {
-    z-index: 1401;
+    z-index: calc(var(--z-popover) + 201);
 }
 
 /* ============================================================
@@ -918,7 +916,7 @@
     left: 50%;
     top:70px;
     transform: translateX(-50%);
-    z-index: 1000;
+    z-index: var(--z-panel);
     display: flex;
     align-items: center;
     gap: 16px;
@@ -950,7 +948,7 @@
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
-    z-index: 1210;
+    z-index: calc(var(--z-popover) + 10);
     pointer-events: none;
     display: grid;
     place-items: center;

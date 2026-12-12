@@ -104,6 +104,13 @@
     --info-rgb: 24, 144, 255;
     --success: #52c41a;
     --success-rgb: 82, 196, 26;
+    --info-dark: #1565c0;
+    --warning-dark: #b45309;
+    --warning-bg: #fffbeb;
+    --warning-border: #fde68a;
+    --state-info-bg: #eff6ff;
+    --state-info-border: #bfdbfe;
+    --text-disabled: #bdbdbd;
     /* 状态浅底与传输进度渐变：任务坞/进度条专用，避免业务组件再写字面色值 */
     --state-success-bg: #f7fbf8;
     --state-success-gradient: linear-gradient(90deg, #2f8f58, #56c47b);
@@ -155,6 +162,20 @@
 
     /* ===== 层级（z-index 统一分层，禁止新增魔数） ===== */
     /* 约定：组件内部局部堆叠（1~10）不使用令牌；跨组件浮层必须使用以下令牌 */
+    /* 局部堆叠层级：只在各自定位/隔离容器内使用，不与跨面板浮层混用。 */
+    --z-local-background: 0;
+    --z-local-content: 1;
+    --z-local-raised: 2;
+    --z-local-sticky: 3;
+    --z-local-header: 4;
+    --z-local-toolbar: 5;
+    --z-local-overlay: 10;
+    --z-local-menu: 20;
+    --z-local-search: 30;
+    --z-map-overlay: 50;
+    --z-table-resize-edge: 500;
+    --z-table-resize-corner: 501;
+    --z-fullscreen-panel: 1800; /* 全屏账号面板低于模态框与 Teleport 下拉 */
     --z-float: 100;        /* 地图上的浮动面板/控件（绘制面板、导航控件等） */
     --z-panel: 1000;       /* 侧栏/抽屉/覆盖层面板 */
     --z-popover: 1200;     /* 右键菜单、下拉、tooltip 弹出层 */

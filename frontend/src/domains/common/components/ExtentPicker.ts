@@ -10,14 +10,17 @@ import {
     inject,
     onUnmounted,
     ref,
+    watch,
     type ExtractPropTypes,
+    type PropType,
     type Ref,
     type SetupContext,
 } from 'vue';
 import type OlMap from 'ol/Map';
 import type Geometry from 'ol/geom/Geometry';
+import { fromExtent as polygonFromExtent } from 'ol/geom/Polygon';
 import { toLonLat } from 'ol/proj';
-import DragBox from 'ol/interaction/DragBox';
+import DragBox, { type DragBoxEvent } from 'ol/interaction/DragBox';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import Feature from 'ol/Feature';
@@ -25,6 +28,11 @@ import { Fill, Stroke, Style } from 'ol/style';
 import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye } from '@lucide/vue';
 import { formatCoordinateValue } from '@common/map-view/coordinateFormatter';
 import { useLocale } from '@common/app/useLocale';
+import {
+    computeAnchoredAspectExtent,
+    fitCenteredAspectExtent,
+    type Extent3857,
+} from '@common/data-import/utils/georefAspectRatio';
 
 type ExtentChangePayload = {
     extent: [number, number, number, number];
@@ -46,6 +54,11 @@ const propDefine = {
     disabled: {
         type: Boolean,
         default: false,
+    },
+    /** 锁定 EPSG:3857 框选宽高比（width / height）；null 或非正数表示自由框选 */
+    aspectRatio: {
+        type: Number as PropType<number | null>,
+        default: null,
     },
 } as const;
 
@@ -75,12 +88,15 @@ export class Instance {
     public hasExtent = ref(false);
     public extentLabel = ref('');
     private currentExtent: [number, number, number, number] | null = null;
+    private currentExtent3857: Extent3857 | null = null;
 
     // ========== 注入地图实例 ==========
     private olMapRef: Ref<any> | null = inject<Ref<any> | null>('olMap', null);
 
     // ========== OL 交互实例（非响应式） ==========
     private dragBoxInteraction: DragBox | null = null;
+    private dragStartCoord: [number, number] | null = null;
+    private constrainedDragExtent: Extent3857 | null = null;
     private previewLayer: VectorLayer<VectorSource> | null = null;
     private previewSource: VectorSource | null = null;
     private overlayLayer: VectorLayer<VectorSource> | null = null;
@@ -97,11 +113,23 @@ export class Instance {
         const { t } = useLocale();
         this.t = t;
 
+        // 当外部切换锁定比例且当前已有选区时，原地保持面积重算选区并高亮显示
+        watch(
+            () => this.props.aspectRatio,
+            (nextRatio) => {
+                if (!this.hasExtent.value || !this.currentExtent3857) return;
+                if (!nextRatio || !Number.isFinite(nextRatio) || nextRatio <= 0) return;
+                const refit = fitCenteredAspectExtent(this.currentExtent3857, nextRatio, 'preserve-area');
+                this.commitExtent3857(refit, this.props.showOverlay);
+            },
+        );
+
         // ========== 生命周期清理 ==========
         onUnmounted(() => {
             this.cleanupInteraction();
             this.clearOverlayLayer();
             this.currentExtent = null;
+            this.currentExtent3857 = null;
         });
     }
 
@@ -204,8 +232,31 @@ export class Instance {
         const map = this.getMap();
         if (this.dragBoxInteraction && map) map.removeInteraction(this.dragBoxInteraction);
         this.dragBoxInteraction = null;
+        this.dragStartCoord = null;
+        this.constrainedDragExtent = null;
         this.removePreviewLayer();
         this.picking.value = false;
+    }
+
+    private getLockedAspectRatio(): number | null {
+        const ratio = this.props.aspectRatio;
+        return typeof ratio === 'number' && Number.isFinite(ratio) && ratio > 0 ? ratio : null;
+    }
+
+    private commitExtent3857(ext: Extent3857, showOverlay: boolean): void {
+        this.currentExtent3857 = ext;
+        if (showOverlay) {
+            this.showExtentOverlay(polygonFromExtent(ext));
+        }
+
+        const [minLon, minLat] = toLonLat([ext[0], ext[1]]);
+        const [maxLon, maxLat] = toLonLat([ext[2], ext[3]]);
+        this.currentExtent = [minLon, minLat, maxLon, maxLat];
+
+        this.hasExtent.value = true;
+        this.extentLabel.value = `${formatCoordinateValue(minLon)},${formatCoordinateValue(minLat)} → ${formatCoordinateValue(maxLon)},${formatCoordinateValue(maxLat)}`;
+
+        this.ctx.emit('extent-change', { extent: this.currentExtent, crs: 'EPSG:4326' });
     }
 
     /** 开始拖拽框选 */
@@ -217,12 +268,37 @@ export class Instance {
         this.cleanupInteraction();
         this.clearOverlayLayer();
 
+        const lockedRatio = this.getLockedAspectRatio();
         this.picking.value = true;
-        this.dragBoxInteraction = new DragBox({ condition: () => true });
+        this.dragBoxInteraction = new DragBox({
+            condition: () => true,
+            // 锁定比例时隐藏 OL 原生自由比例 DOM 框，由 VectorLayer 精确渲染受约束矩形
+            className: lockedRatio ? 'ol-dragbox extent-picker-dragbox-hidden' : 'ol-dragbox',
+            // 单边横向/纵向拖拽也允许按拖拽距离成框，不被默认像素面积阈值拒绝
+            boxEndCondition: (_mapBrowserEvent, startPixel, endPixel) =>
+                Math.hypot(endPixel[0] - startPixel[0], endPixel[1] - startPixel[1]) >= 8,
+        });
         map.addInteraction(this.dragBoxInteraction);
 
+        this.dragBoxInteraction.on('boxstart', (evt: DragBoxEvent) => {
+            this.dragStartCoord = [evt.coordinate[0], evt.coordinate[1]];
+            this.constrainedDragExtent = null;
+        });
+
         // 拖拽中：红色预览
-        this.dragBoxInteraction.on('boxdrag', () => {
+        this.dragBoxInteraction.on('boxdrag', (evt: DragBoxEvent) => {
+            const ratio = this.getLockedAspectRatio();
+            if (ratio && this.dragStartCoord) {
+                const constrained = computeAnchoredAspectExtent(
+                    this.dragStartCoord,
+                    [evt.coordinate[0], evt.coordinate[1]],
+                    ratio,
+                );
+                this.constrainedDragExtent = constrained;
+                this.ensurePreviewLayer();
+                this.updatePreview(polygonFromExtent(constrained));
+                return;
+            }
             const geom = this.dragBoxInteraction?.getGeometry?.() ?? null;
             if (geom) {
                 this.ensurePreviewLayer();
@@ -231,29 +307,34 @@ export class Instance {
         });
 
         // 框选完成
-        this.dragBoxInteraction.on('boxend', () => {
-            const geom = this.dragBoxInteraction?.getGeometry?.() ?? null;
-            const ext = geom?.getExtent?.();
+        this.dragBoxInteraction.on('boxend', (evt: DragBoxEvent) => {
+            const ratio = this.getLockedAspectRatio();
+            let resolvedExt: Extent3857 | null = null;
+
+            if (ratio && this.dragStartCoord) {
+                const candidate = evt?.coordinate
+                    ? computeAnchoredAspectExtent(
+                        this.dragStartCoord,
+                        [evt.coordinate[0], evt.coordinate[1]],
+                        ratio,
+                    )
+                    : this.constrainedDragExtent;
+                if (candidate && candidate[2] > candidate[0] && candidate[3] > candidate[1]) {
+                    resolvedExt = candidate;
+                }
+            } else {
+                const geom = this.dragBoxInteraction?.getGeometry?.() ?? null;
+                const ext = geom?.getExtent?.();
+                if (ext && ext.length >= 4 && ext[2] > ext[0] && ext[3] > ext[1]) {
+                    resolvedExt = [ext[0], ext[1], ext[2], ext[3]];
+                }
+            }
 
             // 移除交互和预览
             this.cleanupInteraction();
 
-            if (!ext || ext.length < 4) return;
-
-            // 蓝色覆盖层（按需）
-            if (this.props.showOverlay && geom) {
-                this.showExtentOverlay(geom);
-            }
-
-            // 坐标转换 3857 → 4326
-            const [minLon, minLat] = toLonLat([ext[0], ext[1]]);
-            const [maxLon, maxLat] = toLonLat([ext[2], ext[3]]);
-            this.currentExtent = [minLon, minLat, maxLon, maxLat];
-
-            this.hasExtent.value = true;
-            this.extentLabel.value = `${formatCoordinateValue(minLon)},${formatCoordinateValue(minLat)} → ${formatCoordinateValue(maxLon)},${formatCoordinateValue(maxLat)}`;
-
-            this.ctx.emit('extent-change', { extent: this.currentExtent, crs: 'EPSG:4326' });
+            if (!resolvedExt) return;
+            this.commitExtent3857(resolvedExt, this.props.showOverlay);
         });
     };
 
@@ -267,14 +348,14 @@ export class Instance {
 
         const view = map.getView();
         const ext = view.calculateExtent(map.getSize());
-        const [minLon, minLat] = toLonLat([ext[0], ext[1]]);
-        const [maxLon, maxLat] = toLonLat([ext[2], ext[3]]);
-        this.currentExtent = [minLon, minLat, maxLon, maxLat];
+        const rawExt: Extent3857 = [ext[0], ext[1], ext[2], ext[3]];
+        const ratio = this.getLockedAspectRatio();
+        const resolvedExt = ratio
+            ? fitCenteredAspectExtent(rawExt, ratio, 'inscribe', 0.92)
+            : rawExt;
 
-        this.hasExtent.value = true;
-        this.extentLabel.value = `${formatCoordinateValue(minLon)},${formatCoordinateValue(minLat)} → ${formatCoordinateValue(maxLon)},${formatCoordinateValue(maxLat)}`;
-
-        this.ctx.emit('extent-change', { extent: this.currentExtent, crs: 'EPSG:4326' });
+        // 锁定比例时在地图上绘制居中内接蓝色选区，便于确认裁剪区
+        this.commitExtent3857(resolvedExt, Boolean(ratio) && this.props.showOverlay);
     };
 
     /** 清除选区 */
@@ -284,6 +365,7 @@ export class Instance {
         this.hasExtent.value = false;
         this.extentLabel.value = '';
         this.currentExtent = null;
+        this.currentExtent3857 = null;
         this.ctx.emit('extent-clear');
     };
 }

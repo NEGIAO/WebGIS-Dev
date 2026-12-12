@@ -89,7 +89,7 @@
 
     position: absolute;
     inset: 0;
-    z-index: 0;
+    z-index: var(--z-local-background);
     overflow: hidden;
     pointer-events: none;
     opacity: var(--globe-opacity);

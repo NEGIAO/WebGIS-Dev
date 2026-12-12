@@ -4,6 +4,7 @@
 > 返回 [项目结构总览](project-structure.md) · [根 README](../../README.md) · [后端 README](../../backend/README.md)
 >
 > ⚠️ **维护规则**：任何后端文件的增删改都必须同步更新本文件，保持树与实际代码一致。
+> 自动门禁：`python Scripts/CheckDocumentation.py` 仅解析下方 fenced `backend/` 树条目，按相对路径双向检查源码/配置文件；排除 `data/`、虚拟环境与缓存，不将正文/注释引用视为条目。
 
 ---
 
@@ -51,6 +52,7 @@ backend/
 │   │   ├── session_archive.py                     # 过期/被取代/被撤销会话归档到 expired_sessions + 30min 清理任务（V3.7.12）
 │   │   ├── system_config.py                       # 系统配置
 │   │   ├── throttle.py                            # 登录失败节流（进程内滑动窗口，账号维度优先）
+│   │   ├── turnstile.py                           # 可配置人机校验（固定官方端点/action/hostname/异常策略）
 │   │   ├── user.py                                # 用户 CRUD + 游客名由 guest_uid 派生（防撞名）
 │   │   └── verification.py                        # 验证码生成/存储/校验/频率限制
 │   └── spatial/                                   # 空间分析 API（模块化拆分，统一 EPSG:3857）
@@ -77,6 +79,7 @@ backend/
 │   └── runtime.py                                 # L2 运行时覆盖（Admin 面板 + system_config，绝密项禁止 DB 覆盖）
 │
 ├── domains/                                       # 领域模块
+│   ├── __init__.py                                # 领域包初始化
 │   └── tiles/                                     # 瓦片下载域（仅下载管线，非代理；V3.7.28 从 tiles-full 分支恢复）
 │       ├── __init__.py                            # 包出口与布局说明（不导出路由，避免宿主误挂代理栈）
 │       ├── infra/                                 # 出站头 + SSRF 护栏 shim（转接 core/net_guard）
@@ -111,14 +114,26 @@ backend/
 │   └── check_app_import.py                        # 全量 import app 门禁 + 路由断言（禁止 /proxy|/tiles 中转）
 │
 ├── tests/                                         # 单元测试（按域分组；子目录无 __init__，各文件自插 backend 到 sys.path）
+│   ├── test_admin_quota.py                         # 管理员调用计费、账户归一与配额上限回归
+│   ├── test_turnstile.py                          # 人机校验模式、策略、路由接线与公开配置保密回归
+│   ├── test_send_code_throttle.py                 # 发码独立IP窗口、并发、过期、信任头与邮箱限频回归
+│   ├── test_cors_middleware.py                     # 跨域业务响应头暴露与 CORS 配置回归
+│   ├── test_download_quota_estimate.py             # 下载估算前 CRS 归一化与配额瓦片数回归
+│   ├── test_georef_throttle.py                     # 坐标往返滑动窗口限流、重试和身份隔离
+│   ├── test_location_inconsistency_fix.py          # 定位中枢复用、访问事件与服务端时间戳契约
+│   ├── test_oauth_avatar_url.py                    # OAuth 头像 URL 归一化与来源安全回归
+│   ├── test_request_geo.py                         # IP 中枢私网跳过、请求缓存与异常降级
+│   ├── test_session_expiry.py                      # 会话过期硬上限、撤销与归档边界
 │   ├── test_agent_map_context.py                  # AgentMapContextV1 Schema 与 prompt 格式测试
 │   ├── test_agent_stream.py                       # Agent 流式单测（delta 提取/工具调用拼装/SSE 帧/IP 定位缓存，V3.7.7；流式模式三态归一、非 SSE 同轮降级与零产出诊断、思考字段 SSOT、extra_body 原样透传，V3.7.25）
 │   ├── test_api_usage_subject.py                  # 管理面「今日用量」按配额主体查询（游客 guest_uid 映射/正式用户直查/未知用户降级，V3.7.26）
 │   ├── test_api_info_route_expansion.py           # /api/info 路由展开（FastAPI 0.165 延迟 include_router 占位展开、核心路由可达，V3.7.26）
 │   ├── test_config_env_loading.py                 # 配置与环境变量加载测试
 │   ├── test_conn_reuse.py                         # 线程本地连接复用（复用/代际丢弃/线程隔离/损坏恢复/自愈，V3.7.7-8）
-│   ├── test_db_transient_corruption.py            # 执行期瞬态损坏自愈（分类器/只读退避重试/写透传/耗尽抛出，V3.7.9）
+│   ├── test_db_transient_corruption.py            # 执行期瞬态损坏自愈（分类器/只读退避重试/写透传/耗尽抛出，V3.7.9；多线程共享连接并发校验补强，V3.7.30）
+│   ├── test_email_service_tls.py                  # SMTP 传输加密单测（465 隐式 SSL / 25·80·587 强制 STARTTLS / 降级 fail-closed，V3.7.30）
 │   ├── test_georef_restore_alpha.py               # 坐标回注透明背景回归（4 波段 RGBA + ALPHA=YES/不透明仍 3 波段/半透明不二值化/透明像素 RGB 不被改写/路由响应头契约，V3.7.29）
+│   ├── test_georef_zoom_fallback.py               # 坐标往返导出高缩放层级空瓦片/占位图自动探测回退单测（V3.7.30）
 │   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6）
 │   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成测试
 │   ├── test_secret_masking.py                     # 管理面敏感值掩码（列判定/行掩码/掩码回写拦截，V3.7.6）

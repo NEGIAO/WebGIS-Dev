@@ -39,6 +39,13 @@ import {
     readFileAsText,
     safeFileName,
 } from '@common/data-import/utils/georefTransfer';
+import {
+    GEOREF_ASPECT_RATIO_PRESETS,
+    computeExpectedOutputSize,
+    formatActualAspectRatio,
+    getAspectRatioValue,
+    type GeorefAspectRatioId,
+} from '@common/data-import/utils/georefAspectRatio';
 import { triggerBrowserDownload } from '@common/utils/browserDownload';
 import { copyToClipboard } from '@common/utils/clipboard';
 import { useMessage } from '@common/shell/useMessage';
@@ -80,6 +87,9 @@ export class Instance {
     // ── 导出表单 ──
     public bbox = reactive({ ...DEFAULT_BBOX });
     public hasExtent = ref(false);
+    /** 默认锁定 1:1 标准画幅，避免自由框选出非标准比例导致多模态生图变形 */
+    public aspectRatioId = ref<GeorefAspectRatioId>('1:1');
+    public readonly aspectRatioPresets = GEOREF_ASPECT_RATIO_PRESETS;
     public selectedPreset = ref('');
     public customTemplate = ref('');
     public maxEdge = ref<number>(1024);
@@ -176,11 +186,51 @@ export class Instance {
         });
     });
 
+    public activeAspectRatio = computed<number | null>(() => getAspectRatioValue(this.aspectRatioId.value));
+
+    public isFreeAspectRatio = computed(() => this.aspectRatioId.value === 'free');
+
+    public expectedSize = computed(() => {
+        const info = this.estimate.value;
+        if (info?.out_w && info?.out_h) {
+            return { width: info.out_w, height: info.out_h };
+        }
+        return computeExpectedOutputSize(Number(this.maxEdge.value), this.activeAspectRatio.value);
+    });
+
+    public aspectRatioHint = computed(() => {
+        const size = this.expectedSize.value;
+        if (this.isFreeAspectRatio.value) {
+            return this.t('georef.aspectRatioFreeWarn', { w: size.width, h: size.height });
+        }
+        return this.t('georef.aspectRatioPresetHint', {
+            ratio: this.aspectRatioId.value,
+            w: size.width,
+            h: size.height,
+        });
+    });
+
+    public selectAspectRatio = (id: GeorefAspectRatioId): void => {
+        this.aspectRatioId.value = id;
+    };
+
     public promptText = computed(() => {
         const info = this.estimate.value;
+        const expected = this.expectedSize.value;
+        const w = info?.out_w ?? expected.width;
+        const h = info?.out_h ?? expected.height;
+        const preset = GEOREF_ASPECT_RATIO_PRESETS.find((item) => item.id === this.aspectRatioId.value);
+        const ratioLabel = preset?.ratio
+            ? preset.badge
+            : formatActualAspectRatio(w, h);
+        const ratioRule = preset?.ratio
+            ? this.t('georef.promptRatioStrict', { ratio: ratioLabel })
+            : this.t('georef.promptRatioFree', { ratio: ratioLabel });
         return this.t('georef.prompt', {
-            w: info?.out_w ?? this.maxEdge.value,
-            h: info?.out_h ?? this.maxEdge.value,
+            w,
+            h,
+            ratio: ratioLabel,
+            ratioRule,
             res: formatMetric(info?.resolution_m ?? 1, 3),
             gw: formatMetric(info?.ground_width_m ?? 0, 0),
             gh: formatMetric(info?.ground_height_m ?? 0, 0),
@@ -241,6 +291,7 @@ export class Instance {
         watch(this.selectedPreset, (id) => {
             const preset = this.tilePresets.value.find((item) => item.id === id);
             if (preset?.template) this.customTemplate.value = preset.template;
+            this.scheduleEstimate(0);
         });
 
         watch(
@@ -301,7 +352,11 @@ export class Instance {
         this.estimateError.value = '';
         try {
             const bbox = [this.bbox.minLon, this.bbox.minLat, this.bbox.maxLon, this.bbox.maxLat];
-            const result = await apiGeorefEstimate(bbox, Number(this.maxEdge.value));
+            const result = await apiGeorefEstimate(
+                bbox,
+                Number(this.maxEdge.value),
+                this.activePreset.value?.maxZoom,
+            );
             this.estimate.value = result?.status === 'success' ? result : null;
         } catch (error) {
             this.estimate.value = null;
@@ -362,13 +417,23 @@ export class Instance {
         try {
             // 全局遮罩 + 面板内联文案：后端拼瓦片/裁剪是单个长请求，
             // 没有流式进度可订阅，至少让用户明确看到正在处理及预计瓦片量。
+            const maxZoom = this.activePreset.value?.maxZoom;
             const result = await withImportMask(this.progressText.value, () => apiGeorefExport({
                 tile_url_template: template,
                 bbox: [this.bbox.minLon, this.bbox.minLat, this.bbox.maxLon, this.bbox.maxLat],
                 bbox_crs: 'EPSG:4326',
                 max_edge: Number(this.maxEdge.value),
+                ...(maxZoom !== undefined ? { max_zoom: maxZoom } : {}),
                 basemap_name: this.activePreset.value?.label || '',
             }));
+            if (
+                typeof result.info?.planned_zoom === 'number'
+                && result.info.zoom < result.info.planned_zoom
+            ) {
+                this.message.warning(
+                    `所选底图在 z${result.info.planned_zoom} 无有效影像，已自动回退至 z${result.info.zoom} 导出`,
+                );
+            }
             const fallbackBase = safeFileName(result.image_filename.replace(/\.png$/i, ''));
             const base = this.outputBase.value || fallbackBase;
             this.exported.value = {

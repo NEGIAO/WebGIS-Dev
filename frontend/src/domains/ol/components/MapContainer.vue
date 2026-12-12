@@ -262,7 +262,7 @@
 /* 居中的 Icon */
 .gis-upload-overlay-icon {
     position: relative;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     color: var(--brand-accent-light, #34d399);
     filter: drop-shadow(0 0 6px var(--brand-accent-light, #34d399));
     animation: icon-float 2s ease-in-out infinite alternate;
@@ -416,7 +416,7 @@
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
-    z-index: 1210;
+    z-index: calc(var(--z-popover) + 10);
     pointer-events: none;
     display: grid;
     place-items: center;
@@ -748,7 +748,7 @@
     text-align: center !important;
     text-shadow: none;
     white-space: nowrap;
-    z-index: 4;
+    z-index: var(--z-local-header);
 }
 
 /* 刻度数字：step 外包内相对线段上移；与末尾标注保持同一水平带
@@ -776,7 +776,7 @@
     height: 7px !important;
     top: -7px !important;
     float: none !important;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     box-shadow: 0 0 3px rgba(var(--brand-accent-rgb, 87, 184, 97), 0.4);
 }
 
@@ -812,7 +812,7 @@
     right: auto !important;
     top: 2px !important;
     bottom: auto !important;
-    z-index: 3;
+    z-index: var(--z-local-sticky);
 }
 
 :deep(.ol-scale-singlebar) {
@@ -820,7 +820,7 @@
     border: none !important;
     border-radius: 2px;
     box-sizing: border-box !important;
-    z-index: 1;
+    z-index: var(--z-local-content);
 }
 
 /* OL 使用 .ol-scale-singlebar-even / -odd（不是 nth-child） */

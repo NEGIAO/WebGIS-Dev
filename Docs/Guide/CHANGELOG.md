@@ -6,6 +6,19 @@
 
 ## 版本记录
 
+### V3.7.30 (2026-12-12) — 遗留集中收口、影像坐标往返增强、Turnstile 加固与 UI 原语对齐（L2/L3）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（原内部版本 V3.7.30–V3.7.32，共 3 次迭代）统一归并为唯一正式版本 **V3.7.30**——HEAD 为 V3.7.29，本版即下一个正式修订号。过程日志与方案文档保留原文件名与正文，仅作追溯链；正式版本号一律以根 README 为准。
+
+日志：[遗留收口与暂存区 Code Review](../LLM_record/26-12/2026-12-12/2026-12-12-legacy-backlog-closeout-and-review.md) · [坐标往返框选宽高比预设与提示词动态注入](../LLM_record/26-12/2026-12-12/2026-12-12-georef-aspect-ratio-presets.md) · [遗留第二批实施与验证](../LLM_record/26-12/2026-12-12/2026-12-12-legacy-todo-followthrough.md) · 架构：[天地图矢量属性保留与派生字段对齐](../Architecture/2026-12-12-tdt-properties-alignment.md) · [认证与远程子层边界](../Architecture/2026-12-12-auth-and-remote-sublayer-boundaries.md) · 方案：[遗留任务集中收口方案](../TODO/2026-12-12-legacy-backlog-closeout-plan.md) · [第二批实施清单](../TODO/2026-12-12-legacy-todo-followthrough-plan.md)
+
+1. **安全、认证与 CI 门禁对齐**：删除与 `Force_command.md` 冲突的 `.github/workflows/dependabot-automerge.yml`，恢复 `.github/dependabot.yml` 忽略 `minor`/`patch`（仅跟 `major` 与安全更新）；`.github/workflows/pre-check.yml` 接入 7 项自定义仓库门禁（结构树、文档完整路径与 TODO 索引、配置登记、域依赖、Vue 范式、UI 约定、版本一致性），新增 9 项门禁 fixture 回归，并执行零告警 ESLint 与 vue-tsc。后端 `email_service.py` 改为 465 隐式 `SMTP_SSL`、25/80/587 强制 `starttls()` fail-closed，新增 `test_email_service_tls.py`；修复 `test_db_transient_corruption.py` 并发测试缺 `check_same_thread=False` 的假绿。完成 Turnstile `off`/`log`/`enforce` 前后端链路、运行时公开配置、一次性挑战生命周期及忘记密码弹层内宿主，并补齐发码独立 IP 窗口（`SEND_CODE_IP_MAX_REQUESTS`/`SEND_CODE_IP_WINDOW_SECONDS`）。
+2. **影像坐标往返增强与图层边框**：在 `georefAspectRatio.ts` 新增 `1:1`、`9:16`、`3:4`、`4:3`、`16:9` 与 `free` 六档比例预设及 `EPSG:3857` 几何换算纯函数；为 `ExtentPicker` 新增向后兼容可选 prop `aspectRatio`；`GeorefStudio` 新增比例单选网格与动态提示词注入。后端 `georef_engine.py` 新增 `max_zoom` 封顶与 `_resolve_valid_zoom` 高缩放层级空瓦片/占位图自动探测回退（`test_georef_zoom_fallback.py`）。OL 图层树新增栅格/瓦片图层地理边框切换（`toggleUserLayerExtent`）。
+3. **天地图矢量全属性保留与派生对齐**：`tdt/decode.ts` 在 CE 数字化前留存 `rawProps` 快照；`tdt/topology/props.ts` 新增 `mergeRawProperties`（按顺序首个非 `null/undefined` 优先，`0/false/""` 保留）；`builders.ts` 让 CE/AP/CK/BM 全链路保留原始字段，修复 CK/BM 几何去重吞属性及 `respt` 挂名回填顺序问题。
+4. **OL 行政区划、z-index 带分离、自定义远程服务与子层透明度**：新增 `administrativeDivisionSearch.ts` 并为 `fiveLevelDistrictClient.ts` 接入 `AbortSignal`，支持 ≥2 字符服务端跨级搜索与 `lng,lat` 点查；`zIndexBands.ts` 拆分出 `BASEMAP (0~49)` 与 `BASEMAP_SWIPE (50~99)`，消除与 `REMOTE_SERVICES (100~149)` 的重叠；`remoteServices.ts` 实现自定义 XYZ/MVT 刷新后自动恢复 TOC 注册，并补齐 WMS/WMTS/ArcGIS 独立子层透明度与 WMS 按初始 `LAYERS` 对齐的样式映射。引擎切换增加真实编排回归（`homeEngineSwitch.test.ts`）与有效视图选择（`resolveOlViewForConversion.ts`）。
+5. **UI 原语层扩建、`<select>` 清零与 P3 迁移**：新增 `useAnchoredPosition.ts`、`selectOptions.ts`、`UiEmpty`、`UiMenu`、`UiPopover`、`UiTabs`，升级 `ThemedSelect`，替换全仓剩余 19 处原生 `<select>`；修复 `zh-CN/admin.ts` 乱码词条、`TOCPanel.vue` CRS 选项分隔符、`TOCTreeItem.ts` 全局指针捕获放行 `.themed-select-menu`；完成 UI P3 分类迁移（数值 `z-index` 82→0、内联 SVG 61→58），并在 Code Review 收尾中将 `HomeView.vue` 硬编码色值替换为主题 CSS 变量（843→839）。
+6. **跨域依赖归零、门面拆分与 TODO / 结构树收口**：新增 `domainPanelRegistry.ts` 由 `app/HomeView.ts` 注入懒加载 loader，消除 `common→ol` 与 `ol→cesium` 反向引用；`auth.ts` 改为轻量类型门面、`authEndpoints.ts` 按需加载以消除认证混用导入告警；更新 `Docs/TODO/README.md` 及历史方案状态、归档 3 份已完成方案至 `Docs/TODO/archive/`，同步 `frontend-structure.md` / `backend-structure.md` / `project-structure.md`（补登 `test_georef_zoom_fallback.py`）。
+
 ### V3.7.29 (2026-12-12) — 栅格背景透明（NoData）+ 坐标回注保留 PNG 透明通道 + 移动端图层面板修复 + 坐标文件自动回填（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（内部迭代号 V3.7.29–V3.7.31，共 3 次迭代）统一归并为唯一版本 **V3.7.29**——HEAD 为 V3.7.28，本版即下一个正式修订号。过程日志保留原文件名与正文不改写，仅在文首补记归并说明作为追溯链；日志正文里出现的 V3.7.29–V3.7.31 均为当时的内部迭代号，**不代表已发布版本**（正式版本号一律以根 README 为准）。

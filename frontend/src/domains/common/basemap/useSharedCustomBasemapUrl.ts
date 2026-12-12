@@ -53,11 +53,14 @@ const sharedCustomMapStyleUrl = ref(readInitialStyleUrl());
 watch(sharedCustomBasemapUrl, (value) => {
     if (typeof window === 'undefined') return;
     const normalized = String(value || '').trim();
+    if (!normalized) sharedCustomMapStyleUrl.value = '';
     try {
         if (normalized) {
             window.localStorage.setItem(CUSTOM_BASEMAP_URL_STORAGE_KEY, normalized);
+            window.localStorage.removeItem(LEGACY_CESIUM_CUSTOM_BASEMAP_URL_STORAGE_KEY);
         } else {
             window.localStorage.removeItem(CUSTOM_BASEMAP_URL_STORAGE_KEY);
+            window.localStorage.removeItem(LEGACY_CESIUM_CUSTOM_BASEMAP_URL_STORAGE_KEY);
             // 瓦片 URL 清空时样式 URL 一并清除，避免残留样式作用到别的图源
             sharedCustomMapStyleUrl.value = '';
         }

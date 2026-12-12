@@ -209,7 +209,7 @@
     border: 1px solid rgba(0, 0, 0, 0.12);
     border-radius: 8px;
     box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14);
-    z-index: 30;
+    z-index: var(--z-local-search);
 }
 
 .service-menu li {

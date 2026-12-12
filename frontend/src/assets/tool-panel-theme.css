@@ -241,14 +241,13 @@
 
 .panel-field input,
 .panel-field select,
-.panel-input,
-.panel-select {
+.panel-input {
     height: 28px;
     padding: 0 8px;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
     border-radius: 8px;
-    background: #fff;
-    color: var(--toc-text-primary, #333);
+    background: var(--bg-primary);
+    color: var(--toc-text-primary, var(--text-primary));
     font-family: inherit;
     font-size: 12px;
     outline: none;
@@ -256,8 +255,33 @@
 
 .panel-field input:focus,
 .panel-field select:focus,
-.panel-input:focus,
-.panel-select:focus {
+.panel-input:focus {
+    border-color: var(--brand-primary);
+}
+
+.panel-select.themed-select {
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    height: auto;
+}
+
+.panel-select.themed-select .themed-select-trigger {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 8px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
+    border-radius: 8px;
+    background: var(--bg-primary);
+    color: var(--toc-text-primary, var(--text-primary));
+    font-family: inherit;
+    font-size: 12px;
+}
+
+.panel-select.themed-select.open .themed-select-trigger,
+.panel-select.themed-select .themed-select-trigger:hover:not(:disabled),
+.panel-select.themed-select .themed-select-trigger:focus-visible {
     border-color: var(--brand-primary);
 }
 
@@ -407,8 +431,12 @@
     .panel-field input,
     .panel-field select,
     .panel-input,
-    .panel-select,
     .panel-tab {
+        min-height: 40px;
+    }
+
+    .panel-select.themed-select .themed-select-trigger {
+        height: auto;
         min-height: 40px;
     }
 }

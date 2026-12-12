@@ -11,6 +11,8 @@ export default {
         close: '关闭',
     },
     controls: {
+        search: '搜索选项',
+        noResults: '没有匹配选项',
         layers: '图层',
         news: '新闻',
         draw: '绘制',
@@ -89,7 +91,7 @@ export default {
         busPlanner: '公交规划',
         drivePlanner: '驾车规划',
         buildings: '建筑抓取',
-        georefStudio: '影像坐标往返',
+        georefStudio: 'AI 影像地理重建',
         weatherBoard: '天气看板',
         backToMap: '返回地图视图',
         logMonitor: '日志监控',
@@ -188,6 +190,7 @@ export default {
         targetLayer: '目标图层',
         pointOnly: '仅点要素',
         selectLayer: '-- 选择图层 --',
+        noLayers: '暂无可用图层',
         executeAnalysis: '执行分析',
         overlayMethod: '叠加方式',
         layerA: '图层 A',
@@ -257,6 +260,7 @@ export default {
     },
     layer: {
         title: '图层目录',
+        noEditableLayers: '暂无可编辑图层',
         uploadLayer: '上传图层',
         uploadFile: '上传文件',
         uploadFolder: '上传文件夹',

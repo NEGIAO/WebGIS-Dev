@@ -36,6 +36,7 @@ interface MessageLike {
 }
 
 export interface UseAuthVerificationFlowsOptions {
+    getTurnstileToken?: (action: 'send_code') => Promise<string>;
     username: Ref<string>;
     t: (key: string, params?: Record<string, any>) => string;
     message: MessageLike;
@@ -59,6 +60,11 @@ function analyzeSendError(error: any): { isTimeout: boolean; isRateLimited: bool
 
 export function useAuthVerificationFlows(options: UseAuthVerificationFlowsOptions) {
     const timers = useTimerRegistry();
+    /** 注册、绑邮、重置共用发码入口，每次获取单独的 send_code 令牌。 */
+    async function sendCodeWithChallenge(email: string, purpose: string, username?: string) {
+        const token = await options.getTurnstileToken?.('send_code') || '';
+        return apiAuthSendCode(email, purpose, username, token);
+    }
 
     /** 创建受 TimerRegistry 托管的可复位倒计时控制器 */
     function createCountdownController(countRef: Ref<number>) {
@@ -170,7 +176,7 @@ export function useAuthVerificationFlows(options: UseAuthVerificationFlowsOption
         options.setFormState('', '');
 
         try {
-            await apiAuthSendCode(
+            await sendCodeWithChallenge(
                 normalizedEmail,
                 'register',
                 normalizeDisplayName(options.username.value),
@@ -254,7 +260,7 @@ export function useAuthVerificationFlows(options: UseAuthVerificationFlowsOption
         isBindingCodeSending.value = true;
         options.setFormState('', '');
         try {
-            await apiAuthSendCode(
+            await sendCodeWithChallenge(
                 normalizedEmail,
                 'bind_email',
                 getUserDisplayName(getStoredBindingUser()),
@@ -346,7 +352,7 @@ export function useAuthVerificationFlows(options: UseAuthVerificationFlowsOption
         isResetSubmitting.value = true;
         options.setFormState('', '');
         try {
-            await apiAuthSendCode(normalizedEmail, 'reset_password');
+            await sendCodeWithChallenge(normalizedEmail, 'reset_password');
             options.message.success(options.t('auth.codeSentToYourEmail'));
             resetStep.value = 2;
             resetCodeSent.value = true;

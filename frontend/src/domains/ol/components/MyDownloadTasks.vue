@@ -197,14 +197,14 @@
 .header-title {
     font-size: 13px;
     font-weight: 600;
-    color: var(--text-primary, #0f172a);
+    color: var(--text-primary);
 }
 
 .task-count-badge {
     font-size: 10px;
     font-weight: 600;
-    background: #e2e8f0;
-    color: #475569;
+    background: var(--border-light);
+    color: var(--text-secondary);
     padding: 1px 6px;
     border-radius: 10px;
 }
@@ -216,7 +216,7 @@
     background: transparent;
     border: none;
     font-size: 12px;
-    color: var(--text-secondary, #475569);
+    color: var(--text-secondary);
     cursor: pointer;
     padding: 4px 6px;
     border-radius: 4px;
@@ -225,8 +225,8 @@
 }
 
 .btn-icon-text:hover:not(:disabled) {
-    background: #f1f5f9;
-    color: var(--brand-primary, #10b981);
+    background: var(--bg-secondary);
+    color: var(--brand-primary);
 }
 
 .btn-icon-text:disabled {
@@ -255,8 +255,8 @@
 
 /* 任务卡片定义 */
 .task-card {
-    background: #ffffff;
-    border: 1px solid var(--border-color, #e2e8f0);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-light);
     border-radius: 8px;
     padding: 10px 12px;
     display: flex;
@@ -267,22 +267,22 @@
 }
 
 .task-card:hover {
-    border-color: #cbd5e1;
+    border-color: var(--border-light);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
 /* 状态相关发光边缘提示 */
 .task-card.status-downloading,
 .task-card.status-stitching {
-    border-left: 3px solid #0284c7;
+    border-left: 3px solid var(--info-dark);
 }
 
 .task-card.status-success {
-    border-left: 3px solid #10b981;
+    border-left: 3px solid var(--brand-primary);
 }
 
 .task-card.status-failed {
-    border-left: 3px solid #ef4444;
+    border-left: 3px solid var(--danger);
 }
 
 /* 1. 单行 ID 与状态配置 (核心防溢出逻辑) */
@@ -296,9 +296,9 @@
 .task-item-id {
     font-family: ui-monospace, SFMono-Regular, Monaco, Consolas, monospace;
     font-size: 11px;
-    color: #334155;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-light);
     padding: 2px 6px;
     border-radius: 4px;
 
@@ -317,9 +317,9 @@
     gap: 4px;
     font-size: 11px;
     font-weight: 500;
-    color: #6366f1;
-    background: #eef2ff;
-    border: 1px solid #c7d2fe;
+    color: var(--info);
+    background: var(--state-info-bg);
+    border: 1px solid var(--state-info-border);
     padding: 2px 8px;
     border-radius: 10px;
     max-width: 150px;
@@ -336,18 +336,18 @@
     width: 28px;
     height: 28px;
     border-radius: 6px;
-    border: 1px solid #e2e8f0;
-    background: #ffffff;
-    color: #64748b;
+    border: 1px solid var(--border-light);
+    background: var(--bg-primary);
+    color: var(--text-muted);
     cursor: pointer;
 
     transition: background 0.2s, border-radius 0.2s, color 0.2s, height 0.2s, width 0.2s;
 }
 
 .icon-btn:hover {
-    background: #f1f5f9;
-    color: #10b981;
-    border-color: #10b981;
+    background: var(--bg-secondary);
+    color: var(--brand-primary);
+    border-color: var(--brand-primary);
 }
 
 .task-item-status {
@@ -359,28 +359,28 @@
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 10px;
-    background: #f1f5f9;
-    color: #64748b;
+    background: var(--bg-secondary);
+    color: var(--text-muted);
 }
 
 .status-dot {
     width: 5px;
     height: 5px;
     border-radius: 50%;
-    background: #94a3b8;
+    background: var(--text-muted);
 }
 
 /* 状态 Badge 高亮样式 */
-.badge-success { background: #dcfce7; color: #15803d; }
-.badge-success .status-dot { background: #22c55e; }
+.badge-success { background: var(--state-success-bg); color: var(--brand-primary-dark); }
+.badge-success .status-dot { background: var(--success); }
 
-.badge-downloading, .badge-stitching { background: #e0f2fe; color: #0369a1; }
-.badge-downloading .status-dot, .badge-stitching .status-dot { background: #0284c7; }
+.badge-downloading, .badge-stitching { background: var(--state-info-bg); color: var(--info-dark); }
+.badge-downloading .status-dot, .badge-stitching .status-dot { background: var(--info-dark); }
 
-.badge-failed { background: #fee2e2; color: #b91c1c; }
-.badge-failed .status-dot { background: #ef4444; }
+.badge-failed { background: var(--state-danger-bg); color: var(--danger-dark); }
+.badge-failed .status-dot { background: var(--danger); }
 
-.badge-cancelled, .badge-expired { background: #f1f5f9; color: #64748b; }
+.badge-cancelled, .badge-expired { background: var(--bg-secondary); color: var(--text-muted); }
 
 /* 2. 进度条与状态数字 */
 .task-item-progress {
@@ -391,21 +391,21 @@
 
 .progress-track {
     height: 5px;
-    background: #f1f5f9;
+    background: var(--bg-secondary);
     border-radius: 3px;
     overflow: hidden;
 }
 
 .progress-bar {
     height: 100%;
-    background: #0284c7;
+    background: var(--info-dark);
     border-radius: 3px;
 
     transition: width 0.3s ease;
 }
 
 .status-success .progress-bar {
-    background: #10b981;
+    background: var(--brand-primary);
 }
 
 .progress-meta {
@@ -413,23 +413,23 @@
     justify-content: space-between;
     align-items: center;
     font-size: 10px;
-    color: #64748b;
+    color: var(--text-muted);
 }
 
 .progress-num { font-weight: 600; }
 
 .tile-count-text {
     font-size: 10px;
-    color: #6366f1;
+    color: var(--info);
     font-weight: 500;
 }
 
 /* 过期提示 */
 .task-item-expiry {
     font-size: 10px;
-    color: #b45309;
-    background: #fffbeb;
-    border: 1px solid #fde68a;
+    color: var(--warning-dark);
+    background: var(--warning-bg);
+    border: 1px solid var(--warning-border);
     border-radius: 4px;
     padding: 3px 8px;
     text-align: center;
@@ -441,7 +441,7 @@
     justify-content: flex-end;
     gap: 6px;
     padding-top: 4px;
-    border-top: 1px dashed #f1f5f9;
+    border-top: 1px dashed var(--bg-secondary);
 }
 
 .action-btn {
@@ -452,37 +452,37 @@
     font-weight: 500;
     padding: 3px 8px;
     border-radius: 4px;
-    border: 1px solid #e2e8f0;
-    background: #ffffff;
-    color: #475569;
+    border: 1px solid var(--border-light);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
     cursor: pointer;
 
     transition: background 0.2s, border-color 0.2s, color 0.2s;
 }
 
 .action-btn:hover {
-    background: #f8fafc;
-    border-color: #cbd5e1;
-    color: #0f172a;
+    background: var(--bg-secondary);
+    border-color: var(--border-light);
+    color: var(--text-primary);
 }
 
 .action-btn.primary {
-    background: #10b981;
-    border-color: #10b981;
-    color: #ffffff;
+    background: var(--brand-primary);
+    border-color: var(--brand-primary);
+    color: var(--text-on-brand);
 }
 
 .action-btn.primary:hover {
-    background: #059669;
+    background: var(--brand-primary-dark);
 }
 
 .action-btn.danger {
-    color: #ef4444;
-    border-color: #fca5a5;
+    color: var(--danger);
+    border-color: var(--danger-light);
 }
 
 .action-btn.danger:hover {
-    background: #fef2f2;
+    background: var(--state-danger-bg);
 }
 
 /* 空状态与加载中 */
@@ -512,17 +512,17 @@
     justify-content: center;
     padding: 30px 0;
     gap: 8px;
-    color: #94a3b8;
+    color: var(--text-muted);
 }
 
-.empty-icon { color: #cbd5e1; }
+.empty-icon { color: var(--border-light); }
 .empty-text, .loading-text { font-size: 12px; }
 
 .spinner-ring {
     width: 16px;
     height: 16px;
-    border: 2px solid #e2e8f0;
-    border-top-color: #10b981;
+    border: 2px solid var(--border-light);
+    border-top-color: var(--brand-primary);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
 }

@@ -199,7 +199,7 @@
 
 .legal-card {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
     /* 框体规格对齐 LayerPropertiesDialog 模板（与注册卡同款）：
        中性发丝描边 + ≈1px 白色外缘 + 干净投影 */
     background: var(--bg-primary);
@@ -229,7 +229,7 @@
 /* ─── Header ─── */
 .legal-header {
     position: relative;
-    z-index: 0;
+    z-index: var(--z-local-background);
     /* 品牌渐变 + 左上柔光：与 TopBar / 面板头部同一视觉语言 */
     background:
         radial-gradient(ellipse 55% 280% at 0% -80%,

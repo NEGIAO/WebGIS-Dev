@@ -356,7 +356,7 @@
 .auth-decor {
     position: absolute;
     inset: 0;
-    z-index: 0;
+    z-index: var(--z-local-background);
     overflow: hidden;
     pointer-events: none;
     /* 与首屏 .hero-bg 同名：从 Landing 点「立即体验」进来时，

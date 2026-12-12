@@ -94,7 +94,8 @@ from .session import (
     _update_user_password_sync,
 )
 from .system_config import _get_admin_avatar_index_sync, _set_admin_avatar_index_sync
-from .throttle import check_login_allowed, clear_login_failures, record_login_failure
+from .throttle import check_login_allowed, clear_login_failures, record_login_failure, try_acquire_send_code
+from .turnstile import verify_turnstile
 from .password import _verify_password
 from .user import (
     _create_user_sync,
@@ -466,6 +467,7 @@ async def unlink_oauth_account(provider: str, session: Dict[str, Any] = Depends(
 @router.post("/send-code")
 async def send_verification_code(
     payload: SendCodeRequest,
+    request: Request,
 ) -> Dict[str, Any]:
     """
     功能：发送邮箱验证码。
@@ -474,22 +476,34 @@ async def send_verification_code(
     - payload.email: 目标邮箱地址。
     - payload.purpose: 用途（register/reset_password/bind_email）。
     - payload.username: 关联用户名（注册时可选传入）。
+    - request: 供受控代理链提取身份 IP，执行独立发码请求限频。
 
     返回：
     - 发送结果。
 
     处理过程：
     1. 校验邮箱格式和用途合法性；
-    2. 检查 SMTP 配置是否完整；
-    3. 检查频率限制（30秒/次，每天10次）；
-    4. 对于注册用途，检查邮箱是否已被绑定；
-    5. 生成验证码并存入数据库；
-    6. 同步发送邮件，根据实际发送结果返回成功或失败。
+    2. 按身份 IP 获取独立滑动窗口名额，超限先于外部校验与邮箱查询返回；
+    3. 按模式校验 Turnstile，再检查 SMTP 配置；
+    4. 对注册/绑定用途检查邮箱占用，重置用途保持泛化响应；
+    5. 保留邮箱级发送频率限制（30秒/次，每天10次）；
+    6. 生成验证码并存入数据库，再同步发送邮件；
+    7. 根据发送结果返回，失败时清理未使用验证码记录。
     """
 
     email = _normalize_email(payload.email)
     _validate_email(email)
     _validate_verification_purpose(payload.purpose)
+    # 使用身份 IP 而非客户端展示头；生产受控代理负责向 XFF 追加真实链路。
+    # 无可用公网跳时进入共享保守桶，禁止跳过限制。
+    allowed, retry_after = try_acquire_send_code(_extract_identity_ip(request))
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="验证码请求过于频繁，请稍后再试",
+            headers={"Retry-After": str(retry_after)},
+        )
+    await verify_turnstile(payload.turnstile_token, action="send_code")
 
     # 检查 SMTP 配置
     if not check_smtp_configured():
@@ -610,6 +624,7 @@ async def register_user(payload: RegisterRequest) -> Dict[str, Any]:
     avatar_index = _normalize_avatar_index(payload.avatar_index)
     email = _normalize_email(payload.email)
     email_code = str(payload.email_code or "").strip()
+    await verify_turnstile(payload.turnstile_token, action="register")
 
     _validate_display_name(display_name)
     _validate_password(password)
@@ -892,6 +907,9 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
             ),
             headers={"Retry-After": str(retry_after)},
         )
+
+    if normalized_credential != GUEST_USERNAME:
+        await verify_turnstile(payload.turnstile_token, action="login")
 
     if normalized_credential == GUEST_USERNAME and hmac.compare_digest(
         password.encode("utf-8"), GUEST_PASSWORD.encode("utf-8")

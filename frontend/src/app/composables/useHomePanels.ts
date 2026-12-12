@@ -163,7 +163,7 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
     }
 
     /**
-     * 打开影像坐标往返面板。
+     * 打开 AI 影像地理重建面板。
      * 框选组件依赖 OL 地图实例（provide('olMap')），故强制切回二维后再展开侧栏。
      */
     async function openGeorefPanel(): Promise<void> {

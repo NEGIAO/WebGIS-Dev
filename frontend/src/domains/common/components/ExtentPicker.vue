@@ -179,4 +179,9 @@
         height: 14px;
     }
 }
+
+/* 锁定宽高比时隐藏 OL 原生自由 DOM 拖拽框，由矢量预览层绘制受约束矩形 */
+:global(.extent-picker-dragbox-hidden) {
+    display: none !important;
+}
 </style>

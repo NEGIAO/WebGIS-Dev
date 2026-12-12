@@ -31,31 +31,39 @@
                         v-model.trim="searchKeyword"
                         class="eco-input"
                         type="text"
-                        placeholder="搜索省市区或 adcode..."
+                        placeholder="搜索区划名/adcode，或输入经纬度 lng,lat..."
                         autocomplete="off"
                     />
                     <span class="search-icon"><Search :size="14" /></span>
                 </div>
                 <label class="eco-year-row">
                     <span>年份</span>
-                    <select
-                        v-model="tocStore.districtYear"
-                        class="eco-year-select"
-                        aria-label="行政区划年份"
-                    >
-                        <option
-                            v-for="year in years"
-                            :key="year"
-                            :value="year"
-                        >{{ year }}</option>
-                    </select>
+                    <ThemedSelect v-model="tocStore.districtYear" class="eco-year-select" aria-label="行政区划年份" :options="years.map((year) => ({ value: year, label: year }))" />
                 </label>
             </div>
 
             <!-- 数据统计：浅绿色胶囊 -->
             <div class="eco-meta-bar">
                 <div
-                    v-if="tocStore.districtTreeLoading"
+                    v-if="isRemoteSearch && remoteSearchLoading"
+                    class="eco-status-tag loading"
+                >
+                    正在搜索全部层级...
+                </div>
+                <div
+                    v-else-if="isRemoteSearch && remoteSearchError"
+                    class="eco-status-tag error"
+                >
+                    跨级搜索失败
+                </div>
+                <div
+                    v-else-if="isRemoteSearch"
+                    class="eco-stats"
+                >
+                    <span class="stat-item">跨级结果: {{ matchedNodeCount }}</span>
+                </div>
+                <div
+                    v-else-if="tocStore.districtTreeLoading"
                     class="eco-status-tag loading"
                 >
                     数据加载中...
@@ -78,51 +86,98 @@
 
             <!-- 树形内容区 -->
             <div class="eco-panel-body">
-                <div
-                    v-if="tocStore.districtTreeLoading"
-                    class="eco-loading"
-                >
-                    <div class="spinner"></div>
-                    <p>正在读取 adcode 树...</p>
-                </div>
-
-                <div
-                    v-else-if="tocStore.districtTreeError"
-                    class="eco-error-box"
-                >
-                    <p>{{ tocStore.districtTreeError }}</p>
-                    <button
-                        type="button"
-                        class="eco-retry-btn"
-                        @click="tocStore.loadDistrictTree(ASSET_BASE_URL, true)"
+                <template v-if="isRemoteSearch">
+                    <div
+                        v-if="remoteSearchLoading"
+                        class="eco-loading"
+                        role="status"
+                        aria-live="polite"
                     >
-                        重试
-                    </button>
-                </div>
-
-                <template v-else>
+                        <div class="spinner"></div>
+                        <p>正在搜索全部行政区层级...</p>
+                    </div>
+                    <div
+                        v-else-if="remoteSearchError"
+                        class="eco-error-box"
+                        role="status"
+                    >
+                        <p>{{ remoteSearchError }}</p>
+                    </div>
                     <ul
-                        v-if="filteredTreeData.length"
-                        class="eco-tree-root"
+                        v-else-if="remoteSearchResults.length"
+                        class="eco-search-results"
+                        aria-label="跨层级搜索结果"
                     >
-                        <AdministrativeDivisionTreeNode
-                            v-for="node in filteredTreeData"
-                            :key="`${node.value}_${node.label}`"
-                            :node="node"
-                            :level="0"
-                            :auto-expand="autoExpand"
-                            :selected-adcode="selectedAdcode"
-                            @select="handleNodeSelect"
-                            @load-children="tocStore.loadDistrictChildren"
-                        />
+                        <li
+                            v-for="result in remoteSearchResults"
+                            :key="result.code"
+                        >
+                            <button
+                                type="button"
+                                class="eco-search-result"
+                                :class="{ selected: selectedAdcode === result.code }"
+                                @click="handleRemoteResultSelect(result)"
+                            >
+                                <span class="result-name">{{ result.name }} <span class="result-level">{{ getDistrictResultLevel(result) }}</span></span>
+                                <span class="result-path">{{ getDistrictResultPath(result) }}</span>
+                                <span class="result-code">{{ result.code }}</span>
+                            </button>
+                        </li>
                     </ul>
                     <div
                         v-else
                         class="eco-empty-state"
                     >
-                        没有匹配到行政区节点
+                        没有匹配到跨层级区划
                     </div>
                 </template>
+                <div v-show="!isRemoteSearch">
+                    <div
+                        v-if="tocStore.districtTreeLoading"
+                        class="eco-loading"
+                    >
+                        <div class="spinner"></div>
+                        <p>正在读取 adcode 树...</p>
+                    </div>
+
+                    <div
+                        v-else-if="tocStore.districtTreeError"
+                        class="eco-error-box"
+                    >
+                        <p>{{ tocStore.districtTreeError }}</p>
+                        <button
+                            type="button"
+                            class="eco-retry-btn"
+                            @click="tocStore.loadDistrictTree(ASSET_BASE_URL, true)"
+                        >
+                            重试
+                        </button>
+                    </div>
+
+                    <template v-else>
+                        <ul
+                            v-if="filteredTreeData.length"
+                            class="eco-tree-root"
+                        >
+                            <AdministrativeDivisionTreeNode
+                                v-for="node in filteredTreeData"
+                                :key="`${node.value}_${node.label}`"
+                                :node="node"
+                                :level="0"
+                                :auto-expand="autoExpand"
+                                :selected-adcode="selectedAdcode"
+                                @select="handleNodeSelect"
+                                @load-children="tocStore.loadDistrictChildren"
+                            />
+                        </ul>
+                        <div
+                            v-else
+                            class="eco-empty-state"
+                        >
+                            没有匹配到行政区节点
+                        </div>
+                    </template>
+                </div>
             </div>
         </section>
     </transition>
@@ -146,7 +201,7 @@
     flex-direction: column;
     overflow: hidden;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.12);
-    z-index: 1060;
+    z-index: calc(var(--z-panel) + 60);
 }
 
 /* 头部：DrawPanel 标准渐变顶栏 */
@@ -255,8 +310,12 @@
 .eco-year-select {
     flex: 1;
     min-width: 0;
+}
+
+.eco-year-select :deep(.themed-select-trigger) {
     height: 32px;
-    padding: 0 8px;
+    min-height: 32px;
+    padding: 0 10px;
     border: 1px solid var(--border-brand-light);
     border-radius: var(--panel-radius);
     background: var(--bg-brand-light);
@@ -265,8 +324,9 @@
 }
 
 @media (pointer: coarse) {
-    .eco-year-select {
-        height: 40px;
+    .eco-year-select :deep(.themed-select-trigger) {
+        height: auto;
+        min-height: 40px;
         font-size: 13px;
     }
 }
@@ -315,6 +375,51 @@
     list-style: none;
     margin: 0;
     padding: 0;
+}
+
+.eco-search-results {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.eco-search-result {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 9px 10px;
+    border: 0;
+    border-radius: var(--toc-radius-md);
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+}
+
+.eco-search-result:hover,
+.eco-search-result.selected {
+    background: var(--toc-bg-active);
+}
+
+.result-level { color: var(--text-brand); font-size: 10px; font-weight: 400; }
+
+.result-name {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.result-path,
+.result-code {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+@media (pointer: coarse) {
+    .eco-search-result {
+        min-height: 44px;
+    }
 }
 
 /* 加载与重试样式 */

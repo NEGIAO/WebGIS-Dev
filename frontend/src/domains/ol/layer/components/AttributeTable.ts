@@ -1,3 +1,4 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：属性表（引擎无关，2D 上传图层与 3D 实体共用）
  * 日    期：2026/11/13（范式化改造）
@@ -40,7 +41,8 @@ const ACTIONS_COL_WIDTH = 88;
 export default defineComponent({
 	name: 'AttributeTable',
 	// 模板中以标签形式使用的图标组件（<script src> 下无编译期自动注入）
-	components: { Check },
+	components: {
+        ThemedSelect, Check },
 	props: propDefine,
 	emits: ['focus-feature', 'highlight-feature', 'cell-edit', 'delete-feature'],
 	setup(props, ctx) {

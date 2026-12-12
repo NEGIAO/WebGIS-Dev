@@ -798,11 +798,11 @@
 .keys-header h2 {
     font-size: 28px;
     margin: 0 0 8px 0;
-    color: #214a31;
+    color: var(--text-brand-dark);
 }
 
 .subtitle {
-    color: #4b8b60;
+    color: var(--text-secondary);
     margin: 0;
     font-size: 14px;
 }
@@ -811,7 +811,7 @@
 .subtitle.layer-note {
     margin-top: 6px;
     font-size: 12px;
-    color: #7a9c86;
+    color: var(--text-muted);
     line-height: 1.5;
 }
 
@@ -942,7 +942,7 @@
     padding: 12px;
     border-radius: 4px;
     font-family: monospace;
-    color: #214a31;
+    color: var(--text-brand-dark);
     border: 1px solid rgba(var(--brand-primary-rgb), 0.1);
     margin: 0 0 12px 0;
     word-break: break-all;
@@ -957,7 +957,7 @@
 
 .key-hint {
     font-size: 12px;
-    color: #6c9e78;
+    color: var(--text-secondary);
     margin: 0;
 }
 
@@ -989,7 +989,7 @@
     resize: vertical;
     box-sizing: border-box;
     background: rgba(255, 255, 255, 0.9);
-    color: #214a31;
+    color: var(--text-brand-dark);
 }
 
 textarea.key-input {
@@ -1053,12 +1053,12 @@ textarea.key-input {
 
 .btn-delete {
     background: rgba(244, 67, 54, 0.1);
-    color: #f44336;
-    border: 1px solid #f44336;
+    color: var(--danger);
+    border: 1px solid var(--danger);
 }
 
 .btn-delete:hover {
-    background: #f44336;
+    background: var(--danger);
     color: white;
 }
 
@@ -1077,7 +1077,7 @@ textarea.key-input {
 }
 
 .btn-cancel:hover {
-    background: #bdbdbd;
+    background: var(--text-disabled);
 }
 
 .key-footer {
@@ -1085,7 +1085,7 @@ textarea.key-input {
     padding: 8px 16px;
     border-top: 1px solid rgba(var(--brand-primary-rgb), 0.1);
     font-size: 11px;
-    color: #6c9e78;
+    color: var(--text-secondary);
 }
 
 .agent-config-section {
@@ -1111,7 +1111,7 @@ textarea.key-input {
 .section-header-row h3 {
     flex: 1 1 180px;
     margin: 0;
-    color: #214a31;
+    color: var(--text-brand-dark);
     min-width: 0;
     overflow-wrap: anywhere;
 }
@@ -1140,7 +1140,7 @@ textarea.key-input {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    color: #2e5d3e;
+    color: var(--text-brand);
     font-size: 13px;
     min-width: 0;
 }
@@ -1151,7 +1151,7 @@ textarea.key-input {
 }
 
 .config-item strong {
-    color: #214a31;
+    color: var(--text-brand-dark);
     font-weight: 600;
     white-space: pre-wrap;
     word-break: break-word;
@@ -1184,7 +1184,7 @@ textarea.key-input {
     gap: 6px;
     margin: 0;
     font-size: 12px;
-    color: #4b8b60;
+    color: var(--text-secondary);
     line-height: 1.55;
     overflow-wrap: anywhere;
 }
@@ -1240,7 +1240,7 @@ textarea.key-input {
 }
 
 .backup-card-head strong {
-    color: #214a31;
+    color: var(--text-brand-dark);
     font-size: 14px;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -1249,7 +1249,7 @@ textarea.key-input {
 .backup-card-head span,
 .backup-empty,
 .backup-row span {
-    color: #5f8f6f;
+    color: var(--text-secondary);
     font-size: 12px;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -1306,7 +1306,7 @@ textarea.key-input {
 
 .warning-content p {
     margin: 0 0 8px 0;
-    color: #e65100;
+    color: var(--warning-dark);
     font-size: 13px;
     font-weight: bold;
 }
@@ -1314,7 +1314,7 @@ textarea.key-input {
 .warning-content ul {
     margin: 8px 0 0 20px;
     padding: 0;
-    color: #e65100;
+    color: var(--warning-dark);
     font-size: 13px;
 }
 

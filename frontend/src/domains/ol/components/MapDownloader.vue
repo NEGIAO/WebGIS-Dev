@@ -20,31 +20,7 @@
             </div>
             <p class="head-subtitle">{{ t('mapDownload.subtitle') }}</p>
 
-            <div class="subtabs" role="tablist" :aria-label="t('mapDownload.title')">
-                <button
-                    class="subtab"
-                    :class="{ active: activeTab === 'config' }"
-                    type="button"
-                    role="tab"
-                    :aria-selected="activeTab === 'config'"
-                    @click="activeTab = 'config'"
-                >
-                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                    {{ t('mapDownload.tabConfig') }}
-                </button>
-                <button
-                    class="subtab"
-                    :class="{ active: activeTab === 'history' }"
-                    type="button"
-                    role="tab"
-                    :aria-selected="activeTab === 'history'"
-                    @click="activeTab = 'history'"
-                >
-                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                    {{ t('mapDownload.tabHistory') }}
-                    <span v-if="store.myTasks.length" class="subtab-count">{{ store.myTasks.length }}</span>
-                </button>
-            </div>
+            <UiTabs v-model="activeTab" class="subtabs" :aria-label="t('mapDownload.title')" :options="[{ value: 'config', label: t('mapDownload.tabConfig') }, { value: 'history', label: t('mapDownload.tabHistory') + (store.myTasks.length ? ` (${store.myTasks.length})` : '') }]" />
         </header>
 
         <div class="dl-body">
@@ -149,16 +125,7 @@
                     <div class="surface">
                         <div class="field">
                             <label class="field-label" for="md-preset">{{ t('mapDownload.basemapSource') }}</label>
-                            <select id="md-preset" v-model="selectedPreset" class="form-select">
-                                <option
-                                    v-for="preset in tilePresets"
-                                    :key="preset.id"
-                                    :value="preset.id"
-                                    :disabled="!preset.downloadable"
-                                >
-                                    {{ preset.label }}
-                                </option>
-                            </select>
+                            <ThemedSelect id="md-preset" v-model="selectedPreset" class="form-select" :options="tilePresets.map((preset: any) => ({ value: preset.id, label: preset.label, disabled: !preset.downloadable }))" searchable />
                             <p v-if="activePresetHint" class="field-hint warning">{{ activePresetHint }}</p>
                         </div>
 
@@ -202,9 +169,7 @@
                     <div class="step-head">
                         <span class="step-badge">2</span>
                         <h3 class="step-title">{{ t('mapDownload.sectionExtent') }}</h3>
-                        <select v-model="store.bboxCrs" class="crs-select" :aria-label="t('mapDownload.bboxCrs')">
-                            <option value="EPSG:4326">EPSG:4326 (WGS 84)</option>
-                        </select>
+                        <ThemedSelect v-model="store.bboxCrs" class="crs-select" :aria-label="t('mapDownload.bboxCrs')" :options="[{ value: 'EPSG:4326', label: 'EPSG:4326 (WGS 84)' }]" />
                     </div>
                     <div class="surface">
                         <ExtentPicker
@@ -645,28 +610,29 @@
 
 .crs-select {
     flex: none;
-    max-width: 150px;
-    height: 24px;
+    width: auto;
+    min-width: 0;
+    max-width: 170px;
     margin-left: auto;
-    padding: 0 22px 0 8px;
+}
+
+.crs-select :deep(.themed-select-trigger) {
+    height: 24px;
+    min-height: 24px;
+    padding: 0 8px;
+    gap: 4px;
     border: 1px solid var(--dl-border);
     border-radius: 7px;
-    appearance: none;
-    background-color: var(--text-on-brand);
-    background-image: var(--dl-chevron);
-    background-repeat: no-repeat;
-    background-position: right 6px center;
-    background-size: 10px;
+    background: var(--text-on-brand);
     font-size: 11px;
     font-weight: 600;
     color: var(--dl-text-2);
-    cursor: pointer;
     transition:
         border-color 0.15s ease,
         box-shadow 0.15s ease;
 }
 
-.crs-select:hover {
+.crs-select :deep(.themed-select-trigger:hover:not(:disabled)) {
     border-color: var(--dl-border-strong);
 }
 
@@ -718,7 +684,6 @@
     accent-color: var(--brand-primary);
 }
 
-.form-select,
 .form-input {
     width: 100%;
     height: 34px;
@@ -736,21 +701,32 @@
 }
 
 .form-select {
-    padding-right: 30px;
-    appearance: none;
-    background-image: var(--dl-chevron);
-    background-repeat: no-repeat;
-    background-position: right 10px center;
-    background-size: 12px;
-    cursor: pointer;
+    width: 100%;
+    min-width: 0;
 }
 
-.form-select:hover,
+.form-select :deep(.themed-select-trigger) {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.26);
+    border-radius: 9px;
+    background: var(--text-on-brand);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease,
+        background-color 0.15s ease;
+}
+
+.form-select :deep(.themed-select-trigger:hover:not(:disabled)),
 .form-input:hover:not(:disabled) {
     border-color: var(--dl-border-strong);
 }
 
-.form-select:focus-visible,
+.form-select.open :deep(.themed-select-trigger),
+.form-select :deep(.themed-select-trigger:focus-visible),
 .form-input:focus-visible {
     border-color: var(--brand-primary);
     box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.16);
@@ -1071,7 +1047,7 @@
 .task-dock {
     position: sticky;
     top: 0;
-    z-index: 3;
+    z-index: var(--z-local-sticky);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1734,6 +1710,12 @@
 
 /* ---------- 触屏档 ---------- */
 @media (pointer: coarse) {
+    .crs-select :deep(.themed-select-trigger),
+    .form-select :deep(.themed-select-trigger) {
+        height: auto;
+        min-height: 40px;
+    }
+
     .segmented-btn {
         min-height: 40px;
     }

@@ -227,18 +227,13 @@
                     >
                         <div class="pro-stats-panel">
                             <span class="label">{{ t('attrTable.statsLabel') }}</span>
-                            <select
+                            <ThemedSelect
                                 v-model="statsField"
                                 class="pro-select"
-                            >
-                                <option
-                                    v-for="field in numericFields"
-                                    :key="field.key"
-                                    :value="field.key"
-                                >
-                                    {{ field.alias }}
-                                </option>
-                            </select>
+                                :disabled="!numericFields.length"
+                                :options="numericFields.map((field: any) => ({ value: field.key, label: field.alias }))"
+                                searchable
+                            />
                             <div class="pro-tags-wrap">
                                 <span
                                     class="pro-stat-chip"
@@ -939,28 +934,33 @@
     flex-shrink: 0;
 }
 .pro-select {
+    /* 随容器宽度弹性伸缩（cqw基于.pro-toolbar）；
+       显式min-width压过内容撑起的最小尺寸，否则flex里永远不肯变窄 */
+    width: clamp(100px, 15cqw, 150px);
+    min-width: 84px;
+}
+
+.pro-select :deep(.themed-select-trigger) {
     height: 26px;
+    min-height: 26px;
     border: 1px solid var(--at-line-strong);
-    background: #fff;
+    background: var(--bg-primary);
     border-radius: 5px;
     font-size: 12px;
     color: var(--text-primary);
     padding: 0 8px;
-    outline: none;
     box-sizing: border-box;
-    cursor: pointer;
-    /* 随容器宽度弹性伸缩（cqw基于.pro-toolbar）；
-       显式min-width压过select由最长option撑起的auto最小尺寸，否则flex里永远不肯变窄 */
-    width: clamp(100px, 15cqw, 150px);
-    min-width: 84px;
     transition:
         border-color 0.12s ease,
         box-shadow 0.12s ease;
 }
-.pro-select:hover {
+
+.pro-select :deep(.themed-select-trigger:hover:not(:disabled)) {
     border-color: var(--brand-primary-dark, var(--brand-accent));
 }
-.pro-select:focus {
+
+.pro-select.open :deep(.themed-select-trigger),
+.pro-select :deep(.themed-select-trigger:focus-visible) {
     border-color: var(--brand-accent);
     box-shadow: 0 0 0 3px rgba(var(--at-accent-rgb), 0.15);
 }
@@ -1040,7 +1040,7 @@
     padding: 6px 10px;
     position: sticky;
     top: 0;
-    z-index: 5;
+    z-index: var(--z-local-toolbar);
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.05em;
@@ -1185,7 +1185,7 @@
     display: grid;
     position: sticky;
     top: 0;
-    z-index: 3;
+    z-index: var(--z-local-sticky);
     background: var(--at-head-bg);
     border-bottom: 1px solid var(--at-line-strong);
 }
@@ -1283,7 +1283,7 @@
     bottom: 0;
     width: 10px;
     cursor: col-resize;
-    z-index: 2;
+    z-index: var(--z-local-raised);
 }
 .col-resize-grip:hover,
 .col-resize-grip:active {
@@ -1370,14 +1370,14 @@
 .id-col {
     position: sticky;
     left: 0;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     background: #f7f9f8; /* 常驻固态底色，横向滚动时保持视觉锚定 */
     color: #5a655e;
     border-right: 1px solid var(--at-line-strong);
     font-variant-numeric: tabular-nums;
 }
 .cell.header.id-col {
-    z-index: 4;
+    z-index: var(--z-local-header);
     background: var(--at-head-bg);
     font-weight: 700;
 }
@@ -1498,7 +1498,7 @@
 .resize-grip.edge,
 .resize-grip.corner {
     position: absolute;
-    z-index: 500;
+    z-index: var(--z-table-resize-edge);
 }
 .resize-grip.edge.n {
     top: 0;
@@ -1536,7 +1536,7 @@
     align-items: center;
     justify-content: center;
     color: #b9c2bc; /* 默认低调可见，让用户知道这里可以抓 */
-    z-index: 501; /* 角点压过边缘热区，靠角优先命中 */
+    z-index: var(--z-table-resize-corner); /* 角点压过边缘热区，靠角优先命中 */
     transition: color 0.12s ease;
 }
 .resize-grip.corner:hover {
@@ -1691,6 +1691,13 @@
         font-size: 10.5px;
         padding: 4px 8px;
         gap: 6px;
+    }
+}
+
+@media (pointer: coarse) {
+    .pro-select :deep(.themed-select-trigger) {
+        height: auto;
+        min-height: 40px;
     }
 }
 </style>

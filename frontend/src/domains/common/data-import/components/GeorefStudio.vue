@@ -47,8 +47,28 @@
                 </div>
 
                 <div class="form-field mt-12">
+                    <label class="field-label">{{ t('georef.aspectRatio') }}</label>
+                    <div class="ratio-grid" role="radiogroup" :aria-label="t('georef.aspectRatio')">
+                        <button
+                            v-for="preset in aspectRatioPresets"
+                            :key="preset.id"
+                            type="button"
+                            role="radio"
+                            class="ratio-btn"
+                            :class="{ active: aspectRatioId === preset.id }"
+                            :aria-checked="aspectRatioId === preset.id"
+                            @click="selectAspectRatio(preset.id)"
+                        >
+                            <span class="ratio-badge">{{ preset.id === 'free' ? t(preset.labelKey) : preset.badge }}</span>
+                            <span v-if="preset.id !== 'free'" class="ratio-sub">{{ t(preset.labelKey) }}</span>
+                        </button>
+                    </div>
+                    <span class="field-hint" :class="{ warning: isFreeAspectRatio }">{{ aspectRatioHint }}</span>
+                </div>
+
+                <div class="form-field mt-12">
                     <label class="field-label">{{ t('georef.extent') }}</label>
-                    <ExtentPicker @extent-change="applyExtentFromPicker" @extent-clear="clearExtent" />
+                    <ExtentPicker :aspect-ratio="activeAspectRatio" @extent-change="applyExtentFromPicker" @extent-clear="clearExtent" />
                     <span class="field-hint">{{ hasExtent ? extentLabel : t('georef.extentHint') }}</span>
                 </div>
 
@@ -335,6 +355,52 @@
     font-size: 12px;
 }
 
+.ratio-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.ratio-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 40px;
+    padding: 5px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, rgba(var(--shadow-rgb), 0.14));
+    background: var(--bg-secondary, var(--bg-primary));
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.ratio-btn:hover {
+    background: rgba(var(--brand-primary-rgb), 0.06);
+    color: var(--text-primary);
+}
+
+.ratio-btn.active {
+    border-color: var(--brand-primary);
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
+}
+
+.ratio-badge {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.ratio-sub {
+    font-size: 10px;
+    line-height: 1.2;
+    opacity: 0.85;
+}
+
 .code-font {
     font-family: var(--font-mono);
 }
@@ -551,6 +617,10 @@
     .zone-remove {
         width: 40px;
         height: 40px;
+    }
+
+    .ratio-btn {
+        min-height: 44px;
     }
 }
 </style>

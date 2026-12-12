@@ -12,6 +12,7 @@
 import { watch } from 'vue';
 import {
     useRemoteServices,
+    effectiveRemoteSublayerOpacity,
     computeLayersParam,
     hasRenderableRemoteServiceContent,
     remoteServiceRecordForSublayer,
@@ -185,6 +186,7 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
     const store = useRemoteServices();
     // recordId → { layers, signature, split }（单层为单元素数组，拆分渲染为子图层数组）
     const layerHandles = new Map<string, RemoteLayerHandleEntry>();
+    const sublayerByHandle = new WeakMap<object, string>();
 
     /** 拆分渲染：每个勾选子图层一条 ImageryLayer，叠放次序由 imageryLayers 层序表达 */
     function createSplitEntry(Cesium: any, record: RemoteServiceRecord) {
@@ -197,7 +199,7 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
         for (const subId of orderedBottomFirst) {
             let provider;
             try {
-                provider = record.kind === 'wmts'
+                provider = record.kind === 'wmts' || record.kind === 'wms'
                     ? buildProvider(Cesium, remoteServiceRecordForSublayer(record, subId))
                     : buildSublayerProvider(Cesium, record, subId);
             } catch (error) {
@@ -207,7 +209,8 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
             if (!provider) continue;
             const imageryLayer = viewer.imageryLayers.addImageryProvider(provider);
             imageryLayer.show = record.visible !== false;
-            imageryLayer.alpha = Number.isFinite(record.opacity) ? record.opacity : 1;
+            imageryLayer.alpha = effectiveRemoteSublayerOpacity(record, subId);
+            sublayerByHandle.set(imageryLayer, subId);
             created.push(imageryLayer);
         }
         return created;
@@ -265,7 +268,9 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
 
         for (const layer of entry.layers) {
             layer.show = record.visible !== false;
-            layer.alpha = Number.isFinite(record.opacity) ? record.opacity : 1;
+            const name = sublayerByHandle.get(layer);
+            layer.alpha = name === undefined ? (Number.isFinite(record.opacity) ? record.opacity : 1)
+                : effectiveRemoteSublayerOpacity(record, name);
         }
     }
 

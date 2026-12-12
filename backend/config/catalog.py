@@ -21,6 +21,13 @@ class ConfigMeta(TypedDict, total=False):
 
 # key -> 元数据。default 仅用于 L1 非密项；L3 默认必须为空串。
 CONFIG_CATALOG: Dict[str, ConfigMeta] = {
+    # 可选人机校验：默认 off，secret 仅允许从部署 Secrets 读取。
+    "TURNSTILE_MODE": {"layer": "L1", "default": "off", "secret": False, "description": "人机校验模式 off|log|enforce"},
+    "TURNSTILE_SITE_KEY": {"layer": "L1", "default": "", "secret": False, "description": "公开站点标识，由运行时公开配置下发"},
+    "TURNSTILE_SECRET_KEY": {"layer": "L3", "default": "", "secret": True, "description": "Cloudflare Siteverify 密钥，仅配置于 Secrets"},
+    "TURNSTILE_FAIL_CLOSED": {"layer": "L1", "default": "false", "secret": False, "description": "enforce 模式验证服务暂不可用时是否拒绝请求"},
+    "TURNSTILE_TIMEOUT_SECONDS": {"layer": "L1", "default": 8, "secret": False, "description": "官方验证端点超时秒数，1–30"},
+    "TURNSTILE_ALLOWED_HOSTNAMES": {"layer": "L1", "default": "", "secret": False, "description": "允许的校验 hostname，逗号分隔精确匹配；空则使用站点自身域名限制"},
     # ── L1 环境 ──
     "APP_ENV": {
         "layer": "L1",
@@ -89,6 +96,18 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "default": 60,
         "secret": False,
         "description": "登录节流：达到阈值后的锁定时长（秒）",
+    },
+    "SEND_CODE_IP_MAX_REQUESTS": {
+        "layer": "L1",
+        "default": 5,
+        "secret": False,
+        "description": "邮箱发码节流：同一身份 IP 在窗口内的请求上限（独立于目标邮箱）",
+    },
+    "SEND_CODE_IP_WINDOW_SECONDS": {
+        "layer": "L1",
+        "default": 60,
+        "secret": False,
+        "description": "邮箱发码节流：身份 IP 请求计数滑动窗口（秒，单 worker 生效）",
     },
     "OAUTH_STATE_TTL_SECONDS": {
         "layer": "L1",

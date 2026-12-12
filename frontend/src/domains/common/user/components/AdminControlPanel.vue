@@ -2081,7 +2081,7 @@
 .data-table th {
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     padding: 8px 10px;
     border-bottom: 1px solid rgba(var(--shadow-rgb), 0.1);
     background: var(--bg-secondary);
@@ -2150,7 +2150,7 @@
 .actions-cell {
     position: sticky;
     right: 0;
-    z-index: 1;
+    z-index: var(--z-local-content);
     width: 1%;
     background: var(--bg-primary);
     white-space: nowrap;

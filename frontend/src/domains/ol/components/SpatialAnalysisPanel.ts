@@ -1,3 +1,4 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：空间分析面板（缓冲区 / 叠加 / 凸包 / 泰森多边形 / 聚合 / 多环 / 简化 / 渔网）
  * 日    期：2026/11/13（范式化改造）· 2026/12/08（横向工具轨 + 行内参数 + 底部动作栏重构）
@@ -39,6 +40,7 @@ export type SpatialAnalysisPanelProps = ExtractPropTypes<typeof propDefine>;
 export default defineComponent({
 	name: 'SpatialAnalysisPanel',
 	components: {
+        ThemedSelect,
 		ExtentPicker,
 		AlertCircle,
 		BoxSelect,

@@ -228,7 +228,7 @@ textarea::placeholder {
     right: 14px;
     max-height: min(52vh, 420px);
     overflow-y: auto;
-    z-index: 20;
+    z-index: var(--z-local-menu);
     padding: 12px;
     border: 1px solid var(--border-light, #e3ece7);
     border-radius: 14px;

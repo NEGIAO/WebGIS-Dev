@@ -44,6 +44,7 @@ export interface GeorefExportResult {
     metadata: GeorefMetadata;
     info: {
         zoom: number;
+        planned_zoom?: number;
         tile_count: number;
         downloaded_tiles: number;
         out_w: number;
@@ -59,11 +60,21 @@ export interface GeorefExportResult {
  * 预览框选范围对应的瓦片层级与输出尺寸（不请求瓦片）。
  * @param bbox [minLon, minLat, maxLon, maxLat]
  * @param maxEdge PNG 长边上限
+ * @param maxZoom 可选底图最大有效缩放层级
  */
-export async function apiGeorefEstimate(bbox: number[], maxEdge: number): Promise<GeorefEstimateResult> {
-    return backendAPI.get('/api/georef/estimate', {
-        params: { bbox: bbox.join(','), max_edge: maxEdge },
-    });
+export async function apiGeorefEstimate(
+    bbox: number[],
+    maxEdge: number,
+    maxZoom?: number,
+): Promise<GeorefEstimateResult> {
+    const params: Record<string, string | number> = {
+        bbox: bbox.join(','),
+        max_edge: maxEdge,
+    };
+    if (typeof maxZoom === 'number' && Number.isFinite(maxZoom) && maxZoom >= 1 && maxZoom <= 22) {
+        params.max_zoom = Math.floor(maxZoom);
+    }
+    return backendAPI.get('/api/georef/estimate', { params });
 }
 
 /**
@@ -75,6 +86,7 @@ export async function apiGeorefExport(payload: {
     bbox: number[];
     bbox_crs?: string;
     max_edge?: number;
+    max_zoom?: number;
     basemap_name?: string;
 }): Promise<GeorefExportResult> {
     return backendAPI.post('/api/georef/export', payload, {

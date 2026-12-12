@@ -1,10 +1,12 @@
+import UiMenu from '@common/ui/UiMenu.vue';
+import UiPopover from '@common/ui/UiPopover.vue';
 /**
  * 功能名称：顶部导航栏
  * 日    期：2026/11/13
  * 说    明：视图层逻辑入口。工具菜单 / 魔法菜单、快捷地点跳转、分享链接复制与
  *          日志监控开关集中于此；无跨组件复用逻辑，故不额外拆 composable。
  */
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
+import { computed, defineComponent, ref, type ExtractPropTypes, type SetupContext } from 'vue';
 import { storeToRefs } from 'pinia';
 import {
 	Activity as ActivityIcon,
@@ -89,6 +91,8 @@ const SHARE_EXCLUDED_PARAMS = ['ut', 'loc', 'p', 'customUrl', 'layerId'];
 export default defineComponent({
 	name: 'TopBar',
 	components: {
+        UiMenu,
+        UiPopover,
 		ActivityIcon,
 		ApertureIcon,
 		BotIcon,
@@ -173,7 +177,6 @@ export class Instance {
 		const refs = storeToRefs(this.appStore);
 		this.logMonitorVisible = refs.logMonitorVisible;
 
-		this.init();
 	}
 
 	get isWeatherBoardMode() {
@@ -185,17 +188,6 @@ export class Instance {
 		QUICK_LOCATION_COORDS.map((loc) => ({ ...loc, label: this.t(loc.labelKey) }))
 	);
 
-	/** 生命周期集中注册 */
-	private init() {
-		onMounted(() => {
-			document.addEventListener('click', this.handleDocumentClick);
-			document.addEventListener('keydown', this.handleDocumentKeydown);
-		});
-		onBeforeUnmount(() => {
-			document.removeEventListener('click', this.handleDocumentClick);
-			document.removeEventListener('keydown', this.handleDocumentKeydown);
-		});
-	}
 
 	//#region 工具菜单
 
@@ -229,7 +221,7 @@ export class Instance {
 		this.ctx.emit('open-buildings');
 	};
 
-	/** 打开影像坐标往返面板：关闭菜单并通知宿主切换侧栏页签。 */
+	/** 打开 AI 影像地理重建面板：关闭菜单并通知宿主切换侧栏页签。 */
 	public handleOpenGeoref = () => {
 		this.showToolMenu.value = false;
 		this.ctx.emit('activate-feature', { key: 'georef', label: this.t('topbar.georefStudio') });
@@ -306,19 +298,6 @@ export class Instance {
 		);
 	};
 
-	/** 点击空白处收起两个下拉菜单 */
-	public handleDocumentClick = (event: MouseEvent) => {
-		const target = event.target as Node;
-		if (this.showToolMenu.value && !this.menuHostRef.value?.contains(target)) this.showToolMenu.value = false;
-		if (this.showMagicMenu.value && !this.magicMenuHostRef.value?.contains(target)) this.showMagicMenu.value = false;
-	};
-
-	/** Esc 收起两个下拉菜单（键盘可达，与点击空白处收起等价） */
-	public handleDocumentKeydown = (event: KeyboardEvent) => {
-		if (event.key !== 'Escape') return;
-		this.showToolMenu.value = false;
-		this.showMagicMenu.value = false;
-	};
 
 	//#endregion
 

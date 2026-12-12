@@ -50,6 +50,7 @@
                 @click.stop="selectNode"
             >
                 <span class="node-label">{{ node.label }}</span>
+                <span v-if="levelLabel && node.selectable !== false" class="node-level-tag">{{ levelLabel }}</span>
                 <span
                     v-if="node.value"
                     class="node-value"
@@ -310,4 +311,5 @@
     bottom: 4px;
     border-left: 1px solid rgba(var(--brand-primary-rgb), 0.22);
 }
+.node-level-tag { flex: none; padding: 1px 4px; border-radius: var(--toc-radius-sm); background: var(--bg-brand-light); color: var(--text-brand); font-size: 10px; }
 </style>

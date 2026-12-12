@@ -1,7 +1,7 @@
 <template>
     <div class="api-management-container">
         <!-- 标签页导航（原 display:none 的 management-header 死标记已删，V3.4.62 D10） -->
-        <div class="tabs-nav" role="tablist" aria-label="API 管理页签">
+        <div class="tabs-nav" role="tablist" :aria-label="t('apiManagement.tablistAriaLabel')">
             <button
                 v-for="tab in tabs"
                 :id="`api-tab-${tab.id}`"
@@ -34,7 +34,7 @@
                 aria-labelledby="api-tab-by-user"
             >
                 <div class="panel-header">
-                    <h2>用户配额消耗统计</h2>
+                    <h2>{{ t('apiManagement.userStatsTitle') }}</h2>
                     <div class="filter-controls">
                         <div class="search-field">
                             <SearchIcon
@@ -45,11 +45,11 @@
                             <input
                                 v-model="userStatsSearch"
                                 type="text"
-                                placeholder="搜索用户名"
-                                aria-label="搜索用户名"
+                                :placeholder="t('apiManagement.searchByUsername')"
+                                :aria-label="t('apiManagement.searchByUsername')"
                             />
                         </div>
-                        <span class="filter-label">统计天数</span>
+                        <span class="filter-label">{{ t('apiManagement.statsDaysLabel') }}</span>
                         <ThemedSelect
                             v-model="userStatsFilter.days"
                             :options="dayFilterOptions"
@@ -144,7 +144,7 @@
                     v-else
                     class="empty-state"
                 >
-                    暂无数据
+                    {{ t('apiManagement.noData') }}
                 </div>
             </div>
 
@@ -157,9 +157,9 @@
                 aria-labelledby="api-tab-by-endpoint"
             >
                 <div class="panel-header">
-                    <h2>模型调用统计</h2>
+                    <h2>{{ t('apiManagement.endpointStatsTitle') }}</h2>
                     <div class="filter-controls">
-                        <span class="filter-label">统计天数</span>
+                        <span class="filter-label">{{ t('apiManagement.statsDaysLabel') }}</span>
                         <ThemedSelect
                             v-model="endpointStatsFilter.days"
                             :options="dayFilterOptions"
@@ -255,7 +255,7 @@
                     v-else
                     class="empty-state"
                 >
-                    暂无数据
+                    {{ t('apiManagement.noData') }}
                 </div>
             </div>
 
@@ -268,7 +268,7 @@
                 aria-labelledby="api-tab-logs"
             >
                 <div class="panel-header">
-                    <h2>API 调用日志</h2>
+                    <h2>{{ t('apiManagement.logsTitle') }}</h2>
                     <div class="filter-controls">
                         <div class="search-field">
                             <SearchIcon
@@ -279,8 +279,8 @@
                             <input
                                 v-model="logsFilter.username"
                                 type="text"
-                                placeholder="按用户名过滤"
-                                aria-label="按用户名过滤"
+                                :placeholder="t('apiManagement.filterByUsername')"
+                                :aria-label="t('apiManagement.filterByUsername')"
                                 @change="loadLogs"
                             />
                         </div>
@@ -293,8 +293,8 @@
                             <input
                                 v-model="logsFilter.endpoint"
                                 type="text"
-                                placeholder="按端点过滤"
-                                aria-label="按 API 端点过滤"
+                                :placeholder="t('apiManagement.filterByEndpoint')"
+                                :aria-label="t('apiManagement.filterByEndpoint')"
                                 @change="loadLogs"
                             />
                         </div>
@@ -308,7 +308,7 @@
                             class="btn-refresh"
                             @click="loadLogs"
                         >
-                            刷新
+                            {{ t('apiManagement.refresh') }}
                         </button>
                     </div>
                 </div>
@@ -412,18 +412,17 @@
                         :disabled="logsFilter.offset === 0"
                         @click="prevLogsPage"
                     >
-                        ← 上一页
+                        {{ t('apiManagement.prevPage') }}
                     </button>
                     <span class="page-info">
-                        第 {{ logsFilter.offset / logsFilter.limit + 1 }} 页 (显示
-                        {{ apiLogs.length }} 条)
+                        {{ t('apiManagement.pageInfo', { page: logsFilter.offset / logsFilter.limit + 1, count: apiLogs.length }) }}
                     </span>
                     <button
                         class="btn-paging"
                         :disabled="apiLogs.length < logsFilter.limit"
                         @click="nextLogsPage"
                     >
-                        下一页 →
+                        {{ t('apiManagement.nextPage') }}
                     </button>
                 </div>
 
@@ -431,7 +430,7 @@
                     v-else
                     class="empty-state"
                 >
-                    暂无数据
+                    {{ t('apiManagement.noData') }}
                 </div>
             </div>
 
@@ -451,7 +450,7 @@
                             class="btn btn-edit"
                             @click="startEditQuota"
                         >
-                            编辑额度
+                            {{ t('apiManagement.editQuota') }}
                         </button>
                     </div>
                 </div>
@@ -496,7 +495,7 @@
                 >
                     <div class="config-grid">
                         <label class="config-item">
-                            <span>游客每日限额</span>
+                            <span>{{ t('apiManagement.guestDailyLimit') }}</span>
                             <input
                                 v-model.number="quotaDraft.guest_limit"
                                 type="number"
@@ -506,7 +505,7 @@
                             />
                         </label>
                         <label class="config-item">
-                            <span>注册用户每日限额</span>
+                            <span>{{ t('apiManagement.registeredDailyLimit') }}</span>
                             <input
                                 v-model.number="quotaDraft.registered_limit"
                                 type="number"
@@ -516,7 +515,7 @@
                             />
                         </label>
                         <label class="config-item">
-                            <span>管理员每日限额</span>
+                            <span>{{ t('apiManagement.adminDailyLimit') }}</span>
                             <input
                                 v-model.number="quotaDraft.admin_limit"
                                 type="number"
@@ -532,13 +531,13 @@
                             :disabled="savingQuota"
                             @click="saveQuotaConfig"
                         >
-                            {{ savingQuota ? '保存中...' : '保存' }}
+                            {{ savingQuota ? t('apiManagement.saving') : t('apiManagement.save') }}
                         </button>
                         <button
                             class="btn btn-cancel"
                             @click="cancelEditQuota"
                         >
-                            取消
+                            {{ t('apiManagement.cancel') }}
                         </button>
                     </div>
                 </div>
@@ -549,44 +548,44 @@
                 >
                     <div class="quota-card">
                         <div class="quota-header">
-                            <h3>游客</h3>
+                            <h3>{{ t('apiManagement.roles.guest') }}</h3>
                             <span class="role-badge guest">Guest</span>
                         </div>
                         <div class="quota-body">
                             <div class="quota-item">
-                                <label>每日限额：</label>
-                                <span class="quota-value">{{ apiQuota.guest }} 次</span>
+                                <label>{{ t('apiManagement.dailyLimit') }}</label>
+                                <span class="quota-value">{{ t('apiManagement.limitCount', { count: apiQuota.guest }) }}</span>
                             </div>
                         </div>
                     </div>
                     <div class="quota-card">
                         <div class="quota-header">
-                            <h3>注册用户</h3>
+                            <h3>{{ t('apiManagement.roles.registered') }}</h3>
                             <span class="role-badge registered">Registered</span>
                         </div>
                         <div class="quota-body">
                             <div class="quota-item">
-                                <label>每日限额：</label>
-                                <span class="quota-value">{{ apiQuota.registered }} 次</span>
+                                <label>{{ t('apiManagement.dailyLimit') }}</label>
+                                <span class="quota-value">{{ t('apiManagement.limitCount', { count: apiQuota.registered }) }}</span>
                             </div>
                         </div>
                     </div>
                     <div class="quota-card">
                         <div class="quota-header">
-                            <h3>管理员</h3>
+                            <h3>{{ t('apiManagement.roles.admin') }}</h3>
                             <span class="role-badge admin">Admin</span>
                         </div>
                         <div class="quota-body">
                             <div class="quota-item">
-                                <label>每日限额：</label>
-                                <span class="quota-value">{{ apiQuota.admin }} 次</span>
+                                <label>{{ t('apiManagement.dailyLimit') }}</label>
+                                <span class="quota-value">{{ t('apiManagement.limitCount', { count: apiQuota.admin }) }}</span>
                             </div>
                         </div>
                     </div>
                 </div>
 
                 <p class="quota-note">
-                    <Info :size="14" /> <strong>说明：</strong> 统一 API 额度池，所有操作（API 调用、AI 对话、地图下载）共享同一每日额度，修改后立即生效。
+                    <Info :size="14" /> {{ t('apiManagement.quotaSharedNote') }}
                 </p>
             </div>
 
@@ -612,7 +611,7 @@
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
-    color: var(--acc-text-strong, #214a31);
+    color: var(--acc-text-strong);
     /* 用户中心是弹窗面板：视口宽 ≠ 面板宽，尺寸档必须用容器查询而非 @media，
        否则「宽视口 + 窄面板」时窄屏规则不触发，5 段页签被等分压成「配…」 */
     container-type: inline-size;
@@ -868,7 +867,7 @@
     padding: 12px;
     text-align: left;
     font-weight: 600;
-    color: var(--acc-text-strong, #214a31);
+    color: var(--acc-text-strong);
     white-space: nowrap;
 }
 
@@ -918,7 +917,7 @@
 
 .username {
     font-weight: 600;
-    color: var(--acc-text-main, #2c5f3e);
+    color: var(--acc-text-main);
 }
 
 .endpoint-name {
@@ -942,7 +941,7 @@
 
 .model-name {
     font-weight: 600;
-    color: var(--acc-text-main, #2c5f3e);
+    color: var(--acc-text-main);
     white-space: nowrap;
 }
 
@@ -957,7 +956,7 @@
 
 .role-badge.guest {
     background: rgba(33, 150, 243, 0.15);
-    color: #1976d2;
+    color: var(--info-dark);
 }
 .role-badge.registered {
     background: rgba(var(--brand-primary-rgb), 0.15);
@@ -965,7 +964,7 @@
 }
 .role-badge.admin {
     background: rgba(255, 152, 0, 0.15);
-    color: #f57c00;
+    color: var(--warning-dark);
 }
 
 .highlight {
@@ -974,7 +973,7 @@
 }
 
 .timestamp {
-    color: var(--acc-text-soft, #5d7f6a);
+    color: var(--acc-text-soft);
     font-size: 12px;
     white-space: nowrap;
 }
@@ -984,7 +983,7 @@
     font-weight: 600;
 }
 .error {
-    color: #d32f2f;
+    color: var(--danger-dark);
     font-weight: 600;
 }
 
@@ -995,7 +994,7 @@
 
 .response-range {
     font-size: 12px;
-    color: var(--acc-text-soft, #5d7f6a);
+    color: var(--acc-text-soft);
 }
 
 .status-code {
@@ -1008,19 +1007,19 @@
 
 .status-code.success {
     background: rgba(var(--brand-primary-rgb), 0.15);
-    color: #1b5e20;
+    color: var(--brand-primary-dark);
 }
 .status-code.client-error {
     background: rgba(255, 87, 34, 0.15);
-    color: #bf360c;
+    color: var(--warning-dark);
 }
 .status-code.server-error {
     background: rgba(244, 67, 54, 0.15);
-    color: #b71c1c;
+    color: var(--danger-dark);
 }
 .status-code.info {
     background: rgba(33, 150, 243, 0.15);
-    color: #0d47a1;
+    color: var(--info-dark);
 }
 
 /* V3.7.25：原 .loading-state / .spinner / @keyframes spin 已随四处表格 loading 一并移除
@@ -1029,7 +1028,7 @@
 .empty-state {
     text-align: center;
     padding: 40px 20px;
-    color: var(--acc-text-soft, #5d7f6a);
+    color: var(--acc-text-soft);
     font-size: 13px;
 }
 
@@ -1050,7 +1049,7 @@
     border-radius: 6px;
     cursor: pointer;
     font-weight: 500;
-    color: var(--acc-text-strong, #214a31);
+    color: var(--acc-text-strong);
 
     transition: background 0.2s ease, border-radius 0.2s ease, color 0.2s ease, font-weight 0.2s ease, padding 0.2s ease;
 }
@@ -1067,7 +1066,7 @@
 }
 
 .page-info {
-    color: var(--acc-text-main, #2c5f3e);
+    color: var(--acc-text-main);
     font-size: 13px;
     font-weight: 500;
 }
@@ -1109,7 +1108,7 @@
 .quota-header h3 {
     margin: 0;
     font-size: 15px;
-    color: var(--acc-text-strong, #214a31);
+    color: var(--acc-text-strong);
 }
 
 .quota-body {
@@ -1126,7 +1125,7 @@
 }
 
 .quota-item label {
-    color: var(--acc-text-soft, #5d7f6a);
+    color: var(--acc-text-soft);
     font-size: 13px;
 }
 
@@ -1138,10 +1137,10 @@
 
 .quota-note {
     background: rgba(255, 243, 224, 0.6);
-    border-left: 4px solid #ffb300;
+    border-left: 4px solid var(--warning);
     padding: 12px 16px;
     border-radius: 8px;
-    color: #5d4d23;
+    color: var(--warning-dark);
     font-size: 13px;
     line-height: 1.5;
     overflow-wrap: anywhere;
@@ -1151,7 +1150,7 @@
 }
 
 .quota-note svg {
-    color: var(--info, #ffb300);
+    color: var(--info);
     flex-shrink: 0;
     margin-top: 2px;
 }
@@ -1185,7 +1184,7 @@
     gap: 6px;
     font-size: 14px;
     font-weight: 500;
-    color: var(--acc-text-default, #2d5a3a);
+    color: var(--acc-text-main, var(--text-brand));
 }
 
 /* 配额输入框：本组件为 scoped，`ApiKeysManagementPanel` 里的 .key-input 不会作用到这里，
@@ -1380,7 +1379,7 @@
 }
 
 .btn-cancel {
-    background: var(--border-light, #e0e0e0);
+    background: var(--border-light);
     color: var(--text-primary, #333);
     border: none;
     padding: 8px 20px;
@@ -1392,6 +1391,6 @@
 }
 
 .btn-cancel:hover {
-    background: #bdbdbd;
+    background: var(--text-disabled);
 }
 </style>

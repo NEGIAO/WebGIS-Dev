@@ -1,3 +1,5 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import UiTabs from '@common/ui/UiTabs.vue';
 /**
  * 功能名称：底图下载面板
  * 日    期：2026/11/13（范式化改造）
@@ -34,7 +36,9 @@ const INITIAL_SECONDS = 1800;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'MapDownloader',
-	components: { ExtentPicker, MyDownloadTasks },
+	components: {
+        ThemedSelect,
+        UiTabs, ExtentPicker, MyDownloadTasks },
 	props: propDefine,
 	emits: ['close'],
 	setup(props, ctx) {

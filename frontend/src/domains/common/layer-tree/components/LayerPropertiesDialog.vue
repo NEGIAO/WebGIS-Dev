@@ -177,39 +177,10 @@
                     <span class="lp-crs-tip">判定有误时改这里，按原始数值重新投影</span>
                 </div>
                 <div class="lp-crs-body">
-                    <select
+                    <ThemedSelect
                         v-model="crsDraft"
                         class="lp-crs-select"
-                    >
-                        <option value="">预置坐标系…</option>
-                        <optgroup label="常用">
-                            <option
-                                v-for="preset in BASIC_CRS_PRESETS"
-                                :key="preset.code"
-                                :value="preset.code"
-                            >
-                                {{ preset.label }} · {{ preset.code.slice(5) }}
-                            </option>
-                        </optgroup>
-                        <optgroup label="CGCS2000 三度带">
-                            <option
-                                v-for="preset in cgcsPresets"
-                                :key="preset.code"
-                                :value="preset.code"
-                            >
-                                {{ preset.hint }} · {{ preset.code.slice(5) }}
-                            </option>
-                        </optgroup>
-                        <optgroup label="UTM">
-                            <option
-                                v-for="preset in utmPresets"
-                                :key="preset.code"
-                                :value="preset.code"
-                            >
-                                {{ preset.hint }} · {{ preset.code.slice(5) }}
-                            </option>
-                        </optgroup>
-                    </select>
+                     :options="[{ value: '', label: '预置坐标系…' }, ...BASIC_CRS_PRESETS.map((preset: any) => ({ value: preset.code, label: `${preset.label} · ${preset.code.slice(5)}`, group: '常用' })), ...cgcsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'CGCS2000 三度带' })), ...utmPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'UTM' }))]" searchable />
                     <input
                         v-model="crsCustom"
                         class="lp-crs-input"
@@ -257,8 +228,8 @@
     flex-shrink: 0;
     padding: 15px 16px;
     overflow: hidden;
-    background: linear-gradient(140deg, var(--brand-primary, #4caf50) 0%, var(--brand-primary-dark, #2e7d32) 100%);
-    color: #ffffff;
+    background: linear-gradient(140deg, var(--brand-primary) 0%, var(--brand-primary-dark) 100%);
+    color: var(--text-on-brand);
 }
 
 .lp-header::after {
@@ -276,7 +247,7 @@
 
 .lp-header > * {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
 }
 
 .lp-header-icon {
@@ -322,7 +293,7 @@
     width: 28px;
     height: 28px;
     padding: 0;
-    color: #ffffff;
+    color: var(--text-on-brand);
     background: rgba(255, 255, 255, 0.12);
     border: none;
     border-radius: var(--radius-full, 50%);
@@ -348,7 +319,7 @@
     font-size: 15px;
     font-weight: 600;
     line-height: 1.4;
-    color: var(--text-brand-dark, #2c4638);
+    color: var(--text-brand-dark);
     word-break: break-all;
 }
 
@@ -366,9 +337,9 @@
     padding: 3px 9px;
     font-size: var(--fs-xs, 11px);
     line-height: 1.4;
-    color: var(--text-brand, #397d39);
-    background: var(--bg-brand-light, #e8f5e9);
-    border: 1px solid var(--border-brand-light, #c8e6c9);
+    color: var(--text-brand);
+    background: var(--bg-brand-light);
+    border: 1px solid var(--border-brand-light);
     border-radius: 999px;
 }
 
@@ -390,8 +361,8 @@
     gap: 5px;
     min-width: 0;
     padding: 10px;
-    background: var(--toc-hint-bg, #f5f8f5);
-    border: 1px solid var(--toc-hint-border, #edf2ed);
+    background: var(--toc-hint-bg);
+    border: 1px solid var(--toc-hint-border);
     border-radius: var(--panel-radius-sm, 8px);
 }
 
@@ -413,7 +384,7 @@
     font-size: 16px;
     font-weight: 650;
     line-height: 1.2;
-    color: var(--text-brand-dark, #2c4638);
+    color: var(--text-brand-dark);
     font-variant-numeric: tabular-nums;
 }
 
@@ -436,22 +407,22 @@
 }
 
 .lp-badge.is-on {
-    color: #1b7f3b;
-    background: #e7f6ec;
+    color: var(--brand-primary-dark);
+    background: var(--bg-brand-light);
 }
 
 .lp-badge.is-on .lp-dot {
-    background: #22a34f;
+    background: var(--brand-primary);
     box-shadow: 0 0 0 3px rgba(34, 163, 79, 0.15);
 }
 
 .lp-badge.is-off {
-    color: #7d827d;
-    background: #f0f1f0;
+    color: var(--text-muted);
+    background: var(--bg-secondary);
 }
 
 .lp-badge.is-off .lp-dot {
-    background: #b3b8b3;
+    background: var(--text-disabled);
 }
 
 .lp-opbar {
@@ -465,7 +436,7 @@
 .lp-opbar i {
     display: block;
     height: 100%;
-    background: var(--brand-gradient, linear-gradient(135deg, #5ec773 0%, #35a44f 100%));
+    background: var(--brand-gradient, linear-gradient(135deg, var(--brand-primary-light) 0%, var(--brand-primary-dark) 100%));
     border-radius: 2px;
     transition: width var(--toc-transition-normal, 0.16s) ease-out;
 }
@@ -473,7 +444,7 @@
 /* 明细区 */
 .lp-details {
     overflow: hidden;
-    border: 1px solid var(--toc-hint-border, #edf2ed);
+    border: 1px solid var(--toc-hint-border);
     border-radius: var(--panel-radius-sm, 8px);
 }
 
@@ -486,7 +457,7 @@
 }
 
 .lp-row + .lp-row {
-    border-top: 1px dashed var(--toc-table-separator, #f0f4f1);
+    border-top: 1px dashed var(--toc-table-separator);
 }
 
 .lp-row:nth-child(even) {
@@ -506,7 +477,7 @@
 .lp-val {
     min-width: 0;
     font-size: var(--fs-sm, 12px);
-    color: var(--text-brand-dark, #2c4638);
+    color: var(--text-brand-dark);
     text-align: right;
     word-break: break-all;
 }
@@ -536,8 +507,8 @@
 .lp-crs {
     margin-top: 10px;
     padding: 10px;
-    background: var(--toc-hint-bg, #f5f8f5);
-    border: 1px solid var(--toc-hint-border, #edf2ed);
+    background: var(--toc-hint-bg);
+    border: 1px solid var(--toc-hint-border);
     border-radius: var(--panel-radius-sm, 8px);
 }
 
@@ -574,23 +545,31 @@
     gap: 6px;
 }
 
-.lp-crs-select,
+.lp-crs-select {
+    flex: 1 1 150px;
+    min-width: 0;
+}
+
+.lp-crs-select :deep(.themed-select-trigger) {
+    height: 32px;
+    min-height: 32px;
+    padding: 0 8px;
+    font-size: 12px;
+    color: var(--text-primary, #333);
+    background: var(--bg-primary);
+    border: 1px solid var(--toc-hint-border);
+    border-radius: 6px;
+}
+
 .lp-crs-input {
     min-width: 0;
     height: 32px;
     padding: 0 8px;
     font-size: 12px;
     color: var(--text-primary, #333);
-    background: #fff;
-    border: 1px solid var(--toc-hint-border, #e2e8e2);
+    background: var(--bg-primary);
+    border: 1px solid var(--toc-hint-border);
     border-radius: 6px;
-}
-
-.lp-crs-select {
-    flex: 1 1 150px;
-}
-
-.lp-crs-input {
     flex: 0 1 150px;
 }
 
@@ -601,7 +580,7 @@
     font-size: 12px;
     font-weight: 600;
     color: #fff;
-    background: var(--brand-primary, #4caf50);
+    background: var(--brand-primary);
     border: none;
     border-radius: 6px;
     cursor: pointer;
@@ -621,7 +600,11 @@
 
 /* 触屏：控件抬高到 40px，与上传区选择器一致 */
 @media (pointer: coarse) {
-    .lp-crs-select,
+    .lp-crs-select :deep(.themed-select-trigger) {
+        height: auto;
+        min-height: 40px;
+    }
+
     .lp-crs-input,
     .lp-crs-apply {
         height: 40px;

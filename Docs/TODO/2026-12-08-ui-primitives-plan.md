@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-08 15:05
 - **任务等级**：L3（跨模块重构 + 新增架构层）
-- **状态**：**🟢 P0 已实施**（P1–P3 待排期）；整批改动归并为 **V3.7.24**
+- **状态**：**🔵 实施中**（P0 已于 V3.7.24 实施；P1/P2 已于 V3.7.30 实施，待桌面/触屏验收；P3 令牌与图形分类迁移继续分批推进）
 - **批准依据**：用户在当前会话明确指令「帮我全部执行吧，首先列一个 todo 的详细计划方案，按照规范进行」；本文件为该指令对应的方案文档（§3 阶段二要求），批准范围＝本文件所列 P0–P3。
 - **关联**：[Force_command](../Force_command.md) · [dev-conventions](../Guide/dev-conventions.md) · [frontend-structure](../Guide/frontend-structure.md)
 
@@ -126,7 +126,7 @@ sequenceDiagram
 | **P0** | 行为 hook ×4、`UiDialog`、`confirm()` + 宿主、门禁脚本；迁移 6 处确认框 + `LayerPropertiesDialog` | 见下「五、文件清单」 | 本次实施 |
 | **P1** | `UiPopover` / `UiMenu`（锚点定位 + roving tabindex）；迁移 `LayerControlPanel` 右键菜单、`TopBar` 下拉 | 2 组件 + 2 处迁移 | 待排期 |
 | **P2** | `ThemedSelect` 升级为通用 Combobox（多选/搜索/禁用项）；`UiTabs`、`UiEmpty`；原生 `<select>` 27 → 0 | 3 组件 + 13 文件 | 待排期 |
-| **P3** | 令牌收敛：`z-index` 魔数 90 → 令牌、硬编码色 768 → 令牌、内联 `<svg>` 66 → Lucide（按模块分批） | 分批 diff | 待排期 |
+| **P3** | 令牌收敛：`z-index` 魔数 90 → 令牌、硬编码色 768 → 令牌、内联 `<svg>` 66 → Lucide（按模块分批） | 分批 diff | 本批部分实施，余项分类推进 |
 
 ### P0 详细步骤
 
@@ -176,6 +176,13 @@ sequenceDiagram
 ---
 
 ## 七、风险与边界
+
+### 2026-12-12 当前进度（优先于原始批次表）
+
+- P1：已新增 useAnchoredPosition、UiPopover、UiMenu，并接入 TopBar 与图层菜单；已修复未选中时向上键边界、嵌套 Teleport 菜单关闭和默认弹层高度截断。
+- P2：ThemedSelect 已支持多选、搜索、分组、禁用项和键盘操作；已新增 UiTabs、UiEmpty，并完成现存 19 处原生选择器迁移，当前原生 select 为 0。
+- P3：本批分类迁移后，数值 z-index 82→0、内联 SVG 61→58、十六进制色值 975→841，原生 select 保持 0；四个业务面板迁移状态色，三个通用 SVG 改 Lucide。全屏账号面板降至 1800/1801，选择弹层 2400 低于 toast 9999；层级关系有回归。剩余颜色与专用图形需按模块分类，未宣称全部清零；门禁已收紧至当前值。
+- 自动化行为/定位测试与类型、lint、构建结果见 2026-12-12 遗留收口日志；真实键盘焦点、读屏与触屏表现仍须实机复核。
 
 1. **L3 方案已由用户指令批准**，但 P1–P3 涉及 27 个 select 与 90 处 z-index，必须分批并逐批实机复验，不在单次会话内强行清空。
 2. **`LayerPropertiesDialog` 迁移**保留原头部渐变与全部内容结构，只换外壳；若视觉有 1–2px 偏差，以实机截图为准回退外壳参数。

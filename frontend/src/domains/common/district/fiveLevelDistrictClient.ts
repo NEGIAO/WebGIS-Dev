@@ -39,6 +39,7 @@ async function getEnvelope<T, E extends DistrictEnvelope<T> = DistrictEnvelope<T
     path: string,
     params: Record<string, string | number | undefined>,
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    signal?: AbortSignal,
 ): Promise<E> {
     // 基址允许是绝对地址（生产）或站内相对路径（本地反代）；相对路径需 origin 兜底
     const url = new URL(`${DISTRICT_FIVE_LEVEL_BASE_URL}${path}`, window.location.origin);
@@ -48,7 +49,7 @@ async function getEnvelope<T, E extends DistrictEnvelope<T> = DistrictEnvelope<T
     });
 
     const response = await fetch(url.toString(), {
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs),
         referrerPolicy: 'no-referrer',
     });
     if (!response.ok) {
@@ -142,10 +143,10 @@ export async function fetchDistrictGeoJson(
  * @param keyword 地名或编码
  * @returns 搜索结果（最多 100 条）
  */
-export async function searchDistricts(keyword: string): Promise<DistrictSearchItem[]> {
+export async function searchDistricts(keyword: string, signal?: AbortSignal): Promise<DistrictSearchItem[]> {
     const value = String(keyword || '').trim();
     if (!value) return [];
-    const payload = await getEnvelope<DistrictSearchItem[]>('/search', { keyword: value });
+    const payload = await getEnvelope<DistrictSearchItem[]>('/search', { keyword: value }, DEFAULT_TIMEOUT_MS, signal);
     return Array.isArray(payload.data) ? payload.data : [];
 }
 
@@ -160,8 +161,9 @@ export async function queryDistrictByPoint(
     lng: number,
     lat: number,
     year = DEFAULT_DISTRICT_YEAR,
+    signal?: AbortSignal,
 ): Promise<DistrictPointResult> {
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) throw new Error('坐标必须是有效数字');
-    const payload = await getEnvelope<DistrictPointResult>('/point', { lng, lat, year });
+    const payload = await getEnvelope<DistrictPointResult>('/point', { lng, lat, year }, DEFAULT_TIMEOUT_MS, signal);
     return payload.data;
 }

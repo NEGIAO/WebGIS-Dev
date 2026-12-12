@@ -207,7 +207,7 @@ export function detectLayers(body: Uint8Array) {
  * @param {number} tx 瓦片 x
  * @param {number} ty 瓦片 y
  * @param {number} tz 级别
- * @returns {Array<object>} records[{layer,type,paths,props,partial,tx,ty,zoom,geomKind}]（tdtVectorTopology 输入契约）
+ * @returns {Array<object>} records[{layer,type,paths,props,rawProps?,partial,tx,ty,zoom,geomKind}]（tdtVectorTopology 输入契约）
  */
 export function decodeTdtVectorTile(buf: ArrayBuffer | Uint8Array, tx: number, ty: number, tz: number) {
     const raw = buf instanceof Uint8Array ? buf.slice() : new Uint8Array(buf);
@@ -226,12 +226,15 @@ export function decodeTdtVectorTile(buf: ArrayBuffer | Uint8Array, tx: number, t
             const props = source === 'standard'
                 ? featureProperties({ keys: L.keys, values: L.values }, f)
                 : { ...(f.props || {}) };
+            // CE 数字化会改写/移除度量键；在之前保留原值供拓扑输出，不影响旧 props 契约。
+            const rawProps = L.name === 'CE' ? { ...props } : undefined;
             if (L.name === 'CE') coerceCeProps(props);
             out.push({
                 layer: L.name,
                 type: f.type,
                 paths,
                 props,
+                ...(rawProps ? { rawProps } : {}),
                 partial: !!f.partial,
                 tx,
                 ty,

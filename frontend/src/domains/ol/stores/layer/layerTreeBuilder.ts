@@ -11,6 +11,7 @@ import {
     getLayerPoiId,
     resolveLayerCapabilities,
     hasAttributeFeatures,
+    isImageryOrTileLayer,
     isRasterLayer,
     canToggleLabel,
     isLabelGroupCapable,
@@ -404,6 +405,7 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
          * 多值/区间规格会被判成非法 → 菜单输入框恒为空，看起来像「没设置过」。
          */
         nodataValue: String(standardItem?.metadata?.nodataValue ?? '').trim() || null,
+        rasterExtentVisible: standardItem?.metadata?.rasterExtentVisible === true,
         rasterBandCount: Number(standardItem?.metadata?.rasterBandCount) || 0,
         actions: {
             attribute: capabilities.attribute !== false && hasAttributeFeatures(layer),
@@ -439,6 +441,8 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
             zoom: capabilities.zoom !== false,
             // 栅格背景透明：仅栅格图层开放（矢量无 NoData 语义）
             nodata: isRasterLayer(layer),
+            // 影像/瓦片边框：支持计算并绘制数据外包矩形
+            rasterExtent: isImageryOrTileLayer(layer),
             // 导入到 3D：非栅格图层开放（经 GeoJSON 序列化投递 Cesium，自带属性与拔高）
             importTo3D: !isRasterLayer(layer),
             remove: capabilities.remove !== false,

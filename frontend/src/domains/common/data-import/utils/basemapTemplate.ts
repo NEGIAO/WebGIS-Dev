@@ -9,6 +9,7 @@ export interface DownloadablePreset {
     id: string;
     label: string;
     template: string;
+    maxZoom?: number;
     downloadable: boolean;
     isCustom: boolean;
 }
@@ -38,22 +39,43 @@ export function extractTileTemplate(source: any): string {
 }
 
 /**
+ * 按预设 id 解析出可下载的瓦片模板与最大有效缩放层级。
+ * @param presetId 底图预设 id
+ * @param layerConfigMap 图层配置索引（id → 配置）
+ */
+export function resolvePresetSourceInfo(
+    presetId: string,
+    layerConfigMap: Map<string, any>,
+): { template: string; maxZoom?: number } {
+    for (const layerId of resolvePresetLayerIds(presetId)) {
+        const config = layerConfigMap.get(layerId);
+        if (!config || config.zBand === 'label') continue;
+        try {
+            const source = config.createSource?.();
+            const template = extractTileTemplate(source);
+            if (template) {
+                const rawMaxZoom = typeof config.maxZoom === 'number'
+                    ? config.maxZoom
+                    : source?.getTileGrid?.()?.getMaxZoom?.();
+                const maxZoom = typeof rawMaxZoom === 'number' && Number.isFinite(rawMaxZoom) && rawMaxZoom >= 1 && rawMaxZoom <= 22
+                    ? Math.floor(rawMaxZoom)
+                    : undefined;
+                return { template, maxZoom };
+            }
+        } catch {
+            continue;
+        }
+    }
+    return { template: '' };
+}
+
+/**
  * 按预设 id 解析出可下载的瓦片模板。
  * @param presetId 底图预设 id
  * @param layerConfigMap 图层配置索引（id → 配置）
  */
 export function resolvePresetTemplate(presetId: string, layerConfigMap: Map<string, any>): string {
-    for (const layerId of resolvePresetLayerIds(presetId)) {
-        const config = layerConfigMap.get(layerId);
-        if (!config || config.zBand === 'label') continue;
-        try {
-            const template = extractTileTemplate(config.createSource?.());
-            if (template) return template;
-        } catch {
-            continue;
-        }
-    }
-    return '';
+    return resolvePresetSourceInfo(presetId, layerConfigMap).template;
 }
 
 /**
@@ -64,11 +86,14 @@ export function listDownloadablePresets(layerConfigMap: Map<string, any>): Downl
     return (BASEMAP_OPTIONS as any[])
         .map((option) => {
             const isCustom = option.value === 'custom';
-            const template = isCustom ? '' : resolvePresetTemplate(option.value, layerConfigMap);
+            const { template, maxZoom } = isCustom
+                ? { template: '', maxZoom: undefined }
+                : resolvePresetSourceInfo(option.value, layerConfigMap);
             return {
                 id: String(option.value),
                 label: String(option.label),
                 template,
+                ...(maxZoom !== undefined ? { maxZoom } : {}),
                 downloadable: isCustom || Boolean(template),
                 isCustom,
             };

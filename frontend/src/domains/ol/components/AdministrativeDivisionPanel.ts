@@ -1,11 +1,19 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * AdministrativeDivisionPanel.vue 实例逻辑（行政区划面板）
  */
-import { computed, defineComponent, ref, watch, type ComputedRef, type Ref } from 'vue';
+import { computed, defineComponent, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { Globe, Search, X } from '@lucide/vue';
 import { useTOCStore } from '@/stores';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
+import { districtLevelOf, queryDistrictByPoint, searchDistricts } from '@common/district/fiveLevelDistrictClient';
+import type { DistrictSearchItem } from '@common/district/fiveLevelDistrictTypes';
 import { DISTRICT_YEAR_OPTIONS } from '@common/district/fiveLevelDistrictTypes';
+import {
+    createDebouncedDistrictSearch,
+    parseDistrictCoordinateQuery,
+    type DistrictSearchState,
+} from './administrativeDivisionSearch';
 import AdministrativeDivisionTreeNode from './AdministrativeDivisionTreeNode.vue';
 
 export class Instance {
@@ -18,6 +26,10 @@ export class Instance {
     public filteredTreeData: ComputedRef<any[]>;
     public matchedNodeCount: ComputedRef<number>;
     public autoExpand: ComputedRef<boolean>;
+    public remoteSearchResults: Ref<DistrictSearchItem[]>;
+    public remoteSearchLoading: Ref<boolean>;
+    public remoteSearchError: Ref<string>;
+    public isRemoteSearch: ComputedRef<boolean>;
     public years: readonly string[];
 
     constructor(props: any, emit: any) {
@@ -28,15 +40,59 @@ export class Instance {
 
         this.searchKeyword = ref('');
         this.selectedAdcode = ref('');
+        this.remoteSearchResults = ref([]);
+        this.remoteSearchLoading = ref(false);
+        this.remoteSearchError = ref('');
+
+        const remoteSearch = createDebouncedDistrictSearch(
+            async (keyword, signal) => {
+                const coordinate = parseDistrictCoordinateQuery(keyword);
+                if (!coordinate) return searchDistricts(keyword, signal);
+
+                const result = await queryDistrictByPoint(
+                    coordinate.lng,
+                    coordinate.lat,
+                    String(this.tocStore.districtYear),
+                    signal,
+                );
+                return [
+                    {
+                        name: result.name || result.code,
+                        code: result.code,
+                        level: districtLevelOf(result.code) || 'district',
+                        provinceName: '',
+                        cityName: '',
+                        countyName: '',
+                        townName: '',
+                    },
+                ];
+            },
+            (state: DistrictSearchState<DistrictSearchItem>) => {
+                this.remoteSearchResults.value = state.results;
+                this.remoteSearchLoading.value = state.loading;
+                this.remoteSearchError.value = state.error;
+            },
+        );
 
         this.keywordLower = computed(() =>
             String(this.searchKeyword.value || '')
                 .trim()
                 .toLowerCase(),
         );
+        this.isRemoteSearch = computed(() => this.keywordLower.value.length >= 2);
         this.filteredTreeData = computed(() => this.filterTreeNodes(this.tocStore.districtTree, this.keywordLower.value));
-        this.matchedNodeCount = computed(() => this.countTreeNodes(this.filteredTreeData.value));
+        this.matchedNodeCount = computed(() =>
+            this.isRemoteSearch.value
+                ? this.remoteSearchResults.value.length
+                : this.countTreeNodes(this.filteredTreeData.value),
+        );
         this.autoExpand = computed(() => this.keywordLower.value.length > 0);
+
+        watch(
+            () => this.keywordLower.value,
+            (keyword) => remoteSearch.schedule(keyword),
+        );
+        onBeforeUnmount(() => remoteSearch.cancel());
 
         watch(
             () => props.visible,
@@ -52,6 +108,8 @@ export class Instance {
             () => this.tocStore.districtYear,
             () => {
                 void this.tocStore.loadDistrictTree(ASSET_BASE_URL, true);
+                const keyword = this.keywordLower.value;
+                if (parseDistrictCoordinateQuery(keyword)) remoteSearch.schedule(keyword);
             },
         );
     }
@@ -101,11 +159,27 @@ export class Instance {
             value: adcode,
         });
     };
+
+    /** 按结果编码显示区划层级，避免上游层级字段命名不一致。 */
+    public getDistrictResultLevel = (item: DistrictSearchItem): string => ({ province: '省', city: '市', county: '县区', town: '乡镇', village: '村' }[districtLevelOf(item.code) || 'county']);
+
+    /** 格式化服务端搜索结果的层级路径，空层级自动略过。 */
+    public getDistrictResultPath = (item: DistrictSearchItem): string =>
+        [item.provinceName, item.cityName, item.countyName, item.townName]
+            .map((part) => String(part || '').trim())
+            .filter(Boolean)
+            .join(' / ');
+
+    /** 服务端结果复用树节点相同的地图定位事件。 */
+    public handleRemoteResultSelect = (item: DistrictSearchItem) => {
+        this.handleNodeSelect({ label: item.name, value: item.code });
+    };
 }
 
 export default defineComponent({
     name: 'AdministrativeDivisionPanel',
     components: {
+        ThemedSelect,
         Globe,
         // eslint-disable-next-line vue/no-reserved-component-names
         Search,

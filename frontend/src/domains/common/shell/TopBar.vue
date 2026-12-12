@@ -35,12 +35,8 @@
                     </span>
                     <span class="btn-text">{{ t('topbar.menu') }}</span>
                 </button>
-                <div
-                    v-if="showToolMenu"
-                    class="floating-menu tools-menu"
-                    role="dialog"
-                    :aria-label="t('topbar.featureMenu')"
-                >
+                <UiPopover v-model:open="showToolMenu" :anchor="menuHostRef" placement="bottom-end" class="floating-menu tools-menu" :aria-label="t('topbar.featureMenu')">
+                    <UiMenu :active="showToolMenu" :initial-focus="false" selector=".menu-body button:not(:disabled)" :aria-label="t('topbar.featureMenu')">
                     <div class="menu-header">
                         <span class="menu-header-title">{{ t('topbar.featureMenu') }}</span>
                         <button
@@ -186,7 +182,9 @@
                             {{ t('topbar.soup') }}
                         </button>
                     </div>
-                </div>
+
+                    </UiMenu>
+                </UiPopover>
             </div>
 
             <button
@@ -265,10 +263,8 @@
                     </span>
                     <span class="btn-text">{{ t('topbar.magicEffects') }}</span>
                 </button>
-                <div
-                    v-if="showMagicMenu"
-                    class="floating-menu magic-menu"
-                >
+                <UiPopover v-model:open="showMagicMenu" :anchor="magicMenuHostRef" placement="bottom-end" class="floating-menu magic-menu" :aria-label="t('topbar.magicEffects')">
+                    <UiMenu :active="showMagicMenu" :initial-focus="false" selector=".menu-body button:not(:disabled)" :aria-label="t('topbar.magicEffects')">
                     <div class="menu-header">
                         <span class="menu-header-title">{{ t('topbar.magicEffects') }}</span>
                     </div>
@@ -349,7 +345,9 @@
                             {{ t('topbar.closeEffects') }}
                         </button>
                     </div>
-                </div>
+
+                    </UiMenu>
+                </UiPopover>
             </div>
         </div>
     </div>
@@ -590,15 +588,13 @@
 /* ===================================================== */
 
 .floating-menu {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 12px);
+    position: fixed;
     background: rgba(255, 255, 255, 0.96);
     border-radius: 12px;
     border: 1px solid rgba(229, 236, 230, 0.6);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    overflow: hidden;
+    overflow-y: auto;
     z-index: var(--z-modal-high);
     box-sizing: border-box;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);

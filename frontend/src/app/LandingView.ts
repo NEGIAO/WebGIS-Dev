@@ -46,6 +46,7 @@ import {
 	Route,
 	Send,
 	ShieldCheck,
+	Sparkles,
 	Star,
 	UserRound,
 	Wrench,
@@ -81,8 +82,8 @@ const VISITOR_LABEL_KEYS: Record<string, string> = {
 
 /** 核心功能卡片：图标 + i18n key，避免 12 段近似模板重复 */
 const FEATURES = Object.freeze([
-	// hero = 桌面 3 列网格里的主卡：跨 2 列 2 行，让 11 张等宽卡出现主次
-	{ key: 'feature1', icon: Globe, hero: true },
+	// hero = 桌面 3 列网格里的主卡：跨 2 列 2 行，首尾各一张主卡与环绕小卡形成呼应
+	{ key: 'feature1', icon: Globe, hero: true, previewKey: 'main' as const },
 	{ key: 'feature2', icon: Layers },
 	{ key: 'feature3', icon: FileUp },
 	{ key: 'feature4', icon: ChartArea },
@@ -91,9 +92,9 @@ const FEATURES = Object.freeze([
 	{ key: 'feature7', icon: Bot },
 	{ key: 'feature8', icon: ShieldCheck },
 	{ key: 'feature9', icon: Wrench },
+	{ key: 'feature12', icon: Sparkles, hero: true, previewKey: 'georef' as const },
 	{ key: 'feature10', icon: Building2 },
 	{ key: 'feature11', icon: Crosshair },
-	{ key: 'feature12', icon: Grid2X2 },
 ]);
 
 /** Hero 统计条：可量化项（num 非空）进入视口时从 0 滚到目标值 */
@@ -179,6 +180,7 @@ export class Instance {
 	// ── 品牌资源 ──
 	public logoUrl = '';
 	public previewUrl = '';
+	public georefPreviewUrl = '';
 	/** 响应式预览图候选集：540w（1x，容器上限 540px）/ 800w（≈1.5x，兼顾 2x 屏清晰度与体积） */
 	public previewSrcset = '';
 	/** 51.la 完整统计报表（公开只读分享页，footer 第 4 枚快捷入口） */
@@ -262,6 +264,7 @@ export class Instance {
 		// 原图 1996×1156 / 95KB，实际最大显示 540px —— 按显示尺寸出两档（24KB / 45KB），
 		// Lighthouse「Improve image delivery」实测可省 70KB+；旧的全尺寸文件保留未引用）
 		this.previewUrl = `${normalizedBase}images/preview-540.webp`;
+		this.georefPreviewUrl = `${normalizedBase}images/georef-ai-preview.jpg`;
 		this.previewSrcset = `${normalizedBase}images/preview-540.webp 540w, ${normalizedBase}images/preview-800.webp 800w`;
 		this.hfLogoUrl = `${normalizedBase}images/hf-logo.svg`;
 		// URL 不进自定义属性：品牌徽牌 mask-image 走行内样式，轨道环纹样走文档级 <style> 注入

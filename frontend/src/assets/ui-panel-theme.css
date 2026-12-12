@@ -91,7 +91,7 @@
 
 .ui-panel-header > * {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
 }
 
 /* ── 主信息区：头像 + 名称/副标题/徽章 ── */

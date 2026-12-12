@@ -1,3 +1,4 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：TOC 图层树宿主面板
  * 日    期：2026/11/13（范式化改造）
@@ -17,9 +18,9 @@ import {
 	type Ref,
 	type SetupContext,
 } from 'vue';
-import { defineResilientAsync } from '@common/utils/defineResilientAsync';
+import { createRegisteredDomainPanel } from '@common/shell/domainPanelRegistry';
 import type { useSharedResourceLoader } from '@common/data-import/useSharedResourceLoader';
-import {
+import { Upload, Share2,
 	AlertTriangle,
 	CircleDot,
 	Crosshair,
@@ -58,8 +59,8 @@ import LayerPanel from '@common/layer-tree/components/LayerPanel.vue';
 import SharedResourceTreeItem from '@common/layer-tree/components/SharedResourceTreeItem.vue';
 import AmapAoiInjectDialog from '@common/layer-tree/components/AmapAoiInjectDialog.vue';
 import LayerPropertiesDialog from '@common/layer-tree/components/LayerPropertiesDialog.vue';
-// 异步加载：下载器仅切到 download 标签页时才需要，不随 TOC 首次渲染加载
-const MapDownloader = defineResilientAsync(() => import('@ol/components/MapDownloader.vue'), { label: '底图下载面板加载失败，请检查网络后重试', minHeight: 240 });
+// 异步加载：下载器仅切到 download 标签页时才需要，loader 由应用组合根按依赖倒置注入
+const MapDownloader = createRegisteredDomainPanel('map-downloader', { label: '底图下载面板加载失败，请检查网络后重试', minHeight: 240 });
 import { useGeocoding } from '../composables/useGeocoding';
 import { useFileUpload, MAX_FILE_SIZE_MB } from '../composables/useFileUpload';
 import { BASIC_CRS_PRESETS, listCgcs2000Presets, listUtmPresets } from '@common/data-import/crs/crsPresets';
@@ -75,6 +76,7 @@ type EmitsType = (
 	| 'toggle-layer-visibility'
 	| 'change-layer-opacity'
 	| 'set-layer-nodata'
+	| 'toggle-raster-extent'
 	| 'zoom-layer'
 	| 'view-layer'
 	| 'remove-layer'
@@ -119,6 +121,8 @@ const TAB_VALUES = ['layers', 'draw', 'style', 'download'];
 export default defineComponent({
 	name: 'TOCPanel',
 	components: {
+        Upload, Share2,
+        ThemedSelect,
 		AlertTriangle,
 		AmapAoiInjectDialog,
 		Crosshair,
@@ -150,6 +154,7 @@ export default defineComponent({
 		'toggle-layer-visibility',
 		'change-layer-opacity',
 		'set-layer-nodata',
+		'toggle-raster-extent',
 		'zoom-layer',
 		'view-layer',
 		'remove-layer',

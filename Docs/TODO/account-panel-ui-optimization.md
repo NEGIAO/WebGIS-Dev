@@ -1,6 +1,13 @@
 # 账号中心浮层面板 UI 优化（FloatingAccountPanel）
 
-> **状态**：✅ 已实施（V3.4.55 · 2026-07-26，原记 V3.4.53 经 07-27 对账顺延；日志 `Docs/LLM_record/26-07/2026-07-26/2026-07-26-account-panel-height-fix.md`），待实机验收（第 4 节清单）· **建议等级**：L2 · **创建**：2026-07-26
+> 状态：🔵 实施中（账号面板代码已于 V3.4.55 实施；仅待本文第 4 节实机验收）
+
+## 2026-12-12 状态核实
+
+既有实施记录已明确代码完成，索引原“2 项已做 / 8 项待做”失效。当前代码坐标为 `domains/common/user/components/FloatingAccountPanel.{vue,ts}` 与 `app/HomeView.vue`。剩余工作是第 4 节桌面/触屏高度、全屏与头部布局验收；验收后归档，不删除历史方案。
+
+> 下文保留起草时设计、路径与测试基线供追溯；其中“待批准/待施工”不代表当前实现状态。当前待办以本节和 [TODO 索引](README.md) 为准。
+
 > 📌 07-27 会话补注：eslint（涉及两文件）+ tsc 已补跑零报错（原沙盒 403 欠账已清）；同面板 V3.4.57 又动过头部（blur-bg 死类清除），实机验收以当前代码为准。
 > 实施偏差三处：全屏 `:deep` 段补 `max-height:none` 豁免（本文遗漏）；移动端 52vh 上界一并移除；头部瘦身经 `:not(.is-fullscreen)` 作用域实现（保全屏零触碰）。实机验收通过后本文件可删除（Cowork 挂载盘禁 rm，需本机执行）。
 > **目标文件**：`frontend/src/components/UserCenter/FloatingAccountPanel.vue`（定位样式在 `views/HomeView.vue` `:deep(.home-account-panel)`）

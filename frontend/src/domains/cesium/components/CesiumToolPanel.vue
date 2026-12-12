@@ -518,21 +518,14 @@
                                         v-if="wmsLayersLoading"
                                         class="wms-layer-loading"
                                     >（枚举中…）</span></label>
-                                    <select
+                                    <ThemedSelect
                                         v-if="!wmsLayersLoading && wmsLayerOptions.length"
                                         v-model="selectedWmsLayer"
                                         class="wms-layer-select"
+                                        :options="wmsLayerOptions.map((option: any) => ({ value: option.name, label: option.label }))"
+                                        searchable
                                         @change="onWmsLayerChange"
-                                    >
-                                        <option
-                                            v-for="option in wmsLayerOptions"
-                                            :key="option.name"
-                                            :value="option.name"
-                                            :title="option.path || option.title"
-                                        >
-                                            {{ option.label }}
-                                        </option>
-                                    </select>
+                                    />
                                 </div>
                             </form>
                         </div>
@@ -655,7 +648,7 @@
                                         <div class="overlay-card-actions">
                                             <!-- 快速定位 (如果有坐标/FlyTo逻辑) -->
                                             <button
-                                                v-if="overlay.hasLocation"
+                                                v-if="typeof overlay.flyTo === 'function'"
                                                 class="overlay-action-btn flyto"
                                                 type="button"
                                                 :title="t('cesium.locateToOverlay')"
@@ -685,7 +678,7 @@
 
                                     <!-- 展开控制区：透明度调节（仅在激活时显示） -->
                                     <div
-                                        v-if="overlay.active"
+                                        v-if="overlay.active && typeof overlay.setOpacity === 'function'"
                                         class="overlay-card-controls"
                                     >
                                         <div class="overlay-control-row">
@@ -857,16 +850,11 @@
                             <span class="remote-service-title">{{ t('cesium.remoteService') }}</span>
                         </div>
                         <div class="remote-service-type-row">
-                            <select
+                            <ThemedSelect
                                 v-model="remoteServiceType"
                                 class="remote-service-type-select"
                                 :aria-label="t('cesium.remoteServiceType')"
-                            >
-                                <option value="ion">{{ t('cesium.types.ion') }}</option>
-                                <option value="i3s">{{ t('cesium.types.i3s') }}</option>
-                                <option value="3dtiles">{{ t('cesium.types.tileset') }}</option>
-                                <option value="glb">{{ t('cesium.types.glb') }}</option>
-                            </select>
+                             :options="[{ value: 'ion', label: t('cesium.types.ion') }, { value: 'i3s', label: t('cesium.types.i3s') }, { value: '3dtiles', label: t('cesium.types.tileset') }, { value: 'glb', label: t('cesium.types.glb') }]" />
                         </div>
                         <form
                             class="remote-service-form"
@@ -1554,7 +1542,7 @@
 .catalog-search-bar {
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1809,18 +1797,23 @@
 
 .wms-layer-select {
     width: 100%;
+    min-width: 0;
+}
+
+.wms-layer-select :deep(.themed-select-trigger) {
     height: 26px;
+    min-height: 26px;
     padding: 0 6px;
     border: 1px solid rgba(var(--ctp-ice-rgb), 0.2);
     border-radius: 6px;
     background: rgba(var(--brand-primary-rgb), 0.05);
     color: inherit;
     font-size: 11px;
-    outline: none;
-    color-scheme: light;
 }
 
-.wms-layer-select:focus {
+.wms-layer-select.open :deep(.themed-select-trigger),
+.wms-layer-select :deep(.themed-select-trigger:hover:not(:disabled)),
+.wms-layer-select :deep(.themed-select-trigger:focus-visible) {
     border-color: rgba(var(--ctp-ice-rgb), 0.55);
 }
 
@@ -1852,54 +1845,31 @@
 }
 
 .remote-service-type-select {
+    flex: 1;
+    min-width: 0;
+}
+
+.remote-service-type-select :deep(.themed-select-trigger) {
     height: 28px;
+    min-height: 28px;
     border: 1px solid rgba(var(--ctp-ice-rgb), 0.2);
     border-radius: 6px;
     background: rgba(var(--ctp-input-bg-rgb), 0.88);
     color: var(--ctp-text);
     padding: 0 8px;
     font-size: 11px;
-    cursor: pointer;
-    flex: 1;
-    color-scheme: light;
 }
 
-/* ===== 下拉 option 弹出层（wms-layer-select / remote-service-type-select 共用） =====
-   面板为暗色身份，浏览器原生下拉默认白底，而 option 文字继承 select 浅色字，
-   会形成「白底白字」不可读；显式接管 option 配色 + color-scheme 暗色化弹层框架。
-   hover/checked 复用面板「深绿选中族」设计语言，底色令牌 --ctp-option-bg 为主题预留位。 */
-.wms-layer-select option,
-.remote-service-type-select option {
-    background: var(--ctp-option-bg);
-    color: var(--ctp-text);
+.remote-service-type-select.open :deep(.themed-select-trigger),
+.remote-service-type-select :deep(.themed-select-trigger:hover:not(:disabled)),
+.remote-service-type-select :deep(.themed-select-trigger:focus-visible) {
+    border-color: rgba(var(--ctp-ice-rgb), 0.55);
 }
 
-.wms-layer-select option:hover,
-.remote-service-type-select option:hover {
-    background: rgba(var(--ctp-active-rgb), 0.92);
-    color: var(--ctp-title);
-}
-
-.wms-layer-select option:checked,
-.remote-service-type-select option:checked {
-    background: rgba(var(--ctp-active-deep-rgb), 0.92);
-    color: var(--ctp-mint-mark);
-    font-weight: 600;
-}
-
-/* 嵌入浅色态（.is-embedded）回退：option 恢复白底深灰字，与亮色面板观感一致；
+/* 嵌入浅色态（.is-embedded）回退：触发按钮恢复浅底深字，与亮色面板观感一致；
    置于暗色规则之后声明，同特异性下靠后者胜出，保证回退生效。 */
-.is-embedded .wms-layer-select,
-.is-embedded .remote-service-type-select {
-    color-scheme: light;
-}
-
-.is-embedded .wms-layer-select option,
-.is-embedded .remote-service-type-select option,
-.is-embedded .wms-layer-select option:hover,
-.is-embedded .remote-service-type-select option:hover,
-.is-embedded .wms-layer-select option:checked,
-.is-embedded .remote-service-type-select option:checked {
+.is-embedded .wms-layer-select :deep(.themed-select-trigger),
+.is-embedded .remote-service-type-select :deep(.themed-select-trigger) {
     background: var(--ctp-white-solid);
     color: var(--ctp-ink-neutral);
 }
@@ -2186,7 +2156,7 @@
 .data-file-input {
     position: absolute;
     inset: 0;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     opacity: 0;
     cursor: pointer;
 }
@@ -2241,7 +2211,7 @@
 }
 
 .sample-menu {
-    z-index: 9999;
+    z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -2428,7 +2398,7 @@
     width: 3px;
     background: var(--brand-primary);
     box-shadow: 0 0 10px rgba(var(--brand-primary-rgb), 0.8);
-    z-index: 2;
+    z-index: var(--z-local-raised);
 }
 
 .module-card.expanded {
@@ -2695,6 +2665,8 @@
     .catalog-search-input { min-height: 40px; font-size: 14px; }
     .section-toggle { min-height: 40px; }
     .option-card { height: 40px; }
+    .wms-layer-select :deep(.themed-select-trigger),
+    .remote-service-type-select :deep(.themed-select-trigger) { height: auto; min-height: 40px; }
     /* V3.7.16：条目徽标（坐标/代理）触屏字号同步放大 */
     .entry-coord-tag, .entry-proxy-tag { font-size: 11px; padding: 2px 7px; }
 }

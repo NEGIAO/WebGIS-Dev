@@ -439,7 +439,7 @@
 
 .panel-header > * {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
 }
 
 /* （V3.4.54 移除 .blur-bg）旧玻璃拟态遗留类 background:transparent 在源序上
@@ -768,7 +768,7 @@
 .account-panel.is-fullscreen {
     border-radius: 0;
     border: none;
-    z-index: 1;
+    z-index: var(--z-local-content);
     transform-origin: center;
 }
 

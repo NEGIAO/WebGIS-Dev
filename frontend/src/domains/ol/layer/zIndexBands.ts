@@ -4,9 +4,9 @@
  * OL 图层 z-index 显示带（SSOT：全仓唯一 zIndex 常量来源）。
  *
  * 分层方案（值越大越在上层）：
- * - 底图瓦片带  0~99    底图影像
+ * - 底图瓦片带  0~49    底图影像（最多 50 个有序槽位）
+ * - 卷帘对比带  50~99   底图带内卷帘对比层
  * - 在线服务带  100~149 WMS/ArcGIS 注册表（容量见 REMOTE_CAPACITY = 50）
- * - 卷帘对比带  120~    底图带内卷帘对比层（沿用历史偏移，见 Z_BASEMAP_SWIPE_OFFSET）
  * - 标注瓦片带  150~199 显式声明 zBand: 'label' 的底图层
  * - 数据几何带  200~599 用户数据**几何**（面/线/点，不含文字）
  * - 数据标注带  700~849 用户数据**文字标注**（与几何分离渲染）
@@ -29,6 +29,7 @@
 /** 各显示带的基准值 */
 export const Z_BAND = {
     BASEMAP: 0,
+    BASEMAP_SWIPE: 50,
     REMOTE_SERVICES: 100,
     DATA: 200,
     LABEL: 150,
@@ -38,12 +39,14 @@ export const Z_BAND = {
 };
 
 /**
- * 底图带内卷帘对比层的起始偏移。
- * ⚠️ 与在线服务带尾部（100~149，见 olRemoteServiceAdapter 的 REMOTE_CAPACITY）
- * 在 120~149 区间重叠，属既有问题；本次仅校正注释未改数值，
- * 处置方案见 Docs/TODO/bugfix-optimization-plan.md。
+ * 卷帘对比层独立带的起始偏移；与底图、在线服务和标注带均不重叠。
  */
-export const Z_BASEMAP_SWIPE_OFFSET = 120;
+export const Z_BASEMAP_SWIPE_OFFSET = Z_BAND.BASEMAP_SWIPE;
+
+/** 底图基础带最大槽数；为卷帘对比层保留 50~99 的独立区间。 */
+export const BASEMAP_CAPACITY = 50;
+/** 卷帘对比带最大槽数；正常情况下左右各一层，仍限制异常组合不越带。 */
+export const BASEMAP_SWIPE_CAPACITY = 50;
 
 /**
  * 按底图列表分配带内 zIndex。
@@ -70,7 +73,7 @@ export function allocateBasemapZIndex(
     });
 
     bands.basemap.forEach((id, index, arr) => {
-        result.set(id, Z_BAND.BASEMAP + (arr.length - 1 - index));
+        result.set(id, Z_BAND.BASEMAP + Math.min(arr.length - 1 - index, BASEMAP_CAPACITY - 1));
     });
     bands.label.forEach((id, index, arr) => {
         result.set(id, Z_BAND.LABEL + (arr.length - 1 - index));

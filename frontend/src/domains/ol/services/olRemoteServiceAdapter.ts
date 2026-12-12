@@ -27,6 +27,7 @@ import {
     useRemoteServices,
     computeLayersParam,
     effectiveSelectedIds,
+    effectiveRemoteSublayerOpacity,
     hasRenderableRemoteServiceContent,
     remoteServiceRecordForSublayer,
     renderSignature,
@@ -104,7 +105,7 @@ function buildSourceForRecord(record: any) {
     const version = String(record.version || '1.1.1');
     const params: { LAYERS: string; STYLES: string; FORMAT: string; TRANSPARENT: string; VERSION: string; CRS?: any; SRS?: any } = {
         LAYERS: selected,
-        STYLES: '',
+        STYLES: String(record.styles || ''),
         FORMAT: String(record.format || 'image/png'),
         TRANSPARENT: 'true',
         VERSION: version,
@@ -315,7 +316,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
 
     /**
      * 同步单条记录的图层集合。
-     * layerMap 值：常规 kind = 单条 Layer；ArcGIS 动态 / WMTS = Layer[]（每勾选子图层一条）。
+     * layerMap 值：常规 kind = 单条 Layer；WMS / ArcGIS 动态 / WMTS = Layer[]（每勾选子图层一条）。
      * 两类拆分服务均需由客户端 zIndex 表达 TOC 叠放次序；签名变化时整组移除重建。
      */
     function syncRecord(record: any, index: number, recordsCount: number) {
@@ -337,16 +338,18 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         }
 
         if (!entry) {
-            // ArcGIS 动态 / WMTS：每个勾选子图层独立请求 + 独立 zIndex
+            // WMS / ArcGIS 动态 / WMTS：每个勾选子图层独立请求 + 独立 zIndex
             if (usesPerSublayerRequests(record)) {
                 const orderedIds = visualOrderedSublayerIds(record);
                 if (!orderedIds.length) return;
                 const sublayerRecords = orderedIds.map((subId) => remoteServiceRecordForSublayer(record, subId));
                 const layers = orderedIds.map((subId, visualIndex) => new TileLayer({
                     // WMTS 先落无源占位层，Capabilities 就绪后按 Identifier 分别 setSource
-                    source: record.kind === 'wmts' ? undefined : buildArcgisSublayerSource(record, subId),
+                    source: record.kind === 'wmts' ? undefined
+                        : record.kind === 'wms' ? buildSourceForRecord(sublayerRecords[visualIndex])
+                            : buildArcgisSublayerSource(record, subId),
                     visible: record.visible !== false,
-                    opacity: Number.isFinite(record.opacity) ? record.opacity : 1,
+                    opacity: effectiveRemoteSublayerOpacity(record, subId),
                     zIndex: splitZIndex(bandZIndex(index, recordsCount), visualIndex, orderedIds.length),
                     properties: { remoteServiceId: record.id, rsvcSublayerId: subId },
                 }));
@@ -411,8 +414,11 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         // 已有图层集合：仅同步显隐 / 透明度 / zIndex（签名变化已在上方整体重建）
         (Array.isArray(entry) ? entry : [entry]).forEach((layer, splitIndex) => {
             if (layer.getVisible() !== record.visible) layer.setVisible(record.visible !== false);
-            if (Math.abs((layer.getOpacity() ?? 1) - (record.opacity ?? 1)) > 0.001) {
-                layer.setOpacity(Number.isFinite(record.opacity) ? record.opacity : 1);
+            const opacity = Array.isArray(entry)
+                ? effectiveRemoteSublayerOpacity(record, String(layer.get('rsvcSublayerId')))
+                : Number.isFinite(record.opacity) ? record.opacity : 1;
+            if (Math.abs((layer.getOpacity() ?? 1) - opacity) > 0.001) {
+                layer.setOpacity(opacity);
             }
             const targetZIndex = Array.isArray(entry)
                 ? splitZIndex(bandZIndex(index, recordsCount), splitIndex, entry.length)

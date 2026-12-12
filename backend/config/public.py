@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from .load import get_settings
+from .load import get_settings, get_str
 
 
 def _has_l2_key(key_name: str) -> bool:
@@ -31,6 +31,10 @@ def build_public_config() -> Dict[str, Any]:
         "app_env": s.app_env,
         "backend_public_url": s.backend_public_url,
         "frontend_public_url": s.frontend_public_url,
+        "turnstile": {
+            "mode": get_str("TURNSTILE_MODE", "off").strip().lower(),
+            "site_key": get_str("TURNSTILE_SITE_KEY", ""),
+        },
         "agent": {
             # 非密默认；常变项以 L2 Admin（system_config）为准
             "base_url": s.agent_base_url,

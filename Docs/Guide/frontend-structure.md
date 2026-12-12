@@ -33,7 +33,8 @@ frontend/src/
 │   └── backend/
 │       ├── admin.ts  # 管理后台接口
 │       ├── agent.ts  # AI Agent 接口（三通道：后端代理/默认 AI/个人 Key，override 成对透传）
-│       ├── auth.ts  # 鉴权工具
+│       ├── auth.ts  # 轻量认证门面（保留签名/同步 OAuth，调用时加载 HTTP）
+│       ├── authEndpoints.ts  # 认证 HTTP 实现（登录/注册/发码与偏好，按需加载）
 │       ├── client.ts  # axios 实例、拦截器、错误处理
 │       ├── index.ts  # 路由与守卫
 │       ├── location.ts  # 地理编码/定位接口
@@ -65,6 +66,7 @@ frontend/src/
 │   │   └── SectionTitle.vue  # 通用节标题三件套（印章 + 衬线标题 + 罗盘水印；LandingView 各节复用）
 │   │   └── SectionTitle.ts  # 通用节标题三件套实例层（印章/标题/副标题 Props）
 │   └── composables/
+│       ├── resolveOlViewForConversion.ts  # OL→Cesium 视图换算输入解析纯函数（启动未稳定时优先 URL 视图，零经纬度有效）
 │       ├── useAuthVerificationFlows.ts  # 注册/认证验证码与邮件确认倒计时状态机
 │       ├── useGoogleOneTapAuth.ts  # Google One Tap 鉴权初始化与 SDK 轮询加载
 │       ├── useHomeEngineSwitch.ts  # HomeView 2D/3D 引擎切换与 Agent 运行时状态适配器
@@ -590,6 +592,7 @@ frontend/src/
 │   │   │       └── useWave.ts
 │   │   ├── composables/
 │   │   │   ├── ui/  # 弹层行为 hook（原语层与业务弹层共用）
+│   │   │   │   ├── useAnchoredPosition.ts  # 锚点固定定位几何计算与视口/尺寸监听（按可用空间翻转与夹取）
 │   │   │   │   ├── useDismissable.ts  # Esc + 外部指针关闭（模块级层级栈，只有最顶层响应）
 │   │   │   │   ├── useFocusTrap.ts  # 焦点陷阱（Tab 循环 / 初始焦点 / 关闭归还 / 逃逸拉回）
 │   │   │   │   └── useScrollLock.ts  # 滚动锁（引用计数 + 滚动条宽度补偿 + 原值还原）
@@ -674,6 +677,7 @@ frontend/src/
 │   │   │   │   └── GeorefStudio.ts  # 坐标往返实例层（框选/底图预设/estimate/export/restore 编排）
 │   │   │   ├── utils/
 │   │   │   │   ├── basemapTemplate.ts  # 通用底图模板解析（下载面板与坐标往返面板共用）
+│   │   │   │   ├── georefAspectRatio.ts  # 坐标往返导出框选宽高比预设与 EPSG:3857 几何换算纯函数
 │   │   │   │   └── georefTransfer.ts  # 坐标往返字节/元数据/文件名纯函数
 │   │   │   └── stores/
 │   │   │       └── useDownloadStore.ts  # 下载任务状态
@@ -748,6 +752,7 @@ frontend/src/
 │   │   │   ├── mapCommandBus.ts  # 统一地图命令总线（发布/订阅解耦）
 │   │   │   └── useMapEngineAdapter.ts  # 适配器注册中心与响应式组合式函数
 │   │   ├── shell/
+│   │   │   ├── domainPanelRegistry.ts  # 跨域异步面板注册表（由 app/HomeView 组合根注入 loader，消除 common→ol 与 ol→cesium 反向依赖）
 │   │   │   ├── GlobalLoading.vue  # 全局 Loading 遮罩
 │   │   │   ├── GlobalLoading.ts  # 全局 Loading 遮罩实例层（进度文案与显隐动画过渡）
 │   │   │   ├── MagicCursor.vue  # 鼠标特效（粒子跟随）
@@ -774,7 +779,16 @@ frontend/src/
 │   │   │   ├── UiDialog.vue  # 对话框原语视图（Teleport + aria-modal + 三档尺寸 + header/footer 插槽）
 │   │   │   ├── UiConfirmHost.ts  # 确认框宿主逻辑（渲染 confirmState，默认焦点落「取消」）
 │   │   │   ├── UiConfirmHost.vue  # 确认框宿主视图（App.vue 全局挂载一次）
-│   │   │   ├── ThemedSelect.ts  # 系统主题下拉控件逻辑（替代原生 select；菜单 Teleport 到 body + fixed 定位，按视口空间翻转/夹取/限高）
+│   │   │   ├── selectOptions.ts  # 下拉选项过滤、禁用项跳过与多选切换纯函数
+│   │   │   ├── UiEmpty.ts  # 空状态原语逻辑层
+│   │   │   ├── UiEmpty.vue  # 空状态原语视图
+│   │   │   ├── UiMenu.ts  # 菜单容器原语逻辑层（方向键 / Home / End 焦点游走）
+│   │   │   ├── UiMenu.vue  # 菜单容器原语视图（role="menu"）
+│   │   │   ├── UiPopover.ts  # 非模态锚点浮层原语逻辑层（定位 / 叠层关闭 / 焦点陷阱）
+│   │   │   ├── UiPopover.vue  # 非模态锚点浮层原语视图（Teleport 到 body）
+│   │   │   ├── UiTabs.ts  # 页签切换原语逻辑层（键盘左右/Home/End 导航与禁用跳过）
+│   │   │   ├── UiTabs.vue  # 页签切换原语视图（role="tablist"）
+│   │   │   ├── ThemedSelect.ts  # 系统主题下拉控件逻辑（替代原生 select；支持搜索/多选/分组/禁用，Teleport 到 body + fixed 定位）
 │   │   │   └── ThemedSelect.vue  # 系统主题下拉控件视图
 │   │   ├── url-state/
 │   │   │   ├── codec/  # 短码编解码分片
@@ -802,6 +816,8 @@ frontend/src/
 │   │   │   │   ├── ApiManagementPanel.ts  # API 配额/统计面板实例层（用户配额、模型调用统计、调用日志分页排序、页签滚动定位）
 │   │   │   │   ├── FloatingAccountPanel.vue
 │   │   │   │   ├── FloatingAccountPanel.ts  # 账户面板实例层（开关/全屏、15s 轮询、会话时长递增、分页懒加载）
+│   │   │   │   ├── TurnstileWidget.ts  # 人机校验宿主（运行时公开配置与挑战生命周期）
+│   │   │   │   ├── TurnstileWidget.vue  # 人机校验视图（按模式显示与触屏宿主）
 │   │   │   │   └── tabs/
 │   │   │   │       ├── OverviewTab.ts  # 用户中心概览页实例层（从 OverviewTab.vue 抽取的 setup 状态与方法）
 │   │   │   │       ├── OverviewTab.vue
@@ -816,6 +832,7 @@ frontend/src/
 │   │   │   │   ├── useAdminSettings.ts  # 后台配置能力层（概览/公告/联系方式/底图/TTL/限额/限流）
 │   │   │   │   ├── useAdminTable.ts  # 后台表格能力层（列表/分页/排序/搜索/行内编辑/增删/导出）
 │   │   │   │   ├── useAuthIdentity.ts
+│   │   │   │   ├── useTurnstile.ts  # 官方脚本加载与单次挑战控制器（销毁/超时/并发）
 │   │   │   │   └── useRealtimeStats.ts  # SSE 在线统计（ticket + 指数退避 + auth 变化重连 + offline beacon + 断线 presence ping）
 │   │   │   ├── services/
 │   │   │   │   ├── auth.ts  # 鉴权工具
@@ -895,7 +912,8 @@ frontend/src/
 │       │   ├── AdministrativeDivisionPanel.vue
 │       │   ├── AdministrativeDivisionPanel.ts  # 行政区划面板实例层（省市区树检索、面包屑与边界定位）
 │       │   ├── AdministrativeDivisionTreeNode.vue
-│       │   ├── AdministrativeDivisionTreeNode.ts  # 行政区划树节点实例层（递归展开与双击聚焦）
+│       │   ├── AdministrativeDivisionTreeNode.ts  # 行政区划树节点实例层（递归展开、层级徽标与双击聚焦）
+│       │   ├── administrativeDivisionSearch.ts  # 行政区划跨级搜索防抖调度器（AbortController 中止过期请求 + lng,lat 坐标解析）
 │       │   ├── ControlsPanel.vue  # 侧栏 shell（新增 engine prop：3D 时绘制/测量子面板切换为 CesiumDrawMeasurePanel，2D 保持 OL DrawPanel/MeasurePanel；cesium-draw-action 动作上抛 HomeView）
 │       │   ├── ControlsPanel.ts  # 控制面板实例层（菜单分发/子面板互斥/卷帘配置）
 │       │   ├── DrawPanel.vue
@@ -1078,3 +1096,5 @@ frontend/src/
 ```
 
 > 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[subset-fontawesome.py](../../frontend/scripts/subset-fontawesome.py)：扫描源码在用 fa-* 图标并生成 `src/assets/fontawesome-subset.css`，`npm run fonts:subset` 调用，`--check` 校验产物，字体本身走 BootCDN 不生成；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验；[reset-vite-cache.mjs](../../frontend/scripts/reset-vite-cache.mjs)：清 `node_modules/.vite` 后 `vite --force` 启动，用于源文件重命名后的旧模块图残留），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`frontend/tests/raster/` 存放栅格渲染与 NoData 单测（`rasterNodataStyle.test.ts`：NoData 规格解析/命中判定/数据类型值域/单波段色带掩膜/多波段表达式；`cesiumRasterAlpha.test.ts`：三维 alpha 波段读取与 NoData 掩膜、`setNoData` 元数据回写契约）；`frontend/tests/agent-config/` 存放流式模式相关单测（`streamPolicy.test.ts`：四态两层解析——default 继承管理员 / 显式覆盖 / 端点判定；`adminAgentConfigPayload.test.ts`：`apiAdminUpdateAgentConfig` 载荷白名单回归——`stream_mode` 必须转发并归一、未提供不凭空出现、未知字段仍丢弃、旧 `stream` 兼容）；`npm test` 由 Vitest 执行。
+
+本批测试：frontend/tests/auth/turnstile.test.ts（挑战生命周期与载荷）、authLazyBoundary.test.ts（认证门面无 HTTP 初始化副作用、并发加载与错误透传）；frontend/tests/ogc/remoteSublayerRendering.test.ts（双引擎子层请求/透明度/顺序/删除）；frontend/tests/url-state/homeEngineSwitch.test.ts（真实切换编排与输入选择）；frontend/tests/ui/uiPrimitives.test.ts 补全屏、模态、弹层与 toast 的层级契约。

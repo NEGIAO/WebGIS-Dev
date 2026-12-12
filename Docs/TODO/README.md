@@ -24,7 +24,7 @@
 2. **显式状态行**（高）
 3. **完成标记**（低，**仅作辅助**）
 
-> ⚠️ **血泪教训**：`2026-10-31-turnstile-auth-hardening-plan.md` 有 4 处 `✅`，但 `grep -ril turnstile frontend/src backend` 返回 **0 个文件** —— 那些 `✅` 是**设计决策标记**（「选定」「排除游客」），不是完成标记。**禁止按 `✅` 数量机械归档。**
+> **核验原则**：历史方案中的勾选可能只是设计决策，不能据此归档。Turnstile 曾出现设计标记已勾选但代码缺失；2026-12-12 已实现代码，仍保留真实密钥与部署联调待办。状态必须同时核对代码和验证证据。
 
 ---
 
@@ -32,46 +32,51 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
-| `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3 分级），所有「顺带发现」的登记处 | 159 项待办 / 138 项已闭环（2026-12-09 全量核实，见文末「已修复 / 待完成 / 需决策」三分类） |
+| `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3），所有顺带发现的登记处 | 历史复选框包含已落地未勾选、观察项与重复登记，不能把复选框数量当作有效独立任务；本轮核实见集中收口方案 |
+| `2026-12-12-legacy-backlog-closeout-plan.md` | 🔵 实施中 | 遗留盘点集中收口 | 本轮 SMTP、CI、搜索、图层状态与 UI P1/P2 修复及自动化验证完成；外部实机/Worker 验收和 UI P3 分类迁移仍待推进 |
+| `2026-12-12-legacy-todo-followthrough-plan.md` | 🔵 实施中 | 遗留第二批实施与文档对账 | 引擎切换回归、子层透明度、Turnstile、UI令牌与auth加载修复完成；外部验收及逐体贴地限制见方案 |
+| `2026-11-23-agent-tool-expansion-plan.md` | 🔵 实施中 | Agent 工具能力扩展 | V3.7.9 已实现只读/可逆工具与双引擎分发；后续导出/删除已扩展，仍待真实模型多轮实机验收 |
+| `2026-11-25-auth-issuance-architecture-plan.md` | 🔵 实施中 | 会话签发收敛、landing 零签发 | V3.7.13 A2 已获批并实施；剩 Network 与分享/失效会话实机验收，原待确认段失效 |
+| `2026-11-26-ip-city-persistence-plan.md` | 🔵 实施中 | 统一 IP 地理中枢与城市持久化 | V3.7.14 已实施，最终用 M2 惰性消费；剩真实公网 sessions/在线表/缓存验收 |
 | `2026-11-28-online-mirror-session-subset-plan.md` | 🔵 实施中 | **在线镜像表收敛为 sessions 子集**：tracker 候选 + session 指纹双闸，剔除幽灵在线行（V3.7.16 已落地） | P1 已实施；P2（标活前校验 session_sig）待做 |
 | `2026-11-28-no-anonymous-token-plan.md` | 🔵 实施中 | **废除无 token 匿名通道**：所有身份必须持有 sessions 有效 token，仅 `s=1` 前端无感签发（V3.7.16 已落地） | 已实施；应急游客开关待评估 |
-| `2026-11-28-remove-legacy-basemap-category-group-plan.md` | 🟢 已实施 | **移除 legacy `category/group` 字段**：统一目录直接读 `catalogCategory`，`zBand` 承载渲染带（V3.7.16 本批） | 定义层与目录层零残留 |
-| `2026-11-27-basemap-catalog-requirements.md` | 🟢 已实施 | **底图系统重构需求整理**：常驻搜索、三级菜单、图层属性定义、OL/Cesium 共享管理 | 方案与实施记录见 `Architecture/basemap-catalog-redesign.md` |
+| `2026-11-28-remove-legacy-basemap-category-group-plan.md` | 🔵 实施中 | 移除旧 category/group 字段，统一用 catalogCategory/zBand | 定义层/目录层已落地；保留为历史变更依据，不能按方案开头旧状态重复删除现行字段 |
+| `2026-11-27-basemap-catalog-requirements.md` | 🔵 实施中 | 底图目录重构需求整理 | 阶段 1–4 已落地，现行设计见 Architecture/basemap-catalog-redesign.md；后续界面验收按当前实现 |
 | `guest-identity-governance-plan.md` | 🔵 实施中 | 游客身份治理：require_login fail-closed + 服务端签发游客 token（限频）+ 废随机 uid + 记录 90 天清理（P1-4 三项打包，V3.7.6 已落地） | 实机八步验证待用户（含 HF Secrets 配置 `GUEST_TOKEN_SECRET`） |
-| `2026-11-30-five-level-administrative-divisions-plan.md` | 🔵 实施中 | **五级行政区划扩展**（省/市/县/乡镇/村，L3）：阿里云 DataV + ruiduobao 开源接口，经 CF Worker 代理 | V3.7.21 批次已落地（含年份贯通、懒加载、虚拟聚合节点降级）；未实施层级徽标、搜索入口（T6）；待 `wrangler deploy` 与实机验证后归档 |
-| `2026-12-01-layer-geometry-metrics-plan.md` | 🟢 已实施 | **图层几何属性计算**（面积/长度，L3）：TOC 右键触发，结果双写活要素与快照，贯通属性表 / 查询窗口 / 导出 | V3.7.21 已实施（OL 完整；Cesium 因矢量只读暂不开放，条件见方案 3.6） |
-| `2026-12-08-ui-primitives-plan.md` | 🟢 P0 已实施 | **UI 原语层建设**（L3，不引入组件库）：3 个行为 hook + `UiDialog` + `confirm()`，6 套确认框收敛为 1 套 | V3.7.24 已实施 P0（含 `CheckUiConventions.py` 棘轮门禁）；P1–P3（UiPopover / 原生 select 迁移 / 8 态补全）待排期 |
-| `2026-12-08-sidepanel-ui-alignment-plan.md` | 🟢 已实施 | **SidePanel 工具面板 UI 对齐**（L3）：`tool-panel-theme.css` 共享骨架 + 五面板迁移 | V3.7.24 已实施；实机复验（桌面 / 触屏头栏与字段对齐）待用户 |
-| `2026-12-11-download-backend-restore-enhance-plan.md` | 🟢 已实施 | **瓦片下载回归主后端 + 双模式增强**（L3）：`domains/tiles/download/` 恢复、`zoom` / `resample_to_target` 二选一、基址跟随 `VITE_BACKEND_URL` | V3.7.28 已实施；HF 侧是否开放 `/api/download/*` 待用户决策（`app.py` 无条件挂载，无开关） |
-| `2026-12-11-geotiff-ai-roundtrip-plan.md` | 🟢 已实施 | **GeoTIFF ↔ PNG 坐标往返**（L3）：`/api/georef/{estimate,export,restore}` + `GeorefStudio` 三段式向导，不扣配额、只做频率限制 | V3.7.28 已实施；实机全链路（导出 → 外部编辑 → 回注自动入 TOC）待用户验证 |
-| `2026-11-28-ogc-map-services-complete-plan.md` | 🟢 已实施 | **OGC 标准地图服务补齐**（WMS/WMTS/MVT/XYZ 全量方案，L3） | V3.7.17 批次已实施；本文为唯一现行方案 |
-| `2026-11-28-ogc-standard-map-services-alignment-plan.md` | 🔵 已被取代 | **OGC 标准地图服务对齐方案底稿**（L3） | 已由 complete-plan 取代，保留追溯；勿按本文「待批准」状态执行 |
-| `2026-11-08-per-model-terrain-clamp-plan.md` | 🟡 待批准 | 3D Tiles 与多模型 GLB 逐体按真实地形高程贴地引擎（L3 架构） | 待用户批准后施工 |
-| `account-panel-ui-optimization.md` | 🔵 实施中 | 账号面板 UI 优化 | 2 项已做 / 8 项待做 |
-| `loading-performance-optimization-plan.md` | 🔵 实施中 | 登录页 / 首屏加载性能 | 1 项已做 / 4 项待做 |
-| `plan-download-async-l2-ttl.md` | 🔵 实施中 | 下载服务异步化 + L2 缓存 TTL | 7 项已做 / 5 项待做 |
-| `proxy-ssrf-hardening-plan.md` | 🔵 实施中 | 代理 SSRF 加固（S1–S4 分阶段） | S1+S2 已实施 V3.4.65；**S3 缓存治理 / S4 鉴权限流待评估** |
-| `2026-08-20-planar-route-migration-proposal.md` | 🟡 待批准 | 平面路线迁移方案 | 3 项已做 / 6 项待做 |
-| `2026-10-31-turnstile-auth-hardening-plan.md` | 🟡 待批准 | Turnstile 人机校验加固（`off/log/enforce` 三档） | **未实施**，代码 0 命中 |
-| `cesium-toolpanel-migration-plan.md` | 🟡 待批准 | CesiumToolPanel 功能迁入统一 TOC | 未施工 |
-| `plan-ovital-tdtkey-l2.md` | 🟡 待批准 | 奥维 tdtkey 密钥池化（L2） | 未施工 |
-| `route-fly-module-plan.md` | 🟡 待批准 | 路线漫游 RouteFly（贴地线路 + 第一/三人称相机） | 未施工 |
-| `tencent-building-import-plan.md` | 🟡 待批准 | 腾讯建筑白模抓取入库（**V3.6.37 自 Architecture 迁入**） | 未施工 |
-| `2026-10-25-tileset-large-area-terrain-fit-plan.md` | 🟡 待确认 | 3D Tiles 大面积地形贴合优化（**V3.6.37 自 Architecture 迁入**） | 未施工 |
-| `remote-service-sublayer-independent-layers-plan.md` | 🟡 待实施 | 在线服务子图层独立成层 + 统一排序 | 未施工 |
+| `2026-11-30-five-level-administrative-divisions-plan.md` | 🔵 实施中 | 五级行政区划扩展 | P1–P4、层级徽标、跨层级搜索与坐标落区 UI 均已实施；公开 Worker 实测 403/1010，待部署/访问与真机验收 |
+| `2026-12-01-layer-geometry-metrics-plan.md` | 🔵 实施中 | 图层几何属性计算（面积/长度） | OL 代码已实施，待浏览器验收；Cesium 只读矢量限制是明确边界，不当作已支持 |
+| `2026-12-08-ui-primitives-plan.md` | 🔵 实施中 | UI 原语层建设 | P0–P2 已实施；本批 P3 数值 z-index 82→0、SVG 61→58、hex 975→841，剩余色值/专用图形需分类，桌面触屏待验收 |
+| `2026-12-08-sidepanel-ui-alignment-plan.md` | 🔵 实施中 | SidePanel 工具面板 UI 对齐 | V3.7.24 代码已实施；桌面/触屏头栏、字段与焦点实机验收待完成 |
+| `2026-12-11-download-backend-restore-enhance-plan.md` | 🔵 实施中 | 瓦片下载回归主后端 + 双模式增强 | V3.7.28 代码已实施；当前 app.py 挂载下载路由，真实图源与登录配额验收待完成；部署策略见本轮集中方案 |
+| `2026-12-11-geotiff-ai-roundtrip-plan.md` | 🔵 实施中 | GeoTIFF ↔ PNG 坐标往返 | 代码已实施；GPU/真实影像、外部编辑、回注及双引擎透明度闭环仍待实机验收 |
+| `2026-11-28-ogc-map-services-complete-plan.md` | 🔵 实施中 | OGC 标准地图服务补齐（WMS/WMTS/MVT/XYZ） | V3.7.17 代码已实施；当前唯一方案，真实服务/子图层与双引擎验收按当前代码 |
+| `2026-11-28-ogc-standard-map-services-alignment-plan.md` | ⏸ 搁置 | 被 complete-plan 取代的 OGC 底稿 | 已被 2026-11-28-ogc-map-services-complete-plan.md 取代；勿按底稿待批准状态施工 |
+| `2026-11-08-per-model-terrain-clamp-plan.md` | ⏸ 搁置 | 逐体 3D Tiles / 多模型 GLB 真地形贴合 | 已授权核验；尚无逐体实现，原路线依赖私有 GPU/节点结构，需代表性数据与兼容性/GPU验收后重启 |
+| `account-panel-ui-optimization.md` | 🔵 实施中 | 账号面板 UI 优化 | 代码已于 V3.4.55 实施；仅待本文第 4 节桌面/触屏/全屏实机验收，旧 2/8 计数失效 |
+| `loading-performance-optimization-plan.md` | 🔵 实施中 | 登录页 / 首屏加载性能 | 批次 1+2 与关闭录屏已实施；批次 3 资源/仓库治理建议仍待处理，旧 1/4 计数失效 |
+| `plan-download-async-l2-ttl.md` | 🔵 实施中 | 下载异步任务 + L2 TTL + 账号绑定 | V3.5.13 已实现，V3.7.28 恢复主后端；剩真实图源/账号隔离/TTL 验收，旧 7/5 计数失效 |
+| `proxy-ssrf-hardening-plan.md` | ⏸ 搁置 | 通用代理 SSRF 历史方案 | 通用代理/纠偏路由已移除，S3/S4 原治理对象不再存在；现行下载安全以共享 net_guard、鉴权和配额为准 |
+| `2026-08-20-planar-route-migration-proposal.md` | 🔵 实施中 | 面状航线迁移方案 | V3.5.27 已以无头控制器落地；剩真实地形、KMZ 往返与面板操作验收，不再新增原浮层依赖 |
+| `2026-10-31-turnstile-auth-hardening-plan.md` | 🔵 实施中 | Turnstile 人机校验加固 | 默认 off；发码IP窗口5次/60秒；前后端代码、18 项后端/9 项前端定向回归完成，真实 key/hostname/HF 出网/触屏联调待完成 |
+| `cesium-toolpanel-migration-plan.md` | 🔵 实施中 | CesiumToolPanel 与统一 TOC 能力对账 | 高程/材质/重定位/拉伸已接实际 adapter；无效叠加层控件与死 prop/emit 修复，真实 WebGL 待验收 |
+| `plan-ovital-tdtkey-l2.md` | 🔵 实施中 | 奥维 tdtkey L2 主/备用密钥池 | V3.5.24 综合版已实现池化及失败自动轮换；真实 key、双引擎与下载器实机验收待完成 |
+| `route-fly-module-plan.md` | 🔵 实施中 | 路线漫游 RouteFly | 控制器、工作集 TOC 与工具面板已落地；待地形采样、第一/第三人称和退出清理实机验收 |
+| `tencent-building-import-plan.md` | 🔵 实施中 | 腾讯建筑抓取自动入库 | V3.6.11 已落地且扩为多源面板；真实源/取消/自动入库/双引擎 TOC 与 GeoJSON 回环待验收 |
+| `2026-10-25-tileset-large-area-terrain-fit-plan.md` | 🔵 实施中 | 3D Tiles 大范围地形贴合 | P0/P1 已于 V3.6.26 落地；未实现的 P2 由逐体贴地后续方案承接，不再笼统列未施工 |
+| `remote-service-sublayer-independent-layers-plan.md` | 🔵 实施中 | 在线服务子图层独立渲染与透明度 | 保留一服务一记录；WMS/WMTS/ArcGIS 动态子层独立句柄，10 项双引擎回归完成，真实图源待验收 |
 | `plan-download-feature-git-marker.md` | ⏸ 搁置 | 底图下载代码位置标记 | 搁置理由已失效：V3.7.28 起下载域已回归主仓（`domains/tiles/download/`），不再需要「标记代码位置」；本文件仅留作历史追溯 |
-| `backend-reorg-plan.md` | ⚠️ 待人工确认 | 后端包结构重构 | 状态行称「已批准逐步执行」，但方案目标中的 `backend/utils/` **不存在**；实际结构为 `api/core/services/config/tests/scripts`。需确认是「已按变体落地」还是「未完成」 |
-| `2026-10-17-landing-njnu-14-items-plan.md` | ⚠️ 待人工确认 | 南师大 14 条借鉴清单落地 LandingView | 无状态行；`LandingView.vue` 已 5379 行（基线 2930），疑似已实施但无日志佐证 |
+| `2026-10-17-landing-njnu-14-items-plan.md` | 🔵 实施中 | 落地页 14 条借鉴清单 | V3.6.20 已落地主要条目；尚缺完整逐项视觉验收记录，不以旧 Vue 行数推断状态 |
 | `OverPassApiIntegration/` | 🔵 调研 | OverPass API 集成调研目录 | 非方案文件，保留 |
 
 ---
 
 ## 三、归档方案（`archive/`）
 
-以下方案经**代码存在性核验**确认已落地，或已明确作废。**仅迁移，未删改内容**，仍可检索。
+以下方案经**代码存在性核验**确认已落地，或已明确作废。正文迁入 `archive/` 后仍可检索；新归档保留原路径的简短转向页，历史日志与代码注释的链接不必改写。
 
 | 文件 | 落地版本 | 核验依据 |
 |---|---|---|
+| [backend-reorg-plan.md](archive/backend-reorg-plan.md) | V3.5.40–43 | Phase0/1/2 与 import app 门禁历史已关账；V3.6.5 代理/纠偏及对应测试迁出，不重建旧目录 |
 | `agent-override-key-leak-plan.md` | V3.4.63 | `backend/api/agent_chat/utils.py` 含 `_is_disallowed_override_host` / `_coerce_ip_literal` |
 | `cesium-ground-placement-unification-plan.md` | V3.6.27（P0–P2） | `composables/terrain/groundPlacement{Capabilities,Registry,Service}.ts` 存在 |
 | `engine-aware-map-operations-migration-plan.md` | V3.5.32（P0–P2） | `drawEntityFactory` / `cesiumLayerNodeBuilder` 含 category 路由 |
@@ -86,6 +91,8 @@
 | `2026-11-28-tile-proxy-architecture-review.md` | V3.7.16 | 架构文档 §3.4 三层代理已落地；`resolveTileUrl` 的 `tileProxyMode` 死参数零残留；临时 `renumber.cjs` 已清理 |
 | `2026-11-01-docs-organization-governance-plan.md` | V3.6.37 | 文档治理（目录按生命周期分层 / TODO 索引 / Force_command 精炼），方案已全量落地 |
 | `2026-11-30-unified-query-source-registration-plan.md` | V3.7.20（原 V3.7.28–V3.7.29） | `common/data-protocol/querySource.ts` 存在；MapContainer 仅 emit `query-result`；旧 `feature-selected`/`service-feature-query` 零残留 |
+| [`2026-11-13-vue-component-refactor-plan.md`](archive/2026-11-13-vue-component-refactor-plan.md) | V3.7.1 | 完成日志明确 72/72 范式化、十个大模块拆分；本轮范式门禁覆盖 76 个组件，原路径保留历史链接转向页 |
+| [`2026-11-27-agent-capability-registry-plan.md`](archive/2026-11-27-agent-capability-registry-plan.md) | V3.7.16 批次 | 注册表、按需提示词和回归断言已完成，现行 agentCapabilityRegistry.ts 持续使用；原路径保留转向页 |
 
 ---
 
@@ -107,7 +114,7 @@
 ## 五、维护义务
 
 1. **新增方案**：建文件 → 头部写 `> 状态：` → 在本索引第二节加一行。
-2. **方案完成**：改状态为 ✅ → 迁 `archive/` → 索引移到第三节并补「核验依据」。
+2. **方案完成**：改状态为 ✅ → 正文迁 `archive/` → 索引移到第三节并补「核验依据」。若有历史日志引用，原路径可保留仅含归档链接的转向页；转向页不计活跃方案。
 3. **方案废弃**：状态改 ⏸ 或直接迁 `archive/` 并注明理由，**不删除**（`Force_command.md` §2.4）。
 4. **每次 L2/L3 收尾**：若本次触碰了某个方案，同步更新其状态与本表。
 

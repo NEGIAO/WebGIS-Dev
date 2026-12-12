@@ -13,6 +13,22 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run repository gates
+        run: |
+          python Scripts/CheckStructureTree.py
+          python Scripts/CheckDocumentation.py
+          python -m unittest discover -s Scripts/tests -p "test_*.py"
+          python Scripts/CheckConfigRegistry.py
+          python Scripts/CheckDomainDeps.py frontend/src
+          python Scripts/CheckVueParadigm.py frontend/src
+          python Scripts/CheckUiConventions.py
+          python Scripts/CheckVersionConsistency.py
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -24,6 +40,7 @@ jobs:
           if [ -d "frontend" ]; then
             cd frontend
             npm ci || npm install
+            npx eslint src tests --max-warnings=0
             npm run build --if-present
             npm run typecheck --if-present
             npm run test --if-present

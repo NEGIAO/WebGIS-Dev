@@ -307,11 +307,12 @@
                             class="feature-hero-preview"
                         >
                             <img
-                                :src="previewUrl"
-                                :srcset="previewSrcset"
-                                sizes="(max-width: 794px) 68vw, 540px"
+                                :src="feature.previewKey === 'georef' ? georefPreviewUrl : previewUrl"
+                                :srcset="feature.previewKey === 'georef' ? undefined : previewSrcset"
+                                :sizes="feature.previewKey === 'georef' ? undefined : '(max-width: 794px) 68vw, 540px'"
                                 :alt="feature.title"
                                 class="feature-hero-preview__img"
+                                :loading="feature.previewKey === 'georef' ? 'lazy' : undefined"
                                 decoding="async"
                                 width="540"
                                 height="313"
@@ -1943,7 +1944,7 @@ button:focus-visible {
 
 .hero-inner {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
     width: 100%;
     max-width: 1200px;
     /* auto margin 垂直居中：内容超高时 margin 归零从顶部排布，不会被裁 */
@@ -2547,9 +2548,8 @@ button:focus-visible {
     }
 }
 
-/* 12 张卡等宽方块布局：3 列下主卡 2×2（4 格）+ 11 张普通卡 = 15 格 = 5 行；
-   2 列下主卡整行（1 格）+ 11 张普通卡 = 12 格 = 6 行，两种断点均恰好铺满，
-   无需跨列汇总卡。7–9 与 10–12 自然成两组三列方块。 */
+/* 12 张卡非对称双主卡布局：3 列下 2 张主卡各占 2×2（8 格）+ 10 张普通卡 = 18 格 = 6 行；
+   2 列下 2 张主卡各占整行（4 格）+ 10 张普通卡 = 14 格 = 7 行，两种断点均恰好铺满。 */
 
 /* 主卡（feature1）：桌面 3 列网格里跨 2 列 2 行，制造"一张主卡 + 一圈小卡"
    的次主关系，借鉴门户"重点一块 + 环绕若干块"的版面。
@@ -2594,26 +2594,27 @@ button:focus-visible {
         transform: scale(1);
     }
 
+    .feature-card--hero .feature-icon,
+    .feature-card--hero h4,
+    .feature-card--hero p {
+        position: relative;
+        z-index: var(--z-local-content);
+    }
+
     .feature-card--hero h4 {
         font-size: 1.3rem;
     }
 
-    .feature-card--hero p {
-        font-size: 0.92rem;
-        max-width: 42ch;
-    }
-
-    /* 主卡预览图：不分栏，文案保持原纵向流；裸图包一层容器后嵌入右下角，
-       容器 absolute 定位于卡片右下（right:0/bottom:0，压住内边距），按原比放大。
-       容器用 ::after 在图片左缘叠一道白色渐变，消除硬边。其它卡无此节点，零影响 */
+    /* 主卡预览图：左文右图错位嵌合——文案限宽 34% 留出右侧完整图位，
+       避免长描述与绝对定位的右下预览图重叠；min-height 400px 对齐右侧两张小卡总高 */
     .feature-card--hero {
         min-height: 400px;
     }
 
     .feature-card--hero p {
-        /* 文案收窄 + 底部留出图位：右下大图不压字 */
-        max-width: 34ch;
-        margin-bottom: 13rem;
+        font-size: 0.92rem;
+        max-width: 34%;
+        margin-bottom: 1.5rem;
     }
 
     /* 预览图容器：承载左缘硬边的白色渐变叠加层（<img> 为替换元素，
@@ -2622,7 +2623,7 @@ button:focus-visible {
         position: absolute;
         right: 0;
         bottom: 0;
-        width: min(68%, 540px);
+        width: min(62%, 490px);
         height: auto;
         overflow: hidden;
         /* 装饰性配图：不可选中、不可拖拽、不抢指针（点击穿透到卡片） */
@@ -3662,7 +3663,7 @@ button:focus-visible {
 
 /* 顶部白色线性渐变：页脚与上一区块的交界由白→透明的渐变"晕"开，
    伪元素绝对定位盒顶铺满宽度；不设 z-index 压过 footer 背景但低于
-   .footer-inner（z-index:1）；pointer-events:none 不影响交互 */
+   .footer-inner（z-index:var(--z-local-content)）；pointer-events:none 不影响交互 */
 .footer::before {
     content: '';
     position: absolute;
@@ -3680,7 +3681,7 @@ button:focus-visible {
 
 .footer-inner {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
     max-width: 1200px;
     margin: 0 auto;
     display: flex;
@@ -3875,7 +3876,7 @@ button:focus-visible {
 
     transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
     /* 将 hover 悬浮提示框层级置顶 */
-    z-index: 999;
+    z-index: calc(var(--z-panel) - 1);
 }
 
 .footer-pop::after {
@@ -4344,7 +4345,7 @@ button:focus-visible {
 
 .scrim-text {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
     color: #fff;
 }
 
@@ -4414,21 +4415,28 @@ button:focus-visible {
         grid-row: auto;
     }
 
-    /* 主卡 2 列整行时：文案纵向不变，裸图仍贴右下、按原比适配 */
+    /* 主卡 2 列整行时：左文限宽、右图贴右下，互不遮挡 */
     .feature-card--hero {
-        min-height: 360px;
+        min-height: 320px;
+    }
+
+    .feature-card--hero .feature-icon,
+    .feature-card--hero h4,
+    .feature-card--hero p {
+        position: relative;
+        z-index: var(--z-local-content);
     }
 
     .feature-card--hero p {
-        max-width: 40ch;
-        margin-bottom: 12rem;
+        max-width: min(40%, 30ch);
+        margin-bottom: 2rem;
     }
 
     .feature-hero-preview {
         position: absolute;
         right: 0;
         bottom: 0;
-        width: min(66%, 480px);
+        width: min(56%, 440px);
         height: auto;
         overflow: hidden;
         /* 装饰性配图：不可选中、不可拖拽、不抢指针（与桌面端一致） */
@@ -4554,6 +4562,22 @@ button:focus-visible {
     .features-grid {
         grid-template-columns: 1fr;
         gap: 1rem;
+    }
+
+    .feature-card--hero {
+        min-height: auto;
+    }
+
+    .feature-card--hero p {
+        max-width: none;
+        margin-bottom: 1rem;
+    }
+
+    .feature-hero-preview {
+        position: relative;
+        right: auto;
+        bottom: auto;
+        width: 100%;
     }
 
     .features-section {

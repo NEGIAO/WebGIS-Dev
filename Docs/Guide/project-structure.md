@@ -52,12 +52,15 @@ WebGIS_Dev/
 ├── Scripts/                           # 门禁与维护脚本
 │   ├── CheckConfigRegistry.py         # 配置登记门禁（裸 getenv / 未登记 key / 散落 VITE_ / 硬编码域名）
 │   ├── CheckDomainDeps.py             # 前端领域单向依赖门禁（禁止 common→ol/cesium、ol↔cesium）
+│   ├── CheckDocumentation.py          # 文档门禁（后端完整相对路径双向核对 + 顶层 TODO 索引覆盖）
 │   ├── CheckStructureTree.py          # 结构树漂移门禁（structure 文件 ⇄ 磁盘双向 diff）
 │   ├── CheckUiConventions.py          # UI 约定门禁（硬错误 window.confirm/alert、transition:all + 四项棘轮指标：z-index 魔数 / 原生 select / 内联 svg / 硬编码色值）
 │   ├── CheckVueParadigm.py            # Vue 视图/实例分离范式完整性门禁（单 script src / 样式内聚禁外置 src / 零宏 / 零保留前缀 / 零原型公有方法）
 │   ├── CheckVersionConsistency.py     # 版本号一致性门禁（README 简介行/版本表首行/页脚 ⇄ CHANGELOG 首条；版本表恒定 3 行）
 │   ├── SyncStructureTree.py           # 结构树文档 .js → .ts 批量同步辅助脚本
 │   ├── ui-conventions-baseline.json   # CheckUiConventions 的棘轮基线（四项指标当前值，--update 收紧）
+│   ├── tests/
+│   │   └── test_maintenance_gates.py  # 域依赖与文档门禁的成功/失败 fixture 回归测试
 │   └── archive/                       # 已废弃脚本，仅留档不执行
 │       └── UpdateReadmeTree.py        # [已废弃 V3.6.37] 生成 FileTree.md（该文件已不存在）
 │
@@ -93,7 +96,7 @@ Docs/
 │   ├── 26-09/                         # 2026-09（瓦片代理 VPS 迁移、在线 presence 身份修复）
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
-│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实）
+│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md）
 │
 ├── Architecture/                      # 架构设计文档（仅现行态）
 │   ├── system-architecture.md         # 系统架构总览（五层：源码→CI/CD→部署→运行时→用户）
@@ -120,6 +123,8 @@ Docs/
 │   ├── identity-auth-security.md      # 身份鉴权链路与安全模型（信任边界、威胁、反爬强度）
 │   ├── runtime-map-token-pool.md      # 运行时地图 token 池
 │   ├── ios-safari-rendering-pitfalls.md # iOS Safari 旋转图层黑块：触发条件与动效规避规约
+│   ├── 2026-12-12-tdt-properties-alignment.md # 天地图矢量属性保留与派生字段对齐说明（V3.7.30）
+│   ├── 2026-12-12-auth-and-remote-sublayer-boundaries.md # 认证惰性门面、Turnstile 与远程子层当前架构
 │   └── decisions/                     # 历史重构记录（日期命名，非现行架构）
 │       ├── 2026-08-02-basemap-ssot-refactor.md    # 底图单一事实源重构
 │       ├── 2026-08-20-unified-basemap-selection.md # 统一底图选择
@@ -171,33 +176,50 @@ Docs/
 ├── Force_command.md                   # Agent 强制执行规范（速览/分级/边界/SOP/SSOT/DoD/交接块/机器人 PR）
 ├── README_EN.md                       # 英文版 README（全文翻译）
 ├── Refactor.md                        # 重构记录
-└── TODO/                              # 方案与待办（⚠️ 入口：README.md）
-    ├── README.md                      # 索引 + 状态机（唯一索引入口，先读这个）
-    ├── bugfix-optimization-plan.md    # 滚动修复主规划（P0–P3，顺带发现的登记处）
-    ├── 2026-12-08-ui-primitives-plan.md # UI 原语层建设方案（🟢 P0 已实施，L3，不引入组件库：3 个行为 hook + UiDialog + confirm()）
-    ├── 2026-12-08-sidepanel-ui-alignment-plan.md # SidePanel 工具面板 UI 对齐方案（🟢 已实施，L3，tool-panel-theme.css 共享骨架 + 五面板迁移）
-    ├── 2026-11-30-five-level-administrative-divisions-plan.md # 五级行政区划扩展方案（🔵 实施中，L3，含接口逆向清单）
-    ├── 2026-12-01-layer-geometry-metrics-plan.md # 图层几何属性计算方案（🟢 已实施，L3，面积/长度→属性表）
-    ├── 2026-11-28-ogc-map-services-complete-plan.md        # OGC 标准服务补齐方案（🟢 已实施，L3）
-    ├── 2026-11-28-ogc-standard-map-services-alignment-plan.md # OGC 服务对齐方案底稿（🔵 已被 complete-plan 取代）
-    ├── 2026-11-13-vue-component-refactor-plan.md # Vue 组件范式化与巨型文件瘦身重构方案
-    ├── 2026-10-31-turnstile-auth-hardening-plan.md     # Turnstile 人机校验加固（待批准）
-    ├── 2026-10-25-tileset-large-area-terrain-fit-plan.md # 3D Tiles 大面积地形贴合（待确认）
-    ├── 2026-10-17-landing-njnu-14-items-plan.md        # 落地页 14 条借鉴清单
-    ├── 2026-08-20-planar-route-migration-proposal.md   # 平面路线迁移提案
-    ├── tencent-building-import-plan.md # 腾讯建筑白模抓取入库（待批准，V3.6.37 自 Architecture 迁入）
-    ├── cesium-toolpanel-migration-plan.md # CesiumToolPanel 迁入统一 TOC（待批准）
-    ├── route-fly-module-plan.md        # 路线漫游 RouteFly（待批准）
-    ├── plan-ovital-tdtkey-l2.md        # 奥维 tdtkey 密钥池化（待批准）
-    ├── remote-service-sublayer-independent-layers-plan.md # 在线服务子图层独立成层（待实施）
-    ├── proxy-ssrf-hardening-plan.md    # 代理 SSRF 加固（S1/S2 已实施，S3/S4 待评估）
-    ├── plan-download-async-l2-ttl.md   # 下载异步化 + L2 缓存 TTL
-    ├── loading-performance-optimization-plan.md # 首屏加载性能
-    ├── account-panel-ui-optimization.md # 账号面板 UI 优化
-    ├── plan-download-feature-git-marker.md # 底图下载代码位置标记（搁置）
-    ├── backend-reorg-plan.md           # 后端包结构重构（⚠️ 待人工确认）
+└── TODO/                              # 方案与待办（入口 README.md）
+    ├── README.md # 索引与状态机（唯一入口；已实现、待验收与未实施分列）
+    ├── bugfix-optimization-plan.md # 滚动修复主规划（历史登记不等同于有效独立任务）
+    ├── 2026-12-12-legacy-backlog-closeout-plan.md # 本轮遗留任务集中收口方案（安全 / CI / 搜索 / TOC / UI）
+    ├── 2026-12-12-legacy-todo-followthrough-plan.md # 遗留第二批（引擎回归/子层透明度/Turnstile/UI令牌/认证加载）
+    ├── 2026-08-20-planar-route-migration-proposal.md # 面状航线已集成（待真实地形/KMZ 实机验收）
+    ├── 2026-10-17-landing-njnu-14-items-plan.md # 落地页主要视觉已实施，14 项逐项验收待完成
+    ├── 2026-10-25-tileset-large-area-terrain-fit-plan.md # 地形贴合 P0/P1 已落地；P2 转逐体贴地后续方案
+    ├── 2026-10-31-turnstile-auth-hardening-plan.md # Turnstile 代码已实施（默认 off，待真实配置与联调）
+    ├── 2026-11-08-per-model-terrain-clamp-plan.md # 逐体真地形贴地（搁置：需数据、兼容路线和 GPU 验收）
+    ├── backend-reorg-plan.md # 后端历史重构与后续迁出证据
+    ├── 2026-11-13-vue-component-refactor-plan.md # 已完成归档的旧路径转向页（保留历史链接）
+    ├── 2026-11-23-agent-tool-expansion-plan.md # Agent 工具扩展（代码已实施，待真实模型与双引擎验收）
+    ├── 2026-11-25-auth-issuance-architecture-plan.md # 会话签发收敛（A2 已实施，待浏览器验收）
+    ├── 2026-11-26-ip-city-persistence-plan.md # IP 地理中枢（M2 惰性消费已实施，待公网会话验收）
+    ├── 2026-11-27-agent-capability-registry-plan.md # 已完成归档的旧路径转向页（保留历史链接）
+    ├── 2026-11-27-basemap-catalog-requirements.md # 底图目录需求（已按现行架构实施）
+    ├── 2026-11-28-no-anonymous-token-plan.md # 无 token 匿名通道收敛（已实施，待端到端验收）
+    ├── 2026-11-28-ogc-map-services-complete-plan.md # 现行 OGC 服务补齐方案（代码已实施）
+    ├── 2026-11-28-ogc-standard-map-services-alignment-plan.md # 已被 complete-plan 取代的底稿（不再按待批准施工）
+    ├── 2026-11-28-online-mirror-session-subset-plan.md # 在线镜像 session 子集（P1 已实施，后续校验见方案）
+    ├── 2026-11-28-remove-legacy-basemap-category-group-plan.md # 旧底图 category/group 清理记录（已实施）
+    ├── 2026-11-30-five-level-administrative-divisions-plan.md # 五级行政区划（实现与部署/实机验收进度见方案）
+    ├── 2026-12-01-layer-geometry-metrics-plan.md # 图层几何计算（OL 已实施，Cesium 只读限制保留）
+    ├── 2026-12-08-sidepanel-ui-alignment-plan.md # SidePanel 对齐（代码已实施，待桌面/触屏验收）
+    ├── 2026-12-08-ui-primitives-plan.md # UI 原语分批建设（P0–P2 已实施，P3 与真机验收继续推进）
+    ├── 2026-12-11-download-backend-restore-enhance-plan.md # 下载后端恢复与增强（代码已实施，待真实图源/配额验收）
+    ├── 2026-12-11-geotiff-ai-roundtrip-plan.md # GeoTIFF/PNG 坐标往返（代码已实施，待 GPU 与真实影像验收）
+    ├── account-panel-ui-optimization.md # 账号面板已实施（待桌面/触屏/全屏验收）
+    ├── backend-reorg-plan.md # 后端历史重构完成，转向 archive（迁出能力不重建）
+    ├── cesium-toolpanel-migration-plan.md # TOC 能力已接真实 adapter，修复无效控件（待实机）
+    ├── guest-identity-governance-plan.md # 游客身份治理（代码已实施，待真实会话验收）
+    ├── loading-performance-optimization-plan.md # 首屏批次 1+2 已实施；批次 3 资源治理建议仍在
+    ├── plan-download-async-l2-ttl.md # 异步任务/账号/L2 TTL 已实施（待真实服务验收）
+    ├── plan-download-feature-git-marker.md # 下载移出旧版本位置标记（历史追溯，搁置理由已失效）
+    ├── plan-ovital-tdtkey-l2.md # 奥维密钥池和自动轮换已实施（待真实 key 验收）
+    ├── proxy-ssrf-hardening-plan.md # 通用代理历史方案，S3/S4 已因路由移除失去实施对象
+    ├── remote-service-sublayer-independent-layers-plan.md # 在线子层独立渲染与透明度已实施（真实图源待验收）
+    ├── route-fly-module-plan.md # RouteFly 已实施（待地形采样/漫游/TOC 实机验收）
+    ├── tencent-building-import-plan.md # 腾讯建筑自动入库已实施（待真实源与双引擎验收）
     ├── OverPassApiIntegration/         # OverPass API 集成调研
-    └── archive/                        # 已实施 / 已废弃方案（只迁移不删除，14 篇）
+    └── archive/                        # 已完成/废弃正文（17 篇；新归档保留旧入口链接）
+        ├── 2026-11-13-vue-component-refactor-plan.md # Vue 范式化与大模块拆分完成记录
+        └── 2026-11-27-agent-capability-registry-plan.md # Agent 注册表建设完成记录（其余历史项见 TODO 索引）
 ```
 
 ---

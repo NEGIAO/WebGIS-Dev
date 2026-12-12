@@ -309,7 +309,7 @@
     height: 14px;
     pointer-events: none;
     background: linear-gradient(to bottom, rgba(23, 42, 33, 0.055), rgba(23, 42, 33, 0));
-    z-index: 1;
+    z-index: var(--z-local-content);
 }
 
 /* ========== 日期分隔线 ========== */
@@ -703,7 +703,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     backdrop-filter: blur(2px);
 }
 
@@ -1064,7 +1064,7 @@
     border-right: 1px solid #444c56;
     user-select: none;
     line-height: 1.6;
-    z-index: 1;
+    z-index: var(--z-local-content);
 }
 
 .markdown-body .code-block-wrapper[data-lang] pre {
@@ -1092,7 +1092,7 @@
 
     transition: background 0.2s, border-radius 0.2s, color 0.2s, font-size 0.2s, font-weight 0.2s, line-height 0.2s, opacity 0.2s, padding 0.2s, right 0.2s, top 0.2s;
     opacity: 0;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     box-sizing: border-box;
     white-space: nowrap;
     user-select: none;

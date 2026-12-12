@@ -1,3 +1,4 @@
+import { isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
 import {
     looksLikeWmsSourceUrl,
     ensureWmsServiceInfo,
@@ -240,6 +241,7 @@ export function createImageryProviderBuilderSuite({
     }
 
     function createImageryProvidersById(value: string) {
+        if (value === CUSTOM_XYZ_BASEMAP_ID && isCustomRemoteServiceUrl(customXyzBasemapUrl.value)) return [];
         const stackIds = resolvePresetLayerIds(value);
         if (stackIds.length > 0) {
             return createImageryProvidersFromPreset(value);

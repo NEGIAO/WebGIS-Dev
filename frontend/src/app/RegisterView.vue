@@ -580,6 +580,8 @@
                         </button>
                     </div>
 
+                    <TurnstileWidget ref="resetTurnstileWidgetRef" />
+
                     <!-- Step 1: 输入邮箱 -->
                     <div
                         v-if="resetStep === 1"
@@ -699,6 +701,7 @@
                 </div>
             </div>
 
+            <TurnstileWidget v-if="!showResetPanel" ref="turnstileWidgetRef" />
             <div class="form-footer">
                 {{ t('auth.agreeToTerms') }} <router-link to="/terms">{{ t('auth.termsOfService') }}</router-link> {{ t('auth.and') }} <router-link to="/privacy">{{ t('auth.privacyPolicy') }}</router-link>
             </div>
@@ -734,7 +737,7 @@
 
 .container {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
     /* 形变目标：Landing 三个入口的按钮在点击时临时挂同名 `auth-card`，
        浏览器把按钮快照按位置/尺度插值到这张卡上（见 useViewTransitionNavigation） */
     view-transition-name: auth-card;

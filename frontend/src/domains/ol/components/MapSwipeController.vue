@@ -159,7 +159,7 @@
     right: 0;
     bottom: 0;
     pointer-events: none;
-    z-index: 1999;
+    z-index: calc(var(--z-modal) - 1);
     user-select: none;
 }
 
@@ -258,7 +258,7 @@
     backdrop-filter: blur(12px);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
     pointer-events: none;
-    z-index: 2002;
+    z-index: calc(var(--z-modal) + 2);
     animation: hintFadeIn 0.2s ease-out, hintFadeOut 0.3s ease-in 0.5s forwards;
     white-space: nowrap;
 }

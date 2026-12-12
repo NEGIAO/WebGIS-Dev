@@ -85,6 +85,28 @@ export function isRasterLayer(layer: any): boolean {
 }
 
 /**
+ * 判断是否为影像或瓦片图层（支持计算并显示数据边框）
+ */
+export function isImageryOrTileLayer(layer: any): boolean {
+    const t = String(layer?.type || '').toLowerCase();
+    return (
+        t === 'tif' ||
+        t === 'tiff' ||
+        t === 'png' ||
+        t === 'jpg' ||
+        t === 'jpeg' ||
+        t === 'webp' ||
+        t === 'image' ||
+        t === 'raster' ||
+        t === 'tile' ||
+        t === 'xyz' ||
+        t === 'wms' ||
+        t === 'wmts' ||
+        t === 'mvt'
+    );
+}
+
+/**
  * 格式化图层显示名称
  */
 export function formatLayerDisplayName(name: string): string {

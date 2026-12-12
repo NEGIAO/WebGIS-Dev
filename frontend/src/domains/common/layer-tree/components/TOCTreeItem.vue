@@ -203,19 +203,12 @@
                         class="menu-opacity-item"
                     >
                         <span class="menu-item-label">{{ item.label }}</span>
-                        <select
+                        <ThemedSelect
                             class="menu-material-select"
-                            :value="item.value"
+                            :model-value="item.value"
+                            :options="item.choices || []"
                             @change="handleMaterialChange"
-                        >
-                            <option
-                                v-for="choice in item.choices || []"
-                                :key="choice.value"
-                                :value="choice.value"
-                            >
-                                {{ choice.label }}
-                            </option>
-                        </select>
+                        />
                     </div>
                     <!-- 栅格背景透明：菜单内嵌数值输入，改完即重算渲染，不另开对话框 -->
                     <div
@@ -824,14 +817,17 @@
 .menu-material-select {
     flex: 1;
     min-width: 0;
+}
+
+.menu-material-select :deep(.themed-select-trigger) {
     height: 24px;
+    min-height: 24px;
     border: 1px solid var(--toc-border, #d9d9d9);
     border-radius: 6px;
     background: transparent;
     color: inherit;
     font-size: 12px;
-    padding: 0 4px;
-    cursor: pointer;
+    padding: 0 6px;
 }
 
 /* ===== 栅格 NoData（背景透明）内嵌编辑器 ===== */
@@ -980,6 +976,11 @@
 
     .menu-item {
         min-height: 44px;
+    }
+
+    .menu-material-select :deep(.themed-select-trigger) {
+        height: auto;
+        min-height: 40px;
     }
 
     /* NoData 输入行在触屏上同样要够得着：手指目标不小于 40px */

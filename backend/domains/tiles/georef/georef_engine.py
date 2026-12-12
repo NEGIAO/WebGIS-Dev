@@ -15,13 +15,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import io
 import logging
 import math
 import os
 import tempfile
-from typing import Any, Awaitable, Callable, Dict, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
+import httpx
 import numpy as np
 import rasterio
 from PIL import Image, ImageOps, PngImagePlugin
@@ -33,12 +36,15 @@ from rasterio.transform import Affine
 from ..download.tile_engine import (
     INITIAL_RESOLUTION,
     MAX_LATITUDE,
+    MAX_ZOOM,
     WEB_MERCATOR_EXTENT,
+    _fetch_tile_bytes,
     bbox4326_to_tile_range,
     build_geotiff_from_tiles,
     clip_geotiff_to_bbox,
     resolution_to_zoom,
 )
+from ..infra.http_headers import BROWSER_USER_AGENT
 from .metadata import GeorefMetadata, metadata_to_json
 
 logger = logging.getLogger(__name__)
@@ -47,6 +53,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_EDGE = 1024
 MAX_EXPORT_TILES = 256
 MIN_EXPORT_EDGE = 256
+# 当高缩放层级返回 404 或「无影像」占位瓦片时，最多向下回退探测的层级数
+MAX_ZOOM_FALLBACK_STEPS = 5
 # 还原端可接受的编辑图上限（防止恶意超大图耗尽内存）
 MAX_IMAGE_EDGE = 8192
 # 宽高比偏差超过该阈值时，提示用户模型可能加了边框或裁切
@@ -93,6 +101,7 @@ def normalize_bbox_4326(bbox: Sequence[float]) -> Tuple[float, float, float, flo
 def plan_export(
     bbox: Sequence[float],
     max_edge: int = DEFAULT_MAX_EDGE,
+    max_zoom: Optional[int] = None,
 ) -> Dict[str, Any]:
     """规划导出层级与输出尺寸（estimate 与 export 共用，避免预览漂移）。
 
@@ -100,6 +109,7 @@ def plan_export(
         bbox: WGS84 范围。
         max_edge: PNG 长边上限像素。UI 三档为 1024（标准）/ 1536（高清）/ 2048（超清）；
             512 仅保留 API 兼容，不再在 UI 暴露。
+        max_zoom: 可选底图最大有效缩放层级（1..22），避免对仅支持 z18 的底图请求 z20/z21。
 
     Returns:
         含 zoom / tile_count / out_w / out_h / 3857 幅面等字段的字典。
@@ -107,13 +117,16 @@ def plan_export(
     核心逻辑：
         1. 目标分辨率 = 地面长边 / max_edge；
         2. `resolution_to_zoom` 用 ceil 选「不劣于目标」的层级——**高档位必须真正请求更精细的瓦片**；
-        3. 若该层级瓦片数超过 256，直接报错要求缩小框选范围，**不静默降级到低清层级**；
-        4. 输出长边取 min(max_edge, 裁剪后原生长边)，因 z 由 ceil 选出，原生长边已 ≥ max_edge；
-        5. 幅面过小（< MIN_EXPORT_EDGE）直接报错。
+        3. 若提供 `max_zoom`，将层级封顶至 `min(zoom, max_zoom)`；
+        4. 若该层级瓦片数超过 256，直接报错要求缩小框选范围，**不静默降级到低清层级**；
+        5. 输出长边取 min(max_edge, 裁剪后原生长边)，因 z 由 ceil 选出，原生长边已 ≥ max_edge；
+        6. 幅面过小（< MIN_EXPORT_EDGE）直接报错。
     """
 
     if max_edge not in (512, 1024, 1536, 2048):
         raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
+    if max_zoom is not None and not (1 <= int(max_zoom) <= MAX_ZOOM):
+        raise ValueError(f"max_zoom 必须在 1~{MAX_ZOOM} 之间")
 
     bbox4326 = normalize_bbox_4326(bbox)
     center_lat = (bbox4326[1] + bbox4326[3]) / 2.0
@@ -129,6 +142,8 @@ def plan_export(
     # 不能直接用 3857 平面幅面——否则高档位会少请求一层瓦片，实际输出达不到所选档位。
     target_res = max(width_m, height_m) * math.cos(math.radians(center_lat)) / float(max_edge)
     zoom = resolution_to_zoom(target_res, center_lat)
+    if max_zoom is not None:
+        zoom = min(zoom, int(max_zoom))
 
     min_x, max_x, min_y, max_y = bbox4326_to_tile_range(bbox4326, zoom)
     tile_count = (max_x - min_x + 1) * (max_y - min_y + 1)
@@ -166,6 +181,92 @@ def plan_export(
     }
 
 
+def _sample_probe_coords(
+    min_x: int,
+    max_x: int,
+    min_y: int,
+    max_y: int,
+    zoom: int,
+) -> List[Tuple[int, int]]:
+    """从瓦片范围中抽取最多 3 个代表坐标用于探测层级有效性（含单瓦片时的邻接对比）。"""
+
+    mid_x = (min_x + max_x) // 2
+    mid_y = (min_y + max_y) // 2
+    coords: List[Tuple[int, int]] = []
+    for coord in ((min_x, min_y), (max_x, max_y), (mid_x, mid_y)):
+        if coord not in coords:
+            coords.append(coord)
+
+    # 仅命中 1 片瓦片时，额外探测 1 片相邻瓦片，以便比对是否为统一占位图
+    if len(coords) == 1:
+        max_index = (2 ** zoom) - 1
+        neighbor_x = min_x + 1 if min_x < max_index else max(0, min_x - 1)
+        if neighbor_x != min_x:
+            coords.append((neighbor_x, min_y))
+    return coords
+
+
+async def _probe_zoom_valid(
+    client: httpx.AsyncClient,
+    tile_url_template: str,
+    bbox4326: Tuple[float, float, float, float],
+    zoom: int,
+    semaphore: asyncio.Semaphore,
+) -> bool:
+    """探测指定 zoom 是否存在有效影像（排除全 404 及「无影像」占位瓦片）。"""
+
+    min_x, max_x, min_y, max_y = bbox4326_to_tile_range(bbox4326, zoom)
+    coords = _sample_probe_coords(min_x, max_x, min_y, max_y, zoom)
+    results = await asyncio.gather(*(
+        _fetch_tile_bytes(
+            client,
+            tile_url_template.format(z=zoom, x=x, y=y),
+            semaphore,
+            retries=2,
+            timeout=10.0,
+        )
+        for x, y in coords
+    ))
+    valid_bytes = [content for content in results if content]
+    if not valid_bytes:
+        return False
+    # 多片不同坐标的瓦片字节完全一致（SHA-256 相同），说明服务端返回了静态占位图（如「此级别下无影像」）
+    if len(valid_bytes) >= 2 and len({hashlib.sha256(b).digest() for b in valid_bytes}) == 1:
+        return False
+    return True
+
+
+async def _resolve_valid_zoom(
+    tile_url_template: str,
+    bbox4326: Tuple[float, float, float, float],
+    planned_zoom: int,
+    width_m: float,
+    height_m: float,
+    max_steps: int = MAX_ZOOM_FALLBACK_STEPS,
+) -> int:
+    """从计划层级向下探测首个有效瓦片层级，避免高缩放级返回空瓦片或「无影像」占位图。"""
+
+    semaphore = asyncio.Semaphore(4)
+    async with httpx.AsyncClient(headers={"User-Agent": BROWSER_USER_AGENT}) as client:
+        for step in range(max_steps + 1):
+            candidate_z = planned_zoom - step
+            if candidate_z < 1:
+                break
+            if step > 0:
+                planar_res = INITIAL_RESOLUTION / (2 ** candidate_z)
+                if max(width_m, height_m) / planar_res < 64:
+                    break
+            if await _probe_zoom_valid(client, tile_url_template, bbox4326, candidate_z, semaphore):
+                if step > 0:
+                    logger.warning(
+                        "Georef 瓦片层级 z=%d 无有效影像（空响应或占位图），已自动回退至 z=%d",
+                        planned_zoom,
+                        candidate_z,
+                    )
+                return candidate_z
+    raise RuntimeError("当前范围在可用缩放层级内均无有效影像（瓦片为空或仅返回「无影像」占位图），请更换范围或切换底图")
+
+
 async def export_png(
     tile_url_template: str,
     plan: Dict[str, Any],
@@ -191,6 +292,14 @@ async def export_png(
     """
 
     bbox4326 = tuple(plan["bbox_4326"])
+    planned_zoom = int(plan["zoom"])
+    actual_zoom = await _resolve_valid_zoom(
+        tile_url_template,
+        bbox4326,
+        planned_zoom,
+        float(plan["width_m"]),
+        float(plan["height_m"]),
+    )
     with tempfile.TemporaryDirectory(prefix="webgis-georef-") as tmp_dir:
         tif_path = os.path.join(tmp_dir, "mosaic.tif")
         result = await build_geotiff_from_tiles(
@@ -198,7 +307,7 @@ async def export_png(
             bbox4326,
             float(plan["resolution_m"]),
             tif_path,
-            zoom=int(plan["zoom"]),
+            zoom=actual_zoom,
             resample_to_target=False,
             progress_callback=progress_callback,
             progress_step=5,
@@ -267,7 +376,8 @@ async def export_png(
         image.save(buffer, format="PNG", optimize=True, pnginfo=png_info)
 
         info = {
-            "zoom": int(result.get("zoom", plan["zoom"])),
+            "zoom": int(result.get("zoom", actual_zoom)),
+            "planned_zoom": planned_zoom,
             "tile_count": int(result.get("tile_count", plan["tile_count"])),
             "downloaded_tiles": int(result.get("downloaded_tiles", 0)),
             "out_w": out_w,

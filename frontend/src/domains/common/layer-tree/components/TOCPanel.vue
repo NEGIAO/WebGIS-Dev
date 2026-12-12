@@ -90,22 +90,7 @@
                                 class="upload-icon"
                                 aria-hidden="true"
                             >
-                                <svg
-                                    viewBox="0 0 24 24"
-                                    width="16"
-                                    height="16"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="1.8"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                >
-                                    <path d="M12 16V5"></path>
-                                    <path d="m8 9 4-4 4 4"></path>
-                                    <path
-                                        d="M20 16.5a3.5 3.5 0 0 1-3.5 3.5h-9A3.5 3.5 0 0 1 4 16.5"
-                                    ></path>
-                                </svg>
+                                <Upload :size="16" :stroke-width="1.8" />
                             </span>
                             {{ t('layer.uploadLayer') }}
                         </div>
@@ -129,40 +114,11 @@
                             class="upload-crs-label"
                             :title="t('layer.crsHint')"
                         >{{ t('layer.crsLabel') }}</label>
-                        <select
+                        <ThemedSelect
                             v-model="importCrsPreset"
                             class="upload-crs-select"
                             :disabled="!!importCrsCustom.trim()"
-                        >
-                            <option value="">{{ t('layer.crsAuto') }}</option>
-                            <optgroup :label="t('layer.crsGroupBasic')">
-                                <option
-                                    v-for="preset in basicCrsPresets"
-                                    :key="preset.code"
-                                    :value="preset.code"
-                                >
-                                    {{ preset.label }} · {{ preset.hint }}
-                                </option>
-                            </optgroup>
-                            <optgroup :label="t('layer.crsGroupCgcs2000')">
-                                <option
-                                    v-for="preset in cgcs2000CrsPresets"
-                                    :key="preset.code"
-                                    :value="preset.code"
-                                >
-                                    {{ preset.hint }} · EPSG:{{ preset.code.slice(5) }}
-                                </option>
-                            </optgroup>
-                            <optgroup :label="t('layer.crsGroupUtm')">
-                                <option
-                                    v-for="preset in utmCrsPresets"
-                                    :key="preset.code"
-                                    :value="preset.code"
-                                >
-                                    {{ preset.hint }} · EPSG:{{ preset.code.slice(5) }}
-                                </option>
-                            </optgroup>
-                        </select>
+                         :options="[{ value: '', label: t('layer.crsAuto') }, ...basicCrsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.label} · ${preset.hint}`, group: t('layer.crsGroupBasic') })), ...cgcs2000CrsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · EPSG:${preset.code.slice(5)}`, group: t('layer.crsGroupCgcs2000') })), ...utmCrsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · EPSG:${preset.code.slice(5)}`, group: t('layer.crsGroupUtm') }))]" searchable />
                         <input
                             v-model="importCrsCustom"
                             class="upload-crs-input"
@@ -235,44 +191,7 @@
                             class="share-icon"
                             aria-hidden="true"
                         >
-                            <svg
-                                viewBox="0 0 24 24"
-                                width="16"
-                                height="16"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="1.8"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <circle
-                                    cx="18"
-                                    cy="5"
-                                    r="3"
-                                ></circle>
-                                <circle
-                                    cx="6"
-                                    cy="12"
-                                    r="3"
-                                ></circle>
-                                <circle
-                                    cx="18"
-                                    cy="19"
-                                    r="3"
-                                ></circle>
-                                <line
-                                    x1="8.59"
-                                    y1="13.51"
-                                    x2="15.42"
-                                    y2="17.49"
-                                ></line>
-                                <line
-                                    x1="15.41"
-                                    y1="6.51"
-                                    x2="8.59"
-                                    y2="10.49"
-                                ></line>
-                            </svg>
+                            <Share2 :size="16" :stroke-width="1.8" />
                         </span>
                         {{ t('layer.sharedResources') }}
                     </div>
@@ -400,13 +319,10 @@
                         class="join-field"
                         :placeholder="t('layer.latPlaceholder')"
                     />
-                    <select
+                    <ThemedSelect
                         v-model="coordInputCRS"
                         class="join-select"
-                    >
-                        <option value="wgs84">WGS-84</option>
-                        <option value="gcj02">GCJ-02</option>
-                    </select>
+                     :options="[{ value: 'wgs84', label: 'WGS-84' }, { value: 'gcj02', label: 'GCJ-02' }]" />
                     <button
                         class="join-go"
                         @click="drawPointByCoordinates"
@@ -552,18 +468,14 @@
                                 :stroke-width="1.9"
                             />
                         </span>
-                        <select
+                        <ThemedSelect
                             v-model="selectedEditLayerId"
                             class="style-select"
-                        >
-                            <option
-                                v-for="layer in editableLayers"
-                                :key="layer.id"
-                                :value="layer.id"
-                            >
-                                {{ layer.name }}
-                            </option>
-                        </select>
+                            :placeholder="t('layer.noEditableLayers')"
+                            :disabled="!editableLayers.length"
+                            :options="editableLayers.map((layer: any) => ({ value: layer.id, label: layer.name }))"
+                            searchable
+                        />
                     </div>
 
                     <div class="field-grid mt-8">
@@ -862,14 +774,21 @@ svg {
 }
 
 .join-select {
-    flex-shrink: 0;
-    border: none;
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 78px;
+}
+
+.join-select :deep(.themed-select-trigger) {
+    height: 100%;
+    min-height: 28px;
+    border: 0;
+    border-radius: 0;
     background: transparent;
-    padding: 0 2px 0 8px;
+    padding: 0 4px 0 8px;
+    gap: 4px;
     font-size: 11px;
     color: var(--toc-text-secondary);
-    outline: none;
-    cursor: pointer;
 }
 
 /* 条内渐变主操作段 */
@@ -1050,7 +969,7 @@ svg {
 
 .tab {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1162,8 +1081,12 @@ svg {
 .upload-crs-select {
     flex: 1 1 auto;
     min-width: 0;
+}
+
+.upload-crs-select :deep(.themed-select-trigger) {
     height: 24px;
-    padding: 0 4px;
+    min-height: 24px;
+    padding: 0 6px;
     border: 1px solid var(--toc-border-active);
     border-radius: 4px;
     background: var(--toc-primary-bg);
@@ -1189,7 +1112,14 @@ svg {
 
 /* 触屏档：可点击目标 ≥40px（Force_command §3 移动端基线，判据为 pointer 能力而非宽度） */
 @media (pointer: coarse) {
-    .upload-crs-select,
+    .upload-crs-select :deep(.themed-select-trigger),
+    .join-select :deep(.themed-select-trigger),
+    .style-select :deep(.themed-select-trigger) {
+        height: auto;
+        min-height: 40px;
+        font-size: 13px;
+    }
+
     .upload-crs-input {
         height: 40px;
         font-size: 13px;
@@ -1437,7 +1367,7 @@ svg {
     border-radius: 6px;
     white-space: nowrap;
     pointer-events: none;
-    z-index: 3;
+    z-index: var(--z-local-sticky);
 }
 
 .draw-grid {
@@ -1757,16 +1687,16 @@ svg {
 .style-select {
     flex: 1;
     min-width: 0;
-    appearance: none;
-    border: none;
-    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238faa9b' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 10px center;
-    padding: 8px 26px 8px 4px;
+}
+
+.style-select :deep(.themed-select-trigger) {
+    min-height: 32px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 6px 8px 6px 4px;
     font-size: var(--toc-font-sm);
     color: var(--toc-text-primary);
-    outline: none;
-    cursor: pointer;
 }
 
 /* ===== 颜色卡片 ===== */

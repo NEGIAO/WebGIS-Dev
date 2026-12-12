@@ -57,6 +57,7 @@ class GeorefExportRequest(BaseModel):
     bbox: List[float] = Field(..., min_length=4, max_length=4)
     bbox_crs: str = Field(default="EPSG:4326", max_length=32)
     max_edge: int = Field(default=DEFAULT_MAX_EDGE, ge=512, le=2048)
+    max_zoom: Optional[int] = Field(default=None, ge=1, le=22)
     basemap_name: Optional[str] = Field(default="", max_length=100)
 
 
@@ -170,6 +171,7 @@ async def _read_upload_metadata(upload: Optional[UploadFile], image_bytes: bytes
 async def estimate(
     bbox: str = Query(..., description="minLon,minLat,maxLon,maxLat"),
     max_edge: int = Query(DEFAULT_MAX_EDGE, ge=512, le=2048),
+    max_zoom: Optional[int] = Query(None, ge=1, le=22),
     _current_user: dict = Depends(require_login),
 ):
     """预览自动选择的瓦片层级、输出尺寸与地面分辨率（不请求瓦片、不扣配额）。"""
@@ -177,7 +179,7 @@ async def estimate(
     try:
         if max_edge not in (512, 1024, 1536, 2048):
             raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
-        plan = plan_export(_parse_bbox_query(bbox), max_edge)
+        plan = plan_export(_parse_bbox_query(bbox), max_edge, max_zoom=max_zoom)
         return {
             "status": "success",
             "zoom": plan["zoom"],
@@ -218,7 +220,7 @@ async def export(
         # 与下载域共用 SSRF 校验：模板必须含 {z}/{x}/{y} 且目标非内网
         _validate_tile_template(payload.tile_url_template)
         bbox4326 = _normalize_bbox(payload.bbox, payload.bbox_crs)
-        plan = plan_export(bbox4326, payload.max_edge)
+        plan = plan_export(bbox4326, payload.max_edge, max_zoom=payload.max_zoom)
         exported_at = datetime.now(_BEIJING_TZ).isoformat(timespec="seconds")
         result = await export_png(
             payload.tile_url_template,

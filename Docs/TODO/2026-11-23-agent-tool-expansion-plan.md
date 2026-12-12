@@ -1,6 +1,13 @@
 # Agent 工具能力扩展方案（L3）
 
-> **状态**：待用户批准，未开始实施
+> 状态：🔵 实施中（V3.7.9 已实现工具扩展与双引擎分发；待真实模型/地图多轮实机验收）
+
+## 2026-12-12 状态核实
+
+`agentToolsSchema.ts`、`GISCommander.ts`、`AgentExecutor.ts` 与双引擎 adapter 已含 `get_map_state/list_layers/get_layer_info/get_measure_result` 及显隐、透明度、定位链路。依据：[CHANGELOG V3.7.9](../Guide/CHANGELOG.md)。后续又新增导出/删除与能力注册表；原批次 C 的排除项属于历史设计，不得回退后续明确决策。剩余为真实模型在 2D/3D 的图层操作、失败回执与多轮对话验收。
+
+> 下文保留起草时设计、路径与测试基线供追溯；其中“待批准/待施工”不代表当前实现状态。当前待办以本节和 [TODO 索引](README.md) 为准。
+
 > **日期**：2026-11-23
 > **任务等级**：L3（跨 `chat` / `command-bus` / `ol` / `cesium` 四域，需改动既有公共函数签名）
 > **关联**：`Docs/Guide/dev-conventions.md`（分层边界）、`Docs/TODO/proxy-ssrf-hardening-plan.md`（出站安全）

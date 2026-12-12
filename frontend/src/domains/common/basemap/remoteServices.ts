@@ -13,6 +13,7 @@
 
 import { computed, ref } from 'vue';
 import { registerQuerySource, unregisterQuerySource } from '@common/data-protocol/querySource';
+import { useSharedCustomBasemapUrl } from './useSharedCustomBasemapUrl';
 
 /** 子图层描述 */
 export interface RemoteServiceSublayer {
@@ -79,6 +80,10 @@ export interface RemoteServiceRecord {
     queryable: boolean;
     visible: boolean;
     opacity: number;
+    /** 独立子层的局部透明度；最终透明度为服务透明度乘此值。 */
+    sublayerOpacities?: Record<string, number>;
+    /** WMS 初始 LAYERS 与 STYLES 的按名快照，不随 TOC 勾选、拖序或删除漂移。 */
+    wmsSublayerStyles?: Record<string, string>;
     createdAt: number;
 }
 
@@ -89,8 +94,9 @@ export const RSVC_SUB_LAYER_SEP = ':L:';
 /** 「在线服务」分组节点 id（唯一真源，nodeBuilder/tocActions/LayerPanel 均从此导入） */
 export const RSVC_GROUP_NODE_ID = 'remote-service-group';
 const MAX_RECORDS = 50;
+const CUSTOM_REMOTE_SERVICE_STORAGE_KEY = 'webgis_custom_remote_service_v1';
 
-// 会话态生命周期（对齐 cesiumLayers）：内存存储、刷新即清，不做 localStorage 持久化
+// 常规服务保持会话态；与自定义 URL 配对的 XYZ/MVT 元数据在启动时恢复。
 const records = ref<RemoteServiceRecord[]>([]);
 
 function makeId(): string {
@@ -187,12 +193,13 @@ export function hasRenderableRemoteServiceContent(record: RemoteServiceRecord): 
 
 /**
  * 该记录是否按「每子图层独立请求」渲染。
+ * - WMS：逐层请求保留各层样式，使透明度独立于服务整体设置。
  * - ArcGIS 动态服务：LAYERS=show:a,b 忽略客户端列表顺序，必须拆分后才能由 TOC 控制叠放。
  * - WMTS：GetTile 单次只接受一个 Identifier，多选时必须拆成独立 Source / Provider。
  */
 export function usesPerSublayerRequests(record: RemoteServiceRecord): boolean {
-    return (record.kind === 'arcgis' && record.tileMode !== 'tiles')
-        || (record.kind === 'wmts' && !!record.sublayers?.length);
+    return !!record.sublayers?.length && (record.kind === 'wms' || record.kind === 'wmts'
+        || (record.kind === 'arcgis' && record.tileMode !== 'tiles'));
 }
 
 /**
@@ -205,7 +212,7 @@ export function visualOrderedSublayerIds(record: RemoteServiceRecord): string[] 
 }
 
 /**
- * 生成单个 WMTS 子图层的渲染记录。
+ * 生成单个 WMS / WMTS / ArcGIS 动态子图层的渲染记录。
  * 保留服务端点等公共字段，同时用该 Identifier 自己的矩阵集、样式、格式和 SRS 覆盖服务级兜底值；
  * OL / Cesium 每个子图层均经此函数建立独立请求，避免多选时误用最后一个图层的参数。
  */
@@ -213,7 +220,7 @@ export function remoteServiceRecordForSublayer(
     record: RemoteServiceRecord,
     sublayerId: string,
 ): RemoteServiceRecord {
-    if (record.kind !== 'wmts') return record;
+    if (!usesPerSublayerRequests(record)) return record;
     const option = record.sublayers.find((item) => item.name === sublayerId);
     return {
         ...record,
@@ -222,11 +229,31 @@ export function remoteServiceRecordForSublayer(
         layersParam: sublayerId,
         selectedIds: [sublayerId],
         layerOrder: [sublayerId],
+        styles: record.kind === 'wms' ? wmsStyleForSublayer(record, sublayerId) : record.styles,
         matrixSet: option?.matrixSet || record.matrixSet,
         style: option?.style || record.style || 'default',
         format: option?.format || record.format,
         srs: option?.srs || record.srs,
     };
+}
+
+/** 注册期按请求 LAYERS 次序对齐 STYLES；无显式 LAYERS 时使用初始勾选/声明次序。 */
+function snapshotWmsSublayerStyles(record: {
+    layersParam?: string; selectedLayerId?: string; selectedIds?: string[];
+    sublayers?: RemoteServiceSublayer[]; styles?: string;
+}): Record<string, string> {
+    const requested = String(record.layersParam || record.selectedLayerId || '')
+        .split(',').map((name) => name.trim()).filter(Boolean);
+    const names = requested.length ? requested
+        : record.selectedIds?.length ? record.selectedIds : (record.sublayers || []).map((item) => item.name);
+    const styles = String(record.styles || '').split(',');
+    return Object.fromEntries(names.map((name, index) => [name, styles[index] || '']));
+}
+
+/** 旧记录没有快照时按初始请求参数解析；未指定样式的子层使用 WMS 默认样式。 */
+function wmsStyleForSublayer(record: RemoteServiceRecord, name: string): string {
+    const styles = record.wmsSublayerStyles || snapshotWmsSublayerStyles(record);
+    return Object.hasOwn(styles, name) ? styles[name] || '' : '';
 }
 
 export function parseRsvcNodeId(rawId: string): { serviceId: string; subLayerName: string } {
@@ -244,6 +271,9 @@ export function parseRsvcNodeId(rawId: string): { serviceId: string; subLayerNam
  * 双引擎共用同一实现，保证重建时机跨引擎一致。
  */
 export function renderSignature(record: RemoteServiceRecord): string {
+    const wmsSublayers = record.kind === 'wms'
+        ? visualOrderedSublayerIds(record).map((id) => [id, wmsStyleForSublayer(record, id)])
+        : [];
     const wmtsSublayers = record.kind === 'wmts'
         ? visualOrderedSublayerIds(record).map((id) => {
             const subRecord = remoteServiceRecordForSublayer(record, id);
@@ -262,7 +292,9 @@ export function renderSignature(record: RemoteServiceRecord): string {
         record.yScheme,
         record.matrixSet,
         record.style,
+        record.kind === 'wms' ? record.styles : '',
         record.styleUrl,
+        JSON.stringify(wmsSublayers),
         JSON.stringify(wmtsSublayers),
     ].join('|');
 }
@@ -336,6 +368,8 @@ export function registerRemoteService(payload: {
     const existing = records.value.find((item) => item.url === normalizedUrl);
 
     if (existing) {
+        const previousWmsStyles = existing.kind === 'wms'
+            ? existing.wmsSublayerStyles || snapshotWmsSublayerStyles(existing) : {};
         // 重注册不覆写用户已显式操作过的选择集：空 selectedIds 拉平为全选仅适用于新注册，
         // 对已触碰记录直接覆盖会把用户勾掉的选择悄悄改回全选
         const preserveSelection = existing.selectionTouched && !selectedIds.length;
@@ -348,7 +382,19 @@ export function registerRemoteService(payload: {
         // 更新路径不覆盖 layerOrder：保留用户已拖拽的顺序，仅裁掉已不存在的子图层
         const validNames = new Set((existing.sublayers || []).map((s) => s.name));
         existing.layerOrder = (existing.layerOrder || []).filter((name) => validNames.has(name));
+        existing.sublayerOpacities = Object.fromEntries(
+            Object.entries(existing.sublayerOpacities || {}).filter(([name]) => validNames.has(name)),
+        );
+        if (existing.kind === 'wms') {
+            const styles = payload.styles === undefined ? previousWmsStyles : snapshotWmsSublayerStyles(existing);
+            existing.wmsSublayerStyles = Object.fromEntries(
+                Object.entries(styles).filter(([name]) => validNames.has(name)),
+            );
+        } else {
+            delete existing.wmsSublayerStyles;
+        }
         syncServiceQuerySource(existing);
+        persistCustomRemoteService(existing);
         return existing.id;
     }
 
@@ -356,6 +402,7 @@ export function registerRemoteService(payload: {
         ...payload,
         url: normalizedUrl,
         sublayers: Array.isArray(payload.sublayers) ? payload.sublayers : [],
+        wmsSublayerStyles: payload.kind === 'wms' ? snapshotWmsSublayerStyles({ ...payload, selectedIds }) : undefined,
         selectedIds,
         // 显式选择（含下拉默认全卷串）即视为已触碰；仅空选注册保持未触碰，
         // 使消费端按 WMS 默认全选拉平
@@ -375,10 +422,23 @@ export function registerRemoteService(payload: {
     };
     records.value = [...records.value, record].slice(-MAX_RECORDS);
     syncServiceQuerySource(record);
+    persistCustomRemoteService(record);
     return record.id;
 }
 
+/** 查询是否有在线服务记录接管当前持久化的自定义底图 URL。 */
+export function isCustomRemoteServiceUrl(url: unknown): boolean {
+    const normalizedUrl = String(url || '').trim();
+    return Boolean(normalizedUrl && records.value.some((record) => record.url === normalizedUrl));
+}
+
 export function unregisterRemoteService(id: string): void {
+    const target = records.value.find((item) => item.id === id);
+    if (target) {
+        clearPersistedCustomRemoteService(target.url);
+        const { customBasemapUrl, setCustomBasemapUrl } = useSharedCustomBasemapUrl();
+        if (customBasemapUrl.value.trim() === target.url) setCustomBasemapUrl('');
+    }
     records.value = records.value.filter((item) => item.id !== id);
     unregisterQuerySource(`rsvc:${id}`);
 }
@@ -387,6 +447,7 @@ export function setRemoteServiceVisible(id: string, visible: boolean): void {
     const target = records.value.find((item) => item.id === id);
     if (!target || target.visible === visible) return;
     target.visible = visible;
+    persistCustomRemoteService(target);
 }
 
 export function setRemoteServiceOpacity(id: string, opacity: number): void {
@@ -394,6 +455,29 @@ export function setRemoteServiceOpacity(id: string, opacity: number): void {
     const value = Number(opacity);
     if (!target || !Number.isFinite(value)) return;
     target.opacity = Math.min(1, Math.max(0, value));
+    persistCustomRemoteService(target);
+}
+
+/** 读取子层局部透明度；缺省为 1，兼容没有该字段的旧记录。 */
+export function remoteSublayerOpacity(record: RemoteServiceRecord, name: string): number {
+    const value = record.sublayerOpacities?.[name];
+    return typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
+}
+
+/** 计算双引擎实际使用的透明度，父服务与子层控制相乘而不互相覆盖。 */
+export function effectiveRemoteSublayerOpacity(record: RemoteServiceRecord, name: string): number {
+    return (Number.isFinite(record.opacity) ? Math.min(1, Math.max(0, record.opacity)) : 1)
+        * remoteSublayerOpacity(record, name);
+}
+
+/** 仅为实际独立渲染的子层设置透明度；拒绝不存在、非有限或不支持的输入。 */
+export function setRemoteServiceSublayerOpacity(id: string, name: string, opacity: number): void {
+    const target = getRemoteService(id);
+    const value = Number(opacity);
+    if (!target || !usesPerSublayerRequests(target) || !Number.isFinite(value)
+        || !target.sublayers.some((item) => item.name === name)) return;
+    target.sublayerOpacities = { ...target.sublayerOpacities, [name]: Math.min(1, Math.max(0, value)) };
+    persistCustomRemoteService(target);
 }
 
 /** 同步 WMTS 服务节点的摘要标签；实际渲染参数由各子图层自己的 option 决定。 */
@@ -429,6 +513,7 @@ export function setRemoteServiceSublayer(id: string, layerName: string, checked:
     }
     target.selectedIds = [...set];
     syncWmtsSelectionMetadata(target);
+    persistCustomRemoteService(target);
 }
 
 /**
@@ -448,8 +533,11 @@ export function removeRemoteServiceSublayer(id: string, layerName: string): void
     // 直接 drop 空数组会让「移除一项」变成「其余全部消失」
     target.selectedIds = drop(effectiveSelectedIds(target));
     target.layerOrder = drop(target.layerOrder);
+    if (target.sublayerOpacities) delete target.sublayerOpacities[layerName];
+    if (target.wmsSublayerStyles) delete target.wmsSublayerStyles[layerName];
     target.selectionTouched = true;
     syncWmtsSelectionMetadata(target);
+    persistCustomRemoteService(target);
     if (!target.sublayers.length) {
         unregisterRemoteService(id);
     }
@@ -477,6 +565,7 @@ export function reorderRemoteServiceSublayers(id: string, activeId: string, targ
     order.splice(order.indexOf(targetId), 0, activeId);
     target.layerOrder = order;
     syncWmtsSelectionMetadata(target);
+    persistCustomRemoteService(target);
 }
 
 /** 拖拽排序服务节点（在线服务分组内整体叠放次序；数组头部 = 视觉上层） */
@@ -503,6 +592,7 @@ export function useRemoteServices() {
         unregisterRemoteService,
         setRemoteServiceVisible,
         setRemoteServiceOpacity,
+        setRemoteServiceSublayerOpacity,
         setRemoteServiceSublayer,
         reorderRemoteServiceSublayers,
         reorderRemoteServices,
@@ -533,3 +623,101 @@ export function registerRsvcEngineApi(
 export function unregisterRsvcEngineApi(engine: 'ol' | 'cesium'): void {
     delete rsvcEngineApi[engine];
 }
+
+/** 仅将用户已持久化的自定义 XYZ/MVT 图源元数据同步到本地存储。 */
+function persistCustomRemoteService(record: RemoteServiceRecord): void {
+    if (typeof window === 'undefined' || !['xyz', 'vector-tile'].includes(record.kind)) return;
+    const { customBasemapUrl } = useSharedCustomBasemapUrl();
+    if (!customBasemapUrl.value || record.url !== customBasemapUrl.value.trim()) return;
+    try {
+        window.localStorage.setItem(CUSTOM_REMOTE_SERVICE_STORAGE_KEY, JSON.stringify({
+            kind: record.kind,
+            url: record.url,
+            endpoint: record.endpoint,
+            title: record.title,
+            selectedLayerId: record.selectedLayerId,
+            layerLabel: record.layerLabel,
+            layersParam: record.layersParam,
+            sublayers: record.sublayers,
+            selectedIds: record.selectedIds,
+            selectionTouched: record.selectionTouched,
+            layerOrder: record.layerOrder,
+            styleUrl: record.styleUrl,
+            yScheme: record.yScheme,
+            maxLevel: record.maxLevel,
+            visible: record.visible,
+            opacity: record.opacity,
+            queryable: record.queryable,
+        }));
+    } catch {
+        // 存储不可用时保留当前会话中的注册表行为。
+    }
+}
+
+/** 删除与已移除自定义服务对应的持久化 TOC 元数据。 */
+function clearPersistedCustomRemoteService(url: string): void {
+    if (typeof window === 'undefined') return;
+    try {
+        const saved = JSON.parse(window.localStorage.getItem(CUSTOM_REMOTE_SERVICE_STORAGE_KEY) || 'null');
+        if (saved?.url === url) window.localStorage.removeItem(CUSTOM_REMOTE_SERVICE_STORAGE_KEY);
+    } catch {
+        // 损坏的记录会在下一次启动时被忽略。
+    }
+}
+
+/** 从与自定义 URL 配对的持久化元数据恢复 XYZ/MVT 在线服务注册。 */
+function restorePersistedCustomRemoteService(): void {
+    if (typeof window === 'undefined') return;
+    try {
+        const { customBasemapUrl } = useSharedCustomBasemapUrl();
+        const customUrl = customBasemapUrl.value.trim();
+        let saved: Partial<RemoteServiceRecord> | null = null;
+        try { saved = JSON.parse(window.localStorage.getItem(CUSTOM_REMOTE_SERVICE_STORAGE_KEY) || 'null'); }
+        catch { window.localStorage.removeItem(CUSTOM_REMOTE_SERVICE_STORAGE_KEY); }
+        if (!customUrl) return;
+        if (!saved || saved.url !== customUrl) {
+            // Upgrade older installations that saved only the custom URL. Service protocols
+            // requiring capabilities retain their existing session lifecycle.
+            const isVectorTile = /\.(?:pbf|mvt)(?:\?|$)|\/(?:mvt|vector|pbf)\//i.test(customUrl);
+            const isXyz = /\{z\}/i.test(customUrl) && /\{x\}/i.test(customUrl) && /\{(?:-)?y\}/i.test(customUrl);
+            if (!isVectorTile && !isXyz) return;
+            const shared = useSharedCustomBasemapUrl();
+            registerRemoteService({
+                kind: isVectorTile ? 'vector-tile' : 'xyz', url: customUrl, endpoint: customUrl,
+                title: `${isVectorTile ? 'MVT' : 'XYZ'} · ${new URL(customUrl).host}`,
+                selectedLayerId: '', layerLabel: '', layersParam: '', sublayers: [],
+                styleUrl: isVectorTile ? shared.customMapStyleUrl.value : '',
+                yScheme: /\{-y\}/i.test(customUrl) ? 'tms' : /\{z\}[\s\S]*?\{y\}[\s\S]*?\{x\}/i.test(customUrl) ? 'zyx' : 'zxy', queryable: false,
+            });
+            return;
+        }
+        if (!saved.kind || !['xyz', 'vector-tile'].includes(saved.kind)) return;
+        registerRemoteService({
+            kind: saved.kind as 'xyz' | 'vector-tile',
+            url: customUrl,
+            endpoint: String(saved.endpoint || customUrl),
+            title: String(saved.title || customUrl),
+            selectedLayerId: String(saved.selectedLayerId || ''),
+            layerLabel: String(saved.layerLabel || ''),
+            layersParam: String(saved.layersParam || ''),
+            sublayers: Array.isArray(saved.sublayers) ? saved.sublayers : [],
+            selectedIds: Array.isArray(saved.selectedIds) ? saved.selectedIds : [],
+            styleUrl: String(saved.styleUrl || ''),
+            yScheme: saved.yScheme,
+            maxLevel: Number.isFinite(saved.maxLevel) ? saved.maxLevel : undefined,
+            queryable: saved.queryable === true,
+        });
+        const restored = records.value.find((record) => record.url === customUrl);
+        if (!restored) return;
+        restored.selectionTouched = saved.selectionTouched === true;
+        restored.selectedIds = Array.isArray(saved.selectedIds) ? [...saved.selectedIds] : restored.selectedIds;
+        restored.layerOrder = Array.isArray(saved.layerOrder) ? saved.layerOrder : restored.layerOrder;
+        restored.visible = saved.visible !== false;
+        restored.opacity = Number.isFinite(saved.opacity) ? Number(saved.opacity) : 1;
+        persistCustomRemoteService(restored);
+    } catch {
+        // 忽略无效存储，允许用户重新加载自定义图源。
+    }
+}
+
+restorePersistedCustomRemoteService();

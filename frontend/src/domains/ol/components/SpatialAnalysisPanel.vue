@@ -71,19 +71,14 @@
                                 class="sa-field-sub"
                             >{{ t('spatial.pointOnly') }}</span>
                         </span>
-                        <select
+                        <ThemedSelect
                             v-model="targetLayerId"
                             class="panel-select sa-control"
-                        >
-                            <option value="">{{ t('spatial.selectLayer') }}</option>
-                            <option
-                                v-for="layer in availableLayers"
-                                :key="layer.id"
-                                :value="layer.id"
-                            >
-                                {{ layer.name }}
-                            </option>
-                        </select>
+                            :placeholder="availableLayers.length ? t('spatial.selectLayer') : t('spatial.noLayers')"
+                            :disabled="!availableLayers.length"
+                            :options="availableLayers.map((layer: any) => ({ value: layer.id, label: layer.name }))"
+                            searchable
+                        />
                     </label>
 
                     <!-- 范围：空间聚合 / 渔网共用同一份 bbox 与同一个框选器，切换工具不必重新框选 -->
@@ -178,35 +173,25 @@
                         </div>
                         <label class="sa-field">
                             <span class="sa-field-label">{{ t('spatial.layerA') }}</span>
-                            <select
+                            <ThemedSelect
                                 v-model="layerA"
                                 class="panel-select sa-control"
-                            >
-                                <option value="">{{ t('spatial.selectLayer') }}</option>
-                                <option
-                                    v-for="layer in availableLayers"
-                                    :key="layer.id"
-                                    :value="layer.id"
-                                >
-                                    {{ layer.name }}
-                                </option>
-                            </select>
+                                :placeholder="availableLayers.length ? t('spatial.selectLayer') : t('spatial.noLayers')"
+                                :disabled="!availableLayers.length"
+                                :options="availableLayers.map((layer: any) => ({ value: layer.id, label: layer.name }))"
+                                searchable
+                            />
                         </label>
                         <label class="sa-field">
                             <span class="sa-field-label">{{ t('spatial.layerB') }}</span>
-                            <select
+                            <ThemedSelect
                                 v-model="layerB"
                                 class="panel-select sa-control"
-                            >
-                                <option value="">{{ t('spatial.selectLayer') }}</option>
-                                <option
-                                    v-for="layer in availableLayers"
-                                    :key="layer.id"
-                                    :value="layer.id"
-                                >
-                                    {{ layer.name }}
-                                </option>
-                            </select>
+                                :placeholder="availableLayers.length ? t('spatial.selectLayer') : t('spatial.noLayers')"
+                                :disabled="!availableLayers.length"
+                                :options="availableLayers.map((layer: any) => ({ value: layer.id, label: layer.name }))"
+                                searchable
+                            />
                         </label>
                     </template>
 

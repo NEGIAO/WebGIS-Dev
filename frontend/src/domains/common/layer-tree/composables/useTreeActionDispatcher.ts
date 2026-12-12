@@ -256,6 +256,10 @@ export function useTreeActionDispatcher({
             emit('set-layer-nodata', { layerId: evt.layerId, nodataValue: text || null });
             return;
         }
+        if (type === 'toggle-raster-extent') {
+            emit('toggle-raster-extent', { layerId: evt.layerId });
+            return;
+        }
         if (type === 'show-layer-properties') {
             const node = layerStore.findLayerTreeNodeById(evt.layerId);
             if (node) {

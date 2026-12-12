@@ -167,7 +167,7 @@ $feng-shui-green: #2d5016;
     top: 50%;
     right: 10px;
     transform: translateY(-50%);
-    z-index: 5;
+    z-index: var(--z-local-toolbar);
     width: 380px;
     max-height: 85vh;
     overflow: hidden;
@@ -222,7 +222,7 @@ $feng-shui-green: #2d5016;
 // 主面板
 .palace-explanation-panel {
     position: relative;
-    z-index: 1;
+    z-index: var(--z-local-content);
     background: linear-gradient(135deg, rgba(26, 46, 30, 0.744) 0%, rgba(26, 26, 46, 0.832) 100%);
     border: 2px solid $feng-shui-gold;
     border-radius: 12px;

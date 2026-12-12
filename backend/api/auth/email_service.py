@@ -2,11 +2,12 @@
 邮件发送服务 — 基于 SMTP 协议发送验证码邮件（阿里云邮件推送）。
 
 使用 Python 内置 smtplib + email 模块，无需额外依赖。
-端口 80 明文连接（HF 环境不封锁 80 端口）。
+邮件认证与内容只在完成 TLS 握手后发送。465 使用隐式 TLS；其他支持的端口使用 STARTTLS。
 """
 
 import logging
 import smtplib
+import ssl
 import time
 import asyncio
 from email.mime.multipart import MIMEMultipart
@@ -18,7 +19,7 @@ from config import get_settings
 
 logger = logging.getLogger(__name__)
 
-# SMTP 配置（阿里云邮件推送，端口 80 明文）
+# SMTP 配置（阿里云邮件推送；80 可用 STARTTLS，465 使用隐式 TLS）
 # 主机/端口为 L1（根 .env），账号/密码为 L3（HF Secrets），统一经 config 读取。
 
 
@@ -98,7 +99,7 @@ def _build_verification_html(code: str, purpose: str, expire_minutes: int = 5) -
 def _send_email_sync(to_email: str, subject: str, html_body: str) -> bool:
     """
     通过阿里云邮件推送 SMTP 发送邮件。
-    端口 80 明文连接（HF 环境不封锁 80 端口）。
+    465 使用隐式 TLS；25/80/587 必须成功 STARTTLS 才认证和发送。未知端口 fail closed。
     自动重试：失败后最多重试 2 次（共 3 次），间隔 1s → 2s 指数退避。
     """
     smtp_host, smtp_port, smtp_user, smtp_reply, smtp_password = _smtp_config()
@@ -127,8 +128,21 @@ def _send_email_sync(to_email: str, subject: str, html_body: str) -> bool:
                 "SMTP 发送尝试 %d/%d: %s:%s -> %s",
                 attempt, max_attempts, smtp_host, smtp_port, to_email,
             )
-            server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
-            server.ehlo()
+            if smtp_port == 465:
+                server = smtplib.SMTP_SSL(
+                    smtp_host,
+                    smtp_port,
+                    timeout=10,
+                    context=ssl.create_default_context(),
+                )
+            elif smtp_port in {25, 80, 587}:
+                server = smtplib.SMTP(smtp_host, smtp_port, timeout=10)
+                server.ehlo()
+                # 不允许在 STARTTLS 不可用或握手失败时退回明文认证。
+                server.starttls(context=ssl.create_default_context())
+                server.ehlo()
+            else:
+                raise ValueError(f"不支持的 SMTP_TLS 端口: {smtp_port}")
             server.login(smtp_user, smtp_password)
             server.sendmail(smtp_user, [to_email], msg.as_string())
             logger.info("验证码邮件已发送至 %s", to_email)

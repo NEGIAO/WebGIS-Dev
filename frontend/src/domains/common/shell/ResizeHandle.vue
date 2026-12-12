@@ -29,7 +29,7 @@
 .resize-handle {
     position: relative;
     flex-shrink: 0;
-    z-index: 10;
+    z-index: var(--z-local-overlay);
     transition: background-color 0.2s ease;
 }
 

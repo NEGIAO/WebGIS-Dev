@@ -1,3 +1,4 @@
+import { apiAuthMe } from '@/api/backend/auth';
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
@@ -47,7 +48,6 @@ window.setInterval(async () => {
     if (!getAuthToken() && !getGuestToken()) return;
     _sessionCheckInFlight = true;
     try {
-        const { apiAuthMe } = await import('@/api/backend/auth');
         await apiAuthMe();
     } catch {
         /* 401 已由拦截器统一处理；其它失败静默，不打断浏览 */

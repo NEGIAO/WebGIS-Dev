@@ -1,6 +1,13 @@
 # L3 方案：路线漫游模块（RouteFly）——绘制贴地线路 + 第一/第三人称相机动画
 
-> 状态：**待用户批准**（Force_command.md §1 L3：批准前禁止施工）
+> 状态：🔵 实施中（RouteFly 代码已实施；仍待地形采样、相机模式与 TOC 删除实机验收）
+
+## 2026-12-12 状态核实
+
+当前 `modules/route-fly/firstPersonFlyController.ts`、`routeFlyTimelineAndIo.ts` 与 `routeSerialize.ts` 已存在，工具模块分发及工作集 TOC 桥接已接入。[CHANGELOG](../Guide/CHANGELOG.md) 已记录路线漫游新模块；后续实现已支持 JSON/KML/KMZ 导入导出。剩余工作为本文第五节真实地形采样、相机模式切换、漫游退出恢复与 TOC 外部删除验收。
+
+> 下文保留起草时设计、路径与测试基线供追溯；其中“待批准/待施工”不代表当前实现状态。当前待办以本节和 [TODO 索引](README.md) 为准。
+
 > 参考 Demo：`Docs/Demo/first_person_fly.html`（迁移 + 针对本项目优化，非照搬）
 
 ## 一、目标与范围

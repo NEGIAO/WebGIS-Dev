@@ -1,3 +1,6 @@
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import { useDismissable } from '@common/composables/ui/useDismissable';
+import UiMenu from '@common/ui/UiMenu.vue';
 /**
  * 功能名称：图层控制面板
  * 日    期：2026/11/13
@@ -103,6 +106,8 @@ const LocationSearch = defineResilientAsync(() => import('@ol/search/components/
 export default defineComponent({
 	name: 'LayerControlPanel',
 	components: {
+        ThemedSelect,
+        UiMenu,
 		Check,
 		ChevronDown,
 		ChevronsLeft,
@@ -426,6 +431,7 @@ export class Instance {
 	//#region 生命周期
 
 	private init() {
+        useDismissable({ active: this.showLayerContextMenu, outside: false, onDismiss: () => this.closeLayerContextMenu() });
 		watch(this.showLayerManager, async (visible) => {
 			if (!visible) {
 				this.unbindAnchorListeners();

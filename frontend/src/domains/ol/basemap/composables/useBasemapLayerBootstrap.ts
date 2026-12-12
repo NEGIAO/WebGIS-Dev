@@ -2,6 +2,8 @@ import { prioritizeTileSourceRequest } from '@ol/tile-source';
 import { createBasemapLayerFromSource, createVectorTileBasemapLayer } from './basemapLayerFactory';
 import { resolvePresetLayerIds } from '../constants/basemapResolver';
 import { Z_BAND, allocateBasemapZIndex } from '@ol/layer/zIndexBands';
+import { isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
+import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';
 
 /**
  * Basemap layer bootstrap feature
@@ -36,9 +38,16 @@ export function createBasemapLayerBootstrap({
     message,
     defaultLayerId = 'google',
 }: BasemapLayerBootstrapDeps) {
+    const { customBasemapUrl } = useSharedCustomBasemapUrl();
     function initializeBasemapLayers() {
         const list = layerListRef?.value;
         if (!Array.isArray(list)) return [];
+
+        // 自定义 XYZ/MVT 已由在线服务注册表接管时，只保留注册表 adapter 的渲染句柄。
+        if (isCustomRemoteServiceUrl(customBasemapUrl.value)) {
+            const customItem = list.find((item: any) => item.id === 'custom');
+            if (customItem) customItem.visible = false;
+        }
 
         // 从 selectedLayerRef 读取实际的默认底图预设 ID（管理员 L2 配置 / 用户偏好）
         // fallback 到 defaultLayer_id 参数（静态默认值，仅在 ref 未初始化时使用）

@@ -56,7 +56,7 @@
     position: absolute;
     top: 12px;
     left: 12px;
-    z-index: 1250;
+    z-index: calc(var(--z-popover) + 50);
     pointer-events: none;
 }
 

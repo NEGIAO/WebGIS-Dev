@@ -1,3 +1,9 @@
+import { Feature } from 'ol';
+import { fromExtent as polygonFromExtent } from 'ol/geom/Polygon';
+import VectorLayer from 'ol/layer/Vector';
+import VectorSource from 'ol/source/Vector';
+import { Fill, Stroke, Style, Text } from 'ol/style';
+import { transformExtent } from 'ol/proj';
 import { useMessage } from '@common/shell/useMessage';
 import { parseNodataSpec } from '@common/data-import/rasterUtils';
 import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
@@ -47,6 +53,52 @@ export function useUserLayerActions({
     emitQueryResult,
 }: UserLayerActionsDeps) {
     const message = useMessage();
+
+    let extentOverlaySource: VectorSource | null = null;
+    let extentOverlayLayer: VectorLayer<VectorSource> | null = null;
+
+    function ensureExtentOverlay(): VectorSource | null {
+        if (!mapInstance?.value) return null;
+        if (extentOverlaySource && extentOverlayLayer) return extentOverlaySource;
+        extentOverlaySource = new VectorSource();
+        extentOverlayLayer = new VectorLayer({
+            source: extentOverlaySource,
+            zIndex: 9500,
+            properties: {
+                isSystemOverlay: true,
+                name: '__raster_extent_overlay__',
+            },
+            style: (feature) => {
+                const label = String(feature.get('label') || '');
+                const color = String(feature.get('color') || '#f59e0b');
+                return new Style({
+                    stroke: new Stroke({
+                        color,
+                        width: 2.5,
+                        lineDash: [8, 5],
+                    }),
+                    text: label
+                        ? new Text({
+                              text: label,
+                              font: '600 12px sans-serif',
+                              fill: new Fill({ color }),
+                              stroke: new Stroke({ color: '#ffffff', width: 3 }),
+                              overflow: true,
+                              placement: 'point',
+                          })
+                        : undefined,
+                });
+            },
+        });
+        mapInstance.value.addLayer(extentOverlayLayer);
+        return extentOverlaySource;
+    }
+
+    function removeLayerExtentOverlay(id: string): void {
+        if (!extentOverlaySource) return;
+        const existing = extentOverlaySource.getFeatureById(id);
+        if (existing) extentOverlaySource.removeFeature(existing);
+    }
 
     function normalizeLayerId(layerId: any) {
         return String(layerId || '').trim();
@@ -236,6 +288,7 @@ export function useUserLayerActions({
         forgetSourceSnapshot(id);
         unregisterQuerySource(id);
         unregisterQuerySource(`raster_${id}`);
+        removeLayerExtentOverlay(id);
 
         if (idx < 0) {
             const managedLayers = findMapLayersByManagedId(id);
@@ -549,6 +602,117 @@ export function useUserLayerActions({
         );
     }
 
+    /**
+     * 计算并切换显示影像/瓦片图层的地理边框（EPSG:3857 外包矩形）。
+     *
+     * 首次点击计算边框、绘制高亮虚线矩形框并缩放到该范围；再次点击隐藏边框。
+     */
+    async function toggleUserLayerExtent({ layerId }: { layerId?: any } = {}): Promise<LayerActionResult> {
+        if (!mapInstance?.value) {
+            return layerActionFailed(
+                'ADAPTER_NOT_READY',
+                'Map instance is not ready',
+                normalizeLayerId(layerId),
+            );
+        }
+
+        const id = normalizeLayerId(layerId);
+        const target = findUserLayer(id);
+        if (!target) {
+            return layerActionFailed('LAYER_NOT_FOUND', `No user layer matches id "${id}"`, id);
+        }
+
+        const standardItem = target.standardTocItem || target.metadata?.standardTocItem;
+        const currentlyVisible = target.metadata?.rasterExtentVisible === true;
+        if (currentlyVisible) {
+            removeLayerExtentOverlay(id);
+            target.metadata = { ...(target.metadata || {}), rasterExtentVisible: false };
+            if (standardItem) {
+                standardItem.metadata = { ...(standardItem.metadata || {}), rasterExtentVisible: false };
+            }
+            emitUserLayersChange();
+            return layerActionOk(id, { visible: false });
+        }
+
+        const source = target.layer?.getSource?.();
+        let rawExtent: any = source?.getExtent?.()
+            ?? target.layer?.getExtent?.()
+            ?? source?.getTileGrid?.()?.getExtent?.()
+            ?? target.metadata?.extent;
+        let sourceProj = target.metadata?.sourceProjection;
+
+        if ((!rawExtent || !rawExtent.every?.((v: any) => Number.isFinite(v))) && typeof source?.getView === 'function') {
+            try {
+                const viewCfg = await source.getView();
+                if (viewCfg?.projection) {
+                    sourceProj = viewCfg.projection;
+                    target.metadata = { ...(target.metadata || {}), sourceProjection: sourceProj };
+                }
+                rawExtent = viewCfg?.extent;
+            } catch {
+                /* 落到下方统一失败返回 */
+            }
+        }
+
+        if (
+            !Array.isArray(rawExtent)
+            || rawExtent.length < 4
+            || rawExtent.slice(0, 4).some((v: any) => !Number.isFinite(v))
+            || rawExtent[2] <= rawExtent[0]
+            || rawExtent[3] <= rawExtent[1]
+        ) {
+            return layerActionFailed(
+                'EXTENT_UNAVAILABLE',
+                `图层「${target.name || target.id}」暂无有效地理范围，无法计算边框`,
+                id,
+            );
+        }
+
+        const viewProj = mapInstance.value.getView()?.getProjection?.() || 'EPSG:3857';
+        const projectedExtent = projectExtentToMapView
+            ? projectExtentToMapView(rawExtent, sourceProj) || rawExtent
+            : rawExtent;
+
+        let extent4326: number[];
+        try {
+            extent4326 = transformExtent(projectedExtent, viewProj, 'EPSG:4326');
+        } catch {
+            extent4326 = Array.from(projectedExtent);
+        }
+
+        const overlaySource = ensureExtentOverlay();
+        if (overlaySource) {
+            removeLayerExtentOverlay(id);
+            const randomHue = Math.floor(Math.random() * 360);
+            const borderColor = `hsl(${randomHue}, 85%, 45%)`;
+            const feature = new Feature({
+                geometry: polygonFromExtent(projectedExtent),
+                label: String(target.name || id),
+                color: borderColor,
+            });
+            feature.setId(id);
+            overlaySource.addFeature(feature);
+        }
+
+        mapInstance.value.getView().fit(projectedExtent, {
+            padding: [80, 80, 80, 80],
+            duration: 600,
+            maxZoom: 18,
+        });
+
+        target.metadata = { ...(target.metadata || {}), rasterExtentVisible: true };
+        if (standardItem) {
+            standardItem.metadata = { ...(standardItem.metadata || {}), rasterExtentVisible: true };
+        }
+        emitUserLayersChange();
+
+        return layerActionOk(id, {
+            visible: true,
+            extent3857: Array.from(projectedExtent),
+            extent4326: Array.from(extent4326),
+        });
+    }
+
     function viewUserLayer(layerId: any) {
         const target = findUserLayer(layerId);
         if (!target) return;
@@ -573,6 +737,7 @@ export function useUserLayerActions({
         setUserLayerVisibility,
         setUserLayerOpacity,
         setUserLayerNodata,
+        toggleUserLayerExtent,
         removeUserLayer,
         reorderUserLayers,
         soloUserLayer,

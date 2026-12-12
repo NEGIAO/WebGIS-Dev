@@ -1,11 +1,11 @@
 version: 2
 
 # ------------------------------------------------------------------
-# Dependabot 更新策略：patch / minor 自动合并，major 人工看
+# Dependabot 更新策略：版本更新仅跟 major；安全更新仍按 GitHub advisory 即时发 PR
 # ------------------------------------------------------------------
-# - patch / minor：由 .github/workflows/dependabot-automerge.yml 在
-#   必过检查（PR Check / Build & Test Check）通过后自动 squash 合并。
-# - major：只出 PR，不自动合并，需人工确认（API 变更风险高）。
+# - 常规版本更新：忽略 semver-minor / semver-patch，major PR 由人工核查与合并。
+# - 安全更新：Dependabot security updates 独立于 weekly schedule；ignore 的 update-types
+#   只作用于版本更新，因此安全修复仍可及时发 PR。
 # - 安全更新不受 schedule 约束，GitHub 收录新 advisory 后立刻开 PR。
 # ------------------------------------------------------------------
 
@@ -18,6 +18,9 @@ updates:
       day: "monday"
       time: "09:00"
       timezone: "Asia/Shanghai"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
@@ -33,6 +36,9 @@ updates:
       day: "monday"
       time: "09:30"
       timezone: "Asia/Shanghai"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
     open-pull-requests-limit: 5
     labels:
       - "dependencies"

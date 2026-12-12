@@ -87,18 +87,10 @@
                 <div class="dialog-content">
                     <div class="form-group">
                         <label>{{ t('controls.leftBasemap') }}</label>
-                        <select
+                        <ThemedSelect
                             v-model="leftBasemap"
                             class="basemap-select"
-                        >
-                            <option
-                                v-for="option in swipeSupportedBasemaps"
-                                :key="option.value"
-                                :value="option.value"
-                            >
-                                {{ option.label }}
-                            </option>
-                        </select>
+                         :options="swipeSupportedBasemaps" />
                         <input
                             v-if="leftBasemap === 'custom'"
                             v-model="leftCustomUrl"
@@ -111,18 +103,10 @@
 
                     <div class="form-group">
                         <label>{{ t('controls.rightBasemap') }}</label>
-                        <select
+                        <ThemedSelect
                             v-model="rightBasemap"
                             class="basemap-select"
-                        >
-                            <option
-                                v-for="option in swipeSupportedBasemaps"
-                                :key="option.value"
-                                :value="option.value"
-                            >
-                                {{ option.label }}
-                            </option>
-                        </select>
+                         :options="swipeSupportedBasemaps" />
                         <input
                             v-if="rightBasemap === 'custom'"
                             v-model="rightCustomUrl"
@@ -190,7 +174,7 @@
     position: absolute;
     left: 68px;
     top: 80px;
-    z-index: 1001;
+    z-index: calc(var(--z-panel) + 1);
 }
 
 .sidebar-container {
@@ -288,7 +272,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: var(--z-toast);
+    z-index: var(--z-modal);
     backdrop-filter: blur(4px);
 }
 
@@ -371,26 +355,35 @@
 
 .basemap-select {
     width: 100%;
+    min-width: 0;
+}
+
+.basemap-select :deep(.themed-select-trigger) {
+    min-height: 36px;
     padding: 8px 10px;
     border: 2px solid var(--bg-brand-light);
     border-radius: 8px;
     font-size: 13px;
-    background: white;
+    background: var(--bg-primary);
     color: var(--brand-accent-muted);
-    cursor: pointer;
-
-    transition: background 0.2s, border-radius 0.2s, color 0.2s, font-size 0.2s, font-weight 0.2s, padding 0.2s, width 0.2s;
     font-weight: 500;
+    transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.basemap-select:hover {
+.basemap-select :deep(.themed-select-trigger:hover:not(:disabled)) {
     border-color: var(--brand-accent);
 }
 
-.basemap-select:focus {
-    outline: none;
+.basemap-select.open :deep(.themed-select-trigger),
+.basemap-select :deep(.themed-select-trigger:focus-visible) {
     border-color: var(--brand-accent);
     box-shadow: 0 2px 8px rgba(var(--brand-accent-rgb), 0.25);
+}
+
+@media (pointer: coarse) {
+    .basemap-select :deep(.themed-select-trigger) {
+        min-height: 40px;
+    }
 }
 
 .basemap-url-input {

@@ -5,7 +5,7 @@
 
 import { ref } from 'vue';
 import { useMapSwipe } from '@ol/composables/useMapSwipe';
-import { Z_BAND, Z_BASEMAP_SWIPE_OFFSET } from '@ol/layer/zIndexBands';
+import { Z_BASEMAP_SWIPE_OFFSET, BASEMAP_SWIPE_CAPACITY } from '@ol/layer/zIndexBands';
 import { disposeVectorTileQuerySource } from './basemapLayerFactory';
 
 const SWIPE_COMPARE_LAYER_PREFIX = '__swipe_compare_layer__';
@@ -217,7 +217,7 @@ export function createBasemapSwipe({
 
                 const compareLayer = createBasemapLayerFromSource(source, {
                     visible: true,
-                    zIndex: Z_BAND.BASEMAP + Z_BASEMAP_SWIPE_OFFSET + index,
+                    zIndex: Z_BASEMAP_SWIPE_OFFSET + Math.min(index, BASEMAP_SWIPE_CAPACITY - 1),
                 });
 
                 compareLayer.setProperties({
@@ -334,7 +334,7 @@ export function createBasemapSwipe({
                 if (!source) return;
                 const compareLayer = createBasemapLayerFromSource(source, {
                     visible: true,
-                    zIndex: Z_BAND.BASEMAP + Z_BASEMAP_SWIPE_OFFSET + index,
+                    zIndex: Z_BASEMAP_SWIPE_OFFSET + Math.min(index, BASEMAP_SWIPE_CAPACITY - 1),
                 });
                 compareLayer.setProperties({
                     name: `${SWIPE_COMPARE_LAYER_PREFIX}_${index}_${layerId}`,

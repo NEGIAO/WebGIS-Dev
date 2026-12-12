@@ -1,6 +1,13 @@
 # 腾讯建筑白模抓取入库方案（L3，需批准后施工）
 
-> 状态：**待用户批准**。批准前不碰任何代码（Force_command §1 L3）。
+> 状态：🔵 实施中（V3.6.11 已实现腾讯建筑抓取自动入库；待第三方源与双引擎 TOC 实机验收）
+
+## 2026-12-12 状态核实
+
+`tencentBuildingFetcher.ts`、`useTencentBuildingFetch.ts`、`BuildingFetchPanel.{vue,ts}` 已存在，TopBar、SidePanel 与 HomeView 的 `upload-data` 通道接通。后续面板扩为腾讯/高德/天地图多源，旧 `TencentBuildingPanel` 名称不表示功能缺失。依据：[CHANGELOG V3.6.11 及后续双源版](../Guide/CHANGELOG.md)。剩余为第五节真实源抓取、取消、双引擎 TOC 能力与 GeoJSON 回环；第三方使用限制仍需遵守。
+
+> 下文保留起草时设计、路径与测试基线供追溯；其中“待批准/待施工”不代表当前实现状态。当前待办以本节和 [TODO 索引](README.md) 为准。
+
 > 版本计划：批准并实施后记 **V3.6.11**（L2/L3 每次 +1 修订号，同日不合并）。
 
 ## 1. 目标

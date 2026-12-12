@@ -439,30 +439,19 @@
                 <div class="ogc-options-grid">
                     <label class="ogc-field">
                         <span class="ogc-field-label">服务类型</span>
-                        <select
+                        <ThemedSelect
                             v-model="ogcServiceType"
                             class="ogc-control"
                             title="服务类型（auto = 自动探测）"
-                        >
-                            <option value="auto">自动识别</option>
-                            <option value="xyz">XYZ</option>
-                            <option value="wms">WMS 1.1.1 / 1.3.0</option>
-                            <option value="wmts">WMTS 1.0.0</option>
-                            <option value="mvt">MVT / Vector Tile</option>
-                        </select>
+                         :options="[{ value: 'auto', label: '自动识别' }, { value: 'xyz', label: 'XYZ' }, { value: 'wms', label: 'WMS 1.1.1 / 1.3.0' }, { value: 'wmts', label: 'WMTS 1.0.0' }, { value: 'mvt', label: 'MVT / Vector Tile' }]" />
                     </label>
                     <label class="ogc-field">
                         <span class="ogc-field-label">XYZ 行序</span>
-                        <select
+                        <ThemedSelect
                             v-model="ogcYScheme"
                             class="ogc-control"
                             title="XYZ 瓦片行序（zxy = Slippy 标准，zyx = ArcGIS，tms = 南起）"
-                        >
-                            <option value="auto">自动</option>
-                            <option value="zxy">zxy（Slippy）</option>
-                            <option value="zyx">zyx（ArcGIS）</option>
-                            <option value="tms">tms（南起）</option>
-                        </select>
+                         :options="[{ value: 'auto', label: '自动' }, { value: 'zxy', label: 'zxy（Slippy）' }, { value: 'zyx', label: 'zyx（ArcGIS）' }, { value: 'tms', label: 'tms（南起）' }]" />
                     </label>
                     <label class="ogc-field">
                         <span class="ogc-field-label">WMS STYLES</span>
@@ -539,21 +528,14 @@
                         v-if="wmsLayersLoading"
                         class="wms-layer-loading"
                     >（枚举中…）</span></label>
-                <select
+                <ThemedSelect
                     v-if="!wmsLayersLoading && wmsLayerOptions.length"
                     v-model="selectedWmsLayer"
                     class="wms-layer-select"
+                    :options="wmsLayerOptions.map((option: any) => ({ value: option.name, label: option.label }))"
+                    searchable
                     @change="onWmsLayerChange"
-                >
-                    <option
-                        v-for="option in wmsLayerOptions"
-                        :key="option.name"
-                        :value="option.name"
-                        :title="option.path || option.title"
-                    >
-                        {{ option.label }}
-                    </option>
-                </select>
+                />
             </div>
         </div>
 
@@ -677,8 +659,8 @@
             defer
             to="#map-container"
         >
-            <div
-                v-if="showLayerContextMenu"
+            <UiMenu
+                v-if="showLayerContextMenu" :active="showLayerContextMenu" aria-label="图层操作"
                 class="layer-context-menu"
                 :style="layerContextMenuStyle"
                 @contextmenu.prevent
@@ -744,7 +726,7 @@
                 >
                     图层置底
                 </button>
-            </div>
+            </UiMenu>
         </Teleport>
         </template>
     </div>
@@ -773,7 +755,7 @@
         0 0 0 1px rgba(var(--brand-primary-rgb), 0.22),
         var(--toc-shadow-md),
         inset 0 1px 0 rgba(255, 255, 255, 0.7);
-    z-index: 10;
+    z-index: var(--z-local-overlay);
 }
 
 /* 展开目录时整面板上浮到弹层档：backdrop-filter 形成层叠上下文，
@@ -921,7 +903,7 @@
     position: absolute;
     bottom: calc(100% + 6px);
     left: 50%;
-    z-index: 30;
+    z-index: var(--z-local-search);
     padding: 3px 7px;
     border-radius: 6px;
     background: rgba(9, 24, 38, 0.92);
@@ -1311,7 +1293,7 @@
 .catalog-search-bar {
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: var(--z-local-raised);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1818,13 +1800,33 @@
     box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.12);
 }
 
-select.ogc-control {
-    padding-right: 20px;
-    appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%237c9186' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 6px center;
-    cursor: pointer;
+.themed-select.ogc-control {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    height: auto;
+    box-shadow: none;
+}
+
+.themed-select.ogc-control :deep(.themed-select-trigger) {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 7px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.20);
+    border-radius: 6px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 11px;
+    transition:
+        border-color var(--toc-transition-fast),
+        box-shadow var(--toc-transition-fast);
+}
+
+.themed-select.ogc-control.open :deep(.themed-select-trigger),
+.themed-select.ogc-control :deep(.themed-select-trigger:hover:not(:disabled)),
+.themed-select.ogc-control :deep(.themed-select-trigger:focus-visible) {
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.12);
 }
 
 .detected-format-hint {
@@ -1876,25 +1878,26 @@ select.ogc-control {
 
 .wms-layer-select {
     width: 100%;
+    min-width: 0;
+}
+
+.wms-layer-select :deep(.themed-select-trigger) {
     height: 26px;
-    padding: 0 20px 0 6px;
+    min-height: 26px;
+    padding: 0 7px;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.20);
     border-radius: 6px;
-    background-color: #ffffff;
-    color: #22352a;
+    background: var(--bg-primary);
+    color: var(--text-primary);
     font-size: 11px;
-    outline: none;
-    appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%237c9186' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 6px center;
-    cursor: pointer;
     transition:
         border-color var(--toc-transition-fast),
         box-shadow var(--toc-transition-fast);
 }
 
-.wms-layer-select:focus {
+.wms-layer-select.open :deep(.themed-select-trigger),
+.wms-layer-select :deep(.themed-select-trigger:hover:not(:disabled)),
+.wms-layer-select :deep(.themed-select-trigger:focus-visible) {
     border-color: var(--brand-primary);
     box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.12);
 }
@@ -1939,7 +1942,7 @@ select.ogc-control {
 .panel-header {
     position: sticky;
     top: 0;
-    z-index: 10;
+    z-index: var(--z-local-overlay);
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -2176,12 +2179,12 @@ select.ogc-control {
 .layer-context-menu {
     position: absolute;
     min-width: 152px;
-    background: rgba(255, 255, 255, 0.98);
+    background: var(--panel-bg);
     border: 1px solid var(--border-brand-light);
     border-radius: 6px;
-    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.25);
+    box-shadow: var(--panel-shadow);
     padding: 4px;
-    z-index: 2100;
+    z-index: var(--z-modal-high);
 }
 
 .context-menu-item {
@@ -2274,7 +2277,7 @@ select.ogc-control {
     border-radius: 6px;
     box-shadow: 0 8px 18px rgba(15, 23, 42, 0.2);
     padding: 4px;
-    z-index: 2110;
+    z-index: calc(var(--z-modal) + 110);
 }
 
 .submenu-arrow {
@@ -2427,9 +2430,11 @@ select.ogc-control {
         font-size: 11px;
     }
 
-    .ogc-control,
-    .wms-layer-select {
-        height: 40px;
+    input.ogc-control,
+    .themed-select.ogc-control :deep(.themed-select-trigger),
+    .wms-layer-select :deep(.themed-select-trigger) {
+        height: auto;
+        min-height: 40px;
         font-size: 12px;
     }
 
@@ -2680,7 +2685,7 @@ select.ogc-control {
 
     .layer-switcher :deep(.search-form:focus-within) {
         position: relative;
-        z-index: 1;
+        z-index: var(--z-local-content);
         border-color: rgba(var(--brand-primary-rgb), 0.45);
         border-radius: var(--ls-card-radius);
         box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.2);

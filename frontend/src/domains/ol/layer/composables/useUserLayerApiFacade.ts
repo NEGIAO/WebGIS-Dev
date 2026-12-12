@@ -65,6 +65,14 @@ export function createUserLayerApiFacadeFeature({
     }
 
     /**
+     * 计算并切换显示影像/瓦片图层边框
+     */
+    async function toggleUserLayerExtent(...args: any[]) {
+        const api = await ensureUserLayerActionsApi();
+        return api.toggleUserLayerExtent(...args);
+    }
+
+    /**
      * 移除用户图层
      */
     async function removeUserLayer(...args: any[]) {
@@ -126,6 +134,7 @@ export function createUserLayerApiFacadeFeature({
         setUserLayerVisibility,
         setUserLayerOpacity,
         setUserLayerNodata,
+        toggleUserLayerExtent,
         removeUserLayer,
         reorderUserLayers,
         soloUserLayer,
