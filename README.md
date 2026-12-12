@@ -84,13 +84,10 @@
 | <a href="https://github.com/user-attachments/assets/da18b733-8979-4beb-9ac6-c07423b86ba2"><img src="https://github.com/user-attachments/assets/da18b733-8979-4beb-9ac6-c07423b86ba2" width="400" /></a> | <a href="https://github.com/user-attachments/assets/7bedba67-d965-4640-ac32-f5d75630e434"><img src="https://github.com/user-attachments/assets/7bedba67-d965-4640-ac32-f5d75630e434" width="400" /></a> |
 | **🤖 智能助手交互** | **🌊 动态淹没分析** |
 | <a href="https://github.com/user-attachments/assets/b79777bb-6227-4375-898a-d3a612888294"><img src="https://github.com/user-attachments/assets/b79777bb-6227-4375-898a-d3a612888294" width="400" /></a> | <a href="https://github.com/user-attachments/assets/e26761db-8f91-4f05-90f2-106b28223ab5"><img src="https://github.com/user-attachments/assets/e26761db-8f91-4f05-90f2-106b28223ab5" width="400" /></a> |
+| **🏢 建筑白模抓取** | **✨ AI 影像地理重建** |
+| <a href="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6"><img src="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6" width="400" alt="建筑白模抓取演示" /></a> | <a href="./frontend/public/images/georef-ai-preview.webp"><img src="./frontend/public/images/georef-ai-preview.webp" width="400" alt="AI 影像地理重建效果演示" /></a> |
 
-<p align="center"><strong>🏢 建筑白模抓取 · 腾讯 / 高德 / 天地图矢量瓦片解析</strong></p>
-<p align="center"><a href="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6"><img width="1280" height="718" alt="建筑白模抓取演示" src="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6" /></a></p>
-
-<p align="center"><strong>✨ AI 影像地理重建 · 打通普通 PNG/JPG 与 GIS 坐标数据的最后一步</strong></p>
-<p align="center"><sub>下图为 AI 超分辨率重建后一键还原 GeoTIFF 坐标并叠加底图的效果；同一工作流亦可用于 AI 要素提取、变化检测、目标识别与地图风格化，充分发挥模型能力与个人创意。</sub></p>
-<p align="center"><a href="./frontend/public/images/georef-ai-preview.webp"><img width="1280" alt="AI 影像地理重建效果演示" src="./frontend/public/images/georef-ai-preview.webp" /></a></p>
+<sub>✨ **AI 影像地理重建**：打通普通 PNG/JPG 与 GIS 坐标数据的最后一步——下图为 AI 超分辨率重建后一键还原 GeoTIFF 坐标并叠加底图的效果，同一工作流亦可用于 AI 要素提取、变化检测与目标识别。</sub>
 
 </div>
 
