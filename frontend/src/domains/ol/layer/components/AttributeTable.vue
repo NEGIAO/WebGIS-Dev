@@ -143,11 +143,14 @@
                         </div>
                         <span class="divider"></span>
                         <button
+                            ref="exportBtnRef"
                             class="pro-toolbar-btn"
                             type="button"
-                            :disabled="!totalRows"
+                            :disabled="!totalSourceRows"
+                            :aria-expanded="showExportMenu"
+                            aria-haspopup="menu"
                             :title="t('attrTable.exportCsvTip')"
-                            @click.stop="exportCsv"
+                            @click.stop="toggleExportMenu"
                         >
                             <svg
                                 class="pro-icon-field"
@@ -159,7 +162,41 @@
                                 />
                             </svg>
                             <span class="btn-label">{{ t('attrTable.exportCsv') }}</span>
+                            <ChevronDown
+                                :size="12"
+                                class="pro-export-caret"
+                                aria-hidden="true"
+                            />
                         </button>
+                        <UiPopover
+                            v-model:open="showExportMenu"
+                            :anchor="exportBtnRef"
+                            placement="bottom-start"
+                            :aria-label="t('attrTable.exportCsvMenuLabel')"
+                        >
+                            <UiMenu
+                                :active="showExportMenu"
+                                :aria-label="t('attrTable.exportCsvMenuLabel')"
+                                class="pro-export-menu"
+                            >
+                                <button
+                                    type="button"
+                                    class="pro-export-item"
+                                    :disabled="!totalRows"
+                                    @click="exportCsv('view')"
+                                >
+                                    {{ t('attrTable.exportCsvView', { count: totalRows }) }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="pro-export-item"
+                                    :disabled="!totalSourceRows"
+                                    @click="exportCsv('all')"
+                                >
+                                    {{ t('attrTable.exportCsvAll', { count: totalSourceRows }) }}
+                                </button>
+                            </UiMenu>
+                        </UiPopover>
                         <span class="divider"></span>
                         <button
                             class="pro-toolbar-btn"
@@ -860,6 +897,43 @@
 .pro-toolbar-btn:hover:not(:disabled) .pro-icon-field {
     opacity: 1;
 }
+.pro-export-caret {
+    opacity: 0.72;
+    flex-shrink: 0;
+}
+.pro-export-menu {
+    display: flex;
+    flex-direction: column;
+    min-width: 196px;
+    padding: 4px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-light);
+    border-radius: 6px;
+    box-shadow: var(--shadow-float);
+}
+.pro-export-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+.pro-export-item:hover:not(:disabled),
+.pro-export-item:focus-visible:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-brand);
+    outline: none;
+}
+.pro-export-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
 .pro-toolbar-btn:disabled {
     opacity: 0.42;
     cursor: not-allowed;
@@ -1377,6 +1451,8 @@
     font-variant-numeric: tabular-nums;
 }
 .cell.header.id-col {
+    position: sticky;
+    left: 0;
     z-index: var(--z-local-header);
     background: var(--at-head-bg);
     font-weight: 700;
@@ -1698,6 +1774,10 @@
     .pro-select :deep(.themed-select-trigger) {
         height: auto;
         min-height: 40px;
+    }
+    .pro-export-item {
+        min-height: 40px;
+        font-size: 13px;
     }
 }
 </style>

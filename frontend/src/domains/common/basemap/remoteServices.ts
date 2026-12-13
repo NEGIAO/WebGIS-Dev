@@ -350,6 +350,7 @@ export function registerRemoteService(payload: {
     styleUrl?: string;
     geographicBbox?: [number, number, number, number];
     queryable: boolean;
+    visible?: boolean;
 }): string {
 
     const normalizedUrl = String(payload.url || '').trim();
@@ -374,7 +375,10 @@ export function registerRemoteService(payload: {
         // 对已触碰记录直接覆盖会把用户勾掉的选择悄悄改回全选
         const preserveSelection = existing.selectionTouched && !selectedIds.length;
         const { selectedIds: _ignoredSelection, ...restPayload } = payload;
-        Object.assign(existing, restPayload, { url: normalizedUrl });
+        Object.assign(existing, restPayload, {
+            url: normalizedUrl,
+            visible: payload.visible !== undefined ? payload.visible : true,
+        });
         if (!preserveSelection) {
             existing.selectedIds = selectedIds;
             if (selectedIds.length) existing.selectionTouched = true;
@@ -416,7 +420,7 @@ export function registerRemoteService(payload: {
                 : [...selectedIds]
             : [],
         id: makeId(),
-        visible: true,
+        visible: payload.visible !== undefined ? payload.visible : true,
         opacity: 1,
         createdAt: Date.now(),
     };
@@ -688,6 +692,8 @@ function restorePersistedCustomRemoteService(): void {
                 selectedLayerId: '', layerLabel: '', layersParam: '', sublayers: [],
                 styleUrl: isVectorTile ? shared.customMapStyleUrl.value : '',
                 yScheme: /\{-y\}/i.test(customUrl) ? 'tms' : /\{z\}[\s\S]*?\{y\}[\s\S]*?\{x\}/i.test(customUrl) ? 'zyx' : 'zxy', queryable: false,
+                // 刷新恢复时默认在 TOC 保持隐藏，避免自动叠加遮挡地图与发起无意义瓦片请求
+                visible: false,
             });
             return;
         }
@@ -706,13 +712,15 @@ function restorePersistedCustomRemoteService(): void {
             yScheme: saved.yScheme,
             maxLevel: Number.isFinite(saved.maxLevel) ? saved.maxLevel : undefined,
             queryable: saved.queryable === true,
+            visible: false,
         });
         const restored = records.value.find((record) => record.url === customUrl);
         if (!restored) return;
         restored.selectionTouched = saved.selectionTouched === true;
         restored.selectedIds = Array.isArray(saved.selectedIds) ? [...saved.selectedIds] : restored.selectedIds;
         restored.layerOrder = Array.isArray(saved.layerOrder) ? saved.layerOrder : restored.layerOrder;
-        restored.visible = saved.visible !== false;
+        // 刷新后统一在 TOC 隐藏，待用户主动点击显隐或移除（不沿用上次会话的 visible=true）
+        restored.visible = false;
         restored.opacity = Number.isFinite(saved.opacity) ? Number(saved.opacity) : 1;
         persistCustomRemoteService(restored);
     } catch {

@@ -605,7 +605,7 @@ def test_offline_beacon_accepts_text_plain_cors_simple_payload(monkeypatch):
     with TestClient(test_app) as client:
         resp = client.post(
             "/api/statistics/presence/offline",
-            data='{"client_id":"c_plain_tab_01","guest_device_id":"gd_text_plain_device_01"}',
+            content='{"client_id":"c_plain_tab_01","guest_device_id":"gd_text_plain_device_01"}',
             headers={"Content-Type": "text/plain;charset=UTF-8"},
         )
     assert resp.status_code == 200

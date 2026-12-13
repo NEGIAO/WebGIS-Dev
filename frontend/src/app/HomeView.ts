@@ -7,7 +7,7 @@
 import { defineAsyncComponent, defineComponent, ref, type Ref } from 'vue';
 import { Leaf } from '@lucide/vue';
 import { storeToRefs } from 'pinia';
-import { useAppStore } from '@/stores';
+import { useAppStore } from '@common/app/stores/useAppStore';
 import { translate as t, useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';

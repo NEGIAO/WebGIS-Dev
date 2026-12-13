@@ -3,7 +3,6 @@ import VectorTileLayer from 'ol/layer/VectorTile';
 import LayerGroup from 'ol/layer/Group';
 import VectorTileSource from 'ol/source/VectorTile';
 import { Circle as CircleStyle, Fill, Stroke, Style } from 'ol/style';
-import { apply as applyMapboxStyle } from 'ol-mapbox-style';
 import { tileHDRendering } from '@ol/layer/composables/useTileHDRendering';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 import { toLonLat } from 'ol/proj';
@@ -247,6 +246,8 @@ function createStyleGroupBasemapLayer(source: any, options: any = {}) {
                     ? await normalizeRasterDemSources(hillshadeStyle)
                     : null;
                 const tasks: Promise<any>[] = [];
+                const { apply: applyMapboxStyle } = await import('ol-mapbox-style');
+                if (!group.get('styleGroupActive')) return;
                 // data:text/css 空样式：阻止 ol-mapbox-style 注入 @fontsource CDN（字体栈 URL 无效）
                 const applyOptions = { styleUrl, webfonts: 'data:text/css,' };
                 if (normalizedHillshadeStyle) {

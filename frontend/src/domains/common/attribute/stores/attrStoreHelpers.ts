@@ -35,7 +35,7 @@ export type AttrRow = {
     rawAttributes: Record<string, unknown>;
     statistics: Record<string, unknown>;
     extent: [number, number, number, number] | null;
-    searchText: string;
+    searchText?: string;
 };
 export type AttrLayerDataset = {
     id: string;
@@ -70,6 +70,99 @@ function stringifySearchText(parts: unknown[]): string {
         })
         .join(' ')
         .toLowerCase();
+}
+/**
+ * 惰性获取行检索文本：仅在搜索激活时物化并缓存到 row.searchText，避免大图层初始化期全量序列化。
+ */
+export function getRowSearchText(row: AttrRow): string {
+    if (typeof row.searchText === 'string') return row.searchText;
+    const computedText = stringifySearchText([
+        row.featureId,
+        row.geometryType,
+        row.properties,
+        row.rawAttributes,
+        row.statistics,
+        row.layerName,
+    ]);
+    row.searchText = computedText;
+    return computedText;
+}
+
+const ATTR_COL_WIDTHS_STORAGE_KEY = 'webgis_attr_col_widths_v1';
+const MAX_PERSISTED_WIDTH_LAYERS = 50;
+const MIN_COL_WIDTH = 80;
+const MAX_COL_WIDTH = 600;
+
+function clampPersistedColWidth(raw: unknown): number | null {
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return null;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return Math.max(MIN_COL_WIDTH, Math.min(MAX_COL_WIDTH, Math.round(num)));
+}
+
+/**
+ * 列宽持久化主键：优先用稳定的 layerId（重命名不丢、同名图层不串用），
+ * 仅在图层无 id 时退回图层显示名。
+ */
+function resolveWidthStorageKey(layerName: string, layerId: string): string {
+    return String(layerId || '').trim() || String(layerName || '').trim();
+}
+
+function readPersistedWidthMap(): Record<string, Record<string, number>> {
+    if (typeof window === 'undefined') return {};
+    try {
+        const raw = window.localStorage.getItem(ATTR_COL_WIDTHS_STORAGE_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+export function loadPersistedFieldWidths(layerName: string, layerId: string): Record<string, number> {
+    const map = readPersistedWidthMap();
+    const primaryKey = resolveWidthStorageKey(layerName, layerId);
+    // 旧版本按图层名落盘，读取时以图层名兜底，保证升级后既有列宽仍能回填
+    const fallbackKey = String(layerName || '').trim();
+    const bucket = (primaryKey && map[primaryKey]) || (fallbackKey && map[fallbackKey]);
+    if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) return {};
+    const result: Record<string, number> = {};
+    for (const [fieldKey, value] of Object.entries(bucket)) {
+        const clamped = clampPersistedColWidth(value);
+        if (clamped !== null) result[fieldKey] = clamped;
+    }
+    return result;
+}
+
+export function savePersistedFieldWidths(
+    layerName: string,
+    layerId: string,
+    fieldConfig: Record<string, AttrFieldConfigItem>,
+): void {
+    if (typeof window === 'undefined') return;
+    const storageKey = resolveWidthStorageKey(layerName, layerId);
+    if (!storageKey) return;
+    const widths: Record<string, number> = {};
+    for (const [fieldKey, cfg] of Object.entries(fieldConfig || {})) {
+        const clamped = clampPersistedColWidth(cfg?.width);
+        if (clamped !== null) widths[fieldKey] = clamped;
+    }
+    try {
+        const map = readPersistedWidthMap();
+        delete map[storageKey];
+        if (Object.keys(widths).length > 0) {
+            map[storageKey] = widths;
+            const keys = Object.keys(map);
+            while (keys.length > MAX_PERSISTED_WIDTH_LAYERS) {
+                const oldest = keys.shift();
+                if (oldest) delete map[oldest];
+            }
+        }
+        window.localStorage.setItem(ATTR_COL_WIDTHS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+        // 禁用 localStorage 或配额不足时静默降级为会话内保留
+    }
 }
 function accumulateCoords(
     coord: any,
@@ -172,15 +265,39 @@ function fnv1aHash(text: string, seed = 0x811c9dc5): number {
     }
     return hash >>> 0;
 }
+function hashRecordValue(value: unknown, seed: number): number {
+    if (value === null) return fnv1aHash('null', seed);
+    if (value === undefined) return fnv1aHash('undef', seed);
+    if (typeof value === 'string') return fnv1aHash(`s:${value}`, seed);
+    if (typeof value === 'number' || typeof value === 'boolean') return fnv1aHash(`p:${String(value)}`, seed);
+    if (value instanceof Date) return fnv1aHash(`d:${value.toISOString()}`, seed);
+    try {
+        return fnv1aHash(`j:${JSON.stringify(value)}`, seed);
+    } catch {
+        return fnv1aHash(`o:${String(value)}`, seed);
+    }
+}
+
+function hashRecord(record: Record<string, unknown> | undefined, seed: number): number {
+    if (!record || typeof record !== 'object') return seed;
+    const keys = Object.keys(record).sort();
+    let hash = seed;
+    for (const key of keys) {
+        hash = fnv1aHash(key, hash);
+        hash = hashRecordValue(record[key], hash);
+    }
+    return hash;
+}
+
 /**
- * 计算数据集内容签名：图层元信息 + 行数 + 逐行 featureId/searchText 哈希。
- * 签名一致 → 数据未实质变化 → 跳过替换，保持 rows 引用稳定，
- * 使属性表的虚拟滚动、选中态不因无关的图层事件被重置。
+ * 计算数据集内容签名：图层元信息 + 行数 + 逐行 featureId/geometryType/properties 哈希。
+ * 签名不读取 row.searchText，避免在无搜索词时提前物化惰性检索文本。
  */
 export function computeDatasetSignature(dataset: AttrLayerDataset): string {
     let hash = 0x811c9dc5;
     dataset.rows.forEach((row) => {
-        hash = fnv1aHash(`${row.featureId}|${row.searchText}`, hash);
+        hash = fnv1aHash(`${row.featureId}|${row.geometryType}|`, hash);
+        hash = hashRecord(row.properties, hash);
     });
     return [
         dataset.layerName,
@@ -193,6 +310,7 @@ export function computeDatasetSignature(dataset: AttrLayerDataset): string {
 function buildFieldConfig(
     rows: AttrRow[],
     previousMap: Record<string, AttrFieldConfigItem> = {},
+    persistedWidths: Record<string, number> = {},
 ): Record<string, AttrFieldConfigItem> {
     const keys = new Set<string>();
     rows.forEach((row) => {
@@ -208,6 +326,9 @@ function buildFieldConfig(
             acc[type] = (acc[type] || 0) + 1;
             return acc;
         }, {});
+        const resolvedWidth = Number.isFinite(oldConfig?.width)
+            ? oldConfig?.width
+            : persistedWidths[fieldKey];
 
         nextMap[fieldKey] = {
             key: fieldKey,
@@ -216,8 +337,8 @@ function buildFieldConfig(
             type: (oldConfig?.type ||
                 Object.entries(typeCounts).sort((left, right) => right[1] - left[1])[0]?.[0] ||
                 'string') as AttrFieldType,
-            // 数据集重建时保留用户拖拽过的列宽
-            ...(Number.isFinite(oldConfig?.width) ? { width: oldConfig?.width } : {}),
+            // 数据集重建时优先保留会话内列宽，否则回填 localStorage 持久化列宽
+            ...(Number.isFinite(resolvedWidth) ? { width: resolvedWidth } : {}),
         };
     });
 
@@ -228,6 +349,9 @@ export function buildLayerDataset(
     previousSnapshot: AttrLayerDataset | null = null,
 ): AttrLayerDataset {
     const snapshot = normalizeLayerAttributeSnapshot(layer);
+    const resolvedLayerId = String(snapshot.layerId || layer?.id || '');
+    const resolvedLayerName = String(snapshot.layerName || layer?.name || '未命名图层');
+    const persistedWidths = loadPersistedFieldWidths(resolvedLayerName, resolvedLayerId);
     const rows: AttrRow[] = (snapshot.rows || snapshot.records || []).map(
         (record: any, index: number) => {
             const properties =
@@ -248,10 +372,8 @@ export function buildLayerDataset(
                 featureId: String(
                     record?.featureId || record?.id || ensureStableFeatureId(record, index),
                 ),
-                layerId: String(record?.layerId || snapshot.layerId || layer?.id || ''),
-                layerName: String(
-                    record?.layerName || snapshot.layerName || layer?.name || '未命名图层',
-                ),
+                layerId: String(record?.layerId || resolvedLayerId),
+                layerName: String(record?.layerName || resolvedLayerName),
                 sourceType: String(
                     record?.sourceType || snapshot.sourceType || layer?.sourceType || 'upload',
                 ),
@@ -266,26 +388,16 @@ export function buildLayerDataset(
                 extent: normalizeExtentTo4326(
                     record?.extent || computeGeometryExtent(record?.geometry),
                 ),
-                searchText: String(
-                    record?.searchText ||
-                        stringifySearchText([
-                            record?.featureId,
-                            record?.geometryType,
-                            record?.properties,
-                            record?.rawAttributes,
-                            record?.statistics,
-                            snapshot.layerName,
-                            layer?.name,
-                        ]),
-                ),
+                // 仅透传显式提供的 searchText；未提供时保持 undefined，待有搜索词时惰性生成
+                ...(typeof record?.searchText === 'string' ? { searchText: record.searchText } : {}),
             };
         },
     );
 
     return {
         id: String(snapshot.id || layer?.id || ''),
-        layerId: String(snapshot.layerId || layer?.id || ''),
-        layerName: String(snapshot.layerName || layer?.name || '未命名图层'),
+        layerId: resolvedLayerId,
+        layerName: resolvedLayerName,
         sourceType: String(snapshot.sourceType || layer?.sourceType || 'upload'),
         geometryType: String(snapshot.geometryType || layer?.type || 'unknown'),
         metadata: { ...(snapshot.metadata || {}) },
@@ -296,6 +408,7 @@ export function buildLayerDataset(
                 string,
                 AttrFieldConfigItem
             >,
+            persistedWidths,
         ),
         statistics: { ...(snapshot.statistics || {}) },
     };

@@ -72,7 +72,8 @@
                     <span class="field-hint">{{ hasExtent ? extentLabel : t('georef.extentHint') }}</span>
                 </div>
 
-                <div class="estimate-row mt-12">
+                <!-- 估算行只在「估算中 / 有结果 / 有错误」时出现，避免与上方 extentHint 重复同一句提示 -->
+                <div v-if="estimating || estimateText" class="estimate-row mt-12">
                     <Loader2 v-if="estimating" class="spin" :size="14" />
                     <span>{{ estimateText }}</span>
                 </div>

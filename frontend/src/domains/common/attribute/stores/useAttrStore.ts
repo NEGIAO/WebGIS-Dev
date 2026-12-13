@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { AttrFieldConfigItem, AttrLayerDataset, AttrRow, PanelRect, buildLayerDataset, computeDatasetSignature, intersectsExtent, normalizeExtentTo4326 } from './attrStoreHelpers';
+import { AttrFieldConfigItem, AttrLayerDataset, AttrRow, PanelRect, buildLayerDataset, computeDatasetSignature, getRowSearchText, intersectsExtent, normalizeExtentTo4326, savePersistedFieldWidths } from './attrStoreHelpers';
 
 
 
@@ -52,7 +52,7 @@ export const useAttrStore = defineStore('attrStore', () => {
             .trim()
             .toLowerCase();
         if (!query) return true;
-        return String(row.searchText || '').includes(query);
+        return getRowSearchText(row).includes(query);
     }
 
     const filteredRows = computed<AttrRow[]>(() =>
@@ -337,8 +337,12 @@ export const useAttrStore = defineStore('attrStore', () => {
         };
     }
 
-    /** 设置列宽（表头拖拽），钳制在 80–600px；随字段配置在数据集生命周期内保留 */
-    function setFieldWidth(fieldKey: string, width: number): void {
+    /** 设置列宽（表头拖拽），钳制在 80–600px；拖拽结束时持久化至 localStorage */
+    function setFieldWidth(
+        fieldKey: string,
+        width: number,
+        options: { persist?: boolean } = {},
+    ): void {
         const dataset = activeDataset.value;
         if (!dataset) return;
         if (!dataset.fieldConfig[fieldKey]) return;
@@ -347,6 +351,15 @@ export const useAttrStore = defineStore('attrStore', () => {
             ...dataset.fieldConfig[fieldKey],
             width: clamped,
         };
+        if (options.persist !== false) {
+            savePersistedFieldWidths(dataset.layerName, dataset.layerId, dataset.fieldConfig);
+        }
+    }
+
+    function persistActiveFieldWidths(): void {
+        const dataset = activeDataset.value;
+        if (!dataset) return;
+        savePersistedFieldWidths(dataset.layerName, dataset.layerId, dataset.fieldConfig);
     }
 
     function setPanelRect(nextRect: Partial<PanelRect>): void {
@@ -400,6 +413,7 @@ export const useAttrStore = defineStore('attrStore', () => {
         setFieldAlias,
         setFieldVisibility,
         setFieldWidth,
+        persistActiveFieldWidths,
         setPanelRect,
         resetPanelRectInitialized,
     };

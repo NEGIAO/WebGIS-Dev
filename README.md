@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.30）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.31）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -84,13 +84,10 @@
 | <a href="https://github.com/user-attachments/assets/da18b733-8979-4beb-9ac6-c07423b86ba2"><img src="https://github.com/user-attachments/assets/da18b733-8979-4beb-9ac6-c07423b86ba2" width="400" /></a> | <a href="https://github.com/user-attachments/assets/7bedba67-d965-4640-ac32-f5d75630e434"><img src="https://github.com/user-attachments/assets/7bedba67-d965-4640-ac32-f5d75630e434" width="400" /></a> |
 | **🤖 智能助手交互** | **🌊 动态淹没分析** |
 | <a href="https://github.com/user-attachments/assets/b79777bb-6227-4375-898a-d3a612888294"><img src="https://github.com/user-attachments/assets/b79777bb-6227-4375-898a-d3a612888294" width="400" /></a> | <a href="https://github.com/user-attachments/assets/e26761db-8f91-4f05-90f2-106b28223ab5"><img src="https://github.com/user-attachments/assets/e26761db-8f91-4f05-90f2-106b28223ab5" width="400" /></a> |
+| **🏢 建筑白模抓取** | **✨ AI 影像地理重建** |
+| <a href="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6"><img src="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6" width="400" alt="建筑白模抓取演示" /></a> | <a href="./frontend/public/images/georef-ai-preview.webp"><img src="./frontend/public/images/georef-ai-preview.webp" width="400" alt="AI 影像地理重建效果演示" /></a> |
 
-<p align="center"><strong>🏢 建筑白模抓取 · 腾讯 / 高德 / 天地图矢量瓦片解析</strong></p>
-<p align="center"><a href="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6"><img width="1280" height="718" alt="建筑白模抓取演示" src="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6" /></a></p>
-
-<p align="center"><strong>✨ AI 影像地理重建 · 打通普通 PNG/JPG 与 GIS 坐标数据的最后一步</strong></p>
-<p align="center"><sub>上图为 AI 超分辨率重建后一键还原 GeoTIFF 坐标并叠加底图的效果；同一工作流亦可用于 AI 要素提取、变化检测、目标识别与地图风格化，充分发挥模型能力与个人创意。</sub></p>
-<p align="center"><a href="./frontend/public/images/georef-ai-preview.jpg"><img width="1280" alt="AI 影像地理重建效果演示" src="./frontend/public/images/georef-ai-preview.jpg" /></a></p>
+<sub>✨ **AI 影像地理重建**：打通普通 PNG/JPG 与 GIS 坐标数据的最后一步——下图为 AI 超分辨率重建后一键还原 GeoTIFF 坐标并叠加底图的效果，同一工作流亦可用于 AI 要素提取、变化检测与目标识别。</sub>
 
 </div>
 
@@ -198,9 +195,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.31** | 2026-12-13 | 双面板 UI 重构 + 技术债清理 + 属性表 P2-4 + 首屏主包瘦身（合并原 V3.7.31–V3.7.33 批）：① **底图浮层与三维控制台 UI 重构**——`LayerControlPanel` 改深色半透磨砂玻璃 + 搜索与底图选择器通栏一体化白卡（根治底图名截断），底部工具条桌面/移动端同构（`HD` 徽标 + `Globe` 经纬线）；`CesiumToolPanel` 全页签改品牌渐变横幅 + 独立 `.ctp-tabs` 消除主题串扰、场景概览格支持一键跳组、`LilGuiControls` 去双层套框；② **属性表 P2-4 与首屏拆包**——`searchText` 惰性化 + 属性直算签名、列宽 `localStorage` 持久化（50 图层 LRU）、CSV「当前视图 / 全部行」双模式导出；`ol-mapbox-style` 与 4 个非首屏子面板改按需加载，`HomeView` 自 `1,278.02 kB` 降至 `908.74 kB`（gzip `353.31 → 265.27 kB`）；③ **技术债与门禁加固**——清零 Pydantic V2 / `httpx` / `pytest-asyncio` 告警，`CheckConfigRegistry.py` 补齐 `publicRuntime.ts` helper 与 `vite.config.ts` 扫描（`VITE_` 13→25）并补 2 项回归单测；④ **Code Review 收口**——修复同名列宽持久化串用、列宽拖拽中断残留、`overview-tile` 转 `<button>` 后字体未继承；自定义 XYZ/MVT 刷新后默认在 TOC 隐藏；UI 色值基线收紧至 `819` |
 | **V3.7.30** | 2026-12-12 | 遗留收口与全栈加固（合并原 V3.7.30–V3.7.32 批）：① **安全与 CI 门禁**——取消 Dependabot 自动合并并接入 7 项仓库门禁；SMTP 强制 TLS/STARTTLS；接入默认关闭的 Turnstile 人机校验与发码独立 IP 限频；② **影像坐标往返与图层能力**——`GeorefStudio` 新增 1:1 等 6 档宽高比预设、提示词动态注入及高缩放层级空瓦片/占位图自动探测回退；OL 图层树新增栅格边框切换（`toggleUserLayerExtent`）与在线服务子层独立透明度/WMS 样式映射；③ **天地图属性与 OL 增强**——天地图全链路保留原始属性与合并对齐；行政区划跨级搜索与 `lng,lat` 点查；底图/卷帘/在线服务 z-index 带拆离；自定义 XYZ/MVT 刷新后自动恢复 TOC；④ **UI 原语与架构解耦**——新增 `UiEmpty`/`UiMenu`/`UiPopover`/`UiTabs` 并清零全仓原生 `<select>`，修复 `HomeView.vue` 硬编码色值；消除 `common→ol`/`ol→cesium` 跨域依赖并惰性化认证 HTTP 门面 |
 | **V3.7.29** | 2026-12-12 | 栅格背景透明（NoData）+ 坐标回注保留 PNG 透明通道 + 移动端图层面板修复 + 坐标文件自动回填：多波段统一 `normalize: false` + 显式颜色缩放与规格解析器（支持单值/多值/区间，所有数据波段命中才透明）；回注改为 4 波段 RGBA 保留真 alpha 并加 `X-Georef-Alpha-Preserved`；三维同步接回文件 alpha 波段；修复窄屏图层面板溢出、分页对比度及导出后自动回填 `.georef.json` |
-| **V3.7.28** | 2026-12-11 | 在线人数统计加固 + 瓦片下载回主后端 + GeoTIFF ↔ PNG 坐标往返（本地直连合成管线，不恢复 `/proxy` / `/tiles` 代理） |
 ---
 
 ## 📊 项目数据
@@ -268,6 +265,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.30 · 开发中 · 最后更新 2026-12-12</sub>
+<sub>V3.7.31 · 开发中 · 最后更新 2026-12-13</sub>
 
 </div>

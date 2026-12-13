@@ -22,7 +22,6 @@ import WMTSCapabilities from 'ol/format/WMTSCapabilities';
 import TileLayer from 'ol/layer/Tile';
 import { transformExtent } from 'ol/proj';
 import VectorTileLayer from 'ol/layer/VectorTile';
-import { applyStyle } from 'ol-mapbox-style';
 import {
     useRemoteServices,
     computeLayersParam,
@@ -266,6 +265,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                 if (bgColor && typeof layer.setBackground === 'function') {
                     layer.setBackground(bgColor);
                 }
+                const { applyStyle } = await import('ol-mapbox-style');
                 await applyStyle(layer, styleJson, { updateSource: false, styleUrl });
                 if (!isCurrent()) return;
                 const baseStyle = layer.getStyle();

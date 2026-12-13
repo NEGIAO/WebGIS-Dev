@@ -10,7 +10,6 @@ import { useMessage } from '@common/shell/useMessage';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
 import { createRegisteredDomainPanel } from '@common/shell/domainPanelRegistry';
 import { useLocale } from '@common/app/useLocale';
-import AdministrativeDivisionPanel from './AdministrativeDivisionPanel.vue';
 import {
 	Activity,
 	Boxes,
@@ -27,6 +26,7 @@ import { useLayerStore } from '@ol/stores/useLayerStore';
 import { useAppStore } from '@common/app/stores/useAppStore';
 import { BASEMAP_OPTIONS } from '@/constants';
 
+const AdministrativeDivisionPanel = defineResilientAsync(() => import('./AdministrativeDivisionPanel.vue'), { label: '行政区划面板加载失败，请检查网络后重试', minHeight: 240 });
 const DrawPanel = defineResilientAsync(() => import('./DrawPanel.vue'), { label: '绘制面板加载失败，请检查网络后重试', minHeight: 240 });
 const MeasurePanel = defineResilientAsync(() => import('./MeasurePanel.vue'), { label: '测量面板加载失败，请检查网络后重试', minHeight: 240 });
 const SpatialAnalysisPanel = defineResilientAsync(() => import('./SpatialAnalysisPanel.vue'), { label: '空间分析面板加载失败，请检查网络后重试', minHeight: 240 });

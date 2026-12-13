@@ -6,6 +6,7 @@
  *           本文件仅承担依赖装配、状态聚合与统一对外接口暴露。
  */
 import {
+    defineAsyncComponent,
     defineComponent,
     onUnmounted,
     ref,
@@ -29,9 +30,6 @@ import { useGisDropZone } from '@common/data-import/useGisDropZone';
 import { useUserLocation } from '@common/map-view/useUserLocation';
 import { getRuntimeMapTokensSync } from '@common/services/runtimeMapTokens';
 import { compassBgVars } from '@common/compass/utils/compassStyleUtils';
-import FengShuiCompassSvg from '@common/compass/svg/feng-shui-compass-svg.vue';
-import PalaceExplanationPanel from '@common/compass/components/PalaceExplanationPanel.vue';
-
 import { registerMapEngineAdapter, unregisterMapEngineAdapter } from '@common/map-adapter';
 import { OpenLayersAdapter } from '@ol/adapter';
 import { createLayerControlHandlers } from '@ol/layer/composables/useLayerControlHandlers';
@@ -52,21 +50,22 @@ import {
 
 import LayerControlPanel from '@ol/layer/components/LayerControlPanel.vue';
 import { resolvePresetLayerIds } from '@ol/basemap/constants';
-import MapSwipeController from './MapSwipeController.vue';
 import MapControlsBar from './MapControlsBar.vue';
+
+const FengShuiCompassSvg = defineAsyncComponent(() => import('@common/compass/svg/feng-shui-compass-svg.vue'));
+const PalaceExplanationPanel = defineAsyncComponent(() => import('@common/compass/components/PalaceExplanationPanel.vue'));
+const MapSwipeController = defineAsyncComponent(() => import('./MapSwipeController.vue'));
 
 import {
     DEFAULT_BASEMAP_PRESET_ID,
     createLayerConfigs,
     createMapStylesObject,
 } from '@/constants';
-import {
-    useAttrStore,
-    useCompassStore,
-    useLayerStore,
-    useTOCStore,
-    useUrlParamStore,
-} from '@/stores';
+import { useAttrStore } from '@common/attribute/stores/useAttrStore';
+import { useCompassStore } from '@common/compass/stores/useCompassStore';
+import { useLayerStore } from '@ol/stores/useLayerStore';
+import { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
+import { useUrlParamStore } from '@common/url-state/stores/useUrlParamStore';
 
 // 一、Emits
 type EmitsType = {

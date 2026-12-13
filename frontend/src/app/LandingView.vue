@@ -314,8 +314,8 @@
                                 class="feature-hero-preview__img"
                                 :loading="feature.previewKey === 'georef' ? 'lazy' : undefined"
                                 decoding="async"
-                                width="540"
-                                height="313"
+                                :width="feature.previewKey === 'georef' ? 1024 : 540"
+                                :height="feature.previewKey === 'georef' ? 593 : 313"
                                 draggable="false"
                             />
                         </div>
@@ -2571,6 +2571,60 @@ button:focus-visible {
     opacity: 1;
 }
 
+/* 预览图容器：外缘 2px->fade 透明遮罩落在静止容器上（而非随 img 一起
+   scale(1.05) 放大被 overflow:hidden 硬裁），保证非透明底图（如 georef-ai-preview.webp）
+   在静止与 hover 推近时顶/底边均自然融进卡片底色、无绿色硬切线。 */
+.feature-hero-preview {
+    --hero-preview-edge-fade: 22px;
+    overflow: hidden;
+    isolation: isolate;
+    -webkit-mask-image:
+        linear-gradient(
+            to bottom,
+            transparent 0,
+            transparent 2px,
+            rgb(0, 0, 0) var(--hero-preview-edge-fade),
+            rgb(0, 0, 0) calc(100% - var(--hero-preview-edge-fade)),
+            transparent calc(100% - 2px),
+            transparent 100%
+        ),
+        linear-gradient(
+            to right,
+            transparent 0,
+            transparent 2px,
+            rgb(0, 0, 0) var(--hero-preview-edge-fade),
+            rgb(0, 0, 0) calc(100% - var(--hero-preview-edge-fade)),
+            transparent calc(100% - 2px),
+            transparent 100%
+        );
+    -webkit-mask-composite: source-in;
+    mask-image:
+        linear-gradient(
+            to bottom,
+            transparent 0,
+            transparent 2px,
+            rgb(0, 0, 0) var(--hero-preview-edge-fade),
+            rgb(0, 0, 0) calc(100% - var(--hero-preview-edge-fade)),
+            transparent calc(100% - 2px),
+            transparent 100%
+        ),
+        linear-gradient(
+            to right,
+            transparent 0,
+            transparent 2px,
+            rgb(0, 0, 0) var(--hero-preview-edge-fade),
+            rgb(0, 0, 0) calc(100% - var(--hero-preview-edge-fade)),
+            transparent calc(100% - 2px),
+            transparent 100%
+        );
+    mask-composite: intersect;
+    /* 装饰性配图：不可选中、不可拖拽、不抢指针（点击穿透到卡片） */
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
+    pointer-events: none;
+}
+
 @media (min-width: 1025px) {
     .feature-card--hero {
         grid-column: span 2;
@@ -2618,19 +2672,13 @@ button:focus-visible {
     }
 
     /* 预览图容器：承载左缘硬边的白色渐变叠加层（<img> 为替换元素，
-       其 ::before/::after 不渲染，故用容器承载）。overflow:hidden 裁住渐变溢出 */
+       其 ::before/::after 不渲染，故用容器承载）。overflow:hidden 与外缘遮罩由上方共享规则提供 */
     .feature-hero-preview {
         position: absolute;
         right: 0;
         bottom: 0;
         width: min(62%, 490px);
         height: auto;
-        overflow: hidden;
-        /* 装饰性配图：不可选中、不可拖拽、不抢指针（点击穿透到卡片） */
-        user-select: none;
-        -webkit-user-select: none;
-        -webkit-user-drag: none;
-        pointer-events: none;
     }
 
     .feature-hero-preview__img {
@@ -4433,17 +4481,12 @@ button:focus-visible {
     }
 
     .feature-hero-preview {
+        --hero-preview-edge-fade: 20px;
         position: absolute;
         right: 0;
         bottom: 0;
         width: min(56%, 440px);
         height: auto;
-        overflow: hidden;
-        /* 装饰性配图：不可选中、不可拖拽、不抢指针（与桌面端一致） */
-        user-select: none;
-        -webkit-user-select: none;
-        -webkit-user-drag: none;
-        pointer-events: none;
     }
 
     .feature-hero-preview__img {
@@ -4574,10 +4617,12 @@ button:focus-visible {
     }
 
     .feature-hero-preview {
+        --hero-preview-edge-fade: 14px;
         position: relative;
         right: auto;
         bottom: auto;
         width: 100%;
+        border-radius: 10px;
     }
 
     .features-section {

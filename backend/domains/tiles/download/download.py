@@ -65,7 +65,7 @@ class CreateDownloadTaskRequest(BaseModel):
     """下载任务请求参数。支持「指定分辨率」与「指定瓦片层级」两种互斥模式。"""
 
     tile_url_template: str = Field(..., min_length=1, max_length=500)
-    bbox: List[float] = Field(..., min_items=4, max_items=4)
+    bbox: List[float] = Field(..., min_length=4, max_length=4)
     # resolution_m 改为可选：层级模式下由 zoom 提供；分辨率模式必填（二选一校验见路由）
     resolution_m: Optional[float] = Field(default=None, gt=0.3, le=1000)
     zoom: Optional[int] = Field(default=None, ge=0, le=MAX_ZOOM, description="指定瓦片层级（层级模式）")

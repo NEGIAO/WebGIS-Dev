@@ -15,16 +15,19 @@
 用法：
   python CheckConfigRegistry.py          # 全量检查
   python CheckConfigRegistry.py -q       # 只输出违规与结论
+  python CheckConfigRegistry.py --root <dir>  # 指定仓库根（供 fixture 单测使用）
 """
 
 from __future__ import annotations
 
+import argparse
 import ast
 import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent  # 脚本已移入 Scripts/，仓库根为其父目录
+DEFAULT_ROOT = Path(__file__).resolve().parent.parent  # 脚本已移入 Scripts/，仓库根为其父目录
+ROOT = DEFAULT_ROOT
 BACKEND = ROOT / "backend"
 FRONTEND_SRC = ROOT / "frontend" / "src"
 ENV_EXAMPLE = ROOT / "deploy" / ".env.example"  # 环境文件已收敛至 deploy/
@@ -50,18 +53,23 @@ CONFIG_HELPERS = {"get_str", "get_int", "get_float", "get_bool", "get_effective_
 BACKEND_EXCLUDE_DIRS = {"config", "__pycache__", ".venv", "venv", "data", "node_modules", "tests"}
 
 
-def _iter_backend_py():
+def _iter_backend_py(backend_dir: Path):
     """遍历 backend 业务 .py（排除 config 包与缓存目录）。"""
-    for path in BACKEND.rglob("*.py"):
-        rel = path.relative_to(BACKEND)
+    if not backend_dir.exists():
+        return
+    for path in backend_dir.rglob("*.py"):
+        rel = path.relative_to(backend_dir)
         if any(part in BACKEND_EXCLUDE_DIRS for part in rel.parts):
             continue
         yield path, rel
 
 
-def _load_catalog_keys() -> set[str]:
+def _load_catalog_keys(backend_dir: Path) -> set[str]:
     """导入 backend/config/catalog.py（纯标准库）获取登记 key 集合。"""
-    sys.path.insert(0, str(BACKEND))
+    catalog_file = backend_dir / "config" / "catalog.py"
+    if not catalog_file.exists():
+        return set()
+    sys.path.insert(0, str(backend_dir))
     try:
         from config.catalog import CONFIG_CATALOG  # type: ignore
     finally:
@@ -77,11 +85,11 @@ def _is_os_environ_node(node: ast.AST) -> bool:
     return False
 
 
-def scan_backend(catalog_keys: set[str]):
+def scan_backend(catalog_keys: set[str], backend_dir: Path = BACKEND):
     """扫描后端：裸 os 读取（B1）与未登记 helper key（B2）。"""
     bare_env: list[str] = []
     unregistered: list[str] = []
-    for path, rel in _iter_backend_py():
+    for path, rel in _iter_backend_py(backend_dir):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except SyntaxError as exc:  # 语法错误由编译门禁负责，此处提示即可
@@ -109,41 +117,54 @@ def scan_backend(catalog_keys: set[str]):
     return bare_env, unregistered
 
 
-def scan_frontend():
+def scan_frontend(frontend_src: Path = FRONTEND_SRC, root_dir: Path = ROOT):
     """扫描前端：散落 env 读取（F1）、使用到的 VITE_ key（F2 输入）、硬编码域名（F3）。"""
     scattered: list[str] = []
     domain_hits: list[str] = []
     used_vite: set[str] = set()
     pattern = re.compile(r"import\.meta\.env\.(VITE_[A-Z0-9_]+)")
-    for path in FRONTEND_SRC.rglob("*"):
-        if path.suffix not in {".js", ".ts", ".vue", ".jsx", ".tsx"}:
-            continue
-        rel = path.relative_to(FRONTEND_SRC).as_posix()
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        for match in pattern.finditer(text):
-            used_vite.add(match.group(1))
-            if rel not in FRONTEND_ENV_ALLOWLIST:
+    helper_pattern = re.compile(
+        r"\b(?:positiveNumberEnv|csvEnv|boolEnv|strEnv)\(\s*['\"](VITE_[A-Z0-9_]+)['\"]"
+    )
+    vite_config_pattern = re.compile(
+        r"(?:\b(?:import\.meta\.env|process\.env|env)\.(VITE_[A-Z0-9_]+)\b|['\"](VITE_[A-Z0-9_]+)['\"])"
+    )
+    if frontend_src.exists():
+        for path in frontend_src.rglob("*"):
+            if path.suffix not in {".js", ".ts", ".vue", ".jsx", ".tsx"}:
+                continue
+            rel = path.relative_to(frontend_src).as_posix()
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for match in pattern.finditer(text):
+                used_vite.add(match.group(1))
+                if rel not in FRONTEND_ENV_ALLOWLIST:
+                    line_no = text.count("\n", 0, match.start()) + 1
+                    scattered.append(
+                        f"frontend/src/{rel}:{line_no}: 散落读取 import.meta.env.{match.group(1)}"
+                    )
+            if rel in FRONTEND_ENV_ALLOWLIST:
+                for match in helper_pattern.finditer(text):
+                    used_vite.add(match.group(1))
+            for match in FORBIDDEN_FRONTEND_DOMAIN.finditer(text):
                 line_no = text.count("\n", 0, match.start()) + 1
-                scattered.append(
-                    f"frontend/src/{rel}:{line_no}: 散落读取 import.meta.env.{match.group(1)}"
-                )
-        for match in FORBIDDEN_FRONTEND_DOMAIN.finditer(text):
-            line_no = text.count("\n", 0, match.start()) + 1
-            domain_hits.append(f"frontend/src/{rel}:{line_no}: 硬编码部署域名")
-    # vite.config.js 属构建配置，允许读 env，但其 VITE_ key 仍需登记
-    vite_config = ROOT / "frontend" / "vite.config.js"
-    if vite_config.exists():
-        for match in re.finditer(r"(VITE_[A-Z0-9_]+)", vite_config.read_text(encoding="utf-8")):
-            used_vite.add(match.group(1))
+                domain_hits.append(f"frontend/src/{rel}:{line_no}: 硬编码部署域名")
+    # vite.config.ts / vite.config.js 属构建配置，允许读 env，但其 VITE_ key 仍需登记
+    for config_name in ("vite.config.ts", "vite.config.js"):
+        vite_config = root_dir / "frontend" / config_name
+        if vite_config.exists():
+            for match in vite_config_pattern.finditer(vite_config.read_text(encoding="utf-8")):
+                key = match.group(1) or match.group(2)
+                if key:
+                    used_vite.add(key)
     return scattered, used_vite, domain_hits
 
 
-def check_env_example(catalog_keys: set[str], used_vite: set[str]):
+def check_env_example(catalog_keys: set[str], used_vite: set[str], env_example: Path = ENV_EXAMPLE):
     """B3/B4/F2：catalog ↔ .env.example ↔ 前端 VITE 使用三方一致性。"""
-    text = ENV_EXAMPLE.read_text(encoding="utf-8")
+    text = env_example.read_text(encoding="utf-8") if env_example.exists() else ""
 
     def registered(key: str) -> bool:
         return re.search(rf"^\s*#?\s*{re.escape(key)}=", text, re.MULTILINE) is not None
@@ -166,16 +187,25 @@ def check_env_example(catalog_keys: set[str], used_vite: set[str]):
 
 
 def main() -> int:
-    quiet = "-q" in sys.argv
+    parser = argparse.ArgumentParser(description="检查三层配置登记一致性")
+    parser.add_argument("-q", "--quiet", action="store_true", help="只输出违规与结论")
+    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="仓库根目录")
+    args = parser.parse_args()
+
+    quiet = args.quiet
+    root_dir = args.root.resolve()
+    backend_dir = root_dir / "backend"
+    frontend_src = root_dir / "frontend" / "src"
+    env_example = root_dir / "deploy" / ".env.example"
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
     except Exception:
         pass
 
-    catalog_keys = _load_catalog_keys()
-    bare_env, unregistered = scan_backend(catalog_keys)
-    scattered, used_vite, domain_hits = scan_frontend()
-    catalog_missing, vite_missing, orphan = check_env_example(catalog_keys, used_vite)
+    catalog_keys = _load_catalog_keys(backend_dir)
+    bare_env, unregistered = scan_backend(catalog_keys, backend_dir)
+    scattered, used_vite, domain_hits = scan_frontend(frontend_src, root_dir)
+    catalog_missing, vite_missing, orphan = check_env_example(catalog_keys, used_vite, env_example)
 
     sections = [
         ("[B1] 后端裸 os.getenv/os.environ", bare_env),

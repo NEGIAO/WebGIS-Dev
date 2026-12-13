@@ -151,6 +151,45 @@ backend/
             result = self.run_gate("CheckDocumentation.py", "--root", str(root))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_config_registry_f2_catches_helper_vite_keys(self):
+        """publicRuntime.ts 经 helper 间接传入的 VITE_ key 也必须登记于 deploy/.env.example。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.put(root, "backend/config/catalog.py", "CONFIG_CATALOG = {}\n")
+            self.put(root, "deploy/.env.example", "VITE_KNOWN_FLAG=1\n")
+            self.put(
+                root,
+                "frontend/src/config/publicRuntime.ts",
+                "\n".join([
+                    "export const A = positiveNumberEnv('VITE_UNREGISTERED_TIMEOUT', 1000);",
+                    "export const B = csvEnv('VITE_UNREGISTERED_URLS', []);",
+                    "export const C = import.meta.env.VITE_KNOWN_FLAG;",
+                ]),
+            )
+            failed = self.run_gate("CheckConfigRegistry.py", "--root", str(root))
+            self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+            self.assertIn("VITE_UNREGISTERED_TIMEOUT", failed.stdout)
+            self.assertIn("VITE_UNREGISTERED_URLS", failed.stdout)
+
+            self.put(
+                root,
+                "deploy/.env.example",
+                "VITE_KNOWN_FLAG=1\nVITE_UNREGISTERED_TIMEOUT=1000\nVITE_UNREGISTERED_URLS=\n",
+            )
+            passed = self.run_gate("CheckConfigRegistry.py", "--root", str(root))
+            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+
+    def test_config_registry_f2_checks_vite_config_ts(self):
+        """frontend/vite.config.ts 中读取的 VITE_ key 未登记时必须阻断。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.put(root, "backend/config/catalog.py", "CONFIG_CATALOG = {}\n")
+            self.put(root, "deploy/.env.example", "")
+            self.put(root, "frontend/vite.config.ts", "const flag = process.env.VITE_BUILD_CUSTOM_FLAG;\n")
+            result = self.run_gate("CheckConfigRegistry.py", "--root", str(root))
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("VITE_BUILD_CUSTOM_FLAG", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

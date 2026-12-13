@@ -22,6 +22,7 @@
         </div>
 
         <AdministrativeDivisionPanel
+            v-if="districtPanelVisible"
             :visible="districtPanelVisible"
             @close="districtPanelVisible = false"
             @select="handleDistrictSelect"

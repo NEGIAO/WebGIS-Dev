@@ -49,6 +49,12 @@ describe('custom remote-service persistence', () => {
         expect(restored[0].url).toBe('https://tiles.example/{z}/{x}/{y}.png');
         expect(restored[0].opacity).toBe(0.4);
         expect(restored[0].yScheme).toBe('tms');
+        expect(restored[0].visible).toBe(false);
+        expect(restoredModule.hasRenderableRemoteServiceContent(restored[0])).toBe(false);
+
+        restoredModule.setRemoteServiceVisible(restored[0].id, true);
+        expect(restored[0].visible).toBe(true);
+        expect(restoredModule.hasRenderableRemoteServiceContent(restored[0])).toBe(true);
     });
 
     it('removes the persisted source when its TOC entry is removed', async () => {
@@ -87,6 +93,8 @@ describe('custom remote-service persistence', () => {
         const records = module.useRemoteServices().records.value;
         expect(records).toHaveLength(1);
         expect(records[0].yScheme).toBe('tms');
+        expect(records[0].visible).toBe(false);
+        expect(module.hasRenderableRemoteServiceContent(records[0])).toBe(false);
         module.unregisterRemoteService(records[0].id);
         await import('vue').then(({ nextTick }) => nextTick());
         vi.resetModules();

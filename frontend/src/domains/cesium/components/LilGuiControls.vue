@@ -15,19 +15,19 @@
 .lil-gui-host :deep(.cesium-lil-gui) {
     width: 100% !important;
     overflow: hidden;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
+    border: 0;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.92);
+    background: transparent;
     color: var(--text-primary);
-    --background-color: rgba(255, 255, 255, 0.92);
+    --background-color: transparent;
     --title-background-color: rgba(var(--brand-primary-rgb), 0.1);
     --title-text-color: var(--text-primary);
     --text-color: var(--text-primary);
     --widget-color: rgba(0, 0, 0, 0.05);
     --hover-color: rgba(var(--brand-primary-rgb), 0.1);
     --focus-color: rgba(var(--brand-primary-rgb), 0.22);
-    --number-color: var(--text-primary);
-    --string-color: var(--text-primary);
+    --number-color: var(--brand-accent-dark);
+    --string-color: var(--brand-accent-dark);
     --font-size: 11px;
     --input-font-size: 11px;
     --widget-height: 24px;
@@ -69,7 +69,36 @@
 
 .lil-gui-host :deep(.cesium-lil-gui input),
 .lil-gui-host :deep(.cesium-lil-gui select) {
-    color: #1f2937;
+    color: var(--brand-accent-dark);
+}
+
+/* 复选框、滑块与数值文本统一使用主题色（绿/蓝自动联动），替代 lil-gui 默认黑线 */
+.lil-gui-host :deep(.cesium-lil-gui .lil-controller.lil-boolean input[type="checkbox"]) {
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.35);
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--brand-primary-dark);
+}
+
+.lil-gui-host :deep(.cesium-lil-gui .lil-controller.lil-boolean input[type="checkbox"]:checked) {
+    border-color: var(--brand-primary);
+    background: var(--brand-primary);
+    color: var(--text-on-brand);
+}
+
+.lil-gui-host :deep(.cesium-lil-gui .lil-controller.lil-number .lil-slider) {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    border-radius: var(--widget-border-radius);
+}
+
+.lil-gui-host :deep(.cesium-lil-gui .lil-controller.lil-number .lil-slider .lil-fill) {
+    background: rgba(var(--brand-primary-rgb), 0.24);
+    border-right: 2px solid var(--brand-primary);
+}
+
+.lil-gui-host :deep(.cesium-lil-gui .lil-controller.lil-number input[type="text"]) {
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--brand-accent-dark);
+    font-weight: 600;
 }
 
 /* ===== 模块内嵌下拉 option 弹出层（lil-gui 动态注入的 .lil-selector） =====

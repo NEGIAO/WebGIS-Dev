@@ -129,6 +129,7 @@
 
         <!-- 风水宫位解释面板 -->
         <PalaceExplanationPanel
+            v-if="selectedPalace"
             :selected-palace="selectedPalace"
             :theme-config="compassStore.config"
             @close="handleCloseExplanation"

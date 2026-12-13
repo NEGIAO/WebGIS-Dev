@@ -14,7 +14,6 @@
  */
 
 import { Stroke, Fill, Style, Circle as CircleStyle } from 'ol/style';
-import { applyStyle } from 'ol-mapbox-style';
 
 /** 样式请求超时（ms）：超时/失败一律静默回退兜底样式 */
 const STYLE_FETCH_TIMEOUT_MS = 8000;
@@ -492,6 +491,7 @@ export function applyVectorTileServerStyleAsync(
                 // updateSource: false 保持现有 VectorTileSource 的 URL 与 MVT 解码配置
                 // 字体名规范化：避免连字符族名（如 Americana-Italic）被 mapbox-to-css-font
                 // 误判为 font-style，导致 document.fonts.load() 抛 SyntaxError（unhandled rejection）
+                const { applyStyle } = await import('ol-mapbox-style');
                 await applyStyle(layer, normalizeStyleFontNames(styleJson), {
                     updateSource: false,
                     styleUrl,

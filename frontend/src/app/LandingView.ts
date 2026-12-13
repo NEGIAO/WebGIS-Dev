@@ -264,7 +264,7 @@ export class Instance {
 		// 原图 1996×1156 / 95KB，实际最大显示 540px —— 按显示尺寸出两档（24KB / 45KB），
 		// Lighthouse「Improve image delivery」实测可省 70KB+；旧的全尺寸文件保留未引用）
 		this.previewUrl = `${normalizedBase}images/preview-540.webp`;
-		this.georefPreviewUrl = `${normalizedBase}images/georef-ai-preview.jpg`;
+		this.georefPreviewUrl = `${normalizedBase}images/georef-ai-preview.webp`;
 		this.previewSrcset = `${normalizedBase}images/preview-540.webp 540w, ${normalizedBase}images/preview-800.webp 800w`;
 		this.hfLogoUrl = `${normalizedBase}images/hf-logo.svg`;
 		// URL 不进自定义属性：品牌徽牌 mask-image 走行内样式，轨道环纹样走文档级 <style> 注入

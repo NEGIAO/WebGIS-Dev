@@ -115,8 +115,7 @@
 - ✅ **[P1] 损坏恢复锁外竞态** 【已闭环 V3.7.6 核验销项 · 证据见 [2026-11-21-admin-secret-masking.md](../LLM_record/26-11/2026-11-21/2026-11-21-admin-secret-masking.md) 遗留节】当前代码（2026-11-21 读码）：损坏检查已在 `_recovery_lock` 内（`db.py` `_db_connection` 拿锁后检查，`_attempt_db_recovery` 拿锁后再验一次，RLock 双保险）；`.dump`「行式导入丢换行」为过时描述——现行恢复管线把整个 dump 文件经 `sqlite3` CLI stdin 导入（`sqlite_recovery.py:_import_sql`），CLI 自身正确解析多行 TEXT 字面量，不存在 Python 行切分路径。
 - ✅ **[P2 性能] SQLite 每请求新建连接 + 重复 DDL** 【已完成 V3.7.7 · 日志 [2026-11-21-sqlite-conn-reuse.md](../LLM_record/26-11/2026-11-21/2026-11-21-sqlite-conn-reuse.md)】线程本地连接 + 代际计数器（恢复/重建推进，所有线程丢弃旧连接）+ 四处热路径 DDL（api_keys/agent_chat/api_log/location）代际守卫；实施前审计 98 个开启函数零嵌套、`.close()` 3 处已处理（location close→rollback）。方案基于单 worker 前提（与 LOGIN_THROTTLE 同），多 worker 形态变化需重估。实机验证待用户。
 - ✅ **[P2] 管理员 GET 回显 L3 明文 / 表浏览器裸 dump 密钥** 【已完成 V3.7.6 · 日志 [2026-11-21-admin-secret-masking.md](../LLM_record/26-11/2026-11-21/2026-11-21-admin-secret-masking.md)】`core/secret_masking.py` 统一掩码器；`/status`、`GET /{name}`、表浏览器 rows 全部掩码下发；明文改经新增 `GET /{name}/reveal` 逐 key 显式拉取（保留面板查看/复制 UX）；update/insert 增掩码占位值回写拦截（防 UI 误存掩码值静默污染密钥）；备份列表原已脱敏。实机验证待用户。
-- **[P2] 管理员今日用量按 username 查而配额按 quota_subject 记**：`_get_user_today_usage_sync` 对游客恒返回 0
-  用量、角色误判。方案：经 `guest_identity_records` 映射 username→guest_uid 后再查（或存 role 于用量表）。
+- ✅ **[P2] 管理员今日用量按 username 查而配额按 quota_subject 记**（已在 V3.7.26 修复，2026-12-13 对账销项）：`backend/api/api_management.py` `_get_user_today_usage_sync` 已改经 `guest_identity_records` 映射 `username → guest_uid` 后按配额主体查询，回归单测见 `backend/tests/test_api_usage_subject.py`。
 - 验收口径：每项独立方案文档（SSRF / override / 表脱敏属 L3 需批准）→ 实施 → 实机回归 → 日志。
 
 ## P2 — 性能与体验（下周）
@@ -135,10 +134,11 @@
 - **方案**：对照官方文档梳理现用端点（搜索/逆地理/IP），切 v5 高级版并解析新字段；`Docs/TODO/OverPassApiIntegration` 一并评估。
 - **工作量**：0.5–1 天 ｜ **验收**：搜索/定位功能等价或增强，配额消耗持平。
 
-### P2-4 属性表性能与体验（并入自原 next-sprint Phase 3）
-- buildLayerDataset 的 searchText 惰性化（仅搜索激活时构建，签名改用属性哈希）——大图层同步成本再降；
-- 列宽持久化 localStorage（跨会话记忆）；CSV 导出增加「全部行/当前视图」选项；
-- 横向列虚拟化（>50 列场景；现全列渲染）。
+### 🔵 P2-4 属性表性能与体验（并入自原 next-sprint Phase 3；核心三项已于 V3.7.31 落地）
+- ✅ `buildLayerDataset` 的 `searchText` 已惰性化（仅在存在搜索词时按需构建并缓存，`computeDatasetSignature` 改用属性直算哈希而不提前物化）；
+- ✅ 列宽持久化至 `localStorage`（拖拽中不落盘、松手一次性写回，上限 50 图层 LRU 且对非法/超界值钳制 `[80, 600]`，禁用存储时静默降级）；
+- ✅ CSV 导出已升级为「导出当前视图（筛选 + 排序）/ 导出全部行」双模式菜单（见 `AttributeTable.vue` + `UiPopover` / `UiMenu`）；
+- ⏳ 横向列虚拟化（>50 列场景；当前全列渲染，保留待需）。
 
 ### ✅ P2-5 自定义 XYZ/MVT 刷新后 TOC 恢复（V3.7.30 已修）
 
@@ -249,7 +249,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - [x] **download_xyz 出站头未套用浏览器特征集** ✅ 2026-08-19 V3.5.24 零散修补销项：`download_xyz/tile_engine.py` `_fetch_tile_bytes` 已合并 `build_browser_headers_no_br()` + 白名单 Referer，三出站面对齐；pytest 34 passed
 - [ ] **Cesium 本地化批次顺带发现**（2026-08-22 · V3.5.27 暂存区审查会话，按 Force_command §2.5 只记不改）：
   - [ ] (需用户决策) **`public/cesium/index.js` + `index.cjs` 为误拷贝的 npm 包入口**：二者是 cesium npm 包根的 ESM/CJS 模块入口（各 ~1.6 万行），浏览器运行时只加载 `Build/Cesium/Cesium.js`，这两个文件属死重（合计约 3MB 仓库体积）。已入暂存区，移除与否由用户执行 git 操作处理
-  - [ ] (门禁盲区) **CheckConfigRegistry F2 对动态读取的 env key 失明**：`positiveNumberEnv(name)`/`csvEnv(name)` 以变量传参读取，静态扫描无法关联字面量——本次 `VITE_CESIUM_CDN_* → VITE_CESIUM_ASSET_*` 更名期间 F2 一直「通过」，靠人工对账才发现漂移。建议 F2 增加对 config/publicRuntime.ts 内字符串实参的白名单提取
+  - [x] (门禁盲区·V3.7.31 已修) **CheckConfigRegistry F2 对动态读取的 env key 失明**：`Scripts/CheckConfigRegistry.py` 现已提取 `publicRuntime.ts` 中 `positiveNumberEnv`/`csvEnv`/`boolEnv`/`strEnv` 传入的 `VITE_*` 字面量实参，并同步扫描 `frontend/vite.config.ts` 与 `vite.config.js`（共覆盖 25 个 `VITE_` key）；已在 `Scripts/tests/test_maintenance_gates.py` 补齐 2 项阻断回归用例。
   - [ ] (部署面) **`.env` 的 `VITE_CESIUM_ASSET_BASE_URLS` 勿填绝对路径**：绝对值（如 `/cesium/`）与子路径部署（`build:webgis-dev`，`VITE_BASE_URL=/WebGIS-Dev/`）组合时 Cesium 会请求 `<域名>/cesium/Cesium.js` 而 404。✅ 2026-08-22 已处理：`.env`/`.env.example` 置空走代码相对默认；本条保留作提醒——多处部署场景该 key 恒留空
   - [x] **云资源基址在 `./` 构建下同为绝对路径** ✅ 2026-08-22 续审会话统一治理销项：`publicRuntime.ts` 的 `ASSET_BASE_URL` 源头重定义为保留 BASE_URL 原始形态（'./' 保持相对），10 处消费方（ShareData/cloud-atmosphere/adcode/images/hf-logo 等）一次性对齐相对解析；已核验全部消费模式兼容尾斜杠形态
 - [ ] **暂存区多批次归并（V3.6.17）顺带发现**（2026-10-14 · 按 Force_command §2.5 只记不改）：

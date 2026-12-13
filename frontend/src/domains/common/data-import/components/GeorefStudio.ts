@@ -172,9 +172,13 @@ export class Instance {
         return `${formatMetric(minLon, 5)}, ${formatMetric(minLat, 5)} → ${formatMetric(maxLon, 5)}, ${formatMetric(maxLat, 5)}`;
     });
 
+    /**
+     * 估算行文案：有估算结果时给出层级/瓦片数/输出尺寸；无结果时只回显错误，
+     * 无错误则返回空串交由模板隐藏整行——避免与「导出范围」下方的 extentHint 重复渲染同一句提示。
+     */
     public estimateText = computed(() => {
         const info = this.estimate.value;
-        if (!info) return this.estimateError.value || this.t('georef.extentHint');
+        if (!info) return this.estimateError.value || '';
         return this.t('georef.estimate', {
             z: info.zoom,
             tiles: info.tile_count,

@@ -493,6 +493,16 @@ export class Instance {
 		this.expandedLayerSectionIds.value = next;
 	};
 
+	/** 从场景概览指标快捷跳转到对应页签，并按需自动展开指定分组 */
+	public jumpToSection = (tabId: string, layerSectionId?: string) => {
+		this.activeTab.value = tabId;
+		if (layerSectionId) {
+			const next = new Set(this.expandedLayerSectionIds.value);
+			next.add(layerSectionId);
+			this.expandedLayerSectionIds.value = next;
+		}
+	};
+
 	public isModuleExpanded = (moduleId: string) => this.expandedModuleIds.value.has(moduleId);
 
 	public toggleModule = (moduleId: string) => {

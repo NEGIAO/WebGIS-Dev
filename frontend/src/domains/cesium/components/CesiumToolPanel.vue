@@ -32,7 +32,7 @@
             :class="{ compact: compactMode }"
             :aria-label="t('cesium.title')"
         >
-            <header class="panel-header">
+            <header class="ctp-header">
                 <div class="panel-title-block">
                     <span class="panel-mark">
                         <Navigation
@@ -57,12 +57,12 @@
                     >
                         <Maximize2
                             v-if="compactMode"
-                            :size="18"
+                            :size="17"
                             stroke-width="2"
                         />
                         <Minimize2
                             v-else
-                            :size="18"
+                            :size="17"
                             stroke-width="2"
                         />
                     </button>
@@ -74,54 +74,68 @@
                         @click="setPanelOpen(false)"
                     >
                         <X
-                            :size="20"
+                            :size="18"
                             stroke-width="2"
                         />
                     </button>
                 </div>
             </header>
 
-            <nav
-                class="panel-tabs"
-                :aria-label="t('cesium.tabsAria')"
-            >
-                <button
-                    v-for="tab in panelTabs"
-                    :key="tab.id"
-                    class="tab-btn"
-                    :class="{ active: activeTab === tab.id }"
-                    type="button"
-                    :aria-pressed="activeTab === tab.id"
-                    @click="activeTab = tab.id"
+            <div class="ctp-tabs-bar">
+                <nav
+                    class="ctp-tabs"
+                    :aria-label="t('cesium.tabsAria')"
                 >
-                    <component
-                        :is="tab.icon"
-                        :size="15"
-                        stroke-width="2"
-                    />
-                    <span>{{ tab.label }}</span>
-                </button>
-            </nav>
+                    <button
+                        v-for="tab in panelTabs"
+                        :key="tab.id"
+                        class="tab-btn"
+                        :class="{ active: activeTab === tab.id }"
+                        type="button"
+                        :aria-pressed="activeTab === tab.id"
+                        @click="activeTab = tab.id"
+                    >
+                        <component
+                            :is="tab.icon"
+                            :size="15"
+                            stroke-width="2"
+                        />
+                        <span>{{ tab.label }}</span>
+                    </button>
+                </nav>
+            </div>
 
             <div class="panel-scroll">
-                <!-- 1. 场景 Tab (保持原样) -->
+                <!-- 1. 场景 Tab -->
                 <section
                     v-show="activeTab === 'scene'"
                     class="panel-page"
                 >
                     <div class="overview-grid">
-                        <div class="overview-tile">
+                        <button
+                            type="button"
+                            class="overview-tile"
+                            @click="jumpToSection('layers', 'basemap')"
+                        >
                             <span class="overview-label">{{ t('cesium.mapSource') }}</span>
                             <strong>{{ activeBasemapLabel }}</strong>
-                        </div>
-                        <div class="overview-tile">
+                        </button>
+                        <button
+                            type="button"
+                            class="overview-tile"
+                            @click="jumpToSection('layers', 'terrain')"
+                        >
                             <span class="overview-label">{{ t('cesium.terrain') }}</span>
                             <strong>{{ activeTerrainLabel }}</strong>
-                        </div>
-                        <div class="overview-tile">
+                        </button>
+                        <button
+                            type="button"
+                            class="overview-tile"
+                            @click="jumpToSection('modules')"
+                        >
                             <span class="overview-label">{{ t('cesium.modules') }}</span>
-                            <strong>{{ activeModuleCount }}/{{ featureModules.length }}</strong>
-                        </div>
+                            <strong :class="{ 'is-active': activeModuleCount > 0 }">{{ activeModuleCount }}/{{ featureModules.length }}</strong>
+                        </button>
                     </div>
 
                     <div
@@ -142,16 +156,17 @@
                                 :size="15"
                                 stroke-width="2"
                             />
-                            {{ action.label }}
+                            <span>{{ action.label }}</span>
                         </button>
-                        <!-- 加载 3D 模型：样例下拉菜单（场景 Tab 独立样式） -->
+                        <!-- 加载 3D 模型：样例下拉菜单 -->
                         <div
                             ref="sceneSampleDropdownRef"
                             class="scene-sample-dropdown"
                         >
                             <button
-                                class="tool-action"
+                                class="tool-action tool-action--accent"
                                 type="button"
+                                :aria-expanded="sceneSampleMenuOpen"
                                 :title="t('cesium.sampleDataTitle')"
                                 @click="sceneSampleMenuOpen = !sceneSampleMenuOpen"
                             >
@@ -164,6 +179,7 @@
                                     :size="14"
                                     stroke-width="2"
                                     class="scene-sample-chevron"
+                                    :class="{ open: sceneSampleMenuOpen }"
                                 />
                             </button>
                             <Teleport to="body">
@@ -249,14 +265,16 @@
                             @click="toggleLayerSection('basemap')"
                         >
                             <span class="section-main">
-                                <Layers
-                                    :size="16"
-                                    stroke-width="2"
-                                />
+                                <span class="section-icon">
+                                    <Layers
+                                        :size="15"
+                                        stroke-width="2"
+                                    />
+                                </span>
                                 <span>{{ t('cesium.basemapSource') }}</span>
                             </span>
                             <span class="section-meta">
-                                <span>{{ activeBasemapLabel }}</span>
+                                <span class="section-meta-pill">{{ activeBasemapLabel }}</span>
                                 <ChevronDown
                                     class="section-chevron"
                                     :size="15"
@@ -544,14 +562,16 @@
                             @click="toggleLayerSection('terrain')"
                         >
                             <span class="section-main">
-                                <Mountain
-                                    :size="16"
-                                    stroke-width="2"
-                                />
+                                <span class="section-icon">
+                                    <Mountain
+                                        :size="15"
+                                        stroke-width="2"
+                                    />
+                                </span>
                                 <span>{{ t('cesium.terrainLayer') }}</span>
                             </span>
                             <span class="section-meta">
-                                <span>{{ activeTerrainLabel }}</span>
+                                <span class="section-meta-pill">{{ activeTerrainLabel }}</span>
                                 <ChevronDown
                                     class="section-chevron"
                                     :size="15"
@@ -599,14 +619,16 @@
                             @click="toggleLayerSection('overlay')"
                         >
                             <span class="section-main">
-                                <Eye
-                                    :size="16"
-                                    stroke-width="2"
-                                />
+                                <span class="section-icon">
+                                    <Eye
+                                        :size="15"
+                                        stroke-width="2"
+                                    />
+                                </span>
                                 <span>{{ t('cesium.overlayLayers') }}</span>
                             </span>
                             <span class="section-meta">
-                                <span>{{ t('cesium.activeOverlayCount', { active: activeOverlayCount, total: overlayOptions.length }) }}</span>
+                                <span class="section-meta-pill">{{ t('cesium.activeOverlayCount', { active: activeOverlayCount, total: overlayOptions.length }) }}</span>
                                 <ChevronDown
                                     class="section-chevron"
                                     :size="15"
@@ -726,10 +748,12 @@
                             @change="handleFileSelect"
                         />
                         <div class="data-upload-hint">
-                            <Upload
-                                :size="24"
-                                stroke-width="1.8"
-                            />
+                            <span class="upload-icon-circle">
+                                <Upload
+                                    :size="20"
+                                    stroke-width="2"
+                                />
+                            </span>
                             <div class="upload-title">{{ t('cesium.uploadTitle') }}</div>
                             <span class="data-formats-label">
                                 {{ t('cesium.supportedFormats') }}
@@ -746,7 +770,7 @@
                             @click="emit('import-tileset-zip')"
                         >
                             <FileArchive
-                                :size="13"
+                                :size="14"
                                 stroke-width="2"
                             />
                             <span>{{ t('cesium.zipImport') }}</span>
@@ -758,7 +782,7 @@
                             @click="emit('import-tileset-folder')"
                         >
                             <FolderOpen
-                                :size="13"
+                                :size="14"
                                 stroke-width="2"
                             />
                             <span>{{ t('cesium.folder') }}</span>
@@ -767,11 +791,12 @@
                             <button
                                 class="tool-action mini"
                                 type="button"
+                                :aria-expanded="sampleMenuOpen"
                                 :title="t('cesium.sampleDataTitle')"
                                 @click="sampleMenuOpen = !sampleMenuOpen"
                             >
                                 <Box
-                                    :size="13"
+                                    :size="14"
                                     stroke-width="2"
                                 />
                                 <span>{{ t('cesium.sampleData') }}</span>
@@ -779,6 +804,7 @@
                                     :size="14"
                                     stroke-width="2"
                                     class="sample-chevron"
+                                    :class="{ open: sampleMenuOpen }"
                                 />
                             </button>
                             <Teleport to="body">
@@ -1037,7 +1063,7 @@
     z-index: auto;
     width: 100%;
     max-width: none;
-    color: var(--text-primary, #1e293b);
+    color: var(--text-primary);
     pointer-events: auto;
 }
 
@@ -1047,26 +1073,52 @@
     height: auto;
 }
 
+/* 收起态外框：参照 OL 图层选择胶囊（外绿/蓝半透壳 + 内白胶囊 + 主题色文字） */
+.cesium-tool-shell:not(.is-open):not(.is-embedded) {
+    pointer-events: auto;
+    padding: 4px;
+    border-radius: 999px;
+    background: linear-gradient(
+        155deg,
+        rgba(var(--brand-primary-dark-rgb), 0.88) 0%,
+        color-mix(in srgb, rgba(var(--brand-primary-dark-rgb), 0.94) 76%, rgba(var(--shadow-rgb, 20, 45, 25), 0.94)) 100%
+    );
+    box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.16),
+        0 10px 26px -8px rgba(var(--shadow-rgb, 20, 45, 25), 0.42),
+        inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(14px) saturate(150%);
+    -webkit-backdrop-filter: blur(14px) saturate(150%);
+}
+
 .tool-launcher {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    min-height: 38px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.42);
-    border-radius: 8px;
+    gap: 6px;
+    min-height: 34px;
+    border: 0;
+    border-radius: 999px;
     padding: 0 12px;
-    background: rgba(var(--ctp-surface-rgb), 0.88);
-    color: var(--ctp-text-launcher);
-    box-shadow: 0 14px 34px rgba(var(--ctp-drop-rgb), 0.34);
-    backdrop-filter: blur(14px);
+    background: var(--bg-primary);
+    color: var(--brand-accent-dark);
+    box-shadow: 0 2px 8px rgba(var(--brand-primary-dark-rgb), 0.22);
     cursor: pointer;
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 12px;
+    font-weight: 600;
+    transition: filter 0.15s ease, transform 0.12s ease;
 }
 
 .tool-launcher:hover {
-    border-color: rgba(var(--ctp-cyan-soft-rgb), 0.72);
-    background: rgba(var(--ctp-surface-hover-rgb), 0.94);
+    filter: brightness(0.97);
+}
+
+.tool-launcher:active {
+    transform: scale(0.97);
+}
+
+.tool-launcher:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
 }
 
 .launcher-count {
@@ -1075,24 +1127,30 @@
     justify-content: center;
     min-width: 18px;
     height: 18px;
+    padding: 0 5px;
     border-radius: 999px;
-    background: var(--ctp-green);
-    color: var(--ctp-ink);
+    background: rgba(var(--brand-primary-rgb), 0.14);
+    color: var(--brand-accent-dark);
     font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
 }
 
-/* 主面板容器 */
+/* 主面板容器：白底灰面轻浮层（对齐 ui-panel-theme.css，去常驻描边） */
 .cesium-tool-panel {
     width: min(520px, calc(100vw - 24px));
     max-height: calc(100vh - 116px);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.28);
-    border-radius: 10px;
-    background: rgba(var(--ctp-surface-rgb), 0.92);
-    box-shadow: 0 20px 48px rgba(var(--ctp-drop-deep-rgb), 0.42);
+    border: 0;
+    border-radius: 16px;
+    background: var(--bg-secondary);
+    box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.24),
+        0 18px 44px -10px rgba(var(--shadow-rgb, 20, 45, 25), 0.38);
     backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
 }
 
 .cesium-tool-panel.compact {
@@ -1102,20 +1160,42 @@
 .cesium-tool-shell.is-embedded .cesium-tool-panel {
     width: 100%;
     max-height: none;
-    border-color: rgba(var(--ctp-embed-border-rgb), 0.18);
-    background: var(--ctp-white-solid);
-    box-shadow: none;
-    color: var(--text-primary, #1e293b);
+    border-radius: 12px;
+    background: var(--bg-secondary);
+    box-shadow: 0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
+    color: var(--text-primary);
 }
 
-/* 面板头部 Header */
-.panel-header {
+/* 面板头部横幅（品牌渐变 + 24px 经纬网格纹理） */
+.ctp-header {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
     padding: 12px 14px;
-    border-bottom: 1px solid rgba(var(--ctp-ice-rgb), 0.16);
+    overflow: hidden;
+    flex-shrink: 0;
+    background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-primary-dark) 100%);
+    color: var(--text-on-brand);
+}
+
+.ctp-header::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(ellipse 95% 120% at 50% 0%, rgba(0, 0, 0, 1) 30%, transparent 100%);
+    mask-image: radial-gradient(ellipse 95% 120% at 50% 0%, rgba(0, 0, 0, 1) 30%, transparent 100%);
+    pointer-events: none;
+}
+
+.ctp-header > * {
+    position: relative;
+    z-index: var(--z-local-content);
 }
 
 .panel-title-block {
@@ -1126,23 +1206,17 @@
 }
 
 .panel-mark {
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 8px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.35);
-    background: linear-gradient(
-        135deg,
-        rgba(var(--brand-primary-rgb), 0.18),
-        rgba(var(--brand-accent-rgb), 0.08)
-    );
-    color: var(--brand-primary-dark);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.8),
-        0 2px 8px rgba(var(--brand-primary-rgb), 0.12);
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.16);
+    color: var(--text-on-brand);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
 .panel-copy {
@@ -1152,10 +1226,11 @@
 }
 
 .panel-title {
-    color: var(--ctp-title);
+    color: var(--text-on-brand);
     font-size: 14px;
-    font-weight: 800;
+    font-weight: 700;
     line-height: 1.2;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
 .panel-subtitle {
@@ -1163,7 +1238,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: rgba(var(--ctp-ice-text-rgb), 0.66);
+    color: rgba(255, 255, 255, 0.82);
     font-size: 11px;
 }
 
@@ -1179,52 +1254,82 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.24);
-    border-radius: 7px;
-    background: rgba(var(--brand-primary-rgb), 0.06);
-    color: var(--ctp-icon);
+    border: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.16);
+    color: var(--text-on-brand);
     cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.12s ease;
 }
 
 .icon-btn:hover {
-    border-color: rgba(var(--brand-primary-rgb), 0.5);
-    background: rgba(var(--brand-primary-rgb), 0.12);
+    background: rgba(255, 255, 255, 0.28);
 }
 
-/* 顶部 Tab 导航栏 */
-.panel-tabs {
+.icon-btn:active {
+    transform: scale(0.95);
+}
+
+.icon-btn:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.92);
+    outline-offset: 2px;
+}
+
+/* 顶部 Tab 分段导航栏（独立命名 .ctp-tabs，避免与 tool-panel-theme.css 同名冲突） */
+.ctp-tabs-bar {
+    padding: 8px 12px;
+    background: var(--bg-primary);
+    border-bottom: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    flex-shrink: 0;
+}
+
+.ctp-tabs {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 4px;
-    padding: 6px 8px;
-    border-bottom: 1px solid rgba(var(--ctp-ice-rgb), 0.14);
+    gap: 3px;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.055);
 }
 
 .tab-btn {
     min-width: 0;
-    height: 32px;
+    height: 30px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    border: 1px solid transparent;
+    gap: 5px;
+    border: 0;
     border-radius: 7px;
     background: transparent;
-    color: rgba(var(--ctp-ice-soft-rgb), 0.72);
+    color: var(--text-secondary);
     cursor: pointer;
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
+    transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .tab-btn:hover {
-    background: rgba(var(--brand-primary-rgb), 0.1);
+    background: rgba(var(--brand-primary-rgb), 0.06);
     color: var(--brand-primary-dark);
 }
 
 .tab-btn.active {
-    border-color: transparent;
-    background: var(--brand-gradient);
-    color: #fff;
+    background: var(--bg-primary);
+    color: var(--brand-accent-dark);
+    font-weight: 700;
+    box-shadow:
+        0 1px 3px rgba(var(--shadow-rgb, 20, 45, 25), 0.14),
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.04);
+}
+
+.tab-btn.active svg {
+    color: var(--brand-primary);
+}
+
+.tab-btn:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 1px;
 }
 
 /* 面板主体滚动区域 */
@@ -1232,6 +1337,8 @@
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(var(--brand-primary-rgb), 0.28) transparent;
 }
 
 .panel-scroll::-webkit-scrollbar {
@@ -1239,17 +1346,17 @@
 }
 
 .panel-scroll::-webkit-scrollbar-track {
-    background: rgba(var(--brand-primary-rgb), 0.05);
+    background: transparent;
 }
 
 .panel-scroll::-webkit-scrollbar-thumb {
-    background: rgba(var(--ctp-ice-rgb), 0.2);
+    background: rgba(var(--brand-primary-rgb), 0.26);
     border-radius: 999px;
 }
 
 .panel-page {
     display: grid;
-    gap: 12px;
+    gap: 10px;
     padding: 12px;
     min-width: 0;
 }
@@ -1261,30 +1368,62 @@
 .overview-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+    gap: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 12px;
+    background: var(--bg-primary);
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.06),
+        0 2px 8px -4px rgba(var(--shadow-rgb, 20, 45, 25), 0.10);
 }
 
 .overview-tile {
     min-width: 0;
     display: grid;
-    gap: 4px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.16);
-    border-radius: 8px;
-    padding: 9px 10px;
+    gap: 3px;
+    border: 0;
+    border-radius: 0;
+    padding: 10px 11px;
+    background: transparent;
+    /* 由 <div> 转 <button> 后 UA 样式不再继承字体，显式 inherit 保持与面板一致 */
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.overview-tile + .overview-tile {
+    border-left: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
+}
+
+.overview-tile:hover {
     background: rgba(var(--brand-primary-rgb), 0.05);
 }
 
+.overview-tile:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: -2px;
+}
+
 .overview-label {
-    color: rgba(var(--ctp-ice-text-rgb), 0.58);
+    color: var(--text-secondary);
     font-size: 11px;
+    font-weight: 500;
 }
 
 .overview-tile strong {
     overflow: hidden;
     color: var(--ctp-title);
-    font-size: 13px;
+    font-size: 12.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.overview-tile strong.is-active {
+    color: var(--brand-accent-dark);
 }
 
 /* 场景 Tab 快捷操作：三个按钮强制单行（回初始视角 / 飞越珠峰 / 加载3D） */
@@ -1308,7 +1447,7 @@
 }
 
 .quick-actions .tool-action {
-    padding: 6px 6px;
+    padding: 0 8px;
 }
 
 .quick-actions .tool-action > span:not(.scene-sample-chevron) {
@@ -1327,40 +1466,79 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 1px dashed rgba(var(--ctp-ice-rgb), 0.22);
-    border-radius: 8px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.52);
+    border: 1px dashed rgba(var(--shadow-rgb, 20, 45, 25), 0.16);
+    border-radius: 12px;
+    background: var(--bg-primary);
+    color: var(--text-secondary);
     font-size: 12px;
 }
 
 .tool-action {
     min-width: 0;
-    min-height: 32px;
+    min-height: 36px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.18);
-    border-radius: 7px;
-    padding: 6px 10px;
-    background: rgba(var(--brand-primary-rgb), 0.05);
-    color: var(--ctp-text);
+    border: 0;
+    border-radius: 10px;
+    padding: 0 10px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
     cursor: pointer;
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.07),
+        0 2px 6px -2px rgba(var(--shadow-rgb, 20, 45, 25), 0.10);
+    transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
 }
 
-.tool-action:hover {
-    border-color: rgba(var(--brand-primary-rgb), 0.4);
-    background: rgba(var(--brand-primary-rgb), 0.1);
+.tool-action svg {
+    flex-shrink: 0;
+    color: var(--brand-primary);
+}
+
+.tool-action:hover:not(:disabled) {
+    transform: translateY(-1px);
+    color: var(--brand-accent-dark);
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.32),
+        0 6px 14px -6px rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
+}
+
+.tool-action:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+.tool-action:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+}
+
+.tool-action--accent {
+    background: rgba(var(--brand-primary-rgb), 0.10);
+    color: var(--brand-accent-dark);
+    box-shadow: 0 0 0 1px rgba(var(--brand-primary-rgb), 0.22);
+}
+
+.tool-action--accent svg {
     color: var(--brand-primary-dark);
 }
 
+.tool-action--accent:hover:not(:disabled) {
+    background: rgba(var(--brand-primary-rgb), 0.16);
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.36),
+        0 6px 14px -6px rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
+}
+
 .tool-action.mini {
-    min-height: 28px;
-    padding: 4px 8px;
+    min-height: 32px;
+    padding: 0 8px;
+    border-radius: 9px;
     font-size: 11px;
-    background: rgba(var(--brand-primary-rgb), 0.05);
+    font-weight: 600;
 }
 
 
@@ -1371,18 +1549,20 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.14);
-    border-radius: 8px;
-    background: #fff;
-
-    transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    border: 0;
+    border-radius: 12px;
+    background: var(--bg-primary);
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.06),
+        0 2px 8px -4px rgba(var(--shadow-rgb, 20, 45, 25), 0.10);
+    transition: box-shadow 0.2s ease;
 }
 
-/* 与 .module-card 统一：点击展开后菜单级高亮 */
 .option-group.expanded {
-    border-color: rgba(var(--brand-primary-rgb), 0.45);
-    background: rgba(var(--brand-primary-rgb), 0.06);
-    box-shadow: 0 2px 14px rgba(var(--brand-primary-rgb), 0.12);
+    background: var(--bg-primary);
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.24),
+        0 8px 20px -10px rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
 }
 
 .option-group.expanded .section-head {
@@ -1393,17 +1573,40 @@
     display: flex;
     align-items: center;
     color: var(--text-primary);
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 700;
 }
 
+.section-icon {
+    width: 26px;
+    height: 26px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    background: rgba(var(--brand-primary-rgb), 0.10);
+    color: var(--brand-primary-dark);
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.option-group.expanded .section-icon {
+    background: var(--brand-gradient);
+    color: var(--text-on-brand);
+}
+
 .section-main svg {
+    color: currentColor;
+}
+
+.catalog-category-toggle .section-main svg,
+.catalog-provider-toggle .section-main svg {
     color: var(--brand-primary);
 }
 
 .section-toggle {
     width: 100%;
-    min-height: 38px;
+    min-height: 42px;
     justify-content: space-between;
     gap: 10px;
     border: 0;
@@ -1411,12 +1614,18 @@
     background: transparent;
     cursor: pointer;
     text-align: left;
+    transition: background-color 0.15s ease;
+}
+
+.section-toggle:hover {
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.03);
 }
 
 .section-main {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
 }
 
 .section-meta {
@@ -1425,13 +1634,27 @@
     gap: 6px;
     color: var(--text-secondary);
     font-size: 11px;
+    flex-shrink: 0;
+}
+
+.section-meta-pill {
+    max-width: 144px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.055);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 500;
 }
 
 .section-chevron {
     transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* 仅顶层底图组随组展开旋转；目录树内部箭头由各自状态控制，避免父级展开把子箭头统一转成向上 */
+/* 仅顶层底图组随组展开旋转；目录树内部箭头由各自状态控制 */
 .option-group.expanded > .section-head .section-chevron {
     transform: rotate(180deg);
 }
@@ -1457,7 +1680,15 @@
 .catalog-category-group + .catalog-category-group {
     margin-top: 2px;
     padding-top: 2px;
-    border-top: 1px solid rgba(var(--brand-primary-rgb), 0.1);
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+}
+
+.catalog-category-toggle,
+.catalog-provider-toggle {
+    min-height: 36px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    font-size: 12px;
 }
 
 .catalog-category-toggle:disabled {
@@ -1492,9 +1723,9 @@
 .catalog-ordinal-l1 {
     min-width: 18px;
     height: 18px;
-    border-radius: 4px;
+    border-radius: 5px;
     background: var(--brand-primary);
-    color: #fff;
+    color: var(--text-on-brand);
     font-size: 11px;
 }
 
@@ -1530,13 +1761,13 @@
 /* V3.7.16：二级服务商行「节标题」淡底（section-head 已是 700 字重，加底色块后
  * 与卡片网格条目分层）；hover 仅加深不改几何 */
 .catalog-provider-toggle {
-    background: rgba(var(--brand-primary-rgb), 0.06);
-    border-radius: 6px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.04);
+    border-radius: 8px;
     margin: 2px 0;
 }
 
 .catalog-provider-toggle:hover {
-    background: rgba(var(--brand-primary-rgb), 0.11);
+    background: rgba(var(--brand-primary-rgb), 0.08);
 }
 
 .catalog-search-bar {
@@ -1547,9 +1778,9 @@
     align-items: center;
     gap: 6px;
     padding: 6px 8px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.18);
-    border-radius: 6px;
-    background: rgba(var(--ctp-input-bg-rgb), 0.92);
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.10);
+    border-radius: 8px;
+    background: var(--bg-primary);
     transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -1661,10 +1892,9 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 8px 10px 10px 14px;
-    border-top: 1px solid rgba(var(--brand-primary-rgb), 0.16);
-    border-left: 2px solid rgba(var(--brand-primary-rgb), 0.22);
-    background: rgba(var(--brand-primary-rgb), 0.045);
+    padding: 10px;
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.025);
 }
 
 .option-grid {
@@ -1680,29 +1910,28 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.14);
-    border-radius: 6px;
+    border: 0;
+    border-radius: 8px;
     padding: 0 10px;
-    background: #fff;
+    background: var(--bg-primary);
     color: var(--text-primary);
     cursor: pointer;
     font-size: 11px;
     font-weight: 600;
-
-    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+    box-shadow: 0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
+    transition: background-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
 }
 
 .option-card:hover:not(:disabled) {
-    border-color: rgba(var(--brand-primary-rgb), 0.4);
     background: rgba(var(--brand-primary-rgb), 0.06);
     color: var(--brand-primary-dark);
+    box-shadow: 0 0 0 1px rgba(var(--brand-primary-rgb), 0.30);
 }
 
 .option-card.active {
-    border-color: var(--brand-primary);
     background: var(--brand-gradient);
-    color: #fff;
-    box-shadow: 0 2px 8px rgba(var(--brand-primary-dark-rgb), 0.28);
+    color: var(--text-on-brand);
+    box-shadow: 0 2px 8px rgba(var(--brand-primary-dark-rgb), 0.26);
 }
 
 .option-card-label {
@@ -1713,12 +1942,12 @@
 
 .option-card .preset-index {
     color: var(--ctp-green);
-    font-weight: 600;
+    font-weight: 700;
     margin-right: 4px;
 }
 
 .option-card.active .preset-index {
-    color: #ffffff;
+    color: var(--text-on-brand);
 }
 
 .option-card-check {
@@ -1727,16 +1956,17 @@
 }
 
 .option-card.active .option-card-check {
-    color: #fff;
+    color: var(--text-on-brand);
 }
 
 .custom-basemap-editor {
     display: grid;
     gap: 6px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.14);
-    border-radius: 7px;
+    border: 0;
+    border-radius: 10px;
     padding: 8px;
-    background: rgba(var(--brand-primary-rgb), 0.05);
+    background: var(--bg-primary);
+    box-shadow: 0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
 }
 
 .custom-basemap-input-row {
@@ -1746,14 +1976,27 @@
     gap: 7px;
 }
 
+.custom-basemap-icon {
+    justify-self: center;
+    color: var(--brand-primary);
+}
+
 .custom-basemap-input {
     height: 30px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.2);
-    border-radius: 6px;
-    background: rgba(var(--ctp-input-bg-rgb), 0.88);
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
+    border-radius: 7px;
+    background: var(--bg-secondary);
     color: var(--ctp-text);
     padding: 0 8px;
     font-size: 11px;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.custom-basemap-input:focus {
+    border-color: var(--brand-primary);
+    background: var(--bg-primary);
+    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.14);
 }
 
 .custom-basemap-submit {
@@ -1762,18 +2005,32 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    border: 1px solid transparent;
-    border-radius: 6px;
+    border: 0;
+    border-radius: 7px;
     background: var(--brand-gradient);
-    color: #fff;
+    color: var(--text-on-brand);
     cursor: pointer;
     font-size: 11px;
     font-weight: 700;
+    transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.custom-basemap-submit:hover:not(:disabled) {
+    filter: brightness(1.06);
+}
+
+.custom-basemap-submit:active:not(:disabled) {
+    transform: scale(0.96);
+}
+
+.custom-basemap-submit:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .custom-basemap-current {
     font-size: 10px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.5);
+    color: var(--text-secondary);
     word-break: break-all;
 }
 
@@ -1785,7 +2042,7 @@
 }
 
 .wms-layer-label {
-    color: rgba(var(--ctp-ice-text-rgb), 0.75);
+    color: var(--text-secondary);
     font-size: 10px;
     font-weight: 700;
 }
@@ -1801,12 +2058,12 @@
 }
 
 .wms-layer-select :deep(.themed-select-trigger) {
-    height: 26px;
-    min-height: 26px;
-    padding: 0 6px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.2);
-    border-radius: 6px;
-    background: rgba(var(--brand-primary-rgb), 0.05);
+    height: 28px;
+    min-height: 28px;
+    padding: 0 8px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
+    border-radius: 7px;
+    background: var(--bg-secondary);
     color: inherit;
     font-size: 11px;
 }
@@ -1814,28 +2071,36 @@
 .wms-layer-select.open :deep(.themed-select-trigger),
 .wms-layer-select :deep(.themed-select-trigger:hover:not(:disabled)),
 .wms-layer-select :deep(.themed-select-trigger:focus-visible) {
-    border-color: rgba(var(--ctp-ice-rgb), 0.55);
+    border-color: var(--brand-primary);
+    background: var(--bg-primary);
 }
 
 /* ========== 远程 3D 服务加载 ========== */
 .remote-service-card {
     display: grid;
     gap: 8px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.14);
-    border-radius: 7px;
-    padding: 10px;
-    background: rgba(var(--brand-primary-rgb), 0.05);
+    border: 0;
+    border-radius: 12px;
+    padding: 12px;
+    background: var(--bg-primary);
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.06),
+        0 2px 8px -4px rgba(var(--shadow-rgb, 20, 45, 25), 0.10);
 }
 
 .remote-service-header {
     display: flex;
     align-items: center;
     gap: 6px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.75);
+    color: var(--text-primary);
+}
+
+.remote-service-header svg {
+    color: var(--brand-primary);
 }
 
 .remote-service-title {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
 }
 
@@ -1850,24 +2115,23 @@
 }
 
 .remote-service-type-select :deep(.themed-select-trigger) {
-    height: 28px;
-    min-height: 28px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.2);
-    border-radius: 6px;
-    background: rgba(var(--ctp-input-bg-rgb), 0.88);
+    height: 30px;
+    min-height: 30px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
+    border-radius: 7px;
+    background: var(--bg-secondary);
     color: var(--ctp-text);
     padding: 0 8px;
-    font-size: 11px;
+    font-size: 11.5px;
 }
 
 .remote-service-type-select.open :deep(.themed-select-trigger),
 .remote-service-type-select :deep(.themed-select-trigger:hover:not(:disabled)),
 .remote-service-type-select :deep(.themed-select-trigger:focus-visible) {
-    border-color: rgba(var(--ctp-ice-rgb), 0.55);
+    border-color: var(--brand-primary);
+    background: var(--bg-primary);
 }
 
-/* 嵌入浅色态（.is-embedded）回退：触发按钮恢复浅底深字，与亮色面板观感一致；
-   置于暗色规则之后声明，同特异性下靠后者胜出，保证回退生效。 */
 .is-embedded .wms-layer-select :deep(.themed-select-trigger),
 .is-embedded .remote-service-type-select :deep(.themed-select-trigger) {
     background: var(--ctp-white-solid);
@@ -1887,32 +2151,49 @@
 }
 
 .remote-service-input {
-    height: 30px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.2);
-    border-radius: 6px;
-    background: rgba(var(--ctp-input-bg-rgb), 0.88);
+    height: 32px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
+    border-radius: 7px;
+    background: var(--bg-secondary);
     color: var(--ctp-text);
-    padding: 0 8px;
-    font-size: 11px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.remote-service-input:focus {
+    border-color: var(--brand-primary);
+    background: var(--bg-primary);
+    box-shadow: 0 0 0 2px rgba(var(--brand-primary-rgb), 0.14);
 }
 
 .remote-service-input::placeholder {
-    color: rgba(var(--ctp-ice-text-rgb), 0.35);
+    color: var(--text-muted);
 }
 
 .remote-service-submit {
-    height: 30px;
-    padding: 0 10px;
+    height: 32px;
+    padding: 0 11px;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    border: 1px solid transparent;
-    border-radius: 6px;
+    border: 0;
+    border-radius: 7px;
     background: var(--brand-gradient);
-    color: #fff;
+    color: var(--text-on-brand);
     cursor: pointer;
     font-size: 11px;
     font-weight: 700;
+    transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.remote-service-submit:hover:not(:disabled) {
+    filter: brightness(1.06);
+}
+
+.remote-service-submit:active:not(:disabled) {
+    transform: scale(0.96);
 }
 
 .remote-service-submit:disabled {
@@ -1921,9 +2202,9 @@
 }
 
 .remote-service-hint {
-    font-size: 10px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.4);
-    line-height: 1.4;
+    font-size: 11px;
+    color: var(--text-secondary);
+    line-height: 1.45;
 }
 
 /* 叠加层 (Overlay Card) */
@@ -1934,23 +2215,23 @@
 }
 
 .overlay-card {
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.14);
-    border-radius: 7px;
-    background: #fff;
+    border: 0;
+    border-radius: 10px;
+    background: var(--bg-primary);
+    box-shadow: 0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
     overflow: hidden;
-
-    transition: background 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .overlay-card:hover {
-    border-color: rgba(var(--brand-primary-rgb), 0.32);
-    background: rgba(var(--brand-primary-rgb), 0.04);
+    box-shadow: 0 0 0 1px rgba(var(--brand-primary-rgb), 0.26);
 }
 
 .overlay-card.active {
-    border-color: rgba(var(--brand-primary-rgb), 0.4);
-    background: rgba(var(--brand-primary-rgb), 0.06);
-    box-shadow: inset 3px 0 0 var(--brand-primary);
+    background: var(--bg-primary);
+    box-shadow:
+        inset 3px 0 0 var(--brand-primary),
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.22);
 }
 
 .overlay-card-header {
@@ -1959,7 +2240,7 @@
     justify-content: space-between;
     gap: 8px;
     padding: 8px 10px;
-    min-height: 38px;
+    min-height: 40px;
 }
 
 .overlay-card-main {
@@ -1974,15 +2255,14 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: rgba(15, 23, 42, 0.18);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.20);
     flex-shrink: 0;
-
-    transition: background 0.2s ease, box-shadow 0.2s ease;
+    transition: background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .overlay-status-dot.active {
     background: var(--ctp-green);
-    box-shadow: 0 0 8px rgba(var(--ctp-green-rgb), 0.6);
+    box-shadow: 0 0 6px rgba(var(--ctp-green-rgb), 0.55);
 }
 
 .overlay-card-info {
@@ -2003,7 +2283,7 @@
 
 .overlay-card-desc {
     color: var(--text-secondary);
-    font-size: 10px;
+    font-size: 10.5px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2020,20 +2300,19 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: 26px;
+    height: 26px;
     border: none;
-    border-radius: 5px;
-    background: rgba(var(--brand-primary-rgb), 0.05);
-    color: rgba(var(--ctp-ice-text-rgb), 0.6);
+    border-radius: 6px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.05);
+    color: var(--text-secondary);
     cursor: pointer;
-
-    transition: background 0.15s ease, border-radius 0.15s ease, color 0.15s ease, height 0.15s ease, width 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .overlay-action-btn:hover {
-    background: rgba(var(--ctp-cyan-rgb), 0.15);
-    color: var(--ctp-cyan);
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
 }
 
 .overlay-switch {
@@ -2046,23 +2325,22 @@
 }
 
 .switch-track {
-    width: 32px;
-    height: 18px;
+    width: 34px;
+    height: 20px;
     border-radius: 999px;
     padding: 2px;
-    background: rgba(var(--ctp-ice-rgb), 0.2);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
     display: flex;
     align-items: center;
-
-    transition: background 0.2s ease;
+    transition: background-color 0.2s ease;
 }
 
 .switch-thumb {
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     background: var(--ctp-thumb);
-
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
     transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -2072,13 +2350,13 @@
 
 .overlay-switch.active .switch-thumb {
     transform: translateX(14px);
-    background: var(--ctp-ink);
+    background: var(--ctp-thumb);
 }
 
 .overlay-card-controls {
-    padding: 6px 10px 8px 22px;
-    border-top: 1px solid rgba(var(--ctp-ice-rgb), 0.08);
-    background: rgba(var(--brand-primary-rgb), 0.05);
+    padding: 7px 10px 8px 22px;
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.025);
 }
 
 .overlay-control-row {
@@ -2088,8 +2366,8 @@
 }
 
 .overlay-control-row .control-label {
-    font-size: 10px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.5);
+    font-size: 10.5px;
+    color: var(--text-secondary);
     flex: 0 0 auto;
 }
 
@@ -2101,36 +2379,36 @@
 
 .overlay-slider {
     width: 100%;
-    height: 3px;
+    height: 4px;
     -webkit-appearance: none;
     appearance: none;
-    background: rgba(var(--brand-primary-rgb), 0.05);
-    border-radius: 2px;
+    background: rgba(var(--brand-primary-rgb), 0.18);
+    border-radius: 999px;
     outline: none;
 }
 
 .overlay-slider::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 10px;
-    height: 10px;
+    width: 13px;
+    height: 13px;
     border-radius: 50%;
     background: var(--ctp-green);
+    border: 2px solid var(--bg-primary);
+    box-shadow: 0 1px 4px rgba(var(--shadow-rgb, 20, 45, 25), 0.25);
     cursor: pointer;
-
     transition: transform 0.12s ease;
 }
 
 .overlay-slider::-webkit-slider-thumb:hover {
-    transform: scale(1.3);
-    background: var(--ctp-green-bright);
+    transform: scale(1.2);
 }
 
 .overlay-control-row .control-value {
-    font-size: 10px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.7);
+    font-size: 10.5px;
+    color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
-    flex: 0 0 28px;
+    flex: 0 0 30px;
     text-align: right;
 }
 
@@ -2140,17 +2418,18 @@
    ========================================================================== */
 .data-upload-area {
     position: relative;
-    border: 1px dashed rgba(var(--ctp-ice-rgb), 0.3);
-    border-radius: 8px;
-    background: rgba(var(--brand-primary-rgb), 0.05);
+    border: 1.5px dashed rgba(var(--brand-primary-rgb), 0.36);
+    border-radius: 12px;
+    background: linear-gradient(180deg, var(--bg-primary) 0%, rgba(var(--brand-primary-rgb), 0.04) 100%);
+    box-shadow: 0 2px 8px -4px rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
     cursor: pointer;
-
-    transition: background 0.2s ease, border-radius 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .data-upload-area:hover {
-    border-color: rgba(var(--ctp-green-alt-rgb), 0.6);
-    background: rgba(var(--ctp-green-alt-rgb), 0.04);
+    border-color: var(--brand-primary);
+    background: rgba(var(--brand-primary-rgb), 0.06);
+    box-shadow: 0 4px 14px -6px rgba(var(--shadow-rgb, 20, 45, 25), 0.14);
 }
 
 .data-file-input {
@@ -2167,25 +2446,33 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 20px 14px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.7);
+    padding: 16px 14px;
+    color: var(--text-secondary);
     text-align: center;
     pointer-events: none;
 }
 
-.data-upload-hint svg {
-    color: var(--ctp-green);
+.upload-icon-circle {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
 }
 
 .upload-title {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 700;
     color: var(--ctp-text);
 }
 
 .data-formats-label {
-    font-size: 10px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.45);
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-secondary);
 }
 
 .tileset-quick-bar {
@@ -2199,128 +2486,100 @@
     position: relative;
 }
 
+.sample-dropdown .tool-action {
+    width: 100%;
+}
+
 .sample-chevron {
     margin-left: auto;
-    opacity: 0.6;
-
-    transition: transform 0.15s ease;
+    opacity: 0.65;
+    transition: transform 0.18s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.sample-dropdown:has(.sample-menu) .sample-chevron {
+.sample-chevron.open {
     transform: rotate(180deg);
+    opacity: 1;
 }
 
-.sample-menu {
+.sample-menu,
+.scene-sample-menu {
+    position: fixed;
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 4px;
-    border: 1px solid rgba(var(--ctp-ice-rgb), 0.2);
-    border-radius: 8px;
-    background: rgba(var(--ctp-surface-rgb, 240, 240, 240), 0.98);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-    backdrop-filter: blur(8px);
+    padding: 5px;
+    border: 0;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.97);
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.08),
+        var(--shadow-lg);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    animation: scene-sample-fade-in 0.16s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.sample-menu-item {
+.sample-menu-item,
+.scene-sample-menu-item {
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
     padding: 7px 10px;
     border: none;
-    border-radius: 6px;
+    border-radius: 7px;
     background: transparent;
-    color: var(--ctp-text);
-    font-size: 11px;
+    color: var(--text-primary);
+    font-size: 11.5px;
     font-weight: 600;
     text-align: left;
     cursor: pointer;
-
-    transition: background 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.sample-menu-item:hover {
-    background: rgba(var(--brand-primary-rgb, 47, 154, 87), 0.12);
-    color: var(--brand-primary, #2f9a57);
+.sample-menu-item svg,
+.scene-sample-menu-item svg {
+    color: var(--brand-primary);
+    flex-shrink: 0;
 }
 
-/* 场景 Tab：加载 3D 模型下拉菜单（独立样式，深色玻璃 + 青色调） */
+.sample-menu-item:hover,
+.scene-sample-menu-item:hover {
+    background: rgba(var(--brand-primary-rgb), 0.10);
+    color: var(--brand-accent-dark);
+}
+
+.sample-menu-item:active,
+.scene-sample-menu-item:active {
+    transform: scale(0.98);
+}
+
+/* 场景 Tab：加载 3D 模型下拉箭头 */
 .scene-sample-dropdown {
     position: relative;
 }
 
 .scene-sample-chevron {
     margin-left: auto;
-    opacity: 0.6;
-
+    opacity: 0.72;
     transition: transform 0.18s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.scene-sample-dropdown:has(.scene-sample-menu) .scene-sample-chevron {
+.scene-sample-chevron.open {
     transform: rotate(180deg);
     opacity: 1;
-    color: var(--ctp-cyan, #67e8f9);
-}
-
-.scene-sample-menu {
-    position: fixed;
-    z-index: var(--z-popover, 1000);
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 6px;
-    border: 1px solid rgba(var(--ctp-cyan-soft-rgb, 103, 232, 249), 0.25);
-    border-radius: 10px;
-    background: rgba(var(--ctp-surface-rgb, 240, 240, 240), 0.96);
-    box-shadow: 0 8px 28px rgba(0, 8, 15, 0.45),
-                0 0 0 1px rgba(var(--ctp-cyan-soft-rgb, 103, 232, 249), 0.08);
-    backdrop-filter: blur(12px);
-    animation: scene-sample-fade-in 0.16s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @keyframes scene-sample-fade-in {
     from {
         opacity: 0;
-        transform: translateY(-6px) scale(0.97);
+        transform: translateY(-4px) scale(0.98);
     }
     to {
         opacity: 1;
         transform: translateY(0) scale(1);
     }
-}
-
-.scene-sample-menu-item {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    padding: 8px 10px;
-    border: none;
-    border-radius: 7px;
-    background: transparent;
-    color: var(--ctp-text, #eefbf3);
-    font-size: 11px;
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-
-    transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
-}
-
-.scene-sample-menu-item:hover {
-    background: linear-gradient(
-        90deg,
-        rgba(var(--ctp-cyan-soft-rgb, 103, 232, 249), 0.14) 0%,
-        rgba(var(--ctp-cyan-soft-rgb, 103, 232, 249), 0.04) 100%
-    );
-    color: var(--ctp-cyan, #67e8f9);
-    transform: translateX(2px);
-}
-
-.scene-sample-menu-item:active {
-    transform: translateX(2px) scale(0.96);
 }
 
 
@@ -2333,7 +2592,7 @@
 
 .control-label {
     flex: 0 0 28px;
-    color: rgba(var(--ctp-ice-text-rgb), 0.55);
+    color: var(--text-secondary);
     font-size: 10px;
 }
 
@@ -2346,7 +2605,7 @@
 .control-value {
     flex: 0 0 32px;
     text-align: right;
-    color: rgba(var(--ctp-ice-text-rgb), 0.7);
+    color: var(--text-secondary);
     font-size: 10px;
     font-variant-numeric: tabular-nums;
 }
@@ -2355,12 +2614,12 @@
 
 
 /* ==========================================================================
-   5. 重构：模块 Tab 专属样式（重点解决内容超长、父级放不下问题）
+   5. 模块 Tab 专属样式 (Modules Tab：去描边分层投影 + 清理双层套盒)
    ========================================================================== */
 .module-card-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     min-height: 0;
     min-width: 0;
     width: 100%;
@@ -2373,22 +2632,23 @@
     flex-direction: column;
     min-width: 0;
     width: 100%;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.14);
-    border-radius: 9px;
-    background: #fff;
-    box-shadow: 0 1px 2px rgba(20, 45, 25, 0.04);
+    border: 0;
+    border-radius: 12px;
+    background: var(--bg-primary);
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.06),
+        0 2px 8px -4px rgba(var(--shadow-rgb, 20, 45, 25), 0.10);
     overflow: hidden;
-
-    transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-                background 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .module-card:hover {
-    border-color: rgba(var(--brand-primary-rgb), 0.32);
-    background: rgba(var(--brand-primary-rgb), 0.03);
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.24),
+        0 6px 16px -8px rgba(var(--shadow-rgb, 20, 45, 25), 0.16);
 }
 
-/* 激活运行态侧边发光高亮条 */
+/* 激活运行态左标（纯色标，去霓虹发光） */
 .module-card.active::before {
     content: '';
     position: absolute;
@@ -2397,21 +2657,21 @@
     bottom: 0;
     width: 3px;
     background: var(--brand-primary);
-    box-shadow: 0 0 10px rgba(var(--brand-primary-rgb), 0.8);
     z-index: var(--z-local-raised);
 }
 
 .module-card.expanded {
-    border-color: rgba(var(--brand-primary-rgb), 0.45);
-    background: rgba(var(--brand-primary-rgb), 0.07);
-    box-shadow: 0 2px 14px rgba(var(--brand-primary-rgb), 0.12);
+    background: var(--bg-primary);
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.26),
+        0 8px 20px -10px rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
 }
 
-/* 点击展开后：页头图标与标题同步点亮，明确「当前高亮」 */
-.module-card.expanded .module-card-icon {
-    border-color: rgba(var(--brand-primary-rgb), 0.4);
-    background: rgba(var(--brand-primary-rgb), 0.18);
-    color: var(--brand-primary-dark);
+/* 点击展开或激活后：页头图标与标题同步点亮 */
+.module-card.expanded .module-card-icon,
+.module-card.active .module-card-icon {
+    background: var(--brand-gradient);
+    color: var(--text-on-brand);
 }
 
 .module-card.expanded .module-card-title {
@@ -2424,7 +2684,7 @@
 
 /* Header 头部 */
 .module-card-header {
-    flex-shrink: 0; /* 标题固定，不受展开内容挤压 */
+    flex-shrink: 0;
     min-width: 0;
     width: 100%;
     max-width: 100%;
@@ -2440,6 +2700,16 @@
     cursor: pointer;
     text-align: left;
     user-select: none;
+    transition: background-color 0.15s ease;
+}
+
+.module-card-header:hover {
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.025);
+}
+
+.module-card-header:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: -2px;
 }
 
 .module-card-main {
@@ -2451,16 +2721,17 @@
 }
 
 .module-card-icon {
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 7px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
-    background: rgba(var(--brand-primary-rgb), 0.1);
-    color: var(--brand-primary);
+    border: 0;
+    border-radius: 9px;
+    background: rgba(var(--brand-primary-rgb), 0.10);
+    color: var(--brand-primary-dark);
+    transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 .module-card-info {
@@ -2508,9 +2779,9 @@
     border-radius: 999px;
     font-size: 10px;
     font-weight: 600;
-    background: #fff;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
     color: var(--text-secondary);
-    border: 1px solid var(--border-light);
+    border: 0;
 }
 
 .module-card-badge .badge-dot {
@@ -2522,9 +2793,8 @@
 
 .module-card-badge.success,
 .module-card-badge.active {
-    border-color: rgba(var(--brand-primary-rgb), 0.35);
     background: rgba(var(--brand-primary-rgb), 0.12);
-    color: var(--brand-primary-dark);
+    color: var(--brand-accent-dark);
 }
 
 .module-expand-btn {
@@ -2543,18 +2813,14 @@
     transform: rotate(180deg);
 }
 
-/* 核心优化：展开内容区 Body（独立局部滚动保护） */
+/* 展开内容区 Body（轻量中性凹槽，与上方白卡明确分层） */
 .module-card-body {
-    padding: 10px 12px 12px 14px;
-    border-top: 1px solid rgba(var(--brand-primary-rgb), 0.16);
-    border-left: 2px solid rgba(var(--brand-primary-rgb), 0.22); /* 子菜单左导轨：强化层级 */
-    background: rgba(var(--brand-primary-rgb), 0.045); /* 子菜单微微高亮 */
+    padding: 10px 12px 12px;
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.025);
     display: flex;
     flex-direction: column;
     gap: 10px;
-
-    /* 不限制高度、不启用卡片内滚动：渲染参数一次性全部渲染，
-       由外层 .panel-scroll 统一控制一次拖动，避免多重滚动互相干扰 */
 }
 
 /* 模块操作按钮网格 */
@@ -2566,41 +2832,44 @@
 }
 
 .module-action-btn {
-    min-height: 28px;
+    min-height: 30px;
     padding: 4px 8px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.16);
-    border-radius: 6px;
-    background: #fff;
+    border: 0;
+    border-radius: 8px;
+    background: var(--bg-primary);
     color: var(--text-primary);
     cursor: pointer;
     font-size: 11px;
     font-weight: 600;
+    box-shadow: 0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
+    transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .module-action-btn:hover:not(:disabled) {
-    border-color: rgba(var(--brand-primary-rgb), 0.45);
     background: rgba(var(--brand-primary-rgb), 0.08);
     color: var(--brand-primary-dark);
+    box-shadow: 0 0 0 1px rgba(var(--brand-primary-rgb), 0.30);
 }
 
 .module-action-btn.active {
-    border-color: transparent;
     background: var(--brand-gradient);
-    color: #fff;
+    color: var(--text-on-brand);
+    box-shadow: 0 2px 6px rgba(var(--brand-primary-dark-rgb), 0.24);
 }
 
 /* LilGuiControls 嵌入面板容器 */
 .module-controls-wrapper {
-    border-radius: 6px;
-    background: #fff;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.12);
-    padding: 6px;
+    border-radius: 9px;
+    background: var(--bg-primary);
+    border: 0;
+    box-shadow: 0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    padding: 4px 6px;
     width: 100%;
-    overflow-x: hidden; /* 防横向溢出 */
+    overflow-x: hidden;
 }
 
 /* 修复 LilGui 在小面板中的默认拉伸样式 */
@@ -2616,22 +2885,66 @@
     font-size: 11px !important;
 }
 
-/* 移动端：按钮 30 / 图标 18（单边留白 6px，与桌面一致）；场景样例菜单同步放大 */
-@media (max-width: 700px) {
+/* 移动端与触屏基线：可点击目标 ≥40px */
+@media (max-width: 700px), (pointer: coarse) {
+    .tool-launcher {
+        min-height: 40px;
+        padding: 0 14px;
+        font-size: 13px;
+    }
+
     .panel-actions {
-        gap: 2px;
+        gap: 6px;
     }
 
     .icon-btn {
-        width: 30px;
-        height: 30px;
-        border-radius: 8px;
+        width: 40px;
+        height: 40px;
+        border-radius: 9px;
         padding: 0;
     }
 
     .icon-btn :deep(svg) {
         width: 18px;
         height: 18px;
+    }
+
+    .tab-btn {
+        min-height: 38px;
+    }
+
+    .overview-tile {
+        min-height: 44px;
+    }
+
+    .tool-action,
+    .tool-action.mini {
+        min-height: 40px;
+    }
+
+    .module-card-header {
+        min-height: 48px;
+    }
+
+    .module-action-btn {
+        min-height: 40px;
+    }
+
+    .overlay-action-btn {
+        width: 36px;
+        height: 36px;
+    }
+
+    .overlay-switch {
+        min-height: 40px;
+        padding: 0 4px;
+    }
+
+    .custom-basemap-input,
+    .custom-basemap-submit,
+    .remote-service-input,
+    .remote-service-submit {
+        min-height: 40px;
     }
 
     /* Teleport 到 body 的场景样例菜单：菜单项图标/字号/行高放宽 */
@@ -2655,11 +2968,7 @@
         height: 16px;
         flex-shrink: 0;
     }
-}
 
-/* V3.7.16 零散修补：目录树/官方服务新增控件触屏档（判据与 OL LayerControlPanel 同款：
- * 窄屏覆盖 F12 模拟，粗指针覆盖真机），可点击目标 ≥40px */
-@media (max-width: 700px), (pointer: coarse) {
     .close-search-btn { width: 40px; height: 40px; }
     .close-search-btn svg { width: 16px; height: 16px; }
     .catalog-search-input { min-height: 40px; font-size: 14px; }
@@ -2667,8 +2976,49 @@
     .option-card { height: 40px; }
     .wms-layer-select :deep(.themed-select-trigger),
     .remote-service-type-select :deep(.themed-select-trigger) { height: auto; min-height: 40px; }
-    /* V3.7.16：条目徽标（坐标/代理）触屏字号同步放大 */
     .entry-coord-tag, .entry-proxy-tag { font-size: 11px; padding: 2px 7px; }
+}
+
+@media (max-width: 420px) {
+    .panel-page {
+        padding: 10px;
+    }
+
+    .quick-actions {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .quick-actions > .tool-action {
+        flex: 1 1 calc(50% - 3px);
+    }
+
+    .quick-actions > .scene-sample-dropdown {
+        flex: 1 1 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tool-launcher,
+    .icon-btn,
+    .tab-btn,
+    .tool-action,
+    .option-group,
+    .option-card,
+    .section-chevron,
+    .chevron-icon,
+    .switch-thumb,
+    .scene-sample-menu,
+    .sample-menu {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+    }
+
+    .tool-action:hover:not(:disabled),
+    .tool-launcher:active,
+    .icon-btn:active {
+        transform: none;
+    }
 }
 </style>
 

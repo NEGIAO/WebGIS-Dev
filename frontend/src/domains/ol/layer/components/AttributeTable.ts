@@ -1,4 +1,6 @@
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import UiMenu from '@common/ui/UiMenu.vue';
+import UiPopover from '@common/ui/UiPopover.vue';
 /**
  * 功能名称：属性表（引擎无关，2D 上传图层与 3D 实体共用）
  * 日    期：2026/11/13（范式化改造）
@@ -6,8 +8,8 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
  *          `readonly` 为 true 时禁止改值与删要素（3D 实体无回写通道，避免假成功）。
  */
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type ExtractPropTypes, type SetupContext } from 'vue';
-import { Check } from '@lucide/vue';
-import { useAttrStore, type AttrRow } from '@/stores';
+import { Check, ChevronDown } from '@lucide/vue';
+import { useAttrStore, type AttrRow } from '@common/attribute/stores/useAttrStore';
 import { buildAttributeCsv, buildCsvFilename, downloadCsv } from '@ol/utils/attributeTableCsv';
 import { useLocale } from '@common/app/useLocale';
 import { confirm } from '@common/ui/confirm';
@@ -42,7 +44,7 @@ export default defineComponent({
 	name: 'AttributeTable',
 	// 模板中以标签形式使用的图标组件（<script src> 下无编译期自动注入）
 	components: {
-        ThemedSelect, Check },
+        ThemedSelect, UiMenu, UiPopover, Check, ChevronDown },
 	props: propDefine,
 	emits: ['focus-feature', 'highlight-feature', 'cell-edit', 'delete-feature'],
 	setup(props, ctx) {
@@ -56,7 +58,9 @@ export class Instance {
 
 	public panelRef = ref<HTMLElement | null>(null);
 	public scrollRef = ref<HTMLElement | null>(null);
+	public exportBtnRef = ref<HTMLElement | null>(null);
 	public showFieldPanel = ref(false);
+	public showExportMenu = ref(false);
 	/** 虚拟滚动窗口（行高恒定的定高虚拟化） */
 	private vscroll = useVirtualRows({
 		rowCount: () => this.totalRows.value,
@@ -337,11 +341,19 @@ export class Instance {
 
 	public clearSort = () => this.store.clearSort();
 
-	/** 导出当前视图（已筛选 + 已排序的行 × 可见列别名）为 CSV */
-	public exportCsv = () => {
-		if (!this.totalRows.value) return;
-		const csvText = buildAttributeCsv(this.rows.value, this.visibleFields.value);
-		downloadCsv(buildCsvFilename(this.layerName.value), csvText);
+	public toggleExportMenu = (): void => {
+		if (!this.totalSourceRows.value) return;
+		this.showExportMenu.value = !this.showExportMenu.value;
+	};
+
+	/** 导出 CSV：支持「当前视图（筛选 + 排序）」与「全部行」两种范围 */
+	public exportCsv = (scope: 'view' | 'all' = 'view') => {
+		const targetRows = scope === 'all' ? this.store.activeRows : this.rows.value;
+		if (!targetRows.length) return;
+		const csvText = buildAttributeCsv(targetRows, this.visibleFields.value);
+		const fileBase = scope === 'all' ? `${this.layerName.value}_all` : this.layerName.value;
+		downloadCsv(buildCsvFilename(fileBase), csvText);
+		this.showExportMenu.value = false;
 	};
 
 	//#endregion
@@ -383,6 +395,7 @@ export class Instance {
 		this.cellEditor.cancel();
 		if (!changed) return;
 		row.properties = { ...(row.properties || {}), [field.key]: value };
+		row.searchText = undefined;
 		this.emit('cell-edit', {
 			layerId: this.store.activeDataset?.layerId || '',
 			featureId: row.featureId,
@@ -468,19 +481,24 @@ export class Instance {
 		document.body.style.cursor = 'col-resize';
 		window.addEventListener('pointermove', this.onColResizeMove, { passive: true });
 		window.addEventListener('pointerup', this.stopColResize, { passive: true, once: true });
+		// 触屏/笔中断手势只派发 pointercancel，无 pointerup：补一路兜底避免拖拽态与光标残留
+		window.addEventListener('pointercancel', this.stopColResize, { passive: true, once: true });
 	};
 
 	private onColResizeMove = (event: PointerEvent): void => {
 		const state = this.colResize.value;
 		if (!state) return;
-		this.store.setFieldWidth(state.fieldKey, state.startWidth + (event.clientX - state.startX));
+		this.store.setFieldWidth(state.fieldKey, state.startWidth + (event.clientX - state.startX), { persist: false });
 	};
 
 	public stopColResize = (): void => {
+		const wasResizing = !!this.colResize.value;
 		this.colResize.value = null;
 		document.body.style.cursor = 'auto';
 		window.removeEventListener('pointermove', this.onColResizeMove);
 		window.removeEventListener('pointerup', this.stopColResize);
+		window.removeEventListener('pointercancel', this.stopColResize);
+		if (wasResizing) this.store.persistActiveFieldWidths();
 	};
 
 	//#endregion
