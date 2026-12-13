@@ -4,6 +4,7 @@
  */
 
 import type { FlattenedResource } from '../../decompressor';
+import { normalizePath, getNameStem } from '@common/utils/pathUtils';
 export type ShpDataset = {
     key: string;
     shp: FlattenedResource;
@@ -21,23 +22,11 @@ export type ShpPartsInput = {
     prjText?: string;
     cpgText?: string;
 };
-function normalizePath(path = ''): string {
-    return String(path || '')
-        .replace(/\\/g, '/')
-        .trim();
-}
 function pathDir(path = ''): string {
     const normalized = normalizePath(path);
     const idx = normalized.lastIndexOf('/');
     if (idx < 0) return '';
     return normalized.slice(0, idx);
-}
-function stemOf(path = ''): string {
-    const normalized = normalizePath(path);
-    const base = normalized.split('/').pop() || normalized;
-    const idx = base.lastIndexOf('.');
-    if (idx < 0) return base;
-    return base.slice(0, idx);
 }
 export function groupShpDatasets(resources: FlattenedResource[]): ShpDataset[] {
     const groups = new Map<string, Partial<ShpDataset>>();
@@ -53,7 +42,7 @@ export function groupShpDatasets(resources: FlattenedResource[]): ShpDataset[] {
         if (!['shp', 'shx', 'dbf', 'prj', 'cpg'].includes(ext)) continue;
 
         const dir = normalizeKey(pathDir(resource.path));
-        const stem = normalizeKey(stemOf(resource.path));
+        const stem = normalizeKey(getNameStem(resource.path));
         const key = dir ? `${dir}/${stem}` : stem;
         const current = groups.get(key) || { key };
 

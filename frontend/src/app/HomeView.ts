@@ -5,7 +5,7 @@
  *           本文件负责组件注册、核心引用装配与模板统一暴露。
  */
 import { defineAsyncComponent, defineComponent, ref, type Ref } from 'vue';
-import { Leaf } from '@lucide/vue';
+import { Leaf, ChevronLeft } from '@lucide/vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '@common/app/stores/useAppStore';
 import { translate as t, useLocale } from '@common/app/useLocale';
@@ -15,7 +15,7 @@ import type { QueryResultEnvelope } from '@common/data-protocol/querySource';
 import { MAP_VIEW_CESIUM, useMapViewUrlState } from '@ol/url-state/useMapViewUrlState';
 
 import TopBar from '@common/shell/TopBar.vue';
-import ControlsPanel from '@ol/components/ControlsPanel.vue';
+import ControlsPanel from '@common/shell/ControlsPanel.vue';
 import MapContainer from '@ol/components/MapContainer.vue';
 import MagicCursor from '@common/shell/MagicCursor.vue';
 import FloatingAccountPanel from '@common/user/components/FloatingAccountPanel.vue';
@@ -37,6 +37,10 @@ import { registerDomainPanelLoader } from '@common/shell/domainPanelRegistry';
 registerDomainPanelLoader('map-downloader', () => import('@ol/components/MapDownloader.vue'));
 registerDomainPanelLoader('route-planner', () => import('@ol/routing/components/RoutePlannerPanel.vue'));
 registerDomainPanelLoader('cesium-draw-measure', () => import('@cesium-domain/components/CesiumDrawMeasurePanel.vue'));
+registerDomainPanelLoader('ol-administrative-division', () => import('@ol/components/AdministrativeDivisionPanel.vue'));
+registerDomainPanelLoader('ol-draw', () => import('@ol/components/DrawPanel.vue'));
+registerDomainPanelLoader('ol-measure', () => import('@ol/components/MeasurePanel.vue'));
+registerDomainPanelLoader('ol-spatial-analysis', () => import('@ol/components/SpatialAnalysisPanel.vue'));
 
 let notifySidePanelLoadError = (_msg: string) => {};
 
@@ -73,6 +77,7 @@ export default defineComponent({
     name: 'HomeView',
     components: {
         Leaf,
+        ChevronLeft,
         MagicCursor,
         TopBar,
         PersistentAnnouncementBar,
@@ -194,12 +199,15 @@ export class Instance {
     public handleControlsShowAnalysis!: () => void;
     public handleSpatialAnalysis!: (payload: any) => void;
     public handleControlsDistrictSelect!: (payload: any) => Promise<void>;
+    public isSwipeEnabled!: Ref<boolean>;
     public handleEnableBasemapSwipe!: (payload: any) => Promise<void>;
+    public handleDisableBasemapSwipe!: () => void;
     public handleUploadData!: (data: any) => Promise<void>;
     public handleToggleLayerVisibility!: (payload: { layerId: string; visible: boolean }) => void;
     public handleChangeLayerOpacity!: (payload: { layerId: string; opacity: number }) => void;
     public handleSetLayerNodata!: (payload: { layerId: string; nodataValue: string | null }) => void;
     public handleToggleLayerExtent!: (payload: { layerId: string }) => void;
+    public handleExportLayerExtent!: (payload: { layerId: string }) => void;
     public handleRenameLayer!: (payload: { layerId: string; newName: string }) => void;
     public handleZoomLayer!: (layerId: string) => void;
     public handleViewLayer!: (layerId: string) => void;
@@ -366,12 +374,15 @@ export class Instance {
         this.handleControlsShowAnalysis = routing.handleControlsShowAnalysis;
         this.handleSpatialAnalysis = routing.handleSpatialAnalysis;
         this.handleControlsDistrictSelect = routing.handleControlsDistrictSelect;
+        this.isSwipeEnabled = routing.isSwipeEnabled;
         this.handleEnableBasemapSwipe = routing.handleEnableBasemapSwipe;
+        this.handleDisableBasemapSwipe = routing.handleDisableBasemapSwipe;
         this.handleUploadData = routing.handleUploadData;
         this.handleToggleLayerVisibility = routing.handleToggleLayerVisibility;
         this.handleChangeLayerOpacity = routing.handleChangeLayerOpacity;
         this.handleSetLayerNodata = routing.handleSetLayerNodata;
         this.handleToggleLayerExtent = routing.handleToggleLayerExtent;
+        this.handleExportLayerExtent = routing.handleExportLayerExtent;
         this.handleRenameLayer = routing.handleRenameLayer;
         this.handleZoomLayer = routing.handleZoomLayer;
         this.handleViewLayer = routing.handleViewLayer;

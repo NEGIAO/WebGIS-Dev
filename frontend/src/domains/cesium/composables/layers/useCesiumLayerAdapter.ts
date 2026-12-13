@@ -466,6 +466,13 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             });
             return true;
         },
+        serializeGeoJson(id: string) {
+            const shapes = collectLayerShapes(id);
+            const record = cesiumLayersStore.getRecord(id);
+            const serialized = serializeShapes(shapes, 'geojson', { id, name: record?.name });
+            if (!serialized?.text) return null;
+            return { text: serialized.text, name: record?.name || id };
+        },
         exportData(id: string, format: string) {
             const shapes = collectLayerShapes(id);
             const record = cesiumLayersStore.getRecord(id);

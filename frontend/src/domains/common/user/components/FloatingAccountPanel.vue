@@ -24,10 +24,12 @@
                     <span class="status-dot"></span>
                 </div>
                 <span class="account-fab-text">{{ displayNameText || t('common.user') }}</span>
-                <i
-                    class="fas fa-chevron-up fold-icon"
+                <ChevronUp
+                    class="fold-icon"
                     :class="{ rotated: !isOpen }"
-                ></i>
+                    :size="13"
+                    aria-hidden="true"
+                />
             </div>
         </button>
 
@@ -62,7 +64,7 @@
                                 {{ user.email }}
                             </span>
                             <span class="profile-role">
-                                <i class="fas fa-id-badge"></i> {{ roleText }}
+                                <BadgeCheck :size="11" aria-hidden="true" /> {{ roleText }}
                             </span>
                         </div>
                     </div>
@@ -74,10 +76,11 @@
                             :disabled="isLoadingCenter"
                             @click="handleManualRefresh"
                         >
-                            <i
-                                class="fas fa-rotate"
-                                :class="{ 'fa-spin': isLoadingCenter }"
-                            ></i>
+                            <RefreshCw
+                                :size="13"
+                                :class="{ 'uc-spin': isLoadingCenter }"
+                                aria-hidden="true"
+                            />
                         </button>
                         <button
                             type="button"
@@ -85,7 +88,8 @@
                             :title="isFullscreen ? t('common.exitFullscreen') : t('common.fullscreen')"
                             @click="toggleFullscreen"
                         >
-                            <i :class="isFullscreen ? 'fas fa-compress-alt' : 'fas fa-expand-alt'"></i>
+                            <Minimize2 v-if="isFullscreen" :size="13" aria-hidden="true" />
+                            <Maximize2 v-else :size="13" aria-hidden="true" />
                         </button>
                         <button
                             type="button"
@@ -93,7 +97,7 @@
                             :title="t('common.close')"
                             @click="closePanel"
                         >
-                            <i class="fas fa-times"></i>
+                            <X :size="14" aria-hidden="true" />
                         </button>
                     </div>
                 </div>
@@ -101,16 +105,16 @@
                 <!-- 速览条：不滚动即可看到最常查的信息 -->
                 <div class="quick-strip">
                     <span class="quick-item">
-                        <i class="fas fa-bolt"></i>{{ quotaShortText }}
+                        <Zap :size="11" aria-hidden="true" />{{ quotaShortText }}
                     </span>
                     <span class="quick-item">
-                        <i class="fas fa-stopwatch"></i>{{ t('account.onlineFor', { duration: sessionDurationText }) }}
+                        <Timer :size="11" aria-hidden="true" />{{ t('account.onlineFor', { duration: sessionDurationText }) }}
                     </span>
                     <span
                         class="quick-item"
                         :title="onlineBreakdown || undefined"
                     >
-                        <i class="fas fa-users"></i>{{ t('account.usersOnline', { count: displayOnlineUsers }) }}
+                        <Users :size="11" aria-hidden="true" />{{ t('account.usersOnline', { count: displayOnlineUsers }) }}
                     </span>
                 </div>
 
@@ -124,7 +128,7 @@
                         :aria-selected="activeMenu === 'overview'"
                         @click="selectMenu('overview')"
                     >
-                        <i class="fas fa-home"></i> {{ t('account.tabs.overview') }}
+                        <Home :size="13" aria-hidden="true" /> {{ t('account.tabs.overview') }}
                     </button>
                     <button
                         type="button"
@@ -134,7 +138,7 @@
                         :aria-selected="activeMenu === 'security'"
                         @click="selectMenu('security')"
                     >
-                        <i class="fas fa-shield-alt"></i> {{ t('account.tabs.security') }}
+                        <Shield :size="13" aria-hidden="true" /> {{ t('account.tabs.security') }}
                     </button>
                     <button
                         v-if="isAdmin"
@@ -145,7 +149,7 @@
                         :aria-selected="activeMenu === 'admin'"
                         @click="selectMenu('admin')"
                     >
-                        <i class="fas fa-database"></i> {{ t('account.tabs.admin') }}
+                        <Database :size="13" aria-hidden="true" /> {{ t('account.tabs.admin') }}
                     </button>
                     <button
                         v-if="isAdmin"
@@ -156,7 +160,7 @@
                         :aria-selected="activeMenu === 'api-management'"
                         @click="selectMenu('api-management')"
                     >
-                        <i class="fas fa-sliders-h"></i> {{ t('account.tabs.api') }}
+                        <SlidersHorizontal :size="13" aria-hidden="true" /> {{ t('account.tabs.api') }}
                     </button>
                     <button
                         type="button"
@@ -166,8 +170,7 @@
                         :aria-selected="activeMenu === 'preferences'"
                         @click="selectMenu('preferences')"
                     >
-                        <!-- 原 fa-sliders-h 与 API 页签重复（V3.4.62 A4）：偏好含主题/头像，palette 更贴切 -->
-                        <i class="fas fa-palette"></i> {{ t('account.tabs.preferences') }}
+                        <Palette :size="13" aria-hidden="true" /> {{ t('account.tabs.preferences') }}
                     </button>
                 </div>
 
@@ -261,7 +264,7 @@
                         :title="t('common.safeLogout')"
                         @click="handleLogout"
                     >
-                        <i class="fas fa-sign-out-alt"></i>
+                        <LogOut :size="14" aria-hidden="true" />
                         {{ t('common.logout') }}
                     </button>
                 </div>
@@ -518,10 +521,10 @@
     gap: 5px;
 }
 
-.profile-role i {
-    font-size: 10px;
+.profile-role svg {
     color: #fff;
     opacity: 0.9;
+    flex-shrink: 0;
 }
 
 .header-btns {
@@ -631,9 +634,8 @@
     text-overflow: ellipsis;
 }
 
-.quick-item i {
+.quick-item svg {
     color: var(--brand-primary);
-    font-size: 10px;
     flex-shrink: 0;
 }
 
@@ -664,8 +666,8 @@
     gap: 6px;
 }
 
-.nav-tab i {
-    font-size: 12px;
+.nav-tab svg {
+    flex-shrink: 0;
 }
 
 .nav-tab:hover {
@@ -677,7 +679,7 @@
     color: var(--brand-primary-dark);
 }
 
-.nav-tab.active i {
+.nav-tab.active svg {
     color: var(--brand-primary);
 }
 

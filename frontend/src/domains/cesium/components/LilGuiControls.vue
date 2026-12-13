@@ -111,18 +111,18 @@
 }
 
 .lil-gui-host :deep(.cesium-lil-gui select option) {
-    background: var(--ctp-option-bg);
-    color: var(--ctp-text);
+    background: var(--bg-primary);
+    color: var(--text-primary);
 }
 
 .lil-gui-host :deep(.cesium-lil-gui select option:hover) {
-    background: rgba(var(--ctp-active-rgb), 0.92);
-    color: var(--ctp-title);
+    background: rgba(var(--brand-primary-rgb), 0.14);
+    color: var(--text-primary);
 }
 
 .lil-gui-host :deep(.cesium-lil-gui select option:checked) {
-    background: rgba(var(--ctp-active-deep-rgb), 0.92);
-    color: var(--ctp-mint-mark);
+    background: rgba(var(--brand-primary-rgb), 0.22);
+    color: var(--brand-primary-dark);
 }
 
 .lil-gui-host :deep(.cesium-lil-gui .lil-controller.lil-disabled) {

@@ -1,7 +1,7 @@
 /**
  * useCesiumDrawMeasure.js — Cesium 绘制 / 测量管理器（引擎感知迁移 P0 扩展：全类型）
  *
- * 方案来源：Docs/TODO/engine-aware-map-operations-migration-plan.md §3-P0
+ * 方案来源：Docs/TODO/archive/engine-aware-map-operations-migration-plan.md §3-P0
  * 扩展依据：Docs/Demo/draw_manager.html + DrawManager.js（矩形 / 圆 / 测高距 / 方位角 / 测量开关）
  * 任务日志：Docs/LLM_record/26-10/2026-10-25/2026-10-25-cesium-draw-measure-full-migration.md
  *

@@ -7,7 +7,6 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import { computed, defineComponent, inject, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useMessage } from '@common/shell/useMessage';
-import { defineResilientAsync } from '@common/utils/defineResilientAsync';
 import { createRegisteredDomainPanel } from '@common/shell/domainPanelRegistry';
 import { useLocale } from '@common/app/useLocale';
 import {
@@ -22,18 +21,18 @@ import {
 	Pencil,
 	Ruler,
 } from '@lucide/vue';
-import { useLayerStore } from '@ol/stores/useLayerStore';
 import { useAppStore } from '@common/app/stores/useAppStore';
 import { BASEMAP_OPTIONS } from '@/constants';
 
-const AdministrativeDivisionPanel = defineResilientAsync(() => import('./AdministrativeDivisionPanel.vue'), { label: '行政区划面板加载失败，请检查网络后重试', minHeight: 240 });
-const DrawPanel = defineResilientAsync(() => import('./DrawPanel.vue'), { label: '绘制面板加载失败，请检查网络后重试', minHeight: 240 });
-const MeasurePanel = defineResilientAsync(() => import('./MeasurePanel.vue'), { label: '测量面板加载失败，请检查网络后重试', minHeight: 240 });
-const SpatialAnalysisPanel = defineResilientAsync(() => import('./SpatialAnalysisPanel.vue'), { label: '空间分析面板加载失败，请检查网络后重试', minHeight: 240 });
 /**
- * 3D 绘制/测量面板（引擎感知）：按当前引擎切换 UI 与功能集。
- * 域边界说明：loader 由组合根 `app/HomeView.ts` 经 `domainPanelRegistry` 注入，避免 @ol 直接耦合 @cesium-domain。
+ * 2D / 3D 侧栏扩展子面板（依赖倒置）：
+ * 所有 loader 由组合根 `app/HomeView.ts` 经 `domainPanelRegistry` 注入，
+ * 避免 `@common/shell` 反向耦合 `@ol/` 或 `@cesium-domain/`。
  */
+const AdministrativeDivisionPanel = createRegisteredDomainPanel('ol-administrative-division', { label: '行政区划面板加载失败，请检查网络后重试', minHeight: 240 });
+const DrawPanel = createRegisteredDomainPanel('ol-draw', { label: '绘制面板加载失败，请检查网络后重试', minHeight: 240 });
+const MeasurePanel = createRegisteredDomainPanel('ol-measure', { label: '测量面板加载失败，请检查网络后重试', minHeight: 240 });
+const SpatialAnalysisPanel = createRegisteredDomainPanel('ol-spatial-analysis', { label: '空间分析面板加载失败，请检查网络后重试', minHeight: 240 });
 const CesiumDrawMeasurePanel = createRegisteredDomainPanel('cesium-draw-measure', { label: '三维绘制测量面板加载失败，请检查网络后重试', minHeight: 240 });
 
 /** 卷帘分析支持的底图 */
@@ -50,6 +49,7 @@ type EmitsType = (
 	| 'cesium-draw-action'
 	| 'district-select'
 	| 'enable-basemap-swipe'
+	| 'disable-basemap-swipe'
 	| 'spatial-analysis'
 )[];
 
@@ -59,6 +59,8 @@ const propDefine = {
 	customBasemapUrl: { type: String, default: '' },
 	/** 当前地图引擎：'ol'（2D）| 'cesium'（3D），决定绘制/测量子面板形态 */
 	engine: { type: String, default: 'ol' },
+	/** 底图卷帘模式是否开启（由 HomeView 组合根传入，避免 common/shell 直连 @ol store） */
+	swipeEnabled: { type: Boolean, default: false },
 } as const;
 
 export type ControlsPanelProps = ExtractPropTypes<typeof propDefine>;
@@ -95,6 +97,7 @@ export default defineComponent({
 		'cesium-draw-action',
 		'district-select',
 		'enable-basemap-swipe',
+		'disable-basemap-swipe',
 		'spatial-analysis',
 	],
 	setup(props, ctx) {
@@ -115,6 +118,7 @@ export class Instance {
 			| 'cesium-draw-action'
 			| 'district-select'
 			| 'enable-basemap-swipe'
+			| 'disable-basemap-swipe'
 			| 'spatial-analysis',
 		...args: any[]
 	) => void;
@@ -136,7 +140,6 @@ export class Instance {
 	public rightCustomUrl = ref('');
 	public swipeMode = ref('horizontal');
 
-	public layerStore: ReturnType<typeof useLayerStore>;
 	private message: ReturnType<typeof useMessage>;
 	private appStore: ReturnType<typeof useAppStore>;
 	/** 标注模式状态（由 HomeView provide，反映 MapContainer 的 isReverseGeocodePickMode）；
@@ -153,7 +156,6 @@ export class Instance {
 		this.t = t;
 		this.message = useMessage();
 		this.emit = this.ctx.emit;
-		this.layerStore = useLayerStore();
 		this.appStore = useAppStore();
 		const refs = storeToRefs(this.appStore);
 		this.logMonitorVisible = refs.logMonitorVisible;
@@ -297,8 +299,8 @@ export class Instance {
 
 			case 'toggleMore':
 				// Map Swipe 双底图对比
-				if (this.layerStore.swipeConfig.enabled) {
-					this.layerStore.disableSwipe();
+				if (this.props.swipeEnabled) {
+					this.emit('disable-basemap-swipe');
 					this.activeId.value = 'layers';
 					this.message.success(this.t('controls.swipeClosed'));
 				} else {

@@ -3,6 +3,7 @@
  * 日    期：2026/07/29
  */
 import Cesium from 'cesium';
+import type { Cartesian3, CustomDataSource } from 'cesium';
 import { Ref } from 'vue';
 import { translate as t } from '@common/app/useLocale';
 import { drawStartPoint } from '../utils/planarLine';
@@ -14,7 +15,7 @@ const ROUTE_PREVIEW_READY_TIMEOUT = 10000;
 /** useCesiumRenderer 所需的外部上下文 */
 export interface CesiumRendererContext {
 	/** Cesium CustomDataSource，存放航线实体 */
-	get drawDataSource(): Cesium.CustomDataSource | null;
+	get drawDataSource(): CustomDataSource | null;
 	/** 当前路线计算版本，用于废弃旧渲染任务 */
 	get routeCalculationVersion(): number;
 	/** 航线是否已绘制（响应式） */
@@ -50,7 +51,7 @@ export class RouteRenderer {
 		}
 
 		this.clearRoutePreview();
-		let firstScanPoint: Cesium.Cartesian3 | null = null;
+		let firstScanPoint: Cartesian3 | null = null;
 		dataSource.entities.suspendEvents();
 		for (let index = 0; index < segments.length; index++) {
 			const segment = segments[index];

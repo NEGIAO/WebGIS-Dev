@@ -260,6 +260,10 @@ export function useTreeActionDispatcher({
             emit('toggle-raster-extent', { layerId: evt.layerId });
             return;
         }
+        if (type === 'export-extent-layer') {
+            emit('export-extent-layer', { layerId: evt.layerId });
+            return;
+        }
         if (type === 'show-layer-properties') {
             const node = layerStore.findLayerTreeNodeById(evt.layerId);
             if (node) {

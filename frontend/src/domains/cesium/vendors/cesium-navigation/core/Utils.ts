@@ -17,6 +17,7 @@ function getScratch(name: string) {
         if (!rayScratch) rayScratch = new Ray()
         return rayScratch
     }
+    return undefined
 }
 
 /**

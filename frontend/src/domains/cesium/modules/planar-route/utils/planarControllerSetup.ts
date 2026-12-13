@@ -1,5 +1,5 @@
 import type { Ref } from 'vue';
-import type Cesium from 'cesium';
+import type { CustomDataSource } from 'cesium';
 import globeConfig, { PLANAR_SPEED_HARD_MAX } from '../config/planarConfig';
 import type { PolygonDrawingResult } from '../utils/drawPolygon';
 import { LineAngleHandler } from '../composables/useLineAngle';
@@ -19,7 +19,7 @@ export interface PlanarSubHandlersHost {
     setEntityObjPolygonObj: (v: PolygonDrawingResult | null) => void;
     getRouteCalculationVersion: () => number;
     bumpVersion: () => number;
-    getDrawDataSource: () => Cesium.CustomDataSource | null;
+    getDrawDataSource: () => CustomDataSource | null;
     getLineAngleIndicatorHeight: () => number;
     setLineAngleIndicatorHeight: (v: number) => void;
     clearCurrentRouteState: (preserveTakeoff: boolean) => void;

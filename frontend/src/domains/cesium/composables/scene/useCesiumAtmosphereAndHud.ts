@@ -8,6 +8,7 @@ import { translate as t } from '@common/app/useLocale';
 import { cesiumHeightToOlZoom } from '@common/utils/viewScale';
 import { isCloudPipelineActive } from '@cesium-domain/modules/cloud';
 import { copyTextToClipboard } from '../../utils/browserIo';
+import type { CesiumCoordinateParts } from '../interaction/useCesiumInteractions';
 
 export interface CameraAttitudeState {
     heading: number;
@@ -21,6 +22,7 @@ export interface UseCesiumAtmosphereAndHudDeps {
     getViewer: () => any;
     message: any;
     cesiumReady: Ref<boolean>;
+    coordinateParts?: Ref<CesiumCoordinateParts | null>;
     coordinateDisplay: Ref<string>;
     playerController: any;
     flyToHome: (duration?: number) => any;
@@ -35,6 +37,7 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
         getViewer,
         message,
         cesiumReady,
+        coordinateParts,
         coordinateDisplay,
         playerController,
         flyToHome,
@@ -69,23 +72,49 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
         let positionValue: string;
         if (pos) {
             const speed = playerController.playerSpeed.value;
-            const speedText = speed > 0.1 ? ` · 速度 ${speed.toFixed(1)} m/s` : '';
-            positionValue = `经度 ${pos.lng.toFixed(6)}, 纬度 ${pos.lat.toFixed(6)}, 海拔 ${pos.height.toFixed(2)}米${speedText}`;
+            const speedText =
+                speed > 0.1 ? t('cesium.coordHud.speedSuffix', { speed: speed.toFixed(1) }) : '';
+            positionValue = `${t('cesium.coordHud.positionValue', {
+                lng: pos.lng.toFixed(6),
+                lat: pos.lat.toFixed(6),
+                height: pos.height.toFixed(2),
+                unit: t('cesium.coordHud.meterUnit'),
+            })}${speedText}`;
+        } else if (coordinateParts) {
+            const parts = coordinateParts.value;
+            positionValue = parts
+                ? t('cesium.coordHud.positionValue', {
+                      lng: parts.lng,
+                      lat: parts.lat,
+                      height: parts.height,
+                      unit: t('cesium.coordHud.meterUnit'),
+                  })
+                : t('cesium.coordHud.pickPrompt');
         } else {
             const coord = coordinateDisplay.value;
-            positionValue = coord.includes('--') ? '移动鼠标取点' : coord.replace(/:\s*/g, ' ');
+            positionValue = coord.includes('--')
+                ? t('cesium.coordHud.pickPrompt')
+                : coord.replace(/:\s*/g, ' ');
         }
 
         return {
             roaming: !!pos,
             groups: [
-                { key: 'position', label: '位置', value: positionValue },
+                { key: 'position', label: t('cesium.coordHud.positionLabel'), value: positionValue },
                 {
                     key: 'attitude',
-                    label: '姿态',
-                    value: `方位 ${att.heading.toFixed(1)}° 俯仰 ${att.pitch.toFixed(1)}° 翻滚 ${att.roll.toFixed(1)}°`,
+                    label: t('cesium.coordHud.attitudeLabel'),
+                    value: t('cesium.coordHud.attitudeValue', {
+                        heading: att.heading.toFixed(1),
+                        pitch: att.pitch.toFixed(1),
+                        roll: att.roll.toFixed(1),
+                    }),
                 },
-                { key: 'camera', label: '相机海拔', value: `${att.height.toFixed(1)} 米` },
+                {
+                    key: 'camera',
+                    label: t('cesium.coordHud.cameraLabel'),
+                    value: `${att.height.toFixed(1)}${t('cesium.coordHud.meterUnitSpaced')}`,
+                },
             ],
         };
     });
@@ -97,8 +126,14 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
             return `${pos.lng.toFixed(4)}, ${pos.lat.toFixed(4)}, ${pos.height.toFixed(0)}m`;
         }
 
+        if (coordinateParts) {
+            const parts = coordinateParts.value;
+            if (!parts) return t('cesium.coordHud.pickPrompt');
+            return `${Number(parts.lng).toFixed(4)}, ${Number(parts.lat).toFixed(4)}, ${Number(parts.height).toFixed(0)}m`;
+        }
+
         const coord = coordinateDisplay.value;
-        if (coord.includes('--')) return '移动鼠标取点';
+        if (coord.includes('--')) return t('cesium.coordHud.pickPrompt');
 
         const nums = coord.match(/-?\d+(?:\.\d+)?/g) || [];
         if (nums.length >= 3) {

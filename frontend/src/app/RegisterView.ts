@@ -51,6 +51,7 @@ import { apiAuthLogin, apiAuthRegister, apiLocationTrackVisit, redirectToOAuthPr
 import { ASSET_BASE_URL, DEV_ADMIN_HINT, GUEST_PASSWORD } from '../config/publicRuntime';
 import AuthDecorBackground from './components/AuthDecorBackground.vue';
 import AuthGlobeStage from './components/AuthGlobeStage.vue';
+import BrandIcon from '@common/ui/BrandIcon.vue';
 import TurnstileWidget from '@common/user/components/TurnstileWidget.vue';
 import type { TurnstileAction } from '@common/user/composables/useTurnstile';
 import { useAuthVerificationFlows } from './composables/useAuthVerificationFlows';
@@ -76,6 +77,7 @@ export default defineComponent({
     components: {
         AuthDecorBackground,
         AuthGlobeStage,
+        BrandIcon,
         TurnstileWidget,
         AlertCircle,
         Check,

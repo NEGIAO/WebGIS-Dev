@@ -19,52 +19,39 @@ import {
 	type SetupContext,
 } from 'vue';
 import { createRegisteredDomainPanel } from '@common/shell/domainPanelRegistry';
-import type { useSharedResourceLoader } from '@common/data-import/useSharedResourceLoader';
-import { Upload, Share2,
-	AlertTriangle,
+import {
 	CircleDot,
 	Crosshair,
 	Download,
 	Eraser,
-	FolderOpen,
 	Hexagon,
-	Info,
 	Layers,
-	Loader2,
 	LocateFixed,
 	Maximize,
 	Navigation,
-	Palette,
 	Paintbrush,
 	PenTool,
 	Route,
 	Ruler,
 	Search as SearchIcon,
-	SlidersHorizontal,
 	SquareDashed,
 	Table,
 	X,
 } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
-import { useGisLoader } from '@common/data-import/useGisLoader';
-import { useGisDropZone } from '@common/data-import/useGisDropZone';
 import { RSVC_NODE_PREFIX, useRemoteServices, parseRsvcNodeId } from '@common/basemap/remoteServices';
 import { fetchArcgisLayerAttributes, mergeSublayerAttributes } from '@common/basemap/arcgisAttributeQuery';
 import { useLayerStore, useAttrStore } from '@/stores';
-import { CESIUM_NODE_PREFIX } from '@common/layer-tree/protocol';
-import { useStyleEditor } from '@common/layer-tree/style/useStyleEditor';
 import { getRuntimeMapTokensSync, loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
 import LayerPanel from '@common/layer-tree/components/LayerPanel.vue';
-import SharedResourceTreeItem from '@common/layer-tree/components/SharedResourceTreeItem.vue';
 import AmapAoiInjectDialog from '@common/layer-tree/components/AmapAoiInjectDialog.vue';
 import LayerPropertiesDialog from '@common/layer-tree/components/LayerPropertiesDialog.vue';
+import TOCUploadAndSharedSection from '@common/layer-tree/components/TOCUploadAndSharedSection.vue';
+import TOCStyleTab from '@common/layer-tree/components/TOCStyleTab.vue';
 // 异步加载：下载器仅切到 download 标签页时才需要，loader 由应用组合根按依赖倒置注入
 const MapDownloader = createRegisteredDomainPanel('map-downloader', { label: '底图下载面板加载失败，请检查网络后重试', minHeight: 240 });
 import { useGeocoding } from '../composables/useGeocoding';
-import { useFileUpload, MAX_FILE_SIZE_MB } from '../composables/useFileUpload';
-import { BASIC_CRS_PRESETS, listCgcs2000Presets, listUtmPresets } from '@common/data-import/crs/crsPresets';
-import { useSharedResources } from '../composables/useSharedResources';
 import { useTreeActionDispatcher } from '../composables/useTreeActionDispatcher';
 
 // 一、Emits 类型
@@ -77,6 +64,7 @@ type EmitsType = (
 	| 'change-layer-opacity'
 	| 'set-layer-nodata'
 	| 'toggle-raster-extent'
+	| 'export-extent-layer'
 	| 'zoom-layer'
 	| 'view-layer'
 	| 'remove-layer'
@@ -121,28 +109,22 @@ const TAB_VALUES = ['layers', 'draw', 'style', 'download'];
 export default defineComponent({
 	name: 'TOCPanel',
 	components: {
-        Upload, Share2,
         ThemedSelect,
-		AlertTriangle,
 		AmapAoiInjectDialog,
 		Crosshair,
 		Eraser,
-		FolderOpen,
-		Info,
 		LayerPanel,
 		LayerPropertiesDialog,
 		Layers,
-		Loader2,
 		LocateFixed,
 		MapDownloader,
 		Maximize,
 		Navigation,
 		Paintbrush,
-		Palette,
 		PenTool,
 		SearchIcon,
-		SharedResourceTreeItem,
-		SlidersHorizontal,
+		TOCStyleTab,
+		TOCUploadAndSharedSection,
 		X,
 	},
 	props: propDefine,
@@ -155,6 +137,7 @@ export default defineComponent({
 		'change-layer-opacity',
 		'set-layer-nodata',
 		'toggle-raster-extent',
+		'export-extent-layer',
 		'zoom-layer',
 		'view-layer',
 		'remove-layer',
@@ -182,30 +165,8 @@ export default defineComponent({
 	},
 });
 
-// 四、组件实例
-//
-// P2 拆分后的 4 个 composable 是 JS 模块，其返回值通过 Object.assign 注入实例；
-// Object.assign 不会把成员并入类类型，故按本仓「视图 / 实例分离」范式在类上补
-// public …! 声明（仅类型，运行时仍由构造函数注入）。
-
-/** 上传进度视图模型（useFileUpload.uploadProgressView） */
-interface UploadProgressView {
-	phase: string;
-	total: number;
-	current: number;
-	success: number;
-	failed: number;
-	warnings: number;
-	errors: number;
-	message: string;
-}
-
+// 四、组件实例（所有能力层成员均在构造函数中显式强类型赋值，零 Object.assign）
 export class Instance {
-
-
-	/** 模板展示文件大小上限（模块常量需显式暴露才能进模板上下文） */
-	public readonly MAX_FILE_SIZE_MB = MAX_FILE_SIZE_MB;
-
 	// ── useGeocoding 注入 ──
 	public coordInputLon!: Ref<string>;
 	public coordInputLat!: Ref<string>;
@@ -252,26 +213,8 @@ export class Instance {
 	public setFolderRecursiveSelection!: (nodeId: string, checked: boolean) => void;
 	public syncUserLayers!: (layers?: any[], overview?: any) => void;
 
-	// ── useFileUpload 注入 ──
-	public uploadProgressView!: ComputedRef<UploadProgressView>;
-	public shouldShowUploadProgress!: ComputedRef<boolean>;
-	public uploadProgressPercent!: ComputedRef<number>;
-	public uploadProgressLabel!: ComputedRef<string>;
-	public triggerFileUpload!: () => void;
-	public triggerFolderUpload!: () => void;
-	public handleFileUpload!: (event: Event) => void;
-	public handleDirectoryUpload!: (event: Event) => void;
-
-	// ── useSharedResources 注入 ──
-	public sharedLoader!: ReturnType<typeof useSharedResourceLoader>;
-	public lastScanAttempted!: Ref<boolean>;
-	public scanSharedResources!: () => Promise<void>;
-	public loadSharedResource!: (resource: any) => Promise<void>;
-
 	/** 模板直接调用的 emit（对应原 <script setup> 中 defineEmits 的返回值） */
 	public emit!: SetupContext<EmitsType>['emit'];
-	public fileInputRef = ref<HTMLInputElement | null>(null);
-	public folderInputRef = ref<HTMLInputElement | null>(null);
 	public activeTab = ref('layers');
 	public tiandituTk = ref(getRuntimeMapTokensSync().tiandituTk);
 
@@ -286,24 +229,12 @@ export class Instance {
 	public propertiesDialogVisible = ref(false);
 	public propertiesDialogLayer = ref<any>(null);
 
-	/** 导入源坐标系：预设下拉 + 自定义 EPSG 输入（自定义优先，留空则用下拉） */
-	public importCrsPreset = ref('');
-	public importCrsCustom = ref('');
-	public basicCrsPresets = BASIC_CRS_PRESETS;
-	public cgcs2000CrsPresets = listCgcs2000Presets(3);
-	/** UTM 只列覆盖中国的带号（43~53），全 60 带会让下拉过长 */
-	public utmCrsPresets = listUtmPresets({ zoneFrom: 43, zoneTo: 53 });
-
 	// ── 服务与状态 ──
 	public layerStore: ReturnType<typeof useLayerStore>;
 	public attrStore: ReturnType<typeof useAttrStore>;
-	public styleEditor: ReturnType<typeof useStyleEditor>;
-	public styleTemplates: any;
-	public styleForm: any;
 
 	public t!: (key: string, params?: Record<string, any>) => string;
 	private message: ReturnType<typeof useMessage>;
-	private gisLoader: ReturnType<typeof useGisLoader>;
 
 	constructor(
 		private props: TOCPanelProps,
@@ -313,21 +244,47 @@ export class Instance {
 		this.message = useMessage();
 		const { t } = useLocale();
 		this.t = t;
-		this.gisLoader = useGisLoader();
 		this.layerStore = useLayerStore();
 		this.attrStore = useAttrStore();
-		this.styleEditor = useStyleEditor();
-		this.styleTemplates = this.styleEditor.styleTemplates;
-		this.styleForm = this.styleEditor.styleForm;
 
-		// ══════ P2 拆分：以下能力层注入（顺序有依赖，勿调换）══════
+		// ══════ 能力层注入（显式赋值，消除 Object.assign 隐式混入）══════
 		const geocoding = useGeocoding({
 			t,
 			message: this.message,
 			emit: this.ctx.emit,
 			tiandituTk: this.tiandituTk,
 		});
-		Object.assign(this, geocoding);
+		this.coordInputLon = geocoding.coordInputLon;
+		this.coordInputLat = geocoding.coordInputLat;
+		this.coordInputCRS = geocoding.coordInputCRS;
+		this.coordInputError = geocoding.coordInputError;
+		this.coordInputP = geocoding.coordInputP;
+		this.coordInputPError = geocoding.coordInputPError;
+		this.geocodeAddressInput = geocoding.geocodeAddressInput;
+		this.geocodeCityInput = geocoding.geocodeCityInput;
+		this.geocodeToolError = geocoding.geocodeToolError;
+		this.manualAoiPoiId = geocoding.manualAoiPoiId;
+		this.manualAoiJsonText = geocoding.manualAoiJsonText;
+		this.manualAoiError = geocoding.manualAoiError;
+		this.manualAoiDialogVisible = geocoding.manualAoiDialogVisible;
+		this.manualAoiSourceLayerName = geocoding.manualAoiSourceLayerName;
+		this.isDecodePBusy = geocoding.isDecodePBusy;
+		this.isGeocodeBusy = geocoding.isGeocodeBusy;
+		this.manualAoiDetailUrl = geocoding.manualAoiDetailUrl;
+		this.copyLayerCoordinates = geocoding.copyLayerCoordinates;
+		this.getCurrentFormatConfig = geocoding.getCurrentFormatConfig;
+		this.clearCoordinateInput = geocoding.clearCoordinateInput;
+		this.clearPositionCodeInput = geocoding.clearPositionCodeInput;
+		this.clearGeocodeInput = geocoding.clearGeocodeInput;
+		this.closeManualAoiDialog = geocoding.closeManualAoiDialog;
+		this.openManualAoiDetailLink = geocoding.openManualAoiDetailLink;
+		this.openManualAoiDialogByPoi = geocoding.openManualAoiDialogByPoi;
+		this.drawAmapAoiFromManualJson = geocoding.drawAmapAoiFromManualJson;
+		this.drawPointByCoordinates = geocoding.drawPointByCoordinates;
+		this.drawPointByPositionCode = geocoding.drawPointByPositionCode;
+		this.drawPointByGeocodeAddress = geocoding.drawPointByGeocodeAddress;
+		this.startReverseGeocodePick = geocoding.startReverseGeocodePick;
+		this.normalizeManualAoiPoiId = geocoding.normalizeManualAoiPoiId;
 
 		const dispatcher = useTreeActionDispatcher({
 			layerStore: this.layerStore,
@@ -344,53 +301,24 @@ export class Instance {
 			deps: {
 				openAttributeTable: this.openAttributeTable,
 				setStyleTarget: this.setStyleTarget,
-				copyLayerCoordinates: (this as any).copyLayerCoordinates,
-				openManualAoiDialogByPoi: (this as any).openManualAoiDialogByPoi,
+				copyLayerCoordinates: this.copyLayerCoordinates,
+				openManualAoiDialogByPoi: this.openManualAoiDialogByPoi,
 			},
 		});
-		Object.assign(this, dispatcher);
-
-		const fileUpload = useFileUpload({
-			t,
-			message: this.message,
-			emit: this.ctx.emit,
-			props: this.props,
-			getGisLoader: () => this.gisLoader,
-			getFileInputRef: () => this.fileInputRef.value,
-			getFolderInputRef: () => this.folderInputRef.value,
-			getOverrideCrs: () => this.importCrsOverride.value,
-		});
-		Object.assign(this, fileUpload);
-
-		const sharedResources = useSharedResources({
-			t,
-			message: this.message,
-			emit: this.ctx.emit,
-			getGisLoader: () => this.gisLoader,
-		});
-		Object.assign(this, sharedResources);
-
-		const dropZone = useGisDropZone({
-			onUpload: (payload: any) => this.ctx.emit('upload-data', payload),
-			// 拖到上传区与点击上传等价，源坐标系同样生效（拖到地图上则没有该下拉，保持自动识别）
-			getOverrideCrs: () => this.importCrsOverride.value,
-		});
-		// isDragging 重命名为 isUploadDragging，避免与其它拖拽态混淆
-		this.isUploadDragging = dropZone.isDragging;
-		this.handleUploadDragEnter = dropZone.handleDragEnter;
-		this.handleUploadDragOver = dropZone.handleDragOver;
-		this.handleUploadDragLeave = dropZone.handleDragLeave;
-		this.handleUploadDrop = dropZone.handleDrop;
+		this.multiSelectedLayerIds = dispatcher.multiSelectedLayerIds;
+		this.availableLayerIds = dispatcher.availableLayerIds;
+		this.resolveLayerActionsById = dispatcher.resolveLayerActionsById;
+		this.handleLayerTreeAction = dispatcher.handleLayerTreeAction;
+		this.onDragStart = dispatcher.onDragStart;
+		this.onDrop = dispatcher.onDrop;
+		this.addMultiSelectedLayer = dispatcher.addMultiSelectedLayer;
+		this.removeMultiSelectedLayer = dispatcher.removeMultiSelectedLayer;
+		this.clearMultiSelectedLayers = dispatcher.clearMultiSelectedLayers;
+		this.setFolderRecursiveSelection = dispatcher.setFolderRecursiveSelection;
+		this.syncUserLayers = dispatcher.syncUserLayers;
 
 		this.init();
 	}
-
-	// ── 拖拽上传（由 useGisDropZone 注入） ──
-	public isUploadDragging: any;
-	public handleUploadDragEnter: any;
-	public handleUploadDragOver: any;
-	public handleUploadDragLeave: any;
-	public handleUploadDrop: any;
 
 	//#region props 透传
 
@@ -422,8 +350,6 @@ export class Instance {
 
 	public tabIndex = computed(() => Math.max(0, this.tabItems.findIndex((item) => item.value === this.activeTab.value)));
 
-	public importCrsOverride = computed(() => String(this.importCrsCustom.value || '').trim() || this.importCrsPreset.value);
-
 	public drawTools = computed(() => [
 		{ value: 'AttributeQuery', label: this.t('layer.attributeQuery'), icon: Table },
 		{ value: 'Point', label: this.t('layer.drawPoint'), icon: CircleDot },
@@ -434,15 +360,6 @@ export class Instance {
 	]);
 
 	public selectedDrawTool = computed(() => this.layerStore.selectedDrawTool);
-
-	public selectedEditLayerId = computed({
-		get: () => this.layerStore.selectedEditLayerId,
-		set: (value: string) => {
-			this.layerStore.setStyleTarget(value);
-		},
-	});
-
-	public editableLayers = computed(() => this.layerStore.editableLayers);
 
 	//#endregion
 
@@ -467,7 +384,7 @@ export class Instance {
 			() => this.props.userLayers,
 			(layers) => {
 				// layerStore 同步与多选修剪由 dispatcher.syncUserLayers 统一处理
-				(this as any).syncUserLayers(layers || [], this.props.overview || {});
+				this.syncUserLayers(layers || [], this.props.overview || {});
 				this.attrStore.syncLayers(layers || []);
 			},
 			{ immediate: true }
@@ -496,10 +413,9 @@ export class Instance {
 			([syncAt, nextPoiId, service, poiName]: any[]) => {
 				if (!syncAt) return;
 				if (service && service !== 'amap') return;
-				const anySelf = this as any;
-				if (anySelf.manualAoiDialogVisible?.value && nextPoiId === anySelf.manualAoiPoiId?.value) return;
+				if (this.manualAoiDialogVisible.value && nextPoiId === this.manualAoiPoiId.value) return;
 
-				anySelf.openManualAoiDialogByPoi(
+				this.openManualAoiDialogByPoi(
 					{ poiid: nextPoiId, layerName: poiName },
 					{ showMissingIdHint: true }
 				);
@@ -651,57 +567,6 @@ export class Instance {
 	public activateDrawTool = (tool: any) => {
 		this.layerStore.setDrawTool(tool);
 		this.ctx.emit('interaction', tool);
-	};
-
-	public applyTemplate = (templateId: string) => {
-		// 1. 没有选中目标则直接返回
-		const targetId = this.selectedEditLayerId.value;
-		if (!targetId) return;
-
-		// 2. 更新本地 styleForm（让界面底部的颜色选择器实时同步变色）
-		const targetTemplate = this.styleTemplates.find((tpl: any) => tpl.id === templateId);
-		if (targetTemplate) {
-			this.styleForm.value.fillColor = targetTemplate.color;
-			// 描边色通常设为与填充色一致
-			this.styleForm.value.strokeColor = targetTemplate.color;
-		}
-
-		// 3. 业务 emit（三维图层走 update-cesium-layer-style，不参与 OL 的模板下发）
-		if (!targetId.startsWith(CESIUM_NODE_PREFIX)) {
-			if (targetId === 'draw') {
-				this.ctx.emit('apply-style-template', { target: 'draw', templateId });
-			} else {
-				this.ctx.emit('apply-style-template', { target: 'layer', layerId: targetId, templateId });
-			}
-		}
-
-		// 4. 立即触发渲染，用户点击模板后地图即时变色
-		this.applyStyle();
-	};
-
-	/**
-	 * 应用样式。按目标 id 分三路：
-	 *   draw                → OL 绘制图层（emit update-draw-style）
-	 *   cesium:<recordId>   → 三维图层（emit update-cesium-layer-style，经 HomeView 路由到 CesiumContainer）
-	 *   其它                → OL 普通图层（emit update-layer-style）
-	 */
-	public applyStyle = () => {
-		const payload = this.styleEditor.buildStylePayload();
-		const targetId = this.selectedEditLayerId.value;
-		if (!targetId) return;
-
-		if (targetId === 'draw') {
-			this.ctx.emit('update-draw-style', payload);
-			return;
-		}
-		if (targetId.startsWith(CESIUM_NODE_PREFIX)) {
-			this.ctx.emit('update-cesium-layer-style', {
-				id: targetId.slice(CESIUM_NODE_PREFIX.length),
-				styleConfig: payload,
-			});
-			return;
-		}
-		this.ctx.emit('update-layer-style', { layerId: targetId, styleConfig: payload });
 	};
 
 	//#endregion

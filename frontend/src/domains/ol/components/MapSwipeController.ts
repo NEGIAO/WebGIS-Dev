@@ -13,7 +13,7 @@ import {
     type PropType,
     type SetupContext,
 } from 'vue';
-import { Hand } from '@lucide/vue';
+import { GripHorizontal, GripVertical, Hand, RotateCw, X } from '@lucide/vue';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 
 const LONG_PRESS_DELAY = 300;
@@ -52,7 +52,7 @@ export type MapSwipeControllerProps = ExtractPropTypes<typeof propDefine>;
 
 export default defineComponent({
     name: 'MapSwipeController',
-    components: { Hand },
+    components: { GripHorizontal, GripVertical, Hand, RotateCw, X },
     props: propDefine,
     emits: ['update:swipe-position', 'update:swipe-mode', 'close'],
     setup(props, ctx) {

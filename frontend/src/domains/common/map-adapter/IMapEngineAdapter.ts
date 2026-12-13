@@ -43,6 +43,15 @@ export interface IMapEngineAdapter {
     setBasemap(id: string): Promise<void>;
 
     /**
+     * 读取当前激活底图的预设 id。
+     *
+     * 与 `setBasemap` 配对存在：业务面板打开时需要先「对齐」到地图真实底图，
+     * 否则面板默认值会在初始化时反向推送到地图，造成「一开面板底图就被换掉」。
+     * 引擎未就绪或当前底图为自定义 URL 时返回空串。
+     */
+    getBasemap(): string;
+
+    /**
      * 动态设置业务/叠加图层显隐
      * @param layerId 图层唯一标识
      * @param visible 是否可见

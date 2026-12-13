@@ -64,7 +64,7 @@ export function parseRouteJson(Cesium: CesiumNamespace, text: string): Cartograp
                     Number.isFinite(height) ? height : 0,
                 );
             })
-            .filter(Boolean);
+            .filter((c): c is Cartographic => c !== null);
     } catch {
         return [];
     }
@@ -91,7 +91,7 @@ export function parseRouteKml(Cesium: CesiumNamespace, text: string): Cartograph
                     Number.isFinite(height) ? height : 0,
                 );
             })
-            .filter(Boolean);
+            .filter((c): c is Cartographic => c !== null);
     } catch {
         return [];
     }

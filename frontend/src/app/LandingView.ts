@@ -5,7 +5,7 @@
  *          逻辑集中在：语言切换、访客与 GitHub 数据（缓存先行 + 后台 revalidate）、
  *          数字滚动、入场动效、锚点 scroll spy、移动端全屏菜单。
  */
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, type Component, type ExtractPropTypes, type SetupContext } from 'vue';
 import { useRouter } from 'vue-router';
 import { useLocale } from '@common/app/useLocale';
 // 深导入：落地页是首屏路由，禁止经 '../stores' 聚合桶（`export *` 14 个 store）取 store，
@@ -18,11 +18,12 @@ import { armRegisterPrefetch, isRegisterRouteReady, prefetchRegisterRoute } from
 import { fetchVisitorStats, formatUpdatedAt, formatVisitorNumber } from '@common/app/visitorStats';
 import { ASSET_BASE_URL } from '../config/publicRuntime';
 import {
-	GITHUB_MARK_PATH,
 	GITHUB_PAGE_URL,
 	STAR_HISTORY_PAGE_URL,
 	useLandingGithubAndVersion,
 } from './composables/useLandingGithubAndVersion';
+import type { BrandIconName } from '@common/ui/BrandIcon';
+import BrandIcon from '@common/ui/BrandIcon.vue';
 import {
 	Bot,
 	Building2,
@@ -105,8 +106,24 @@ const HERO_STATS = Object.freeze([
 	{ value: 'AI', labelKey: 'landing.statAi' },
 ]);
 
+interface TechStackItem {
+	brand?: BrandIconName;
+	icon?: Component;
+	label: string;
+	dutyKey: string;
+}
+
+interface TechLayerConfig {
+	no: string;
+	en: string;
+	nameKey: string;
+	roleKey: string;
+	tagsKey: string;
+	items: readonly TechStackItem[];
+}
+
 /** 技术栈：按「渲染画面 → 提供服务 → 交付上线」三层组织 */
-const TECH_LAYERS = Object.freeze([
+const TECH_LAYERS: readonly TechLayerConfig[] = Object.freeze([
 	{
 		no: '01',
 		en: 'Map Rendering',
@@ -114,7 +131,7 @@ const TECH_LAYERS = Object.freeze([
 		roleKey: 'landing.techLayerRenderRole',
 		tagsKey: 'landing.techLayerRenderTags',
 		items: Object.freeze([
-			{ fa: 'fab fa-vuejs', label: 'Vue 3.5', dutyKey: 'landing.techVue' },
+			{ brand: 'vue' as const, label: 'Vue 3.5', dutyKey: 'landing.techVue' },
 			{ icon: Map, label: 'OpenLayers 10', dutyKey: 'landing.techOpenLayers' },
 			{ icon: Globe, label: 'Cesium 1.132', dutyKey: 'landing.techCesium' },
 		]),
@@ -137,8 +154,8 @@ const TECH_LAYERS = Object.freeze([
 		roleKey: 'landing.techLayerShipRole',
 		tagsKey: 'landing.techLayerShipTags',
 		items: Object.freeze([
-			{ fa: 'fab fa-docker', label: 'Docker', dutyKey: 'landing.techDocker' },
-			{ fa: 'fab fa-github', label: 'GitHub Pages', dutyKey: 'landing.techGithubPages' },
+			{ brand: 'docker' as const, label: 'Docker', dutyKey: 'landing.techDocker' },
+			{ brand: 'github' as const, label: 'GitHub Pages', dutyKey: 'landing.techGithubPages' },
 		]),
 	},
 ]);
@@ -157,7 +174,7 @@ const NAV_SCROLL_OFFSET = 76;
 export default defineComponent({
 	name: 'LandingView',
 	// 模板以标签形式直接使用的图标，必须显式注册（<script src> 无编译期自动注入）
-	components: { SectionTitle, Bot, Building2, ChartArea, ChevronRight, Cloud, CloudSun, Crosshair, ExternalLink, FileUp, GitFork, Globe, Grid2X2, IdCard, Layers, LogIn, Mail, MapPinned, Rocket, Route, Send, ShieldCheck, Star, UserRound, Wrench, X, Zap },
+	components: { BrandIcon, SectionTitle, Bot, Building2, ChartArea, ChevronRight, Cloud, CloudSun, Crosshair, ExternalLink, FileUp, GitFork, Globe, Grid2X2, IdCard, Layers, LogIn, Mail, MapPinned, Rocket, Route, Send, ShieldCheck, Star, UserRound, Wrench, X, Zap },
 	props: propDefine,
 	emits: [],
 	setup(props, ctx) {
@@ -172,7 +189,6 @@ export class Instance {
 	// ── 静态数据（模板直接消费） ──
 	public languageOptions = LANGUAGE_OPTIONS;
 	public navAnchors = NAV_ANCHORS;
-	public githubMarkPath = GITHUB_MARK_PATH;
 	public githubPageUrl = GITHUB_PAGE_URL;
 	public starHistoryPageUrl = STAR_HISTORY_PAGE_URL;
 	public navScrollOffset = NAV_SCROLL_OFFSET;

@@ -15,16 +15,16 @@
          <div class="ui-profile-info">
            <h3 class="ui-name">标题/昵称</h3>
            <span class="ui-email">副标题/邮箱</span>
-           <span class="ui-role"><i class="fas fa-id-badge"></i> 徽章文字</span>
+           <span class="ui-role"><BadgeCheck :size="12" /> 徽章文字</span>
          </div>
        </div>
        <div class="ui-header-btns">
-         <button type="button" class="ui-icon-btn"><i class="fas fa-times"></i></button>
+         <button type="button" class="ui-icon-btn"><X :size="14" /></button>
        </div>
      </div>
 
      <div class="ui-strip">            <!-- 可选：速览条 -->
-       <span class="ui-chip"><i class="fas fa-star"></i> 指标</span>
+       <span class="ui-chip"><Star :size="12" /> 指标</span>
      </div>
 
      <div class="ui-tabs">             <!-- 可选：导航 Tab -->
@@ -39,7 +39,7 @@
      </div>
 
      <div class="ui-panel-footer">     <!-- 可选：页脚（白底 + 细线） -->
-       <button type="button" class="ui-btn-danger"><i class="fas fa-right-from-bracket"></i> 退出</button>
+       <button type="button" class="ui-btn-danger"><LogOut :size="14" /> 退出</button>
      </div>
    </div>
    ============================================================ */

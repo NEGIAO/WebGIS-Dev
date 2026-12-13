@@ -1,4 +1,4 @@
-import Cesium from 'cesium';
+import type { Cartesian3 } from 'cesium';
 import { CartesianRouteSegment } from '../planarTerrain';
 
 
@@ -12,8 +12,8 @@ export interface PlanarKmzRoute {
 
 export interface PlanarKmzExportOptions {
 	isOblique: boolean;
-	polygonPositions: Cesium.Cartesian3[];
-	takeoffPosition: Cesium.Cartesian3;
+	polygonPositions: Cartesian3[];
+	takeoffPosition: Cartesian3;
 	routes: PlanarKmzRoute[];
 	lineAngle: number;
 	lineHeight: number;

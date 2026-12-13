@@ -2,7 +2,7 @@
  * 功能名称：主航线角度滑块与方向指示器交互
  * 日    期：2026/07/29
  */
-import Cesium from 'cesium';
+import type { CustomDataSource } from 'cesium';
 import globeConfig from '../config/planarConfig';
 import { clearLineAngleIndicator, updateLineAngleIndicator } from '../utils/lineAngleIndicator';
 import { PolygonDrawingResult } from '../utils/drawPolygon';
@@ -12,7 +12,7 @@ const LINE_ANGLE_DRAG_THRESHOLD = 4;
 
 /** 角度滑块与方向指示器所需的外部上下文 */
 export interface LineAngleContext {
-	drawDataSource: Cesium.CustomDataSource | null;
+	drawDataSource: CustomDataSource | null;
 	entityObjPolygonObj: PolygonDrawingResult | null;
 	lineAngleIndicatorHeight: number;
 	recalculateRoute: () => Promise<void>;

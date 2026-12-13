@@ -1053,7 +1053,7 @@
     /* 与 .cesium-tool-panel 的 520px 展开宽度对齐：外壳若仍按 390px 收口，
        面板会溢出外壳盒子（当前无 overflow:hidden 才没被裁掉，属侥幸） */
     max-width: min(520px, calc(100% - 24px));
-    color: var(--ctp-text);
+    color: var(--text-primary);
     pointer-events: none;
 }
 
@@ -1414,7 +1414,7 @@
 
 .overview-tile strong {
     overflow: hidden;
-    color: var(--ctp-title);
+    color: var(--text-primary);
     font-size: 12.5px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
@@ -1801,7 +1801,7 @@
     outline: none;
     background: transparent;
     font-size: 11px;
-    color: var(--ctp-text);
+    color: var(--text-primary);
 }
 
 .catalog-search-input::placeholder {
@@ -1941,7 +1941,7 @@
 }
 
 .option-card .preset-index {
-    color: var(--ctp-green);
+    color: var(--brand-primary);
     font-weight: 700;
     margin-right: 4px;
 }
@@ -1952,7 +1952,7 @@
 
 .option-card-check {
     flex: 0 0 auto;
-    color: var(--ctp-green);
+    color: var(--brand-primary);
 }
 
 .option-card.active .option-card-check {
@@ -1986,7 +1986,7 @@
     border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
     border-radius: 7px;
     background: var(--bg-secondary);
-    color: var(--ctp-text);
+    color: var(--text-primary);
     padding: 0 8px;
     font-size: 11px;
     outline: none;
@@ -2120,7 +2120,7 @@
     border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
     border-radius: 7px;
     background: var(--bg-secondary);
-    color: var(--ctp-text);
+    color: var(--text-primary);
     padding: 0 8px;
     font-size: 11.5px;
 }
@@ -2134,8 +2134,8 @@
 
 .is-embedded .wms-layer-select :deep(.themed-select-trigger),
 .is-embedded .remote-service-type-select :deep(.themed-select-trigger) {
-    background: var(--ctp-white-solid);
-    color: var(--ctp-ink-neutral);
+    background: var(--bg-primary);
+    color: var(--text-primary);
 }
 
 .remote-service-form {
@@ -2155,7 +2155,7 @@
     border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
     border-radius: 7px;
     background: var(--bg-secondary);
-    color: var(--ctp-text);
+    color: var(--text-primary);
     padding: 0 9px;
     font-size: 11.5px;
     outline: none;
@@ -2261,8 +2261,8 @@
 }
 
 .overlay-status-dot.active {
-    background: var(--ctp-green);
-    box-shadow: 0 0 6px rgba(var(--ctp-green-rgb), 0.55);
+    background: var(--brand-primary);
+    box-shadow: 0 0 6px rgba(var(--brand-primary-rgb), 0.55);
 }
 
 .overlay-card-info {
@@ -2339,18 +2339,18 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: var(--ctp-thumb);
+    background: var(--bg-primary);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
     transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .overlay-switch.active .switch-track {
-    background: var(--ctp-green);
+    background: var(--brand-primary);
 }
 
 .overlay-switch.active .switch-thumb {
     transform: translateX(14px);
-    background: var(--ctp-thumb);
+    background: var(--bg-primary);
 }
 
 .overlay-card-controls {
@@ -2393,7 +2393,7 @@
     width: 13px;
     height: 13px;
     border-radius: 50%;
-    background: var(--ctp-green);
+    background: var(--brand-primary);
     border: 2px solid var(--bg-primary);
     box-shadow: 0 1px 4px rgba(var(--shadow-rgb, 20, 45, 25), 0.25);
     cursor: pointer;
@@ -2466,7 +2466,7 @@
 .upload-title {
     font-size: 12.5px;
     font-weight: 700;
-    color: var(--ctp-text);
+    color: var(--text-primary);
 }
 
 .data-formats-label {

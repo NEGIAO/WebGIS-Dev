@@ -181,7 +181,8 @@ sequenceDiagram
 
 - P1：已新增 useAnchoredPosition、UiPopover、UiMenu，并接入 TopBar 与图层菜单；已修复未选中时向上键边界、嵌套 Teleport 菜单关闭和默认弹层高度截断。
 - P2：ThemedSelect 已支持多选、搜索、分组、禁用项和键盘操作；已新增 UiTabs、UiEmpty，并完成现存 19 处原生选择器迁移，当前原生 select 为 0。
-- P3：本批分类迁移后，数值 z-index 82→0、内联 SVG 61→58、十六进制色值 975→841，原生 select 保持 0；四个业务面板迁移状态色，三个通用 SVG 改 Lucide。全屏账号面板降至 1800/1801，选择弹层 2400 低于 toast 9999；层级关系有回归。剩余颜色与专用图形需按模块分类，未宣称全部清零；门禁已收紧至当前值。
+- P3（2026-12-12 批次）：数值 z-index 82→0、内联 SVG 61→58、十六进制色值 975→841，原生 select 保持 0；四个业务面板迁移状态色，三个通用 SVG 改 Lucide。全屏账号面板降至 1800/1801，选择弹层 2400 低于 toast 9999；层级关系有回归。
+- P3（2026-12-13 · V3.7.32 收口）：下线 Font Awesome 与 BootCDN（全站迁 `@lucide/vue` + `BrandIcon.vue`）、删除 `cesium-tool-theme.css`（`--ctp-*` 迁 `theme.css`）、替换下载/卷帘/属性表/回调页/首页/地图容器等 UI 内联 `<svg>`，并将状态/表面十六进制色值迁至 `theme.css` 令牌。`CheckUiConventions.py --update` 收紧基线至 `{"z_index": 0, "select": 0, "inline_svg": 12, "hardcoded_hex": 768}`（内联 SVG `58 → 12`、十六进制色值 `819 → 768`；其余 12 处为品牌/罗盘/粒子圆环/HUD 专用矢量图）。
 - 自动化行为/定位测试与类型、lint、构建结果见 2026-12-12 遗留收口日志；真实键盘焦点、读屏与触屏表现仍须实机复核。
 
 1. **L3 方案已由用户指令批准**，但 P1–P3 涉及 27 个 select 与 90 处 z-index，必须分批并逐批实机复验，不在单次会话内强行清空。

@@ -1,10 +1,13 @@
 /* eslint-disable no-unused-vars */
-import { knockout, getElement } from 'cesium'
+import Cesium, { knockout } from 'cesium'
 import createFragmentFromTemplate from './createFragmentFromTemplate'
 var Knockout = knockout
 
 var loadView = function (htmlString: any, container: any, viewModel: any) {
-  container = getElement(container)
+  const getElement = (Cesium as unknown as { getElement?: (el: any) => any }).getElement
+  container = typeof getElement === 'function'
+    ? getElement(container)
+    : (typeof container === 'string' ? document.getElementById(container) : container)
 
   var fragment = createFragmentFromTemplate(htmlString)
 

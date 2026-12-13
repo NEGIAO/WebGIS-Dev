@@ -5,7 +5,7 @@
  * 能力按组登记，触发关键词与交互机制集中在此，供工具路由与 System Prompt
  * 派生，避免同一语义散落多处、改一处漏一处（V3.7.16 代理卫星 bug 的根因）。
  *
- * 边界（见 Docs/TODO/2026-11-27-agent-capability-registry-plan.md）：
+ * 边界（见 Docs/TODO/archive/2026-11-27-agent-capability-registry-plan.md）：
  * - 不纳入底图品牌映射（50+ 条数据字典，留在 chatIntentFallback.ts）；
  * - 不纳入单要素切片规则（19 条，留在 tileIntentPresets.ts 作 SSOT）；
  * - 不纳入工具 parameters JSON Schema（留在 agentToolsSchema.ts）；

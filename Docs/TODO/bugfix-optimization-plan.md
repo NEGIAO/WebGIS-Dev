@@ -165,35 +165,34 @@
 ### P3-2 cesium-navigation 内嵌包上游 TODO（tracking 场景 2 处 bug 注释）
 - **定性**：上游遗留、仅实体追踪模式触发（项目暂未用 tracking）→ 挂起观察，触发时再修。
 
-### P3-3 前端 T2 分域（需本机 mv，并入自原 next-sprint O3）
-- `utils/` 21 文件分域、`composables/map/features/` 42 文件分子目录（`CheckStructureTree.py` 可即时验证）；
-- 两处 `dataImport/` 目录消歧（2D 与 Cesium 同名）。挂载盘禁 rm/mv，须用户本机执行移动。｜ 半天
-- 死文件清理（P2-1 核验结论）：`assets/data/compass-metadata/` 两文件全 src 零引用，本机 `git rm` 后同步结构树。
+### ✅ P3-3 前端 T2 分域（2026-12-13 对账销项：目录分域与死文件已清理，仅剩同名 `dataImport/` 保留备忘）
+- ✅ `frontend/src/utils/` 已完成分域（仅留 `index.ts` 兼容导出，实体迁入 `domains/common/utils/` 22 文件与 `domains/ol/utils/` 4 文件）。
+- ✅ `frontend/src/composables/` 已全量分域消除（原 `composables/map/features/` 已分别归位 `domains/ol/` 与 `domains/common/`）。
+- ✅ 死文件清理（P2-1 核验结论）：`assets/data/compass-metadata/` 两文件已从磁盘移除。
+- 仅余：`ol/data-import`、`cesium/data-import`、`common/data-import` 因各有域前缀，不造成歧义，维持现状。
 
 ### ✅ P3-4 门禁进 CI（V3.7.30 已修）
 
 - **当前实现**：PR workflow 已接入 7 项仓库门禁、9 项门禁 fixture 测试、ESLint（禁止告警）、vue-tsc、前端单测、构建和底图定义检查。以下为原始任务说明。
 - `CheckStructureTree.py` + `CheckConfigRegistry.py` 加入 GitHub Actions（deploy.yml 前置 job，advisory→强制分两阶段）。｜ 1h
 
-### P3-5 Cesium 库级代码迁 `src/lib/`
-- Cloud/lib、内嵌 npm 包、terrain providers 迁出业务目录。
+### ✅ P3-5 Cesium 库级代码迁 `src/lib/`（2026-12-13 · V3.7.32 D1 定界闭环）
+- **决策**：采用方案 D1「边界定界闭环」——保留 `domains/cesium/modules/cloud/lib/` 与 `domains/cesium/vendors/cesium-navigation/` 于原地，以免破坏 `bundle-shaders.mjs` 构建链路与 `CheckDomainDeps` 隔离；各嵌入模块通过显式文件头及 `frontend-structure.md` 边界注释锁定独立职责，不再单列迁出任务。
 
-### P3-6 TS 化推进
-- 第一批 stores/ 与 utils/ 纯逻辑层（js:ts=257:85）+ vue-tsc 门禁 advisory 接入。
+### ✅ P3-6 TS 化推进（2026-12-13 对账销项）
+- 2026-12-13 实测 `frontend/src/` 已实现 **100% TypeScript**（`.js = 0`、`.ts = 777`、`.vue = 82`），且 `npx vue-tsc --noEmit` 已接入 `.github/workflows/pre-check.yml` 强制门禁。
 
-### P3-7 H7 跨层违规清零 + TOCPanel 拆解（L3 架构级，2026-08-04 V3.5.11 已解 10/19 处）
-- **已解**（V3.5.11）：`runtimeMapTokens`/`viewScaleConverter`/`basemapPresets`+`basemapOptions` 纯数据/纯基础设施迁入 common 域；`useTOCStore` 经 `layerRemovalHandler` 回调解耦 OL 依赖；`isValidLabel` 直连 common。
-- **剩余 9 处**（均为 TOCPanel 双引擎组件 import + SidePanel 懒加载路由 import）：
-  - `TOCPanel.vue` 7 处：`usePositionCodeTool`(ol)、`useStyleEditor`(ol)、`@ol/utils/biz/index`、`AmapAoiInjectDialog`(ol)、`MapDownloader`(ol)、`handleCesiumLayerTreeAction`(cesium)、`useCesiumLayersStore`(cesium)
-  - `SidePanel.vue` 2 处：`BusPlannerPanel`/`DrivingPlannerPanel` 懒加载（ol）
-- **路径**：TOCPanel（2493 行 God 组件）拆解为 OL/Cesium 双 TOC 组件 + 共享 composable，属 L3 架构级，单独立项。
+### ✅ P3-7 TOCPanel 拆解与 `Object.assign(this, ...)` 治理（2026-12-13 · V3.7.32 已实施阶段性拆分与混入清零）
+- **已落地（V3.7.32）**：
+  1. 彻底消除 `TOCPanel.ts`（4 处）、`LayerControlPanel.ts`（1 处）、`CesiumToolPanel.ts`（1 处）、`AdminControlPanel.ts`（1 处）中的 `Object.assign(this, ...)` 运行时隐式混入（全仓 `Object.assign(this, ...)` 清零），`AdminControlPanel.ts` 消除所有 `(this as any)` 强转；
+  2. 将 `TOCPanel.vue` 中的上传/共享资源区与样式页签分别拆出为独立范式组件 [TOCUploadAndSharedSection.{ts,vue}] 与 [TOCStyleTab.{ts,vue}]，`TOCPanel.vue` 从 2059 行缩减至 1163 行，`TOCPanel.ts` 从 708 行缩减。
+- **域边界现状**：`CheckDomainDeps` 持续维持 `TOTAL: 0`；`ControlsPanel.{ts,vue}` 已于 V3.7.32 从 `domains/ol/components/` 迁入 `domains/common/shell/`，其全部 2D/3D 扩展子面板均通过 `domainPanelRegistry` 由组合根 `HomeView.ts` 注册。
 
-### P3-8 cesium.d.ts 83 个 any → 真类型（L3 依赖变更）
-- Cesium 经 CDN 加载无官方类型；手写 83 个声明属臆造 API 签名风险。
-- 正确路径：迁移至 npm `cesium` 包（自带类型）或引入 `@cesium/engine` + `@cesium/widgets`；涉及 CDN shim 移除、构建配置、全局 `Cesium` 变量清理。L3 依赖变更，单独立项。
+### ✅ P3-8 cesium.d.ts 83 个 any → 真类型（2026-12-13 · V3.7.32 已落地）
+- **已落地（V3.7.32）**：`frontend/src/cesium.d.ts`（124 行全 `any` 声明）已收口为官方 `node_modules/cesium/Source/Cesium.d.ts`（v1.146.0）类型桥接，仅补充 `cesiumReady` / `ensureCesiumLoaded` / `CESIUM_BASE_URL` / `getActiveCesiumBaseUrl` 与 `default` 命名空间；运行时保持 `vite.config.ts` → `cesium-shim.ts` CDN 惰性注入零改动；同步修复 `planar-route`、`routeSerialize.ts`、`cesiumAdapter.ts`、`visibilityAnalysis.ts`、`cesium-navigation` 中暴露的真实类型问题与私有 API 守卫，全量 `vue-tsc --noEmit` 0 错误。
 
-### P3-9 tsconfig strict:false → strict:true（L3 大规模重构）
-- 开启 strict 将暴露大量隐式 any（2000+ 行组件普遍）。需分阶段：先 `noImplicitAny:true` 单开，收敛后再全 strict。工作量 1–2 天，单独立项。
+### ✅ P3-9 tsconfig strict:false → strict:true（2026-12-13 对账销项）
+- 2026-12-13 核验 `frontend/tsconfig.json` 已开启 `"strict": true` 与 `"noImplicitAny": true`，且全量 `npx vue-tsc --noEmit` 为 0 错误。
 
 ### P3-10 存疑缺陷待实机复现（不施工，复现后升级 P 级）
 - **罗盘旋转 90° / 文字倒置**：静态读码无法确认（`CompassManager.drawRadialText` 旋转逻辑为标注做法）；需实机复现后定性。
@@ -243,12 +242,12 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - [ ] **管理面板 SQL dump 导出**（2026-08-15 · V3.5.21 分页/CSV 会话遗留）：管理员「看整表」主线诉求已由分页 + CSV 满足；如需数据库备份格式（CREATE TABLE + INSERT），需后端新增 schema 导出端点（与 SQLite 方言耦合），待用户决策是否立项。
 - [ ] **KML/KMZ 符号链路顺带发现**（2026-08-18 · V3.5.24 会话，按 Force_command §2.5 只记不改）：
   - [x] **`kmlParser.ts` 死代码仍含旧式编码判定**：零引用（GBK 误判缺陷与 textDecoder 同源），清理或同步新启发式。**V3.7.26 复核：已非死代码** —— `useGisLoader.ts:6` 已 `import { parseKmlBuffer } from '@common/data-import/parsers/kmlParser'`，编码判定与 textDecoder 共用同一启发式，缺口消失
-  - [ ] **`decompressor.ts` 自带独立 `normalizePath` 副本**：与 `pathUtils.js` 不同步，若未来参与 KMZ 处理需复核 `../` 语义
+  - [x] (2026-12-13 清理销项) **`decompressor.ts` 自带独立 `normalizePath` 副本**：`decompressor.ts` 与 `parsers/shp/datasets.ts` 已改为复用 `@common/utils/pathUtils` 的 `normalizePath` / `getExtension` / `getNameStem`，删除私有副本（并顺带消除 `decompressor.ts` 原 `/^\.?\//` 误剥 `../` 首点的隐患）。
   - [x] **`kmz` 类型未列入 `OPACITY_SUPPORTED_TYPES`**：TOC 中 KMZ 数据源无透明度滑杆（2026-08-08 已登记，待产品确认）。**V3.7.26 复核已闭环**：`cesiumLayers.ts` 的 `OPACITY_SUPPORTED_TYPES` 已含 `'kmz'`，并注明「KMZ 解包后同为 KML DataSource，透明度路径与 kml/geojson 同构」
 - [x] **AdminControlPanel Globe 图标未导入** ✅ 2026-08-20 V3.5.24 合并会话销项：模板第 1250 行 `<Globe :size="16" />`（底图配置卡片标题）原本 script 导入清单无 `Globe`，运行时会告警 "Failed to resolve component: Globe" 且图标渲染为空。已在 `@lucide/vue` 导入中补 `Globe` 一行，修复生效。
 - [x] **download_xyz 出站头未套用浏览器特征集** ✅ 2026-08-19 V3.5.24 零散修补销项：`download_xyz/tile_engine.py` `_fetch_tile_bytes` 已合并 `build_browser_headers_no_br()` + 白名单 Referer，三出站面对齐；pytest 34 passed
 - [ ] **Cesium 本地化批次顺带发现**（2026-08-22 · V3.5.27 暂存区审查会话，按 Force_command §2.5 只记不改）：
-  - [ ] (需用户决策) **`public/cesium/index.js` + `index.cjs` 为误拷贝的 npm 包入口**：二者是 cesium npm 包根的 ESM/CJS 模块入口（各 ~1.6 万行），浏览器运行时只加载 `Build/Cesium/Cesium.js`，这两个文件属死重（合计约 3MB 仓库体积）。已入暂存区，移除与否由用户执行 git 操作处理
+  - [x] (已清理·2026-12-13 核验) **`public/cesium/index.js` + `index.cjs` 为误拷贝的 npm 包入口**：2026-12-13 实测磁盘已不存在（`MISSING`），死重已清除。
   - [x] (门禁盲区·V3.7.31 已修) **CheckConfigRegistry F2 对动态读取的 env key 失明**：`Scripts/CheckConfigRegistry.py` 现已提取 `publicRuntime.ts` 中 `positiveNumberEnv`/`csvEnv`/`boolEnv`/`strEnv` 传入的 `VITE_*` 字面量实参，并同步扫描 `frontend/vite.config.ts` 与 `vite.config.js`（共覆盖 25 个 `VITE_` key）；已在 `Scripts/tests/test_maintenance_gates.py` 补齐 2 项阻断回归用例。
   - [ ] (部署面) **`.env` 的 `VITE_CESIUM_ASSET_BASE_URLS` 勿填绝对路径**：绝对值（如 `/cesium/`）与子路径部署（`build:webgis-dev`，`VITE_BASE_URL=/WebGIS-Dev/`）组合时 Cesium 会请求 `<域名>/cesium/Cesium.js` 而 404。✅ 2026-08-22 已处理：`.env`/`.env.example` 置空走代码相对默认；本条保留作提醒——多处部署场景该 key 恒留空
   - [x] **云资源基址在 `./` 构建下同为绝对路径** ✅ 2026-08-22 续审会话统一治理销项：`publicRuntime.ts` 的 `ASSET_BASE_URL` 源头重定义为保留 BASE_URL 原始形态（'./' 保持相对），10 处消费方（ShareData/cloud-atmosphere/adcode/images/hf-logo 等）一次性对齐相对解析；已核验全部消费模式兼容尾斜杠形态
@@ -261,7 +260,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - [x] **自定义图源 XYZ 检测器不识别 `{-y}` 模板** ✅ 2026-10-15 已修复：`frontend/src/domains/ol/tile-source/urlUtils.ts` 的 `looksLikeXYZTemplate(url)` 由 `/\{z\}/ && /\{x\}/ && /\{y\}/` 改为 `/\{[^{}]+\}/`——**只检测是否含 `{…}` 占位符，不再限定内部必须是 x/y/z**，兼容 `y={-y}`、`{-z}/{-x}/{-y}`、`{TileMatrix}/{TileCol}/{TileRow}` 等非标准 token；同步修正 `xyzSource.ts` 两处报错文案（"未检测到{z}/{x}/{y}"→"未检测到{…}"）。自定义腾讯式 URL 现可正确识别为 XYZ。`basemapConfig.ts` 的 `vector_tengxun_wgs` 注释同步更新。回归已用 esbuild 打包真实分类器 `detectCustomTileServiceKind` 实测：腾讯式(-y) 由 unknown→xyz、标准 {z}/{x}/{y} 仍 xyz、.pbf 仍 vector-tile、WMTS KVP(SERVICE=WMTS) 仍 wmts、无占位符普通页仍 unknown。
 - [ ] **V3.6.20 暂存区整版审查顺带发现**（2026-10-17 · 按 Force_command §2.5 只记不改，日志 [2026-10-17-v3.6.20-staged-review-consolidation.md](../LLM_record/26-10/2026-10-17/2026-10-17-v3.6.20-staged-review-consolidation.md)）：
   - [ ] (需重设计) **TopBar 六导航钮移动端 36px 未达 40px 触屏基线**：`@media (max-width:768px)` 下 `.nav-btn` 锁 `36×36`，直接提 40px 则六钮在窄屏放不下（会溢出换行压塌导航条）。需先把次要按钮收进溢出菜单再统一 40px，属布局重设计非样式微调；本批仅落地页侧已补 `pointer:coarse` 档
-  - [ ] (需用户决策) **暂存区两件疑似多余资源**：`public/images/njnu-media/d-bg2_2.png`（542KB，全仓无引用）、`public/images/njnu-media/hero-ring-preview.html`（575 行轨道环开发预览页，会随 Pages 部署到线上）。是否移出暂存由用户执行 git 操作决定
+  - [x] (2026-12-13 清理销项) **暂存区两件疑似多余资源**：`public/images/njnu-media/d-bg2_2.png`（542KB）与 `public/images/njnu-media/hero-ring-preview.html`（20.8KB）经全仓零引用核验后已从工作区移除。
   - [ ] (提醒项) **`.github/traffic.json` 再次混入暂存区**：CI 自动生成文件（同 V3.6.17 归并时登记的先例），归并提交是否剔除由用户决定
 - [ ] **Cesium 绘制/测量完整化顺带发现**（2026-10-25 · V3.6.24 会话，按 Force_command §2.5 只记不改）：
   - [ ] (需用户决策·L3) **`ControlsPanel.vue` 承担双引擎侧栏 shell 职责却寄居 `@ol/components`**：该文件已被 `HomeView` 全局渲染，本次又新增 `engine` prop 与 `@cesium-domain` 面板异步引入，域归属与实际职责持续背离。建议迁至 `@common/shell/`（与 `SidePanel.vue` 同级）并同步结构树——属目录调整，须走 L3 方案批准
@@ -293,7 +292,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 
 - [ ] **V3.6.24 归并审查发现**（2026-10-25 · V3.6.24 归并会话，按 Force_command §2.5 只记不改）：
   - [ ] (语义存疑) **矢量样式会把标注文字一并改色**：`dataSourceDisplay.applyVectorDataSourceStyle` 中 `entity.label.fillColor = fill`，深色底图上标注可能失去对比度。若确认应保留标注原色，删掉该分支即可；若确认要跟随主题，需同步评估 KML 图标标注
-  - [ ] (既有缺口·非本批引入) **`en-US.js` 相对 `zh-CN.js` 缺 204 个键**：含 `controls.style / styleEdit / applyStyle`（HEAD 中即缺失），英文界面回落中文。属 i18n 体系性问题（英文为 zh 的子集），需单独立项补齐而非零散补键
+  - [x] (2026-12-13 对账销项) **`en-US` 相对 `zh-CN` 缺 204 个键**：2026-12-13 对 `frontend/src/locales/{zh-CN,en-US}/*.ts` 全量 21 模块键名比对，实测 `missingInEn = 0`、`missingInZh = 0`，中英文词条已完全对齐。
   - [ ] (设计限制) **全局测量开关覆盖单条标注开关**：`setMeasureOptions` 触发的全量重算会把 TOC 右键「关闭标注」的单条状态重置为全局值。注释已说明属预期，若产品要求持久化，需把单条状态并入 handle 并在 `refreshLabels` 中回放
   - [ ] (例外备案) **`Docs/Demo/DrawManager.js` 仍为 `.js`**：`draw_manager.html` 以 `<script src>` 直载、无构建链路，属 §2.11 明列例外。若要求全仓无 `.js` 逻辑文件，需为 Demo 引入编译产物或改为 `type="module"` + 构建步骤
 
@@ -371,16 +370,16 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
   - [x] (缺陷·已修) **`Docs/Architecture/tile-rectify-system.md` §2 把「天地图」列为 GCJ-02 使用者**：与代码现状不符 —— `basemapConfig.ts` 中天地图各图源均以 `tk` 直连 `t0.tianditu.gov.cn` / DataServer，**未走** `gcj2wgsProxyUrl`；实际经纠偏代理的是高德（`imagery_amap_wgs` / `vector_amap_wgs` / `amap_label`）、腾讯（`vector_tengxun_wgs`）、Google 中国（`vector_Google_clean` / `imagery_google_water`），BD-09 仅百度（`vector_baidu_wgs`）。天地图发布 CGCS2000（与 WGS-84 差异 1 m 量级），本无需纠偏。本次撰写对外文案时按代码核对后已避开该错误，但架构文档本身未改。修法：把该表「谁在用」列的「天地图」移除，并补一句「天地图发布 CGCS2000，可直接按 WGS-84 使用」。预估 0.1 人日。**✅ 2026-11-03 V3.6.40 销项**：已改写 §2 首段（点明「需纠偏的是采用加偏坐标系的那几家」而非整个国内图源集合）+ 坐标系表新增 CGCS2000 行 + mermaid 上游节点标注「天地图直连，不经本代理」+ 补「代码对照」段列出实际走 `gcj2wgs` / `bd2wgs` 的 7 个图源。核验命令：`grep -n -B8 "gcj2wgsProxyUrl(" frontend/src/domains/ol/basemap/constants/basemapConfig.ts`
 
 - [ ] **坐标 HUD 可见文本未本地化**（2026-10-30 · V3.6.33 顺带发现，按 §2.5 只记不改）：
-  - [ ] (缺陷·已记未修) **英文界面下右下角坐标卡仍显示中文**：`CesiumContainer.vue` 的 `coordinateGroups` 直接拼 `经度 / 纬度 / 海拔 / 方位 / 俯仰 / 翻滚 / 米 / 速度`，`useCesiumInteractions.js` 的 `coordinateDisplay` 更是以中文串形式产出（`经度: {lng}, 纬度: {lat}, 海拔: {height}米`）。本次只把**新增的提示与无障碍文案**（toast / `title` / `aria-label`）接入 i18n，可见数据标签与数值格式保持原状，避免出现「英文标签 + 中文数值」的半本地化混合。修法：① `useCesiumInteractions` 改为暴露结构化 `coordinateParts = { lng, lat, height } | null`（当前仅 `CesiumContainer.vue` 一个消费方，改动面小）；② 组件内用 `t()` 带参模板格式化，新增 `coordinateValue` / `coordinateAttitude` / `coordinateCameraValue` / `coordinateSpeedSuffix` 四组中英模板；③ 同步补 `位置 / 姿态 / 相机海拔 / 漫游 / 移动鼠标取点` 五键。预估 0.3 人日
+  - [x] (2026-12-13 清理销项) **英文界面下右下角坐标卡仍显示中文**：`useCesiumInteractions.ts` 已暴露结构化 `coordinateParts = { lng, lat, height } | null`，`useCesiumAtmosphereAndHud.ts` 与 `CesiumContainer.vue` 全量改用 `t('cesium.coordHud.*')` 双语模板，并在 `locales/{zh-CN,en-US}/cesium-basic.ts` 补齐 10 个键值；真机中英文切换显示与复制待用户复验。
   - [ ] (一致性) **`identifyPresentation.js` 的内联兜底色按绿主题写死**（`#2e7d32` / `#33443a`）：蓝主题下若 InfoBox iframe 注入失败会退回绿字。实际触发概率低（`bindInfoBoxTheme` 在 `initViewer` 即绑定），未改；若后续把 InfoBox 换肤逻辑挪出 iframe，应一并去掉写死值
 
-- [ ] **`--ctp-*` 令牌语义塌缩**（2026-10-30 · V3.6.33 顺带发现，技术债）：
-  - [ ] (重构建议) **`cesium-tool-theme.css` v4 把 `--ctp-green` / `--ctp-green-alt` / `--ctp-active-rgb` / `--ctp-submit-rgb` 等语义不同的令牌全部别名到同一个 `--brand-primary`**：当前无功能影响（使用处本就只取色），但「令牌名不再描述用途」，后续新增控件容易选错语义。建议下一轮把仍在使用的 `--ctp-*` 逐步替换为直接引用 `--brand-*`，最终删除该文件，让 Cesium 域与全站共用一套令牌。预估 0.4 人日（含回归）
-  - [ ] (一致性) **`--ctp-green-alt` 已成死令牌**：v4 后无任何使用处（仅 `-rgb` 变体在用），可在上述重构中一并删除
+- [x] **`--ctp-*` 令牌语义塌缩**（2026-10-30 顺带发现，**V3.7.32 已清理收编**）：
+  - [x] (重构建议·V3.7.32 已落地) **`cesium-tool-theme.css` v4 把 `--ctp-*` 别名到 `--brand-*`**：已将 `CesiumToolPanel.vue`（17 处）与 `LilGuiControls.vue`（6 处）全部迁至 `theme.css` 标准令牌并删除 `frontend/src/assets/cesium-tool-theme.css`（同步移除 `App.vue` 导入及 `CheckUiConventions.py` `HEX_EXEMPT_FILES` 豁免）。
+  - [x] (一致性·V3.7.32 已删) **`--ctp-green-alt` 已成死令牌**：随 `cesium-tool-theme.css` 整文件一并删除。
 
-- [ ] **Font Awesome 仍是首屏唯一跨域 CSS 依赖**（2026-10-31 · V3.6.35 顺带发现，按 §2.5 只记不改）：
-  - [ ] (优化·已记未修) **`index.html` 以 `media="print"` + `onload` 交换方式从 `cdn.bootcdn.net` 加载 FA 6.4.0**：非阻塞（不拖 FCP），但占用带宽与一次跨域握手，且仓库仍有 36 处 `fa*` 用法（落地页 3 处数据项 + 注册页 GitHub 图标 + 隐私政策/服务条款各 4 处 + 账号中心 `FloatingAccountPanel` 13 处 + `OverviewTab` 7 处 + `PreferencesTab` 7 处 + `SecurityTab` 若干）。**风险面**：该 CSS 一旦慢或不可达，所有 `<i class="fas fa-*">` 静默消失而文字照常渲染 —— 表现正是「只有纯数据、没有界面」，与 V3.6.35 修复的异步分片空白属两条独立成因。修法：逐处迁移到 `@lucide/vue`（已是项目规范与既有依赖，零新增体积），迁完删除 `index.html` 的 FA `<link>` / `<noscript>` / `cdn.bootcdn.net` 的 `preconnect`。难点在视觉核对：`fa-*` 与 lucide 的字形宽度、基线、`vertical-align` 不一致，需逐个确认行内图标与文字的对齐。预估 0.5 人日（含逐页比对）
-  - [ ] (一致性) **`@lucide/vue` 的图标尺寸写法未统一**：仓库同时存在 `:size="14"`、`:size="'16px'"`（带单位会被 WebKit 判为非法属性并丢弃，是 iOS 图标塌陷的历史成因）与无 `size` 依赖 CSS 三种写法。建议加一条 ESLint 规则或构建期检查，禁止 `size` 带单位。预估 0.2 人日
+- [x] **Font Awesome 仍是首屏唯一跨域 CSS 依赖**（2026-10-31 顺带发现，**V3.7.32 已下线**）：
+  - [x] (优化·V3.7.32 已落地) **`index.html` 从 `cdn.bootcdn.net` 加载 FA 6.4.0**：已将落地页/法务页/注册页/账号中心（`LandingView`、`PrivacyPolicy`、`TermsOfService`、`RegisterView`、`FloatingAccountPanel`、`OverviewTab`、`PreferencesTab`、`SecurityTab`）全量迁移至 `@lucide/vue` + `BrandIcon.vue`（Google / GitHub / Vue / Docker）；同步清除 `index.html` BootCDN 预加载与 `@font-face`、删除 `fontawesome-subset.css` 与 `subset-fontawesome.py`，并将旋转动画改写为纯 CSS `.uc-spin`。待用户真机视觉核对各页图标对齐与 Network 无 `bootcdn.net` 请求。
+  - [ ] (一致性) **`@lucide/vue` 的图标尺寸写法未统一**：仓库仍保留部分历史尺寸写法，后续可在 ESLint 或门禁规则中统一。预估 0.2 人日
 
 - [x] **裸 `defineAsyncComponent` 尚未全量替换**（2026-10-31 · V3.6.35 顺带发现）【V3.7.26 核实销项】：
   - [x] (优化·已闭环) **V3.6.35 只把 6 处关键按需组件换成 `defineResilientAsync`**（账号中心 5 个分页 + 地点搜索框）。**V3.7.26 复核**：`grep -rn "defineAsyncComponent" src` 仅剩 `HomeView.ts:49` 的 `SidePanel` 一处，且它**不是裸用法**——自带 `loader` / `timeout: 15000` / `onError` 重试（`Outdated Optimize Dep` 与 `Failed to fetch dynamically imported module` 时 `retry()`）与失败通知，替换为 `defineResilientAsync` 反而会丢掉该重试语义。其余 `LogMonitor` / `ShallowWaterOverlay` / `MapDownloader` / `ChatPanelContent` / `ToolboxPanel` / `RoutePlannerPanel` / `CompassControlPanel` / `TencentBuildingPanel` / `WeatherChartPanel` 均已迁移。结论：缺口已收敛，无需再批量替换
@@ -418,7 +417,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
   - [x] (无效产物·已删除) **`frontend/public/fontawesome/`（396 KB）已无任何引用**：V3.6.35 自托管、V3.6.36 回退 CDN 后遗留；`public/` 会被原样拷进 `dist/`，属无效产物体积。**✅ 2026-11-03 V3.6.40 已 `git rm -r`（6 文件）**：对象库完整保留，commit 前 `git restore --staged && git checkout --` 可恢复；`index.html` 注释补记目录已删；结构树不逐文件登记 public 资源，门禁复验 525:525 无漂移
   - [x] (记录过时·已更正) **`handover.md` §8「存量 tsc 错误」已不成立** ✅ 2026-11-03：`npx tsc --noEmit` 实测 0 错误，文档已改为实测结论 + 复现判据
   - [x] **ESLint CI 缺口已关闭（V3.7.30）**：PR workflow 执行 eslint src tests --max-warnings=0，不使用自动修复。
-  - [ ] (构建告警·既有) **`ol/layer/WebGLTile.js` 被 `tifUtils.js` 动态 import、同时被 `useLayerDataImport.js` 静态 import**：Vite 报 `INEFFECTIVE_DYNAMIC_IMPORT`，动态导入无法独立分块。若 TIF 懒加载确有体积诉求，需把静态侧改为动态或抽出共享入口
+  - [x] (2026-12-13 对账销项) **`ol/layer/WebGLTile.js` `INEFFECTIVE_DYNAMIC_IMPORT`**：实测 `rasterLayerFactory.ts` 与 `tifUtils.ts` 均已改为动态 `await import('ol/layer/WebGLTile.js')`，`vite build` 已无该警告。
 
 - [x] **前端天地图拓扑原始属性保留（V3.7.30 已修）**：CE 在数字化前保存原始快照；CE/AP/CK/BM 原字段与派生字段共同输出，几何去重与环片合并不再吞属性，respt 挂名顺序已修。10 项单测通过；真实数据属性表待验收，详见 Architecture/2026-12-12-tdt-properties-alignment.md。
 
@@ -454,9 +453,9 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
   - [x] (已闭环·V3.7.7 选方案 b) 收拢为 `services/sessionCommit.ts` 的 `commitLoginSession()`：5 处登录出口 + FloatingAccountPanel.mergeUserPatch 全部收拢，authStore 回填全链路生效；日志 [2026-11-21-login-session-commit.md](../LLM_record/26-11/2026-11-21/2026-11-21-login-session-commit.md)。成环规避方式：sessionCommit 为独立模块（不被 auth.ts 反向依赖），可安全 import useAuthStore。
   - [x] (已闭环·V3.7.7 同批) `forceBackToLogin` 改走 `resetAuthSessionState()`（clearAuthSession + authStore.resetValidation()），登出残留清理完成。
 
-- [ ] **后端结构树缺 `test_agent_stream.py` 条目，且后端树无自动化门禁**（2026-11-22 · 暂存区复审时发现，按 Force_command §2.5 只记不改）：
-  - [ ] (现象) 暂存区批次 E 新增 `backend/tests/test_agent_stream.py`，但 `Docs/Guide/backend-structure.md` 的 `tests/` 小节未登记（其余 9 个测试文件均逐文件登记）。`Scripts/CheckStructureTree.py` 只扫前端（`DOC=frontend-structure.md` / `SRC=frontend/src`），后端树纯手工维护、无漂移检测，故该批次日志所记「结构树 739/739 ✅」实为前端门禁结果，未能兜住后端缺项。
-  - [x] (已闭环·V3.7.9) `test_agent_stream.py` 已补登记进 `backend-structure.md` tests/ 小节；同日新增 `test_db_transient_corruption.py` 一并登记（后端树门禁缺口仍开放，见下一条建议②）。
+- [x] **后端结构树缺 `test_agent_stream.py` 条目，且后端树无自动化门禁**（2026-11-22 发现 → 2026-12-13 全量闭环）：
+  - [x] (已闭环·V3.7.9) `test_agent_stream.py` 已补登记进 `backend-structure.md`。
+  - [x] (已闭环·V3.7.30) `Scripts/CheckDocumentation.py` 已实现 `backend-structure.md` ⇄ `backend/` 全量相对路径双向核对（当前 118=118）及顶层 TODO 索引核对，并已接入 `.github/workflows/pre-check.yml` 强制门禁。
 
 - [x] **流式生成器候选轮换成功后不终止外层循环（P1）**（2026-11-22 · V3.7.8 暂存区 code review 发现，按 Force_command §2.5 只记不改）【V3.7.26 复核已修】：
   - [x] (现象) `backend/api/agent_chat/upstream.py` `_stream_upstream_chat_events`：内层端点循环命中 `if committed or tool_acc or stream_done: break` 只退出**端点**循环，外层 `for api_key in candidates` 继续下一候选——已成功锁定后仍对下一 key×endpoint 重复发起同一请求并再次 yield delta。
@@ -652,8 +651,8 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 ### 三、待用户决策 / 需批准（本轮不代决）
 
 - **仍需产品或资源确认**：public/cesium/index.js 误拷贝、njnu-media 疑似多余资源、.github/traffic.json 是否随批、baimo 白膜 CDN 去向、离线底图 307MB、HF Space 国内可达性、CE 3 上游残余自相交、Cloudflare Rocket Loader、游客可打开建筑抓取面板。XYZ 刷新语义已于 V3.7.30 落地。
-- **独立架构或产品方案**：Cesium 库迁 lib/、cesium.d.ts、ControlsPanel 域归属迁移、3D Tiles 分区多实例。代理 S3/S4 已失去原治理对象；CI 门禁、vue-tsc 与 strict/noImplicitAny 已核实落地，不再重复待办。
-- **观察项（低优先）**：T4 `sendSpaPv`、目录树 i18n 缺口、`P3-2` 上游 TODO、`decompressor.ts` normalizePath 副本、`--ctp-*` 令牌语义塌缩、FontAwesome 迁移、`@lucide/vue` size 单位规则、TopBar 36px、测量记录清图不清记录。
+- **独立架构或产品方案（状态更新）**：`cesium.d.ts` 真类型桥接、`ControlsPanel` 域归属迁至 `common/shell`、`TOCPanel` 阶段性拆解与 `Object.assign(this, ...)` 清零、`exportLayerGeoJson` 3D 无头补齐及 `P3-5` D1 闭环均已于 **V3.7.32** 落地；余留大范围 3D Tiles 分区多实例与逐体贴地继续挂接在各自独立方案。代理 S3/S4 已失去原治理对象；CI 门禁、vue-tsc 与 strict/noImplicitAny 已核实落地，不再重复待办。
+- **观察项（低优先）**：T4 `sendSpaPv`、目录树 i18n 缺口、`P3-2` 上游 TODO、`@lucide/vue` size 单位规则、TopBar 36px、测量记录清图不清记录（`decompressor.ts` normalizePath 副本已于 V3.7.32 收编；`--ctp-*` 与 Font Awesome 已于 V3.7.32 下线）。
 
 ### 四、并行会话协作提示
 
@@ -675,3 +674,9 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 ### 2026-12-12 第二批续修
 
 引擎时序回归、远程子层透明度、可配置 Turnstile、UI P3 分类迁移与 auth 惰性门面已实施；详细范围与仍待外部验收项见 [第二批方案](2026-12-12-legacy-todo-followthrough-plan.md)。Vite 的大 chunk 告警仍存在，本批仅消除 auth 动静态导入冲突，未提高告警阈值。
+
+### 2026-12-13 审查观察：历史 CHANGELOG 相对链接
+
+- 本批归档方案与日志链接已修复，三份直接迁移方案补旧路径转向页，保留历史引用。
+- 存量 `Docs/Guide/CHANGELOG.md` 仍有历史相对链接断裂（例如 `LLM_record/26-11/...` 少 `../`、旧 `.js` 源路径、`Architecture/...` 少 `../`）；属于历史文档治理，不在本批审查范围。后续应仅逐项修链接目标并保持历史正文事实，不做版本重写。
+- `mapCommand/shared.ts` 的单要素超大 GeoJSON 仍可能突破 60k 输出目标，进入模型前另有 6000 字符截断；未在本批扩大修改共享导出策略，需单独明确超限时“错误/截断/仅文件下载”的契约。

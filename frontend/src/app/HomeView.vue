@@ -37,6 +37,7 @@
                     :user-layers="userLayers"
                     :custom-basemap-url="sharedCustomBasemapUrl"
                     :engine="is3DMode ? 'cesium' : 'ol'"
+                    :swipe-enabled="isSwipeEnabled"
                     @open-tab="handleControlsOpenTab"
                     @toggle-tab="handleControlsToggleTab"
                     @open-toolbox-tab="handleControlsToggleToolboxTab"
@@ -47,6 +48,7 @@
                     @show-analysis="handleControlsShowAnalysis"
                     @district-select="handleControlsDistrictSelect"
                     @enable-basemap-swipe="handleEnableBasemapSwipe"
+                    @disable-basemap-swipe="handleDisableBasemapSwipe"
                     @spatial-analysis="handleSpatialAnalysis"
                 />
             </div>
@@ -267,6 +269,7 @@
                     @change-layer-opacity="handleChangeLayerOpacity"
                     @set-layer-nodata="handleSetLayerNodata"
                     @toggle-raster-extent="handleToggleLayerExtent"
+                    @export-extent-layer="handleExportLayerExtent"
                     @rename-layer="handleRenameLayer"
                     @toggle-layer-label-visibility="handleToggleLayerLabelVisibility"
                     @calc-layer-geometry="handleCalcLayerGeometry"
@@ -301,19 +304,7 @@
                     @click="toggleSidePanel"
                 >
                     <div class="placeholder-content">
-                        <svg
-                            class="placeholder-icon"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                        >
-                            <path
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                stroke-width="2"
-                                d="M15 19l-7-7 7-7"
-                            />
-                        </svg>
+                        <ChevronLeft class="placeholder-icon" :size="20" aria-hidden="true" />
                         <span class="placeholder-text">{{ t('common.expand') }}</span>
                     </div>
                 </div>

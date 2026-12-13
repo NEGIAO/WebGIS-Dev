@@ -5,7 +5,7 @@
  * 从 planarRouteController 拆出：仅管理「测区」这一实体对象的绘制、顶点拖拽、
  * 右键删除浮层与交互订阅生命周期；航线规划与 KMZ 存取由控制器按回调驱动。
  */
-import Cesium from 'cesium';
+import type { Entity, Viewer } from 'cesium';
 import Subscriber from '@cesium-extends/subscriber';
 import { translate as t } from '@common/app/useLocale';
 import { drawPolygon, movePolygon, PolygonDrawingResult } from '../utils/drawPolygon';
@@ -15,13 +15,13 @@ const DELETE_BUTTON_ID = 'planar-delete-area-btn';
 
 /** scene.pick 的返回结构中本模块关心的字段 */
 interface PickedEntityResult {
-	id?: Cesium.Entity & { customData?: number };
+	id?: Entity & { customData?: number };
 }
 
 /** 测区交互所需的外部上下文（由 PlanarRouteController 提供） */
 export interface PolygonAreaEditorContext {
 	/** 宿主 Viewer（window.mainViewer，可能尚未就绪） */
-	getViewer(): Cesium.Viewer | null;
+	getViewer(): Viewer | null;
 	/** 当前测区绘制结果 */
 	getEntity(): PolygonDrawingResult | null;
 	/** 写回测区绘制结果 */
@@ -129,7 +129,7 @@ export class PolygonAreaEditor {
 	 * 进入测区绘制（拾取起飞点成功后由控制器调用）。
 	 * @param viewer 宿主 Viewer
 	 */
-	startDrawing(viewer: Cesium.Viewer): void {
+	startDrawing(viewer: Viewer): void {
 		this.ctx.resetLineAngleManual();
 		this.isPolygonRightClickEnabled = false;
 		if (this.polygonRightClickEnableTimer) {
@@ -181,7 +181,7 @@ export class PolygonAreaEditor {
 	 * 确保测区删除浮层按钮存在（挂宿主 Viewer 容器，内联样式自管理）。
 	 * @param viewer 宿主 Viewer
 	 */
-	ensureDeleteButton(viewer: Cesium.Viewer): void {
+	ensureDeleteButton(viewer: Viewer): void {
 		if (this.deleteButtonEl) {
 			return;
 		}

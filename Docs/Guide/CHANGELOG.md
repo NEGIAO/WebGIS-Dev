@@ -6,6 +6,23 @@
 
 ## 版本记录
 
+### V3.7.32 (2026-12-13) — 范围来源统一、影像往返增强、双引擎联动、架构/UI 清理与审查修复（L2/L3）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（原内部版本 V3.7.32–V3.7.40，共 9 次并行迭代）统一归并为唯一正式版本 **V3.7.32**——HEAD 为 V3.7.31。过程日志保留原内部编号与正文，仅作追溯链；正式版本号一律以根 README 为准。发布前终审与整合见 [终审日志](../LLM_record/26-12/2026-12-13/2026-12-13-v3732-final-review-and-release-consolidation.md)。
+
+日志：[暂存审查与整合](../LLM_record/26-12/2026-12-13/2026-12-13-v3732-staged-review-and-consolidation.md) · [范围来源统一](../LLM_record/26-12/2026-12-13/2026-12-13-extent-source-unification.md) · [边框落层命令分派修复](../LLM_record/26-12/2026-12-13/2026-12-13-fix-export-extent-layer-command.md) · [边框落层事件转发修复](../LLM_record/26-12/2026-12-13/2026-12-13-fix-extent-layer-event-forwarding.md) · [tocWired 模板可见性修复](../LLM_record/26-12/2026-12-13/2026-12-13-fix-extent-picker-toc-wired.md) · [统一符号化与标注调研](../LLM_record/26-12/2026-12-13/2026-12-13-unified-symbolization-labeling-research.md)。
+
+1. **范围来源统一（ExtentPicker 四来源）**：共享选择器扩展为框选 / 当前视图 / 上传边界文件（GeoJSON/KML/KMZ/SHP 及伴生文件、含 shp 的 zip）/ 从图层取范围，二三维对齐且**任何来源都绘制选区**；新增 `extentFromFile.ts` / `extentMetrics.ts` / `extentSourceRegistry.ts` / `extentFromLayers.ts` 纯函数模块；「从图层取范围」最终由选择器经 `olMap` 自枚举（`managedLayerId` 口径 + 要素几何优先 + 量级自适应投影），修复 provide 转发静默失效、透明菜单与 `tocWired` 原型 getter 模板不可见；「当前视图」自由比例内缩 92% 不贴死四至；范围度量（跨度/约 km/比例缩略框）下沉共用。[过程日志](../LLM_record/26-12/2026-12-13/2026-12-13-extent-source-unification.md)
+2. **边框加入图层树（影像右键菜单）**：新增 `EXPORT_EXTENT_LAYER` 命令，把影像/瓦片范围固化为面图层经 `addUserDataLayer` 入 TOC（可显隐/样式/导出）；`computeLayerExtent()` 统一「显示边框 / 边框落层 / 从图层取范围」三处口径；修复命令被 `export-*` 兜底误判为 CSV、SidePanel emits 契约缺失导致事件丢失两处断点。[命令分派](../LLM_record/26-12/2026-12-13/2026-12-13-fix-export-extent-layer-command.md)、[事件转发](../LLM_record/26-12/2026-12-13/2026-12-13-fix-extent-layer-event-forwarding.md)
+3. **坐标往返与提示词**：新增超分、道路、建筑、水体、植被、语义分割、风格化和地形晕渲 8 个方向，点击切换并复制，补齐双语与触屏交互；共享目录新增河南大学道路提取 GeoTIFF。[过程日志](../LLM_record/26-12/2026-12-13/2026-12-13-georef-prompt-presets.md)
+4. **面板底图双向联动**：接通 OL/Cesium adapter 与容器的写入、读取和外部广播（`getBasemap` / `setBasemap` 失败拒绝 / `notifyExternalBasemapChange`），使 Georef/地图下载面板跟随地图底图并可主动切换；修复回灌、初始化与失败假成功问题，避免选择漂移。[过程日志](../LLM_record/26-12/2026-12-13/2026-12-13-basemap-panel-bidirectional-binding.md)
+5. **Cesium 类型与导出**：以官方声明替代全量 any，修复航线、分析和导航的类型/私有 API 守卫；补齐 AI 三维 GeoJSON 无头导出，保留 billboard 点、多边形内洞及嵌套岛，并拒绝非法几何；工具能力描述同步双引擎。[过程日志](../LLM_record/26-12/2026-12-13/2026-12-13-l3-architecture-cleanup.md)
+6. **共享面板与 TOC**：ControlsPanel 迁入 common/shell，引擎子面板全部经 domainPanelRegistry 注入；消除动态 Object.assign 混入，拆分上传共享区和样式页签（v-show 保活），修复切页签重置 CRS/共享扫描/样式表单的问题。
+7. **UI 与资源清理**：下线 Font Awesome/BootCDN 与过时字体脚本，使用 Lucide/BrandIcon；收编 --ctp-* 令牌、清理重复动画及未用静态资产，统一路径工具与坐标 HUD 双语。[图标日志](../LLM_record/26-12/2026-12-13/2026-12-13-ui-icons-and-tokens-cleanup.md)、[资源日志](../LLM_record/26-12/2026-12-13/2026-12-13-code-and-asset-cleanup.md)
+8. **PNG 截断回注**：仅缺 IEND 的输入补齐后严格解码，真正缺数据时提示重新上传；补齐无 IDAT 的头部截断判定，尺寸门禁后以 64 KiB 有界 zlib 校验拒绝半张图/缺校验尾/超量扫描行，并验证 RGB/RGBA 像素与地理范围不变。[过程日志](../LLM_record/26-12/2026-12-13/2026-12-13-georef-restore-truncated-png.md)
+9. **文档治理与调研**：核销已落地技术债、归档过时 TODO（archive 28 篇 + 旧路径转向页），修正迁移后引用、开发指引及前后端/Docs 文件树；英文入口链接到版本 SSOT；交付 OL/Cesium 统一符号化与标注系统调研评审稿（中立协议/分引擎编译/能力矩阵/P0–P5 迁移，含 Mermaid，**待批准实施**）。[对账日志](../LLM_record/26-12/2026-12-13/2026-12-13-docs-and-todo-reconciliation.md)、[评审稿](../TODO/2026-12-13-unified-symbolization-labeling-plan.md)
+10. **发布终审修复**：全量复核暂存 diff 后修复「从图层取范围」诊断快照残留——`buildExtentSourcesFromMap` 在无地图/无图层提前返回时未清零模块级 `lastExtentDiagnostics`，空态诊断行会显示与当前状态矛盾的受管/无范围计数；补 1 例回归。另修正 `extentFromFile.ts` 注释与函数粘连的格式缺陷。[终审日志](../LLM_record/26-12/2026-12-13/2026-12-13-v3732-final-review-and-release-consolidation.md)
+
 ### V3.7.31 (2026-12-13) — 双面板 UI 重构、技术债清理、属性表 P2-4 与首屏主包瘦身（L2）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（原内部版本 V3.7.31–V3.7.33，共 3 次并行迭代）统一归并为唯一正式版本 **V3.7.31**——HEAD 为 V3.7.30，本版即下一个正式修订号。过程日志保留原文件名与正文，仅作追溯链；正式版本号一律以根 README 为准。

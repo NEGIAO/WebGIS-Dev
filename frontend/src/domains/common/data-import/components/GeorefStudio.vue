@@ -26,7 +26,7 @@
                         :model-value="selectedPreset"
                         :options="presetOptions"
                         :aria-label="t('georef.basemap')"
-                        @update:model-value="selectedPreset = String($event)"
+                        @update:model-value="onPresetChange"
                     />
                 </div>
 
@@ -119,11 +119,43 @@
             <div class="card">
                 <p class="body-text">{{ t('georef.platformHint') }}</p>
                 <div class="platform-list">
+                    <span class="platform-chip platform-chip--recommended">
+                        <span class="platform-chip-badge">{{ t('georef.platformRecommended') }}</span>
+                        GPT-image（ChatGPT）
+                    </span>
                     <span class="platform-chip">Gemini Nano Banana</span>
-                    <span class="platform-chip">ChatGPT / GPT</span>
                     <span class="platform-chip">千问</span>
                     <span class="platform-chip">豆包</span>
                     <span class="platform-chip">腾讯混元</span>
+                </div>
+                <p class="field-hint mt-8">{{ t('georef.platformRecommendHint') }}</p>
+                <!-- 提示词方向：点击即切换并复制；1–5 条硬约束恒定，仅替换第 6 条任务描述 -->
+                <div class="prompt-preset-block">
+                    <span class="prompt-preset-label">{{ t('georef.promptPresetLabel') }}</span>
+                    <div
+                        class="prompt-preset-row"
+                        role="group"
+                        :aria-label="t('georef.promptPresetLabel')"
+                    >
+                        <button
+                            v-for="preset in promptPresets"
+                            :key="preset.id"
+                            type="button"
+                            class="prompt-preset-chip"
+                            :class="{ active: activePromptPresetId === preset.id }"
+                            :title="t(preset.hintKey)"
+                            :aria-pressed="activePromptPresetId === preset.id"
+                            @click="selectPromptPreset(preset.id)"
+                        >
+                            <component
+                                :is="preset.icon"
+                                :size="12"
+                                :stroke-width="2"
+                                aria-hidden="true"
+                            />
+                            <span>{{ t(preset.labelKey) }}</span>
+                        </button>
+                    </div>
                 </div>
                 <pre class="prompt-box">{{ promptText }}</pre>
             </div>
@@ -564,6 +596,84 @@
     font-size: 11px;
 }
 
+/* 首选平台：实底品牌色 + 前置「推荐」徽标，让用户在扫读时第一眼落在 GPT-image 上 */
+.platform-chip--recommended {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid var(--brand-primary);
+    background: var(--brand-primary);
+    color: var(--text-on-brand);
+    font-weight: 600;
+}
+
+.platform-chip-badge {
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    color: var(--text-on-brand);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.5;
+    letter-spacing: 0.02em;
+}
+
+/* 提示词方向芯片行：沿用 .platform-chip 的胶囊语言，但作为可交互控件补齐边框与焦点态 */
+.prompt-preset-block {
+    margin-top: 10px;
+}
+
+.prompt-preset-label {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.prompt-preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.prompt-preset-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.18);
+    border-radius: 999px;
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 11px;
+    line-height: 1.4;
+    cursor: pointer;
+    transition:
+        background-color 0.15s ease,
+        border-color 0.15s ease,
+        color 0.15s ease;
+}
+
+.prompt-preset-chip:hover {
+    border-color: rgba(var(--brand-primary-rgb), 0.4);
+    background: rgba(var(--brand-primary-rgb), 0.07);
+    color: var(--brand-primary-dark);
+}
+
+.prompt-preset-chip:focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 1px;
+}
+
+.prompt-preset-chip.active {
+    border-color: var(--brand-primary);
+    background: var(--brand-primary);
+    color: var(--text-on-brand);
+    font-weight: 600;
+}
+
 .prompt-box {
     margin: 10px 0 0;
     padding: 10px;
@@ -600,6 +710,13 @@
         min-height: 40px;
         min-width: 40px;
         padding: 8px 14px;
+    }
+
+    /* 提示词方向芯片：触屏命中区抬到 ≥40px，字号同步放大避免过小 */
+    .prompt-preset-chip {
+        min-height: 40px;
+        padding: 8px 12px;
+        font-size: 12px;
     }
 
     .ghost-btn.compact {

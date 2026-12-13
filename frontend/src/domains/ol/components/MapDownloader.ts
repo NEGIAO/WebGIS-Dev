@@ -6,6 +6,7 @@ import UiTabs from '@common/ui/UiTabs.vue';
  * 说    明：底图下载依赖主后端 /api/download/*（V3.7.28 恢复）。本地走同源 vite proxy，线上走 HF URL。
  */
 import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type ExtractPropTypes, type SetupContext } from 'vue';
+import { AlertCircle, ChevronLeft, Copy, Download, Image as ImageIcon, Search as SearchIcon } from '@lucide/vue';
 import { apiDownloadCancelTask, apiDownloadTaskFile } from '@/api/download';
 import { apiEstimateDownloadCost } from '@/api/backend/admin';
 import { useMessage } from '@common/shell/useMessage';
@@ -15,6 +16,7 @@ import { triggerBrowserDownload, triggerUrlDownload } from '@common/utils/browse
 import { DOWNLOAD_SERVICE_BASE_URL } from '@/config/publicRuntime';
 import { copyToClipboard } from '@common/utils/clipboard';
 import { resolvePresetTemplate } from '@common/data-import/utils/basemapTemplate';
+import { getActiveMapEngineAdapter } from '@common/map-adapter';
 import { BASEMAP_OPTIONS, createLayerConfigs } from '@/constants';
 import { getRuntimeMapTokensSync, loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
@@ -38,7 +40,7 @@ export default defineComponent({
 	name: 'MapDownloader',
 	components: {
         ThemedSelect,
-        UiTabs, ExtentPicker, MyDownloadTasks },
+        UiTabs, ExtentPicker, MyDownloadTasks, AlertCircle, ChevronLeft, Copy, Download, ImageIcon, SearchIcon },
 	props: propDefine,
 	emits: ['close'],
 	setup(props, ctx) {
@@ -328,6 +330,63 @@ export class Instance {
 
 	//#region 生命周期
 
+	/** 当前订阅的底图变更解绑函数（引擎切换时需先解绑再重订） */
+	private unbindBasemapSync: (() => void) | null = null;
+
+	/** 对齐真实底图；回填与列表初始化只更新表单，不反向触发地图切换。 */
+	private syncBasemapSelection(id = getActiveMapEngineAdapter()?.getBasemap() || ''): void {
+		const nextId = String(id || '').trim();
+		if (this.tilePresets.value.some((item: any) => item.id === nextId)) {
+			this.selectedPreset.value = nextId;
+		}
+	}
+
+	/**
+	 * 订阅当前活跃引擎的 basemap-change，把「地图侧切换」回灌到面板下拉。
+	 * 引擎切换（2D↔3D）会重新注册适配器，故由 watch(adapter) 触发重订。
+	 */
+	private bindBasemapSync(): void {
+		this.unbindBasemapSync?.();
+		this.unbindBasemapSync = null;
+		const adapter = getActiveMapEngineAdapter();
+		if (!adapter) return;
+		const handler = (payload: { id?: string } | undefined): void => {
+			this.syncBasemapSelection(payload?.id);
+		};
+		adapter.on('basemap-change', handler);
+		this.unbindBasemapSync = () => adapter.off('basemap-change', handler);
+		this.syncBasemapSelection(adapter.getBasemap());
+	}
+
+	/**
+	 * 正向同步：面板选择 → 地图切换（供实时预览瓦片效果）。
+	 * 只影响「看什么」，不改变下载模板——任务仍按 selectedPreset 解析瓦片模板。
+	 */
+	private async pushBasemapToMap(id: string): Promise<void> {
+		const nextId = String(id || '').trim();
+		// 自定义 URL 没有预设 id 语义，无法映射为引擎底图，跳过
+		if (!nextId || nextId === 'custom') return;
+		const adapter = getActiveMapEngineAdapter();
+		if (!adapter) return;
+		// 与地图当前底图一致则无需下发（同时兜住回灌链路造成的重复切换）
+		if (adapter.getBasemap() === nextId) return;
+		try {
+            if (!adapter.isReady()) throw new Error('Map engine is not ready');
+			await adapter.setBasemap(nextId);
+		} catch {
+			// watcher/模板均不允许遗留未处理拒绝；失败后恢复实际底图选项。
+			this.message.warning(`${this.t('mapDownload.basemapSource')}：${this.t('district.loadFailed')}`);
+		} finally {
+			if (getActiveMapEngineAdapter() === adapter) this.syncBasemapSelection(adapter.getBasemap());
+		}
+	}
+
+	/** 仅用户选择向引擎下发；初始化、token 更新与反向事件不会调用此入口。 */
+	public onPresetChange = async (value: string | number): Promise<void> => {
+		this.selectedPreset.value = String(value);
+		await this.pushBasemapToMap(String(value));
+	};
+
 	private init() {
 		// 配额消耗跟随 estimatedTileCount 变化（而非 bbox 变化），保证时序一致
 		watch(
@@ -361,10 +420,15 @@ export class Instance {
 			this.tilePresets,
 			(list: any[]) => {
 				if (!list.length) return;
-				if (!this.selectedPreset.value || !list.some((item) => item.id === this.selectedPreset.value)) {
-					const first = list.find((item) => item.downloadable) || list[0];
-					this.selectedPreset.value = first?.id || '';
-				}
+				// custom 是用户独立填写的下载源，token 列表重建不能覆盖它。
+				if (this.selectedPreset.value !== 'custom') this.syncBasemapSelection();
+				if (this.selectedPreset.value && list.some((item) => item.id === this.selectedPreset.value)) return;
+				// 优先对齐地图当前底图（双向绑定的另一半），其次才退回首个可下载项
+				const mapId = getActiveMapEngineAdapter()?.getBasemap() || '';
+				const preferred = list.find((item) => item.id === mapId)
+					|| list.find((item) => item.downloadable)
+					|| list[0];
+				this.selectedPreset.value = preferred?.id || '';
 			},
 			{ immediate: true }
 		);
@@ -380,6 +444,9 @@ export class Instance {
 			{ immediate: true }
 		);
 
+		// 底图双向绑定：适配器注册/切换后重建订阅
+		watch(() => getActiveMapEngineAdapter(), () => this.bindBasemapSync(), { immediate: true });
+
 		onMounted(async () => {
 			this.loadDownloadQuota();
 			const tokens: any = await loadRuntimeMapTokens();
@@ -389,6 +456,8 @@ export class Instance {
 		});
 
 		onBeforeUnmount(() => {
+			this.unbindBasemapSync?.();
+			this.unbindBasemapSync = null;
 			this.store.dispose();
 			this.cancelTransfer();
 			this.stopCountdown();

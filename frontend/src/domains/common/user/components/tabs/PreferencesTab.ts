@@ -7,6 +7,19 @@ import { computed, defineComponent, type ExtractPropTypes, type PropType, type S
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { detectSystemLanguage, useLocale } from '@common/app/useLocale';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import {
+    Bot,
+    Check,
+    CheckCircle2,
+    Circle as CircleIcon,
+    Languages,
+    Loader2,
+    Map as MapIcon,
+    RotateCcw,
+    Ruler,
+    Save,
+    Zap,
+} from '@lucide/vue';
 
 const LANGUAGE_OPTIONS = Object.freeze([
     { value: 'zh-CN', labelKey: 'preferences.languages.zh' },
@@ -151,7 +164,20 @@ export type PreferencesTabProps = ExtractPropTypes<typeof propDefine>;
 
 export default defineComponent({
     name: 'PreferencesTab',
-    components: { ThemedSelect },
+    components: {
+        ThemedSelect,
+        Bot,
+        Check,
+        CheckCircle2,
+        CircleIcon,
+        Languages,
+        Loader2,
+        MapIcon,
+        RotateCcw,
+        Ruler,
+        Save,
+        Zap,
+    },
     props: propDefine,
     emits: [
         'update:preference-draft',

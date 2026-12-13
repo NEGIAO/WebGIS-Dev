@@ -22,6 +22,7 @@ import logging
 import math
 import os
 import tempfile
+import zlib
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 import httpx
@@ -66,6 +67,149 @@ _KNOWN_OPAQUE_MODES = frozenset({
 })
 # 与 router._ALLOWED_IMAGE_TYPES 保持一致的上传格式提示（router 允许 webp）
 _UNSUPPORTED_IMAGE_MSG = "无法解析上传图片（仅支持 PNG / JPEG / WebP）"
+# 图片结构完整但数据流被截断时的提示：与「格式不支持」严格区分，避免误导用户换格式重试。
+# 只给结论与动作，块级细节（哪个块缺多少字节）走服务端日志，不随响应回显。
+_TRUNCATED_IMAGE_MSG = "上传的图片不完整，请检查后重新上传"
+
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_IEND = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+
+
+def _inspect_png_truncation(image_bytes: bytes) -> Tuple[bool, Optional[bytes], str]:
+    """检查 PNG 的块流是否被截断，并在「仅缺 IEND」时给出无损修复后的字节。
+
+    背景：AI 生图平台与浏览器下载都可能留下「块流写到一半就断」的 PNG。浏览器解码器
+    容错，用户看到的是正常图片；PIL 严格校验，会在 `ImageFile.load()` 抛
+    `OSError: image file is truncated`，进而被上层笼统地报成「无法解析上传图片
+    （仅支持 PNG / JPEG / WebP）」——用户换格式重试也不会好。
+
+    两类截断必须区别对待：
+        1. 所有块完整、仅缺结尾 IEND 标记 —— 像素数据齐全，补一个 IEND 即可无损解码；
+        2. 某个块声明的长度超过文件剩余字节 —— 真实数据缺失，不能靠补齐掩盖，
+           必须明确拒绝，否则会写出一张「上半部正常、下半部填零」的错位 GeoTIFF。
+
+    Args:
+        image_bytes: 上传的原始字节。
+
+    Returns:
+        (是否被截断, 修复后的字节或 None, 人读的细节描述)。
+    """
+    if not image_bytes.startswith(_PNG_SIGNATURE):
+        # 非 PNG 交给 PIL 判定格式，这里不表态
+        return False, None, ""
+
+    total = len(image_bytes)
+    pos = len(_PNG_SIGNATURE)
+    index = 0
+    has_header = False
+    has_image_data = False
+    while pos < total:
+        index += 1
+        if pos + 8 > total:
+            # 连块头都不完整：尾部残留 <8 字节，说明写到一半断了
+            return True, None, f"第 {index} 个数据块头部不完整（剩余 {total - pos} 字节）"
+        length = int.from_bytes(image_bytes[pos:pos + 4], "big")
+        chunk_type = image_bytes[pos + 4:pos + 8]
+        data_start = pos + 8
+        data_end = data_start + length
+        if data_end + 4 > total:
+            # 声明长度超出剩余字节：真实数据缺失，不可修复
+            declared = length
+            available = max(0, total - data_start)
+            readable = chunk_type.decode("latin-1", "replace")
+            return (
+                True,
+                None,
+                f"数据块 {readable} 声明 {declared} 字节，实际仅 {available} 字节",
+            )
+        pos = data_end + 4  # 跳过 CRC
+        if chunk_type == b"IHDR":
+            has_header = True
+        elif chunk_type == b"IDAT":
+            has_image_data = has_image_data or length > 0
+        if chunk_type == b"IEND":
+            return False, None, ""
+
+    # 头部后直接结束也恰好位于块边界，但没有像素数据，不能当作仅缺结束标记。
+    if not has_header or not has_image_data:
+        return True, None, "PNG 在图像头部或像素数据完整写入前结束"
+    # 已有头部和像素块，仅补结束标记；像素流完整性由后续有界解压校验。
+    return True, image_bytes + _PNG_IEND, "块流完整但缺少 IEND 结束标记"
+
+
+def _validate_png_pixel_stream(image_bytes: bytes) -> None:
+    """在尺寸门禁之后有界校验 PNG 像素流，拒绝 Pillow 会静默补零的不完整扫描行。
+
+    按 IHDR 颜色类型/位深及 Adam7 七轮计算包含滤波字节的精确长度；每次最多解压
+    64 KiB，不保留完整像素副本。必须读到 zlib EOF 且总长度匹配，才允许后续回注。
+    非 PNG 不参与此校验；调用方必须先执行 MAX_IMAGE_EDGE 检查。
+    """
+    if not image_bytes.startswith(_PNG_SIGNATURE):
+        return
+    if image_bytes[8:16] != b"\x00\x00\x00\rIHDR":
+        raise ValueError(_UNSUPPORTED_IMAGE_MSG)
+    header = image_bytes[16:29]
+    width = int.from_bytes(header[:4], "big")
+    height = int.from_bytes(header[4:8], "big")
+    depth, color_type, compression, filtering, interlace = header[8:13]
+    color_modes = {
+        0: (1, (1, 2, 4, 8, 16)),
+        2: (3, (8, 16)),
+        3: (1, (1, 2, 4, 8)),
+        4: (2, (8, 16)),
+        6: (4, (8, 16)),
+    }
+    mode = color_modes.get(color_type)
+    if (
+        mode is None or depth not in mode[1] or compression != 0
+        or filtering != 0 or interlace not in (0, 1)
+    ):
+        raise ValueError(_UNSUPPORTED_IMAGE_MSG)
+    bits_per_pixel = mode[0] * depth
+    passes = (
+        ((0, 0, 1, 1),) if interlace == 0 else (
+            (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+            (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
+        )
+    )
+    expected = 0
+    for start_x, start_y, step_x, step_y in passes:
+        pass_width = max(0, (width - start_x + step_x - 1) // step_x)
+        pass_height = max(0, (height - start_y + step_y - 1) // step_y)
+        if pass_width and pass_height:
+            expected += pass_height * (1 + (pass_width * bits_per_pixel + 7) // 8)
+
+    decoder = zlib.decompressobj()
+    produced = 0
+    source = memoryview(image_bytes)
+    pos = len(_PNG_SIGNATURE)
+    try:
+        while pos + 12 <= len(source):
+            length = int.from_bytes(source[pos:pos + 4], "big")
+            chunk_type = source[pos + 4:pos + 8]
+            start, end = pos + 8, pos + 8 + length
+            if chunk_type == b"IDAT" and not decoder.eof:
+                for offset in range(start, end, 65536):
+                    pending = source[offset:min(end, offset + 65536)]
+                    while pending and not decoder.eof:
+                        block = decoder.decompress(pending, min(65536, expected - produced + 1))
+                        produced += len(block)
+                        if produced > expected:
+                            raise ValueError(_TRUNCATED_IMAGE_MSG)
+                        pending = decoder.unconsumed_tail
+            pos = end + 4
+            if chunk_type == b"IEND":
+                break
+    except zlib.error as exc:
+        logger.warning("回注 PNG 像素压缩流校验失败：%s", exc)
+        raise ValueError(_TRUNCATED_IMAGE_MSG) from exc
+    if not decoder.eof or produced != expected:
+        logger.warning(
+            "回注 PNG 像素流长度不完整（预期=%d，实际=%d，结束=%s）",
+            expected, produced, decoder.eof,
+        )
+        raise ValueError(_TRUNCATED_IMAGE_MSG)
+
 
 ProgressCallback = Callable[[int, int, str], Optional[Awaitable[None]]]
 
@@ -457,6 +601,23 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
 
     alpha_preserved = False
     transparent_ratio = 0.0
+
+    # 结构预检：PNG 块流被截断时 PIL 只会抛「image file is truncated」，
+    # 上层若不识别就会笼统报成「格式不支持」。这里先判死因——
+    # 仅缺 IEND 可无损补齐；真实数据缺失必须明确拒绝，不能写半张图。
+    truncated, repaired_bytes, truncation_detail = _inspect_png_truncation(image_bytes)
+    if truncated and repaired_bytes is None:
+        # 块级细节只进日志：响应里只给「不完整 + 重新上传」，避免把内部解析细节回显给用户
+        logger.warning(
+            "回注图片被截断（%d 字节）：%s", len(image_bytes), truncation_detail,
+        )
+        raise ValueError(_TRUNCATED_IMAGE_MSG)
+    if repaired_bytes is not None:
+        logger.warning(
+            "回注图片缺少 IEND 结束标记（%d 字节），已无损补齐后解码", len(image_bytes),
+        )
+        image_bytes = repaired_bytes
+
     try:
         opened = Image.open(io.BytesIO(image_bytes))
     except (MemoryError, KeyboardInterrupt):
@@ -480,6 +641,7 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
                 f"上传图片 {src_width}x{src_height} 超过 {MAX_IMAGE_EDGE}px 上限，"
                 "请先缩小后再回注"
             )
+        _validate_png_pixel_stream(image_bytes)
         try:
             image = ImageOps.exif_transpose(opened)
             has_alpha, unverified = _transparency_state(opened, image)
@@ -504,6 +666,14 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
             # 内存耗尽/中断不能被降级成「图片无法解析」这种业务错误
             raise
         except Exception as exc:
+            # 结构预检通过但像素流仍不完整（zlib 提前结束等）：同属「文件被截断」，
+            # 不能报成格式不支持，否则用户会一直换格式重试。
+            if "truncated" in str(exc).lower():
+                logger.warning(
+                    "回注图片像素流不完整（%d 字节，模式=%s）：%s",
+                    len(image_bytes), opened.mode, exc,
+                )
+                raise ValueError(_TRUNCATED_IMAGE_MSG) from exc
             logger.exception(
                 "回注图片解码失败（%d 字节，模式=%s）", len(image_bytes), opened.mode,
             )

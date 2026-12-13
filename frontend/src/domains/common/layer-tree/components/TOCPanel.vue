@@ -1,24 +1,5 @@
 <template>
     <div class="toolbox-panel">
-        <!-- <input ref="fileInputRef" type="file" multiple class="hidden-input" accept=".geojson,.json,.kml,.kmz,.zip,.shp,.dbf,.shx,.prj,.cpg,.tif,.tiff" @change="handleFileUpload" /> -->
-        <input
-            ref="fileInputRef"
-            type="file"
-            multiple
-            class="hidden-input"
-            accept=".geojson,.json,.kml,.kmz,.zip,.shp,.dbf,.shx,.prj,.cpg,.tif,.tiff,.csv,.txt,.wkt"
-            @change="handleFileUpload"
-        />
-        <input
-            ref="folderInputRef"
-            type="file"
-            multiple
-            webkitdirectory
-            directory
-            class="hidden-input"
-            @change="handleDirectoryUpload"
-        />
-
         <div class="header">
             <div>
                 <div class="title">{{ t('layer.toolbox') }}</div>
@@ -52,16 +33,19 @@
             </button>
         </div>
 
+        <!-- 上传表单与共享资源结果跟随面板存活，切页签时保留源坐标系。 -->
         <div
-            v-if="activeTab === 'layers'"
+            v-show="activeTab === 'layers'"
             class="panel-scroll"
         >
             <LayerPanel
+                v-if="activeTab === 'layers'"
                 :selected-layer-ids="multiSelectedLayerIds"
                 @action="handleLayerTreeAction"
             />
 
             <AmapAoiInjectDialog
+                v-if="activeTab === 'layers'"
                 :visible="manualAoiDialogVisible"
                 :poi-id="manualAoiPoiId"
                 :json-text="manualAoiJsonText"
@@ -75,182 +59,14 @@
                 @close="closeManualAoiDialog"
             />
 
-            <div class="upload-zone-wrap">
-                <div
-                    class="upload-entry"
-                    :class="{ dragging: isUploadDragging }"
-                    @dragenter.prevent="handleUploadDragEnter"
-                    @dragover.prevent="handleUploadDragOver"
-                    @dragleave.prevent="handleUploadDragLeave"
-                    @drop.prevent="handleUploadDrop"
-                >
-                    <div class="card-top">
-                        <div class="card-title upload-title">
-                            <span
-                                class="upload-icon"
-                                aria-hidden="true"
-                            >
-                                <Upload :size="16" :stroke-width="1.8" />
-                            </span>
-                            {{ t('layer.uploadLayer') }}
-                        </div>
-                        <div class="upload-btns">
-                            <button
-                                class="small-btn"
-                                @click="triggerFileUpload"
-                            >
-                                {{ t('layer.uploadFile') }}
-                            </button>
-                            <button
-                                class="small-btn ghost"
-                                @click="triggerFolderUpload"
-                            >
-                                {{ t('layer.uploadFolder') }}
-                            </button>
-                        </div>
-                    </div>
-                    <div class="upload-crs">
-                        <label
-                            class="upload-crs-label"
-                            :title="t('layer.crsHint')"
-                        >{{ t('layer.crsLabel') }}</label>
-                        <ThemedSelect
-                            v-model="importCrsPreset"
-                            class="upload-crs-select"
-                            :disabled="!!importCrsCustom.trim()"
-                         :options="[{ value: '', label: t('layer.crsAuto') }, ...basicCrsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.label} · ${preset.hint}`, group: t('layer.crsGroupBasic') })), ...cgcs2000CrsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · EPSG:${preset.code.slice(5)}`, group: t('layer.crsGroupCgcs2000') })), ...utmCrsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · EPSG:${preset.code.slice(5)}`, group: t('layer.crsGroupUtm') }))]" searchable />
-                        <input
-                            v-model="importCrsCustom"
-                            class="upload-crs-input"
-                            type="text"
-                            spellcheck="false"
-                            :title="t('layer.crsHint')"
-                            :placeholder="t('layer.crsCustomPlaceholder')"
-                        />
-                    </div>
-                    <div class="upload-tip">{{ t('layer.uploadTip') }}</div>
-                    <div class="upload-crs-tip">
-                        <span>
-                            <AlertTriangle
-                                :size="12"
-                                aria-hidden="true"
-                            />{{ t('layer.fileSizeLimit', { size: MAX_FILE_SIZE_MB }) }}
-                        </span>
-                        <span>
-                            <Info
-                                :size="12"
-                                aria-hidden="true"
-                            />{{ t('layer.dataFormats') }}
-                        </span>
-                    </div>
-                    <div
-                        v-if="shouldShowUploadProgress"
-                        class="upload-progress"
-                        :class="`phase-${uploadProgressView.phase}`"
-                    >
-                        <div class="upload-progress-head">
-                            <span>{{
-                                t('layer.importStatus', {
-                                    current: uploadProgressView.current,
-                                    total: uploadProgressView.total || 1,
-                                })
-                            }}</span>
-                            <span>{{ uploadProgressLabel }}</span>
-                        </div>
-                        <div class="upload-progress-bar">
-                            <div
-                                class="upload-progress-fill"
-                                :style="{ width: `${uploadProgressPercent}%` }"
-                            ></div>
-                        </div>
-                        <div class="upload-progress-meta">
-                            <span>{{ t('layer.success', { count: uploadProgressView.success }) }}</span>
-                            <span>{{ t('layer.failed', { count: uploadProgressView.failed }) }}</span>
-                            <span v-if="uploadProgressView.warnings">{{
-                                t('layer.warnings', { count: uploadProgressView.warnings })
-                            }}</span>
-                            <span v-if="uploadProgressView.errors">{{
-                                t('layer.errors', { count: uploadProgressView.errors })
-                            }}</span>
-                        </div>
-                        <div
-                            v-if="uploadProgressView.message"
-                            class="upload-progress-message"
-                        >
-                            {{ uploadProgressView.message }}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 共享资源菜单 -->
-            <div class="shared-resource-wrap">
-                <div class="card shared-resource-card">
-                    <div class="card-title shared-resource-title">
-                        <span
-                            class="share-icon"
-                            aria-hidden="true"
-                        >
-                            <Share2 :size="16" :stroke-width="1.8" />
-                        </span>
-                        {{ t('layer.sharedResources') }}
-                    </div>
-                    <div class="shared-resource-menu">
-                        <button
-                            class="shared-resource-btn"
-                            :class="{ loading: sharedLoader.isScanning.value }"
-                            @click="scanSharedResources"
-                        >
-                            <span v-if="!sharedLoader.isScanning.value"><FolderOpen :size="14" /> {{ t('layer.loadResources') }}</span>
-                            <span v-else><Loader2 class="spin" :size="14" aria-hidden="true" /> {{ t('layer.scanning') }}</span>
-                        </button>
-                        <!-- 扫描中骨架（V3.7.25）：原实现只有按钮内的转圈，下方是空白；
-                             这里按资源树的「图标 + 名称」行高预占 3 行，扫描完成时不再撑开容器 -->
-                        <div
-                            v-if="sharedLoader.isScanning.value"
-                            class="resource-tree-skeleton"
-                            role="status"
-                            aria-busy="true"
-                            :aria-label="t('layer.scanning')"
-                        >
-                            <div
-                                v-for="i in 3"
-                                :key="`res-sk-${i}`"
-                                class="resource-sk-row"
-                                aria-hidden="true"
-                            >
-                                <span class="sk resource-sk-icon"></span>
-                                <span
-                                    class="sk sk-line"
-                                    :style="{ width: `${72 - i * 8}%` }"
-                                ></span>
-                            </div>
-                        </div>
-                        <div
-                            v-if="sharedLoader.hasResources.value"
-                            class="resource-tree-root"
-                        >
-                            <SharedResourceTreeItem
-                                v-for="node in sharedLoader.resourceTree.value"
-                                :key="node.id"
-                                :node="node"
-                                :level="0"
-                                @load-resource="loadSharedResource"
-                            />
-                        </div>
-                        <div
-                            v-else-if="!sharedLoader.isScanning.value && lastScanAttempted"
-                            class="resource-empty"
-                        >
-                            {{ t('layer.noResources') }}
-                        </div>
-                    </div>
-                </div>
-            </div>
+            <TOCUploadAndSharedSection
+                :upload-progress="uploadProgress"
+                @upload-data="emit('upload-data', $event)"
+            />
         </div>
 
         <div
-            v-else-if="activeTab === 'draw'"
+            v-if="activeTab === 'draw'"
             class="eco-panel-scroll"
         >
             <!-- 1. 核心绘图工具区 -->
@@ -426,127 +242,17 @@
             />
         </div>
 
+        <!-- 样式表单随面板存活，避免切回后用默认值覆盖已编辑颜色与透明度。 -->
         <div
-            v-else
+            v-show="activeTab === 'style'"
             class="panel-scroll style-scroll"
         >
-            <div class="style-panel">
-                <!-- 样式模板 -->
-                <div class="eco-section">
-                    <div class="section-header">
-                        <span class="section-icon"><Palette :size="12" /></span>
-                        <span class="section-title">{{ t('layer.styleTemplates') }}</span>
-                    </div>
-                    <div class="template-swatch-grid">
-                        <button
-                            v-for="tpl in styleTemplates"
-                            :key="tpl.id"
-                            class="tpl-swatch"
-                            :title="tpl.color"
-                            @click="applyTemplate(tpl.id)"
-                        >
-                            <span
-                                class="swatch-dot"
-                                :style="{ background: tpl.color }"
-                            ></span>
-                            <span class="swatch-name">{{ tpl.name }}</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- 样式编辑 -->
-                <div class="eco-section">
-                    <div class="section-header">
-                        <span class="section-icon"><SlidersHorizontal :size="12" /></span>
-                        <span class="section-title">{{ t('layer.styleEdit') }}</span>
-                    </div>
-
-                    <div class="join-bar">
-                        <span class="join-lead">
-                            <Layers
-                                :size="13"
-                                :stroke-width="1.9"
-                            />
-                        </span>
-                        <ThemedSelect
-                            v-model="selectedEditLayerId"
-                            class="style-select"
-                            :placeholder="t('layer.noEditableLayers')"
-                            :disabled="!editableLayers.length"
-                            :options="editableLayers.map((layer: any) => ({ value: layer.id, label: layer.name }))"
-                            searchable
-                        />
-                    </div>
-
-                    <div class="field-grid mt-8">
-                        <label class="color-card">
-                            <input
-                                v-model="styleForm.fillColor"
-                                type="color"
-                                class="style-color"
-                            />
-                            <span class="color-meta">
-                                <span class="color-label">{{ t('layer.fillColor') }}</span>
-                                <span class="color-hex">{{ styleForm.fillColor }}</span>
-                            </span>
-                        </label>
-                        <label class="color-card">
-                            <input
-                                v-model="styleForm.strokeColor"
-                                type="color"
-                                class="style-color"
-                            />
-                            <span class="color-meta">
-                                <span class="color-label">{{ t('layer.strokeColor') }}</span>
-                                <span class="color-hex">{{ styleForm.strokeColor }}</span>
-                            </span>
-                        </label>
-                    </div>
-
-                    <div class="field-grid mt-8">
-                        <div class="field">
-                            <div class="slider-head">
-                                <label>{{ t('layer.fillOpacity') }}</label>
-                                <span class="slider-value">{{ styleForm.fillOpacityPct }}%</span>
-                            </div>
-                            <input
-                                v-model.number="styleForm.fillOpacityPct"
-                                class="style-slider"
-                                type="range"
-                                min="0"
-                                max="100"
-                                :style="{ '--fill': `${styleForm.fillOpacityPct}%` }"
-                            />
-                        </div>
-                        <div class="field">
-                            <div class="slider-head">
-                                <label>{{ t('layer.strokeWidth') }}</label>
-                                <span class="slider-value">{{ styleForm.strokeWidth }}px</span>
-                            </div>
-                            <input
-                                v-model.number="styleForm.strokeWidth"
-                                class="style-slider"
-                                type="range"
-                                min="1"
-                                max="8"
-                                step="0.5"
-                                :style="{ '--fill': `${((styleForm.strokeWidth - 1) / 7) * 100}%` }"
-                            />
-                        </div>
-                    </div>
-                </div>
-
-                <button
-                    class="apply-btn"
-                    @click="applyStyle"
-                >
-                    <Paintbrush
-                        :size="14"
-                        :stroke-width="2"
-                    />
-                    {{ t('layer.applyStyle') }}
-                </button>
-            </div>
+            <TOCStyleTab
+                @apply-style-template="emit('apply-style-template', $event)"
+                @update-draw-style="emit('update-draw-style', $event)"
+                @update-layer-style="emit('update-layer-style', $event)"
+                @update-cesium-layer-style="emit('update-cesium-layer-style', $event)"
+            />
         </div>
 
         <LayerPropertiesDialog
@@ -600,7 +306,7 @@ svg {
     line-height: 0;
     border-radius: 6px;
     background: var(--brand-gradient);
-    color: #ffffff;
+    color: var(--text-on-brand);
     box-shadow:
         0 2px 6px rgba(var(--brand-primary-dark-rgb), 0.26),
         inset 0 1px 0 rgba(255, 255, 255, 0.28);
@@ -909,10 +615,6 @@ svg {
     color: var(--toc-toolbox-text);
 }
 
-.hidden-input {
-    display: none;
-}
-
 .header {
     display: flex;
     align-items: center;
@@ -1031,225 +733,13 @@ svg {
     gap: 10px;
 }
 
-.card {
-    border: 1px solid rgba(153, 195, 170, 0.38);
-    border-radius: 10px;
-    padding: 11px;
-    background: rgba(255, 255, 255, 0.72);
-    backdrop-filter: blur(8px);
-    box-shadow: 0 8px 20px rgba(58, 91, 67, 0.08);
-}
-
-.card-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 8px;
-}
-
-.upload-zone-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.card-title {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--toc-card-title-dark);
-    margin-bottom: 6px;
-}
-
-/* 源坐标系选择：预设下拉 + 自定义 EPSG。
-   下拉承载预设（含 CGCS2000 三度带 21 条），输入框用于任意 EPSG；
-   两者同时有值时以输入框为准（见 importCrsOverride）。 */
-.upload-crs {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 8px 0 6px;
-    padding: 0 2px;
-}
-
-.upload-crs-label {
-    flex: 0 0 auto;
-    font-size: 11px;
-    color: var(--toc-text-secondary);
-    white-space: nowrap;
-}
-
-.upload-crs-select {
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-.upload-crs-select :deep(.themed-select-trigger) {
-    height: 24px;
-    min-height: 24px;
-    padding: 0 6px;
-    border: 1px solid var(--toc-border-active);
-    border-radius: 4px;
-    background: var(--toc-primary-bg);
-    color: var(--toc-text-dark);
-    font-size: 11px;
-}
-
-.upload-crs-input {
-    flex: 0 0 84px;
-    width: 84px;
-    height: 24px;
-    padding: 0 6px;
-    border: 1px solid var(--toc-border-active);
-    border-radius: 4px;
-    background: var(--toc-primary-bg);
-    color: var(--toc-text-dark);
-    font-size: 11px;
-}
-
-.upload-crs-input::placeholder {
-    color: var(--toc-text-secondary);
-}
-
 /* 触屏档：可点击目标 ≥40px（Force_command §3 移动端基线，判据为 pointer 能力而非宽度） */
 @media (pointer: coarse) {
-    .upload-crs-select :deep(.themed-select-trigger),
-    .join-select :deep(.themed-select-trigger),
-    .style-select :deep(.themed-select-trigger) {
+    .join-select :deep(.themed-select-trigger) {
         height: auto;
         min-height: 40px;
         font-size: 13px;
     }
-
-    .upload-crs-input {
-        height: 40px;
-        font-size: 13px;
-    }
-
-    /* 上传提示新增图标：触屏 glyph 同步放大 */
-    .upload-crs-tip svg {
-        width: 14px;
-        height: 14px;
-    }
-}
-
-.upload-tip {
-    margin-bottom: 8px;
-    font-size: 11px;
-    color: var(--toc-text-secondary);
-    padding: 0 2px;
-}
-
-.upload-crs-tip {
-    margin-bottom: 6px;
-    font-size: 11px;
-    color: #1877f2;
-    padding: 6px 8px;
-    background: #e7f1ff;
-    border-radius: 4px;
-    border-left: 3px solid #1877f2;
-}
-
-.upload-crs-tip span {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    line-height: 1.4;
-}
-
-.upload-entry {
-    border: 1.5px dashed var(--toc-upload-border);
-    border-radius: 8px;
-    background: var(--toc-upload-bg);
-    padding: 10px;
-    transition:
-        border-color 0.15s ease,
-        background-color 0.15s ease,
-        box-shadow 0.15s ease;
-}
-
-.upload-entry.dragging {
-    border-color: var(--toc-upload-drag-border);
-    background: var(--toc-upload-drag-bg);
-    box-shadow: 0 0 0 3px rgba(90, 169, 122, 0.15);
-}
-
-.upload-title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.upload-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 0;
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
-    color: var(--toc-upload-icon);
-    background: var(--toc-upload-drag-bg);
-}
-
-.upload-progress {
-    border: 1px solid var(--toc-upload-progress-border);
-    background: var(--toc-upload-progress-bg);
-    border-radius: 8px;
-    padding: 7px;
-}
-
-.upload-progress.phase-error {
-    border-color: var(--toc-upload-error-border);
-    background: var(--toc-upload-error-bg);
-}
-
-.upload-progress.phase-done {
-    border-color: var(--toc-upload-done-border);
-    background: var(--toc-upload-done-bg);
-}
-
-.upload-progress-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 11px;
-    color: #2d4f3a;
-    margin-bottom: 5px;
-}
-
-.upload-progress-bar {
-    height: 8px;
-    background: var(--toc-border-light);
-    border-radius: 999px;
-    overflow: hidden;
-}
-
-.upload-progress-fill {
-    height: 100%;
-    width: 0;
-    background: linear-gradient(90deg, var(--toc-primary-lighter) 0%, var(--toc-primary) 100%);
-
-    transition: width 0.24s ease;
-}
-
-.upload-progress.phase-error .upload-progress-fill {
-    background: linear-gradient(90deg, #f1a2a2 0%, #ca4d4d 100%);
-}
-
-.upload-progress-meta {
-    margin-top: 5px;
-    font-size: 10px;
-    color: var(--toc-text-muted);
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-}
-
-.upload-progress-message {
-    margin-top: 3px;
-    font-size: 10px;
-    color: var(--toc-text-secondary);
-    word-break: break-word;
 }
 
 .row-label {
@@ -1622,383 +1112,6 @@ svg {
     padding-top: 2px;
 }
 
-.style-panel {
-    padding: 2px 2px 4px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-}
-
-/* ===== 模板色卡磁贴 ===== */
-.template-swatch-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 7px;
-}
-
-.tpl-swatch {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding: 10px 2px 8px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.18);
-    background: rgba(255, 255, 255, 0.72);
-    border-radius: 12px;
-    cursor: pointer;
-    transition:
-        transform 0.16s ease,
-        border-color 0.16s ease,
-        background 0.16s ease,
-        box-shadow 0.16s ease;
-}
-
-.tpl-swatch:hover {
-    background: #ffffff;
-    border-color: rgba(var(--brand-primary-dark-rgb), 0.42);
-    transform: translateY(-2px);
-    box-shadow: 0 6px 14px rgba(var(--brand-primary-rgb), 0.15);
-}
-
-.tpl-swatch:active {
-    transform: scale(0.96);
-}
-
-.swatch-dot {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    box-shadow:
-        inset 0 0 0 2px rgba(255, 255, 255, 0.65),
-        0 2px 6px rgba(0, 0, 0, 0.18);
-}
-
-.swatch-name {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 10px;
-    color: var(--toc-text-secondary);
-}
-
-/* ===== 目标图层选择：复用一体条 ===== */
-.style-select {
-    flex: 1;
-    min-width: 0;
-}
-
-.style-select :deep(.themed-select-trigger) {
-    min-height: 32px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    padding: 6px 8px 6px 4px;
-    font-size: var(--toc-font-sm);
-    color: var(--toc-text-primary);
-}
-
-/* ===== 颜色卡片 ===== */
-.color-card {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 7px 9px;
-    border: 1px solid rgba(var(--brand-primary-rgb), 0.16);
-    background: rgba(255, 255, 255, 0.72);
-    border-radius: 11px;
-    cursor: pointer;
-    transition:
-        border-color var(--toc-transition-fast),
-        background var(--toc-transition-fast);
-}
-
-.color-card:hover {
-    border-color: rgba(var(--brand-primary-dark-rgb), 0.42);
-    background: #ffffff;
-}
-
-.style-color {
-    -webkit-appearance: none;
-    appearance: none;
-    flex-shrink: 0;
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    border: none;
-    background: none;
-    cursor: pointer;
-}
-
-.style-color::-webkit-color-swatch-wrapper {
-    padding: 0;
-}
-
-.style-color::-webkit-color-swatch {
-    border-radius: 8px;
-    border: 2px solid #ffffff;
-    box-shadow:
-        0 0 0 1px rgba(var(--brand-primary-rgb), 0.28),
-        0 2px 5px rgba(0, 0, 0, 0.14);
-}
-
-.style-color::-moz-color-swatch {
-    border-radius: 8px;
-    border: 2px solid #ffffff;
-    box-shadow:
-        0 0 0 1px rgba(var(--brand-primary-rgb), 0.28),
-        0 2px 5px rgba(0, 0, 0, 0.14);
-}
-
-.color-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-}
-
-.color-label {
-    font-size: 11px;
-    color: var(--toc-text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.color-hex {
-    font-size: 10px;
-    color: var(--toc-text-light);
-    text-transform: uppercase;
-    font-variant-numeric: tabular-nums;
-}
-
-.slider-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: var(--toc-font-sm);
-    color: var(--toc-text-secondary);
-}
-
-.slider-value {
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 14px;
-    color: var(--toc-primary);
-    background: var(--toc-primary-bg);
-    border-radius: 999px;
-    padding: 1px 7px;
-    font-variant-numeric: tabular-nums;
-}
-
-/* 滑块：轨道随值渐变填充（--fill 由模板注入） */
-.style-slider {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 100%;
-    height: 4px;
-    border-radius: 999px;
-    outline: none;
-    cursor: pointer;
-    background: linear-gradient(
-        90deg,
-        var(--brand-primary-light) var(--fill, 50%),
-        rgba(var(--brand-primary-rgb), 0.16) var(--fill, 50%)
-    );
-}
-
-.style-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: #ffffff;
-    border: 2px solid var(--brand-primary);
-    box-shadow: 0 1px 4px rgba(var(--brand-primary-dark-rgb), 0.32);
-
-    transition: transform 0.15s ease;
-}
-
-.style-slider::-webkit-slider-thumb:hover {
-    transform: scale(1.15);
-}
-
-.style-slider::-moz-range-thumb {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: #ffffff;
-    border: 2px solid var(--brand-primary);
-    box-shadow: 0 1px 4px rgba(var(--brand-primary-dark-rgb), 0.32);
-}
-
-/* ===== 共享资源样式 ===== */
-.shared-resource-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.shared-resource-card {
-    border: 1px solid rgba(153, 195, 170, 0.38);
-    border-radius: 10px;
-    padding: 11px;
-    background: rgba(255, 255, 255, 0.72);
-    backdrop-filter: blur(8px);
-    box-shadow: 0 8px 20px rgba(58, 91, 67, 0.08);
-}
-
-.shared-resource-title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--toc-card-title-dark);
-    margin-bottom: 8px;
-}
-
-.share-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 0;
-    width: 18px;
-    height: 18px;
-    border-radius: 5px;
-    color: var(--toc-primary-light);
-    background: var(--toc-primary-bg);
-}
-
-.shared-resource-menu {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.shared-resource-btn {
-    border: 1px solid var(--toc-border-active);
-    background: var(--toc-primary-bg);
-    color: var(--toc-primary-dark);
-    border-radius: 8px;
-    padding: 8px 10px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-
-    transition: opacity 0.15s ease;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    min-height: 34px;
-}
-
-.shared-resource-btn svg {
-    color: var(--toc-primary-dark);
-}
-
-/* 扫描态旋转指示（替代 emoji 沙漏，随 currentColor 适配主题） */
-.shared-resource-btn .spin {
-    animation: toc-spin 0.9s linear infinite;
-}
-
-@keyframes toc-spin {
-    to { transform: rotate(360deg); }
-}
-
-.shared-resource-btn:hover {
-    border-color: var(--toc-primary-light);
-    background: var(--toc-primary-bg-hover);
-    color: var(--toc-primary-dark);
-    transform: translateY(-1px);
-}
-
-.shared-resource-btn.loading {
-    opacity: 0.7;
-    cursor: not-allowed;
-}
-
-.resource-tree-root {
-    max-height: 320px;
-    overflow-y: auto;
-    padding: 6px;
-    border: 1px solid var(--toc-primary-bg-hover);
-    border-radius: 8px;
-    background: var(--toc-primary-bg);
-}
-
-/* 资源树骨架：与 .resource-tree-root 同底同内边距，行高对齐真实树节点（约 30px） */
-.resource-tree-skeleton {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px;
-    border-radius: 8px;
-    background: var(--toc-primary-bg);
-}
-
-.resource-sk-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 30px;
-    padding: 0 4px;
-}
-
-.resource-sk-icon {
-    width: 16px;
-    height: 16px;
-    border-radius: 4px;
-    flex: none;
-}
-
-.resource-empty {
-    text-align: center;
-    padding: 12px 8px;
-    font-size: 11px;
-    color: var(--toc-text-muted);
-    font-style: italic;
-}
-
-.style-slider {
-    accent-color: var(--toc-primary-light);
-}
-
-.apply-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 10px;
-    border: none;
-    border-radius: 12px;
-    background: var(--brand-gradient);
-    color: #ffffff;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    box-shadow:
-        0 4px 12px rgba(var(--brand-primary-dark-rgb), 0.28),
-        inset 0 1px 0 rgba(255, 255, 255, 0.25);
-    transition:
-        filter var(--toc-transition-normal),
-        transform var(--toc-transition-normal),
-        box-shadow var(--toc-transition-normal);
-}
-
-.apply-btn:hover {
-    filter: brightness(1.06);
-    transform: translateY(-1px);
-    box-shadow: 0 6px 15px rgba(var(--brand-primary-dark-rgb), 0.36);
-}
-
-.apply-btn:active {
-    transform: scale(0.96);
-}
-
 .hint {
     font-size: 12px;
     color: var(--toc-text-secondary);
@@ -2026,13 +1139,8 @@ svg {
     }
 
     .actions-row,
-    .coord-input-actions,
-    .field-grid {
+    .coord-input-actions {
         grid-template-columns: 1fr;
-    }
-
-    .template-swatch-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .name {

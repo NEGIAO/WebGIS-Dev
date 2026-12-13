@@ -212,7 +212,22 @@ export class Instance {
 		const { t } = useLocale();
 		this.t = t;
 		this.wayback = useWaybackCatalog();
-		Object.assign(this, useBasemapCatalogUi(() => this.wayback.dynamicEntries.value));
+		const catalogUi = useBasemapCatalogUi(() => this.wayback.dynamicEntries.value);
+		this.basemapQuery = catalogUi.basemapQuery;
+		this.catalogTree = catalogUi.catalogTree;
+		this.searchResults = catalogUi.searchResults;
+		this.isSearchActive = catalogUi.isSearchActive;
+		this.isCategoryOpen = catalogUi.isCategoryOpen;
+		this.toggleCategory = catalogUi.toggleCategory;
+		this.isProviderOpen = catalogUi.isProviderOpen;
+		this.toggleProvider = catalogUi.toggleProvider;
+		this.categoryLabel = catalogUi.categoryLabel;
+		this.coordLabel = catalogUi.coordLabel;
+		this.categoryOrdinal = catalogUi.categoryOrdinal;
+		this.providerOrdinal = catalogUi.providerOrdinal;
+		this.providerEntryCount = catalogUi.providerEntryCount;
+		this.categoryEntryCount = catalogUi.categoryEntryCount;
+		this.entryTitle = catalogUi.entryTitle;
 		// 默认展开「常用推荐」：三层目录全部收起时首屏没有任何可点条目，需额外两次点击才能选底图
 		this.toggleCategory('recommended');
 

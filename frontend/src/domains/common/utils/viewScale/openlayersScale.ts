@@ -1,7 +1,7 @@
 /**
  * viewScale/openlayersScale.js — OL 侧尺度解析
  *
- * 规范来源：Docs/TODO/ol2cesium.md §5/§9
+ * 规范来源：Docs/Architecture/ol-cesium-coordinate-transform-spec.md §5/§9
  * 原则：zoom 只是表现层参数；resolution 才是尺度真值来源。
  * 优先消费显式 resolution（view.getResolution()），缺失时由 zoom 推导。
  */

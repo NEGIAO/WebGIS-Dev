@@ -126,6 +126,8 @@ export interface CesiumLayerAdapter {
     setLabelVisible?: (id: string, visible: boolean) => void;
     /** 复制坐标为文本（返回 false = 无可复制坐标） */
     copyCoordinates?: (id: string) => boolean;
+    /** 无头序列化矢量图层为 GeoJSON 文本（不触发下载，供 Agent 导出使用） */
+    serializeGeoJson?: (id: string) => { text: string; name?: string } | null;
     /** 导出坐标为文件 */
     exportData?: (id: string, format: string) => boolean;
     /** 打开属性表（只读，UI 挂在 CesiumContainer） */
@@ -605,6 +607,31 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     }
 
     /**
+     * 无头导出矢量图层为 GeoJSON 文本（不触发浏览器下载），供 Agent 指令总线双引擎对齐。
+     */
+    function exportGeoJsonText(id: string): {
+        ok: true;
+        text: string;
+        name: string;
+    } | {
+        ok: false;
+        reason: 'not-found' | 'unsupported-type' | 'no-adapter' | 'empty';
+        type?: string;
+    } {
+        const record = getRecord(id);
+        if (!record) return { ok: false, reason: 'not-found' };
+        if (!VECTOR_TYPES.has(record.type)) {
+            return { ok: false, reason: 'unsupported-type', type: record.type };
+        }
+        if (typeof adapter?.serializeGeoJson !== 'function') {
+            return { ok: false, reason: 'no-adapter' };
+        }
+        const serialized = adapter.serializeGeoJson(id);
+        if (!serialized?.text) return { ok: false, reason: 'empty' };
+        return { ok: true, text: serialized.text, name: serialized.name || record.name || id };
+    }
+
+    /**
      * 贴合地形。异步：3D Tiles 需要基底采样 + 地形查询。
      * 失败原因由 adapter 负责提示（terrain-off / unsupported / sample-failed）。
      * @returns {Promise<{ok:boolean, reason?:string}>}
@@ -684,6 +711,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         setLabelVisible,
         solo,
         copyCoordinates,
+        exportGeoJsonText,
         exportData,
         fitToTerrain,
         fitToTerrainInView,

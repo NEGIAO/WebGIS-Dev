@@ -5,8 +5,8 @@
  * 输入为 `viewer.entities` 或 `DataSource.entities` 的实体集合，
  * 输出为纯数据（不触碰 DOM / 剪贴板 / 下载），便于单测与复用。
  *
- * 支持图元：point / polyline / polygon / rectangle。
- * 其余（billboard / model / tileset / ellipse 等）无坐标语义，跳过。
+ * 支持图元：point / billboard（GeoJSON/KML 点）/ polyline / polygon / rectangle。
+ * 其余（model / tileset / ellipse 等）无坐标语义，跳过。
  * 属性可能是常量、CallbackProperty 或时间动态属性，统一按当前时刻取值。
  */
 
@@ -14,6 +14,8 @@
 export interface LayerShape {
     type: 'point' | 'line' | 'polygon';
     lonLats: Array<[number, number]>;
+    /** 多边形直接内洞；洞中的岛另存为 Polygon，保留任意层级的奇偶填充语义。 */
+    holes?: Array<Array<[number, number]>>;
     /**
      * 实体属性快照（已字符串化）。
      * 必须随几何一起带出：原实现只序列化几何，建筑的高度 / 楼层等字段在导出时全部丢失。
@@ -73,15 +75,48 @@ function toLonLats(Cesium: any, positions: any): Array<[number, number]> {
         try {
             const carto = Cesium.Cartographic.fromCartesian(position);
             if (!carto) continue;
-            out.push([
-                Cesium.Math.toDegrees(carto.longitude),
-                Cesium.Math.toDegrees(carto.latitude),
-            ]);
+            const lon = Cesium.Math.toDegrees(carto.longitude);
+            const lat = Cesium.Math.toDegrees(carto.latitude);
+            if (Number.isFinite(lon) && Number.isFinite(lat)) out.push([lon, lat]);
         } catch {
             /* 跳过非法坐标 */
         }
     }
     return out;
+}
+
+/** 判断环是否至少有三个不同顶点，排除重复闭合点伪装成的退化多边形。 */
+function isPolygonRing(lonLats: Array<[number, number]>): boolean {
+    return lonLats.length >= 3 && new Set(lonLats.map(([lon, lat]) => `${lon},${lat}`)).size >= 3;
+}
+
+/** 将 Cesium 多层 PolygonHierarchy 转成外环/直接内洞，洞中的岛递归成为独立面。 */
+function collectPolygonShapes(Cesium: any, hierarchy: any, properties: Record<string, string>): LayerShape[] {
+    const shapes: LayerShape[] = [];
+    const visited = new Set<object>();
+
+    /** 逐个处理有填充的层级；无效外环与其后代整体跳过，避免产生游离岛。 */
+    function appendPolygon(outer: any): void {
+        if (!outer || typeof outer !== 'object' || visited.has(outer)) return;
+        visited.add(outer);
+        const lonLats = toLonLats(Cesium, outer.positions);
+        if (!isPolygonRing(lonLats)) return;
+        const holes: Array<Array<[number, number]>> = [];
+        const islands: any[] = [];
+        for (const hole of Array.isArray(outer.holes) ? outer.holes : []) {
+            if (!hole || typeof hole !== 'object' || visited.has(hole)) continue;
+            visited.add(hole);
+            const ring = toLonLats(Cesium, hole.positions);
+            if (!isPolygonRing(ring)) continue;
+            holes.push(ring);
+            if (Array.isArray(hole.holes)) islands.push(...hole.holes);
+        }
+        shapes.push({ type: 'polygon', lonLats, ...(holes.length ? { holes } : {}), properties });
+        islands.forEach(appendPolygon);
+    }
+
+    appendPolygon(hierarchy);
+    return shapes;
 }
 
 /**
@@ -124,8 +159,7 @@ export function collectEntityShapes(Cesium: any, entities: any[]): LayerShape[] 
             const properties = readEntityProperties(entity, time);
             if (entity.polygon) {
                 const hierarchy = resolveValue(entity.polygon.hierarchy, time);
-                const lonLats = toLonLats(Cesium, hierarchy?.positions);
-                if (lonLats.length >= 3) shapes.push({ type: 'polygon', lonLats, properties });
+                shapes.push(...collectPolygonShapes(Cesium, hierarchy, properties));
                 continue;
             }
             if (entity.rectangle) {
@@ -154,7 +188,7 @@ export function collectEntityShapes(Cesium: any, entities: any[]): LayerShape[] 
                 if (lonLats.length >= 2) shapes.push({ type: 'line', lonLats, properties });
                 continue;
             }
-            if (entity.point) {
+            if (entity.point || entity.billboard) {
                 // 位置只挂在 Entity 上（PointGraphics 无 position 字段），动态属性按当前时刻求值
                 const position = resolveValue(entity.position, time);
                 const lonLats = toLonLats(Cesium, position ? [position] : []);
@@ -193,7 +227,10 @@ export function buildGeoJSONFeatureCollection(
         } else if (shape.type === 'line') {
             geometry = { type: 'LineString', coordinates: shape.lonLats };
         } else {
-            geometry = { type: 'Polygon', coordinates: [closeRing(shape.lonLats)] };
+            geometry = {
+                type: 'Polygon',
+                coordinates: [closeRing(shape.lonLats), ...(shape.holes || []).map(closeRing)],
+            };
         }
         return {
             type: 'Feature',

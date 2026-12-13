@@ -3,15 +3,16 @@
  * 日    期：2025/06/11 16:17:13
  */
 import Cesium from 'cesium';
+import type { Cartesian3, Color, Entity, ScreenSpaceEventHandler, ScreenSpaceEventType, Viewer } from 'cesium';
 import { translate as t } from '@common/app/useLocale';
 
-let handler: Cesium.ScreenSpaceEventHandler;
+let handler: ScreenSpaceEventHandler;
 
 /**
  * 飞行到指定区域
  * @param viewer Cesium Viewer 实例
  */
-export const flyToBoundingBox = (viewer: Cesium.Viewer, bbox: any[], cb?: () => void): void => {
+export const flyToBoundingBox = (viewer: Viewer, bbox: any[], cb?: () => void): void => {
 	const rectangle = Cesium.Rectangle.fromDegrees(+bbox[0], +bbox[1], +bbox[2], +bbox[3]);
 	viewer.camera.flyTo({
 		destination: rectangle,
@@ -35,7 +36,7 @@ export const flyToBoundingBox = (viewer: Cesium.Viewer, bbox: any[], cb?: () => 
  * @param viewer 主地图 Viewer
  * @param position 航点笛卡尔坐标
  */
-export function flyMainCameraToWaypoint(viewer: Cesium.Viewer | null | undefined, position: Cesium.Cartesian3) {
+export function flyMainCameraToWaypoint(viewer: Viewer | null | undefined, position: Cartesian3) {
 	if (!viewer || viewer.isDestroyed?.() || !position) return;
 	try {
 		viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
@@ -50,7 +51,7 @@ export function flyMainCameraToWaypoint(viewer: Cesium.Viewer | null | undefined
 	}
 }
 
-export function setViewer(viewer: Cesium.Viewer, option?: any) {
+export function setViewer(viewer: Viewer, option?: any) {
 	viewer.camera.setView(option);
 }
 /**
@@ -58,7 +59,7 @@ export function setViewer(viewer: Cesium.Viewer, option?: any) {
  * @param viewer Cesium Viewer 实例
  * @param callback 事件回调函数
  */
-export function addMapEvent(viewer: Cesium.Viewer, type: Cesium.ScreenSpaceEventType, callback: (pick: any) => void) {
+export function addMapEvent(viewer: Viewer, type: ScreenSpaceEventType, callback: (pick: any) => void) {
 	// 注册事件处理器
 	handler = viewer.screenSpaceEventHandler;
 
@@ -71,7 +72,7 @@ export function addMapEvent(viewer: Cesium.Viewer, type: Cesium.ScreenSpaceEvent
 /**
  * 删除注册的事件
  */
-export function removeMapEvent(type: Cesium.ScreenSpaceEventType) {
+export function removeMapEvent(type: ScreenSpaceEventType) {
 	if (handler) {
 		handler.removeInputAction(type);
 		// handler.destroy();
@@ -121,7 +122,7 @@ export function moveEvent(e: any, viewer: any, cameraState: any) {
 /**
  * 获取一个点的地形高度
  */
-export async function getTerrainHeight(viewer: Cesium.Viewer, longitude: number, latitude: number) {
+export async function getTerrainHeight(viewer: Viewer, longitude: number, latitude: number) {
 	// 1. 将经纬度转换为Cartographic（弧度制）
 	const position = Cesium.Cartographic.fromDegrees(longitude, latitude);
 
@@ -138,7 +139,7 @@ export async function getTerrainHeight(viewer: Cesium.Viewer, longitude: number,
  * @param point 输入点
  * @param distance 输入距离
  */
-export function calcDestPoint(cartesian: Cesium.Cartesian3, distance: number) {
+export function calcDestPoint(cartesian: Cartesian3, distance: number) {
 	// 将笛卡尔坐标转换为地理坐标（弧度制）
 	const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
 	// 增加高度300米（注意单位是米）
@@ -153,7 +154,7 @@ export function calcDestPoint(cartesian: Cesium.Cartesian3, distance: number) {
  * @param cartesian
  * @returns height
  */
-export function getCartesianHeight(cartesian: Cesium.Cartesian3) {
+export function getCartesianHeight(cartesian: Cartesian3) {
 	const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
 	return cartographic.height;
 }
@@ -164,7 +165,7 @@ export function getCartesianHeight(cartesian: Cesium.Cartesian3) {
  * @param height 高度
  * @returns cartesian
  */
-export function modifyCartesianHeight(cartesian: Cesium.Cartesian3, height: number) {
+export function modifyCartesianHeight(cartesian: Cartesian3, height: number) {
 	const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
 	cartographic.height = height;
 	const newCartesian = Cesium.Cartographic.toCartesian(cartographic);
@@ -174,7 +175,7 @@ export function modifyCartesianHeight(cartesian: Cesium.Cartesian3, height: numb
 /**
  * 笛卡尔转经纬度
  */
-export function cartesian2LngLat(cartesian: Cesium.Cartesian3) {
+export function cartesian2LngLat(cartesian: Cartesian3) {
 	const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
 	const longitude = Cesium.Math.toDegrees(cartographic.longitude);
 	const latitude = Cesium.Math.toDegrees(cartographic.latitude);
@@ -214,7 +215,7 @@ export function getHeading(startPoint: any, endPoint: any) {
  * @param viewer
  * @param cb 回调 base64 或 null（viewer 无效/截图失败时）
  */
-export function takeScreenshot(viewer: Cesium.Viewer, cb: (data: string | null) => void) {
+export function takeScreenshot(viewer: Viewer, cb: (data: string | null) => void) {
 	if (!viewer || !viewer.scene || !viewer.scene.canvas) {
 		cb(null);
 		return;
@@ -253,7 +254,7 @@ export function takeScreenshot(viewer: Cesium.Viewer, cb: (data: string | null) 
  * 根据 kmzToJson 解析结果绘制线
  * 支持传入 Document / { Placemark } / Placemark 数组
  */
-export const drawKmzPolyline = (viewer: Cesium.Viewer, kmzData: any, cb?: any) => {
+export const drawKmzPolyline = (viewer: Viewer, kmzData: any, cb?: any) => {
 	if (!viewer || !kmzData) {
 		cb?.([]);
 		return;
@@ -278,12 +279,12 @@ export const drawKmzPolyline = (viewer: Cesium.Viewer, kmzData: any, cb?: any) =
 	}
 
 	const list = placemarks;
-	let firstEntity: Cesium.Entity | undefined;
+	let firstEntity: Entity | undefined;
 	const lonlatList: any[] = [];
 	list.forEach((pm: any) => {
 		const coordStr = pm?.LineString?.coordinates;
 		if (!coordStr) return;
-		const positions: Cesium.Cartesian3[] = [];
+		const positions: Cartesian3[] = [];
 
 		const segments = coordStr
 			.trim()
@@ -301,7 +302,7 @@ export const drawKmzPolyline = (viewer: Cesium.Viewer, kmzData: any, cb?: any) =
 		if (!positions.length) return;
 
 		// 解析颜色（KML 颜色格式 AABBGGRR，例如 ff0000ff 表示不透明红色）
-		let material: Cesium.Color = Cesium.Color.RED;
+		let material: Color = Cesium.Color.RED;
 		const colorStr: string | undefined = pm?.Style?.LineStyle?.color;
 		if (colorStr && colorStr.length === 8) {
 			const a = parseInt(colorStr.slice(0, 2), 16);
@@ -349,7 +350,7 @@ export { buildUavActionListFromTemplateWaypoint } from '../wpml/actionCodec';
  * @param callback 事件回调函数
  */
 
-export function addMouseOverEvent(viewer: Cesium.Viewer, type: Cesium.ScreenSpaceEventType) {
+export function addMouseOverEvent(viewer: Viewer, type: ScreenSpaceEventType) {
 	const scene = viewer.scene;
 	addMapEvent(viewer, type, (movement) => {
 		if (scene.mode !== Cesium.SceneMode.MORPHING) {

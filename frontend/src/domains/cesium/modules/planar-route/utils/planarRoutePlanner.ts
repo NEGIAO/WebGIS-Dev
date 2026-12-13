@@ -7,6 +7,7 @@
  * 副作用仅限写共享参数 globeConfig（自动线角度 / 线间距 / 建议限速）。
  */
 import Cesium from 'cesium';
+import type { Cartesian3, Viewer } from 'cesium';
 import { translate as t } from '@common/app/useLocale';
 import { calculateCameraFieldOfView, M3TD_WIDE_CAMERA } from '../config/cameraConfig';
 import globeConfig, { applyFlightSpeedLimit } from '../config/planarConfig';
@@ -33,9 +34,9 @@ import type { PlannedRouteData } from '../composables/useKmzImport';
 /** 一次规划请求 */
 export interface PlanarRoutePlanRequest {
 	/** 宿主 Viewer（地形采样用） */
-	viewer: Cesium.Viewer;
+	viewer: Viewer;
 	/** 测区顶点（世界坐标） */
-	polygonPositions: Cesium.Cartesian3[];
+	polygonPositions: Cartesian3[];
 	/** 是否五向倾斜采集 */
 	isObliqueMode: boolean;
 	/** 线角度是否被用户手动锁定 */

@@ -609,7 +609,7 @@ export function createGISCommander({
     }
 
     /**
-     * 导出图层要素为 GeoJSON 文本（不写文件，走 commandBus；仅 2D）。
+     * 导出图层要素为 GeoJSON 文本（不写文件，走 commandBus；支持 2D 与 3D 矢量图层）。
      * @param {Object} params
      * @param {string} params.layerId - 图层 id
      * @param {number} [params.limit=500] - 最大返回要素数（1~2000）

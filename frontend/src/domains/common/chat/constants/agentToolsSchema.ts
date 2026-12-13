@@ -391,7 +391,7 @@ export const AGENT_TOOLS = [
         type: 'function',
         function: {
             name: 'export_layer_geojson',
-            description: '导出图层要素（仅 2D）。默认生成 .geojson 文件并触发浏览器下载；mode=inline 时改为在回复中返回文本供分析。',
+            description: '导出 2D / 3D 矢量图层要素（不支持三维模型、3D Tiles 和栅格图层）。默认生成 .geojson 文件并触发浏览器下载；mode=inline 时改为在回复中返回文本供分析。',
             parameters: {
                 type: 'object',
                 properties: {

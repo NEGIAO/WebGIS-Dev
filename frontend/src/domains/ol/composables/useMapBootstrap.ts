@@ -123,6 +123,8 @@ export interface UseMapBootstrapDeps {
     /** 栅格图层 NoData（背景透明）/ 忽略 alpha */
     setUserLayerNodata: (payload: { layerId: string; nodataValue: string | null }) => any;
     toggleUserLayerExtent: (payload: { layerId: string }) => any;
+    resolveUserLayerExtent4326: (payload: { layerId: string }) => any;
+    listExtentSources: () => any;
     removeUserLayer: (layerId: string) => any;
     renameUserLayer: (layerId: string, newName: string) => boolean;
     zoomToUserLayer: (layerId: string) => any;
@@ -202,6 +204,8 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         setUserLayerOpacity,
         setUserLayerNodata,
         toggleUserLayerExtent,
+        resolveUserLayerExtent4326,
+        listExtentSources,
         removeUserLayer,
         renameUserLayer,
         zoomToUserLayer,
@@ -652,6 +656,9 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
             setUserLayerNodata({ layerId, nodataValue }),
         toggleUserLayerExtent: ({ layerId }: { layerId: string }) =>
             toggleUserLayerExtent({ layerId }),
+        resolveUserLayerExtent4326: ({ layerId }: { layerId: string }) =>
+            resolveUserLayerExtent4326({ layerId }),
+        listExtentSources: () => listExtentSources(),
         removeUserLayer: ({ layerId }: { layerId: string }) => removeUserLayer(layerId),
         renameUserLayer: ({ layerId, newName }: { layerId: string; newName: string }) =>
             renameUserLayer(layerId, newName),

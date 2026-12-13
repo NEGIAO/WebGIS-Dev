@@ -59,6 +59,8 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     NODATA: 'set-nodata',
     /** 影像/瓦片边框：计算并切换显示数据外包矩形 */
     RASTER_EXTENT: 'toggle-raster-extent',
+    /** 把边框作为面数据加入图层树（可导出） */
+    EXPORT_EXTENT_LAYER: 'export-extent-layer',
     PROPERTIES: 'properties',
     // 三维数据专属（cesium:* 节点，由 cesiumTocActions 消费）
     SET_HEIGHT: 'set-height',

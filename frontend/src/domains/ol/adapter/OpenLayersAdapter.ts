@@ -22,7 +22,9 @@ export interface OpenLayersAdapterOptions {
     /** 获取底层 OpenLayers Map 实例的惰性求值函数 */
     getMap: () => OlMap | null | undefined;
     /** 可选的底图切换钩子 */
-    onSetBasemap?: (id: string) => Promise<void> | void;
+    onSetBasemap?: (id: string) => Promise<boolean | void> | boolean | void;
+    /** 可选的当前底图读取钩子（供业务面板初始化对齐） */
+    getBasemap?: () => string;
 }
 
 export class OpenLayersAdapter implements IMapEngineAdapter {
@@ -38,7 +40,8 @@ export class OpenLayersAdapter implements IMapEngineAdapter {
     });
 
     private getMapInstance: () => OlMap | null | undefined;
-    private onSetBasemapHook?: (id: string) => Promise<void> | void;
+    private onSetBasemapHook?: (id: string) => Promise<boolean | void> | boolean | void;
+    private getBasemapHook?: () => string;
     private activeTool: ToolType = 'none';
     private eventListeners = new Map<MapEngineEvent, Set<MapEventListener>>();
     private busUnsubscribeList: Array<() => void> = [];
@@ -46,6 +49,7 @@ export class OpenLayersAdapter implements IMapEngineAdapter {
     constructor(options: OpenLayersAdapterOptions) {
         this.getMapInstance = options.getMap;
         this.onSetBasemapHook = options.onSetBasemap;
+        this.getBasemapHook = options.getBasemap;
         this.initBusListeners();
     }
 
@@ -125,8 +129,36 @@ export class OpenLayersAdapter implements IMapEngineAdapter {
 
     async setBasemap(id: string): Promise<void> {
         if (this.onSetBasemapHook) {
-            await this.onSetBasemapHook(id);
+            if (await this.onSetBasemapHook(id) === false) {
+                throw new Error('Basemap switch was not applied');
+            }
         }
+        // 异步期间可能发生其它切换；只广播当前真实状态，避免旧请求覆盖新选择。
+        const actualId = this.getBasemapHook ? this.getBasemap() : id;
+        if (actualId) this.emit('basemap-change', { id: actualId });
+    }
+
+    /**
+     * 读取当前激活底图预设 id（引擎未就绪或未接读取钩子时返回空串）。
+     * 与 `setBasemap` 配对：业务面板初始化时据此对齐，避免默认值反向覆盖地图底图。
+     */
+    getBasemap(): string {
+        try {
+            return String(this.getBasemapHook?.() || '').trim();
+        } catch {
+            return '';
+        }
+    }
+
+    /**
+     * 广播「非适配器来源」的底图切换（图层树 / AI 对话等直接改 selectedLayer 的路径）。
+     *
+     * 存在理由：`setBasemap()` 只覆盖「面板 → 地图」方向；地图侧自行切换时若不发事件，
+     * 订阅 `basemap-change` 的业务面板就会与真实底图脱节。容器在 watch 到
+     * selectedLayer 变化后调用本方法补齐反向通道，避免出现「第三种切换路径不同步」。
+     * @param id 切换后的底图预设 id
+     */
+    notifyExternalBasemapChange(id: string): void {
         this.emit('basemap-change', { id });
     }
 

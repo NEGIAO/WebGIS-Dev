@@ -1,17 +1,18 @@
 import Cesium from 'cesium';
+import type { Cartesian2, Cartesian3, Color, Entity, Viewer } from 'cesium';
 import globeConfig from '../config/planarConfig';
 import { calculateArea } from './planarLine';
 import { translate as t } from '@common/app/useLocale';
 import { kinks, polygon } from '@turf/turf';
 
 export interface PolygonDrawingResult {
-	polygonEntity: Cesium.Entity;
-	lineEntity: Cesium.Entity;
-	pointLast: Cesium.Entity;
-	lineLast: Cesium.Entity;
-	polygonPositions: Cesium.Cartesian3[];
-	pointEntityList: Cesium.Entity[];
-	entityLabelList: Cesium.Entity[];
+	polygonEntity: Entity;
+	lineEntity: Entity;
+	pointLast: Entity;
+	lineLast: Entity;
+	polygonPositions: Cartesian3[];
+	pointEntityList: Entity[];
+	entityLabelList: Entity[];
 	pointTndex?: number;
 }
 
@@ -28,7 +29,7 @@ const KINKS_TIP_ID = 'planar-kinks-tip';
  * @param viewer 当前 Viewer
  * @param visible 是否显示
  */
-function toggleKinksTip(viewer: Cesium.Viewer, visible: boolean): void {
+function toggleKinksTip(viewer: Viewer, visible: boolean): void {
 	const host = (viewer.container as HTMLElement | undefined) ?? document.body;
 	let tip = document.getElementById(KINKS_TIP_ID);
 	if (!visible) {
@@ -66,7 +67,7 @@ function formatEdgeLabel(distanceMeters: number): string {
 /**
  * 创建测区多边形填充材质。
  */
-function createPolygonFillMaterial(alpha: number = POLYGON_FILL_ALPHA): Cesium.Color {
+function createPolygonFillMaterial(alpha: number = POLYGON_FILL_ALPHA): Color {
 	return Cesium.Color.DODGERBLUE.withAlpha(alpha);
 }
 
@@ -331,7 +332,7 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 /**
  * 使用导入坐标恢复可继续拖拽编辑的测区实体。
  */
-export function drawImportedPolygon(viewer: Cesium.Viewer, importedPositions: Cesium.Cartesian3[]): PolygonDrawingResult {
+export function drawImportedPolygon(viewer: Viewer, importedPositions: Cartesian3[]): PolygonDrawingResult {
 	if (importedPositions.length < 3) {
 		throw new Error(t('cesium.module.planarRoute.err.importedPolygonMinVertices'));
 	}
@@ -376,8 +377,8 @@ export function drawImportedPolygon(viewer: Cesium.Viewer, importedPositions: Ce
 		},
 	});
 
-	const pointEntityList: Cesium.Entity[] = [];
-	const entityLabelList: Cesium.Entity[] = [];
+	const pointEntityList: Entity[] = [];
+	const entityLabelList: Entity[] = [];
 	for (let index = 0; index < polygonPositions.length; index++) {
 		const position = polygonPositions[index];
 		const pointEntity = dataSource.entities.add({
@@ -392,7 +393,7 @@ export function drawImportedPolygon(viewer: Cesium.Viewer, importedPositions: Ce
 				disableDepthTestDistance: Number.POSITIVE_INFINITY,
 			},
 		});
-		const editablePoint = pointEntity as Cesium.Entity & { customData?: number };
+		const editablePoint = pointEntity as Entity & { customData?: number };
 		editablePoint.customData = index;
 		pointEntityList.push(pointEntity);
 
@@ -502,7 +503,7 @@ function updatePolygonEdgeLabel(entityObjPolygonObj: any, edgeIndex: number) {
 /**
  * 使用椭球表面距离更新边长标签和标签位置。
  */
-function updateDistanceLabel(labelEntity: any, start: Cesium.Cartesian3, end: Cesium.Cartesian3) {
+function updateDistanceLabel(labelEntity: any, start: Cartesian3, end: Cartesian3) {
 	if (!labelEntity) {
 		return;
 	}
@@ -514,7 +515,7 @@ function updateDistanceLabel(labelEntity: any, start: Cesium.Cartesian3, end: Ce
 /**
  * 计算边的椭球表面距离及地理中点。
  */
-function calculateEdgeMetrics(start: Cesium.Cartesian3, end: Cesium.Cartesian3): { distance: number; middlePosition: Cesium.Cartesian3 } {
+function calculateEdgeMetrics(start: Cartesian3, end: Cartesian3): { distance: number; middlePosition: Cartesian3 } {
 	const startCartographic = Cesium.Cartographic.fromCartesian(start);
 	const endCartographic = Cesium.Cartographic.fromCartesian(end);
 	const geodesic = new Cesium.EllipsoidGeodesic(startCartographic, endCartographic);
@@ -529,7 +530,7 @@ function calculateEdgeMetrics(start: Cesium.Cartesian3, end: Cesium.Cartesian3):
 /**
  * 仅拾取 Cesium 地形表面，避免测区顶点落到 3D Tiles 或无深度区域。
  */
-function pickTerrainPosition(viewer: Cesium.Viewer, windowPosition: Cesium.Cartesian2): Cesium.Cartesian3 | undefined {
+function pickTerrainPosition(viewer: Viewer, windowPosition: Cartesian2): Cartesian3 | undefined {
 	const ray = viewer.camera.getPickRay(windowPosition);
 	if (!ray) {
 		return undefined;

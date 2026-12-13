@@ -186,7 +186,7 @@
                 <span
                     v-if="coordinateGroups.roaming"
                     class="coordinate-display-badge"
-                >漫游</span>
+                >{{ t('cesium.coordHud.roamingBadge') }}</span>
                 <!-- 触屏只显示经纬度+海拔单行；桌面保留位置/姿态/相机海拔三组 -->
                 <span
                     v-if="isTouch"

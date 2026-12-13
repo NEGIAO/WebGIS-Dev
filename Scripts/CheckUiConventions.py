@@ -35,8 +35,6 @@ HEX_EXEMPT_FILES = {
     'assets/theme.css',
     'assets/toc-theme.css',
     'assets/ui-panel-theme.css',
-    'assets/cesium-tool-theme.css',
-    'assets/fontawesome-subset.css',
 }
 
 CONFIRM_RE = re.compile(r'\bwindow\.(?:confirm|alert)\s*\(')

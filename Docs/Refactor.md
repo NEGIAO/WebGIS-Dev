@@ -1,6 +1,8 @@
 # 前端 Ol / Cesium / Common 领域化重构方案与执行计划
 
-> 文档状态：草案 / 待确认  
+> **状态（2026-12-13 对账）**：✅ **主干架构已全部落地**（`frontend/src/domains/{ol,cesium,common}` 已建制并由 `CheckDomainDeps.py` 与 `ESLint` 门禁保护；`src/composables` 已清零，`src/utils` 仅留 `index.ts` 兼容导出）。以下保留原 2026-07-29 草案正文作历史架构演进依据；现行目录与技术边界以 [`Docs/Guide/frontend-structure.md`](Guide/frontend-structure.md) 与 [`Docs/Guide/dev-conventions.md`](Guide/dev-conventions.md) 为准。
+
+> 文档状态：历史草案（主干已实施）  
 > 创建日期：2026-07-29  
 > 任务等级：L3 架构级重构计划  
 > 适用范围：`frontend/src/` 前端目录结构、模块归属、跨引擎边界、后续迁移执行计划  

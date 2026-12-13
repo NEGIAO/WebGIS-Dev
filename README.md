@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.31）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.32）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -195,9 +195,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.32** | 2026-12-13 | 范围来源统一 + 影像往返增强 + 双引擎联动 + 架构/UI 清理与审查修复（合并原 V3.7.32–V3.7.40 批）：① **ExtentPicker 四来源**——框选/当前视图/上传边界文件（GeoJSON/KML/KMZ/SHP）/从图层取范围，二三维对齐且任何来源都绘制选区；「从图层取范围」由选择器经 olMap 自枚举（managedLayerId 口径），修复 provide 转发静默失效与 `tocWired` 原型 getter 模板不可见；影像右键新增「边框加入图层树」（命令分派不再误判 CSV、SidePanel 事件转发补齐）；② **影像坐标往返**——8 个提示词方向预设（点击切换并复制）、PNG 截断回注治理（仅缺 IEND 无损补齐 + 有界 zlib 像素流校验拒绝半张图）、共享目录新增道路提取 GeoTIFF；③ **双引擎联动**——面板底图与地图瓦片双向绑定（getBasemap/setBasemap/外部广播契约），AI 三维 GeoJSON 无头导出保留 billboard 点与内洞/岛；④ **架构与 UI**——Cesium 官方类型替代全量 any、ControlsPanel 迁 common/shell、TOC 拆分上传/样式子组件并保留页签状态、Object.assign 混入清零、Font Awesome/BootCDN 下线改 Lucide/BrandIcon、坐标 HUD 双语；⑤ **文档**——统一符号化与标注系统调研评审稿（待批准）、TODO 归档对账与结构树同步 |
 | **V3.7.31** | 2026-12-13 | 双面板 UI 重构 + 技术债清理 + 属性表 P2-4 + 首屏主包瘦身（合并原 V3.7.31–V3.7.33 批）：① **底图浮层与三维控制台 UI 重构**——`LayerControlPanel` 改深色半透磨砂玻璃 + 搜索与底图选择器通栏一体化白卡（根治底图名截断），底部工具条桌面/移动端同构（`HD` 徽标 + `Globe` 经纬线）；`CesiumToolPanel` 全页签改品牌渐变横幅 + 独立 `.ctp-tabs` 消除主题串扰、场景概览格支持一键跳组、`LilGuiControls` 去双层套框；② **属性表 P2-4 与首屏拆包**——`searchText` 惰性化 + 属性直算签名、列宽 `localStorage` 持久化（50 图层 LRU）、CSV「当前视图 / 全部行」双模式导出；`ol-mapbox-style` 与 4 个非首屏子面板改按需加载，`HomeView` 自 `1,278.02 kB` 降至 `908.74 kB`（gzip `353.31 → 265.27 kB`）；③ **技术债与门禁加固**——清零 Pydantic V2 / `httpx` / `pytest-asyncio` 告警，`CheckConfigRegistry.py` 补齐 `publicRuntime.ts` helper 与 `vite.config.ts` 扫描（`VITE_` 13→25）并补 2 项回归单测；④ **Code Review 收口**——修复同名列宽持久化串用、列宽拖拽中断残留、`overview-tile` 转 `<button>` 后字体未继承；自定义 XYZ/MVT 刷新后默认在 TOC 隐藏；UI 色值基线收紧至 `819` |
 | **V3.7.30** | 2026-12-12 | 遗留收口与全栈加固（合并原 V3.7.30–V3.7.32 批）：① **安全与 CI 门禁**——取消 Dependabot 自动合并并接入 7 项仓库门禁；SMTP 强制 TLS/STARTTLS；接入默认关闭的 Turnstile 人机校验与发码独立 IP 限频；② **影像坐标往返与图层能力**——`GeorefStudio` 新增 1:1 等 6 档宽高比预设、提示词动态注入及高缩放层级空瓦片/占位图自动探测回退；OL 图层树新增栅格边框切换（`toggleUserLayerExtent`）与在线服务子层独立透明度/WMS 样式映射；③ **天地图属性与 OL 增强**——天地图全链路保留原始属性与合并对齐；行政区划跨级搜索与 `lng,lat` 点查；底图/卷帘/在线服务 z-index 带拆离；自定义 XYZ/MVT 刷新后自动恢复 TOC；④ **UI 原语与架构解耦**——新增 `UiEmpty`/`UiMenu`/`UiPopover`/`UiTabs` 并清零全仓原生 `<select>`，修复 `HomeView.vue` 硬编码色值；消除 `common→ol`/`ol→cesium` 跨域依赖并惰性化认证 HTTP 门面 |
-| **V3.7.29** | 2026-12-12 | 栅格背景透明（NoData）+ 坐标回注保留 PNG 透明通道 + 移动端图层面板修复 + 坐标文件自动回填：多波段统一 `normalize: false` + 显式颜色缩放与规格解析器（支持单值/多值/区间，所有数据波段命中才透明）；回注改为 4 波段 RGBA 保留真 alpha 并加 `X-Georef-Alpha-Preserved`；三维同步接回文件 alpha 波段；修复窄屏图层面板溢出、分页对比度及导出后自动回填 `.georef.json` |
 ---
 
 ## 📊 项目数据
@@ -265,6 +265,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.31 · 开发中 · 最后更新 2026-12-13</sub>
+<sub>V3.7.32 · 开发中 · 最后更新 2026-12-13</sub>
 
 </div>

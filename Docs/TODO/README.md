@@ -32,7 +32,12 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
+| [`2026-12-13-unified-symbolization-labeling-plan.md`](2026-12-13-unified-symbolization-labeling-plan.md) | 🟡 待批准 | **OL/Cesium 统一符号化与标注系统** | 代码审计、官方能力矩阵、协议/覆盖与生命周期、Mermaid、P0–P5及验收方案已交付；业务代码未实施，待批准目标架构与 P0–P1 |
 | `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3），所有顺带发现的登记处 | 历史复选框包含已落地未勾选、观察项与重复登记，不能把复选框数量当作有效独立任务；本轮核实见集中收口方案 |
+| [`proxy-ssrf-hardening-plan.md`](proxy-ssrf-hardening-plan.md) | ✅ 已完成 | SSRF 防护历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
+| [`2026-11-28-ogc-standard-map-services-alignment-plan.md`](2026-11-28-ogc-standard-map-services-alignment-plan.md) | ✅ 已完成 | OGC 标准服务对齐历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
+| [`2026-11-28-remove-legacy-basemap-category-group-plan.md`](2026-11-28-remove-legacy-basemap-category-group-plan.md) | ✅ 已完成 | 旧底图分类移除历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
+| `2026-12-13-basemap-panel-bidirectional-binding-plan.md` | 🔵 实施中 | **面板底图选择与地图引擎瓦片双向绑定**（Georef / 下载面板 ↔ OL / Cesium） | V3.7.32 已按方案 A 落地（补 `onSetBasemap` / `getBasemap` / `notifyExternalBasemapChange`，两面板接入双向绑定，10 例契约单测）；待实机验收 2D/3D 与 URL 深链场景 |
 | `2026-12-12-legacy-backlog-closeout-plan.md` | 🔵 实施中 | 遗留盘点集中收口 | 本轮 SMTP、CI、搜索、图层状态与 UI P1/P2 修复及自动化验证完成；外部实机/Worker 验收和 UI P3 分类迁移仍待推进 |
 | `2026-12-12-legacy-todo-followthrough-plan.md` | 🔵 实施中 | 遗留第二批实施与文档对账 | 引擎切换回归、子层透明度、Turnstile、UI令牌与auth加载修复完成；外部验收及逐体贴地限制见方案 |
 | `2026-11-23-agent-tool-expansion-plan.md` | 🔵 实施中 | Agent 工具能力扩展 | V3.7.9 已实现只读/可逆工具与双引擎分发；后续导出/删除已扩展，仍待真实模型多轮实机验收 |
@@ -40,22 +45,13 @@
 | `2026-11-26-ip-city-persistence-plan.md` | 🔵 实施中 | 统一 IP 地理中枢与城市持久化 | V3.7.14 已实施，最终用 M2 惰性消费；剩真实公网 sessions/在线表/缓存验收 |
 | `2026-11-28-online-mirror-session-subset-plan.md` | 🔵 实施中 | **在线镜像表收敛为 sessions 子集**：tracker 候选 + session 指纹双闸，剔除幽灵在线行（V3.7.16 已落地） | P1 已实施；P2（标活前校验 session_sig）待做 |
 | `2026-11-28-no-anonymous-token-plan.md` | 🔵 实施中 | **废除无 token 匿名通道**：所有身份必须持有 sessions 有效 token，仅 `s=1` 前端无感签发（V3.7.16 已落地） | 已实施；应急游客开关待评估 |
-| `2026-11-28-remove-legacy-basemap-category-group-plan.md` | 🔵 实施中 | 移除旧 category/group 字段，统一用 catalogCategory/zBand | 定义层/目录层已落地；保留为历史变更依据，不能按方案开头旧状态重复删除现行字段 |
-| `2026-11-27-basemap-catalog-requirements.md` | 🔵 实施中 | 底图目录重构需求整理 | 阶段 1–4 已落地，现行设计见 Architecture/basemap-catalog-redesign.md；后续界面验收按当前实现 |
 | `guest-identity-governance-plan.md` | 🔵 实施中 | 游客身份治理：require_login fail-closed + 服务端签发游客 token（限频）+ 废随机 uid + 记录 90 天清理（P1-4 三项打包，V3.7.6 已落地） | 实机八步验证待用户（含 HF Secrets 配置 `GUEST_TOKEN_SECRET`） |
 | `2026-11-30-five-level-administrative-divisions-plan.md` | 🔵 实施中 | 五级行政区划扩展 | P1–P4、层级徽标、跨层级搜索与坐标落区 UI 均已实施；公开 Worker 实测 403/1010，待部署/访问与真机验收 |
-| `2026-12-01-layer-geometry-metrics-plan.md` | 🔵 实施中 | 图层几何属性计算（面积/长度） | OL 代码已实施，待浏览器验收；Cesium 只读矢量限制是明确边界，不当作已支持 |
-| `2026-12-08-ui-primitives-plan.md` | 🔵 实施中 | UI 原语层建设 | P0–P2 已实施；本批 P3 数值 z-index 82→0、SVG 61→58、hex 975→841，剩余色值/专用图形需分类，桌面触屏待验收 |
-| `2026-12-08-sidepanel-ui-alignment-plan.md` | 🔵 实施中 | SidePanel 工具面板 UI 对齐 | V3.7.24 代码已实施；桌面/触屏头栏、字段与焦点实机验收待完成 |
-| `2026-12-11-download-backend-restore-enhance-plan.md` | 🔵 实施中 | 瓦片下载回归主后端 + 双模式增强 | V3.7.28 代码已实施；当前 app.py 挂载下载路由，真实图源与登录配额验收待完成；部署策略见本轮集中方案 |
-| `2026-12-11-geotiff-ai-roundtrip-plan.md` | 🔵 实施中 | GeoTIFF ↔ PNG 坐标往返 | 代码已实施；GPU/真实影像、外部编辑、回注及双引擎透明度闭环仍待实机验收 |
-| `2026-11-28-ogc-map-services-complete-plan.md` | 🔵 实施中 | OGC 标准地图服务补齐（WMS/WMTS/MVT/XYZ） | V3.7.17 代码已实施；当前唯一方案，真实服务/子图层与双引擎验收按当前代码 |
-| `2026-11-28-ogc-standard-map-services-alignment-plan.md` | ⏸ 搁置 | 被 complete-plan 取代的 OGC 底稿 | 已被 2026-11-28-ogc-map-services-complete-plan.md 取代；勿按底稿待批准状态施工 |
+| `2026-12-08-ui-primitives-plan.md` | 🔵 实施中 | UI 原语层建设 | P0–P2 已实施；本批 P3 下线 Font Awesome 并收编令牌；当前 z-index 0、SVG 12、hex 761，剩余色值/专用图形需分类，桌面触屏待验收 |
 | `2026-11-08-per-model-terrain-clamp-plan.md` | ⏸ 搁置 | 逐体 3D Tiles / 多模型 GLB 真地形贴合 | 已授权核验；尚无逐体实现，原路线依赖私有 GPU/节点结构，需代表性数据与兼容性/GPU验收后重启 |
 | `account-panel-ui-optimization.md` | 🔵 实施中 | 账号面板 UI 优化 | 代码已于 V3.4.55 实施；仅待本文第 4 节桌面/触屏/全屏实机验收，旧 2/8 计数失效 |
 | `loading-performance-optimization-plan.md` | 🔵 实施中 | 登录页 / 首屏加载性能 | 批次 1+2 与关闭录屏已实施；批次 3 资源/仓库治理建议仍待处理，旧 1/4 计数失效 |
 | `plan-download-async-l2-ttl.md` | 🔵 实施中 | 下载异步任务 + L2 TTL + 账号绑定 | V3.5.13 已实现，V3.7.28 恢复主后端；剩真实图源/账号隔离/TTL 验收，旧 7/5 计数失效 |
-| `proxy-ssrf-hardening-plan.md` | ⏸ 搁置 | 通用代理 SSRF 历史方案 | 通用代理/纠偏路由已移除，S3/S4 原治理对象不再存在；现行下载安全以共享 net_guard、鉴权和配额为准 |
 | `2026-08-20-planar-route-migration-proposal.md` | 🔵 实施中 | 面状航线迁移方案 | V3.5.27 已以无头控制器落地；剩真实地形、KMZ 往返与面板操作验收，不再新增原浮层依赖 |
 | `2026-10-31-turnstile-auth-hardening-plan.md` | 🔵 实施中 | Turnstile 人机校验加固 | 默认 off；发码IP窗口5次/60秒；前后端代码、18 项后端/9 项前端定向回归完成，真实 key/hostname/HF 出网/触屏联调待完成 |
 | `cesium-toolpanel-migration-plan.md` | 🔵 实施中 | CesiumToolPanel 与统一 TOC 能力对账 | 高程/材质/重定位/拉伸已接实际 adapter；无效叠加层控件与死 prop/emit 修复，真实 WebGL 待验收 |
@@ -64,7 +60,6 @@
 | `tencent-building-import-plan.md` | 🔵 实施中 | 腾讯建筑抓取自动入库 | V3.6.11 已落地且扩为多源面板；真实源/取消/自动入库/双引擎 TOC 与 GeoJSON 回环待验收 |
 | `2026-10-25-tileset-large-area-terrain-fit-plan.md` | 🔵 实施中 | 3D Tiles 大范围地形贴合 | P0/P1 已于 V3.6.26 落地；未实现的 P2 由逐体贴地后续方案承接，不再笼统列未施工 |
 | `remote-service-sublayer-independent-layers-plan.md` | 🔵 实施中 | 在线服务子图层独立渲染与透明度 | 保留一服务一记录；WMS/WMTS/ArcGIS 动态子层独立句柄，10 项双引擎回归完成，真实图源待验收 |
-| `plan-download-feature-git-marker.md` | ⏸ 搁置 | 底图下载代码位置标记 | 搁置理由已失效：V3.7.28 起下载域已回归主仓（`domains/tiles/download/`），不再需要「标记代码位置」；本文件仅留作历史追溯 |
 | `2026-10-17-landing-njnu-14-items-plan.md` | 🔵 实施中 | 落地页 14 条借鉴清单 | V3.6.20 已落地主要条目；尚缺完整逐项视觉验收记录，不以旧 Vue 行数推断状态 |
 | `OverPassApiIntegration/` | 🔵 调研 | OverPass API 集成调研目录 | 非方案文件，保留 |
 
@@ -91,8 +86,19 @@
 | `2026-11-28-tile-proxy-architecture-review.md` | V3.7.16 | 架构文档 §3.4 三层代理已落地；`resolveTileUrl` 的 `tileProxyMode` 死参数零残留；临时 `renumber.cjs` 已清理 |
 | `2026-11-01-docs-organization-governance-plan.md` | V3.6.37 | 文档治理（目录按生命周期分层 / TODO 索引 / Force_command 精炼），方案已全量落地 |
 | `2026-11-30-unified-query-source-registration-plan.md` | V3.7.20（原 V3.7.28–V3.7.29） | `common/data-protocol/querySource.ts` 存在；MapContainer 仅 emit `query-result`；旧 `feature-selected`/`service-feature-query` 零残留 |
-| [`2026-11-13-vue-component-refactor-plan.md`](archive/2026-11-13-vue-component-refactor-plan.md) | V3.7.1 | 完成日志明确 72/72 范式化、十个大模块拆分；本轮范式门禁覆盖 76 个组件，原路径保留历史链接转向页 |
+| [`2026-11-13-vue-component-refactor-plan.md`](archive/2026-11-13-vue-component-refactor-plan.md) | V3.7.1 | 完成日志明确 72/72 范式化、十个大模块拆分；本轮范式门禁覆盖 81 个组件，原路径保留历史链接转向页 |
 | [`2026-11-27-agent-capability-registry-plan.md`](archive/2026-11-27-agent-capability-registry-plan.md) | V3.7.16 批次 | 注册表、按需提示词和回归断言已完成，现行 agentCapabilityRegistry.ts 持续使用；原路径保留转向页 |
+| [`2026-11-27-basemap-catalog-requirements.md`](archive/2026-11-27-basemap-catalog-requirements.md) | V3.7.16 | 阶段 1–4 已落地，现行设计见 `Architecture/basemap-catalog-redesign.md`；原路径保留转向页 |
+| [`2026-11-28-remove-legacy-basemap-category-group-plan.md`](archive/2026-11-28-remove-legacy-basemap-category-group-plan.md) | V3.7.16 | 旧 `LayerCategory` / `LayerGroup` / `legacyCategory` / `getLayerCategory` / `getLayerGroup` 零残留（2026-12-13 核验） |
+| [`2026-11-28-ogc-map-services-complete-plan.md`](archive/2026-11-28-ogc-map-services-complete-plan.md) | V3.7.17–V3.7.30 | WMS/WMTS/MVT/XYZ 完整路径与独立子层透明度已落地；真实图源实机验收保留在滚动规划，原路径保留转向页 |
+| [`2026-11-28-ogc-standard-map-services-alignment-plan.md`](archive/2026-11-28-ogc-standard-map-services-alignment-plan.md) | 已取代 | 被 `2026-11-28-ogc-map-services-complete-plan.md` 取代的方案底稿，直接归档 |
+| [`2026-12-01-layer-geometry-metrics-plan.md`](archive/2026-12-01-layer-geometry-metrics-plan.md) | V3.7.21 | OL 面积/长度几何指标已实施（Cesium 只读限制已定界）；原路径保留转向页 |
+| [`2026-12-08-sidepanel-ui-alignment-plan.md`](archive/2026-12-08-sidepanel-ui-alignment-plan.md) | V3.7.24 | SidePanel 工具面板 UI 对齐已实施；原路径保留转向页 |
+| [`2026-12-11-download-backend-restore-enhance-plan.md`](archive/2026-12-11-download-backend-restore-enhance-plan.md) | V3.7.28 | 瓦片下载已回归主后端 `domains/tiles/download/` 并挂载于 `app.py`；真实图源与配额验收保留追踪，原路径保留转向页 |
+| [`2026-12-11-geotiff-ai-roundtrip-plan.md`](archive/2026-12-11-geotiff-ai-roundtrip-plan.md) | V3.7.28–V3.7.30 | GeoTIFF↔PNG 往返、4 波段 alpha 与比例预设已实施；GPU/真实影像验收保留追踪，原路径保留转向页 |
+| [`plan-download-feature-git-marker.md`](archive/plan-download-feature-git-marker.md) | 已作废 | V3.7.28 起下载域已回归主仓，代码位置标记需求失效；原路径保留转向页 |
+| [`proxy-ssrf-hardening-plan.md`](archive/proxy-ssrf-hardening-plan.md) | 已替代 | 通用代理/GCJ 纠偏路由已从后端移除，S3/S4 失去实施对象，直接归档 |
+| [`2026-12-13-l3-architecture-debt-proposals.md`](archive/2026-12-13-l3-architecture-debt-proposals.md) | V3.7.32 | L3-A `cesium.d.ts` 真类型、L3-B `ControlsPanel` 迁至 `common/shell`、L3-C `Object.assign` 清零与 `TOCPanel` 拆分、L3-D 3D `exportLayerGeoJson` 闭环及 `P3-5` D1 定界已全量落地 |
 
 ---
 

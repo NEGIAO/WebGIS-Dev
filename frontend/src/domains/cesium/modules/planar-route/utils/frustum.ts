@@ -4,6 +4,7 @@
  * 原文件名 frustm.ts，重构后更正为 frustum.ts
  */
 import Cesium from 'cesium';
+import type { Model, Viewer } from 'cesium';
 
 /** 是否已挂载 Model 穿地可见补丁（全局仅一次） */
 let airlineModelDepthPatched = false;
@@ -56,7 +57,7 @@ function disableModelDepthTestOnCommands(commandList: any[], start: number, end:
 
 /**
  * 判断是否为航线编辑需穿地可见的 Model（无人机 / 航点云台）
- * @param model Cesium.Model
+ * @param model Model
  */
 function isAirlineAlwaysVisibleModel(model: any): boolean {
 	if (!model) return false;
@@ -66,7 +67,7 @@ function isAirlineAlwaysVisibleModel(model: any): boolean {
 }
 
 /**
- * 挂载一次 Model.update 补丁：无人机与航点云台穿地可见
+ * 挂载一次 Cesium.Model.update 补丁：无人机与航点云台穿地可见
  */
 export function ensureAirlineModelDepthPatch() {
 	if (airlineModelDepthPatched) return;
@@ -87,7 +88,7 @@ export function ensureAirlineModelDepthPatch() {
  * 标记无人机 Model 穿地始终可见
  * @param model 无人机 glTF 模型
  */
-export function markModelAlwaysVisible(model: Cesium.Model) {
+export function markModelAlwaysVisible(model: Model) {
 	if (!model) return;
 	(model as any)._airlineAlwaysVisible = true;
 	ensureAirlineModelDepthPatch();
@@ -114,7 +115,7 @@ export class CreateFrustum {
 	flyModelLoading: Promise<void> | null = null;
 	/** 飞行模型加载令牌，clear 时递增以丢弃过期加载结果 */
 	flyModelLoadToken = 0;
-	viewer: Cesium.Viewer;
+	viewer: Viewer;
 	flyToGroundLine: any;
 	flyPoint: any;
 	isAddModel: boolean = true;

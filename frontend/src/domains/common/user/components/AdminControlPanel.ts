@@ -41,8 +41,28 @@ export default defineComponent({
 	props: propDefine,
 	emits: [],
 	setup(props, ctx): AdminPanelBindings {
-		// 注入成员由构造函数中的 Object.assign 挂载；断言仅补齐静态类型，运行时对象不变
-		return new Instance(props, ctx) as AdminPanelBindings;
+		const inst = new Instance(props, ctx);
+		return {
+			...inst.table,
+			...inst.settings,
+			getRowKey: inst.getRowKey,
+			skColWidths: inst.skColWidths,
+			sortIcon: inst.sortIcon,
+			basemapSelectOptions: inst.basemapSelectOptions,
+			envSummary: inst.envSummary,
+			activeTab: inst.activeTab,
+			tabs: inst.tabs,
+			tabsNavRef: inst.tabsNavRef,
+			t: inst.t,
+			table: inst.table,
+			settings: inst.settings,
+			selectTab: inst.selectTab,
+			onTabsNavDragStart: inst.onTabsNavDragStart,
+			onTabsNavDragMove: inst.onTabsNavDragMove,
+			onTabsNavDragEnd: inst.onTabsNavDragEnd,
+			onTabsNavClickCapture: inst.onTabsNavClickCapture,
+			scrollTabIntoView: inst.scrollTabIntoView,
+		} as AdminPanelBindings;
 	},
 });
 
@@ -65,8 +85,8 @@ export class Instance {
 	 * （模板内的三元表达式无法通过实例类型检查）。
 	 */
 	public sortIcon = (columnName: string) => {
-		const sortKey = (this as any).dbSortKey?.value ?? '';
-		const sortDir = (this as any).dbSortDir?.value ?? 'desc';
+		const sortKey = this.table.dbSortKey.value ?? '';
+		const sortDir = this.table.dbSortDir.value ?? 'desc';
 		if (sortKey !== columnName) return ArrowUpDown;
 		return sortDir === 'asc' ? ArrowUp : ArrowDown;
 	};
@@ -81,10 +101,9 @@ export class Instance {
 
 	/**
 	 * 环境密钥配置概况（已配置 / 总数）：供概览页标题右侧摘要展示。
-	 * overview 由构造函数 Object.assign 注入，computed 惰性求值时已就绪。
 	 */
 	public envSummary = computed(() => {
-		const status = ((this as any).overview?.value?.l3_env_status || {}) as Record<string, unknown>;
+		const status = (this.settings.overview.value?.l3_env_status || {}) as Record<string, unknown>;
 		const labels = Object.keys(status);
 		return { total: labels.length, configured: labels.filter((label) => Boolean(status[label])).length };
 	});
@@ -106,8 +125,10 @@ export class Instance {
 	private scrollStartLeft = 0;
 	private readonly DRAG_MOVE_THRESHOLD = 10;
 
-	// ── 由 composable 注入 ──
+	// ── 由 composable 注入（显式强类型子对象，消除 Object.assign 混入） ──
 	private message: ReturnType<typeof useMessage>;
+	public readonly table: ReturnType<typeof useAdminTable>;
+	public readonly settings: ReturnType<typeof useAdminSettings>;
 	public t!: (key: string, params?: Record<string, any>) => string;
 
 	constructor(
@@ -120,16 +141,13 @@ export class Instance {
 
 		// settings 与 table 存在回调依赖（新增/删除后刷新概览），用可变持有者打破循环
 		const holder: { settings?: ReturnType<typeof useAdminSettings> } = {};
-		const table = useAdminTable({
+		this.table = useAdminTable({
 			message: this.message as any,
 			t,
 			onMutated: () => holder.settings?.loadOverview(),
 		});
-		const settings = useAdminSettings({ message: this.message as any, t });
-		holder.settings = settings;
-
-		// 把两个能力层的公开成员平铺到实例，保证模板变量名与重构前完全一致
-		Object.assign(this, table, settings);
+		this.settings = useAdminSettings({ message: this.message as any, t });
+		holder.settings = this.settings;
 
 		this.init();
 	}
@@ -137,15 +155,14 @@ export class Instance {
 	/** 生命周期集中注册 */
 	private init() {
 		onMounted(async () => {
-			const self = this as any;
-			await self.loadOverview();
-			await self.loadTables();
-			await self.loadRows();
-			await self.loadAgentConfig();
-			await self.loadDefaultBasemapIndex();
-			await self.loadDownloadTtl();
-			await self.loadAgentTokensPerUnit();
-			await self.loadProxyRateLimit();
+			await this.settings.loadOverview();
+			await this.table.loadTables();
+			await this.table.loadRows();
+			await this.settings.loadAgentConfig();
+			await this.settings.loadDefaultBasemapIndex();
+			await this.settings.loadDownloadTtl();
+			await this.settings.loadAgentTokensPerUnit();
+			await this.settings.loadProxyRateLimit();
 		});
 	}
 

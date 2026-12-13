@@ -1,4 +1,5 @@
 import Cesium from 'cesium';
+import type { Cartesian3 } from 'cesium';
 import { translate as t } from '@common/app/useLocale';
 import { CaptureRange, ExportRouteData, ExportWaypoint, PlanarKmzExportOptions, PlanarKmzRoute } from './types';
 
@@ -41,7 +42,7 @@ export function validateExportOptions(options: PlanarKmzExportOptions): void {
 export function createExportRouteData(route: PlanarKmzRoute, options: PlanarKmzExportOptions): ExportRouteData {
 	const waypoints: ExportWaypoint[] = [];
 	const captureRangeMap = new Map<number, CaptureRange>();
-	let previousPosition: Cesium.Cartesian3 | null = null;
+	let previousPosition: Cartesian3 | null = null;
 	let distance = 0;
 
 	for (let segmentIndex = 0; segmentIndex < route.segments.length; segmentIndex++) {
@@ -101,7 +102,7 @@ export function createExportRouteData(route: PlanarKmzRoute, options: PlanarKmzE
 /**
  * 将 Cesium 世界坐标转换为 WPML 使用的经纬度和椭球高度。
  */
-export function toExportWaypoint(position: Cesium.Cartesian3): ExportWaypoint {
+export function toExportWaypoint(position: Cartesian3): ExportWaypoint {
 	const cartographic = Cesium.Cartographic.fromCartesian(position);
 	if (!cartographic) {
 		throw new Error(t('cesium.module.planarRoute.err.waypointTransformFailed'));
@@ -117,7 +118,7 @@ export function toExportWaypoint(position: Cesium.Cartesian3): ExportWaypoint {
 /**
  * 将执行航点转换为符合当前执行高度模式的 WPML 高度。
  */
-export function toRouteExportWaypoint(position: Cesium.Cartesian3, options: PlanarKmzExportOptions): ExportWaypoint {
+export function toRouteExportWaypoint(position: Cartesian3, options: PlanarKmzExportOptions): ExportWaypoint {
 	const waypoint = toExportWaypoint(position);
 	if (options.heightType === 2) {
 		// 页面中的相对起飞点高度就是任务高度参数，不能用可能受地形采样误差影响的椭球高差反推。
@@ -131,7 +132,7 @@ export function toRouteExportWaypoint(position: Cesium.Cartesian3, options: Plan
 /**
  * 去除测区连续重复点和重复闭环点，并统一为司空样例使用的顺时针顺序。
  */
-export function getNormalizedPolygonPositions(positions: Cesium.Cartesian3[]): ExportWaypoint[] {
+export function getNormalizedPolygonPositions(positions: Cartesian3[]): ExportWaypoint[] {
 	const polygon: ExportWaypoint[] = [];
 	for (let positionIndex = 0; positionIndex < positions.length; positionIndex++) {
 		const point = toExportWaypoint(positions[positionIndex]);

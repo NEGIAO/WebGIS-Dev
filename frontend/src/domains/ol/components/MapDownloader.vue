@@ -14,7 +14,7 @@
                     :title="t('mapDownload.backToLayers')"
                     @click="emit('close')"
                 >
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                    <ChevronLeft :size="14" aria-hidden="true" />
                     {{ t('mapDownload.back') }}
                 </button>
             </div>
@@ -35,7 +35,7 @@
                                 {{ statusText }}
                             </span>
                             <span v-if="store.basemapName" class="chip" :title="store.basemapName">
-                                <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                                <ImageIcon :size="12" aria-hidden="true" />
                                 <span class="chip-text">{{ store.basemapName }}</span>
                             </span>
                             <button
@@ -46,7 +46,7 @@
                                 @click="copyTaskId(store.taskId)"
                             >
                                 <span class="chip-text">{{ t('mapDownload.taskIdShort', { id: shortTaskId }) }}</span>
-                                <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                                <Copy :size="12" aria-hidden="true" />
                             </button>
                             <span class="dock-percent">{{ progressLabel }}</span>
                         </div>
@@ -81,7 +81,7 @@
                     </template>
 
                     <p v-if="displayLastError" class="dock-error">
-                        <svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+                        <AlertCircle :size="13" aria-hidden="true" />
                         <span>{{ displayLastError }}</span>
                     </p>
 
@@ -125,7 +125,7 @@
                     <div class="surface">
                         <div class="field">
                             <label class="field-label" for="md-preset">{{ t('mapDownload.basemapSource') }}</label>
-                            <ThemedSelect id="md-preset" v-model="selectedPreset" class="form-select" :options="tilePresets.map((preset: any) => ({ value: preset.id, label: preset.label, disabled: !preset.downloadable }))" searchable />
+                            <ThemedSelect id="md-preset" :model-value="selectedPreset" class="form-select" :options="tilePresets.map((preset: any) => ({ value: preset.id, label: preset.label, disabled: !preset.downloadable }))" searchable @update:model-value="onPresetChange" />
                             <p v-if="activePresetHint" class="field-hint warning">{{ activePresetHint }}</p>
                         </div>
 
@@ -174,6 +174,7 @@
                     <div class="surface">
                         <ExtentPicker
                             :show-overlay="true"
+                            :current-view-aspect-ratio="null"
                             @extent-change="applyExtentFromPicker"
                             @extent-clear="handleClearExtent"
                         />
@@ -315,13 +316,13 @@
                 <section class="step">
                     <div class="step-head">
                         <span class="step-badge is-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                            <SearchIcon :size="12" :stroke-width="2.2" aria-hidden="true" />
                         </span>
                         <h3 class="step-title">{{ t('mapDownload.taskLookup') }}</h3>
                     </div>
                     <div class="join-bar">
                         <span class="join-lead" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                            <SearchIcon :size="13" aria-hidden="true" />
                         </span>
                         <input
                             v-model.trim="lookupTaskId"
@@ -374,7 +375,7 @@
                     @click="handleSubmit"
                 >
                     <span v-if="store.isSubmitting" class="spinner"></span>
-                    <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+                    <Download v-else :size="14" :stroke-width="2.2" aria-hidden="true" />
                     {{ store.isSubmitting ? t('mapDownload.submitting') : t('mapDownload.startDownload') }}
                 </button>
             </div>

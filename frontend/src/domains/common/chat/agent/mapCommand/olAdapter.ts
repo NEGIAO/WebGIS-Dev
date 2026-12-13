@@ -9,16 +9,14 @@ import type Map from 'ol/Map';
 import { fromLonLat } from 'ol/proj';
 import { getAgentBasemapPresetLabel } from '../agentMapPresets';
 import {
+    buildExportGeoJsonCommandResult,
     captureOlState,
-    countGeoJsonFeatures,
     DEFAULT_TRANSITION_DURATION_MS,
-    downloadTextFile,
     getTransitionError,
     normalizeLayerIdArg,
     parseFiniteNumber,
     runOlViewTransition,
     toMapCommandResult,
-    truncateGeoJsonFeatures,
     validateBasemapArg,
     validateBbox,
     validateLngLat,
@@ -414,64 +412,7 @@ export function createOlMapCommandAdapter({
         }
 
         const layerName = String(raw?.name || id);
-        const wantInline = mode === 'inline';
-
-        if (!wantInline) {
-            const total = countGeoJsonFeatures(text);
-            const file = downloadTextFile(`${layerName}.geojson`, text, 'application/geo+json');
-            if (file.success) {
-                return {
-                    success: true,
-                    code: 'OK',
-                    layerId: id,
-                    layerName,
-                    featureCount: total,
-                    downloaded: true,
-                    filename: file.filename,
-                    message: `已导出图层「${layerName}」的 ${total} 个要素，文件名 ${file.filename}，已触发浏览器下载（若未出现，请检查浏览器是否拦截了本站下载）`,
-                };
-            }
-
-            // V3.7.16：download 模式的唯一交付方式是浏览器下载。过去这里返回
-            // success=true + 内联 GeoJSON，模型会据此总结「返回完整文本（未截断）」，
-            // 用户却等不到下载任务——属于把失败伪装成成功。现在明确失败并给出处置指引，
-            // 同时保留文本载荷供人工排查，但绝不声称导出已完成。
-            const fallback = truncateGeoJsonFeatures(text, 500);
-            return {
-                success: false,
-                code: 'DOWNLOAD_BLOCKED',
-                layerId: id,
-                layerName,
-                featureCount: fallback.total,
-                returnedFeatures: fallback.kept,
-                truncated: fallback.truncated,
-                downloaded: false,
-                geojson: fallback.text,
-                message: `${file.message || '浏览器下载被拦截'}。export 的 download 模式必须触发浏览器下载任务；请允许本站下载后重试。若确实只想在对话里看文本，请明确说「在回复中显示 GeoJSON 文本」并使用 mode=inline。`,
-            };
-        }
-
-        const cap = Number.isFinite(Number(limit)) ? Math.max(1, Math.min(2000, Number(limit))) : 500;
-        const sliced = truncateGeoJsonFeatures(text, cap);
-        if (!sliced.text) {
-            return {
-                success: false,
-                code: 'LAYER_EXPORT_PARSE_FAILED',
-                message: `Layer "${id}" export could not be parsed as GeoJSON`,
-                layerId: id,
-            };
-        }
-
-        return {
-            success: true,
-            code: sliced.truncated ? 'OK_TRUNCATED' : 'OK',
-            layerId: id,
-            layerName,
-            featureCount: sliced.total,
-            returnedFeatures: sliced.kept,
-            truncated: sliced.truncated,
-            geojson: sliced.text,
-        };
+        return buildExportGeoJsonCommandResult({ id, text, layerName, limit, mode });
     }
 
     /**

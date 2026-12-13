@@ -17,6 +17,9 @@ import {
     olZoomToCesiumHeight,
 } from '@common/utils/viewScale';
 import { encodeCesiumPoseState } from '@common/url-state/crypto';
+import { useLayerStore } from '@ol/stores/useLayerStore';
+import { buildExtentSourcesFromMap } from '@common/data-import/utils/extentFromLayers';
+import { registerExtentSourceReader } from '@common/data-import/utils/extentSourceRegistry';
 import { DEFAULT_OL_ZOOM } from '@common/url-state/urlConstants';
 import {
     readQueryValue as readQueryFromSnapshot,
@@ -100,6 +103,37 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
 
     const olMap = computed(() => mapContainerRef.value?.mapInstance ?? null);
     provide('olMap', olMap);
+
+    // 供任意面板的 ExtentPicker 复用「从图层树取范围」：面板在 common 域读不到 ol store，
+    // 故在此（app 层）注入**读取函数**而非缓存列表——选择器在「点击展开」时实时调用，
+    // 天然反映图层增删改，不会因为 computed 缓存或 setup 时序拿到空数组。
+    // 直接从地图图层枚举（同步、无中间链路）：凡是带 managedLayerId 的图层即 TOC 用户图层，
+    // 矢量/栅格/绘制产物都覆盖。显示名从 layer store 取，取不到回退图层自身属性。
+    const readExtentSources = () => {
+        const map = mapContainerRef.value?.mapInstance ?? null;
+        let nameById = new Map<string, string>();
+        try {
+            const store = useLayerStore();
+            nameById = new Map(
+                (Array.isArray(store.userLayers) ? store.userLayers : [])
+                    .map((item: any) => [String(item?.id || ''), String(item?.name || '')] as [string, string])
+                    .filter(([id, name]) => id && name),
+            );
+        } catch {
+            // 无 Pinia（测试/预渲染）时退化为图层自身属性
+        }
+        const sources = buildExtentSourcesFromMap(map, (id) => nameById.get(id));
+        if (!sources.length) {
+            console.warn('[extent] 未读到可选图层', {
+                mapLayers: map?.getLayers?.().getArray?.()?.length ?? 0,
+            });
+        }
+        return sources;
+    };
+    provide('extentTocSources', readExtentSources);
+    // 同时注册到模块级注册表：provide/inject 在部分挂载方式下会静默失效，
+    // 注册表是 ESM 单例，不受组件树影响，作为可靠兜底。
+    registerExtentSourceReader(readExtentSources);
 
     function waitForOlMapIdle(
         map: any,
@@ -675,6 +709,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         setLayerOpacity: (id: string, opacity: number) => cesiumLayersStore.setOpacity(id, opacity),
         zoomToLayer: (id: string) => cesiumLayersStore.flyTo(id),
         soloLayer: (id: string) => cesiumLayersStore.solo(id),
+        exportLayerGeoJson: (id: string) => cesiumLayersStore.exportGeoJsonText(id),
         removeLayer: (id: string) => cesiumLayersStore.remove(id),
     });
 

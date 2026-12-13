@@ -12,12 +12,11 @@ frontend/src/
 ├── App.vue
 ├── App.ts  # 根组件实例层（全局壳组件挂载）
 ├── cesium-shim.ts  # Cesium ESM 垫片（CDN window.Cesium 桥接）
-├── cesium.d.ts  # Cesium CDN 模块类型声明（桥接 TypeScript 与 CDN 全局 window.Cesium）
+├── cesium.d.ts  # Cesium 官方 TypeScript 类型桥接（Source/Cesium.d.ts）与 shim 扩展声明（cesiumReady / ensureCesiumLoaded 等）
 ├── main.ts  # 应用入口（挂载 Router/Pinia）
 ├── vue-shims.d.ts  # .vue 单文件组件模块声明（.ts 动态 import .vue 组件时使用）
 ├── shims-modules.d.ts  # 第三方无类型声明模块补充（echarts 等）
 ├── api/
-│   ├── backend.ts  # ⚠️ DEPRECATED 转发壳（删除后 api/backend 自动解析目录 index，待 git rm）
 │   ├── blobError.ts  # blob/JSON 错误体解析（后端文案还原；主站 client 与下载节点共用）
 │   ├── download.ts  # 底图下载任务 API
 │   ├── georef.ts  # 坐标往返 API（estimate / export PNG / restore GeoTIFF，不扣下载配额）
@@ -80,9 +79,6 @@ frontend/src/
 │       ├── useViewTransitionNavigation.ts  # 跨页形变跳转：包 `document.startViewTransition` → `router.push` → `nextTick`（懒加载页必须等挂载，否则新快照是空白）；不支持 / reduced-motion / skip() 时降级为普通跳转
 │       └── useRoutePrefetch.ts  # 注册页资源预取：落地页空闲时预取 `RegisterView` chunk、入口 pointerenter/focusin/touchstart 上补会话校验，并向过渡层暴露 `isRegisterRouteReady()`；解决的问题是「过渡回调里等 chunk / `/api/auth/me` 会冻结旧快照」导致的首次点击卡顿
 ├── assets/
-│   ├── cesium-tool-theme.css
-│   ├── fontawesome-subset.css  # FA 最小图标样式（50 个在用图标 + 基础布局 + fa-spin，3.6KB；
-│   │   # 由 scripts/subset-fontawesome.py 生成，替代官方 102KB all.min.css，勿手改）
 │   ├── logo.svg
 │   ├── skeleton.css  # 骨架屏基元（.sk 底色/扫光 + 形态与宽度修饰符 + sk-stack/sk-card/sk-table 组合容器；颜色走 --shadow-rgb 随主题切换，prefers-reduced-motion 下降级为静态灰块）
 │   ├── theme.css  # 全局主题令牌（含自托管思源宋体 @font-face + box-sizing 重置 + 移动端基线）
@@ -390,7 +386,7 @@ frontend/src/
 │   │   │   └── useDrawMeasureStore.ts  # 3D 绘制/测量面板↔引擎共享状态（measureOptions/style/activeType/drawing/lastResult/records；只存可序列化数据，禁止 Cartesian3/Entity 入店）
 │   │   ├── utils/
 │   │   │   ├── browserIo.ts  # 浏览器侧文本剪贴与文件落盘（copyTextToClipboard 含非安全上下文 textarea 兜底 / downloadTextFile / sanitizeFileName；绘制面板与 TOC 坐标导出共用）
-│   │   │   ├── cesiumLayerSerialization.ts  # Cesium 实体 → 坐标序列化（TS：LayerShape/SerializeMeta/SerializedExport/PropertyTable；point/polyline/polygon/rectangle 反解，动态属性按当前时刻取值；输出 GeoJSON FeatureCollection / CSV / TXT / KML 2.2，并提取属性表数据供 TOC「复制坐标」「导出坐标」「属性表」使用）
+│   │   │   ├── cesiumLayerSerialization.ts  # billboard 点、多层内洞/岛保真导出； Cesium 实体 → 坐标序列化（TS：LayerShape/SerializeMeta/SerializedExport/PropertyTable；point/polyline/polygon/rectangle 反解，动态属性按当前时刻取值；输出 GeoJSON FeatureCollection / CSV / TXT / KML 2.2，并提取属性表数据供 TOC「复制坐标」「导出坐标」「属性表」使用）
 │   │   │   ├── drawGeometry.ts  # 绘制/测量纯几何（面积/周长/矩形跨度/圆环/方位角/重心/地面距离；零 Cesium 依赖，便于 tsc 与单测）
 │   │   │   └── echartsFxRuntime.ts  # Cesium 图表运行时
 │   │   └── vendors/
@@ -678,6 +674,11 @@ frontend/src/
 │   │   │   ├── utils/
 │   │   │   │   ├── basemapTemplate.ts  # 通用底图模板解析（下载面板与坐标往返面板共用）
 │   │   │   │   ├── georefAspectRatio.ts  # 坐标往返导出框选宽高比预设与 EPSG:3857 几何换算纯函数
+│   │   │   │   ├── extentFromFile.ts  # 矢量文件→4326 包围盒纯函数（GeoJSON/KML/KMZ/SHP，范围选择共享来源）
+│   │   │   │   ├── extentMetrics.ts  # 范围度量纯函数（跨度/近似 km/比例缩略框，二三维选择器共用）
+│   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
+│   │   │   │   ├── extentFromLayers.ts  # 从地图图层枚举范围候选（managedLayerId 口径，选择器自行调用）
+│   │   │   │   ├── georefPromptPresets.ts  # 坐标往返「提示词方向」预设清单（超分/道路/建筑/水体/植被/地类/风格化/地形晕渲）
 │   │   │   │   └── georefTransfer.ts  # 坐标往返字节/元数据/文件名纯函数
 │   │   │   └── stores/
 │   │   │       └── useDownloadStore.ts  # 下载任务状态
@@ -716,8 +717,12 @@ frontend/src/
 │   │   │   │   ├── LayerPropertiesDialog.ts  # 图层属性弹窗实例层（元数据、坐标系与范围信息展示）
 │   │   │   │   ├── SharedResourceTreeItem.vue  # 共享资源树节点
 │   │   │   │   ├── SharedResourceTreeItem.ts  # 共享资源树节点实例层（目录递归展开与一键加载）
-│   │   │   │   ├── TOCPanel.vue  # TOC 宿主面板（仅模板与样式；逻辑见 TOCPanel.ts）
-│   │   │   │   ├── TOCPanel.ts  # TOC 实例层（页签/样式应用/属性表打开/生命周期编排）
+│   │   │   │   ├── TOCPanel.vue  # TOC 宿主面板（页签外壳 + 图层树 + 绘制/地理编码；样式与上传/共享资源已拆出）
+│   │   │   │   ├── TOCPanel.ts  # TOC 实例层（显式赋值 geocoding / dispatcher，零 Object.assign；生命周期与动作编排）
+│   │   │   │   ├── TOCStyleTab.vue  # TOC 样式编辑页签视图
+│   │   │   │   ├── TOCStyleTab.ts  # TOC 样式编辑页签实例层（色卡模板/填充描边/透明度线宽与三路样式分发）
+│   │   │   │   ├── TOCUploadAndSharedSection.vue  # TOC 上传区与共享资源卡片视图
+│   │   │   │   ├── TOCUploadAndSharedSection.ts  # TOC 上传与共享资源实例层（拖拽上传/CRS预设/进度/目录扫描）
 │   │   │   │   ├── TOCTreeItem.vue  # 递归树节点
 │   │   │   │   └── TOCTreeItem.ts  # 节点实例层（展开态/多选/可见性/右键菜单定位/重命名）
 │   │   │   ├── menu/
@@ -752,6 +757,8 @@ frontend/src/
 │   │   │   ├── mapCommandBus.ts  # 统一地图命令总线（发布/订阅解耦）
 │   │   │   └── useMapEngineAdapter.ts  # 适配器注册中心与响应式组合式函数
 │   │   ├── shell/
+│   │   │   ├── ControlsPanel.vue  # 侧栏导航外壳（engine 无关：2D/3D 子面板全部经 domainPanelRegistry 注入，卷帘状态走 swipeEnabled/disable-basemap-swipe 契约）
+│   │   │   ├── ControlsPanel.ts  # 控制面板实例层（菜单分发/子面板互斥/卷帘配置，无 @ol 直连）
 │   │   │   ├── domainPanelRegistry.ts  # 跨域异步面板注册表（由 app/HomeView 组合根注入 loader，消除 common→ol 与 ol→cesium 反向依赖）
 │   │   │   ├── GlobalLoading.vue  # 全局 Loading 遮罩
 │   │   │   ├── GlobalLoading.ts  # 全局 Loading 遮罩实例层（进度文案与显隐动画过渡）
@@ -773,6 +780,8 @@ frontend/src/
 │   │   │   └── runtimeMapTokens.ts  # 运行时地图 token 池（纯基础设施，仅依赖 @/api/backend，自 ol 域迁入）
 │   │   ├── ui/  # UI 原语层：弹层行为与跨组件控件（不引入第三方组件库）
 │   │   │   ├── index.ts  # 原语层出口（loading / confirm；跨组件弹层行为统一从这里取）
+│   │   │   ├── BrandIcon.ts  # 品牌图标（Google / GitHub / Vue / Docker）逻辑与静态 SVGs
+│   │   │   ├── BrandIcon.vue  # 品牌图标视图组件（替代 Font Awesome 品牌图标与 BootCDN 依赖）
 │   │   │   ├── loading.ts  # 全局 loading 控制（文案由调用方 t('loading.*')）
 │   │   │   ├── confirm.ts  # 统一确认服务（Promise API + 模块级单例；替代 window.confirm 与各处自绘弹窗）
 │   │   │   ├── UiDialog.ts  # 对话框原语逻辑层（焦点陷阱 / 滚动锁 / Esc / 焦点归还；open 驱动三个 ui hook）
@@ -914,8 +923,6 @@ frontend/src/
 │       │   ├── AdministrativeDivisionTreeNode.vue
 │       │   ├── AdministrativeDivisionTreeNode.ts  # 行政区划树节点实例层（递归展开、层级徽标与双击聚焦）
 │       │   ├── administrativeDivisionSearch.ts  # 行政区划跨级搜索防抖调度器（AbortController 中止过期请求 + lng,lat 坐标解析）
-│       │   ├── ControlsPanel.vue  # 侧栏 shell（新增 engine prop：3D 时绘制/测量子面板切换为 CesiumDrawMeasurePanel，2D 保持 OL DrawPanel/MeasurePanel；cesium-draw-action 动作上抛 HomeView）
-│       │   ├── ControlsPanel.ts  # 控制面板实例层（菜单分发/子面板互斥/卷帘配置）
 │       │   ├── DrawPanel.vue
 │       │   ├── DrawPanel.ts  # 2D 绘制面板实例层（几何类型选择、样式联动与撤销清空）
 │       │   ├── LogMonitor.vue
@@ -1095,6 +1102,10 @@ frontend/src/
     └── tiffWorker.ts  # TIF 解码 Worker（TS 类型化消息协议 + Transferable 契约）
 ```
 
-> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[subset-fontawesome.py](../../frontend/scripts/subset-fontawesome.py)：扫描源码在用 fa-* 图标并生成 `src/assets/fontawesome-subset.css`，`npm run fonts:subset` 调用，`--check` 校验产物，字体本身走 BootCDN 不生成；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验；[reset-vite-cache.mjs](../../frontend/scripts/reset-vite-cache.mjs)：清 `node_modules/.vite` 后 `vite --force` 启动，用于源文件重命名后的旧模块图残留），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`frontend/tests/raster/` 存放栅格渲染与 NoData 单测（`rasterNodataStyle.test.ts`：NoData 规格解析/命中判定/数据类型值域/单波段色带掩膜/多波段表达式；`cesiumRasterAlpha.test.ts`：三维 alpha 波段读取与 NoData 掩膜、`setNoData` 元数据回写契约）；`frontend/tests/agent-config/` 存放流式模式相关单测（`streamPolicy.test.ts`：四态两层解析——default 继承管理员 / 显式覆盖 / 端点判定；`adminAgentConfigPayload.test.ts`：`apiAdminUpdateAgentConfig` 载荷白名单回归——`stream_mode` 必须转发并归一、未提供不凭空出现、未知字段仍丢弃、旧 `stream` 兼容）；`npm test` 由 Vitest 执行。
+> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验；[reset-vite-cache.mjs](../../frontend/scripts/reset-vite-cache.mjs)：清 `node_modules/.vite` 后 `vite --force` 启动，用于源文件重命名后的旧模块图残留），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`frontend/tests/raster/` 存放栅格渲染与 NoData 单测（`rasterNodataStyle.test.ts`：NoData 规格解析/命中判定/数据类型值域/单波段色带掩膜/多波段表达式；`cesiumRasterAlpha.test.ts`：三维 alpha 波段读取与 NoData 掩膜、`setNoData` 元数据回写契约）；`frontend/tests/agent-config/` 存放流式模式相关单测（`streamPolicy.test.ts`：四态两层解析——default 继承管理员 / 显式覆盖 / 端点判定；`adminAgentConfigPayload.test.ts`：`apiAdminUpdateAgentConfig` 载荷白名单回归——`stream_mode` 必须转发并归一、未提供不凭空出现、未知字段仍丢弃、旧 `stream` 兼容）；`npm test` 由 Vitest 执行。
 
-本批测试：frontend/tests/auth/turnstile.test.ts（挑战生命周期与载荷）、authLazyBoundary.test.ts（认证门面无 HTTP 初始化副作用、并发加载与错误透传）；frontend/tests/ogc/remoteSublayerRendering.test.ts（双引擎子层请求/透明度/顺序/删除）；frontend/tests/url-state/homeEngineSwitch.test.ts（真实切换编排与输入选择）；frontend/tests/ui/uiPrimitives.test.ts 补全屏、模态、弹层与 toast 的层级契约。
+本批测试：frontend/tests/auth/turnstile.test.ts（挑战生命周期与载荷）、authLazyBoundary.test.ts（认证门面无 HTTP 初始化副作用、并发加载与错误透传）；frontend/tests/ogc/remoteSublayerRendering.test.ts（双引擎子层请求/透明度/顺序/删除）；frontend/tests/url-state/homeEngineSwitch.test.ts（真实切换编排与输入选择）；frontend/tests/ui/uiPrimitives.test.ts 补全屏、模态、弹层与 toast 的层级契约；frontend/tests/cesium/exportLayerGeoJson.test.ts（V3.7.32 3D 无头 GeoJSON 导出闭环与不支持类型守卫）。
+
+本批新增/增强回归：`frontend/tests/basemap/basemapAdapterBinding.test.ts`（两引擎切换与失败结果）；`frontend/tests/georef/georefPromptPresets.test.ts`（8 个方向双语键与占位符）；`frontend/tests/cesium/exportLayerGeoJson.test.ts`（billboard 点、内洞/岛与非法几何）；`frontend/tests/layer-tree/tocTabState.test.ts`（真实 Vue 模板页签往返保留 CRS、扫描结果和样式，下载页仍按原生命周期卸载）；`frontend/tests/layer-tree/tocExtentCommand.test.ts`（TOC 导出类命令分派与 SidePanel 事件转发回归：`export-extent-layer` 不被误判为 CSV、真实 CSV 命令仍正确、子菜单容器空事件、未知 `export-*` 不兜底；SidePanel emits 契约声明与模板向上转发）。
+
+`frontend/tests/basemap/basemapPanelBinding.test.ts`：下载/影像面板真实实例方法回归，覆盖订阅即对齐、切换失败恢复、引擎未就绪不下发。

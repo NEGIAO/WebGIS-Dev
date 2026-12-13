@@ -78,6 +78,7 @@
                     @change-layer-opacity="$emit('change-layer-opacity', $event)"
                     @set-layer-nodata="$emit('set-layer-nodata', $event)"
                     @toggle-raster-extent="$emit('toggle-raster-extent', $event)"
+                    @export-extent-layer="$emit('export-extent-layer', $event)"
                     @toggle-layer-label-visibility="$emit('toggle-layer-label-visibility', $event)"
                     @calc-layer-geometry="$emit('calc-layer-geometry', $event)"
                     @zoom-layer="$emit('zoom-layer', $event)"

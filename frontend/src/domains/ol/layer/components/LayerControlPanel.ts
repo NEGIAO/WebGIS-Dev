@@ -270,9 +270,7 @@ export class Instance {
 	// ── 触摸设备（长按识别由 common/composables/useLongPress 承担） ──
 	public isTouchDevice = ref(false);
 
-	// ── 底图目录（useBasemapCatalog 能力层成员） ──
-	/** 以上成员在构造函数中通过 Object.assign(this, catalog) 运行时挂载，此处仅声明类型，
-	 * 使 Vue 模板编译器与 tsc 能对 template 中的同名引用做类型检查。 */
+	// ── 底图目录（useBasemapCatalog 能力层成员，构造函数显式赋值） ──
 	public basemapQuery!: Ref<string>;
 	public catalogTree!: ComputedRef<any[]>;
 	public searchResults!: ComputedRef<any[]>;
@@ -301,12 +299,27 @@ export class Instance {
 	) {
 		this.emit = this.ctx.emit;
 
-		// 底图目录能力层
+		// 底图目录能力层（显式赋值，消除 Object.assign 隐式混入）
 		const catalog = useBasemapCatalog({
 			selectedLayer: () => this.props.selectedLayer,
 			customMapUrl: () => this.props.customMapUrl,
 		});
-		Object.assign(this, catalog);
+		this.basemapQuery = catalog.basemapQuery;
+		this.catalogTree = catalog.catalogTree;
+		this.searchResults = catalog.searchResults;
+		this.isSearchActive = catalog.isSearchActive;
+		this.isCategoryOpen = catalog.isCategoryOpen;
+		this.toggleCategory = catalog.toggleCategory;
+		this.isProviderOpen = catalog.isProviderOpen;
+		this.toggleProvider = catalog.toggleProvider;
+		this.categoryLabel = catalog.categoryLabel;
+		this.coordLabel = catalog.coordLabel;
+		this.categoryOrdinal = catalog.categoryOrdinal;
+		this.providerOrdinal = catalog.providerOrdinal;
+		this.providerEntryCount = catalog.providerEntryCount;
+		this.categoryEntryCount = catalog.categoryEntryCount;
+		this.entryTitle = catalog.entryTitle;
+		this.currentLayerLabel = catalog.currentLayerLabel;
 
 		// 自定义 URL / WMS 与地名检索转发能力层
 		const customWmsAndSearch = useLayerCustomWmsAndSearch({

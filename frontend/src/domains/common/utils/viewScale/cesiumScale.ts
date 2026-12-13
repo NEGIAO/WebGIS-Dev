@@ -1,7 +1,7 @@
 /**
  * viewScale/cesiumScale.js — Cesium 侧尺度计算
  *
- * 规范来源：Docs/TODO/ol2cesium.md §10~§14/§19~§22
+ * 规范来源：Docs/Architecture/ol-cesium-coordinate-transform-spec.md §10~§14/§19~§22
  *
  * 两层实现：
  * 1. 解析模型（纯数学）：nadir 精确式 + 倾斜斜距近似 —— 零渲染开销，

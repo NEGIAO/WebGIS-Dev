@@ -1,7 +1,7 @@
 /**
  * viewScale/precision.js — 浮点误差判定工具
  *
- * 规范来源：Docs/TODO/ol2cesium.md §25
+ * 规范来源：Docs/Architecture/ol-cesium-coordinate-transform-spec.md §25
  * 禁止 a === b 直接比较转换结果，统一走 nearlyEqual。
  */
 

@@ -3,6 +3,7 @@
  */
 import { defineComponent, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
+import { ArrowLeft, FileText, Home } from '@lucide/vue';
 
 export class Instance {
     constructor() {
@@ -16,6 +17,7 @@ export class Instance {
 
 export default defineComponent({
     name: 'TermsOfService',
+    components: { ArrowLeft, FileText, Home },
     setup() {
         return new Instance();
     },

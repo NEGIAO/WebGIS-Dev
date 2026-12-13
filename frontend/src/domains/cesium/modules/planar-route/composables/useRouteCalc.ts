@@ -3,6 +3,7 @@
  * 日    期：2026/07/29
  */
 import Cesium from 'cesium';
+import type { Cartesian3, Viewer } from 'cesium';
 import globeConfig from '../config/planarConfig';
 import { translate as t } from '@common/app/useLocale';
 import { LocalPoint, PlanarRouteSegment } from '../utils/wayLineCalc';
@@ -49,7 +50,7 @@ export function formatRouteDuration(seconds: number): string {
 /**
  * 根据高度模式计算统一行距使用的最小离地高度。
  */
-export async function resolveFlightHeight(viewer: Cesium.Viewer, frame: LocalCoordinateFrame, polygon: LocalPoint[]): Promise<FlightHeightResult> {
+export async function resolveFlightHeight(viewer: Viewer, frame: LocalCoordinateFrame, polygon: LocalPoint[]): Promise<FlightHeightResult> {
 	const lineHeight = Number(globeConfig.lineHeight);
 	if (!Number.isFinite(lineHeight) || lineHeight <= 0) {
 		throw new Error(t('cesium.module.planarRoute.err.invalidLineHeight'));
@@ -87,7 +88,7 @@ export function connectTakeoffToFirstWaypoint(segments: CartesianRouteSegment[])
 		return { segments, climbLength: 0 };
 	}
 
-	let firstWaypoint: Cesium.Cartesian3 | null = null;
+	let firstWaypoint: Cartesian3 | null = null;
 	for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
 		if (segments[segmentIndex].positions.length > 0) {
 			firstWaypoint = segments[segmentIndex].positions[0];
@@ -103,7 +104,7 @@ export function connectTakeoffToFirstWaypoint(segments: CartesianRouteSegment[])
 		throw new Error(t('cesium.module.planarRoute.err.takeoffOrWaypointInvalid'));
 	}
 	const climbCompletedPoint = Cesium.Cartesian3.fromRadians(takeoffCartographic.longitude, takeoffCartographic.latitude, firstWaypointCartographic.height);
-	const connectionPositions: Cesium.Cartesian3[] = [globeConfig.flyPosition];
+	const connectionPositions: Cartesian3[] = [globeConfig.flyPosition];
 	if (Cesium.Cartesian3.distanceSquared(globeConfig.flyPosition, climbCompletedPoint) > Cesium.Math.EPSILON7) {
 		connectionPositions.push(climbCompletedPoint);
 	}
@@ -141,7 +142,7 @@ export function getFirstLocalRoutePoint(segments: PlanarRouteSegment[]): LocalPo
 /**
  * 获取三维航线的第一个有效轨迹点。
  */
-export function getFirstCartesianRoutePoint(segments: CartesianRouteSegment[]): Cesium.Cartesian3 | null {
+export function getFirstCartesianRoutePoint(segments: CartesianRouteSegment[]): Cartesian3 | null {
 	for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
 		if (segments[segmentIndex].positions.length > 0) {
 			return segments[segmentIndex].positions[0];
@@ -191,7 +192,7 @@ export function calculateRoutePhotoCount(segments: CartesianRouteSegment[], phot
  */
 export function flattenRouteCoordinates(segments: CartesianRouteSegment[]): number[] {
 	const result: number[] = [];
-	let previousPosition: Cesium.Cartesian3 | null = null;
+	let previousPosition: Cartesian3 | null = null;
 	for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
 		const positions = segments[segmentIndex].positions;
 		for (let pointIndex = 0; pointIndex < positions.length; pointIndex++) {

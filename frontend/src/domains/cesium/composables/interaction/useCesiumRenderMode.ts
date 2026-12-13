@@ -16,7 +16,7 @@
  * 3. releaseContinuous 容忍未配对调用（失败清理路径常见），计数不为负；
  * 4. 状态以 WeakMap 按 viewer 隔离，viewer 销毁（重试重建/组件卸载）后状态随之失效，无跨实例残留。
  *
- * 方案文档：Docs/TODO/requestrendermode-plan.md（L3，P1 已批准实施）
+ * 方案文档：Docs/TODO/archive/requestrendermode-plan.md（L3，P1 已批准实施）
  */
 
 /**

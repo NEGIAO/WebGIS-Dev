@@ -53,6 +53,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
     const attrStore = useAttrStore();
     const tocStore = useTOCStore();
     const layerStore = useLayerStore();
+    const isSwipeEnabled = computed(() => !!layerStore.swipeConfig.enabled);
 
     const mapCoreLoadingSettled = ref(false);
     const visitLogScheduled = ref(false);
@@ -348,6 +349,10 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         }
     }
 
+    function handleDisableBasemapSwipe(): void {
+        layerStore.disableSwipe();
+    }
+
     // ────────────────────────── TOC 图层 / 属性表 / 访问记录子模块 ──────────────────────────
     const {
         handleUploadData,
@@ -355,6 +360,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleChangeLayerOpacity,
         handleSetLayerNodata,
         handleToggleLayerExtent,
+        handleExportLayerExtent,
         handleRenameLayer,
         handleZoomLayer,
         handleViewLayer,
@@ -478,12 +484,15 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleControlsShowAnalysis,
         handleSpatialAnalysis,
         handleControlsDistrictSelect,
+        isSwipeEnabled,
         handleEnableBasemapSwipe,
+        handleDisableBasemapSwipe,
         handleUploadData,
         handleToggleLayerVisibility,
         handleChangeLayerOpacity,
         handleSetLayerNodata,
         handleToggleLayerExtent,
+        handleExportLayerExtent,
         handleRenameLayer,
         handleZoomLayer,
         handleViewLayer,

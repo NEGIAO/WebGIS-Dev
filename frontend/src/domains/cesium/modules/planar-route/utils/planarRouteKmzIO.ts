@@ -5,7 +5,7 @@
  * 从 planarRouteController 拆出：只负责「文件 ↔ 航线」这一层的交互与命名，
  * 解析与替换由 KmzImportHandler 承担，规划结果由控制器以 getter 注入。
  */
-import Cesium from 'cesium';
+import type { Cartesian3 } from 'cesium';
 import { Ref } from 'vue';
 import { useMessage } from '@common/shell/useMessage';
 import { translate as t } from '@common/app/useLocale';
@@ -26,7 +26,7 @@ export interface PlanarRouteKmzIOContext {
 	/** KMZ 解析与替换处理器 */
 	kmzImporter: KmzImportHandler;
 	/** 当前测区顶点（无测区为 null） */
-	getPolygonPositions(): Cesium.Cartesian3[] | null;
+	getPolygonPositions(): Cartesian3[] | null;
 	/** 当前规划出的全部航线 */
 	getPlannedRoutes(): PlannedRouteData[];
 	/** 当前拍照间距 */

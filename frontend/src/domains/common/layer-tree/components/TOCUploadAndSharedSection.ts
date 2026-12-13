@@ -1,0 +1,138 @@
+/**
+ * 功能名称：TOC 图层上传区与共享资源卡片组件（TOCUploadAndSharedSection）
+ * 说    明：自 TOCPanel 拆出的高内聚子区块，负责本地文件/文件夹拖拽及点击上传、
+ *           源坐标系预设与自定义 EPSG、导入进度展示以及服务端共享资源目录扫描/加载。
+ */
+import { computed, defineComponent, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import { AlertTriangle, FolderOpen, Info, Loader2, Share2, Upload } from '@lucide/vue';
+import { useMessage } from '@common/shell/useMessage';
+import { useLocale } from '@common/app/useLocale';
+import { useGisLoader } from '@common/data-import/useGisLoader';
+import { useGisDropZone } from '@common/data-import/useGisDropZone';
+import { BASIC_CRS_PRESETS, listCgcs2000Presets, listUtmPresets } from '@common/data-import/crs/crsPresets';
+import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import SharedResourceTreeItem from '@common/layer-tree/components/SharedResourceTreeItem.vue';
+import { useFileUpload, MAX_FILE_SIZE_MB } from '../composables/useFileUpload';
+import { useSharedResources } from '../composables/useSharedResources';
+
+type EmitsType = ['upload-data'];
+
+const propDefine = {
+	uploadProgress: { type: Object as PropType<any>, default: () => ({ phase: 'idle' }) },
+} as const;
+
+export type TOCUploadAndSharedSectionProps = ExtractPropTypes<typeof propDefine>;
+
+export default defineComponent({
+	name: 'TOCUploadAndSharedSection',
+	components: {
+		AlertTriangle,
+		FolderOpen,
+		Info,
+		Loader2,
+		Share2,
+		SharedResourceTreeItem,
+		ThemedSelect,
+		Upload,
+	},
+	props: propDefine,
+	emits: ['upload-data'],
+	setup(props, ctx) {
+		return new Instance(props, ctx);
+	},
+});
+
+export class Instance {
+	public readonly MAX_FILE_SIZE_MB = MAX_FILE_SIZE_MB;
+
+	public emit!: SetupContext<EmitsType>['emit'];
+	public t!: (key: string, params?: Record<string, any>) => string;
+	public fileInputRef = ref<HTMLInputElement | null>(null);
+	public folderInputRef = ref<HTMLInputElement | null>(null);
+
+	/** 导入源坐标系：预设下拉 + 自定义 EPSG 输入（自定义优先，留空则用下拉） */
+	public importCrsPreset = ref('');
+	public importCrsCustom = ref('');
+	public basicCrsPresets = BASIC_CRS_PRESETS;
+	public cgcs2000CrsPresets = listCgcs2000Presets(3);
+	public utmCrsPresets = listUtmPresets({ zoneFrom: 43, zoneTo: 53 });
+
+	public importCrsOverride = computed(() => String(this.importCrsCustom.value || '').trim() || this.importCrsPreset.value);
+
+	// ── 文件上传能力（显式赋值，零 Object.assign） ──
+	public uploadProgressView: ReturnType<typeof useFileUpload>['uploadProgressView'];
+	public shouldShowUploadProgress: ReturnType<typeof useFileUpload>['shouldShowUploadProgress'];
+	public uploadProgressPercent: ReturnType<typeof useFileUpload>['uploadProgressPercent'];
+	public uploadProgressLabel: ReturnType<typeof useFileUpload>['uploadProgressLabel'];
+	public triggerFileUpload: ReturnType<typeof useFileUpload>['triggerFileUpload'];
+	public triggerFolderUpload: ReturnType<typeof useFileUpload>['triggerFolderUpload'];
+	public handleFileUpload: ReturnType<typeof useFileUpload>['handleFileUpload'];
+	public handleDirectoryUpload: ReturnType<typeof useFileUpload>['handleDirectoryUpload'];
+
+	// ── 共享资源能力（显式赋值，零 Object.assign） ──
+	public sharedLoader: ReturnType<typeof useSharedResources>['sharedLoader'];
+	public lastScanAttempted: ReturnType<typeof useSharedResources>['lastScanAttempted'];
+	public scanSharedResources: ReturnType<typeof useSharedResources>['scanSharedResources'];
+	public loadSharedResource: ReturnType<typeof useSharedResources>['loadSharedResource'];
+
+	// ── 拖拽上传区（useGisDropZone） ──
+	public isUploadDragging: ReturnType<typeof useGisDropZone>['isDragging'];
+	public handleUploadDragEnter: ReturnType<typeof useGisDropZone>['handleDragEnter'];
+	public handleUploadDragOver: ReturnType<typeof useGisDropZone>['handleDragOver'];
+	public handleUploadDragLeave: ReturnType<typeof useGisDropZone>['handleDragLeave'];
+	public handleUploadDrop: ReturnType<typeof useGisDropZone>['handleDrop'];
+
+	private message: ReturnType<typeof useMessage>;
+	private gisLoader: ReturnType<typeof useGisLoader>;
+
+	constructor(
+		private props: TOCUploadAndSharedSectionProps,
+		private ctx: SetupContext<EmitsType>
+	) {
+		this.emit = this.ctx.emit;
+		this.message = useMessage();
+		const { t } = useLocale();
+		this.t = t;
+		this.gisLoader = useGisLoader();
+
+		const fileUpload = useFileUpload({
+			t,
+			message: this.message,
+			emit: this.ctx.emit,
+			props: this.props,
+			getGisLoader: () => this.gisLoader,
+			getFileInputRef: () => this.fileInputRef.value,
+			getFolderInputRef: () => this.folderInputRef.value,
+			getOverrideCrs: () => this.importCrsOverride.value,
+		});
+		this.uploadProgressView = fileUpload.uploadProgressView;
+		this.shouldShowUploadProgress = fileUpload.shouldShowUploadProgress;
+		this.uploadProgressPercent = fileUpload.uploadProgressPercent;
+		this.uploadProgressLabel = fileUpload.uploadProgressLabel;
+		this.triggerFileUpload = fileUpload.triggerFileUpload;
+		this.triggerFolderUpload = fileUpload.triggerFolderUpload;
+		this.handleFileUpload = fileUpload.handleFileUpload;
+		this.handleDirectoryUpload = fileUpload.handleDirectoryUpload;
+
+		const sharedResources = useSharedResources({
+			t,
+			message: this.message,
+			emit: this.ctx.emit,
+			getGisLoader: () => this.gisLoader,
+		});
+		this.sharedLoader = sharedResources.sharedLoader;
+		this.lastScanAttempted = sharedResources.lastScanAttempted;
+		this.scanSharedResources = sharedResources.scanSharedResources;
+		this.loadSharedResource = sharedResources.loadSharedResource;
+
+		const dropZone = useGisDropZone({
+			onUpload: (payload: any) => this.ctx.emit('upload-data', payload),
+			getOverrideCrs: () => this.importCrsOverride.value,
+		});
+		this.isUploadDragging = dropZone.isDragging;
+		this.handleUploadDragEnter = dropZone.handleDragEnter;
+		this.handleUploadDragOver = dropZone.handleDragOver;
+		this.handleUploadDragLeave = dropZone.handleDragLeave;
+		this.handleUploadDrop = dropZone.handleDrop;
+	}
+}

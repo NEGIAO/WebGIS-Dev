@@ -133,6 +133,7 @@ backend/
 │   ├── test_db_transient_corruption.py            # 执行期瞬态损坏自愈（分类器/只读退避重试/写透传/耗尽抛出，V3.7.9；多线程共享连接并发校验补强，V3.7.30）
 │   ├── test_email_service_tls.py                  # SMTP 传输加密单测（465 隐式 SSL / 25·80·587 强制 STARTTLS / 降级 fail-closed，V3.7.30）
 │   ├── test_georef_restore_alpha.py               # 坐标回注透明背景回归（4 波段 RGBA + ALPHA=YES/不透明仍 3 波段/半透明不二值化/透明像素 RGB 不被改写/路由响应头契约，V3.7.29）
+│   ├── test_georef_restore_truncated.py           # 坐标回注上传图被截断回归（缺 IEND 无损补齐 / 无 IDAT 与半截像素流拒绝 / RGB-RGBA 像素守恒，V3.7.32）
 │   ├── test_georef_zoom_fallback.py               # 坐标往返导出高缩放层级空瓦片/占位图自动探测回退单测（V3.7.30）
 │   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6）
 │   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成测试

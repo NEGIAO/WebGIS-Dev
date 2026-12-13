@@ -33,7 +33,7 @@
 
 ## 🎯 Overview
 
-**NEGIAO's WebGIS** is a full-stack, front-end/back-end separated WebGIS platform with dual 2D/3D engines (version V3.7.29): the same data can be switched and synchronized between OpenLayers 2D and Cesium 3D.
+**NEGIAO's WebGIS** is a full-stack, front-end/back-end separated WebGIS platform with dual 2D/3D engines (current version: see the [root README](../README.md#-项目简介)): the same data can be switched and synchronized between OpenLayers 2D and Cesium 3D.
 
 <details>
 <summary><strong>Project details</strong> — <sub>positioning · highlights · tech stack · module map · docs</sub></summary>
@@ -44,7 +44,7 @@
 
 | | |
 |:---|:---|
-| **Dual-engine同源 switching** | Bidirectional view sync, shareable URL state |
+| **Dual-engine unified-source switching** | Bidirectional view sync, shareable URL state |
 | **Non-standard tile rectification** | GCJ-02 / BD-09 resampled per tile to WGS-84, zero changes in either engine |
 | **Three-source building footprints** | Tencent / Amap / Tianditu share one decoding pipeline, auto-registered into TOC |
 | **AI conversational map control** | Three key modes + function calling + dual-engine command adapters |
@@ -196,11 +196,7 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 
 > Full history in [CHANGELOG.md](Guide/CHANGELOG.md); only the latest 3 are shown.
 
-| Version | Date | Summary |
-|---|---|---|
-| **V3.7.29** | 2026-12-12 | This staged batch is consolidated into one version (internal iteration numbers V3.7.29–V3.7.31): (1) raster background transparency (NoData) — a context-menu action for TIF/GeoTIFF layers, single-band masks by value, multi-band treats a pixel as background only when all three display bands equal the value (`any` would eat pure-red pixels), and 4-band RGBA reconnects the alpha channel, with 2D/3D parity; (2) the georef round-trip detects a transparent PNG background and writes a 4-band RGBA GeoTIFF (`ALPHA=YES` + `ExtraSamples`), so transparent areas stay transparent after import in both engines instead of being flattened onto white; (3) fixed the mobile layer panel turning translucent once search results appear (fixed `height` → `min-height`, list capped at `32vh`, pagination buttons ≥40px touch target); (4) the exported `.georef.json` is auto-filled into the step-3 coordinates input |
-| **V3.7.28** | 2026-12-11 | Online-presence hardening (consistent metrics + privacy + anti-abuse) + tile download back on the main backend (dual-mode API / panel rework) + GeoTIFF ↔ PNG georef round-trip |
-| **V3.7.27** | 2026-12-10 | Quota system: dedicated 402 status code + admin endpoints exempt from deduction + billing boundary corrections |
+Current release: [root README](../README.md#-版本演进). Full history: [CHANGELOG](Guide/CHANGELOG.md).
 
 ---
 
@@ -269,6 +265,6 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) (GitHub Pages) | [Hugging Face](https://NEGIAO-WebGIS.hf.space) |
 
-<sub>V3.7.29 · in development · last updated 2026-12-12</sub>
+<sub>In development · release and update date: <a href="../README.md">root README</a></sub>
 
 </div>

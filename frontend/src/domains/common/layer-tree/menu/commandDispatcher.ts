@@ -1,4 +1,5 @@
 import {
+    TOC_EXPORT_FORMATS,
     TOC_MENU_COMMANDS,
     normalizeTocLayerId,
     normalizeTocLayerIdList,
@@ -57,6 +58,14 @@ export function dispatchContextMenuCommand({
         commandKey === TOC_MENU_COMMANDS.EXPORT_SUBMENU ||
         commandKey === TOC_MENU_COMMANDS.BATCH_EXPORT_SUBMENU
     ) {
+        return events;
+    }
+
+    // 「边框加入图层树」的 key 也是 export- 前缀，必须先于下方通用导出兜底命中，
+    // 否则会被当成 CSV 导出（format 回落 csv），弹出「当前图层不支持 CSV 导出」
+    // 并吞掉整条落层链路。与上方子菜单容器的前缀陷阱同源。
+    if (commandKey === TOC_MENU_COMMANDS.EXPORT_EXTENT_LAYER) {
+        events.push({ type: 'export-extent-layer', payload: { layerId: nodeId } });
         return events;
     }
 
@@ -216,7 +225,12 @@ export function dispatchContextMenuCommand({
         return events;
     }
 
-    if (commandKey.startsWith('export-')) {
+    // 只把「确实以已支持格式结尾」的 export-* 命令当数据导出；
+    // 防止将来新增的 export-* 业务命令（如本文件的边框落层）再次被静默兜底成 CSV。
+    if (
+        commandKey.startsWith('export-') &&
+        TOC_EXPORT_FORMATS.some((format) => commandKey.endsWith(format))
+    ) {
         events.push({
             type: 'export-layer-data',
             payload: {

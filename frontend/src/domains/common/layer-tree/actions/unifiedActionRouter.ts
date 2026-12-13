@@ -1,7 +1,7 @@
 /**
  * unifiedActionRouter.js — 统一图层操作路由器（OL / Cesium 双引擎）
  *
- * 设计（详见 Docs/TODO/unified-layer-management-refactor-plan.md §P1）：
+ * 设计（详见 Docs/TODO/archive/unified-layer-management-refactor-plan.md §P1）：
  * - 每引擎注册一张 { method: fn } 处理器表，由各 Container 挂载时注入
  * - action = { method, payload, engine? }；engine 缺省回落到当前引擎
  * - 处理器返回 false 视为未处理（调用方可降级）；其余视为已处理

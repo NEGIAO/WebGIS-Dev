@@ -9,6 +9,7 @@
  */
 import { ref } from 'vue';
 import Cesium from 'cesium';
+import type { Cartesian3, CustomDataSource, Viewer } from 'cesium';
 import { useMessage } from '@common/shell/useMessage';
 import { translate as t } from '@common/app/useLocale';
 import globeConfig from './config/planarConfig';
@@ -55,9 +56,9 @@ export interface PlanarRouteSnapshot {
 export type PlanarRouteSnapshotPatch = Partial<PlanarRouteSnapshot>;
 
 export interface PlanarRouteControllerOptions {
-	getViewer: () => Cesium.Viewer | null;
+	getViewer: () => Viewer | null;
 	onStateChange?: (patch: PlanarRouteSnapshotPatch) => void;
-	onWorkingSetChange?: (info: { present: boolean; name: string; dataSource: Cesium.CustomDataSource | null }) => void;
+	onWorkingSetChange?: (info: { present: boolean; name: string; dataSource: CustomDataSource | null }) => void;
 }
 
 export class PlanarRouteController {
@@ -73,14 +74,14 @@ export class PlanarRouteController {
 	routeName = ref('');
 
 	// ========== 内部绘制状态 ==========
-	private flyPot: Cesium.Cartesian3 | null = null;
+	private flyPot: Cartesian3 | null = null;
 	private routeCalculationVersion = 0;
 	private photoDistance = 0;
 	private plannedRoutes: PlannedRouteData[] = [];
 	private entityObjPolygonObj: PolygonDrawingResult | null = null;
-	private drawDataSource: Cesium.CustomDataSource | null = null;
+	private drawDataSource: CustomDataSource | null = null;
 	private lineAngleIndicatorHeight = 0;
-	private boundViewer: Cesium.Viewer | null = null;
+	private boundViewer: Viewer | null = null;
 	private workingSetRegistered = false;
 
 	private areaEditor: PolygonAreaEditor;
@@ -152,7 +153,7 @@ export class PlanarRouteController {
 
 	//#region 生命周期
 
-	bind(viewer: Cesium.Viewer): void {
+	bind(viewer: Viewer): void {
 		if (this.boundViewer === viewer && this.drawDataSource) {
 			return;
 		}
@@ -298,7 +299,7 @@ export class PlanarRouteController {
 		}
 		this.areaEditor.destroySubscriber();
 
-		addStartPoint(window.mainViewer!, (position?: Cesium.Cartesian3) => {
+		addStartPoint(window.mainViewer!, (position?: Cartesian3) => {
 			this.pickingTakeoff.value = false;
 			if (position) {
 				this.flyPot = position;
@@ -331,7 +332,7 @@ export class PlanarRouteController {
 
 	//#region 业务逻辑 - 测区绘制与编辑
 
-	drawWay = (position?: Cesium.Cartesian3) => {
+	drawWay = (position?: Cartesian3) => {
 		if (!position || !window.mainViewer) {
 			message.error(t('cesium.module.planarRoute.msg.takeoffMissing'));
 			return;

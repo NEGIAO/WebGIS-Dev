@@ -14,19 +14,12 @@
                 :disabled="store.loadingMyTasks"
                 @click="store.fetchMyTasks"
             >
-                <svg
+                <RefreshCw
                     class="refresh-icon"
                     :class="{ spinning: store.loadingMyTasks }"
-                    viewBox="0 0 24 24"
-                    width="13"
-                    height="13"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    fill="none"
-                >
-                    <path d="M23 4v6h-6M1 20v-6h6"/>
-                    <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
-                </svg>
+                    :size="13"
+                    aria-hidden="true"
+                />
                 {{ t('mapDownload.refreshList') }}
             </button>
         </div>
@@ -61,9 +54,7 @@
 
         <!-- 空数据状态 -->
         <div v-else-if="store.myTasks.length === 0" class="empty-state">
-            <svg viewBox="0 0 24 24" width="36" height="36" stroke="currentColor" stroke-width="1.5" fill="none" class="empty-icon">
-                <path d="M9 17h6m-3-3v3m0-12a9 9 0 100 18 9 9 0 000-18z" />
-            </svg>
+            <PlusCircle class="empty-icon" :size="36" :stroke-width="1.5" aria-hidden="true" />
             <span class="empty-text">{{ t('mapDownload.noTasks') }}</span>
         </div>
 
@@ -82,7 +73,7 @@
                     </span>
 
                     <span v-if="task.basemap_name" class="task-item-basemap">
-                        <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                        <ImageIcon :size="12" aria-hidden="true" />
                         {{ task.basemap_name }}
                     </span>
 
@@ -92,10 +83,7 @@
                         :title="t('mapDownload.copyTaskId')"
                         @click="copyTaskId(task.task_id)"
                     >
-                        <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none">
-                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-                            <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
-                        </svg>
+                        <Copy :size="16" aria-hidden="true" />
                     </button>
 
                     <span class="task-item-status" :class="`badge-${task.status}`">
@@ -137,7 +125,7 @@
                         type="button"
                         @click="$emit('view', task)"
                     >
-                        <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                        <Eye :size="12" aria-hidden="true" />
                         {{ t('mapDownload.view') }}
                     </button>
 
@@ -148,7 +136,7 @@
                         type="button"
                         @click="$emit('cancel', task)"
                     >
-                        <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>
+                        <XCircle :size="12" aria-hidden="true" />
                         {{ t('mapDownload.cancel') }}
                     </button>
 
@@ -159,7 +147,7 @@
                         type="button"
                         @click="$emit('download', task)"
                     >
-                        <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+                        <Download :size="12" aria-hidden="true" />
                         {{ t('mapDownload.download') }}
                     </button>
                 </div>

@@ -20,16 +20,12 @@
 
                 <!-- 2. 成功状态 -->
                 <div v-else-if="currentState === 'success'" class="icon-box success-box" aria-label="成功">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M20 6L9 17l-5-5"/>
-                    </svg>
+                    <Check :size="28" :stroke-width="2.5" aria-hidden="true" />
                 </div>
 
                 <!-- 3. 失败状态 -->
                 <div v-else-if="currentState === 'error'" class="icon-box error-box" aria-label="失败">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M18 6L6 18M6 6l12 12"/>
-                    </svg>
+                    <X :size="28" :stroke-width="2.5" aria-hidden="true" />
                 </div>
             </div>
 
@@ -51,9 +47,7 @@
                     class="btn btn-primary"
                     @click="goRegister"
                 >
-                    <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M19 12H5M12 19l-7-7 7-7"/>
-                    </svg>
+                    <ArrowLeft class="btn-icon" :size="18" aria-hidden="true" />
                     <span>返回登录 / 注册</span>
                 </button>
             </div>
@@ -66,14 +60,11 @@
 <style scoped>
 /* ＝两套核心配色与CSS变量＝ */
 .oauth-callback-container {
-    --brand-primary: #10b981;
-    --brand-dark: #047857;
-    --brand-surface: #ecfdf5;
-    --bg-page: #f0f7f4;
-    --text-primary: #064e3b;
-    --text-secondary: #4b6358;
-    --danger-color: #f43f5e;
-    --danger-surface: #fff1f2;
+    --brand-dark: var(--brand-primary-dark);
+    --brand-surface: var(--bg-brand-light);
+    --bg-page: var(--bg-secondary);
+    --danger-color: var(--danger);
+    --danger-surface: var(--state-danger-bg);
 
     position: relative;
     min-height: 100dvh;
@@ -103,7 +94,7 @@
 .blob-1 {
     width: 350px;
     height: 350px;
-    background: #a7f3d0;
+    background: var(--bg-brand-lighter);
     top: -10%;
     left: 15%;
     animation: float 12s infinite alternate ease-in-out;
@@ -111,7 +102,7 @@
 .blob-2 {
     width: 400px;
     height: 400px;
-    background: #6ee7b7;
+    background: var(--brand-primary-light);
     bottom: -10%;
     right: 10%;
     animation: float 16s infinite alternate-reverse ease-in-out;
@@ -119,7 +110,7 @@
 .blob-3 {
     width: 250px;
     height: 250px;
-    background: #34d399;
+    background: var(--brand-accent-light);
     top: 40%;
     left: 50%;
     transform: translate(-50%, -50%);
@@ -179,7 +170,7 @@
 }
 .spinner-ring.inner {
     inset: 6px;
-    border-bottom-color: #34d399;
+    border-bottom-color: var(--brand-accent-light);
     animation: rotate-reverse 0.8s infinite linear;
 }
 .pulse-core {
@@ -246,7 +237,7 @@
 .progress-bar {
     width: 100%;
     height: 100%;
-    background: linear-gradient(90deg, var(--brand-primary), #34d399);
+    background: linear-gradient(90deg, var(--brand-primary), var(--brand-accent-light));
     animation: progressFill 1s ease-in-out forwards;
 }
 
@@ -272,7 +263,7 @@
 }
 .btn-primary {
     background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-dark) 100%);
-    color: #ffffff;
+    color: var(--text-on-brand);
     box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
 }
 .btn-primary:hover {

@@ -1,7 +1,7 @@
 /**
  * viewScale/webMercator.js — Web Mercator 投影层
  *
- * 规范来源：Docs/TODO/ol2cesium.md §6/§7
+ * 规范来源：Docs/Architecture/ol-cesium-coordinate-transform-spec.md §6/§7
  * 职责：EPSG:3857 zoom ↔ resolution 互转、纬度修正（groundResolution）。
  */
 

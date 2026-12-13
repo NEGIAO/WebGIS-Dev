@@ -18,17 +18,22 @@
                             class="uc-state"
                             :class="{ 'is-warn': hasPreferenceChanges }"
                         >
-                            <i
-                                class="fas"
-                                :class="
-                                    preferenceSaving || preferenceLoading
-                                        ? 'fa-spinner fa-spin'
-                                        : hasPreferenceChanges
-                                          ? 'fa-circle'
-                                          : 'fa-check-circle'
-                                "
+                            <Loader2
+                                v-if="preferenceSaving || preferenceLoading"
+                                class="uc-spin"
+                                :size="13"
                                 aria-hidden="true"
-                            ></i>
+                            />
+                            <CircleIcon
+                                v-else-if="hasPreferenceChanges"
+                                :size="13"
+                                aria-hidden="true"
+                            />
+                            <CheckCircle2
+                                v-else
+                                :size="13"
+                                aria-hidden="true"
+                            />
                             {{ preferenceHint }}
                         </span>
                     </div>
@@ -37,10 +42,7 @@
                         <label class="uc-row">
                             <span class="uc-row-copy">
                                 <span class="uc-row-title">
-                                    <i
-                                        class="fas fa-map"
-                                        aria-hidden="true"
-                                    ></i>
+                                    <MapIcon :size="14" aria-hidden="true" />
                                     {{ t('preferences.defaultBasemap') }}
                                     <span
                                         v-if="isDirty('default_basemap')"
@@ -64,10 +66,7 @@
                         <label class="uc-row">
                             <span class="uc-row-copy">
                                 <span class="uc-row-title">
-                                    <i
-                                        class="fas fa-language"
-                                        aria-hidden="true"
-                                    ></i>
+                                    <Languages :size="14" aria-hidden="true" />
                                     {{ t('preferences.language') }}
                                     <span
                                         v-if="isDirty('language')"
@@ -91,10 +90,7 @@
                         <label class="uc-row">
                             <span class="uc-row-copy">
                                 <span class="uc-row-title">
-                                    <i
-                                        class="fas fa-ruler-combined"
-                                        aria-hidden="true"
-                                    ></i>
+                                    <Ruler :size="14" aria-hidden="true" />
                                     {{ t('preferences.unitSystem') }}
                                     <span
                                         v-if="isDirty('unit_system')"
@@ -118,10 +114,7 @@
                         <label class="uc-row">
                             <span class="uc-row-copy">
                                 <span class="uc-row-title">
-                                    <i
-                                        class="fas fa-robot"
-                                        aria-hidden="true"
-                                    ></i>
+                                    <Bot :size="14" aria-hidden="true" />
                                     {{ t('preferences.agentModel') }}
                                     <span
                                         v-if="isDirty('preferred_agent_model')"
@@ -152,10 +145,7 @@
                             :disabled="preferenceSaving || preferenceLoading || !hasPreferenceChanges"
                             @click="handleResetPreferences"
                         >
-                            <i
-                                class="fas fa-undo-alt"
-                                aria-hidden="true"
-                            ></i>
+                            <RotateCcw :size="14" aria-hidden="true" />
                             {{ t('common.restore') }}
                         </button>
                         <button
@@ -164,11 +154,8 @@
                             :disabled="preferenceSaving || preferenceLoading || !hasPreferenceChanges"
                             @click="handleSavePreferences"
                         >
-                            <i
-                                class="fas"
-                                :class="preferenceSaving ? 'fa-spinner fa-spin' : 'fa-save'"
-                                aria-hidden="true"
-                            ></i>
+                            <Loader2 v-if="preferenceSaving" class="uc-spin" :size="14" aria-hidden="true" />
+                            <Save v-else :size="14" aria-hidden="true" />
                             {{ preferenceSaving ? t('preferences.saving') : t('preferences.savePrefs') }}
                         </button>
                     </div>
@@ -189,10 +176,7 @@
                             {{ t('preferences.themeTitle') }}
                         </h4>
                         <span class="uc-state">
-                            <i
-                                class="fas fa-bolt"
-                                aria-hidden="true"
-                            ></i>
+                            <Zap :size="13" aria-hidden="true" />
                             {{ t('preferences.status.instant') }}
                         </span>
                     </div>
@@ -215,11 +199,12 @@
                                 :class="theme.previewClass"
                             ></span>
                             <span class="uc-choice__label">{{ t(theme.labelKey) }}</span>
-                            <i
+                            <Check
                                 v-if="currentTheme === theme.value"
-                                class="fas fa-check uc-choice__check"
+                                class="uc-choice__check"
+                                :size="14"
                                 aria-hidden="true"
-                            ></i>
+                            />
                             <span v-else></span>
                         </button>
                     </div>
@@ -241,17 +226,22 @@
                             class="uc-state"
                             :class="{ 'is-warn': avatarChanged || hasThirdPartyAvatar }"
                         >
-                            <i
-                                class="fas"
-                                :class="
-                                    avatarSaving
-                                        ? 'fa-spinner fa-spin'
-                                        : avatarChanged || hasThirdPartyAvatar
-                                          ? 'fa-circle'
-                                          : 'fa-check-circle'
-                                "
+                            <Loader2
+                                v-if="avatarSaving"
+                                class="uc-spin"
+                                :size="13"
                                 aria-hidden="true"
-                            ></i>
+                            />
+                            <CircleIcon
+                                v-else-if="avatarChanged || hasThirdPartyAvatar"
+                                :size="13"
+                                aria-hidden="true"
+                            />
+                            <CheckCircle2
+                                v-else
+                                :size="13"
+                                aria-hidden="true"
+                            />
                             {{ avatarHint }}
                         </span>
                     </div>
@@ -302,10 +292,7 @@
                             :disabled="avatarSaving || !avatarChanged"
                             @click="handleResetAvatar"
                         >
-                            <i
-                                class="fas fa-undo-alt"
-                                aria-hidden="true"
-                            ></i>
+                            <RotateCcw :size="14" aria-hidden="true" />
                             {{ t('common.restore') }}
                         </button>
                         <button
@@ -314,11 +301,8 @@
                             :disabled="avatarSaving || !showAvatarSave"
                             @click="handleSaveAvatar"
                         >
-                            <i
-                                class="fas"
-                                :class="avatarSaving ? 'fa-spinner fa-spin' : 'fa-save'"
-                                aria-hidden="true"
-                            ></i>
+                            <Loader2 v-if="avatarSaving" class="uc-spin" :size="14" aria-hidden="true" />
+                            <Save v-else :size="14" aria-hidden="true" />
                             {{ avatarSaving ? t('preferences.saving') : t('preferences.saveAvatar') }}
                         </button>
                     </div>

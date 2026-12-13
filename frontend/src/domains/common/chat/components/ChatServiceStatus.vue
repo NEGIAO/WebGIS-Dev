@@ -120,7 +120,7 @@
 <style scoped>
 .service-status {
     /* 底部边界交给 .scroll-top-section 的渐隐分区线（V3.7.8 零散修补：避免双线叠影） */
-    background: #ffffff;
+    background: var(--bg-primary);
     padding: 8px 12px 7px;
     flex: 0 0 auto;
 }
@@ -153,12 +153,12 @@
     min-width: 0;
     max-width: 100%;
     padding: 2px 8px;
-    border: 1px solid #e4ece7;
+    border: 1px solid var(--border-light);
     border-radius: 999px;
-    background: #f7faf8;
+    background: var(--bg-secondary);
     font-size: 11.5px;
     line-height: 1.65;
-    color: #44554b;
+    color: var(--text-secondary);
     white-space: nowrap;
     box-sizing: border-box;
 }
@@ -194,9 +194,9 @@
 }
 
 .ready-pill.is-unready {
-    color: #c62828;
-    border-color: #f2c9c9;
-    background: #fdf3f3;
+    color: var(--danger-dark);
+    border-color: var(--danger-light);
+    background: var(--state-danger-bg);
 }
 
 .ready-pill.is-unready .dot {
@@ -209,7 +209,7 @@
 }
 
 .tone-direct {
-    color: #1565c0;
+    color: var(--info-dark);
 }
 
 .tone-proxy {
@@ -230,8 +230,8 @@
 }
 
 .mode-pill.tone-direct {
-    border-color: #bcdcf8;
-    background: #eaf4fd;
+    border-color: var(--state-info-border);
+    background: var(--state-info-bg);
 }
 
 .mode-pill.tone-proxy {
@@ -297,16 +297,16 @@
 .quota-pill.tone-default-ai,
 .quota-pill.tone-direct,
 .quota-pill.tone-proxy {
-    border-color: #e4ece7;
-    background: #f7faf8;
+    border-color: var(--border-light);
+    background: var(--bg-secondary);
 }
 
 .quota-pill.is-exhausted,
 .quota-pill.is-exhausted .pill-text {
-    color: #c62828;
+    color: var(--danger-dark);
     font-weight: 700;
-    border-color: #f2c9c9;
-    background: #fdf3f3;
+    border-color: var(--danger-light);
+    background: var(--state-danger-bg);
 }
 
 /* ========== 说明文案 ========== */
@@ -324,7 +324,7 @@
 /* 额度耗尽：解除折叠，完整显示警告 */
 .status-note.is-exhausted {
     display: block;
-    color: #c62828;
+    color: var(--danger-dark);
     font-weight: 600;
 }
 
@@ -337,10 +337,10 @@
     height: 22px;
     margin-left: auto;
     padding: 0;
-    border: 1px solid #e4ece7;
+    border: 1px solid var(--border-light);
     border-radius: 999px;
-    background: #f7faf8;
-    color: #44554b;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
     cursor: pointer;
     font-family: inherit;
     opacity: 0.75;

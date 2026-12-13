@@ -14,20 +14,14 @@
             v-if="user?.role === 'guest'"
             class="uc-note uc-note--warn"
         >
-            <i
-                class="fas fa-exclamation-triangle"
-                aria-hidden="true"
-            ></i>
+            <AlertTriangle :size="16" aria-hidden="true" />
             <p>{{ t('security.guestWarning') }}</p>
         </div>
         <div
             v-else-if="user?.role === 'admin'"
             class="uc-note uc-note--warn"
         >
-            <i
-                class="fas fa-user-shield"
-                aria-hidden="true"
-            ></i>
+            <UserCheck :size="16" aria-hidden="true" />
             <p>{{ t('security.adminWarning') }}</p>
         </div>
         <div
@@ -48,10 +42,7 @@
                         @submit.prevent="handleDisplayNameSubmit"
                     >
                         <div class="uc-input-group">
-                            <i
-                                class="fas fa-user"
-                                aria-hidden="true"
-                            ></i>
+                            <User :size="14" aria-hidden="true" />
                             <input
                                 v-model="displayName"
                                 class="uc-input"
@@ -66,11 +57,8 @@
                             type="submit"
                             :disabled="isSubmitting"
                         >
-                            <i
-                                class="fas"
-                                :class="isSubmitting ? 'fa-spinner fa-spin' : 'fa-id-card'"
-                                aria-hidden="true"
-                            ></i>
+                            <Loader2 v-if="isSubmitting" class="uc-spin" :size="14" aria-hidden="true" />
+                            <CreditCard v-else :size="14" aria-hidden="true" />
                             {{
                                 isSubmitting
                                     ? t('security.submitting')
@@ -108,10 +96,11 @@
                             @click="handleOAuthAction(provider)"
                         >
                             <span class="oauth-row__brand">
-                                <i
+                                <BrandIcon
                                     v-if="provider !== 'huggingface'"
-                                    :class="provider === 'google' ? 'fab fa-google' : 'fab fa-github'"
-                                ></i>
+                                    :name="provider === 'google' ? 'google' : 'github'"
+                                    :size="15"
+                                />
                                 <img
                                     v-else
                                     :src="hfLogoUrl"
@@ -184,10 +173,7 @@
                             aria-hidden="true"
                         />
                         <div class="uc-input-group">
-                            <i
-                                class="fas fa-lock"
-                                aria-hidden="true"
-                            ></i>
+                            <Lock :size="14" aria-hidden="true" />
                             <input
                                 v-model="currentPassword"
                                 class="uc-input"
@@ -210,18 +196,12 @@
                                 "
                                 @click="togglePwd('current')"
                             >
-                                <i
-                                    class="fas"
-                                    :class="showPwd.current ? 'fa-eye-slash' : 'fa-eye'"
-                                    aria-hidden="true"
-                                ></i>
+                                <EyeOff v-if="showPwd.current" :size="14" aria-hidden="true" />
+                                <Eye v-else :size="14" aria-hidden="true" />
                             </button>
                         </div>
                         <div class="uc-input-group">
-                            <i
-                                class="fas fa-key"
-                                aria-hidden="true"
-                            ></i>
+                            <Key :size="14" aria-hidden="true" />
                             <input
                                 v-model="nextPassword"
                                 class="uc-input"
@@ -244,11 +224,8 @@
                                 "
                                 @click="togglePwd('next')"
                             >
-                                <i
-                                    class="fas"
-                                    :class="showPwd.next ? 'fa-eye-slash' : 'fa-eye'"
-                                    aria-hidden="true"
-                                ></i>
+                                <EyeOff v-if="showPwd.next" :size="14" aria-hidden="true" />
+                                <Eye v-else :size="14" aria-hidden="true" />
                             </button>
                         </div>
                         <!-- 新密码强度提示（仅输入后显示） -->
@@ -271,10 +248,7 @@
                             }}</span>
                         </div>
                         <div class="uc-input-group">
-                            <i
-                                class="fas fa-check-double"
-                                aria-hidden="true"
-                            ></i>
+                            <CheckCheck :size="14" aria-hidden="true" />
                             <input
                                 v-model="confirmPassword"
                                 class="uc-input"
@@ -297,11 +271,8 @@
                                 "
                                 @click="togglePwd('confirm')"
                             >
-                                <i
-                                    class="fas"
-                                    :class="showPwd.confirm ? 'fa-eye-slash' : 'fa-eye'"
-                                    aria-hidden="true"
-                                ></i>
+                                <EyeOff v-if="showPwd.confirm" :size="14" aria-hidden="true" />
+                                <Eye v-else :size="14" aria-hidden="true" />
                             </button>
                         </div>
 
@@ -310,11 +281,8 @@
                             type="submit"
                             :disabled="isSubmitting"
                         >
-                            <i
-                                class="fas"
-                                :class="isSubmitting ? 'fa-spinner fa-spin' : 'fa-save'"
-                                aria-hidden="true"
-                            ></i>
+                            <Loader2 v-if="isSubmitting" class="uc-spin" :size="14" aria-hidden="true" />
+                            <Save v-else :size="14" aria-hidden="true" />
                             {{
                                 isSubmitting
                                     ? t('security.submitting')

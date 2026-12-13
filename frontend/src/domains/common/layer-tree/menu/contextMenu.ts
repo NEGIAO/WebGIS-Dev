@@ -188,6 +188,11 @@ export function buildContextMenuItems({
                 key: TOC_MENU_COMMANDS.RASTER_EXTENT,
                 label: capabilities.isRasterExtentVisible ? '隐藏影像边框' : '显示影像边框',
             });
+            // 与「显示边框」并列：把该范围固化成面数据进 TOC，之后可导出为 GeoJSON/KML 等
+            edit.push({
+                key: TOC_MENU_COMMANDS.EXPORT_EXTENT_LAYER,
+                label: '边框加入图层树',
+            });
         }
         edit.push({ key: TOC_MENU_COMMANDS.PROPERTIES, label: '图层属性' });
 

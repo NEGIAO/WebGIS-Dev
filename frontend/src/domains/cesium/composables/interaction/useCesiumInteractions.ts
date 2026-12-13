@@ -1,6 +1,11 @@
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { translate as t } from '@common/app/useLocale';
 
-const EMPTY_COORDINATE_DISPLAY = '经度: --, 纬度: --, 海拔: --米';
+export interface CesiumCoordinateParts {
+    lng: string;
+    lat: string;
+    height: string;
+}
 
 export function useCesiumInteractions({
     getViewer,
@@ -14,7 +19,29 @@ export function useCesiumInteractions({
     let handler: any = null;
     let interactionCanvas: any = null;
     let canvasMouseLeaveHandler: any = null;
-    const coordinateDisplay = ref('经度: 0.000000, 纬度: 0.000000, 海拔: 0.00米');
+    const coordinateParts = ref<CesiumCoordinateParts | null>({
+        lng: '0.000000',
+        lat: '0.000000',
+        height: '0.00',
+    });
+    const coordinateDisplay = computed(() => {
+        const parts = coordinateParts.value;
+        const unit = t('cesium.coordHud.meterUnit');
+        if (!parts) {
+            return t('cesium.coordHud.positionValue', {
+                lng: '--',
+                lat: '--',
+                height: '--',
+                unit,
+            });
+        }
+        return t('cesium.coordHud.positionValue', {
+            lng: parts.lng,
+            lat: parts.lat,
+            height: parts.height,
+            unit,
+        });
+    });
 
     function setupInteractions() {
         const viewer = getViewer?.();
@@ -25,7 +52,7 @@ export function useCesiumInteractions({
         interactionCanvas = viewer.scene.canvas;
         handler = new Cesium.ScreenSpaceEventHandler(interactionCanvas);
         canvasMouseLeaveHandler = () => {
-            coordinateDisplay.value = EMPTY_COORDINATE_DISPLAY;
+            coordinateParts.value = null;
         };
         interactionCanvas.addEventListener('mouseleave', canvasMouseLeaveHandler);
 
@@ -58,20 +85,20 @@ export function useCesiumInteractions({
     function updateCoordinateDisplay(windowPosition: any, viewer: any, Cesium: any) {
         const cartesian = pickCartesian(windowPosition, viewer, Cesium);
         if (!cartesian) {
-            coordinateDisplay.value = EMPTY_COORDINATE_DISPLAY;
+            coordinateParts.value = null;
             return;
         }
 
         const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
         if (!cartographic || !Number.isFinite(cartographic.longitude) || !Number.isFinite(cartographic.latitude)) {
-            coordinateDisplay.value = EMPTY_COORDINATE_DISPLAY;
+            coordinateParts.value = null;
             return;
         }
 
         const lng = Cesium.Math.toDegrees(cartographic.longitude).toFixed(6);
         const lat = Cesium.Math.toDegrees(cartographic.latitude).toFixed(6);
         const height = (Number.isFinite(cartographic.height) ? cartographic.height : 0).toFixed(2);
-        coordinateDisplay.value = `经度: ${lng}, 纬度: ${lat}, 海拔: ${height}米`;
+        coordinateParts.value = { lng, lat, height };
         if (typeof onCoordinatePick === 'function') {
             onCoordinatePick({
                 lng: Number(lng),
@@ -131,6 +158,7 @@ export function useCesiumInteractions({
     }
 
     return {
+        coordinateParts,
         coordinateDisplay,
         setupInteractions,
         cleanupInteractions,

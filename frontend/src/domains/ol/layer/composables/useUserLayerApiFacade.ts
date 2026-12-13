@@ -33,6 +33,22 @@ export function createUserLayerApiFacadeFeature({
     }
 
     /**
+     * 只读解析图层范围（4326），供「把边框作为面数据加入图层树」使用
+     */
+    async function resolveUserLayerExtent4326(...args: any[]) {
+        const api = await ensureUserLayerActionsApi();
+        return api.resolveUserLayerExtent4326(...args);
+    }
+
+    /**
+     * 列出可作范围来源的图层（权威口径，供选择器实时读取）
+     */
+    async function listExtentSources(...args: any[]) {
+        const api = await ensureUserLayerActionsApi();
+        return api.listExtentSources(...args);
+    }
+
+    /**
      * 查询栅格值在指定坐标处的值
      */
     async function queryRasterValueAtCoordinate(coordinate: any) {
@@ -135,6 +151,8 @@ export function createUserLayerApiFacadeFeature({
         setUserLayerOpacity,
         setUserLayerNodata,
         toggleUserLayerExtent,
+        resolveUserLayerExtent4326,
+        listExtentSources,
         removeUserLayer,
         reorderUserLayers,
         soloUserLayer,

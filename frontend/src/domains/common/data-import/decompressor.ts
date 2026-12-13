@@ -1,4 +1,5 @@
 import { loadJsZip } from './loadJsZip';
+import { normalizePath, getExtension } from '@common/utils/pathUtils';
 
 export type FlattenedResource = {
     path: string;
@@ -10,20 +11,6 @@ export type FlattenedResource = {
 
 function isArrayBufferLike(input: unknown): input is ArrayBuffer {
     return !!input && typeof input === 'object' && (input as ArrayBuffer).byteLength !== undefined;
-}
-
-function normalizePath(path = ''): string {
-    return String(path || '')
-        .replace(/\\/g, '/')
-        .replace(/^\.?\//, '')
-        .trim();
-}
-
-function extOf(path: string): string {
-    const normalized = normalizePath(path).toLowerCase();
-    const idx = normalized.lastIndexOf('.');
-    if (idx < 0 || idx === normalized.length - 1) return '';
-    return normalized.slice(idx + 1);
 }
 
 function isArchive(ext: string): boolean {
@@ -106,7 +93,7 @@ async function flattenArchive(
             return normalized;
         }
 
-        const ext = extOf(normalized);
+        const ext = getExtension(normalized);
         const stem = ext ? normalized.slice(0, -(ext.length + 1)) : normalized;
         let suffix = 2;
         let candidate = `${stem}__${suffix}${ext ? `.${ext}` : ''}`;
@@ -128,7 +115,7 @@ async function flattenArchive(
     const entries = Object.values(zip.files).filter((item: JsZipEntry) => !item.dir);
     for (const entry of entries) {
         const entryPath = normalizePath(entry.name);
-        const entryExt = extOf(entryPath);
+        const entryExt = getExtension(entryPath);
         const entryBuffer = await entry.async('arraybuffer');
 
         // KMZ 的主 KML 常见文件名为 doc.kml。这里将其映射为“容器基名.kml”，
@@ -138,7 +125,7 @@ async function flattenArchive(
                 ? normalizePath(`${basePath}.kml`)
                 : normalizePath(basePath ? `${basePath}/${entryPath}` : entryPath);
         const innerPath = ensureUniquePath(preferredPath);
-        const ext = extOf(innerPath);
+        const ext = getExtension(innerPath);
 
         if (isArchive(ext)) {
             const nestedBase = innerPath.replace(/\.[^/.]+$/, '');
@@ -157,7 +144,7 @@ async function flattenFile(file: Blob & { webkitRelativePath?: string; name?: st
     const path = normalizePath(
         preferredPath || file.webkitRelativePath || file.name || 'unknown',
     );
-    const ext = extOf(path);
+    const ext = getExtension(path);
     const buffer = await readAsArrayBuffer(file);
 
     if (isArchive(ext)) {
@@ -241,13 +228,13 @@ export async function flattenUploadInput(input: {
 
     if (isArrayBufferLike(input?.content)) {
         const path = normalizePath(input?.name || 'upload.bin');
-        return [{ path, ext: extOf(path), content: input.content }];
+        return [{ path, ext: getExtension(path), content: input.content }];
     }
 
     if (typeof input?.content === 'string') {
         const encoded = new TextEncoder().encode(input.content);
         const path = normalizePath(input?.name || 'upload.txt');
-        return [{ path, ext: extOf(path), content: encoded.buffer }];
+        return [{ path, ext: getExtension(path), content: encoded.buffer }];
     }
 
     return [];

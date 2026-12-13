@@ -10,6 +10,7 @@ import type { Viewer } from 'cesium';
 import { olZoomToCesiumHeight } from '@common/utils/viewScaleConverter';
 import { getAgentBasemapPresetLabel } from '../agentMapPresets';
 import {
+    buildExportGeoJsonCommandResult,
     DEFAULT_TRANSITION_DURATION_MS,
     getTransitionError,
     normalizeLayerIdArg,
@@ -48,6 +49,8 @@ export interface CesiumMapCommandAdapterOptions {
     zoomToLayer?: (layerId: string) => any;
     /** 3D 图层单独显示 sink（仅目标图层可见，由 cesiumLayers store 注入） */
     soloLayer?: (layerId: string) => any;
+    /** 3D 图层无头 GeoJSON 导出 sink（由 cesiumLayers store 注入） */
+    exportLayerGeoJson?: (layerId: string) => any;
     /** 3D 图层删除 sink（不可撤销） */
     removeLayer?: (layerId: string) => any;
 }
@@ -62,6 +65,7 @@ export function createCesiumMapCommandAdapter({
     setLayerOpacity: setLayerOpacitySink,
     zoomToLayer: zoomToLayerSink,
     soloLayer: soloLayerSink,
+    exportLayerGeoJson: exportLayerGeoJsonSink,
     removeLayer: removeLayerSink,
 } = {} as CesiumMapCommandAdapterOptions) {
     const captureState = () => getRuntimeState?.() || null;
@@ -117,11 +121,12 @@ export function createCesiumMapCommandAdapter({
             if (zoom === null || zoom < 0 || zoom > 22) {
                 return { success: false, code: 'INVALID_ARGUMENT', message: 'zoom must be a finite number from 0 to 22' };
             }
+            const frustum = runtime.viewer.camera.frustum;
             height = olZoomToCesiumHeight({
                 zoom,
                 mapSize: [runtime.viewer.canvas?.clientWidth, runtime.viewer.canvas?.clientHeight],
                 centerLat: coordinate.lat,
-                cesiumFovy: runtime.viewer.camera.frustum?.fovy,
+                cesiumFovy: frustum && 'fovy' in frustum ? frustum.fovy : undefined,
                 clamp: true,
             });
         }
@@ -455,6 +460,54 @@ export function createCesiumMapCommandAdapter({
     }
 
     /**
+     * 导出 3D 矢量图层要素为 GeoJSON（非矢量图层返回 UNSUPPORTED_LAYER_TYPE）。
+     */
+    async function exportLayerGeoJson({
+        layerId,
+        limit = 500,
+        mode = 'download',
+    } = {} as {
+        layerId?: unknown;
+        limit?: unknown;
+        mode?: unknown;
+    }): Promise<MapCommandResult> {
+        const id = normalizeLayerIdArg(layerId).replace(/^cesium:/, '');
+        if (!id) {
+            return { success: false, code: 'INVALID_ARGUMENT', message: 'layerId is required' };
+        }
+        if (typeof exportLayerGeoJsonSink !== 'function') {
+            return { success: false, code: 'MAP_RUNTIME_NOT_READY', message: '3D layer export is not ready' };
+        }
+        const raw = await exportLayerGeoJsonSink(id);
+        if (!raw?.ok) {
+            if (raw?.reason === 'unsupported-type') {
+                return {
+                    success: false,
+                    code: 'UNSUPPORTED_LAYER_TYPE',
+                    layerId: id,
+                    message: `3D 图层类型 "${raw.type || 'unknown'}" 不支持无头 GeoJSON 导出（仅矢量/绘制图层支持）`,
+                };
+            }
+            if (raw?.reason === 'no-adapter') {
+                return { success: false, code: 'MAP_RUNTIME_NOT_READY', message: '3D layer adapter is not ready' };
+            }
+            return {
+                success: false,
+                code: raw?.reason === 'not-found' ? 'LAYER_NOT_FOUND' : 'LAYER_EXPORT_EMPTY',
+                layerId: id,
+                message: `3D layer "${id}" has no exportable vector features or does not exist`,
+            };
+        }
+        return buildExportGeoJsonCommandResult({
+            id,
+            text: String(raw.text || ''),
+            layerName: String(raw.name || id),
+            limit,
+            mode,
+        });
+    }
+
+    /**
      * 删除 3D 图层（不可撤销）。
      */
     async function removeLayer({ layerId } = {} as { layerId?: unknown }): Promise<MapCommandResult> {
@@ -484,6 +537,7 @@ export function createCesiumMapCommandAdapter({
         setLayerOpacity,
         zoomToLayer,
         soloLayer,
+        exportLayerGeoJson,
         removeLayer,
     };
 }

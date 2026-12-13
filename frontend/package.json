@@ -23,7 +23,6 @@
         "format": "prettier --write src/",
         "docs:index": "node scripts/generate-boundary-index.mjs",
         "shaders": "node scripts/bundle-shaders.mjs",
-        "fonts:subset": "python scripts/subset-fontawesome.py",
         "shaders:check": "node scripts/bundle-shaders.mjs --check"
     },
     "dependencies": {
@@ -53,11 +52,6 @@
         "three": "^0.186.1",
         "vue": "^3.5.44",
         "vue-router": "^5.4.0"
-    },
-    "dependencies-dev-additions": {},
-    "extra_dependencies": {
-        "marked": "^5.0.2",
-        "dompurify": "^3.0.4"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",

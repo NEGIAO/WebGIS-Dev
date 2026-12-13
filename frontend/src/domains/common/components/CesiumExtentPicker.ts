@@ -1,16 +1,41 @@
 /**
  * 功能名称：三维范围框选器（Cesium）
- * 日    期：2026/11/13（范式化改造）
+ * 日    期：2026/11/13（范式化改造）；2026-12-13（V3.7.33 与二维 ExtentPicker 对齐）
  * 说    明：左键拖拽在椭球上框出经纬度范围，实时红色预览、完成后转蓝色覆盖层。
  *          拾取期间禁用相机旋转，结束/卸载时恢复，避免交互状态残留。
+ *
+ * 能力对齐（与二维 ExtentPicker 同形）：
+ *   框选 / 当前视图 / 上传边界文件 / 从图层树取范围 四种来源，
+ *   且**任何来源都会绘制选区**——用户必须看到「将要处理的范围」。
  */
-import { defineComponent, onUnmounted, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
-import { BoxSelect, CircleCheck, Crosshair, Eraser } from '@lucide/vue';
+import { computed, defineComponent, inject, onUnmounted, ref, type ExtractPropTypes, type PropType, type Ref, type SetupContext } from 'vue';
+import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, FolderTree, Loader2, Upload } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
+import {
+	EXTENT_FILE_ACCEPT,
+	ExtentFileError,
+	insetExtent,
+	readExtentFromFile,
+	type ExtentSourceKind,
+	type ExtentTocSource,
+} from '@common/data-import/utils/extentFromFile';
+import {
+	computeExtentMetrics,
+	formatExtentKm,
+	trimExtentNumber,
+} from '@common/data-import/utils/extentMetrics';
+import {
+	hasExtentSourceReader,
+	readRegisteredExtentSources,
+} from '@common/data-import/utils/extentSourceRegistry';
+import {
+	buildExtentSourcesFromMap,
+	lastExtentDiagnostics,
+} from '@common/data-import/utils/extentFromLayers';
 
 // 一、Emits
-type EmitsType = ['extent-change', 'extent-clear'];
+type EmitsType = ['extent-change', 'extent-clear', 'extent-source'];
 
 // 二、Props
 const propDefine = {
@@ -22,6 +47,16 @@ const propDefine = {
 	showOverlay: { type: Boolean, default: true },
 	/** 按钮禁用状态 */
 	disabled: { type: Boolean, default: false },
+	/** 锁定宽高比（width / height）；null 表示自由 */
+	aspectRatio: { type: Number as PropType<number | null>, default: null },
+	/** 「当前视图」未锁定比例时的兜底比例（默认 1:1）；传 null 表示保留视图自身比例并内缩 92% */
+	currentViewAspectRatio: { type: Number as PropType<number | null>, default: 1 },
+	/** 是否显示上传入口 */
+	allowFile: { type: Boolean, default: true },
+	/** 是否显示「从图层取范围」入口 */
+	allowToc: { type: Boolean, default: true },
+	/** 图层树候选（由能访问图层树的一侧注入） */
+	tocExtentSources: { type: Array as PropType<ExtentTocSource[]>, default: () => [] },
 } as const;
 
 export type CesiumExtentPickerProps = ExtractPropTypes<typeof propDefine>;
@@ -29,9 +64,9 @@ export type CesiumExtentPickerProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'CesiumExtentPicker',
-	components: { BoxSelect, CircleCheck, Crosshair, Eraser },
+	components: { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, FolderTree, Loader2, Upload },
 	props: propDefine,
-	emits: ['extent-change', 'extent-clear'],
+	emits: ['extent-change', 'extent-clear', 'extent-source'],
 	setup(props, ctx) {
 		return new Instance(props, ctx);
 	},
@@ -45,14 +80,83 @@ export class Instance {
 	public picking = ref(false);
 	public hasExtent = ref(false);
 	public extentLabel = ref('');
+	public sourceKind = ref<ExtentSourceKind>('draw');
+	public fileBusy = ref(false);
+	public dragging = ref(false);
+	public tocOpen = ref(false);
+	/** 当前范围（4326，响应式）：供跨度/尺寸实时预览消费 */
+	public extent4326 = ref<[number, number, number, number] | null>(null);
+	public fileInputRef = ref<HTMLInputElement | null>(null);
+	public fileAccept = EXTENT_FILE_ACCEPT;
 
 	private message: ReturnType<typeof useMessage>;
+
+	// ── 范围度量（跨度 / 近似尺寸 / 比例缩略框） ──
+	public extentMetrics = computed(() => computeExtentMetrics(this.extent4326.value));
+	public spanText = computed(() => {
+		const { valid, dxDeg, dyDeg } = this.extentMetrics.value;
+		if (!valid) return '';
+		return this.t('extent.spanDegree', { dx: trimExtentNumber(dxDeg), dy: trimExtentNumber(dyDeg) });
+	});
+	public sizeText = computed(() => {
+		const { valid, widthKm, heightKm } = this.extentMetrics.value;
+		if (!valid) return '';
+		return this.t('extent.approxSize', { w: formatExtentKm(widthKm), h: formatExtentKm(heightKm) });
+	});
+	public previewStyle = computed(() => ({
+		width: `${this.extentMetrics.value.previewWidthPx}px`,
+		height: `${this.extentMetrics.value.previewHeightPx}px`,
+	}));
 
 	// ── 三维拾取实例（非响应式） ──
 	private pickHandler: any = null;
 	private previewEntity: any = null;
 	private dragStart: any = null;
 	private savedEnableRotate: any = null;
+	private dragDepth = 0;
+
+	/**
+	 * app 层注入的候选读取器（函数而非列表：展开时实时调用才不陈旧）。
+	 */
+	private tocSourceLoader = inject<(() => Promise<ExtentTocSource[]> | ExtentTocSource[]) | null>(
+		'extentTocSources',
+		null
+	);
+
+	/** 三维下 TOC 图层仍挂在 OL 地图上，故复用同一个 olMap 注入自行枚举 */
+	private olMapRef = inject<Ref<any> | null>('olMap', null);
+
+	/** 展开时实时读取到的候选 */
+	public tocCandidates = ref<ExtentTocSource[]>([]);
+	private getOlMap(): any {
+		const val = this.olMapRef?.value;
+		return (val?.value ?? val ?? null) || null;
+	}
+
+	/**
+	 * 是否已接线：自己枚举这条路径恒可用，故只要拿到地图就算接线。
+	 *
+	 * 必须是自有 computed 字段，不能是类原型 getter：class 实例作 setup 返回值时，
+	 * Vue 模板只解析自有属性，原型 getter 会被判为「未定义」并让空态永远显示「未接线」。
+	 */
+	public tocWired = computed<boolean>(
+		() => Boolean(this.tocSourceLoader) || hasExtentSourceReader() || Boolean(this.getOlMap()),
+	);
+	public tocLoading = ref(false);
+	/** 空态诊断：把「为什么没有候选」直接显示在界面上，不依赖控制台 */
+	public tocDiag = ref<{
+		hasMap: boolean;
+		mapLayers: number;
+		managed: number;
+		noExtent: number;
+		noBbox: number;
+	}>({
+		hasMap: false,
+		mapLayers: 0,
+		managed: 0,
+		noExtent: 0,
+		noBbox: 0,
+	});
 
 	constructor(
 		private props: CesiumExtentPickerProps,
@@ -84,6 +188,55 @@ export class Instance {
 	}
 	get disabled() {
 		return this.props.disabled;
+	}
+	get allowFile() {
+		return this.props.allowFile;
+	}
+	get allowToc() {
+		return this.props.allowToc;
+	}
+	/**
+	 * 候选：prop 优先，否则用展开时实时读取到的结果。
+	 * 必须是自有 computed 字段且不与 prop 同名：原型 getter 不是 setupState 自有属性，
+	 * 模板会回退到同名 prop（恒为空数组），实时候选永远进不了模板（同 tocWired 的坑）。
+	 */
+	public tocSourceItems = computed<ExtentTocSource[]>(() => {
+		const fromProp = this.props.tocExtentSources || [];
+		if (fromProp.length) return fromProp;
+		return this.tocCandidates.value;
+	});
+
+	//#endregion
+
+	//#region 比例约束
+
+	private getLockedAspectRatio(): number | null {
+		const ratio = this.props.aspectRatio;
+		return typeof ratio === 'number' && Number.isFinite(ratio) && ratio > 0 ? ratio : null;
+	}
+
+	private getCurrentViewAspectRatio(): number | null {
+		const locked = this.getLockedAspectRatio();
+		if (locked) return locked;
+		const fallback = this.props.currentViewAspectRatio;
+		return typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0 ? fallback : null;
+	}
+
+	/**
+	 * 以中心为锚点把 bbox 调整到目标宽高比（度空间近似）。
+	 *
+	 * 三维下用度空间而非米空间：Cesium 的 rectangle 本来就是经纬度，
+	 * 换算成米再换回来只会引入不必要的椭球近似误差。
+	 */
+	private fitRatio(bbox: number[], ratio: number, keep = 0.92): number[] {
+		const [minLng, minLat, maxLng, maxLat] = bbox;
+		const cx = (minLng + maxLng) / 2;
+		const cy = (minLat + maxLat) / 2;
+		let width = (maxLng - minLng) * keep;
+		let height = (maxLat - minLat) * keep;
+		if (width / height > ratio) width = height * ratio;
+		else height = width / ratio;
+		return [cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2];
 	}
 
 	//#endregion
@@ -223,8 +376,72 @@ export class Instance {
 			if (!bbox) return;
 			this.hasExtent.value = true;
 			this.extentLabel.value = `${bbox[0].toFixed(4)},${bbox[1].toFixed(4)} → ${bbox[2].toFixed(4)},${bbox[3].toFixed(4)}`;
+			this.extent4326.value = [bbox[0], bbox[1], bbox[2], bbox[3]];
+			this.sourceKind.value = 'draw';
+			this.emit('extent-source', 'draw');
 			this.emit('extent-change', { extent: bbox, crs: 'EPSG:4326' });
 		}, Cesium.ScreenSpaceEventType.LEFT_UP);
+	};
+
+	/**
+	 * 用 4326 bbox 设置范围（当前视图 / 文件 / 图层树共用）。
+	 * **总是绘制选区**：用户必须看到「将要处理的范围」，否则只是改了个看不见的数字。
+	 */
+	public applyExtent4326 = (bbox: number[], source: ExtentSourceKind, sourceLabel = ''): void => {
+		const viewer = this.props.getViewer?.();
+		const Cesium = this.props.getCesium?.();
+		if (!viewer || !Cesium) return;
+
+		const [minLng, minLatRaw, maxLng, maxLatRaw] = Array.from(bbox || []).slice(0, 4).map(Number);
+		if (![minLng, minLatRaw, maxLng, maxLatRaw].every(Number.isFinite)) return;
+		if (maxLng <= minLng || maxLatRaw <= minLatRaw) return;
+		// Cesium 的 Rectangle 在极点附近会退化，限制到 ±85°
+		const minLat = Math.max(-85, minLatRaw);
+		const maxLat = Math.min(85, maxLatRaw);
+		if (maxLat <= minLat) return;
+
+		this.finishPick(viewer, Cesium, false);
+		const entity = this.ensurePreviewEntity(viewer, Cesium);
+		entity.rectangle.coordinates = Cesium.Rectangle.fromDegrees(minLng, minLat, maxLng, maxLat);
+		this.stylePreviewEntity(entity, Cesium, true);
+
+		this.hasExtent.value = true;
+		const box = `${minLng.toFixed(4)},${minLat.toFixed(4)} → ${maxLng.toFixed(4)},${maxLat.toFixed(4)}`;
+		this.extentLabel.value = sourceLabel ? `${sourceLabel} · ${box}` : box;
+		this.extent4326.value = [minLng, minLat, maxLng, maxLat];
+		this.sourceKind.value = source;
+		this.emit('extent-source', source);
+		this.emit('extent-change', { extent: [minLng, minLat, maxLng, maxLat], crs: 'EPSG:4326' });
+	};
+
+	/** 取当前视图范围（默认 1:1 内接，且必定绘制） */
+	public getMapViewExtent = (): void => {
+		const viewer = this.props.getViewer?.();
+		const Cesium = this.props.getCesium?.();
+		if (!viewer || !Cesium) return;
+
+		let rect: any;
+		try {
+			rect = viewer.camera.computeViewRectangle(viewer.scene.globe.ellipsoid);
+		} catch {
+			rect = null;
+		}
+		if (!rect) {
+			this.message.warning(this.t('extent.viewUnavailable'));
+			return;
+		}
+
+		const toDeg = (radians: number) => (Number(radians) * 180) / Math.PI;
+		const raw = [toDeg(rect.west), toDeg(rect.south), toDeg(rect.east), toDeg(rect.north)];
+		if (!raw.every(Number.isFinite) || raw[2] <= raw[0] || raw[3] <= raw[1]) {
+			this.message.warning(this.t('extent.viewUnavailable'));
+			return;
+		}
+
+		const ratio = this.getCurrentViewAspectRatio();
+		// 锁定/兜底比例 → 内接该比例；自由比例 → 保留视图自身比例但向内缩一圈，
+		// 避免选区贴死视口边缘被侧栏/控件压住（与二维 ExtentPicker 同口径）。
+		this.applyExtent4326(ratio ? this.fitRatio(raw, ratio) : insetExtent(raw as [number, number, number, number], 0.92), 'view');
 	};
 
 	/** 清除选区 */
@@ -235,7 +452,148 @@ export class Instance {
 		this.removePreviewEntity(viewer);
 		this.hasExtent.value = false;
 		this.extentLabel.value = '';
+		this.sourceKind.value = 'draw';
+		this.dragging.value = false;
+		this.extent4326.value = null;
 		this.emit('extent-clear');
+	};
+
+	//#endregion
+
+	//#region 文件来源
+
+	public openFilePicker = (): void => {
+		if (this.props.disabled || this.fileBusy.value) return;
+		this.fileInputRef.value?.click();
+	};
+
+	public onFileInputChange = async (event: Event): Promise<void> => {
+		const input = event.target as HTMLInputElement;
+		const files = input.files ? Array.from(input.files) : [];
+		// 清空以便重复选择同一文件仍触发 change
+		input.value = '';
+		if (!files.length) return;
+		await this.consumeFiles(files);
+	};
+
+	private canAcceptDrop(event: DragEvent): boolean {
+		if (this.props.disabled || this.fileBusy.value) return false;
+		return Array.from(event.dataTransfer?.types || []).includes('Files');
+	}
+
+	public onDragEnter = (event: DragEvent): void => {
+		if (!this.canAcceptDrop(event)) return;
+		event.preventDefault();
+		this.dragDepth += 1;
+		this.dragging.value = true;
+	};
+
+	public onDragOver = (event: DragEvent): void => {
+		if (!this.canAcceptDrop(event)) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+	};
+
+	public onDragLeave = (): void => {
+		this.dragDepth = Math.max(0, this.dragDepth - 1);
+		if (!this.dragDepth) this.dragging.value = false;
+	};
+
+	public onDrop = async (event: DragEvent): Promise<void> => {
+		this.dragDepth = 0;
+		this.dragging.value = false;
+		if (this.props.disabled || this.fileBusy.value) return;
+		const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+		if (!files.length) return;
+		event.preventDefault();
+		event.stopPropagation();
+		await this.consumeFiles(files);
+	};
+
+	private async consumeFiles(files: File[]): Promise<void> {
+		this.fileBusy.value = true;
+		try {
+			const result = await readExtentFromFile(files);
+			this.applyExtent4326(
+				result.bbox,
+				'file',
+				`${result.sourceLabel}（${result.featureCount} 个要素）`,
+			);
+			this.message.success(
+				this.t('extent.fileLoaded', { name: result.sourceLabel, count: result.featureCount }),
+			);
+		} catch (error) {
+			const detail = error instanceof ExtentFileError ? error.message : String((error as Error)?.message || error);
+			this.message.error(this.t('extent.fileFailed', { detail }));
+		} finally {
+			this.fileBusy.value = false;
+		}
+	}
+
+	//#endregion
+
+	//#region 图层树来源
+
+	public toggleTocMenu = async (): Promise<void> => {
+		if (this.props.disabled) return;
+		if (this.tocOpen.value) {
+			this.tocOpen.value = false;
+			return;
+		}
+		this.tocOpen.value = true;
+		await this.reloadTocCandidates();
+	};
+
+	/** 展开时实时读取图层清单（避免缓存陈旧） */
+	private async reloadTocCandidates(): Promise<void> {
+		const fromProp = this.props.tocExtentSources || [];
+		if (fromProp.length) {
+			this.tocCandidates.value = fromProp;
+			return;
+		}
+		this.tocLoading.value = true;
+		try {
+			// 依次尝试：inject 读取器 → 注册表 → 自己用 olMap 直接枚举
+			if (this.tocSourceLoader) {
+				const list = await this.tocSourceLoader();
+				this.tocCandidates.value = Array.isArray(list) ? list : [];
+			} else if (hasExtentSourceReader()) {
+				this.tocCandidates.value = readRegisteredExtentSources();
+			}
+			if (!this.tocCandidates.value.length) {
+				this.tocCandidates.value = buildExtentSourcesFromMap(this.getOlMap());
+			}
+		} catch (error) {
+			console.warn('[extent] 读取图层清单失败', error);
+			this.tocCandidates.value = [];
+		} finally {
+			this.tocLoading.value = false;
+		}
+		const olMap = this.getOlMap();
+		const allLayers = olMap?.getLayers?.().getArray?.() || [];
+		this.tocDiag.value = {
+			hasMap: Boolean(olMap),
+			mapLayers: allLayers.length,
+			managed: lastExtentDiagnostics.managed
+				|| allLayers.filter((layer: any) => layer?.get?.('managedLayerId')).length,
+			noExtent: lastExtentDiagnostics.managedWithoutExtent,
+			noBbox: lastExtentDiagnostics.managedWithoutBbox,
+		};
+		if (!this.tocCandidates.value.length) {
+			console.warn('[extent] 候选为空', this.tocDiag.value);
+		}
+	}
+
+	public pickTocSource = (id: string): void => {
+		this.tocOpen.value = false;
+		const source = this.tocSourceItems.value.find((item) => item.id === id);
+		if (!source) return;
+		this.applyExtent4326(source.bbox, 'toc', source.label);
+	};
+
+	public formatTocBbox = (bbox: [number, number, number, number]): string => {
+		if (!Array.isArray(bbox) || bbox.length < 4) return '';
+		return `${bbox[0].toFixed(3)}, ${bbox[1].toFixed(3)} → ${bbox[2].toFixed(3)}, ${bbox[3].toFixed(3)}`;
 	};
 
 	//#endregion

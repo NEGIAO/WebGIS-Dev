@@ -12,6 +12,7 @@ import {
 	type SetupContext,
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { ArrowLeft, Check, X } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import {
@@ -28,6 +29,7 @@ export type OAuthCallbackViewProps = ExtractPropTypes<typeof propDefine>;
 
 export default defineComponent({
 	name: 'OAuthCallbackView',
+	components: { ArrowLeft, Check, X },
 	props: propDefine,
 	emits: [],
 	setup(props, ctx) {

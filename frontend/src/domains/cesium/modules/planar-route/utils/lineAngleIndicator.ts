@@ -5,6 +5,7 @@
  * 单张贴在测区切平面上的圆盘贴图（含平面白线），用于主航线角度交互反馈。
  */
 import Cesium from 'cesium';
+import type { Cartesian3, Cartographic, CustomDataSource } from 'cesium';
 import { translate as t } from '@common/app/useLocale';
 
 const INDICATOR_ENTITY_ID = 'planar_line_angle_indicator';
@@ -21,7 +22,7 @@ interface LineAngleIndicatorState {
 	stRotation: number;
 }
 
-const indicatorStates = new WeakMap<Cesium.CustomDataSource, LineAngleIndicatorState>();
+const indicatorStates = new WeakMap<CustomDataSource, LineAngleIndicatorState>();
 
 /**
  * 滑块角度 → 贴图 stRotation。
@@ -35,7 +36,7 @@ function angleToStRotation(angleDegrees: number): number {
 /**
  * 在测区几何中心、航线上方显示/更新平面方向指示。
  */
-export function updateLineAngleIndicator(dataSource: Cesium.CustomDataSource, polygonPositions: Cesium.Cartesian3[], angleDegrees: number, absoluteHeight: number): void {
+export function updateLineAngleIndicator(dataSource: CustomDataSource, polygonPositions: Cartesian3[], angleDegrees: number, absoluteHeight: number): void {
 	if (polygonPositions.length < 3 || !Number.isFinite(absoluteHeight)) {
 		clearLineAngleIndicator(dataSource);
 		return;
@@ -82,7 +83,7 @@ export function updateLineAngleIndicator(dataSource: Cesium.CustomDataSource, po
 /**
  * 由航线采样高度得到指示器绝对高度（略高于航线）。
  */
-export function resolveIndicatorHeightFromSegments(segments: Array<{ positions: Cesium.Cartesian3[] }>): number | null {
+export function resolveIndicatorHeightFromSegments(segments: Array<{ positions: Cartesian3[] }>): number | null {
 	let maximumHeight = Number.NEGATIVE_INFINITY;
 	for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
 		const positions = segments[segmentIndex].positions;
@@ -103,7 +104,7 @@ export function resolveIndicatorHeightFromSegments(segments: Array<{ positions: 
 /**
  * 移除方向指示。
  */
-export function clearLineAngleIndicator(dataSource: Cesium.CustomDataSource | null | undefined): void {
+export function clearLineAngleIndicator(dataSource: CustomDataSource | null | undefined): void {
 	if (!dataSource) {
 		return;
 	}
@@ -114,7 +115,7 @@ export function clearLineAngleIndicator(dataSource: Cesium.CustomDataSource | nu
 /**
  * 测区多边形几何质心（经纬度平均，忽略闭合重复点）。
  */
-function computePolygonGeometricCentroid(polygonPositions: Cesium.Cartesian3[]): Cesium.Cartographic | null {
+function computePolygonGeometricCentroid(polygonPositions: Cartesian3[]): Cartographic | null {
 	let sumLongitude = 0;
 	let sumLatitude = 0;
 	let count = 0;
@@ -144,7 +145,7 @@ function computePolygonGeometricCentroid(polygonPositions: Cesium.Cartesian3[]):
 /**
  * 以质心到各顶点的最大水平距离估算指示圆半径。
  */
-function computeIndicatorRadius(polygonPositions: Cesium.Cartesian3[], centroid: Cesium.Cartographic): number {
+function computeIndicatorRadius(polygonPositions: Cartesian3[], centroid: Cartographic): number {
 	const center = Cesium.Cartesian3.fromRadians(centroid.longitude, centroid.latitude, 0);
 	let maximumDistance = 0;
 	for (let index = 0; index < polygonPositions.length; index++) {

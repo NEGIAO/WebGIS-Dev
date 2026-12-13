@@ -5,7 +5,14 @@
 import type { Component } from 'vue';
 import { defineResilientAsync, type ResilientAsyncOptions } from '@common/utils/defineResilientAsync';
 
-export type DomainPanelKey = 'map-downloader' | 'route-planner' | 'cesium-draw-measure';
+export type DomainPanelKey =
+	| 'map-downloader'
+	| 'route-planner'
+	| 'cesium-draw-measure'
+	| 'ol-administrative-division'
+	| 'ol-draw'
+	| 'ol-measure'
+	| 'ol-spatial-analysis';
 export type DomainPanelLoader = () => Promise<any>;
 
 const panelLoaders = new Map<DomainPanelKey, DomainPanelLoader>();

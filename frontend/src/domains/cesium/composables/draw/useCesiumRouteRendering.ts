@@ -1,7 +1,7 @@
 /**
  * useCesiumRouteRendering.ts — Cesium 公交 / 驾车路线渲染器（引擎感知迁移 P2）
  *
- * 方案来源：Docs/TODO/engine-aware-map-operations-migration-plan.md §3-P2
+ * 方案来源：Docs/TODO/archive/engine-aware-map-operations-migration-plan.md §3-P2
  *
  * 与 OL 侧 useRouteRendering 同签名的 8 个回调 + 选点 Promise，由 HomeView
  * 桥接函数按当前引擎注入 RoutePlannerPanel。天地图请求/解析在面板内（引擎无关），

@@ -3,6 +3,7 @@
  * ⚠️ 底图下载依赖 /api/download/*，后端 V3.6.5 已删除该模块，当前 HF Space 返回 404
  */
 import { defineComponent } from 'vue';
+import { Copy, Download, Eye, Image as ImageIcon, PlusCircle, RefreshCw, XCircle } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
 import { useDownloadStore } from '@common/data-import/stores/useDownloadStore';
 import { copyToClipboard } from '@common/utils/clipboard';
@@ -60,6 +61,7 @@ export class Instance {
 
 export default defineComponent({
     name: 'MyDownloadTasks',
+    components: { Copy, Download, Eye, ImageIcon, PlusCircle, RefreshCw, XCircle },
     emits: ['download', 'view', 'cancel'],
     setup() {
         return new Instance();

@@ -17,6 +17,7 @@ import {
     type SetupContext,
 } from 'vue';
 import { storeToRefs } from 'pinia';
+import { Upload } from '@lucide/vue';
 import 'ol/ol.css';
 import type Map from 'ol/Map';
 import VectorSource from 'ol/source/Vector';
@@ -99,6 +100,7 @@ export type MapContainerProps = ExtractPropTypes<typeof propDefine>;
 export default defineComponent({
     name: 'MapContainer',
     components: {
+        Upload,
         MapSwipeController,
         LayerControlPanel,
         FengShuiCompassSvg,
@@ -217,6 +219,8 @@ export class Instance {
     /** 栅格背景透明：设置 NoData 值（null = 清除） */
     public setUserLayerNodata!: (...args: any[]) => any;
     public toggleUserLayerExtent!: (...args: any[]) => any;
+    public resolveUserLayerExtent4326!: (...args: any[]) => any;
+    public listExtentSources!: (...args: any[]) => any;
     public setUserLayerLabelVisibility!: (...args: any[]) => any;
     /** 计算图层几何属性（面算面积、线算长度），结果写入要素属性 */
     public calcLayerGeometry!: (...args: any[]) => any;
@@ -644,6 +648,8 @@ export class Instance {
             setUserLayerOpacity: layerAndRoute.userLayerFacade.setUserLayerOpacity,
             setUserLayerNodata: layerAndRoute.userLayerFacade.setUserLayerNodata,
             toggleUserLayerExtent: layerAndRoute.userLayerFacade.toggleUserLayerExtent,
+            resolveUserLayerExtent4326: layerAndRoute.userLayerFacade.resolveUserLayerExtent4326,
+            listExtentSources: layerAndRoute.userLayerFacade.listExtentSources,
             removeUserLayer: layerAndRoute.userLayerFacade.removeUserLayer,
             renameUserLayer: containerActions.renameUserLayer,
             zoomToUserLayer: layerAndRoute.zoomToUserLayer,
@@ -665,13 +671,30 @@ export class Instance {
         });
 
         // ── 注册统一地图引擎适配器 (Phase 1 跨引擎架构) ──
+        // onSetBasemap 用箭头延迟取 this.setBaseLayerActive：adapter 在此构造，而该方法在
+        // 下方 containerActions 绑定后才赋值，直接传引用会拿到 undefined。
         const olAdapter = new OpenLayersAdapter({
             getMap: () => this.mapInstance.value,
+            onSetBasemap: async (id: string) => {
+                await this.setBaseLayerActive?.(id);
+            },
+            getBasemap: () => this.selectedLayer.value,
         });
         registerMapEngineAdapter(olAdapter);
 
+        // 反向通道：图层树 / AI 对话直接改 selectedLayer 时不经过 adapter.setBasemap，
+        // 需在此补发 basemap-change，否则订阅该事件的业务面板会与真实底图脱节。
+        const stopBasemapNotify = watch(
+            this.selectedLayer,
+            (val) => {
+                const nextId = String(val || '').trim();
+                if (nextId) olAdapter.notifyExternalBasemapChange(nextId);
+            },
+        );
+
         onUnmounted(() => {
             tileGridOverlay.dispose();
+            stopBasemapNotify();
             unregisterMapEngineAdapter('openlayers');
         });
 
@@ -712,6 +735,8 @@ export class Instance {
         this.setUserLayerOpacity = layerAndRoute.userLayerFacade.setUserLayerOpacity;
         this.setUserLayerNodata = layerAndRoute.userLayerFacade.setUserLayerNodata;
         this.toggleUserLayerExtent = layerAndRoute.userLayerFacade.toggleUserLayerExtent;
+        this.resolveUserLayerExtent4326 = layerAndRoute.userLayerFacade.resolveUserLayerExtent4326;
+        this.listExtentSources = layerAndRoute.userLayerFacade.listExtentSources;
         this.setUserLayerLabelVisibility = layerAndRoute.userLayerFacade.setUserLayerLabelVisibility;
         this.calcLayerGeometry = layerAndRoute.userLayerFacade.calcLayerGeometry;
         this.setBaseLayerActive = containerActions.setBaseLayerActive;

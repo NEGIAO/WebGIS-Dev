@@ -30,8 +30,8 @@ const COMMAND_SPECS: Readonly<Record<string, MapCommandSpec>> = Object.freeze({
     setLayerOpacity: { supportedViews: ['ol', 'cesium'] },
     zoomToLayer: { supportedViews: ['ol', 'cesium'] },
     soloLayer: { supportedViews: ['ol', 'cesium'] },
-    // 图层导出：仅 2D —— 3D 侧 exportData 走浏览器下载（写文件），不适合作为 Agent 工具。
-    exportLayerGeoJson: { supportedViews: ['ol'] },
+    // 图层导出（L3-D 补齐 3D 无头 GeoJSON 序列化；非矢量 3D 图层返回 UNSUPPORTED_LAYER_TYPE）。
+    exportLayerGeoJson: { supportedViews: ['ol', 'cesium'] },
     // 图层删除（V3.7.10）：双引擎。不可撤销，提示词强制要求先 list_layers 确认目标。
     removeLayer: { supportedViews: ['ol', 'cesium'] },
 });

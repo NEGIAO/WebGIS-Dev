@@ -143,18 +143,22 @@ export class VisibilityAnalysis {
         const visColor = Cesium.Color.fromCssColorString(this.params.visibleColor);
         const invisColor = Cesium.Color.fromCssColorString(this.params.invisibleColor);
 
-        let result: any = null;
+        let result: { position?: Cartesian3 } | undefined = undefined;
         // pickFromRay 为 scene 私有扩展 API，个别环境不支持时整段视为可见
-        if (typeof viewer.scene.pickFromRay === 'function') {
+        const sceneWithPick = viewer.scene as Viewer['scene'] & {
+            pickFromRay?: (ray: InstanceType<any>, objectsToExclude?: unknown[]) => { position?: Cartesian3 } | undefined;
+        };
+        if (typeof sceneWithPick.pickFromRay === 'function') {
             const ray = new Cesium.Ray(origin, direction);
-            result = viewer.scene.pickFromRay(ray, excludes);
+            result = sceneWithPick.pickFromRay(ray, excludes);
         }
 
-        if (Cesium.defined(result) && Cesium.defined(result.position)) {
-            const hitDistance = Cesium.Cartesian3.distance(result.position, origin);
+        if (Cesium.defined(result) && result?.position && Cesium.defined(result.position)) {
+            const hitPosition = result.position;
+            const hitDistance = Cesium.Cartesian3.distance(hitPosition, origin);
             if (hitDistance < this.params.distance) {
-                this._drawLine(viewer, origin, result.position, visColor);
-                this._drawLine(viewer, result.position, end, invisColor);
+                this._drawLine(viewer, origin, hitPosition, visColor);
+                this._drawLine(viewer, hitPosition, end, invisColor);
                 return true;
             }
         }

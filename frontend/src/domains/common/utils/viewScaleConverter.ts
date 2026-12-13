@@ -1,7 +1,7 @@
 /**
  * viewScaleConverter.js — 兼容入口（已重构为 viewScale/ 模块化实现）
  *
- * 规范来源：Docs/TODO/ol2cesium.md
+ * 规范来源：Docs/Architecture/ol-cesium-coordinate-transform-spec.md
  * 历史调用方（HomeView / agent 适配器等）无需改动：
  *   olZoomToCesiumHeight / cesiumHeightToOlZoom 签名保持不变，
  *   实现已迁移至 canonical ground resolution 链路（viewScale/index.js）。

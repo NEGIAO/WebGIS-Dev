@@ -3,6 +3,7 @@
  * 日    期：2025/06/11 17:59:20
  */
 import Cesium from 'cesium';
+import type { Cartesian3, Entity, ScreenSpaceEventHandler, Viewer } from 'cesium';
 import startPoint_icon from '../img/start_point.svg';
 import globeConfig, { PLANAR_FALLBACK_POSITION_DEGREES } from '../config/planarConfig';
 import { getImg } from './comm';
@@ -21,7 +22,7 @@ export const airLinePointData: any = reactive({
 const START_POINT_TIP_CLASS = 'planar-start-point-tips';
 
 /** 在 Viewer 宿主容器内显示起飞点拾取中心提示（浮层 UI 移除后自带内联样式） */
-function showStartPointTip(viewer: Cesium.Viewer): void {
+function showStartPointTip(viewer: Viewer): void {
 	const host = (viewer.container as HTMLElement | undefined) ?? document.body;
 	hideStartPointTip();
 	const tip = document.createElement('div');
@@ -52,7 +53,7 @@ export function hideStartPointTip(): void {
 }
 
 /** 起飞点拾取光标（同步到 viewer.canvas 与其宿主容器） */
-export function setStartPointCursor(viewer: Cesium.Viewer, enabled: boolean): void {
+export function setStartPointCursor(viewer: Viewer, enabled: boolean): void {
 	const cursor = enabled ? `url(${startPoint_icon}) 32 32, auto` : '';
 	viewer.canvas.style.cursor = cursor;
 	if (viewer.container instanceof HTMLElement) {
@@ -66,12 +67,12 @@ export function setStartPointCursor(viewer: Cesium.Viewer, enabled: boolean): vo
 }
 
 /** 起飞点拾取专用 handler（独立实例，销毁时不影响宿主其它左键逻辑） */
-let startPointHandler: Cesium.ScreenSpaceEventHandler | null = null;
+let startPointHandler: ScreenSpaceEventHandler | null = null;
 
 /**
  * 取消参考起飞点拾取：销毁专用 handler、恢复光标并移除提示。
  */
-export function cancelStartPointPick(viewer: Cesium.Viewer): void {
+export function cancelStartPointPick(viewer: Viewer): void {
 	if (startPointHandler) {
 		if (!startPointHandler.isDestroyed()) {
 			startPointHandler.destroy();
@@ -85,7 +86,7 @@ export function cancelStartPointPick(viewer: Cesium.Viewer): void {
  * 进入参考起飞点拾取（共享 Viewer 安全版：使用专用 ScreenSpaceEventHandler，
  * 而非 viewer.screenSpaceEventHandler，避免 removeInputAction 清掉宿主左键逻辑）。
  */
-export function addStartPoint(viewer: Cesium.Viewer, cb?: (cartesian?: any, option?: any) => void) {
+export function addStartPoint(viewer: Viewer, cb?: (cartesian?: any, option?: any) => void) {
 	cancelStartPointPick(viewer);
 	setStartPointCursor(viewer, true);
 
@@ -129,7 +130,7 @@ export function addStartPoint(viewer: Cesium.Viewer, cb?: (cartesian?: any, opti
  * 优先写入面状航线托管数据源 drawDataSource（统一图层管理：随数据源显隐/移除），
  * 无托管源时退回 viewer 实体层（兼容模块未绑定场景）。
  */
-export function drawFlyStartLine(viewer: Cesium.Viewer, cartesian: Cesium.Cartesian3) {
+export function drawFlyStartLine(viewer: Viewer, cartesian: Cartesian3) {
 	const managed = viewer.dataSources.getByName('drawDataSource').at(-1);
 	const container: any = managed ?? viewer;
 	// 删除上一次绘制的起飞点
@@ -137,7 +138,7 @@ export function drawFlyStartLine(viewer: Cesium.Viewer, cartesian: Cesium.Cartes
 		container.entities.remove(airLinePointData.startPoint);
 	}
 
-	const startPoint: Cesium.Entity.ConstructorOptions = {
+	const startPoint: Entity.ConstructorOptions = {
 		id: 'startPoint',
 		position: cartesian,
 		billboard: {
@@ -191,8 +192,8 @@ export function drawStartPoint(point: any, container?: { entities: any }) {
  * 获取起飞点及起飞点地面坐标
  * @param {Cesium.Cartesian3} point
  */
-export function getStartPointHeight(point: any): Array<Cesium.Cartesian3> {
-	const points: Array<Cesium.Cartesian3> = [];
+export function getStartPointHeight(point: any): Array<Cartesian3> {
+	const points: Array<Cartesian3> = [];
 
 	const ellipsoid = window.mainViewer.scene.globe.ellipsoid;
 	const cartographic = ellipsoid.cartesianToCartographic(point);
@@ -212,7 +213,7 @@ export function getStartPointHeight(point: any): Array<Cesium.Cartesian3> {
  * @param {Cesium.Cartesian3} positions
  * @returns {number} 单位：平方米
  */
-export function calculateArea(positions: Array<Cesium.Cartesian3>) {
+export function calculateArea(positions: Array<Cartesian3>) {
 	const outPoint: any = positions.map((e) => {
 		const ellipsoid = window.mainViewer.scene.globe.ellipsoid;
 		const cartographic = ellipsoid.cartesianToCartographic(e);
@@ -326,7 +327,7 @@ function getHeight(longitude: number, latitude: number) {
  * @param {Cesium.Cartesian3} position 相对起飞点
  * @param {number} height 相对高度
  */
-function getRelativeHeight(position: Cesium.Cartesian3, height: number) {
+function getRelativeHeight(position: Cartesian3, height: number) {
 	// 笛卡尔转为弧度
 	const cartographic = Cesium.Cartographic.fromCartesian(position);
 

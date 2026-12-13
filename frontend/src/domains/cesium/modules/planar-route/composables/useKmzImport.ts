@@ -3,6 +3,7 @@
  * 日    期：2026/07/29
  */
 import Cesium from 'cesium';
+import type { Cartesian3, Cartographic } from 'cesium';
 import { Ref } from 'vue';
 import { useMessage } from '@common/shell/useMessage';
 import { confirm } from '@common/ui/confirm';
@@ -247,8 +248,8 @@ export class KmzImportHandler {
 		route: PlanarKmzImportedRoute,
 		takeoffPosition: PlanarKmzCoordinate | undefined,
 		warnings: string[],
-	): Promise<Cesium.Cartesian3[]> {
-		const cartographics: Cesium.Cartographic[] = [];
+	): Promise<Cartesian3[]> {
+		const cartographics: Cartographic[] = [];
 		for (let index = 0; index < route.waypoints.length; index++) {
 			const waypoint = route.waypoints[index];
 			cartographics.push(Cesium.Cartographic.fromDegrees(waypoint.longitude, waypoint.latitude));
@@ -267,7 +268,7 @@ export class KmzImportHandler {
 			}
 		}
 
-		const positions: Cesium.Cartesian3[] = [];
+		const positions: Cartesian3[] = [];
 		for (let index = 0; index < route.waypoints.length; index++) {
 			const waypoint = route.waypoints[index];
 			let height = waypoint.height;
@@ -285,8 +286,8 @@ export class KmzImportHandler {
 	/**
 	 * 按当前地图地形重新放置导入测区顶点。
 	 */
-	private async resolveImportedPolygonPositions(polygon: PlanarKmzCoordinate[], warnings: string[]): Promise<Cesium.Cartesian3[]> {
-		const cartographics: Cesium.Cartographic[] = [];
+	private async resolveImportedPolygonPositions(polygon: PlanarKmzCoordinate[], warnings: string[]): Promise<Cartesian3[]> {
+		const cartographics: Cartographic[] = [];
 		for (let index = 0; index < polygon.length; index++) {
 			cartographics.push(Cesium.Cartographic.fromDegrees(polygon[index].longitude, polygon[index].latitude));
 		}
@@ -303,7 +304,7 @@ export class KmzImportHandler {
 			warnings.push(t('cesium.module.planarRoute.msg.terrainPolygonFallback'));
 		}
 
-		const positions: Cesium.Cartesian3[] = [];
+		const positions: Cartesian3[] = [];
 		for (let index = 0; index < polygon.length; index++) {
 			const cartographic = cartographics[index];
 			const height = terrainHeights[index] ?? 0;
@@ -315,7 +316,7 @@ export class KmzImportHandler {
 	/**
 	 * 根据拍照动作范围拆分拍摄航段和转场航段。
 	 */
-	private createImportedRouteSegments(route: PlanarKmzImportedRoute, positions: Cesium.Cartesian3[]): CartesianRouteSegment[] {
+	private createImportedRouteSegments(route: PlanarKmzImportedRoute, positions: Cartesian3[]): CartesianRouteSegment[] {
 		if (positions.length < 2) {
 			return [];
 		}
@@ -349,7 +350,7 @@ export class KmzImportHandler {
 	/**
 	 * 将准备好的导入数据一次性写入地图和页面状态。
 	 */
-	private applyImportedRoute(imported: PlanarKmzImportResult, config: ImportedConfigValues, preparedRoutes: PreparedImportedRoute[], polygonPositions: Cesium.Cartesian3[]): void {
+	private applyImportedRoute(imported: PlanarKmzImportResult, config: ImportedConfigValues, preparedRoutes: PreparedImportedRoute[], polygonPositions: Cartesian3[]): void {
 		this.ctx.clearCurrentRouteState(false);
 		globeConfig.climbType = imported.templateType === 'mapping3d' ? 2 : 1;
 		globeConfig.heightType = config.heightType;
@@ -409,7 +410,7 @@ export class KmzImportHandler {
 	 * 将导入的三维折线航段转为局部平面后做协调转弯圆角，仅用于地图预览。
 	 */
 	private createRoundedPreviewFromCartesian(exportSegments: CartesianRouteSegment[]): CartesianRouteSegment[] {
-		const allPositions: Cesium.Cartesian3[] = [];
+		const allPositions: Cartesian3[] = [];
 		for (let segmentIndex = 0; segmentIndex < exportSegments.length; segmentIndex++) {
 			const positions = exportSegments[segmentIndex].positions;
 			for (let pointIndex = 0; pointIndex < positions.length; pointIndex++) {
@@ -452,7 +453,7 @@ export class KmzImportHandler {
 		const result: CartesianRouteSegment[] = [];
 		for (let segmentIndex = 0; segmentIndex < roundedLocalSegments.length; segmentIndex++) {
 			const localSegment = roundedLocalSegments[segmentIndex];
-			const positions: Cesium.Cartesian3[] = [];
+			const positions: Cartesian3[] = [];
 			for (let pointIndex = 0; pointIndex < localSegment.points.length; pointIndex++) {
 				const localPoint = localSegment.points[pointIndex];
 				const height = this.interpolateHeightOnLocalRoute(localPoint, localSegments, segmentHeights);
@@ -509,7 +510,7 @@ export class KmzImportHandler {
 	 * 根据测区和全部实际航段自适应导入视角。
 	 */
 	private fitImportedRouteView(useSafeAbsoluteHeight: boolean): void {
-		const positions: Cesium.Cartesian3[] = [];
+		const positions: Cartesian3[] = [];
 		const polygonPositions = this.ctx.entityObjPolygonObj?.polygonPositions ?? [];
 		for (let index = 0; index < polygonPositions.length; index++) {
 			positions.push(polygonPositions[index]);
@@ -563,7 +564,7 @@ export class KmzImportHandler {
 		if (!polygonState || polygonState.polygonPositions.length < 3) {
 			return;
 		}
-		const cartographics: Cesium.Cartographic[] = [];
+		const cartographics: Cartographic[] = [];
 		for (let index = 0; index < polygonState.polygonPositions.length; index++) {
 			const cartographic = Cesium.Cartographic.fromCartesian(polygonState.polygonPositions[index]);
 			cartographics.push(cartographic);

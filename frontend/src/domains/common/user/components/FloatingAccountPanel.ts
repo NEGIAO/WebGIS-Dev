@@ -26,6 +26,23 @@ import { getUserDisplayName } from '@common/user/composables/useAuthIdentity';
 import { useRealtimeStats } from '@common/user/composables/useRealtimeStats';
 import { useLocale } from '@common/app/useLocale';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
+import {
+	BadgeCheck,
+	ChevronUp,
+	Database,
+	Home,
+	LogOut,
+	Maximize2,
+	Minimize2,
+	Palette,
+	RefreshCw,
+	Shield,
+	SlidersHorizontal,
+	Timer,
+	Users,
+	X,
+	Zap,
+} from '@lucide/vue';
 
 // 账号中心各分页均为按需加载的大组件。用 defineResilientAsync 而非裸 defineAsyncComponent：
 // 移动网络下分片请求偶发超时/中断时，裸写法会让该页签永久空白（且无占位或重试入口）。
@@ -69,7 +86,28 @@ export type FloatingAccountPanelProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'FloatingAccountPanel',
-	components: { AdminControlPanel, ApiManagementPanel, OverviewTab, SecurityTab, PreferencesTab },
+	components: {
+		AdminControlPanel,
+		ApiManagementPanel,
+		OverviewTab,
+		SecurityTab,
+		PreferencesTab,
+		BadgeCheck,
+		ChevronUp,
+		Database,
+		Home,
+		LogOut,
+		Maximize2,
+		Minimize2,
+		Palette,
+		RefreshCw,
+		Shield,
+		SlidersHorizontal,
+		Timer,
+		Users,
+		X,
+		Zap,
+	},
 	props: propDefine,
 	emits: ['fullscreen-change', 'update:open'],
 	setup(props, ctx) {

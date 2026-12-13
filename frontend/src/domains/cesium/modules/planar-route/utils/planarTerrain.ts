@@ -3,6 +3,7 @@
  * 日    期：2026/07/17
  */
 import Cesium from 'cesium';
+import type { Cartesian3, Cartographic, Viewer } from 'cesium';
 import { isPointInsidePolygon, LocalPoint, PlanarRouteSegmentType } from './wayLineCalc';
 import { translate as t } from '@common/app/useLocale';
 
@@ -11,14 +12,14 @@ const TERRAIN_BATCH_SIZE = 1000;
 const TERRAIN_SAMPLE_LEVEL = 14;
 
 export interface LocalCoordinateFrame {
-	toLocal: (position: Cesium.Cartesian3) => LocalPoint;
-	toCartographic: (point: LocalPoint) => Cesium.Cartographic;
-	toCartesian: (point: LocalPoint, height: number) => Cesium.Cartesian3;
+	toLocal: (position: Cartesian3) => LocalPoint;
+	toCartographic: (point: LocalPoint) => Cartographic;
+	toCartesian: (point: LocalPoint, height: number) => Cartesian3;
 }
 
 export interface CartesianRouteSegment {
 	type: PlanarRouteSegmentType;
-	positions: Cesium.Cartesian3[];
+	positions: Cartesian3[];
 	captureGroupId?: number;
 }
 
@@ -37,7 +38,7 @@ export interface RouteHeightOptions {
 /**
  * 以测区包围球中心建立局部 ENU 坐标系。
  */
-export function createLocalCoordinateFrame(positions: Cesium.Cartesian3[]): LocalCoordinateFrame {
+export function createLocalCoordinateFrame(positions: Cartesian3[]): LocalCoordinateFrame {
 	if (positions.length < 3) {
 		throw new Error(t('cesium.module.planarRoute.err.areaMinVertices'));
 	}
@@ -52,11 +53,11 @@ export function createLocalCoordinateFrame(positions: Cesium.Cartesian3[]): Loca
 	const fixedToLocal = Cesium.Matrix4.inverseTransformation(localToFixed, new Cesium.Matrix4());
 
 	return {
-		toLocal(position: Cesium.Cartesian3): LocalPoint {
+		toLocal(position: Cartesian3): LocalPoint {
 			const local = Cesium.Matrix4.multiplyByPoint(fixedToLocal, position, new Cesium.Cartesian3());
 			return { x: local.x, y: local.y };
 		},
-		toCartographic(point: LocalPoint): Cesium.Cartographic {
+		toCartographic(point: LocalPoint): Cartographic {
 			const local = new Cesium.Cartesian3(point.x, point.y, 0);
 			const fixed = Cesium.Matrix4.multiplyByPoint(localToFixed, local, new Cesium.Cartesian3());
 			const cartographic = Cesium.Cartographic.fromCartesian(fixed);
@@ -65,7 +66,7 @@ export function createLocalCoordinateFrame(positions: Cesium.Cartesian3[]): Loca
 			}
 			return cartographic;
 		},
-		toCartesian(point: LocalPoint, height: number): Cesium.Cartesian3 {
+		toCartesian(point: LocalPoint, height: number): Cartesian3 {
 			const cartographic = this.toCartographic(point);
 			return Cesium.Cartesian3.fromRadians(cartographic.longitude, cartographic.latitude, height);
 		},
@@ -75,9 +76,9 @@ export function createLocalCoordinateFrame(positions: Cesium.Cartesian3[]): Loca
 /**
  * 以固定网格采样整个测区并返回最高地形高度。
  */
-export async function sampleMaximumTerrainHeight(viewer: Cesium.Viewer, frame: LocalCoordinateFrame, polygon: LocalPoint[]): Promise<number> {
+export async function sampleMaximumTerrainHeight(viewer: Viewer, frame: LocalCoordinateFrame, polygon: LocalPoint[]): Promise<number> {
 	const samplePoints = createAreaSamplePoints(polygon, TERRAIN_SAMPLE_STEP);
-	const cartographics: Cesium.Cartographic[] = [];
+	const cartographics: Cartographic[] = [];
 	for (let index = 0; index < samplePoints.length; index++) {
 		cartographics.push(frame.toCartographic(samplePoints[index]));
 	}
@@ -96,8 +97,8 @@ export async function sampleMaximumTerrainHeight(viewer: Cesium.Viewer, frame: L
 /**
  * 沿实际航迹加密采样并返回最高地形高度。
  */
-export async function sampleMaximumTerrainHeightAlongSegments(viewer: Cesium.Viewer, frame: LocalCoordinateFrame, segments: LocalRouteSegment[]): Promise<number> {
-	const cartographics: Cesium.Cartographic[] = [];
+export async function sampleMaximumTerrainHeightAlongSegments(viewer: Viewer, frame: LocalCoordinateFrame, segments: LocalRouteSegment[]): Promise<number> {
+	const cartographics: Cartographic[] = [];
 	for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
 		const points = densifyPolyline(segments[segmentIndex].points, TERRAIN_SAMPLE_STEP);
 		for (let pointIndex = 0; pointIndex < points.length; pointIndex++) {
@@ -122,7 +123,7 @@ export async function sampleMaximumTerrainHeightAlongSegments(viewer: Cesium.Vie
 /**
  * 采样一个地理位置的地形高度。
  */
-export async function sampleSingleTerrainHeight(viewer: Cesium.Viewer, position: Cesium.Cartographic): Promise<number> {
+export async function sampleSingleTerrainHeight(viewer: Viewer, position: Cartographic): Promise<number> {
 	const heights = await sampleTerrainHeights(viewer, [position]);
 	return heights[0];
 }
@@ -131,7 +132,7 @@ export async function sampleSingleTerrainHeight(viewer: Cesium.Viewer, position:
  * 按高度模式生成 Cesium 航段；仿地模式每 30 米插值并采样一次地形。
  */
 export async function createCartesianRouteSegments(
-	viewer: Cesium.Viewer,
+	viewer: Viewer,
 	frame: LocalCoordinateFrame,
 	segments: LocalRouteSegment[],
 	options: RouteHeightOptions,
@@ -152,7 +153,7 @@ export async function createCartesianRouteSegments(
 
 	const result: CartesianRouteSegment[] = [];
 	for (let segmentIndex = 0; segmentIndex < localSegments.length; segmentIndex++) {
-		const positions: Cesium.Cartesian3[] = [];
+		const positions: Cartesian3[] = [];
 		const segment = localSegments[segmentIndex];
 		for (let pointIndex = 0; pointIndex < segment.points.length; pointIndex++) {
 			positions.push(frame.toCartesian(segment.points[pointIndex], options.absoluteFlightHeight!));
@@ -179,7 +180,7 @@ export function calculateCartesianRouteLength(segments: CartesianRouteSegment[])
 /**
  * 批量请求最精细地形高度，任一点缺失时终止规划。
  */
-async function sampleTerrainHeights(viewer: Cesium.Viewer, positions: Cesium.Cartographic[]): Promise<number[]> {
+async function sampleTerrainHeights(viewer: Viewer, positions: Cartographic[]): Promise<number[]> {
 	const globe = viewer.scene.globe;
 	const provider = globe.terrainProvider;
 	if (provider instanceof Cesium.EllipsoidTerrainProvider) {
@@ -189,7 +190,7 @@ async function sampleTerrainHeights(viewer: Cesium.Viewer, positions: Cesium.Car
 	const heights: number[] = [];
 	for (let start = 0; start < positions.length; start += TERRAIN_BATCH_SIZE) {
 		const batch = positions.slice(start, start + TERRAIN_BATCH_SIZE);
-		let sampled: Cesium.Cartographic[] = batch;
+		let sampled: Cartographic[] = batch;
 		try {
 			if (provider.availability) {
 				sampled = await Cesium.sampleTerrainMostDetailed(provider, batch);
@@ -220,7 +221,7 @@ async function sampleTerrainHeights(viewer: Cesium.Viewer, positions: Cesium.Car
 /**
  * 为导入航线批量采样地形高度。
  */
-export async function sampleTerrainHeightsAtPositions(viewer: Cesium.Viewer, positions: Cesium.Cartographic[]): Promise<number[]> {
+export async function sampleTerrainHeightsAtPositions(viewer: Viewer, positions: Cartographic[]): Promise<number[]> {
 	return await sampleTerrainHeights(viewer, positions);
 }
 
@@ -296,12 +297,12 @@ function densifyPolyline(points: LocalPoint[], step: number): LocalPoint[] {
  * 为仿地航段批量采样地形并叠加固定离地高度。
  */
 async function createTerrainFollowingSegments(
-	viewer: Cesium.Viewer,
+	viewer: Viewer,
 	frame: LocalCoordinateFrame,
 	segments: LocalRouteSegment[],
 	lineHeight: number,
 ): Promise<CartesianRouteSegment[]> {
-	const cartographics: Cesium.Cartographic[] = [];
+	const cartographics: Cartographic[] = [];
 	const ranges: Array<{ start: number; length: number }> = [];
 
 	for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
@@ -317,7 +318,7 @@ async function createTerrainFollowingSegments(
 	const result: CartesianRouteSegment[] = [];
 	for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
 		const range = ranges[segmentIndex];
-		const positions: Cesium.Cartesian3[] = [];
+		const positions: Cartesian3[] = [];
 		for (let pointIndex = 0; pointIndex < range.length; pointIndex++) {
 			const localPoint = segments[segmentIndex].points[pointIndex];
 			const height = heights[range.start + pointIndex] + lineHeight;

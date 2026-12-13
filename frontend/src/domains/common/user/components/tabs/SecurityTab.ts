@@ -16,6 +16,20 @@ import {
 import { getUserDisplayName, validateDisplayName } from '@common/user/composables/useAuthIdentity';
 import { useLocale } from '@common/app/useLocale';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
+import BrandIcon from '@common/ui/BrandIcon.vue';
+import {
+	AlertTriangle,
+	CheckCheck,
+	CreditCard,
+	Eye,
+	EyeOff,
+	Key,
+	Loader2,
+	Lock,
+	Save,
+	User,
+	UserCheck,
+} from '@lucide/vue';
 
 type EmitsType = (
 	| 'change-display-name'
@@ -53,6 +67,20 @@ const PROVIDER_LABELS: Record<string, string> = Object.freeze({
 
 export default defineComponent({
 	name: 'SecurityTab',
+	components: {
+		BrandIcon,
+		AlertTriangle,
+		CheckCheck,
+		CreditCard,
+		Eye,
+		EyeOff,
+		Key,
+		Loader2,
+		Lock,
+		Save,
+		User,
+		UserCheck,
+	},
 	props: propDefine,
 	emits: ['change-display-name', 'change-password', 'bind-oauth', 'unlink-oauth'],
 	setup(props, ctx) {

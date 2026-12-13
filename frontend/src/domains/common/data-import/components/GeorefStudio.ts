@@ -46,8 +46,15 @@ import {
     getAspectRatioValue,
     type GeorefAspectRatioId,
 } from '@common/data-import/utils/georefAspectRatio';
+import {
+    DEFAULT_GEOREF_PROMPT_PRESET_ID,
+    GEOREF_PROMPT_PRESETS,
+    resolveGeorefPromptPreset,
+    type GeorefPromptPresetId,
+} from '@common/data-import/utils/georefPromptPresets';
 import { triggerBrowserDownload } from '@common/utils/browserDownload';
 import { copyToClipboard } from '@common/utils/clipboard';
+import { getActiveMapEngineAdapter } from '@common/map-adapter';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { withImportMask } from '@common/data-import/yieldUi';
@@ -218,6 +225,13 @@ export class Instance {
         this.aspectRatioId.value = id;
     };
 
+    /** 提示词方向预设清单（模板直出，芯片行渲染用） */
+    public promptPresets = GEOREF_PROMPT_PRESETS;
+    /** 当前选中的提示词方向；只影响提示词第 6 条任务描述，1–5 条硬约束恒定不变 */
+    public activePromptPresetId = ref<GeorefPromptPresetId>(DEFAULT_GEOREF_PROMPT_PRESET_ID);
+
+    public activePromptPreset = computed(() => resolveGeorefPromptPreset(this.activePromptPresetId.value));
+
     public promptText = computed(() => {
         const info = this.estimate.value;
         const expected = this.expectedSize.value;
@@ -230,16 +244,34 @@ export class Instance {
         const ratioRule = preset?.ratio
             ? this.t('georef.promptRatioStrict', { ratio: ratioLabel })
             : this.t('georef.promptRatioFree', { ratio: ratioLabel });
-        return this.t('georef.prompt', {
+        // 两级插值：先把任务描述里的 {w}/{h}/{ratio} 等填掉，再整体注入第 6 条。
+        // 未提供的占位符由 interpolate 原样保留，不会抛错也不会留下半成品。
+        const taskParams = {
             w,
             h,
             ratio: ratioLabel,
-            ratioRule,
             res: formatMetric(info?.resolution_m ?? 1, 3),
             gw: formatMetric(info?.ground_width_m ?? 0, 0),
             gh: formatMetric(info?.ground_height_m ?? 0, 0),
+        };
+        const task = this.t(this.activePromptPreset.value.taskKey, taskParams);
+        return this.t('georef.prompt', {
+            ...taskParams,
+            ratioRule,
+            task,
         });
     });
+
+    /**
+     * 切换提示词方向并立即复制。
+     * 用户点芯片的意图是「换一个方向马上拿去用」，因此切换与复制合并为一次动作；
+     * 与 `copyPrompt` 一致，复制走 clipboard 工具（内部已含 execCommand 降级，不抛异常）。
+     */
+    public selectPromptPreset = async (id: GeorefPromptPresetId): Promise<void> => {
+        this.activePromptPresetId.value = id;
+        await copyToClipboard(this.promptText.value);
+        this.message.success(this.t('georef.promptPresetCopied'));
+    };
 
     /** 自定义输出名（已清洗）；留空时返回空串，由调用方回落后端/服务端生成名。 */
     public outputBase = computed(() => {
@@ -280,14 +312,76 @@ export class Instance {
 
     // ── 生命周期 ──
 
+    /** 当前订阅的底图变更解绑函数（引擎切换时需先解绑再重订） */
+    private unbindBasemapSync: (() => void) | null = null;
+
+    /** 对齐真实底图；回填与列表初始化只更新表单，不反向触发地图切换。 */
+    private syncBasemapSelection(id = getActiveMapEngineAdapter()?.getBasemap() || ''): void {
+        const nextId = String(id || '').trim();
+        if (this.tilePresets.value.some((item) => item.id === nextId)) {
+            this.selectedPreset.value = nextId;
+        }
+    }
+
+    /**
+     * 订阅当前活跃引擎的 basemap-change，把「地图侧切换」回灌到面板下拉。
+     * 引擎切换（2D↔3D）会重新注册适配器，故由 watch(adapter) 触发重订。
+     */
+    private bindBasemapSync(): void {
+        this.unbindBasemapSync?.();
+        this.unbindBasemapSync = null;
+        const adapter = getActiveMapEngineAdapter();
+        if (!adapter) return;
+        const handler = (payload: { id?: string } | undefined): void => {
+            this.syncBasemapSelection(payload?.id);
+        };
+        adapter.on('basemap-change', handler);
+        this.unbindBasemapSync = () => adapter.off('basemap-change', handler);
+        this.syncBasemapSelection(adapter.getBasemap());
+    }
+
+    /**
+     * 正向同步：面板选择 → 地图切换（供实时预览）。
+     * 只影响「看什么」，不改变导出模板——导出仍按 selectedPreset 解析瓦片模板。
+     */
+    private async pushBasemapToMap(id: string): Promise<void> {
+        const nextId = String(id || '').trim();
+        // 自定义 URL 没有预设 id 语义，无法映射为引擎底图，跳过
+        if (!nextId || nextId === 'custom') return;
+        const adapter = getActiveMapEngineAdapter();
+        if (!adapter) return;
+        // 与地图当前底图一致则无需下发（同时兜住回灌链路造成的重复切换）
+        if (adapter.getBasemap() === nextId) return;
+        try {
+            if (!adapter.isReady()) throw new Error('Map engine is not ready');
+            await adapter.setBasemap(nextId);
+        } catch {
+            // watcher/模板均不允许遗留未处理拒绝；失败后恢复实际底图选项。
+            this.message.warning(`${this.t('georef.basemap')}：${this.t('district.loadFailed')}`);
+        } finally {
+            if (getActiveMapEngineAdapter() === adapter) this.syncBasemapSelection(adapter.getBasemap());
+        }
+    }
+
+    /** 仅用户选择向引擎下发；初始化、token 更新与反向事件不会调用此入口。 */
+    public onPresetChange = async (value: string | number): Promise<void> => {
+        this.selectedPreset.value = String(value);
+        await this.pushBasemapToMap(String(value));
+    };
+
     private init() {
         watch(
             this.tilePresets,
             (list) => {
-                if (!list.length) return;
-                if (!list.some((item) => item.id === this.selectedPreset.value)) {
-                    this.selectedPreset.value = list[0].id;
-                }
+                // 配置未构建时清单仅有 custom 占位，不能把它当作用户的真实选择。
+                if (!this.layerConfigBuilt || !list.length) return;
+                // custom 是用户独立填写的导出源，token 列表重建不能覆盖它。
+                if (this.selectedPreset.value !== 'custom') this.syncBasemapSelection();
+                if (list.some((item) => item.id === this.selectedPreset.value)) return;
+                // 优先对齐地图当前底图（双向绑定的另一半），其次才退回首个可下载项
+                const mapId = getActiveMapEngineAdapter()?.getBasemap() || '';
+                const preferred = list.find((item) => item.id === mapId) || list[0];
+                this.selectedPreset.value = preferred.id;
             },
             { immediate: true },
         );
@@ -297,6 +391,9 @@ export class Instance {
             if (preset?.template) this.customTemplate.value = preset.template;
             this.scheduleEstimate(0);
         });
+
+        // 底图双向绑定：适配器注册/切换后重建订阅
+        watch(() => getActiveMapEngineAdapter(), () => this.bindBasemapSync(), { immediate: true });
 
         watch(
             () => [
@@ -317,6 +414,8 @@ export class Instance {
                 clearTimeout(this.estimateTimer);
                 this.estimateTimer = null;
             }
+            this.unbindBasemapSync?.();
+            this.unbindBasemapSync = null;
         });
     }
 

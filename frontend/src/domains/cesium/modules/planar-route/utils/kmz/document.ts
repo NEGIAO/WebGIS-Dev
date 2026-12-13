@@ -1,4 +1,4 @@
-import Cesium from 'cesium';
+import type { Cartesian3 } from 'cesium';
 import { MINIMUM_PHOTO_INTERVAL_SECONDS } from '../../config/planarConfig';
 import { DEFAULT_RTH_HEIGHT, DEFAULT_TAKEOFF_SECURITY_HEIGHT, calculateWaypointHeading, formatNumber, getNormalizedPolygonPositions, normalizeDirection, toExportWaypoint } from './routeData';
 import { CaptureRange, ExportRouteData, PlanarKmzExportOptions } from './types';
@@ -179,7 +179,7 @@ export function appendStyleDefinitions(parent: Element, routeCount: number): voi
 }
 
 
-export function appendPolygon(parent: Element, positions: Cesium.Cartesian3[]): void {
+export function appendPolygon(parent: Element, positions: Cartesian3[]): void {
 	const polygon = appendKmlElement(parent, 'Polygon');
 	const boundary = appendKmlElement(polygon, 'outerBoundaryIs');
 	const ring = appendKmlElement(boundary, 'LinearRing');

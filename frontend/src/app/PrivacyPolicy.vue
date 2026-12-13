@@ -11,18 +11,18 @@
         </div>
         <div class="legal-card fade-in">
             <div class="legal-header">
-                <h1><i class="fas fa-shield-alt"></i> 隐私政策</h1>
+                <h1><Shield class="legal-title-icon" :size="24" aria-hidden="true" /> 隐私政策</h1>
                 <p class="legal-updated">最后更新日期：2026 年 6 月 3 日</p>
             </div>
 
             <div class="legal-body">
                 <div class="back-link">
                     <router-link to="/">
-                        <i class="fas fa-home"></i> 返回首页
+                        <Home class="legal-link-icon" :size="14" aria-hidden="true" /> 返回首页
                     </router-link>
                     <span class="back-link-sep">|</span>
                     <router-link to="/register">
-                        <i class="fas fa-arrow-left"></i> 返回登录页面
+                        <ArrowLeft class="legal-link-icon" :size="14" aria-hidden="true" /> 返回登录页面
                     </router-link>
                 </div>
 
@@ -169,7 +169,7 @@
 
             <div class="legal-footer">
                 <router-link to="/register">
-                    <i class="fas fa-arrow-left"></i> 返回登录页面
+                    <ArrowLeft class="legal-link-icon" :size="14" aria-hidden="true" /> 返回登录页面
                 </router-link>
             </div>
         </div>
@@ -297,13 +297,18 @@
 }
 
 .legal-header h1 {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
     margin: 0 0 8px;
     font-size: 26px;
     font-weight: 700;
 }
 
-.legal-header h1 i {
-    margin-right: 8px;
+.legal-title-icon,
+.legal-link-icon {
+    flex-shrink: 0;
 }
 
 .legal-updated {
@@ -335,6 +340,7 @@
 .back-link a {
     display: inline-flex;
     align-items: center;
+    gap: 6px;
     padding: 6px 12px;
     border: 1px solid transparent;
     border-radius: 999px;
@@ -350,8 +356,8 @@
     border-color: rgba(var(--brand-primary-rgb), 0.25);
 }
 
-.back-link i {
-    margin-right: 4px;
+.back-link svg {
+    flex-shrink: 0;
 }
 
 /* ─── Sections ─── */
@@ -447,6 +453,9 @@
 }
 
 .legal-footer a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     color: var(--brand-primary);
     text-decoration: none;
     font-size: 14px;
@@ -456,10 +465,6 @@
 .legal-footer a:hover {
     color: var(--brand-primary-dark);
     text-decoration: underline;
-}
-
-.legal-footer i {
-    margin-right: 4px;
 }
 
 /* ─── Responsive ─── */

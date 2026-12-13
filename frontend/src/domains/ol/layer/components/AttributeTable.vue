@@ -13,14 +13,11 @@
                 @pointerdown="startDrag"
             >
                 <div class="pro-title-wrap">
-                    <svg
+                    <Table2
                         class="pro-header-icon"
-                        viewBox="0 0 16 16"
-                    >
-                        <path
-                            d="M1 2v12h14V2H1zm1 1h12v2H2V3zm0 3h4v2H2V6zm5 0h7v2H7V6zm-5 3h4v2H2V9zm5 0h7v2H7V9zm-5 3h4v2H2v-2zm5 0h7v2H7v-2z"
-                        />
-                    </svg>
+                        :size="15"
+                        aria-hidden="true"
+                    />
                     <span class="pro-title">{{ t('attrTable.title', { name: layerName, count: totalRows }) }}</span>
                 </div>
 
@@ -32,15 +29,7 @@
                         :title="t('attrTable.minimize')"
                         @click.stop="toggleMinimized"
                     >
-                        <svg viewBox="0 0 10 10">
-                            <rect
-                                x="1"
-                                y="4"
-                                width="8"
-                                height="2"
-                                fill="currentColor"
-                            />
-                        </svg>
+                        <Minus :size="12" aria-hidden="true" />
                     </button>
                     <button
                         class="win-btn win-close"
@@ -48,12 +37,7 @@
                         :title="t('attrTable.close')"
                         @click.stop="closeTable"
                     >
-                        <svg viewBox="0 0 10 10">
-                            <path
-                                d="M1.414.032L5 3.617 8.586.032l1.414 1.414L6.414 5l3.586 3.586-1.414 1.414L5 6.414l-3.586 3.586-1.414-1.414L3.586 5 .032 1.446 1.414.032z"
-                                fill="currentColor"
-                            />
-                        </svg>
+                        <X :size="12" aria-hidden="true" />
                     </button>
                 </div>
             </header>
@@ -79,16 +63,13 @@
                                 type="checkbox"
                             />
                             <span class="pro-toggle-box">
-                                <svg
+                                <Check
                                     v-show="filterByCurrentView"
                                     class="icon-check"
-                                    viewBox="0 0 16 16"
-                                >
-                                    <path
-                                        d="M5.5 12L2 8.5l1.5-1.5L5.5 9 12.5 2 14 3.5 5.5 12z"
-                                        fill="currentColor"
-                                    />
-                                </svg>
+                                    :size="11"
+                                    :stroke-width="2.6"
+                                    aria-hidden="true"
+                                />
                             </span>
                             <span class="toggle-label">{{ t('attrTable.viewFilter') }}</span>
                         </label>
@@ -103,28 +84,20 @@
                             "
                             @click.stop="toggleFieldPanel"
                         >
-                            <svg
+                            <Columns3
                                 class="pro-icon-field"
-                                viewBox="0 0 16 16"
-                            >
-                                <path
-                                    d="M2 1v14h12V1H2zm1 1h4v4H3V2zm0 5h4v7H3V7zm5-5h5v2H8V2zm0 3h5v2H8V5zm0 3h5v2H8V8zm0 3h5v2H8v-2zm0 3h5v2H8v-2z"
-                                    fill="currentColor"
-                                />
-                            </svg>
+                                :size="14"
+                                aria-hidden="true"
+                            />
                             <span class="btn-label">{{ showFieldPanel ? t('attrTable.hideFields') : t('attrTable.showFields') }}</span>
                         </button>
                         <span class="divider"></span>
                         <div class="pro-search-wrap">
-                            <svg
+                            <SearchIcon
                                 class="pro-search-icon"
-                                viewBox="0 0 16 16"
-                            >
-                                <path
-                                    d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001c.03.04.062.078.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1.007 1.007 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z"
-                                    fill="currentColor"
-                                />
-                            </svg>
+                                :size="13"
+                                aria-hidden="true"
+                            />
                             <input
                                 v-model="searchInput"
                                 type="text"
@@ -152,15 +125,11 @@
                             :title="t('attrTable.exportCsvTip')"
                             @click.stop="toggleExportMenu"
                         >
-                            <svg
+                            <Download
                                 class="pro-icon-field"
-                                viewBox="0 0 16 16"
-                            >
-                                <path
-                                    d="M7 1v7.586L4.707 6.293 3.293 7.707 8 12.414l4.707-4.707-1.414-1.414L9 8.586V1H7zM2 13v2h12v-2H2z"
-                                    fill="currentColor"
-                                />
-                            </svg>
+                                :size="14"
+                                aria-hidden="true"
+                            />
                             <span class="btn-label">{{ t('attrTable.exportCsv') }}</span>
                             <ChevronDown
                                 :size="12"
@@ -205,15 +174,11 @@
                             :title="t('attrTable.zoomSelTip')"
                             @click.stop="zoomToSelected"
                         >
-                            <svg
+                            <ZoomIn
                                 class="pro-icon-field"
-                                viewBox="0 0 16 16"
-                            >
-                                <path
-                                    d="M6.5 1a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm4.95 8.57 3.18 3.18-1.06 1.06-3.18-3.18 1.06-1.06zM5.75 3.5h1.5v2.25h2.25v1.5H7.25v2.25h-1.5V7.25H3.5v-1.5h2.25V3.5z"
-                                    fill="currentColor"
-                                />
-                            </svg>
+                                :size="14"
+                                aria-hidden="true"
+                            />
                             <span class="btn-label">{{ t('attrTable.zoomSelected') }}</span>
                         </button>
                         <button
@@ -223,19 +188,11 @@
                             :title="t('attrTable.clearSelTip')"
                             @click.stop="clearSelection"
                         >
-                            <svg
+                            <Ban
                                 class="pro-icon-field"
-                                viewBox="0 0 16 16"
-                            >
-                                <path
-                                    d="M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1zm0 1.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z"
-                                    fill="currentColor"
-                                />
-                                <path
-                                    d="M2.9 12.4 12.4 2.9l.7.7-9.5 9.5-.7-.7z"
-                                    fill="currentColor"
-                                />
-                            </svg>
+                                :size="14"
+                                aria-hidden="true"
+                            />
                             <span class="btn-label">{{ t('attrTable.clearSelection') }}</span>
                         </button>
                         <button
@@ -245,15 +202,11 @@
                             :title="t('attrTable.deleteSelTip')"
                             @click.stop="deleteSelected"
                         >
-                            <svg
+                            <Trash2
                                 class="pro-icon-field"
-                                viewBox="0 0 16 16"
-                            >
-                                <path
-                                    d="M6.25 1.5h3.5l.4 1H13.5V4h-11V2.5h3.35l.4-1zM4 5.5h8l-.7 8.6a1 1 0 0 1-1 .9H5.7a1 1 0 0 1-1-.9L4 5.5z"
-                                    fill="currentColor"
-                                />
-                            </svg>
+                                :size="14"
+                                aria-hidden="true"
+                            />
                             <span class="btn-label">{{ t('attrTable.deleteSelected') }}</span>
                         </button>
                     </div>
@@ -341,12 +294,7 @@
                     class="pro-table-empty"
                 >
                     <div class="empty-icon">
-                        <svg viewBox="0 0 16 16">
-                            <path
-                                fill="currentColor"
-                                d="M3 14h10v-2H3v2zM1 14h2v-2H1v2zm2-4h10V8H3v2zM1 10h2V8H1v2zm2-4h10V4H3v2zM1 6h2V4H1v2zM15 1v12h1v2H0V15h15V1zM0 13H1V2H15v1h1V1v12H13v2zm1-4V2H13V1zm0-3v4h1V5zm0 6V9h1v3zm0-9v1h1V3zm2 6H13v3H3zm0-3v2h9V5H2v1h1z"
-                            />
-                        </svg>
+                        <Table2 :size="30" :stroke-width="1.5" aria-hidden="true" />
                     </div>
                     {{ t('attrTable.empty') }}
                 </div>
@@ -393,12 +341,7 @@
                                         class="header-sort-caret"
                                         :class="{ desc: sortDirection === 'desc' }"
                                     >
-                                        <svg viewBox="0 0 10 10">
-                                            <path
-                                                d="M5 2.2 8.6 7H1.4z"
-                                                fill="currentColor"
-                                            />
-                                        </svg>
+                                        <ChevronUp :size="12" aria-hidden="true" />
                                     </span>
                                     <span
                                         class="col-resize-grip"
@@ -489,12 +432,7 @@
                                                 })
                                             "
                                         >
-                                            <svg viewBox="0 0 16 16">
-                                                <path
-                                                    d="M7.25 1h1.5v2.6h-1.5V1zm0 11.4h1.5V15h-1.5v-2.6zM1 7.25h2.6v1.5H1v-1.5zm11.4 0H15v1.5h-2.6v-1.5zM8 4.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zm0 1.5a1.9 1.9 0 1 1 0 3.8 1.9 1.9 0 0 1 0-3.8z"
-                                                    fill="currentColor"
-                                                />
-                                            </svg>
+                                            <Crosshair :size="14" aria-hidden="true" />
                                         </button>
                                         <button
                                             v-if="!readonly"
@@ -503,12 +441,7 @@
                                             :title="t('attrTable.deleteFeatureTip')"
                                             @click.stop="deleteFeatureRow(item.row)"
                                         >
-                                            <svg viewBox="0 0 16 16">
-                                                <path
-                                                    d="M6.25 1.5h3.5l.4 1H13.5V4h-11V2.5h3.35l.4-1zM4 5.5h8l-.7 8.6a1 1 0 0 1-1 .9H5.7a1 1 0 0 1-1-.9L4 5.5z"
-                                                    fill="currentColor"
-                                                />
-                                            </svg>
+                                            <Trash2 :size="14" aria-hidden="true" />
                                         </button>
                                     </div>
                                 </div>
@@ -561,59 +494,19 @@
             <div
                 class="resize-grip corner se"
                 @pointerdown.stop.prevent="startResize('bottom-right', $event)"
-            >
-                <svg viewBox="0 0 10 10">
-                    <path
-                        d="M2 2l6 6M5 8l3-3"
-                        stroke="currentColor"
-                        stroke-width="1.4"
-                        fill="none"
-                        stroke-linecap="round"
-                    />
-                </svg>
-            </div>
+            ></div>
             <div
                 class="resize-grip corner sw"
                 @pointerdown.stop.prevent="startResize('bottom-left', $event)"
-            >
-                <svg viewBox="0 0 10 10">
-                    <path
-                        d="M2 2l6 6M5 8l3-3"
-                        stroke="currentColor"
-                        stroke-width="1.4"
-                        fill="none"
-                        stroke-linecap="round"
-                    />
-                </svg>
-            </div>
+            ></div>
             <div
                 class="resize-grip corner ne"
                 @pointerdown.stop.prevent="startResize('top-right', $event)"
-            >
-                <svg viewBox="0 0 10 10">
-                    <path
-                        d="M2 2l6 6M5 8l3-3"
-                        stroke="currentColor"
-                        stroke-width="1.4"
-                        fill="none"
-                        stroke-linecap="round"
-                    />
-                </svg>
-            </div>
+            ></div>
             <div
                 class="resize-grip corner nw"
                 @pointerdown.stop.prevent="startResize('top-left', $event)"
-            >
-                <svg viewBox="0 0 10 10">
-                    <path
-                        d="M2 2l6 6M5 8l3-3"
-                        stroke="currentColor"
-                        stroke-width="1.4"
-                        fill="none"
-                        stroke-linecap="round"
-                    />
-                </svg>
-            </div>
+            ></div>
         </section>
     </transition>
 </template>
@@ -698,7 +591,7 @@
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.24),
         inset 0 -1px 0 rgba(0, 0, 0, 0.16);
-    color: #fff;
+    color: var(--text-on-brand);
     user-select: none;
     flex-shrink: 0;
 }
@@ -836,7 +729,7 @@
     height: 15px;
     margin-right: 6px;
     border: 1px solid var(--border-light);
-    background: #fff;
+    background: var(--bg-primary);
     border-radius: 3px;
     display: flex;
     justify-content: center;
@@ -946,8 +839,8 @@
 }
 /* 危险动作（删除选中）独立红色语义 */
 .pro-toolbar-btn.danger-text:hover:not(:disabled) {
-    background: #fdecea;
-    border-color: #eec2bf;
+    background: var(--state-danger-bg);
+    border-color: var(--danger-light);
     color: var(--danger);
 }
 
@@ -1003,7 +896,7 @@
 }
 .pro-stats-panel > .label {
     font-size: 11.5px;
-    color: var(--text-secondary, #66716a);
+    color: var(--text-secondary);
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -1030,7 +923,7 @@
 }
 
 .pro-select :deep(.themed-select-trigger:hover:not(:disabled)) {
-    border-color: var(--brand-primary-dark, var(--brand-accent));
+    border-color: var(--brand-primary-dark);
 }
 
 .pro-select.open :deep(.themed-select-trigger),
@@ -1048,9 +941,9 @@
     display: inline-flex;
     align-items: center;
     font-size: 11px;
-    color: #42584a;
-    background: #eef6ef;
-    border: 1px solid #d7e7d9;
+    color: var(--text-brand-dark);
+    background: var(--bg-brand-light);
+    border: 1px solid var(--border-brand-light);
     border-radius: 999px;
     padding: 0 9px;
     font-variant-numeric: tabular-nums;
@@ -1063,7 +956,7 @@
 }
 .pro-stat-chip strong {
     font-weight: 600;
-    color: var(--brand-primary-dark, #1a6d2c);
+    color: var(--brand-primary-dark);
     margin-right: 3px;
 }
 
@@ -1089,8 +982,8 @@
     flex: 1;
     overflow-y: auto;
     font-size: 12px;
-    color: #2b332d;
-    background: #fff;
+    color: var(--text-primary);
+    background: var(--bg-primary);
     scrollbar-width: thin;
     scrollbar-color: #c3cbc6 transparent;
 }
@@ -1149,8 +1042,8 @@
 .code {
     justify-self: start;
     max-width: 100%;
-    color: #0f6a3d;
-    background: #eaf4ec;
+    color: var(--text-brand-dark);
+    background: var(--bg-brand-light);
     border-radius: 3px;
     padding: 1px 7px;
     overflow: hidden;
@@ -1283,8 +1176,8 @@
 }
 /* 选中行：与地图高亮一致的红色语义 + ID列左缘红条锚点 */
 .pro-tr.selected {
-    background: #fdf0ef;
-    color: #822b26;
+    background: var(--state-danger-bg);
+    color: var(--danger-dark);
 }
 
 /* 单元格通用层。GIS 表格经典的直角网状分割，线色弱化为呼吸感底纹 */
@@ -1331,7 +1224,7 @@
 }
 .cell.header.sortable:hover {
     background: #e9efe9;
-    color: var(--text-brand-dark, #245c2d);
+    color: var(--text-brand-dark);
 }
 .header-sort-caret {
     display: inline-flex;
@@ -1430,11 +1323,11 @@
     opacity: 0.75;
 }
 .filter-warn {
-    background: #fdf3e4;
-    border: 1px solid #ecd3a8;
+    background: var(--warning-bg);
+    border: 1px solid var(--warning-border);
     border-radius: 999px;
     padding: 1px 9px;
-    color: #8a5412;
+    color: var(--warning-dark);
     margin-left: 8px;
     white-space: nowrap;
     flex-shrink: 0;
@@ -1465,11 +1358,11 @@
 }
 .pro-tr .cell.id-col:hover {
     background: rgba(var(--at-accent-rgb), 0.12);
-    color: var(--brand-primary-dark, var(--brand-accent));
+    color: var(--brand-primary-dark);
 }
 .pro-tr.selected .id-col {
-    background: #fbeae9;
-    color: #822b26;
+    background: var(--state-danger-bg);
+    color: var(--danger-dark);
     box-shadow: inset 3px 0 0 var(--danger); /* 选中行左缘红条 */
 }
 .pro-tr.selected .cell {
@@ -1503,11 +1396,11 @@
     flex: 1;
 }
 .sel-count {
-    background: #dff1e1;
-    border: 1px solid #a9d3ad;
+    background: var(--bg-brand-light);
+    border: 1px solid var(--border-brand-light);
     border-radius: 999px;
     padding: 1px 9px;
-    color: #164a1a;
+    color: var(--text-brand-dark);
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -1611,17 +1504,28 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #b9c2bc; /* 默认低调可见，让用户知道这里可以抓 */
+    color: var(--text-muted); /* 默认低调可见，让用户知道这里可以抓 */
     z-index: var(--z-table-resize-corner); /* 角点压过边缘热区，靠角优先命中 */
     transition: color 0.12s ease;
 }
+.resize-grip.corner::after {
+    content: '';
+    width: 9px;
+    height: 9px;
+    background: linear-gradient(
+        135deg,
+        transparent 38%,
+        currentColor 38%,
+        currentColor 50%,
+        transparent 50%,
+        transparent 72%,
+        currentColor 72%,
+        currentColor 84%,
+        transparent 84%
+    );
+}
 .resize-grip.corner:hover {
     color: var(--brand-accent);
-}
-.resize-grip.corner svg {
-    width: 10px;
-    height: 10px;
-    display: block;
 }
 .resize-grip.corner.se {
     right: 1px;
@@ -1633,7 +1537,7 @@
     bottom: 1px;
     cursor: nesw-resize;
 }
-.resize-grip.corner.sw svg {
+.resize-grip.corner.sw::after {
     transform: scaleX(-1);
 }
 .resize-grip.corner.ne {
@@ -1641,7 +1545,7 @@
     top: 1px;
     cursor: nesw-resize;
 }
-.resize-grip.corner.ne svg {
+.resize-grip.corner.ne::after {
     transform: scaleY(-1);
 }
 .resize-grip.corner.nw {
@@ -1649,7 +1553,7 @@
     top: 1px;
     cursor: nwse-resize;
 }
-.resize-grip.corner.nw svg {
+.resize-grip.corner.nw::after {
     transform: scale(-1, -1);
 }
 

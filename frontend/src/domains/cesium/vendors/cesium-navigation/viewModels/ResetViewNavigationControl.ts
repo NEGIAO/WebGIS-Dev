@@ -113,7 +113,12 @@ ResetViewNavigationControl.prototype.resetView = function () {
         this.terria.options.defaultResetView instanceof Rectangle
       ) {
         try {
-          Rectangle.validate(this.terria.options.defaultResetView);
+          type RectangleStaticWithValidate = typeof Rectangle & {
+            validate?: (rectangle: Rectangle) => void;
+          };
+          (Rectangle as RectangleStaticWithValidate).validate?.(
+            this.terria.options.defaultResetView
+          );
           camera.flyTo({
             destination: this.terria.options.defaultResetView,
             orientation,

@@ -23,29 +23,18 @@
         >
             <!-- 分割线句柄 -->
             <div class="swipe-handle">
-                <svg
+                <GripVertical
+                    v-if="swipeMode === 'horizontal'"
                     class="handle-icon"
-                    viewBox="0 0 24 24"
-                    width="20"
-                    height="20"
-                >
-                    <path
-                        v-if="swipeMode === 'horizontal'"
-                        fill="currentColor"
-                        d="M9 3v18M15 3v18"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                    />
-                    <path
-                        v-else
-                        fill="currentColor"
-                        d="M3 9h18M3 15h18"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                    />
-                </svg>
+                    :size="20"
+                    aria-hidden="true"
+                />
+                <GripHorizontal
+                    v-else
+                    class="handle-icon"
+                    :size="20"
+                    aria-hidden="true"
+                />
             </div>
         </div>
 
@@ -58,17 +47,7 @@
                 aria-label="Toggle swipe mode"
                 @click="toggleMode"
             >
-                <svg
-                    viewBox="0 0 24 24"
-                    width="16"
-                    height="16"
-                >
-                    <!-- 旋转图标 -->
-                    <path
-                        fill="currentColor"
-                        d="M7 10h10v4H7z M16 7v3h3M8 17v-3H5"
-                    />
-                </svg>
+                <RotateCw :size="16" aria-hidden="true" />
             </button>
 
             <!-- 关闭按钮 -->
@@ -78,19 +57,7 @@
                 aria-label="关闭卷帘模式"
                 @click="closeSwipe"
             >
-                <svg
-                    viewBox="0 0 24 24"
-                    width="16"
-                    height="16"
-                >
-                    <path
-                        fill="currentColor"
-                        d="M18 6L6 18M6 6l12 12"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                    />
-                </svg>
+                <X :size="16" aria-hidden="true" />
             </button>
         </div>
 

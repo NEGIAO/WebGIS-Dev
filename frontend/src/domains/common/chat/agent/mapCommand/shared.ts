@@ -397,3 +397,75 @@ export function downloadTextFile(
         };
     }
 }
+
+/**
+ * 统一构造图层 GeoJSON 导出命令结果（2D/3D 共用），保证 download / inline 两种模式契约一致。
+ */
+export function buildExportGeoJsonCommandResult({
+    id,
+    text,
+    layerName,
+    limit = 500,
+    mode = 'download',
+}: {
+    id: string;
+    text: string;
+    layerName: string;
+    limit?: unknown;
+    mode?: unknown;
+}): MapCommandResult {
+    const wantInline = mode === 'inline';
+
+    if (!wantInline) {
+        const total = countGeoJsonFeatures(text);
+        const file = downloadTextFile(`${layerName}.geojson`, text, 'application/geo+json');
+        if (file.success) {
+            return {
+                success: true,
+                code: 'OK',
+                layerId: id,
+                layerName,
+                featureCount: total,
+                downloaded: true,
+                filename: file.filename,
+                message: `已导出图层「${layerName}」的 ${total} 个要素，文件名 ${file.filename}，已触发浏览器下载（若未出现，请检查浏览器是否拦截了本站下载）`,
+            };
+        }
+
+        const fallback = truncateGeoJsonFeatures(text, 500);
+        return {
+            success: false,
+            code: 'DOWNLOAD_BLOCKED',
+            layerId: id,
+            layerName,
+            featureCount: fallback.total,
+            returnedFeatures: fallback.kept,
+            truncated: fallback.truncated,
+            downloaded: false,
+            geojson: fallback.text,
+            message: `${file.message || '浏览器下载被拦截'}。export 的 download 模式必须触发浏览器下载任务；请允许本站下载后重试。若确实只想在对话里看文本，请明确说「在回复中显示 GeoJSON 文本」并使用 mode=inline。`,
+        };
+    }
+
+    const cap = Number.isFinite(Number(limit)) ? Math.max(1, Math.min(2000, Number(limit))) : 500;
+    const sliced = truncateGeoJsonFeatures(text, cap);
+    if (!sliced.text) {
+        return {
+            success: false,
+            code: 'LAYER_EXPORT_PARSE_FAILED',
+            message: `Layer "${id}" export could not be parsed as GeoJSON`,
+            layerId: id,
+        };
+    }
+
+    return {
+        success: true,
+        code: sliced.truncated ? 'OK_TRUNCATED' : 'OK',
+        layerId: id,
+        layerName,
+        featureCount: sliced.total,
+        returnedFeatures: sliced.kept,
+        truncated: sliced.truncated,
+        geojson: sliced.text,
+    };
+}

@@ -7,6 +7,20 @@ import { computed, defineComponent, onMounted, ref, type ExtractPropTypes, type 
 import { useLocale } from '@common/app/useLocale';
 import { formatDateTime as formatDateTimeUtil } from '@common/utils/datetime';
 import { fetchVisitorStats, formatUpdatedAt, formatVisitorNumber } from '@common/app/visitorStats';
+import {
+	Check,
+	Clock,
+	Copy,
+	ExternalLink,
+	Gauge,
+	Globe,
+	Loader2,
+	LogIn,
+	MessagesSquare,
+	Send,
+	TrendingUp,
+	Zap,
+} from '@lucide/vue';
 
 /** 留言最大长度 */
 const MESSAGE_MAX_LEN = 200;
@@ -36,6 +50,20 @@ export type OverviewTabProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'OverviewTab',
+	components: {
+		Check,
+		Clock,
+		Copy,
+		ExternalLink,
+		Gauge,
+		Globe,
+		Loader2,
+		LogIn,
+		MessagesSquare,
+		Send,
+		TrendingUp,
+		Zap,
+	},
 	props: propDefine,
 	emits: ['submit-message'],
 	setup(props, ctx) {

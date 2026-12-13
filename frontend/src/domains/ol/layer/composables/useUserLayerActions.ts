@@ -12,6 +12,7 @@ import { createSystemEnvelope, unregisterQuerySource } from '@common/data-protoc
 import { measureOlLayerFeatures } from '@ol/layer/feature/useLayerGeometryMeasure';
 import { forgetSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import { layerActionFailed, layerActionOk, type LayerActionResult } from '@common/map-adapter/types';
+import { buildExtentSourcesFromMap, readVectorExtent } from '@common/data-import/utils/extentFromLayers';
 
 export interface UserLayerActionsDeps {
     mapInstance: any;
@@ -607,6 +608,108 @@ export function useUserLayerActions({
      *
      * 首次点击计算边框、绘制高亮虚线矩形框并缩放到该范围；再次点击隐藏边框。
      */
+    /**
+     * 解析用户图层的地理范围（3857 投影后 + 4326）。
+     *
+     * 「显示影像边框」与「把边框作为面数据加入图层树」共用此函数：两处若各算一遍，
+     * 极易出现「地图上看到的框」与「加进 TOC 的面」不一致，且回退链一旦改动要改两处。
+     *
+     * @returns 有效范围；不可用时返回 null（调用方各自给出差异化提示）
+     */
+    async function computeLayerExtent(
+        target: any,
+    ): Promise<{ projectedExtent: number[]; extent4326: number[] } | null> {
+        if (!mapInstance?.value) return null;
+
+        const source = target.layer?.getSource?.();
+        // 矢量优先要素几何（用户绘制的矩形/多边形），与「从图层取范围」同口径
+        let rawExtent: any = readVectorExtent(source)
+            ?? source?.getExtent?.()
+            ?? target.layer?.getExtent?.()
+            ?? source?.getTileGrid?.()?.getExtent?.()
+            ?? target.metadata?.extent;
+        let sourceProj = target.metadata?.sourceProjection;
+
+        if ((!rawExtent || !rawExtent.every?.((v: any) => Number.isFinite(v))) && typeof source?.getView === 'function') {
+            try {
+                const viewCfg = await source.getView();
+                if (viewCfg?.projection) {
+                    sourceProj = viewCfg.projection;
+                    target.metadata = { ...(target.metadata || {}), sourceProjection: sourceProj };
+                }
+                rawExtent = viewCfg?.extent;
+            } catch {
+                /* 落到下方统一失败返回 */
+            }
+        }
+
+        if (
+            !Array.isArray(rawExtent)
+            || rawExtent.length < 4
+            || rawExtent.slice(0, 4).some((v: any) => !Number.isFinite(v))
+            || rawExtent[2] <= rawExtent[0]
+            || rawExtent[3] <= rawExtent[1]
+        ) {
+            return null;
+        }
+
+        const viewProj = mapInstance.value.getView()?.getProjection?.() || 'EPSG:3857';
+        const projectedExtent = projectExtentToMapView
+            ? projectExtentToMapView(rawExtent, sourceProj) || rawExtent
+            : rawExtent;
+
+        let extent4326: number[];
+        try {
+            extent4326 = transformExtent(projectedExtent, viewProj, 'EPSG:4326');
+        } catch {
+            extent4326 = Array.from(projectedExtent);
+        }
+
+        return { projectedExtent, extent4326 };
+    }
+
+    /**
+     * 只读地解析图层范围（供「把边框作为面数据加入图层树」使用）。
+     * 与 `toggleUserLayerExtent` 的区别：不切换显示状态、不移动视野，仅返回数值。
+     */
+    async function resolveUserLayerExtent4326({ layerId }: { layerId?: any } = {}): Promise<LayerActionResult> {
+        const id = normalizeLayerId(layerId);
+        const target = findUserLayer(id);
+        if (!target) {
+            return layerActionFailed('LAYER_NOT_FOUND', `No user layer matches id "${id}"`, id);
+        }
+        const resolved = await computeLayerExtent(target);
+        if (!resolved) {
+            return layerActionFailed(
+                'EXTENT_UNAVAILABLE',
+                `图层「${target.name || target.id}」暂无有效地理范围`,
+                id,
+            );
+        }
+        return layerActionOk(id, {
+            name: target.name || id,
+            extent4326: Array.from(resolved.extent4326),
+        });
+    }
+
+    /**
+     * 列出所有可作范围来源的图层（**权威口径**）。
+     *
+     * 直接遍历 `userDataLayers`——它持有真实 OL layer 引用，是 TOC 与右键菜单共用的
+     * 同一份数据源。此前面板侧靠 `managedLayerId` 反查地图图层，而该属性只有
+     * 矢量图层才有，导入的影像/瓦片永远匹配不上，导致候选恒为空。
+     */
+    function listExtentSources(): Array<{ id: string; label: string; bbox: number[] }> {
+        const map = mapInstance?.value;
+        if (!map) return [];
+        const nameById = new Map<string, string>(
+            (userDataLayers || [])
+                .map((item: any) => [String(item?.id || ''), String(item?.name || '')] as [string, string])
+                .filter(([id, name]) => id && name),
+        );
+        return buildExtentSourcesFromMap(map, (id) => nameById.get(id));
+    }
+
     async function toggleUserLayerExtent({ layerId }: { layerId?: any } = {}): Promise<LayerActionResult> {
         if (!mapInstance?.value) {
             return layerActionFailed(
@@ -634,51 +737,15 @@ export function useUserLayerActions({
             return layerActionOk(id, { visible: false });
         }
 
-        const source = target.layer?.getSource?.();
-        let rawExtent: any = source?.getExtent?.()
-            ?? target.layer?.getExtent?.()
-            ?? source?.getTileGrid?.()?.getExtent?.()
-            ?? target.metadata?.extent;
-        let sourceProj = target.metadata?.sourceProjection;
-
-        if ((!rawExtent || !rawExtent.every?.((v: any) => Number.isFinite(v))) && typeof source?.getView === 'function') {
-            try {
-                const viewCfg = await source.getView();
-                if (viewCfg?.projection) {
-                    sourceProj = viewCfg.projection;
-                    target.metadata = { ...(target.metadata || {}), sourceProjection: sourceProj };
-                }
-                rawExtent = viewCfg?.extent;
-            } catch {
-                /* 落到下方统一失败返回 */
-            }
-        }
-
-        if (
-            !Array.isArray(rawExtent)
-            || rawExtent.length < 4
-            || rawExtent.slice(0, 4).some((v: any) => !Number.isFinite(v))
-            || rawExtent[2] <= rawExtent[0]
-            || rawExtent[3] <= rawExtent[1]
-        ) {
+        const resolved = await computeLayerExtent(target);
+        if (!resolved) {
             return layerActionFailed(
                 'EXTENT_UNAVAILABLE',
                 `图层「${target.name || target.id}」暂无有效地理范围，无法计算边框`,
                 id,
             );
         }
-
-        const viewProj = mapInstance.value.getView()?.getProjection?.() || 'EPSG:3857';
-        const projectedExtent = projectExtentToMapView
-            ? projectExtentToMapView(rawExtent, sourceProj) || rawExtent
-            : rawExtent;
-
-        let extent4326: number[];
-        try {
-            extent4326 = transformExtent(projectedExtent, viewProj, 'EPSG:4326');
-        } catch {
-            extent4326 = Array.from(projectedExtent);
-        }
+        const { projectedExtent, extent4326 } = resolved;
 
         const overlaySource = ensureExtentOverlay();
         if (overlaySource) {
@@ -738,6 +805,8 @@ export function useUserLayerActions({
         setUserLayerOpacity,
         setUserLayerNodata,
         toggleUserLayerExtent,
+        resolveUserLayerExtent4326,
+        listExtentSources,
         removeUserLayer,
         reorderUserLayers,
         soloUserLayer,

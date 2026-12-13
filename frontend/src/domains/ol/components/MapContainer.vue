@@ -52,21 +52,12 @@
                     <div class="core-glow"></div>
 
                     <!-- 上传箭头 Icon -->
-                    <svg
+                    <Upload
                         class="gis-upload-overlay-icon"
-                        viewBox="0 0 24 24"
-                        width="30"
-                        height="30"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    >
-                        <path d="M12 16V4"></path>
-                        <path d="m7 9 5-5 5 5"></path>
-                        <path d="M20 16.5a3.5 3.5 0 0 1-3.5 3.5h-9A3.5 3.5 0 0 1 4 16.5"></path>
-                    </svg>
+                        :size="30"
+                        :stroke-width="1.8"
+                        aria-hidden="true"
+                    />
                 </div>
 
                 <!-- HUD 切角文字卡片容器 -->

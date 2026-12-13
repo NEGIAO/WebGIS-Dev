@@ -257,6 +257,76 @@ export function useHomeTocAndAttributeActions({
         });
     }
 
+    /**
+     * 把影像/瓦片图层的边框固化成面数据加入图层树（可再导出 GeoJSON/KML 等）。
+     *
+     * 与「显示影像边框」的区别：那个只是在地图上画个临时框，不可管理、不可导出；
+     * 这里产出的是真正的业务图层，会进 TOC、参与图层显隐/样式/导出全链路。
+     */
+    function handleExportLayerExtent({ layerId }: { layerId: string }): void {
+        const engine = resolveActionEngine(layerId);
+        if (engine !== 'ol') {
+            message.warning('边框导出目前仅支持二维图层');
+            return;
+        }
+        dispatchLayerActionAsync({
+            method: 'resolveUserLayerExtent4326',
+            payload: { layerId },
+            engine,
+        }).then(async ({ handled, result, error }) => {
+            if (!handled) {
+                message?.error?.(`读取图层范围失败：${error?.message || error || '未知原因'}`);
+                return;
+            }
+            if (result && result.success === false) {
+                message?.error?.(`读取图层范围失败：${result.message || result.code}`);
+                return;
+            }
+            const extent = Array.isArray(result?.extent4326) ? result.extent4326 : null;
+            if (!extent || extent.length < 4) {
+                message?.error?.('该图层暂无可用的地理范围');
+                return;
+            }
+            const [minLon, minLat, maxLon, maxLat] = extent.slice(0, 4).map(Number);
+            if (![minLon, minLat, maxLon, maxLat].every(Number.isFinite) || maxLon <= minLon || maxLat <= minLat) {
+                message?.error?.('该图层的地理范围无效');
+                return;
+            }
+
+            const baseName = String(result?.name || layerId).trim() || 'layer';
+            const geojson = {
+                type: 'FeatureCollection',
+                features: [
+                    {
+                        type: 'Feature',
+                        properties: { name: `${baseName}-边框`, source: 'layer-extent' },
+                        geometry: {
+                            type: 'Polygon',
+                            coordinates: [[
+                                [minLon, minLat],
+                                [maxLon, minLat],
+                                [maxLon, maxLat],
+                                [minLon, maxLat],
+                                [minLon, minLat],
+                            ]],
+                        },
+                    },
+                ],
+            };
+
+            try {
+                await mapContainerRef.value?.addUserDataLayer?.({
+                    content: JSON.stringify(geojson),
+                    type: 'geojson',
+                    name: `${baseName}-边框.geojson`,
+                });
+                message?.success?.(`已把「${baseName}」的边框作为面图层加入图层树`);
+            } catch (err: any) {
+                message?.error?.(`加入图层树失败：${err?.message || err || '未知原因'}`);
+            }
+        });
+    }
+
     function handleRenameLayer({
         layerId,
         newName,
@@ -722,6 +792,7 @@ export function useHomeTocAndAttributeActions({
         handleChangeLayerOpacity,
         handleSetLayerNodata,
         handleToggleLayerExtent,
+        handleExportLayerExtent,
         handleRenameLayer,
         handleZoomLayer,
         handleViewLayer,

@@ -10,6 +10,7 @@ import {
     markRaw,
     onUnmounted,
     ref,
+    watch,
     type ComputedRef,
     type Ref,
     type SetupContext,
@@ -239,8 +240,15 @@ export class Instance {
         this.getCesium = getCesium;
 
         // ── 注册统一三维地图引擎适配器 (Phase 1 跨引擎架构) ──
+        // onSetBasemap 用箭头延迟取 this.setBasemapById：adapter 在此构造，而该方法由
+        // sceneFacade 在下方赋值，直接传引用会拿到 undefined。
         const cesiumAdapter = new CesiumAdapter({
             getViewer,
+            onSetBasemap: async (id: string) => {
+                return this.setBasemapById?.(id) ?? false;
+            },
+            // activeBasemap 由 layers store 在下方赋值，箭头延迟求值可规避构造时序问题
+            getBasemap: () => String(this.activeBasemap?.value || ''),
         });
         registerMapEngineAdapter(cesiumAdapter);
 
@@ -282,6 +290,16 @@ export class Instance {
         });
 
         this.activeBasemap = layers.activeBasemap;
+
+        // 反向通道：三维控制台 / AI 对话直接改 activeBasemap 时不经过 adapter.setBasemap，
+        // 需在此补发 basemap-change，否则订阅该事件的业务面板会与真实底图脱节。
+        const stopBasemapNotify = watch(this.activeBasemap, (val) => {
+            const nextId = String(val || '').trim();
+            if (nextId) cesiumAdapter.notifyExternalBasemapChange(nextId);
+        });
+        onUnmounted(() => {
+            stopBasemapNotify();
+        });
         this.activeTerrain = layers.activeTerrain;
         this.customXyzBasemapUrl = layers.customXyzBasemapUrl;
         this.customIonHeightOffset = layers.customIonHeightOffset;
@@ -512,6 +530,7 @@ export class Instance {
             getViewer,
             message,
             cesiumReady: this.cesiumReady,
+            coordinateParts: interactions.coordinateParts,
             coordinateDisplay: interactions.coordinateDisplay,
             playerController,
             flyToHome: sceneActions.flyToHome,

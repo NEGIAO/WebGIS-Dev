@@ -57,26 +57,17 @@
                 <!-- 个人统计：单表面指标条 -->
                 <div class="uc-kpi">
                     <div class="uc-kpi-cell">
-                        <i
-                            class="fas fa-sign-in-alt uc-kpi-icon"
-                            aria-hidden="true"
-                        ></i>
+                        <LogIn class="uc-kpi-icon" :size="16" aria-hidden="true" />
                         <span class="uc-kpi-num">{{ formatNumber(selfStats.login_count) }}</span>
                         <span class="uc-kpi-label">{{ t('overview.loginCount') }}</span>
                     </div>
                     <div class="uc-kpi-cell">
-                        <i
-                            class="fas fa-chart-line uc-kpi-icon"
-                            aria-hidden="true"
-                        ></i>
+                        <TrendingUp class="uc-kpi-icon" :size="16" aria-hidden="true" />
                         <span class="uc-kpi-num">{{ formatNumber(selfStats.total_visit_count) }}</span>
                         <span class="uc-kpi-label">{{ t('overview.visitCount') }}</span>
                     </div>
                     <div class="uc-kpi-cell">
-                        <i
-                            class="fas fa-bolt uc-kpi-icon"
-                            aria-hidden="true"
-                        ></i>
+                        <Zap class="uc-kpi-icon" :size="16" aria-hidden="true" />
                         <span class="uc-kpi-num">{{ formatNumber(selfStats.total_api_calls) }}</span>
                         <span class="uc-kpi-label">{{ t('overview.apiCalls') }}</span>
                     </div>
@@ -86,10 +77,7 @@
                 <section class="uc-card">
                     <div class="uc-card-head">
                         <h4 class="uc-card-title">
-                            <i
-                                class="fas fa-gauge-high"
-                                aria-hidden="true"
-                            ></i>
+                            <Gauge :size="15" aria-hidden="true" />
                             {{ t('overview.quotaToday') }}
                         </h4>
                         <span
@@ -115,10 +103,7 @@
                 <section class="uc-card">
                     <div class="uc-card-head">
                         <h4 class="uc-card-title">
-                            <i
-                                class="fas fa-user-clock"
-                                aria-hidden="true"
-                            ></i>
+                            <Clock :size="15" aria-hidden="true" />
                             {{ t('overview.myAccount') }}
                         </h4>
                         <span
@@ -153,10 +138,7 @@
                 <section class="uc-card">
                     <div class="uc-card-head">
                         <h4 class="uc-card-title">
-                            <i
-                                class="fas fa-globe"
-                                aria-hidden="true"
-                            ></i>
+                            <Globe :size="15" aria-hidden="true" />
                             {{ t('overview.realtime') }}
                         </h4>
                     </div>
@@ -209,10 +191,7 @@
                             rel="noopener noreferrer"
                         >
                             {{ t('overview.statsReport') }}
-                            <i
-                                class="fas fa-arrow-up-right-from-square"
-                                aria-hidden="true"
-                            ></i>
+                            <ExternalLink :size="12" aria-hidden="true" />
                         </a>
                     </p>
                     <div class="uc-row uc-row--info contact-row">
@@ -225,11 +204,8 @@
                             @click="copyAdminContact"
                         >
                             <span class="break-text">{{ adminContact }}</span>
-                            <i
-                                class="fas"
-                                :class="contactCopied ? 'fa-check' : 'fa-copy'"
-                                aria-hidden="true"
-                            ></i>
+                            <Check v-if="contactCopied" :size="13" aria-hidden="true" />
+                            <Copy v-else :size="13" aria-hidden="true" />
                         </button>
                         <span
                             v-else
@@ -244,10 +220,7 @@
                 <section class="uc-card">
                     <div class="uc-card-head">
                         <h4 class="uc-card-title">
-                            <i
-                                class="fas fa-comments"
-                                aria-hidden="true"
-                            ></i>
+                            <MessagesSquare :size="15" aria-hidden="true" />
                             {{ t('overview.messages') }}
                         </h4>
                     </div>
@@ -269,11 +242,8 @@
                         :disabled="isPostingMessage || !newMessageText.trim()"
                         @click="handleSubmit"
                     >
-                        <i
-                            class="fas"
-                            :class="isPostingMessage ? 'fa-spinner fa-spin' : 'fa-paper-plane'"
-                            aria-hidden="true"
-                        ></i>
+                        <Loader2 v-if="isPostingMessage" class="uc-spin" :size="14" aria-hidden="true" />
+                        <Send v-else :size="14" aria-hidden="true" />
                         {{ isPostingMessage ? t('overview.posting') : t('overview.postMessage') }}
                     </button>
 

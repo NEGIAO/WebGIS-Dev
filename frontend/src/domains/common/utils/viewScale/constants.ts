@@ -1,7 +1,7 @@
 /**
  * viewScale/constants.js — 双引擎视图尺度系统常量（SSOT）
  *
- * 规范来源：Docs/TODO/ol2cesium.md §29
+ * 规范来源：Docs/Architecture/ol-cesium-coordinate-transform-spec.md §29
  */
 
 export const EARTH_RADIUS = 6378137;

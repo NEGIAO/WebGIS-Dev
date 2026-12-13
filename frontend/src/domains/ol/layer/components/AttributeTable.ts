@@ -8,7 +8,21 @@ import UiPopover from '@common/ui/UiPopover.vue';
  *          `readonly` 为 true 时禁止改值与删要素（3D 实体无回写通道，避免假成功）。
  */
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type ExtractPropTypes, type SetupContext } from 'vue';
-import { Check, ChevronDown } from '@lucide/vue';
+import {
+	Ban,
+	Check,
+	ChevronDown,
+	ChevronUp,
+	Columns3,
+	Crosshair,
+	Download,
+	Minus,
+	Search as SearchIcon,
+	Table2,
+	Trash2,
+	X,
+	ZoomIn,
+} from '@lucide/vue';
 import { useAttrStore, type AttrRow } from '@common/attribute/stores/useAttrStore';
 import { buildAttributeCsv, buildCsvFilename, downloadCsv } from '@ol/utils/attributeTableCsv';
 import { useLocale } from '@common/app/useLocale';
@@ -44,7 +58,7 @@ export default defineComponent({
 	name: 'AttributeTable',
 	// 模板中以标签形式使用的图标组件（<script src> 下无编译期自动注入）
 	components: {
-        ThemedSelect, UiMenu, UiPopover, Check, ChevronDown },
+        ThemedSelect, UiMenu, UiPopover, Ban, Check, ChevronDown, ChevronUp, Columns3, Crosshair, Download, Minus, SearchIcon, Table2, Trash2, X, ZoomIn },
 	props: propDefine,
 	emits: ['focus-feature', 'highlight-feature', 'cell-edit', 'delete-feature'],
 	setup(props, ctx) {

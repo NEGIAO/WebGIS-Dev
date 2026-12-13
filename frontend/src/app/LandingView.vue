@@ -71,17 +71,11 @@
                         class="nav-github"
                         :aria-label="t('landing.navGithubAria', { count: formattedStars })"
                     >
-                        <svg
+                        <BrandIcon
                             class="icon-github"
-                            width="15"
-                            height="15"
-                            viewBox="0 0 16 16"
-                            aria-hidden="true"
-                        >
-                            <path
-                                :d="githubMarkPath"
-                            />
-                        </svg>
+                            name="github"
+                            :size="15"
+                        />
                         <span class="nav-github-count">{{ formattedStars }}</span>
                     </a>
                     <div
@@ -209,17 +203,11 @@
                             rel="noopener"
                             class="btn-outline"
                         >
-                            <svg
+                            <BrandIcon
                                 class="icon-github"
-                                width="15"
-                                height="15"
-                                viewBox="0 0 16 16"
-                                aria-hidden="true"
-                            >
-                                <path
-                                    :d="githubMarkPath"
-                                />
-                            </svg>
+                                name="github"
+                                :size="15"
+                            />
                             {{ t('landing.githubSource') }}
                         </a>
                     </div>
@@ -373,10 +361,11 @@
                                 class="tech-layer__item"
                             >
                                 <span class="tech-layer__icon">
-                                    <i
-                                        v-if="item.fa"
-                                        :class="item.fa"
-                                    ></i>
+                                    <BrandIcon
+                                        v-if="item.brand"
+                                        :name="item.brand"
+                                        :size="14"
+                                    />
                                     <component
                                         :is="item.icon"
                                         v-else
@@ -402,10 +391,11 @@
                         :key="tech.label"
                         class="tech-badge"
                     >
-                        <i
-                            v-if="tech.fa"
-                            :class="tech.fa"
-                        ></i>
+                        <BrandIcon
+                            v-if="tech.brand"
+                            :name="tech.brand"
+                            :size="16"
+                        />
                         <component
                             :is="tech.icon"
                             v-else
@@ -560,18 +550,8 @@
                     </a>
                     <div class="cta-login-methods">
                         <span class="cta-methods-label">{{ t('landing.ctaMethods') }}</span>
-                        <span class="cta-method"><svg class="cta-g-logo" viewBox="0 0 23.5 24" aria-hidden="true"><clipPath id="ctg-a"><path d="M12 10v4.5h6.47c-.5 2.7-3 4.74-6.47 4.74-3.9 0-7.1-3.3-7.1-7.25S8.1 4.75 12 4.75c1.8 0 3.35.6 4.6 1.8l3.4-3.4C18 1.2 15.24 0 12 0 5.4 0 0 5.4 0 12s5.4 12 12 12c7 0 11.5-4.9 11.5-11.7 0-.8-.1-1.54-.2-2.3z"/></clipPath><filter id="ctg-b"><feGaussianBlur stdDeviation="1"/></filter><g style="clip-path:url(#ctg-a)"><foreignObject style="filter:url(#ctg-b)" height="28" width="28" transform="translate(-2 -2)"><div xmlns="http://www.w3.org/1999/xhtml" style="height:100%;width:100%;background:conic-gradient(#FF4641,#FD5061 40deg,#FD5061 60deg,#3186FF 85deg,#3186FF 117deg,#00A5B7 142deg,#0EBC5F 167deg,#0EBC5F 200deg,#6CC500 226deg,#FC0 253deg,#FFD314 268deg,#FC0 292deg,#FF4641 327deg)"/></foreignObject><path fill="#3186FF" d="M11 8h16v8H11z"/></g></svg>Google</span>
-                        <span class="cta-method"><svg
-                        class="icon-github"
-                        width="15"
-                        height="15"
-                        viewBox="0 0 16 16"
-                        aria-hidden="true"
-                    >
-                        <path
-                            :d="githubMarkPath"
-                        />
-                    </svg>GitHub</span>
+                        <span class="cta-method"><BrandIcon class="cta-g-logo" name="google" :size="14" />Google</span>
+                        <span class="cta-method"><BrandIcon class="icon-github cta-github-icon" name="github" :size="15" />GitHub</span>
                         <span class="cta-method"><img
                             :src="hfLogoUrl"
                             class="cta-hf-logo"
@@ -601,17 +581,11 @@
                                 class="footer-entry"
                                 :aria-label="t('landing.githubSource')"
                             >
-                                <svg
+                                <BrandIcon
                                     class="icon-github"
-                                    width="15"
-                                    height="15"
-                                    viewBox="0 0 16 16"
-                                    aria-hidden="true"
-                                >
-                                    <path
-                                        :d="githubMarkPath"
-                                    />
-                                </svg>
+                                    name="github"
+                                    :size="15"
+                                />
                             </a>
                             <span
                                 class="footer-pop"
@@ -843,17 +817,11 @@
                                     class="mobile-menu__no"
                                     aria-hidden="true"
                                 >
-                                    <svg
+                                    <BrandIcon
                                         class="icon-github"
-                                        width="15"
-                                        height="15"
-                                        viewBox="0 0 16 16"
-                                        aria-hidden="true"
-                                    >
-                                        <path
-                                            :d="githubMarkPath"
-                                        />
-                                    </svg>
+                                        name="github"
+                                        :size="15"
+                                    />
                                 </span>
                                 <span class="mobile-menu__label">GitHub</span>
                                 <ExternalLink
@@ -3222,8 +3190,7 @@ button:focus-visible {
     transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-.tech-badge svg,
-.tech-badge i {
+.tech-badge svg {
     color: var(--brand-primary);
 }
 
@@ -3234,8 +3201,7 @@ button:focus-visible {
 
 /* 南师 hover 换金色手法：徽标 hover 时图标转为深金，
    成为绿底之外的第二处"金色呼吸点"（文字仍走深绿保证对比度） */
-.tech-badge:hover svg,
-.tech-badge:hover i {
+.tech-badge:hover svg {
     color: var(--brand-gold-dark);
 }
 
@@ -3677,19 +3643,17 @@ button:focus-visible {
     height: 13px;
 }
 
-.cta-method i,
 .cta-method svg {
     color: var(--brand-primary);
 }
 
 /* 商标图标用品牌色（与 RegisterView OAuth 按钮一致） */
-/* Google 官方四色 G（2015 起标准版，FA 6.4.0 仅旧版单色字形） */
 .cta-method .cta-g-logo {
     width: 14px;
     height: 14px;
 }
 
-.cta-method i.fa-github {
+.cta-method .cta-github-icon {
     color: #24292f;
 }
 
