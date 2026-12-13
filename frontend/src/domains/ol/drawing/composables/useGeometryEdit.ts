@@ -8,14 +8,16 @@
 import Select from 'ol/interaction/Select';
 import Modify from 'ol/interaction/Modify';
 import { unByKey } from 'ol/Observable';
+import { createStyleDocument, mergePresentation, refreshPresentation, resolvePresentation } from '@common/portrayal';
+import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
+import { compileOlGeometry } from '@ol/services/portrayal/olPresentationCompiler';
+import { createManagedLayerStyleFeature } from '@ol/layer/style/useManagedLayerStyle';
 import {
     applyDrawingFeatureStyle,
-    createSelectionHighlightStyle,
-    createGenericSelectionHighlightStyle,
     isDrawingStyledFeature,
     setDrawingFeatureMetadata,
 } from '@ol/drawing/composables/useDrawingFeatureStyle';
-import { normalizeDrawingStyleParams } from '@ol/drawing/registry/drawingToolRegistry';
+import { normalizeDrawingStyleParams, toManagedStyleConfig } from '@ol/drawing/registry/drawingToolRegistry';
 
 /**
  * 工厂函数：创建几何编辑交互
@@ -103,11 +105,8 @@ export function createGeometryEditFeature({
      */
     function restoreFeatureStyle(feature: any) {
         if (!feature) return;
-        if (isDrawingStyledFeature(feature)) {
-            applyDrawingFeatureStyle(feature);
-        } else {
-            feature.setStyle?.(null);
-        }
+        feature.setStyle?.(null);
+        feature.set?.('_portrayalState', 'normal');
     }
 
     /**
@@ -118,11 +117,8 @@ export function createGeometryEditFeature({
      */
     function applySelectionHighlight(feature: any) {
         if (!feature) return;
-        if (isDrawingStyledFeature(feature)) {
-            feature.setStyle(createSelectionHighlightStyle(feature));
-        } else {
-            feature.setStyle(createGenericSelectionHighlightStyle());
-        }
+        feature.setStyle(null);
+        feature.set('_portrayalState', 'editing');
     }
 
     /**
@@ -203,10 +199,22 @@ export function createGeometryEditFeature({
                 return !targetLayerId || String(item.id) === targetLayerId;
             },
             hitTolerance: 6,
+            style: null,
         });
+
+        const editHandleStyle = compileOlGeometry(resolvePresentation(createStyleDocument({
+            sourcePolicy: 'replace',
+            pointRadius: 6,
+            fillColor: '#a855f7',
+            fillOpacity: 0.9,
+            strokeColor: '#ffffff',
+            strokeWidth: 2,
+            casingWidth: 0,
+        }, 'editing')));
 
         modifyInteraction = new Modify({
             features: selectInteraction.getFeatures(),
+            style: editHandleStyle,
         });
 
         listenerKeys.push(
@@ -342,16 +350,15 @@ export function createGeometryEditFeature({
                 drawType,
                 styleParams: nextParams,
             };
-            if (selectedLayerItem.styleConfig) {
-                selectedLayerItem.styleConfig = {
-                    ...selectedLayerItem.styleConfig,
-                    fillColor: nextParams.fillColor,
-                    fillOpacity: nextParams.fillOpacity,
-                    strokeColor: nextParams.strokeColor,
-                    strokeWidth: nextParams.strokeWidth,
-                    pointRadius: nextParams.radius,
-                };
-            }
+            // 编辑的是当前要素的持久化意图，不能只改旧 styleConfig 而被统一文档覆盖。
+            const featureId = getFeatureIdFromFeature(selectedFeature);
+            const symbol = toManagedStyleConfig(nextParams);
+            if (drawType !== 'Point') delete (symbol as Partial<typeof symbol>).pointRadius;
+            selectedLayerItem.presentation = mergePresentation(createStyleDocument(selectedLayerItem.presentation || selectedLayerItem.styleConfig), {
+                featureOverrides: { [featureId]: { symbol: { ...symbol, ...(drawType === 'Point' ? { iconSize: Math.min(256, nextParams.radius * 2) } : {}) } } },
+            });
+            createManagedLayerStyleFeature().applyManagedLayerStyle(selectedLayerItem);
+            refreshPresentation({ sceneId: 'ol-main', engine: 'openlayers', layerId: String(selectedLayerItem.id) }, selectedLayerItem.presentation);
             syncEditedLayerFeatures(selectedLayerItem);
             emitUserLayersChange();
         }

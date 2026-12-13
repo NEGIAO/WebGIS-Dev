@@ -6,8 +6,9 @@
  */
 
 import KML from 'ol/format/KML';
-import { applyKmlStylesToFeatures } from '@common/data-import/parsers/kmlStyleParser';
+import { applyKmlStylesToFeatures } from './kmlStyleAdapter';
 import { detectProjectionFromKmlText } from '@common/map-view/geo/index';
+import { extractKmlPresentationDocument, rememberKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 
 export interface KmlTextHelperDeps {
     /** 消息实例（解析告警用） */
@@ -139,7 +140,8 @@ export function createKmlTextHelpers({ message, resolveSupportedProjection }: Km
             'EPSG:4326',
             label,
         );
-        const kmlFormat = new KML({ extractStyles: false });
+        // 由 SDK 读取其支持的完整 KML 样式，再交统一体系保存原生基线与中立 sidecar。
+        const kmlFormat = new KML({ extractStyles: true, showPointNames: true });
         let features = kmlFormat.readFeatures(kmlText, {
             dataProjection,
             featureProjection: 'EPSG:3857',
@@ -158,6 +160,10 @@ export function createKmlTextHelpers({ message, resolveSupportedProjection }: Km
         }
 
         applyKmlStylesAndCleanup(features, kmlTextForStyle, label);
+        // 本系统导出的 KML/KMZ 在 Document 级 ExtendedData 内嵌完整 StyleDocument（sidecar）；
+        // 提取后随 features 交给图层创建入口，精确复现可编辑符号系统（优先于标准样式近似）。
+        const presentationDocument = extractKmlPresentationDocument(kmlTextForStyle);
+        if (presentationDocument) rememberKmlPresentation(features, presentationDocument);
         // 对标 QGIS：文档在前的 Folder 在上层（组内保持文档顺序），
         // 序号经图层 renderOrder 生效（数组顺序对 OL 渲染无效，见函数注释）
         const folderGroups = applyKmlDrawOrder(kmlTextForStyle, features);

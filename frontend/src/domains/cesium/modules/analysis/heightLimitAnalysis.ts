@@ -11,6 +11,8 @@
 
 import { pickCartesian, cartesianToDegrees } from './analysisMath';
 import type { Viewer } from 'cesium';
+import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
+import { presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 
 export class HeightLimitAnalysis {
     _classification: any;
@@ -127,12 +129,13 @@ export class HeightLimitAnalysis {
             const deg = cartesianToDegrees(Cesium, cartesian);
             if (!deg) return;
             this._draftPositions.push(deg.longitude, deg.latitude);
+            const editSym = getPreset('editing').symbol;
             this._draftEntities.push(viewer.entities.add({
                 position: cartesian,
                 point: {
                     pixelSize: 8,
-                    color: Cesium.Color.ORANGE,
-                    outlineColor: Cesium.Color.BLACK,
+                    color: presentationColor(Cesium, editSym.strokeColor, 1),
+                    outlineColor: Cesium.Color.WHITE,
                     outlineWidth: 1,
                     disableDepthTestDistance: Number.POSITIVE_INFINITY,
                 },
@@ -215,6 +218,7 @@ export class HeightLimitAnalysis {
         }
         if (!this.params.showPlane) return;
 
+        const planeTpl = getCartographicSymbolTemplate('road_traffic');
         this._planeEntity = viewer.entities.add({
             name: '限高截面框',
             polygon: {
@@ -223,9 +227,9 @@ export class HeightLimitAnalysis {
                     false,
                 ),
                 height: new Cesium.CallbackProperty(() => this.params.limitHeight, false),
-                material: Cesium.Color.YELLOW.withAlpha(0.15),
+                material: presentationColor(Cesium, planeTpl.polygon.fillColor, 0.16),
                 outline: true,
-                outlineColor: Cesium.Color.YELLOW,
+                outlineColor: presentationColor(Cesium, planeTpl.polygon.strokeColor, 1),
                 outlineWidth: 2,
             },
         });

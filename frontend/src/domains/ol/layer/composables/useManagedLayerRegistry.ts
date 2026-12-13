@@ -1,4 +1,9 @@
 import { toLonLat } from 'ol/proj';
+import VectorLayer from 'ol/layer/Vector';
+import { createStyleDocument } from '@common/portrayal';
+import { bindOlPresentation } from '@ol/services/portrayal/olPresentationBinding';
+import { extractOlSourcePresentation } from '@ol/services/portrayal/olPresentationCompiler';
+import { createManagedLayerStyleFeature } from '../style/useManagedLayerStyle';
 import { Z_BAND } from '../zIndexBands';
 import { normalizeHtmlAttributes } from '@common/attribute/useLayerMetadataNormalization';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
@@ -137,6 +142,7 @@ export interface ManagedLayerRegistryDeps {
     userDataLayers: any[];
     drawSource: any;
     styleTemplates: Record<string, any>;
+    mapInstanceRef?: { value: any };
 }
 
 export interface AddManagedLayerRecordOptions {
@@ -151,7 +157,7 @@ export interface AddManagedLayerRecordOptions {
     standardTocItem?: any;
 }
 
-export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styleTemplates }: ManagedLayerRegistryDeps) {
+export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styleTemplates, mapInstanceRef }: ManagedLayerRegistryDeps) {
     let userLayerSeed = 1;
 
     /**
@@ -263,7 +269,9 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
                 latitude: Number.isFinite(item.metadata?.latitude)
                     ? item.metadata.latitude
                     : undefined,
-                styleConfig: item.styleConfig || { ...styleTemplates.classic },
+                styleConfig: item.styleConfig || { ...styleTemplates.eco_forest },
+                presentation: item.presentation,
+                metadata: item.metadata,
             })),
         );
     }
@@ -316,7 +324,7 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
         layer?.set?.('sourceType', sourceType);
         // 优先使用顶层参数，回退到 metadata 内嵌的 standardTocItem
         const resolvedStandardTocItem = standardTocItem || metadata?.standardTocItem || null;
-        userDataLayers.push({
+        const record: any = {
             id,
             name,
             type,
@@ -330,7 +338,32 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
             metadata,
             standardTocItem: resolvedStandardTocItem,
             layer,
-        });
+        };
+        userDataLayers.push(record);
+        const vectorSource = layer?.getSource?.();
+        if (vectorSource?.getFeatures && mapInstanceRef?.value) {
+            const originalFeatureStyles = new WeakMap();
+            const nativeStyle = layer.getStyleFunction?.();
+            for (const feature of vectorSource.getFeatures()) {
+                const original = feature.getStyle?.() || nativeStyle?.(feature, mapInstanceRef.value.getView()?.getResolution() || 1);
+                if (original && typeof original !== 'function') {
+                    originalFeatureStyles.set(feature, original);
+                    if (!feature.get('_sourcePresentation')) feature.set('_sourcePresentation', extractOlSourcePresentation(original), true);
+                }
+                feature.setStyle(null);
+            }
+            const presentation = createStyleDocument(styleConfig, sourceType === 'route' ? 'route' : 'default');
+            presentation.sourceStyles = { ...Object.fromEntries(vectorSource.getFeatures()
+                .map((feature: any) => [getFeatureIdFromFeature(feature), feature.get('_sourcePresentation') || {}])), ...presentation.sourceStyles };
+            if (!styleConfig?.presentation) presentation.sourcePolicy = 'preserve';
+            Object.assign(record, { presentation, originalFeatureStyles, _portrayalMap: mapInstanceRef.value, autoLabel: true, labelVisible: false });
+            record.labelLayer = new VectorLayer({ source: vectorSource, zIndex: Z_BAND.DATA_LABEL, declutter: 'portrayal-labels',
+                properties: { managedLayerId: id, isLabelLayer: true, name: `${name} · 标注` } });
+            mapInstanceRef.value.addLayer(record.labelLayer);
+            const apply = createManagedLayerStyleFeature().applyManagedLayerStyle;
+            apply(record);
+            bindOlPresentation(record, () => userDataLayers.includes(record), apply, emitUserLayersChange);
+        }
         refreshUserLayerZIndex();
         emitUserLayersChange();
         emitGraphicsOverview();

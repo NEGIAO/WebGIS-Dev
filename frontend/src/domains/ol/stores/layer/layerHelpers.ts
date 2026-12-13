@@ -31,6 +31,7 @@ export type StandardLayerCapabilities = {
     canExportTXT?: boolean;
     canExportGeoJSON?: boolean;
     canExportKML?: boolean;
+    canExportKMZ?: boolean;
     exportFormats?: string[];
     openAoiPanel?: boolean;
     zoom?: boolean;
@@ -117,6 +118,31 @@ export function formatLayerDisplayName(name: string): string {
     } catch {
         return raw;
     }
+}
+
+/**
+ * 从 TOC 树收集当前可编辑样式的图层节点（样式页签目标列表的唯一口径）。
+ *
+ * 判据直接取节点自身的 `actions.style`，与右键菜单同源：二维栅格/路线、
+ * 在线服务子层为 false，三维矢量由引擎端口按类型判定，文件夹只递归不取值。
+ * 这样「下拉框里有什么」与「TOC 里能改谁」永远一致，空树自然得到空列表。
+ * @param nodes TOC 树节点（folder / layer）
+ * @returns 深度优先顺序的可编辑 layer 节点
+ */
+export function collectStyleEditableLayerNodes(nodes: any[] = []): any[] {
+    const result: any[] = [];
+    const visit = (list: any[]): void => {
+        list.forEach((node) => {
+            if (!node || typeof node !== 'object') return;
+            if (node.type === 'layer') {
+                if (node.actions?.style === true) result.push(node);
+                return;
+            }
+            if (Array.isArray(node.children)) visit(node.children);
+        });
+    };
+    visit(nodes);
+    return result;
 }
 
 /**
@@ -317,6 +343,7 @@ export function resolveLayerCapabilities(
         canExportTXT: coordinateOpsSupported,
         canExportGeoJSON: coordinateOpsSupported,
         canExportKML: coordinateOpsSupported,
+        canExportKMZ: coordinateOpsSupported,
         openAoiPanel: false,
         zoom: true,
         remove: true,
@@ -348,6 +375,10 @@ export function resolveLayerCapabilities(
         exportEnabled &&
         merged.canExportKML !== false &&
         (!hasExplicitFormats || explicitFormats.includes('kml'));
+    merged.canExportKMZ =
+        exportEnabled &&
+        merged.canExportKMZ !== false &&
+        (!hasExplicitFormats || explicitFormats.includes('kmz'));
 
     merged.exportLayerData =
         exportEnabled &&
@@ -355,7 +386,8 @@ export function resolveLayerCapabilities(
             merged.canExportCSV ||
             merged.canExportTXT ||
             merged.canExportGeoJSON ||
-            merged.canExportKML
+            merged.canExportKML ||
+            merged.canExportKMZ
         );
 
     if (group === 'route') {

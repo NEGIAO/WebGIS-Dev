@@ -10,6 +10,7 @@ import { useGisLoader } from '@common/data-import/useGisLoader';
 import { useMessage } from '@common/shell/useMessage';
 import { isTiffType } from '@common/data-import/rasterUtils';
 import { withImportMask } from '@common/data-import/yieldUi';
+import { createImportPresentation, createRandomTemplatePresentation, mergePresentation, toLegacyStyleConfig } from '@common/portrayal';
 import {
     getNormalizedUploadType,
     pickFeatureLabelField,
@@ -19,6 +20,7 @@ import { createNonGeorefTiffLayerFactory } from '../raster/nonGeorefTiffLayer';
 import { createRasterLayerFactory } from '../raster/rasterLayerFactory';
 import { createKmlTextHelpers } from '../vector/kmlTextHelpers';
 import { createVectorImportPipeline } from '../vector/vectorImportPipeline';
+import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 
 
 export interface LayerDataImportDeps {
@@ -37,21 +39,19 @@ export function useLayerDataImport({
     userDataLayers,
     addManagedLayerRecord,
     createManagedVectorLayer,
-    styleTemplates,
     onImportProgress = null,
 }: LayerDataImportDeps) {
     const gisInlet = useGisLoader();
     const message = useMessage();
 
     /**
-     * 从样式库中随机选择一个样式，用于增强多个导入数据的视觉区分度
-     * @returns {Object} 随机选择的样式配置对象
+     * 随机分配一套图形符号模板 + 一套标注模板（统一委托 common/portrayal，含防连续重复与均匀权重）。
+     * 旧实现只在 styleTemplates 键里随机，既无标注模板也无防重复，已移除。
+     * @returns {Object} 含 presentation 的样式配置对象
      */
     function getRandomStyle() {
-        const styleKeys = Object.keys(styleTemplates);
-        if (styleKeys.length === 0) return styleTemplates.classic;
-        const randomKey = styleKeys[Math.floor(Math.random() * styleKeys.length)];
-        return styleTemplates[randomKey];
+        const presentation = createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: false });
+        return { ...toLegacyStyleConfig(presentation), presentation };
     }
 
     /**
@@ -370,12 +370,24 @@ export function useLayerDataImport({
                 },
             });
 
+            const isKmlOrKmz = /^(kml|kmz)$/i.test(String(normalizedType || ''));
+            // 本系统导出件携带 StyleDocument sidecar：优先注入精确符号文档；
+            // 普通 KML/KMZ 无 sidecar 时交由 createImportPresentation 走 preserve，不随机覆盖。
+            const sidecarPresentation = isKmlOrKmz ? takeKmlPresentation(features) : null;
+            // 无 sidecar 时把实际有值的标注字段写入表达；sidecar（导出件再导入）优先，保证样式往返可复现。
+            const kmlPresentation = sidecarPresentation ?? (isKmlOrKmz && labelField
+                ? mergePresentation(createImportPresentation(String(normalizedType || ''), name), { label: { field: labelField } })
+                : null);
             const vectorLayerId = await createManagedVectorLayer({
                 name,
                 type: normalizedType,
                 sourceType: 'upload',
                 features,
-                styleConfig: getRandomStyle(),
+                styleConfig: kmlPresentation
+                    ? { presentation: kmlPresentation }
+                    : isKmlOrKmz
+                      ? undefined
+                      : getRandomStyle(),
                 autoLabel: true,
                 metadata: {
                     labelField,

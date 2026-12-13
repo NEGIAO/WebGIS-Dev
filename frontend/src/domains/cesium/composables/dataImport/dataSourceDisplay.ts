@@ -5,8 +5,7 @@
  * 输入为 loadedDataSources 中的记录（含 entity 句柄），按类型分派：
  * - 显隐：各类句柄统一走 .show；TIF 需同步 heightMesh 伴生 primitive
  * - 透明度：tif → ImageryLayer.alpha；gltf → Model.color alpha；
- *   3dtiles → Cesium3DTileStyle 白色乘 alpha（与「材质模式」互写 style，
- *   语义为「最后操作生效」，alpha=1 时清空 style 还原）；
+ *   3dtiles → 由材质模式与alpha二元状态合成外观，避免互相覆盖；
  *   矢量类（geojson/kml/czml/shp/wayline）→ per-entity 材质 alpha 缩放：
  *   首次调节时以 WeakMap 快照原始颜色（新 alpha = 原始 alpha × 系数，可反复调节
  *   不衰减）；时间动态颜色属性（isConstant=false）包装为缩放 CallbackProperty
@@ -15,6 +14,8 @@
  */
 
 import { toRaw } from 'vue';
+import { createStyleDocument } from '@common/portrayal';
+import { applyCesiumEntityPresentation } from '../../services/portrayal/cesiumEntityCompiler';
 import { applyTilesetMaterial } from './loaders/tilesetLoader';
 
 import {
@@ -214,75 +215,17 @@ export function applyVectorDataSourceStyle(
     const entities = dataSource?.entities?.values;
     if (!Cesium || !Array.isArray(entities) || !entities.length) return false;
 
-    const toColor = (css?: string, alpha?: number) => {
-        if (!css) return null;
-        try {
-            const color = Cesium.Color.fromCssColorString(String(css));
-            return Number.isFinite(alpha) ? color.withAlpha(alpha) : color;
-        } catch {
-            return null;
-        }
-    };
-
-    const fillAlpha = Number.isFinite(Number(patch.fillOpacity))
-        ? Math.min(1, Math.max(0, Number(patch.fillOpacity)))
-        : undefined;
-    const fill = toColor(patch.fillColor, fillAlpha);
-    const stroke = toColor(patch.strokeColor);
-    const width = Number.isFinite(Number(patch.strokeWidth)) ? Number(patch.strokeWidth) : null;
-
-    let touched = 0;
-    for (const entity of entities) {
-        try {
-            if (entity.polygon) {
-                if (fill) {
-                    entity.polygon.material = new Cesium.ColorMaterialProperty(fill);
-                    touched += 1;
-                }
-                if (stroke) {
-                    entity.polygon.outlineColor = stroke;
-                    touched += 1;
-                }
-                if (width !== null) {
-                    entity.polygon.outlineWidth = width;
-                    touched += 1;
-                }
-            }
-            if (entity.polyline) {
-                const lineColor = stroke || fill;
-                // 仅替换纯色材质；虚线 / 箭头 / 贴图材质保留原语义。
-                // 纯色有两种形态：ColorMaterialProperty（Property 包装）与裸 Color
-                // （GeoJsonDataSource / KML 载入后常见），只认前者会漏改后者的线色。
-                const material = entity.polyline.material;
-                const isPlainColor =
-                    !material ||
-                    (Cesium.ColorMaterialProperty && material instanceof Cesium.ColorMaterialProperty) ||
-                    (Cesium.Color && material instanceof Cesium.Color);
-                if (lineColor && isPlainColor) {
-                    entity.polyline.material = new Cesium.ColorMaterialProperty(lineColor);
-                    touched += 1;
-                }
-                if (width !== null) {
-                    entity.polyline.width = width;
-                    touched += 1;
-                }
-            }
-            if (entity.point && fill) {
-                entity.point.color = fill;
-                touched += 1;
-            }
-            if (entity.label && fill) {
-                entity.label.fillColor = fill;
-                touched += 1;
-            }
-        } catch {
-            /* 单个实体着色失败不影响其余实体 */
-        }
-    }
-
-    if (touched) invalidateVectorColorSnapshots(dataSource);
+    const doc = createStyleDocument({
+        sourcePolicy: 'merge',
+        ...(patch.fillColor !== undefined ? { fillColor: patch.fillColor } : {}),
+        ...(patch.strokeColor !== undefined ? { strokeColor: patch.strokeColor } : {}),
+        ...(Number.isFinite(Number(patch.fillOpacity)) ? { fillOpacity: Math.min(1, Math.max(0, Number(patch.fillOpacity))) } : {}),
+        ...(Number.isFinite(Number(patch.strokeWidth)) ? { strokeWidth: Number(patch.strokeWidth) } : {}),
+    }, 'import');
+    const result = applyCesiumEntityPresentation(Cesium, dataSource.entities, doc, { geometryLabels: false });
+    if (result.applied) invalidateVectorColorSnapshots(dataSource);
     onApplied?.();
-    return touched > 0;
+    return result.applied;
 }
 
 /**

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import importlib.util
 import subprocess
 import sys
 import tempfile
@@ -189,6 +190,23 @@ backend/
             result = self.run_gate("CheckConfigRegistry.py", "--root", str(root))
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("VITE_BUILD_CUSTOM_FLAG", result.stdout)
+
+    def test_portrayal_assets_have_narrow_ui_exemptions(self):
+        """地图纹理豁免不扩散到业务组件；预设令牌豁免只影响颜色计数。"""
+        spec = importlib.util.spec_from_file_location("ui_gate_fixture", SCRIPTS / "CheckUiConventions.py")
+        assert spec and spec.loader
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.put(root, "domains/common/portrayal/presets.ts", "const token = '#123456';")
+            self.put(root, "domains/cesium/services/portrayal/cesiumEntityCompiler.ts", "const texture = '<svg><path fill=\"#123456\"/></svg>';")
+            self.put(root, "domains/common/ui/Example.vue", "<template><svg fill=\"#abcdef\"/></template>")
+            gate.SRC = str(root)
+            errors, counts, _ = gate.scan()
+            self.assertEqual(errors, [])
+            self.assertEqual(counts["inline_svg"], 1)
+            self.assertEqual(counts["hardcoded_hex"], 2)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ export type {
 export {
     isRasterLayer,
     formatLayerDisplayName,
+    collectStyleEditableLayerNodes,
     hasAttributeFeatures,
     canToggleLabel,
     layerHasCoordinates,

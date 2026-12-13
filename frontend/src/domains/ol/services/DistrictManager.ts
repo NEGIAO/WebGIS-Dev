@@ -2,11 +2,7 @@ import type OlMap from 'ol/Map';
 import GeoJSON from 'ol/format/GeoJSON';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
-import Style from 'ol/style/Style';
-import Stroke from 'ol/style/Stroke';
-import Fill from 'ol/style/Fill';
-import Text from 'ol/style/Text';
-import CircleStyle from 'ol/style/Circle';
+import { createOlDistrictSplitStyles } from './portrayal/olDistrictStyle';
 import { getCenter as getExtentCenter } from 'ol/extent';
 import { isEmpty as isExtentEmpty } from 'ol/extent';
 import { toLonLat } from 'ol/proj';
@@ -209,6 +205,7 @@ export class DistrictManager {
     private readonly serializeManagedFeatures?: (features: any[], layerName?: string) => any[];
     private readonly format: GeoJSON;
     private readonly districtLayers: Map<string, VectorLayer<VectorSource>> = new Map();
+    private readonly districtLabelLayers: Map<string, VectorLayer<VectorSource>> = new Map();
     private readonly districtSources: Map<string, VectorSource> = new Map();
     /** 行政区图层查询源注销函数：图层移除 / clear 时同步释放 */
     private readonly districtQueryDisposers = new Map<string, () => void>();
@@ -244,50 +241,25 @@ export class DistrictManager {
             };
         }
 
+        const { geometryStyle, labelStyle } = createOlDistrictSplitStyles(
+            (feature) => resolveFeatureName(feature as Feature),
+            () => this.districtLabelVisible.get(layerId) !== false,
+        );
         const source = new VectorSource();
         const _layer = new VectorLayer({
             source,
             zIndex: Z_BAND.DISTRICT,
-            style: (feature) => {
-                const geometryType = String(feature?.getGeometry?.()?.getType?.() || '');
-                // 按实际 geometry 自适应：乡镇/村都可能是点或面，不能按层级推断
-                const isPoint = geometryType === 'Point' || geometryType === 'MultiPoint';
-                const boundaryStyle = isPoint
-                    ? new Style({
-                          image: new CircleStyle({
-                              radius: 6,
-                              fill: new Fill({ color: 'rgba(33, 188, 255, 0.92)' }),
-                              stroke: new Stroke({ color: '#ffffff', width: 1.4 }),
-                          }),
-                      })
-                    : new Style({
-                          stroke: new Stroke({
-                              color: 'rgba(33, 188, 255, 0.95)',
-                              width: 2.2,
-                          }),
-                          fill: new Fill({
-                              color: 'rgba(33, 188, 255, 0.10)',
-                          }),
-                      });
-
-                // 标注开关：文字与几何共用同一个 style 函数（区划无独立 labelLayer），
-                // 只能在此分流。状态由 setDistrictLabelVisibility 写入，缺省显示。
-                if (this.districtLabelVisible.get(layerId) === false) return boundaryStyle;
-
-                const districtName = resolveFeatureName(feature as Feature);
-                if (!districtName) return boundaryStyle;
-
-                const textStyle = new Style({
-                    text: new Text({
-                        text: districtName,
-                        font: '600 14px "Microsoft YaHei", "PingFang SC", sans-serif',
-                        fill: new Fill({ color: '#ffffff' }),
-                        stroke: new Stroke({ color: 'rgba(0, 0, 0, 0.72)', width: 3 }),
-                        overflow: true,
-                    }),
-                });
-
-                return [boundaryStyle, textStyle];
+            style: geometryStyle,
+        });
+        const labelLayer = new VectorLayer({
+            source,
+            zIndex: Z_BAND.DATA_LABEL,
+            declutter: 'portrayal-labels',
+            style: labelStyle,
+            properties: {
+                layerId: `${layerId}_label`,
+                name: `${name} · 标注`,
+                isLabelLayer: true,
             },
         });
 
@@ -297,7 +269,9 @@ export class DistrictManager {
         _layer.set('adcode', adcode);
 
         this.map.addLayer(_layer);
+        this.map.addLayer(labelLayer);
         this.districtLayers.set(layerId, _layer);
+        this.districtLabelLayers.set(layerId, labelLayer);
         this.districtSources.set(layerId, source);
 
         return { _layer, source };
@@ -409,6 +383,7 @@ export class DistrictManager {
                 sourceProjection: 'EPSG:4326',
             },
             layer: _layer,
+            labelLayer: this.districtLabelLayers.get(layerId) || null,
         };
         // 清理历史遗留的 _layer 字段（重新同步时经 previousRecord 扩散带回）
         if ('_layer' in nextRecord) {
@@ -568,8 +543,10 @@ export class DistrictManager {
     setDistrictLayerVisibility(adcode: string, visible: boolean): void {
         const layerId = `district_${adcode}`;
         const _layer = this.districtLayers.get(layerId);
+        const labelLayer = this.districtLabelLayers.get(layerId);
         if (_layer) {
             _layer.setVisible(visible);
+            labelLayer?.setVisible(visible && this.districtLabelVisible.get(layerId) !== false);
             const meta = this.tocStore.getLayerMeta(layerId);
             if (meta) {
                 this.tocStore.upsertLayerMeta({
@@ -594,10 +571,12 @@ export class DistrictManager {
     setDistrictLabelVisibility(adcode: string, visible: boolean): void {
         const layerId = `district_${adcode}`;
         const _layer = this.districtLayers.get(layerId);
+        const labelLayer = this.districtLabelLayers.get(layerId);
         if (!_layer) return;
 
         this.districtLabelVisible.set(layerId, !!visible);
-        // OL 不会因外部 Map 变化自动重绘：显式 changed 触发 style 函数重新求值
+        labelLayer?.setVisible(!!visible && _layer.getVisible() !== false);
+        labelLayer?.changed();
         _layer.changed();
 
         const record = this.userDataLayers.find((item) => item?.id === layerId);
@@ -620,11 +599,16 @@ export class DistrictManager {
         this.districtQueryDisposers.delete(layerId);
         this.districtLabelVisible.delete(layerId);
         const _layer = this.districtLayers.get(layerId);
+        const labelLayer = this.districtLabelLayers.get(layerId);
         const source = this.districtSources.get(layerId);
 
         if (_layer) {
             this.map.removeLayer(_layer);
             this.districtLayers.delete(layerId);
+        }
+        if (labelLayer) {
+            this.map.removeLayer(labelLayer);
+            this.districtLabelLayers.delete(layerId);
         }
 
         if (source) {
@@ -646,6 +630,12 @@ export class DistrictManager {
                 this.map.removeLayer(_layer);
             }
         });
+        Array.from(this.districtLabelLayers.keys()).forEach((layerId) => {
+            const labelLayer = this.districtLabelLayers.get(layerId);
+            if (labelLayer) {
+                this.map.removeLayer(labelLayer);
+            }
+        });
 
         Array.from(this.districtSources.keys()).forEach((layerId) => {
             const source = this.districtSources.get(layerId);
@@ -655,6 +645,7 @@ export class DistrictManager {
         });
 
         this.districtLayers.clear();
+        this.districtLabelLayers.clear();
         this.districtSources.clear();
 
         // 清除所有行政区划元数据

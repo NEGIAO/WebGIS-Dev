@@ -20,6 +20,8 @@ import {
     isUnsupportedProjectedCrsError,
     UNSUPPORTED_PROJECTED_CRS_MESSAGE,
 } from '@common/map-view/geo/index';
+import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
+import { createImportPresentation, mergePresentation } from '@common/portrayal';
 
 export interface VectorImportPipelineDeps {
     createManagedVectorLayer: (...args: any[]) => any;
@@ -341,12 +343,26 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                             sourceGeometryCrs || packet.sourceCrs || packet.dataProjection || '',
                     },
                 });
+                const isKmlOrKmz = layerType === 'kml' || layerType === 'kmz';
+                // 本系统导出件携带 StyleDocument sidecar：优先注入精确符号文档，
+                // 无 sidecar 的普通 KML/KMZ 仍走既有来源样式保留路径。
+                const sidecarPresentation = isKmlOrKmz ? takeKmlPresentation(features) : null;
+                // 无 sidecar 时把实际有值的标注字段写入表达：preset 的 field='name' 在名称
+                // 位于 ExtendedData 其它键的 KML 上恒空（表现为「开了标注没有文字」）。
+                // 有 sidecar（导出件再导入）时必须尊重 sidecar，保证样式往返可复现。
+                const kmlPresentation = sidecarPresentation ?? (isKmlOrKmz && labelField
+                    ? mergePresentation(createImportPresentation(layerType, layerName), { label: { field: labelField } })
+                    : null);
                 const newLayerId = await createManagedVectorLayer({
                     name: layerName,
                     type: layerType,
                     sourceType: 'upload',
                     features,
-                    styleConfig: getRandomStyle(),
+                    styleConfig: kmlPresentation
+                        ? { presentation: kmlPresentation }
+                        : isKmlOrKmz
+                          ? undefined
+                          : getRandomStyle(),
                     autoLabel: true,
                     metadata: {
                         labelField,

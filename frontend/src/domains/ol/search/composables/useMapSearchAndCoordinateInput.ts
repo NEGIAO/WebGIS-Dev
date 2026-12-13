@@ -10,10 +10,11 @@ import { SEARCH_AOI_LAYER_NAME, closeLinearRing, parseCenterText, pickAoiPropert
  */
 // 1. 导入完整解析器，提取所有属性
 import { parseAmapAoiPayload } from '@common/data-import/parsers/amapAoiParser';
-import { fromLonLat } from 'ol/proj';
+import { createRandomTemplatePresentation } from '@common/portrayal';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import Polygon from 'ol/geom/Polygon';
+import { fromLonLat } from 'ol/proj';
 import { fetchAmapPoiDetailAoi } from '@/api/map';
 
 
@@ -385,10 +386,16 @@ export function createMapSearchAndCoordinateInputFeature({
                 ...baseProperties,
             });
 
-            // 调用已有的图层创建函数
+            // 调用已有的图层创建函数（随机选用 9 套图形模板 + 4 套标注模板）
             createManagedVectorLayer?.({
                 name: layerName,
                 features: [aoiFeature],
+                styleConfig: {
+                    presentation: createRandomTemplatePresentation({
+                        sourcePolicy: 'replace',
+                        labelField: '名称',
+                    }),
+                },
                 fitView: true,
             });
 
@@ -453,7 +460,13 @@ export function createMapSearchAndCoordinateInputFeature({
             type: 'search',
             sourceType: 'search',
             features: [f],
-            styleConfig: searchResultStyle,
+            styleConfig: {
+                ...(searchResultStyle || {}),
+                presentation: createRandomTemplatePresentation({
+                    sourcePolicy: 'replace',
+                    labelField: '名称',
+                }),
+            },
             autoLabel: true,
             metadata: {
                 longitude: Number(lon.toFixed(6)),
@@ -588,11 +601,20 @@ export function createMapSearchAndCoordinateInputFeature({
 
         const pointFeature = new Feature(pointProperties);
 
+        const pointStyleConfig = payload.styleConfig ?? {
+            presentation: createRandomTemplatePresentation({
+                sourcePolicy: 'replace',
+                labelEnabled: shouldLabelVisible,
+                labelField,
+            }),
+        };
+
         createManagedVectorLayer?.({
             name: layerName,
             type: 'Point',
             sourceType: 'draw',
             features: [pointFeature],
+            styleConfig: pointStyleConfig,
             autoLabel: shouldAutoLabel,
             labelVisible: shouldLabelVisible,
             metadata: {

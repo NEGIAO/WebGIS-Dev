@@ -28,6 +28,8 @@ const COMMAND_SPECS: Readonly<Record<string, MapCommandSpec>> = Object.freeze({
     // 「纯元数据 + adapter 广播」语义，不要求引擎侧维护 solo 状态。
     setLayerVisibility: { supportedViews: ['ol', 'cesium'] },
     setLayerOpacity: { supportedViews: ['ol', 'cesium'] },
+    setLayerStyle: { supportedViews: ['ol', 'cesium'] },
+    setLayerLabel: { supportedViews: ['ol', 'cesium'] },
     zoomToLayer: { supportedViews: ['ol', 'cesium'] },
     soloLayer: { supportedViews: ['ol', 'cesium'] },
     // 图层导出（L3-D 补齐 3D 无头 GeoJSON 序列化；非矢量 3D 图层返回 UNSUPPORTED_LAYER_TYPE）。

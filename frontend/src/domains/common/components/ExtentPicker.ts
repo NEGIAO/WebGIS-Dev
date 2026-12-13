@@ -26,6 +26,7 @@ import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import Feature from 'ol/Feature';
 import { Fill, Stroke, Style } from 'ol/style';
+import { getCartographicSymbolTemplate, getDashArray, getPreset } from '@common/portrayal';
 import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, FolderTree, Loader2, Upload } from '@lucide/vue';
 import { formatCoordinateValue } from '@common/map-view/coordinateFormatter';
 import { useLocale } from '@common/app/useLocale';
@@ -385,9 +386,14 @@ export class Instance {
     /** 获取红色预览样式（拖拽过程中） */
     private getPreviewStyle(): Style {
         if (!this.PREVIEW_STYLE) {
+            const preview = getPreset('invalid').symbol;
             this.PREVIEW_STYLE = new Style({
-                stroke: new Stroke({ color: '#e74c3c', width: 2, lineDash: [6, 4] }),
-                fill: new Fill({ color: 'rgba(231, 76, 60, 0.12)' }),
+                stroke: new Stroke({
+                    color: preview.strokeColor,
+                    width: preview.strokeWidth,
+                    lineDash: getDashArray('dash'),
+                }),
+                fill: new Fill({ color: 'rgba(220, 38, 38, 0.12)' }),
             });
         }
         return this.PREVIEW_STYLE;
@@ -396,9 +402,14 @@ export class Instance {
     /** 获取蓝色完成样式（框选完成后） */
     private getOverlayStyle(): Style {
         if (!this.OVERLAY_STYLE) {
+            const tpl = getCartographicSymbolTemplate('hydro_blue');
             this.OVERLAY_STYLE = new Style({
-                stroke: new Stroke({ color: '#0e77b8', width: 2, lineDash: [8, 4] }),
-                fill: new Fill({ color: 'rgba(145, 192, 209, 0.15)' }),
+                stroke: new Stroke({
+                    color: tpl.polygon.strokeColor,
+                    width: tpl.polygon.strokeWidth,
+                    lineDash: getDashArray('dash'),
+                }),
+                fill: new Fill({ color: 'rgba(41, 128, 185, 0.16)' }),
             });
         }
         return this.OVERLAY_STYLE;

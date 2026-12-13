@@ -3,6 +3,7 @@
  * CZML 格式加载器
  */
 
+import { createImportPresentation } from '@common/portrayal';
 import { createBlobUrl, revokeBlobUrl, flyToEntity } from './utils';
 
 /**
@@ -42,7 +43,16 @@ export async function loadCZML({ file, getCesium, getViewer, message, loadedData
         // loader 不再各自调用 clamp —— 这是「同一件事多份实现」的清理点之一。
         flyToEntity(viewer, Cesium, dataSource, 'czml');
 
-        const record = { id, name: file.name, type: 'czml', entity: dataSource, blobUrl };
+        const sourcePackets: unknown = JSON.parse(await file.text());
+        const record = {
+            id,
+            name: file.name,
+            type: 'czml',
+            entity: dataSource,
+            blobUrl,
+            sourcePackets,
+            presentation: createImportPresentation('czml', file.name),
+        };
         loadedDataSources.value = [...loadedDataSources.value, record];
 
         message.success(`CZML "${file.name}" 加载成功`);

@@ -3,7 +3,9 @@
  * 说    明：从 MapContainer.ts 抽离受管图层注册、图层样式、公交换乘/驾车路线绘制与步骤交互、
  *           要素序列化与高亮、CRS 转换与重声明、搜索落图、空间分析、行政区划及延迟加载图层 API。
  */
-import type { Ref } from 'vue';
+import { onBeforeUnmount, type Ref } from 'vue';
+import { registerOlPresentationProjectCodec } from '@ol/services/portrayal/olPresentationProject';
+import { registerOlTemplateShowcase } from '@ol/services/portrayal/olTemplateShowcase';
 import type Map from 'ol/Map';
 import type VectorSource from 'ol/source/Vector';
 
@@ -92,6 +94,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         userDataLayers,
         drawSource,
         styleTemplates: STYLE_TEMPLATES,
+        mapInstanceRef,
     });
 
     const {
@@ -176,6 +179,8 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         emitGraphicsOverview,
         onSearchPoiResolved: (payload: any) => emit('search-poi-selected', payload),
     });
+    const unregisterProjectCodec = registerOlPresentationProjectCodec(userDataLayers, createManagedVectorLayer);
+    onBeforeUnmount(unregisterProjectCodec);
 
     const {
         createManagedFeatureHighlightStyle,
@@ -277,6 +282,15 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         ensureLayerDataImportApi,
         ensureUserLayerActionsApi,
     });
+
+    const unregisterTemplateShowcase = registerOlTemplateShowcase({
+        mapInstanceRef,
+        userDataLayers,
+        createManagedVectorLayer,
+        removeUserLayer: (layerId: string) => userLayerFacade.removeUserLayer(layerId),
+        zoomToUserLayer,
+    });
+    onBeforeUnmount(unregisterTemplateShowcase);
 
     const {
         focusDistrictByAdcode,

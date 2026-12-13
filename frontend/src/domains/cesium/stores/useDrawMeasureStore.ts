@@ -14,6 +14,7 @@
 
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
+import { createStyleDocument, resolvePresentation } from '@common/portrayal';
 
 /** 测量开关（对应面板「测量项」三个复选框） */
 export interface DrawMeasureOptions {
@@ -74,11 +75,12 @@ const DEFAULT_OPTIONS: DrawMeasureOptions = {
     showPerimeter: true,
 };
 
+const SHARED_DRAW = resolvePresentation(createStyleDocument(undefined, 'draw')).symbol;
 const DEFAULT_STYLE: DrawStyleParams = {
-    fillColor: '#27AE60',
-    fillOpacity: 0.2,
-    outlineColor: '#27AE60',
-    outlineWidth: 2,
+    fillColor: SHARED_DRAW.fillColor,
+    fillOpacity: SHARED_DRAW.fillOpacity,
+    outlineColor: SHARED_DRAW.strokeColor,
+    outlineWidth: SHARED_DRAW.strokeWidth,
     showVertices: true,
     vertexSize: 8,
 };

@@ -21,6 +21,11 @@ export interface LayerShape {
      * 必须随几何一起带出：原实现只序列化几何，建筑的高度 / 楼层等字段在导出时全部丢失。
      */
     properties?: Record<string, string>;
+    /**
+     * 来源实体 id（KML Placemark id 锚点）。
+     * 带样式导出据此对齐 StyleDocument 的 sourceStyles / featureOverrides 键，保证再导入复现。
+     */
+    featureId?: string;
 }
 
 /** 序列化元信息（写入 properties / Placemark 名） */
@@ -91,7 +96,7 @@ function isPolygonRing(lonLats: Array<[number, number]>): boolean {
 }
 
 /** 将 Cesium 多层 PolygonHierarchy 转成外环/直接内洞，洞中的岛递归成为独立面。 */
-function collectPolygonShapes(Cesium: any, hierarchy: any, properties: Record<string, string>): LayerShape[] {
+function collectPolygonShapes(Cesium: any, hierarchy: any, properties: Record<string, string>, featureId: string): LayerShape[] {
     const shapes: LayerShape[] = [];
     const visited = new Set<object>();
 
@@ -111,7 +116,7 @@ function collectPolygonShapes(Cesium: any, hierarchy: any, properties: Record<st
             holes.push(ring);
             if (Array.isArray(hole.holes)) islands.push(...hole.holes);
         }
-        shapes.push({ type: 'polygon', lonLats, ...(holes.length ? { holes } : {}), properties });
+        shapes.push({ type: 'polygon', lonLats, ...(holes.length ? { holes } : {}), properties, featureId });
         islands.forEach(appendPolygon);
     }
 
@@ -157,9 +162,10 @@ export function collectEntityShapes(Cesium: any, entities: any[]): LayerShape[] 
         try {
             // 属性与几何同源同刻：先取一次，供所有分支复用
             const properties = readEntityProperties(entity, time);
+            const featureId = String(entity.id ?? '');
             if (entity.polygon) {
                 const hierarchy = resolveValue(entity.polygon.hierarchy, time);
-                shapes.push(...collectPolygonShapes(Cesium, hierarchy, properties));
+                shapes.push(...collectPolygonShapes(Cesium, hierarchy, properties, featureId));
                 continue;
             }
             if (entity.rectangle) {
@@ -178,6 +184,7 @@ export function collectEntityShapes(Cesium: any, entities: any[]): LayerShape[] 
                             [w, n],
                         ],
                         properties,
+                        featureId,
                     });
                 }
                 continue;
@@ -185,14 +192,14 @@ export function collectEntityShapes(Cesium: any, entities: any[]): LayerShape[] 
             if (entity.polyline) {
                 const positions = resolveValue(entity.polyline.positions, time);
                 const lonLats = toLonLats(Cesium, positions);
-                if (lonLats.length >= 2) shapes.push({ type: 'line', lonLats, properties });
+                if (lonLats.length >= 2) shapes.push({ type: 'line', lonLats, properties, featureId });
                 continue;
             }
             if (entity.point || entity.billboard) {
                 // 位置只挂在 Entity 上（PointGraphics 无 position 字段），动态属性按当前时刻求值
                 const position = resolveValue(entity.position, time);
                 const lonLats = toLonLats(Cesium, position ? [position] : []);
-                if (lonLats.length) shapes.push({ type: 'point', lonLats, properties });
+                if (lonLats.length) shapes.push({ type: 'point', lonLats, properties, featureId });
             }
         } catch {
             /* 单个实体失败不影响整体导出 */

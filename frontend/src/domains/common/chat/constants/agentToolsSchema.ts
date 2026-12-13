@@ -27,6 +27,62 @@ const DURATION_PROPERTY = {
 /** 单条工具结果里 GeoJSON 文本进 LLM 的字符上限（约 2k token），超出即截断并标记 */
 const GEOJSON_LLM_PREVIEW_CHARS = 6000;
 
+/** Agent 可写符号子集；数值范围与 portrayal 校验一致，禁止任意属性注入。 */
+const SYMBOL_PROPERTIES = {
+    fillColor: { type: 'string', maxLength: 128 },
+    fillOpacity: { type: 'number', minimum: 0, maximum: 1 },
+    strokeColor: { type: 'string', maxLength: 128 },
+    strokeOpacity: { type: 'number', minimum: 0, maximum: 1 },
+    strokeWidth: { type: 'number', minimum: 0, maximum: 64 },
+    pointRadius: { type: 'number', minimum: 0, maximum: 128 },
+    pointShape: { type: 'string', enum: ['circle', 'square', 'triangle', 'diamond', 'star'] },
+    iconUrl: { type: 'string', maxLength: 2000000 },
+    iconSize: { type: 'number', minimum: 1, maximum: 256 },
+    rotation: { type: 'number', minimum: -360000, maximum: 360000 },
+    lineDash: { type: 'string', enum: ['solid', 'dash', 'dot', 'dash-dot'] },
+    lineCap: { type: 'string', enum: ['round', 'butt', 'square'] },
+    lineJoin: { type: 'string', enum: ['round', 'bevel', 'miter'] },
+    casingColor: { type: 'string', maxLength: 128 },
+    casingWidth: { type: 'number', minimum: 0, maximum: 32 },
+    fillPattern: { type: 'string', enum: ['solid', 'hatch', 'crosshatch', 'dots'] },
+};
+
+/** 标注工具暴露纯文字和字段引用；安全表达式的复杂编辑仍由规则面板负责。 */
+const LABEL_PROPERTIES = {
+    enabled: { type: 'boolean' },
+    field: { type: 'string', maxLength: 256 },
+    text: { type: 'string', maxLength: 4096 },
+    fontFamily: { type: 'string', maxLength: 256 },
+    fontSize: { type: 'number', minimum: 6, maximum: 96 },
+    fontWeight: { type: 'string', enum: ['normal', 'bold'] },
+    color: { type: 'string', maxLength: 128 },
+    haloColor: { type: 'string', maxLength: 128 },
+    haloWidth: { type: 'number', minimum: 0, maximum: 16 },
+    backgroundColor: { type: 'string', maxLength: 128 },
+    backgroundEnabled: { type: 'boolean' },
+    padding: { type: 'number', minimum: 0, maximum: 64 },
+    offsetX: { type: 'number', minimum: -1024, maximum: 1024 },
+    offsetY: { type: 'number', minimum: -1024, maximum: 1024 },
+    placement: { type: 'string', enum: ['point', 'line'] },
+    repeat: { type: 'number', minimum: 0, maximum: 10000 },
+    maxLength: { type: 'number', minimum: 1, maximum: 4096 },
+    declutter: { type: 'boolean' },
+    priority: { type: 'number', minimum: -1000000, maximum: 1000000 },
+    maxLabels: { type: 'number', minimum: 0, maximum: 10000 },
+    minResolution: { type: 'number', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    maxResolution: { type: 'number', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    nearDistance: { type: 'number', minimum: 0, maximum: 1000000000 },
+    farDistance: { type: 'number', minimum: 0, maximum: 1000000000 },
+    depthTest: { type: 'boolean' },
+    scaleByDistance: { type: 'boolean' },
+};
+
+const PRESENTATION_TARGET_PROPERTIES = {
+    layerId: { type: 'string', maxLength: 512, description: 'list_layers 返回的图层 id；只修改当前引擎的对应目标。' },
+    featureId: { type: 'string', maxLength: 512, description: '可选：仅修改该稳定要素 id，省略则作用于整层。' },
+    expectedRevision: { type: 'integer', minimum: 0, description: '可选并发版本；冲突时重新读取后再操作。' },
+};
+
 export const AGENT_TOOLS = [
     {
         type: 'function',
@@ -353,6 +409,39 @@ export const AGENT_TOOLS = [
                     },
                 },
                 required: ['layerId', 'opacity'],
+                additionalProperties: false,
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'set_layer_style',
+            description: '调整当前引擎中已注册矢量图层或单要素的符号。先 list_layers 确认图层；style 只传需要修改的字段。颜色用 CSS 色值，尺寸单位 CSS px，rotation 单位度。保留其它配置；默认 merge 允许覆盖来源。能力不支持时返回具体诊断，不能声称成功。',
+            parameters: {
+                type: 'object',
+                properties: {
+                    ...PRESENTATION_TARGET_PROPERTIES,
+                    style: { type: 'object', properties: SYMBOL_PROPERTIES, minProperties: 1, additionalProperties: false },
+                    sourcePolicy: { type: 'string', enum: ['preserve', 'merge', 'replace'], description: '仅整层支持；preserve 保留来源，merge 覆盖指定字段，replace 使用统一默认与覆盖。' },
+                },
+                required: ['layerId', 'style'],
+                additionalProperties: false,
+            },
+        },
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'set_layer_label',
+            description: '调整当前引擎中图层或单要素的标注显隐、字段及文字外观。先 list_layers 确认图层；label 仅传修改字段。enabled=false 关闭标签，图形改色不改变字色。text 为固定文字，field 为属性名；切换 field 时传 text="" 清除固定文字。Cesium 不支持沿线排字时返回诊断。',
+            parameters: {
+                type: 'object',
+                properties: {
+                    ...PRESENTATION_TARGET_PROPERTIES,
+                    label: { type: 'object', properties: LABEL_PROPERTIES, minProperties: 1, additionalProperties: false },
+                },
+                required: ['layerId', 'label'],
                 additionalProperties: false,
             },
         },

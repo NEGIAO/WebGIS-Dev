@@ -1,14 +1,14 @@
 # 双引擎统一符号化与标注系统：现状调研及实施方案
 
-> 状态：🟡 待批准
+> 状态：🔵 实施中
 >
 > 日期：2026-12-13（Asia/Shanghai）
 >
-> 任务等级：L3；本轮交付调研、协议草案、架构图、迁移与验收方案，业务代码尚未实施。
+> 任务等级：L3；用户在当前实施会话明确回复“批准并全部实施”，授权 P0–P4 主线。核心代码与自动检查已落地，实机视觉/GPU/触屏验收仍待完成；P5 为原方案可选专项，不阻塞主线。
 >
-> 规范：[Force_command.md](../Force_command.md)、[开发约定](../Guide/dev-conventions.md)。用户已在本次会话明确批准：**正文和 Mermaid 图均放 Docs/TODO，本次豁免 Force_command §2.9 的图示目录要求**；此授权不等于批准代码实施。
+> 规范：[Force_command.md](../Force_command.md)、[开发约定](../Guide/dev-conventions.md)。用户此前批准正文与方案 Mermaid 均放 Docs/TODO；本轮另有全量实施授权。默认模板视觉配方由用户分配的另一个 agent 维护，本轮负责统一协议与调用链。
 >
-> 本文是待实施设计，不描述已落地能力。当前版本以[根 README](../../README.md)为准；执行与检查记录见[本轮日志](../LLM_record/26-12/2026-12-13/2026-12-13-unified-symbolization-labeling-research.md)。
+> 本文保留原始设计依据，实际实现见[现行架构](../Architecture/unified-portrayal.md)与[实施日志](../LLM_record/26-12/2026-12-13/2026-12-13-unified-symbolization-labeling-implementation.md)。版本以[根 README](../../README.md)为准。
 
 ## 1. 结论与目标
 
@@ -70,6 +70,23 @@ flowchart LR
 上表短路径均相对 `frontend/src/domains/`；行号随并行开发可能变化，实施前按函数名重新定位。
 
 需优先回归的风险：`dataSourceDisplay.ts:287` 改样式后使颜色快照失效，但是否立即重新应用当前图层 opacity 需实机确认；不能把该风险写成已经复现的缺陷。现有 TODO 还记录全局测量设置重置单条标签开关、图形改色连带修改标签颜色，见[滚动规划](bugfix-optimization-plan.md)相关条目，本方案统一承接，避免重复修补。
+
+### 3.1 增补审计：12 处已定位核心缺陷与跨域缺口
+
+| # | 域 | 缺陷 / 缺口 | 代码位置 | 影响 |
+|---|---|---|---|---|
+| 1 | Cesium | 导入点图层换色失效（No-Op） | `dataSourceDisplay.ts:235-281` | GeoJSON/SHP/KML 点为 `BillboardGraphics`，仅改 `point.color` 不碰 `billboard.color` |
+| 2 | Cesium | 贴地多边形 `polygon.outline` 无效 | `dataSourceDisplay.ts:242-249`、`drawPolygon.ts:356-360` | `GroundPrimitive` 不渲染 `polygon.outline*`，需派生同 owner 闭环 `Polyline` |
+| 3 | Cesium | GeoJSON 拉伸高度与贴地 watcher 竞态 | `geojsonLoader.ts:242` vs `utils.ts:214` | `extrudePolygonsByHeight` 后入列触发 `forceDataSourceClampToGround` 抹掉 `height` |
+| 4 | Cesium | `route` 图层在 TOC 适配器断链 | `cesiumLayers.ts:155-159` vs `useCesiumLayerAdapter.ts:402-431` | 声明支持样式/标注但未分发给 `routeFeature`（且调了不存在的 `getShapesById`） |
+| 5 | Cesium | 地形遮挡与非法字段 | `useCesiumSceneFacade.ts:382-402`、`shpLoader.ts:72-90`、`drawPolygon.ts:166-179` | 逆地理编码点/字、SHP 点缺 `disableDepthTestDistance`；航线标签传非法 `clampToGround` 且缺 `FILL_AND_OUTLINE` |
+| 6 | OL | 模板 ID 完全错配 | `useStyleEditor.ts:37-55` vs `mapStyles.ts:17-46` | 面板发 `eco_forest` 等 10 ID，OL 只认 4 个旧 ID，静默 return |
+| 7 | OL | `originalFeatureStyles` 压死 TOC 改色 | `useManagedLayerStyle.ts:236-244`、`useUserLayerActions.ts:379-414` | `setUserLayerStyle` 未清理 WeakMap 与 `styleParams`，KML/绘制图层改色无效 |
+| 8 | OL | 点标注压圆心 & 全局无 `declutter` | `useManagedLayerStyle.ts:91-106`、`useCreateManagedVectorLayer.ts:215` | `offsetY: 0` 压圆心；除 MVT 外向量标注层未开 `declutter: true`；`'draw'` 组被排除出标注开关 |
+| 9 | OL | 每帧分配 `Style` + `hexToRgba` NaN + 误杀 Overlay | `DistrictManager.ts:248-292`、`useRouteStepStyles.ts:72-107`、`useDrawMeasure.ts:372` | 行政区/公交站每帧 `new Style`；`#fff` 产出 `NaN`；清测量 `getOverlays().clear()` 误删全图 Overlay |
+| 10 | Common | `kmlStyleParser.ts` 跨域耦合 OL | `common/data-import/parsers/kmlStyleParser.ts:15` | 位于 `common` 却直接 `import ... from 'ol/style'`，且未解析 `<LabelStyle>` |
+| 11 | Common | 样式分发绕过 `unifiedActionRouter` & 2D→3D 丢样式 | `useHomeTocAndAttributeActions.ts:419-439, 606-638` | 4 路 emit 直连容器；`import-to-3d` 仅导裸 GeoJSON 丢失全部样式与标注 |
+| 12 | Common | AI Agent 零样式/标注工具 | `MapCommandBus.ts:17-37`、`agentToolsSchema.ts` | Agent 无法通过对话设置图层符号化或开关标注 |
 
 ## 4. 候选方案比较
 
@@ -135,8 +152,8 @@ flowchart TB
 |---|---|
 | `common/portrayal/types.ts`、`contracts.ts` | JSON 表达类型、目标引用、能力、操作结果、端口契约 |
 | `common/portrayal/utils/` | 校验、默认值解析、补丁合并、规则求值、旧版本迁移等纯函数 |
-| `common/portrayal/presets/` | 默认点线面、测量、绘制中/成品、导入、状态与文字配方 |
-| `common/portrayal/services/` | 端口注册、表达事务、预览会话、序列化入口 |
+| `common/portrayal/presets/` | 角色预设与地图表达令牌；**HD Canvas 符号工坊 `SymbolForge`**（DPR=2、LRU 缓存，产出水滴针/徽标/几何标记/胶囊标牌供双引擎共享消费） |
+| `common/portrayal/services/` | 端口注册、表达事务、预览会话、序列化入口；**样式/标注分发收敛进 `unifiedActionRouter`** |
 | `common/portrayal/stores/` | 可序列化表达文档与 revision，通过 action 维护 |
 | `common/portrayal/composables/` | 面板读取、能力驱动控件、预览/应用/取消编排 |
 | `ol/services/portrayal/` | Canvas/WebGL 编译、标签布局、现有托管层桥接 |
@@ -328,14 +345,15 @@ TOC 原样式页签演进为“符号 / 标注 / 规则”三个配置区，仍�
 
 | 阶段 | 范围与迁移接缝 | 独立交付与退出条件 | 粗估 |
 |---|---|---|---|
-| P0 契约与基线 | 固定 schema、单位、覆盖、能力、目标 ID、source policy；建立中立 presets/resolver、旧四/五字段迁移；采集测试样例及当前画面 | 纯函数验证通过，字段与接口可评审；不迁移所有消费者 | 1–2 日 |
-| P1 双引擎最小闭环 | OL 托管样式漏斗；Cesium import/draw 显示适配；现有 TOC 表单改用服务；单一样式、点/线/面、基本文字和显隐；source merge/reset、opacity | 两引擎各一组点线面经统一 API 编辑生效；关闭文字不受高亮影响；失败可见；无重复数据源 | 3–5 日 |
-| P2 绘制/测量/交互 | drawingToolRegistry、drawEntityFactory、预览与成品参数迁移；测量结果持久注册；临时 Overlay 单独持有；状态组合与逐结果开关 | 完成/编辑/重测/全局开关/取消选择不丢外观或标签意图；现有高级绘制无回退 | 3–5 日 |
-| P3 导入、恢复与大数据 | GeoJSON/SHP/KML source sidecar；图层与测量结果项目快照恢复；WebGL 编译+有预算的 Canvas 标签；图标异步回收 | 5000 阈值前后样式语义不突变；来源保留/覆盖/恢复可验；经项目快照重新加载回放稳定 | 3–5 日 |
-| P4 规则与其它结果 | unique/class-break/规则、安全表达式、简单图例；路线、查询、分析结果；受限 tiles/远程服务能力接入 | 同一字段分类在支持的目标一致，未支持字段有诊断；主要业务入口无独立基础样式组装 | 4–7 日 |
+| P0 契约与基线 | 固定 schema、单位、覆盖、能力、目标 ID、source policy；建立中立 presets/resolver、旧四/五字段迁移、**HD Canvas `SymbolForge`**；采集测试样例及当前画面 | 纯函数与 `SymbolForge` 单元测试通过，字段与接口可评审；不迁移所有消费者 | 1–2 日 |
+| P1-A OL 闭环与 TOC 面板 | OL 托管样式漏斗（LRU 缓存、`declutter: true`、点外偏移）；修复 `originalFeatureStyles` 压色、模板 ID 错配、`'draw'` 标注开关；TOC 样式页签升级「符号/标注」并支持回填与 `unifiedActionRouter` 分发 | 2D 点线面经统一 API 编辑生效；关闭文字不受高亮影响；失败可见 | 2–3 日 |
+| P1-B Cesium 闭环与缺陷修复 | Cesium `CesiumPortrayalPort`、共享 Material 池、贴地多边形派生描边线、动态属性标注；修复导入点 `billboard.color` 换色、拉伸与贴地竞态、`route` 断链、地形遮挡缺口 | 3D 点线面与属性标注经统一 API 编辑生效；不破坏现有显隐/透明度/定位/移除与 3D Tiles 合成 | 2–3 日 |
+| P2 绘制/测量/交互 | drawingToolRegistry、drawEntityFactory、预览与成品参数迁移；测量结果持久注册；临时 Overlay 单独持有（禁 `getOverlays().clear()`）；状态组合与逐结果开关 | 完成/编辑/重测/全局开关/取消选择不丢外观或标签意图；现有高级绘制无回退 | 3–5 日 |
+| P3 导入、恢复与大数据 | **`kmlStyleParser` 剥离 `ol/style` 改为中立输出** + GeoJSON simplestyle；**2D→3D `import-to-3d` 携带 `StyleDocument`**；项目快照恢复；WebGL 编译+有预算的 Canvas 标签 | 5000 阈值前后样式语义不突变；`common->ol` 零泄漏；来源保留/覆盖/恢复可验 | 3–5 日 |
+| P4 规则、专题与 Agent 接入 | unique/class-break/规则、安全表达式、基于 `SymbolForge` 的紧凑图例；路线（含 3D 步行虚线）、查询、行政区与分析结果；3D Tiles ENU 高度渐变；**`MapCommandBus` / `AGENT_TOOLS` 新增双引擎 `set_layer_style` & `set_layer_label`** | 同一字段分类在支持的目标一致；主要业务入口无独立基础样式组装；AI 对话可控图样式与标注 | 4–7 日 |
 | P5 可选专项 | 三维全局标签布局、纹理填充、复杂复合符号、海量密集标签/SLD或Mapbox子集转换 | 另有数据规模、质量目标、性能基线与方案，不阻塞 P0–P4 | 另估 |
 
-推荐先批准 **P0–P1**，取得两个引擎都能调用的可见闭环后，按 P2–P4 顺序推广。约 14–24 个开发日覆盖 P0–P4 只是范围估计；每阶段以验收结果更新，不能当交付承诺。
+原建议先实施 P0–P1；用户现已授权全部主线，P0–P4 已按领域并行推进。14–24 日仅为原设计估算，实际实现与验证以日志为准。
 
 兼容策略是把旧入口变为薄转发，按模块逐批迁移；保留旧读与旧预设，在新路径不满足必要能力时明确拒绝/回退已标记的兼容路径。不能因为存在兼容路径就允许新组件继续复制 SDK 基础样式。删除旧实现前先列文件范围，取得对应授权，不顺手清理其它模块。
 
@@ -384,7 +402,20 @@ TOC 原样式页签演进为“符号 / 标注 / 规则”三个配置区，仍�
 
 已确定的推荐决策：保留现有注册体系；新逻辑 TypeScript；不引入新依赖；首期不替换底图与栅格系统；保留来源/显式覆盖/状态分层；三维避让与复杂符号进入可选阶段。
 
-需用户批准的是**本方案目标架构、Mermaid 数据流以及 P0–P1 的实施范围**。提出批准是因为 [Force_command §1、§3](../Force_command.md) 明确要求 L3“实施前必须先提交方案文档并取得用户明确批准”。文档落点豁免已经取得，无需再次确认。
+用户已按 [Force_command §1、§3](../Force_command.md) 批准架构、Mermaid 与全部主线实施，不需要再次请求代码批准。后续待办是验证与明确列出的可选专项。
+
+### 14.1 实施与验收收口
+
+| 阶段 | 已实现 | 待验或边界 |
+|---|---|---|
+| P0 | 中立schema/预设接口、迁移/解析、安全表达式、能力、端口/事务、JSON；SymbolForge/模板由独立任务维护 | 模板审美、固定画面基线由模板任务与实机验收负责 |
+| P1 | 双引擎编译/注册、TOC读回与编辑、KML来源、描边/动态Property、材质池、显隐/透明度 | 原生不支持沿线三维排字；相对地形宽描边返回诊断 |
+| P2 | 绘制默认/成品分离、测量元数据/项目恢复、临时提示所有权、状态与单要素显隐 | 真正完成/重测/取消/编辑视觉链仍需实机 |
+| P3 | KML中立解析与原生保真、2D→3D携带表达、项目codec、WebGL属性/Canvas文字与复杂符号回退 | 原生材质与格式扩展跨引擎只能保存支持子集；10k GPU与挂载移除内存趋势未实测 |
+| P4 | 分类/分段/规则、图例、Agent双工具、行政区与路线缓存、ENU渐变、多选mixed编辑 | 3D Tiles继续既有模式合成，没有把不支持的Entity标签/任意规则伪装为通用能力；图例为基础色块 |
+| P5 可选 | 已提供基础预算/屏幕避让与简单图案 | SLD/Mapbox子集转换、严格全局3D排版、海量复杂符号专项尚未实施，沿用原专项边界 |
+
+浏览器工具曾因无法校验当前URL而停止，本会话没有绕过该检查。因此不能把脚本通过当成双引擎视觉、GPU或iOS真机验收完成；本方案保留“实施中”以便跟踪这部分验收。
 
 ## 15. 官方资料（本轮核验）
 

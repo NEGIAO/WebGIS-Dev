@@ -48,6 +48,7 @@ export interface TocMenuCapabilities {
     canExportTXT?: boolean;
     canExportGeoJSON?: boolean;
     canExportKML?: boolean;
+    canExportKMZ?: boolean;
     canZoom?: boolean;
     canImportTo3D?: boolean;
     canRemove?: boolean;

@@ -2,18 +2,21 @@
  * 高级 2D 绘制工具注册表
  * 统一维护绘制/编辑工具元数据、默认样式参数与类型判断。
  */
+import { getPreset } from '@common/portrayal';
+
+const sharedDrawingSymbol = getPreset('draw').symbol;
 
 /** 默认绘制样式参数（要素级 styleParams） */
 export const DEFAULT_DRAWING_STYLE_PARAMS = Object.freeze({
-    strokeColor: '#27AE60',
-    strokeWidth: 2,
-    strokeOpacity: 1,
+    strokeColor: sharedDrawingSymbol.strokeColor,
+    strokeWidth: sharedDrawingSymbol.strokeWidth,
+    strokeOpacity: sharedDrawingSymbol.strokeOpacity,
     strokeDashType: 'solid',
     dashLength: 8,
     dashGap: 4,
-    fillColor: '#27AE60',
-    fillOpacity: 0.2,
-    radius: 6,
+    fillColor: sharedDrawingSymbol.fillColor,
+    fillOpacity: sharedDrawingSymbol.fillOpacity,
+    radius: sharedDrawingSymbol.pointRadius,
     arrowScale: 1,
     arrowHeadWidth: 5,
     gradientStartColor: '#E74C3C',
@@ -286,8 +289,23 @@ export function toManagedStyleConfig(params: any = {}) {
         fillOpacity: normalized.fillOpacity,
         strokeColor: normalized.strokeColor,
         strokeWidth: normalized.strokeWidth,
+        strokeOpacity: normalized.strokeOpacity,
+        lineDash: normalized.strokeDashType === 'dashed' ? 'dash' : 'solid',
         pointRadius: normalized.radius,
     };
+}
+
+/**
+ * 判定绘制面板是否被用户显式改过。
+ * 核心逻辑：归一化后与默认绘制参数逐项比较；全部相同视为「未改动」，允许随机分配模板。
+ * @param {Object} params 面板当前参数（可只含部分字段）
+ * @returns {boolean} true 表示用户显式设置过，必须尊重面板
+ */
+export function hasExplicitDrawingStyleIntent(params: any = {}) {
+    const current = normalizeDrawingStyleParams(params);
+    const base = normalizeDrawingStyleParams(DEFAULT_DRAWING_STYLE_PARAMS);
+    const keys = Object.keys(DEFAULT_DRAWING_STYLE_PARAMS) as Array<keyof typeof DEFAULT_DRAWING_STYLE_PARAMS>;
+    return keys.some((key) => String(current[key]) !== String(base[key]));
 }
 
 /**

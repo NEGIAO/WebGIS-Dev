@@ -16,12 +16,19 @@ import { unByKey } from 'ol/Observable';
 import { formatAreaMeasure, formatDistanceMeasure } from '@common/map-view/units';
 import { unregisterQuerySource } from '@common/data-protocol/querySource';
 import { useOlMeasureStore } from '@ol/stores/useOlMeasureStore';
+import { createRandomTemplatePresentation, createStyleDocument, resolvePresentation, toLegacyStyleConfig } from '@common/portrayal';
+import { compileOlGeometry } from '@ol/services/portrayal/olPresentationCompiler';
 import {
-    applyDrawingFeatureStyle,
+    disposeOwnedOverlays,
+    disposeOwnedOverlaysByPrefix,
+    registerOwnedOverlay,
+} from './useOwnedOverlayRegistry';
+import {
     createDrawingStyleFromParams,
     setDrawingFeatureMetadata,
 } from '@ol/drawing/composables/useDrawingFeatureStyle';
 import {
+    hasExplicitDrawingStyleIntent,
     normalizeDrawingStyleParams,
     toManagedStyleConfig,
 } from '../registry/drawingToolRegistry';
@@ -57,6 +64,8 @@ export interface DrawMeasureOptions {
     drawStyleConfig?: { value: any };
     /** 实时绘图样式参数 ref（面板未保存的临时参数） */
     drawingStyleParamsRef?: { value: any };
+    /** 绘制样式是否被显式设置过（面板或 TOC 写入）；未设置时绘制完成随机分配模板 */
+    drawingPanelTouchedRef?: { value: boolean };
     drawGraphicSeedRef?: { value: number };
     userDataLayers?: any[];
     tooltipRef?: { helpTooltipEl: any; helpTooltipOverlay: any };
@@ -65,7 +74,6 @@ export interface DrawMeasureOptions {
 export function createDrawMeasureFeature({
     mapInstanceRef = { value: null },
     drawSource = null,
-    createStyleFromConfig = (_config?: any): any => {},
     createManagedVectorLayer = (_options?: any): any => null,
     emitGraphicsOverview = () => {},
     refreshUserLayerZIndex = () => {},
@@ -73,6 +81,7 @@ export function createDrawMeasureFeature({
     removeManagedLayerById = null,
     drawStyleConfig = { value: {} },
     drawingStyleParamsRef = { value: {} },
+    drawingPanelTouchedRef = { value: false },
     drawGraphicSeedRef = { value: 1 },
     userDataLayers = [],
     tooltipRef = { helpTooltipEl: null, helpTooltipOverlay: null },
@@ -153,12 +162,16 @@ export function createDrawMeasureFeature({
     /**
      * 创建测量提示覆盖物
      */
+    const MEASURE_HELP_OWNER = 'measure:help';
+    const MEASURE_SKETCH_OWNER = 'measure:sketch';
+
     function createTooltips() {
         const map = mapInstanceRef.value;
         if (!map) return;
 
-        if (measureTooltipEl) measureTooltipEl.remove();
-        if (helpTooltipEl) helpTooltipEl.remove();
+        // 仅清理临时绘制态提示（help / sketch），绝不误删已完成测量的持久标牌或其他组件 Overlay
+        disposeOwnedOverlays(map, MEASURE_HELP_OWNER);
+        disposeOwnedOverlays(map, MEASURE_SKETCH_OWNER);
 
         helpTooltipEl = document.createElement('div');
         helpTooltipEl.className = 'ol-tooltip hidden';
@@ -168,14 +181,11 @@ export function createDrawMeasureFeature({
             positioning: 'center-left',
         });
         map.addOverlay(helpTooltipOverlay);
+        registerOwnedOverlay(map, MEASURE_HELP_OWNER, helpTooltipOverlay);
 
         // 同步到外部ref，供MapContainer中的事件处理器使用
         tooltipRef.helpTooltipEl = helpTooltipEl;
         tooltipRef.helpTooltipOverlay = helpTooltipOverlay;
-
-        if (measureTooltipOverlay && map) {
-            map.removeOverlay(measureTooltipOverlay);
-        }
 
         measureTooltipEl = document.createElement('div');
         measureTooltipEl.className = 'ol-tooltip ol-tooltip-measure';
@@ -186,6 +196,7 @@ export function createDrawMeasureFeature({
             stopEvent: false,
         });
         map.addOverlay(measureTooltipOverlay);
+        registerOwnedOverlay(map, MEASURE_SKETCH_OWNER, measureTooltipOverlay);
     }
 
     /**
@@ -197,11 +208,10 @@ export function createDrawMeasureFeature({
 
         if (drawInteraction) map.removeInteraction(drawInteraction);
         if (snapInteraction) map.removeInteraction(snapInteraction);
-        if (helpTooltipOverlay) map.removeOverlay(helpTooltipOverlay);
-        if (measureTooltipOverlay) {
-            map.removeOverlay(measureTooltipOverlay);
-            measureTooltipOverlay = null;
-        }
+        disposeOwnedOverlays(map, MEASURE_HELP_OWNER);
+        disposeOwnedOverlays(map, MEASURE_SKETCH_OWNER);
+        helpTooltipOverlay = null;
+        measureTooltipOverlay = null;
 
         if (geometryChangeKey) {
             unByKey(geometryChangeKey);
@@ -249,7 +259,7 @@ export function createDrawMeasureFeature({
             source: drawSource,
             type: drawType,
             style: isMeasure
-                ? createStyleFromConfig(drawStyleConfig.value)
+                ? compileOlGeometry(resolvePresentation(createStyleDocument(undefined, 'measure'), { state: 'sketch' }))
                 : (feature: any) => createDrawingStyleFromParams(drawType, currentDrawingStyleParams(), feature as any),
         });
 
@@ -279,23 +289,45 @@ export function createDrawMeasureFeature({
                     }
                 });
             }));
-            drawListenerKeys.push(drawInteraction.on('drawend', () => {
+            drawListenerKeys.push(drawInteraction.on('drawend', async (evt: any) => {
                 // 先落库再清空 sketchFeature：Agent 要能读到这次测量（V3.7.10）
                 recordMeasureResult(sketchFeature?.getGeometry?.(), type);
+                const feature = evt.feature;
+                const result = olMeasureStore.lastResult;
+                let createdLayerId: string | null = null;
+                if (result) {
+                    feature.setProperties({ measureText: result.text, measureValue: result.value, measureType: result.type });
+                    const presentation = createRandomTemplatePresentation({
+                        sourcePolicy: 'replace',
+                        labelEnabled: true,
+                        labelField: 'measureText',
+                    });
+                    window.setTimeout(() => drawSource.removeFeature(feature), 0);
+                    createdLayerId = await createManagedVectorLayer({ name: `测量_${result.text}_${drawGraphicSeedRef.value++}`, type: feature.getGeometry()?.getType(),
+                        sourceType: 'draw', features: [feature], styleConfig: toLegacyStyleConfig(presentation), labelVisible: true,
+                        metadata: { category: 'measure', measureResult: { ...result }, labelField: 'measureText' }, fitView: false });
+                }
                 // 测量结果同步进属性面板，避免面板链路空转
                 _emitQueryResult?.({
                     操作: '测量完成',
                     测量类型: type === 'MeasureDistance' ? '距离' : '面积',
                     测量结果: measureTooltipEl?.innerHTML || '—',
                 });
-                if (measureTooltipEl) {
-                    measureTooltipEl.className = 'ol-tooltip ol-tooltip-static';
-                }
-                if (measureTooltipOverlay) {
-                    measureTooltipOverlay.setOffset([0, -7]);
+                if (createdLayerId) {
+                    // 持久测量标牌已由托管 labelLayer 接管渲染，移除草图提示避免双重重叠
+                    disposeOwnedOverlays(map, MEASURE_SKETCH_OWNER);
+                } else {
+                    if (measureTooltipEl) {
+                        measureTooltipEl.className = 'ol-tooltip ol-tooltip-static';
+                    }
+                    if (measureTooltipOverlay) {
+                        measureTooltipOverlay.setOffset([0, -7]);
+                        registerOwnedOverlay(map, 'measure:static', measureTooltipOverlay);
+                    }
                 }
                 sketchFeature = null;
                 measureTooltipEl = null;
+                measureTooltipOverlay = null;
                 createTooltips();
                 emitGraphicsOverview();
             }));
@@ -307,10 +339,24 @@ export function createDrawMeasureFeature({
                 // OL Draw 会在 drawend 后再把 feature 插入 source：延迟移除，避免临时绘制层与托管图层重复显示
                 window.setTimeout(() => drawSource.removeFeature(feature), 0);
 
-                // 为基础绘制补充 drawType/styleParams，便于后续选择编辑与样式恢复
+                // 面板/TOC 显式设置过样式 → 尊重面板；从未设置 → 随机分配图形与标注模板。
                 const styleParams = currentDrawingStyleParams();
+                const panelHasExplicitParams = hasExplicitDrawingStyleIntent(drawingStyleParamsRef.value);
+                const drawPresentation = drawingPanelTouchedRef.value || panelHasExplicitParams
+                    ? createStyleDocument({
+                        sourcePolicy: 'replace',
+                        fillColor: styleParams.fillColor,
+                        fillOpacity: styleParams.fillOpacity,
+                        strokeColor: styleParams.strokeColor,
+                        strokeOpacity: styleParams.strokeOpacity,
+                        strokeWidth: styleParams.strokeWidth,
+                        pointRadius: styleParams.radius,
+                        ...(drawType === 'Point' ? { iconSize: Math.min(256, styleParams.radius * 2) } : {}),
+                        lineDash: styleParams.strokeDashType === 'dashed' ? 'dash' : 'solid',
+                    }, 'draw')
+                    : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: true, labelField: 'name' });
                 setDrawingFeatureMetadata(feature, drawType, styleParams);
-                applyDrawingFeatureStyle(feature);
+                feature.setStyle(null);
 
                 const layerName = `绘制_${geomType}_${drawGraphicSeedRef.value++}`;
                 await createManagedVectorLayer({
@@ -318,7 +364,9 @@ export function createDrawMeasureFeature({
                     type: geomType,
                     sourceType: 'draw',
                     features: [feature],
-                    styleConfig: toManagedStyleConfig(styleParams),
+                    styleConfig: { ...toManagedStyleConfig(styleParams), presentation: drawPresentation },
+                    // 标注能力始终开放；初始显隐由各自文档决定，允许 TOC 后续开启。
+                    autoLabel: true,
                     metadata: {
                         drawType,
                         editorType: 'basic-2d',
@@ -361,6 +409,8 @@ export function createDrawMeasureFeature({
                 if (userDataLayers[i].sourceType === 'draw') {
                     const layerId = userDataLayers[i].id;
                     map.removeLayer(userDataLayers[i].layer);
+                    if (userDataLayers[i].labelLayer) map.removeLayer(userDataLayers[i].labelLayer);
+                    userDataLayers[i]._disposePresentation?.();
                     unregisterQuerySource(layerId);
                     unregisterQuerySource(`raster_${layerId}`);
                     userDataLayers.splice(i, 1);
@@ -369,7 +419,46 @@ export function createDrawMeasureFeature({
             refreshUserLayerZIndex();
             emitUserLayersChange();
         }
-        map.getOverlays().clear();
+        // 仅释放本工具归属的测量 Overlay（前缀 measure:），不触碰全图其他组件覆层
+        disposeOwnedOverlaysByPrefix(map, 'measure:');
+        clearInteractions();
+        emitGraphicsOverview();
+    }
+
+    /**
+     * 仅清除测量结果图层（metadata.category === 'measure'），不动任何绘制图形。
+     * 与 clearAllGraphics 的区别：后者会删除全部 sourceType === 'draw' 的图层。
+     */
+    async function clearMeasureResults() {
+        const map = mapInstanceRef.value;
+        if (!map) return;
+
+        // 测量结果失效：同步清空 2D 测量店，避免 Agent 读出与画面不符的旧值
+        olMeasureStore.reset();
+
+        const measureIds = userDataLayers
+            .filter((item) => item?.sourceType === 'draw' && item?.metadata?.category === 'measure')
+            .map((item) => item.id)
+            .filter(Boolean);
+
+        if (typeof removeManagedLayerById === 'function') {
+            await Promise.allSettled(measureIds.map((layerId: string) => removeManagedLayerById(layerId)));
+        } else {
+            for (let i = userDataLayers.length - 1; i >= 0; i--) {
+                const item = userDataLayers[i];
+                if (item?.sourceType !== 'draw' || item?.metadata?.category !== 'measure') continue;
+                map.removeLayer(item.layer);
+                if (item.labelLayer) map.removeLayer(item.labelLayer);
+                item._disposePresentation?.();
+                unregisterQuerySource(item.id);
+                unregisterQuerySource(`raster_${item.id}`);
+                userDataLayers.splice(i, 1);
+            }
+            refreshUserLayerZIndex();
+            emitUserLayersChange();
+        }
+        // 仅释放本工具归属的测量 Overlay（前缀 measure:），不触碰全图其他组件覆层
+        disposeOwnedOverlaysByPrefix(map, 'measure:');
         emitGraphicsOverview();
     }
 
@@ -391,6 +480,7 @@ export function createDrawMeasureFeature({
         activateInteraction,
         clearInteractions,
         clearAllGraphics,
+        clearMeasureResults,
         formatLength,
         formatArea,
         createTooltips,

@@ -273,58 +273,12 @@ export class Instance {
 		return '';
 	});
 
-	public spanText = computed(() => {
-		const { dx, dy, valid } = this.bboxInfo.value;
-		if (!valid) return '—';
-		if (this.store.bboxCrs === 'EPSG:4326') {
-			return this.t('mapDownload.spanDegree', { dx: this.trimNumber(dx), dy: this.trimNumber(dy) });
-		}
-		return `${this.trimNumber(dx)} × ${this.trimNumber(dy)}`;
-	});
-
-	/** 近似地面尺寸（仅 EPSG:4326 有意义）：经度 1° 随纬度收缩 */
-	public sizeText = computed(() => {
-		const { dx, dy, valid } = this.bboxInfo.value;
-		if (!valid || this.store.bboxCrs !== 'EPSG:4326') return '';
-		const midLat = Math.max(-90, Math.min(90, (Number(this.store.bbox.minLat) + Number(this.store.bbox.maxLat)) / 2));
-		const kmPerDegLon = 111.32 * Math.cos((midLat * Math.PI) / 180);
-		return this.t('mapDownload.approxSize', {
-			w: this.formatKm(dx * kmPerDegLon),
-			h: this.formatKm(dy * 110.574),
-		});
-	});
-
-	/** 范围预览矩形：按跨度比例缩放进固定框内，形状与真实范围一致 */
-	public bboxPreviewStyle = computed(() => {
-		const { dx, dy, valid } = this.bboxInfo.value;
-		const MAX_W = 44;
-		const MAX_H = 28;
-		const MIN = 4;
-		if (!valid) return { width: `${MIN}px`, height: `${MIN}px` };
-		const scale = Math.min(MAX_W / dx, MAX_H / dy);
-		return {
-			width: `${Math.max(MIN, Math.round(dx * scale))}px`,
-			height: `${Math.max(MIN, Math.round(dy * scale))}px`,
-		};
-	});
-
 	public quotaInsufficient = computed(
 		() =>
 			this.currentQuotaCost.value !== null &&
 			this.quotaRemaining.value !== null &&
 			this.currentQuotaCost.value > this.quotaRemaining.value
 	);
-
-	/** 最多保留 4 位小数并去掉尾随 0 */
-	private trimNumber(value: number) {
-		return String(Number(value.toFixed(4)));
-	}
-
-	private formatKm(value: number) {
-		if (value >= 100) return String(Math.round(value));
-		if (value >= 10) return value.toFixed(1);
-		return value.toFixed(2);
-	}
 
 	//#endregion
 

@@ -311,6 +311,7 @@ export function toDistrictLayerNode(meta: any, level: number): any {
         canExportTXT: true,
         canExportGeoJSON: true,
         canExportKML: true,
+        canExportKMZ: true,
         openAoiPanel: false,
         zoom: true,
         remove: true,
@@ -432,6 +433,7 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
             canExportTXT: capabilities.canExportTXT === true,
             canExportGeoJSON: capabilities.canExportGeoJSON === true,
             canExportKML: capabilities.canExportKML === true,
+            canExportKMZ: capabilities.canExportKMZ === true,
             openAoiPanel: capabilities.openAoiPanel === true || isSearchPointLayer,
             aoiPanelPayload: {
                 layerId: layer.id,

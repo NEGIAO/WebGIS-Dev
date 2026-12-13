@@ -3,8 +3,9 @@
  * 负责 drawType/styleParams 驱动的基础形状、箭头、军标与选中高亮样式。
  */
 
-import { Circle as CircleStyle, Fill, Stroke, Style } from 'ol/style';
-import type { Options as StrokeOptions } from 'ol/style/Stroke';
+import { Fill, Stroke, Style } from 'ol/style';
+import { createStyleDocument, resolvePresentation } from '@common/portrayal';
+import { compileOlGeometry, olColorWithOpacity } from '@ol/services/portrayal/olPresentationCompiler';
 import {
     buildSmallArrowHeadPolygon,
     buildTaperedArrowPolygon,
@@ -16,77 +17,66 @@ import {
 } from '@ol/drawing/registry/drawingToolRegistry';
 
 /**
- * 将 HEX 颜色转换为 rgba 字符串
+ * 将 HEX 颜色转换为 rgba 字符串（委托统一编译器）
  * @param {string} hex
  * @param {number} alpha
  * @returns {string}
  */
 export function hexToRgba(hex: any, alpha = 1) {
-    const safeHex = String(hex || '#27AE60').replace('#', '');
-    if (safeHex.length !== 6) return `rgba(39, 174, 96, ${alpha})`;
-    const r = parseInt(safeHex.slice(0, 2), 16);
-    const g = parseInt(safeHex.slice(2, 4), 16);
-    const b = parseInt(safeHex.slice(4, 6), 16);
-    if (![r, g, b].every(Number.isFinite)) return `rgba(39, 174, 96, ${alpha})`;
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    return olColorWithOpacity(String(hex || '#27AE60'), alpha);
 }
 
 /**
- * 构建通用描边配置
+ * 构建通用描边配置（经统一表达编译器产出）
  * @param {Object} params
  * @returns {Stroke}
  */
 export function buildDrawingStroke(params: any = {}) {
     const p = normalizeDrawingStyleParams(params);
-    const strokeOptions: StrokeOptions = {
-        color: hexToRgba(p.strokeColor, p.strokeOpacity),
-        width: p.strokeWidth,
-        lineCap: 'round',
-        lineJoin: 'round',
-    };
-    if (p.strokeDashType === 'dashed') {
-        strokeOptions.lineDash = [p.dashLength, p.dashGap];
-    }
-    return new Stroke(strokeOptions);
+    const resolved = resolvePresentation(
+        createStyleDocument({
+            sourcePolicy: 'replace',
+            strokeColor: p.strokeColor,
+            strokeOpacity: p.strokeOpacity,
+            strokeWidth: p.strokeWidth,
+            lineDash: p.strokeDashType === 'dashed' ? 'dash' : 'solid',
+            lineCap: 'round',
+            lineJoin: 'round',
+            casingWidth: 0,
+        }, 'draw'),
+    );
+    const stroke = compileOlGeometry(resolved).at(-1)!.getStroke()!;
+    if (p.strokeDashType === 'dashed') stroke.setLineDash([p.dashLength, p.dashGap]);
+    return stroke;
 }
 
 /**
- * 创建普通点线面/圆样式
+ * 创建普通点线面/圆样式（统一委托 compileOlGeometry，支持 SymbolForge 点符号）
  * @param {string} drawType
  * @param {Object} params
- * @returns {Style|null}
+ * @returns {Style|Style[]}
  */
 export function createBasicDrawingStyle(drawType: any, params: any = {}) {
     const p = normalizeDrawingStyleParams(params);
-    if (drawType === 'Point') {
-        return new Style({
-            image: new CircleStyle({
-                radius: p.radius,
-                fill: new Fill({ color: hexToRgba(p.strokeColor, p.strokeOpacity * 0.3) }),
-                stroke: new Stroke({
-                    color: hexToRgba(p.strokeColor, p.strokeOpacity),
-                    width: p.strokeWidth,
-                }),
-            }),
-        });
-    }
-
-    if (drawType === 'LineString') {
-        return new Style({ stroke: buildDrawingStroke(p) });
-    }
-
-    if (drawType === 'CircleOutline') {
-        return new Style({ stroke: buildDrawingStroke(p) });
-    }
-
-    if (hasFill(drawType) || ['Polygon', 'Rectangle', 'Ellipse'].includes(drawType)) {
-        return new Style({
-            stroke: buildDrawingStroke(p),
-            fill: new Fill({ color: hexToRgba(p.fillColor, p.fillOpacity) }),
-        });
-    }
-
-    return new Style({ stroke: buildDrawingStroke(p) });
+    const isLineLike = drawType === 'LineString' || drawType === 'CircleOutline';
+    const isArea = hasFill(drawType) || ['Polygon', 'Rectangle', 'Ellipse'].includes(drawType);
+    const resolved = resolvePresentation(
+        createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: drawType === 'Point' ? p.strokeColor : p.fillColor,
+            fillOpacity: drawType === 'Point' ? p.strokeOpacity * 0.85 : (isArea ? p.fillOpacity : 0),
+            strokeColor: p.strokeColor,
+            strokeOpacity: p.strokeOpacity,
+            strokeWidth: p.strokeWidth,
+            pointRadius: p.radius,
+            lineDash: p.strokeDashType === 'dashed' ? 'dash' : 'solid',
+            lineCap: 'round',
+            lineJoin: 'round',
+            casingWidth: isLineLike ? 1.2 : 0,
+        }, 'draw'),
+    );
+    const compiled = compileOlGeometry(resolved);
+    return compiled.length === 1 ? compiled[0] : compiled;
 }
 
 /**
@@ -242,37 +232,30 @@ export function applyDrawingFeatureStyle(feature: any) {
  * @returns {Style[]}
  */
 function buildSelectionOverlayStyles(params: any) {
-    const outerGlow = new Style({
-        stroke: new Stroke({
-            color: 'rgba(26, 188, 156, 0.55)',
-            width: params.strokeWidth + 6,
-            lineCap: 'round',
-            lineJoin: 'round',
-        }),
-        fill: new Fill({ color: 'rgba(26, 188, 156, 0.08)' }),
-        image: new CircleStyle({
-            radius: params.radius + 8,
-            fill: new Fill({ color: 'rgba(26, 188, 156, 0.12)' }),
-            stroke: new Stroke({ color: 'rgba(26, 188, 156, 0.6)', width: 3 }),
-        }),
-    });
-
-    const innerDash = new Style({
-        stroke: new Stroke({
-            color: '#1ABC9C',
-            width: params.strokeWidth + 2,
-            lineCap: 'round',
-            lineJoin: 'round',
-            lineDash: [8, 4],
-        }),
-        image: new CircleStyle({
-            radius: params.radius + 4,
-            fill: new Fill({ color: 'rgba(26, 188, 156, 0.08)' }),
-            stroke: new Stroke({ color: '#1ABC9C', width: 2.5, lineDash: [6, 3] }),
-        }),
-    });
-
-    return [outerGlow, innerDash];
+    const outerResolved = resolvePresentation(
+        createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#1ABC9C',
+            fillOpacity: 0.08,
+            strokeColor: 'rgba(26, 188, 156, 0.55)',
+            strokeWidth: params.strokeWidth + 6,
+            pointRadius: params.radius + 8,
+            casingWidth: 0,
+        }, 'selected'),
+    );
+    const innerResolved = resolvePresentation(
+        createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#1ABC9C',
+            fillOpacity: 0.08,
+            strokeColor: '#1ABC9C',
+            strokeWidth: params.strokeWidth + 2,
+            pointRadius: params.radius + 4,
+            lineDash: 'dash',
+            casingWidth: 0,
+        }, 'editing'),
+    );
+    return [...compileOlGeometry(outerResolved), ...compileOlGeometry(innerResolved)];
 }
 
 /**

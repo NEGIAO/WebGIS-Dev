@@ -32,10 +32,11 @@ export function createDataSourceOps({
     nextId,
     loaderCtx,
 }: DataSourceOpsDeps) {
-    function registerExternalDataSource({ name, entity, type: customType, tilesetGeo, currentBaseHeight, terrainElevation, terrainFitSamples, tilesetOverride }: {
+    function registerExternalDataSource({ name, entity, type: customType, presentation, tilesetGeo, currentBaseHeight, terrainElevation, terrainFitSamples, tilesetOverride }: {
         name?: string;
         entity?: any;
         type?: string;
+        presentation?: any;
         tilesetGeo?: any;
         currentBaseHeight?: number;
         terrainElevation?: any;
@@ -49,6 +50,7 @@ export function createDataSourceOps({
             type: customType || '3dtiles',
             entity,
             materialMode: 'none',
+            ...(presentation ? { presentation } : {}),
             ...(tilesetOverride ? { tileset: tilesetOverride } : {}),
             ...(tilesetGeo ? { tilesetGeo } : {}),
             ...(currentBaseHeight !== undefined ? { currentBaseHeight } : {}),

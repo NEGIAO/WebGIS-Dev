@@ -25,6 +25,15 @@ export const MATERIAL_MODES = {
  */
 const tilesetMaterialState = new WeakMap();
 
+/** 回收本模块为 tileset 创建的 GPU 资源；由图层移除/清空生命周期调用。 */
+export function disposeTilesetMaterial(tileset: any): void {
+    if (!tileset || typeof tileset !== 'object') return;
+    const shader = tilesetMaterialState.get(tileset)?.shader;
+    tilesetMaterialState.delete(tileset);
+    if (shader && !shader.isDestroyed?.()) shader.destroy?.();
+    if (tileset.customShader === shader) tileset.customShader = undefined;
+}
+
 /**
  * 对 tileset 应用「材质模式 × 透明度」合成外观（P1-2 单点合成，互不覆盖）。
  *
@@ -65,6 +74,8 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
         }
     }
 
+    // 仅回收本入口创建的 shader；调用方持有的来源材质不由本模块销毁。
+    const previousShader = prev?.shader;
     // 清空之前的状态（style 与 customShader 均由本函数统一重建）
     tileset.customShader = null;
     tileset.style = undefined;
@@ -75,7 +86,7 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
         // 高度渐变需要包围球信息来计算动态高度范围
         const bs = tileset.boundingSphere;
         const bsInfo = bs ? {
-            centerZ: bs.center.z,
+            center: Cesium.Cartesian3.clone(bs.center),
             radius: bs.radius,
         } : null;
         tileset.customShader = buildCustomShader(mode, Cesium, safeAlpha, bsInfo);
@@ -87,7 +98,21 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
     }
     // 'none' 且 alpha=1：保持无 shader + 无 style
 
-    tilesetMaterialState.set(tileset, { mode, alpha: safeAlpha, translucent: needsTranslucent });
+    tilesetMaterialState.set(tileset, { mode, alpha: safeAlpha, translucent: needsTranslucent, shader: tileset.customShader });
+    if (previousShader && previousShader !== tileset.customShader && !previousShader.isDestroyed?.()) {
+        previousShader.destroy?.();
+    }
+}
+
+/** 建立包围球中心处的局部 ENU up 轴；高度沿椭球法向，避免 ECEF Z 把南北方向当作高度。 */
+export function getTilesetGradientFrame(Cesium: any, bsInfo: { center: { x: number; y: number; z: number }; radius: number } | null) {
+    const origin = bsInfo?.center ? Cesium.Cartesian3.clone(bsInfo.center) : new Cesium.Cartesian3();
+    const magnitude = Cesium.Cartesian3.magnitude(origin);
+    const up = magnitude > 1
+        ? Cesium.Ellipsoid.WGS84.geodeticSurfaceNormal(origin, new Cesium.Cartesian3())
+        : Cesium.Cartesian3.clone(Cesium.Cartesian3.UNIT_Z);
+    const radius = bsInfo && Number.isFinite(bsInfo.radius) ? Math.max(bsInfo.radius * 0.6, 10) : 200;
+    return { origin, up, bottom: -radius, range: radius * 2 };
 }
 
 /** 高度分层样式（alpha 融入各分层颜色，避免与透明度互写 style） */
@@ -115,7 +140,7 @@ export function buildCustomShader(
     mode: string,
     Cesium: any,
     alpha = 1,
-    bsInfo: { centerZ: number; radius: number } | null = null,
+    bsInfo: { center: { x: number; y: number; z: number }; radius: number } | null = null,
 ) {
     const alphaValue = Math.min(1, Math.max(0, Number(alpha) || 0));
     // alpha<1 必须显式声明 TRANSLUCENT，否则不透明通道下 material.alpha 不生效。
@@ -184,27 +209,26 @@ export function buildCustomShader(
     }
 
     if (mode === 'gradient') {
-        // 动态高度范围：基于包围球计算，适配任意瓦片集
-        // 使用 positionWC（世界坐标 ECEF）的 Z 分量，避免 positionMC 受模型局部坐标系影响
-        let centerZ = 0.0;
-        let range = 200.0;
-        if (bsInfo) {
-            centerZ = bsInfo.centerZ;
-            range = Math.max(bsInfo.radius * 0.6, 10.0);
-        }
-        const bottomZ = (centerZ - range).toFixed(1);
-        const zRange = (range * 2).toFixed(1);
+        const frame = getTilesetGradientFrame(Cesium, bsInfo);
 
         return new Cesium.CustomShader({
             lightingModel: Cesium.LightingModel.UNLIT,
             translucencyMode,
-            uniforms: { ...alphaUniform },
+            uniforms: {
+                ...alphaUniform,
+                u_originWC: { type: Cesium.UniformType.VEC3, value: frame.origin },
+                u_upWC: { type: Cesium.UniformType.VEC3, value: frame.up },
+                u_bottomHeight: { type: Cesium.UniformType.FLOAT, value: frame.bottom },
+                u_heightRange: { type: Cesium.UniformType.FLOAT, value: frame.range },
+            },
             fragmentShaderText: `
                 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-                    float bottomHeight = ${bottomZ};
-                    float heightRange = ${zRange};
+                    // 在眼坐标中计算局部 ENU 高度，方向随相机旋转但不随模型局部轴变化。
+                    vec3 originEC = (czm_view * vec4(u_originWC, 1.0)).xyz;
+                    vec3 upEC = czm_viewRotation * u_upWC;
+                    float localHeight = dot(fsInput.attributes.positionEC - originEC, upEC);
                     float heightRatio = clamp(
-                        (fsInput.attributes.positionWC.z - bottomHeight) / heightRange,
+                        (localHeight - u_bottomHeight) / u_heightRange,
                         0.0, 1.0);
                     // 绿(低) → 红(高) 渐变
                     material.diffuse = mix(vec3(0.0, 0.8, 0.0), vec3(0.8, 0.0, 0.0), heightRatio);

@@ -574,6 +574,16 @@ export function createGISCommander({
         return result;
     }
 
+    /** 修改已注册图层/要素符号，经固定地图总线进入统一表达事务。 */
+    function setLayerStyle(params: Record<string, unknown> = {}) {
+        return execute('setLayerStyle', params);
+    }
+
+    /** 修改标注显隐与外观，不组装引擎对象或执行文本脚本。 */
+    function setLayerLabel(params: Record<string, unknown> = {}) {
+        return execute('setLayerLabel', params);
+    }
+
     /**
      * 单独显示指定图层（隐藏其余用户图层，走 commandBus；仅 2D）。
      * @param {Object} params
@@ -831,6 +841,8 @@ export function createGISCommander({
         // 图层变更（V3.7.9，经 commandBus）
         setLayerVisibility,
         setLayerOpacity,
+        setLayerStyle,
+        setLayerLabel,
         zoomToLayer,
         soloLayer,
         exportLayerGeoJson,

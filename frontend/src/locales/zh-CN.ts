@@ -8,6 +8,7 @@ import ui from './zh-CN/ui';
 import search_shell from './zh-CN/search-shell';
 import admin from './zh-CN/admin';
 import misc from './zh-CN/misc';
+import portrayal from './zh-CN/portrayal';
 import cesiumBasic from './zh-CN/cesium-basic';
 import cesiumModule1 from './zh-CN/cesium-module-1';
 import cesiumModule2 from './zh-CN/cesium-module-2';
@@ -18,6 +19,7 @@ export default {
     ...search_shell,
     ...admin,
     ...misc,
+    ...portrayal,
     cesium: {
         ...cesiumBasic,
         module: { ...cesiumModule1, ...cesiumModule2 },

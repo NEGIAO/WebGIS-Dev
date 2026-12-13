@@ -35,7 +35,15 @@ HEX_EXEMPT_FILES = {
     'assets/theme.css',
     'assets/toc-theme.css',
     'assets/ui-panel-theme.css',
+    'domains/common/portrayal/presets.ts',
+    # KML 颜色交换：AABBGGRR/CSS 颜色解析的常量映射是数据，不是 UI 样式令牌。
+    'domains/common/portrayal/kmlStyleExchange.ts',
+    'domains/common/portrayal/symbolIcon.ts',
 }
+
+# 地图表达纹理是提供给Cesium的图像资源，并非Vue模板的UI图标。
+# 只豁免此编译器；所有组件和其它TS中的SVG仍纳入棘轮。
+SVG_ASSET_FILES = {'domains/cesium/services/portrayal/cesiumEntityCompiler.ts'}
 
 CONFIRM_RE = re.compile(r'\bwindow\.(?:confirm|alert)\s*\(')
 TRANSITION_ALL_RE = re.compile(r'transition\s*:\s*all\b')
@@ -162,7 +170,7 @@ def scan():
             if SELECT_RE.search(line):
                 counts['select'] += 1
                 details['select'].append('%s:%d' % (name, index + 1))
-            if INLINE_SVG_RE.search(line):
+            if name not in SVG_ASSET_FILES and INLINE_SVG_RE.search(line):
                 counts['inline_svg'] += 1
                 details['inline_svg'].append('%s:%d' % (name, index + 1))
             if name not in HEX_EXEMPT_FILES:

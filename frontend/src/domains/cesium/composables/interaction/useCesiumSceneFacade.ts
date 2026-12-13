@@ -4,6 +4,14 @@
  *           行政区边界定位、逆地理编码选点标注、统一数据导入与拖拽投放及相机快捷操作。
  */
 import { nextTick, ref, type Ref } from 'vue';
+import {
+    createRandomTemplatePresentation,
+    createStyleDocument,
+    findPresentationTarget,
+    forgePointSymbol,
+    resolvePresentation,
+    updatePresentation,
+} from '@common/portrayal';
 import { getUrlLayerNumberByBasemapId } from '@common/basemap/basemapOptions';
 import { TOC_LAYER_DRAG_MIME } from '@common/layer-tree/protocol';
 import { DISTRICT_BOUNDARY_BASE_URL } from '@/config/publicRuntime';
@@ -14,6 +22,8 @@ import { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
 import { getCesiumGroundResolution } from '@common/utils/viewScale/browserAdapter';
 import { olZoomToCesiumHeight } from '@common/utils/viewScale';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
+import { cesiumLabelOptions } from '../../services/portrayal/cesiumLabelStyle';
+import { presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 import {
     buildAmapAoiImport,
     buildCoordinatePointImport,
@@ -252,14 +262,19 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
                 })),
             };
 
+            const districtPresentation = createRandomTemplatePresentation({
+                sourcePolicy: 'replace',
+                labelEnabled: true,
+            });
+            const districtResolved = resolvePresentation(districtPresentation);
             // 村级可能是点也可能是面：GeoJsonDataSource 按每个 feature 的 geometry 自动分流，
             // marker* 只作用于点、stroke/fill 只作用于面，因此两套参数同时给出即可。
             const dataSource = await Cesium.GeoJsonDataSource.load(wgs84GeoJSON, {
                 clampToGround: true,
-                stroke: Cesium.Color.fromCssColorString('#21bcff'),
-                fill: Cesium.Color.fromCssColorString('#21bcff').withAlpha(0.15),
-                markerColor: Cesium.Color.fromCssColorString('#21bcff'),
-                markerSize: 24,
+                stroke: presentationColor(Cesium, districtResolved.symbol.strokeColor, districtResolved.symbol.strokeOpacity),
+                fill: presentationColor(Cesium, districtResolved.symbol.fillColor, districtResolved.symbol.fillOpacity),
+                markerColor: presentationColor(Cesium, districtResolved.symbol.fillColor, 1),
+                markerSize: districtResolved.symbol.iconSize,
             });
 
             dataSource.name = districtName;
@@ -270,6 +285,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
                     name: districtName,
                     entity: dataSource,
                     type: 'geojson',
+                    presentation: districtPresentation,
                 });
             }
 
@@ -379,27 +395,50 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
                 const formattedAddress = String(reverseResult?.formattedAddress || '').trim();
                 const label = formattedAddress || `标注点_${lng.toFixed(6)}_${lat.toFixed(6)}`;
 
+                const markPresentation = createRandomTemplatePresentation({
+                    sourcePolicy: 'replace',
+                    labelEnabled: true,
+                });
+                const markResolved = resolvePresentation(markPresentation);
+                const forgedMarker = markResolved.symbol.pointArchetype
+                    ? forgePointSymbol({
+                        archetype: markResolved.symbol.pointArchetype,
+                        emblem: markResolved.symbol.pointEmblem ?? 'none',
+                        fillColor: markResolved.symbol.fillColor,
+                        strokeColor: '#FFFFFF',
+                        strokeWidth: 2,
+                        haloColor: presentationColor(Cesium, markResolved.symbol.fillColor, 0.28).toCssColorString(),
+                        sizePx: markResolved.symbol.iconSize,
+                    })
+                    : null;
+
                 const markDataSource = new Cesium.CustomDataSource(label);
                 markDataSource.entities.add({
                     position: Cesium.Cartesian3.fromDegrees(lng, lat, 0),
-                    point: {
-                        pixelSize: 12,
-                        color: Cesium.Color.fromCssColorString('#21bcff'),
-                        outlineColor: Cesium.Color.WHITE,
-                        outlineWidth: 2,
-                        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-                    },
-                    label: {
-                        text: label,
-                        font: '600 13px "Microsoft YaHei", sans-serif',
-                        fillColor: Cesium.Color.WHITE,
-                        outlineColor: Cesium.Color.BLACK,
-                        outlineWidth: 3,
-                        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-                        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-                        pixelOffset: new Cesium.Cartesian2(0, -16),
-                        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-                    },
+                    ...(forgedMarker?.dataUrl
+                        ? {
+                            billboard: {
+                                image: forgedMarker.dataUrl,
+                                width: forgedMarker.width,
+                                height: forgedMarker.height,
+                                verticalOrigin: markResolved.symbol.pointArchetype === 'pin'
+                                    ? Cesium.VerticalOrigin.BOTTOM
+                                    : Cesium.VerticalOrigin.CENTER,
+                                heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+                                disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                            },
+                        }
+                        : {
+                            point: {
+                                pixelSize: 12,
+                                color: presentationColor(Cesium, markResolved.symbol.fillColor, 1),
+                                outlineColor: Cesium.Color.WHITE,
+                                outlineWidth: 2,
+                                heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+                                disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                            },
+                        }),
+                    label: cesiumLabelOptions(Cesium, { ...markResolved.label, enabled: true, fontWeight: 'bold' }, label, true),
                     properties: {
                         来源: '逆地理编码标注',
                         地址: formattedAddress || '未解析',
@@ -417,6 +456,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
                         name: label,
                         entity: markDataSource,
                         type: 'geojson',
+                        presentation: markPresentation,
                     });
                 }
 
@@ -440,16 +480,31 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
         name?: string;
         overrideCrs?: string;
         silent?: boolean;
+        /** 与数据一同传递的中立表达；只绑定本次导入返回的新owner。 */
+        presentation?: unknown;
     }): Promise<any> {
         const files = Array.isArray(data?.resources) ? data.resources : [];
         if (!files.length) return null;
+        const presentation = data.presentation === undefined ? undefined : createStyleDocument(data.presentation);
         const beforeIds = new Set(dataImport.loadedDataSources.value.map((item: any) => item.id));
-        await handleDataImport({
+        const outcomes = await handleDataImport({
             files,
             overrideCrs: data?.overrideCrs || '',
             silent: !!data?.silent,
         });
-        return dataImport.loadedDataSources.value.find((item: any) => !beforeIds.has(item.id)) || null;
+        // 精确使用当前批次结果，避免并发导入时把表达投到另一个批次的新图层。
+        const imported = Array.isArray(outcomes)
+            ? outcomes.find((item: any) => item?.id && !beforeIds.has(item.id))
+            : null;
+        if (!imported || !presentation) return imported || null;
+        // 数据源与TOC的watch先完成注册，再由同一个表达端口编译样式和标签。
+        await nextTick();
+        const target = findPresentationTarget(String(imported.id), 'cesium');
+        const presentationResult = target
+            ? await updatePresentation({ target, patch: { presentation } })
+            : { status: 'rejected', success: false, code: 'TARGET_NOT_FOUND', revision: 0, diagnostics: [] };
+        if (!presentationResult.success) message.warning(`图层已导入，但表达配置未应用：${presentationResult.code}`);
+        return { ...imported, presentationResult };
     }
 
     /**

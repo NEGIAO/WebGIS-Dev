@@ -6,6 +6,23 @@
 
 ## 版本记录
 
+### V3.7.33 (2026-12-13) — 双引擎统一符号化与标注系统（含模板库、导出回路、TOC 编辑目标枚举与遗留修复，L2/L3）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（原内部版本 V3.7.33 / V3.7.34 / V3.7.35 三个分散条目）统一归并为唯一正式版本 **V3.7.33**——HEAD 为 V3.7.32。过程日志保留原文件名与正文，仅作追溯链；正式版本号一律以根 README 为准。发布前终审与整合见 [整合日志](../LLM_record/26-12/2026-12-13/2026-12-13-v3733-staged-review-and-consolidation.md)。
+
+日志：[模板库与实景预览](../LLM_record/26-12/2026-12-13/2026-12-13-portrayal-template-showcase.md) · [统一表达主线](../LLM_record/26-12/2026-12-13/2026-12-13-unified-symbolization-labeling-implementation.md) · [随机模板与胶囊圆角](../LLM_record/26-12/2026-12-13/2026-12-13-portrayal-random-template-and-pill-radius.md) · [KML/KMZ 带样式导出](../LLM_record/26-12/2026-12-13/2026-12-13-kml-kmz-styled-export-roundtrip.md) · [编辑目标 TOC 枚举](../LLM_record/26-12/2026-12-13/2026-12-13-style-target-toc-enumeration.md) · [空边框色校验](../LLM_record/26-12/2026-12-13/2026-12-13-empty-border-color-validation.md) · [配方保留与 TOC 单击跟随](../LLM_record/26-12/2026-12-13/2026-12-13-label-recipe-and-toc-follow.md) · [Cesium 点击同步与双引擎枚举](../LLM_record/26-12/2026-12-13/2026-12-13-cesium-toc-select-and-engine-filtered-targets.md)。架构：[unified-portrayal](../Architecture/unified-portrayal.md)；接入：[portrayal-api](portrayal-api.md)。
+
+1. **统一表达协议与双引擎编译**：引擎无关 `StyleDocument`、稀疏覆盖、来源策略（preserve/merge/replace）、有界规则与表达式、端口注册与串行事务（revision / bindingEpoch / 预览取消补偿）；OL Canvas/WebGL 与 Cesium Entity/材质池编译，TOC 符号·标注·规则编辑、多选 mixed、项目与独立注记、AI 双工具 `set_layer_style` / `set_layer_label`。
+2. **模板库与预设**：DPR=2 Canvas `SymbolForge`、9 套点线面复合符号模板 + 4 套中英混排标注模板、点外缘安全偏移；双引擎 3×3 实景对比与 TOC 一键预览浮窗。
+3. **随机模板统一入口**：OL/Cesium 导入统一走 `createRandomTemplatePresentation`（图形 + 标注模板、防连续重复）；绘制侧按面板显式意图决定「尊重面板或随机」；KML/KMZ/CZML 自带样式跳过随机；胶囊标注底板由直角改圆角（OL `Icon` / Cesium 派生 `Billboard`，位图不可用时回退原生文字）。
+4. **KML/KMZ 带符号系统导出回路**：标准 KML 样式 XML（IconStyle/LineStyle/PolyStyle/LabelStyle）+ Document 级 `StyleDocument` sidecar + KMZ 点符号 PNG 资源，新增 KMZ 导出入口，第三方软件可见样式，本系统再导入可精确复现；颜色往返保留自身 alpha（transparent/短 alpha/HSL/现代 rgb 记法），已烘焙图标用白色调制避免二次调色变暗，图标读取失败拒绝整次导出。
+5. **样式页签编辑目标 TOC 枚举**（原 V3.7.34）：移除虚拟 `绘制图形 (0)` 占位，新增 `collectStyleEditableLayerNodes` 由 `layerTree` 中 `actions.style === true` 节点生成编辑目标，空 TOC 显示空态；`usePresentationEditor` / `useBatchPresentationEditor` 去除 `'draw'` 特判，双语 `drawScope` 换为 `noEditableLayers`，跟随与批量寻址同步收敛。
+6. **非胶囊标注模板空边框色校验**（原 V3.7.35）：`borderColor: ''` 作为「无边框」合法值放行，校验层仅对 `borderColor` 接受空串、其它颜色字段继续严格校验，服务层不再返回 `VALIDATION_FAILED`，覆盖样式页签模板、右键标注开关、KML/KMZ 回放等全部写入路径。
+7. **独立注记表达式清除**：注记复用图层标签配置时清除继承的 `expression`（置 null），避免其优先于本次请求的固定文字求值导致注记显示错误。
+8. **实机验收尾巴修复**：标注开关补丁改为「当前文档配方优先、模板仅兜底缺失字段」（`buildLabelVisibilityPatch`），关开标注不再把胶囊底板/圆角/字体冲成固定光晕配方，样式页与右键两条链路共用；TOC 单击活动层提升为 `useLayerStore.activeTocLayerId`，样式页按编辑目标列表校验后跟随，纯单击无需打开属性表即可切换目标，批量模式仍不切换。[过程日志](../LLM_record/26-12/2026-12-13/2026-12-13-label-recipe-and-toc-follow.md)；复测发现「点图层名」被 `.row-label` 的 `@click.stop` 拦截、`handleLabelClick` 对 layer 节点未发事件导致跟随失效，补发 `layer-selected` 后换选名字即时跟随（folder 触屏语义不变）。[真因日志](../LLM_record/26-12/2026-12-13/2026-12-13-b3-label-click-root-cause.md)
+9. **Cesium 点击同步与编辑目标按引擎收敛**：`cesiumTocActions` 的 `layer-selected` 从「2D 专属吞掉」改为透传，3D 节点单击经通用链写 `activeTocLayerId`，样式页编辑目标即时跟随（flyTo 仍走 `view-layer`）；`useLayerStore` 新增 `styleEngine`（由 `is3DMode` / URL `view=` 同步），`editableLayers` 在 `actions.style` 之上按 `cesium:` 前缀过滤——2D 视图只列 2D、3D 视图只列 `[3D]`，切换时清掉跨引擎残留目标；补 Cesium 动作透传与双引擎枚举回归。[过程日志](../LLM_record/26-12/2026-12-13/2026-12-13-cesium-toc-select-and-engine-filtered-targets.md)
+10. **遗留修复与验证**：Cesium 读回 `record.labelVisible` 种子（修 TOC 显示开而场景无标注）；OL 单文件 KML/KMZ 直传不再被随机覆盖；OL 文字 `offsetY` 方向、Cesium 派生实体污染导出/属性表、桥绑定旧 EntityCollection、矩形标签锚点、TOC 规则数值类型与过滤表达式保留、OL 箭头 replace 退化、高级绘制 presentation 同步等审查疑点逐一修复并补回归；结构树/日志/版本三处同步，门禁通过，全量单测 410/410、`vue-tsc --noEmit` 0 错误。
+
 ### V3.7.32 (2026-12-13) — 范围来源统一、影像往返增强、双引擎联动、架构/UI 清理与审查修复（L2/L3）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（原内部版本 V3.7.32–V3.7.40，共 9 次并行迭代）统一归并为唯一正式版本 **V3.7.32**——HEAD 为 V3.7.31。过程日志保留原内部编号与正文，仅作追溯链；正式版本号一律以根 README 为准。发布前终审与整合见 [终审日志](../LLM_record/26-12/2026-12-13/2026-12-13-v3732-final-review-and-release-consolidation.md)。

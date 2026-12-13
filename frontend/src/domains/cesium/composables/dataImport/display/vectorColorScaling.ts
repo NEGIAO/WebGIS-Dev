@@ -21,6 +21,7 @@ const VECTOR_COLOR_TARGETS: Array<[string, string]> = [
     ['polyline', 'materialOutlineColor'],
     ['polygon', 'materialColor'],
     ['polygon', 'outlineColor'],
+    ['rectangle', 'materialColor'],
 ];
 
 /** 各 (图元, 颜色属性) 在 Cesium 中的隐式默认色（未显式赋值时 Cesium 实际使用的颜色） */
@@ -133,7 +134,9 @@ function applyColorScale(
 		const isColorMaterial = property instanceof Cesium.ColorMaterialProperty;
 		const isOutlineMaterial = Cesium.PolylineOutlineMaterialProperty
 			&& property instanceof Cesium.PolylineOutlineMaterialProperty;
-		if (!isColorMaterial && !isOutlineMaterial) return;
+		const isDashMaterial = Cesium.PolylineDashMaterialProperty && property instanceof Cesium.PolylineDashMaterialProperty;
+		const isImageMaterial = Cesium.ImageMaterialProperty && property instanceof Cesium.ImageMaterialProperty;
+		if (!isColorMaterial && !isOutlineMaterial && !isDashMaterial && !isImageMaterial) return;
 		// outlineColor 仅描边线材质具备
 		if (propKey === 'materialOutlineColor' && !isOutlineMaterial) return;
 	}
@@ -214,7 +217,8 @@ function createScaledColorProperty(Cesium: any, original: any, alpha: number): a
  * 样式补丁后失效受影响的透明度基准快照（只清样式确实改写过的图元，保留 billboard 基准）
  * @param dataSource Cesium.DataSource
  */
-export function invalidateVectorColorSnapshots(dataSource: any): void {
+export function invalidateVectorColorSnapshots(dataSource: any, full = false): void {
+    if (full) { vectorColorSnapshots.delete(dataSource); return; }
     const snapshots = vectorColorSnapshots.get(dataSource);
     if (!snapshots) return;
     const invalidatedKeys = new Set([

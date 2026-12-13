@@ -27,9 +27,10 @@ export function createCesiumDataOpsHandlers({
     async function handleDataImport({ files, overrideCrs = '', silent = false }: { files: FileList | File[]; overrideCrs?: string; silent?: boolean }) {
         if (isComponentUnmounted()) return;
         try {
-            await dataImport.loadDataFiles(Array.from(files), { overrideCrs, silent });
+            return await dataImport.loadDataFiles(Array.from(files), { overrideCrs, silent });
         } catch {
             // loadDataFiles 内部已通过 message.error 提示
+            return [];
         }
     }
 

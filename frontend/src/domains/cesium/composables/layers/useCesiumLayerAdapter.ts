@@ -9,17 +9,21 @@ import { registerEngineHandlers, unregisterEngineHandlers } from '@common/layer-
 import { useAttrStore } from '@common/attribute/stores/useAttrStore';
 import { createCesiumCrsRedeclareFeature } from '../dataImport/useCesiumCrsRedeclare';
 import {
-    applyVectorDataSourceStyle,
     setRecordOpacity,
     setRecordVisible,
-    setVectorLabelVisible,
 } from '../dataImport/dataSourceDisplay';
+import { createCesiumPresentationBridge } from '../../services/portrayal/cesiumPresentationBridge';
+import { cesiumBusinessEntities } from '../../services/portrayal/cesiumEntityCompiler';
+import { registerPresentationProjectCodec, findPresentationTarget, getPresentation, setFeatureState, type TargetRef, type StyleDocument } from '@common/portrayal';
+import { createCesiumProjectCodec } from '../../services/portrayal/cesiumProjectCodec';
+import { registerCesiumTemplateShowcase } from '../../services/portrayal/cesiumTemplateShowcase';
 import {
     fitGroundPlacement,
     resetGroundPlacement,
     setGroundOffset,
 } from '../terrain/groundPlacementService';
-import { collectEntityShapes, serializeShapes } from '../../utils/cesiumLayerSerialization';
+import { collectEntityShapes, serializeShapes, type LayerShape } from '../../utils/cesiumLayerSerialization';
+import { exportFeaturesAsStyledKml, exportFeaturesAsStyledKmz, type StyledExportFeature } from '@common/layer-tree/actions/styledKmlExport';
 import { copyTextToClipboard, downloadTextFile, sanitizeFileName } from '../../utils/browserIo';
 import {
     buildCesiumAttrDataset,
@@ -66,6 +70,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     const attrStore = useAttrStore();
     const attrTableRecordId = ref('');
     const openedAttrDatasetIds = new Set<string>();
+    let lastSelectedTarget: TargetRef | null = null;
 
     /** 剥离 TOC 节点 id 的 cesium: 前缀（无前缀原样返回） */
     function stripCesiumPrefix(layerId: string): string {
@@ -77,6 +82,41 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     function findImportRecord(id: string): any {
         return (dataImport.loadedDataSources.value || []).find((item: any) => item.id === id) || null;
     }
+
+    const presentation = createCesiumPresentationBridge({
+        getCesium, getViewer,
+        listRecords: () => cesiumLayersStore.records,
+        findImport: (id) => { const record = findImportRecord(id); return record ? { ...record, entity: toRaw(record.entity) } : null; },
+        commit: (id, document) => {
+            cesiumLayersStore.setPresentation(id, document);
+            const source = findImportRecord(id);
+            if (source) source.presentation = document;
+        },
+        draw: drawMeasureFeature, route: routeFeature,
+    });
+    const stopPresentationSync = watch(
+        () => [cesiumLayersStore.records, dataImport.loadedDataSources.value],
+        () => presentation.sync(),
+        { immediate: true, deep: false },
+    );
+    const unregisterProjectCodec = registerPresentationProjectCodec('cesium', createCesiumProjectCodec({
+        getCesium, getViewer, findImport: findImportRecord, draw: drawMeasureFeature,
+        loadDataFile: (file, options) => dataImport.loadDataFile(file, options),
+        sync: () => presentation.sync(),
+        getRecord: (id) => cesiumLayersStore.getRecord(id),
+        restoreOwnerState: (id, state) => {
+            cesiumLayersStore.setVisible(id, state.visible);
+            cesiumLayersStore.setOpacity(id, state.opacity);
+            if (state.labelVisible !== undefined) cesiumLayersStore.setLabelVisible(id, state.labelVisible);
+        },
+    }));
+    const unregisterTemplateShowcase = registerCesiumTemplateShowcase({
+        getCesium,
+        getViewer,
+        loadedDataSources: dataImport.loadedDataSources,
+        nextId: dataImport.nextId,
+        removeDataSource: (id: string) => dataImport.removeDataSource(id),
+    });
 
     const { redeclareLayerCrs: redeclareCrsCore } = createCesiumCrsRedeclareFeature({
         getCesium,
@@ -106,8 +146,60 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         if (drawMeasureFeature.isManaged(id)) return drawMeasureFeature.getShapesById(id);
         if (routeFeature.isManaged(id)) return routeFeature.getShapesById?.(id) || [];
         const record = findImportRecord(id);
-        const entities = toRaw(record?.entity)?.entities?.values;
+        const collection = toRaw(record?.entity)?.entities;
+        const entities = collection ? cesiumBusinessEntities(collection) : undefined;
         return Array.isArray(entities) ? collectEntityShapes(getCesium(), entities) : [];
+    }
+
+    /** 闭合环（GeoJSON Polygon 要求首尾相同）。 */
+    function closeShapeRing(ring: Array<[number, number]>): Array<[number, number]> {
+        if (!ring.length) return ring;
+        const first = ring[0];
+        const last = ring[ring.length - 1];
+        return first[0] === last[0] && first[1] === last[1] ? ring : [...ring, [first[0], first[1]]];
+    }
+
+    /**
+     * 功能：把三维几何形状归一为带样式导出器输入（WGS-84 GeoJSON + featureId + 属性）。
+     * 参数：shapes —— collectLayerShapes 结果；layerName —— 取名兜底。
+     * 返回：StyledExportFeature[]。
+     */
+    function shapesToStyledFeatures(shapes: LayerShape[], layerName: string): StyledExportFeature[] {
+        const out: StyledExportFeature[] = [];
+        (shapes || []).forEach((shape, index) => {
+            let geometry: any = null;
+            if (shape.type === 'point' && shape.lonLats.length) {
+                geometry = { type: 'Point', coordinates: shape.lonLats[0] };
+            } else if (shape.type === 'line' && shape.lonLats.length >= 2) {
+                geometry = { type: 'LineString', coordinates: shape.lonLats };
+            } else if (shape.type === 'polygon' && shape.lonLats.length >= 3) {
+                geometry = {
+                    type: 'Polygon',
+                    coordinates: [closeShapeRing(shape.lonLats), ...(shape.holes || []).map(closeShapeRing)],
+                };
+            }
+            if (!geometry) return;
+            const props = shape.properties || {};
+            out.push({
+                id: shape.featureId || `f-${index + 1}`,
+                name: String(props.name ?? props.Name ?? props['名称'] ?? `${layerName}_${index + 1}`),
+                geometry,
+                properties: props,
+            });
+        });
+        return out;
+    }
+
+    /**
+     * 功能：读取三维图层权威符号文档（portrayal 快照优先，回退记录 presentation）。
+     * 参数：id —— 图层 id；record —— 元数据记录。
+     * 返回：StyleDocument | null。
+     */
+    function resolveCesiumPresentation(id: string, record: any): StyleDocument | null {
+        const target = findPresentationTarget(id, 'cesium');
+        const snapshot = target ? getPresentation(target) : null;
+        if (snapshot?.document) return snapshot.document;
+        return (record?.presentation as StyleDocument) ?? null;
     }
 
     function dropAttrDataset(layerId: string): void {
@@ -119,7 +211,8 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
 
     function showAttributeTable(id: string): boolean {
         const record = findImportRecord(id);
-        const entities = toRaw(record?.entity)?.entities?.values;
+        const collection = toRaw(record?.entity)?.entities;
+        const entities = collection ? cesiumBusinessEntities(collection) : undefined;
         if (!record || !Array.isArray(entities) || !entities.length) {
             message.warning(t('cesium.attributeTable.empty'));
             return false;
@@ -146,6 +239,12 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         const record = findImportRecord(attrTableRecordId.value);
         const entity = toRaw(record?.entity)?.entities?.getById?.(String(entityId || ''));
         if (!entity) return;
+        const target = findPresentationTarget(attrTableRecordId.value, 'cesium');
+        if (target) {
+            if (lastSelectedTarget) setFeatureState(lastSelectedTarget, 'normal');
+            lastSelectedTarget = { ...target, featureId: String(entityId) };
+            setFeatureState(lastSelectedTarget, 'selected');
+        }
         getViewer()?.flyTo(entity, { duration: 0.8 });
     }
 
@@ -188,7 +287,8 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                         name: item.name,
                         type: item.type,
                     };
-                    const entityValues = toRaw(item.entity)?.entities?.values;
+                    const collection = toRaw(item.entity)?.entities;
+                    const entityValues = collection ? cesiumBusinessEntities(collection) : undefined;
                     if (Array.isArray(entityValues)) base.featureCount = entityValues.length;
                     if (item.type === '3dtiles') {
                         const rawInitial = Number.isFinite(item.currentBaseHeight)
@@ -228,6 +328,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     // 注册场景操作 adapter
     cesiumLayersStore.registerAdapter({
         setVisible(id: string, visible: boolean) {
+            presentation.scheduleLayout();
             if (drawMeasureFeature.isManaged(id)) {
                 drawMeasureFeature.setVisible(id, visible);
                 return;
@@ -400,34 +501,22 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             return dataImport.setRasterNoData?.(id, nodataValue);
         },
         setStyle(id: string, patch: any) {
-            if (drawMeasureFeature.isManaged(id)) {
-                const ok = drawMeasureFeature.updateStyleById(id, patch);
-                getViewer()?.scene?.requestRender?.();
-                if (!ok) message.warning(t('cesium.drawMeasure.toast.failed'));
-                return;
-            }
-            const Cesium = getCesium();
-            const record = findImportRecord(id);
-            if (!Cesium || !record) {
-                console.warn('[CesiumContainer] setStyle 找不到可着色句柄', { id });
-                return;
-            }
-            const applied = applyVectorDataSourceStyle(Cesium, toRaw(record.entity), patch, () => {
-                getViewer()?.scene?.requestRender?.();
-            });
+            const applied = presentation.update(id, patch);
             if (!applied) message.info(t('cesium.styleNotApplicable'));
+            return applied;
         },
         setLabelVisible(id: string, visible: boolean) {
             if (drawMeasureFeature.isManaged(id)) {
                 const ok = drawMeasureFeature.setLabelVisible(id, visible);
                 if (!ok) message.info(t('cesium.noLabelToToggle'));
+                presentation.setLabelVisible(id, visible);
                 getViewer()?.scene?.requestRender?.();
-                return;
+                return ok;
             }
-            const record = findImportRecord(id);
-            const applied = setVectorLabelVisible(toRaw(record?.entity), visible);
+            const applied = presentation.setLabelVisible(id, visible);
             if (!applied) message.info(t('cesium.noLabelToToggle'));
             getViewer()?.scene?.requestRender?.();
+            return applied;
         },
         openAttributeTable(id: string) {
             return showAttributeTable(id);
@@ -476,6 +565,46 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         exportData(id: string, format: string) {
             const shapes = collectLayerShapes(id);
             const record = cesiumLayersStore.getRecord(id);
+            const normalizedFormat = String(format || 'geojson').toLowerCase();
+
+            // KML/KMZ：带符号系统导出（标准样式 + StyleDocument sidecar；KMZ 另打包点符号图标）。
+            if (normalizedFormat === 'kml' || normalizedFormat === 'kmz') {
+                const styledFeatures = shapesToStyledFeatures(shapes, record?.name || id);
+                if (!styledFeatures.length) {
+                    message.warning(t('cesium.noCoordinates'));
+                    return false;
+                }
+                const baseName = sanitizeFileName(record?.name || id, 'cesium-layer');
+                const exportOptions = {
+                    layerName: record?.name || id,
+                    features: styledFeatures,
+                    presentation: resolveCesiumPresentation(id, record),
+                    fileName: baseName,
+                };
+                if (normalizedFormat === 'kml') {
+                    const result = exportFeaturesAsStyledKml(exportOptions);
+                    if (!result.featureCount) {
+                        message.warning(t('cesium.noCoordinates'));
+                        return false;
+                    }
+                    message.success(t('cesium.exported', { name: result.fileName }));
+                    return true;
+                }
+                void exportFeaturesAsStyledKmz(exportOptions)
+                    .then((result) => {
+                        if (!result.featureCount) {
+                            message.warning(t('cesium.noCoordinates'));
+                            return;
+                        }
+                        message.success(t('cesium.exported', { name: result.fileName }));
+                    })
+                    .catch((error: unknown) => {
+                        console.error('[useCesiumLayerAdapter] KMZ 导出失败', error);
+                        message.error('KMZ 导出失败，请重试或改用 KML');
+                    });
+                return true;
+            }
+
             const serialized = serializeShapes(shapes, format, { id, name: record?.name });
             if (!serialized) {
                 message.warning(t('cesium.noCoordinates'));
@@ -493,6 +622,12 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     });
 
     function cleanupAdapter(): void {
+        if (lastSelectedTarget) setFeatureState(lastSelectedTarget, 'normal');
+        lastSelectedTarget = null;
+        stopPresentationSync();
+        presentation.dispose();
+        unregisterProjectCodec();
+        unregisterTemplateShowcase();
         unregisterEngineHandlers('cesium');
         try {
             cesiumLayersStore.unregisterAdapter();

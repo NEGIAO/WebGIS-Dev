@@ -16,40 +16,14 @@
  * - batchHighlightManagedFeatures(payload) → 新增多选批量
  */
 
-import { Style, Fill, Stroke, Circle as CircleStyle, Text } from 'ol/style';
+import { createStyleDocument, resolvePresentation } from '@common/portrayal';
+import { compileOlGeometry } from '@ol/services/portrayal/olPresentationCompiler';
 import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 import {
     getFeatureIdFromFeature,
     getFeatureIdFromFeatureKey,
     getLayerIdFromFeatureKey,
 } from '@common/data-protocol/featureKey';
-
-/** 从要素属性读取可显示标注（与 managed 标注层同一套候选键） */
-function readFeatureLabelText(feature: any) {
-    const props = typeof feature?.getProperties === 'function' ? feature.getProperties() : null;
-    if (!props) return '';
-    const candidates = ['name', 'Name', 'NAME', '名称', 'title', 'Title', 'label', 'Label'];
-    for (const key of candidates) {
-        const value = props[key];
-        if (value === null || value === undefined) continue;
-        const text = String(value).trim();
-        if (text && text.toLowerCase() !== 'null') return text;
-    }
-    return '';
-}
-
-function createHighlightTextStyle(labelText: any) {
-    if (!labelText) return undefined;
-    return new Text({
-        text: labelText.length > 48 ? `${labelText.slice(0, 48)}...` : labelText,
-        font: '600 14px "Microsoft YaHei", "PingFang SC", sans-serif',
-        fill: new Fill({ color: '#ffffff' }),
-        stroke: new Stroke({ color: 'rgba(0, 0, 0, 0.8)', width: 3 }),
-        overflow: true,
-        textAlign: 'center',
-        offsetY: 0,
-    });
-}
 
 /**
  * 工厂函数 - 返回要素高亮相关的导出函数
@@ -68,26 +42,9 @@ export function createManagedFeatureHighlightFeature({
      * @returns {Style} OL 样式对象
      */
     function createManagedFeatureHighlightStyle(feature: any) {
-        const geometryType = feature?.getGeometry?.()?.getType?.() || '';
-        const isPointLike = /Point$/i.test(geometryType);
-        const text = createHighlightTextStyle(readFeatureLabelText(feature));
-
-        if (isPointLike) {
-            return new Style({
-                image: new CircleStyle({
-                    radius: 8,
-                    fill: new Fill({ color: 'rgba(255, 69, 58, 0.95)' }),
-                    stroke: new Stroke({ color: '#ffffff', width: 2 }),
-                }),
-                text,
-            });
-        }
-
-        return new Style({
-            fill: new Fill({ color: 'rgba(255, 69, 58, 0.18)' }),
-            stroke: new Stroke({ color: '#ff4136', width: 4 }),
-            text,
-        });
+        return compileOlGeometry(resolvePresentation(createStyleDocument(), {
+            properties: feature?.getProperties?.(), state: 'selected',
+        })).at(-1)!;
     }
 
     /**
@@ -101,6 +58,7 @@ export function createManagedFeatureHighlightFeature({
             // 统一置空：托管双层架构依赖 layer style；原样式在
             // userDataLayers.originalFeatureStyles / FeatureStyleStore 中
             feature.setStyle(null);
+            feature.set?.('_portrayalState', 'normal');
         } catch (error) {
             console.warn('[useManagedFeatureHighlight] restoreFeatureStyle failed:', error);
         }
@@ -114,7 +72,9 @@ export function createManagedFeatureHighlightFeature({
     function applyFeatureHighlightStyle(feature: any) {
         if (!feature || typeof feature.setStyle !== 'function') return;
         try {
-            feature.setStyle(createManagedFeatureHighlightStyle(feature));
+            // 不写feature Style：共享几何/标注两层必须继续走各自的样式函数。
+            feature.setStyle(null);
+            feature.set?.('_portrayalState', 'selected');
         } catch (error) {
             console.warn('[useManagedFeatureHighlight] applyFeatureHighlightStyle failed:', error);
         }

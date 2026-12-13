@@ -1,0 +1,9 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    { "type": "Feature", "id": "point-a", "properties": { "name": "高点 A", "category": "A", "height_m": 10, "enabled": true }, "geometry": { "type": "Point", "coordinates": [116.30, 39.90, 125.5] } },
+    { "type": "Feature", "id": "point-b", "properties": { "name": "普通点 B", "category": "B", "height_m": 30, "enabled": false }, "geometry": { "type": "Point", "coordinates": [116.34, 39.90] } },
+    { "type": "Feature", "id": "line-a", "properties": { "name": "折线 A", "category": "A", "height_m": 20, "enabled": true }, "geometry": { "type": "LineString", "coordinates": [[116.30, 39.92, 50], [116.32, 39.93, 75], [116.34, 39.92, 25]] } },
+    { "type": "Feature", "id": "polygon-b", "properties": { "name": "带内洞面 B", "category": "B", "height_m": 40, "enabled": false }, "geometry": { "type": "Polygon", "coordinates": [[[116.30, 39.94], [116.34, 39.94], [116.34, 39.97], [116.30, 39.97], [116.30, 39.94]], [[116.31, 39.95], [116.31, 39.96], [116.32, 39.96], [116.32, 39.95], [116.31, 39.95]]] } }
+  ]
+}

@@ -680,3 +680,9 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - 本批归档方案与日志链接已修复，三份直接迁移方案补旧路径转向页，保留历史引用。
 - 存量 `Docs/Guide/CHANGELOG.md` 仍有历史相对链接断裂（例如 `LLM_record/26-11/...` 少 `../`、旧 `.js` 源路径、`Architecture/...` 少 `../`）；属于历史文档治理，不在本批审查范围。后续应仅逐项修链接目标并保持历史正文事实，不做版本重写。
 - `mapCommand/shared.ts` 的单要素超大 GeoJSON 仍可能突破 60k 输出目标，进入模型前另有 6000 字符截断；未在本批扩大修改共享导出策略，需单独明确超限时“错误/截断/仅文件下载”的契约。
+
+### 2026-12-13 V3.7.34 侧发现：Cesium 同 id 重绑定未套用已提交样式（待独立任务）
+
+- 症状：`frontend/tests/portrayal/cesiumPresentation.test.ts` 的 "same layer id rebinding applies committed styles to the replacement source and releases old parts" 在全量与单跑中均稳定失败——期望 `Color.GREEN.withAlpha(0.5)`，实得 alpha `0.12`（默认填充不透明度），即替换数据源后已提交 `StyleDocument` 未落到新 source 的 polygon material。
+- 归属：`cesiumPresentationBridge.ts` 与该测试均为 V3.7.33 暂存新增；V3.7.34「编辑目标枚举」任务未触碰二者，属既有问题，按 Force_command §2.5 记录而不顺手修改。
+- 建议排查入口：`createCesiumPresentationBridge().sync()` 在 `findImport()` 返回新实体集合时是否把 `record.presentation` 重新编译到替换后的实体（新 source 的默认样式覆盖了已提交文档）。修复需配回归并保持旧的 parts 释放语义。

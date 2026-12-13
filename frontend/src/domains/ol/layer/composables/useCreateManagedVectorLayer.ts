@@ -4,16 +4,13 @@ import { Z_BAND } from '../zIndexBands';
 import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import { registerManagedVectorQuerySource } from './useManagedLayerRegistry';
+import { createImportPresentation, createStyleDocument, mergePresentation, resolvePresentation } from '@common/portrayal';
+import { compileOlWebGLStyle, extractOlSourcePresentation } from '@ol/services/portrayal/olPresentationCompiler';
+import { bindOlPresentation } from '@ol/services/portrayal/olPresentationBinding';
+import { createManagedLayerStyleFeature, requiresOlCanvas } from '../style/useManagedLayerStyle';
 
 // WebGL 渲染阈值：当要素数量超过此值时自动使用 WebGL 渲染
 const WEBGL_RENDER_THRESHOLD = 5000;
-
-// WebGL 默认样式（与 Canvas 样式兼容）
-const WEBGL_DEFAULT_STYLE = {
-    'fill-color': 'rgba(14, 119, 184, 0.3)',
-    'stroke-color': '#0e77b8',
-    'stroke-width': 1,
-};
 
 /**
  * [Phase 19]: Managed Vector Layer Creation Composable
@@ -44,7 +41,6 @@ export function useCreateManagedVectorLayer({
     featureHelpers,
     metadataHelpers,
     registryHelpers,
-    styleTemplates,
     dataManager = null, // 可选的 DataManager 实例
 }: Record<string, any>) {
     const {
@@ -105,17 +101,25 @@ export function useCreateManagedVectorLayer({
         features,
         styleConfig,
         autoLabel = true,
-        labelVisible = false,
+        labelVisible,
         metadata = null,
         fitView = false,
     }: Record<string, any>) {
         if (!mapInstanceRef.value || !features?.length) return null;
 
         // 1. 规范化样式配置
-        const normalizedStyle = normalizeStyleConfig(styleConfig || styleTemplates.classic);
+        const isFileImport = sourceType === 'upload' || sourceType === 'shared';
+        const baseDocument = styleConfig?.presentation ? createStyleDocument(styleConfig.presentation)
+            : isFileImport ? createImportPresentation(String(type || ''), String(name || ''))
+                : createStyleDocument(styleConfig, sourceType === 'draw' ? 'draw' : 'default');
+        const normalizedStyle = normalizeStyleConfig(baseDocument);
         // 标注能力（autoLabel）与初始可见（labelVisible）解耦：
         // 默认能力开（保证 TOC 菜单可手动打开）、默认不可见（首屏无压盖）
-        const initialLabelVisible = !!labelVisible;
+        const isKml = /^(kml|kmz)$/i.test(String(type));
+        const initialLabelVisible = typeof labelVisible === 'boolean' ? labelVisible
+            : isKml ? features.some((feature: any) => feature.get?.('_sourcePresentation')?.label?.enabled !== false &&
+                (!!feature.get?.('_sourcePresentation')?.label?.text || !!feature.get?.('name')))
+                : resolvePresentation(baseDocument).label.enabled;
 
         // 2. 规范化元数据
         const normalizedMetadata = normalizeLayerMetadata(metadata, features);
@@ -130,6 +134,8 @@ export function useCreateManagedVectorLayer({
             labelStyleCache: new globalThis.Map(),
             /** 逐要素原始样式备份（WeakMap：Feature → Style） */
             originalFeatureStyles: null as WeakMap<any, any> | null,
+            presentation: typeof labelVisible === 'boolean' ? mergePresentation(baseDocument, { label: { enabled: labelVisible } }) : baseDocument,
+            _portrayalMap: mapInstanceRef.value,
         };
 
         const id = createManagedLayerId();
@@ -143,9 +149,11 @@ export function useCreateManagedVectorLayer({
             const featureStyleStore = useFeatureStyleStore();
             features.forEach((f: any) => {
                 const featureId = getFeatureIdFromFeature(f);
-                const s = f.getStyle?.() ?? null;
+                const native = f.getStyle?.() ?? null;
+                const s = typeof native === 'function' ? native(f, mapInstanceRef.value.getView()?.getResolution() || 1) : native;
                 if (s && !(Array.isArray(s) && s.length === 0) && typeof s !== 'function') {
                     originalFeatureStyles.set(f, s);
+                    if (!f.get?.('_sourcePresentation')) f.set?.('_sourcePresentation', extractOlSourcePresentation(s), true);
                 }
                 if (featureStyleStore && typeof featureStyleStore.saveOriginalStyle === 'function' && featureId) {
                     featureStyleStore.saveOriginalStyle(id, featureId, s ?? null);
@@ -168,6 +176,12 @@ export function useCreateManagedVectorLayer({
         }
 
         managedLayerState.originalFeatureStyles = originalFeatureStyles;
+        managedLayerState.presentation.sourceStyles = { ...Object.fromEntries(features
+            .filter((feature: any) => feature.get?.('_sourcePresentation'))
+            .map((feature: any) => [getFeatureIdFromFeature(feature), feature.get('_sourcePresentation')])), ...managedLayerState.presentation.sourceStyles };
+        if (!styleConfig?.presentation && isKml) {
+            managedLayerState.presentation.sourcePolicy = 'preserve';
+        }
 
         // 5. 创建双层：几何层（DATA）+ 标注层（DATA_LABEL）——层序：注记瓦片 < 数据几何 < 数据标注
         // 绘制顺序：OL VectorSource 迭代是 RBush 空间序（getFeatures 注明 random order），
@@ -189,17 +203,18 @@ export function useCreateManagedVectorLayer({
                 `[图层创建] "${name}" 已启用绘制顺序（${features.length} 个要素，序号小先画）`,
             );
         }
-        const useWebGL = features.length > WEBGL_RENDER_THRESHOLD;
+        const useWebGL = features.length > WEBGL_RENDER_THRESHOLD && !requiresOlCanvas(managedLayerState.presentation)
+            && !(managedLayerState.presentation.sourcePolicy === 'preserve' && features.some((feature: any) => originalFeatureStyles.has(feature)))
+            && !features.some((feature: any) => feature.get?.('drawType') || feature.get?.('_sourcePresentation')?.symbol?.iconUrl);
         let layer;
-        let labelLayer: any = null;
 
         if (useWebGL) {
             const { default: WebGLVectorLayer } = await import('ol/layer/WebGLVector');
-            // WebGL 路径：无法拆标注，几何+文字同层，z 取 DATA
+            // WebGL仅绘制几何；文字仍由共用source的Canvas伴随层负责。
             layer = new WebGLVectorLayer({
                 source: new VectorSource({ features }),
                 zIndex: Z_BAND.DATA,
-                style: WEBGL_DEFAULT_STYLE,
+                style: compileOlWebGLStyle(),
                 properties: { name, _useWebGL: true },
             });
         } else {
@@ -212,14 +227,11 @@ export function useCreateManagedVectorLayer({
                 properties: { name },
                 ...(drawRankComparator ? { renderOrder: drawRankComparator } : null),
             });
-            labelLayer = new VectorLayer({
-                source: sharedSource,
-                zIndex: Z_BAND.DATA_LABEL,
-                style: labelStyleBuilder(managedLayerState),
-                properties: { name: `${name} · 标注`, isLabelLayer: true },
-                ...(drawRankComparator ? { renderOrder: drawRankComparator } : null),
-            });
         }
+        const labelLayer = new VectorLayer({ source: layer.getSource() || undefined, zIndex: Z_BAND.DATA_LABEL,
+            declutter: 'portrayal-labels', style: labelStyleBuilder(managedLayerState),
+            properties: { name: `${name} · 标注`, isLabelLayer: true },
+            ...(drawRankComparator ? { renderOrder: drawRankComparator } : {}) });
 
         // 6. 序列化要素并应用 ID
         const serializedFeatures = serializeManagedFeatures(features, name);
@@ -247,7 +259,7 @@ export function useCreateManagedVectorLayer({
             });
         }
 
-        userDataLayers.push({
+        const record = {
             id,
             name,
             type,
@@ -265,10 +277,16 @@ export function useCreateManagedVectorLayer({
             /** feature → 导入时备份的原 Style（几何层还原 KML 样式用） */
             originalFeatureStyles,
             layer,
-            /** 数据标注层（DATA_LABEL 带）；WebGL 大数据路径为 null */
+            /** 数据标注层（DATA_LABEL 带），Canvas/WebGL均共享同一个source。 */
             labelLayer,
             dataManagerId,
-        });
+            presentation: managedLayerState.presentation,
+            _portrayalMap: mapInstanceRef.value,
+        };
+        userDataLayers.push(record);
+        const applyPresentation = createManagedLayerStyleFeature().applyManagedLayerStyle;
+        applyPresentation(record);
+        bindOlPresentation(record, () => userDataLayers.includes(record), applyPresentation, emitUserLayersChange);
 
         // 8. 注册查询能力：共享资源/上传/绘制矢量图层全部走这条建档路径
         registerManagedVectorQuerySource({ id, name, layer, labelLayer });

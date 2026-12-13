@@ -145,6 +145,7 @@ function toRemoteServiceNode(record: RemoteServiceRecord, expandedState: Record<
             canExportTXT: false,
             canExportGeoJSON: false,
             canExportKML: false,
+            canExportKMZ: false,
             openAoiPanel: false,
             zoom: true,
             remove: true,

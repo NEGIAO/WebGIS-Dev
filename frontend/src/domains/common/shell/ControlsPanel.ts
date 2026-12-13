@@ -373,7 +373,7 @@ export class Instance {
 	};
 
 	public handleClearMeasure = () => {
-		this.emit('map-interaction', 'Clear');
+		this.emit('map-interaction', 'ClearMeasure');
 		this.message.success(this.t('controls.clearMeasureSuccess'));
 	};
 

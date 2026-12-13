@@ -23,6 +23,7 @@
  */
 
 import { decodeTextContent } from '@common/data-import/vectorUtils';
+import { createImportPresentation, extractKmlPresentationDocument, mergePresentation } from '@common/portrayal';
 import {
     detectKmlProjectionHint,
     resolveProjectionOrDefault,
@@ -241,7 +242,10 @@ export async function loadKML({
     raiseClampedBillboards(dataSource, Cesium);
     flyToEntity(viewer, Cesium, dataSource, 'kml');
 
-    const record = { id, name: file.name, type: 'kml', entity: dataSource };
+    const record = { id, name: file.name, type: 'kml', entity: dataSource,
+        // 本系统导出件携带 StyleDocument sidecar：优先精确复现符号系统，否则保留来源样式。
+        presentation: extractKmlPresentationDocument(preparedText)
+            ?? mergePresentation(createImportPresentation('kml', file.name), { label: { field: '' } }) };
     loadedDataSources.value = [...loadedDataSources.value, record];
 
     message.success(`KML "${file.name}" 加载成功`);
@@ -303,6 +307,9 @@ export async function loadKMZ({
             type: 'kmz',
             entity: dataSource,
             blobUrls: resourceBlobUrls,
+            // 本系统导出件携带 StyleDocument sidecar：优先精确复现符号系统，否则保留来源样式。
+            presentation: extractKmlPresentationDocument(preparedText)
+                ?? mergePresentation(createImportPresentation('kmz', file.name), { label: { field: '' } }),
         };
         loadedDataSources.value = [...loadedDataSources.value, record];
 

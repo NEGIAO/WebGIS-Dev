@@ -2,12 +2,20 @@ import { Feature } from 'ol';
 import { fromExtent as polygonFromExtent } from 'ol/geom/Polygon';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
-import { Fill, Stroke, Style, Text } from 'ol/style';
 import { transformExtent } from 'ol/proj';
 import { useMessage } from '@common/shell/useMessage';
 import { parseNodataSpec } from '@common/data-import/rasterUtils';
-import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
-import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
+import {
+    CARTOGRAPHIC_SYMBOL_TEMPLATES,
+    createStyleDocument,
+    createTemplatePresentation,
+    mergePresentation,
+    mayHaveVisibleLabels,
+    refreshPresentation,
+    resolvePresentation,    buildLabelVisibilityPatch,
+} from '@common/portrayal';
+import { compileOlGeometry, compileOlLabelAuto } from '@ol/services/portrayal/olPresentationCompiler';
+import { disposeOwnedOverlays } from '@ol/drawing/composables/useOwnedOverlayRegistry';
 import { createSystemEnvelope, unregisterQuerySource } from '@common/data-protocol/querySource';
 import { measureOlLayerFeatures } from '@ol/layer/feature/useLayerGeometryMeasure';
 import { forgetSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
@@ -72,23 +80,30 @@ export function useUserLayerActions({
             style: (feature) => {
                 const label = String(feature.get('label') || '');
                 const color = String(feature.get('color') || '#f59e0b');
-                return new Style({
-                    stroke: new Stroke({
-                        color,
-                        width: 2.5,
-                        lineDash: [8, 5],
-                    }),
-                    text: label
-                        ? new Text({
-                              text: label,
-                              font: '600 12px sans-serif',
-                              fill: new Fill({ color }),
-                              stroke: new Stroke({ color: '#ffffff', width: 3 }),
-                              overflow: true,
-                              placement: 'point',
-                          })
-                        : undefined,
-                });
+                const resolved = resolvePresentation(
+                    createStyleDocument({
+                        sourcePolicy: 'replace',
+                        fillColor: color,
+                        fillOpacity: 0.08,
+                        strokeColor: color,
+                        strokeWidth: 2.5,
+                        lineDash: 'dash',
+                        casingWidth: 0,
+                        label: {
+                            enabled: !!label,
+                            text: label,
+                            color,
+                            haloColor: '#ffffff',
+                            haloWidth: 3,
+                            fontWeight: 'bold',
+                            fontSize: 12,
+                            offsetY: 0,
+                        },
+                    }, 'selected'),
+                );
+                const styles = compileOlGeometry(resolved);
+                if (label) styles.push(compileOlLabelAuto(resolved.label, label));
+                return styles;
             },
         });
         mapInstance.value.addLayer(extentOverlayLayer);
@@ -164,7 +179,9 @@ export function useUserLayerActions({
         target.visible = !!visible;
         target.layer?.setVisible?.(target.visible);
         if (target.labelLayer) {
-            target.labelLayer.setVisible?.(target.visible && !!target.labelVisible);
+            const doc = createStyleDocument(target.presentation || target.styleConfig);
+            const enabled = mayHaveVisibleLabels(doc);
+            target.labelLayer.setVisible?.(target.visible && enabled);
         }
         emitUserLayersChange();
         return layerActionOk(target.id, { visible: target.visible });
@@ -290,6 +307,7 @@ export function useUserLayerActions({
         unregisterQuerySource(id);
         unregisterQuerySource(`raster_${id}`);
         removeLayerExtentOverlay(id);
+        disposeOwnedOverlays(mapInstance.value, id);
 
         if (idx < 0) {
             const managedLayers = findMapLayersByManagedId(id);
@@ -309,6 +327,7 @@ export function useUserLayerActions({
         }
 
         const removed = userDataLayers[idx];
+        removed._disposePresentation?.();
         const layersToRemove = new Set(
             [removed.layer, removed.labelLayer, ...findMapLayersByManagedId(id)].filter(Boolean),
         );
@@ -368,7 +387,9 @@ export function useUserLayerActions({
             item.visible = isTarget;
             item.layer?.setVisible?.(item.visible);
             if (item.labelLayer) {
-                item.labelLayer.setVisible?.(item.visible && !!item.labelVisible);
+                const document = createStyleDocument(item.presentation || item.styleConfig);
+                const enabled = mayHaveVisibleLabels(document);
+                item.labelLayer.setVisible?.(item.visible && enabled);
             }
             if (!isTarget) hiddenLayers.push(String(item?.name || item?.id || ''));
         });
@@ -384,32 +405,14 @@ export function useUserLayerActions({
             return;
         }
 
-        target.styleConfig = mergeStyleConfig(target.styleConfig, styleConfig);
-
-        const features = target.layer.getSource()?.getFeatures?.() || [];
-
-        // ★ 改造（2026-06-21）：先备份原始样式到 useFeatureStyleStore，
-        //    避免 setStyle(undefined) 后 KML/自定义样式永久丢失
-        try {
-            const featureStyleStore = useFeatureStyleStore();
-            if (featureStyleStore && typeof featureStyleStore.saveOriginalStyle === 'function') {
-                features.forEach((feature: any) => {
-                    const featureId = getFeatureIdFromFeature(feature);
-                    if (featureId) {
-                        featureStyleStore.saveOriginalStyle(layerId, featureId, feature.getStyle?.() ?? null);
-                    }
-                });
-            }
-        } catch (error) {
-            console.warn('[useUserLayerActions] setUserLayerStyle → saveOriginalStyle failed:', error);
-        }
-
-        features.forEach((feature: any) => {
-            feature.setStyle(undefined);
-        });
-        // 样式配置变化时清空标签缓存，确保新样式生效
+        // 新协议尊重来源策略；旧平铺表单的显式修改维持覆盖来源的历史语义。
+        const patch = styleConfig?.presentation ? styleConfig : { sourcePolicy: 'merge', ...styleConfig };
+        target.presentation = mergePresentation(createStyleDocument(target.presentation || target.styleConfig), patch);
+        target.styleConfig = mergeStyleConfig(target.styleConfig, { presentation: target.presentation });
+        target.layer.getSource()?.getFeatures?.().forEach((feature: any) => feature.setStyle(null));
         target.labelStyleCache = new globalThis.Map();
         applyManagedLayerStyle(target);
+        refreshPresentation({ sceneId: 'ol-main', engine: 'openlayers', layerId: String(target.id) }, target.presentation);
         emitUserLayersChange();
     }
 
@@ -483,10 +486,12 @@ export function useUserLayerActions({
         }
         // 标注能力（autoLabel）与可见（labelVisible）已解耦：默认能力开、默认不可见，手动开关只改可见
         target.labelVisible = !!visible;
-        if (target.labelLayer) {
-            target.labelLayer.setVisible?.(!!target.visible && target.labelVisible);
-        }
+        const currentDocument = createStyleDocument(target.presentation || target.styleConfig);
+        // 与样式页签「开关+应用」写入等价的完整 label 配置，保证右键开启后立即出字。
+        target.presentation = mergePresentation(currentDocument,
+            { label: { ...buildLabelVisibilityPatch(currentDocument, !!visible), enabled: !!visible } });
         applyManagedLayerStyle(target);
+        refreshPresentation({ sceneId: 'ol-main', engine: 'openlayers', layerId: String(target.id) }, target.presentation);
         // 重新钳制 zIndex：注记瓦片 < 几何 < 数据标注，避免开关标注后层级错乱
         try {
             refreshUserLayerZIndex?.();
@@ -497,7 +502,10 @@ export function useUserLayerActions({
     }
 
     function applyStyleTemplate({ target, layerId, templateId }: { target: string; layerId?: any; templateId: string }) {
-        const tpl = styleTemplates?.[templateId];
+        const matchedCarto = CARTOGRAPHIC_SYMBOL_TEMPLATES.find((item) => item.id === templateId);
+        const tpl = matchedCarto
+            ? { presentation: createTemplatePresentation(matchedCarto.id, { sourcePolicy: 'merge' }) }
+            : styleTemplates?.[templateId];
         if (!tpl) return;
         if (target === 'draw') {
             setDrawStyle?.(tpl);

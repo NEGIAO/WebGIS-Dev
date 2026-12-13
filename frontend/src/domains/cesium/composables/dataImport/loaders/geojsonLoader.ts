@@ -3,8 +3,10 @@
  * GeoJSON/JSON 格式加载器
  */
 
-import { flyToEntity, applyGroundStackingZIndex, raiseClampedBillboards, pickVectorImportColors } from './utils';
+import { flyToEntity, applyGroundStackingZIndex, raiseClampedBillboards } from './utils';
 import { VECTOR_GROUND_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
+import { createImportPresentation, resolvePresentation } from '@common/portrayal';
+import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
 import {
     detectGeoJSONProjectionDetailed,
     ensureProjectionAvailable,
@@ -44,8 +46,8 @@ function readFeatureHeightMeters(entity: any, Cesium: any): number | null {
 
 /**
  * 白模拔高：按高度属性把面拉成体（volume 起于 height=0，止于 extrudedHeight）。
- * 须在 forceDataSourceClampToGround 之后调用（该兜底清 height 但不动 extrudedHeight；
- * 此处显式 height=0 走 Primitive 体渲染，挤出才有保障）。无高度的要素保持贴地原样。
+ * 显式 height=0 走 Primitive 体渲染；后续注册触发的贴地兜底会保留拉伸体高度。
+ * 无高度的要素保持贴地原样。
  * @returns {number} 被拉伸的要素数
  */
 function extrudePolygonsByHeight(dataSource: any, Cesium: any): number {
@@ -217,16 +219,19 @@ export async function loadGeoJSON({
         geojsonData = rest;
     }
 
-    // 白模口径：纯色不透明 + 按批次随机色相（建筑抓取产物同样走这里，
-    // 半透明会让相邻建筑互相透色、读不出体块关系）
-    const { fill, stroke, markerColor } = pickVectorImportColors(Cesium);
+    const presentation = createImportPresentation('geojson', file.name);
+    const importedSymbol = resolvePresentation(presentation).symbol;
+    const fill = presentationColor(Cesium, importedSymbol.fillColor, importedSymbol.fillOpacity);
+    const stroke = presentationColor(Cesium, importedSymbol.strokeColor, importedSymbol.strokeOpacity);
+    const markerColor = presentationColor(Cesium, importedSymbol.fillColor, 1);
     const dataSource = await Cesium.GeoJsonDataSource.load(geojsonData, {
         // 贴地决策归策略（groundPlacementCapabilities），loader 只消费
         ...VECTOR_GROUND_LOAD_OPTIONS,
         stroke,
         fill,
         markerColor,
-        markerSize: 24,
+        strokeWidth: importedSymbol.strokeWidth,
+        markerSize: importedSymbol.iconSize,
     });
 
     const id = `geojson_${++nextId.current}`;
@@ -246,7 +251,8 @@ export async function loadGeoJSON({
     // 静默模式由调用方负责定位（重设坐标系重建时，位置要等句柄换完才有意义）
     if (!silent) flyToEntity(viewer, Cesium, dataSource, 'geojson');
 
-    const record = { id, name: file.name, type: 'geojson', entity: dataSource };
+    const record = { id, name: file.name, type: 'geojson', entity: dataSource,
+        presentation };
     loadedDataSources.value = [...loadedDataSources.value, record];
 
     // 快照登记在图层 id 确定之后：三维侧属性弹窗据此决定是否出现「重设源坐标系」。

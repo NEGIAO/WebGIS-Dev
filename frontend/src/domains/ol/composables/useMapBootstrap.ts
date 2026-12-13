@@ -14,6 +14,8 @@ import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import XYZ from 'ol/source/XYZ';
 import VectorSource from 'ol/source/Vector';
+import { clearOlPresentationBindings } from '@ol/services/portrayal/olPresentationBinding';
+import { clearOlPresentationResources } from '@ol/services/portrayal/olPresentationCompiler';
 
 import { createStartupViewResolver } from '@ol/startup/useStartupViewResolver';
 import { createStartupTaskSchedulerFeature } from '@ol/startup/useStartupTaskScheduler';
@@ -689,6 +691,8 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         rightDragZoomControllerRef.value = null;
         disposeAllMonitors?.();
         disposeSelectionWatcher?.();
+        clearOlPresentationBindings();
+        clearOlPresentationResources();
         emitBaseLayersChangeBatched.cancel?.();
         cancelScheduledTasks?.();
         _cleanupMapEventHandlers?.();

@@ -1,8 +1,8 @@
 /**
- * KML 样式解析与转换模块
+ * 引擎中立 KML 样式解析模块
  * 职责：解析 KML 中的 PolyStyle、LineStyle、IconStyle 等样式定义，
- * 并转换为 OpenLayers 兼容的 Style 对象。
- * 
+ * 输出可序列化的来源定义与统一 PresentationOverride；不持有 SDK 对象。
+ *
  * 支持特性：
  * - PolyStyle: fill、outline、color 转换
  * - LineStyle: color、width 转换
@@ -12,14 +12,13 @@
  * - 鲁棒性处理：降级方案、默认值、错误捕获
  */
 
-import { Fill, Stroke, Style, Icon, Circle as CircleStyle } from 'ol/style';
-import { useMessage } from '@common/shell/useMessage';
+import type { PresentationOverride } from '@common/portrayal/types';
 
 /**
  * KML color 格式转换器
  * KML 使用 AABBGGRR 格式（alpha + BGR）
  * 需转换为 RGBA 十进制格式用于 CSS
- * 
+ *
  * @param {string} kmlColor - KML 格式颜色（如 "7D0080FF"）
  * @returns {object|null} { r, g, b, a, css, hex } 或 null（无效输入）
  */
@@ -29,7 +28,7 @@ export function parseKmlColor(kmlColor: any) {
     }
 
     const hex = String(kmlColor).trim().replace(/^#/, '').toUpperCase();
-    
+
     // KML color 应为 8 位十六进制（AABBGGRR）
     if (!/^[0-9A-F]{8}$/.test(hex)) {
         return null;
@@ -76,7 +75,7 @@ export function parseKmlColor(kmlColor: any) {
  * @param {string} kmlText - 原始 KML 文本
  * @returns {string} 移除默认命名空间后的 KML 文本
  */
-function stripKmlDefaultNamespace(kmlText: any) {
+export function stripKmlDefaultNamespace(kmlText: any) {
     return String(kmlText)
         .replace(/\s+xmlns\s*=\s*(['"])http:\/\/www\.opengis\.net\/kml\/2\.2\1/gi, '')
         .replace(/\s+xmlns:gx\s*=\s*(['"]).*?\1/gi, '')
@@ -84,23 +83,12 @@ function stripKmlDefaultNamespace(kmlText: any) {
         .replace(/\s+xsi:schemaLocation\s*=\s*(['"]).*?\1/gi, '');
 }
 
-function normalizeStyleUrl(rawValue: any) {
+export function normalizeStyleUrl(rawValue: any) {
     const text = String(rawValue || '').trim();
     if (!text) return '';
     const hashIndex = text.lastIndexOf('#');
     const fragment = hashIndex >= 0 ? text.slice(hashIndex + 1) : text;
     return fragment.replace(/^#/, '').trim();
-}
-
-function isLikelyIconHref(rawValue: any) {
-    const value = String(rawValue || '').trim();
-    if (!value) return false;
-    if (/^data:image\//i.test(value)) return true;
-    if (/^blob:/i.test(value)) return true;
-    if (/^https?:\/\//i.test(value)) return true;
-    if (/[/\\]/.test(value) && /\.(png|jpe?g|gif|webp|bmp|svg|ico|tiff?)$/i.test(value)) return true;
-    if (/\.(png|jpe?g|gif|webp|bmp|svg|ico|tiff?)$/i.test(value)) return true;
-    return false;
 }
 
 /**
@@ -148,7 +136,7 @@ export function extractKmlStyleDefinitions(kmlText: any) {
             if (!smId) return;
 
             // StyleMap 的 normal pair 优先
-            const normalPair = smEl.querySelector('Pair[key="normal"]') || smEl.querySelector('Pair');
+            const normalPair = Array.from(smEl.querySelectorAll('Pair')).find((pair) => pair.querySelector('key')?.textContent?.trim() === 'normal') || smEl.querySelector('Pair');
             if (normalPair) {
                 const styleUrl = normalPair.querySelector('styleUrl');
                 if (styleUrl) {
@@ -178,12 +166,12 @@ export function extractKmlStyleDefinitions(kmlText: any) {
 /**
  * 解析单个 Style 元素
  * 提取 PolyStyle、LineStyle、IconStyle 等
- * 
+ *
  * @param {Element} styleEl - Style DOM 元素
  * @returns {object|null} 样式定义对象
  */
-function parseKmlStyleElement(styleEl: any) {
-    if (!styleEl || styleEl.nodeType !== Node.ELEMENT_NODE) {
+export function parseKmlStyleElement(styleEl: any) {
+    if (!styleEl || styleEl.nodeType !== 1) {
         return null;
     }
 
@@ -192,10 +180,11 @@ function parseKmlStyleElement(styleEl: any) {
             poly: parseKmlPolyStyle(styleEl.querySelector('PolyStyle')),
             line: parseKmlLineStyle(styleEl.querySelector('LineStyle')),
             icon: parseKmlIconStyle(styleEl.querySelector('IconStyle')),
+            label: parseKmlLabelStyle(styleEl.querySelector('LabelStyle')),
         };
 
         // 只有至少包含一个有效样式定义才返回
-        return styleDef.poly || styleDef.line || styleDef.icon ? styleDef : null;
+        return styleDef.poly || styleDef.line || styleDef.icon || styleDef.label ? styleDef : null;
     } catch (err) {
         console.warn('[kmlStyleParser] Style 元素解析异常', err);
         return null;
@@ -205,7 +194,7 @@ function parseKmlStyleElement(styleEl: any) {
 /**
  * 解析 PolyStyle 元素
  * 提取 fill、outline、color 属性
- * 
+ *
  * @param {Element} polyEl - PolyStyle 元素
  * @returns {object|null} { fill, outline, color, colorParsed }
  */
@@ -234,7 +223,7 @@ function parseKmlPolyStyle(polyEl: any) {
 /**
  * 解析 LineStyle 元素
  * 提取 color、width 属性
- * 
+ *
  * @param {Element} lineEl - LineStyle 元素
  * @returns {object|null} { color, colorParsed, width }
  */
@@ -246,7 +235,7 @@ function parseKmlLineStyle(lineEl: any) {
         const widthText = lineEl.querySelector('width')?.textContent?.trim();
 
         const colorParsed = colorText ? parseKmlColor(colorText) : null;
-        const width = widthText ? Math.max(0.5, parseFloat(widthText)) : 1;
+        const width = widthText ? Math.max(0, parseFloat(widthText)) : 1;
 
         return {
             color: colorText || null,
@@ -262,7 +251,7 @@ function parseKmlLineStyle(lineEl: any) {
 /**
  * 解析 IconStyle 元素
  * 提取 href、scale 属性
- * 
+ *
  * @param {Element} iconEl - IconStyle 元素
  * @returns {object|null} { href, scale }
  */
@@ -274,11 +263,20 @@ function parseKmlIconStyle(iconEl: any) {
                         iconEl.querySelector('Icon > href')?.textContent?.trim();
         const scaleText = iconEl.querySelector('scale')?.textContent?.trim();
 
-        const scale = scaleText ? Math.max(0.1, parseFloat(scaleText)) : 1;
+        const scale = scaleText ? Math.max(0, parseFloat(scaleText)) : 1;
+        const colorText = iconEl.querySelector('color')?.textContent?.trim();
+        const headingText = iconEl.querySelector('heading')?.textContent?.trim();
+        const hotSpot = iconEl.querySelector('hotSpot');
 
         return {
             href: iconHref || null,
             scale: Number.isFinite(scale) ? scale : 1,
+            colorParsed: colorText ? parseKmlColor(colorText) : null,
+            heading: Number.isFinite(Number(headingText)) ? Number(headingText) : 0,
+            hotSpot: hotSpot ? {
+                x: Number(hotSpot.getAttribute('x') ?? .5), y: Number(hotSpot.getAttribute('y') ?? 0),
+                xunits: hotSpot.getAttribute('xunits') ?? 'fraction', yunits: hotSpot.getAttribute('yunits') ?? 'fraction',
+            } : null,
         };
     } catch (err) {
         console.warn('[kmlStyleParser] IconStyle 解析失败', err);
@@ -286,9 +284,48 @@ function parseKmlIconStyle(iconEl: any) {
     }
 }
 
+/** 解析 KML LabelStyle 的颜色与缩放；scale=0 是来源关闭标签的明确意图。 */
+function parseKmlLabelStyle(labelEl: Element | null) {
+    if (!labelEl) return null;
+    const colorText = labelEl.querySelector('color')?.textContent?.trim();
+    const raw = labelEl.querySelector('scale')?.textContent?.trim();
+    const scale = raw === undefined || raw === '' ? 1 : Number(raw);
+    return { colorParsed: colorText ? parseKmlColor(colorText) : null, scale: Number.isFinite(scale) ? Math.max(0, scale) : 1 };
+}
+
+/** 将 KML 来源定义映射到双引擎可移植字段；原生锚点等扩展由引擎适配器保留。 */
+export function kmlStyleToPresentation(styleDef: any, name = ''): PresentationOverride {
+    const symbol: NonNullable<PresentationOverride['symbol']> = { fillColor: 'white', fillOpacity: 1, strokeColor: 'white', strokeOpacity: 1, strokeWidth: 1, pointRadius: 6 };
+    const label: NonNullable<PresentationOverride['label']> = { enabled: styleDef?.label?.scale !== 0, text: String(name), field: 'name', color: 'white' };
+    const poly = styleDef?.poly;
+    const line = styleDef?.line;
+    const icon = styleDef?.icon;
+    if (poly) {
+        if (poly.colorParsed) { symbol.fillColor = poly.colorParsed.hex; symbol.fillOpacity = poly.colorParsed.a; }
+        if (!poly.fill) symbol.fillOpacity = 0;
+        if (!poly.outline) symbol.strokeWidth = 0;
+    }
+    if (line) {
+        if (line.colorParsed) { symbol.strokeColor = line.colorParsed.hex; symbol.strokeOpacity = line.colorParsed.a; }
+        if (poly?.outline !== false) symbol.strokeWidth = line.width;
+    }
+    if (icon) {
+        if (icon.href) { symbol.iconUrl = icon.href; symbol.iconSize = Math.max(1, Math.min(256, 24 * icon.scale)); }
+        symbol.rotation = icon.heading;
+        symbol.pointRadius = Math.min(128, 6 * icon.scale);
+        if (icon.colorParsed) { symbol.fillColor = icon.colorParsed.hex; symbol.fillOpacity = icon.colorParsed.a; }
+        if (icon.scale === 0) symbol.fillOpacity = 0;
+    }
+    if (styleDef?.label) {
+        label.fontSize = Math.max(6, Math.min(96, 13 * styleDef.label.scale));
+        if (styleDef.label.colorParsed) label.color = styleDef.label.colorParsed.css;
+    }
+    return { symbol, label };
+}
+
 /**
  * 从 Placemark 中提取内联样式或 styleUrl 引用
- * 
+ *
  * @param {Element} placemarkEl - Placemark 元素
  * @param {Map} globalStyles - 全局样式映射表
  * @returns {object|null} 样式定义或 null
@@ -318,297 +355,4 @@ export function extractPlacemarkStyle(placemarkEl: any, globalStyles = new Map()
         console.warn('[kmlStyleParser] Placemark 样式提取失败', err);
         return null;
     }
-}
-
-/**
- * 将 KML 样式定义转换为 OpenLayers Style 对象
- * 支持多边形（填充+描边）、线（描边）、点（圆形）的可视化
- * 
- * @param {object} styleDef - KML 样式定义
- * @param {object} options - 转换选项
- *   - {string} featureGeometry - 几何类型（'Polygon', 'LineString', 'Point'）
- *   - {object} defaultFill - 默认填充配置
- *   - {object} defaultStroke - 默认描边配置
- * @returns {Style|null} OpenLayers Style 对象或 null
- */
-export function convertKmlStyleToOlStyle(styleDef: any, options: any = {}) {
-    if (!styleDef) return null;
-
-    const {
-        featureGeometry = 'Polygon',
-        defaultFill = { color: 'rgba(95, 191, 122, 0.24)' },
-        defaultStroke = { color: '#2f7d3c', width: 2 },
-    } = options;
-
-    try {
-        let fill: any = null;
-        let stroke: any = null;
-        let image: any = null;
-
-        // 处理 PolyStyle（填充色：PolyStyle.color 只定义填充，不定义描边）
-        if (styleDef.poly) {
-            const polyStyle = styleDef.poly;
-
-            // 提取填充颜色
-            if (polyStyle.fill && polyStyle.colorParsed) {
-                fill = new Fill({
-                    color: polyStyle.colorParsed.css,
-                });
-            } else if (polyStyle.fill && !polyStyle.colorParsed && defaultFill) {
-                fill = new Fill(defaultFill);
-            }
-        }
-
-        // 面要素描边（KML 规范：描边开关由 PolyStyle.outline 控制，颜色/宽度由
-        // LineStyle 定义；无 LineStyle 时回退 PolyStyle 填充色，兼容仅 PolyStyle
-        // 的导出，保持历史行为）
-        const isPolygonLike = ['Polygon', 'MultiPolygon'].includes(featureGeometry);
-        const outlineOn = styleDef.poly ? styleDef.poly.outline : true;
-
-        if (outlineOn) {
-            const lineStyle = styleDef.line;
-            if (lineStyle?.colorParsed) {
-                // LineStyle 颜色透明（alpha=0）视为无描边，不创建 stroke
-                if (lineStyle.colorParsed.a > 0) {
-                    stroke = new Stroke({
-                        color: lineStyle.colorParsed.css,
-                        width: Math.max(0.5, lineStyle.width || 1),
-                    });
-                }
-            } else if (styleDef.poly?.colorParsed) {
-                const outlineAlpha = styleDef.poly.colorParsed.a;
-                stroke = new Stroke({
-                    color: outlineAlpha > 0
-                        ? (styleDef.poly.colorParsed.hex || defaultStroke.color)
-                        : defaultStroke.color,
-                    width: defaultStroke.width || 1,
-                });
-            } else if (isPolygonLike && defaultStroke) {
-                stroke = new Stroke(defaultStroke);
-            }
-        }
-
-        // 处理 LineStyle（线要素描边；面要素描边已在上方按规范处理）
-        if (styleDef.line && !stroke && !isPolygonLike) {
-            const lineStyle = styleDef.line;
-            const lineColor = lineStyle.colorParsed?.css || lineStyle.color || defaultStroke.color;
-            stroke = new Stroke({
-                color: lineColor,
-                width: Math.max(0.5, lineStyle.width || 1),
-            });
-        }
-
-        // 处理 IconStyle（点图标）
-        if (styleDef.icon && styleDef.icon.href) {
-            const iconStyle = styleDef.icon;
-            // 使用局部变量，避免修改共享的 styleDef 对象（globalStyles Map 中的引用）
-            const validHref = isLikelyIconHref(iconStyle.href) ? iconStyle.href : null;
-            try {
-                if (validHref) {
-                    const iconOptions: Record<string, any> = {
-                        src: validHref,
-                        scale: Math.max(0.1, iconStyle.scale || 1),
-                        // 容错处理：如果图标加载失败，回退到圆形
-                        onLoad: () => {
-                            // 图标成功加载
-                        },
-                        onError: () => {
-                            console.warn(`[kmlStyleParser] 图标加载失败: ${validHref}`);
-                            // 图标加载失败时的处理由使用端决定
-                        },
-                    };
-                    image = new Icon(iconOptions);
-                }
-            } catch (err) {
-                console.warn('[kmlStyleParser] Icon 转换失败', err);
-                // 继续处理其他样式
-            }
-        }
-
-        // 点图标未加载时，使用圆形点
-        if (!image && ['Point', 'MultiPoint'].includes(featureGeometry)) {
-            const pointRadius = 6;
-            const pointFill = styleDef.poly?.colorParsed 
-                ? new Fill({ color: styleDef.poly.colorParsed.hex })
-                : (fill || new Fill({ color: '#5fbf7a' }));
-            
-            image = new CircleStyle({
-                radius: pointRadius,
-                fill: pointFill,
-                stroke: stroke || new Stroke({ color: '#2f7d3c', width: 1 }),
-            });
-        }
-
-        // 检测透明样式：alpha=0 的 fill/stroke 视为无效，回退到默认样式
-        const polyAlpha = styleDef.poly?.colorParsed?.a ?? 1;
-        const lineAlpha = styleDef.line?.colorParsed?.a ?? 1;
-
-        if (fill && polyAlpha === 0) {
-            fill = defaultFill ? new Fill(defaultFill) : null;
-        }
-        if (stroke && lineAlpha === 0 && !styleDef.poly?.outline) {
-            stroke = defaultStroke ? new Stroke({ ...defaultStroke, width: defaultStroke.width || 1 }) : null;
-        }
-
-        // 至少需要有一个有效样式
-        if (!fill && !stroke && !image) {
-            return null;
-        }
-
-        return new Style({
-            fill: fill || undefined,
-            stroke: stroke || undefined,
-            image: image || undefined,
-        });
-    } catch (err) {
-        console.warn('[kmlStyleParser] 样式转换异常', err);
-        return null;
-    }
-}
-
-/**
- * 为 OpenLayers feature 应用 KML 样式
- * 根据 feature 的几何类型智能选择样式配置
- * 
- * @param {Feature} feature - OpenLayers Feature 对象
- * @param {object} styleDef - KML 样式定义
- * @returns {boolean} 是否成功应用样式
- */
-export function applyKmlStyleToFeature(feature: any, styleDef: any) {
-    if (!feature || !styleDef) return false;
-
-    try {
-        const geometry = feature.getGeometry();
-        if (!geometry) return false;
-
-        const geometryType = geometry.getType();
-        
-        const olStyle = convertKmlStyleToOlStyle(styleDef, {
-            featureGeometry: geometryType,
-        });
-
-        if (olStyle) {
-            feature.setStyle(olStyle);
-            return true;
-        }
-
-        return false;
-    } catch (err) {
-        console.warn('[kmlStyleParser] 样式应用失败', err);
-        return false;
-    }
-}
-
-/**
- * 批量处理 features，为其应用 KML 样式
- * 
- * @param {Feature[]} features - features 数组
- * @param {string} kmlText - KML 完整文本（用于提取样式定义和内联样式）
- * @returns {object} { successCount, failureCount, errors }
- */
-export function applyKmlStylesToFeatures(features: any, kmlText: string) {
-    const result = {
-        successCount: 0,
-        failureCount: 0,
-        errors: [] as string[],
-    };
-    const message = useMessage();
-
-    if (!Array.isArray(features) || !features.length) {
-        return result;
-    }
-
-    try {
-        // 第一步：提取全局样式定义
-        const globalStyles = extractKmlStyleDefinitions(kmlText);
-
-        // 第二步：解析 XML 获得 Placemark 元素映射（需移除命名空间以确保 querySelectorAll 正常工作）
-        const normalizedKml = stripKmlDefaultNamespace(kmlText);
-        const xmlDoc = new DOMParser().parseFromString(normalizedKml, 'text/xml');
-        if (xmlDoc.documentElement.tagName === 'parsererror') {
-            result.errors.push('KML XML 解析失败');
-            return result;
-        }
-
-        const placemarks = Array.from(xmlDoc.querySelectorAll('Placemark'));
-        const placemarkById = new Map();
-        const placemarkByName = new Map();
-        const placemarkEntries = placemarks.map((placemarkEl) => {
-            const id = String(placemarkEl.getAttribute('id') || '').trim();
-            const name = String(placemarkEl.querySelector('name')?.textContent || '').trim();
-            const styleDef = extractPlacemarkStyle(placemarkEl, globalStyles);
-
-            if (styleDef) {
-                if (id) placemarkById.set(id, styleDef);
-                if (name) {
-                    const list = placemarkByName.get(name) || [];
-                    list.push(styleDef);
-                    placemarkByName.set(name, list);
-                }
-            }
-
-            return { id, name, styleDef };
-        });
-        const placemarkNameCursor = new Map();
-
-        // 第三步：为每个 feature 应用样式
-        features.forEach((feature, index) => {
-            try {
-                const geometryType = feature?.getGeometry?.()?.getType?.() || '';
-                const isLine = ['LineString', 'MultiLineString'].includes(geometryType);
-                const isPolygon = ['Polygon', 'MultiPolygon'].includes(geometryType);
-
-                const featureId = feature?.getId?.() || feature?.get?.('id');
-                const featureName =
-                    feature?.get?.('name') ||
-                    feature?.get?.('Name') ||
-                    feature?.get?.('NAME') ||
-                    feature?.get?.('title') ||
-                    feature?.get?.('Title') ||
-                    feature?.get?.('TITLE');
-                const featureStyleUrl = normalizeStyleUrl(
-                    feature?.get?.('styleUrl') || feature?.get?.('StyleUrl') || ''
-                );
-
-                let styleDef: any = null;
-
-                if (featureStyleUrl && globalStyles.has(featureStyleUrl)) {
-                    styleDef = globalStyles.get(featureStyleUrl);
-                } else if (featureId && placemarkById.has(featureId)) {
-                    styleDef = placemarkById.get(featureId);
-                } else if (featureName && placemarkByName.has(featureName)) {
-                    const list = placemarkByName.get(featureName) || [];
-                    const used = placemarkNameCursor.get(featureName) || 0;
-                    styleDef = list[Math.min(used, list.length - 1)] || null;
-                    placemarkNameCursor.set(featureName, used + 1);
-                } else if (index < placemarkEntries.length) {
-                    styleDef = placemarkEntries[index]?.styleDef || null;
-                }
-
-                if (styleDef) {
-                    const hasIcon = !!styleDef.icon?.href;
-                    const hasLine = !!styleDef.line;
-                    const hasPoly = !!styleDef.poly;
-                    const incompatibleIconOnly = (isLine || isPolygon) && hasIcon && !hasLine && !hasPoly;
-
-                    if (!incompatibleIconOnly && applyKmlStyleToFeature(feature, styleDef)) {
-                        result.successCount += 1;
-                        return;
-                    }
-                }
-
-                result.failureCount += 1;
-            } catch (err: unknown) {
-                result.failureCount += 1;
-                result.errors.push(`Feature ${index}: ${(err as { message?: string })?.message || String(err)}`);
-            }
-        });
-
-    } catch (err: unknown) {
-        // 批量样式应用异常:不阻断图层加载,以 warning 提示用户
-        message.warning('KML 样式批量应用失败，已回退默认样式');
-        result.errors.push((err as { message?: string })?.message || String(err));
-    }
-
-    return result;
 }

@@ -227,6 +227,16 @@ frontend/src/
 │   │   │       ├── cesiumTocActions.ts  # cesium: 前缀动作直调元数据店（solo/label/copy/export/批量 全支持；未识别动作 return false 交回通用分发器——历史上 default:true 会吞掉样式页签等新动作）
 │   │   │       └── registerCesiumTreePort.ts  # Cesium TOC 端口注册（图层树 ↔ 引擎树桥接）
 │   │   ├── services/
+│   │   │   ├── portrayal/  # Cesium 表达编译、标签布局、项目编解码与模板实景预览
+│   │   │   │   ├── cesiumDrawSnapshot.ts  # 绘制与测量快照导出/恢复
+│   │   │   │   ├── cesiumEntityCompiler.ts  # Entity 表达编译器（派生描边与动态属性保护）
+│   │   │   │   ├── cesiumLabelLayout.ts  # 三维视口标签预算与屏幕避让
+│   │   │   │   ├── cesiumLabelStyle.ts  # LabelSpec → Cesium LabelGraphics 编译
+│   │   │   │   ├── cesiumMaterialPool.ts  # 静态材质模板有界池与独立克隆（避免透明度互相污染）
+│   │   │   │   ├── cesiumPortrayalGeometry.ts  # 三维标签锚点与多边形环提取
+│   │   │   │   ├── cesiumPresentationBridge.ts  # Cesium 数据源/绘制/路线统一表达端口桥接
+│   │   │   │   ├── cesiumProjectCodec.ts  # Cesium 项目几何/CZML 快照编解码
+│   │   │   │   └── cesiumTemplateShowcase.ts  # Cesium 1.146 9+4 制图模板实景渲染与 TOC 注册
 │   │   │   └── cesiumRemoteServiceAdapter.ts  # 在线服务注册表 → Cesium ImageryLayer 渲染适配器（WMS/WMTS/XYZ/ArcGIS；WMTS 每子层独立 Provider 与 TOC 层序同步）
 │   │   ├── modules/
 │   │   │   ├── analysis/
@@ -490,6 +500,7 @@ frontend/src/
 │   │   │   │   ├── mapCommand/  # 地图命令适配分层
 │   │   │   │   │   ├── cesiumAdapter.ts  # Cesium 相机飞行/底图切换/GeoJSON 导入适配
 │   │   │   │   │   ├── olAdapter.ts  # OL 视图动画/底图切换/搜索建层适配
+│   │   │   │   │   ├── presentationCommands.ts  # Agent 符号/标注白名单参数校验与统一表达事务
 │   │   │   │   │   └── shared.ts  # 两引擎共用的坐标/bbox 校验与动画 Promise 包装
 │   │   │   │   ├── MapCommandBus.ts  # Agent 地图命令路由器（setMapView/zoomToExtent/switchBasemap 等白名单命令）
 │   │   │   │   └── mapContextSnapshot.ts  # 发送时地图状态快照协议（runtime 主源 + URL 安全回退）
@@ -708,6 +719,7 @@ frontend/src/
 │   │   │   │   ├── exportService.ts  # KML 导出
 │   │   │   │   ├── exportFormatting.ts  # 导出格式化工具（顶点展开/CSV 单元/下载）
 │   │   │   │   ├── layerExportService.ts  # 图层导出服务
+│   │   │   │   ├── styledKmlExport.ts  # KML/KMZ 带符号系统导出：标准样式 XML + Document 级 sidecar + KMZ 图标资源
 │   │   │   │   ├── selectionManager.ts  # 选择状态管理
 │   │   │   │   └── useLayerContextMenuActions.ts
 │   │   │   ├── components/
@@ -735,6 +747,8 @@ frontend/src/
 │   │   │   ├── components/AmapAoiInjectDialog.vue  # 高德 AOI 注入弹窗（引擎无关，自 ol/search 上移）
 │   │   │   ├── components/AmapAoiInjectDialog.ts  # 高德 AOI 注入弹窗实例层（JSON 解析校验与注入触发）
 │   │   │   ├── style/
+│   │   │   │   ├── useBatchPresentationEditor.ts  # 多选目标混合值与稀疏补丁批量编辑
+│   │   │   │   ├── usePresentationEditor.ts  # TOC 统一表达编辑器 composable（读写/预览/提交/导入导出）
 │   │   │   │   └── useStyleEditor.ts  # 样式模板目录 + 表单态 + 载荷构建（引擎无关，TOC 与 OL/Cesium 双侧消费）
 │   │   ├── map-view/
 │   │   │   ├── coordinateFormatter.ts  # 坐标格式化
@@ -776,6 +790,26 @@ frontend/src/
 │   │   │   ├── TopBar.ts  # 顶栏实例层（功能/魔法菜单含影像坐标往返入口、快捷地点、分享链接、日志监控开关）
 │   │   │   ├── useMessage.ts
 │   │   │   └── useMessageIslandMotion.ts
+│   │   ├── portrayal/  # 引擎无关的统一符号化、标注协议、高清点符号工坊与 9+4 模板库
+│   │   │   ├── annotations.ts  # 独立WGS84注记经引擎项目codec入TOC
+│   │   │   ├── components/
+│   │   │   │   ├── PortrayalShowcasePanel.ts  # 双引擎 9+4 模板实景预览浮窗实例层
+│   │   │   │   └── PortrayalShowcasePanel.vue  # 双引擎 9+4 模板实景预览浮窗视图与样式
+│   │   │   ├── documents.ts  # StyleDocument 校验、归一化、合并与序列化
+│   │   │   ├── expressions.ts  # 有界安全表达式求值器
+│   │   │   ├── importDefaults.ts  # KML 来源保留与非 KML 导入模板选择策略
+│   │   │   ├── index.ts  # portrayal 公共出口
+│   │   │   ├── kmlStyleExchange.ts  # 引擎中立 KML 样式 XML 生成与 StyleDocument sidecar 往返
+│   │   │   ├── layout.ts  # 跨引擎屏幕标签碰撞布局辅助
+│   │   │   ├── presets.ts  # 角色预设与语义虚线映射
+│   │   │   ├── project.ts  # 跨引擎表达项目快照编解码注册表
+│   │   │   ├── resolve.ts  # 来源/预设/规则/覆盖与临时状态解析器
+│   │   │   ├── service.ts  # PresentationService 端口注册与串行更新事务
+│   │   │   ├── showcasePort.ts  # 双引擎模板实景预览端口注册表与 3×3 WGS-84 样板生成器
+│   │   │   ├── symbolForge.ts  # DPR=2 Canvas 2D 高清点符号工坊（圆点/水滴针/菱形/徽标，LRU 缓存）
+│   │   │   ├── symbolIcon.ts  # 点符号 → PNG 图标（KMZ 打包专用，Canvas 镜像 OL RegularShape）
+│   │   │   ├── symbolTemplates.ts  # 9 套点线面复合符号模板 + 4 套标准标注模板与点外缘安全偏移
+│   │   │   └── types.ts  # 可序列化地图表达契约类型定义
 │   │   ├── services/
 │   │   │   └── runtimeMapTokens.ts  # 运行时地图 token 池（纯基础设施，仅依赖 @/api/backend，自 ol 域迁入）
 │   │   ├── ui/  # UI 原语层：弹层行为与跨组件控件（不引入第三方组件库）
@@ -971,6 +1005,7 @@ frontend/src/
 │       │   │   ├── rasterLayerFactory.ts  # 受管 GeoTIFF 图层构造（波段合成/拉伸/登记）
 │       │   │   └── rasterSamplers.ts  # 栅格采样/投影换算/geotiff 源与 Worker 池缓存
 │       │   └── vector/
+│       │       ├── kmlStyleAdapter.ts  # 原生 KML 样式基线与中立来源 sidecar 桥接
 │       │       ├── kmlTextHelpers.ts  # KML 命名空间归一/绘制顺序/要素解析
 │       │       └── vectorImportPipeline.ts  # 矢量单文件解析入库 + dispatch 逐包入库
 │       ├── drawing/
@@ -978,7 +1013,8 @@ frontend/src/
 │       │   │   ├── useAdvancedDrawing.ts
 │       │   │   ├── useDrawingFeatureStyle.ts
 │       │   │   ├── useDrawMeasure.ts  # 绘制测量功能（点/线/面/测距/测面）
-│       │   │   └── useGeometryEdit.ts
+│       │   │   ├── useGeometryEdit.ts
+│       │   │   └── useOwnedOverlayRegistry.ts  # 测量临时 Overlay 所有权登记与定向清理
 │       │   ├── geometry/
 │       │   │   └── drawingGeometryUtils.ts  # 绘制几何工具函数
 │       │   └── registry/
@@ -1030,6 +1066,12 @@ frontend/src/
 │       │   │   ├── aoiFeatureHelpers.ts  # 搜索 AOI 纯工具（环闭合/属性清洗/中心点解析）
 │       │   │   └── useMapSearchAndCoordinateInput.ts  # 地图搜索与坐标输入（AMAP AOI 落图工厂）
 │       ├── services/
+│       │   ├── portrayal/  # OpenLayers 表达编译、托管图层绑定、项目编解码与模板实景预览
+│       │   │   ├── olDistrictStyle.ts  # 行政区缓存样式与缩放分桶（统一配方与短色值解析）
+│       │   │   ├── olPresentationBinding.ts  # OL 托管图层绑定统一表达端口
+│       │   │   ├── olPresentationCompiler.ts  # 中立符号/文本 → OL Canvas Style / WebGL FlatStyle 编译
+│       │   │   ├── olPresentationProject.ts  # OL 项目几何与表达快照编解码
+│       │   │   └── olTemplateShowcase.ts  # OpenLayers 10 9+4 制图模板实景渲染与 TOC 注册
 │       │   ├── DistrictManager.ts  # 行政区划管理器
 │       │   └── olRemoteServiceAdapter.ts  # 在线服务注册表 → OL 渲染适配器（WMS/WMTS/MVT/XYZ/ArcGIS；WMTS 每子层独立 Source、显隐/排序与请求清理）
 │       ├── spatial-analysis/
@@ -1077,6 +1119,7 @@ frontend/src/
 │   │   ├── cesium-module-1.ts
 │   │   ├── cesium-module-2.ts
 │   │   ├── misc.ts
+│   │   ├── portrayal.ts
 │   │   ├── search-shell.ts
 │   │   └── ui.ts
 │   ├── zh-CN.ts  # 中文语言包入口（合并 zh-CN/* 命名空间分片）
@@ -1087,6 +1130,7 @@ frontend/src/
 │       ├── cesium-module-1.ts
 │       ├── cesium-module-2.ts
 │       ├── misc.ts
+│       ├── portrayal.ts
 │       ├── search-shell.ts
 │       └── ui.ts
 ├── router/
@@ -1109,3 +1153,13 @@ frontend/src/
 本批新增/增强回归：`frontend/tests/basemap/basemapAdapterBinding.test.ts`（两引擎切换与失败结果）；`frontend/tests/georef/georefPromptPresets.test.ts`（8 个方向双语键与占位符）；`frontend/tests/cesium/exportLayerGeoJson.test.ts`（billboard 点、内洞/岛与非法几何）；`frontend/tests/layer-tree/tocTabState.test.ts`（真实 Vue 模板页签往返保留 CRS、扫描结果和样式，下载页仍按原生命周期卸载）；`frontend/tests/layer-tree/tocExtentCommand.test.ts`（TOC 导出类命令分派与 SidePanel 事件转发回归：`export-extent-layer` 不被误判为 CSV、真实 CSV 命令仍正确、子菜单容器空事件、未知 `export-*` 不兜底；SidePanel emits 契约声明与模板向上转发）。
 
 `frontend/tests/basemap/basemapPanelBinding.test.ts`：下载/影像面板真实实例方法回归，覆盖订阅即对齐、切换失败恢复、引擎未就绪不下发。
+
+`frontend/tests/layer-tree/styleEditableTargets.test.ts`（V3.7.33）：样式页签编辑目标枚举回归——空 TOC 无虚拟 `绘制图形 (0)` 占位、树节点深度优先收集与栅格/路线/在线服务排除、真实绘制图层只以 TOC 节点 id 入列表。`domains/ol/stores/layer/layerHelpers.ts` 的 `collectStyleEditableLayerNodes` 是该判据的唯一实现。
+
+`frontend/tests/layer-tree/b3FollowRepro.test.ts`（V3.7.33）：B3 编辑目标换选跟随回归——组件级构造 `TOCTreeItem.Instance` 断言点图层名（`handleLabelClick`）对 layer 节点发出 `layer-selected`、folder 节点不发出；store 级断言 `activeTocLayerId` 从建筑切湖泊后 `selectedEditLayerId` 跟随。`components/TOCTreeItem.ts` 的 `handleLabelClick` 是「点名字」入口的唯一实现（`.row-label` 的 `@click.stop` 使点击不走父级 `handlePrimaryClick`）。
+
+`frontend/tests/layer-tree/cesiumTocSelection.test.ts`（V3.7.33）：Cesium TOC 动作透传回归——`handleCesiumLayerTreeAction` 对 `layer-selected`（含 `cesium:` 与 2D 节点）返回 `false` 交回通用分发器使样式页编辑目标跟随，`view-layer` 仍由 Cesium 域消费并 `flyTo`。`domains/cesium/layers/toc-adapters/cesiumTocActions.ts` 是该分流唯一实现。
+
+`styleEditableTargets.test.ts` 另含双引擎枚举回归：`useLayerStore.styleEngine` / `setStyleEngine` 按当前视图（`is3DMode`←URL `view=`）过滤 `editableLayers`（2D 只列 2D、3D 只列 `cesium:` 前缀），并验证切换引擎时清理跨引擎残留的编辑目标与活动层。
+
+`frontend/tests/portrayal/`：`corePresentation.test.ts`（覆盖/规则/安全/图例）、`servicePresentation.test.ts`（事务/代次/预览/能力）、`olPresentation.test.ts`（真实OL编译/状态/属性缓存）、`cesiumPresentation.test.ts`（真实Entity动态来源/描边/高程/材质隔离）、`cesiumRegistry.test.ts`（测量所有权/稳定ID/完整项目CZML）、`projectAndEditor.test.ts`（几何/注记/稀疏表单）、`crossEngineAndAsyncEditor.test.ts`（跨引擎/异步切层/mixed）、`agentPresentation.test.ts`（AI命令全链）、`kmlPresentation.test.ts`（来源保真）、`kmlStyledExport.test.ts`（带样式导出/颜色AABBGGRR/sidecar无损往返/样式去重/Node降级）、`renderingRegressions.test.ts`（ENU/贴地/缓存/native动态）、`symbolTemplates.test.ts`（独立模板任务）、`performance.bench.ts`（固定1k/10k CPU基准，独立bench运行）。

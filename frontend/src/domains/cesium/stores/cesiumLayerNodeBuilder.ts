@@ -119,8 +119,9 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
             canExportCSV: vector,
             canExportTXT: vector,
             canExportGeoJSON: vector,
-            // KML 导出已由 cesiumLayerSerialization.buildKML 提供（统一 2.2 样式）
+            // KML/KMZ 导出由 common 带样式导出器提供（标准样式 + StyleDocument sidecar，KMZ 含图标）
             canExportKML: vector,
+            canExportKMZ: vector,
             openAoiPanel: false,
             zoom: true,
             remove: true,

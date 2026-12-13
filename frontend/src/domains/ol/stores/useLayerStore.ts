@@ -11,6 +11,7 @@ import type { LayerHandlers, LayerStoreLayer } from './layer';
 import {
     isRasterLayer,
     formatLayerDisplayName,
+    collectStyleEditableLayerNodes,
     normalizeLayerRecord,
     normalizeUploadFolderPath,
     buildUploadFolderPathChain,
@@ -20,17 +21,20 @@ import {
 
 export const useLayerStore = defineStore('layerStore', () => {
     const tocStore = useTOCStore();
-    /**
-     * 三维记录读取（统一图层管理：树顶拼「三维数据」分组）。
-     * 经 common 的引擎端口读取，ol 域不 import cesium 实现；未注册时返回空数组，
-     * 2D-only 场景因此不会加载任何三维代码。
-     */
-    const cesiumPortRecords = () => getEngineTreePort(CESIUM_NODE_PREFIX)?.listRecords() || [];
     const remoteServicesStore = useRemoteServices();
     const userLayers = ref<LayerStoreLayer[]>([]);
     const overview = ref<any>({ drawCount: 0, uploadCount: 0, layers: [] });
     const selectedDrawTool = ref('AttributeQuery');
-    const selectedEditLayerId = ref('draw');
+    // 空态不指向任何虚拟目标：样式页签只编辑 TOC 中真实存在的图层。
+    const selectedEditLayerId = ref('');
+    /**
+     * 样式页「编辑目标」的引擎口径：由 HomeView 的 is3DMode（源自 URL view=）同步。
+     * 2D 视图只枚举 2D 图层，3D 视图只枚举 cesium: 前缀的三维图层——
+     * 两套引擎的样式编辑互不串台，2D 图层在 3D 视图下编辑也不会反映到三维场景。
+     */
+    const styleEngine = ref<'ol' | 'cesium'>('ol');
+    /** TOC 单击选中的活动图层；与复选框多选、属性表图层是三种独立状态。 */
+    const activeTocLayerId = ref('');
     const attributeTableLayerId = ref('');
     const attributeTableVisible = ref(false);
     const selectedAttributeFeatureId = ref('');
@@ -98,25 +102,6 @@ export const useLayerStore = defineStore('layerStore', () => {
         return Array.isArray(features) ? features : [];
     });
 
-    const editableLayers = computed(() => [
-        { id: 'draw', name: `绘制图形 (${overview.value?.drawCount || 0})` },
-        ...searchLayers.value.map((layer) => ({
-            id: layer.id,
-            name: `${layer.name} (${layer.featureCount || 0})`,
-        })),
-        ...sortedUserLayers.value
-            .filter((layer) => layer.sourceType !== 'search' && !isRasterLayer(layer))
-            .map((layer) => ({ id: layer.id, name: `${layer.name} (${layer.featureCount || 0})` })),
-        /**
-         * 三维图层：仅矢量类可改样式（栅格 / 模型 / 3D Tiles 无填充色语义）。
-         * id 带 `cesium:` 前缀，样式页签据此把补丁路由到 CesiumContainer，
-         * 与 TOC 节点的 id 形式保持一致，避免两套寻址。
-         */
-        ...cesiumPortRecords()
-            .filter((record) => getEngineTreePort(CESIUM_NODE_PREFIX)?.isStyleSupported?.(record.type))
-            .map((record) => ({ id: `${CESIUM_NODE_PREFIX}${record.id}`, name: `[3D] ${record.name}` })),
-    ]);
-
     const layerTree = computed(() => {
         // 「三维数据」分组置顶：容器卸载即清档 → records 为空时分组自动消失（2D 模式天然隐藏）
         const cesiumGroup = getEngineTreePort(CESIUM_NODE_PREFIX)?.buildGroup(layerTreeExpandedState.value) || [];
@@ -138,6 +123,48 @@ export const useLayerStore = defineStore('layerStore', () => {
             }),
         ];
     });
+
+    /**
+     * 样式页签「编辑目标」：只枚举 TOC 里真实存在、右键菜单开放样式能力、且属于
+     * 当前视图引擎的图层。以 layerTree 节点的 actions.style 为能力判据，id 的
+     * `cesium:` 前缀为引擎判据（与动作分流同口径）；空列表时不造虚拟目标。
+     *
+     * 引擎过滤是必要的：3D 视图下 TOC 同时含 cesiumGroup 与 2D 图层，若不过滤，
+     * 下拉会混入两套引擎的图层，选中 2D 目标编辑也不会反映到三维场景。
+     */
+    const editableLayers = computed(() =>
+        collectStyleEditableLayerNodes(layerTree.value)
+            .filter((node) => {
+                const is3DNode = String(node.id).startsWith(CESIUM_NODE_PREFIX);
+                return styleEngine.value === 'cesium' ? is3DNode : !is3DNode;
+            })
+            .map((node) => {
+                const name = String(node.displayName || node.name || '未命名图层');
+                const count = Number(node.featureCount);
+                const label = node.engine === 'cesium'
+                    ? `[3D] ${name}`
+                    : Number.isFinite(count) ? `${name} (${count})` : name;
+                return { id: String(node.id), name: label };
+            }),
+    );
+
+    /**
+     * 由 HomeView 的 is3DMode（源自 URL view=）同步样式页引擎口径。
+     * 切换时若当前编辑目标/活动层不属于新引擎的可编辑列表，清空避免跨引擎残留 ID
+     * （新列表由 TOCStyleTab 的 immediate watch 或用户单击重新落定）。
+     */
+    function setStyleEngine(engine: 'ol' | 'cesium'): void {
+        const next = engine === 'cesium' ? 'cesium' : 'ol';
+        if (next === styleEngine.value) return;
+        styleEngine.value = next;
+        const editableIds = new Set(editableLayers.value.map((item: any) => String(item.id)));
+        if (selectedEditLayerId.value && !editableIds.has(selectedEditLayerId.value)) {
+            selectedEditLayerId.value = editableLayers.value[0]?.id || '';
+        }
+        if (activeTocLayerId.value && !editableIds.has(activeTocLayerId.value)) {
+            activeTocLayerId.value = '';
+        }
+    }
 
     function syncLayers(nextLayers: any[] = [], nextOverview: any = {}): void {
         const normalizedLayers = Array.isArray(nextLayers)
@@ -180,7 +207,7 @@ export const useLayerStore = defineStore('layerStore', () => {
 
         const editable = editableLayers.value;
         if (!editable.find((item) => item.id === selectedEditLayerId.value)) {
-            selectedEditLayerId.value = editable[0]?.id || 'draw';
+            selectedEditLayerId.value = editable[0]?.id || '';
         }
 
         // ★ 联动清理已移除图层的所有高亮数据
@@ -206,7 +233,7 @@ export const useLayerStore = defineStore('layerStore', () => {
     }
 
     function setStyleTarget(layerId?: string): void {
-        selectedEditLayerId.value = layerId || 'draw';
+        selectedEditLayerId.value = layerId || '';
     }
 
     function renameLayer(layerId: string, newName: string): void {
@@ -250,8 +277,15 @@ export const useLayerStore = defineStore('layerStore', () => {
         selectedDrawTool.value = tool;
     }
 
+    /** TOC 单击只记录活动层；合法性（能否编辑）由样式页按 editableLayers 判定。 */
+    function setActiveTocLayer(layerId?: string): void {
+        activeTocLayerId.value = String(layerId || '');
+    }
+
     function showAttributeTable(layerId: string): void {
         attributeTableLayerId.value = layerId;
+        // 属性表打开也是显式选层，与 TOC 单击共用同一活动层口径。
+        activeTocLayerId.value = layerId;
         attributeTableVisible.value = true;
         selectedAttributeFeatureId.value = '';
     }
@@ -364,6 +398,10 @@ export const useLayerStore = defineStore('layerStore', () => {
         overview,
         selectedDrawTool,
         selectedEditLayerId,
+        styleEngine,
+        setStyleEngine,
+        activeTocLayerId,
+        setActiveTocLayer,
         attributeTableLayerId,
         attributeTableVisible,
         selectedAttributeFeatureId,

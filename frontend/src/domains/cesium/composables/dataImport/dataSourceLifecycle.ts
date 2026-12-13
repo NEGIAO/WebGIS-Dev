@@ -7,6 +7,7 @@
 
 import { toRaw } from 'vue';
 import { revokeBlobUrl, detachEntityFromScene } from './loaders/utils';
+import { disposeTilesetMaterial } from './loaders/tileset/tilesetMaterial';
 
 export interface DataSourceLifecycleDeps {
     getCesium: () => any;
@@ -42,6 +43,7 @@ export function createDataSourceLifecycle({
         try {
             const entity = toRaw(record.entity);
             const type = record.type;
+            disposeTilesetMaterial(toRaw(record.tileset || entity));
 
             // ── 对象级宿主探测优先（V3.5.32 不同步修复）──
             // 以句柄的真实容器挂载关系分派卸载，消除注册方 type 错配
@@ -102,6 +104,7 @@ export function createDataSourceLifecycle({
             try {
                 const entity = toRaw(record.entity);
                 const type = record.type;
+                disposeTilesetMaterial(toRaw(record.tileset || entity));
 
                 // ── 对象级宿主探测优先（与 removeDataSource 同构）：──
                 // 防注册方 type 错配时的 primitives.remove(ImageryLayer/TerrainProvider)

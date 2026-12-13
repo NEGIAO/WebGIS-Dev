@@ -6,7 +6,9 @@
  */
 
 import WKT from 'ol/format/WKT';
-import { exportFeaturesAsKml } from '@common/layer-tree';
+import { findPresentationTarget, getPresentation, type StyleDocument } from '@common/portrayal';
+import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
+import { exportFeaturesAsStyledKml, exportFeaturesAsStyledKmz, type StyledExportFeature } from './styledKmlExport';
 import {
     FIXED_EXPORT_COLUMNS,
     collectAttributeColumns,
@@ -26,6 +28,42 @@ import {
 export function isVectorManagedLayer(layerData: any): boolean {
     const source = layerData?.layer?.getSource?.();
     return !!source && typeof source.getFeatures === 'function';
+}
+
+/**
+ * 功能：读取图层权威符号文档（portrayal 服务快照优先，回退图层记录）。
+ * 参数：layerData —— OL 托管图层记录。
+ * 返回：StyleDocument；无绑定且无记录返回 null（导出器按导入预设解析）。
+ */
+function resolveLayerPresentation(layerData: any): StyleDocument | null {
+    const target = findPresentationTarget(String(layerData?.id || ''), 'openlayers');
+    const snapshot = target ? getPresentation(target) : null;
+    if (snapshot?.document) return snapshot.document;
+    return (layerData?.presentation as StyleDocument) ?? null;
+}
+
+/**
+ * 功能：把 OL 要素归一为带样式导出器的输入（WGS-84 GeoJSON 几何 + featureId + 属性）。
+ * 参数：features —— OL 要素数组；layerData —— 图层记录（取名与兜底 id）。
+ * 返回：StyledExportFeature[]；无效几何跳过。
+ */
+function buildStyledExportFeatures(features: any[], layerData: any): StyledExportFeature[] {
+    const out: StyledExportFeature[] = [];
+    features.forEach((feature: any, index: number) => {
+        const geometry = toGeoJsonGeometry(feature?.getGeometry?.(), {
+            featureProjection: 'EPSG:3857',
+            dataProjection: 'EPSG:4326',
+            decimals: 6,
+        });
+        if (!geometry) return;
+        out.push({
+            id: getFeatureIdFromFeature(feature) || `f-${index + 1}`,
+            name: getFeatureNameForExport(feature, `${layerData.name || 'layer'}_${index + 1}`),
+            geometry,
+            properties: stripGeometryFromProperties(feature),
+        });
+    });
+    return out;
 }
 
 /**
@@ -62,40 +100,67 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
         }
 
         const rawFormat = String(payload.format || 'csv').toLowerCase();
-        const format = ['csv', 'txt', 'geojson', 'kml'].includes(rawFormat) ? rawFormat : 'csv';
+        const format = ['csv', 'txt', 'geojson', 'kml', 'kmz'].includes(rawFormat) ? rawFormat : 'csv';
         const currentCrs = String(layerData.metadata?.crs || 'wgs84').toLowerCase();
         const safeName = sanitizeExportFileName(layerData.name || 'layer');
         let content = '';
         let fileName = '';
         let mimeType = '';
 
-        if (format === 'kml') {
-            const kmlResult = exportFeaturesAsKml({
-                features,
-                layerId: layerData.id,
-                layerName: layerData.name || 'layer',
-                sourceCrs: currentCrs,
-                featureProjection: 'EPSG:3857',
-                dataProjection: 'EPSG:4326',
-                decimals: 6,
-                triggerDownload: true,
-            });
-
-            if (!kmlResult.featureCount) {
+        if (format === 'kml' || format === 'kmz') {
+            // 带符号系统导出：标准 KML 样式（第三方可读）+ StyleDocument sidecar（本系统无损往返）；
+            // KMZ 另打包点符号 PNG。几何统一重投影到 WGS-84（KML 规范坐标系）。
+            const styledFeatures = buildStyledExportFeatures(features, layerData);
+            if (!styledFeatures.length) {
                 message.warning('图层中没有可导出的有效几何');
                 return;
             }
-            const fileSize = Number(kmlResult.sizeBytes) || 0;
+            const exportOptions = {
+                layerName: layerData.name || 'layer',
+                features: styledFeatures,
+                presentation: resolveLayerPresentation(layerData),
+                fileName: safeName,
+            };
 
-            if (fileSize > 2 * 1024 * 1024) {
-                message.warning(
-                    `导出文件较大：${formatBytes(fileSize)}，若浏览器卡顿可先筛选图层或减少要素后再导出`,
+            if (format === 'kml') {
+                const kmlResult = exportFeaturesAsStyledKml(exportOptions);
+                if (!kmlResult.featureCount) {
+                    message.warning('图层中没有可导出的有效几何');
+                    return;
+                }
+                const fileSize = Number(kmlResult.sizeBytes) || 0;
+                if (fileSize > 2 * 1024 * 1024) {
+                    message.warning(
+                        `导出文件较大：${formatBytes(fileSize)}，若浏览器卡顿可先筛选图层或减少要素后再导出`,
+                    );
+                }
+                message.success(
+                    `已导出 ${kmlResult.featureCount} 个要素（KML 含样式 / WGS84 / ${formatBytes(fileSize)}）`,
                 );
+                return;
             }
 
-            message.success(
-                `已导出 ${kmlResult.featureCount} 个要素（KML / ${currentCrs.toUpperCase()} / ${formatBytes(fileSize)}）`,
-            );
+            // KMZ 为异步打包（JSZip + 图标渲染），失败显式提示，不静默降级。
+            void exportFeaturesAsStyledKmz(exportOptions)
+                .then((kmzResult) => {
+                    if (!kmzResult.featureCount) {
+                        message.warning('图层中没有可导出的有效几何');
+                        return;
+                    }
+                    const fileSize = Number(kmzResult.sizeBytes) || 0;
+                    if (fileSize > 2 * 1024 * 1024) {
+                        message.warning(
+                            `导出文件较大：${formatBytes(fileSize)}，若浏览器卡顿可先筛选图层或减少要素后再导出`,
+                        );
+                    }
+                    message.success(
+                        `已导出 ${kmzResult.featureCount} 个要素（KMZ 含样式与 ${kmzResult.iconCount} 个图标 / WGS84 / ${formatBytes(fileSize)}）`,
+                    );
+                })
+                .catch((error: unknown) => {
+                    console.error('[layerExportService] KMZ 导出失败', error);
+                    message.error('KMZ 导出失败，请重试或改用 KML');
+                });
             return;
         }
 

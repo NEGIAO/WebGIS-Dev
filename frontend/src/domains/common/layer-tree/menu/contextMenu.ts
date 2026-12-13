@@ -33,15 +33,21 @@ const EXPORT_FORMAT_SPECS = [
     },
     {
         capability: 'canExportKML',
-        label: 'KML',
+        label: 'KML（含样式）',
         layerCommand: TOC_MENU_COMMANDS.EXPORT_KML,
         batchCommand: TOC_MENU_COMMANDS.BATCH_EXPORT_KML,
+    },
+    {
+        capability: 'canExportKMZ',
+        label: 'KMZ（含样式与图标）',
+        layerCommand: TOC_MENU_COMMANDS.EXPORT_KMZ,
+        batchCommand: TOC_MENU_COMMANDS.BATCH_EXPORT_KMZ,
     },
 ];
 
 /**
  * 构建「导出数据」子菜单的子项
- * @param {Object} capabilities 菜单能力对象（含 canExportCSV / canExportTXT / canExportGeoJSON / canExportKML）
+ * @param {Object} capabilities 菜单能力对象（含 canExportCSV / canExportTXT / canExportGeoJSON / canExportKML / canExportKMZ）
  * @param {boolean} [batch=false] true 取批量命令 key，false 取单图层命令 key
  * @returns {Array<{key: string, label: string}>} 当前可用格式的子项；全部不可用时返回空数组
  */
@@ -127,7 +133,7 @@ export function buildContextMenuItems({
                 label: `批量隐藏 (${batchTargetIds.length})`,
             });
 
-            // 导出：四种格式收进「导出数据」子菜单，避免主菜单被 4 个同质项占满
+            // 导出：五种格式收进「导出数据」子菜单，避免主菜单被同质项占满
             const batchExportChildren = buildExportSubmenuChildren(capabilities, true);
             if (batchExportChildren.length) {
                 batch.push({
@@ -202,7 +208,7 @@ export function buildContextMenuItems({
             edit.push({ key: TOC_MENU_COMMANDS.CONVERT_GCJ02_TO_WGS84, label: 'GCJ-02 =>WGS-84' });
         }
 
-        // 导出：四种格式收进「导出数据」子菜单（点击后展开），主菜单只留一项
+        // 导出：五种格式收进「导出数据」子菜单（点击后展开），主菜单只留一项
         const exportChildren = buildExportSubmenuChildren(capabilities);
         if (exportChildren.length) {
             edit.push({ divider: true, key: 'divider_export' });
