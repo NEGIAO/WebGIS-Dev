@@ -1,3 +1,4 @@
+import { ownImportBlob } from '../cesiumImportResources';
 import { parseNodataSpec } from '@common/data-import/rasterUtils';
 /**
  * geotiffLoader.js
@@ -126,7 +127,7 @@ export async function loadGeoTIFF({
             else reject(new Error('GeoTIFF 图像转换 Blob 失败'));
         });
     });
-    const blobUrl = URL.createObjectURL(blob);
+    const blobUrl = ownImportBlob(getViewer, URL.createObjectURL(blob));
 
     const rectangle = Cesium.Rectangle.fromDegrees(bbox.west, bbox.south, bbox.east, bbox.north);
 

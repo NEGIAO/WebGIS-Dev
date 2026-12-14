@@ -177,8 +177,14 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
 
     const recordCount = computed(() => records.value.length);
 
-    function getRecord(id: string): CesiumLayerRecord | null {
-        return records.value.find((item) => item.id === id) || null;
+    /**
+     * 按 id 取记录。元数据店内的 id 一律是字符串（`syncFromImport` 做了 `String()`），
+     * 而调用方可能持有数值 id（外部注册、历史数据），此处统一按字符串比较，
+     * 避免「明明已建档却查不到」被误判成未进入 TOC。
+     */
+    function getRecord(id: string | number): CesiumLayerRecord | null {
+        const key = String(id);
+        return records.value.find((item) => String(item.id) === key) || null;
     }
 
     /**
@@ -572,10 +578,10 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         records.value = [...records.value];
     }
 
-    /** 切换标注显隐（矢量类；无 label 的图层由 adapter 返回 false 并提示） */
+    /** 切换标注显隐；无要素的模型、栅格和地形由单锚点标注承载。 */
     function setLabelVisible(id: string, visible: boolean): boolean {
         const record = getRecord(id);
-        if (!record || !VECTOR_TYPES.has(record.type)) return false;
+        if (!record) return false;
         if (!adapter?.setLabelVisible) return false;
         if (adapter.setLabelVisible(id, !!visible) === false) return false;
         record.labelVisible = !!visible;
@@ -728,6 +734,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         requestAttributeTable,
         editFeature,
         registerAdapter,
+        hasAdapter: () => adapter !== null,
         unregisterAdapter,
     };
 });

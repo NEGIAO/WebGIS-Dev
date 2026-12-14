@@ -67,6 +67,7 @@ frontend/src/
 │   └── composables/
 │       ├── resolveOlViewForConversion.ts  # OL→Cesium 视图换算输入解析纯函数（启动未稳定时优先 URL 视图，零经纬度有效）
 │       ├── useAuthVerificationFlows.ts  # 注册/认证验证码与邮件确认倒计时状态机
+│       ├── useDataImportCoordinator.ts  # 外部导入 UI 装配：活动引擎寻址、等待统一结果与遮罩生命周期
 │       ├── useGoogleOneTapAuth.ts  # Google One Tap 鉴权初始化与 SDK 轮询加载
 │       ├── useHomeEngineSwitch.ts  # HomeView 2D/3D 引擎切换与 Agent 运行时状态适配器
 │       ├── useHomeLayerAndMapRouting.ts  # HomeView 图层操作桥接、底图与地图路由编排
@@ -89,6 +90,7 @@ frontend/src/
 │   └── fonts/
 │       └── noto-serif-sc-700.woff2  # 思源宋体 700 子集（122 字符，落地页标题用字；相对路径经 Vite 打包）
 ├── config/
+│   ├── appVersion.ts  # 本地构建版本基线与远端/缓存版本比较，防止旧缓存反向覆盖
 │   └── publicRuntime.ts  # 后端/瓦片代理基址单点派生（VITE_* → URL 拼接 helper，禁止硬编码域名）；另导出 dev-only 常量 DEV_ADMIN_HINT（import.meta.env.DEV 常量折叠，生产为 null）
 ├── constants/
 │   └── index.ts  # 路由与守卫
@@ -122,6 +124,7 @@ frontend/src/
 │   │   │   ├── compass/
 │   │   │   │   └── useCesiumCompass.ts  # 3D 风水罗盘（贴地 polygon 材质、点选定位、宫位拾取与数据源登记）
 │   │   │   ├── core/
+│   │   │   │   ├── billboardReuseFix.ts  # SDK Billboard 复用兼容：新实体分配时清除标签残留宽高/偏移
 │   │   │   │   ├── cesiumRuntime.ts  # Cesium 运行时加载（await ensureCesiumLoaded()）
 │   │   │   │   ├── useCesiumBootstrap.ts  # Cesium Viewer 创建、地形底图挂载与销毁生命周期
 │   │   │   │   ├── cesiumStorage.ts  # Cesium 状态持久化
@@ -129,6 +132,8 @@ frontend/src/
 │   │   │   │   ├── useCesiumInfoBoxTheme.ts  # InfoBox 主题化（向描述 iframe 注入白底深字样式，跟随 data-theme 切换）
 │   │   │   │   └── useCesiumNavigation.ts  # 导航控件集成（罗盘/缩放）
 │   │   │   ├── dataImport/
+│   │   │   │   ├── cesiumImportResources.ts  # 单数据集暂存注册表、SDK 资源作用域与迟到对象补偿，提交后执行相机辅助动作
+│   │   │   │   ├── cesiumImportHealth.ts  # 导入图层公开加载事件 → owner 健康聚合；删除/卸载注销订阅
 │   │   │   │   ├── dataSourceDisplay.ts  # 显隐/透明度类型适配器（统一图层管理·句柄侧）
 │   │   │   │   ├── display/  # 显隐/透明度拆出的实现分片
 │   │   │   │   │   └── vectorColorScaling.ts  # 矢量颜色缩放内核（快照/默认色/动态属性包装）
@@ -232,6 +237,7 @@ frontend/src/
 │   │   │   │   ├── cesiumEntityCompiler.ts  # Entity 表达编译器（派生描边与动态属性保护）
 │   │   │   │   ├── cesiumLabelLayout.ts  # 三维视口标签预算与屏幕避让
 │   │   │   │   ├── cesiumLabelStyle.ts  # LabelSpec → Cesium LabelGraphics 编译
+│   │   │   │   ├── cesiumLayerLabel.ts  # 无业务要素的模型/影像/在线服务单锚点标签，空间锚点与 owner 生命周期联动
 │   │   │   │   ├── cesiumMaterialPool.ts  # 静态材质模板有界池与独立克隆（避免透明度互相污染）
 │   │   │   │   ├── cesiumPortrayalGeometry.ts  # 三维标签锚点与多边形环提取
 │   │   │   │   ├── cesiumPresentationBridge.ts  # Cesium 数据源/绘制/路线统一表达端口桥接
@@ -450,6 +456,7 @@ frontend/src/
 │   │   │   ├── basemapRegistry.ts  # 双引擎底图选择规范化、旧路由兼容与历史年份分组
 │   │   │   ├── useWaybackCatalog.ts  # ESRI Wayback 动态历史影像目录（OL/Cesium 共用 composable，按需加载并映射为统一目录条目）
 │   │   │   ├── remoteServices.ts  # 在线服务注册表（WMS/WMTS/MVT/XYZ/ArcGIS 元数据 SSOT：多子层选择/顺序、逐层参数、渲染签名、TOC 动作与引擎定位 API）
+│   │   │   ├── remoteServiceImport.ts  # 在线源事务：引擎 staging、共享记录更新仲裁、原子提交与旧源补偿
 │   │   │   ├── remoteServiceNodeBuilder.ts  # 注册表记录 → TOC「在线服务」分组节点（folder + 多选子图层叶子；WMS/WMTS/ArcGIS 动态支持拖拽排序）
 │   │   │   ├── remoteServiceTocActions.ts  # rsvc: 前缀 TOC 动作分流器（显隐/子图层勾选/移除/引擎定位直调注册表）
 │   │   │   ├── arcgisAttributeQuery.ts  # ArcGIS REST 属性查询（/{layerId}/query 点查 + 多子层合并 + esri 类型映射）
@@ -624,6 +631,16 @@ frontend/src/
 │   │   │   ├── deferredGisAssets.ts  # 延迟 GIS 资源
 │   │   │   ├── deferredGisWarmupLauncher.ts  # GIS 预热启动
 │   │   │   ├── gisUploadPayload.ts  # GIS 载荷构建函数 SSOT（createUploadPayloadsFromFiles/Folder/Entries）
+│   │   │   ├── importIntake.ts  # 外部导入公共入口：活动场景路由与延迟获取纳入同一任务
+│   │   │   ├── useImportActivity.ts  # 现有上传区的最近任务/失败详情与运行期健康只读投影，释放订阅与取消等待任务
+│   │   │   ├── pipeline/  # 双引擎导入生命周期协议，不持有 SDK 对象或第二份图层元数据
+│   │   │   │   ├── types.ts  # 请求/结果/逐项上下文、提交回执、反馈与定址输入契约
+│   │   │   │   ├── service.ts  # 注册场景端口、任务编排、逐项终态、取消/期限、输入续传及有界摘要
+│   │   │   │   ├── resourceScope.ts  # 逆序幂等补偿与同步提交所有权转交，清理取消后的迟到分配
+│   │   │   │   ├── errors.ts  # HTTP/SDK/任意异常与 cause 归一化，凭证脱敏及受控退出分类
+│   │   │   │   ├── feedback.ts  # 单一终态消息出口、真实消费者回退、批次汇总与结构化失败优先
+│   │   │   │   ├── layerHealth.ts  # 场景/引擎/owner 健康聚合，修订替换隔离与监听注销
+│   │   │   │   └── index.ts  # 公共 pipeline API 与健康协议导出
 │   │   │   ├── index.ts  # 路由与守卫
 │   │   │   ├── loadJsZip.ts  # JSZip 动态加载
 │   │   │   ├── mapRuntimeDeps.ts  # OL 运行时依赖
@@ -998,6 +1015,7 @@ frontend/src/
 │       ├── constants/
 │       │   └── mapStyles.ts  # 地图样式常量
 │       ├── data-import/
+│       │   ├── importTransaction.ts  # OL 逐数据集查询/表达/场景/记录补偿与共享归档 Blob 引用计数
 │       │   ├── composables/
 │       │   │   └── useLayerDataImport.ts  # 导入主入口（串行闸门/格式分派/图层登记）
 │       │   ├── raster/
@@ -1068,6 +1086,7 @@ frontend/src/
 │       ├── services/
 │       │   ├── portrayal/  # OpenLayers 表达编译、托管图层绑定、项目编解码与模板实景预览
 │       │   │   ├── olDistrictStyle.ts  # 行政区缓存样式与缩放分桶（统一配方与短色值解析）
+│       │   │   ├── olLayerLabelOverlay.ts  # 栅格/在线源图层名伴随矢量层，与 owner 范围/显隐/透明度/移除联动
 │       │   │   ├── olPresentationBinding.ts  # OL 托管图层绑定统一表达端口
 │       │   │   ├── olPresentationCompiler.ts  # 中立符号/文本 → OL Canvas Style / WebGL FlatStyle 编译
 │       │   │   ├── olPresentationProject.ts  # OL 项目几何与表达快照编解码
@@ -1162,4 +1181,14 @@ frontend/src/
 
 `styleEditableTargets.test.ts` 另含双引擎枚举回归：`useLayerStore.styleEngine` / `setStyleEngine` 按当前视图（`is3DMode`←URL `view=`）过滤 `editableLayers`（2D 只列 2D、3D 只列 `cesium:` 前缀），并验证切换引擎时清理跨引擎残留的编辑目标与活动层。
 
-`frontend/tests/portrayal/`：`corePresentation.test.ts`（覆盖/规则/安全/图例）、`servicePresentation.test.ts`（事务/代次/预览/能力）、`olPresentation.test.ts`（真实OL编译/状态/属性缓存）、`cesiumPresentation.test.ts`（真实Entity动态来源/描边/高程/材质隔离）、`cesiumRegistry.test.ts`（测量所有权/稳定ID/完整项目CZML）、`projectAndEditor.test.ts`（几何/注记/稀疏表单）、`crossEngineAndAsyncEditor.test.ts`（跨引擎/异步切层/mixed）、`agentPresentation.test.ts`（AI命令全链）、`kmlPresentation.test.ts`（来源保真）、`kmlStyledExport.test.ts`（带样式导出/颜色AABBGGRR/sidecar无损往返/样式去重/Node降级）、`renderingRegressions.test.ts`（ENU/贴地/缓存/native动态）、`symbolTemplates.test.ts`（独立模板任务）、`performance.bench.ts`（固定1k/10k CPU基准，独立bench运行）。
+`frontend/tests/portrayal/`：`corePresentation.test.ts`（覆盖/规则/安全/图例）、`servicePresentation.test.ts`（事务/代次/预览/能力）、`olPresentation.test.ts`（真实OL编译/状态/属性缓存）、`cesiumPresentation.test.ts`（真实Entity动态来源/描边/高程/材质隔离）、`cesiumRegistry.test.ts`（测量所有权/稳定ID/完整项目CZML）、`projectAndEditor.test.ts`（几何/注记/稀疏表单）、`crossEngineAndAsyncEditor.test.ts`（跨引擎/异步切层/mixed）、`agentPresentation.test.ts`（AI命令全链）、`kmlPresentation.test.ts`（来源保真）、`kmlStyledExport.test.ts`（带样式导出/颜色AABBGGRR/sidecar无损往返/样式去重/Node降级）、`renderingRegressions.test.ts`（ENU/贴地/缓存/native动态）、`symbolTemplates.test.ts`（独立模板任务）、`defaultLabelsOff.test.ts`（新建图层标注默认关闭：模板不泄漏enabled/随机缺省关闭/显式开启与导入保持）、`performance.bench.ts`（固定1k/10k CPU基准，独立bench运行）。
+
+统一导入实现与验收辅助：`frontend/scripts/devProxyRules.ts` 定义后端完整路径段代理，保留 `/tileset` 静态资源；`frontend/scripts/importPipelineRule.ts` 为 UI/app 入口提供禁止直连 SDK loader 或写入数据源的 ESLint 规则。二者属于源码树之外的工具，分别由 `frontend/tests/config/devProxyRules.test.ts` 与 `frontend/tests/data-import/entryGuard.test.ts` 验证。
+
+统一导入回归：`frontend/tests/data-import/importPipeline.test.ts`（真实回执、逐项失败、提交与取消边界、迟到对象回收、定址输入、场景代次、有界摘要及脱敏）；`importFeedbackAndHealth.test.ts`（消息消费者回退、批次汇总、结构化错误优先、资源转交和健康跨场景隔离）；`gisIntake.test.ts`（活动引擎寻址与延迟获取）；`frontend/tests/ol/importPipeline.test.ts`（空 ID/未就绪、部分成功、归档资源引用与精确补偿）；`frontend/tests/cesium/importPipeline.test.ts`（样例 404、模型异步初始化、坐标续传、Blob/晚到资源和管理回执）；`frontend/tests/ogc/remoteImportPipeline.test.ts`（失败更新保留旧图层/元数据、双引擎 staging 与运行期事件注销）。
+
+搜索结果标注例外：`frontend/tests/ol/searchResultLabels.test.ts`（搜索命中落图默认开启标注的性能例外：presentation label.enabled/field 与 sourceType、autoLabel 断言，防止源头治理误伤）。
+
+建筑白模导入样式：`frontend/tests/cesium/buildingImportOpaque.test.ts`（含高度属性建筑的拉伸体恢复不透明实体样式：高度键识别、确定性随机不透明 fill/stroke、presentation 结构保留、普通面数据不波及）。
+
+落地页版本基线：`frontend/tests/config/appVersion.test.ts`（`config/appVersion.ts` 必须逐字等于构建期 `__APP_VERSION__`，杜绝第二份手写版本号；旧版本、同版本与非法候选均不得覆盖本地基线，只有更新的远端/Worker/缓存版本才被采用）。

@@ -5,9 +5,9 @@
  * 架构方案：Docs/Architecture/2026-08-22-clamp-to-ground-strategy.md
  *
  * ⚠️ 职责边界（能省则省）：
- *  - geojson/kml/kmz/shp 矢量：官方 DataSource.load 期 `clampToGround: true` 一步到位，
- *    GroundPrimitive 随地形切换自动跟随，本模块不参与；
- *  - CZML 无加载期选项 → 使用本模块的实体级 heightReference 贴地（这本身是官方 API）；
+ *  - geojson/kml/kmz/shp 平面和折线由 GroundPrimitive / GroundPolyline 自动跟随；
+ *  - 拉伸面必须同时声明两端的相对地形高度，不能只钳制其中一端；
+ *  - CZML 无加载期选项，使用本模块的实体级 heightReference 贴地；
  *  - glTF：Entity ModelGraphics 的 heightReference 官方机制承担（CLAMP_TO_GROUND /
  *    RELATIVE_TO_GROUND），见 dataImport/loaders/gltfLoader.js 的 loadGltfWithCoords；
  *  - 3D Tiles 地理配准修正走 tilesetLoader 的基底配准（另一类问题，非贴地）。
@@ -38,7 +38,8 @@ export function isTerrainEnabled(viewer: any, Cesium: any) {
  * @returns {*} 常量值；无法读取时 undefined
  */
 function getConstantValue(property: any) {
-    if (!property || typeof property.getValue !== 'function') return undefined;
+    if (property === undefined || property === null) return undefined;
+    if (typeof property.getValue !== 'function') return property;
     if (property.isConstant === false) return undefined;
     try {
         return property.getValue();
@@ -116,47 +117,53 @@ export function clampEntityToGround(Cesium: any, entity: any) {
         }
     }
 
-    // ---- 面：贴地需 perPositionHeight=false。数据自带海拔（perPositionHeight=true）跳过，
-    //      保留语义高度 ----
-    if (entity.polygon) {
-        const perPosH = getConstantValue(entity.polygon.perPositionHeight);
+    // ---- 面 / 柱廊 / 矩形 / 椭圆：使用官方高度参考（后三者没有 clampToGround 属性）----
+    for (const graphics of [entity.polygon, entity.corridor, entity.rectangle, entity.ellipse]) {
+        if (!graphics) continue;
+        // 不把动态高程改成固定地形偏移，也不拍平动态的逐点高度面。
+        if ([graphics.height, graphics.extrudedHeight, graphics.perPositionHeight]
+            .some((property) => property?.isConstant === false)) continue;
+        const extrusion = getConstantValue(graphics.extrudedHeight);
+        const isExtruded = typeof extrusion === 'number' && Number.isFinite(extrusion);
+        const perPosH = getConstantValue(graphics.perPositionHeight);
+        if (isExtruded) {
+            if (graphics === entity.polygon && perPosH !== false) {
+                graphics.perPositionHeight = false;
+                modified = true;
+            }
+            if (getConstantValue(graphics.height) === undefined) {
+                graphics.height = 0;
+                modified = true;
+            }
+            for (const key of ['heightReference', 'extrudedHeightReference']) {
+                const reference = getConstantValue(graphics[key]);
+                if (reference === undefined || reference === Cesium.HeightReference.NONE) {
+                    graphics[key] = Cesium.HeightReference.RELATIVE_TO_GROUND;
+                    modified = true;
+                }
+            }
+            continue;
+        }
         if (perPosH !== true) {
-            if (perPosH !== false) {
-                entity.polygon.perPositionHeight = false;
+            if (graphics === entity.polygon && perPosH !== false) {
+                graphics.perPositionHeight = false;
                 modified = true;
             }
-            const hr = getConstantValue(entity.polygon.heightReference);
+            const hr = getConstantValue(graphics.heightReference);
             if (hr === undefined || hr === Cesium.HeightReference.NONE) {
-                entity.polygon.heightReference = HR;
+                graphics.heightReference = HR;
+                modified = true;
+            }
+            // 无显式高度才会生成 GroundPrimitive，沿整片面随地形起伏。
+            if ((hr === undefined || hr === Cesium.HeightReference.NONE || hr === HR) &&
+                graphics.height !== undefined) {
+                graphics.height = undefined;
                 modified = true;
             }
         }
     }
 
-    // ---- 柱廊 / 矩形：clampToGround ----
-    if (entity.corridor) {
-        const clamped = getConstantValue(entity.corridor.clampToGround);
-        if (clamped !== true) {
-            entity.corridor.clampToGround = true;
-            modified = true;
-        }
-    }
-    if (entity.rectangle) {
-        const clamped = getConstantValue(entity.rectangle.clampToGround);
-        if (clamped !== true) {
-            entity.rectangle.clampToGround = true;
-            modified = true;
-        }
-    }
-
-    // ---- 椭圆 / 模型图形：贴地 ----
-    if (entity.ellipse) {
-        const hr = getConstantValue(entity.ellipse.heightReference);
-        if (hr === undefined || hr === Cesium.HeightReference.NONE) {
-            entity.ellipse.heightReference = HR;
-            modified = true;
-        }
-    }
+    // ---- 模型图形：贴地 ----
     if (entity.model) {
         const hr = getConstantValue(entity.model.heightReference);
         if (hr === undefined || hr === Cesium.HeightReference.NONE) {

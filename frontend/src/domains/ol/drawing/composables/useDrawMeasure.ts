@@ -353,8 +353,9 @@ export function createDrawMeasureFeature({
                         pointRadius: styleParams.radius,
                         ...(drawType === 'Point' ? { iconSize: Math.min(256, styleParams.radius * 2) } : {}),
                         lineDash: styleParams.strokeDashType === 'dashed' ? 'dash' : 'solid',
+                        label: { field: '' },
                     }, 'draw')
-                    : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: true, labelField: 'name' });
+                    : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: false, labelField: '' });
                 setDrawingFeatureMetadata(feature, drawType, styleParams);
                 feature.setStyle(null);
 

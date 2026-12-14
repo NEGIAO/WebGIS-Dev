@@ -19,6 +19,7 @@ import {
 } from '../useTdtBuildingFetch';
 import { estimateTxbTiles, TXB_DEFAULT_ZOOM, TXB_ZOOM_OPTIONS, useTencentBuildingFetch } from '../useTencentBuildingFetch';
 import { ALL_TDT_VECTOR_LAYERS, TDT_VECTOR_LAYER_META, tdtVectorLayerOptions } from '../parsers/tdtVectorLayers';
+import { importIntoActiveScene } from '../importIntake';
 
 const COMPLIANCE_CONFIRM_STORAGE_KEY = 'webgis_building_fetch_compliance_confirmed_v1';
 /** 临时凭证格式闸门：仅接受 24~64 位字母数字（高德 key / 天地图 tk 实测均为 32 位） */
@@ -343,13 +344,8 @@ export class Instance {
 				this.message.warning(this.t('shell.buildings.empty'));
 				return;
 			}
-			this.emit('upload-data', { resources: files });
-			this.message.success(
-				this.t('shell.buildings.vectorImported', {
-					layers: files.length,
-					count: this.result.value?.featureCount || 0,
-				})
-			);
+            await importIntoActiveScene({ resources: files, name: this.fileName.value, origin: 'building' },
+                this.activeEngine === 'cesium' ? 'cesium' : 'ol');
 			return;
 		}
 
@@ -367,8 +363,8 @@ export class Instance {
 		// 若硬编码 txb，高德抓取成功后 txb 为空 → 返回 null → 实际未入库。
 		const file = this.buildImportFile();
 		if (file) {
-			this.emit('upload-data', { resources: [file] });
-			this.message.success(this.t('shell.buildings.imported', { name: this.fileName.value }));
+            await importIntoActiveScene({ resources: [file], name: this.fileName.value, origin: 'building' },
+                this.activeEngine === 'cesium' ? 'cesium' : 'ol');
 		} else {
 			this.message.success(
 				this.t('shell.buildings.result', {

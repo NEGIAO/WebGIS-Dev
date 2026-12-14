@@ -1,3 +1,4 @@
+import { rollbackOlImportLayer } from '@ol/data-import/importTransaction';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import { Z_BAND } from '../zIndexBands';
@@ -100,10 +101,10 @@ export function useCreateManagedVectorLayer({
         sourceType,
         features,
         styleConfig,
-        autoLabel = true,
         labelVisible,
         metadata = null,
         fitView = false,
+        importContext,
     }: Record<string, any>) {
         if (!mapInstanceRef.value || !features?.length) return null;
 
@@ -127,7 +128,7 @@ export function useCreateManagedVectorLayer({
         // 3. 构建样式应用函数
         const managedLayerState = {
             name,
-            autoLabel: !!autoLabel,
+            autoLabel: true,
             labelVisible: initialLabelVisible,
             metadata: normalizedMetadata,
             styleConfig: normalizedStyle,
@@ -136,6 +137,7 @@ export function useCreateManagedVectorLayer({
             originalFeatureStyles: null as WeakMap<any, any> | null,
             presentation: typeof labelVisible === 'boolean' ? mergePresentation(baseDocument, { label: { enabled: labelVisible } }) : baseDocument,
             _portrayalMap: mapInstanceRef.value,
+            _disposeImportResources: () => { if (dataManagerId) dataManager?.removeLayer?.(dataManagerId); },
         };
 
         const id = createManagedLayerId();
@@ -239,7 +241,13 @@ export function useCreateManagedVectorLayer({
         // 7. 将图层添加到地图
         layer.set?.('managedLayerId', id);
         layer.set?.('sourceType', sourceType);
-        mapInstanceRef.value.addLayer(layer);
+        const ownerMap = mapInstanceRef.value;
+        let record: any;
+        let dataManagerId: any = null;
+        importContext?.defer(() => rollbackOlImportLayer(ownerMap, userDataLayers, id, [layer, labelLayer]));
+        importContext?.assertCurrent();
+        try {
+        ownerMap.addLayer(layer);
         if (labelLayer) {
             labelLayer.set?.('managedLayerId', id);
             labelLayer.set?.('sourceType', sourceType);
@@ -248,7 +256,6 @@ export function useCreateManagedVectorLayer({
         }
 
         // 同时更新 DataManager（数据与渲染分离架构）
-        let dataManagerId: any = null;
         if (dataManager) {
             dataManagerId = dataManager.addLayer({
                 name,
@@ -259,7 +266,7 @@ export function useCreateManagedVectorLayer({
             });
         }
 
-        const record = {
+        record = {
             id,
             name,
             type,
@@ -282,6 +289,7 @@ export function useCreateManagedVectorLayer({
             dataManagerId,
             presentation: managedLayerState.presentation,
             _portrayalMap: mapInstanceRef.value,
+            _disposeImportResources: () => { if (dataManagerId) dataManager?.removeLayer?.(dataManagerId); },
         };
         userDataLayers.push(record);
         const applyPresentation = createManagedLayerStyleFeature().applyManagedLayerStyle;
@@ -297,6 +305,7 @@ export function useCreateManagedVectorLayer({
         emitGraphicsOverview();
 
         // 9. 可选执行视图适配
+        try {
         if (fitView && mapInstanceRef.value) {
             const source = layer.getSource();
             const view = mapInstanceRef.value.getView?.();
@@ -308,7 +317,20 @@ export function useCreateManagedVectorLayer({
             }
         }
 
+        } catch (viewError) { importContext?.warning(viewError); }
         return id;
+        } catch (error) {
+            try {
+                rollbackOlImportLayer(ownerMap, userDataLayers, id, [layer, labelLayer]);
+                if (!record && dataManagerId) dataManager?.removeLayer?.(dataManagerId);
+                refreshUserLayerZIndex();
+                emitUserLayersChange();
+                emitGraphicsOverview();
+            } catch (cleanupError) {
+                throw new AggregateError([error, cleanupError], '图层注册失败，回滚发生异常', { cause: cleanupError });
+            }
+            throw error;
+        }
     }
 
     return {

@@ -80,6 +80,10 @@ export interface RemoteServiceRecord {
     queryable: boolean;
     visible: boolean;
     opacity: number;
+    /** 客户端名称标注；在线影像没有本地要素属性时用 TOC 名称兜底。 */
+    labelVisible?: boolean;
+    /** 子图层的独立标注意图，键为请求用的原始 Identifier。 */
+    sublayerLabelVisibilities?: Record<string, boolean>;
     /** 独立子层的局部透明度；最终透明度为服务透明度乘此值。 */
     sublayerOpacities?: Record<string, number>;
     /** WMS 初始 LAYERS 与 STYLES 的按名快照，不随 TOC 勾选、拖序或删除漂移。 */
@@ -325,7 +329,7 @@ function syncServiceQuerySource(record: RemoteServiceRecord): void {
  *
  * @returns 记录 id
  */
-export function registerRemoteService(payload: {
+export type RemoteServicePayload = {
     kind: 'wms' | 'arcgis' | 'xyz' | 'wmts' | 'vector-tile';
     url: string;
     endpoint: string;
@@ -351,7 +355,10 @@ export function registerRemoteService(payload: {
     geographicBbox?: [number, number, number, number];
     queryable: boolean;
     visible?: boolean;
-}): string {
+};
+
+/** 构造候选元数据，异步源准备期间不触碰已提交记录。 */
+export function prepareRemoteServiceRecord(payload: RemoteServicePayload): RemoteServiceRecord {
 
     const normalizedUrl = String(payload.url || '').trim();
 
@@ -366,7 +373,8 @@ export function registerRemoteService(payload: {
     if (!selectedIds.length && defaultAllKind && Array.isArray(payload.sublayers)) {
         selectedIds = payload.sublayers.map((item) => item.name);
     }
-    const existing = records.value.find((item) => item.url === normalizedUrl);
+    const source = records.value.find((item) => item.url === normalizedUrl);
+    const existing = source ? JSON.parse(JSON.stringify(source)) as RemoteServiceRecord : undefined;
 
     if (existing) {
         const previousWmsStyles = existing.kind === 'wms'
@@ -389,6 +397,9 @@ export function registerRemoteService(payload: {
         existing.sublayerOpacities = Object.fromEntries(
             Object.entries(existing.sublayerOpacities || {}).filter(([name]) => validNames.has(name)),
         );
+        existing.sublayerLabelVisibilities = Object.fromEntries(
+            Object.entries(existing.sublayerLabelVisibilities || {}).filter(([name]) => validNames.has(name)),
+        );
         if (existing.kind === 'wms') {
             const styles = payload.styles === undefined ? previousWmsStyles : snapshotWmsSublayerStyles(existing);
             existing.wmsSublayerStyles = Object.fromEntries(
@@ -397,9 +408,7 @@ export function registerRemoteService(payload: {
         } else {
             delete existing.wmsSublayerStyles;
         }
-        syncServiceQuerySource(existing);
-        persistCustomRemoteService(existing);
-        return existing.id;
+        return existing;
     }
 
     const record: RemoteServiceRecord = {
@@ -424,10 +433,49 @@ export function registerRemoteService(payload: {
         opacity: 1,
         createdAt: Date.now(),
     };
-    records.value = [...records.value, record].slice(-MAX_RECORDS);
-    syncServiceQuerySource(record);
-    persistCustomRemoteService(record);
+    return record;
+}
+
+/** 兼容同步元数据登记；外部导入应使用 importRemoteService 等待引擎准备。 */
+export function registerRemoteService(payload: RemoteServicePayload): string {
+    const record = prepareRemoteServiceRecord(payload);
+    commitRemoteServiceRecord(record);
     return record.id;
+}
+
+/**
+ * 原子发布候选记录；已有记录保留对象身份以兼容 TOC 操作引用。
+ *
+ * 保留身份只能用「删旧键 + 赋值」：`prepareRemoteServiceRecord` 在类型切换时会
+ * `delete` 掉不适用字段（如 WMS → XYZ 的 `wmsSublayerStyles`），而纯 `Object.assign`
+ * 不会移除既有键，会让已切换类型的记录继续携带上一类型的样式/选择残留。
+ */
+export function commitRemoteServiceRecord(record: RemoteServiceRecord): void {
+    const existing = records.value.find((item) => item.id === record.id);
+    if (existing) {
+        const target = existing as unknown as Record<string, unknown>;
+        const next = record as unknown as Record<string, unknown>;
+        for (const key of Object.keys(target)) if (!(key in next)) delete target[key];
+        Object.assign(existing, record);
+    }
+    else records.value = [...records.value, record].slice(-MAX_RECORDS);
+    syncServiceQuerySource(existing || record);
+    persistCustomRemoteService(existing || record);
+}
+
+/** 失败补偿不清空用户仍在编辑的自定义地址，也不触碰其他服务。 */
+export function rollbackRemoteServiceRecord(id: string, previous?: RemoteServiceRecord): void {
+    if (previous) {
+        const existing = records.value.find((record) => record.id === id);
+        if (existing) for (const key of Object.keys(existing)) delete (existing as unknown as Record<string, unknown>)[key];
+        commitRemoteServiceRecord(previous);
+    }
+    else {
+        const abandoned = records.value.find((record) => record.id === id);
+        if (abandoned) clearPersistedCustomRemoteService(abandoned.url);
+        records.value = records.value.filter((record) => record.id !== id);
+        unregisterQuerySource(`rsvc:${id}`);
+    }
 }
 
 /** 查询是否有在线服务记录接管当前持久化的自定义底图 URL。 */
@@ -460,6 +508,33 @@ export function setRemoteServiceOpacity(id: string, opacity: number): void {
     if (!target || !Number.isFinite(value)) return;
     target.opacity = Math.min(1, Math.max(0, value));
     persistCustomRemoteService(target);
+}
+
+/** 在线服务与子图层均保存独立标注开关，由双引擎 adapter 读取并绘制。 */
+export function setRemoteServiceLabelVisible(id: string, visible: boolean, subLayerName = ''): boolean {
+    const target = getRemoteService(id);
+    if (!target) return false;
+    if (subLayerName) {
+        if (!target.sublayers.some((item) => item.name === subLayerName)) return false;
+        target.sublayerLabelVisibilities = { ...target.sublayerLabelVisibilities, [subLayerName]: !!visible };
+    } else target.labelVisible = !!visible;
+    persistCustomRemoteService(target);
+    return true;
+}
+
+/** 只修改展示名，不改变请求地址、LAYERS 或子图层 Identifier。 */
+export function renameRemoteService(id: string, name: string, subLayerName = ''): boolean {
+    const target = getRemoteService(id);
+    const nextName = String(name || '').trim();
+    if (!target || !nextName) return false;
+    if (subLayerName) {
+        const sublayer = target.sublayers.find((item) => item.name === subLayerName);
+        if (!sublayer) return false;
+        sublayer.label = nextName;
+    } else target.title = nextName;
+    syncServiceQuerySource(target);
+    persistCustomRemoteService(target);
+    return true;
 }
 
 /** 读取子层局部透明度；缺省为 1，兼容没有该字段的旧记录。 */
@@ -538,6 +613,7 @@ export function removeRemoteServiceSublayer(id: string, layerName: string): void
     target.selectedIds = drop(effectiveSelectedIds(target));
     target.layerOrder = drop(target.layerOrder);
     if (target.sublayerOpacities) delete target.sublayerOpacities[layerName];
+    if (target.sublayerLabelVisibilities) delete target.sublayerLabelVisibilities[layerName];
     if (target.wmsSublayerStyles) delete target.wmsSublayerStyles[layerName];
     target.selectionTouched = true;
     syncWmtsSelectionMetadata(target);
@@ -596,6 +672,8 @@ export function useRemoteServices() {
         unregisterRemoteService,
         setRemoteServiceVisible,
         setRemoteServiceOpacity,
+        setRemoteServiceLabelVisible,
+        renameRemoteService,
         setRemoteServiceSublayerOpacity,
         setRemoteServiceSublayer,
         reorderRemoteServiceSublayers,
@@ -651,6 +729,8 @@ function persistCustomRemoteService(record: RemoteServiceRecord): void {
             maxLevel: record.maxLevel,
             visible: record.visible,
             opacity: record.opacity,
+            labelVisible: record.labelVisible,
+            sublayerLabelVisibilities: record.sublayerLabelVisibilities,
             queryable: record.queryable,
         }));
     } catch {
@@ -722,6 +802,11 @@ function restorePersistedCustomRemoteService(): void {
         // 刷新后统一在 TOC 隐藏，待用户主动点击显隐或移除（不沿用上次会话的 visible=true）
         restored.visible = false;
         restored.opacity = Number.isFinite(saved.opacity) ? Number(saved.opacity) : 1;
+        restored.labelVisible = saved.labelVisible === true;
+        restored.sublayerLabelVisibilities = Object.fromEntries(
+            Object.entries(saved.sublayerLabelVisibilities || {}).filter(([name, visible]) =>
+                typeof visible === 'boolean' && restored.sublayers.some((item) => item.name === name)),
+        ) as Record<string, boolean>;
         persistCustomRemoteService(restored);
     } catch {
         // 忽略无效存储，允许用户重新加载自定义图源。

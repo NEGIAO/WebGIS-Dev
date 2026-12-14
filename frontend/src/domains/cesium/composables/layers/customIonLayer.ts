@@ -478,6 +478,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
     }
 
     function handleCustomIonAssetSubmit({ assetId }: any) {
+        if (dataImport?.loadIonAsset) return dataImport.loadIonAsset(assetId);
         const normalized = String(assetId || '').trim();
         if (!normalized || !/^\d+$/.test(normalized)) {
             message.warning('请输入有效的 Cesium Ion Asset ID（纯数字）', { closable: true });
@@ -507,6 +508,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
      * Ion 类型不走此函数，由 handleCustomIonAssetSubmit 复用现有自动识别逻辑。
      */
     async function loadCustomUrl3DTiles(type: any, url: any) {
+        if (dataImport?.loadRemoteTileset) return dataImport.loadRemoteTileset(type, url);
         const viewer = getViewer?.();
         const Cesium = getCesium?.();
         if (!viewer?.scene || !Cesium) return;

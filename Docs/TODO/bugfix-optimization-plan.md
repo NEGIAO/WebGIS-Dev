@@ -11,6 +11,12 @@
 
 ## P0 — Bug 与回归风险（先做，1 个工作日内）
 
+### 2026-12-14 导入任务收尾旁发现：KML 导出 lint 欠账（已清零）
+
+- [x] `frontend/src/domains/common/layer-tree/actions/styledKmlExport.ts` 的 `sourceKey` / `packable` 初始赋值触发 ESLint `no-useless-assignment`：三条分支（`data:` / `blob:` / 烘焙渲染）都会给出键与载荷，空初值在每条路径上都被覆盖。改为**显式类型声明 + 提前返回**（`if (!rendered?.dataUrl) return { href: '' }`），同时去掉两处 `packable!` 非空断言，行为不变。
+- 结果：`npx eslint src`（含 warning）**0 error / 0 warning**，全仓 lint 已无欠账。
+- 导入 Pipeline 的 WebGL/大文件/触屏验收由[专项方案](2026-12-14-unified-data-import-pipeline-plan.md)与[全功能人工验收清单](2026-12-14-v3734-acceptance-test-plan.md)跟踪。
+
 ### P0-1 实机回归欠账（当日大改的验证闭环）⚠️ 最高优先
 - **问题**：三层配置/前端 env 归一/三维分析/统一图层管理均只过静态验证（沙盒无 vite/uvicorn）。
 - **清单**（合并版）：①启动日志 6 行「[配置]」摘要 + 旧 frontend/.env.local 自动清理；②admin 环境密钥徽章卡；
@@ -686,3 +692,28 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - 症状：`frontend/tests/portrayal/cesiumPresentation.test.ts` 的 "same layer id rebinding applies committed styles to the replacement source and releases old parts" 在全量与单跑中均稳定失败——期望 `Color.GREEN.withAlpha(0.5)`，实得 alpha `0.12`（默认填充不透明度），即替换数据源后已提交 `StyleDocument` 未落到新 source 的 polygon material。
 - 归属：`cesiumPresentationBridge.ts` 与该测试均为 V3.7.33 暂存新增；V3.7.34「编辑目标枚举」任务未触碰二者，属既有问题，按 Force_command §2.5 记录而不顺手修改。
 - 建议排查入口：`createCesiumPresentationBridge().sync()` 在 `findImport()` 返回新实体集合时是否把 `record.presentation` 重新编译到替换后的实体（新 source 的默认样式覆盖了已提交文档）。修复需配回归并保持旧的 parts 释放语义。
+- **2026-12-14 复核更新**：该用例在当前工作区已通过（`npx vitest run tests/portrayal/cesiumPresentation.test.ts -t "same layer id rebinding"` → 1 passed），全量 67 文件 545 项亦全绿；本条保留为历史记录，无需再开独立任务。
+
+### 2026-12-14 V3.7.34 暂存区审查侧发现（同批已全部收口）
+
+- [x] `useLayerControlHandlers.loadCustomMap` 曾只保留 `success` / `message` / `layerId` / `result`，丢弃 `loadCustomMapInternal` 算出的 `kind` / `detail` / `url`。已用对象持有探测结果并在返回时还原三元组（失败路径回退为请求 URL），恢复重构前的返回契约；`switchResult.customLoadResult` 的消费方重新可按识别类型分支。
+- [x] `remoteServiceImport.executeRemoteServiceImport` 的 `published` 守卫实为**必要**补偿而非冗余：其窗口严格位于「场景已 `publish()`」与「`context.commit` 交出所有权」之间，该区间唯一可抛点是 `commit` 自身校验，此时记录已写入注册表必须回滚。已重命名为 `recordPublished` 并就地写明分界语义，避免后续误删。
+- [x] 版本号比对与 README 解析的前缀大小写口径已对齐（`^v?…$i`）；`useLandingGithubAndVersion.parseVersionFromReadme` 仍接受两段式 `V3.7` 并归一化为 `V3.7.0`——若未来允许两段式正式版本，需同步 `CheckVersionConsistency.py` 的三段式正则（当前不构成缺陷）。
+- [x] 共享资源空态文案目录名错字：`zh-CN` / `en-US` 均写 `public/ShareDate`，实际目录为 `public/ShareData`。两处文案已更正。
+- [x] 既有 `cesiumPresentation.test.ts` 同 id 重绑定用例已在当前工作区通过（全量 68 文件 551 项全绿），上文条目仅作历史记录。
+
+### 2026-12-14 首轮人工验收缺陷（同日已全部修复）
+
+| 编号 | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| ✅ B-1 | 武汉建筑样例失败只提示「导入失败，请重试或检查数据」 | 远端 `3dtiles.negiao.cc.cd/baimo/tileset.json` 实测 **403**，Cesium 抛出的错误无 message，归一化后退化为通用文案；且该样例 `rootJsonUrl` 误指本地不存在的路径 | 样例加载统一带出「名称 + 地址 + 状态码」；`rootJsonUrl` 改真实远端；`normalizeImportError` 兜底串拼接错误类型/错误码/资源地址 |
+| ✅ B-2 | 美国摄影测量报成功但相机掉到 z≈11.62 m 黑屏 | `destination: boundingSphere.center` 把相机放进模型中心 | 改用 `flyTo(tileset, { offset: HeadingPitchRange(0,-45°, max(1, radius×2.5)) })` |
+| ✅ B-3 | 镇远节点显示为「腾讯建筑高度」 | `loadSampleTileset` 记录名沿用历史遗留常量 | 更正为「镇远古城」 |
+| ✅ D2 | 5 轮往返 3D 高度在 714.96 / 1244.69 间跳 | 尺度校正 `curH × (targetG/measured)` 为乘性反馈环，逐轮放大残差 | 先置相机于解析高度→在该高度测量→以解析高度求解校正值，结果变为纯函数 |
+| ✅ C1 | 成功提示弹两次、导入记录两条 | 同地址被按钮/回车/事件回流重复提交，各自新建任务 | 按「地址+样式地址+图层名」签名去重（进行中复用 Promise，1.5 s 内复用成功结果，失败不缓存） |
+| ✅ C5 | 不可用地址未拒绝，TOC 多出坏节点 | 只做格式识别，无端点可达性校验 | 提交前探测首个瓦片 URL；**仅网络层失败拒绝**，HTTP 响应与超时放行 |
+| ✅ J5 | 刷新后导入/绘制图层不恢复 | **非缺陷**：用户图层与绘制成果从未持久化 | 已修正验收方案 J5 的预期描述 |
+| ✅ B-4 | 系统自产 GeoJSON（`HENU_超分重建后-边框.geojson`）回导 3D 报「三维图层尚未进入可管理的 TOC」 | 该判据把「记录可查」与「adapter 已装配」合并成同一句文案，无法区分原因；且 `getRecord` 用 `===` 直接比较 id，店内 id 恒为字符串、调用方可能持数值 | `getRecord` 统一 `String(id)` 比较；校验器拆成 `ENGINE_NOT_READY`（可重试）与 `REGISTER_FAILED`（带记录名/id/店内条数）；`registrationValidator` 允许返回 Promise 并在 `importItem` 中 `await`，让出一个微任务吸收 adapter 装配时序；新增 `tocRegistrationContract` 3 项回归 |
+| ✅ WMTS retry | 取消后相同 WMTS 地址重试一直等待 | 能力文档的未完成 Promise 被缓存且请求未关联任务 signal | 仅缓存成功解析文档；请求使用本任务 signal，取消项不进入缓存 |
+| ✅ WMS metadata | Capabilities/CORS 失败时仍返回导入成功 | `ensureWmsServiceInfo` 返回 null 后静默跳过注册，尾部仍接受 WMS 类型 | 空元数据在任何切换前转成结构化失败，保留旧服务 |
+| ✅ 3D switch | 3D 未完成导入在切回 2D 后仍向隐藏场景提交 | `v-show` 保留组件且任务只校验是否卸载 | 隐藏时注销 Cesium 导入端口以中止在途任务，显示时恢复注册 |

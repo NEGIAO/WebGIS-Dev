@@ -11,6 +11,10 @@
  */
 
 import { watch } from 'vue';
+import { registerRemoteServiceImportPort, type StagedRemoteService } from '@common/basemap/remoteServiceImport';
+import { executeImport, registerLayerHealth, normalizeImportError, type ImportContext } from '@common/data-import/pipeline';
+import type { LayerHealthHandle } from '@common/data-import/pipeline/layerHealth';
+import type { RemoteServiceRecord } from '@common/basemap/remoteServices';
 // ⚠️ 必须用子路径导入，禁止 `import { XYZ } from 'ol/source'`。
 // `ol/source` 是桶入口：生产构建能 tree-shake，但 **dev 下 Vite 会把整个 ol/source
 // 预打包成一个 deps 文件**，其中包含 `ol/source/GeoTIFF` → 进而静态引入 geotiff(~309 kB)。
@@ -22,6 +26,10 @@ import WMTSCapabilities from 'ol/format/WMTSCapabilities';
 import TileLayer from 'ol/layer/Tile';
 import { transformExtent } from 'ol/proj';
 import VectorTileLayer from 'ol/layer/VectorTile';
+import { createStyleDocument, mergePresentation, refreshPresentation } from '@common/portrayal';
+import { createOlLayerLabelOverlay } from './portrayal/olLayerLabelOverlay';
+import { createManagedLayerStyleFeature } from '@ol/layer/style/useManagedLayerStyle';
+import { bindOlPresentation } from './portrayal/olPresentationBinding';
 import {
     useRemoteServices,
     computeLayersParam,
@@ -34,6 +42,7 @@ import {
     visualOrderedSublayerIds,
     registerRsvcEngineApi,
     unregisterRsvcEngineApi,
+    setRemoteServiceLabelVisible,
 } from '@common/basemap/remoteServices';
 import { detectTileYScheme } from '@common/basemap/xyzWmtsCapabilities';
 import { buildArcgisExportTemplate, renderArcgisTileUrl } from '@common/basemap/wmsService';
@@ -49,7 +58,7 @@ import { Z_BAND } from '@ol/layer/zIndexBands';
 
 const REMOTE_CAPACITY = 50; // 在线服务子带容量上限（100~149），见 zIndexBands 注释
 
-// WMTS Capabilities 进程内缓存：capsUrl → Promise<解析后文档>（渲染期拉取，不入持久化）
+// WMTS Capabilities 只缓存成功解析的文档；进行中的请求属于各自任务，取消不能污染重试。
 const wmtsCapsCache = new Map();
 const wmtsPending = new Set(); // `${recordId}:${signature}` 防重复异步建源
 
@@ -121,26 +130,28 @@ function buildSourceForRecord(record: any) {
 
 const wmtsParser = new WMTSCapabilities();
 
-/** 拉取并解析 WMTS Capabilities（进程内缓存，同地址并发共享同一 Promise） */
-function fetchWmtsDoc(record: any) {
+/** 拉取并解析 WMTS Capabilities；每个导入独立响应取消，缓存仅保存成功文档。 */
+async function fetchWmtsDoc(record: any, signal?: AbortSignal) {
     const base = stripTrailingSlash(record.endpoint || record.url);
     const version = String(record.version || '1.0.0');
     const capsUrl = `${base}?SERVICE=WMTS&VERSION=${version}&REQUEST=GetCapabilities`;
-    if (!wmtsCapsCache.has(capsUrl)) {
-        wmtsCapsCache.set(
-            capsUrl,
-            fetch(capsUrl)
-                .then(async (res) => {
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    return wmtsParser.read(await res.text());
-                })
-                .catch((error) => {
-                    wmtsCapsCache.delete(capsUrl); // 失败不缓存，允许重试
-                    throw error;
-                }),
-        );
+    if (wmtsCapsCache.has(capsUrl)) return wmtsCapsCache.get(capsUrl);
+    const request = new AbortController();
+    const abortFromTask = () => request.abort(signal?.reason);
+    if (signal?.aborted) abortFromTask();
+    else signal?.addEventListener('abort', abortFromTask, { once: true });
+    const timeout = setTimeout(() => request.abort(new DOMException('WMTS Capabilities 请求超时', 'TimeoutError')), 10000);
+    try {
+        const response = await fetch(capsUrl, { signal: request.signal });
+        if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, url: capsUrl });
+        const document = wmtsParser.read(await response.text());
+        if (signal?.aborted) throw signal.reason ?? new DOMException('WMTS 请求已取消', 'AbortError');
+        wmtsCapsCache.set(capsUrl, document);
+        return document;
+    } finally {
+        clearTimeout(timeout);
+        signal?.removeEventListener('abort', abortFromTask);
     }
-    return wmtsCapsCache.get(capsUrl);
 }
 
 /**
@@ -148,8 +159,8 @@ function fetchWmtsDoc(record: any) {
  * 校验矩阵集投影与视图投影匹配（非匹配则沿 3857 系候选链回退）。
  * @returns {Promise<ol.source.WMTS>}
  */
-async function buildWmtsSourceAsync(record: any, map: any) {
-    const doc = await fetchWmtsDoc(record);
+async function buildWmtsSourceAsync(record: any, map: any, signal?: AbortSignal) {
+    const doc = await fetchWmtsDoc(record, signal);
     const viewProj = map.getView()?.getProjection();
     const candidates = [record.matrixSet, 'EPSG:3857', 'urn:ogc:def:crs:EPSG::3857', 'GoogleMapsCompatible']
         .filter(Boolean);
@@ -189,6 +200,187 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
     const store = useRemoteServices();
     const layerMap = new Map(); // recordId → ol Layer
     const signatureMap = new Map(); // recordId → renderSignature
+    const labels = new Map<string, any>();
+    const applyLabelStyle = createManagedLayerStyleFeature().applyManagedLayerStyle;
+
+    /** 服务属性不可枚举时，在声明范围中心显示服务或子图层名称。 */
+    const health = new Map<string, LayerHealthHandle>();
+    const healthEntries = new Map<string, any>();
+
+    /** 每个服务修订只发一次流式失败提醒，移除图层即解除监听。 */
+    function bindHealth(record: RemoteServiceRecord, entry: any): void {
+        if (healthEntries.get(record.id) === entry) return;
+        const layers: any[] = Array.isArray(entry) ? entry : [entry];
+        const removers: Array<() => void> = [];
+        const handle = registerLayerHealth({ ownerId: `ol:rsvc:${record.id}`, sceneId: 'ol-main', engine: 'ol',
+            sourceRevision: renderSignature(record), displayName: record.title,
+            dispose: () => removers.splice(0).forEach((remove) => remove()) });
+        for (const layer of layers.filter(Boolean)) {
+            const source = layer.getSource?.();
+            const onError = () => handle.report({ code: 'TILE_LOAD_FAILED', message: '瓦片请求失败，请检查数据源', resource: record.url });
+            source?.on?.('tileloaderror', onError);
+            source?.on?.('imageloaderror', onError);
+            removers.push(() => { source?.un?.('tileloaderror', onError); source?.un?.('imageloaderror', onError); });
+        }
+        health.set(record.id, handle);
+        healthEntries.set(record.id, entry);
+    }
+
+    /** 释放暂存或旧句柄，不改动当前已交换的服务索引。 */
+    function destroyLayers(map: any, entry: any): void {
+        for (const layer of (Array.isArray(entry) ? entry : [entry]).filter(Boolean)) {
+            abortTileSourceRequests(layer.getSource?.());
+            map?.removeLayer(layer);
+            layer.dispose?.();
+        }
+    }
+
+    /** 完整等待WMTS/MVT源与样式；成功前旧图层继续提供渲染。 */
+    async function stageRemoteService(record: RemoteServiceRecord, context: ImportContext): Promise<StagedRemoteService> {
+        const map = mapInstanceRef?.value;
+        if (!map) throw Object.assign(new Error('二维地图尚未就绪'), { code: 'ENGINE_NOT_READY' });
+        const staged: any[] = [];
+        let published = false;
+        let finished = false;
+        const previous = layerMap.get(record.id);
+        const previousSignature = signatureMap.get(record.id);
+        const ensureCurrent = () => { context.assertCurrent(); if (mapInstanceRef.value !== map) throw Object.assign(new Error('地图已切换'), { code: 'SCENE_CHANGED' }); };
+        const rollback = () => {
+            if (finished) return;
+            if (published && layerMap.get(record.id) === staged) {
+                if (previous) layerMap.set(record.id, previous); else layerMap.delete(record.id);
+                if (previousSignature) signatureMap.set(record.id, previousSignature); else signatureMap.delete(record.id);
+            }
+            destroyLayers(map, staged);
+            finished = true;
+        };
+        context.defer(rollback);
+        if (hasRenderableRemoteServiceContent(record)) {
+            if (record.kind === 'vector-tile') {
+                const layer = new VectorTileLayer({ visible: record.visible !== false, opacity: record.opacity, declutter: true });
+                staged.push(layer);
+                const tileUrl = await resolveVectorTileUrl(record.endpoint || record.url);
+                ensureCurrent();
+                layer.setSource(createVectorTileSourceFromUrl(tileUrl));
+                if (record.styleUrl) {
+                    const response = await fetch(record.styleUrl, { signal: context.signal });
+                    if (!response.ok) throw Object.assign(new Error(`样式请求失败 HTTP ${response.status}`), { status: response.status, url: record.styleUrl });
+                    const style = await response.json();
+                    const { applyStyle } = await import('ol-mapbox-style');
+                    ensureCurrent();
+                    await applyStyle(layer, style, { updateSource: false, styleUrl: record.styleUrl });
+                    ensureCurrent();
+                    const allowed = new Set(effectiveSelectedIds(record));
+                    const baseStyle = layer.getStyle();
+                    if (typeof baseStyle === 'function' && record.sublayers.length) layer.setStyle((feature: any, resolution: number) => {
+                        const sourceLayer = feature.get?.('layer');
+                        return allowed.size && (sourceLayer == null || allowed.has(String(sourceLayer))) ? baseStyle(feature, resolution) : undefined;
+                    });
+                }
+            } else {
+                const ids = usesPerSublayerRequests(record) ? visualOrderedSublayerIds(record) : [''];
+                for (const id of ids) {
+                    const subRecord = id ? remoteServiceRecordForSublayer(record, id) : record;
+                    const source = record.kind === 'wmts' ? await buildWmtsSourceAsync(subRecord, map, context.signal)
+                        : record.kind === 'arcgis' && id ? buildArcgisSublayerSource(record, id) : buildSourceForRecord(subRecord);
+                    context.defer(() => source.dispose?.());
+                    ensureCurrent();
+                    const layer = new TileLayer({ source, visible: record.visible !== false,
+                        opacity: id ? effectiveRemoteSublayerOpacity(record, id) : record.opacity,
+                        properties: { remoteServiceId: record.id, ...(id ? { rsvcSublayerId: id } : {}) } });
+                    staged.push(layer);
+                }
+            }
+        }
+        ensureCurrent();
+        return {
+            publish() {
+                ensureCurrent();
+                published = true;
+                layerMap.set(record.id, staged);
+                signatureMap.set(record.id, renderSignature(record));
+                for (const layer of staged) map.addLayer(layer);
+            },
+            rollback,
+            finalize() {
+                if (finished) return;
+                finished = true;
+                try { if (previous) destroyLayers(map, previous); }
+                finally { bindHealth(record, staged); }
+            },
+        };
+    }
+    const pendingRebuilds = new Map<string, string>();
+    /** 被动恢复和TOC重建也复用准备事务，避免旧图层先被销毁。 */
+    function rebuildAsync(record: RemoteServiceRecord): void {
+        const signature = renderSignature(record);
+        if (pendingRebuilds.get(record.id) === signature) return;
+        pendingRebuilds.set(record.id, signature);
+        if (!health.has(record.id)) bindHealth(record, []);
+        const map = mapInstanceRef.value;
+        void executeImport({ engine: 'ol', sceneId: 'ol-main', source: { kind: 'remote-rebuild' }, displayName: record.title,
+            feedback: { kind: 'inline', consume: (result) => {
+                if (result.status === 'failed') for (const diagnostic of result.diagnostics.filter((entry) => entry.severity === 'error'))
+                    health.get(record.id)?.report({ ...diagnostic, severity: 'error', resource: record.url });
+                return true;
+            } },
+            isCurrent: () => mapInstanceRef.value === map && !!store.getRemoteService(record.id)
+                && renderSignature(store.getRemoteService(record.id)!) === signature && hasRenderableRemoteServiceContent(store.getRemoteService(record.id)!) }, async (context) => {
+                const staged = await stageRemoteService(record, context);
+                context.assertCurrent(); staged.publish();
+                context.commit({ engine: 'ol', sceneId: 'ol-main', layerId: `rsvc:${record.id}`, tocNodeId: `rsvc:${record.id}` });
+                staged.finalize();
+            }).finally(() => { if (pendingRebuilds.get(record.id) === signature) pendingRebuilds.delete(record.id); });
+    }
+    const unregisterImportPort = registerRemoteServiceImportPort({ engine: 'ol', stage: stageRemoteService });
+
+    function reconcileLabels(records: any[]): void {
+        const map = mapInstanceRef?.value;
+        if (!map) return;
+        const alive = new Set<string>();
+        for (const record of records) {
+            const candidates = [{ key: '', name: record.title || record.layerLabel },
+                ...(record.sublayers || []).map((sub: any) => ({ key: String(sub.name), name: sub.label || sub.title || sub.name }))];
+            for (const candidate of candidates) {
+                const id = `rsvc:${record.id}${candidate.key ? `:L:${encodeURIComponent(candidate.key)}` : ''}`;
+                const visible = candidate.key ? record.sublayerLabelVisibilities?.[candidate.key] : record.labelVisible;
+                alive.add(id);
+                let item = labels.get(id);
+                if (!item) {
+                    item = { id, name: candidate.name, layer: {}, _labelOnlyOverlay: true, autoLabel: true, labelVisible: false,
+                        presentation: createStyleDocument({ label: { enabled: false } }), _portrayalMap: map };
+                    labels.set(id, item);
+                    const owned = item;
+                    bindOlPresentation(item, () => labels.has(id), (target) => {
+                        if (target.presentation?.label?.enabled && !target.labelLayer) createOlLayerLabelOverlay(target, map);
+                        applyLabelStyle(target);
+                    }, () => setRemoteServiceLabelVisible(record.id, owned.labelVisible === true, candidate.key));
+                }
+                item.name = String(candidate.name || record.id);
+                item.visible = hasRenderableRemoteServiceContent(record) && (!candidate.key || effectiveSelectedIds(record).includes(candidate.key));
+                const metadataChanged = item.presentation.label.enabled !== (visible === true);
+                item.presentation = mergePresentation(item.presentation, { label: { enabled: visible === true } });
+                item.metadata = { sourceExtent: record.geographicBbox, sourceProjection: 'EPSG:4326' };
+                if (visible !== true) {
+                    if (item.labelLayer) map.removeLayer(item.labelLayer);
+                    item.labelLayer = undefined;
+                    item._labelAnchorSource = undefined;
+                    item._updateLabelAnchor = undefined;
+                    if (metadataChanged) refreshPresentation({ sceneId: 'ol-main', engine: 'openlayers', layerId: id }, item.presentation);
+                    continue;
+                }
+                if (!item.labelLayer) createOlLayerLabelOverlay(item, map);
+                item.labelLayer.setOpacity(candidate.key ? effectiveRemoteSublayerOpacity(record, candidate.key) : record.opacity ?? 1);
+                applyLabelStyle(item);
+                if (metadataChanged) refreshPresentation({ sceneId: 'ol-main', engine: 'openlayers', layerId: id }, item.presentation);
+            }
+        }
+        for (const [id, item] of labels) if (!alive.has(id)) {
+            item._disposePresentation?.();
+            if (item.labelLayer) map.removeLayer(item.labelLayer);
+            labels.delete(id);
+        }
+    }
 
     /** WMTS 异步建源调度：按服务签名 + Identifier 去重，迟到结果不得挂到已卸载图层 */
     function scheduleWmtsSource(record: any, sourceKey: string, layer: any, ownerSignature = sourceKey) {
@@ -202,11 +394,16 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                 const layerIsAlive = entry === layer || (Array.isArray(entry) && entry.includes(layer));
                 if (layerIsAlive && signatureMap.get(record.id) === ownerSignature) {
                     layer.setSource(source);
+                    healthEntries.delete(record.id);
+                    bindHealth(record, entry);
                 } else {
                     abortTileSourceRequests(source);
                 }
             })
-            .catch((error) => console.warn('[RemoteServices] WMTS 源构建失败:', error))
+            .catch((error) => {
+                const handle = health.get(record.id);
+                handle?.report({ ...normalizeImportError(error), severity: 'error', resource: record.url });
+            })
             .finally(() => wmtsPending.delete(key));
     }
 
@@ -283,7 +480,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                     return baseStyle(feature, resolution);
                 });
             })
-            .catch((error) => console.warn('[RemoteServices] MVT 瓦片/样式加载失败:', error));
+            .catch((error) => health.get(record.id)?.report({ ...normalizeImportError(error), severity: 'error', resource: record.url }));
         return layer;
     }
 
@@ -312,6 +509,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         });
         layerMap.delete(recordId);
         signatureMap.delete(recordId);
+        health.get(recordId)?.dispose(); health.delete(recordId); healthEntries.delete(recordId);
     }
 
     /**
@@ -331,11 +529,14 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
             return;
         }
 
-        // 渲染要素变化（如子图层勾选组合改变）→ 整组重建并清理旧请求
-        if (entry && signatureMap.get(record.id) !== signature) {
-            disposeEntry(record.id, entry);
-            entry = undefined;
+        if ((!entry || signatureMap.get(record.id) !== signature) && (record.kind === 'wmts' || record.kind === 'vector-tile')) {
+            rebuildAsync(record);
+            return;
         }
+        // 同步source也先完整构造再交换；构造异常保持旧句柄。
+        const previous = entry && signatureMap.get(record.id) !== signature ? entry : undefined;
+        if (previous) entry = undefined;
+        const completeSwap = () => { if (previous) destroyLayers(map, previous); };
 
         if (!entry) {
             // WMS / ArcGIS 动态 / WMTS：每个勾选子图层独立请求 + 独立 zIndex
@@ -356,6 +557,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                 layers.forEach((layer) => map.addLayer(layer));
                 layerMap.set(record.id, layers);
                 signatureMap.set(record.id, signature);
+                completeSwap();
                 if (record.kind === 'wmts') {
                     layers.forEach((layer, visualIndex) => {
                         scheduleWmtsSource(
@@ -379,6 +581,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                 map.addLayer(layer);
                 layerMap.set(record.id, layer);
                 signatureMap.set(record.id, signature);
+                completeSwap();
                 scheduleWmtsSource(record, signature, layer);
                 return;
             }
@@ -389,13 +592,15 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                 map.addLayer(layer);
                 layerMap.set(record.id, layer);
                 signatureMap.set(record.id, signature);
+                completeSwap();
                 return;
             }
             let source;
             try {
                 source = buildSourceForRecord(record);
             } catch (error) {
-                console.warn('[RemoteServices] source 构建失败:', error);
+                if (!health.has(record.id)) bindHealth(record, previous || []);
+                health.get(record.id)?.report({ ...normalizeImportError(error), severity: 'error', resource: record.url });
                 return;
             }
             const layer = new TileLayer({
@@ -408,6 +613,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
             map.addLayer(layer);
             layerMap.set(record.id, layer);
             signatureMap.set(record.id, signature);
+            completeSwap();
             return;
         }
 
@@ -435,7 +641,14 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         for (const [id, entry] of layerMap) {
             if (!aliveIds.has(id)) disposeEntry(id, entry);
         }
-        records.forEach((record: any, index: number) => syncRecord(record, index, records.length));
+        records.forEach((record: any, index: number) => {
+            try {
+                syncRecord(record, index, records.length);
+                const entry = layerMap.get(record.id);
+                if (entry) bindHealth(record, entry);
+            } catch (error) { health.get(record.id)?.report({ ...normalizeImportError(error), severity: 'error', resource: record.url }); }
+        });
+        reconcileLabels(records);
     }
 
     // 双 watch 生命周期：地图就绪补挂 + 注册表记录同步，dispose 时一并停止
@@ -477,11 +690,18 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
             });
             stopWatches.length = 0;
             unregisterRsvcEngineApi('ol');
+            unregisterImportPort();
+            health.forEach((handle) => handle.dispose()); health.clear(); healthEntries.clear();
             const map = mapInstanceRef?.value;
             if (!map) return;
             for (const [id, entry] of layerMap) disposeEntry(id, entry);
             layerMap.clear();
             signatureMap.clear();
+            for (const item of labels.values()) {
+                item._disposePresentation?.();
+                if (item.labelLayer) map.removeLayer(item.labelLayer);
+            }
+            labels.clear();
         },
     };
 

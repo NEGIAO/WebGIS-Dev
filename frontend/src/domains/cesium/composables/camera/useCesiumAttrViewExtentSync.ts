@@ -14,7 +14,7 @@
  * - 视域不可解（相机望向天空、地球不在视锥内）与跨反经线（west > east，
  *   min/max 区间相交语义失效）时写回 null——表格侧回退「范围不可用」提示，
  *   诚实降级优于给出错误的筛选结果；
- * - stop() 解绑监听并写回 null；切回 2D 后由 OL 容器初始化/moveend 重新喂入。
+ * - stop() 解绑监听并写回 null；仅隐藏时 preserveExtent 避免清掉 OL 已写入的范围。
  *
  * 导出：
  * - createCesiumAttrViewExtentSync({ getViewer, getCesium })
@@ -71,8 +71,8 @@ export function createCesiumAttrViewExtentSync({ getViewer, getCesium }: { getVi
         pushCurrentExtent();
     }
 
-    /** 解绑监听并清空范围（viewer 销毁重试 / 组件卸载前调用，可重复调用） */
-    function stop() {
+    /** 解绑监听；销毁时清空范围，视图暂停时可保留另一引擎已写入的范围。 */
+    function stop({ preserveExtent = false } = {}) {
         const viewer = getViewer?.();
         if (boundHandler && viewer && !viewer.isDestroyed?.()) {
             try {
@@ -82,6 +82,7 @@ export function createCesiumAttrViewExtentSync({ getViewer, getCesium }: { getVi
             }
         }
         boundHandler = null;
+        if (preserveExtent) return;
         try {
             useAttrStore().setMapExtent(null);
         } catch {

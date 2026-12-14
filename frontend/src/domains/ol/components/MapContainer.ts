@@ -19,6 +19,7 @@ import {
 import { storeToRefs } from 'pinia';
 import { Upload } from '@lucide/vue';
 import 'ol/ol.css';
+import { registerImportPort } from '@common/data-import/pipeline';
 import type Map from 'ol/Map';
 import VectorSource from 'ol/source/Vector';
 
@@ -708,6 +709,12 @@ export class Instance {
         this.updateViewByParams = uiHandlers.updateViewByParams;
         this.locateAddress = basemapPipeline.locateAddress;
         this.addUserDataLayer = layerAndRoute.userLayerFacade.addUserDataLayer;
+        const unregisterImport = registerImportPort({ engine: 'ol', sceneId: 'ol-main',
+            execute: (request, context) => {
+                if (request.source.kind !== 'upload') throw Object.assign(new Error('二维视图不支持此数据入口'), { code: 'UNSUPPORTED_SOURCE' });
+                return layerAndRoute.userLayerFacade.addUserDataLayer(request.source.payload, context);
+            } });
+        onUnmounted(unregisterImport);
         this.exportUserLayerGeoJSON = containerActions.exportUserLayerGeoJSON;
         this.activateInteraction = drawingActions.activateInteraction;
         this.clearInteractions = drawingActions.clearInteractions;

@@ -10,6 +10,7 @@
         <!-- 顶部栏菜单栏 -->
         <div class="top-section">
             <TopBar
+                :is3-d-mode="is3DMode"
                 :is-weather-board-mode="isWeatherBoardMode"
                 @activate-magic="handleActivateMagic"
                 @toggle-3d="toggle3D"
@@ -73,7 +74,7 @@
                 <!--
                   优化点：
                   1. MapContainer 使用 v-show。2D地图是核心，需优先加载且切换3D时不销毁(保持状态)。
-                  2. CesiumContainer 使用 v-if。3D地图很重，只有需要时才渲染 DOM。
+                  2. CesiumContainer 首次按需挂载，之后隐藏保留会话。
                 -->
                 <Suspense>
                     <template #default>
@@ -170,15 +171,18 @@
                     </div>
                 </transition>
 
-                <!-- 点击后按需加载的 Cesium 组件；切回 OL 时卸载，确保相机 URL 监听同步清理。 -->
+                <!-- 首次按需加载；切回 OL 只暂停三维视图，保留图层、TOC 与场景状态。 -->
                 <div
-                    v-if="is3DMode && isCesiumLoaded && !isAccountPanelFullscreen"
+                    v-if="isCesiumLoaded"
+                    v-show="is3DMode && !isAccountPanelFullscreen"
                     class="cesium-wrapper"
                     style="position: absolute; width: 100%; height: 100%; inset: 0; z-index: var(--z-local-toolbar)"
                 >
                     <component
                         :is="CesiumContainer"
                         ref="cesiumContainerRef"
+                        :active="is3DMode && !isAccountPanelFullscreen"
+                        :url-sync-enabled="!isEngineSwitching"
                         @ready="handleCesiumReady"
                         @load-failed="handleCesiumLoadFailed"
                         @view-sync="handleViewSync"

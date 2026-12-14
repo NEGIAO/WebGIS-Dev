@@ -66,9 +66,9 @@ export class Instance {
     });
     public editableLayers = computed(() => this.layerStore.editableLayers);
     public tabs = computed(() => [
-        { value: 'symbol', label: this.t('portrayal.symbol'), icon: SlidersHorizontal },
-        { value: 'label', label: this.t('portrayal.label'), icon: Type },
-        { value: 'rules', label: this.t('portrayal.rules'), icon: ListFilter },
+        { value: 'symbol', label: this.t('portrayal.symbol'), icon: SlidersHorizontal, disabled: this.presentation.capabilities.value?.symbol.support === 'unsupported' },
+        { value: 'label', label: this.t('portrayal.label'), icon: Type, disabled: this.presentation.capabilities.value?.label.support === 'unsupported' },
+        { value: 'rules', label: this.t('portrayal.rules'), icon: ListFilter, disabled: this.presentation.capabilities.value?.rules.support === 'unsupported' },
     ]);
     public shapeOptions = computed(() => ['circle', 'square', 'triangle', 'diamond', 'star'].map((value) => ({ value, label: this.t(`portrayal.${value}`) })));
     public dashOptions = computed(() => ['solid', 'dash', 'dot', 'dash-dot'].map((value) => ({ value, label: this.t(`portrayal.${value}`) })));
@@ -77,6 +77,12 @@ export class Instance {
     public sourceOptions = computed(() => ['preserve', 'merge', 'replace'].map((value) => ({ value, label: this.t(`portrayal.${value}`) })));
     public placementOptions = computed(() => ['point', 'line'].map((value) => ({ value, label: this.t(`portrayal.placement.${value}`), disabled: value === 'line' && this.presentation.capabilities.value?.linePlacement.support === 'unsupported' })));
     public fieldOptions = computed(() => [{ value: '', label: this.t('portrayal.autoField') }, ...this.presentation.fields.value.map((value) => ({ value, label: value }))]);
+    public labelFieldOptions = computed(() => {
+        const fields = [...this.presentation.fields.value];
+        const selected = this.labelForm.value.field;
+        if (selected && !fields.includes(selected)) fields.push(selected);
+        return [{ value: '', label: this.t('portrayal.autoField') }, ...fields.map((value) => ({ value, label: value }))];
+    });
     public operatorOptions = ['==', '!=', '<', '<=', '>', '>='].map((value) => ({ value, label: value }));
 
     constructor(props: TOCStyleTabProps, _ctx: SetupContext<EmitsType>) {
@@ -88,6 +94,9 @@ export class Instance {
         this.labelForm = this.styleEditor.labelForm;
         this.presentation = usePresentationEditor(this.styleEditor, this.selectedEditLayerId);
         this.batch = useBatchPresentationEditor(this.styleEditor, this.presentation, this.selectedEditLayerId, toRef(props, 'selectedLayerIds'));
+        watch(() => this.presentation.capabilities.value?.symbol.support, (support) => {
+            if (support === 'unsupported' && this.presentation.tab.value !== 'label') this.presentation.tab.value = 'label';
+        }, { immediate: true });
 
         // TOC 单击的活动层由 HomeView 写入 store 的 activeTocLayerId；样式页未挂载时
         // 单击也会保存，挂载后 immediate 读回即可跟随。selectedLayerIds 是复选框多选列表，

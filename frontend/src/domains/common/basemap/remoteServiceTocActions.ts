@@ -17,6 +17,9 @@ import {
     RSVC_SUB_LAYER_SEP,
     parseRsvcNodeId,
     setRemoteServiceVisible,
+    setRemoteServiceLabelVisible,
+    renameRemoteService,
+    useRemoteServices,
     setRemoteServiceSublayer,
     removeRemoteServiceSublayer,
     reorderRemoteServiceSublayers,
@@ -73,6 +76,16 @@ let rsvcDraggingNodeId = '';
 export function handleRemoteServiceTreeAction(evt: any, store: any, options: any = {}) {
     const type = String(evt?.type || '');
     if (!type) return false;
+
+    if (type === 'toggle-layer-label-visibility' || type === 'toggle-layer-label' || type === 'rename-layer') {
+        const nodeId = extractNodeId(evt);
+        if (!nodeId.startsWith(RSVC_NODE_PREFIX)) return false;
+        const { serviceId, subLayerName } = parseRsvcNodeId(nodeId);
+        const payload = evt.payload || evt;
+        return type === 'rename-layer'
+            ? renameRemoteService(serviceId, payload.newName ?? payload.name, subLayerName)
+            : setRemoteServiceLabelVisible(serviceId, !!payload.visible, subLayerName);
+    }
 
     // ---- 文件夹级批量清空：组头=注销全部服务；单服务文件夹=注销该服务 ----
     if (type === 'folder-clear-layers') {
@@ -166,4 +179,9 @@ export function handleRemoteServiceTreeAction(evt: any, store: any, options: any
     // ---- 子图层叶子「取消叠加」：等价于从 LAYERS 组合中移除勾选 ----
 
     return false;
+}
+
+/** Home 等只持有节点动作的调用点与 TOC 使用同一注册表分流。 */
+export function handleRemoteServiceAction(evt: any, options: any = {}): boolean {
+    return handleRemoteServiceTreeAction(evt, useRemoteServices(), options);
 }

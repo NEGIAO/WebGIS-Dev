@@ -7,12 +7,13 @@ import {
 import { applyCesiumEntityPresentation, cesiumEntityCapabilities, disposeCesiumEntityPresentation, setCesiumEntityState } from './cesiumEntityCompiler';
 import { createCesiumLabelLayout } from './cesiumLabelLayout';
 import { invalidateVectorColorSnapshots, applyVectorDataSourceOpacity } from '../../composables/dataImport/display/vectorColorScaling';
+import { CESIUM_SINGLE_LABEL_TYPES, createCesiumLayerLabel } from './cesiumLayerLabel';
 
 export interface PortrayalLayerRecord {
     id: string; name?: string; type: string; opacity?: number; visible?: boolean; labelVisible?: boolean;
     presentation?: StyleDocument; style?: unknown;
 }
-interface ImportRecord { entity: Cesium.DataSource; presentation?: StyleDocument; }
+interface ImportRecord { entity: any; presentation?: StyleDocument; rectangle?: Cesium.Rectangle; tileset?: any; position?: { lng: number; lat: number; height?: number }; }
 interface DrawingPort {
     isManaged: (id: string) => boolean;
     getPresentation?: (id: string) => StyleDocument | null;
@@ -47,10 +48,12 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
     let layoutViewer: Cesium.Viewer | undefined;
     const sources = new Map<string, Cesium.EntityCollection>();
     const diagnostics = new Map<string, PresentationDiagnostic[]>();
+    const layerNames = new Map<string, string>();
+    let layerLabels: ReturnType<typeof createCesiumLayerLabel> | undefined;
 
     /** 从可用集合抽取字段，不将 Cesium PropertyBag 暴露给共用层。 */
     function fieldsFor(id: string): string[] {
-        const values = deps.findImport(id)?.entity?.entities?.values || deps.route.getEntitiesById?.(id) || [];
+        const values: Cesium.Entity[] = deps.findImport(id)?.entity?.entities?.values || deps.route.getEntitiesById?.(id) || [];
         return [...new Set(values.slice(0, 100).flatMap((entity) => entity.properties?.propertyNames || []))].sort();
     }
 
@@ -59,7 +62,9 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
         if (id === 'draw') return documents.get(id) || deps.draw.getDefaultPresentation?.() || createStyleDocument(undefined, 'draw');
         const record = deps.listRecords().find((item) => item.id === id);
         const configured = record?.presentation || deps.findImport(id)?.presentation || record?.style;
-        const baseline = createStyleDocument(configured || (record?.type === 'czml'
+        const baseline = createStyleDocument(configured || (CESIUM_SINGLE_LABEL_TYPES.has(record?.type || '')
+            ? createStyleDocument({ sourcePolicy: 'preserve', label: { enabled: false } })
+            : record?.type === 'czml'
             ? createStyleDocument({ sourcePolicy: 'preserve' }, 'import') // CZML 时间材质/轨迹保留原生语义。
             : record?.type === 'route' ? createStyleDocument(undefined, 'route')
             : createImportPresentation(record?.type || '', record?.name || id)));
@@ -68,7 +73,11 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
         const seeded = !configured && typeof record?.labelVisible === 'boolean' && baseline.label.enabled !== record.labelVisible
             ? mergePresentation(baseline, { label: { enabled: record.labelVisible } })
             : baseline;
-        return documents.get(id) || deps.draw.getPresentation?.(id) || seeded;
+        const selected = documents.get(id) || deps.draw.getPresentation?.(id) || seeded;
+        // 旧版本可能给无要素图层播种随机符号；标注配置迁移不触碰其原生外观。
+        return CESIUM_SINGLE_LABEL_TYPES.has(record?.type || '')
+            ? { ...selected, sourcePolicy: 'preserve', symbolOverrides: {}, renderer: { type: 'single' }, featureOverrides: {} }
+            : selected;
     }
 
     /** 对指定 owner 应用完整文档；preview 只写场景，不覆盖已提交元数据。 */
@@ -76,7 +85,7 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
         const C = deps.getCesium(); const viewer = deps.getViewer();
         if (!C || !viewer || viewer.isDestroyed()) return false;
         diagnostics.set(id, []);
-        if (!layout || layoutViewer !== viewer) { layout?.dispose(); layout = createCesiumLabelLayout(C, viewer); layoutViewer = viewer; }
+        if (!layout || layoutViewer !== viewer) { layout?.dispose(); layerLabels?.dispose(); layout = createCesiumLabelLayout(C, viewer); layerLabels = createCesiumLayerLabel(C, viewer); layoutViewer = viewer; }
         if (id === 'draw') {
             if (preview) return true; // 默认模板没有独立场景对象，预览不改变随后绘制的持久设置。
             const ok = deps.draw.updateDefaultPresentation?.(document) ?? false;
@@ -86,7 +95,11 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
         const record = deps.listRecords().find((item) => item.id === id);
         if (!record) return false;
         let nextDocument = document;
-        if (deps.draw.isManaged(id)) {
+        if (CESIUM_SINGLE_LABEL_TYPES.has(record.type)) {
+            const imported = deps.findImport(id);
+            if (!imported) return false;
+            layout.setLayer(id, layerLabels!.apply(id, record.name || id, record.visible !== false, document, imported));
+        } else if (deps.draw.isManaged(id)) {
             if (preview ? !deps.draw.previewPresentation?.(id, document) : !deps.draw.updateStyleById(id, { presentation: document })) return false;
             const candidates = () => {
                 const runtime = deps.draw.getEntitiesById?.(id);
@@ -105,6 +118,7 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
                 entities: imported ? undefined : routes, scope: imported ? undefined : scope,
                 // enabled与逐要素/规则显隐已由resolver合成；旧record开关不能再压住分支意图。
                 time: viewer.clock.currentTime,
+                layerName: record.name,
             });
             if (!result.applied) return false;
             diagnostics.set(id, result.diagnostics);
@@ -115,6 +129,7 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             layout.setLayer(id, result.labels);
         }
         if (!preview) { documents.set(id, nextDocument); deps.commit(id, nextDocument); }
+        layerNames.set(id, record.name || '');
         viewer.scene.requestRender();
         return true;
     }
@@ -124,7 +139,7 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
         // 实景模板预览层（portrayal_showcase_*）自带 9 套独立模板与实时标注切换器，不可被整层默认模板覆盖。
         const supported = deps.listRecords().filter((item) =>
             !String(item.id || '').startsWith('portrayal_showcase_')
-            && ['geojson', 'kml', 'kmz', 'czml', 'shp', 'wayline', 'draw', 'route'].includes(item.type),
+            && (['geojson', 'kml', 'kmz', 'czml', 'shp', 'wayline', 'draw', 'route'].includes(item.type) || CESIUM_SINGLE_LABEL_TYPES.has(item.type)),
         );
         const ids = new Set(supported.map((item) => item.id));
         if (deps.draw.updateDefaultPresentation) ids.add('draw');
@@ -136,6 +151,8 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             dispose(); unregister.delete(id); documents.delete(id); routeScopes.delete(id); drawLabels.delete(id); layout?.removeLayer(id);
             sources.delete(id);
             diagnostics.delete(id);
+            layerNames.delete(id);
+            layerLabels?.remove(id);
         }
         // 重设坐标系等路径沿用图层 ID、替换数据源句柄，须重绑场景与字段能力并保留已提交文档。
         for (const id of ids) {
@@ -152,16 +169,21 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             const collection = deps.findImport(id)?.entity?.entities;
             if (collection) sources.set(id, collection);
             const capabilities: TargetCapabilities = cesiumEntityCapabilities(fieldsFor(id));
+            if (supported.some((record) => record.id === id && CESIUM_SINGLE_LABEL_TYPES.has(record.type))) {
+                capabilities.symbol = { support: 'unsupported', reason: '此图层的外观由原生模型或影像承载，仅支持单锚点标注。' };
+                capabilities.fillPattern = { support: 'unsupported' };
+                capabilities.rules = { support: 'unsupported', reason: '图层没有独立矢量要素。' };
+            }
             const dispose = registerPresentationPort({
                 target: { sceneId: 'cesium-main', engine: 'cesium', layerId: id }, capabilities,
                 exists: () => id === 'draw' || deps.listRecords().some((item) => item.id === id),
-                hasFeature: (featureId) => !!deps.findImport(id)?.entity.entities.getById(featureId)
+                hasFeature: (featureId) => !!deps.findImport(id)?.entity.entities?.getById(featureId)
                     || !!deps.draw.getEntitiesById?.(id)?.entities.some((entity) => entity.id === featureId)
                     || !!deps.route.getEntitiesById?.(id)?.some((entity) => entity.id === featureId),
                 isReady: () => !!deps.getCesium() && !!deps.getViewer() && !deps.getViewer()?.isDestroyed(),
                 read: () => read(id),
                 resolveContext: (featureId) => {
-                    const entity = featureId ? deps.findImport(id)?.entity.entities.getById(featureId) : undefined;
+                    const entity = featureId ? deps.findImport(id)?.entity.entities?.getById(featureId) : undefined;
                     return { properties: entity?.properties?.getValue(deps.getViewer()?.clock.currentTime) || {} };
                 },
                 apply: (document, context) => apply(id, document, context.preview),
@@ -176,13 +198,18 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             if (id !== 'draw') apply(id, read(id), false);
             refreshPresentation({ sceneId: 'cesium-main', engine: 'cesium', layerId: id }, read(id));
         }
+        // TOC 重命名不修改表达文档，只重编译依赖当前显示名的兜底标注。
+        for (const record of supported) if (layerNames.get(record.id) !== (record.name || '') || CESIUM_SINGLE_LABEL_TYPES.has(record.type)) {
+            apply(record.id, read(record.id), true);
+        }
+        for (const record of supported) layerLabels?.setVisible(record.id, record.visible !== false);
         layout?.schedule();
     }
 
     return {
         sync, read, apply,
         /** 原生owner显隐后安排一次标签布局；新候选由provider实时读取。 */
-        scheduleLayout: () => layout?.schedule(),
+        scheduleLayout: () => { for (const record of deps.listRecords()) layerLabels?.setVisible(record.id, record.visible !== false); layout?.schedule(); },
         /** 兼容原有样式事件也经过同一解析器。 */
         update(id: string, patch: unknown): boolean {
             const document = mergePresentation(read(id), patch);
@@ -200,12 +227,12 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
         dispose(): void {
             for (const [id, release] of unregister) {
                 const imported = deps.findImport(id);
-                if (imported) disposeCesiumEntityPresentation(imported.entity.entities);
+                if (imported?.entity.entities) disposeCesiumEntityPresentation(imported.entity.entities);
                 const scope = routeScopes.get(id); const viewer = deps.getViewer();
                 if (scope && viewer) disposeCesiumEntityPresentation(viewer.entities, scope);
                 release();
             }
-            unregister.clear(); documents.clear(); routeScopes.clear(); drawLabels.clear(); sources.clear(); diagnostics.clear(); layout?.dispose();
+            unregister.clear(); documents.clear(); routeScopes.clear(); drawLabels.clear(); sources.clear(); diagnostics.clear(); layerNames.clear(); layerLabels?.dispose(); layout?.dispose();
         },
     };
 }

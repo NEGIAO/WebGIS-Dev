@@ -1,3 +1,4 @@
+import { ownImportBlob } from '../cesiumImportResources';
 /**
  * czmlLoader.js
  * CZML 格式加载器
@@ -31,7 +32,7 @@ export async function loadCZML({ file, getCesium, getViewer, message, loadedData
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
 
-    const blobUrl = createBlobUrl(file);
+    const blobUrl = ownImportBlob(getViewer, createBlobUrl(file));
     try {
         const dataSource = await Cesium.CzmlDataSource.load(blobUrl);
 

@@ -276,7 +276,7 @@ export function buildContextMenuItems({
     if (nodeType === 'folder') {
         const totalCount = Number(folderSelectionState.totalCount) || 0;
         const folderNodeId = String(node?.id || '').trim();
-        if (totalCount <= 0 && !capabilities.canRemove) return [];
+        if (totalCount <= 0 && !capabilities.canRemove && !capabilities.canToggleLabel) return [];
 
         const selection: TocMenuItem[] = [];
         if (totalCount > 0) {
@@ -300,6 +300,12 @@ export function buildContextMenuItems({
             }
         }
         if (selection.length) groups.push(selection);
+        if (capabilities.canToggleLabel) {
+            groups.push([
+                { key: TOC_MENU_COMMANDS.RENAME, label: '重命名' },
+                { key: TOC_MENU_COMMANDS.LABEL, label: capabilities.isLabelVisible ? '关闭标注' : '开启标注' },
+            ]);
+        }
 
         // 文件夹级移除（如在线服务节点）：由 node.actions.remove 显式声明，
         // 普通分组文件夹（folder-draw 等，无 actions）不受影响

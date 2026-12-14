@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.33）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.34）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -195,9 +195,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.34** | 2026-12-14 | 外部数据导入统一 Pipeline 与双引擎会话收口（本批暂存区整合为唯一版本）：引擎无关任务/逐项回执/失败补偿/取消与超时、OL 与 Cesium 真实注册与在线服务安全替换、GLB 真实异步就绪、TOC 最近导入与图层健康；双引擎会话保留与 2D↔3D 往返幂等、真实地形重贴与样式重放；图层名标注回退与搜索命中默认标注；落地页预览图精简与构建版本单一来源。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.33** | 2026-12-13 | 双引擎统一符号化与标注系统（本批暂存区整合为唯一版本）：中立 `StyleDocument`/规则/事务、OL 与 Cesium 编译与 TOC 编辑、DPR=2 符号工坊与 9+4 模板库及实景预览、随机模板统一入口与面板意图优先、胶囊标注改圆角、KML/KMZ 带符号系统导出与再导入复现、样式页签编辑目标 TOC 枚举与按视图引擎收敛（2D/3D 互斥、3D 点击同步）、非胶囊模板空边框色校验、标注开关配方保留与 TOC 单击跟随、独立注记表达式清除与 Cesium `labelVisible`/OL 单文件 KML 遗留修复。[整合条目](Docs/Guide/CHANGELOG.md) |
 | **V3.7.32** | 2026-12-13 | 范围来源统一（ExtentPicker 四来源）、影像边框落层与坐标往返增强、面板底图双向联动、Cesium 类型与无头导出、共享面板 TOC 重构、UI/资源清理与 PNG 截断回注、文档治理与统一符号化调研。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.31** | 2026-12-13 | 底图浮层深色半透玻璃与一体化白卡、Cesium 高级控制台全页签 UI 重构、后端告警清零与配置门禁补盲、属性表 P2-4 性能与体验、HomeView 首屏主包瘦身、自定义远程服务刷新语义与 Review 收口。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -265,6 +265,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.33 · 开发中 · 最后更新 2026-12-13</sub>
+<sub>V3.7.34 · 开发中 · 最后更新 2026-12-14</sub>
 
 </div>

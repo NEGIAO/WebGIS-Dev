@@ -5,6 +5,7 @@
  */
 import { computed, ref, type Ref } from 'vue';
 import { GITHUB_STATS_WORKER_URL } from '../../config/publicRuntime';
+import { LOCAL_APP_VERSION, pickNewerVersion } from '../../config/appVersion';
 
 const GITHUB_REPO = 'NEGIAO/WebGIS-Dev';
 const GITHUB_API_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
@@ -38,7 +39,14 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
     const githubIsLive = ref(false);
     const chartUseFallback = ref(false);
     const chartDead = ref(false);
-    const appVersion = ref('');
+    const appVersion = ref(LOCAL_APP_VERSION);
+
+    /** 只接受不比本地构建更旧的版本，避免远端 README / 缓存把页脚拉回上一个版本。 */
+    const applyVersion = (candidate: unknown) => {
+        const text = String(candidate || '').trim();
+        if (!text) return;
+        appVersion.value = pickNewerVersion(LOCAL_APP_VERSION, text);
+    };
 
     const formatCount = (value: number | null) => {
         if (value == null) return '—';
@@ -146,7 +154,7 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
     const fetchAppVersion = async () => {
         try {
             const cached = localStorage.getItem(VERSION_CACHE_KEY);
-            if (cached) appVersion.value = String(cached);
+            if (cached) applyVersion(cached);
         } catch {
             /* 隐私模式无存储则直接走网络 */
         }
@@ -155,9 +163,9 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
             if (!response.ok) throw new Error(`README ${response.status}`);
             const version = parseVersionFromReadme(await response.text());
             if (version) {
-                appVersion.value = version;
+                applyVersion(version);
                 try {
-                    localStorage.setItem(VERSION_CACHE_KEY, version);
+                    localStorage.setItem(VERSION_CACHE_KEY, appVersion.value);
                 } catch {
                     /* 隐私模式无存储也照常展示本次解析值 */
                 }
@@ -188,7 +196,7 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
         }
         try {
             const version = localStorage.getItem(VERSION_CACHE_KEY);
-            if (version) appVersion.value = String(version);
+            if (version) applyVersion(version);
         } catch {
             /* 隐私模式无存储则等待网络 */
         }
@@ -232,7 +240,8 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
             }
             if (data.updatedAt) githubUpdatedAt.value = data.updatedAt;
             if (data.version) {
-                appVersion.value = data.version;
+                // 与 README / localStorage 同一条校验：旧值或非法值不得覆盖本地构建基线。
+                applyVersion(data.version);
                 useful = true;
             }
             if (!useful) return false;

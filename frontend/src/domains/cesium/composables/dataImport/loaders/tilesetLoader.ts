@@ -1,3 +1,4 @@
+import { ownImportBlob } from '../cesiumImportResources';
 /**
  * tilesetLoader.js
  * 3D Tiles 数据集加载器
@@ -66,7 +67,7 @@ export async function loadTilesetFromFileMap({
     const allBlobUrls: string[] = [];
     for (const [relPath, blob] of Object.entries(fileMap)) {
         const normalized = relPath.replace(/\\/g, '/');
-        const url = URL.createObjectURL(blob as Blob);
+        const url = ownImportBlob(getViewer, URL.createObjectURL(blob as Blob));
         blobUrlMap[normalized] = url;
         allBlobUrls.push(url);
     }
@@ -110,7 +111,7 @@ export async function loadTilesetFromFileMap({
         rewriteTilesetContentUrls(json.root, tsDir, blobUrlMap);
 
         const newBlob = new Blob([JSON.stringify(json)], { type: 'application/json' });
-        const newUrl = URL.createObjectURL(newBlob);
+        const newUrl = ownImportBlob(getViewer, URL.createObjectURL(newBlob));
         blobUrlMap[tsPath] = newUrl;
         allBlobUrls.push(newUrl);
         console.warn('[3DTiles][import] 已处理:', tsPath, '→ blob URL 已更新');
@@ -309,7 +310,7 @@ function importTilesetFromDirectoryFallback({
                 resolve(result);
             } catch (error) {
                 const msg = error instanceof Error ? error.message : String(error);
-                message.error(`导入 3D Tiles 目录失败: ${msg}`);
+                message.warning(`导入目录未完成：${msg}`);
                 reject(error);
             }
         };
@@ -374,11 +375,7 @@ export async function importTilesetFromDirectory({
     } catch (error) {
         const errObj = error && typeof error === 'object' ? (error as { name?: unknown; message?: unknown }) : null;
         const errName = typeof errObj?.name === 'string' ? errObj.name : '';
-        if (errName === 'AbortError' || errName === 'SecurityError') {
-            return null;
-        }
-        if (errName === 'NotFoundError') {
-            console.warn('[3DTiles][import] File System Access API 句柄过期，部分文件可能未加载');
+        if (errName === 'AbortError') {
             return null;
         }
         const errMsg = typeof errObj?.message === 'string' ? errObj.message : String(error);

@@ -190,6 +190,11 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         if (String(target.name || '') === name) return true;
 
         target.name = name;
+        target.layer?.set?.('name', name);
+        target.labelLayer?.set?.('name', `${name} · 标注`);
+        // 样式函数在渲染时读取记录名；重命名同时使静态相机下的标签刷新。
+        target.layer?.changed?.();
+        target.labelLayer?.changed?.();
         // standardTocItem 允许挂在记录或 metadata 上（normalizeEmittedStandardTocItem 两处都读）
         const standardItem = target.standardTocItem || target.metadata?.standardTocItem;
         if (standardItem && typeof standardItem === 'object') {

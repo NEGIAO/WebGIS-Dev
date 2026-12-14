@@ -5,7 +5,7 @@
  * 对齐 layerTreeBuilder.toLayerNode 的节点契约：id 加 `cesium:` 前缀供
  * 动作分流识别；actions 只开 zoom/remove（+ 内建的显隐/透明度/重命名），
  * 属性表/样式/编辑/导出等 2D 专属能力全部关闭。
- * 记录为空时返回空数组 —— 容器卸载即清档，分组自动消失（2D 模式天然隐藏）。
+ * 记录为空时返回空数组；二维/三维切换保留三维会话，目录及图层元数据持续可用。
  */
 
 import type { CesiumLayerRecord } from './cesiumLayers';
@@ -112,7 +112,7 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
             // 矩形 / 圆 / 测高距 / 方位角无此自由度，菜单不出现，避免「点了提示不支持」
             edit: record.category === 'draw' && EDITABLE_TYPES.has(String(record.shapeType || '')),
             style: styleSupported,
-            label: vector,
+            label: true,
             copyCoordinates: vector,
             toggleLayerCRS: false,
             exportLayerData: vector,

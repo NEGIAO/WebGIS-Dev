@@ -12,6 +12,7 @@ import {
     ref,
     watch,
     type ComputedRef,
+    type ExtractPropTypes,
     type Ref,
     type SetupContext,
 } from 'vue';
@@ -83,7 +84,12 @@ type EmitsType = {
 };
 
 // 二、Props
-const propDefine = {} as const;
+const propDefine = {
+    /** 视图是否真正显示（与 v-show 一致）：决定渲染恢复、视点恢复与暂停共享状态写入。 */
+    active: { type: Boolean, default: true },
+    /** 是否允许把相机/底图写回 URL：引擎切换冻结窗口内为 false，避免两套引擎争写同一地址栏。 */
+    urlSyncEnabled: { type: Boolean, default: true },
+} as const;
 
 // 三、组件注册入口
 export default defineComponent({
@@ -105,8 +111,8 @@ export default defineComponent({
     },
     props: propDefine,
     emits: ['view-sync', 'ready', 'load-failed', 'drop-ol-layer'],
-    setup(_props, ctx) {
-        return new Instance(ctx);
+    setup(props, ctx) {
+        return new Instance(ctx, props);
     },
 });
 
@@ -188,6 +194,7 @@ export class Instance {
     public getViewer!: () => any;
     public getCesium!: () => any;
     public getCurrentViewState!: () => any;
+    public resumeView!: () => void;
     public waitForViewIdle!: (opts?: any) => Promise<any>;
     public setBasemapById!: (presetId: string) => Promise<boolean>;
     public focusDistrictByAdcode!: (payload?: any) => Promise<boolean>;
@@ -216,7 +223,7 @@ export class Instance {
     public getCameraHeight!: () => number | null;
     public setCameraHeightKeepOrientation!: (heightMeters: number) => void;
 
-    constructor(ctx: SetupContext<EmitsType>) {
+    constructor(ctx: SetupContext<EmitsType>, props: ExtractPropTypes<typeof propDefine>) {
         const message = useMessage();
         const emit = ctx.emit as (event: any, ...args: any[]) => void;
 
@@ -266,6 +273,7 @@ export class Instance {
             getCesium,
             message,
             heightSampler,
+            isActive: () => props.active,
         });
 
         const cesiumCompass = useCesiumCompass({
@@ -314,6 +322,7 @@ export class Instance {
 
         const interactions = useCesiumInteractions({ getViewer, getCesium } as any);
         const urlTracking = useCesiumUrlTracking({
+            isActive: () => props.urlSyncEnabled,
             getViewer,
             getCesium,
             onCameraViewSync: (payload: any) => emit('view-sync', payload),
@@ -577,8 +586,32 @@ export class Instance {
         this.measureGroundResolution = sceneFacade.measureGroundResolution;
         this.getCameraHeight = sceneFacade.getCameraHeight;
         this.setCameraHeightKeepOrientation = sceneFacade.setCameraHeightKeepOrientation;
+        let pendingViewRestore = false;
+        this.resumeView = () => {
+            const viewer = getViewer();
+            // 视图尚未真正显示或场景未就绪时只记账，等「可见且就绪」后再统一恢复，
+            // 避免在隐藏画布上抢跑，也避免把二维参数套到三维相机上。
+            if (!props.active || !this.cesiumReady.value || !viewer || viewer.isDestroyed?.()) {
+                pendingViewRestore = true;
+                return;
+            }
+            pendingViewRestore = false;
+            viewer.resize();
+            urlTracking.restoreBasemapFromUrl();
+            urlTracking.restoreCameraFromUrl({ duration: 0 });
+            viewer.scene.requestRender();
+        };
+        watch(this.cesiumReady, (ready) => {
+            // 初始化尚未完成就往返切换时，等 Viewer 就绪再应用最新的目标视点。
+            if (ready && props.active && pendingViewRestore) this.resumeView();
+        });
+        watch(() => props.active, (active) => {
+            // 冻结窗口结束、视图真正显示后补做挂起的视点恢复。
+            if (active && this.cesiumReady.value && pendingViewRestore) this.resumeView();
+        });
 
         bootstrapApi = useCesiumBootstrap({
+            active: computed(() => props.active),
             getCesium,
             setCesium,
             getViewer,

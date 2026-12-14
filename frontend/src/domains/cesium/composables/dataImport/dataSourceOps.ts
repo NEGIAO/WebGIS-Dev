@@ -17,6 +17,8 @@ export interface DataSourceOpsDeps {
     /** 复用主入口的 loader 上下文（getCesium/getViewer/message/loadedDataSources/nextId/heightSampler） */
     loaderCtx: () => any;
     message: any;
+    /** 取 TOC 当前显示名（导入记录里的 name 是导入期快照，重命名后已过期） */
+    getLayerName?: (id: any, fallback: any) => any;
 }
 
 /**
@@ -31,6 +33,7 @@ export function createDataSourceOps({
     loadedDataSources,
     nextId,
     loaderCtx,
+    getLayerName,
 }: DataSourceOpsDeps) {
     function registerExternalDataSource({ name, entity, type: customType, presentation, tilesetGeo, currentBaseHeight, terrainElevation, terrainFitSamples, tilesetOverride }: {
         name?: string;
@@ -82,7 +85,7 @@ export function createDataSourceOps({
         }
 
         flyToEntity(viewer, Cesium, toRaw(record.entity), record.type);
-        message.info(`已定位到 "${record.name}"`);
+        message.info(`已定位到 "${getLayerName?.(id, record.name) ?? record.name}"`);
     }
 
     /**

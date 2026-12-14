@@ -64,6 +64,8 @@ export function createGltfRepositionTools({
                 type: 'gltf',
                 entity: model,
                 blobUrl,
+                position: { ...coords },
+                modelBaseHeight: Number(coords?.height) || 0,
                 modelHeightOffset: Number(coords?.height) || 0,
             };
             loadedDataSources.value = [...loadedDataSources.value, record];
@@ -131,11 +133,6 @@ export function createGltfRepositionTools({
                 message.error('缺少模型地址，无法重定位');
                 return;
             }
-            if (oldHadModel) {
-                viewer.entities.remove(oldEntity);
-            } else {
-                viewer.scene.primitives.remove(oldEntity);
-            }
             const model = await loadGltfWithCoords(
                 Cesium,
                 viewer,
@@ -143,9 +140,15 @@ export function createGltfRepositionTools({
                 record.name,
                 coords,
             );
+            // Keep the previous rendered model until the replacement is actually ready.
+            if (oldHadModel) viewer.entities.remove(oldEntity);
+            else viewer.scene.primitives.remove(oldEntity);
             swapped = true;
             record.entity = model;
             record.position = { ...coords };
+            record.modelBaseHeight = Number(coords?.height) || 0;
+            record.modelHeightOffset = Number(coords?.height) || 0;
+            loadedDataSources.value = [...loadedDataSources.value];
 
             const position = Cesium.Cartesian3.fromDegrees(coords.lng, coords.lat, coords.height + 500);
             viewer.camera.flyTo({
@@ -160,12 +163,12 @@ export function createGltfRepositionTools({
         } catch (error) {
             // 失败时保留 repositionTarget：弹窗不自动关闭；若新模型尚未成功替换，
             // 把已移除的旧实体/图元挂回场景，用户可修正坐标重试或显式取消
-            if (!swapped && oldEntity) {
+            if (!swapped && oldEntity && !oldEntity.isDestroyed?.()) {
                 try {
                     if (oldHadModel) {
-                        viewer.entities.add(oldEntity);
+                        if (!viewer.entities.contains(oldEntity)) viewer.entities.add(oldEntity);
                     } else {
-                        viewer.scene.primitives.add(oldEntity);
+                        if (!viewer.scene.primitives.contains(oldEntity)) viewer.scene.primitives.add(oldEntity);
                     }
                 } catch { /* ignore */ }
             }

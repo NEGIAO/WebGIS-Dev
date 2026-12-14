@@ -81,7 +81,7 @@ describe('useCesiumUrlTracking 相机 URL 实时同步', () => {
         onCameraViewSync = vi.fn();
     });
 
-    function createTracker() {
+    function createTracker(isActive = () => true) {
         const Cesium = {
             Math: {
                 // 测试中用"度数"直接表示 cartographic 值，避免额外弧度换算。
@@ -111,6 +111,7 @@ describe('useCesiumUrlTracking 相机 URL 实时同步', () => {
             },
         };
         return useCesiumUrlTracking({
+            isActive,
             getViewer: () => ({ camera }),
             getCesium: () => Cesium,
             onCameraViewSync,
@@ -158,5 +159,43 @@ describe('useCesiumUrlTracking 相机 URL 实时同步', () => {
         const query = lastQuery();
         expect(query.cs).toBe('compass-code');
         expect(query.v).toBeUndefined();
+    });
+
+    it('隐藏场景不写回相机或底图，也不发出 view-sync', () => {
+        const tracker = createTracker(() => false);
+        tracker.bindCameraViewSync({ getActivePresetId: () => 'cesium-base' });
+        fire('changed');
+        runFrame();
+        fire('moveEnd');
+        tracker.syncBasemapToUrl({ id: 'cesium-base' });
+        expect(h.routerReplace).not.toHaveBeenCalled();
+        expect(onCameraViewSync).not.toHaveBeenCalled();
+    });
+
+    it('切换前入队的相机写回在场景隐藏后作废', () => {
+        let active = true;
+        const tracker = createTracker(() => active);
+        tracker.bindCameraViewSync();
+        fire('changed');
+        active = false;
+        runFrame();
+        expect(h.routerReplace).not.toHaveBeenCalled();
+        expect(onCameraViewSync).not.toHaveBeenCalled();
+    });
+
+    it('URL 已切到二维时，尚未暂停的三维监听不能把它切回三维', () => {
+        const tracker = createTracker();
+        tracker.bindCameraViewSync();
+        windowStub.location.hash = '#/home?view=ol&lng=120&lat=30&z=15';
+        fire('moveEnd');
+        tracker.syncBasemapToUrl({ id: 'cesium-base' });
+        expect(h.routerReplace).not.toHaveBeenCalled();
+        expect(onCameraViewSync).not.toHaveBeenCalled();
+    });
+
+    it('后台初始化时不把二维缩放解释为三维相机高度', () => {
+        const tracker = createTracker();
+        windowStub.location.hash = '#/home?view=ol&lng=120&lat=30&z=15';
+        expect(tracker.restoreCameraFromUrl()).toBe(false);
     });
 });

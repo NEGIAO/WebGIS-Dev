@@ -561,8 +561,8 @@ export class Instance {
 	//#region 重命名
 
 	public startRename = () => {
-		if (this.props.node.type !== 'layer') return;
-		this.renameValue.value = this.props.node.displayName || this.props.node.name || '';
+		if (this.props.node.type !== 'layer' && !this.props.node.actions?.label) return;
+		this.renameValue.value = this.props.node.name || this.props.node.displayName || '';
 		this.isRenaming.value = true;
 		nextTick(() => this.renameInputRef.value?.select?.());
 	};
@@ -576,7 +576,7 @@ export class Instance {
 		if (!this.isRenaming.value) return;
 		const newName = this.renameValue.value.trim();
 		this.isRenaming.value = false;
-		if (newName && newName !== (this.props.node.displayName || this.props.node.name)) {
+		if (newName && newName !== (this.props.node.name || this.props.node.displayName)) {
 			this.emitAction('rename-layer', { layerId: this.props.node.id, newName });
 		}
 	};

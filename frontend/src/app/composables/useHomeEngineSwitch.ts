@@ -96,8 +96,20 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     const isCesiumLoading = ref(false);
     let _cesiumLoadPromise: Promise<boolean> | null = null;
     let activeWatchdogHandle: ReturnType<typeof later> | null = null;
+    let pendingMapView: string | null = null;
+    const pendingViewRequests: Array<{ view: string; resolve: (applied: boolean) => void }> = [];
     const latestCesiumOlEquivalent = ref<any>(null);
     let lastOlToCesiumTarget: { canonicalResolution: number; analyticHeight: number } | null = null;
+    /** 进入三维时实际采用的二维视点（用于纯往返时原样还原，避免换算误差逐轮累积）。 */
+    let olViewUsedForCesium: { lng: number; lat: number; zoom: number } | null = null;
+    /** 三维视点恢复（URL + 尺度校正）完成后的相机状态快照。 */
+    let restoredCesiumState: any = null;
+
+    // 天气看板等入口也可能直接切换视图；统一适配器必须始终跟随真实激活态。
+    watch(is3DMode, (active) => setActiveEngineType(active ? 'cesium' : 'openlayers'), {
+        immediate: true,
+        flush: 'sync',
+    });
 
     const readQueryValue = (key: string) => readQueryFromSnapshot(key, route.query);
 
@@ -387,6 +399,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
 
         if (getCurrentMapView() === MAP_VIEW_CESIUM) {
             lastOlToCesiumTarget = null;
+            olViewUsedForCesium = null;
             const urlHeight = parseFiniteNumber(readQueryValue('z'));
             return {
                 z: formatZParam(urlHeight !== null && urlHeight > 0 ? urlHeight : 6000000),
@@ -401,12 +414,19 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         });
 
         if (!state || !Number.isFinite(state.lng) || !Number.isFinite(state.lat)) {
+            olViewUsedForCesium = null;
             return {
                 z: formatZParam(6000000),
                 layerId: '',
                 customUrl: '',
             };
         }
+
+        olViewUsedForCesium = {
+            lng: Number(state.lng),
+            lat: Number(state.lat),
+            zoom: Number(state.zoom),
+        };
 
         const converted = convertOlViewToCesium({
             zoom: state.zoom,
@@ -508,6 +528,26 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         mapContainerRef.value?.syncViewFromCesium?.(equivalent);
     }
 
+    /**
+     * 纯往返判定：三维相机自「恢复完成」以来未被改动时，返回进入三维时采用的二维视点。
+     *
+     * 往返换算（OL zoom ⇄ Cesium 高度）并非严格互逆，逐轮重新换算会让相机高度单调漂移；
+     * 相机没动就原样还原二维视点，使 2D↔3D 往返严格幂等。
+     */
+    function resolveUnchangedRoundTripOlView(): { lng: number; lat: number; zoom: number } | null {
+        if (!olViewUsedForCesium || !restoredCesiumState?.center || !restoredCesiumState?.cesium) return null;
+        const state = cesiumContainerRef.value?.getCurrentViewState?.();
+        if (!state?.center || !state?.cesium) return null;
+        const sameCenter =
+            Math.abs(state.center.lng - restoredCesiumState.center.lng) < 1e-7 &&
+            Math.abs(state.center.lat - restoredCesiumState.center.lat) < 1e-7;
+        const samePose =
+            Math.abs(state.cesium.cameraHeight - restoredCesiumState.cesium.cameraHeight) < 0.5 &&
+            Math.abs(state.cesium.heading - restoredCesiumState.cesium.heading) < 0.01 &&
+            Math.abs(state.cesium.pitch - restoredCesiumState.cesium.pitch) < 0.01;
+        return sameCenter && samePose ? olViewUsedForCesium : null;
+    }
+
     function getCesiumActiveSelection() {
         const presetId = String(cesiumContainerRef.value?.activeBasemap || '').trim();
         if (!presetId) return null;
@@ -548,6 +588,25 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         { writeUrl = true }: { writeUrl?: boolean } = {},
     ): Promise<boolean> {
         const normalizedView = view === MAP_VIEW_CESIUM ? MAP_VIEW_CESIUM : MAP_VIEW_OL;
+        // 纯往返（三维相机自恢复以来未被改动）时原样还原二维视点，不重新换算。
+        const roundTripOlView =
+            writeUrl && normalizedView === MAP_VIEW_OL && is3DMode.value
+                ? resolveUnchangedRoundTripOlView()
+                : null;
+        if (roundTripOlView) {
+            latestCesiumOlEquivalent.value = roundTripOlView;
+            mapContainerRef.value?.syncViewFromCesium?.(roundTripOlView);
+        } else if (writeUrl && normalizedView === MAP_VIEW_OL && is3DMode.value) {
+            // 切换可能发生在 moveEnd 之前，读取当前相机，避免恢复上一次停稳的视点。
+            const state = cesiumContainerRef.value?.getCurrentViewState?.();
+            if (state?.center && state.cesium) {
+                syncOlFromCesiumPayload({ camera: {
+                    ...state.center,
+                    height: state.cesium.cameraHeight,
+                    pitch: state.cesium.pitch,
+                } });
+            }
+        }
         const queryPatch =
             normalizedView === MAP_VIEW_CESIUM
                 ? buildCesiumQueryPatchFromOl()
@@ -568,19 +627,38 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
             }
             is3DMode.value = true;
             setActiveEngineType('cesium');
+            // 保留的场景重新显示后，采用二维期间更新的视点和底图；首次启动由 bootstrap 恢复。
+            await nextTick();
+            cesiumContainerRef.value?.resumeView?.();
 
             const target = lastOlToCesiumTarget;
             if (target && target.analyticHeight > 0) {
                 await nextTick();
                 const targetG = target.canonicalResolution;
+                const analyticH = Number(target.analyticHeight);
+                /**
+                 * 尺度校正必须以**解析高度**为基准，不能以「相机当前高度」为基准。
+                 *
+                 * 旧实现 `correctedH = curH * (targetG / measured)` 是一个乘性反馈环：
+                 * 若 resumeView 后的 curH 与解析高度不完全相等，每轮都会把上一轮的
+                 * 残差再放大一次，实测出现 714.96 / 1244.69 两值交替的累积漂移。
+                 * 现在先把相机放到解析高度、在该高度测量，再按同一解析高度求解校正值，
+                 * 使结果成为「二维视点 → 三维高度」的纯函数，反复往返不再漂移。
+                 */
+                if (Number.isFinite(analyticH)) {
+                    const curH = Number(cesiumContainerRef.value?.getCameraHeight?.());
+                    if (!Number.isFinite(curH) || !nearlyEqual(curH, analyticH, 1e-9, 1e-6)) {
+                        cesiumContainerRef.value?.setCameraHeightKeepOrientation?.(analyticH);
+                        await nextTick();
+                    }
+                }
                 const measured = cesiumContainerRef.value?.measureGroundResolution?.();
                 if (
                     Number.isFinite(measured) &&
                     measured > 0 &&
                     !nearlyEqual(measured, targetG, 1e-9, 1e-6)
                 ) {
-                    const curH = cesiumContainerRef.value?.getCameraHeight?.();
-                    const correctedH = Number(curH) * (targetG / measured);
+                    const correctedH = analyticH * (targetG / measured);
                     cesiumContainerRef.value?.setCameraHeightKeepOrientation?.(correctedH);
                     // 尺度校正误差报告：§44 误差分析的唯一数据源，刻意常驻（非调试开关门控）
                     // eslint-disable-next-line no-console
@@ -600,13 +678,18 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
                     );
                 }
             }
+            // 记录「恢复 + 校正」后的相机状态：此后相机未动即视为纯往返，二维视点原样还原。
+            restoredCesiumState = cesiumContainerRef.value?.getCurrentViewState?.() || null;
         } else {
-            if (latestCesiumOlEquivalent.value) {
-                mapContainerRef.value?.syncViewFromCesium?.(latestCesiumOlEquivalent.value);
+            const targetOlView = roundTripOlView
+                ? null
+                : (writeUrl ? latestCesiumOlEquivalent.value : readOlViewFromUrl());
+            if (targetOlView) {
+                mapContainerRef.value?.syncViewFromCesium?.(targetOlView);
             }
             const incomingLayerIndex =
-                getCesiumActiveLayerIndex() ??
-                parseFiniteNumber(queryPatch?.l || readQueryValue('l'));
+                (writeUrl ? getCesiumActiveLayerIndex() : null) ??
+                parseFiniteNumber(writeUrl ? queryPatch?.l || readQueryValue('l') : readQueryValue('l'));
             if (Number.isInteger(incomingLayerIndex)) {
                 const targetLayerId = getLayerIdByIndex(incomingLayerIndex as number);
                 if (targetLayerId === 'custom' && sharedCustomBasemapUrl.value) {
@@ -621,10 +704,6 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
             setActiveEngineType('openlayers');
             isCesiumLoading.value = false;
             hideLoading();
-            isCesiumLoaded.value = false;
-            CesiumContainer.value = null;
-            cesiumContainerRef.value = null;
-            _cesiumLoadPromise = null;
         }
         return true;
     }
@@ -633,11 +712,27 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         view: string,
         options: { writeUrl?: boolean } = {},
     ): Promise<boolean> {
+        // 快速连点 / Agent 并发请求按最新目标收敛，不能让两轮切换争用冻结窗口。
+        if (isEngineSwitching.value) {
+            pendingMapView = view === MAP_VIEW_CESIUM ? MAP_VIEW_CESIUM : MAP_VIEW_OL;
+            const target = pendingMapView;
+            return new Promise<boolean>((resolve) => pendingViewRequests.push({ view: target, resolve }));
+        }
         isEngineSwitching.value = true;
         try {
             return await runMapViewSwitch(view, options);
         } finally {
             isEngineSwitching.value = false;
+            const pending = pendingMapView;
+            pendingMapView = null;
+            try {
+                if (pending && (pending === MAP_VIEW_CESIUM) !== is3DMode.value) {
+                    await setMapView(pending, { writeUrl: getCurrentMapView() !== pending });
+                }
+            } finally {
+                const applied = is3DMode.value ? MAP_VIEW_CESIUM : MAP_VIEW_OL;
+                for (const request of pendingViewRequests.splice(0)) request.resolve(request.view === applied);
+            }
         }
     }
 
@@ -733,20 +828,21 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         () => getCurrentMapView(),
         async (nextView) => {
             const normalizedView = nextView === MAP_VIEW_CESIUM ? MAP_VIEW_CESIUM : MAP_VIEW_OL;
+            if (isEngineSwitching.value) {
+                pendingMapView = normalizedView;
+                return;
+            }
             if ((normalizedView === MAP_VIEW_CESIUM) === is3DMode.value) return;
             await setMapView(normalizedView, { writeUrl: false });
         },
+        { flush: 'sync' },
     );
 
     function handleViewSync(payload: any): void {
+        if (isEngineSwitching.value) return;
         const view = String(payload?.view || '').trim();
-        if (view === MAP_VIEW_CESIUM) {
+        if (view === MAP_VIEW_CESIUM && is3DMode.value) {
             syncOlFromCesiumPayload(payload);
-            return;
-        }
-        if (view === MAP_VIEW_OL && is3DMode.value) {
-            is3DMode.value = false;
-            setActiveEngineType('openlayers');
         }
     }
 

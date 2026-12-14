@@ -1,3 +1,4 @@
+import { ownImportBlob } from '../cesiumImportResources';
 /**
  * kmlLoader.js
  * KML/KMZ 格式加载器
@@ -282,8 +283,10 @@ export async function loadKMZ({
     const { extractKmlFromKmz } = await import('@common/data-import/useKmzLoader');
     const { kmlString, resourceBlobUrls } = await extractKmlFromKmz(file, {
         rewriteResourceBlobUrls: true,
+        onBlobUrl: (url: string) => ownImportBlob(getViewer, url),
     });
 
+    for (const url of resourceBlobUrls) ownImportBlob(getViewer, url);
     try {
         // 投影检测 + 命名空间归一化 + 坐标重投影
         const { kmlText: preparedText } = await prepareKmlText(kmlString, 'KMZ', overrideCrs);

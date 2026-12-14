@@ -418,10 +418,7 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
             // 编辑要素：矢量图层统一开放（绘制/上传/搜索/区划），路线与栅格图层除外
             edit: capabilities.edit !== false && group !== 'route' && !isRasterLayer(layer),
             style: capabilities.style !== false && group !== 'route' && !isRasterLayer(layer),
-            label:
-                capabilities.label !== false &&
-                isLabelGroupCapable(group) &&
-                canToggleLabel(layer),
+            label: isLabelGroupCapable(group) && canToggleLabel(layer),
             copyCoordinates:
                 capabilities.copyCoordinates !== false &&
                 supportsCoordinateOperations(layer) &&
@@ -463,7 +460,6 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
 
     if (group === 'route') {
         baseNode.actions.style = false;
-        baseNode.actions.label = false;
         baseNode.actions.edit = false;
     }
     return baseNode;

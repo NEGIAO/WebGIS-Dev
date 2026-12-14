@@ -172,8 +172,10 @@ export function buildStyledKmlDocument(
         if (/^https?:\/\//i.test(url)) return { href: url, scale: 1 };
         if (!packageIcons) return { href: '' };
 
-        let sourceKey = '';
-        let packable: PackableIcon | null = null;
+        // 三条分支（data: / blob: / 烘焙渲染）都会给出键与载荷，故不做初值占位：
+        // 空初值在每条路径上都被覆盖，属无效赋值（ESLint no-useless-assignment）。
+        let sourceKey: string;
+        let packable: PackableIcon;
         if (/^data:image\//i.test(url)) {
             sourceKey = url;
             packable = { fileName: '', dataUrl: url };
@@ -182,23 +184,21 @@ export function buildStyledKmlDocument(
             packable = { fileName: '', blobUrl: url };
         } else {
             const rendered = renderPointSymbolIcon(symbol);
-            if (rendered?.dataUrl) {
-                sourceKey = rendered.dataUrl;
-                packable = { fileName: '', dataUrl: rendered.dataUrl };
-                const existing = iconBySource.get(sourceKey);
-                if (existing) return { href: existing.fileName, hotSpot: { x: rendered.anchorX, y: rendered.anchorY }, scale: 1, bakedIcon: true };
-                const fileName = `images/symbol-${iconBySource.size + 1}.png`;
-                packable.fileName = fileName;
-                iconBySource.set(sourceKey, packable);
-                return { href: fileName, hotSpot: { x: rendered.anchorX, y: rendered.anchorY }, scale: 1, bakedIcon: true };
-            }
-            return { href: '' };
+            if (!rendered?.dataUrl) return { href: '' };
+            sourceKey = rendered.dataUrl;
+            packable = { fileName: '', dataUrl: rendered.dataUrl };
+            const existing = iconBySource.get(sourceKey);
+            if (existing) return { href: existing.fileName, hotSpot: { x: rendered.anchorX, y: rendered.anchorY }, scale: 1, bakedIcon: true };
+            const fileName = `images/symbol-${iconBySource.size + 1}.png`;
+            packable.fileName = fileName;
+            iconBySource.set(sourceKey, packable);
+            return { href: fileName, hotSpot: { x: rendered.anchorX, y: rendered.anchorY }, scale: 1, bakedIcon: true };
         }
         const existing = iconBySource.get(sourceKey);
         if (existing) return { href: existing.fileName, hotSpot: { x: 0.5, y: 0.5 }, scale: 1 };
         const fileName = `images/symbol-${iconBySource.size + 1}.png`;
-        packable!.fileName = fileName;
-        iconBySource.set(sourceKey, packable!);
+        packable.fileName = fileName;
+        iconBySource.set(sourceKey, packable);
         return { href: fileName, hotSpot: { x: 0.5, y: 0.5 }, scale: 1 };
     };
 

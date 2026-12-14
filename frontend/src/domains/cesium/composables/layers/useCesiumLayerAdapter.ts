@@ -5,6 +5,7 @@
  */
 import { ref, toRaw, watch } from 'vue';
 import { translate as t } from '@common/app/useLocale';
+import { ImportPipelineError } from '@common/data-import/pipeline/errors';
 import { registerEngineHandlers, unregisterEngineHandlers } from '@common/layer-tree/actions/unifiedActionRouter';
 import { useAttrStore } from '@common/attribute/stores/useAttrStore';
 import { createCesiumCrsRedeclareFeature } from '../dataImport/useCesiumCrsRedeclare';
@@ -101,7 +102,11 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     );
     const unregisterProjectCodec = registerPresentationProjectCodec('cesium', createCesiumProjectCodec({
         getCesium, getViewer, findImport: findImportRecord, draw: drawMeasureFeature,
-        loadDataFile: (file, options) => dataImport.loadDataFile(file, options),
+        loadDataFile: async (file, options) => {
+            const result = await dataImport.loadDataFile(file, options);
+            const id = result.layers?.[0]?.layerId;
+            return id ? { id } : undefined;
+        },
         sync: () => presentation.sync(),
         getRecord: (id) => cesiumLayersStore.getRecord(id),
         restoreOwnerState: (id, state) => {
@@ -274,6 +279,43 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
          */
         setUserLayerLabelVisibility: ({ layerId, visible }: { layerId: string; visible: boolean }) =>
             cesiumLayersStore.setLabelVisible(stripCesiumPrefix(layerId), !!visible),
+    });
+
+    /**
+     * 导入提交前的 TOC 回执校验。
+     *
+     * 历史实现把「记录缺失」与「adapter 未装配」合并成一句「三维图层尚未进入可管理的 TOC」，
+     * 既无法区分原因，也无法吸收装配时序——实测系统自产 GeoJSON 回导 3D 时即报此错。
+     * 现在：先同步元数据店 → 若 adapter 尚未就绪则让出一个微任务重试一次 → 仍不满足时
+     * 按**具体原因**抛出可操作错误（并带上记录名与店内条数，便于定位）。
+     */
+    dataImport.setRegistrationValidator?.(async (records: any[]) => {
+        const toSource = (record: any) => ({ id: String(record.id), name: record.name, type: record.type });
+        const syncFromImportList = () => cesiumLayersStore.syncFromImport(
+            (dataImport.loadedDataSources.value || []).map(toSource),
+        );
+        syncFromImportList();
+
+        // adapter 装配存在一两个微任务的时序窗口：重试一次再判定。
+        if (!cesiumLayersStore.hasAdapter()) {
+            await Promise.resolve();
+            syncFromImportList();
+        }
+        if (!cesiumLayersStore.hasAdapter()) {
+            throw new ImportPipelineError(
+                'ENGINE_NOT_READY',
+                `三维图层管理尚未就绪（当前 ${cesiumLayersStore.records.length} 条记录），请稍后重试`,
+            );
+        }
+
+        const missing = records.filter((record) => !cesiumLayersStore.getRecord(String(record.id)));
+        if (missing.length) {
+            throw new ImportPipelineError(
+                'REGISTER_FAILED',
+                `三维图层未能进入 TOC：${missing.map((record) => record.name || record.id).join('、')}` +
+                    `（id=${missing.map((record) => record.id).join(',')}，店内 ${cesiumLayersStore.records.length} 条）`,
+            );
+        }
     });
 
     // 导入列表 → 元数据店差量同步
@@ -622,6 +664,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     });
 
     function cleanupAdapter(): void {
+        dataImport.setRegistrationValidator?.(undefined);
         if (lastSelectedTarget) setFeatureState(lastSelectedTarget, 'normal');
         lastSelectedTarget = null;
         stopPresentationSync();

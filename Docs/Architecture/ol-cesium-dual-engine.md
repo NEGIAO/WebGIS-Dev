@@ -1,5 +1,5 @@
 # OpenLayers × Cesium 2D/3D 双引擎架构说明
-> 架构核对：2026-11-29 · V3.7.17（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
+> 架构核对：2026-12-14（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
 
 
 日期：2026-07-21
@@ -21,6 +21,7 @@
 2. **相机姿态**：Cesium 的 heading / pitch / roll 编码进 `cv` 参数，切回 2D 时保留中心与可视范围。
 3. **底图预设**：`l` 参数为底图索引，OL 与 Cesium 共享同一套 `URL_LAYER_OPTIONS` 映射，切换引擎不丢底图。
 4. **完整分享还原**：复制地址栏 URL 即可在新会话中精确重现当前引擎、视角、底图与（可选的）定位编码。
+5. **会话保留**：两套引擎各自保留图层，切换不转换业务数据。Cesium 的导入句柄、TOC 元数据、显隐、透明度、地形与绘制结果持续存在，返回 3D 时复用原 Viewer；页面退出才释放资源，不承诺刷新后恢复本地导入文件。
 
 **重要边界**：OL 的 `z` 是**缩放级别**（zoom，浮点，常规 0–22），Cesium 的 `z` 是**相机离地高度**（米）。二者数值不可直接复用，切换时必须经 `viewScale` 的 canonical ground resolution 链路换算，否则会出现"切到 3D 后相机穿地或飞到太空"的问题。
 
@@ -34,7 +35,7 @@
 | `app/composables/useHomeEngineSwitch.ts` | 双引擎切换与同步的**实际实现**：`setMapView`（薄包装）/ `runMapViewSwitch`、`ensureCesiumLoaded`、`buildCesiumQueryPatchFromOl` / `buildOlQueryPatchFromCesium`、`latestCesiumOlEquivalent`、`handleViewSync` / `syncOlFromCesiumPayload`、Precision 比例校正、Agent 地图总线 |
 | `app/composables/useLazyModules.ts` | `importCesiumContainerWithRetry()`：Cesium 唯一懒加载入口，静态 specifier + 瞬态错误退避重试 |
 | `domains/ol/components/MapContainer.vue` | OL 容器（`v-show` 常驻，逻辑在 `MapContainer.ts`）：暴露 `getCurrentViewState` / `syncViewFromCesium` / `getOlView` / `getMapSize`，接入启动守卫，发出 `view-sync` |
-| `domains/cesium/components/CesiumContainer.vue` | Cesium 容器（`v-if` 懒挂载，脚本在 `CesiumContainer.ts`）：构建 Viewer、`restoreCameraFromUrl` 恢复视角、`measureGroundResolution` 射线实测、`bindCameraViewSync` 监听相机 moveEnd、发出 `view-sync` |
+| `domains/cesium/components/CesiumContainer.vue` | Cesium 容器（首次 `v-if` 懒挂载，之后 `v-show` 保留；脚本在 `CesiumContainer.ts`）：构建 Viewer、`resumeView` 恢复视点/底图、`active` 暂停后台、射线实测与 `view-sync` |
 | `domains/ol/composables/useMapState.ts` | OL 状态管理：URL 同步（`syncUrlFromMap`）、`getCurrentViewState`、`syncViewFromCesium`（含 `suppressNextUrlSync`）；`formatZParam` 来自 `useMapStateHelpers.ts` |
 | `domains/ol/url-state/useMapViewUrlState.ts` | `view` 参数读写：`getCurrentMapView` / `replaceMapView`；切到 Cesium 且 `queryPatch` 未提供 `z` 时无条件写默认相机高度 |
 | `domains/cesium/composables/layers/useCesiumUrlTracking.ts` | Cesium 相机 URL 追踪：`parseCameraStateFromUrl` / `restoreCameraFromUrl` / `syncCameraViewToUrl` / 底图 `l` 同步 |
@@ -50,22 +51,22 @@
 
 ## 3. 双引擎切换机制
 
-### 3.1 挂载策略：v-show 常驻 + v-if 懒加载
+### 3.1 挂载策略：首次懒加载，双视图保留会话
 
 ```mermaid
 flowchart TD
     subgraph DOM["DOM 渲染策略"]
         OL["MapContainer<br/>v-show 常驻<br/>OL 始终在 DOM · 3D 时隐藏"]
-        CESIUM["CesiumContainer<br/>v-if 懒加载<br/>仅 is3DMode && isCesiumLoaded 时创建"]
+        CESIUM["CesiumContainer<br/>v-if=isCesiumLoaded 首次懒挂载<br/>之后 v-show 显隐"]
     end
 
     subgraph SYNC["状态同步"]
         OL_HIDE["隐藏的 OL 视图<br/>仍可被 syncViewFromCesium 静默更新"]
-        CESIUM_UNLOAD["切回 OL 时<br/>isCesiumLoaded=false<br/>→ cleanupCameraViewSync"]
+        CESIUM_PAUSE["切回 OL 时保留 Viewer/TOC<br/>active=false<br/>停止共享状态写入（渲染循环保持）"]
     end
 
     OL --> OL_HIDE
-    CESIUM --> CESIUM_UNLOAD
+    CESIUM --> CESIUM_PAUSE
 ```
 
 `HomeView.vue` 模板对两个容器采用不同的渲染策略（源码注释已固化）：
@@ -74,14 +75,19 @@ flowchart TD
 <!-- 2D 地图是核心，需优先加载且切换 3D 时不销毁（保持状态） -->
 <MapContainer v-show="!is3DMode && !isAccountPanelFullscreen" ... />
 
-<!-- 3D 地图很重，只有需要时才渲染 DOM；切回 OL 时卸载，确保相机 URL 监听同步清理 -->
-<div v-if="is3DMode && isCesiumLoaded && !isAccountPanelFullscreen" class="cesium-wrapper">
-    <component :is="CesiumContainer" ref="cesiumContainerRef" @view-sync="handleViewSync" />
+<!-- 3D 首次按需加载，切回 OL 时暂停并保留场景。 -->
+<div v-if="isCesiumLoaded" v-show="is3DMode && !isAccountPanelFullscreen" class="cesium-wrapper">
+    <component :is="CesiumContainer" ref="cesiumContainerRef"
+        :active="is3DMode && !isEngineSwitching && !isAccountPanelFullscreen"
+        @view-sync="handleViewSync" />
 </div>
 ```
 
 - **MapContainer 用 `v-show`**：OL 始终存在于 DOM，切到 3D 时仅隐藏。这样隐藏的 OL 视图仍可被 `syncViewFromCesium` 静默更新中心与 zoom，作为切回 2D 时的状态来源。
-- **CesiumContainer 用 `v-if`**：Cesium 仅在 `is3DMode && isCesiumLoaded` 时才创建 DOM 与 Viewer；切回 OL 时 `isCesiumLoaded` 置 `false`、`CesiumContainer` 置 `null`，组件卸载触发 `cleanupCameraViewSync()`，相机 moveEnd 监听被彻底清理。
+- **CesiumContainer 首次 `v-if`，随后 `v-show`**：切回 OL 不清空组件、Viewer 或数据源。`active` 与 `v-show` 严格同义（真正显示与否），**不再包含 `isEngineSwitching`**——否则切换冻结窗口内会出现「三维可见但被暂停」的状态（渲染停摆、飞行被取消、点击图层不飞）。`active=false` 时解绑相机 URL/属性范围监听，取消未完成的飞行/绘制/漫游与**未提交导入**，并注销导入端口；已完成的图层与绘制保留。渲染循环**不主动关停**（隐藏画布 `display:none` 时 CesiumWidget 的 `_canRender=false`，循环只剩时钟 tick），重新显示时 `resize` 并自愈被渲染异常停掉的循环；`resumeView` 只在「可见且就绪」时应用二维期间更新的视点和底图，否则挂起到真正显示时补做。隐藏初始化不等待零尺寸画布的首帧，避免超时。
+- **URL 写入与可见性解耦**：`urlSyncEnabled`（`!isEngineSwitching`）单独控制 Cesium 相机/底图写回地址栏，避免两套引擎在切换窗口争写同一 URL；可见性只决定渲染与交互。
+- **共享状态写入守卫**：Cesium URL 写入要求 `urlSyncEnabled=true` 且真实 URL 为 `view=cesium`，调度中已有的任务也受守卫约束；`handleViewSync` 仅接受激活 Cesium，切换窗口忽略旧事件。属性视域停止监听时保留二维已写入的范围。TopBar 和工具箱标题读取真实 `is3DMode`，没有独立视图状态。
+- **往返幂等**：进入三维时记录实际采用的二维视点与恢复后的相机状态；相机未被改动就切回二维时原样还原该视点，不再重新换算——OL zoom ⇄ Cesium 高度并非严格互逆，逐轮换算会让相机高度单调漂移。
 
 ### 3.2 懒加载：ensureCesiumLoaded + importCesiumContainerWithRetry
 
@@ -163,7 +169,7 @@ async function setMapView(view, options = {}) {
 }
 ```
 
-`runMapViewSwitch` 的核心顺序是**先完成 URL 语义转换，再加载/卸载目标引擎，最后做 Precision 比例校正**：
+`runMapViewSwitch` 的核心顺序是**先完成 URL 语义转换，再加载或重新激活目标引擎，最后做 Precision 比例校正**：
 
 ```ts
 // useHomeEngineSwitch.ts:511（节选）
@@ -183,6 +189,8 @@ if (normalizedView === MAP_VIEW_CESIUM) {
     }
     is3DMode.value = true;
     setActiveEngineType('cesium');
+    await nextTick();
+    cesiumContainerRef.value?.resumeView?.();       // 保留的 Viewer 使用最新二维视点/底图
     // 球面解析高度与射线实测不一致 → 按 targetG / measured 比例校正相机高度（见 §4.4）
 } else {
     if (latestCesiumOlEquivalent.value) mapContainerRef.value?.syncViewFromCesium?.(latestCesiumOlEquivalent.value);
@@ -192,10 +200,7 @@ if (normalizedView === MAP_VIEW_CESIUM) {
     is3DMode.value = false;
     setActiveEngineType('openlayers');
     isCesiumLoading.value = false; hideLoading();
-    isCesiumLoaded.value = false;
-    CesiumContainer.value = null;
-    cesiumContainerRef.value = null;
-    _cesiumLoadPromise = null;                     // 允许下次重新导入
+    // 保留 isCesiumLoaded、组件、场景引用与导入 Promise；active 驱动暂停。
 }
 return true;
 ```
@@ -203,6 +208,12 @@ return true;
 **失败回滚**：`preSwitchQuery` 是切换前的**完整 URL 快照**（而非仅 `view`）。加载失败时用 `replaceMapView(MAP_VIEW_OL, { queryPatch: preSwitchQuery })` 精确恢复原 `lng/lat/z/l/cv`，避免回滚后视图跳回默认值。
 
 浏览器前进/后退或外部 `router.replace` 改变 `view` 时，由 `useHomeEngineSwitch.ts` 的 `watch(() => getCurrentMapView())` 捕获并以 `writeUrl: false` 调用 `setMapView`，避免重复写 URL；启动时由 `app/composables/useHomeLayerAndMapRouting.ts` 的 `onMounted` 调用 `setMapView(getCurrentMapView(), { writeUrl: false })`，使刷新带 `view=cesium` 的链接直接进入 3D。
+
+切换期间的路由与连续请求记入最新目标，当前轮结束后再收敛，避免重复启动或丢掉浏览器返回。外部二维 URL 恢复以 URL 的位置、缩放和底图为准；用户按钮切回二维则在转换前抓取当前相机，避免 `moveEnd` 尚未发生时使用旧视点。
+
+### 3.4 地形与图层状态
+
+GeoJSON 建筑拉伸面的基底和屋顶均采用 `RELATIVE_TO_GROUND`，地形变化时整体偏移而保持楼高；道路和湖泊使用 Cesium 原生贴地图元。外部注册图层与文件导入均安装地形变化监听。3D Tiles 按基底采样整体配准，关闭地形时撤回平移，异步采样校验 terrainProvider 身份以丢弃旧结果。大范围刚性模型的整体平移仍不能逐点适配所有起伏，可使用现有视野内贴合动作调整局部配准。
 
 ## 4. 视图状态同步算法：canonical resolution 链路
 
@@ -492,13 +503,13 @@ OL（`useMapState.replaceUrlQuery`）、Cesium（`useCesiumUrlTracking.replaceUr
 2. **姿态码精度有损**：`cv` 姿态码 heading/roll 精度 0.001°、pitch 精度 0.001°，位置/高度依赖明文 `lng/lat/z`（6 位小数 / 两位小数），极端高精度需求下分享还原存在量化误差。
 3. **默认正俯视**：OL→Cesium 切换固定写入 `heading:0, pitch:-90, roll:0`，不携带 OL 的旋转角（OL 二维视图本身无相机姿态概念）。
 4. **隐藏 OL 常驻内存**：`v-show` 策略使 OL 地图在 3D 模式下仍占用内存与瓦片缓存，长时间停留 3D 时存在资源冗余。
-5. **Cesium 卸载即失态**：切回 OL 会销毁 Viewer，3D 场景内的临时数据源、模型、相机历史不保留，再次进入需重新初始化与加载。
+5. **Cesium 保留内存**：首次打开后 Viewer、数据源与 GPU 资源保持到页面退出；隐藏时停止渲染，仍有内存占用。会话保留不等于跨刷新持久化。
 
 **升级方向：**
 
 1. 引入容器尺寸联动（ResizeObserver + `map.updateSize`），在面板拖拽 / 分屏时实时校正换算基准。
 2. 评估将姿态码升级为含位置的完整相机码或二进制 Base64，提升精度并缩短 URL。
-3. 对 Cesium 采用 `keep-alive` 或 Viewer 复用池，保留 3D 场景状态、减少重复初始化开销。
+3. 评估可序列化的跨刷新工程恢复，覆盖本地文件重新授权及不可序列化的场景资源。
 4. 抽象统一的 ViewState 中间表示（中心 + 高度 + 姿态），让两个引擎都向中间态同步，简化双向链路并便于接入第三引擎。
 
 ## 10. 关键常量速查

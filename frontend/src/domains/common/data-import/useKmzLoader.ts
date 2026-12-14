@@ -205,11 +205,13 @@ async function rewriteKmlResourceHrefs({
     kmlEntryName,
     entryMap,
     blobUrlCollector,
+    onBlobUrl,
 }: {
     kmlText: string;
     kmlEntryName: string;
     entryMap: Map<string, any>;
     blobUrlCollector: string[];
+    onBlobUrl?: (url: string) => void;
 }) {
     const xml = new DOMParser().parseFromString(kmlText, 'text/xml');
     const parseError = xml.querySelector('parsererror');
@@ -228,6 +230,7 @@ async function rewriteKmlResourceHrefs({
         const blob = new Blob([bytes], { type: detectMimeType(resolved) });
         const blobUrl = URL.createObjectURL(blob);
         blobUrlCollector.push(blobUrl);
+        onBlobUrl?.(blobUrl);
         node.textContent = blobUrl;
     }
 
@@ -278,14 +281,20 @@ export async function extractKmlFromKmz(kmzInput: any, options: any = {}) {
     }
 
     const resourceBlobUrls: any[] = [];
-    if (rewriteResourceBlobUrls) {
-        const entryMap = buildEntryMap(entries);
-        kmlString = await rewriteKmlResourceHrefs({
-            kmlText: kmlString,
-            kmlEntryName: mainKmlEntry.name,
-            entryMap,
-            blobUrlCollector: resourceBlobUrls,
-        });
+    try {
+        if (rewriteResourceBlobUrls) {
+            const entryMap = buildEntryMap(entries);
+            kmlString = await rewriteKmlResourceHrefs({
+                kmlText: kmlString,
+                kmlEntryName: mainKmlEntry.name,
+                entryMap,
+                blobUrlCollector: resourceBlobUrls,
+                onBlobUrl: options.onBlobUrl,
+            });
+        }
+    } catch (error) {
+        resourceBlobUrls.forEach((url) => URL.revokeObjectURL(url));
+        throw error;
     }
 
     if (debug && IS_DEV) {

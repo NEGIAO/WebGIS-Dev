@@ -264,7 +264,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
 
             const districtPresentation = createRandomTemplatePresentation({
                 sourcePolicy: 'replace',
-                labelEnabled: true,
+                labelEnabled: false,
             });
             const districtResolved = resolvePresentation(districtPresentation);
             // 村级可能是点也可能是面：GeoJsonDataSource 按每个 feature 的 geometry 自动分流，
@@ -493,9 +493,10 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
             silent: !!data?.silent,
         });
         // 精确使用当前批次结果，避免并发导入时把表达投到另一个批次的新图层。
-        const imported = Array.isArray(outcomes)
-            ? outcomes.find((item: any) => item?.id && !beforeIds.has(item.id))
-            : null;
+        const importedId = outcomes?.layers?.find((item: any) => !beforeIds.has(item.layerId))?.layerId;
+        const imported = importedId
+            ? dataImport.loadedDataSources.value.find((item: any) => item.id === importedId)
+            : Array.isArray(outcomes) ? outcomes.find((item: any) => item?.id && !beforeIds.has(item.id)) : null;
         if (!imported || !presentation) return imported || null;
         // 数据源与TOC的watch先完成注册，再由同一个表达端口编译样式和标签。
         await nextTick();
@@ -537,7 +538,8 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
     async function importAmapAoiJson(payload: any = {}) {
         const outcome = buildAmapAoiImport(payload);
         if (!isPack(outcome)) return { success: false, error: outcome.error };
-        await importUserData({ resources: [outcome.file], silent: true });
+        const imported = await importUserData({ resources: [outcome.file], silent: true });
+        if (!imported) return { success: false, error: 'AOI 导入失败，请检查三维场景与数据' };
         const height =
             olZoomToCesiumHeight({
                 zoom: outcome.focus.zoom,

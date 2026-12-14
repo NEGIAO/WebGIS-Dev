@@ -39,6 +39,26 @@ const MIN_REGION_SAMPLES = 8;
 /** 残余高差告警阈值（米）：超过则认为「单一平移明显贴不齐」，主动告知用户 */
 const RESIDUAL_WARN_SPAN = 50;
 
+// 原始位姿与贴地/滑杆基准分开保存；I3S 内部 tileset 可携带非单位定位矩阵。
+const originalModelMatrices = new WeakMap<object, any>();
+
+export function getOriginalTilesetMatrix(tileset: any, Cesium: any) {
+    if (!originalModelMatrices.has(tileset)) {
+        originalModelMatrices.set(tileset, Cesium.Matrix4.clone(tileset.modelMatrix || Cesium.Matrix4.IDENTITY));
+    }
+    return Cesium.Matrix4.clone(originalModelMatrices.get(tileset));
+}
+
+function withGroundTranslation(tileset: any, Cesium: any, offset: number) {
+    const original = getOriginalTilesetMatrix(tileset, Cesium);
+    if (offset === 0) return original;
+    return Cesium.Matrix4.multiply(
+        buildVerticalTranslation(Cesium, tileset.boundingSphere.center, offset),
+        original,
+        new Cesium.Matrix4(),
+    );
+}
+
 /**
  * 核心估计：叶子基底 × 地形逐点配对，返回分位数偏移 + MAD（离散度）+ 残余高差。
  */
@@ -160,6 +180,8 @@ export async function fitTilesetToTerrain({
     region = null,
     fitQuantile = DEFAULT_FIT_QUANTILE,
 }: FitTilesetToTerrainParams) {
+    getOriginalTilesetMatrix(tileset, Cesium);
+    const terrainProvider = viewer?.terrainProvider;
     const carto = Cesium.Cartographic.fromCartesian(tileset.boundingSphere.center);
     const lng = Cesium.Math.toDegrees(carto.longitude);
     const lat = Cesium.Math.toDegrees(carto.latitude);
@@ -190,7 +212,8 @@ export async function fitTilesetToTerrain({
         console.warn('[贴地] 无可用基底采样，跳过自动贴地，可用高程滑杆手动调整');
         message?.warning?.('无法解析数据基底高度，已按原始位置放置，可用卡片高程滑杆微调');
     } else {
-        const est = await estimateTerrainOffset(samples, viewer, Cesium, { region, quantile: fitQuantile });
+        const sampled = await estimateTerrainOffset(samples, viewer, Cesium, { region, quantile: fitQuantile });
+        const est = viewer.terrainProvider === terrainProvider ? sampled : null;
         if (!est) {
             console.warn('[贴地] 地形采样不可用，保持数据原始位置');
             message?.warning?.('地形高程采样失败，已按数据原始高度放置，可用卡片高程滑杆微调');
@@ -222,11 +245,7 @@ export async function fitTilesetToTerrain({
                 message?.warning?.('数据与地形高差异常，已按原始位置放置，请检查数据坐标系');
             } else {
                 appliedOffset = est.offset;
-                tileset.modelMatrix = buildVerticalTranslation(
-                    Cesium,
-                    tileset.boundingSphere.center,
-                    appliedOffset,
-                );
+                tileset.modelMatrix = withGroundTranslation(tileset, Cesium, appliedOffset);
                 tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);
                 console.warn(
                     '[贴地] 中位配准:',
@@ -277,6 +296,9 @@ export async function refitTilesetToTerrain({
     region = null,
     fitQuantile = DEFAULT_FIT_QUANTILE,
 }: RefitTilesetToTerrainParams) {
+    // 外部注册记录可能跳过初次 fit；仍须在修改前记住源定位矩阵。
+    if (tileset) getOriginalTilesetMatrix(tileset, Cesium);
+    const terrainProvider = viewer?.terrainProvider;
     const samples = record?.terrainFitSamples;
     const geo = record?.tilesetGeo;
     if (!Array.isArray(samples) || !samples.length || !geo || !tileset) {
@@ -293,6 +315,8 @@ export async function refitTilesetToTerrain({
 
     if (hasRealTerrain) {
         const est = await estimateTerrainOffset(samples, viewer, Cesium, { region, quantile: fitQuantile });
+        // 采样期间再次切换/关闭地形时，不得让旧高程覆盖新一轮重配准或已恢复的位姿。
+        if (viewer?.isDestroyed?.() || tileset?.isDestroyed?.() || viewer.terrainProvider !== terrainProvider) return false;
         if (!est) {
             console.warn('[贴地] 重贴地: 新地形采样失败，保持当前位置');
             return false;
@@ -321,15 +345,17 @@ export async function refitTilesetToTerrain({
         );
     } else {
         console.warn('[贴地] 切回椭球地形，保持数据原始位置（底部海拔', geo.bottomH.toFixed(1), 'm）');
+        tileset.modelMatrix = getOriginalTilesetMatrix(tileset, Cesium);
+        tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);
         record.currentBaseHeight = geo.bottomH;
         geo.initialBaseHeight = geo.bottomH;
+        record.terrainElevation = undefined;
+        record.fitResidual = undefined;
+        viewer.scene?.requestRender?.();
         return true;
     }
 
-    tileset.modelMatrix =
-        offset === 0
-            ? Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY)
-            : buildVerticalTranslation(Cesium, tileset.boundingSphere.center, offset);
+    tileset.modelMatrix = withGroundTranslation(tileset, Cesium, offset);
 
     if (tileset._originMatrix) {
         tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);

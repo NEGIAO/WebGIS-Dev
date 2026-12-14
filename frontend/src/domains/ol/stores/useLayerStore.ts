@@ -136,6 +136,7 @@ export const useLayerStore = defineStore('layerStore', () => {
         collectStyleEditableLayerNodes(layerTree.value)
             .filter((node) => {
                 const is3DNode = String(node.id).startsWith(CESIUM_NODE_PREFIX);
+                if (String(node.id).startsWith('rsvc:')) return true;
                 return styleEngine.value === 'cesium' ? is3DNode : !is3DNode;
             })
             .map((node) => {

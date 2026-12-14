@@ -1,9 +1,10 @@
+import { ownImportBlob, importSignal } from '../cesiumImportResources';
 /**
  * gltfLoader.ts
  * GLTF/GLB 三维模型加载器
  *
  * 功能：加载 GLTF/GLB 到 Cesium，提取嵌入坐标，自动放置无坐标模型。
- * 贴地：Entity ModelGraphics + heightReference=CLAMP_TO_GROUND（官方机制，
+ * 贴地：Cesium Model + heightReference=CLAMP_TO_GROUND（官方机制，
  * Cesium 内部采样地表并随地形切换自动跟随）。
  */
 
@@ -35,7 +36,7 @@ export async function loadGLTF({ file, getCesium, getViewer, message, loadedData
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
 
-    const blobUrl = createBlobUrl(file);
+    const blobUrl = ownImportBlob(getViewer, createBlobUrl(file));
 
     let embeddedCoords: any = null;
     try {
@@ -58,7 +59,7 @@ export async function loadGLTF({ file, getCesium, getViewer, message, loadedData
     }
 
     try {
-        const model = await loadGltfWithCoords(Cesium, viewer, blobUrl, file.name, coords);
+        const model = await loadGltfWithCoords(Cesium, viewer, blobUrl, file.name, coords, importSignal(getViewer));
         const id = `gltf_${++nextId.current}`;
 
         const isEllipsoidal = coords?.heightSemantics === 'ellipsoidal';
@@ -96,7 +97,7 @@ export async function loadGLTF({ file, getCesium, getViewer, message, loadedData
  * 按远程 URL 加载 GLTF/GLB（不下载为本地 File）。
  *
  * 说明：
- * - Cesium Entity model.uri 可直接用 https URL，无需先转 Blob。
+ * - Cesium Model.fromGltfAsync 可直接加载 https URL，无需先转 Blob。
  * - 远程大模型不整包下载做坐标提取；无可靠嵌入坐标时自动放到相机视野中心。
  * - 跨域失败由调用方 message 提示（需源站允许 CORS，或改走同源/后端代理）。
  *
@@ -139,7 +140,7 @@ export async function loadGltfFromUrl({
         throw new Error('无法确定模型放置位置（请先将相机对准目标区域）');
     }
 
-    const model = await loadGltfWithCoords(Cesium, viewer, trimmed, displayName, coords);
+    const model = await loadGltfWithCoords(Cesium, viewer, trimmed, displayName, coords, importSignal(getViewer));
     const id = `gltf_${++idCounter.current}`;
     // 与本地 File 导入同一 record 契约：type='gltf' → TOC 显隐/透明度/定位/重定位/移除全链路可用
     // blobUrl 仅本地 Blob 使用；远程用 sourceUrl（confirmGltfReposition 会优先 sourceUrl）
@@ -182,7 +183,7 @@ export async function loadGltfFromUrl({
 }
 
 /**
- * 按坐标创建 Entity 模型（ModelGraphics）
+ * 按坐标创建可观察真实就绪状态的 Cesium Model 图元
  *
  * 贴地（官方机制，Cesium 内部采样地表、切换地形自动跟随）：
  * - coords.height > 0 → RELATIVE_TO_GROUND：嵌入语义高度解释为离地高，保留数据意图，
@@ -203,6 +204,7 @@ export async function loadGltfWithCoords(
     blobUrl: string,
     name: string,
     coords: GltfPlacementCoords,
+    signal?: AbortSignal,
 ) {
     const { lng, lat } = coords;
 
@@ -222,27 +224,45 @@ export async function loadGltfWithCoords(
     // 默认 ENU 固定系，不再沿用 ('north','west') 旧约定，避免与模型管理器朝向分叉
     const orientation = Cesium.Transforms.headingPitchRollQuaternion(position, headingPitchRoll);
 
-    const entity = viewer.entities.add({
-        name,
-        position,
-        orientation,
-        model: {
-            uri: blobUrl,
-            scale: 1.0,
-            show: true,
-            color: Cesium.Color.WHITE,
-            // 地理保真：不设 minimumPixelSize —— 小尺寸 GLB（如一棵树、一台设备）
-            // 远看本该不可见，放大后按真实投影尺寸逐渐显现才是正确的 LOD；
-            // 设了 minimumPixelSize 会在远处把它撑成 ≥64px 的"恒显假象"，
-            // 与真实占地面积极不匹配（国家尺度都能看见、缩放还不变化）。
-            // 需要屏幕恒定可见的标记类模型请走模型管理器参数显式开启
-            heightReference,
-        },
+    const modelMatrix = Cesium.Matrix4.fromTranslationQuaternionRotationScale(position, orientation, new Cesium.Cartesian3(1, 1, 1));
+    const model = await Cesium.Model.fromGltfAsync({
+        url: blobUrl, modelMatrix, scene: viewer.scene, heightReference,
+        incrementallyLoadTextures: false,
     });
+    if (signal?.aborted) { if (!model.isDestroyed?.()) model.destroy(); throw signal.reason || new DOMException('已取消', 'AbortError'); }
+    model.name = name;
+    viewer.scene.primitives.add(model);
+    try {
+        await waitForModelReady(model, viewer, signal);
+        return model;
+    } catch (error) {
+        viewer.scene.primitives.remove(model);
+        if (!model.isDestroyed?.()) model.destroy();
+        throw error;
+    }
+}
 
-    try { viewer.scene.requestRender?.(); } catch { /* ignore */ }
-
-    return entity;
+/** Await the public renderer readiness/error events instead of treating Entity creation as success. */
+export function waitForModelReady(model: any, viewer: any, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason || new DOMException('已取消', 'AbortError'));
+    if (model.ready) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const cleanups: Array<() => void> = [];
+        const finish = (error?: unknown) => {
+            cleanups.splice(0).forEach((cleanup) => cleanup());
+            if (error) reject(error); else resolve();
+        };
+        cleanups.push(model.readyEvent.addEventListener(() => finish()));
+        cleanups.push(model.errorEvent.addEventListener((error: unknown) => finish(error)));
+        const abort = () => finish(signal?.reason || new DOMException('已取消', 'AbortError'));
+        signal?.addEventListener('abort', abort, { once: true });
+        cleanups.push(() => signal?.removeEventListener('abort', abort));
+        // GPU uploads can require several render frames under requestRenderMode.
+        const offRender = viewer.scene.postRender?.addEventListener(() => { if (!model.ready) viewer.scene.requestRender?.(); });
+        if (offRender) cleanups.push(offRender);
+        viewer.scene.requestRender?.();
+        if (model.ready) finish();
+    });
 }
 
 /**
@@ -423,7 +443,19 @@ export function setModelHeightOffset(
     meters: number | null | undefined,
 ): boolean {
     const entity = record?.entity;
-    if (!Cesium || !entity || !entity.model || !entity.position) return false;
+    if (!Cesium || !entity) return false;
+
+    if (!entity.model && entity.modelMatrix && record.position) {
+        const reset = meters === null || meters === undefined;
+        const target = reset ? Number(record.modelBaseHeight) || 0 : Number(meters);
+        if (!Number.isFinite(target)) return false;
+        const position = Cesium.Cartesian3.fromDegrees(record.position.lng, record.position.lat, target);
+        entity.modelMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(position);
+        entity.heightReference = reset && target === 0 ? Cesium.HeightReference.CLAMP_TO_GROUND : Cesium.HeightReference.RELATIVE_TO_GROUND;
+        record.modelHeightOffset = target;
+        return true;
+    }
+    if (!entity.model || !entity.position) return false;
 
     const time = Cesium.JulianDate?.now?.() ?? new Cesium.JulianDate();
     const current = entity.position.getValue?.(time) || entity.position;
