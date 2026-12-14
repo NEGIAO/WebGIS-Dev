@@ -101,7 +101,7 @@ const FEATURES = Object.freeze([
 /** Hero 统计条：可量化项（num 非空）进入视口时从 0 滚到目标值 */
 const HERO_STATS = Object.freeze([
 	{ value: '2D/3D', labelKey: 'landing.statDualEngine' },
-	{ num: 80, suffix: '+', labelKey: 'landing.statBasemaps' },
+	{ num: 400, suffix: '+', labelKey: 'landing.statBasemaps' },
 	{ num: 8, suffix: '', labelKey: 'landing.statAnalysis' },
 	{ value: 'AI', labelKey: 'landing.statAi' },
 ]);

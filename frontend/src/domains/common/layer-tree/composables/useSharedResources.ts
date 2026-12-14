@@ -55,7 +55,7 @@ export function useSharedResources({
 
         return importIntoActiveScene({
             name: resource.name, origin: 'shared',
-            load: async (signal) => ({ resources: await sharedLoader.loadResourceAsFiles(resource.path, signal), name: resource.name }),
+            load: async (signal, context) => ({ resources: await sharedLoader.loadResourceAsFiles(resource.path, signal, context), name: resource.name }),
         });
     }
 

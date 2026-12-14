@@ -515,6 +515,7 @@ export class Instance {
         const layerAdapter = useCesiumLayerAdapter({
             getCesium,
             getViewer,
+            isActive: () => props.active,
             message,
             dataImport,
             cesiumLayersStore,

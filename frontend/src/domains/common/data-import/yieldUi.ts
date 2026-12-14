@@ -21,16 +21,28 @@ import { showLoading, hideLoading } from '@common/ui/loading';
  */
 export function nextPaint() {
     return new Promise<void>((resolve) => {
+        let firstFrame: number | undefined;
+        let secondFrame: number | undefined;
+        /** Hidden browser tabs may suspend rAF; always finish and cancel the unused callbacks. */
+        const finish = () => {
+            clearTimeout(fallback);
+            if (typeof cancelAnimationFrame === 'function') {
+                if (firstFrame !== undefined) cancelAnimationFrame(firstFrame);
+                if (secondFrame !== undefined) cancelAnimationFrame(secondFrame);
+            }
+            resolve();
+        };
+        const fallback = setTimeout(finish, 64);
         if (typeof requestAnimationFrame === 'function') {
-            requestAnimationFrame(() => {
+            firstFrame = requestAnimationFrame(() => {
                 if (typeof requestAnimationFrame === 'function') {
-                    requestAnimationFrame(() => resolve());
+                    secondFrame = requestAnimationFrame(finish);
                 } else {
-                    setTimeout(resolve, 16);
+                    finish();
                 }
             });
         } else {
-            setTimeout(resolve, 16);
+            setTimeout(finish, 16);
         }
     });
 }

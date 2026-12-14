@@ -10,6 +10,8 @@ import {
     nodataSpecMatchesAll,
     type NodataSpec,
 } from '@common/data-import/rasterUtils';
+import type { ImportContext } from '@common/data-import/pipeline';
+import { rasterPreviewSize, readRasterPreview } from './rasterPreview';
 
 // ── 懒加载缓存 ──────────────────────────────────────────
 let proj4Cache: any = null;
@@ -22,7 +24,7 @@ let geotiffCache: any = null;
 export async function ensureGeoTIFF() {
     if (geotiffCache) return geotiffCache;
     const GeoTIFF = await import('geotiff');
-    geotiffCache = { fromArrayBuffer: GeoTIFF.fromArrayBuffer };
+    geotiffCache = { fromArrayBuffer: GeoTIFF.fromArrayBuffer, fromBlob: GeoTIFF.fromBlob };
     return geotiffCache;
 }
 
@@ -392,9 +394,12 @@ export function applyNoDataMaskToImageData(
 export async function renderGeoTiffToCanvas(
     image: any,
     nodataSpec: NodataSpec | null = null,
+    context?: ImportContext,
 ) {
-    const width = image.getWidth();
-    const height = image.getHeight();
+    const sourceWidth = image.getWidth(); const sourceHeight = image.getHeight();
+    const { width, height } = rasterPreviewSize(sourceWidth, sourceHeight);
+    const readRasters = (options: any) => readRasterPreview(image, options, width, height, context);
+    const readRGB = (options: any) => readRasterPreview(image, options, width, height, context, true);
     const samplesPerPixel = Number(image.getSamplesPerPixel()) || 1;
     const fileAlphaBandIndex = readAlphaBandIndex(image);
     // 有 alpha 波段就自动接回，不再提供「忽略」开关（与二维侧同口径）
@@ -416,28 +421,34 @@ export async function renderGeoTiffToCanvas(
     const isGrayAlpha = samplesPerPixel === 2 && fileAlphaBandIndex >= 0;
 
     if (samplesPerPixel >= 3) {
+        // Preview only RGB plus an explicitly tagged alpha band. Reading all multispectral bands
+        // multiplies preview memory; NoData here compares the displayed data bands only.
+        const displaySamples = [0, 1, 2];
+        if (alphaBandIndex >= 0 && !displaySamples.includes(alphaBandIndex)) displaySamples.push(alphaBandIndex);
+        const displayAlphaIndex = displaySamples.indexOf(alphaBandIndex);
+        const displayDataBands = 3;
         // 光度解释为 RGB（2）或未声明时样本值即显示值，单次读取即可同时出颜色与掩膜
         const photometric = readPhotometricInterpretation(image);
         const rawIsDisplay = photometric === null || photometric === 2;
         if (rawIsDisplay) {
-            const raw = await image.readRasters({ interleave: true });
+            const raw = await readRasters({ interleave: true, samples: displaySamples });
             renderRawInterleavedToImageData(
-                raw, samplesPerPixel, width, height, imageData, nodataSpec,
-                alphaBandIndex, nodataBandCount,
+                raw, displaySamples.length, width, height, imageData, nodataSpec,
+                displayAlphaIndex, displayDataBands,
             );
         } else {
-            const rgb = await image.readRGB({ interleave: true });
+            const rgb = await readRGB({ interleave: true });
             renderRGBToImageData(rgb, width, height, imageData);
             if (nodataSpec || alphaBandIndex >= 0) {
-                const raw = await image.readRasters({ interleave: true });
-                applyAlphaBandToImageData(raw, samplesPerPixel, alphaBandIndex, width, height, imageData);
+                const raw = await readRasters({ interleave: true, samples: displaySamples });
+                applyAlphaBandToImageData(raw, displaySamples.length, displayAlphaIndex, width, height, imageData);
                 applyNoDataMaskToImageData(
-                    raw, samplesPerPixel, width, height, imageData, nodataSpec, nodataBandCount,
+                    raw, displaySamples.length, width, height, imageData, nodataSpec, displayDataBands,
                 );
             }
         }
     } else if (isGrayAlpha) {
-        const raw = await image.readRasters({ interleave: true });
+        const raw = await readRasters({ interleave: true });
         renderRawInterleavedToImageData(
             raw, samplesPerPixel, width, height, imageData, nodataSpec,
             alphaBandIndex, nodataBandCount,
@@ -447,7 +458,7 @@ export async function renderGeoTiffToCanvas(
         singleBandRaster = new Float32Array(pixelCount);
         for (let i = 0; i < pixelCount; i += 1) singleBandRaster[i] = raw[i * samplesPerPixel];
     } else {
-        const rasters = await image.readRasters({ samples: [0] });
+        const rasters = await readRasters({ samples: [0] });
         singleBandRaster = rasters[0];
         renderSingleBandToImageData(singleBandRaster, width, height, imageData, undefined, nodataSpec);
     }
@@ -460,6 +471,8 @@ export async function renderGeoTiffToCanvas(
         samplesPerPixel,
         singleBandRaster,
         hasAlphaBand: fileAlphaBandIndex >= 0,
+        sourceWidth, sourceHeight,
+        downsampled: width !== sourceWidth || height !== sourceHeight,
     };
 }
 

@@ -1,4 +1,7 @@
-import { ownImportBlob, importSignal } from '../cesiumImportResources';
+import { ownImportBlob, importSignal, importContext } from '../cesiumImportResources';
+import type { ImportContext } from '@common/data-import/pipeline';
+import { createModelImportResource } from './modelResource';
+import { readImportJson } from '@common/data-import/jsonReader';
 /**
  * gltfLoader.ts
  * GLTF/GLB 三维模型加载器
@@ -37,10 +40,13 @@ export async function loadGLTF({ file, getCesium, getViewer, message, loadedData
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
 
     const blobUrl = ownImportBlob(getViewer, createBlobUrl(file));
+    const context = importContext(getViewer);
+    context?.reportProgress({ stage: 'parsing', message: '正在读取模型坐标信息…' });
+    await context?.yieldToMain();
 
     let embeddedCoords: any = null;
     try {
-        embeddedCoords = await extractGlbEmbeddedCoords(file, getCesium);
+        embeddedCoords = await extractGlbEmbeddedCoords(file, getCesium, context?.signal);
     } catch (e) {
         console.warn('[CesiumDataImport] GLTF 坐标提取失败:', e);
     }
@@ -59,7 +65,7 @@ export async function loadGLTF({ file, getCesium, getViewer, message, loadedData
     }
 
     try {
-        const model = await loadGltfWithCoords(Cesium, viewer, blobUrl, file.name, coords, importSignal(getViewer));
+        const model = await loadGltfWithCoords(Cesium, viewer, blobUrl, file.name, coords, importSignal(getViewer), context);
         const id = `gltf_${++nextId.current}`;
 
         const isEllipsoidal = coords?.heightSemantics === 'ellipsoidal';
@@ -140,7 +146,9 @@ export async function loadGltfFromUrl({
         throw new Error('无法确定模型放置位置（请先将相机对准目标区域）');
     }
 
-    const model = await loadGltfWithCoords(Cesium, viewer, trimmed, displayName, coords, importSignal(getViewer));
+    const context = importContext(getViewer);
+    const resource = context ? createModelImportResource(Cesium, trimmed, context) : trimmed;
+    const model = await loadGltfWithCoords(Cesium, viewer, resource, displayName, coords, importSignal(getViewer), context);
     const id = `gltf_${++idCounter.current}`;
     // 与本地 File 导入同一 record 契约：type='gltf' → TOC 显隐/透明度/定位/重定位/移除全链路可用
     // blobUrl 仅本地 Blob 使用；远程用 sourceUrl（confirmGltfReposition 会优先 sourceUrl）
@@ -201,10 +209,11 @@ export interface GltfPlacementCoords {
 export async function loadGltfWithCoords(
     Cesium: any,
     viewer: any,
-    blobUrl: string,
+    blobUrl: string | object,
     name: string,
     coords: GltfPlacementCoords,
     signal?: AbortSignal,
+    context?: ImportContext,
 ) {
     const { lng, lat } = coords;
 
@@ -225,14 +234,19 @@ export async function loadGltfWithCoords(
     const orientation = Cesium.Transforms.headingPitchRollQuaternion(position, headingPitchRoll);
 
     const modelMatrix = Cesium.Matrix4.fromTranslationQuaternionRotationScale(position, orientation, new Cesium.Cartesian3(1, 1, 1));
+    context?.reportProgress({ stage: 'preparing', message: '正在初始化模型…' });
+    await context?.yieldToMain();
     const model = await Cesium.Model.fromGltfAsync({
         url: blobUrl, modelMatrix, scene: viewer.scene, heightReference,
         incrementallyLoadTextures: false,
+        asynchronous: true,
+        releaseGltfJson: true,
     });
     if (signal?.aborted) { if (!model.isDestroyed?.()) model.destroy(); throw signal.reason || new DOMException('已取消', 'AbortError'); }
     model.name = name;
     viewer.scene.primitives.add(model);
     try {
+        context?.reportProgress({ stage: 'preparing', message: '正在解码模型与纹理并准备首次渲染…' });
         await waitForModelReady(model, viewer, signal);
         return model;
     } catch (error) {
@@ -248,7 +262,10 @@ export function waitForModelReady(model: any, viewer: any, signal?: AbortSignal)
     if (model.ready) return Promise.resolve();
     return new Promise((resolve, reject) => {
         const cleanups: Array<() => void> = [];
+        let settled = false;
         const finish = (error?: unknown) => {
+            if (settled) return;
+            settled = true;
             cleanups.splice(0).forEach((cleanup) => cleanup());
             if (error) reject(error); else resolve();
         };
@@ -276,16 +293,23 @@ export function waitForModelReady(model: any, viewer: any, signal?: AbortSignal)
 export async function extractGlbEmbeddedCoords(
     file: Blob & { name?: string },
     getCesium: () => any,
+    signal?: AbortSignal,
 ) {
     const ext = getExtension(file.name || '');
     let json;
 
     if (ext === 'gltf') {
-        const text = await file.text();
-        json = JSON.parse(text);
+        json = await readImportJson(file, { signal });
     } else {
-        const buffer = await file.arrayBuffer();
-        json = parseGlbJsonChunk(buffer);
+        // Coordinate metadata lives before BIN data: do not copy the entire model into JS memory.
+        const header = await file.slice(0, 20).arrayBuffer();
+        if (header.byteLength < 20) return null;
+        const view = new DataView(header);
+        if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 || view.getUint32(16, true) !== 0x4e4f534a) return null;
+        const length = view.getUint32(12, true);
+        if (length > file.size - 20) return null;
+        try { json = await readImportJson(file.slice(20, 20 + length), { signal }); }
+        catch { return null; }
     }
 
     if (!json) return null;
@@ -361,6 +385,7 @@ export function parseGlbJsonChunk(buffer: any) {
 
     const jsonChunkLength = headerView.getUint32(12, true);
     if (headerView.getUint32(16, true) !== 0x4e4f534a) return null;
+    if (jsonChunkLength > buffer.byteLength - 20) return null;
 
     const jsonBytes = new Uint8Array(buffer, 20, jsonChunkLength);
     const jsonText = new TextDecoder().decode(jsonBytes);

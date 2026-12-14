@@ -1,5 +1,7 @@
 import { loadJsZip } from './loadJsZip';
 import { normalizePath, getExtension } from '@common/utils/pathUtils';
+import { yieldSlice } from './yieldUi';
+import type { ImportProgressUpdate } from './pipeline';
 
 export type FlattenedResource = {
     path: string;
@@ -13,6 +15,7 @@ export type FlattenedResource = {
 export interface FlattenOptions {
     signal?: AbortSignal;
     onError?: (name: string, error: unknown) => void;
+    onProgress?: (progress: ImportProgressUpdate) => void;
 }
 
 function isArrayBufferLike(input: unknown): input is ArrayBuffer {
@@ -86,9 +89,12 @@ async function flattenArchive(
     buffer: ArrayBuffer,
     basePath: string,
     archiveExt = 'zip',
+    options: FlattenOptions = {},
 ): Promise<FlattenedResource[]> {
+    options.signal?.throwIfAborted();
     const JSZip = await loadJsZip();
     const zip = await JSZip.loadAsync(buffer);
+    options.signal?.throwIfAborted();
     const output: FlattenedResource[] = [];
     const usedPaths = new Set<string>();
 
@@ -120,9 +126,13 @@ async function flattenArchive(
 
     const entries = Object.values(zip.files).filter((item: JsZipEntry) => !item.dir);
     for (const entry of entries) {
+        await yieldSlice();
+        options.signal?.throwIfAborted();
         const entryPath = normalizePath(entry.name);
         const entryExt = getExtension(entryPath);
         const entryBuffer = await entry.async('arraybuffer');
+        options.signal?.throwIfAborted();
+        options.onProgress?.({ stage: 'parsing', message: `正在解压：${entryPath}` });
 
         // KMZ 的主 KML 常见文件名为 doc.kml。这里将其映射为“容器基名.kml”，
         // 确保后续 TOC 图层名保持为原始 KMZ 文件名，而不是 doc/乱码名。
@@ -135,7 +145,7 @@ async function flattenArchive(
 
         if (isArchive(ext)) {
             const nestedBase = innerPath.replace(/\.[^/.]+$/, '');
-            const nested = await flattenArchive(entryBuffer, nestedBase, ext);
+            const nested = await flattenArchive(entryBuffer, nestedBase, ext, options);
             output.push(...nested);
             continue;
         }
@@ -146,16 +156,18 @@ async function flattenArchive(
     return output;
 }
 
-async function flattenFile(file: Blob & { webkitRelativePath?: string; name?: string }, preferredPath = ''): Promise<FlattenedResource[]> {
+async function flattenFile(file: Blob & { webkitRelativePath?: string; name?: string }, preferredPath = '', options: FlattenOptions = {}): Promise<FlattenedResource[]> {
+    options.signal?.throwIfAborted();
     const path = normalizePath(
         preferredPath || file.webkitRelativePath || file.name || 'unknown',
     );
     const ext = getExtension(path);
     const buffer = await readAsArrayBuffer(file);
+    options.signal?.throwIfAborted();
 
     if (isArchive(ext)) {
         const basePath = path.replace(/\.[^/.]+$/, '');
-        return flattenArchive(buffer, basePath, ext);
+        return flattenArchive(buffer, basePath, ext, options);
     }
 
     return [{ path, ext, content: buffer }];
@@ -172,7 +184,7 @@ async function flattenEntry(entry: any, basePath = '', options: FlattenOptions =
                 ? `${basePath}/${file.name}`
                 : entry.fullPath || file.webkitRelativePath || file.name,
         );
-        return flattenFile(file, path);
+        return flattenFile(file, path, options);
     }
 
     if (entry.isDirectory) {
@@ -209,7 +221,7 @@ export async function flattenResources(resources: Array<Blob | FileSystemEntry |
                 output.push(...await flattenEntry(resource, '', options));
             } else if (isBlobLike(resource)) {
                 const blob = resource as Blob & { webkitRelativePath?: string; name?: string };
-                output.push(...await flattenFile(blob, blob.webkitRelativePath || blob.name || 'unknown'));
+                output.push(...await flattenFile(blob, blob.webkitRelativePath || blob.name || 'unknown', options));
             } else {
                 throw new Error('无法读取所选数据');
             }

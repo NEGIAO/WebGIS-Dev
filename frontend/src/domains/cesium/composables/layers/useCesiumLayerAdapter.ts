@@ -37,6 +37,7 @@ export const ROUTE_FLY_SOURCE_ID = 'route_fly_working';
 export interface UseCesiumLayerAdapterDeps {
     getCesium: () => any;
     getViewer: () => any;
+    isActive?: () => boolean;
     message: any;
     dataImport: any;
     cesiumLayersStore: any;
@@ -58,6 +59,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     const {
         getCesium,
         getViewer,
+        isActive,
         message,
         dataImport,
         cesiumLayersStore,
@@ -85,7 +87,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     }
 
     const presentation = createCesiumPresentationBridge({
-        getCesium, getViewer,
+        getCesium, getViewer, isActive,
         listRecords: () => cesiumLayersStore.records,
         findImport: (id) => { const record = findImportRecord(id); return record ? { ...record, entity: toRaw(record.entity) } : null; },
         commit: (id, document) => {
@@ -515,11 +517,11 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             viewer.scene?.requestRender?.();
             return result;
         },
-        resetTerrainFit(id: string) {
+        async resetTerrainFit(id: string) {
             const record = findImportRecord(id);
             const Cesium = getCesium();
             if (!record || !Cesium) return { ok: false, reason: 'no-handle' };
-            const result = resetGroundPlacement({
+            const result = await resetGroundPlacement({
                 record,
                 viewer: getViewer(),
                 Cesium,

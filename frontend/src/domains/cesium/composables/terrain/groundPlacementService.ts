@@ -45,6 +45,7 @@ import {
 import { createVectorGroundStrategy } from './strategies/vectorGroundStrategy';
 import { createTilesetGroundStrategy } from './strategies/tilesetGroundStrategy';
 import { createModelGroundStrategy } from './strategies/modelGroundStrategy';
+import { yieldPlacementFrame } from './sourcePlacementSnapshot';
 
 // ────────────────────────── 策略注册（模块加载即完成） ──────────────────────────
 registerStrategy(createVectorGroundStrategy());
@@ -104,11 +105,11 @@ export async function fitGroundPlacement(ctx: GroundCtx): Promise<GroundResult> 
 }
 
 /** 用户显式「恢复原始高程」 */
-export function resetGroundPlacement(ctx: GroundCtx): GroundResult {
+export async function resetGroundPlacement(ctx: GroundCtx): Promise<GroundResult> {
     const strategy = getStrategy(ctx?.record?.type);
     if (!strategy) return groundFail(GROUND_REASON.UNSUPPORTED);
     if (!strategy.capability.supportsReset) return groundFail(GROUND_REASON.UNSUPPORTED);
-    return strategy.reset(ctx);
+    return await strategy.reset(ctx);
 }
 
 /** 高程滑杆：写入偏移（null = 复位） */
@@ -166,15 +167,19 @@ export async function reapplyAllOnTerrainChange(params: {
     let fitted = 0;
     let failed = 0;
 
-    for (const record of records || []) {
+    const list = records || [];
+    for (let index = 0; index < list.length; index++) {
+        const record = list[index];
         if (viewer?.isDestroyed?.() || viewer.terrainProvider !== terrainProvider) break;
         const strategy = getStrategy(record?.type);
         // 只处理「导入即需要贴地」的类型；3D Tiles 为 manual，重配准同样需要（地形变了）
         if (!strategy || !strategy.capability.supportsFit) continue;
-        // 矢量/模型由原生高度参考自动跟随椭球；刚性平移的 Tiles 必须撤回旧地形偏移。
-        if (!terrainReady && record?.type !== '3dtiles') continue;
         try {
-            const result = await strategy.fit({ record, viewer, Cesium, dataImport });
+            // Reset must work even for externally registered tilesets without terrain samples.
+            const result = !terrainReady
+                ? await strategy.reset({ record, viewer, Cesium, dataImport })
+                : await strategy.fit({ record, viewer, Cesium, dataImport });
+            if (viewer?.isDestroyed?.() || viewer.terrainProvider !== terrainProvider) break;
             if (result.ok) {
                 fitted += 1;
                 onApplied?.(record, result);
@@ -185,6 +190,8 @@ export async function reapplyAllOnTerrainChange(params: {
             failed += 1;
             console.warn('[GroundPlacement] 地形切换重贴失败:', record?.id, error);
         }
+        if (index + 1 < list.length) await yieldPlacementFrame();
+        if (viewer?.isDestroyed?.() || viewer.terrainProvider !== terrainProvider) break;
     }
 
     return { fitted, failed, skipped: !terrainReady };

@@ -91,6 +91,10 @@ var NavigationViewModel: any = function (this: NavigationViewModelInstance, opti
 }
 
 NavigationViewModel.prototype.destroy = function (this: NavigationViewModelInstance) {
+  if (this._unsubcribeFromPostRender) {
+    this._unsubcribeFromPostRender()
+    this._unsubcribeFromPostRender = undefined
+  }
   this.eventHelper.removeAll()
 }
 

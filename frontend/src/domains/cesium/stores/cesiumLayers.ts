@@ -133,7 +133,7 @@ export interface CesiumLayerAdapter {
     /** 贴合地形（矢量 clamp / 3D Tiles 配准 / glTF 相对地形），异步 */
     fitToTerrain?: (id: string) => Promise<{ ok: boolean; reason?: string }>;
     /** 恢复数据自带原始高程 */
-    resetTerrainFit?: (id: string) => { ok: boolean; reason?: string };
+    resetTerrainFit?: (id: string) => Promise<{ ok: boolean; reason?: string }> | { ok: boolean; reason?: string };
 }
 
 /**
@@ -688,7 +688,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     }
 
     /** 恢复数据自带原始高程（取消贴地） */
-    function resetTerrainFit(id: string): { ok: boolean; reason?: string } {
+    function resetTerrainFit(id: string): Promise<{ ok: boolean; reason?: string }> | { ok: boolean; reason?: string } {
         const record = getRecord(id);
         if (!record) return { ok: false, reason: 'no-record' };
         return adapter?.resetTerrainFit?.(id) ?? { ok: false, reason: 'no-adapter' };

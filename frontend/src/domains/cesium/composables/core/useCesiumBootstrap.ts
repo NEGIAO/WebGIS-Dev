@@ -16,6 +16,7 @@ import { markRuntimeMapTokenFailed, loadRuntimeMapTokens } from '@common/service
 import { readCachedPreferredBasemap } from '@common/user/stores/useUserPreferencesStore';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import { initRequestRenderMode } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
+import { createCameraRefreshScheduler } from '../interaction/cameraRefreshScheduler';
 import { setupCloudIntegration } from '@cesium-domain/modules/cloud';
 
 import { configureSolarLighting } from '../scene/cesiumAtmosphere';
@@ -139,10 +140,35 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
     let _cancelInitialSceneWait: (() => void) | null = null;
     let cloudCleanup: (() => void) | null = null;
     let cleanupAttitudeListener: (() => void) | null = null;
+    let cameraAttitudeScheduler: ReturnType<typeof createCameraRefreshScheduler> | null = null;
     let cleanupGroundAtmosphereFade: (() => void) | null = null;
     let cleanupRenderErrorListener: (() => void) | null = null;
     let renderErrorWindowStart = 0;
     let renderErrorRestarts = 0;
+
+    /** Refresh camera-derived Vue state at most 10 Hz while Cesium is visible. */
+    function bindCameraAttitude(viewer: any, Cesium: any): void {
+        if (cameraAttitudeScheduler) return;
+        const update = () => {
+            if (!active.value || componentUnmounted || !viewer || viewer.isDestroyed?.() || !Cesium?.Math?.toDegrees) return;
+            const camera = viewer.camera;
+            if (!camera?.positionCartographic) return;
+            const position = camera.positionCartographic;
+            const next = { heading: Cesium.Math.toDegrees(camera.heading), pitch: Cesium.Math.toDegrees(camera.pitch),
+                roll: Cesium.Math.toDegrees(camera.roll), height: position.height };
+            const previous = cameraAttitude.value;
+            syncTileZoomLevel(camera, viewer);
+            if (Math.abs(previous.heading - next.heading) < 0.05 && Math.abs(previous.pitch - next.pitch) < 0.05
+                && Math.abs(previous.roll - next.roll) < 0.05 && Math.abs(previous.height - next.height) < 0.1) return;
+            cameraAttitude.value = next;
+        };
+        cameraAttitudeScheduler = createCameraRefreshScheduler({ camera: viewer.camera, refresh: update,
+            intervalMs: 100, isActive: () => active.value && !componentUnmounted });
+        cleanupAttitudeListener = () => {
+            cameraAttitudeScheduler?.dispose(); cameraAttitudeScheduler = null;
+        };
+        cameraAttitudeScheduler.refresh();
+    }
 
     /**
      * 拉起被 Cesium 渲染异常停掉的渲染循环。
@@ -174,10 +200,14 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         if (visible) {
             resumeViewerRenderLoop(viewer);
             viewer.resize();
+            if (cleanupAttitudeListener) cleanupAttitudeListener();
+            bindCameraAttitude(viewer, getCesium());
             bindCameraViewSync({ getActivePresetId: () => activeBasemap.value });
             attrViewExtentSync.start();
             viewer.scene.requestRender();
         } else {
+            cleanupAttitudeListener?.();
+            cleanupAttitudeListener = null;
             cleanupCameraViewSync();
             attrViewExtentSync.stop({ preserveExtent: true });
             viewer.camera.cancelFlight();
@@ -234,6 +264,8 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         cleanupInteractions();
         cleanupTools();
         layers.cleanupLayers();
+        cleanupAttitudeListener?.();
+        cleanupAttitudeListener = null;
         cleanupCreditHider();
         cleanupNavigation();
         cleanupInfoBoxTheme();
@@ -423,7 +455,8 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         });
         setViewer(viewer);
 
-        viewer.scene.debugShowFramesPerSecond = true;
+        // Cesium's built-in FPS overlay is diagnostic only; keep the production map unobstructed.
+        viewer.scene.debugShowFramesPerSecond = import.meta.env.DEV;
         viewer.scene.globe.terrainExaggeration = 1;
         viewer.scene.globe.terrainExaggerationRelativeHeight = 0.0;
         viewer.scene.globe.baseColor = Cesium.Color.WHITE;
@@ -475,17 +508,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
             console.warn('[Cesium] Cloud integration skipped:', err);
         }
 
-        cleanupAttitudeListener = viewer.scene.postRender.addEventListener(() => {
-            const cam = viewer.camera;
-            const carto = cam.positionCartographic;
-            cameraAttitude.value = {
-                heading: Cesium.Math.toDegrees(cam.heading),
-                pitch: Cesium.Math.toDegrees(cam.pitch),
-                roll: Cesium.Math.toDegrees(cam.roll),
-                height: carto.height,
-            };
-            syncTileZoomLevel(cam, viewer);
-        });
+        bindCameraAttitude(viewer, Cesium);
 
         cleanupGroundAtmosphereFade = viewer.scene.preRender.addEventListener(
             updateGroundAtmosphereFade,

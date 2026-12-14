@@ -1,3 +1,5 @@
+import { captureSourcePlacement, writePlacementProperty } from './sourcePlacementSnapshot';
+
 /**
  * terrainClampService.js
  * Cesium 贴地辅助模块（纯函数，无 Vue 依赖）
@@ -48,6 +50,12 @@ function getConstantValue(property: any) {
     }
 }
 
+/** Assign only changed placement fields and retain the parser-produced Property for reset. */
+function assignPlacement(entity: any, graphics: any, propertyName: string, value: unknown): boolean {
+    captureSourcePlacement(entity);
+    return writePlacementProperty(graphics, propertyName, value);
+}
+
 /**
  * 对单个实体施加贴地属性（点/线/面/标注/billboard/柱廊/矩形/椭圆/模型）。
  * 幂等，已设置非 NONE 高度引用则不覆盖。
@@ -70,18 +78,17 @@ export function clampEntityToGround(Cesium: any, entity: any) {
 
     const HR = Cesium.HeightReference.CLAMP_TO_GROUND;
     let modified = false;
+    captureSourcePlacement(entity);
 
     // ---- 点：贴地 + 关闭深度测试（地形起伏下始终可见）----
     if (entity.point) {
         const hr = getConstantValue(entity.point.heightReference);
         if (hr === undefined || hr === Cesium.HeightReference.NONE) {
-            entity.point.heightReference = HR;
-            modified = true;
+            modified = assignPlacement(entity, entity.point, 'heightReference', HR) || modified;
         }
         const ddt = getConstantValue(entity.point.disableDepthTestDistance);
         if (ddt === undefined || ddt === 0) {
-            entity.point.disableDepthTestDistance = Number.POSITIVE_INFINITY;
-            modified = true;
+            modified = assignPlacement(entity, entity.point, 'disableDepthTestDistance', Number.POSITIVE_INFINITY) || modified;
         }
     }
 
@@ -89,13 +96,11 @@ export function clampEntityToGround(Cesium: any, entity: any) {
     if (entity.label) {
         const hr = getConstantValue(entity.label.heightReference);
         if (hr === undefined || hr === Cesium.HeightReference.NONE) {
-            entity.label.heightReference = HR;
-            modified = true;
+            modified = assignPlacement(entity, entity.label, 'heightReference', HR) || modified;
         }
         const ddt = getConstantValue(entity.label.disableDepthTestDistance);
         if (ddt === undefined || ddt === 0) {
-            entity.label.disableDepthTestDistance = Number.POSITIVE_INFINITY;
-            modified = true;
+            modified = assignPlacement(entity, entity.label, 'disableDepthTestDistance', Number.POSITIVE_INFINITY) || modified;
         }
     }
 
@@ -103,8 +108,7 @@ export function clampEntityToGround(Cesium: any, entity: any) {
     if (entity.billboard) {
         const hr = getConstantValue(entity.billboard.heightReference);
         if (hr === undefined || hr === Cesium.HeightReference.NONE) {
-            entity.billboard.heightReference = HR;
-            modified = true;
+            modified = assignPlacement(entity, entity.billboard, 'heightReference', HR) || modified;
         }
     }
 
@@ -112,8 +116,7 @@ export function clampEntityToGround(Cesium: any, entity: any) {
     if (entity.polyline) {
         const clamped = getConstantValue(entity.polyline.clampToGround);
         if (clamped !== true) {
-            entity.polyline.clampToGround = true;
-            modified = true;
+            modified = assignPlacement(entity, entity.polyline, 'clampToGround', true) || modified;
         }
     }
 
@@ -128,37 +131,31 @@ export function clampEntityToGround(Cesium: any, entity: any) {
         const perPosH = getConstantValue(graphics.perPositionHeight);
         if (isExtruded) {
             if (graphics === entity.polygon && perPosH !== false) {
-                graphics.perPositionHeight = false;
-                modified = true;
+                modified = assignPlacement(entity, graphics, 'perPositionHeight', false) || modified;
             }
             if (getConstantValue(graphics.height) === undefined) {
-                graphics.height = 0;
-                modified = true;
+                modified = assignPlacement(entity, graphics, 'height', 0) || modified;
             }
             for (const key of ['heightReference', 'extrudedHeightReference']) {
                 const reference = getConstantValue(graphics[key]);
                 if (reference === undefined || reference === Cesium.HeightReference.NONE) {
-                    graphics[key] = Cesium.HeightReference.RELATIVE_TO_GROUND;
-                    modified = true;
+                    modified = assignPlacement(entity, graphics, key, Cesium.HeightReference.RELATIVE_TO_GROUND) || modified;
                 }
             }
             continue;
         }
         if (perPosH !== true) {
             if (graphics === entity.polygon && perPosH !== false) {
-                graphics.perPositionHeight = false;
-                modified = true;
+                modified = assignPlacement(entity, graphics, 'perPositionHeight', false) || modified;
             }
             const hr = getConstantValue(graphics.heightReference);
             if (hr === undefined || hr === Cesium.HeightReference.NONE) {
-                graphics.heightReference = HR;
-                modified = true;
+                modified = assignPlacement(entity, graphics, 'heightReference', HR) || modified;
             }
             // 无显式高度才会生成 GroundPrimitive，沿整片面随地形起伏。
             if ((hr === undefined || hr === Cesium.HeightReference.NONE || hr === HR) &&
                 graphics.height !== undefined) {
-                graphics.height = undefined;
-                modified = true;
+                modified = assignPlacement(entity, graphics, 'height', undefined) || modified;
             }
         }
     }
@@ -167,8 +164,7 @@ export function clampEntityToGround(Cesium: any, entity: any) {
     if (entity.model) {
         const hr = getConstantValue(entity.model.heightReference);
         if (hr === undefined || hr === Cesium.HeightReference.NONE) {
-            entity.model.heightReference = HR;
-            modified = true;
+            modified = assignPlacement(entity, entity.model, 'heightReference', HR) || modified;
         }
     }
 

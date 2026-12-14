@@ -116,7 +116,8 @@ frontend/src/
 │   │   │   └── LilGuiControls.vue  # lil-gui 动态控件渲染器
 │   │   │   └── LilGuiControls.ts  # lil-gui 渲染器实例层（签名重建 / 原地同步）
 │   │   ├── composables/
-│   │   │   ├── index.ts  # 路由与守卫
+│   │   │   ├── index.ts  # Cesium composables barrel
+│   │   │   ├── resourceBudget.ts  # Tileset/terrain 命名资源 profile；Cesium 1.146 cache 字节参数归一
 │   │   │   ├── camera/
 │   │   │   │   ├── useCesiumAttrViewExtentSync.ts  # 相机视域→属性表视图筛选范围（B4）
 │   │   │   │   ├── useCesiumCameraEnhanced.ts  # 相机增强
@@ -138,6 +139,7 @@ frontend/src/
 │   │   │   │   ├── display/  # 显隐/透明度拆出的实现分片
 │   │   │   │   │   └── vectorColorScaling.ts  # 矢量颜色缩放内核（快照/默认色/动态属性包装）
 │   │   │   │   ├── geoTiffUtils.ts  # GeoTIFF 工具函数
+│   │   │   │   ├── rasterPreview.ts  # 三维影像预览像素预算、分窗读取与取消/进度
 │   │   │   │   ├── importUtils.ts  # 导入工具函数
 │   │   │   │   ├── dataSourceLifecycle.ts  # 数据源移除/清空（对象级宿主探测优先、type 分支兜底）
 │   │   │   │   ├── dataSourceOps.ts  # 外部数据源注册/远程 GLB/定位/3D Tiles 贴地高度
@@ -152,6 +154,7 @@ frontend/src/
 │   │   │   │       ├── geojsonLoader.ts  # GeoJSON 流式加载器
 │   │   │   │       ├── geotiffLoader.ts  # GeoTIFF 影像加载器
 │   │   │   │       ├── gltfLoader.ts  # GLTF/GLB 三维模型加载器
+│   │   │   │       ├── modelResource.ts  # 实例 Resource 根下载字节进度、取消与相对资源基址保留
 │   │   │   │       ├── kmlLoader.ts  # KML/KMZ 格式加载器
 │   │   │   │       ├── shpLoader.ts  # Shapefile 格式加载器
 │   │   │   │       ├── tilesetLoader.ts  # 3D Tiles 数据集加载器
@@ -164,6 +167,7 @@ frontend/src/
 
 │   │   │   │       └── utils.ts  # 加载器共享工具函数（flyTo/clamp/blobUrl + 数据源句柄对象级宿主探测卸载 detachEntityFromScene）
 │   │   │   ├── interaction/
+│   │   │   │   ├── cameraRefreshScheduler.ts  # 相机派生 UI 事件合并、频率限制与清理
 │   │   │   │   ├── useCesiumFrameRate.ts  # FPS 采样
 │   │   │   │   ├── useCesiumSceneFacade.ts  # Cesium 场景外观协调（渲染/图层/视角导出统一门面）
 │   │   │   │   ├── useCesiumInteractions.ts  # 交互管理
@@ -191,9 +195,10 @@ frontend/src/
 │   │   │   │   ├── useCesiumBeautify.ts  # 场景美化（HDR/FXAA/定向光）
 │   │   │   │   └── useCesiumCreditHider.ts  # 版权信息隐藏
 │   │   │   ├── terrain/
-│   │   │   │   ├── groundPlacementCapabilities.ts  # 贴地能力**单一事实来源**（GROUND_MODE/REASON + 能力表 + getGroundCapability + VECTOR_GROUND_LOAD_OPTIONS；纯数据零依赖，TOC 与样式页签共用）
+│   │   │   │   ├── sourcePlacementSnapshot.ts  # Entity 原始贴地 Property/缺省状态 WeakMap 快照与批次让帧工具
+│   │   │   │   ├── groundPlacementCapabilities.ts  # 贴地能力**单一事实来源**（GROUND_MODE/REASON + 能力表 + getGroundCapability + VECTOR_SOURCE_LOAD_OPTIONS；加载保留源高程）
 │   │   │   │   ├── groundPlacementRegistry.ts  # 类型 → 策略注册表（策略只提供行为，能力从能力表取；findMissingStrategies 供启动自检）
-│   │   │   │   ├── groundPlacementService.ts  # 贴地统一门面（applyOnImport/fit/reset/setOffset/getOffset/reapplyAllOnTerrainChange/flushPending；调用方只认门面不认类型）
+│   │   │   │   ├── groundPlacementService.ts  # 贴地统一门面（applyOnImport/fit/async reset/reapply；切地形跨层让帧）
 │   │   │   │   ├── terrainReadiness.ts  # 地形就绪判定与补做队列（唯一 isTerrainEnabled 调用点；地形未就绪时贴地请求按 recordId 去重入队）
 │   │   │   │   ├── strategies/
 │   │   │   │   │   ├── vectorGroundStrategy.ts  # 矢量贴地策略（geojson/kml/kmz/czml/shp/wayline：实体级 clamp + 恢复原始高程）
@@ -627,15 +632,18 @@ frontend/src/
 │   │   │   ├── dataDispatcher.ts  # 数据格式分发
 │   │   │   ├── decompressFile.ts  # ZIP 解压
 │   │   │   ├── decompressor.ts  # 通用解压器
-│   │   │   ├── yieldUi.ts  # 导入 UI 让步与遮罩握手（nextPaint 双 rAF / yieldSlice / withImportMask 统一 GlobalLoading 导入遮罩）
+│   │   │   ├── yieldUi.ts  # 主线程让步、双 rAF 与隐藏页定时兜底；外部导入遮罩由 pipeline 自动驱动
 │   │   │   ├── deferredGisAssets.ts  # 延迟 GIS 资源
 │   │   │   ├── deferredGisWarmupLauncher.ts  # GIS 预热启动
 │   │   │   ├── gisUploadPayload.ts  # GIS 载荷构建函数 SSOT（createUploadPayloadsFromFiles/Folder/Entries）
 │   │   │   ├── importIntake.ts  # 外部导入公共入口：活动场景路由与延迟获取纳入同一任务
-│   │   │   ├── useImportActivity.ts  # 现有上传区的最近任务/失败详情与运行期健康只读投影，释放订阅与取消等待任务
+│   │   │   ├── jsonReader.ts  # 大 JSON 在临时 Worker 内读取/解析，取消即终止、已解析对象保持身份
+│   │   │   ├── useImportActivity.ts  # 全局居中 HUD/TOC 活动投影、阶段真实进度、活跃优先与取消
 │   │   │   ├── pipeline/  # 双引擎导入生命周期协议，不持有 SDK 对象或第二份图层元数据
 │   │   │   │   ├── types.ts  # 请求/结果/逐项上下文、提交回执、反馈与定址输入契约
 │   │   │   │   ├── service.ts  # 注册场景端口、任务编排、逐项终态、取消/期限、输入续传及有界摘要
+│   │   │   │   ├── scheduler.ts  # 全局两项重任务、场景独占、输入等待归还名额与队列取消
+│   │   │   │   ├── transfer.ts  # 流式 Fetch 字节进度、HTTP 校验、取消 reader 与有界初始缓冲
 │   │   │   │   ├── resourceScope.ts  # 逆序幂等补偿与同步提交所有权转交，清理取消后的迟到分配
 │   │   │   │   ├── errors.ts  # HTTP/SDK/任意异常与 cause 归一化，凭证脱敏及受控退出分类
 │   │   │   │   ├── feedback.ts  # 单一终态消息出口、真实消费者回退、批次汇总与结构化失败优先
@@ -645,6 +653,7 @@ frontend/src/
 │   │   │   ├── loadJsZip.ts  # JSZip 动态加载
 │   │   │   ├── mapRuntimeDeps.ts  # OL 运行时依赖
 │   │   │   ├── rasterUtils.ts  # 栅格工具（拉伸/NoData/数据范围）
+│   │   │   ├── rasterPreview.ts  # 双引擎共享栅格显示预算、分源窗口读取与像素进度
 │   │   │   ├── shpPacketBuilder.ts  # SHP 包构建
 │   │   │   ├── textDecoder.ts  # 文本解码
 │   │   │   ├── tifUtils.ts  # TIF 工具
@@ -1021,8 +1030,10 @@ frontend/src/
 │       │   ├── raster/
 │       │   │   ├── nonGeorefTiffLayer.ts  # 无坐标参考 TIF 兜底落图
 │       │   │   ├── rasterLayerFactory.ts  # 受管 GeoTIFF 图层构造（波段合成/拉伸/登记）
+│       │   │   ├── rasterStatistics.ts  # 初始色带统计分窗采样预算，估计范围不裁掉真实极值
 │       │   │   └── rasterSamplers.ts  # 栅格采样/投影换算/geotiff 源与 Worker 池缓存
 │       │   └── vector/
+│       │       ├── cooperativeGeoJson.ts  # 每 256 要素转换/让步，保留投影、属性与顺序并检查取消
 │       │       ├── kmlStyleAdapter.ts  # 原生 KML 样式基线与中立来源 sidecar 桥接
 │       │       ├── kmlTextHelpers.ts  # KML 命名空间归一/绘制顺序/要素解析
 │       │       └── vectorImportPipeline.ts  # 矢量单文件解析入库 + dispatch 逐包入库
@@ -1160,6 +1171,7 @@ frontend/src/
 ├── utils/
 │   └── index.ts  # 路由与守卫
 └── workers/
+    ├── jsonWorker.ts  # 大 GeoJSON/CZML/GLB 元数据解析，完成或取消即终止
     ├── shpWorker.ts  # Shapefile 解析 Worker（TS 类型化消息协议）
     ├── shpjs.d.ts  # shpjs 第三方模块类型垫片
     └── tiffWorker.ts  # TIF 解码 Worker（TS 类型化消息协议 + Transferable 契约）
@@ -1183,6 +1195,12 @@ frontend/src/
 
 `frontend/tests/portrayal/`：`corePresentation.test.ts`（覆盖/规则/安全/图例）、`servicePresentation.test.ts`（事务/代次/预览/能力）、`olPresentation.test.ts`（真实OL编译/状态/属性缓存）、`cesiumPresentation.test.ts`（真实Entity动态来源/描边/高程/材质隔离）、`cesiumRegistry.test.ts`（测量所有权/稳定ID/完整项目CZML）、`projectAndEditor.test.ts`（几何/注记/稀疏表单）、`crossEngineAndAsyncEditor.test.ts`（跨引擎/异步切层/mixed）、`agentPresentation.test.ts`（AI命令全链）、`kmlPresentation.test.ts`（来源保真）、`kmlStyledExport.test.ts`（带样式导出/颜色AABBGGRR/sidecar无损往返/样式去重/Node降级）、`renderingRegressions.test.ts`（ENU/贴地/缓存/native动态）、`symbolTemplates.test.ts`（独立模板任务）、`defaultLabelsOff.test.ts`（新建图层标注默认关闭：模板不泄漏enabled/随机缺省关闭/显式开启与导入保持）、`performance.bench.ts`（固定1k/10k CPU基准，独立bench运行）。
 
+Cesium 帧调度回归：`frontend/tests/cesium/renderGovernance.test.ts`（连续渲染租约按 Viewer 捕获且幂等释放、相机刷新合并/移动结束立即刷新、隐藏时暂停、动态标签才订阅时钟并随 owner/active 生命周期解绑）；`navigationRenderSubscriptions.test.ts` 覆盖内嵌罗盘/比例尺 postRender listener 在 destroy 后移除。
+
+Cesium 贴地与预算回归：`frontend/tests/cesium/terrainGroundPlacement.test.ts`（XYZ 高程 Property 精确往返、缺省值/CallbackProperty identity、有效 0m Terrain 样本、旧 provider 与 600 Entity 分批取消）；`frontend/tests/cesium/resourceBudget.test.ts`（Cesium 1.146 tileset profile、覆盖优先、旧无效字段移除与其他调用参数保留）；`frontend/tests/portrayal/groundPlacementStyleReplay.test.ts`（TOC 样式重放与源高程恢复兼容）。
+
+终审新增 `frontend/tests/cesium/kmlSourceHeight.test.ts`：检查实际送入 SDK 的 KML Blob 保留 altitudeMode/gx:altitudeMode/extrude 与加载选项；不替代浏览器 KmlDataSource 解析。重复 fit、拉伸参考、reset/slider 竞态等回归在 2026-12-14 统一复核中已随全量 `vitest run`（80 文件 / 622 测试）通过；真实浏览器解析与 GPU/地形验收仍由调试链路继续。
+
 统一导入实现与验收辅助：`frontend/scripts/devProxyRules.ts` 定义后端完整路径段代理，保留 `/tileset` 静态资源；`frontend/scripts/importPipelineRule.ts` 为 UI/app 入口提供禁止直连 SDK loader 或写入数据源的 ESLint 规则。二者属于源码树之外的工具，分别由 `frontend/tests/config/devProxyRules.test.ts` 与 `frontend/tests/data-import/entryGuard.test.ts` 验证。
 
 统一导入回归：`frontend/tests/data-import/importPipeline.test.ts`（真实回执、逐项失败、提交与取消边界、迟到对象回收、定址输入、场景代次、有界摘要及脱敏）；`importFeedbackAndHealth.test.ts`（消息消费者回退、批次汇总、结构化错误优先、资源转交和健康跨场景隔离）；`gisIntake.test.ts`（活动引擎寻址与延迟获取）；`frontend/tests/ol/importPipeline.test.ts`（空 ID/未就绪、部分成功、归档资源引用与精确补偿）；`frontend/tests/cesium/importPipeline.test.ts`（样例 404、模型异步初始化、坐标续传、Blob/晚到资源和管理回执）；`frontend/tests/ogc/remoteImportPipeline.test.ts`（失败更新保留旧图层/元数据、双引擎 staging 与运行期事件注销）。
@@ -1192,3 +1210,5 @@ frontend/src/
 建筑白模导入样式：`frontend/tests/cesium/buildingImportOpaque.test.ts`（含高度属性建筑的拉伸体恢复不透明实体样式：高度键识别、确定性随机不透明 fill/stroke、presentation 结构保留、普通面数据不波及）。
 
 落地页版本基线：`frontend/tests/config/appVersion.test.ts`（`config/appVersion.ts` 必须逐字等于构建期 `__APP_VERSION__`，杜绝第二份手写版本号；旧版本、同版本与非法候选均不得覆盖本地基线，只有更新的远端/Worker/缓存版本才被采用）。
+
+大数据导入回归：`frontend/tests/data-import/importProgress.test.ts`（阶段进度、流式取消、队列/输入锁与期限、批次真实计数）；`importActivity.test.ts`（遮罩/首屏生命周期隔离、未知进度与活跃任务保留）；`jsonReader.test.ts`（大 Blob Worker、终止与迟到回调）；`gisResourceBudget.test.ts`（逐项消费、取消及归档资源补偿）；`frontend/tests/ol/largeImportWork.test.ts`（分批要素与有界统计）；`nonGeorefRasterPreview.test.ts`（原范围、原始像元查询与多光谱显示波段）；`frontend/tests/cesium/largeImportResources.test.ts`（真实 Resource 克隆/派生、GLB 元数据切片及栅格预算）。

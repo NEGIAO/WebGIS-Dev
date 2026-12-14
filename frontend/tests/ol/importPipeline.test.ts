@@ -5,7 +5,7 @@ import { useLayerDataImport } from '../../src/domains/ol/data-import/composables
 import { createOlImportResourceLease, rollbackOlImportLayer } from '../../src/domains/ol/data-import/importTransaction';
 import { dispatchGisData } from '../../src/domains/common/data-import/dataDispatcher';
 vi.mock('@common/data-import/dataDispatcher', () => ({ dispatchGisData: vi.fn() }));
-vi.mock('@common/data-import/yieldUi', () => ({ withImportMask: (_label: string, run: () => unknown) => run() }));
+vi.mock('@common/data-import/yieldUi', async (importOriginal) => ({ ...await importOriginal<typeof import('../../src/domains/common/data-import/yieldUi')>(), withImportMask: (_label: string, run: () => unknown) => run() }));
 vi.mock('@common/shell/useMessage', () => ({ useMessage: () => ({ warning: vi.fn(), info: vi.fn(), success: vi.fn(), error: vi.fn() }) }));
 let restore: () => void;
 beforeEach(() => { restore = configureImportFeedback(() => undefined); });

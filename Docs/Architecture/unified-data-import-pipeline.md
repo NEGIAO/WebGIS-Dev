@@ -80,6 +80,45 @@ Cesium `tileFailed` 只有 URL/message，不承诺 HTTP 码；OL tile/image/prov
 3. 原生健康事件交给 `registerLayerHealth`，删除 owner 时释放；SDK 句柄不进入公共 store。
 4. `frontend/scripts/importPipelineRule.ts` 约束 app/组件静态或动态导入原生 loaders、原生模型/tileset 加载、直接改写或 push loadedDataSources。引擎内部合法 driver 继续独立实现；新增调用必须有失败与清理契约测试。
 
+## 大数据进度、调度与处理预算
+
+`ImportContext.reportProgress({stage, message, loaded, total, unit})` 描述当前数据项的当前阶段；`total` 未知时显示不定进度，换项/换阶段清掉旧计数。下载 100% 不表示解析、GPU 准备或注册完成。公共摘要只保存脱敏标量，高频进度最多约每 80 ms 发布一次，阶段与终态即时发布；已结束任务忽略迟到回调。`yieldToMain()` 在让出主线程前后检查取消。
+
+```mermaid
+flowchart LR
+    E[所有外部导入入口] --> Q[排队 / 最多两项重任务]
+    Q --> L[场景代次独占]
+    L --> F[获取 / 流式字节进度]
+    F --> W[解析 / Worker / 分批 / 分窗]
+    W --> R[引擎准备 / 真实注册 / TOC ack]
+    R --> C[commit / 图层owner]
+    F --> S[阶段摘要]
+    W --> S
+    R --> S
+    S --> U[原全局居中遮罩 / TOC / 取消]
+    L --> I[等待输入 / 归还全局名额]
+    I --> Q
+```
+
+调度按场景端口代次隔离，最多两项重处理全局并行、同一场景独占，最多 32 项排队。排队与用户输入等待暂停期限；输入等待保留场景锁保护 CRS/弹窗上下文，同时归还全局处理名额，输入后重新排队继续。取消立即返回结果，原生不可中断工作仍保留场景锁直到退出，迟到资源沿原补偿机制清理。端口替换的新代次不被旧代次场景锁拦住。默认总执行上限 30 分钟、连续无可观测进度上限 120 秒；`timeoutMs` 和 `idleTimeoutMs` 可覆盖，实际计数推进刷新停滞时间，重复心跳不刷新。
+
+前台任务自动驱动原有居中全局遮罩，文件名、阶段、真实计数和取消都在遮罩内；旧首屏 loading 与导入任务生命周期独立，互不关闭。`activity: background` 或 Agent/inline/恢复入口只保留 TOC 记录。等待输入时不显示该项遮罩，避免盖住坐标弹框。TOC 优先保留仍运行任务，再补最近历史。
+
+`fetchImportArrayBuffer` 只下载一次，HTTP 非成功显式失败，取消会中止 fetch/reader。压缩或缺少可信长度时不假造总量；已知长度且不超过 64 MiB 时单一缓冲接收，未知长度/更大响应按块收集再合并，不根据任意长度头无限预分配。GLB 的实例 `Resource` 只接管根文件下载，保留原 URL、clone/derived 行为与相对纹理路径，不改全局 SDK。坐标元数据只读 GLB 20 字节头和 JSON chunk，不复制整包 BIN；模型仍等公开 ready/error 后提交。大 GeoJSON/CZML/GLB JSON chunk 通过临时 JSON Worker 读取和解析，取消即 terminate，完成即释放；最终对象仍需占用内存。
+
+| 路径 | 当前性能措施 | 能力边界 |
+|---|---|---|
+| OL/通用文件夹与归档 | 逐项解析消费，Blob 即时纳入补偿；解析缓存注册后释放；GeoJSON 不再 stringify/parse 往返 | 归档展开仍持有包内资源；单个 ZIP 解压、SHP/KML/CSV 部分 SDK/同步解析不可抢占 |
+| OL FeatureCollection | 每 256 要素转换/重投影后让步与检查取消 | 单个特别复杂的几何仍可能长时间执行 |
+| OL 地参单波段 TIFF | 初始色带最多 16 个 64×64 窗口、65,536 个输出样本；原图按需瓦片 | TIFF 压缩 strip/tile 的实际解码与网络范围由文件布局决定；估计色带不裁掉真实极值 |
+| OL 非地参 TIFF | 与 Cesium 共用 2048² 像素/4096 边长预算；多光谱预览只读 RGB；RGBA 转换分批让步 | 范围仍按原尺寸，查询按源文件单像素窗口返回原始各波段；显示预览经过重采样 |
+| Cesium TIFF | `fromBlob`、最长边 4096、预览至多 2048² 输出像素，复用 common 分源窗口读取；原 File 保留 | 预览有重采样，源数据不改变；巨大压缩 strip 仍可能产生较大解码内存 |
+| Cesium 多文件 | 同批逐项准备/提交，GeoJSON/SHP/CZML 阶段让步，大 KML 高度统计避免 spread 参数溢出 | SDK 内部实体构建、纹理解码/GPU 上传仍不可完全抢占 |
+
+示例菜单末两项现在为本地 `glb/drone.glb`（964,012 字节）与 `glb/player/UAL1_Standard.glb`（3,749,364 字节），两个菜单共享相同 pipeline 路径。失效武汉端点与大型广西大学样例链接已移除，历史 `baimo/gxu` 事件映射到轻量替代物。
+
+本轮[方案](../TODO/2026-12-14-large-data-import-pipeline-plan.md)与[日志](../LLM_record/26-12/2026-12-14/2026-12-14-large-data-import-pipeline.md)记录验证与残余限制。用户最终要求只做代码测试/debug，因此最终遮罩/菜单外观、触屏和真实 GPU 性能不记为已验收。
+
 开发代理使用 `scripts/devProxyRules.ts` 完整路径段匹配，避免 `/tiles` 截获 `/tileset`；本地 city 根请求已只读验证为 200。
 
-本轮自动验证及限制见[实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-unified-data-import-pipeline.md)。真实 WebGL、大文件、远程源与触屏仍需实机验收；浏览器工具初始化失败，不能将构建和单测等同于视觉验收。
+最初自动验证及限制见[实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-unified-data-import-pipeline.md)，最新大数据增强见上节链接。构建和单测不能代替视觉/GPU与触屏实机验收。

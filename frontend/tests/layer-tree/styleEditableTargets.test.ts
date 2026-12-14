@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // Cesium 端口延迟注册在测试中不可用：stub 掉 buildGroup，改为直接注入 TOC 节点验证枚举。
 const mockCesiumGroup = vi.hoisted(() => ({ nodes: [] as any[] }));

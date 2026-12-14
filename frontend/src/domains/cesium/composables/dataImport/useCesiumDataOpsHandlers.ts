@@ -88,13 +88,10 @@ export function createCesiumDataOpsHandlers({
             return dataImport.loadSampleI3sTileset();
         } else if (type === 'discreteLOD') {
             return dataImport.loadSampleDiscreteLODTileset();
-        } else if (type === 'baimo') {
+        } else if (type === 'drone' || type === 'baimo') {
             return dataImport.loadSampleBaimoTileset();
-        } else if (type === 'gxu') {
-            return dataImport.loadRemoteGlb(
-                'https://wcqqq1214.github.io/gxu-campus-3d/models/base.glb',
-                '广西大学校区',
-            );
+        } else if (type === 'player' || type === 'gxu') {
+            return dataImport.loadSamplePlayerModel();
         } else {
             return dataImport.loadSampleTileset();
         }

@@ -41,14 +41,8 @@ export async function sampleTerrainBatch(viewer: any, Cesium: any, cartographics
         try {
             const results = await Cesium.sampleTerrainMostDetailed(provider, cartographics);
             if (enough(results)) {
-                // 防御：若返回全部高程严格为 0，且 provider 存在占位层级（如天地图 < 5 级返回平高程），
-                // 说明 availability 可能仍命中低层级占位，转显式层级复核
-                const allZero = results.every((c: any) => Number(c?.height) === 0);
-                const hasPlaceholderLevels = Number(provider?._topLevel) > 0;
-                if (!allZero || !hasPlaceholderLevels) {
-                    return results;
-                }
-                console.warn('[地形采样] mostDetailed 全部返回 0 高程且存在占位层级，转显式层级兜底');
+                // Zero is a valid terrain elevation (sea level); readiness comes from provider/requests.
+                return results;
             } else {
                 console.warn('[地形采样] mostDetailed 有效高程不足，转显式层级兜底');
             }

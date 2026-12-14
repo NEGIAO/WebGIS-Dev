@@ -25,7 +25,8 @@ import {
 } from './playerDefaults';
 import type { PlayerModelOptions } from './types';
 import { hasRealTerrain } from './utils/terrainHelper';
-import { acquireContinuous, releaseContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
+import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
+import { createCameraRefreshScheduler } from '@cesium-domain/composables/interaction/cameraRefreshScheduler';
 
 /** 按需渲染计数器 tag：漫游期间物理步进/人物动画逐帧推进，需要连续渲染 */
 const RENDER_MODE_TAG = 'player-roam';
@@ -74,12 +75,13 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
 
     let playerInstance: any = null;
     let preUpdateListener: any = null;
-    let _renderModeAcquired = false; // 标记 acquireContinuous 是否已调用（与 releaseContinuous 配对）
+    let _renderModeAcquired = false; // acquire 返回的 disposer 与当前 Viewer 配对
     let _navPickHandler: any = null; // 当前点选模式的 ScreenSpaceEventHandler（防止重复进入）
     let _navPickTimer: any = null; // 点选模式超时定时器
     let _onOpenNavDialog: any = null; // 外部注册的打开导航对话框回调
     let _navSelectionListener: any = null; // selectedEntity 变更监听器（锁定选中状态）
-    let _navPreRenderListener: any = null; // 导航 HUD 每帧更新监听器（preRender）
+    let _navCameraRefresh: (() => void) | null = null;
+    let releaseRenderMode: (() => void) | null = null;
 
     /**
      * 启动漫游模式
@@ -200,7 +202,7 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             playerInstance = player;
             // 控制器就绪 → 声明连续渲染（与 stopPlayer 的 release 成对；
             // 后续步骤失败走 catch → stopPlayer 归还，不会泄漏计数）
-            acquireContinuous(viewer, RENDER_MODE_TAG);
+            releaseRenderMode = acquireContinuous(viewer, RENDER_MODE_TAG);
             _renderModeAcquired = true;
 
             // 接入 Cesium 帧循环（含最低高度保护 + 动态地形碰撞更新）
@@ -321,9 +323,10 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             }
             playerInstance = null;
         }
-        // 归还连续渲染计数（以 _renderModeAcquired 为标记，与 acquire 严格配对）
+        // 归还本次 acquire 捕获的 Viewer 租约，避免从宿主重新读取到替换后的实例。
         if (_renderModeAcquired) {
-            releaseContinuous(getViewer?.(), RENDER_MODE_TAG);
+            releaseRenderMode?.();
+            releaseRenderMode = null;
             _renderModeAcquired = false;
         }
 
@@ -416,9 +419,9 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             _entity: targetEntity,
         };
 
-        // 注册 preRender 监听器：每帧更新相对方位角 + 距离（不依赖漫游状态）
+        // 相机变化时合并更新导航 HUD；静止相机不执行逐帧坐标转换。
         const targetCartesian = Cesium.Cartesian3.fromDegrees(lng, lat);
-        _navPreRenderListener = viewer.scene.preRender.addEventListener(() => {
+        const updateNavigation = () => {
             if (!navTarget.value) return;
 
             const cameraPos = viewer.camera.position;
@@ -435,17 +438,23 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             const cameraHeadingDeg = Cesium.Math.toDegrees(viewer.camera.heading);
 
             // 3. 相对方位角 = 绝对方位角 - 相机航向（箭头指向目标在屏幕上的方向）
-            navTarget.value.bearing = (absoluteBearing - cameraHeadingDeg + 360) % 360;
+            const bearing = (absoluteBearing - cameraHeadingDeg + 360) % 360;
+            if (Math.abs(bearing - Number(navTarget.value.bearing || 0)) > 0.05) navTarget.value.bearing = bearing;
 
             // 4. 3D 欧氏距离（米）
-            navTarget.value.distance = Cesium.Cartesian3.distance(cameraPos, targetCartesian);
+            const distance = Cesium.Cartesian3.distance(cameraPos, targetCartesian);
+            if (Math.abs(distance - Number(navTarget.value.distance || 0)) > 0.1) navTarget.value.distance = distance;
 
             // 5. 锁定 Selection Indicator
             const entity = navTarget.value._entity;
             if (entity && viewer.selectedEntity !== entity) {
                 viewer.selectedEntity = entity;
             }
-        });
+        };
+        const cameraRefresh = createCameraRefreshScheduler({ camera: viewer.camera, refresh: updateNavigation,
+            intervalMs: 100, isActive: () => !!navTarget.value });
+        _navCameraRefresh = () => cameraRefresh.dispose();
+        cameraRefresh.refresh();
 
         message?.info?.(`导航目标已设置：${name || '地图选点'}`);
     }
@@ -458,9 +467,9 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
         const viewer = getViewer?.();
 
         // 移除每帧更新监听器
-        if (_navPreRenderListener) {
-            _navPreRenderListener();
-            _navPreRenderListener = null;
+        if (_navCameraRefresh) {
+            _navCameraRefresh();
+            _navCameraRefresh = null;
         }
 
         // 移除选中锁定监听器

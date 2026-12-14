@@ -4,7 +4,7 @@
  */
 
 import { flyToEntity, applyGroundStackingZIndex, raiseClampedBillboards } from './utils';
-import { VECTOR_GROUND_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
+import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
 import { createImportPresentation, resolvePresentation, mergePresentation, deterministicColor } from '@common/portrayal';
 import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
 import {
@@ -13,6 +13,8 @@ import {
 } from '@common/data-import/crs/crsUtils';
 import { rememberSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import { resolveDatasetProjection, reprojectGeoJSON } from '@common/data-import/crs-engine';
+import { importContext } from '../cesiumImportResources';
+import { readImportJson } from '@common/data-import/jsonReader';
 
 /** 高度属性候选键（米）。缺失/非法一律保持贴地，不拉伸。 */
 const HEIGHT_PROPERTY_KEYS = ['height_m', 'height', 'HEIGHT', 'Height', 'altitude', 'elevation'];
@@ -156,12 +158,15 @@ export async function loadGeoJSON({
     const Cesium = getCesium();
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
+    const context = importContext(getViewer);
+    context?.reportProgress({ stage: 'parsing', message: '正在解析 GeoJSON…' });
+    await context?.yieldToMain();
 
-    const text = await file.text();
     let geojsonData;
     try {
-        geojsonData = JSON.parse(text);
+        geojsonData = await readImportJson(file, { signal: context?.signal });
     } catch {
+        context?.assertCurrent();
         throw new Error('GeoJSON 文件格式无效，无法解析为 JSON');
     }
 
@@ -267,9 +272,11 @@ export async function loadGeoJSON({
     const stroke = presentationColor(Cesium, importedSymbol.strokeColor, importedSymbol.strokeOpacity);
     // 建筑点要素与拉伸体同色，保持"一次导入共用一色"的白模口径。
     const markerColor = presentationColor(Cesium, importedSymbol.fillColor, isBuilding ? importedSymbol.fillOpacity : 1);
+    context?.reportProgress({ stage: 'preparing', message: '正在创建三维矢量实体…' });
+    await context?.yieldToMain();
     const dataSource = await Cesium.GeoJsonDataSource.load(geojsonData, {
-        // 贴地决策归策略（groundPlacementCapabilities），loader 只消费
-        ...VECTOR_GROUND_LOAD_OPTIONS,
+        // Preserve parsed source placement; registered strategy applies reversible clamp after TOC registration.
+        ...VECTOR_SOURCE_LOAD_OPTIONS,
         stroke,
         fill,
         markerColor,

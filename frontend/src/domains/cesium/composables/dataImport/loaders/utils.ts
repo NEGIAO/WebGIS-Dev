@@ -17,6 +17,7 @@ export function getExtension(filename: any) {
 }
 
 import { deterministicColor } from '@common/portrayal';
+import { captureSourcePlacement, writePlacementProperty } from '../../terrain/sourcePlacementSnapshot';
 
 /**
  * 功能：为一次三维矢量导入生成描边 / 填充 / 点标记颜色。
@@ -200,28 +201,36 @@ export async function ensureGisParsers() {
  */
 export function forceDataSourceClampToGround(dataSource: any, Cesium: any): void {
     if (!dataSource?.entities || !Cesium?.HeightReference) return;
-    const clampRef = Cesium.HeightReference.CLAMP_TO_GROUND;
     for (const entity of dataSource.entities.values) {
-        if (entity.position?.isConstant === false || entity.polyline?.positions?.isConstant === false ||
-            entity.polygon?.hierarchy?.isConstant === false) continue;
-        if (entity.polyline) {
-            entity.polyline.clampToGround = true;
-        }
-        if (entity.point) {
-            entity.point.heightReference = clampRef;
-        }
-        if (entity.model) {
-            entity.model.heightReference = clampRef;
-        }
-        if (entity.polygon) {
-            // 属性存在即可代表拉伸意图；动态 Property 在当前时刻可能没有值，不能据此清空。
-            const extrusion = entity.polygon.extrudedHeight;
-            if (extrusion === undefined || extrusion === null) {
-                entity.polygon.perPositionHeight = false;
-                entity.polygon.height = undefined;
-            }
+        forceEntityClampToGround(entity, Cesium);
+    }
+}
+
+/** Clamp one entity while capturing original placement properties before any mutation. */
+export function forceEntityClampToGround(entity: any, Cesium: any): boolean {
+    if (!entity || !Cesium?.HeightReference) return false;
+    if (entity.position?.isConstant === false || entity.polyline?.positions?.isConstant === false ||
+        entity.polygon?.hierarchy?.isConstant === false) return false;
+    captureSourcePlacement(entity);
+    const clampRef = Cesium.HeightReference.CLAMP_TO_GROUND;
+    let changed = false;
+    const assign = (graphics: any, property: string, value: unknown) => {
+        changed = writePlacementProperty(graphics, property, value) || changed;
+    };
+    assign(entity.polyline, 'clampToGround', true);
+    assign(entity.point, 'heightReference', clampRef);
+    assign(entity.model, 'heightReference', clampRef);
+    if (entity.polygon) {
+        if ([entity.polygon.height, entity.polygon.perPositionHeight, entity.polygon.extrudedHeight]
+            .some((property) => property?.isConstant === false)) return changed;
+        // A defined extrusion means this is a volume; retain both source elevations.
+        const extrusion = entity.polygon.extrudedHeight;
+        if (extrusion === undefined || extrusion === null) {
+            assign(entity.polygon, 'perPositionHeight', false);
+            assign(entity.polygon, 'height', undefined);
         }
     }
+    return changed;
 }
 
 /**
@@ -255,7 +264,8 @@ export function raiseClampedBillboards(dataSource: any, Cesium: any): number {
             const raw = billboard.heightReference;
             const value = raw && typeof raw.getValue === 'function' ? raw.getValue(now) : raw;
             if (value !== clampRef) continue;
-            billboard.disableDepthTestDistance = Number.POSITIVE_INFINITY;
+            captureSourcePlacement(entity);
+            writePlacementProperty(billboard, 'disableDepthTestDistance', Number.POSITIVE_INFINITY);
             count += 1;
         } catch {
             /* 单个实体失败不影响其余 */
@@ -363,7 +373,8 @@ export function applyGroundStackingZIndex(
     const clampZ = (value: number): number => Math.min(buckets - 1, Math.max(0, Math.floor(value)));
 
     if (Array.isArray(ranks) && ranks.length === groundEntities.length) {
-        const maxRank = Math.max(...ranks);
+        // Large KML imports can exceed the JS argument limit when ranks are spread into Math.max.
+        const maxRank = ranks.reduce((maximum, rank) => Math.max(maximum, rank), 0);
         if (maxRank >= 1) {
             const span = maxRank + 2;
             groundEntities.forEach((entity: any, index: number) => {

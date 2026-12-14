@@ -2,7 +2,7 @@
  * 非地理参考 TIFF 兜底图层（从 useLayerDataImport 拆出）
  *
  * 无坐标参考的 TIF 无法落真实地理范围：按当前视图中心临时落图，
- * 支持单波段灰度渲染与 Worker 解码大文件；不属于受管 GeoTIFF 链路。
+ * 使用有界预览，原始像元通过单像素窗口查询；不属于受管 GeoTIFF 链路。
  *
  * 透明（NoData）语义：
  * - 单波段：像素值等于 NoData 或越出拉伸范围 → alpha = 0；
@@ -16,11 +16,12 @@
 import ImageLayer from 'ol/layer/Image';
 import ImageStatic from 'ol/source/ImageStatic';
 import { fromLonLat } from 'ol/proj';
-import { loadTifInWorker, isLargeFile } from '@common/data-import/tifUtils';
+import { rasterPreviewSize, readRasterPreview } from '@common/data-import/rasterPreview';
 import {
     getBandMinMax,
     detectDataRange,
     detectAlphaBandIndex,
+    readGdalNoData,
     parseNodataSpec,
     type NodataSpec,
 } from '@common/data-import/rasterUtils';
@@ -57,6 +58,7 @@ export interface NonGeorefTiffDeps {
     getGeotiffFromBlob: (...args: any[]) => Promise<any>;
     getPool: () => Promise<any>;
     createExtentRasterSampler: (...args: any[]) => any;
+    createRasterSampler: (...args: any[]) => any;
     buildRgbaFromBands: (...args: any[]) => any;
     projectExtentToMapView: (...args: any[]) => any;
     initialView: any;
@@ -78,6 +80,7 @@ export function createNonGeorefTiffLayerFactory({
     getGeotiffFromBlob,
     getPool,
     createExtentRasterSampler,
+    createRasterSampler,
     buildRgbaFromBands,
     projectExtentToMapView,
 }: NonGeorefTiffDeps) {
@@ -99,49 +102,28 @@ export function createNonGeorefTiffLayerFactory({
         importContext,
     }: Record<string, any>) {
         if (!mapInstance.value) return null;
-
-        let width, height, bands, workerNodata;
+        importContext?.assertCurrent();
+        const sourceBlob = blob || file;
+        if (!sourceBlob) throw new Error('缺少栅格源文件');
         /** 文件自带 alpha 波段号（1-based）；null = 无可信声明，按无 alpha 处理 */
         let alphaBandIndex: number | null = null;
-
-        // 大文件（>50MB）：用 Worker 解码，不阻塞主线程
-        if (file && isLargeFile(file)) {
-            reportImportProgress({
-                phase: 'decoding',
-                message: `正在后台解码大 TIF 文件：${name}（0%）`,
-            });
-            const decoded = await loadTifInWorker(file, (progress: number, phase?: string) => {
-                reportImportProgress({
-                    phase: phase || 'decoding',
-                    message: `正在后台解码大 TIF 文件：${name}（${progress}%）`,
-                });
-            });
-            width = (decoded as any).width;
-            height = (decoded as any).height;
-            bands = (decoded as any).data; // Float32Array[]
-            workerNodata = (decoded as any).nodata;
-            alphaBandIndex = (decoded as any).alphaBandIndex ?? null;
-            if (nodataValue === null && workerNodata !== null && workerNodata !== undefined) {
-                nodataValue = workerNodata;
-            }
-            reportImportProgress({
-                phase: 'decoding',
-                message: `解码完成：${name}（${(decoded as any).elapsed}ms）`,
-            });
-        } else {
-            // 小文件：主线程直接解码，使用 Worker Pool 并行解压
-            const geotiffFromBlob = await getGeotiffFromBlob();
-            const pool = await getPool();
-            const tiff = await geotiffFromBlob(blob);
-            const image = await tiff.getImage();
-            width = image.getWidth();
-            height = image.getHeight();
-            alphaBandIndex = detectAlphaBandIndex(image, image.getSamplesPerPixel());
-
-            const readOpts = pool ? { pool } : {};
-            const rasters = await image.readRasters(readOpts);
-            bands = Array.isArray(rasters) ? rasters : [rasters];
-        }
+        const geotiffFromBlob = await getGeotiffFromBlob();
+        const pool = await getPool();
+        const tiff = await geotiffFromBlob(sourceBlob);
+        const image = await tiff.getImage();
+        importContext?.assertCurrent();
+        const sourceWidth = image.getWidth();
+        const sourceHeight = image.getHeight();
+        const sourceBandCount = image.getSamplesPerPixel();
+        const { width, height } = rasterPreviewSize(sourceWidth, sourceHeight);
+        const downsampled = width !== sourceWidth || height !== sourceHeight;
+        if (nodataValue === null) nodataValue = readGdalNoData(image);
+        alphaBandIndex = detectAlphaBandIndex(image, sourceBandCount);
+        reportImportProgress({ phase: 'decoding', message: `正在生成栅格预览：${name}` });
+        const previewOptions = { ...(pool ? { pool } : {}), ...(sourceBandCount > 4 ? { samples: [0, 1, 2] } : {}) };
+        const rasters = await readRasterPreview(image, previewOptions, width, height, importContext);
+        importContext?.assertCurrent();
+        const bands = Array.isArray(rasters) ? rasters : [rasters];
         const bandStats = bands.slice(0, 3).map(getBandMinMax);
         // alpha 波段由 ExtraSamples 判据确定（4 波段 RGBA 或 2 波段 LA），不按波段数猜
         const alphaStats =
@@ -154,11 +136,11 @@ export function createNonGeorefTiffLayerFactory({
             singleBandStretch = stretchRange;
         } else if (isSingleBand) {
             const r = detectDataRange(bands[0], { nodataValue });
-            nodataValue = r.nodataValue;
-            singleBandStretch = { min: r.min, max: r.max };
+            if (!downsampled) nodataValue = r.nodataValue;
+            singleBandStretch = { min: r.min, max: r.max, estimated: downsampled };
         }
-        const stretchMin = Number.isFinite(singleBandStretch?.min) ? singleBandStretch.min : null;
-        const stretchMax = Number.isFinite(singleBandStretch?.max) ? singleBandStretch.max : null;
+        const stretchMin = !downsampled && Number.isFinite(singleBandStretch?.min) ? singleBandStretch.min : null;
+        const stretchMax = !downsampled && Number.isFinite(singleBandStretch?.max) ? singleBandStretch.max : null;
 
         const pixelCount = width * height;
 
@@ -175,7 +157,8 @@ export function createNonGeorefTiffLayerFactory({
          * - 多波段（3/4 波段）且**未指定 NoData**：WebGL 着色器，原始数据直接上传 GPU；
          * - 单波段 或 指定了 NoData：CPU 循环（WebGL 路径不做值掩膜，交给 CPU 保证正确性）。
          */
-        const renderPreviewBlob = async (): Promise<Blob> => {
+        const renderPreviewBlob = async (signal?: AbortSignal): Promise<Blob> => {
+            signal?.throwIfAborted();
             const activeSpec = nodataState.spec;
             let canvas: HTMLCanvasElement | null = null;
 
@@ -202,6 +185,7 @@ export function createNonGeorefTiffLayerFactory({
                     alphaStats,
                     alphaBandIndex,
                     name,
+                    signal,
                 });
 
                 canvas = document.createElement('canvas');
@@ -223,7 +207,8 @@ export function createNonGeorefTiffLayerFactory({
             return out;
         };
 
-        const pngBlob = await renderPreviewBlob();
+        const pngBlob = await renderPreviewBlob(importContext?.signal);
+        importContext?.assertCurrent();
         if (!pngBlob) {
             throw new Error('无法生成影像预览 Blob');
         }
@@ -238,10 +223,10 @@ export function createNonGeorefTiffLayerFactory({
             imageExtent && imageExtent.every((v: number) => Number.isFinite(v))
                 ? imageExtent
                 : [
-                      center[0] - (width * resolution) / 2,
-                      center[1] - (height * resolution) / 2,
-                      center[0] + (width * resolution) / 2,
-                      center[1] + (height * resolution) / 2,
+                      center[0] - (sourceWidth * resolution) / 2,
+                      center[1] - (sourceHeight * resolution) / 2,
+                      center[0] + (sourceWidth * resolution) / 2,
+                      center[1] + (sourceHeight * resolution) / 2,
                   ];
 
         /**
@@ -272,10 +257,18 @@ export function createNonGeorefTiffLayerFactory({
         importContext?.assertCurrent();
         try {
         ownerMap.addLayer(layer);
-        const rasterSampler = createExtentRasterSampler({
-            bands,
-            width,
-            height,
+        const rasterSampler = downsampled || sourceBandCount > 4 ? createRasterSampler({
+            width: sourceWidth,
+            height: sourceHeight,
+            extent,
+            projection: layerProjection,
+            getNodataSpec: () => nodataState.spec,
+            readPixelValues: async (px: number, py: number) => {
+                const pixel = await image.readRasters({ window: [px, py, px + 1, py + 1], ...(pool ? { pool } : {}) });
+                return (Array.isArray(pixel) ? pixel : [pixel]).map((band: any) => band[0]);
+            },
+        }) : createExtentRasterSampler({
+            bands, width, height,
             extent,
             projection: layerProjection,
             getNodataSpec: () => nodataState.spec,
@@ -290,8 +283,9 @@ export function createNonGeorefTiffLayerFactory({
             metadata: {
                 sourceProjection: layerProjection,
                 sourceExtent: extent,
+                sourceWidth, sourceHeight, previewWidth: width, previewHeight: height,
                 nodataValue: nodataState.text,
-                rasterBandCount: bands.length,
+                rasterBandCount: sourceBandCount,
             },
         });
         const id = addManagedLayerRecord({
@@ -303,9 +297,10 @@ export function createNonGeorefTiffLayerFactory({
             styleConfig: null,
             metadata: {
                 ...(metadata || {}),
+                sourceWidth, sourceHeight, previewWidth: width, previewHeight: height,
                 standardTocItem,
                 rasterSampler,
-                rasterBandCount: bands.length,
+                rasterBandCount: sourceBandCount,
                 nodataValue: nodataState.text,
                 stretchRange: isSingleBand ? singleBandStretch : null,
                 sourceProjection: layerProjection,

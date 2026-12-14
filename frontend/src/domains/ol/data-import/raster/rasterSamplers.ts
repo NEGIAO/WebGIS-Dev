@@ -14,6 +14,7 @@ import {
     nodataSpecMatchesAll,
 } from '@common/data-import/rasterUtils';
 import { normalizeProjectionCode } from '@common/map-view/geo/index';
+import { yieldSlice } from '@common/data-import/yieldUi';
 
 /** GeoTIFF 库与 Worker 池缓存（模块级：解码器本身无状态，跨实例复用无副作用） */
 let cachedGeotiffFromBlob: any = null;
@@ -21,10 +22,10 @@ let cachedGeoTIFFSourceCtor: any = null;
 let cachedPool: any = null;
 
 /** 大尺寸 TIF 分块处理的像素阈值（超过此值启用分块模式） */
-const TIF_CHUNK_THRESHOLD = 4000000;
+const TIF_CHUNK_THRESHOLD = 262144;
 
 /** 每帧处理的像素数（分块模式下控制单帧耗时） */
-const TIF_CHUNK_PIXELS_PER_FRAME = 500000;
+const TIF_CHUNK_PIXELS_PER_FRAME = 65536;
 
 export interface RasterSamplerDeps {
     /** 当前 OL 地图实例（ref，可能尚未就绪） */
@@ -392,7 +393,9 @@ export function createRasterSamplers({
         alphaStats,
         alphaBandIndex,
         name = '栅格图层',
+        signal,
     }: Record<string, any>) {
+        signal?.throwIfAborted();
         const rgba = new Uint8ClampedArray(pixelCount * 4);
         const hasRgb = bands.length >= 3;
         // alpha 波段号由 ExtraSamples 判据传入（4 波段 RGBA 或 2 波段 LA）。
@@ -492,13 +495,15 @@ export function createRasterSamplers({
             });
 
             while (processed < pixelCount) {
+                signal?.throwIfAborted();
                 const chunkEnd = Math.min(processed + TIF_CHUNK_PIXELS_PER_FRAME, pixelCount);
                 processPixelRange(processed, chunkEnd);
                 processed = chunkEnd;
 
                 if (processed < pixelCount) {
                     // 让出主线程，允许浏览器处理 UI 更新和用户交互
-                    await new Promise((resolve) => requestAnimationFrame(resolve));
+                    await yieldSlice();
+                    signal?.throwIfAborted();
                     const pct = Math.round((processed / pixelCount) * 100);
                     reportImportProgress({
                         phase: 'rendering',

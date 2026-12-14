@@ -148,12 +148,12 @@ describe('ground placement survives transferred 2D styles', () => {
         const ctx = { record: { entity: data }, viewer: { terrainProvider: {}, scene: terrainScene() }, Cesium: C };
         await strategy.fit(ctx);
         applyTransferredStyle(data);
-        strategy.reset(ctx);
+        await strategy.reset(ctx);
         applyTransferredStyle(data, '#abcdef');
-        expect(building.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.NONE);
-        expect(building.polygon?.extrudedHeightReference?.getValue(time)).toBe(C.HeightReference.NONE);
+        expect(building.polygon?.heightReference).toBeUndefined();
+        expect(building.polygon?.extrudedHeightReference).toBeUndefined();
         expect(road.polyline?.clampToGround?.getValue(time)).toBe(false);
-        expect(point.point?.heightReference?.getValue(time)).toBe(C.HeightReference.NONE);
+        expect(point.point?.heightReference).toBeUndefined();
     });
 
     it('preserves later dynamic geometry and position properties when changing appearance', () => {

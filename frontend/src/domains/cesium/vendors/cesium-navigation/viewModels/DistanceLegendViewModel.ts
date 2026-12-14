@@ -37,7 +37,9 @@ var DistanceLegendViewModel: any = function (this: DistanceLegendViewModelInstan
   //        }, this);
 
   const addUpdateSubscription = () => {
-    if (defined(this.terria)) {
+    // CesiumNavigation omits this view model when the legend is disabled, but
+    // keep the constructor contract safe for direct callers and widget changes.
+    if (this.enableDistanceLegend && defined(this.terria)) {
       var scene = this.terria.scene
       this._removeSubscription = scene.postRender.addEventListener(() => {
         updateDistanceLegendCesium(this, scene)
@@ -55,6 +57,10 @@ var DistanceLegendViewModel: any = function (this: DistanceLegendViewModelInstan
 }
 
 DistanceLegendViewModel.prototype.destroy = function (this: DistanceLegendViewModelInstance) {
+  if (defined(this._removeSubscription)) {
+    this._removeSubscription()
+    this._removeSubscription = undefined
+  }
   this.eventHelper.removeAll()
 }
 

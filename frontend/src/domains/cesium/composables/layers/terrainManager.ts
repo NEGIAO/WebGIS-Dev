@@ -11,6 +11,7 @@ import { applyCesiumIonToken } from '../core/cesiumRuntime';
 import createGeoTerrainProvider from '../../providers/terrain/GeoTerrainProvider';
 import createArcGISTerrainProvider from '../../providers/terrain/ArcGISTerrainProvider';
 import { ARCGIS_WORLD_TERRAIN_URL, TDT_SERVICE_ROOT, TDT_SUBDOMAINS } from './layerUtils';
+import { CESIUM_TERRAIN_SCENE_PROFILES } from '../resourceBudget';
 
 export interface TerrainManagerCtx {
     /** 宿主 Viewer 获取器 */
@@ -146,16 +147,16 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
             // ArcGIS 地形性能调优（LERC 解码已下放 Worker，主线程不再被解码占用；
             // 二次下探：SSE 4/8 → 3/6，层级硬顶同步放宽至 12——地形更细，
             // 移动期仍保留抑制细分风暴的保守性）
-            globe.maximumScreenSpaceError = 3;
-            globe.tileCacheSize = 1000;
+            globe.maximumScreenSpaceError = CESIUM_TERRAIN_SCENE_PROFILES.arcgisWorld.settledMaximumScreenSpaceError;
+            globe.tileCacheSize = CESIUM_TERRAIN_SCENE_PROFILES.arcgisWorld.tileCacheSize;
 
             // 动态 SSE：相机移动时适度保守，停下后恢复细节
             const camera = viewer.scene.camera;
             const onMoveStart = () => {
-                globe.maximumScreenSpaceError = 6;
+                globe.maximumScreenSpaceError = CESIUM_TERRAIN_SCENE_PROFILES.arcgisWorld.movingMaximumScreenSpaceError;
             };
             const onMoveEnd = () => {
-                globe.maximumScreenSpaceError = 3;
+                globe.maximumScreenSpaceError = CESIUM_TERRAIN_SCENE_PROFILES.arcgisWorld.settledMaximumScreenSpaceError;
             };
             camera.moveStart.addEventListener(onMoveStart);
             camera.moveEnd.addEventListener(onMoveEnd);
@@ -165,8 +166,8 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
             });
         } else {
             // 天地图 / Cesium World / 椭球：恢复默认
-            globe.maximumScreenSpaceError = 2;
-            globe.tileCacheSize = 100;
+            globe.maximumScreenSpaceError = CESIUM_TERRAIN_SCENE_PROFILES.standard.maximumScreenSpaceError;
+            globe.tileCacheSize = CESIUM_TERRAIN_SCENE_PROFILES.standard.tileCacheSize;
         }
     }
 

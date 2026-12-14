@@ -13,6 +13,7 @@ import { applyCesiumIonToken } from '../core/cesiumRuntime';
 import { fitTilesetToTerrain } from '../dataImport/loaders/tilesetLoader';
 import { WEB_MERCATOR_WKIDS, registerI3SProjectionAdapter } from './i3sWebMercator';
 import { destroyPrimitive } from './layerUtils';
+import { withCesiumTilesetResourceBudget } from '../resourceBudget';
 
 export interface CustomIonLayerCtx {
     /** 宿主 Viewer 获取器 */
@@ -343,10 +344,10 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
         }
 
         const loadId = ++customIonTilesetLoadId;
-        customIonTilesetLoadPromise = Cesium.Cesium3DTileset.fromIonAssetId(assetId, {
+        customIonTilesetLoadPromise = Cesium.Cesium3DTileset.fromIonAssetId(assetId, withCesiumTilesetResourceBudget({
             maximumScreenSpaceError: 4,
             enableCollision: true,
-        });
+        }));
 
         try {
             const tileset = await customIonTilesetLoadPromise;
@@ -529,10 +530,10 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
                 i3sProjectionAdapter = registerI3SProjectionAdapter(Cesium, url);
                 ownsI3SProjectionAdapter = true;
                 const i3sProvider = await Cesium.I3SDataProvider.fromUrl(url, {
-                    cesium3dTilesetOptions: {
+                    cesium3dTilesetOptions: withCesiumTilesetResourceBudget({
                         maximumScreenSpaceError: 4,
                         enableCollision: true,
-                    },
+                    }),
                 });
                 if (loadId !== customIonTilesetLoadId) {
                     destroyPrimitive(i3sProvider);
@@ -558,10 +559,10 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
                 isRemoteServiceLoad = true;
             } else {
                 // 3dtiles
-                tileset = await Cesium.Cesium3DTileset.fromUrl(url, {
+                tileset = await Cesium.Cesium3DTileset.fromUrl(url, withCesiumTilesetResourceBudget({
                     maximumScreenSpaceError: 4,
                     enableCollision: true,
-                });
+                }));
                 if (loadId !== customIonTilesetLoadId) { destroyPrimitive(tileset); return; }
 
                 customIonPrimitive = viewer.scene.primitives.add(tileset);

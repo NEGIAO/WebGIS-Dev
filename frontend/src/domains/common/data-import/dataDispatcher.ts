@@ -7,10 +7,11 @@
  *   shpPacketBuilder.js — 浏览器文件列表的 SHP 包构建
  */
 
-import { decompressBuffer, detectMagicType } from './decompressFile';
+import { decompressBuffer, detectMagicType, type DecompressOptions } from './decompressFile';
 import { detectGeoJsonProjection, detectKmlProjectionHint, resolveProjectionOrDefault } from './crsAware';
-import { buildArchivePackets, decodeBufferToText, parseGeoJsonContent, setDispatchGisData } from './archiveProcessor';
+import { buildArchivePackets, decodeBufferToText, setDispatchGisData } from './archiveProcessor';
 import { parseCsvToGeoJSON, parseWktToGeoJSON } from './parsers/tabularParser';
+import { readImportJson } from './jsonReader';
 
 export { revokeAllBlobUrls } from './archiveProcessor';
 export { buildShpPacketsFromBrowserFiles } from './shpPacketBuilder';
@@ -44,7 +45,8 @@ export interface GisDispatchInput {
     [key: string]: any;
 }
 
-export async function dispatchGisData(input: GisDispatchInput = {}) {
+export async function dispatchGisData(input: GisDispatchInput = {}, options: DecompressOptions = {}) {
+    options.signal?.throwIfAborted();
     const { content, type, name = '' } = input;
     const warnings: any[] = [];
     const blobUrls: any[] = [];
@@ -60,11 +62,12 @@ export async function dispatchGisData(input: GisDispatchInput = {}) {
             throw new Error('压缩包解析失败：请上传 ArrayBuffer 类型数据');
         }
 
-        const archive = await decompressBuffer(content);
+        const archive = await decompressBuffer(content, options);
         const batchResult = await buildArchivePackets({
             archive,
             sourceType: normalizedType,
             sourceName: name,
+            options,
         });
 
         warnings.push(...batchResult.warnings);
@@ -72,6 +75,7 @@ export async function dispatchGisData(input: GisDispatchInput = {}) {
         errors.push(...batchResult.errors);
 
         if (!batchResult.packets.length) {
+            for (const url of batchResult.blobUrls) URL.revokeObjectURL(url);
             if (errors.length) {
                 const detail = errors
                     .map((item) => `${item.entryName}: ${item.message}`)
@@ -167,7 +171,7 @@ export async function dispatchGisData(input: GisDispatchInput = {}) {
     }
 
     if (normalizedType === 'geojson' || normalizedType === 'json') {
-        const geojsonData = parseGeoJsonContent(content);
+        const geojsonData = await readImportJson(content instanceof ArrayBuffer ? new Blob([content]) : content, { signal: options.signal });
         const projectionResolved = await detectGeoJsonProjection(geojsonData);
         if (projectionResolved.warning) warnings.push(projectionResolved.warning);
 

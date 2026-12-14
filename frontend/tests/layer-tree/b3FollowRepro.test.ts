@@ -62,7 +62,7 @@ describe('B3 编辑目标跟随复现', () => {
 
         const scope = Vue.effectScope();
         const props = { selectedLayerIds: [] as string[] };
-        const inst = scope.run(() => new StyleInstance(props as any, { emit: vi.fn() } as any))!;
+        scope.run(() => new StyleInstance(props as any, { emit: vi.fn() } as any));
 
         // 首次：模拟 TOC 单击建筑
         store.setActiveTocLayer('upload-buildings');

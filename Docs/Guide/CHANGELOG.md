@@ -6,6 +6,16 @@
 
 ## 版本记录
 
+### V3.7.35 (2026-12-14) — 大数据导入性能治理与 Cesium 贴地/渲染统一（L3；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：按用户本次明确指令，HEAD 之后的整批暂存改动（过程编号 V3.7.35 / V3.7.36 / V3.7.37 / V3.7.38 / V3.7.39 等仅作追溯）统一归并为唯一正式版本 **V3.7.35**，HEAD 为 V3.7.34。过程日志保留原文件名与正文，正式版本号一律以根 README 为准；终审与整合见 [V3.7.35 暂存区审查与归并日志](../LLM_record/26-12/2026-12-14/2026-12-14-v3735-staged-review-and-consolidation.md)。
+
+公共 pipeline 提供阶段进度、真实字节/要素计数、取消、前后台活动和有界调度；所有前台入口复用居中 HUD。排队/坐标输入等待暂停期限，输入等待保留场景独占并归还全局处理名额；取消后原生解析退出前不启动同场景新重任务，批次超时不重复统计根协调项。大 JSON 使用可终止 Worker，GLB 根资源单次流式下载并保持相对路径、元数据只读头与 JSON chunk；OL 要素/重投影分批，归档逐项消费并补齐 Blob 补偿，栅格统计与 Cesium 预览采用明确预算。武汉失效端点与广西大学大型样例入口替换为本地无人机/人物模型，样例菜单修复宽度和视口避让。
+
+Cesium 侧保留源高程并由统一矢量策略可逆贴地：Entity 弱键快照原始 Property 与缺省态，贴地/恢复每 250 实体让帧并校验 provider 与数据源代次；0 m 海平面按有效高程处理，手动 reset/滑杆使旧 fit 失效，拉伸 corridor/rectangle/ellipse 补齐双参考恢复，KML 不再剥除 altitudeMode/extrude。相机/导航刷新改事件合并与去重，静态标签不订阅 clock、隐藏引擎暂停布局，连续渲染租约捕获 Viewer 并幂等释放，导航监听在销毁时解绑，FPS 覆盖仅 DEV 显示；3D Tiles 缓存预算收敛到 1.146 的 `cacheBytes` / `maximumCacheOverflowBytes`，移除无效旧参数。
+
+方案：[大数据导入增强](../TODO/2026-12-14-large-data-import-pipeline-plan.md) · [Cesium 分阶段治理](../TODO/2026-12-14-cesium-performance-grounding-rendering-unification-plan.md)；架构：[统一导入](../Architecture/unified-data-import-pipeline.md) · [Cesium 渲染、贴地与资源预算](../Architecture/cesium-rendering-and-ground-placement.md)；完整文件、测试与性能边界：[导入实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-large-data-import-pipeline.md) · [Cesium 实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-cesium-performance-grounding-rendering-implementation.md)。代码验证：`vue-tsc --noEmit`、`eslint src/` 零错误，80 文件 / 622 测试通过，结构树/配置门禁通过；构建因沙盒批量删除保护未完成。最终 UI/触屏外观、GPU/真实地形与真实数据矩阵未验收；SDK 内部同步解析及巨大 TIFF 压缩块不承诺完全可抢占。
+
 ### V3.7.34 (2026-12-14) — 外部数据导入统一 Pipeline、双引擎会话收口与标注口径治理（L2/L3）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（原内部版本 V3.7.34 / V3.7.35 / V3.7.36 / V3.7.37 / V3.7.38 五个分散条目）统一归并为唯一正式版本 **V3.7.34**——HEAD 为 V3.7.33。过程日志保留原文件名与正文，仅作追溯链；正式版本号一律以根 README 为准。发布前终审与整合见 [整合日志](../LLM_record/26-12/2026-12-14/2026-12-14-v3734-staged-review-and-consolidation.md)。

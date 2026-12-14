@@ -1,4 +1,11 @@
 import { normalizePath, getExtension } from '@common/utils/pathUtils';
+import { yieldSlice } from './yieldUi';
+import type { ImportProgressUpdate } from './pipeline';
+
+export interface DecompressOptions {
+    signal?: AbortSignal;
+    onProgress?: (progress: ImportProgressUpdate) => void;
+}
 
 function detectMagicTypeFromBytes(bytes: any) {
     if (!bytes?.length) return 'unknown';
@@ -35,11 +42,12 @@ function detectMagicTypeFromBytes(bytes: any) {
     return 'unknown';
 }
 
-async function toArrayBuffer(input: any) {
+async function toArrayBuffer(input: any, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     if (input instanceof ArrayBuffer) return input;
 
     if (typeof input === 'string') {
-        const response = await fetch(input);
+        const response = await fetch(input, { signal });
         if (!response.ok) {
             throw new Error(`下载文件失败: ${response.status} ${response.statusText}`);
         }
@@ -59,8 +67,9 @@ export function detectMagicType(buffer: any) {
     return detectMagicTypeFromBytes(bytes);
 }
 
-export async function decompressBuffer(input: any) {
-    const rawBuffer = await toArrayBuffer(input);
+export async function decompressBuffer(input: any, options: DecompressOptions = {}) {
+    const rawBuffer = await toArrayBuffer(input, options.signal);
+    options.signal?.throwIfAborted();
     const topMagicType = detectMagicType(rawBuffer);
 
     if (topMagicType !== 'zip') {
@@ -69,14 +78,19 @@ export async function decompressBuffer(input: any) {
 
     const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(new Uint8Array(rawBuffer));
+    options.signal?.throwIfAborted();
 
     const entries: any[] = [];
     for (const zipEntry of Object.values(zip.files)) {
         if (zipEntry.dir) continue;
+        await yieldSlice();
+        options.signal?.throwIfAborted();
 
         const path = normalizePath(zipEntry.name);
         const extension = getExtension(path);
         const buffer = await zipEntry.async('arraybuffer');
+        options.signal?.throwIfAborted();
+        options.onProgress?.({ stage: 'parsing', message: `正在解压：${path}` });
         const magicType = detectMagicType(buffer);
 
         entries.push({

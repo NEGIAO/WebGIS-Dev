@@ -10,8 +10,8 @@
  *   全库既有的显式 scene.requestRender() 调用天然兼容。
  *
  * 保险机制：
- * 1. 总开关 ENABLE_REQUEST_RENDER_MODE —— P1 接入期以 false 上线观察，P2 起置 true 生效；
- *    出问题改回 false 即整体回退恒连续渲染（一行回退）；
+ * 1. 总开关 ENABLE_REQUEST_RENDER_MODE —— 当前保留 false；需要独立 WebGL/动态实体与真实设备验收后再开启；
+ *    一旦开启，任何刷新遗漏仍可改回 false 整体回退恒连续渲染（一行回退）；
  * 2. 应用模式过程中任何异常 fail-open 回退连续渲染；
  * 3. releaseContinuous 容忍未配对调用（失败清理路径常见），计数不为负；
  * 4. 状态以 WeakMap 按 viewer 隔离，viewer 销毁（重试重建/组件卸载）后状态随之失效，无跨实例残留。
@@ -21,7 +21,7 @@
 
 /**
  * 总开关：是否启用按需渲染管理。
- * true = 计数归零时切入 requestRenderMode 按需渲染（P2 起生效，用户授权开启）；
+ * true = 计数归零时切入 requestRenderMode 按需渲染（需在全路径消费者与真实场景验证后启用）；
  * 出现「该动的不动 / 画面不刷新」类回归时，改回 false 即整体回退恒连续渲染。
  */
 export const ENABLE_REQUEST_RENDER_MODE = false;
@@ -108,7 +108,7 @@ export function initRequestRenderMode(viewer: any) {
  * @param {string} tag - 消费者标识（如 'volumetric-cloud' / 'wind-field' / 'fluid-sim' / 'player-roam'）
  */
 export function acquireContinuous(viewer: any, tag: string) {
-    if (!getScene(viewer) || !tag) return;
+    if (!getScene(viewer) || !tag) return () => undefined;
     let tags = viewerTagCounts.get(viewer);
     if (!tags) {
         tags = new Map();
@@ -116,6 +116,13 @@ export function acquireContinuous(viewer: any, tag: string) {
     }
     tags.set(tag, (tags.get(tag) ?? 0) + 1);
     applyRenderMode(viewer);
+    // Capture this exact Viewer and release idempotently; a later getViewer() may return a replacement.
+    let active = true;
+    return () => {
+        if (!active) return;
+        active = false;
+        releaseContinuous(viewer, tag);
+    };
 }
 
 /**

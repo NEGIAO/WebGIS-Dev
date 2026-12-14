@@ -13,7 +13,7 @@ import { watch } from 'vue';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { resolveWebgisCloudAssetPaths } from './assetConfig';
 import { applyCloudPanelParams, applyLensFlareParams } from './cloudParamsApply';
-import { acquireContinuous, releaseContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
+import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
 
 /** 按需渲染计数器 tag：体积云管线存活期间需要连续渲染（preRender BSM / 时域降噪） */
 const RENDER_MODE_TAG = 'volumetric-cloud';
@@ -66,6 +66,7 @@ export function setupCloudIntegration({
 
   /** @type {import('./lib/ThreeGeospatialPipeline').ThreeGeospatialPipeline | null} */
   let pipeline: any = null;
+  let releaseRenderMode: (() => void) | null = null;
   /** @type {import('./lib/AtmosphereFromThreeGeospatial/LensFlareBloomStage').LensFlareBloomStage | null} */
   let lensFlare: any = null;
   /** @type {Promise<void> | null} */
@@ -139,14 +140,14 @@ export function setupCloudIntegration({
           }
           activePipelineViewers.delete(viewer);
           restoreSkyState(viewer, skySnapshot);
-          releaseContinuous(viewer, RENDER_MODE_TAG);
+          releaseRenderMode?.(); releaseRenderMode = null;
           return;
         }
 
         pipeline = instance;
         // activePipelineViewers 注册已提前至 applySkyOwnedByPipeline 前（见 ensurePipeline 开头），此处不再重复
         // 管线就绪 → 声明连续渲染（与 teardownPipeline 的 release 成对）
-        acquireContinuous(viewer, RENDER_MODE_TAG);
+        releaseRenderMode = acquireContinuous(viewer, RENDER_MODE_TAG);
         applyCloudPanelParams(pipeline, cloudParams?.value ?? {});
         await syncLensFlare(cloudParams?.value ?? {});
 
@@ -159,7 +160,7 @@ export function setupCloudIntegration({
         lensFlare = null;
         activePipelineViewers.delete(viewer); // 注册提前后，失败路径同样要注销（对未注册 viewer 为安全 no-op）
         // 若 acquire 已发生（参数应用/光晕加载阶段失败），归还计数；未发生时为安全 no-op
-        releaseContinuous(viewer, RENDER_MODE_TAG);
+        releaseRenderMode?.(); releaseRenderMode = null;
         throw err;
       } finally {
         initPromise = null;
@@ -255,7 +256,7 @@ export function setupCloudIntegration({
     activePipelineViewers.delete(viewer);
 
     // 归还连续渲染计数；重复 teardown（watch 关闭 + cleanup）时第二次为安全 no-op
-    releaseContinuous(viewer, RENDER_MODE_TAG);
+    releaseRenderMode?.(); releaseRenderMode = null;
 
     restoreSkyState(viewer, skySnapshot);
 

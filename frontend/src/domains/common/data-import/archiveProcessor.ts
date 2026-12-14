@@ -8,6 +8,9 @@ import { detectGeoJsonProjection, detectKmlProjectionHint, detectShpProjectionFr
 import { buildResourcePool, classifyArchiveDatasets } from './batchProcessor';
 import { normalizePath, getExtension, getStem, getNameStem } from '@common/utils/pathUtils';
 import { decodeTextContent } from '@common/data-import/textDecoder';
+import { yieldSlice } from './yieldUi';
+import type { DecompressOptions } from './decompressFile';
+import { readImportJson } from './jsonReader';
 
 export const RESOURCE_EXTENSIONS = new Set([
     'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'css', 'js', 'html', 'htm',
@@ -145,14 +148,19 @@ function guessMimeByPath(path: any) {
 export function buildResourceBlobUrls(entries: any) {
     const urls = [];
     const resources = [];
-    for (const item of entries) {
-        if (!RESOURCE_EXTENSIONS.has(item.extension)) continue;
-        const blob = new Blob([item.buffer], { type: guessMimeByPath(item.path) });
-        const blobUrl = URL.createObjectURL(blob);
-        urls.push(blobUrl);
-        resources.push({ path: item.path, blobUrl, mimeType: blob.type });
+    try {
+        for (const item of entries) {
+            if (!RESOURCE_EXTENSIONS.has(item.extension)) continue;
+            const blob = new Blob([item.buffer], { type: guessMimeByPath(item.path) });
+            const blobUrl = URL.createObjectURL(blob);
+            urls.push(blobUrl);
+            resources.push({ path: item.path, blobUrl, mimeType: blob.type });
+        }
+        return { urls, resources };
+    } catch (error) {
+        revokeAllBlobUrls(urls);
+        throw error;
     }
-    return { urls, resources };
 }
 
 /**
@@ -199,17 +207,20 @@ interface BuildArchivePacketsInput {
     archive: { entries: any[] };
     sourceType?: string;
     sourceName?: string;
+    options?: DecompressOptions;
 }
 
 export async function buildArchivePackets({
     archive,
     sourceType,
     sourceName,
+    options = {},
 }: BuildArchivePacketsInput) {
     const warnings = [];
     const errors = [];
     const packets = [];
     const blobUrls = [];
+    options.signal?.throwIfAborted();
 
     const resourcePool = buildResourcePool(archive.entries);
     const tasks = classifyArchiveDatasets(archive.entries);
@@ -222,174 +233,184 @@ export async function buildArchivePackets({
     const resources = buildResourceBlobUrls(archive.entries);
     blobUrls.push(...resources.urls);
 
-    for (const task of tasks.kmlTasks) {
-        try {
-            const kmlText = decodeBufferToText(task.entry.buffer);
-            const projectionResolved = await resolveProjectionOrDefault(
-                detectKmlProjectionHint(kmlText),
-                'KML/KMZ',
-            );
-            if (projectionResolved.warning)
-                warnings.push(`${task.entry.path}: ${projectionResolved.warning}`);
+    try {
+        for (const task of tasks.kmlTasks) {
+            await yieldSlice(); options.signal?.throwIfAborted();
+            try {
+                const kmlText = decodeBufferToText(task.entry.buffer);
+                const projectionResolved = await resolveProjectionOrDefault(
+                    detectKmlProjectionHint(kmlText),
+                    'KML/KMZ',
+                );
+                if (projectionResolved.warning)
+                    warnings.push(`${task.entry.path}: ${projectionResolved.warning}`);
 
-            const preservedEntryName = isKmzArchive && sourceName ? sourceName : task.entry.path;
+                const preservedEntryName = isKmzArchive && sourceName ? sourceName : task.entry.path;
 
-            packets.push({
-                kind: 'kml',
-                sourceType,
-                sourceName,
-                entryName: preservedEntryName,
-                dispatchEntryName: task.entry.path,
-                kmlString: kmlText,
-                dataProjection: projectionResolved.projection,
-                needsReprojection: !['EPSG:4326', 'EPSG:3857'].includes(
-                    String(projectionResolved.projection || '').toUpperCase(),
-                ),
-            });
-        } catch (error) {
-            errors.push({
-                entryName: task.entry.path,
-                kind: 'kml',
-                message: error instanceof Error ? error.message : String(error),
-            });
-        }
-    }
-
-    for (const task of tasks.kmzTasks) {
-        try {
-            if (!_dispatchGisData) throw new Error('dispatchGisData 未注入');
-            const nested = await _dispatchGisData({
-                content: task.entry.buffer,
-                type: 'kmz',
-                name: task.entry.path,
-            });
-
-            if (Array.isArray(nested.warnings)) warnings.push(...nested.warnings);
-            if (Array.isArray(nested.errors)) errors.push(...nested.errors);
-            if (Array.isArray(nested.blobUrls)) blobUrls.push(...nested.blobUrls);
-            if (Array.isArray(nested.packets)) packets.push(...nested.packets);
-        } catch (error) {
-            errors.push({
-                entryName: task.entry.path,
-                kind: 'kmz',
-                message: error instanceof Error ? error.message : String(error),
-            });
-        }
-    }
-
-    for (const task of shpGrouping.tasks) {
-        try {
-            const prjText = task.prjEntry ? decodeBufferToText(task.prjEntry.buffer) : '';
-            const cpgText = task.cpgEntry ? decodeBufferToText(task.cpgEntry.buffer) : '';
-            const projectionResolved = await detectShpProjectionFromPrj(prjText);
-
-            if (task.prjEntry && projectionResolved.warning) {
-                warnings.push(`${task.shpEntry.path}: ${projectionResolved.warning}`);
+                packets.push({
+                    kind: 'kml',
+                    sourceType,
+                    sourceName,
+                    entryName: preservedEntryName,
+                    dispatchEntryName: task.entry.path,
+                    kmlString: kmlText,
+                    dataProjection: projectionResolved.projection,
+                    needsReprojection: !['EPSG:4326', 'EPSG:3857'].includes(
+                        String(projectionResolved.projection || '').toUpperCase(),
+                    ),
+                });
+            } catch (error) {
+                errors.push({
+                    entryName: task.entry.path,
+                    kind: 'kml',
+                    message: error instanceof Error ? error.message : String(error),
+                });
             }
-
-            packets.push({
-                kind: 'shp',
-                sourceType,
-                sourceName,
-                entryName: task.shpEntry.path,
-                dataProjection: projectionResolved.projection,
-                needsReprojection: !['EPSG:4326', 'EPSG:3857'].includes(
-                    String(projectionResolved.projection || '').toUpperCase(),
-                ),
-                shpParts: {
-                    shp: task.shpEntry.buffer,
-                    shx: task.shxEntry?.buffer,
-                    dbf: task.dbfEntry?.buffer,
-                    prj: task.prjEntry?.buffer,
-                    cpg: task.cpgEntry?.buffer,
-                    prjText,
-                    cpgText,
-                },
-                resourcePool,
-                resources: resources.resources,
-            });
-        } catch (error) {
-            errors.push({
-                entryName: task.shpEntry?.path || task.stem,
-                kind: 'shp',
-                message: error instanceof Error ? error.message : String(error),
-            });
         }
-    }
 
-    for (const task of tasks.tiffTasks) {
-        try {
-            const blob = new Blob([task.entry.buffer], { type: 'image/tiff' });
-            const blobUrl = URL.createObjectURL(blob);
-            blobUrls.push(blobUrl);
+        for (const task of tasks.kmzTasks) {
+            await yieldSlice(); options.signal?.throwIfAborted();
+            try {
+                if (!_dispatchGisData) throw new Error('dispatchGisData 未注入');
+                const nested = await _dispatchGisData({
+                    content: task.entry.buffer,
+                    type: 'kmz',
+                    name: task.entry.path,
+                }, options);
 
-            packets.push({
-                kind: 'tiff',
-                sourceType,
-                sourceName,
-                entryName: task.entry.path,
-                arrayBuffer: task.entry.buffer,
-                blob,
-                blobUrl,
-            });
-        } catch (error) {
-            errors.push({
-                entryName: task.entry.path,
-                kind: 'tiff',
-                message: error instanceof Error ? error.message : String(error),
-            });
+                if (Array.isArray(nested.warnings)) warnings.push(...nested.warnings);
+                if (Array.isArray(nested.errors)) errors.push(...nested.errors);
+                if (Array.isArray(nested.blobUrls)) blobUrls.push(...nested.blobUrls);
+                if (Array.isArray(nested.packets)) packets.push(...nested.packets);
+            } catch (error) {
+                errors.push({
+                    entryName: task.entry.path,
+                    kind: 'kmz',
+                    message: error instanceof Error ? error.message : String(error),
+                });
+            }
         }
-    }
 
-    for (const task of tasks.geoJsonTasks) {
-        try {
-            const text = decodeBufferToText(task.entry.buffer);
-            const geojsonData = parseGeoJsonContent(text);
-            const projectionResolved = await detectGeoJsonProjection(geojsonData);
-            if (projectionResolved.warning)
-                warnings.push(`${task.entry.path}: ${projectionResolved.warning}`);
+        for (const task of shpGrouping.tasks) {
+            await yieldSlice(); options.signal?.throwIfAborted();
+            try {
+                const prjText = task.prjEntry ? decodeBufferToText(task.prjEntry.buffer) : '';
+                const cpgText = task.cpgEntry ? decodeBufferToText(task.cpgEntry.buffer) : '';
+                const projectionResolved = await detectShpProjectionFromPrj(prjText);
 
-            packets.push({
-                kind: 'geojson',
-                sourceType,
-                sourceName,
-                entryName: task.entry.path,
-                geojsonData,
-                dataProjection: projectionResolved.projection,
-                needsReprojection: !['EPSG:4326', 'EPSG:3857'].includes(
-                    String(projectionResolved.projection || '').toUpperCase(),
-                ),
-                resourcePool,
-                resources: resources.resources,
-            });
-        } catch (error) {
-            errors.push({
-                entryName: task.entry.path,
-                kind: 'geojson',
-                message: error instanceof Error ? error.message : String(error),
-            });
+                if (task.prjEntry && projectionResolved.warning) {
+                    warnings.push(`${task.shpEntry.path}: ${projectionResolved.warning}`);
+                }
+
+                packets.push({
+                    kind: 'shp',
+                    sourceType,
+                    sourceName,
+                    entryName: task.shpEntry.path,
+                    dataProjection: projectionResolved.projection,
+                    needsReprojection: !['EPSG:4326', 'EPSG:3857'].includes(
+                        String(projectionResolved.projection || '').toUpperCase(),
+                    ),
+                    shpParts: {
+                        shp: task.shpEntry.buffer,
+                        shx: task.shxEntry?.buffer,
+                        dbf: task.dbfEntry?.buffer,
+                        prj: task.prjEntry?.buffer,
+                        cpg: task.cpgEntry?.buffer,
+                        prjText,
+                        cpgText,
+                    },
+                    resourcePool,
+                    resources: resources.resources,
+                });
+            } catch (error) {
+                errors.push({
+                    entryName: task.shpEntry?.path || task.stem,
+                    kind: 'shp',
+                    message: error instanceof Error ? error.message : String(error),
+                });
+            }
         }
-    }
 
-    return {
-        packets,
-        warnings,
-        errors,
-        blobUrls,
-        resourcePool,
-        summary: buildSummary(
-            {
-                ...tasks,
-                shpTasks: shpGrouping.tasks,
-                datasetCount:
-                    tasks.kmlTasks.length +
-                    tasks.kmzTasks.length +
-                    shpGrouping.tasks.length +
-                    tasks.tiffTasks.length +
-                    tasks.geoJsonTasks.length,
-            },
+        for (const task of tasks.tiffTasks) {
+            await yieldSlice(); options.signal?.throwIfAborted();
+            try {
+                const blob = new Blob([task.entry.buffer], { type: 'image/tiff' });
+                const blobUrl = URL.createObjectURL(blob);
+                blobUrls.push(blobUrl);
+
+                packets.push({
+                    kind: 'tiff',
+                    sourceType,
+                    sourceName,
+                    entryName: task.entry.path,
+                    arrayBuffer: task.entry.buffer,
+                    blob,
+                    blobUrl,
+                });
+            } catch (error) {
+                errors.push({
+                    entryName: task.entry.path,
+                    kind: 'tiff',
+                    message: error instanceof Error ? error.message : String(error),
+                });
+            }
+        }
+
+        for (const task of tasks.geoJsonTasks) {
+            await yieldSlice(); options.signal?.throwIfAborted();
+            try {
+                const geojsonData = await readImportJson(new Blob([task.entry.buffer]), { signal: options.signal });
+                const projectionResolved = await detectGeoJsonProjection(geojsonData);
+                if (projectionResolved.warning)
+                    warnings.push(`${task.entry.path}: ${projectionResolved.warning}`);
+
+                packets.push({
+                    kind: 'geojson',
+                    sourceType,
+                    sourceName,
+                    entryName: task.entry.path,
+                    geojsonData,
+                    dataProjection: projectionResolved.projection,
+                    needsReprojection: !['EPSG:4326', 'EPSG:3857'].includes(
+                        String(projectionResolved.projection || '').toUpperCase(),
+                    ),
+                    resourcePool,
+                    resources: resources.resources,
+                });
+            } catch (error) {
+                errors.push({
+                    entryName: task.entry.path,
+                    kind: 'geojson',
+                    message: error instanceof Error ? error.message : String(error),
+                });
+            }
+        }
+
+        options.signal?.throwIfAborted();
+        return {
             packets,
+            warnings,
             errors,
-        ),
-    };
+            blobUrls,
+            resourcePool,
+            summary: buildSummary(
+                {
+                    ...tasks,
+                    shpTasks: shpGrouping.tasks,
+                    datasetCount:
+                        tasks.kmlTasks.length +
+                        tasks.kmzTasks.length +
+                        shpGrouping.tasks.length +
+                        tasks.tiffTasks.length +
+                        tasks.geoJsonTasks.length,
+                },
+                packets,
+                errors,
+            ),
+        };
+    } catch (error) {
+        revokeAllBlobUrls(blobUrls);
+        throw error;
+    }
 }

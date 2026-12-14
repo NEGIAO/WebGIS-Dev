@@ -1,5 +1,6 @@
 import { ref, computed } from 'vue';
 import { ImportPipelineError } from './pipeline/errors';
+import { fetchImportArrayBuffer, type ImportContext } from './pipeline';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { getExtension as _getExtension } from '@common/utils/pathUtils';
 
@@ -223,16 +224,14 @@ export function useSharedResourceLoader() {
      * @param resourcePath - 资源路径 (相对于 ShareData 目录)
      * @returns File 对象数组
      */
-    async function loadResourceAsFiles(resourcePath: string, signal?: AbortSignal): Promise<File[]> {
+    async function loadResourceAsFiles(resourcePath: string, signal?: AbortSignal, context?: ImportContext): Promise<File[]> {
         // 失败异常向上抛给调用方(TOCPanel.vue)以 message.error 提示,此处不重复 console.error
         const fullPath = `${SHARED_RESOURCE_DIR}/${resourcePath}`;
-        const response = await fetch(fullPath, { signal });
-
-        if (!response.ok) {
-            throw new ImportPipelineError('HTTP_ERROR', '无法获取共享数据', response.status);
-        }
-
-        const buffer = await response.arrayBuffer();
+        const buffer = context ? await fetchImportArrayBuffer(fullPath, context) : await (async () => {
+            const response = await fetch(fullPath, { signal });
+            if (!response.ok) throw new ImportPipelineError('HTTP_ERROR', '无法获取共享数据', response.status);
+            return response.arrayBuffer();
+        })();
         const filename = resourcePath.split('/').pop() || 'shared-resource';
         const contentType = getContentTypeForExtension(getExtension(filename));
 

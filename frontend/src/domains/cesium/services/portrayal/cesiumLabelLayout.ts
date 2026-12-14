@@ -6,6 +6,7 @@ import { cesiumCameraToGroundResolution } from '@common/utils/viewScale';
 
 export interface CesiumLabelEntry { entity: Cesium.Entity; spec: LabelSpec; sourceShow?: Cesium.Property; text?: string; pill?: { width: number; height: number }; }
 interface Box { left: number; top: number; right: number; bottom: number; }
+type LayerEntry = CesiumLabelEntry[] | (() => CesiumLabelEntry[]);
 
 /** 保守估计中文与西文字宽；固定字体加载后的视觉回归仍需实机确认。 */
 function estimateText(text: string, spec: LabelSpec): { width: number; height: number } {
@@ -22,14 +23,38 @@ function intersects(a: Box, b: Box): boolean {
 
 /** 创建一个场景级布局器，集合变化后由调用方替换候选；销毁时清除全部监听器。 */
 export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer) {
-    const layers = new Map<string, CesiumLabelEntry[] | (() => CesiumLabelEntry[])>();
+    const layers = new Map<string, LayerEntry>();
+    const dynamicLayers = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
+    let active = true;
+    let removeTick: (() => void) | undefined;
+
+    /** Cesium-owned time consumers must continue requesting frames only while a dynamic label owner exists. */
+    function onClockTick(): void {
+        if (!active || dynamicLayers.size === 0) return;
+        schedule();
+    }
+
+    function syncClockListener(): void {
+        if (!active || disposed || dynamicLayers.size === 0) {
+            removeTick?.();
+            removeTick = undefined;
+            return;
+        }
+        if (!removeTick) removeTick = viewer.clock.onTick.addEventListener(onClockTick);
+    }
+
+    function containsDynamic(entries: LayerEntry): boolean {
+        const values = typeof entries === 'function' ? entries() : entries;
+        return values.some(({ entity, sourceShow }) => entity.position?.isConstant === false
+            || entity.label?.text?.isConstant === false || sourceShow?.isConstant === false);
+    }
 
     /** 按优先级/稳定ID布局可见标签，使用网格避免全量 O(n²) 碰撞扫描。 */
     function layout(): void {
         timer = undefined;
-        if (disposed || viewer.isDestroyed()) return;
+        if (disposed || !active || viewer.isDestroyed()) return;
         const time = viewer.clock.currentTime;
         const canvas = viewer.scene.canvas;
         const occluder = new C.EllipsoidalOccluder(viewer.scene.globe.ellipsoid, viewer.camera.positionWC);
@@ -81,21 +106,42 @@ export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer)
 
     /** 相机高频变化合并为 80ms 一次；静态相机不新增帧循环。 */
     function schedule(): void {
-        if (!disposed && timer === undefined) timer = setTimeout(layout, 80);
+        if (active && !disposed && timer === undefined) timer = setTimeout(layout, 80);
     }
     const removeCamera = viewer.camera.changed.addEventListener(schedule);
     const removeMoveEnd = viewer.camera.moveEnd.addEventListener(schedule);
-    const removeTick = viewer.clock.onTick.addEventListener(() => {
-        const dynamic = [...layers.values()].some((source) => (typeof source === 'function' ? source() : source)
-            .some(({ entity, sourceShow }) => entity.position?.isConstant === false || entity.label?.text?.isConstant === false || sourceShow?.isConstant === false));
-        if (dynamic) schedule();
-    });    return {
+    return {
         /** 替换所属图层候选并请求一次布局。 */
-        setLayer(id: string, entries: CesiumLabelEntry[] | (() => CesiumLabelEntry[])): void { layers.set(id, entries); schedule(); },
+        setLayer(id: string, entries: LayerEntry): void {
+            layers.set(id, entries);
+            if (containsDynamic(entries)) dynamicLayers.add(id);
+            else dynamicLayers.delete(id);
+            syncClockListener();
+            schedule();
+        },
         /** 移除 owner，避免持续持有已卸载 Entity。 */
-        removeLayer(id: string): void { layers.delete(id); schedule(); },
+        removeLayer(id: string): void {
+            layers.delete(id);
+            dynamicLayers.delete(id);
+            syncClockListener();
+            schedule();
+        },
         schedule,
+        /** 暂停隐藏引擎的标签布局和动态 clock 订阅，保留候选以便恢复。 */
+        setActive(value: boolean): void {
+            if (active === value) return;
+            active = value;
+            if (!active && timer !== undefined) { clearTimeout(timer); timer = undefined; }
+            syncClockListener();
+            if (active) schedule();
+        },
         /** 撤销定时器与相机事件。 */
-        dispose(): void { disposed = true; if (timer !== undefined) clearTimeout(timer); layers.clear(); removeCamera(); removeMoveEnd(); removeTick(); },
+        dispose(): void {
+            disposed = true;
+            if (timer !== undefined) clearTimeout(timer);
+            timer = undefined;
+            removeTick?.(); removeTick = undefined;
+            dynamicLayers.clear(); layers.clear(); removeCamera(); removeMoveEnd();
+        },
     };
 }

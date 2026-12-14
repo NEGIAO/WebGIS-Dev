@@ -9,6 +9,7 @@
 
 import { applyCesiumIonToken } from '../core/cesiumRuntime';
 import { createCesiumOsmBuildingsTileset, destroyPrimitive } from './layerUtils';
+import { withCesiumTilesetResourceBudget } from '../resourceBudget';
 
 export interface OverlayTilesetCtx {
     /** 宿主 Viewer 获取器 */
@@ -96,15 +97,14 @@ export function createOverlayTilesetManager(ctx: OverlayTilesetCtx) {
         // Cesium 1.122 keeps the ion route when the legacy first argument is undefined.
         googlePhotorealistic3DTilesetLoadPromise = Cesium.createGooglePhotorealistic3DTileset(
             undefined,
-            {
+            withCesiumTilesetResourceBudget({
                 maximumScreenSpaceError: 4,
-                cacheBytes: 1536 * 1024 * 1024,
                 enableCollision: true,
                 // 显式声明使用 Google geocoder，抑制 Cesium 启动时的警告弹窗：
                 // "Only the Google geocoder can be used with Google Photorealistic 3D Tiles."
                 // 配置项来源：Cesium.GooglePhotorealistic3DTileset.additionalOptions
                 onlyUsingWithGoogleGeocoder: true,
-            },
+            }, 'photorealistic'),
         );
 
         try {

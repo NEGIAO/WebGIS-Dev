@@ -11,6 +11,11 @@
 
 ## P0 — Bug 与回归风险（先做，1 个工作日内）
 
+### 2026-12-14 大数据导入性能与验收
+
+- [x] 公共进度/取消/并发与期限、JSON Worker、OL 矢量分批/栅格采样与有界预览、Cesium GLB 流式获取/元数据切片、轻量样例、原居中 HUD 内进度已实现，见[专项方案](2026-12-14-large-data-import-pipeline-plan.md)和[实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-large-data-import-pipeline.md)。
+- [ ] 最终 HUD 与样例菜单视觉/触屏、设备 GPU/p95、不同压缩布局 TIFF 与复杂 KML/SHP/CSV 数据矩阵仍需人工验收。用户要求停止浏览器/非代码调试，最终只记代码验证；SDK 同步计算与超大压缩块解码尚不能完全抢占，不宣称任意规模不卡顿。
+
 ### 2026-12-14 导入任务收尾旁发现：KML 导出 lint 欠账（已清零）
 
 - [x] `frontend/src/domains/common/layer-tree/actions/styledKmlExport.ts` 的 `sourceKey` / `packable` 初始赋值触发 ESLint `no-useless-assignment`：三条分支（`data:` / `blob:` / 烘焙渲染）都会给出键与载荷，空初值在每条路径上都被覆盖。改为**显式类型声明 + 提前返回**（`if (!rendered?.dataUrl) return { href: '' }`），同时去掉两处 `packable!` 非空断言，行为不变。
@@ -286,6 +291,8 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
   - [ ] (设计限制) **顶点编辑不覆盖测高距/方位角**：载荷含派生几何（三角形顶点、正北参考点），改顶点需重算整条派生链
   - [ ] (设计限制) **属性表只读**：3D 侧无属性写回通道，开放编辑会造成「改了但没保存」的静默丢失
 - [ ] **贴地统一化 P3 收尾**（2026-10-25 · V3.6.26 会话，方案 A 只做到 P2）：
+  - [x] (V3.7.35·L3 P1) **源高程恢复和大图层地形切换**：记录 Entity placement Property/缺省态，GeoJSON/KML/SHP 不再预先以 `clampToGround` 改写源状态；贴地/重置分 250 Entity 执行，provider/图层代次变化时中止；TOC/adapter/store 全链路等待异步 reset。零海拔样本有效。回归见 [`Cesium 性能贴地实施日志`](../LLM_record/26-12/2026-12-14/2026-12-14-cesium-performance-grounding-rendering-implementation.md)。
+  - [x] (V3.7.35·代码验证通过，真实 SDK/GPU 仍待验收) **KML 源高度与操作竞态补漏**：不剥除 altitudeMode/gx:altitudeMode/extrude；比较常量值避免每次重建 Property；三类拉伸图形补原参考快照；Tileset reset/手动滑杆使旧 fit 失效。用户指定测试/debug 交并行 Agent，本条仅表示实现已写入。
   - [ ] **`forceDataSourceClampToGround` 仍 export**：现已只被 `vectorGroundStrategy` 调用，可内联进策略并删导出
   - [ ] **`terrainClampService` 仍 export `isTerrainEnabled`**：外部调用点已收敛到 `terrainReadiness`，可改为内部函数
   - [ ] **注册自检仍是 `console.warn`**：建议升级为开发期断言，并在结构树门禁里提示「能力表有、策略没有」的类型
@@ -330,8 +337,8 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 
 - [ ] **3D Tiles 贴地与 TOC 动作后续**（2026-10-25 · V3.6.26，按 Force_command §2.5 只记不改）：
   - [ ] (待确证) **TOC 动作「无效」在静态链路中未找到断点**：已逐段核验 TOC → dispatcher → store → adapter → 场景，全部通过；判定很可能由「瓦片集沉入地形不可见」导致（对不可见对象改透明度无反馈）。若 V3.6.26 后仍复现，需用户回传控制台 `[cesiumLayers]` / `[CesiumContainer]` / `[贴地]` 前缀日志定位
-  - [ ] (算法改进) **混合批次中的 0 高程点未剔除**：`sampleTerrainBatch` 允许 ≥30% 有效采样，若批次中混有椭球占位（0），中位数仍可能被拉低。建议按点位有效性加权，或先剔除 0 值簇再求中位
-  - [ ] (需立项·L3) **贴地应推迟到地形瓦片真正加载完成**：当前判据只到「provider 不是 EllipsoidTerrainProvider」，无法感知「provider 已切换但瓦片未到」。根本解是事件驱动的 loader 生命周期改造（`tileLoadProgress` / `initialTilesLoaded`），属架构级改动
+  - [x] (V3.7.35·L3 P1) **0 m 海平面不能作为无效/未加载哨兵**：改按 terrain sampling 返回值有效性、Provider 请求状态与 Tileset 代次判定；数值 `0` 是合法地形高程，不能按高度值聚类后剔除。真实 Provider 混合海陆场景保留 P4 验收；自动回归覆盖 0m 地形将 16m Tileset 底座下沉 16m。
+  - [ ] (P4·待真实 provider 验收) **provider 激活与目标区域可采样性的关系**：terrain sampling 以有效样本比例、采样结果与请求失败判定，并允许合法 0m；仍须用真实服务确认 availability、瓦片错误、稀疏有效样本和快速区域切换，不以高程值为 0 推断未加载。
   - [ ] (观测) **控制台噪音基线**：V3.6.26 为静默分支补了 `console.warn`，生产构建经 esbuild `drop: ['console']` 剥离，无线上影响；开发期若出现高频刷屏，说明对应分支被真实触发，应按日志修链路而非降级日志级别
 
 - [ ] **模型/图层属性写入正确性**（2026-10-25 · V3.6.26，按 Force_command §2.5 只记不改）：

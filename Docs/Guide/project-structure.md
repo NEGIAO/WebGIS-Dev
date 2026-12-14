@@ -98,7 +98,10 @@ Docs/
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
 │   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md）
 │       ├── 2026-12-14/                # 当日其它日志见实际目录
-│       │   └── 2026-12-14-unified-data-import-pipeline.md # 导入统一生命周期调研、授权实施、验证与实机边界
+│       │   ├── 2026-12-14-unified-data-import-pipeline.md # 导入统一生命周期调研、授权实施、验证与实机边界
+│       │   ├── 2026-12-14-large-data-import-pipeline.md # 大数据导入进度、调度、解析/栅格预算与验证
+│       │   ├── 2026-12-14-cesium-performance-grounding-rendering-implementation.md # Cesium P0–P3 基线、贴地正确性、渲染治理、预算与验证
+│       │   └── 2026-12-14-v3735-staged-review-and-consolidation.md # V3.7.35 暂存区审查、CZML 回归修复、版本归并与阻断项交接
 │       └── 2026-12-13/                # 本轮新增调研日志；同日其它日志见实际目录
 │           ├── 2026-12-13-unified-symbolization-labeling-research.md # 统一符号化/标注调研、规范豁免与验证记录
 │           ├── 2026-12-13-unified-symbolization-labeling-implementation.md # 统一表达主线实施、自动验证、性能基准与遗留边界
@@ -123,6 +126,7 @@ Docs/
 │   ├── basemap-multisource-style-plan.md # 多源矢量样式（styleGroup）合成方案（V3.7.17 本批已实施）
 │   ├── multi-format-data-import.md    # 多格式数据导入：拖拽加载，2D/3D 双管线
 │   ├── unified-data-import-pipeline.md # 外部导入任务、引擎端口、提交/补偿、统一反馈与健康（Mermaid）
+│   ├── cesium-rendering-and-ground-placement.md # Cesium 帧调度、贴地恢复与资源预算现状（Mermaid）
 │   ├── spatial-analysis-backend.md    # 空间分析：单端点分发，Shapely 后端 8 算子
 │   ├── route-planning.md              # 路径规划：驾车/公交双管线
 │   ├── cesium-planar-route.md         # 面状航线
@@ -195,6 +199,8 @@ Docs/
 └── TODO/                              # 方案与待办（入口 README.md）
     ├── README.md # 索引与状态机（唯一入口；已实现、待验收与未实施分列）
     ├── 2026-12-14-unified-data-import-pipeline-plan.md # 导入架构调研与已授权实施；待实机验收
+    ├── 2026-12-14-large-data-import-pipeline-plan.md # 大数据导入已实施，最终 UI/触屏实机待验收
+    ├── 2026-12-14-cesium-performance-grounding-rendering-unification-plan.md # Cesium 本轮实现与文档已交付；最终 debug、性能基线与 P4 验收待续
     ├── 2026-12-13-unified-symbolization-labeling-plan.md # 已全量授权，主线实施与自动验证落地，保留实机/GPU验收及可选专项边界
     ├── bugfix-optimization-plan.md # 滚动修复主规划（历史登记不等同于有效独立任务）
     ├── proxy-ssrf-hardening-plan.md # 历史方案归档转向页（保留旧路径引用）

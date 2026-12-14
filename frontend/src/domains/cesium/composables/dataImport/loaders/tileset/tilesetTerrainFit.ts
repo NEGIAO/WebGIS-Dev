@@ -41,6 +41,24 @@ const RESIDUAL_WARN_SPAN = 50;
 
 // 原始位姿与贴地/滑杆基准分开保存；I3S 内部 tileset 可携带非单位定位矩阵。
 const originalModelMatrices = new WeakMap<object, any>();
+const terrainFitGenerations = new WeakMap<object, number>();
+
+/** Supersede overlapping fit/reset work even if a provider object is reused after A→B→A. */
+function beginTerrainFit(tileset: object): number {
+    const generation = (terrainFitGenerations.get(tileset) || 0) + 1;
+    terrainFitGenerations.set(tileset, generation);
+    return generation;
+}
+
+/** Invalidate pending samples before reset or a manual height edit supersedes automatic fitting. */
+export function invalidateTilesetTerrainFit(tileset: object): void {
+    beginTerrainFit(tileset);
+}
+
+function isCurrentTerrainFit(tileset: any, viewer: any, provider: any, generation: number): boolean {
+    return !viewer?.isDestroyed?.() && !tileset?.isDestroyed?.()
+        && viewer?.terrainProvider === provider && terrainFitGenerations.get(tileset) === generation;
+}
 
 export function getOriginalTilesetMatrix(tileset: any, Cesium: any) {
     if (!originalModelMatrices.has(tileset)) {
@@ -111,18 +129,6 @@ export async function estimateTerrainOffset(samples: any, viewer: any, Cesium: a
     }
     if (!pairs.length) return null;
 
-    const allTerrainZero = terrainHs.every((h) => Math.abs(h) < 1e-6);
-    const baseSignificantlyNonZero = usable.some(
-        (s: any) => Number.isFinite(s?.baseH) && Math.abs(s.baseH) > 1,
-    );
-    if (allTerrainZero && baseSignificantlyNonZero) {
-        console.warn(
-            '[贴地] 地形采样全为 0（疑似地形瓦片未就绪），跳过自动贴地以保持数据原始位置；',
-            '可在地形加载完成后用「贴合地形」或高程滑杆手动校正',
-        );
-        return null;
-    }
-
     pairs.sort((a, b) => a.d - b.d);
     terrainHs.sort((a, b) => a - b);
 
@@ -180,17 +186,23 @@ export async function fitTilesetToTerrain({
     region = null,
     fitQuantile = DEFAULT_FIT_QUANTILE,
 }: FitTilesetToTerrainParams) {
+    const generation = beginTerrainFit(tileset);
     getOriginalTilesetMatrix(tileset, Cesium);
-    const terrainProvider = viewer?.terrainProvider;
     const carto = Cesium.Cartographic.fromCartesian(tileset.boundingSphere.center);
     const lng = Cesium.Math.toDegrees(carto.longitude);
     const lat = Cesium.Math.toDegrees(carto.latitude);
 
-    const hasRealTerrain =
-        !!viewer.terrainProvider &&
-        viewer.terrainProvider.constructor !== Cesium.EllipsoidTerrainProvider;
-
     let { samples, source } = await collectTilesetBaseSamples({ tileset, Cesium, rootJson, rootJsonUrl });
+    // JSON/tree parsing does not depend on terrain. Select the latest provider after that work,
+    // then guard the actual elevation sampling/commit against both provider identity and generation.
+    if (viewer?.isDestroyed?.() || tileset?.isDestroyed?.() || terrainFitGenerations.get(tileset) !== generation) {
+        const heights = samples.map((sample) => sample.baseH).filter(Number.isFinite).sort((a, b) => a - b);
+        const bottomH = heights.length ? sortedPercentile(heights, 0.05) : carto.height;
+        return { terrainElevation: null, tilesetGeo: { lng, lat, bottomH, initialBaseHeight: bottomH },
+            currentBaseHeight: bottomH, baseSamples: samples, fitResidual: null };
+    }
+    const terrainProvider = viewer?.terrainProvider;
+    const hasRealTerrain = !!terrainProvider && terrainProvider.constructor !== Cesium.EllipsoidTerrainProvider;
     if (!samples.length) {
         const legacy = resolveTilesetBaseHeight(tileset, Cesium, rootJson);
         if (legacy.reliable) {
@@ -213,7 +225,7 @@ export async function fitTilesetToTerrain({
         message?.warning?.('无法解析数据基底高度，已按原始位置放置，可用卡片高程滑杆微调');
     } else {
         const sampled = await estimateTerrainOffset(samples, viewer, Cesium, { region, quantile: fitQuantile });
-        const est = viewer.terrainProvider === terrainProvider ? sampled : null;
+        const est = isCurrentTerrainFit(tileset, viewer, terrainProvider, generation) ? sampled : null;
         if (!est) {
             console.warn('[贴地] 地形采样不可用，保持数据原始位置');
             message?.warning?.('地形高程采样失败，已按数据原始高度放置，可用卡片高程滑杆微调');
@@ -298,6 +310,8 @@ export async function refitTilesetToTerrain({
 }: RefitTilesetToTerrainParams) {
     // 外部注册记录可能跳过初次 fit；仍须在修改前记住源定位矩阵。
     if (tileset) getOriginalTilesetMatrix(tileset, Cesium);
+    if (!tileset || !viewer || !Cesium) return false;
+    const generation = beginTerrainFit(tileset);
     const terrainProvider = viewer?.terrainProvider;
     const samples = record?.terrainFitSamples;
     const geo = record?.tilesetGeo;
@@ -316,7 +330,7 @@ export async function refitTilesetToTerrain({
     if (hasRealTerrain) {
         const est = await estimateTerrainOffset(samples, viewer, Cesium, { region, quantile: fitQuantile });
         // 采样期间再次切换/关闭地形时，不得让旧高程覆盖新一轮重配准或已恢复的位姿。
-        if (viewer?.isDestroyed?.() || tileset?.isDestroyed?.() || viewer.terrainProvider !== terrainProvider) return false;
+        if (!isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) return false;
         if (!est) {
             console.warn('[贴地] 重贴地: 新地形采样失败，保持当前位置');
             return false;
@@ -345,6 +359,7 @@ export async function refitTilesetToTerrain({
         );
     } else {
         console.warn('[贴地] 切回椭球地形，保持数据原始位置（底部海拔', geo.bottomH.toFixed(1), 'm）');
+        if (!isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) return false;
         tileset.modelMatrix = getOriginalTilesetMatrix(tileset, Cesium);
         tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);
         record.currentBaseHeight = geo.bottomH;

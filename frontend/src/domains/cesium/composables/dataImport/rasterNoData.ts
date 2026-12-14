@@ -130,8 +130,8 @@ export function createRasterNoDataSetter({
         /** 本次 Blob URL 是否已被图层接管；未接管就必须在退出时回收 */
         let adopted = false;
         try {
-            const { fromArrayBuffer } = await ensureGeoTIFF();
-            const tiff = await fromArrayBuffer(await record.file.arrayBuffer());
+            const { fromBlob } = await ensureGeoTIFF();
+            const tiff = await fromBlob(record.file);
             const image = await tiff.getImage();
             const { canvas, samplesPerPixel, hasAlphaBand } = await renderGeoTiffToCanvas(
                 image,

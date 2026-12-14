@@ -11,6 +11,8 @@ import { createCesiumDataOpsHandlers } from '../../src/domains/cesium/composable
 import { waitForModelReady } from '../../src/domains/cesium/composables/dataImport/loaders/gltfLoader';
 import { setModelHeightOffset } from '../../src/domains/cesium/composables/dataImport/loaders/gltfLoader';
 import { setRecordOpacity, setRecordVisible } from '../../src/domains/cesium/composables/dataImport/dataSourceDisplay';
+import { CESIUM_TERRAIN_SCENE_PROFILES, CESIUM_TILESET_CACHE_PROFILES,
+    resolveCesiumTilesetCacheBudget, withCesiumTilesetResourceBudget } from '../../src/domains/cesium/composables/resourceBudget';
 
 function collection() {
     const values: any[] = [];
@@ -33,9 +35,93 @@ function setup(namespace: any = {}) {
     return { api, viewer, scope, message, active };
 }
 
-afterEach(() => vi.restoreAllMocks());
+describe('Cesium shared resource budget', () => {
+    it('uses the Cesium 1.146 standard cache defaults without changing the terrain profile baseline', () => {
+        expect(withCesiumTilesetResourceBudget({ maximumScreenSpaceError: 4 })).toEqual({
+            maximumScreenSpaceError: 4, ...CESIUM_TILESET_CACHE_PROFILES.standard,
+        });
+        expect(CESIUM_TERRAIN_SCENE_PROFILES).toMatchObject({
+            standard: { maximumScreenSpaceError: 2, tileCacheSize: 100 },
+            arcgisWorld: { settledMaximumScreenSpaceError: 3, movingMaximumScreenSpaceError: 6, tileCacheSize: 1000 },
+        });
+    });
+
+    it('preserves the previous Google Photorealistic cache budget as an explicit profile', () => {
+        expect(withCesiumTilesetResourceBudget({}, 'photorealistic')).toEqual({
+            cacheBytes: 1536 * 1024 * 1024,
+            maximumCacheOverflowBytes: 512 * 1024 * 1024,
+        });
+    });
+
+    it('preserves legal caller overrides and additional Cesium provider options', () => {
+        expect(withCesiumTilesetResourceBudget({
+            maximumScreenSpaceError: 8, cacheBytes: 768 * 1024 * 1024,
+            maximumCacheOverflowBytes: 128 * 1024 * 1024, enableCollision: true,
+            onlyUsingWithGoogleGeocoder: true,
+        }, 'photorealistic')).toEqual({
+            maximumScreenSpaceError: 8, cacheBytes: 768 * 1024 * 1024,
+            maximumCacheOverflowBytes: 128 * 1024 * 1024, enableCollision: true,
+            onlyUsingWithGoogleGeocoder: true,
+        });
+    });
+
+    it('drops the obsolete maximumMemoryUsage option and rejects invalid byte overrides', () => {
+        expect(withCesiumTilesetResourceBudget({ maximumMemoryUsage: 5120, cacheBytes: -1 } as any)).toEqual({
+            ...CESIUM_TILESET_CACHE_PROFILES.standard,
+        });
+        expect(resolveCesiumTilesetCacheBudget({ cacheBytes: Number.POSITIVE_INFINITY }, 'photorealistic'))
+            .toEqual(CESIUM_TILESET_CACHE_PROFILES.photorealistic);
+    });
+});
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('Cesium shared import pipeline', () => {
+    it('bundled drone and player samples use the model pipeline and await readiness before TOC commit', async () => {
+        vi.stubGlobal('document', { baseURI: 'https://app.test/WebGIS/' });
+        const models: any[] = [];
+        const fromGltfAsync = vi.fn(async () => {
+            const model = { ready: false, readyEvent: new C.Event(), errorEvent: new C.Event(), destroy: vi.fn(), isDestroyed: () => false };
+            models.push(model); return model;
+        });
+        const state = setup({ Model: { fromGltfAsync } });
+        state.viewer.canvas = { clientWidth: 100, clientHeight: 100 };
+        state.viewer.scene.globe = { ellipsoid: C.Ellipsoid.WGS84 };
+        state.viewer.camera.pickEllipsoid.mockReturnValue(C.Cartesian3.fromDegrees(108, 22));
+        const restore = configureImportFeedback(vi.fn());
+        try {
+            for (const [index, start, suffix] of [[0, state.api.loadSampleDroneModel, '/glb/drone.glb'], [1, state.api.loadSamplePlayerModel, '/glb/player/UAL1_Standard.glb']] as const) {
+                const importing = start();
+                await vi.waitFor(() => expect(models[index]?.readyEvent.numberOfListeners).toBe(1));
+                expect(state.api.loadedDataSources.value).toHaveLength(index);
+                expect(fromGltfAsync.mock.calls[index]![0].url.url.endsWith(suffix)).toBe(true);
+                models[index].ready = true; models[index].readyEvent.raiseEvent();
+                expect((await importing).status).toBe('succeeded');
+                expect(state.api.loadedDataSources.value[index].type).toBe('gltf');
+                expect(state.api.loadedDataSources.value[index].sourceUrl.endsWith(suffix)).toBe(true);
+                expect(models[index].errorEvent.numberOfListeners).toBe(1); // committed owner health listener
+            }
+        } finally { restore(); state.scope.stop(); }
+    });
+
+    it('prepares files within one batch sequentially to avoid simultaneous large SDK allocations', async () => {
+        const resolvers: Array<(value: any) => void> = [];
+        const load = vi.fn(() => new Promise((resolve) => { resolvers.push(resolve); }));
+        const state = setup({ GeoJsonDataSource: { load } });
+        const restore = configureImportFeedback(vi.fn());
+        const files = ['first', 'second'].map((name) => new File([JSON.stringify({ type: 'FeatureCollection', features: [] })], `${name}.geojson`) as unknown as globalThis.File);
+        try {
+            const importing = state.api.loadDataFiles(files, { silent: true });
+            await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(load).toHaveBeenCalledTimes(1);
+            resolvers[0]!(new C.CustomDataSource());
+            await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+            resolvers[1]!(new C.CustomDataSource());
+            expect((await importing).counts.committed).toBe(2);
+        } finally { restore(); state.scope.stop(); }
+    });
+
     it('sample city 404 produces one terminal failure through the real UI handler', async () => {
         const error = { statusCode: 404, toString: () => 'Request has failed. Status Code: 404' };
         const state = setup({ Cesium3DTileset: { fromUrl: vi.fn().mockRejectedValue(error) } });

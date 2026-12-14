@@ -1,7 +1,13 @@
 /** Shared import contracts. Native SDK objects remain inside engine-owned closures. */
 export type ImportEngine = 'ol' | 'cesium';
 export type ImportStatus = 'succeeded' | 'partial' | 'failed' | 'cancelled';
-export type ImportStage = 'validating' | 'fetching' | 'parsing' | 'preparing' | 'awaiting-input' | 'committing';
+export type ImportStage = 'queued' | 'validating' | 'fetching' | 'parsing' | 'preparing' | 'awaiting-input' | 'committing';
+/** Progress describes one stage of one item, never an invented whole-task percentage. */
+export interface ImportProgress {
+    itemId: string; stage: ImportStage; message?: string; loaded?: number; total?: number;
+    unit?: 'bytes' | 'items' | 'features' | 'pixels';
+}
+export type ImportProgressUpdate = Partial<Omit<ImportProgress, 'itemId'>>;
 export interface ImportSource { kind: string; name?: string; [key: string]: unknown }
 export interface LayerRef { sceneId: string; engine: ImportEngine; layerId: string; tocNodeId: string }
 export interface ImportDiagnostic {
@@ -21,6 +27,9 @@ export type ImportFeedback = 'toast' | 'batch' | { kind: 'toast' | 'batch' | 'in
 export interface ImportRequest {
     sceneId: string; engine: ImportEngine; source: ImportSource; origin?: string; displayName: string;
     feedback?: ImportFeedback; signal?: AbortSignal; timeoutMs?: number;
+    /** Time without observable progress; queued tasks and input dialogs pause both deadlines. */
+    idleTimeoutMs?: number;
+    activity?: 'foreground' | 'background';
     /** Engine instance ownership check, evaluated before uncommitted work is published. */
     isCurrent?: () => boolean;
     options?: Record<string, unknown>;
@@ -49,6 +58,9 @@ export interface ImportContext {
     readonly taskId: string; readonly itemId: string; readonly request: ImportRequest; readonly signal: AbortSignal;
     stage: ImportStage; readonly message: ImportMessageCollector;
     setStage(stage: ImportStage): void;
+    reportProgress(progress: ImportProgressUpdate): void;
+    /** Yield a main-thread turn, checking cancellation before and after it. */
+    yieldToMain(): Promise<void>;
     assertCurrent(): void;
     /** Register rollback immediately after allocation. After commit, new allocations are immediately cleaned. */
     defer(cleanup: () => unknown | Promise<unknown>): () => void;
@@ -70,5 +82,6 @@ export interface ImportTaskSummary {
     taskId: string; displayName: string; sceneId: string; engine: ImportEngine; stage: ImportStage;
     status: ImportStatus | 'running'; counts: ImportCounts; diagnostics: ImportDiagnostic[]; updatedAt: number;
     pendingInputs: ImportInputRequest[];
+    progress?: ImportProgress; startedAt: number; activity: 'foreground' | 'background';
 }
 export type ImportFeedbackPublisher = (request: ImportRequest, result: ImportResult) => void | Promise<void>;

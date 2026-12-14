@@ -10,7 +10,7 @@ import { hideLoading, showLoading } from '@common/ui/loading';
 import { translate as t } from '@common/app/useLocale';
 import { createFluidRuntime } from './fluidRuntime';
 import LilGuiControls from '@cesium-domain/components/LilGuiControls.vue';
-import { acquireContinuous, releaseContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
+import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
 import { isCloudPipelineActive } from '@cesium-domain/modules/cloud';
 import {
 	clampNumber,
@@ -84,6 +84,7 @@ export class Instance {
 	private createSkyEffect: any = null;
 	private pickHandler: any = null;
 	private fluidRenderer: any = null;
+	private releaseRenderMode: (() => void) | null = null;
 	private skyStage: any = null;
 	private sceneSnapshot: any = null;
 	/** 创建序号：并发选点时丢弃旧结果 */
@@ -349,7 +350,7 @@ export class Instance {
 			});
 
 			// 水体渲染器就绪 → 声明连续渲染（与 destroyFluidOnly 的 release 成对）
-			acquireContinuous(viewer, RENDER_MODE_TAG);
+			this.releaseRenderMode = acquireContinuous(viewer, RENDER_MODE_TAG);
 
 			this.selectedLon.value = lon;
 			this.selectedLat.value = lat;
@@ -600,7 +601,8 @@ export class Instance {
 		this.fluidRenderer = null;
 		this.hasFluid.value = false;
 		// 归还连续渲染计数（与 acquire 恰好配对；重建路径会先经此处归还旧实例计数）
-		releaseContinuous(this.props.getViewer?.(), RENDER_MODE_TAG);
+		this.releaseRenderMode?.();
+		this.releaseRenderMode = null;
 	}
 
 	private cleanup(restoreSceneState: boolean) {

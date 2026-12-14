@@ -16,6 +16,11 @@ export function importSignal(getViewer: () => any): AbortSignal | undefined {
     return resources.get(getViewer)?.context.signal;
 }
 
+/** Expose task coordination only to loaders belonging to this staging resource scope. */
+export function importContext(getViewer: () => any): ImportContext | undefined {
+    return resources.get(getViewer)?.context;
+}
+
 /** Build a staging registry and resource-owning SDK facade for one independently committed item. */
 export function createCesiumImportResources(context: ImportContext, viewer: any, Cesium: any) {
     const owned = new WeakSet<object>();

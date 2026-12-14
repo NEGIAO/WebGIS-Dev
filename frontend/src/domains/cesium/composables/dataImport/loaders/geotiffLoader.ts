@@ -1,4 +1,4 @@
-import { ownImportBlob } from '../cesiumImportResources';
+import { ownImportBlob, importContext } from '../cesiumImportResources';
 import { parseNodataSpec } from '@common/data-import/rasterUtils';
 /**
  * geotiffLoader.js
@@ -43,7 +43,7 @@ export interface GeoTiffLoadOptions {
     file: File;
     getCesium: () => any;
     getViewer: () => any;
-    message: { success: (msg: string) => any };
+    message: { success: (msg: string) => any; warning?: (msg: string) => any };
     loadedDataSources: { value: any[] };
     nextId: { current: number };
     rasterCache: Map<string, any>;
@@ -62,9 +62,11 @@ export async function loadGeoTIFF({
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
 
-    const { fromArrayBuffer } = await ensureGeoTIFF();
-    const buffer = await file.arrayBuffer();
-    const tiff = await fromArrayBuffer(buffer);
+    const context = importContext(getViewer);
+    context?.reportProgress({ stage: 'parsing', message: '正在读取 GeoTIFF 元数据…' });
+    await context?.yieldToMain();
+    const { fromBlob } = await ensureGeoTIFF();
+    const tiff = await fromBlob(file, context?.signal);
     const image = await tiff.getImage();
 
     // 文件自带 GDAL_NODATA 时导入即生效（用户决策：导入即自动应用）；
@@ -78,7 +80,12 @@ export async function loadGeoTIFF({
         samplesPerPixel,
         singleBandRaster,
         hasAlphaBand,
-    } = await renderGeoTiffToCanvas(image, nodataSpec);
+        sourceWidth, sourceHeight, downsampled,
+    } = await renderGeoTiffToCanvas(image, nodataSpec, context);
+    context?.assertCurrent();
+    if (downsampled) message.warning?.(`GeoTIFF ${sourceWidth}×${sourceHeight} 像元已生成 ${width}×${height} 渲染预览，原始文件已保留`);
+    context?.reportProgress({ stage: 'preparing', message: '正在创建栅格纹理…' });
+    await context?.yieldToMain();
     const isMultiBand = samplesPerPixel >= 3;
 
     let pendingEntry: any = null;

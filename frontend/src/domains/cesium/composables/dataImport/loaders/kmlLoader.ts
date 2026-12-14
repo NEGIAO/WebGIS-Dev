@@ -1,4 +1,4 @@
-import { ownImportBlob } from '../cesiumImportResources';
+import { ownImportBlob, importContext } from '../cesiumImportResources';
 /**
  * kmlLoader.js
  * KML/KMZ 格式加载器
@@ -37,7 +37,7 @@ import {
     parseKmlPolygonStackingRanks,
     raiseClampedBillboards,
 } from './utils';
-import { VECTOR_GROUND_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
+import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
 
 
 const KML_MIME = 'application/vnd.google-earth.kml+xml';
@@ -136,15 +136,8 @@ async function reprojectKmlToWgs84(kmlText: string, sourceProjection: string | n
  */
 async function prepareKmlText(kmlText: string, label = 'KML', overrideCrs = '') {
     // 1. 归一化 kml: 前缀命名空间(就算不需要重投影也要做，保证要素可解析)
-    let normalized = normalizeKmlNamespace(kmlText);
-
-    // 1.5 贴地语义强制：剥掉显式 altitudeMode/extrude——
-    //     文件若声明 absolute/relativeToGround，Cesium 会优先尊重文件语义，
-    //     绕过 load 期 clampToGround 选项导致「埋地/悬浮」；项目要求矢量全部贴地。
-    normalized = normalized
-        .replace(/<gx:altitudeMode[\s\S]*?<\/gx:altitudeMode>/gi, '')
-        .replace(/<altitudeMode[\s\S]*?<\/altitudeMode>/gi, '')
-        .replace(/<extrude>[\s\S]*?<\/extrude>/gi, '');
+    const normalized = normalizeKmlNamespace(kmlText);
+    // Preserve altitudeMode/extrude so the SDK creates the source placement we can later restore.
 
     // 2. 检测投影(与 ol 管线同源)
     // 人工指定优先：部分 KML 的 srsName 与实际数值不符（导出工具按投影坐标写入却仍写 WGS84）
@@ -177,13 +170,9 @@ async function loadKmlDataSource(Cesium: any, viewer: any, kmlText: string) {
     return Cesium.KmlDataSource.load(kmlDocument, {
         camera: viewer.scene.camera,
         canvas: viewer.scene.canvas,
-        // 官方范式（DataSource.load 期选项）：true 时 Polygons/LineStrings/LinearRings
-        // 经 GroundPrimitive/GroundPolyline 贴地渲染。
-        // ⚠️ 已验证本地 Cesium 1.132 bundle：KmlDataSource 与 GeoJsonDataSource 的
-        // clampToGround 默认值均为 false，不显式传入则图元按坐标原始高度生成，
-        // 开启真实地形后被整体埋入地下（如 HENU湖泊.kmz 高度全 0 vs 当地地面 +70m）。
-        // 贴地决策归策略（groundPlacementCapabilities），loader 只消费
-        ...VECTOR_GROUND_LOAD_OPTIONS,
+        // Keep source altitudeMode/positions intact here. The registered ground strategy
+        // applies reversible clamp only after the source and its TOC record are owned.
+        ...VECTOR_SOURCE_LOAD_OPTIONS,
     });
 }
 
@@ -221,12 +210,17 @@ export async function loadKML({
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
 
+    const context = importContext(getViewer);
+    context?.reportProgress({ stage: 'parsing', message: '正在解析 KML 坐标和样式…' });
+    await context?.yieldToMain();
     const buffer = await file.arrayBuffer();
     const kmlText = decodeTextContent(buffer);
 
     // 投影检测 + 命名空间归一化 + 坐标重投影(和ol行为保持一致)
     const { kmlText: preparedText } = await prepareKmlText(kmlText, 'KML', overrideCrs);
 
+    context?.reportProgress({ stage: 'preparing', message: '正在创建 KML 实体…' });
+    await context?.yieldToMain();
     const dataSource = await loadKmlDataSource(Cesium, viewer, preparedText);
 
     const id = `kml_${++nextId.current}`;
@@ -234,8 +228,7 @@ export async function loadKML({
 
     await viewer.dataSources.add(dataSource);
     // 贴地统一由 groundPlacementService.applyOnImport 接管：
-    // 加载期 clampToGround + 加载后实体级强制钳制都在 vector 策略内完成，
-    // 避免「同一件事两处实现」的漂移（历史上 KML 的 altitudeMode 就是靠第二道保险兜住的）。
+    // 保留源 altitudeMode/拉伸语义；后置策略临时钳制并保存可恢复的源 Property。
     // 地面叠放定序（对标 QGIS 图例：文档在前的 Folder 在上）：线/面同体系递进 zIndex，
     // 文档首 Folder 最高在顶、末 Folder 最低垫底，避免末尾大面覆盖顶部图层
     applyGroundStackingZIndex(dataSource, 64, parseKmlPolygonStackingRanks(preparedText));
@@ -280,6 +273,9 @@ export async function loadKMZ({
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
 
+    const context = importContext(getViewer);
+    context?.reportProgress({ stage: 'parsing', message: '正在解压 KMZ 资源…' });
+    await context?.yieldToMain();
     const { extractKmlFromKmz } = await import('@common/data-import/useKmzLoader');
     const { kmlString, resourceBlobUrls } = await extractKmlFromKmz(file, {
         rewriteResourceBlobUrls: true,
@@ -291,6 +287,8 @@ export async function loadKMZ({
         // 投影检测 + 命名空间归一化 + 坐标重投影
         const { kmlText: preparedText } = await prepareKmlText(kmlString, 'KMZ', overrideCrs);
 
+        context?.reportProgress({ stage: 'preparing', message: '正在创建 KMZ 实体…' });
+        await context?.yieldToMain();
         const dataSource = await loadKmlDataSource(Cesium, viewer, preparedText);
 
         const id = `kmz_${++nextId.current}`;

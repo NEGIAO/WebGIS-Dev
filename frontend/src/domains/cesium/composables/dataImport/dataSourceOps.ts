@@ -8,6 +8,7 @@
 import { toRaw } from 'vue';
 import { flyToEntity } from './loaders/utils';
 import { loadGltfFromUrl } from './loaders/gltfLoader';
+import { invalidateTilesetTerrainFit } from './loaders/tileset/tilesetTerrainFit';
 
 export interface DataSourceOpsDeps {
     getCesium: () => any;
@@ -122,6 +123,7 @@ export function createDataSourceOps({
 
         // I3S 等复合 primitive：优先使用内部 tileset 引用（entity 本身无 modelMatrix）
         const tileset = toRaw(record.tileset || record.entity);
+        invalidateTilesetTerrainFit(tileset);
 
         // 垂直平移向量：取模型中心点径向方向（地心→模型中心），乘以偏移量。
         // 不能用 fromRadians 两点相减——绕经纬度转换有精度损失，且对 Ion 等

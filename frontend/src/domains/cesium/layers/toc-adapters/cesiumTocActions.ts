@@ -159,7 +159,9 @@ export function handleCesiumLayerTreeAction(evt: any, cesiumStore: any) {
             return true;
         case 'terrain-reset':
             // 恢复数据自带原始高程
-            cesiumStore.resetTerrainFit?.(id);
+            void Promise.resolve(cesiumStore.resetTerrainFit?.(id)).catch((error) => {
+                console.warn('[cesiumTocActions] terrain reset failed', { id, error });
+            });
             return true;
         case 'open-attribute-table':
             // 属性表：3D 侧为只读表格，UI 由 CesiumContainer 承载

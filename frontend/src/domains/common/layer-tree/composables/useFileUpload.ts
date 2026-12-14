@@ -62,11 +62,7 @@ export function useFileUpload({
     const uploadProgressPercent = computed(() => {
         const total = uploadProgressView.value.total;
         const current = uploadProgressView.value.current;
-        if (!total) {
-            if (uploadProgressView.value.phase === 'done') return 100;
-            if (uploadProgressView.value.phase === 'error') return 100;
-            return 12;
-        }
+        if (!total) return undefined;
         return Math.max(0, Math.min(100, Math.round((current / total) * 100)));
     });
 

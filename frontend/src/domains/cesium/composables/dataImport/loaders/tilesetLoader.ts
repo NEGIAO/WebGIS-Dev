@@ -1,4 +1,4 @@
-import { ownImportBlob } from '../cesiumImportResources';
+import { ownImportBlob, importContext } from '../cesiumImportResources';
 /**
  * tilesetLoader.js
  * 3D Tiles 数据集加载器
@@ -22,6 +22,7 @@ export const TILESET_JSON_INDICATOR = 'tileset.json';
 import { getTileLevel, readDirRecursive, rewriteTilesetContentUrls } from './tileset/tilesetPath';
 import { fitTilesetToTerrain } from './tileset/tilesetTerrainFit';
 import { applyTilesetMaterial } from './tileset/tilesetMaterial';
+import { withCesiumTilesetResourceBudget } from '../../resourceBudget';
 
 // 对外契约再导出（useCesiumDataImport / tilesetGroundStrategy / useCesiumLayers 依赖）
 export { fitTilesetToTerrain, refitTilesetToTerrain } from './tileset/tilesetTerrainFit';
@@ -65,6 +66,7 @@ export async function loadTilesetFromFileMap({
 
     const blobUrlMap: Record<string, string> = {};
     const allBlobUrls: string[] = [];
+    const context = importContext(getViewer);
     for (const [relPath, blob] of Object.entries(fileMap)) {
         const normalized = relPath.replace(/\\/g, '/');
         const url = ownImportBlob(getViewer, URL.createObjectURL(blob as Blob));
@@ -94,6 +96,7 @@ export async function loadTilesetFromFileMap({
 
     const parsedTilesetJson: Record<string, any> = {};
     for (const tsPath of tilesetPaths) {
+        context?.assertCurrent();
         const rawKey = Object.keys(fileMap).find(
             (k) => k.replace(/\\/g, '/') === tsPath,
         ) || tsPath;
@@ -114,6 +117,8 @@ export async function loadTilesetFromFileMap({
         const newUrl = ownImportBlob(getViewer, URL.createObjectURL(newBlob));
         blobUrlMap[tsPath] = newUrl;
         allBlobUrls.push(newUrl);
+        context?.reportProgress({ stage: 'parsing', message: '正在整理 3D Tiles 数据目录…' });
+        await context?.yieldToMain();
         console.warn('[3DTiles][import] 已处理:', tsPath, '→ blob URL 已更新');
     }
 
@@ -127,7 +132,7 @@ export async function loadTilesetFromFileMap({
     const rootJson = parsedTilesetJson[rootTsPath] || null;
     console.warn('[3DTiles][import] 根 tileset 路径:', rootTsPath, '→ 最终 URL:', tilesetUrl);
 
-    const tileset = await Cesium.Cesium3DTileset.fromUrl(tilesetUrl);
+    const tileset = await Cesium.Cesium3DTileset.fromUrl(tilesetUrl, withCesiumTilesetResourceBudget({}));
     console.warn('[3DTiles][import] Cesium3DTileset.fromUrl 完成，boundingSphere:', tileset.boundingSphere);
 
     const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
@@ -182,7 +187,7 @@ export async function loadTilesetJSON({
             ? `file://${normalizedPath}`
             : `file:///${normalizedPath}`;
 
-        const tileset = await Cesium.Cesium3DTileset.fromUrl(tilesetUrl);
+        const tileset = await Cesium.Cesium3DTileset.fromUrl(tilesetUrl, withCesiumTilesetResourceBudget({}));
 
         const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
             tileset, viewer, Cesium, rootJsonUrl: tilesetUrl, message,
@@ -231,6 +236,9 @@ export async function loadTilesetFromZip({
     loadedDataSources,
     nextId,
 }: TilesetLoaderBaseOptions & { zipFile: File }) {
+    const context = importContext(getViewer);
+    context?.reportProgress({ stage: 'parsing', message: '正在解压 3D Tiles…' });
+    await context?.yieldToMain();
     const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(zipFile);
 
@@ -240,11 +248,14 @@ export async function loadTilesetFromZip({
         if (!entry.dir) entries.push(relPath);
     });
 
-    for (const relPath of entries) {
+    for (const [index, relPath] of entries.entries()) {
+        context?.assertCurrent();
         const zipEntry = zip.file(relPath);
         if (!zipEntry) continue;
         const blob = await zipEntry.async('blob');
         fileMap[relPath] = blob;
+        context?.reportProgress({ stage: 'parsing', message: '正在解压 3D Tiles…', loaded: index + 1, total: entries.length, unit: 'items' });
+        await context?.yieldToMain();
     }
 
     return await loadTilesetFromFileMap({

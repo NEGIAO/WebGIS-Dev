@@ -1,6 +1,9 @@
 import { fitTilesetToTerrain } from './tilesetTerrainFit';
 import { applyTilesetMaterial } from './tilesetMaterial';
 import { ImportPipelineError } from '@common/data-import/pipeline/errors';
+import { withCesiumTilesetResourceBudget } from '../../../resourceBudget';
+import { ASSET_BASE_URL } from '@/config/publicRuntime';
+import { loadGltfFromUrl } from '../gltfLoader';
 
 export interface TilesetSampleLoaderBaseOptions {
     getCesium: () => any;
@@ -23,7 +26,7 @@ export interface TilesetSampleLoaderBaseOptions {
  */
 async function loadSampleTilesetOrThrow(Cesium: any, url: string, label: string, options: any) {
     try {
-        return await Cesium.Cesium3DTileset.fromUrl(url, options);
+        return await Cesium.Cesium3DTileset.fromUrl(url, withCesiumTilesetResourceBudget(options));
     } catch (error: any) {
         const status = Number(error?.statusCode ?? error?.response?.status ?? error?.status);
         const detail = Number.isFinite(status) && status >= 400
@@ -58,7 +61,7 @@ export async function loadSampleTileset({
 
     const url = './tileset/city/tileset.json';
     const tileset = await loadSampleTilesetOrThrow(Cesium, url, '镇远古城', {
-        maximumScreenSpaceError: 10, maximumMemoryUsage: 5120,
+        maximumScreenSpaceError: 10,
     });
 
     viewer.scene.primitives.add(tileset);
@@ -96,59 +99,13 @@ export async function loadSampleTileset({
     return record;
 }
 
-/**
- * 加载内置样例 3D Tiles：武汉建筑数据（远端托管）
- */
-export async function loadSampleBaimoTileset({
-    getCesium,
-    getViewer,
-    message,
-    loadedDataSources,
-    nextId,
-}: TilesetSampleLoaderBaseOptions) {
-    const Cesium = getCesium();
-    const viewer = getViewer();
-    if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
-
-    const url = 'https://3dtiles.negiao.cc.cd/baimo/tileset.json';
-    const tileset = await loadSampleTilesetOrThrow(Cesium, url, '武汉建筑数据', {
-        maximumScreenSpaceError: 10, maximumMemoryUsage: 5120,
+/** Legacy white-model sample alias now loads the bundled lightweight drone model. */
+export async function loadSampleBaimoTileset(options: TilesetSampleLoaderBaseOptions) {
+    return loadGltfFromUrl({
+        ...options,
+        url: new URL(`${ASSET_BASE_URL}glb/drone.glb`, document.baseURI).href,
+        name: '无人机模型',
     });
-
-    viewer.scene.primitives.add(tileset);
-    applyTilesetMaterial(tileset, 'baimo', Cesium);
-
-    const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
-        // 数据在远端托管：基底采样必须读远端同一份 tileset.json，
-        // 旧值 './tileset/baimo/tileset.json' 在本地不存在，会让贴地静默退化为运行时兜底。
-        tileset, viewer, Cesium, rootJsonUrl: url, message,
-    });
-
-    const id = `tileset_${++nextId.current}`;
-    const record = {
-        id,
-        name: '武汉建筑数据',
-        type: '3dtiles',
-        entity: tileset,
-        terrainElevation,
-        tilesetGeo,
-        currentBaseHeight,
-        fitResidual,
-        terrainFitSamples: baseSamples,
-        materialMode: 'baimo',
-    };
-    loadedDataSources.value = [...loadedDataSources.value, record];
-
-    await viewer.flyTo(tileset, {
-        duration: 1.5,
-        offset: new Cesium.HeadingPitchRange(
-            0,
-            Cesium.Math.toRadians(-45),
-            Math.max(1, tileset.boundingSphere.radius * 0.4),
-        ),
-    });
-    message.success('武汉建筑 3D Tiles 加载成功');
-    return record;
 }
 
 /**
@@ -166,10 +123,10 @@ export async function loadSampleIonTileset({
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
 
     const assetId = 5115505;
-    const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(assetId, {
+    const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(assetId, withCesiumTilesetResourceBudget({
         maximumScreenSpaceError: 4,
         enableCollision: true,
-    });
+    }));
 
     viewer.scene.primitives.add(tileset);
 
@@ -220,10 +177,10 @@ export async function loadSampleI3sTileset({
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
 
     const assetId = 354759;
-    const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(assetId, {
+    const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(assetId, withCesiumTilesetResourceBudget({
         maximumScreenSpaceError: 4,
         enableCollision: true,
-    });
+    }));
 
     viewer.scene.primitives.add(tileset);
 
@@ -279,7 +236,7 @@ export async function loadSampleDiscreteLODTileset({
 
     const url = 'https://raw.githubusercontent.com/CesiumGS/3d-tiles-samples/master/1.0/TilesetWithDiscreteLOD/tileset.json';
 
-    const tileset = await Cesium.Cesium3DTileset.fromUrl(url);
+    const tileset = await Cesium.Cesium3DTileset.fromUrl(url, withCesiumTilesetResourceBudget({}));
     viewer.scene.primitives.add(tileset);
 
     const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({

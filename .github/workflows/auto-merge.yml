@@ -1,0 +1,41 @@
+name: Auto Merge Bot PRs
+
+on:
+  workflow_run:
+    workflows: ["PR Check"]
+    types: [completed]
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+jobs:
+  auto-merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge bot PRs whose checks pass
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -u
+          PRS=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 50 --json number,headRefName --jq '.[] | select(.headRefName | test("^(dependabot/|automation/traffic-stats$)")) | .number')
+          if [ -z "$PRS" ]; then echo "No open bot PRs"; exit 0; fi
+          for PR in $PRS; do
+            echo "== PR #$PR =="
+            if gh pr checks "$PR" --repo "$GITHUB_REPOSITORY" --required; then
+              if gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --delete-branch; then
+                echo "Merged #$PR"
+              else
+                echo "Merge blocked (likely behind main), updating branch; next sweep retries"
+                gh pr update-branch "$PR" --repo "$GITHUB_REPOSITORY" || true
+              fi
+            else
+              echo "Required checks not green yet for #$PR, updating branch to retrigger"
+              gh pr update-branch "$PR" --repo "$GITHUB_REPOSITORY" || true
+            fi
+          done

@@ -1,5 +1,6 @@
 /** 既有 Cesium 数据源/绘制注册到中立表达端口；这里不创建第二份业务图层。 */
 import type * as Cesium from 'cesium';
+import { watch } from 'vue';
 import {
     createStyleDocument, createImportPresentation, mergePresentation, registerPresentationPort, resolvePresentation, refreshPresentation,
     type StyleDocument, type TargetCapabilities, type VisualState, type PresentationDiagnostic,
@@ -31,6 +32,7 @@ interface RoutePort {
 export interface CesiumPresentationBridgeDeps {
     getCesium: () => typeof Cesium | undefined;
     getViewer: () => Cesium.Viewer | undefined;
+    isActive?: () => boolean;
     listRecords: () => PortrayalLayerRecord[];
     findImport: (id: string) => ImportRecord | null;
     commit: (id: string, document: StyleDocument) => void;
@@ -46,6 +48,7 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
     const drawLabels = new Map<string, () => Array<{ entity: Cesium.Entity; spec: ReturnType<typeof resolvePresentation>['label'] }>>();
     let layout: ReturnType<typeof createCesiumLabelLayout> | undefined;
     let layoutViewer: Cesium.Viewer | undefined;
+    const stopActiveWatch = deps.isActive ? watch(deps.isActive, (active) => layout?.setActive(active), { immediate: true, flush: 'sync' }) : undefined;
     const sources = new Map<string, Cesium.EntityCollection>();
     const diagnostics = new Map<string, PresentationDiagnostic[]>();
     const layerNames = new Map<string, string>();
@@ -85,7 +88,12 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
         const C = deps.getCesium(); const viewer = deps.getViewer();
         if (!C || !viewer || viewer.isDestroyed()) return false;
         diagnostics.set(id, []);
-        if (!layout || layoutViewer !== viewer) { layout?.dispose(); layerLabels?.dispose(); layout = createCesiumLabelLayout(C, viewer); layerLabels = createCesiumLayerLabel(C, viewer); layoutViewer = viewer; }
+        if (!layout || layoutViewer !== viewer) {
+            layout?.dispose(); layerLabels?.dispose();
+            layout = createCesiumLabelLayout(C, viewer);
+            layout.setActive(deps.isActive?.() ?? true);
+            layerLabels = createCesiumLayerLabel(C, viewer); layoutViewer = viewer;
+        }
         if (id === 'draw') {
             if (preview) return true; // 默认模板没有独立场景对象，预览不改变随后绘制的持久设置。
             const ok = deps.draw.updateDefaultPresentation?.(document) ?? false;
@@ -232,6 +240,7 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
                 if (scope && viewer) disposeCesiumEntityPresentation(viewer.entities, scope);
                 release();
             }
+            stopActiveWatch?.();
             unregister.clear(); documents.clear(); routeScopes.clear(); drawLabels.clear(); sources.clear(); diagnostics.clear(); layerNames.clear(); layerLabels?.dispose(); layout?.dispose();
         },
     };

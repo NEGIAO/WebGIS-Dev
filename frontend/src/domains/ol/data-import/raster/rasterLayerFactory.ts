@@ -18,8 +18,9 @@
  * `-3.4028234663852886e+38` 尾数带小数点，原样输出为合法 GLSL，可精确掩膜。
  */
 
-import { detectAlphaBandIndex, detectDataRange, parseNodataSpec, readGdalNoData, type NodataSpec } from '@common/data-import/rasterUtils';
+import { detectAlphaBandIndex, parseNodataSpec, readGdalNoData, type NodataSpec } from '@common/data-import/rasterUtils';
 import { Z_BAND } from '@ol/layer/zIndexBands';
+import { readInitialRasterRange } from './rasterStatistics';
 
 /** 地图 fit 动画持续时间（毫秒） */
 const FIT_DURATION_LONG = 900;
@@ -315,7 +316,7 @@ export function buildSingleBandColorExpression({
         maxVal,
         SINGLE_BAND_COLORS[2],
     ];
-    const maskedConditions = [
+    const maskedConditions: any[] = stretchRange?.estimated ? [] : [
         ['<', ['band', 1], minVal],
         ['>', ['band', 1], maxVal],
     ];
@@ -326,7 +327,8 @@ export function buildSingleBandColorExpression({
     } else if (nodataValue !== null && nodataValue !== undefined && isGlslSafeNumber(nodataValue)) {
         maskedConditions.unshift(['==', ['band', 1], nodataValue]);
     }
-    return ['case', ['any', ...maskedConditions], TRANSPARENT_COLOR, baseColorExpr];
+    // Estimated contrast bounds cannot exclude valid pixels outside the sampled distribution.
+    return maskedConditions.length ? ['case', ['any', ...maskedConditions], TRANSPARENT_COLOR, baseColorExpr] : baseColorExpr;
 }
 
 /**
@@ -383,9 +385,12 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
     }: CreateManagedRasterLayerParams) {
         if (!mapInstance.value) return null;
         if (!url && !(data && data instanceof ArrayBuffer)) return null;
+        importContext?.assertCurrent();
 
         const GeoTIFFSource = await getGeoTIFFSourceCtor();
         const pool = await getPool();
+        importContext?.assertCurrent();
+        importContext?.reportProgress({ stage: 'preparing', message: '正在读取栅格元数据…' });
 
         // 阶段 1：读取元数据（波段数、NoData、单波段拉伸参数）
         // URL 模式使用 fromUrl（仅读元数据，不下载全部像素）
@@ -400,13 +405,14 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             let tiff;
             if (url) {
                 const fromUrl = await getGeotiffFromUrl();
-                tiff = await fromUrl(url);
+                tiff = await fromUrl(url, {}, importContext?.signal);
             } else {
                 blob = new Blob([data as ArrayBuffer], { type: 'image/tiff' });
                 const fromBlob = await getGeotiffFromBlob();
                 tiff = await fromBlob(blob);
             }
             const firstImage = await tiff.getImage();
+            importContext?.assertCurrent();
             firstImageRef = firstImage;
             sampleBandCount = Number(
                 firstImage?.getSamplesPerPixel?.() ??
@@ -419,20 +425,19 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             const nd = readGdalNoData(firstImage);
             nodataValue = nd === null ? null : nd;
 
-            // 单波段：智能检测 nodata 并计算全有效范围的渲染拉伸参数
+            // 单波段：只读取有界空间采样；全分辨率像素仍交给 source 按需加载。
             if (sampleBandCount === 1) {
-                const readOpts: any = { samples: [0], interleave: true };
-                if (pool) readOpts.pool = pool;
-                const singleBandData = await firstImage.readRasters(readOpts);
-                const dataRange = detectDataRange(singleBandData, { nodataValue });
+                const dataRange = await readInitialRasterRange(firstImage, nodataValue, pool, importContext);
                 nodataValue = dataRange.nodataValue;
-                singleBandStretch = { min: dataRange.min, max: dataRange.max };
+                singleBandStretch = { min: dataRange.min, max: dataRange.max, estimated: dataRange.estimated };
             }
         } catch (_e) {
+            importContext?.assertCurrent();
             sampleBandCount = 0;
             nodataValue = null;
             singleBandStretch = null;
         }
+        importContext?.assertCurrent();
 
         // 阶段 2：创建 GeoTIFFSource
         // URL 模式：直接传 URL，OL 通过 Range Requests 按需加载瓦片
@@ -479,8 +484,10 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 viewCfg?.extent && viewCfg.extent.every((v: any) => Number.isFinite(v))
             );
         } catch (_e) {
+            importContext?.assertCurrent();
             hasGeorefExtent = false;
         }
+        importContext?.assertCurrent();
 
         if (!hasGeorefExtent) {
             source.dispose?.(); releaseSourceRollback?.();
@@ -499,7 +506,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                     singleBandRendered: sampleBandCount === 1,
                 },
                 nodataValue,
-                stretchRange: singleBandStretch,
+                stretchRange: singleBandStretch?.estimated ? null : singleBandStretch,
                 packet,
                 file,
                 importContext,
@@ -555,7 +562,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             image: firstImageRef,
             projection: sourceProjection,
             getNodataSpec: () => nodataState.spec,
-            stretchRange: sampleBandCount === 1 ? singleBandStretch : null,
+            stretchRange: sampleBandCount === 1 && !singleBandStretch?.estimated ? singleBandStretch : null,
         });
         const standardTocItem = buildStandardLayerItem({
             name,

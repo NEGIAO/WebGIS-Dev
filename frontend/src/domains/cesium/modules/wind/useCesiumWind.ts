@@ -9,7 +9,7 @@
  */
 import { ref, shallowRef } from 'vue';
 import Wind2D from './Wind2D';
-import { acquireContinuous, releaseContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
+import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
 
 /** 按需渲染计数器 tag：风场粒子 compute pass 逐帧执行，存活期间需要连续渲染 */
 const RENDER_MODE_TAG = 'wind-field';
@@ -28,6 +28,7 @@ export interface UseCesiumWindOptions {
 export function useCesiumWind({ getViewer, getCesium: _getCesium, message }: UseCesiumWindOptions) {
     // shallowRef：WindLayer 为原生 WebGL 句柄，仅需引用追踪（整值赋换），无需深代理
     const wind2D = shallowRef<Wind2D | null>(null);
+    let releaseRenderMode: (() => void) | null = null;
     const windParams = ref({
         windEnabled: false,
         // 性能:粒子数 = size²。600²=36 万粒子(库默认 100²=1 万)是帧率杀手;
@@ -53,7 +54,8 @@ export function useCesiumWind({ getViewer, getCesium: _getCesium, message }: Use
         }
         wind2D.value = null;
         // 归还连续渲染计数（本函数入口已保证此前存在风场实例，与 acquire 恰好配对）
-        releaseContinuous(getViewer?.(), RENDER_MODE_TAG);
+        releaseRenderMode?.();
+        releaseRenderMode = null;
         windParams.value = { ...windParams.value, windEnabled: false };
     }
 
@@ -89,7 +91,7 @@ export function useCesiumWind({ getViewer, getCesium: _getCesium, message }: Use
 
             wind2D.value = wind;
             // 风场实例就绪 → 声明连续渲染（与 clearWind2D 的 release 成对；后续失败走 clearWind2D 归还）
-            acquireContinuous(viewer, RENDER_MODE_TAG);
+            releaseRenderMode = acquireContinuous(viewer, RENDER_MODE_TAG);
             wind.flyTo(3);
 
             windParams.value = { ...windParams.value, windEnabled: true };

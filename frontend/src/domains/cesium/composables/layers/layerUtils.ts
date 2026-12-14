@@ -10,6 +10,7 @@ import { BASEMAP_OPTIONS } from '@common/basemap/basemapOptions';
 import { getBasemapEntryById } from '@common/basemap/catalog';
 import { getDescriptorById, resolvePresetLayerIds } from '@common/basemap/catalogProjection';
 import { CUSTOM_BASEMAP_URL_STORAGE_KEY } from '@common/basemap/useSharedCustomBasemapUrl';
+import { withCesiumTilesetResourceBudget } from '../resourceBudget';
 
 // --- 模块级常量 ---
 
@@ -153,7 +154,7 @@ export async function createCesiumOsmBuildingsTileset(Cesium: any, options: any 
     if (typeof Cesium?.Cesium3DTileset?.fromIonAssetId === 'function') {
         const tileset = await Cesium.Cesium3DTileset.fromIonAssetId(
             CESIUM_OSM_BUILDINGS_ASSET_ID,
-            options,
+            withCesiumTilesetResourceBudget(options),
         );
         if (!tileset.style && typeof Cesium.Cesium3DTileStyle === 'function') {
             tileset.style = new Cesium.Cesium3DTileStyle({
@@ -162,7 +163,7 @@ export async function createCesiumOsmBuildingsTileset(Cesium: any, options: any 
         }
         return tileset;
     }
-    return Cesium.createOsmBuildingsAsync(options);
+    return Cesium.createOsmBuildingsAsync(withCesiumTilesetResourceBudget(options));
 }
 
 // --- 底图 Tooltip ---

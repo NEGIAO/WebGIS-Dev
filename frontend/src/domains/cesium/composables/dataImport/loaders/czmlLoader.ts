@@ -1,4 +1,4 @@
-import { ownImportBlob } from '../cesiumImportResources';
+import { ownImportBlob, importContext } from '../cesiumImportResources';
 /**
  * czmlLoader.js
  * CZML 格式加载器
@@ -6,6 +6,7 @@ import { ownImportBlob } from '../cesiumImportResources';
 
 import { createImportPresentation } from '@common/portrayal';
 import { createBlobUrl, revokeBlobUrl, flyToEntity } from './utils';
+import { readImportJson } from '@common/data-import/jsonReader';
 
 /**
  * 加载 CZML 文件到 Cesium
@@ -34,7 +35,15 @@ export async function loadCZML({ file, getCesium, getViewer, message, loadedData
 
     const blobUrl = ownImportBlob(getViewer, createBlobUrl(file));
     try {
-        const dataSource = await Cesium.CzmlDataSource.load(blobUrl);
+        const context = importContext(getViewer);
+        context?.reportProgress({ stage: 'parsing', message: '正在解析 CZML…' });
+        await context?.yieldToMain();
+        const sourcePackets: unknown = await readImportJson(file, { signal: context?.signal });
+        context?.reportProgress({ stage: 'preparing', message: '正在创建 CZML 实体…' });
+        await context?.yieldToMain();
+        // Keep the parsed packets for replay; avoid a second Cesium download and JSON parse of the same Blob.
+        // Preserve the original source URI so relative model/image references still resolve as before.
+        const dataSource = await Cesium.CzmlDataSource.load(sourcePackets, { sourceUri: blobUrl });
 
         const id = `czml_${++nextId.current}`;
         dataSource.name = file.name;
@@ -44,7 +53,6 @@ export async function loadCZML({ file, getCesium, getViewer, message, loadedData
         // loader 不再各自调用 clamp —— 这是「同一件事多份实现」的清理点之一。
         flyToEntity(viewer, Cesium, dataSource, 'czml');
 
-        const sourcePackets: unknown = JSON.parse(await file.text());
         const record = {
             id,
             name: file.name,

@@ -185,6 +185,7 @@
                             <Teleport to="body">
                                 <div
                                     v-show="sceneSampleMenuOpen"
+                                    ref="sceneSampleMenuRef"
                                     class="scene-sample-menu"
                                     :style="sceneSampleMenuStyle"
                                 >
@@ -810,6 +811,7 @@
                             <Teleport to="body">
                                 <div
                                     v-show="sampleMenuOpen"
+                                    ref="sampleMenuRef"
                                     class="sample-menu"
                                     :style="sampleMenuStyle"
                                 >
@@ -2508,10 +2510,15 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    width: 248px;
+    max-width: calc(100vw - 16px);
+    box-sizing: border-box;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 5px;
     border: 0;
     border-radius: 12px;
-    background: rgba(255, 255, 255, 0.97);
+    background: var(--bg-primary);
     box-shadow:
         0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.08),
         var(--shadow-lg);
@@ -2526,6 +2533,8 @@
     align-items: center;
     gap: 8px;
     width: 100%;
+    box-sizing: border-box;
+    min-height: 36px;
     padding: 7px 10px;
     border: none;
     border-radius: 7px;
@@ -2537,6 +2546,18 @@
     cursor: pointer;
     transition: background-color 0.12s ease, color 0.12s ease;
 }
+
+.sample-menu-item span,
+.scene-sample-menu-item span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.sample-menu-item:focus-visible,
+.scene-sample-menu-item:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: -2px; }
+.sample-menu-item:disabled,
+.scene-sample-menu-item:disabled { opacity: .5; cursor: default; }
 
 .sample-menu-item svg,
 .scene-sample-menu-item svg {
@@ -2952,6 +2973,7 @@
     .sample-menu {
         gap: 4px;
         padding: 8px;
+        min-width: 0;
     }
 
     .scene-sample-menu-item,

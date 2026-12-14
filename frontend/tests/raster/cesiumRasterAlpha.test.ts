@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import {
     applyAlphaBandToImageData,
@@ -261,6 +261,34 @@ describe('renderGeoTiffToCanvas · 2 波段 LA 走灰度 + alpha', () => {
         expect(pixelAt(canvas.imageData, 0)).toEqual([0x1a, 0x52, 0x2e, 255]);
         expect(pixelAt(canvas.imageData, 1)).toEqual([0xfa, 0xf5, 0xef, 255]);
         expect(result.singleBandRaster).toBe(band);
+    });
+
+    it('100 波段预览只读取 RGB，保留真实波段元数据且 NoData 只比较显示波段', async () => {
+        const readRasters = vi.fn(async ({ samples }: { samples: number[] }) => {
+            expect(samples).toEqual([0, 1, 2]);
+            return new Uint8Array([7, 7, 7, 7, 7, 9]);
+        });
+        const image = { getWidth: () => 2, getHeight: () => 1, getSamplesPerPixel: () => 100,
+            fileDirectory: { getValue: () => undefined }, readRasters };
+        const result = await renderGeoTiffToCanvas(image, specOf(7));
+        expect(readRasters).toHaveBeenCalledOnce();
+        expect(result.samplesPerPixel).toBe(100);
+        expect(pixelAt((result.canvas as any).imageData, 0)).toEqual([7, 7, 7, 0]);
+        expect(pixelAt((result.canvas as any).imageData, 1)).toEqual([7, 7, 9, 255]);
+    });
+
+    it('RGBA 预览显式读取 alpha，映射后仍保留半透明与 NoData 掩膜', async () => {
+        const readRasters = vi.fn(async ({ samples }: { samples: number[] }) => {
+            expect(samples).toEqual([0, 1, 2, 3]);
+            return new Uint8Array([1, 2, 3, 128, 7, 7, 7, 255]);
+        });
+        const image = { getWidth: () => 2, getHeight: () => 1, getSamplesPerPixel: () => 4,
+            fileDirectory: { getValue: (tag: string) => tag === 'ExtraSamples' ? new Uint16Array([2]) : undefined }, readRasters };
+        const result = await renderGeoTiffToCanvas(image, specOf(7));
+        expect(result.samplesPerPixel).toBe(4);
+        expect(result.hasAlphaBand).toBe(true);
+        expect(pixelAt((result.canvas as any).imageData, 0)).toEqual([1, 2, 3, 128]);
+        expect(pixelAt((result.canvas as any).imageData, 1)).toEqual([7, 7, 7, 0]);
     });
 });
 

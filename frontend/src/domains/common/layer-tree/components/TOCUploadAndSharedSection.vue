@@ -97,17 +97,12 @@
                         <span>{{
                             t('layer.importStatus', {
                                 current: uploadProgressView.current,
-                                total: uploadProgressView.total || 1,
+                                total: uploadProgressView.total,
                             })
                         }}</span>
                         <span>{{ uploadProgressLabel }}</span>
                     </div>
-                    <div class="upload-progress-bar">
-                        <div
-                            class="upload-progress-fill"
-                            :style="{ width: `${uploadProgressPercent}%` }"
-                        ></div>
-                    </div>
+                    <progress class="upload-progress-bar" :value="uploadProgressPercent" max="100" :aria-label="uploadProgressLabel"></progress>
                     <div class="upload-progress-meta">
                         <span>{{ t('layer.success', { count: uploadProgressView.success }) }}</span>
                         <span>{{ t('layer.failed', { count: uploadProgressView.failed }) }}</span>
@@ -128,7 +123,7 @@
             </div>
         </div>
 
-        <details v-if="importActivity.importTasks.value.length" class="import-activity">
+        <details v-if="importActivity.importTasks.value.length" class="import-activity" :open="importActivity.importTasks.value.some(task => task.status === 'running')">
             <summary>{{ t('layer.importActivity') }}</summary>
             <article v-for="task in importActivity.importTasks.value" :key="task.taskId" class="import-task">
                 <div class="import-task-heading">
@@ -136,7 +131,13 @@
                     <span>{{ t(`layer.importTask_${task.status}`) }}</span>
                     <button v-if="task.status === 'running'" class="small-btn" @click="importActivity.cancelImportTask(task.taskId)">{{ t('layer.importCancel') }}</button>
                 </div>
-                <p v-if="task.status !== 'running'">{{ t('layer.importTaskCounts', task.counts) }}</p>
+                <template v-if="task.status === 'running'">
+                    <p>{{ t(`common.importStage_${task.stage}`) }}</p>
+                    <p v-if="task.progress?.message">{{ task.progress.message }}</p>
+                    <progress :value="importActivity.importProgressPercent(task.progress)" max="100" :aria-label="t(`common.importStage_${task.stage}`)"></progress>
+                    <p v-if="importActivity.formatImportProgress(task.progress)">{{ importActivity.formatImportProgress(task.progress) }}</p>
+                </template>
+                <p v-else>{{ t('layer.importTaskCounts', task.counts) }}</p>
                 <p v-for="(diagnostic, index) in task.diagnostics" :key="index">{{ diagnostic.message }}</p>
             </article>
         </details>
@@ -242,6 +243,7 @@ svg {
 .import-task-heading { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .import-task-heading strong { flex: 1; }
 .import-task p { margin: 4px 0 0; }
+.import-task progress { display: block; width: 100%; height: 7px; margin-top: 8px; accent-color: var(--brand-primary); }
 @media (pointer: coarse) {
     .import-activity summary, .import-activity button { min-height: 40px; }
 }
@@ -458,21 +460,14 @@ svg {
 }
 
 .upload-progress-bar {
+    display: block;
+    width: 100%;
     height: 8px;
-    background: var(--toc-border-light);
-    border-radius: 999px;
-    overflow: hidden;
+    accent-color: var(--toc-primary);
 }
 
-.upload-progress-fill {
-    height: 100%;
-    width: 0;
-    background: linear-gradient(90deg, var(--toc-primary-lighter) 0%, var(--toc-primary) 100%);
-    transition: width 0.24s ease;
-}
-
-.upload-progress.phase-error .upload-progress-fill {
-    background: linear-gradient(90deg, var(--danger-light) 0%, var(--danger) 100%);
+.upload-progress.phase-error .upload-progress-bar {
+    accent-color: var(--danger);
 }
 
 .upload-progress-meta {

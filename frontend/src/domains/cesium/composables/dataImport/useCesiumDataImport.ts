@@ -16,7 +16,6 @@ import {
     clearPendingGroundFits,
     dropPendingGroundFit,
 } from '../terrain/terrainReadiness';
-import { withImportMask } from '@common/data-import/yieldUi';
 import { loadGeoJSON } from './loaders/geojsonLoader';
 import { parseCsvToGeoJSON, parseWktToGeoJSON } from '@common/data-import/parsers/tabularParser';
 import { loadKML, loadKMZ } from './loaders/kmlLoader';
@@ -36,6 +35,8 @@ import { createDataSourceLifecycle } from './dataSourceLifecycle';
 import { createDataSourceOps } from './dataSourceOps';
 import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';
 import { WEB_MERCATOR_WKIDS, registerI3SProjectionAdapter } from '../layers/i3sWebMercator';
+import { withCesiumTilesetResourceBudget } from '../resourceBudget';
+import { ASSET_BASE_URL } from '@/config/publicRuntime';
 
 let importSceneSequence = 0;
 /**
@@ -317,7 +318,7 @@ export function useCesiumDataImport({
                 gltfLoading.value = true; gltfLoadError.value = '';
                 pending.position = { ...coords };
                 try {
-                    const model = await loadGltfWithCoords(baseCtx.getCesium(), baseCtx.getViewer(), result.blobUrl, pending.name, coords, context.signal);
+                    const model = await loadGltfWithCoords(baseCtx.getCesium(), baseCtx.getViewer(), result.blobUrl, pending.name, coords, context.signal, context);
                     const record = { id: `gltf_${++nextId.current}`, type: 'gltf', name: pending.name, entity: model,
                         blobUrl: result.blobUrl, position: { ...coords }, modelBaseHeight: Number(coords.height) || 0, modelHeightOffset: Number(coords.height) || 0 };
                     baseCtx.loadedDataSources.value = [...baseCtx.loadedDataSources.value, record];
@@ -340,7 +341,8 @@ export function useCesiumDataImport({
         if (!viewer || !Cesium || viewer.isDestroyed?.()) throw new ImportPipelineError('ENGINE_NOT_READY', 'Cesium 3D 场景未就绪，请稍后重试');
         const owned = createCesiumImportResources(context, viewer, Cesium);
         const baseCtx = { ...owned, nextId, heightSampler };
-        context.setStage('preparing');
+        context.reportProgress({ stage: 'preparing', message: '正在准备三维数据…' });
+        await context.yieldToMain();
         const result = await completePendingModel(await loader(baseCtx), context, baseCtx);
         if (!result) throw new ImportPipelineError('CANCELLED', '已取消数据选择');
         const records = owned.loadedDataSources.value;
@@ -375,14 +377,19 @@ export function useCesiumDataImport({
                 groups.set(key, group);
             } else standalone.push(file);
         }
-        const jobs: Promise<unknown>[] = [];
-        for (const [key, group] of groups) jobs.push(context.runItem(`shp:${key}`, (item) => importItem(item, async (baseCtx) => {
+        const jobs: Array<{ id: string; load: (item: ImportContext) => Promise<any> }> = [];
+        for (const [key, group] of groups) jobs.push({ id: `shp:${key}`, load: (item) => importItem(item, async (baseCtx) => {
             if (!group.file) throw new ImportPipelineError('MISSING_COMPANION', '缺少配套的 .shp 主文件');
             return loadSHP({ file: group.file, sidecarFiles: group.sidecars, overrideCrs, ...baseCtx });
-        })));
-        for (const [index, file] of standalone.entries()) jobs.push(context.runItem(`file:${index}:${file.name}`, (item) => importItem(item, (baseCtx) => loadDataFileInternal(file, baseCtx, overrideCrs))));
+        }) });
+        for (const [index, file] of standalone.entries()) jobs.push({ id: `file:${index}:${file.name}`, load: (item) => importItem(item, (baseCtx) => loadDataFileInternal(file, baseCtx, overrideCrs)) });
         if (!jobs.length) throw new ImportPipelineError('EMPTY_INPUT', '未选择可导入的数据');
-        await Promise.all(jobs);
+        // Bound peak CPU/GPU allocations: a failed sibling still leaves later datasets importable.
+        for (const [index, job] of jobs.entries()) {
+            context.assertCurrent();
+            context.reportProgress({ stage: 'preparing', message: `正在导入第 ${index + 1}/${jobs.length} 项`, loaded: index, total: jobs.length, unit: 'items' });
+            await context.runItem(job.id, job.load);
+        }
     }
 
     /** Registered engine port is also used by shared upload/fetch/Agent entry points. */
@@ -421,6 +428,15 @@ export function useCesiumDataImport({
             return importFilesInContext(context, files, payload?.overrideCrs || '');
         }
         if (source.kind === 'sample') {
+            const modelSamples: Record<string, { path: string; name: string }> = {
+                drone: { path: 'glb/drone.glb', name: '无人机模型' },
+                player: { path: 'glb/player/UAL1_Standard.glb', name: '人物模型' },
+            };
+            const localModel = modelSamples[String(source.sample)];
+            if (localModel) return importItem(context, (baseCtx) => loadGltfFromUrl({
+                url: new URL(`${ASSET_BASE_URL}${localModel.path}`, document.baseURI).href,
+                name: localModel.name, ...baseCtx,
+            }));
             const loaders: Record<string, (options: any) => Promise<any>> = { city: loadSampleTileset, baimo: loadSampleBaimoTileset, ion: loadSampleIonTileset, i3s: loadSampleI3sTileset, discreteLOD: loadSampleDiscreteLODTileset };
             const loader = loaders[String(source.sample || 'city')];
             if (!loader) throw new ImportPipelineError('INVALID_SOURCE', '未知的样例数据');
@@ -437,11 +453,11 @@ export function useCesiumDataImport({
             if (source.protocol === 'i3s') {
                 projection = registerI3SProjectionAdapter(C, url);
                 context.defer(() => projection?.release());
-                handle = await C.I3SDataProvider.fromUrl(url, { cesium3dTilesetOptions: { maximumScreenSpaceError: 4, enableCollision: true } });
+                handle = await C.I3SDataProvider.fromUrl(url, { cesium3dTilesetOptions: withCesiumTilesetResourceBudget({ maximumScreenSpaceError: 4, enableCollision: true }) });
                 if (projection.wkid != null && projection.wkid !== 4326 && !WEB_MERCATOR_WKIDS.has(projection.wkid)) throw new Error(`I3S 空间参考 EPSG:${projection.wkid} 暂不支持`);
                 tileset = handle.layers?.[0]?._tileset;
                 if (!tileset) throw new Error('I3S 数据未提供可管理的 tileset');
-            } else { handle = await C.Cesium3DTileset.fromUrl(url, { maximumScreenSpaceError: 4 }); tileset = handle; }
+            } else { handle = await C.Cesium3DTileset.fromUrl(url, withCesiumTilesetResourceBudget({ maximumScreenSpaceError: 4 })); tileset = handle; }
             viewer.scene.primitives.add(handle);
             const fit = await fitTilesetToTerrain({ tileset, viewer, Cesium: C, rootJsonUrl: source.protocol === 'i3s' ? null : url, message: baseCtx.message });
             const record = { id: `tileset_${++nextId.current}`, name: source.name || (source.protocol === 'i3s' ? '远程 I3S' : '远程 3D Tiles'), type: '3dtiles',
@@ -457,7 +473,7 @@ export function useCesiumDataImport({
             if (!Number.isSafeInteger(assetId) || assetId < 1) throw new ImportPipelineError('INVALID_SOURCE', 'Ion Asset ID 必须为正整数');
             const failures: unknown[] = [];
             let tileset: any;
-            try { tileset = await C.Cesium3DTileset.fromIonAssetId(assetId, { maximumScreenSpaceError: 4 }); }
+            try { tileset = await C.Cesium3DTileset.fromIonAssetId(assetId, withCesiumTilesetResourceBudget({ maximumScreenSpaceError: 4 })); }
             catch (error) { context.assertCurrent(); failures.push(error); }
             if (tileset) {
                 viewer.scene.primitives.add(tileset);
@@ -508,14 +524,14 @@ export function useCesiumDataImport({
     function loadDataFiles(files: File[], options: { overrideCrs?: string; silent?: boolean; signal?: AbortSignal; feedback?: ImportFeedback } = {}): Promise<ImportResult> {
         const run = () => executeImport({ engine: 'cesium', sceneId, source: { kind: 'upload', payload: { resources: files, overrideCrs: options.overrideCrs } },
             displayName: files.length === 1 ? files[0].name : `${files.length} 个文件`, feedback: options.feedback || 'toast',
-            signal: options.signal, isCurrent: isSceneCurrent, timeoutMs: 120000 });
-        return options.silent ? run() : withImportMask('正在导入数据，请稍候…', run);
+            signal: options.signal, isCurrent: isSceneCurrent });
+        return run();
     }
     const loadDataFile = (file: File, options: { overrideCrs?: string; silent?: boolean } = {}) => loadDataFiles([file], options);
-    const loadSample = (sample: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'sample', sample }, displayName: '三维样例数据', isCurrent: isSceneCurrent, timeoutMs: 120000 });
-    const loadRemoteGlb = (url: string, name?: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'url-model', url, name }, displayName: name || '远程三维模型', isCurrent: isSceneCurrent, timeoutMs: 120000 });
-    const loadRemoteTileset = (protocol: string, url: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'url-tileset', protocol, url }, displayName: '远程三维数据', isCurrent: isSceneCurrent, timeoutMs: 120000 });
-    const loadIonAsset = (assetId: string | number) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'ion-asset', assetId }, displayName: `Ion 资产 ${assetId}`, isCurrent: isSceneCurrent, timeoutMs: 120000 });
+    const loadSample = (sample: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'sample', sample }, displayName: '三维样例数据', isCurrent: isSceneCurrent });
+    const loadRemoteGlb = (url: string, name?: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'url-model', url, name }, displayName: name || '远程三维模型', isCurrent: isSceneCurrent });
+    const loadRemoteTileset = (protocol: string, url: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'url-tileset', protocol, url }, displayName: '远程三维数据', isCurrent: isSceneCurrent });
+    const loadIonAsset = (assetId: string | number) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'ion-asset', assetId }, displayName: `Ion 资产 ${assetId}`, isCurrent: isSceneCurrent });
     const importDirectory = () => executeImport({ engine: 'cesium', sceneId, source: { kind: 'directory' }, displayName: '3D Tiles 文件夹', isCurrent: isSceneCurrent });
     async function loadGltfWithUserCoords(coords: any): Promise<void> {
         const pending = pendingGltfFile.value;
@@ -573,7 +589,9 @@ export function useCesiumDataImport({
         MATERIAL_MODES,
         applyTilesetMaterial,
         loadSampleTileset: () => loadSample('city'),
-        loadSampleBaimoTileset: () => loadSample('baimo'),
+        loadSampleBaimoTileset: () => loadSample('drone'),
+        loadSampleDroneModel: () => loadSample('drone'),
+        loadSamplePlayerModel: () => loadSample('player'),
         loadSampleIonTileset: () => loadSample('ion'),
         loadSampleI3sTileset: () => loadSample('i3s'),
         loadSampleDiscreteLODTileset: () => loadSample('discreteLOD'),

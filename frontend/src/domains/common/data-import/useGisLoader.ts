@@ -11,7 +11,9 @@ import {
     reprojectGeoJSON,
     resolveDatasetProjection,
 } from '@common/map-view/geo/index';
-import type { ImportMessageCollector } from './pipeline/types';
+import type { ImportMessageCollector, ImportProgressUpdate } from './pipeline/types';
+import { yieldSlice } from './yieldUi';
+import { readImportJson } from './jsonReader';
 import { detectGeoJSONProjectionDetailed } from '@common/data-import/crs/crsUtils';
 import {
     createUploadPayloadFromEntries,
@@ -39,11 +41,6 @@ const SHP_SIDECAR_EXTENSIONS = new Set(['shx', 'dbf', 'prj', 'cpg']);
 
 // 向后兼容的别名
 const stemOf = getNameStem;
-
-function parseJsonBuffer(buffer: ArrayBuffer): any {
-    const text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
-    return JSON.parse(text);
-}
 
 function decodeMaybeText(buffer?: ArrayBuffer): string {
     if (!(buffer instanceof ArrayBuffer)) return '';
@@ -102,11 +99,12 @@ function summarizePackets(packets: any[], errors: any[]): PacketSummary {
  * 说明：GeoJSON 在此处完成「探测 → 重投影到 WGS84」——3D 管线只认 4326；
  *       2D 管线另有 dataProjection 机制，互不影响。
  */
-function buildSingleUploadPayload(
+async function buildSingleUploadPayload(
     resource: FlattenedResource,
     overrideCrs = '',
     warningSink?: string[],
-): { content: unknown; type: string; name: string } | null {
+    context: { signal?: AbortSignal; onProgress?: (progress: ImportProgressUpdate) => void } = {},
+): Promise<{ content: unknown; type: string; name: string } | null> {
     const ext = String(resource.ext || '').toLowerCase();
 
     if (ext === 'kml') {
@@ -118,7 +116,7 @@ function buildSingleUploadPayload(
     }
 
     if (ext === 'geojson' || ext === 'json') {
-        const raw = parseJsonBuffer(resource.content);
+        const raw = await readImportJson(new Blob([resource.content]), { signal: context.signal });
         const detected = detectGeoJSONProjectionDetailed(raw);
         const projection = resolveDatasetProjection({
             overrideCrs,
@@ -145,11 +143,23 @@ function buildSingleUploadPayload(
             );
         }
 
-        const projected = projection.needsTransform
-            ? reprojectGeoJSON(raw, projection.sourceCrs, projection.targetCrs)
-            : raw;
+        let projected = raw;
+        if (projection.needsTransform) {
+            // Reproject bounded feature batches instead of cloning the full collection a second time.
+            if (raw?.type === 'FeatureCollection' && Array.isArray(raw.features) && raw.features.length > 256) {
+                const features: any[] = [];
+                for (let offset = 0; offset < raw.features.length; offset += 256) {
+                    await yieldSlice();
+                    context.signal?.throwIfAborted();
+                    const part = reprojectGeoJSON({ ...raw, features: raw.features.slice(offset, offset + 256) }, projection.sourceCrs, projection.targetCrs);
+                    for (const feature of part.features) features.push(feature);
+                    context.onProgress?.({ stage: 'parsing', loaded: Math.min(offset + 256, raw.features.length), total: raw.features.length, unit: 'features', message: '正在转换源坐标系…' });
+                }
+                projected = { ...raw, features };
+            } else projected = reprojectGeoJSON(raw, projection.sourceCrs, projection.targetCrs);
+        }
         return {
-            content: JSON.stringify(projected),
+            content: projected,
             type: ext,
             name: resource.path,
         };
@@ -169,7 +179,7 @@ function buildSingleUploadPayload(
             throw new Error(`${resource.path}: 未识别到坐标数据（CSV 需含 lng/lat 列，TXT 需为 WKT）`);
         }
         return {
-            content: JSON.stringify(geojson),
+            content: geojson,
             type: 'geojson',
             name: resource.path,
         };
@@ -242,7 +252,8 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
         return ownedUrls;
     }
 
-    async function dispatch(input: GisDispatchInput = {}, context: { message?: Partial<ImportMessageCollector>; signal?: AbortSignal } = {}): Promise<any> {
+    async function dispatch(input: GisDispatchInput = {}, context: { message?: Partial<ImportMessageCollector>; signal?: AbortSignal; onProgress?: (progress: ImportProgressUpdate) => void } = {}): Promise<any> {
+        if (isLoading.value) throw Object.assign(new Error('上一次解析尚未完成，请稍候再试'), { code: 'IMPORT_BUSY' });
         isLoading.value = true;
         lastError.value = null;
         warnings.value = [];
@@ -254,12 +265,14 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
         // 人工指定的源坐标系（上传区下拉），空串表示自动识别
         const overrideCrs = String(input?.overrideCrs || '').trim();
 
+        const mergedBlobUrls: string[] = [];
         try {
             const preparationErrors: any[] = [];
             const recordPreparationError = (entryName: string, error: any) => preparationErrors.push({
                 entryName, kind: 'prepare', message: error?.userMessage || error?.message || String(error), code: error?.code,
             });
-            const flattened = await flattenUploadInput(input, { signal: context.signal, onError: recordPreparationError });
+            const flattened = await flattenUploadInput(input, { signal: context.signal, onError: recordPreparationError, onProgress: context.onProgress });
+            context.signal?.throwIfAborted();
             const supported = flattened.filter((item) => isSupportedExt(item.ext));
             const ignored = flattened.filter((item) => !isSupportedExt(item.ext));
             // 包内附带资源（如 KMZ 里的 ArcGIS 弹窗 .xsl 模板/图标）非用户数据，静默跳过；
@@ -313,69 +326,52 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
                 return !attachedSidecarPaths.has(resource.path);
             });
 
-            const payloads: Array<{ content: unknown; type: string; name: string }> = [];
-            for (const resource of nonShpResources) {
-                context.signal?.throwIfAborted();
-                try {
-                    const payload = buildSingleUploadPayload(resource, overrideCrs, warnings.value);
-                    if (payload) payloads.push(payload);
-                } catch (error) { recordPreparationError(resource.path, error); }
-            }
-            for (const group of shpGroups) {
-                context.signal?.throwIfAborted();
-                try { payloads.push(await buildShpArchivePayload(group, overrideCrs, warnings.value)); }
-                catch (error) { recordPreparationError(group.shp.path, error); }
-            }
-
-            if (!payloads.length && !preparationErrors.length) {
-                throw new Error('未识别到可导入的数据集');
-            }
-
-            const settled = await Promise.all(
-                payloads.map(async (payload) => {
-                    try {
-                        context.signal?.throwIfAborted();
-                        const dispatched = await dispatchGisData(payload);
-                        if (context.signal?.aborted) {
-                            for (const url of dispatched?.blobUrls || []) URL.revokeObjectURL(url);
-                            context.signal.throwIfAborted();
-                        }
-                        return { ok: true as const, dispatched };
-                    } catch (error: any) {
-                        return {
-                            ok: false as const,
-                            error: {
-                                entryName: payload.name,
-                                kind: payload.type,
-                                message: error?.message || String(error),
-                                code: error?.code,
-                                userMessage: error?.userMessage,
-                                notified: !!error?.notified,
-                            },
-                        };
-                    }
-                }),
-            );
-
             const mergedPackets: any[] = [];
             const mergedWarnings: string[] = [...warnings.value];
-            context.signal?.throwIfAborted();
-            const mergedErrors: any[] = [...preparationErrors];
-            const mergedBlobUrls: string[] = [];
+            const mergedErrors: any[] = preparationErrors;
+            const total = nonShpResources.length + shpGroups.length;
+            let completed = 0;
 
-            settled.forEach((item) => {
-                if (!item.ok) {
-                    mergedErrors.push(item.error);
+            /** Consume each prepared payload before starting the next to bound transient parse memory. */
+            const consume = async (name: string, prepare: () => Promise<{ content: unknown; type: string; name: string } | null>) => {
+                await yieldSlice();
+                context.signal?.throwIfAborted();
+                context.onProgress?.({ stage: 'parsing', loaded: completed, total, unit: 'items', message: `正在解析：${name}` });
+                let payload: Awaited<ReturnType<typeof prepare>>;
+                try { payload = await prepare(); }
+                catch (error) {
+                    context.signal?.throwIfAborted();
+                    recordPreparationError(name, error);
+                    completed++;
                     return;
                 }
-                const dispatched = item.dispatched;
-                if (Array.isArray(dispatched?.packets)) mergedPackets.push(...dispatched.packets);
-                if (Array.isArray(dispatched?.warnings))
-                    mergedWarnings.push(...dispatched.warnings);
-                if (Array.isArray(dispatched?.errors)) mergedErrors.push(...dispatched.errors);
-                if (Array.isArray(dispatched?.blobUrls))
-                    mergedBlobUrls.push(...dispatched.blobUrls);
-            });
+                context.signal?.throwIfAborted();
+                if (payload) {
+                    try {
+                        const dispatched = await dispatchGisData(payload, { signal: context.signal, onProgress: context.onProgress });
+                        // Adopt ownership before checking cancellation so an already finished sibling is reclaimable.
+                        for (const url of dispatched?.blobUrls || []) mergedBlobUrls.push(url);
+                        context.signal?.throwIfAborted();
+                        for (const packet of dispatched?.packets || []) mergedPackets.push(packet);
+                        for (const warning of dispatched?.warnings || []) mergedWarnings.push(warning);
+                        for (const error of dispatched?.errors || []) mergedErrors.push(error);
+                    } catch (error: any) {
+                        context.signal?.throwIfAborted();
+                        mergedErrors.push({ entryName: payload.name, kind: payload.type,
+                            message: error?.message || String(error), code: error?.code,
+                            userMessage: error?.userMessage, notified: !!error?.notified });
+                    }
+                }
+                context.onProgress?.({ stage: 'parsing', loaded: ++completed, total, unit: 'items', message: `已解析：${name}` });
+            };
+            for (const resource of nonShpResources) {
+                await consume(resource.path, () => buildSingleUploadPayload(resource, overrideCrs, mergedWarnings, context));
+            }
+            for (const group of shpGroups) {
+                await consume(group.shp.path, () => buildShpArchivePayload(group, overrideCrs, mergedWarnings));
+            }
+            context.signal?.throwIfAborted();
+            if (!mergedPackets.length && !mergedErrors.length) throw new Error('未识别到可导入的数据集');
 
             warnings.value = mergedWarnings;
             errors.value = mergedErrors;
@@ -397,11 +393,18 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
                 blobUrls: blobUrls.value,
             };
         } catch (error) {
+            for (const url of mergedBlobUrls) URL.revokeObjectURL(url);
             lastError.value = error;
             throw error;
         } finally {
             isLoading.value = false;
         }
+    }
+
+    /** Drop parser references after registration; transferred URLs remain under layer-owner leases. */
+    function clearPackets(): void {
+        lastPackets.value = [];
+        lastPacket.value = null;
     }
 
     return {
@@ -416,6 +419,7 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
         dispatch,
         revokeBlobUrls,
         takeBlobUrls,
+        clearPackets,
         createUploadPayloadsFromFiles,
         createUploadPayloadFromFolder,
         createUploadPayloadFromEntries,

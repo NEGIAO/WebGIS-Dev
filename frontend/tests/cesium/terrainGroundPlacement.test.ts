@@ -7,8 +7,10 @@ import { createVectorGroundStrategy } from '../../src/domains/cesium/composables
 import { reapplyAllOnTerrainChange } from '../../src/domains/cesium/composables/terrain/groundPlacementService';
 import { clearPendingGroundFits, pendingGroundFitCount } from '../../src/domains/cesium/composables/terrain/terrainReadiness';
 import { clampEntityToGround } from '../../src/domains/cesium/composables/terrain/terrainClampService';
+import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../src/domains/cesium/composables/terrain/groundPlacementCapabilities';
 import { buildVerticalTranslation, fitTilesetToTerrain, getOriginalTilesetMatrix, refitTilesetToTerrain } from '../../src/domains/cesium/composables/dataImport/loaders/tileset/tilesetTerrainFit';
 import { createTilesetGroundStrategy } from '../../src/domains/cesium/composables/terrain/strategies/tilesetGroundStrategy';
+import { createDataSourceOps } from '../../src/domains/cesium/composables/dataImport/dataSourceOps';
 
 const time = C.JulianDate.fromIso8601('2026-12-14T00:00:00Z');
 const ring = () => C.Cartesian3.fromDegreesArray([110, 30, 110.001, 30, 110.001, 30.001]);
@@ -30,6 +32,84 @@ function terrainScene(initialHeight = 0) {
 }
 
 describe('terrain ground placement', () => {
+    it('does not replace ConstantProperty objects or emit geometry changes when fitting twice', async () => {
+        const data = new C.CustomDataSource();
+        const entity = data.entities.add({
+            position: C.Cartesian3.fromDegrees(110, 30, 90), point: {}, model: {},
+            polyline: { positions: ring(), clampToGround: false }, polygon: { hierarchy: ring(), height: 40 },
+        });
+        const strategy = createVectorGroundStrategy();
+        const ctx = { record: { entity: data }, viewer: { terrainProvider: {}, scene: terrainScene().scene }, Cesium: C };
+        await strategy.fit(ctx);
+        const pointReference = entity.point!.heightReference;
+        const clamp = entity.polyline!.clampToGround;
+        const perPosition = entity.polygon!.perPositionHeight;
+        const changed = vi.fn();
+        const off = entity.definitionChanged.addEventListener(changed);
+        try {
+            expect((await strategy.fit(ctx)).detail.clamped).toBe(0);
+            expect(changed).not.toHaveBeenCalled();
+            expect(entity.point!.heightReference).toBe(pointReference);
+            expect(entity.polyline!.clampToGround).toBe(clamp);
+            expect(entity.polygon!.perPositionHeight).toBe(perPosition);
+        } finally { off(); }
+    });
+
+    it('restores both height references on extruded corridor, rectangle and ellipse graphics', async () => {
+        const data = new C.CustomDataSource();
+        const original = new C.ConstantProperty(C.HeightReference.NONE);
+        const entity = data.entities.add({ corridor: { height: 80, extrudedHeight: 120 },
+            rectangle: { height: 30, extrudedHeight: 50, extrudedHeightReference: original },
+            ellipse: { height: 70, extrudedHeight: 90 } });
+        const strategy = createVectorGroundStrategy();
+        const ctx = { record: { entity: data }, viewer: { terrainProvider: {}, scene: terrainScene().scene }, Cesium: C };
+        await strategy.fit(ctx);
+        expect(entity.corridor!.extrudedHeightReference!.getValue(time)).toBe(C.HeightReference.RELATIVE_TO_GROUND);
+        await strategy.reset(ctx);
+        expect(entity.corridor!.heightReference).toBeUndefined();
+        expect(entity.corridor!.extrudedHeightReference).toBeUndefined();
+        expect(entity.ellipse!.extrudedHeightReference).toBeUndefined();
+        expect(entity.rectangle!.extrudedHeightReference).toBe(original);
+    });
+
+    it.each(['reset', 'manual-height'] as const)('does not let late tileset samples undo a newer %s action', async (action) => {
+        let finishSample!: (value: C.Cartographic[]) => void;
+        const namespace = { ...C, sampleTerrainMostDetailed: vi.fn(() => new Promise<C.Cartographic[]>((resolve) => { finishSample = resolve; })) };
+        const viewer = { terrainProvider: { availability: {} }, scene: { requestRender: vi.fn() } };
+        const tileset = { modelMatrix: C.Matrix4.clone(C.Matrix4.IDENTITY),
+            boundingSphere: new C.BoundingSphere(C.Cartesian3.fromDegrees(110, 30, 16), 10) };
+        const record = { id: 'pending-tiles', type: '3dtiles', entity: tileset,
+            tilesetGeo: { bottomH: 16, initialBaseHeight: 16 }, currentBaseHeight: 16,
+            terrainFitSamples: [{ lonRad: C.Math.toRadians(110), latRad: C.Math.toRadians(30), baseH: 16 }] };
+        const pending = refitTilesetToTerrain({ record, tileset, viewer, Cesium: namespace });
+        await vi.waitFor(() => expect(namespace.sampleTerrainMostDetailed).toHaveBeenCalled());
+        if (action === 'reset') {
+            createTilesetGroundStrategy().reset({ record, viewer, Cesium: namespace });
+        } else {
+            createDataSourceOps({ getCesium: () => namespace, getViewer: () => viewer,
+                loadedDataSources: { value: [record] }, nextId: { current: 0 }, loaderCtx: () => ({}), message: {} })
+                .setTilesetHeight(record.id, 46);
+        }
+        const expectedMatrix = C.Matrix4.clone(tileset.modelMatrix);
+        const expectedHeight = record.currentBaseHeight;
+        finishSample([C.Cartographic.fromDegrees(110, 30, 350)]);
+        expect(await pending).toBe(false);
+        expect(tileset.modelMatrix).toEqual(expectedMatrix);
+        expect(record.currentBaseHeight).toBe(expectedHeight);
+    });
+
+    it('restores terrain-off tilesets without requiring cached base samples', async () => {
+        const original = C.Matrix4.fromTranslation(new C.Cartesian3(1, 2, 3));
+        const tileset = { modelMatrix: C.Matrix4.clone(original) };
+        getOriginalTilesetMatrix(tileset, C);
+        tileset.modelMatrix = C.Matrix4.fromTranslation(new C.Cartesian3(20, 30, 40));
+        const record = { type: '3dtiles', entity: tileset };
+        const result = await reapplyAllOnTerrainChange({ records: [record], Cesium: C,
+            viewer: { terrainProvider: new C.EllipsoidTerrainProvider(), scene: { requestRender: vi.fn() } } });
+        expect(result.fitted).toBe(1);
+        expect(tileset.modelMatrix).toEqual(original);
+    });
+
     it('GeoJSON building height follows the terrain as one volume across terrain changes', async () => {
         const data = new C.CustomDataSource();
         const building = data.entities.add({ polygon: { hierarchy: ring() }, properties: { height_m: 36 } });
@@ -77,9 +157,9 @@ describe('terrain ground placement', () => {
             expect(lakeUpdater.onTerrain).toBe(true);
             lakeUpdater.destroy();
         }
-        strategy.reset({ record: { entity: data }, viewer, Cesium: C });
-        expect(building.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.NONE);
-        expect(building.polygon?.extrudedHeightReference?.getValue(time)).toBe(C.HeightReference.NONE);
+        await strategy.reset({ record: { entity: data }, viewer, Cesium: C });
+        expect(building.polygon?.heightReference).toBeUndefined();
+        expect(building.polygon?.extrudedHeightReference).toBeUndefined();
     });
 
     it('corridors and rectangles use height references and dynamic extrusion is preserved', () => {
@@ -96,6 +176,108 @@ describe('terrain ground placement', () => {
         expect(animated.polygon?.perPositionHeight?.getValue(time)).toBe(true);
         expect(animated.polygon?.extrudedHeight).toBe(dynamicHeight);
         expect(animated.polygon?.height?.getValue(time)).toBe(18);
+    });
+
+    it('restores source Property identity, missing fields and Cartesian height after repeated terrain fits', async () => {
+        const data = new C.CustomDataSource();
+        const height = new C.ConstantProperty(72);
+        const perPositionHeight = new C.ConstantProperty(true);
+        const heightReference = new C.ConstantProperty(C.HeightReference.NONE);
+        const polygon = data.entities.add({ polygon: { hierarchy: ring(), height, perPositionHeight, heightReference } });
+        const pointReference = new C.ConstantProperty(C.HeightReference.RELATIVE_TO_GROUND);
+        const point = data.entities.add({ position: C.Cartesian3.fromDegrees(110, 30, 95), point: { heightReference: pointReference } });
+        const originalPosition = point.position;
+        const polylineClamp = new C.ConstantProperty(false);
+        const polyline = data.entities.add({ polyline: { positions: ring(), clampToGround: polylineClamp } });
+        const defaultPolygon = data.entities.add({ polygon: { hierarchy: ring() } });
+        const viewer = { terrainProvider: {}, scene: terrainScene().scene };
+        const strategy = createVectorGroundStrategy();
+        const ctx = { record: { entity: data }, viewer, Cesium: C };
+        await strategy.fit(ctx);
+        expect(polygon.polygon?.height).toBeUndefined();
+        expect(polygon.polygon?.perPositionHeight?.getValue(time)).toBe(false);
+        await strategy.fit(ctx);
+        await strategy.reset(ctx);
+        expect(polygon.polygon?.height).toBe(height);
+        expect(polygon.polygon?.perPositionHeight).toBe(perPositionHeight);
+        expect(polygon.polygon?.heightReference).toBe(heightReference);
+        expect(point.point?.heightReference).toBe(pointReference);
+        expect(point.position).toBe(originalPosition);
+        expect(polyline.polyline?.clampToGround).toBe(polylineClamp);
+        expect(defaultPolygon.polygon?.height).toBeUndefined();
+        expect(defaultPolygon.polygon?.perPositionHeight).toBeUndefined();
+        expect(C.Cartographic.fromCartesian(point.position!.getValue(time)!).height).toBeCloseTo(95, 3);
+    });
+
+    it('parses GeoJSON without destructive clamp and restores original 3D coordinates after terrain fitting', async () => {
+        const payload = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: {
+            type: 'Polygon', coordinates: [[[110, 30, 80], [110.001, 30, 82], [110.001, 30.001, 84], [110, 30, 80]]],
+        } }] };
+        expect(VECTOR_SOURCE_LOAD_OPTIONS.clampToGround).toBe(false);
+        const data = await C.GeoJsonDataSource.load(payload, VECTOR_SOURCE_LOAD_OPTIONS);
+        const polygon = data.entities.values[0].polygon!;
+        const sourcePerPosition = polygon.perPositionHeight;
+        const sourceHierarchy = polygon.hierarchy;
+        const before = polygon.hierarchy!.getValue(time).positions.map((position) => C.Cartographic.fromCartesian(position).height);
+        const strategy = createVectorGroundStrategy();
+        const ctx = { record: { entity: data }, viewer: { terrainProvider: {}, scene: terrainScene().scene }, Cesium: C };
+
+        await strategy.fit(ctx);
+        expect(polygon.perPositionHeight?.getValue(time)).toBe(false);
+        await strategy.reset(ctx);
+        expect(polygon.perPositionHeight).toBe(sourcePerPosition);
+        expect(polygon.hierarchy).toBe(sourceHierarchy);
+        const after = polygon.hierarchy!.getValue(time).positions.map((position) => C.Cartographic.fromCartesian(position).height);
+        expect(after).toEqual(before);
+    });
+
+    it('preserves dynamic placement Property objects without evaluating them into static values', async () => {
+        const data = new C.CustomDataSource();
+        const height = new C.CallbackProperty(() => 140, false);
+        const polygon = data.entities.add({ polygon: { hierarchy: ring(), height } });
+        const position = new C.CallbackPositionProperty(() => C.Cartesian3.fromDegrees(110, 30, 120), false);
+        const point = data.entities.add({ position, point: { heightReference: C.HeightReference.NONE } });
+        const strategy = createVectorGroundStrategy();
+        const ctx = { record: { entity: data }, viewer: { terrainProvider: {}, scene: terrainScene().scene }, Cesium: C };
+        await strategy.fit(ctx);
+        await strategy.reset(ctx);
+        expect(polygon.polygon?.height).toBe(height);
+        expect(point.position).toBe(position);
+        expect(C.Cartographic.fromCartesian(point.position!.getValue(time)!).height).toBeCloseTo(120, 3);
+    });
+
+    it('fits tilesets to valid zero-height terrain samples', async () => {
+        const tileset = { modelMatrix: C.Matrix4.clone(C.Matrix4.IDENTITY),
+            boundingSphere: new C.BoundingSphere(C.Cartesian3.fromDegrees(110, 30, 16), 10) };
+        const viewer = { terrainProvider: { availability: {} }, scene: { requestRender: vi.fn() } };
+        const namespace = { ...C, sampleTerrainMostDetailed: vi.fn(async (_provider: unknown, positions: C.Cartographic[]) =>
+            positions.map(() => C.Cartographic.fromDegrees(110, 30, 0))) };
+        const fit = await fitTilesetToTerrain({ tileset, viewer, Cesium: namespace, rootJson: {
+            root: { boundingVolume: { region: [C.Math.toRadians(110), C.Math.toRadians(30), C.Math.toRadians(110.001), C.Math.toRadians(30.001), 16, 24] } },
+        } });
+        expect(fit.terrainElevation?.min).toBe(0);
+        expect(fit.currentBaseHeight).toBeCloseTo(0, 3);
+        const translation = C.Matrix4.getTranslation(tileset.modelMatrix, new C.Cartesian3());
+        expect(C.Cartesian3.magnitude(translation)).toBeCloseTo(16, 1);
+    });
+
+    it('yields between vector batches and stops old writes after a terrain switch', async () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
+        const data = new C.CustomDataSource();
+        const entities = Array.from({ length: 600 }, () => data.entities.add({ polygon: { hierarchy: ring(), height: 30 } }));
+        const viewer: any = { terrainProvider: {}, scene: terrainScene().scene, dataSources: { contains: () => true } };
+        try {
+            const fitting = createVectorGroundStrategy().fit({ record: { entity: data }, viewer, Cesium: C });
+            expect(entities[249].polygon?.height).toBeUndefined();
+            expect(entities[250].polygon?.height?.getValue(time)).toBe(30);
+            expect(frames).toHaveLength(1);
+            viewer.terrainProvider = new C.EllipsoidTerrainProvider();
+            frames.shift()!(performance.now());
+            expect((await fitting).reason).toBe('stale-operation');
+            expect(entities[250].polygon?.height?.getValue(time)).toBe(30);
+            expect(entities[599].polygon?.height?.getValue(time)).toBe(30);
+        } finally { vi.unstubAllGlobals(); }
     });
 
     it('external records install a terrain listener and are fitted when terrain is enabled', async () => {
@@ -172,7 +354,7 @@ describe('terrain ground placement', () => {
         expect(await refitTilesetToTerrain({ record, tileset, viewer, Cesium: namespace })).toBe(true);
         expect(tileset.modelMatrix).toEqual(original);
         tileset.modelMatrix = expected;
-        createTilesetGroundStrategy().reset({ record, viewer, Cesium: namespace });
+        await createTilesetGroundStrategy().reset({ record, viewer, Cesium: namespace });
         expect(tileset.modelMatrix).toEqual(original);
     });
 
@@ -187,11 +369,11 @@ describe('terrain ground placement', () => {
         expect(await refitTilesetToTerrain({ record, tileset, viewer, Cesium: namespace })).toBe(true);
         const expected = C.Matrix4.multiply(buildVerticalTranslation(C, tileset.boundingSphere.center, 200), original, new C.Matrix4());
         expect(C.Matrix4.equalsEpsilon(tileset.modelMatrix, expected, 1e-9)).toBe(true);
-        createTilesetGroundStrategy().reset({ record, viewer, Cesium: namespace });
+        await createTilesetGroundStrategy().reset({ record, viewer, Cesium: namespace });
         expect(tileset.modelMatrix).toEqual(original);
 
         const untouched = { modelMatrix: C.Matrix4.clone(original) };
-        createTilesetGroundStrategy().reset({ record: { entity: untouched }, viewer, Cesium: namespace });
+        await createTilesetGroundStrategy().reset({ record: { entity: untouched }, viewer, Cesium: namespace });
         expect(untouched.modelMatrix).toEqual(original);
     });
 });

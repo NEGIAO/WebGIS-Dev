@@ -4,9 +4,10 @@
  */
 
 import { ensureGisParsers, getExtension, flyToEntity, applyGroundStackingZIndex } from './utils';
-import { VECTOR_GROUND_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
+import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
 import { createImportPresentation, resolvePresentation } from '@common/portrayal';
 import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
+import { importContext } from '../cesiumImportResources';
 
 /**
  * 加载 Shapefile 到 Cesium
@@ -44,6 +45,9 @@ export async function loadSHP({
     const Cesium = getCesium();
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
+    const context = importContext(getViewer);
+    context?.reportProgress({ stage: 'parsing', message: '正在解析 Shapefile…' });
+    await context?.yieldToMain();
 
     const { parseShpPartsToGeoJSON } = await ensureGisParsers();
 
@@ -74,9 +78,11 @@ export async function loadSHP({
 
     const presentation = createImportPresentation('shp', file.name);
     const importedSymbol = resolvePresentation(presentation).symbol;
+    context?.reportProgress({ stage: 'preparing', message: '正在创建三维矢量实体…' });
+    await context?.yieldToMain();
     const dataSource = await Cesium.GeoJsonDataSource.load(payload, {
-        // 贴地决策归策略（groundPlacementCapabilities），loader 只消费
-        ...VECTOR_GROUND_LOAD_OPTIONS,
+        // Preserve parsed source placement; registered strategy applies reversible clamp after TOC registration.
+        ...VECTOR_SOURCE_LOAD_OPTIONS,
         stroke: presentationColor(Cesium, importedSymbol.strokeColor, importedSymbol.strokeOpacity),
         fill: presentationColor(Cesium, importedSymbol.fillColor, importedSymbol.fillOpacity),
         markerColor: presentationColor(Cesium, importedSymbol.fillColor, 1),

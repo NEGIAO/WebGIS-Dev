@@ -6,7 +6,7 @@
  */
 
 import type { ImportContext } from '@common/data-import/pipeline';
-import GeoJSON from 'ol/format/GeoJSON';
+import { readGeoJsonCooperatively } from './cooperativeGeoJson';
 import { parseShpPartsToGeoJSON } from '@common/data-import/parsers/shpParser';
 import { parseCsvToGeoJSON, parseWktToGeoJSON } from '@common/data-import/parsers/tabularParser';
 import { rememberSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
@@ -21,6 +21,7 @@ import {
 } from '@common/map-view/geo/index';
 import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 import { createImportPresentation, mergePresentation } from '@common/portrayal';
+import { readImportJson } from '@common/data-import/jsonReader';
 
 export interface VectorImportPipelineDeps {
     createManagedVectorLayer: (...args: any[]) => any;
@@ -35,6 +36,7 @@ export interface VectorImportPipelineDeps {
     /** GIS 加载器（shp/geojson 解析包装） */
     /** 本次导入人工声明的源坐标系（空串=自动识别），由主入口串行闸门持有 */
     getActiveOverrideCrs: () => string;
+    getImportContext?: () => ImportContext | undefined;
     /** 随机样式（导入数据视觉区分） */
     getRandomStyle: () => any;
     adoptDispatchResources: () => void;
@@ -64,6 +66,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
         commitLayer,
         withContext,
         adoptDispatchResources,
+        getImportContext,
     } = deps;
     async function parseUploadedVector({ content, type, name = '' }: Record<string, any>) {
         const normalizedType = getNormalizedUploadType(type, name);
@@ -75,7 +78,10 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
         }
 
         if (normalizedType === 'kmz' || normalizedType === 'zip') {
-            const dispatched = await gisInlet.dispatch({ content, type: normalizedType, name });
+            const context = getImportContext?.();
+            const dispatched = await gisInlet.dispatch({ content, type: normalizedType, name }, {
+                message: context?.message, signal: context?.signal, onProgress: context?.reportProgress,
+            });
             adoptDispatchResources();
             const vectorPacket = (dispatched.packets || []).find(
                 (item: any) => item.kind === 'kml' || item.kind === 'geojson' || item.kind === 'shp',
@@ -105,17 +111,16 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                         sourceCrs = crs;
                     },
                 });
-                const gjFormat = new GeoJSON();
                 const featureCollection = Array.isArray(geojson)
                     ? {
                           type: 'FeatureCollection',
                           features: geojson.flatMap((item) => item.features || []),
                       }
                     : geojson;
-                const features = gjFormat.readFeatures(featureCollection, {
+                const features = await readGeoJsonCooperatively(featureCollection, {
                     dataProjection: 'EPSG:4326',
                     featureProjection: 'EPSG:3857',
-                });
+                }, getImportContext?.());
                 return {
                     features,
                     snapshot: sourceGeometry ? { geojson: sourceGeometry, sourceCrs } : null,
@@ -129,11 +134,10 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                     'EPSG:4326',
                     'GeoJSON',
                 );
-                const gjFormat = new GeoJSON();
-                const features = gjFormat.readFeatures(geojsonData, {
+                const features = await readGeoJsonCooperatively(geojsonData, {
                     dataProjection,
                     featureProjection: 'EPSG:3857',
-                });
+                }, getImportContext?.());
                 return { features, snapshot: { geojson: geojsonData, sourceCrs: dataProjection } };
             }
 
@@ -141,18 +145,17 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
         }
 
         if (normalizedType === 'geojson' || normalizedType === 'json') {
-            const geojsonData = typeof content === 'string' ? JSON.parse(content) : content;
+            const geojsonData = await readImportJson(content instanceof ArrayBuffer ? new Blob([content]) : content, { signal: getImportContext?.()?.signal });
             const detectedProjection = detectGeoJSONProjection(geojsonData);
             const dataProjection = await resolveSupportedProjection(
                 detectedProjection,
                 'EPSG:4326',
                 'GeoJSON',
             );
-            const gjFormat = new GeoJSON();
-            const features = gjFormat.readFeatures(geojsonData, {
+            const features = await readGeoJsonCooperatively(geojsonData, {
                 dataProjection,
                 featureProjection: 'EPSG:3857',
-            });
+            }, getImportContext?.());
             return { features, snapshot: { geojson: geojsonData, sourceCrs: dataProjection } };
         }
 
@@ -174,11 +177,10 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                         : 'TXT 中没有可识别的 WKT 几何（应为 POINT / LINESTRING / POLYGON 等）',
                 );
             }
-            const gjFormat = new GeoJSON();
-            const features = gjFormat.readFeatures(geojsonData, {
+            const features = await readGeoJsonCooperatively(geojsonData, {
                 dataProjection: 'EPSG:4326',
                 featureProjection: 'EPSG:3857',
-            });
+            }, getImportContext?.());
             return {
                 features,
                 snapshot: { geojson: geojsonData, sourceCrs: 'EPSG:4326' },
@@ -203,17 +205,16 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                     },
                 },
             );
-            const gjFormat = new GeoJSON();
             const detectedProjection = detectGeoJSONProjection(geojson);
             const dataProjection = await resolveSupportedProjection(
                 detectedProjection,
                 'EPSG:4326',
                 'SHP',
             );
-            const features = gjFormat.readFeatures(geojson, {
+            const features = await readGeoJsonCooperatively(geojson, {
                 dataProjection,
                 featureProjection: 'EPSG:3857',
-            });
+            }, getImportContext?.());
             return {
                 features,
                 snapshot: sourceGeometry ? { geojson: sourceGeometry, sourceCrs } : null,
@@ -306,11 +307,10 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                         'EPSG:4326',
                         'GeoJSON',
                     );
-                    const gjFormat = new GeoJSON();
-                    features = gjFormat.readFeatures(packet.geojsonData, {
+                    features = await readGeoJsonCooperatively(packet.geojsonData, {
                         dataProjection,
                         featureProjection: 'EPSG:3857',
-                    });
+                    }, itemContext);
                     // GeoJSON 的原始数值可直接留作快照（dataProjection 即其真实归属）
                     sourceGeometry = packet.geojsonData;
                     sourceGeometryCrs = dataProjection;
@@ -319,23 +319,22 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                     // 交出重投影前的几何，供「重设源坐标系」复用（见 crs/sourceSnapshot）
                     const geojson = await parseShpPartsToGeoJSON(packet.shpParts, {
                         message,
-                    overrideCrs: getActiveOverrideCrs(),
+                        overrideCrs: getActiveOverrideCrs(),
                         onSourceGeometry: (sourceGeoJSON, sourceCrs) => {
                             sourceGeometry = sourceGeoJSON;
                             sourceGeometryCrs = sourceCrs;
                         },
                     });
-                    const gjFormat = new GeoJSON();
                     const featureCollection = Array.isArray(geojson)
                         ? {
                               type: 'FeatureCollection',
                               features: geojson.flatMap((item) => item.features || []),
                           }
                         : geojson;
-                    features = gjFormat.readFeatures(featureCollection, {
+                    features = await readGeoJsonCooperatively(featureCollection, {
                         dataProjection: 'EPSG:4326',
                         featureProjection: 'EPSG:3857',
-                    });
+                    }, itemContext);
                     layerType = 'shp';
                 } else {
                     throw new Error(`不支持的 packet 类型: ${packet.kind}`);

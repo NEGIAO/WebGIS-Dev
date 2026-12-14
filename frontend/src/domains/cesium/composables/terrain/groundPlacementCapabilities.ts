@@ -31,6 +31,7 @@ export const GROUND_REASON = {
     SAMPLE_FAILED: 'sample-failed',
     DEFERRED: 'deferred',
     NO_ADAPTER: 'no-adapter',
+    STALE: 'stale-operation',
 } as const;
 
 export type GroundReason = (typeof GROUND_REASON)[keyof typeof GROUND_REASON];
@@ -84,7 +85,7 @@ export interface GroundResult {
 export interface GroundStrategy {
     types: string[];
     fit: (ctx: GroundCtx) => Promise<GroundResult>;
-    reset: (ctx: GroundCtx) => GroundResult;
+    reset: (ctx: GroundCtx) => Promise<GroundResult> | GroundResult;
     setOffset?: (ctx: GroundCtx, meters: number | null) => GroundResult;
     getOffset?: (ctx: GroundCtx) => number;
 }
@@ -161,10 +162,10 @@ export function isGroundPlacementType(type: string): boolean {
 }
 
 /**
- * 矢量类「加载期官方贴地」选项。
- * 决策权归策略（本模块），loader 只消费——避免 4 个 loader 各写一份 `clampToGround: true`。
+ * Parse vector sources without irreversible terrain mutation. The registered vector strategy
+ * applies temporary clamp properties after import and can restore these source values on reset.
  */
-export const VECTOR_GROUND_LOAD_OPTIONS = Object.freeze({ clampToGround: true });
+export const VECTOR_SOURCE_LOAD_OPTIONS = Object.freeze({ clampToGround: false });
 
 /** 已登记的全部类型（用于启动自检） */
 export function listGroundPlacementTypes(): string[] {

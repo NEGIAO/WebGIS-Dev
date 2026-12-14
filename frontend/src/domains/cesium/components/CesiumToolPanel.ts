@@ -5,7 +5,7 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
  * 说    明：视图层逻辑入口。页签与折叠态持久化、WMS 图层枚举、模块/动作图标映射、
  *          叠加层与数据导入事件派发。
  */
-import { computed, defineComponent, nextTick, onBeforeUnmount, ref, watch, type ComputedRef, type ExtractPropTypes, type PropType, type Ref, type SetupContext } from 'vue';
+import { computed, defineComponent, nextTick, ref, watch, type ComputedRef, type ExtractPropTypes, type PropType, type Ref, type SetupContext } from 'vue';
 import {
 	Box,
 	Building,
@@ -58,6 +58,8 @@ import { useLocale } from '@common/app/useLocale';
 import { looksLikeWmsSourceUrl, ensureWmsServiceInfo } from '@common/basemap/wmsService';
 import { useBasemapCatalogUi } from '@common/basemap/ui/useBasemapCatalogUi';
 import { useWaybackCatalog } from '@common/basemap/useWaybackCatalog';
+import { useAnchoredPosition } from '@common/composables/ui/useAnchoredPosition';
+import { useDismissable } from '@common/composables/ui/useDismissable';
 
 // 一、Emits 类型
 type EmitsType = (
@@ -182,9 +184,11 @@ export class Instance {
 	// ── 样例菜单 ──
 	public fileInputRef = ref<HTMLInputElement | null>(null);
 	public sampleDropdownRef = ref<HTMLElement | null>(null);
+	public sampleMenuRef = ref<HTMLElement | null>(null);
 	public sampleMenuOpen = ref(false);
 	public sampleMenuStyle = ref<Record<string, string>>({});
 	public sceneSampleDropdownRef = ref<HTMLElement | null>(null);
+	public sceneSampleMenuRef = ref<HTMLElement | null>(null);
 	public sceneSampleMenuOpen = ref(false);
 	public sceneSampleMenuStyle = ref<Record<string, string>>({});
 
@@ -201,8 +205,6 @@ export class Instance {
 
 	/** 防止连续输入导致的竞态回填 */
 	private wmsLayersFetchToken = 0;
-	/** 场景样例菜单的延迟绑定定时器 */
-	private sceneMenuListenerTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(
 		private props: CesiumToolPanelProps,
@@ -310,55 +312,12 @@ export class Instance {
 	//#region 生命周期
 
 	private init() {
-		/** 更新 Data Tab 样例菜单位置（fixed 定位，避免被 .panel-scroll overflow 裁切） */
-		watch(this.sampleMenuOpen, (open) => {
-			if (!open || !this.sampleDropdownRef.value) return;
-			const rect = this.sampleDropdownRef.value.getBoundingClientRect();
-			this.sampleMenuStyle.value = {
-				position: 'fixed',
-				top: `${rect.bottom + 4}px`,
-				left: `${rect.left}px`,
-				width: `${rect.width}px`,
-			};
-		});
-
-		/** 更新场景 Tab 样例菜单位置（fixed 定位，避免被 .panel-scroll overflow 裁切） */
-		watch(this.sceneSampleMenuOpen, (open) => {
-			if (!open || !this.sceneSampleDropdownRef.value) return;
-			const rect = this.sceneSampleDropdownRef.value.getBoundingClientRect();
-			this.sceneSampleMenuStyle.value = {
-				position: 'fixed',
-				top: `${rect.bottom + 4}px`,
-				left: `${rect.left}px`,
-				width: `${rect.width}px`,
-			};
-		});
-
-		/** 点击菜单外区域 → 关闭场景 Tab 样例菜单 */
-		watch(this.sceneSampleMenuOpen, (open) => {
-			if (open) {
-				if (this.sceneMenuListenerTimer) clearTimeout(this.sceneMenuListenerTimer);
-				this.sceneMenuListenerTimer = setTimeout(() => {
-					this.sceneMenuListenerTimer = null;
-					document.addEventListener('click', this.closeSceneSampleMenu);
-				}, 0);
-			} else {
-				if (this.sceneMenuListenerTimer) {
-					clearTimeout(this.sceneMenuListenerTimer);
-					this.sceneMenuListenerTimer = null;
-				}
-				document.removeEventListener('click', this.closeSceneSampleMenu);
-			}
-		});
-
-		// 面板卸载时若菜单开着，document 监听器会常驻——卸载前强制收口
-		onBeforeUnmount(() => {
-			if (this.sceneMenuListenerTimer) {
-				clearTimeout(this.sceneMenuListenerTimer);
-				this.sceneMenuListenerTimer = null;
-			}
-			document.removeEventListener('click', this.closeSceneSampleMenu);
-		});
+		// Menus size to their content, independently of the narrow shortcut button.
+		// The shared hook clamps/flips them and tracks viewport/scroll/size changes.
+		this.sampleMenuStyle = useAnchoredPosition(this.sampleDropdownRef, this.sampleMenuRef, { active: this.sampleMenuOpen }).style;
+		this.sceneSampleMenuStyle = useAnchoredPosition(this.sceneSampleDropdownRef, this.sceneSampleMenuRef, { active: this.sceneSampleMenuOpen }).style;
+		useDismissable({ active: this.sampleMenuOpen, ignore: () => [this.sampleDropdownRef.value, this.sampleMenuRef.value], onDismiss: () => { this.sampleMenuOpen.value = false; } });
+		useDismissable({ active: this.sceneSampleMenuOpen, ignore: () => [this.sceneSampleDropdownRef.value, this.sceneSampleMenuRef.value], onDismiss: () => { this.sceneSampleMenuOpen.value = false; } });
 
 		watch(
 			() => (this.props.modules || []).map((m: any) => m.id),
@@ -421,16 +380,6 @@ export class Instance {
 			);
 		} catch {
 			// Preference storage catch
-		}
-	};
-
-	//#endregion
-
-	//#region 样例菜单
-
-	public closeSceneSampleMenu = (e: MouseEvent) => {
-		if (this.sceneSampleDropdownRef.value && !this.sceneSampleDropdownRef.value.contains(e.target as Node)) {
-			this.sceneSampleMenuOpen.value = false;
 		}
 	};
 

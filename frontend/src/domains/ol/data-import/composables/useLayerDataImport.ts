@@ -9,7 +9,6 @@ import { createStandardItem } from '@common/layer-tree/factory';
 import { useGisLoader } from '@common/data-import/useGisLoader';
 import { useMessage } from '@common/shell/useMessage';
 import { isTiffType } from '@common/data-import/rasterUtils';
-import { withImportMask } from '@common/data-import/yieldUi';
 import { createImportPresentation, createRandomTemplatePresentation, mergePresentation, toLegacyStyleConfig } from '@common/portrayal';
 import {
     getNormalizedUploadType,
@@ -179,6 +178,9 @@ export function useLayerDataImport({
     }
 
     function reportImportProgress(state: any = {}) {
+        if (currentContext && state.message && state.phase !== 'done' && state.phase !== 'error') {
+            currentContext.reportProgress({ message: state.message });
+        }
         if (!onImportProgress || typeof onImportProgress !== 'function') return;
         onImportProgress({
             phase: 'idle',
@@ -215,6 +217,7 @@ export function useLayerDataImport({
         getGeotiffFromBlob: samplers.getGeotiffFromBlob,
         getPool: samplers.getPool,
         createExtentRasterSampler: samplers.createExtentRasterSampler,
+        createRasterSampler: samplers.createRasterSampler,
         buildRgbaFromBands: samplers.buildRgbaFromBands,
         projectExtentToMapView: samplers.projectExtentToMapView,
     });
@@ -251,6 +254,7 @@ export function useLayerDataImport({
         createManagedRasterLayer,
         gisInlet,
         getActiveOverrideCrs: () => activeOverrideCrs,
+        getImportContext: () => currentContext,
         getRandomStyle,
         commitLayer,
         withContext,
@@ -298,12 +302,14 @@ export function useLayerDataImport({
             return await withContext(context, async () => {
                 context.assertCurrent();
                 if (mapInstance.value !== map) throw Object.assign(new Error('地图实例已切换'), { code: 'SCENE_CHANGED' });
-                await withImportMask('正在导入数据，请稍候…', () => importUploadInternal(payload));
+                await context.yieldToMain();
+                await importUploadInternal(payload);
                 return {};
             });
         } finally {
             activeOverrideCrs = '';
             currentLease = undefined;
+            gisInlet.clearPackets();
             importInFlight = false;
         }
     }
@@ -348,7 +354,7 @@ export function useLayerDataImport({
                     isFolderImport
                         ? { resources, type: normalizedType, name }
                         : { content, type: normalizedType, name },
-                    { message: currentContext!.message, signal: currentContext!.signal },
+                    { message: currentContext!.message, signal: currentContext!.signal, onProgress: currentContext!.reportProgress },
                 );
                 adoptDispatchResources();
 
@@ -461,7 +467,7 @@ export function useLayerDataImport({
             });
             commitLayer(vectorLayerId);
         } catch (e: any) {
-            // 用户提示统一由 withImportMask 外层的 addUserDataLayer 收口，
+            // 用户提示统一由 addUserDataLayer 的公共任务收口，
             // 这里只负责面板进度条的错误反馈，并向上抛出便于识别不支持投影
             reportImportProgress({
                 phase: 'error',

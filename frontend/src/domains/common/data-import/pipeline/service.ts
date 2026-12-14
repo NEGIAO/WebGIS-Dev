@@ -1,15 +1,17 @@
 import { ImportPipelineError, normalizeImportError, redactImportResource } from './errors';
 import { publishImportFeedback } from './feedback';
 import { ImportResourceScope } from './resourceScope';
+import { acquireImportSlot, type ImportSlot } from './scheduler';
 import type { ImportContext, ImportDiagnostic, ImportEngine, ImportFeedbackPublisher, ImportInputOptions, ImportInputRequest, ImportItemResult, ImportMessageCollector, ImportOperation, ImportOperationResult, ImportOutcome, ImportPort, ImportRequest, ImportResult, ImportStage, ImportTaskHandle, ImportTaskSummary, ImportUserInput, LayerRef } from './types';
 
-type PortBinding = { port: ImportPort; controllers: Set<AbortController> };
+type PortBinding = { port: ImportPort; controllers: Set<AbortController>; generation: number };
 type PendingInput = ImportInputRequest & { resolve: (value: unknown) => void; reject: (error: unknown) => void; validate?: (value: unknown) => string | undefined };
 const ports = new Map<string, PortBinding>();
 const summaries = new Map<string, ImportTaskSummary>();
 const listeners = new Set<() => void>();
 const activeHandles = new Map<string, ImportTaskHandle>();
 let sequence = 0;
+let portGeneration = 0;
 let publisher: ImportFeedbackPublisher = publishImportFeedback;
 const MAX_SUMMARIES = 60;
 const portKey = (engine: ImportEngine, sceneId: string) => `${engine}:${sceneId}`;
@@ -25,7 +27,7 @@ export function registerImportPort(port: ImportPort): () => void {
     const key = portKey(port.engine, port.sceneId);
     const previous = ports.get(key);
     if (previous) for (const controller of previous.controllers) controller.abort(new ImportPipelineError('SCENE_STALE', '当前场景已切换'));
-    const binding: PortBinding = { port, controllers: new Set() };
+    const binding: PortBinding = { port, controllers: new Set(), generation: ++portGeneration };
     ports.delete(key); ports.set(key, binding);
     return () => {
         if (ports.get(key) !== binding) return;
@@ -41,7 +43,7 @@ export function getActiveImportScene(engine: ImportEngine): string | null {
 
 /** Read bounded serializable task snapshots; no source files, native objects or raw causes are retained. */
 export function listImportTaskSummaries(): ImportTaskSummary[] {
-    return [...summaries.values()].reverse().map((summary) => ({ ...summary, counts: { ...summary.counts }, diagnostics: summary.diagnostics.map((entry) => ({ ...entry })), pendingInputs: summary.pendingInputs.map((entry) => ({ ...entry })) }));
+    return [...summaries.values()].reverse().map((summary) => ({ ...summary, ...(summary.progress ? { progress: { ...summary.progress } } : {}), counts: { ...summary.counts }, diagnostics: summary.diagnostics.map((entry) => ({ ...entry })), pendingInputs: summary.pendingInputs.map((entry) => ({ ...entry })) }));
 }
 
 /** Subscribe to task changes. Consumer failures never interfere with import or cleanup. */
@@ -60,6 +62,15 @@ export function submitImportInput(taskId: string, input: ImportUserInput): Promi
 export function cancelImportTask(taskId: string): void { activeHandles.get(taskId)?.cancel(); }
 
 function notify(): void { for (const listener of listeners) { try { listener(); } catch (error) { console.warn('[ImportPipeline] task listener failed', error); } } }
+
+/** Keep completed history bounded without evicting cancellable live tasks. */
+function trimSummaries(): void {
+    while (summaries.size > MAX_SUMMARIES) {
+        const removable = [...summaries].find(([, entry]) => entry.status !== 'running')?.[0];
+        if (!removable) break;
+        summaries.delete(removable);
+    }
+}
 
 /** Validate real registry references before they become the successful import receipt. */
 function validatedRefs(value: LayerRef | LayerRef[], request: ImportRequest): LayerRef[] {
@@ -91,30 +102,46 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
     const items = new Map<string, ImportItemResult>();
     const claimedItems = new Set<string>();
     const pending = new Map<string, PendingInput>();
-    let stage: ImportStage = 'validating';
+    let stage: ImportStage = 'queued';
     let finished = false;
     let inputSequence = 0;
     let duplicateSequence = 0;
     let timeout: ReturnType<typeof setTimeout> | undefined;
-    let timeoutRemaining = request.timeoutMs;
+    let timeoutRemaining = request.timeoutMs ?? 30 * 60 * 1000;
     let timeoutStarted = Date.now();
+    let idleTimeout: ReturnType<typeof setTimeout> | undefined;
+    let progressNotification: ReturnType<typeof setTimeout> | undefined;
+    const idleTimeoutMs = request.idleTimeoutMs ?? 120000;
+    let executing = false;
+    let slot: ImportSlot | undefined;
     const childRuns: Promise<ImportItemResult>[] = [];
+    const childExecutions = new Set<Promise<unknown>>();
     const summary: ImportTaskSummary = { taskId, displayName: redactImportResource(request.displayName), sceneId: request.sceneId, engine: request.engine, stage,
-        status: 'running', counts: { prepared: 0, committed: 0, failed: 0, cancelled: 0 }, diagnostics: [], updatedAt: Date.now(), pendingInputs: [] };
+        status: 'running', counts: { prepared: 0, committed: 0, failed: 0, cancelled: 0 }, diagnostics: [], updatedAt: Date.now(), pendingInputs: [], startedAt: Date.now(),
+        activity: request.activity ?? ((typeof request.feedback === 'object' && ['agent', 'inline'].includes(request.feedback.kind)) || /restore|recovery|agent/.test(request.origin ?? '') ? 'background' : 'foreground') };
     summaries.set(taskId, summary);
-    // Prefer evicting completed summaries; retain bounded state even for abandoned UI tasks.
-    while (summaries.size > MAX_SUMMARIES) {
-        const removable = [...summaries].find(([, entry]) => entry.status !== 'running')?.[0] ?? summaries.keys().next().value;
-        if (removable) summaries.delete(removable); else break;
-    }
-    const update = () => { summary.stage = stage; summary.pendingInputs = [...pending.values()].map(({ itemId, requestId, prompt }) => ({ itemId, requestId, prompt: prompt ? redactImportResource(prompt) : undefined })); summary.updatedAt = Date.now(); notify(); };
+    trimSummaries();
+    const update = (throttled = false) => {
+        summary.stage = stage; summary.pendingInputs = [...pending.values()].map(({ itemId, requestId, prompt }) => ({ itemId, requestId, prompt: prompt ? redactImportResource(prompt) : undefined })); summary.updatedAt = Date.now();
+        if (throttled) { progressNotification ??= setTimeout(() => { progressNotification = undefined; notify(); }, 80); }
+        else { if (progressNotification) clearTimeout(progressNotification); progressNotification = undefined; notify(); }
+    };
+    const resetIdleDeadline = () => {
+        if (idleTimeout) clearTimeout(idleTimeout);
+        idleTimeout = undefined;
+        if (!finished && executing && !pending.size && !controller.signal.aborted && Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0) {
+            idleTimeout = setTimeout(() => controller.abort(new ImportPipelineError('TIMEOUT', '数据导入长时间没有进展，请检查网络或重试')), idleTimeoutMs);
+        }
+    };
     const pauseDeadline = () => {
+        if (idleTimeout) clearTimeout(idleTimeout); idleTimeout = undefined;
         if (!timeout) return;
         clearTimeout(timeout); timeout = undefined;
         if (timeoutRemaining !== undefined) timeoutRemaining = Math.max(1, timeoutRemaining - (Date.now() - timeoutStarted));
     };
     const armDeadline = () => {
-        if (timeout || finished || !Number.isFinite(timeoutRemaining) || (timeoutRemaining ?? 0) <= 0 || pending.size) return;
+        resetIdleDeadline();
+        if (timeout || finished || !executing || !Number.isFinite(timeoutRemaining) || timeoutRemaining <= 0 || pending.size) return;
         timeoutStarted = Date.now();
         timeout = setTimeout(() => { controller.abort(new ImportPipelineError('TIMEOUT', '导入超时，请重试')); }, timeoutRemaining);
     };
@@ -158,8 +185,30 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
         };
         const context: ImportContext = {
             taskId, itemId, request, signal: controller.signal,
-            get stage() { return itemStage; }, set stage(value) { itemStage = value; stage = value; update(); },
-            setStage(value) { itemStage = value; stage = value; update(); }, message,
+            get stage() { return itemStage; }, set stage(value) { context.setStage(value); },
+            setStage(value) {
+                if (finished || settled || controller.signal.aborted) return;
+                if (itemStage !== value || summary.progress?.itemId !== itemId) summary.progress = undefined;
+                const changed = itemStage !== value; itemStage = value; stage = value;
+                if (changed) resetIdleDeadline(); update();
+            },
+            reportProgress(value) {
+                if (finished || settled || controller.signal.aborted) return;
+                const nextStage = value.stage ?? itemStage;
+                const previous = summary.progress;
+                const same = previous?.itemId === itemId && previous.stage === nextStage;
+                const loaded = typeof value.loaded === 'number' && Number.isFinite(value.loaded) && value.loaded >= 0 ? value.loaded : undefined;
+                const total = typeof value.total === 'number' && Number.isFinite(value.total) && value.total > 0 && (loaded === undefined || value.total >= loaded) ? value.total : undefined;
+                const changed = nextStage !== itemStage || !same;
+                itemStage = nextStage; stage = nextStage;
+                summary.progress = { itemId, stage: nextStage, ...(value.message ? { message: redactImportResource(value.message) } : {}),
+                    ...(loaded !== undefined ? { loaded } : {}), ...(total !== undefined ? { total } : {}), ...(value.unit ? { unit: value.unit } : {}) };
+                // Repeated heartbeats cannot keep a stalled download alive indefinitely.
+                if (changed || (loaded !== undefined && loaded > (previous?.loaded ?? -1))) resetIdleDeadline();
+                update(!changed);
+            },
+            async yieldToMain() { context.assertCurrent(); await new Promise<void>((resolve) => setTimeout(resolve, 0)); context.assertCurrent(); },
+            message,
             assertCurrent() { if (!committed.length) assertCurrent(); },
             defer: (cleanup) => scope.defer(cleanup),
             commit(value) {
@@ -173,14 +222,22 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
                 assertCurrent();
                 const inputId = options.requestId ?? `${taskId}:input:${++inputSequence}`;
                 if (pending.has(inputId)) throw new ImportPipelineError('INPUT_CONFLICT', '输入请求 ID 已存在');
-                itemStage = 'awaiting-input'; stage = itemStage;
+                itemStage = 'awaiting-input'; stage = itemStage; summary.progress = undefined;
                 const promise = new Promise<unknown>((resolve, reject) => {
                     pending.set(inputId, { itemId: options.itemId ?? itemId, requestId: inputId, prompt: options.prompt, resolve, reject, validate: options.validate });
                 });
                 pauseDeadline();
+                if (pending.size === 1) slot?.suspend();
                 update();
                 try { const value = await promise; assertCurrent(); return options.map ? options.map(value) : value as T; }
-                finally { pending.delete(inputId); if (!finished) { itemStage = 'preparing'; stage = itemStage; armDeadline(); update(); } }
+                finally {
+                    pending.delete(inputId);
+                    if (!finished && !controller.signal.aborted && !pending.size) {
+                        itemStage = 'queued'; stage = itemStage; update();
+                        await slot?.resume(); assertCurrent();
+                        itemStage = 'preparing'; stage = itemStage; armDeadline(); update();
+                    }
+                }
             },
             runItem: (childId, childOperation) => {
                 const child = runItem(childId, (childContext) => { assertCurrent(); return childOperation(childContext); }); childRuns.push(child); return child;
@@ -197,7 +254,12 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
         controller.signal.addEventListener('abort', abort, { once: true });
         try {
             assertCurrent();
-            const value: ImportOperationResult = await Promise.race([Promise.resolve().then(() => { assertCurrent(); return runner(context); }), interrupted]);
+            const execution = Promise.resolve().then(() => { assertCurrent(); return runner(context); });
+            if (!root) {
+                childExecutions.add(execution);
+                void execution.then(() => childExecutions.delete(execution), () => childExecutions.delete(execution));
+            }
+            const value: ImportOperationResult = await Promise.race([execution, interrupted]);
             if (root && childRuns.length) await Promise.all(childRuns);
             if (!committed.length) assertCurrent();
             if (isLayerRef(value)) context.commit(value);
@@ -235,19 +297,24 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
             const diagnostic = diagnose(error, itemId, 'error', itemStage);
             const cancelled = diagnostic.code === 'CANCELLED' || diagnostic.code === 'SCENE_STALE' || diagnostic.code === 'TARGET_STALE';
             if (!diagnostics.some((entry) => entry.severity === 'error' && entry.message === diagnostic.message)) diagnostics.push(diagnostic);
-            if (root && childRuns.length && cancelled) {
+            if (root && childRuns.length && (cancelled || controller.signal.aborted)) {
                 await Promise.all(childRuns); taskDiagnostics.push(...diagnostics);
-                return { itemId, status: 'cancelled', layers: [], diagnostics };
+                return { itemId, status: cancelled ? 'cancelled' : 'failed', layers: [], diagnostics };
             }
             const result: ImportItemResult = { itemId, status: cancelled ? 'cancelled' : 'failed', layers: [], diagnostics }; items.set(itemId, result); return result;
         } finally {
             await scope.dispose(); settled = true; controller.signal.removeEventListener('abort', abort);
+            if (!finished) {
+                const results = [...items.values()];
+                summary.counts = { prepared: results.length, committed: results.filter((entry) => entry.status === 'succeeded').length,
+                    failed: results.filter((entry) => entry.status === 'failed').length, cancelled: results.filter((entry) => entry.status === 'cancelled').length };
+                update();
+            }
         }
     };
 
     const onAbort = () => { for (const input of pending.values()) input.reject(controller.signal.reason ?? new ImportPipelineError('CANCELLED', '导入已取消')); pending.clear(); update(); };
     controller.signal.addEventListener('abort', onAbort, { once: true });
-    armDeadline();
 
     const result = (async (): Promise<ImportResult> => {
         const rootId = `${taskId}:root`;
@@ -257,12 +324,25 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
             if (request.source.kind === 'deferred-upload') {
                 const load = request.source.load;
                 if (typeof load !== 'function') throw new ImportPipelineError('INVALID_SOURCE', '缺少数据获取方法');
-                context.stage = 'fetching'; const payload: unknown = await load(context.signal); context.assertCurrent();
+                context.stage = 'fetching'; const payload: unknown = await load(context.signal, context); context.assertCurrent();
                 currentRequest = { ...request, source: { kind: 'upload', name: request.source.name, payload } };
             }
             return binding.port.execute(currentRequest, context);
         });
-        await runItem(rootId, runner, true);
+        await runItem(rootId, async (context) => {
+            slot = await acquireImportSlot(`${portKey(request.engine, request.sceneId)}:${binding?.generation ?? 'direct'}`, controller.signal);
+            try {
+                context.assertCurrent(); context.setStage('validating');
+                // Give the newly published activity a browser turn before starting synchronous parsers.
+                await new Promise<void>((resolve) => setTimeout(resolve, 16)); context.assertCurrent(); executing = true; armDeadline();
+                return await runner(context);
+            } finally {
+                // A child's result may settle on cancellation while its native parser still runs.
+                // Retain the scene slot until that work ends, so the next import cannot double its memory peak.
+                while (childExecutions.size) await Promise.allSettled([...childExecutions]);
+                slot.release();
+            }
+        }, true);
         await Promise.all(childRuns);
         const allItems = [...items.values()];
         const layers = [...new Map(allItems.flatMap((item) => item.layers).map((layer) => [`${layer.sceneId}:${layer.tocNodeId}`, layer])).values()];
@@ -274,7 +354,10 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
         finished = true;
         activeHandles.delete(taskId);
         summary.status = status; summary.counts = counts; summary.diagnostics = diagnostics.slice(-30); summary.pendingInputs = [];
+        trimSummaries();
         if (timeout) clearTimeout(timeout);
+        if (idleTimeout) clearTimeout(idleTimeout);
+        if (progressNotification) clearTimeout(progressNotification); progressNotification = undefined;
         binding?.controllers.delete(controller); request.signal?.removeEventListener('abort', abortFromCaller); controller.signal.removeEventListener('abort', onAbort); update();
         try { await publisher(request, outcome); } catch (error) {
             console.warn('[ImportPipeline] feedback failed', normalizeImportError(error));
