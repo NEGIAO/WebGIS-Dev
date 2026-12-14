@@ -1,9 +1,11 @@
+import { rollbackOlImportLayer } from '@ol/data-import/importTransaction';
 import { toLonLat } from 'ol/proj';
 import VectorLayer from 'ol/layer/Vector';
 import { createStyleDocument } from '@common/portrayal';
 import { bindOlPresentation } from '@ol/services/portrayal/olPresentationBinding';
 import { extractOlSourcePresentation } from '@ol/services/portrayal/olPresentationCompiler';
 import { createManagedLayerStyleFeature } from '../style/useManagedLayerStyle';
+import { createOlLayerLabelOverlay } from '@ol/services/portrayal/olLayerLabelOverlay';
 import { Z_BAND } from '../zIndexBands';
 import { normalizeHtmlAttributes } from '@common/attribute/useLayerMetadataNormalization';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
@@ -155,6 +157,7 @@ export interface AddManagedLayerRecordOptions {
     styleConfig?: any;
     metadata?: Record<string, any> | null;
     standardTocItem?: any;
+    disposeResources?: () => void;
 }
 
 export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styleTemplates, mapInstanceRef }: ManagedLayerRegistryDeps) {
@@ -318,6 +321,7 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
         styleConfig = null,
         metadata = null,
         standardTocItem = null,
+        disposeResources,
     }: AddManagedLayerRecordOptions) {
         const id = createManagedLayerId();
         layer?.set?.('managedLayerId', id);
@@ -337,8 +341,10 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
             styleConfig,
             metadata,
             standardTocItem: resolvedStandardTocItem,
+            _disposeImportResources: disposeResources,
             layer,
         };
+        try {
         userDataLayers.push(record);
         const vectorSource = layer?.getSource?.();
         if (vectorSource?.getFeatures && mapInstanceRef?.value) {
@@ -360,6 +366,13 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
             record.labelLayer = new VectorLayer({ source: vectorSource, zIndex: Z_BAND.DATA_LABEL, declutter: 'portrayal-labels',
                 properties: { managedLayerId: id, isLabelLayer: true, name: `${name} · 标注` } });
             mapInstanceRef.value.addLayer(record.labelLayer);
+            const apply = createManagedLayerStyleFeature().applyManagedLayerStyle;
+            apply(record);
+            bindOlPresentation(record, () => userDataLayers.includes(record), apply, emitUserLayersChange);
+        } else if (mapInstanceRef?.value) {
+            Object.assign(record, { presentation: createStyleDocument(styleConfig), autoLabel: true,
+                labelVisible: false, _portrayalMap: mapInstanceRef.value });
+            createOlLayerLabelOverlay(record, mapInstanceRef.value);
             const apply = createManagedLayerStyleFeature().applyManagedLayerStyle;
             apply(record);
             bindOlPresentation(record, () => userDataLayers.includes(record), apply, emitUserLayersChange);
@@ -397,6 +410,20 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
         registerQuerySource(registration);
 
         return id;
+        } catch (error) {
+            try {
+                rollbackOlImportLayer(mapInstanceRef?.value, userDataLayers, id, [layer]);
+                queryRuntimeStates.delete(id);
+                queryDescriptors.delete(id);
+                layerContentStamps.delete(id);
+                refreshUserLayerZIndex();
+                emitUserLayersChange();
+                emitGraphicsOverview();
+            } catch (cleanupError) {
+                throw new AggregateError([error, cleanupError], '图层建档失败，回滚发生异常', { cause: cleanupError });
+            }
+            throw error;
+        }
     }
 
     return {

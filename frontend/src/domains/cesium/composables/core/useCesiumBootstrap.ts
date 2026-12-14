@@ -31,6 +31,7 @@ import { destroySharedGeoDecodePool } from '../../providers/terrain/GeoTerrainPr
 const MAX_TOKEN_RETRY = 5;
 
 export interface UseCesiumBootstrapDeps {
+    active: Ref<boolean>;
     getCesium: () => any;
     setCesium: (ns: any) => void;
     getViewer: () => any;
@@ -78,6 +79,7 @@ export interface UseCesiumBootstrapDeps {
 
 export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
     const {
+        active,
         getCesium,
         setCesium,
         getViewer,
@@ -138,6 +140,52 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
     let cloudCleanup: (() => void) | null = null;
     let cleanupAttitudeListener: (() => void) | null = null;
     let cleanupGroundAtmosphereFade: (() => void) | null = null;
+    let cleanupRenderErrorListener: (() => void) | null = null;
+    let renderErrorWindowStart = 0;
+    let renderErrorRestarts = 0;
+
+    /**
+     * 拉起被 Cesium 渲染异常停掉的渲染循环。
+     *
+     * 隐藏期间我们**不再主动关停** `useDefaultRenderLoop`：画布 display:none 时
+     * CesiumWidget 会把 `_canRender` 置 false，循环只剩时钟 tick，几乎零成本；
+     * 一旦手动关停，任何一次渲染异常或时序错位都可能让循环永久停摆，
+     * 表现为「TOC 有图层、画面无要素、点击不飞行」。这里只做自愈，不做关停。
+     */
+    function resumeViewerRenderLoop(viewer: any): void {
+        try {
+            viewer.useDefaultRenderLoop = true;
+            const widget = viewer?.cesiumWidget || viewer?._cesiumWidget;
+            if (widget && !widget.isDestroyed?.() && widget._renderLoopRunning === false) {
+                // 标记与运行态不一致（异常后 Cesium 只改了标记）时强制走一次 setter 重启。
+                widget._useDefaultRenderLoop = false;
+                viewer.useDefaultRenderLoop = true;
+            }
+        } catch {
+            /* viewer 正在销毁等极端时序：忽略 */
+        }
+    }
+
+    // 场景保留在会话内；隐藏时只停止向共享状态写入，重新显示时恢复监听并自愈渲染循环。
+    watch([active, cesiumReady], ([visible, ready]) => {
+        if (!ready) return;
+        const viewer = getViewer();
+        if (!viewer || viewer.isDestroyed?.()) return;
+        if (visible) {
+            resumeViewerRenderLoop(viewer);
+            viewer.resize();
+            bindCameraViewSync({ getActivePresetId: () => activeBasemap.value });
+            attrViewExtentSync.start();
+            viewer.scene.requestRender();
+        } else {
+            cleanupCameraViewSync();
+            attrViewExtentSync.stop({ preserveExtent: true });
+            viewer.camera.cancelFlight();
+            playerController.stopPlayer();
+            drawMeasureFeature.cancel();
+            cleanupReverseGeocodePick();
+        }
+    }, { flush: 'post' });
 
     // 监听 activeBasemap 变化兜底：CesiumToolPanel 等其它入口也能触发 URL 同步
     watch(activeBasemap, (next, prev) => {
@@ -218,7 +266,11 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         } catch {
             /* ignore */
         }
-        dataImport.clearAllDataSources();
+        dataImport.clearAllDataSources({ silent: true });
+        if (cleanupRenderErrorListener) {
+            cleanupRenderErrorListener();
+            cleanupRenderErrorListener = null;
+        }
         const viewer = getViewer();
         if (!viewer) return;
         restoreCreditDisplay(viewer);
@@ -239,6 +291,8 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         if (!activeViewer || !scene) {
             return Promise.reject(new Error('Cesium scene is unavailable'));
         }
+        // display:none 的画布没有可渲染尺寸；场景已创建，首帧由重新显示时补做。
+        if (!active.value) return Promise.resolve();
 
         return new Promise((resolve, reject) => {
             let settled = false;
@@ -247,8 +301,10 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
             let removeTileProgress: (() => void) | null = null;
             let timeoutId: ReturnType<typeof setTimeout> | null = null;
             let pendingRafId: number | null = null;
+            let stopVisibilityWait: (() => void) | null = null;
 
             const cleanup = () => {
+                stopVisibilityWait?.();
                 removePostRender?.();
                 removeTileProgress?.();
                 if (timeoutId !== null) {
@@ -272,6 +328,9 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
             _cancelInitialSceneWait = () => {
                 finish(new Error('Cesium initial scene wait was cancelled'));
             };
+            stopVisibilityWait = watch(active, (visible) => {
+                if (!visible) finish();
+            });
 
             const requestNextFrame = () => {
                 if (componentUnmounted || activeViewer.isDestroyed?.()) {
@@ -383,6 +442,27 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
             flyToHome(0);
         }
 
+        // 渲染异常会让 Cesium 原地停掉渲染循环（并弹出错误面板），表现为「图层在、画面无要素」。
+        // 这里记录现场并在视图可见时有限次自愈，避免一次瞬时异常把整个会话冻死。
+        try {
+            const remove = viewer.scene.renderError?.addEventListener?.((_scene: any, error: any) => {
+                console.warn('[Cesium] 渲染异常，渲染循环可能被 Cesium 停止：', error);
+                if (!active.value) return;
+                const now = Date.now();
+                if (now - renderErrorWindowStart > 10000) {
+                    renderErrorWindowStart = now;
+                    renderErrorRestarts = 0;
+                }
+                if (renderErrorRestarts >= 3) return;
+                renderErrorRestarts += 1;
+                resumeViewerRenderLoop(viewer);
+                viewer.scene.requestRender?.();
+            });
+            cleanupRenderErrorListener = typeof remove === 'function' ? remove : null;
+        } catch {
+            /* 事件对象缺失等极端情况：忽略，仅保留激活时自愈 */
+        }
+
         try {
             cloudCleanup = setupCloudIntegration({
                 viewer,
@@ -485,11 +565,13 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                         return;
                     }
                     cesiumReady.value = true;
-                    bindCameraViewSync({
-                        initialSync: false,
-                        getActivePresetId: () => activeBasemap.value,
-                    });
-                    attrViewExtentSync.start();
+                    if (active.value) {
+                        bindCameraViewSync({
+                            initialSync: false,
+                            getActivePresetId: () => activeBasemap.value,
+                        });
+                        attrViewExtentSync.start();
+                    }
 
                     const restoredFromUrl = restoreBasemapFromUrl();
                     if (!restoredFromUrl) {
@@ -664,11 +746,15 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
             cleanupGroundAtmosphereFade();
             cleanupGroundAtmosphereFade = null;
         }
+        if (cleanupRenderErrorListener) {
+            cleanupRenderErrorListener();
+            cleanupRenderErrorListener = null;
+        }
 
         cleanupCreditHider();
         cleanupNavigation();
         cleanupInfoBoxTheme();
-        dataImport.clearAllDataSources();
+        dataImport.clearAllDataSources({ silent: true });
 
         const viewer = getViewer();
         if (viewer) {

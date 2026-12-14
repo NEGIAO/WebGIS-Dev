@@ -96,6 +96,8 @@
 
 **OL 侧**：对齐 `layer-tree` / layer store 注册，不得只加 map 却不进图层树。
 
+**外部数据导入统一入口**：UI 使用 `common/data-import/importIntake.ts`，引擎实现注册 `ImportPort` 并返回真实 `ImportResult`；获取/解析/初始化/注册失败统一反馈，资源分配即 `defer`，管理回执后才 `commit`。禁止组件直调原生 loader、直接修改 `loadedDataSources` 或 emit 后立即宣告导入成功。流式瓦片错误使用 owner 健康事件，完整契约见[统一导入架构](../Architecture/unified-data-import-pipeline.md)。
+
 **验收**：新增加载路径后，在 TOC 里对新条目**实测**上述能力；缺一项即视为未完成。
 
 #### 二、移动端基线（F12 模拟 ≠ 真机，高频复发区）

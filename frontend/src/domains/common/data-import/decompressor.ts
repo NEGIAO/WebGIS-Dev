@@ -9,6 +9,12 @@ export type FlattenedResource = {
     nested?: boolean;
 };
 
+/** Reading failures belong to their input item; cancellation still stops the whole read. */
+export interface FlattenOptions {
+    signal?: AbortSignal;
+    onError?: (name: string, error: unknown) => void;
+}
+
 function isArrayBufferLike(input: unknown): input is ArrayBuffer {
     return !!input && typeof input === 'object' && (input as ArrayBuffer).byteLength !== undefined;
 }
@@ -155,7 +161,8 @@ async function flattenFile(file: Blob & { webkitRelativePath?: string; name?: st
     return [{ path, ext, content: buffer }];
 }
 
-async function flattenEntry(entry: any, basePath = ''): Promise<FlattenedResource[]> {
+async function flattenEntry(entry: any, basePath = '', options: FlattenOptions = {}): Promise<FlattenedResource[]> {
+    options.signal?.throwIfAborted();
     if (!entry) return [];
 
     if (entry.isFile) {
@@ -174,8 +181,15 @@ async function flattenEntry(entry: any, basePath = ''): Promise<FlattenedResourc
         const output: FlattenedResource[] = [];
 
         for (const child of children) {
-            const nested = await flattenEntry(child, nextBase);
-            output.push(...nested);
+            try {
+                const nested = await flattenEntry(child, nextBase, options);
+                options.signal?.throwIfAborted();
+                output.push(...nested);
+            } catch (error) {
+                options.signal?.throwIfAborted();
+                if (!options.onError) throw error;
+                options.onError(`${nextBase}/${child?.name || 'unknown'}`, error);
+            }
         }
 
         return output;
@@ -184,25 +198,26 @@ async function flattenEntry(entry: any, basePath = ''): Promise<FlattenedResourc
     return [];
 }
 
-export async function flattenResources(resources: Array<Blob | FileSystemEntry | null | undefined>): Promise<FlattenedResource[]> {
+export async function flattenResources(resources: Array<Blob | FileSystemEntry | null | undefined>, options: FlattenOptions = {}): Promise<FlattenedResource[]> {
     const output: FlattenedResource[] = [];
 
     for (const resource of resources || []) {
         if (!resource) continue;
-
-        if (isEntryLike(resource)) {
-            const flattened = await flattenEntry(resource, '');
-            output.push(...flattened);
-            continue;
-        }
-
-        if (isBlobLike(resource)) {
-            const blob = resource as Blob & { webkitRelativePath?: string; name?: string };
-            const flattened = await flattenFile(
-                blob,
-                blob.webkitRelativePath || blob.name || 'unknown',
-            );
-            output.push(...flattened);
+        options.signal?.throwIfAborted();
+        try {
+            if (isEntryLike(resource)) {
+                output.push(...await flattenEntry(resource, '', options));
+            } else if (isBlobLike(resource)) {
+                const blob = resource as Blob & { webkitRelativePath?: string; name?: string };
+                output.push(...await flattenFile(blob, blob.webkitRelativePath || blob.name || 'unknown'));
+            } else {
+                throw new Error('无法读取所选数据');
+            }
+            options.signal?.throwIfAborted();
+        } catch (error) {
+            options.signal?.throwIfAborted();
+            if (!options.onError) throw error;
+            options.onError(String((resource as { name?: string }).name || 'unknown'), error);
         }
     }
 
@@ -213,17 +228,18 @@ export async function flattenUploadInput(input: {
     resources?: any[];
     content?: unknown;
     name?: string;
-}): Promise<FlattenedResource[]> {
+}, options: FlattenOptions = {}): Promise<FlattenedResource[]> {
+    options.signal?.throwIfAborted();
     if (Array.isArray(input?.resources) && input.resources.length) {
-        return flattenResources(input.resources);
+        return flattenResources(input.resources, options);
     }
 
     if (isEntryLike(input?.content)) {
-        return flattenResources([input.content as FileSystemEntry]);
+        return flattenResources([input.content as FileSystemEntry], options);
     }
 
     if (isBlobLike(input?.content)) {
-        return flattenResources([input.content]);
+        return flattenResources([input.content], options);
     }
 
     if (isArrayBufferLike(input?.content)) {

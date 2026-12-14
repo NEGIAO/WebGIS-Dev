@@ -10,6 +10,7 @@ import { useMessage } from '@common/shell/useMessage';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import { MAP_VIEW_OL } from '@ol/url-state/useMapViewUrlState';
 import type { QueryResultEnvelope } from '@common/data-protocol/querySource';
+import { importIntoActiveScene } from '@common/data-import/importIntake';
 
 export const DEFAULT_SIDE_PANEL_RATIO = 30;
 export const MIN_SIDE_PANEL_RATIO = 20;
@@ -57,6 +58,18 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
     const uploadProgress = ref<{ phase: string; [key: string]: any }>({ phase: 'idle' });
     const latestSearchPoi = ref<Record<string, any>>({});
     const activeFeature = ref({ key: 'info', label: '' });
+    // 视图标题跟随实际切换结果，覆盖 URL、Agent、加载失败回退等入口。
+    // TopBar 只发出请求，不能提前反转一份本地状态来决定当前视图文案。
+    watch(
+        [is3DMode, () => activeFeature.value.key],
+        () => {
+            if (activeFeature.value.key !== '3d') return;
+            activeFeature.value = {
+                key: '3d',
+                label: t(is3DMode.value ? 'topbar.view3d' : 'topbar.view2d'),
+            };
+        },
+    );
     const isAccountPanelOpen = ref(false);
     const isAccountPanelFullscreen = ref(false);
 
@@ -182,18 +195,10 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         const blob = payload?.blob;
         if (!(blob instanceof Blob) || !blob.size) return;
         const name = String(payload?.filename || '').trim() || `georef_restored_${Date.now()}.tif`;
-        const addLayer = mapContainerRef.value?.addUserDataLayer;
-        if (typeof addLayer !== 'function') {
-            message.warning(t('georef.restoreAutoLoadFailed'));
-            return;
-        }
-        try {
-            const file = new File([blob], name, { type: 'image/tiff' });
-            const content = await blob.arrayBuffer();
-            await addLayer({ content, type: 'image/tiff', name, file, fitView: true });
-        } catch {
-            message.warning(t('georef.restoreAutoLoadFailed'));
-        }
+        await importIntoActiveScene({
+            name, origin: 'georef',
+            load: async () => ({ resources: [new File([blob], name, { type: 'image/tiff' })], name }),
+        }, 'ol');
     }
 
     function handleActivateFeature(feature: any): void {

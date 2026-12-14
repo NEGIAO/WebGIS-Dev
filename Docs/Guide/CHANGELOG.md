@@ -6,6 +6,25 @@
 
 ## 版本记录
 
+### V3.7.34 (2026-12-14) — 外部数据导入统一 Pipeline、双引擎会话收口与标注口径治理（L2/L3）
+
+> **版本归并说明**：按用户明确指令，本批暂存区全部改动（原内部版本 V3.7.34 / V3.7.35 / V3.7.36 / V3.7.37 / V3.7.38 五个分散条目）统一归并为唯一正式版本 **V3.7.34**——HEAD 为 V3.7.33。过程日志保留原文件名与正文，仅作追溯链；正式版本号一律以根 README 为准。发布前终审与整合见 [整合日志](../LLM_record/26-12/2026-12-14/2026-12-14-v3734-staged-review-and-consolidation.md)。
+
+日志：[统一导入调研、实施与验证](../LLM_record/26-12/2026-12-14/2026-12-14-unified-data-import-pipeline.md) · [标注默认关闭](../LLM_record/26-12/2026-12-14/2026-12-14-default-labels-off.md) · [搜索结果标注例外](../LLM_record/26-12/2026-12-14/2026-12-14-search-result-labels-default-on.md) · [建筑白模不透明样式](../LLM_record/26-12/2026-12-14/2026-12-14-building-white-model-opaque-import.md) · [预览图精简](../LLM_record/26-12/2026-12-14/2026-12-14-landing-preview-image-slim.md) · [双引擎会话与地形贴地](../LLM_record/26-12/2026-12-14/2026-12-14-engine-session-and-terrain-ground-placement.md) · [TOC 转移与样式重放](../LLM_record/26-12/2026-12-14/2026-12-14-toc-transfer-ground-placement-style-replay.md) · [图层名标注回退](../LLM_record/26-12/2026-12-14/2026-12-14-layer-label-name-fallback.md)。架构：[统一导入 Pipeline](../Architecture/unified-data-import-pipeline.md)；方案：[已授权实施与实机验收清单](../TODO/2026-12-14-unified-data-import-pipeline-plan.md)。
+
+1. **统一导入生命周期（核心）**：新增引擎无关 `domains/common/data-import/pipeline/`——任务编排、逐项回执、结构化错误与脱敏、唯一终态反馈、资源补偿作用域、取消/期限/输入续传、场景代次校验与有界摘要；SDK 对象与源文件不进入公共状态。OL 与 Cesium 的样例、文件、目录、URL/Ion、共享/抓取/Georef 入口全部改走 `importIntake` → 引擎端口；只有拿到真实注册 ID 并经 TOC 管理确认后才算成功，解析条数不再冒充导入条数。
+2. **失败兜底与补偿**：提交前失败只回收当前项并保留其它可导入项；提交后相机定位失败降级为 warning 且保留图层；GLB/GLTF 改用官方 `Model.fromGltfAsync` 与公开 ready/error，真实就绪才成功；归档 Blob URL 由 parser 显式 `take` 后交图层 lease，按 owner 引用计数释放，连续导入不回收仍在使用的 URL；迟到 SDK 结果在代次失效后立即销毁。
+3. **在线服务安全替换**：`remoteServiceImport` 先 stage 新 source/provider，再交换场景与元数据/查询/持久化；失败保留旧图层与旧地址，成功后释放旧句柄；共享 URL 修订号隔离双引擎竞争。同时修复开发代理：Vite 后端代理改按完整路径段匹配，`/tiles` 不再截获 `/tileset`（原先样例请求被误转发到 FastAPI 返回 404）。
+4. **图层健康与 TOC 反馈**：瓦片/provider 运行期错误按 `scene/engine/owner` 聚合，删除即注销；复用现有 TOC 上传区展示最近导入任务、取消、失败详情与健康告警，未新建独立任务中心。
+5. **双引擎会话与贴地**：2D↔3D 切换保留已建场景，纯往返时原样还原二维视点（消除 OL zoom ⇄ Cesium 高度反复换算的高度漂移）；引擎切换请求按最新目标收敛，不再争用冻结窗口。真实地形切换后由门面统一重贴（3D Tiles 重配准、矢量补 clamp、glTF 相对地形），关闭地形恢复原始高程。
+6. **标注口径治理**：`createTemplatePresentation` 不再把模板携带的 `enabled: true` 泄漏为新建图层默认值，`createRandomTemplatePresentation` 缺省关闭标注；绘制/行政区划/导入统一默认关闭，测量结果、独立注记、逆地理编码拾点、模板展示与项目恢复保留开启。搜索结果点图层作为性能例外显式 `labelEnabled: true` 恢复首屏可辨；`getLabelText` 增加图层名实时兜底，属性空值不再出现无字标签。
+7. **建筑白模样式回归**：含 `height_m` 等可拉伸属性的建筑数据改走 `deterministicColor(file.name)` 不透明随机色，`mergePresentation` 覆盖 fill/stroke alpha=1，presentation 结构保留（样式页仍可编辑）；普通面数据仍走统一符号化，直接抓取与 2D→3D 转移两条路径共用同一判定。
+8. **落地页与版本单一来源**：`georef-ai-preview.webp` 压缩至 540×313 / 28.2 KB，删除零引用 `preview.webp` 与 `preview-800.webp`，移除 `srcset`/`sizes` 只保留单档 `src`，合计减少约 223 KB 部署体积。新增 `config/appVersion.ts` 以**构建期 `__APP_VERSION__`（源自 README）为基线**，远端 README / Worker / localStorage 仅在新版本时覆盖，不再单独硬编码版本号。
+9. **防旁路与验证**：ESLint 新增入口约束（禁止 app/组件直调原生外部 loader、动态绕过、直接赋值或 push `loadedDataSources`）。全量 68 文件 552 测试、`vue-tsc --noEmit` 0 错误、`eslint src` **0 error / 0 warning**、生产构建通过（有既有大 chunk 提示），结构/配置/文档/领域/Vue/UI/版本门禁全部通过。WebGL/GPU、真实地形、大文件与触屏真机验收保留待办，清单见 [全功能人工验收方案](../TODO/2026-12-14-v3734-acceptance-test-plan.md)。
+10. **遗留清零**：① `loadCustomMap` 还原 `kind` / `detail` / `url` 返回契约（重构时被丢弃，`customLoadResult` 消费方曾拿不到识别类型）；② `remoteServiceImport` 的补偿守卫改名 `recordPublished` 并写明「publish 后、commit 前」的分界语义，确认其为必要补偿而非冗余；③ `styledKmlExport` 清除 `no-useless-assignment` 并去掉两处非空断言，全仓 lint 归零；④ 共享资源空态文案 `public/ShareDate` → `public/ShareData`（中英双语）。
+11. **首轮人工验收缺陷修复**：① 样例失败不再只给通用文案——`Cesium3DTileset.fromUrl` 失败统一带出「样例名 + 地址 + 状态码」（实测 baimo 远端 **403**），并修正其 `rootJsonUrl` 误指本地路径导致贴地采样退化；`normalizeImportError` 兜底串改为拼接错误类型/错误码/资源地址。② 美国摄影测量样例原用 `destination: boundingSphere.center` 把相机放进模型内部（高度掉到 11.62 m 黑屏），改为按包围球半径后退定位，全部样例补 `Math.max(1, …)` 半径下限。③ 本地 city 样例节点名由遗留的「腾讯建筑高度」更正为「镇远古城」。④ 2D↔3D 尺度校正改为以**解析高度**为基准测量与求解，消除 `curH × (targetG / measured)` 乘性反馈造成的 714.96 / 1244.69 高度累积漂移。⑤ 在线服务同地址重复提交按签名去重（进行中复用 Promise、1.5 s 内复用成功结果），修复「成功提示弹两次 + 导入记录两条」。⑥ 在线服务提交前补端点探测（仅 xyz / non-standard-xyz / vector-tile，仅网络层失败才拒绝），修复语法合法但主机不存在时注册出的幽灵节点。⑦ 验收方案 J5 预期修正：导入图层与绘制成果不跨刷新持久化，属既有设计。
+12. **暂存区终审修复**：WMTS Capabilities 取消现在会中止本任务的请求，缓存只保留成功解析文档，失败重试不再复用挂起 Promise；WMS 元数据解析失败明确返回失败并保留现有服务；Cesium 隐藏时注销导入端口并中止未提交任务，迟到 SDK 资源仍被清理。新增 2D/3D 取消、重试与旧图层保留回归。
+
 ### V3.7.33 (2026-12-13) — 双引擎统一符号化与标注系统（含模板库、导出回路、TOC 编辑目标枚举与遗留修复，L2/L3）
 
 > **版本归并说明**：按用户明确指令，本批暂存区全部改动（原内部版本 V3.7.33 / V3.7.34 / V3.7.35 三个分散条目）统一归并为唯一正式版本 **V3.7.33**——HEAD 为 V3.7.32。过程日志保留原文件名与正文，仅作追溯链；正式版本号一律以根 README 为准。发布前终审与整合见 [整合日志](../LLM_record/26-12/2026-12-13/2026-12-13-v3733-staged-review-and-consolidation.md)。

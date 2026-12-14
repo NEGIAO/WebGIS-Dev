@@ -71,6 +71,7 @@
                     role="tab"
                     class="panel-tab"
                     :aria-selected="presentation.tab.value === item.value"
+                    :disabled="item.disabled"
                     :class="{ active: presentation.tab.value === item.value }"
                     @click="presentation.tab.value = item.value"
                 >
@@ -80,7 +81,8 @@
 
             <fieldset :disabled="presentation.busy.value" class="editor-body">
                 <!-- 符号：来源策略单列在外，其余按「面 / 线 / 点」三类语义分组 -->
-                <div v-show="presentation.tab.value === 'symbol'" class="tab-pane">
+                <div v-show="presentation.tab.value === 'symbol'" class="tab-pane" :inert="presentation.capabilities.value?.symbol.support === 'unsupported'">
+                    <p v-if="presentation.capabilities.value?.symbol.support === 'unsupported'" class="hint">{{ t('portrayal.labelsOnly') }}</p>
                     <label v-if="!presentation.featureId.value" class="field">
                         <span>{{ t('portrayal.sourcePolicy') }}</span>
                         <ThemedSelect v-model="presentation.sourcePolicy.value" :options="sourceOptions" :aria-label="t('portrayal.sourcePolicy')" />
@@ -179,7 +181,8 @@
                                 <span>{{ item.name }}</span>
                             </button>
                         </div>
-                        <label class="field"><span>{{ t('portrayal.field') }}</span><ThemedSelect v-if="presentation.fields.value.length" v-model="labelForm.field" :options="fieldOptions" searchable /><input v-else v-model.trim="labelForm.field" type="text" :placeholder="t('portrayal.autoField')" /></label>
+                        <label class="field"><span>{{ t('portrayal.field') }}</span><ThemedSelect v-model="labelForm.field" :options="labelFieldOptions" searchable :aria-label="t('portrayal.field')" /></label>
+                        <p class="hint">{{ t('portrayal.labelFallbackHint') }}</p>
                         <label class="field"><span>{{ t('portrayal.text') }}</span><input v-model="labelForm.text" type="text" maxlength="4096" /></label>
                     </section>
 

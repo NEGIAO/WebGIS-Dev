@@ -7,7 +7,6 @@ import {
 } from '../crs-engine';
 import { parseDbfBuffer } from './dbfParser';
 import { detectGeoJSONProjectionDetailed } from '../crs/crsUtils';
-import { useMessage } from '@common/shell/useMessage';
 import { ShpPartsInput } from './shp/datasets';
 import { decodeMaybeText, detectDbfEncodingHint, inspectShpHeader, toArrayBuffer } from './shp/encoding';
 import { buildProjectionFailureMessage, normalizeFeatureCollection, validateGeoJsonCoordinates } from './shp/geoValidation';
@@ -73,6 +72,8 @@ export async function parseShpPartsToGeoJSON(
     parts: ShpPartsInput,
     options: {
         overrideCrs?: string;
+        /** Recoverable parser diagnostics go to the import owner, never directly to toast. */
+        message?: { warning: (text: string, options?: unknown) => unknown };
         /**
          * 交出「重投影之前」的原始几何与判定结果。
          * 供上层登记源几何快照，用于导入后重设坐标系——变换过就追不回来了。
@@ -92,7 +93,7 @@ export async function parseShpPartsToGeoJSON(
         throw new Error('Shapefile 数据不完整：至少需要 .shp');
     }
 
-    const message = useMessage();
+    const message = options.message || { warning: (_text: string, _options?: unknown) => undefined };
     const shpHeader = inspectShpHeader(shpBuffer);
 
     // 容忍头部文件长度与实际长度存在少量偏差，避免误伤历史数据；仅在偏差较大时提示。
@@ -216,21 +217,13 @@ export async function parseShpPartsToGeoJSON(
 
     if (projection.ambiguous && !options?.overrideCrs) {
         const hintText = projection.hint || '缺少 .prj，且坐标像平面坐标（米），无法自动判定';
-        message.error(`${hintText}。请在导入区「源坐标系」指定带号或 EPSG 后重试。`, {
-            closable: true,
-            duration: 0,
-        });
-        throw createUnsupportedProjectedCrsError(hintText, true);
+        throw createUnsupportedProjectedCrsError(`${hintText}。请在导入区「源坐标系」指定带号或 EPSG 后重试。`, false);
     }
 
     if (projection.prjProvided && !projection.prjResolved) {
-        message.error(buildProjectionFailureMessage(projectionName), {
-            closable: true,
-            duration: 0,
-        });
         throw createUnsupportedProjectedCrsError(
-            projection.prjName || projection.prjError || 'PRJ 解析失败',
-            true,
+            buildProjectionFailureMessage(projectionName),
+            false,
         );
     }
 
@@ -259,27 +252,17 @@ export async function parseShpPartsToGeoJSON(
         }
         const validationError = validateGeoJsonCoordinates(projected, projection.targetCrs);
         if (validationError) {
-            message.error(buildProjectionFailureMessage(projectionName), {
-                closable: true,
-                duration: 0,
-            });
             throw createUnsupportedProjectedCrsError(
                 `${projectionName} / ${validationError}`,
-                true,
+                false,
             );
         }
         return projected;
     } catch (error: any) {
         if (projection.prjProvided) {
-            if (!isUnsupportedProjectedCrsError(error)) {
-                message.error(buildProjectionFailureMessage(projectionName), {
-                    closable: true,
-                    duration: 0,
-                });
-            }
             throw createUnsupportedProjectedCrsError(
                 projection.prjName || projection.prjError || error?.message || '重投影失败',
-                true,
+                false,
             );
         }
         if (isUnsupportedProjectedCrsError(error)) {

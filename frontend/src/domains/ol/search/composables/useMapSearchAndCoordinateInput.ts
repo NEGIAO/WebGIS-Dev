@@ -464,6 +464,8 @@ export function createMapSearchAndCoordinateInputFeature({
                 ...(searchResultStyle || {}),
                 presentation: createRandomTemplatePresentation({
                     sourcePolicy: 'replace',
+                    // 搜索结果图层默认开启标注（性能例外）：名称即检索命中目标，数量少、需要即时可辨。
+                    labelEnabled: true,
                     labelField: '名称',
                 }),
             },

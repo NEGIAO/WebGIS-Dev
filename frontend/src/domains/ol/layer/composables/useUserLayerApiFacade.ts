@@ -27,9 +27,9 @@ export function createUserLayerApiFacadeFeature({
     /**
      * 添加用户数据图层
      */
-    async function addUserDataLayer(payload: any) {
+    async function addUserDataLayer(payload: any, context?: import('@common/data-import/pipeline').ImportContext) {
         const api = await ensureLayerDataImportApi();
-        return api.addUserDataLayer(payload);
+        return api.addUserDataLayer(payload, context);
     }
 
     /**

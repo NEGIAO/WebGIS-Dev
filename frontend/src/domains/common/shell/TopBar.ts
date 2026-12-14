@@ -64,6 +64,7 @@ type EmitsType = (
 // 二、Props
 const propDefine = {
 	isWeatherBoardMode: { type: Boolean, default: false },
+	is3DMode: { type: Boolean, default: false },
 } as const;
 
 export type TopBarProps = ExtractPropTypes<typeof propDefine>;
@@ -150,7 +151,6 @@ export class Instance {
 	public showMagicMenu = ref(false);
 	public menuHostRef = ref<HTMLElement | null>(null);
 	public magicMenuHostRef = ref<HTMLElement | null>(null);
-	public is3DMode = ref(false);
 
 	/** 站点图标地址（本组件在 HomeView 懒加载链路中，79.5KB webp 不影响登录页首屏） */
 	public faviconUrl = `${ASSET_BASE_URL.endsWith('/') ? ASSET_BASE_URL : `${ASSET_BASE_URL}/`}images/icon.webp`;
@@ -181,6 +181,10 @@ export class Instance {
 
 	get isWeatherBoardMode() {
 		return this.props.isWeatherBoardMode;
+	}
+
+	get is3DMode() {
+		return this.props.is3DMode;
 	}
 
 	/** 快捷地点列表（label 随语言切换） */
@@ -243,10 +247,9 @@ export class Instance {
 	};
 
 	public handleToggle3D = () => {
-		this.is3DMode.value = !this.is3DMode.value;
 		this.ctx.emit('activate-feature', {
 			key: '3d',
-			label: this.is3DMode.value ? this.t('topbar.view3d') : this.t('topbar.view2d'),
+			label: this.is3DMode ? this.t('topbar.view3d') : this.t('topbar.view2d'),
 		});
 		this.ctx.emit('toggle-3d');
 	};

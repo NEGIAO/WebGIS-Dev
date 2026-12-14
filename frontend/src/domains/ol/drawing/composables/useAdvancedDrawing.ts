@@ -154,8 +154,9 @@ export function createAdvancedDrawingFeature({
                 strokeWidth: nextParams.strokeWidth,
                 ...(type === 'Point' ? { pointRadius: nextParams.radius, iconSize: Math.min(256, nextParams.radius * 2) } : {}),
                 lineDash: nextParams.strokeDashType === 'dashed' ? 'dash' : 'solid',
+                label: { field: '' },
             }, 'draw')
-            : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: true, labelField: 'name' });
+            : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: false, labelField: '' });
 
         setDrawingFeatureMetadata(feature, type, nextParams);
         if (type === 'Arrow' || type === 'WindArrow' || type === 'BattleArrow') {

@@ -6,15 +6,16 @@
  * 2. 优化并发槽位释放，解决国外底图加载导致的“卡死”问题
  */
 import { watch } from 'vue';
+import { executeImport, type ImportContext } from '@common/data-import/pipeline';
+import { importRemoteService } from '@common/basemap/remoteServiceImport';
 import { abortTileSourceRequests, buildRequestProxyUrl, looksLikeVectorTileUrl } from '@ol/tile-source/index';
-import { createBasemapLayerFromSource, isVectorTileLayer, buildRasterBasemapSource } from '@ol/basemap/composables/basemapLayerFactory';
 import { ensureWmsServiceInfo, queryCandidateAtPoint } from '@common/basemap/wmsService';
 import { composeIdentifyHeading } from '@common/basemap/identifyPresentation';
 import { getQuerySource } from '@common/data-protocol/querySource';
 import { detectTileYScheme, ensureWmtsServiceInfo } from '@common/basemap/xyzWmtsCapabilities';
 import {
-    registerRemoteService,
     useRemoteServices,
+    commitRemoteServiceRecord,
     renderOrderedIds,
 } from '@common/basemap/remoteServices';
 import { useCompassStore } from '@common/compass/stores/useCompassStore';
@@ -87,6 +88,7 @@ export interface OgcServiceOptions {
 }
 
 export interface LoadCustomMapPayload {
+    url?: string;
     wmsLayers?: string;
     customMapStyleUrl?: string;
     ogcOptions?: OgcServiceOptions;
@@ -112,6 +114,11 @@ export interface LayerOrderUpdatePayload {
     opacity?: number;
 }
 
+/** 同一在线服务地址的重复提交在此窗口内视为同一次加载（见 loadCustomMap）。 */
+const CUSTOM_LOAD_DEDUPE_MS = 1500;
+/** 在线服务端点探测超时；超时按「可达」处理，避免误杀慢速服务。 */
+const SERVICE_PROBE_TIMEOUT_MS = 5000;
+
 export function createLayerControlHandlers({
     selectedLayerRef,
     customMapUrlRef,
@@ -120,7 +127,6 @@ export function createLayerControlHandlers({
     layerInstances,
     refreshLayersState,
     createAutoTileSourceFromUrl,
-    message,
     mapInstanceRef,
     emitBaseLayersChange,
     /** 在线服务点查命中回调：({ title, attributes }) → HomeView 属性信息面板 */
@@ -144,6 +150,9 @@ export function createLayerControlHandlers({
     let arcgisIdentifyInfo: any = null; // 自定义底图流程的可查询服务（兼容保留）
     let identifyClickKey: any = null; // singleclick 监听句柄
     const remoteStore = useRemoteServices();
+    // 在线服务加载去重状态：进行中的任务与近期成功结果（见 loadCustomMap）
+    let inFlightCustomLoad: { key: string; promise: Promise<any> } | null = null;
+    const recentCustomLoads = new Map<string, { at: number; result: any }>();
 
     /**
      * 收集可查询候选：自定义底图服务 + 注册表中可见且开放 Query 的全部服务。
@@ -306,47 +315,9 @@ export function createLayerControlHandlers({
         return true;
     }
 
-    // Resolve layer visibility, opacity, and zIndex for replacement.
-    function resolveLayerPresentation(layerId: any, fallbackLayer: any) {
-        const list = layerListRef?.value;
-        const item = Array.isArray(list) ? list.find((entry) => entry.id === layerId) : null;
-
-        const visible =
-            fallbackLayer?.getVisible?.() ??
-            (typeof item?.visible === 'boolean' ? item.visible : true);
-        const opacity =
-            fallbackLayer?.getOpacity?.() ??
-            (typeof item?.opacity === 'number' ? item.opacity : 1);
-        const zIndex =
-            fallbackLayer?.getZIndex?.() ??
-            (item && Array.isArray(list) ? list.length - list.indexOf(item) : 0);
-
-        return { visible, opacity, zIndex };
-    }
-
-    // Swap the layer instance in map and cache when type changes.
-    function replaceLayerInstance(layerId: any, nextLayer: any) {
-        if (!layerId || !nextLayer) return;
-        const map = mapInstanceRef?.value;
-        const currentLayer = layerInstances?.[layerId];
-
-        if (map && currentLayer) {
-            map.removeLayer(currentLayer);
-        }
-
-        if (map) {
-            map.addLayer(nextLayer);
-        }
-
-        if (layerInstances) {
-            layerInstances[layerId] = nextLayer;
-        }
-    }
-
     /**
      * 应用底图选择
-     */
-    function applyBasemapSelection(layerId: any) {
+     */    function applyBasemapSelection(layerId: any) {
         const normalizedLayerId = String(layerId || '').trim();
         if (!normalizedLayerId || !selectedLayerRef) return;
 
@@ -368,16 +339,104 @@ export function createLayerControlHandlers({
      * @param {{ wmsLayers?: string }} [payload] WMS 可指定图层名（LAYERS）
      */
     async function loadCustomMap(payload: LoadCustomMapPayload = {}) {
-        const normalizedUrl = String(customMapUrlRef?.value || '').trim();
-        if (!normalizedUrl) {
-            const emptyMessage = '自定义图源 URL 为空';
-            message?.warning?.(emptyMessage);
-            return {
-                success: false,
-                message: emptyMessage,
-                layerId: 'custom',
-            };
+        const requestedUrl = String(payload.url ?? customMapUrlRef?.value ?? '').trim();
+        /**
+         * 同一地址的重复提交必须收敛为一次任务。
+         *
+         * 背景：面板「加载」按钮与回车、以及面板事件经底图监听回流，都可能在同一地址上
+         * 触发两次 loadCustomMap，表现为「成功提示弹两次 + 最近导入记录两条一样」。
+         * 这里以「地址 + 样式地址 + 图层名」为签名去重：
+         *  - 进行中：直接复用同一个 Promise，不产生第二个任务；
+         *  - 刚成功（1.5s 内）：直接复用结果，服务已注册，重跑只会制造噪音。
+         * 失败不缓存，用户可立即重试。
+         */
+        const dedupeKey = [
+            requestedUrl,
+            String(payload.customMapStyleUrl ?? customMapStyleUrlRef?.value ?? '').trim(),
+            String(payload.wmsLayers ?? ''),
+        ].join('|');
+        if (inFlightCustomLoad?.key === dedupeKey) return inFlightCustomLoad.promise;
+        const cached = recentCustomLoads.get(dedupeKey);
+        if (cached && Date.now() - cached.at < CUSTOM_LOAD_DEDUPE_MS) return cached.result;
+
+        const task = (async () => {
+            // 探测结果只存在于任务作用域内；用对象持有以便在闭包外读取（避免 let 收窄误判）。
+            const loaded: { value: { kind?: string; detail?: string; url?: string } | null } = { value: null };
+            const result = await executeImport({ sceneId: 'ol-main', engine: 'ol',
+                source: { kind: 'remote-service', name: requestedUrl },
+                displayName: '在线服务导入' }, async (context) => {
+                    loaded.value = await loadCustomMapInternal(payload, context);
+                });
+            if (result.success) {
+                if (payload.url !== undefined && customMapUrlRef) customMapUrlRef.value = payload.url.trim();
+                if (payload.customMapStyleUrl !== undefined && customMapStyleUrlRef) customMapStyleUrlRef.value = payload.customMapStyleUrl.trim();
+                const latest = remoteStore.records.value.find((record) => record.url === String(payload.url ?? customMapUrlRef?.value ?? '').trim());
+                if (latest) commitRemoteServiceRecord(latest);
+            }
+            // 保持重构前的返回契约：kind / detail / url 供调用方（customLoadResult）按识别类型做差异化处理。
+            return { success: result.success, message: result.diagnostics.find((item) => item.severity === 'error')?.message || '在线服务已加载',
+                layerId: 'custom', kind: loaded.value?.kind, detail: loaded.value?.detail,
+                url: loaded.value?.url || requestedUrl, result };
+        })();
+
+        inFlightCustomLoad = { key: dedupeKey, promise: task };
+        try {
+            const value = await task;
+            if (value?.success) recentCustomLoads.set(dedupeKey, { at: Date.now(), result: value });
+            return value;
+        } finally {
+            if (inFlightCustomLoad?.promise === task) inFlightCustomLoad = null;
+            const cutoff = Date.now() - CUSTOM_LOAD_DEDUPE_MS;
+            for (const [key, entry] of recentCustomLoads) if (entry.at < cutoff) recentCustomLoads.delete(key);
         }
+    }
+
+    /**
+     * 提交前确认在线服务端点真实可达。
+     *
+     * 背景：`createAutoTileSourceFromUrl` 只做**格式**识别——一个语法合法但主机不存在
+     * 的 XYZ 模板会被判为有效服务并注册进 TOC，形成「坏节点 + 旧服务仍在」的幽灵条目。
+     * WMS/WMTS 有 capabilities 请求兜底，XYZ/MVT 没有，故在此补一次瓦片探测。
+     *
+     * 判据刻意宽松：**只有网络层失败才拒绝**（DNS 不存在、连接被拒、TLS 失败）。
+     * 任何 HTTP 响应都视为端点可达——层级越界、权限限制都可能返回 404/403，
+     * 不足以证明服务不可用；超时同样放行（慢速 CDN 不应被误杀）。
+     */
+    async function assertServiceEndpointReachable(detected: any, normalizedUrl: string, context: ImportContext) {
+        const kind = String(detected?.kind || '');
+        if (!['xyz', 'non-standard-xyz', 'vector-tile'].includes(kind)) return;
+        let tileUrl: string;
+        try {
+            tileUrl = String(detected?.source?.getTileUrlFunction?.()?.([1, 0, 0], 1, 'EPSG:3857') || '');
+        } catch {
+            tileUrl = '';
+        }
+        if (!tileUrl) return;
+        context.assertCurrent();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), SERVICE_PROBE_TIMEOUT_MS);
+        try {
+            await fetch(tileUrl, { method: 'GET', signal: controller.signal, cache: 'no-store' });
+        } catch (error: any) {
+            // 自设超时：慢但可能有效，放行并留痕
+            if (error?.name === 'AbortError') {
+                console.warn('[RSVC] 端点探测超时，按可达处理:', tileUrl);
+                return;
+            }
+            throw Object.assign(
+                new Error(`服务地址不可达：${normalizedUrl}（${String(error?.message || error)}）`),
+                { code: 'ENDPOINT_UNREACHABLE' },
+            );
+        } finally {
+            clearTimeout(timer);
+        }
+        context.assertCurrent();
+    }
+
+    /** URL探测与准备失败保持向上抛出，旧服务由stage事务保留。 */
+    async function loadCustomMapInternal(payload: LoadCustomMapPayload, context: ImportContext) {
+        const normalizedUrl = String(payload.url ?? customMapUrlRef?.value ?? '').trim();
+        if (!normalizedUrl) throw Object.assign(new Error('自定义图源 URL 为空'), { code: 'SOURCE_REQUIRED' });
 
         const preferredWmsLayers = String(payload?.wmsLayers || '').trim();
         const ogcOptions = payload?.ogcOptions || {};
@@ -385,14 +444,7 @@ export function createLayerControlHandlers({
         const styleUrl = String(
             payload?.customMapStyleUrl ?? customMapStyleUrlRef?.value ?? '',
         ).trim();
-        console.warn('[RSVC] loadCustomMap url=', normalizedUrl, '| wmsLayers=', preferredWmsLayers || '(空=默认全量)', '| styleUrl=', styleUrl || '(空)');
 
-        try {
-            /**
-             * 【关键改动 3】：清理 custom 图层的残留请求
-             * 防止用户连续快速点击“加载”按钮导致请求堆积[cite: 2]
-             */
-            stopLayerNetworkRequests('custom');
 
             const detected = await createAutoTileSourceFromUrl(normalizedUrl, {
                 preferredLayers: preferredWmsLayers || undefined,
@@ -408,9 +460,10 @@ export function createLayerControlHandlers({
                     return kind === 'xyz' || kind === 'wms' || kind === 'wmts' ? kind : undefined;
                 })(),
             });
-            const customLayer = layerInstances?.custom;
-            const layerState = resolveLayerPresentation('custom', customLayer);
 
+            context.defer(() => detected.source?.dispose?.());
+            context.assertCurrent();
+            await assertServiceEndpointReachable(detected, normalizedUrl, context);
             const kindTextMap: Record<string, string> = {
                 xyz: '标准XYZ',
                 'non-standard-xyz': '非标准XYZ',
@@ -421,7 +474,7 @@ export function createLayerControlHandlers({
 
             const kindText = kindTextMap[detected.kind] || detected.kind || '未知图源';
             const successMessage = `自动识别图源: ${kindText}（${detected.detail}）`;
-            message?.success?.(successMessage);
+            context.message.info(successMessage);
 
             const isVectorTile = detected.kind === 'vector-tile';
 
@@ -440,7 +493,7 @@ export function createLayerControlHandlers({
                         sublayers = [...names].map((n) => ({ name: n, title: n, label: n }));
                     } catch { /* 子层枚举失败时按无子层注册 */ }
                 }
-                registerRemoteService({
+                await importRemoteService({
                     kind: 'vector-tile',
                     url: normalizedUrl,
                     endpoint: normalizedUrl,
@@ -451,28 +504,12 @@ export function createLayerControlHandlers({
                     sublayers,
                     styleUrl,
                     queryable: false,
-                });
-                message?.info?.('已同步至图层面板「在线服务」分组', { duration: 2500 });
+                }, { engine: 'ol', context });
+                context.message.info('已同步至图层面板「在线服务」分组', { duration: 2500 });
                 retireCustomBasemapInstance();
-            } else {
-                // 栅格图源不需要样式：清空持久化样式 URL，避免下次刷新恢复或切换时把旧 MVT 样式
-                // 错误地套用到栅格源（loadCustomMap 的 styleUrl 回退读的就是这个 ref）。
-                if (customMapStyleUrlRef) customMapStyleUrlRef.value = '';
-                if (customLayer && !isVectorTileLayer(customLayer) && customLayer.setSource) {
-                    customLayer.setSource(buildRasterBasemapSource(detected.source));
-                } else {
-                    const nextLayer = createBasemapLayerFromSource(detected.source, layerState);
-                    replaceLayerInstance('custom', nextLayer);
-                }
+            } else if (!['wms', 'wmts', 'xyz', 'non-standard-xyz'].includes(detected.kind)) {
+                throw Object.assign(new Error('此地址不支持作为受管理在线服务'), { code: 'UNSUPPORTED_SOURCE' });
             }
-
-            const target = layerListRef?.value?.find((item: any) => item.id === 'custom');
-            if (target) {
-                target.visible = true;
-                refreshLayersState?.();
-            }
-
-            emitBaseLayersChange?.();
 
             // 小范围服务：自动缩放到数据范围（元数据已缓存，此处近乎零开销）
             /**
@@ -490,14 +527,16 @@ export function createLayerControlHandlers({
 
             if (detected.kind === 'wms') {
                 const svcInfo = await ensureWmsServiceInfo(normalizedUrl);
+                if (!svcInfo) throw Object.assign(new Error('无法读取 WMS 服务信息；请检查地址、网络或跨域设置后重试'), { code: 'SERVICE_METADATA_FAILED' });
+                context.assertCurrent();
                 // 常驻绑定点击监听：候选集合动态收集（注册表中任何可见+可查询服务都参与命中）
-                bindArcgisIdentify(svcInfo || null);
+                bindArcgisIdentify(svcInfo);
                 // 注册到「在线服务」注册表（TOC 统一管理；同 url+同图层去重更新）
                 if (svcInfo?.arcgis || svcInfo?.source === 'capabilities' || svcInfo?.source === 'query') {
                     const matchedOption = svcInfo.layerOptions?.find(
                         (option) => option.name === preferredWmsLayers,
                     );
-                    registerRemoteService({
+                    await importRemoteService({
                         kind: svcInfo.arcgis ? 'arcgis' : 'wms',
                         url: normalizedUrl,
                         endpoint: svcInfo.endpoint || normalizedUrl,
@@ -523,13 +562,14 @@ export function createLayerControlHandlers({
                         featureCount: 10,
                         geographicBbox: svcInfo.geographicBbox as [number, number, number, number],
                         queryable: svcInfo.arcgis ? svcInfo.queryable === true : Boolean(svcInfo.infoFormat),
-                    });
-                    message?.info?.('已同步至图层面板「在线服务」分组', { duration: 2500 });
+                    }, { engine: 'ol', context });
+                    context.message.info('已同步至图层面板「在线服务」分组', { duration: 2500 });
                     retireCustomBasemapInstance();
                 }
-                const fitted = await fitViewToServiceExtent(normalizedUrl);
+                let fitted = false;
+                try { fitted = await fitViewToServiceExtent(normalizedUrl); } catch (error) { context.warning(error); }
                 if (fitted) {
-                    message?.info?.('已定位到图层数据范围', { duration: 2500 });
+                    context.message.info('已定位到图层数据范围', { duration: 2500 });
                 }
             } else if (detected.kind === 'wmts') {
                 disableArcgisIdentify();
@@ -539,7 +579,7 @@ export function createLayerControlHandlers({
                         (option: any) => option.name === preferredWmsLayers,
                     ) || svcInfo.layerOptions[0];
                     const selectedLayer = matchedOption.name;
-                    registerRemoteService({
+                    await importRemoteService({
                         kind: 'wmts',
                         url: normalizedUrl,
                         endpoint: svcInfo.endpoint,
@@ -555,13 +595,13 @@ export function createLayerControlHandlers({
                         version: ogcOptions.version || svcInfo.version,
                         srs: ogcOptions.crs || matchedOption?.srs || svcInfo.srs,
                         queryable: false,
-                    });
-                    message?.info?.('已同步至图层面板「在线服务」分组', { duration: 2500 });
+                    }, { engine: 'ol', context });
+                    context.message.info('已同步至图层面板「在线服务」分组', { duration: 2500 });
                     retireCustomBasemapInstance();
                 } else {
-                    message?.warning('该 WMTS 服务未解析到可用图层，或缺少 WebMercator 系标准矩阵集');
+                    throw Object.assign(new Error('该 WMTS 服务未解析到可用图层，或缺少标准矩阵集'), { code: 'NO_LAYERS' });
                 }
-            } else if (detected.kind === 'xyz') {
+            } else if (detected.kind === 'xyz' || detected.kind === 'non-standard-xyz') {
                 // 标准 XYZ 模板：注册进「在线服务」分组（行序自动判定，tms 需手动改 yScheme）
                 disableArcgisIdentify();
                 let title = normalizedUrl;
@@ -571,7 +611,7 @@ export function createLayerControlHandlers({
                 } catch {
                     /* URL 解析失败时退回原始地址 */
                 }
-                registerRemoteService({
+                await importRemoteService({
                     kind: 'xyz',
                     url: normalizedUrl,
                     endpoint: normalizedUrl,
@@ -583,14 +623,16 @@ export function createLayerControlHandlers({
                     layersParam: '',
                     yScheme: ogcOptions.yScheme || detectTileYScheme(normalizedUrl),
                     queryable: false,
-                });
-                message?.info?.('已同步至图层面板「在线服务」分组', { duration: 2500 });
+                }, { engine: 'ol', context });
+                context.message.info('已同步至图层面板「在线服务」分组', { duration: 2500 });
                 retireCustomBasemapInstance();
             } else {
-                // 非标准 XYZ / 矢量切片等：仍走原 custom 底图通道（渲染逻辑依赖底图工厂）
+                // 未识别图源：custom 底图回退通道已移除，统一由下方判定拒绝并给出可见失败。
                 disableArcgisIdentify();
             }
 
+            detected.source?.dispose?.();
+            if (!['xyz', 'non-standard-xyz', 'wms', 'wmts', 'vector-tile'].includes(detected.kind)) throw Object.assign(new Error('此地址未解析为受管理的在线服务'), { code: 'UNSUPPORTED_SOURCE' });
             return {
                 success: true,
                 message: successMessage,
@@ -599,18 +641,6 @@ export function createLayerControlHandlers({
                 detail: detected.detail,
                 url: normalizedUrl,
             };
-        } catch (error) {
-            const errorMessage =
-                error instanceof Error ? error.message : String(error || 'URL格式错误或无法解析');
-            const failedMessage = `加载自定义图源失败: ${errorMessage}`;
-            message?.error?.(failedMessage);
-            return {
-                success: false,
-                message: failedMessage,
-                layerId: 'custom',
-                url: normalizedUrl,
-            };
-        }
     }
 
     /**
@@ -626,26 +656,12 @@ export function createLayerControlHandlers({
             payload.source === 'custom-url' || payload.source === 'catalog';
 
         if (isCustomUrlSelection && customMapUrlRef) {
-            customMapUrlRef.value = normalizedCustomUrl;
-            // 仅当载荷显式携带样式 URL 字段时才覆盖 ref；未携带时保留已持久化/已加载的样式
-            if (customMapStyleUrlRef && payload.customMapStyleUrl !== undefined) {
-                customMapStyleUrlRef.value = normalizedStyleUrl;
-            }
-            if (customMapUrlRef.value) {
-                // 未显式携带样式字段时传 undefined，让 loadCustomMap 回退到 ref/localStorage 的持久化样式
-                customLoadResult = await loadCustomMap({
-                    wmsLayers: payload.wmsLayers,
-                    ogcOptions: payload.ogcOptions,
-                    customMapStyleUrl:
-                        payload.customMapStyleUrl !== undefined ? normalizedStyleUrl : undefined,
-                });
-            } else {
-                customLoadResult = {
-                    success: false,
-                    message: '自定义图源 URL 为空',
-                    layerId: 'custom',
-                };
-            }
+            customLoadResult = await loadCustomMap({
+                url: normalizedCustomUrl,
+                wmsLayers: payload.wmsLayers,
+                ogcOptions: payload.ogcOptions,
+                customMapStyleUrl: payload.customMapStyleUrl !== undefined ? normalizedStyleUrl : undefined,
+            });
 
             if (customLoadResult?.success === false) {
                 return {

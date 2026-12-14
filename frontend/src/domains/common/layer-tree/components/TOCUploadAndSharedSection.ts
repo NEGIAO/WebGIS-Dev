@@ -8,6 +8,7 @@ import { AlertTriangle, FolderOpen, Info, Loader2, Share2, Upload } from '@lucid
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { useGisLoader } from '@common/data-import/useGisLoader';
+import { useImportActivity } from '@common/data-import/useImportActivity';
 import { useGisDropZone } from '@common/data-import/useGisDropZone';
 import { BASIC_CRS_PRESETS, listCgcs2000Presets, listUtmPresets } from '@common/data-import/crs/crsPresets';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
@@ -43,6 +44,7 @@ export default defineComponent({
 });
 
 export class Instance {
+    public importActivity = useImportActivity();
 	public readonly MAX_FILE_SIZE_MB = MAX_FILE_SIZE_MB;
 
 	public emit!: SetupContext<EmitsType>['emit'];

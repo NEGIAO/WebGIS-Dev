@@ -296,14 +296,12 @@
                         >
                             <img
                                 :src="feature.previewKey === 'georef' ? georefPreviewUrl : previewUrl"
-                                :srcset="feature.previewKey === 'georef' ? undefined : previewSrcset"
-                                :sizes="feature.previewKey === 'georef' ? undefined : '(max-width: 794px) 68vw, 540px'"
                                 :alt="feature.title"
                                 class="feature-hero-preview__img"
                                 :loading="feature.previewKey === 'georef' ? 'lazy' : undefined"
                                 decoding="async"
-                                :width="feature.previewKey === 'georef' ? 1024 : 540"
-                                :height="feature.previewKey === 'georef' ? 593 : 313"
+                                width="540"
+                                height="313"
                                 draggable="false"
                             />
                         </div>

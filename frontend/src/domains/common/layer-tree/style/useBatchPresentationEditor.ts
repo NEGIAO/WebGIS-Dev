@@ -1,6 +1,7 @@
 /** 多选表达编排：逐owner事务、明确混合值，只把用户修改字段写入所有选中目标。 */
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 import { CESIUM_NODE_PREFIX } from '@common/layer-tree/protocol';
+import { useMapEngineAdapter } from '@common/map-adapter';
 import {
     findPresentationTarget, getPresentation, updatePresentation,
     type ApplyResult, type PresentationSnapshot, type TargetRef,
@@ -12,10 +13,10 @@ interface BatchEntry { id: string; target: TargetRef; snapshot: PresentationSnap
 export interface MixedPresentationField { path: string; group: 'symbol' | 'label'; key: string }
 
 /** 只接受已注册的具体图层；树分组等无绑定 id 自然被 findTarget 拒绝。 */
-function addressFor(id: string): TargetRef | null {
+function addressFor(id: string, activeEngine: string): TargetRef | null {
     return id.startsWith(CESIUM_NODE_PREFIX)
         ? findPresentationTarget(id.slice(CESIUM_NODE_PREFIX.length), 'cesium')
-        : findPresentationTarget(id, 'openlayers');
+        : findPresentationTarget(id, id.startsWith('rsvc:') && activeEngine === 'cesium' ? 'cesium' : 'openlayers');
 }
 
 /** 为多选图层提供独立批量状态；成功与失败逐项公开，不假称跨引擎原子事务。 */
@@ -25,6 +26,7 @@ export function useBatchPresentationEditor(
     selectedId: Ref<string>,
     selectedIds: Ref<string[]>,
 ) {
+    const { activeEngineType } = useMapEngineAdapter();
     const enabled = ref(false);
     const entries = ref<BatchEntry[]>([]);
     const forcedFields = ref<string[]>([]);
@@ -35,7 +37,7 @@ export function useBatchPresentationEditor(
     /** 使用快照副本作为并发校验基线，外部更新不会悄悄替换用户编辑版本。 */
     function readEntries(): BatchEntry[] {
         return [...new Set(selectedIds.value)].flatMap((id) => {
-            const target = addressFor(id); const snapshot = target ? getPresentation(target) : null;
+            const target = addressFor(id, activeEngineType.value); const snapshot = target ? getPresentation(target) : null;
             return target && snapshot ? [{ id, target, snapshot }] : [];
         });
     }

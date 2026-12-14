@@ -94,7 +94,7 @@ export function createDrawHandleRegistry({
     const geometryLabels = new WeakMap<DrawHandle, CesiumLabelEntry[]>();
     const measurementLabels = new WeakMap<DrawHandle, Array<{ entity: any; spec: LabelSpec }>>();
     let defaultPresentation = createStyleDocument({ fillColor: styleParams.fillColor, fillOpacity: styleParams.fillOpacity,
-        strokeColor: styleParams.outlineColor, strokeWidth: styleParams.outlineWidth, sourcePolicy: 'replace', label: { enabled: true } }, 'draw');
+        strokeColor: styleParams.outlineColor, strokeWidth: styleParams.outlineWidth, sourcePolicy: 'replace', label: { enabled: false, field: '' } }, 'draw');
 
     /** 顶点编辑会话：{ id, handle, markers, handler, positions, dragging } */
     let editSession: any = null;
@@ -132,11 +132,13 @@ export function createDrawHandleRegistry({
             opacity: 1,
             presentation: hasExplicitStyleIntent(styleParams)
                 ? (isMeasure
-                    ? mergePresentation(createStyleDocument(undefined, 'measure'), { ...defaultPresentation, preset: { id: 'measure', version: 1, mode: 'follow' } })
+                    ? mergePresentation(createStyleDocument(undefined, 'measure'), { ...defaultPresentation, label: { enabled: true }, preset: { id: 'measure', version: 1, mode: 'follow' } })
                     : createStyleDocument(defaultPresentation))
-                : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: true, labelField: isMeasure ? 'measureText' : 'name' }),
+                : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: isMeasure, labelField: isMeasure ? 'measureText' : '' }),
             scopedStyle: { ...styleParams },
         };
+        // labelVisible 与文档同步，避免 TOC 显示与实际渲染不一致。
+        handle.labelVisible = resolvePresentation(handle.presentation!).label.enabled;
         try {
             const resolvedStyle = resolvePresentation(handle.presentation!);
             const initialStyle = { ...styleParams, fillColor: resolvedStyle.symbol.fillColor, fillOpacity: resolvedStyle.symbol.fillOpacity,
@@ -312,6 +314,7 @@ export function createDrawHandleRegistry({
         if (handle.drawType !== 'MeasureHeight' && handle.drawType !== 'MeasureAzimuth') {
             const result = applyCesiumEntityPresentation(C, viewer.entities, document, {
                 scope: handle, entities: handle.entities, geometryLabels: !String(handle.drawType).startsWith('Measure'), polygonOutlines: false,
+                layerName: cesiumLayersStore.getRecord?.(handle.id)?.name || handle.name,
             });
             // 面的边界折线是同一结果的辅助实体，只在主业务图形生成一条属性注记。
             geometryLabels.set(handle, result.labels.filter(({ entity }) => {
@@ -686,7 +689,7 @@ export function createDrawHandleRegistry({
     function exportSnapshot(id: string): unknown {
         const handle = registry.get(id); const C = getC();
         if (!handle || !C) return undefined;
-        return { schemaVersion: 1, payload: encodeDrawPayload(C, handle.payload), name: handle.name,
+        return { schemaVersion: 1, payload: encodeDrawPayload(C, handle.payload), name: cesiumLayersStore.getRecord?.(id)?.name || handle.name,
             entityIds: handle.entities.map((entity) => entity.id),
             presentation: handle.presentation, visible: handle.visible !== false,
             labelVisible: handle.labelVisible !== false, opacity: handle.opacity ?? 1 };

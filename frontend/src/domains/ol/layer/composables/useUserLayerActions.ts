@@ -328,6 +328,7 @@ export function useUserLayerActions({
 
         const removed = userDataLayers[idx];
         removed._disposePresentation?.();
+        removed._disposeImportResources?.();
         const layersToRemove = new Set(
             [removed.layer, removed.labelLayer, ...findMapLayersByManagedId(id)].filter(Boolean),
         );

@@ -1,3 +1,4 @@
+import { importRemoteService } from '@common/basemap/remoteServiceImport';
 import { computed, ref, watch } from 'vue';
 import { createArcgisIdentify } from './arcgisIdentify';
 import { createCustomIonLayerManager } from './customIonLayer';
@@ -10,7 +11,7 @@ import {
     looksLikeWmsSourceUrl,
     ensureWmsServiceInfo,
 } from '@common/basemap/wmsService';
-import { registerRemoteService, isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
+import { isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
 import { createCesiumRemoteServiceAdapter } from '../../services/cesiumRemoteServiceAdapter';
 import { setCapabilitiesProxyBuilder } from '@common/basemap/capabilitiesProxy';
 import { tileProxyUrl } from '@/config/publicRuntime';
@@ -419,17 +420,7 @@ export function useCesiumLayers({
                 message.error('数据导入模块未就绪，无法加载 GLB', { closable: true });
                 return;
             }
-            message.info('正在加载远程 GLB…', { duration: 3000 });
-            void dataImport.loadRemoteGlb(normalized).catch((error: any) => {
-                console.error('[RemoteService] 远程 GLB 加载失败:', error);
-                const msg = String(error?.message || error);
-                message.error(
-                    msg.includes('CORS') || msg.includes('Failed to fetch') || msg.includes('NetworkError')
-                        ? '远程 GLB 加载失败：可能是跨域(CORS)或网络限制，请换可直连地址'
-                        : `远程 GLB 加载失败: ${msg}`,
-                    { closable: true },
-                );
-            });
+            void dataImport.loadRemoteGlb(normalized);
             return;
         }
         void loadCustomUrl3DTiles(type, normalized);
@@ -519,8 +510,7 @@ export function useCesiumLayers({
             }
 
             const selectedLayer = updateCustomWmsLayerSelection(normalizedUrl, wmsLayer, info);
-            const activeLayers =
-                selectedLayer || (info.arcgis ? '全部可见图层' : info.layers);
+
 
             customXyzBasemapUrl.value = normalizedUrl;
             if (activeBasemap.value === CUSTOM_XYZ_BASEMAP_ID) {
@@ -538,7 +528,7 @@ export function useCesiumLayers({
             }
 
             const rsvcSelected = selectedLayer || '';
-            registerRemoteService({
+            await importRemoteService({
                 kind: info.arcgis ? 'arcgis' : 'wms',
                 url: normalizedUrl,
                 endpoint: info.endpoint || normalizedUrl,
@@ -562,8 +552,7 @@ export function useCesiumLayers({
                 srs: info.srs,
                 geographicBbox: info.geographicBbox as [number, number, number, number],
                 queryable: info.queryable === true,
-            });
-            message.success(`已切换到自定义 WMS 图源（图层 ${activeLayers}）`);
+            }, { engine: 'cesium' });
             return;
         }
 

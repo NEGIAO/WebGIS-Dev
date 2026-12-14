@@ -96,6 +96,7 @@ export function createNonGeorefTiffLayerFactory({
         packet = null,
         /** 传入 File 对象时，大文件走 Worker 解码路径 */
         file = null,
+        importContext,
     }: Record<string, any>) {
         if (!mapInstance.value) return null;
 
@@ -227,6 +228,7 @@ export function createNonGeorefTiffLayerFactory({
             throw new Error('无法生成影像预览 Blob');
         }
         const pngUrl = URL.createObjectURL(pngBlob);
+        importContext?.defer(() => URL.revokeObjectURL(pngUrl));
 
         const view = mapInstance.value.getView();
         const layerProjection = projection || view.getProjection();
@@ -265,7 +267,11 @@ export function createNonGeorefTiffLayerFactory({
             properties: { name },
         });
 
-        mapInstance.value.addLayer(layer);
+        const ownerMap = mapInstance.value;
+        importContext?.defer(() => { ownerMap?.removeLayer(layer); layer.dispose?.(); });
+        importContext?.assertCurrent();
+        try {
+        ownerMap.addLayer(layer);
         const rasterSampler = createExtentRasterSampler({
             bands,
             width,
@@ -289,6 +295,7 @@ export function createNonGeorefTiffLayerFactory({
             },
         });
         const id = addManagedLayerRecord({
+            disposeResources: () => { URL.revokeObjectURL(pngUrl); layer.getSource()?.dispose?.(); },
             name,
             type,
             sourceType,
@@ -321,6 +328,7 @@ export function createNonGeorefTiffLayerFactory({
             layer,
         });
 
+        try {
         if (fitView) {
             const fitExtent = projectExtentToMapView(extent, layerProjection) || extent;
             mapInstance.value.getView().fit(fitExtent, {
@@ -333,7 +341,14 @@ export function createNonGeorefTiffLayerFactory({
         if (alertMessage) {
             message.warning(alertMessage, { duration: 5200 });
         }
+        } catch (viewError) { if (importContext) importContext.warning(viewError); else message.warning('图层已加载，视图定位失败'); }
         return id;
+        } catch (error) {
+            ownerMap?.removeLayer(layer);
+            layer.dispose?.();
+            URL.revokeObjectURL(pngUrl);
+            throw error;
+        }
     }
     return { createNonGeorefTiffLayer };
 }

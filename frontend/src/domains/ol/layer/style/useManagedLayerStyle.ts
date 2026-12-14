@@ -149,7 +149,7 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
     /** 只为当前视口候选分配预算，避免视口外要素消耗全部标签名额。 */
     function visibleCandidateIds(item: any, maximum: number): Set<string> | null {
         const map = item._portrayalMap;
-        const source = item.layer?.getSource?.();
+        const source = item._labelAnchorSource || item.layer?.getSource?.();
         if (!source || maximum <= 0) return new Set();
         const view = map?.getView?.();
         const key = `${view?.getRevision?.()}:${source.getRevision?.()}:${maximum}`;
@@ -169,24 +169,24 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
         // 明确关闭且无规则/要素开启时无需在每帧逐对象解析文字。
         if (document.label.enabled === false && !mayHaveVisibleLabels(document)) return () => undefined;
         const cache = new Map<string, Style>();
-        const nativeCache = new WeakMap<object, { revision: number; style: Style }>();
+        const nativeCache = new WeakMap<object, { revision: number; text: string; style: Style }>();
         return (feature: any, resolution = 0) => {
-            if (item.autoLabel === false || item.visible === false) return undefined;
+            if (item.visible === false) return undefined;
             const { resolved, styles } = resolveFeature(feature, item, document);
             const label = resolved.label;
             if (!label.enabled || resolution < label.minResolution || resolution > label.maxResolution) return undefined;
             const candidates = visibleCandidateIds(item, label.maxLabels);
             if (candidates && !candidates.has(getFeatureIdFromFeature(feature))) return undefined;
             const effective = !label.field && item.metadata?.labelField ? { ...label, field: item.metadata.labelField } : label;
-            const text = getLabelText(effective, feature.getProperties?.() || {});
+            const text = getLabelText(effective, feature.getProperties?.() || {}, String(item.name || ''));
             if (!text) return undefined;
             if (styles && feature.get?.('_kmlSource') && document.sourcePolicy === 'preserve') {
                 const revision = (feature.getRevision?.() ?? 0) + (item._portrayalFeatureRevisions?.get(feature) ?? 0);
                 const native = nativeCache.get(feature);
-                if (native && native.revision === revision) return native.style;
+                if (native && native.revision === revision && native.text === text) return native.style;
                 const featureLabel = document.featureOverrides[getFeatureIdFromFeature(feature)]?.label;
                 const style = nativeKmlLabel(styles, effective, text, { ...document.label, ...featureLabel });
-                nativeCache.set(feature, { revision, style });
+                nativeCache.set(feature, { revision, text, style });
                 return style;
             }
             const key = JSON.stringify([text, effective]);
@@ -235,14 +235,14 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
 
     /** 应用完整表达；复杂配置切回Canvas，保留同一source/ID/TOC/顺序及透明度。 */
     const applyManagedLayerStyle = (item: any) => {
-        if (!item?.layer?.setStyle) return;
+        if (!item?.layer || !item.layer.setStyle && !item._labelOnlyOverlay) return;
         const document = readDocument(item);
         item.presentation = document;
         item.styleConfig = normalizeStyleConfig(document);
         item._labelBudgetKey = null;
         if (Object.hasOwn(document.label, 'enabled')) item.labelVisible = document.label.enabled;
         const resolved = resolvePresentation(document);
-        if (item.layer.get?.('_useWebGL') && requiresOlCanvas(document)) {
+        if (!item._labelOnlyOverlay && item.layer.get?.('_useWebGL') && requiresOlCanvas(document)) {
             const old = item.layer;
             const replacement = new VectorLayer({ source: old.getSource(), properties: { ...old.getProperties(), _useWebGL: false },
                 zIndex: old.getZIndex(), opacity: old.getOpacity(), visible: old.getVisible() });
@@ -251,7 +251,8 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
             item.layer = replacement;
             old.dispose?.();
         }
-        if (item.layer.get?.('_useWebGL')) {
+        if (item._labelOnlyOverlay) item._updateLabelAnchor?.();
+        else if (item.layer.get?.('_useWebGL')) {
             updateWebGLProperties(item, document);
             item.layer.setStyle(compileOlWebGLStyle());
         } else item.layer.setStyle(item.labelLayer ? buildGeometryStyle(item) : buildManagedLayerStyle(item));

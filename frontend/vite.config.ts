@@ -7,6 +7,7 @@ import vueDevTools from 'vite-plugin-vue-devtools';
 import { visualizer } from 'rollup-plugin-visualizer';
 import { generateShareDataManifest } from './scripts/generate-sharedata-manifest.mjs';
 import { bundleShaders } from './scripts/bundle-shaders.mjs';
+import { createBackendProxyRules } from './scripts/devProxyRules.ts';
 
 // 解析 .env 为 kv，支持引号与行尾注释
 function parseEnvFile(filePath: string): Record<string, string> {
@@ -166,10 +167,7 @@ export default defineConfig(({ command, mode }) => {
                     changeOrigin: boolean;
                     secure?: boolean;
                     rewrite?: (path: string) => string;
-                }> = {};
-                for (const prefix of ['/api', '/proxy', '/tiles', '/monitor']) {
-                    routes[prefix] = { target: backend, changeOrigin: true };
-                }
+                }> = createBackendProxyRules(backend);
                 // 高德 API 代理
                 routes['/amap-api'] = {
                     target: 'https://restapi.amap.com',

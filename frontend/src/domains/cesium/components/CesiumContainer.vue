@@ -125,7 +125,7 @@
     <CesiumDataImportDialog
         :visible="!!pendingGltfFile || !!repositionTarget"
         :file-name="repositionTarget?.name || pendingGltfFile?.name || ''"
-        :initial-coords="repositionTarget?.position || null"
+        :initial-coords="repositionTarget?.position || pendingGltfFile?.position || null"
         :mode="repositionTarget ? 'reposition' : 'import'"
         :busy="gltfLoading"
         :load-error="gltfLoadError"

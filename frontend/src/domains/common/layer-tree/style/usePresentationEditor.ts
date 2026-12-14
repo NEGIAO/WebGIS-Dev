@@ -73,7 +73,8 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         const id = cesium ? selectedId.value.slice(CESIUM_NODE_PREFIX.length) : selectedId.value;
         // 目标 id 一律来自 TOC 真实节点：cesium: 前缀走三维，其余均为二维图层，
         // 不再为已废弃的虚拟「draw」目标猜测当前引擎。
-        const engine: TargetRef['engine'] = cesium ? 'cesium' : 'openlayers';
+        const engine: TargetRef['engine'] = cesium || selectedId.value.startsWith('rsvc:') && activeEngineType.value === 'cesium'
+            ? 'cesium' : 'openlayers';
         const address = findPresentationTarget(id, engine);
         return address ? { ...address, ...(featureId.value.trim() ? { featureId: featureId.value.trim() } : {}) } : null;
     }

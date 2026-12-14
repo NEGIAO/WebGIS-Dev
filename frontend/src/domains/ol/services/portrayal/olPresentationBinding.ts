@@ -5,7 +5,10 @@ import type { PresentationPort, StyleDocument, TargetCapabilities } from '@commo
 const bindings = new Map<string, () => void>();
 
 /** 根据当前图层及属性生成能力声明，WebGL复杂符号经Canvas透明切换保持表达能力。 */
-export function olPresentationCapabilities(item: { layer?: { get?: (key: string) => unknown }; features?: Array<{ properties?: Record<string, unknown> }> }): TargetCapabilities {
+export function olPresentationCapabilities(item: { _labelOnlyOverlay?: boolean; layer?: { get?: (key: string) => unknown }; features?: Array<{ properties?: Record<string, unknown> }> }): TargetCapabilities {
+    if (item._labelOnlyOverlay) return { renderer: 'raster', label: { support: 'native' },
+        symbol: { support: 'unsupported' }, linePlacement: { support: 'unsupported' },
+        declutter: { support: 'native' }, fillPattern: { support: 'unsupported' }, rules: { support: 'unsupported' }, fields: [] };
     const webgl = !!item.layer?.get?.('_useWebGL');
     const fields = [...new Set((item.features || []).slice(0, 200).flatMap((feature) => Object.keys(feature.properties || {})))]
         .filter((key) => !key.startsWith('_') && !['geometry', 'style', 'styleParams'].includes(key));

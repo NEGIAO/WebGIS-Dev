@@ -34,6 +34,7 @@ export interface EntityCompileResult {
 
 const compiled = new WeakMap<object, CompiledState>();
 const generated = new WeakSet<Cesium.Entity>();
+const generatedPositions = new WeakSet<Cesium.PositionProperty>();
 
 /** 支持矩阵按 Entity 实际呈现路径声明；沿线排字明确不支持。 */
 export function cesiumEntityCapabilities(fields: string[] = []): TargetCapabilities {
@@ -139,13 +140,31 @@ function cloneMaterial(C: typeof Cesium, material: Cesium.MaterialProperty): Ces
     return material;
 }
 
-/** 恢复来源可变属性，保持 CZML/CallbackProperty 与原始几何语义。 */
+/** 只恢复表达属性；几何与贴地由业务/地形策略维护，不能被首次样式快照回滚。 */
 function restore(C: typeof Cesium, entity: Cesium.Entity, source: SourceGraphics): void {
+    const marker = entity.point || entity.billboard;
+    const heightReference = marker?.heightReference;
+    const disableDepthTestDistance = marker?.disableDepthTestDistance;
+    const labelHeightReference = entity.label?.heightReference;
     entity.point = source.point?.clone(); entity.billboard = source.billboard?.clone();
-    entity.polygon = source.polygon?.clone(); entity.polyline = source.polyline?.clone();
-    entity.label = source.label?.clone(); entity.position = source.position;
-    if (entity.polygon?.material) entity.polygon.material = cloneMaterial(C, entity.polygon.material);
-    if (entity.polyline?.material) entity.polyline.material = cloneMaterial(C, entity.polyline.material);
+    for (const graphics of [entity.point, entity.billboard]) if (graphics && marker) {
+        graphics.heightReference = heightReference;
+        graphics.disableDepthTestDistance = disableDepthTestDistance;
+    }
+    if (entity.polygon && source.polygon) {
+        entity.polygon.material = source.polygon.material ? cloneMaterial(C, source.polygon.material) : new C.ColorMaterialProperty(C.Color.WHITE);
+        entity.polygon.outline = source.polygon.outline;
+        entity.polygon.outlineColor = source.polygon.outlineColor;
+        entity.polygon.outlineWidth = source.polygon.outlineWidth;
+    }
+    if (entity.polyline && source.polyline) {
+        entity.polyline.material = source.polyline.material ? cloneMaterial(C, source.polyline.material) : new C.ColorMaterialProperty(C.Color.WHITE);
+        entity.polyline.width = source.polyline.width;
+    }
+    entity.label = source.label?.clone();
+    if (entity.label) entity.label.heightReference = labelHeightReference;
+    // 仅移除本编译器生成的标签锚点，保留外部更新的点位和动态 PositionProperty。
+    if (entity.position && generatedPositions.has(entity.position)) entity.position = undefined;
 }
 
 /** SVG 属性转义，颜色和 URL 仍须通过共同协议校验。 */
@@ -186,7 +205,7 @@ function clearParts(collection: Cesium.EntityCollection, state: CompiledState): 
 }
 
 /** 应用完整中立文档；渲染结果始终由原来源与当前文档计算。 */
-export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesium.EntityCollection, document: StyleDocument, options: { time?: Cesium.JulianDate; labelsVisible?: boolean; scope?: object; entities?: Cesium.Entity[]; geometryLabels?: boolean; polygonOutlines?: boolean } = {}): EntityCompileResult {
+export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesium.EntityCollection, document: StyleDocument, options: { time?: Cesium.JulianDate; labelsVisible?: boolean; scope?: object; entities?: Cesium.Entity[]; geometryLabels?: boolean; polygonOutlines?: boolean; layerName?: string } = {}): EntityCompileResult {
     const scope = options.scope || collection;
     let state = compiled.get(scope);
     if (!state) { state = { sources: new Map(), derived: new Set(), document: createStyleDocument(), states: new Map() }; compiled.set(scope, state); }
@@ -313,18 +332,30 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
                     }
                 }
             }
-            const text = getLabelText(label, properties);
             const featureIntent = document.featureOverrides[entity.id];
+            const configuredLabel = { ...document.label, ...featureIntent?.label };
+            const explicitTextSource = !!(configuredLabel.text || configuredLabel.field || configuredLabel.expression
+                || label.text && label.text !== source.portable.label?.text
+                || label.field && label.field !== source.portable.label?.field || label.expression);
+            const attributeText = getLabelText({ ...label, text: '' }, properties);
+            // KML 原生文字属于来源；自动模式优先业务属性，用户明确选择字段时也不能被旧文字盖住。
+            const textLabel = (configuredLabel.field || configuredLabel.expression
+                || label.field && label.field !== source.portable.label?.field || label.expression
+                || !explicitTextSource && attributeText)
+                ? { ...label, text: configuredLabel.text || '' } : label;
+            const text = getLabelText(textLabel, properties, options.layerName);
             const shouldLabel = label.enabled && (options.labelsVisible !== false || featureIntent?.labelVisibility === 'on' || featureIntent?.label?.enabled === true);
             if (options.geometryLabels !== false && (text || source.label)) {
                 const area = entity.polygon || entity.rectangle;
                 const constantAnchor = [entity.polygon?.hierarchy, entity.rectangle?.coordinates, area?.height, area?.extrudedHeight,
                     entity.polygon?.perPositionHeight, area?.heightReference, area?.extrudedHeightReference, entity.polyline?.positions]
                     .every((property) => property?.isConstant !== false);
-                if (!source.position && !entity.position) entity.position = new C.CallbackPositionProperty((at) => entityLabelAnchor(C, entity, at || time, true),
-                    constantAnchor);
+                if (!source.position && !entity.position) {
+                    entity.position = new C.CallbackPositionProperty((at) => entityLabelAnchor(C, entity, at || time, true), constantAnchor);
+                    generatedPositions.add(entity.position);
+                }
                 const existingText = source.label?.text;
-                const preserveDynamicText = existingText?.isConstant === false && !document.label.field && !document.label.text && !document.label.expression;
+                const preserveDynamicText = existingText?.isConstant === false && !explicitTextSource && !attributeText;
                 const clamp = (!!area && polygonTopSurface(C, area, time).ground)
                     || entity.polyline?.clampToGround?.getValue(time) === true
                     || entity.point?.heightReference?.getValue(time) === C.HeightReference.CLAMP_TO_GROUND
@@ -345,6 +376,7 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
                     labels.push({ entity: part, spec: { ...label, enabled: shouldLabel }, text, pill: { width: pill.width, height: pill.height } });
                 } else {
                     entity.label = preserveSourceLabel ? source.label!.clone() : new C.LabelGraphics(cesiumLabelOptions(C, { ...label, enabled: shouldLabel }, text, clamp));
+                    if (preserveSourceLabel && !preserveDynamicText) entity.label.text = new C.ConstantProperty(text);
                     if (!preserveSourceLabel && area) {
                         entity.label.heightReference = new C.CallbackProperty((at: Cesium.JulianDate | undefined) => polygonTopSurface(C, area, at || time).reference, constantAnchor);
                         if (polygonTopSurface(C, area, time).terrainReference) diagnostics.push({ field: 'label.placement', code: 'LABEL_TERRAIN_ANCHOR',

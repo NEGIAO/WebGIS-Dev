@@ -3,10 +3,9 @@
  * 说    明：承载行政区边界元数据判定、TOC 图层显隐/透明度/重命名/定位/移除、
  *           属性表要素聚焦/编辑/高亮、二维图层转三维导入及访问记录上报辅助。
  */
-import { ref, watch, type Ref } from 'vue';
+import { watch, type Ref } from 'vue';
 import { apiLogVisit } from '@/api/backend';
 import { sanitizeUrlParams } from '@common/url-state/urlParamSanitizer';
-import { showLoading, hideLoading } from '@common/ui/loading';
 import {
     dispatchLayerAction,
     dispatchLayerActionAsync,
@@ -25,7 +24,9 @@ import {
     removeRemoteServiceSublayer,
 } from '@common/basemap/remoteServices';
 import { MAP_VIEW_CESIUM } from '@ol/url-state/useMapViewUrlState';
+import { handleRemoteServiceAction } from '@common/basemap/remoteServiceTocActions';
 import { findPresentationTarget, getPresentation } from '@common/portrayal';
+import { useDataImportCoordinator } from './useDataImportCoordinator';
 
 export function useHomeTocAndAttributeActions({
     mapContainerRef,
@@ -56,7 +57,10 @@ export function useHomeTocAndAttributeActions({
     tocStore: any;
     layerStore: any;
 }) {
-    const isImporting = ref(false);
+    const { importData: handleUploadData } = useDataImportCoordinator({
+        getEngine: () => is3DMode.value ? 'cesium' : 'ol',
+        loadingText: () => t('loading.gisImport'),
+    });
 
     // 样式页「编辑目标」按当前视图引擎枚举：is3DMode 的权威来源是 URL view=，
     // 由 engineSwitch 在启动与切换时维护。同步到 layerStore.styleEngine，immediate
@@ -131,25 +135,6 @@ export function useHomeTocAndAttributeActions({
     }
 
     // ────────────────────────── 数据导入 / TOC 图层操作 / 属性表转发 ──────────────────────────
-    async function handleUploadData(data: any): Promise<void> {
-        if (isImporting.value) {
-            message.warning('上一次导入尚未完成，请稍候再试');
-            return;
-        }
-        isImporting.value = true;
-        showLoading(t('loading.gisImport'));
-        try {
-            if (is3DMode.value) {
-                await Promise.resolve(cesiumContainerRef.value?.importUserData?.(data));
-                return;
-            }
-            await Promise.resolve(mapContainerRef.value?.addUserDataLayer(data));
-        } finally {
-            hideLoading();
-            isImporting.value = false;
-        }
-    }
-
     function handleToggleLayerVisibility({
         layerId,
         visible,
@@ -348,10 +333,10 @@ export function useHomeTocAndAttributeActions({
         const id = String(layerId || '').trim();
         const name = String(newName || '').trim();
         if (!id || !name) return;
+        if (handleRemoteServiceAction({ type: 'rename-layer', layerId: id, newName: name })) return;
 
         if (isDistrictLayer(id)) {
             tocStore.upsertLayerMeta({ id, name });
-            return;
         }
 
         const dispatched = dispatchLayerAction({
@@ -497,6 +482,8 @@ export function useHomeTocAndAttributeActions({
         const layerId = String(payload?.layerId || '').trim();
         if (!layerId) return;
         const visible = !!payload?.visible;
+
+        if (handleRemoteServiceAction({ type: 'toggle-layer-label-visibility', layerId, visible })) return;
 
         const engine = resolveActionEngine(layerId) === 'cesium' ? 'cesium' : 'openlayers';
         const target = findPresentationTarget(layerId, engine);

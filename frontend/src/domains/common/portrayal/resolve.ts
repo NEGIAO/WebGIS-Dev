@@ -55,25 +55,44 @@ export function resolvePresentation(document: StyleDocument, context: ResolveCon
     return { symbol, label, sourcePolicy: document.sourcePolicy, ...(rule.ruleId !== undefined ? { ruleId: rule.ruleId } : {}) };
 }
 
-/** KML/KMZ 常见空值字面量；取值层归一化为空，不改变「field 命中空不回退」语义。 */
+/** KML/KMZ 常见空值字面量；取值层归一化为空。 */
 const NULL_LABEL_LITERALS = /^<\s*null\s*>$|^null$|^undefined$/i;
+const LABEL_FIELD_CANDIDATES = ['name', '名称', '名字', 'title', '标题', 'label', '标签', 'text', 'measureText', 'id'];
+const INTERNAL_LABEL_FIELDS = new Set([
+    'geometry', 'style', 'styleParams', 'drawType', 'drawingType', 'shapeType', 'measureType',
+    'featureId', 'layerId', 'managedLayerId', 'parentId', '__proto__', 'constructor', 'prototype',
+]);
 
-/** 从纯文字、明确字段或安全表达式获得标签，保留0/false并限制Unicode字符数。 */
-export function getLabelText(label: Partial<LabelSpec>, properties: Record<string, unknown> = {}): string {
+function labelValueText(value: unknown): string {
+    if (value === null || value === undefined || !['string', 'number', 'boolean'].includes(typeof value)) return '';
+    if (typeof value === 'number' && !Number.isFinite(value)) return '';
+    if (typeof value === 'string' && NULL_LABEL_LITERALS.test(value.trim())) return '';
+    const text = Array.from(String(value)).filter((char) => char.charCodeAt(0) >= 32 || char === '\t' || char === '\n' || char === '\r').join('');
+    return text.trim() ? text : '';
+}
+
+/** 自动标注只选业务标量属性，跳过绘图元数据；字段名大小写兼容数据源。 */
+export function pickAutomaticLabelField(properties: Record<string, unknown> = {}): string | undefined {
+    const fields = Object.keys(properties).filter((field) => !field.startsWith('_') && !field.startsWith('$') && !INTERNAL_LABEL_FIELDS.has(field));
+    for (const candidate of LABEL_FIELD_CANDIDATES) {
+        for (const field of fields) {
+            if (field.toLowerCase() === candidate.toLowerCase() && labelValueText(readProperty(properties, field))) return field;
+        }
+    }
+    return fields.find((field) => labelValueText(readProperty(properties, field)) !== '');
+}
+
+/** 属性优先，空值使用实时图层名兜底；显式文字/字段/表达式仍优先，保留0/false。 */
+export function getLabelText(label: Partial<LabelSpec>, properties: Record<string, unknown> = {}, fallbackText = ''): string {
     let value: unknown;
     if (label.expression) value = evaluateExpression(label.expression, properties);
     else if (label.text) value = label.text;
     else if (label.field) value = readProperty(properties, label.field);
     else {
-        for (const field of ['name', 'NAME', 'Name', 'label', 'title', '名称', '名字', 'text', 'id']) {
-            const candidate = readProperty(properties, field);
-            if (candidate !== undefined && candidate !== null && candidate !== '') { value = candidate; break; }
-        }
+        const field = pickAutomaticLabelField(properties);
+        if (field) value = readProperty(properties, field);
     }
-    if (value === null || value === undefined || !['string', 'number', 'boolean'].includes(typeof value)) return '';
-    // 禁止渲染 <Null>/NULL/undefined 字面量；此处返回空但不回退其它字段（field 命中语义不变）。
-    if (typeof value === 'string' && NULL_LABEL_LITERALS.test(value.trim())) return '';
-    const text = Array.from(String(value)).filter((char) => char.charCodeAt(0) >= 32 || char === '\t' || char === '\n' || char === '\r').join('');
+    const text = labelValueText(value) || labelValueText(fallbackText);
     const chars = Array.from(text); const maximum = Math.max(1, Math.floor(label.maxLength ?? DEFAULT_LABEL.maxLength));
     return chars.length > maximum ? `${chars.slice(0, Math.max(0, maximum - 1)).join('')}…` : text;
 }

@@ -6,7 +6,7 @@ import { createOlDistrictSplitStyles } from './portrayal/olDistrictStyle';
 import { getCenter as getExtentCenter } from 'ol/extent';
 import { isEmpty as isExtentEmpty } from 'ol/extent';
 import { toLonLat } from 'ol/proj';
-import Feature from 'ol/Feature';
+import { getLabelText } from '@common/portrayal';
 
 import { gcj02ToWgs84 as convertGCJ02ToWGS84 } from '@common/data-import/crs/coordTransform';
 import type { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
@@ -139,22 +139,6 @@ function normalizeBoundaryGeoJSON(payload: any, needsGcj02Conversion = true): an
     };
 }
 
-function resolveFeatureName(feature: Feature): string {
-    const candidates = [
-        feature.get('name'),
-        feature.get('NAME'),
-        feature.get('fullname'),
-        feature.get('fullName'),
-    ];
-
-    for (const item of candidates) {
-        const text = String(item || '').trim();
-        if (text) return text;
-    }
-
-    return '';
-}
-
 /**
  * 行政区图层查询解析：业务属性优先，空属性时用行政区名与编码兜底
  * @param source 查询注册项
@@ -242,8 +226,9 @@ export class DistrictManager {
         }
 
         const { geometryStyle, labelStyle } = createOlDistrictSplitStyles(
-            (feature) => resolveFeatureName(feature as Feature),
-            () => this.districtLabelVisible.get(layerId) !== false,
+            (feature) => getLabelText({}, feature.getProperties?.() || {},
+                String(this.districtLayers.get(layerId)?.get('name') || name)),
+            () => this.districtLabelVisible.get(layerId) === true,
         );
         const source = new VectorSource();
         const _layer = new VectorLayer({
@@ -370,7 +355,7 @@ export class DistrictManager {
             featureCount: features.length,
             features: serializedFeatures,
             autoLabel: true,
-            labelVisible: this.districtLabelVisible.get(layerId) !== false,
+            labelVisible: this.districtLabelVisible.get(layerId) === true,
             styleConfig:
                 existingIndex >= 0 ? this.userDataLayers[existingIndex].styleConfig : undefined,
             metadata: {
@@ -546,7 +531,7 @@ export class DistrictManager {
         const labelLayer = this.districtLabelLayers.get(layerId);
         if (_layer) {
             _layer.setVisible(visible);
-            labelLayer?.setVisible(visible && this.districtLabelVisible.get(layerId) !== false);
+            labelLayer?.setVisible(visible && this.districtLabelVisible.get(layerId) === true);
             const meta = this.tocStore.getLayerMeta(layerId);
             if (meta) {
                 this.tocStore.upsertLayerMeta({

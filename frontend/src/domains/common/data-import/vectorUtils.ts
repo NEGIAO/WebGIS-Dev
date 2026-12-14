@@ -4,6 +4,7 @@
  */
 
 import { decodeTextContent as _decodeTextContent } from '@common/data-import/textDecoder';
+import { pickAutomaticLabelField } from '@common/portrayal/resolve';
 
 /** 标签字段候选列表 */
 const LABEL_FIELD_CANDIDATES = [
@@ -81,7 +82,7 @@ export function pickFeatureLabelField(features: any = []) {
     for (const key of LABEL_FIELD_CANDIDATES) {
         const hasValue = features.some((feature) => {
             const v = feature?.get?.(key);
-            return v !== null && v !== undefined && String(v).trim();
+            return pickAutomaticLabelField({ [key]: v }) === key;
         });
         if (hasValue) return key;
     }
@@ -91,11 +92,5 @@ export function pickFeatureLabelField(features: any = []) {
         typeof firstFeature?.getProperties === 'function' ? firstFeature.getProperties() : null;
     if (!props) return null;
 
-    const firstUsableKey = Object.keys(props).find((key) => {
-        if (key === 'geometry' || key === 'style' || String(key).startsWith('_')) return false;
-        const value = props[key];
-        return value !== null && value !== undefined && String(value).trim();
-    });
-
-    return firstUsableKey || null;
+    return pickAutomaticLabelField(props) || null;
 }

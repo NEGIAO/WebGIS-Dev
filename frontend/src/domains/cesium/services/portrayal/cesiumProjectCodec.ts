@@ -49,6 +49,7 @@ export function createCesiumProjectCodec(deps: CesiumProjectCodecDeps): Presenta
             if (deps.draw.isManaged(target.layerId)) return { kind: 'measurement', value: deps.draw.exportSnapshot?.(target.layerId) };
             const source = deps.findImport(target.layerId); const C = deps.getCesium(); const viewer = deps.getViewer();
             if (!source || !C || !viewer) return undefined;
+            if (!source.entity?.entities) return { kind: 'unavailable', reason: '模型、影像和瓦片数据不支持以矢量快照导出，请保留原始数据源' };
             const state = deps.getRecord?.(target.layerId);
             if (source.type === 'czml') return source.sourcePackets ? { kind: 'czml', name: source.name, packets: source.sourcePackets,
                 visible: state?.visible !== false, opacity: state?.opacity ?? 1, labelVisible: state?.labelVisible }

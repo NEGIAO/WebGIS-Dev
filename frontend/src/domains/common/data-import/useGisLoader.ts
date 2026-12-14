@@ -8,13 +8,10 @@ import { parseCsvToGeoJSON, parseWktToGeoJSON } from '@common/data-import/parser
 import { loadTifBuffer } from '@common/data-import/parsers/tifLoader';
 import type { FlattenedResource } from '@common/data-import/decompressor';
 import {
-    isUnsupportedProjectedCrsError,
     reprojectGeoJSON,
     resolveDatasetProjection,
-    UNSUPPORTED_PROJECTED_CRS_CODE,
-    UNSUPPORTED_PROJECTED_CRS_MESSAGE,
 } from '@common/map-view/geo/index';
-import { useMessage } from '@common/shell/useMessage';
+import type { ImportMessageCollector } from './pipeline/types';
 import { detectGeoJSONProjectionDetailed } from '@common/data-import/crs/crsUtils';
 import {
     createUploadPayloadFromEntries,
@@ -25,7 +22,7 @@ import {
 
 type PacketSummary = {
     detectedDatasets: number;
-    importedDatasets: number;
+    preparedDatasets: number;
     failedDatasets: number;
     byType: {
         kml: number;
@@ -38,7 +35,7 @@ type PacketSummary = {
 
 import { getNameStem } from '@common/utils/pathUtils';
 
-const SHP_SIDECAR_EXTENSIONS = new Set(['shp', 'shx', 'dbf', 'prj', 'cpg']);
+const SHP_SIDECAR_EXTENSIONS = new Set(['shx', 'dbf', 'prj', 'cpg']);
 
 // 向后兼容的别名
 const stemOf = getNameStem;
@@ -90,7 +87,7 @@ function summarizePackets(packets: any[], errors: any[]): PacketSummary {
 
     return {
         detectedDatasets: packets.length + errors.length,
-        importedDatasets: packets.length,
+        preparedDatasets: packets.length,
         failedDatasets: errors.length,
         byType,
     };
@@ -167,18 +164,9 @@ function buildSingleUploadPayload(
     // 保证「导出 → 导入」闭环（原实现此处返回 null，文件被静默丢弃）。
     if (ext === 'csv' || ext === 'txt' || ext === 'wkt') {
         const text = decodeMaybeText(resource.content as ArrayBuffer);
-        let geojson;
-        try {
-            geojson = ext === 'csv' ? parseCsvToGeoJSON(text) : parseWktToGeoJSON(text);
-        } catch (error: any) {
-            warningSink?.push(`${resource.path}: ${error?.message || '解析失败'}，已跳过。`);
-            return null;
-        }
+        const geojson = ext === 'csv' ? parseCsvToGeoJSON(text) : parseWktToGeoJSON(text);
         if (!geojson.features.length) {
-            warningSink?.push(
-                `${resource.path}: 未识别到坐标数据（CSV 需含 lng/lat 列，TXT 需为 WKT），已跳过。`,
-            );
-            return null;
+            throw new Error(`${resource.path}: 未识别到坐标数据（CSV 需含 lng/lat 列，TXT 需为 WKT）`);
         }
         return {
             content: JSON.stringify(geojson),
@@ -197,6 +185,7 @@ function buildSingleUploadPayload(
 async function buildShpArchivePayload(
     group: ReturnType<typeof groupShpDatasets>[number],
     overrideCrs = '',
+    warningSink?: string[],
 ): Promise<{ content: ArrayBuffer; type: string; name: string }> {
     const JSZip = await loadJsZip();
     const zip = new JSZip();
@@ -214,11 +203,7 @@ async function buildShpArchivePayload(
     // Warn if PRJ exists but could not be resolved, but allow import to continue
     // The actual reproject will happen during parsing
     if (group.prj && !projection.prjResolved && prjText.trim()) {
-        const message = useMessage();
-        message.warning(
-            `数据 "${baseName}" 使用了未识别的投影坐标系: ${projection.prjName || '未知'}。将尝试自动转换为 WGS84，如有偏差请重新配置。`,
-            { duration: 6000 },
-        );
+        warningSink?.push(`数据 "${baseName}" 使用了未识别的投影坐标系: ${projection.prjName || '未知'}。将尝试自动转换为 WGS84，如有偏差请重新配置。`);
     }
 
     const zipped = await zip.generateAsync({ type: 'arraybuffer' });
@@ -229,7 +214,7 @@ async function buildShpArchivePayload(
     };
 }
 
-export function useGisLoader() {
+export function useGisLoader(options: { message?: Partial<ImportMessageCollector> } = {}) {
     const isLoading = ref(false);
     const lastError = ref<unknown>(null);
     const warnings = ref<string[]>([]);
@@ -238,7 +223,6 @@ export function useGisLoader() {
     const lastPackets = shallowRef<any[]>([]);
     const lastPacket = shallowRef<any>(null);
     const blobUrls = ref<string[]>([]);
-    const message = useMessage();
 
     function revokeBlobUrls(): void {
         blobUrls.value.forEach((url) => {
@@ -251,7 +235,14 @@ export function useGisLoader() {
         blobUrls.value = [];
     }
 
-    async function dispatch(input: GisDispatchInput = {}): Promise<any> {
+    /** Transfer parsed resources to the layer-owner lease so the next dispatch cannot revoke them. */
+    function takeBlobUrls(): string[] {
+        const ownedUrls = [...blobUrls.value];
+        blobUrls.value = [];
+        return ownedUrls;
+    }
+
+    async function dispatch(input: GisDispatchInput = {}, context: { message?: Partial<ImportMessageCollector>; signal?: AbortSignal } = {}): Promise<any> {
         isLoading.value = true;
         lastError.value = null;
         warnings.value = [];
@@ -260,12 +251,15 @@ export function useGisLoader() {
         lastPackets.value = [];
         lastPacket.value = null;
         revokeBlobUrls();
-        let projectionPopupShown = false;
         // 人工指定的源坐标系（上传区下拉），空串表示自动识别
         const overrideCrs = String(input?.overrideCrs || '').trim();
 
         try {
-            const flattened = await flattenUploadInput(input);
+            const preparationErrors: any[] = [];
+            const recordPreparationError = (entryName: string, error: any) => preparationErrors.push({
+                entryName, kind: 'prepare', message: error?.userMessage || error?.message || String(error), code: error?.code,
+            });
+            const flattened = await flattenUploadInput(input, { signal: context.signal, onError: recordPreparationError });
             const supported = flattened.filter((item) => isSupportedExt(item.ext));
             const ignored = flattened.filter((item) => !isSupportedExt(item.ext));
             // 包内附带资源（如 KMZ 里的 ArcGIS 弹窗 .xsl 模板/图标）非用户数据，静默跳过；
@@ -314,27 +308,38 @@ export function useGisLoader() {
 
             const nonShpResources = supported.filter((resource) => {
                 const ext = String(resource.ext || '').toLowerCase();
+                if (ext === 'shp') return false;
                 if (!SHP_SIDECAR_EXTENSIONS.has(ext)) return true;
                 return !attachedSidecarPaths.has(resource.path);
             });
 
-            const individualPayloads = nonShpResources
-                .map((resource) => buildSingleUploadPayload(resource, overrideCrs, warnings.value))
-                .filter(Boolean) as Array<{ content: unknown; type: string; name: string }>;
+            const payloads: Array<{ content: unknown; type: string; name: string }> = [];
+            for (const resource of nonShpResources) {
+                context.signal?.throwIfAborted();
+                try {
+                    const payload = buildSingleUploadPayload(resource, overrideCrs, warnings.value);
+                    if (payload) payloads.push(payload);
+                } catch (error) { recordPreparationError(resource.path, error); }
+            }
+            for (const group of shpGroups) {
+                context.signal?.throwIfAborted();
+                try { payloads.push(await buildShpArchivePayload(group, overrideCrs, warnings.value)); }
+                catch (error) { recordPreparationError(group.shp.path, error); }
+            }
 
-            const shpPayloads = await Promise.all(
-                shpGroups.map((group) => buildShpArchivePayload(group, overrideCrs)),
-            );
-            const payloads = [...individualPayloads, ...shpPayloads];
-
-            if (!payloads.length) {
+            if (!payloads.length && !preparationErrors.length) {
                 throw new Error('未识别到可导入的数据集');
             }
 
             const settled = await Promise.all(
                 payloads.map(async (payload) => {
                     try {
+                        context.signal?.throwIfAborted();
                         const dispatched = await dispatchGisData(payload);
+                        if (context.signal?.aborted) {
+                            for (const url of dispatched?.blobUrls || []) URL.revokeObjectURL(url);
+                            context.signal.throwIfAborted();
+                        }
                         return { ok: true as const, dispatched };
                     } catch (error: any) {
                         return {
@@ -354,7 +359,8 @@ export function useGisLoader() {
 
             const mergedPackets: any[] = [];
             const mergedWarnings: string[] = [...warnings.value];
-            const mergedErrors: any[] = [];
+            context.signal?.throwIfAborted();
+            const mergedErrors: any[] = [...preparationErrors];
             const mergedBlobUrls: string[] = [];
 
             settled.forEach((item) => {
@@ -374,23 +380,8 @@ export function useGisLoader() {
             warnings.value = mergedWarnings;
             errors.value = mergedErrors;
 
-            const hasUnsupportedProjection = mergedErrors.some(
-                (item) => String(item?.code || '').toUpperCase() === UNSUPPORTED_PROJECTED_CRS_CODE,
-            );
-            if (hasUnsupportedProjection && !projectionPopupShown) {
-                const alreadyNotified = mergedErrors.some(
-                    (item) =>
-                        String(item?.code || '').toUpperCase() === UNSUPPORTED_PROJECTED_CRS_CODE &&
-                        !!item?.notified,
-                );
-                projectionPopupShown = true;
-                if (!alreadyNotified) {
-                    message.error(UNSUPPORTED_PROJECTED_CRS_MESSAGE, {
-                        closable: true,
-                        duration: 0,
-                    });
-                }
-            }
+            const diagnostics = context.message || options.message;
+            mergedWarnings.forEach((warning) => diagnostics?.warning?.(warning));
 
             blobUrls.value = mergedBlobUrls;
             lastPackets.value = mergedPackets;
@@ -407,15 +398,6 @@ export function useGisLoader() {
             };
         } catch (error) {
             lastError.value = error;
-            if (isUnsupportedProjectedCrsError(error) && !projectionPopupShown) {
-                // 这里不置 projectionPopupShown：紧接着就 throw，之后不会再读它
-                if (!(error as any)?.notified) {
-                    message.error(UNSUPPORTED_PROJECTED_CRS_MESSAGE, {
-                        closable: true,
-                        duration: 0,
-                    });
-                }
-            }
             throw error;
         } finally {
             isLoading.value = false;
@@ -433,6 +415,7 @@ export function useGisLoader() {
         blobUrls,
         dispatch,
         revokeBlobUrls,
+        takeBlobUrls,
         createUploadPayloadsFromFiles,
         createUploadPayloadFromFolder,
         createUploadPayloadFromEntries,

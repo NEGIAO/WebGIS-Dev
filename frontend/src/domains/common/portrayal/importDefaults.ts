@@ -65,6 +65,8 @@ export function createTemplatePresentation(
                 paddingY: labelTpl.paddingY,
             } : {}),
         });
+        // 标注模板的 enabled 只是预览配方，不能决定新建图层显隐；此处删除，缺省由下方 labelEnabled 决定（默认关闭）。
+        delete labelOverrides.enabled;
     }
     if (options.labelEnabled !== undefined) labelOverrides.enabled = options.labelEnabled;
     if (options.labelField !== undefined) labelOverrides.field = options.labelField;
@@ -122,7 +124,7 @@ export function createRandomTemplatePresentation(options: {
         sourcePolicy: options.sourcePolicy ?? 'replace',
         labelPresetId: pickRandomLabelPresetId(),
         labelEnabled: options.labelEnabled,
-        labelField: options.labelField,
+        labelField: options.labelField ?? '',
         labelText: options.labelText,
     });
 }

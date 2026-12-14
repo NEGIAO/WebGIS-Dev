@@ -53,6 +53,8 @@ export function flyToEntity(viewer: any, Cesium: any, entity: any, format?: stri
                     entity.boundingSphere.radius * 3.5,
                 ),
             });
+        } else if (format === 'gltf' && entity.modelMatrix && entity.boundingSphere) {
+            viewer.camera.flyToBoundingSphere(entity.boundingSphere, { duration: 1.5 });
         } else if (format === 'gltf' && entity.model) {
             // Entity 模型：viewer.flyTo 直接支持
             viewer.flyTo(entity, { duration: 1.5 });
@@ -200,6 +202,8 @@ export function forceDataSourceClampToGround(dataSource: any, Cesium: any): void
     if (!dataSource?.entities || !Cesium?.HeightReference) return;
     const clampRef = Cesium.HeightReference.CLAMP_TO_GROUND;
     for (const entity of dataSource.entities.values) {
+        if (entity.position?.isConstant === false || entity.polyline?.positions?.isConstant === false ||
+            entity.polygon?.hierarchy?.isConstant === false) continue;
         if (entity.polyline) {
             entity.polyline.clampToGround = true;
         }

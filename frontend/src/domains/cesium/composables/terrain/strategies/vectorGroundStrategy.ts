@@ -33,8 +33,10 @@ function unclampDataSource(Cesium: any, dataSource: any): number {
                 entity.polyline.clampToGround = false;
                 touched += 1;
             }
-            if (entity.polygon) {
-                entity.polygon.heightReference = Cesium.HeightReference.NONE;
+            for (const graphics of [entity.polygon, entity.corridor, entity.rectangle, entity.ellipse]) {
+                if (!graphics) continue;
+                graphics.heightReference = Cesium.HeightReference.NONE;
+                graphics.extrudedHeightReference = Cesium.HeightReference.NONE;
                 touched += 1;
             }
             if (entity.point) {
@@ -73,6 +75,7 @@ export function createVectorGroundStrategy(): GroundStrategy {
              */
             forceDataSourceClampToGround(dataSource, ctx.Cesium);
             const result = clampDataSourceToGround(ctx.viewer, ctx.Cesium, dataSource);
+            ctx.viewer?.scene?.requestRender?.();
             return groundOk(result);
         },
 

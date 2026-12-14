@@ -6,8 +6,8 @@
  * 各格式的具体加载逻辑已拆分至 loaders/ 目录下。
  */
 
-import { ref, shallowRef, watch } from 'vue';
-import { getExtension, revokeBlobUrl } from './loaders/utils';
+import { getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { getExtension } from './loaders/utils';
 import {
     applyOnImport,
     reapplyAllOnTerrainChange,
@@ -21,15 +21,23 @@ import { loadGeoJSON } from './loaders/geojsonLoader';
 import { parseCsvToGeoJSON, parseWktToGeoJSON } from '@common/data-import/parsers/tabularParser';
 import { loadKML, loadKMZ } from './loaders/kmlLoader';
 import { loadSHP } from './loaders/shpLoader';
-import { loadGLTF } from './loaders/gltfLoader';
+import { loadGLTF, loadGltfFromUrl, loadGltfWithCoords } from './loaders/gltfLoader';
+import { createCesiumImportResources } from './cesiumImportResources';
+import { observeCesiumImportHealth } from './cesiumImportHealth';
+import { registerImportPort, executeImport, ImportPipelineError, submitImportInput, cancelImportTask, type ImportContext, type ImportRequest, type ImportResult, type ImportFeedback, type LayerRef } from '@common/data-import/pipeline';
+import type { GisDispatchInput } from '@common/data-import/gisUploadPayload';
 import { loadCZML } from './loaders/czmlLoader';
 import { loadGeoTIFF } from './loaders/geotiffLoader';
-import { loadTilesetJSON, loadTilesetFromZip, importTilesetFromDirectory, TILESET_JSON_INDICATOR, MATERIAL_MODES, applyTilesetMaterial, loadSampleTileset, loadSampleBaimoTileset, loadSampleIonTileset, loadSampleI3sTileset, loadSampleDiscreteLODTileset } from './loaders/tilesetLoader';
+import { loadTilesetJSON, loadTilesetFromZip, loadTilesetFromFileMap, importTilesetFromDirectory, TILESET_JSON_INDICATOR, MATERIAL_MODES, applyTilesetMaterial, fitTilesetToTerrain, loadSampleTileset, loadSampleBaimoTileset, loadSampleIonTileset, loadSampleI3sTileset, loadSampleDiscreteLODTileset } from './loaders/tilesetLoader';
 import { createGltfRepositionTools } from './gltfReposition';
 import { createRasterHeightMeshBuilder } from './rasterHeightMesh';
 import { createRasterNoDataSetter } from './rasterNoData';
 import { createDataSourceLifecycle } from './dataSourceLifecycle';
 import { createDataSourceOps } from './dataSourceOps';
+import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';
+import { WEB_MERCATOR_WKIDS, registerI3SProjectionAdapter } from '../layers/i3sWebMercator';
+
+let importSceneSequence = 0;
 /**
  * @param {Object} options
  * @param {Function} options.getViewer - 获取 Cesium Viewer 实例的闭包
@@ -40,30 +48,57 @@ import { createDataSourceOps } from './dataSourceOps';
  *    flyToDataSource, pendingGltfFile, repositionTarget, loadGltfWithUserCoords,
  *    cancelPendingGltf, startGltfReposition, confirmGltfReposition, cancelGltfReposition,
  *    stretchRasterToHeight, importTilesetFromDirectory, setTilesetHeight,
- *    MATERIAL_MODES, applyTilesetMaterial, loadSampleTileset }}
+ *    MATERIAL_MODES, applyTilesetMaterial, fitTilesetToTerrain, loadSampleTileset }}
  */
 export function useCesiumDataImport({
     getViewer,
     getCesium,
     message,
     heightSampler,
+    isActive = () => true,
 }: {
     getViewer: any;
     getCesium: any;
     message: any;
     heightSampler?: any;
+    isActive?: () => boolean;
 }) {
     /** @type {import('vue').Ref<Array>} */
     // shallowRef：记录内持有 Cesium DataSource/tileset/entity 原生句柄，
     // 深代理会让同一对象在场景与 Vue 侧出现双身份（下游被迫处处 toRaw），
     // 且所有写入点均为整组替换（loaders/filter/同步），无深度响应依赖
     const loadedDataSources = shallowRef<any[]>([]);
+    const sceneId = `cesium-scene-${++importSceneSequence}`;
+    let disposed = false;
+    const isSceneCurrent = () => !disposed && isActive();
+    const healthDisposers = new Map<string, () => void>();
+    const pendingModels = new Map<string, any>();
+    let registrationValidator: ((records: any[]) => void | Promise<void>) | undefined;
+    /**
+     * Engine TOC binding supplies the commit acknowledgement.
+     * 允许返回 Promise：管理能力（adapter）与元数据店存在装配时序，
+     * 校验方需要一两个微任务来吸收该时序，否则会误判「未进入 TOC」。
+     */
+    function setRegistrationValidator(validate?: (records: any[]) => void | Promise<void>) { registrationValidator = validate; }
     const pendingGltfFile = ref<any>(null);
     const repositionTarget = ref<any>(null);
 
     const nextId: { current: number } = { current: 0 };
     /** @type {Map<string, { data: Float32Array, width: number, height: number, bbox: object, heightMesh?: any, canvas?: HTMLCanvasElement }>} */
     const rasterCache = new Map();
+
+    /**
+     * 提示文案统一取 TOC 当前显示名：导入记录里的 `name` 是导入期快照，
+     * 用户在 TOC 重命名后仍是旧值（曾出现「已定位到 旧文件名」）。
+     */
+    const getLayerName = (id: any, fallback: any) => {
+        try {
+            const name = useCesiumLayersStore().getRecord?.(String(id))?.name;
+            return name || fallback;
+        } catch {
+            return fallback;
+        }
+    };
 
     // GLTF 坐标弹窗状态：busy=坐标提交后的加载中；error=上次提交的失败信息（保留在弹窗内展示）
     const gltfLoading = ref(false);
@@ -89,8 +124,8 @@ export function useCesiumDataImport({
     // ============================================================
 
     const {
-        loadGltfWithUserCoords,
-        cancelPendingGltf,
+        loadGltfWithUserCoords: legacyLoadGltfWithUserCoords,
+        cancelPendingGltf: legacyCancelPendingGltf,
         startGltfReposition,
         confirmGltfReposition,
         cancelGltfReposition,
@@ -122,27 +157,26 @@ export function useCesiumDataImport({
         rasterCache,
     });
 
-    const { registerExternalDataSource, loadRemoteGlb, flyToDataSource, setTilesetHeight } =
-        createDataSourceOps({ getCesium, getViewer, message, loadedDataSources, nextId, loaderCtx });
+    const { registerExternalDataSource, flyToDataSource, setTilesetHeight } =
+        createDataSourceOps({ getCesium, getViewer, message, loadedDataSources, nextId, loaderCtx, getLayerName });
 
-    const { removeDataSource, clearAllDataSources } = createDataSourceLifecycle({
+    const { removeDataSource, clearAllDataSources: clearDataSourcesInternal } = createDataSourceLifecycle({
         getCesium,
         getViewer,
         message,
         loadedDataSources,
         rasterCache,
         cancelPendingGltf,
+        getLayerName,
     });
 
     // ============================================================
-    // 地形切换 → 3D Tiles 自动重配准
-    // 矢量数据（geojson/kml/kmz/shp/czml）的贴地由官方机制承担：
-    // DataSource.load 期 clampToGround / heightReference 生成的 GroundPrimitive
-    // 会随地形切换自动跟随，无需任何监听；3D Tiles 无该能力，仍需基底采样重新配准。
+    // 地形切换 → 矢量补齐高度参考 / 3D Tiles 重配准（关闭时恢复原始位姿）
     // ============================================================
 
     let terrainWatcherInstalled = false;
     let refitEpoch = 0;
+    let removeTerrainWatcher: (() => void) | undefined;
 
     /** 幂等挂载 terrainProviderChanged 监听；viewer 未就绪时静默，等下次加载再试 */
     function ensureTerrainRefitWatcher() {
@@ -151,7 +185,7 @@ export function useCesiumDataImport({
         const changed = viewer?.scene?.terrainProviderChanged;
         if (!changed?.addEventListener) return;
 
-        changed.addEventListener(async () => {
+        const onTerrainChanged = async () => {
             const epoch = ++refitEpoch;
             const Cesium = getCesium();
             const v = getViewer();
@@ -170,18 +204,36 @@ export function useCesiumDataImport({
             // 期间用户又切了一次地形：本轮作废，让最新一轮接管
             if (epoch !== refitEpoch) return;
             // 队列里的待补做请求已被本轮覆盖（记录都在 loadedDataSources 内），直接清空
-            clearPendingGroundFits();
+            if (!summary.skipped) clearPendingGroundFits();
 
             if (summary.fitted > 0) {
                 loadedDataSources.value = [...loadedDataSources.value];
-                message?.info?.(`地形已切换，${summary.fitted} 个图层已重新贴合地形`);
+                message?.info?.(summary.skipped
+                    ? `地形已关闭，${summary.fitted} 个图层已恢复原始高程`
+                    : `地形已切换，${summary.fitted} 个图层已重新贴合地形`);
             }
             if (summary.failed > 0) {
                 message?.warning?.(`${summary.failed} 个图层贴合地形失败，可在图层目录右键「贴合地形」重试`);
             }
-        });
+        };
+        const remove = changed.addEventListener(onTerrainChanged);
+        removeTerrainWatcher = typeof remove === 'function'
+            ? remove
+            : () => changed.removeEventListener?.(onTerrainChanged);
         terrainWatcherInstalled = true;
     }
+
+    if (getCurrentScope()) onScopeDispose(() => {
+        disposed = true;
+        stopActiveWatch();
+        unregisterImportPort();
+        for (const dispose of healthDisposers.values()) dispose();
+        healthDisposers.clear();
+        refitEpoch += 1;
+        removeTerrainWatcher?.();
+        terrainWatcherInstalled = false;
+        for (const record of loadedDataSources.value) dropPendingGroundFit(record.id);
+    });
 
     /**
      * 导入即贴地：**唯一入口**。
@@ -192,6 +244,8 @@ export function useCesiumDataImport({
     watch(
         loadedDataSources,
         (list) => {
+            // 外部注册的数据源不会经过 loaderCtx，也需要监听后续地形切换。
+            ensureTerrainRefitWatcher();
             const Cesium = getCesium();
             const viewer = getViewer();
             if (!Cesium || !viewer) return;
@@ -216,155 +270,270 @@ export function useCesiumDataImport({
     // 主入口：按扩展名分发
     // ============================================================
 
-    async function loadDataFile(
-        file: File,
-        options: { overrideCrs?: string; silent?: boolean } = {},
-    ) {
-        const viewer = getViewer();
-        const Cesium = getCesium();
-        if (!viewer || !Cesium) {
-            message.error('Cesium 3D 场景未就绪，请稍后重试');
-            throw new Error('Cesium 未初始化');
-        }
-
+    /** Parse/load one file inside an existing pipeline item; never starts another task. */
+    async function loadDataFileInternal(file: File, baseCtx: any, overrideCrs = ''): Promise<any> {
         const ext = getExtension(file.name);
-        const baseCtx = loaderCtx();
-        const overrideCrs = String(options?.overrideCrs || '').trim();
-
-        try {
-            switch (ext) {
-                case 'geojson':
-                case 'json': {
-                    if (file.name.toLowerCase().includes(TILESET_JSON_INDICATOR)) {
-                        return await loadTilesetJSON({ file, ...baseCtx });
-                    }
-                    return await loadGeoJSON({ file, overrideCrs, silent: !!options?.silent, ...baseCtx });
-                }
-                // 本系统导出的 CSV / WKT：先转成 GeoJSON，再复用 loadGeoJSON
-                // （沿用同一套重投影、白模配色、贴地与 TOC 登记）
-                case 'csv':
-                case 'txt':
-                case 'wkt': {
-                    const text = await file.text();
-                    const geojsonData = file.name.toLowerCase().endsWith('.csv')
-                        ? parseCsvToGeoJSON(text)
-                        : parseWktToGeoJSON(text);
-                    if (!geojsonData?.features?.length) {
-                        throw new Error(
-                            file.name.toLowerCase().endsWith('.csv')
-                                ? 'CSV 中没有可识别的坐标数据（需包含 lng/lat 或 经度/纬度 列）'
-                                : 'TXT 中没有可识别的 WKT 几何（应为 POINT / LINESTRING / POLYGON 等）',
-                        );
-                    }
-                    const geojsonFile = new File(
-                        [JSON.stringify(geojsonData)],
-                        `${file.name.replace(/\.[^.]+$/, '')}.geojson`,
-                        { type: 'application/geo+json' },
-                    );
-                    return await loadGeoJSON({ file: geojsonFile, ...baseCtx });
-                }
-                case 'kml':
-                    return await loadKML({ file, overrideCrs, ...baseCtx });
-                case 'kmz':
-                    return await loadKMZ({ file, overrideCrs, ...baseCtx });
-                case 'shp':
-                    return await loadSHP({ file, overrideCrs, ...baseCtx });
-                case 'glb':
-                case 'gltf': {
-                    const result = await loadGLTF({ file, ...baseCtx, heightSampler });
-                    if (result.needsCoordInput) {
-                        // 已有模型在等坐标确认：保留第一个（撤销第二个的无声丢失），
-                        // 新文件仅提示，不进入弹窗
-                        if (pendingGltfFile.value) {
-                            revokeBlobUrl(result.blobUrl);
-                            message.info(
-                                `已有模型 "${pendingGltfFile.value.name}" 等待坐标确认，"${result.file.name}" 暂未导入；确认或取消后再试`,
-                            );
-                            return { skipped: true, file: result.file };
-                        }
-                        pendingGltfFile.value = { file: result.file, blobUrl: result.blobUrl, name: result.file.name };
-                        return result;
-                    }
-                    return result;
-                }
-                case 'tif':
-                case 'tiff':
-                    return await loadGeoTIFF({ file, ...baseCtx, rasterCache });
-                case 'czml':
-                    return await loadCZML({ file, ...baseCtx });
-                case 'zip':
-                    return await loadTilesetFromZip({ zipFile: file, ...baseCtx });
-                default:
-                    message.error(`不支持的文件格式: .${ext}。支持的格式: GeoJSON, KML/KMZ, SHP, GLB/GLTF, CZML, 3D Tiles, GeoTIFF`);
-                    throw new Error(`不支持的格式: .${ext}`);
+        switch (ext) {
+            case 'geojson':
+            case 'json':
+                return file.name.toLowerCase().includes(TILESET_JSON_INDICATOR)
+                    ? loadTilesetJSON({ file, ...baseCtx }) : loadGeoJSON({ file, overrideCrs, ...baseCtx });
+            case 'csv': case 'txt': case 'wkt': {
+                const text = await file.text();
+                const data = ext === 'csv' ? parseCsvToGeoJSON(text) : parseWktToGeoJSON(text);
+                if (!data?.features?.length) throw new Error('没有可识别的坐标或 WKT 几何数据');
+                return loadGeoJSON({ file: new File([JSON.stringify(data)], `${file.name}.geojson`, { type: 'application/geo+json' }), overrideCrs, ...baseCtx });
             }
-        } catch (error: any) {
-            message.error(`加载 "${file.name}" 失败: ${error?.message || error}`);
-            throw error;
+            case 'kml': return loadKML({ file, overrideCrs, ...baseCtx });
+            case 'kmz': return loadKMZ({ file, overrideCrs, ...baseCtx });
+            case 'shp': return loadSHP({ file, overrideCrs, ...baseCtx });
+            case 'glb': case 'gltf': return loadGLTF({ file, ...baseCtx, heightSampler });
+            case 'tif': case 'tiff': return loadGeoTIFF({ file, ...baseCtx, rasterCache });
+            case 'czml': return loadCZML({ file, ...baseCtx });
+            case 'zip': return loadTilesetFromZip({ zipFile: file, ...baseCtx });
+            default: throw new ImportPipelineError('UNSUPPORTED_FORMAT', `不支持的文件格式：.${ext}`);
         }
     }
 
-    /**
-     * 批量导入多文件：自动按 basename 分组，SHP 配套文件合并处理
-     * 外层统一挂 GlobalLoading 导入遮罩（showLoading + 双 rAF 握手后才开始重活，
-     * 大文件解析期间界面有明确反馈且不冻结）
-     */
-    async function loadDataFiles(files: File[], options: { overrideCrs?: string; silent?: boolean } = {}) {
-        // silent：Agent 搜索结果落图这类「不该打断用户」的导入不挂遮罩，
-        // 失败也由调用方以工具结果形式回传，而不是弹红色提示。
-        if (options?.silent) {
-            return importFilesInternal(files, options);
+    /** Coordinate retries retain the original item and Blob; each request has a fresh identity. */
+    async function completePendingModel(result: any, context: ImportContext, baseCtx: any) {
+        if (!result?.needsCoordInput) return result;
+        let attempt = 0;
+        const pending: any = { ...result, name: result.file.name, taskId: context.taskId, itemId: context.itemId };
+        const queueKey = `${context.taskId}:${context.itemId}`;
+        pendingModels.set(queueKey, pending);
+        pendingGltfFile.value ||= pending;
+        try {
+            while (true) {
+                context.assertCurrent();
+                const requestId = `${queueKey}:coordinates:${++attempt}`;
+                pending.requestId = requestId;
+                const input = context.waitForInput<any>({ requestId, prompt: `设置 ${pending.name} 的坐标`, validate(value) {
+                    const coords = value as any;
+                    return Number.isFinite(coords?.lng) && Math.abs(coords.lng) <= 180 && Number.isFinite(coords?.lat) && Math.abs(coords.lat) <= 90
+                        ? undefined : '请输入有效经纬度';
+                } });
+                const coords = await input;
+                gltfLoading.value = true; gltfLoadError.value = '';
+                pending.position = { ...coords };
+                try {
+                    const model = await loadGltfWithCoords(baseCtx.getCesium(), baseCtx.getViewer(), result.blobUrl, pending.name, coords, context.signal);
+                    const record = { id: `gltf_${++nextId.current}`, type: 'gltf', name: pending.name, entity: model,
+                        blobUrl: result.blobUrl, position: { ...coords }, modelBaseHeight: Number(coords.height) || 0, modelHeightOffset: Number(coords.height) || 0 };
+                    baseCtx.loadedDataSources.value = [...baseCtx.loadedDataSources.value, record];
+                    return record;
+                } catch (error) {
+                    context.assertCurrent();
+                    gltfLoadError.value = error instanceof Error ? error.message : String(error);
+                } finally { gltfLoading.value = false; }
+            }
+        } finally {
+            pendingModels.delete(queueKey);
+            if (pendingGltfFile.value?.taskId === pending.taskId && pendingGltfFile.value?.itemId === pending.itemId)
+                pendingGltfFile.value = pendingModels.values().next().value || null;
         }
-        return withImportMask('正在导入数据，请稍候…', () => importFilesInternal(files, options));
     }
 
-    async function importFilesInternal(files: File[], options: { overrideCrs?: string; silent?: boolean } = {}) {
-        // 人工指定的源坐标系，逐文件透传（空串=自动识别）
-        const overrideCrs = String(options?.overrideCrs || '').trim();
-        const shpGroups = new Map<string, { shp: File | null; sidecars: File[] }>();
+    /** Publish the existing registry only after all loader side effects have an owned rollback. */
+    async function importItem(context: ImportContext, loader: (baseCtx: any) => Promise<any>) {
+        const viewer = getViewer(); const Cesium = getCesium();
+        if (!viewer || !Cesium || viewer.isDestroyed?.()) throw new ImportPipelineError('ENGINE_NOT_READY', 'Cesium 3D 场景未就绪，请稍后重试');
+        const owned = createCesiumImportResources(context, viewer, Cesium);
+        const baseCtx = { ...owned, nextId, heightSampler };
+        context.setStage('preparing');
+        const result = await completePendingModel(await loader(baseCtx), context, baseCtx);
+        if (!result) throw new ImportPipelineError('CANCELLED', '已取消数据选择');
+        const records = owned.loadedDataSources.value;
+        if (!records.length || records.some((record) => !record.id || !record.entity)) throw new ImportPipelineError('REGISTER_FAILED', '未获得有效的三维图层');
+        const ids = new Set(records.map((record) => record.id));
+        context.defer(() => {
+            for (const id of ids) { healthDisposers.get(id)?.(); healthDisposers.delete(id); rasterCache.delete(id); }
+            loadedDataSources.value = loadedDataSources.value.filter((record) => !ids.has(record.id));
+        });
+        context.assertCurrent();
+        context.setStage('committing');
+        for (const record of records) healthDisposers.set(record.id, observeCesiumImportHealth(record, sceneId));
+        loadedDataSources.value = [...loadedDataSources.value, ...records];
+        const refs: LayerRef[] = records.map((record) => ({ sceneId, engine: 'cesium', layerId: record.id, tocNodeId: `cesium:${record.id}` }));
+        if (!registrationValidator) throw new ImportPipelineError('ENGINE_NOT_READY', '三维图层管理尚未就绪，请稍后重试');
+        await registrationValidator(records);
+        context.commit(refs);
+        await owned.afterCommit();
+        return refs;
+    }
+
+    /** Group SHP companions without bypassing per-item failure handling. */
+    async function importFilesInContext(context: ImportContext, files: File[], overrideCrs = '') {
+        const groups = new Map<string, { file?: File; sidecars: File[] }>();
         const standalone: File[] = [];
-
         for (const file of files) {
             const ext = getExtension(file.name);
             if (['shp', 'dbf', 'shx', 'prj', 'cpg'].includes(ext)) {
-                const baseName = file.name.replace(/\.[^.]+$/, '');
-                if (!shpGroups.has(baseName)) {
-                    shpGroups.set(baseName, { shp: null, sidecars: [] });
-                }
-                const group = shpGroups.get(baseName);
-                if (!group) continue;
-                if (ext === 'shp') group.shp = file;
-                else group.sidecars.push(file);
-            } else {
-                standalone.push(file);
-            }
+                const key = String((file as any).webkitRelativePath || file.name).replace(/\.[^.]+$/, '').toLowerCase();
+                const group = groups.get(key) || { sidecars: [] };
+                if (ext === 'shp') group.file = file; else group.sidecars.push(file);
+                groups.set(key, group);
+            } else standalone.push(file);
         }
-
-        const results: any[] = [];
-        const baseCtx = loaderCtx();
-
-        for (const [, group] of shpGroups) {
-            if (!group.shp) continue;
-            try {
-                const result = await loadSHP({
-                    file: group.shp,
-                    sidecarFiles: group.sidecars,
-                    overrideCrs,
-                    ...baseCtx,
-                });
-                results.push(result);
-            } catch { /* 内部已通过 message.error 提示 */ }
-        }
-
-        for (const file of standalone) {
-            try {
-                const result = await loadDataFile(file, { overrideCrs, silent: !!options?.silent });
-                if (result) results.push(result);
-            } catch { /* 内部已提示 */ }
-        }
-
-        return results;
+        const jobs: Promise<unknown>[] = [];
+        for (const [key, group] of groups) jobs.push(context.runItem(`shp:${key}`, (item) => importItem(item, async (baseCtx) => {
+            if (!group.file) throw new ImportPipelineError('MISSING_COMPANION', '缺少配套的 .shp 主文件');
+            return loadSHP({ file: group.file, sidecarFiles: group.sidecars, overrideCrs, ...baseCtx });
+        })));
+        for (const [index, file] of standalone.entries()) jobs.push(context.runItem(`file:${index}:${file.name}`, (item) => importItem(item, (baseCtx) => loadDataFileInternal(file, baseCtx, overrideCrs))));
+        if (!jobs.length) throw new ImportPipelineError('EMPTY_INPUT', '未选择可导入的数据');
+        await Promise.all(jobs);
     }
+
+    /** Registered engine port is also used by shared upload/fetch/Agent entry points. */
+    async function executeRequest(request: ImportRequest, context: ImportContext) {
+        const source = request.source;
+        if (source.kind === 'upload') {
+            const payload = source.payload as GisDispatchInput;
+            const files: File[] = [];
+            /** Preserve File objects for 3D Tiles/KMZ, while reading every drag directory batch. */
+            async function collect(resource: any, parent = ''): Promise<void> {
+                context.assertCurrent();
+                if (resource.isDirectory) {
+                    const reader = resource.createReader();
+                    while (true) {
+                        const entries: any[] = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+                        if (!entries.length) break;
+                        for (const child of entries) await collect(child, `${parent}${resource.name}/`);
+                    }
+                } else if (resource.isFile) {
+                    const file = await new Promise<File>((resolve, reject) => resource.file(resolve, reject));
+                    Object.defineProperty(file, 'webkitRelativePath', { value: `${parent}${file.name}`, configurable: true });
+                    files.push(file);
+                } else files.push(resource as File);
+            }
+            for (const [index, resource] of (payload?.resources || []).filter(Boolean).entries()) {
+                try { await collect(resource); }
+                catch (error) { await context.runItem(`read:${index}`, () => { throw error; }); }
+            }
+            if (!files.length && payload?.content !== undefined) files.push(new File([typeof payload.content === 'string' ? payload.content : JSON.stringify(payload.content)], payload.name || 'data.geojson'));
+            if (files.length > 1 && files.some((file) => /(^|[/\\])tileset\.json$/i.test((file as any).webkitRelativePath || file.name))) {
+                const fileMap: Record<string, Blob> = {};
+                for (const file of files) fileMap[(file as any).webkitRelativePath || file.name] = file;
+                return importItem(context, (baseCtx) => loadTilesetFromFileMap({ fileMap, sourceName: payload.name || '3D Tiles', ...baseCtx }));
+            }
+            if (!files.length) return; // Individual read failures already have explicit receipts.
+            return importFilesInContext(context, files, payload?.overrideCrs || '');
+        }
+        if (source.kind === 'sample') {
+            const loaders: Record<string, (options: any) => Promise<any>> = { city: loadSampleTileset, baimo: loadSampleBaimoTileset, ion: loadSampleIonTileset, i3s: loadSampleI3sTileset, discreteLOD: loadSampleDiscreteLODTileset };
+            const loader = loaders[String(source.sample || 'city')];
+            if (!loader) throw new ImportPipelineError('INVALID_SOURCE', '未知的样例数据');
+            return importItem(context, loader);
+        }
+        if (source.kind === 'url-model') return importItem(context, (baseCtx) => loadGltfFromUrl({ url: String(source.url || ''), name: source.name, ...baseCtx }));
+        if (source.kind === 'directory') return importItem(context, (baseCtx) => importTilesetFromDirectory(baseCtx));
+        if (source.kind === 'url-tileset') return importItem(context, async (baseCtx) => {
+            const C = baseCtx.getCesium(); const viewer = baseCtx.getViewer();
+            const url = String(source.url || '').trim();
+            if (!/^https?:\/\//i.test(url)) throw new ImportPipelineError('INVALID_SOURCE', '请输入完整的 http(s) 数据地址');
+            let handle: any; let tileset: any;
+            let projection: ReturnType<typeof registerI3SProjectionAdapter> | undefined;
+            if (source.protocol === 'i3s') {
+                projection = registerI3SProjectionAdapter(C, url);
+                context.defer(() => projection?.release());
+                handle = await C.I3SDataProvider.fromUrl(url, { cesium3dTilesetOptions: { maximumScreenSpaceError: 4, enableCollision: true } });
+                if (projection.wkid != null && projection.wkid !== 4326 && !WEB_MERCATOR_WKIDS.has(projection.wkid)) throw new Error(`I3S 空间参考 EPSG:${projection.wkid} 暂不支持`);
+                tileset = handle.layers?.[0]?._tileset;
+                if (!tileset) throw new Error('I3S 数据未提供可管理的 tileset');
+            } else { handle = await C.Cesium3DTileset.fromUrl(url, { maximumScreenSpaceError: 4 }); tileset = handle; }
+            viewer.scene.primitives.add(handle);
+            const fit = await fitTilesetToTerrain({ tileset, viewer, Cesium: C, rootJsonUrl: source.protocol === 'i3s' ? null : url, message: baseCtx.message });
+            const record = { id: `tileset_${++nextId.current}`, name: source.name || (source.protocol === 'i3s' ? '远程 I3S' : '远程 3D Tiles'), type: '3dtiles',
+                entity: handle, ...(handle !== tileset ? { tileset } : {}), ...fit, terrainFitSamples: fit.baseSamples, materialMode: 'none',
+                ...(projection ? { disposeImport: () => projection?.release() } : {}) };
+            baseCtx.loadedDataSources.value = [record];
+            await viewer.flyTo(tileset);
+            return record;
+        });
+        if (source.kind === 'ion-asset') return importItem(context, async (baseCtx) => {
+            const C = baseCtx.getCesium(); const viewer = baseCtx.getViewer();
+            const assetId = Number(source.assetId);
+            if (!Number.isSafeInteger(assetId) || assetId < 1) throw new ImportPipelineError('INVALID_SOURCE', 'Ion Asset ID 必须为正整数');
+            const failures: unknown[] = [];
+            let tileset: any;
+            try { tileset = await C.Cesium3DTileset.fromIonAssetId(assetId, { maximumScreenSpaceError: 4 }); }
+            catch (error) { context.assertCurrent(); failures.push(error); }
+            if (tileset) {
+                viewer.scene.primitives.add(tileset);
+                const fit = await fitTilesetToTerrain({ tileset, viewer, Cesium: C, message: baseCtx.message });
+                const record = { id: `tileset_${++nextId.current}`, name: `Ion Asset ${assetId}`, type: '3dtiles', entity: tileset,
+                    ...fit, terrainFitSamples: fit.baseSamples, materialMode: 'none' };
+                baseCtx.loadedDataSources.value = [record];
+                await viewer.flyTo(tileset);
+                return record;
+            }
+            try {
+                const provider = await C.CesiumTerrainProvider.fromIonAssetId(assetId);
+                context.assertCurrent();
+                const previous = getViewer().terrainProvider;
+                context.defer(() => { if (getViewer()?.terrainProvider === provider) getViewer().terrainProvider = previous; });
+                viewer.terrainProvider = provider;
+                const record = { id: `terrain_${++nextId.current}`, name: `Ion 地形 ${assetId}`, type: 'terrain', entity: provider };
+                baseCtx.loadedDataSources.value = [record]; return record;
+            } catch (error) { context.assertCurrent(); failures.push(error); }
+            try {
+                const provider = await C.IonImageryProvider.fromIonAssetId(assetId);
+                context.assertCurrent();
+                const layer = viewer.imageryLayers.addImageryProvider(provider);
+                const record = { id: `imagery_${++nextId.current}`, name: `Ion 影像 ${assetId}`, type: 'imagery', entity: layer };
+                baseCtx.loadedDataSources.value = [record]; return record;
+            } catch (error) { context.assertCurrent(); failures.push(error); }
+            throw new ImportPipelineError('RESOURCE_FAILED', `Ion 资产 ${assetId} 无法加载，请检查资产类型、网络与账户授权`, undefined, { cause: failures[0] });
+        });
+        throw new ImportPipelineError('UNSUPPORTED_SOURCE', '当前三维场景不支持此数据来源');
+    }
+    let unregisterImportPort: () => void = () => {};
+    const registerActiveImportPort = () => isSceneCurrent()
+        ? registerImportPort({ engine: 'cesium', sceneId, execute: executeRequest })
+        : () => undefined;
+    unregisterImportPort = registerActiveImportPort();
+    const stopActiveWatch = watch(isActive, (active) => {
+        unregisterImportPort();
+        unregisterImportPort = active ? registerActiveImportPort() : () => undefined;
+    }, { flush: 'sync' });
+    /** Clearing a scene also invalidates its pending SDK work, preventing late reappearance. */
+    function clearAllDataSources(options: { silent?: boolean } = {}) {
+        unregisterImportPort();
+        clearDataSourcesInternal(options);
+        unregisterImportPort = registerActiveImportPort();
+    }
+
+    /** Every public import returns the shared final receipt; loaders remain internal. */
+    function loadDataFiles(files: File[], options: { overrideCrs?: string; silent?: boolean; signal?: AbortSignal; feedback?: ImportFeedback } = {}): Promise<ImportResult> {
+        const run = () => executeImport({ engine: 'cesium', sceneId, source: { kind: 'upload', payload: { resources: files, overrideCrs: options.overrideCrs } },
+            displayName: files.length === 1 ? files[0].name : `${files.length} 个文件`, feedback: options.feedback || 'toast',
+            signal: options.signal, isCurrent: isSceneCurrent, timeoutMs: 120000 });
+        return options.silent ? run() : withImportMask('正在导入数据，请稍候…', run);
+    }
+    const loadDataFile = (file: File, options: { overrideCrs?: string; silent?: boolean } = {}) => loadDataFiles([file], options);
+    const loadSample = (sample: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'sample', sample }, displayName: '三维样例数据', isCurrent: isSceneCurrent, timeoutMs: 120000 });
+    const loadRemoteGlb = (url: string, name?: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'url-model', url, name }, displayName: name || '远程三维模型', isCurrent: isSceneCurrent, timeoutMs: 120000 });
+    const loadRemoteTileset = (protocol: string, url: string) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'url-tileset', protocol, url }, displayName: '远程三维数据', isCurrent: isSceneCurrent, timeoutMs: 120000 });
+    const loadIonAsset = (assetId: string | number) => executeImport({ engine: 'cesium', sceneId, source: { kind: 'ion-asset', assetId }, displayName: `Ion 资产 ${assetId}`, isCurrent: isSceneCurrent, timeoutMs: 120000 });
+    const importDirectory = () => executeImport({ engine: 'cesium', sceneId, source: { kind: 'directory' }, displayName: '3D Tiles 文件夹', isCurrent: isSceneCurrent });
+    async function loadGltfWithUserCoords(coords: any): Promise<void> {
+        const pending = pendingGltfFile.value;
+        if (!pending?.requestId) { await legacyLoadGltfWithUserCoords(coords); return; }
+        gltfLoadError.value = '';
+        try { await submitImportInput(pending.taskId, { itemId: pending.itemId, requestId: pending.requestId, value: coords }); }
+        catch (error) { gltfLoadError.value = error instanceof Error ? error.message : String(error); throw error; }
+    }
+    function cancelPendingGltf() {
+        const pending = pendingGltfFile.value;
+        if (pending?.taskId) cancelImportTask(pending.taskId);
+        else legacyCancelPendingGltf();
+        pendingGltfFile.value = null;
+    }
+    watch(loadedDataSources, (records) => {
+        const alive = new Set(records.map((record) => record.id));
+        for (const [id, dispose] of healthDisposers) if (!alive.has(id)) { dispose(); healthDisposers.delete(id); }
+    }, { flush: 'sync' });
 
     // ============================================================
     // 数据源管理：移除 / 清空 / 定位
@@ -378,7 +547,9 @@ export function useCesiumDataImport({
         getViewer,
         loadDataFile,
         loadDataFiles,
-        importTilesetFromDirectory: () => importTilesetFromDirectory(loaderCtx()),
+        sceneId,
+        setRegistrationValidator,
+        importTilesetFromDirectory: importDirectory,
         loadedDataSources,
         /** 资源 id 计数器（loader / 远程 GLB 共用） */
         nextId,
@@ -401,13 +572,15 @@ export function useCesiumDataImport({
         setTilesetHeight,
         MATERIAL_MODES,
         applyTilesetMaterial,
-        loadSampleTileset: () => loadSampleTileset(loaderCtx()),
-        loadSampleBaimoTileset: () => loadSampleBaimoTileset(loaderCtx()),
-        loadSampleIonTileset: () => loadSampleIonTileset(loaderCtx()),
-        loadSampleI3sTileset: () => loadSampleI3sTileset(loaderCtx()),
-        loadSampleDiscreteLODTileset: () => loadSampleDiscreteLODTileset(loaderCtx()),
+        loadSampleTileset: () => loadSample('city'),
+        loadSampleBaimoTileset: () => loadSample('baimo'),
+        loadSampleIonTileset: () => loadSample('ion'),
+        loadSampleI3sTileset: () => loadSample('i3s'),
+        loadSampleDiscreteLODTileset: () => loadSample('discreteLOD'),
         /** 远程 GLB/GLTF 直链（数据源注册与本地导入一致） */
         loadRemoteGlb,
+        loadRemoteTileset,
+        loadIonAsset,
         registerExternalDataSource,
     };
 }
