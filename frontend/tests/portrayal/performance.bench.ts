@@ -51,5 +51,5 @@ afterAll(() => {
         const sorted = [...values].sort((a, b) => a - b);
         return { name, samples: sorted.length, p50ms: +sorted[Math.floor(sorted.length / 2)].toFixed(3), p95ms: +sorted[Math.ceil(sorted.length * .95) - 1].toFixed(3) };
     });
-    console.info('PORTRAYAL_CPU_BENCHMARK', JSON.stringify({ node: process.version, cpu: cpus()[0]?.model, results, consumed: Boolean(sink) }));
+    console.warn('PORTRAYAL_CPU_BENCHMARK', JSON.stringify({ node: process.version, cpu: cpus()[0]?.model, results, consumed: Boolean(sink) }));
 });
