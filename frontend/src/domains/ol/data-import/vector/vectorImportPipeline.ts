@@ -5,6 +5,7 @@
  * 两个阶段；图层树登记与栅格链路通过依赖注入复用主入口实现。
  */
 
+import type { ImportContext } from '@common/data-import/pipeline';
 import GeoJSON from 'ol/format/GeoJSON';
 import { parseShpPartsToGeoJSON } from '@common/data-import/parsers/shpParser';
 import { parseCsvToGeoJSON, parseWktToGeoJSON } from '@common/data-import/parsers/tabularParser';
@@ -17,9 +18,9 @@ import {
 } from '@common/data-import/vectorUtils';
 import {
     detectGeoJSONProjection,
-    isUnsupportedProjectedCrsError,
-    UNSUPPORTED_PROJECTED_CRS_MESSAGE,
 } from '@common/map-view/geo/index';
+import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
+import { createImportPresentation, mergePresentation } from '@common/portrayal';
 
 export interface VectorImportPipelineDeps {
     createManagedVectorLayer: (...args: any[]) => any;
@@ -36,6 +37,9 @@ export interface VectorImportPipelineDeps {
     getActiveOverrideCrs: () => string;
     /** 随机样式（导入数据视觉区分） */
     getRandomStyle: () => any;
+    adoptDispatchResources: () => void;
+    commitLayer: (id: unknown) => void;
+    withContext: <T>(context: ImportContext, operation: () => Promise<T>) => Promise<T>;
     gisInlet: any;
     message: any;
 }
@@ -57,6 +61,9 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
         gisInlet,
         getActiveOverrideCrs,
         getRandomStyle,
+        commitLayer,
+        withContext,
+        adoptDispatchResources,
     } = deps;
     async function parseUploadedVector({ content, type, name = '' }: Record<string, any>) {
         const normalizedType = getNormalizedUploadType(type, name);
@@ -69,6 +76,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
 
         if (normalizedType === 'kmz' || normalizedType === 'zip') {
             const dispatched = await gisInlet.dispatch({ content, type: normalizedType, name });
+            adoptDispatchResources();
             const vectorPacket = (dispatched.packets || []).find(
                 (item: any) => item.kind === 'kml' || item.kind === 'geojson' || item.kind === 'shp',
             );
@@ -90,6 +98,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                 let sourceGeometry: any = null;
                 let sourceCrs = '';
                 const geojson = await parseShpPartsToGeoJSON(vectorPacket.shpParts, {
+                    message,
                     overrideCrs: getActiveOverrideCrs(),
                     onSourceGeometry: (rawGeoJSON, crs) => {
                         sourceGeometry = rawGeoJSON;
@@ -186,6 +195,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             const geojson = await parseShpPartsToGeoJSON(
                 { shp: content },
                 {
+                    message,
                     overrideCrs: getActiveOverrideCrs(),
                     onSourceGeometry: (rawGeoJSON, crs) => {
                         sourceGeometry = rawGeoJSON;
@@ -219,6 +229,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
         name: any,
         batchLabel: any,
         tifFile: any = null,
+        context: ImportContext,
     ) {
         const packets = Array.isArray(dispatched.packets)
             ? dispatched.packets
@@ -229,14 +240,17 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
         const detectedCount = Number(dispatched?.summary?.detectedDatasets ?? packets.length);
         message.info(`已识别到 ${detectedCount} 个数据集，正在同步导入...`);
 
-        if (!packets.length) {
-            throw new Error('未找到可用 GIS 数据');
-        }
+        if (!packets.length && !dispatched.errors?.length) throw new Error('未找到可用 GIS 数据');
 
         const importErrors = [];
         let importedCount = 0;
         const total = packets.length;
-        let unsupportedProjectionDetected = false;
+        void batchLabel;
+        const dispatcherErrors = Array.isArray(dispatched.errors) ? dispatched.errors : [];
+        for (const [index, error] of dispatcherErrors.entries()) {
+            await context.runItem(`parse:${index}:${error.entryName || error.kind || 'dataset'}`, () => { throw Object.assign(new Error(error.message || '数据解析失败'), error); });
+        }
+        for (const warning of dispatched.warnings || []) context.warning(warning);
 
         // 叠放顺序（对标 QGIS 图层列表）：先创建的图层 zIndex 更高（见 refreshUserLayerZIndex），
         // 即先建=顶部；包内首个条目对应 QGIS 图层列表顶部。层内 Folder 压盖另由
@@ -252,12 +266,14 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             message: `准备导入 ${total} 个数据集...`,
         });
 
-        for (const packet of packets) {
-            try {
+        for (const [index, packet] of packets.entries()) {
+            const result = await context.runItem(`dataset:${index}:${packet.entryName || packet.kind}`, (itemContext) => withContext(itemContext, async () => {
+                itemContext.setStage('parsing');
+                itemContext.assertCurrent();
                 const layerName = getLayerNameFromEntry(packet.entryName, name || '上传图层');
 
                 if (packet.kind === 'tiff') {
-                    await createManagedRasterLayer({
+                    const rasterId = await createManagedRasterLayer({
                         name: layerName,
                         type: 'tiff',
                         sourceType: 'upload',
@@ -266,12 +282,12 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                         packet,
                         file: tifFile,
                     });
-                    importedCount += 1;
-                    continue;
+                    commitLayer(rasterId);
+                    return;
                 }
 
-                let features = [];
-                let layerType = packet.kind;
+                let features;
+                let layerType;
                 // 源几何快照：只在「原始数值尚未被变换」时非空
                 let sourceGeometry: any = null;
                 let sourceGeometryCrs = '';
@@ -302,7 +318,8 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                 } else if (packet.kind === 'shp') {
                     // 交出重投影前的几何，供「重设源坐标系」复用（见 crs/sourceSnapshot）
                     const geojson = await parseShpPartsToGeoJSON(packet.shpParts, {
-                        overrideCrs: getActiveOverrideCrs(),
+                        message,
+                    overrideCrs: getActiveOverrideCrs(),
                         onSourceGeometry: (sourceGeoJSON, sourceCrs) => {
                             sourceGeometry = sourceGeoJSON;
                             sourceGeometryCrs = sourceCrs;
@@ -341,12 +358,27 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                             sourceGeometryCrs || packet.sourceCrs || packet.dataProjection || '',
                     },
                 });
+                const isKmlOrKmz = layerType === 'kml' || layerType === 'kmz';
+                // 本系统导出件携带 StyleDocument sidecar：优先注入精确符号文档，
+                // 无 sidecar 的普通 KML/KMZ 仍走既有来源样式保留路径。
+                const sidecarPresentation = isKmlOrKmz ? takeKmlPresentation(features) : null;
+                // 无 sidecar 时把实际有值的标注字段写入表达：preset 的 field='name' 在名称
+                // 位于 ExtendedData 其它键的 KML 上恒空（表现为「开了标注没有文字」）。
+                // 有 sidecar（导出件再导入）时必须尊重 sidecar，保证样式往返可复现。
+                const kmlPresentation = sidecarPresentation ?? (isKmlOrKmz && labelField
+                    ? mergePresentation(createImportPresentation(layerType, layerName), { label: { field: labelField } })
+                    : null);
+                itemContext.assertCurrent();
                 const newLayerId = await createManagedVectorLayer({
                     name: layerName,
                     type: layerType,
                     sourceType: 'upload',
                     features,
-                    styleConfig: getRandomStyle(),
+                    styleConfig: kmlPresentation
+                        ? { presentation: kmlPresentation }
+                        : isKmlOrKmz
+                          ? undefined
+                          : getRandomStyle(),
                     autoLabel: true,
                     metadata: {
                         labelField,
@@ -369,8 +401,12 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                     });
                 }
 
-                importedCount += 1;
-                reportImportProgress({
+                commitLayer(newLayerId);
+                return;
+            }));
+            if (result.status === 'succeeded') importedCount += 1;
+            else importErrors.push(...result.diagnostics.map((item) => item.message));
+            reportImportProgress({
                     phase: 'importing',
                     total,
                     current: importedCount + importErrors.length,
@@ -380,68 +416,11 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                     errors:
                         (Array.isArray(dispatched.errors) ? dispatched.errors.length : 0) +
                         importErrors.length,
-                    message: `已导入：${layerName}`,
+                    message: `${result.status === 'succeeded' ? '已导入' : '导入失败'}：${packet.entryName || packet.kind}`,
                 });
-            } catch (err: any) {
-                if (isUnsupportedProjectedCrsError(err) && !unsupportedProjectionDetected) {
-                    unsupportedProjectionDetected = true;
-                    if (!err?.notified) {
-                        message.error(UNSUPPORTED_PROJECTED_CRS_MESSAGE, {
-                            closable: true,
-                            duration: 0,
-                        });
-                    }
-                }
-                importErrors.push(`${packet.entryName || packet.kind}: ${err.message}`);
-                reportImportProgress({
-                    phase: 'importing',
-                    total,
-                    current: importedCount + importErrors.length,
-                    success: importedCount,
-                    failed: importErrors.length,
-                    warnings: Array.isArray(dispatched.warnings) ? dispatched.warnings.length : 0,
-                    errors:
-                        (Array.isArray(dispatched.errors) ? dispatched.errors.length : 0) +
-                        importErrors.length,
-                    message: `导入失败：${packet.entryName || packet.kind}`,
-                });
-            }
         }
-
-        const dispatcherErrors = Array.isArray(dispatched.errors)
-            ? dispatched.errors.map((item: any) => `${item.entryName || item.kind}: ${item.message}`)
-            : [];
-
         const mergedErrors = [...dispatcherErrors, ...importErrors];
         const warningCount = gisInlet.warnings.value?.length || 0;
-
-        const feedbackLines = [];
-        if (gisInlet.warnings.value?.length) {
-            feedbackLines.push('警告信息:');
-            feedbackLines.push(...gisInlet.warnings.value);
-        }
-        if (mergedErrors.length) {
-            feedbackLines.push(`失败 ${mergedErrors.length} 项（已跳过并继续处理其余数据）:`);
-            feedbackLines.push(...mergedErrors);
-        }
-
-        if (feedbackLines.length) {
-            message.warning(feedbackLines.slice(0, 6).join('\n'), {
-                closable: true,
-                duration: 6500,
-            });
-        }
-
-        message.notifyBatch({
-            label: batchLabel,
-            success: importedCount,
-            failed: mergedErrors.length,
-            warnings: warningCount,
-        });
-
-        if (!importedCount) {
-            throw new Error('所有数据集导入失败');
-        }
 
         reportImportProgress({
             phase: 'done',

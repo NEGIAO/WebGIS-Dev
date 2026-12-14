@@ -107,6 +107,8 @@ const TOOL_REGISTRY: Record<string, string> = {
     get_measure_result: 'readMeasureResult',
     set_layer_visibility: 'setLayerVisibility',
     set_layer_opacity: 'setLayerOpacity',
+    set_layer_style: 'setLayerStyle',
+    set_layer_label: 'setLayerLabel',
     zoom_to_layer: 'zoomToLayer',
     solo_layer: 'soloLayer',
     export_layer_geojson: 'exportLayerGeoJson',

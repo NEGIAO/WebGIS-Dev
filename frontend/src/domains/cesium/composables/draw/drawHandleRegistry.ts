@@ -21,6 +21,36 @@ import {
     TYPE_SHORT_LABELS,
 } from './drawMeasureSpec';
 import { polygonAreaPerimeter } from '../../utils/drawGeometry';
+import {
+    createRandomTemplatePresentation,
+    createStyleDocument,
+    getPreset,
+    mergePresentation,
+    resolvePresentation,
+    type StyleDocument,
+    type LabelSpec,
+} from '@common/portrayal';
+import { applyCesiumEntityPresentation, disposeCesiumEntityPresentation } from '../../services/portrayal/cesiumEntityCompiler';
+import { presentationColor } from '../../services/portrayal/cesiumMaterialPool';
+import type { CesiumLabelEntry } from '../../services/portrayal/cesiumLabelLayout';
+import { applyEntityListOpacity } from '../dataImport/display/vectorColorScaling';
+import { encodeDrawPayload, decodeDrawPayload } from '../../services/portrayal/cesiumDrawSnapshot';
+
+/** 绘制预设默认符号（与 useDrawMeasureStore 的 DEFAULT_STYLE 同源），用于判定面板是否被显式改过。 */
+const DRAW_DEFAULT_SYMBOL = resolvePresentation(createStyleDocument(undefined, 'draw')).symbol;
+
+/**
+ * 判定 3D 绘制面板是否被用户显式改过。
+ * 核心逻辑：与绘制预设默认值逐项比较；全部相同视为「未改动」，允许随机分配模板。
+ * @param params 面板当前样式参数
+ * @returns true 表示用户显式设置过，必须尊重面板
+ */
+export function hasExplicitStyleIntent(params: DrawStyleParams): boolean {
+    return params.fillColor !== DRAW_DEFAULT_SYMBOL.fillColor
+        || params.fillOpacity !== DRAW_DEFAULT_SYMBOL.fillOpacity
+        || params.outlineColor !== DRAW_DEFAULT_SYMBOL.strokeColor
+        || params.outlineWidth !== DRAW_DEFAULT_SYMBOL.strokeWidth;
+}
 
 export interface DrawHandleRegistryDeps {
     getCesium: () => any;
@@ -60,6 +90,11 @@ export function createDrawHandleRegistry({
     /** 成图顺序（撤销用） */
     const orderIds: string[] = [];
     let seed = 0;
+    const opacitySnapshots = new WeakMap<DrawHandle, Map<string, unknown>>();
+    const geometryLabels = new WeakMap<DrawHandle, CesiumLabelEntry[]>();
+    const measurementLabels = new WeakMap<DrawHandle, Array<{ entity: any; spec: LabelSpec }>>();
+    let defaultPresentation = createStyleDocument({ fillColor: styleParams.fillColor, fillOpacity: styleParams.fillOpacity,
+        strokeColor: styleParams.outlineColor, strokeWidth: styleParams.outlineWidth, sourcePolicy: 'replace', label: { enabled: false, field: '' } }, 'draw');
 
     /** 顶点编辑会话：{ id, handle, markers, handler, positions, dragging } */
     let editSession: any = null;
@@ -70,7 +105,7 @@ export function createDrawHandleRegistry({
 
     // ────────────────────────── 成品句柄落地与标注刷新 ──────────────────────────
 
-    function createHandle(payload: any) {
+    function createHandle(payload: any, options: { entityIds?: string[] } = {}) {
         if (!viewerAlive() || !payload) return null;
         const viewer = getViewer();
 
@@ -80,7 +115,8 @@ export function createDrawHandleRegistry({
         const short = TYPE_SHORT_LABELS[payload.type] || payload.type;
         const name = `${meta.prefix}_${short}_${seed}`;
 
-        /** 先建空句柄再逐段填充：任一段抛错都能按已落盘部分整体回滚 */
+        /** 面板显式改过 → 完全尊重面板；未改动 → 随机分配图形与标注模板（与 OL 侧一致）。 */
+        const isMeasure = String(payload.type).startsWith('Measure');
         const handle: DrawHandle = {
             id,
             name,
@@ -91,15 +127,27 @@ export function createDrawHandleRegistry({
             labels: [],
             payload,
             positions: payload.positions || [],
+            visible: true,
+            labelVisible: true,
+            opacity: 1,
+            presentation: hasExplicitStyleIntent(styleParams)
+                ? (isMeasure
+                    ? mergePresentation(createStyleDocument(undefined, 'measure'), { ...defaultPresentation, label: { enabled: true }, preset: { id: 'measure', version: 1, mode: 'follow' } })
+                    : createStyleDocument(defaultPresentation))
+                : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: isMeasure, labelField: isMeasure ? 'measureText' : '' }),
+            scopedStyle: { ...styleParams },
         };
-
+        // labelVisible 与文档同步，避免 TOC 显示与实际渲染不一致。
+        handle.labelVisible = resolvePresentation(handle.presentation!).label.enabled;
         try {
-            const built = factory.buildShape(payload, styleParams);
+            const resolvedStyle = resolvePresentation(handle.presentation!);
+            const initialStyle = { ...styleParams, fillColor: resolvedStyle.symbol.fillColor, fillOpacity: resolvedStyle.symbol.fillOpacity,
+                outlineColor: resolvedStyle.symbol.strokeColor, outlineWidth: resolvedStyle.symbol.strokeWidth };
+            const built = factory.buildShape(payload, initialStyle, options.entityIds);
             if (!built.entities.length) return null;
             handle.entities = built.entities;
             handle.styled = built.styled;
             handle.vertices = factory.buildVertices(payload, styleParams);
-            handle.labels = factory.buildLabels(payload, measureOptions);
         } catch (error) {
             // 回滚半成品：实体留在场景却不在句柄表时，TOC 无档、清空也清不掉
             [...handle.entities, ...handle.vertices, ...handle.labels].forEach((entity) => {
@@ -121,6 +169,8 @@ export function createDrawHandleRegistry({
             category: 'draw',
             shapeType: payload.type,
         });
+        applyHandlePresentation(handle);
+        refreshLabels(handle);
 
         if (!cesiumLayersStore.getRecord?.(id)) {
             console.warn('[CesiumDraw] 绘制成品未进入元数据店，TOC 将不可控:', { id, name });
@@ -134,9 +184,36 @@ export function createDrawHandleRegistry({
         return handle;
     }
 
+    /** 主业务实体控制一个绘制结果的测量文字，逐要素覆盖与分类规则均由同一解析器合成。 */
+    function effectiveLabel(handle: DrawHandle): LabelSpec {
+        const primary = handle.entities[0];
+        const time = getViewer()?.clock?.currentTime || getC().JulianDate.now();
+        return resolvePresentation(handle.presentation || createStyleDocument(undefined, 'measure'), {
+            featureId: primary?.id, properties: primary?.properties?.getValue(time) || {},
+        }).label;
+    }
+
+    /** 显隐只写 LabelGraphics.show，避免标签候选与业务实体相同时误关整幅几何。 */
+    function syncLabelVisibility(handle: DrawHandle): void {
+        const C = getC();
+        const record = cesiumLayersStore.getRecord?.(handle.id);
+        const ownerVisible = handle.visible !== false && record?.visible !== false;
+        for (const { entity, spec, pill } of geometryLabels.get(handle) || []) {
+            const target = pill ? entity.billboard : entity.label;
+            // LabelGraphics/BillboardGraphics.show 是 Property，须包 ConstantProperty 写入。
+            if (target && C) target.show = new C.ConstantProperty(ownerVisible && spec.enabled);
+        }
+        for (const { entity, spec } of measurementLabels.get(handle) || []) {
+            entity.show = ownerVisible && spec.enabled;
+            if (entity.label) entity.label.show = ownerVisible && spec.enabled;
+        }
+    }
+
     /** 重算单条成品的测量标注（测量开关变化 / 显隐变化时调用） */
     function refreshLabels(handle: any) {
         if (!handle || !viewerAlive()) return;
+        const currentOpacity = handle.opacity ?? 1;
+        setOpacity(handle.id, 1);
         handle.labels.forEach((entity: any) => {
             try {
                 getViewer().entities.remove(entity);
@@ -144,13 +221,12 @@ export function createDrawHandleRegistry({
                 /* 场景已销毁 */
             }
         });
-        handle.labels = factory.buildLabels(handle.payload, measureOptions);
-
-        const record = cesiumLayersStore.getRecord?.(handle.id);
-        const visible = record ? record.visible !== false : true;
-        handle.labels.forEach((entity: any) => {
-            entity.show = visible;
-        });
+        const label = effectiveLabel(handle);
+        handle.labels = factory.buildLabels(handle.payload, measureOptions, label);
+        measurementLabels.set(handle, handle.labels.map((entity: any) => ({ entity, spec: label })));
+        syncLabelVisibility(handle);
+        opacitySnapshots.delete(handle);
+        setOpacity(handle.id, currentOpacity);
     }
 
     // ────────────────────────── 样式与测量开关 ──────────────────────────
@@ -186,7 +262,13 @@ export function createDrawHandleRegistry({
     /** 更新全局默认样式并回放全部成品（对齐面板「样式即时生效」） */
     function updateStyle(patch: any = {}) {
         mergeStylePatch(styleParams, patch);
-        [...registry.values()].forEach((handle) => factory.applyStyleToHandle(handle, styleParams));
+        defaultPresentation = mergePresentation(defaultPresentation, patch);
+        [...registry.values()].forEach((handle) => {
+            handle.scopedStyle = mergeStylePatch({ ...styleParams }, cesiumLayersStore.getRecord?.(handle.id)?.style || {});
+            handle.presentation = mergePresentation(handle.presentation || createStyleDocument(undefined, 'draw'), patch);
+            applyHandlePresentation(handle);
+            refreshLabels(handle);
+        });
     }
 
     /**
@@ -196,9 +278,76 @@ export function createDrawHandleRegistry({
     function updateStyleById(id: any, patch: any = {}) {
         const handle = registry.get(String(id || ''));
         if (!handle) return false;
-        const scoped = mergeStylePatch({ ...styleParams }, patch);
-        factory.applyStyleToHandle(handle, scoped);
+        handle.scopedStyle = mergeStylePatch({ ...styleParams, ...handle.scopedStyle }, patch);
+        handle.presentation = mergePresentation(handle.presentation || createStyleDocument(undefined, 'draw'), patch);
+        handle.labelVisible = resolvePresentation(handle.presentation).label.enabled;
+        applyHandlePresentation(handle);
+        refreshLabels(handle);
         return true;
+    }
+
+    /** 仅渲染预览文档；句柄持久意图不变，取消由服务回放已提交配置。 */
+    function previewPresentation(id: string, document: StyleDocument): boolean {
+        const handle = registry.get(id);
+        if (!handle) return false;
+        const previous = handle.presentation; const scoped = handle.scopedStyle;
+        const labelVisible = handle.labelVisible;
+        try {
+            handle.presentation = createStyleDocument(document);
+            handle.labelVisible = resolvePresentation(document).label.enabled;
+            applyHandlePresentation(handle); refreshLabels(handle);
+            return true;
+        } finally { handle.presentation = previous; handle.scopedStyle = scoped; handle.labelVisible = labelVisible; }
+    }
+
+    /** 把单条有效文档编译到原有句柄；语义测量保持三角形与箭头的专用材质。 */
+    function applyHandlePresentation(handle: DrawHandle): void {
+        const C = getC(); const viewer = getViewer();
+        if (!C || !viewer) return;
+        const currentOpacity = handle.opacity ?? 1;
+        setOpacity(handle.id, 1);
+        const document = handle.presentation || createStyleDocument(undefined, 'draw');
+        const resolved = resolvePresentation(document);
+        const scoped = { ...(handle.scopedStyle || styleParams), fillColor: resolved.symbol.fillColor,
+            fillOpacity: resolved.symbol.fillOpacity, outlineColor: resolved.symbol.strokeColor, outlineWidth: resolved.symbol.strokeWidth };
+        factory.applyStyleToHandle(handle, scoped);
+        if (handle.drawType !== 'MeasureHeight' && handle.drawType !== 'MeasureAzimuth') {
+            const result = applyCesiumEntityPresentation(C, viewer.entities, document, {
+                scope: handle, entities: handle.entities, geometryLabels: !String(handle.drawType).startsWith('Measure'), polygonOutlines: false,
+                layerName: cesiumLayersStore.getRecord?.(handle.id)?.name || handle.name,
+            });
+            // 面的边界折线是同一结果的辅助实体，只在主业务图形生成一条属性注记。
+            geometryLabels.set(handle, result.labels.filter(({ entity }) => {
+                if (entity === handle.entities[0] || entity.parent === handle.entities[0]) return true;
+                if (result.parts.includes(entity)) viewer.entities.remove(entity);
+                else entity.label = undefined;
+                return false;
+            }));
+            handle.parts = result.parts.filter((entity) => viewer.entities.contains(entity));
+        }
+        opacitySnapshots.delete(handle);
+        setOpacity(handle.id, currentOpacity);
+        setVisible(handle.id, handle.visible !== false);
+    }
+
+    /** 端口读取当前完整文档，避免元数据只暴露最后一次增量。 */
+    function getPresentation(id: string): StyleDocument | null {
+        return registry.get(id)?.presentation || null;
+    }
+
+    /** 只调整后续绘制默认表达；已成品通过各自端口独立设置。 */
+    function updateDefaultPresentation(document: StyleDocument): boolean {
+        defaultPresentation = createStyleDocument(document);
+        const resolved = resolvePresentation(defaultPresentation);
+        mergeStylePatch(styleParams, { ...resolved.symbol, outlineColor: resolved.symbol.strokeColor, outlineWidth: resolved.symbol.strokeWidth });
+        return true;
+    }
+
+    /** 项目快照/布局读取当前 owner 的运行时部件；不进入响应式状态。 */
+    function getEntitiesById(id: string): { entities: any[]; labels: any[]; labelEntries: CesiumLabelEntry[] } | null {
+        const handle = registry.get(id);
+        return handle ? { entities: [...handle.entities, ...(handle.parts || [])], labels: handle.labels,
+            labelEntries: [...(geometryLabels.get(handle) || []), ...(measurementLabels.get(handle) || [])] } : null;
     }
 
     /** 是否为绘制管理器持有的成品句柄（adapter 分流判据） */
@@ -282,6 +431,11 @@ export function createDrawHandleRegistry({
         });
         handle.vertices = factory.buildVertices(payload, styleParams);
 
+        // 顶点已提交为新的几何基线，后续改色不得从表达编译器恢复编辑前的形状。
+        disposeCesiumEntityPresentation(getViewer().entities, handle);
+        handle.parts = [];
+        applyHandlePresentation(handle);
+
         refreshLabels(handle);
 
         try {
@@ -306,12 +460,13 @@ export function createDrawHandleRegistry({
         const positions = (handle.payload.positions || []).map((p: any) => C.Cartesian3.clone(p));
         if (!positions.length) return false;
 
+        const editSymbol = getPreset('editing').symbol;
         const markers = positions.map((position: any) => {
             const marker = viewer.entities.add({
                 position,
                 point: {
                     pixelSize: 12,
-                    color: C.Color.ORANGE,
+                    color: presentationColor(C, editSymbol.strokeColor, 1),
                     outlineColor: C.Color.WHITE,
                     outlineWidth: 2,
                     disableDepthTestDistance: Number.POSITIVE_INFINITY,
@@ -381,14 +536,11 @@ export function createDrawHandleRegistry({
     function setLabelVisible(id: string | number, visible: boolean) {
         const handle = registry.get(String(id || ''));
         if (!handle) return false;
-        handle.labels.forEach((entity: any) => {
-            try {
-                entity.show = !!visible;
-            } catch {
-                /* ignore */
-            }
-        });
-        return handle.labels.length > 0;
+        handle.labelVisible = !!visible;
+        handle.presentation = mergePresentation(handle.presentation || createStyleDocument(undefined, 'draw'), { label: { enabled: !!visible } });
+        applyHandlePresentation(handle);
+        refreshLabels(handle);
+        return true;
     }
 
     function getShapesById(id: any) {
@@ -409,13 +561,15 @@ export function createDrawHandleRegistry({
         const handle = registry.get(String(id));
         if (!handle) return;
         const show = !!visible;
-        [...handle.entities, ...(handle.vertices || []), ...(handle.labels || [])].forEach((entity) => {
+        handle.visible = show;
+        [...handle.entities, ...(handle.parts || []), ...(handle.vertices || [])].forEach((entity) => {
             try {
                 entity.show = show;
             } catch {
                 /* ignore */
             }
         });
+        syncLabelVisibility(handle);
     }
 
     function setOpacity(id: string | number, opacity: unknown) {
@@ -423,18 +577,11 @@ export function createDrawHandleRegistry({
         if (!handle) return;
         const numeric = Number(opacity);
         const o = Number.isFinite(numeric) ? Math.min(1, Math.max(0, numeric)) : 1;
+        handle.opacity = o;
         const C = getC();
-        handle.styled.forEach(({ entity, kind, hexColor, baseAlpha }) => {
-            try {
-                const alpha = baseAlpha * o;
-                if (kind === 'polyline') entity.polyline.material = C.Color.fromCssColorString(hexColor).withAlpha(alpha);
-                else if (kind === 'polygon') entity.polygon.material = C.Color.fromCssColorString(hexColor).withAlpha(alpha);
-                else if (kind === 'rectangle') entity.rectangle.material = C.Color.fromCssColorString(hexColor).withAlpha(alpha);
-                else if (kind === 'point') entity.point.color = C.Color.fromCssColorString(hexColor).withAlpha(alpha);
-            } catch {
-                /* 实体可能已被场景销毁 */
-            }
-        });
+        let snapshots = opacitySnapshots.get(handle);
+        if (!snapshots) { snapshots = new Map(); opacitySnapshots.set(handle, snapshots); }
+        applyEntityListOpacity(C, [...handle.entities, ...(handle.parts || []), ...handle.labels, ...handle.vertices], o, snapshots);
     }
 
     function flyTo(id: any) {
@@ -464,6 +611,7 @@ export function createDrawHandleRegistry({
         if (editSession?.id === key) stopVertexEdit();
 
         const viewer = getViewer();
+        if (viewer?.entities) disposeCesiumEntityPresentation(viewer.entities, handle);
         const survivors: any[] = [];
         const all = [...handle.entities, ...(handle.vertices || []), ...(handle.labels || [])];
 
@@ -487,6 +635,7 @@ export function createDrawHandleRegistry({
         }
 
         registry.delete(key);
+        opacitySnapshots.delete(handle);
         const idx = orderIds.indexOf(key);
         if (idx >= 0) orderIds.splice(idx, 1);
 
@@ -511,11 +660,22 @@ export function createDrawHandleRegistry({
         });
     }
 
+    /** 仅清除测量成品，保留绘制图形（与 clearAllDrawings 的区别）。 */
+    function clearMeasurements() {
+        [...orderIds]
+            .filter((id) => String(registry.get(id)?.drawType || '').startsWith('Measure'))
+            .forEach((id) => {
+                removeHandle(id);
+                cesiumLayersStore.purgeRecord(id);
+            });
+    }
+
     function reset() {
         stopVertexEdit();
         cancelActive();
-        for (const id of registry.keys()) {
+        for (const id of [...registry.keys()]) {
             try {
+                removeHandle(id);
                 cesiumLayersStore.purgeRecord(id);
             } catch {
                 /* store 未就绪时忽略 */
@@ -525,11 +685,49 @@ export function createDrawHandleRegistry({
         orderIds.length = 0;
     }
 
+    /** 项目保存几何与测量原值，样式独立随sidecar保存。 */
+    function exportSnapshot(id: string): unknown {
+        const handle = registry.get(id); const C = getC();
+        if (!handle || !C) return undefined;
+        return { schemaVersion: 1, payload: encodeDrawPayload(C, handle.payload), name: cesiumLayersStore.getRecord?.(id)?.name || handle.name,
+            entityIds: handle.entities.map((entity) => entity.id),
+            presentation: handle.presentation, visible: handle.visible !== false,
+            labelVisible: handle.labelVisible !== false, opacity: handle.opacity ?? 1 };
+    }
+
+    /** 恢复仍经createHandle注册，禁止仅entities.add而不入TOC。 */
+    function restoreSnapshot(value: unknown): string | null {
+        const C = getC();
+        if (!C || !value || typeof value !== 'object') return null;
+        const data = value as Record<string, unknown>;
+        if (data.schemaVersion !== 1) throw new Error('DRAW_SNAPSHOT_VERSION');
+        const payload = decodeDrawPayload(C, data.payload) as Record<string, unknown>;
+        if (!payload || typeof payload.type !== 'string' || !TYPE_META[payload.type] || !Array.isArray(payload.positions) || payload.positions.length > 100000) throw new Error('DRAW_SNAPSHOT_PAYLOAD');
+        const entityIds = data.entityIds;
+        if (entityIds !== undefined && (!Array.isArray(entityIds) || entityIds.length > 1000 || entityIds.some((id) => typeof id !== 'string' || !id || id.length > 1024)
+            || new Set(entityIds).size !== entityIds.length)) throw new Error('DRAW_SNAPSHOT_ENTITY_IDS');
+        if (Array.isArray(entityIds) && entityIds.some((id) => getViewer().entities.getById(id))) throw new Error('DRAW_SNAPSHOT_ENTITY_ID_CONFLICT');
+        const handle = createHandle(payload, { entityIds: entityIds as string[] | undefined });
+        if (!handle) return null;
+        if (data.presentation) updateStyleById(handle.id, { presentation: createStyleDocument(data.presentation) });
+        setLabelVisible(handle.id, data.labelVisible !== false);
+        setOpacity(handle.id, data.opacity ?? 1); setVisible(handle.id, data.visible !== false);
+        if (typeof data.name === 'string') { handle.name = data.name.slice(0, 256); cesiumLayersStore.rename?.(handle.id, handle.name); }
+        return handle.id;
+    }
+
     return {
         createHandle,
         setMeasureOptions,
         updateStyle,
         updateStyleById,
+        previewPresentation,
+        getPresentation,
+        getDefaultPresentation: () => createStyleDocument(defaultPresentation),
+        updateDefaultPresentation,
+        exportSnapshot,
+        restoreSnapshot,
+        getEntitiesById,
         isManaged,
         getShapesById,
         setLabelVisible,
@@ -542,6 +740,7 @@ export function createDrawHandleRegistry({
         flyToLast,
         removeHandle,
         clearAllDrawings,
+        clearMeasurements,
         undoLastDrawing,
         reset,
     };

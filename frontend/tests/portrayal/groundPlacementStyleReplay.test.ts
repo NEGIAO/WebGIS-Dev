@@ -1,0 +1,180 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ref, shallowRef } from 'vue';
+import { File as NodeFile } from 'node:buffer';
+import * as C from '../../node_modules/cesium/Source/Cesium.js';
+import Feature from 'ol/Feature';
+import GeoJSON from 'ol/format/GeoJSON';
+import Polygon from 'ol/geom/Polygon';
+import LineString from 'ol/geom/LineString';
+import { createStyleDocument } from '../../src/domains/common/portrayal';
+import { applyCesiumEntityPresentation, disposeCesiumEntityPresentation } from '../../src/domains/cesium/services/portrayal/cesiumEntityCompiler';
+import { createVectorGroundStrategy } from '../../src/domains/cesium/composables/terrain/strategies/vectorGroundStrategy';
+import { createCesiumPresentationBridge } from '../../src/domains/cesium/services/portrayal/cesiumPresentationBridge';
+import { useCesiumSceneFacade } from '../../src/domains/cesium/composables/interaction/useCesiumSceneFacade';
+import { applyOnImport, reapplyAllOnTerrainChange } from '../../src/domains/cesium/composables/terrain/groundPlacementService';
+import { clearPendingGroundFits, pendingGroundFitCount } from '../../src/domains/cesium/composables/terrain/terrainReadiness';
+
+vi.mock('@common/layer-tree/stores/useTOCStore', () => ({ useTOCStore: () => ({}) }));
+vi.mock('@common/composables/useTimerRegistry', () => ({ useTimerRegistry: () => ({ later: vi.fn() }) }));
+
+const time = C.JulianDate.fromIso8601('2026-12-14T00:00:00Z');
+const ring = () => C.Cartesian3.fromDegreesArrayHeights([110, 30, 0, 110.001, 30, 0, 110.001, 30.001, 0]);
+const sources: C.CustomDataSource[] = [];
+afterEach(() => {
+    sources.splice(0).forEach((source) => disposeCesiumEntityPresentation(source.entities));
+    clearPendingGroundFits();
+});
+function source() { const data = new C.CustomDataSource(); sources.push(data); return data; }
+
+/** 原生 updater 的最小地形场景，不用模拟图形属性或 SDK 高度参考。 */
+function terrainScene() {
+    return { globe: {}, ellipsoid: C.Ellipsoid.WGS84, frameState: { context: { depthTexture: true } },
+        context: { stencilBuffer: true }, terrainProviderChanged: new C.Event(), morphComplete: new C.Event(),
+        getHeight: () => 350, updateHeight: () => () => {}, requestRender: vi.fn() };
+}
+function applyTransferredStyle(data: C.CustomDataSource, color = '#345678') {
+    return applyCesiumEntityPresentation(C, data.entities, createStyleDocument({ sourcePolicy: 'replace',
+        fillColor: color, strokeColor: '#123456', strokeWidth: 3, casingWidth: 1,
+        label: { enabled: true, text: '二维迁入' } }), { time });
+}
+function expectNativeGround(entity: C.Entity, scene: ReturnType<typeof terrainScene>) {
+    const updater = new C.PolygonGeometryUpdater(entity, scene as unknown as C.Scene);
+    try { expect(updater.onTerrain).toBe(true); } finally { updater.destroy(); }
+}
+
+describe('ground placement survives transferred 2D styles', () => {
+    it('the real import facade reapplies a transferred style through its bridge without undoing post-import grounding', async () => {
+        const feature = new Feature({ geometry: new Polygon([[[110, 30, 0], [110.001, 30, 0], [110.001, 30.001, 0], [110, 30, 0]]]) });
+        feature.setId('toc-lake');
+        const exported = new GeoJSON().writeFeaturesObject([feature], { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:4326' });
+        const file = new NodeFile([JSON.stringify(exported)], 'toc-lake.geojson');
+        const loadedDataSources = shallowRef<any[]>([]);
+        const records: any[] = [];
+        const scene = terrainScene();
+        const viewer = { scene, entities: new C.EntityCollection(), isDestroyed: () => false,
+            terrainProvider: {}, clock: { currentTime: time, onTick: new C.Event() },
+            camera: { changed: new C.Event(), moveEnd: new C.Event() } };
+        const bridge = createCesiumPresentationBridge({
+            getCesium: () => C, getViewer: () => viewer as unknown as C.Viewer,
+            listRecords: () => records, findImport: (id) => loadedDataSources.value.find((record) => record.id === id),
+            commit: (id, document) => { records.find((record) => record.id === id).presentation = document; },
+            draw: { isManaged: () => false, updateStyleById: () => false }, route: { isManaged: () => false },
+        });
+        const message = { warning: vi.fn(), error: vi.fn(), success: vi.fn() };
+        const facade = useCesiumSceneFacade({
+            getCesium: () => C, getViewer: () => viewer, emit: vi.fn(), message,
+            cesiumReady: ref(true), activeBasemap: ref(''), basemapOptions: ref([]), layers: {}, syncBasemapToUrl: vi.fn(),
+            dataImport: { loadedDataSources }, handleDataImport: async ({ files }: { files: NodeFile[] }) => {
+                const data = await C.GeoJsonDataSource.load(JSON.parse(await files[0].text()), { clampToGround: true });
+                sources.push(data);
+                const record = { id: 'toc-transferred-lake', type: 'geojson', entity: data };
+                loadedDataSources.value = [record]; records.push(record);
+                // 容器的默认 pre 表达 watcher 先注册，post 贴地 watcher 随后执行。
+                bridge.sync();
+                await createVectorGroundStrategy().fit({ record, viewer, Cesium: C });
+                return [record];
+            },
+        });
+        try {
+            const result = await facade.importUserData({ resources: [file as unknown as File],
+                presentation: createStyleDocument({ sourcePolicy: 'replace', fillColor: '#123456',
+                    label: { enabled: true, text: '从二维右键导入' } }) });
+            expect(result.presentationResult.success).toBe(true);
+            const lake = loadedDataSources.value[0].entity.entities.getById('toc-lake');
+            expect(lake.polygon.perPositionHeight.getValue(time)).toBe(false);
+            expectNativeGround(lake, scene);
+            expect(lake.label.text.getValue(time)).toBe('从二维右键导入');
+            expect(message.warning).not.toHaveBeenCalled();
+        } finally { bridge.dispose(); }
+    });
+
+    it('keeps OL-exported XYZ lakes, roads, points and building volumes grounded after style delivery', async () => {
+        // OL 的 KML/SHP 图层可能自带 XYZ；真实 GeoJSON writer 保留其第三维。
+        const lakeFeature = new Feature({ geometry: new Polygon([[[110, 30, 0], [110.001, 30, 0], [110.001, 30.001, 0], [110, 30, 0]]]) });
+        lakeFeature.setId('lake');
+        const roadFeature = new Feature({ geometry: new LineString([[110, 30, 0], [110.001, 30.001, 0]]) });
+        roadFeature.setId('road');
+        const exported = new GeoJSON().writeFeaturesObject([lakeFeature, roadFeature], {
+            dataProjection: 'EPSG:4326', featureProjection: 'EPSG:4326',
+        });
+        const data = await C.GeoJsonDataSource.load(exported, { clampToGround: true });
+        sources.push(data);
+        const lake = data.entities.getById('lake')!;
+        const road = data.entities.getById('road')!;
+        const point = data.entities.add({ position: C.Cartesian3.fromDegrees(110, 30, 0), point: { color: C.Color.RED } });
+        const building = data.entities.add({ polygon: { hierarchy: ring(), height: 0, extrudedHeight: 42 }, properties: { name: '建筑' } });
+        const scene = terrainScene();
+        // GeoJsonDataSource 对三维坐标优先 perPositionHeight，首次表达注册发生在 post 贴地前。
+        expect(lake.polygon?.perPositionHeight?.getValue(time)).toBe(true);
+        applyCesiumEntityPresentation(C, data.entities, createStyleDocument({ sourcePolicy: 'preserve' }), { time });
+        await createVectorGroundStrategy().fit({ record: { entity: data }, Cesium: C, viewer: { terrainProvider: {}, scene } });
+
+        for (const color of ['#345678', '#876543']) {
+            applyTransferredStyle(data, color);
+            expect(lake.polygon?.perPositionHeight?.getValue(time)).toBe(false);
+            expect(lake.polygon?.height).toBeUndefined();
+            expectNativeGround(lake, scene);
+            expect(road.polyline?.clampToGround?.getValue(time)).toBe(true);
+            expect(point.point?.heightReference?.getValue(time)).toBe(C.HeightReference.CLAMP_TO_GROUND);
+            expect(building.polygon?.height?.getValue(time)).toBe(0);
+            expect(building.polygon?.extrudedHeight?.getValue(time)).toBe(42);
+            expect(building.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.RELATIVE_TO_GROUND);
+            expect(building.polygon?.extrudedHeightReference?.getValue(time)).toBe(C.HeightReference.RELATIVE_TO_GROUND);
+        }
+    });
+
+    it('keeps terrain enabled after import from being undone by the next style edit', async () => {
+        const data = source();
+        const lake = data.entities.add({ polygon: { hierarchy: ring(), perPositionHeight: true } });
+        const viewer = { terrainProvider: new C.EllipsoidTerrainProvider() as unknown, scene: terrainScene() };
+        const record = { id: 'deferred-transfer', type: 'geojson', entity: data };
+        applyTransferredStyle(data);
+        expect((await applyOnImport({ record, viewer, Cesium: C })).reason).toBe('deferred');
+        expect(pendingGroundFitCount()).toBe(1);
+        viewer.terrainProvider = {};
+        await reapplyAllOnTerrainChange({ records: [record], viewer, Cesium: C });
+        expectNativeGround(lake, viewer.scene);
+        applyTransferredStyle(data, '#abcdef');
+        expect(lake.polygon?.perPositionHeight?.getValue(time)).toBe(false);
+        expectNativeGround(lake, viewer.scene);
+    });
+
+    it('keeps a later reset when the cached appearance was captured while grounded', async () => {
+        const data = source();
+        const building = data.entities.add({ polygon: { hierarchy: ring(), height: 0, extrudedHeight: 30 } });
+        const road = data.entities.add({ polyline: { positions: ring(), clampToGround: false } });
+        const point = data.entities.add({ position: C.Cartesian3.fromDegrees(110, 30), point: {} });
+        const strategy = createVectorGroundStrategy();
+        const ctx = { record: { entity: data }, viewer: { terrainProvider: {}, scene: terrainScene() }, Cesium: C };
+        await strategy.fit(ctx);
+        applyTransferredStyle(data);
+        strategy.reset(ctx);
+        applyTransferredStyle(data, '#abcdef');
+        expect(building.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.NONE);
+        expect(building.polygon?.extrudedHeightReference?.getValue(time)).toBe(C.HeightReference.NONE);
+        expect(road.polyline?.clampToGround?.getValue(time)).toBe(false);
+        expect(point.point?.heightReference?.getValue(time)).toBe(C.HeightReference.NONE);
+    });
+
+    it('preserves later dynamic geometry and position properties when changing appearance', () => {
+        const data = source();
+        const area = data.entities.add({ polygon: { hierarchy: ring(), height: 20 } });
+        const road = data.entities.add({ polyline: { positions: ring() } });
+        const point = data.entities.add({ position: C.Cartesian3.fromDegrees(110, 30), point: {} });
+        applyTransferredStyle(data);
+        const hierarchy = new C.CallbackProperty(() => new C.PolygonHierarchy(ring()), false);
+        const height = new C.CallbackProperty(() => 80, false);
+        const positions = new C.CallbackProperty(() => ring(), false);
+        const position = new C.CallbackPositionProperty(() => C.Cartesian3.fromDegrees(111, 31, 120), false);
+        area.polygon!.hierarchy = hierarchy;
+        area.polygon!.height = height;
+        road.polyline!.positions = positions;
+        point.position = position;
+        applyTransferredStyle(data, '#abcdef');
+        expect(area.polygon!.hierarchy).toBe(hierarchy);
+        expect(area.polygon!.height).toBe(height);
+        expect(road.polyline!.positions).toBe(positions);
+        expect(point.position).toBe(position);
+        expect(C.Cartographic.fromCartesian(point.position!.getValue(time)!).height).toBeCloseTo(120, 3);
+    });
+});

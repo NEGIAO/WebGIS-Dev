@@ -4,6 +4,8 @@
 
 日期：2026-07-21
 
+2026-12-14 更新：外部入口现由[统一导入 Pipeline](unified-data-import-pipeline.md)管理任务、反馈、提交与失败补偿；本文继续说明格式解析和双引擎 driver 细节。独立的格式实现保留，入口的生命周期不再各自为政。
+
 适用范围：`frontend/src/domains/common/data-import/`（格式分发与解析）、`frontend/src/domains/ol/data-import/composables/useLayerDataImport.ts`（2D/OL 导入管线）、`frontend/src/domains/cesium/composables/dataImport/useCesiumDataImport.ts`（3D/Cesium 导入管线）。
 
 本文是长期参考文档，说明 WebGIS 3.0 中"多格式数据导入"功能的格式分发机制、2D 与 3D 双管线差异、Shapefile 解析、坐标参考转换、3D Tiles blob URL 加载方案及 GLTF 坐标提取等核心实现，供后续维护、格式扩展与 bug 修复时对照。

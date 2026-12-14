@@ -358,8 +358,6 @@ export default {
         bboxMaxLon: '东 (Max X)',
         bboxMinLat: '南 (Min Y)',
         bboxMaxLat: '北 (Max Y)',
-        spanDegree: '跨度 {dx}° × {dy}°',
-        approxSize: '约 {w} km × {h} km',
         resolutionHint: '支持 0.5 – 1000 米',
         zoomHint: '支持 0 – 22 级',
         estimatedTiles: '约 {count} 瓦片',

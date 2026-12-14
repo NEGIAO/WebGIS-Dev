@@ -3,8 +3,10 @@
  * Shapefile 格式加载器
  */
 
-import { ensureGisParsers, getExtension, flyToEntity, applyGroundStackingZIndex, pickVectorImportColors } from './utils';
+import { ensureGisParsers, getExtension, flyToEntity, applyGroundStackingZIndex } from './utils';
 import { VECTOR_GROUND_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
+import { createImportPresentation, resolvePresentation } from '@common/portrayal';
+import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
 
 /**
  * 加载 Shapefile 到 Cesium
@@ -24,7 +26,7 @@ export interface ShpLoadOptions {
     overrideCrs?: string;
     getCesium: () => any;
     getViewer: () => any;
-    message: { success: (msg: string) => any };
+    message: { success: (msg: string) => any; warning?: (msg: string, options?: any) => any };
     loadedDataSources: { value: any[] };
     nextId: { current: number };
 }
@@ -55,7 +57,9 @@ export async function loadSHP({
         if (ext === 'cpg') parts.cpg = await sidecar.arrayBuffer();
     }
 
-    const geojson = await parseShpPartsToGeoJSON(parts, { overrideCrs });
+    const geojson = await parseShpPartsToGeoJSON(parts, { overrideCrs, message: {
+        warning: (text: string, options?: unknown) => message.warning?.(text, options),
+    } });
 
     const featureCollections = Array.isArray(geojson) ? geojson : [geojson];
     const totalFeatureCount = featureCollections.reduce(
@@ -68,15 +72,16 @@ export async function loadSHP({
         features: featureCollections.flatMap((fc) => fc?.features || []),
     };
 
-    // 与 GeoJSON 导入同一白模口径：纯色不透明 + 按批次随机色相
-    const { fill, stroke, markerColor } = pickVectorImportColors(Cesium);
+    const presentation = createImportPresentation('shp', file.name);
+    const importedSymbol = resolvePresentation(presentation).symbol;
     const dataSource = await Cesium.GeoJsonDataSource.load(payload, {
         // 贴地决策归策略（groundPlacementCapabilities），loader 只消费
         ...VECTOR_GROUND_LOAD_OPTIONS,
-        stroke,
-        fill,
-        markerColor,
-        markerSize: 20,
+        stroke: presentationColor(Cesium, importedSymbol.strokeColor, importedSymbol.strokeOpacity),
+        fill: presentationColor(Cesium, importedSymbol.fillColor, importedSymbol.fillOpacity),
+        markerColor: presentationColor(Cesium, importedSymbol.fillColor, 1),
+        strokeWidth: importedSymbol.strokeWidth,
+        markerSize: importedSymbol.iconSize,
     });
 
     const id = `shp_${++nextId.current}`;
@@ -89,7 +94,8 @@ export async function loadSHP({
     applyGroundStackingZIndex(dataSource);
     flyToEntity(viewer, Cesium, dataSource, 'shp');
 
-    const record = { id, name: file.name, type: 'shp', entity: dataSource };
+    const record = { id, name: file.name, type: 'shp', entity: dataSource,
+        presentation };
     loadedDataSources.value = [...loadedDataSources.value, record];
 
     message.success(`Shapefile "${file.name}" 加载成功 (${totalFeatureCount} 个要素)`);

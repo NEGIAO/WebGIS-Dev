@@ -16,8 +16,7 @@ export function getExtension(filename: any) {
     return lastDot === -1 ? '' : filename.slice(lastDot + 1).toLowerCase();
 }
 
-/** 三维矢量导入的默认色板：纯色不透明（白模口径），按导入批次随机取一色。 */
-const VECTOR_IMPORT_PALETTE = ['#4caf50', '#26a69a', '#42a5f5', '#7e57c2', '#ffa726'];
+import { deterministicColor } from '@common/portrayal';
 
 /**
  * 功能：为一次三维矢量导入生成描边 / 填充 / 点标记颜色。
@@ -25,10 +24,10 @@ const VECTOR_IMPORT_PALETTE = ['#4caf50', '#26a69a', '#42a5f5', '#7e57c2', '#ffa
  * 返回：{ fill, stroke, markerColor }，三者 alpha 均为 1（不透明）。
  * 核心逻辑：白模口径要求「纯色实体」——半透明填充会让相邻建筑互相透色，
  *   叠在一起读不出体块边界，因此不再使用 withAlpha(0.2~0.3)；
- *   色相按导入批次随机，同一次导入的所有要素共用一色，便于在图层树中区分来源。
+ *   色相由稳定文件键确定，同名输入重复导入保持一致，来源simplestyle优先。
  */
-export function pickVectorImportColors(Cesium: any) {
-    const hex = VECTOR_IMPORT_PALETTE[Math.floor(Math.random() * VECTOR_IMPORT_PALETTE.length)];
+export function pickVectorImportColors(Cesium: any, sourceKey = 'import') {
+    const hex = deterministicColor(sourceKey);
     // fromCssColorString 对 6 位 hex 返回 alpha=1，此处不再叠加 withAlpha
     const fill = Cesium.Color.fromCssColorString(hex);
     return { fill, stroke: fill, markerColor: fill };
@@ -54,6 +53,8 @@ export function flyToEntity(viewer: any, Cesium: any, entity: any, format?: stri
                     entity.boundingSphere.radius * 3.5,
                 ),
             });
+        } else if (format === 'gltf' && entity.modelMatrix && entity.boundingSphere) {
+            viewer.camera.flyToBoundingSphere(entity.boundingSphere, { duration: 1.5 });
         } else if (format === 'gltf' && entity.model) {
             // Entity 模型：viewer.flyTo 直接支持
             viewer.flyTo(entity, { duration: 1.5 });
@@ -187,7 +188,8 @@ export async function ensureGisParsers() {
  * 实体级贴地强制兜底（加载期 clampToGround 选项之外的第二道保险）：
  * - 折线：clampToGround = true（GroundPolyline，随地形起伏）
  * - 点/模型：heightReference = CLAMP_TO_GROUND
- * - 面：清除显式高度与 perPositionHeight（走 GroundPrimitive 贴地分类）
+ * - 平面：清除显式高度与 perPositionHeight（走 GroundPrimitive 贴地分类）
+ * - 拉伸面：保留 height / extrudedHeight / 高度参考，避免注册后的二次兜底抹掉体块
  *
  * 背景：当源文件带 <altitudeMode>absolute</altitudeMode> 等显式声明时，
  * Cesium 会优先尊重文件语义而绕过 load 期 clampToGround 选项；
@@ -200,6 +202,8 @@ export function forceDataSourceClampToGround(dataSource: any, Cesium: any): void
     if (!dataSource?.entities || !Cesium?.HeightReference) return;
     const clampRef = Cesium.HeightReference.CLAMP_TO_GROUND;
     for (const entity of dataSource.entities.values) {
+        if (entity.position?.isConstant === false || entity.polyline?.positions?.isConstant === false ||
+            entity.polygon?.hierarchy?.isConstant === false) continue;
         if (entity.polyline) {
             entity.polyline.clampToGround = true;
         }
@@ -210,8 +214,12 @@ export function forceDataSourceClampToGround(dataSource: any, Cesium: any): void
             entity.model.heightReference = clampRef;
         }
         if (entity.polygon) {
-            entity.polygon.perPositionHeight = false;
-            entity.polygon.height = undefined;
+            // 属性存在即可代表拉伸意图；动态 Property 在当前时刻可能没有值，不能据此清空。
+            const extrusion = entity.polygon.extrudedHeight;
+            if (extrusion === undefined || extrusion === null) {
+                entity.polygon.perPositionHeight = false;
+                entity.polygon.height = undefined;
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ import prettier from 'eslint-config-prettier';
 import vue from 'eslint-plugin-vue';
 import tseslint from 'typescript-eslint';
 import globals from 'globals';
+import { importPipelineEntryRule } from './scripts/importPipelineRule.ts';
 
 /**
  * OL 桶导入禁令（TODO P2「ol 桶导入会绕过 tree-shaking」）。
@@ -155,6 +156,13 @@ export default [
     //    已范式化组件（`X.vue` 内仅一行 `<script lang="ts" src="./X.ts">`）禁止出现任何 import，
     //    且模板引用的每个符号必须在 `X.ts` 中有同名 public 成员。
     //    存量未迁移组件不追溯（无 `src` 的 `<script setup>` 继续允许）。
+
+    // UI 只能提交导入请求；驱动与注册器留在引擎域，避免新增入口遗漏失败兜底。
+    {
+        files: ['src/app/**/*.{ts,vue}', 'src/domains/**/components/**/*.{ts,vue}'],
+        plugins: { 'import-pipeline': { rules: { entry: importPipelineEntryRule } } },
+        rules: { 'import-pipeline/entry': 'error' },
+    },
 
     // 10. Prettier（最后）
     prettier,

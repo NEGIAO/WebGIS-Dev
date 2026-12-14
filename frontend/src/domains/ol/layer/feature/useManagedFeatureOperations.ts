@@ -37,7 +37,6 @@ export function createManagedFeatureOperationsFeature({
     getCurrentHighlightedFeature,
     setCurrentHighlightedFeature,
     clearManagedFeatureHighlight,
-    createManagedFeatureHighlightStyle,
     highlightManagedFeature,
 }: ManagedFeatureOperationsDeps) {
     /**
@@ -100,7 +99,8 @@ export function createManagedFeatureOperationsFeature({
                 highlightManagedFeature({ layerId, featureId });
             } else {
                 setCurrentHighlightedFeature(feature);
-                feature.setStyle(createManagedFeatureHighlightStyle(feature));
+                feature.set?.('_portrayalState', 'selected');
+                feature.changed?.();
             }
         }
     }

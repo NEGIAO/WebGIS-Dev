@@ -198,15 +198,7 @@
                             </label>
                         </div>
 
-                        <div class="extent-summary" :class="{ invalid: bboxError }">
-                            <span class="extent-preview" aria-hidden="true">
-                                <span class="extent-preview-rect" :style="bboxPreviewStyle"></span>
-                            </span>
-                            <span class="extent-summary-text">
-                                <span class="summary-main">{{ spanText }}</span>
-                                <span v-if="sizeText" class="summary-sub">{{ sizeText }}</span>
-                            </span>
-                        </div>
+                        <!-- 范围度量（跨度 / 近似尺寸 / 比例缩略框）已由上方 ExtentPicker 内置展示，此处不再重复 -->
                         <p v-if="bboxError" class="field-hint error">{{ bboxError }}</p>
 
                         <label class="switch-row">
@@ -785,67 +777,6 @@
     font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
-}
-
-.extent-summary {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--dl-surface-soft);
-}
-
-.extent-preview {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 56px;
-    height: 40px;
-    overflow: hidden;
-    border: 1px dashed rgba(var(--brand-primary-rgb), 0.36);
-    border-radius: 7px;
-    background-color: var(--text-on-brand);
-    background-image:
-        linear-gradient(rgba(var(--brand-primary-rgb), 0.1) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(var(--brand-primary-rgb), 0.1) 1px, transparent 1px);
-    background-size: 50% 50%;
-}
-
-.extent-preview-rect {
-    display: block;
-    box-sizing: border-box;
-    border: 1.5px solid var(--brand-primary);
-    border-radius: 3px;
-    background: rgba(var(--brand-primary-rgb), 0.24);
-    transition:
-        width 0.2s ease,
-        height 0.2s ease;
-}
-
-.extent-summary.invalid .extent-preview-rect {
-    border-color: var(--dl-danger);
-    background: rgba(184, 61, 61, 0.2);
-}
-
-.extent-summary-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    font-size: 11.5px;
-    line-height: 1.4;
-    font-variant-numeric: tabular-nums;
-}
-
-.summary-main {
-    font-weight: 600;
-    color: var(--dl-text);
-}
-
-.summary-sub {
-    color: var(--dl-text-2);
 }
 
 /* ---------- 开关行（面板内用虚线分隔，不再套一层卡片） ---------- */

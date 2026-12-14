@@ -169,8 +169,12 @@ export function handleCesiumLayerTreeAction(evt: any, cesiumStore: any) {
             // 要素编辑：仅绘制成品可编辑（顶点拖拽），导入数据只读
             cesiumStore.editFeature?.(id);
             return true;
-        // 2D 专属能力：3D 侧无实现（菜单里已按 actions 关闭，不会出现；此处兜底吞掉）
         case 'layer-selected':
+            // 图层选中不是「2D 专属能力」：样式页编辑目标跟随 TOC 单击需要此事件
+            // 透传给通用分发器（HomeView.handleLayerSelected → setActiveTocLayer）。
+            // 3D 节点的 flyTo 走 view-layer 右键动作，与本事件互不冲突。
+            return false;
+        // 2D 专属能力：3D 侧无实现（菜单里已按 actions 关闭，不会出现；此处兜底吞掉）
         case 'toggle-layer-crs':
         case 'toggle-search-layer-crs':
         case 'import-to-3d':

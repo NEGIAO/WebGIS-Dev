@@ -1,0 +1,32 @@
+name: Auto Merge Bot PRs
+
+on:
+  workflow_run:
+    workflows: ["PR Check"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge bot PR after tests pass
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          case "$HEAD_BRANCH" in
+            dependabot/*|automation/traffic-stats) ;;
+            *) echo "Not a bot branch: $HEAD_BRANCH"; exit 0 ;;
+          esac
+          PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$HEAD_BRANCH" --state open --json number,headRefOid --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number" | head -n1)
+          if [ -z "$PR" ]; then echo "No open PR for $HEAD_BRANCH@$HEAD_SHA"; exit 0; fi
+          echo "Tests passed, squash-merging PR #$PR ($HEAD_BRANCH)"
+          gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --delete-branch

@@ -12,6 +12,7 @@ import { computed, defineComponent, inject, onUnmounted, ref, type ExtractPropTy
 import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, FolderTree, Loader2, Upload } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
+import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
 import {
 	EXTENT_FILE_ACCEPT,
 	ExtentFileError,
@@ -274,27 +275,30 @@ export class Instance {
 
 	//#region 预览实体
 
-	/** 红色预览样式 / 蓝色完成样式切换 */
+	/** 红色预览样式 / 蓝色完成样式切换（配色来自 common/portrayal 模板与预设） */
 	private stylePreviewEntity(entity: any, Cesium: any, done: boolean) {
 		if (!entity) return;
 		if (done) {
-			entity.rectangle.material = Cesium.Color.fromCssColorString('#0e77b8').withAlpha(0.15);
-			entity.rectangle.outlineColor = Cesium.Color.fromCssColorString('#0e77b8');
+			const tpl = getCartographicSymbolTemplate('hydro_blue');
+			entity.rectangle.material = Cesium.Color.fromCssColorString(tpl.polygon.fillColor).withAlpha(0.16);
+			entity.rectangle.outlineColor = Cesium.Color.fromCssColorString(tpl.polygon.strokeColor);
 		} else {
-			entity.rectangle.material = Cesium.Color.fromCssColorString('#e74c3c').withAlpha(0.12);
-			entity.rectangle.outlineColor = Cesium.Color.fromCssColorString('#e74c3c');
+			const invalid = getPreset('invalid').symbol;
+			entity.rectangle.material = Cesium.Color.fromCssColorString(invalid.strokeColor).withAlpha(0.12);
+			entity.rectangle.outlineColor = Cesium.Color.fromCssColorString(invalid.strokeColor);
 		}
 	}
 
 	private ensurePreviewEntity(viewer: any, Cesium: any) {
 		if (this.previewEntity && viewer.entities.contains(this.previewEntity)) return this.previewEntity;
+		const invalid = getPreset('invalid').symbol;
 		this.previewEntity = viewer.entities.add({
 			rectangle: {
 				coordinates: Cesium.Rectangle.fromDegrees(0, 0, 0, 0),
-				material: Cesium.Color.fromCssColorString('#e74c3c').withAlpha(0.12),
+				material: Cesium.Color.fromCssColorString(invalid.strokeColor).withAlpha(0.12),
 				outline: true,
-				outlineColor: Cesium.Color.fromCssColorString('#e74c3c'),
-				outlineWidth: 2,
+				outlineColor: Cesium.Color.fromCssColorString(invalid.strokeColor),
+				outlineWidth: invalid.strokeWidth,
 			},
 		});
 		return this.previewEntity;

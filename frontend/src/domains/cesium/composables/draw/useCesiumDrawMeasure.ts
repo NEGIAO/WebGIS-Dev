@@ -39,16 +39,20 @@ import {
     polygonAreaPerimeter,
     rectangleMetrics,
 } from '../../utils/drawGeometry';
+import { createStyleDocument, resolvePresentation } from '@common/portrayal';
+import { cesiumLabelOptions } from '../../services/portrayal/cesiumLabelStyle';
+import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 
 /**
  * 默认绘制样式：与 OL `drawingToolRegistry.DEFAULT_DRAWING_STYLE_PARAMS` 视觉对齐。
  * 域边界禁止反向 import @ol，故本地常量化；改这里需同步改 OL 侧，保持双引擎观感一致。
  */
+const DRAW_PRESET = resolvePresentation(createStyleDocument(undefined, 'draw')).symbol;
 const DEFAULT_STYLE = Object.freeze({
-    fillColor: '#27AE60',
-    fillOpacity: 0.2,
-    outlineColor: '#27AE60',
-    outlineWidth: 2,
+    fillColor: DRAW_PRESET.fillColor,
+    fillOpacity: DRAW_PRESET.fillOpacity,
+    outlineColor: DRAW_PRESET.strokeColor,
+    outlineWidth: DRAW_PRESET.strokeWidth,
     showVertices: true,
     vertexSize: 8,
 });
@@ -262,6 +266,12 @@ export function createCesiumDrawMeasureFeature({
         const C = getC();
         const type = active.type;
         const model = active.model;
+        const sketchSymbol = resolvePresentation(
+            createStyleDocument(undefined, type.startsWith('Measure') ? 'measure' : 'draw'),
+            { state: 'sketch' },
+        ).symbol;
+        const sketchLineMat = pooledCesiumMaterial(C, { color: sketchSymbol.strokeColor, opacity: sketchSymbol.strokeOpacity });
+        const sketchFillMat = pooledCesiumMaterial(C, { color: sketchSymbol.fillColor, opacity: sketchSymbol.fillOpacity });
 
         if (model === 'multi') {
             const isClosed = type === 'Polygon' || type === 'MeasureArea';
@@ -270,7 +280,7 @@ export function createCesiumDrawMeasureFeature({
                     polyline: {
                         positions: new C.CallbackProperty(() => dynamicPositions(), false),
                         width: styleParams.outlineWidth + 1,
-                        material: C.Color.CYAN,
+                        material: sketchLineMat,
                         clampToGround: true,
                     },
                 }),
@@ -283,7 +293,7 @@ export function createCesiumDrawMeasureFeature({
                                 const p = dynamicPositions();
                                 return p.length >= 3 ? new C.PolygonHierarchy(p) : undefined;
                             }, false),
-                            material: C.Color.CYAN.withAlpha(0.15),
+                            material: sketchFillMat,
                             classificationType: C.ClassificationType.TERRAIN,
                         },
                     }),
@@ -299,7 +309,7 @@ export function createCesiumDrawMeasureFeature({
                             if (!r) return undefined;
                             return C.Rectangle.fromDegrees(r.west, r.south, r.east, r.north);
                         }, false),
-                        material: C.Color.CYAN.withAlpha(0.18),
+                        material: sketchFillMat,
                         classificationType: C.ClassificationType.TERRAIN,
                     },
                 }),
@@ -319,7 +329,7 @@ export function createCesiumDrawMeasureFeature({
                             ]);
                         }, false),
                         width: styleParams.outlineWidth + 1,
-                        material: C.Color.CYAN,
+                        material: sketchLineMat,
                         clampToGround: true,
                     },
                 }),
@@ -340,7 +350,7 @@ export function createCesiumDrawMeasureFeature({
                             return ring.length ? [...ring, ring[0]] : [];
                         }, false),
                         width: styleParams.outlineWidth + 1,
-                        material: C.Color.CYAN,
+                        material: sketchLineMat,
                         clampToGround: true,
                     },
                 }),
@@ -352,7 +362,7 @@ export function createCesiumDrawMeasureFeature({
                             const ring = ringOf();
                             return ring.length > 2 ? new C.PolygonHierarchy(ring) : undefined;
                         }, false),
-                        material: C.Color.CYAN.withAlpha(0.15),
+                        material: sketchFillMat,
                         classificationType: C.ClassificationType.TERRAIN,
                     },
                 }),
@@ -363,7 +373,7 @@ export function createCesiumDrawMeasureFeature({
                     polyline: {
                         positions: new C.CallbackProperty(() => dynamicPositions(), false),
                         width: 2,
-                        material: C.Color.CYAN,
+                        material: sketchLineMat,
                         clampToGround: type === 'MeasureAzimuth',
                     },
                 }),
@@ -373,17 +383,7 @@ export function createCesiumDrawMeasureFeature({
         active.previewLabel = viewer.entities.add({
             position: C.Cartesian3.ZERO,
             show: false,
-            label: {
-                text: '',
-                font: '600 13px system-ui, "Microsoft YaHei", sans-serif',
-                fillColor: C.Color.WHITE,
-                showBackground: true,
-                backgroundColor: C.Color.BLACK.withAlpha(0.55),
-                backgroundPadding: new C.Cartesian2(8, 4),
-                pixelOffset: new C.Cartesian2(0, -18),
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
-                scaleByDistance: new C.NearFarScalar(500, 1.0, 300000, 0.5),
-            },
+            label: cesiumLabelOptions(C, resolvePresentation(createStyleDocument(undefined, 'measure')).label, '', false),
         });
     }
 
@@ -391,12 +391,13 @@ export function createCesiumDrawMeasureFeature({
 
     function addClickMarker(position: any) {
         const C = getC();
+        const vertexSymbol = resolvePresentation(createStyleDocument(undefined, 'draw')).symbol;
         active.sketch.push(
             getViewer().entities.add({
                 position,
                 point: {
                     pixelSize: styleParams.vertexSize,
-                    color: C.Color.CYAN,
+                    color: presentationColor(C, vertexSymbol.strokeColor, 1),
                     outlineColor: C.Color.WHITE,
                     outlineWidth: 1,
                     disableDepthTestDistance: Number.POSITIVE_INFINITY,
@@ -565,6 +566,12 @@ export function createCesiumDrawMeasureFeature({
             handleRegistry.clearAllDrawings();
             return true;
         }
+        // 清除测量结果只删测量成品，不得连带删除绘制图形。
+        if (nextType === 'ClearMeasure') {
+            cancelActive();
+            handleRegistry.clearMeasurements();
+            return true;
+        }
         if (nextType === 'UndoLastDrawing') {
             handleRegistry.undoLastDrawing();
             return true;
@@ -600,6 +607,13 @@ export function createCesiumDrawMeasureFeature({
         setMeasureOptions: handleRegistry.setMeasureOptions,
         updateStyle: handleRegistry.updateStyle,
         updateStyleById: handleRegistry.updateStyleById,
+        previewPresentation: handleRegistry.previewPresentation,
+        getPresentation: handleRegistry.getPresentation,
+        getDefaultPresentation: handleRegistry.getDefaultPresentation,
+        updateDefaultPresentation: handleRegistry.updateDefaultPresentation,
+        exportSnapshot: handleRegistry.exportSnapshot,
+        restoreSnapshot: handleRegistry.restoreSnapshot,
+        getEntitiesById: handleRegistry.getEntitiesById,
         isManaged: handleRegistry.isManaged,
         getShapesById: handleRegistry.getShapesById,
         setLabelVisible: handleRegistry.setLabelVisible,

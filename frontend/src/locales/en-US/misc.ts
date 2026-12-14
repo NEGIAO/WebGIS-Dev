@@ -353,8 +353,6 @@ export default {
         bboxMaxLon: 'East (Max X)',
         bboxMinLat: 'South (Min Y)',
         bboxMaxLat: 'North (Max Y)',
-        spanDegree: 'Span {dx}° × {dy}°',
-        approxSize: 'Approx. {w} km × {h} km',
         resolutionHint: 'Supports 0.5 – 1000 m',
         zoomHint: 'Supports levels 0 – 22',
         estimatedTiles: 'Approx. {count} tiles',

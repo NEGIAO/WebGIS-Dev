@@ -248,6 +248,7 @@
             class="panel-scroll style-scroll"
         >
             <TOCStyleTab
+                :selected-layer-ids="multiSelectedLayerIds"
                 @apply-style-template="emit('apply-style-template', $event)"
                 @update-draw-style="emit('update-draw-style', $event)"
                 @update-layer-style="emit('update-layer-style', $event)"

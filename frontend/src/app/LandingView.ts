@@ -197,8 +197,6 @@ export class Instance {
 	public logoUrl = '';
 	public previewUrl = '';
 	public georefPreviewUrl = '';
-	/** 响应式预览图候选集：540w（1x，容器上限 540px）/ 800w（≈1.5x，兼顾 2x 屏清晰度与体积） */
-	public previewSrcset = '';
 	/** 51.la 完整统计报表（公开只读分享页，footer 第 4 枚快捷入口） */
 	public statsReportUrl = 'https://v6.51.la/s/mgk5Bj40SftrO77';
 	public hfLogoUrl = '';
@@ -277,11 +275,10 @@ export class Instance {
 
 		const normalizedBase = ASSET_BASE_URL.endsWith('/') ? ASSET_BASE_URL : `${ASSET_BASE_URL}/`;
 		this.logoUrl = `${normalizedBase}images/icon.webp`;
-		// 原图 1996×1156 / 95KB，实际最大显示 540px —— 按显示尺寸出两档（24KB / 45KB），
-		// Lighthouse「Improve image delivery」实测可省 70KB+；旧的全尺寸文件保留未引用）
+		// 预览图按卡片显示宽度上限（540px）单档提供，不再维护响应式双档：
+		// 旧的全尺寸 preview.webp 与 preview-800.webp 已删除，见 2026-12-14 资源精简日志
 		this.previewUrl = `${normalizedBase}images/preview-540.webp`;
 		this.georefPreviewUrl = `${normalizedBase}images/georef-ai-preview.webp`;
-		this.previewSrcset = `${normalizedBase}images/preview-540.webp 540w, ${normalizedBase}images/preview-800.webp 800w`;
 		this.hfLogoUrl = `${normalizedBase}images/hf-logo.svg`;
 		// URL 不进自定义属性：品牌徽牌 mask-image 走行内样式，轨道环纹样走文档级 <style> 注入
 		this.brandBadgeStyle = {

@@ -6,6 +6,7 @@
  * 搜索结果建层，统一返回 MapCommandResult。
  */
 import type Map from 'ol/Map';
+import { createPresentationCommands } from './presentationCommands';
 import { fromLonLat } from 'ol/proj';
 import { getAgentBasemapPresetLabel } from '../agentMapPresets';
 import {
@@ -439,6 +440,7 @@ export function createOlMapCommandAdapter({
 
     return {
         captureState,
+        ...createPresentationCommands('openlayers'),
         setViewCenter,
         zoomToExtent,
         switchBasemap,

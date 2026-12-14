@@ -1,15 +1,16 @@
 import {
     ensureProjectionAvailable,
-    isUnsupportedProjectedCrsError,
-    UNSUPPORTED_PROJECTED_CRS_MESSAGE,
     normalizeProjectionCode,
 } from '@common/map-view/geo/index';
+import { executeImport, type ImportContext, type ImportResult, type ImportOutcome } from '@common/data-import/pipeline';
+import { rollbackOlImportLayer, createOlImportResourceLease } from '../importTransaction';
 import { rememberSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import { createStandardItem } from '@common/layer-tree/factory';
 import { useGisLoader } from '@common/data-import/useGisLoader';
 import { useMessage } from '@common/shell/useMessage';
 import { isTiffType } from '@common/data-import/rasterUtils';
 import { withImportMask } from '@common/data-import/yieldUi';
+import { createImportPresentation, createRandomTemplatePresentation, mergePresentation, toLegacyStyleConfig } from '@common/portrayal';
 import {
     getNormalizedUploadType,
     pickFeatureLabelField,
@@ -19,6 +20,7 @@ import { createNonGeorefTiffLayerFactory } from '../raster/nonGeorefTiffLayer';
 import { createRasterLayerFactory } from '../raster/rasterLayerFactory';
 import { createKmlTextHelpers } from '../vector/kmlTextHelpers';
 import { createVectorImportPipeline } from '../vector/vectorImportPipeline';
+import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 
 
 export interface LayerDataImportDeps {
@@ -36,22 +38,58 @@ export function useLayerDataImport({
     initialView,
     userDataLayers,
     addManagedLayerRecord,
-    createManagedVectorLayer,
-    styleTemplates,
+    createManagedVectorLayer: createVectorLayer,
     onImportProgress = null,
 }: LayerDataImportDeps) {
+    let currentContext: ImportContext | undefined;
+    let currentLease: ReturnType<typeof createOlImportResourceLease> | undefined;
+    const legacyMessage = useMessage();
+    // 工厂的兼容提示进入当前任务诊断，终态提示只由公共管线发布。
+    const message = new Proxy(legacyMessage, { get: (target, key) =>
+        currentContext ? (currentContext.message as any)[key] : (target as any)[key] });
     const gisInlet = useGisLoader();
-    const message = useMessage();
+    const createManagedVectorLayer = (options: Record<string, any>) => createVectorLayer({ ...options, importContext: currentContext });
+
+    /** 已解析归档的URL立即从dispatcher转交任务，后续导入不得撤销已提交图层资源。 */
+    function adoptDispatchResources(): void {
+        // 纯解析调用仍由dispatcher保有资源，只有管线任务才能转交给图层owner。
+        if (!currentContext) return;
+        currentLease = createOlImportResourceLease(gisInlet.takeBlobUrls());
+        currentContext.defer(currentLease.release);
+    }
+
+    /** 在逐数据集的资源作用域内执行，保留投影覆盖的串行约束。 */
+    async function withContext<T>(context: ImportContext, operation: () => Promise<T>): Promise<T> {
+        const previous = currentContext;
+        currentContext = context;
+        try { return await operation(); } finally { currentContext = previous; }
+    }
+
+    /** 仅真实建档成功才提交；取消或旧地图的迟到结果精确回收本图层。 */
+    function commitLayer(id: unknown): void {
+        const context = currentContext!;
+        if (typeof id !== 'string' || !id.trim()) throw Object.assign(new Error('图层注册未返回有效标识'), { code: 'REGISTRATION_FAILED' });
+        const map = mapInstance.value;
+        const record = userDataLayers.find((item) => item.id === id);
+        if (record && currentLease) {
+            const release = currentLease.retain();
+            const previousCleanup = record._disposeImportResources;
+            record._disposeImportResources = () => { try { previousCleanup?.(); } finally { release(); } };
+        }
+        context.defer(() => rollbackOlImportLayer(map, userDataLayers, id));
+        context.assertCurrent();
+        context.setStage('committing');
+        context.commit({ sceneId: context.request.sceneId, engine: 'ol', layerId: id, tocNodeId: id });
+    }
 
     /**
-     * 从样式库中随机选择一个样式，用于增强多个导入数据的视觉区分度
-     * @returns {Object} 随机选择的样式配置对象
+     * 随机分配一套图形符号模板 + 一套标注模板（统一委托 common/portrayal，含防连续重复与均匀权重）。
+     * 旧实现只在 styleTemplates 键里随机，既无标注模板也无防重复，已移除。
+     * @returns {Object} 含 presentation 的样式配置对象
      */
     function getRandomStyle() {
-        const styleKeys = Object.keys(styleTemplates);
-        if (styleKeys.length === 0) return styleTemplates.classic;
-        const randomKey = styleKeys[Math.floor(Math.random() * styleKeys.length)];
-        return styleTemplates[randomKey];
+        const presentation = createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: false });
+        return { ...toLegacyStyleConfig(presentation), presentation };
     }
 
     /**
@@ -181,7 +219,7 @@ export function useLayerDataImport({
         projectExtentToMapView: samplers.projectExtentToMapView,
     });
 
-    const { createManagedRasterLayer } = createRasterLayerFactory({
+    const { createManagedRasterLayer: createRasterLayer } = createRasterLayerFactory({
         mapInstance,
         message,
         addManagedLayerRecord,
@@ -195,6 +233,8 @@ export function useLayerDataImport({
         createGeoTiffSampler: samplers.createGeoTiffSampler,
         projectExtentToMapView: samplers.projectExtentToMapView,
     });
+
+    const createManagedRasterLayer = (options: import('../raster/rasterLayerFactory').CreateManagedRasterLayerParams) => createRasterLayer({ ...options, importContext: currentContext });
 
     const { parseKmlTextToFeatures } = createKmlTextHelpers({
         message,
@@ -212,6 +252,9 @@ export function useLayerDataImport({
         gisInlet,
         getActiveOverrideCrs: () => activeOverrideCrs,
         getRandomStyle,
+        commitLayer,
+        withContext,
+        adoptDispatchResources,
     });
 
     const { queryRasterValueAtCoordinate, projectExtentToMapView } = samplers;
@@ -229,42 +272,38 @@ export function useLayerDataImport({
      * @param {string} params.name - 文件名
      * @param {Array|null} [params.resources=null] - 文件夹导入时的资源列表
      */
-    async function addUserDataLayer({
-        content,
-        type,
-        name,
-        resources,
-        file = null,
-        overrideCrs = '',
-    }: Record<string, any>) {
-        if (!mapInstance.value) return;
-        // 串行闸门：activeOverrideCrs 是本次导入的作用域值，并发导入会互相覆盖，
-        // 因此显式拒绝第二次进入（而不是依赖调用方自觉），保证「赋值 → 使用 → 清空」独占。
-        if (importInFlight) {
-            message.warning('上一次导入尚未完成，请稍候再试');
-            return;
-        }
+    async function addUserDataLayer(payload: Record<string, any>, context?: ImportContext): Promise<ImportResult | ImportOutcome> {
+        if (context) return runImport(payload, context);
+        const map = mapInstance.value;
+        const result = await executeImport({
+            sceneId: 'ol-main', engine: 'ol', source: { kind: 'upload', payload },
+            displayName: String(payload.name || '数据导入'), feedback: 'batch',
+            signal: payload.signal, isCurrent: () => !map || mapInstance.value === map,
+        }, (task) => runImport(payload, task));
+        reportImportProgress({ phase: result.status === 'failed' ? 'error' : 'done',
+            total: result.items.length, current: result.items.length,
+            success: result.counts.committed, failed: result.counts.failed,
+            message: `导入完成：成功 ${result.counts.committed}，失败 ${result.counts.failed}` });
+        return result;
+    }
+
+    /** 公共任务进入OL实现；异常保持向上，交由任务层归一化。 */
+    async function runImport(payload: Record<string, any>, context: ImportContext): Promise<ImportOutcome> {
+        if (!mapInstance.value) throw Object.assign(new Error('二维地图尚未就绪，请稍后重试'), { code: 'ENGINE_NOT_READY' });
+        if (importInFlight) throw Object.assign(new Error('上一次导入尚未完成，请稍候再试'), { code: 'IMPORT_BUSY' });
+        const map = mapInstance.value;
         importInFlight = true;
-        // 本次导入的源坐标系覆盖值（空串=自动识别）；finally 中清空，避免影响后续导入
-        activeOverrideCrs = String(overrideCrs || '').trim();
+        activeOverrideCrs = String(payload.overrideCrs || '').trim();
         try {
-            // 遮罩握手：先让 GlobalLoading 真正上屏（showLoading + 双 rAF），
-            // 再进入重活；同步解析/解码阶段面板也能给出可见反馈，不再"卡死无任何提示"
-            await withImportMask('正在导入数据，请稍候…', () =>
-                importUploadInternal({ content, type, name, resources, file }));
-        } catch (e: any) {
-            if (isUnsupportedProjectedCrsError(e)) {
-                if (!e?.notified) {
-                    message.error(UNSUPPORTED_PROJECTED_CRS_MESSAGE, {
-                        closable: true,
-                        duration: 0,
-                    });
-                }
-                return;
-            }
-            message.error('文件解析失败: ' + e.message, { closable: true, duration: 0 });
+            return await withContext(context, async () => {
+                context.assertCurrent();
+                if (mapInstance.value !== map) throw Object.assign(new Error('地图实例已切换'), { code: 'SCENE_CHANGED' });
+                await withImportMask('正在导入数据，请稍候…', () => importUploadInternal(payload));
+                return {};
+            });
         } finally {
             activeOverrideCrs = '';
+            currentLease = undefined;
             importInFlight = false;
         }
     }
@@ -309,7 +348,9 @@ export function useLayerDataImport({
                     isFolderImport
                         ? { resources, type: normalizedType, name }
                         : { content, type: normalizedType, name },
+                    { message: currentContext!.message, signal: currentContext!.signal },
                 );
+                adoptDispatchResources();
 
                 await importDispatchedPackets(
                     dispatched,
@@ -321,6 +362,7 @@ export function useLayerDataImport({
                           ? 'KMZ 批量导入'
                           : 'ZIP 批量导入',
                     tifFile,
+                    currentContext!,
                 );
 
                 return;
@@ -331,7 +373,8 @@ export function useLayerDataImport({
                 const buffer = content instanceof ArrayBuffer ? content : null;
                 if (!buffer) throw new Error('TIF 数据读取失败');
 
-                await createManagedRasterLayer({
+                currentContext!.setStage('preparing');
+                const rasterId = await createManagedRasterLayer({
                     name: tifName,
                     type: normalizedType,
                     sourceType: 'upload',
@@ -347,10 +390,11 @@ export function useLayerDataImport({
                     failed: 0,
                     message: `导入完成：${tifName}`,
                 });
-                message.success(`导入完成：${tifName}`);
+                commitLayer(rasterId);
                 return;
             }
 
+            currentContext!.setStage('parsing');
             const { features, snapshot } = await parseUploadedVector({
                 content,
                 type: normalizedType,
@@ -370,12 +414,26 @@ export function useLayerDataImport({
                 },
             });
 
+            const isKmlOrKmz = /^(kml|kmz)$/i.test(String(normalizedType || ''));
+            // 本系统导出件携带 StyleDocument sidecar：优先注入精确符号文档；
+            // 普通 KML/KMZ 无 sidecar 时交由 createImportPresentation 走 preserve，不随机覆盖。
+            const sidecarPresentation = isKmlOrKmz ? takeKmlPresentation(features) : null;
+            // 无 sidecar 时把实际有值的标注字段写入表达；sidecar（导出件再导入）优先，保证样式往返可复现。
+            const kmlPresentation = sidecarPresentation ?? (isKmlOrKmz && labelField
+                ? mergePresentation(createImportPresentation(String(normalizedType || ''), name), { label: { field: labelField } })
+                : null);
+            currentContext!.assertCurrent();
+            currentContext!.setStage('preparing');
             const vectorLayerId = await createManagedVectorLayer({
                 name,
                 type: normalizedType,
                 sourceType: 'upload',
                 features,
-                styleConfig: getRandomStyle(),
+                styleConfig: kmlPresentation
+                    ? { presentation: kmlPresentation }
+                    : isKmlOrKmz
+                      ? undefined
+                      : getRandomStyle(),
                 autoLabel: true,
                 metadata: {
                     labelField,
@@ -401,7 +459,7 @@ export function useLayerDataImport({
                 failed: 0,
                 message: `导入完成：${name || '上传图层'}`,
             });
-            message.success(`导入完成：${name || '上传图层'}`);
+            commitLayer(vectorLayerId);
         } catch (e: any) {
             // 用户提示统一由 withImportMask 外层的 addUserDataLayer 收口，
             // 这里只负责面板进度条的错误反馈，并向上抛出便于识别不支持投影

@@ -118,7 +118,7 @@ export async function dispatchGisData(input: GisDispatchInput = {}) {
             blobUrls,
             summary: {
                 detectedDatasets: 1,
-                importedDatasets: 1,
+                preparedDatasets: 1,
                 failedDatasets: 0,
                 byType: { kml: 1, kmz: 0, shp: 0, tiff: 0, geojson: 0 },
             },
@@ -159,7 +159,7 @@ export async function dispatchGisData(input: GisDispatchInput = {}) {
             blobUrls,
             summary: {
                 detectedDatasets: 1,
-                importedDatasets: 1,
+                preparedDatasets: 1,
                 failedDatasets: 0,
                 byType: { kml: 0, kmz: 0, shp: 0, tiff: 0, geojson: 1 },
             },
@@ -189,7 +189,7 @@ export async function dispatchGisData(input: GisDispatchInput = {}) {
             blobUrls,
             summary: {
                 detectedDatasets: 1,
-                importedDatasets: 1,
+                preparedDatasets: 1,
                 failedDatasets: 0,
                 byType: { kml: 0, kmz: 0, shp: 0, tiff: 0, geojson: 1 },
             },
@@ -220,7 +220,7 @@ export async function dispatchGisData(input: GisDispatchInput = {}) {
             blobUrls,
             summary: {
                 detectedDatasets: 1,
-                importedDatasets: 1,
+                preparedDatasets: 1,
                 failedDatasets: 0,
                 byType: { kml: 0, kmz: 0, shp: 0, tiff: 1, geojson: 0 },
             },

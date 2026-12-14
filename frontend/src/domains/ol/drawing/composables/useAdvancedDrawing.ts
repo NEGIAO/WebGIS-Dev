@@ -7,6 +7,7 @@ import Draw from 'ol/interaction/Draw';
 import Snap from 'ol/interaction/Snap';
 import { unByKey } from 'ol/Observable';
 import type Style from 'ol/style/Style';
+import { createRandomTemplatePresentation, createStyleDocument } from '@common/portrayal';
 import {
     getEllipseGeometryFunction,
     getRectangleGeometryFunction,
@@ -19,6 +20,7 @@ import {
 import {
     getDrawingTypeLabel,
     getOpenLayersDrawType,
+    hasExplicitDrawingStyleIntent,
     isAdvancedDrawingType,
     normalizeDrawingStyleParams,
     toManagedStyleConfig,
@@ -37,6 +39,7 @@ export interface AdvancedDrawingDeps {
     emitUserLayersChange?: (...args: any[]) => any;
     drawStyleConfig?: { value: Record<string, any> };
     drawingStyleParamsRef?: { value: Record<string, any> };
+    drawingPanelTouchedRef?: { value: boolean };
     drawGraphicSeedRef?: { value: number };
     userDataLayers?: any[];
 }
@@ -49,6 +52,7 @@ export function createAdvancedDrawingFeature({
     emitUserLayersChange = () => {},
     drawStyleConfig = { value: {} },
     drawingStyleParamsRef = { value: {} },
+    drawingPanelTouchedRef = { value: false },
     drawGraphicSeedRef = { value: 1 },
     userDataLayers = [],
 }: AdvancedDrawingDeps = {}) {
@@ -127,16 +131,39 @@ export function createAdvancedDrawingFeature({
     async function commitDrawingFeature(feature: any, type: string, params: any) {
         if (!feature) return null;
 
+        // 尊重 2D 高级绘制面板当前设置（颜色、线宽、实线/虚线、透明度、箭头渐变），经统一 portrayal 文档入列
         const nextParams: Record<string, any> = { ...params };
+        // 面板意图必须在几何派生参数覆盖之前判定：CircleOutline 会把 radius 改为实际绘制半径，
+        // 若在其后判定会把未改面板的圆误判为「用户显式设置」，导致永远不随机。
+        const explicitIntent = drawingPanelTouchedRef.value
+            || hasExplicitDrawingStyleIntent(drawingStyleParamsRef.value);
         if (type === 'CircleOutline') {
             const geometry = feature.getGeometry?.();
             if (geometry?.getRadius) {
                 nextParams.radius = geometry.getRadius();
             }
         }
+        // 面板被用户显式改过 → 完全尊重面板；未改动 → 随机分配图形与标注模板。
+        const drawPresentation = explicitIntent
+            ? createStyleDocument({
+                sourcePolicy: 'replace',
+                fillColor: nextParams.fillColor,
+                fillOpacity: nextParams.fillOpacity,
+                strokeColor: nextParams.strokeColor,
+                strokeOpacity: nextParams.strokeOpacity,
+                strokeWidth: nextParams.strokeWidth,
+                ...(type === 'Point' ? { pointRadius: nextParams.radius, iconSize: Math.min(256, nextParams.radius * 2) } : {}),
+                lineDash: nextParams.strokeDashType === 'dashed' ? 'dash' : 'solid',
+                label: { field: '' },
+            }, 'draw')
+            : createRandomTemplatePresentation({ sourcePolicy: 'replace', labelEnabled: false, labelField: '' });
 
         setDrawingFeatureMetadata(feature, type, nextParams);
-        applyDrawingFeatureStyle(feature);
+        if (type === 'Arrow' || type === 'WindArrow' || type === 'BattleArrow') {
+            applyDrawingFeatureStyle(feature);
+        } else {
+            feature.setStyle(null);
+        }
 
         // OL Draw 会在 drawend 后再把 feature 插入 source：延迟移除，避免临时绘制层与托管图层重复显示
         window.setTimeout(() => drawSource?.removeFeature?.(feature), 0);
@@ -151,8 +178,9 @@ export function createAdvancedDrawingFeature({
             type: geometryType,
             sourceType: 'draw',
             features: [feature],
-            styleConfig: toManagedStyleConfig(nextParams),
-            autoLabel: false,
+            styleConfig: { ...toManagedStyleConfig(nextParams), presentation: drawPresentation },
+            // 标注能力始终开放，显式样式文档默认关闭文字，后续仍可从 TOC 开启。
+            autoLabel: true,
             metadata: {
                 drawType: type,
                 editorType: 'advanced-2d',

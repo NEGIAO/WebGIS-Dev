@@ -4,6 +4,9 @@ import globeConfig from '../config/planarConfig';
 import { calculateArea } from './planarLine';
 import { translate as t } from '@common/app/useLocale';
 import { kinks, polygon } from '@turf/turf';
+import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
+import { cesiumLabelOptions } from '../../../services/portrayal/cesiumLabelStyle';
+import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
 
 export interface PolygonDrawingResult {
 	polygonEntity: Entity;
@@ -68,7 +71,18 @@ function formatEdgeLabel(distanceMeters: number): string {
  * 创建测区多边形填充材质。
  */
 function createPolygonFillMaterial(alpha: number = POLYGON_FILL_ALPHA): Color {
-	return Cesium.Color.DODGERBLUE.withAlpha(alpha);
+	const tpl = getCartographicSymbolTemplate('hydro_blue');
+	return presentationColor(Cesium, tpl.polygon.fillColor, alpha);
+}
+
+function areaStrokeColor(): Color {
+	const tpl = getCartographicSymbolTemplate('hydro_blue');
+	return presentationColor(Cesium, tpl.line.strokeColor, 1);
+}
+
+/** 测区边长文本复用测量配方，只传文字；使用合法 heightReference 贴地属性。 */
+function edgeLabel(text: string) {
+	return cesiumLabelOptions(Cesium, { ...getPreset('measure').label, offsetY: -20 }, text, true);
 }
 
 /** 图形自相交数量 */
@@ -163,20 +177,7 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 		entityLabelist.push(
 			drawDataSource.entities.add({
 				position: cartesian,
-				label: {
-					text: '0', // 显示的文本
-					font: '14px sans-serif', // 字体
-					fillColor: Cesium.Color.WHITE, // 字体颜色
-					outlineWidth: 2, // 字体轮廓宽度
-					clampToGround: true,
-					showBackground: true,
-					backgroundColor: Cesium.Color.BLACK.withAlpha(0.5),
-					heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-					disableDepthTestDistance: Number.POSITIVE_INFINITY,
-					horizontalOrigin: Cesium.HorizontalOrigin.CENTER, // 水平对齐
-					verticalOrigin: Cesium.VerticalOrigin.CENTER, // 垂直对齐
-					pixelOffset: new Cesium.Cartesian2(0, -20), // 向上偏移10像素
-				},
+				label: edgeLabel('0'),
 				customData: Date.now(),
 			}),
 		);
@@ -197,7 +198,7 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 							positions: new Cesium.CallbackProperty(function () {
 								return polygonPositions;
 							}, false),
-							material: Cesium.Color.DODGERBLUE,
+							material: areaStrokeColor(),
 							width: 5, // 设置线段宽度
 							clampToGround: true,
 						},
@@ -283,7 +284,7 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 				positions: new Cesium.CallbackProperty(function () {
 					return [polygonPositions[polygonPositions.length - 1], polygonPositions[0]];
 				}, false),
-				material: Cesium.Color.DODGERBLUE,
+				material: areaStrokeColor(),
 				width: 5, // 设置线段宽度
 				clampToGround: true,
 			},
@@ -292,19 +293,7 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 		entityLabelist.push(
 			drawDataSource.entities.add({
 				position: closingMetrics.middlePosition,
- 				label: {
-					text: formatEdgeLabel(closingMetrics.distance), // 显示的文本
-					font: '16px sans-serif', // 字体
-					fillColor: Cesium.Color.WHITE, // 字体颜色
-					clampToGround: true,
-					showBackground: true,
-					backgroundColor: Cesium.Color.BLACK.withAlpha(0.5),
-					heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-					disableDepthTestDistance: Number.POSITIVE_INFINITY,
-					horizontalOrigin: Cesium.HorizontalOrigin.CENTER, // 水平对齐
-					verticalOrigin: Cesium.VerticalOrigin.CENTER, // 垂直对齐
-					pixelOffset: new Cesium.Cartesian2(0, -20), // 向上偏移10像素
-				},
+				label: edgeLabel(formatEdgeLabel(closingMetrics.distance)),
 				customData: Date.now(),
 			}),
 		);
@@ -363,7 +352,7 @@ export function drawImportedPolygon(viewer: Viewer, importedPositions: Cartesian
 	const lineEntity = dataSource.entities.add({
 		polyline: {
 			positions: new Cesium.CallbackProperty(() => polygonPositions, false),
-			material: Cesium.Color.DODGERBLUE,
+			material: areaStrokeColor(),
 			width: 5,
 			clampToGround: true,
 		},
@@ -371,7 +360,7 @@ export function drawImportedPolygon(viewer: Viewer, importedPositions: Cartesian
 	const lineLast = dataSource.entities.add({
 		polyline: {
 			positions: new Cesium.CallbackProperty(() => [polygonPositions[polygonPositions.length - 1], polygonPositions[0]], false),
-			material: Cesium.Color.DODGERBLUE,
+			material: areaStrokeColor(),
 			width: 5,
 			clampToGround: true,
 		},
@@ -398,23 +387,11 @@ export function drawImportedPolygon(viewer: Viewer, importedPositions: Cartesian
 		pointEntityList.push(pointEntity);
 
 		const nextIndex = (index + 1) % polygonPositions.length;
- 			const metrics = calculateEdgeMetrics(position, polygonPositions[nextIndex]);
- 		entityLabelList.push(
- 			dataSource.entities.add({
- 				position: metrics.middlePosition,
- 				label: {
- 					text: formatEdgeLabel(metrics.distance),
-					font: '16px sans-serif',
-					fillColor: Cesium.Color.WHITE,
-					outlineWidth: 2,
-					showBackground: true,
-					backgroundColor: Cesium.Color.BLACK.withAlpha(0.5),
-					heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-					disableDepthTestDistance: Number.POSITIVE_INFINITY,
-					horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
-					verticalOrigin: Cesium.VerticalOrigin.CENTER,
-					pixelOffset: new Cesium.Cartesian2(0, -20),
-				},
+			const metrics = calculateEdgeMetrics(position, polygonPositions[nextIndex]);
+		entityLabelList.push(
+			dataSource.entities.add({
+				position: metrics.middlePosition,
+				label: edgeLabel(formatEdgeLabel(metrics.distance)),
 			}),
 		);
 	}
@@ -569,16 +546,20 @@ function resetKinksState(): void {
 
 function upEntityColor(polygonEntity: any, lineEntity: any, lastLineEntity?: any) {
 	if (isKinks) {
-		polygonEntity.polygon.material = Cesium.Color.RED.withAlpha(POLYGON_KINKS_FILL_ALPHA);
-		lineEntity.polyline.material = Cesium.Color.RED;
-		if (lastLineEntity) {
-			lastLineEntity.polyline.material = Cesium.Color.RED;
+		const invalid = getPreset('invalid').symbol;
+		const invalidFill = presentationColor(Cesium, invalid.strokeColor, POLYGON_KINKS_FILL_ALPHA);
+		const invalidLine = presentationColor(Cesium, invalid.strokeColor, 1);
+		if (polygonEntity?.polygon) polygonEntity.polygon.material = invalidFill;
+		if (lineEntity?.polyline) lineEntity.polyline.material = invalidLine;
+		if (lastLineEntity?.polyline) {
+			lastLineEntity.polyline.material = invalidLine;
 		}
 	} else {
-		polygonEntity.polygon.material = createPolygonFillMaterial();
-		lineEntity.polyline.material = Cesium.Color.DODGERBLUE;
-		if (lastLineEntity) {
-			lastLineEntity.polyline.material = Cesium.Color.DODGERBLUE;
+		if (polygonEntity?.polygon) polygonEntity.polygon.material = createPolygonFillMaterial();
+		const normalLine = areaStrokeColor();
+		if (lineEntity?.polyline) lineEntity.polyline.material = normalLine;
+		if (lastLineEntity?.polyline) {
+			lastLineEntity.polyline.material = normalLine;
 		}
 	}
 }

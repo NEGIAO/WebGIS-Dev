@@ -1,6 +1,8 @@
 import JSZip from 'jszip';
 import { downloadBlobFile } from '../planar-route/utils/comm';
 import { buildRouteKml, parseRouteJson, parseRouteKml } from './routeSerialize';
+import { createStyleDocument, getCartographicSymbolTemplate, resolvePresentation } from '@common/portrayal';
+import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 
 /**
  * 三级表面高度采样：
@@ -364,13 +366,15 @@ export function createRouteDrawLines({
     isDrawing: () => boolean;
     getMovingPosition: () => any;
 }) {
+    const flyTpl = getCartographicSymbolTemplate('future_cyan');
+    const sketchSym = resolvePresentation(createStyleDocument(undefined, 'route'), { state: 'sketch' }).symbol;
     const committedLine = dataSource.entities.add({
         polyline: {
             positions: new Cesium.CallbackProperty(() => getPositions().slice(), false),
             clampToGround: true,
             width: 3,
-            material: Cesium.Color.fromCssColorString('#00e5ff'),
-            depthFailMaterial: Cesium.Color.fromCssColorString('#00e5ff').withAlpha(0.35),
+            material: pooledCesiumMaterial(Cesium, { color: flyTpl.line.strokeColor, opacity: 1 }),
+            depthFailMaterial: presentationColor(Cesium, flyTpl.line.strokeColor, 0.35),
         },
     });
 
@@ -387,8 +391,8 @@ export function createRouteDrawLines({
             }, false),
             clampToGround: true,
             width: 2,
-            material: Cesium.Color.CYAN.withAlpha(0.85),
-            depthFailMaterial: Cesium.Color.CYAN.withAlpha(0.4),
+            material: pooledCesiumMaterial(Cesium, { color: sketchSym.strokeColor, opacity: 0.85 }),
+            depthFailMaterial: presentationColor(Cesium, sketchSym.strokeColor, 0.4),
         },
     });
 

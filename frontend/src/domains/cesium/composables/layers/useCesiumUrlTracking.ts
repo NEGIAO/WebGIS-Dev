@@ -73,13 +73,14 @@ function readLocationQuerySnapshot(): Record<string, any> {
  * @returns {{restoreCameraFromUrl: Function, restoreBasemapFromUrl: Function, bindCameraViewSync: Function, syncBasemapToUrl: Function, cleanupCameraViewSync: Function}} URL 追踪 API
  */
 export interface CesiumUrlTrackingOptions {
+    isActive?: () => boolean;
     getViewer?: (...args: any[]) => any;
     getCesium?: (...args: any[]) => any;
     onCameraViewSync?: (...args: any[]) => any;
     onBasemapRestore?: (...args: any[]) => any;
 }
 
-export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, onBasemapRestore }: CesiumUrlTrackingOptions = {}) {
+export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, onBasemapRestore, isActive = () => true }: CesiumUrlTrackingOptions = {}) {
     const route = useRoute();
     const router = useRouter();
     let removeMoveEndListener: any = null;
@@ -157,6 +158,8 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
      * @returns {boolean} 是否成功发起相机恢复
      */
     function restoreCameraFromUrl({ duration = 0 } = {}) {
+        // 后台初始化可能跨过引擎切换，二维 zoom 不能解释为三维相机高度。
+        if (readQueryValue('view') !== MAP_VIEW_CESIUM) return false;
         const viewer = getViewer?.();
         const Cesium = getCesium?.();
         const cameraState = parseCameraStateFromUrl();
@@ -262,6 +265,7 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
 
     /** 将 Cesium 相机姿态和当前底图选择写回 URL。 */
     function syncCameraViewToUrl({ activePresetId, emitViewSync = true }: { activePresetId?: any; emitViewSync?: boolean } = {}): boolean {
+        if (!canWriteUrl()) return false;
         const Cesium = getCesium?.();
         const camera = getCamera();
         if (!Cesium || !camera?.position) return false;
@@ -330,6 +334,7 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
      * 不使用 window.history.replaceState 以避免 route.query 与实际 hash 分裂。
      */
     function replaceUrlQuery(nextQuery: any): boolean {
+        if (!canWriteUrl()) return false;
         const mergedQuery: Record<string, any> = {
             ...readLocationQuerySnapshot(),
             ...nextQuery,
@@ -354,6 +359,10 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
             .replace({ path: route.path || '/home', query: mergedQuery })
             .catch(() => {});
         return true;
+    }
+
+    function canWriteUrl(): boolean {
+        return isActive() && readQueryValue('view') === MAP_VIEW_CESIUM;
     }
 
     return {

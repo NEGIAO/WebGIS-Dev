@@ -14,6 +14,8 @@ import {
 import { queryCandidateAtPoint } from '@common/basemap/wmsService';
 import { renderOrderedIds, useRemoteServices } from '@common/basemap/remoteServices';
 import { useCompassStore } from '@common/compass/stores/useCompassStore';
+import { getPreset } from '@common/portrayal';
+import { presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 
 export interface ArcgisIdentifyCtx {
     /** 宿主 Viewer 获取器 */
@@ -172,10 +174,17 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
             }
 
             // 每次点选替换上一个标记实体，选中即弹出 InfoBox
+            const selectedSymbol = getPreset('selected').symbol;
             if (cesiumIdentifyEntity) viewer.entities.remove(cesiumIdentifyEntity);
             cesiumIdentifyEntity = viewer.entities.add({
                 position: Cesium.Cartesian3.fromDegrees(lon, lat),
-                point: { pixelSize: 10, color: Cesium.Color.LIME, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+                point: {
+                    pixelSize: selectedSymbol.pointRadius * 2,
+                    color: presentationColor(Cesium, selectedSymbol.strokeColor, 1),
+                    outlineColor: Cesium.Color.WHITE,
+                    outlineWidth: 2,
+                    disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                },
                 name: '要素属性',
                 description: buildIdentifyDescription(groups),
             });

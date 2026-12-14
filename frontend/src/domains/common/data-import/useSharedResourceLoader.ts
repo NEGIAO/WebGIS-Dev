@@ -1,5 +1,5 @@
 import { ref, computed } from 'vue';
-import { useMessage } from '@common/shell/useMessage';
+import { ImportPipelineError } from './pipeline/errors';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { getExtension as _getExtension } from '@common/utils/pathUtils';
 
@@ -155,7 +155,6 @@ function buildResourceTree(resourceList: SharedResource[]): SharedResourceTreeNo
 }
 
 export function useSharedResourceLoader() {
-    const message = useMessage();
     const resources = ref<SharedResource[]>([]);
     const isScanning = ref(false);
     const lastScanTime = ref<number | null>(null);
@@ -193,8 +192,7 @@ export function useSharedResourceLoader() {
             return discovered;
         } catch (error) {
             scanError.value = `无法扫描共享资源: ${String(error)}`;
-            message.warning(scanError.value);
-            return [];
+            throw error;
         } finally {
             isScanning.value = false;
         }
@@ -204,37 +202,19 @@ export function useSharedResourceLoader() {
      * 从 manifest.json 获取资源列表(主路径;清单由构建脚本自动生成)
      */
     async function scanViaManifest(): Promise<SharedResource[]> {
-        try {
-            const response = await fetch(`${SHARED_RESOURCE_DIR}/manifest.json`);
-            if (response.ok) {
-                const manifest = await response.json();
-
-                const discovered = (manifest.resources || [])
-                    .map((r: any) => {
-                        const normalizedPath = normalizeResourcePath(r?.path || r?.name || '');
-                        const fileName = normalizedPath.split('/').pop() || '';
-                        const ext = getExtension(fileName);
-
-                        return {
-                            name: fileName,
-                            path: normalizedPath,
-                            type: ext,
-                            size: Number(r?.size) || undefined,
-                            lastModified: Number(r?.lastModified) || undefined,
-                        } as SharedResource;
-                    })
-                    .filter((r: SharedResource) => !!r.path && isSupportedExtension(r.type));
-
-                resources.value = discovered;
-                lastScanTime.value = Date.now();
-                return discovered;
-            }
-        } catch {
-            // manifest.json 不存在或解析失败,走下方空列表返回
-        }
-
-        console.warn('Could not scan shared resources via manifest.json');
-        return [];
+        const response = await fetch(`${SHARED_RESOURCE_DIR}/manifest.json`);
+        if (!response.ok) throw new ImportPipelineError('HTTP_ERROR', '无法获取共享资源目录', response.status);
+        const manifest = await response.json();
+        if (!Array.isArray(manifest?.resources)) throw new ImportPipelineError('PARSE', '共享资源目录格式无效');
+        const discovered = manifest.resources.map((resource: any) => {
+            const path = normalizeResourcePath(resource?.path || resource?.name || '');
+            const name = path.split('/').pop() || '';
+            return { name, path, type: getExtension(name), size: Number(resource?.size) || undefined,
+                lastModified: Number(resource?.lastModified) || undefined } as SharedResource;
+        }).filter((resource: SharedResource) => !!resource.path && isSupportedExtension(resource.type));
+        resources.value = discovered;
+        lastScanTime.value = Date.now();
+        return discovered;
     }
 
     /**
@@ -243,13 +223,13 @@ export function useSharedResourceLoader() {
      * @param resourcePath - 资源路径 (相对于 ShareData 目录)
      * @returns File 对象数组
      */
-    async function loadResourceAsFiles(resourcePath: string): Promise<File[]> {
+    async function loadResourceAsFiles(resourcePath: string, signal?: AbortSignal): Promise<File[]> {
         // 失败异常向上抛给调用方(TOCPanel.vue)以 message.error 提示,此处不重复 console.error
         const fullPath = `${SHARED_RESOURCE_DIR}/${resourcePath}`;
-        const response = await fetch(fullPath);
+        const response = await fetch(fullPath, { signal });
 
         if (!response.ok) {
-            throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
+            throw new ImportPipelineError('HTTP_ERROR', '无法获取共享数据', response.status);
         }
 
         const buffer = await response.arrayBuffer();

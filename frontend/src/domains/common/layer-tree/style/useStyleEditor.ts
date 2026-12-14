@@ -1,84 +1,71 @@
-/**
- * 功能名称：图层样式编辑器协议（模板目录 + 表单态 + 载荷构建）
- * 日    期：2026/11/13
- *
- * 从 `@ol/layer/style/useStyleEditor` 上移至 common：
- * 本模块不含任何 OpenLayers 依赖，只产出引擎无关的样式载荷，
- * 由 TOCPanel（common）与 OL / Cesium 两侧分别消费，属跨引擎共享能力。
- */
+/** 样式表单只维护编辑意图；符号默认值、校验和引擎转换统一由 portrayal 提供。 */
 import { ref } from 'vue';
+import { getPreset, type LabelSpec, type LegacyStyleConfig, type ResolvedPresentation, type SymbolSpec } from '@common/portrayal';
 
-/** 样式模板条目 */
-export type StyleTemplate = {
-	id: string;
-	name: string;
-	color: string;
+export interface StyleTemplate { id: string; name: string; color: string }
+export type StyleForm = Omit<SymbolSpec, 'fillOpacity' | 'strokeOpacity'> & {
+    fillOpacityPct: number;
+    strokeOpacityPct: number;
 };
-
-/** 编辑器表单态 */
-export type StyleForm = {
-	fillColor: string;
-	strokeColor: string;
-	fillOpacityPct: number;
-	strokeWidth: number;
-};
-
-/** 提交给地图引擎的样式载荷 */
-export type StylePayload = {
-	fillColor: string;
-	strokeColor: string;
-	/** 0-1，供 WebGIS 引擎直接调用 */
-	fillOpacity: number;
-	strokeWidth: number;
-	/** 百分比，供 UI 双向绑定显示 */
-	fillOpacityPct: number;
-};
+export type StylePayload = LegacyStyleConfig & { fillOpacityPct: number };
 
 export const STYLE_TEMPLATES: StyleTemplate[] = [
-	// --- 自然资源类 ---
-	{ id: 'eco_forest', name: '生态绿', color: '#27AE60' }, // 较沉稳的绿，适合植被、公园
-	{ id: 'hydro_blue', name: '水系蓝', color: '#2980B9' }, // 标准水色，适合河流、湖泊
-
-	// --- 应急与热点类 ---
-	{ id: 'alert_red', name: '预警红', color: '#E74C3C' }, // 极高对比度，适合火点、事故、高风险区
-	{ id: 'alert_orange', name: '风险橙', color: '#E67E22' }, // 适合热点分析、次高风险
-
-	// --- 城市与交通类 ---
-	{ id: 'road_traffic', name: '交通黄', color: '#F1C40F' }, // 亮黄色，暗色底图下表现极佳
-	{ id: 'infra_purple', name: '设施紫', color: '#9B59B6' }, // 适合公共服务设施、学校、医疗
-	{ id: 'urban_gray', name: '工业灰', color: '#95A5A6' }, // 中性色，适合厂区、不透水面、待定区
-
-	// --- 新增扩展类（区分度更高） ---
-	{ id: 'future_cyan', name: '科技青', color: '#1ABC9C' }, // 清新的青色，适合智慧城市、新区规划
-	{ id: 'energy_pink', name: '电网粉', color: '#FD79A8' }, // 独特的高亮粉，常用于地下管廊或特殊能线
-	{ id: 'land_brown', name: '土地褐', color: '#A16946' }, // 适合裸地、土木工程、矿区分析
+    { id: 'eco_forest', name: '生态绿', color: '#27AE60' },
+    { id: 'hydro_blue', name: '水系蓝', color: '#2980B9' },
+    { id: 'alert_red', name: '预警红', color: '#E74C3C' },
+    { id: 'alert_orange', name: '风险橙', color: '#E67E22' },
+    { id: 'road_traffic', name: '交通黄', color: '#F1C40F' },
+    { id: 'infra_purple', name: '设施紫', color: '#9B59B6' },
+    { id: 'urban_gray', name: '工业灰', color: '#95A5A6' },
+    { id: 'future_cyan', name: '科技青', color: '#1ABC9C' },
+    { id: 'energy_pink', name: '电网粉', color: '#FD79A8' },
+    { id: 'land_brown', name: '土地褐', color: '#A16946' },
 ];
 
+/** 转换已解析符号到UI百分比，不改变原文档的稀疏覆盖。 */
+function toForm(symbol: SymbolSpec): StyleForm {
+    const { fillOpacity, strokeOpacity, ...rest } = symbol;
+    return { ...rest, fillOpacityPct: fillOpacity * 100, strokeOpacityPct: strokeOpacity * 100 };
+}
+
+/** 创建可读回真实配置的表单；buildPatch仅产出用户实际修改的字段。 */
 export function useStyleEditor() {
-	const styleTemplates: StyleTemplate[] = STYLE_TEMPLATES;
+    const preset = getPreset('draw');
+    const styleForm = ref<StyleForm>(toForm(preset.symbol));
+    const labelForm = ref<LabelSpec>({ ...preset.label });
+    let baselineSymbol = JSON.stringify(styleForm.value);
+    let baselineLabel = JSON.stringify(labelForm.value);
 
-	const styleForm = ref<StyleForm>({
-		fillColor: '#27AE60', // 默认生态绿
-		strokeColor: '#FFFFFF', // 默认白色描边（在 GIS 渲染中比同色描边更清晰）
-		fillOpacityPct: 35, // 默认 35% 透明度，兼顾底图可见度与图层覆盖感
-		strokeWidth: 1.5, // 1.5px 粗细最显精致
-	});
+    /** 切换目标后从地图当前配置回填，不触发任何写入。 */
+    function hydrate(resolved: ResolvedPresentation): void {
+        styleForm.value = toForm(resolved.symbol);
+        labelForm.value = { ...resolved.label };
+        baselineSymbol = JSON.stringify(styleForm.value);
+        baselineLabel = JSON.stringify(labelForm.value);
+    }
 
-	/** 构建提交给地图引擎的样式载荷 */
-	function buildStylePayload(): StylePayload {
-		return {
-			fillColor: styleForm.value.fillColor,
-			strokeColor: styleForm.value.strokeColor,
-			fillOpacity: styleForm.value.fillOpacityPct / 100, // 0-1 供 WebGIS 引擎调用
-			strokeWidth: styleForm.value.strokeWidth,
-			// 额外导出百分比，方便 UI 组件双向绑定显示
-			fillOpacityPct: styleForm.value.fillOpacityPct,
-		};
-	}
+    /** 保留旧绘制入口的完整载荷；新表达服务使用buildPatch稀疏提交。 */
+    function buildStylePayload(): StylePayload {
+        const { fillOpacityPct, strokeOpacityPct, ...symbol } = styleForm.value;
+        return { ...symbol, fillOpacityPct, fillOpacity: fillOpacityPct / 100, strokeOpacity: strokeOpacityPct / 100, label: { ...labelForm.value } };
+    }
 
-	return {
-		styleTemplates,
-		styleForm,
-		buildStylePayload,
-	};
+    /** 比较UI与读回基线，0与false作为有效修改，省略字段继续继承预设。 */
+    function buildPatch(): LegacyStyleConfig {
+        const prior = JSON.parse(baselineSymbol) as StyleForm;
+        const priorLabel = JSON.parse(baselineLabel) as LabelSpec;
+        const symbol: Record<string, unknown> = {};
+        for (const key of Object.keys(styleForm.value) as Array<keyof StyleForm>) {
+            if (styleForm.value[key] !== prior[key]) symbol[key] = styleForm.value[key];
+        }
+        if ('fillOpacityPct' in symbol) { symbol.fillOpacity = Number(symbol.fillOpacityPct) / 100; delete symbol.fillOpacityPct; }
+        if ('strokeOpacityPct' in symbol) { symbol.strokeOpacity = Number(symbol.strokeOpacityPct) / 100; delete symbol.strokeOpacityPct; }
+        const label: Record<string, unknown> = {};
+        for (const key of Object.keys(labelForm.value) as Array<keyof LabelSpec>) {
+            if (JSON.stringify(labelForm.value[key]) !== JSON.stringify(priorLabel[key])) label[key] = labelForm.value[key];
+        }
+        return { ...symbol, ...(Object.keys(label).length ? { label } : {}) } as LegacyStyleConfig;
+    }
+
+    return { styleTemplates: STYLE_TEMPLATES, styleForm, labelForm, hydrate, buildStylePayload, buildPatch };
 }

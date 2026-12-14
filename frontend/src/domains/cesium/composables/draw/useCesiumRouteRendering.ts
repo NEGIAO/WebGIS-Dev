@@ -19,6 +19,16 @@
 import { pickEarthPoint, cartesianToLngLat } from './scenePicker';
 // 透明度缩放与矢量类共用同一实现（快照原始色 × 系数，可反复调节不衰减）
 import { applyEntityListOpacity } from '../dataImport/dataSourceDisplay';
+import {
+    computeSafePointLabelOffset,
+    createStyleDocument,
+    forgePointSymbol,
+    getCartographicLabelTemplate,
+    getCartographicSymbolTemplate,
+    resolvePresentation,
+} from '@common/portrayal';
+import { cesiumLabelOptions } from '../../services/portrayal/cesiumLabelStyle';
+import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 
 /**
  * @param {object} deps
@@ -125,11 +135,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
     }
 
     function colorOf(hexColor: any, alpha = 1) {
-        try {
-            return getC().Color.fromCssColorString(String(hexColor)).withAlpha(alpha);
-        } catch {
-            return getC().Color.fromCssColorString('#10B981').withAlpha(alpha);
-        }
+        return presentationColor(getC(), String(hexColor || '#10B981'), alpha);
     }
 
     function toCartesians(lngLatList: Array<[number, number]>): any[] {
@@ -163,31 +169,42 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
     function makeStationMarker(position: any, stationName: unknown): any[] {
         const C = getC();
         const name = String(stationName || '').trim();
+        const routeTpl = getCartographicSymbolTemplate('hydro_blue');
+        const labelTpl = getCartographicLabelTemplate(routeTpl.recommendedLabelId);
+        const safeOffset = computeSafePointLabelOffset(routeTpl.point, labelTpl);
+        const forged = forgePointSymbol({ ...routeTpl.point, archetype: 'dot', sizePx: 18 });
+        const routeLabel = resolvePresentation(createStyleDocument({
+            label: { ...labelTpl.label, enabled: true, offsetY: safeOffset.offsetY, depthTest: false },
+        }, 'route')).label;
         return [
             addEntity({
                 position,
-                point: {
-                    pixelSize: 9,
-                    color: colorOf('#FFFFFF', 1),
-                    outlineColor: colorOf('#2980B9', 1),
-                    outlineWidth: 2,
-                    heightReference: C.HeightReference.CLAMP_TO_GROUND,
-                    disableDepthTestDistance: Number.POSITIVE_INFINITY,
-                },
+                ...(forged.dataUrl
+                    ? {
+                        billboard: {
+                            image: forged.dataUrl,
+                            width: forged.width,
+                            height: forged.height,
+                            verticalOrigin: C.VerticalOrigin.CENTER,
+                            heightReference: C.HeightReference.CLAMP_TO_GROUND,
+                            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                        },
+                    }
+                    : {
+                        point: {
+                            pixelSize: 9,
+                            color: colorOf('#FFFFFF', 1),
+                            outlineColor: colorOf(routeTpl.line.strokeColor, 1),
+                            outlineWidth: 2,
+                            heightReference: C.HeightReference.CLAMP_TO_GROUND,
+                            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                        },
+                    }),
             }),
             name
                 ? addEntity({
                       position,
-                      label: {
-                          text: name,
-                          font: '11px sans-serif',
-                          fillColor: C.Color.WHITE,
-                          showBackground: true,
-                          backgroundColor: C.Color.BLACK.withAlpha(0.55),
-                          pixelOffset: new C.Cartesian2(0, -16),
-                          disableDepthTestDistance: Number.POSITIVE_INFINITY,
-                          heightReference: C.HeightReference.CLAMP_TO_GROUND,
-                      },
+                      label: cesiumLabelOptions(C, routeLabel, name, true),
                   })
                 : null,
         ].filter(Boolean);
@@ -282,6 +299,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         const id = `cesium-route-bus-${Date.now()}-${seed}`;
         const handle: RouteHandle = { id, entities: [], stepPositions: [], positions: [] };
 
+        const C = getC();
         lines.forEach(({ lngLats, segmentType, stepIndex }) => {
             const cartesians = toCartesians(lngLats);
             const isWalk = segmentType === 0;
@@ -290,7 +308,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
                 polyline: {
                     positions: cartesians,
                     width: isWalk ? 3 : 5,
-                    material: colorOf(paletteColor, isWalk ? 0.6 : 0.88),
+                    material: pooledCesiumMaterial(C, { color: paletteColor, opacity: isWalk ? 0.6 : 0.88 }),
                     clampToGround: true,
                 },
             });
@@ -339,7 +357,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
             polyline: {
                 positions: fullCartesians,
                 width: 6,
-                material: colorOf(DRIVE_MAIN_COLOR, 0.9),
+                material: pooledCesiumMaterial(getC(), { color: DRIVE_MAIN_COLOR, opacity: 0.9 }),
                 clampToGround: true,
             },
         });
@@ -381,7 +399,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
             polyline: {
                 positions: step,
                 width: 8,
-                material: colorOf(DRIVE_PREVIEW_COLOR, 0.95),
+                material: pooledCesiumMaterial(getC(), { color: DRIVE_PREVIEW_COLOR, opacity: 0.95 }),
                 clampToGround: true,
             },
         });
@@ -525,6 +543,8 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         startPointPick,
         cancelPendingPick,
         isManaged,
+        /** 表达适配器只读实体列表；原路线控制器仍管理主对象生命周期。 */
+        getEntitiesById: (id: string) => [...routeHandles.values()].find((handle) => handle.id === id)?.entities || [],
         removeHandle,
         setVisible,
         setOpacity,

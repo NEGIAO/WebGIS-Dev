@@ -140,7 +140,7 @@ export interface ReapplySummary {
     fitted: number;
     /** 仍失败的图层数 */
     failed: number;
-    /** 地形未就绪，未执行 */
+    /** 未开启真实地形（仅撤回 3D Tiles 的旧地形偏移） */
     skipped: boolean;
 }
 
@@ -159,15 +159,20 @@ export async function reapplyAllOnTerrainChange(params: {
     onApplied?: (record: any, result: GroundResult) => void;
 }): Promise<ReapplySummary> {
     const { records, viewer, Cesium, dataImport, onApplied } = params;
-    if (!isTerrainReady(viewer, Cesium)) return { fitted: 0, failed: 0, skipped: true };
+    const terrainProvider = viewer?.terrainProvider;
+    const terrainReady = isTerrainReady(viewer, Cesium);
+    if (!viewer || !Cesium) return { fitted: 0, failed: 0, skipped: true };
 
     let fitted = 0;
     let failed = 0;
 
     for (const record of records || []) {
+        if (viewer?.isDestroyed?.() || viewer.terrainProvider !== terrainProvider) break;
         const strategy = getStrategy(record?.type);
         // 只处理「导入即需要贴地」的类型；3D Tiles 为 manual，重配准同样需要（地形变了）
         if (!strategy || !strategy.capability.supportsFit) continue;
+        // 矢量/模型由原生高度参考自动跟随椭球；刚性平移的 Tiles 必须撤回旧地形偏移。
+        if (!terrainReady && record?.type !== '3dtiles') continue;
         try {
             const result = await strategy.fit({ record, viewer, Cesium, dataImport });
             if (result.ok) {
@@ -182,7 +187,7 @@ export async function reapplyAllOnTerrainChange(params: {
         }
     }
 
-    return { fitted, failed, skipped: false };
+    return { fitted, failed, skipped: !terrainReady };
 }
 
 /**

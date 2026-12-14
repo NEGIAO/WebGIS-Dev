@@ -32,7 +32,9 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
-| [`2026-12-13-unified-symbolization-labeling-plan.md`](2026-12-13-unified-symbolization-labeling-plan.md) | 🟡 待批准 | **OL/Cesium 统一符号化与标注系统** | 代码审计、官方能力矩阵、协议/覆盖与生命周期、Mermaid、P0–P5及验收方案已交付；业务代码未实施，待批准目标架构与 P0–P1 |
+| [`2026-12-14-unified-data-import-pipeline-plan.md`](2026-12-14-unified-data-import-pipeline-plan.md) | 🔵 实施中 | **外部数据导入统一生命周期** | 用户已全量授权；P0–P4 代码、双引擎/远程服务/失败反馈/资源补偿/门禁已落地，待真实 WebGL、大文件与触屏验收 |
+| [`2026-12-14-v3734-acceptance-test-plan.md`](2026-12-14-v3734-acceptance-test-plan.md) | 🟢 活跃 | **V3.7.34 全功能人工验收清单**（A–H 八组） | 方案已成文；A 组与 B1/C5/C10/D2/D5/F1–F3 为关键回归，G 组须真机，结果待执行回填 |
+| [`2026-12-13-unified-symbolization-labeling-plan.md`](2026-12-13-unified-symbolization-labeling-plan.md) | 🔵 实施中 | **OL/Cesium 统一符号化与标注系统** | 用户已全量授权；P0–P4 主线代码、双引擎协议/编辑/持久化与 Agent 已落地，待视觉/GPU/真机验收；默认模板由独立任务维护，P5保留专项边界 |
 | `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3），所有顺带发现的登记处 | 历史复选框包含已落地未勾选、观察项与重复登记，不能把复选框数量当作有效独立任务；本轮核实见集中收口方案 |
 | [`proxy-ssrf-hardening-plan.md`](proxy-ssrf-hardening-plan.md) | ✅ 已完成 | SSRF 防护历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
 | [`2026-11-28-ogc-standard-map-services-alignment-plan.md`](2026-11-28-ogc-standard-map-services-alignment-plan.md) | ✅ 已完成 | OGC 标准服务对齐历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |

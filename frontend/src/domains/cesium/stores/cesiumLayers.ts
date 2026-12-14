@@ -14,6 +14,7 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { layerActionFailed, layerActionOk, type LayerActionResult } from '@common/map-adapter/types';
+import { createStyleDocument, mergePresentation, toLegacyStyleConfig, type StyleDocument, type LegacyStyleConfig } from '@common/portrayal';
 import {
     buildQueryEnvelope,
     registerQuerySource,
@@ -75,6 +76,7 @@ export interface CesiumLayerRecord {
     labelVisible?: boolean;
     /** 最近一次应用的样式补丁（仅元数据留痕，供审计与后续回填；样式页签当前不自动回填表单） */
     style?: CesiumLayerStylePatch;
+    presentation?: StyleDocument;
     /**
      * 要素数量（矢量 DataSource 的实体数）。
      * 由 CesiumContainer 同步时回填；tif / 3dtiles / gltf 无实体语义，保持 undefined，
@@ -91,13 +93,7 @@ export interface CesiumLayerRecord {
 }
 
 /** 矢量样式补丁（与 OL drawingToolRegistry 的字段口径对齐） */
-export interface CesiumLayerStylePatch {
-    fillColor?: string;
-    strokeColor?: string;
-    /** 0~1 */
-    fillOpacity?: number;
-    strokeWidth?: number;
-}
+export type CesiumLayerStylePatch = LegacyStyleConfig;
 
 /** 场景操作适配器（由 CesiumContainer 挂载时注册） */
 export interface CesiumLayerAdapter {
@@ -121,9 +117,9 @@ export interface CesiumLayerAdapter {
         nodataValue: string | null,
     ) => Promise<boolean | undefined> | boolean | undefined;
     /** 矢量样式应用（draw 走绘制管理器，导入矢量走 DataSource 遍历） */
-    setStyle?: (id: string, patch: CesiumLayerStylePatch) => void;
+    setStyle?: (id: string, patch: CesiumLayerStylePatch) => boolean | void;
     /** 标注显隐切换（可选） */
-    setLabelVisible?: (id: string, visible: boolean) => void;
+    setLabelVisible?: (id: string, visible: boolean) => boolean | void;
     /** 复制坐标为文本（返回 false = 无可复制坐标） */
     copyCoordinates?: (id: string) => boolean;
     /** 无头序列化矢量图层为 GeoJSON 文本（不触发下载，供 Agent 导出使用） */
@@ -181,8 +177,14 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
 
     const recordCount = computed(() => records.value.length);
 
-    function getRecord(id: string): CesiumLayerRecord | null {
-        return records.value.find((item) => item.id === id) || null;
+    /**
+     * 按 id 取记录。元数据店内的 id 一律是字符串（`syncFromImport` 做了 `String()`），
+     * 而调用方可能持有数值 id（外部注册、历史数据），此处统一按字符串比较，
+     * 避免「明明已建档却查不到」被误判成未进入 TOC。
+     */
+    function getRecord(id: string | number): CesiumLayerRecord | null {
+        const key = String(id);
+        return records.value.find((item) => String(item.id) === key) || null;
     }
 
     /**
@@ -554,24 +556,36 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     function setStyle(id: string, patch: CesiumLayerStylePatch = {}): boolean {
         const record = getRecord(id);
         if (!record || !STYLE_SUPPORTED_TYPES.has(record.type)) return false;
-        record.style = { ...(record.style || {}), ...patch };
-        records.value = [...records.value];
         if (!adapter?.setStyle) {
             console.warn('[cesiumLayers] setStyle 场景操作未生效：adapter 未注册', { id });
             return false;
         }
-        adapter.setStyle(id, patch);
+        const document = mergePresentation(record.presentation || createStyleDocument(record.style), patch);
+        if (adapter.setStyle(id, { presentation: document }) === false) return false;
+        record.presentation = document;
+        record.style = toLegacyStyleConfig(document);
+        records.value = [...records.value];
         return true;
     }
 
-    /** 切换标注显隐（矢量类；无 label 的图层由 adapter 返回 false 并提示） */
+    /** 场景表达端口成功后写入中立元数据；不再次调用 adapter，避免更新环。 */
+    function setPresentation(id: string, document: StyleDocument): void {
+        const record = getRecord(id);
+        if (!record) return;
+        record.presentation = createStyleDocument(document);
+        record.style = toLegacyStyleConfig(record.presentation);
+        if (document.label.enabled !== undefined) record.labelVisible = document.label.enabled;
+        records.value = [...records.value];
+    }
+
+    /** 切换标注显隐；无要素的模型、栅格和地形由单锚点标注承载。 */
     function setLabelVisible(id: string, visible: boolean): boolean {
         const record = getRecord(id);
-        if (!record || !VECTOR_TYPES.has(record.type)) return false;
+        if (!record) return false;
+        if (!adapter?.setLabelVisible) return false;
+        if (adapter.setLabelVisible(id, !!visible) === false) return false;
         record.labelVisible = !!visible;
         records.value = [...records.value];
-        if (!adapter?.setLabelVisible) return false;
-        adapter.setLabelVisible(id, !!visible);
         return true;
     }
 
@@ -708,6 +722,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         requestStretchHeight,
         setNoData,
         setStyle,
+        setPresentation,
         setLabelVisible,
         solo,
         copyCoordinates,
@@ -719,6 +734,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         requestAttributeTable,
         editFeature,
         registerAdapter,
+        hasAdapter: () => adapter !== null,
         unregisterAdapter,
     };
 });

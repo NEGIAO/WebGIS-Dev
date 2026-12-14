@@ -17,9 +17,9 @@
  * @returns {string} 要素的唯一 ID
  */
 function ensureFeatureId(feature: any, layerName: string, index: number) {
-    const existingId = feature?.getId?.() || feature?.get?.('_gid') || feature?.get?.('id');
+    const existingId = feature?.getId?.() ?? feature?.get?.('_gid') ?? feature?.get?.('id');
     const featureId = String(
-        existingId ||
+        existingId ??
             `${layerName || 'layer'}_${index}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     );
     if (typeof feature?.setId === 'function') {
@@ -45,6 +45,8 @@ function serializeManagedFeature(feature: any, layerName: string, index: number)
     const properties = { ...(feature?.getProperties?.() || {}) };
     delete properties.geometry;
     delete properties.style;
+    // 表达运行时状态和WebGL属性不属于用户数据；来源sidecar保留供项目快照恢复。
+    Object.keys(properties).filter((key) => key.startsWith('_portrayal')).forEach((key) => delete properties[key]);
 
     // 保留高级绘制元数据（drawType/styleParams），供 TOC/导出/编辑恢复
     if (typeof feature?.get === 'function') {

@@ -31,6 +31,7 @@ export type StandardLayerCapabilities = {
     canExportTXT?: boolean;
     canExportGeoJSON?: boolean;
     canExportKML?: boolean;
+    canExportKMZ?: boolean;
     exportFormats?: string[];
     openAoiPanel?: boolean;
     zoom?: boolean;
@@ -120,6 +121,29 @@ export function formatLayerDisplayName(name: string): string {
 }
 
 /**
+ * 从 TOC 树收集当前可编辑样式的图层节点（样式页签目标列表的唯一口径）。
+ *
+ * 判据直接取节点自身的 `actions.style / label`，与右键菜单同源；
+ * 服务文件夹可声明自身标注能力，普通文件夹只递归不取值。
+ * 这样「下拉框里有什么」与「TOC 里能改谁」永远一致，空树自然得到空列表。
+ * @param nodes TOC 树节点（folder / layer）
+ * @returns 深度优先顺序的可编辑 layer 节点
+ */
+export function collectStyleEditableLayerNodes(nodes: any[] = []): any[] {
+    const result: any[] = [];
+    const visit = (list: any[]): void => {
+        list.forEach((node) => {
+            if (!node || typeof node !== 'object') return;
+            if (node.actions?.style === true || node.actions?.label === true) result.push(node);
+            if (node.type === 'layer') return;
+            if (Array.isArray(node.children)) visit(node.children);
+        });
+    };
+    visit(nodes);
+    return result;
+}
+
+/**
  * 判断图层是否有属性要素
  * [性能优化] 优先检查 featureCount（O(1)），避免频繁访问 features 数组
  */
@@ -135,7 +159,7 @@ export function hasAttributeFeatures(layer: any): boolean {
  * `toLayerNode`（search|upload|district）各写一份：区划能否标注取决于走哪条分支，
  * 属于典型的「同一规则两处维护、迟早漂移」。现集中在此，新增分组只改这一处。
  */
-export const LABEL_CAPABLE_GROUPS: readonly string[] = ['search', 'upload', 'district'];
+export const LABEL_CAPABLE_GROUPS: readonly string[] = ['search', 'upload', 'district', 'draw', 'route', 'raster'];
 
 /**
  * 分组是否允许标注开关
@@ -148,18 +172,10 @@ export function isLabelGroupCapable(group: string): boolean {
 /**
  * 判断图层是否具备标注能力（图层级判据，与分组白名单正交）
  *
- * WebGL 大数据图层（要素数 > 5000）只有一个 WebGLVectorLayer：既没有独立的 DATA_LABEL
- * 标注层，其 style 契约也是扁平对象而非 OL Style。标注开关走到这里只会把 OL Style 塞进
- * WebGL 图层而静默失效，因此直接不开放该项，避免「开关点了没反应」。
+ * Canvas/WebGL 均有独立标注层；无要素的影像使用单个范围中心名称锚点。
  */
 export function canToggleLabel(layer: any): boolean {
-    const olLayer = layer?.layer;
-    const isWebGL =
-        olLayer?.get?.('_useWebGL') === true || olLayer?.getProperties?.()?._useWebGL === true;
-    if (isWebGL) return false;
-    return (
-        !!layer?.autoLabel || String(layer?.sourceType || '').toLowerCase() === 'district-boundary'
-    );
+    return !!layer;
 }
 
 /**
@@ -317,6 +333,7 @@ export function resolveLayerCapabilities(
         canExportTXT: coordinateOpsSupported,
         canExportGeoJSON: coordinateOpsSupported,
         canExportKML: coordinateOpsSupported,
+        canExportKMZ: coordinateOpsSupported,
         openAoiPanel: false,
         zoom: true,
         remove: true,
@@ -348,6 +365,10 @@ export function resolveLayerCapabilities(
         exportEnabled &&
         merged.canExportKML !== false &&
         (!hasExplicitFormats || explicitFormats.includes('kml'));
+    merged.canExportKMZ =
+        exportEnabled &&
+        merged.canExportKMZ !== false &&
+        (!hasExplicitFormats || explicitFormats.includes('kmz'));
 
     merged.exportLayerData =
         exportEnabled &&
@@ -355,13 +376,14 @@ export function resolveLayerCapabilities(
             merged.canExportCSV ||
             merged.canExportTXT ||
             merged.canExportGeoJSON ||
-            merged.canExportKML
+            merged.canExportKML ||
+            merged.canExportKMZ
         );
 
     if (group === 'route') {
         merged.style = false;
-        merged.label = false;
     }
+    merged.label = canToggleLabel(layer);
 
     return merged;
 }

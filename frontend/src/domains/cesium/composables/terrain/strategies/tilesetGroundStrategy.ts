@@ -9,6 +9,7 @@
  */
 
 import { refitTilesetToTerrain } from '../../dataImport/loaders/tilesetLoader';
+import { getOriginalTilesetMatrix } from '../../dataImport/loaders/tileset/tilesetTerrainFit';
 import {
     GROUND_REASON,
     groundFail,
@@ -21,7 +22,7 @@ export function createTilesetGroundStrategy(): GroundStrategy {
         types: ['3dtiles'],
 
         async fit(ctx: GroundCtx): Promise<GroundResult> {
-            const tileset = ctx.record?.entity;
+            const tileset = ctx.record?.tileset || ctx.record?.entity;
             if (!tileset) return groundFail(GROUND_REASON.NO_HANDLE);
             const ok = await refitTilesetToTerrain({
                 record: ctx.record,
@@ -36,12 +37,12 @@ export function createTilesetGroundStrategy(): GroundStrategy {
         },
 
         reset(ctx: GroundCtx): GroundResult {
-            const tileset = ctx.record?.entity;
+            const tileset = ctx.record?.tileset || ctx.record?.entity;
             if (!tileset || !ctx.Cesium) return groundFail(GROUND_REASON.NO_HANDLE);
-            // 回到导入时的原始位姿：modelMatrix 复位单位矩阵，
+            // 回到导入时的原始位姿：保留数据自带定位矩阵，
             // 滑杆基准同步回到底部海拔，避免下次拖动跳变
-            tileset.modelMatrix = ctx.Cesium.Matrix4.clone(ctx.Cesium.Matrix4.IDENTITY);
-            tileset._originMatrix = ctx.Cesium.Matrix4.clone(ctx.Cesium.Matrix4.IDENTITY);
+            tileset.modelMatrix = getOriginalTilesetMatrix(tileset, ctx.Cesium);
+            tileset._originMatrix = ctx.Cesium.Matrix4.clone(tileset.modelMatrix);
             const bottomH = Number(ctx.record?.tilesetGeo?.bottomH);
             ctx.record.currentBaseHeight = Number.isFinite(bottomH) ? bottomH : 0;
             if (ctx.record.tilesetGeo) {

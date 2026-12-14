@@ -175,7 +175,7 @@ export function revokeAllBlobUrls(urls: any) {
 function buildSummary(tasks: any, packets: unknown[], errors: unknown[]) {
     return {
         detectedDatasets: tasks.datasetCount,
-        importedDatasets: packets.length,
+        preparedDatasets: packets.length,
         failedDatasets: errors.length,
         byType: {
             kml: tasks.kmlTasks.length,

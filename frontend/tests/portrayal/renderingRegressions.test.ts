@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import * as C from '../../node_modules/cesium/Source/Cesium.js';
+import Feature from 'ol/Feature';
+import Point from 'ol/geom/Point';
+import Style from 'ol/style/Style';
+import { forceDataSourceClampToGround } from '../../src/domains/cesium/composables/dataImport/loaders/utils';
+import { applyTilesetMaterial, disposeTilesetMaterial, getTilesetGradientFrame } from '../../src/domains/cesium/composables/dataImport/loaders/tileset/tilesetMaterial';
+import { createOlDistrictStyle } from '../../src/domains/ol/services/portrayal/olDistrictStyle';
+import { createRouteStepStyles } from '../../src/domains/ol/routing/renderers/useRouteStepStyles';
+import { olColorWithOpacity } from '../../src/domains/ol/services/portrayal/olPresentationCompiler';
+import { applyCesiumEntityPresentation, disposeCesiumEntityPresentation } from '../../src/domains/cesium/services/portrayal/cesiumEntityCompiler';
+import { createStyleDocument } from '../../src/domains/common/portrayal';
+
+const time = C.JulianDate.fromIso8601('2026-12-13T00:00:00Z');
+
+describe('symbol rendering regressions', () => {
+    it('ground placement can run repeatedly without destroying extrusion or dynamic heights', () => {
+        const data = new C.CustomDataSource();
+        const base = new C.ConstantProperty(0), extrusion = new C.ConstantProperty(36);
+        const volume = data.entities.add({ polygon: { height: base, extrudedHeight: extrusion } });
+        const dynamic = data.entities.add({ polygon: { height: 18, perPositionHeight: true,
+            extrudedHeight: new C.CallbackProperty(() => undefined, false) } });
+        const flat = data.entities.add({ polygon: { height: 18, perPositionHeight: true } });
+        forceDataSourceClampToGround(data, C);
+        forceDataSourceClampToGround(data, C);
+        expect(volume.polygon?.height).toBe(base);
+        expect(volume.polygon?.extrudedHeight).toBe(extrusion);
+        expect(dynamic.polygon?.height?.getValue(time)).toBe(18);
+        expect(dynamic.polygon?.perPositionHeight?.getValue(time)).toBe(true);
+        expect(flat.polygon?.height).toBeUndefined();
+        expect(flat.polygon?.perPositionHeight?.getValue(time)).toBe(false);
+    });
+
+    it('ENU gradient measures up consistently at equator, middle latitude and near poles', () => {
+        for (const latitude of [0, 35, 89.9, -70]) {
+            const center = C.Cartesian3.fromDegrees(116, latitude, 60);
+            const frame = getTilesetGradientFrame(C, { center, radius: 100 });
+            const elevated = C.Cartesian3.fromDegrees(116, latitude, 90);
+            const rise = C.Cartesian3.dot(C.Cartesian3.subtract(elevated, center, new C.Cartesian3()), frame.up);
+            expect(rise).toBeCloseTo(30, 4);
+            const north = C.Cartesian3.fromDegrees(116, latitude + .00001, 60);
+            expect(Math.abs(C.Cartesian3.dot(C.Cartesian3.subtract(north, center, new C.Cartesian3()), frame.up))).toBeLessThan(.001);
+        }
+    });
+
+    it('gradient alpha changes reuse shader and mode changes dispose owned resources', () => {
+        const tileset = { boundingSphere: new C.BoundingSphere(C.Cartesian3.fromDegrees(116, 35), 100), customShader: undefined as C.CustomShader | undefined };
+        applyTilesetMaterial(tileset, 'gradient', C, .7);
+        const shader = tileset.customShader!;
+        expect(shader.fragmentShaderText).toContain('positionEC');
+        expect(shader.fragmentShaderText).not.toContain('positionWC.z');
+        applyTilesetMaterial(tileset, 'gradient', C, .5);
+        expect(tileset.customShader).toBe(shader);
+        expect(shader.uniforms.u_alpha.value).toBe(.5);
+        applyTilesetMaterial(tileset, 'none', C, 1);
+        expect(shader.isDestroyed()).toBe(true);
+        applyTilesetMaterial(tileset, 'gradient', C, 1);
+        const final = tileset.customShader!;
+        disposeTilesetMaterial(tileset);
+        expect(final.isDestroyed()).toBe(true);
+        expect(tileset.customShader).toBeUndefined();
+    });
+
+    it('district and named station styles reuse objects, invalidate on text/state changes', () => {
+        let visible = true;
+        const district = createOlDistrictStyle((feature) => String(feature.get('name')), () => visible);
+        const feature = new Feature({ geometry: new Point([0, 0]), name: '城关镇' });
+        const first = district(feature, 1) as Style[];
+        expect(district(feature, 1)).toBe(first);
+        visible = false;
+        expect((district(feature, 1) as Style[]).every((style) => !style.getText())).toBe(true);
+        visible = true;
+        feature.set('name', '城区');
+        const renamed = district(feature, 1) as Style[];
+        expect(renamed).not.toBe(first);
+        expect(renamed.at(-1)?.getText()?.getText()).toBe('城区');
+        const route = createRouteStepStyles();
+        const station = route.getBusStepPointStyle(-1.7, 'segment-start', false, '站一');
+        expect(route.getBusStepPointStyle(-1.7, 'segment-start', false, '站一')).toBe(station);
+        expect(route.getBusStepPointStyle(1, 'segment-start', true, '站一')).not.toBe(station);
+        expect(olColorWithOpacity('#fff', .5)).toBe('rgba(255,255,255,0.5)');
+        expect(route.getBusStepStyle(Number.NaN)?.getStroke()?.getColor()).not.toContain('NaN');
+        route.clearRouteStepStyleCache();
+        expect(route.getBusStepPointStyle(-1.7, 'segment-start', false, '站一')).not.toBe(station);
+    });
+
+    it('preserve retains KML icon and native label appearance through captured sidecar replay', () => {
+        const data = new C.CustomDataSource();
+        const label = new C.LabelGraphics({ text: 'KML', font: 'italic 20px serif', scale: 1.4, fillColor: C.Color.RED,
+            pixelOffset: new C.Cartesian2(7, -21), outlineWidth: 4, show: true });
+        const entity = data.entities.add({ id: 'kml', position: C.Cartesian3.fromDegrees(116, 35),
+            billboard: { image: 'https://example.com/kml.png', scale: .7 }, label });
+        const doc = createStyleDocument({ sourcePolicy: 'preserve' });
+        const first = applyCesiumEntityPresentation(C, data.entities, doc, { time });
+        applyCesiumEntityPresentation(C, data.entities, { ...doc, sourceStyles: first.sourceStyles }, { time });
+        expect(entity.label?.font?.getValue(time)).toBe('italic 20px serif');
+        expect(entity.label?.scale?.getValue(time)).toBe(1.4);
+        expect(entity.label?.pixelOffset?.getValue(time)).toEqual(new C.Cartesian2(7, -21));
+        expect(entity.billboard?.image?.getValue(time)).toBe('https://example.com/kml.png');
+        expect(entity.billboard?.scale?.getValue(time)).toBe(.7);
+        expect(first.labels[0].spec.enabled).toBe(true);
+        disposeCesiumEntityPresentation(data.entities);
+    });
+
+    it('preserve exposes dynamic source label visibility to layout without pinning its time value', () => {
+        const data = new C.CustomDataSource();
+        const show = new C.CallbackProperty((at) => C.JulianDate.secondsDifference(at!, time) > 10, false);
+        const entity = data.entities.add({ position: C.Cartesian3.fromDegrees(116, 35), label: { text: '时间标注', show } });
+        const result = applyCesiumEntityPresentation(C, data.entities, createStyleDocument({ sourcePolicy: 'preserve' }), { time });
+        expect(result.labels[0].spec.enabled).toBe(true);
+        expect(result.labels[0].sourceShow).toBe(show);
+        expect(entity.label?.show?.getValue(C.JulianDate.addSeconds(time, 20, new C.JulianDate()))).toBe(true);
+        disposeCesiumEntityPresentation(data.entities);
+    });
+});

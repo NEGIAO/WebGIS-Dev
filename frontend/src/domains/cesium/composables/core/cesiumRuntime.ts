@@ -10,6 +10,7 @@
  */
 
 import { ensureCesiumLoaded, CESIUM_BASE_URL, getActiveCesiumBaseUrl } from 'cesium';
+import { installBillboardReuseFix } from './billboardReuseFix';
 
 export { CESIUM_BASE_URL };
 /** 主源静态值(兼容保留);多源回退后实际样式地址在 loadCesiumRuntime 内按生效源计算 */
@@ -35,6 +36,7 @@ export async function loadCesiumRuntime({ ionToken }: { ionToken?: string } = {}
         throw new Error('[Cesium][runtime] cesiumReady 已 resolve 但 window.Cesium 仍为空');
     }
 
+    installBillboardReuseFix(Cesium);
     applyCesiumIonToken(Cesium, ionToken);
     // eslint-disable-next-line no-console
     console.info('[Cesium][runtime] 就绪', {

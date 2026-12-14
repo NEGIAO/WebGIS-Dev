@@ -223,6 +223,7 @@ export class Instance {
 		const canExportTXT = actions.canExportTXT !== false && canExportData;
 		const canExportGeoJSON = actions.canExportGeoJSON !== false && canExportData;
 		const canExportKML = actions.canExportKML !== false && canExportData;
+		const canExportKMZ = actions.canExportKMZ !== false && canExportData;
 
 		return {
 			canView: !!actions.viewEvent,
@@ -241,6 +242,7 @@ export class Instance {
 			canExportTXT,
 			canExportGeoJSON,
 			canExportKML,
+			canExportKMZ,
 			canZoom: !!actions.zoom,
 			canImportTo3D: !!actions.importTo3D,
 			canRemove: !!actions.remove,
@@ -354,8 +356,17 @@ export class Instance {
 		});
 	};
 
-	/** 行标题点击：触屏下等同点击文件夹行（桌面端不改变原有行为） */
+	/**
+	 * 行标题点击：`.row-label` 带 `@click.stop`，图层名点击不会冒泡到 `.toc-row` 的
+	 * `handlePrimaryClick`。layer 节点必须在此补发 `layer-selected`，否则「点图层名」
+	 * 无法更新活动层，样式页编辑目标不会跟随（grip / 图标等行空白处仍能走父级点击）。
+	 * folder 的触屏展开语义保持不变。
+	 */
 	public handleLabelClick = () => {
+		if (this.props.node.type === 'layer') {
+			this.emitAction('layer-selected', { layerId: this.props.node.id });
+			return;
+		}
 		if (this.props.node.type === 'folder' && this.isCoarsePointer && !this.props.searchActive) {
 			this.mobileExpanded.value = !this.mobileExpanded.value;
 		}
@@ -550,8 +561,8 @@ export class Instance {
 	//#region 重命名
 
 	public startRename = () => {
-		if (this.props.node.type !== 'layer') return;
-		this.renameValue.value = this.props.node.displayName || this.props.node.name || '';
+		if (this.props.node.type !== 'layer' && !this.props.node.actions?.label) return;
+		this.renameValue.value = this.props.node.name || this.props.node.displayName || '';
 		this.isRenaming.value = true;
 		nextTick(() => this.renameInputRef.value?.select?.());
 	};
@@ -565,7 +576,7 @@ export class Instance {
 		if (!this.isRenaming.value) return;
 		const newName = this.renameValue.value.trim();
 		this.isRenaming.value = false;
-		if (newName && newName !== (this.props.node.displayName || this.props.node.name)) {
+		if (newName && newName !== (this.props.node.name || this.props.node.displayName)) {
 			this.emitAction('rename-layer', { layerId: this.props.node.id, newName });
 		}
 	};

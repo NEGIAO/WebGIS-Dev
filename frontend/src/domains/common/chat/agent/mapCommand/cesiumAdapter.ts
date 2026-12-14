@@ -6,6 +6,7 @@
  * GeoJSON 搜索结果导入，统一返回 MapCommandResult。
  */
 import type Cesium from 'cesium';
+import { createPresentationCommands } from './presentationCommands';
 import type { Viewer } from 'cesium';
 import { olZoomToCesiumHeight } from '@common/utils/viewScaleConverter';
 import { getAgentBasemapPresetLabel } from '../agentMapPresets';
@@ -528,6 +529,7 @@ export function createCesiumMapCommandAdapter({
 
     return {
         captureState,
+        ...createPresentationCommands('cesium'),
         setViewCenter,
         setCameraOrientation,
         zoomToExtent,

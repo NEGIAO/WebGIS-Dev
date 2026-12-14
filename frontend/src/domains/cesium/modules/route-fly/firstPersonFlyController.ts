@@ -4,6 +4,8 @@
  */
 
 import { buildRouteKml, parseRouteJson, parseRouteKml } from './routeSerialize';
+import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
+import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 import {
     applyRouteFlyFollowTick,
     buildRouteFlyTimeline,
@@ -190,14 +192,15 @@ export class FirstPersonFlyController {
         }
 
         const Cesium = this._getCesium();
+        const flyTpl = getCartographicSymbolTemplate('future_cyan');
         if (this._positions.length >= 2) {
             this._dataSource.entities.add({
                 polyline: {
                     positions: this._positions.slice(),
                     clampToGround: true,
                     width: 3,
-                    material: Cesium.Color.fromCssColorString('#00e5ff'),
-                    depthFailMaterial: Cesium.Color.fromCssColorString('#00e5ff').withAlpha(0.35),
+                    material: pooledCesiumMaterial(Cesium, { color: flyTpl.line.strokeColor, opacity: 1 }),
+                    depthFailMaterial: presentationColor(Cesium, flyTpl.line.strokeColor, 0.35),
                 },
             });
             this._hasRoute = true;
@@ -256,12 +259,13 @@ export class FirstPersonFlyController {
 
     _addMarker(cartesian: any) {
         const Cesium = this._getCesium();
+        const markerSym = getPreset('invalid').symbol;
         const marker = this._dataSource.entities.add({
             position: cartesian,
             point: {
                 pixelSize: 8,
                 color: Cesium.Color.WHITE,
-                outlineColor: Cesium.Color.RED,
+                outlineColor: presentationColor(Cesium, markerSym.strokeColor, 1),
                 outlineWidth: 2,
                 disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },

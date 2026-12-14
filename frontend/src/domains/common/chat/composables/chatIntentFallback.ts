@@ -222,6 +222,8 @@ export function getToolDisplayName(name: string, args: Record<string, any> = {})
         get_measure_result: '读取 3D 测量结果',
         set_layer_visibility: `${args.visible === false ? '隐藏' : '显示'}图层：${escapeHtml(args.layerId || '未指定')}`,
         set_layer_opacity: `调整图层透明度：${escapeHtml(args.layerId || '未指定')}`,
+        set_layer_style: `调整图层符号：${escapeHtml(args.layerId || '未指定')}`,
+        set_layer_label: `调整图层标注：${escapeHtml(args.layerId || '未指定')}`,
         zoom_to_layer: `缩放到图层：${escapeHtml(args.layerId || '未指定')}`,
         solo_layer: `只显示图层：${escapeHtml(args.layerId || '未指定')}`,
         export_layer_geojson: `导出图层要素：${escapeHtml(args.layerId || '未指定')}`,

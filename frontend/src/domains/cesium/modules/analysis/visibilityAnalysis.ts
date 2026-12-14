@@ -9,6 +9,8 @@
 
 import { pickCartesian, cartesianToDegrees, destinationPoint, sectorRingDegrees } from './analysisMath';
 import type { Viewer, Cartesian3, Color } from 'cesium';
+import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
+import { presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 
 export class VisibilityAnalysis {
     _emitState: any;
@@ -186,6 +188,7 @@ export class VisibilityAnalysis {
         if (this._observerEntity) {
             viewer.entities.remove(this._observerEntity);
         }
+        const obsSym = getPreset('selected').symbol;
         this._observerEntity = viewer.entities.add({
             name: '通视观察点',
             position: Cesium.Cartesian3.fromDegrees(
@@ -193,8 +196,8 @@ export class VisibilityAnalysis {
             ),
             point: {
                 pixelSize: 10,
-                color: Cesium.Color.YELLOW,
-                outlineColor: Cesium.Color.BLACK,
+                color: presentationColor(Cesium, obsSym.strokeColor, 1),
+                outlineColor: Cesium.Color.WHITE,
                 outlineWidth: 2,
                 disableDepthTestDistance: Number.POSITIVE_INFINITY,
             },
@@ -216,12 +219,13 @@ export class VisibilityAnalysis {
             this.params.startAngle,
             this.params.endAngle,
         );
+        const sectorTpl = getCartographicSymbolTemplate('future_cyan');
         this._sectorEntity = viewer.entities.add({
             name: '通视覆盖扇形',
             polygon: {
                 hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(ring)),
                 height: this.observer.height - 0.5,
-                material: Cesium.Color.CYAN.withAlpha(0.18),
+                material: presentationColor(Cesium, sectorTpl.polygon.fillColor, 0.18),
                 show: this.params.showSector,
             },
         });

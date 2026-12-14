@@ -28,6 +28,9 @@ import {
 import { formatAreaMeasure, formatDistanceMeasure } from '@common/map-view/units';
 import { TYPE_META } from './drawMeasureSpec';
 import type { DrawStyleParams } from '@cesium-domain/stores/useDrawMeasureStore';
+import { createStyleDocument, resolvePresentation, type StyleDocument, type LabelSpec } from '@common/portrayal';
+import { cesiumLabelOptions } from '../../services/portrayal/cesiumLabelStyle';
+import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 
 /** 度制矩形边界 */
 export interface LonLatBounds {
@@ -88,6 +91,13 @@ export interface DrawHandle {
     labels: any[];
     payload: DrawPayload;
     positions: any[];
+    /** 中立表达配置与独立显隐意图；运行时辅助部件仍只留在句柄。 */
+    presentation?: StyleDocument;
+    labelVisible?: boolean;
+    visible?: boolean;
+    opacity?: number;
+    parts?: any[];
+    scopedStyle?: DrawStyleParams;
 }
 
 /** 标注开关 */
@@ -141,10 +151,6 @@ export const AZIMUTH_COLORS = Object.freeze({
     north: '#9fb6cc',
 });
 
-const LABEL_FONT = '600 14px system-ui, "Microsoft YaHei", sans-serif';
-const AREA_BG = 'rgba(18, 52, 110, 0.88)';
-const LINE_BG = 'rgba(6, 62, 74, 0.88)';
-
 /** 标注文案缺省值（未注入 i18n 解析器时的兜底） */
 const DEFAULT_LABELS: Readonly<Record<string, string>> = {
     area: '面积',
@@ -178,15 +184,9 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
         }
     };
 
-    /** CSS 颜色 + 透明度 → Cesium.Color（非法色值回退到默认蓝） */
+    /** CSS 颜色 + 透明度 → Cesium.Color（委托统一材质池解析） */
     function colorOf(hexColor: string, alpha = 1): any {
-        const Cesium = C();
-        const a = finiteOr(alpha, 1);
-        try {
-            return Cesium.Color.fromCssColorString(String(hexColor || '#2e5bff')).withAlpha(a);
-        } catch {
-            return Cesium.Color.fromCssColorString('#2e5bff').withAlpha(a);
-        }
+        return presentationColor(C(), String(hexColor || '#27AE60'), finiteOr(alpha, 1));
     }
 
     function add(options: any): any {
@@ -203,10 +203,17 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
     function buildShape(
         payload: DrawPayload,
         style: DrawStyleParams,
+        entityIds: string[] = [],
     ): { entities: any[]; styled: StyledDescriptor[] } {
         const Cesium = C();
         const entities: any[] = [];
         const styled: StyledDescriptor[] = [];
+        let entityIndex = 0;
+        /** 项目恢复沿用原始业务实体ID；不改变测量辅助标签/顶点的临时生命周期。 */
+        const add = (options: any): any => {
+            const id = entityIds[entityIndex++];
+            return V().entities.add(id ? { ...options, id } : options);
+        };
         const push = (entity: any, kind: StyledDescriptor['kind'], hexColor: string, baseAlpha: number) => {
             entities.push(entity);
             styled.push({ entity, kind, hexColor, baseAlpha });
@@ -377,9 +384,10 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
                         positions: [g.a, g.north],
                         clampToGround: false,
                         width: 2,
-                        material: new Cesium.PolylineDashMaterialProperty({
-                            color: colorOf(AZIMUTH_COLORS.north, 1),
-                            dashLength: 16,
+                        material: pooledCesiumMaterial(Cesium, {
+                            color: AZIMUTH_COLORS.north,
+                            opacity: 1,
+                            dash: 'dash',
                         }),
                     },
                 }),
@@ -412,13 +420,16 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
         // 矩形与圆的位置由 fromDegrees 构造（高程 0），不贴地会沉到地形以下看不见
         const clampToGround = TYPE_META[type]?.kind !== 'height';
 
+        const drawSymbol = resolvePresentation(createStyleDocument(undefined, 'draw')).symbol;
+        const vertexColor = presentationColor(Cesium, drawSymbol.strokeColor, 1);
+
         return positions.map((position) =>
             add({
                 position,
                 show: style.showVertices !== false,
                 point: {
                     pixelSize,
-                    color: Cesium.Color.CYAN,
+                    color: vertexColor,
                     outlineColor: Cesium.Color.WHITE,
                     outlineWidth: 1,
                     disableDepthTestDistance: Number.POSITIVE_INFINITY,
@@ -466,6 +477,7 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
     function labelStyle(
         text: string,
         opts?: { area?: boolean; clampToGround?: boolean; offsetY?: number },
+        labelSpec?: LabelSpec,
     ): LabelStyleOptions {
         const Cesium = C();
         const o = opts || {};
@@ -473,23 +485,8 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
         const clampToGround = o.clampToGround !== false;
         const offsetY = o.offsetY === undefined ? (isArea ? 0 : -15) : o.offsetY;
 
-        const style: any = {
-            text,
-            font: LABEL_FONT,
-            fillColor: Cesium.Color.WHITE,
-            showBackground: true,
-            backgroundColor: Cesium.Color.fromCssColorString(isArea ? AREA_BG : LINE_BG),
-            pixelOffset: new Cesium.Cartesian2(0, offsetY),
-            backgroundPadding: new Cesium.Cartesian2(9, 5),
-            style: Cesium.LabelStyle.FILL,
-            horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
-            verticalOrigin: Cesium.VerticalOrigin.CENTER,
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
-            scaleByDistance: new Cesium.NearFarScalar(500, 1.0, 300000, 0.5),
-        };
-        if (clampToGround) {
-            style.heightReference = Cesium.HeightReference.CLAMP_TO_GROUND;
-        }
+        const shared = labelSpec || resolvePresentation(createStyleDocument(undefined, 'measure')).label;
+        const style: any = cesiumLabelOptions(Cesium, { ...shared, offsetY: o.offsetY ?? shared.offsetY ?? offsetY }, text, clampToGround);
         return style;
     }
 
@@ -497,14 +494,14 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
      * 按测量开关生成标注实体。
      * 口径：measure 为总开关；showArea 管面积；showPerimeter 管周长 / 长度 / 距离 / 角度。
      */
-    function buildLabels(payload: DrawPayload, options: MeasureOptions): any[] {
+    function buildLabels(payload: DrawPayload, options: MeasureOptions, labelSpec?: LabelSpec): any[] {
         const opt = options || ({} as MeasureOptions);
         if (!opt.measure) return [];
 
         const out: any[] = [];
         const addLabel = (position: any, text: string, style?: any) => {
             if (!position) return;
-            out.push(add({ position, label: labelStyle(text, style) }));
+            out.push(add({ position, label: labelStyle(text, style, labelSpec) }));
         };
         const kind = TYPE_META[payload.type]?.kind;
 
@@ -600,7 +597,7 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
                     } else if (kind === 'point') {
                         descriptor.hexColor = style.outlineColor;
                         descriptor.baseAlpha = 1;
-                        entity.point.color = colorOf(style.outlineColor, 1);
+                        if (entity.point) entity.point.color = colorOf(style.outlineColor, 1);
                     }
                 } catch {
                     /* 实体可能已随场景销毁 */

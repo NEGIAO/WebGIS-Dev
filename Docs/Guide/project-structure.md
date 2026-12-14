@@ -97,8 +97,18 @@ Docs/
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
 │   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md）
+│       ├── 2026-12-14/                # 当日其它日志见实际目录
+│       │   └── 2026-12-14-unified-data-import-pipeline.md # 导入统一生命周期调研、授权实施、验证与实机边界
 │       └── 2026-12-13/                # 本轮新增调研日志；同日其它日志见实际目录
-│           └── 2026-12-13-unified-symbolization-labeling-research.md # 统一符号化/标注调研、规范豁免与验证记录
+│           ├── 2026-12-13-unified-symbolization-labeling-research.md # 统一符号化/标注调研、规范豁免与验证记录
+│           ├── 2026-12-13-unified-symbolization-labeling-implementation.md # 统一表达主线实施、自动验证、性能基准与遗留边界
+│           ├── 2026-12-13-portrayal-template-showcase.md # 独立模板任务：符号配方与实景预览接入
+│           ├── 2026-12-13-portrayal-random-template-and-pill-radius.md # 随机入口统一、绘制面板意图优先与胶囊圆角
+│           ├── 2026-12-13-kml-kmz-styled-export-roundtrip.md # KML/KMZ 带符号系统导出与再导入复现（KMZ 图标资源打包）
+│           ├── 2026-12-13-portrayal-field-test-fixes.md # 实机验收修复：绘制随机失效、清除测量误删、样式页签目标与类型回归
+│           ├── 2026-12-13-label-toggle-immediate-render.md # 标注开关即时渲染、右键双向绑定、KML NULL 抑制与胶囊圆角
+│           ├── 2026-12-13-v3733-staged-review-and-consolidation.md # 暂存审查、缺陷回归、唯一版本整合及并行变更记录
+│           └── 2026-12-13-v3733-portrayal-review-fixture.geojson # 人工验收：稳定 ID 点线面、内洞与 XYZ 高程
 │
 ├── Architecture/                      # 架构设计文档（仅现行态）
 │   ├── system-architecture.md         # 系统架构总览（五层：源码→CI/CD→部署→运行时→用户）
@@ -106,11 +116,13 @@ Docs/
 │   ├── deployment-relationship.md     # 部署关系与域名映射
 │   ├── configuration-three-tier.md    # 三层配置架构 L1/L2/L3 全景
 │   ├── ol-cesium-dual-engine.md       # 2D/3D 双引擎：切换、视图同步、URL 还原
+│   ├── unified-portrayal.md           # 统一符号/标注协议、覆盖、事务、引擎编译与所有权（Mermaid）
 │   ├── ol-cesium-coordinate-transform-spec.md # 双引擎视图尺度高精度双向转换实现规范（V3.6.37 自 TODO 迁入）
 │   ├── basemap-source-system.md       # 底图源系统：20+ 图源、熔断回退、GCJ-02 纠偏
 │   ├── basemap-catalog-redesign.md    # 底图目录统一元数据与分类重构现状（V3.7.16 本批）
 │   ├── basemap-multisource-style-plan.md # 多源矢量样式（styleGroup）合成方案（V3.7.17 本批已实施）
 │   ├── multi-format-data-import.md    # 多格式数据导入：拖拽加载，2D/3D 双管线
+│   ├── unified-data-import-pipeline.md # 外部导入任务、引擎端口、提交/补偿、统一反馈与健康（Mermaid）
 │   ├── spatial-analysis-backend.md    # 空间分析：单端点分发，Shapely 后端 8 算子
 │   ├── route-planning.md              # 路径规划：驾车/公交双管线
 │   ├── cesium-planar-route.md         # 面状航线
@@ -166,6 +178,8 @@ Docs/
 │   ├── CHANGELOG.md                   # 更新日志（版本记录唯一权威）
 │   ├── dev-conventions.md             # 开发约定：分层边界 / 场景数据契约 / 移动端基线 / 门禁
 │   ├── dev-guide.md                   # 开发指南（新增页面/API 标准流程）
+│   ├── portrayal-api.md               # 统一表达接口接入：图层/要素/预览/项目与错误处理
+│   ├── portrayal-manual-test.md       # 双引擎人工验收矩阵、固定数据、第三方 KML 与真机步骤
 │   ├── configuration.md               # 三层配置指南
 │   ├── oauth-deployment.md            # Google/GitHub/HF OAuth 部署与排错
 │   ├── bot-pr-playbook.md             # 依赖机器人 PR 操作手册（§12 的命令层补充）
@@ -180,7 +194,8 @@ Docs/
 ├── Refactor.md                        # 重构记录
 └── TODO/                              # 方案与待办（入口 README.md）
     ├── README.md # 索引与状态机（唯一入口；已实现、待验收与未实施分列）
-    ├── 2026-12-13-unified-symbolization-labeling-plan.md # 待批准：OL/Cesium统一符号、标签、覆盖/持久化协议及分阶段迁移（含Mermaid，目录获本次用户豁免）
+    ├── 2026-12-14-unified-data-import-pipeline-plan.md # 导入架构调研与已授权实施；待实机验收
+    ├── 2026-12-13-unified-symbolization-labeling-plan.md # 已全量授权，主线实施与自动验证落地，保留实机/GPU验收及可选专项边界
     ├── bugfix-optimization-plan.md # 滚动修复主规划（历史登记不等同于有效独立任务）
     ├── proxy-ssrf-hardening-plan.md # 历史方案归档转向页（保留旧路径引用）
     ├── 2026-11-28-ogc-standard-map-services-alignment-plan.md # 历史方案归档转向页（保留旧路径引用）

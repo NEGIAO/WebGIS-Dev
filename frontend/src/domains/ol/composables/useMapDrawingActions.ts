@@ -3,7 +3,9 @@
  * 说    明：从 MapContainer 抽离绘图/测量/高级绘制/几何编辑/交互选点与视图缩放逻辑，
  *           保证组件容器仅作依赖装配与视图代理。
  */
-import { ref, type Ref } from 'vue';
+import { onBeforeUnmount, ref, type Ref } from 'vue';
+import { createRandomTemplatePresentation, registerPresentationPort, toLegacyStyleConfig } from '@common/portrayal';
+import { olPresentationCapabilities } from '@ol/services/portrayal/olPresentationBinding';
 import { createEmpty, extend as extendExtent, isEmpty as isExtentEmpty } from 'ol/extent';
 import type Map from 'ol/Map';
 import type VectorSource from 'ol/source/Vector';
@@ -58,7 +60,6 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         emit,
         createStyleFromConfig,
         mergeStyleConfig,
-        applyManagedLayerStyle,
         createManagedVectorLayer,
         serializeManagedFeatures,
         refreshUserLayerZIndex,
@@ -70,8 +71,14 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         getRemoveManagedLayerById,
     } = deps;
 
-    const drawStyleConfig = ref<Record<string, any>>({ ...STYLE_TEMPLATES.classic });
+    const drawStyleConfig = ref<Record<string, any>>({ ...STYLE_TEMPLATES.eco_forest });
     const drawingStyleParams = ref<Record<string, any>>(normalizeDrawingStyleParams({}));
+    /**
+     * 绘制样式是否被显式设置过（面板或 TOC 写入）。
+     * 只靠「值与默认值比较」会被初始模板色污染：drawStyleConfig 初始即 eco_forest，
+     * 会把未改面板误判为显式意图，导致永远不随机。故用写入标志判定。
+     */
+    const drawingPanelTouched = ref(false);
     const drawGraphicSeedRef = { value: 1 };
     const tooltipRef = {
         helpTooltipEl: null as HTMLElement | null,
@@ -82,6 +89,7 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         activateInteraction: activateDrawMeasure,
         clearInteractions: clearDrawMeasureInteractions,
         clearAllGraphics,
+        clearMeasureResults,
         getDrawInteraction,
         getSketchFeature,
     } = createDrawMeasureFeature({
@@ -95,6 +103,7 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         removeManagedLayerById: (...args: any[]) => getRemoveManagedLayerById()(...args),
         drawStyleConfig,
         drawingStyleParamsRef: drawingStyleParams,
+        drawingPanelTouchedRef: drawingPanelTouched,
         drawGraphicSeedRef,
         userDataLayers,
         tooltipRef,
@@ -113,6 +122,7 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         emitUserLayersChange,
         drawStyleConfig,
         drawingStyleParamsRef: drawingStyleParams,
+        drawingPanelTouchedRef: drawingPanelTouched,
         drawGraphicSeedRef,
         userDataLayers,
     });
@@ -169,6 +179,7 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
     // [作用] 更新绘图图层及历史绘制图层的样式。
     // [交互] 影响绘图工具与图层管理面板样式显示。
     function setDrawStyle(styleCfg: any): void {
+        drawingPanelTouched.value = true;
         drawStyleConfig.value = mergeStyleConfig(drawStyleConfig.value, styleCfg);
         // 同步到高级绘制参数，保证 DrawPanel 样式区可影响后续绘制
         drawingStyleParams.value = normalizeDrawingStyleParams({
@@ -185,21 +196,24 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         if (drawLayerInstance) {
             drawLayerInstance.setStyle(createStyleFromConfig(drawStyleConfig.value));
         }
-        userDataLayers
-            .filter((item) => item.sourceType === 'draw')
-            .forEach((item) => {
-                // 若图层内存在要素级 styleParams，则保留 feature 自身样式，只更新图层默认配置
-                item.styleConfig = mergeStyleConfig(item.styleConfig, styleCfg);
-                item.labelStyleCache = new globalThis.Map();
-                applyManagedLayerStyle(item);
-            });
         emitUserLayersChange();
     }
+
+    // 全局绘制目标仅控制以后新建对象；历史图层由自己的表达文档管理。
+    const unregisterDrawPresentation = registerPresentationPort({
+        target: { sceneId: 'ol-main', engine: 'openlayers', layerId: 'draw' },
+        capabilities: olPresentationCapabilities({}), exists: () => true,
+        isReady: () => !!mapInstanceRef.value,
+        read: () => drawStyleConfig.value,
+        apply: (document) => { setDrawStyle(toLegacyStyleConfig(document)); },
+    });
+    onBeforeUnmount(unregisterDrawPresentation);
 
     /**
      * 更新绘制样式参数（优先作用于选中要素，否则影响后续绘制）
      */
     function updateDrawingStyleParams(stylePatch: Record<string, any> = {}): void {
+        drawingPanelTouched.value = true;
         drawingStyleParams.value = normalizeDrawingStyleParams({
             ...drawingStyleParams.value,
             ...(stylePatch || {}),
@@ -286,6 +300,13 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
             displayName: layerName,
             label: layerName,
             layerName,
+            styleConfig: {
+                presentation: createRandomTemplatePresentation({
+                    sourcePolicy: 'replace',
+                    labelEnabled: true,
+                    labelField: '名称',
+                }),
+            },
             properties: {
                 来源: '地图逆地理编码拾点',
                 逆地理编码地址: formattedAddress || '未解析',
@@ -385,6 +406,14 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         if (type === 'Clear') {
             Promise.resolve(clearAllGraphics()).catch((e) =>
                 console.error('[Map] clearAllGraphics failed:', e),
+            );
+            return;
+        }
+
+        // 清除测量结果只删测量图层，不得连带删除绘制图形（历史缺陷：两者共用 'Clear'）。
+        if (type === 'ClearMeasure') {
+            Promise.resolve(clearMeasureResults()).catch((e) =>
+                console.error('[Map] clearMeasureResults failed:', e),
             );
             return;
         }

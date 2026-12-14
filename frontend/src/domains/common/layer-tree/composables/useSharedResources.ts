@@ -8,6 +8,7 @@
 
 import { ref } from 'vue';
 import { useSharedResourceLoader } from '@common/data-import/useSharedResourceLoader';
+import { importIntoActiveScene } from '@common/data-import/importIntake';
 
 /**
  * @param {object} ctx
@@ -19,8 +20,6 @@ import { useSharedResourceLoader } from '@common/data-import/useSharedResourceLo
 export function useSharedResources({
     t,
     message,
-    emit,
-    getGisLoader,
 }: {
     t: (key: string, params?: Record<string, any>) => string;
     message: any;
@@ -54,18 +53,10 @@ export function useSharedResources({
             return;
         }
 
-        try {
-            const files = await sharedLoader.loadResourceAsFiles(resource.path);
-            if (!files || files.length === 0) {
-                message.warning(t('layer.sharedLoadFailed'));
-                return;
-            }
-
-            message.info(t('layer.sharedLoading', { name: resource.name }), { duration: 2000 });
-            emit('upload-data', getGisLoader().createUploadPayloadsFromFiles(files));
-        } catch (error) {
-            message.error(t('layer.sharedLoadError', { error: String(error) }));
-        }
+        return importIntoActiveScene({
+            name: resource.name, origin: 'shared',
+            load: async (signal) => ({ resources: await sharedLoader.loadResourceAsFiles(resource.path, signal), name: resource.name }),
+        });
     }
 
     return {

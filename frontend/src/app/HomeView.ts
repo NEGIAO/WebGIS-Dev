@@ -202,7 +202,7 @@ export class Instance {
     public isSwipeEnabled!: Ref<boolean>;
     public handleEnableBasemapSwipe!: (payload: any) => Promise<void>;
     public handleDisableBasemapSwipe!: () => void;
-    public handleUploadData!: (data: any) => Promise<void>;
+    public handleUploadData!: (data: any) => Promise<unknown>;
     public handleToggleLayerVisibility!: (payload: { layerId: string; visible: boolean }) => void;
     public handleChangeLayerOpacity!: (payload: { layerId: string; opacity: number }) => void;
     public handleSetLayerNodata!: (payload: { layerId: string; nodataValue: string | null }) => void;

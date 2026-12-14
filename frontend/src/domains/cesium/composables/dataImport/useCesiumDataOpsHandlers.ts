@@ -23,14 +23,10 @@ export function createCesiumDataOpsHandlers({
     getCesium: any;
     isComponentUnmounted: () => boolean;
 }) {
-    /** 面板/拖拽导入数据文件（内部已有失败提示） */
+    /** Return the pipeline receipt so callers can distinguish failure and partial imports. */
     async function handleDataImport({ files, overrideCrs = '', silent = false }: { files: FileList | File[]; overrideCrs?: string; silent?: boolean }) {
         if (isComponentUnmounted()) return;
-        try {
-            await dataImport.loadDataFiles(Array.from(files), { overrideCrs, silent });
-        } catch {
-            // loadDataFiles 内部已通过 message.error 提示
-        }
+        return dataImport.loadDataFiles(Array.from(files), { overrideCrs, silent });
     }
 
     /**
@@ -86,25 +82,21 @@ export function createCesiumDataOpsHandlers({
     async function handleImportTilesetSample(payload: any) {
         if (isComponentUnmounted()) return;
         const type = payload?.type || 'city';
-        try {
-            if (type === 'ion') {
-                await dataImport.loadSampleIonTileset();
-            } else if (type === 'i3s') {
-                await dataImport.loadSampleI3sTileset();
-            } else if (type === 'discreteLOD') {
-                await dataImport.loadSampleDiscreteLODTileset();
-            } else if (type === 'baimo') {
-                await dataImport.loadSampleBaimoTileset();
-            } else if (type === 'gxu') {
-                await dataImport.loadRemoteGlb(
-                    'https://wcqqq1214.github.io/gxu-campus-3d/models/base.glb',
-                    '广西大学校区',
-                );
-            } else {
-                await dataImport.loadSampleTileset();
-            }
-        } catch {
-            // 内部已提示
+        if (type === 'ion') {
+            return dataImport.loadSampleIonTileset();
+        } else if (type === 'i3s') {
+            return dataImport.loadSampleI3sTileset();
+        } else if (type === 'discreteLOD') {
+            return dataImport.loadSampleDiscreteLODTileset();
+        } else if (type === 'baimo') {
+            return dataImport.loadSampleBaimoTileset();
+        } else if (type === 'gxu') {
+            return dataImport.loadRemoteGlb(
+                'https://wcqqq1214.github.io/gxu-campus-3d/models/base.glb',
+                '广西大学校区',
+            );
+        } else {
+            return dataImport.loadSampleTileset();
         }
     }
 
@@ -147,12 +139,7 @@ export function createCesiumDataOpsHandlers({
             // onchange 事件目标为文件 input，需收窄到 HTMLInputElement 才能读取 files
             const file = (e.target as HTMLInputElement | null)?.files?.[0];
             if (!file) return;
-            try {
-                // 走 loadDataFiles：统一 GlobalLoading 遮罩与批量导入链路
-                await dataImport.loadDataFiles([file]);
-            } catch {
-                // 内部已提示
-            }
+            await dataImport.loadDataFiles([file]);
         };
 
         // 用户取消选择：通过 window focus 事件检测
@@ -174,11 +161,7 @@ export function createCesiumDataOpsHandlers({
      * 使用 File System Access API（showDirectoryPicker）
      */
     async function handleImportTilesetFolder() {
-        try {
-            await dataImport.importTilesetFromDirectory();
-        } catch {
-            // 内部已提示
-        }
+        return dataImport.importTilesetFromDirectory();
     }
 
     /**
@@ -194,8 +177,9 @@ export function createCesiumDataOpsHandlers({
             } else {
                 await dataImport.loadGltfWithUserCoords(coords);
             }
-        } catch {
-            // 内部已通过 message.error 提示用户
+        } catch (error) {
+            // Validation stays inline in the coordinate dialog; the import remains pending.
+            dataImport.gltfLoadError.value = error instanceof Error ? error.message : String(error);
         }
     }
 

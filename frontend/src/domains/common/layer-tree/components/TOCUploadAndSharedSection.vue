@@ -128,6 +128,24 @@
             </div>
         </div>
 
+        <details v-if="importActivity.importTasks.value.length" class="import-activity">
+            <summary>{{ t('layer.importActivity') }}</summary>
+            <article v-for="task in importActivity.importTasks.value" :key="task.taskId" class="import-task">
+                <div class="import-task-heading">
+                    <strong>{{ task.displayName }}</strong>
+                    <span>{{ t(`layer.importTask_${task.status}`) }}</span>
+                    <button v-if="task.status === 'running'" class="small-btn" @click="importActivity.cancelImportTask(task.taskId)">{{ t('layer.importCancel') }}</button>
+                </div>
+                <p v-if="task.status !== 'running'">{{ t('layer.importTaskCounts', task.counts) }}</p>
+                <p v-for="(diagnostic, index) in task.diagnostics" :key="index">{{ diagnostic.message }}</p>
+            </article>
+        </details>
+        <div v-if="importActivity.importHealthWarnings.value.length" class="import-activity" role="status">
+            <p v-for="entry in importActivity.importHealthWarnings.value" :key="`${entry.sceneId}:${entry.ownerId}`">
+                {{ entry.displayName }}：{{ entry.lastEvent?.message }}
+            </p>
+        </div>
+
         <!-- 共享资源菜单 -->
         <div class="shared-resource-wrap">
             <div class="card shared-resource-card">
@@ -208,6 +226,24 @@ svg {
 
 .hidden-input {
     display: none;
+}
+
+.import-activity {
+    min-width: 0;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--toc-bg-input);
+    color: var(--toc-text-secondary);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.import-activity summary { cursor: pointer; padding: 4px 0; }
+.import-task { padding: 8px 0; }
+.import-task-heading { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.import-task-heading strong { flex: 1; }
+.import-task p { margin: 4px 0 0; }
+@media (pointer: coarse) {
+    .import-activity summary, .import-activity button { min-height: 40px; }
 }
 
 .card {

@@ -1,4 +1,4 @@
-export const TOC_EXPORT_FORMATS = Object.freeze(['csv', 'txt', 'geojson', 'kml']);
+export const TOC_EXPORT_FORMATS = Object.freeze(['csv', 'txt', 'geojson', 'kml', 'kmz']);
 
 /**
  * TOC 三维节点 id 前缀（协议常量，单一真相源）。
@@ -33,6 +33,7 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     BATCH_EXPORT_TXT: 'batch-export-txt',
     BATCH_EXPORT_GEOJSON: 'batch-export-geojson',
     BATCH_EXPORT_KML: 'batch-export-kml',
+    BATCH_EXPORT_KMZ: 'batch-export-kmz',
     VIEW: 'view',
     SOLO: 'solo',
     EDIT: 'edit',
@@ -50,6 +51,7 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     EXPORT_TXT: 'export-txt',
     EXPORT_GEOJSON: 'export-geojson',
     EXPORT_KML: 'export-kml',
+    EXPORT_KMZ: 'export-kmz',
     ZOOM: 'zoom',
     IMPORT_TO_3D: 'import-to-3d',
     REMOVE: 'remove',

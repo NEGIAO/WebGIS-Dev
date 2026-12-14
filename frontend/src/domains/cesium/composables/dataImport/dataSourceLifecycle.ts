@@ -7,6 +7,7 @@
 
 import { toRaw } from 'vue';
 import { revokeBlobUrl, detachEntityFromScene } from './loaders/utils';
+import { disposeTilesetMaterial } from './loaders/tileset/tilesetMaterial';
 
 export interface DataSourceLifecycleDeps {
     getCesium: () => any;
@@ -16,6 +17,8 @@ export interface DataSourceLifecycleDeps {
     /** 清空时回收待确认的 GLTF 临时文件 */
     cancelPendingGltf: () => void;
     message: any;
+    /** 取 TOC 当前显示名（导入记录里的 name 是导入期快照，重命名后已过期） */
+    getLayerName?: (id: any, fallback: any) => any;
 }
 
 /**
@@ -30,6 +33,7 @@ export function createDataSourceLifecycle({
     loadedDataSources,
     rasterCache,
     cancelPendingGltf,
+    getLayerName,
 }: DataSourceLifecycleDeps) {
     function removeDataSource(id: any) {
         const record = loadedDataSources.value.find((ds) => ds.id === id);
@@ -42,6 +46,7 @@ export function createDataSourceLifecycle({
         try {
             const entity = toRaw(record.entity);
             const type = record.type;
+            disposeTilesetMaterial(toRaw(record.tileset || entity));
 
             // ── 对象级宿主探测优先（V3.5.32 不同步修复）──
             // 以句柄的真实容器挂载关系分派卸载，消除注册方 type 错配
@@ -72,8 +77,11 @@ export function createDataSourceLifecycle({
             }
         } catch (e) {
             console.warn('[CesiumDataImport] 移除数据源失败:', e);
+            message.error?.(`移除 "${record.name}" 失败，请重试`);
+            return false;
         }
 
+        record.disposeImport?.();
         if (record.blobUrl) revokeBlobUrl(record.blobUrl);
         if (record.blobUrls && Array.isArray(record.blobUrls)) {
             for (const url of record.blobUrls) revokeBlobUrl(url);
@@ -86,10 +94,11 @@ export function createDataSourceLifecycle({
         rasterCache.delete(id);
 
         loadedDataSources.value = loadedDataSources.value.filter((ds) => ds.id !== id);
-        message.info(`已移除 "${record.name}"`);
+        message.info(`已移除 "${getLayerName?.(id, record.name) ?? record.name}"`);
+        return true;
     }
 
-    function clearAllDataSources() {
+    function clearAllDataSources({ silent = false } = {}) {
         const viewer = getViewer();
         if (!viewer) {
             loadedDataSources.value = [];
@@ -102,6 +111,7 @@ export function createDataSourceLifecycle({
             try {
                 const entity = toRaw(record.entity);
                 const type = record.type;
+                disposeTilesetMaterial(toRaw(record.tileset || entity));
 
                 // ── 对象级宿主探测优先（与 removeDataSource 同构）：──
                 // 防注册方 type 错配时的 primitives.remove(ImageryLayer/TerrainProvider)
@@ -134,6 +144,7 @@ export function createDataSourceLifecycle({
                 console.warn('[CesiumDataImport] 清除数据源失败:', e);
             }
 
+            record.disposeImport?.();
             if (record.blobUrl) revokeBlobUrl(record.blobUrl);
             if (record.blobUrls && Array.isArray(record.blobUrls)) {
                 for (const url of record.blobUrls) revokeBlobUrl(url);
@@ -178,7 +189,7 @@ export function createDataSourceLifecycle({
         loadedDataSources.value = [];
         cancelPendingGltf();
         try { viewer.scene.requestRender?.(); } catch { /* ignore */ }
-        message.info('已清除所有导入数据');
+        if (!silent) message.info('已清除所有导入数据');
     }
     return { removeDataSource, clearAllDataSources };
 }

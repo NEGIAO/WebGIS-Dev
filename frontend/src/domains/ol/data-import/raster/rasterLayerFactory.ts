@@ -67,6 +67,7 @@ export interface CreateManagedRasterLayerParams {
     url?: string | null;
     fitView?: boolean;
     packet?: any;
+    importContext?: import('@common/data-import/pipeline').ImportContext;
     file?: File | null;
 }
 
@@ -336,6 +337,7 @@ export function buildSingleBandColorExpression({
 export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
     const {
         mapInstance,
+        message,
         addManagedLayerRecord,
         createNonGeorefTiffLayer,
         buildStandardLayerItem,
@@ -377,6 +379,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         packet = null,
         /** 传入原始 File 对象，用于大文件 Worker 解码路径 */
         file = null,
+        importContext,
     }: CreateManagedRasterLayerParams) {
         if (!mapInstance.value) return null;
         if (!url && !(data && data instanceof ArrayBuffer)) return null;
@@ -467,6 +470,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             nodataState.text = initial.error ? '' : initial.spec.raw;
         }
 
+        const releaseSourceRollback = importContext?.defer(() => source.dispose?.());
         let viewCfg: any = null;
         let hasGeorefExtent;
         try {
@@ -479,6 +483,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         }
 
         if (!hasGeorefExtent) {
+            source.dispose?.(); releaseSourceRollback?.();
             return createNonGeorefTiffLayer({
                 blob,
                 name,
@@ -497,6 +502,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 stretchRange: singleBandStretch,
                 packet,
                 file,
+                importContext,
             });
         }
 
@@ -540,7 +546,11 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         const { default: WebGLTileLayer } = await import('ol/layer/WebGLTile.js');
         const layer = new WebGLTileLayer(layerOptions);
 
-        mapInstance.value.addLayer(layer);
+        const ownerMap = mapInstance.value;
+        importContext?.defer(() => { ownerMap?.removeLayer(layer); layer.dispose?.(); });
+        importContext?.assertCurrent();
+        try {
+        ownerMap.addLayer(layer);
         const rasterSampler = createGeoTiffSampler({
             image: firstImageRef,
             projection: sourceProjection,
@@ -561,6 +571,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             },
         });
         const id = addManagedLayerRecord({
+            disposeResources: () => source.dispose?.(),
             name,
             type,
             sourceType,
@@ -612,6 +623,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             layer,
         });
 
+        try {
         if (fitView && mapInstance.value) {
             const fitExtent =
                 projectExtentToMapView(viewCfg.extent, sourceProjection) || viewCfg.extent;
@@ -622,7 +634,13 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             });
         }
 
+        } catch (viewError) { if (importContext) importContext.warning(viewError); else message.warning('图层已加载，视图定位失败'); }
         return id;
+        } catch (error) {
+            ownerMap?.removeLayer(layer);
+            layer.dispose?.();
+            throw error;
+        }
     }
     return { createManagedRasterLayer };
 }

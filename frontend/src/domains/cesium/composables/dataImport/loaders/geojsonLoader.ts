@@ -3,8 +3,10 @@
  * GeoJSON/JSON 格式加载器
  */
 
-import { flyToEntity, applyGroundStackingZIndex, raiseClampedBillboards, pickVectorImportColors } from './utils';
+import { flyToEntity, applyGroundStackingZIndex, raiseClampedBillboards } from './utils';
 import { VECTOR_GROUND_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
+import { createImportPresentation, resolvePresentation, mergePresentation, deterministicColor } from '@common/portrayal';
+import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
 import {
     detectGeoJSONProjectionDetailed,
     ensureProjectionAvailable,
@@ -43,9 +45,45 @@ function readFeatureHeightMeters(entity: any, Cesium: any): number | null {
 }
 
 /**
+ * 判定 GeoJSON 是否含可拉伸的建筑高度属性（与 readFeatureHeightMeters 同口径）。
+ * 直接抓取入库与 2D→3D 转移导出的 GeoJSON 都保留 height_m 等属性，故两条路径共用此判定。
+ */
+export function hasExtrudableHeight(geojsonData: any): boolean {
+    const features = Array.isArray(geojsonData?.features) ? geojsonData.features
+        : geojsonData?.type === 'Feature' ? [geojsonData] : [];
+    return features.some((feature: any) => {
+        const props = feature?.properties || {};
+        return HEIGHT_PROPERTY_KEYS.some((key) => {
+            const num = Number(props[key]);
+            return Number.isFinite(num) && num > 0 && num <= MAX_EXTRUDE_METERS;
+        });
+    });
+}
+
+/**
+ * 建筑白模表达：拉伸体必须用实体样式（不透明随机色），半透明会让相邻体块互相透色、
+ * 读不出体块边界（V3.6.45 口径，V3.7.33 统一符号化曾误回退为半透明模板）。
+ * 仅对含高度属性的建筑数据生效；普通面数据保留统一符号化的模板配方。
+ * 颜色按文件名确定性随机（同名重复导入稳定），fill/stroke 同色且 alpha=1。
+ * 保留 presentation 文档结构，使 TOC 样式页仍可编辑。
+ * @returns {object} 调整后的 presentation 与是否建筑白模
+ */
+export function resolveBuildingImportPresentation(presentation: any, fileName: string, geojsonData: any) {
+    if (!hasExtrudableHeight(geojsonData)) return { presentation, isBuilding: false };
+    const hex = deterministicColor(String(fileName || 'building'));
+    const buildingDoc = mergePresentation(presentation, {
+        fillColor: hex,
+        strokeColor: hex,
+        fillOpacity: 1,
+        strokeOpacity: 1,
+    });
+    return { presentation: buildingDoc, isBuilding: true };
+}
+
+/**
  * 白模拔高：按高度属性把面拉成体（volume 起于 height=0，止于 extrudedHeight）。
- * 须在 forceDataSourceClampToGround 之后调用（该兜底清 height 但不动 extrudedHeight；
- * 此处显式 height=0 走 Primitive 体渲染，挤出才有保障）。无高度的要素保持贴地原样。
+ * 两端都使用相对地形高度，让整个建筑随地形更新，保持属性给出的楼高。
+ * 无高度的要素保持贴地原样。
  * @returns {number} 被拉伸的要素数
  */
 function extrudePolygonsByHeight(dataSource: any, Cesium: any): number {
@@ -59,6 +97,9 @@ function extrudePolygonsByHeight(dataSource: any, Cesium: any): number {
         if (heightMeters === null) continue;
         entity.polygon.height = 0;
         entity.polygon.extrudedHeight = heightMeters;
+        entity.polygon.perPositionHeight = false;
+        entity.polygon.heightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
+        entity.polygon.extrudedHeightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
         count += 1;
     }
     return count;
@@ -217,16 +258,23 @@ export async function loadGeoJSON({
         geojsonData = rest;
     }
 
-    // 白模口径：纯色不透明 + 按批次随机色相（建筑抓取产物同样走这里，
-    // 半透明会让相邻建筑互相透色、读不出体块关系）
-    const { fill, stroke, markerColor } = pickVectorImportColors(Cesium);
+    // 建筑白模（含高度属性、会被拉伸）：实体样式不透明随机色，避免侧面互相透色。
+    // 普通面数据仍走 V3.7.33 统一符号化的模板配方。
+    const basePresentation = createImportPresentation('geojson', file.name);
+    const { presentation, isBuilding } = resolveBuildingImportPresentation(basePresentation, file.name, geojsonData);
+    const importedSymbol = resolvePresentation(presentation).symbol;
+    const fill = presentationColor(Cesium, importedSymbol.fillColor, importedSymbol.fillOpacity);
+    const stroke = presentationColor(Cesium, importedSymbol.strokeColor, importedSymbol.strokeOpacity);
+    // 建筑点要素与拉伸体同色，保持"一次导入共用一色"的白模口径。
+    const markerColor = presentationColor(Cesium, importedSymbol.fillColor, isBuilding ? importedSymbol.fillOpacity : 1);
     const dataSource = await Cesium.GeoJsonDataSource.load(geojsonData, {
         // 贴地决策归策略（groundPlacementCapabilities），loader 只消费
         ...VECTOR_GROUND_LOAD_OPTIONS,
         stroke,
         fill,
         markerColor,
-        markerSize: 24,
+        strokeWidth: importedSymbol.strokeWidth,
+        markerSize: importedSymbol.iconSize,
     });
 
     const id = `geojson_${++nextId.current}`;
@@ -246,7 +294,8 @@ export async function loadGeoJSON({
     // 静默模式由调用方负责定位（重设坐标系重建时，位置要等句柄换完才有意义）
     if (!silent) flyToEntity(viewer, Cesium, dataSource, 'geojson');
 
-    const record = { id, name: file.name, type: 'geojson', entity: dataSource };
+    const record = { id, name: file.name, type: 'geojson', entity: dataSource,
+        presentation };
     loadedDataSources.value = [...loadedDataSources.value, record];
 
     // 快照登记在图层 id 确定之后：三维侧属性弹窗据此决定是否出现「重设源坐标系」。

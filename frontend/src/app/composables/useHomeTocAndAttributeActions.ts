@@ -3,16 +3,16 @@
  * 说    明：承载行政区边界元数据判定、TOC 图层显隐/透明度/重命名/定位/移除、
  *           属性表要素聚焦/编辑/高亮、二维图层转三维导入及访问记录上报辅助。
  */
-import { ref, type Ref } from 'vue';
+import { watch, type Ref } from 'vue';
 import { apiLogVisit } from '@/api/backend';
 import { sanitizeUrlParams } from '@common/url-state/urlParamSanitizer';
-import { showLoading, hideLoading } from '@common/ui/loading';
 import {
     dispatchLayerAction,
     dispatchLayerActionAsync,
     lastDispatchError,
     resolveActionEngine,
 } from '@common/layer-tree/actions/unifiedActionRouter';
+import { buildLabelVisibilityPatch, updatePresentation } from '@common/portrayal';
 import {
     RSVC_NODE_PREFIX,
     parseRsvcNodeId,
@@ -24,6 +24,9 @@ import {
     removeRemoteServiceSublayer,
 } from '@common/basemap/remoteServices';
 import { MAP_VIEW_CESIUM } from '@ol/url-state/useMapViewUrlState';
+import { handleRemoteServiceAction } from '@common/basemap/remoteServiceTocActions';
+import { findPresentationTarget, getPresentation } from '@common/portrayal';
+import { useDataImportCoordinator } from './useDataImportCoordinator';
 
 export function useHomeTocAndAttributeActions({
     mapContainerRef,
@@ -54,7 +57,19 @@ export function useHomeTocAndAttributeActions({
     tocStore: any;
     layerStore: any;
 }) {
-    const isImporting = ref(false);
+    const { importData: handleUploadData } = useDataImportCoordinator({
+        getEngine: () => is3DMode.value ? 'cesium' : 'ol',
+        loadingText: () => t('loading.gisImport'),
+    });
+
+    // 样式页「编辑目标」按当前视图引擎枚举：is3DMode 的权威来源是 URL view=，
+    // 由 engineSwitch 在启动与切换时维护。同步到 layerStore.styleEngine，immediate
+    // 覆盖「URL 直接以 view=cesium 打开」的首屏场景，避免编辑目标停留在 2D 口径。
+    watch(
+        is3DMode,
+        (is3d) => layerStore.setStyleEngine?.(is3d ? 'cesium' : 'ol'),
+        { immediate: true },
+    );
 
     // ────────────────────────── 行政区边界图层元数据辅助 ──────────────────────────
     function getLayerMetaById(layerId: string) {
@@ -120,25 +135,6 @@ export function useHomeTocAndAttributeActions({
     }
 
     // ────────────────────────── 数据导入 / TOC 图层操作 / 属性表转发 ──────────────────────────
-    async function handleUploadData(data: any): Promise<void> {
-        if (isImporting.value) {
-            message.warning('上一次导入尚未完成，请稍候再试');
-            return;
-        }
-        isImporting.value = true;
-        showLoading(t('loading.gisImport'));
-        try {
-            if (is3DMode.value) {
-                await Promise.resolve(cesiumContainerRef.value?.importUserData?.(data));
-                return;
-            }
-            await Promise.resolve(mapContainerRef.value?.addUserDataLayer(data));
-        } finally {
-            hideLoading();
-            isImporting.value = false;
-        }
-    }
-
     function handleToggleLayerVisibility({
         layerId,
         visible,
@@ -337,10 +333,10 @@ export function useHomeTocAndAttributeActions({
         const id = String(layerId || '').trim();
         const name = String(newName || '').trim();
         if (!id || !name) return;
+        if (handleRemoteServiceAction({ type: 'rename-layer', layerId: id, newName: name })) return;
 
         if (isDistrictLayer(id)) {
             tocStore.upsertLayerMeta({ id, name });
-            return;
         }
 
         const dispatched = dispatchLayerAction({
@@ -476,22 +472,43 @@ export function useHomeTocAndAttributeActions({
      * @param payload.layerId 目标图层 id
      * @param payload.visible 是否显示标注
      */
-    function handleToggleLayerLabelVisibility(payload: any): void {
+    /**
+     * TOC 右键「开启/关闭标注」。
+     * 必须与样式页签开关走**同一个** updatePresentation 服务：历史上右键走
+     * dispatchLayerAction + 异步 facade，异常被同步分发吞掉，且写入内容与
+     * 样式面板不同源，表现为「右键点了没反应 / 两个入口状态不同步」。
+     */
+    async function handleToggleLayerLabelVisibility(payload: any): Promise<void> {
         const layerId = String(payload?.layerId || '').trim();
         if (!layerId) return;
+        const visible = !!payload?.visible;
 
+        if (handleRemoteServiceAction({ type: 'toggle-layer-label-visibility', layerId, visible })) return;
+
+        const engine = resolveActionEngine(layerId) === 'cesium' ? 'cesium' : 'openlayers';
+        const target = findPresentationTarget(layerId, engine);
+        if (target) {
+            const snapshot = getPresentation(target);
+            const patch = { label: { ...buildLabelVisibilityPatch(snapshot?.document, visible), enabled: visible } };
+            const result = await updatePresentation({
+                target, patch,
+                expectedRevision: snapshot?.revision,
+                expectedBindingEpoch: snapshot?.bindingEpoch,
+            });
+            if (result.success) return; // 服务写入已带 refreshPresentation，TOC 节点随之更新。
+
+            console.warn('[TOC] 标注开关写入表达失败，回落引擎通道:', result.message || result.code);
+        }
+
+        // 端口未注册（容器尚未挂载完成）时回落引擎通道，避免点了完全无反应。
         const consumed = dispatchLayerAction({
             method: 'setUserLayerLabelVisibility',
-            payload: { layerId, visible: !!payload?.visible },
+            payload: { layerId, visible },
             engine: resolveActionEngine(layerId),
         });
-        if (consumed) return;
-
-        // 兜底：路由未注册（容器尚未挂载完成）时退回二维容器直调，避免点了完全无反应
-        mapContainerRef.value?.setUserLayerLabelVisibility?.({
-            layerId,
-            visible: !!payload?.visible,
-        });
+        if (!consumed) {
+            mapContainerRef.value?.setUserLayerLabelVisibility?.({ layerId, visible });
+        }
     }
 
     /**
@@ -612,6 +629,9 @@ export function useHomeTocAndAttributeActions({
             message.warning('该图层没有可导入 3D 的矢量要素');
             return;
         }
+        // 切换引擎前保存中立表达：OL owner 可能随视图卸载，不能导入完成后再读取。
+        const sourceTarget = findPresentationTarget(layerId, 'openlayers');
+        const presentation = sourceTarget ? getPresentation(sourceTarget)?.document : undefined;
 
         if (!is3DMode.value || !cesiumContainerRef.value) {
             const switched = await setMapView(MAP_VIEW_CESIUM);
@@ -633,7 +653,7 @@ export function useHomeTocAndAttributeActions({
             type: 'application/geo+json',
         });
         await Promise.resolve(
-            cesiumContainerRef.value?.importUserData?.({ resources: [file] }),
+            cesiumContainerRef.value?.importUserData?.({ resources: [file], presentation }),
         );
     }
 
@@ -648,6 +668,9 @@ export function useHomeTocAndAttributeActions({
     }
 
     function handleLayerSelected(layerId: string): void {
+        // TOC 单击的活动层此前只活在 LayerPanel 本地，样式页拿不到；提升到 store
+        // 供编辑目标跟随（合法性仍由 TOCStyleTab 按 editableLayers 判定）。
+        layerStore.setActiveTocLayer(layerId);
         if (focusDistrictLayer(layerId)) return;
         // TOC 图层点击即展示该图层信息：复用统一查询信封
         mapContainerRef.value?.viewUserLayer?.(layerId);
