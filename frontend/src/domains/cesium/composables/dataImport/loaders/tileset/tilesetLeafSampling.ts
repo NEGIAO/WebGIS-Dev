@@ -21,6 +21,23 @@ export interface TilesetBaseSample {
     baseH: number;
     tight: boolean;
     weight?: number;
+    /** 包围盒足迹，只用于检查单片内部地形起伏，不能视为逐建筑地面。 */
+    footprint?: { west: number; south: number; east: number; north: number };
+}
+
+const EARTH_RADIUS = 6378137;
+const wrapLongitude = (longitude: number) => Math.atan2(Math.sin(longitude), Math.cos(longitude));
+
+/** 每片中心与四角共享面积权重；采样总预算固定，不因大范围数据扩大网络批次。 */
+function probeFootprints(samples: TilesetBaseSample[]): TilesetBaseSample[] {
+    const leaves = decimate(samples, Math.floor(MAX_PAIR_SAMPLES / 5));
+    return leaves.flatMap((sample) => {
+        const footprint = sample.footprint;
+        if (!footprint) return [sample];
+        const { west, south, east, north } = footprint;
+        const points = [[sample.lonRad, sample.latRad], [west, south], [west, north], [east, south], [east, north]];
+        return points.map(([lonRad, latRad]) => ({ ...sample, lonRad, latRad, weight: (sample.weight || 1) / points.length }));
+    });
 }
 
 /** 已排序数组的分位数（线性插值） */
@@ -64,14 +81,16 @@ function bvToBaseSample(bv: any, M: any, Cesium: any): TilesetBaseSample | null 
 
     if (Array.isArray(bv.region) && bv.region.length >= 6) {
         const r = bv.region.map(Number);
-        if (!r.slice(0, 5).every(Number.isFinite)) return null;
-        const area = Math.abs((r[2] - r[0]) * (r[3] - r[1])) * Math.cos((r[1] + r[3]) / 2);
+        if (!r.slice(0, 6).every(Number.isFinite) || r[5] < r[4] || r[5] - r[4] > MAX_SANE_VERTICAL_SPAN) return null;
+        const width = r[2] >= r[0] ? r[2] - r[0] : r[2] - r[0] + Math.PI * 2;
+        const area = width * Math.abs(r[3] - r[1]) * Math.cos((r[1] + r[3]) / 2) * EARTH_RADIUS ** 2;
         return {
-            lonRad: (r[0] + r[2]) / 2,
+            lonRad: wrapLongitude(r[0] + width / 2),
             latRad: (r[1] + r[3]) / 2,
             baseH: r[4],
             tight: true,
             weight: Number.isFinite(area) && area > 0 ? area : undefined,
+            footprint: { west: r[0], south: r[1], east: r[2], north: r[3] },
         };
     }
 
@@ -79,6 +98,7 @@ function bvToBaseSample(bv: any, M: any, Cesium: any): TilesetBaseSample | null 
         const b = bv.box.map(Number);
         if (!b.every(Number.isFinite)) return null;
         let minH = Infinity;
+        const corners: Array<{ longitude: number; latitude: number }> = [];
         const corner = new Cesium.Cartesian3();
         const world = new Cesium.Cartesian3();
         for (const sx of [-1, 1]) {
@@ -90,6 +110,7 @@ function bvToBaseSample(bv: any, M: any, Cesium: any): TilesetBaseSample | null 
                     Cesium.Matrix4.multiplyByPoint(M, corner, world);
                     const cc = Cesium.Cartographic.fromCartesian(world);
                     if (cc && cc.height < minH) minH = cc.height;
+                    if (cc) corners.push(cc);
                 }
             }
         }
@@ -103,12 +124,19 @@ function bvToBaseSample(bv: any, M: any, Cesium: any): TilesetBaseSample | null 
         const hx = Math.hypot(b[3], b[4], b[5]);
         const hy = Math.hypot(b[6], b[7], b[8]);
         const area = 4 * hx * hy;
+        const longitudes = corners.map((corner) => wrapLongitude(corner.longitude - cc.longitude));
         return {
             lonRad: cc.longitude,
             latRad: cc.latitude,
             baseH: minH,
             tight: true,
             weight: Number.isFinite(area) && area > 0 ? area : undefined,
+            footprint: {
+                west: wrapLongitude(cc.longitude + Math.min(...longitudes)),
+                east: wrapLongitude(cc.longitude + Math.max(...longitudes)),
+                south: Math.min(...corners.map((corner) => corner.latitude)),
+                north: Math.max(...corners.map((corner) => corner.latitude)),
+            },
         };
     }
 
@@ -264,7 +292,7 @@ export async function collectTilesetBaseSamples({
             s.baseH < MAX_SANE_BASE_HEIGHT,
     );
 
-    const samples = decimate(picked, MAX_PAIR_SAMPLES);
+    const samples = probeFootprints(picked);
     console.warn(
         '[贴地] 基底采样: 叶子',
         raw.length,

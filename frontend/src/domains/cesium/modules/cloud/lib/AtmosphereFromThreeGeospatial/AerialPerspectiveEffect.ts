@@ -20,6 +20,7 @@ import {
 } from "./AtmosphereParameters";
 import { loadPrecomputedTextures } from "./PrecomputedTexturesLoader";
 import { loadShaderSource } from "../shaderLoader";
+import { getCloudGroundShadowFragmentShader } from "../cloudGroundShadowShader";
 /* eslint-disable @typescript-eslint/no-this-alias */
 
 const LOCAL_ASSETS_BASE = "./src/AtmosphereFromThreeGeospatial/assets/";
@@ -27,6 +28,8 @@ const LOCAL_ASSETS_BASE = "./src/AtmosphereFromThreeGeospatial/assets/";
 export class AerialPerspectiveEffect {
   // ==================== 状态字段（原 JS 动态字段收拢声明，一律 any 保持行为） ====================
   _aerialPerspectiveScale: any;
+  _shadowOnly: boolean;
+  _shadowDummyTexture: any;
   _autoAddStage: any;
   _bsmGroundOpticalDepthScale: any;
   _bsmTyndallOpticalDepthScale: any;
@@ -44,6 +47,7 @@ export class AerialPerspectiveEffect {
   _cloudShadowIntervals: any;
   _cloudShadowLengthEnabled: any;
   _cloudShadowLengthScale: any;
+  _cloudShadowFloor: any;
   _cloudShadowLengthTexture: any;
   _cloudShadowMatrices: any;
   _cloudShadowNear: any;
@@ -78,6 +82,7 @@ export class AerialPerspectiveEffect {
    *   logCameraAltitude?: boolean,
    *   logCameraPositionEpsilonMeters?: number,
    *   logCameraDirectionEpsilon?: number,
+   *   shadowOnly?: boolean,
    * }} options
    * logCameraPositionEpsilonMeters：位置变化小于该值（米）视为未动。
    * logCameraDirectionEpsilon：1-dot(direction) 小于该值视为视线未变。
@@ -95,6 +100,9 @@ export class AerialPerspectiveEffect {
     this.stage = null;
     this.textures = null;
     this._ready = null;
+    /** true 时仅做地面云影（BSM）乘法，不加载 LUT、不做空中透视与 tonemap */
+    this._shadowOnly = options.shadowOnly === true;
+    this._shadowDummyTexture = null;
 
     // 这些字段用于和 AtmospherePostProcess 共用的 BSM / shadowLength 配置；
     // 实际数值由外部 VolumetricCloudsProcess / BSM 管线通过 setCloudShadow / setCloudShadowLength 注入。
@@ -117,6 +125,8 @@ export class AerialPerspectiveEffect {
     this._geometricErrorCorrectionAmount = 0.0;
     /** 地面云影 PCF tap 数（1~16），由管线按质量预设注入；性能与柔和度折中 */
     this._cloudShadowPcfTaps = 16;
+    /** 云下地面直射光地板（0~1）：厚云正下方仍保留的天空漫射光比例，避免地面近乎全黑 */
+    this._cloudShadowFloor = 0.3;
 
     this._cloudShadowLengthEnabled = false;
     this._cloudShadowLengthTexture = null;
@@ -182,6 +192,75 @@ export class AerialPerspectiveEffect {
   }
 
   /**
+   * 仅地面云影模式：不加载 LUT、不叠加空中透视，只把 BSM 阴影乘到 Cesium 原生场景颜色上。
+   * 供体积云与原生 skyAtmosphere/skyBox/光照共存时使用。
+   */
+  _initShadowOnly(Cesium: any, scene: any, context: any) {
+    this._shadowDummyTexture = new Cesium.Texture({
+      context,
+      width: 1,
+      height: 1,
+      pixelFormat: Cesium.PixelFormat.RGBA,
+      pixelDatatype: Cesium.PixelDatatype.UNSIGNED_BYTE,
+      source: { arrayBufferView: new Uint8Array([0, 0, 0, 0]), width: 1, height: 1 },
+    });
+    const self = this;
+    const uniforms: Record<string, any> = {
+      u_cameraPosition: () => {
+        const wc = self.viewer.camera.positionWC;
+        return new Cesium.Cartesian3(wc.x * 0.001, wc.y * 0.001, wc.z * 0.001);
+      },
+      u_altitudeCorrection: () =>
+        self._getAltitudeCorrectionOffsetKm(self.atmosphereParams.bottomRadius),
+      u_sunDirection: () =>
+        self.viewer.scene.context?.uniformState?.sunDirectionWC ??
+        new Cesium.Cartesian3(1, 0, 0),
+      u_cloudShadowEnabled: () => (self._cloudShadowEnabled ? 1 : 0),
+      u_cloudShadowScale: () => self._cloudShadowTexScale ?? 1.0,
+      u_cloudShadowDecode: () =>
+        self._cloudShadowDecode ?? new Cesium.Cartesian4(1.0, 1.0, 1.0, 1.0),
+      u_cloudShadowBuffer: () =>
+        self._cloudShadowBuffer ?? self._shadowDummyTexture,
+      u_cloudShadowNear: () => self._cloudShadowNear ?? 0.1,
+      u_cloudShadowFar: () => self._cloudShadowFar ?? 200000.0,
+      u_cloudShadowTopHeight: () => self._cloudShadowTopHeight ?? 5000.0,
+      u_cloudShadowAltitudeFadeStart: () =>
+        self._cloudShadowAltitudeFadeStart ?? self._cloudShadowTopHeight ?? 5000.0,
+      u_cloudShadowAltitudeFadeEnd: () =>
+        self._cloudShadowAltitudeFadeEnd ?? ((self._cloudShadowTopHeight ?? 5000.0) + 8000.0),
+      u_cloudShadowBottomRadius: () =>
+        self._cloudShadowBottomRadius ?? self.atmosphereParams.bottomRadius,
+      u_cloudShadowIntervals: () =>
+        self._cloudShadowIntervals ?? [
+          new Cesium.Cartesian2(0, 0), new Cesium.Cartesian2(0, 0),
+          new Cesium.Cartesian2(0, 0), new Cesium.Cartesian2(0, 0),
+        ],
+      u_cloudShadowMatrices: () =>
+        self._cloudShadowMatrices ?? [
+          Cesium.Matrix4.IDENTITY.clone(), Cesium.Matrix4.IDENTITY.clone(),
+          Cesium.Matrix4.IDENTITY.clone(), Cesium.Matrix4.IDENTITY.clone(),
+        ],
+      u_cloudShadowTexelSize: () =>
+        self._cloudShadowTexelSize ?? new Cesium.Cartesian2(1 / 512, 1 / 512),
+      u_cloudShadowPcfTaps: () =>
+        Math.max(1, Math.min(16, Math.round(self._cloudShadowPcfTaps ?? 16))),
+      u_geometricErrorCorrectionAmount: () =>
+        self._geometricErrorCorrectionAmount ?? 0.0,
+      u_bsmGroundOpticalDepthScale: () =>
+        self._bsmGroundOpticalDepthScale ?? 1.0,
+      u_cloudShadowFloor: () => self._cloudShadowFloor ?? 0.3,
+    };
+    this.stage = new Cesium.PostProcessStage({
+      name: "AerialPerspectiveEffect",
+      fragmentShader: getCloudGroundShadowFragmentShader(),
+      uniforms,
+    });
+    if (self._autoAddStage !== false) {
+      scene.postProcessStages.add(this.stage);
+    }
+  }
+
+  /**
    * 异步初始化：加载 LUT（.bin）+ 加载 aerial fragment，创建 PostProcessStage。
    * 注意：这里只负责空中透视（几何像素），天空仍由 AtmospherePostProcess 或其他 sky stage 负责。
    * @returns {Promise<void>}
@@ -201,6 +280,10 @@ export class AerialPerspectiveEffect {
     if (!Cesium) throw new Error("需要全局 Cesium。");
 
     this._ready = (async () => {
+      if (this._shadowOnly) {
+        this._initShadowOnly(Cesium, scene, context);
+        return;
+      }
       // 1. 预计算 LUT（与 AtmospherePostProcess 一致）
       this.textures = await loadPrecomputedTextures(
         this.assetsBaseUrl,
@@ -414,6 +497,8 @@ uniform sampler2D irradiance_texture;
       // 空中透视强度：由云面板 aerialPerspectiveScale 滑杆通过 cloudParamsApply 注入
       uniforms.u_aerialPerspectiveScale = () =>
         self._aerialPerspectiveScale ?? 0.0;
+      // 云下地面直射光地板（天空漫射光占比）：默认 0.3，厚云下地面不再近乎全黑
+      uniforms.u_cloudShadowFloor = () => self._cloudShadowFloor ?? 0.3;
 
       this.stage = new Cesium.PostProcessStage({
         name: "AerialPerspectiveEffect",
@@ -513,6 +598,9 @@ uniform sampler2D irradiance_texture;
     if (options.pcfTaps !== undefined) {
       this._cloudShadowPcfTaps = options.pcfTaps;
     }
+    if (options.groundAmbientFloor !== undefined) {
+      this._cloudShadowFloor = options.groundAmbientFloor;
+    }
   }
 
   /**
@@ -558,11 +646,20 @@ uniform sampler2D irradiance_texture;
       scene.postProcessStages.remove(this.stage);
     }
     this.stage = null;
-    this.textures = null;
+    if (this.textures) {
+      for (const texture of Object.values(this.textures)) {
+        try { (texture as any)?.destroy?.(); } catch { /* ignore */ }
+      }
+      this.textures = null;
+    }
     this._ready = null;
     if (this._cloudShadowCesiumTexture) {
       this._cloudShadowCesiumTexture.destroy();
       this._cloudShadowCesiumTexture = null;
+    }
+    if (this._shadowDummyTexture) {
+      this._shadowDummyTexture.destroy();
+      this._shadowDummyTexture = null;
     }
   }
 }

@@ -6,12 +6,21 @@
 import { getShadowFragmentSource } from "./CloudShadowFrag.glsl";
 import { dist3, expandBBox, getAltitudeCorrectionOffset, invert, lerp4, lookAt, mulMat4Vec4, multiply, ortho } from "./shadowMath";
 import { getCesium } from "./getCesium";
+import { beginShadowDraw } from "./shadowGlState";
 /* eslint-disable @typescript-eslint/no-unused-vars, no-constant-binary-expression */
 const Cesium = getCesium();
 
 const SHADOW_MAP_SIZE = 1024;
 const SHADOW_RAY_FAR = 500000.0;
 const SHADOW_CASCADE_COUNT = 4;
+/**
+ * 云场偏移的「内容已变」阈值（天气 uv 单位）。
+ * weatherRepeat=100、天气纹理 512² 时 1 texel ≈ 1.95e-5，
+ * 取半个 texel 作为门限：更小的位移在主云与云影上都无法分辨。
+ */
+const OFFSET_DIRTY_EPSILON = 1e-5;
+/** 相机距上次 BSM 重绘点超过该距离时强制重绘：级联窗口必然已过期。 */
+const SHADOW_REBASE_DISTANCE = 20000;
 
 export class CloudShadowPass {
     autoRender: any;
@@ -62,6 +71,14 @@ export class CloudShadowPass {
     private _tileSize: any;
     private _updatedThisFrame: any;
     private _vbo: any;
+    private _vao: WebGLVertexArrayObject | null = null;
+    private _altitudeCorrection: [number, number, number] = [0, 0, 0];
+    private _cameraChangedSinceRender = false;
+    private _renderedSunDirection: [number, number, number] | null = null;
+    /** 云场相对地面是否已移动（由 updateDynamicParams 置位，重绘后清零） */
+    private _offsetDirty = true;
+    /** 上次 BSM 重绘时的相机位置（ECEF），用于超远位移兜底重绘 */
+    private _lastRenderCamPos: any = null;
 
     constructor(viewer: any, options: any = {}) {
         this.viewer = viewer;
@@ -155,10 +172,33 @@ export class CloudShadowPass {
                 }
             }
         };
-        // 演化偏移：直接同步，不参与变更检测（见上）
-        if (dynamicParams.localWeatherOffset) p.localWeatherOffset = dynamicParams.localWeatherOffset;
-        if (dynamicParams.shapeOffset) p.shapeOffset = dynamicParams.shapeOffset;
-        if (dynamicParams.shapeDetailOffset) p.shapeDetailOffset = dynamicParams.shapeDetailOffset;
+        // 演化偏移：同步到 pass 参数，并标记「云场已相对地面移动」。
+        // 旧实现把偏移排除在变更检测之外、靠 clockElapsedSeconds 差值兜底：
+        // 时钟暂停/倍率为 0/时间轴拖动时差值为 0，BSM 不再重绘，
+        // 于是主云在飘而地面云影钉在原地（用户可见的「阴影不跟云」缺陷）。
+        // 现在改为对偏移本身做阈值检测：只要云场相对地面移动超过半个天气 texel，
+        // 就在下一个 updateInterval 边界重绘 BSM，与时间源解耦。
+        const markOffset = (key: string, value: any) => {
+            if (value === undefined || value === null) return;
+            const arr = Array.isArray(value) ? value : [value];
+            const cur = p[key];
+            if (!Array.isArray(cur) || cur.length !== arr.length) {
+                p[key] = arr.slice();
+                this._offsetDirty = true;
+                return;
+            }
+            for (let i = 0; i < arr.length; i++) {
+                const next = Number(arr[i]);
+                if (!Number.isFinite(next)) continue;
+                if (Math.abs(next - cur[i]) > OFFSET_DIRTY_EPSILON) {
+                    this._offsetDirty = true;
+                }
+                cur[i] = next;
+            }
+        };
+        markOffset("localWeatherOffset", dynamicParams.localWeatherOffset);
+        markOffset("shapeOffset", dynamicParams.shapeOffset);
+        markOffset("shapeDetailOffset", dynamicParams.shapeDetailOffset);
         if (dynamicParams.windSpeed !== undefined) p.windSpeed = dynamicParams.windSpeed;
         if (dynamicParams.evolutionSpeed !== undefined) p.evolutionSpeed = dynamicParams.evolutionSpeed;
         if (dynamicParams.clockElapsedSeconds !== undefined) p.clockElapsedSeconds = dynamicParams.clockElapsedSeconds;
@@ -331,7 +371,7 @@ export class CloudShadowPass {
      * - interval 为归一化深度分段（0..1）
      * - 每级一个 shadowMatrix / inverseShadowMatrix
      */
-    updateShadowCascades() {
+    updateShadowCascades(force = false) {
         const scene = this.viewer.scene;
         const cam = scene.camera;
         const us = scene.context && scene.context.uniformState;
@@ -349,6 +389,17 @@ export class CloudShadowPass {
         else toSunSource = new Cesium.Cartesian3(1.0, 0.0, 0.0);
 
         const toSun = Cesium.Cartesian3.normalize(toSunSource, new Cesium.Cartesian3());
+        // 太阳朝向既决定 CSM 坐标轴，也决定 snap 的 ECEF 原点。仅放宽签名里的太阳
+        // 精度仍会因坐标轴每帧旋转导致 snapX/Y 每帧变化，从而绕过 interval。
+        // 缓存期间沿用已渲染的光源基；到预算周期或累计角差显著时才更新整个光源基。
+        const interval = Math.max(1, Number(this.updateInterval || this.params.bsmUpdateInterval) || 1);
+        if (!force && this._renderedSunDirection && this._framesSinceRender + 1 < interval) {
+            const [x, y, z] = this._renderedSunDirection;
+            const angularDelta = Math.hypot(toSun.x - x, toSun.y - y, toSun.z - z);
+            if (angularDelta < 1e-4) {
+                toSun.x = x; toSun.y = y; toSun.z = z;
+            }
+        }
         // shadow.frag 中 rayDirection = normalize(-sunDirection)
         this._sunDirection = [toSun.x, toSun.y, toSun.z];
         
@@ -465,9 +516,13 @@ export class CloudShadowPass {
         const R = Number(this.params.bottomRadius) || 6371000;
         const cloudTopR = R + (Number(this.params.cloudBottomHeight) || 3000) + (Number(this.params.cloudTopHeight) || 1500);
         const distance = cloudTopR * 3.0;
-        // 内容签名：snap 整数 + 量化半径（覆盖 fov/aspect/near/far 变化）+ 量化太阳方向（2e-4 rad）
+        // 云的球心修正随相机经纬度变化，必须参与缓存键；否则主云已使用新修正，
+        // 阴影却仍沿用旧球心。near/far 也影响消费端的 cascade 选择。
+        this._altitudeCorrection = this._getAltitudeCorrectionOffset(R);
         const sigParts = [
-            Math.round(toSun.x * 5000), Math.round(toSun.y * 5000), Math.round(toSun.z * 5000)
+            Math.round(toSun.x * 1e6), Math.round(toSun.y * 1e6), Math.round(toSun.z * 1e6),
+            ...this._altitudeCorrection.map((value) => Math.round(value * 4)),
+            near, far, lambda, R,
         ];
 
         for (let ci = 0; ci < SHADOW_CASCADE_COUNT; ci++) {
@@ -523,7 +578,7 @@ export class CloudShadowPass {
             // 与窗口位置无关（整数域，mod 256 保 f32 精确 + 蓝噪声纹理周期对齐）。
             this._jitterOffsets[ci][0] = ((snapX % 256) + 256) % 256;
             this._jitterOffsets[ci][1] = ((snapY % 256) + 256) % 256;
-            sigParts.push(snapX, snapY, Math.round(radius));
+            sigParts.push(snapX, snapY, radius);
 
             // center 回到 world：光空间 → 世界 = invLightOrientation（V3.4.7 修复，
             // 旧代码误乘 lightOrientation=世界→光，与上面的错误首乘“互相抵消”，
@@ -713,37 +768,35 @@ void main() {
         if (!gl || !this._fbo || !this._program || !this._fboComplete) return;
 
         this._gl = gl;
-        this.updateShadowCascades();
+        this.updateShadowCascades(force);
         // motion 仍每帧测量：供 resolve 侧 alpha/reset 决策使用
-        this._measureCameraMotion();
+        this._cameraChangedSinceRender = this._measureCameraMotion() > 1e-5 || this._cameraChangedSinceRender;
         // V3.4.x 性能：内容签名门控取代"运动即每帧重绘"。
         // snap+世界锚定噪声修复后，BSM 内容与相机连续位移解耦：
         // 仅在 snap/太阳/半径签名变化、参数变化、或演化刷新到期时重绘；
         // 相机平滑移动的未跳变帧与静止帧全部跳过整张 atlas raymarch。
         const interval = Math.max(1, Number(this.updateInterval || this.params.bsmUpdateInterval) || 1);
-        const evolutionActive =
-            Math.abs(Number(this.params.windSpeed) || 0) > 1e-9 ||
-            Math.abs(Number(this.params.evolutionSpeed) || 0) > 1e-9;
-        const refreshFrames = evolutionActive ? Math.max(interval, 8) : Number.MAX_SAFE_INTEGER;
         if (this._framesSinceRender < Number.MAX_SAFE_INTEGER) this._framesSinceRender++;
         const signatureChanged = this._cascadeSignature !== this._renderedSignature;
         const paramsChanged = this._paramsRev !== this._renderedParamsRev;
+        // 云场演化：只看「偏移是否真的动了」，不依赖时间源是否前进。
+        // 时钟暂停时主云本来也不会漂移，因此不会产生无意义重绘；
+        // 时钟跳变时偏移一次跨过阈值，重绘仍然发生（旧实现要求 timeDelta>0.25s）。
+        const offsetsDirty = this._offsetDirty === true;
+        const cam = this.viewer?.scene?.camera;
+        const rebase = !this._lastRenderCamPos || !cam?.positionWC
+            ? false
+            : Cesium.Cartesian3.distance(cam.positionWC, this._lastRenderCamPos) > SHADOW_REBASE_DISTANCE;
         const shouldRender = force || !this._hasRendered || signatureChanged || paramsChanged
-            || this._framesSinceRender >= refreshFrames;
+            // 相机运动时立即重绘，不再等 interval：cascade 窗口、published 矩阵与 atlas 必须同帧，
+            // 否则消费端会拿「当前视图矩阵 + 旧窗口矩阵」选 cascade，阴影在相机移动时像钉在原地
+            //（慢速移动未跨过 texel snap、签名不变时尤其明显）。
+            || (this._cameraChangedSinceRender && (this._lastMotion > 1e-3 || rebase))
+            || (offsetsDirty && this._framesSinceRender >= interval)
+            || ((this._cameraChangedSinceRender || rebase) && this._framesSinceRender >= interval);
         if (!shouldRender) return;
-        this._hasRendered = true;
-        this._updatedThisFrame = true;
-        this._lastRenderedFrame++;
-
-        const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-        const prevViewport = gl.getParameter(gl.VIEWPORT);
-        const prevBlend = gl.isEnabled(gl.BLEND);
-        const prevDepthTest = gl.isEnabled(gl.DEPTH_TEST);
-        const prevCullFace = gl.isEnabled(gl.CULL_FACE);
-
-        gl.disable(gl.BLEND);
-        gl.disable(gl.DEPTH_TEST);
-        gl.disable(gl.CULL_FACE);
+        const restoreGl = beginShadowDraw(gl, this._vao, 5);
+        try {
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, this._fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this._colorTextureHandle, 0);
@@ -777,7 +830,7 @@ void main() {
         set1f("u_atlasScale", 0.5);
         set1f("u_bottomRadius", R);
         // BSM 射线起点对齐 Bruneton 球（R=6371860）与 WGS84 球心偏移，否则 getRayNearFar 求交基准错位
-        set3f("u_altitudeCorrection", this._getAltitudeCorrectionOffset(R));
+        set3f("u_altitudeCorrection", this._altitudeCorrection);
         set1f("u_shadowTopHeight", Number(this.params.shadowTopHeight) ?? ((Number(this.params.cloudBottomHeight) || 3000) + (Number(this.params.cloudTopHeight) || 1500)));
         set1f("u_shadowBottomHeight", Number(this.params.shadowBottomHeight) ?? (Number(this.params.cloudBottomHeight) || 3000));
         set1f("u_weatherRepeat", Number(this.params.weatherRepeat) || 100.0);
@@ -867,19 +920,25 @@ void main() {
             gl.disableVertexAttribArray(posLoc);
         }
 
-        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
-        gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
-
-        if (prevBlend) gl.enable(gl.BLEND);
-        if (prevDepthTest) gl.enable(gl.DEPTH_TEST);
-        if (prevCullFace) gl.enable(gl.CULL_FACE);
-
         this._swapColorTextures();
         this._publishShadowState();
+        this._hasRendered = true;
+        this._updatedThisFrame = true;
+        this._lastRenderedFrame++;
         // 门控账本：记录本次渲染对应的内容签名/参数版本，重置演化刷新计时
         this._renderedSignature = this._cascadeSignature;
         this._renderedParamsRev = this._paramsRev;
         this._framesSinceRender = 0;
+        this._cameraChangedSinceRender = false;
+        this._renderedSunDirection = [this._sunDirection[0], this._sunDirection[1], this._sunDirection[2]];
+        // 云场偏移已被本次重绘消化；下一帧只有在再次跨过阈值时才重新置位。
+        this._offsetDirty = false;
+        this._lastRenderCamPos = cam?.positionWC
+            ? Cesium.Cartesian3.clone(cam.positionWC, this._lastRenderCamPos ?? new Cesium.Cartesian3())
+            : this._lastRenderCamPos;
+        } finally {
+            restoreGl();
+        }
     }
 
     /**
@@ -930,6 +989,9 @@ void main() {
         const gl = scene.context._gl;
         if (!gl) return;
         this._gl = gl;
+        this._vao = gl.createVertexArray();
+        const restoreGl = beginShadowDraw(gl, this._vao, 5);
+        try {
         this.createRT();
         this.createProgram();
         const vbo = gl.createBuffer();
@@ -939,6 +1001,9 @@ void main() {
         this._vbo = vbo;
         if (this.autoRender) {
             this._preRenderListener = scene.preRender.addEventListener(() => this.render());
+        }
+        } finally {
+            restoreGl();
         }
     }
 
@@ -955,6 +1020,7 @@ void main() {
             try { this._cesiumDepthTexture?.destroy?.(); } catch { /* ignore */ }
             if (this._fbo) gl.deleteFramebuffer(this._fbo);
             if (this._vbo) gl.deleteBuffer(this._vbo);
+            if (this._vao) gl.deleteVertexArray(this._vao);
         }
         this._program = null;
         this._locations = null;
@@ -967,8 +1033,11 @@ void main() {
         this._hasValidColorTexture = false;
         this._prevCamPos = null;
         this._prevCamDir = null;
+        this._lastRenderCamPos = null;
+        this._offsetDirty = true;
         this._fbo = null;
         this._vbo = null;
+        this._vao = null;
         this._gl = null;
     }
 }

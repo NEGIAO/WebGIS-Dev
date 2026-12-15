@@ -6,7 +6,6 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import { translate as t } from '@common/app/useLocale';
 import { cesiumHeightToOlZoom } from '@common/utils/viewScale';
-import { isCloudPipelineActive } from '@cesium-domain/modules/cloud';
 import { copyTextToClipboard } from '../../utils/browserIo';
 import type { CesiumCoordinateParts } from '../interaction/useCesiumInteractions';
 
@@ -43,7 +42,6 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
         flyToHome,
         baseAtmosphereParams,
         atmosphereParams,
-        cloudParams,
     } = deps;
 
     /** 相机姿态（方位角/俯仰角/翻滚角/海拔），由 scene.postRender 每帧更新 */
@@ -220,10 +218,6 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
         if (!globe || !Cesium) return;
 
         const p = baseAtmosphereParams.value;
-        // 体积云存活期间逐帧压制原生地面大气，避免双大气闪烁
-        if (cloudParams.value.cloudsEnabled === true && globe.showGroundAtmosphere) {
-            globe.showGroundAtmosphere = false;
-        }
 
         const fadeActive = p.groundAtmosphereAutoFade === true && p.showGroundAtmosphere === true;
         if (!fadeActive) {
@@ -325,7 +319,7 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
 
         if (scene.sun) scene.sun.show = params.sunShow;
         if (scene.moon) scene.moon.show = params.moonShow;
-        if (!isCloudPipelineActive(viewer) && scene.skyBox) {
+        if (scene.skyBox) {
             scene.skyBox.show = params.skyBoxShow;
         }
 

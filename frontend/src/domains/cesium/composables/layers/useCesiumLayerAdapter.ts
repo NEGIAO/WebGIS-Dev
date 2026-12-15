@@ -55,6 +55,24 @@ export interface UseCesiumLayerAdapterDeps {
     };
 }
 
+/**
+ * 贴地成功提示：区分「刚性整体配准」与「逐顶点贴合」。
+ * 后者说明数据底部本身平坦、地形崎岖，位移量已由顶点着色器承担，
+ * 用户需要看到网格精度与位移区间才能判断是否达到预期。
+ * @param result fitGroundPlacement 的结果
+ * @param record loadedDataSources 记录
+ */
+function describeFitSuccess(result: any, record: any) {
+    const conform = result?.detail?.conform;
+    if (!conform) return t('cesium.terrainFitDone', { name: record?.name ?? '' });
+    return t('cesium.terrainFitConform', {
+        name: record?.name ?? '',
+        spacing: Math.round(Number(conform.spacing) || 0),
+        min: Math.round(Number(conform.minDelta) || 0),
+        max: Math.round(Number(conform.maxDelta) || 0),
+    });
+}
+
 export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     const {
         getCesium,
@@ -472,11 +490,17 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 dataImport,
             });
             if (result.ok) {
-                message.success(t('cesium.terrainFitDone', { name: record.name }));
+                message.success(describeFitSuccess(result, record));
             } else if (result.reason === 'terrain-off') {
                 message.warning(t('cesium.terrainFitNeedTerrain'));
             } else if (result.reason === 'unsupported') {
                 message.info(t('cesium.terrainFitUnsupported'));
+            } else if (result.reason === 'terrain-relief') {
+                message.warning(t('cesium.terrainFitSourceRelief', { span: Math.round(record.fitResidual?.span ?? 0) }));
+            } else if (result.reason === 'insufficient-region-samples' || result.reason === 'insufficient-terrain-samples') {
+                message.warning(t('cesium.terrainFitInsufficientSamples'));
+            } else if (result.reason === 'offset-out-of-range') {
+                message.warning(t('cesium.terrainFitOffsetOutOfRange'));
             } else {
                 message.warning(t('cesium.terrainFitFailed'));
             }
@@ -491,7 +515,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
 
             const rect = viewer.camera?.computeViewRectangle?.(viewer.scene.globe.ellipsoid);
             if (!rect) {
-                message.warning(t('cesium.terrainFitUnsupported'));
+                message.warning(t('cesium.terrainFitNoView'));
                 return { ok: false, reason: 'no-region' };
             }
             const region = {
@@ -508,9 +532,15 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 region,
             });
             if (result.ok) {
-                message.success(t('cesium.terrainFitDone', { name: record.name }));
+                message.success(describeFitSuccess(result, record));
             } else if (result.reason === 'terrain-off') {
                 message.warning(t('cesium.terrainFitNeedTerrain'));
+            } else if (result.reason === 'terrain-relief') {
+                message.warning(t('cesium.terrainFitSourceRelief', { span: Math.round(record.fitResidual?.span ?? 0) }));
+            } else if (result.reason === 'insufficient-region-samples' || result.reason === 'insufficient-terrain-samples') {
+                message.warning(t('cesium.terrainFitInsufficientSamples'));
+            } else if (result.reason === 'offset-out-of-range') {
+                message.warning(t('cesium.terrainFitOffsetOutOfRange'));
             } else {
                 message.warning(t('cesium.terrainFitFailed'));
             }

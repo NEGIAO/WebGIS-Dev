@@ -4,7 +4,18 @@
  *
  * 从 tilesetLoader 拆出：MATERIAL_MODES 注册表、高度样式与自定义 GLSL 构建、
  * applyTilesetMaterial 应用入口（translucencyMode 跨 1.0 重建 shader）。
+ *
+ * 与逐顶点地形贴合的关系：`tileset.customShader` 是**单一所有者字段**，
+ * 材质模式与地形位移必须由本模块合成（见 `buildCustomShader` 的 `conform` 参数），
+ * 否则贴地结果会在下一次材质切换时被静默丢弃。
  */
+
+import {
+    TERRAIN_CONFORM_GLSL,
+    buildTerrainConformUniforms,
+    clearTilesetTerrainConform,
+    getTilesetTerrainConform,
+} from './tilesetTerrainConform';
 
 // ============================================================
 // 材质切换（5 种模式）
@@ -32,6 +43,8 @@ export function disposeTilesetMaterial(tileset: any): void {
     tilesetMaterialState.delete(tileset);
     if (shader && !shader.isDestroyed?.()) shader.destroy?.();
     if (tileset.customShader === shader) tileset.customShader = undefined;
+    // 逐顶点位移纹理随图层一起释放，避免 WeakMap 键失效后 Cesium.Texture 泄漏
+    clearTilesetTerrainConform(tileset);
 }
 
 /**
@@ -51,8 +64,11 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
     const safeAlpha = Math.min(1, Math.max(0, Number.isFinite(alpha) ? alpha : 1));
     const needsTranslucent = safeAlpha < 1;
     const prev = tilesetMaterialState.get(tileset);
+    // 贴地位移是否存在属于编译期状态（决定 vertexShaderText 与 uniform 表），
+    // 变化时必须重建；否则快路径会把新加的逐顶点位移静默丢掉。
+    const hasConform = getTilesetTerrainConform(tileset) !== undefined;
 
-    // ── 快路径：同模式 + 半透明通道未变 + 已有 shader → 只更新 u_alpha ──
+    // ── 快路径：同模式 + 半透明通道未变 + 贴地状态未变 + 已有 shader → 只更新 u_alpha ──
     // 这是「拖透明度滑杆卡死」的根治点：给 tileset.customShader 赋值会让 Cesium
     // 为每个瓦片重新编译着色器（大瓦片集单次可达数秒），而 setUniform 零编译。
     // translucencyMode 是编译期参数，故仅在跨 1.0 边界时才允许走重建。
@@ -60,6 +76,7 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
         prev
         && prev.mode === mode
         && prev.translucent === needsTranslucent
+        && prev.hasConform === hasConform
         && mode !== 'none'
         && mode !== 'heightStyle'
         && tileset.customShader
@@ -80,8 +97,14 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
     tileset.customShader = null;
     tileset.style = undefined;
 
+    // 逐顶点地形贴合是几何修正，必须叠加在任意材质模式之上（单一 customShader 所有者）
+    const conform = getTilesetTerrainConform(tileset) ?? null;
+
     if (mode === 'heightStyle') {
         tileset.style = buildHeightStyle(Cesium, safeAlpha);
+        // 高度分层靠 style 上色；贴地位移用「只改顶点、不改片元」的 shader 承载，
+        // 否则会覆盖 style 的颜色语义。
+        if (conform) tileset.customShader = buildCustomShader('none', Cesium, safeAlpha, null, conform);
     } else if (mode !== 'none') {
         // 高度渐变需要包围球信息来计算动态高度范围
         const bs = tileset.boundingSphere;
@@ -89,19 +112,62 @@ export function applyTilesetMaterial(tileset: any, mode: string, Cesium: any, al
             center: Cesium.Cartesian3.clone(bs.center),
             radius: bs.radius,
         } : null;
-        tileset.customShader = buildCustomShader(mode, Cesium, safeAlpha, bsInfo);
+        tileset.customShader = buildCustomShader(mode, Cesium, safeAlpha, bsInfo, conform);
     } else if (safeAlpha < 1) {
         // 原始材质 + 半透明：白色乘 alpha 的 style（不改变色相）
         tileset.style = new Cesium.Cesium3DTileStyle({
             color: `color('#ffffff', ${safeAlpha.toFixed(3)})`,
         });
+        if (conform) tileset.customShader = buildCustomShader('none', Cesium, safeAlpha, null, conform);
+    } else if (conform) {
+        // 原始材质 + 不透明：仅叠加顶点位移，片元保持原材质
+        tileset.customShader = buildCustomShader('none', Cesium, safeAlpha, null, conform);
     }
-    // 'none' 且 alpha=1：保持无 shader + 无 style
+    // 'none' 且 alpha=1 且无贴合：保持无 shader + 无 style
 
-    tilesetMaterialState.set(tileset, { mode, alpha: safeAlpha, translucent: needsTranslucent, shader: tileset.customShader });
+    if (conform) conform.shader = tileset.customShader;
+
+    tilesetMaterialState.set(tileset, {
+        mode, alpha: safeAlpha, translucent: needsTranslucent, shader: tileset.customShader, hasConform,
+    });
     if (previousShader && previousShader !== tileset.customShader && !previousShader.isDestroyed?.()) {
         previousShader.destroy?.();
     }
+}
+
+/**
+ * 用已记录的材质模式重建 shader。
+ * 贴地模块在创建/清除位移网格后调用：`customShader` 由本模块独占，
+ * 贴地模块不得直接赋值，否则两者互相覆盖。
+ * @returns 是否曾经应用过材质（false 表示调用方需自行设置 shader）
+ */
+export function reapplyTilesetMaterial(tileset: any, Cesium: any): boolean {
+    const prev = tilesetMaterialState.get(tileset);
+    if (!prev) return false;
+    applyTilesetMaterial(tileset, prev.mode, Cesium, prev.alpha);
+    return true;
+}
+
+/**
+ * 贴地位移网格变化后同步 `customShader`。
+ * 有材质记录时交由材质模式合成；外部注册、从未应用材质的 tileset 直接挂
+ * 「只改顶点」的位移 shader。清除贴合时把该 shader 摘掉。
+ */
+export function syncTilesetTerrainConformShader(tileset: any, Cesium: any): void {
+    if (!tileset || !Cesium) return;
+    if (reapplyTilesetMaterial(tileset, Cesium)) return;
+    const conform = getTilesetTerrainConform(tileset);
+    if (conform) {
+        const shader = buildCustomShader('none', Cesium, 1, null, conform);
+        tileset.customShader = shader;
+        conform.shader = shader;
+        return;
+    }
+    // 仅在「刚刚清除贴合」时走到这里：当前 shader 必然是上一轮的位移 shader。
+    // 必须显式销毁，否则其持有的位移纹理不会随 tileset.customShader 赋值而释放。
+    const stale = tileset.customShader;
+    tileset.customShader = undefined;
+    try { stale?.destroy?.(); } catch { /* ignore */ }
 }
 
 /** 建立包围球中心处的局部 ENU up 轴；高度沿椭球法向，避免 ECEF Z 把南北方向当作高度。 */
@@ -141,6 +207,7 @@ export function buildCustomShader(
     Cesium: any,
     alpha = 1,
     bsInfo: { center: { x: number; y: number; z: number }; radius: number } | null = null,
+    conform: any = null,
 ) {
     const alphaValue = Math.min(1, Math.max(0, Number(alpha) || 0));
     // alpha<1 必须显式声明 TRANSLUCENT，否则不透明通道下 material.alpha 不生效。
@@ -158,11 +225,23 @@ export function buildCustomShader(
         },
     };
 
+    // 逐顶点地形贴合：位移 uniform + 顶点位移函数由贴地模块提供，这里只做合成。
+    const conformUniforms = conform ? buildTerrainConformUniforms(Cesium, conform) : null;
+    const conformVertexPrelude = conform ? TERRAIN_CONFORM_GLSL : '';
+    /** 无自定义顶点逻辑的模式直接由位移构成 vertexMain */
+    const conformOnlyVertex = conform
+        ? `${conformVertexPrelude}
+                void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
+                    vsOutput.positionMC = terrainConformDisplace(vsOutput.positionMC);
+                }`
+        : undefined;
+
     if (mode === 'pureWhite') {
         return new Cesium.CustomShader({
             lightingModel: Cesium.LightingModel.UNLIT,
             translucencyMode,
-            uniforms: { ...alphaUniform },
+            uniforms: { ...alphaUniform, ...conformUniforms },
+            vertexShaderText: conformOnlyVertex,
             fragmentShaderText: `
                 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
                     material.diffuse = vec3(0.95, 0.95, 0.95);
@@ -184,10 +263,13 @@ export function buildCustomShader(
                     type: Cesium.UniformType.SAMPLER_2D,
                 },
                 ...alphaUniform,
+                ...conformUniforms,
             },
             vertexShaderText: `
+                ${conformVertexPrelude}
                 void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
                     v_normalMC = vsInput.attributes.normalMC;
+                    ${conform ? 'vsOutput.positionMC = terrainConformDisplace(vsOutput.positionMC);' : ''}
                 }`,
             fragmentShaderText: `
                 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
@@ -216,11 +298,13 @@ export function buildCustomShader(
             translucencyMode,
             uniforms: {
                 ...alphaUniform,
+                ...conformUniforms,
                 u_originWC: { type: Cesium.UniformType.VEC3, value: frame.origin },
                 u_upWC: { type: Cesium.UniformType.VEC3, value: frame.up },
                 u_bottomHeight: { type: Cesium.UniformType.FLOAT, value: frame.bottom },
                 u_heightRange: { type: Cesium.UniformType.FLOAT, value: frame.range },
             },
+            vertexShaderText: conformOnlyVertex,
             fragmentShaderText: `
                 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
                     // 在眼坐标中计算局部 ENU 高度，方向随相机旋转但不随模型局部轴变化。
@@ -234,6 +318,17 @@ export function buildCustomShader(
                     material.diffuse = mix(vec3(0.0, 0.8, 0.0), vec3(0.8, 0.0, 0.0), heightRatio);
                     material.alpha = u_alpha;
                 }`,
+        });
+    }
+
+    if (mode === 'none') {
+        // 原始材质：只有存在贴地位移时才需要 shader，且必须只改顶点、不改片元，
+        // 否则 style / 原始材质颜色会被覆盖。
+        if (!conform) return null;
+        return new Cesium.CustomShader({
+            translucencyMode,
+            uniforms: { ...conformUniforms },
+            vertexShaderText: conformOnlyVertex,
         });
     }
 

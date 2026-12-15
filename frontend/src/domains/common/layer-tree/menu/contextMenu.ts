@@ -259,9 +259,9 @@ export function buildContextMenuItems({
         }
         if (capabilities.canFitTerrain)
             threeD.push({ key: TOC_MENU_COMMANDS.FIT_TERRAIN, label: '贴合地形' });
-        // 大面积/大起伏数据：只按当前视野内的基底采样估算，分区校正（单一平移贴不齐时的首选）
+        // 视野仅限定估算样本；位移仍作用整幅数据，并受全域残差保护。
         if (capabilities.canFitTerrainInView)
-            threeD.push({ key: TOC_MENU_COMMANDS.FIT_TERRAIN_IN_VIEW, label: '贴合到当前视野' });
+            threeD.push({ key: TOC_MENU_COMMANDS.FIT_TERRAIN_IN_VIEW, label: '按视野估算整体高程' });
         if (capabilities.canResetTerrain)
             threeD.push({ key: TOC_MENU_COMMANDS.RESET_TERRAIN, label: '恢复原始高程' });
         if (capabilities.canReposition)

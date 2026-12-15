@@ -74,7 +74,7 @@
 ## 修改内容
 
 1. **贴地恢复与任务取消**：新增 Entity-keyed WeakMap placement snapshots，保存被写入字段的 Cesium Property 引用和缺省态；GeoJSON/KML/SHP load 改为不在导入时先 clamp，待 TOC 生命周期开始后由统一策略应用可逆贴地。值没变化不重复赋值；切 terrain 时矢量 fit/reset 每批最多 250 Entity 让帧并检查 provider、数据源登记和策略 generation。关闭地形对矢量/模型执行 awaited reset；TOC store/adapter 完整等待。Tileset 移除“海拔全0=未就绪”的 sentinel，Terrain 网关以实际有效采样结果判定，过期 fit 不覆盖新状态。
-2. **渲染工作治理**：连续渲染 lease 的 acquire 返回捕获原 Viewer 的幂等 disposer，迁移云、风、流体和玩家漫游消费者；相机派生 UI 改为 `camera.changed` 合并与 `moveEnd` 终态刷新，导航目标不再每个 `preRender` 重算角度/距离；标签按 owner 缓存动态性，静态标签不订 clock，隐藏引擎释放 clock/布局并在恢复时补画。Cesium 内置 FPS 覆盖仅 DEV 显示；第三方导航 view model destroy 时明确释放 `postRender` handler，比例尺关闭时不注册活动回调。
+2. **渲染工作治理**：连续渲染 lease 的 acquire 返回捕获原 Viewer 的幂等 disposer，迁移云、风、流体和玩家漫游消费者；相机派生 UI 改为 `camera.changed` 合并与 `moveEnd` 终态刷新，导航目标不再每个 `preRender` 重算角度/距离；标签按 owner 缓存动态性，静态标签不订 clock，隐藏引擎释放 clock/布局并在恢复时补画。Cesium 内置 FPS/帧耗时面板按用户要求线上常开，便于实时观察状态；第三方导航 view model destroy 时明确释放 `postRender` handler，比例尺关闭时不注册活动回调。
 3. **资源预算入口**：新增 Tileset/terrain 命名 profile 与 resolver，覆盖标准 Cesium 1.146 `cacheBytes`/overflow 默认、保留 Google Photorealistic 既有较大缓存和合法调用覆盖；删除两个样例传递的无效 `maximumMemoryUsage: 5120`。现有 3D Tiles SSE、Google cache、Terrain Globe SSE/cache 值保持不变，避免缺乏 profile 证据时暗中降画质。
 4. **当前行为边界**：`ENABLE_REQUEST_RENDER_MODE` 默认仍 `false`。时序回调可能仅修改 Cesium 状态但没有请求新帧；RouteFly 跟随通常靠相机变化触发 redraw，独立 CZML/CallbackProperty、绘制 preview、插件的动态内容还要继续核验，不能凭静态样例就默认切换全局运行模式。
 5. **终审补充修复（未重测）**：统一静态 Property 赋值去重，实际比较 ConstantProperty 值而非包装对象与 primitive；补齐 corridor/rectangle/ellipse 的 `extrudedHeightReference` 源快照；reset 和 `setTilesetHeight` 先作废在途 fit，地形关闭不要求外部 Tileset 记录必须有采样；KML 文本不再剥除 `altitudeMode` / `gx:altitudeMode` / `extrude`。这些修正属于同一批准范围的正确性补漏，运行调试交给并行 Agent。

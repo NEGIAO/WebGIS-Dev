@@ -455,8 +455,9 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         });
         setViewer(viewer);
 
-        // Cesium's built-in FPS overlay is diagnostic only; keep the production map unobstructed.
-        viewer.scene.debugShowFramesPerSecond = import.meta.env.DEV;
+        // 线上同样常开 Cesium 内置 FPS/帧耗时面板，便于实时掌握当前渲染状态。
+        // 将来若启用按需渲染，空闲低 FPS 仅表示省电而非卡顿，交互时会回升。
+        viewer.scene.debugShowFramesPerSecond = true;
         viewer.scene.globe.terrainExaggeration = 1;
         viewer.scene.globe.terrainExaggerationRelativeHeight = 0.0;
         viewer.scene.globe.baseColor = Cesium.Color.WHITE;

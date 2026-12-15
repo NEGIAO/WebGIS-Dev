@@ -2,9 +2,10 @@
  * 体积云 + Bruneton 大气管线与 Vue 响应式参数的桥接。
  *
  * 生命周期：
- * - cloudsEnabled=false：不加载资源，保持 Cesium 原生天空
- * - cloudsEnabled=true：懒加载 createCloudAtmosphere + 可选 LensFlare，关闭原生 skyAtmosphere/skyBox
- * - 再次关闭 / 组件卸载：destroy 管线并恢复天空快照
+ * - cloudsEnabled=false：不加载资源，保持 Cesium 原生天空/大气/光照
+ * - cloudsEnabled=true：懒加载 createCloudAtmosphere + 可选 LensFlare；不接管、不关闭 Cesium 原生
+ *   skyAtmosphere / skyBox / 太阳 / 光照 / Tellux 大气，只追加「地面云影 + 体积云」两个后处理 stage
+ * - 再次关闭 / 组件卸载：destroy 管线，原生天空/大气状态从未被修改
  *
  * @module Cloud/setupCloudIntegration
  */
@@ -14,17 +15,22 @@ import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { resolveWebgisCloudAssetPaths } from './assetConfig';
 import { applyCloudPanelParams, applyLensFlareParams } from './cloudParamsApply';
 import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
+import { CloudRenderBudget } from './cloudRenderBudget';
+import { showLoading, hideLoading, setLoadingProgress } from '@common/ui/loading';
+import { isAbortError } from './lib/assetFetch';
 
 /** 按需渲染计数器 tag：体积云管线存活期间需要连续渲染（preRender BSM / 时域降噪） */
 const RENDER_MODE_TAG = 'volumetric-cloud';
 
-/** viewer → 管线存活映射：供外部旁路（大气面板/洪水/Tellux 恢复）在写原生天空状态前查询 */
+/** 全局 loading 遮罩归属标识：只有体积云自己的加载轮次能关闭它 */
+const LOADING_OWNER = 'volumetric-cloud';
+
+/** viewer → 管线存活映射：仅用于诊断/生命周期查询；管线不再接管原生天空状态 */
 const activePipelineViewers = new WeakSet();
 
 /**
- * 体积云 Bruneton 管线是否在该 viewer 上存活。
- * 管线存活期间原生 skyBox/skyAtmosphere/backgroundColor 由管线接管，
- * 其他功能写这些状态前必须先查询，否则会复现白屏闪烁/双大气。
+ * 体积云管线是否在该 viewer 上存活。
+ * 注意：管线不再关闭或接管原生 skyAtmosphere / skyBox / 背景色，外部模块无需再据此跳过原生天空配置。
  * @param {import('cesium').Viewer} viewer
  * @returns {boolean}
  */
@@ -37,7 +43,7 @@ export function isCloudPipelineActive(viewer: any) {
  * @param {import('cesium').Viewer} opts.viewer
  * @param {import('vue').Ref<Record<string, unknown>>} opts.cloudParams
  * @param {import('vue').Ref<Record<string, unknown>>} [opts.atmosphereParams] - 保留参数兼容旧调用，当前不直接使用
- * @param {import('vue').Ref<Record<string, boolean>>} [opts.advancedEffectControls] - Tellux 大气开关（启用体积云时临时关闭，避免底图过曝涂白）
+ * @param {import('vue').Ref<Record<string, boolean>>} [opts.advancedEffectControls] - 兼容旧调用保留；体积云不再关闭 Tellux 大气
  * @param {boolean} [opts.enableGui=false]
  * @param {object} [opts.message] - Naive UI useMessage() 实例，用于显示加载/成功/失败提示
  * @returns {() => void} cleanup
@@ -55,7 +61,7 @@ export function setupCloudIntegration({
   viewer,
   cloudParams,
   atmosphereParams: _atmosphereParams,
-  advancedEffectControls,
+  advancedEffectControls: _advancedEffectControls,
   enableGui = false,
   message: msg,
 }: CloudIntegrationOptions = {}) {
@@ -71,32 +77,103 @@ export function setupCloudIntegration({
   let lensFlare: any = null;
   /** @type {Promise<void> | null} */
   let initPromise: any = null;
+  let initGeneration = 0;
+  let generation = 0;
+  /** 已经/正在进行「就绪提示」的 generation，防止同一轮加载重复弹成功提示 */
+  let loadNoticeGeneration = -1;
+  let flarePromise: Promise<void> | null = null;
+  let flareGeneration = 0;
   let disposed = false;
-  /** @type {string|null} */
-  let loadingMsgId: any = null;
+  /**
+   * 体积云资源加载的全局 loading 遮罩控制器：
+   * 复用全局遮罩（owner 隔离）+ 按字节实时进度 + 可取消（AbortController 中止全部请求）。
+   */
+  let loadingAbort: AbortController | null = null;
+  let loadingActive = false;
   /** deep watch 帧级合并：同一帧内多次滑杆/对象变化只在下一 rAF 应用一次，降低主线程抖动 */
   let applyRafId = 0;
   /** @type {Record<string, unknown> | null} */
   let pendingApplyParams: any = null;
+  const renderBudget = new CloudRenderBudget();
+  let removeBudgetListener: (() => void) | null = null;
+  let lastBudgetFrame = 0;
 
-  /** 启用管线前的 Cesium 原生天空快照 */
-  const skySnapshot = captureSkyState(viewer);
-  /** 启用管线前的 Tellux 大气开关快照（用于恢复） */
-  const telluxAtmosphereSnapshot = advancedEffectControls?.value?.atmosphere === true;
+  const isCurrent = (expected: number) => !disposed && generation === expected
+    && cloudParams?.value?.cloudsEnabled === true && !viewer?.isDestroyed?.();
+
+  function destroyResource(resource: any, label: string) {
+    try { resource?.destroy?.(); } catch (error) { console.warn(`[Cloud] ${label} destroy:`, error); }
+  }
+
+  /**
+   * 开启全局 loading 遮罩（幂等）：显示体积云资源加载进度，并提供取消按钮。
+   */
+  function beginLoading() {
+    if (loadingActive) return;
+    loadingActive = true;
+    loadingAbort = new AbortController();
+    showLoading('体积云资源加载中（纹理与大气 LUT 约 28 MB）…', {
+      owner: LOADING_OWNER,
+      timeoutMs: 0,
+      progress: 0,
+      cancelable: true,
+      onCancel: () => cancelLoading(),
+    });
+  }
+
+  /**
+   * 刷新全局 loading 遮罩进度（0..1）。
+   * @param {{ fraction?: number }} detail
+   */
+  function updateLoadingProgress(detail: any) {
+    if (!loadingActive) return;
+    setLoadingProgress(Number(detail?.fraction) || 0, LOADING_OWNER);
+  }
+
+  /** 关闭全局 loading 遮罩（幂等，owner 隔离，不会误关别的任务的遮罩）。 */
+  function endLoading() {
+    if (!loadingActive) return;
+    loadingActive = false;
+    loadingAbort = null;
+    hideLoading(LOADING_OWNER);
+  }
+
+  /**
+   * 用户在遮罩上点取消：中止全部资源请求、关闭遮罩，并回退体积云开关（由 watcher 回收半成品）。
+   */
+  function cancelLoading() {
+    const controller = loadingAbort;
+    loadingAbort = null;
+    endLoading();
+    try { controller?.abort(); } catch { /* ignore */ }
+    if (cloudParams?.value?.cloudsEnabled === true) {
+      cloudParams.value = { ...cloudParams.value, cloudsEnabled: false };
+    }
+    msg?.info?.('已取消体积云资源加载');
+  }
 
   /**
    * 启用体积云管线（幂等）。
    * @returns {Promise<void>}
    */
   async function ensurePipeline() {
-    if (disposed) return;
+    if (!isCurrent(generation)) return;
     if (pipeline) return;
     if (initPromise) {
-      await initPromise;
+      const pendingGeneration = initGeneration;
+      try { await initPromise; } catch (error) {
+        // A canceled activation may fail while a later activation is waiting for its resources.
+        if (pendingGeneration === generation) throw error;
+      }
+      if (isCurrent(generation) && !pipeline) await ensurePipeline();
       return;
     }
 
+    const expected = generation;
+    initGeneration = expected;
     initPromise = (async () => {
+      let instance: any = null;
+      let committed = false;
       try {
         // 确保全局 Cesium 可用（库内部依赖 window.Cesium / 全局 Cesium 符号）
         const globalCesium = (globalThis as { Cesium?: any }).Cesium;
@@ -106,61 +183,72 @@ export function setupCloudIntegration({
 
         const { createCloudAtmosphere } = await import('./lib/createCloudAtmosphere');
 
-        if (disposed) return;
-        // 天空所有权即刻生效：查询标记必须先于 applySkyOwnedByPipeline 注册，
-        // 否则纹理加载窗口期（可达数秒）内面板/旁路写原生天空时 isCloudPipelineActive 仍为 false，门控失效
+        if (!isCurrent(expected)) return;
+        // 仅记录管线存活（诊断/生命周期），不改写原生 skyAtmosphere/skyBox/backgroundColor/Tellux。
         activePipelineViewers.add(viewer);
-
-        // 交由 Bruneton 天空接管
-        applySkyOwnedByPipeline(viewer);
-
-        // 临时关闭 Tellux 大气：与 Bruneton 叠加会让底图过曝涂白
-        if (advancedEffectControls?.value && advancedEffectControls.value.atmosphere !== false) {
-          advancedEffectControls.value = {
-            ...advancedEffectControls.value,
-            atmosphere: false,
-          };
-        }
 
         const assetPaths = resolveWebgisCloudAssetPaths(ASSET_BASE_URL);
         const initialCloudParams = cloudParams?.value ?? {};
-        const instance = await createCloudAtmosphere(viewer, {
+        instance = await createCloudAtmosphere(viewer, {
           enableGui,
           initialCloudParams,
           ...assetPaths,
+          signal: loadingAbort?.signal,
+          onProgress: updateLoadingProgress,
         });
 
-        if (disposed) {
-          // teardown 已在 await 期间发生：标记已注册（提前注册修复），须与失败路径同口径回收，
-          // 否则 WeakSet 残留 + 天空状态停留在管线接管态 + 连续渲染计数泄漏
-          try {
-            instance.destroy();
-          } catch {
-            /* ignore */
-          }
-          activePipelineViewers.delete(viewer);
-          restoreSkyState(viewer, skySnapshot);
-          releaseRenderMode?.(); releaseRenderMode = null;
+        if (!isCurrent(expected)) {
+          destroyResource(instance, 'canceled pipeline');
           return;
         }
 
         pipeline = instance;
-        // activePipelineViewers 注册已提前至 applySkyOwnedByPipeline 前（见 ensurePipeline 开头），此处不再重复
+        committed = true;
         // 管线就绪 → 声明连续渲染（与 teardownPipeline 的 release 成对）
         releaseRenderMode = acquireContinuous(viewer, RENDER_MODE_TAG);
-        applyCloudPanelParams(pipeline, cloudParams?.value ?? {});
-        await syncLensFlare(cloudParams?.value ?? {});
+        renderBudget.configure(cloudParams?.value ?? {});
+        // 首帧就按绘制缓冲尺寸算一次像素预算：2× DPR 屏上这一步可把云 pass 像素砍掉一半以上
+        renderBudget.setViewport(
+          viewer.scene?.context?.drawingBufferWidth,
+          viewer.scene?.context?.drawingBufferHeight,
+        );
+        applyCloudPanelParams(pipeline, {
+          ...(cloudParams?.value ?? {}),
+          cloudResolutionScale: renderBudget.resolutionScale,
+        });
+        lastBudgetFrame = 0;
+        removeBudgetListener = viewer.scene.postRender.addEventListener(() => {
+          const now = performance.now();
+          if (typeof document !== 'undefined' && document.hidden) {
+            lastBudgetFrame = 0;
+            renderBudget.resetSamples();
+            return;
+          }
+          // 窗口尺寸 / DPR 变化会改变像素预算；分辨率随之变化时需要重建云 stage。
+          const context = viewer.scene?.context;
+          const scaleBefore = renderBudget.resolutionScale;
+          renderBudget.setViewport(context?.drawingBufferWidth, context?.drawingBufferHeight);
+          let scaleChanged = Math.abs(renderBudget.resolutionScale - scaleBefore) > 0.005;
+          if (lastBudgetFrame) {
+            const scale = renderBudget.sample(now - lastBudgetFrame);
+            if (scale != null) scaleChanged = true;
+          }
+          if (scaleChanged) {
+            // 不在 Cesium 正在执行后处理链时销毁 stage；沿用下一帧参数调度。
+            scheduleApply(cloudParams?.value ?? {});
+          }
+          lastBudgetFrame = now;
+        });
+        await syncLensFlare();
 
-        console.warn('[Cloud] cesium-clouds-atmosphere 管线就绪');
+        if (isCurrent(expected)) console.warn('[Cloud] cesium-clouds-atmosphere 管线就绪');
       } catch (err) {
-        // 用户提示由 watcher catch 内的 msg.error('体积云加载失败') 兜底,此处不重复 console.error
-        // console.error('[Cloud] 管线初始化失败：', err);
-        restoreSkyState(viewer, skySnapshot);
-        pipeline = null;
-        lensFlare = null;
-        activePipelineViewers.delete(viewer); // 注册提前后，失败路径同样要注销（对未注册 viewer 为安全 no-op）
-        // 若 acquire 已发生（参数应用/光晕加载阶段失败），归还计数；未发生时为安全 no-op
-        releaseRenderMode?.(); releaseRenderMode = null;
+        if (generation === expected) {
+          // Cleanup must retain the activation generation so its watcher can report the failure.
+          teardownPipeline(false);
+        } else if (instance && !committed) {
+          destroyResource(instance, 'failed canceled pipeline');
+        }
         throw err;
       } finally {
         initPromise = null;
@@ -172,28 +260,49 @@ export function setupCloudIntegration({
 
   /**
    * 按需创建/同步镜头光晕。默认流畅档不开启，避免无用全屏后处理 stage 常驻。
-   * @param {Record<string, unknown>} params
    * @returns {Promise<void>}
    */
-  async function syncLensFlare(params: any) {
-    if (disposed || !params) return;
+  async function syncLensFlare() {
+    const expected = generation;
+    const owner = pipeline;
+    const params = cloudParams?.value;
+    if (!isCurrent(expected) || !owner || !params) return;
     if (params.lensFlareEnabled !== true) {
       applyLensFlareParams(lensFlare, params);
       return;
     }
     if (!lensFlare) {
-      const { LensFlareBloomStage } = await import(
-        './lib/AtmosphereFromThreeGeospatial/LensFlareBloomStage'
-      );
-      if (disposed) return;
-      lensFlare = new LensFlareBloomStage(viewer, {
-        bloomIntensity: Number(params.bloomIntensity) || 0.6,
-        ghostIntensity: Number(params.ghostIntensity) || 1.1,
-        haloIntensity: Number(params.haloIntensity) || 0.2,
-      });
-      lensFlare.init();
+      if (!flarePromise) {
+        const expectedFlare = flareGeneration;
+        const pending = (async () => {
+          const { LensFlareBloomStage } = await import(
+            './lib/AtmosphereFromThreeGeospatial/LensFlareBloomStage'
+          );
+          const latest = cloudParams?.value;
+          if (!isCurrent(expected) || pipeline !== owner || expectedFlare !== flareGeneration
+            || latest?.lensFlareEnabled !== true) return;
+          const instance = new LensFlareBloomStage(viewer, {
+            bloomIntensity: Number(latest.bloomIntensity) || 0.6,
+            ghostIntensity: Number(latest.ghostIntensity) || 1.1,
+            haloIntensity: Number(latest.haloIntensity) || 0.2,
+          });
+          try {
+            instance.init();
+            lensFlare = instance;
+          } catch (error) {
+            destroyResource(instance, 'failed lensFlare');
+            throw error;
+          }
+        })();
+        flarePromise = pending;
+        try { await pending; } finally {
+          if (flarePromise === pending) flarePromise = null;
+        }
+      } else {
+        await flarePromise;
+      }
     }
-    applyLensFlareParams(lensFlare, params);
+    if (isCurrent(expected) && pipeline === owner) applyLensFlareParams(lensFlare, cloudParams?.value ?? {});
   }
 
   /**
@@ -207,11 +316,13 @@ export function setupCloudIntegration({
       applyRafId = 0;
       const p = pendingApplyParams;
       pendingApplyParams = null;
-      if (disposed || !pipeline || !p) return;
-      applyCloudPanelParams(pipeline, p);
+      if (!isCurrent(generation) || !pipeline || !p) return;
+      renderBudget.configure(p);
+      applyCloudPanelParams(pipeline, { ...p, cloudResolutionScale: renderBudget.resolutionScale });
       // A resolution switch rebuilds only Cloud and appends it after the stable Aerial stage.
       // Rebuild lens flare when present so the final order stays Atmosphere -> Aerial -> Cloud -> LensFlare.
       if (pipeline.consumeCloudStageRebuilt?.() && lensFlare) {
+        flareGeneration++;
         try {
           lensFlare.destroy();
         } catch (e) {
@@ -220,25 +331,35 @@ export function setupCloudIntegration({
         lensFlare = null;
       }
       // syncLensFlare 可能异步懒加载 stage，失败不应中断参数应用
-      void syncLensFlare(p);
+      void syncLensFlare().catch((error) => {
+        console.warn('[Cloud] lensFlare 参数应用失败:', error);
+      });
     });
   }
 
   /**
    * 销毁管线并恢复原生天空。
    */
-  function teardownPipeline() {
+  function teardownPipeline(invalidate = true) {
+    if (invalidate) generation++;
+    flareGeneration++;
+    // Old lazy imports may finish later, but their generation cannot create new stages.
+    flarePromise = null;
     // 取消尚未执行的帧级参数合并，避免 teardown 后回调命中已销毁管线
     if (applyRafId) {
       cancelAnimationFrame(applyRafId);
       applyRafId = 0;
     }
     pendingApplyParams = null;
-    // 清理加载提示
-    if (msg && loadingMsgId) {
-      msg.remove(loadingMsgId);
-      loadingMsgId = null;
+    removeBudgetListener?.(); removeBudgetListener = null;
+    lastBudgetFrame = 0;
+    renderBudget.resetSamples();
+    // 中止进行中的资源加载并关闭全局 loading 遮罩
+    if (loadingAbort) {
+      try { loadingAbort.abort(); } catch { /* ignore */ }
+      loadingAbort = null;
     }
+    endLoading();
 
     try {
       lensFlare?.destroy?.();
@@ -257,16 +378,7 @@ export function setupCloudIntegration({
 
     // 归还连续渲染计数；重复 teardown（watch 关闭 + cleanup）时第二次为安全 no-op
     releaseRenderMode?.(); releaseRenderMode = null;
-
-    restoreSkyState(viewer, skySnapshot);
-
-    // 恢复启用前的 Tellux 大气开关状态
-    if (advancedEffectControls?.value && telluxAtmosphereSnapshot) {
-      advancedEffectControls.value = {
-        ...advancedEffectControls.value,
-        atmosphere: true,
-      };
-    }
+    // 原生天空/大气/光照从未被本管线修改，无需恢复。
   }
 
   // 参数变更 → 同步到运行中的管线；总开关控制懒加载 / 销毁
@@ -275,39 +387,40 @@ export function setupCloudIntegration({
     async (params) => {
       if (disposed || !params) return;
       if (params.cloudsEnabled) {
-        // 首次开启时提示用户等待大文件加载
-        if (msg && !pipeline && !loadingMsgId) {
-          loadingMsgId = msg.info(
-            '体积云资源加载中（需加载约 4 个 8MB 纹理文件），请稍候...',
-            { closable: false, duration: 0 },
-          );
-        }
+        const expected = generation;
+        // 首次开启：复用全局 loading 遮罩，实时显示资源加载进度并允许取消
+        const needsLoad = !pipeline;
+        // 同一轮加载被参数变化重复触发 deep watch 时只提示一次就绪；重新激活属于新 generation，仍会提示
+        const announce = needsLoad && loadNoticeGeneration !== expected;
+        if (announce) loadNoticeGeneration = expected;
+        if (needsLoad) beginLoading();
         try {
           await ensurePipeline();
-          if (disposed) return;
-          // 加载完成，关闭等待提示
-          if (msg && loadingMsgId) {
-            msg.remove(loadingMsgId);
-            loadingMsgId = null;
+          if (!isCurrent(expected) || !pipeline) return;
+          // 加载完成，关闭遮罩并提示
+          endLoading();
+          if (announce && msg) {
             msg.success('体积云已就绪');
             msg.info('提示：请将视角缩放至 1500m ~ 8000m 高度范围，以获得最佳体积云观赏效果', {
               duration: 6000,
             });
           }
           // 参数应用走帧级合并：滑杆连续拖动/对象整体替换时，同一帧多次 watch 只应用一次
-          scheduleApply(params);
-        } catch {
-          // 出错了也要关闭等待提示，并向用户反馈
-          if (msg && loadingMsgId) {
-            msg.remove(loadingMsgId);
-            loadingMsgId = null;
-          }
+          scheduleApply(cloudParams.value);
+        } catch (error) {
+          if (!isCurrent(expected)) return;
+          // 失败时允许同 generation 的下一次重试重新提示就绪
+          if (announce && loadNoticeGeneration === expected) loadNoticeGeneration = -1;
+          // 出错了也要关闭遮罩，并向用户反馈
+          endLoading();
+          // 用户取消 / 关闭开关属于预期路径，不报失败
+          if (isAbortError(error)) return;
           if (msg) {
             msg.error('体积云加载失败，请稍后重试');
           }
           // ensurePipeline 已打日志
         }
-      } else if (pipeline) {
+      } else {
         teardownPipeline();
       }
     },
@@ -326,56 +439,4 @@ export function setupCloudIntegration({
     }
     teardownPipeline();
   };
-}
-
-/**
- * 记录原生天空状态，便于关闭体积云后恢复。
- * @param {import('cesium').Viewer} viewer
- */
-function captureSkyState(viewer: any) {
-  const scene = viewer?.scene;
-  return {
-    skyAtmosphereShow: scene?.skyAtmosphere ? scene.skyAtmosphere.show : undefined,
-    skyBoxShow: scene?.skyBox ? scene.skyBox.show : undefined,
-    backgroundColor: scene ? scene.backgroundColor : undefined,
-  };
-}
-
-/**
- * 启用管线时关闭 Cesium 自带天空，避免双重大气。
- * 同时把画布背景压黑：Bruneton 管线的透传/救援启发式均假设深色太空，
- * 本应用启动时把背景设为白色，地平线掠射带被误分类为地面的背景像素
- * 会原样透传白底，随深度抖动帧间翻转成白屏闪烁。
- * @param {import('cesium').Viewer} viewer
- */
-function applySkyOwnedByPipeline(viewer: any) {
-  const scene = viewer?.scene;
-  if (!scene) return;
-  if (scene.skyAtmosphere) scene.skyAtmosphere.show = false;
-  if (scene.skyBox) scene.skyBox.show = false;
-  const Cesium = window.Cesium ?? (globalThis as { Cesium?: any }).Cesium;
-  if (Cesium?.Color) {
-    // 画布背景压黑：Bruneton 透传/救援启发式假设深色太空，白背景下地平线掠射带
-    // 被误分类为地面背景像素，随深度抖动帧间翻转成白屏闪烁（低视角尤其明显）
-    scene.backgroundColor = new Cesium.Color(0.0, 0.0, 0.0, 1.0);
-  }
-}
-
-/**
- * 恢复进入体积云前的天空状态。
- * @param {import('cesium').Viewer} viewer
- * @param {{ skyAtmosphereShow?: boolean, skyBoxShow?: boolean, backgroundColor?: import('cesium').Color }} snapshot
- */
-function restoreSkyState(viewer: any, snapshot: any) {
-  const scene = viewer?.scene;
-  if (!scene || !snapshot) return;
-  if (scene.skyAtmosphere && snapshot.skyAtmosphereShow !== undefined) {
-    scene.skyAtmosphere.show = snapshot.skyAtmosphereShow;
-  }
-  if (scene.skyBox && snapshot.skyBoxShow !== undefined) {
-    scene.skyBox.show = snapshot.skyBoxShow;
-  }
-  if (snapshot.backgroundColor) {
-    scene.backgroundColor = snapshot.backgroundColor;
-  }
 }

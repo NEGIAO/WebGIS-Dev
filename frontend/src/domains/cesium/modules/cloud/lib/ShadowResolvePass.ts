@@ -4,6 +4,7 @@
  * - 输出：时间域解析后的 BSM atlas（variance clipping + temporalAlpha）
  */
 import { getCesium } from "./getCesium";
+import { beginShadowDraw } from "./shadowGlState";
 /* eslint-disable @typescript-eslint/no-unused-vars */
 const Cesium = getCesium();
 export class ShadowResolvePass {
@@ -34,6 +35,7 @@ export class ShadowResolvePass {
     size: any;
     updateInterval: any;
     viewer: any;
+    private _vao: WebGLVertexArrayObject | null = null;
 
 
     constructor(viewer: any, options: any = {}) {
@@ -83,7 +85,7 @@ export class ShadowResolvePass {
 
     getTexture() {
         // 每帧 render() 末尾做了 swap：刚写入的是 _historyTex。Cesium 仅支持 sampler2D，故返回 2D 纹理。
-        if (!this._hasValidHistory || !this._gl || !this._outTex || !this._historyTex) return null;
+        if (!this.enabled || !this._hasValidHistory || !this._gl || !this._outTex || !this._historyTex) return null;
         return { _texture: this._historyTex, _textureTarget: this._gl.TEXTURE_2D, _target: this._gl.TEXTURE_2D };
     }
 
@@ -173,7 +175,9 @@ vec4 clipAABB(const vec4 current, const vec4 history, const vec4 minColor, const
 }
 
 #define ACCUMULATE_VARIANCE(buf, coord, ox, oy) { \
-  vec4 n = textureOffset(buf, coord, ivec2(ox, oy)); \
+  vec2 tileOrigin = floor(coord * 2.0) * 0.5; \
+  vec2 uv = clamp(coord + vec2(ox, oy) * u_texelSize, tileOrigin + 0.5 * u_texelSize, tileOrigin + 0.5 - 0.5 * u_texelSize); \
+  vec4 n = texture(buf, uv); \
   moment1 += n; moment2 += n * n; }
 
 vec4 varianceClipping(const sampler2D inputBuffer, const vec2 coord, const vec4 current, const vec4 history, const float gamma) {
@@ -196,11 +200,14 @@ vec4 varianceClipping(const sampler2D inputBuffer, const vec2 coord, const vec4 
 }
 
 #define CHECK_CLOSEST(buf, coord, ox, oy) { \
-  vec4 n = texelFetchOffset(buf, coord, 0, ivec2(ox, oy)); \
+  vec4 n = texelFetch(buf, clamp(coord + ivec2(ox, oy), tileMin, tileMax), 0); \
   if (n.r < result.r) result = n; }
 
 vec4 getClosestFragment() {
   ivec2 coord = ivec2(gl_FragCoord.xy);
+  ivec2 tileSize = textureSize(u_depthVelocityBuffer, 0) / 2;
+  ivec2 tileMin = (coord / tileSize) * tileSize;
+  ivec2 tileMax = tileMin + tileSize - 1;
   vec4 result = texelFetch(u_depthVelocityBuffer, coord, 0);
   CHECK_CLOSEST(u_depthVelocityBuffer, coord, -1, -1)
   CHECK_CLOSEST(u_depthVelocityBuffer, coord, -1,  0)
@@ -230,7 +237,11 @@ void main() {
   // 否则速度重投影会把相邻 cascade（矩阵语义不同）的 history 混进来。
   vec2 tileOrigin = floor(v_uv * 2.0) * 0.5;
   vec2 tileHalfTexel = u_texelSize * 0.5;
-  prevUv = clamp(prevUv, tileOrigin + tileHalfTexel, tileOrigin + 0.5 - tileHalfTexel);
+  if (any(lessThan(prevUv, tileOrigin + tileHalfTexel)) ||
+      any(greaterThan(prevUv, tileOrigin + 0.5 - tileHalfTexel))) {
+    out_color = current;
+    return;
+  }
   vec4 history = texture(u_historyBuffer, prevUv);
   vec4 clipped = varianceClipping(u_inputBuffer, v_uv, current, history, u_varianceGamma);
   out_color = mix(clipped, current, u_temporalAlpha);
@@ -322,12 +333,8 @@ void main() {
             ? 1.0
             : stillAlpha + (MOTION_ALPHA_MAX - stillAlpha) * (t * t * (3.0 - 2.0 * t));
 
-        const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-        const prevViewport = gl.getParameter(gl.VIEWPORT);
-        const prevBlend = gl.isEnabled(gl.BLEND);
-        const prevDepthTest = gl.isEnabled(gl.DEPTH_TEST);
-        gl.disable(gl.BLEND);
-        gl.disable(gl.DEPTH_TEST);
+        const restoreGl = beginShadowDraw(gl, this._vao, 3);
+        try {
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, this._fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this._outTex, 0);
@@ -363,11 +370,6 @@ void main() {
             gl.bindBuffer(gl.ARRAY_BUFFER, null);
         }
 
-        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
-        gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
-        if (prevBlend) gl.enable(gl.BLEND);
-        if (prevDepthTest) gl.enable(gl.DEPTH_TEST);
-
         // swap out/history
         const tmp = this._historyTex;
         this._historyTex = this._outTex;
@@ -375,6 +377,9 @@ void main() {
         this._hasValidHistory = true;
         this._forceResetHistory = false;
         this._externalMotion = 0.0;
+        } finally {
+            restoreGl();
+        }
     }
 
     init() {
@@ -382,6 +387,9 @@ void main() {
         const gl = scene.context._gl;
         if (!gl) return;
         this._gl = gl;
+        this._vao = gl.createVertexArray();
+        const restoreGl = beginShadowDraw(gl, this._vao, 3);
+        try {
         this.createRT();
         this.createProgram();
         // fullscreen 三角形 VBO 只创建一次，避免 resolve pass 每帧触发 GL buffer 分配/删除。
@@ -391,6 +399,9 @@ void main() {
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
         // Resolve 依赖 CloudShadowPass 当帧写完的 color/depthVelocity 配对纹理，不能独立 preRender。
         // 由 ThreeGeospatialPipeline._syncBSM 在 pass 完成后显式调用 render(true)，保证 atlas/matrix/history 同步。
+        } finally {
+            restoreGl();
+        }
     }
 
     destroy() {
@@ -405,11 +416,13 @@ void main() {
             if (this._historyTex) gl.deleteTexture(this._historyTex);
             if (this._fbo) gl.deleteFramebuffer(this._fbo);
             if (this._vbo) gl.deleteBuffer(this._vbo);
+            if (this._vao) gl.deleteVertexArray(this._vao);
         }
         this._program = null;
         this._outTex = null;
         this._historyTex = null;
         this._vbo = null;
+        this._vao = null;
         this._locations = null;
         this._fbo = null;
         this._gl = null;

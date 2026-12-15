@@ -14,9 +14,18 @@ import {
     resolveTilesetBaseHeight,
     sortedPercentile,
     weightedQuantile,
+    MAX_PAIR_SAMPLES,
     type CollectBaseSamplesParams,
     type TilesetBaseSample,
 } from './tilesetLeafSampling';
+import {
+    applyTilesetTerrainConform,
+    buildTerrainConformGrid,
+    clearTilesetTerrainConform,
+    isConformEligible,
+    MAX_CONFORM_SPAN,
+} from './tilesetTerrainConform';
+import { syncTilesetTerrainConformShader } from './tilesetMaterial';
 
 export {
     buildVerticalTranslation,
@@ -34,10 +43,12 @@ const MAX_AUTO_FIT_OFFSET = 5000;
  * 取 0.75 而非 0.5：单一刚性平移无法同时消除嵌入与悬空，而「被埋」比「略悬空」更刺眼。
  */
 const DEFAULT_FIT_QUANTILE = 0.75;
-/** 区域化贴合的采样下限：低于该点数退回整幅估算，避免小框给出无统计依据的偏移 */
+/** 视野估算采样下限；不足时直接拒绝，不能偷偷改成全域估算。 */
 const MIN_REGION_SAMPLES = 8;
-/** 残余高差告警阈值（米）：超过则认为「单一平移明显贴不齐」，主动告知用户 */
-const RESIDUAL_WARN_SPAN = 50;
+/** 超过此残差跨度的刚性配准没有可接受解，不得自动移动整幅数据。 */
+const MAX_RIGID_FIT_SPAN = 50;
+/** 少量地形空洞不能被当作全域采样成功。 */
+const MIN_FIT_SAMPLE_COVERAGE = 0.8;
 
 // 原始位姿与贴地/滑杆基准分开保存；I3S 内部 tileset 可携带非单位定位矩阵。
 const originalModelMatrices = new WeakMap<object, any>();
@@ -80,7 +91,35 @@ function withGroundTranslation(tileset: any, Cesium: any, offset: number) {
 /**
  * 核心估计：叶子基底 × 地形逐点配对，返回分位数偏移 + MAD（离散度）+ 残余高差。
  */
-export async function estimateTerrainOffset(samples: any, viewer: any, Cesium: any, options: any = {}) {
+export type TilesetFitFailure = 'terrain-relief' | 'insufficient-region-samples'
+    | 'insufficient-terrain-samples' | 'offset-out-of-range';
+
+interface TerrainOffsetEstimate {
+    offset: number;
+    mad: number;
+    count: number;
+    quantile: number;
+    regionApplied: boolean;
+    terrainElevation: { min: number; max: number; centerHeight: number } | null;
+    residual: {
+        reason: TilesetFitFailure | null;
+        applied: boolean;
+        count: number;
+        min?: number;
+        max?: number;
+        span?: number;
+        quantile?: number;
+        embedRate?: number;
+        floatRate?: number;
+        maxEmbed?: number;
+        maxFloat?: number;
+        regionApplied?: boolean;
+        coverage?: number;
+        offset?: number;
+    };
+}
+
+export async function estimateTerrainOffset(samples: TilesetBaseSample[], viewer: any, Cesium: any, options: any = {}): Promise<TerrainOffsetEstimate | null> {
     const quantile = Number.isFinite(Number(options?.quantile))
         ? Math.min(1, Math.max(0, Number(options.quantile)))
         : DEFAULT_FIT_QUANTILE;
@@ -93,38 +132,41 @@ export async function estimateTerrainOffset(samples: any, viewer: any, Cesium: a
         const e = Cesium.Math.toRadians(Number(region.east));
         const s = Cesium.Math.toRadians(Number(region.south));
         const n = Cesium.Math.toRadians(Number(region.north));
-        if ([w, e, s, n].every(Number.isFinite)) {
+        if ([w, e, s, n].every(Number.isFinite) && s <= n) {
             const inRegion = samples.filter(
-                (it: any) => it.lonRad >= w && it.lonRad <= e && it.latRad >= s && it.latRad <= n,
+                (it: any) => (w <= e ? it.lonRad >= w && it.lonRad <= e : it.lonRad >= w || it.lonRad <= e)
+                    && it.latRad >= s && it.latRad <= n,
             );
-            if (inRegion.length >= MIN_REGION_SAMPLES) {
+            if (inRegion.length >= Math.min(MIN_REGION_SAMPLES, samples.length)) {
                 usable = inRegion;
                 regionApplied = true;
             } else {
-                console.warn(
-                    '[贴地] 目标区域内基底采样不足（',
-                    inRegion.length,
-                    '点 <',
-                    MIN_REGION_SAMPLES,
-                    '），退回整幅估算',
-                );
+                return { offset: NaN, mad: NaN, count: inRegion.length, quantile, regionApplied: false,
+                    terrainElevation: null, residual: { reason: 'insufficient-region-samples', applied: false, count: inRegion.length } };
             }
+        } else {
+            return { offset: NaN, mad: NaN, count: 0, quantile, regionApplied: false,
+                terrainElevation: null, residual: { reason: 'insufficient-region-samples', applied: false, count: 0 } };
         }
     }
 
-    const cartos = usable.map((s: any) => new Cesium.Cartographic(s.lonRad, s.latRad, 0));
+    // 视野操作只改变估算范围，位移仍作用整幅数据；必须同时检查视野外的残差。
+    const selected = new Set(usable);
+    const cartos = samples.map((s: any) => new Cesium.Cartographic(s.lonRad, s.latRad, 0));
     const results = await sampleTerrainBatch(viewer, Cesium, cartos);
     if (!results) return null;
 
-    const pairs: Array<{ d: number; w: number }> = [];
+    const pairs: Array<{ d: number; w: number; selected: boolean }> = [];
     const terrainHs: number[] = [];
-    for (let i = 0; i < results.length; i++) {
-        const t = Number(results[i]?.height);
-        if (!Number.isFinite(t)) continue;
+    for (let i = 0; i < samples.length; i++) {
+        const height = results[i]?.height;
+        const t = Number(height);
+        if (height == null || !Number.isFinite(t)) continue;
         terrainHs.push(t);
         pairs.push({
-            d: t - usable[i].baseH,
-            w: Math.max(1e-6, Number(usable[i].weight) || 1),
+            d: t - samples[i].baseH,
+            w: Math.max(1e-12, Number(samples[i].weight) || 1),
+            selected: selected.has(samples[i]),
         });
     }
     if (!pairs.length) return null;
@@ -132,22 +174,41 @@ export async function estimateTerrainOffset(samples: any, viewer: any, Cesium: a
     pairs.sort((a, b) => a.d - b.d);
     terrainHs.sort((a, b) => a - b);
 
-    const offset = weightedQuantile(pairs, quantile);
+    const selectedPairs = pairs.filter((pair) => pair.selected);
+    const offset = weightedQuantile(selectedPairs, quantile);
     const absDev = pairs.map((it) => Math.abs(it.d - offset)).sort((a, b) => a - b);
     const mad = sortedPercentile(absDev, 0.5);
 
     const dMin = pairs[0].d;
     const dMax = pairs[pairs.length - 1].d;
-    const embedded = pairs.filter((it) => it.d - offset > 0);
+    const embedded = pairs.filter((it) => it.d - offset > 1);
+    const floating = pairs.filter((it) => offset - it.d > 1);
+    const totalWeight = pairs.reduce((sum, pair) => sum + pair.w, 0);
+    const validWeight = selectedPairs.reduce((sum, pair) => sum + pair.w, 0);
+    const expectedWeight = samples.reduce((sum: number, sample: any) => sum + Math.max(1e-12, Number(sample.weight) || 1), 0);
+    const selectedWeight = usable.reduce((sum: number, sample: any) => sum + Math.max(1e-12, Number(sample.weight) || 1), 0);
+    const coverage = Math.min(pairs.length / samples.length, totalWeight / expectedWeight,
+        selectedPairs.length / usable.length, validWeight / selectedWeight);
+    const reason: TilesetFitFailure | null = coverage < MIN_FIT_SAMPLE_COVERAGE || !Number.isFinite(offset)
+        ? 'insufficient-terrain-samples'
+        : dMax - dMin > MAX_RIGID_FIT_SPAN ? 'terrain-relief'
+        : Math.abs(offset) > MAX_AUTO_FIT_OFFSET ? 'offset-out-of-range' : null;
     const residual = {
         min: dMin,
         max: dMax,
         span: dMax - dMin,
         quantile,
-        embedRate: embedded.length / pairs.length,
+        // 加权探测点占比，不宣称为建筑数或精确区域面积。
+        embedRate: embedded.reduce((sum, pair) => sum + pair.w, 0) / totalWeight,
+        floatRate: floating.reduce((sum, pair) => sum + pair.w, 0) / totalWeight,
         maxEmbed: embedded.length ? embedded[embedded.length - 1].d - offset : 0,
         maxFloat: Math.max(0, offset - dMin),
         regionApplied,
+        coverage,
+        count: pairs.length,
+        offset,
+        applied: false,
+        reason,
     };
 
     return {
@@ -162,6 +223,63 @@ export async function estimateTerrainOffset(samples: any, viewer: any, Cesium: a
             max: terrainHs[terrainHs.length - 1],
             centerHeight: sortedPercentile(terrainHs, 0.5),
         },
+    };
+}
+
+/**
+ * 刚性配准无解时的逐顶点贴合兜底。
+ *
+ * 触发条件（全部满足才启用，否则保持「保留原始高程 + 告警」的旧行为）：
+ * 1. 地形高差跨度超过 `MAX_RIGID_FIT_SPAN`（单一平移必然留下埋入/悬空）；
+ * 2. 数据自身底部近似平坦（`isConformEligible`），即建筑类模型而非倾斜摄影；
+ * 3. 覆盖范围不超过 `MAX_CONFORM_SPAN`，网格间距仍具有校正意义。
+ *
+ * 成功时清除刚性位移（位移由顶点着色器承担），返回诊断信息写入 `fitResidual.conform`。
+ */
+async function tryApplyTerrainConform({
+    tileset,
+    viewer,
+    Cesium,
+    samples,
+    baseH,
+    terrainRelief,
+}: {
+    tileset: any;
+    viewer: any;
+    Cesium: any;
+    samples: TilesetBaseSample[];
+    baseH: number;
+    terrainRelief: number;
+}) {
+    const heights = (samples || []).map((s) => Number(s.baseH)).filter((v) => Number.isFinite(v));
+    if (!isConformEligible(heights, terrainRelief)) return null;
+    const radius = Number(tileset?.boundingSphere?.radius) || 0;
+    if (!(radius > 0) || radius * 2 > MAX_CONFORM_SPAN) return null;
+
+    const grid = await buildTerrainConformGrid({
+        viewer,
+        Cesium,
+        center: tileset.boundingSphere.center,
+        radius,
+        baseH,
+    });
+    if (!grid) return null;
+    const conformState = applyTilesetTerrainConform({ tileset, viewer, Cesium, grid });
+    if (!conformState) return null;
+    // customShader 由材质模块独占，位移通过合成进入当前材质模式
+    syncTilesetTerrainConformShader(tileset, Cesium);
+
+    // 顶点位移已包含全部地形起伏，必须撤掉刚性平移，否则两者叠加会二次抬高。
+    tileset.modelMatrix = getOriginalTilesetMatrix(tileset, Cesium);
+    tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);
+    return {
+        mode: 'conform',
+        spacing: Math.round(grid.spacing * 10) / 10,
+        coverage: Math.round(grid.coverage * 1000) / 1000,
+        minDelta: Math.round(grid.minDelta * 10) / 10,
+        maxDelta: Math.round(grid.maxDelta * 10) / 10,
+        maxAbsDelta: Math.round(grid.maxAbsDelta * 10) / 10,
+        gridSize: grid.size,
     };
 }
 
@@ -232,35 +350,50 @@ export async function fitTilesetToTerrain({
         } else {
             terrainElevation = est.terrainElevation;
             fitResidual = est.residual;
-            if (est.residual?.span > RESIDUAL_WARN_SPAN) {
-                console.warn(
-                    '[贴地] 区域高差',
-                    est.residual.span.toFixed(0),
-                    'm，分位 p',
-                    (est.quantile * 100).toFixed(0),
-                    '→ 估算嵌入率',
-                    (est.residual.embedRate * 100).toFixed(0),
-                    '%，最大埋深',
-                    est.residual.maxEmbed.toFixed(0),
-                    'm，最大悬空',
-                    est.residual.maxFloat.toFixed(0),
-                    'm',
-                );
-                message?.warning?.(
-                    `区域高差约 ${est.residual.span.toFixed(0)} m，单一平移无法完全贴合：` +
-                        `约 ${(est.residual.embedRate * 100).toFixed(0)}% 区域最大埋深 ${est.residual.maxEmbed.toFixed(0)} m。` +
-                        '可用「贴合到当前视野」分区校正，或用高程滑杆微调',
-                );
-            }
-            if (Math.abs(est.offset) > MAX_AUTO_FIT_OFFSET) {
+            if (est.residual.reason === 'terrain-relief') {
+                // 单一刚性平移无解：先尝试逐顶点贴合，失败才退回「保留原始高程」。
+                const conform = await tryApplyTerrainConform({
+                    tileset, viewer, Cesium, samples, baseH: bottomH,
+                    terrainRelief: Number(est.residual.span) || 0,
+                });
+                if (conform && isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) {
+                    fitResidual.applied = true;
+                    // 已由逐顶点贴合消化地形起伏：不再是失败原因，仅保留跨度等诊断数据
+                    fitResidual.reason = null;
+                    fitResidual.conform = conform;
+                    console.warn(
+                        '[贴地] 逐顶点地形贴合:',
+                        conform.gridSize + '×' + conform.gridSize,
+                        '网格, 间距',
+                        conform.spacing,
+                        'm, 位移 [',
+                        conform.minDelta,
+                        ',',
+                        conform.maxDelta,
+                        ']m, 覆盖率',
+                        (conform.coverage * 100).toFixed(0) + '%',
+                    );
+                } else if (isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) {
+                    message?.warning?.(
+                        `数据基底与地形的高差跨度约 ${Number(est.residual.span).toFixed(0)} m，已保留原始高程。` +
+                            '逐顶点贴合仅适用于底部平坦的建筑类模型；当前数据底部高差过大或超出覆盖范围，' +
+                            '请按建筑或独立分块重新处理源数据高程',
+                    );
+                }
+            } else if (est.residual.reason === 'insufficient-region-samples') {
+                message?.warning?.('当前视野内基底采样不足，已保留原始高程；请扩大视野后重试');
+            } else if (est.residual.reason === 'insufficient-terrain-samples') {
+                message?.warning?.('地形有效采样未覆盖数据范围，已保留原始高程，请待地形就绪后重试');
+            } else if (est.residual.reason === 'offset-out-of-range') {
                 console.warn('[贴地] 修正量', est.offset.toFixed(0), 'm 超出上限，疑似坐标系错误，跳过自动贴地');
                 message?.warning?.('数据与地形高差异常，已按原始位置放置，请检查数据坐标系');
             } else {
                 appliedOffset = est.offset;
                 tileset.modelMatrix = withGroundTranslation(tileset, Cesium, appliedOffset);
                 tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);
+                fitResidual.applied = true;
                 console.warn(
-                    '[贴地] 中位配准:',
+                    '[贴地] 整体高程配准:',
                     est.count,
                     '点, 底部',
                     bottomH.toFixed(1),
@@ -277,7 +410,8 @@ export async function fitTilesetToTerrain({
         }
     }
 
-    if (hasRealTerrain && !terrainElevation) {
+    if (hasRealTerrain && !terrainElevation && isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)
+        && !fitResidual?.reason) {
         terrainElevation = await sampleTerrainElevationRange(tileset, viewer, Cesium);
     }
 
@@ -308,10 +442,11 @@ export async function refitTilesetToTerrain({
     region = null,
     fitQuantile = DEFAULT_FIT_QUANTILE,
 }: RefitTilesetToTerrainParams) {
+    if (!record || !tileset || !viewer || !Cesium) return false;
     // 外部注册记录可能跳过初次 fit；仍须在修改前记住源定位矩阵。
-    if (tileset) getOriginalTilesetMatrix(tileset, Cesium);
-    if (!tileset || !viewer || !Cesium) return false;
+    getOriginalTilesetMatrix(tileset, Cesium);
     const generation = beginTerrainFit(tileset);
+    record.terrainFitReason = undefined;
     const terrainProvider = viewer?.terrainProvider;
     const samples = record?.terrainFitSamples;
     const geo = record?.tilesetGeo;
@@ -335,13 +470,36 @@ export async function refitTilesetToTerrain({
             console.warn('[贴地] 重贴地: 新地形采样失败，保持当前位置');
             return false;
         }
-        if (Math.abs(est.offset) > MAX_AUTO_FIT_OFFSET) {
-            console.warn('[贴地] 重贴地: 修正量', est.offset.toFixed(0), 'm 超出上限，疑似坐标系错误，跳过');
+        record.fitResidual = est.residual;
+        if (est.terrainElevation) record.terrainElevation = est.terrainElevation;
+        if (est.residual.reason === 'terrain-relief') {
+            // 新地形起伏同样超出刚性配准能力：重建逐顶点网格（位移量依赖具体地形）。
+            const conform = await tryApplyTerrainConform({
+                tileset, viewer, Cesium, samples, baseH: Number(geo.bottomH) || 0,
+                terrainRelief: Number(est.residual.span) || 0,
+            });
+            if (!isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) return false;
+            if (conform) {
+                record.fitResidual.applied = true;
+                record.fitResidual.reason = null;
+                record.fitResidual.conform = conform;
+                record.currentBaseHeight = Number(geo.bottomH) || 0;
+                geo.initialBaseHeight = record.currentBaseHeight;
+                console.warn('[贴地] 地形切换后重建逐顶点贴合:', conform);
+                viewer.scene?.requestRender?.();
+                return true;
+            }
+        }
+        if (est.residual.reason) {
+            record.terrainFitReason = est.residual.reason;
+            console.warn('[贴地] 保留当前位置:', est.residual.reason, est.residual);
             return false;
         }
+        // 刚性配准重新生效时必须撤掉上一轮地形的顶点位移，否则两者叠加。
+        if (clearTilesetTerrainConform(tileset)) syncTilesetTerrainConformShader(tileset, Cesium);
         offset = est.offset;
         terrainElevation = est.terrainElevation;
-        record.fitResidual = est.residual;
+        record.fitResidual.applied = true;
         console.warn(
             '[贴地] 地形切换重贴:',
             est.count,
@@ -360,6 +518,7 @@ export async function refitTilesetToTerrain({
     } else {
         console.warn('[贴地] 切回椭球地形，保持数据原始位置（底部海拔', geo.bottomH.toFixed(1), 'm）');
         if (!isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) return false;
+        if (clearTilesetTerrainConform(tileset)) syncTilesetTerrainConformShader(tileset, Cesium);
         tileset.modelMatrix = getOriginalTilesetMatrix(tileset, Cesium);
         tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);
         record.currentBaseHeight = geo.bottomH;
@@ -379,6 +538,7 @@ export async function refitTilesetToTerrain({
     record.currentBaseHeight = geo.bottomH + offset;
     geo.initialBaseHeight = record.currentBaseHeight;
     if (terrainElevation) record.terrainElevation = terrainElevation;
+    viewer.scene?.requestRender?.();
     return true;
 }
 
@@ -400,7 +560,8 @@ export async function sampleTerrainElevationRange(tileset: any, viewer: any, Ces
 
         const TARGET_SPACING = 60;
         const MIN_SIZE = 8;
-        const MAX_SIZE = 48;
+        // 这里只提供滑杆范围诊断，不应在主配准失败后扩大到 2304 个网络采样。
+        const MAX_SIZE = Math.floor(Math.sqrt(MAX_PAIR_SAMPLES));
         let size = Math.ceil(Math.max(spanX, spanY) / TARGET_SPACING) + 1;
         size = Math.max(MIN_SIZE, Math.min(MAX_SIZE, size));
 
@@ -429,7 +590,8 @@ export async function sampleTerrainElevationRange(tileset: any, viewer: any, Ces
         let centerHeight: number;
 
         for (const r of results) {
-            const h = Number(r?.height);
+            if (r?.height == null) continue;
+            const h = Number(r.height);
             if (!Number.isFinite(h)) continue;
             if (h < min) min = h;
             if (h > max) max = h;
@@ -438,7 +600,7 @@ export async function sampleTerrainElevationRange(tileset: any, viewer: any, Ces
         if (!isFinite(min) || !isFinite(max)) return null;
 
         const centerIdx = Math.floor(size / 2) * size + Math.floor(size / 2);
-        if (centerIdx < results.length && Number.isFinite(Number(results[centerIdx]?.height))) {
+        if (centerIdx < results.length && results[centerIdx]?.height != null && Number.isFinite(Number(results[centerIdx].height))) {
             centerHeight = results[centerIdx].height;
         } else {
             centerHeight = (min + max) / 2;

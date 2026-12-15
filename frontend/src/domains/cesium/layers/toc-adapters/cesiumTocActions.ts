@@ -154,7 +154,7 @@ export function handleCesiumLayerTreeAction(evt: any, cesiumStore: any) {
             void cesiumStore.fitToTerrain?.(id);
             return true;
         case 'terrain-fit-view':
-            // 区域化贴合：只用当前视野内的基底采样估算偏移（大面积/大起伏首选）
+            // 按视野样本估算整体高程；不代表可逐栋或独立分区贴地。
             void cesiumStore.fitToTerrainInView?.(id);
             return true;
         case 'terrain-reset':

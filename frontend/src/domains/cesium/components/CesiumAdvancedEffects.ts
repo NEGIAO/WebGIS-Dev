@@ -13,7 +13,6 @@ import {
 } from '../composables/scene/cesiumAtmosphere';
 import { useCesiumEffectsChart } from '../composables/scene/useCesiumEffectsChart';
 import LilGuiControls from './LilGuiControls.vue';
-import { isCloudPipelineActive } from '@cesium-domain/modules/cloud';
 
 /** 高度雾片元着色器 */
 const FOG_FRAGMENT_SHADER = `
@@ -596,10 +595,8 @@ export class Instance {
 			}
 		}
 
-		// 体积云管线存活期间原生 skyAtmosphere/skyBox 由 Bruneton 接管，恢复不得重开（白闪/双大气）
-		const cloudOwnsSky = isCloudPipelineActive(viewer);
 		if (scene.skyAtmosphere && orig.sky) {
-			if (!cloudOwnsSky && orig.sky.show !== undefined) scene.skyAtmosphere.show = orig.sky.show;
+			if (orig.sky.show !== undefined) scene.skyAtmosphere.show = orig.sky.show;
 			scene.skyAtmosphere.hueShift = orig.sky.hueShift;
 			scene.skyAtmosphere.saturationShift = orig.sky.saturationShift;
 			scene.skyAtmosphere.brightnessShift = orig.sky.brightnessShift;
@@ -609,7 +606,7 @@ export class Instance {
 			const c = orig.celestial;
 			if (scene.sun && c.sunShow !== undefined) scene.sun.show = c.sunShow;
 			if (scene.moon && c.moonShow !== undefined) scene.moon.show = c.moonShow;
-			if (scene.skyBox && !cloudOwnsSky && c.skyBoxShow !== undefined) scene.skyBox.show = c.skyBoxShow;
+			if (scene.skyBox && c.skyBoxShow !== undefined) scene.skyBox.show = c.skyBoxShow;
 		}
 
 		scene.requestRender?.();

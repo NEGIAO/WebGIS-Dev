@@ -8,6 +8,7 @@
 
 import GeoJSON from 'ol/format/GeoJSON';
 import { apiSpatialAnalysis } from '@/api/backend';
+import { hideLoading, showLoading } from '@common/ui/loading';
 
 /**
  * 工厂函数 - 返回空间分析相关的导出函数
@@ -30,6 +31,42 @@ export function createSpatialAnalysisFeature({
 }: Record<string, any>) {
     const gjFormat = new GeoJSON();
     let analysisSeed = 1;
+
+    const SPATIAL_LOADING_OWNER = 'spatial-analysis';
+    let spatialCanceled = false;
+    let spatialRequestSeq = 0;
+    let spatialActiveController: AbortController | null = null;
+
+    /**
+     * 调用后端空间分析：资源加载类提示统一走全局 loading 遮罩（可取消），不再使用 message 轻提示。
+     * 取消时中止底层请求；请求结束后统一关闭遮罩。并发发起新分析时中止上一轮，
+     * 且只有最新一轮能关闭遮罩，避免旧请求误关新任务的遮罩。
+     */
+    async function requestSpatialAnalysis(payload: any, text: string) {
+        spatialActiveController?.abort();
+        const controller = new AbortController();
+        spatialActiveController = controller;
+        const seq = ++spatialRequestSeq;
+        spatialCanceled = false;
+        showLoading(text, {
+            owner: SPATIAL_LOADING_OWNER,
+            cancelable: true,
+            // 关闭超时兜底：请求自带 SPATIAL_ANALYSIS_TIMEOUT_MS 硬超时，遮罩由 finally 按 owner 关闭。
+            timeoutMs: 0,
+            onCancel: () => {
+                if (seq === spatialRequestSeq) spatialCanceled = true;
+                controller.abort();
+            },
+        });
+        try {
+            return await apiSpatialAnalysis(payload, { signal: controller.signal });
+        } finally {
+            if (seq === spatialRequestSeq) {
+                spatialActiveController = null;
+                hideLoading(SPATIAL_LOADING_OWNER);
+            }
+        }
+    }
 
     /**
      * 获取指定图层的所有 OL Feature（EPSG:3857）
@@ -245,8 +282,11 @@ export function createSpatialAnalysisFeature({
                     create_center_points: createCenterPoints,
                 };
 
-                message.info('正在生成渔网...');
-                const resultGeoJSON = (await apiSpatialAnalysis(payload)) as any;
+                const resultGeoJSON = (await requestSpatialAnalysis(payload, '正在生成渔网…')) as any;
+                if (spatialCanceled) {
+                    message.info('已取消空间分析');
+                    return;
+                }
 
                 if (!resultGeoJSON || !resultGeoJSON.features || !resultGeoJSON.features.length) {
                     message.warning('渔网分析未生成结果要素');
@@ -325,9 +365,12 @@ export function createSpatialAnalysisFeature({
                 payload.grid_size = params.gridSize || 500;  // 米
             }
 
-            message.info('正在执行空间分析...');
             // 后端响应拦截器已解包：返回值即为 data.data（GeoJSON FeatureCollection）
-            const resultGeoJSON = (await apiSpatialAnalysis(payload)) as any;
+            const resultGeoJSON = (await requestSpatialAnalysis(payload, '正在执行空间分析…')) as any;
+            if (spatialCanceled) {
+                message.info('已取消空间分析');
+                return;
+            }
 
             if (!resultGeoJSON || !resultGeoJSON.features || !resultGeoJSON.features.length) {
                 message.warning('分析未产生结果要素');
@@ -363,6 +406,15 @@ export function createSpatialAnalysisFeature({
             }
             message.success(resultMsg);
         } catch (error: unknown) {
+            const canceled =
+                spatialCanceled ||
+                (error as any)?.code === 'ERR_CANCELED' ||
+                (error as any)?.name === 'CanceledError';
+            if (canceled) {
+                // 被新一轮分析中止时保持静默，仅用户主动取消才提示
+                if (spatialCanceled) message.info('已取消空间分析');
+                return;
+            }
             const e = error as { response?: { data?: { detail?: string } }; message?: string };
             const detail = e?.response?.data?.detail;
             const errMsg = detail || e?.message || '空间分析请求失败';

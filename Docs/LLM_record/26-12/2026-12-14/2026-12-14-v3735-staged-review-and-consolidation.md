@@ -43,6 +43,7 @@ flowchart LR
 3. **日志与 TODO 口径同步**：Cesium 实施日志版本改 V3.7.35 并清除 3 处尾随空白；导入日志测试表更新为本次复核数据；`bugfix-optimization-plan.md` 新增条目的过程编号改为 V3.7.35；`frontend-structure.md` 的「未执行」说明改为实际复核结果。
 4. **新增审查日志与结构树登记**：本文按 §6 全章节落盘，并在 `Docs/Guide/project-structure.md` 的 `26-12/2026-12-14/` 分支登记。
 5. **恢复并保留 auto-merge workflow**（用户 18:57 明确指令）：初轮按默认规范删除后，依据用户「机器人 PR 只含依赖与统计脚本、不涉业务逻辑，check 通过即自动合并到 main」的说明，从 Git blob `18c7059e0` 逐字恢复 `.github/workflows/auto-merge.yml` 并重新暂存，内容与原暂存版本完全一致。该处理是 §0 对 §12.2/§12.7 的**本任务级豁免**，不跨会话、不跨仓库继承；动机与风险在此记录（§2.3）。
+6. **撤销 FPS 面板的 DEV-only 误改**（用户 19:04 指出）：暂存补丁曾把 `viewer.scene.debugShowFramesPerSecond` 从常开 `true` 改为 `import.meta.env.DEV`，导致线上无法实时观察帧率/帧耗时。已恢复 `true` 并补语义注释（按需渲染开启后空闲低 FPS 属省电而非卡顿）；CHANGELOG、架构文档、Cesium 方案与实施日志中的「仅 DEV 显示」表述同步更正。该行为与 CHANGELOG V3.4.x P3 定夺「`debugShowFramesPerSecond` 保留常开」一致。
 
 ## 修改原因
 
@@ -64,7 +65,7 @@ flowchart LR
 
 | Agent 已执行 | 结果 |
 |---|---|
-| `git status --short` / `git diff --cached --name-status` / `--stat` | 只读；最终索引 118 文件、3951 插入、1025 删除；HEAD 为 V3.7.34 |
+| `git status --short` / `git diff --cached --name-status` / `--stat` | 只读；提交前索引 118 文件、3951 插入、1025 删除；当时 HEAD 为 V3.7.34。该批随后由用户提交为 `5c36a6b6b V3.7.35` |
 | `npx vue-tsc --noEmit` | 通过（0 错误，含本次 CZML 选项改动前基线；改动后复验见下） |
 | `npx vitest run` | 通过：80 文件 / 622 测试 |
 | `npx eslint src/` | 通过：0 error / 0 warning |
@@ -97,4 +98,6 @@ flowchart LR
 
 ## 测试方案补充（修复后复验）
 
-修复 CZML `sourceUri` 后再次执行 `npx vue-tsc --noEmit`（退出码 0）与 `npx vitest run`（80 文件 / 622 测试全部通过）；全部门禁在修复后复跑仍为全绿，工作区 `git diff --check` 无新增尾随空白。18:52 用户追加授权并免除后续测试后，仅做 Git 只读核验；18:57 按用户明确指令从 blob `18c7059e0` 逐字恢复 `.github/workflows/auto-merge.yml` 并重新暂存，最终索引 118 文件（+3951/−1025）、`git diff --cached --check` 退出码 0、工作区无未暂存改动；**未再运行测试**。
+修复 CZML `sourceUri` 后再次执行 `npx vue-tsc --noEmit`（退出码 0）与 `npx vitest run`（80 文件 / 622 测试全部通过）；全部门禁在修复后复跑仍为全绿，工作区 `git diff --check` 无新增尾随空白。18:52 用户追加授权并免除后续测试后，仅做 Git 只读核验；18:57 按用户明确指令从 blob `18c7059e0` 逐字恢复 `.github/workflows/auto-merge.yml` 并重新暂存。上述「118 文件（+3951/−1025）」是**提交前**索引快照；该批已由用户侧于 18:59 以 `5c36a6b6b V3.7.35` 提交，其中 FPS 面板仍为 `import.meta.env.DEV`。
+
+19:04 用户指出这是误修复并要求线上也显示实时帧率/帧耗时。已把 `viewer.scene.debugShowFramesPerSecond` 恢复为常开 `true`，同步更正 CHANGELOG、架构文档、Cesium 方案与实施日志中的「仅 DEV」表述，并按既有暂存授权加入索引。当前 HEAD 为 `5c36a6b6b`，待提交的增量仅 6 个文件（+9/−7）；并行 Agent 的未跟踪/未暂存文件未触碰。**未再运行测试。**

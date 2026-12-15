@@ -384,60 +384,40 @@ void main() {
   float topRadius = ATMOSPHERE.top_radius;
   float camR = length(cameraPosition);
 
-  // —— 天空/地面：与 aerialPerspectiveEffect.frag 对齐（几何 + 放宽深度带），减轻天际线 log-depth 闪烁
+  // —— 天空/地面：与 aerialPerspectiveEffect.frag 同口径的深度优先判定（见下） ——
   bool hitBottom = rayForwardHitsSphereAP(cameraPosition, rayDirection, bottomRadius);
   bool hitTop = rayForwardHitsSphereAP(cameraPosition, rayDirection, topRadius);
   bool inShell = cameraInAtmosphereShellAP(cameraPosition, bottomRadius, topRadius);
   vec3 radialOut = normalize(cameraPosition);
   float muLook = dot(rayDirection, radialOut);
 
-  const float AP_DEPTH_SKY_EPS = 1e-4;
+  // ── 【天空/地面分类 = 深度优先】 ──────────────────────────────────────
+  // czm_readDepth 内部 czm_reverseLogDepth 已还原窗口深度：1-depth ≈ 1/w（w=视距，米），
+  // 任何有限距离几何严格 < 1-1e-7，真天空恒为 1。深度缓冲是唯一「逐像素真实几何」信号。
+  // 旧判据用理想椭球几何，开地形后必然出三条伪影（同一根因）：
+  //  ① depth>=1-5e-4 ⇔ w>=2 km，2 km 外的远山/远城被算作天空 → 暖黄昏天光整片盖住地形（黄带）；
+  //  ② muLook<-0.01 与 hitBottom 的等值线都是理想椭球等角线，与真实山脊无关 → 屏幕上一道直线；
+  //  ③ 深度清空的掠射像素被 hitBottom 判成地面，而 applyGroundAtmosphere=0 时该分支直通
+  //     已压黑的 backgroundColor → 地平线黑带（旧「lum<0.04 救援」要求 !explicitGround，
+  //     恰在此情形恒不命中，故从未生效）。
+  // 现改为：有深度 ⇒ 几何（曝光/大气交给 AerialPerspectiveEffect 或原样透传）；
+  //         无深度 ⇒ 天空（含切角以下的临边大气段），天空只由本 pass 绘制一次。
+  // ε 与 Aerial、体积云 stage 统一为 1e-7：1e-4 会让 10 km 外几何仍被当成天空。
+  const float AP_DEPTH_SKY_EPS = 1e-7;
   bool hasSceneDepth = depth < 1.0 - AP_DEPTH_SKY_EPS;
-
-  // 宽带 0.014：与 log-depth 抖动折中。skyOverride 仅用于「真·净空 + 明显仰视」时压制误报的 hasScene，避免闪黑。
-  // 过宽的 depth（原 1-5e-4）+ 小 mu 会在仰视山坡/远山时把地形当净空 → 大气盖在地形前；过一会深度稳定后又恢复。
-  const float MU_EXPLICIT_GROUND = -0.01;
-  const float SHELL_SKY_DEPTH_SLOP = 0.0005;
-  const float SKY_OVERRIDE_MU = 0.075;
-  const float SKY_OVERRIDE_DEPTH = 1.0 - 8e-6;
-  bool explicitGround = hitBottom || (hasSceneDepth && muLook < MU_EXPLICIT_GROUND);
   bool cameraOutsideAtmosphere = camR > topRadius + 1e-5;
-  bool forceGroundFromDepth = hasSceneDepth && cameraOutsideAtmosphere;
+  // 太空朝外深空（视线朝外且不擦 top 球）：Bruneton 该方向积分为 0，等效黑底星空
   bool passOriginalSpace = (muLook > 1e-5) && !hitTop;
 
-  bool depthLikelySky = depth >= 1.0 - SHELL_SKY_DEPTH_SLOP;
-  bool skyOverrideFromView =
-    (muLook > SKY_OVERRIDE_MU) &&
-    (depth >= SKY_OVERRIDE_DEPTH) &&
-    depthLikelySky &&
-    !explicitGround;
-
   bool isSky = false;
-  if (inShell) {
-    if (hasScene && !skyOverrideFromView) {
-      isSky = false;
-    } else {
-      isSky = depthLikelySky && !explicitGround;
-    }
+  if (hasSceneDepth) {
+    isSky = false;
+  } else if (inShell) {
+    isSky = true;
   } else if (cameraOutsideAtmosphere) {
-    if (forceGroundFromDepth) {
-      isSky = false;
-    } else if (passOriginalSpace) {
-      isSky = true;
-    } else {
-      isSky = !hitBottom;
-    }
+    isSky = passOriginalSpace ? true : !hitBottom;
   } else {
     isSky = false;
-  }
-
-  // 天际线黑带：壳层内 applyGroundAtmosphere=0 时 isSky=false 会透传 originalColor；掠射带 hasScene/深度抖动使误判为几何，
-  // 而主缓冲该处常为未着色黑 → 一条黑带。仅在「宽带仍像天空 + 原色极暗 + 视线未朝脚下」时拉回天空，避免压暗色地形。
-  if (inShell && u_applyGroundAtmosphere == 0) {
-    float lum = dot(originalColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-    if (!isSky && lum < 0.04 && depthLikelySky && !explicitGround && depth >= 1.0 - 0.01 && muLook > -0.14) {
-      isSky = true;
-    }
   }
 
   // 地面分支仍依赖 depth 重建；若几何上已判地面但深度未重建出 hit，用 bottom 球前向交点兜底（同 aerial）

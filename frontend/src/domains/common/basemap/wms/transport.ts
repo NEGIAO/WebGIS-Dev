@@ -106,19 +106,43 @@ async function readLimitedText(response: Response): Promise<string> {
     return text;
 }
 
-export async function fetchCapabilitiesText(capabilitiesUrl: string): Promise<string> {
+/** Capabilities 文本请求的可选参数：外部取消信号（全局 loading 遮罩「取消」按钮） */
+export interface CapabilitiesFetchOptions {
+    signal?: AbortSignal;
+}
+
+/** 把外部取消信号并入本函数自带的超时控制器 */
+function linkAbortSignal(controller: AbortController, external?: AbortSignal): () => void {
+    if (!external) return () => {};
+    if (external.aborted) {
+        controller.abort();
+        return () => {};
+    }
+    const onAbort = () => controller.abort();
+    external.addEventListener('abort', onAbort, { once: true });
+    return () => external.removeEventListener('abort', onAbort);
+}
+
+export async function fetchCapabilitiesText(
+    capabilitiesUrl: string,
+    options: CapabilitiesFetchOptions = {},
+): Promise<string> {
     const controller = new AbortController();
+    const unlink = linkAbortSignal(controller, options.signal);
     const timeoutId = setTimeout(() => controller.abort(), CAPABILITIES_FETCH_TIMEOUT_MS);
     try {
         const response = await fetch(capabilitiesUrl, { signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return await readLimitedText(response);
     } catch (directError) {
+        // 用户主动取消：不再走代理兜底重试，直接上抛
+        if (options.signal?.aborted) throw directError;
         // 直连失败（自签证书 / CORS / 断网）→ 后端代理兜底重试一次（与瓦片同通道）
         const buildProxyUrl = getCapabilitiesProxyBuilder();
         const proxiedUrl = buildProxyUrl?.(capabilitiesUrl);
         if (!proxiedUrl || proxiedUrl === capabilitiesUrl) throw directError;
         const retryController = new AbortController();
+        const unlinkRetry = linkAbortSignal(retryController, options.signal);
         const retryTimeout = setTimeout(() => retryController.abort(), CAPABILITIES_FETCH_TIMEOUT_MS);
         try {
             const response = await fetch(proxiedUrl, { signal: retryController.signal });
@@ -126,8 +150,10 @@ export async function fetchCapabilitiesText(capabilitiesUrl: string): Promise<st
             return await readLimitedText(response);
         } finally {
             clearTimeout(retryTimeout);
+            unlinkRetry();
         }
     } finally {
         clearTimeout(timeoutId);
+        unlink();
     }
 }

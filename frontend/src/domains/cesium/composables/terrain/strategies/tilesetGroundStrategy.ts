@@ -2,14 +2,15 @@
  * tilesetGroundStrategy.ts — 3D Tiles 贴地策略
  *
  * 3D Tiles 没有 `clampToGround` 这种官方机制，只能靠「叶子包围盒基底采样 × 地形逐点配对」
- * 求中位偏移后整体平移。配准逻辑本身复杂且已在 `tilesetLoader` 中打磨过，
- * 本策略**只做编排，不重写内部实现**（搬家而非重写，避免回归）。
+ * 估算整体偏移；残差跨度超过可接受范围时保留位姿并返回明确原因。
  *
  * 高程滑杆语义：`currentBaseHeight`（模型底部目标海拔），由数据导入层记账。
  */
 
 import { refitTilesetToTerrain } from '../../dataImport/loaders/tilesetLoader';
 import { getOriginalTilesetMatrix, invalidateTilesetTerrainFit } from '../../dataImport/loaders/tileset/tilesetTerrainFit';
+import { clearTilesetTerrainConform } from '../../dataImport/loaders/tileset/tilesetTerrainConform';
+import { syncTilesetTerrainConformShader } from '../../dataImport/loaders/tileset/tilesetMaterial';
 import {
     GROUND_REASON,
     groundFail,
@@ -29,17 +30,21 @@ export function createTilesetGroundStrategy(): GroundStrategy {
                 tileset,
                 viewer: ctx.viewer,
                 Cesium: ctx.Cesium,
-                // 区域化贴合：ctx.region 存在时只用视野内采样点估算
+                // 按视野估算整体高程，同时核验视野外残差。
                 region: ctx.region ?? null,
                 fitQuantile: ctx.fitQuantile,
             });
-            return ok ? groundOk() : groundFail(GROUND_REASON.SAMPLE_FAILED);
+            return ok ? groundOk(ctx.record.fitResidual) : groundFail(
+                ctx.record.terrainFitReason || GROUND_REASON.SAMPLE_FAILED, ctx.record.fitResidual,
+            );
         },
 
         reset(ctx: GroundCtx): GroundResult {
             const tileset = ctx.record?.tileset || ctx.record?.entity;
             if (!tileset || !ctx.Cesium) return groundFail(GROUND_REASON.NO_HANDLE);
             invalidateTilesetTerrainFit(tileset);
+            // 恢复原始高程必须同时撤掉逐顶点位移（位移纹理 + 合成进材质的顶点位移）
+            if (clearTilesetTerrainConform(tileset)) syncTilesetTerrainConformShader(tileset, ctx.Cesium);
             // Restore source matrix without depending on a new terrain request.
             tileset.modelMatrix = getOriginalTilesetMatrix(tileset, ctx.Cesium);
             tileset._originMatrix = ctx.Cesium.Matrix4.clone(tileset.modelMatrix);
@@ -48,6 +53,7 @@ export function createTilesetGroundStrategy(): GroundStrategy {
             if (ctx.record.tilesetGeo) ctx.record.tilesetGeo.initialBaseHeight = ctx.record.currentBaseHeight;
             ctx.record.terrainElevation = undefined;
             ctx.record.fitResidual = undefined;
+            ctx.record.terrainFitReason = undefined;
             ctx.viewer?.scene?.requestRender?.();
             return groundOk();
         },

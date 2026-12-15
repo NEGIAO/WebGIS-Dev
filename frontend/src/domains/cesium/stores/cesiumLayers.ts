@@ -103,7 +103,7 @@ export interface CesiumLayerAdapter {
     remove: (id: string) => void;
     /** 3D Tiles 高程调节（可选） */
     setBaseHeight?: (id: string, height: number) => void;
-    /** 贴合到当前视野（区域化贴合，仅 3D Tiles；可选） */
+    /** 按当前视野样本估算整体高程（仅 3D Tiles；可选） */
     fitToTerrainInView?: (id: string) => Promise<any>;
     /** 3D Tiles 材质模式切换（可选） */
     setMaterialMode?: (id: string, mode: string) => void;
@@ -676,8 +676,8 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     }
 
     /**
-     * 贴合到当前视野（区域化）：只按视野内的基底采样估算偏移。
-     * 大面积 / 大起伏数据下，单一刚性平移必然贴不齐，分区校正才是正解。
+     * 只按视野内的基底采样估算整体偏移；全域残差过大时保留当前高程。
+     * 对平面合批的山区建筑，应在源数据端按独立建筑重建高程。
      */
     function fitToTerrainInView(id: string): Promise<any> | void {
         if (!adapter?.fitToTerrainInView) {

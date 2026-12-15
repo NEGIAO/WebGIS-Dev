@@ -11,7 +11,6 @@ import { translate as t } from '@common/app/useLocale';
 import { createFluidRuntime } from './fluidRuntime';
 import LilGuiControls from '@cesium-domain/components/LilGuiControls.vue';
 import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
-import { isCloudPipelineActive } from '@cesium-domain/modules/cloud';
 import {
 	clampNumber,
 	createCesiumRgb,
@@ -471,8 +470,7 @@ export class Instance {
 		viewer.scene.logarithmicDepthBuffer = true;
 		viewer.scene.highDynamicRange = true;
 		if (viewer.scene.fog) viewer.scene.fog.enabled = true;
-		// 体积云管线存活期间原生天空由 Bruneton 接管，重开会双大气/白闪
-		if (viewer.scene.skyAtmosphere && !isCloudPipelineActive(viewer)) viewer.scene.skyAtmosphere.show = true;
+		if (viewer.scene.skyAtmosphere) viewer.scene.skyAtmosphere.show = true;
 		viewer.scene.globe.enableLighting = true;
 
 		if (!this.skyStage && this.createSkyEffect) {
@@ -492,10 +490,8 @@ export class Instance {
 		scene.logarithmicDepthBuffer = snapshot.logarithmicDepthBuffer;
 		scene.highDynamicRange = snapshot.highDynamicRange;
 		if (scene.fog && snapshot.fogEnabled !== undefined) scene.fog.enabled = snapshot.fogEnabled;
-		// 体积云管线存活期间原生地面大气由互斥逻辑接管，恢复不得直写
-		if (!isCloudPipelineActive(viewer)) scene.globe.showGroundAtmosphere = snapshot.showGroundAtmosphere;
-		// 体积云管线存活期间原生天空由 Bruneton 接管，恢复也不得重开
-		if (scene.skyAtmosphere && !isCloudPipelineActive(viewer) && snapshot.skyAtmosphereShow !== undefined) {
+		scene.globe.showGroundAtmosphere = snapshot.showGroundAtmosphere;
+		if (scene.skyAtmosphere && snapshot.skyAtmosphereShow !== undefined) {
 			scene.skyAtmosphere.show = snapshot.skyAtmosphereShow;
 		}
 		scene.globe.enableLighting = snapshot.enableLighting;

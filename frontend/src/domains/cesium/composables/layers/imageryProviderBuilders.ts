@@ -6,6 +6,7 @@ import {
     buildArcgisExportTemplate,
 } from '@common/basemap/wmsService';
 import { tileProxyUrl } from '@/config/publicRuntime';
+import { hideLoading, showLoading } from '@common/ui/loading';
 import { resolvePresetLayerIds } from '@common/basemap/catalogProjection';
 import {
     buildCesiumImageryProvidersForPreset,
@@ -59,8 +60,64 @@ export function createImageryProviderBuilderSuite({
 }) {
     let customWmsSelectedLayer = '';
     let customWmsLayerForUrl = '';
-    let wmsResolvingNotifiedUrl = '';
     let wmsFailureNotifiedUrl = '';
+    /** 同一 URL 的元数据解析复用同一个在途 Promise，避免重复请求与遮罩闪烁 */
+    let wmsResolvingUrl = '';
+    let wmsResolvingPromise: Promise<void> | null = null;
+    let wmsResolvingAbort: AbortController | null = null;
+    /** 解析轮次：只有最新一轮可以关闭遮罩或应用结果，避免快速切换 URL 时旧请求污染新状态 */
+    let wmsResolvingToken = 0;
+
+    const WMS_RESOLVE_LOADING_OWNER = 'wms-resolve';
+
+    /**
+     * 解析 WMS 服务元数据：资源加载类提示统一走全局 loading 遮罩（可取消），
+     * 不再使用 message 轻提示。取消时中止底层请求并忽略结果。
+     */
+    function startWmsResolve(rawUrl: string): Promise<void> {
+        if (wmsResolvingPromise && wmsResolvingUrl === rawUrl) return wmsResolvingPromise;
+        // 切换到新 URL 时中止上一轮仍在途的 Capabilities 请求
+        wmsResolvingAbort?.abort();
+        const token = ++wmsResolvingToken;
+        const controller = new AbortController();
+        wmsResolvingAbort = controller;
+        wmsResolvingUrl = rawUrl;
+        let canceled = false;
+        showLoading('正在解析 WMS 服务元数据，完成后自动加载…', {
+            owner: WMS_RESOLVE_LOADING_OWNER,
+            cancelable: true,
+            // 关闭超时兜底：每次 Capabilities 请求自带 10s 硬超时，Promise 必然落地，
+            // 遮罩由下方 then 分支按 owner 精确关闭。
+            timeoutMs: 0,
+            onCancel: () => {
+                canceled = true;
+                controller.abort();
+                if (wmsResolvingToken === token) {
+                    wmsResolvingPromise = null;
+                    wmsResolvingAbort = null;
+                    wmsResolvingUrl = '';
+                }
+            },
+        });
+        const pending: Promise<void> = ensureWmsServiceInfo(rawUrl, { signal: controller.signal })
+            .catch(() => null)
+            .then((info) => {
+                if (wmsResolvingToken !== token) return;
+                wmsResolvingPromise = null;
+                wmsResolvingAbort = null;
+                wmsResolvingUrl = '';
+                hideLoading(WMS_RESOLVE_LOADING_OWNER);
+                if (canceled) return;
+                if (info && activeBasemap.value === CUSTOM_XYZ_BASEMAP_ID) {
+                    applyBasemap(CUSTOM_XYZ_BASEMAP_ID, { forceReload: true });
+                } else if (!info && wmsFailureNotifiedUrl !== rawUrl) {
+                    wmsFailureNotifiedUrl = rawUrl;
+                    message.warning('WMS 图源元数据解析失败，请检查服务地址是否可访问', { closable: true });
+                }
+            });
+        wmsResolvingPromise = pending;
+        return pending;
+    }
 
     function getCustomWmsSelectedLayer() {
         return customWmsSelectedLayer;
@@ -188,18 +245,7 @@ export function createImageryProviderBuilderSuite({
             if (cachedInfo) {
                 return createCustomWmsImageryProviders(Cesium, cachedInfo);
             }
-            if (wmsResolvingNotifiedUrl !== rawUrl) {
-                wmsResolvingNotifiedUrl = rawUrl;
-                message.info('正在解析 WMS 服务元数据，完成后自动加载', { duration: 3000 });
-            }
-            void ensureWmsServiceInfo(rawUrl).then((info) => {
-                if (info && activeBasemap.value === CUSTOM_XYZ_BASEMAP_ID) {
-                    applyBasemap(CUSTOM_XYZ_BASEMAP_ID, { forceReload: true });
-                } else if (!info && wmsFailureNotifiedUrl !== rawUrl) {
-                    wmsFailureNotifiedUrl = rawUrl;
-                    message.warning('WMS 图源元数据解析失败，请检查服务地址是否可访问', { closable: true });
-                }
-            });
+            void startWmsResolve(rawUrl);
             return createTiandituImageryProviders();
         }
 

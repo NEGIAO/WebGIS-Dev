@@ -26,7 +26,7 @@ export function createCloudModule(cloudParams: { value: any }) {
         description: t('cesium.module.cloud.description'),
         status,
         statusTone,
-        controls: createCloudControls(params, !params.cloudsEnabled),
+        controls: groupCloudControls(createCloudControls(params, !params.cloudsEnabled)),
     };
 }
 
@@ -63,6 +63,23 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             })),
             disabled: off,
             tooltip: t('cesium.module.cloud.qualityTip'),
+        },
+        {
+            id: 'adaptiveQuality',
+            label: t('cesium.module.cloud.adaptiveQuality'),
+            type: 'toggle',
+            value: params.adaptiveQuality !== false,
+            disabled: off,
+            tooltip: t('cesium.module.cloud.adaptiveQualityTip'),
+        },
+        {
+            id: 'targetFps',
+            label: t('cesium.module.cloud.targetFps'),
+            type: 'select',
+            value: params.targetFps ?? 60,
+            options: [ { value: 60, label: '60 FPS' }, { value: 30, label: '30 FPS' } ],
+            disabled: off || params.adaptiveQuality === false,
+            tooltip: t('cesium.module.cloud.targetFpsTip'),
         },
         {
             id: 'altitudeMode',
@@ -221,6 +238,18 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             tooltip: t('cesium.module.cloud.skyToSunRatioTip'),
         },
         {
+            id: 'skyLightScale',
+            label: t('cesium.module.cloud.skyLightScale'),
+            type: 'range',
+            min: 0.5,
+            max: 5,
+            step: 0.1,
+            value: params.skyLightScale ?? 1.0,
+            displayValue: Number(params.skyLightScale ?? 1.0).toFixed(1),
+            disabled: off,
+            tooltip: t('cesium.module.cloud.skyLightScaleTip'),
+        },
+        {
             id: 'aerialPerspectiveScale',
             label: t('cesium.module.cloud.aerialPerspectiveScale'),
             type: 'range',
@@ -231,18 +260,6 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             displayValue: Number(params.aerialPerspectiveScale ?? 0.0).toFixed(1),
             disabled: off,
             tooltip: t('cesium.module.cloud.aerialPerspectiveScaleTip'),
-        },
-        {
-            id: 'groundAerialScale',
-            label: t('cesium.module.cloud.groundAerialScale'),
-            type: 'range',
-            min: 0,
-            max: 1,
-            step: 0.05,
-            value: params.groundAerialScale ?? 1.0,
-            displayValue: Number(params.groundAerialScale ?? 1.0).toFixed(2),
-            disabled: off || params.aerialStageEnabled === false,
-            tooltip: t('cesium.module.cloud.groundAerialScaleTip'),
         },
         {
             id: 'magentaFixStrength',
@@ -281,66 +298,6 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             tooltip: t('cesium.module.cloud.scatterG2Tip'),
         },
         {
-            id: 'atmosphereExposureDay',
-            label: t('cesium.module.cloud.atmosphereExposureDay'),
-            type: 'range',
-            min: 0.1,
-            max: 3,
-            step: 0.05,
-            value: params.atmosphereExposureDay ?? 1.0,
-            displayValue: Number(params.atmosphereExposureDay ?? 1.0).toFixed(2),
-            disabled: off,
-            tooltip: t('cesium.module.cloud.atmosphereExposureDayTip'),
-        },
-        {
-            id: 'atmosphereExposureNight',
-            label: t('cesium.module.cloud.atmosphereExposureNight'),
-            type: 'range',
-            min: 0.0,
-            max: 1.5,
-            step: 0.05,
-            value: params.atmosphereExposureNight ?? 0.1,
-            displayValue: Number(params.atmosphereExposureNight ?? 0.1).toFixed(2),
-            disabled: off,
-            tooltip: t('cesium.module.cloud.atmosphereExposureNightTip'),
-        },
-        {
-            id: 'atmosphereExposureManual',
-            label: t('cesium.module.cloud.atmosphereExposureManual'),
-            type: 'range',
-            min: 0.1,
-            max: 5,
-            step: 0.05,
-            value: params.atmosphereExposureManual ?? 1.0,
-            displayValue: Number(params.atmosphereExposureManual ?? 1.0).toFixed(2),
-            disabled: off || params.atmosphereExposureFollowTimeline !== false,
-            tooltip: t('cesium.module.cloud.atmosphereExposureManualTip'),
-        },
-        {
-            id: 'atmosphereExposureFollowTimeline',
-            label: t('cesium.module.cloud.atmosphereExposureFollowTimeline'),
-            type: 'toggle',
-            value: params.atmosphereExposureFollowTimeline !== false,
-            disabled: off,
-            tooltip: t('cesium.module.cloud.atmosphereExposureFollowTimelineTip'),
-        },
-        {
-            id: 'atmosphereStageEnabled',
-            label: t('cesium.module.cloud.atmosphereStageEnabled'),
-            type: 'toggle',
-            value: params.atmosphereStageEnabled !== false,
-            disabled: off,
-            tooltip: t('cesium.module.cloud.atmosphereStageEnabledTip'),
-        },
-        {
-            id: 'aerialStageEnabled',
-            label: t('cesium.module.cloud.aerialStageEnabled'),
-            type: 'toggle',
-            value: params.aerialStageEnabled !== false,
-            disabled: off,
-            tooltip: t('cesium.module.cloud.aerialStageEnabledTip'),
-        },
-        {
             id: 'windSpeed',
             label: t('cesium.module.cloud.windSpeed'),
             type: 'range',
@@ -369,10 +326,10 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             label: t('cesium.module.cloud.distFadeStart'),
             type: 'range',
             min: 1000,
-            max: 50000,
+            max: 100000,
             step: 500,
-            value: params.distFadeStart ?? 11000,
-            displayValue: `${Math.round((params.distFadeStart ?? 11000) / 1000)} km`,
+            value: params.distFadeStart ?? 48000,
+            displayValue: `${Math.round((params.distFadeStart ?? 48000) / 1000)} km`,
             disabled: off,
             tooltip: t('cesium.module.cloud.distFadeStartTip'),
         },
@@ -383,8 +340,8 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             min: 5000,
             max: 200000,
             step: 1000,
-            value: params.distFadeEnd ?? 51000,
-            displayValue: `${Math.round((params.distFadeEnd ?? 51000) / 1000)} km`,
+            value: params.distFadeEnd ?? 52000,
+            displayValue: `${Math.round((params.distFadeEnd ?? 52000) / 1000)} km`,
             disabled: off,
             tooltip: t('cesium.module.cloud.distFadeEndTip'),
         },
@@ -405,7 +362,7 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             label: t('cesium.module.cloud.altitudeFadeRange'),
             type: 'range',
             min: 1000,
-            max: 30000,
+            max: 100000,
             step: 500,
             value: params.altitudeFadeRange ?? 8000,
             displayValue: `${Math.round((params.altitudeFadeRange ?? 8000) / 1000)} km`,
@@ -417,7 +374,7 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             label: t('cesium.module.cloud.maxSteps'),
             type: 'range',
             min: 64,
-            max: 1000,
+            max: 512,
             step: 1,
             value: params.maxSteps ?? 500,
             displayValue: String(Math.round(params.maxSteps ?? 500)),
@@ -428,7 +385,7 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             id: 'cloudResolutionScale',
             label: t('cesium.module.cloud.cloudResolutionScale'),
             type: 'range',
-            min: 0.5,
+            min: 0.4,
             max: 1,
             step: 0.01,
             value: params.cloudResolutionScale ?? 1,
@@ -557,14 +514,6 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             tooltip: t('cesium.module.cloud.hazeEnabledTip'),
         },
         {
-            id: 'temporalEnabled',
-            label: t('cesium.module.cloud.temporalEnabled'),
-            type: 'toggle',
-            value: params.temporalEnabled === true,
-            disabled: off,
-            tooltip: t('cesium.module.cloud.temporalEnabledTip'),
-        },
-        {
             id: 'lensFlareEnabled',
             label: t('cesium.module.cloud.lensFlareEnabled'),
             type: 'toggle',
@@ -609,6 +558,22 @@ function createCloudControls(params: Record<string, any> = {}, disabled: boolean
             tooltip: t('cesium.module.cloud.haloIntensityTip'),
         },
     ];
+}
+
+/** 常用项始终可见，云层、光照与高级预算按需展开。 */
+function groupCloudControls(controls: any[]) {
+    const basic = new Set(['cloudsEnabled', 'quality', 'adaptiveQuality', 'targetFps', 'altitudeMode']);
+    const lighting = new Set(['sunIntensity', 'cloudExposure', 'skyToSunRatio', 'skyLightScale',
+        'aerialPerspectiveScale', 'magentaFixStrength', 'scatterG1', 'scatterG2']);
+    const shadows = new Set(['useShadowBuffer', 'shadowLengthEnabled', 'shadowFar', 'shadowSplitLambda',
+        'shadowFadeScale', 'hazeEnabled', 'lensFlareEnabled', 'bloomIntensity', 'ghostIntensity', 'haloIntensity']);
+    return controls.map(control => {
+        if (basic.has(control.id)) return control;
+        const groupKey = control.id.startsWith('layer') || ['windSpeed', 'evolutionSpeed'].includes(control.id)
+            ? 'groupWeather' : lighting.has(control.id) ? 'groupLighting'
+            : shadows.has(control.id) ? 'groupShadows' : 'groupAdvanced';
+        return { ...control, group: t(`cesium.module.cloud.${groupKey}`), groupExpanded: groupKey === 'groupWeather' };
+    });
 }
 
 /**

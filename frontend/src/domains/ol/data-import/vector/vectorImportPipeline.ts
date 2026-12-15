@@ -238,8 +238,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
               ? [dispatched.packet]
               : [];
 
-        const detectedCount = Number(dispatched?.summary?.detectedDatasets ?? packets.length);
-        message.info(`已识别到 ${detectedCount} 个数据集，正在同步导入...`);
+        // 导入进度与取消由导入任务管线在全局 loading 遮罩呈现（见 useImportActivity），这里不再弹 message 轻提示
 
         if (!packets.length && !dispatched.errors?.length) throw new Error('未找到可用 GIS 数据');
 

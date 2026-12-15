@@ -13,10 +13,12 @@ import { resolveAssetPaths } from "./assetPaths";
  * @param {import('./assetPaths').ResolveAssetPathsOptions} [options.assets] - 资源路径模式（local/custom）
  * @param {AtmosphereParameters} [options.atmosphereParams]
  * @param {boolean} [options.enableGui=false] - 是否创建 dat.gui（WebGIS 默认关闭）
+ * @param {AbortSignal} [options.signal] - 取消信号（取消后立即中止资源加载并抛出 AbortError）
+ * @param {(detail: any) => void} [options.onProgress] - 资源加载总体进度回调（0..1）
  * @returns {Promise<ThreeGeospatialPipeline>}
  */
 export async function createCloudAtmosphere(viewer: any, options: any = {}) {
-  const { assets: assetOptions, atmosphereParams, ...pipelineOptions } = options;
+  const { assets: assetOptions, atmosphereParams, signal, onProgress, ...pipelineOptions } = options;
 
   // 若调用方已显式传入路径字段，则不再用 resolveAssetPaths 覆盖
   const hasExplicitPaths =
@@ -33,6 +35,12 @@ export async function createCloudAtmosphere(viewer: any, options: any = {}) {
     ...pipelineOptions,
   });
 
-  await pipeline.init();
-  return pipeline;
+  try {
+    await pipeline.init({ signal, onProgress });
+    return pipeline;
+  } catch (error) {
+    // init can fail after textures, shadow passes or stages have already been created.
+    try { pipeline.destroy(); } catch { /* preserve the initialization error */ }
+    throw error;
+  }
 }

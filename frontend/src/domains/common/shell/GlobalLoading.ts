@@ -13,6 +13,12 @@ export class Instance {
     public loading: ComputedRef<boolean>;
     public legacyLoading: Ref<boolean>;
     public loadingText: Ref<string>;
+    /** 当前遮罩进度（0..1），null 表示不显示进度条 */
+    public loadingProgress: Ref<number | null>;
+    /** 当前遮罩是否提供取消按钮 */
+    public loadingCancelable: Ref<boolean>;
+    public progressPercent: ComputedRef<number>;
+    public cancelLoading: () => void;
     public t: any;
     public dotFrame: Ref<number>;
     public resolvedLoadingText: ComputedRef<string>;
@@ -22,13 +28,20 @@ export class Instance {
 
     constructor() {
         const appStore = useAppStore();
-        const { loading, loadingText } = storeToRefs(appStore);
+        const { loading, loadingText, loadingProgress, loadingCancelable } = storeToRefs(appStore);
         const { t } = useLocale();
 
         // Import tasks and startup loading have separate lifetimes: neither can close the other.
         this.loading = computed(() => loading.value || this.importActivity.activeImportTasks.value.length > 0);
         this.legacyLoading = loading;
         this.loadingText = loadingText;
+        this.loadingProgress = loadingProgress;
+        this.loadingCancelable = loadingCancelable;
+        this.progressPercent = computed(() => {
+            const value = Number(this.loadingProgress.value);
+            return Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value * 100))) : 0;
+        });
+        this.cancelLoading = () => appStore.cancelLoading();
         this.t = t;
         this.dotFrame = ref(0);
 

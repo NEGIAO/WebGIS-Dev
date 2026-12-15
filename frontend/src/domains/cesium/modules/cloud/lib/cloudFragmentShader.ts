@@ -25,6 +25,9 @@ uniform sampler2D u_turbulenceTexture;
 uniform sampler2D u_blueNoise;
 uniform float u_blueNoiseScale;
 uniform float u_jitterStrength;
+#ifndef USE_ATMOSPHERE_IRRADIANCE
+uniform vec3 sunDirection;
+#endif
 
 uniform vec3 u_cameraPosition;
 uniform vec3 u_altitudeCorrection;
@@ -109,6 +112,8 @@ uniform float u_altitudeFadeStart;
 uniform float u_altitudeFadeEnd;
 uniform float u_minSecondaryStepSize;
 uniform float u_secondaryStepScale;
+// 太阳方向积分的固定物理长度（米）。与采样数解耦，保证亮度不随画质档变化。
+uniform float u_secondaryRayDistance;
 uniform int u_multiScatteringOctaves;
 uniform float u_lowLayerDensityBoost;
 uniform vec4 u_densityProfileExpTerms;
@@ -170,13 +175,12 @@ void reconstructRay(out vec3 ro, out vec3 rd) {
 }
 
 float getSTBN() {
-  // 与 three-geospatial 一致：按帧在 3D STBN 的 z 维切片轮换
+  // 只有有效历史累积时才轮换 STBN。无累积的随机逐帧序列会直接表现为闪动颗粒。
   ivec3 size = textureSize(u_stbnTexture, 0);
-  vec3 scale = 1.0 / vec3(size);
-  return texture(
-    u_stbnTexture,
-    vec3(gl_FragCoord.xy, float(u_frame % size.z)) * scale
-  ).r;
+  ivec2 pixel = ivec2(gl_FragCoord.xy) % size.xy;
+  int slice = u_temporalEnabled > 0 ? u_frame % size.z : 0;
+  float noise = texelFetch(u_stbnTexture, ivec3(pixel, slice), 0).r;
+  return mix(0.5, noise, clamp(u_jitterStrength, 0.0, 1.0));
 }
 
 vec2 getCubeSphereUv(vec3 position) {
@@ -250,14 +254,15 @@ MediaSample sampleMedia(WeatherSample weather, vec3 position, vec2 uv, float mip
   vec3 sp = (position + evolution + turb) * u_shapeRepeat + u_shapeOffset;
   float shapeTex = texture(u_shapeTexture, fract(sp)).r;
   density = remapClamped(density, vec4(1.0 - shapeTex) * u_shapeAmounts, vec4(1.0));
-  // detailAmounts 全 0（smooth 档）时整体跳过 3D detail 纹理采样，节省最重的体积纹理带宽
-  if (any(greaterThan(u_shapeDetailAmounts, vec4(0.0))) && (mipLevel * 0.5 + (jitter - 0.5) * 0.5 < 0.5)) {
+  // 距离渐退细节，不能用随机 jitter 决定是否侵蚀密度，否则邻像素/邻帧会得到不同云形。
+  float detailWeight = 1.0 - smoothstep(0.5, 1.5, mipLevel);
+  if (any(greaterThan(u_shapeDetailAmounts, vec4(0.0))) && detailWeight > 0.001) {
     vec3 dp = (position + turb) * u_shapeDetailRepeat + u_shapeDetailOffset;
     float detail = texture(u_shapeDetailTexture, dp).r;
     vec4 modifier = mix(vec4(pow(detail, 6.0)), vec4(1.0 - detail),
         remapClamped(weather.heightFraction, vec4(0.2), vec4(0.4), vec4(0.0), vec4(1.0)));
     modifier = mix(vec4(0.0), modifier, u_shapeDetailAmounts);
-    density = remapClamped(density * 2.0, vec4(modifier * 0.5), vec4(1.0));
+    density = mix(density, remapClamped(density * 2.0, vec4(modifier * 0.5), vec4(1.0)), detailWeight);
   }
   density = saturate(density * u_densityScales * getLayerDensity(weather.heightFraction));
   float ds = density.x + density.y + density.z + density.w;
@@ -279,14 +284,13 @@ float phaseFunction(float cosTheta, float attenuation) {
              henyeyGreenstein(u_scatterG2 * attenuation, cosTheta), u_scatterMix);
 }
 
-float approximateMultipleScattering(float opticalDepth, float cosTheta) {
-  vec3 coeffs = vec3(1.0);
-  const vec3 attenuation = vec3(0.5);
+float approximateMultipleScattering(float opticalDepth, float phaseWeights[12]) {
+  float attenuation = 1.0;
   float scattering = 0.0;
   for (int i = 0; i < 12; i++) {
     if (i >= u_multiScatteringOctaves) break;
-    scattering += coeffs.x * exp(-opticalDepth * coeffs.y) * phaseFunction(cosTheta, coeffs.z);
-    coeffs *= attenuation;
+    scattering += phaseWeights[i] * exp(-opticalDepth * attenuation);
+    attenuation *= 0.5;
   }
   return scattering;
 }
@@ -294,38 +298,58 @@ float approximateMultipleScattering(float opticalDepth, float cosTheta) {
 float marchOpticalDepthToSun(vec3 rayOrigin, vec3 rayDirection, float mipLevel, float jitter, out float sunRayDist) {
   float iterCount = max(0.0, remap(mipLevel, 0.0, 1.0, float(u_maxStepsToSun) + 1.0, 1.0) - jitter);
   int ic = int(iterCount);
+  sunRayDist = 0.0;
   if (ic == 0) return 0.5;
-  float stepSize = u_minSecondaryStepSize / iterCount;
+  // ── 固定物理积分长度（关键）──
+  // 旧实现 stepSize = u_minSecondaryStepSize / iterCount，总长度 = minStep/ic * (2^ic - 1)：
+  //   ic=1 → 100m，ic=2 → 150m，ic=4 → 375m，ic=6 → 1050m。
+  // 也就是说「太阳方向采样数」这个纯画质参数同时改变了光学厚度：档位越高、
+  // 分辨率越高（mip 越低 → iterCount 越大），积到的云体越厚，exp(-od) 越小，
+  // 厚云直接塌成黑色。现在改为总长度恒定、只改变采样密度：
+  // 等比数列和 stepSize*(r^ic - 1)/(r - 1) = rayDistance，故
+  //   stepSize = rayDistance * (r - 1) / (r^ic - 1)。
+  // 亮度因此与 maxStepsToSun / mipLevel 解耦，只随天气与光照变化。
+  float rayDistance = max(u_secondaryRayDistance, 50.0);
+  float ratio = max(u_secondaryStepScale, 1.01);
+  float geometric = (pow(ratio, iterCount) - 1.0) / (ratio - 1.0);
+  float stepSize = rayDistance / max(geometric, 1e-3);
   float nextDist = stepSize * jitter;
   float od = 0.0;
-  sunRayDist = 0.0;
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 12; i++) {
     if (i >= ic) break;
     sunRayDist = nextDist;
     vec3 pos = rayDirection * nextDist + rayOrigin;
     vec2 uv = getGlobeUv(pos);
     float h = length(pos) - u_bottomRadius;
     WeatherSample ws = sampleWeather(uv, h, mipLevel);
-    MediaSample ms = sampleMedia(ws, pos, uv, mipLevel, jitter);
-    od += ms.extinction * stepSize;
+    if (any(greaterThan(ws.density, vec4(u_minDensity)))) {
+      MediaSample ms = sampleMedia(ws, pos, uv, mipLevel, jitter);
+      od += ms.extinction * stepSize;
+      // 对直射光已不透明时继续太阳采样不会产生可见贡献。
+      if (od > 12.0) break;
+    }
     nextDist += stepSize;
-    stepSize *= u_secondaryStepScale;
+    stepSize *= ratio;
   }
   return od;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// 【天空/地面分割核心逻辑】以下函数负责判断射线是否击中地面，并据此分割
-//  近地面采样区间与天空采样区间，是体积云"地面不穿模、天际线正确"的关键。
-//  修改时请确保理解三个相机高度区间（u_minHeight / u_maxHeight / 云顶以上）。
+// 【层球面求交】只保留几何求交工具，供空区间跳步（nextCloudBoundary）使用。
+//
+// V3.7.38：删除「天空/地面分割」整套椭球判据（rayIntersectsGround / getIntersections /
+// getRayNearFar / getShadowRayNearFar / getHazeRayNearFar）。理由与新增架构一致：
+//   绘制顺序 = 天空 → 地面（带地形）→ 体积云，云恒为最上层的 α 合成；
+//   因此云**不需要**判断自己在地平线之上还是之下——射线能否碰到云只由「沿射线是否
+//   穿过云层高度区间」决定（inEmptySpace / nextCloudBoundary 已能给出答案与跳步），
+//   射线在哪里被地形挡住只由深度缓冲决定（tMax = min(sceneDepth, maxRayDistance)）。
+// 旧判据的三个副作用：
+//   ① rayIntersectsGround 以理想 bottom 球为准，翻转位置是椭球切点 → 屏幕上一条
+//      与真实山脊无关的水平接缝（用户报告的「一道线」）；
+//   ② 相机低于云底时地面分支返回 nearFar=(-1)（整条射线不画云），于是体积云被
+//      地平线切成「上/下两半」，下半截直接消失，露出后面的暖色天空（发黄）；
+//   ③ 相机高度分档（< 云底 / 层内 / 云顶上方）各有不同 near 起点，交界处再产生接缝。
 // ══════════════════════════════════════════════════════════════════════════════
-
-// ── 【1. 地面相交判断】射线是否指向地面 ──
-bool rayIntersectsGround(vec3 camPos, vec3 rd) {
-  float r = length(camPos);
-  float mu = dot(camPos, rd) / r;
-  return mu < 0.0 && r * r * (mu * mu - 1.0) + u_bottomRadius * u_bottomRadius >= 0.0;
-}
 
 void raySphereIntersections(vec3 origin, vec3 direction, vec4 radius, out vec4 i1, out vec4 i2) {
   float b = 2.0 * dot(direction, origin);
@@ -335,84 +359,6 @@ void raySphereIntersections(vec3 origin, vec3 direction, vec4 radius, out vec4 i
   vec4 Q = sqrt(max(vec4(0.0), disc));
   i1 = mix((-b - Q) * 0.5, vec4(-1.0), mask);
   i2 = mix((-b + Q) * 0.5, vec4(-1.0), mask);
-}
-
-// ── 【2. 求交汇总】地面标志 + 四层球面交点（地面/云底/云顶/阴影顶） ──
-void getIntersections(vec3 camPos, vec3 rd, out bool ground, out vec4 first, out vec4 second) {
-  ground = rayIntersectsGround(camPos, rd);
-  vec4 radii = u_bottomRadius + vec4(0.0, u_minHeight, u_maxHeight, u_shadowTopHeight);
-  raySphereIntersections(camPos, rd, radii, first, second);
-}
-
-// ── 【3. 主射线区间分割】根据相机高度 + 地面标志，输出近地面/天空采样区间 ──
-//   相机高度 < u_minHeight（云层下方）：
-//     - 指向地面 → 无效区间（不采样云）
-//     - 指向天空 → 从云底到云顶采样
-//   相机高度在云层内（u_minHeight ~ u_maxHeight）：
-//     - 指向地面 → 从近裁面到云底（只采样相机前薄层）
-//     - 指向天空 → 从近裁面到最大射线距离
-//   相机高度 > u_maxHeight（云顶上方）：
-//     - 从进入云顶球面到离开云顶球面（避免耗尽步数穿越空旷空间）
-vec2 getRayNearFar(bool ground, vec4 first, vec4 second) {
-  vec2 nearFar = vec2(-1.0);
-  if (u_cameraHeight < u_minHeight) {
-     if (ground) {
-        nearFar = vec2(-1.0);
-    } else {
-        nearFar = vec2(second.y, second.z);
-        nearFar.y = min(nearFar.y, u_maxRayDistance);
-    }
-  } else if (u_cameraHeight < u_maxHeight) {
-      if (ground) {
-          // 地面相交时，采样从相机近裁面到云层下边界
-          nearFar = vec2(u_cameraNear, first.y);
-          if (nearFar.y <= nearFar.x) nearFar = vec2(-1.0);
-      } else {
-          float farExit = max(max(first.y, second.y), max(first.z, second.z));
-          if (farExit <= 0.0) {
-          // 无有效远边界时，强制采样到最大射线距离
-          farExit = u_maxRayDistance;
-          }
-          farExit = min(farExit, u_maxRayDistance);
-          farExit = max(farExit, u_cameraNear + u_minStepSize * 0.5);
-          nearFar = vec2(u_cameraNear, farExit);
-      }
-  } else {
-      // 相机在云层上方：near 取射线进入云顶球面的距离（first.z），
-      // 避免从相机近裁面出发耗尽步数穿越空旷空间导致云层突然消失
-      float nearEntry = max(first.z, u_cameraNear);
-      float farExit = max(max(first.y, second.y), second.z);
-      if (farExit > nearEntry) {
-          farExit = min(farExit, nearEntry + u_maxRayDistance);
-          nearFar = vec2(nearEntry, farExit);
-      }
-  }
-  return nearFar;
-}
-
-// ── 【4. 阴影射线区间分割】同理基于地面标志分割阴影采样区间 ──
-vec2 getShadowRayNearFar(bool ground, vec4 first, vec4 second) {
-  vec2 nf;
-  if (u_cameraHeight < u_shadowTopHeight) {
-    nf = ground ? vec2(u_cameraNear, first.x) : vec2(u_cameraNear, second.w);
-  } else {
-    nf = vec2(first.w, second.w);
-    if (ground) nf.y = first.x;
-  }
-  nf.y = min(nf.y, u_maxShadowLengthRayDistance);
-  return nf;
-}
-
-// ── 【5. 霾射线区间分割】同理基于地面标志分割霾/雾采样区间 ──
-vec2 getHazeRayNearFar(bool ground, vec4 first, vec4 second) {
-  vec2 nf;
-  if (u_cameraHeight < u_maxHeight) {
-    nf = ground ? vec2(u_cameraNear, first.x) : vec2(u_cameraNear, second.z);
-  } else {
-    nf = vec2(u_cameraNear, second.z);
-    if (ground) nf.y = first.x;
-  }
-  return nf;
 }
 
 // ── BSM sampling ──
@@ -527,7 +473,11 @@ void applyAerialPerspective(vec3 camPos, vec3 frontPos, float dist, float shadow
   float sunVis = smoothstep(-0.02, 0.05, dot(normalize(camPos), sunDirection));
   vec3 fakeHorizonColor = vec3(0.5, 0.6, 0.8) * 0.2 * sunVis;
   inscatter = mix(inscatter, inscatter * 0.4 + fakeHorizonColor, horizonBias);
-  color.rgb = color.rgb * transmittance + inscatter * color.a * u_aerialPerspectiveScale;
+  // 透射率必须与 inscatter 用同一强度缩放：只缩放 inscatter 时，40~65 km 路径的 Rayleigh 透射率
+  // （约 0.84 / 0.67 / 0.38）仍会把远处白云染成奶油黄；scale=0 时严格等于原色。
+  float aerialStrength = saturate(u_aerialPerspectiveScale);
+  vec3 aerialTransmittance = mix(vec3(1.0), transmittance, aerialStrength);
+  color.rgb = color.rgb * aerialTransmittance + inscatter * color.a * aerialStrength;
 }
 #else
 void applyAerialPerspective(vec3 camPos, vec3 frontPos, float dist, float shadowLen, inout vec4 color) {
@@ -576,13 +526,47 @@ vec4 approximateHaze(vec3 ro, vec3 rd, float maxDist, float cosTheta, float shad
 }
 
 // ── Main raymarch ──
-vec4 marchClouds(vec3 rayOrigin, vec3 rd, vec2 rayNearFar, float cosTheta, float jitter, float rayStartTexels, out float frontDepth) {
-  float maxDist = min(rayNearFar.y - rayNearFar.x, u_maxRayDistance);
+float nextCloudBoundary(vec3 position, vec3 rd) {
+  vec4 lowerFirst, lowerSecond, upperFirst, upperSecond;
+  raySphereIntersections(position, rd, u_bottomRadius + u_minLayerHeights, lowerFirst, lowerSecond);
+  raySphereIntersections(position, rd, u_bottomRadius + u_maxLayerHeights, upperFirst, upperSecond);
+  // 未与任何云层球壳相交时返回哨兵值，让调用方直接结束射线（不能再用 maxRayDistance 充当默认值：
+  // 它现在表示「进入云层后的采样预算」，相机到云层入口的距离可以远大于它）。
+  float boundary = 1.0e9;
+  for (int layer = 0; layer < 4; layer++) {
+    if (u_coverages[layer] <= 0.0 || u_maxLayerHeights[layer] <= u_minLayerHeights[layer]) continue;
+    if (lowerFirst[layer] > 1.0) boundary = min(boundary, lowerFirst[layer]);
+    if (lowerSecond[layer] > 1.0) boundary = min(boundary, lowerSecond[layer]);
+    if (upperFirst[layer] > 1.0) boundary = min(boundary, upperFirst[layer]);
+    if (upperSecond[layer] > 1.0) boundary = min(boundary, upperSecond[layer]);
+  }
+  return boundary;
+}
+
+vec4 marchClouds(vec3 rayOrigin, vec3 rd, vec2 rayNearFar, float cosTheta, float jitter, float rayStartTexels, out float frontDepth, out float cloudEntry) {
+  // sceneLimit 是场景深度（或天空远界），用于允许射线先「空跳」到远处的云层入口。
+  // 真正的采样预算 u_maxRayDistance 从云层入口起算：相机高于云层时，近地平线云层的入口
+  // 距离可达 100~200 km，若从相机处一刀切，地平线附近会留下整段无云带。
+  float sceneLimit = max(rayNearFar.y - rayNearFar.x, 0.0);
+  float maxDist = sceneLimit;
+  float marchStart = 0.0;
+  bool enteredCloud = false;
+  cloudEntry = 0.0;
   vec3 radInt = vec3(0.0);
   float transInt = 1.0, wdSum = 0.0, tSum = 0.0;
   float perspDist = min(rayNearFar.x, 3000.0);
   float stepSize = u_minStepSize + (u_perspectiveStepScale - 1.0) * perspDist;
-  float rayDist = stepSize * jitter * 2.0;
+  float rayDist = 0.0;
+  // 相函数只依赖观察/太阳夹角与散射阶数，每条射线预计算一次，避免每个有云步重复 pow。
+  float phaseWeights[12];
+  float phaseAttenuation = 1.0;
+  for (int octave = 0; octave < 12; octave++) {
+    phaseWeights[octave] = 0.0;
+    if (octave < u_multiScatteringOctaves) {
+      phaseWeights[octave] = phaseAttenuation * phaseFunction(cosTheta, phaseAttenuation);
+    }
+    phaseAttenuation *= 0.5;
+  }
   #ifdef USE_ATMOSPHERE_IRRADIANCE
   float refRadius = u_bottomRadius;
   #else
@@ -594,15 +578,57 @@ vec4 marchClouds(vec3 rayOrigin, vec3 rd, vec2 rayNearFar, float cosTheta, float
 
   for (int i = 0; i < 512; i++) {
     if (float(i) >= u_maxSteps) break;
-    if (rayDist > maxDist) break;
+    if (rayDist >= maxDist) break;
     if (transInt <= u_minTransmittance) break;
-    vec3 position = rayOrigin + rd * rayDist;
+    // 步数可达性地板：几何增长步长在 maxSteps 内最坏只能走约 19~32 km，
+    // 远小于云层内采样预算与 distFade 区间；步数耗尽即硬截断 → 远处云整段消失，
+    // 并在「刚好够不着」的距离上留下一条水平硬边。远区按「剩余距离 / 剩余步数」给步长下限，
+    // 保证循环结束时必能走到 maxDist，让淡出与距离截断在同一点收敛；近区权重为 0，采样质量不变。
+    float stepsLeft = max(u_maxSteps - float(i), 1.0);
+    float nearZone = min(u_maxRayDistance * 0.15, 10000.0);
+    float localDist = max(rayDist - marchStart, 0.0);
+    float stepFloor = max(maxDist - rayDist, 0.0) / stepsLeft
+      * smoothstep(nearZone * 0.6, nearZone, localDist);
+    // 采样点位于当前积分段内，积分长度也钳位到场景深度，避免最后一步穿过山体。
+    float segmentLength = min(max(stepSize, stepFloor), maxDist - rayDist);
+    float sampleDistance = rayDist + segmentLength * jitter;
+    vec3 position = rayOrigin + rd * sampleDistance;
     float height = length(position) - refRadius;
-    float mipLevel = log2(max(1.0, rayStartTexels + rayDist * 1e-5));
-    if (inEmptySpace(height)) { stepSize *= u_perspectiveStepScale; rayDist += mix(stepSize, u_maxStepSize, min(1.0, mipLevel)); continue; }
+    // 远处质量可以低：mip 随相机距离增大，近地平线云层自动用更粗的天气/细节纹理（模糊但连续）。
+    float mipLevel = log2(max(1.0, rayStartTexels + rayDist * 3.0e-5));
+    // 完全在云层下方（或上方）的采样点：直接跳到下一个球壳边界。
+    // 这取代了旧实现「低于云层且射线指向地面 → 整条射线无效」的椭球分类：
+    // 判据只看当前采样点高度，与地平线无关，所以不会再沿椭球切点切出一条接缝。
+    if (height < u_minHeight - 1.0 || height > u_maxHeight + 1.0 || inEmptySpace(height)) {
+      float boundary = nextCloudBoundary(position, rd);
+      if (boundary > 1.0e8) break;
+      float nextDist = sampleDistance + boundary + 1.0;
+      if (nextDist >= maxDist) break;
+      rayDist = nextDist;
+      if (!enteredCloud) {
+        enteredCloud = true;
+        marchStart = rayDist;
+        cloudEntry = rayDist;
+        maxDist = min(sceneLimit, marchStart + u_maxRayDistance);
+      }
+      // 远处云按距离放粗步长（近大远小：地平线附近只保留低质量模糊云层，同时控制采样成本）
+      stepSize = max(u_minStepSize, rayDist * 0.002);
+      continue;
+    }
+    if (!enteredCloud) {
+      enteredCloud = true;
+      marchStart = rayDist;
+      cloudEntry = rayDist;
+      maxDist = min(sceneLimit, marchStart + u_maxRayDistance);
+    }
     vec2 uv = getGlobeUv(position);
     WeatherSample weather = sampleWeather(uv, height, mipLevel);
-    if (!any(greaterThan(weather.density, vec4(u_minDensity)))) { stepSize *= u_perspectiveStepScale; rayDist += mix(stepSize, u_maxStepSize, min(1.0, mipLevel)); continue; }
+    if (!any(greaterThan(weather.density, vec4(u_minDensity)))) {
+      // 天气纹理空区可加速，但限制跳距，避免跳过下一朵云的整个边缘。
+      rayDist += max(min(u_maxStepSize, stepSize * 2.0), stepFloor);
+      stepSize = min(stepSize * u_perspectiveStepScale, u_maxStepSize);
+      continue;
+    }
     weather.density.xy *= u_lowLayerDensityBoost;
     MediaSample media = sampleMedia(weather, position, uv, mipLevel, jitter);
     if (media.extinction > u_minExtinction) {
@@ -623,20 +649,21 @@ vec4 marchClouds(vec3 rayOrigin, vec3 rd, vec2 rayNearFar, float cosTheta, float
       // BSM 只用于地面云影与丁达尔/空气透视辅助，不再叠加到体积云体本身。
       // 直接把地面 shadow atlas 采样到云体会在镜头移动时看起来像“阴影贴图贴到了云上”。
       // 云体自阴影仍由 marchOpticalDepthToSun(position, sunDirection, ...) 沿太阳方向实时积分负责。
-      vec3 radiance = sunColor * approximateMultipleScattering(opticalDepth, cosTheta);
+      vec3 radiance = sunColor * approximateMultipleScattering(opticalDepth, phaseWeights);
       radiance += skyColor * RECIPROCAL_PI4 * skyGradient * u_skyLightScale;
       // 环境光地板：模拟地面反射 + 深层多次散射，防止云底纯黑（现实中云底为浅灰）
       radiance += skyColor * RECIPROCAL_PI4 * 0.2 * u_skyLightScale;
       radiance *= media.scattering * (1.0 - u_powderScale * exp(-media.extinction * u_powderExponent));
-      float transmittance = exp(-media.extinction * stepSize);
+      float transmittance = exp(-media.extinction * segmentLength);
       vec3 scatInt = (radiance - radiance * transmittance) / max(media.extinction, 1e-7);
       radInt += transInt * scatInt;
+      float contribution = transInt * (1.0 - transmittance);
+      wdSum += sampleDistance * contribution;
+      tSum += contribution;
       transInt *= transmittance;
-      wdSum += rayDist * transInt;
-      tSum += transInt;
     }
-    stepSize *= u_perspectiveStepScale;
-    rayDist += stepSize;
+    rayDist += segmentLength;
+    stepSize = min(stepSize * u_perspectiveStepScale, u_maxStepSize);
   }
   frontDepth = tSum > 0.0 ? wdSum / tSum : -1.0;
   float alpha = saturate(remapClamped(transInt, 1.0, u_minTransmittance));
@@ -652,18 +679,14 @@ void main() {
   vec3 sunDirection = czm_sunDirectionWC;
   #endif
   float jitter = getSTBN();
-  bool ground; vec4 first, second;
-  getIntersections(ro, rd, ground, first, second);
-  vec2 rayNearFar = getRayNearFar(ground, first, second);
-  vec2 shadowNF = vec2(-1.0), hazeNF = vec2(-1.0);
-  if (u_shadowLengthEnabled == 1) shadowNF = getShadowRayNearFar(ground, first, second);
-  if (u_hazeEnabled == 1) hazeNF = getHazeRayNearFar(ground, first, second);
 
   // depthTestAgainstTerrain 只影响 Globe/贴地物体与地形网格的深度关系，不能替后处理修正「沿像素射线」的距离。
   // 此处必须用 inverseView 还原命中点，再沿 rd 求距离；用 -viewZ/dot(rd, forward) 在离轴像素上会偏大 → 云压在地形前。
   float rayDistToScene = 0.0;
   if (depth < 1.0 - 1e-7) {
-    vec4 eyePos = czm_windowToEyeCoordinates(vec4(gl_FragCoord.xy, depth, 1.0));
+    // depthTexture 是全分辨率；gl_FragCoord 却属于低分辨率 raymarch viewport。
+    // 直接从归一化 UV 反投影，两个分辨率下都指向同一条场景射线。
+    vec4 eyePos = czm_inverseProjection * vec4(v_textureCoordinates * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     if (abs(eyePos.w) > 1e-6) {
       eyePos /= eyePos.w;
       if (eyePos.z < 0.0) {
@@ -673,20 +696,22 @@ void main() {
       }
     }
   }
-  float tMax = rayNearFar.y;
-  // ── 【6. 深度钳位（天空/地面分割最终守卫）】 ──
-  // 原逻辑：低于云层且 !ground 时跳过深度钳位 —— 平视/看山体时 ground 常为 false，会整屏不钳位 → 云盖住地形。
-  // 修复：仅当该像素无场景深度（天空）时才允许跳过；有地形/几何时必须用 rayDistToScene 截断射线。
-  // 即：地面标志 + 无地形深度 → 看天空，跳过钳位；否则用地形距离截断，防止云穿模覆盖地表。
-  const float DEPTH_SKY = 1.0 - 1e-7;
-  bool skipDepthClamp =
-    (depth >= DEPTH_SKY) && (u_cameraHeight < u_minHeight) && (!ground);
-  if (rayDistToScene > 0.0 && !skipDepthClamp) {
-    tMax = min(tMax, rayDistToScene);
-    if (u_shadowLengthEnabled == 1 && shadowNF.y > 0.0) shadowNF.y = min(shadowNF.y, rayDistToScene);
-    if (u_hazeEnabled == 1 && hazeNF.y > 0.0) hazeNF.y = min(hazeNF.y, rayDistToScene);
-  }
-  if (rayNearFar.x >= tMax) {
+
+  // ── 【射线区间 = 纯深度驱动 + 云层入口预算】 ──
+  // 绘制顺序：天空 → 地面（含地形）→ 体积云（最后 α 合成）。云既然画在最上层，
+  // 就不需要任何「地平线之上/之下」的分类：射线一律从相机出发，远界取场景深度
+  // （天空取足够大的远界），由 marchClouds 通过球壳求交直接跳到云层入口。
+  // 旧实现的椭球判据会在切点处翻转（屏幕水平接缝），并把地平线以下的云整段判成
+  // 「地面分支 → 无效区间」，使云被地平线切成上下两半（下半截消失、透出暖天空发黄）。
+  // 注意：u_maxRayDistance 只限制进入云层后的采样预算，不能限制相机到云层入口的距离，
+  // 否则相机高于云层时近地平线的云层入口（可达 100~200 km）会被整段裁掉。
+  float tMax = rayDistToScene > 0.0 ? rayDistToScene : 1.0e7;
+  vec2 rayNearFar = vec2(0.0, tMax);
+  vec2 shadowNF = vec2(-1.0), hazeNF = vec2(-1.0);
+  if (u_shadowLengthEnabled == 1) shadowNF = vec2(0.0, min(u_maxShadowLengthRayDistance, tMax));
+  if (u_hazeEnabled == 1) hazeNF = vec2(0.0, tMax);
+
+  if (tMax <= 0.0) {
 #ifdef SPLIT_CLOUD_OUTPUT
     // 拆分模式：无云像素输出全透明，由全分辨率合成 stage 保留场景原色
     out_FragColor = vec4(0.0);
@@ -697,18 +722,24 @@ void main() {
   }
 
   float frontDepth;
+  float cloudEntry;
   float cosTheta = dot(rd, sunDirection);
   vec2 globeUv = getGlobeUv(ro + rd * rayNearFar.x);
   float mipLevel = getMipLevel(globeUv * u_weatherRepeat) * u_mipLevelScale;
   mipLevel = mix(0.0, mipLevel, min(1.0, 0.2 * u_cameraHeight / max(u_maxHeight, 1.0)));
-  vec4 cloudColor = marchClouds(ro + rd * rayNearFar.x, rd, vec2(rayNearFar.x, tMax), cosTheta, jitter, pow(2.0, mipLevel), frontDepth);
+  vec4 cloudColor = marchClouds(ro + rd * rayNearFar.x, rd, vec2(rayNearFar.x, tMax), cosTheta, jitter, pow(2.0, mipLevel), frontDepth, cloudEntry);
 
-  // 远处云透明度距离衰减：用"相机到云层入口距离"（rayNearFar.x）衰减 alpha，
-  // 而非云内穿行距离。天顶云入口近不衰减，天际线云入口远衰减——只压远处透明度，不影响各层密度。
-  // 这解决斜射时云层路径长导致 alpha 堆积的问题，且不误伤高空稀疏层（层2 近处不衰减）。
-  float entryFade = 1.0 - smoothstep(u_distFadeStart, u_distFadeEnd, rayNearFar.x);
-  cloudColor.a *= entryFade;
-  cloudColor.rgb *= entryFade;
+  // 远处淡出：度量改为「相机到云体前表面的真实距离」再减去云层入口距离（即云内深度），
+  // 不再用绝对相机距离——否则相机高于云层时，近地平线的云虽然就在地平线附近，但入口距离
+  // 超过淡出窗口会被整体抹掉，形成一圈无云带。云内深度与 maxRayDistance 预算同量级，
+  // 既保留「淡出与截断同点收敛」避免硬边，又不裁掉远处（低质量/模糊）的云。
+  float rayFrontT = rayNearFar.x + max(frontDepth, 0.0);
+  float cloudPathDepth = max(rayFrontT - cloudEntry, 0.0);
+  float fadeEnd = min(u_distFadeEnd, u_maxRayDistance);
+  float fadeStart = min(u_distFadeStart, fadeEnd);
+  float distFade = 1.0 - smoothstep(fadeStart, max(fadeEnd, fadeStart + 1.0), cloudPathDepth);
+  cloudColor.a *= distFade;
+  cloudColor.rgb *= distFade;
 
   // 相机高度渐变淡出：升过云顶后线性衰减，避免硬切消失
   float altitudeFade = 1.0 - smoothstep(u_altitudeFadeStart, u_altitudeFadeEnd, u_cameraHeight);
@@ -717,17 +748,20 @@ void main() {
 
   float shadowLen = 0.0;
   bool hitClouds = frontDepth > 0.0 && cloudColor.a > max(u_edgeAlphaCutoff, 0.02);
-  float rayFrontT = rayNearFar.x + frontDepth;
 
   if (hitClouds) {
     if (u_shadowLengthEnabled == 1 && all(greaterThanEqual(shadowNF, vec2(0.0)))) {
       shadowNF.y = mix(shadowNF.y, min(rayFrontT, shadowNF.y), cloudColor.a);
       shadowLen = marchShadowLength(ro + rd * shadowNF.x, rd, shadowNF, jitter);
     }
-    if (u_hazeEnabled == 1 && all(greaterThanEqual(hazeNF, vec2(0.0))))
+    // 空中透视只在启用薄霾（u_hazeEnabled==1）时生效。
+    // 旧代码此处缺花括号：applyAerialPerspective 落在 if 之外、对所有命中云的像素无条件执行，
+    // 40~65 km 路径的 Rayleigh 透射率（约 0.84 / 0.67 / 0.38）把远处白云染成奶油黄。
+    if (u_hazeEnabled == 1 && all(greaterThanEqual(hazeNF, vec2(0.0)))) {
       hazeNF.y = mix(hazeNF.y, min(rayFrontT, hazeNF.y), cloudColor.a);
       applyAerialPerspective(ro, ro + rd * rayFrontT, rayFrontT, shadowLen, cloudColor);
-    } else if (u_shadowLengthEnabled == 1 && all(greaterThanEqual(shadowNF, vec2(0.0)))) {
+    }
+  } else if (u_shadowLengthEnabled == 1 && all(greaterThanEqual(shadowNF, vec2(0.0)))) {
     shadowLen = marchShadowLength(ro + rd * shadowNF.x, rd, shadowNF, jitter);
   }
 
@@ -746,6 +780,9 @@ void main() {
   hitClouds = hitClouds && (cloudColor.a > max(u_edgeAlphaCutoff, 0.02));
 
   // 边缘稳噪：低 alpha 处直接除以 alpha 会把随机误差放大成亮点/闪点
+  // 平滑压低薄边缘，避免硬 alpha 截断产生一圈孤立亮点。
+  float edgeFade = smoothstep(0.0, max(u_edgeAlphaCutoff, 0.015), cloudColor.a);
+  cloudColor *= edgeFade;
   float edgeSafeAlpha = max(cloudColor.a, 0.08);
   vec3 cloudActual = cloudColor.rgb / edgeSafeAlpha;
   cloudActual = ACESFilmic(cloudActual * u_cloudExposure);

@@ -4,6 +4,7 @@
  */
 
 import { PRECOMPUTE_CONSTANTS } from './AtmosphereParameters';
+import { fetchArrayBufferWithProgress, type AssetLoadOptions } from '../assetFetch';
 
 const C = PRECOMPUTE_CONSTANTS;
 
@@ -32,29 +33,23 @@ function decodeFloat16ToFloat32(buffer: any) {
   return out;
 }
 
-function fetchArrayBuffer(url: any) {
-  return fetch(url).then((r) => {
-    if (!r.ok) throw new Error(`Failed to load ${url}: ${r.status}`);
-    return r.arrayBuffer();
-  });
-}
-
 /**
  * 从 baseUrl 加载 transmittance.bin、irradiance.bin、scattering.bin，并创建 Cesium 纹理。
  * @param {string} baseUrl - 资源目录 URL，末尾可有或无 /
  * @param {object} context - Cesium.Context（如 viewer.scene.context）
  * @param {object} Cesium - 全局 Cesium 命名空间
+ * @param {AssetLoadOptions} options - 进度 / 取消选项（可选）
  * @returns {Promise<{ transmittanceTexture: Cesium.Texture, irradianceTexture: Cesium.Texture, scatteringTexture: Cesium.Texture3D }>}
  */
-export async function loadPrecomputedTextures(baseUrl: any, context: any, Cesium: any) {
+export async function loadPrecomputedTextures(baseUrl: any, context: any, Cesium: any, options: AssetLoadOptions = {}) {
   const base = baseUrl.replace(/\/?$/, '/');
 
   const [transBuf, irrBuf, scatterBuf, singleMieScatterBuf, higherOrderScatterBuf] = await Promise.all([
-    fetchArrayBuffer(base + 'transmittance.bin'),
-    fetchArrayBuffer(base + 'irradiance.bin'),
-    fetchArrayBuffer(base + 'scattering.bin'),
-    fetchArrayBuffer(base + 'single_mie_scattering.bin'),
-    fetchArrayBuffer(base + 'higher_order_scattering.bin'),
+    fetchArrayBufferWithProgress(base + 'transmittance.bin', options),
+    fetchArrayBufferWithProgress(base + 'irradiance.bin', options),
+    fetchArrayBufferWithProgress(base + 'scattering.bin', options),
+    fetchArrayBufferWithProgress(base + 'single_mie_scattering.bin', options),
+    fetchArrayBufferWithProgress(base + 'higher_order_scattering.bin', options),
   ]);
 
   const tw = C.TRANSMITTANCE_TEXTURE_WIDTH;
@@ -75,91 +70,102 @@ export async function loadPrecomputedTextures(baseUrl: any, context: any, Cesium
   const scatterF32 = decodeFloat16ToFloat32(scatterBuf);
   const singleMieScatterF32 = decodeFloat16ToFloat32(singleMieScatterBuf);
   const higherOrderScatterF32 = decodeFloat16ToFloat32(higherOrderScatterBuf);
-  const transTex = new Cesium.Texture({
-    context,
-    width: tw,
-    height: th,
-    pixelFormat: Cesium.PixelFormat.RGBA,
-    pixelDatatype: Cesium.PixelDatatype.FLOAT,
-    source: { arrayBufferView: transF32, width: tw, height: th },
-    sampler: new Cesium.Sampler({
-      minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
-      magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
-      wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
-      wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
-    }),
-  });
+  // Publish the LUT only when every GPU allocation succeeds. If a later allocation fails,
+  // the caller has not received these textures yet and its destroy() cannot release them.
+  const allocated: Array<{ destroy?: () => void }> = [];
+  const own = <T extends { destroy?: () => void }>(texture: T): T => { allocated.push(texture); return texture; };
+  try {
+    const transTex = own(new Cesium.Texture({
+      context,
+      width: tw,
+      height: th,
+      pixelFormat: Cesium.PixelFormat.RGBA,
+      pixelDatatype: Cesium.PixelDatatype.FLOAT,
+      source: { arrayBufferView: transF32, width: tw, height: th },
+      sampler: new Cesium.Sampler({
+        minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
+        magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
+        wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
+        wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
+      }),
+    }));
 
-  const irrTex = new Cesium.Texture({
-    context,
-    width: iw,
-    height: ih,
-    pixelFormat: Cesium.PixelFormat.RGBA,
-    pixelDatatype: Cesium.PixelDatatype.FLOAT,
-    source: { arrayBufferView: irrF32, width: iw, height: ih },
-    sampler: new Cesium.Sampler({
-      minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
-      magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
-      wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
-      wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
-    }),
-  });
+    const irrTex = own(new Cesium.Texture({
+      context,
+      width: iw,
+      height: ih,
+      pixelFormat: Cesium.PixelFormat.RGBA,
+      pixelDatatype: Cesium.PixelDatatype.FLOAT,
+      source: { arrayBufferView: irrF32, width: iw, height: ih },
+      sampler: new Cesium.Sampler({
+        minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
+        magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
+        wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
+        wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
+      }),
+    }));
 
-  const scatterTex = new Cesium.Texture3D({
-    context,
-    width: sw,
-    height: sh,
-    depth: sd,
-    pixelFormat: Cesium.PixelFormat.RGBA,
-    pixelDatatype: Cesium.PixelDatatype.FLOAT,
-    source: { arrayBufferView: scatterF32 },
-    sampler: new Cesium.Sampler({
-      minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
-      magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
-      wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
-      wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
-      wrapR: Cesium.TextureWrap.CLAMP_TO_EDGE,
-    }),
-  });
-  const singleMieScatterTex = new Cesium.Texture3D({
-    context,
-    width: sms,
-    height: smh,
-    depth: smd,
-    pixelFormat: Cesium.PixelFormat.RGBA,
-    pixelDatatype: Cesium.PixelDatatype.FLOAT,
-    source: { arrayBufferView: singleMieScatterF32 },
-    sampler: new Cesium.Sampler({
-      minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
-      magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
-      wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
-      wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
-      wrapR: Cesium.TextureWrap.CLAMP_TO_EDGE,
-    }),
-  })
-  const higherOrderScatterTex = new Cesium.Texture3D({
-    context,
-    width: hos,
-    height: hosh,
-    depth: hosd,
-    pixelFormat: Cesium.PixelFormat.RGBA,
-    pixelDatatype: Cesium.PixelDatatype.FLOAT,
-    source: { arrayBufferView: higherOrderScatterF32 },
-    sampler: new Cesium.Sampler({
-      minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
-      magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
-      wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
-      wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
-      wrapR: Cesium.TextureWrap.CLAMP_TO_EDGE,
-    }),
-  })
-  return {
-    transmittanceTexture: transTex,
-    irradianceTexture: irrTex,
-    scatteringTexture: scatterTex,
-    singleMieScatteringTexture: singleMieScatterTex,
-    higherOrderScatteringTexture: higherOrderScatterTex,
-  };
+    const scatterTex = own(new Cesium.Texture3D({
+      context,
+      width: sw,
+      height: sh,
+      depth: sd,
+      pixelFormat: Cesium.PixelFormat.RGBA,
+      pixelDatatype: Cesium.PixelDatatype.FLOAT,
+      source: { arrayBufferView: scatterF32 },
+      sampler: new Cesium.Sampler({
+        minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
+        magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
+        wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
+        wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
+        wrapR: Cesium.TextureWrap.CLAMP_TO_EDGE,
+      }),
+    }));
+    const singleMieScatterTex = own(new Cesium.Texture3D({
+      context,
+      width: sms,
+      height: smh,
+      depth: smd,
+      pixelFormat: Cesium.PixelFormat.RGBA,
+      pixelDatatype: Cesium.PixelDatatype.FLOAT,
+      source: { arrayBufferView: singleMieScatterF32 },
+      sampler: new Cesium.Sampler({
+        minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
+        magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
+        wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
+        wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
+        wrapR: Cesium.TextureWrap.CLAMP_TO_EDGE,
+      }),
+    }));
+    const higherOrderScatterTex = own(new Cesium.Texture3D({
+      context,
+      width: hos,
+      height: hosh,
+      depth: hosd,
+      pixelFormat: Cesium.PixelFormat.RGBA,
+      pixelDatatype: Cesium.PixelDatatype.FLOAT,
+      source: { arrayBufferView: higherOrderScatterF32 },
+      sampler: new Cesium.Sampler({
+        minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
+        magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
+        wrapS: Cesium.TextureWrap.CLAMP_TO_EDGE,
+        wrapT: Cesium.TextureWrap.CLAMP_TO_EDGE,
+        wrapR: Cesium.TextureWrap.CLAMP_TO_EDGE,
+      }),
+    }));
+    return {
+      transmittanceTexture: transTex,
+      irradianceTexture: irrTex,
+      scatteringTexture: scatterTex,
+      singleMieScatteringTexture: singleMieScatterTex,
+      higherOrderScatteringTexture: higherOrderScatterTex,
+    };
+  } catch (error) {
+    for (const texture of allocated) {
+      try { texture.destroy?.(); } catch { /* preserve the allocation error */ }
+    }
+    throw error;
+  }
 }
 
 /** three-geospatial 官方预计算资源 CDN（可选使用） */

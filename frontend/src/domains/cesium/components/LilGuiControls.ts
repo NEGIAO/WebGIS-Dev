@@ -39,6 +39,7 @@ export class Instance {
 	private gui: any = null;
 	private currentSignature = '';
 	private renderQueued = false;
+	private folderStates = new Map<string, boolean>();
 
 	constructor(
 		private props: LilGuiControlsProps,
@@ -113,13 +114,24 @@ export class Instance {
 		container.replaceChildren(this.gui.domElement);
 		this.currentSignature = signature;
 
+		const folders = new Map<string, any>();
 		for (const control of this.props.controls || []) {
-			const controller = this.createController(control);
+			let parent = this.gui;
+			if (control.group) {
+				if (!folders.has(control.group)) {
+					const folder = this.gui.addFolder(control.group);
+					folder.open(this.folderStates.get(control.group) ?? control.groupExpanded === true);
+					folder.onOpenClose((gui: any) => this.folderStates.set(control.group, !gui._closed));
+					folders.set(control.group, folder);
+				}
+				parent = folders.get(control.group);
+			}
+			const controller = this.createController(control, parent);
 			if (controller) this.controllers.set(control.id, controller);
 		}
 	}
 
-	private createController(control: any) {
+	private createController(control: any, parent: any) {
 		// info 类型是分隔符，跳过不渲染
 		if (control.type === 'info') return null;
 
@@ -127,7 +139,7 @@ export class Instance {
 
 		let controller: any;
 		if (control.type === 'range') {
-			controller = this.gui.add(
+			controller = parent.add(
 				this.guiTarget,
 				control.id,
 				this.toFiniteNumber(control.min, 0),
@@ -135,11 +147,11 @@ export class Instance {
 				this.toFiniteNumber(control.step, 0.01)
 			);
 		} else if (control.type === 'color') {
-			controller = this.gui.addColor(this.guiTarget, control.id);
+			controller = parent.addColor(this.guiTarget, control.id);
 		} else if (control.type === 'select') {
-			controller = this.gui.add(this.guiTarget, control.id, this.getControlOptions(control));
+			controller = parent.add(this.guiTarget, control.id, this.getControlOptions(control));
 		} else {
-			controller = this.gui.add(this.guiTarget, control.id);
+			controller = parent.add(this.guiTarget, control.id);
 		}
 
 		controller.name(this.getControlLabel(control)).onChange((value: any) => {
@@ -189,6 +201,8 @@ export class Instance {
 			controls.map((control) => ({
 				id: control.id,
 				type: control.type,
+				group: control.group,
+				groupExpanded: control.groupExpanded,
 				min: control.min,
 				max: control.max,
 				step: control.step,

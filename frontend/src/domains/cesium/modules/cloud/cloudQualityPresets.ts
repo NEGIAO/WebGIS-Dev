@@ -1,6 +1,15 @@
 /**
  * 体积云性能预设：流畅 / 均衡 / 极致。
- * 只描述可调参数子集，应用时与当前 cloudParams 合并（保留 cloudsEnabled 等运行态）。
+ *
+ * 观感参数以 V3.7.35 为基线（用户确认该版本云体亮度、层次与远景最自然），同时保留本批新增的：
+ * - 渲染预算：像素预算 pixelBudget / 自适应分辨率 / 深度感知重建；
+ * - 云影修复：BSM 随相机与云场漂移同步、地面阴影漫射地板 groundShadowFloor；
+ * - 太阳方向积分改为固定长度 secondaryRayDistance：三档分别取 200/340/440 m，
+ *   与 V3.7.35 旧公式（stepSize = minSecondaryStepSize / iterCount）的实际积分总长度等价，
+ *   避免 360 m 统一值让流畅/均衡档阴影比 V3.7.35 更厚更暗；
+ * - 均衡档修正：旧值 sunIntensity=18 / cloudExposure=2.8 / multiScatteringOctaves=2
+ *   在固定太阳积分长度（340 m）下厚云自阴影几乎全黑，改为与极致一致的 20 / 3.0 / 6，
+ *   仅保留更低采样、85% 分辨率与 340 m 积分长度作为性能档位差异。
  *
  * @module Cloud/cloudQualityPresets
  */
@@ -8,119 +17,116 @@
 /** @typedef {'smooth' | 'balanced' | 'ultra'} CloudQualityId */
 export type CloudQualityId = 'smooth' | 'balanced' | 'ultra';
 
+const SHARED_LOOK = {
+  // 云下地面直射光地板（天空漫射光占比）：阴影只压暗直射分量，避免云下地面近乎全黑
+  groundShadowFloor: 0.3,
+  // 天空半球补光：V3.7.35 管线默认 1.0（云体自阴影面由多次散射与天空辐照自然提亮）
+  skyLightScale: 1.0,
+  // 完整 STBN 抖动（当前 shader 在无 TAA 时固定空间切片，不会逐帧闪烁）
+  jitterStrength: 1.0,
+  adaptiveQuality: true,
+  targetFps: 60,
+  useShadowBuffer: true,
+  shadowResolveEnabled: true,
+  // 丁达尔（shadowLength）只影响自定义天空/空中透视 pass；原生天空下无视觉收益，三档关闭以省 GPU
+  shadowLengthEnabled: false,
+  hazeEnabled: false,
+  temporalEnabled: false,
+  // 大气曝光/自定义大气 stage 开关随自定义天空移除，不再写入预设
+};
+
 /**
  * @type {Record<CloudQualityId, { label: string, description: string, params: Record<string, unknown> }>}
  */
 export const CLOUD_QUALITY_PRESETS = {
   /**
-   * 流畅：只保留体积云 raymarch，关掉 BSM / 丁达尔 / 雾 / TAA / 镜头光晕，
-   * 并尽量压采样与多散射；大气天空仍可走极低曝光透传（不叠近距透视）。
+   * 流畅：V3.7.35 流畅档观感——低云覆盖更饱满、太阳直射主导的亮白云体，
+   * 多散射 1 阶、太阳方向积分 200 m、2/3 分辨率 raymarch，优先帧率。
    */
   smooth: {
     label: '流畅',
-    description: '仅体积云，关 BSM/光晕/丁达尔，低采样，优先帧率',
+    description: '仅体积云，关光晕，低采样，优先帧率（V3.7.35 亮白云观感）',
     params: {
+      ...SHARED_LOOK,
       quality: 'smooth',
-      // 云层：两层即可，高云关掉（覆盖 0）
       layer0Altitude: 1800,
       layer0Height: 600,
-      layer0Coverage: 0.28,
+      layer0Coverage: 0.20,
       layer1Altitude: 3200,
       layer1Height: 900,
       layer1Coverage: 0.18,
       layer2Altitude: 7500,
       layer2Height: 1000,
       layer2Coverage: 0.2,
-      // 光照
       sunIntensity: 40.0,
       cloudExposure: 2.2,
       skyToSunRatio: 0.2,
       aerialPerspectiveScale: 0.35,
-      atmosphereExposureDay: 0.9,
-      atmosphereExposureNight: 0.08,
-      atmosphereExposureManual: 0.9,
-      atmosphereExposureFollowTimeline: true,
       magentaFixStrength: 1.4,
       scatterG1: 0.62,
       scatterG2: -0.12,
       multiScatteringOctaves: 1,
+      secondaryRayDistance: 200,
       windSpeed: 0.001,
       evolutionSpeed: 0.008,
-      distFadeStart: 12000,
-      distFadeEnd: 40000,
+      distFadeStart: 48000,
+      distFadeEnd: 52000,
       maxRayDistance: 52000,
       altitudeFadeRange: 52000,
-      // 质量 / 开关：smooth 是默认 60FPS 目标档，优先减少每像素 raymarch 与全屏后处理。
       maxSteps: 144,
       maxStepsToSun: 3,
       minStepSize: 85,
       maxStepSize: 1200,
       perspectiveStepScale: 1.018,
-      // 云主 raymarch 2/3 分辨率（兼顾帧率与颗粒感），全分辨率合成回主画面；开启体积云时生效
       cloudResolutionScale: 0.67,
+      pixelBudget: 1100000,
       shadowMapSize: 512,
-      // BSM 更新节奏：仅节流昂贵 raymarch；CSM 矩阵每帧仍会更新，运动时会强制刷新。
       bsmUpdateInterval: 4,
-      // 阴影观感与均衡/极致对齐：时序解析开启 + 4 tap PCF + 0.12 OD 缩放，
-      // 避免「手动开 BSM 后阴影过黑过硬」（原为 false/1/0.18 的低配组合）。
-      shadowResolveEnabled: true,
       shadowPcfTaps: 4,
-      useShadowBuffer: true,
-      shadowLengthEnabled: false,
-      hazeEnabled: false,
-      temporalEnabled: false,
       bsmGroundScale: 0.12,
       bsmTyndallScale: 1.0,
       shadowFar: 25000,
       shadowSplitLambda: 0.8,
       shadowFadeScale: 3.0,
-      // 镜头光晕全关
       lensFlareEnabled: false,
       bloomIntensity: 0.0,
       ghostIntensity: 0.0,
       haloIntensity: 0.0,
-      // stage 级：保留 Aerial 链末端合成，让流畅档也能看到基础大气透视。
-      atmosphereStageEnabled: true,
-      // 曾误判 Aerial stage 引发天空白闪，实为 backgroundColor=WHITE 与 Bruneton 黑太空假设冲突（2026-08-29 排查）。
-      aerialStageEnabled: true,
-      // 地面发白独立控制：空中透视 stage 对地面的大气散射强度（0=原色 1=全散射）
-      groundAerialScale: 0.35,
     },
   },
 
   /**
-   * 均衡：体积云 + 中等 BSM 云影 + 轻量丁达尔，无 TAA/雾，镜头光晕弱。
+   * 均衡：多散射 6 阶、太阳方向积分 340 m、85% 分辨率；光照/曝光/散射阶数与极致一致，
+   * 仅保留更低采样、分辨率与更短太阳积分长度以兼顾性能（修复厚云自阴影过黑）。
    */
   balanced: {
     label: '均衡',
-    description: '云 + 轻 BSM/丁达尔，中等采样，表现与性能折中',
+    description: '云 + 中等采样与柔和云影，表现与性能折中（均衡观感）',
     params: {
+      ...SHARED_LOOK,
       quality: 'balanced',
       layer0Altitude: 1800,
       layer0Height: 650,
       layer0Coverage: 0.2,
       layer1Altitude: 2400,
       layer1Height: 1100,
-      layer1Coverage: 0.28,
+      layer1Coverage: 0.20,
       layer2Altitude: 7500,
       layer2Height: 1000,
       layer2Coverage: 0.25,
-      sunIntensity: 18.0,
-      cloudExposure: 2.8,
-      skyToSunRatio: 0.26,
+      sunIntensity: 20.0,
+      cloudExposure: 3.0,
+      skyToSunRatio: 0.28,
       aerialPerspectiveScale: 0.55,
-      atmosphereExposureDay: 0.95,
-      atmosphereExposureNight: 0.1,
-      atmosphereExposureManual: 0.95,
-      atmosphereExposureFollowTimeline: true,
       magentaFixStrength: 1.8,
       scatterG1: 0.7,
       scatterG2: -0.2,
-      multiScatteringOctaves: 2,
+      multiScatteringOctaves: 6,
+      secondaryRayDistance: 340,
       windSpeed: 0.001,
       evolutionSpeed: 0.008,
-      distFadeStart: 14000,
-      distFadeEnd: 48000,
+      distFadeStart: 58000,
+      distFadeEnd: 62000,
       maxRayDistance: 62000,
       altitudeFadeRange: 60000,
       maxSteps: 220,
@@ -128,17 +134,11 @@ export const CLOUD_QUALITY_PRESETS = {
       minStepSize: 60,
       maxStepSize: 1100,
       perspectiveStepScale: 1.01,
-      // 云主 raymarch 85% 分辨率（明显降低颗粒感，仍低于极致全分辨率成本）
       cloudResolutionScale: 0.85,
+      pixelBudget: 2000000,
       shadowMapSize: 512,
-      // BSM 更新节奏：仅节流昂贵 raymarch；CSM 矩阵每帧仍会更新，运动时会强制刷新。
       bsmUpdateInterval: 3,
-      shadowResolveEnabled: true,
       shadowPcfTaps: 4,
-      useShadowBuffer: true,
-      shadowLengthEnabled: false,
-      hazeEnabled: false,
-      temporalEnabled: false,
       bsmGroundScale: 0.12,
       bsmTyndallScale: 0.6,
       shadowFar: 30000,
@@ -148,19 +148,18 @@ export const CLOUD_QUALITY_PRESETS = {
       bloomIntensity: 0.0,
       ghostIntensity: 0.0,
       haloIntensity: 0.0,
-      atmosphereStageEnabled: true,
-      aerialStageEnabled: true,
-      groundAerialScale: 1.0,
     },
   },
 
   /**
-   * 极致：全链路（BSM + 丁达尔 + 可选雾/TAA + 强光晕 + 高采样），硬件压力大。
+   * 极致：V3.7.35 极致档观感——三层厚云、多散射 6 阶、太阳方向积分 440 m、
+   * 全分辨率单 stage raymarch、强光晕。
    */
   ultra: {
     label: '极致',
-    description: '全效果：高采样 + BSM + 丁达尔 + 光晕，偏重画质',
+    description: '全效果：高采样 + 柔和云影 + 强光晕，偏重画质（V3.7.35 极致观感）',
     params: {
+      ...SHARED_LOOK,
       quality: 'ultra',
       layer0Altitude: 1800,
       layer0Height: 650,
@@ -175,18 +174,15 @@ export const CLOUD_QUALITY_PRESETS = {
       cloudExposure: 3.0,
       skyToSunRatio: 0.28,
       aerialPerspectiveScale: 0.75,
-      atmosphereExposureDay: 0.95,
-      atmosphereExposureNight: 0.1,
-      atmosphereExposureManual: 0.95,
-      atmosphereExposureFollowTimeline: true,
       magentaFixStrength: 2.0,
       scatterG1: 0.7,
       scatterG2: -0.2,
       multiScatteringOctaves: 6,
+      secondaryRayDistance: 440,
       windSpeed: 0.001,
       evolutionSpeed: 0.01,
-      distFadeStart: 20000,
-      distFadeEnd: 62000,
+      distFadeStart: 76000,
+      distFadeEnd: 82000,
       maxRayDistance: 82000,
       altitudeFadeRange: 76000,
       maxSteps: 340,
@@ -194,16 +190,11 @@ export const CLOUD_QUALITY_PRESETS = {
       minStepSize: 45,
       maxStepSize: 1100,
       perspectiveStepScale: 1.008,
-      // 极致档保持全分辨率 raymarch（画质优先，走原单 stage 路径零回归）
       cloudResolutionScale: 1.0,
+      pixelBudget: 3600000,
       shadowMapSize: 1024,
       bsmUpdateInterval: 1,
-      shadowResolveEnabled: true,
       shadowPcfTaps: 8,
-      useShadowBuffer: true,
-      shadowLengthEnabled: true,
-      hazeEnabled: false,
-      temporalEnabled: false,
       bsmGroundScale: 0.1,
       bsmTyndallScale: 1.0,
       shadowFar: 45000,
@@ -213,28 +204,32 @@ export const CLOUD_QUALITY_PRESETS = {
       bloomIntensity: 0.6,
       ghostIntensity: 1.1,
       haloIntensity: 0.2,
-      atmosphereStageEnabled: true,
-      aerialStageEnabled: true,
-      groundAerialScale: 1.0,
     },
   },
 };
 
 /** 开启体积云时的默认性能档：默认走流畅档，确保开启即优先稳定帧率。 */
-export const DEFAULT_CLOUD_QUALITY = 'smooth';
+export const DEFAULT_CLOUD_QUALITY: CloudQualityId = 'smooth';
 
 /**
- * 应用预设参数（不改写 cloudsEnabled）。
+ * 应用预设参数（不改写 cloudsEnabled 与用户选择的帧率目标/自适应开关）。
  * @param {Record<string, unknown>} current
  * @param {CloudQualityId | string} qualityId
  * @returns {Record<string, unknown>}
  */
 export function applyCloudQualityPreset(current: Record<string, unknown>, qualityId: CloudQualityId | string) {
-  const id: CloudQualityId = qualityId in CLOUD_QUALITY_PRESETS ? (qualityId as CloudQualityId) : DEFAULT_CLOUD_QUALITY;
+  const id: CloudQualityId = Object.hasOwn(CLOUD_QUALITY_PRESETS, qualityId)
+    ? (qualityId as CloudQualityId)
+    : DEFAULT_CLOUD_QUALITY;
   const preset = CLOUD_QUALITY_PRESETS[id];
+  const preserved: Record<string, unknown> = {};
+  for (const key of ['adaptiveQuality', 'targetFps']) {
+    if (current?.[key] !== undefined) preserved[key] = current[key];
+  }
   return {
     ...current,
     ...preset.params,
+    ...preserved,
     quality: id,
     // 总开关由调用方控制
     cloudsEnabled: current?.cloudsEnabled === true,

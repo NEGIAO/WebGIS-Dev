@@ -1,109 +1,53 @@
 /**
  * 与 three-geospatial 完全一致的 .bin 加载方式：
- * 使用 DataTextureLoader(Data3DTexture, parseUint8Array, options).load(url)，
- * 解析结果为 Three.js 的 Data3DTexture。解析阶段不涉及 Cesium。
+ * 解析结果为 Three.js 的 Data3DTexture（parseUint8Array）。解析阶段不涉及 Cesium。
+ *
+ * 网络层改用带进度 + 可取消的 fetch（见 ./assetFetch），以便全局 loading 遮罩实时显示进度。
  *
  * 参考：Clouds.tsx useLoad3DTexture、DataTextureLoader.ts
  */
 import {
   Data3DTexture,
-  FileLoader,
   LinearFilter,
   NoColorSpace,
   RedFormat,
   RepeatWrapping,
 } from "three";
+import { fetchArrayBufferWithProgress, type AssetLoadOptions } from "./assetFetch";
 // getCesium 不在此处调用：Cesium 作为参数由 bindData3DTextureToCesiumContext 的调用方传入
 
 // --- 与 packages/core 一致：parseUint8Array、ArrayBufferLoader、TypedArrayLoader、DataTextureLoader 逻辑 ---
 
 const parseUint8Array = (buffer: ArrayBuffer): Uint8Array => new Uint8Array(buffer);
 
-function loadArrayBuffer(
-  url: string,
-  onLoad: (buf: ArrayBuffer) => void,
-  onProgress?: (event: ProgressEvent) => void,
-  onError?: (err: unknown) => void
-) {
-  const loader = new FileLoader();
-  loader.setResponseType("arraybuffer");
-  loader.load(
-    url,
-    (response: string | ArrayBuffer) => {
-      if (response instanceof ArrayBuffer) {
-        onLoad(response);
-      } else {
-        onError?.(new Error("Expected ArrayBuffer response when loading binary texture"));
-      }
-    },
-    onProgress,
-    onError
-  );
-}
-
-function loadTypedArray<T>(
-  url: string,
-  parser: (buf: ArrayBuffer) => T,
-  onLoad: (data: T) => void,
-  onProgress: ((event: ProgressEvent) => void) | undefined,
-  onError: (err: unknown) => void
-) {
-  loadArrayBuffer(
-    url,
-    (arrayBuffer: ArrayBuffer) => {
-      try {
-        onLoad(parser(arrayBuffer));
-      } catch (error) {
-        if (onError) onError(error);
-        else { /* console.error(error); 解析失败由 onError/reject 链路上抛 */ }
-      }
-    },
-    onProgress,
-    onError
-  );
-}
-
 /**
- * 与 Clouds.tsx useLoad3DTexture 相同：DataTextureLoader(Data3DTexture, parseUint8Array, options).load(input)
- * 返回 Promise<Data3DTexture>，解析仅在此完成，不涉及 Cesium。
+ * 与 Clouds.tsx useLoad3DTexture 相同：返回 Promise<Data3DTexture>，解析仅在此完成，不涉及 Cesium。
+ * @param url 资源地址
+ * @param size 体积尺寸（width=height=depth=size）
+ * @param options 进度 / 取消选项（可选）
  */
-export function loadBinThreeGeospatial(url: string, size: number): Promise<Data3DTexture> {
-  return new Promise((resolve, reject) => {
-    const texture = new Data3DTexture();
-    const options = {
-      width: size,
-      height: size,
-      depth: size,
-      format: RedFormat,
-      minFilter: LinearFilter,
-      magFilter: LinearFilter,
-      wrapS: RepeatWrapping,
-      wrapT: RepeatWrapping,
-      wrapR: RepeatWrapping,
-      colorSpace: NoColorSpace,
-    };
-    loadTypedArray(
-      url,
-      parseUint8Array,
-      (array: any) => {
-        texture.image.data = array;
-        texture.image.width = options.width;
-        texture.image.height = options.height;
-        texture.image.depth = options.depth;
-        texture.format = options.format;
-        texture.minFilter = options.minFilter;
-        texture.magFilter = options.magFilter;
-        texture.wrapS = options.wrapS;
-        texture.wrapT = options.wrapT;
-        texture.wrapR = options.wrapR;
-        texture.colorSpace = options.colorSpace;
-        texture.needsUpdate = true;
-        resolve(texture);
-      },
-      undefined,
-      reject
-    );
-  });
+export async function loadBinThreeGeospatial(
+  url: string,
+  size: number,
+  options: AssetLoadOptions = {}
+): Promise<Data3DTexture> {
+  const buffer = await fetchArrayBufferWithProgress(url, options);
+  const array = parseUint8Array(buffer);
+
+  const texture = new Data3DTexture();
+  texture.image.data = array;
+  texture.image.width = size;
+  texture.image.height = size;
+  texture.image.depth = size;
+  texture.format = RedFormat;
+  texture.minFilter = LinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.wrapR = RepeatWrapping;
+  texture.colorSpace = NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /**

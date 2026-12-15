@@ -35,6 +35,8 @@ uniform int u_cloudShadowPcfTaps;
 uniform float u_geometricErrorCorrectionAmount;
 // 空中透视强度 [0,1]：0=透传原色（无透视），1=全强度大气散射
 uniform float u_aerialPerspectiveScale;
+// 云下地面直射光地板（天空漫射光占比）：默认 0.3，厚云下地面不再近乎全黑
+uniform float u_cloudShadowFloor;
 
 const float METER_TO_LENGTH_UNIT = 0.001; // m -> km
 
@@ -261,6 +263,10 @@ float getGroundSunTransmittance(vec3 rawWorldPosMeters) {
   float pcfRadius = 2.0;
   float opticalDepth = sampleShadowOpticalDepthPCF(samplePos, distToShadowTop, pcfRadius, ci);
   float shade = exp(-opticalDepth);
+  // 云下地面仍受天空漫射光照明：给直射透射率加地板，避免厚云下地面近乎全黑
+  //（阴影只压暗直射分量，漫射分量仍在）。
+  float floorValue = clamp(u_cloudShadowFloor, 0.0, 1.0);
+  shade = floorValue + (1.0 - floorValue) * shade;
   return mix(1.0, shade, fade);
 }
 
@@ -292,11 +298,11 @@ void main() {
   float bottomR = ATMOSPHERE.bottom_radius;
   float topR = ATMOSPHERE.top_radius;
   bool inShell = cameraInAtmosphereShell(cameraPosition, bottomR, topR);
-  bool hitBottom = rayForwardHitsSphere(cameraPosition, rayDirection, bottomR);
   bool hitTop = rayForwardHitsSphere(cameraPosition, rayDirection, topR);
 
   // 地心指向相机的单位向量（ECEF）；视线与其点积：<0 朝地心/地表一侧，>0 朝外（天空/深空）
-  // 仅用 hitBottom 会错：Cesium 地表往往在 Bruneton bottom 球之外，斜视时射线可无 bottom 前向交点但仍指向地面 → 误透传原色
+  // 注意：不用 hitBottom 判地面——Cesium 地形常位于 Bruneton bottom 球之外，斜视时射线可无
+  // bottom 前向交点却仍指向地面（V3.5.30 起地面判定改由深度缓冲承担）。
   vec3 radialOut = normalize(cameraPosition);
   float muLook = dot(rayDirection, radialOut);
 
@@ -321,59 +327,20 @@ void main() {
     return;
   }
 
-  // 壳层内分类（V3.5.30 地形感知）：开启地形后真实地平线高低起伏，
-  // 「视线最终与 bottom 球相交(hitBottom)」不再等价于「该像素是地面」，
-  // 且深度清空的像素也不再能靠几何判据安全归类。改为按「深度 × 几何」三问：
-  // ① 深度非清空 ⇒ 真实几何（含远距地形），一律地面管线，散射终点=深度重建点；
-  //    （旧 SHELL_SKY_DEPTH_SLOP 宽带会把远距几何透传跳过 aerial，已随本版删除：
-  //     两分支出口统一后无二次 OETF 之虞，深度重建终点也比椭球切点更短更准）
-  // ② 深度清空且射线不碰 bottom 球 ⇒ 山脊之间的纯天空缝隙，透传
-  //    （与天空分支同一 OETF 出口）；
-  // ③ 深度清空但射线命中 bottom 球 ⇒ 切角以下的掠射大气段（从山缝里望向
-  //    被地形遮挡的远侧大气）。旧路径把这种像素的终点经远平面重建/
-  //    ClampRadius 顶到大气层顶，积分出过饱和暖黄 inscatter——即贴着理想
-  //    椭圆边的黄蒙版本体；现把散射终点钳到 bottom 球「近交点」，得到与
-  //    原生行星渲染一致的有界临边辉光。该点仅作散射锚点，不参与 BSM 云影。
+  // 壳层内分类（V3.5.30 地形感知 → V3.7.37 收敛为「深度二元」）：
+  // 开启地形后真实地平线高低起伏，「视线是否与 bottom 球相交(hitBottom)」不再等价于
+  // 「该像素是地面」。深度缓冲是唯一逐像素真实几何信号（1-depth ≈ 1/w），因此：
+  //   · 深度非清空 ⇒ 真实几何，一律地面管线，散射终点=深度重建点；
+  //   · 深度清空   ⇒ 天空，由 AtmospherePostProcess 独占绘制，这里只做末端 OETF。
+  // 旧 ③ limb 分支（深度清空 + 命中 bottom 球时叠 GetSkyRadianceToPoint）已删除：
+  // 天空会被加两遍，且把线性 HDR 当 sRGB 反幂压暗 → 贴着理想椭球边的暖黄带与黑边。
   if (inShell && !forceAerialFromDepth) {
-    bool skyPocket = !hasSceneDepth && !hitBottom;
-    if (skyPocket) {
-      out_FragColor = tonemapDisplay(originalColor.rgb, originalColor.a);
-      return;
-    }
+    // V3.7.37：无几何 = 天空，由 AtmospherePostProcess 独占绘制（含切角以下的临边大气段），
+    // 本 pass 只做末端 OETF。旧 limb 分支会对同一像素再叠一次 GetSkyRadianceToPoint：
+    // ① 天空被加两遍（暖黄带，贴着理想椭球边）；② 把已在线性 HDR 域的天光当 sRGB 做
+    // pow(2.2) 反幂 → 压暗，于是黑带外侧再套一层暖边。
     if (!hasSceneDepth) {
-      float bL = dot(cameraPosition, rayDirection);
-      float cL = dot(cameraPosition, cameraPosition) - bottomR * bottomR;
-      float discL = bL * bL - cL;
-      if (discL < 0.0) {
-        out_FragColor = tonemapDisplay(originalColor.rgb, originalColor.a);
-        return;
-      }
-      float sL = sqrt(discL);
-      float tHitL = -bL - sL;
-      if (tHitL <= 1e-6) {
-        tHitL = -bL + sL;
-      }
-      if (tHitL <= 1e-6) {
-        out_FragColor = tonemapDisplay(originalColor.rgb, originalColor.a);
-        return;
-      }
-      vec3 limbPosKm = cameraPosition + rayDirection * tHitL;
-      vec3 limbTransmittance;
-      vec3 limbInscatter = GetSkyRadianceToPoint(
-        cameraPosition,
-        limbPosKm,
-        0.0,
-        u_sunDirection,
-        limbTransmittance
-      );
-      vec3 finalColorLimb = compositeAerialDisplay(
-        originalColor.rgb,
-        limbTransmittance,
-        1.0,
-        limbInscatter,
-        u_aerialPerspectiveScale
-      );
-      out_FragColor = vec4(finalColorLimb, originalColor.a);
+      out_FragColor = tonemapDisplay(originalColor.rgb, originalColor.a);
       return;
     }
     // hasSceneDepth ⇒ 落到下方常规地面管线（终点=深度重建点）
@@ -486,6 +453,8 @@ void main() {
     u_aerialPerspectiveScale
   );
 
+  // 地平线黑虚线不在本 pass 修复：它的成因是低分辨率云在远山轮廓行被深度感知上采样全部拒收
+  // （云被整行判成「无云」），已在 cloudReconstructionShader 的远距兜底里解决。
   out_FragColor = vec4(finalColor, originalColor.a);
 }
 

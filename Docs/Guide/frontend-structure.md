@@ -163,7 +163,8 @@ frontend/src/
 │   │   │   │       │       ├── tilesetPath.ts  # 路径与目录递归工具（相对路径/Blob URL 重写/层级推断）
 │   │   │   │       │       ├── tilesetLeafSampling.ts  # 瓦片树叶子包围盒基底采样与面积加权分位数计算
 │   │   │   │       │       ├── tilesetSampleLoaders.ts  # 内置与 Cesium Ion 样例 3D Tiles 数据集加载器
-│   │   │   │       │       └── tilesetTerrainFit.ts  # 地形自适应（贴地 2.0：叶子包围盒×地形中位数配准，fit/refit 契约）
+│   │   │   │       │       ├── tilesetTerrainConform.ts  # 逐顶点地形贴合（ENU 高程网格 → R32F 位移纹理 → CustomShader 顶点位移，刚性配准无解时的兜底）
+│   │   │   │       │       └── tilesetTerrainFit.ts  # 地形自适应（贴地 3.0：足迹探测 + 分位数整体配准 + 残差/覆盖率保护 + 逐顶点贴合兜底，fit/refit 契约）
 
 │   │   │   │       └── utils.ts  # 加载器共享工具函数（flyTo/clamp/blobUrl + 数据源句柄对象级宿主探测卸载 detachEntityFromScene）
 │   │   │   ├── interaction/
@@ -259,27 +260,32 @@ frontend/src/
 │   │   │   ├── cloud/
 │   │   │   │   ├── assetConfig.ts  # public/cloud-atmosphere 路径 + 默认参数
 │   │   │   │   ├── cloudParamsApply.ts  # 面板参数 → pipeline.params 映射（含性能标量键）
-│   │   │   │   ├── cloudQualityPresets.ts  # 三档性能预设（画质采样 + 大气透视默认值）
+│   │   │   │   ├── cloudQualityPresets.ts  # 三档性能预设（V3.7.35 分层观感 + 像素预算/自适应/太阳积分长度）
+│   │   │   │   ├── cloudRenderBudget.ts  # 云帧预算（像素预算上限 + 帧间隔自适应，抑制高 DPR 像素爆炸）
 │   │   │   │   ├── index.ts  # 路由与守卫
-│   │   │   │   ├── setupCloudIntegration.ts  # Vue 桥接：懒加载/销毁/天空快照 + LensFlare 懒创建 + watch 帧级(RAF)合并
+│   │   │   │   ├── setupCloudIntegration.ts  # Vue 桥接：懒加载/销毁 + LensFlare 懒创建 + watch 帧级(RAF)合并（不接管原生天空）
 │   │   │   │   └── lib/
+│   │   │   │       ├── assetFetch.ts  # 带进度/取消信号的资源拉取（统一接入全局 loading 遮罩）
 │   │   │   │       ├── assetPaths.ts  # 静态资源 URL 常量
 │   │   │   │       ├── CloudShadowFrag.glsl.ts  # BSM 着色器内联
-│   │   │   │       ├── CloudShadowPass.ts  # Beer Shadow Map 级联（Cesium clock 同步时间 + 矩阵每帧同步 + 颜色图集双缓冲）
+│   │   │   │       ├── CloudShadowPass.ts  # Beer Shadow Map 级联（偏移阈值/太阳基缓存驱动刷新 + 发布矩阵快照 + 颜色图集双缓冲 + GL 状态隔离）
 │   │   │   │       ├── shadowMath.ts  # 阴影矩阵数学工具（lookAt/ortho/multiply/invert/lerp4 等）
+│   │   │   │       ├── shadowGlState.ts  # 与 Cesium 共享 WebGL2 上下文时的 VAO/纹理/光栅状态隔离
 │   │   │   │       ├── createCloudAtmosphere.ts  # 一行创建入口
 │   │   │   │       ├── getCesium.ts  # 全局 Cesium 引用桥接
 │   │   │   │       ├── index.ts  # 路由与守卫
 │   │   │   │       ├── loadBinThreeGeospatial.ts
 │   │   │   │       ├── shaderLoader.ts  # 着色器加载器（bundle 优先 + fetch 回退）
-│   │   │   │       ├── ShadowResolvePass.ts  # BSM 时域 resolve（大运动 history reset + 持久 VBO/location 复用）
+│   │   │   │       ├── ShadowResolvePass.ts  # BSM 时域 resolve（cascade tile 边界钳制 + 大运动 history reset + 持久 VBO/location 复用）
 │   │   │   │       ├── ThreeGeospatialPipeline.ts
 │   │   │   │       │   ├── cloudFragmentShader.ts  # 体积云片元着色器源码
+│   │   │   │       │   ├── cloudGroundShadowShader.ts  # 仅地面云影片元着色器（shadowOnly，不接管天空/空中透视）
+│   │   │   │       │   ├── cloudReconstructionShader.ts  # 低分辨率 raymarch → 全分辨率合成（深度感知重建）
 │   │   │   │       ├── AtmosphereFromThreeGeospatial/
-│   │   │   │       │   ├── AerialPerspectiveEffect.ts  # 空中透视（几何像素散射 + 可靠 depth→ECEF 地面云影）
+│   │   │   │       │   ├── AerialPerspectiveEffect.ts  # 空中透视（shadowOnly 仅 BSM 地面云影；保留几何像素散射路径）
 │   │   │   │       │   ├── AtmosphereForClouds.ts  # 云专用大气接口
 │   │   │   │       │   ├── AtmosphereParameters.ts  # 大气物理参数
-│   │   │   │       │   ├── AtmospherePostProcess.ts  # 天空大气后处理
+│   │   │   │       │   ├── AtmospherePostProcess.ts  # 大气后处理（createStage:false 仅加载 Bruneton LUT 供云光照；可选自定义天空 stage）
 │   │   │   │       │   ├── atmosphereShaders.ts  # 大气着色器源码拼装
 │   │   │   │       │   ├── atmosphereShader.ts  # 大气着色器源码（单文件版）
 │   │   │   │       │   ├── LensFlareBloomStage.ts  # 镜头光晕 + Bloom
@@ -800,8 +806,8 @@ frontend/src/
 │   │   │   ├── ControlsPanel.vue  # 侧栏导航外壳（engine 无关：2D/3D 子面板全部经 domainPanelRegistry 注入，卷帘状态走 swipeEnabled/disable-basemap-swipe 契约）
 │   │   │   ├── ControlsPanel.ts  # 控制面板实例层（菜单分发/子面板互斥/卷帘配置，无 @ol 直连）
 │   │   │   ├── domainPanelRegistry.ts  # 跨域异步面板注册表（由 app/HomeView 组合根注入 loader，消除 common→ol 与 ol→cesium 反向依赖）
-│   │   │   ├── GlobalLoading.vue  # 全局 Loading 遮罩
-│   │   │   ├── GlobalLoading.ts  # 全局 Loading 遮罩实例层（进度文案与显隐动画过渡）
+│   │   │   ├── GlobalLoading.vue  # 全局 Loading 遮罩（含通用进度条与取消按钮）
+│   │   │   ├── GlobalLoading.ts  # 全局 Loading 遮罩实例层（进度条/取消按钮/文案与显隐动画过渡）
 │   │   │   ├── MagicCursor.vue  # 鼠标特效（粒子跟随）
 │   │   │   ├── MagicCursor.ts  # 鼠标粒子特效实例层（六种物理/流体粒子效果切换与 Canvas 循环）
 │   │   │   ├── Message.vue  # 消息提示 UI 组件
@@ -842,7 +848,7 @@ frontend/src/
 │   │   │   ├── index.ts  # 原语层出口（loading / confirm；跨组件弹层行为统一从这里取）
 │   │   │   ├── BrandIcon.ts  # 品牌图标（Google / GitHub / Vue / Docker）逻辑与静态 SVGs
 │   │   │   ├── BrandIcon.vue  # 品牌图标视图组件（替代 Font Awesome 品牌图标与 BootCDN 依赖）
-│   │   │   ├── loading.ts  # 全局 loading 控制（文案由调用方 t('loading.*')）
+│   │   │   ├── loading.ts  # 全局 loading 控制（owner 隔离 + 实时进度 + 取消回调；文案由调用方传入）
 │   │   │   ├── confirm.ts  # 统一确认服务（Promise API + 模块级单例；替代 window.confirm 与各处自绘弹窗）
 │   │   │   ├── UiDialog.ts  # 对话框原语逻辑层（焦点陷阱 / 滚动锁 / Esc / 焦点归还；open 驱动三个 ui hook）
 │   │   │   ├── UiDialog.vue  # 对话框原语视图（Teleport + aria-modal + 三档尺寸 + header/footer 插槽）
@@ -1198,6 +1204,8 @@ frontend/src/
 Cesium 帧调度回归：`frontend/tests/cesium/renderGovernance.test.ts`（连续渲染租约按 Viewer 捕获且幂等释放、相机刷新合并/移动结束立即刷新、隐藏时暂停、动态标签才订阅时钟并随 owner/active 生命周期解绑）；`navigationRenderSubscriptions.test.ts` 覆盖内嵌罗盘/比例尺 postRender listener 在 destroy 后移除。
 
 Cesium 贴地与预算回归：`frontend/tests/cesium/terrainGroundPlacement.test.ts`（XYZ 高程 Property 精确往返、缺省值/CallbackProperty identity、有效 0m Terrain 样本、旧 provider 与 600 Entity 分批取消）；`frontend/tests/cesium/resourceBudget.test.ts`（Cesium 1.146 tileset profile、覆盖优先、旧无效字段移除与其他调用参数保留）；`frontend/tests/portrayal/groundPlacementStyleReplay.test.ts`（TOC 样式重放与源高程恢复兼容）。
+
+V3.7.36 Cesium 贴地与体积云回归：`frontend/tests/cesium/tilesetTerrainConform.test.ts`（逐顶点贴合启用判据、ENU 网格位移/行主序/钳位、空洞补齐、GLSL 位移方向与无上下文回退）；`tilesetTerrainFitSafety.test.ts`（足迹四角探测、残差跨度/覆盖率拒绝、视野估算不静默回退、跨日界线区域、256 点采样预算）；`cloudRenderBudget.test.ts`（三档 V3.7.35 观感取值、像素预算高 DPR 降采样、自适应预热/迟滞/背景暂停、预设保留目标帧率与开关）；`cloudShadowSync.test.ts`（WebGL2 状态隔离与还原、偏移阈值云影刷新、时钟冻结重绘、太阳基缓存与相机位移重绘、地形偏移一致性、blit 失败恢复）；`cloudIntegrationLifecycle.test.ts`（取消/重开/迟到实例回收、光晕并发去重与失败隔离、参数应用失败清理）；`cloudLutCleanup.test.ts`（LUT 分配失败逐个回收）；`cloudFactoryCleanup.test.ts`（管线 init 失败销毁半成品）；`cloudPipeline.test.ts`（拆分/全分辨率 stage 切换不销毁 Aerial、原生天空仅地面云影 shader、分辨率目标尺寸、云层入口采样预算与近地平线云层可见性回归）。
 
 终审新增 `frontend/tests/cesium/kmlSourceHeight.test.ts`：检查实际送入 SDK 的 KML Blob 保留 altitudeMode/gx:altitudeMode/extrude 与加载选项；不替代浏览器 KmlDataSource 解析。重复 fit、拉伸参考、reset/slider 竞态等回归在 2026-12-14 统一复核中已随全量 `vitest run`（80 文件 / 622 测试）通过；真实浏览器解析与 GPU/地形验收仍由调试链路继续。
 

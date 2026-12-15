@@ -6,13 +6,31 @@
 
 ## 版本记录
 
+### V3.7.36 (2026-12-15) — 3D Tiles 逐顶点贴地、体积云深度驱动渲染与原生天空恢复（L3；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：按用户本次明确指令，HEAD 之后的整批暂存改动（过程编号 V3.7.36 / V3.7.37 / V3.7.38 / V3.7.39 仅作追溯）统一归并为唯一正式版本 **V3.7.36**，HEAD 为 V3.7.35。过程日志保留原文件名与正文，正式版本号一律以根 README 为准；终审、缺陷修复与整合见 [V3.7.36 暂存区审查与归并日志](../LLM_record/26-12/2026-12-15/2026-12-15-v3736-staged-review-and-consolidation.md)。
+
+**3D Tiles 逐顶点地形贴合（贴地 3.0）**：新增 `tilesetTerrainConform.ts`——按包围球足迹构建 ENU 网格采样地面高程，把「地形高程 − 数据底部高程」编码为 R32F 位移纹理（手工双线性 + 邻域空洞补齐），通过 `Cesium3DTileset.customShader` 顶点着色器沿当地法线逐顶点位移（`transpose(mat3(czm_model))` 适配瓦片 RTC/朝向）。启用判据要求数据底部近似平坦（区分建筑白膜与倾斜摄影）、地形跨度 > 50 m、覆盖 ≤ 40 km；`tileset.customShader` 由 `tilesetMaterial.buildCustomShader` 的 `conform` 参数统一合成，避免材质切换丢弃贴地结果；切地形重建网格，切回椭球或 reset 时释放纹理并重建 shader。整体配准同步加固：叶子基底采样改为「中心 + 四角」足迹探测并保持 256 点预算；残差跨度 > 50 m 不再自动平移整幅数据，改为尝试逐顶点贴合，失败则保留原始高程并返回结构化原因（terrain-relief / insufficient-region-samples / insufficient-terrain-samples / offset-out-of-range）；按视野估算同时核验视野外残差且不再静默回退全域估算；滑杆范围诊断采样受同一 256 点预算约束；菜单改称「按视野估算整体高程」并补齐双语提示。
+
+**体积云渲染预算与重建**：新增 `CloudRenderBudget`（`pixelBudget` 1.1M/2.0M/3.6M 像素上限 + 帧间隔自适应 30/60 FPS，像素预算触顶时暂停自适应降采样）；拆分模式改用 `cloudReconstructionShader` 做 3×3 深度感知重建并含远距兜底；BSM/Resolve/Blit 统一经 `shadowGlState.beginShadowDraw` 隔离 VAO、采样器、纹理绑定与光栅状态；BSM 偏移阈值脏标记（1e-5）与相机 >20 km 强制重绘取代时钟差值，太阳基缓存、球心修正与近远面进入缓存签名，Resolve 增加 cascade tile 边界钳制与历史越界丢弃；修复 RGBA8 云影编码缩放（200→0.02 饱和问题）、resolve 禁用时回退原始阴影、blit 失败不发布新矩阵；新增 `groundShadowFloor` 地面云影漫射地板（0.3）。
+
+**体积云射线、天空分类与观感**：`atmosphereShaders.ts` 与 `aerialPerspectiveEffect.frag` 天空/地面判定改为深度二元（有深度=几何、无深度=天空，ε=1e-7），删除椭球等角线阈值、黑带救援与 limb 分支二次天光叠加；`cloudFragmentShader.ts` 删除 rayIntersectsGround / getIntersections / getRayNearFar 等椭球分类，射线区间改为纯深度驱动（远界取场景深度/天空远界，低/高于云层直接跳球壳边界）；`maxRayDistance` 改为**云层入口后的采样预算**（相机到云层入口不再被截断，近地平线云层入口可达 100~250 km），淡出改按云内散射深度计算，采样 mip 随相机距离增长、进入远处云层时步长按距离放粗，恢复地平线附近的低质量模糊云层；固定太阳方向积分总长度（`secondaryRayDistance` 三档 200/340/440 m，只改采样密度）并按 V3.7.35 分层观感重写三档预设（`sunIntensity` 40/20/20、`cloudExposure` 2.2/3.0/3.0、`multiScatteringOctaves` 1/6/6、`maxSteps` 144/220/340、`cloudResolutionScale` 0.67/0.85/1.0、`skyLightScale` 1.0、`jitterStrength` 1.0）；其中均衡档由原 18/2.8/2 修正为与极致一致的光照/曝光/多散射阶数，修复厚云自阴影几乎全黑、观感劣于流畅/极致的问题，仅保留更低采样、85% 分辨率与 340 m 积分长度作为性能档位差异；新增「天空补光」滑杆、细节按 mip 渐退、薄边平滑与固定 STBN 切片；`applyAerialPerspective` 透射率与 inscatter 使用同一强度缩放。
+
+**恢复 Cesium 原生天空/大气/光照**：管线阶段链收缩为 `NativeSky → CloudGroundShadow → Cloud`。`AtmospherePostProcess` 新增 `createStage:false` 只加载 Bruneton LUT 供云光照；`AerialPerspectiveEffect` 新增 `shadowOnly` 模式，使用 `cloudGroundShadowShader.ts` 只乘 BSM 地面云影（保留 `u_cloudShadowFloor`，不做空中透视/tonemap）；删除天空快照/接管/Tellux 关闭逻辑，`cesiumAtmosphere.ts`、`CesiumAdvancedEffects.ts`、`useCesiumAtmosphereAndHud.ts`、`FluidSimulationPanel.ts` 移除 `isCloudPipelineActive` 门控，`fxState.ts` 移除体积云与地面大气互斥，云面板移除自定义天空/曝光/groundAerialScale 控件；Cesium 内置 FPS/帧耗时面板线上常开。
+
+**资源加载、全局遮罩与交互**：新增 `assetFetch.ts`（流式字节进度 + AbortSignal）并接入云 LUT/3D 纹理/2D 贴图加载，管线 init 支持进度/取消、LUT 分配失败回收、`createCloudAtmosphere` 失败销毁半成品；`setupCloudIntegration` 增加代次校验/取消/迟到实例回收/光晕并发去重与预算监听；全局 loading 遮罩支持 owner 隔离、实时进度条与取消按钮，WMS 元数据解析、Cesium Ion 资产加载、空间分析请求统一接入（取消中止请求、并发轮次隔离），Ion 取消后停止后续加载器尝试；云面板按「云层与风 / 光照与色调 / 云影与光效 / 高级渲染预算」分组并记住折叠状态，新增自动平衡画质/目标帧率控件；导入提示移除重复 message。
+
+**审查修复**：并发参数变化重复弹出「体积云已就绪」；WMS 元数据解析 / 空间分析 / Ion 加载共享遮罩与轮次的取消竞态；资产分片拼接按实际字节长度而非 Content-Length；初始参数遗漏 `secondaryRayDistance` / `skyLightScale` / `groundShadowFloor`；主云 `maxSteps` 与太阳采样上限钳制（修复 >8 阶积分长度截断）；逐顶点贴合成功清除 `fitResidual.reason`。
+
+实施记录：[逐顶点贴合与云预算/云影](../LLM_record/26-12/2026-12-14/2026-12-14-tileset-terrain-conform-and-cloud-budget.md) · [云画质/云影/贴地安全](../LLM_record/26-12/2026-12-14/2026-12-14-cloud-quality-shadow-and-terrain-safety.md) · [地平线深度分类](../LLM_record/26-12/2026-12-14/2026-12-14-cloud-horizon-depth-first-classification.md) · [三档观感回归与原生天空](../LLM_record/26-12/2026-12-15/2026-12-15-cloud-preset-v3735-and-native-sky.md)。架构：[Cesium 渲染、贴地与资源预算](../Architecture/cesium-rendering-and-ground-placement.md)。
+
 ### V3.7.35 (2026-12-14) — 大数据导入性能治理与 Cesium 贴地/渲染统一（L3；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：按用户本次明确指令，HEAD 之后的整批暂存改动（过程编号 V3.7.35 / V3.7.36 / V3.7.37 / V3.7.38 / V3.7.39 等仅作追溯）统一归并为唯一正式版本 **V3.7.35**，HEAD 为 V3.7.34。过程日志保留原文件名与正文，正式版本号一律以根 README 为准；终审与整合见 [V3.7.35 暂存区审查与归并日志](../LLM_record/26-12/2026-12-14/2026-12-14-v3735-staged-review-and-consolidation.md)。
 
 公共 pipeline 提供阶段进度、真实字节/要素计数、取消、前后台活动和有界调度；所有前台入口复用居中 HUD。排队/坐标输入等待暂停期限，输入等待保留场景独占并归还全局处理名额；取消后原生解析退出前不启动同场景新重任务，批次超时不重复统计根协调项。大 JSON 使用可终止 Worker，GLB 根资源单次流式下载并保持相对路径、元数据只读头与 JSON chunk；OL 要素/重投影分批，归档逐项消费并补齐 Blob 补偿，栅格统计与 Cesium 预览采用明确预算。武汉失效端点与广西大学大型样例入口替换为本地无人机/人物模型，样例菜单修复宽度和视口避让。
 
-Cesium 侧保留源高程并由统一矢量策略可逆贴地：Entity 弱键快照原始 Property 与缺省态，贴地/恢复每 250 实体让帧并校验 provider 与数据源代次；0 m 海平面按有效高程处理，手动 reset/滑杆使旧 fit 失效，拉伸 corridor/rectangle/ellipse 补齐双参考恢复，KML 不再剥除 altitudeMode/extrude。相机/导航刷新改事件合并与去重，静态标签不订阅 clock、隐藏引擎暂停布局，连续渲染租约捕获 Viewer 并幂等释放，导航监听在销毁时解绑，FPS 覆盖仅 DEV 显示；3D Tiles 缓存预算收敛到 1.146 的 `cacheBytes` / `maximumCacheOverflowBytes`，移除无效旧参数。
+Cesium 侧保留源高程并由统一矢量策略可逆贴地：Entity 弱键快照原始 Property 与缺省态，贴地/恢复每 250 实体让帧并校验 provider 与数据源代次；0 m 海平面按有效高程处理，手动 reset/滑杆使旧 fit 失效，拉伸 corridor/rectangle/ellipse 补齐双参考恢复，KML 不再剥除 altitudeMode/extrude。相机/导航刷新改事件合并与去重，静态标签不订阅 clock、隐藏引擎暂停布局，连续渲染租约捕获 Viewer 并幂等释放，导航监听在销毁时解绑，Cesium 内置 FPS/帧耗时面板按用户要求线上常开以实时观察状态；3D Tiles 缓存预算收敛到 1.146 的 `cacheBytes` / `maximumCacheOverflowBytes`，移除无效旧参数。
 
 方案：[大数据导入增强](../TODO/2026-12-14-large-data-import-pipeline-plan.md) · [Cesium 分阶段治理](../TODO/2026-12-14-cesium-performance-grounding-rendering-unification-plan.md)；架构：[统一导入](../Architecture/unified-data-import-pipeline.md) · [Cesium 渲染、贴地与资源预算](../Architecture/cesium-rendering-and-ground-placement.md)；完整文件、测试与性能边界：[导入实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-large-data-import-pipeline.md) · [Cesium 实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-cesium-performance-grounding-rendering-implementation.md)。代码验证：`vue-tsc --noEmit`、`eslint src/` 零错误，80 文件 / 622 测试通过，结构树/配置门禁通过；构建因沙盒批量删除保护未完成。最终 UI/触屏外观、GPU/真实地形与真实数据矩阵未验收；SDK 内部同步解析及巨大 TIFF 压缩块不承诺完全可抢占。
 

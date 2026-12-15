@@ -96,7 +96,10 @@ function buildInfoFromQuery(urlObj: URL): WmsServiceInfo | null {
     };
 }
 
-export async function ensureWmsServiceInfo(rawUrl: string): Promise<WmsServiceInfo | null> {
+export async function ensureWmsServiceInfo(
+    rawUrl: string,
+    options: { signal?: AbortSignal } = {},
+): Promise<WmsServiceInfo | null> {
     const source = String(rawUrl || '').trim();
     if (!source) return null;
 
@@ -126,7 +129,7 @@ export async function ensureWmsServiceInfo(rawUrl: string): Promise<WmsServiceIn
             if (requestedVersion) {
                 setParamIgnoreCase(capabilitiesUrl.searchParams, 'VERSION', requestedVersion);
             }
-            const xmlText = await fetchCapabilitiesText(capabilitiesUrl.toString());
+            const xmlText = await fetchCapabilitiesText(capabilitiesUrl.toString(), options);
             info = parseCapabilitiesXml(xmlText, serviceEndpoint);
             info.endpoint = normalizeDiscoveredEndpoint(info.endpoint, serviceEndpoint);
         }
@@ -140,7 +143,7 @@ export async function ensureWmsServiceInfo(rawUrl: string): Promise<WmsServiceIn
             for (const path of probePaths) {
                 const serviceBase = `${matched.origin}${path}`;
                 try {
-                    const jsonText = await fetchCapabilitiesText(`${serviceBase}?f=json`);
+                    const jsonText = await fetchCapabilitiesText(`${serviceBase}?f=json`, options);
                     info = parseArcgisServiceJson(jsonText, serviceBase);
                     break; // 该变体可达且元数据有效 → endpoint 固定为此基址
                 } catch (jsonError: unknown) {
@@ -149,7 +152,7 @@ export async function ensureWmsServiceInfo(rawUrl: string): Promise<WmsServiceIn
                 }
             }
             if (!info) {
-                const probed = await probeArcgisWmsEndpoint(source);
+                const probed = await probeArcgisWmsEndpoint(source, options);
                 if (!probed) {
                     throw new Error('该 ArcGIS 服务无法访问（REST 与 WMS 均不可达）');
                 }
@@ -162,6 +165,7 @@ export async function ensureWmsServiceInfo(rawUrl: string): Promise<WmsServiceIn
         WMS_INFO_CACHE.set(cacheKey, { value: info, expires: Date.now() + WMS_INFO_TTL_MS });
         return info;
     } catch (error) {
+        if (options.signal?.aborted) return null; // 用户主动取消：不算解析失败
         console.warn('[wmsService] 解析 WMS 服务失败:', error);
         WMS_INFO_CACHE.delete(cacheKey);
         return null;

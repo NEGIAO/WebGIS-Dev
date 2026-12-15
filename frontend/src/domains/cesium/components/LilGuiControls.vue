@@ -50,6 +50,28 @@
     line-height: 0;
 }
 
+.lil-gui-host :deep(.cesium-lil-gui .lil-gui > .lil-title) {
+    width: 100%;
+    min-height: 32px;
+    height: 32px;
+    margin: 6px 0 2px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 32px;
+    text-align: left;
+    box-shadow: none;
+}
+
+.lil-gui-host :deep(.cesium-lil-gui .lil-gui > .lil-title:focus-visible) {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: -2px;
+}
+
 .lil-gui-host :deep(.cesium-lil-gui .lil-children) {
     padding: 6px;
 }

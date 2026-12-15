@@ -35,6 +35,7 @@ export class AtmospherePostProcess {
   _applyGroundAtmosphere: any;
   _atmosphereExposure: any;
   _autoAddStage: any;
+  _createStage: boolean;
   _bsmGroundOpticalDepthScale: any;
   _bsmTyndallOpticalDepthScale: any;
   _cloudShadowAltitudeFadeEnd: any;
@@ -124,6 +125,8 @@ export class AtmospherePostProcess {
     /** 是否与 AerialPerspectiveEffect 串联：为 false 时不在本 pass 对几何做 GetSkyRadianceToPoint，避免两次大气 */
     this._applyGroundAtmosphere = options.applyGroundAtmosphere ?? true;
     this._autoAddStage = options.autoAddStage ?? true;
+    /** false 时只加载 LUT / 提供云光照，不创建也不接管天空 stage（保留 Cesium 原生天空） */
+    this._createStage = options.createStage !== false;
   }
 
   _getAltitudeCorrectionOffsetKm(bottomRadiusMeters: any) {
@@ -203,9 +206,10 @@ export class AtmospherePostProcess {
 
   /**
    * 异步初始化：加载 LUT（.bin）+ 加载 shader，创建 PostProcessStage。
+   * @param {import('../assetFetch').AssetLoadOptions} options 进度 / 取消选项（可选）
    * @returns {Promise<void>}
    */
-  async init() {
+  async init(options: any = {}) {
     if (this._ready) return this._ready;
     this.viewer.scene.globe.depthTestAgainstTerrain = true; // 开启地形检测
     const scene = this.viewer.scene;
@@ -219,17 +223,11 @@ export class AtmospherePostProcess {
     if (!Cesium) throw new Error('需要全局 Cesium。');
 
     this._ready = (async () => {
-      const [definitions, common, runtime] = await Promise.all([
-        loadShaderSource('bruneton/definitions.glsl', { shaderBaseUrl: this.shaderBaseUrl }),
-        loadShaderSource('bruneton/common.glsl', { shaderBaseUrl: this.shaderBaseUrl }),
-        loadShaderSource('bruneton/runtime.glsl', { shaderBaseUrl: this.shaderBaseUrl }),
-      ]);
-      const sky = await loadShaderSource('sky.glsl', { shaderBaseUrl: this.shaderBaseUrl });
-
       this.textures = await loadPrecomputedTextures(
         this.assetsBaseUrl,
         context,
-        Cesium
+        Cesium,
+        options
       );
 
       // 供云进程 blit BSM 用的 Cesium 纹理（大气 stage 只认 Cesium.Texture）
@@ -270,9 +268,17 @@ export class AtmospherePostProcess {
       // BSM 未设置时绑定 2D 占位，避免 sampler 未绑定（用 transmittance 纹理即可）
       this._cloudShadowDummyArray = null;
 
-      const fragmentSource = buildSkyFragmentSource(definitions, common, runtime, sky);
+      // 只提供 LUT 给体积云光照：不创建天空 stage，也不修改 Cesium 原生 skyAtmosphere/skyBox。
+      if (!this._createStage) return;
 
-      if (scene.skyAtmosphere) scene.skyAtmosphere.show = false;
+      const [definitions, common, runtime] = await Promise.all([
+        loadShaderSource('bruneton/definitions.glsl', { shaderBaseUrl: this.shaderBaseUrl }),
+        loadShaderSource('bruneton/common.glsl', { shaderBaseUrl: this.shaderBaseUrl }),
+        loadShaderSource('bruneton/runtime.glsl', { shaderBaseUrl: this.shaderBaseUrl }),
+      ]);
+      const sky = await loadShaderSource('sky.glsl', { shaderBaseUrl: this.shaderBaseUrl });
+
+      const fragmentSource = buildSkyFragmentSource(definitions, common, runtime, sky);
 
       const self = this;
       const flatAtmosphere = flattenAtmosphereUniform(this.atmosphereParams.toUniform());
@@ -554,9 +560,6 @@ export class AtmospherePostProcess {
       this.viewer.scene.postProcessStages.remove(this.stage);
       this.stage = null;
     }
-    if (this.viewer.scene.skyAtmosphere) {
-      this.viewer.scene.skyAtmosphere.show = true;
-    }
     if (this._gui) {
       this._gui.destroy();
       this._gui = null;
@@ -565,8 +568,13 @@ export class AtmospherePostProcess {
       this._cloudShadowCesiumTexture.destroy();
       this._cloudShadowCesiumTexture = null;
     }
+    if (this.textures) {
+      for (const texture of Object.values(this.textures)) {
+        try { (texture as any)?.destroy?.(); } catch { /* ignore */ }
+      }
+      this.textures = null;
+    }
     this._cloudShadowDummyArray = null;
-    this.textures = null;
     this._ready = null;
   }
 }

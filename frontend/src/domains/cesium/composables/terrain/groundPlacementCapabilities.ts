@@ -32,6 +32,10 @@ export const GROUND_REASON = {
     DEFERRED: 'deferred',
     NO_ADAPTER: 'no-adapter',
     STALE: 'stale-operation',
+    TERRAIN_RELIEF: 'terrain-relief',
+    INSUFFICIENT_REGION_SAMPLES: 'insufficient-region-samples',
+    INSUFFICIENT_TERRAIN_SAMPLES: 'insufficient-terrain-samples',
+    OFFSET_OUT_OF_RANGE: 'offset-out-of-range',
 } as const;
 
 export type GroundReason = (typeof GROUND_REASON)[keyof typeof GROUND_REASON];
@@ -61,7 +65,7 @@ export interface GroundCtx {
     dataImport?: any;
     /**
      * 目标区域（度）。给定时只用落在框内的基底采样估算偏移（区域化贴合），
-     * 用于大面积/大起伏数据的分区校正；缺省 = 整幅估算。
+     * 只限定估算样本，位移仍作用整幅 Tileset；不代表独立分区校正。缺省 = 整幅估算。
      */
     region?: { west: number; south: number; east: number; north: number } | null;
     /** 估算分位数覆盖（0~1），缺省用 loader 内的 DEFAULT_FIT_QUANTILE */

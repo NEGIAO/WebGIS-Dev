@@ -37,12 +37,19 @@ export function applyCloudPanelParams(pipeline: any, panelParams: Record<string,
     if (num(panelParams.layer2Height) != null) layers[2].height = num(panelParams.layer2Height);
     if (num(panelParams.layer2Coverage) != null) layers[2].coverage = num(panelParams.layer2Coverage);
   }
+  // 与 V3.7.35 一致：流畅档关闭云体细节侵蚀，均衡/极致保留完整细节。
+  if (layers && ['smooth', 'balanced', 'ultra'].includes(String(panelParams.quality))) {
+    const detail = panelParams.quality === 'smooth' ? 0 : 1;
+    for (let i = 0; i < 3; i++) if (layers[i]) layers[i].shapeDetailAmount = i < 2 ? detail : 0;
+  }
 
   // 标量字段直接对齐 pipeline.params
   const scalarKeys = [
     'sunIntensity',
     'cloudExposure',
     'skyToSunRatio',
+    // 天空补光强度：决定云体自阴影面的亮度（阴影区只靠它和多次散射）
+    'skyLightScale',
     'aerialPerspectiveScale',
     'magentaFixStrength',
     'scatterG1',
@@ -57,17 +64,21 @@ export function applyCloudPanelParams(pipeline: any, panelParams: Record<string,
     'shadowFar',
     'shadowSplitLambda',
     'shadowFadeScale',
-    'groundAerialScale',
     'altitudeFadeRange',
     // 性能旋钮：直接决定主 raymarch 采样量、太阳方向采样、BSM 分辨率与低频更新节奏。
     'minStepSize',
     'maxStepSize',
     'perspectiveStepScale',
     'maxStepsToSun',
+    // 太阳方向积分的固定长度：与采样数解耦，避免「档位越高云越黑」
+    'secondaryRayDistance',
     'maxShadowLengthIterationCount',
     'shadowMapSize',
     'bsmUpdateInterval',
     'shadowPcfTaps',
+    'jitterStrength',
+    // 云下地面阴影地板（0~1）：阴影只压暗直射分量，避免地面近乎全黑
+    'groundShadowFloor',
   ];
   for (const key of scalarKeys) {
     const v = num(panelParams[key]);
@@ -79,12 +90,6 @@ export function applyCloudPanelParams(pipeline: any, panelParams: Record<string,
   const resolutionScale = num(panelParams.cloudResolutionScale);
   if (resolutionScale != null && typeof pipeline.setCloudResolutionScale === 'function') {
     pipeline.setCloudResolutionScale(resolutionScale);
-  }
-
-  // Aerial stage 地面发白强度（独立于 pipeline.params.aerialPerspectiveScale，后者供 CloudStage 云透视使用）
-  const groundAerialVal = num(panelParams.groundAerialScale);
-  if (groundAerialVal != null && pipeline.aerial) {
-    pipeline.aerial._aerialPerspectiveScale = groundAerialVal;
   }
 
   // 云层高度基准：absolute=相对海平面 0m；terrain=相对相机下方地形表面
@@ -113,44 +118,7 @@ export function applyCloudPanelParams(pipeline: any, panelParams: Record<string,
     if (pipeline.aerial) pipeline.aerial._bsmTyndallOpticalDepthScale = tyndallScale;
   }
 
-  // 大气曝光（AtmospherePostProcess 对所有像素统一乘的线性增益，含底图）
-  applyAtmosphereExposure(pipeline.atmosphere, panelParams);
-
-  // PostProcess stage 级开关（流畅档可关 Aerial，减轻整屏 tonemap/散射负担）
-  applyStageEnabledFlags(pipeline, panelParams);
-}
-
-/**
- * 控制大气 / 空中透视 stage 是否参与后处理链。
- * @param {import('./lib/ThreeGeospatialPipeline').ThreeGeospatialPipeline} pipeline
- * @param {Record<string, unknown>} panelParams
- */
-function applyStageEnabledFlags(pipeline: any, panelParams: Record<string, unknown>) {
-  if (typeof panelParams.atmosphereStageEnabled === 'boolean' && pipeline.atmosphere?.stage) {
-    pipeline.atmosphere.stage.enabled = panelParams.atmosphereStageEnabled;
-  }
-  if (typeof panelParams.aerialStageEnabled === 'boolean' && pipeline.aerial?.stage) {
-    pipeline.aerial.stage.enabled = panelParams.aerialStageEnabled;
-  }
-}
-
-/**
- * 同步大气曝光参数到 AtmospherePostProcess。
- * 这是底图"变白"的关键旋钮：_exposureDay 默认 1.5 会把几何像素也抬亮。
- * @param {{ _exposureDay?: number, _exposureNight?: number, _atmosphereExposure?: number, _exposureFollowTimeline?: boolean } | null | undefined} atmosphere
- * @param {Record<string, unknown>} panelParams
- */
-function applyAtmosphereExposure(atmosphere: any, panelParams: Record<string, unknown>) {
-  if (!atmosphere) return;
-  const day = num(panelParams.atmosphereExposureDay);
-  const night = num(panelParams.atmosphereExposureNight);
-  const manual = num(panelParams.atmosphereExposureManual);
-  if (day != null) atmosphere._exposureDay = day;
-  if (night != null) atmosphere._exposureNight = night;
-  if (manual != null) atmosphere._atmosphereExposure = manual;
-  if (typeof panelParams.atmosphereExposureFollowTimeline === 'boolean') {
-    atmosphere._exposureFollowTimeline = panelParams.atmosphereExposureFollowTimeline;
-  }
+  // 原生天空/大气/光照由 Cesium 接管，不再同步自定义大气曝光与 stage 开关。
 }
 
 /**

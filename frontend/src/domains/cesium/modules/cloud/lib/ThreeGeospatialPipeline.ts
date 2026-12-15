@@ -18,9 +18,17 @@ import { AtmosphereParameters } from "./AtmosphereFromThreeGeospatial/Atmosphere
 import { AtmospherePostProcess } from "./AtmosphereFromThreeGeospatial/AtmospherePostProcess";
 import { AerialPerspectiveEffect } from "./AtmosphereFromThreeGeospatial/AerialPerspectiveEffect";
 import { loadBinThreeGeospatial, bindData3DTextureToCesiumContext } from "./loadBinThreeGeospatial";
+import {
+  fetchArrayBufferWithProgress,
+  fetchBlobWithProgress,
+  createAssetProgressTracker,
+  isAbortError,
+  throwIfAborted,
+} from "./assetFetch";
 import { loadShaderSource } from "./shaderLoader";
 import { CloudShadowPass } from "./CloudShadowPass";
 import { ShadowResolvePass } from "./ShadowResolvePass";
+import { beginShadowDraw } from "./shadowGlState";
 import {
   DEFAULT_CLOUDS_ASSETS_BASE,
   DEFAULT_BRUNETON_SHADER_BASE,
@@ -30,6 +38,7 @@ import {
 } from "./assetPaths";
 import { getCesium } from "./getCesium";
 import { createGLProgram, getCloudFragmentShader } from "./cloudFragmentShader";
+import { getCloudReconstructionShader } from "./cloudReconstructionShader";
 
 const Cesium = getCesium();
 
@@ -123,13 +132,16 @@ export class ThreeGeospatialPipeline {
       ],
       maxSteps: 500, maxStepsToSun: 8, minStepSize: 20.0, maxStepSize: 1000.0, maxRayDistance: 200000.0,
       perspectiveStepScale: 1.005, minDensity: 1e-5, minExtinction: 1e-5, minTransmittance: 0.01,
-      // 远处云距离衰减（米）：天际线附近射线斜穿云层累积过密，从 distFadeStart 起线性衰减到 distFadeEnd 完全消失
-      distFadeStart: 11000.0, distFadeEnd: 51000.0,
+      // 远处云淡出（米）：度量=云内散射前沿到云层入口的深度，只压透明度不改云色。
+      // 与 maxRayDistance 的「云层内采样预算」对齐：只在云内走完预算时淡出，
+      // 不按相机绝对距离裁切，避免相机高于云层时近地平线出现整段无云带。
+      distFadeStart: 42000.0, distFadeEnd: 64000.0,
       // 相机高度淡出（米）：相机升过云顶后，在 altitudeFadeRange 范围内线性淡出至消失
       altitudeFadeRange: 8000.0,
       // 云层高度基准："absolute"=相对海平面 0m；"terrain"=相对相机下方地形表面（每帧采样 + 指数平滑）
       altitudeMode: "absolute",
-      minSecondaryStepSize: 100.0, secondaryStepScale: 2.0, multiScatteringOctaves: 8, lowLayerDensityBoost: 1.0,
+      minSecondaryStepSize: 100.0, secondaryStepScale: 2.0, secondaryRayDistance: 200.0,
+      multiScatteringOctaves: 8, lowLayerDensityBoost: 1.0,
       shadowLengthEnabled: true, useShadowBuffer: true, hazeEnabled: false,
       maxShadowLengthIterationCount: 500, minShadowLengthStepSize: 50.0, maxShadowLengthRayDistance: 200000.0,
       hazeDensityScale: 3e-5, hazeExponent: 1e-3, hazeScatteringCoefficient: 0.9, hazeAbsorptionCoefficient: 0.5,
@@ -150,6 +162,8 @@ export class ThreeGeospatialPipeline {
       shadowFar: 120000, shadowSplitLambda: 1.0, shadowFadeScale: 5.0,
       // 性能控制：默认值偏向极致；面板预设会在 init 前覆盖为 smooth/balanced/ultra。
       shadowMapSize: 1024, bsmUpdateInterval: 1, shadowResolveEnabled: true, shadowPcfTaps: 16,
+      // 云下地面直射光地板（天空漫射光占比）：阴影只压暗直射分量，避免地面近乎全黑
+      groundShadowFloor: 0.3,
       // 云主 raymarch 分辨率缩放（0.25~1）：<1 时拆分为低分辨率 raymarch + 全分辨率合成，
       // raymarch 像素成本按 scale² 下降；在 init 时生效（预设注入），运行时改动需重开体积云。
       cloudResolutionScale: 1.0,
@@ -264,19 +278,20 @@ export class ThreeGeospatialPipeline {
     const p = this.params;
     if (typeof params.cloudsEnabled === "boolean") p.cloudsVisible = params.cloudsEnabled;
     const scalarKeys = [
-      "sunIntensity", "cloudExposure", "skyToSunRatio", "aerialPerspectiveScale", "magentaFixStrength",
+      "sunIntensity", "cloudExposure", "skyToSunRatio", "skyLightScale", "aerialPerspectiveScale", "magentaFixStrength",
       "scatterG1", "scatterG2", "multiScatteringOctaves", "windSpeed", "evolutionSpeed",
       "distFadeStart", "distFadeEnd", "maxSteps", "maxStepsToSun", "minStepSize", "maxStepSize",
       "perspectiveStepScale", "maxRayDistance", "shadowFar", "shadowSplitLambda", "shadowFadeScale",
       "altitudeFadeRange", "maxShadowLengthIterationCount", "shadowMapSize", "bsmUpdateInterval", "shadowPcfTaps",
-      "cloudResolutionScale"
+      "cloudResolutionScale", "jitterStrength", "temporalAlpha", "secondaryRayDistance", "groundShadowFloor"
     ];
     for (const key of scalarKeys) {
       const v = Number(params[key]);
       if (Number.isFinite(v)) p[key] = v;
     }
     // 低成本档关闭 3D detail 噪声采样：保持云形大轮廓，减少每步 texture3D 访问。
-    const smoothMode = params.quality === "smooth";
+    // 与 V3.7.35 一致：流畅档关闭细节侵蚀，均衡/极致保留完整细节。
+    const detailAmount = params.quality === "smooth" ? 0.0 : 1.0;
     if (params.altitudeMode === "absolute" || params.altitudeMode === "terrain") p.altitudeMode = params.altitudeMode;
     for (let i = 0; i < 3; i++) {
       const layer = p.layers[i];
@@ -287,7 +302,7 @@ export class ThreeGeospatialPipeline {
       if (Number.isFinite(altitude)) layer.altitude = altitude;
       if (Number.isFinite(height)) layer.height = height;
       if (Number.isFinite(coverage)) layer.coverage = coverage;
-      if (smoothMode) layer.shapeDetailAmount = 0.0;
+      layer.shapeDetailAmount = i < 2 ? detailAmount : 0.0;
     }
     if (typeof params.useShadowBuffer === "boolean") p.useShadowBuffer = params.useShadowBuffer;
     if (typeof params.shadowLengthEnabled === "boolean") p.shadowLengthEnabled = params.shadowLengthEnabled;
@@ -296,13 +311,13 @@ export class ThreeGeospatialPipeline {
     if (typeof params.shadowResolveEnabled === "boolean") p.shadowResolveEnabled = params.shadowResolveEnabled;
   }
 
-  async _load3DTexture(url: string, size: number) {
-    const data3D = await loadBinThreeGeospatial(url, size);
+  async _load3DTexture(url: string, size: number, options: any = {}) {
+    const data3D = await loadBinThreeGeospatial(url, size, options);
     return bindData3DTextureToCesiumContext(this.viewer, data3D, Cesium);
   }
 
-  async _load3DTextureWHD(url: string, width: number, height: number, depth: number) {
-    const arrayBuffer = await Cesium.Resource.fetchArrayBuffer(url);
+  async _load3DTextureWHD(url: string, width: number, height: number, depth: number, options: any = {}) {
+    const arrayBuffer = await fetchArrayBufferWithProgress(url, options);
     const raw = new Uint8Array(arrayBuffer);
     return new Cesium.Texture3D({
       context: this.viewer.scene.context,
@@ -327,26 +342,52 @@ export class ThreeGeospatialPipeline {
     });
   }
 
-  async _load2DTexture(url: string) {
-    const img = await Cesium.Resource.fetchImage(url);
-    if (!img || img.width <= 2 || img.height <= 2) throw new Error(`Invalid image: ${url}`);
-    return new Cesium.Texture({
-      context: this.viewer.scene.context, source: img,
-      sampler: new Cesium.Sampler({ minificationFilter: Cesium.TextureMinificationFilter.LINEAR, magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR, wrapS: Cesium.TextureWrap.REPEAT, wrapT: Cesium.TextureWrap.REPEAT })
-    });
+  async _load2DTexture(url: string, options: any = {}) {
+    // 先用可取消、带进度的 fetch 拉成 Blob，再解码，避免 Cesium.Resource.fetchImage 吞掉进度与取消
+    const blob = await fetchBlobWithProgress(url, options);
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await Cesium.Resource.fetchImage(objectUrl);
+      if (!img || img.width <= 2 || img.height <= 2) throw new Error(`Invalid image: ${url}`);
+      return new Cesium.Texture({
+        context: this.viewer.scene.context, source: img,
+        sampler: new Cesium.Sampler({ minificationFilter: Cesium.TextureMinificationFilter.LINEAR, magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR, wrapS: Cesium.TextureWrap.REPEAT, wrapT: Cesium.TextureWrap.REPEAT })
+      });
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
   }
 
-  async _loadTextures() {
+  async _loadTextures(options: any = {}) {
     const bp = this.assetsBase;
-    const [shape, detail, stbn, weather, turb, noise] = await Promise.all([
-      this._load3DTexture(bp + "shape.bin", 128).catch(() : any => null),
-      this._load3DTexture(bp + "shape_detail.bin", 32).catch(() : any => null),
-      this._load3DTextureWHD(bp + "stbn.bin", 128, 128, 64).catch(() : any => null),
-      this._load2DTexture(bp + "local_weather.png").catch(() : any => null),
-      this._load2DTexture(bp + "turbulence.png").catch(() : any => null),
-      this._load2DTexture(this.blueNoiseUrl).catch(() : any => null),
+    // 单个贴图失败时降级为 null；取消（AbortError）由下方统一上抛，避免取消后继续用半套资源初始化
+    const soft = (p: Promise<any>) => p.catch((error: any) => {
+      if (isAbortError(error)) throw error;
+      return null;
+    });
+    const results = await Promise.allSettled([
+      soft(this._load3DTexture(bp + "shape.bin", 128, options)),
+      soft(this._load3DTexture(bp + "shape_detail.bin", 32, options)),
+      soft(this._load3DTextureWHD(bp + "stbn.bin", 128, 128, 64, options)),
+      soft(this._load2DTexture(bp + "local_weather.png", options)),
+      soft(this._load2DTexture(bp + "turbulence.png", options)),
+      soft(this._load2DTexture(this.blueNoiseUrl, options)),
     ]);
-    this.textures = { shape, shapeDetail: detail, stbn, weather, turbulence: turb, blueNoise: noise };
+    const pick = (i: number) => {
+      const r = results[i];
+      return r.status === "fulfilled" ? r.value : null;
+    };
+    // 先落盘已建好的纹理，取消时由调用方 destroy() 统一释放
+    this.textures = {
+      shape: pick(0),
+      shapeDetail: pick(1),
+      stbn: pick(2),
+      weather: pick(3),
+      turbulence: pick(4),
+      blueNoise: pick(5),
+    };
+    const aborted = results.find((r) => r.status === "rejected" && isAbortError((r as PromiseRejectedResult).reason));
+    if (aborted) throw (aborted as PromiseRejectedResult).reason;
     console.warn("[Pipeline] textures:", Object.fromEntries(Object.entries(this.textures).map(([k, v]) => [k, !!v])));
   }
 
@@ -560,7 +601,8 @@ uniform sampler2D irradiance_texture;
       u_weatherExponents: () => self._getLayerVec4("weatherExponent", 1, self._scratch.weatherExponents),
       u_shapeAlteringBiases: () => self._getLayerVec4("shapeAlteringBias", 0.35, self._scratch.shapeAlteringBiases),
       u_coverageFilterWidths: () => self._getLayerVec4("coverageFilterWidth", 0.6, self._scratch.coverageFilterWidths),
-      u_maxSteps: () => p().maxSteps, u_maxStepsToSun: () => p().maxStepsToSun,
+      u_maxSteps: () => Math.min(512, Math.max(1, Number(p().maxSteps) || 500)),
+      u_maxStepsToSun: () => Math.min(11, Math.max(1, Number(p().maxStepsToSun) || 4)),
       u_minStepSize: () => p().minStepSize, u_maxStepSize: () => p().maxStepSize,
       u_maxRayDistance: () => p().maxRayDistance,
       u_distFadeStart: () => Number(p().distFadeStart) || 30000.0,
@@ -592,8 +634,13 @@ uniform sampler2D irradiance_texture;
       },
       u_shadowScale: () => self._bsmShadowScale ?? 1.0,
       u_shadowDecode: () => self._scratch.shadowDecode,
-      u_shadowTexelSize: () => { const tile = self._bsm.pass ? self._bsm.pass.getTileSize?.() || Math.floor((Number(p().shadowMapSize) || SHADOW_MAP_SIZE) / 2) : 512; const out = self._scratch.shadowTexelSize; out.x = 1 / tile; out.y = 1 / tile; return out; },
+      u_shadowTexelSize: () => {
+        if (self._bsmSharedTexture && self._scratch.bsmShadowOpts) return self._scratch.bsmShadowOpts.texelSize;
+        const tile = self._bsm.pass ? self._bsm.pass.getTileSize?.() || Math.floor((Number(p().shadowMapSize) || SHADOW_MAP_SIZE) / 2) : 512;
+        const out = self._scratch.shadowTexelSize; out.x = 1 / tile; out.y = 1 / tile; return out;
+      },
       u_shadowIntervals: () => {
+        if (self._bsmSharedTexture && self._scratch.bsmShadowOpts) return self._scratch.bsmShadowOpts.intervals;
         const out = self._scratch.shadowIntervals;
         if (p().useShadowBuffer && self._bsm.pass) {
           const iv = self._bsm.pass.getShadowIntervals();
@@ -604,6 +651,7 @@ uniform sampler2D irradiance_texture;
         return out;
       },
       u_shadowMatrices: () => {
+        if (self._bsmSharedTexture && self._scratch.bsmShadowOpts) return self._scratch.bsmShadowOpts.matrices;
         const out = self._scratch.shadowMatrices;
         if (p().useShadowBuffer && self._bsm.pass) {
           // V3.4.7：必须读 published 矩阵（与 atlas 内容配对的快照）。
@@ -616,8 +664,10 @@ uniform sampler2D irradiance_texture;
         }
         return out;
       },
-      u_shadowFar: () => self._bsm.pass ? self._bsm.pass.getShadowFar() : p().maxShadowLengthRayDistance,
-      u_shadowNear: () => self._bsm.pass ? self._bsm.pass.getShadowNear() : (Number(self.viewer.camera.frustum?.near) || 0.1),
+      u_shadowFar: () => self._bsmSharedTexture && self._scratch.bsmShadowOpts
+        ? self._scratch.bsmShadowOpts.far : self._bsm.pass ? self._bsm.pass.getShadowFar() : p().maxShadowLengthRayDistance,
+      u_shadowNear: () => self._bsmSharedTexture && self._scratch.bsmShadowOpts
+        ? self._scratch.bsmShadowOpts.near : self._bsm.pass ? self._bsm.pass.getShadowNear() : (Number(self.viewer.camera.frustum?.near) || 0.1),
       u_maxShadowFilterRadius: () => 2.0,
       u_shadowPcfTaps: () => Math.min(16, Math.max(1, Number(p().shadowPcfTaps) || 16)),
       u_useShadowBuffer: () => p().useShadowBuffer ? 1 : 0,
@@ -638,20 +688,31 @@ uniform sampler2D irradiance_texture;
       u_aerialPerspectiveScale: () => p().aerialPerspectiveScale, u_cloudExposure: () => p().cloudExposure,
       u_magentaFixStrength: () => p().magentaFixStrength ?? 0.8,
       u_edgeAlphaCutoff: () => p().edgeAlphaCutoff ?? 0.03,
-      u_resolution: () => { const ctx = self.viewer.scene.context; const out = self._scratch.resolution; out.x = ctx.drawingBufferWidth || 1; out.y = ctx.drawingBufferHeight || 1; return out; },
+      u_resolution: () => { const ctx = self.viewer.scene.context; const out = self._scratch.resolution; const scale = self._cloudResolutionScale || 1; out.x = Math.max(1, Math.ceil((ctx.drawingBufferWidth || 1) * scale)); out.y = Math.max(1, Math.ceil((ctx.drawingBufferHeight || 1) * scale)); return out; },
       u_mipLevelScale: () => Number(p().mipLevelScale) || 1.0,
       u_perspectiveStepScale: () => p().perspectiveStepScale ?? 1.01,
       u_minDensity: () => p().minDensity ?? 1e-5, u_minExtinction: () => p().minExtinction ?? 1e-5,
       u_minTransmittance: () => p().minTransmittance ?? 0.01,
       u_minSecondaryStepSize: () => p().minSecondaryStepSize ?? 100, u_secondaryStepScale: () => p().secondaryStepScale ?? 2,
+      u_secondaryRayDistance: () => p().secondaryRayDistance ?? 200,
       u_multiScatteringOctaves: () => Math.min(12, Math.max(1, p().multiScatteringOctaves ?? 8)),
       u_lowLayerDensityBoost: () => p().lowLayerDensityBoost ?? 1.0,
       u_densityProfileExpTerms: () => self._getDensityProfileVec4("expTerm", self._scratch.densityProfileExpTerms),
       u_densityProfileExponents: () => self._getDensityProfileVec4("exponent", self._scratch.densityProfileExponents),
       u_densityProfileLinearTerms: () => self._getDensityProfileVec4("linearTerm", self._scratch.densityProfileLinearTerms),
       u_densityProfileConstantTerms: () => self._getDensityProfileVec4("constantTerm", self._scratch.densityProfileConstantTerms),
-      u_minIntervalHeights: () => self._getIntervalHeights().min,
-      u_maxIntervalHeights: () => self._getIntervalHeights().max,
+      u_minIntervalHeights: () => {
+        const min = self._getIntervalHeights().min;
+        const off = self._getTerrainOffset();
+        min.x += off; min.y += off; min.z += off;
+        return min;
+      },
+      u_maxIntervalHeights: () => {
+        const max = self._getIntervalHeights().max;
+        const off = self._getTerrainOffset();
+        max.x += off; max.y += off; max.z += off;
+        return max;
+      },
       u_historyTexture: () => { const t = self._taaGetHistoryTexture(); return t || tex()?.blueNoise; },
       u_prevViewProjection: () => self._taa.prevVP || Cesium.Matrix4.IDENTITY,
       u_temporalAlpha: () => p().temporalAlpha ?? 0.1,
@@ -717,14 +778,14 @@ uniform sampler2D irradiance_texture;
       autoRender: false,
     });
     this._bsm.pass.init();
-    this._bsm.resolve = new ShadowResolvePass(this.viewer, {
+    if (signature.resolveEnabled) this._bsm.resolve = new ShadowResolvePass(this.viewer, {
       size: signature.size,
       temporalAlpha: 0.01,
       updateInterval: signature.resolveEnabled ? signature.updateInterval : Number.MAX_SAFE_INTEGER,
       enabled: signature.resolveEnabled,
     });
-    this._bsm.resolve.setInputTextures(this._bsm.pass.getTexture(), this._bsm.pass.getDepthVelocityTexture());
-    this._bsm.resolve.init();
+    this._bsm.resolve?.setInputTextures(this._bsm.pass.getTexture(), this._bsm.pass.getDepthVelocityTexture());
+    this._bsm.resolve?.init();
     this._bsmResourceSignature = signature;
   }
 
@@ -755,9 +816,7 @@ uniform sampler2D irradiance_texture;
    * 仅保留供 _syncBSM 内部 blit 读取 resolve 输出。
    */
   _bsmResolveGetTexture() {
-    const r = this._bsm.resolve;
-    const tex = r ? r._historyTex : (this._bsm.pass ? this._bsm.pass._colorTexture : null);
-    return tex ? { _texture: tex } : null;
+    return this._bsm.resolve?.getTexture() ?? null;
   }
 
   _taaGetHistoryTexture() {
@@ -772,7 +831,10 @@ uniform sampler2D irradiance_texture;
 
   _blitBSM(sourceTex: any, targetCesiumTex: any, scale: any) {
     const gl = this.viewer.scene.context?._gl;
-    if (!gl || !sourceTex?._texture || !targetCesiumTex?._texture) return;
+    if (!gl || !sourceTex?._texture || !targetCesiumTex?._texture) return false;
+    if (!this._bsm.blitVao) this._bsm.blitVao = gl.createVertexArray();
+    const restoreGl = beginShadowDraw(gl, this._bsm.blitVao, 1);
+    try {
     if (!this._bsm.blitFbo) {
       this._bsm.blitFbo = gl.createFramebuffer();
       this._bsm.blitProg = createGLProgram(gl,
@@ -789,12 +851,11 @@ uniform sampler2D irradiance_texture;
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
       this._bsm.blitVbo = vbo;
     }
-    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING), prevVp = gl.getParameter(gl.VIEWPORT);
     const targetWidth = Number(targetCesiumTex.width ?? targetCesiumTex._width) || this._bsmBlitSize;
     const targetHeight = Number(targetCesiumTex.height ?? targetCesiumTex._height) || this._bsmBlitSize;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this._bsm.blitFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, targetCesiumTex._texture, 0);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo); gl.viewport(...prevVp); return; }
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
     gl.viewport(0, 0, targetWidth, targetHeight);
     // 清空整张目标 atlas，避免 512 BSM 写入 1024 共享纹理时旧像素残留。
     gl.clearColor(0.0, 0.0, 0.0, 0.0);
@@ -808,7 +869,10 @@ uniform sampler2D irradiance_texture;
     if (aloc >= 0) { gl.enableVertexAttribArray(aloc); gl.vertexAttribPointer(aloc, 2, gl.FLOAT, false, 0, 0); }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (aloc >= 0) gl.disableVertexAttribArray(aloc);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo); gl.viewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+    return true;
+    } finally {
+      restoreGl();
+    }
   }
 
   // ── BSM sync to Atmosphere + Aerial ────────────────────────────────────
@@ -895,13 +959,14 @@ uniform sampler2D irradiance_texture;
     sp.render();
     const passUpdated = sp.wasUpdatedThisFrame?.() === true;
     let resolveRan = false;
-    if (this._bsm.resolve) {
+    if (this._bsm.resolve?.enabled) {
       const passMotion = sp.getLastMotion?.() || 0.0;
       this._bsm.resolve.setInputTextures(sp.getTexture(), sp.getDepthVelocityTexture());
       this._bsm.resolve.setFrameState?.({
-        // V3.4.12：锚定修复后重投影可信，reset 仅保留给大幅不连续（0.005→0.05）；
-        // 垂直移动的中低速运动交给 resolve 的 velocity 重投影 + 受限 alpha 平滑。
-        forceReset: passUpdated && passMotion > 0.05,
+        // 相机运动帧一律重置历史：阴影必须严格跟随当前视角，旧的时域累积（即使做了 velocity
+        // 重投影）在 cascade 切换 / ortho 窗口滑动时仍会留下滞后残影，观感即「阴影钉在原地」。
+        // 静止后恢复累积降噪（BSM 噪声本身已世界锚定，重置不会引入闪烁）。
+        forceReset: passUpdated && passMotion > 1e-4,
         motion: passMotion,
       });
       if (passUpdated) {
@@ -919,14 +984,20 @@ uniform sampler2D irradiance_texture;
     const provider = this.atmosphere?.getAtmosphereForClouds?.();
     const targetTex = provider?.getCloudShadowTargetTexture?.();
     const clamp01 = provider?.getCloudShadowClamp01?.() ?? true;
-    const scaleToPass = clamp01 ? 200.0 : 1.0;
+    // RGBA8 必须缩小光学深度再编码；乘 200 会把有效值全部饱和为 1，
+    // 消费端再除 200 后云影几乎消失。HALF_FLOAT 保持原值。
+    const scaleToPass = targetTex && clamp01 ? 0.02 : 1.0;
     let textureToPass = tex;
 
     if (targetTex && tex._texture) {
       // 性能：blit 门控——仅 BSM/resolve 本帧有新内容时才 clear+blit 1024² 共享纹理；
       // 跳过帧消费端继续采样上一次 blit 结果（内容未变）。
       if (passUpdated || resolveRan || !this._bsmBlitDone) {
-        this._blitBSM(tex, targetTex, scaleToPass);
+        // 绘制失败时保留上次已发布的纹理/矩阵组合，下帧重试，禁止新矩阵配旧图集。
+        if (!this._blitBSM(tex, targetTex, scaleToPass)) {
+          this._bsmBlitDone = false;
+          return;
+        }
         this._bsmBlitDone = true;
       }
       textureToPass = targetTex;
@@ -974,6 +1045,10 @@ uniform sampler2D irradiance_texture;
     opts.bottomRadius = Number(this.params.bottomRadius) || 6371000;
     opts.texelSize.x = 1 / tile; opts.texelSize.y = 1 / tile;
     opts.geometricErrorCorrectionAmount = geoAmt;
+    // 云下地面直射光地板（天空漫射光占比）：阴影只压暗直射分量，厚云下地面不再近乎全黑
+    opts.groundAmbientFloor = Number.isFinite(Number(this.params.groundShadowFloor))
+      ? Math.min(1, Math.max(0, Number(this.params.groundShadowFloor)))
+      : 0.3;
     this.atmosphere?.setCloudShadow?.(opts);
     this.aerial?.setCloudShadow?.(opts);
   }
@@ -1192,18 +1267,9 @@ uniform sampler2D irradiance_texture;
       uniforms,
       textureScale: this._cloudResolutionScale,
     });
-    const composeFragment = `
-uniform sampler2D colorTexture;
-uniform sampler2D u_cloudTexture;
-in vec2 v_textureCoordinates;
-void main() {
-  vec4 scene = texture(colorTexture, v_textureCoordinates);
-  vec4 cloud = texture(u_cloudTexture, v_textureCoordinates);
-  out_FragColor = vec4(scene.rgb * (1.0 - cloud.a) + cloud.rgb, scene.a);
-}`;
     const composeStage = new Cesium.PostProcessStage({
       name: "GeospatialVolumetricCloudsCompose",
-      fragmentShader: composeFragment,
+      fragmentShader: getCloudReconstructionShader(),
       uniforms: { u_cloudTexture: rayStage.name },
     });
     return new Cesium.PostProcessStageComposite({
@@ -1262,29 +1328,45 @@ void main() {
 
   // ── Init ───────────────────────────────────────────────────────────────
 
-  async init() {
+  /**
+   * 初始化整条管线（大气 LUT → 云贴图 → 着色器 → BSM → stage 注册）。
+   * @param {{ signal?: AbortSignal, onProgress?: (detail: any) => void }} [options]
+   *   signal：取消信号（abort 后各阶段边界立即中断并抛出 AbortError）；
+   *   onProgress：总体进度回调（0..1，含着色器编译等非网络阶段）。
+   */
+  async init(options: any = {}) {
     if (this._ready) return this._ready;
+    const signal = options.signal;
+    // 着色器编译 + stage 注册等非网络阶段折算成 2MB 等效权重，保证进度全程单调推进
+    const tracker = createAssetProgressTracker(options.onProgress, 2 * 1024 * 1024);
+    const assetOptions = { signal, onFileProgress: tracker.report };
     this._ready = (async () => {
+      throwIfAborted(signal);
       const viewer = this.viewer;
       viewer.scene.globe.depthTestAgainstTerrain = true;
 
-      // 1. Atmosphere
+      // 1. Atmosphere：仅加载 Bruneton LUT 供体积云光照使用；不创建天空 stage，
+      //    不关闭 Cesium 原生 skyAtmosphere / skyBox / 太阳 / 光照。
       this.atmosphere = new AtmospherePostProcess(viewer, {
-        atmosphereParams: this.atmosphereParams, renderSky: true,
-        applyGroundAtmosphere: false, autoAddStage: false,
+        atmosphereParams: this.atmosphereParams, renderSky: false,
+        applyGroundAtmosphere: false, autoAddStage: false, createStage: false,
         enableGui: false,
         assetsBaseUrl: this.atmosphereAssetsBase, shaderBaseUrl: this.atmosphereShaderBase,
       });
-      await this.atmosphere.init();
+      await this.atmosphere.init(assetOptions);
+      tracker.setStage(0.1);
+      throwIfAborted(signal);
 
-      // 2. Aerial
+      // 2. Aerial：仅地面云影（BSM）pass，保留 Cesium 原生场景颜色与大气透视。
       this.aerial = new AerialPerspectiveEffect(viewer, {
-        atmosphereParams: this.atmosphereParams, autoAddStage: false,
+        atmosphereParams: this.atmosphereParams, autoAddStage: false, shadowOnly: true,
         assetsBaseUrl: this.atmosphereAssetsBase, shaderBaseUrl: this.atmosphereShaderBase,
       });
 
       // 3. Load cloud textures + build shaders
-      await this._loadTextures();
+      await this._loadTextures(assetOptions);
+      tracker.setStage(0.45);
+      throwIfAborted(signal);
       // 性能：cloudResolutionScale<1 时启用拆分模式（低分辨率 raymarch + 全分辨率合成）。
       // V3.4.x：两个 shader 变体在 init 一次性预构建并缓存，
       // 使 setCloudResolutionScale 可同步重建 stage（切档免重开体积云）。
@@ -1297,6 +1379,8 @@ void main() {
       ]);
       this._cloudShaderSplit = shaderSplit;
       this._cloudShaderLegacy = shaderLegacy;
+      tracker.setStage(0.8);
+      throwIfAborted(signal);
 
       // 4. BSM passes：运行时也会通过 _syncBSM/_ensureBSMPasses 按开关动态创建或重建。
       this._ensureBSMPasses();
@@ -1311,11 +1395,13 @@ void main() {
 
       // 6. Aerial init
       await this.aerial.init();
+      tracker.setStage(0.95);
+      throwIfAborted(signal);
 
-      // 7. Register stages in stable order: Atmosphere -> Aerial -> Cloud.
+      // 7. Register stages in stable order: CloudGroundShadow -> Cloud.
+      //    Cesium 原生天空/大气/光照保持启用，本管线不添加自定义天空 stage。
       const stages = viewer.scene.postProcessStages;
-      if (this.atmosphere.stage) stages.add(this.atmosphere.stage);
-      // Aerial owns the ground BSM shadow and must remain a long-lived stage.
+      // Aerial（仅地面云影）owns the ground BSM shadow and must remain a long-lived stage.
       if (this.aerial.stage) stages.add(this.aerial.stage);
       // In split mode the composite receives the outer previous texture (the Aerial output)
       // as its scene input, so the final cloud composition preserves the ground shadow.
@@ -1357,7 +1443,8 @@ void main() {
       }));
 
       if (this.enableGui) this._setupGUI();
-      console.warn("[Pipeline] ready: Atmosphere -> Aerial -> Cloud");
+      tracker.setStage(1.0);
+      console.warn("[Pipeline] ready: NativeSky -> CloudGroundShadow -> Cloud");
     })();
     return this._ready;
   }
@@ -1378,6 +1465,7 @@ void main() {
       if (this._bsm.blitFbo) gl.deleteFramebuffer(this._bsm.blitFbo);
       if (this._bsm.blitProg) gl.deleteProgram(this._bsm.blitProg);
       if (this._bsm.blitVbo) gl.deleteBuffer(this._bsm.blitVbo);
+      if (this._bsm.blitVao) gl.deleteVertexArray(this._bsm.blitVao);
       if (this._taa.texA) gl.deleteTexture(this._taa.texA);
       if (this._taa.texB) gl.deleteTexture(this._taa.texB);
       if (this._taa.pbo) gl.deleteBuffer(this._taa.pbo);

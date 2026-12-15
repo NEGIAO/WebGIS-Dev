@@ -1,5 +1,3 @@
-import { isCloudPipelineActive } from '@cesium-domain/modules/cloud';
-
 export function configureSolarLighting(viewer: any) {
     const scene = viewer?.scene;
     const globe = scene?.globe;
@@ -13,8 +11,7 @@ export function configureSolarLighting(viewer: any) {
     if (scene.moon) {
         scene.moon.show = true;
     }
-    // 体积云 Bruneton 管线存活期间原生天空由管线接管，重开会双大气/白闪
-    if (scene.skyBox && !isCloudPipelineActive(viewer)) {
+    if (scene.skyBox) {
         scene.skyBox.show = true;
     }
 
@@ -30,10 +27,8 @@ export function configureRealisticAtmosphere(viewer: any, Cesium: any) {
     configureSceneFog(scene);
 
     globe.enableLighting = true;
-    // 体积云 Bruneton 管线存活期间原生地面大气由互斥逻辑关闭，此处不得重开（白闪/双大气）
-    if (!isCloudPipelineActive(viewer)) {
-        globe.showGroundAtmosphere = true;
-    }
+    // 体积云管线不再接管天空/大气：原生地面大气始终按用户设置启用。
+    globe.showGroundAtmosphere = true;
 
     setIfExists(globe, 'dynamicAtmosphereLighting', true);
     setIfExists(globe, 'dynamicAtmosphereLightingFromSun', true);
@@ -57,7 +52,7 @@ export function configureRealisticAtmosphere(viewer: any, Cesium: any) {
 
     const sky = scene.skyAtmosphere;
     if (sky) {
-        if (!isCloudPipelineActive(viewer)) sky.show = true;
+        sky.show = true;
         setIfExists(sky, 'perFragmentAtmosphere', true);
         setIfExists(sky, 'dynamicAtmosphereLighting', true);
         setIfExists(sky, 'dynamicAtmosphereLightingFromSun', true);
@@ -78,8 +73,7 @@ export function configureRealisticAtmosphere(viewer: any, Cesium: any) {
     if (scene.moon) {
         scene.moon.show = true;
     }
-    // 体积云 Bruneton 管线存活期间原生天空由管线接管，重开会双大气/白闪
-    if (scene.skyBox && !isCloudPipelineActive(viewer)) {
+    if (scene.skyBox) {
         scene.skyBox.show = true;
     }
     if ('sunBloom' in scene) {
@@ -160,23 +154,19 @@ export function restoreRealisticAtmosphere(viewer: any, Cesium: any, snapshot: a
     const globe = scene?.globe;
     if (!scene || !globe) return;
 
-    // 体积云 Bruneton 管线存活期间原生天空由管线接管，写 show 前需门控
-    const cloudOwnsSky = isCloudPipelineActive(viewer);
+    // 体积云管线不再接管原生天空：快照中的 show/色调/光强全部照常恢复。
     writeProps(scene, snapshot.scene, Cesium);
     writeProps(scene.fog, snapshot.fog, Cesium);
     writeProps(globe, snapshot.globe, Cesium);
     writeProps(scene.sun, snapshot.sun, Cesium);
     writeProps(scene.moon, snapshot.moon, Cesium);
-    if (scene.skyBox && !cloudOwnsSky) {
+    if (scene.skyBox) {
         writeProps(scene.skyBox, snapshot.skyBox, Cesium);
     }
 
     if (scene.skyAtmosphere) {
-        // 快照 sky 含 show 字段，管线存活期间不得随 writeProps 重开（白闪/双大气）；
-        // 色调/光强等纯渲染参数不受管线影响，照常恢复
-        const { show: _skyShow, ...skyRenderProps } = snapshot.sky || {};
-        writeProps(scene.skyAtmosphere, cloudOwnsSky ? skyRenderProps : snapshot.sky, Cesium);
-        if (!cloudOwnsSky && !snapshot.skyAtmosphereExisted) {
+        writeProps(scene.skyAtmosphere, snapshot.sky, Cesium);
+        if (!snapshot.skyAtmosphereExisted) {
             scene.skyAtmosphere.show = false;
         }
     }

@@ -65,6 +65,30 @@
                                 <p v-if="task.progress?.message" class="import-progress-message">{{ task.progress.message }}</p>
                             </article>
                         </div>
+                        <!-- 通用长任务进度模式：实时进度条 + 百分比 + 取消（体积云纹理加载等） -->
+                        <div
+                            v-if="!importActivity.activeImportTasks.value.length && (loadingProgress !== null || loadingCancelable)"
+                            class="generic-progress"
+                        >
+                            <div class="generic-progress-meta">
+                                <span v-if="loadingProgress !== null" class="import-progress-counter">{{ progressPercent }}%</span>
+                                <button
+                                    v-if="loadingCancelable"
+                                    type="button"
+                                    class="import-cancel"
+                                    :aria-label="t('common.cancel')"
+                                    @click="cancelLoading"
+                                >
+                                    <X :size="14" aria-hidden="true" />{{ t('common.cancel') }}
+                                </button>
+                            </div>
+                            <progress
+                                v-if="loadingProgress !== null"
+                                :value="progressPercent"
+                                max="100"
+                                :aria-label="resolvedLoadingText"
+                            ></progress>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -240,6 +264,13 @@
 .import-loading-task progress::-webkit-progress-bar { background: rgba(var(--brand-accent-light-rgb), .12); border-radius: 2px; }
 .import-loading-task progress::-webkit-progress-value { background: var(--brand-accent-light); border-radius: 2px; }
 .import-loading-task progress::-moz-progress-bar { background: var(--brand-accent-light); border-radius: 2px; }
+/* 通用长任务进度块（体积云资源加载等）：需自行接收点击，遮罩本身是 pointer-events: none */
+.generic-progress { width: min(340px, calc(100vw - 92px)); min-width: 0; margin-top: 10px; pointer-events: auto; }
+.generic-progress-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--brand-accent-light); }
+.generic-progress progress { display: block; width: 100%; height: 5px; margin-top: 8px; border: 0; border-radius: 2px; accent-color: var(--brand-accent-light); background: rgba(var(--brand-accent-light-rgb), .12); }
+.generic-progress progress::-webkit-progress-bar { background: rgba(var(--brand-accent-light-rgb), .12); border-radius: 2px; }
+.generic-progress progress::-webkit-progress-value { background: var(--brand-accent-light); border-radius: 2px; }
+.generic-progress progress::-moz-progress-bar { background: var(--brand-accent-light); border-radius: 2px; }
 @media (pointer: coarse) {
     .import-cancel { min-width: 40px; min-height: 40px; }
     .import-cancel svg { width: 16px; height: 16px; }

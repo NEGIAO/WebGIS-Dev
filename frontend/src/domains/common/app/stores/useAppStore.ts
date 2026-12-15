@@ -4,10 +4,24 @@ import { defineStore } from 'pinia';
 export const useAppStore = defineStore('appStore', () => {
     const loading = ref(false);
     const loadingText = ref('');
+    /**
+     * 当前遮罩的进度（0..1）。null 表示该轮遮罩不显示进度条（普通阻塞式加载）。
+     * 有进度需求的长任务（如体积云纹理加载）通过 setLoadingProgress() 实时刷新。
+     */
+    const loadingProgress = ref<number | null>(null);
+    /** 当前遮罩是否允许用户取消 */
+    const loadingCancelable = ref(false);
+    /**
+     * 当前遮罩的归属标识。带 owner 的 showLoading/hideLoading 只操作自己那一轮，
+     * 避免多个长任务互相误关对方的遮罩。
+     */
+    const loadingOwner = ref('');
     const isInitialGisLoadComplete = ref(false);
     /** 左侧「日志监控」入口控制的运行日志面板显隐 */
     const logMonitorVisible = ref(false);
 
+    /** 取消按钮对应的回调（仅 cancelable 遮罩有值） */
+    let loadingCancelHandler: (() => void) | null = null;
     let loadingTimeoutId: any = null;
     /**
      * 隐藏延迟（毫秒）：hideLoading() 被调用后推迟该时长才真正隐藏。
@@ -30,7 +44,19 @@ export const useAppStore = defineStore('appStore', () => {
 
     function showLoading(
         text: string = '',
-        options: { timeoutMs?: number; hideDelayMs?: number; minDurationMs?: number } = {},
+        options: {
+            timeoutMs?: number;
+            hideDelayMs?: number;
+            minDurationMs?: number;
+            /** 归属标识：hideLoading(owner) 只关闭同一 owner 的遮罩 */
+            owner?: string;
+            /** 初始进度（0..1）；不传则不显示进度条 */
+            progress?: number | null;
+            /** 是否显示取消按钮 */
+            cancelable?: boolean;
+            /** 用户点击取消按钮时触发的回调（先隐藏遮罩再回调） */
+            onCancel?: () => void;
+        } = {},
     ) {
         // 新一轮 showLoading 取消尚未到期的延迟隐藏，避免旧计时误伤新遮罩
         if (hideDelayTimerId !== null) {
@@ -44,6 +70,12 @@ export const useAppStore = defineStore('appStore', () => {
 
         loading.value = true;
         loadingText.value = String(text || '').trim();
+        loadingOwner.value = String(options.owner || '').trim();
+        loadingProgress.value = Number.isFinite(options.progress as number)
+            ? Math.min(1, Math.max(0, Number(options.progress)))
+            : null;
+        loadingCancelable.value = options.cancelable === true && typeof options.onCancel === 'function';
+        loadingCancelHandler = loadingCancelable.value ? (options.onCancel as () => void) : null;
         loadingHideDelayMs = Number.isFinite(options.hideDelayMs)
             ? Math.max(0, Number(options.hideDelayMs))
             : 0;
@@ -63,10 +95,12 @@ export const useAppStore = defineStore('appStore', () => {
             ? Math.max(0, Number(options.timeoutMs))
             : 15000;
 
+        const owner = loadingOwner.value;
+
         // timeoutMs=0 用于必须等待真实就绪事件的长任务（例如 Cesium 首屏瓦片）。
         if (timeoutMs > 0) {
             loadingTimeoutId = window.setTimeout(() => {
-                if (loading.value) {
+                if (loading.value && loadingOwner.value === owner) {
                     console.warn(
                         `[Loading Timeout] Auto-hiding loading overlay after ${timeoutMs}ms safety threshold.`,
                     );
@@ -74,6 +108,33 @@ export const useAppStore = defineStore('appStore', () => {
                 }
                 loadingTimeoutId = null;
             }, timeoutMs);
+        }
+    }
+
+    /**
+     * 实时刷新当前遮罩的进度（0..1）。
+     * 遮罩已隐藏或 owner 不匹配时静默忽略，避免过期任务污染新一轮遮罩。
+     */
+    function setLoadingProgress(value: number, owner?: string) {
+        if (!loading.value) return;
+        if (owner && loadingOwner.value !== owner) return;
+        const v = Number(value);
+        if (!Number.isFinite(v)) return;
+        loadingProgress.value = Math.min(1, Math.max(0, v));
+    }
+
+    /**
+     * 用户点击取消按钮：立即隐藏遮罩，再回调业务侧取消处理（中止请求、回收资源）。
+     */
+    function cancelLoading() {
+        const handler = loadingCancelHandler;
+        forceHideLoading();
+        if (handler) {
+            try {
+                handler();
+            } catch (error) {
+                console.error('[Loading] cancel handler threw:', error);
+            }
         }
     }
 
@@ -91,6 +152,10 @@ export const useAppStore = defineStore('appStore', () => {
         }
         loading.value = false;
         loadingText.value = '';
+        loadingProgress.value = null;
+        loadingCancelable.value = false;
+        loadingOwner.value = '';
+        loadingCancelHandler = null;
 
         // Clear timeout when manually hiding
         if (loadingTimeoutId !== null) {
@@ -99,7 +164,9 @@ export const useAppStore = defineStore('appStore', () => {
         }
     }
 
-    function hideLoading() {
+    function hideLoading(owner?: string) {
+        // 带 owner 时只关闭自己那一轮遮罩（已被别的任务接管则不动）
+        if (owner && loadingOwner.value !== owner) return;
         // 最短持续时间：就绪事件来得太早时，推迟到时长满足后再隐藏
         const elapsedMs = Date.now() - loadingShownAtMs;
         if (loadingMinDurationMs > 0 && elapsedMs < loadingMinDurationMs) {
@@ -108,7 +175,7 @@ export const useAppStore = defineStore('appStore', () => {
                 minDurationTimerId = null;
                 // 链式重入 hideLoading：时长已满足，会继续走 hideDelayMs 分支，
                 // 保证两个延迟机制可叠加（直接 forceHide 会绕过隐藏延迟）
-                hideLoading();
+                hideLoading(owner);
             }, loadingMinDurationMs - elapsedMs);
             return;
         }
@@ -141,10 +208,15 @@ export const useAppStore = defineStore('appStore', () => {
     return {
         loading,
         loadingText,
+        loadingProgress,
+        loadingCancelable,
+        loadingOwner,
         isInitialGisLoadComplete,
         logMonitorVisible,
         showLoading,
         hideLoading,
+        setLoadingProgress,
+        cancelLoading,
         markGisInitComplete,
         toggleLogMonitor,
         setLogMonitorVisible,

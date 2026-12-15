@@ -9,6 +9,7 @@
  */
 
 import { watch } from 'vue';
+import { hideLoading, showLoading } from '@common/ui/loading';
 import { applyCesiumIonToken } from '../core/cesiumRuntime';
 import { fitTilesetToTerrain } from '../dataImport/loaders/tilesetLoader';
 import { WEB_MERCATOR_WKIDS, registerI3SProjectionAdapter } from './i3sWebMercator';
@@ -129,7 +130,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
         viewer.scene.requestRender?.();
     }
 
-    async function ensureCustomIonLayer() {
+    async function ensureCustomIonLayer(shouldAbort?: () => boolean) {
         const viewer = getViewer?.();
         const Cesium = getCesium?.();
         if (!viewer?.scene) return null;
@@ -140,9 +141,11 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
         }
 
         const assetId = Number(customIonAssetId.value);
+        const aborted = () => shouldAbort?.() === true;
 
         // 已有缓存的资产类型 → 直接加载
         if (loadedAssetType.value) {
+            if (aborted()) return null;
             applyCesiumIonToken(Cesium, getCesiumIonToken());
             if (loadedAssetType.value === 'imagery')
                 return await loadCustomIonImagery(viewer, Cesium, assetId);
@@ -158,45 +161,52 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
         const attemptErrors = [];
 
         // 优先尝试 3D Tiles（最常见）
-        if (typeof Cesium?.Cesium3DTileset?.fromIonAssetId === 'function') {
+        if (!aborted() && typeof Cesium?.Cesium3DTileset?.fromIonAssetId === 'function') {
             try {
                 const result = await loadCustomIon3DTiles(viewer, Cesium, assetId);
+                if (aborted()) return null;
                 if (result) {
                     loadedAssetType.value = '3dtiles';
                     return result;
                 }
             } catch (error: any) {
+                if (aborted()) return null;
                 attemptErrors.push(`3D Tiles: ${error?.message || error}`);
             }
         }
 
         // 尝试地形
-        if (typeof Cesium?.CesiumTerrainProvider?.fromIonAssetId === 'function') {
+        if (!aborted() && typeof Cesium?.CesiumTerrainProvider?.fromIonAssetId === 'function') {
             try {
                 const result = await loadCustomIonTerrain(viewer, Cesium, assetId);
+                if (aborted()) return null;
                 if (result) {
                     loadedAssetType.value = 'terrain';
                     return result;
                 }
             } catch (error: any) {
+                if (aborted()) return null;
                 attemptErrors.push(`地形: ${error?.message || error}`);
             }
         }
 
         // 尝试影像
-        if (typeof Cesium?.IonImageryProvider?.fromIonAssetId === 'function') {
+        if (!aborted() && typeof Cesium?.IonImageryProvider?.fromIonAssetId === 'function') {
             try {
                 const result = await loadCustomIonImagery(viewer, Cesium, assetId);
+                if (aborted()) return null;
                 if (result) {
                     loadedAssetType.value = 'imagery';
                     return result;
                 }
             } catch (error: any) {
+                if (aborted()) return null;
                 attemptErrors.push(`影像: ${error?.message || error}`);
             }
         }
 
         // 所有加载器均失败 → 输出详细诊断
+        if (aborted()) return null;
         const detail = attemptErrors.length
             ? `\n\n各加载器错误：\n${attemptErrors.map(e => `  • ${e}`).join('\n')}`
             : '';
@@ -478,6 +488,38 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
         loadedAssetType.value = null;
     }
 
+    const ION_ASSET_LOADING_OWNER = 'ion-asset';
+    /** 加载轮次：并发/快速切换时只有最新一轮可以关闭遮罩与提示结果 */
+    let ionLoadRequestSeq = 0;
+
+    /**
+     * Ion 资产加载：资源加载类提示统一走全局 loading 遮罩（可取消），不再使用 message 轻提示。
+     * 取消时终止进行中的加载（loadId 失效）并关闭开关，结果到达后会被丢弃；
+     * 新一轮加载会中止上一轮后续的加载器尝试，且旧轮次不会误关新遮罩。
+     */
+    async function ensureCustomIonLayerWithLoading(actionLabel: string, assetId: string) {
+        const seq = ++ionLoadRequestSeq;
+        let canceled = false;
+        showLoading(`正在${actionLabel} Cesium Ion 资产 (Asset ${assetId})…`, {
+            owner: ION_ASSET_LOADING_OWNER,
+            cancelable: true,
+            timeoutMs: 120000,
+            onCancel: () => {
+                canceled = true;
+                clearCustomIonLayer();
+                customIon3DTilesVisible.value = false;
+            },
+        });
+        try {
+            await ensureCustomIonLayer(() => canceled || seq !== ionLoadRequestSeq);
+        } catch (error) {
+            console.warn('[customIonLayer] Ion 资产加载异常:', error);
+        } finally {
+            if (seq === ionLoadRequestSeq) hideLoading(ION_ASSET_LOADING_OWNER);
+        }
+        if (canceled && seq === ionLoadRequestSeq) message.info('已取消 Cesium Ion 资产加载');
+    }
+
     function handleCustomIonAssetSubmit({ assetId }: any) {
         if (dataImport?.loadIonAsset) return dataImport.loadIonAsset(assetId);
         const normalized = String(assetId || '').trim();
@@ -488,19 +530,15 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
         // 已开启时（无论 ID 是否变化）都先清理旧层，确保重复点击同一 ID 也能强制重载。
         // 注意：若 ID 未变，Vue watch(customIon3DTilesVisible) 不会 fire（值未变），
         // 所以必须显式调用 ensureCustomIonLayer()，否则只清不加载。
+        const actionLabel = customIonAssetId.value === normalized ? '重新加载' : '切换';
         if (customIon3DTilesVisible.value) {
             clearCustomIonLayer();
-            if (customIonAssetId.value === normalized) {
-                message.info(`正在重新加载 Cesium Ion 资产 (Asset ${normalized})...`, { closable: true });
-            } else {
-                message.info(`正在切换 Cesium Ion 资产 (Asset ${normalized})...`, { closable: true });
-            }
         }
         customIonAssetId.value = normalized;
         customIon3DTilesVisible.value = true;
         // 仅在「已开启」场景下主动触发加载（ID 未变时 watch 不会 fire）
         if (customIon3DTilesVisible.value) {
-            void ensureCustomIonLayer();
+            void ensureCustomIonLayerWithLoading(actionLabel, normalized);
         }
     }
 

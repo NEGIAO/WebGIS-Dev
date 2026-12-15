@@ -42,6 +42,20 @@ GeoJSON/KML/SHP 的 SDK 加载选项使用 `clampToGround:false`，避免快照�
 
 单体 GLB 是刚体放置：原点高度不等于几何底面高度。一个 Tileset 的根矩阵无法表达不同建筑在起伏地形中的每栋独立位移。连续倾斜摄影也不宜按建筑方式拉平顶点。真实数据需先核验 CRS、垂直基准、原点、采样密度与残余误差，再决定全局配准、局部区域配准或数据预处理；不使用私有 GPU/瓦片字段承诺通用逐栋贴地。
 
+### 逐顶点地形贴合（贴地 3.0）
+
+当「整套 Tileset 共享同一底部高度、地形起伏数百米」时，刚性平移数学上无解：p75 配准必然留下一半悬空或一半埋入。`tilesetTerrainConform.ts` 用公开 API 把配准从刚体变换升级为顶点位移：
+
+1. 按包围球足迹构建 ENU 规则网格（默认 33×33，单边上限 40 km），经 `terrainSampling` 网关采样地面高程；
+2. 位移量 `地形高程 − 数据底部高程` 编码为单通道 `R32F` 纹理（手工双线性，因 R32F 在 WebGL2 默认不可线性过滤），采样空洞用邻域均值补齐；
+3. 通过 `Cesium3DTileset.customShader` 的顶点着色器逐顶点沿**当地法线**（ECEF 径向）推动顶点，位移方向用 `transpose(mat3(czm_model))` 逐瓦片求解，适配每块瓦片自己的 RTC 与朝向。
+
+启用判据（三条同时满足，否则维持「保留原始高程 + 告警」）：地形高差跨度 > 50 m、数据自身底部采样极差 ≤ max(8, min(30, 地形跨度×0.1))、覆盖范围 ≤ 40 km。第二条是区分「建筑白膜」与「倾斜摄影」的关键——连续地表的底部采样极差与地形同量级，逐顶点拉平会破坏真实几何。
+
+`tileset.customShader` 是单一所有者字段：材质模式（纯白膜/白膜贴图/高度渐变/高度分层/原始材质）同样拥有它，因此位移由 `tilesetMaterial.buildCustomShader` 统一合成，贴地模块只提供 uniform 与 `terrainConformDisplace()`。任何一侧直接赋值都会静默丢弃另一侧。切地形时位移网格必须重建（位移量依赖具体地形），切回椭球或 reset 时同时释放纹理并重建 shader。
+
+能力边界：位移是**低频校正**（网格间距 100~1000 m），不能修正单体建筑自身的高程错误，也不消除瓦片间接缝；倾斜摄影与连续表面不适用。逐栋贴合仍要求数据端分块或可靠 feature 拆分。
+
 glTF/GLB 继续沿用既有模型 offset/height-reference 策略；本轮的源 Property 快照精确恢复承诺针对矢量 Entity，不把模型高度偏移复位表述为所有模型的 absolute/relative 语义已无损往返。
 
 ## 渲染调度与生命周期
@@ -52,7 +66,7 @@ glTF/GLB 继续沿用既有模型 offset/height-reference 策略；本轮的源 
 
 标签布局按 owner 保存动态性分类，只在存在动态候选且引擎活跃时订阅时钟；静态标签响应相机和内容变更。隐藏引擎停止布局和动态时钟订阅。timer、相机和 clock listener 必须跟随布局器销毁。
 
-当前全局 `ENABLE_REQUEST_RENDER_MODE` **仍为 false**。本轮完成消费者和无条件工作治理，不用自动化样例的 HUD 帧率替代开启门槛：route-fly、动态 Entity、时间光照与第三方导航插件等仍需公开 API 生命周期核验和真实 WebGL 场景验收。生产不默认显示 Cesium 内置 FPS 字样；开发与用户显式诊断入口继续可用。
+当前全局 `ENABLE_REQUEST_RENDER_MODE` **仍为 false**。本轮完成消费者和无条件工作治理，不用自动化样例的 HUD 帧率替代开启门槛：route-fly、动态 Entity、时间光照与第三方导航插件等仍需公开 API 生命周期核验和真实 WebGL 场景验收。Cesium 内置 FPS/帧耗时面板按用户要求在生产常开，便于实时掌握当前状态；当前按需渲染总开关仍关闭，数值为真实帧率，若将来开启按需模式，空闲低 FPS 仅表示省电而非卡顿。
 
 此次没有将整套场景改为按需绘制，也没有改写高级特效与大气渐隐所有 `preRender` 路径。后续启用时仍需盘点独立 CZML/CallbackProperty、绘制预览与特效的帧请求。RouteFly 跟随会改变相机，通常能触发新帧，不能仅因它订阅 clock 就断言其会冻结。
 
@@ -72,7 +86,33 @@ Cesium HUD 在后台测试页面可出现 0 FPS 与高刷新率之间的波动�
 
 P0 目前仅有样例局部观察，没有可靠 CPU/GPU、p50/p95 和修改前后对照基线。最后一轮 ConstantProperty 去重、拉伸图形快照补全、Tileset 手动操作竞态及 KML 源语义修正依用户最新要求未重测；日志中的早期通过结果不能代表最终工作区已经通过，调试由并行 Agent 继续。
 
+## 体积云：像素预算与云影同步
+
+**像素预算是流畅档的关键约束。** Viewer 关闭 `useBrowserRecommendedResolution` 保留 DPR：2× DPR 的 1080p 屏实际绘制 3840×2160 ≈ 830 万像素，按 0.55 缩放仍有 250 万像素进入 raymarch，这是「流畅档也卡」的主因。`CloudRenderBudget` 因此维护两条约束取更严者：质量档给出的分辨率上限，以及 `pixelBudget` 换算出的像素上限（`sqrt(budget / drawingBufferPixels)`）。像素预算触顶时暂停自适应降采样，避免窗口放大后突然变糊。
+
+**云影必须跟随云场漂移，而不是跟随时间源。** 旧实现把风/演化偏移排除在 BSM 内容签名之外，靠 `clockElapsedSeconds` 差值兜底：时钟暂停、倍率为 0 或时间轴拖动时差值为 0，主云仍随风漂移而地面云影钉在原地，只在相机跳变时整块弹入。现在 `CloudShadowPass.updateDynamicParams` 对偏移本身做阈值检测（半个天气 texel，约 1e-5），跨过阈值即置脏，并在下一个 `bsmUpdateInterval` 边界重绘，与时间源解耦；相机位移超过 20 km 时额外强制重绘，避免级联窗口过期。BSM 内容（snap 窗口、太阳方向、天气偏移、参数）与相机连续位移解耦，因此未跳变帧跳过整张 atlas raymarch 仍然安全。
+
+云影质量与 `shadowFar` 直接相关：512² 图集切 4 级联时，`shadowFar=30 km` 的远级联 texel 约 150 m，量化跳变肉眼可见。最终三档预设（对齐 V3.7.35 观感）采用 `shadowFar` 25/30/45 km、`shadowMapSize` 512/512/1024 与 `shadowPcfTaps` 4/4/8，并叠加 Resolve 时域解析、cascade 边界钳制与相机/云场同步刷新；总体 GPU 成本再由像素预算与自适应分辨率控制。
+
+**采样数不得改变光学厚度，观感参数按档位分层（V3.7.36）。** 旧实现 `stepSize = minSecondaryStepSize / iterCount` 使太阳方向积分总长度随采样数指数增长（ic=1 → 100 m，ic=6 → 1050 m）：`maxStepsToSun` 与 `mipLevel` 这两个纯画质参数同时抬高了光学厚度，`exp(-od)` 随之塌陷，于是档位越高、分辨率越高，厚云越黑。现在改为**总长度恒定、只改变采样密度**（`stepSize = rayDistance·(r−1)/(r^ic−1)`），亮度与采样数、mip 解耦。`secondaryRayDistance` 作为观感参数按档位取 200/340/440 m；`sunIntensity`（40/20/20）、`cloudExposure`（2.2/3.0/3.0）、`multiScatteringOctaves`（1/6/6）以 V3.7.35 分层观感为基线，其中均衡档由原 18/2.8/2 修正为与极致一致的光照/曝光/多散射阶数（原值在固定太阳积分长度下厚云自阴影几乎全黑），仅保留更低采样、85% 分辨率与 340 m 积分长度作为性能档位差异。像素预算、自适应分辨率与云影同步修复保持不变。`shadowLengthEnabled` 三档默认关闭。
+
+**云体自阴影面必须有天空补光。** 阴影面的可见亮度只由两项决定：多次散射级数 `Σ 0.5^i·phase(g_i)·exp(-od/2^i)` 与天空半球补光项 `skyColor·(1/4π)·skyGradient·skyLightScale`。前者在 od≈20~40 时随阶数收敛到很小的值（3 阶 ≈0.012，6 阶 ≈0.045），后者与 od 无关、是真正的亮度地板。`skyLightScale` 默认取 V3.7.35 管线的 1.0，云体自阴影面由多次散射与天空辐照自然提亮；该值仍作为「天空补光」滑杆暴露在面板光照分组供微调。
+
+**近地平线云层必须可见（采样预算从云层入口起算）。** `u_maxRayDistance` 是**进入云层后**的 raymarch 采样预算，不是相机到云层的距离上限；射线远界取场景深度（天空取足够大的远界），先通过云层球壳求交空跳到云层入口，再按 `入口 + maxRayDistance` 限定云内预算。远处淡出同样按「云内散射前沿 − 云层入口」的云内深度计算（与 `distFadeStart/End`、`maxRayDistance` 同量级），不再按相机绝对距离裁切——否则相机高于云层时近地平线云层入口可达 100~250 km，会被整体抹掉形成一圈无云带。云层采样 mip 随相机距离增长（`rayDist * 3e-5`），进入远处云层时步长按 `max(minStepSize, rayDist * 0.002)` 放粗，远处云自动用更粗的天气/细节纹理与更大的步长，呈现低质量但连续模糊的观感，同时避免地平线像素消耗与近景相同的步数。
+
+## 体积云与原生天空：只追加云影与云，不接管天空
+
+**Cesium 原生天空/大气/光照始终归 Cesium 所有。** 体积云管线不再关闭 `scene.skyAtmosphere` / `scene.skyBox`、不改 `backgroundColor`、不关闭 Tellux 大气，也不再提供自定义天空后处理 stage。管线阶段链收缩为 `NativeSky → CloudGroundShadow → Cloud`：
+
+- `AtmospherePostProcess` 以 `createStage: false` 只加载 Bruneton LUT 供体积云光照查询，不加载 sky shader、不注册 stage；
+- `AerialPerspectiveEffect` 以 `shadowOnly: true` 运行，只采样 BSM 并输出 `originalColor.rgb * shade`（`cloudGroundShadowShader.ts`，保留 `u_cloudShadowFloor` 地面漫射地板），不做 `GetSkyRadianceToPoint` 与 tonemap；
+- 外部模块（大气面板、高级特效、HUD、洪水模拟）不再需要 `isCloudPipelineActive` 门控；体积云与原生地面大气也不再互斥。
+
+因此开启体积云后，黄昏/晨晓等 Cesium 原生天空与光照效果保持完整，云体亮度由 V3.7.35 风格预设参数与原生 tonemap 共同决定。
+
 ## 官方 API 依据
+
+2026-12-14 后续已实施云通道质量分档、自适应分辨率、深度感知重建、持续云影同步及大范围刚性配准拒绝保护。云通道与云影的早期改动见[云画质与云影实施记录](../LLM_record/26-12/2026-12-14/2026-12-14-cloud-quality-shadow-and-terrain-safety.md)；逐顶点贴合、像素预算与偏移驱动的云影刷新见[逐顶点贴合与云预算实施记录](../LLM_record/26-12/2026-12-14/2026-12-14-tileset-terrain-conform-and-cloud-budget.md)。上文早期未实测说明不代表这些新增代码未运行检查；真实山区数据的逐栋源高程重建及用户硬件性能对照仍未完成。
 
 - [Scene 的按需渲染](https://cesium.com/learn/cesiumjs/ref-doc/Scene.html)：`requestRenderMode` / `requestRender` 与时间变化参数。
 - [Cesium3DTileset 构造和缓存](https://cesium.com/learn/cesiumjs/ref-doc/Cesium3DTileset.html)：SSE、byte cache、估算瓦片内存及动态加载状态。

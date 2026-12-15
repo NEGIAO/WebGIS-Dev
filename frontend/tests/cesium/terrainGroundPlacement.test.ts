@@ -339,7 +339,8 @@ describe('terrain ground placement', () => {
         const tileset = { modelMatrix: C.Matrix4.clone(original),
             boundingSphere: new C.BoundingSphere(C.Cartesian3.fromDegrees(110, 30, 16), 10) };
         const viewer = { terrainProvider: new C.EllipsoidTerrainProvider() as unknown, scene: { requestRender: vi.fn() } };
-        const namespace = { ...C, sampleTerrainMostDetailed: vi.fn(async () => [C.Cartographic.fromDegrees(110, 30, 350)]) };
+        const namespace = { ...C, sampleTerrainMostDetailed: vi.fn(async (_provider: unknown, positions: C.Cartographic[]) =>
+            positions.map((position) => new C.Cartographic(position.longitude, position.latitude, 350))) };
         const fit = await fitTilesetToTerrain({ tileset, viewer, Cesium: namespace, rootJson: {
             root: { boundingVolume: { region: [C.Math.toRadians(110), C.Math.toRadians(30), C.Math.toRadians(110.001), C.Math.toRadians(30.001), 16, 42] } },
         } });

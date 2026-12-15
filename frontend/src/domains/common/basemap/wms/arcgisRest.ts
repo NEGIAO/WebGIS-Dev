@@ -364,17 +364,21 @@ export function renderArcgisTileUrl(
         .replaceAll('{h}', String(tileSizePx));
 }
 
-export async function probeArcgisWmsEndpoint(rawUrl: string): Promise<{ endpoint: string; xmlText: string } | null> {
+export async function probeArcgisWmsEndpoint(
+    rawUrl: string,
+    options: { signal?: AbortSignal } = {},
+): Promise<{ endpoint: string; xmlText: string } | null> {
     const matched = matchArcgisRestServiceUrl(rawUrl);
     if (!matched) return null;
 
     for (const path of buildArcgisWmsCandidates(matched.servicePath)) {
         const endpoint = `${matched.origin}${path}`;
         try {
-            const xmlText = await fetchCapabilitiesText(appendCapabilitiesParams(endpoint));
+            const xmlText = await fetchCapabilitiesText(appendCapabilitiesParams(endpoint), options);
             if (!looksLikeCapabilitiesXml(xmlText)) continue;
             return { endpoint, xmlText };
         } catch {
+            if (options.signal?.aborted) return null;
             // 候选不可达，继续下一个
         }
     }
