@@ -17,7 +17,6 @@ import {
     type SetupContext,
 } from 'vue';
 import { storeToRefs } from 'pinia';
-import { Upload } from '@lucide/vue';
 import 'ol/ol.css';
 import { registerImportPort } from '@common/data-import/pipeline';
 import type Map from 'ol/Map';
@@ -29,6 +28,7 @@ import { setCapabilitiesProxyBuilder } from '@common/basemap/capabilitiesProxy';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { useGisDropZone } from '@common/data-import/useGisDropZone';
+import { CESIUM_NODE_PREFIX } from '@common/layer-tree/protocol';
 import { useUserLocation } from '@common/map-view/useUserLocation';
 import { getRuntimeMapTokensSync } from '@common/services/runtimeMapTokens';
 import { compassBgVars } from '@common/compass/utils/compassStyleUtils';
@@ -53,6 +53,7 @@ import {
 import LayerControlPanel from '@ol/layer/components/LayerControlPanel.vue';
 import { resolvePresetLayerIds } from '@ol/basemap/constants';
 import MapControlsBar from './MapControlsBar.vue';
+import GisDropOverlay from '@common/components/GisDropOverlay.vue';
 
 const FengShuiCompassSvg = defineAsyncComponent(() => import('@common/compass/svg/feng-shui-compass-svg.vue'));
 const PalaceExplanationPanel = defineAsyncComponent(() => import('@common/compass/components/PalaceExplanationPanel.vue'));
@@ -82,6 +83,8 @@ type EmitsType = {
     'base-layers-change': [payload?: any];
     'upload-progress-change': [payload?: any];
     'upload-data': [payload?: any];
+    /** TOC 三维图层拖拽到二维地图容器：请求把该三维图层导入到二维引擎 */
+    'drop-cesium-layer': [payload?: any];
     'map-core-ready': [];
     'map-core-failed': [payload?: any];
     'view-sync': [payload?: any];
@@ -101,7 +104,7 @@ export type MapContainerProps = ExtractPropTypes<typeof propDefine>;
 export default defineComponent({
     name: 'MapContainer',
     components: {
-        Upload,
+        GisDropOverlay,
         MapSwipeController,
         LayerControlPanel,
         FengShuiCompassSvg,
@@ -121,6 +124,7 @@ export default defineComponent({
         'base-layers-change',
         'upload-progress-change',
         'upload-data',
+        'drop-cesium-layer',
         'map-core-ready',
         'map-core-failed',
         'view-sync',
@@ -158,8 +162,9 @@ export class Instance {
     public layerList!: Ref<any[]>;
     public mapContainerRect!: Ref<any>;
 
-    // ── 拖拽上传 ──
+    // ── 拖拽上传 / 图层拖拽 ──
     public isMapUploadDragging!: Ref<boolean>;
+    public mapUploadDragKind!: Ref<'file' | 'layer' | ''>;
     public handleMapUploadDragEnter!: (e: DragEvent) => void;
     public handleMapUploadDragOver!: (e: DragEvent) => void;
     public handleMapUploadDragLeave!: (e: DragEvent) => void;
@@ -190,6 +195,7 @@ export class Instance {
     public locateAddress!: (...args: any[]) => any;
     public addUserDataLayer!: (...args: any[]) => any;
     public exportUserLayerGeoJSON!: (payload?: { layerId?: string }) => any;
+    public exportUserLayerFor3D!: (payload?: { layerId?: string }) => any;
     public activateInteraction!: (type: string) => void;
     public clearInteractions!: () => void;
     public getCurrentLocation!: (...args: any[]) => any;
@@ -419,8 +425,12 @@ export class Instance {
 
         const dropZone = useGisDropZone({
             onUpload: (payload: any) => emit('upload-data', payload),
+            // 仅接收三维图层（cesium: 前缀）拖入二维地图，由 Home 层执行 3D → 2D 导入
+            onLayerDrop: (layerId: string) => emit('drop-cesium-layer', { layerId }),
+            canAcceptLayerDrop: (layerId: string) => layerId.startsWith(CESIUM_NODE_PREFIX),
         });
         this.isMapUploadDragging = dropZone.isDragging;
+        this.mapUploadDragKind = dropZone.dragKind;
         this.handleMapUploadDragEnter = dropZone.handleDragEnter;
         this.handleMapUploadDragOver = dropZone.handleDragOver;
         this.handleMapUploadDragLeave = dropZone.handleDragLeave;
@@ -716,6 +726,7 @@ export class Instance {
             } });
         onUnmounted(unregisterImport);
         this.exportUserLayerGeoJSON = containerActions.exportUserLayerGeoJSON;
+        this.exportUserLayerFor3D = containerActions.exportUserLayerFor3D;
         this.activateInteraction = drawingActions.activateInteraction;
         this.clearInteractions = drawingActions.clearInteractions;
         this.getCurrentLocation = getCurrentLocation;

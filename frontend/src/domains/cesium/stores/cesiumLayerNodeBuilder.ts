@@ -53,6 +53,13 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
     const styleSupported = isCesiumStyleSupportedType(record.type);
     const vector = isCesiumVectorType(record.type);
     /**
+     * 三维 → 二维一键导入能力：
+     * - 矢量类（含绘制/路线）经无头 GeoJSON 序列化后可在 OL 重建
+     * - GeoTIFF 仅在保留原始文件时才能回注（syncFromImport 回填 canTransferTo2D）
+     * - glTF / 3D Tiles / 影像 / 地形在二维引擎无可表达形式，保持关闭
+     */
+    const importTo2D = vector || (isTif && record.canTransferTo2D === true);
+    /**
      * 贴地能力统一取自 `groundPlacementCapabilities`（单一事实来源），
      * 不再在此手写 if (is3DTiles) / if (isGltf) —— 新增类型只改能力表 + 策略即可。
      */
@@ -90,7 +97,8 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
         supportsOpacity: record.supportsOpacity === true,
         selected: false,
         parentId: CESIUM_GROUP_NODE_ID,
-        draggable: false,
+        // 具备二维转换能力的三维图层可拖到二维地图容器直接导入
+        draggable: importTo2D,
         droppable: false,
         // 扩展能力标记（供 TOC 右键菜单渲染条件控件）
         heightRange: supportsOffset ? offsetRange ?? undefined : undefined,
@@ -123,6 +131,8 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
             canExportKML: vector,
             canExportKMZ: vector,
             openAoiPanel: false,
+            // 三维 → 二维：矢量类 / 保留原始文件的 GeoTIFF 可在 TOC 右键动态导入到二维引擎
+            importTo2D,
             zoom: true,
             remove: true,
             removeTip: '移除',

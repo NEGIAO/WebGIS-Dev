@@ -1,5 +1,5 @@
 # OpenLayers × Cesium 2D/3D 双引擎架构说明
-> 架构核对：2026-12-14（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
+> 架构核对：2026-12-15（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
 
 
 日期：2026-07-21
@@ -22,6 +22,7 @@
 3. **底图预设**：`l` 参数为底图索引，OL 与 Cesium 共享同一套 `URL_LAYER_OPTIONS` 映射，切换引擎不丢底图。
 4. **完整分享还原**：复制地址栏 URL 即可在新会话中精确重现当前引擎、视角、底图与（可选的）定位编码。
 5. **会话保留**：两套引擎各自保留图层，切换不转换业务数据。Cesium 的导入句柄、TOC 元数据、显隐、透明度、地形与绘制结果持续存在，返回 3D 时复用原 Viewer；页面退出才释放资源，不承诺刷新后恢复本地导入文件。
+6. **按需跨引擎导入**：TOC 右键「导入到 3D / 导入到 2D」与把图层拖到对侧地图容器共用同一链路（`useHomeTocAndAttributeActions`）。2D→3D 在切换前捕获 OL 中立表达，经 `exportUserLayerFor3D` 投递 GeoJSON 或 GeoTIFF 原始文件/字节/URL（URL 经 `fetchFileWithLoadingProgress` 带统一遮罩进度下载，非地理参考兜底拒绝）；3D→2D 经 `exportTo2D` 无头导出保真 GeoJSON（保留来源 Feature id 与纯业务属性）或回注 GeoTIFF 原始文件；拖拽统一使用 `GisDropOverlay` 提示，落点容器通过内存载荷 `dragPayload` 与自定义 MIME 识别来源并校验可转换性。
 
 **重要边界**：OL 的 `z` 是**缩放级别**（zoom，浮点，常规 0–22），Cesium 的 `z` 是**相机离地高度**（米）。二者数值不可直接复用，切换时必须经 `viewScale` 的 canonical ground resolution 链路换算，否则会出现"切到 3D 后相机穿地或飞到太空"的问题。
 

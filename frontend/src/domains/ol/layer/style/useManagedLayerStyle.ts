@@ -2,8 +2,8 @@
 import VectorLayer from 'ol/layer/Vector';
 import { Style } from 'ol/style';
 import { unByKey } from 'ol/Observable';
-import { createStyleDocument, getLabelText, mayHaveVisibleLabels, mergePresentation, resolvePresentation, toLegacyStyleConfig } from '@common/portrayal';
-import type { LabelSpec, StyleDocument, VisualState } from '@common/portrayal/types';
+import { createStyleDocument, getLabelText, hasLabelableAttribute, mayHaveVisibleLabels, mergePresentation, resolvePresentation, toLegacyStyleConfig } from '@common/portrayal';
+import type { LabelSpec, StyleDocument, SymbolSpec, VisualState } from '@common/portrayal/types';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import { applyDrawingFeatureStyle, createDrawingStyleFromParams, isDrawingStyledFeature } from '@ol/drawing/composables/useDrawingFeatureStyle';
 import { isArrowTool } from '@ol/drawing/registry/drawingToolRegistry';
@@ -33,6 +33,41 @@ function nativeKmlLabel(styles: Style | Style[], label: LabelSpec, content: stri
     const style = new Style({ text });
     style.setGeometry(source.getGeometry() || ((feature) => olLabelGeometry(feature as any, label.placement)));
     return style;
+}
+
+/** 数据源 → 整层标注属性缓存；避免在渲染热路径写回响应式 item（曾触发重复求值/全量扫描）。 */
+const layerLabelAttributeCache = new WeakMap<object, { revision: number; value: boolean }>();
+
+/** 不复制完整属性对象，仅按 OL 键集读出业务标量供统一判据使用。 */
+function featureHasLabelableAttribute(feature: any): boolean {
+    const keys = feature?.getKeys?.() || [];
+    if (!keys.length) return false;
+    const properties: Record<string, unknown> = {};
+    for (const key of keys) {
+        if (key === 'geometry' || key.startsWith('_') || key.startsWith('$') || key.startsWith('portrayal_')) continue;
+        properties[key] = feature.get?.(key);
+    }
+    return hasLabelableAttribute(properties);
+}
+
+/**
+ * 图层级兜底判据：导入阶段已判定过 labelField 的图层直接采用元数据结果（O(1)）；
+ * 其余图层按数据源 revision 缓存扫描，避免逐要素渲染时反复全量扫描。
+ */
+function layerHasLabelAttributes(item: any): boolean {
+    const metadata = item?.metadata;
+    if (typeof metadata?.labelField === 'string' && metadata.labelField) return true;
+    const source = item?.layer?.getSource?.();
+    if (!source) return false;
+    const revision = source.getRevision?.() ?? 0;
+    const cached = layerLabelAttributeCache.get(source);
+    if (cached && cached.revision === revision) return cached.value;
+    let value = false;
+    for (const feature of source.getFeatures?.() || []) {
+        if (featureHasLabelableAttribute(feature)) { value = true; break; }
+    }
+    layerLabelAttributeCache.set(source, { revision, value });
+    return value;
 }
 
 /** 维持旧依赖注入签名；默认值最终由 common presets 单一维护。 */
@@ -79,18 +114,38 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
         return style;
     };
 
-    /** 解析当前文档，兼容 labelField 与历史显隐元数据，不反写默认字段。 */
-    function readDocument(item: any): StyleDocument { return createStyleDocument(item.presentation || item.styleConfig); }
+    /** 解析当前文档，兼容 labelField 与历史显隐元数据，不反写默认字段；同一呈现对象复用已规范化文档。 */
+    function readDocument(item: any): StyleDocument {
+        const raw = item.presentation || item.styleConfig;
+        if (raw && item._readDocumentRaw === raw && item._readDocumentValue) return item._readDocumentValue;
+        const document = createStyleDocument(raw);
+        item._readDocumentRaw = raw;
+        item._readDocumentValue = document;
+        return document;
+    }
 
     /** 读取来源表达和活Style；特殊绘制renderer留在原生对象中。 */
     function sourceFor(feature: any, item: any): { styles?: Style | Style[]; source: ReturnType<typeof extractOlSourcePresentation> } {
-        let styles = item.originalFeatureStyles?.get(feature) as Style | Style[] | undefined;
-        if (!styles && isDrawingStyledFeature(feature)) {
-            styles = applyDrawingFeatureStyle(feature) || undefined;
-            feature.setStyle(null);
-            if (styles) item.originalFeatureStyles?.set(feature, styles);
+        let rawStyles = item.originalFeatureStyles?.get(feature) as Style | Style[] | any;
+        if (!rawStyles && isDrawingStyledFeature(feature)) {
+            rawStyles = applyDrawingFeatureStyle(feature) || undefined;
+            feature.setStyle?.(null);
+            if (rawStyles) item.originalFeatureStyles?.set(feature, rawStyles);
         }
-        return { styles, source: feature.get?.('_sourcePresentation') || extractOlSourcePresentation(styles) };
+        // OL 原生 KML 样式函数在备份阶段已求值为 Style/Style[]；此处兜底函数形态避免误读。
+        const styles = typeof rawStyles === 'function' ? rawStyles(feature, 1) : rawStyles as Style | Style[] | undefined;
+        // 大 KML 惰性来源：仅在要素真正进入视口样式编译时从原生样式提取并缓存，
+        // 避免导入阶段对全部要素逐个构造来源表达（4207 个面时省去数百毫秒主线程阻塞）。
+        let source = feature.get?.('_sourcePresentation');
+        if (!source && styles) {
+            source = extractOlSourcePresentation(styles);
+            if (source) {
+                try {
+                    feature.set?.('_sourcePresentation', source, true);
+                } catch { /* 只读要素忽略 */ }
+            }
+        }
+        return { styles, source: source || {} };
     }
 
     /** 按属性与状态解析；Feature revision用于使几何/字段更新后的编译缓存失效。 */
@@ -156,10 +211,14 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
         if (item._labelBudgetKey === key) return item._labelBudgetIds;
         const extent = map?.getSize?.() && view?.calculateExtent(map.getSize());
         const features = extent ? source.getFeaturesInExtent(extent) : source.getFeatures();
-        features.sort((first: any, second: any) => Number(second.get?.('_labelPriority') || 0) - Number(first.get?.('_labelPriority') || 0)
-            || getFeatureIdFromFeature(first).localeCompare(getFeatureIdFromFeature(second)));
+        // 默认全部 priority=0 时无需 O(n log n) 全量排序与逐项 localeCompare，直接按要素顺序取预算名额。
+        if (features.some((feature: any) => Number(feature.get?.('_labelPriority') || 0) !== 0)) {
+            features.sort((first: any, second: any) => Number(second.get?.('_labelPriority') || 0) - Number(first.get?.('_labelPriority') || 0)
+                || getFeatureIdFromFeature(first).localeCompare(getFeatureIdFromFeature(second)));
+        }
+        const selected = features.length > maximum ? features.slice(0, maximum) : features;
         item._labelBudgetKey = key;
-        item._labelBudgetIds = new Set<string>(features.slice(0, maximum).map(getFeatureIdFromFeature));
+        item._labelBudgetIds = new Set<string>(selected.map(getFeatureIdFromFeature));
         return item._labelBudgetIds;
     }
 
@@ -170,15 +229,32 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
         if (document.label.enabled === false && !mayHaveVisibleLabels(document)) return () => undefined;
         const cache = new Map<string, Style>();
         const nativeCache = new WeakMap<object, { revision: number; text: string; style: Style }>();
+        const metadataLabelAttributes = typeof item.metadata?.labelField === 'string' && item.metadata.labelField
+            ? true : null;
+        const layerMaxLabels = resolvePresentation(document).label.maxLabels;
+        // 规则/要素覆盖可改变 maxLabels，此时不能先用图层级预算粗筛，否则会误拒高预算要素。
+        const hasLabelOverrides = document.renderer.type !== 'single'
+            || Object.keys(document.featureOverrides || {}).length > 0;
         return (feature: any, resolution = 0) => {
             if (item.visible === false) return undefined;
+            const featureId = getFeatureIdFromFeature(feature);
+            // 先用图层级预算粗筛，避免大量视口外/超预算要素逐条走完整 resolvePresentation。
+            if (!hasLabelOverrides) {
+                const coarse = visibleCandidateIds(item, layerMaxLabels);
+                if (coarse && !coarse.has(featureId)) return undefined;
+            }
             const { resolved, styles } = resolveFeature(feature, item, document);
             const label = resolved.label;
             if (!label.enabled || resolution < label.minResolution || resolution > label.maxResolution) return undefined;
-            const candidates = visibleCandidateIds(item, label.maxLabels);
-            if (candidates && !candidates.has(getFeatureIdFromFeature(feature))) return undefined;
+            if (hasLabelOverrides || label.maxLabels !== layerMaxLabels) {
+                const candidates = visibleCandidateIds(item, label.maxLabels);
+                if (candidates && !candidates.has(featureId)) return undefined;
+            }
             const effective = !label.field && item.metadata?.labelField ? { ...label, field: item.metadata.labelField } : label;
-            const text = getLabelText(effective, feature.getProperties?.() || {}, String(item.name || ''));
+            const hasLabelAttributes = metadataLabelAttributes ?? layerHasLabelAttributes(item);
+            const text = getLabelText(effective, feature.getProperties?.() || {}, String(item.name || ''), {
+                hasLabelAttributes,
+            });
             if (!text) return undefined;
             if (styles && feature.get?.('_kmlSource') && document.sourcePolicy === 'preserve') {
                 const revision = (feature.getRevision?.() ?? 0) + (item._portrayalFeatureRevisions?.get(feature) ?? 0);
@@ -206,11 +282,42 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
     };
 
     /** WebGL逐要素规则结果只更新预解析属性，图层alpha由OL原生层应用。 */
-    function updateWebGLFeatureProperties(feature: any, item: any, document: StyleDocument): void {
-        const { symbol } = resolveFeature(feature, item, document).resolved;
-        feature.setProperties({ _portrayalFill: olColorWithOpacity(symbol.fillColor, symbol.fillOpacity),
-            _portrayalStroke: olColorWithOpacity(symbol.strokeColor, symbol.strokeOpacity), _portrayalWidth: symbol.strokeWidth,
-            _portrayalRadius: symbol.pointRadius, _portrayalPointFill: olColorWithOpacity(symbol.fillColor, symbol.fillOpacity) }, true);
+    function webglPropertiesFromSymbol(symbol: SymbolSpec): Record<string, string | number> {
+        const fill = olColorWithOpacity(symbol.fillColor, symbol.fillOpacity);
+        return { portrayal_Fill: fill, portrayal_Stroke: olColorWithOpacity(symbol.strokeColor, symbol.strokeOpacity),
+            portrayal_Width: symbol.strokeWidth, portrayal_Radius: symbol.pointRadius, portrayal_PointFill: fill };
+    }
+
+    /** 大图层 preserve/merge 来源优先走原生样式快速转换，避免逐要素重建中立 sidecar；有覆盖/状态/replace 时回退统一解析。 */
+    function webglPropertyResolver(item: any, document: StyleDocument): (feature: any) => Record<string, string | number> {
+        const nativeStyles = item._nativeWebGLStyles as WeakMap<object, Partial<SymbolSpec>> | undefined;
+        const baseSymbol = resolvePresentation(document).symbol;
+        const hasLayerOverrides = document.renderer.type !== 'single' || Object.keys(document.symbolOverrides || {}).length > 0;
+        // replace 策略忽略来源样式；存在 sourceStyles sidecar 时以统一解析（含 sidecar 覆盖）为准。
+        const useNativeFastPath = document.sourcePolicy !== 'replace'
+            && !hasLayerOverrides
+            && !(document.sourceStyles && Object.keys(document.sourceStyles).length > 0);
+        const overrides = document.featureOverrides || {};
+        return (feature: any) => {
+            const native = nativeStyles?.get?.(feature);
+            if (native && useNativeFastPath) {
+                const featureOverride = overrides[getFeatureIdFromFeature(feature)];
+                const state = feature.get?.('_portrayalState') || 'normal';
+                if (!featureOverride?.symbol && state === 'normal') {
+                    return webglPropertiesFromSymbol({ ...baseSymbol, ...native } as SymbolSpec);
+                }
+            }
+            const { symbol } = resolveFeature(feature, item, document).resolved;
+            return webglPropertiesFromSymbol(symbol);
+        };
+    }
+
+    function webglResolverFor(item: any, document: StyleDocument): (feature: any) => Record<string, string | number> {
+        if (item._webglResolverDocument !== document || !item._webglResolver) {
+            item._webglResolverDocument = document;
+            item._webglResolver = webglPropertyResolver(item, document);
+        }
+        return item._webglResolver;
     }
 
     /** 一个owner只持有一组源监听；普通属性变化不会增加Feature revision，因此另记弱版本。 */
@@ -222,22 +329,30 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
             if (!event.feature) return;
             const versions = item._portrayalFeatureRevisions;
             versions.set(event.feature, (versions.get(event.feature) ?? 0) + 1);
-            if (item.layer.get?.('_useWebGL')) updateWebGLFeatureProperties(event.feature, item, readDocument(item));
+            if (item.layer.get?.('_useWebGL')) {
+                const resolver = webglResolverFor(item, readDocument(item));
+                event.feature.setProperties(resolver(event.feature), true);
+            }
         }));
-        item._disposePresentationSource = () => { keys.forEach((key) => unByKey(key)); item._disposePresentationSource = undefined; item._portrayalFeatureRevisions = undefined; };
+        item._disposePresentationSource = () => { keys.forEach((key) => unByKey(key)); item._disposePresentationSource = undefined; item._portrayalFeatureRevisions = undefined; item._webglResolver = undefined; item._webglResolverDocument = undefined; };
     }
 
-    /** 初次GPU编译填充全部属性；后续单要素改变由源监听局部同步。 */
+    /** 初次GPU编译填充全部属性；显式推进source revision触发WebGL重建绘制指令。 */
     function updateWebGLProperties(item: any, document: StyleDocument): void {
-        for (const feature of item.layer.getSource()?.getFeatures?.() || []) updateWebGLFeatureProperties(feature, item, document);
+        const source = item.layer.getSource?.();
+        const resolveProps = webglResolverFor(item, document);
+        for (const feature of source?.getFeatures?.() || []) feature.setProperties(resolveProps(feature), true);
+        source?.changed?.();
         trackSourceChanges(item);
     }
 
-    /** 应用完整表达；复杂配置切回Canvas，保留同一source/ID/TOC/顺序及透明度。 */
-    const applyManagedLayerStyle = (item: any) => {
+    /** 应用完整表达；复杂配置切回Canvas，保留同一source/ID/TOC/顺序及透明度；可只刷新单个要素。 */
+    const applyManagedLayerStyle = (item: any, options: { feature?: any } = {}) => {
         if (!item?.layer || !item.layer.setStyle && !item._labelOnlyOverlay) return;
         const document = readDocument(item);
         item.presentation = document;
+        item._readDocumentRaw = document;
+        item._readDocumentValue = document;
         item.styleConfig = normalizeStyleConfig(document);
         item._labelBudgetKey = null;
         if (Object.hasOwn(document.label, 'enabled')) item.labelVisible = document.label.enabled;
@@ -249,12 +364,22 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
             item._portrayalMap?.removeLayer(old);
             item._portrayalMap?.addLayer(replacement);
             item.layer = replacement;
+            item._webglStyleKey = undefined;
             old.dispose?.();
         }
         if (item._labelOnlyOverlay) item._updateLabelAnchor?.();
         else if (item.layer.get?.('_useWebGL')) {
-            updateWebGLProperties(item, document);
-            item.layer.setStyle(compileOlWebGLStyle());
+            const key = JSON.stringify([document.preset, document.sourcePolicy, document.renderer, document.symbolOverrides, document.featureOverrides]);
+            if (options.feature && item._webglStyleKey === key) {
+                // 悬停/选中只更新受影响要素，避免大图层每次状态变化都全量遍历属性。
+                const resolver = webglResolverFor(item, document);
+                options.feature.setProperties(resolver(options.feature), true);
+                options.feature.changed?.();
+            } else if (item._webglStyleKey !== key) {
+                updateWebGLProperties(item, document);
+                item._webglStyleKey = key;
+                item.layer.setStyle(compileOlWebGLStyle());
+            }
         } else item.layer.setStyle(item.labelLayer ? buildGeometryStyle(item) : buildManagedLayerStyle(item));
         if (item.labelLayer) {
             item.labelLayer.setDeclutter(resolved.label.declutter ? 'portrayal-labels' : false);

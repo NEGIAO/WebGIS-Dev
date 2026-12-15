@@ -7,6 +7,7 @@
                 compassStore.enabled &&
                 compassStore.mode === 'vector' &&
                 compassStore.placementMode,
+            'gis-upload-dragging': isDragOver,
         }"
         @dragover.prevent="onDragOver"
         @dragleave.prevent="onDragLeave"
@@ -133,18 +134,13 @@
         @cancel="handleGltfCoordCancel"
     />
 
-    <!-- 拖拽上传提示覆盖层 -->
-    <div
+    <!-- 拖拽上传 / 图层跨引擎导入提示覆盖层（与二维 MapContainer 共用同一 HUD 组件） -->
+    <GisDropOverlay
         v-if="isDragOver && cesiumReady"
-        class="drag-overlay"
-    >
-        <Upload
-            :size="48"
-            stroke-width="1.5"
-        />
-        <span class="drag-overlay-text">释放文件以导入到 3D 场景</span>
-        <span class="drag-overlay-hint">GeoJSON / KML / SHP / GLB / CZML</span>
-    </div>
+        :title="dragOverKind === 'layer' ? t('layer.dropLayerTo3D') : t('layer.dropTo3D')"
+        :tag="dragOverKind === 'layer' ? 'TOC' : 'FORMATS'"
+        :hint="dragOverKind === 'layer' ? t('layer.dropLayerHint') : 'GeoJSON / KML / SHP / GLB / CZML'"
+    />
 
     <!-- 坐标控制条（固定右下角，圆角胶囊）：显隐开关 + 坐标数据 + 瓦片级别 + 分隔线 + 主页。
          与 OL MapControlsBar 逐项对齐；默认收起坐标信息，用户点击显隐开关后才展开（桌面 / 触屏一致）。 -->
@@ -882,32 +878,10 @@
     border: double 3px var(--brand-primary) !important;
 }
 
-/* 拖拽上传覆盖层 */
-.drag-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: var(--z-modal);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 14px;
-    background: rgba(8, 25, 36, 0.88);
-    border: 3px dashed rgba(74, 222, 128, 0.56);
-    border-radius: 12px;
-    pointer-events: none;
-    color: #a7f3d0;
-}
-
-.drag-overlay-text {
-    font-size: 18px;
-    font-weight: 800;
-    color: #f6fffb;
-}
-
-.drag-overlay-hint {
-    font-size: 13px;
-    color: rgba(220, 243, 255, 0.56);
+/* 拖拽悬停时压暗三维场景（覆盖层由 GisDropOverlay 渲染，样式与二维共用） */
+.cesium-container.gis-upload-dragging {
+    filter: brightness(0.6) saturate(0.8);
+    transition: filter 0.3s ease;
 }
 
 /* 路线漫游状态 HUD：底部居中悬浮，避开左右面板 */

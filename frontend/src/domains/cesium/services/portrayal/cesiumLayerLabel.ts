@@ -1,6 +1,6 @@
 /** 无要素图层的单锚点标注；锚点跟随模型位置、覆盖范围或当前地形视域。 */
 import type * as Cesium from 'cesium';
-import { getLabelText, resolvePresentation, type StyleDocument } from '@common/portrayal';
+import { getLabelText, hasLabelableAttribute, resolvePresentation, type StyleDocument } from '@common/portrayal';
 import { cesiumLabelOptions } from './cesiumLabelStyle';
 import type { CesiumLabelEntry } from './cesiumLabelLayout';
 
@@ -38,7 +38,7 @@ export function createCesiumLayerLabel(C: typeof Cesium, viewer: Cesium.Viewer) 
             const { label } = resolvePresentation(document);
             const raw = source.entity?.properties;
             const properties = typeof raw?.getValue === 'function' ? raw.getValue(viewer.clock.currentTime) : raw || {};
-            const text = getLabelText(label, properties, name);
+            const text = getLabelText(label, properties, name, { hasLabelAttributes: hasLabelableAttribute(properties) });
             let entity = entities.get(id);
             if (!label.enabled) {
                 if (entity) viewer.entities.remove(entity);

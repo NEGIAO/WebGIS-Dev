@@ -1,7 +1,7 @@
 /** Entity 表达编译器：保留原始动态属性、生成归属同一要素的标签/描边、回收派生部件。 */
 import type * as Cesium from 'cesium';
 import {
-    createStyleDocument, forgePointSymbol, getLabelText, resolvePresentation, isSafeIconUrl, isValidColor,
+    createStyleDocument, forgePointSymbol, getLabelText, hasLabelableAttribute, resolvePresentation, isSafeIconUrl, isValidColor,
     type StyleDocument, type SymbolSpec, type LabelSpec, type PresentationOverride,
     type TargetCapabilities, type PresentationDiagnostic, type VisualState,
 } from '@common/portrayal';
@@ -205,7 +205,7 @@ function clearParts(collection: Cesium.EntityCollection, state: CompiledState): 
 }
 
 /** 应用完整中立文档；渲染结果始终由原来源与当前文档计算。 */
-export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesium.EntityCollection, document: StyleDocument, options: { time?: Cesium.JulianDate; labelsVisible?: boolean; scope?: object; entities?: Cesium.Entity[]; geometryLabels?: boolean; polygonOutlines?: boolean; layerName?: string } = {}): EntityCompileResult {
+export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesium.EntityCollection, document: StyleDocument, options: { time?: Cesium.JulianDate; labelsVisible?: boolean; scope?: object; entities?: Cesium.Entity[]; geometryLabels?: boolean; polygonOutlines?: boolean; layerName?: string; omitDisabledLabels?: boolean } = {}): EntityCompileResult {
     const scope = options.scope || collection;
     let state = compiled.get(scope);
     if (!state) { state = { sources: new Map(), derived: new Set(), document: createStyleDocument(), states: new Map() }; compiled.set(scope, state); }
@@ -225,6 +225,10 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
         return { entity, source, properties, resolved };
     });
     clearParts(collection, state);
+    // 图层级兜底判据：混合数据（部分要素有标注属性）时，缺失要素留空，不得回退图层名。
+    // 仅在确有要素需要显示标注时按需计算一次（首个含标注属性要素即短路返回）。
+    let layerHasAttributesCache: boolean | undefined;
+    const hasLayerLabelAttributes = () => (layerHasAttributesCache ??= prepared.some(({ properties }) => hasLabelableAttribute(properties)));
     const alive = new Set(entities);
     for (const entity of state.sources.keys()) if (!alive.has(entity)) state.sources.delete(entity);
     const sourceStyles: Record<string, PresentationOverride> = {};
@@ -333,6 +337,11 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
                 }
             }
             const featureIntent = document.featureOverrides[entity.id];
+            const labelsRequested = label.enabled || featureIntent?.labelVisibility === 'on' || featureIntent?.label?.enabled === true;
+            if (options.omitDisabledLabels && !labelsRequested) {
+                // 关闭态不计算文字、不创建标签实体与布局候选；来源标签快照仍在 state.sources，可随时开启重建。
+                entity.label = undefined;
+            } else {
             const configuredLabel = { ...document.label, ...featureIntent?.label };
             const explicitTextSource = !!(configuredLabel.text || configuredLabel.field || configuredLabel.expression
                 || label.text && label.text !== source.portable.label?.text
@@ -343,7 +352,7 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
                 || label.field && label.field !== source.portable.label?.field || label.expression
                 || !explicitTextSource && attributeText)
                 ? { ...label, text: configuredLabel.text || '' } : label;
-            const text = getLabelText(textLabel, properties, options.layerName);
+            const text = getLabelText(textLabel, properties, options.layerName, { hasLabelAttributes: hasLayerLabelAttributes() });
             const shouldLabel = label.enabled && (options.labelsVisible !== false || featureIntent?.labelVisibility === 'on' || featureIntent?.label?.enabled === true);
             if (options.geometryLabels !== false && (text || source.label)) {
                 const area = entity.polygon || entity.rectangle;
@@ -390,6 +399,7 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
                 }
             }
             if (label.enabled && label.placement === 'line') diagnostics.push({ field: 'label.placement', code: 'LINE_LABEL_ANCHOR', message: '沿线排字在 Cesium 不可用，已使用线中点标签。', support: 'emulated' });
+            }
         }
         state.document = document;
     } finally { collection.resumeEvents(); }

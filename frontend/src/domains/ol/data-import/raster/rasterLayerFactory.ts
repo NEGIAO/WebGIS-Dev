@@ -593,6 +593,13 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 sourceProjection,
                 sourceExtent: viewCfg?.extent,
                 /**
+                 * 跨引擎转换（2D → 3D）源数据句柄：保留导入时的原始 GeoTIFF，
+                 * 避免转换时丢失精度或依赖网络；不复制 ArrayBuffer（File/Data 引用同一份数据）。
+                 */
+                transferFile: file || null,
+                transferData: data instanceof ArrayBuffer ? data : null,
+                transferUrl: url || null,
+                /**
                  * 右键「设置 NoData」的唯一落地入口。
                  *
                  * NoData 只影响 style（不碰 source）：改值即时生效，不重建 source、

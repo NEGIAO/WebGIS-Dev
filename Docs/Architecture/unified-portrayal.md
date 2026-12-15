@@ -52,7 +52,7 @@ flowchart TB
 
 解析顺序为：角色预设 → 来源（非 replace）→ renderer 分支 → 显式图层覆盖 → 要素覆盖 → 临时交互状态。`preserve` 时来源符号覆盖图层符号，局部要素定制仍生效；显式文字定制始终能覆盖来源文字。`merge` 允许显式字段覆盖来源；`replace` 从预设/用户意图重建。
 
-标签以解析后的 enabled 与要素 `labelVisibility=inherit/on/off` 合成，随后受 owner 可见性、尺度/距离、遮挡、视口预算约束。选择高亮只改变图形状态，不自动开启文字。图层透明度只在一个渲染位置应用：OL 使用原生层 opacity，Cesium 从来源颜色快照重算，不重复乘。
+标签以解析后的 enabled 与要素 `labelVisibility=inherit/on/off` 合成，随后受 owner 可见性、尺度/距离、遮挡、视口预算约束。属性标注优先使用要素属性；仅当整层所有要素都没有可标注属性时才以图层名兜底，混合图层中缺失属性的要素留空而不误标为图层名（`hasLabelableAttribute` / `layerHasLabelAttributes`）。选择高亮只改变图形状态，不自动开启文字。图层透明度只在一个渲染位置应用：OL 使用原生层 opacity，Cesium 从来源颜色快照重算，不重复乘。
 
 普通文字与圆角底板具有相同的屏幕偏移语义：OL Icon 的 Y 位移取文字 offsetY 的相反数。Cesium 底板随业务实体参与布局与显隐，矩形锚点跟随当前坐标中心和顶部高度，圆角与原生标签使用同一个地形高度参考。距离范围在文档与最终编译阶段验证，避免非法逐要素覆盖延迟到场景渲染期间崩溃。
 
@@ -90,9 +90,9 @@ sequenceDiagram
 | 路径 | 实现与限制 |
 |---|---|
 | OL Canvas | 复合 Style、点形/图标、线型/外衬/图案、字段/沿线文本；feature弱缓存与文字有界缓存 |
-| OL WebGL | 预解析逐要素属性，规则和状态更新同步 GPU 输入；共用 source 的 Canvas 标签层。复杂符号转 Canvas，source/ID/TOC不变 |
-| Cesium Entity | point/billboard、纯色/虚线/纹理材质、字段标签、内洞/凹面锚点、派生宽描边；来源动态 Property 保留 |
-| Cesium 标签布局 | 相机变化节流、候选预算、优先级与屏幕网格避让；动态文字按时钟更新；沿线排字明确不支持 |
+| OL WebGL | ≥1000 要素且样式可等价表达时走 WebGLVector：原生 KML Style 经 `nativeOlStylesToSymbol` 转中立字段，preserve/merge 可走原生快速路径（replace 或存在 `sourceStyles` sidecar 时回退统一解析），预解析逐要素属性同步 GPU 输入；`portrayal_*` 仅作运行时通道，从标注/属性表/查询/能力字段/KML 导出中排除；复杂符号转 Canvas，source/ID/TOC 不变 |
+| Cesium Entity | point/billboard、纯色/虚线/纹理材质、字段标签、内洞/凹面锚点、派生宽描边；来源动态 Property 保留；KML/KMZ 导入默认关闭标注，`omitDisabledLabels` 在关闭态跳过标签实体与布局候选 |
+| Cesium 标签布局 | 相机变化节流、候选预算、优先级与屏幕网格避让；关闭/隐藏/超额前置拒绝、按层版本缓存有序候选、静态几何锚点缓存（动态 position 不缓存）与视口经纬度快速拒绝；动态文字按时钟更新；沿线排字明确不支持 |
 | Cesium 材质池 | 有界静态模板，每个 owner 获得独立可变容器，防止透明度改写其它层；动态材质不入池 |
 | 3D Tiles | 延用材质模式/alpha合成，渐变使用局部 ENU 高度；自有 CustomShader 在移除/换模式时销毁。没有伪造 Entity标签/任意规则端口 |
 | 栅格/远程图层 | 不提供不可执行的通用矢量样式能力；沿用已有服务/栅格设置 |
@@ -109,7 +109,7 @@ KML/KMZ 在原引擎支持范围内直接保留原生图标、填充、线、字
 
 OL 箭头的头部/渐宽轮廓属于工具几何语义，replace 策略仍保留，并按当前几何重建；单要素面板编辑写回权威 presentation。绘制随机选择根据显式操作标志或相对默认值的差异判断，不能以非空参数对象代替用户意图。标签通道始终可用，初始显隐由 document.label.enabled 决定，便于后续 TOC 开关。
 
-样式 JSON 只保存表达；项目 JSON 通过各引擎 codec 同时保存可支持的几何、来源、测量数据和 owner 状态。恢复经原 loader/registry 注册，不能只靠 StyleDocument 复原几何。2D→3D 导入在卸载 OL 场景前捕获表达，通过真实新建 Cesium owner 应用，保留要素稳定 ID。没有自动账户云同步或任意外部资源打包。
+样式 JSON 只保存表达；项目 JSON 通过各引擎 codec 同时保存可支持的几何、来源、测量数据和 owner 状态。恢复经原 loader/registry 注册，不能只靠 StyleDocument 复原几何。2D→3D 导入在卸载 OL 场景前捕获表达，通过真实新建 Cesium owner 应用，保留要素稳定 ID；3D→2D 导入经 `exportTo2D` 投递保真 GeoJSON（保留来源 Feature id 与纯业务属性）或 GeoTIFF 原始文件，再由公共二维导入管线落层。没有自动账户云同步或任意外部资源打包。
 
 ## 维护与验证
 

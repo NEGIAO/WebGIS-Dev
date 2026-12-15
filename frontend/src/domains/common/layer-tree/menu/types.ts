@@ -51,6 +51,8 @@ export interface TocMenuCapabilities {
     canExportKMZ?: boolean;
     canZoom?: boolean;
     canImportTo3D?: boolean;
+    /** 三维图层可一键导入到二维引擎（矢量类 / 有原始文件的 GeoTIFF） */
+    canImportTo2D?: boolean;
     canRemove?: boolean;
     removeLabel?: string;
     currentOpacity?: number;

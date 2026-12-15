@@ -7,7 +7,6 @@ import { cesiumCameraToGroundResolution } from '@common/utils/viewScale';
 export interface CesiumLabelEntry { entity: Cesium.Entity; spec: LabelSpec; sourceShow?: Cesium.Property; text?: string; pill?: { width: number; height: number }; }
 interface Box { left: number; top: number; right: number; bottom: number; }
 type LayerEntry = CesiumLabelEntry[] | (() => CesiumLabelEntry[]);
-
 /** 保守估计中文与西文字宽；固定字体加载后的视觉回归仍需实机确认。 */
 function estimateText(text: string, spec: LabelSpec): { width: number; height: number } {
     const lines = text.split('\n');
@@ -25,10 +24,72 @@ function intersects(a: Box, b: Box): boolean {
 export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer) {
     const layers = new Map<string, LayerEntry>();
     const dynamicLayers = new Set<string>();
+    let layerRevision = 0;
+    let orderedCache: { revision: number; entries: Array<CesiumLabelEntry & { ownerId: string }> } | null = null;
+    /** 静态几何标签的世界锚点缓存：避免每帧相机变化重复求多边形质心/线中点。 */
+    const anchorCache = new WeakMap<Cesium.Entity, { position?: Cesium.Cartesian3; lon?: number; lat?: number }>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
     let active = true;
     let removeTick: (() => void) | undefined;
+
+    function invalidateOrdered(): void {
+        layerRevision += 1;
+        orderedCache = null;
+    }
+
+    function clearAnchorCache(entries: LayerEntry | undefined): void {
+        if (!entries || typeof entries === 'function') return;
+        for (const { entity } of entries) anchorCache.delete(entity);
+    }
+
+    /** 仅几何/高程属性全为常量时允许跨帧缓存锚点；动态位置或动态高度保持实时求值。 */
+    function isStaticAnchorEntity(entity: Cesium.Entity): boolean {
+        // 显式 position 优先于几何（entityLabelAnchor 先读 position），动态 position 不得被缓存。
+        if (entity.position) return entity.position.isConstant !== false;
+        const polygon = entity.polygon;
+        if (polygon?.hierarchy) {
+            return [polygon.hierarchy, polygon.height, polygon.extrudedHeight, polygon.heightReference,
+                polygon.extrudedHeightReference, polygon.perPositionHeight].every((property) => property?.isConstant !== false);
+        }
+        const rectangle = entity.rectangle;
+        if (rectangle?.coordinates) {
+            return [rectangle.coordinates, rectangle.height, rectangle.extrudedHeight, rectangle.heightReference,
+                rectangle.extrudedHeightReference].every((property) => property?.isConstant !== false);
+        }
+        const polyline = entity.polyline;
+        if (polyline?.positions) {
+            return [polyline.positions, polyline.clampToGround].every((property) => property?.isConstant !== false);
+        }
+        return false;
+    }
+
+    function anchorFor(entity: Cesium.Entity, time: Cesium.JulianDate) {
+        const cacheable = isStaticAnchorEntity(entity);
+        if (cacheable) {
+            const cached = anchorCache.get(entity);
+            if (cached) return cached;
+        }
+        const position = entityLabelAnchor(C, entity, time);
+        const cartographic = position ? C.Cartographic.fromCartesian(position) : undefined;
+        const value = {
+            position,
+            lon: cartographic ? C.Math.toDegrees(cartographic.longitude) : undefined,
+            lat: cartographic ? C.Math.toDegrees(cartographic.latitude) : undefined,
+        };
+        if (cacheable) anchorCache.set(entity, value);
+        return value;
+    }
+
+    function orderedEntries(): Array<CesiumLabelEntry & { ownerId: string }> {
+        const hasFunctionLayer = [...layers.values()].some((values) => typeof values === 'function');
+        if (!hasFunctionLayer && orderedCache && orderedCache.revision === layerRevision) return orderedCache.entries;
+        const entries = [...layers].flatMap(([ownerId, values]) =>
+            (typeof values === 'function' ? values() : values).map((item) => ({ ...item, ownerId })))
+            .sort((a, b) => b.spec.priority - a.spec.priority || a.entity.id.localeCompare(b.entity.id));
+        if (!hasFunctionLayer) orderedCache = { revision: layerRevision, entries };
+        return entries;
+    }
 
     /** Cesium-owned time consumers must continue requesting frames only while a dynamic label owner exists. */
     function onClockTick(): void {
@@ -61,8 +122,19 @@ export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer)
         const frustum = viewer.camera.frustum as Cesium.PerspectiveFrustum;
         const resolution = cesiumCameraToGroundResolution({ height: Math.max(0, viewer.camera.positionCartographic.height),
             pitch: C.Math.toDegrees(viewer.camera.pitch), fovY: frustum.fovy, viewportHeight: canvas.clientHeight });
-        const entries = [...layers].flatMap(([ownerId, values]) => (typeof values === 'function' ? values() : values).map((item) => ({ ...item, ownerId })))
-            .sort((a, b) => b.spec.priority - a.spec.priority || a.entity.id.localeCompare(b.entity.id));
+        const entries = orderedEntries();
+        const viewRect = viewer.camera.computeViewRectangle?.(viewer.scene.globe?.ellipsoid);
+        const viewBounds = viewRect ? {
+            west: C.Math.toDegrees(viewRect.west), east: C.Math.toDegrees(viewRect.east),
+            south: C.Math.toDegrees(viewRect.south), north: C.Math.toDegrees(viewRect.north),
+        } : null;
+        const inViewport = (lon?: number, lat?: number): boolean => {
+            if (!viewBounds || lon === undefined || lat === undefined) return true;
+            if (lat < viewBounds.south - 2 || lat > viewBounds.north + 2) return false;
+            const padWest = viewBounds.west - 2; const padEast = viewBounds.east + 2;
+            if (padWest <= padEast) return lon >= padWest && lon <= padEast;
+            return lon >= padWest || lon <= padEast; // 跨日界线视图
+        };
         const cells = new Map<string, Box[]>();
         const counts = new Map<string, number>();
         let changed = false;
@@ -77,26 +149,34 @@ export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer)
             // 圆角胶囊标牌由 Billboard 承载（无 label），其余仍是原生 LabelGraphics。
             const target = pill ? entity.billboard : entity.label;
             if (!target) continue;
-            const position = entityLabelAnchor(C, entity, time);
-            const pixel = position && C.SceneTransforms.worldToWindowCoordinates(viewer.scene, position);
-            const text = pill ? String(pillText || '') : String(entity.label!.text?.getValue(time) || '');
             const count = counts.get(ownerId) || 0;
-            let show = spec.enabled && entity.isShowing && !!position && !!pixel && !!text && count < spec.maxLabels;
-            if (sourceShow?.getValue(time) === false) show = false;
-            const distance = position ? C.Cartesian3.distance(position, viewer.camera.positionWC) : 0;
-            if (distance < spec.nearDistance || distance > spec.farDistance) show = false;
-            if (Number.isFinite(resolution) && (resolution < spec.minResolution || resolution > spec.maxResolution)) show = false;
-            if (show && spec.depthTest && position && !occluder.isPointVisible(position)) show = false;
-            if (show && pixel) {
-                const size = pill ? { width: pill.width, height: pill.height } : estimateText(text, spec);
-                const x = pixel.x + spec.offsetX; const y = pixel.y + spec.offsetY;
-                const box = { left: x - size.width / 2, top: y - size.height / 2, right: x + size.width / 2, bottom: y + size.height / 2 };
-                show = box.right >= 0 && box.left <= canvas.clientWidth && box.bottom >= 0 && box.top <= canvas.clientHeight;
-                const keys = cellKeys(box);
-                if (show && spec.declutter) show = !keys.some((key) => (cells.get(key) || []).some((prior) => intersects(box, prior)));
+            // 先做零成本拒绝（关闭 / 宿主隐藏 / 名额已满 / 来源动态隐藏），避免大图层逐条做世界坐标与文字计算。
+            let show = spec.enabled && entity.isShowing && count < spec.maxLabels && sourceShow?.getValue(time) !== false;
+            if (show) {
+                const anchor = anchorFor(entity, time);
+                const position = anchor.position;
+                // 视口外锚点先按经纬度快速拒绝，避免大图层每次相机事件进入屏幕投影与文字宽度估算。
+                show = !!position && inViewport(anchor.lon, anchor.lat);
+                const pixel = show && position ? C.SceneTransforms.worldToWindowCoordinates(viewer.scene, position) : undefined;
+                const text = show ? (pill ? String(pillText || '') : String(entity.label!.text?.getValue(time) || '')) : '';
+                show = show && !!pixel && !!text;
                 if (show) {
-                    counts.set(ownerId, count + 1);
-                    if (spec.declutter) for (const key of keys) { const bucket = cells.get(key) || []; bucket.push(box); cells.set(key, bucket); }
+                    const distance = C.Cartesian3.distance(position!, viewer.camera.positionWC);
+                    if (distance < spec.nearDistance || distance > spec.farDistance) show = false;
+                    if (Number.isFinite(resolution) && (resolution < spec.minResolution || resolution > spec.maxResolution)) show = false;
+                    if (show && spec.depthTest && !occluder.isPointVisible(position!)) show = false;
+                    if (show) {
+                        const size = pill ? { width: pill.width, height: pill.height } : estimateText(text, spec);
+                        const x = pixel!.x + spec.offsetX; const y = pixel!.y + spec.offsetY;
+                        const box = { left: x - size.width / 2, top: y - size.height / 2, right: x + size.width / 2, bottom: y + size.height / 2 };
+                        show = box.right >= 0 && box.left <= canvas.clientWidth && box.bottom >= 0 && box.top <= canvas.clientHeight;
+                        const keys = show ? cellKeys(box) : [];
+                        if (show && spec.declutter) show = !keys.some((key) => (cells.get(key) || []).some((prior) => intersects(box, prior)));
+                        if (show) {
+                            counts.set(ownerId, count + 1);
+                            if (spec.declutter) for (const key of keys) { const bucket = cells.get(key) || []; bucket.push(box); cells.set(key, bucket); }
+                        }
+                    }
                 }
             }
             if (target.show?.getValue(time) !== show) { target.show = new C.ConstantProperty(show); changed = true; }
@@ -113,7 +193,9 @@ export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer)
     return {
         /** 替换所属图层候选并请求一次布局。 */
         setLayer(id: string, entries: LayerEntry): void {
+            clearAnchorCache(layers.get(id));
             layers.set(id, entries);
+            invalidateOrdered();
             if (containsDynamic(entries)) dynamicLayers.add(id);
             else dynamicLayers.delete(id);
             syncClockListener();
@@ -121,7 +203,9 @@ export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer)
         },
         /** 移除 owner，避免持续持有已卸载 Entity。 */
         removeLayer(id: string): void {
+            clearAnchorCache(layers.get(id));
             layers.delete(id);
+            invalidateOrdered();
             dynamicLayers.delete(id);
             syncClockListener();
             schedule();

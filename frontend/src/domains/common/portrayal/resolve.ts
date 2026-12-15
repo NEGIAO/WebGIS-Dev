@@ -73,7 +73,7 @@ function labelValueText(value: unknown): string {
 
 /** 自动标注只选业务标量属性，跳过绘图元数据；字段名大小写兼容数据源。 */
 export function pickAutomaticLabelField(properties: Record<string, unknown> = {}): string | undefined {
-    const fields = Object.keys(properties).filter((field) => !field.startsWith('_') && !field.startsWith('$') && !INTERNAL_LABEL_FIELDS.has(field));
+    const fields = Object.keys(properties).filter((field) => !field.startsWith('_') && !field.startsWith('$') && !field.startsWith('portrayal_') && !INTERNAL_LABEL_FIELDS.has(field));
     for (const candidate of LABEL_FIELD_CANDIDATES) {
         for (const field of fields) {
             if (field.toLowerCase() === candidate.toLowerCase() && labelValueText(readProperty(properties, field))) return field;
@@ -82,8 +82,30 @@ export function pickAutomaticLabelField(properties: Record<string, unknown> = {}
     return fields.find((field) => labelValueText(readProperty(properties, field)) !== '');
 }
 
-/** 属性优先，空值使用实时图层名兜底；显式文字/字段/表达式仍优先，保留0/false。 */
-export function getLabelText(label: Partial<LabelSpec>, properties: Record<string, unknown> = {}, fallbackText = ''): string {
+/** 单条属性记录是否存在可标注属性（与自动标注同判据：跳过内部绘制/样式元数据）。 */
+export function hasLabelableAttribute(properties: Record<string, unknown> = {}): boolean {
+    return pickAutomaticLabelField(properties) !== undefined;
+}
+
+/**
+ * 图层级标注属性判据：只要整层任一要素存在可标注属性，即视为该层有标注属性。
+ * 仅返回 false（整层所有数据都没有标注属性）时，调用方才允许用图层名兜底；
+ * 部分要素有值、部分缺失的混合数据不得把缺失要素兜底成图层名。
+ */
+export function layerHasLabelAttributes(propertiesList: Iterable<Record<string, unknown>>): boolean {
+    for (const properties of propertiesList) {
+        if (hasLabelableAttribute(properties)) return true;
+    }
+    return false;
+}
+
+/** 属性优先；仅整层无标注属性（hasLabelAttributes 非 true）时才用图层名兜底；显式文字/字段/表达式仍优先，保留0/false。 */
+export function getLabelText(
+    label: Partial<LabelSpec>,
+    properties: Record<string, unknown> = {},
+    fallbackText = '',
+    options: { hasLabelAttributes?: boolean } = {},
+): string {
     let value: unknown;
     if (label.expression) value = evaluateExpression(label.expression, properties);
     else if (label.text) value = label.text;
@@ -92,7 +114,7 @@ export function getLabelText(label: Partial<LabelSpec>, properties: Record<strin
         const field = pickAutomaticLabelField(properties);
         if (field) value = readProperty(properties, field);
     }
-    const text = labelValueText(value) || labelValueText(fallbackText);
+    const text = labelValueText(value) || (options.hasLabelAttributes ? '' : labelValueText(fallbackText));
     const chars = Array.from(text); const maximum = Math.max(1, Math.floor(label.maxLength ?? DEFAULT_LABEL.maxLength));
     return chars.length > maximum ? `${chars.slice(0, Math.max(0, maximum - 1)).join('')}…` : text;
 }

@@ -360,6 +360,17 @@ export function toDistrictLayerNode(meta: any, level: number): any {
 }
 
 /**
+ * 栅格图层是否保留了可投递到三维引擎的源数据。
+ * 仅地理配准的 GeoTIFF 可导入 Cesium；非地理参考兜底图层（noGeorefFallback）
+ * 无法给出真实地理范围，不开放跨引擎导入，避免导入后位置错误。
+ */
+function hasRasterTransferSource(layer: any): boolean {
+    const meta = layer?.metadata || {};
+    if (meta.noGeorefFallback) return false;
+    return !!(meta.transferFile || meta.transferData || meta.transferUrl);
+}
+
+/**
  * 创建图层节点
  */
 export function toLayerNode(layer: LayerStoreLayer, level: number, group: string): any {
@@ -368,6 +379,11 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
     const poiid = getLayerPoiId(layer);
     const isSearchPointLayer = group === 'search' && layerType === 'search';
     const capabilities = resolveLayerCapabilities(layer, group, standardItem);
+    const isRaster = isRasterLayer(layer);
+    // 导入到 3D：矢量图层经 GeoJSON 序列化投递 Cesium；影像/瓦片类仅地理配准 GeoTIFF 可投递原始文件
+    const importTo3D = isImageryOrTileLayer(layer)
+        ? isRaster && hasRasterTransferSource(layer)
+        : true;
 
     const baseNode = {
         id: layer.id,
@@ -393,7 +409,8 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
               : 1,
         selected: !!standardItem?.selected,
         parentId: standardItem?.parentId || null,
-        draggable: group === 'upload',
+        // 上传分组保持行内排序拖拽；其余图层只要具备跨引擎转换能力即可拖到地图容器
+        draggable: group === 'upload' || importTo3D,
         droppable: group === 'upload',
         /**
          * 栅格 NoData（背景透明）规格文本。
@@ -442,8 +459,8 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
             nodata: isRasterLayer(layer),
             // 影像/瓦片边框：支持计算并绘制数据外包矩形
             rasterExtent: isImageryOrTileLayer(layer),
-            // 导入到 3D：非栅格图层开放（经 GeoJSON 序列化投递 Cesium，自带属性与拔高）
-            importTo3D: !isRasterLayer(layer),
+            // 导入到 3D：矢量经 GeoJSON 序列化投递 Cesium；地理配准栅格投递原始 GeoTIFF
+            importTo3D,
             remove: capabilities.remove !== false,
             removeTip: group === 'search' ? '清空' : '移除',
             viewEvent: 'view-layer',

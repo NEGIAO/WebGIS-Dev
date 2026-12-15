@@ -69,6 +69,8 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             ? createStyleDocument({ sourcePolicy: 'preserve', label: { enabled: false } })
             : record?.type === 'czml'
             ? createStyleDocument({ sourcePolicy: 'preserve' }, 'import') // CZML 时间材质/轨迹保留原生语义。
+            : record?.type === 'kml' || record?.type === 'kmz'
+            ? mergePresentation(createImportPresentation(record.type, record?.name || id), { label: { enabled: false } })
             : record?.type === 'route' ? createStyleDocument(undefined, 'route')
             : createImportPresentation(record?.type || '', record?.name || id)));
         // 迁移既有 record 的标注开关意图：仅当没有任何已配置文档（presentation/style）时播种，
@@ -127,6 +129,8 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
                 // enabled与逐要素/规则显隐已由resolver合成；旧record开关不能再压住分支意图。
                 time: viewer.clock.currentTime,
                 layerName: record.name,
+                // 关闭态不编译/创建标签对象，避免大矢量图层（数千要素）在默认关闭时仍全量建标签。
+                omitDisabledLabels: true,
             });
             if (!result.applied) return false;
             diagnostics.set(id, result.diagnostics);

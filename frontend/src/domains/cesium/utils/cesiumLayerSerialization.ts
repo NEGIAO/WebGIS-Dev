@@ -34,6 +34,14 @@ export interface SerializeMeta {
     name?: string;
 }
 
+/** GeoJSON 导出选项：默认保留原有元信息注入与序号 ID；跨引擎投递可关闭以保真属性与来源 ID。 */
+export interface SerializeOptions {
+    /** 保留 LayerShape.featureId 作为 GeoJSON Feature id */
+    preserveFeatureIds?: boolean;
+    /** 是否向每个 Feature 注入 layerId/layerName/shapeType/vertexCount 元信息（默认 true） */
+    includeMetaProperties?: boolean;
+}
+
 /** 可直接落盘的序列化结果 */
 export interface SerializedExport {
     text: string;
@@ -226,7 +234,9 @@ function closeRing(lonLats: Array<[number, number]>): Array<[number, number]> {
 export function buildGeoJSONFeatureCollection(
     shapes: LayerShape[] | null | undefined,
     meta: SerializeMeta = {},
+    options: SerializeOptions = {},
 ): any {
+    const includeMeta = options.includeMetaProperties !== false;
     const features = (shapes || []).map((shape, index) => {
         let geometry: any;
         if (shape.type === 'point') {
@@ -241,15 +251,19 @@ export function buildGeoJSONFeatureCollection(
         }
         return {
             type: 'Feature',
-            id: `${meta.id || 'feature'}-${index + 1}`,
-            properties: {
-                // 业务属性优先落位（建筑 height_m / floors 等），元信息随后覆盖同名键
-                ...(shape.properties || {}),
-                layerId: meta.id || null,
-                layerName: meta.name || null,
-                shapeType: shape.type,
-                vertexCount: shape.lonLats.length,
-            },
+            id: options.preserveFeatureIds && shape.featureId
+                ? String(shape.featureId)
+                : `${meta.id || 'feature'}-${index + 1}`,
+            properties: includeMeta
+                ? {
+                      // 业务属性优先落位（建筑 height_m / floors 等），元信息随后覆盖同名键
+                      ...(shape.properties || {}),
+                      layerId: meta.id || null,
+                      layerName: meta.name || null,
+                      shapeType: shape.type,
+                      vertexCount: shape.lonLats.length,
+                  }
+                : { ...(shape.properties || {}) },
             geometry,
         };
     });
@@ -425,6 +439,7 @@ export function serializeShapes(
     shapes: LayerShape[] | null | undefined,
     format: string,
     meta: SerializeMeta = {},
+    options: SerializeOptions = {},
 ): SerializedExport | null {
     const list = Array.isArray(shapes) ? shapes : [];
     if (!list.length) return null;
@@ -444,7 +459,7 @@ export function serializeShapes(
         };
     }
     return {
-        text: JSON.stringify(buildGeoJSONFeatureCollection(list, meta), null, 2),
+        text: JSON.stringify(buildGeoJSONFeatureCollection(list, meta, options), null, 2),
         extension: 'geojson',
         mime: 'application/geo+json',
     };

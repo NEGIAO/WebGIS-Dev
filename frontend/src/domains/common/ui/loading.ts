@@ -1,5 +1,5 @@
 import { getActivePinia } from 'pinia';
-import { useAppStore } from '@common/app/stores/useAppStore';
+import { useAppStore, type LoadingProgressDetail } from '@common/app/stores/useAppStore';
 
 function resolveAppStore() {
     if (!getActivePinia()) return null;
@@ -27,3 +27,15 @@ export function setLoadingProgress(value: number, owner?: string) {
     if (!appStore) return;
     appStore.setLoadingProgress(value, owner);
 }
+
+/**
+ * 刷新统一 loading 遮罩的结构化进度明细（已加载/总量/单位/标签/说明）。
+ * 与 setLoadingProgress 配套，遮罩据此实时显示 `1.2 MiB / 7.5 MiB (15%)`。
+ */
+export function setLoadingProgressDetail(detail: LoadingProgressDetail, owner?: string) {
+    const appStore = resolveAppStore();
+    if (!appStore) return;
+    appStore.setLoadingProgressDetail(detail, owner);
+}
+
+export type { LoadingProgressDetail };

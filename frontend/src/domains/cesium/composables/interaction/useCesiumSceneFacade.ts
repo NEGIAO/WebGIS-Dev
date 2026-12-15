@@ -14,6 +14,7 @@ import {
 } from '@common/portrayal';
 import { getUrlLayerNumberByBasemapId } from '@common/basemap/basemapOptions';
 import { TOC_LAYER_DRAG_MIME } from '@common/layer-tree/protocol';
+import { clearTocLayerDragPayload, getTocLayerDragPayload } from '@common/layer-tree/dragPayload';
 import { DISTRICT_BOUNDARY_BASE_URL } from '@/config/publicRuntime';
 import { districtLevelOf, fetchDistrictGeoJson } from '@common/district/fiveLevelDistrictClient';
 import { DEFAULT_DISTRICT_YEAR } from '@common/district/fiveLevelDistrictTypes';
@@ -552,11 +553,34 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
 
     // ────────────────────────── 拖拽文件/图层导入 ──────────────────────────
     const isDragOver = ref(false);
+    /** 拖拽类型：file = 本地文件，layer = TOC 二维图层跨引擎拖拽 */
+    const dragOverKind = ref<'file' | 'layer' | ''>('');
+
+    function hasFileDrag(transfer?: DataTransfer | null): boolean {
+        if (!transfer) return false;
+        if (transfer.files?.length) return true;
+        return Array.from(transfer.types || []).includes('Files');
+    }
 
     function onDragOver(event: DragEvent): void {
+        const transfer = event.dataTransfer;
+        if (hasFileDrag(transfer)) {
+            dragOverKind.value = 'file';
+        } else {
+            const payload = getTocLayerDragPayload();
+            const acceptsLayer = payload
+                ? payload.engine === 'ol' && payload.convertible
+                : Array.from(transfer?.types || []).includes(TOC_LAYER_DRAG_MIME);
+            if (!acceptsLayer) {
+                isDragOver.value = false;
+                dragOverKind.value = '';
+                return;
+            }
+            dragOverKind.value = 'layer';
+        }
         isDragOver.value = true;
-        if (event.dataTransfer) {
-            event.dataTransfer.dropEffect = 'copy';
+        if (transfer) {
+            transfer.dropEffect = 'copy';
         }
     }
 
@@ -567,16 +591,29 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
             return;
         }
         isDragOver.value = false;
+        dragOverKind.value = '';
     }
 
     async function onDrop(event: DragEvent): Promise<void> {
+        const kind = dragOverKind.value;
         isDragOver.value = false;
+        dragOverKind.value = '';
         if (!cesiumReady.value) return;
 
         const transfer = event.dataTransfer;
-        const hasFiles = !!transfer?.files?.length;
-        if (!hasFiles && Array.from(transfer?.types || []).includes(TOC_LAYER_DRAG_MIME)) {
-            const layerId = String(transfer?.getData(TOC_LAYER_DRAG_MIME) || '').trim();
+        const hasFiles = hasFileDrag(transfer);
+        const tocPayload = getTocLayerDragPayload();
+        const isTocDrag =
+            kind === 'layer' ||
+            !!tocPayload ||
+            Array.from(transfer?.types || []).includes(TOC_LAYER_DRAG_MIME);
+        if (!hasFiles && isTocDrag) {
+            const layerId = String(
+                tocPayload?.layerId || transfer?.getData(TOC_LAYER_DRAG_MIME) || '',
+            ).trim();
+            clearTocLayerDragPayload();
+            // 不可转换/非二维来源的 TOC 图层不进入导入链路（与 dragover 接受条件保持一致）。
+            if (tocPayload && !(tocPayload.engine === 'ol' && tocPayload.convertible)) return;
             if (layerId && !layerId.startsWith('cesium:') && !layerId.startsWith('rsvc:')) {
                 emit('drop-ol-layer', { layerId });
             }
@@ -653,6 +690,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
         importCoordinatePoint,
         importAmapAoiJson,
         isDragOver,
+        dragOverKind,
         onDragOver,
         onDragLeave,
         onDrop,

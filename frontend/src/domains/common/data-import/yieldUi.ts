@@ -56,22 +56,55 @@ export function yieldSlice() {
     return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+export interface ImportMaskOptions {
+    /** 遮罩归属标识：hideLoading(owner) 只关闭自己那一轮 */
+    owner?: string;
+    /** 初始进度 0..1；不传则仅显示阻塞遮罩（无进度条） */
+    progress?: number | null;
+    /** 结构化进度明细（已加载/总量/标签/说明），配合 setLoadingProgressDetail 实时刷新 */
+    progressDetail?: {
+        loaded?: number;
+        total?: number;
+        unit?: string;
+        label?: string;
+        message?: string;
+        fraction?: number;
+    } | null;
+    /** 是否显示取消按钮 */
+    cancelable?: boolean;
+    /** 取消回调 */
+    onCancel?: () => void;
+}
+
 /**
  * 导入遮罩包装
  *
  * @param {string} text - 遮罩文案（如"正在解析 KMZ…"）
  * @param {() => Promise<T>} run - 实际导入任务
+ * @param {ImportMaskOptions} [options] - 归属 / 进度 / 取消选项
  * @returns {Promise<T>} run 的返回值
  * @template T
  */
-export async function withImportMask<T = any>(text: string, run: () => Promise<T>): Promise<T> {
-    showLoading(text, { timeoutMs: 0 });
+export async function withImportMask<T = any>(
+    text: string,
+    run: () => Promise<T>,
+    options: ImportMaskOptions = {},
+): Promise<T> {
+    const owner = options.owner;
+    showLoading(text, {
+        timeoutMs: 0,
+        owner,
+        progress: Number.isFinite(options.progress as number) ? Number(options.progress) : null,
+        progressDetail: options.progressDetail ?? null,
+        cancelable: options.cancelable === true && typeof options.onCancel === 'function',
+        onCancel: options.onCancel,
+    });
     try {
         // 双 rAF 等待遮罩上屏再进入重活，避免"任务开跑时遮罩还没绘制"
         await nextPaint();
         await nextPaint();
         return await run();
     } finally {
-        hideLoading();
+        hideLoading(owner);
     }
 }

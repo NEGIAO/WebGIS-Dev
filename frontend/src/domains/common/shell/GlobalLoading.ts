@@ -4,9 +4,10 @@
 import { computed, defineComponent, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { storeToRefs } from 'pinia';
 // 深导入：GlobalLoading 随 App.vue 常驻首屏，禁止经 '@/stores' 聚合桶取 store
-import { useAppStore } from '@common/app/stores/useAppStore';
+import { useAppStore, type LoadingProgressDetail } from '@common/app/stores/useAppStore';
 import { useLocale } from '@common/app/useLocale';
 import { useImportActivity } from '@common/data-import/useImportActivity';
+import { formatLoadingProgressDetail } from '@common/data-import/progressFormat';
 import { Upload, X } from '@lucide/vue';
 
 export class Instance {
@@ -15,6 +16,10 @@ export class Instance {
     public loadingText: Ref<string>;
     /** 当前遮罩进度（0..1），null 表示不显示进度条 */
     public loadingProgress: Ref<number | null>;
+    /** 当前遮罩结构化进度明细（已加载/总量/标签） */
+    public loadingProgressDetail: Ref<LoadingProgressDetail | null>;
+    /** 遮罩进度摘要文案（`1.2 MiB / 7.5 MiB (15%)` 或 `15%`） */
+    public progressDetailText: ComputedRef<string>;
     /** 当前遮罩是否提供取消按钮 */
     public loadingCancelable: Ref<boolean>;
     public progressPercent: ComputedRef<number>;
@@ -28,7 +33,7 @@ export class Instance {
 
     constructor() {
         const appStore = useAppStore();
-        const { loading, loadingText, loadingProgress, loadingCancelable } = storeToRefs(appStore);
+        const { loading, loadingText, loadingProgress, loadingProgressDetail, loadingCancelable } = storeToRefs(appStore);
         const { t } = useLocale();
 
         // Import tasks and startup loading have separate lifetimes: neither can close the other.
@@ -36,11 +41,15 @@ export class Instance {
         this.legacyLoading = loading;
         this.loadingText = loadingText;
         this.loadingProgress = loadingProgress;
+        this.loadingProgressDetail = loadingProgressDetail;
         this.loadingCancelable = loadingCancelable;
         this.progressPercent = computed(() => {
             const value = Number(this.loadingProgress.value);
             return Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value * 100))) : 0;
         });
+        this.progressDetailText = computed(() =>
+            formatLoadingProgressDetail(this.loadingProgressDetail.value),
+        );
         this.cancelLoading = () => appStore.cancelLoading();
         this.t = t;
         this.dotFrame = ref(0);

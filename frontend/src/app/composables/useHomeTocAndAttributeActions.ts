@@ -23,9 +23,11 @@ import {
     setRemoteServiceSublayerOpacity,
     removeRemoteServiceSublayer,
 } from '@common/basemap/remoteServices';
-import { MAP_VIEW_CESIUM } from '@ol/url-state/useMapViewUrlState';
+import { MAP_VIEW_CESIUM, MAP_VIEW_OL } from '@ol/url-state/useMapViewUrlState';
 import { handleRemoteServiceAction } from '@common/basemap/remoteServiceTocActions';
 import { findPresentationTarget, getPresentation } from '@common/portrayal';
+import { fetchFileWithLoadingProgress } from '@common/data-import/fetchFileWithProgress';
+import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';
 import { useDataImportCoordinator } from './useDataImportCoordinator';
 
 export function useHomeTocAndAttributeActions({
@@ -620,18 +622,75 @@ export function useHomeTocAndAttributeActions({
         mapContainerRef.value?.exportLayerCoordinates?.(payload);
     }
 
+    /**
+     * 二维图层一键导入三维引擎（TOC 右键 / 拖拽到三维容器共用）。
+     * 支持：
+     * - 矢量图层：GeoJSON 序列化 + 中立样式表达（原有链路）
+     * - 地理配准 GeoTIFF：投递原始文件 / 原始字节 / 远程 URL（URL 走带进度遮罩下载）
+     */
     async function handleImportOlLayerTo3D(payload: any = {}): Promise<void> {
         const layerId = String(payload?.layerId || '').trim();
         if (!layerId) return;
 
-        const snapshot = mapContainerRef.value?.exportUserLayerGeoJSON?.({ layerId });
-        if (!snapshot?.text) {
-            message.warning('该图层没有可导入 3D 的矢量要素');
-            return;
-        }
         // 切换引擎前保存中立表达：OL owner 可能随视图卸载，不能导入完成后再读取。
         const sourceTarget = findPresentationTarget(layerId, 'openlayers');
         const presentation = sourceTarget ? getPresentation(sourceTarget)?.document : undefined;
+
+        // 优先走新的统一源数据导出；旧容器无该方法时回退矢量 GeoJSON 导出
+        let transferSource: any =
+            mapContainerRef.value?.exportUserLayerFor3D?.({ layerId }) || null;
+        if (!transferSource) {
+            const legacySnapshot = mapContainerRef.value?.exportUserLayerGeoJSON?.({ layerId });
+            if (legacySnapshot?.text) {
+                transferSource = {
+                    kind: 'geojson',
+                    name: legacySnapshot.name || 'layer',
+                    text: legacySnapshot.text,
+                };
+            }
+        }
+        if (!transferSource) {
+            message.warning('该图层暂不支持导入到 3D（缺少可用的源数据）');
+            return;
+        }
+
+        let file: File;
+        if (transferSource.kind === 'geojson') {
+            const safeName =
+                String(transferSource.name || 'layer').replace(/[\\/:*?"<>|]+/g, '_') || 'layer';
+            file = new File([transferSource.text], `${safeName}.geojson`, {
+                type: 'application/geo+json',
+            });
+        } else if (transferSource.kind === 'file') {
+            if (!(transferSource.file instanceof Blob)) {
+                message.warning('该图层暂不支持导入到 3D（原始文件不可用）');
+                return;
+            }
+            file = transferSource.file as File;
+            if (!/\.(tiff?)$/i.test(file.name || '')) {
+                const safeName = String(transferSource.name || 'raster').replace(/[\\/:*?"<>|]+/g, '_') || 'raster';
+                file = new File([file], `${safeName}.tif`, { type: 'image/tiff' });
+            }
+        } else if (transferSource.kind === 'url') {
+            const safeName =
+                String(transferSource.name || 'raster').replace(/[\\/:*?"<>|]+/g, '_') || 'raster';
+            const filename = /\.(tiff?)$/i.test(safeName) ? safeName : `${safeName}.tif`;
+            try {
+                file = await fetchFileWithLoadingProgress(String(transferSource.url), filename, {
+                    owner: 'cross-engine-to-3d',
+                    label: '下载数据',
+                    mimeType: 'image/tiff',
+                });
+            } catch (error: any) {
+                if (error?.name !== 'AbortError') {
+                    message.error(`读取栅格数据失败：${error?.message || error || '未知原因'}`);
+                }
+                return;
+            }
+        } else {
+            message.warning('该图层暂不支持导入到 3D');
+            return;
+        }
 
         if (!is3DMode.value || !cesiumContainerRef.value) {
             const switched = await setMapView(MAP_VIEW_CESIUM);
@@ -647,14 +706,86 @@ export function useHomeTocAndAttributeActions({
             return;
         }
 
-        const safeName =
-            String(snapshot.name || 'layer').replace(/[\\/:*?"<>|]+/g, '_') || 'layer';
-        const file = new File([snapshot.text], `${safeName}.geojson`, {
-            type: 'application/geo+json',
-        });
         await Promise.resolve(
-            cesiumContainerRef.value?.importUserData?.({ resources: [file], presentation }),
+            cesiumContainerRef.value?.importUserData?.({
+                resources: [file],
+                presentation: transferSource.kind === 'geojson' ? presentation : undefined,
+            }),
         );
+    }
+
+    /**
+     * 三维图层一键导入二维引擎（TOC 右键 / 拖拽到二维容器共用）。
+     * - 矢量类：三维侧无头序列化为 GeoJSON + 中立样式表达，由二维导入管线重建
+     * - GeoTIFF：回注导入时保留的原始文件
+     */
+    async function handleImportCesiumLayerTo2D(payload: any = {}): Promise<void> {
+        const layerId = String(payload?.layerId || '').trim();
+        if (!layerId) return;
+        const rawId = layerId.startsWith('cesium:') ? layerId.slice('cesium:'.length) : layerId;
+        if (!rawId) return;
+
+        const cesiumStore = useCesiumLayersStore();
+        const exported = cesiumStore.exportTo2D(rawId);
+        if (!exported.ok) {
+            if (exported.reason === 'no-adapter') {
+                message.error('3D 视图尚未就绪，无法导出该图层');
+            } else if (exported.reason === 'empty') {
+                message.warning('该图层没有可导入到 2D 的数据');
+            } else {
+                message.warning('该图层暂不支持导入到 2D');
+            }
+            return;
+        }
+
+        const safeName =
+            String(exported.name || 'layer').replace(/[\\/:*?"<>|]+/g, '_') || 'layer';
+        let importPayload: Record<string, any>;
+        if (exported.kind === 'geojson') {
+            const record = cesiumStore.getRecord(rawId);
+            importPayload = {
+                content: exported.text,
+                type: 'geojson',
+                name: /\.geojson$/i.test(safeName) ? safeName : `${safeName}.geojson`,
+                // 中立样式表达随数据一并投递，保证 3D → 2D 样式往返
+                presentation: record?.presentation || null,
+            };
+        } else {
+            const file = exported.file;
+            let content: ArrayBuffer;
+            try {
+                content = await file.arrayBuffer();
+            } catch (error: any) {
+                message.error(`读取栅格数据失败：${error?.message || error || '未知原因'}`);
+                return;
+            }
+            const filename = /\.(tiff?)$/i.test(file.name || '')
+                ? file.name
+                : `${safeName}.tif`;
+            importPayload = {
+                content,
+                type: 'tif',
+                name: filename,
+                file: file instanceof File && file.name === filename
+                    ? file
+                    : new File([file], filename, { type: 'image/tiff' }),
+            };
+        }
+
+        if (is3DMode.value || !mapContainerRef.value) {
+            const switched = await setMapView(MAP_VIEW_OL);
+            if (!switched) {
+                message.error('2D 视图加载失败，无法导入该图层');
+                return;
+            }
+        }
+        const ready = await waitForAgentMapViewReady(MAP_VIEW_OL, { timeoutMs: 30000 });
+        if (!ready || !mapContainerRef.value) {
+            message.error('2D 视图尚未就绪，请稍后重试');
+            return;
+        }
+
+        await mapContainerRef.value?.addUserDataLayer?.(importPayload);
     }
 
     function handleUserLayersChange(layers: any[]): void {
@@ -841,6 +972,7 @@ export function useHomeTocAndAttributeActions({
         handleReprojectLayer,
         handleExportLayerData,
         handleImportOlLayerTo3D,
+        handleImportCesiumLayerTo2D,
         handleUserLayersChange,
         handleBaseLayersChange,
         handleLayerSelected,

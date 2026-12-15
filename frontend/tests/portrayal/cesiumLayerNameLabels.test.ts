@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import * as C from '../../node_modules/cesium/Source/Cesium.js';
 import { createStyleDocument, getPresentation, updatePresentation } from '../../src/domains/common/portrayal';
 import { createCesiumPresentationBridge } from '../../src/domains/cesium/services/portrayal/cesiumPresentationBridge';
+import { applyCesiumEntityPresentation } from '../../src/domains/cesium/services/portrayal/cesiumEntityCompiler';
 import { createDrawEntityFactory } from '../../src/domains/cesium/composables/draw/drawEntityFactory';
 import { createDrawHandleRegistry } from '../../src/domains/cesium/composables/draw/drawHandleRegistry';
 import { buildCesiumDataGroup } from '../../src/domains/cesium/stores/cesiumLayerNodeBuilder';
@@ -30,24 +31,34 @@ function bridgeFor(records: any[], imports: Map<string, any>, draw: any = { isMa
 }
 
 describe('Cesium layer-name labels', () => {
-    it('uses feature attributes first and updates only missing-attribute labels when TOC names change', () => {
-        const data = new C.CustomDataSource();
-        const empty = data.entities.add({ id: 'empty', position: C.Cartesian3.fromDegrees(110, 30), point: { pixelSize: 5 } });
-        const named = data.entities.add({ id: 'named', position: C.Cartesian3.fromDegrees(111, 30), point: { pixelSize: 5 }, properties: { name: '数据名称' } });
-        const record = { id: 'vector', name: '初始图层', type: 'geojson', presentation: createStyleDocument({ label: { enabled: true } }) };
-        const { bridge } = bridgeFor([record], new Map([[record.id, { entity: data }]]));
+    it('uses feature attributes first and only falls back to the layer name when the whole layer has no label attributes', () => {
+        const mixed = new C.CustomDataSource();
+        const named = mixed.entities.add({ id: 'named', position: C.Cartesian3.fromDegrees(110, 30), point: { pixelSize: 5 }, properties: { name: '数据名称' } });
+        const unnamed = mixed.entities.add({ id: 'unnamed', position: C.Cartesian3.fromDegrees(111, 30), point: { pixelSize: 5 } });
+        const plain = new C.CustomDataSource();
+        const plainFeature = plain.entities.add({ id: 'plain', position: C.Cartesian3.fromDegrees(112, 30), point: { pixelSize: 5 }, properties: { drawType: 'Point' } });
+        const mixedRecord = { id: 'vector', name: '初始图层', type: 'geojson', presentation: createStyleDocument({ label: { enabled: true } }) };
+        const plainRecord = { id: 'plain-vector', name: '无属性图层', type: 'geojson', presentation: createStyleDocument({ label: { enabled: true } }) };
+        const { bridge } = bridgeFor([mixedRecord, plainRecord], new Map([
+            [mixedRecord.id, { entity: mixed }],
+            [plainRecord.id, { entity: plain }],
+        ]));
         bridge.sync();
-        expect(empty.label?.text?.getValue(time)).toBe('初始图层');
         expect(named.label?.text?.getValue(time)).toBe('数据名称');
-        record.name = '重命名图层'; bridge.sync();
-        expect(empty.label?.text?.getValue(time)).toBe('重命名图层');
+        // 混合数据中缺失标注属性的要素保持无标注，不兜底图层名。
+        expect(unnamed.label).toBeUndefined();
+        expect(plainFeature.label?.text?.getValue(time)).toBe('无属性图层');
+        mixedRecord.name = '重命名图层'; plainRecord.name = '重命名无属性图层'; bridge.sync();
         expect(named.label?.text?.getValue(time)).toBe('数据名称');
-        expect(record.presentation.label.text).toBeUndefined();
-        bridge.setLabelVisible(record.id, false);
-        record.name = '隐藏时改名'; bridge.sync();
-        expect(empty.label?.show?.getValue(time)).toBe(false);
-        bridge.setLabelVisible(record.id, true);
-        expect(empty.label?.text?.getValue(time)).toBe('隐藏时改名');
+        expect(unnamed.label).toBeUndefined();
+        expect(plainFeature.label?.text?.getValue(time)).toBe('重命名无属性图层');
+        expect(mixedRecord.presentation.label.text).toBeUndefined();
+        bridge.setLabelVisible(plainRecord.id, false);
+        plainRecord.name = '隐藏时改名'; bridge.sync();
+        // 关闭态不再保留标签实体/布局候选（大图层关闭时零标签开销），重新开启时按当前名称重建。
+        expect(plainFeature.label).toBeUndefined();
+        bridge.setLabelVisible(plainRecord.id, true);
+        expect(plainFeature.label?.text?.getValue(time)).toBe('隐藏时改名');
     });
 
     it.each(['gltf', '3dtiles', 'tif', 'imagery', 'terrain'])('%s supports a single owner label and rename without changing its native object', (type) => {
@@ -89,6 +100,17 @@ describe('Cesium layer-name labels', () => {
         expect(drawing.entities[0].label.text.getValue(time)).toBe('后加业务属性');
         const measurement = registry.createHandle({ type: 'MeasureDistance', positions: C.Cartesian3.fromDegreesArray([110, 30, 111, 30]), lonLats: [[110, 30], [111, 30]], length: 1000 })!;
         expect(measurement.labels[0].label.text.getValue(time)).toContain('1.00 km');
+    });
+
+    it('bridge omits disabled label geometry entirely for closed large layers', () => {
+        const data = new C.CustomDataSource();
+        const first = data.entities.add({ id: 'a', position: C.Cartesian3.fromDegrees(110, 30), point: { pixelSize: 5 }, properties: { name: '名称 A' } });
+        const second = data.entities.add({ id: 'b', position: C.Cartesian3.fromDegrees(111, 30), point: { pixelSize: 5 }, properties: { name: '名称 B' } });
+        const closed = createStyleDocument({ sourcePolicy: 'preserve', label: { enabled: false, field: 'name' } });
+        const result = applyCesiumEntityPresentation(C, data.entities, closed, { time, omitDisabledLabels: true });
+        expect(result.labels).toEqual([]);
+        expect(first.label).toBeUndefined();
+        expect(second.label).toBeUndefined();
     });
 
     it('the real store and TOC expose the label switch for non-vector layers', () => {

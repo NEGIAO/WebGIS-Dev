@@ -84,6 +84,7 @@ type EmitsType = (
 	| 'toggle-layer-crs'
 	| 'export-layer-data'
 	| 'import-to-3d'
+	| 'import-to-2d'
 	| 'reproject-layer'
 	| 'rename-layer'
 )[];
@@ -157,6 +158,7 @@ export default defineComponent({
 		'toggle-layer-crs',
 		'export-layer-data',
 		'import-to-3d',
+		'import-to-2d',
 		'reproject-layer',
 		'rename-layer',
 	],

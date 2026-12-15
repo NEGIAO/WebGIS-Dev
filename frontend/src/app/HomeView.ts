@@ -234,6 +234,7 @@ export class Instance {
     public handleReprojectLayer!: (payload: any) => void;
     public handleExportLayerData!: (payload: any) => void;
     public handleImportOlLayerTo3D!: (payload?: any) => Promise<void>;
+    public handleImportCesiumLayerTo2D!: (payload?: any) => Promise<void>;
     public handleUserLayersChange!: (layers: any[]) => void;
     public handleBaseLayersChange!: (layers: any[]) => void;
     public handleLayerSelected!: (layerId: string) => void;
@@ -408,6 +409,7 @@ export class Instance {
         this.handleReprojectLayer = routing.handleReprojectLayer;
         this.handleExportLayerData = routing.handleExportLayerData;
         this.handleImportOlLayerTo3D = routing.handleImportOlLayerTo3D;
+        this.handleImportCesiumLayerTo2D = routing.handleImportCesiumLayerTo2D;
         this.handleUserLayersChange = routing.handleUserLayersChange;
         this.handleBaseLayersChange = routing.handleBaseLayersChange;
         this.handleLayerSelected = routing.handleLayerSelected;

@@ -176,6 +176,9 @@ export function applyKmlStyleToFeature(feature: any, styleDef: any) {
     }
 }
 
+/** 大 KML 走惰性来源样式路径的要素阈值：跳过逐面解析/编译，渲染时按视口按需提取。 */
+const LAZY_KML_STYLE_FEATURE_THRESHOLD = 1000;
+
 /**
  * 批量处理 features，为其应用 KML 样式
  *
@@ -192,6 +195,13 @@ export function applyKmlStylesToFeatures(features: any, kmlText: string) {
     const message = useMessage();
 
     if (!Array.isArray(features) || !features.length) {
+        return result;
+    }
+
+    // 大 KML（如 4207 个限飞区面）：OL KML 解析器已生成原生 Style，跳过此处的 XML 二次解析 +
+    // 逐要素 StyleDocument 编译；_sourcePresentation 在要素进入视口时由 sourceFor 惰性提取。
+    if (features.length >= LAZY_KML_STYLE_FEATURE_THRESHOLD) {
+        result.successCount = features.length;
         return result;
     }
 

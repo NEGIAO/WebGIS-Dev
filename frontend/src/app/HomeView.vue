@@ -91,6 +91,7 @@
                             @graphics-overview="handleGraphicsOverview"
                             @upload-progress-change="handleUploadProgressChange"
                             @upload-data="handleUploadData"
+                            @drop-cesium-layer="handleImportCesiumLayerTo2D"
                             @base-layers-change="handleBaseLayersChange"
                             @view-sync="handleViewSync"
                         />
@@ -296,6 +297,7 @@
                     @reproject-layer="handleReprojectLayer"
                     @export-layer-data="handleExportLayerData"
                     @import-to-3d="handleImportOlLayerTo3D"
+                    @import-to-2d="handleImportCesiumLayerTo2D"
                     @switch-tab="handleSwitchSidePanelTab"
                     @georef-restored="handleGeorefRestored"
                     @toggle-panel="toggleSidePanel"

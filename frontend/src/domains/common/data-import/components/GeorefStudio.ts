@@ -58,6 +58,7 @@ import { getActiveMapEngineAdapter } from '@common/map-adapter';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { withImportMask } from '@common/data-import/yieldUi';
+import { setLoadingProgressDetail } from '@common/ui/loading';
 
 type EmitsType = ['close', 'restore-ready'];
 const propDefine = {} as const;
@@ -521,6 +522,7 @@ export class Instance {
             // 全局遮罩 + 面板内联文案：后端拼瓦片/裁剪是单个长请求，
             // 没有流式进度可订阅，至少让用户明确看到正在处理及预计瓦片量。
             const maxZoom = this.activePreset.value?.maxZoom;
+            const georefOwner = 'georef-export';
             const result = await withImportMask(this.progressText.value, () => apiGeorefExport({
                 tile_url_template: template,
                 bbox: [this.bbox.minLon, this.bbox.minLat, this.bbox.maxLon, this.bbox.maxLat],
@@ -528,7 +530,16 @@ export class Instance {
                 max_edge: Number(this.maxEdge.value),
                 ...(maxZoom !== undefined ? { max_zoom: maxZoom } : {}),
                 basemap_name: this.activePreset.value?.label || '',
-            }));
+            }, (detail) => setLoadingProgressDetail({
+                loaded: detail.loaded,
+                total: detail.total,
+                unit: 'bytes',
+                label: '下载数据',
+            }, georefOwner)), {
+                owner: georefOwner,
+                progress: 0,
+                progressDetail: { loaded: 0, unit: 'bytes', label: '下载数据' },
+            });
             if (
                 typeof result.info?.planned_zoom === 'number'
                 && result.info.zoom < result.info.planned_zoom
@@ -716,7 +727,32 @@ export class Instance {
                 const text = await readFileAsText(this.sidecarFile.value);
                 formData.append('metadata', new Blob([text], { type: 'application/json' }), this.sidecarFile.value.name);
             }
-            const response = await withImportMask(this.progressText.value, () => apiGeorefRestore(formData));
+            const georefRestoreOwner = 'georef-restore';
+            // 初始就以本地文件大小作为上传总量，遮罩一出现即显示「已传 / 总量 (百分比)」与进度条；
+            // 上传事件缺少 total 的浏览器也沿用该值兜底，不会退化成无百分比。
+            const response = await withImportMask(this.progressText.value, () => apiGeorefRestore(formData, (detail) => {
+                if (detail.phase === 'upload') {
+                    setLoadingProgressDetail({
+                        loaded: detail.loaded,
+                        total: detail.total ?? file.size,
+                        unit: 'bytes',
+                        label: '上传数据',
+                    }, georefRestoreOwner);
+                    return;
+                }
+                setLoadingProgressDetail({
+                    loaded: detail.loaded,
+                    total: detail.total,
+                    unit: 'bytes',
+                    label: '下载数据',
+                    // 下载阶段若拿不到 Content-Length，进度条重置为 0 而不是沿用上传阶段的 100%。
+                    ...(detail.total ? {} : { fraction: 0 }),
+                }, georefRestoreOwner);
+            }), {
+                owner: georefRestoreOwner,
+                progress: 0,
+                progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
+            });
             const headers = response.headers as Record<string, any>;
             this.aspectWarning.value = headers['x-georef-aspect-warning'] === '1';
             this.downscaledWarning.value = headers['x-georef-downscaled-warning'] === '1';

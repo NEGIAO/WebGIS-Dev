@@ -6,6 +6,28 @@
 
 ## 版本记录
 
+### V3.7.37 (2026-12-15) — 标注兜底与大批量 KML 性能治理、OL WebGL 大数据渲染、跨引擎 2D↔3D 导入与进度/回注体验（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：按用户本次明确指令，HEAD（V3.7.36）之后的整批暂存改动（过程编号 V3.7.37 / V3.7.38 / V3.7.39 / V3.7.40 仅作追溯）统一归并为唯一正式版本 **V3.7.37**。过程日志保留原文件名与正文，正式版本号一律以根 README 为准；终审、缺陷修复与整合见 [V3.7.37 暂存区审查与归并日志](../LLM_record/26-12/2026-12-15/2026-12-15-v3737-staged-review-and-consolidation.md)。
+
+**TOC 标注图层名兜底修复**：公共标注解析新增图层级判据 `hasLabelableAttribute` / `layerHasLabelAttributes`，`getLabelText` 增加 `hasLabelAttributes` 选项；混合数据（部分要素有可标注属性）中缺失要素留空不显示标注，仅整层所有数据都无标注属性时才用图层名兜底（并继续跟随 TOC 重命名）。OL 优先读取导入元数据 `metadata.labelField`，否则按数据源 revision 缓存扫描；Cesium 在 apply 阶段对整批 prepared 要素属性求并集判定，单锚点标签按属性判据决定兜底。同步中英文文案。
+
+**大批量 KML/KMZ 默认关闭标注与双引擎标注热路径**：OL 移除 KML「有 name 即默认显示」特判，KML/KMZ 表达未显式设置时补 `label.enabled: false`（显式 `labelVisible`、sidecar 显式开启、搜索/测量/注记/模板/项目恢复等例外保持）；Cesium `kmlLoader.ts` 与 `cesiumPresentationBridge.ts` 同样默认关闭。Cesium `cesiumEntityCompiler.ts` 新增 `omitDisabledLabels` 关闭态跳过文字计算、不创建标签实体与布局候选，开启时重建；`cesiumLabelLayout.ts` 先拒绝关闭/宿主隐藏/超额/来源隐藏再投影，按层版本缓存有序候选、静态几何锚点缓存（动态 position 不入缓存）并按相机视口经纬度快速拒绝。OL `useManagedLayerStyle.ts` 整层标注属性缓存改 WeakMap、全零优先级免全量排序、预算前置粗筛（有规则/要素覆盖时不粗筛）、关闭态 early return。
+
+**大 KML 导入与视口标注性能**：OL `kmlStyleAdapter.ts` 对 ≥1000 要素 KML 跳过二次 XML 解析与逐要素 StyleDocument 编译，保留 OL KML 原生 Style；`useManagedLayerStyle.ts` 的 `sourceFor` 在要素进入视口编译时惰性提取 `_sourcePresentation` 并兼容原生样式函数；`useCreateManagedVectorLayer.ts` KML 备份同步标记 `_kmlSource`。`useManagedFeatureSerialization.ts` 剔除 `_`/`$`/`portrayal_*` 内部属性并 `markRaw` 快照；`useFeatureStyleStore.originalStylesByFeature` 改 `shallowRef(new Map())`。实测大 KML 解析 918–953ms → 466–468ms，属性快照构建 199–238ms → 85ms。
+
+**OL 大数据矢量 GPU 渲染通道**：`olPresentationCompiler.ts` 的 flat 属性从 `_portrayal*` 改为 `portrayal_*`，避免 OL 生成 `a_prop__xxx` 触发 GLSL 双下划线保留字错误；新增 `nativeOlStylesToSymbol` 将 KML 原生 Style 转为中立符号字段，非点要素忽略默认图钉 Icon，点图标/虚线/多描边/图案回退 Canvas。`useCreateManagedVectorLayer.ts` GPU 阈值 5000→1000，备份循环转换原生样式并记录 `_nativeWebGLStyles`，允许 `preserve` 来源进入 `WebGLVectorLayer`（排除绘制顺序/复杂符号），大图层导入不再 eager 提取 sidecar。`useManagedLayerStyle.ts` WebGL 属性解析新增原生样式快速路径（仅非 replace 且无 sourceStyles sidecar）、文档指纹跳过标注开关等无关全量重算、`setFeatureState` 单要素刷新、`readDocument` 缓存；`portrayal_*` 同步从标注/属性查询/能力字段/KML 导出中排除。实测（Chrome，4207 面）：原生样式转换 3ms、属性填充 9–13ms、GPU 帧 0.4–1ms（Canvas 约 6ms/帧）。
+
+**跨引擎 2D↔3D 导入与拖拽**：OL→3D 新增 `exportUserLayerFor3D`（矢量 GeoJSON；GeoTIFF 原始文件/字节/URL，非地理参考兜底拒绝），TOC「导入到 3D」对地理配准 GeoTIFF 开放并支持把 OL 图层拖到三维容器；远程 GeoTIFF URL 经 `fetchFileWithLoadingProgress` 带统一遮罩字节进度/取消下载。3D→2D 新增 `cesiumLayers.exportTo2D` 与 `useCesiumLayerAdapter.exportTo2D`（矢量无头序列化为保真 GeoJSON：保留来源 Feature id 与纯业务属性；GeoTIFF 回注原始 File），TOC 新增「导入到 2D」、Cesium 节点按 `canTransferTo2D` 标记可拖拽并支持拖到二维容器；新增 `GisDropOverlay` 双引擎统一 HUD 覆盖层、`dragPayload.ts` 跨容器内存载荷、`useGisDropZone` 图层拖拽落点，`useLayerDataImport` 接收三维侧中立表达。
+
+**统一 loading 遮罩结构化进度**：`useAppStore` 新增 `loadingProgressDetail` / `setLoadingProgressDetail`，`GlobalLoading.vue` 展示阶段标签、`已加载 / 总量 (百分比)`、说明与进度条；`progressFormat.ts` 抽出进度/字节格式化纯函数（`useImportActivity` 复用重导出）；体积云资源加载、坐标回注上传/下载、GeoTIFF 导出进度接入；`withImportMask` 支持 owner/progress/progressDetail/cancelable。
+
+**坐标回注超时与进度**：新增 `VITE_UPLOAD_REQUEST_TIMEOUT_MS`（默认 180000ms，登记于 `deploy/.env`、`.env.example` 与 `backend/config/catalog.py`）；`apiGeorefRestore` 改用该超时并上报上传/下载阶段字节进度；`GeorefStudio.ts` 上传阶段以本地文件大小兜底总量、下载阶段无 Content-Length 时重置进度条。
+
+**其他与审查修复**：更新 GeovisEarth 图新底图访问 token；审查补齐 `VITE_UPLOAD_REQUEST_TIMEOUT_MS` 配置登记、WebGL 内部属性隔离、原生快速路径 replace/sidecar 防护、标注预算覆盖守卫、`metadata.labelField` 判据、Cesium 动态锚点缓存、拖放接受条件、3D→2D GeoJSON 保真、文件句柄校验、读流取消与下载进度重置，新增回归测试。门禁与类型检查通过；全量测试除 HEAD 存量云画质 `layer0Coverage` 断言外通过（详见审查日志）。
+
+实施记录：[TOC 标注兜底](../LLM_record/26-12/2026-12-15/2026-12-15-fix-toc-label-layer-name-fallback.md) · [大批量 KML 标注性能](../LLM_record/26-12/2026-12-15/2026-12-15-fix-large-kml-label-performance.md) · [KML 导入与视口性能](../LLM_record/26-12/2026-12-15/2026-12-15-optimize-kml-import-and-viewport-labels.md) · [GPU WebGL 渲染](../LLM_record/26-12/2026-12-15/2026-12-15-gpu-webgl-large-vector-rendering.md) · [V3.7.37 审查与归并](../LLM_record/26-12/2026-12-15/2026-12-15-v3737-staged-review-and-consolidation.md)
+
 ### V3.7.36 (2026-12-15) — 3D Tiles 逐顶点贴地、体积云深度驱动渲染与原生天空恢复（L3；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：按用户本次明确指令，HEAD 之后的整批暂存改动（过程编号 V3.7.36 / V3.7.37 / V3.7.38 / V3.7.39 仅作追溯）统一归并为唯一正式版本 **V3.7.36**，HEAD 为 V3.7.35。过程日志保留原文件名与正文，正式版本号一律以根 README 为准；终审、缺陷修复与整合见 [V3.7.36 暂存区审查与归并日志](../LLM_record/26-12/2026-12-15/2026-12-15-v3736-staged-review-and-consolidation.md)。

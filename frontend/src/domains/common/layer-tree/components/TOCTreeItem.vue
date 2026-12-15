@@ -17,11 +17,12 @@
             @click="handlePrimaryClick"
             @contextmenu.prevent="openContextMenuFromEvent"
             @dragstart="handleDragStart"
+            @dragend="handleDragEnd"
             @dragover.prevent
             @drop="handleDrop"
         >
             <span
-                v-if="node.draggable"
+                v-if="node.droppable"
                 class="drag-grip"
                 title="拖拽排序"
             >

@@ -199,6 +199,11 @@ export function handleLayerTreeContextAction({
         return true;
     }
 
+    if (type === 'import-to-2d') {
+        emit?.('import-to-2d', { layerId: evt.layerId });
+        return true;
+    }
+
     if (type === 'export-layer-data') {
         const format = normalizeTocExportFormat(evt.format);
         if (!canLayerExportFormat(resolveLayerActionsById?.(evt.layerId), format)) {

@@ -174,4 +174,24 @@ describe('3D exportLayerGeoJson（L3-D 无头 GeoJSON 导出闭环）', () => {
         ];
         expect(collectEntityShapes(coordinateNamespace, entities)).toEqual([]);
     });
+
+    it('跨引擎投递可保留来源 Feature id 并剔除导出元信息属性', () => {
+        const shapes = [{
+            type: 'point' as const,
+            lonLats: [[114.3, 34.8]] as Array<[number, number]>,
+            properties: { name: '导入点', height_m: '30' },
+            featureId: 'entity-1',
+        }];
+        const cross = JSON.parse(serializeShapes(shapes, 'geojson', { id: 'vec_1', name: '地块' }, {
+            preserveFeatureIds: true,
+            includeMetaProperties: false,
+        })!.text);
+        expect(cross.features[0].id).toBe('entity-1');
+        expect(cross.features[0].properties).toEqual({ name: '导入点', height_m: '30' });
+
+        const legacy = JSON.parse(serializeShapes(shapes, 'geojson', { id: 'vec_1', name: '地块' })!.text);
+        expect(legacy.features[0].id).toBe('vec_1-1');
+        expect(legacy.features[0].properties.layerId).toBe('vec_1');
+        expect(legacy.features[0].properties.vertexCount).toBe(1);
+    });
 });

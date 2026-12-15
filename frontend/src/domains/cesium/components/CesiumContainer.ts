@@ -17,7 +17,7 @@ import {
     type SetupContext,
 } from 'vue';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
-import { Copy, Eye, EyeOff, House, Upload } from '@lucide/vue';
+import { Copy, Eye, EyeOff, House } from '@lucide/vue';
 import '@cesium-domain/vendors/cesium-navigation/styles/cesium-navigation.css';
 
 import { BACKEND_BASE_URL } from '@/api/backend';
@@ -33,6 +33,7 @@ import PalaceExplanationPanel from '@common/compass/components/PalaceExplanation
 
 import CesiumAdvancedEffects from './CesiumAdvancedEffects.vue';
 import CesiumToolPanel from './CesiumToolPanel.vue';
+import GisDropOverlay from '@common/components/GisDropOverlay.vue';
 import CesiumDataImportDialog from './CesiumDataImportDialog.vue';
 import FluidSimulationPanel from '@cesium-domain/modules/fluid-simulation/FluidSimulationPanel.vue';
 import PlayerGuidePanel from '@cesium-domain/modules/player-controller/PlayerGuidePanel.vue';
@@ -103,7 +104,7 @@ export default defineComponent({
         CesiumDataImportDialog,
         FengShuiCompassSvg,
         PalaceExplanationPanel,
-        Upload,
+        GisDropOverlay,
         Eye,
         EyeOff,
         Copy,
@@ -131,6 +132,8 @@ export class Instance {
     public fluidPanelRef = ref<any>(null);
     public isReverseGeocodePickMode!: Ref<boolean>;
     public isDragOver!: Ref<boolean>;
+    /** 拖拽类型：file = 本地文件，layer = TOC 图层跨引擎拖拽 */
+    public dragOverKind!: Ref<'file' | 'layer' | ''>;
     public isTouch!: Ref<boolean>;
     public hudVisible!: Ref<boolean>;
 
@@ -580,6 +583,7 @@ export class Instance {
         this.importCoordinatePoint = sceneFacade.importCoordinatePoint;
         this.importAmapAoiJson = sceneFacade.importAmapAoiJson;
         this.isDragOver = sceneFacade.isDragOver;
+        this.dragOverKind = sceneFacade.dragOverKind;
         this.onDragOver = sceneFacade.onDragOver;
         this.onDragLeave = sceneFacade.onDragLeave;
         this.onDrop = sceneFacade.onDrop;

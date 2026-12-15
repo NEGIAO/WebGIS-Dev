@@ -176,6 +176,10 @@ export function handleCesiumLayerTreeAction(evt: any, cesiumStore: any) {
             // 透传给通用分发器（HomeView.handleLayerSelected → setActiveTocLayer）。
             // 3D 节点的 flyTo 走 view-layer 右键动作，与本事件互不冲突。
             return false;
+        case 'import-to-2d':
+            // 三维 → 二维跨引擎导入：不在 Cesium 域内执行，透传通用分发器
+            // 由 HomeView 切到二维视图并复用公共导入管线落层。
+            return false;
         // 2D 专属能力：3D 侧无实现（菜单里已按 actions 关闭，不会出现；此处兜底吞掉）
         case 'toggle-layer-crs':
         case 'toggle-search-layer-crs':

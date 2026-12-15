@@ -11,7 +11,7 @@ import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import { Circle as CircleStyle, Fill, Icon, Stroke, Style, Text } from 'ol/style';
 import { clearPillLabelCache, createStyleDocument, mergePresentation, resolvePresentation } from '../../src/domains/common/portrayal';
-import { compileOlGeometry, compileOlLabel, compileOlLabelAuto, compileOlPillLabel, extractOlSourcePresentation, olLabelGeometry } from '../../src/domains/ol/services/portrayal/olPresentationCompiler';
+import { compileOlGeometry, compileOlLabel, compileOlLabelAuto, compileOlPillLabel, compileOlWebGLStyle, extractOlSourcePresentation, nativeOlStylesToSymbol, olLabelGeometry } from '../../src/domains/ol/services/portrayal/olPresentationCompiler';
 import { hasExplicitDrawingStyleIntent, normalizeDrawingStyleParams } from '../../src/domains/ol/drawing/registry/drawingToolRegistry';
 import { STYLE_TEMPLATES } from '../../src/domains/ol/constants/mapStyles';
 import { useUserLayerActions } from '../../src/domains/ol/layer/composables/useUserLayerActions';
@@ -28,6 +28,13 @@ describe('OpenLayers expression SDK integration', () => {
         const api = createManagedFeatureSerializationFeature();
         expect(api.serializeManagedFeature(feature, 'layer', 0).id).toBe('0');
         expect(api.serializeManagedFeature(feature, 'layer', 0).id).toBe('0');
+    });
+    it('keeps internal runtime style fields out of serialized user attributes', () => {
+        const feature = new Feature({ geometry: new Point([0, 0]), name: '业务面', _sourcePresentation: { symbol: { fillColor: '#fff' } },
+            _kmlSource: true, portrayal_Fill: '#000', $runtime: 1 });
+        feature.setId('f1');
+        const snapshot = createManagedFeatureSerializationFeature().serializeManagedFeature(feature, 'layer', 0);
+        expect(snapshot.properties).toEqual({ name: '业务面', _gid: 'f1' });
     });
     it('rule-enabled labels keep companion visible with a default-off preset', () => {
         const feature = new Feature({ geometry: new Point([0, 0]), kind: 'a', name: '规则文字' }); feature.setId('a');
@@ -144,6 +151,26 @@ describe('OpenLayers expression SDK integration', () => {
         expect((getStyle(feature, 1) as Style[]).at(-1)?.getFill()?.getColor()).toContain('255,0,0');
     });
 
+    it('flattens native polygon styles for GPU rendering while ignoring default KML pushpin icons', () => {
+        const icon = new Icon({ src: 'https://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png' });
+        const polygonStyle = new Style({ fill: new Fill({ color: 'rgba(255,128,0,0.49)' }),
+            stroke: new Stroke({ color: 'rgba(255,255,255,1)', width: 1 }), image: icon, text: new Text({ text: 'name' }) });
+        expect(nativeOlStylesToSymbol(polygonStyle, 'Polygon')).toMatchObject({
+            fillColor: 'rgba(255,128,0,0.49)', fillOpacity: 1, strokeColor: 'rgba(255,255,255,1)', strokeWidth: 1,
+        });
+        // 点图层图标/虚线/多描边无法在 flat WebGL 通道等价表达，必须回退 Canvas。
+        expect(nativeOlStylesToSymbol(polygonStyle, 'Point')).toBeNull();
+        expect(nativeOlStylesToSymbol(new Style({ stroke: new Stroke({ color: '#f00', width: 2, lineDash: [4, 2] }) }), 'LineString')).toBeNull();
+        expect(nativeOlStylesToSymbol([polygonStyle, polygonStyle], 'Polygon')).toBeNull();
+        expect(nativeOlStylesToSymbol(new Style({ image: new CircleStyle({ radius: 5, fill: new Fill({ color: '#00ff00' }) }) }), 'Point'))
+            .toMatchObject({ pointRadius: 5, fillColor: '#00ff00' });
+        // flat 样式属性名不能以单下划线开头，否则 OL 生成 a_prop__xxx 触发 GLSL 双下划线保留字错误。
+        const flat = compileOlWebGLStyle() as Record<string, unknown>;
+        for (const expression of Object.values(flat)) {
+            if (Array.isArray(expression) && expression[0] === 'get') expect(String(expression[1]).startsWith('_')).toBe(false);
+        }
+    });
+
     it('refreshes WebGL attributes for feature edits, selection and additions; disposes listeners', () => {
         const feature = new Feature({ geometry: new Point([0, 0]), kind: 'a' }); feature.setId('a');
         const source = new VectorSource({ features: [feature] });
@@ -152,14 +179,51 @@ describe('OpenLayers expression SDK integration', () => {
         const item: any = { layer, presentation: createStyleDocument({ renderer: { type: 'unique', field: 'kind', values: [{ value: 'b', symbol: { fillColor: '#ff0000' } }] } }) };
         createManagedLayerStyleFeature().applyManagedLayerStyle(item);
         feature.set('kind', 'b');
-        expect(feature.get('_portrayalFill')).toContain('255,0,0');
+        expect(feature.get('portrayal_Fill')).toContain('255,0,0');
         feature.set('_portrayalState', 'hover');
-        expect(feature.get('_portrayalRadius')).toBe(6);
+        expect(feature.get('portrayal_Radius')).toBe(6);
         const extra = new Feature({ geometry: new Point([1, 1]), kind: 'b' }); extra.setId('b'); source.addFeature(extra);
-        expect(extra.get('_portrayalFill')).toContain('255,0,0');
+        expect(extra.get('portrayal_Fill')).toContain('255,0,0');
         item._disposePresentationSource();
         feature.set('kind', 'a');
-        expect(feature.get('_portrayalFill')).toContain('255,0,0');
+        expect(feature.get('portrayal_Fill')).toContain('255,0,0');
+    });
+
+    it('does not reuse native WebGL symbol cache when sourcePolicy replaces source styles', () => {
+        const feature = new Feature({ geometry: new Point([0, 0]) }); feature.setId('a');
+        const source = new VectorSource({ features: [feature] });
+        const layer = new VectorLayer({ source, properties: { _useWebGL: true } });
+        const native = new WeakMap<object, any>();
+        native.set(feature, { fillColor: '#00ff00', fillOpacity: 1, strokeColor: '#00ff00', strokeWidth: 3 });
+        const item: any = {
+            layer,
+            _nativeWebGLStyles: native,
+            presentation: createStyleDocument({ sourcePolicy: 'replace', fillColor: '#ff0000', strokeColor: '#0000ff', strokeWidth: 1 }),
+        };
+        createManagedLayerStyleFeature().applyManagedLayerStyle(item);
+        expect(feature.get('portrayal_Fill')).toContain('255,0,0');
+        expect(feature.get('portrayal_Stroke')).toContain('0,0,255');
+    });
+
+    it('does not drop a feature whose label maxLabels override exceeds the layer budget', () => {
+        const first = new Feature({ geometry: new Point([0, 0]), name: '甲' }); first.setId('a');
+        const second = new Feature({ geometry: new Point([1, 1]), name: '乙' }); second.setId('b');
+        const source = new VectorSource({ features: [first, second] });
+        const layer = new VectorLayer({ source });
+        const labelLayer = new VectorLayer({ source });
+        const item: any = {
+            layer,
+            labelLayer,
+            visible: true,
+            name: '混合图层',
+            presentation: createStyleDocument({
+                label: { enabled: true, maxLabels: 1 },
+                featureOverrides: { b: { label: { maxLabels: 2 } } },
+            }),
+        };
+        createManagedLayerStyleFeature().applyManagedLayerStyle(item);
+        const styleFunction = labelLayer.getStyleFunction()!;
+        expect(styleFunction(second, 1)).toBeTruthy();
     });
 
     it('renders rounded pill plate via bitmap only when radius is set, otherwise keeps native text', () => {

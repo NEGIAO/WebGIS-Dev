@@ -4,6 +4,8 @@ import {
     createUploadPayloadsFromFiles,
     type GisDispatchInput,
 } from '@common/data-import/gisUploadPayload';
+import { TOC_LAYER_DRAG_MIME } from '@common/layer-tree/protocol';
+import { getTocLayerDragPayload } from '@common/layer-tree/dragPayload';
 
 type WebkitDataTransferItem = DataTransferItem & {
     webkitGetAsEntry?: () => FileSystemEntry | null;
@@ -12,11 +14,34 @@ type WebkitDataTransferItem = DataTransferItem & {
 type GisDropZoneOptions = {
     onUpload?: (payload: GisDispatchInput) => void | Promise<void>;
     /**
+     * TOC 图层跨引擎拖拽落点回调（仅地图容器提供；上传区不传时忽略图层拖拽）。
+     * 只有 `canAcceptLayerDrop(layerId)` 放行的图层才会显示覆盖层并触发回调。
+     */
+    onLayerDrop?: (layerId: string) => void | Promise<void>;
+    canAcceptLayerDrop?: (layerId: string) => boolean;
+    /**
      * 人工指定的源坐标系（上传区下拉）。拖拽导入与点击上传走同一条管线，
      * 因此这里也必须透传，否则「拖到上传区」会静默退回自动识别。
      */
     getOverrideCrs?: () => string;
 };
+
+/** 当前拖拽是否携带 TOC 图层载荷（跨引擎拖拽） */
+function hasTocLayerDrag(dataTransfer?: DataTransfer | null): boolean {
+    if (!dataTransfer) return false;
+    return Array.from(dataTransfer.types || []).includes(TOC_LAYER_DRAG_MIME);
+}
+
+/** 解析被拖拽的图层 id：优先内存载荷（dragover 也可用），回退 dataTransfer */
+function resolveDraggedLayerId(dataTransfer?: DataTransfer | null): string {
+    const payload = getTocLayerDragPayload();
+    if (payload?.layerId) return payload.layerId;
+    try {
+        return String(dataTransfer?.getData?.(TOC_LAYER_DRAG_MIME) || '').trim();
+    } catch {
+        return '';
+    }
+}
 
 /**
  * 判断当前拖拽是否包含本地文件/目录，避免普通 DOM 拖拽误触发导入提示。
@@ -72,16 +97,34 @@ function createDropUploadPayload(
  * @param {object} options
  * @param {(payload: object) => void | Promise<void>} options.onUpload
  */
-export function useGisDropZone({ onUpload, getOverrideCrs }: GisDropZoneOptions) {
+export function useGisDropZone({ onUpload, getOverrideCrs, onLayerDrop, canAcceptLayerDrop }: GisDropZoneOptions) {
     const isDragging = ref(false);
+    /** 当前拖拽类型：file = 本地文件，layer = TOC 图层跨引擎拖拽 */
+    const dragKind = ref<'file' | 'layer' | ''>('');
+
+    function resolveDragKind(event: DragEvent): 'file' | 'layer' | '' {
+        const transfer = event?.dataTransfer;
+        if (hasFileItems(transfer)) return 'file';
+        if (!onLayerDrop || !hasTocLayerDrag(transfer)) return '';
+        const payload = getTocLayerDragPayload();
+        if (payload) {
+            if (!payload.convertible) return '';
+            if (canAcceptLayerDrop && !canAcceptLayerDrop(payload.layerId)) return '';
+        }
+        return 'layer';
+    }
 
     function handleDragEnter(event: DragEvent) {
-        if (!hasFileItems(event?.dataTransfer)) return;
+        const kind = resolveDragKind(event);
+        if (!kind) return;
+        dragKind.value = kind;
         isDragging.value = true;
     }
 
     function handleDragOver(event: DragEvent) {
-        if (!hasFileItems(event?.dataTransfer)) return;
+        const kind = resolveDragKind(event);
+        if (!kind) return;
+        dragKind.value = kind;
         isDragging.value = true;
         if (event.dataTransfer) {
             event.dataTransfer.dropEffect = 'copy';
@@ -102,10 +145,23 @@ export function useGisDropZone({ onUpload, getOverrideCrs }: GisDropZoneOptions)
         }
 
         isDragging.value = false;
+        dragKind.value = '';
     }
 
     function handleDrop(event: DragEvent): GisDispatchInput | null {
+        const kind = dragKind.value;
         isDragging.value = false;
+        dragKind.value = '';
+
+        // TOC 图层跨引擎拖拽：不落文件通道，交给落点容器做跨引擎导入
+        if (onLayerDrop && (kind === 'layer' || hasTocLayerDrag(event?.dataTransfer))) {
+            const layerId = resolveDraggedLayerId(event?.dataTransfer);
+            if (!layerId) return null;
+            if (canAcceptLayerDrop && !canAcceptLayerDrop(layerId)) return null;
+            void onLayerDrop(layerId);
+            return null;
+        }
+
         const overrideCrs = String(getOverrideCrs?.() || '').trim();
         const payload = createDropUploadPayload(event?.dataTransfer, overrideCrs);
         if (!payload) return null;
@@ -116,6 +172,7 @@ export function useGisDropZone({ onUpload, getOverrideCrs }: GisDropZoneOptions)
 
     return {
         isDragging,
+        dragKind,
         handleDragEnter,
         handleDragOver,
         handleDragLeave,

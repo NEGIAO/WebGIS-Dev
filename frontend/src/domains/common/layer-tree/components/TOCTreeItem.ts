@@ -51,6 +51,11 @@ import { parseNodataSpec } from '@common/data-import/rasterUtils';
 import { useMessage } from '@common/shell/useMessage';
 import { buildContextMenuItems, dispatchContextMenuCommand, resolveFolderSelectionState } from '../';
 import { TOC_LAYER_DRAG_MIME } from '../protocol';
+import {
+	clearTocLayerDragPayload,
+	resolveTocLayerDragEngine,
+	setTocLayerDragPayload,
+} from '../dragPayload';
 
 // 一、Emits
 type EmitsType = ['action'];
@@ -84,6 +89,7 @@ const MENU_ICONS: Record<string, any> = {
 	properties: Info,
 	zoom: ZoomIn,
 	'import-to-3d': Boxes,
+	'import-to-2d': Layers,
 	remove: Trash2,
 	reposition: MapPin,
 	'stretch-height': Mountain,
@@ -245,6 +251,7 @@ export class Instance {
 			canExportKMZ,
 			canZoom: !!actions.zoom,
 			canImportTo3D: !!actions.importTo3D,
+			canImportTo2D: !!actions.importTo2D,
 			canRemove: !!actions.remove,
 			removeLabel: actions.removeTip || '移除图层',
 			currentOpacity: this.props.node?.opacity ?? 1,
@@ -441,10 +448,24 @@ export class Instance {
 	public handleDragStart = (evt: DragEvent) => {
 		if (!this.props.node.draggable) return;
 		// 携带拖拽源 id，供 drop 目标识别来源：
-		// text/plain 维持行内排序，自定义 MIME 供跨容器落点（如 Cesium 画布）识别图层拖拽
+		// text/plain 维持行内排序，自定义 MIME 供跨容器落点（如 Cesium 画布 / 二维地图）识别图层拖拽
 		evt.dataTransfer?.setData('text/plain', this.props.node.id);
 		evt.dataTransfer?.setData(TOC_LAYER_DRAG_MIME, this.props.node.id);
-		this.emitAction('drag-layer-start', { layerId: this.props.node.id });
+		if (evt.dataTransfer) evt.dataTransfer.effectAllowed = 'copyMove';
+		const actions = this.props.node.actions || {};
+		setTocLayerDragPayload({
+			layerId: String(this.props.node.id),
+			engine: resolveTocLayerDragEngine(this.props.node.id),
+			convertible: !!(actions.importTo3D || actions.importTo2D),
+		});
+		// 行内排序状态仅上传分组（可放置节点）需要；跨容器拖拽由落点容器消费 MIME
+		if (this.props.node.droppable) {
+			this.emitAction('drag-layer-start', { layerId: this.props.node.id });
+		}
+	};
+
+	public handleDragEnd = () => {
+		clearTocLayerDragPayload();
 	};
 
 	public handleDrop = (evt: DragEvent) => {

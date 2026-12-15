@@ -271,6 +271,12 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "secret": False,
         "description": "后端 API 请求超时 ms（构建期 VITE_）",
     },
+    "VITE_UPLOAD_REQUEST_TIMEOUT_MS": {
+        "layer": "L1",
+        "default": 180000,
+        "secret": False,
+        "description": "上传并等待服务端处理的请求超时 ms（坐标回注等，构建期 VITE_）",
+    },
     "VITE_AGENT_REQUEST_TIMEOUT_MS": {
         "layer": "L1",
         "default": 60000,

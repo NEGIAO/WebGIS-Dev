@@ -177,6 +177,46 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         }
     }
 
+    /** 跨引擎转换（2D → 3D）源数据快照：矢量走 GeoJSON，GeoTIFF 走原始文件/字节/URL */
+    type UserLayerFor3DSource =
+        | { kind: 'geojson'; name: string; text: string }
+        | { kind: 'file'; name: string; file: File }
+        | { kind: 'url'; name: string; url: string };
+
+    function exportUserLayerFor3D(
+        payload: { layerId?: string } = {},
+    ): UserLayerFor3DSource | null {
+        const layerId = String(payload?.layerId || '').trim();
+        if (!layerId) return null;
+        const target = userDataLayers.find((item) => String(item?.id) === layerId);
+        if (!target) return null;
+        const meta = target.metadata || {};
+        const isRaster = /^(tiff?)$/i.test(String(target.type || ''));
+        if (isRaster) {
+            // 非地理参考兜底图层没有真实地理范围，无法导入 Cesium
+            if (meta.noGeorefFallback) return null;
+            const name = String(target.name || meta.transferFile?.name || 'raster');
+            if (meta.transferFile instanceof Blob) {
+                return { kind: 'file', name, file: meta.transferFile as File };
+            }
+            if (meta.transferData instanceof ArrayBuffer) {
+                const filename = /\.(tiff?)$/i.test(name) ? name : `${name}.tif`;
+                return {
+                    kind: 'file',
+                    name,
+                    file: new File([meta.transferData], filename, { type: 'image/tiff' }),
+                };
+            }
+            if (meta.transferUrl) {
+                return { kind: 'url', name, url: String(meta.transferUrl) };
+            }
+            return null;
+        }
+        const geojson = exportUserLayerGeoJSON({ layerId });
+        if (!geojson?.text) return null;
+        return { kind: 'geojson', name: geojson.name, text: geojson.text };
+    }
+
     /**
      * 用户图层重命名（TOC 右键「重命名」/ 双击行名的统一落地入口）
      */
@@ -232,6 +272,7 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         setBaseLayerActive,
         exportLayerCoordinates,
         exportUserLayerGeoJSON,
+        exportUserLayerFor3D,
         renameUserLayer,
         getMapExtent,
     };

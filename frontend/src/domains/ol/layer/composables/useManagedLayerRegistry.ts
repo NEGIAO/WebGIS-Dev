@@ -34,7 +34,9 @@ function resolveVectorQuery(
     const feature = ctx.feature;
     if (!feature) return null;
     const { geometry: _geometry, style: _style, ...props } = feature.getProperties();
-    const normalized = normalizeHtmlAttributes(props) as Record<string, any>;
+    const normalized = normalizeHtmlAttributes(
+        Object.fromEntries(Object.entries(props).filter(([key]) => !key.startsWith('_') && !key.startsWith('$') && !key.startsWith('portrayal_'))),
+    ) as Record<string, any>;
     const fields: QueryField[] = Object.entries(normalized)
         .filter(([key, value]) => key !== 'tileGridInfo' && value !== null && value !== undefined && value !== '')
         .map(([key, value]): QueryField => ({

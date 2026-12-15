@@ -6,12 +6,13 @@ import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import { registerManagedVectorQuerySource } from './useManagedLayerRegistry';
 import { createImportPresentation, createStyleDocument, mergePresentation, resolvePresentation } from '@common/portrayal';
-import { compileOlWebGLStyle, extractOlSourcePresentation } from '@ol/services/portrayal/olPresentationCompiler';
+import { compileOlWebGLStyle, extractOlSourcePresentation, nativeOlStylesToSymbol } from '@ol/services/portrayal/olPresentationCompiler';
 import { bindOlPresentation } from '@ol/services/portrayal/olPresentationBinding';
 import { createManagedLayerStyleFeature, requiresOlCanvas } from '../style/useManagedLayerStyle';
 
-// WebGL 渲染阈值：当要素数量超过此值时自动使用 WebGL 渲染
-const WEBGL_RENDER_THRESHOLD = 5000;
+// GPU 渲染阈值：要素量达到该值且样式可等价表达时，几何改由 OL WebGL 通道批量绘制，
+// 避免 Canvas 逐要素 CPU 样式求值与栅格化（大疆限飞区 4207 面/限行区域 1065 要素）。
+const WEBGL_RENDER_THRESHOLD = 1000;
 
 /**
  * [Phase 19]: Managed Vector Layer Creation Composable
@@ -115,12 +116,18 @@ export function useCreateManagedVectorLayer({
                 : createStyleDocument(styleConfig, sourceType === 'draw' ? 'draw' : 'default');
         const normalizedStyle = normalizeStyleConfig(baseDocument);
         // 标注能力（autoLabel）与初始可见（labelVisible）解耦：
-        // 默认能力开（保证 TOC 菜单可手动打开）、默认不可见（首屏无压盖）
+        // 默认能力开（保证 TOC 菜单可手动打开）、默认不可见（首屏无压盖）。
+        // 大批量 KML/KMZ 若沿用来源标签会在导入时逐要素生成标签（如 4000+ 限飞区面），
+        // 统一默认关闭：仅显式 labelVisible / 表达文档明确开启时可见，由用户在 TOC 按需开启。
         const isKml = /^(kml|kmz)$/i.test(String(type));
-        const initialLabelVisible = typeof labelVisible === 'boolean' ? labelVisible
-            : isKml ? features.some((feature: any) => feature.get?.('_sourcePresentation')?.label?.enabled !== false &&
-                (!!feature.get?.('_sourcePresentation')?.label?.text || !!feature.get?.('name')))
-                : resolvePresentation(baseDocument).label.enabled;
+        const rawPresentation = typeof labelVisible === 'boolean'
+            ? mergePresentation(baseDocument, { label: { enabled: labelVisible } })
+            : baseDocument;
+        if (!styleConfig?.presentation && isKml) rawPresentation.sourcePolicy = 'preserve';
+        const presentation = isKml && rawPresentation.label.enabled === undefined
+            ? mergePresentation(rawPresentation, { label: { enabled: false } })
+            : rawPresentation;
+        const initialLabelVisible = resolvePresentation(presentation).label.enabled;
 
         // 2. 规范化元数据
         const normalizedMetadata = normalizeLayerMetadata(metadata, features);
@@ -135,7 +142,9 @@ export function useCreateManagedVectorLayer({
             labelStyleCache: new globalThis.Map(),
             /** 逐要素原始样式备份（WeakMap：Feature → Style） */
             originalFeatureStyles: null as WeakMap<any, any> | null,
-            presentation: typeof labelVisible === 'boolean' ? mergePresentation(baseDocument, { label: { enabled: labelVisible } }) : baseDocument,
+            /** 大图层 GPU 通道逐要素符号字段（WebGL 分支在备份循环写入） */
+            nativeWebGLStyles: null as WeakMap<object, Record<string, any>> | null,
+            presentation,
             _portrayalMap: mapInstanceRef.value,
             _disposeImportResources: () => { if (dataManagerId) dataManager?.removeLayer?.(dataManagerId); },
         };
@@ -146,6 +155,11 @@ export function useCreateManagedVectorLayer({
         // 4. 备份 feature 级样式 → 再 setStyle(null)
         //    OL：feature 有具体 Style 时会**绕过** layer style，导致标注层永不绘制。
         //    备份进 WeakMap + FeatureStyleStore，几何层再还原「去文字」的原样式。
+        //    大批量图层不再逐要素提取中立 sidecar（曾拖慢 4207 限飞区面导入），
+        //    改为一次性转换 WebGL flat 字段；未覆盖的 sidecar 留待视口首次编译/导出时按需提取。
+        const candidateWebGL = features.length >= WEBGL_RENDER_THRESHOLD;
+        const nativeWebGLStyles = new WeakMap<object, Record<string, any>>();
+        let nativeWebGLSupported = candidateWebGL;
         const originalFeatureStyles = new WeakMap();
         try {
             const featureStyleStore = useFeatureStyleStore();
@@ -155,7 +169,15 @@ export function useCreateManagedVectorLayer({
                 const s = typeof native === 'function' ? native(f, mapInstanceRef.value.getView()?.getResolution() || 1) : native;
                 if (s && !(Array.isArray(s) && s.length === 0) && typeof s !== 'function') {
                     originalFeatureStyles.set(f, s);
-                    if (!f.get?.('_sourcePresentation')) f.set?.('_sourcePresentation', extractOlSourcePresentation(s), true);
+                    if (candidateWebGL) {
+                        const flat = nativeOlStylesToSymbol(s, f.getGeometry?.()?.getType?.());
+                        if (flat === null) nativeWebGLSupported = false;
+                        else nativeWebGLStyles.set(f, flat);
+                        if (isKml) f.set?.('_kmlSource', true, true);
+                    } else if (!f.get?.('_sourcePresentation')) {
+                        f.set?.('_sourcePresentation', extractOlSourcePresentation(s), true);
+                        if (isKml) f.set?.('_kmlSource', true, true);
+                    }
                 }
                 if (featureStyleStore && typeof featureStyleStore.saveOriginalStyle === 'function' && featureId) {
                     featureStyleStore.saveOriginalStyle(id, featureId, s ?? null);
@@ -178,13 +200,12 @@ export function useCreateManagedVectorLayer({
         }
 
         managedLayerState.originalFeatureStyles = originalFeatureStyles;
-        managedLayerState.presentation.sourceStyles = { ...Object.fromEntries(features
-            .filter((feature: any) => feature.get?.('_sourcePresentation'))
-            .map((feature: any) => [getFeatureIdFromFeature(feature), feature.get('_sourcePresentation')])), ...managedLayerState.presentation.sourceStyles };
-        if (!styleConfig?.presentation && isKml) {
-            managedLayerState.presentation.sourcePolicy = 'preserve';
+        managedLayerState.nativeWebGLStyles = nativeWebGLStyles;
+        if (!candidateWebGL) {
+            managedLayerState.presentation.sourceStyles = { ...Object.fromEntries(features
+                .filter((feature: any) => feature.get?.('_sourcePresentation'))
+                .map((feature: any) => [getFeatureIdFromFeature(feature), feature.get('_sourcePresentation')])), ...managedLayerState.presentation.sourceStyles };
         }
-
         // 5. 创建双层：几何层（DATA）+ 标注层（DATA_LABEL）——层序：注记瓦片 < 数据几何 < 数据标注
         // 绘制顺序：OL VectorSource 迭代是 RBush 空间序（getFeatures 注明 random order），
         // 数组顺序对 Canvas 渲染无效；KML 导入会在要素上写 _drawRank（对象自有属性，
@@ -205,9 +226,10 @@ export function useCreateManagedVectorLayer({
                 `[图层创建] "${name}" 已启用绘制顺序（${features.length} 个要素，序号小先画）`,
             );
         }
-        const useWebGL = features.length > WEBGL_RENDER_THRESHOLD && !requiresOlCanvas(managedLayerState.presentation)
-            && !(managedLayerState.presentation.sourcePolicy === 'preserve' && features.some((feature: any) => originalFeatureStyles.has(feature)))
-            && !features.some((feature: any) => feature.get?.('drawType') || feature.get?.('_sourcePresentation')?.symbol?.iconUrl);
+        const useWebGL = candidateWebGL && nativeWebGLSupported
+            && !requiresOlCanvas(managedLayerState.presentation)
+            && !drawRankComparator
+            && !features.some((feature: any) => feature.get?.('drawType'));
         let layer;
 
         if (useWebGL) {
@@ -283,6 +305,8 @@ export function useCreateManagedVectorLayer({
             labelStyleCache: managedLayerState.labelStyleCache,
             /** feature → 导入时备份的原 Style（几何层还原 KML 样式用） */
             originalFeatureStyles,
+            /** 大图层 GPU 通道：feature → 原生样式转换出的中立符号字段 */
+            _nativeWebGLStyles: managedLayerState.nativeWebGLStyles,
             layer,
             /** 数据标注层（DATA_LABEL 带），Canvas/WebGL均共享同一个source。 */
             labelLayer,

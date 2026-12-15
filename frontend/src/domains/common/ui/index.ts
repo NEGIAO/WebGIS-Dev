@@ -10,6 +10,6 @@
  *      「document.addEventListener('keydown') + z-index 魔数」的弹层骨架。
  */
 
-export { showLoading, hideLoading } from './loading';
+export { showLoading, hideLoading, setLoadingProgress, setLoadingProgressDetail } from './loading';
 export { confirm, settleConfirm } from './confirm';
 export type { ConfirmOptions } from './confirm';

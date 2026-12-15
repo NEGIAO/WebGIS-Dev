@@ -1,3 +1,5 @@
+import { markRaw } from 'vue';
+
 /**
  * 托管要素序列化功能库
  * 负责要素 ID 管理与 GeoJSON 序列化转换
@@ -45,8 +47,11 @@ function serializeManagedFeature(feature: any, layerName: string, index: number)
     const properties = { ...(feature?.getProperties?.() || {}) };
     delete properties.geometry;
     delete properties.style;
-    // 表达运行时状态和WebGL属性不属于用户数据；来源sidecar保留供项目快照恢复。
-    Object.keys(properties).filter((key) => key.startsWith('_portrayal')).forEach((key) => delete properties[key]);
+    // 表达运行时状态、WebGL属性与内部来源字段不属于用户数据，也不进属性表/统计快照；
+    // 来源 sidecar 由 presentation.sourceStyles 保存，避免 4207 要素每行展开 24 个内部列。
+    Object.keys(properties)
+        .filter((key) => key.startsWith('portrayal_') || key.startsWith('_') || key.startsWith('$'))
+        .forEach((key) => delete properties[key]);
 
     // 保留高级绘制元数据（drawType/styleParams），供 TOC/导出/编辑恢复
     if (typeof feature?.get === 'function') {
@@ -72,13 +77,14 @@ function serializeManagedFeature(feature: any, layerName: string, index: number)
 
     properties._gid = featureId;
 
-    return {
+    // 快照对象仅作只读数据源：markRaw 避免 4000+ 要素及其坐标数组进入 Vue 深度响应式代理。
+    return markRaw({
         type: 'Feature',
         id: featureId,
         _gid: featureId,
         properties,
         geometry: serializedGeometry,
-    };
+    });
 }
 
 /**
@@ -89,9 +95,9 @@ function serializeManagedFeature(feature: any, layerName: string, index: number)
  * @returns {Object[]} GeoJSON-like Feature 对象数组
  */
 function serializeManagedFeatures(features: any = [], layerName = '') {
-    return (features || []).map((feature: any, index: number) =>
+    return markRaw((features || []).map((feature: any, index: number) =>
         serializeManagedFeature(feature, layerName, index),
-    );
+    ));
 }
 
 /**

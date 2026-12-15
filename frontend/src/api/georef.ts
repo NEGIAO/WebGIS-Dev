@@ -5,7 +5,7 @@
  */
 import type { AxiosResponse } from 'axios';
 import backendAPI from './backend';
-import { BACKEND_REQUEST_TIMEOUT_MS, DOWNLOAD_REQUEST_TIMEOUT_MS } from '../config/publicRuntime';
+import { DOWNLOAD_REQUEST_TIMEOUT_MS, UPLOAD_REQUEST_TIMEOUT_MS } from '../config/publicRuntime';
 
 /** 后端 estimate 响应 */
 export interface GeorefEstimateResult {
@@ -81,30 +81,77 @@ export async function apiGeorefEstimate(
  * 导出带内嵌坐标元数据的 PNG。
  * 瓦片抓取可能超过默认 20s，单独使用下载服务超时窗口。
  */
-export async function apiGeorefExport(payload: {
-    tile_url_template: string;
-    bbox: number[];
-    bbox_crs?: string;
-    max_edge?: number;
-    max_zoom?: number;
-    basemap_name?: string;
-}): Promise<GeorefExportResult> {
+export async function apiGeorefExport(
+    payload: {
+        tile_url_template: string;
+        bbox: number[];
+        bbox_crs?: string;
+        max_edge?: number;
+        max_zoom?: number;
+        basemap_name?: string;
+    },
+    onProgress?: (detail: { loaded: number; total?: number }) => void,
+): Promise<GeorefExportResult> {
     return backendAPI.post('/api/georef/export', payload, {
         timeout: DOWNLOAD_REQUEST_TIMEOUT_MS,
+        ...(onProgress
+            ? {
+                  onDownloadProgress: (event: any) => {
+                      const loaded = Number(event?.loaded);
+                      if (!Number.isFinite(loaded)) return;
+                      const total = Number(event?.total);
+                      onProgress({
+                          loaded,
+                          ...(Number.isFinite(total) && total > 0 ? { total } : {}),
+                      });
+                  },
+              }
+            : {}),
     });
+}
+
+/** 坐标回注的传输阶段：先上传原图，再下载服务端生成的 GeoTIFF */
+export interface GeorefRestoreProgress {
+    phase: 'upload' | 'download';
+    loaded: number;
+    total?: number;
 }
 
 /**
  * 把编辑后的 PNG/JPEG 回注为 GeoTIFF。
+ *
+ * 超时不能沿用全局 20s（BACKEND_REQUEST_TIMEOUT_MS）：该请求包含「上传图片 +
+ * 服务端解码并写 GeoTIFF + 下载结果」全过程，线上 3MB 图片在慢上行链路上
+ * 会稳定触发 20s 超时并被浏览器标记为 canceled（DevTools 约 19.7s 处中止）。
  * @returns 完整响应对象（需读取 Content-Disposition 与宽高比警告头）
  */
-export async function apiGeorefRestore(formData: FormData): Promise<AxiosResponse<Blob>> {
+export async function apiGeorefRestore(
+    formData: FormData,
+    onProgress?: (detail: GeorefRestoreProgress) => void,
+): Promise<AxiosResponse<Blob>> {
+    const reportProgress = (phase: 'upload' | 'download') => (event: any) => {
+        if (!onProgress) return;
+        const loaded = Number(event?.loaded);
+        if (!Number.isFinite(loaded)) return;
+        const total = Number(event?.total);
+        onProgress({
+            phase,
+            loaded,
+            ...(Number.isFinite(total) && total > 0 ? { total } : {}),
+        });
+    };
     return backendAPI.post('/api/georef/restore', formData, {
         responseType: 'blob',
-        timeout: BACKEND_REQUEST_TIMEOUT_MS,
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
         // backendAPI 默认带 Content-Type: application/json；axios 1.20 会把 FormData
         // 整体 JSON.stringify 成字符串，导致后端收不到 image 文件而返回 422。
         // 置 null 让 axios 删除该头，由浏览器自动生成 multipart boundary。
         headers: { 'Content-Type': null } as any,
+        ...(onProgress
+            ? {
+                  onUploadProgress: reportProgress('upload'),
+                  onDownloadProgress: reportProgress('download'),
+              }
+            : {}),
     });
 }

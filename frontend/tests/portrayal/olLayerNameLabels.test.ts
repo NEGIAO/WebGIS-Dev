@@ -8,7 +8,7 @@ import VectorSource from 'ol/source/Vector';
 import ImageLayer from 'ol/layer/Image';
 import ImageStatic from 'ol/source/ImageStatic';
 import { Style, Text } from 'ol/style';
-import { createStyleDocument, mergePresentation, getPresentation, updatePresentation } from '../../src/domains/common/portrayal';
+import { createStyleDocument, mergePresentation, getPresentation, resolvePresentation, updatePresentation } from '../../src/domains/common/portrayal';
 import { createManagedLayerStyleFeature } from '../../src/domains/ol/layer/style/useManagedLayerStyle';
 import { createMapContainerActions } from '../../src/domains/ol/composables/useMapContainerActions';
 import { useManagedLayerRegistry } from '../../src/domains/ol/layer/composables/useManagedLayerRegistry';
@@ -59,6 +59,42 @@ describe('OL layer-name label fallback', () => {
         item.presentation = mergePresentation(item.presentation, { label: { text: '指定文本' } }); api.applyManagedLayerStyle(item);
         expect(text(item, feature)).toBe('指定文本');
         expect(feature.get('name')).toBe('业务面');
+    });
+
+    it('does not fall back to the layer name for unnamed features in a mixed-attribute layer', () => {
+        const named = new Feature({ geometry: new Point([0, 0]), name: '图书馆' }); named.setId('named');
+        const unnamed = new Feature({ geometry: new Point([10, 10]), height_m: 30 }); unnamed.setId('unnamed');
+        const source = new VectorSource({ features: [named, unnamed] });
+        const item = { id: 'mixed', name: '建筑图层', autoLabel: true, visible: true,
+            metadata: { labelField: 'name' },
+            layer: new VectorLayer({ source }), labelLayer: new VectorLayer({ source }),
+            presentation: createStyleDocument({ label: { enabled: true } }) };
+        const api = createManagedLayerStyleFeature(); api.applyManagedLayerStyle(item);
+        expect(text(item, named)).toBe('图书馆');
+        expect(text(item, unnamed)).toBeUndefined();
+    });
+
+    it('returns no label work early when a KML layer keeps labels closed', () => {
+        const feature = new Feature({ geometry: new Point([0, 0]), name: '受限区' }); feature.setId('closed');
+        feature.set('_sourcePresentation', { label: { enabled: true, text: '受限区' } });
+        const source = new VectorSource({ features: [feature] });
+        const item = { id: 'closed-kml', name: '全国禁飞区', visible: true, layer: new VectorLayer({ source }),
+            presentation: createStyleDocument({ sourcePolicy: 'preserve', label: { enabled: false, field: 'name' } }) };
+        const helpers = createManagedLayerStyleFeature();
+        expect(resolvePresentation(item.presentation).label.enabled).toBe(false);
+        expect(helpers.buildLabelOnlyStyle(item)(feature, 1)).toBeUndefined();
+        expect(helpers.buildLabelOnlyStyle(item)(feature, 1)).toBeUndefined();
+    });
+
+    it('uses the layer name for the whole layer only when no feature has label attributes', () => {
+        const plain = new Feature({ geometry: new Point([0, 0]), drawType: 'Point' }); plain.setId('plain');
+        const plainSource = new VectorSource({ features: [plain] });
+        const plainItem = { id: 'plain', name: '默认图层名', autoLabel: true, visible: true,
+            metadata: { labelField: null },
+            layer: new VectorLayer({ source: plainSource }), labelLayer: new VectorLayer({ source: plainSource }),
+            presentation: createStyleDocument({ label: { enabled: true } }) };
+        const api = createManagedLayerStyleFeature(); api.applyManagedLayerStyle(plainItem);
+        expect(text(plainItem, plain)).toBe('默认图层名');
     });
 
     it('invalidates KML native-label caches when a fallback layer name changes', () => {

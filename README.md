@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.36）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.37）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -195,9 +195,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.37** | 2026-12-15 | 本批暂存区整合为唯一版本：TOC 标注混合图层不误兜底图层名；大批量 KML/KMZ 默认关闭标注与双引擎标注热路径、大 KML 惰性样式与 Cesium 标签视口化；OL ≥1000 要素 WebGLVector GPU 渲染与 `portrayal_*` 属性修复；跨引擎 2D↔3D TOC/拖拽导入与统一覆盖层；统一 loading 结构化进度、坐标回注上传/下载进度与独立超时；GeovisEarth token 更新与审查修复。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.36** | 2026-12-15 | 本批暂存区整合为唯一版本：3D Tiles 逐顶点地形贴合（ENU 网格位移纹理 + CustomShader 合成）与整体配准残差/覆盖率保护；体积云像素预算/自适应分辨率/深度感知重建、BSM 云影同步与原生 GL 状态隔离、去地平线纯深度驱动、三档观感回归 V3.7.35；恢复 Cesium 原生天空/大气/光照（LUT 只供云光照 + shadowOnly 地面云影）；全局 loading 进度/取消（云资源、WMS、Ion、空间分析）与 FPS 常开。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.35** | 2026-12-14 | 本批暂存区整合为唯一版本：大数据导入统一阶段/真实进度/取消与有界调度、大 JSON Worker、矢量分批与栅格预算、GLB 单次流式下载和轻量本地样例；Cesium 源高程可逆贴地、0 m 有效采样与分批代次、相机/标签/导航刷新治理、Viewer 租约幂等释放、3D Tiles 缓存预算参数归一。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.34** | 2026-12-14 | 外部数据导入统一 Pipeline、双引擎会话收口与 Cesium 体验治理（本批暂存区整合为唯一版本）：引擎无关任务/逐项回执/失败补偿/取消与超时、OL 与 Cesium 真实注册与在线服务安全替换、GLB 真实异步就绪、TOC 最近导入与图层健康；双引擎会话保留与 2D↔3D 往返幂等；矢量高程可逆、海平面 0 m 正常贴合、大数据地形更新分帧；Cesium 相机/标签/导航刷新节流与监听器释放；3D Tiles 缓存预算归一并清除无效参数（实机渲染开关与真实数据验收待续）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -265,6 +265,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.36 · 开发中 · 最后更新 2026-12-15</sub>
+<sub>V3.7.37 · 开发中 · 最后更新 2026-12-15</sub>
 
 </div>

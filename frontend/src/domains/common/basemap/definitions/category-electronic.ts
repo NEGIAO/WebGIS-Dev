@@ -60,7 +60,7 @@ const definitions: TileLayerDefinition[] = [
         coord: 'WGS84',
         description: '图新注记 · Tuxin / WGS84',
         zBand: 'label',
-        url: 'https://tiles.geovisearth.com/base/v1/cia/{z}/{x}/{y}?token=0aeb02f29320b060c2e2d0c04eb4887c6b8d5a8ed479b3aacff2b6a273b0d38d',
+        url: 'https://tiles.geovisearth.com/base/v1/cia/{z}/{x}/{y}?token=26ee8d8d392b1cc49d91cd81ef1c802b6a63651541ac9c3d3d1359d8bf844228',
         method: 'xyz',
         skipHighResTile: true,
     },
@@ -404,7 +404,7 @@ const definitions: TileLayerDefinition[] = [
         provider: 'Tuxin',
         coord: 'WGS84',
         description: '图新矢量 · Tuxin / WGS84',
-        url: 'https://tiles.geovisearth.com/base/v1/vec/{z}/{x}/{y}?token=0aeb02f29320b060c2e2d0c04eb4887c6b8d5a8ed479b3aacff2b6a273b0d38d',
+        url: 'https://tiles.geovisearth.com/base/v1/vec/{z}/{x}/{y}?token=26ee8d8d392b1cc49d91cd81ef1c802b6a63651541ac9c3d3d1359d8bf844228',
         method: 'xyz',
     },
     {

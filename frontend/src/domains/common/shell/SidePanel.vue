@@ -98,6 +98,7 @@
                     @toggle-layer-crs="$emit('toggle-layer-crs', $event)"
                     @export-layer-data="$emit('export-layer-data', $event)"
                     @import-to-3d="$emit('import-to-3d', $event)"
+                    @import-to-2d="$emit('import-to-2d', $event)"
                     @rename-layer="$emit('rename-layer', $event)"
                     @layer-selected="$emit('layer-selected', $event)"
                 />

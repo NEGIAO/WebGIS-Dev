@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getLabelText, pickAutomaticLabelField } from '../../src/domains/common/portrayal/resolve';
+import { getLabelText, hasLabelableAttribute, layerHasLabelAttributes, pickAutomaticLabelField } from '../../src/domains/common/portrayal/resolve';
 import { pickFeatureLabelField } from '../../src/domains/common/data-import/vectorUtils';
 import { createImportPresentation, createRandomTemplatePresentation, resolvePresentation } from '../../src/domains/common/portrayal';
 
@@ -27,12 +27,26 @@ describe('attribute labels with live layer name fallback', () => {
         expect(getLabelText({ expression: { op: 'get', field: 'code' } }, { code: 0 }, '图层')).toBe('0');
     });
 
-    it('uses the layer fallback for missing explicit fields and empty expression results', () => {
+    it('uses the layer fallback for missing explicit fields only without layer label attributes', () => {
         expect(getLabelText({ field: 'missing' }, { name: '其它字段' }, '图层名')).toBe('图层名');
         expect(getLabelText({ field: 'name' }, { name: '<Null>' }, '图层名')).toBe('图层名');
         expect(getLabelText({ expression: { op: 'get', field: 'missing' } }, {}, '图层名')).toBe('图层名');
+        // 整层存在可标注属性时，缺失字段留空，不得回退为图层名。
+        expect(getLabelText({ field: 'missing' }, { name: '其它字段' }, '图层名', { hasLabelAttributes: true })).toBe('');
+        expect(getLabelText({ field: 'name' }, { name: '<Null>' }, '图层名', { hasLabelAttributes: true })).toBe('');
+        expect(getLabelText({ expression: { op: 'get', field: 'missing' } }, {}, '图层名', { hasLabelAttributes: true })).toBe('');
         // Existing callers without a fallback retain explicit-field semantics.
         expect(getLabelText({ field: 'missing' }, { name: '其它字段' })).toBe('');
+    });
+
+    it('detects labelable attributes per record and across a whole layer', () => {
+        expect(hasLabelableAttribute({ name: '图书馆' })).toBe(true);
+        expect(hasLabelableAttribute({ drawType: 'Polygon', geometry: {}, _gid: 'x' })).toBe(false);
+        // WebGL 内部属性 portrayal_* 不得被当成业务可标注属性或自动标注字段。
+        expect(hasLabelableAttribute({ portrayal_Fill: 'rgba(0,0,0,1)', portrayal_Width: 1 })).toBe(false);
+        expect(getLabelText({ enabled: true }, { portrayal_Fill: 'rgba(0,0,0,1)' }, '图层名')).toBe('图层名');
+        expect(layerHasLabelAttributes([{}, { drawType: 'Polygon' }, { name: '图书馆' }])).toBe(true);
+        expect(layerHasLabelAttributes([{}, { drawType: 'Polygon', styleParams: {} }])).toBe(false);
     });
 
     it('reads the current fallback on each call without mutating the document or feature attributes', () => {

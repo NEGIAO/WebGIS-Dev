@@ -235,13 +235,70 @@ export function compileOlLabelAuto(label: LabelSpec, text: string): Style {
     return compileOlPillLabel(label, text) ?? compileOlLabel(label, text);
 }
 
+/**
+ * 将来源 OL 原生 Style（含 KML 内联 PolyStyle/LineStyle）转成中立符号字段，
+ * 供大数据图层走 WebGL flat 通道在 GPU 批量绘制。图标/图案/虚线/多描边等
+ * WebGL 无法等价表达的样式返回 null，由调用方回退 Canvas 保留完整语义。
+ */
+export function nativeOlStylesToSymbol(value: Style | Style[] | null | undefined, geometryType?: string): Partial<SymbolSpec> | null {
+    if (!value) return {};
+    const list = (Array.isArray(value) ? value : [value]).filter(Boolean);
+    const symbol: Partial<SymbolSpec> = {};
+    let paintedStyles = 0;
+    for (const style of list) {
+        const fill = style.getFill?.();
+        const stroke = style.getStroke?.();
+        const image = style.getImage?.();
+        if (!fill && !stroke && !image) continue;
+        if (image) {
+            // KML 解析器会为面/线样式挂上默认图钉 Icon；非点要素的图片样式不参与渲染，直接忽略。
+            const nonPointGeometry = geometryType !== undefined && geometryType !== 'Point' && geometryType !== 'MultiPoint';
+            if (!nonPointGeometry) {
+                if (!(image instanceof CircleStyle)) return null;
+                const radius = image.getRadius();
+                if (!Number.isFinite(radius)) return null;
+                const imageFill = readColor(image.getFill()?.getColor());
+                const imageStroke = readColor(image.getStroke()?.getColor());
+                const imageWidth = image.getStroke()?.getWidth();
+                if (imageFill === undefined) return null;
+                symbol.pointRadius = radius;
+                symbol.fillColor = imageFill;
+                symbol.fillOpacity = 1;
+                if (imageStroke !== undefined) symbol.strokeColor = imageStroke;
+                if (typeof imageWidth === 'number' && Number.isFinite(imageWidth)) symbol.strokeWidth = imageWidth;
+                paintedStyles++;
+                continue;
+            }
+        }
+        paintedStyles++;
+        if (fill) {
+            const color = readColor(fill.getColor());
+            if (color === undefined) return null;
+            symbol.fillColor = color;
+            symbol.fillOpacity = 1;
+        }
+        if (stroke) {
+            const dash = stroke.getLineDash?.();
+            if (dash && dash.length) return null;
+            const color = readColor(stroke.getColor());
+            const width = stroke.getWidth();
+            if (color === undefined && !(typeof width === 'number' && width === 0)) return null;
+            if (color !== undefined) symbol.strokeColor = color;
+            if (typeof width === 'number' && Number.isFinite(width)) symbol.strokeWidth = width;
+        }
+    }
+    // 同一要素存在多组几何描边/填充时 Canvas 会叠加绘制，WebGL flat 无法表达。
+    if (paintedStyles > 1) return null;
+    return symbol;
+}
+
 /** WebGL 使用逐要素预解析属性，支持分类规则，不把 Canvas Style 函数传入 WebGL。 */
 export function compileOlWebGLStyle(): FlatStyle {
     return {
-        'fill-color': ['get', '_portrayalFill'], 'stroke-color': ['get', '_portrayalStroke'],
-        'stroke-width': ['get', '_portrayalWidth'], 'circle-radius': ['get', '_portrayalRadius'],
-        'circle-fill-color': ['get', '_portrayalPointFill'], 'circle-stroke-color': ['get', '_portrayalStroke'],
-        'circle-stroke-width': ['get', '_portrayalWidth'],
+        'fill-color': ['get', 'portrayal_Fill'], 'stroke-color': ['get', 'portrayal_Stroke'],
+        'stroke-width': ['get', 'portrayal_Width'], 'circle-radius': ['get', 'portrayal_Radius'],
+        'circle-fill-color': ['get', 'portrayal_PointFill'], 'circle-stroke-color': ['get', 'portrayal_Stroke'],
+        'circle-stroke-width': ['get', 'portrayal_Width'],
     };
 }
 

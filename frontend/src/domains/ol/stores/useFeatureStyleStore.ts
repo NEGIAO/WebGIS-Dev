@@ -21,7 +21,7 @@
  * @author Claude (2026-06-21)
  */
 
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import { defineStore } from 'pinia';
 import { registerLayerRemovalHandler } from '@common/layer-tree/stores/layerRemovalHandler';
 import {
@@ -92,8 +92,9 @@ export const useFeatureStyleStore = defineStore('featureStyleStore', () => {
     /**
      * 各要素的原始样式备份（key: FeatureKey, value: Style | null）
      * 高亮前先把 feature.getStyle() 写入此处，clear 时还原
+     * 使用 shallowRef(Map)：仅按需读取，避免大批量导入时 4000+ Style 被深度响应式代理。
      */
-    const originalStylesByFeature = ref(new Map());
+    const originalStylesByFeature = shallowRef(new Map());
 
     /**
      * 上次选中的 FeatureKey（用于 Shift 区间选择的锚点）

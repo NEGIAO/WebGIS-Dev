@@ -255,6 +255,11 @@ export function dispatchContextMenuCommand({
         return events;
     }
 
+    if (commandKey === TOC_MENU_COMMANDS.IMPORT_TO_2D) {
+        events.push({ type: 'import-to-2d', payload: { layerId: nodeId } });
+        return events;
+    }
+
     if (commandKey === TOC_MENU_COMMANDS.REMOVE) {
         pushConfiguredEvent(
             events,

@@ -16,7 +16,7 @@ import { resolveWebgisCloudAssetPaths } from './assetConfig';
 import { applyCloudPanelParams, applyLensFlareParams } from './cloudParamsApply';
 import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
 import { CloudRenderBudget } from './cloudRenderBudget';
-import { showLoading, hideLoading, setLoadingProgress } from '@common/ui/loading';
+import { showLoading, hideLoading, setLoadingProgressDetail } from '@common/ui/loading';
 import { isAbortError } from './lib/assetFetch';
 
 /** 按需渲染计数器 tag：体积云管线存活期间需要连续渲染（preRender BSM / 时域降噪） */
@@ -116,18 +116,29 @@ export function setupCloudIntegration({
       owner: LOADING_OWNER,
       timeoutMs: 0,
       progress: 0,
+      progressDetail: { loaded: 0, unit: 'bytes', label: '下载资源' },
       cancelable: true,
       onCancel: () => cancelLoading(),
     });
   }
 
   /**
-   * 刷新全局 loading 遮罩进度（0..1）。
-   * @param {{ fraction?: number }} detail
+   * 刷新全局 loading 遮罩进度（0..1 + 已下载/总字节）。
+   * @param {{ fraction?: number, loadedBytes?: number, totalBytes?: number, file?: string }} progress
    */
-  function updateLoadingProgress(detail: any) {
+  function updateLoadingProgress(progress: any) {
     if (!loadingActive) return;
-    setLoadingProgress(Number(detail?.fraction) || 0, LOADING_OWNER);
+    const loadedBytes = Number(progress?.loadedBytes);
+    const totalBytes = Number(progress?.totalBytes);
+    setLoadingProgressDetail({
+      fraction: Number(progress?.fraction) || 0,
+      ...(Number.isFinite(loadedBytes) ? { loaded: loadedBytes } : {}),
+      ...(Number.isFinite(totalBytes) && totalBytes > 0 ? { total: totalBytes } : {}),
+      unit: 'bytes',
+      label: '下载资源',
+      // 阶段切换（着色器编译等非网络阶段 file 为空）时清空旧文件名
+      message: progress?.file ? `正在下载：${progress.file}` : '',
+    }, LOADING_OWNER);
   }
 
   /** 关闭全局 loading 遮罩（幂等，owner 隔离，不会误关别的任务的遮罩）。 */

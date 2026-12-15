@@ -24,6 +24,7 @@ import {
     setGroundOffset,
 } from '../terrain/groundPlacementService';
 import { collectEntityShapes, serializeShapes, type LayerShape } from '../../utils/cesiumLayerSerialization';
+import { isCesiumVectorType } from '@cesium-domain/stores/cesiumLayers';
 import { exportFeaturesAsStyledKml, exportFeaturesAsStyledKmz, type StyledExportFeature } from '@common/layer-tree/actions/styledKmlExport';
 import { copyTextToClipboard, downloadTextFile, sanitizeFileName } from '../../utils/browserIo';
 import {
@@ -310,7 +311,13 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
      * 按**具体原因**抛出可操作错误（并带上记录名与店内条数，便于定位）。
      */
     dataImport.setRegistrationValidator?.(async (records: any[]) => {
-        const toSource = (record: any) => ({ id: String(record.id), name: record.name, type: record.type });
+        const toSource = (record: any) => ({
+            id: String(record.id),
+            name: record.name,
+            type: record.type,
+            // GeoTIFF 保留原始文件才可回注二维引擎
+            ...(record.type === 'tif' ? { canTransferTo2D: record.file instanceof Blob } : {}),
+        });
         const syncFromImportList = () => cesiumLayersStore.syncFromImport(
             (dataImport.loadedDataSources.value || []).map(toSource),
         );
@@ -373,6 +380,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                                 : String(item.nodataValue).trim();
                         base.nodataValue = nodataText || null;
                         base.rasterBandCount = Number(item.samplesPerPixel) || 0;
+                        base.canTransferTo2D = item.file instanceof Blob;
                     }
                     return base;
                 }),
@@ -635,6 +643,36 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             const serialized = serializeShapes(shapes, 'geojson', { id, name: record?.name });
             if (!serialized?.text) return null;
             return { text: serialized.text, name: record?.name || id };
+        },
+        exportTo2D(id: string) {
+            const record = cesiumLayersStore.getRecord(id);
+            if (!record) return null;
+            // 矢量类（含绘制 / 路线）：无头序列化为 WGS-84 GeoJSON，由二维引擎重建图层
+            if (isCesiumVectorType(record.type)) {
+                const shapes = collectLayerShapes(id);
+                // 跨引擎投递保留来源要素 ID 与纯业务属性：featureOverrides/sourceStyles 键对齐，
+                // 且不把 layerId/layerName/shapeType/vertexCount 等导出元信息带进二维属性表。
+                const serialized = serializeShapes(shapes, 'geojson', { id, name: record.name }, {
+                    preserveFeatureIds: true,
+                    includeMetaProperties: false,
+                });
+                if (!serialized?.text) return null;
+                return { kind: 'geojson' as const, text: serialized.text, name: record.name || id };
+            }
+            // GeoTIFF：回注导入时保留的原始文件（保留地理参考与像元精度）
+            if (record.type === 'tif') {
+                const source = findImportRecord(id);
+                const file = source?.file;
+                if (!(file instanceof Blob)) return null;
+                const baseName = String(record.name || id);
+                const fileName = /\.(tiff?)$/i.test(baseName) ? baseName : `${baseName}.tif`;
+                const outFile =
+                    typeof File !== 'undefined' && file instanceof File
+                        ? file
+                        : new File([file], fileName, { type: 'image/tiff' });
+                return { kind: 'file' as const, file: outFile, name: baseName };
+            }
+            return null;
         },
         exportData(id: string, format: string) {
             const shapes = collectLayerShapes(id);

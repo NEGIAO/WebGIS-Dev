@@ -11,6 +11,10 @@
 
 ## P0 — Bug 与回归风险（先做，1 个工作日内）
 
+### 2026-12-15 暂存区审查旁发现：云画质回归断言与预设不一致（HEAD 存量）
+
+- [ ] `frontend/tests/cesium/cloudRenderBudget.test.ts` 的 `smooth.layer0Coverage` 断言期望 `0.28`，而 `cloudQualityPresets.ts` 当前 `smooth` 预设为 `0.20`（HEAD V3.7.36 提交态已不一致，非 V3.7.37 暂存区引入）。全量 `vitest run` 因此固定 1 项失败；需云画质负责人确认以预设还是断言为准后单独立项修复，本次审查不越权改动云观感参数。记录见 [V3.7.37 审查日志](../LLM_record/26-12/2026-12-15/2026-12-15-v3737-staged-review-and-consolidation.md)。
+
 ### 2026-12-14 大数据导入性能与验收
 
 - [x] 公共进度/取消/并发与期限、JSON Worker、OL 矢量分批/栅格采样与有界预览、Cesium GLB 流式获取/元数据切片、轻量样例、原居中 HUD 内进度已实现，见[专项方案](2026-12-14-large-data-import-pipeline-plan.md)和[实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-large-data-import-pipeline.md)。

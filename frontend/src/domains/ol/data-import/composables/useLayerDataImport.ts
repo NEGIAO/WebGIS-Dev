@@ -320,6 +320,7 @@ export function useLayerDataImport({
         name,
         resources,
         file = null,
+        presentation = null,
     }: Record<string, any>) {
         const isFolderImport = Array.isArray(resources) && resources.length > 0;
         const normalizedType = isFolderImport
@@ -428,6 +429,9 @@ export function useLayerDataImport({
             const kmlPresentation = sidecarPresentation ?? (isKmlOrKmz && labelField
                 ? mergePresentation(createImportPresentation(String(normalizedType || ''), name), { label: { field: labelField } })
                 : null);
+            // 跨引擎投递（3D → 2D）可携带三维侧的中立表达；优先于随机样式，保证样式往返可复现。
+            const incomingPresentation =
+                presentation && typeof presentation === 'object' ? presentation : null;
             currentContext!.assertCurrent();
             currentContext!.setStage('preparing');
             const vectorLayerId = await createManagedVectorLayer({
@@ -435,11 +439,13 @@ export function useLayerDataImport({
                 type: normalizedType,
                 sourceType: 'upload',
                 features,
-                styleConfig: kmlPresentation
-                    ? { presentation: kmlPresentation }
-                    : isKmlOrKmz
-                      ? undefined
-                      : getRandomStyle(),
+                styleConfig: incomingPresentation
+                    ? { presentation: incomingPresentation }
+                    : kmlPresentation
+                      ? { presentation: kmlPresentation }
+                      : isKmlOrKmz
+                        ? undefined
+                        : getRandomStyle(),
                 autoLabel: true,
                 metadata: {
                     labelField,

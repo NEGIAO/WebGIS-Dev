@@ -238,8 +238,9 @@ export async function loadKML({
 
     const record = { id, name: file.name, type: 'kml', entity: dataSource,
         // 本系统导出件携带 StyleDocument sidecar：优先精确复现符号系统，否则保留来源样式。
+        // 新增标注默认关闭：大 KML 逐要素标注会带来数万标签编译/布局开销，由 TOC 按需开启。
         presentation: extractKmlPresentationDocument(preparedText)
-            ?? mergePresentation(createImportPresentation('kml', file.name), { label: { field: '' } }) };
+            ?? mergePresentation(createImportPresentation('kml', file.name), { label: { field: '', enabled: false } }) };
     loadedDataSources.value = [...loadedDataSources.value, record];
 
     message.success(`KML "${file.name}" 加载成功`);
@@ -309,8 +310,9 @@ export async function loadKMZ({
             entity: dataSource,
             blobUrls: resourceBlobUrls,
             // 本系统导出件携带 StyleDocument sidecar：优先精确复现符号系统，否则保留来源样式。
+            // 新增标注默认关闭：大 KML/KMZ 由 TOC 按需开启。
             presentation: extractKmlPresentationDocument(preparedText)
-                ?? mergePresentation(createImportPresentation('kmz', file.name), { label: { field: '' } }),
+                ?? mergePresentation(createImportPresentation('kmz', file.name), { label: { field: '', enabled: false } }),
         };
         loadedDataSources.value = [...loadedDataSources.value, record];
 

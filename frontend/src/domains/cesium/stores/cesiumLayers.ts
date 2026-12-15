@@ -89,6 +89,8 @@ export interface CesiumLayerRecord {
     nodataValue?: string | null;
     /** 栅格波段数（1 = 单波段色带，≥3 = 多波段 RGB） */
     rasterBandCount?: number;
+    /** GeoTIFF 是否保留原始文件（决定能否一键导入二维引擎） */
+    canTransferTo2D?: boolean;
     /** 是否忽略文件 alpha 按 RGB 显示（坐标系：TOC 菜单勾选态） */
 }
 
@@ -124,6 +126,11 @@ export interface CesiumLayerAdapter {
     copyCoordinates?: (id: string) => boolean;
     /** 无头序列化矢量图层为 GeoJSON 文本（不触发下载，供 Agent 导出使用） */
     serializeGeoJson?: (id: string) => { text: string; name?: string } | null;
+    /** 无头导出图层为可投递二维引擎的源数据（矢量 → GeoJSON，GeoTIFF → 原始文件） */
+    exportTo2D?: (id: string) =>
+        | { kind: 'geojson'; text: string; name?: string }
+        | { kind: 'file'; file: File; name?: string }
+        | null;
     /** 导出坐标为文件 */
     exportData?: (id: string, format: string) => boolean;
     /** 打开属性表（只读，UI 挂在 CesiumContainer） */
@@ -203,6 +210,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             featureCount?: number;
             nodataValue?: string | null;
             rasterBandCount?: number;
+            canTransferTo2D?: boolean;
         }> = [],
     ): void {
         const now = Date.now();
@@ -249,6 +257,14 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             if (bands !== undefined) record.rasterBandCount = bands;
         }
 
+        // GeoTIFF 原始文件可用性回填：决定 TOC 菜单是否出现「导入到 2D」
+        for (const item of sources) {
+            const record = kept.find((entry) => entry.id === String(item.id));
+            if (!record || record.type !== 'tif') continue;
+            const next = item.canTransferTo2D === true;
+            if (record.canTransferTo2D !== next) record.canTransferTo2D = next;
+        }
+
         const added: CesiumLayerRecord[] = sources
             .filter((item) => !keptIds.has(String(item.id)))
             .map((item) => {
@@ -282,6 +298,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
                         type === 'tif' && Number.isFinite(item.rasterBandCount)
                             ? Number(item.rasterBandCount)
                             : undefined,
+                    canTransferTo2D: type === 'tif' ? item.canTransferTo2D === true : undefined,
                 };
             });
 
@@ -646,6 +663,35 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     }
 
     /**
+     * 无头导出图层为可投递二维引擎的源数据（供 TOC 右键「导入到 2D」/ 拖拽到二维地图使用）。
+     * 矢量类 → GeoJSON 文本；GeoTIFF → 导入时保留的原始 File。
+     */
+    function exportTo2D(id: string):
+        | { ok: true; kind: 'geojson'; text: string; name: string }
+        | { ok: true; kind: 'file'; file: File; name: string }
+        | { ok: false; reason: 'not-found' | 'no-adapter' | 'empty'; type?: string } {
+        const record = getRecord(id);
+        if (!record) return { ok: false, reason: 'not-found' };
+        if (typeof adapter?.exportTo2D !== 'function') return { ok: false, reason: 'no-adapter' };
+        const exported = adapter.exportTo2D(record.id);
+        if (!exported) return { ok: false, reason: 'empty', type: record.type };
+        if (exported.kind === 'geojson') {
+            return {
+                ok: true,
+                kind: 'geojson',
+                text: exported.text,
+                name: exported.name || record.name || record.id,
+            };
+        }
+        return {
+            ok: true,
+            kind: 'file',
+            file: exported.file,
+            name: exported.name || record.name || record.id,
+        };
+    }
+
+    /**
      * 贴合地形。异步：3D Tiles 需要基底采样 + 地形查询。
      * 失败原因由 adapter 负责提示（terrain-off / unsupported / sample-failed）。
      * @returns {Promise<{ok:boolean, reason?:string}>}
@@ -727,6 +773,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         solo,
         copyCoordinates,
         exportGeoJsonText,
+        exportTo2D,
         exportData,
         fitToTerrain,
         fitToTerrainInView,

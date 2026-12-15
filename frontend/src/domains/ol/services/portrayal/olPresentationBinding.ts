@@ -11,7 +11,7 @@ export function olPresentationCapabilities(item: { _labelOnlyOverlay?: boolean; 
         declutter: { support: 'native' }, fillPattern: { support: 'unsupported' }, rules: { support: 'unsupported' }, fields: [] };
     const webgl = !!item.layer?.get?.('_useWebGL');
     const fields = [...new Set((item.features || []).slice(0, 200).flatMap((feature) => Object.keys(feature.properties || {})))]
-        .filter((key) => !key.startsWith('_') && !['geometry', 'style', 'styleParams'].includes(key));
+        .filter((key) => !key.startsWith('_') && !key.startsWith('$') && !key.startsWith('portrayal_') && !['geometry', 'style', 'styleParams'].includes(key));
     return { renderer: webgl ? 'ol-webgl' : 'ol-canvas', symbol: { support: 'native' },
         label: { support: webgl ? 'emulated' : 'native', reason: webgl ? 'Canvas companion label layer' : undefined },
         linePlacement: { support: 'native' }, declutter: { support: 'native' },
@@ -20,7 +20,7 @@ export function olPresentationCapabilities(item: { _labelOnlyOverlay?: boolean; 
 }
 
 /** 绑定图层；apply失败恢复旧文档，预览不向外发出已提交元数据。 */
-export function bindOlPresentation(item: any, exists: () => boolean, apply: (item: any) => void, changed: () => void): void {
+export function bindOlPresentation(item: any, exists: () => boolean, apply: (item: any, options?: { feature?: any }) => void, changed: () => void): void {
     const id = String(item.id);
     bindings.get(id)?.();
     const port: PresentationPort = {
@@ -53,7 +53,7 @@ export function bindOlPresentation(item: any, exists: () => boolean, apply: (ite
         setFeatureState: (featureId, state) => {
             const source = item.layer?.getSource?.();
             const feature = source?.getFeatureById?.(featureId);
-            if (feature) { feature.set('_portrayalState', state); apply(item); }
+            if (feature) { feature.set('_portrayalState', state); apply(item, { feature }); }
         },
         dispose: () => { item._disposePresentationSource?.(); item.labelStyleCache?.clear?.(); },
     };

@@ -54,6 +54,8 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     EXPORT_KMZ: 'export-kmz',
     ZOOM: 'zoom',
     IMPORT_TO_3D: 'import-to-3d',
+    /** 三维图层一键导入到二维引擎（GeoJSON 序列化 / GeoTIFF 原始文件） */
+    IMPORT_TO_2D: 'import-to-2d',
     REMOVE: 'remove',
     RENAME: 'rename',
     OPACITY: 'opacity',

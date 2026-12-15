@@ -140,7 +140,7 @@ function geometryToKml(geometry: any): string | null {
 
 /** 业务属性 ExtendedData（剔除内部键与几何）。 */
 function businessExtendedData(properties: Record<string, unknown> | undefined): string {
-    const entries = Object.entries(properties || {}).filter(([key]) => key !== 'geometry' && !key.startsWith('_') && key !== 'styleUrl' && key !== 'StyleUrl');
+    const entries = Object.entries(properties || {}).filter(([key]) => key !== 'geometry' && !key.startsWith('_') && !key.startsWith('$') && !key.startsWith('portrayal_') && key !== 'styleUrl' && key !== 'StyleUrl');
     if (!entries.length) return '';
     const lines = entries.map(([key, value]) => {
         const text = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');

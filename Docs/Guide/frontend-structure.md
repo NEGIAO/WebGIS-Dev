@@ -71,7 +71,7 @@ frontend/src/
 │       ├── useGoogleOneTapAuth.ts  # Google One Tap 鉴权初始化与 SDK 轮询加载
 │       ├── useHomeEngineSwitch.ts  # HomeView 2D/3D 引擎切换与 Agent 运行时状态适配器
 │       ├── useHomeLayerAndMapRouting.ts  # HomeView 图层操作桥接、底图与地图路由编排
-│       ├── useHomeTocAndAttributeActions.ts  # HomeView TOC 图层、行政区边界与属性表动作分发及访问记录上报
+│       ├── useHomeTocAndAttributeActions.ts  # HomeView TOC 图层、行政区边界与属性表动作分发、访问记录上报及跨引擎 2D↔3D 导入编排
 │       ├── useHomePanels.ts  # HomeView 面板互斥开关与响应式布局交互
 │       ├── useLandingGithubAndVersion.ts  # 落地页 GitHub 开源指标、Star 趋势图降级与 README 版本号拉取/本地缓存
 │       ├── useLazyModules.ts  # CesiumContainer / SidePanel 懒加载 + 重试逻辑（**重试必须复用同一静态字面量 specifier**：带 `?t=${Date.now()}` 的运行时变量 specifier 无法被 Vite 分析，dev 抛 Unknown variable dynamic import、prod 指向不存在路径；瞬态失败判据覆盖 Chromium/Firefox/Safari 三种措辞 + 150ms×n 退避）
@@ -155,7 +155,7 @@ frontend/src/
 │   │   │   │       ├── geotiffLoader.ts  # GeoTIFF 影像加载器
 │   │   │   │       ├── gltfLoader.ts  # GLTF/GLB 三维模型加载器
 │   │   │   │       ├── modelResource.ts  # 实例 Resource 根下载字节进度、取消与相对资源基址保留
-│   │   │   │       ├── kmlLoader.ts  # KML/KMZ 格式加载器
+│   │   │   │       ├── kmlLoader.ts  # KML/KMZ 格式加载器（默认表达显式关闭标注，避免大批量要素逐标签编译）
 │   │   │   │       ├── shpLoader.ts  # Shapefile 格式加载器
 │   │   │   │       ├── tilesetLoader.ts  # 3D Tiles 数据集加载器
 │   │   │   │       │   └── tileset/  # 3D Tiles 加载分层
@@ -170,12 +170,12 @@ frontend/src/
 │   │   │   ├── interaction/
 │   │   │   │   ├── cameraRefreshScheduler.ts  # 相机派生 UI 事件合并、频率限制与清理
 │   │   │   │   ├── useCesiumFrameRate.ts  # FPS 采样
-│   │   │   │   ├── useCesiumSceneFacade.ts  # Cesium 场景外观协调（渲染/图层/视角导出统一门面）
+│   │   │   │   ├── useCesiumSceneFacade.ts  # Cesium 场景外观协调（渲染/图层/视角导出统一门面；文件/TOC 图层拖放与跨引擎导入落点）
 │   │   │   │   ├── useCesiumInteractions.ts  # 交互管理
 │   │   │   │   └── useCesiumRenderMode.ts  # 按需渲染计数器管理器（requestRenderMode，总开关一行可回退）
 │   │   │   ├── layers/
 │   │   │   │   ├── layerUtils.ts  # 图层工具函数/常量
-│   │   │   │   ├── useCesiumLayerAdapter.ts  # Cesium 宿主图层适配器（叠加层/矢量/3D Tiles 与 Agent 对接）
+│   │   │   │   ├── useCesiumLayerAdapter.ts  # Cesium 宿主图层适配器（叠加层/矢量/3D Tiles 与 Agent 对接；exportTo2D 保真 GeoJSON/GeoTIFF 投递二维）
 │   │   │   │   ├── useCesiumBasemapSwitcher.ts  # 底图熔断/降级切换
 │   │   │   │   ├── useCesiumLayers.ts  # 底图/地形/叠加层编排
 │   │   │   │   ├── imageryProviderBuilders.ts  # Cesium 底图/WMS/ArcGIS/XYZ ImageryProvider 与 ViewModel 构建器
@@ -240,8 +240,8 @@ frontend/src/
 │   │   ├── services/
 │   │   │   ├── portrayal/  # Cesium 表达编译、标签布局、项目编解码与模板实景预览
 │   │   │   │   ├── cesiumDrawSnapshot.ts  # 绘制与测量快照导出/恢复
-│   │   │   │   ├── cesiumEntityCompiler.ts  # Entity 表达编译器（派生描边与动态属性保护）
-│   │   │   │   ├── cesiumLabelLayout.ts  # 三维视口标签预算与屏幕避让
+│   │   │   │   ├── cesiumEntityCompiler.ts  # Entity 表达编译器（派生描边、动态属性保护、图层级标注兜底与关闭态零标签省略）
+│   │   │   │   ├── cesiumLabelLayout.ts  # 三维视口标签预算与屏幕避让（关闭/隐藏/超额前置拒绝；排序/静态锚点缓存（动态 position 不入缓存）与视口经纬度快速拒绝）
 │   │   │   │   ├── cesiumLabelStyle.ts  # LabelSpec → Cesium LabelGraphics 编译
 │   │   │   │   ├── cesiumLayerLabel.ts  # 无业务要素的模型/影像/在线服务单锚点标签，空间锚点与 owner 生命周期联动
 │   │   │   │   ├── cesiumMaterialPool.ts  # 静态材质模板有界池与独立克隆（避免透明度互相污染）
@@ -413,7 +413,7 @@ frontend/src/
 │   │   │   └── useDrawMeasureStore.ts  # 3D 绘制/测量面板↔引擎共享状态（measureOptions/style/activeType/drawing/lastResult/records；只存可序列化数据，禁止 Cartesian3/Entity 入店）
 │   │   ├── utils/
 │   │   │   ├── browserIo.ts  # 浏览器侧文本剪贴与文件落盘（copyTextToClipboard 含非安全上下文 textarea 兜底 / downloadTextFile / sanitizeFileName；绘制面板与 TOC 坐标导出共用）
-│   │   │   ├── cesiumLayerSerialization.ts  # billboard 点、多层内洞/岛保真导出； Cesium 实体 → 坐标序列化（TS：LayerShape/SerializeMeta/SerializedExport/PropertyTable；point/polyline/polygon/rectangle 反解，动态属性按当前时刻取值；输出 GeoJSON FeatureCollection / CSV / TXT / KML 2.2，并提取属性表数据供 TOC「复制坐标」「导出坐标」「属性表」使用）
+│   │   │   ├── cesiumLayerSerialization.ts  # billboard 点、多层内洞/岛保真导出； Cesium 实体 → 坐标序列化（TS：LayerShape/SerializeMeta/SerializeOptions/SerializedExport/PropertyTable；point/polyline/polygon/rectangle 反解，动态属性按当前时刻取值；输出 GeoJSON FeatureCollection / CSV / TXT / KML 2.2；跨引擎可保留来源 Feature id 并剔除导出元信息，并提取属性表数据供 TOC「复制坐标」「导出坐标」「属性表」使用）
 │   │   │   ├── drawGeometry.ts  # 绘制/测量纯几何（面积/周长/矩形跨度/圆环/方位角/重心/地面距离；零 Cesium 依赖，便于 tsc 与单测）
 │   │   │   └── echartsFxRuntime.ts  # Cesium 图表运行时
 │   │   └── vendors/
@@ -608,6 +608,8 @@ frontend/src/
 │   │   │   ├── CesiumExtentPicker.ts  # 3D 框选实例层（椭球拾取/预览实体/相机旋转守卫）
 │   │   │   ├── ExtentPicker.vue  # 地图范围框选（自包含 DragBox）
 │   │   │   ├── ExtentPicker.ts  # 地图范围框选实例层（DragBox 交互与范围事件派发）
+│   │   │   ├── GisDropOverlay.vue  # 双引擎统一拖拽投放覆盖层（HUD Sci-Fi 风格，OL/Cesium 共用）
+│   │   │   ├── GisDropOverlay.ts  # 拖拽覆盖层实例层（title/tag/hint 文案入参）
 │   │   │   └── Magic/
 │   │   │       ├── useDelaunay.ts
 │   │   │       ├── useFluid.ts
@@ -641,9 +643,11 @@ frontend/src/
 │   │   │   ├── yieldUi.ts  # 主线程让步、双 rAF 与隐藏页定时兜底；外部导入遮罩由 pipeline 自动驱动
 │   │   │   ├── deferredGisAssets.ts  # 延迟 GIS 资源
 │   │   │   ├── deferredGisWarmupLauncher.ts  # GIS 预热启动
+│   │   │   ├── fetchFileWithProgress.ts  # 跨引擎转换前远程文件下载：统一 loading 遮罩 + 字节进度 + 可取消
 │   │   │   ├── gisUploadPayload.ts  # GIS 载荷构建函数 SSOT（createUploadPayloadsFromFiles/Folder/Entries）
 │   │   │   ├── importIntake.ts  # 外部导入公共入口：活动场景路由与延迟获取纳入同一任务
 │   │   │   ├── jsonReader.ts  # 大 JSON 在临时 Worker 内读取/解析，取消即终止、已解析对象保持身份
+│   │   │   ├── progressFormat.ts  # 导入任务与统一 loading 遮罩共用的进度/字节格式化纯函数
 │   │   │   ├── useImportActivity.ts  # 全局居中 HUD/TOC 活动投影、阶段真实进度、活跃优先与取消
 │   │   │   ├── pipeline/  # 双引擎导入生命周期协议，不持有 SDK 对象或第二份图层元数据
 │   │   │   │   ├── types.ts  # 请求/结果/逐项上下文、提交回执、反馈与定址输入契约
@@ -663,7 +667,7 @@ frontend/src/
 │   │   │   ├── shpPacketBuilder.ts  # SHP 包构建
 │   │   │   ├── textDecoder.ts  # 文本解码
 │   │   │   ├── tifUtils.ts  # TIF 工具
-│   │   │   ├── useGisDropZone.ts  # 通用 GIS 文件拖拽导入 composable（isDragging + 四事件处理器）
+│   │   │   ├── useGisDropZone.ts  # 通用 GIS 文件拖拽导入 composable（isDragging/dragKind + 四事件处理器；支持 TOC 图层跨引擎拖拽落点）
 │   │   │   ├── useGisLoader.ts
 │   │   │   ├── useKmzLoader.ts
 │   │   │   ├── useSharedResourceLoader.ts
@@ -713,7 +717,7 @@ frontend/src/
 │   │   │   │   ├── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 天地图分层多选 + 入库/下载）
 │   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/合规确认/范围表单/入库）
 │   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：导出 PNG → 外部编辑 → 回注 GeoTIFF 三段式向导
-│   │   │   │   └── GeorefStudio.ts  # 坐标往返实例层（框选/底图预设/estimate/export/restore 编排）
+│   │   │   │   └── GeorefStudio.ts  # 坐标往返实例层（框选/底图预设/estimate/export/restore 编排；上传/下载字节进度与独立超时）
 │   │   │   ├── utils/
 │   │   │   │   ├── basemapTemplate.ts  # 通用底图模板解析（下载面板与坐标往返面板共用）
 │   │   │   │   ├── georefAspectRatio.ts  # 坐标往返导出框选宽高比预设与 EPSG:3857 几何换算纯函数
@@ -736,6 +740,7 @@ frontend/src/
 │   │   │   ├── geometryMetrics.ts         # 几何量算纯函数（球面面积/周长/Haversine 长度/顶点数 + 属性字段名常量）
 │   │   │   └── layerGeometryMetrics.ts    # 整层几何量算（重建要素数组 + 汇总摘要，满足 revision 契约）
 │   │   ├── layer-tree/
+│   │   │   ├── dragPayload.ts  # TOC 图层跨容器拖拽内存载荷（dragover 不可读 dataTransfer 的补偿）
 │   │   │   ├── factory.ts  # 标准节点工厂
 │   │   │   ├── index.ts  # 路由与守卫
 │   │   │   ├── protocol.ts  # 图层树协议常量
@@ -835,7 +840,7 @@ frontend/src/
 │   │   │   ├── layout.ts  # 跨引擎屏幕标签碰撞布局辅助
 │   │   │   ├── presets.ts  # 角色预设与语义虚线映射
 │   │   │   ├── project.ts  # 跨引擎表达项目快照编解码注册表
-│   │   │   ├── resolve.ts  # 来源/预设/规则/覆盖与临时状态解析器
+│   │   │   ├── resolve.ts  # 来源/预设/规则/覆盖与临时状态解析器（含图层级标注属性判据与图层名兜底开关；自动标注排除 _/$/portrayal_* 内部字段）
 │   │   │   ├── service.ts  # PresentationService 端口注册与串行更新事务
 │   │   │   ├── showcasePort.ts  # 双引擎模板实景预览端口注册表与 3×3 WGS-84 样板生成器
 │   │   │   ├── symbolForge.ts  # DPR=2 Canvas 2D 高清点符号工坊（圆点/水滴针/菱形/徽标，LRU 缓存）
@@ -1010,7 +1015,7 @@ frontend/src/
 │       ├── composables/
 │       │   ├── useMapBasemapPipeline.ts  # OL 底图 URL 映射、状态管理、Token 池轮转、熔断回退与卷帘装配管线
 │       │   ├── useMapBootstrap.ts  # OL Map 初始化、视图 URL 恢复与销毁生命周期
-│       │   ├── useMapContainerActions.ts  # OL 地图容器动作派发（底图、图层、定位、导出）
+│       │   ├── useMapContainerActions.ts  # OL 地图容器动作派发（底图、图层、定位、导出；exportUserLayerFor3D 跨引擎源数据快照）
 │       │   ├── useMapDrawingActions.ts  # OL 绘制/测量工具切换与几何结果回调
 │       │   ├── useMapEventHandlers.ts
 │       │   ├── useMapInteractionPickers.ts
@@ -1040,7 +1045,7 @@ frontend/src/
 │       │   │   └── rasterSamplers.ts  # 栅格采样/投影换算/geotiff 源与 Worker 池缓存
 │       │   └── vector/
 │       │       ├── cooperativeGeoJson.ts  # 每 256 要素转换/让步，保留投影、属性与顺序并检查取消
-│       │       ├── kmlStyleAdapter.ts  # 原生 KML 样式基线与中立来源 sidecar 桥接
+│       │       ├── kmlStyleAdapter.ts  # 原生 KML 样式基线与中立来源 sidecar 桥接（≥1000 要素走原生样式惰性来源路径）
 │       │       ├── kmlTextHelpers.ts  # KML 命名空间归一/绘制顺序/要素解析
 │       │       └── vectorImportPipeline.ts  # 矢量单文件解析入库 + dispatch 逐包入库
 │       ├── drawing/
@@ -1064,12 +1069,12 @@ frontend/src/
 │       │   ├── composables/
 │       │   │   ├── useBasemapCatalog.ts  # 底图目录与历史影像
 │       │   │   ├── usePlaceSearch.ts  # 地名联想搜索（防抖 + 请求中断 + 下拉高亮）
-│       │   │   ├── useCreateManagedVectorLayer.ts
+│       │   │   ├── useCreateManagedVectorLayer.ts  # 托管矢量图层装配（几何+标注双层；≥1000 要素且样式可等价表达时走 WebGL GPU 通道；KML/KMZ 默认关闭标注）
 │       │   │   ├── useDeferredUserLayerApis.ts
 │       │   │   ├── useLayerControlHandlers.ts
 │       │   │   ├── useLayerCustomWmsAndSearch.ts  # 自定义 WMS/WMTS/XYZ 图源加载、能力探测与地点检索转发
 │       │   │   ├── useLayerCrsRedeclare.ts  # 图层「重设源坐标系」：按快照原始数值重新投影并替换要素（与 toggleLayerCRS 的 GCJ-02 偏移换算职责分离）
-│       │   │   ├── useManagedLayerRegistry.ts
+│       │   │   ├── useManagedLayerRegistry.ts  # 托管图层注册、查询源与要素查询（过滤 _/$/portrayal_* 内部属性）
 │       │   │   ├── useTileHDRendering.ts
 │       │   │   ├── useUserLayerActions.ts
 │       │   │   └── useUserLayerApiFacade.ts
@@ -1077,9 +1082,9 @@ frontend/src/
 │       │   │   ├── useLayerGeometryMeasure.ts  # 几何量算适配器（OL 投影→WGS-84，复用 common 算法）
 │       │   │   ├── useManagedFeatureHighlight.ts
 │       │   │   ├── useManagedFeatureOperations.ts
-│       │   │   └── useManagedFeatureSerialization.ts
+│       │   │   └── useManagedFeatureSerialization.ts  # 要素快照序列化（剔除 _/$/portrayal_* 内部属性，markRaw 隔离响应式）
 │       │   └── style/
-│       │       ├── useManagedLayerStyle.ts
+│       │       ├── useManagedLayerStyle.ts  # 托管图层表达漏斗（Canvas/WebGL 双通道；非 replace 且无 sourceStyles 时原生样式转 GPU 属性、指纹跳过无关全量重算、单要素状态刷新；标注整层判据与视口预算（有规则/要素覆盖时不粗筛））
 │       ├── routing/
 │       │   ├── components/
 │       │   │   ├── RoutePlannerPanel.vue  # 路线规划统一面板（mode=bus/drive 双触发模式，含策略选择/调试信息/结果渲染）
@@ -1104,8 +1109,8 @@ frontend/src/
 │       │   ├── portrayal/  # OpenLayers 表达编译、托管图层绑定、项目编解码与模板实景预览
 │       │   │   ├── olDistrictStyle.ts  # 行政区缓存样式与缩放分桶（统一配方与短色值解析）
 │       │   │   ├── olLayerLabelOverlay.ts  # 栅格/在线源图层名伴随矢量层，与 owner 范围/显隐/透明度/移除联动
-│       │   │   ├── olPresentationBinding.ts  # OL 托管图层绑定统一表达端口
-│       │   │   ├── olPresentationCompiler.ts  # 中立符号/文本 → OL Canvas Style / WebGL FlatStyle 编译
+│       │   │   ├── olPresentationBinding.ts  # OL 托管图层绑定统一表达端口（能力字段过滤 _/$/portrayal_* 内部属性）
+│       │   │   ├── olPresentationCompiler.ts  # 中立符号/文本 → OL Canvas Style / WebGL FlatStyle 编译（nativeOlStylesToSymbol 原生样式转 GPU 字段，GLSL 安全属性名）
 │       │   │   ├── olPresentationProject.ts  # OL 项目几何与表达快照编解码
 │       │   │   └── olTemplateShowcase.ts  # OpenLayers 10 9+4 制图模板实景渲染与 TOC 注册
 │       │   ├── DistrictManager.ts  # 行政区划管理器
@@ -1119,7 +1124,7 @@ frontend/src/
 │       │   ├── useStartupUrlRestoreGuard.ts  # URL 状态恢复守卫
 │       │   └── useStartupViewResolver.ts  # 视图状态解析
 │       ├── stores/
-│       │   ├── useFeatureStyleStore.ts  # 要素高亮样式
+│       │   ├── useFeatureStyleStore.ts  # 要素高亮样式（原始样式 Map shallowRef 避免批量 Style 深度代理）
 │       │   ├── useLayerStore.ts  # 图层状态
 │       │   ├── useOlMeasureStore.ts  # 2D 测量结果（Agent get_measure_result 数据源）
 │       │   ├── useSwipeConfigStore.ts  # 卷帘配置
@@ -1199,7 +1204,7 @@ frontend/src/
 
 `styleEditableTargets.test.ts` 另含双引擎枚举回归：`useLayerStore.styleEngine` / `setStyleEngine` 按当前视图（`is3DMode`←URL `view=`）过滤 `editableLayers`（2D 只列 2D、3D 只列 `cesium:` 前缀），并验证切换引擎时清理跨引擎残留的编辑目标与活动层。
 
-`frontend/tests/portrayal/`：`corePresentation.test.ts`（覆盖/规则/安全/图例）、`servicePresentation.test.ts`（事务/代次/预览/能力）、`olPresentation.test.ts`（真实OL编译/状态/属性缓存）、`cesiumPresentation.test.ts`（真实Entity动态来源/描边/高程/材质隔离）、`cesiumRegistry.test.ts`（测量所有权/稳定ID/完整项目CZML）、`projectAndEditor.test.ts`（几何/注记/稀疏表单）、`crossEngineAndAsyncEditor.test.ts`（跨引擎/异步切层/mixed）、`agentPresentation.test.ts`（AI命令全链）、`kmlPresentation.test.ts`（来源保真）、`kmlStyledExport.test.ts`（带样式导出/颜色AABBGGRR/sidecar无损往返/样式去重/Node降级）、`renderingRegressions.test.ts`（ENU/贴地/缓存/native动态）、`symbolTemplates.test.ts`（独立模板任务）、`defaultLabelsOff.test.ts`（新建图层标注默认关闭：模板不泄漏enabled/随机缺省关闭/显式开启与导入保持）、`performance.bench.ts`（固定1k/10k CPU基准，独立bench运行）。
+`frontend/tests/portrayal/`：`corePresentation.test.ts`（覆盖/规则/安全/图例）、`servicePresentation.test.ts`（事务/代次/预览/能力）、`olPresentation.test.ts`（真实OL编译/状态/属性缓存）、`cesiumPresentation.test.ts`（真实Entity动态来源/描边/高程/材质隔离）、`cesiumRegistry.test.ts`（测量所有权/稳定ID/完整项目CZML）、`projectAndEditor.test.ts`（几何/注记/稀疏表单）、`crossEngineAndAsyncEditor.test.ts`（跨引擎/异步切层/mixed）、`agentPresentation.test.ts`（AI命令全链）、`kmlPresentation.test.ts`（来源保真）、`kmlStyledExport.test.ts`（带样式导出/颜色AABBGGRR/sidecar无损往返/样式去重/Node降级）、`renderingRegressions.test.ts`（ENU/贴地/缓存/native动态）、`symbolTemplates.test.ts`（独立模板任务）、`defaultLabelsOff.test.ts`（新建图层标注默认关闭：模板不泄漏enabled/随机缺省关闭/显式开启与导入保持）、`labelTextFallback.test.ts`（属性标注优先级、图层级可标注属性判据与兜底开关）、`olLayerNameLabels.test.ts`（OL 混合图层不误兜底/整层无标注属性回退/KML 关闭态早退/绘制与影像服务重命名联动）、`cesiumLayerNameLabels.test.ts`（Cesium 混合图层无值要素不生成标签/整层无属性兜底/关闭态零标签实体与重建/单锚点重命名联动）、`performance.bench.ts`（固定1k/10k CPU基准，独立bench运行）。
 
 Cesium 帧调度回归：`frontend/tests/cesium/renderGovernance.test.ts`（连续渲染租约按 Viewer 捕获且幂等释放、相机刷新合并/移动结束立即刷新、隐藏时暂停、动态标签才订阅时钟并随 owner/active 生命周期解绑）；`navigationRenderSubscriptions.test.ts` 覆盖内嵌罗盘/比例尺 postRender listener 在 destroy 后移除。
 
@@ -1220,3 +1225,5 @@ V3.7.36 Cesium 贴地与体积云回归：`frontend/tests/cesium/tilesetTerrainC
 落地页版本基线：`frontend/tests/config/appVersion.test.ts`（`config/appVersion.ts` 必须逐字等于构建期 `__APP_VERSION__`，杜绝第二份手写版本号；旧版本、同版本与非法候选均不得覆盖本地基线，只有更新的远端/Worker/缓存版本才被采用）。
 
 大数据导入回归：`frontend/tests/data-import/importProgress.test.ts`（阶段进度、流式取消、队列/输入锁与期限、批次真实计数）；`importActivity.test.ts`（遮罩/首屏生命周期隔离、未知进度与活跃任务保留）；`jsonReader.test.ts`（大 Blob Worker、终止与迟到回调）；`gisResourceBudget.test.ts`（逐项消费、取消及归档资源补偿）；`frontend/tests/ol/largeImportWork.test.ts`（分批要素与有界统计）；`nonGeorefRasterPreview.test.ts`（原范围、原始像元查询与多光谱显示波段）；`frontend/tests/cesium/largeImportResources.test.ts`（真实 Resource 克隆/派生、GLB 元数据切片及栅格预算）。
+
+V3.7.37 标注/性能/跨引擎回归：`frontend/tests/georef/georefRestoreTimeout.test.ts`（坐标回注使用独立上传超时与上传/下载字节进度）；`frontend/tests/layer-tree/crossEngineImportMenu.test.ts`（TOC 导入到 2D/3D 能力菜单与事件、图层拖拽落点过滤、统一 loading 进度明细与 owner 隔离）；`frontend/tests/cesium/exportLayerGeoJson.test.ts`（跨引擎 GeoJSON 保留来源 Feature id 并剔除导出元信息，默认导出保持兼容）；`frontend/tests/portrayal/labelTextFallback.test.ts`（`portrayal_*` 内部属性不参与标注与图层名兜底）；`frontend/tests/portrayal/olPresentation.test.ts`（replace 策略不走原生 WebGL 快速路径、要素 `maxLabels` 覆盖不被图层预算粗筛误拒、WebGL 属性刷新与内部属性裁剪）。
