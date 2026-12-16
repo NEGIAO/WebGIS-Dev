@@ -71,9 +71,17 @@ export function createVectorGroundStrategy(): GroundStrategy {
             const entities = dataSource?.entities?.values;
             if (!Array.isArray(entities)) return groundFail(GROUND_REASON.NO_HANDLE);
             let clamped = 0;
+            let dynamic = 0;
             for (let start = 0; start < entities.length; start += ENTITY_BATCH_SIZE) {
                 if (!isCurrent(dataSource, ctx.viewer, provider, generation)) return groundFail(GROUND_REASON.STALE);
                 for (const entity of entities.slice(start, start + ENTITY_BATCH_SIZE)) {
+                    // 时间动态实体不参与贴地（贴地会拍平动画语义高度），单独计数供导入降级判定排除
+                    if (entity?.position?.isConstant === false
+                        || entity?.polyline?.positions?.isConstant === false
+                        || entity?.polygon?.hierarchy?.isConstant === false) {
+                        dynamic += 1;
+                        continue;
+                    }
                     try {
                         const forced = forceEntityClampToGround(entity, ctx.Cesium);
                         const clampedEntity = clampEntityToGround(ctx.Cesium, entity);
@@ -85,7 +93,7 @@ export function createVectorGroundStrategy(): GroundStrategy {
             }
             if (!isCurrent(dataSource, ctx.viewer, provider, generation)) return groundFail(GROUND_REASON.STALE);
             ctx.viewer?.scene?.requestRender?.();
-            return groundOk({ clamped, total: entities.length, terrainEnabled: true });
+            return groundOk({ clamped, total: entities.length, dynamic, terrainEnabled: true });
         },
 
         async reset(ctx: GroundCtx): Promise<GroundResult> {

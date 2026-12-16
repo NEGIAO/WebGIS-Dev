@@ -98,6 +98,7 @@ export default {
     terrainFitSourceRelief: 'Source bases differ from terrain by about {span} m. Current elevation was retained. Rebuild elevations per building or independent unit in the source; a global shift cannot fit each building.',
     terrainFitInsufficientSamples: 'Not enough valid terrain samples. Current elevation was retained. Wait for terrain to load or widen the view and retry.',
     terrainFitOffsetOutOfRange: 'Estimated offset exceeds the supported range. Current elevation was retained. Check source coordinates and vertical datum.',
+    terrainFitGeoreferenced: 'This layer was produced by georef restore and is anchored to the exported longitude/latitude/height, so terrain auto-fitting is skipped (use the height slider to adjust manually)',
     terrainFitNoView: 'The view does not cover usable ground. Aim at the data and retry.',
     terrainResetDone: '{name} restored to its original elevation',
     terrainResetFailed: 'Failed to restore the original elevation',

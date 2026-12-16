@@ -500,11 +500,18 @@ app.add_middleware(
     # - X-Georef-Alpha-Preserved：透明底 PNG 是否已按 RGBA 写回（V3.7.29），
     #   读不到则「透明背景已保留」提示不出现，用户无法判断白底是回注丢的还是渲染丢的；
     # - Retry-After：429 节流的建议等待秒数（额度/坐标往返节流）。
+    # - V3.7.38 矢量/3D 回注统计头：不暴露则前端读 null，摘要区永远空白。
     expose_headers=[
         "Content-Disposition",
         "X-Georef-Aspect-Warning",
         "X-Georef-Downscaled-Warning",
         "X-Georef-Alpha-Preserved",
+        "X-Georef-Feature-Count",
+        "X-Georef-Repaired-Features",
+        "X-Georef-Out-Of-Bounds",
+        "X-Georef-3D-Scale-Mode",
+        "X-Georef-3D-Ground-Size",
+        "X-Georef-3D-Auto-Scale",
         "Retry-After",
     ],
 )

@@ -4,7 +4,7 @@ import { effectScope, nextTick } from 'vue';
 import { loadGeoJSON } from '../../src/domains/cesium/composables/dataImport/loaders/geojsonLoader';
 import { useCesiumDataImport } from '../../src/domains/cesium/composables/dataImport/useCesiumDataImport';
 import { createVectorGroundStrategy } from '../../src/domains/cesium/composables/terrain/strategies/vectorGroundStrategy';
-import { reapplyAllOnTerrainChange } from '../../src/domains/cesium/composables/terrain/groundPlacementService';
+import { applyOnImport, reapplyAllOnTerrainChange } from '../../src/domains/cesium/composables/terrain/groundPlacementService';
 import { clearPendingGroundFits, pendingGroundFitCount } from '../../src/domains/cesium/composables/terrain/terrainReadiness';
 import { clampEntityToGround } from '../../src/domains/cesium/composables/terrain/terrainClampService';
 import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../src/domains/cesium/composables/terrain/groundPlacementCapabilities';
@@ -376,5 +376,25 @@ describe('terrain ground placement', () => {
         const untouched = { modelMatrix: C.Matrix4.clone(original) };
         await createTilesetGroundStrategy().reset({ record: { entity: untouched }, viewer, Cesium: namespace });
         expect(untouched.modelMatrix).toEqual(original);
+    });
+
+    it('keeps georeferenced 3D Tiles untouched by import fitting and terrain switches', async () => {
+        const tileset = { modelMatrix: C.Matrix4.fromTranslation(new C.Cartesian3(20, 30, 40)),
+            boundingSphere: new C.BoundingSphere(C.Cartesian3.fromDegrees(110.05, 30.05, 16), 800) };
+        const original = C.Matrix4.clone(tileset.modelMatrix);
+        const record = { id: 'tileset_georef', type: '3dtiles', entity: tileset, georeferenced: true,
+            terrainFitSamples: [], tilesetGeo: { bottomH: 16, initialBaseHeight: 16 }, currentBaseHeight: 16 };
+        const viewer = { terrainProvider: { availability: {} }, scene: { requestRender: vi.fn() } };
+        const namespace = { ...C, sampleTerrainMostDetailed: vi.fn(async () => [C.Cartographic.fromDegrees(110.05, 30.05, 480)]) };
+        const onApplied = vi.fn();
+
+        expect(await applyOnImport({ record, viewer, Cesium: namespace })).toMatchObject({ ok: false, reason: 'georeferenced' });
+        expect(pendingGroundFitCount()).toBe(0);
+        const summary = await reapplyAllOnTerrainChange({ records: [record], viewer, Cesium: namespace, onApplied });
+        expect(summary).toMatchObject({ fitted: 0, failed: 0 });
+        expect(onApplied).not.toHaveBeenCalled();
+        expect(namespace.sampleTerrainMostDetailed).not.toHaveBeenCalled();
+        expect(tileset.modelMatrix).toEqual(original);
+        expect(record.currentBaseHeight).toBe(16);
     });
 });

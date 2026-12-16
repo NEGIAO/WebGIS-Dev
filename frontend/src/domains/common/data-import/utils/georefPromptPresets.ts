@@ -19,7 +19,7 @@
  * `georef.promptPresetHint` 三处补齐同名键即可，组件层无需改动。
  */
 import type { Component } from 'vue';
-import { Brush, Building, Droplets, Mountain, Palette, Route, Sparkles, TreePine } from '@lucide/vue';
+import { Box, Brush, Building, Droplets, Mountain, Palette, Route, Sparkles, TreePine } from '@lucide/vue';
 
 export type GeorefPromptPresetId =
     | 'superResolution'
@@ -29,7 +29,9 @@ export type GeorefPromptPresetId =
     | 'vegetationExtract'
     | 'landCoverClassify'
     | 'styleTransfer'
-    | 'terrainRelief';
+    | 'terrainRelief'
+    | 'vectorGeojson'
+    | 'model3dBlender';
 
 export interface GeorefPromptPreset {
     id: GeorefPromptPresetId;
@@ -102,6 +104,20 @@ export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
         hintKey: 'georef.promptPresetHint.terrainRelief',
         taskKey: 'georef.promptTask.terrainRelief',
         icon: Mountain,
+    },
+    {
+        id: 'vectorGeojson',
+        labelKey: 'georef.promptPreset.vectorGeojson',
+        hintKey: 'georef.promptPresetHint.vectorGeojson',
+        taskKey: 'georef.promptTask.vectorGeojson',
+        icon: Route,
+    },
+    {
+        id: 'model3dBlender',
+        labelKey: 'georef.promptPreset.model3dBlender',
+        hintKey: 'georef.promptPresetHint.model3dBlender',
+        taskKey: 'georef.promptTask.model3dBlender',
+        icon: Box,
     },
 ] as const;
 

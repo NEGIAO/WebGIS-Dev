@@ -18,6 +18,11 @@ import {
 	useTdtBuildingFetch,
 } from '../useTdtBuildingFetch';
 import { estimateTxbTiles, TXB_DEFAULT_ZOOM, TXB_ZOOM_OPTIONS, useTencentBuildingFetch } from '../useTencentBuildingFetch';
+import {
+	ALL_AMAP_VECTOR_LAYERS,
+	AMAP_VECTOR_LAYER_META,
+	amapVectorLayerOptions,
+} from '../parsers/amapVectorLayers';
 import { ALL_TDT_VECTOR_LAYERS, TDT_VECTOR_LAYER_META, tdtVectorLayerOptions } from '../parsers/tdtVectorLayers';
 import { importIntoActiveScene } from '../importIntake';
 
@@ -107,9 +112,13 @@ export class Instance {
 
 	public isAmap = computed(() => this.source.value === 'amap');
 	public isTianditu = computed(() => this.source.value === 'tianditu');
+	/** 矢量全量源：高德/天地图共用「矢量图层多选 + 分层结果/入库/下载」链路，腾讯仅建筑单层 */
+	public isVectorSource = computed(() => this.isAmap.value || this.isTianditu.value);
 
 	/** 当前源实例 */
 	private cur = computed(() => (this.isAmap.value ? this.amb : this.isTianditu.value ? this.tdb : this.txb));
+	/** 当前矢量源实例（天地图/高德都支持全量分层） */
+	private vectorCur = computed(() => (this.isAmap.value ? this.amb : this.tdb));
 
 	/** 桥接：在 getter 内取内层 .value（computed 不拍平返回的 ref，不能直接透传） */
 	public status = computed(() => this.cur.value.status.value);
@@ -119,17 +128,30 @@ export class Instance {
 	public result = computed(() => this.cur.value.result.value);
 	public fileName = computed(() => this.cur.value.fileName.value);
 
-	/** 天地图多选选项（码 + 中文含义） */
-	public vectorLayerOptions = computed(() => tdtVectorLayerOptions().filter((o: any) => o.value !== 'all'));
+	/** 矢量图层多选选项（码 + 中文含义，按当前矢量源切换） */
+	public vectorLayerOptions = computed(() =>
+		(this.isAmap.value ? amapVectorLayerOptions() : tdtVectorLayerOptions()).filter((o: any) => o.value !== 'all')
+	);
+	/** 当前矢量源的全部可选层码（用于全选/全不选与选中计数） */
+	public allVectorLayerCodes = computed<string[]>(() =>
+		this.isAmap.value ? [...ALL_AMAP_VECTOR_LAYERS] : [...ALL_TDT_VECTOR_LAYERS]
+	);
 	/** 选中层码数组（模板直接消费，避免嵌套 ref 不解包） */
-	public selectedLayerList = computed(() => this.tdb.selectedLayers.value || []);
+	public selectedLayerList = computed(() => this.vectorCur.value.selectedLayers.value || []);
 	public allVectorLayersChecked = computed(
-		() => this.tdb.selectedLayers.value.length === ALL_TDT_VECTOR_LAYERS.length
+		() => this.selectedLayerList.value.length === this.allVectorLayerCodes.value.length
 	);
 	/** 全量结果判定（result 带 vector 标记才走分层展示/入库） */
-	public isTiandituVectorResult = computed(() => this.isTianditu.value && !!this.result.value?.vector);
+	public isVectorResult = computed(() => this.isVectorSource.value && !!this.result.value?.vector);
 	public vectorLayerCount = computed(() =>
 		this.result.value?.layerStats ? Object.keys(this.result.value.layerStats).length : 0
+	);
+	/** 矢量图层区标题/空选集提示（高德与天地图默认层不同，文案分源） */
+	public vectorLayersTitle = computed(() =>
+		this.isAmap.value ? this.t('shell.buildings.amapVectorLayers') : this.t('shell.buildings.vectorLayers')
+	);
+	public vectorLayersEmptyText = computed(() =>
+		this.isAmap.value ? this.t('shell.buildings.amapVectorLayersEmpty') : this.t('shell.buildings.vectorLayersEmpty')
 	);
 
 	// ── 桥接当前源的方法（模板与逻辑写法与单源一致） ──
@@ -137,8 +159,10 @@ export class Instance {
 	public buildImportFile = (...args: any[]) => (this.cur.value.buildImportFile as any)(...args);
 	public startFetch = (...args: any[]) => (this.cur.value.startFetch as any)(...args);
 	public downloadResult = (...args: any[]) => {
-		// 天地图全量走分层下载，其余走单文件下载
-		if (this.isTianditu.value && this.tdb.vectorResult.value) return (this.tdb.downloadVectorResult as any)(...args);
+		// 高德/天地图全量走分层下载，其余走单文件下载
+		if (this.isVectorSource.value && this.vectorCur.value.vectorResult.value) {
+			return (this.vectorCur.value.downloadVectorResult as any)(...args);
+		}
 		return (this.cur.value.downloadResult as any)(...args);
 	};
 
@@ -159,7 +183,7 @@ export class Instance {
 		const bbox = this.parsedBbox();
 		if (!bbox) return null;
 		try {
-			if (this.isAmap.value) return estimateAmapTiles(bbox, this.zoom.value);
+			if (this.isAmap.value) return estimateAmapTiles(bbox, this.zoom.value, this.selectedLayerList.value);
 			if (this.isTianditu.value) return estimateTdtVectorTiles(bbox, this.zoom.value);
 			return estimateTxbTiles(bbox, this.zoom.value);
 		} catch {
@@ -171,7 +195,7 @@ export class Instance {
 		() =>
 			!!this.parsedBbox() &&
 			!this.isFetching.value &&
-			(!this.isTianditu.value || this.selectedLayerList.value.length > 0)
+			(!this.isVectorSource.value || this.selectedLayerList.value.length > 0)
 	);
 
 	public progressPercent = computed(() => {
@@ -217,25 +241,32 @@ export class Instance {
 
 	//#endregion
 
-	//#region 天地图图层多选
+	//#region 矢量图层多选（天地图 / 高德）
 
 	public toggleVectorLayer = (code: string) => {
 		// 允许清空到 0 层（抓取按钮禁用 + 提示，不再静默回退全量）
-		const set = new Set(this.tdb.selectedLayers.value);
+		const cur = this.vectorCur.value;
+		const set = new Set(cur.selectedLayers.value);
 		if (set.has(code)) set.delete(code);
 		else set.add(code);
-		this.tdb.selectedLayers.value = ALL_TDT_VECTOR_LAYERS.filter((c: string) => set.has(c));
+		cur.selectedLayers.value = this.allVectorLayerCodes.value.filter((c: string) => set.has(c));
 	};
 
 	/** 全选 ⇄ 全不选 */
 	public toggleAllVectorLayers = () => {
-		this.tdb.selectedLayers.value = this.allVectorLayersChecked.value ? [] : ALL_TDT_VECTOR_LAYERS.slice();
+		this.vectorCur.value.selectedLayers.value = this.allVectorLayersChecked.value
+			? []
+			: [...this.allVectorLayerCodes.value];
 	};
 
-	public vectorLayerLabel = (code: string | number) => (TDT_VECTOR_LAYER_META as any)[code]?.label || String(code);
+	public vectorLayerLabel = (code: string | number) => {
+		const key = String(code);
+		const meta = this.isAmap.value ? AMAP_VECTOR_LAYER_META : TDT_VECTOR_LAYER_META;
+		return (meta as any)[key]?.label || key;
+	};
 
 	public layerFeatureCount = (code: string | number) =>
-		this.tdb.vectorResult.value?.layers?.[code as string]?.features?.length || 0;
+		this.vectorCur.value.vectorResult.value?.layers?.[String(code)]?.features?.length || 0;
 
 	//#endregion
 
@@ -335,24 +366,27 @@ export class Instance {
 			return;
 		}
 
-		// 天地图走全量分层抓取（多选层码），腾讯/高德走各自单源抓取
-		if (this.isTianditu.value) {
-			const out = await this.tdb.startVectorFetch(bbox, this.zoom.value, credential, this.tdb.selectedLayers.value);
+		// 高德/天地图走全量分层抓取（多选层码），腾讯走建筑单层抓取
+		if (this.isVectorSource.value) {
+			const out = await this.vectorCur.value.startVectorFetch(
+				bbox,
+				this.zoom.value,
+				credential,
+				this.selectedLayerList.value,
+			);
 			if (!out) return;
-			const files = this.tdb.buildVectorImportFiles();
+			const files = this.vectorCur.value.buildVectorImportFiles();
 			if (!files.length) {
 				this.message.warning(this.t('shell.buildings.empty'));
 				return;
 			}
-            await importIntoActiveScene({ resources: files, name: this.fileName.value, origin: 'building' },
-                this.activeEngine === 'cesium' ? 'cesium' : 'ol');
+			await importIntoActiveScene({ resources: files, name: this.fileName.value, origin: 'building' },
+				this.activeEngine === 'cesium' ? 'cesium' : 'ol');
 			return;
 		}
 
-		// 高德可带临时 key，留空由 composable 回落到管理端 L2；腾讯白模当前无需凭证，不传第三参
-		const fc = this.isAmap.value
-			? await this.amb.startFetch(bbox, this.zoom.value, credential)
-			: await this.txb.startFetch(bbox, this.zoom.value);
+		// 腾讯白模当前无需凭证，不传第三参
+		const fc = await this.txb.startFetch(bbox, this.zoom.value);
 		if (!fc) return;
 		if (!fc.features.length) {
 			this.message.warning(this.t('shell.buildings.empty'));

@@ -65,6 +65,42 @@ describe('tileset terrain fit safety', () => {
         expect(record.tilesetGeo.initialBaseHeight).toBe(66);
     });
 
+    it('keeps the georeferenced pose of restore-3d tilesets instead of fitting them to terrain', async () => {
+        const tileset = makeTileset();
+        const original = C.Matrix4.clone(tileset.modelMatrix);
+        const warning = vi.fn();
+        const namespace = { ...C, sampleTerrainMostDetailed: vi.fn(async (_provider: unknown, positions: C.Cartographic[]) =>
+            positions.map((position) => new C.Cartographic(position.longitude, position.latitude, 480))) };
+        const georefRoot = {
+            asset: { version: '1.1', extras: { georef: { scale_mode: 'metric_enu', altitude_m: 0, heading_deg: 0 } } },
+            root: { transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                boundingVolume: regionVolume(110, 110.1, 16), refine: 'ADD', geometricError: 0, content: { uri: 'model.glb' } },
+        };
+        const fit = await fitTilesetToTerrain({ tileset, viewer: makeViewer(), Cesium: namespace,
+            rootJson: georefRoot, message: { warning } });
+        expect(tileset.modelMatrix).toEqual(original);
+        expect(fit.baseSamples).toEqual([]);
+        expect(fit.fitResidual).toBeNull();
+        expect(fit.currentBaseHeight).toBe(16);
+        expect(namespace.sampleTerrainMostDetailed).not.toHaveBeenCalled();
+        expect(warning).not.toHaveBeenCalled();
+    });
+
+    it('refuses to refit or terrain-fit a georeferenced tileset record', async () => {
+        const tileset = makeTileset();
+        const original = C.Matrix4.clone(tileset.modelMatrix);
+        const namespace = { ...C, sampleTerrainMostDetailed: vi.fn() };
+        const record = { entity: tileset, georeferenced: true, terrainFitSamples: makeSamples(),
+            tilesetGeo: { bottomH: 16, initialBaseHeight: 16 }, currentBaseHeight: 16 };
+
+        expect(await refitTilesetToTerrain({ record, tileset, viewer: makeViewer(), Cesium: namespace })).toBe(false);
+        const result = await createTilesetGroundStrategy().fit({ record, viewer: makeViewer(), Cesium: namespace });
+        expect(result).toMatchObject({ ok: false, reason: 'georeferenced' });
+        expect(tileset.modelMatrix).toEqual(original);
+        expect(record.currentBaseHeight).toBe(16);
+        expect(namespace.sampleTerrainMostDetailed).not.toHaveBeenCalled();
+    });
+
     it('reports sparse view samples without silently falling back to a global fit', async () => {
         const namespace = { ...C, sampleTerrainMostDetailed: vi.fn() };
         const result = await estimateTerrainOffset(makeSamples(), makeViewer(), namespace,

@@ -262,6 +262,10 @@ flowchart TD
 
 - Sentinel：`category: historical` / `provider: Sentinel` / `coord: WGS84` / `date: 2016..2025`。
 - ESRI Wayback：静态兜底项保留；动态快照并入同一棵树，空结果时静态节点不消失。
+  - 动态快照来自本后端 `/api/historical-imagery/esri-wayback/layers`，它只是对 ESRI `MapServer?f=json` 的**元数据缓存与适配**（SQLite，每日 03:15 + 启动同步），**不中转瓦片、不自建 WMTS**。
+  - 瓦片模板占位符顺序为 `{z}/{y}/{x}`（`TileMatrix/TileRow/TileCol`，非标准 XYZ 的 `{z}/{x}/{y}`）；目录 JSON 用 `tile_url_template` + `tile_scheme: "zyx"` 显式标注，`xyz_url` 仅作旧消费方兼容别名，前端统一经 `resolveWaybackTileUrl()` 读取。
+  - 对外共享 / ArcGIS Pro / QGIS 加载直接使用响应中的 `wmts_capabilities_url`（ESRI 官方 WMTS 1.0.0 Capabilities：`https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml`）。
+  - OL 瓦片网格点击查询（`useMapTileGridOverlay.ts`）识别 Wayback 瓦片 URL 的 release 号，从上述目录取整版快照日期；瓦片跳转探测统一走 CF Worker `negiao-api` 的 `GET /api/wayback/resolve?tile=<urlencoded>`（白名单主机/路径 + 6s 回源 + 300s 边缘缓存；浏览器不直连 ESRI 源站，规避 CORS 与 SSRF），用最终 release 得到该瓦片实际「上线版本」。`tileCenterLonLat()` 生成官方 Wayback `#mapCenter=…&mode=explore&active=<release>` 查询链接。Worker 探测不可用时明确显示「边缘探测暂不可用」，不伪装成官方无数据。仅展示快照/上线日期，真实拍摄日期仍以官方页面为准。
 - 自定义服务：`provider: Custom` / `coord: NONE` / `dynamic: 'custom-service'`，归 `service` 一级分类。
 
 ---

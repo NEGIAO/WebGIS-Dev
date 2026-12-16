@@ -15,7 +15,9 @@ import {
 import {
     clearPendingGroundFits,
     dropPendingGroundFit,
+    isTerrainReady,
 } from '../terrain/terrainReadiness';
+import { evaluateImportTerrainFallback } from '../terrain/importTerrainFallback';
 import { loadGeoJSON } from './loaders/geojsonLoader';
 import { parseCsvToGeoJSON, parseWktToGeoJSON } from '@common/data-import/parsers/tabularParser';
 import { loadKML, loadKMZ } from './loaders/kmlLoader';
@@ -57,12 +59,15 @@ export function useCesiumDataImport({
     message,
     heightSampler,
     isActive = () => true,
+    disableTerrain,
 }: {
     getViewer: any;
     getCesium: any;
     message: any;
     heightSampler?: any;
     isActive?: () => boolean;
+    /** 导入贴地失败 / 高度异常为 0 时主动关闭真实地形；返回是否实际触发切换 */
+    disableTerrain?: () => boolean;
 }) {
     /** @type {import('vue').Ref<Array>} */
     // shallowRef：记录内持有 Cesium DataSource/tileset/entity 原生句柄，
@@ -242,6 +247,32 @@ export function useCesiumDataImport({
      * 地形未就绪时门面会自动入队，等地形就绪后由 terrainProviderChanged 统一补做。
      */
     const groundAppliedIds = new Set<string>();
+
+    /**
+     * 导入贴地异常兜底：真实地形开启时若贴地失败或高度异常为 0，
+     * 主动关闭真实地形（切回平面地形）并在消息中提醒，避免数据落到 0 m 或被地形遮挡。
+     * @param record 本次导入记录
+     * @param result applyOnImport 结果（异常时传失败结果）
+     * @param provider 贴地开始时的 terrainProvider，用于丢弃过期结果
+     */
+    function handleImportGroundResult(record: any, result: any, provider: any) {
+        const viewer = getViewer();
+        const Cesium = getCesium();
+        if (!viewer || !Cesium || viewer.isDestroyed?.()) return;
+        if (viewer.terrainProvider !== provider) return;
+        if (!isTerrainReady(viewer, Cesium)) return;
+        if (!loadedDataSources.value.some((item) => item?.id === record?.id)) return;
+        const verdict = evaluateImportTerrainFallback(record, result);
+        if (!verdict.disableTerrain) return;
+        if (disableTerrain?.() !== true) return;
+        const name = getLayerName(record.id, record.name) || record.id;
+        const text = verdict.reason === 'zero-height'
+            ? `图层「${name}」高度异常为 0 m，已自动关闭真实地形并切换为平面地形（可在工具栏重新开启地形）`
+            : `图层「${name}」贴地失败，已自动关闭真实地形并切换为平面地形（可在工具栏重新开启地形）`;
+        message?.warning?.(text, { closable: true, duration: 8000 });
+        console.warn('[贴地] 导入贴地异常，已自动关闭真实地形:', record?.id, verdict);
+    }
+
     watch(
         loadedDataSources,
         (list) => {
@@ -251,12 +282,18 @@ export function useCesiumDataImport({
             const viewer = getViewer();
             if (!Cesium || !viewer) return;
 
+            const provider = viewer.terrainProvider;
             const alive = new Set<string>();
             for (const record of list || []) {
                 alive.add(record.id);
                 if (groundAppliedIds.has(record.id)) continue;
                 groundAppliedIds.add(record.id);
-                void applyOnImport({ record, viewer, Cesium });
+                void applyOnImport({ record, viewer, Cesium })
+                    .then((result) => handleImportGroundResult(record, result, provider))
+                    .catch((error) => {
+                        console.warn('[贴地] 导入贴地执行异常:', record?.id, error);
+                        handleImportGroundResult(record, { ok: false, reason: 'sample-failed' }, provider);
+                    });
             }
             // 记录被移除：清理去重表与待补做队列，避免持有已销毁句柄
             [...groundAppliedIds].forEach((id) => {

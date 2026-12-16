@@ -12,6 +12,12 @@ import { detectGeoJsonProjection, detectKmlProjectionHint, resolveProjectionOrDe
 import { buildArchivePackets, decodeBufferToText, setDispatchGisData } from './archiveProcessor';
 import { parseCsvToGeoJSON, parseWktToGeoJSON } from './parsers/tabularParser';
 import { readImportJson } from './jsonReader';
+import {
+    createThreeDOnlyError,
+    describe3DModelHint,
+    describeTilesetHint,
+    is3DModelExtension,
+} from './threeDOnlyData';
 
 export { revokeAllBlobUrls } from './archiveProcessor';
 export { buildShpPacketsFromBrowserFiles } from './shpPacketBuilder';
@@ -172,6 +178,9 @@ export async function dispatchGisData(input: GisDispatchInput = {}, options: Dec
 
     if (normalizedType === 'geojson' || normalizedType === 'json') {
         const geojsonData = await readImportJson(content instanceof ArrayBuffer ? new Blob([content]) : content, { signal: options.signal });
+        // 3D Tiles 根文件（含坐标重建产物）不是 GeoJSON：明确提示切换三维视图
+        const tilesetHint = describeTilesetHint(geojsonData, name);
+        if (tilesetHint) throw createThreeDOnlyError(tilesetHint);
         const projectionResolved = await detectGeoJsonProjection(geojsonData);
         if (projectionResolved.warning) warnings.push(projectionResolved.warning);
 
@@ -229,6 +238,10 @@ export async function dispatchGisData(input: GisDispatchInput = {}, options: Dec
                 byType: { kml: 0, kmz: 0, shp: 0, tiff: 1, geojson: 0 },
             },
         };
+    }
+
+    if (is3DModelExtension(normalizedType) || is3DModelExtension(name)) {
+        throw createThreeDOnlyError(describe3DModelHint());
     }
 
     throw new Error('不支持的文件格式');

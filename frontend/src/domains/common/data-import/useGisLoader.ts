@@ -14,6 +14,13 @@ import {
 import type { ImportMessageCollector, ImportProgressUpdate } from './pipeline/types';
 import { yieldSlice } from './yieldUi';
 import { readImportJson } from './jsonReader';
+import {
+    createThreeDOnlyError,
+    describe3DModelHint,
+    describeTilesetHint,
+    is3DModelExtension,
+    isTilesetJsonName,
+} from './threeDOnlyData';
 import { detectGeoJSONProjectionDetailed } from '@common/data-import/crs/crsUtils';
 import {
     createUploadPayloadFromEntries,
@@ -107,6 +114,11 @@ async function buildSingleUploadPayload(
 ): Promise<{ content: unknown; type: string; name: string } | null> {
     const ext = String(resource.ext || '').toLowerCase();
 
+    // 三维模型仅 Cesium 场景可加载：二维链路直接给出切换三维视图的提示，不落入通用「不支持文件」
+    if (is3DModelExtension(ext)) {
+        throw createThreeDOnlyError(describe3DModelHint());
+    }
+
     if (ext === 'kml') {
         const parsed = parseKmlBuffer(resource.content);
         // KML 只透传文本：坐标重投影发生在消费端（2D 的 parseKmlTextToFeatures /
@@ -117,6 +129,9 @@ async function buildSingleUploadPayload(
 
     if (ext === 'geojson' || ext === 'json') {
         const raw = await readImportJson(new Blob([resource.content]), { signal: context.signal });
+        // 3D Tiles 根文件（含坐标重建 ZIP 内的 tileset.json）不是 GeoJSON，提前给出三维视图提示
+        const tilesetHint = describeTilesetHint(raw, resource.path);
+        if (tilesetHint) throw createThreeDOnlyError(tilesetHint);
         const detected = detectGeoJSONProjectionDetailed(raw);
         const projection = resolveDatasetProjection({
             overrideCrs,
@@ -273,8 +288,14 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
             });
             const flattened = await flattenUploadInput(input, { signal: context.signal, onError: recordPreparationError, onProgress: context.onProgress });
             context.signal?.throwIfAborted();
-            const supported = flattened.filter((item) => isSupportedExt(item.ext));
-            const ignored = flattened.filter((item) => !isSupportedExt(item.ext));
+            // 顶层 .glb/.gltf 也纳入处理以给出「请切换三维视图」提示；包内嵌套模型仍静默跳过。
+            // 同批含 tileset.json 时由 tileset 提示统一代表整个三维数据包，避免重复报错。
+            const hasTilesetResource = flattened.some((item) => isTilesetJsonName(item.path));
+            const isSupportedResource = (item: FlattenedResource) =>
+                isSupportedExt(item.ext)
+                || (!item.nested && !hasTilesetResource && is3DModelExtension(item.ext));
+            const supported = flattened.filter(isSupportedResource);
+            const ignored = flattened.filter((item) => !isSupportedResource(item));
             // 包内附带资源（如 KMZ 里的 ArcGIS 弹窗 .xsl 模板/图标）非用户数据，静默跳过；
             // 仅用户直接选择的不支持文件才告警，避免“成功导入却报错”的困惑
             const ignoredTopLevel = ignored.filter((item) => !item.nested);
@@ -371,7 +392,13 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
                 await consume(group.shp.path, () => buildShpArchivePayload(group, overrideCrs, mergedWarnings));
             }
             context.signal?.throwIfAborted();
-            if (!mergedPackets.length && !mergedErrors.length) throw new Error('未识别到可导入的数据集');
+            if (!mergedPackets.length && !mergedErrors.length) {
+                // 仅含三维模型（如只打包了 model.glb 的压缩包）时同样给出三维视图提示
+                if (flattened.some((item) => is3DModelExtension(item.ext))) {
+                    throw createThreeDOnlyError(describe3DModelHint());
+                }
+                throw new Error('未识别到可导入的数据集');
+            }
 
             warnings.value = mergedWarnings;
             errors.value = mergedErrors;

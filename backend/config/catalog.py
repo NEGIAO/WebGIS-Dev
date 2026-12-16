@@ -337,6 +337,12 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "secret": False,
         "description": "五级行政区划（省市县乡村）代理基址（CF Worker，构建期 VITE_）",
     },
+    "VITE_WAYBACK_RESOLVE_URL": {
+        "layer": "L1",
+        "default": 'https://api.negiao.cn/api/wayback/resolve',
+        "secret": False,
+        "description": "ESRI Wayback 瓦片版本探测基址（CF Worker negiao-api，构建期 VITE_；源站无 CORS 不可直连 HEAD）",
+    },
     "VITE_DEV_PROXY_TARGET": {
         "layer": "L1",
         "default": '',

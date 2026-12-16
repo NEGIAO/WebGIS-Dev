@@ -1,0 +1,617 @@
+import { describe, expect, it } from 'vitest';
+import { gcj02ToWgs84 } from '../../src/domains/common/data-import/crs/coordTransform';
+import { clipFeatureToBbox, type Bbox } from '../../src/domains/common/data-import/parsers/amap/clip';
+import {
+    amapInnerToLngLat,
+    amapLngLatToXyz,
+    path2Coords,
+} from '../../src/domains/common/data-import/parsers/amap/coords';
+import {
+    REGION_CLASSES,
+    layerFeatures,
+    parseAmapTile,
+    regionClassOf,
+    resolveKeys,
+} from '../../src/domains/common/data-import/parsers/amap/decode';
+import { dedupeAmapFeatures } from '../../src/domains/common/data-import/parsers/amap/fetch';
+import {
+    ALL_AMAP_VECTOR_LAYERS,
+    amapVariantsForLayers,
+    amapVectorLayerOptions,
+    normalizeAmapLayerSelection,
+} from '../../src/domains/common/data-import/parsers/amapVectorLayers';
+
+const TZ = 14;
+const TX = 13720;
+const TY = 5349;
+const LZ = 15;
+const LX = 27440;
+const LY = 10699;
+const RES = 12;
+
+/* ---------------- 合成 protobuf 编码器（与 decode.ts 字段号互为镜像） ---------------- */
+
+function varint(value: number): number[] {
+    let v = value >>> 0;
+    const out: number[] = [];
+    do {
+        let byte = v & 0x7f;
+        v >>>= 7;
+        if (v) byte |= 0x80;
+        out.push(byte);
+    } while (v);
+    return out;
+}
+
+function zigzag(value: number): number {
+    return value >= 0 ? value * 2 : -value * 2 - 1;
+}
+
+function fVarint(field: number, value: number): number[] {
+    return [...varint((field << 3) | 0), ...varint(value)];
+}
+
+function fBytes(field: number, bytes: number[] | Uint8Array): number[] {
+    const arr = [...bytes];
+    return [...varint((field << 3) | 2), ...varint(arr.length), ...arr];
+}
+
+function fStr(field: number, value: string): number[] {
+    return fBytes(field, [...new TextEncoder().encode(value)]);
+}
+
+function fPackedVarint(field: number, values: number[]): number[] {
+    return fBytes(field, values.flatMap((v) => varint(v)));
+}
+
+function fPackedZig(field: number, values: number[]): number[] {
+    return fBytes(field, values.flatMap((v) => varint(zigzag(v))));
+}
+
+function lang(name: string, code = 'zh'): number[] {
+    return [...fStr(1, name), ...fStr(2, code)];
+}
+
+/** 点序列 → 差分坐标流（首点绝对，其后逐点差值） */
+function pathStream(points: Array<[number, number]>): number[] {
+    const out: number[] = [];
+    let px = 0;
+    let py = 0;
+    points.forEach(([x, y], index) => {
+        if (index === 0) {
+            out.push(x, y);
+        } else {
+            out.push(x - px, y - py);
+        }
+        px = x;
+        py = y;
+    });
+    return out;
+}
+
+function poiData(): number[] {
+    const point = [
+        ...fBytes(1, lang('测试公交站')),
+        ...fVarint(2, 3),
+        ...fPackedVarint(4, [1983, 948]),
+        ...fVarint(6, 12345),
+        ...fBytes(8, lang('测试公交站')),
+    ];
+    const pointMulti = [
+        ...fVarint(1, 10),
+        ...fVarint(2, 18),
+        ...fVarint(3, 1),
+        ...fBytes(4, point),
+    ];
+    const group = [
+        ...fVarint(1, 10001),
+        ...fVarint(2, 24),
+        ...fVarint(3, RES),
+        ...fBytes(4, pointMulti),
+    ];
+    return [...fBytes(1, group), ...fStr(2, 'Pii'), ...fStr(3, 'tile_region')];
+}
+
+function roadData(): number[] {
+    const points: Array<[number, number]> = [[1983, 948], [1983, 950], [1985, 952]];
+    const roadLine = [
+        ...fBytes(1, lang('测试路')),
+        ...fVarint(2, 4),
+        ...fStr(3, 'G1'),
+        ...fVarint(4, 1),
+        ...fPackedZig(5, pathStream(points)),
+        ...fVarint(7, 888),
+        ...fBytes(9, lang('测试路')),
+    ];
+    const roadLineMulti = [
+        ...fVarint(1, 12),
+        ...fVarint(2, 16),
+        ...fVarint(3, 2),
+        ...fBytes(4, roadLine),
+    ];
+    const group = [
+        ...fVarint(1, 20009),
+        ...fVarint(3, RES),
+        ...fBytes(4, roadLineMulti),
+    ];
+    return [...fBytes(1, group)];
+}
+
+function regionData(): number[] {
+    const polyPoints: Array<[number, number]> = [
+        [1983, 948],
+        [1983, 952],
+        [1988, 952],
+        [1988, 948],
+        [1983, 948],
+    ];
+    const geomPoly = fPackedZig(1, pathStream(polyPoints));
+    const polyFeature = [
+        ...fVarint(1, 12),
+        ...fVarint(2, 18),
+        ...fBytes(3, lang('测试湖')),
+        ...fVarint(4, 10),
+        ...fVarint(5, 5),
+        ...fBytes(6, geomPoly),
+        ...fBytes(7, lang('Test Lake', 'en')),
+        ...fVarint(8, 777),
+    ];
+    const polyGroup = [
+        ...fVarint(1, 30001),
+        ...fVarint(2, 2),
+        ...fVarint(3, RES),
+        ...fBytes(4, polyFeature),
+    ];
+    const linePoints: Array<[number, number]> = [[1983, 948], [1985, 950]];
+    const lineFeature = [
+        ...fBytes(1, lang('区界线')),
+        ...fVarint(2, 2),
+        ...fPackedZig(3, pathStream(linePoints)),
+        ...fVarint(5, 999),
+    ];
+    const lineMulti = [
+        ...fVarint(1, 12),
+        ...fVarint(2, 18),
+        ...fVarint(3, 4),
+        ...fBytes(4, lineFeature),
+    ];
+    const lineGroup = [
+        ...fVarint(1, 20017),
+        ...fVarint(3, RES),
+        ...fBytes(4, lineMulti),
+    ];
+    return [...fBytes(1, polyGroup), ...fBytes(2, lineGroup)];
+}
+
+function buildingData(): number[] {
+    const points: Array<[number, number]> = [
+        [1983, 948],
+        [1983, 950],
+        [1985, 950],
+        [1985, 948],
+        [1983, 948],
+    ];
+    const shape = [
+        ...fBytes(1, lang('测试楼')),
+        ...fVarint(2, 7),
+        ...fPackedZig(3, pathStream(points)),
+        ...fVarint(4, 555),
+        ...fVarint(5, 45),
+        ...fBytes(9, lang('测试楼')),
+    ];
+    const shapeMulti = [
+        ...fVarint(1, 14),
+        ...fVarint(2, 18),
+        ...fVarint(3, 1),
+        ...fBytes(4, shape),
+    ];
+    const group = [...fVarint(3, RES), ...fBytes(4, shapeMulti)];
+    return [...fBytes(1, group)];
+}
+
+function transitData(): number[] {
+    const linePoints: Array<[number, number]> = [[1983, 948], [1990, 955]];
+    const lineFeature = [
+        ...fBytes(1, lang('地铁1号线')),
+        ...fPackedZig(3, pathStream(linePoints)),
+        ...fVarint(5, 321),
+    ];
+    const lineMulti = [
+        ...fVarint(1, 12),
+        ...fVarint(2, 18),
+        ...fVarint(3, 1),
+        ...fBytes(4, lineFeature),
+    ];
+    const lineGroup = [...fVarint(1, 20019), ...fVarint(3, RES), ...fBytes(4, lineMulti)];
+
+    const point = [
+        ...fBytes(1, lang('测试站')),
+        ...fPackedVarint(4, [1983, 948]),
+        ...fVarint(6, 654),
+        ...fBytes(8, lang('测试站')),
+    ];
+    const pointMulti = [
+        ...fVarint(1, 10),
+        ...fVarint(2, 18),
+        ...fVarint(3, 1),
+        ...fBytes(4, point),
+    ];
+    const pointGroup = [
+        ...fVarint(1, 10001),
+        ...fVarint(2, 24),
+        ...fVarint(3, RES),
+        ...fBytes(4, pointMulti),
+    ];
+
+    const polyPoints: Array<[number, number]> = [
+        [1983, 948],
+        [1984, 948],
+        [1984, 949],
+        [1983, 949],
+        [1983, 948],
+    ];
+    const polyFeature = [
+        ...fVarint(1, 12),
+        ...fVarint(2, 18),
+        ...fVarint(4, 5),
+        ...fVarint(5, 2),
+        ...fBytes(6, fPackedZig(1, pathStream(polyPoints))),
+    ];
+    const polyGroup = [...fVarint(3, RES), ...fBytes(4, polyFeature)];
+    return [...fBytes(1, lineGroup), ...fBytes(2, pointGroup), ...fBytes(3, polyGroup)];
+}
+
+function buildTile(layers: Array<{ type: number; data: number[] }>): Uint8Array {
+    const tileBytes: number[] = [...fVarint(1, TZ), ...fVarint(2, TX), ...fVarint(3, TY)];
+    for (const layer of layers) {
+        const layerBytes = [
+            ...fVarint(1, LZ),
+            ...fVarint(2, LX),
+            ...fVarint(3, LY),
+            ...fVarint(4, layer.type),
+            ...fBytes(5, layer.data),
+        ];
+        tileBytes.push(...fBytes(4, layerBytes));
+    }
+    const resultBytes = fBytes(1, tileBytes);
+    const frame = new Uint8Array(4 + resultBytes.length);
+    new DataView(frame.buffer).setUint32(0, resultBytes.length, false);
+    frame.set(resultBytes, 4);
+    return frame;
+}
+
+async function gzipBytes(input: Uint8Array): Promise<Uint8Array> {
+    const stream = new CompressionStream('gzip');
+    const writer = stream.writable.getWriter();
+    await writer.write(input as unknown as Uint8Array<ArrayBuffer>);
+    await writer.close();
+    return new Uint8Array(await new Response(stream.readable).arrayBuffer());
+}
+
+/* ---------------- 测试 ---------------- */
+
+describe('Amap vector coordinate math', () => {
+    it('converts tile inner coordinates to GCJ-02 (Shanghai Museum reference point)', () => {
+        const p = amapInnerToLngLat(27440, 10699, 15, 1983, 948, 12);
+        expect(Math.abs(p[0] - 121.475481)).toBeLessThan(1e-5);
+        expect(Math.abs(p[1] - 31.22823)).toBeLessThan(1e-5);
+        const viaPath = path2Coords([1983, 948], 27440, 10699, 15, 12)[0];
+        expect(viaPath).toEqual(p);
+    });
+
+    it('computes Amap equirectangular tile numbers', () => {
+        expect(amapLngLatToXyz(121.4707, 31.2287, 14)).toEqual([13720, 5349]);
+    });
+
+    it('drops an incomplete trailing coordinate pair instead of emitting NaN', () => {
+        // 差分流按 (I, P) 成对编码；奇数长度/单值输入不得产出 NaN 坐标
+        const pts = path2Coords([1983, 948, 10, 20, 30], 27440, 10699, 15, 12);
+        expect(pts).toHaveLength(2);
+        expect(pts.every(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat))).toBe(true);
+        expect(path2Coords([1983], 27440, 10699, 15, 12)).toEqual([]);
+    });
+});
+
+describe('Amap vector tile decoding', () => {
+    it('decodes all five layers and extracts WGS-84 features with full attributes', async () => {
+        const buf = buildTile([
+            { type: 0, data: poiData() },
+            { type: 1, data: roadData() },
+            { type: 2, data: regionData() },
+            { type: 3, data: buildingData() },
+            { type: 4, data: transitData() },
+        ]);
+        const parsed = await parseAmapTile(buf);
+        expect(parsed.z).toBe(TZ);
+        expect(parsed.x).toBe(TX);
+        expect(parsed.y).toBe(TY);
+        expect(parsed.layers.map((l) => l.name)).toEqual(['poi', 'road', 'region', 'building', 'transit']);
+
+        // POI：点坐标纠偏 + 样式表 (mainKey|subKey) 联合分类
+        const poi = layerFeatures(parsed, 'poi');
+        expect(poi).toHaveLength(1);
+        const expectedPoint = gcj02ToWgs84(...amapInnerToLngLat(LX, LY, LZ, 1983, 948, RES));
+        expect(poi[0].geometry.type).toBe('Point');
+        expect(poi[0].geometry.coordinates[0]).toBeCloseTo(expectedPoint[0], 9);
+        expect(poi[0].geometry.coordinates[1]).toBeCloseTo(expectedPoint[1], 9);
+        expect(poi[0].properties).toMatchObject({
+            layer: 'poi',
+            sub: null,
+            mainKey: 10001,
+            subKey: 24,
+            resolution: RES,
+            tile: `${TZ}_${TX}_${TY}`,
+            layer_tile: `${LZ}_${LX}_${LY}`,
+            uid: 12345,
+            drawOrder: 3,
+            rank: null,
+            name: '测试公交站',
+            poi_class: '公交站点',
+            poi_conf: '高',
+            poi_source: '用户确认',
+            style_kind: 'poi',
+            style_class: '公共交通',
+            style_color: '#62718A',
+            style_zoom: '2-30',
+        });
+        expect(poi[0].properties.nameZh).toEqual({ name: '测试公交站', lang: 'zh' });
+
+        // 道路：线差分解码 + 缺失 subKey 补 1 并打标
+        const road = layerFeatures(parsed, 'road');
+        expect(road).toHaveLength(1);
+        expect(road[0].geometry.type).toBe('LineString');
+        expect(road[0].geometry.coordinates).toHaveLength(3);
+        const roadEnd = gcj02ToWgs84(...amapInnerToLngLat(LX, LY, LZ, 1985, 952, RES));
+        expect(road[0].geometry.coordinates[2][0]).toBeCloseTo(roadEnd[0], 9);
+        expect(road[0].geometry.coordinates[2][1]).toBeCloseTo(roadEnd[1], 9);
+        expect(road[0].properties).toMatchObject({
+            layer: 'road',
+            mainKey: 20009,
+            subKey: 1,
+            keySrc: 'wire/default',
+            subKeyWire: null,
+            name: '测试路',
+            shield: 'G1',
+            rank: 4,
+            uid: 888,
+            geom: 'line',
+        });
+        expect(road[0].properties.style_class).toBe('巷道/内部道路');
+
+        // region：面按官方填色分 water，线按容器分 line；region_<class> 过滤可用
+        const region = layerFeatures(parsed, 'region');
+        expect(region).toHaveLength(2);
+        const regionPoly = region.find((f) => f.geometry.type === 'Polygon');
+        const regionLine = region.find((f) => f.geometry.type === 'LineString');
+        expect(regionPoly?.properties).toMatchObject({
+            layer: 'region',
+            sub: 'poly',
+            mainKey: 30001,
+            subKey: 2,
+            region_class: 'water',
+            region_class2: '水面',
+            style_color: '#B2CEFE',
+            name: '测试湖',
+            drawOrder: 10,
+            rank: 5,
+            uid: 777,
+            geom: 'poly',
+        });
+        expect(regionPoly?.geometry.coordinates[0]).toHaveLength(5);
+        expect(regionPoly?.geometry.coordinates[0][0]).toEqual(
+            regionPoly?.geometry.coordinates[0][4],
+        );
+        expect(regionLine?.properties).toMatchObject({
+            layer: 'region',
+            sub: 'line',
+            mainKey: 20017,
+            subKey: 1,
+            region_class: 'line',
+            name: '区界线',
+            geom: 'line',
+        });
+        expect(layerFeatures(parsed, 'region_water')).toHaveLength(1);
+        expect(layerFeatures(parsed, 'region_line')).toHaveLength(1);
+        expect(layerFeatures(parsed, 'region_green')).toHaveLength(0);
+
+        // 建筑：缺省 mainKey/subKey 补 55001/1，height_m 语义别名 + 原始楼高保留
+        const building = layerFeatures(parsed, 'building');
+        expect(building).toHaveLength(1);
+        expect(building[0].geometry.type).toBe('Polygon');
+        expect(building[0].geometry.coordinates[0]).toHaveLength(5);
+        expect(building[0].properties).toMatchObject({
+            layer: 'building',
+            sub: null,
+            mainKey: 55001,
+            subKey: 1,
+            keySrc: 'absent/default',
+            mainKeyWire: null,
+            subKeyWire: null,
+            height_m: 45,
+            mainBuildingHeight: 45,
+            uid: 555,
+            rank: 7,
+            name: '测试楼',
+            geom: 'poly',
+        });
+
+        // transit：点/线/面三容器混合
+        const transit = layerFeatures(parsed, 'transit');
+        expect(transit.map((f) => f.geometry.type)).toEqual(['LineString', 'Point', 'Polygon']);
+        expect(transit[0].properties).toMatchObject({ layer: 'transit', sub: 'lines', name: '地铁1号线' });
+        expect(transit[1].properties).toMatchObject({
+            layer: 'transit',
+            sub: 'points',
+            mainKey: 10001,
+            subKey: 24,
+            name: '测试站',
+            uid: 654,
+        });
+        expect(transit[1].properties.poi_class).toBeUndefined();
+        expect(transit[2].properties).toMatchObject({
+            layer: 'transit',
+            sub: 'polygons',
+            mainKey: null,
+            subKey: 1,
+            keySrc: 'absent/default',
+            geom: 'poly',
+        });
+    });
+
+    it('decodes gzip-compressed tile frames', async () => {
+        const plain = buildTile([{ type: 3, data: buildingData() }]);
+        const compressed = await gzipBytes(plain.subarray(4));
+        const frame = new Uint8Array(4 + compressed.length);
+        new DataView(frame.buffer).setUint32(0, compressed.length, false);
+        frame.set(compressed, 4);
+        const parsed = await parseAmapTile(frame);
+        expect(layerFeatures(parsed, 'building')).toHaveLength(1);
+    });
+
+    it('decodes large gzip frames (>64KB inflated) without stream backpressure deadlock', async () => {
+        const padding = [...new TextEncoder().encode('A'.repeat(200000))];
+        const tileBytes = [...fVarint(1, TZ), ...fVarint(2, TX), ...fVarint(3, TY)];
+        // 顶层未知字段 f9 填充 200KB 可打印文本：解压输出远超 TransformStream 队列阈值
+        const resultBytes = [...fBytes(1, tileBytes), ...fBytes(9, padding)];
+        const compressed = await gzipBytes(new Uint8Array(resultBytes));
+        const frame = new Uint8Array(4 + compressed.length);
+        new DataView(frame.buffer).setUint32(0, compressed.length, false);
+        frame.set(compressed, 4);
+        const parsed = await Promise.race([
+            parseAmapTile(frame),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('decode timeout')), 2000)),
+        ]);
+        expect(parsed.z).toBe(TZ);
+        expect(parsed.result?.f9?.[0]).toHaveLength(200000);
+    });
+
+    it('does not hang on unsupported wire types inside a layer payload', async () => {
+        // wiretype 3（start group）为不支持类型：应按层解码失败记录 error，而不是死循环
+        const buf = buildTile([{ type: 3, data: [43, 0] }]);
+        const parsed = await Promise.race([
+            parseAmapTile(buf),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('decode timeout')), 2000)),
+        ]);
+        expect(parsed.layers[0].error).toContain('wiretype');
+    });
+
+    it('keeps unknown layer types as raw_hex and reports per-layer decode errors without throwing', async () => {
+        const buf = buildTile([{ type: 9, data: [1, 2, 3, 4] }]);
+        const parsed = await parseAmapTile(buf);
+        expect(parsed.layers[0].name).toBe('type9');
+        expect(parsed.layers[0].raw_hex).toBe('01020304');
+        expect(layerFeatures(parsed, 'poi')).toEqual([]);
+    });
+});
+
+describe('Amap key completion and region classification', () => {
+    it('resolves missing keys with documented defaults and source flags', () => {
+        const r1 = resolveKeys('region', undefined, 3);
+        expect(r1).toMatchObject({ mk: 30001, sk: 3, mkSrc: 'absent', skSrc: 'wire' });
+        const r2 = resolveKeys('building', undefined, undefined);
+        expect(r2).toMatchObject({ mk: 55001, sk: 1, mkSrc: 'absent', skSrc: 'default' });
+        const r3 = resolveKeys('road', 20009, undefined);
+        expect(r3).toMatchObject({ mk: 20009, sk: 1, mkSrc: 'wire', skSrc: 'default' });
+        const r4 = resolveKeys('road', undefined, undefined);
+        expect(r4).toMatchObject({ mk: null, sk: 1, mkSrc: 'absent', skSrc: 'default' });
+    });
+
+    it('classifies region features by official fill class first, geometry rules second', () => {
+        expect(REGION_CLASSES).toContain('water');
+        expect(regionClassOf(30001, 2, 10, false, '水面')).toBe('water');
+        expect(regionClassOf(30001, 3, undefined, false, '绿地')).toBe('green');
+        expect(regionClassOf(null, 3, undefined, false, null)).toBe('parcel');
+        expect(regionClassOf(20017, undefined, undefined, true)).toBe('line');
+        expect(regionClassOf(30004, 1, 10, false, null)).toBe('airport');
+        expect(regionClassOf(30002, 6, 10, false, null)).toBe('harbor');
+        expect(regionClassOf(30001, 1, 80, false, null)).toBe('top');
+    });
+});
+
+describe('Amap bbox clipping', () => {
+    const bbox: Bbox = [0, 0, 10, 10];
+    const feature = (geometry: any) => ({ type: 'Feature', properties: {}, geometry });
+
+    it('keeps boundary points and drops outside points', () => {
+        expect(clipFeatureToBbox(feature({ type: 'Point', coordinates: [0, 5] }), bbox)).not.toBeNull();
+        expect(clipFeatureToBbox(feature({ type: 'Point', coordinates: [10.01, 5] }), bbox)).toBeNull();
+    });
+
+    it('clips crossing lines to the bbox edge and splits disconnected parts', () => {
+        const line = clipFeatureToBbox(
+            feature({ type: 'LineString', coordinates: [[-5, 5], [5, 5], [15, 5]] }),
+            bbox,
+        );
+        expect(line.geometry.type).toBe('LineString');
+        expect(line.geometry.coordinates[0]).toEqual([0, 5]);
+        expect(line.geometry.coordinates[line.geometry.coordinates.length - 1]).toEqual([10, 5]);
+        const split = clipFeatureToBbox(
+            feature({
+                type: 'LineString',
+                coordinates: [[-5, 2], [5, 2], [15, 2], [15, 8], [5, 8], [-5, 8]],
+            }),
+            bbox,
+        );
+        expect(split.geometry.type).toBe('MultiLineString');
+        expect(split.geometry.coordinates).toHaveLength(2);
+    });
+
+    it('clips crossing polygons into the bbox', () => {
+        const polygon = clipFeatureToBbox(
+            feature({
+                type: 'Polygon',
+                coordinates: [[[-5, -5], [15, -5], [15, 15], [-5, 15], [-5, -5]]],
+            }),
+            bbox,
+        );
+        expect(polygon.geometry.type).toBe('Polygon');
+        for (const p of polygon.geometry.coordinates[0]) {
+            expect(p[0]).toBeGreaterThanOrEqual(0);
+            expect(p[0]).toBeLessThanOrEqual(10);
+            expect(p[1]).toBeGreaterThanOrEqual(0);
+            expect(p[1]).toBeLessThanOrEqual(10);
+        }
+    });
+});
+
+describe('Amap layer selection and dedupe', () => {
+    it('normalizes selection and maps layers to data variants', () => {
+        expect(ALL_AMAP_VECTOR_LAYERS).toEqual(['poi', 'road', 'region', 'building', 'transit']);
+        expect(normalizeAmapLayerSelection('')).toEqual([...ALL_AMAP_VECTOR_LAYERS]);
+        expect(normalizeAmapLayerSelection('all')).toEqual([...ALL_AMAP_VECTOR_LAYERS]);
+        expect(normalizeAmapLayerSelection(['POI', 'road', 'bad'])).toEqual(['poi', 'road']);
+        expect(normalizeAmapLayerSelection(['bad'])).toEqual([...ALL_AMAP_VECTOR_LAYERS]);
+        expect(amapVariantsForLayers(['poi'])).toEqual([2]);
+        expect(amapVariantsForLayers(['building'])).toEqual([1]);
+        expect(amapVariantsForLayers(['transit'])).toEqual([1]);
+        expect(amapVariantsForLayers(['poi', 'building'])).toEqual([2, 1]);
+        expect(amapVectorLayerOptions().map((o) => o.value)).toEqual([
+            'all',
+            ...ALL_AMAP_VECTOR_LAYERS,
+        ]);
+    });
+
+    it('dedupes identical geometries across tiles while keeping distinct ones', () => {
+        const point = (coordinates: number[]) => ({
+            type: 'Feature' as const,
+            properties: {},
+            geometry: { type: 'Point' as const, coordinates },
+        });
+        const polygon = (coordinates: number[][]) => ({
+            type: 'Feature' as const,
+            properties: {},
+            geometry: { type: 'Polygon' as const, coordinates: [coordinates] },
+        });
+        const ring = [[0, 0], [1, 0], [1, 1], [0, 0]];
+        const features = [
+            point([121.47, 31.23]),
+            point([121.47, 31.23]),
+            point([121.48, 31.23]),
+            polygon(ring),
+            polygon(ring.map(([x, y]) => [x, y])),
+        ];
+        const deduped = dedupeAmapFeatures(features);
+        expect(deduped).toHaveLength(3);
+        expect(deduped[0]).toBe(features[0]);
+    });
+});

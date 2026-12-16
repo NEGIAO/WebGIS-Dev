@@ -118,6 +118,27 @@ export interface GeorefRestoreProgress {
 }
 
 /**
+ * 生成上传/下载字节进度回调（restore / restore-vector / restore-3d 共用）。
+ * 浏览器未提供 total 时不写入该键，由调用方决定是否用本地文件大小兜底。
+ */
+function createRestoreProgressHandlers(onProgress?: (detail: GeorefRestoreProgress) => void) {
+    const report = (phase: 'upload' | 'download') => (event: any) => {
+        if (!onProgress) return;
+        const loaded = Number(event?.loaded);
+        if (!Number.isFinite(loaded)) return;
+        const total = Number(event?.total);
+        onProgress({
+            phase,
+            loaded,
+            ...(Number.isFinite(total) && total > 0 ? { total } : {}),
+        });
+    };
+    return onProgress
+        ? { onUploadProgress: report('upload'), onDownloadProgress: report('download') }
+        : {};
+}
+
+/**
  * 把编辑后的 PNG/JPEG 回注为 GeoTIFF。
  *
  * 超时不能沿用全局 20s（BACKEND_REQUEST_TIMEOUT_MS）：该请求包含「上传图片 +
@@ -129,17 +150,6 @@ export async function apiGeorefRestore(
     formData: FormData,
     onProgress?: (detail: GeorefRestoreProgress) => void,
 ): Promise<AxiosResponse<Blob>> {
-    const reportProgress = (phase: 'upload' | 'download') => (event: any) => {
-        if (!onProgress) return;
-        const loaded = Number(event?.loaded);
-        if (!Number.isFinite(loaded)) return;
-        const total = Number(event?.total);
-        onProgress({
-            phase,
-            loaded,
-            ...(Number.isFinite(total) && total > 0 ? { total } : {}),
-        });
-    };
     return backendAPI.post('/api/georef/restore', formData, {
         responseType: 'blob',
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
@@ -147,11 +157,57 @@ export async function apiGeorefRestore(
         // 整体 JSON.stringify 成字符串，导致后端收不到 image 文件而返回 422。
         // 置 null 让 axios 删除该头，由浏览器自动生成 multipart boundary。
         headers: { 'Content-Type': null } as any,
-        ...(onProgress
-            ? {
-                  onUploadProgress: reportProgress('upload'),
-                  onDownloadProgress: reportProgress('download'),
-              }
-            : {}),
+        ...createRestoreProgressHandlers(onProgress),
+    });
+}
+
+/**
+ * 矢量坐标回注：局部 GeoJSON + 必需 sidecar → RFC 7946 GeoJSON blob。
+ * 与 restore 一致使用长超时与 multipart（Content-Type: null）。
+ */
+export async function apiGeorefRestoreVector(
+    formData: FormData,
+    params: {
+        coord_space?: 'pixel' | 'normalized_1' | 'normalized_1000';
+        source_w?: number;
+        source_h?: number;
+    } = {},
+    onProgress?: (detail: GeorefRestoreProgress) => void,
+): Promise<AxiosResponse<Blob>> {
+    const query: Record<string, string | number> = {};
+    if (params.coord_space) query.coord_space = params.coord_space;
+    if (Number.isFinite(params.source_w)) query.source_w = Number(params.source_w);
+    if (Number.isFinite(params.source_h)) query.source_h = Number(params.source_h);
+    return backendAPI.post('/api/georef/restore-vector', formData, {
+        params: query,
+        responseType: 'blob',
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        headers: { 'Content-Type': null } as any,
+        ...createRestoreProgressHandlers(onProgress),
+    });
+}
+
+/**
+ * 3D 模型锚定：局部 GLB + 必需 sidecar → 3D Tiles 1.1 zip blob。
+ */
+export async function apiGeorefRestoreModel3d(
+    formData: FormData,
+    params: {
+        scale_mode?: 'metric_enu' | 'canvas_fit';
+        altitude_m?: number;
+        heading_deg?: number;
+    } = {},
+    onProgress?: (detail: GeorefRestoreProgress) => void,
+): Promise<AxiosResponse<Blob>> {
+    const query: Record<string, string | number> = {};
+    if (params.scale_mode) query.scale_mode = params.scale_mode;
+    if (Number.isFinite(params.altitude_m)) query.altitude_m = Number(params.altitude_m);
+    if (Number.isFinite(params.heading_deg)) query.heading_deg = Number(params.heading_deg);
+    return backendAPI.post('/api/georef/restore-3d', formData, {
+        params: query,
+        responseType: 'blob',
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        headers: { 'Content-Type': null } as any,
+        ...createRestoreProgressHandlers(onProgress),
     });
 }

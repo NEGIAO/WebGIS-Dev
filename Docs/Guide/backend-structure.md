@@ -24,7 +24,7 @@ backend/
 │   ├── monitor.py                                 # 日志监控接口
 │   ├── statistics.py                              # 访问统计接口（center/realtime 合并 tracker presence；online_users 统一实时口径；V3.7.28 名单仅 admin 可见 + online_login/online_guest 拆分 + DB 4h 硬闸与身份去重）
 │   ├── realtime_stats.py                          # 实时在线统计 SSE（conn_id / presence_id tracker + 同浏览器去重 + 广播回收 + beacon JSON + admin debug；V3.7.28 写出证据与心跳证据分离 + ping 1 次/5s 节流）
-│   ├── historical_imagery.py                      # 历史影像公开目录接口（ESRI Wayback 只读缓存目录）
+│   ├── historical_imagery.py                      # 历史影像公开目录接口（ESRI Wayback 元数据只读缓存与适配；不中转瓦片/不自建 WMTS，响应附官方 wmts_capabilities_url 与 tile_scheme='zyx' 字段语义）
 │   ├── webhook.py                                 # Hugging Face Hub Webhook 接收 + Space 失败邮件告警
 │   ├── agent_chat/                                # AI 对话代理（模块化拆分）
 │   │   ├── __init__.py                            # 门面 re-export
@@ -92,25 +92,27 @@ backend/
 │       │   ├── download_task.py                   # SQLite 任务表（SQLModel）+ TTL 迁移
 │       │   ├── tile_engine.py                     # 瓦片拉取/合并/可选重采样/可选裁剪核心算法
 │       │   └── task_scheduler.py                  # APScheduler 过期任务清理调度器
-│       └── georef/                                # 坐标往返（V3.7.28：PNG 导出 / 回注 GeoTIFF，不扣配额）
+│       └── georef/                                # 坐标回注（V3.7.28 PNG→GeoTIFF；V3.7.38 扩展 GeoJSON / GLB，均不扣配额）
 │           ├── __init__.py                        # 子域出口
-│           ├── router.py                          # /api/georef/{estimate,export,restore} 路由与上传校验
+│           ├── router.py                          # /api/georef/{estimate,export,restore,restore-vector,restore-3d} 路由与上传校验
 │           ├── georef_engine.py                   # 自动选 z / PNG+tEXt 导出 / 现算分辨率回注与四角自检
+│           ├── vector_engine.py                   # 局部 GeoJSON → RFC 7946 WGS84（Shapely 2 非废弃批量 transform + pyproj；拒绝 NaN/Infinity、投影溢出与非对象 properties，逆投影容差按坐标量级自适应，V3.7.38）
+│           ├── model3d_engine.py                  # 局部 GLB → ENU/ECEF root.transform → 3D Tiles 1.1 ZIP（region 取变换后 8 角点包络，节点遍历防环与负索引拒绝；蒙皮/morph/实例显式拒绝；畸形容器/TRS/accessor 字段统一 ValueError→400、无效 CRS 归一 400 干净文案，V3.7.38）
 │           ├── metadata.py                        # .georef.json v1 契约（Pydantic 解析/校验）
-│           └── throttle.py                        # export/restore 按配额主体的进程内滑动窗口限流（不扣配额）
+│           └── throttle.py                        # export/restore* 按配额主体的进程内滑动窗口限流（不扣配额）
 │
 ├── data/                                          # 运行时数据目录
 │   └── webgis_auth.db                             # SQLite 认证库（HF 网络挂载默认 DELETE journal）
 │
 ├── services/                                      # 共享业务服务
 │   ├── __init__.py
-│   ├── historical_imagery.py                      # ESRI Wayback 历史影像元数据同步与持久化（表创建 + 原子替换 + 每日/启动调度）
+│   ├── historical_imagery.py                      # ESRI Wayback 元数据同步与持久化（表创建 + 原子替换 + 每日/启动调度；build_wayback_catalog 输出 tile_url_template/tile_scheme/xyz_url 别名 + wmts_capabilities_url）
 │   ├── ip_geo.py                                  # IP 地理定位统一服务（四级降级 + TTL 缓存）
 │   └── request_geo.py                             # 统一 IP 地理中枢（请求级缓存 + 私网跳过，一处解析多处复用）
 │
 ├── scripts/                                       # 运维/辅助脚本
-│   ├── fetch_wayback_layers.py                    # ESRI Wayback 目录拉取 CLI（--json/--code/--urls/--pure-urls）
-│   ├── fetch_wayback_layers.js                    # 同上（Node.js 版）
+│   ├── fetch_wayback_layers.py                    # ESRI Wayback 目录拉取 CLI（--json/--code/--urls/--pure-urls；TILE_SCHEME='zyx' 标注 {z}/{y}/{x} 行/列顺序 + 官方 WMTS Capabilities URL 常量）
+│   ├── fetch_wayback_layers.js                    # 同上（Node.js 版，--json 同步输出 tile_url_template/tile_scheme/wmts_capabilities_url）
 │   └── check_app_import.py                        # 全量 import app 门禁 + 路由断言（禁止 /proxy|/tiles 中转）
 │
 ├── tests/                                         # 单元测试（按域分组；子目录无 __init__，各文件自插 backend 到 sys.path）
@@ -120,6 +122,9 @@ backend/
 │   ├── test_cors_middleware.py                     # 跨域业务响应头暴露与 CORS 配置回归
 │   ├── test_download_quota_estimate.py             # 下载估算前 CRS 归一化与配额瓦片数回归
 │   ├── test_georef_throttle.py                     # 坐标往返滑动窗口限流、重试和身份隔离
+│   ├── test_georef_restore_vector.py               # 局部 GeoJSON 三坐标空间/拓扑修复/Z 与 properties/越界统计/逆投影容差（V3.7.38）
+│   ├── test_georef_restore_endpoints.py            # restore-vector/restore-3d HTTP 契约：sidecar 必填、400/413、下载文件名、统计头与 CORS 暴露、畸形 GLB 与无效 CRS 返回 400（V3.7.38 审查修复）
+│   ├── test_georef_restore_model3d.py              # 最小 GLB 夹具、metric_enu/canvas_fit、cos(lat)、ECEF 正交与 3D Tiles 结构、畸形容器/TRS 与无效 CRS 均 ValueError（V3.7.38）
 │   ├── test_location_inconsistency_fix.py          # 定位中枢复用、访问事件与服务端时间戳契约
 │   ├── test_oauth_avatar_url.py                    # OAuth 头像 URL 归一化与来源安全回归
 │   ├── test_request_geo.py                         # IP 中枢私网跳过、请求缓存与异常降级
@@ -136,7 +141,7 @@ backend/
 │   ├── test_georef_restore_truncated.py           # 坐标回注上传图被截断回归（缺 IEND 无损补齐 / 无 IDAT 与半截像素流拒绝 / RGB-RGBA 像素守恒，V3.7.32）
 │   ├── test_georef_zoom_fallback.py               # 坐标往返导出高缩放层级空瓦片/占位图自动探测回退单测（V3.7.30）
 │   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6）
-│   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成测试
+│   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成 + build_wayback_catalog 字段语义（tile_scheme/官方 WMTS URL/错误脱敏）回归
 │   ├── test_secret_masking.py                     # 管理面敏感值掩码（列判定/行掩码/掩码回写拦截，V3.7.6）
 │   ├── test_webhook_helpers.py                    # HF Webhook 密钥头 / Space id 信任边界 / stage 提取单元测试
 │   ├── test_realtime_stats.py                     # 实时在线追踪回归（多标签隔离/同浏览器去重/注销清理/TTL/beacon/is_disconnected await 21 例）

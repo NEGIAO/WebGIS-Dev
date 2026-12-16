@@ -11,6 +11,7 @@ import { decodeTextContent } from '@common/data-import/textDecoder';
 import { yieldSlice } from './yieldUi';
 import type { DecompressOptions } from './decompressFile';
 import { readImportJson } from './jsonReader';
+import { describeTilesetHint, THREE_D_ONLY_ERROR_CODE } from './threeDOnlyData';
 
 export const RESOURCE_EXTENSIONS = new Set([
     'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'css', 'js', 'html', 'htm',
@@ -361,6 +362,17 @@ export async function buildArchivePackets({
             await yieldSlice(); options.signal?.throwIfAborted();
             try {
                 const geojsonData = await readImportJson(new Blob([task.entry.buffer]), { signal: options.signal });
+                // 3D Tiles 根文件（含坐标重建包）仅三维场景可加载：记录明确错误而不是产出伪 GeoJSON packet
+                const tilesetHint = describeTilesetHint(geojsonData, task.entry.path);
+                if (tilesetHint) {
+                    errors.push({
+                        entryName: task.entry.path,
+                        kind: 'geojson',
+                        message: tilesetHint.message,
+                        code: THREE_D_ONLY_ERROR_CODE,
+                    });
+                    continue;
+                }
                 const projectionResolved = await detectGeoJsonProjection(geojsonData);
                 if (projectionResolved.warning)
                     warnings.push(`${task.entry.path}: ${projectionResolved.warning}`);

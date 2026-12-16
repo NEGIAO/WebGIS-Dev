@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""/api/georef/* 路由：底图 → PNG → AI 编辑 → GeoTIFF 的坐标往返。
+"""/api/georef/* 路由：底图 → PNG → 外部编辑 → GeoTIFF / GeoJSON / 3D Tiles 的坐标往返。
 
 功能：提供 estimate（预览层级/尺寸）、export（导出带坐标元数据 PNG）、
-      restore（把编辑后的 PNG/JPEG 无损回注为 GeoTIFF）三个端点。
+      restore（编辑后的 PNG/JPEG 回注 GeoTIFF）、restore-vector（局部 GeoJSON → WGS84）、
+      restore-3d（局部 GLB → 3D Tiles 1.1 ZIP）五个端点。
 
-约束：按用户 2026-12-11 决策，三个端点均**不扣下载配额**；仅复用登录态与 SSRF 校验。
+约束：按用户 2026-12-11 决策，全部端点均**不扣下载配额**；仅复用登录态、限频与 SSRF 校验。
 """
 
 from __future__ import annotations
@@ -33,6 +34,16 @@ from .georef_engine import (
     restore_geotiff,
 )
 from .metadata import GeorefMetadata, parse_metadata
+from .model3d_engine import (
+    MAX_MODEL_BYTES as MAX_3D_UPLOAD_BYTES,
+    SCALE_MODES as MODEL3D_SCALE_MODES,
+    restore_model3d_tileset,
+)
+from .vector_engine import (
+    COORD_SPACES as VECTOR_COORD_SPACES,
+    MAX_GEOJSON_BYTES,
+    restore_vector_geojson,
+)
 from .throttle import MAX_REQUESTS as RATE_LIMIT_MAX
 from .throttle import WINDOW_SECONDS as RATE_LIMIT_WINDOW
 from .throttle import try_acquire
@@ -300,3 +311,102 @@ async def restore(
     if result.get("alpha_preserved"):
         headers["X-Georef-Alpha-Preserved"] = "1"
     return Response(content=result["tif_bytes"], media_type="image/tiff", headers=headers)
+
+
+# --------------------------------------------------------------------------- #
+# 2D 矢量 / 3D 模型坐标回注（V3.7.38）
+# --------------------------------------------------------------------------- #
+async def _require_metadata_upload(upload: Optional[UploadFile]) -> GeorefMetadata:
+    """矢量/3D 回注必须由用户显式提供 .georef.json（模型/矢量不含 tEXt 通道）。"""
+    if upload is None:
+        raise ValueError("必须上传 .georef.json 坐标元数据（矢量/模型文件无法内嵌 tEXt）")
+    raw = await upload.read(_MAX_SIDECAR_BYTES + 1)
+    if len(raw) > _MAX_SIDECAR_BYTES:
+        raise ValueError(f"坐标元数据超过 {_MAX_SIDECAR_BYTES // 1024}KB 上限")
+    return parse_metadata(raw)
+
+
+@router.post("/restore-vector")
+async def restore_vector(
+    geojson: UploadFile = File(..., description="局部坐标 GeoJSON（≤16MB）"),
+    metadata: UploadFile = File(..., description="必需：.georef.json 坐标元数据"),
+    coord_space: str = Query("pixel", description="pixel / normalized_1 / normalized_1000"),
+    source_w: Optional[int] = Query(None, ge=1, le=100000, description="pixel 模式源宽，缺省取 meta.out_w"),
+    source_h: Optional[int] = Query(None, ge=1, le=100000, description="pixel 模式源高，缺省取 meta.out_h"),
+    _current_user: dict = Depends(require_login),
+):
+    """把局部坐标 GeoJSON 还原为 RFC 7946（EPSG:4326）GeoJSON（不扣配额）。"""
+    _enforce_rate_limit(_current_user)
+    raw = await geojson.read(MAX_GEOJSON_BYTES + 1)
+    if not raw:
+        raise HTTPException(status_code=400, detail="GeoJSON 文件为空")
+    if len(raw) > MAX_GEOJSON_BYTES:
+        raise HTTPException(status_code=413, detail="GeoJSON 文件超过 16MB 上限")
+    try:
+        meta = await _require_metadata_upload(metadata)
+        if coord_space not in VECTOR_COORD_SPACES:
+            raise ValueError(f"coord_space 必须是 {', '.join(VECTOR_COORD_SPACES)} 之一")
+        result_bytes, stats = restore_vector_geojson(raw, meta, coord_space, source_w, source_h)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("矢量坐标回注失败")
+        raise HTTPException(status_code=500, detail="矢量回注失败，请稍后重试") from exc
+
+    stem = _safe_name(re.sub(r"\.[^.]+$", "", str(geojson.filename or "restored")))
+    filename = f"{stem}_restored.geojson"
+    encoded_name = quote(filename.encode("utf-8"), safe="")
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "X-Georef-Feature-Count": str(stats["feature_count"]),
+    }
+    if stats["repaired_count"]:
+        headers["X-Georef-Repaired-Features"] = str(stats["repaired_count"])
+    if stats["out_of_bounds_count"]:
+        headers["X-Georef-Out-Of-Bounds"] = str(stats["out_of_bounds_count"])
+    return Response(content=result_bytes, media_type="application/geo+json", headers=headers)
+
+
+@router.post("/restore-3d")
+async def restore_3d(
+    model: UploadFile = File(..., description="局部 GLB 模型（glTF 2.0，≤64MB）"),
+    metadata: UploadFile = File(..., description="必需：.georef.json 坐标元数据"),
+    scale_mode: str = Query("metric_enu", description="metric_enu / canvas_fit"),
+    altitude_m: float = Query(0.0, description="相对椭球面高度偏移"),
+    heading_deg: float = Query(0.0, description="绕 Z 轴水平偏航角（度）"),
+    _current_user: dict = Depends(require_login),
+):
+    """把局部 GLB 锚定为 3D Tiles 1.1 zip（tileset.json + model.glb，不扣配额）。"""
+    _enforce_rate_limit(_current_user)
+    raw = await model.read(MAX_3D_UPLOAD_BYTES + 1)
+    if not raw:
+        raise HTTPException(status_code=400, detail="GLB 文件为空")
+    if len(raw) > MAX_3D_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="GLB 文件超过 64MB 上限")
+    try:
+        meta = await _require_metadata_upload(metadata)
+        if scale_mode not in MODEL3D_SCALE_MODES:
+            raise ValueError(f"scale_mode 必须是 {', '.join(MODEL3D_SCALE_MODES)} 之一")
+        result = restore_model3d_tileset(raw, meta, scale_mode, altitude_m, heading_deg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("3D 坐标回注失败")
+        raise HTTPException(status_code=500, detail="3D 回注失败，请稍后重试") from exc
+
+    stem = _safe_name(re.sub(r"\.[^.]+$", "", str(model.filename or "model")))
+    filename = f"{stem}_3dtiles.zip"
+    encoded_name = quote(filename.encode("utf-8"), safe="")
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "X-Georef-3D-Scale-Mode": result["scale_mode"],
+        "X-Georef-3D-Ground-Size": f"{result['true_width_m']:.2f}x{result['true_height_m']:.2f}",
+        "X-Georef-3D-Auto-Scale": f"{result['scale']:.4f}",
+    }
+    return Response(content=result["zip_bytes"], media_type="application/zip", headers=headers)

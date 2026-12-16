@@ -1,5 +1,23 @@
 # ESRI Wayback World Imagery — 196 个历史影像图层完整清单
 
+> **用途说明**：本页仅是 ESRI 官方数据的**人工速查清单**，供本系统后端（`backend/services/historical_imagery.py`）
+> 定时同步 `MapServer?f=json` 元数据时对照，以及排查瓦片 URL 使用。本系统**不提供自建 WMTS、不中转瓦片**。
+>
+> - **对外共享 / ArcGIS Pro / QGIS 加载**：直接使用 ESRI 官方标准 WMTS 1.0.0 Capabilities：
+>   ```
+>   https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml
+>   ```
+>   图层名为 `WB_<year>_R<nn>`，支持 `default028mm`（默认）与 `GoogleMapsCompatible` 两个 TileMatrixSet，仅 RESTful 编码，格式 `image/jpeg`。
+> - **本系统内部瓦片模板**（占位符顺序为 `{z}/{y}/{x}`，即 `TileMatrix/TileRow/TileCol`，**不是**常见 XYZ 的 `{z}/{x}/{y}`）：
+>   ```
+>   https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/{layer_id}/{z}/{y}/{x}
+>   ```
+>   后端目录 JSON 以 `tile_url_template` + `tile_scheme: "zyx"` 显式标注该顺序，`xyz_url` 仅为兼容旧消费方的同值别名。
+> - **元数据源**（后端每日 03:15 与启动时同步，不实时访问）：
+>   ```
+>   https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer?f=json
+>   ```
+
 ## URL 格式
 ```
 https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/{layer_id}/{z}/{y}/{x}

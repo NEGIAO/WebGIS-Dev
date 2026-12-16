@@ -84,6 +84,10 @@ export async function applyOnImport(ctx: GroundCtx): Promise<GroundResult> {
     if (strategy.capability.mode === GROUND_MODE.NONE) {
         return groundOk({ skipped: true });
     }
+    // 坐标回注 3D Tiles：root.transform 即导出坐标，导入贴地既不入队也不执行
+    if (ctx?.record?.georeferenced) {
+        return groundFail(GROUND_REASON.GEOREFERENCED);
+    }
     if (!isTerrainReady(ctx.viewer, ctx.Cesium)) {
         deferGroundFit(ctx);
         return groundFail(GROUND_REASON.DEFERRED);
@@ -174,6 +178,8 @@ export async function reapplyAllOnTerrainChange(params: {
         const strategy = getStrategy(record?.type);
         // 只处理「导入即需要贴地」的类型；3D Tiles 为 manual，重配准同样需要（地形变了）
         if (!strategy || !strategy.capability.supportsFit) continue;
+        // 坐标回注 3D Tiles 已锁定地理坐标：不随地形切换重配准，也不计入失败
+        if (record?.georeferenced) continue;
         try {
             // Reset must work even for externally registered tilesets without terrain samples.
             const result = !terrainReady
@@ -217,6 +223,8 @@ export async function flushPendingGroundFits(params: {
     for (const ctx of list) {
         const strategy = getStrategy(ctx?.record?.type);
         if (!strategy) continue;
+        // 坐标回注 3D Tiles 已锁定地理坐标，补做队列中直接跳过
+        if (ctx?.record?.georeferenced) continue;
         try {
             const result = await strategy.fit({ ...ctx, viewer, Cesium, dataImport });
             if (result.ok) {

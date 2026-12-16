@@ -525,12 +525,13 @@ export class Instance {
 	};
 
 	public selectHistoricalSnapshot = (snapshot: any) => {
-		if (!snapshot?.xyz_url) return;
+		const tileUrl = String(snapshot?.tile_url_template || snapshot?.xyz_url || '').trim();
+		if (!tileUrl) return;
 		this.isSelectDropdownOpen.value = false;
 		this.ctx.emit('change-layer', {
 			layerId: 'custom',
 			source: 'custom-url',
-			customUrl: snapshot.xyz_url,
+			customUrl: tileUrl,
 		});
 	};
 
@@ -552,6 +553,7 @@ export class Instance {
 				id: entry.id,
 				date: entry.label,
 				name: entry.description,
+				tile_url_template: entry.customUrl,
 				xyz_url: entry.customUrl,
 			});
 			return;

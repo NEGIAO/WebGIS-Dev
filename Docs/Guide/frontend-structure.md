@@ -19,7 +19,7 @@ frontend/src/
 ├── api/
 │   ├── blobError.ts  # blob/JSON 错误体解析（后端文案还原；主站 client 与下载节点共用）
 │   ├── download.ts  # 底图下载任务 API
-│   ├── georef.ts  # 坐标往返 API（estimate / export PNG / restore GeoTIFF，不扣下载配额）
+│   ├── georef.ts  # 坐标回注 API（estimate / export PNG / restore GeoTIFF / restore-vector / restore-3d，不扣下载配额；V3.7.38 增两类端点）
 │   ├── geocoding.ts  # 天地图/高德地理编码
 │   ├── httpStatusMap.ts  # HTTP 状态码 + 高德 infocode 统一映射
 │   ├── index.ts  # 路由与守卫
@@ -41,7 +41,7 @@ frontend/src/
 │       ├── runtime.ts  # 前端运行时地图 token 配置接口
 │       ├── spatial.ts  # 空间分析接口
 │       ├── statistics.ts  # 统计/消息/公告
-│       ├── historicalImagery.ts  # 历史影像（Wayback 等）接口封装
+│       ├── historicalImagery.ts  # 历史影像（Wayback 等）接口封装（WaybackCatalogResponse/Layer 类型 + resolveWaybackTileUrl：优先 tile_url_template、回退 xyz_url）
 │       └── weather.ts  # 高德天气业务封装（前端直连；与 backend/weather.ts 后端代理同名不同义）
 ├── app/
 │   ├── HomeView.vue  # 首页（由 lazyHomeViewLoader 加载）
@@ -106,7 +106,7 @@ frontend/src/
 │   │   │   ├── CesiumAdvancedEffects.vue  # 高级视觉效果（高度雾/HBAO/移轴/大气）
 │   │   │   ├── CesiumAdvancedEffects.ts  # 高级视觉效果实例层（高度雾/HBAO/移轴/大气）
 │   │   │   ├── CesiumContainer.vue  # Cesium 容器（底图/地形 + URL 追踪 + 工具面板 + 拖拽导入；场景 Loading i18n；属性表改为注入 attrStore 复用 2D 组件）
-│   │   │   ├── CesiumContainer.ts  # Cesium 容器实例层（引擎就绪、工具挂载、视图状态导出）
+│   │   │   ├── CesiumContainer.ts  # Cesium 容器实例层（引擎就绪、工具挂载、视图状态导出；向导入层注入 disableTerrain 回调，贴地异常时切回平面地形，V3.7.38）
 │   │   │   ├── CesiumDataImportDialog.vue  # GLTF/GLB 模型放置坐标输入弹窗
 │   │   │   ├── CesiumDataImportDialog.ts  # GLTF/GLB 模型放置坐标弹窗实例层（表单校验与提交）
 │   │   │   ├── CesiumDrawMeasurePanel.vue  # 3D 绘制/测量面板（引擎感知：variant=draw 绘制工具+样式 / measure 测量工具；测量项开关、结果读数、记录、GeoJSON 导出；触屏档 pointer:coarse 目标≥40px）
@@ -147,7 +147,7 @@ frontend/src/
 │   │   │   │   ├── rasterHeightMesh.ts  # 单波段 GeoTIFF → 高程网格
 │   │   │   │   ├── rasterNoData.ts  # 栅格背景透明（三维侧）：按 NoData 重渲 canvas 并换 SingleTileImageryProvider（三波段同值判背景）
 │   │   │   │   ├── useCesiumCrsRedeclare.ts  # 三维图层「重设源坐标系」：把快照原始数值按新 CRS 重新解释，重建走 loadGeoJSON 以复用贴地/拔高/样式链路（三维侧仅 GeoJSON 留存快照）
-│   │   │   │   ├── useCesiumDataImport.ts  # 数据导入主逻辑（移除/清空走对象级宿主探测卸载 detachEntityFromScene，防 type 错配静默残留）
+│   │   │   │   ├── useCesiumDataImport.ts  # 数据导入主逻辑（移除/清空走对象级宿主探测卸载 detachEntityFromScene，防 type 错配静默残留；捕获 applyOnImport 结果，贴地失败/3D Tiles 高度异常 0 m 时经 disableTerrain 关闭真实地形并 message 警告，V3.7.38）
 │   │   │   │   ├── useCesiumDataOpsHandlers.ts  # 数据操作事件转发层（面板/拖拽/GLTF 弹窗 → dataImport，自容器抽离）
 │   │   │   │   └── loaders/
 │   │   │   │       ├── czmlLoader.ts  # CZML 时序数据加载器
@@ -157,14 +157,14 @@ frontend/src/
 │   │   │   │       ├── modelResource.ts  # 实例 Resource 根下载字节进度、取消与相对资源基址保留
 │   │   │   │       ├── kmlLoader.ts  # KML/KMZ 格式加载器（默认表达显式关闭标注，避免大批量要素逐标签编译）
 │   │   │   │       ├── shpLoader.ts  # Shapefile 格式加载器
-│   │   │   │       ├── tilesetLoader.ts  # 3D Tiles 数据集加载器
+│   │   │   │       ├── tilesetLoader.ts  # 3D Tiles 数据集加载器（ZIP/目录/本地 tileset.json；识别 asset.extras.georef 保留原始材质并记 georeferenced 锁定地理坐标，V3.7.38）
 │   │   │   │       │   └── tileset/  # 3D Tiles 加载分层
 │   │   │   │       │       ├── tilesetMaterial.ts  # 材质模式（白模/高度伪色/自定义 shader，MATERIAL_MODES+applyTilesetMaterial）
 │   │   │   │       │       ├── tilesetPath.ts  # 路径与目录递归工具（相对路径/Blob URL 重写/层级推断）
 │   │   │   │       │       ├── tilesetLeafSampling.ts  # 瓦片树叶子包围盒基底采样与面积加权分位数计算
 │   │   │   │       │       ├── tilesetSampleLoaders.ts  # 内置与 Cesium Ion 样例 3D Tiles 数据集加载器
 │   │   │   │       │       ├── tilesetTerrainConform.ts  # 逐顶点地形贴合（ENU 高程网格 → R32F 位移纹理 → CustomShader 顶点位移，刚性配准无解时的兜底）
-│   │   │   │       │       └── tilesetTerrainFit.ts  # 地形自适应（贴地 3.0：足迹探测 + 分位数整体配准 + 残差/覆盖率保护 + 逐顶点贴合兜底，fit/refit 契约）
+│   │   │   │       │       └── tilesetTerrainFit.ts  # 地形自适应（贴地 3.0：足迹探测 + 分位数整体配准 + 残差/覆盖率保护 + 逐顶点贴合兜底，fit/refit 契约；isGeoreferencedTileset 识别回注产物后跳过配准/重贴，V3.7.38）
 
 │   │   │   │       └── utils.ts  # 加载器共享工具函数（flyTo/clamp/blobUrl + 数据源句柄对象级宿主探测卸载 detachEntityFromScene）
 │   │   │   ├── interaction/
@@ -197,13 +197,14 @@ frontend/src/
 │   │   │   │   └── useCesiumCreditHider.ts  # 版权信息隐藏
 │   │   │   ├── terrain/
 │   │   │   │   ├── sourcePlacementSnapshot.ts  # Entity 原始贴地 Property/缺省状态 WeakMap 快照与批次让帧工具
-│   │   │   │   ├── groundPlacementCapabilities.ts  # 贴地能力**单一事实来源**（GROUND_MODE/REASON + 能力表 + getGroundCapability + VECTOR_SOURCE_LOAD_OPTIONS；加载保留源高程）
+│   │   │   │   ├── groundPlacementCapabilities.ts  # 贴地能力**单一事实来源**（GROUND_MODE/REASON 含 georeferenced + 能力表 + getGroundCapability + VECTOR_SOURCE_LOAD_OPTIONS；加载保留源高程）
 │   │   │   │   ├── groundPlacementRegistry.ts  # 类型 → 策略注册表（策略只提供行为，能力从能力表取；findMissingStrategies 供启动自检）
-│   │   │   │   ├── groundPlacementService.ts  # 贴地统一门面（applyOnImport/fit/async reset/reapply；切地形跨层让帧）
+│   │   │   │   ├── groundPlacementService.ts  # 贴地统一门面（applyOnImport/fit/async reset/reapply；切地形跨层让帧；georeferenced 记录跳过自动贴地/重贴/补做，V3.7.38）
+│   │   │   │   ├── importTerrainFallback.ts  # 导入贴地失败/高度异常为 0 判定纯函数（非良性 GROUND_REASON、矢量 clamped=0、3D Tiles 高度≈0 m；排除 glTF offset 0 与 georeferenced 跳过，V3.7.38）
 │   │   │   │   ├── terrainReadiness.ts  # 地形就绪判定与补做队列（唯一 isTerrainEnabled 调用点；地形未就绪时贴地请求按 recordId 去重入队）
 │   │   │   │   ├── strategies/
-│   │   │   │   │   ├── vectorGroundStrategy.ts  # 矢量贴地策略（geojson/kml/kmz/czml/shp/wayline：实体级 clamp + 恢复原始高程）
-│   │   │   │   │   ├── tilesetGroundStrategy.ts  # 3D Tiles 贴地策略（基底采样配准 + modelMatrix 复位 + 基座海拔滑杆，只编排不重写内部实现）
+│   │   │   │   │   ├── vectorGroundStrategy.ts  # 矢量贴地策略（geojson/kml/kmz/czml/shp/wayline：实体级 clamp + 恢复原始高程；detail 记录 clamped/total/dynamic，V3.7.38）
+│   │   │   │   │   ├── tilesetGroundStrategy.ts  # 3D Tiles 贴地策略（基底采样配准 + modelMatrix 复位 + 基座海拔滑杆，只编排不重写内部实现；georeferenced 记录返回 GEOREFERENCED 拒绝配准，V3.7.38）
 │   │   │   │   │   └── modelGroundStrategy.ts  # glTF 贴地策略（RELATIVE_TO_GROUND + 高程偏移，修正原点在几何中心的半截入土）
 │   │   │   │   ├── terrainClampService.ts  # 矢量/实体级贴地原语（isTerrainEnabled / clampEntityToGround / clampDataSourceToGround；仅供 vector 策略与 readiness 调用）
 │   │   │   │   ├── terrainSampling.ts  # 地形高度采样统一网关（mostDetailed 优先 + 层级阶梯防御降级）
@@ -465,7 +466,7 @@ frontend/src/
 │   │   │   ├── basemapPresets.ts  # 底图预设纯数据（BASEMAP_PRESETS + ALL_BASEMAP_PRESETS + URL_LAYER_OPTIONS，零 ol/cesium 依赖，自 ol 域迁入）
 │   │   │   ├── basemapOptions.ts  # 底图选项常量 + 公开 1-based URL 图层编号双向 helper
 │   │   │   ├── basemapRegistry.ts  # 双引擎底图选择规范化、旧路由兼容与历史年份分组
-│   │   │   ├── useWaybackCatalog.ts  # ESRI Wayback 动态历史影像目录（OL/Cesium 共用 composable，按需加载并映射为统一目录条目）
+│   │   │   ├── useWaybackCatalog.ts  # ESRI Wayback 动态历史影像目录（OL/Cesium 共用 composable，按需加载并映射为统一目录条目；经 resolveWaybackTileUrl 取规范模板，findByUrl 兼容 xyz_url 别名）
 │   │   │   ├── remoteServices.ts  # 在线服务注册表（WMS/WMTS/MVT/XYZ/ArcGIS 元数据 SSOT：多子层选择/顺序、逐层参数、渲染签名、TOC 动作与引擎定位 API）
 │   │   │   ├── remoteServiceImport.ts  # 在线源事务：引擎 staging、共享记录更新仲裁、原子提交与旧源补偿
 │   │   │   ├── remoteServiceNodeBuilder.ts  # 注册表记录 → TOC「在线服务」分组节点（folder + 多选子图层叶子；WMS/WMTS/ArcGIS 动态支持拖拽排序）
@@ -632,12 +633,12 @@ frontend/src/
 │   │   │   ├── usePanelDragResize.ts  # 浮层面板拖拽 + 八向缩放 + 视口夹取（移动端底部停靠）
 │   │   │   ├── useVirtualRows.ts  # 定高行虚拟滚动窗口（可视区 + overscan → 渲染区间）
 │   │   ├── data-import/
-│   │   │   ├── archiveProcessor.ts  # 归档解包
+│   │   │   ├── archiveProcessor.ts  # 归档解包（geoJsonTasks 识别 tileset.json 并记录 CESIUM_ONLY 错误而非产出伪 GeoJSON，V3.7.38）
 │   │   │   ├── batchProcessor.ts  # 批量数据分类
 │   │   │   ├── cesiumWarmup.ts  # Cesium 主脚本空闲预热（首屏就绪 6s + idle 后显式调用 ensureCesiumLoaded() 后台预载，saveData 跳过）
 │   │   │   ├── crsAware.ts  # ⚠️ 转发壳（canonical 在 crs/crsAware.ts）
 │   │   │   ├── crs-engine.ts  # ⚠️ 转发壳（canonical 在 crs/crs-engine.ts）
-│   │   │   ├── dataDispatcher.ts  # 数据格式分发
+│   │   │   ├── dataDispatcher.ts  # 数据格式分发（JSON 分支与 glb/gltf 识别三维专用数据并抛 CESIUM_ONLY 提示，V3.7.38）
 │   │   │   ├── decompressFile.ts  # ZIP 解压
 │   │   │   ├── decompressor.ts  # 通用解压器
 │   │   │   ├── yieldUi.ts  # 主线程让步、双 rAF 与隐藏页定时兜底；外部导入遮罩由 pipeline 自动驱动
@@ -666,12 +667,13 @@ frontend/src/
 │   │   │   ├── rasterPreview.ts  # 双引擎共享栅格显示预算、分源窗口读取与像素进度
 │   │   │   ├── shpPacketBuilder.ts  # SHP 包构建
 │   │   │   ├── textDecoder.ts  # 文本解码
+│   │   │   ├── threeDOnlyData.ts  # 三维专用数据识别与提示（3D Tiles 根 JSON / Georef 坐标重建标记 / tileset.json / glb/gltf → 请切换三维视图，code=CESIUM_ONLY，V3.7.38）
 │   │   │   ├── tifUtils.ts  # TIF 工具
 │   │   │   ├── useGisDropZone.ts  # 通用 GIS 文件拖拽导入 composable（isDragging/dragKind + 四事件处理器；支持 TOC 图层跨引擎拖拽落点）
-│   │   │   ├── useGisLoader.ts
+│   │   │   ├── useGisLoader.ts  # GIS 上传载荷解析与分发（二维拖入 3D Tiles/坐标重建 ZIP/GLB 时给出三维视图提示，V3.7.38）
 │   │   │   ├── useKmzLoader.ts
 │   │   │   ├── useSharedResourceLoader.ts
-│   │   │   ├── useAmapBuildingFetch.ts  # 高德建筑白模抓取编排（管理端 amap_key + 固定 z14 + 框选裁剪，V3.6.12）
+│   │   │   ├── useAmapBuildingFetch.ts  # 高德抓取编排（建筑单层 + 五层全量矢量 startVectorFetch 分层出包，V3.7.38）
 │   │   │   ├── useTdtBuildingFetch.ts  # 天地图抓取编排（建筑单层 + 全量多选分层 startVectorFetch + 分层出包，V3.6.17）
 │   │   │   ├── useTencentBuildingFetch.ts  # 腾讯建筑白模抓取编排（范围→抓取→GeoJSON→包File入库，V3.6.11）
 │   │   │   ├── vectorUtils.ts  # 矢量工具（文本解码/类型归一）
@@ -686,6 +688,16 @@ frontend/src/
 │   │   │   ├── parsers/
 │   │   │   │   ├── amapAoiParser.ts  # 高德 AOI 解析
 │   │   │   │   ├── amapBuildingFetcher.ts  # 高德建筑白模矢量抓取（管理端 amap_key，输出 WGS-84 GeoJSON，默认直连）
+│   │   │   │   ├── amap/  # 高德矢量瓦片全要素解析（五层 + 样式映射 + 精确裁剪，V3.7.38）
+│   │   │   │   │   ├── amapStyleClassMap.json  # 高德官方样式 2.0.2.45 映射数据（POI 分类 / 区域填色 / 样式派生，与参考脚本一致）
+│   │   │   │   │   ├── clip.ts  # WGS-84 bbox 精确裁剪（点/线/面，Liang-Barsky + Sutherland-Hodgman）
+│   │   │   │   │   ├── coords.ts  # 瓦片内坐标 → GCJ-02、path2Coords（奇数长度坐标流丢弃末尾落单值，防 NaN）、高德瓦片号换算
+│   │   │   │   │   ├── decode.ts  # 帧解包（gzip+protobuf）+ 五层统一 GeoJSON 出口 + 键补全/区域分类
+│   │   │   │   │   ├── fetch.ts  # 双数据变体抓取（重试/限速/裁剪/去重/统计）+ 下载
+│   │   │   │   │   ├── pbf.ts  # protobuf 底层（reader / packed 数组 / schema 驱动 decodeMsg）
+│   │   │   │   │   └── styleMap.ts  # 官方样式映射访问（POI 分类 / 区域填色 / 样式派生字段）
+│   │   │   │   ├── amapVectorFetcher.ts  # 高德全量矢量抓取入口（re-export 图层字典/解码/裁剪/抓取）
+│   │   │   │   ├── amapVectorLayers.ts  # 高德五层字典（poi/road/region/building/transit）+ 选择归一化 + 变体映射
 │   │   │   │   ├── dbfParser.ts  # DBF 解析
 │   │   │   │   ├── kmlParser.ts  # KML/KMZ 解析
 │   │   │   │   ├── kmlStyleParser.ts  # KML 样式解析
@@ -714,10 +726,10 @@ frontend/src/
 │   │   │   │   ├── tencentBuildingFetcher.ts  # 腾讯建筑白模矢量抓取（浏览器直跑，输出 WGS-84 GeoJSON）
 │   │   │   │   └── tifLoader.ts  # GeoTIFF 加载
 │   │   │   ├── components/
-│   │   │   │   ├── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 天地图分层多选 + 入库/下载）
-│   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/合规确认/范围表单/入库）
-│   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：导出 PNG → 外部编辑 → 回注 GeoTIFF 三段式向导
-│   │   │   │   └── GeorefStudio.ts  # 坐标往返实例层（框选/底图预设/estimate/export/restore 编排；上传/下载字节进度与独立超时）
+│   │   │   │   ├── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 高德/天地图分层多选 + 入库/下载）
+│   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/矢量源泛化多选/合规确认/范围表单/入库）
+│   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：导出 PNG → 外部处理 → 栅格/2D 矢量/3D 模型三模式回注向导
+│   │   │   │   └── GeorefStudio.ts  # 坐标回注实例层（框选/底图预设/estimate/export/restore* 编排；模式切换、矢量与 3D 参数、上传/下载进度与独立超时）
 │   │   │   ├── utils/
 │   │   │   │   ├── basemapTemplate.ts  # 通用底图模板解析（下载面板与坐标往返面板共用）
 │   │   │   │   ├── georefAspectRatio.ts  # 坐标往返导出框选宽高比预设与 EPSG:3857 几何换算纯函数
@@ -725,7 +737,7 @@ frontend/src/
 │   │   │   │   ├── extentMetrics.ts  # 范围度量纯函数（跨度/近似 km/比例缩略框，二三维选择器共用）
 │   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
 │   │   │   │   ├── extentFromLayers.ts  # 从地图图层枚举范围候选（managedLayerId 口径，选择器自行调用）
-│   │   │   │   ├── georefPromptPresets.ts  # 坐标往返「提示词方向」预设清单（超分/道路/建筑/水体/植被/地类/风格化/地形晕渲）
+│   │   │   │   ├── georefPromptPresets.ts  # 坐标回注提示词预设（8 个栅格方向 + vectorGeojson / model3dBlender；3D 注入 {tw}/{th} 真实米制平面，V3.7.38）
 │   │   │   │   └── georefTransfer.ts  # 坐标往返字节/元数据/文件名纯函数
 │   │   │   └── stores/
 │   │   │       └── useDownloadStore.ts  # 下载任务状态
@@ -1023,8 +1035,9 @@ frontend/src/
 │       │   ├── useMapState.ts  # 2D 地图状态（URL 同步/图层切换/视图动画编排）
 │       │   ├── useMapStateHelpers.ts  # 纯工具（debounce/参数解析格式化/默认底图序号）
 │       │   ├── useMapDecorations.ts  # 地图装饰图层（经纬网 + 中心点标记）
-│       │   ├── tileGridMath.ts  # 标准 XYZ 瓦片网格纯计算（索引范围/投影与地面分辨率/标签，零 OL 依赖）
-│       │   ├── useMapTileGridOverlay.ts  # 瓦片网格实时可视化（OL 矢量网格 + z/x/y 与 m/px 标签 + HUD，实际瓦片像元宽度判定）
+│       │   ├── tileGridMath.ts  # 标准 XYZ 瓦片网格纯计算（索引范围/投影与地面分辨率/标签/tileCenterLonLat 瓦片中心经纬度，零 OL 依赖）
+│       │   ├── waybackTileStatus.ts  # Wayback 瓦片 release 探测纯函数（经 CF Worker /api/wayback/resolve，避免浏览器跨域 HEAD；结构化降级，V3.7.38 审查修复）
+│       │   ├── useMapTileGridOverlay.ts  # 瓦片网格实时可视化（OL 矢量网格 + z/x/y 与 m/px 标签 + HUD，实际瓦片像元宽度判定；Wayback 瓦片查询追加快照/上线日期与官方查询链接，V3.7.38）
 │       │   ├── useMapBasemapInstances.ts  # 2D 底图图层实例管理（按需挂载源、显隐/ZIndex 刷新与隐藏层清理）
 │       │   ├── useMapSwipe.ts
 │       │   ├── useMapUIEventHandlers.ts
@@ -1047,7 +1060,7 @@ frontend/src/
 │       │       ├── cooperativeGeoJson.ts  # 每 256 要素转换/让步，保留投影、属性与顺序并检查取消
 │       │       ├── kmlStyleAdapter.ts  # 原生 KML 样式基线与中立来源 sidecar 桥接（≥1000 要素走原生样式惰性来源路径）
 │       │       ├── kmlTextHelpers.ts  # KML 命名空间归一/绘制顺序/要素解析
-│       │       └── vectorImportPipeline.ts  # 矢量单文件解析入库 + dispatch 逐包入库
+│       │       └── vectorImportPipeline.ts  # 矢量单文件解析入库 + dispatch 逐包入库（JSON/ZIP 分支识别 3D Tiles 根文件并提示切换三维视图，V3.7.38）
 │       ├── drawing/
 │       │   ├── composables/
 │       │   │   ├── useAdvancedDrawing.ts
@@ -1227,3 +1240,5 @@ V3.7.36 Cesium 贴地与体积云回归：`frontend/tests/cesium/tilesetTerrainC
 大数据导入回归：`frontend/tests/data-import/importProgress.test.ts`（阶段进度、流式取消、队列/输入锁与期限、批次真实计数）；`importActivity.test.ts`（遮罩/首屏生命周期隔离、未知进度与活跃任务保留）；`jsonReader.test.ts`（大 Blob Worker、终止与迟到回调）；`gisResourceBudget.test.ts`（逐项消费、取消及归档资源补偿）；`frontend/tests/ol/largeImportWork.test.ts`（分批要素与有界统计）；`nonGeorefRasterPreview.test.ts`（原范围、原始像元查询与多光谱显示波段）；`frontend/tests/cesium/largeImportResources.test.ts`（真实 Resource 克隆/派生、GLB 元数据切片及栅格预算）。
 
 V3.7.37 标注/性能/跨引擎回归：`frontend/tests/georef/georefRestoreTimeout.test.ts`（坐标回注使用独立上传超时与上传/下载字节进度）；`frontend/tests/layer-tree/crossEngineImportMenu.test.ts`（TOC 导入到 2D/3D 能力菜单与事件、图层拖拽落点过滤、统一 loading 进度明细与 owner 隔离）；`frontend/tests/cesium/exportLayerGeoJson.test.ts`（跨引擎 GeoJSON 保留来源 Feature id 并剔除导出元信息，默认导出保持兼容）；`frontend/tests/portrayal/labelTextFallback.test.ts`（`portrayal_*` 内部属性不参与标注与图层名兜底）；`frontend/tests/portrayal/olPresentation.test.ts`（replace 策略不走原生 WebGL 快速路径、要素 `maxLabels` 覆盖不被图层预算粗筛误拒、WebGL 属性刷新与内部属性裁剪）。
+
+V3.7.38 坐标回注扩展与 Wayback 查询回归：`frontend/tests/ol/tileGridWayback.test.ts`（Wayback 瓦片查询用标准 XYZ 瓦片中心经纬度换算）；`frontend/tests/georef/georefPromptPresets.test.ts`（新增 `{tw}/{th}` 占位符校验与真实地面尺寸插值）；`frontend/tests/georef/georefRestoreExtensions.test.ts`（`restore-vector` / `restore-3d` 端点、查询参数、长超时、multipart 安全与进度回调）；`frontend/tests/cesium/georefTilesetImport.test.ts`（本地 ZIP 解压后 `content.uri='model.glb'` 改写为 blob URL、georef 标记跳过白膜并保留原始材质、本地 `tileset.json` 同样识别 georef 并记 `georeferenced`，普通 tileset 仍走白膜）；`frontend/tests/cesium/tilesetTerrainFitSafety.test.ts` 新增回注产物锁定用例（`fitTilesetToTerrain` 不改 `modelMatrix` 且不采样地形、`refitTilesetToTerrain` 返回 `false`、策略返回 `georeferenced`）；`frontend/tests/data-import/amapVectorFetcher.test.ts`（高德坐标数学/五层解码/gzip 大帧/wiretype 容错/裁剪/去重/选择归一，含奇数长度坐标流不产出 NaN 回归）。

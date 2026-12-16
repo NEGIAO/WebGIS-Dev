@@ -22,6 +22,11 @@ import {
 import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 import { createImportPresentation, mergePresentation } from '@common/portrayal';
 import { readImportJson } from '@common/data-import/jsonReader';
+import {
+    createThreeDOnlyError,
+    describeTilesetHint,
+    THREE_D_ONLY_ERROR_CODE,
+} from '@common/data-import/threeDOnlyData';
 
 export interface VectorImportPipelineDeps {
     createManagedVectorLayer: (...args: any[]) => any;
@@ -88,6 +93,12 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             );
 
             if (!vectorPacket) {
+                const threeDError = (dispatched.errors || []).find(
+                    (item: any) => item?.code === THREE_D_ONLY_ERROR_CODE,
+                );
+                if (threeDError?.message) {
+                    throw Object.assign(new Error(threeDError.message), { code: THREE_D_ONLY_ERROR_CODE });
+                }
                 throw new Error('压缩包中未找到可用矢量数据');
             }
 
@@ -146,6 +157,8 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
 
         if (normalizedType === 'geojson' || normalizedType === 'json') {
             const geojsonData = await readImportJson(content instanceof ArrayBuffer ? new Blob([content]) : content, { signal: getImportContext?.()?.signal });
+            const tilesetHint = describeTilesetHint(geojsonData, name);
+            if (tilesetHint) throw createThreeDOnlyError(tilesetHint);
             const detectedProjection = detectGeoJSONProjection(geojsonData);
             const dataProjection = await resolveSupportedProjection(
                 detectedProjection,

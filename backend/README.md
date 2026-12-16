@@ -19,7 +19,7 @@ WebGIS 后端服务（FastAPI，Python 3.12），17 组 `/api/*` 路由。HF Spa
 - Agent 对话：`/api/agent/*`、`/api/admin/agent/*`（三种 Key 模式 + 配额）
 - 空间分析：`/api/v1/spatial`（8 算子，Shapely 2.x + pyproj）
 - 外部代理：`/api/proxy/*`（**仅白名单** `amap/*`、`search/nominatim`、`geo/epsg`、`ipapi/country`）
-- 历史影像：`/api/historical-imagery/*`（ESRI Wayback 目录，SQLite 缓存）
+- 历史影像：`/api/historical-imagery/*`（ESRI Wayback 元数据缓存与适配，SQLite 缓存；**不中转瓦片、不自建 WMTS**。对外共享 / ArcGIS Pro / QGIS 请直接使用响应中的 `wmts_capabilities_url`，即 ESRI 官方 `https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml`）
 - 统计与实时：`/api/statistics/*`、`/api/log-visit`、`/api/monitor/*`（UV/PV、SSE 日志流、在线 presence）
 - 管理：`/api/admin/*`、`/api/admin/api-keys/*`、`/api/runtime-config/*`（运行时配置、Key 池）、`/api/webhook`
 

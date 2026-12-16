@@ -20,7 +20,7 @@ import { flyToEntity } from './utils';
 export const TILESET_JSON_INDICATOR = 'tileset.json';
 
 import { getTileLevel, readDirRecursive, rewriteTilesetContentUrls } from './tileset/tilesetPath';
-import { fitTilesetToTerrain } from './tileset/tilesetTerrainFit';
+import { fitTilesetToTerrain, isGeoreferencedTileset } from './tileset/tilesetTerrainFit';
 import { applyTilesetMaterial } from './tileset/tilesetMaterial';
 import { withCesiumTilesetResourceBudget } from '../../resourceBudget';
 
@@ -135,13 +135,16 @@ export async function loadTilesetFromFileMap({
     const tileset = await Cesium.Cesium3DTileset.fromUrl(tilesetUrl, withCesiumTilesetResourceBudget({}));
     console.warn('[3DTiles][import] Cesium3DTileset.fromUrl 完成，boundingSphere:', tileset.boundingSphere);
 
+    const isGeorefTileset = isGeoreferencedTileset(rootJson);
     const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
         tileset, viewer, Cesium, rootJson, rootJsonUrl: tilesetUrl, message,
     });
 
     const id = `tileset_${++nextId.current}`;
     viewer.scene.primitives.add(tileset);
-    applyTilesetMaterial(tileset, 'baimo', Cesium);
+    // V3.7.38：坐标回注产出的 3D Tiles 保留 AI/Blender 原始材质，不强制白模化。
+    const materialMode = isGeorefTileset ? 'none' : 'baimo';
+    if (!isGeorefTileset) applyTilesetMaterial(tileset, 'baimo', Cesium);
 
     const record = {
         id,
@@ -154,7 +157,9 @@ export async function loadTilesetFromFileMap({
         currentBaseHeight,
         fitResidual,
         terrainFitSamples: baseSamples,
-        materialMode: 'baimo',
+        materialMode,
+        // V3.7.38：已锁定地理坐标（root.transform 为权威位姿），导入后不再自动贴地
+        georeferenced: isGeorefTileset,
     };
     loadedDataSources.value = [...loadedDataSources.value, record];
 
@@ -189,13 +194,19 @@ export async function loadTilesetJSON({
 
         const tileset = await Cesium.Cesium3DTileset.fromUrl(tilesetUrl, withCesiumTilesetResourceBudget({}));
 
+        // 本地 tileset.json 直接解析根 JSON：既用于坐标回注判定，也避免 file:// 下 fetch 取不到
+        let rootJson: any;
+        try { rootJson = JSON.parse(await file.text()); } catch { rootJson = null; }
+        const isGeorefTileset = isGeoreferencedTileset(rootJson);
+
         const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
-            tileset, viewer, Cesium, rootJsonUrl: tilesetUrl, message,
+            tileset, viewer, Cesium, rootJson, rootJsonUrl: tilesetUrl, message,
         });
 
         const id = `tileset_${++nextId.current}`;
         viewer.scene.primitives.add(tileset);
-        applyTilesetMaterial(tileset, 'baimo', Cesium);
+        const materialMode = isGeorefTileset ? 'none' : 'baimo';
+        if (!isGeorefTileset) applyTilesetMaterial(tileset, 'baimo', Cesium);
 
         const record = {
             id,
@@ -207,7 +218,8 @@ export async function loadTilesetJSON({
             currentBaseHeight,
             fitResidual,
             terrainFitSamples: baseSamples,
-            materialMode: 'baimo',
+            materialMode,
+            georeferenced: isGeorefTileset,
         };
         loadedDataSources.value = [...loadedDataSources.value, record];
 

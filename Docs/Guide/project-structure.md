@@ -57,6 +57,8 @@ WebGIS_Dev/
 │   ├── CheckUiConventions.py          # UI 约定门禁（硬错误 window.confirm/alert、transition:all + 四项棘轮指标：z-index 魔数 / 原生 select / 内联 svg / 硬编码色值）
 │   ├── CheckVueParadigm.py            # Vue 视图/实例分离范式完整性门禁（单 script src / 样式内聚禁外置 src / 零宏 / 零保留前缀 / 零原型公有方法）
 │   ├── CheckVersionConsistency.py     # 版本号一致性门禁（README 简介行/版本表首行/页脚 ⇄ CHANGELOG 首条；版本表恒定 3 行）
+│   ├── campus_fine_3d.py              # 校园正射影像 LOD2.5 精细三维建模与 GLB 直出（Blender 3.6+/4.x/5.x）
+│   ├── campus_output/                 # 建模脚本运行产物（campus_fine_3d.glb / verify_topdown.png，不入源码门禁）
 │   ├── SyncStructureTree.py           # 结构树文档 .js → .ts 批量同步辅助脚本
 │   ├── ui-conventions-baseline.json   # CheckUiConventions 的棘轮基线（四项指标当前值，--update 收紧）
 │   ├── tests/
@@ -97,14 +99,24 @@ Docs/
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
 │   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md）
-│       ├── 2026-12-15/                # 体积云观感回归、原生天空恢复、V3.7.36 暂存区审查归并、TOC 标注兜底与 KML/WebGL 性能治理、跨引擎导入与 V3.7.37 归并
+│       ├── 2026-12-16/                # 高德矢量瓦片全要素提取（五层解析、WGS-84 纠偏、面板分层多选）、V3.7.38 终审归并与提交前复审（第三轮）、导入贴地异常自动降级与二维导入三维数据提示
+│       │   ├── 2026-12-16-amap-full-vector-fetch.md # 高德五层解析/样式分类/精确裁剪/面板分层与测试记录
+│       │   ├── 2026-12-16-3d-only-import-hint-in-2d.md # 二维视图拖入坐标重建 3D Tiles ZIP/GLB 时明确提示切换三维视图
+│       │   ├── 2026-12-16-import-terrain-fallback.md # 导入贴地失败/高度异常 0 m 自动关闭真实地形并 message 提醒
+│       │   ├── 2026-12-16-v3738-final-review-and-consolidation.md # V3.7.38 终审：配置登记/校园脚本几何与贴图/Georef 边界防护/高德修复/版本归并与门禁记录
+│       │   └── 2026-12-16-v3738-staged-review-round3.md # V3.7.38 提交前复审（第三轮）：畸形 GLB / 无效 CRS 400 归一、高德坐标流奇数长度防护与文档同步
+│       ├── 2026-12-15/                # 体积云观感回归、原生天空恢复、V3.7.36/V3.7.37 暂存区审查归并、TOC 标注兜底与 KML/WebGL 性能治理、跨引擎导入、Wayback 目录字段语义增强与瓦片网格查询、Georef 2D/3D 坐标回注扩展、V3.7.38 暂存区审查归并、校园 LOD2.5 Blender 脚本
 │       │   ├── 2026-12-15-cloud-preset-v3735-and-native-sky.md # 三档观感回归 V3.7.35、shadowOnly 地面云影与恢复 Cesium 原生天空
 │       │   ├── 2026-12-15-fix-large-kml-label-performance.md # KML/KMZ 默认关闭标注与双引擎标注热路径性能治理
 │       │   ├── 2026-12-15-gpu-webgl-large-vector-rendering.md # OL 大图层 WebGL GPU 渲染通道、GLSL 属性名修复与标注热路径治理
 │       │   ├── 2026-12-15-optimize-kml-import-and-viewport-labels.md # 大 KML 惰性样式、内部属性裁剪与 Cesium 标签视口缓存
 │       │   ├── 2026-12-15-fix-toc-label-layer-name-fallback.md # TOC 矢量标注混合图层不误兜底图层名（OL/Cesium 图层级判据、文案与回归测试）
 │       │   ├── 2026-12-15-v3736-staged-review-and-consolidation.md # V3.7.36 暂存区审查、缺陷修复、版本归并与门禁记录
-│       │   └── 2026-12-15-v3737-staged-review-and-consolidation.md # V3.7.37 暂存区审查（配置登记/WebGL 属性/标注预算/跨引擎保真等修复）、版本归并与门禁记录
+│       │   ├── 2026-12-15-v3737-staged-review-and-consolidation.md # V3.7.37 暂存区审查（配置登记/WebGL 属性/标注预算/跨引擎保真等修复）、版本归并与门禁记录
+│       │   ├── 2026-12-15-wayback-catalog-metadata-semantics.md # Wayback 目录接口职责澄清与字段语义增强（tile_url_template/tile_scheme/官方 WMTS URL）
+│       │   ├── 2026-12-15-georef-vector-and-model3d-restore.md # Georef 扩展至 2D GeoJSON 与 3D GLB 坐标回注（Blender 坐标契约、3D Tiles 1.1 ZIP 与本地导入兼容）
+│       │   ├── 2026-12-15-campus-fine-3d-blender-script.md # 校园正射影像 LOD2.5 精细建模 Blender 脚本与 GLB 直出记录（过程编号 V3.7.39，并入 V3.7.38）
+│       │   └── 2026-12-15-v3738-staged-review-and-consolidation.md # V3.7.38 暂存区审查（3D region 包络/矢量非有限坐标/非栅格回注不误触发 TIFF 导入/进度与文案修复）、版本归并与门禁记录
 │       ├── 2026-12-14/                # 当日其它日志见实际目录
 │       │   ├── 2026-12-14-unified-data-import-pipeline.md # 导入统一生命周期调研、授权实施、验证与实机边界
 │       │   ├── 2026-12-14-large-data-import-pipeline.md # 大数据导入进度、调度、解析/栅格预算与验证
@@ -136,6 +148,7 @@ Docs/
 │   ├── basemap-catalog-redesign.md    # 底图目录统一元数据与分类重构现状（V3.7.16 本批）
 │   ├── basemap-multisource-style-plan.md # 多源矢量样式（styleGroup）合成方案（V3.7.17 本批已实施）
 │   ├── multi-format-data-import.md    # 多格式数据导入：拖拽加载，2D/3D 双管线
+│   ├── ai-image-georeference-reconstruction.md # AI 影像地理重建：PNG/GeoJSON/GLB 三类型回注（GeoTIFF / RFC 7946 / 3D Tiles 1.1）与 Blender 坐标契约（Mermaid）
 │   ├── unified-data-import-pipeline.md # 外部导入任务、引擎端口、提交/补偿、统一反馈与健康（Mermaid）
 │   ├── cesium-rendering-and-ground-placement.md # Cesium 帧调度、贴地恢复与资源预算现状（Mermaid）
 │   ├── spatial-analysis-backend.md    # 空间分析：单端点分发，Shapely 后端 8 算子

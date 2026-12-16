@@ -137,6 +137,8 @@ export const TIANDITU_SEARCH_DEFAULT_BOUND: string = String(import.meta.env.VITE
 export const DISTRICT_BOUNDARY_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_DISTRICT_BOUNDARY_BASE_URL || 'https://geo.datav.aliyun.com/areas_v3/bound'));
 /** 五级行政区划代理基址（CF Worker negiao-api；源站无 CORS，禁止浏览器直连） */
 export const DISTRICT_FIVE_LEVEL_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_DISTRICT_FIVE_LEVEL_BASE_URL || 'https://api.negiao.cn/api/district'));
+/** Wayback 瓦片版本探测基址（CF Worker negiao-api；ESRI 源站无 CORS，禁止浏览器直连 HEAD） */
+export const WAYBACK_RESOLVE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_WAYBACK_RESOLVE_URL || 'https://api.negiao.cn/api/wayback/resolve'));
 
 /** 第三方数据接口基址（Cloudflare Worker `negiao-api`，源码见 NEGIAO.github.io 仓库 workers/github-stats/）。
  * 落地页的 Stars / Forks / 版本号 / Star History 趋势图、页脚访客数据统一走它：

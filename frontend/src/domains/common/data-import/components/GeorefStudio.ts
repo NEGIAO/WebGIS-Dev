@@ -28,8 +28,11 @@ import {
     apiGeorefEstimate,
     apiGeorefExport,
     apiGeorefRestore,
+    apiGeorefRestoreVector,
+    apiGeorefRestoreModel3d,
     type GeorefEstimateResult,
     type GeorefMetadata,
+    type GeorefRestoreProgress,
 } from '@/api/georef';
 import {
     base64ToBlob,
@@ -114,6 +117,52 @@ export class Instance {
     } | null>(null);
 
     // ── 还原表单 ──
+    public coordSpaceOptions = computed(() => [
+        { value: 'pixel', label: this.t('georef.coordSpacePixel') },
+        { value: 'normalized_1', label: this.t('georef.coordSpaceNormalized1') },
+        { value: 'normalized_1000', label: this.t('georef.coordSpaceNormalized1000') },
+    ]);
+    public scaleModeOptions = computed(() => [
+        { value: 'metric_enu', label: this.t('georef.scaleMetricEnu') },
+        { value: 'canvas_fit', label: this.t('georef.scaleCanvasFit') },
+    ]);
+    public onCoordSpaceChange = (value: string | number): void => {
+        this.coordSpace.value = (['pixel', 'normalized_1', 'normalized_1000'].includes(String(value))
+            ? String(value)
+            : 'pixel') as 'pixel' | 'normalized_1' | 'normalized_1000';
+    };
+    public onScaleModeChange = (value: string | number): void => {
+        this.scaleMode.value = String(value) === 'canvas_fit' ? 'canvas_fit' : 'metric_enu';
+    };
+
+    /** 回注模式选项（模板 v-for） */
+    public restoreModes = [
+        { value: 'raster' as const, labelKey: 'georef.modeRaster' },
+        { value: 'vector' as const, labelKey: 'georef.modeVector' },
+        { value: 'model3d' as const, labelKey: 'georef.modeModel3d' },
+    ];
+    /** 切换回注模式：清空已选产物与上一次回注的栅格警告，避免把 PNG 提交给矢量端点或残留提示 */
+    public onRestoreModeChange = (mode: 'raster' | 'vector' | 'model3d'): void => {
+        if (this.restoreMode.value === mode) return;
+        this.restoreMode.value = mode;
+        this.editedFile.value = null;
+        this.restoreSummary.value = '';
+        this.fileError.value = '';
+        this.aspectWarning.value = false;
+        this.downscaledWarning.value = false;
+        this.alphaPreserved.value = false;
+        if (this.imageInput.value) this.imageInput.value.value = '';
+    };
+
+    /** 回注模式：栅格影像 / 2D 矢量 / 3D 模型 */
+    public restoreMode = ref<'raster' | 'vector' | 'model3d'>('raster');
+    /** 矢量回注坐标空间；3D 回注缩放模式与锚定参数 */
+    public coordSpace = ref<'pixel' | 'normalized_1' | 'normalized_1000'>('pixel');
+    public scaleMode = ref<'metric_enu' | 'canvas_fit'>('metric_enu');
+    public altitudeM = ref(0);
+    public headingDeg = ref(0);
+    /** 回注摘要（要素数/修复数/地面尺寸/缩放） */
+    public restoreSummary = ref('');
     public editedFile = ref<File | null>(null);
     public sidecarFile = ref<File | null>(null);
     /** 当前 sidecar 是否来自本会话的导出自动回填（区别于用户手动选择） */
@@ -247,6 +296,8 @@ export class Instance {
             : this.t('georef.promptRatioFree', { ratio: ratioLabel });
         // 两级插值：先把任务描述里的 {w}/{h}/{ratio} 等填掉，再整体注入第 6 条。
         // 未提供的占位符由 interpolate 原样保留，不会抛错也不会留下半成品。
+        const centerLat = (this.bbox.minLat + this.bbox.maxLat) / 2;
+        const latScale = Math.cos((centerLat * Math.PI) / 180);
         const taskParams = {
             w,
             h,
@@ -254,6 +305,8 @@ export class Instance {
             res: formatMetric(info?.resolution_m ?? 1, 3),
             gw: formatMetric(info?.ground_width_m ?? 0, 0),
             gh: formatMetric(info?.ground_height_m ?? 0, 0),
+            tw: formatMetric((info?.ground_width_m ?? 0) * latScale, 2),
+            th: formatMetric((info?.ground_height_m ?? 0) * latScale, 2),
         };
         const task = this.t(this.activePromptPreset.value.taskKey, taskParams);
         return this.t('georef.prompt', {
@@ -307,8 +360,16 @@ export class Instance {
         this.hasExtent.value && Boolean(this.tileTemplate.value) && !this.exporting.value && !this.restoring.value,
     );
     public canRestore = computed(() =>
-        Boolean(this.editedFile.value) && !this.exporting.value && !this.restoring.value,
+        Boolean(this.editedFile.value)
+        && (this.restoreMode.value === 'raster' || Boolean(this.sidecarFile.value))
+        && !this.exporting.value && !this.restoring.value,
     );
+    /** 回注按钮文案：随模式切换（栅格→GeoTIFF，矢量→GeoJSON，模型→3D Tiles） */
+    public restoreBtnLabel = computed(() => {
+        if (this.restoreMode.value === 'vector') return this.t('georef.restoreBtnVector');
+        if (this.restoreMode.value === 'model3d') return this.t('georef.restoreBtnModel3d');
+        return this.t('georef.restoreBtn');
+    });
     public isBusy = computed(() => this.estimating.value || this.exporting.value || this.restoring.value);
 
     // ── 生命周期 ──
@@ -601,20 +662,37 @@ export class Instance {
         this.fileError.value = '';
         if (!file) return;
         const isImage = /^image\/(png|jpeg|webp)$/i.test(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name);
+        // 排除坐标 sidecar（*.georef.json）：它属于第 2 个投放区，不能当矢量回注载荷提交
+        const isVector = /\.(geojson|json)$/i.test(file.name) && !/\.georef\.json$/i.test(file.name);
+        const isModel = /\.glb$/i.test(file.name);
         const isSidecar = /\.json$/i.test(file.name) || /json/i.test(file.type);
         if (kind === 'image') {
-            if (!isImage) {
-                this.fileError.value = this.t('georef.errImageType');
+            const mode = this.restoreMode.value;
+            const accepted = mode === 'raster' ? isImage : mode === 'vector' ? isVector : isModel;
+            if (!accepted) {
+                this.fileError.value = mode === 'raster'
+                    ? this.t('georef.errImageType')
+                    : mode === 'vector'
+                        ? this.t('georef.errVectorType')
+                        : this.t('georef.errModelType');
                 this.message.error(this.fileError.value);
                 return;
             }
-            if (file.size > MAX_IMAGE_BYTES) {
-                this.fileError.value = this.t('georef.errImageSize');
+            const limit = mode === 'model3d'
+                ? 64 * 1024 * 1024
+                : mode === 'vector'
+                    ? 16 * 1024 * 1024
+                    : MAX_IMAGE_BYTES;
+            if (file.size > limit) {
+                this.fileError.value = mode === 'raster'
+                    ? this.t('georef.errImageSize')
+                    : this.t('georef.errInputSize');
                 this.message.error(this.fileError.value);
                 return;
             }
             this.editedFile.value = file;
             this.aspectWarning.value = false;
+            this.restoreSummary.value = '';
         } else {
             if (!isSidecar) {
                 this.fileError.value = this.t('georef.errSidecarType');
@@ -706,13 +784,42 @@ export class Instance {
     };
 
     /**
-     * 重建 GeoTIFF：图片必传，sidecar 可选（PNG 内嵌元数据存在时可省略）。
+     * 回注传输进度上报（栅格/矢量/模型共用）。
+     * 上传阶段缺 total 时以本地文件大小兜底；下载阶段若拿不到 Content-Length，
+     * 把进度条重置为 0 而不是沿用上传阶段的 100%。
+     */
+    private reportRestoreProgress = (owner: string, fileSize: number) => (detail: GeorefRestoreProgress): void => {
+        if (detail.phase === 'upload') {
+            setLoadingProgressDetail({
+                loaded: detail.loaded,
+                total: detail.total ?? fileSize,
+                unit: 'bytes',
+                label: '上传数据',
+            }, owner);
+            return;
+        }
+        setLoadingProgressDetail({
+            loaded: detail.loaded,
+            total: detail.total,
+            unit: 'bytes',
+            label: '下载数据',
+            ...(detail.total ? {} : { fraction: 0 }),
+        }, owner);
+    };
+
+    /**
+     * 回注入口：栅格走 restore（GeoTIFF），矢量/模型分发到 restoreNonRaster。
+     * 图片必传，sidecar 栅格可选（PNG 内嵌元数据存在时可省略），矢量/模型必填。
      * 响应头 X-Georef-Aspect-Warning 表示模型可能改了构图。
      */
     public restoreTif = async (): Promise<void> => {
         const file = this.editedFile.value;
         if (!file) {
             this.message.error(this.t('georef.errNoImage'));
+            return;
+        }
+        if (this.restoreMode.value !== 'raster') {
+            await this.restoreNonRaster(file);
             return;
         }
         this.restoring.value = true;
@@ -730,25 +837,10 @@ export class Instance {
             const georefRestoreOwner = 'georef-restore';
             // 初始就以本地文件大小作为上传总量，遮罩一出现即显示「已传 / 总量 (百分比)」与进度条；
             // 上传事件缺少 total 的浏览器也沿用该值兜底，不会退化成无百分比。
-            const response = await withImportMask(this.progressText.value, () => apiGeorefRestore(formData, (detail) => {
-                if (detail.phase === 'upload') {
-                    setLoadingProgressDetail({
-                        loaded: detail.loaded,
-                        total: detail.total ?? file.size,
-                        unit: 'bytes',
-                        label: '上传数据',
-                    }, georefRestoreOwner);
-                    return;
-                }
-                setLoadingProgressDetail({
-                    loaded: detail.loaded,
-                    total: detail.total,
-                    unit: 'bytes',
-                    label: '下载数据',
-                    // 下载阶段若拿不到 Content-Length，进度条重置为 0 而不是沿用上传阶段的 100%。
-                    ...(detail.total ? {} : { fraction: 0 }),
-                }, georefRestoreOwner);
-            }), {
+            const response = await withImportMask(this.progressText.value, () => apiGeorefRestore(
+                formData,
+                this.reportRestoreProgress(georefRestoreOwner, file.size),
+            ), {
                 owner: georefRestoreOwner,
                 progress: 0,
                 progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
@@ -768,6 +860,68 @@ export class Instance {
             this.emit('restore-ready', { blob: response.data, filename });
             this.message.success(this.t('georef.restoreSuccess'));
             // 降采样提示已在模板内联常驻（.field-hint.warning），不再额外弹 toast，避免同文案出现两次
+        } catch (error) {
+            this.message.error(error instanceof Error ? error.message : this.t('georef.restoreFailed'));
+        } finally {
+            this.restoring.value = false;
+            this.progressText.value = '';
+        }
+    };
+
+    /** 2D 矢量 / 3D 模型回注：sidecar 必填，mode 决定端点与参数。 */
+    private restoreNonRaster = async (file: File): Promise<void> => {
+        const mode = this.restoreMode.value;
+        const sidecar = this.sidecarFile.value;
+        if (!sidecar) {
+            this.message.error(this.t('georef.errSidecarRequired'));
+            return;
+        }
+        this.restoring.value = true;
+        this.progressText.value = this.t('georef.restoreProcessingNonRaster');
+        this.restoreSummary.value = '';
+        try {
+            const formData = new FormData();
+            const field = mode === 'vector' ? 'geojson' : 'model';
+            formData.append(field, file, file.name);
+            const metadataText = await readFileAsText(sidecar);
+            formData.append('metadata', new Blob([metadataText], { type: 'application/json' }), sidecar.name);
+            const owner = `georef-restore-${mode}`;
+            const onProgress = this.reportRestoreProgress(owner, file.size);
+            const request = mode === 'vector'
+                ? apiGeorefRestoreVector(formData, { coord_space: this.coordSpace.value }, onProgress)
+                : apiGeorefRestoreModel3d(formData, {
+                    scale_mode: this.scaleMode.value,
+                    altitude_m: Number(this.altitudeM.value) || 0,
+                    heading_deg: Number(this.headingDeg.value) || 0,
+                }, onProgress);
+            const response = await withImportMask(this.progressText.value, () => request, {
+                owner, progress: 0,
+                progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
+            });
+            const headers = response.headers as Record<string, any>;
+            const fallbackExt = mode === 'vector' ? 'geojson' : 'zip';
+            const fallback = filenameFromDisposition(
+                headers['content-disposition'],
+                `${safeFileName(file.name.replace(/\.[^.]+$/, ''))}_restored.${fallbackExt}`,
+            );
+            const base = this.outputBase.value ? `${this.outputBase.value}.${fallbackExt}` : fallback;
+            triggerBrowserDownload(response.data, base);
+            // 注意：不 emit restore-ready —— app 层 handleGeorefRestored 固定按 GeoTIFF 导入，
+            // 矢量 GeoJSON / 3D Tiles ZIP 由用户按提示拖入地图（与栅格路径自动上图区分）。
+            if (mode === 'vector') {
+                this.restoreSummary.value = this.t('georef.vectorSummary', {
+                    features: headers['x-georef-feature-count'] || '0',
+                    repaired: headers['x-georef-repaired-features'] || '0',
+                    out: headers['x-georef-out-of-bounds'] || '0',
+                });
+            } else {
+                this.restoreSummary.value = this.t('georef.model3dSummary', {
+                    mode: headers['x-georef-3d-scale-mode'] || this.scaleMode.value,
+                    size: headers['x-georef-3d-ground-size'] || '—',
+                    scale: headers['x-georef-3d-auto-scale'] || '1.0000',
+                });
+            }
+            this.message.success(this.t(mode === 'vector' ? 'georef.vectorRestoreSuccess' : 'georef.model3dRestoreSuccess'));
         } catch (error) {
             this.message.error(error instanceof Error ? error.message : this.t('georef.restoreFailed'));
         } finally {

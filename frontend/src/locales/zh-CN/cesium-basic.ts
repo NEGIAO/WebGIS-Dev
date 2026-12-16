@@ -98,6 +98,7 @@ export default {
     terrainFitSourceRelief: '基底与地形失配约 {span} m，已保留当前高程。请在源数据中按建筑或独立单元重建高程；整体平移无法逐栋贴地。',
     terrainFitInsufficientSamples: '有效地形采样不足，已保留当前高程。请等待地形加载，或扩大视野后重试。',
     terrainFitOffsetOutOfRange: '估算偏移超出合理范围，已保留当前高程。请检查源数据的坐标系与高程基准。',
+    terrainFitGeoreferenced: '该图层由坐标回注生成，已按导出时的经纬度与高度精确锚定，不再参与地形自动配准（可用高程滑杆手动微调）',
     terrainFitNoView: '当前视野未覆盖可用地表，请朝向数据所在区域后重试。',
     terrainResetDone: '{name} 已恢复原始高程',
     terrainResetFailed: '恢复原始高程失败',

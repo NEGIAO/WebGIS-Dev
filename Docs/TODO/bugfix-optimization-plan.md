@@ -728,3 +728,8 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 | ✅ WMTS retry | 取消后相同 WMTS 地址重试一直等待 | 能力文档的未完成 Promise 被缓存且请求未关联任务 signal | 仅缓存成功解析文档；请求使用本任务 signal，取消项不进入缓存 |
 | ✅ WMS metadata | Capabilities/CORS 失败时仍返回导入成功 | `ensureWmsServiceInfo` 返回 null 后静默跳过注册，尾部仍接受 WMS 类型 | 空元数据在任何切换前转成结构化失败，保留旧服务 |
 | ✅ 3D switch | 3D 未完成导入在切回 2D 后仍向隐藏场景提交 | `v-show` 保留组件且任务只校验是否卸载 | 隐藏时注销 Cesium 导入端口以中止在途任务，显示时恢复注册 |
+
+### 2026-12-16 V3.7.38 终审修复：`VITE_WAYBACK_RESOLVE_URL` 配置登记（已收口）
+
+- 原症状：`python Scripts/CheckConfigRegistry.py` 报 F2：`frontend/src/config/publicRuntime.ts` 使用 `VITE_WAYBACK_RESOLVE_URL`（默认 `https://api.negiao.cn/api/wayback/resolve`），但 `deploy/.env.example` 未登记该 key；归属 V3.7.38 暂存区 Wayback 瓦片网格查询接入。
+- 修复（V3.7.38 终审）：按配置登记前置流程在 `deploy/.env`、`deploy/.env.local`、`deploy/.env.example` 与 `backend/config/catalog.py` 同步登记 `VITE_WAYBACK_RESOLVE_URL=https://api.negiao.cn/api/wayback/resolve`（L1 公开常量，CF Worker negiao-api）；`python Scripts/CheckConfigRegistry.py` 已全绿（catalog 174 key · 前端 VITE 27 个）。

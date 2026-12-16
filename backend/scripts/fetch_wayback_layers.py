@@ -3,23 +3,26 @@ ESRI Wayback World Imagery 动态图层获取工具
 
 功能：
   1. 从 ESRI 服务自动拉取所有历史影像快照的日期↔ID 映射
-  2. 生成标准 XYZ 瓦片 URL（保留 {z}/{y}/{x} 占位符）
+  2. 生成瓦片 URL 模板（占位符顺序为 {z}/{y}/{x}，即 TileMatrix/TileRow/TileCol）
   3. 生成前端 basemap 配置代码或 JSON 数据
 
 用法：
-  python fetch_wayback_layers.py             # 默认：输出包含日期和标准 XYZ URL 的列表
+  python fetch_wayback_layers.py             # 默认：输出包含日期和瓦片 URL 模板的列表
   python fetch_wayback_layers.py --urls      # 同上
-  python fetch_wayback_layers.py --pure-urls # 仅输出标准 XYZ URL 列表（每行一个 URL）
+  python fetch_wayback_layers.py --pure-urls # 仅输出瓦片 URL 模板列表（每行一个 URL）
   python fetch_wayback_layers.py --json      # 输出 JSON 格式
   python fetch_wayback_layers.py --code      # 输出 TypeScript (basemapConfig.ts) 代码片段
 
 数据来源：
-  MapServer?f=json 返回的 Selection 数组
+  MapServer?f=json 返回的 Selection 数组（后端仅缓存并适配该元数据，不中转瓦片）
 
 ESRI 官方服务端 URL：
   https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer?f=json
 
-瓦片 XYZ URL 格式：
+官方标准 WMTS（外部 GIS 客户端 / ArcGIS Pro / QGIS 共享请直接使用，无需自建封装）：
+  https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml
+
+瓦片 URL 模板（{z}/{y}/{x} 行/列顺序，不是常见的标准 XYZ {z}/{x}/{y}）：
   https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/{layer_id}/{z}/{y}/{x}
 """
 
@@ -35,10 +38,19 @@ SOURCE_URL = (
     "World_Imagery/WMTS/1.0.0/default028mm/MapServer?f=json"
 )
 
-# 瓦片 URL 模板
+# 瓦片 URL 模板（{z}/{y}/{x} 为 TileMatrix/TileRow/TileCol 顺序）
 TILE_URL_TEMPLATE = (
     "https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/"
     "World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/{layer_id}/{z}/{y}/{x}"
+)
+
+# 占位符顺序标记：前端/外部消费方据此区分非标准 XYZ 行/列顺序
+TILE_SCHEME = "zyx"
+
+# ESRI 官方 WMTS 1.0.0 Capabilities（对外共享与 ArcGIS Pro / QGIS 加载入口）
+WMTS_CAPABILITIES_URL = (
+    "https://wayback.maptiles.arcgis.com/arcgis/rest/services/"
+    "World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml"
 )
 
 
@@ -111,19 +123,25 @@ def output_xyz_urls(entries, pure=False):
 
 
 def output_json(entries):
-    """输出包含标准 XYZ URL 的 JSON 结构"""
+    """输出包含瓦片 URL 模板与官方 WMTS 入口的 JSON 结构"""
     layers = []
     for e in entries:
+        tile_url = build_xyz_url(e["layer_id"])
         layers.append({
             "date": e["date"],
             "layer_id": e["layer_id"],
             "code": e["code"],
             "name": e["name"],
-            "xyz_url": build_xyz_url(e["layer_id"])
+            "tile_url_template": tile_url,
+            "tile_scheme": TILE_SCHEME,
+            "xyz_url": tile_url,
         })
 
     result = {
         "total": len(entries),
+        "url_template": TILE_URL_TEMPLATE,
+        "tile_scheme": TILE_SCHEME,
+        "wmts_capabilities_url": WMTS_CAPABILITIES_URL,
         "source_url": SOURCE_URL,
         "layers": layers,
     }

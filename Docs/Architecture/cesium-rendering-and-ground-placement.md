@@ -40,6 +40,8 @@ GeoJSON/KML/SHP 的 SDK 加载选项使用 `clampToGround:false`，避免快照�
 
 用户重置或通过 `setTilesetHeight` 手动改高时，先递增该 Tileset 的 fit generation，再改矩阵与高程记账，防止同一个 provider 上的迟到采样覆盖更新的操作。关闭地形直接走 reset，不依赖旧记录必须带有基底采样。采样任务失效表示后续结果不再提交，并不表示网络传输已物理取消。
 
+导入贴地异常降级（V3.7.38）：`useCesiumDataImport` 捕获 `applyOnImport` 的结果，由 `terrain/importTerrainFallback.ts` 纯函数判定——非良性 `GROUND_REASON` 失败、矢量 `clamped === 0 && total > 0`、或 3D Tiles 结果高度 `|h| ≤ 0.01 m`（含坐标回注锁定但 `altitude_m=0`）——命中且当前仍为真实地形时，经宿主 `disableTerrain` 回调把 `activeTerrain` 切到 `ellipsoid` 并 `message.warning` 可关闭提示；随后 `terrainProviderChanged → reapplyAllOnTerrainChange` 复位 Tileset 原始矩阵与矢量 clamp。该降级不改变「合法海平面 0 m 参与配准」的采样契约，`georeferenced` 跳过配准本身、`terrain-off/deferred/stale-operation/unsupported` 与 glTF `modelHeightOffset === 0` 均不触发。
+
 单体 GLB 是刚体放置：原点高度不等于几何底面高度。一个 Tileset 的根矩阵无法表达不同建筑在起伏地形中的每栋独立位移。连续倾斜摄影也不宜按建筑方式拉平顶点。真实数据需先核验 CRS、垂直基准、原点、采样密度与残余误差，再决定全局配准、局部区域配准或数据预处理；不使用私有 GPU/瓦片字段承诺通用逐栋贴地。
 
 ### 逐顶点地形贴合（贴地 3.0）

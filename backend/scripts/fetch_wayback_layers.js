@@ -3,7 +3,7 @@
  *
  * 功能：
  *   1. 从 ESRI 服务自动拉取所有历史影像快照的日期↔ID 映射
- *   2. 直接输出每个图层的完整 XYZ URL
+ *   2. 输出每个图层的瓦片 URL 模板（{z}/{y}/{x} 行/列顺序）
  *   3. 按年分组输出
  *
  * 用法：
@@ -11,7 +11,10 @@
  *   node fetch_wayback_layers.js --json      # 输出 JSON
  *   node fetch_wayback_layers.js --code      # 输出 basemapConfig.ts 代码片段
  *
- * 瓦片 XYZ URL 格式：
+ * 官方标准 WMTS（外部 GIS 客户端 / ArcGIS Pro / QGIS 共享请直接使用）：
+ *   https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml
+ *
+ * 瓦片 URL 模板（{z}/{y}/{x} 为 TileMatrix/TileRow/TileCol 顺序）：
  *   https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/{layer_id}/{z}/{y}/{x}
  */
 
@@ -20,6 +23,11 @@ const SOURCE_URL =
 
 const TILE_URL_TEMPLATE =
   "https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/{layer_id}/{z}/{y}/{x}";
+
+const TILE_SCHEME = "zyx";
+
+const WMTS_CAPABILITIES_URL =
+  "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml";
 
 async function main() {
   const args = process.argv.slice(2);
@@ -51,7 +59,20 @@ async function main() {
     .sort((a, b) => b.date.localeCompare(a.date)); // 最新在前
 
   if (isJson) {
-    console.log(JSON.stringify({ total: entries.length, url_template: TILE_URL_TEMPLATE, source_url: SOURCE_URL, layers: entries }, null, 2));
+    const layers = entries.map((e) => ({
+      ...e,
+      tile_url_template: TILE_URL_TEMPLATE.replace("{layer_id}", String(e.layer_id)),
+      tile_scheme: TILE_SCHEME,
+      xyz_url: TILE_URL_TEMPLATE.replace("{layer_id}", String(e.layer_id)),
+    }));
+    console.log(JSON.stringify({
+      total: entries.length,
+      url_template: TILE_URL_TEMPLATE,
+      tile_scheme: TILE_SCHEME,
+      wmts_capabilities_url: WMTS_CAPABILITIES_URL,
+      source_url: SOURCE_URL,
+      layers,
+    }, null, 2));
     return;
   }
 

@@ -36,6 +36,8 @@ export const GROUND_REASON = {
     INSUFFICIENT_REGION_SAMPLES: 'insufficient-region-samples',
     INSUFFICIENT_TERRAIN_SAMPLES: 'insufficient-terrain-samples',
     OFFSET_OUT_OF_RANGE: 'offset-out-of-range',
+    /** 坐标回注产出的 3D Tiles：地理坐标已锁定，不做地形配准 */
+    GEOREFERENCED: 'georeferenced',
 } as const;
 
 export type GroundReason = (typeof GROUND_REASON)[keyof typeof GROUND_REASON];

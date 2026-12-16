@@ -54,6 +54,17 @@ const MIN_FIT_SAMPLE_COVERAGE = 0.8;
 const originalModelMatrices = new WeakMap<object, any>();
 const terrainFitGenerations = new WeakMap<object, number>();
 
+/**
+ * 是否为坐标回注（GeorefMetadata v1）产出的 3D Tiles。
+ *
+ * 这类 tileset 的 `root.transform` 已把模型精确锚定到 WGS84 经纬度与椭球高
+ * （见 `/api/georef/restore-3d`），地理坐标是导出契约本身，不是待估算的贴地目标。
+ */
+export function isGeoreferencedTileset(rootJson: any): boolean {
+    const georef = rootJson?.asset?.extras?.georef;
+    return !!georef && typeof georef === 'object';
+}
+
 /** Supersede overlapping fit/reset work even if a provider object is reused after A→B→A. */
 function beginTerrainFit(tileset: object): number {
     const generation = (terrainFitGenerations.get(tileset) || 0) + 1;
@@ -310,6 +321,24 @@ export async function fitTilesetToTerrain({
     const lng = Cesium.Math.toDegrees(carto.longitude);
     const lat = Cesium.Math.toDegrees(carto.latitude);
 
+    if (isGeoreferencedTileset(rootJson)) {
+        // 坐标回注产物（V3.7.38）：root.transform 已锚定经纬度与椭球高（含 altitude_m / heading），
+        // 任何自动偏移或逐顶点贴合都会改写 modelMatrix，等于覆盖导出时的地理坐标，故保持原位姿。
+        const boundingRegion = rootJson?.root?.boundingVolume?.region;
+        const regionMinH = Array.isArray(boundingRegion) && boundingRegion.length >= 6
+            ? Number(boundingRegion[4])
+            : NaN;
+        const bottomH = Number.isFinite(regionMinH) ? regionMinH : carto.height;
+        console.warn('[贴地] 坐标回注 3D Tiles 保留原始地理坐标（底部海拔', bottomH.toFixed(1), 'm），跳过地形自动配准');
+        return {
+            terrainElevation: null,
+            tilesetGeo: { lng, lat, bottomH, initialBaseHeight: bottomH },
+            currentBaseHeight: bottomH,
+            baseSamples: [],
+            fitResidual: null,
+        };
+    }
+
     let { samples, source } = await collectTilesetBaseSamples({ tileset, Cesium, rootJson, rootJsonUrl });
     // JSON/tree parsing does not depend on terrain. Select the latest provider after that work,
     // then guard the actual elevation sampling/commit against both provider identity and generation.
@@ -443,6 +472,11 @@ export async function refitTilesetToTerrain({
     fitQuantile = DEFAULT_FIT_QUANTILE,
 }: RefitTilesetToTerrainParams) {
     if (!record || !tileset || !viewer || !Cesium) return false;
+    // 坐标回注产出的 3D Tiles 已锁定地理坐标：地形切换/导入自动重贴不得移动其位姿
+    if (record.georeferenced) {
+        console.warn('[贴地] 坐标回注 3D Tiles 已锁定地理坐标，跳过重贴地');
+        return false;
+    }
     // 外部注册记录可能跳过初次 fit；仍须在修改前记住源定位矩阵。
     getOriginalTilesetMatrix(tileset, Cesium);
     const generation = beginTerrainFit(tileset);

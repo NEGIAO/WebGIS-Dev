@@ -168,8 +168,19 @@
                 <span class="section-title">{{ t('georef.step3') }}</span>
             </div>
             <div class="card">
+                <div class="restore-mode-row" role="group" :aria-label="t('georef.restoreModeLabel')">
+                    <button
+                        v-for="m in restoreModes"
+                        :key="m.value"
+                        type="button"
+                        class="ghost-btn compact"
+                        :class="{ active: restoreMode === m.value }"
+                        :aria-pressed="restoreMode === m.value"
+                        @click="onRestoreModeChange(m.value)"
+                    >{{ t(m.labelKey) }}</button>
+                </div>
                 <div class="form-field">
-                    <label class="field-label">{{ t('georef.imageFile') }}</label>
+                    <label class="field-label">{{ restoreMode === 'raster' ? t('georef.imageFile') : restoreMode === 'vector' ? t('georef.vectorFile') : t('georef.modelFile') }}</label>
                     <div
                         class="dropzone"
                         :class="{ active: imageDragging, filled: Boolean(editedFile) }"
@@ -185,7 +196,7 @@
                         <ImagePlus v-if="!editedFile" :size="18" />
                         <FileText v-else :size="18" />
                         <div class="drop-body">
-                            <span class="drop-primary">{{ editedFile ? editedFile.name : t('georef.dropImage') }}</span>
+                            <span class="drop-primary">{{ editedFile ? editedFile.name : restoreMode === 'raster' ? t('georef.dropImage') : restoreMode === 'vector' ? t('georef.dropVector') : t('georef.dropModel') }}</span>
                             <span class="drop-secondary">{{ editedFile ? formatFileSize(editedFile.size) : t('georef.dropHint') }}</span>
                         </div>
                         <button
@@ -201,14 +212,14 @@
                             ref="imageInput"
                             class="hidden-input"
                             type="file"
-                            accept="image/png,image/jpeg,image/webp"
+                            accept="image/png,image/jpeg,image/webp,.geojson,.json,.glb"
                             @change="onImageInput"
                             @click.stop
                         />
                     </div>
                 </div>
                 <div class="form-field mt-12">
-                    <label class="field-label">{{ t('georef.sidecarFile') }}</label>
+                    <label class="field-label">{{ restoreMode === 'raster' ? t('georef.sidecarFile') : t('georef.sidecarFileRequired') }}</label>
                     <div
                         class="dropzone"
                         :class="{ active: sidecarDragging, filled: Boolean(sidecarFile) }"
@@ -246,14 +257,37 @@
                     </div>
                     <span v-if="sidecarAutoFilled" class="field-hint auto">{{ sidecarAutoHint }}</span>
                 </div>
+                <div v-if="restoreMode === 'vector'" class="restore-options">
+                    <label class="field-label">{{ t('georef.coordSpace') }}</label>
+                    <ThemedSelect
+                        :model-value="coordSpace"
+                        :options="coordSpaceOptions"
+                        @update:model-value="onCoordSpaceChange"
+                    />
+                </div>
+                <div v-if="restoreMode === 'model3d'" class="restore-options">
+                    <label class="field-label">{{ t('georef.scaleMode') }}</label>
+                    <ThemedSelect
+                        :model-value="scaleMode"
+                        :options="scaleModeOptions"
+                        @update:model-value="onScaleModeChange"
+                    />
+                    <div class="option-pair">
+                        <label class="field-label">{{ t('georef.altitude') }}</label>
+                        <input v-model.number="altitudeM" class="text-input" type="number" step="0.1" />
+                        <label class="field-label">{{ t('georef.heading') }}</label>
+                        <input v-model.number="headingDeg" class="text-input" type="number" step="1" />
+                    </div>
+                </div>
                 <p v-if="fileError" class="field-hint warning mt-8">{{ fileError }}</p>
                 <div class="action-row mt-12">
                     <button class="primary-btn" type="button" :disabled="!canRestore" @click="restoreTif">
                         <Upload v-if="!restoring" :size="15" />
                         <Loader2 v-else class="spin" :size="15" />
-                        {{ t('georef.restoreBtn') }}
+                        {{ restoreBtnLabel }}
                     </button>
                 </div>
+                <p v-if="restoreSummary" class="field-hint mt-8">{{ restoreSummary }}</p>
                 <p v-if="restoring" class="field-hint progress mt-8">
                     <Loader2 class="spin" :size="12" /> {{ progressText }}
                 </p>
@@ -739,6 +773,50 @@
 
     .ratio-btn {
         min-height: 44px;
+    }
+}
+
+/* V3.7.38：2D/3D 回注模式切换与参数区 */
+.restore-mode-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.restore-mode-row .ghost-btn.active {
+    color: var(--brand-accent-dark);
+    background: rgba(255, 255, 255, 0.92);
+}
+
+.restore-options {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.restore-options .option-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 8px;
+    align-items: center;
+}
+
+.restore-options .text-input {
+    width: 100%;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.18));
+    border-radius: 6px;
+    background: var(--bg-secondary, rgba(255, 255, 255, 0.7));
+    color: inherit;
+}
+
+@media (pointer: coarse) {
+    .restore-mode-row .ghost-btn,
+    .restore-options .text-input {
+        min-height: 40px;
     }
 }
 </style>

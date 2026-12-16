@@ -12,7 +12,13 @@ if TYPE_CHECKING:
     from apscheduler.schedulers.background import BackgroundScheduler
 
 from api.auth.db import get_auth_db_connection
-from scripts.fetch_wayback_layers import SOURCE_URL, build_xyz_url, parse_entries
+from scripts.fetch_wayback_layers import (
+    SOURCE_URL,
+    TILE_SCHEME,
+    WMTS_CAPABILITIES_URL,
+    build_xyz_url,
+    parse_entries,
+)
 
 logger = logging.getLogger(__name__)
 PROVIDER_ID = "esri-wayback"
@@ -164,6 +170,48 @@ def _ensure_storage_once() -> None:
     _storage_ready = True
 
 
+def build_wayback_catalog(rows: Iterable[Any], state: Any = None) -> dict[str, Any]:
+    """Build the public catalog payload from cached rows and sync state.
+
+    The response is a lightweight metadata adapter over ESRI's proprietary
+    ``MapServer?f=json`` Selection list; it never proxies tiles or implements
+    WMTS. External GIS clients should use ``wmts_capabilities_url`` directly.
+    """
+    layers = []
+    for row in rows:
+        tile_url = row["xyz_url"]
+        layers.append({
+            "id": f"esri-wayback-{row['layer_id']}",
+            "provider": PROVIDER_ID,
+            "date": row["snapshot_date"],
+            "year": int(row["snapshot_date"][:4]),
+            "layer_id": row["layer_id"],
+            "code": row["code"],
+            "name": row["name"],
+            # 规范字段：tile_url_template 使用 {z}/{y}/{x}（TileMatrix/TileRow/TileCol）顺序；
+            # tile_scheme 显式标记，避免被外部当作标准 XYZ {z}/{x}/{y} 误用。
+            "tile_url_template": tile_url,
+            "tile_scheme": TILE_SCHEME,
+            # 兼容旧前端/旧消费方；与 tile_url_template 同值，后续可逐步弃用。
+            "xyz_url": tile_url,
+        })
+    return {
+        "provider": {"id": PROVIDER_ID, "name": PROVIDER_NAME},
+        # 对外共享/ArcGIS Pro/QGIS 直接加载官方 WMTS，不再由本后端封装 WMTS。
+        "wmts_capabilities_url": WMTS_CAPABILITIES_URL,
+        "total": len(layers),
+        "updated_at": state["last_success_at"] if state else None,
+        "sync": {
+            "status": state["status"] if state else "never",
+            "last_attempt_at": state["last_attempt_at"] if state else None,
+            "last_success_at": state["last_success_at"] if state else None,
+            # 公开接口不暴露上游/SQLite 的内部错误细节。
+            "error": "同步失败，请稍后重试" if state and state["status"] == "failed" else "",
+        },
+        "layers": layers,
+    }
+
+
 def get_wayback_catalog() -> dict[str, Any]:
     """Read the cached catalog without contacting ESRI in the request path."""
     _ensure_storage_once()
@@ -183,33 +231,7 @@ def get_wayback_catalog() -> dict[str, Any]:
             """,
             (PROVIDER_ID,),
         ).fetchone()
-
-    layers = [
-        {
-            "id": f"esri-wayback-{row['layer_id']}",
-            "provider": PROVIDER_ID,
-            "date": row["snapshot_date"],
-            "year": int(row["snapshot_date"][:4]),
-            "layer_id": row["layer_id"],
-            "code": row["code"],
-            "name": row["name"],
-            "xyz_url": row["xyz_url"],
-        }
-        for row in rows
-    ]
-    return {
-        "provider": {"id": PROVIDER_ID, "name": PROVIDER_NAME},
-        "total": len(layers),
-        "updated_at": state["last_success_at"] if state else None,
-        "sync": {
-            "status": state["status"] if state else "never",
-            "last_attempt_at": state["last_attempt_at"] if state else None,
-            "last_success_at": state["last_success_at"] if state else None,
-            # 公开接口不暴露上游/SQLite 的内部错误细节。
-            "error": "同步失败，请稍后重试" if state and state["status"] == "failed" else "",
-        },
-        "layers": layers,
-    }
+    return build_wayback_catalog(rows, state)
 
 
 def start_historical_imagery_scheduler() -> Any:

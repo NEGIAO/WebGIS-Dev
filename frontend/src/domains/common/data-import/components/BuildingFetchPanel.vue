@@ -46,8 +46,8 @@
                 <Building2 :size="16" />
             </span>
             <div class="panel-header-text">
-                <div class="panel-header-title">{{ isTianditu ? t('shell.buildings.vectorTitle') : t('shell.buildings.title') }}</div>
-                <div class="panel-header-subtitle">{{ isTianditu
+                <div class="panel-header-title">{{ isVectorSource ? t('shell.buildings.vectorTitle') : t('shell.buildings.title') }}</div>
+                <div class="panel-header-subtitle">{{ isVectorSource
                     ? t('shell.buildings.vectorSubtitle', { engine: engineLabel })
                     : t('shell.buildings.subtitle', { engine: engineLabel }) }}</div>
             </div>
@@ -233,15 +233,15 @@
             </div>
         </section>
 
-        <!-- ③ 矢量图层：抓什么（仅天地图全量源渲染） -->
+        <!-- ③ 矢量图层：抓什么（天地图/高德全量源渲染） -->
         <section
-            v-if="isTianditu"
+            v-if="isVectorSource"
             class="panel-surface bf-surface"
         >
             <div class="bf-surface-head">
                 <span class="panel-surface-title">
                     <i class="bf-dot"></i>
-                    {{ t('shell.buildings.vectorLayers') }}
+                    {{ vectorLayersTitle }}
                 </span>
                 <span class="bf-count">{{ t('shell.buildings.vectorLayersCount', { count: selectedLayerList.length, total: vectorLayerOptions.length }) }}</span>
             </div>
@@ -283,7 +283,7 @@
                 v-if="!selectedLayerList.length"
                 class="bf-layer-hint"
             >
-                {{ t('shell.buildings.vectorLayersEmpty') }}
+                {{ vectorLayersEmptyText }}
             </div>
         </section>
 
@@ -327,7 +327,7 @@
                     @click="onFetch"
                 >
                     <Building2 :size="14" />
-                    {{ isTianditu ? t('shell.buildings.vectorFetch') : t('shell.buildings.fetch') }}
+                    {{ isVectorSource ? t('shell.buildings.vectorFetch') : t('shell.buildings.fetch') }}
                 </button>
                 <button
                     v-else
@@ -373,14 +373,14 @@
                 <div class="bf-result-head">
                     <CircleCheck :size="14" />
                     <span class="panel-result-text">
-                        {{ isTiandituVectorResult
+                        {{ isVectorResult
                             ? t('shell.buildings.vectorResult', { count: result.featureCount, seconds: (result.elapsedMs / 1000).toFixed(1), layers: vectorLayerCount })
                             : t('shell.buildings.result', { count: result.featureCount, seconds: (result.elapsedMs / 1000).toFixed(1) }) }}
                     </span>
                 </div>
                 <!-- 全量分层明细：每层要素数（供用户核对各层产出，层数由字典决定） -->
                 <ul
-                    v-if="isTiandituVectorResult"
+                    v-if="isVectorResult"
                     class="bf-layer-stats"
                 >
                     <li

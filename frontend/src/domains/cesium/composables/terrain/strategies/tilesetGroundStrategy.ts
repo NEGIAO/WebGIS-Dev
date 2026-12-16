@@ -25,6 +25,11 @@ export function createTilesetGroundStrategy(): GroundStrategy {
         async fit(ctx: GroundCtx): Promise<GroundResult> {
             const tileset = ctx.record?.tileset || ctx.record?.entity;
             if (!tileset) return groundFail(GROUND_REASON.NO_HANDLE);
+            // 坐标回注产出的 3D Tiles：root.transform 即导出时的精确地理坐标（含 altitude_m/heading），
+            // 导入自动贴地、地形切换重贴与手动贴合都不得改写其位姿，否则导出的地理坐标被覆盖。
+            if (ctx.record?.georeferenced) {
+                return groundFail(GROUND_REASON.GEOREFERENCED);
+            }
             const ok = await refitTilesetToTerrain({
                 record: ctx.record,
                 tileset,

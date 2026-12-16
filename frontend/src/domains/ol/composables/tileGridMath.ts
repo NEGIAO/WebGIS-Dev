@@ -120,6 +120,20 @@ export function formatResolution(value: number): string {
 }
 
 /**
+ * 标准 XYZ 瓦片中心点经纬度（WGS84），用于构造官方 Wayback 查询链接
+ * @param z XYZ 层级
+ * @param x 列号（自西向东）
+ * @param y 行号（自北向南）
+ * @returns [经度, 纬度]（度）
+ */
+export function tileCenterLonLat(z: number, x: number, y: number): [number, number] {
+    const n = Math.pow(2, z);
+    const lon = ((x + 0.5) / n) * 360 - 180;
+    const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n))) * 180) / Math.PI;
+    return [lon, lat];
+}
+
+/**
  * 生成瓦片标签文本：首行标准 XYZ 编号，次行地面分辨率
  * @param z XYZ 层级
  * @param x 列号

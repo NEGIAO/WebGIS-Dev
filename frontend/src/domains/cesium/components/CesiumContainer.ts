@@ -277,6 +277,13 @@ export class Instance {
             message,
             heightSampler,
             isActive: () => props.active,
+            // 导入贴地失败 / 高度异常为 0 时的降级：主动切回平面地形并同步工具栏地形选择
+            disableTerrain: () => {
+                const active = this.activeTerrain;
+                if (!active || active.value === 'ellipsoid') return false;
+                active.value = 'ellipsoid';
+                return true;
+            },
         });
 
         const cesiumCompass = useCesiumCompass({

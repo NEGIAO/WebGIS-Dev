@@ -501,6 +501,8 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 message.success(describeFitSuccess(result, record));
             } else if (result.reason === 'terrain-off') {
                 message.warning(t('cesium.terrainFitNeedTerrain'));
+            } else if (result.reason === 'georeferenced') {
+                message.info(t('cesium.terrainFitGeoreferenced'));
             } else if (result.reason === 'unsupported') {
                 message.info(t('cesium.terrainFitUnsupported'));
             } else if (result.reason === 'terrain-relief') {
@@ -543,6 +545,8 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 message.success(describeFitSuccess(result, record));
             } else if (result.reason === 'terrain-off') {
                 message.warning(t('cesium.terrainFitNeedTerrain'));
+            } else if (result.reason === 'georeferenced') {
+                message.info(t('cesium.terrainFitGeoreferenced'));
             } else if (result.reason === 'terrain-relief') {
                 message.warning(t('cesium.terrainFitSourceRelief', { span: Math.round(record.fitResidual?.span ?? 0) }));
             } else if (result.reason === 'insufficient-region-samples' || result.reason === 'insufficient-terrain-samples') {

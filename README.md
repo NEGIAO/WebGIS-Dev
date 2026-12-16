@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.37）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.38）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -195,9 +195,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.38** | 2026-12-16 | ESRI Wayback 目录职责澄清与字段语义增强（`tile_url_template` + `tile_scheme='zyx'`、官方 `wmts_capabilities_url`、`xyz_url` 兼容别名）及 OL 瓦片网格点击查询（快照/上线日期与官方查询链接，CF Worker 边缘探测）；AI 影像地理重建扩展 2D 矢量与 3D 模型回注（`/api/georef/restore-vector`、`/restore-3d`，Blender/glTF/ENU/ECEF 坐标契约与 3D Tiles 1.1 ZIP），GeorefStudio 三模式回注与 2D/3D 提示词，Cesium 回注 3D Tiles 锁定地理坐标并保留原始材质；新增校园正射影像 LOD2.5 Blender 建模脚本与 GLB 直出；高德矢量瓦片全要素提取（五层解析/双变体抓取/GCJ-02→WGS-84 纠偏/样式映射/精确裁剪/面板分层多选，修复大包 gzip 背压死锁）；审查修复（`VITE_WAYBACK_RESOLVE_URL` 配置登记、Georef 边界校验与 GLB 负索引防护、校园脚本贴图/驳岸/屋顶悬浮与光伏越界、测试与文档同步；导入贴地失败或 3D Tiles 高度异常为 0 m 时自动关闭真实地形并消息提醒；二维视图拖入坐标重建 3D Tiles ZIP/GLB 时明确提示切换三维视图）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.37** | 2026-12-15 | 本批暂存区整合为唯一版本：TOC 标注混合图层不误兜底图层名；大批量 KML/KMZ 默认关闭标注与双引擎标注热路径、大 KML 惰性样式与 Cesium 标签视口化；OL ≥1000 要素 WebGLVector GPU 渲染与 `portrayal_*` 属性修复；跨引擎 2D↔3D TOC/拖拽导入与统一覆盖层；统一 loading 结构化进度、坐标回注上传/下载进度与独立超时；GeovisEarth token 更新与审查修复。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.36** | 2026-12-15 | 本批暂存区整合为唯一版本：3D Tiles 逐顶点地形贴合（ENU 网格位移纹理 + CustomShader 合成）与整体配准残差/覆盖率保护；体积云像素预算/自适应分辨率/深度感知重建、BSM 云影同步与原生 GL 状态隔离、去地平线纯深度驱动、三档观感回归 V3.7.35；恢复 Cesium 原生天空/大气/光照（LUT 只供云光照 + shadowOnly 地面云影）；全局 loading 进度/取消（云资源、WMS、Ion、空间分析）与 FPS 常开。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.35** | 2026-12-14 | 本批暂存区整合为唯一版本：大数据导入统一阶段/真实进度/取消与有界调度、大 JSON Worker、矢量分批与栅格预算、GLB 单次流式下载和轻量本地样例；Cesium 源高程可逆贴地、0 m 有效采样与分批代次、相机/标签/导航刷新治理、Viewer 租约幂等释放、3D Tiles 缓存预算参数归一。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
+| **V3.7.36** | 2026-12-15 | 3D Tiles 逐顶点贴地、体积云深度驱动渲染与原生天空恢复：`tilesetTerrainConform.ts` 位移纹理 + customShader 合成、整体配准安全边界与视野外残差核验；`CloudRenderBudget` 自适应像素预算与云影重建；体积云射线/太阳采样/天空分类重写；恢复 Cesium 原生天空/大气/光照（`NativeSky → CloudGroundShadow → Cloud`）；资源加载流式进度与全局 loading 遮罩取消。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -265,6 +265,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.37 · 开发中 · 最后更新 2026-12-15</sub>
+<sub>V3.7.38 · 开发中 · 最后更新 2026-12-16</sub>
 
 </div>

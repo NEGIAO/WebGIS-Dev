@@ -34,10 +34,13 @@ import {
     type QuerySourceRegistration,
 } from '@common/data-protocol/querySource';
 import { tileHDRendering } from '@ol/basemap/basemapSystem';
+import { apiGetHistoricalImageryLayers, type WaybackCatalogLayer } from '@/api/backend';
+import { resolveWaybackTileStatus } from './waybackTileStatus';
 import {
     XYZ_HALF_WORLD,
     XYZ_WORLD_SIZE,
     formatResolution,
+    tileCenterLonLat,
     tileRangeForExtent,
     tileResolutions,
     toTileZoom,
@@ -140,16 +143,44 @@ function resolveTileUrl(source: any, z: number, x: number, y: number, dpr: numbe
     }
 }
 
+/** Wayback 瓦片 URL → release 号（/tile/{release}/{z}/{y}/{x}） */
+const WAYBACK_TILE_URL_RE = /maptiles\.arcgis\.com\/arcgis\/rest\/services\/world_imagery\/wmts\/[^/]+\/[^/]+\/mapserver\/tile\/(\d+)\//i;
+/** 目录只拉一次：release → 快照条目；失败允许下次重试 */
+let waybackCatalogPromise: Promise<Record<string, WaybackCatalogLayer>> | null = null;
+
 /**
- * 瓦片网格查询解析：从标签要素属性生成统一信封
+ * 读取 Wayback 目录并按 release 取快照条目（仅用系统自身后端，不访问官方 metadata）
+ * @returns release → 快照条目
+ */
+function loadWaybackCatalog(): Promise<Record<string, WaybackCatalogLayer>> {
+    if (!waybackCatalogPromise) {
+        waybackCatalogPromise = apiGetHistoricalImageryLayers()
+            .then((data) => {
+                const map: Record<string, WaybackCatalogLayer> = {};
+                for (const layer of data?.layers || []) {
+                    if (layer?.layer_id) map[String(layer.layer_id)] = layer;
+                }
+                return map;
+            })
+            .catch(() => {
+                waybackCatalogPromise = null;
+                return {};
+            });
+    }
+    return waybackCatalogPromise;
+}
+
+/**
+ * 瓦片网格查询解析：从标签要素属性生成统一信封；
+ * Wayback 瓦片仅追加“快照日期”与“真实拍摄日期限制说明”（不查询官方 metadata）。
  * @param source 注册项
  * @param ctx 点击上下文
- * @returns 查询信封
+ * @returns 查询信封（Promise）
  */
-function resolveTileGridQuery(
+async function resolveTileGridQuery(
     source: QuerySourceRegistration,
     ctx: { feature?: any },
-): QueryResultEnvelope | null {
+): Promise<QueryResultEnvelope | null> {
     const feature = ctx.feature;
     if (!feature?.get?.('tileGridInfo')) return null;
     const keys = ['瓦片编号', '实际层级', '瓦片像元', '地面分辨率', '瓦片地址'];
@@ -161,6 +192,77 @@ function resolveTileGridQuery(
             kind: key === '瓦片地址' ? ('url' as const) : ('text' as const),
         }))
         .filter((field) => field.value !== null && field.value !== undefined && field.value !== '');
+
+    const tileUrl = String(feature.get('瓦片地址') || '');
+    const releaseMatch = WAYBACK_TILE_URL_RE.exec(tileUrl);
+    if (releaseMatch) {
+        const release = releaseMatch[1];
+        const catalog = await loadWaybackCatalog();
+        const snapshot = catalog[release];
+
+        // 瓦片请求若 301 跳转到别的 release，跳转目标就是该瓦片内容的“上线版本”。
+        // ESRI 源站无 CORS，浏览器直连 HEAD 拿不到跳转结果；按项目约定统一走 CF Worker
+        // `/api/wayback/resolve`（白名单 HEAD + 边缘缓存），前端只消费结构化 JSON。
+        const probe = await resolveWaybackTileStatus(tileUrl);
+        const canonicalRelease: string | null = !probe
+            ? null
+            : probe.status === 404
+                ? null
+                : probe.release || release;
+        const live = canonicalRelease ? catalog[canonicalRelease] : null;
+
+        // 官方 Wayback 查询链接：保留它真实的多参数结构（mapCenter / mode / active）
+        const tileId = String(feature.get('瓦片编号') || '').split('/').map(Number);
+        let officialUrl = 'https://livingatlas.arcgis.com/wayback/';
+        if (tileId.length === 3 && tileId.every((n) => Number.isInteger(n))) {
+            const [z, x, y] = tileId as [number, number, number];
+            const [lon, lat] = tileCenterLonLat(z, x, y);
+            officialUrl =
+                `https://livingatlas.arcgis.com/wayback/#mapCenter=${lon.toFixed(5)}%2C${lat.toFixed(5)}%2C${z}` +
+                `&mode=explore&active=${release}`;
+        }
+
+        const extra = [
+            {
+                key: '快照日期',
+                label: '快照日期',
+                value: snapshot?.date ? `${snapshot.date}（整版发布日期）` : '查询不到',
+                kind: 'text' as const,
+            },
+            {
+                key: '上线日期',
+                label: '上线日期',
+                value: !probe
+                    ? '查询不到（边缘探测暂不可用，请稍后重试）'
+                    : canonicalRelease
+                        ? live?.date
+                            ? `${live.date}（${live.code || canonicalRelease}）`
+                            : `查询不到（版本 ${canonicalRelease} 未在目录中）`
+                        : '查询不到（官方未返回可用瓦片信息）',
+                kind: 'text' as const,
+            },
+            {
+                key: '更新状态',
+                label: '更新状态',
+                value: canonicalRelease === release ? '本次更新' : canonicalRelease ? '沿用更早版本' : '查询不到',
+                kind: 'text' as const,
+            },
+            {
+                key: '官方查询网址',
+                label: '官方查询网址',
+                value: officialUrl,
+                kind: 'url' as const,
+            },
+            {
+                key: '说明',
+                label: '说明',
+                value: '本系统仅能提供整版快照日期与瓦片上线日期；真实拍摄日期需在官方 Wayback 页面按位置查询。若快照日期与上线日期不一致，说明该瓦片在本快照中未更新，快照日期对此瓦片无实际意义（整版中有该日期的瓦片，但不知道在哪里）。官方接口复杂且不稳定，本系统功能有限。',
+                kind: 'text' as const,
+            },
+        ];
+        fields.unshift(...extra);
+        return buildQueryEnvelope(source, fields, { title: 'Wayback 瓦片信息' });
+    }
     return buildQueryEnvelope(source, fields, { title: '标准 XYZ 瓦片信息' });
 }
 
