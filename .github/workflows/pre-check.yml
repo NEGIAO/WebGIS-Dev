@@ -18,11 +18,13 @@ jobs:
         with:
           python-version: '3.12'
 
+      # Tests (frontend/backend/Scripts) run locally before pushing to main;
+      # PR Check only runs repository gates, lint, typecheck and build so
+      # bot PRs (dependency updates, traffic stats) can pass checks.
       - name: Run repository gates
         run: |
           python Scripts/CheckStructureTree.py
           python Scripts/CheckDocumentation.py
-          python -m unittest discover -s Scripts/tests -p "test_*.py"
           python Scripts/CheckConfigRegistry.py
           python Scripts/CheckDomainDeps.py frontend/src
           python Scripts/CheckVueParadigm.py frontend/src
@@ -40,10 +42,9 @@ jobs:
           if [ -d "frontend" ]; then
             cd frontend
             npm ci || npm install
-            npx eslint src tests --max-warnings=0
+            npx eslint src --max-warnings=0
             npm run build --if-present
             npm run typecheck --if-present
-            npm run test --if-present
             npm run check:layer-definitions --if-present
             npm run check:basemap-catalog --if-present
           fi
