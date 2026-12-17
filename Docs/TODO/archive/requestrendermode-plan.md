@@ -4,8 +4,8 @@
 > **状态(2026-07-27)**:P1 已实施 V3.4.61(管理器+四特效接入,总开关 false);
 > P2+P3 已实施 **V3.4.64**(用户授权「直接全部执行」):总开关置 **true 生效**、全库静态普查唯一缺口
 > (3D Tiles 材质模式)已补 requestRender、maximumRenderTimeChange=5s 维持、FPS 面板保留。
-> 日志:[`P1`](../LLM_record/26-07/2026-07-27/2026-07-27-requestrendermode-p1.md) /
-> [`P2+P3`](../LLM_record/26-07/2026-07-27/2026-07-27-requestrendermode-p2-enable.md)。
+> 日志:[`P1`](../../LLM_record/26-07/2026-07-27/2026-07-27-requestrendermode-p1.md) /
+> [`P2+P3`](../../LLM_record/26-07/2026-07-27/2026-07-27-requestrendermode-p2-enable.md)。
 > 实施微调:①接口带 viewer 参数(WeakMap 按实例隔离);②流体 release 挂点 cleanup(true)→destroyFluidOnly(重建水体路径防计数泄漏);
 > ③开放问题定性:高级特效相机驱动不接计数仅补开关 requestRender、FrameRate 被动采样不阻断、热带浅水独立 canvas 无需接入。
 > **剩余:用户实机冒烟(清单见 P2 日志)——回归即补点 requestRender,大面积异常总开关一行回退。**

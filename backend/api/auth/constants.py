@@ -35,7 +35,6 @@ if not GUEST_PASSWORD:
         "建议在根 .env.example 中设置 GUEST_PASSWORD 为随机强密码。"
     )
 ADMIN_USERNAME = "admin"
-ADMIN_PASSWORD_ENV_NAME = "SUPER_USER"
 MAX_AVATAR_INDEX = 11
 
 # ─── 偏好默认值 ───
@@ -78,11 +77,6 @@ SUPPORTED_OAUTH_PROVIDERS = frozenset({"google", "github", "huggingface"})
 def is_development_env() -> bool:
     """判断是否本地开发环境。"""
     return _config_is_development_env()
-
-
-def get_oauth_backend_base_url() -> str:
-    """返回 OAuth 后端基址（BACKEND_PUBLIC_URL，按 APP_ENV 提供默认）。"""
-    return get_settings().backend_public_url
 
 
 def get_oauth_redirect_uri(provider: str) -> str:
@@ -448,38 +442,6 @@ def _default_preferences() -> Dict[str, str]:
     }
 
 
-# ─── 注册校验 ───
-def _validate_register_payload(username: str, password: str) -> None:
-    lowered = username.lower()
-
-    if lowered in RESERVED_USERNAMES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该用户名为保留账号，请更换用户名",
-        )
-
-    # V3.7.12 Code Review：游客 username 统一为 guest_<id>；若允许注册同形名字，
-    # 注销/改密按 username 删会话会连带撤销真实游客会话，且 admin 在线判定按
-    # guest_ 前缀识别身份也会混淆。前缀整体保留，避免撞名与角色串味。
-    if lowered.startswith("guest_"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该用户名前缀为系统保留，请更换用户名",
-        )
-
-    if not USERNAME_PATTERN.fullmatch(username):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="用户名仅支持字母、数字、下划线，长度 3-24 位",
-        )
-
-    if not PASSWORD_PATTERN.fullmatch(password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="密码需包含字母和数字，长度 6-64 位",
-        )
-
-
 def _validate_display_name(display_name: str) -> None:
     """校验昵称。昵称只承担展示职责，允许重复，但不能为空或包含控制字符。"""
     if not display_name:
@@ -575,15 +537,6 @@ def _extract_token(request: Request) -> str:
         return header_token
 
     return ""
-
-
-def _normalize_binary_flag(raw_value: Any, fallback: str = "0") -> str:
-    raw = str(raw_value or "").strip().lower()
-    if raw in {"1", "true"}:
-        return "1"
-    if raw in {"0", "false"}:
-        return "0"
-    return "1" if fallback == "1" else "0"
 
 
 # V3.7.6 备注：原 `_is_guest_allow_request`（s=1 / 设备头访客放行判定）已随

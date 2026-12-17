@@ -2,11 +2,11 @@
 > 架构核对：2026-11-29 · V3.7.17（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
 
 
-日期：2026-07-21（后端纠偏/下载 2026-09-15 迁出）
+日期：2026-07-21（后端纠偏 2026-09-15 迁出；在线底图下载 2026-12-11 V3.7.28 回迁主后端）
 
-> ⚠️ **底图批量下载与瓦片纠偏后端已迁出本仓库**。
-> - 开源实现：独立仓 **`tile-proxy`**（含纠偏；下载能力随该仓/自建部署）
-> - 线上纠偏入口：`https://vpn.negiao.cn/proxy/*`
+> ⚠️ **瓦片纠偏后端仍在本仓库之外**；**在线底图下载已于 V3.7.28 回迁主后端**（本地计算管线，非代理）。
+> - 瓦片纠偏开源实现：独立仓 **`tile-proxy`**；线上纠偏入口：`https://vpn.negiao.cn/proxy/*`
+> - 在线底图下载：`backend/domains/tiles/download/**`（`/api/download/*`，`httpx` 直连瓦片模板 + `rasterio` 本地合成 GeoTIFF）
 > - 本仓 `location` 仅用 `core/coord_transform.py` 做点坐标 GCJ
 > - 详见 [tile-rectify-system.md](tile-rectify-system.md)
 
@@ -22,7 +22,8 @@
 - **坐标拾取与格式化**：实时鼠标坐标显示、6 种格式切换、WGS84/GCJ-02 纠偏
 - **风水罗盘导航**：矢量/HUD 双模式罗盘，支持陀螺仪方向同步
 - **分享链接**：一键复制脱敏视角分享链接（含 `s=1` 分享标记）
-- ~~在线底图下载 / 后端瓦片纠偏~~ → **已迁出**（开源仓 `tile-proxy` / 自建部署；本仓无 `/api/download`、无 `/proxy/*`）
+- **在线底图下载**：`/api/download/*` 本地计算管线（V3.7.28 回迁；非代理中转）
+- ~~后端瓦片纠偏~~ → **已迁出**（开源仓 `tile-proxy` / 线上 `https://vpn.negiao.cn/proxy/*`；本仓无 `/proxy/*`）
 
 这些工具彼此解耦，各自通过独立的 composable / service 实现，可单独启用或移除。
 
@@ -41,7 +42,8 @@
 | `domains/common/url-state/crypto.ts` | 编解码 re-export 门面；实现拆分到 `codec/positions.ts`（位置/罗盘）与 `codec/cesiumPose.ts`（相机位姿） |
 | `domains/common/shell/TopBar.ts` | 分享链接：私有参数排除、s=1 标记、仅复制链接到剪贴板 |
 | `backend/core/coord_transform.py` | 点坐标 GCJ/BD 纯数学（本仓残留；`location` 用 `wgs2gcj`） |
-| ~~`backend/domains/tiles/**`~~ | **已迁出** → 开源仓 `tile-proxy`；线上 `https://vpn.negiao.cn/proxy/*` |
+| `backend/domains/tiles/download/**` | 在线底图下载管线（V3.7.28 回迁）：任务调度、瓦片抓取与 GeoTIFF 合成 |
+| ~~`backend/domains/tiles/**`（纠偏/代理）~~ | **已迁出** → 开源仓 `tile-proxy`；线上 `https://vpn.negiao.cn/proxy/*` |
 
 ## 3. 距离/面积测量
 
@@ -224,11 +226,11 @@ flowchart TD
 
 不再调用 `navigator.share`（桌面不兼容且行为不可控），也不再为分享文案调用逆地理编码——剪贴板内容就是可直接粘贴发送的完整 URL。
 
-## 7. 在线底图下载（已迁出）
+## 7. 在线底图下载（V3.7.28 回迁主后端）
 
-> **状态**：本仓 **不再提供** `/api/download/*`。批量 GeoTIFF 导出实现见开源仓 `tile-proxy`（或历史文档）；HF Space 禁止此类第三方瓦片中转。
+> **状态**：本仓提供 `/api/download/*` 本地计算管线（`backend/domains/tiles/download/**`）：后端 `httpx` 直连瓦片模板抓取、`rasterio` 本地合成 GeoTIFF 并落盘，任务异步执行、支持取消与进度查询；**不是代理中转**，不恢复 `/proxy/*`、`/tiles/*`。
 
-历史 API 形态（供对照旧前端/脚本）：`POST /api/download/tasks`、`GET /api/download/tasks/{id}`、`GET .../file`。
+路由：`POST /api/download/tasks`（创建任务）、`GET /api/download/tasks`（列表）、`GET /api/download/tasks/{id}`（状态）、`POST /api/download/tasks/{id}/cancel`（取消）、`GET /api/download/tasks/{id}/file`（下载产物）、`GET /api/download/estimate-tiles`（瓦片数预估）。
 
 ## 8. GCJ-02 瓦片纠偏（已迁出）
 

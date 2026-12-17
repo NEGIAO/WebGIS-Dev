@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 
 from api.auth import auth_db_generation, get_auth_db_connection
 from config import get_settings
+from core.time_utils import iso_now
 
 from .constants import (
     AGENT_API_KEY_PRIMARY,
@@ -40,7 +41,6 @@ from .constants import (
 )
 from .upstream import normalize_stream_mode
 from .utils import (
-    _iso_now,
     _normalize_available_models,
     _normalize_base_url,
     _normalize_model,
@@ -264,7 +264,7 @@ def _upsert_agent_user_config_sync(username: str, updates: Dict[str, Any], updat
         merged["top_p"] = None
         merged["extra_body"] = None
 
-    merged["updated_at"] = _iso_now()
+    merged["updated_at"] = iso_now()
     merged["updated_by"] = str(updated_by or "self")[:64]
 
     try:
@@ -441,24 +441,10 @@ def _get_agent_provider_config_sync() -> Dict[str, Any]:
     }
 
 
-def _delete_system_config_keys_sync(keys: List[str]) -> None:
-    normalized_keys = [str(key or "").strip() for key in (keys or []) if str(key or "").strip()]
-    if not normalized_keys:
-        return
-
-    placeholders = ", ".join(["?"] * len(normalized_keys))
-    sql = f"DELETE FROM system_config WHERE key IN ({placeholders})"
-
-    with _db_connection() as conn:
-        _ensure_system_config_table_sync(conn)
-        conn.execute(sql, tuple(normalized_keys))
-        conn.commit()
-
-
 def _set_agent_provider_config_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
     _ensure_agent_chat_tables_sync()
 
-    now_iso = _iso_now()
+    now_iso = iso_now()
     rows_to_upsert: List[Tuple[str, str, str]] = []
 
     if "base_url" in updates:
@@ -761,7 +747,7 @@ def _set_default_ai_config_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
     """
     _ensure_agent_chat_tables_sync()
 
-    now_iso = _iso_now()
+    now_iso = iso_now()
     rows_to_upsert: List[Tuple[str, str, str]] = []
 
     if "api_key" in updates:

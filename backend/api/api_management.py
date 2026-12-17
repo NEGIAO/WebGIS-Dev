@@ -31,6 +31,7 @@ from api.auth import (
     ROLE_REGISTERED,
     ROLE_GUEST,
 )
+from core.time_utils import iso_now
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +62,6 @@ class ExternalApiLog(BaseModel):
 
 def _db_connection() -> sqlite3.Connection:
     return get_auth_db_connection()
-
-
-def _iso_now() -> str:
-    return datetime.now(_BEIJING_TZ).isoformat()
 
 
 def _utc_date_str() -> str:
@@ -150,7 +147,7 @@ def _record_api_call_sync(
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                _iso_now(),
+                iso_now(),
                 username,
                 role,
                 endpoint,

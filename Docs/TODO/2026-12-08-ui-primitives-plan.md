@@ -184,6 +184,7 @@ sequenceDiagram
 - P3（2026-12-12 批次）：数值 z-index 82→0、内联 SVG 61→58、十六进制色值 975→841，原生 select 保持 0；四个业务面板迁移状态色，三个通用 SVG 改 Lucide。全屏账号面板降至 1800/1801，选择弹层 2400 低于 toast 9999；层级关系有回归。
 - P3（2026-12-13 · V3.7.32 收口）：下线 Font Awesome 与 BootCDN（全站迁 `@lucide/vue` + `BrandIcon.vue`）、删除 `cesium-tool-theme.css`（`--ctp-*` 迁 `theme.css`）、替换下载/卷帘/属性表/回调页/首页/地图容器等 UI 内联 `<svg>`，并将状态/表面十六进制色值迁至 `theme.css` 令牌。`CheckUiConventions.py --update` 收紧基线至 `{"z_index": 0, "select": 0, "inline_svg": 12, "hardcoded_hex": 768}`（内联 SVG `58 → 12`、十六进制色值 `819 → 768`；其余 12 处为品牌/罗盘/粒子圆环/HUD 专用矢量图）。
 - 自动化行为/定位测试与类型、lint、构建结果见 2026-12-12 遗留收口日志；真实键盘焦点、读屏与触屏表现仍须实机复核。
+- 2026-12-17 复核：`Scripts/ui-conventions-baseline.json` 当前基线 `{"hardcoded_hex": 712, "inline_svg": 12, "select": 0, "z_index": 0}`（实测 hex 712，已 `--update` 收紧；`CheckUiConventions.py` 通过）。
 
 1. **L3 方案已由用户指令批准**，但 P1–P3 涉及 27 个 select 与 90 处 z-index，必须分批并逐批实机复验，不在单次会话内强行清空。
 2. **`LayerPropertiesDialog` 迁移**保留原头部渐变与全部内容结构，只换外壳；若视觉有 1–2px 偏差，以实机截图为准回退外壳参数。

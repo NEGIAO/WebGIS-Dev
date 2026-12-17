@@ -41,10 +41,10 @@ WebGIS_Dev/
 │   └── config/                        # 三层配置统一 loader（L1 env / L2 Admin+DB / L3 Secrets）
 │
 ├── deploy/                            # 部署编排与环境文件统一收敛处
-│   ├── Dockerfile                     # 全栈单镜像构建（nginx 前端静态 + FastAPI + GeoServer 三服务同容器）
+│   ├── Dockerfile                     # 全栈单镜像构建（nginx 前端静态 + FastAPI 两服务同容器）
 │   ├── Dockerfile.dockerignore        # 全栈镜像构建上下文白名单
 │   ├── docker-compose.yml             # 本地编排：api + web + app(prod 仿真 profile)
-│   ├── nginx.conf                     # 全栈容器 nginx 主配置（瓦片磁盘缓存 + /geoserver/ 反代）
+│   ├── nginx.conf                     # 全栈容器 nginx 主配置（静态前端 + /api /tiles /proxy /monitor 透传 + 瓦片短缓存）
 │   ├── .env                           # L1 不涉密，tracked，生产基线
 │   ├── .env.local                     # L1 不涉密，tracked，本地开发覆盖值
 │   └── .env.example                   # 配置全集 registry（L1/L2/L3 权威入口）
@@ -98,7 +98,13 @@ Docs/
 │   ├── 26-09/                         # 2026-09（瓦片代理 VPS 迁移、在线 presence 身份修复）
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
-│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md）
+│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md；2026-12-17-legacy-issue-cleanup.md）
+│       ├── 2026-12-17/                # 历史遗留问题清理 + Turnstile 注册链路修复与在线僵尸用户检测 + HF 版本号/发码内嵌门禁 + 僵尸验证成功率修复
+│       │   ├── 2026-12-17-legacy-issue-cleanup.md # 遗留清理：cloudRenderBudget 断言恢复、forceDataSourceClampToGround 删除、isTerrainEnabled 收敛、README/CHANGELOG/TODO 链接修复
+│       │   ├── 2026-12-17-turnstile-registration-and-zombie-presence.md # Turnstile 模态/发码校验/注册实时校验 + 5min 空闲挑战、30s 超时回收 token、多标签安全
+│       │   ├── 2026-12-17-v3739-staged-review-and-consolidation.md # V3.7.39 暂存区审查与版本归并：挑战取消/自动轮询只读/前端竞态修复、版本统一
+│       │   ├── 2026-12-17-v3740-hf-version-and-turnstile-inline.md # V3.7.39：HF 归档纳入 README 修复 V0.0.0；登录移除 Turnstile，发码按钮上方内嵌门禁通过后才可点击
+│       │   └── 2026-12-17-v3741-presence-verify-reliability.md # V3.7.39：Turnstile 弹层预热 + 验证中暂停超时回收/提交时刻判定 + 前端倒计时冻结
 │       ├── 2026-12-16/                # 高德矢量瓦片全要素提取（五层解析、WGS-84 纠偏、面板分层多选）、V3.7.38 终审归并与提交前复审（第三轮）、导入贴地异常自动降级与二维导入三维数据提示
 │       │   ├── 2026-12-16-amap-full-vector-fetch.md # 高德五层解析/样式分类/精确裁剪/面板分层与测试记录
 │       │   ├── 2026-12-16-3d-only-import-hint-in-2d.md # 二维视图拖入坐标重建 3D Tiles ZIP/GLB 时明确提示切换三维视图
@@ -167,36 +173,16 @@ Docs/
 │   ├── ios-safari-rendering-pitfalls.md # iOS Safari 旋转图层黑块：触发条件与动效规避规约
 │   ├── 2026-12-12-tdt-properties-alignment.md # 天地图矢量属性保留与派生字段对齐说明（V3.7.30）
 │   ├── 2026-12-12-auth-and-remote-sublayer-boundaries.md # 认证惰性门面、Turnstile 与远程子层当前架构
+│   ├── layer-action-dispatch.md       # 图层动作分发与标注能力架构（唯一权威）
+│   ├── user-location-statistics.md    # 用户位置统计架构：位置短码 + IP/GPS 解析统计链路
 │   └── decisions/                     # 历史重构记录（日期命名，非现行架构）
 │       ├── 2026-08-02-basemap-ssot-refactor.md    # 底图单一事实源重构
 │       ├── 2026-08-20-unified-basemap-selection.md # 统一底图选择
 │       └── 2026-08-22-clamp-to-ground-strategy.md  # 贴地策略
 │
-├── Demo/                              # ⚠️ 非文档：演示页与样例数据（详见其 README.md）
-│   ├── README.md                      # 语义声明 + data/textures 需本地自备的说明
-│   ├── 2dWindField.html               # 2D 风场
-│   ├── 3dHeatMap.html                 # 3D 热力
-│   ├── amapRectify.html               # 高德底图纠偏
-│   ├── atmosphere.html                # 大气渲染
-│   ├── beidou.html                    # 北斗定位/可视化
-│   ├── buildingShade.html             # 建筑阴影
-│   ├── customDashArrow.html           # 自定义虚线箭头
-│   ├── draw_manager.html              # 绘制管理器（引用 DrawManager.js）
-│   ├── DrawManager.js                 # 绘制管理器参考实现
-│   ├── dynamicLable.html              # 动态标签
-│   ├── first_person_fly.html          # 第一人称漫游
-│   ├── height_limit_analysis.html     # 限高分析
-│   ├── immensePointLoader.html        # 海量点加载
-│   ├── mapTheme.html                  # 地图主题切换
-│   ├── nearGroundBox.html             # 近地面盒体
-│   ├── odFlyLine.html                 # OD 飞线
-│   ├── slopeAnaysis.html              # 坡度/坡向分析
-│   ├── submergeAnalysis.html          # 淹没分析
-│   ├── underwater-depth-zones.html    # 水下深度区
-│   ├── visibilityAnalysis.html        # 通视/可视域
-│   ├── volume_analysis.html           # 体积/方量
-│   ├── data/                          # 三维样例数据（.gitignore 排除，约 260 MB，需本地自备）
-│   └── textures/                      # 贴图资源（.gitignore 排除）
+├── Demo/                              # ⚠️ 非文档：演示归档（详见其 README.md）
+│   ├── README.md                      # 演示页清单、Demo.zip 解压说明与数据目录 gitignore 声明
+│   └── Demo.zip                       # 完整归档（20 个演示页 + DrawManager.js + data/ + textures/；散文件不入库）
 │
 ├── Guide/                             # 指南文档（由根 README 拆分，原子化维护）
 │   ├── project-structure.md           # 本文件：根级目录总览 + Docs 树（目录唯一权威）
@@ -222,6 +208,8 @@ Docs/
 ├── Refactor.md                        # 重构记录
 └── TODO/                              # 方案与待办（入口 README.md）
     ├── README.md # 索引与状态机（唯一入口；已实现、待验收与未实施分列）
+    ├── 2026-12-14-v3734-acceptance-test-plan.md # V3.7.34 全功能人工验收清单（A–H 八组）
+    ├── 2026-12-13-basemap-panel-bidirectional-binding-plan.md # 面板底图选择与地图引擎瓦片双向绑定（已落地，待实机验收）
     ├── 2026-12-14-unified-data-import-pipeline-plan.md # 导入架构调研与已授权实施；待实机验收
     ├── 2026-12-14-large-data-import-pipeline-plan.md # 大数据导入已实施，最终 UI/触屏实机待验收
     ├── 2026-12-14-cesium-performance-grounding-rendering-unification-plan.md # Cesium 本轮实现与文档已交付；最终 debug、性能基线与 P4 验收待续

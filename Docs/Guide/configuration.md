@@ -10,20 +10,20 @@
 
 | 文件 | 用途 | git 状态 | 读取时机 | `APP_ENV` | 典型值 |
 |------|------|----------|----------|-----------|--------|
-| **`.env`** | 部署环境（生产基线） | **git 追踪** | `npm run build` + 线上部署 | `production` | 线上 URL（HF Space / GitHub Pages） |
-| **`.env.local`** | 本地开发环境 | **git 追踪** | `npm run dev` + 本地后端启动 | `development` | localhost |
+| **`deploy/.env`** | 部署环境（生产基线） | **git 追踪** | `npm run build` + 线上部署 | `production` | 线上 URL（HF Space / GitHub Pages） |
+| **`deploy/.env.local`** | 本地开发环境 | **git 追踪** | `npm run dev` + 本地后端启动 | `development` | localhost |
 
 **核心规则**：
-- `.env` = 部署环境配置（git 追踪），Vite 在 `npm run build` 时读取，后端在线上部署时读取
-- `.env.local` = 本地开发环境配置（git 追踪），Vite 在 `npm run dev` 时读取，后端在本地开发时读取
-- 后端加载顺序：`.env`（始终）→ `.env.local`（始终存在，本地覆盖生产值）→ `backend/.env`（容器兼容）
-- 前端通过 `selectiveEnvPlugin`（`vite.config.js`）实现按 mode 二选一：production 读 `.env`，development 读 `.env.local`
+- `deploy/.env` = 部署环境配置（git 追踪），Vite 在 `npm run build`（`mode=production`）时读取，后端在 `APP_ENV=production`（未设置时的默认值）时读取
+- `deploy/.env.local` = 本地开发环境配置（git 追踪），Vite 在 `npm run dev` 时读取，后端在 `APP_ENV` 为 `development` / `dev` / `local` / `test` 时读取
+- 后端按 `APP_ENV` **二选一**加载单个文件（不再叠加）：候选路径 `deploy/` → 仓库根（历史兼容） → `backend/`，命中首个存在的文件；`BACKEND_ENV_FILE` 可显式指定文件
+- 前端通过 `selectiveEnvPlugin`（`vite.config.ts`，`envDir: false` 关闭 Vite 默认 env 加载）实现按 mode 二选一：production 读 `deploy/.env`，其余（development / analyze 等）读 `deploy/.env.local`
 
 ### 后端读取
 
 - 统一由 `backend/config` 包加载：`catalog.py` 登记全集，`load.py` 提供 `get_settings()` 快照与 `get_str/get_int/get_float/get_bool`，`runtime.py` 提供 L2（system_config）覆盖读取，`public.py` 生成前端安全公开配置。
 - 业务代码禁止直接 `os.getenv`（仅 `backend/config` 内部允许），CR 时以 `grep os.getenv backend --exclude-dir=config` 为门禁。
-- 加载顺序：系统环境变量（HF Secrets/Docker 注入，优先） > 根 `.env` > 根 `.env.local` > `backend/.env`（兼容）。
+- 加载顺序：系统环境变量（HF Secrets/Docker 注入，优先且永不被覆盖） > `deploy/.env`（production）或 `deploy/.env.local`（development/dev/local/test）二选一文件（`load.py:load_project_env`）。
 - 生产 L3 只从环境变量注入（HF Secrets）；启动日志输出脱敏配置摘要与 L3 配置状态。
 - 后端 URL 推导（`BACKEND_PUBLIC_URL` / `FRONTEND_PUBLIC_URL` 留空时）：
   - `APP_ENV=production` → `https://negiao-webgis.hf.space` / `https://negiao.github.io/WebGIS-Dev`
@@ -37,16 +37,16 @@
 
 | 层级 | 名称 | 存储位置 | 典型内容 | 谁改 | 可见性约束 |
 |------|------|----------|----------|------|------------|
-| **L1** | 公开常量 | 根 `.env`（部署）+ 根 `.env.local`（本地），均 git 追踪 | URL、端口、超时、`VITE_*` 前端变量、非密默认值 | 开发者 / 部署者 | 完全公开，可进 git，不涉密 |
+| **L1** | 公开常量 | `deploy/.env`（部署）+ `deploy/.env.local`（本地），均 git 追踪 | URL、端口、超时、`VITE_*` 前端变量、非密默认值 | 开发者 / 部署者 | 完全公开，可进 git，不涉密 |
 | **L2** | 运营密钥 | SQLite（`api_keys` 表 / `system_config` 表） | 天地图 TK、Cesium Ion Token、Agent 主密钥、高德 Key、模型/配额/提示词参数、默认底图、公告 | 运营（登录 `admin` → 用户中心） | 不进 git、不进 HF Secrets；Admin 面板可读写；前端仅接收非密功能布尔 |
 | **L3** | 平台绝密 | HF Space **Secrets**（生产环境变量，本地不提交） | `SUPER_USER`、OAuth Client Secret、`SMTP_PASSWORD`、Supabase Key、`LOG` 监控令牌 | 部署者（仅平台侧） | **严禁进 git / DB / 前端**；Admin 面板只显示「是否已配置」布尔，不回显明文 |
 
 **核心安全规则**：
 
-1. **L1 可落 git**：`.env` 和 `.env.local` 都是 L1 不涉密，全部追踪提交；clone 即可用，无需额外模板复制。
+1. **L1 可落 git**：`deploy/.env` 和 `deploy/.env.local` 都是 L1 不涉密，全部追踪提交；clone 即可用，无需额外模板复制。
 2. **L2 走 DB 不走 env**：运营密钥（地图 token、Agent Key 等）存储在 SQLite，通过 Admin 面板动态管理，旧 env 兼容兜底但**不再新增 HF Secrets**。
 3. **L3 只进平台 Secrets**：绝密凭证只能以 HF Space Secrets（或生产环境变量）注入，本地开发不提交任何 L3 真值；生产缺 L3 时快速失败 + 精确报错。
-4. **前端永不含 L3**：Vite 只注入 `VITE_` 前缀变量（L1），`VITE_*` 永远不承载 secret；根 `.env` 中的 L3 变量不会泄漏到前端构建产物。
+4. **前端永不含 L3**：Vite 只注入 `VITE_` 前缀变量（L1），`VITE_*` 永远不承载 secret；`deploy/.env` 中非 `VITE_` 前缀的变量不会注入前端构建产物。
 5. **DB 覆盖 L3 直接抛错**：`runtime.py` 对 catalog 标记为绝密的 key 拒绝从 `system_config` 覆盖，代码层硬约束。
 
 **典型分层示例（邮箱 / LLM）**：见文末「邮箱拆分示例」与「LLM 拆分示例」。
@@ -58,15 +58,15 @@
 ### 1. 确认 L1 默认配置
 
 ```bash
-# 在仓库根目录 WebGIS-Dev/：.env 已随仓库提交，无需复制模板
+# deploy/.env 与 deploy/.env.local 已随仓库提交，无需复制模板
 # 只修改不涉密 L1 值；L2/L3 真值不要写入 tracked .env
 ```
 
-如需本地私密覆盖，优先使用系统环境变量 / HF Secrets；后端兼容入口 `backend/.env` 仍被 `.gitignore` 忽略。
+如需本地私密覆盖，优先使用系统环境变量 / HF Secrets；后端兼容入口 `backend/.env`（`deploy/` 与仓库根均未命中时的回退路径）仍被 `.gitignore` 忽略。
 
 ### 2. 本地最低配置（L1）
 
-`.env.local` 中确认（本地开发覆盖）：
+`deploy/.env.local` 中确认（本地开发覆盖）：
 
 ```env
 APP_ENV=development
@@ -78,7 +78,7 @@ VITE_TILE_PROXY_MODE=fallback
 VITE_TILE_AUTO_PROXY_ENABLED=0
 ```
 
-`.env` 中确认（部署环境基线）：
+`deploy/.env` 中确认（部署环境基线）：
 
 ```env
 APP_ENV=production
@@ -152,9 +152,12 @@ SUPABASE_KEY
 
 # 可选：监控日志流访问令牌
 LOG
+
+# 可选：人机校验 Siteverify 密钥（站点 site_key/mode 属 L1 写 deploy/.env；此处仅放 secret）
+TURNSTILE_SECRET_KEY
 ```
 
-Variables（非密，可选）：`APP_ENV=production`、`BACKEND_PUBLIC_URL`、`FRONTEND_PUBLIC_URL`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`HF_RUN_LOGS_URL`、`HF_BUILD_LOGS_URL`。
+Variables（非密，可选）：`APP_ENV=production`、`BACKEND_PUBLIC_URL`、`FRONTEND_PUBLIC_URL`、`SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`HF_RUN_LOGS_URL`、`HF_BUILD_LOGS_URL`。在线僵尸检测 L1 键 `PRESENCE_IDLE_CHALLENGE_SECONDS`（默认 300）与 `PRESENCE_CHALLENGE_TIMEOUT_SECONDS`（默认 30），以及人机校验 `TURNSTILE_MODE` / `TURNSTILE_SITE_KEY` 等见 `deploy/.env.example`。
 配好后看启动日志「[配置] [L3] ...」行或 admin 控制台「环境密钥状态」卡片自检。
 
 1. Space **Secrets** 只添加 `deploy/.env.example` 中 **[L3]** 段（上表）。  
@@ -248,7 +251,7 @@ https://<your-space>.hf.space/api/auth/oauth/huggingface/callback
 | [`deploy/.env.example`](../../deploy/.env.example) | 全集 key 目录 / registry（L1/L2/L3 均登记，非复制模板） |
 | [`deploy/.env`](../../deploy/.env) | 部署环境配置（git 追踪）：生产基线值，`npm run build` 与线上部署读取 |
 | [`deploy/.env.local`](../../deploy/.env.local) | 本地开发环境配置（git 追踪）：开发覆盖值，`npm run dev` 与本地后端读取 |
-| `frontend/src/components/UserCenter/AdminControlPanel.vue` | L2 配置 UI |
+| `frontend/src/domains/common/user/components/AdminControlPanel.vue` | L2 配置 UI |
 | `backend/config/` | 统一读取入口：catalog 登记 / load L1+L3 / runtime L2 覆盖 / public 公开配置 |
 | `backend/api/auth/constants.py` | 认证常量（已收敛：经 `backend/config` 读取） |
 

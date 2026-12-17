@@ -16,7 +16,7 @@
 ```mermaid
 flowchart TB
     subgraph SRC["配置来源（三层安全模型）"]
-        L1["L1 deploy/.env<br/>（deploy/.env.example = 147 key 全集清单）<br/>低密常量 · 模板提交 git"]
+        L1["L1 deploy/.env<br/>（deploy/.env.example = 172 key 全集清单）<br/>低密常量 · 模板提交 git"]
         L2["L2 Admin 面板 + SQLite<br/>system_config · api_keys 池 · announcements<br/>运营常变 · 免重启生效"]
         L3["L3 HF Space Secrets<br/>（本地 = 未提交私密 .env）<br/>绝密 · 不进 git / DB / 前端"]
     end
@@ -93,7 +93,7 @@ flowchart TB
 
 | 模块 | 职责 |
 |------|------|
-| `catalog.py` | 161 key 元数据登记（层级/默认值/secret 标记），与 `deploy/.env.example` 对应；部署拓扑默认常量单源 |
+| `catalog.py` | 172 key 元数据登记（层级/默认值/secret 标记），与 `deploy/.env.example` 对应；部署拓扑默认常量单源 |
 | `load.py` | 启动加载 env 文件 → 冻结 `BackendSettings`（lru_cache 快照）；`get_str/get_int/get_float/get_bool`（缺省回退 catalog 默认、数值越界钳制）；`masked_summary()` 脱敏摘要 |
 | `runtime.py` | L2 覆盖读取 `get_effective_str`：`system_config(DB) ▸ L1 env ▸ default`；**catalog 标记为绝密的 key 走 DB 直接抛 `ValueError`** |
 | `public.py` | `build_public_config()`：非密值 + 功能可用布尔（oauth_google/github、email、agent_env_key、amap、supabase），无任何明文 |

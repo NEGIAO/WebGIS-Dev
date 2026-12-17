@@ -21,13 +21,13 @@
  * - VITE_*_BASE_URL(S)         公开第三方服务端点 / CDN 候选链
  */
 
-/** 去除尾部斜杠，保证拼接时不出现双斜杠 */
-function stripTrailingSlash(value: string): string {
+/** 去除尾部斜杠，保证拼接时不出现双斜杠（OL/Cesium 在线服务适配器与云资源路径共用） */
+export function stripTrailingSlash(value: string): string {
     return String(value || '').replace(/\/+$/, '');
 }
 
 /** 保证以 / 结尾；保留 './' 相对形态，供静态资源相对解析（子路径部署兼容） */
-function withTrailingSlash(value: string): string {
+export function withTrailingSlash(value: string): string {
     const v = String(value || '');
     return v.endsWith('/') ? v : `${v}/`;
 }
@@ -133,7 +133,6 @@ export const CESIUM_ASSET_ATTEMPT_TIMEOUT_MS: number = positiveNumberEnv('VITE_C
 
 /** 公开第三方服务默认端点 */
 export const TIANDITU_API_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_TIANDITU_API_BASE_URL || 'https://api.tianditu.gov.cn'));
-export const TIANDITU_SEARCH_DEFAULT_BOUND: string = String(import.meta.env.VITE_TIANDITU_SEARCH_DEFAULT_BOUND || '73.5,18.2,135.0,53.5');
 export const DISTRICT_BOUNDARY_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_DISTRICT_BOUNDARY_BASE_URL || 'https://geo.datav.aliyun.com/areas_v3/bound'));
 /** 五级行政区划代理基址（CF Worker negiao-api；源站无 CORS，禁止浏览器直连） */
 export const DISTRICT_FIVE_LEVEL_BASE_URL: string = stripTrailingSlash(String(import.meta.env.VITE_DISTRICT_FIVE_LEVEL_BASE_URL || 'https://api.negiao.cn/api/district'));

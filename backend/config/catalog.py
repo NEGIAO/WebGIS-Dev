@@ -28,6 +28,19 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
     "TURNSTILE_FAIL_CLOSED": {"layer": "L1", "default": "false", "secret": False, "description": "enforce 模式验证服务暂不可用时是否拒绝请求"},
     "TURNSTILE_TIMEOUT_SECONDS": {"layer": "L1", "default": 8, "secret": False, "description": "官方验证端点超时秒数，1–30"},
     "TURNSTILE_ALLOWED_HOSTNAMES": {"layer": "L1", "default": "", "secret": False, "description": "允许的校验 hostname，逗号分隔精确匹配；空则使用站点自身域名限制"},
+    # 在线僵尸用户检测：长时间无额外 API 活动 → 下发真人验证；超时回收会话令牌。
+    "PRESENCE_IDLE_CHALLENGE_SECONDS": {
+        "layer": "L1",
+        "default": 300,
+        "secret": False,
+        "description": "在线标签页无额外 API 活动的疑似僵尸判定阈值（秒），达到后下发真人验证挑战",
+    },
+    "PRESENCE_CHALLENGE_TIMEOUT_SECONDS": {
+        "layer": "L1",
+        "default": 30,
+        "secret": False,
+        "description": "真人验证挑战响应超时（秒），超时判定僵尸并提前失效会话令牌",
+    },
     # ── L1 环境 ──
     "APP_ENV": {
         "layer": "L1",
@@ -319,12 +332,6 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "secret": False,
         "description": "天地图 API 基址（构建期 VITE_）",
     },
-    "VITE_TIANDITU_SEARCH_DEFAULT_BOUND": {
-        "layer": "L1",
-        "default": '73.5,18.2,135.0,53.5',
-        "secret": False,
-        "description": "天地图搜索默认范围（构建期 VITE_）",
-    },
     "VITE_DISTRICT_BOUNDARY_BASE_URL": {
         "layer": "L1",
         "default": 'https://geo.datav.aliyun.com/areas_v3/bound',
@@ -408,12 +415,6 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "default": False,
         "secret": False,
         "description": "诊断：强制按 HF Space 环境处理",
-    },
-    "WEBGIS_ASSUME_IN_CONTAINER": {
-        "layer": "L1",
-        "default": False,
-        "secret": False,
-        "description": "诊断：强制按容器环境处理",
     },
     "DOWNLOAD_TASK_DB_PATH": {
         "layer": "L1",

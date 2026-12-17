@@ -1,5 +1,6 @@
-/** Turnstile 单例脚本加载与一次性挑战生命周期；不保存已使用的令牌。 */
-export type TurnstileAction = 'login' | 'register' | 'send_code';
+/** Turnstile 单例脚本加载、一次性挑战与发码内嵌门禁生命周期；不缓存已使用的令牌。 */
+export type TurnstileAction = 'send_code' | 'presence_verify';
+export type TurnstileGateStatus = 'idle' | 'loading' | 'ready' | 'error' | 'off';
 export interface TurnstileConfig { mode: 'off' | 'log' | 'enforce'; siteKey: string }
 export interface TurnstileApi {
     render(container: HTMLElement, options: Record<string, any>): string | undefined;
@@ -103,4 +104,121 @@ export function createTurnstileChallenge({ getConfig, getContainer, loadApi = lo
         }
     };
     return { requestToken, dispose() { disposed = true; const job = current; current = null; if (job) { job.reject?.(new Error('auth.turnstileCancelled')); clean(job); } } };
+}
+
+interface GateJob { api?: TurnstileApi; widgetId?: string; timer?: ReturnType<typeof setTimeout> }
+
+/**
+ * 发码内嵌门禁：挂载后持续渲染 widget 并持有当前令牌，供发码按钮按 ready 状态启用。
+ * 通过 takeToken() 消费令牌后自动重建下一次挑战；过期/错误/超时清空令牌并回调状态。
+ */
+export function createTurnstileGate({ getConfig, getContainer, loadApi = loadTurnstileApi, onState, timeoutMs = 120000 }: {
+    getConfig: () => Promise<TurnstileConfig>;
+    getContainer: () => HTMLElement | null | Promise<HTMLElement | null>;
+    loadApi?: () => Promise<TurnstileApi>;
+    onState: (status: TurnstileGateStatus, notice: string) => void;
+    timeoutMs?: number;
+}) {
+    let current: GateJob | null = null;
+    let disposed = false;
+    let token = '';
+    let status: TurnstileGateStatus = 'idle';
+    let mode: TurnstileConfig['mode'] = 'off';
+
+    const update = (nextStatus: TurnstileGateStatus, notice = '') => {
+        status = nextStatus;
+        onState(nextStatus, notice);
+    };
+    const clean = (job: GateJob) => {
+        clearTimeout(job.timer);
+        if (job.widgetId !== undefined) {
+            try { job.api?.remove(job.widgetId); } catch { /* widget may already be removed */ }
+            job.widgetId = undefined;
+        }
+    };
+    const fail = (job: GateJob, notice: string) => {
+        if (disposed || current !== job) return;
+        clearTimeout(job.timer);
+        token = '';
+        if (mode === 'log') update('ready', 'auth.turnstileObserved');
+        else update('error', notice);
+    };
+    const start = async (action: TurnstileAction): Promise<void> => {
+        if (disposed) return;
+        if (current) { clean(current); current = null; }
+        token = '';
+        const job: GateJob = {};
+        current = job;
+        update('loading', '');
+        try {
+            const config = await getConfig();
+            if (disposed || current !== job) return;
+            mode = config.mode;
+            if (mode === 'off') { update('off', ''); return; }
+            if (!['log', 'enforce'].includes(mode) || !config.siteKey) throw new Error('auth.turnstileUnavailable');
+            job.api = await loadApi();
+            if (disposed || current !== job) return;
+            const container = await getContainer();
+            if (disposed || current !== job) return;
+            if (!container) throw new Error('auth.turnstileUnavailable');
+            job.timer = setTimeout(() => fail(job, 'auth.turnstileExpired'), timeoutMs);
+            const widgetId = job.api.render(container, {
+                sitekey: config.siteKey,
+                action,
+                theme: 'auto',
+                size: 'flexible',
+                'response-field': false,
+                callback: (value: string) => {
+                    if (disposed || current !== job) return;
+                    clearTimeout(job.timer);
+                    if (typeof value === 'string' && value.trim()) {
+                        token = value.trim();
+                        update('ready', '');
+                    } else {
+                        fail(job, 'auth.turnstileUnavailable');
+                    }
+                },
+                'expired-callback': () => fail(job, 'auth.turnstileExpired'),
+                'timeout-callback': () => fail(job, 'auth.turnstileExpired'),
+                'error-callback': () => fail(job, 'auth.turnstileUnavailable'),
+            });
+            job.widgetId = widgetId;
+            if (widgetId === undefined) throw new Error('auth.turnstileUnavailable');
+        } catch (error) {
+            if (disposed || current !== job) return;
+            clean(job);
+            token = '';
+            if (mode === 'log') update('ready', 'auth.turnstileObserved');
+            else {
+                const message = error instanceof Error && error.message.startsWith('auth.turnstile') ? error.message : 'auth.turnstileUnavailable';
+                update('error', message);
+            }
+        }
+    };
+    const reset = (action: TurnstileAction): void => {
+        if (disposed) return;
+        token = '';
+        void start(action);
+    };
+    const takeToken = (action: TurnstileAction): string | null => {
+        if (disposed || (status !== 'ready' && status !== 'off')) return null;
+        const value = token;
+        token = '';
+        // off/log 观察模式无需为下一次请求立即重建；enforce 或已有令牌消费后重建新挑战。
+        if (status === 'ready' && mode !== 'off' && !(mode === 'log' && value === '')) void start(action);
+        return value;
+    };
+    return {
+        start,
+        reset,
+        takeToken,
+        getToken: () => (status === 'ready' || status === 'off' ? token : null),
+        dispose() {
+            disposed = true;
+            const job = current;
+            current = null;
+            token = '';
+            if (job) clean(job);
+        },
+    };
 }

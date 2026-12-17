@@ -28,7 +28,6 @@ GUEST_TOKEN_COOKIE_NAME = "webgis_guest"
 
 # 单条 token 的密文段上限（uid≤64 + exp≤16 + 分隔符；超长必为伪造，直接拒绝）
 _MAX_TOKEN_LENGTH = 256
-_MAX_TOKEN_AGE_SECONDS = 90 * 24 * 3600  # 硬上限：即便配置错误也不签发超过 90 天
 
 
 def _secret() -> str:

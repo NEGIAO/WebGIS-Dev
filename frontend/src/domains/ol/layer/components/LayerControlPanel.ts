@@ -42,6 +42,7 @@ import {
 	X,
 } from '@lucide/vue';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
+import { useLocale } from '@common/app/useLocale';
 import { toggleTileHDRendering, tileHDRendering } from '@ol/basemap/basemapSystem';
 import { useBasemapCatalog } from '../composables/useBasemapCatalog';
 import { useLayerCustomWmsAndSearch } from '../composables/useLayerCustomWmsAndSearch';
@@ -287,6 +288,8 @@ export class Instance {
 	public categoryEntryCount!: (category: any) => number;
 	public entryTitle!: (entry: any) => string;
 	public currentLayerLabel!: ComputedRef<string>;
+	/** 模板文案翻译入口（目录树搜索占位 / 空态 / 代理提示 / WMS 图层选择器等） */
+	public t!: (key: string, params?: Record<string, any>) => string;
 
 	// ── 内部可变状态 ──
 	/** URL 子菜单延迟关闭定时器（指针跨越父项与子菜单的间隙时需要） */
@@ -298,6 +301,7 @@ export class Instance {
 		private ctx: SetupContext<EmitsType>
 	) {
 		this.emit = this.ctx.emit;
+		this.t = useLocale().t;
 
 		// 底图目录能力层（显式赋值，消除 Object.assign 隐式混入）
 		const catalog = useBasemapCatalog({

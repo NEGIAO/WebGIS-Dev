@@ -8,37 +8,6 @@ export async function apiAdminOverview() {
     return backendAPI.get('/api/admin/overview');
 }
 
-// ==================== 访问事件管理 ====================
-
-export async function apiAdminListVisitEvents(params: any = {}) {
-    return backendAPI.get('/api/statistics/admin/visit-events', { params });
-}
-
-export async function apiAdminGetVisitEvent(eventId: any) {
-    return backendAPI.get(`/api/statistics/admin/visit-events/${encodeURIComponent(eventId)}`);
-}
-
-export async function apiAdminCreateVisitEvent(payload: any) {
-    return backendAPI.post('/api/statistics/admin/visit-events', payload);
-}
-
-export async function apiAdminUpdateVisitEvent(eventId: string | number, payload: any) {
-    return backendAPI.put(
-        `/api/statistics/admin/visit-events/${encodeURIComponent(eventId)}`,
-        payload,
-    );
-}
-
-export async function apiAdminDeleteVisitEvent(eventId: any) {
-    return backendAPI.delete(`/api/statistics/admin/visit-events/${encodeURIComponent(eventId)}`);
-}
-
-export async function apiAdminSyncVisitEventToSupabase(eventId: any) {
-    return backendAPI.post(
-        `/api/statistics/admin/visit-events/${encodeURIComponent(eventId)}/sync-supabase`,
-    );
-}
-
 // ==================== 数据库管理 ====================
 
 export async function apiAdminListTables() {

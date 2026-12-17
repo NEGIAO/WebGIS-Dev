@@ -65,7 +65,7 @@ sqlite3 webgis_auth.db.corrupted ".recover" > repair.sql
 
 ### 0.1 HF Space 部署形态（V3.5.31+）
 
-全栈单容器（nginx :7860 对外总入口）：nginx 静态前端 + FastAPI(:8000) + GeoServer(:8080) 三服务同容器。其中 `/geoserver/*` 由 nginx 反代至容器内 Tomcat，反代段已做 `X-Forwarded-Proto/Host/Port` 归一化转发与安全响应头加固；GeoServer Proxy Base URL 在每次启动时由 start.sh 经 REST API 自动注入为 `https://negiao-webgis.hf.space/geoserver`（数据目录 ephemeral，需启动期重写；可用 `GEOSERVER_PUBLIC_URL` / `GEOSERVER_ADMIN_USER` / `GEOSERVER_ADMIN_PASSWORD` 环境变量覆盖）。⚠️ 禁止向 data_dir 手写预置 `global.xml`：XStream 反序列化缺失段落（如 `<jai>`）会使状态页渲染 NPE（V3.5.33），配置一律交由 GeoServer 首启自生成。详见 [deploy/Dockerfile](../deploy/Dockerfile) 与维护日志 `Docs/LLM_record/26-08/2026-08-24/`。
+全栈单容器（nginx :7860 对外总入口）：nginx 静态前端 + FastAPI(uvicorn :8000，仅容器内回环) 同容器。`/api/*`、`/proxy/*`、`/tiles/*`、`/monitor/*`、`/health`、`/docs`、`/redoc`、`/openapi.json` 由 nginx 原样透传至 `http://127.0.0.1:8000`（不做 URI 改写）；前端构建期 `VITE_*` 由 `selectiveEnvPlugin` 读取 `deploy/.env` 注入。详见 [deploy/Dockerfile](../deploy/Dockerfile) 与 [deploy/nginx.conf](../deploy/nginx.conf)。（GeoServer 已于 V3.5.34 整体移除。）
 
 ## 1. 认证系统
 
@@ -279,7 +279,7 @@ Google/GitHub OAuth 一键登录（回调地址自动推导，无需单独配置
 
 Agent 对话可选配置：
 - Agent 主密钥：登录 admin → 用户中心 → API 密钥管理 → Agent，写入 `agent_api_key`（旧 env `AGENT_API_KEY` 仅兼容存量兜底）
-- Agent 非密默认：`AGENT_BASE_URL=https://api.qnaigc.com/v1`、`AGENT_MODEL=deepseek-V3-0324`
+- Agent 非密默认：`AGENT_BASE_URL=https://api.qnaigc.com/v1`（catalog 默认；生产实际值见 `deploy/.env`）、`AGENT_MODEL=`（留空，模型以 Admin 面板 L2 `system_config` 或 `deploy/.env` 配置为准）
 - LLM 运行参数：优先用 Admin 面板「LLM 对话参数配置」写入 L2 `system_config`，不要硬编码到 HF Secrets
 
 代理安全可选配置：
@@ -299,7 +299,7 @@ AUTH_DB_PATH=/data/webgis_auth.db
 ## 5–6. 能力归属（下载已回归本仓 / 纠偏已迁出）
 
 - **在线底图下载（GeoTIFF）**：V3.7.28 起 `/api/download/*` **已恢复本仓** `domains/tiles/download/`，由 `app.py` 无条件挂载（本地与 HF 同一份入口，故 HF 上该路由可达；本仓不含 `/proxy/*`、`/tiles/*` 中转）。支持指定分辨率 / 指定瓦片层级双模式、可选重采样与范围裁剪；前端基址跟随 `VITE_BACKEND_URL`（本地同源 vite proxy，线上 HF URL），`VITE_DOWNLOAD_SERVICE_URL` 留空。见 [download-service.md](../Docs/Architecture/download-service.md)。
-- **影像坐标往返**：`/api/georef/{estimate,export,restore}`（V3.7.28 新增）把框选底图导出为内嵌坐标的 PNG，外部 AI 编辑后无损回注 GeoTIFF。按用户决策**不扣下载配额**，仅按配额主体做 `GEOREF_RATE_LIMIT_*` 频率限制（`estimate` 不计入）。
+- **影像坐标往返**：`/api/georef/{estimate,export,restore}`（V3.7.28 新增）把框选底图导出为内嵌坐标的 PNG，外部 AI 编辑后无损回注 GeoTIFF；V3.7.38 扩展 `/api/georef/restore-vector`（2D GeoJSON 矢量回注）与 `/api/georef/restore-3d`（3D 模型 / 3D Tiles 1.1 ZIP 回注）。按用户决策**不扣下载配额**，仅按配额主体做 `GEOREF_RATE_LIMIT_*` 频率限制（`estimate` 不计入）。
 - **GCJ-02 / BD-09 瓦片纠偏**：由独立仓 `tile-proxy`（`vpn.negiao.cn/proxy/*`）承接；HF Space 政策禁止在本仓挂载 `/proxy/*`、`/tiles/*`。见 [tile-rectify-system.md](../Docs/Architecture/tile-rectify-system.md)。
 
 ---

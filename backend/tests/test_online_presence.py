@@ -474,3 +474,452 @@ class DbOnlineCaliberTests(_PatchedTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PresenceZombieChallengeTests(_PatchedTestCase):
+    """V3.7.39：空闲标签页真人验证挑战、超时回收会话与多标签安全。"""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = {"now": 1000.0}
+        self.patch_attr(
+            realtime_stats,
+            "_time",
+            SimpleNamespace(monotonic=lambda: self.clock["now"]),
+        )
+        self.patch_attr(
+            realtime_stats,
+            "get_int",
+            lambda key, default=0, **kwargs: {
+                "PRESENCE_IDLE_CHALLENGE_SECONDS": 300,
+                "PRESENCE_CHALLENGE_TIMEOUT_SECONDS": 30,
+            }.get(key, default),
+        )
+        self.revoked = []
+        import api.auth.session as session_mod
+
+        self._real_revoke = session_mod.revoke_sessions_by_signature_sync
+        self.patch_attr(
+            session_mod,
+            "revoke_sessions_by_signature_sync",
+            lambda sig: self.revoked.append(sig) or 1,
+        )
+        self.tracker = self.make_tracker()
+
+    def _install_broadcaster(self):
+        class _FakeBroadcaster:
+            client_count = 1
+
+            def __init__(self):
+                self.sent = []
+                self.evicted = []
+
+            async def send_to_conn_ids(self, conn_ids, event, data):
+                ids = list(conn_ids)
+                self.sent.append((ids, event, dict(data)))
+                return len(ids)
+
+            async def evict_conn_ids(self, conn_ids):
+                self.evicted.extend(list(conn_ids))
+
+        broadcaster = _FakeBroadcaster()
+        self.patch_attr(realtime_stats, "get_broadcaster", lambda: broadcaster)
+        return broadcaster
+
+    def _seed_idle_tab(self, client_id="c_tab_1", session_sig="sig_alice"):
+        conn_id = self.tracker.mark_connection(
+            "u:alice",
+            client_id=client_id,
+            session_sig=session_sig,
+            device_presence_id="g:dev_01",
+        )
+        self.tracker.mark_heartbeat(
+            "u:alice",
+            client_id=client_id,
+            session_sig=session_sig,
+            device_presence_id="g:dev_01",
+            role="registered",
+        )
+        self.tracker.mark_authenticated_activity(
+            "u:alice",
+            client_id=client_id,
+            session_sig=session_sig,
+            device_presence_id="g:dev_01",
+            role="registered",
+        )
+        return conn_id
+
+    def _keep_pinging(self, start, end, client_id="c_tab_1", session_sig="sig_alice"):
+        """模拟标签页持续发送 25s 心跳但无任何业务 API 活动。"""
+        t = start + 25
+        while t <= end:
+            self.clock["now"] = t
+            self.tracker.mark_heartbeat(
+                "u:alice",
+                client_id=client_id,
+                session_sig=session_sig,
+                device_presence_id="g:dev_01",
+                role="registered",
+            )
+            t += 25
+
+    def test_idle_tab_gets_challenge_and_timeout_revokes_session(self):
+        broadcaster = self._install_broadcaster()
+        conn_id = self._seed_idle_tab()
+        self._keep_pinging(1000, 1300)
+
+        self.clock["now"] = 1301
+        asyncio.run(realtime_stats._process_presence_challenges())
+
+        self.assertEqual(len(broadcaster.sent), 1)
+        conn_ids, event, payload = broadcaster.sent[0]
+        self.assertIn(conn_id, conn_ids)
+        self.assertEqual(event, "presence_verify")
+        self.assertTrue(payload["challenge_id"].startswith("pv_"))
+        self.assertEqual(payload["expires_in"], 30)
+
+        # 30s 内继续 ping 保持心跳，但用户未点击验证
+        self._keep_pinging(1301, 1331)
+        self.clock["now"] = 1332
+        asyncio.run(realtime_stats._process_presence_challenges())
+
+        self.assertEqual(self.revoked, ["sig_alice"])
+        self.assertIn(conn_id, broadcaster.evicted)
+        self.assertEqual(self.tracker.get_online_count(), 0)
+        # 被判定僵尸后的持续 ping 不得重新计入在线
+        self.clock["now"] = 1340
+        self.tracker.mark_heartbeat(
+            "u:alice",
+            client_id="c_tab_1",
+            session_sig="sig_alice",
+            role="registered",
+        )
+        self.assertEqual(self.tracker.get_online_count(), 0)
+
+    def test_business_api_activity_cancels_pending_challenge(self):
+        """挑战进行中产生业务 API 活动：视为真人操作，取消挑战且超时不回收令牌。"""
+        broadcaster = self._install_broadcaster()
+        self._seed_idle_tab(client_id="c_tab_cancel", session_sig="sig_cancel")
+        self._keep_pinging(1000, 1300, client_id="c_tab_cancel", session_sig="sig_cancel")
+        self.clock["now"] = 1301
+        asyncio.run(realtime_stats._process_presence_challenges())
+        self.assertEqual(len(broadcaster.sent), 1)
+        self.assertEqual(len(self.tracker.snapshot_debug()["idle_challenges"]), 1)
+
+        # 用户在倒计时窗口内调用业务 API：挑战应立即取消，不进入僵尸判定
+        self.clock["now"] = 1310
+        self.tracker.mark_authenticated_activity(
+            "u:alice",
+            client_id="c_tab_cancel",
+            session_sig="sig_cancel",
+            role="registered",
+        )
+        self.assertEqual(self.tracker.snapshot_debug()["idle_challenges"], {})
+        self.clock["now"] = 1340
+        asyncio.run(realtime_stats._process_presence_challenges())
+        self.assertEqual(self.revoked, [])
+        self.assertEqual(self.tracker.snapshot_debug()["zombie_clients"], [])
+        self.assertEqual(self.tracker.get_online_count(), 1)
+
+    def test_recent_business_api_prevents_challenge(self):
+        self._install_broadcaster()
+        self._seed_idle_tab()
+        self._keep_pinging(1000, 1250)
+        # 用户在 5 分钟窗口内产生业务 API 活动
+        self.clock["now"] = 1260
+        self.tracker.mark_authenticated_activity(
+            "u:alice", client_id="c_tab_1", session_sig="sig_alice", role="registered"
+        )
+        self._keep_pinging(1260, 1300)
+        self.clock["now"] = 1301
+        asyncio.run(realtime_stats._process_presence_challenges())
+        self.assertEqual(self.tracker.snapshot_debug()["idle_challenges"], {})
+
+    def test_multi_tab_session_not_revoked_when_other_tab_active(self):
+        broadcaster = self._install_broadcaster()
+        self._seed_idle_tab(client_id="c_tab_idle", session_sig="sig_shared")
+        self.tracker.mark_connection(
+            "u:alice", client_id="c_tab_active", session_sig="sig_shared"
+        )
+        self.tracker.mark_heartbeat(
+            "u:alice", client_id="c_tab_active", session_sig="sig_shared"
+        )
+        self._keep_pinging(1000, 1300, client_id="c_tab_idle", session_sig="sig_shared")
+        # 另一标签页在近期有真实业务活动
+        self.clock["now"] = 1290
+        self.tracker.mark_authenticated_activity(
+            "u:alice",
+            client_id="c_tab_active",
+            session_sig="sig_shared",
+            role="registered",
+        )
+        self.clock["now"] = 1301
+        asyncio.run(realtime_stats._process_presence_challenges())
+        self.assertEqual(len(broadcaster.sent), 1)
+        self._keep_pinging(1301, 1331, client_id="c_tab_idle", session_sig="sig_shared")
+        self.clock["now"] = 1330
+        # 活跃标签页同样持续心跳（正常前端每 25s 一次）
+        self.tracker.mark_heartbeat(
+            "u:alice", client_id="c_tab_active", session_sig="sig_shared"
+        )
+        self.clock["now"] = 1332
+        asyncio.run(realtime_stats._process_presence_challenges())
+
+        # 共享 token 不回收，仅撤销空闲标签页；活跃标签页仍在线
+        self.assertEqual(self.revoked, [])
+        self.assertEqual(self.tracker.get_online_count(), 1)
+        self.assertEqual(
+            self.tracker.snapshot_debug()["idle_challenges"],
+            {},
+        )
+        self.assertIn("u:alice|c_tab_idle", self.tracker.snapshot_debug()["zombie_clients"])
+
+    def test_ping_delivers_challenge_and_verify_resets_activity(self):
+        tracker = self.tracker
+        self.clock["now"] = 1000
+        self._seed_idle_tab(client_id="c_tab_verify", session_sig="sig_verify")
+        self._keep_pinging(1000, 1300, client_id="c_tab_verify", session_sig="sig_verify")
+        self.clock["now"] = 1301
+        created = tracker.create_idle_challenges(self.clock["now"], 300.0)
+        self.assertEqual(len(created), 1)
+        challenge_id = created[0]["challenge_id"]
+
+        # 首次经 ping 响应下发即启动 30s 倒计时
+        info = tracker.challenge_for_client(
+            "u:alice", "c_tab_verify", self.clock["now"], 30.0
+        )
+        self.assertEqual(info["challenge_id"], challenge_id)
+        self.assertEqual(info["expires_in"], 30)
+        self.assertFalse(tracker.is_challenge_expired(challenge_id, self.clock["now"]))
+        self.assertTrue(tracker.is_challenge_expired(challenge_id, self.clock["now"] + 31))
+
+        # 真人验证成功：清除挑战、重置 API 活跃时间
+        self.clock["now"] = 1320
+        self.assertTrue(
+            tracker.complete_challenge(
+                challenge_id, "u:alice", "c_tab_verify", self.clock["now"]
+            )
+        )
+        self.assertIsNone(
+            tracker.challenge_for_client(
+                "u:alice", "c_tab_verify", self.clock["now"], 30.0
+            )
+        )
+        activity = tracker.snapshot_debug()["api_activity_age_seconds"]
+        self.assertEqual(activity.get("u:alice|c_tab_verify"), 0.0)
+        # 验证成功后不再处于僵尸抑制
+        self.clock["now"] = 1330
+        tracker.mark_heartbeat(
+            "u:alice", client_id="c_tab_verify", session_sig="sig_verify"
+        )
+        self.assertEqual(tracker.get_online_count(), 1)
+
+    def test_revoke_sessions_by_signature_only_expires_target_token(self):
+        import hashlib
+        from contextlib import contextmanager
+        import api.auth.session as session_mod
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE sessions (token TEXT, expires_at TEXT)")
+        future = "2999-01-01T00:00:00+00:00"
+        conn.executemany(
+            "INSERT INTO sessions VALUES (?, ?)",
+            [("token-a", future), ("token-b", future)],
+        )
+        conn.commit()
+
+        @contextmanager
+        def _fake_db():
+            yield conn
+
+        self.patch_attr(session_mod, "_db_connection", _fake_db)
+        # 恢复真实实现（setUp 为端到端测试安装了桩）
+        self.patch_attr(
+            session_mod, "revoke_sessions_by_signature_sync", self._real_revoke
+        )
+        sig_a = hashlib.sha256(b"token-a").hexdigest()[:16]
+        revoked = session_mod.revoke_sessions_by_signature_sync(sig_a)
+        self.assertEqual(revoked, 1)
+        rows = {
+            row["token"]: row["expires_at"]
+            for row in conn.execute("SELECT token, expires_at FROM sessions").fetchall()
+        }
+        self.assertNotEqual(rows["token-a"], future)
+        self.assertEqual(rows["token-b"], future)
+        self.assertEqual(session_mod.revoke_sessions_by_signature_sync("missing"), 0)
+        conn.close()
+
+    def test_ping_rejects_revoked_token_with_session_expired(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import api.auth.session as session_mod
+
+        self.make_tracker()
+        self.patch_attr(session_mod, "_get_session_sync", lambda *a, **k: None)
+        app = FastAPI()
+        app.include_router(realtime_stats.router)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/statistics/presence/ping",
+                headers={
+                    "Authorization": "Bearer revoked-token",
+                    "X-Presence-Client-Id": "c_tab_revoked",
+                },
+            )
+        self.assertEqual(resp.status_code, 401)
+        detail = resp.json()["detail"]
+        self.assertEqual(detail.get("code"), "SESSION_EXPIRED")
+
+    def test_verify_endpoint_checks_turnstile_action_and_completes_challenge(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import api.auth.session as session_mod
+        import api.auth.turnstile as turnstile_mod
+
+        tracker = self.tracker
+        self.clock["now"] = 1000
+        self._seed_idle_tab(client_id="c_tab_ep", session_sig="sig_ep")
+        self._keep_pinging(1000, 1300, client_id="c_tab_ep", session_sig="sig_ep")
+        self.clock["now"] = 1301
+        created = tracker.create_idle_challenges(self.clock["now"], 300.0)
+        challenge_id = created[0]["challenge_id"]
+        tracker.mark_challenge_delivered(challenge_id, self.clock["now"], 30.0)
+        self.clock["now"] = 1310
+
+        fake_session = {"username": "alice", "role": "registered"}
+        self.patch_attr(
+            session_mod, "_get_session_sync", lambda *a, **k: fake_session
+        )
+        seen = []
+
+        async def _fake_verify(token, action=""):
+            seen.append((token, action))
+            return True
+
+        self.patch_attr(turnstile_mod, "verify_turnstile", _fake_verify)
+        app = FastAPI()
+        app.include_router(realtime_stats.router)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/statistics/presence/verify",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_tab_ep",
+                },
+                json={
+                    "challenge_id": challenge_id,
+                    "turnstile_token": "verify-token-1",
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json().get("ok"))
+        self.assertEqual(seen, [("verify-token-1", "presence_verify")])
+        self.assertIsNone(
+            tracker.challenge_for_client(
+                "u:alice", "c_tab_ep", self.clock["now"], 30.0
+            )
+        )
+
+    def test_verify_submitted_before_deadline_succeeds_after_slow_siteverify(self):
+        """提交时未过期即受理；Siteverify 耗时超过 deadline 时扫描不误回收。"""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import api.auth.session as session_mod
+        import api.auth.turnstile as turnstile_mod
+
+        tracker = self.tracker
+        self.clock["now"] = 1000
+        self._seed_idle_tab(client_id="c_tab_slow", session_sig="sig_slow")
+        self._keep_pinging(1000, 1300, client_id="c_tab_slow", session_sig="sig_slow")
+        self.clock["now"] = 1301
+        created = tracker.create_idle_challenges(self.clock["now"], 300.0)
+        challenge_id = created[0]["challenge_id"]
+        tracker.mark_challenge_delivered(challenge_id, self.clock["now"], 30.0)
+        # deadline = 1331；在 1325 提交，未过期
+        self.clock["now"] = 1325
+
+        fake_session = {"username": "alice", "role": "registered"}
+        self.patch_attr(
+            session_mod, "_get_session_sync", lambda *a, **k: fake_session
+        )
+        verify_calls = []
+
+        async def _slow_verify(token, action=""):
+            verify_calls.append((token, action))
+            # 模拟 Siteverify 8s 超时：真实时间已越过 deadline
+            self.clock["now"] = 1335
+            # 校验中挑战不得被超时扫描回收/判僵尸
+            self.assertEqual(tracker.expire_challenges(self.clock["now"]), [])
+            return True
+
+        self.patch_attr(turnstile_mod, "verify_turnstile", _slow_verify)
+        app = FastAPI()
+        app.include_router(realtime_stats.router)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/statistics/presence/verify",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_tab_slow",
+                },
+                json={
+                    "challenge_id": challenge_id,
+                    "turnstile_token": "slow-token",
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json().get("ok"))
+        self.assertEqual(verify_calls, [("slow-token", "presence_verify")])
+        self.assertEqual(self.revoked, [])
+        self.assertIsNone(
+            tracker.challenge_for_client(
+                "u:alice", "c_tab_slow", self.clock["now"], 30.0
+            )
+        )
+
+    def test_verify_after_deadline_is_rejected_without_calling_turnstile(self):
+        """超过 deadline 才提交：直接拒绝，不调用 Cloudflare，也不接受迟交令牌。"""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import api.auth.session as session_mod
+        import api.auth.turnstile as turnstile_mod
+
+        tracker = self.tracker
+        self.clock["now"] = 1000
+        self._seed_idle_tab(client_id="c_tab_late", session_sig="sig_late")
+        self._keep_pinging(1000, 1300, client_id="c_tab_late", session_sig="sig_late")
+        self.clock["now"] = 1301
+        created = tracker.create_idle_challenges(self.clock["now"], 300.0)
+        challenge_id = created[0]["challenge_id"]
+        tracker.mark_challenge_delivered(challenge_id, self.clock["now"], 30.0)
+        # deadline = 1331；1332 已过期
+        self.clock["now"] = 1332
+
+        fake_session = {"username": "alice", "role": "registered"}
+        self.patch_attr(
+            session_mod, "_get_session_sync", lambda *a, **k: fake_session
+        )
+        verify_calls = []
+
+        async def _must_not_verify(token, action=""):
+            verify_calls.append((token, action))
+            return True
+
+        self.patch_attr(turnstile_mod, "verify_turnstile", _must_not_verify)
+        app = FastAPI()
+        app.include_router(realtime_stats.router)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/statistics/presence/verify",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_tab_late",
+                },
+                json={
+                    "challenge_id": challenge_id,
+                    "turnstile_token": "late-token",
+                },
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(verify_calls, [])

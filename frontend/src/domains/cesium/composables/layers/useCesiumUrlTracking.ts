@@ -12,7 +12,12 @@ import {
     decodePos,
     encodeCesiumPoseState,
 } from '@common/url-state/crypto';
-import { getCurrentQuerySnapshot, readQueryValue as readQueryFromSnapshot } from '@common/url-state/urlQueryReader';
+import {
+    getCurrentQuerySnapshot,
+    readQueryValue as readQueryFromSnapshot,
+    parseFiniteNumber,
+    formatZParam,
+} from '@common/url-state/urlQueryReader';
 import { createQuerySyncScheduler } from '@common/url-state/querySyncScheduler';
 import { isSearchOnlyQueryKey } from '@common/url-state/urlParamSanitizer';
 import { normalizeLocationFlag } from '@common/utils/normalize';
@@ -374,13 +379,6 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
     };
 }
 
-function parseFiniteNumber(value: any) {
-    if (value === null || value === undefined) return null;
-    if (typeof value === 'string' && value.trim() === '') return null;
-    const num = Number(value);
-    return Number.isFinite(num) ? num : null;
-}
-
 function normalizeCameraHeight(value: any) {
     const height = parseFiniteNumber(value);
     if (height === null || height < MIN_CAMERA_HEIGHT || height > MAX_CAMERA_HEIGHT) return null;
@@ -422,16 +420,6 @@ function clampPitchDegrees(value: any) {
 function formatNumber(value: any, fractionDigits: number) {
     const num = Number(value);
     return Number.isFinite(num) ? num.toFixed(fractionDigits) : null;
-}
-
-/**
- * 将 URL 传输链路中的 z 参数格式化为统一两位小数字符串。
- * @param {*} value - Cesium camera height 数值
- * @returns {string|null} 两位小数字符串，或无效时返回 null
- */
-function formatZParam(value: any) {
-    const num = Number(value);
-    return Number.isFinite(num) ? num.toFixed(2) : null;
 }
 
 function toRadians(Cesium: any, degrees: any) {

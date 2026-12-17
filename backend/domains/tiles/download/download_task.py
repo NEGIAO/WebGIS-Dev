@@ -164,13 +164,6 @@ def update_task(task_id: str, **fields) -> Optional[DownloadTask]:
         return task
 
 
-def list_tasks_before(cutoff: datetime) -> list[DownloadTask]:
-    """Return all tasks created before the cutoff time."""
-    with Session(_engine) as session:
-        statement = select(DownloadTask).where(DownloadTask.created_at < cutoff)
-        return list(session.exec(statement))
-
-
 def list_active_tasks_by_user(username: str, cutoff: datetime) -> list[DownloadTask]:
     """获取用户未过期的有效任务列表（按创建时间倒序，最多 100 条）"""
     with Session(_engine) as session:

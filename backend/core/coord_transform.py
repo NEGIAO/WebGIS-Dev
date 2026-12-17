@@ -2,7 +2,7 @@
 """
 GCJ-02 坐标转换（纯数学，无网络 IO）。
 
-自 tile-proxy 开源仓同源算法保留：WGS84/GCJ-02/BD-09 互转。
+自 tile-proxy 开源仓同源算法保留：WGS84/GCJ-02 互转。
 本文件不属于任何代理面；HF Space 仅用 wgs2gcj 做展示坐标。
 
 原始算法来源：QGIS OffsetWGS84Core 插件 (C) 2017 sshuair
@@ -11,7 +11,6 @@ GCJ-02 坐标转换（纯数学，无网络 IO）。
 坐标系说明：
 - WGS84: GPS 全球定位系统使用的坐标系
 - GCJ-02: 中国国家测绘局制定的坐标系，对 WGS84 进行加偏处理
-- BD-09: 百度坐标系，在 GCJ-02 基础上再次加偏
 
 注意：GCJ-02 偏移仅适用于中国境内坐标
 """
@@ -155,67 +154,3 @@ def gcj2wgs(gcj_lon: float, gcj_lat: float) -> tuple[float, float]:
         GCJ2WGS_MAX_ITERATIONS, gcj_lon, gcj_lat, delta_lon, delta_lat
     )
     return w1
-
-
-def gcj2bd(gcj_lon: float, gcj_lat: float) -> tuple[float, float]:
-    """GCJ-02 坐标转换为 BD-09 坐标（百度坐标系）
-
-    Args:
-        gcj_lon: GCJ-02 经度
-        gcj_lat: GCJ-02 纬度
-
-    Returns:
-        (bd_lon, bd_lat) BD-09 坐标
-    """
-    z = sqrt(gcj_lon * gcj_lon + gcj_lat * gcj_lat) + 0.00002 * sin(gcj_lat * PI * 3000.0 / 180.0)
-    theta = atan2(gcj_lat, gcj_lon) + 0.000003 * cos(gcj_lon * PI * 3000.0 / 180.0)
-    return (z * cos(theta) + 0.0065, z * sin(theta) + 0.006)
-
-
-def bd2gcj(bd_lon: float, bd_lat: float) -> tuple[float, float]:
-    """BD-09 坐标转换为 GCJ-02 坐标
-
-    Args:
-        bd_lon: BD-09 经度
-        bd_lat: BD-09 纬度
-
-    Returns:
-        (gcj_lon, gcj_lat) GCJ-02 坐标
-    """
-    x = bd_lon - 0.0065
-    y = bd_lat - 0.006
-    z = sqrt(x * x + y * y) - 0.00002 * sin(y * PI * 3000.0 / 180.0)
-    theta = atan2(y, x) - 0.000003 * cos(x * PI * 3000.0 / 180.0)
-    return (z * cos(theta), z * sin(theta))
-
-
-def wgs2bd(wgs_lon: float, wgs_lat: float) -> tuple[float, float]:
-    """WGS84 坐标转换为 BD-09 坐标
-
-    通过 GCJ-02 中转：WGS84 -> GCJ-02 -> BD-09
-
-    Args:
-        wgs_lon: WGS84 经度
-        wgs_lat: WGS84 纬度
-
-    Returns:
-        (bd_lon, bd_lat) BD-09 坐标
-    """
-    gcj = wgs2gcj(wgs_lon, wgs_lat)
-    return gcj2bd(gcj[0], gcj[1])
-
-
-def bd2wgs(bd_lon: float, bd_lat: float) -> tuple[float, float]:
-    """BD-09 坐标转换为 WGS84 坐标
-
-    通过 GCJ-02 中转：BD-09 -> GCJ-02 -> WGS84
-
-    Args:
-        bd_lon: BD-09 经度
-        bd_lat: BD-09 纬度
-
-    Returns:
-        (wgs_lon, wgs_lat) WGS84 坐标
-    """
-    gcj = bd2gcj(bd_lon, bd_lat)
-    return gcj2wgs(gcj[0], gcj[1])

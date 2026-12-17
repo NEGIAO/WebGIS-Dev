@@ -608,11 +608,11 @@ CREATE INDEX IF NOT EXISTS ix_downloadtask_username ON downloadtask (username);
 
 ### Agent 已执行（实施后核对）
 
-- [ ] `tsc --noEmit` 无新增类型错误
-- [ ] `python CheckStructureTree.py` 通过
-- [ ] `python CheckConfigRegistry.py` 通过
-- [ ] 后端 `init_download_task_db()` 启动无报错
-- [ ] 现有下载流程（创建 → 轮询 → 下载）正常
+- [x] `tsc --noEmit` 无新增类型错误（2026-12-17 复核：`npx vue-tsc --noEmit` 退出码 0）
+- [x] `python CheckStructureTree.py` 通过（2026-12-17 复核：907/907）
+- [x] `python CheckConfigRegistry.py` 通过（2026-12-17 复核：catalog 172 key）
+- [x] 后端 `init_download_task_db()` 启动无报错（2026-12-17 复核：`backend/app.py:195` 启动时调用，pytest 404 passed）
+- [ ] 现有下载流程（创建 → 轮询 → 下载）正常（归入下方「待用户实机验证」，需真实图源）
 
 ### 待用户实机验证
 

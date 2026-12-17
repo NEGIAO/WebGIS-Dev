@@ -11,12 +11,8 @@ import asyncio
 import logging
 import os
 import sqlite3
-from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
-
-# 北京时间（UTC+8）
-_BEIJING_TZ = timezone(timedelta(hours=8))
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -28,6 +24,7 @@ from api.auth import (
     require_api_access_or_guest_noconsume,
 )
 from config import get_str
+from core.time_utils import iso_now
 
 logger = logging.getLogger(__name__)
 
@@ -68,10 +65,6 @@ class ApiKeyResponse(BaseModel):
 
 def _db_connection() -> sqlite3.Connection:
     return get_auth_db_connection()
-
-
-def _iso_now() -> str:
-    return datetime.now(_BEIJING_TZ).isoformat()
 
 
 _ensure_api_keys_table_ready_gen = -1
@@ -220,7 +213,7 @@ def _set_api_key_backups_sync(
         raise ValueError(f"不支持的密钥类型: {safe_key_name}")
 
     values = _normalize_key_values(backup_values)[:100]
-    now = _iso_now()
+    now = iso_now()
 
     with _db_connection() as conn:
         conn.execute("DELETE FROM api_key_backups WHERE key_name = ?", (safe_key_name,))
@@ -311,7 +304,7 @@ def _set_api_key_sync(key_name: str, key_value: str, updated_by: str = "admin") 
                 updated_at = excluded.updated_at,
                 updated_by = excluded.updated_by
             """,
-            (key_name, key_value, _iso_now(), updated_by)
+            (key_name, key_value, iso_now(), updated_by)
         )
         conn.commit()
     
@@ -472,7 +465,7 @@ async def set_api_key(
         "data": {
             "key_name": key_name,
             "is_set": True,
-            "updated_at": _iso_now(),
+            "updated_at": iso_now(),
             "updated_by": username
         }
     }

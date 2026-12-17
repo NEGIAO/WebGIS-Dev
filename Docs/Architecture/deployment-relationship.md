@@ -133,7 +133,7 @@ WebGIS 前端（任意域名）
     ▼
 Hugging Face Docker 后端
     ├── /api/auth/*       鉴权
-    ├── /api/spatial/*    空间分析
+    ├── /api/v1/spatial/* 空间分析
     ├── /api/agent/*      AI 助手
     ├── /api/admin/*      管理
     └── /api/proxy/*      外部 API 代理（external_proxy.py:70）

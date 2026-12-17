@@ -673,6 +673,37 @@ def test_readonly_auth_dependency_does_not_mark_presence(monkeypatch):
     assert len(calls) == 1
 
 
+def test_login_readonly_dependency_does_not_mark_presence(monkeypatch):
+    """自动轮询登录接口（下载状态等）不得刷新在线活跃时间。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from api.auth import dependencies
+
+    calls = []
+    seen = []
+    monkeypatch.setattr(
+        dependencies, "_mark_active_safe", lambda session, request=None: calls.append(session)
+    )
+    monkeypatch.setattr(dependencies, "_extract_token", lambda request: "tok-readonly")
+    monkeypatch.setattr(
+        dependencies,
+        "_get_session_sync",
+        lambda token, touch, update_last_seen: seen.append(update_last_seen) or {
+            "username": "alice",
+            "role": "registered",
+        },
+    )
+    fake_request = SimpleNamespace(headers={}, query_params={}, cookies={})
+    session = asyncio.run(dependencies.require_login_readonly(fake_request))
+    assert session["username"] == "alice"
+    assert calls == []
+    assert seen == [True]
+
+    asyncio.run(dependencies.require_login(fake_request))
+    assert len(calls) == 1
+
+
 def test_admin_online_mirror_only_keeps_current_identities(monkeypatch):
     """管理员在线镜像表只保留当前在线身份，并带出身份/IP/设备等详情。"""
     import sqlite3

@@ -452,8 +452,3 @@ export function buildUavActionListFromTemplateWaypoint(waypoint: Record<string, 
 
 	return list;
 }
-
-/**
- * 兼容旧 map.ts 导出名
- */
-export { buildUavActionListFromTemplateWaypoint as decodeActionGroupsFromWaypoint };

@@ -53,6 +53,7 @@ const SSE_ENDPOINT = '/api/statistics/stream';
 const TICKET_ENDPOINT = '/api/statistics/ticket';
 const PRESENCE_PING_ENDPOINT = '/api/statistics/presence/ping';
 const PRESENCE_OFFLINE_ENDPOINT = '/api/statistics/presence/offline';
+const PRESENCE_VERIFY_ENDPOINT = '/api/statistics/presence/verify';
 const REALTIME_ENDPOINT = '/api/statistics/realtime';
 const INITIAL_RETRY_MS = 2000;
 const MAX_RETRY_MS = 30000;
@@ -66,6 +67,12 @@ const SILENT_STALL_MS = 65000;
 // ─── 模块级单例状态（所有调用方共享同一连接）───
 const stats = ref<any>(null);
 const connected = ref(false);
+/**
+ * 疑似僵尸真人验证挑战（V3.7.39）：
+ * 后端发现当前标签页长时间无业务 API 活动后，经 SSE presence_verify 或
+ * presence/ping 响应下发 { challenge_id, expires_in }；前端据此弹出验证模态。
+ */
+const presenceVerification = ref<{ challengeId: string; expiresAt: number; receivedAt: number } | null>(null);
 let _eventSource: any = null;
 let _retryTimer: any = null;
 let _retryMs = INITIAL_RETRY_MS;
@@ -134,6 +141,49 @@ function _scheduleNotify(data: any, at: number = Date.now()) {
         _notifyUsesAnimationFrame = false;
         _notifyHandle = setTimeout(_flushNotify, 0);
     }
+}
+
+function _setPresenceVerification(challengeId: string, expiresInSeconds: unknown) {
+    const normalized = String(challengeId || '').trim();
+    if (!normalized) return;
+    const existing = presenceVerification.value;
+    // 同一挑战经 SSE 与 ping 重复下发时保留首次计算的截止时间
+    if (existing && existing.challengeId === normalized) return;
+    const parsed = Number(expiresInSeconds);
+    const seconds = Number.isFinite(parsed) ? Math.max(1, parsed) : 30;
+    const receivedAt = Date.now();
+    presenceVerification.value = {
+        challengeId: normalized,
+        expiresAt: receivedAt + seconds * 1000,
+        receivedAt,
+    };
+}
+
+function _clearPresenceVerification(challengeId?: string) {
+    if (!presenceVerification.value) return;
+    if (challengeId && presenceVerification.value.challengeId !== String(challengeId)) return;
+    presenceVerification.value = null;
+}
+
+/** 提交真人验证结果（Turnstile 令牌）；成功后清除挑战状态。 */
+async function submitPresenceVerification(
+    challengeId: string,
+    turnstileToken: string,
+): Promise<boolean> {
+    const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
+    const resp = await backendAPI.post(
+        PRESENCE_VERIFY_ENDPOINT,
+        {
+            challenge_id: challengeId,
+            turnstile_token: turnstileToken,
+            client_id: clientId || undefined,
+        },
+        { headers: _buildPresenceHeaders(), silent: true },
+    );
+    const payload = resp?.data ?? resp;
+    if (payload && typeof payload === 'object' && payload.ok === false) return false;
+    _clearPresenceVerification(challengeId);
+    return true;
 }
 
 async function _fetchTicket() {
@@ -290,11 +340,24 @@ async function _sendPresencePingOnce() {
         } catch {
             /* ignore */
         }
-        await backendAPI.post(
+        const pingStartedAt = Date.now();
+        const resp = await backendAPI.post(
             PRESENCE_PING_ENDPOINT,
             { client_id: clientId || undefined, guest_device_id: deviceId || undefined },
             { headers: _buildPresenceHeaders() },
         );
+        const payload = resp?.data ?? resp;
+        const verification = payload?.verification;
+        if (verification && typeof verification === 'object' && verification.challenge_id) {
+            _setPresenceVerification(verification.challenge_id, verification.expires_in);
+        } else if (
+            presenceVerification.value
+            && presenceVerification.value.receivedAt <= pingStartedAt
+        ) {
+            // 仅当 ping 在本地收到挑战之后才发起时，缺省 verification 才代表后端挑战已取消/结束；
+            // 避免「挑战创建前发出的在途 ping 响应迟到」把刚弹出的验证弹窗误关。
+            _clearPresenceVerification();
+        }
     } catch {
         /* 保活失败交给 SSE 重试 */
     }
@@ -371,6 +434,7 @@ async function _syncAuthStateAndReconnectIfChanged() {
     if (token === _lastAuthToken) return;
     const prevToken = _lastAuthToken;
     _lastAuthToken = token;
+    _clearPresenceVerification();
     if (_dead) return;
 
     _authSyncInFlight = true;
@@ -554,6 +618,18 @@ async function connect() {
         }
     });
 
+    es.addEventListener('presence_verify', (event) => {
+        if (_dead || generation !== _connectionGeneration || _eventSource !== es) return;
+        try {
+            const data = JSON.parse(event.data);
+            if (data?.challenge_id) {
+                _setPresenceVerification(data.challenge_id, data.expires_in);
+            }
+        } catch (_e) {
+            // 解析失败静默跳过
+        }
+    });
+
     es.onerror = () => {
         if (generation !== _connectionGeneration || _eventSource !== es) return;
         connected.value = false;
@@ -600,6 +676,7 @@ function disconnect(options: { sendOffline?: boolean } = {}) {
     }
     _dead = true;
     _disconnect();
+    _clearPresenceVerification();
     _stopFallbackPing();
     _unbindVisibilityListener();
     if (_authListenerBound && typeof window !== 'undefined') {
@@ -635,7 +712,7 @@ function reconnect() {
  *
  * @param {Object} [options]
  * @param {(data: Object) => void} [options.onStats] 数据回调（多消费者共享同一连接）
- * @returns {{ stats: import('vue').Ref, connected: import('vue').Ref, reconnect: Function, disconnect: Function }}
+ * @returns {{ stats: import('vue').Ref, connected: import('vue').Ref, presenceVerification: import('vue').Ref, submitPresenceVerification: Function, clearPresenceVerification: Function, reconnect: Function, disconnect: Function }}
  */
 export function useRealtimeStats({ onStats }: { onStats?: (data: any) => void } = {}) {
     // 注册数据回调（组件卸载时自动注销）
@@ -649,6 +726,9 @@ export function useRealtimeStats({ onStats }: { onStats?: (data: any) => void } 
     return {
         stats,
         connected,
+        presenceVerification,
+        submitPresenceVerification,
+        clearPresenceVerification: _clearPresenceVerification,
         reconnect,
         disconnect,
     };

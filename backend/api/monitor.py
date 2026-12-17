@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import sys
 import threading
 from datetime import datetime
@@ -64,25 +63,6 @@ def _running_on_huggingface_space() -> bool:
     if get_str("SPACE_REPO_NAME", "") or get_str("SPACE_AUTHOR_NAME", ""):
         return True
     if get_bool("WEBGIS_ASSUME_HF_SPACE", False):
-        return True
-    return False
-
-
-def _running_in_container() -> bool:
-    """Detect running inside a container (docker/other) by common heuristics."""
-    try:
-        if os.path.exists("/.dockerenv"):
-            return True
-        # Check cgroup (works on many linux container runtimes)
-        if os.path.exists("/proc/1/cgroup"):
-            with open("/proc/1/cgroup", "r", encoding="utf-8", errors="ignore") as fh:
-                txt = fh.read()
-            if "docker" in txt or "kubepods" in txt or "containerd" in txt:
-                return True
-    except Exception:
-        pass
-    # Allow manual override via env var
-    if get_bool("WEBGIS_ASSUME_IN_CONTAINER", False):
         return True
     return False
 

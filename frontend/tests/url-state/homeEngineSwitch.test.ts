@@ -14,7 +14,14 @@ vi.mock('@common/shell/useMessage', () => ({ useMessage: () => ({ warning: vi.fn
 vi.mock('@common/composables/useTimerRegistry', () => ({ useTimerRegistry: () => ({ later: () => 1, cancel: vi.fn() }) }));
 vi.mock('@common/utils/viewScale', () => ({ convertOlViewToCesium: h.convert, convertCesiumViewToOl: vi.fn(), canonicalScaleToOlView: vi.fn(), nearlyEqual: vi.fn(), olZoomToCesiumHeight: vi.fn() }));
 vi.mock('@common/url-state/crypto', () => ({ encodeCesiumPoseState: () => '0' }));
-vi.mock('@common/url-state/urlQueryReader', () => ({ readQueryValue: (key: string, query: any) => query[key], getCurrentQuerySnapshot: (query: any) => ({ ...query }) }));
+vi.mock('@common/url-state/urlQueryReader', async (importOriginal) => {
+    const actual = await importOriginal<Record<string, any>>();
+    return {
+        ...actual,
+        readQueryValue: (key: string, query: any) => query[key],
+        getCurrentQuerySnapshot: (query: any) => ({ ...query }),
+    };
+});
 vi.mock('@common/url-state/useBasemapUrlMapping', () => ({ createBasemapUrlMappingFeature: () => ({ getLayerIdByIndex: () => 'test', getLayerIndexById: () => 1 }) }));
 vi.mock('@ol/basemap/constants/basemapResolver', () => ({ URL_LAYER_OPTIONS: [] }));
 vi.mock('@common/chat/agent/MapCommandBus', () => ({ createMapCommandBus: () => ({}) }));

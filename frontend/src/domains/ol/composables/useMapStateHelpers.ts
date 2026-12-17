@@ -65,15 +65,9 @@ export function formatNumber(value: any, fractionDigits: number) {
     return numberValue.toFixed(fractionDigits);
 }
 /**
- * 将 URL 传输链路中的 z 参数格式化为统一两位小数字符串。
- * @param {*} value - OL zoom 或 Cesium height 数值
- * @returns {string|null} 两位小数字符串，或无效时返回 null
+ * 将 URL 传输链路中的 z 参数格式化为统一两位小数字符串（实现单源：common urlQueryReader）。
  */
-export function formatZParam(value: any) {
-    const numberValue = Number(value);
-    if (!Number.isFinite(numberValue)) return null;
-    return numberValue.toFixed(2);
-}
+export { formatZParam } from '@common/url-state/urlQueryReader';
 /**
  * 判断两个 query 快照是否完全一致，用于避免因只比较 nextQuery 而跳过清理字段。
  * @param {Record<string, string>} currentQuery - 当前 URL query 快照

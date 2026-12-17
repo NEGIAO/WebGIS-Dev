@@ -6,6 +6,7 @@
  * 整体移除，条目平铺在服务商层（坐标信息由条目坐标徽标 / tooltip 承载）。
  */
 import { computed, ref, type Ref } from 'vue';
+import { useLocale } from '@common/app/useLocale';
 import {
     CATEGORY_LABELS,
     COORD_LABELS,
@@ -71,8 +72,22 @@ export function useBasemapCatalogUi(dynamicEntries: Ref<BasemapCatalogEntry[]> |
     const isProviderOpen = (category: string, provider: string) => openProviders.value.has(`${category}:${provider}`);
     const toggleProvider = (category: string, provider: string) => toggleSet(openProviders, `${category}:${provider}`);
 
-    const categoryLabel = (category: string) => CATEGORY_LABELS[category as keyof typeof CATEGORY_LABELS] || category;
-    const coordLabel = (coord: string) => COORD_LABELS[coord as keyof typeof COORD_LABELS] || coord;
+    const { t } = useLocale();
+    // 目录分类 / 坐标标签走 i18n；语言包尚未加载（t 回退为 key 本身）或键缺失时退回 taxonomy 静态中文表
+    const categoryLabel = (category: string) => {
+        const key = `basemapCatalog.categories.${category}`;
+        const translated = t(key);
+        return translated !== key
+            ? translated
+            : (CATEGORY_LABELS[category as keyof typeof CATEGORY_LABELS] || category);
+    };
+    const coordLabel = (coord: string) => {
+        const key = `basemapCatalog.coords.${coord}`;
+        const translated = t(key);
+        return translated !== key
+            ? translated
+            : (COORD_LABELS[coord as keyof typeof COORD_LABELS] || coord);
+    };
 
     // 层级编号：一级中文数字、二级阿拉伯数字；序号由目录树下标推导，与 URL 预设编号无关。
     const CN_ORDINALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];

@@ -84,7 +84,7 @@ flowchart LR
 | 脚本 | 校验 |
 |---|---|
 | `check-layer-definitions.mjs` | 307 定义（数量由实际定义推导）、order 唯一且连续 1..N、id 唯一、`correction→coord`、枚举值、同 URL 重复 payload、preset stack 可解析 |
-| `check-basemap-catalog.mjs` | 预设数量下界 174、首部锚点、AMAP/Google 组合数量、精选清单可解析 |
+| `check-basemap-catalog.mjs` | 预设数量下界 292、首部锚点、AMAP/Google 组合数量、精选清单可解析 |
 | `check-basemap-migration.mjs` | HEAD 与当前定义数一致时逐字段等价；基线不一致显式 NOT RUN（退出码 2） |
 
 ## 9. 风险与边界

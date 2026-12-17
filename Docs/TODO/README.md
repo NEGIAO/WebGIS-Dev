@@ -51,13 +51,13 @@
 | `2026-11-28-no-anonymous-token-plan.md` | 🔵 实施中 | **废除无 token 匿名通道**：所有身份必须持有 sessions 有效 token，仅 `s=1` 前端无感签发（V3.7.16 已落地） | 已实施；应急游客开关待评估 |
 | `guest-identity-governance-plan.md` | 🔵 实施中 | 游客身份治理：require_login fail-closed + 服务端签发游客 token（限频）+ 废随机 uid + 记录 90 天清理（P1-4 三项打包，V3.7.6 已落地） | 实机八步验证待用户（含 HF Secrets 配置 `GUEST_TOKEN_SECRET`） |
 | `2026-11-30-five-level-administrative-divisions-plan.md` | 🔵 实施中 | 五级行政区划扩展 | P1–P4、层级徽标、跨层级搜索与坐标落区 UI 均已实施；公开 Worker 实测 403/1010，待部署/访问与真机验收 |
-| `2026-12-08-ui-primitives-plan.md` | 🔵 实施中 | UI 原语层建设 | P0–P2 已实施；本批 P3 下线 Font Awesome 并收编令牌；当前 z-index 0、SVG 12、hex 761，剩余色值/专用图形需分类，桌面触屏待验收 |
+| `2026-12-08-ui-primitives-plan.md` | 🔵 实施中 | UI 原语层建设 | P0–P2 已实施；本批 P3 下线 Font Awesome 并收编令牌；当前 z-index 0、SVG 12、hex 712（基线 714 → 2026-12-17 收紧至 712），剩余色值/专用图形需分类，桌面触屏待验收 |
 | `2026-11-08-per-model-terrain-clamp-plan.md` | ⏸ 搁置 | 逐体 3D Tiles / 多模型 GLB 真地形贴合 | 已授权核验；尚无逐体实现，原路线依赖私有 GPU/节点结构，需代表性数据与兼容性/GPU验收后重启 |
 | `account-panel-ui-optimization.md` | 🔵 实施中 | 账号面板 UI 优化 | 代码已于 V3.4.55 实施；仅待本文第 4 节桌面/触屏/全屏实机验收，旧 2/8 计数失效 |
 | `loading-performance-optimization-plan.md` | 🔵 实施中 | 登录页 / 首屏加载性能 | 批次 1+2 与关闭录屏已实施；批次 3 资源/仓库治理建议仍待处理，旧 1/4 计数失效 |
 | `plan-download-async-l2-ttl.md` | 🔵 实施中 | 下载异步任务 + L2 TTL + 账号绑定 | V3.5.13 已实现，V3.7.28 恢复主后端；剩真实图源/账号隔离/TTL 验收，旧 7/5 计数失效 |
 | `2026-08-20-planar-route-migration-proposal.md` | 🔵 实施中 | 面状航线迁移方案 | V3.5.27 已以无头控制器落地；剩真实地形、KMZ 往返与面板操作验收，不再新增原浮层依赖 |
-| `2026-10-31-turnstile-auth-hardening-plan.md` | 🔵 实施中 | Turnstile 人机校验加固 | 默认 off；发码IP窗口5次/60秒；前后端代码、18 项后端/9 项前端定向回归完成，真实 key/hostname/HF 出网/触屏联调待完成 |
+| [`2026-10-31-turnstile-auth-hardening-plan.md`](2026-10-31-turnstile-auth-hardening-plan.md) | 🔵 实施中 | Turnstile 人机校验加固 | V3.7.39 起仅发码（send_code）与僵尸验证（presence_verify）触发，登录移除 Turnstile，发码改内嵌门禁通过后才可点击；前后端定向回归完成，真实 key/hostname/HF 出网超时/触屏联调待完成 |
 | `cesium-toolpanel-migration-plan.md` | 🔵 实施中 | CesiumToolPanel 与统一 TOC 能力对账 | 高程/材质/重定位/拉伸已接实际 adapter；无效叠加层控件与死 prop/emit 修复，真实 WebGL 待验收 |
 | `plan-ovital-tdtkey-l2.md` | 🔵 实施中 | 奥维 tdtkey L2 主/备用密钥池 | V3.5.24 综合版已实现池化及失败自动轮换；真实 key、双引擎与下载器实机验收待完成 |
 | `route-fly-module-plan.md` | 🔵 实施中 | 路线漫游 RouteFly | 控制器、工作集 TOC 与工具面板已落地；待地形采样、第一/第三人称和退出清理实机验收 |

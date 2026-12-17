@@ -223,6 +223,15 @@ async def require_login_for_logout(request: Request) -> Dict[str, Any]:
     )
 
 
+async def require_login_readonly(request: Request) -> Dict[str, Any]:
+    """自动轮询/只读状态查询专用登录校验：不写在线 tracker，不刷新僵尸检测活跃时间。"""
+    return await _resolve_session_with_options(
+        request,
+        touch_presence=False,
+        update_last_seen=True,
+    )
+
+
 async def resolve_optional_session(request: Request) -> Optional[Dict[str, Any]]:
     """可选鉴权：token 有效返回会话；无 token/会话失效/查询异常一律返回 None。
     供访问追踪等"有身份更好、没身份也行"的端点使用，不消耗配额，不触发在线标活。"""
@@ -374,10 +383,11 @@ async def require_api_access_or_guest_noconsume(request: Request) -> Dict[str, A
 
 
 async def require_api_access_or_guest_readonly(request: Request) -> Dict[str, Any]:
-    """纯只读统计端点专用：既不消耗配额，也不写入在线 tracker。
+    """纯只读/自动轮询端点专用：既不消耗配额，也不写入在线 tracker。
 
     在线 liveness 只能由 /statistics/presence/ping 的显式客户端心跳产生；
-    SSE ticket、统计对账拉取等读操作不得反向标活，避免诊断请求/脚本抬高人数。
+    SSE ticket、统计对账拉取、会话体检（/auth/me）、用户中心 15s 轮询等
+    自动读请求不得反向标活，也不得刷新僵尸检测的「最近 API 活跃」时间戳。
     """
     return await _authenticate_login_or_guest(request, touch_presence=False)
 

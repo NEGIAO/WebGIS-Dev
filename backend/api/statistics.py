@@ -54,17 +54,13 @@ HTTP_CLIENT_TIMEOUT = httpx.Timeout(connect=3.0, read=8.0, write=8.0, pool=3.0)
 HTTP_CLIENT_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=50)
 
 COORD_SCALE = 10**6
-LNG_OFFSET_SCALED = 180 * COORD_SCALE
-LAT_OFFSET_SCALED = 90 * COORD_SCALE
 LNG_MAX_SCALED = 360 * COORD_SCALE
 LAT_MAX_SCALED = 180 * COORD_SCALE
 LAT_BITS = 28
-LAT_MASK = (1 << LAT_BITS) - 1
 MAX_PACKED = (LNG_MAX_SCALED << LAT_BITS) | LAT_MAX_SCALED
 BASE62_ALPHABET = "4CiHUu0oP7ahIA29xNQtgbOMDs6V3nREfw1mGlvWeqSjFT8dJXpBLYKr5kzyZc"
 BASE = 62
 MIN_CODE_LENGTH = 8
-BASE62_INDEX_MAP = {ch: idx for idx, ch in enumerate(BASE62_ALPHABET)}
 GEO_PERMISSION_ALLOWED = {"granted", "denied", "prompt", "unsupported", "unknown", "error"}
 COORD_SOURCE_ALLOWED = {"gps", "ip", "unknown"}
 
@@ -1638,7 +1634,7 @@ async def log_visit(
 
 @router.get("/statistics/center")
 async def get_center_statistics(
-    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_readonly),
 ) -> Dict[str, Any]:
     """
     功能：获取用户中心聚合数据。
@@ -1749,9 +1745,12 @@ async def list_user_messages(
 
 @router.get("/announcement/current")
 async def get_current_announcement(
-    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_readonly),
 ) -> Dict[str, Any]:
-    """功能：读取当前用户可见的有效公告。"""
+    """功能：读取当前用户可见的有效公告。
+
+    前端 PersistentAnnouncementBar 每 20s 自动轮询，属只读自动请求，不刷新在线活跃时间。
+    """
     username = str(session.get("username") or "")
     announcement = await asyncio.to_thread(_get_active_announcement_sync, username)
     return {

@@ -60,19 +60,21 @@ describe('adaptive cloud rendering budget', () => {
     // 云体偏灰、层次弱；三档观感对齐 V3.7.35，同时保留像素预算与云影同步修复。
     // 均衡档修正：原 18/2.8/2/340 在固定太阳积分长度下厚云自阴影几乎全黑，
     // 改为与极致一致的 20/3.0/6，仅保留更低采样、分辨率与 340m 积分长度。
+    // 覆盖率 0.2（smooth.layer0Coverage / balanced.layer1Coverage）是用户主动优化的观感参数，
+    // 有意区别于 V3.7.35 的 0.28，勿改回。
     const [smooth, balanced, ultra] = ['smooth', 'balanced', 'ultra']
       .map((id) => applyCloudQualityPreset({ cloudsEnabled: true }, id));
     expect(smooth).toMatchObject({
       sunIntensity: 40, cloudExposure: 2.2, skyToSunRatio: 0.2, multiScatteringOctaves: 1,
       secondaryRayDistance: 200, maxSteps: 144, maxStepsToSun: 3, cloudResolutionScale: 0.67,
-      layer0Coverage: 0.28, layer1Coverage: 0.18, layer2Coverage: 0.2,
+      layer0Coverage: 0.2, layer1Coverage: 0.18, layer2Coverage: 0.2,
       distFadeStart: 48000, distFadeEnd: 52000, maxRayDistance: 52000,
       skyLightScale: 1, jitterStrength: 1, groundShadowFloor: 0.3, shadowLengthEnabled: false,
     });
     expect(balanced).toMatchObject({
       sunIntensity: 20, cloudExposure: 3, skyToSunRatio: 0.28, multiScatteringOctaves: 6,
       secondaryRayDistance: 340, maxSteps: 220, maxStepsToSun: 5, cloudResolutionScale: 0.85,
-      layer0Coverage: 0.2, layer1Coverage: 0.28, layer2Coverage: 0.25,
+      layer0Coverage: 0.2, layer1Coverage: 0.2, layer2Coverage: 0.25,
       distFadeStart: 58000, distFadeEnd: 62000, maxRayDistance: 62000,
     });
     expect(ultra).toMatchObject({

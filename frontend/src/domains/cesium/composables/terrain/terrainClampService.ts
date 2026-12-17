@@ -1,4 +1,5 @@
 import { captureSourcePlacement, writePlacementProperty } from './sourcePlacementSnapshot';
+import { isTerrainReady } from './terrainReadiness';
 
 /**
  * terrainClampService.js
@@ -14,24 +15,6 @@ import { captureSourcePlacement, writePlacementProperty } from './sourcePlacemen
  *    RELATIVE_TO_GROUND），见 dataImport/loaders/gltfLoader.js 的 loadGltfWithCoords；
  *  - 3D Tiles 地理配准修正走 tilesetLoader 的基底配准（另一类问题，非贴地）。
  */
-
-/**
- * 判断当前是否开启了真实地形（非椭球地形）。
- *
- * instanceof 强化：cesium-shim 默认导出 Proxy 返回真类引用，instanceof 可靠；
- * 若未来经命名导入拿到 bind 副本导致 instanceof 抛错，降级为 constructor 引用比较。
- * @param {Cesium.Viewer} viewer
- * @param {Cesium} Cesium - Cesium 命名空间
- * @returns {boolean} 是否开启真实地形
- */
-export function isTerrainEnabled(viewer: any, Cesium: any) {
-    if (!viewer?.terrainProvider || !Cesium?.EllipsoidTerrainProvider) return false;
-    try {
-        return !(viewer.terrainProvider instanceof Cesium.EllipsoidTerrainProvider);
-    } catch {
-        return viewer.terrainProvider.constructor !== Cesium.EllipsoidTerrainProvider;
-    }
-}
 
 /**
  * 读取图形属性的常量值。
@@ -183,7 +166,7 @@ export function clampEntityToGround(Cesium: any, entity: any) {
  *          clamped=实际修改的实体数；terrainEnabled=是否处于真实地形（未开启时 clamped=0）
  */
 export function clampDataSourceToGround(viewer: any, Cesium: any, dataSource: any) {
-    const terrainEnabled = isTerrainEnabled(viewer, Cesium);
+    const terrainEnabled = isTerrainReady(viewer, Cesium);
     const entities = dataSource?.entities?.values;
     if (!terrainEnabled || !Array.isArray(entities)) {
         return { clamped: 0, total: Array.isArray(entities) ? entities.length : 0, terrainEnabled };

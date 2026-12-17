@@ -20,7 +20,6 @@ import { defineResilientAsync } from '@common/utils/defineResilientAsync';
 import { Copy, Eye, EyeOff, House } from '@lucide/vue';
 import '@cesium-domain/vendors/cesium-navigation/styles/cesium-navigation.css';
 
-import { BACKEND_BASE_URL } from '@/api/backend';
 import { registerMapEngineAdapter, unregisterMapEngineAdapter } from '@common/map-adapter';
 import { CesiumAdapter } from '@cesium-domain/adapter';
 import { useMessage } from '@common/shell/useMessage';
@@ -300,7 +299,6 @@ export class Instance {
             getViewer,
             getCesium,
             message,
-            backendBaseUrl: BACKEND_BASE_URL,
             tiandituToken: getTiandituToken,
             ovitalTdtkeyToken: getOvitalTdtkey,
             cesiumIonToken: getCesiumIonToken,

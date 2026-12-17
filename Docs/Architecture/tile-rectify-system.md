@@ -50,7 +50,7 @@ flowchart LR
 
 CORS：`Access-Control-Allow-Origin: *`（任意前端源）。
 
-前端拼接统一走 `frontend/src/config/publicRuntime.ts` 的 `tileProxyUrl` / `gcj2wgsProxyUrl` / `bd2wgsProxyUrl`；基址 `TILE_PROXY_BASE_URL`（:56-59）取 `VITE_TILE_PROXY_BASE_URL || VITE_BACKEND_URL || 'http://localhost:7860'`，这是**代码默认**。生产环境使用的 `https://vpn.negiao.cn` 来自**部署配置** `deploy/.env:156` 的 `VITE_TILE_PROXY_BASE_URL`，不是代码内默认值。
+前端拼接统一走 `frontend/src/config/publicRuntime.ts` 的 `tileProxyUrl`（通用 `/proxy/{host+path}`）；纠偏子路径（`/proxy/{gcj2wgs|wgs2gcj|bd2wgs|wgs2bd}/…`）不再提供独立 helper，V3.7.16 起定义层只存原始 URL + `correction` 声明，纠偏 URL 由 `common/basemap/definitions/resolveTileUrl.ts` 统一拼装。基址 `TILE_PROXY_BASE_URL` 取 `VITE_TILE_PROXY_BASE_URL || VITE_BACKEND_URL || 'http://localhost:7860'`，这是**代码默认**。生产环境使用的 `https://vpn.negiao.cn` 来自**部署配置** `deploy/.env` 的 `VITE_TILE_PROXY_BASE_URL`，不是代码内默认值。
 
 ## 4. 与本仓库的边界
 

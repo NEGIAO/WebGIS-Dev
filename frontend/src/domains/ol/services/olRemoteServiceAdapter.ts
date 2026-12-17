@@ -55,16 +55,13 @@ import {
     abortTileSourceRequests,
 } from '@ol/tile-source/index';
 import { Z_BAND } from '@ol/layer/zIndexBands';
+import { stripTrailingSlash } from '@/config/publicRuntime';
 
 const REMOTE_CAPACITY = 50; // 在线服务子带容量上限（100~149），见 zIndexBands 注释
 
 // WMTS Capabilities 只缓存成功解析的文档；进行中的请求属于各自任务，取消不能污染重试。
 const wmtsCapsCache = new Map();
 const wmtsPending = new Set(); // `${recordId}:${signature}` 防重复异步建源
-
-function stripTrailingSlash(value: any) {
-    return String(value || '').replace(/\/+$/, '');
-}
 
 /**
  * 记录 → OL Source（与自定义底图构建逻辑同源）

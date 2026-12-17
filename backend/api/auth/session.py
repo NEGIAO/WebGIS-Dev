@@ -2,6 +2,7 @@
 会话管理：创建、读取、删除会话，用户密码/头像更新。
 """
 
+import hashlib
 import logging
 import secrets
 from datetime import timedelta
@@ -296,6 +297,35 @@ def _get_session_sync(
             data["requires_email_binding"] = False
 
         return data
+
+
+def revoke_sessions_by_signature_sync(session_sig: str) -> int:
+    """按会话令牌短指纹提前失效 sessions 行（僵尸用户超时回收）。
+
+    把匹配行的 expires_at 更新为当前时间，使令牌立即无效；后续 _get_session_sync
+    命中 expires_at <= now 会按 expired 归档并删除。返回受影响行数。
+    """
+    sig = str(session_sig or "").strip()
+    if not sig:
+        return 0
+    now_iso = _iso(_utc_now())
+    with _db_connection() as conn:
+        rows = conn.execute("SELECT token FROM sessions").fetchall()
+        matched = []
+        for row in rows:
+            token = str(row["token"] if hasattr(row, "keys") else row[0] or "")
+            if not token:
+                continue
+            if hashlib.sha256(token.encode("utf-8")).hexdigest()[:16] == sig:
+                matched.append(token)
+        if not matched:
+            return 0
+        conn.executemany(
+            "UPDATE sessions SET expires_at = ? WHERE token = ?",
+            [(now_iso, token) for token in matched],
+        )
+        conn.commit()
+    return len(matched)
 
 
 def _delete_session_sync(token: str) -> None:

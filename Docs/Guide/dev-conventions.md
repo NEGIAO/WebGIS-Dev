@@ -77,7 +77,7 @@
 2. WGS-84 ↔ GCJ-02 转换仅发生在 **调用高德 API 的前一刻**（前端 API 包装层或后端服务端点），对上层代码完全透明
 3. 天地图接受 WGS-84、Nominatim 使用 WGS-84，无需转换
 4. 用户手动输入坐标时可通过 `crsType` 参数指定输入坐标系（wgs84/gcj02），系统自动转换后以 WGS-84 进入内部管线
-5. 瓦片图层通过后端 `/proxy/gcj2wgs/` 纠偏代理将高德 GCJ-02 瓦片实时转为 WGS-84 瓦片
+5. 瓦片纠偏不在本仓库内：前端定义层只存原始 URL + `correction` 声明，由 `common/basemap/definitions/resolveTileUrl.ts` 按 `VITE_TILE_PROXY_BASE_URL` 拼装 `/proxy/{gcj2wgs|wgs2gcj|bd2wgs|wgs2bd}/{上游URL}`，请求发往外部 `tile-proxy`（线上 `https://vpn.negiao.cn/proxy/*`）；本仓不挂载 `/proxy/*`、`/tiles/*`
 
 ### 场景数据与移动端契约
 
@@ -227,7 +227,7 @@ box-shadow:
    `// ui-confirm-exempt: <原因>`，门禁据此放行；**全项目只允许这一种豁免理由**。
 3. **行为只从 hook 取**：`useFocusTrap` / `useScrollLock` / `useDismissable`。业务组件内不得再复制一份 Tab 循环、body 锁滚或层级判断。
 4. **`z-index` 只用 `--z-*` 令牌**（`--z-float` / `--z-panel` / `--z-popover` / `--z-modal` / `--z-modal-high` / `--z-overlay-top` / `--z-toast`）。新增数字魔数会被棘轮门禁拦下。
-5. **原生 `<select>` 只减不增**（当前 27 处，逐批迁移到 `ThemedSelect`）；新增选择器直接用 `ThemedSelect`。
+5. **原生 `<select>` 只减不增**（当前 0 处，已全部迁移到 `ThemedSelect`，基线见 `Scripts/ui-conventions-baseline.json`）；新增选择器直接用 `ThemedSelect`。
 6. **每个交互组件必须定义 8 态**：`default / hover / active / focus-visible / disabled / loading / error / selected`；触屏 `pointer: coarse` 下可点目标 ≥40px；`prefers-reduced-motion` 下动效降级。
 7. **棘轮机制**：门禁把 `z-index` 魔数、原生 `<select>`、内联 `<svg>`、硬编码十六进制色值四项计数与基线比对，**只降不增**。降低后运行 `python Scripts/CheckUiConventions.py --update` 收紧基线，并在日志中记录新值。
 
@@ -261,7 +261,8 @@ python Scripts/CheckConfigRegistry.py    # 配置登记：禁裸读 env / key �
 #   自动：生成 deploy/.env → 跑上述门禁 → docker compose -f deploy/docker-compose.yml up（api+web 双服务）
 
 # 或手动启动
-docker-compose up
+docker compose -f deploy/docker-compose.yml up -d --build
+# 单容器生产仿真（与 HF 同构）：加 --profile prod，映射 http://localhost:8080
 ```
 
 ---

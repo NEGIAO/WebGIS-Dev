@@ -19,6 +19,7 @@ import ControlsPanel from '@common/shell/ControlsPanel.vue';
 import MapContainer from '@ol/components/MapContainer.vue';
 import MagicCursor from '@common/shell/MagicCursor.vue';
 import FloatingAccountPanel from '@common/user/components/FloatingAccountPanel.vue';
+import PresenceVerificationModal from '@common/user/components/PresenceVerificationModal.vue';
 import PersistentAnnouncementBar from '@common/shell/PersistentAnnouncementBar.vue';
 import ResizeHandle from '@common/shell/ResizeHandle.vue';
 
@@ -83,6 +84,7 @@ export default defineComponent({
         PersistentAnnouncementBar,
         ControlsPanel,
         FloatingAccountPanel,
+        PresenceVerificationModal,
         MapContainer,
         ResizeHandle,
         LogMonitor,

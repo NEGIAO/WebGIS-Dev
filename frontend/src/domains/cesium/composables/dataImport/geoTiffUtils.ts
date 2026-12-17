@@ -118,15 +118,6 @@ export function rampLookup(t: any, out: { r: number; g: number; b: number }) {
 }
 
 /**
- * 读取文件自带的 GDAL_NODATA 标记值
- *
- * 实现已下沉到 `@common/data-import/rasterUtils`：二维侧（`rasterLayerFactory`）
- * 同样需要绕开 geotiff.js `getGDALNoData()` 的截尾缺陷，两处必须同一口径。
- * 这里保留再导出，兼容既有 import 路径。
- */
-export { readGdalNoData } from '@common/data-import/rasterUtils';
-
-/**
  * 交错样本中「所有参与判定的波段都命中 NoData 规格」才判为背景。
  *
  * 与二维侧同口径：规格支持单值 / 多值 / 区间，且必须用 `all`（用 `any` 会把

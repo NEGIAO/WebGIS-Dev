@@ -26,28 +26,6 @@ interface RouteConnectionResult {
 }
 
 /**
- * 按起飞速度和全局速度计算单组航线预计时长。
- */
-export function calculateRouteDuration(totalLength: number, climbLength: number): number {
-	const takeoffSpeed = Math.max(0.1, Number(globeConfig.takeoffSpeed));
-	const flightSpeed = Math.max(0.1, Number(globeConfig.speed));
-	return climbLength / takeoffSpeed + Math.max(0, totalLength - climbLength) / flightSpeed;
-}
-
-/**
- * 将秒数格式化为侧边航线统计文本。
- */
-export function formatRouteDuration(seconds: number): string {
-	const hours = Math.floor(seconds / 3600);
-	const minutes = Math.floor((seconds % 3600) / 60);
-	const remainingSeconds = Math.round(seconds % 60);
-	if (hours > 0) {
-		return `${hours} h ${minutes} m ${remainingSeconds} s`;
-	}
-	return `${minutes} m ${remainingSeconds} s`;
-}
-
-/**
  * 根据高度模式计算统一行距使用的最小离地高度。
  */
 export async function resolveFlightHeight(viewer: Viewer, frame: LocalCoordinateFrame, polygon: LocalPoint[]): Promise<FlightHeightResult> {

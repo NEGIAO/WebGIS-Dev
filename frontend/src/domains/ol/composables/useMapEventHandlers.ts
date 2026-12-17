@@ -14,7 +14,6 @@
  * - emit: Vue emit 函数（用于 query-result）
  * - getDrawInteraction: 获取绘图交互的函数
  * - getSketchFeature: 获取草稿要素的函数
- * - queryRasterValueAtCoordinateRef: 已废弃的栅格查询桥（V3.7.20 起由查询注册表接管，保留仅为兼容调用方）
  * - rightDragZoomControllerRef: 右拖缩放控制器 ref { value: controller }
  * - isAttributeQueryEnabledRef: 属性查询启用状态 ref
  * - tooltipRef: 提示工具对象 { helpTooltipEl, helpTooltipOverlay }
@@ -67,8 +66,6 @@ export interface MapEventHandlersDeps {
     emit: (event: string, ...args: any[]) => void;
     getDrawInteraction?: () => any;
     getSketchFeature?: () => any;
-    /** @deprecated 栅格点查已改走查询注册表；保留字段仅为兼容现有调用方 */
-    queryRasterValueAtCoordinateRef?: any;
     rightDragZoomControllerRef?: any;
     isAttributeQueryEnabledRef?: any;
     tooltipRef?: any;

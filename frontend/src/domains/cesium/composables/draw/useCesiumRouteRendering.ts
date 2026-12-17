@@ -18,7 +18,7 @@
 
 import { pickEarthPoint, cartesianToLngLat } from './scenePicker';
 // 透明度缩放与矢量类共用同一实现（快照原始色 × 系数，可反复调节不衰减）
-import { applyEntityListOpacity } from '../dataImport/dataSourceDisplay';
+import { applyEntityListOpacity } from '../dataImport/display/vectorColorScaling';
 import {
     computeSafePointLabelOffset,
     createStyleDocument,

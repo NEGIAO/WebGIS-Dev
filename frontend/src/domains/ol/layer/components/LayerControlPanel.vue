@@ -83,13 +83,13 @@
                         <input
                             v-model="basemapQuery"
                             class="catalog-search-input"
-                            placeholder="搜索编号 / ID / 名称 / 服务商 / 坐标系"
+                            :placeholder="t('basemapCatalog.searchPlaceholder')"
                         />
                         <button
                             v-if="isSearchActive"
                             type="button"
                             class="close-search-btn"
-                            aria-label="清空搜索"
+                            :aria-label="t('basemapCatalog.clearSearch')"
                             @click.stop="basemapQuery = ''"
                         >
                             <X
@@ -103,7 +103,7 @@
                         <div
                             v-if="!searchResults.length"
                             class="history-empty"
-                        >没有匹配的底图</div>
+                        >{{ t('basemapCatalog.noMatch') }}</div>
                         <div
                             v-for="entry in searchResults"
                             :key="`${entry.id}:${entry.customUrl || ''}`"
@@ -116,7 +116,7 @@
                             <span
                                 v-if="entry.proxied"
                                 class="entry-proxy-tag"
-                                title="经 VPS 瓦片代理（纠偏/代理转发）"
+                                :title="t('basemapCatalog.proxyTagTitle')"
                             >proxy</span>
                             <span class="preset-name">{{ entry.label }}</span>
                             <span class="catalog-crumb">{{ categoryLabel(entry.category) }} / {{ entry.provider }} / {{
@@ -150,7 +150,7 @@
                                 <span
                                     v-else
                                     class="catalog-trigger-chip"
-                                >输入 URL →</span>
+                                >{{ t('basemapCatalog.enterUrl') }}</span>
                             </button>
                             <template v-if="cat.category !== 'service' && isCategoryOpen(cat.category)">
                                 <template v-if="cat.category === 'recommended'">
@@ -166,7 +166,7 @@
                                         <span
                                             v-if="entry.proxied"
                                             class="entry-proxy-tag"
-                                            title="经 VPS 瓦片代理（纠偏/代理转发）"
+                                            :title="t('basemapCatalog.proxyTagTitle')"
                                         >proxy</span>
                                         <span
                                             v-if="entry.serviceType"
@@ -213,7 +213,7 @@
                                                 <span
                                                     v-if="entry.proxied"
                                                     class="entry-proxy-tag"
-                                                    title="经 VPS 瓦片代理（纠偏/代理转发）"
+                                                    :title="t('basemapCatalog.proxyTagTitle')"
                                                 >proxy</span>
                                                 <span class="preset-name">{{ entry.label }}</span>
                                                 <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
@@ -531,10 +531,10 @@
                 v-if="wmsLayersLoading || wmsLayerOptions.length"
                 class="wms-layer-picker"
             >
-                <label class="wms-layer-label">{{ detectedServiceInfo?.kind === 'wmts' ? 'WMTS 图层' : 'WMS 图层' }}<span
+                <label class="wms-layer-label">{{ detectedServiceInfo?.kind === 'wmts' ? t('basemapCatalog.wmtsLayer') : t('basemapCatalog.wmsLayer') }}<span
                         v-if="wmsLayersLoading"
                         class="wms-layer-loading"
-                    >（枚举中…）</span></label>
+                    >{{ t('basemapCatalog.enumerating') }}</span></label>
                 <ThemedSelect
                     v-if="!wmsLayersLoading && wmsLayerOptions.length"
                     v-model="selectedWmsLayer"

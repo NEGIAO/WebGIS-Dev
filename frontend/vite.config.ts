@@ -91,10 +91,13 @@ export default defineConfig(({ command, mode }) => {
     const env = parseEnvFile(path.resolve(envDir, activeEnvFile));
 
     // 刷新共享资源清单（见 generate-sharedata-manifest.mjs）
-    generateShareDataManifest();
-
     // 重建 shader bundle 及 public 镜像，避免源码与产物漂移（见 bundle-shaders.mjs）
-    bundleShaders();
+    // Vitest（VITEST 环境 / test 模式）不触发：测试只读源码，不应改写仓库内受版本控制的产物文件
+    const isVitestRun = !!process.env.VITEST || mode === 'test';
+    if (!isVitestRun) {
+        generateShareDataManifest();
+        bundleShaders();
+    }
 
     const baseUrl = env.VITE_BASE_URL || './';
 

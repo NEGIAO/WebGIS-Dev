@@ -4,16 +4,7 @@
  *
  * @module Cloud/assetConfig
  */
-
-/**
- * 规范化 base 路径：保证以 / 结尾，兼容相对 './' 与绝对 '/'
- * @param {string} base
- * @returns {string}
- */
-function withTrailingSlash(base: any) {
-  if (!base) return '/';
-  return base.endsWith('/') ? base : `${base}/`;
-}
+import { withTrailingSlash } from '@/config/publicRuntime';
 
 /**
  * 解析 WebGIS 内嵌的云大气资源绝对路径。

@@ -94,7 +94,7 @@ IP 定位只写 `loc=ip`、**不写 `p`**（`userLocationMath.ts:130-151` 仅 `p
 
 ### 3.2 前端 IP 定位 API 交互
 
-- `apiLocationIpLocate(ip?)` → `POST /api/location/ip-locate`
+- `apiLocationIpLocate(ip?)` → `POST /api/v1/location/ip-locate`
   - 后端经 `request_geo` 中枢取 IP 并惰性解析（显式 ip 用 `resolve_ip_geo`，无显式 ip 用 `get_request_geo`）；私网/失败返回 `ok=false`；
   - 返回 `{ok, source, ip, city, province, country, latitude, longitude, extent:null}`；
   - `autoLocationMark` 成功即 `markLocationSuccessFlagInUrl('ip')`，**不写 `p`**。
@@ -197,7 +197,7 @@ flowchart TD
         A3[浏览器 GPS getCurrentPosition] --> A4[buildVisitLogPayload]
         A2 --> A4
         A4 -->|POST /api/log-visit| B1
-        A5[自动 IP 定位 autoLocationMark] -->|POST /api/location/ip-locate| B4
+        A5[自动 IP 定位 autoLocationMark] -->|POST /api/v1/location/ip-locate| B4
         A5 -->|成功| A6[loc=ip 不写 p]
         A1 --> A7[业务端点惰性触发中枢]
     end

@@ -6,14 +6,31 @@
  * 各调用点若各自 try，就会出现「导入成功但看不见」的静默失败。
  *
  * 约定：
- * - 全局只允许本模块调用 `isTerrainEnabled`；
+ * - `isTerrainEnabled` 只在本模块定义（不导出），其余模块一律经 `isTerrainReady` 判定；
  * - 地形未就绪时，贴地请求一律进 pending 队列，由
  *   `groundPlacementService.flushPendingGroundFits()` 在地形就绪后统一补做；
  * - 队列按 `record.id` 去重，同一图层反复请求只保留最后一次上下文。
  */
 
-import { isTerrainEnabled } from './terrainClampService';
 import type { GroundCtx } from './groundPlacementCapabilities';
+
+/**
+ * 判断当前是否开启了真实地形（非椭球地形）。
+ *
+ * instanceof 强化：cesium-shim 默认导出 Proxy 返回真类引用，instanceof 可靠；
+ * 若未来经命名导入拿到 bind 副本导致 instanceof 抛错，降级为 constructor 引用比较。
+ * @param {Cesium.Viewer} viewer
+ * @param {Cesium} Cesium - Cesium 命名空间
+ * @returns {boolean} 是否开启真实地形
+ */
+function isTerrainEnabled(viewer: any, Cesium: any) {
+    if (!viewer?.terrainProvider || !Cesium?.EllipsoidTerrainProvider) return false;
+    try {
+        return !(viewer.terrainProvider instanceof Cesium.EllipsoidTerrainProvider);
+    } catch {
+        return viewer.terrainProvider.constructor !== Cesium.EllipsoidTerrainProvider;
+    }
+}
 
 /**
  * 地形是否就绪（真实地形，非椭球）。

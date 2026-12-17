@@ -24,6 +24,8 @@ import { DEFAULT_OL_ZOOM } from '@common/url-state/urlConstants';
 import {
     readQueryValue as readQueryFromSnapshot,
     getCurrentQuerySnapshot,
+    parseFiniteNumber,
+    formatZParam,
 } from '@common/url-state/urlQueryReader';
 import { createBasemapUrlMappingFeature } from '@common/url-state/useBasemapUrlMapping';
 import { URL_LAYER_OPTIONS } from '@ol/basemap/constants/basemapResolver';
@@ -50,19 +52,6 @@ export interface UseHomeEngineSwitchDeps {
     sharedCustomBasemapUrl: Ref<string>;
     getCurrentMapView: () => string;
     replaceMapView: (view: string, opts?: any) => Promise<any>;
-}
-
-function parseFiniteNumber(value: unknown): number | null {
-    if (value === null || value === undefined) return null;
-    if (typeof value === 'string' && value.trim() === '') return null;
-    const num = Number(value);
-    return Number.isFinite(num) ? num : null;
-}
-
-function formatZParam(value: unknown): string | null {
-    const numberValue = Number(value);
-    if (!Number.isFinite(numberValue)) return null;
-    return numberValue.toFixed(2);
 }
 
 export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {

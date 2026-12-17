@@ -71,6 +71,8 @@
                     :show-fab="false"
                     @fullscreen-change="handleAccountPanelFullscreenChange"
                 />
+                <!-- 疑似僵尸标签页真人验证模态（后端 presence_verify 挑战触发，Teleport 至 body） -->
+                <PresenceVerificationModal />
                 <!--
                   优化点：
                   1. MapContainer 使用 v-show。2D地图是核心，需优先加载且切换3D时不销毁(保持状态)。

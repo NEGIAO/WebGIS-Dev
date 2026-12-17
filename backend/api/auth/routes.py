@@ -41,6 +41,7 @@ from .dependencies import (
     require_account,
     require_admin,
     require_api_access_or_guest_noconsume,
+    require_api_access_or_guest_readonly,
     require_login_for_logout,
 )
 from .guest_token import (
@@ -624,8 +625,8 @@ async def register_user(payload: RegisterRequest) -> Dict[str, Any]:
     avatar_index = _normalize_avatar_index(payload.avatar_index)
     email = _normalize_email(payload.email)
     email_code = str(payload.email_code or "").strip()
-    await verify_turnstile(payload.turnstile_token, action="register")
-
+    # 注册前置人机校验收敛到发码入口（send_code）：邮箱验证码只能在通过 Turnstile 后签发，
+    # 注册提交不再二次弹出/校验 register 令牌（用户明确要求仅在发送验证码时弹出 Turnstile）。
     _validate_display_name(display_name)
     _validate_password(password)
     _validate_email(email)
@@ -881,6 +882,7 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
     1. 根据用户名分支鉴权（guest/admin/registered）；
     2. 创建会话并记录登录；
     3. 返回 token 与配额信息。
+    说明：登录不做 Turnstile 校验（V3.7.39）；人机校验仅用于发送验证码与僵尸标签页验证。
     """
 
     credential = _normalize_username(payload.email or payload.username)
@@ -907,9 +909,6 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
             ),
             headers={"Retry-After": str(retry_after)},
         )
-
-    if normalized_credential != GUEST_USERNAME:
-        await verify_turnstile(payload.turnstile_token, action="login")
 
     if normalized_credential == GUEST_USERNAME and hmac.compare_digest(
         password.encode("utf-8"), GUEST_PASSWORD.encode("utf-8")
@@ -1021,13 +1020,14 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
 
 
 @router.get("/me")
-async def get_current_user(session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume)) -> Dict[str, Any]:
+async def get_current_user(session: Dict[str, Any] = Depends(require_api_access_or_guest_readonly)) -> Dict[str, Any]:
     """
     功能：获取当前登录用户信息与配额快照。
     （V3.7.6：游客可达——未登录访客面板挂载即调，返回游客身份，不扣配额。）
 
     参数：
-    - session: 当前会话（由 `require_api_access_or_guest_noconsume` 注入，游客可达）。
+    - session: 当前会话（由 `require_api_access_or_guest_readonly` 注入，游客可达；
+      周期性会话体检属只读请求，不写入在线 tracker 活跃）。
 
     返回：
     - user: 用户名、角色、头像、会话时间信息。

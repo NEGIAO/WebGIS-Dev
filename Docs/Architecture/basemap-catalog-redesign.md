@@ -15,8 +15,8 @@
 
 | 关注点 | SSOT | 内容 |
 |---|---|---|
-| 图层技术定义 | `common/basemap/definitions/` | 235 条 `TileLayerDefinition`：URL 模板、加载方式、纠偏/代理、引擎能力 |
-| 预设与编号 | `common/basemap/basemapPresets.ts` | 214 条可见预设 `{id,label,stack}`（另 7 条 hidden URL 编号占位），数组顺序即 URL `l` 的 1-based 编号 |
+| 图层技术定义 | `common/basemap/definitions/` | 307 条 `TileLayerDefinition`：URL 模板、加载方式、纠偏/代理、引擎能力 |
+| 预设与编号 | `common/basemap/basemapPresets.ts` | 285 条可见预设 `{id,label,stack}`（另 7 条 hidden URL 编号占位），数组顺序即 URL `l` 的 1-based 编号 |
 
 统一目录 `common/basemap/catalog/` 是**查询视图**（只读投影），不持有第三份数据：预设条目从 `basemapPresets` 取顺序与 id，元数据从 definitions 按 `stack[0]` 取，缺失时回退 `taxonomy.ts` 推断。
 
@@ -26,7 +26,7 @@
 2. `ALL_BASEMAP_PRESETS` / `URL_LAYER_OPTIONS` / `BASEMAP_OPTIONS` 的既有顺序与 label 的「编号 + 名称」格式不变。
 3. 历史 layer id、代理前缀路径与 XYZ 索引语义不变。
 4. 默认预设 `custom_China_Blender_preset_2` 不变。
-5. `TileLayerDefinition.order` 覆盖 1..235 且唯一（加载时 `validate.ts` 强校验，错误直接抛错）。
+5. `TileLayerDefinition.order` 覆盖 1..307 且唯一（加载时 `validate.ts` 强校验，错误直接抛错）。
 
 ---
 
@@ -35,8 +35,8 @@
 ```mermaid
 flowchart TB
     subgraph S["SSOT（纯数据·零引擎依赖）"]
-        DEF["definitions/<br/>235 条 TileLayerDefinition<br/>url 模板 + method + correction + proxy"]
-        PRE["basemapPresets.ts<br/>214 条可见预设<br/>顺序 = URL l 编号"]
+        DEF["definitions/<br/>307 条 TileLayerDefinition<br/>url 模板 + method + correction + proxy"]
+        PRE["basemapPresets.ts<br/>285 条可见预设<br/>顺序 = URL l 编号"]
     end
 
     subgraph C["统一目录（查询视图）"]
@@ -106,8 +106,8 @@ common/basemap/definitions/
 ├─ types.ts               TileLayerDefinition 等类型
 ├─ resolveTileUrl.ts      纯函数：占位符替换 + 纠偏/代理拼装
 ├─ validate.ts            加载期校验（error 抛错 / warning 打印）
-├─ index.ts               聚合 235 条 → TILE_LAYER_DEFINITIONS；登记到 catalog；启动校验
-├─ category-recommended.ts  精选底图显式清单（20 条 preset id，可自由增删改）
+├─ index.ts               聚合 307 条 → TILE_LAYER_DEFINITIONS；登记到 catalog；启动校验
+├─ category-recommended.ts  精选底图显式清单（26 条 preset id，可自由增删改）
 └─ category-*.ts          六类分片：service / imagery / terrain / electronic / historical / vector
 ```
 
@@ -187,8 +187,8 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    participant P as basemapPresets（214 可见预设）
-    participant D as definitions（235 定义）
+    participant P as basemapPresets（285 可见预设）
+    participant D as definitions（307 定义）
     participant R as catalog/registry
     participant U as useBasemapCatalogUi
     participant V as OL/Cesium 面板
@@ -220,7 +220,7 @@ sequenceDiagram
 
 ### 5.1 OL：`createOlSource`
 
-唯一入口 `createOlSource(definition, ctx)` → `ol/source`，取代 235 条定义里各自的 `createSource` 工厂：
+唯一入口 `createOlSource(definition, ctx)` → `ol/source`，取代 307 条定义里各自的 `createSource` 工厂：
 
 | method | 实现方式 |
 |---|---|
@@ -274,9 +274,9 @@ flowchart TD
 
 | 脚本 | 作用 | 命令 |
 |---|---|---|
-| `check-basemap-catalog.mjs` | 214 可见预设数量/唯一性/首尾 id + 7 个隐藏占位 + 跨区间编号锚点，锁定 `l` 编号契约 | `npm run check:basemap-catalog` |
+| `check-basemap-catalog.mjs` | 285 可见预设数量/唯一性/首尾 id + 7 个隐藏占位 + 跨区间编号锚点，锁定 `l` 编号契约 | `npm run check:basemap-catalog` |
 | `check-layer-definitions.mjs` | 定义层 id/order/必填字段校验 | `npm run check:layer-definitions` |
-| `check-basemap-migration.mjs` | 235 条定义迁移前后逐字段等价 + OL/Cesium URL 抽查（天地图/高德/百度/WMS/WMTS/MVT/Sentinel） | `npm run check:basemap-migration` |
+| `check-basemap-migration.mjs` | 307 条定义迁移前后逐字段等价 + OL/Cesium URL 抽查（天地图/高德/百度/WMS/WMTS/MVT/Sentinel） | `npm run check:basemap-migration` |
 
 运行期还有 `validate.ts` 的加载期校验（id/order 唯一且连续、必填字段、method/correction/proxy 合法、wms/wmts 参数、纠偏与 coord 一致），错误直接抛错。
 
@@ -297,14 +297,14 @@ npm run check:basemap-migration
 | 阶段 | 状态 | 落地内容 |
 |---|---|---|
 | 0 现状与文档 | ✅ | 三路调查，需求与架构文档。 |
-| 1 catalog 骨架 | ✅ | `catalog/{types,taxonomy,layers,registry,compat,index}.ts`；`check-basemap-catalog` 锁定 214 可见预设 + 编号锚点。 |
+| 1 catalog 骨架 | ✅ | `catalog/{types,taxonomy,layers,registry,compat,index}.ts`；`check-basemap-catalog` 锁定 285 可见预设 + 编号锚点。 |
 | 2 定义层重构 | ✅ | 199 条迁入 `common/basemap/definitions/`，按六类分片；`url + createSource` 合并为单定义 + 引擎适配器；删除 `basemapConfig.ts`/`basemapCore.ts`/`group-1~4.ts`。 |
 | 3 OL 下拉 | ✅ | 常驻搜索 + 分类树；Wayback 动态项并入。 |
 | 4 Cesium 统一 | ✅ | 共用目录树与 `resolveTileUrl`；描述符全量透传。 |
 | 5 遗留修复 | ✅ | A1：`url:'None'` 占位（orders 94/95）修正为真实 URL；A2：`validate.ts` 新增 correction↔coord 一致性不变量。 |
 | 6 旧兼容字段清理 | ✅ | V3.7.16：删除名存实亡的 `TileLayerDefinition.category/group`（199 条定义从未填值，查询恒返回 `theme`/`专题`）；新增 `zBand` 字段承载渲染带；删除 `LayerCategory`/`LayerGroup`/`legacyCategory` 类型与 `getLayerCategory`/`getLayerGroup` 全链路（12 文件）；`isBasemapLayerId` 改用 `getDescriptorById()` 精确判断；Cesium Picker 颜色改用 `catalogCategory`。 |
 | 7 遗留清理 | ✅ | 删除零引用死文件 `catalog/compat.ts`；`url:'None'` 由 warning 升级为 error（A1 已清零，硬失败防回潮）；`check-basemap-migration.mjs` 登记为 `npm run check:basemap-migration`。 |
-| 8 精选底图显式化 | ✅ | V3.7.16：新增 `definitions/category-recommended.ts`（20 条 preset id 显式清单，与预设顺序解耦、可自由增删改）；`registry` 改按清单判定推荐，废弃 `RECOMMENDED_FIRST_N` + `CATEGORY_OVERRIDES`；推荐条目通过 tags 仍出现在原分类（允许重复）；`check-basemap-catalog` 增校验。V3.7.16 清理：修正 CesiumToolPanel 中「前 20 条 preset 归入精选底图」的过时注释。 |
+| 8 精选底图显式化 | ✅ | V3.7.16：新增 `definitions/category-recommended.ts`（26 条 preset id 显式清单，与预设顺序解耦、可自由增删改）；`registry` 改按清单判定推荐，废弃 `RECOMMENDED_FIRST_N` + `CATEGORY_OVERRIDES`；推荐条目通过 tags 仍出现在原分类（允许重复）；`check-basemap-catalog` 增校验。V3.7.16 清理：修正 CesiumToolPanel 中「前 20 条 preset 归入精选底图」的过时注释。 |
 
 | 9 代理架构审核 | ✅ | V3.7.16：审核暂存区代理实现，新增 §3.4 三层代理架构（L1 定义层静态 / L2 always 全量 / L3 auto-enabled 容灾回退）；删除 `resolveTileUrl` 的 `tileProxyMode` 死参数及两处传入；清理误 stage 的临时 `renumber.cjs`；记录 OL/Cesium 同源排除与 OSM 镜像差异。方案：[2026-11-28-tile-proxy-architecture-review](../TODO/archive/2026-11-28-tile-proxy-architecture-review.md)。 |
 

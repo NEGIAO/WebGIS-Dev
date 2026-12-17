@@ -153,7 +153,7 @@ backend/
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化
     ├── secret_masking.py                          # 敏感值掩码（列名判定/掩码器/掩码回写拦截，V3.7.6）
-    ├── coord_transform.py                         # GCJ/BD 坐标纯数学（无 IO；供 location 展示）
+    ├── coord_transform.py                         # GCJ-02/WGS84 坐标纯数学（无 IO；供 location 展示）
     ├── net_guard.py                               # SSRF 主机判定（agent override_base_url；非公开代理）
     ├── sqlite_maintenance.py                      # database_maintenance_events 表与恢复 JSON manifest 同步
     ├── sqlite_recovery.py                         # 时间戳损坏备份、临时重建、校验、staging 激活、回滚与空库降级

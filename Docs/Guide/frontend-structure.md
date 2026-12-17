@@ -37,12 +37,10 @@ frontend/src/
 │       ├── client.ts  # axios 实例、拦截器、错误处理
 │       ├── index.ts  # 路由与守卫
 │       ├── location.ts  # 地理编码/定位接口
-│       ├── routing.ts  # 路线规划接口
 │       ├── runtime.ts  # 前端运行时地图 token 配置接口
 │       ├── spatial.ts  # 空间分析接口
 │       ├── statistics.ts  # 统计/消息/公告
-│       ├── historicalImagery.ts  # 历史影像（Wayback 等）接口封装（WaybackCatalogResponse/Layer 类型 + resolveWaybackTileUrl：优先 tile_url_template、回退 xyz_url）
-│       └── weather.ts  # 高德天气业务封装（前端直连；与 backend/weather.ts 后端代理同名不同义）
+│       └── historicalImagery.ts  # 历史影像（Wayback 等）接口封装（WaybackCatalogResponse/Layer 类型 + resolveWaybackTileUrl：优先 tile_url_template、回退 xyz_url）
 ├── app/
 │   ├── HomeView.vue  # 首页（由 lazyHomeViewLoader 加载）
 │   ├── HomeView.ts  # 首页实例层（地图/图层/面板/认证状态编排）
@@ -116,7 +114,6 @@ frontend/src/
 │   │   │   └── LilGuiControls.vue  # lil-gui 动态控件渲染器
 │   │   │   └── LilGuiControls.ts  # lil-gui 渲染器实例层（签名重建 / 原地同步）
 │   │   ├── composables/
-│   │   │   ├── index.ts  # Cesium composables barrel
 │   │   │   ├── resourceBudget.ts  # Tileset/terrain 命名资源 profile；Cesium 1.146 cache 字节参数归一
 │   │   │   ├── camera/
 │   │   │   │   ├── useCesiumAttrViewExtentSync.ts  # 相机视域→属性表视图筛选范围（B4）
@@ -140,7 +137,6 @@ frontend/src/
 │   │   │   │   │   └── vectorColorScaling.ts  # 矢量颜色缩放内核（快照/默认色/动态属性包装）
 │   │   │   │   ├── geoTiffUtils.ts  # GeoTIFF 工具函数
 │   │   │   │   ├── rasterPreview.ts  # 三维影像预览像素预算、分窗读取与取消/进度
-│   │   │   │   ├── importUtils.ts  # 导入工具函数
 │   │   │   │   ├── dataSourceLifecycle.ts  # 数据源移除/清空（对象级宿主探测优先、type 分支兜底）
 │   │   │   │   ├── dataSourceOps.ts  # 外部数据源注册/远程 GLB/定位/3D Tiles 贴地高度
 │   │   │   │   ├── gltfReposition.ts  # GLTF 坐标弹窗与位置调整（失败回滚）
@@ -206,7 +202,7 @@ frontend/src/
 │   │   │   │   │   ├── vectorGroundStrategy.ts  # 矢量贴地策略（geojson/kml/kmz/czml/shp/wayline：实体级 clamp + 恢复原始高程；detail 记录 clamped/total/dynamic，V3.7.38）
 │   │   │   │   │   ├── tilesetGroundStrategy.ts  # 3D Tiles 贴地策略（基底采样配准 + modelMatrix 复位 + 基座海拔滑杆，只编排不重写内部实现；georeferenced 记录返回 GEOREFERENCED 拒绝配准，V3.7.38）
 │   │   │   │   │   └── modelGroundStrategy.ts  # glTF 贴地策略（RELATIVE_TO_GROUND + 高程偏移，修正原点在几何中心的半截入土）
-│   │   │   │   ├── terrainClampService.ts  # 矢量/实体级贴地原语（isTerrainEnabled / clampEntityToGround / clampDataSourceToGround；仅供 vector 策略与 readiness 调用）
+│   │   │   │   ├── terrainClampService.ts  # 矢量/实体级贴地原语（clampEntityToGround / clampDataSourceToGround；仅供 vector 策略与 readiness 调用）
 │   │   │   │   ├── terrainSampling.ts  # 地形高度采样统一网关（mostDetailed 优先 + 层级阶梯防御降级）
 │   │   │   │   └── useCesiumHeightSampler.ts  # 高度采样增强器（缓存/批量/进度，内部走采样网关）
 │   │   │   └── toolModules/
@@ -326,7 +322,6 @@ frontend/src/
 │   │   │   │   │   ├── drawPolygon.ts  # 测区多边形绘制（顶点拖拽/自相交提示浮层/Esc 重绘）
 │   │   │   │   │   ├── frustum.ts  # 相机视锥计算
 │   │   │   │   │   ├── lineAngleIndicator.ts  # 航线方向指示器实体
-│   │   │   │   │   ├── map.ts  # 地图/坐标工具（takeoffPoint 实体创建）
 │   │   │   │   │   ├── obliqueRoute.ts  # 五向倾斜航线规划
 │   │   │   │   │   ├── kmz/  # DJI KMZ 文档构建分层
 │   │   │   │   │   │   ├── document.ts  # KML/WPML 文档构建（任务配置/动作组/样式/序列化）
@@ -406,8 +401,7 @@ frontend/src/
 │   │   │       ├── decodeWorkerPool.ts  # 通用解码 Worker 池（LERC/天地图共用：Transferable + 失效回退）
 │   │   │       ├── geoTerrainDecode.worker.ts  # 天地图瓦片解码 Worker（pako inflate + 高程编码）
 │   │   │       ├── GeoTerrainProvider.ts  # 天地图地形（inflate+编码下放 Worker，失败回退主线程）
-│   │   │       ├── lercDecode.worker.ts  # LERC 瓦片解码 Worker（主线程卡顿修复）
-│   │   │       └── util.ts  # 工具函数
+│   │   │       └── lercDecode.worker.ts  # LERC 瓦片解码 Worker（主线程卡顿修复）
 │   │   ├── stores/
 │   │   │   ├── cesiumLayerNodeBuilder.ts  # Cesium 元数据 → TOC 树节点映射（TYPE_LABELS 含 draw/route；sourceType = cesium-draw / cesium-route / cesium-data；矢量类开放 style/label/copyCoordinates/exportLayerData（含 KML）+ soloEvent，贴合地形/恢复高程由 groundPlacementCapabilities 能力表驱动，**编辑要素判据读 drawMeasureSpec.EDITABLE_TYPES + record.shapeType**；坐标系/AOI 显式关闭）
 │   │   │   ├── cesiumLayers.ts  # Cesium 三维数据元数据店（OPACITY_SUPPORTED_TYPES 含 draw；MANAGED_CATEGORIES = {'draw','route'} 免于 loadedDataSources 清除；setStyle/setLabelVisible/solo/copyCoordinates/exportData/fitToTerrain/resetTerrainFit/requestAttributeTable/editFeature + isCesiumStyleSupportedType/isCesiumVectorType 类型判据；record 增加 labelVisible/style/shapeType 留痕，registerDrawing 可携带具体几何类型）
@@ -481,7 +475,7 @@ frontend/src/
 │   │   │   │   ├── taxonomy.ts  # 底图分类判定（仅改 metadata，不改 id/顺序/编号）
 │   │   │   │   └── types.ts  # 统一底图目录类型（引擎无关，纯数据）
 │   │   │   ├── comboBasemaps.ts  # 组合底图 id 判定 isComboBasemapId（纯数据；组合条目经 catalog tags 进入目录树）
-│   │   │   ├── definitions/  # 瓦片底图层定义 SSOT（235 条，OL/Cesium 共用，零引擎依赖）
+│   │   │   ├── definitions/  # 瓦片底图层定义 SSOT（307 条，OL/Cesium 共用，零引擎依赖）
 │   │   │   │   ├── types.ts  # TileLayerDefinition（含 zBand 渲染带）/ TileLoadMethod / CoordCorrection / ProxyMode / TileLayerContext
 │   │   │   │   ├── resolveTileUrl.ts  # 纯函数：占位符替换 + 纠偏/代理拼 URL（不读 publicRuntime）
 │   │   │   │   ├── validate.ts  # 定义校验：id/order 唯一、order 连续、correction+direct 冲突等
@@ -908,8 +902,10 @@ frontend/src/
 │   │   │   │   ├── ApiManagementPanel.ts  # API 配额/统计面板实例层（用户配额、模型调用统计、调用日志分页排序、页签滚动定位）
 │   │   │   │   ├── FloatingAccountPanel.vue
 │   │   │   │   ├── FloatingAccountPanel.ts  # 账户面板实例层（开关/全屏、15s 轮询、会话时长递增、分页懒加载）
-│   │   │   │   ├── TurnstileWidget.ts  # 人机校验宿主（运行时公开配置与挑战生命周期）
-│   │   │   │   ├── TurnstileWidget.vue  # 人机校验视图（按模式显示与触屏宿主）
+│   │   │   │   ├── PresenceVerificationModal.ts  # 疑似僵尸标签页真人验证模态实例层（30s 倒计时、提交期间冻结计时、点击触发 Turnstile presence_verify、提交挑战）
+│   │   │   │   ├── PresenceVerificationModal.vue  # 疑似僵尸真人验证模态视图（不可关闭遮罩、倒计时/错误/成功状态）
+│   │   │   │   ├── TurnstileWidget.ts  # 人机校验宿主（运行时公开配置；auto 发码内嵌门禁 update:ready/takeToken/reset；懒触发弹层打开预热脚本/配置）
+│   │   │   │   ├── TurnstileWidget.vue  # 人机校验内嵌视图（发码按钮上方宿主、错误重试、触屏档；V3.7.39 移除全屏模态）
 │   │   │   │   └── tabs/
 │   │   │   │       ├── OverviewTab.ts  # 用户中心概览页实例层（从 OverviewTab.vue 抽取的 setup 状态与方法）
 │   │   │   │       ├── OverviewTab.vue
@@ -924,8 +920,8 @@ frontend/src/
 │   │   │   │   ├── useAdminSettings.ts  # 后台配置能力层（概览/公告/联系方式/底图/TTL/限额/限流）
 │   │   │   │   ├── useAdminTable.ts  # 后台表格能力层（列表/分页/排序/搜索/行内编辑/增删/导出）
 │   │   │   │   ├── useAuthIdentity.ts
-│   │   │   │   ├── useTurnstile.ts  # 官方脚本加载与单次挑战控制器（销毁/超时/并发）
-│   │   │   │   └── useRealtimeStats.ts  # SSE 在线统计（ticket + 指数退避 + auth 变化重连 + offline beacon + 断线 presence ping）
+│   │   │   │   ├── useTurnstile.ts  # 官方脚本加载、单次挑战控制器与发码内嵌门禁（销毁/超时/并发/令牌消费重建）
+│   │   │   │   └── useRealtimeStats.ts  # SSE 在线统计（ticket + 指数退避 + auth 变化重连 + offline beacon + 断线 presence ping + 真人验证挑战状态/提交）
 │   │   │   ├── services/
 │   │   │   │   ├── auth.ts  # 鉴权工具
 │   │   │   │   ├── guestIdentity.ts  # 游客身份签发/续期（ensureGuestSession）与分享模式注入（V3.7.6）
@@ -1196,7 +1192,6 @@ frontend/src/
 │   └── index.ts  # 路由与守卫
 └── workers/
     ├── jsonWorker.ts  # 大 GeoJSON/CZML/GLB 元数据解析，完成或取消即终止
-    ├── shpWorker.ts  # Shapefile 解析 Worker（TS 类型化消息协议）
     ├── shpjs.d.ts  # shpjs 第三方模块类型垫片
     └── tiffWorker.ts  # TIF 解码 Worker（TS 类型化消息协议 + Transferable 契约）
 ```

@@ -74,3 +74,26 @@ export function readQueryValue(key: any, routeQuery: any = {}) {
     const routeValue = Array.isArray(routeQuery[key]) ? routeQuery[key][0] : routeQuery[key];
     return String(routeValue ?? '').trim();
 }
+
+/**
+ * 将 query 原始值解析为有限数字；空值 / 非数值返回 null。
+ * @param {*} value - 原始值（字符串 / 数字 / null / undefined）
+ * @returns {number|null}
+ */
+export function parseFiniteNumber(value: unknown): number | null {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'string' && value.trim() === '') return null;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * 将 URL 传输链路中的 z 参数格式化为统一两位小数字符串。
+ * @param {*} value - OL zoom 或 Cesium camera height 数值
+ * @returns {string|null} 两位小数字符串，或无效时返回 null
+ */
+export function formatZParam(value: unknown): string | null {
+    const numberValue = Number(value);
+    if (!Number.isFinite(numberValue)) return null;
+    return numberValue.toFixed(2);
+}

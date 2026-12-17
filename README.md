@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.38）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.39）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -121,15 +121,19 @@
 # 前端本地开发
 cd frontend && npm install && npm run dev        # → http://localhost:5173
 
-# 全栈单容器（nginx 静态 + FastAPI，单端口 7860）
+# 本地调试双端口（api :7860 + web :5173，真 HMR）
 docker compose -f deploy/docker-compose.yml up -d --build
-# → http://localhost:7860 （API 文档 /docs）
+# → 前端 http://localhost:5173 · API 文档 http://localhost:7860/docs
+
+# 生产仿真（单容器 nginx + FastAPI，与 HF 同构）
+docker compose -f deploy/docker-compose.yml --profile prod up -d --build
+# → http://localhost:8080 （API 文档 /docs）
 
 # 生产双轨：push main 后 CI 自动部署前端静态轨；全栈轨组装镜像推送 HF Space
 # 手动等价：docker build -t negiao/webgis -f deploy/Dockerfile .
 ```
 
-后端镜像：`negiao/webgis_dev:V3.5` / `:latest`（构建于 2026-08，滞后于源码；需一致请本地 `--build`）。
+镜像：`negiao/webgis:latest`（compose 引用；需与源码一致请本地 `--build`）。
 
 </details>
 
@@ -162,7 +166,7 @@ docker compose -f deploy/docker-compose.yml up -d --build
 | 新闻热榜 `cls`（财联社） | 上游恒定 504 | 该标签页为空；其余 21 个平台正常 |
 | 新闻 / 瓦片直连 | 国内间歇不可达 | 实际主通道为 `vpn.negiao.cn` 代理 |
 | `frontend/package.json` 版本号 | 未维护 | 字段值 `2.0.0`，真实版本以 README / CHANGELOG 为准 |
-| 单元测试 | 覆盖有限 | 后端 6 个 unittest 文件；前端 Vitest 20 项通过；门禁另含 ESLint + SFC 编译 + `vue-tsc --noEmit` |
+| 单元测试 | 覆盖有限 | 后端 33 个 unittest 文件（`uv run pytest` 404 项通过）；前端 Vitest 97 个测试文件 744 项通过；门禁另含 ESLint + `vue-tsc --noEmit` |
 | `engines` 字段 | 未声明 | Node 版本靠文档约定（20 LTS） |
 
 </details>
@@ -195,9 +199,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.39** | 2026-12-17 | 本批暂存区整合为唯一版本：历史遗留清理（体积云断言对齐 0.2、贴地死导出收敛、底图目录 i18n、前后端死代码与重复实现清理、2 个死配置键注销 174→172、文档断链与 TODO 台账治理）；Turnstile 仅保留发码 `send_code` 与僵尸验证 `presence_verify`（登录移除 Turnstile），发码改为按钮上方内嵌门禁通过后才可点击，注册/重置实时校验，注册不再二次校验 `register`；HF 部署归档纳入根 README 修复前后端版本号恒 `V0.0.0`；在线僵尸检测 5 分钟无业务 API → 30 秒 Turnstile 真人验证 → 超时回收会话 token（多标签安全），自动轮询不标活，失效 token 401 `SESSION_EXPIRED`；僵尸验证可靠性修复（弹层预热 Turnstile 脚本/配置、验证中暂停超时回收并按提交时刻判定、前端提交期间冻结倒计时）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.38** | 2026-12-16 | ESRI Wayback 目录职责澄清与字段语义增强（`tile_url_template` + `tile_scheme='zyx'`、官方 `wmts_capabilities_url`、`xyz_url` 兼容别名）及 OL 瓦片网格点击查询（快照/上线日期与官方查询链接，CF Worker 边缘探测）；AI 影像地理重建扩展 2D 矢量与 3D 模型回注（`/api/georef/restore-vector`、`/restore-3d`，Blender/glTF/ENU/ECEF 坐标契约与 3D Tiles 1.1 ZIP），GeorefStudio 三模式回注与 2D/3D 提示词，Cesium 回注 3D Tiles 锁定地理坐标并保留原始材质；新增校园正射影像 LOD2.5 Blender 建模脚本与 GLB 直出；高德矢量瓦片全要素提取（五层解析/双变体抓取/GCJ-02→WGS-84 纠偏/样式映射/精确裁剪/面板分层多选，修复大包 gzip 背压死锁）；审查修复（`VITE_WAYBACK_RESOLVE_URL` 配置登记、Georef 边界校验与 GLB 负索引防护、校园脚本贴图/驳岸/屋顶悬浮与光伏越界、测试与文档同步；导入贴地失败或 3D Tiles 高度异常为 0 m 时自动关闭真实地形并消息提醒；二维视图拖入坐标重建 3D Tiles ZIP/GLB 时明确提示切换三维视图）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.37** | 2026-12-15 | 本批暂存区整合为唯一版本：TOC 标注混合图层不误兜底图层名；大批量 KML/KMZ 默认关闭标注与双引擎标注热路径、大 KML 惰性样式与 Cesium 标签视口化；OL ≥1000 要素 WebGLVector GPU 渲染与 `portrayal_*` 属性修复；跨引擎 2D↔3D TOC/拖拽导入与统一覆盖层；统一 loading 结构化进度、坐标回注上传/下载进度与独立超时；GeovisEarth token 更新与审查修复。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.36** | 2026-12-15 | 3D Tiles 逐顶点贴地、体积云深度驱动渲染与原生天空恢复：`tilesetTerrainConform.ts` 位移纹理 + customShader 合成、整体配准安全边界与视野外残差核验；`CloudRenderBudget` 自适应像素预算与云影重建；体积云射线/太阳采样/天空分类重写；恢复 Cesium 原生天空/大气/光照（`NativeSky → CloudGroundShadow → Cloud`）；资源加载流式进度与全局 loading 遮罩取消。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -265,6 +269,6 @@ docker compose -f deploy/docker-compose.yml up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.38 · 开发中 · 最后更新 2026-12-16</sub>
+<sub>V3.7.39 · 开发中 · 最后更新 2026-12-17</sub>
 
 </div>

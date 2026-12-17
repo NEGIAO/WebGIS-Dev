@@ -186,7 +186,7 @@ export async function ensureGisParsers() {
 }
 
 /**
- * 实体级贴地强制兜底（加载期 clampToGround 选项之外的第二道保险）：
+ * 单实体级贴地强制兜底（加载期 clampToGround 选项之外的第二道保险）：
  * - 折线：clampToGround = true（GroundPolyline，随地形起伏）
  * - 点/模型：heightReference = CLAMP_TO_GROUND
  * - 平面：清除显式高度与 perPositionHeight（走 GroundPrimitive 贴地分类）
@@ -194,19 +194,12 @@ export async function ensureGisParsers() {
  *
  * 背景：当源文件带 <altitudeMode>absolute</altitudeMode> 等显式声明时，
  * Cesium 会优先尊重文件语义而绕过 load 期 clampToGround 选项；
- * 项目要求「矢量数据全部贴地」，故在加载后统一强制。
+ * 项目要求「矢量数据全部贴地」，故由 vectorGroundStrategy 在加载后逐实体强制。
  *
- * @param {Cesium.CustomDataSource|Cesium.GeoJsonDataSource|Cesium.KmlDataSource} dataSource
+ * @param {object} entity - Cesium Entity
  * @param {Cesium} Cesium - Cesium 命名空间
+ * @returns {boolean} 是否修改了任一贴地属性
  */
-export function forceDataSourceClampToGround(dataSource: any, Cesium: any): void {
-    if (!dataSource?.entities || !Cesium?.HeightReference) return;
-    for (const entity of dataSource.entities.values) {
-        forceEntityClampToGround(entity, Cesium);
-    }
-}
-
-/** Clamp one entity while capturing original placement properties before any mutation. */
 export function forceEntityClampToGround(entity: any, Cesium: any): boolean {
     if (!entity || !Cesium?.HeightReference) return false;
     if (entity.position?.isConstant === false || entity.polyline?.positions?.isConstant === false ||
@@ -288,7 +281,7 @@ export function raiseClampedBillboards(dataSource: any, Cesium: any): number {
  *
  * 定序方向（V3.6.19，与 2D 统一；对标 QGIS 图例：文档在前的 Folder 在上）：
  * 文档首 run 拿最高 zIndex，文档末 run 拿最低。线/面同体系编号（PolylineGraphics.zIndex
- * 要求 clampToGround，调用方须先执行 forceDataSourceClampToGround）。
+ * 要求 clampToGround，调用方须先执行 forceEntityClampToGround）。
  *
  * 规则：按文档顺序遍历，统计含 <Polygon> 或 <LineString> 的 Placemark
  *（MultiGeometry 内的也算；纯点 Placemark 不参与地面定序）；

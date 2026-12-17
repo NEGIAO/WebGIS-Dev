@@ -1,7 +1,7 @@
 # Google / GitHub / Hugging Face OAuth 登录部署配置指南
 
 > 📌 适用架构：前端 GitHub Pages（`https://negiao.github.io/WebGIS-Dev`）+ 后端 Hugging Face Space Docker（`https://negiao-webgis.hf.space`）。
-> 本文是生产环境 OAuth 配置的完整操作手册；三层配置模型总览见 [configuration.md](configuration.md)，变量全集见根目录 `.env.example`。
+> 本文是生产环境 OAuth 配置的完整操作手册；三层配置模型总览见 [configuration.md](configuration.md)，变量全集见 [`deploy/.env.example`](../../deploy/.env.example)。
 > 返回 [项目结构总览](project-structure.md) · [根 README](../../README.md)
 
 ---
@@ -47,7 +47,7 @@
 
 4. **Register application** → 页面显示 **Client ID**，记下。
 5. 点击 **Generate a new client secret** → ⚠️ Secret **只完整显示一次**，立即复制保存。
-6. ⚠️ **一个 GitHub OAuth App 只能配一个 callback URL**。本地开发调试请再建一个 App（callback 填 `http://localhost:7860/api/auth/oauth/github/callback`），本地 `.env` 用第二个 App 的 ID/Secret。
+6. ⚠️ **一个 GitHub OAuth App 只能配一个 callback URL**。本地开发调试请再建一个 App（callback 填 `http://localhost:7860/api/auth/oauth/github/callback`），本地用第二个 App 的 ID/Secret（注入方式见第 6 节）。
 7. 权限说明：后端请求 scope 为 `read:user user:email`，用户授权后可读取私有邮箱列表，但**必须存在 verified 邮箱**（优先 primary + verified），否则后端会拒绝自动注册（详见排错表）。
 
 ## 3. Google OAuth Client 申请（逐步）
@@ -147,7 +147,10 @@ openssl rand -base64 48
 
 ## 6. 本地开发环境配置
 
-仓库根目录 `.env`（已被 `.gitignore` 忽略）：
+> ⚠️ 本地 OAuth 凭据属 L3，**不要写入 git 追踪的 `deploy/.env.local`**。推荐用系统环境变量注入（优先级最高，永不被文件覆盖），或用 `BACKEND_ENV_FILE` 指向一个未跟踪的本地文件（该文件整体替代 `deploy/.env.local` 的加载，需同时包含 `APP_ENV=development` 等所需项，并加入 `.gitignore`）：
+
+```ini
+# 示例：shell 中 export，或写入未跟踪文件后 BACKEND_ENV_FILE=<该文件> 启动后端
 
 ```ini
 APP_ENV=development
@@ -184,11 +187,11 @@ HUGGINGFACE_OAUTH_CLIENT_SECRET=本地App的ClientSecret
 
 ## 8. 安全要点
 
-- Client Secret 与 `OAUTH_STATE_SECRET` 只允许存放于 HF Secrets（L3）或本地未提交的 `.env`，**严禁**写入 git、前端 `VITE_*` 变量或 Admin 面板（L2 对绝密项有硬性拦截）。
+- Client Secret 与 `OAUTH_STATE_SECRET` 只允许存放于 HF Secrets（L3）或本地未提交的环境变量 / 未跟踪 env 文件，**严禁**写入 git、前端 `VITE_*` 变量或 Admin 面板（L2 对绝密项有硬性拦截）。
 - state 采用 HMAC-SHA256 签名 + 600s TTL 防 CSRF/重放；ticket 一次性消费 + 120s TTL，明文只经前端 URL 传递一次。
 - 后端不存储第三方 access token，仅用于当次拉取 profile；数据库 `oauth_accounts` 只保存 `(provider, provider_user_id)` 映射与公开资料。
 - 仅 verified email 允许自动注册/绑定，防止未验证邮箱账号接管（HF 例外：其邮箱验证由 HF 平台强制完成，见第 4 节）。
 
 ---
 
-*本指南随 V3.4.6 发布；Hugging Face 章节随 V3.5.22 补充。实施细节与验证记录见 `Docs/LLM_record/26-07-26/2026-07-26-oauth-config-derivation-fix-and-verify.md` 与 `Docs/LLM_record/26-08/2026-08-16/2026-08-16-v3.5.22-consolidated.md`。*
+*本指南随 V3.4.6 发布；Hugging Face 章节随 V3.5.22 补充。实施细节与验证记录见 `Docs/LLM_record/26-07/2026-07-26/2026-07-26-oauth-config-derivation-fix-and-verify.md` 与 `Docs/LLM_record/26-08/2026-08-16/2026-08-16-v3.5.22-consolidated.md`。*

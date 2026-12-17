@@ -125,15 +125,19 @@
 # Frontend dev server
 cd frontend && npm install && npm run dev        # → http://localhost:5173
 
-# Full-stack single container (nginx static + FastAPI, port 7860)
+# Local dual-port dev (api :7860 + web :5173, real HMR)
 docker compose -f deploy/docker-compose.yml up -d --build
-# → http://localhost:7860 (API docs /docs)
+# → frontend http://localhost:5173 · API docs http://localhost:7860/docs
+
+# Production simulation (single container nginx + FastAPI, same as HF)
+docker compose -f deploy/docker-compose.yml --profile prod up -d --build
+# → http://localhost:8080 (API docs /docs)
 
 # Production dual-track: push main → CI deploys static frontend; full-stack image pushed to HF Space
 # Manual equivalent: docker build -t negiao/webgis -f deploy/Dockerfile .
 ```
 
-Backend image: `negiao/webgis_dev:V3.5` / `:latest` (built 2026-08, lags source; run `--build` locally for parity).
+Image: `negiao/webgis:latest` (referenced by compose; run `--build` locally for parity with source).
 
 </details>
 
@@ -166,7 +170,7 @@ See [Configuration guide](Guide/configuration.md) and [Three-tier config archite
 | News feed `cls` (CLS) | Upstream always 504 | Tab is empty; other 21 platforms work |
 | News / tile direct connection | Intermittently unreachable in CN | Main channel is `vpn.negiao.cn` proxy |
 | `frontend/package.json` version | Not maintained | Field is `2.0.0`; real version is README / CHANGELOG |
-| Unit tests | Limited coverage | 6 backend unittest files; 20 frontend Vitest tests passing; gates also include ESLint + SFC compile + `vue-tsc --noEmit` |
+| Unit tests | Limited coverage | 33 backend unittest files (`uv run pytest`, 404 passing); 97 frontend Vitest files / 744 tests passing; gates also include ESLint + `vue-tsc --noEmit` |
 | `engines` field | Not declared | Node version documented only (20 LTS) |
 
 </details>

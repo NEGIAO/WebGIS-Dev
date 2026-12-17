@@ -12,7 +12,6 @@ export async function apiAuthCheckUsername(username: any) {
 }
 
 export interface AuthRegisterPayload {
-    turnstile_token?: string;
     email: string;
     email_code?: string;
     password: string;
@@ -27,7 +26,6 @@ export async function apiAuthRegister(payload: AuthRegisterPayload) {
         password: String(payload.password || ''),
         display_name: String(payload.display_name || '').trim(),
         avatar_index: Number(payload.avatar_index ?? 0),
-        turnstile_token: String(payload.turnstile_token || ''),
     };
     return backendAPI.post('/api/auth/register', data);
 }

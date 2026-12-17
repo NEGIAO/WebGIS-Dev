@@ -5,7 +5,7 @@
  * 本模块所有公开函数遵循统一约定：
  *   - 输入：WGS-84 坐标（OpenLayers toLonLat 产出的标准）
  *   - 输出：WGS-84 坐标
- *   - 内部：调用高德 API 前自动 wgs84ToGcj02，收到结果后自动 gcj02ToWgs84
+ *   - 内部：调用高德 API 前自动 wgs84ToGcj02
  *   - 上层调用方（组件/Composable/Store）无需感知 GCJ-02 的存在
  *
  * 后端代理 (external_proxy.py) 纯透传，不转换；
@@ -14,41 +14,7 @@
  */
 
 import backendAPI from './client';
-import { wgs84ToGcj02, gcj02ToWgs84 } from '@common/data-import/crs/coordTransform';
-
-/**
- * 地理编码 - 地址→坐标（WGS-84）
- *
- * 高德 API 返回 GCJ-02 坐标，本函数自动转换为 WGS-84。
- *
- * @param {string} address - 地址
- * @param {string} city - 城市（可选）
- * @returns {Promise<{geocodes: Array<{location: string, lng: number, lat: number}>, ...}>} WGS-84 坐标
- */
-export async function apiGeocode(address: any, city = '') {
-    const data = await backendAPI.get('/api/proxy/amap/geocode/geo', {
-        params: {
-            address: String(address || '').trim(),
-            city: String(city || '').trim(),
-        },
-    });
-
-    // 高德返回 GCJ-02 坐标，转换为 WGS-84
-    const geocodes = Array.isArray(data?.geocodes) ? data.geocodes : [];
-    for (const geo of geocodes) {
-        if (geo.location && typeof geo.location === 'string') {
-            const parts = geo.location.split(',');
-            const gcjLng = Number.parseFloat(parts[0]);
-            const gcjLat = Number.parseFloat(parts[1]);
-            if (Number.isFinite(gcjLng) && Number.isFinite(gcjLat)) {
-                const [wgsLng, wgsLat] = gcj02ToWgs84(gcjLng, gcjLat);
-                geo.location = `${wgsLng},${wgsLat}`;
-            }
-        }
-    }
-
-    return data;
-}
+import { wgs84ToGcj02 } from '@common/data-import/crs/coordTransform';
 
 /**
  * 反向地理编码 - 坐标→地址
@@ -104,32 +70,6 @@ export async function apiSearchLocations(keywords: any, region = '', service = '
             extensions: 'base',
         },
     });
-}
-
-/**
- * 搜索建议
- * @param {string} keywords - 搜索关键词
- * @param {string} city - 城市（可选）
- * @returns {Promise<Array>}
- */
-export async function apiSearchSuggest(keywords: any, city = '') {
-    return backendAPI.get('/api/proxy/amap/place/text', {
-        params: {
-            keywords: String(keywords || '').trim(),
-            city: String(city || '').trim(),
-            page: 1,
-            offset: 8,
-            extensions: 'base',
-        },
-    });
-}
-
-/**
- * IP 定位（已弃用，请使用 apiLocationIpLocate）
- * @deprecated 使用 apiLocationIpLocate 替代
- */
-export async function apiGetLocationFromIP(ip = '') {
-    return apiLocationIpLocate(ip);
 }
 
 /**

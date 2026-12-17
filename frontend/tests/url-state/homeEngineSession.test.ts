@@ -22,10 +22,14 @@ vi.mock('@common/utils/viewScale', () => ({
     olZoomToCesiumHeight: vi.fn(),
 }));
 vi.mock('@common/url-state/crypto', () => ({ encodeCesiumPoseState: () => 'pose' }));
-vi.mock('@common/url-state/urlQueryReader', () => ({
-    readQueryValue: (key: string, query: any) => query[key],
-    getCurrentQuerySnapshot: (query: any) => ({ ...query }),
-}));
+vi.mock('@common/url-state/urlQueryReader', async (importOriginal) => {
+    const actual = await importOriginal<Record<string, any>>();
+    return {
+        ...actual,
+        readQueryValue: (key: string, query: any) => query[key],
+        getCurrentQuerySnapshot: (query: any) => ({ ...query }),
+    };
+});
 vi.mock('@common/url-state/useBasemapUrlMapping', () => ({
     createBasemapUrlMappingFeature: () => ({
         getLayerIdByIndex: (index: number) => ({ 1: 'imagery', 2: 'streets' } as Record<number, string>)[index],

@@ -180,6 +180,7 @@
                                 :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
                                 :placeholder="mode === 'login' ? t('auth.passwordPlaceholderLogin') : t('auth.passwordPlaceholderRegister')
                                     "
+                                :aria-invalid="mode === 'register' && passwordRuleInvalid"
                                 required
                             />
                         </div>
@@ -196,6 +197,14 @@
                         >
                             <ShieldCheck :size="13" />
                             {{ t('auth.passwordRuleNote') }}
+                        </div>
+                        <div
+                            v-if="mode === 'register' && passwordRuleInvalid"
+                            class="hint field-error"
+                            role="alert"
+                        >
+                            <AlertCircle :size="13" />
+                            {{ t('auth.passwordRuleError') }}
                         </div>
                         <div
                             v-if="mode === 'login' && devAdminHint"
@@ -222,8 +231,17 @@
                                 type="password"
                                 autocomplete="new-password"
                                 :placeholder="t('auth.confirmPasswordPlaceholder')"
+                                :aria-invalid="confirmPasswordInvalid"
                                 required
                             />
+                        </div>
+                        <div
+                            v-if="confirmPasswordInvalid"
+                            class="hint field-error"
+                            role="alert"
+                        >
+                            <AlertCircle :size="13" />
+                            {{ t('auth.passwordMismatch') }}
                         </div>
                     </div>
 
@@ -244,8 +262,17 @@
                                 type="email"
                                 autocomplete="email"
                                 :placeholder="t('auth.emailPlaceholder')"
+                                :aria-invalid="emailInvalid"
                                 required
                             />
+                        </div>
+                        <div
+                            v-if="emailInvalid"
+                            class="hint field-error"
+                            role="alert"
+                        >
+                            <AlertCircle :size="13" />
+                            {{ t('auth.invalidEmail') }}
                         </div>
                         <div
                             v-if="emailCheckMessage"
@@ -270,6 +297,13 @@
                         class="form-group"
                     >
                         <label for="emailCode">{{ t('auth.emailCode') }}</label>
+                        <TurnstileWidget
+                            v-if="!emailVerified"
+                            ref="registerTurnstileWidgetRef"
+                            action="send_code"
+                            auto
+                            @update:ready="handleRegisterTurnstileReady"
+                        />
                         <div class="email-code-row">
                             <div class="input-group email-code-input">
                                 <ShieldCheck
@@ -292,7 +326,7 @@
                                 v-if="!emailVerified"
                                 type="button"
                                 class="send-code-btn"
-                                :disabled="isSendingCode || codeCountdown > 0"
+                                :disabled="isSendingCode || codeCountdown > 0 || !canSendRegisterCode"
                                 @click="handleSendCode"
                             >
                                 <Loader2
@@ -471,6 +505,12 @@
 
                     <div class="form-group">
                         <label for="bindCode">{{ t('auth.emailCode') }}</label>
+                        <TurnstileWidget
+                            ref="bindTurnstileWidgetRef"
+                            action="send_code"
+                            auto
+                            @update:ready="handleBindTurnstileReady"
+                        />
                         <div class="email-code-row">
                             <div class="input-group email-code-input">
                                 <ShieldCheck
@@ -491,7 +531,7 @@
                             <button
                                 type="button"
                                 class="send-code-btn"
-                                :disabled="isBindingCodeSending || bindCodeCountdown > 0"
+                                :disabled="isBindingCodeSending || bindCodeCountdown > 0 || !bindTurnstileReady"
                                 @click="handleBindSendCode"
                             >
                                 <Loader2
@@ -567,8 +607,6 @@
                         </button>
                     </div>
 
-                    <TurnstileWidget ref="resetTurnstileWidgetRef" />
-
                     <!-- Step 1: 输入邮箱 -->
                     <div
                         v-if="resetStep === 1"
@@ -587,10 +625,16 @@
                                 :placeholder="t('auth.resetEmailPlaceholder')"
                             />
                         </div>
+                        <TurnstileWidget
+                            ref="resetTurnstileWidgetRef"
+                            action="send_code"
+                            auto
+                            @update:ready="handleResetTurnstileReady"
+                        />
                         <button
                             type="button"
                             class="btn reset-btn"
-                            :disabled="isResetSubmitting"
+                            :disabled="isResetSubmitting || !resetTurnstileReady"
                             @click="handleResetSendCode"
                         >
                             <Loader2
@@ -639,7 +683,16 @@
                                 type="password"
                                 autocomplete="new-password"
                                 :placeholder="t('auth.resetNewPasswordPlaceholder')"
+                                :aria-invalid="resetPasswordInvalid"
                             />
+                        </div>
+                        <div
+                            v-if="resetPasswordInvalid"
+                            class="hint field-error"
+                            role="alert"
+                        >
+                            <AlertCircle :size="13" />
+                            {{ t('auth.passwordRuleError') }}
                         </div>
                         <div class="input-group">
                             <CheckCircle2
@@ -651,7 +704,16 @@
                                 type="password"
                                 autocomplete="new-password"
                                 :placeholder="t('auth.resetConfirmPasswordPlaceholder')"
+                                :aria-invalid="resetConfirmInvalid"
                             />
+                        </div>
+                        <div
+                            v-if="resetConfirmInvalid"
+                            class="hint field-error"
+                            role="alert"
+                        >
+                            <AlertCircle :size="13" />
+                            {{ t('auth.passwordMismatch') }}
                         </div>
                         <button
                             type="button"
@@ -670,10 +732,18 @@
                             />
                             {{ isResetSubmitting ? t('auth.submitting') : t('auth.resetPasswordAction') }}
                         </button>
+                        <TurnstileWidget
+                            v-if="resetCodeSent && resetCodeCountdown <= 0"
+                            ref="resetTurnstileWidgetRef"
+                            action="send_code"
+                            auto
+                            @update:ready="handleResetTurnstileReady"
+                        />
                         <button
                             v-if="resetCodeSent && resetCodeCountdown <= 0"
                             type="button"
                             class="resend-btn"
+                            :disabled="isResetSubmitting || !resetTurnstileReady"
                             @click="handleResetSendCode"
                         >
                             {{ t('auth.resendCode') }}
@@ -688,7 +758,6 @@
                 </div>
             </div>
 
-            <TurnstileWidget v-if="!showResetPanel" ref="turnstileWidgetRef" />
             <div class="form-footer">
                 {{ t('auth.agreeToTerms') }} <router-link to="/terms">{{ t('auth.termsOfService') }}</router-link> {{ t('auth.and') }} <router-link to="/privacy">{{ t('auth.privacyPolicy') }}</router-link>
             </div>
@@ -1175,6 +1244,10 @@ input:disabled {
     flex-shrink: 0;
 }
 
+.hint.field-error {
+    color: var(--danger-dark);
+}
+
 /* 本地开发管理员提示：仅 dev 构建出现，用品牌色与普通 hint 区分 */
 .dev-admin-hint {
     color: var(--brand-primary-dark);
@@ -1606,9 +1679,14 @@ input:disabled {
     transition: border-color 0.2s ease, color 0.2s ease;
 }
 
-.resend-btn:hover {
+.resend-btn:hover:not(:disabled) {
     border-color: var(--brand-primary);
     color: var(--brand-primary);
+}
+
+.resend-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .countdown-text {

@@ -318,7 +318,6 @@ export class Instance {
         let drawLayerInstance: any = null;
         const busRouteManagedLayerIdRef = ref<string | null>(null);
         const rightDragZoomControllerRef = shallowRef<any>(null);
-        const queryRasterValueAtCoordinateRef = ref<any>(null);
 
         // 延迟解析桥梁，解决相互引用
         let bootstrapApi: ReturnType<typeof useMapBootstrap> | null = null;
@@ -537,7 +536,6 @@ export class Instance {
             emit,
             getDrawInteraction: drawingActions.getDrawInteraction,
             getSketchFeature: drawingActions.getSketchFeature,
-            queryRasterValueAtCoordinateRef,
             rightDragZoomControllerRef,
             isAttributeQueryEnabledRef: isAttributeQueryEnabled,
             tooltipRef: drawingActions.tooltipRef,
@@ -574,8 +572,6 @@ export class Instance {
         syncAttributeTableMapExtentImpl = uiHandlers.syncAttributeTableMapExtent;
 
         removeManagedLayerById = layerAndRoute.userLayerFacade.removeUserLayer;
-        queryRasterValueAtCoordinateRef.value =
-            layerAndRoute.userLayerFacade.queryRasterValueAtCoordinate;
 
         containerActions = createMapContainerActions({
             mapInstanceRef: this.mapInstance,

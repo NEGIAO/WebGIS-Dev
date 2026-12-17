@@ -6,6 +6,25 @@
 
 ## 版本记录
 
+### V3.7.39 (2026-12-17) — 历史遗留清理 + Turnstile 入口收敛/发码内嵌门禁 + HF 版本号修复 + 在线僵尸检测与验证可靠性（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：按用户本次明确指令，HEAD（V3.7.38）之后暂存区的整批改动（原过程编号 V3.7.39 历史遗留清理、V3.7.40 Turnstile/在线僵尸检测/HF 版本号与内嵌门禁、V3.7.41 僵尸验证可靠性修复）统一归并为唯一正式版本 **V3.7.39**。各过程日志保留原文件名作追溯，正式版本号一律以根 README 为准；暂存区 Code Review 与版本归并见 [V3.7.39 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-17/2026-12-17-v3739-staged-review-and-consolidation.md)，后续修复过程见 [HF 版本号修复与 Turnstile 内嵌门禁](../LLM_record/26-12/2026-12-17/2026-12-17-v3740-hf-version-and-turnstile-inline.md) 与 [僵尸验证成功率修复](../LLM_record/26-12/2026-12-17/2026-12-17-v3741-presence-verify-reliability.md)。
+
+**历史遗留清理（原过程 V3.7.39）**：
+
+- **体积云测试断言对齐**：`cloudQualityPresets.ts` 的 `smooth.layer0Coverage` / `balanced.layer1Coverage` 为 `0.20`（用户主动优化的观感参数），`cloudRenderBudget.test.ts` 仍断言 V3.7.35 的 `0.28` 导致 HEAD 固定 1 项失败；保留预设值不变，将断言改为 `0.2` 并加注释说明勿改回。
+- **贴地模块导出收敛**：删除 `loaders/utils.ts` 中只剩测试引用的死导出 `forceDataSourceClampToGround`（策略实际调用 `forceEntityClampToGround`），`renderingRegressions.test.ts` 改为逐 Entity 断言 `forceEntityClampToGround`；`isTerrainEnabled` 函数体移入 `terrainReadiness.ts` 并改为模块内非导出，`terrainClampService.ts` 改经 `isTerrainReady(viewer, Cesium)` 判定，对外语义不变。
+- **底图目录 i18n**：`zh-CN/ui.ts` 与 `en-US/ui.ts` 新增 `basemapCatalog` 命名空间（搜索占位、清空、无匹配、代理标记提示、仅二维、输入 URL、官方影像服务、自定义 URL 占位、WMS/WMTS 图层、枚举中、分类与坐标系标签），`CesiumToolPanel.vue`、`LayerControlPanel.{vue,ts}`、`useBasemapCatalogUi.ts` 全部改走 `t()`，中英文案同步。
+- **死代码与重复实现清理**：删除无引用前端文件 `dataImport/importUtils.ts`、`cesium/composables/index.ts`、`planar-route/utils/map.ts`、`workers/shpWorker.ts`、`providers/terrain/util.ts`、`api/backend/routing.ts`、`api/backend/weather.ts`；删除死导出/死函数 `CESIUM_CSS_URL`、`decodeActionGroupsFromWaypoint` 别名、`applyEntityListOpacity`/`createStyleDocument`/`applyCesiumEntityPresentation`/`invalidateVectorColorSnapshots` 在 `dataSourceDisplay.ts` 的未用导入与 `VectorStylePatch`/`applyVectorDataSourceStyle`/`setVectorLabelVisible`、`geoTiffUtils.readGdalNoData` 转发导出、`httpStatusMap` 的 `classifyHttpStatus`/`isClientError`/`isServerError`/`isRetryable`、`useRouteCalc` 的 `calculateRouteDuration`/`formatRouteDuration`、`api/backend/location.ts` 的 `apiGeocode`/`apiSearchSuggest`/`apiGetLocationFromIP`、`api/backend/admin.ts` 6 个未用访问事件包装、`useCesiumLayers` 的 `backendBaseUrl` 兼容参数、OL 侧已废弃的 `queryRasterValueAtCoordinateRef`；后端删除 `coord_transform` 的 BD-09 互转 4 函数、`realtime_stats` 的 `HEARTBEAT_INTERVAL_SECONDS` 与 `consume_stream_ticket` 兼容包装、`time_utils.get_local_now_str`（新增统一 `iso_now()` 北京时区时间戳，`admin.py` / `api_keys_management.py` / `api_management.py` / `agent_chat/db.py` 四处本地 `_iso_now` 收敛到它）、`georef/metadata.metadata_to_dict`、`download_task.list_tasks_before`、`agent_chat/db._delete_system_config_keys_sync`、`auth/constants` 的 `ADMIN_PASSWORD_ENV_NAME`/`get_oauth_backend_base_url`/`_validate_register_payload`/`_normalize_binary_flag`、`spatial/utils` 的 `reproject_geom`/`reproject_geoms_to_4326`、`oauth.serialize_oauth_user_payload`、`monitor._running_in_container`、`statistics` 4 个坐标混淆常量、`guest_token._MAX_TOKEN_AGE_SECONDS`。重复实现收敛：`parseFiniteNumber`/`formatZParam` 唯一真源在 `common/url-state/urlQueryReader.ts`（`useHomeEngineSwitch` / `useCesiumUrlTracking` / `useMapStateHelpers` 改导入）；`stripTrailingSlash`/`withTrailingSlash` 唯一真源在 `config/publicRuntime.ts`（Cesium/OL 远端适配器与云 `assetConfig` 改导入）。
+- **配置键注销与门禁**：删除代码零引用的 `WEBGIS_ASSUME_IN_CONTAINER`、`VITE_TIANDITU_SEARCH_DEFAULT_BOUND`（`deploy/.env.example`、`deploy/.env`、`backend/config/catalog.py` 同步移除，catalog 174 → 172 key）；`vite.config.ts` 在 Vitest 运行时跳过 `generateShareDataManifest()` / `bundleShaders()`，避免测试改写已跟踪产物；`check-basemap-catalog.mjs` 的 `MIN_PRESET_COUNT` 174 → 292；UI 约定基线收紧 714 → 712；结构树文档同步删除文件与注释（`frontend-structure.md` 907/907）。
+- **文档链接与台账治理**：`frontend/README.md` 环境变量段改为说明 Vite 禁用默认加载、生产构建读 `deploy/.env`、开发读 `deploy/.env.local`（键清单只指向 `deploy/.env.example` + `Docs/Guide/configuration.md`），修复「架构文档」断链为根 README「按意图导航」；`Docs/Guide/CHANGELOG.md` 修复 45 条历史相对链接（仅改前缀/扩展名，4 条目标日志不存在的保留原样）；`Docs/TODO/archive/` 3 份方案修复 5 条相对链接；`Docs/TODO/bugfix-optimization-plan.md` 核对收口已解决的过期条目并新增 2026-12-17 清理登记。
+
+**Turnstile 入口收敛、发码内嵌门禁与 HF 版本号修复（原过程 V3.7.40/V3.7.41）**：按用户明确要求，人机校验只保留发送验证码（`send_code`）与后端僵尸标签页验证（`presence_verify`）两类入口——后端 `login_user` 不再调用 `verify_turnstile`、`LoginRequest` 移除 `turnstile_token`，前端 `handleLogin` 不再请求 `login` 令牌，`TurnstileAction` 收敛为 `'send_code' | 'presence_verify'`；注册提交不再申请/校验 `register` 令牌（`RegisterRequest` 无 `turnstile_token`，`register_user` 不调用 `verify_turnstile`）。`TurnstileWidget` 移除 `Teleport to body` 全屏模态/overlay 与关闭按钮，改为始终内嵌；`useTurnstile.ts` 新增 `createTurnstileGate` 持久门禁控制器（挂载渲染并持有令牌、`update:ready` 状态、`takeToken` 消费后自动重建、过期/错误/超时清空令牌、`reset` 重试、off/log/enforce 兼容）。`RegisterView` 在注册发码、旧账号绑邮发码、密码重置 step1 发码与 step2 重发按钮上方分别内嵌 `auto` 门禁 widget，按钮 `:disabled` 增加挑战未通过条件（注册 `canSendRegisterCode` 纳入 `registerTurnstileReady`），未通过无法点击；同时增加密码规则/两次密码一致/邮箱格式实时校验与重置弹层实时提示。僵尸验证弹层继续懒触发 `presence_verify` 并内嵌展示；弹层挂载即预热 `/api/config/public` 与 Turnstile 官方脚本（不渲染挑战），提交期间冻结倒计时且不触发过期关闭。新增中英文 `auth.turnstileRetry` 文案与 `.resend-btn:disabled` 样式；`deploy/.env` 补齐 `TURNSTILE_*` L1 键位。HF 部署归档修复：`.github/workflows/deploy.yml` 的 `sync-to-huggingface` 归档补齐根 `README.md`，组装 Space 时把 HF 要求的 YAML frontmatter 追加在仓库 README 正文之前写入 `hf_deploy/README.md`（此前只写 frontmatter 且 `git archive` 未包含 README，导致容器内 `/README.md` 无「当前版本 Vx.y.z」，后端 `_read_app_version()` 与前端 Vite 版本注入均回退 `V0.0.0`）；`deploy/Dockerfile` 既有 `COPY README.md` 与 `.dockerignore` 白名单无需改动。线上已知风险：HF Space 访问 `challenges.cloudflare.com/turnstile/v0/siteverify` 出现 `ConnectTimeout`（约 8s），当前 `TURNSTILE_FAIL_CLOSED=false` 时 fail-open 放行；该风险已登记 TODO，待出网链路排查后再决定是否开启 fail-closed。
+
+**在线僵尸用户检测与验证可靠性（原过程 V3.7.40/V3.7.41）**：`OnlineUserTracker` 新增 `_api_activity`（记录标签页最近业务 API 活跃）、挑战状态与僵尸抑制集合；`mark_authenticated_activity` 始终记录活跃（不因 SSE 连接提前返回）并取消该标签页待验证挑战，`mark_heartbeat` 只续期在线心跳且被抑制的僵尸标签页不得重新计入在线；`/api/auth/me`、`/api/statistics/center`、`/api/announcement/current` 与下载任务状态轮询改用只读依赖（`touch_presence=False`，新增 `require_login_readonly`），避免自动轮询抵消空闲判定。扫描协程每 5s 检查活跃标签页：`now - max(last_api, beat.created_at) >= PRESENCE_IDLE_CHALLENGE_SECONDS(300)` 时生成 `challenge_id` 并经 SSE `presence_verify` 定向下发，SSE 不可用时由下一次 `presence/ping` 响应 `verification` 字段下发（首次下发启动 `PRESENCE_CHALLENGE_TIMEOUT_SECONDS(30)` 倒计时）。新增 `POST /api/statistics/presence/verify`（`challenge_id` + `turnstile_token`，`verify_turnstile(action="presence_verify")`，成功后清除挑战并重置 `last_api`）。验证可靠性修复：后端新增 `begin_challenge_verification` / `cancel_challenge_verification`，`/statistics/presence/verify` 在调用 Siteverify 前置 `verifying=true`，`expire_challenges` 跳过验证中挑战，`complete_challenge` 按提交时刻 `submitted_at` 判定按时响应（Siteverify 约 8s 超时后返回仍可成功），失败/异常/取消释放 `verifying`；前端弹层提交期间冻结倒计时且不误触发过期关闭，Turnstile 令牌返回后按真实剩余时间校验。超时未响应判定僵尸：踢除该标签页 SSE/心跳并抑制后续 ping；若同 `session_sig` 无其他近期活跃标签页，调用 `session.revoke_sessions_by_signature_sync` 将对应 `sessions.expires_at` 更新为当前时间使 token 立即失效（多标签共享 token 仅撤销僵尸标签页）；`presence/ping`/`verify` 对携带失效登录或游客 token 的请求返回 401 `SESSION_EXPIRED`，前端既有拦截器清理会话并跳 `/register`。前端 `useRealtimeStats` 监听 SSE/`ping` 挑战并暴露 `submitPresenceVerification`（ping 缺省挑战时仅在请求晚于本地收到挑战时清理弹层，避免在途响应竞态），`HomeView` 挂载 `PresenceVerificationModal`（30s 倒计时 + 显式「点击完成验证」按钮，不自动提交，点击后唤起 Turnstile `presence_verify`）；新增 `PRESENCE_IDLE_CHALLENGE_SECONDS` / `PRESENCE_CHALLENGE_TIMEOUT_SECONDS` L1 配置键（`.env.example`、`deploy/.env`、`catalog.py`）；后端 `test_online_presence.py` 新增 10 项僵尸挑战/多标签安全/令牌回收/失效 401/验证端点/业务活动取消挑战/慢 Siteverify 与超时提交回归，`test_realtime_stats.py` 新增只读登录依赖回归，`test_turnstile.py` 更新为 18 项（含登录不请求 Turnstile 回归），前端 `turnstile.test.ts` 更新为 14 项（含 5 项内嵌门禁生命周期测试）。
+
+实施记录：[2026-12-17 遗留问题清理](../LLM_record/26-12/2026-12-17/2026-12-17-legacy-issue-cleanup.md) · [2026-12-17 Turnstile 注册链路修复与在线僵尸用户检测](../LLM_record/26-12/2026-12-17/2026-12-17-turnstile-registration-and-zombie-presence.md) · [2026-12-17 暂存区审查与版本归并](../LLM_record/26-12/2026-12-17/2026-12-17-v3739-staged-review-and-consolidation.md) · [2026-12-17 HF 版本号修复与 Turnstile 内嵌门禁](../LLM_record/26-12/2026-12-17/2026-12-17-v3740-hf-version-and-turnstile-inline.md) · [2026-12-17 僵尸验证成功率修复](../LLM_record/26-12/2026-12-17/2026-12-17-v3741-presence-verify-reliability.md)
+
 ### V3.7.38 (2026-12-16) — Wayback 语义与瓦片网格查询、Georef 2D/3D 坐标回注、校园 LOD2.5 建模脚本、高德全要素提取与暂存区审查（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：按用户本次明确指令，HEAD（V3.7.37）之后的整批暂存改动（过程编号 V3.7.38「Wayback 语义 + Georef 2D/3D」、V3.7.39「校园 LOD2.5 脚本」、V3.7.40「高德全要素提取」仅作追溯）统一归并为唯一正式版本 **V3.7.38**。过程日志保留原文件名与正文作追溯，正式版本号一律以根 README 为准；三轮审查、缺陷修复与整合见 [V3.7.38 首次审查与归并日志](../LLM_record/26-12/2026-12-15/2026-12-15-v3738-staged-review-and-consolidation.md)、[V3.7.38 终审与版本归并日志](../LLM_record/26-12/2026-12-16/2026-12-16-v3738-final-review-and-consolidation.md) 与 [V3.7.38 提交前复审日志（第三轮）](../LLM_record/26-12/2026-12-16/2026-12-16-v3738-staged-review-round3.md)。
@@ -1660,7 +1679,7 @@ Agent 缺少地名解析与罗盘控制能力；3D 坐标/AOI 导入与 solo_lay
 
 > **文案同步**：`locales/zh-CN.ts` / `en-US.ts` 的「复制坐标失败」提示改为指向「导出数据 → CSV」——旧提示引用的「导出坐标」已不是菜单项名。
 
-> 导出实现、命令 key、文件名与内容均未改动——子项沿用改造前的 `export-csv/txt/geojson/kml` 与 `batch-export-*`，仅入口层级变化。详见[日志](LLM_record/26-11/2026-11-13/2026-11-13-toc-export-submenu.md)。
+> 导出实现、命令 key、文件名与内容均未改动——子项沿用改造前的 `export-csv/txt/geojson/kml` 与 `batch-export-*`，仅入口层级变化。详见[日志](../LLM_record/26-11/2026-11-13/2026-11-13-toc-export-submenu.md)。
 
 #### ⑨ 暂存区 JS→TS 与超长文件拆分（本批统一整理）
 
@@ -1674,7 +1693,7 @@ Agent 缺少地名解析与罗盘控制能力；3D 坐标/AOI 导入与 solo_lay
 | 拆分（原 1772 行） | `ol/data-import/raster/{rasterSamplers,rasterLayerFactory,nonGeorefTiffLayer}.ts`、`ol/data-import/vector/{kmlTextHelpers,vectorImportPipeline}.ts` + `useLayerDataImport.ts` | 栅格采样/图层构造/TIFF 兜底/KML 预处理/矢量管线分离；`activeOverrideCrs`、`importInFlight` 仍由主入口独占 |
 | 拆分（原 2396/2179 行） | `locales/zh-CN.ts` + `locales/zh-CN/*.ts`（8 片）、`locales/en-US.ts` + `locales/en-US/*.ts`（8 片） | 按命名空间分片，入口仅做合并；AST 切分，键路径零改动 |
 
-**等价性**：新旧语言包经 esbuild 打包后逐键比对——键集合、值、层级一致（仅键顺序变化）；拆分类模块用 `tsc --noEmit` 捕获漏注入的闭包变量，生产构建通过。详见[日志](LLM_record/26-11/2026-11-13/2026-11-13-js-ts-refactor-and-500line-split.md)。
+**等价性**：新旧语言包经 esbuild 打包后逐键比对——键集合、值、层级一致（仅键顺序变化）；拆分类模块用 `tsc --noEmit` 捕获漏注入的闭包变量，生产构建通过。详见[日志](../LLM_record/26-11/2026-11-13/2026-11-13-js-ts-refactor-and-500line-split.md)。
 
 #### ⑩ 全项目超长逻辑库按职责拆分（>600 行）
 
@@ -3319,7 +3338,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
   - **罗盘面板**：自绘拨动开关、模式分段控件、滑杆渐变填充 + m/km 智能格式化、颜色卡与状态 chip 圆点。
   - **地图浮层**：[LayerControlPanel](../../frontend/src/domains/ol/layer/components/LayerControlPanel.vue) 深绿容器→浅色玻璃拟态并恢复紧凑两行布局，全部文字字符图标化，图层显隐改眼睛开关，Cesium overlay 改 mini switch；[MapControlsBar](../../frontend/src/domains/ol/components/MapControlsBar.vue) 同步浅色换肤，内联 SVG→Copy/ChevronRight/House，主页按钮升级渐变实底圆钮（涟漪保留）；LocationSearch 图标 Search→Crosshair 并去除硬编码色。
   - **设计令牌**：`--brand-gradient` 绿主题调亮为同色系 `#5ec773→#35a44f`（蓝主题 `#64b5f6→#1e88e5`），全仓 12 处引用一次性受益。
-  - **路线漫游新模块**：新增 [RouteFly](../../frontend/src/domains/cesium/modules/route-fly/firstPersonFlyController.js)——手绘贴地线路（预览直连防掉帧、定稿 clampToGround 真贴地）加入统一图层管理，相机沿线路第一/第三人称漫游（表面三级采样 + CZML 累积距离时间轴 + lookAt 跟随），经 lil-gui 声明式控件接入 CesiumToolPanel 卡片体系，与人物漫游时钟互斥；支持路线 JSON/KML/KMZ 三格式导入导出；方案文档获批后实施。
+  - **路线漫游新模块**：新增 [RouteFly](../../frontend/src/domains/cesium/modules/route-fly/firstPersonFlyController.ts)——手绘贴地线路（预览直连防掉帧、定稿 clampToGround 真贴地）加入统一图层管理，相机沿线路第一/第三人称漫游（表面三级采样 + CZML 累积距离时间轴 + lookAt 跟随），经 lil-gui 声明式控件接入 CesiumToolPanel 卡片体系，与人物漫游时钟互斥；支持路线 JSON/KML/KMZ 三格式导入导出；方案文档获批后实施。
 - **暂存区附带审查**（非本会话产物）：① 后端 Docker 瘦身三件套（移除 libgdal-dev/libgeos-dev/libgl1、supabase 依赖、.dockerignore 加 data/），已验证 backend 无任何 `import supabase`；② 体积云/shader 全链路——bundle-shaders.mjs 再生脚本逻辑健全，vite 求值期自动再生 + CI 门禁接线正确，**实跑 `shaders:check` 通过（5 个 shader 三副本零漂移）**，AtmospherePostProcess 曝光分支修复与 frag 地形感知分类均与文档一致。⚠️ 镜像构建与 GLSL 渲染观感待实机验证。
 - **验证**：`npm run lint` 全绿；`CheckStructureTree.py` ✅ 457=457；vue-tsc 抽查无新增报错。实机待回归：图层树显隐/菜单、公交驾车全流程、天气/罗盘/底图控制条交互、后端瘦身镜像 build+启动。
 - 维护日志：[2026-08-23-ui-unify-code-review](../LLM_record/26-08/2026-08-23/2026-08-23-ui-unify-code-review.md)。
@@ -3341,7 +3360,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 
 - **问题**：V3.5.28 遗留风险——bundle 再生仍靠手动执行 `node frontend/scripts/bundle-shaders.mjs`，改 `Shaders/` 源文件后忘跑脚本会复现同类漂移（且 public fetch 回退镜像也需手动同步，同属机制缺口）。
 - **修复**（三道防线，全部围绕「让忘跑不可能」）：
-  - **自动再生**：[bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs) 重构为可导出模块 `bundleShaders()`，挂载 [vite.config.js](../../frontend/vite.config.js) 配置求值期（照 `generateShareDataManifest` 先例）——`dev` / `build` / `build:*` 启动即自动同步，产物确定性无 git 噪声；
+  - **自动再生**：[bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs) 重构为可导出模块 `bundleShaders()`，挂载 [vite.config.js](../../frontend/vite.config.ts) 配置求值期（照 `generateShareDataManifest` 先例）——`dev` / `build` / `build:*` 启动即自动同步，产物确定性无 git 噪声；
   - **脚本增强**：新增 `--check` 校验模式（只读比对 bundle + 镜像与真源，漂移列明细并 exit 1）；写模式下顺带同步 `public/cloud-atmosphere/shaders/` 镜像并清理真源已删除的陈旧副本；比对前统一 CRLF→LF，免受 checkout 行尾转换干扰；
   - **门禁拦截**：`package.json` 新增 `shaders` / `shaders:check` 脚本；[deploy.yml](../../.github/workflows/deploy.yml) 在 Install 依赖之后、Build 之前插入 `npm run shaders:check` 步骤，把已提交的漂移拦截在部署前。
 - **验证**：`--check` 通过；人为污染 bundle 与镜像后 `--check` 正确 exit 1 并列出两处漂移；重跑再生精确还原；`vite build` 通过且构建期自动再生幂等（git 无额外 diff）；dist 内 aerial frag 已含 Fix A/B/C 修复态。
@@ -3366,7 +3385,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **源工程迁入**：独立工程 `planar-wayline`（面状航线规划：测区绘制 / 弓字形航线 / 五向倾斜 / AGL 仿地 / DJI WPMZ-KMZ 导入导出）全量复制至 `frontend/src/domains/cesium/modules/planar-route/`，Cesium 导入适配为 CDN shim 默认 Proxy（15 文件 `import * as Cesium` → `import Cesium from 'cesium'`；`cesium.d.ts` 补默认导出）。
 - **接入形态收敛**：初版「全屏浮层 + Element Plus 整页搬运」按用户指示重做为 toolPanel 原生范式——新增 `toolModules/PlanarRouteModule.js`（lil-gui 声明式控件：采集方式/高度模式/航高/速度/云台俯仰角/主航线角度/重叠率/拍照触发/航线名/五向切换 + 4 动作按钮），新增无头运行时 `planarRouteController.ts`（≈900 行：起飞点拾取专用 handler、测区绘制/顶点拖拽/右键删除自管理 DOM、规划编排、KMZ 导入导出、destroy 全量清理，`emitState()` 快照回流驱动卡片）；Element Plus / gsap 依赖整体移除（消息走 `useMessage`、确认弹窗 `window.confirm`、文件选择动态 input、保存命名面板 text 控件），vendor-element-plus chunk（gzip 252KB）消失。
 - **共享宿主 Viewer**：复用唯一 Viewer 实例，不建第二个 WebGL 上下文；起飞点拾取用模块自有 `ScreenSpaceEventHandler` 隔离宿主左键逻辑。
-- 方案文档：[TODO/2026-08-20-planar-route-migration-proposal.md](../TODO/2026-08-20-planar-route-migration-proposal.md)，维护日志：[2026-08-20 迁移](../LLM_record/26-08/2026-08-20/2026-08-20-migrate-planar-route.md)、[2026-08-22 面板集成](../LLM_record/26-08/2026-08-22/2026-08-22-planar-route-panel-integration.md)，架构说明：[Architecture/cesium-planar-route.md](Architecture/cesium-planar-route.md)。
+- 方案文档：[TODO/2026-08-20-planar-route-migration-proposal.md](../TODO/2026-08-20-planar-route-migration-proposal.md)，维护日志：[2026-08-20 迁移](../LLM_record/26-08/2026-08-20/2026-08-20-migrate-planar-route.md)、[2026-08-22 面板集成](../LLM_record/26-08/2026-08-22/2026-08-22-planar-route-panel-integration.md)，架构说明：[Architecture/cesium-planar-route.md](../Architecture/cesium-planar-route.md)。
 
 #### 二、启动期 Cesium 求值崩溃修复
 
@@ -3424,7 +3443,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **危险兜底移除**：GLTF 数据导入采样失败不再「关闭全局地形」。
 - **glTF/模型 Entity 化**：数据导入与模型管理器两条模型路径统一改用 Entity ModelGraphics + `heightReference`（语义高度 > 0 → RELATIVE_TO_GROUND 保留离地意图，否则 CLAMP_TO_GROUND 贴合地表），姿态统一 ENU 四元数；重定位/移除/清空/flyTo/透明度五条链路同步适配 Entity 句柄；非均匀缩放 {x,y,z} 退化等比并告警。方案文档中「维持采样抬升 + Entity 化立项 TODO」的中期裁决被第四轮迭代取代，以本条为准。
 - **采样网关收敛**：新建 `terrain/terrainSampling.js` 合并三套并存实现（availability 首选 mostDetailed，层级阶梯仅作未知 provider 兜底），移除 `_bottomLevel` 私有字段依赖；`terrainClampService.js` 收敛为 CZML 实体贴地唯一入口（原 loaders/clampToGround.js 删除）。
-- 方案文档：[Architecture/decisions/2026-08-22-clamp-to-ground-strategy.md](Architecture/decisions/2026-08-22-clamp-to-ground-strategy.md)，详见[维护日志](../LLM_record/26-08/2026-08-22/2026-08-22-clamp-to-ground-strategy.md)。
+- 方案文档：[Architecture/decisions/2026-08-22-clamp-to-ground-strategy.md](../Architecture/decisions/2026-08-22-clamp-to-ground-strategy.md)，详见[维护日志](../LLM_record/26-08/2026-08-22/2026-08-22-clamp-to-ground-strategy.md)。
 
 #### 四、暂存区终审修复（本次合并会话）
 
@@ -3518,7 +3537,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
   - Cesium boot 失败重试：`maxRetryCount` 纳入 `ovitalTdtkeys` 长度；底图栈含奥维图层且底图加载失败时
     依次轮换天地图 → 奥维 → Cesium Ion token；
   - MapContainer 两处引用同步改名。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-20/2026-08-20-ovital-tdtkey-failover.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-20/2026-08-20-ovital-tdtkey-failover.md)。
 
 #### 二、奥维 tdtkey L2 密钥池化（原 V3.5.30）
 
@@ -3538,7 +3557,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
   - 管理员面板：天地图密钥卡片之后新增「奥维 TDT Key」卡片（含备用池、状态、删除），保存后自动
     清缓存、全站生效；
   - i18n zh-CN/en-US 文案 + `.env.example` [L2] 段登记说明。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-20/2026-08-20-ovital-tdtkey-l2.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-20/2026-08-20-ovital-tdtkey-l2.md)。
 
 #### 三、导入数据统一贴地（借鉴 drawPolygon 贴地方案，原 V3.5.29）
 
@@ -3556,7 +3575,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
     时间动态实体（CZML 采样轨迹）自动跳过；
   - KML/KMZ/CZML/GeoJSON/SHP 五个加载器统一接入；
   - `useCesiumDataImport` 地形切换监听扩展：开启/切换地形后矢量数据源自动补贴地。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-20/2026-08-20-unify-data-clamp-to-ground.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-20/2026-08-20-unify-data-clamp-to-ground.md)。
 
 #### 四、修复 KMZ/KML 标注不显示 + 数据层标注层级上移（原 V3.5.28）
 
@@ -3570,7 +3589,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **标注层级**（`zIndexBands.js`）：`Z_BAND.LABEL 800 → 100`（标注瓦片带 100~149，
   底图之上、数据之下；底图带收敛 0~99，卷帘对比带 150~199 不变）——数据层标注文字
   不再被标注瓦片遮挡。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-19/2026-08-19-fix-kmz-label-render-and-zindex.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-19/2026-08-19-fix-kmz-label-render-and-zindex.md)。
 
 #### 五、修复 TOC 标注开关失效（图层名误判闸门移除，原 V3.5.27）
 
@@ -3581,7 +3600,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
   图层名校验与不再使用的 import。
 - **连带**：`useLayerOperations.ts` 标注方法名 `toggleLayerLabelVisibility` →
   `setUserLayerLabelVisibility`（对齐 MapContainer 暴露面，消除潜在静默失效）。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-19/2026-08-19-fix-toc-label-toggle.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-19/2026-08-19-fix-toc-label-toggle.md)。
 
 #### 六、TOC 拖拽顺序覆写图层 zIndex（统一数据带 + 跨类型排序生效，原 V3.5.26）
 
@@ -3597,7 +3616,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
   （搜索点 +150 / 绘制临时 +200 / 路线 +300 / 起终点 +310，数值不变）。
 - **根治遗留风险**：跨带溢出（同类型 >100 层）与未知 sourceType 兜底——随类型带
   删除一并消除。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-19/2026-08-19-fix-toc-reorder-override-zindex.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-19/2026-08-19-fix-toc-reorder-override-zindex.md)。
 
 #### 七、图层 zIndex 分带治理（标注 > 数据 > 底图 系统级不变量，原 V3.5.25）
 
@@ -3613,7 +3632,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **系统层接入**：`MapContainer.vue` Z_INDEX 常量、`DistrictManager.ts` 区划层、经纬网/中心点。
 - **修复**：切换底图组合遮挡数据、打开图层管理后数据置顶的不一致；标注瓦片图层恒顶于数据层、
   数据层恒顶于底图瓦片。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-19/2026-08-19-fix-layer-zindex-bands.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-19/2026-08-19-fix-layer-zindex-bands.md)。
 
 #### 八、瓦片代理三接口出站请求头泛化（浏览器特征对齐 + 天地图企业域名防盗链，原 V3.5.24）
 
@@ -3629,7 +3648,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **纠偏代理**（`backend/gcj_rectify/fetch.py`）：`fetch_tile` 显式合并浏览器特征头
   （no_br 版，本面需 httpx 解压响应体，广告 br/zstd 而无 brotli/zstandard 解码库会
   抛 DecodingError）+ 白名单 Referer。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-19/2026-08-19-enhance-proxy-browser-headers.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-19/2026-08-19-enhance-proxy-browser-headers.md)。
 
 ### V3.5.23 (2026-08-17~19) — 综合版本：Google 水系图层 · 瓦片解析通用化 · KML/KMZ 符号链路修复 · Sentinel-2 无云影像 · 管理后台移动端适配 · 出站浏览器特征头共享化
 
@@ -3640,7 +3659,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **图层定义**：`basemapConfig.ts` 新增 `imagery_google_water`（名称「Google水系(WGS)」，category=imagery / group=影像）。上游为 Google `lyrs=m`（道路图）瓦片，经 `apistyle=s.t:0|p.v:off,s.t:6|p.v:on` 过滤——关闭陆地（type 0）、仅保留水系特征（type 6），产出透明底的水系叠加瓦片；URL 通过 `gcj2wgsProxyUrl()` 由 `VITE_TILE_PROXY_BASE_URL` 派生（生产 = `https://negiao-webgis.hf.space/proxy/gcj2wgs/...`），完成 GCJ-02 → WGS-84 纠偏。沿用既有 `vector_Google_clean` 的 `%7C` 编码惯例；用户原始 URL 中的 `&&hl=zh-CN` 归一为单 `&`。
 - **预设**：`basemapPresets.ts` 末尾追加 `imagery_google_water_preset`「Google影像水系」，stack = `['imagery_google', 'imagery_google_water']`（底部 Google 卫星影像 + 顶部水系叠加），末尾追加保证 URL 参数 `l` 的既有索引不变；默认预设（China Blender2）不动。
 - **SSOT 联动**：Cesium 描述符由 `getDescriptorById()` 自动派生，零额外维护；图层管理面板由 `LAYER_SOURCE_DEFINITIONS` 驱动自动出现。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-18/2026-08-18-add-google-water-layer.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-18/2026-08-18-add-google-water-layer.md)。
 
 #### 二、瓦片解析通用化 + 出站浏览器特征头共享化（原 V3.5.24 / V3.5.25）
 
@@ -3651,7 +3670,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **天地图 418 修复**：`download_xyz/tile_engine.py` 注入浏览器 UA + 天地图 Referer 防盗链头，418 反爬拦截不再重试直接放弃。
 - **出站浏览器特征头共享化**：新增 `backend/utils/http_headers.py`（`BROWSER_USER_AGENT` 常量 + `REFERER_BY_DOMAIN` 白名单 + `referer_headers_for()`），`download_xyz` / `gcj_rectify` / `api.proxy` 三瓦片出站面共用；`api/proxy.py` 的 `_build_proxy_request_headers` 改为按上游域名白名单附加 Referer（白名单源不透传客户端 Referer）。
 - **download_xyz 内网放行开关**：新增 `DOWNLOAD_ALLOW_PRIVATE_HOSTS` 配置（默认 false），与 `/proxy` 面的 `PROXY_ALLOW_PRIVATE_HOSTS` 解耦，避免共用配置互相影响。
-- 详见[日志1](Docs/LLM_record/26-08/2026-08-18/2026-08-18-fix-proxy-google-pb-url.md) · [日志2](Docs/LLM_record/26-08/2026-08-17/2026-08-17-tianditu-418-download-fix.md) · [日志3](Docs/LLM_record/26-08/2026-08-17/2026-08-17-shared-outbound-browser-headers.md) · [日志4](Docs/LLM_record/26-08/2026-08-17/2026-08-17-download-xyz-private-host-allowlist.md)。
+- 详见[日志1](../LLM_record/26-08/2026-08-18/2026-08-18-fix-proxy-google-pb-url.md) · [日志2](../LLM_record/26-08/2026-08-17/2026-08-17-tianditu-418-download-fix.md) · [日志3](../LLM_record/26-08/2026-08-17/2026-08-17-shared-outbound-browser-headers.md) · [日志4](../LLM_record/26-08/2026-08-17/2026-08-17-download-xyz-private-host-allowlist.md)。
 
 #### 三、KML/KMZ 符号解析链路修复（原 V3.5.25）
 
@@ -3672,20 +3691,20 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **`normalizePath` 修复**：`/^\.\/?/` → `/^\.\//`，`../x` 前缀不再被剥成 `./x`
   （上跳相对路径解析错位的共享缺陷，2D 管线同受益）；
 - **TOC**：`TYPE_LABELS` 补 `kmz: 'KMZ'`，三维数据分组格式标签正常化。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-18/2026-08-18-fix-kml-kmz-symbol-parsing.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-18/2026-08-18-fix-kml-kmz-symbol-parsing.md)。
 
 #### 四、Sentinel-2 无云年度影像图层与预设（原 V3.5.26）
 
 - **新增 10 个 Sentinel-2 无云年度图层**（`imagery_s2_cloudless_2016` ~ `_2025`，EOX tiles.maps.eox.at WMTS 公开服务零 token）：2016 对应官方聚合层 `s2cloudless_3857`（Capabilities 标题即 "Sentinel-2 cloudless layer for 2016"，经实测 2016 无独立年度层，400 验证），2017~2025 对应年度层 `s2cloudless-YYYY_3857`（Capabilities 逐层验证 200）；URL 采用 `{z}/{x}/{y}` 模板直连（GoogleMapsCompatible 矩阵集）。
 - **图层生成器收敛**：10 个年度条目结构相同，`basemapConfig.ts` 新增 `buildS2CloudlessDef(year)` 生成器 + `EOX_WMTS_URL(layer)` 模板函数，url 与 createSource 共用同一模板串，杜绝两字段漂移（文件内已有 buildTiandituUrl 等函数先例）。
 - **新增 10 个底图预设**（`imagery_s2_cloudless_YYYY_preset`，label「Sentinel无云YYYY」，stack = 年度图层 + `label_tianditu` 注记叠加），追加在 `BASEMAP_PRESETS` 尾部，既有 l 索引编号不受影响。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-18/2026-08-18-add-sentinel-cloudless-layers.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-18/2026-08-18-add-sentinel-cloudless-layers.md)。
 
 #### 五、管理后台移动端适配（原 V3.5.27 / V3.5.28）
 
 - **顶部 Tab 移动端点按无效修复**：`AdminControlPanel.vue` 的 `onTabsNavDragStart` 在 `touchstart` 上无条件 `e.preventDefault()`——移动端浏览器在 touchstart 被阻止后不再派发合成 click，按钮 `@click` 永远不触发（桌面端 mousedown 的 preventDefault 不吞 click，故仅移动端中招）。改为位移阈值（10px）判定 + 捕获阶段 click 处理器吞掉拖拽残留 click；`.tab-btn` 由 `flex: 1 1 0; min-width: 0` 改为 `flex: 1 1 auto; min-width: 180px`（移动端 ≤768px 为 150px），窄屏可横向滑动、文字不再截断。
 - **「数据管理」子页移动端 UI 适配**：`.db-toolbar` 的 `flex-wrap` 对「单组自身即超宽」的子分组无效——切表/统计/分页三个分组各自单行排布（如分页组 select+上一页+页码+下一页+导出 ≈ 320px+），375px 手机扣外层 padding 后可用宽度仅约 287px，必然横向溢出被裁切。`@media (max-width: 768px)` 内新增：工具栏改竖排堆叠；切表下拉弹性撑满行宽；搜索框独占一行；页码信息居中成行；导出按钮独占一行靠右；卡片头（标题+刷新表）改纵向堆叠；表格容器 `max-height` 改 60vh（原固定 480px）。`#admin-panel-database` 前缀限定 card-header 规则只作用于本子页；桌面端样式零改动。
-- 详见[日志1](Docs/LLM_record/26-08/2026-08-19/2026-08-19-fix-admin-tabs-mobile.md) · [日志2](Docs/LLM_record/26-08/2026-08-19/2026-08-19-fix-admin-database-tab-mobile.md)。
+- 详见[日志1](../LLM_record/26-08/2026-08-19/2026-08-19-fix-admin-tabs-mobile.md) · [日志2](../LLM_record/26-08/2026-08-19/2026-08-19-fix-admin-database-tab-mobile.md)。
 
 #### 六、顺带
 
@@ -3693,7 +3712,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **注册页确认登录按钮**：`RegisterView.vue` 的「确认登录」按钮由 `type="button"` + `@click="handleSubmit"` 改为 `type="submit"`（表单原生提交，消除重复触发风险）。
 - **图层管理面板下拉高度**：`LayerControlPanel.vue` 下拉菜单 `max-height` 450px → 480px（适配新增底图预设数量）。
 - **底图注记切换**：`basemapPresets.ts` 多个预设的注记图层由 `label_tianditu` 切换为 `Omap_label`（奥维注记，`basemapConfig.ts` 新增 `Omap_label` 图层定义 + `terrain_omap_contour` 奥维等高线图层 + `imagery_tianditu_omap_contour_preset` 天地图影像+等高线预设）。
-- 详见[日志](Docs/LLM_record/26-08/2026-08-17/2026-08-17-hf-log-stream-double-data-prefix.md)。
+- 详见[日志](../LLM_record/26-08/2026-08-17/2026-08-17-hf-log-stream-double-data-prefix.md)。
 
 ### V3.5.22 (2026-08-17) — 综合版本：首屏语言跟随浏览器 · 注册/法务页返回首页 · Hugging Face OAuth 接入 · L3 状态监控自动化 · 商标图标规范化
 
@@ -3735,7 +3754,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 
 - 验证：后端 `py_compile` 通过（V3.5.27 7 文件 + V3.5.29 4 文件 + V3.5.28 1 文件）；`tsc --noEmit` 通过（语言四任务）；ESLint 前端改动文件零告警；`l3_status_flags()` 实跑 9 组全 false（空环境）+ 组语义验证（GOOGLE 仅 ID → false，ID+SECRET 齐 → true）；双门禁通过（配置 121 key / 结构树 427 条目 0 漂移）。
 
-详见 [综合变更日志](Docs/LLM_record/26-08/2026-08-16/2026-08-16-v3.5.22-consolidated.md)。
+详见 [综合变更日志](../LLM_record/26-08/2026-08-16/2026-08-16-v3.5.22-consolidated.md)。
 
 ### V3.5.21 (2026-08-16) — 综合版本：管理面板数据表格增强 · Agent 底图能力开放 · CyclOSM 骑行底图 · Landing/注册页 Lucide 迁移
 
@@ -3776,7 +3795,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 验证：`vite build` / `tsc --noEmit` / `py_compile admin.py` / 双门禁通过（各原会话 + 整合会话复跑）。
 - 遗留：SQL dump 导出待决策（已记 TODO）；url 通道 token 可见性（用户已接受）；受限源失败靠结构化错误 + 换源兜底；Cesium custom 注入返回 void 无法反馈失败；第三方社区源无 SLA。
 
-详见 [综合日志](Docs/LLM_record/26-08/2026-08-16/2026-08-16-v3.5.21-consolidated.md)。
+详见 [综合日志](../LLM_record/26-08/2026-08-16/2026-08-16-v3.5.21-consolidated.md)。
 
 ### V3.5.20 (2026-08-15) — 宣传主页（LandingView）补全：中英文切换 · 品牌 logo · 滚动修复；注册页 Landing 同源背景；正式域名 webgis.negiao.cn 接入
 
@@ -3801,7 +3820,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - **配置默认值**：`backend/config/catalog.py` 的 `FRONTEND_URL_PROD` 更新为 `https://webgis.negiao.cn`（OAuth 前端回跳/派生基址随之后移）；根 `.env` 的 `FRONTEND_PUBLIC_URL` 同步。
 - **文档落档**：`README.md` / `Docs/README_EN.md` 在线演示链接、域名拓扑表（新增正式域名行）、托管表前端部署列、作者行（个人主页链接）；`oauth-deployment.md`（Homepage URL + 内建默认值 + 变量示例）、`configuration.md`（部署示例两处）、`deployment-relationship.md`（WebGIS 前端域名表 7→8 行）、`account-system-ai-quota.md`（已注册域名列表 + 域名计数）。
 
-详见 [本次日志](Docs/LLM_record/26-08/2026-08-15/2026-08-15-landing-i18n-scroll-background.md) · [正式域名日志](Docs/LLM_record/26-08/2026-08-15/2026-08-15-official-domain-webgis-negiao-cn.md)。
+详见 [本次日志](../LLM_record/26-08/2026-08-15/2026-08-15-landing-i18n-scroll-background.md) · [正式域名日志](../LLM_record/26-08/2026-08-15/2026-08-15-official-domain-webgis-negiao-cn.md)。
 ### V3.5.19 (2026-08-12) — 综合版本：实时在线统计体系（心跳模型）· 时区 UTC+8 修正 · IP 定位加固
 
 > 暂存区多轮未提交改动（旧版本号 V3.5.19~27 + V3.4.63 遗留时区/IP 改动）按用户指示合并为单一版本 V3.5.19，代码注释、日志、README/CHANGELOG 全部收敛。
@@ -3829,7 +3848,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 端点变更：新增 `/api/statistics/heartbeat`、`ticket`、`stream`；删除 `/api/statistics/disconnect`（前后端需同步发布）。
 - 结构树、README、CHANGELOG、综合日志同步。
 
-详见 [综合日志](Docs/LLM_record/26-08/2026-08-12/2026-08-12-v3.5.19-consolidated.md)。
+详见 [综合日志](../LLM_record/26-08/2026-08-12/2026-08-12-v3.5.19-consolidated.md)。
 
 ### V3.5.18 (2026-08-12) — 综合版本：Emoji→Lucide 图标迁移 · 管理面板数据表格化重构 · KaTeX 数学公式渲染 · 代码审查修复
 
@@ -3889,7 +3908,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 
 ### V3.5.17 (2026-08-11) — 综合版本：Agent 模式大改（免费默认 AI + 路由模式隔离）· 管理面板升级 · 模型调用统计 · Cesium 贴地重构
 
-> 暂存区多次不规范改动合并为单一版本（Review + Bug 修复 + 文档合并，详见[合并关账日志](LLM_record/26-08/2026-08-11/2026-08-11-v3.5.17-consolidated-review.md)；其中「配置保存跨模式污染修复」见[专项日志](LLM_record/26-08/2026-08-11/2026-08-11-fix-chatconfig-model-mode-scoped.md)）。
+> 暂存区多次不规范改动合并为单一版本（Review + Bug 修复 + 文档合并，详见[合并关账日志](../LLM_record/26-08/2026-08-11/2026-08-11-v3.5.17-consolidated-review.md)；其中「配置保存跨模式污染修复」见[专项日志](../LLM_record/26-08/2026-08-11/2026-08-11-fix-chatconfig-model-mode-scoped.md)）。
 
 #### 前端 — Agent 对话路由模式重构
 
@@ -3924,7 +3943,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 
 ### V3.5.16 (2026-08-08) — 综合版本：远程 3D 服务 · 材质修复 · 透明度诊断 · UI 统一 · 开发体验
 
-> 综合版本：聚合 4 项 L2 任务——远程 3D 服务加载（Ion/I3S/3D Tiles）+ 数据源统一注册；场景 Tab「加载 3D 模型」→ 下拉菜单（与 Data Tab 同范式）；3D Tiles 材质模式 5 项 Bug 修复；数据源透明度链路加固与诊断；以及若干未单独开版本的改动（HomeView Cesium 感知路由、vite 开发服务器代理配置、.env.local 后端 URL 相对路径化）。详见各[日志](LLM_record/26-08/2026-08-08/)。
+> 综合版本：聚合 4 项 L2 任务——远程 3D 服务加载（Ion/I3S/3D Tiles）+ 数据源统一注册；场景 Tab「加载 3D 模型」→ 下拉菜单（与 Data Tab 同范式）；3D Tiles 材质模式 5 项 Bug 修复；数据源透明度链路加固与诊断；以及若干未单独开版本的改动（HomeView Cesium 感知路由、vite 开发服务器代理配置、.env.local 后端 URL 相对路径化）。详见各[日志](../LLM_record/26-08/2026-08-08/)。
 
 #### 前端 — 远程 3D 服务加载 + 数据源统一注册
 
@@ -3984,7 +4003,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 
 ### V3.5.15 (2026-08-06 ~ 2026-08-07) — Code Review 整改 · 下载链路 · 配额提示 · 自定义 Ion · 默认模型 · 大目录容错
 
-> 综合版本：基于暂存区全面 Code Review 的 P1/P2 整改（下载链路、Chat 配额、后端兜底），新增自定义 Cesium Ion 资源加载 UI（自动识别 imagery/terrain/3D Tiles）+ 高度偏移滑块，默认样例模型更换为河南大学摄影测量数据（Ion asset 5115505，原始材质），本地 4351 文件目录 File System Access API 容错，WMTS 大写占位符兼容。详见[日志](Docs/LLM_record/26-08/2026-08-07/2026-08-07-v3.5.15-consolidated.md)。
+> 综合版本：基于暂存区全面 Code Review 的 P1/P2 整改（下载链路、Chat 配额、后端兜底），新增自定义 Cesium Ion 资源加载 UI（自动识别 imagery/terrain/3D Tiles）+ 高度偏移滑块，默认样例模型更换为河南大学摄影测量数据（Ion asset 5115505，原始材质），本地 4351 文件目录 File System Access API 容错，WMTS 大写占位符兼容。详见[日志](../LLM_record/26-08/2026-08-07/2026-08-07-v3.5.15-consolidated.md)。
 
 #### 前端 — 下载链路
 
@@ -4030,7 +4049,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 
 ### V3.5.14 (2026-08-06) — 综合版本：Agent 配额体系 · 配额池统计 · 下载增强 · 保活运维 · 错误处理重构
 
-> 本版本由若干次未标注版本的提交记录 soft reset 后合并整理而成，统一归入单一版本 V3.5.14。核心：Agent Chat 扣费时序修复（仅成功调用按 token 扣额，杜绝双重/失败扣费）；统一配额池超限封顶（不再整单回滚白送）；tokens_per_unit 管理员配置；前端额度展示对齐；配额池按用户统计；下载任务底图名称；HF Space 双向保活；console.error → message 错误处理重构 + 结构化 detail_code 透传。详见[综合日志](Docs/LLM_record/26-08/2026-08-06/2026-08-06-v3.5.14-consolidated.md)。
+> 本版本由若干次未标注版本的提交记录 soft reset 后合并整理而成，统一归入单一版本 V3.5.14。核心：Agent Chat 扣费时序修复（仅成功调用按 token 扣额，杜绝双重/失败扣费）；统一配额池超限封顶（不再整单回滚白送）；tokens_per_unit 管理员配置；前端额度展示对齐；配额池按用户统计；下载任务底图名称；HF Space 双向保活；console.error → message 错误处理重构 + 结构化 detail_code 透传。详见[综合日志](../LLM_record/26-08/2026-08-06/2026-08-06-v3.5.14-consolidated.md)。
 
 #### 后端
 
@@ -4401,9 +4420,9 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 
 #### 新增文档
 
-- 📐 [系统架构总览](Architecture/system-architecture.md)：五层分层架构图（源码 → CI/CD → 部署平台 → 运行时 → 用户），五层职责说明，域名全景，数据流总结
-- 📐 [CI/CD 流水线](Architecture/cicd-pipeline.md)：五 Job 详解（Build → deploy-to-self → sync-to-main-repo → deploy-frontend-to-hf → sync-to-huggingface），部署时序图，Secrets 清单
-- 📐 [部署关系与域名映射](Architecture/deployment-relationship.md)：域名清单（前端 7 + 后端 1 + 存储 1），部署来源矩阵，前后端通信链路，平台能力对比，中国大陆访问策略
+- 📐 [系统架构总览](../Architecture/system-architecture.md)：五层分层架构图（源码 → CI/CD → 部署平台 → 运行时 → 用户），五层职责说明，域名全景，数据流总结
+- 📐 [CI/CD 流水线](../Architecture/cicd-pipeline.md)：五 Job 详解（Build → deploy-to-self → sync-to-main-repo → deploy-frontend-to-hf → sync-to-huggingface），部署时序图，Secrets 清单
+- 📐 [部署关系与域名映射](../Architecture/deployment-relationship.md)：域名清单（前端 7 + 后端 1 + 存储 1），部署来源矩阵，前后端通信链路，平台能力对比，中国大陆访问策略
 
 #### README 更新
 
@@ -4433,7 +4452,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 🔒 **日志级别控制**：`monitor.py` 的日志级别由 `get_settings().log_level` 控制，不再硬编码 DEBUG
 - 🔒 **登录速率限制**：新增 `login_attempts` 表 + `check_login_rate_limit()`/`record_login_attempt()`，同一 IP 5 分钟内最多 10 次登录尝试
 
-详见[日志](LLM_record/26-08/2026-08-01/2026-08-01-code-review-critical-fixes.md)
+详见[日志](../LLM_record/26-08/2026-08-01/2026-08-01-code-review-critical-fixes.md)
 
 #### Batch 2：前端内存泄漏与定时器
 
@@ -4444,7 +4463,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 🧹 **wind console.log 性能**：删除打印整个 Float32Array 的调试日志
 - 🧹 **SidePanel fetch 超时**：添加 AbortController 8 秒超时保护
 
-详见[日志](LLM_record/26-08/2026-08-01/2026-08-01-frontend-memory-leak-fixes.md)
+详见[日志](../LLM_record/26-08/2026-08-01/2026-08-01-frontend-memory-leak-fixes.md)
 
 #### Batch 3：前端 Race Condition 与类型安全
 
@@ -4453,7 +4472,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 🔧 **PhysicsSystem _bottomLevel 安全访问**：定义 `TerrainProviderWithBottomLevel` 显式接口声明私有字段依赖
 - 🔧 **ensureCesiumLoaded Promise 锁语义修正**：`_cesiumLoadPromise = null` 从 finally 移入 catch，明确仅失败时清空锁
 
-详见[日志](LLM_record/26-08/2026-08-01/2026-08-01-race-condition-type-safety.md)
+详见[日志](../LLM_record/26-08/2026-08-01/2026-08-01-race-condition-type-safety.md)
 
 #### Batch 4：后端输入校验与边界
 
@@ -4461,7 +4480,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 🔒 **location IP 输入验证**：`ip-locate` 接口使用 `ipaddress.ip_address()` 校验 IP 格式，非法格式返回 400
 - 🔒 **确认邮件服务/验证码/CORS 安全**：email_service subject 使用固定映射无注入风险；verification 使用 secrets 模块 + 频率限制；CORS 已配置驱动
 
-详见[日志](LLM_record/26-08/2026-08-01/2026-08-01-backend-input-validation.md)
+详见[日志](../LLM_record/26-08/2026-08-01/2026-08-01-backend-input-validation.md)
 
 #### Batch 5：前端类型安全（as any 清理）
 
@@ -4474,7 +4493,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 🔧 **useErrorHandler**：定义 `QuotaError extends Error` 接口
 - 🔧 **useUserPreferencesStore/useAuthStore**：`(result as any).data` 改为 `(result as { data: unknown }).data`
 
-详见[日志](LLM_record/26-08/2026-08-01/2026-08-01-frontend-type-safety.md)
+详见[日志](../LLM_record/26-08/2026-08-01/2026-08-01-frontend-type-safety.md)
 
 #### Batch 6：死代码清理 + 杂项 LOW
 
@@ -4483,7 +4502,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 🧹 **useMapSearchAndCoordinateInput.js**：移除 67 行注释掉的废弃函数旧版本
 - 🧹 **feng-shui-compass-svg.vue**：移除 65 行注释掉的废弃缓存函数
 
-详见[日志](LLM_record/26-08/2026-08-01/2026-08-01-dead-code-cleanup.md)
+详见[日志](../LLM_record/26-08/2026-08-01/2026-08-01-dead-code-cleanup.md)
 
 #### Batch 7：剩余 MEDIUM 收尾
 
@@ -4494,7 +4513,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 🔧 **CesiumContainer.vue**：boot 路径 `console.warn` 添加 DEV 门禁
 - 🔧 **ChatPanelContent.vue**：静默 catch 补充注释说明 Markdown 加载失败已有纯文本兜底
 
-详见[日志](LLM_record/26-08/2026-08-01/2026-08-01-batch8-final-cleanup.md)
+详见[日志](../LLM_record/26-08/2026-08-01/2026-08-01-batch8-final-cleanup.md)
 
 #### Batch 8：代码审查 Bug 修复
 
@@ -4505,7 +4524,7 @@ ESLint 10.13.0 将 `no-useless-assignment` / `preserve-caught-error` 纳入 reco
 - 🐛 **useShallowWater.js**：animate 循环 catch 块内 `pause()` 添加 try/catch 保护
 - 🐛 **locationSearch.js**：天地图搜索恢复原生 `fetch()`（后端无对应代理路由，天地图 API 支持 CORS，原始方案正确）
 
-详见[日志](LLM_record/26-08/2026-08-01/2026-08-01-code-review-bug-fixes.md)
+详见[日志](../LLM_record/26-08/2026-08-01/2026-08-01-code-review-bug-fixes.md)
 
 ---
 

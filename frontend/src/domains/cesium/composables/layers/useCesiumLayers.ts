@@ -47,8 +47,6 @@ export interface UseCesiumLayersOptions {
     getCesium?: () => any;
     /** 消息系统 */
     message?: any;
-    /** 兼容参数：当前实现未消费 */
-    backendBaseUrl?: string;
     /** 天地图 token */
     tiandituToken?: any;
     /** ovital tdtkey token */
@@ -63,7 +61,6 @@ export function useCesiumLayers({
     getViewer,
     getCesium,
     message,
-    backendBaseUrl: _backendBaseUrl,
     tiandituToken,
     ovitalTdtkeyToken,
     cesiumIonToken,

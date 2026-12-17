@@ -295,13 +295,13 @@
                                 <input
                                     v-model="basemapQuery"
                                     class="catalog-search-input"
-                                    placeholder="搜索编号 / ID / 名称 / 服务商 / 坐标系"
+                                    :placeholder="t('basemapCatalog.searchPlaceholder')"
                                 />
                                 <button
                                     v-if="isSearchActive"
                                     type="button"
                                     class="close-search-btn"
-                                    aria-label="清空搜索"
+                                    :aria-label="t('basemapCatalog.clearSearch')"
                                     @click="basemapQuery = ''"
                                 >
                                     <X
@@ -312,7 +312,7 @@
                             </div>
 
                             <template v-if="isSearchActive">
-                                <div v-if="!searchResults.length" class="catalog-empty">没有匹配的底图</div>
+                                <div v-if="!searchResults.length" class="catalog-empty">{{ t('basemapCatalog.noMatch') }}</div>
                                 <div class="option-grid">
                                     <button
                                         v-for="entry in searchResults"
@@ -326,7 +326,7 @@
                                     >
                                         <span class="option-card-label">
                                             <span class="preset-index">{{ entry.number || '—' }}</span>
-                                            <span v-if="entry.proxied" class="entry-proxy-tag" title="经 VPS 瓦片代理（纠偏/代理转发）">proxy</span>
+                                            <span v-if="entry.proxied" class="entry-proxy-tag" :title="t('basemapCatalog.proxyTagTitle')">proxy</span>
                                             <span class="preset-name">{{ entry.label }}</span>
                                         </span>
                                         <span class="catalog-crumb">{{ categoryLabel(entry.category) }} / {{ entry.provider }} / {{ coordLabel(entry.coord) }}</span>
@@ -354,7 +354,7 @@
                                             {{ categoryLabel(cat.category) }}
                                             <span v-if="cat.category !== 'service'" class="catalog-count">{{ categoryEntryCount(cat) }}</span>
                                         </span>
-                                        <span v-if="isUnsupportedCategory(cat.category)" class="catalog-trigger-hint">仅二维地图</span>
+                                        <span v-if="isUnsupportedCategory(cat.category)" class="catalog-trigger-hint">{{ t('basemapCatalog.twoDOnly') }}</span>
                                         <ChevronDown
                                             v-else-if="cat.category !== 'service'"
                                             class="section-chevron catalog-category-chevron"
@@ -362,7 +362,7 @@
                                             :size="14"
                                             stroke-width="2.2"
                                         />
-                                        <span v-else class="catalog-trigger-chip">输入 URL →</span>
+                                        <span v-else class="catalog-trigger-chip">{{ t('basemapCatalog.enterUrl') }}</span>
                                     </button>
                                     <template v-if="cat.category !== 'service' && isCategoryOpen(cat.category)">
                                         <template v-if="cat.category === 'recommended'">
@@ -379,7 +379,7 @@
                                                 >
                                                     <span class="option-card-label">
                                                         <span class="preset-index">{{ entry.number }}</span>
-                                                        <span v-if="entry.proxied" class="entry-proxy-tag" title="经 VPS 瓦片代理（纠偏/代理转发）">proxy</span>
+                                                        <span v-if="entry.proxied" class="entry-proxy-tag" :title="t('basemapCatalog.proxyTagTitle')">proxy</span>
                                                         <span class="preset-name">{{ entry.label }}</span>
                                                     </span>
                                                     <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
@@ -423,7 +423,7 @@
                                                         >
                                                             <span class="option-card-label">
                                                                 <span class="preset-index">{{ entry.number || '—' }}</span>
-                                                                <span v-if="entry.proxied" class="entry-proxy-tag" title="经 VPS 瓦片代理（纠偏/代理转发）">proxy</span>
+                                                                <span v-if="entry.proxied" class="entry-proxy-tag" :title="t('basemapCatalog.proxyTagTitle')">proxy</span>
                                                                 <span class="preset-name">{{ entry.label }}</span>
                                                             </span>
                                                             <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
@@ -453,7 +453,7 @@
                                         @click="openOfficialServices = !openOfficialServices"
                                     >
                                         <span class="section-main">
-                                            官方影像服务
+                                            {{ t('basemapCatalog.officialServices') }}
                                             <span class="catalog-count">{{ basemapOptions.filter(option => option.source === 'official').length }}</span>
                                         </span>
                                         <ChevronDown
@@ -507,7 +507,7 @@
                                         type="text"
                                         inputmode="url"
                                         spellcheck="false"
-                                        placeholder="https://example.com/tiles/{z}/{x}/{y}.png 或 WMS 服务 URL"
+                                        :placeholder="t('basemapCatalog.customUrlPlaceholder')"
                                     />
                                     <button
                                         class="custom-basemap-submit"
@@ -533,10 +533,10 @@
                                     v-if="wmsLayersLoading || wmsLayerOptions.length"
                                     class="wms-layer-picker"
                                 >
-                                    <label class="wms-layer-label">WMS 图层<span
+                                    <label class="wms-layer-label">{{ t('basemapCatalog.wmsLayer') }}<span
                                         v-if="wmsLayersLoading"
                                         class="wms-layer-loading"
-                                    >（枚举中…）</span></label>
+                                    >{{ t('basemapCatalog.enumerating') }}</span></label>
                                     <ThemedSelect
                                         v-if="!wmsLayersLoading && wmsLayerOptions.length"
                                         v-model="selectedWmsLayer"

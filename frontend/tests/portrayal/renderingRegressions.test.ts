@@ -3,7 +3,7 @@ import * as C from '../../node_modules/cesium/Source/Cesium.js';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import Style from 'ol/style/Style';
-import { forceDataSourceClampToGround } from '../../src/domains/cesium/composables/dataImport/loaders/utils';
+import { forceEntityClampToGround } from '../../src/domains/cesium/composables/dataImport/loaders/utils';
 import { applyTilesetMaterial, disposeTilesetMaterial, getTilesetGradientFrame } from '../../src/domains/cesium/composables/dataImport/loaders/tileset/tilesetMaterial';
 import { createOlDistrictStyle } from '../../src/domains/ol/services/portrayal/olDistrictStyle';
 import { createRouteStepStyles } from '../../src/domains/ol/routing/renderers/useRouteStepStyles';
@@ -21,8 +21,8 @@ describe('symbol rendering regressions', () => {
         const dynamic = data.entities.add({ polygon: { height: 18, perPositionHeight: true,
             extrudedHeight: new C.CallbackProperty(() => undefined, false) } });
         const flat = data.entities.add({ polygon: { height: 18, perPositionHeight: true } });
-        forceDataSourceClampToGround(data, C);
-        forceDataSourceClampToGround(data, C);
+        for (const entity of data.entities.values) forceEntityClampToGround(entity, C);
+        for (const entity of data.entities.values) forceEntityClampToGround(entity, C);
         expect(volume.polygon?.height).toBe(base);
         expect(volume.polygon?.extrudedHeight).toBe(extrusion);
         expect(dynamic.polygon?.height?.getValue(time)).toBe(18);

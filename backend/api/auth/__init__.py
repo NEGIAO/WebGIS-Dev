@@ -103,6 +103,7 @@ from .dependencies import (
     require_api_access_or_guest_noconsume,
     require_api_access_or_guest_readonly,
     require_login,
+    require_login_readonly,
     resolve_optional_session,
 )
 
@@ -171,6 +172,7 @@ __all__ = [
     "quota_exceeded_detail",
     # 依赖
     "require_login",
+    "require_login_readonly",
     "require_account",
     "require_api_access",
     "require_api_access_or_guest",

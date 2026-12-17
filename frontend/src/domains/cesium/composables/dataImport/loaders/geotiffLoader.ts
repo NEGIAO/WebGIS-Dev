@@ -1,5 +1,5 @@
 import { ownImportBlob, importContext } from '../cesiumImportResources';
-import { parseNodataSpec } from '@common/data-import/rasterUtils';
+import { parseNodataSpec, readGdalNoData } from '@common/data-import/rasterUtils';
 /**
  * geotiffLoader.js
  * GeoTIFF 影像加载器
@@ -17,7 +17,6 @@ import {
     isGeographicBbox,
     detectCRS,
     transformMercatorTo4326,
-    readGdalNoData,
     renderGeoTiffToCanvas,
 } from '../geoTiffUtils';
 

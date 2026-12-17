@@ -21,7 +21,7 @@ def config(monkeypatch):
 
 def run(token="one-time-token"):
     """用同步 pytest 包装协程，兼容仓库现行测试配置。"""
-    return asyncio.run(turnstile.verify_turnstile(token, action="login"))
+    return asyncio.run(turnstile.verify_turnstile(token, action="send_code"))
 
 
 def test_off_does_not_contact_cloudflare(config, monkeypatch):
@@ -34,9 +34,9 @@ def test_off_does_not_contact_cloudflare(config, monkeypatch):
 
 @pytest.mark.parametrize("result", [
     {"success": False},
-    {"success": "true", "action": "login", "hostname": "example.com"},
-    {"success": True, "action": "register", "hostname": "example.com"},
-    {"success": True, "action": "login", "hostname": "example.com.attacker.test"},
+    {"success": "true", "action": "send_code", "hostname": "example.com"},
+    {"success": True, "action": "presence_verify", "hostname": "example.com"},
+    {"success": True, "action": "send_code", "hostname": "example.com.attacker.test"},
 ])
 def test_enforce_rejects_invalid_action_hostname_or_token(config, monkeypatch, result):
     monkeypatch.setattr(turnstile, "_siteverify", AsyncMock(return_value=result))
@@ -54,7 +54,7 @@ def test_missing_token_is_rejected_without_network(config, monkeypatch):
 
 
 def test_valid_result_and_each_request_is_verified(config, monkeypatch):
-    verify = AsyncMock(return_value={"success": True, "action": "login", "hostname": "EXAMPLE.COM."})
+    verify = AsyncMock(return_value={"success": True, "action": "send_code", "hostname": "EXAMPLE.COM."})
     monkeypatch.setattr(turnstile, "_siteverify", verify)
     run()
     run()
@@ -100,28 +100,47 @@ def test_public_config_does_not_expose_secret(config, monkeypatch):
     assert "private-test-secret" not in json.dumps(result)
 
 
-@pytest.mark.parametrize("endpoint", ["login", "register", "send_code"])
-def test_real_auth_routes_check_before_side_effects(monkeypatch, endpoint):
+def test_real_auth_routes_check_before_side_effects(monkeypatch):
     from api.auth import routes
-    from api.auth.models import LoginRequest, RegisterRequest, SendCodeRequest
+    from api.auth.models import SendCodeRequest
     check = AsyncMock(side_effect=HTTPException(status_code=400, detail="challenge required"))
     monkeypatch.setattr(routes, "verify_turnstile", check)
-    monkeypatch.setattr(routes, "check_login_allowed", lambda *_: (True, 0, ""))
-    if endpoint == "login":
-        request = Request({"type": "http", "headers": [], "client": ("203.0.113.2", 42)})
-        call = routes.login_user(LoginRequest(username="admin", password="irrelevant", turnstile_token="token"), request)
-    elif endpoint == "register":
-        call = routes.register_user(RegisterRequest(display_name="Tester", email="tester@example.com", email_code="123456", password="abcdef12", turnstile_token="token"))
-    else:
-        request = Request({"type": "http", "headers": [], "client": ("203.0.113.2", 42)})
-        call = routes.send_verification_code(SendCodeRequest(email="tester@example.com", purpose="register", turnstile_token="token"), request)
+    request = Request({"type": "http", "headers": [], "client": ("203.0.113.2", 42)})
+    call = routes.send_verification_code(SendCodeRequest(email="tester@example.com", purpose="register", turnstile_token="token"), request)
     with pytest.raises(HTTPException) as error:
         asyncio.run(call)
     assert error.value.status_code == 400
-    check.assert_awaited_once_with("token", action=endpoint)
+    check.assert_awaited_once_with("token", action="send_code")
 
 
-def test_guest_login_bypasses_challenge_without_bypassing_existing_auth(monkeypatch):
+def test_password_login_does_not_request_turnstile(monkeypatch):
+    """V3.7.39：邮箱/账号登录不再做 Turnstile；挑战只用于发码与僵尸验证。"""
+    from api.auth import routes
+    from api.auth.models import LoginRequest
+    check = AsyncMock(side_effect=AssertionError("login must not request a challenge"))
+    monkeypatch.setattr(routes, "verify_turnstile", check)
+    monkeypatch.setattr(routes, "check_login_allowed", lambda *_: (True, 0, ""))
+    monkeypatch.setattr(routes, "_get_user_by_email_sync", lambda _: None)
+    request = Request({"type": "http", "headers": [], "client": ("203.0.113.2", 42)})
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(routes.login_user(LoginRequest(email="nobody@example.com", password="irrelevant"), request))
+    assert error.value.status_code == 401
+    check.assert_not_awaited()
+
+
+def test_register_route_relies_on_send_code_challenge_not_second_prompt(monkeypatch):
+    """注册提交不再二次校验 register 令牌；人机校验在发码入口完成。"""
+    from api.auth import routes
+    from api.auth.models import RegisterRequest
+    check = AsyncMock(side_effect=AssertionError("register must not request a second challenge"))
+    monkeypatch.setattr(routes, "verify_turnstile", check)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(routes.register_user(RegisterRequest(display_name="", email="tester@example.com", email_code="123456", password="abcdef12")))
+    assert error.value.status_code == 400
+    check.assert_not_awaited()
+
+
+def test_guest_login_does_not_request_turnstile(monkeypatch):
     from api.auth import routes
     from api.auth.models import LoginRequest
     check = AsyncMock(side_effect=AssertionError("guest must not request a challenge"))

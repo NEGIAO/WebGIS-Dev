@@ -14,19 +14,11 @@
  */
 
 import { toRaw } from 'vue';
-import { createStyleDocument } from '@common/portrayal';
-import { applyCesiumEntityPresentation } from '../../services/portrayal/cesiumEntityCompiler';
 import { applyTilesetMaterial } from './loaders/tilesetLoader';
 
 import {
-    applyEntityListOpacity,
     applyVectorDataSourceOpacity,
-    invalidateVectorColorSnapshots,
 } from './display/vectorColorScaling';
-
-/** 兼容既有导入方：applyEntityListOpacity 实现已下沉到 display/vectorColorScaling */
-export { applyEntityListOpacity };
-
 
 /**
  * tileset 外观二元状态：WeakMap<Cesium3DTileset, { mode, alpha }>
@@ -182,70 +174,4 @@ function scheduleVectorOpacity(Cesium: any, dataSource: any, alpha: number, onAp
     }
     // 节流窗口内：延后一次执行（读取的是最新的 pending.alpha，故末值必达）
     pending.timer = setTimeout(run, VECTOR_OPACITY_MIN_INTERVAL_MS - elapsed);
-}
-
-/**
- * 对矢量 DataSource 应用样式补丁（TOC 右键「样式设置」/ 样式页签定向修改）。
- *
- * 与透明度缩放的分工：本函数写入**绝对颜色**，透明度滑杆仍按快照做 alpha 缩放。
- * 换色后主动丢弃该数据源的透明度快照，使下次拖滑杆按新基色重新取基准，
- * 否则会出现「改完颜色一拖透明度又跳回旧色」的错觉。
- *
- * 只处理纯色材质：虚线 / 箭头 / 贴图等特效材质保持原样（改色会丢语义）。
- *
- * @param {object} Cesium Cesium 命名空间
- * @param {object} dataSource Cesium.DataSource
- * @param {{fillColor?:string, strokeColor?:string, fillOpacity?:number, strokeWidth?:number}} patch
- * @param {Function} [onApplied] 应用后回调（补 requestRender）
- * @returns {boolean} 是否有实体被改动（false = 该数据源无可着色图元）
- */
-export interface VectorStylePatch {
-    fillColor?: string;
-    strokeColor?: string;
-    fillOpacity?: number;
-    strokeWidth?: number;
-}
-
-export function applyVectorDataSourceStyle(
-    Cesium: any,
-    dataSource: any,
-    patch: VectorStylePatch = {},
-    onApplied?: () => void,
-): boolean {
-    const entities = dataSource?.entities?.values;
-    if (!Cesium || !Array.isArray(entities) || !entities.length) return false;
-
-    const doc = createStyleDocument({
-        sourcePolicy: 'merge',
-        ...(patch.fillColor !== undefined ? { fillColor: patch.fillColor } : {}),
-        ...(patch.strokeColor !== undefined ? { strokeColor: patch.strokeColor } : {}),
-        ...(Number.isFinite(Number(patch.fillOpacity)) ? { fillOpacity: Math.min(1, Math.max(0, Number(patch.fillOpacity))) } : {}),
-        ...(Number.isFinite(Number(patch.strokeWidth)) ? { strokeWidth: Number(patch.strokeWidth) } : {}),
-    }, 'import');
-    const result = applyCesiumEntityPresentation(Cesium, dataSource.entities, doc, { geometryLabels: false });
-    if (result.applied) invalidateVectorColorSnapshots(dataSource);
-    onApplied?.();
-    return result.applied;
-}
-
-/**
- * 切换矢量 DataSource 的标注显隐（TOC 右键「开启 / 关闭标注」）。
- * @param {object} dataSource Cesium.DataSource
- * @param {boolean} visible
- * @returns {boolean} 是否存在可切换的 label（false = 该数据源没有标注）
- */
-export function setVectorLabelVisible(dataSource: any, visible: boolean): boolean {
-    const entities = dataSource?.entities?.values;
-    if (!Array.isArray(entities)) return false;
-    let touched = 0;
-    for (const entity of entities) {
-        if (!entity.label) continue;
-        try {
-            entity.label.show = !!visible;
-            touched += 1;
-        } catch {
-            /* ignore */
-        }
-    }
-    return touched > 0;
 }

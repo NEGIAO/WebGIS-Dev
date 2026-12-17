@@ -18,7 +18,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from api.auth import require_login
+from api.auth import require_login, require_login_readonly
 from api.auth.constants import resolve_quota_subject
 from api.auth.quota import (
     _consume_api_quota_sync,
@@ -307,9 +307,12 @@ async def estimate_tile_count(
 @router.get("/tasks/{task_id}")
 def get_download_task(
     task_id: str,
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_login_readonly),
 ):
-    """查询任务状态。任何登录用户均可查询。"""
+    """查询任务状态。任何登录用户均可查询。
+
+    前端下载进度每 500ms 自动轮询，属只读状态查询，不刷新在线活跃时间。
+    """
     task = get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")

@@ -65,11 +65,6 @@ class GeorefMetadata(BaseModel):
             raise ValueError("坐标元数据幅面过大")
 
 
-def metadata_to_dict(meta: GeorefMetadata) -> Dict[str, Any]:
-    """把元数据模型转成可写 JSON 的字典。"""
-    return meta.model_dump()
-
-
 def metadata_to_json(meta: GeorefMetadata) -> str:
     """序列化为 sidecar / PNG tEXt 共用的紧凑 JSON 字符串。"""
     return meta.model_dump_json()

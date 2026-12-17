@@ -261,8 +261,8 @@ jobs:
             
 # ==========================================
 #   第五步：部署全栈到 Hugging Face Space（单容器：nginx + FastAPI）
-#   （Space 根与仓库根同构：{Dockerfile, deploy/, backend/, frontend/}，
-#    deploy/Dockerfile 内 COPY 路径在两侧完全一致）
+#   （Space 根与仓库根同构：{Dockerfile, deploy/, backend/, frontend/, README.md}，
+#    deploy/Dockerfile 内 COPY 路径在两侧完全一致；README.md 为版本号读取源）
 # ==========================================
   sync-to-huggingface:
       needs: build
@@ -286,12 +286,16 @@ jobs:
         - name: Assemble HF Space context
           run: |
             rm -rf hf_deploy && mkdir hf_deploy
-            git archive HEAD deploy backend frontend | tar -x -C hf_deploy
+            # README.md 必须入包：后端 _read_app_version() 与前端 Vite 版本注入
+            # 都从仓库 README 的「当前版本 Vx.y.z」读取；只写 HF frontmatter 会回退 V0.0.0。
+            git archive HEAD README.md deploy backend frontend | tar -x -C hf_deploy
             # HF 约定 Dockerfile 位于 Space 根；路径语义与本仓库根一致。
             # BuildKit 按 <Dockerfile路径>.dockerignore 配对 → 必须同拷，
             # 否则白名单失效，stats.html/tileset 等噪音全部进入构建上下文
             cp deploy/Dockerfile hf_deploy/Dockerfile
             cp deploy/Dockerfile.dockerignore hf_deploy/Dockerfile.dockerignore
+            # HF Space 要求 README 顶部带 YAML frontmatter；保留仓库 README 正文供版本读取
+            mv hf_deploy/README.md hf_deploy/README.repo.md
             cat > hf_deploy/README.md <<EOT
             ---
             title: WebGIS
@@ -303,6 +307,9 @@ jobs:
             pinned: false
             ---
             EOT
+            printf '\n' >> hf_deploy/README.md
+            cat hf_deploy/README.repo.md >> hf_deploy/README.md
+            rm hf_deploy/README.repo.md
 
         - name: Track large binaries with LFS
           run: |

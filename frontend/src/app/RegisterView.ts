@@ -71,6 +71,12 @@ const propDefine = {} as const;
 
 export type RegisterViewProps = ExtractPropTypes<typeof propDefine>;
 
+interface TurnstileWidgetHandle {
+    requestToken: (action: TurnstileAction) => Promise<string>;
+    takeToken: (action: TurnstileAction) => string | null;
+    reset: (action?: TurnstileAction) => void;
+}
+
 // 三、组件注册入口
 export default defineComponent({
     name: 'RegisterView',
@@ -107,13 +113,31 @@ export default defineComponent({
 
 // 四、组件实例
 export class Instance {
-    public turnstileWidgetRef = ref<{ requestToken: (action: TurnstileAction) => Promise<string> } | null>(null);
-    public resetTurnstileWidgetRef = ref<{ requestToken: (action: TurnstileAction) => Promise<string> } | null>(null);
-    /** 挑战挂在当前可交互表单内；重置弹层关闭会卸载并取消其挑战。 */
+    /** 三条发码入口各自挂载内嵌门禁 widget；挑战仅绑定 send_code。 */
+    public registerTurnstileWidgetRef = ref<TurnstileWidgetHandle | null>(null);
+    public bindTurnstileWidgetRef = ref<TurnstileWidgetHandle | null>(null);
+    public resetTurnstileWidgetRef = ref<TurnstileWidgetHandle | null>(null);
+    public registerTurnstileReady = ref(false);
+    public bindTurnstileReady = ref(false);
+    public resetTurnstileReady = ref(false);
+    public handleRegisterTurnstileReady = (ready: boolean): void => { this.registerTurnstileReady.value = ready; };
+    public handleBindTurnstileReady = (ready: boolean): void => { this.bindTurnstileReady.value = ready; };
+    public handleResetTurnstileReady = (ready: boolean): void => { this.resetTurnstileReady.value = ready; };
+
+    /** 根据当前激活表单选择发码门禁 widget（重置弹层 > 旧账号绑邮 > 注册表单）。 */
+    private getSendCodeTurnstileWidget = (): TurnstileWidgetHandle | null => {
+        if (this.showResetPanel.value) return this.resetTurnstileWidgetRef.value;
+        if (this.requiresEmailBinding.value) return this.bindTurnstileWidgetRef.value;
+        return this.registerTurnstileWidgetRef.value;
+    };
+    /** 取走当前已通过门禁的 send_code 令牌，并立即重建下一次挑战。 */
     public getTurnstileToken = async (action: TurnstileAction): Promise<string> => {
-        const widget = this.showResetPanel.value ? this.resetTurnstileWidgetRef.value : this.turnstileWidgetRef.value;
+        if (action !== 'send_code') throw new Error(this.t('auth.turnstileUnavailable'));
+        const widget = this.getSendCodeTurnstileWidget();
         if (!widget) throw new Error(this.t('auth.turnstileUnavailable'));
-        return widget.requestToken(action);
+        const token = widget.takeToken(action);
+        if (token === null) throw new Error(this.t('auth.turnstileChecking'));
+        return token;
     };
     public languageOptions = LANGUAGE_OPTIONS;
 
@@ -233,7 +257,26 @@ export class Instance {
         this.emailVerified = verificationFlows.emailVerified;
         this.emailCheckStatus = verificationFlows.emailCheckStatus;
         this.emailCheckMessage = verificationFlows.emailCheckMessage;
-        this.handleSendCode = verificationFlows.handleSendCode;
+        const rawHandleSendCode = verificationFlows.handleSendCode;
+        this.handleSendCode = async (): Promise<void> => {
+            if (this.mode.value === 'register') {
+                const normalizedPassword = String(this.password.value || '').trim();
+                const normalizedConfirmPassword = String(this.confirmPassword.value || '').trim();
+                if (!isValidEmail(this.email.value)) {
+                    this.setFormState('error', this.t('auth.invalidEmail'));
+                    return;
+                }
+                if (!isValidPassword(normalizedPassword)) {
+                    this.setFormState('error', this.t('auth.passwordRuleError'));
+                    return;
+                }
+                if (normalizedConfirmPassword !== normalizedPassword) {
+                    this.setFormState('error', this.t('auth.passwordMismatch'));
+                    return;
+                }
+            }
+            await rawHandleSendCode();
+        };
         this.handleVerifyCode = verificationFlows.handleVerifyCode;
         this.resetEmailVerification = verificationFlows.resetEmailVerification;
 
@@ -246,7 +289,11 @@ export class Instance {
         this.getStoredBindingUser = verificationFlows.getStoredBindingUser;
         this.handleBindSendCode = verificationFlows.handleBindSendCode;
         this.handleBindEmailSubmit = verificationFlows.handleBindEmailSubmit;
-        this.cancelBinding = verificationFlows.cancelBinding;
+        const rawCancelBinding = verificationFlows.cancelBinding;
+        this.cancelBinding = () => {
+            this.bindTurnstileReady.value = false;
+            rawCancelBinding();
+        };
 
         this.showResetPanel = verificationFlows.showResetPanel;
         this.resetEmail = verificationFlows.resetEmail;
@@ -257,8 +304,16 @@ export class Instance {
         this.isResetSubmitting = verificationFlows.isResetSubmitting;
         this.resetCodeCountdown = verificationFlows.resetCodeCountdown;
         this.resetCodeSent = verificationFlows.resetCodeSent;
-        this.openResetPanel = verificationFlows.openResetPanel;
-        this.closeResetPanel = verificationFlows.closeResetPanel;
+        const rawOpenResetPanel = verificationFlows.openResetPanel;
+        this.openResetPanel = () => {
+            this.resetTurnstileReady.value = false;
+            rawOpenResetPanel();
+        };
+        const rawCloseResetPanel = verificationFlows.closeResetPanel;
+        this.closeResetPanel = () => {
+            this.resetTurnstileReady.value = false;
+            rawCloseResetPanel();
+        };
         this.handleResetSendCode = verificationFlows.handleResetSendCode;
         this.handleResetSubmit = verificationFlows.handleResetSubmit;
 
@@ -287,6 +342,52 @@ export class Instance {
             src: this.resolvePublicAssetPath(`avatars/avatar-${index}.svg`),
         })),
     );
+
+    /** 注册密码实时校验：非空且不满足「字母+数字、6-64 位」时提示 */
+    public passwordRuleInvalid = computed(() => {
+        if (this.mode.value !== 'register') return false;
+        const value = String(this.password.value || '').trim();
+        return value.length > 0 && !isValidPassword(value);
+    });
+
+    /** 确认密码实时校验：非空且与密码不一致时提示 */
+    public confirmPasswordInvalid = computed(() => {
+        if (this.mode.value !== 'register') return false;
+        const password = String(this.password.value || '').trim();
+        const confirm = String(this.confirmPassword.value || '').trim();
+        return confirm.length > 0 && confirm !== password;
+    });
+
+    /** 注册邮箱实时格式校验 */
+    public emailInvalid = computed(() => {
+        if (this.mode.value !== 'register') return false;
+        const value = String(this.email.value || '').trim();
+        return value.length > 0 && !isValidEmail(value);
+    });
+
+    /** 发码前置条件：邮箱格式合法 + 密码符合安全规则 + 两次密码一致 + 人机校验已通过 */
+    public canSendRegisterCode = computed(() => {
+        const password = String(this.password.value || '').trim();
+        const confirm = String(this.confirmPassword.value || '').trim();
+        return (
+            isValidEmail(this.email.value)
+            && isValidPassword(password)
+            && confirm === password
+            && this.registerTurnstileReady.value
+        );
+    });
+
+    /** 重置密码弹层实时校验 */
+    public resetPasswordInvalid = computed(() => {
+        const value = String(this.resetNewPassword.value || '').trim();
+        return value.length > 0 && !isValidPassword(value);
+    });
+
+    public resetConfirmInvalid = computed(() => {
+        const value = String(this.resetConfirmPassword.value || '').trim();
+        const password = String(this.resetNewPassword.value || '').trim();
+        return value.length > 0 && value !== password;
+    });
 
     //#endregion
 
@@ -402,6 +503,7 @@ export class Instance {
         if (nextMode === 'login') {
             this.confirmPassword.value = '';
             this.resetEmailVerification();
+            this.registerTurnstileReady.value = false;
             this.selectedAvatarIndex.value = 0;
         }
     };
@@ -470,8 +572,6 @@ export class Instance {
             if (normalizedUsername) payload.username = normalizedUsername;
             if (normalizedUsername.toLowerCase() === 'user') {
                 payload.guest_device_id = getOrCreateGuestDeviceId() || undefined;
-            } else {
-                payload.turnstile_token = await this.getTurnstileToken('login');
             }
 
             const result: any = await apiAuthLogin(payload);
@@ -520,10 +620,6 @@ export class Instance {
             this.setFormState('error', this.t('auth.invalidEmail'));
             return;
         }
-        if (!this.emailVerified.value) {
-            this.setFormState('error', this.t('auth.pleaseVerifyEmailFirst'));
-            return;
-        }
         if (!isValidPassword(normalizedPassword)) {
             this.setFormState('error', this.t('auth.passwordRuleError'));
             return;
@@ -532,12 +628,15 @@ export class Instance {
             this.setFormState('error', this.t('auth.passwordMismatch'));
             return;
         }
+        if (!this.emailVerified.value) {
+            this.setFormState('error', this.t('auth.pleaseVerifyEmailFirst'));
+            return;
+        }
 
         this.isSubmitting.value = true;
         this.setFormState('', '');
         try {
             await apiAuthRegister({
-                turnstile_token: await this.getTurnstileToken('register'),
                 email: normalizedEmail,
                 email_code: this.emailCode.value,
                 password: normalizedPassword,

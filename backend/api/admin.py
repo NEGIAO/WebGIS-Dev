@@ -7,11 +7,7 @@ import json
 import logging
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
-
-# 北京时间（UTC+8）
-_BEIJING_TZ = timezone(timedelta(hours=8))
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -25,6 +21,7 @@ from api.auth.system_config import (
     _set_system_config_value_sync,
 )
 from config import get_settings, l3_status_flags
+from core.time_utils import iso_now
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +61,6 @@ class UpdateDownloadTtlRequest(BaseModel):
 
 def _db_connection() -> sqlite3.Connection:
     return get_auth_db_connection()
-
-
-def _iso_now() -> str:
-    return datetime.now(_BEIJING_TZ).isoformat()
 
 
 def _validate_identifier(name: str) -> str:
@@ -320,7 +313,7 @@ def _collect_guest_contexts_before_delete_sync(
 
 
 def _publish_announcement_sync(message: str, admin_username: str) -> int:
-    now_iso = _iso_now()
+    now_iso = iso_now()
 
     with _db_connection() as conn:
         conn.execute(
@@ -340,7 +333,7 @@ def _publish_announcement_sync(message: str, admin_username: str) -> int:
 
 
 def _update_admin_contact_sync(contact: str) -> None:
-    now_iso = _iso_now()
+    now_iso = iso_now()
 
     with _db_connection() as conn:
         conn.execute(
@@ -387,7 +380,7 @@ def _get_admin_overview_sync() -> Dict[str, Any]:
         "total_messages": int((dict(total_messages).get("cnt") if total_messages else 0) or 0),
         "active_announcement": int((dict(active_announcement).get("cnt") if active_announcement else 0) or 0),
         "l3_env_status": _get_l3_env_status(),
-        "snapshot_at": _iso_now(),
+        "snapshot_at": iso_now(),
     }
 
 

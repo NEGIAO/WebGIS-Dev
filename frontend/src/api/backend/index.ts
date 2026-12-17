@@ -9,8 +9,6 @@ export { default, default as backendAPI, BACKEND_BASE_URL, handleApiError } from
 
 export * from './auth';
 export * from './location';
-export * from './weather';
-export * from './routing';
 export * from './agent';
 export * from './statistics';
 export * from './admin';

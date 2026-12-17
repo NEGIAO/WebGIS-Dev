@@ -29,14 +29,11 @@ import {
 } from '@common/basemap/remoteServices';
 import { buildArcgisExportTemplate } from '@common/basemap/wmsService';
 import { createStyleDocument, mergePresentation, refreshPresentation, registerPresentationPort, type StyleDocument } from '@common/portrayal';
+import { stripTrailingSlash } from '@/config/publicRuntime';
 import { createCesiumLayerLabel } from './portrayal/cesiumLayerLabel';
 
 const MERCATOR_HALF = 20037508.342789244;
 // 容量上限由 zIndexBands 在线服务子带（100~149）约束，Cesium 侧无 zIndex 限制
-
-function stripTrailingSlash(value: any) {
-    return String(value || '').replace(/\/+$/, '');
-}
 
 /** bbox 占位符数值计算（北起 y） */
 function bboxParts(z: number, x: number, y: number) {

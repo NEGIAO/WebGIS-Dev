@@ -16,9 +16,9 @@ const expect = (condition, message) => {
     if (!condition) failures.push(message);
 };
 
-// 174 是连续删除重复/失效预设后的冻结基线，只允许追加不允许回退；
+// 冻结基线（2026-12-17 收紧至当前 292，含 7 条 hidden 占位），只允许追加不允许回退；
 // 末项 id 不再硬编码，否则每加一个新预设都要改门禁。
-const MIN_PRESET_COUNT = 174;
+const MIN_PRESET_COUNT = 292;
 expect(ids.length >= MIN_PRESET_COUNT, `预设数量不得回退到 ${MIN_PRESET_COUNT} 以下，实际 ${ids.length}`);
 expect(new Set(ids).size === ids.length, '存在重复 preset id');
 expect(ids[0] === 'local_tiles_preset', `首个预设应为 local_tiles_preset，实际 ${ids[0]}`);

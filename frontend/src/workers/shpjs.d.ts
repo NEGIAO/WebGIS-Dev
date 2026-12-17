@@ -2,7 +2,7 @@
  * shpjs 第三方模块类型垫片
  *
  * shpjs@6.2.0 未随包提供 .d.ts，仓库也未安装 @types/shpjs。
- * 此处只声明 `workers/shpWorker.ts` 实际使用的调用形态，避免 IDE 侧出现
+ * 此处只声明 `domains/common/data-import/parsers/shpParser.ts` 实际使用的调用形态，避免 IDE 侧出现
  * TS7016（noImplicitAny 开启时）或把解析结果退化成裸 any。
  */
 

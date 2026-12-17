@@ -36,10 +36,6 @@ def _model_dump_compat(payload: BaseModel, *, exclude_none: bool = False, exclud
     return payload.dict(exclude_none=exclude_none, exclude_unset=exclude_unset)
 
 
-def _iso_now() -> str:
-    return datetime.now(_BEIJING_TZ).isoformat()
-
-
 def _utc_date_str() -> str:
     return datetime.now(_BEIJING_TZ).strftime("%Y-%m-%d")
 

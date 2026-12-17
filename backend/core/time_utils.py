@@ -8,9 +8,17 @@
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
+
+# 北京时间（UTC+8）
+_BEIJING_TZ = timezone(timedelta(hours=8))
+
+
+def iso_now() -> str:
+    """当前北京时间 ISO-8601 字符串（带 +08:00 偏移），供各 API 模块统一使用。"""
+    return datetime.now(_BEIJING_TZ).isoformat()
 
 
 def get_local_now() -> datetime:
@@ -21,19 +29,6 @@ def get_local_now() -> datetime:
         datetime: 含时区信息的本地 datetime 对象
     """
     return datetime.now().astimezone()
-
-
-def get_local_now_str(fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
-    """
-    获取当前本地时间的格式化字符串。
-
-    Args:
-        fmt: 时间格式，默认 '%Y-%m-%d %H:%M:%S'
-
-    Returns:
-        str: 格式化后的本地时间字符串
-    """
-    return get_local_now().strftime(fmt)
 
 
 async def hourly_chime_task(startup_time: datetime | None = None):

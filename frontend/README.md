@@ -63,18 +63,7 @@ npm run build:analyze
 
 ## 🔧 环境变量
 
-根目录 [`.env`](../.env) 已作为 L1 非涉密默认配置提交；前端 `VITE_*` 统一在仓库根配置，Vite 通过 `envDir=..` 读取：
-
-```env
-VITE_BACKEND_URL=http://localhost:7860
-# 本地后端已无 /proxy；瓦片代理走 VPS
-VITE_TILE_PROXY_BASE_URL=https://vpn.negiao.cn
-VITE_TILE_PROXY_MODE=fallback
-VITE_TILE_AUTO_PROXY_ENABLED=0
-VITE_BASE_URL=./
-VITE_BACKEND_REQUEST_TIMEOUT_MS=20000
-VITE_AGENT_REQUEST_TIMEOUT_MS=60000
-```
+前端 `VITE_*` 配置统一登记在 [`deploy/.env.example`](../deploy/.env.example)（配置 key 唯一权威清单）。Vite 关闭默认 env 加载，改为按 mode 二选一读取 `deploy/` 下的文件：`mode=production`（`npm run build`）读 [`deploy/.env`](../deploy/.env)（生产基线），其余模式（`npm run dev` / `build:analyze` 等）读 [`deploy/.env.local`](../deploy/.env.local)（本地开发覆盖值）。本 README 不再复制 key 清单，语义与默认值以 `.env.example` 与 [`Docs/Guide/configuration.md`](../Docs/Guide/configuration.md) 为准。
 
 > ⚠️ 天地图 TK 与 Cesium Ion Token 由管理员在用户中心统一配置，后端写入数据库；前端启动时通过 `/api/runtime-config/map-tokens` 读取一次主/备 token 池后直连第三方服务。不要在 `VITE_TIANDITU_TK` / `VITE_CESIUM_ION_TOKEN` 中写入真实值，Vite 会把它们打进前端产物。
 
@@ -104,7 +93,7 @@ VITE_BASE_URL=/WebGIS-Dev/ npm run build
 
 ## 🏛️ 架构文档
 
-平台八大核心功能的架构说明统一沉淀于 [`Docs/Architecture/`](../Docs/Architecture/)，完整跳转索引表见根 [README「架构文档」章节](../README.md#-架构文档)（前端相关模块尤为详尽）。
+平台八大核心功能的架构说明统一沉淀于 [`Docs/Architecture/`](../Docs/Architecture/)，完整跳转索引见根 [README「按意图导航」](../README.md#-按意图导航)（前端相关模块尤为详尽）。
 
 前端重点相关：
 

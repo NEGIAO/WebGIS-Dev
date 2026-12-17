@@ -184,47 +184,6 @@ export function getAmapErrorMessage(infocode: any) {
 }
 
 /**
- * 错误分类
- *
- * @param {number} statusCode - HTTP 状态码
- * @returns {'info'|'success'|'redirect'|'client_error'|'server_error'|'unknown'}
- */
-export function classifyHttpStatus(statusCode: any) {
-    const code = Number(statusCode);
-    if (code >= 100 && code < 200) return 'info';
-    if (code >= 200 && code < 300) return 'success';
-    if (code >= 300 && code < 400) return 'redirect';
-    if (code >= 400 && code < 500) return 'client_error';
-    if (code >= 500 && code < 600) return 'server_error';
-    return 'unknown';
-}
-
-/**
- * 判断是否为客户端错误（4xx）
- */
-export function isClientError(statusCode: any) {
-    return Number(statusCode) >= 400 && Number(statusCode) < 500;
-}
-
-/**
- * 判断是否为服务端错误（5xx）
- */
-export function isServerError(statusCode: any) {
-    return Number(statusCode) >= 500 && Number(statusCode) < 600;
-}
-
-/**
- * 判断该错误是否值得重试（超时、限流、服务端临时故障）
- *
- * @param {number} statusCode - HTTP 状态码
- * @returns {boolean}
- */
-export function isRetryable(statusCode: any) {
-    const code = Number(statusCode);
-    return [408, 429, 500, 502, 503, 504].includes(code);
-}
-
-/**
  * 根据 HTTP 状态码生成面向用户的完整错误提示
  * 适用于拦截器和 API 模块统一调用
  *

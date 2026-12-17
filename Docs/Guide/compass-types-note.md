@@ -1,6 +1,6 @@
 # TypeScript 类型定义
 
-这个文件夹包含了项目中使用的 TypeScript 类型定义。
+罗盘（风水罗盘）的 TypeScript 类型定义位于 `frontend/src/domains/common/compass/svg/types/`（别名 `@common/compass/svg/types`）。
 
 ## 文件结构
 
@@ -15,13 +15,13 @@
 
 ```typescript
 // 导入单个类型
-import type { FengShuiCompassConfig } from '@/types';
+import type { FengShuiCompassConfig } from '@common/compass/svg/types';
 
 // 导入多个类型
-import type { FengShuiCompassConfig, Layer, ThemeItem } from '@/types';
+import type { FengShuiCompassConfig, Layer, ThemeItem } from '@common/compass/svg/types';
 
 // 导入所有类型
-import type * as Types from '@/types';
+import type * as Types from '@common/compass/svg/types';
 ```
 
 ## 类型说明
@@ -64,9 +64,9 @@ import type * as Types from '@/types';
 
 ## 添加新类型
 
-1. 在相应的类型文件中添加新的接口或类型定义
+1. 在 `frontend/src/domains/common/compass/svg/types/` 对应类型文件中添加新的接口或类型定义
 2. 在 `index.ts` 中导出新添加的类型
-3. 在组件中导入并使用新类型
+3. 在组件中从 `@common/compass/svg/types` 导入并使用新类型
 
 ## 注意事项
 

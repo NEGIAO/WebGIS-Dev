@@ -731,8 +731,3 @@ def build_frontend_redirect(success: bool, params: Dict[str, Any]) -> str:
         return f"{prefix}#{hash_part}{separator}{query}"
     separator = "&" if "?" in base_url else "?"
     return f"{base_url}{separator}{query}"
-
-
-def serialize_oauth_user_payload(user: Dict[str, Any]) -> str:
-    """将公开用户信息 JSON 序列化为 URL 参数可承载字符串。"""
-    return json.dumps(user, ensure_ascii=False, separators=(",", ":"))

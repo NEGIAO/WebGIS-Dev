@@ -26,21 +26,9 @@ def _get_transformer(from_crs: str, to_crs: str) -> Transformer:
     return Transformer.from_crs(from_crs, to_crs, always_xy=True)
 
 
-def reproject_geom(geom, from_crs: str, to_crs: str):
-    """将单个 Shapely 几何从一个 CRS 转换到另一个 CRS"""
-    transformer = _get_transformer(from_crs, to_crs)
-    return shapely_transform(transformer.transform, geom)
-
-
 def reproject_geoms_to_3857(geoms: list) -> list:
     """将 Shapely 几何列表从 EPSG:4326 转换到 EPSG:3857"""
     transformer = _get_transformer("EPSG:4326", "EPSG:3857")
-    return [shapely_transform(transformer.transform, g) for g in geoms if g is not None and not g.is_empty]
-
-
-def reproject_geoms_to_4326(geoms: list) -> list:
-    """将 Shapely 几何列表从 EPSG:3857 转换到 EPSG:4326"""
-    transformer = _get_transformer("EPSG:3857", "EPSG:4326")
     return [shapely_transform(transformer.transform, g) for g in geoms if g is not None and not g.is_empty]
 
 

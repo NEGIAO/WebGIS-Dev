@@ -117,7 +117,7 @@ tiles.negiao.cc.cd"]
 
 ### 第二层：CI/CD 层
 
-**主部署工作流**：[.github/workflows/deploy.yml](../../.github/workflows/deploy.yml)；另有 4 个辅助工作流：`codeql.yml`（CodeQL 安全扫描）、`pre-check.yml`（PR Check）、`dependabot-automerge.yml`（Dependabot 自动合并）、`traffic-counter.yml`（访问统计更新）。
+**主部署工作流**：[.github/workflows/deploy.yml](../../.github/workflows/deploy.yml)；另有 4 个辅助工作流：`codeql.yml`（CodeQL 安全扫描）、`pre-check.yml`（PR Check）、`auto-merge.yml`（机器人 PR 自动合并，由 PR Check 完成事件/定时触发）、`traffic-counter.yml`（访问统计更新）。
 
 触发条件：`main` 分支 push 或手动触发（`workflow_dispatch`）
 
