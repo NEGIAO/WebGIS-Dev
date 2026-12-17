@@ -11,6 +11,19 @@
 
 ## P0 — Bug 与回归风险（先做，1 个工作日内）
 
+### 2026-12-17 暂存区 V3.7.40 审查旁发现（未顺手改，待确认/可单独立项）
+
+- [ ] **人物漫游飞行 HUD 状态滞后（HEAD 存量）**：`frontend/src/domains/cesium/modules/player-controller/usePlayerController.ts` 把 `player.onGroundChange` 当作飞行态刷新入口（`isFlying.value = player.getIsFlying()`），但 `InputSystem.applyAction('toggleFly')` 直接改 `c.isFlying` 不触发 `onGroundChange`，玩家按 F 切换飞行后宿主 `isFlying` ref 可能不更新。建议在 `playerController` 新增 `onFlyChange` 回调并在 `toggleFly`/`reset` 处派发，宿主订阅之。
+- [ ] **在线僵尸检测空闲阈值口径不一致**：`deploy/.env` 被调为 `PRESENCE_IDLE_CHALLENGE_SECONDS=1800`（30 分钟），而 `deploy/.env.example` 与 `backend/config/catalog.py` 默认仍为 300（5 分钟）。V3.7.40 审查按「尊重暂存内容」保留 1800 并同步 `Docs/Architecture/identity-auth-security.md`；请用户确认是长期生产基线（则同步 `.env.example`/catalog 默认或在文档固定说明）还是误改（回退 300）。
+- 日志：[2026-12-17 V3.7.40 暂存区审查与版本归并](../LLM_record/26-12/2026-12-17/2026-12-17-v3740-staged-review-and-consolidation.md)
+
+### 2026-12-17 本地 Docker AI 助手宿主网关联调（V3.7.40，已收口）
+
+- [x] 本地个人 Key 网关 `http://127.0.0.1:3425/v1` 在 Docker 后端容器内不可达（容器内 127.0.0.1 指向自身）：`deploy/.env.local` 开启 `AGENT_ALLOW_INSECURE_BASE_URL=true` 并注明改用 `http://host.docker.internal:3425/v1`；`core.net_guard` 将 `host.docker.internal` 识别为回环 host，保持生产 false/https 护栏不变。
+- [x] 新增 `backend/tests/test_net_guard.py` 回归；后端 417 passed + 24 subtests，实测 user-config/models/chat 全 200。
+- [ ] 待用户实机：前端把 Base URL 改为 `http://host.docker.internal:3425/v1` 后保存并发起对话；前端保存失败仍乐观显示“个人 Key 已启用”的状态一致性问题另立 L2。
+- 日志：[2026-12-17 本地 Docker AI 宿主网关联调修复](../LLM_record/26-12/2026-12-17/2026-12-17-local-docker-ai-host-gateway-fix.md)
+
 ### 2026-12-15 暂存区审查旁发现：云画质回归断言与预设不一致（HEAD 存量）
 
 - [x] ~~`frontend/tests/cesium/cloudRenderBudget.test.ts` 的 `smooth.layer0Coverage` 断言期望 `0.28`，而 `cloudQualityPresets.ts` 当前 `smooth` 预设为 `0.20`（HEAD V3.7.36 提交态已不一致，非 V3.7.37 暂存区引入）。全量 `vitest run` 因此固定 1 项失败；需云画质负责人确认以预设还是断言为准后单独立项修复，本次审查不越权改动云观感参数。记录见 [V3.7.37 审查日志](../LLM_record/26-12/2026-12-15/2026-12-15-v3737-staged-review-and-consolidation.md)。~~ **2026-12-17 已修（V3.7.39）**：经用户确认 `0.20` 是主动优化的观感参数，保留 `cloudQualityPresets.ts` 的 `smooth.layer0Coverage = 0.20`、`balanced.layer1Coverage = 0.20` 不变，将 `cloudRenderBudget.test.ts` 断言由 `0.28` 改为 `0.2` 并加「用户主动优化，勿改回」注释；全量 `vitest run` 转绿。日志 [2026-12-17 遗留清理](../LLM_record/26-12/2026-12-17/2026-12-17-legacy-issue-cleanup.md)。

@@ -17,6 +17,10 @@ import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesS
 import { markIpLocationFromBackend } from '@common/map-view/services/autoLocationMark';
 import { injectAppVersionToUrl } from '@common/url-state/appVersionQuery';
 import { checkAppVersionStale } from '@common/app/useAppVersionCheck';
+import { installMobileViewportLock } from '@/utils/mobileViewportLock';
+
+// V3.7.40：移动端整页缩放锁（保留地图双指缩放），必须在应用挂载前安装。
+installMobileViewportLock();
 
 // V3.7.12：首页加载即把构建版本写入 URL search（?v=3.7.12），
 // 供缓存标识与人工排查；replaceState 不新增历史记录、不触发路由重建。

@@ -32,6 +32,7 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
+| [`2026-12-17-mobile-page-zoom-lock-plan.md`](2026-12-17-mobile-page-zoom-lock-plan.md) | 🔵 实施中 | 移动端整页缩放锁定（方案 B：viewport + 触屏手势锁 + iOS gesture，保留地图双指） | 用户已批准；代码/单测/门禁已落地并归并 V3.7.40，iOS 微信/浏览器真机验证待做 |
 | [`2026-12-14-large-data-import-pipeline-plan.md`](2026-12-14-large-data-import-pipeline-plan.md) | 🔵 实施中 | **大数据导入进度与性能治理** | 统一进度/取消/有界调度、JSON Worker、OL 分块/栅格采样、Cesium GLB 与影像预算、轻量样例和居中遮罩已实施；仅代码验证，最终界面/触屏与真实数据矩阵待验收 |
 | [`2026-12-14-unified-data-import-pipeline-plan.md`](2026-12-14-unified-data-import-pipeline-plan.md) | 🔵 实施中 | **外部数据导入统一生命周期** | 用户已全量授权；P0–P4 代码、双引擎/远程服务/失败反馈/资源补偿/门禁已落地，待真实 WebGL、大文件与触屏验收 |
 | [`2026-12-14-cesium-performance-grounding-rendering-unification-plan.md`](2026-12-14-cesium-performance-grounding-rendering-unification-plan.md) | 🔵 实施中 | **Cesium 性能、贴地与渲染历史债务统一调研** | 本轮贴地可逆/0m、分批代次、相机标签导航刷新/监听、预算参数与文档已交付；最后补丁依用户指示未重测，交并行 Agent debug。P0 完整性能基线、P2 按需模式开启、P3 设备调优及 P4 真实数据/设备验收仍待续 |

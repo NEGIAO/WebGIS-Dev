@@ -99,12 +99,18 @@ Docs/
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
 │   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md；2026-12-17-legacy-issue-cleanup.md）
-│       ├── 2026-12-17/                # 历史遗留问题清理 + Turnstile 注册链路修复与在线僵尸用户检测 + HF 版本号/发码内嵌门禁 + 僵尸验证成功率修复
+│       ├── 2026-12-17/                # 历史遗留问题清理 + Turnstile 注册链路修复与在线僵尸用户检测 + HF 版本号/发码内嵌门禁 + 僵尸验证成功率修复；V3.7.40 归并：本地 Docker AI 宿主网关联调 + 移动端整页缩放锁 + 三维模块加载进度与人物漫游修复 + 地名搜索自动折叠与高德默认/UI 重构 + 暂存区审查归并
 │       │   ├── 2026-12-17-legacy-issue-cleanup.md # 遗留清理：cloudRenderBudget 断言恢复、forceDataSourceClampToGround 删除、isTerrainEnabled 收敛、README/CHANGELOG/TODO 链接修复
 │       │   ├── 2026-12-17-turnstile-registration-and-zombie-presence.md # Turnstile 模态/发码校验/注册实时校验 + 5min 空闲挑战、30s 超时回收 token、多标签安全
 │       │   ├── 2026-12-17-v3739-staged-review-and-consolidation.md # V3.7.39 暂存区审查与版本归并：挑战取消/自动轮询只读/前端竞态修复、版本统一
 │       │   ├── 2026-12-17-v3740-hf-version-and-turnstile-inline.md # V3.7.39：HF 归档纳入 README 修复 V0.0.0；登录移除 Turnstile，发码按钮上方内嵌门禁通过后才可点击
-│       │   └── 2026-12-17-v3741-presence-verify-reliability.md # V3.7.39：Turnstile 弹层预热 + 验证中暂停超时回收/提交时刻判定 + 前端倒计时冻结
+│       │   ├── 2026-12-17-v3741-presence-verify-reliability.md # V3.7.39：Turnstile 弹层预热 + 验证中暂停超时回收/提交时刻判定 + 前端倒计时冻结
+│       │   ├── 2026-12-17-local-docker-ai-host-gateway-fix.md # V3.7.40（过程编号）：本地 Docker AI 助手 host.docker.internal 网关放行与回环 host 回归测试
+│       │   ├── 2026-12-17-mobile-page-zoom-lock.md # V3.7.40 归并（过程编号 V3.7.41）：移动端整页缩放锁（viewport + 触屏手势 + iOS gesture，保留地图双指）
+│       │   ├── 2026-12-17-cesium-module-loading-and-player-roam-fix.md # V3.7.40 归并（过程编号 V3.7.42）：三维模块统一加载进度遮罩 + 人物漫游碰撞/朝向/动画修复
+│       │   ├── 2026-12-17-location-search-auto-collapse.md # V3.7.40 归并（过程编号 V3.7.43）：地名搜索选中结果自动折叠与失焦、再聚焦无感展开及一键清空
+│       │   ├── 2026-12-17-location-search-amap-default-and-ui-redesign.md # V3.7.40 归并（过程编号 V3.7.44）：默认高德 API 同步、捕获阶段全局失焦收起与搜索浮层卡片 UI 重构
+│       │   └── 2026-12-17-v3740-staged-review-and-consolidation.md # V3.7.40 暂存区审查与版本归并：owner 会话令牌/重入守卫/动画解绑/检索代次/iOS 手势修复，五条版本记录合并为唯一 V3.7.40
 │       ├── 2026-12-16/                # 高德矢量瓦片全要素提取（五层解析、WGS-84 纠偏、面板分层多选）、V3.7.38 终审归并与提交前复审（第三轮）、导入贴地异常自动降级与二维导入三维数据提示
 │       │   ├── 2026-12-16-amap-full-vector-fetch.md # 高德五层解析/样式分类/精确裁剪/面板分层与测试记录
 │       │   ├── 2026-12-16-3d-only-import-hint-in-2d.md # 二维视图拖入坐标重建 3D Tiles ZIP/GLB 时明确提示切换三维视图
@@ -208,6 +214,7 @@ Docs/
 ├── Refactor.md                        # 重构记录
 └── TODO/                              # 方案与待办（入口 README.md）
     ├── README.md # 索引与状态机（唯一入口；已实现、待验收与未实施分列）
+    ├── 2026-12-17-mobile-page-zoom-lock-plan.md # 🔵 实施中：移动端整页缩放锁定（方案 B，已归并 V3.7.40 落地代码/测试，待真机）
     ├── 2026-12-14-v3734-acceptance-test-plan.md # V3.7.34 全功能人工验收清单（A–H 八组）
     ├── 2026-12-13-basemap-panel-bidirectional-binding-plan.md # 面板底图选择与地图引擎瓦片双向绑定（已落地，待实机验收）
     ├── 2026-12-14-unified-data-import-pipeline-plan.md # 导入架构调研与已授权实施；待实机验收

@@ -23,7 +23,7 @@ export const DEFAULT_PLAYER_MODEL_CONFIG = {
     flyHoverRightAnim: 'flyHoverRight',
     flyHoverUpAnim: 'flyHoverUp',
     flyHoverDownAnim: 'flyHoverDown',
-    rotateY: -Math.PI / 2,
+    rotateY: 0,
     facingOffset: Math.PI / 2,
 };
 

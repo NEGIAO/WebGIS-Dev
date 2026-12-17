@@ -6,7 +6,7 @@
  */
 import { computed, defineComponent, onBeforeUnmount, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import { useMessage } from '@common/shell/useMessage';
-import { hideLoading, showLoading } from '@common/ui/loading';
+import { hideLoading, setLoadingProgressDetail, showLoading } from '@common/ui/loading';
 import { translate as t } from '@common/app/useLocale';
 import { createFluidRuntime } from './fluidRuntime';
 import LilGuiControls from '@cesium-domain/components/LilGuiControls.vue';
@@ -291,7 +291,16 @@ export class Instance {
 		const centerHeight = Number.isFinite(pickedHeight) ? pickedHeight : 0;
 		const horizontalDimensions = new Cesium.Cartesian3(FLUID_HORIZONTAL_SIZE, FLUID_HORIZONTAL_SIZE, 0);
 
-		showLoading(t('loading.fluidHeights'));
+		showLoading(t('loading.fluidHeights'), {
+			owner: 'cesium-fluid',
+			timeoutMs: 0,
+			progress: 0.1,
+			progressDetail: { fraction: 0.1, label: '地形采样', message: '正在采样区域高程网格…' },
+			cancelable: true,
+			onCancel: () => {
+				this.fluidCreationId += 1;
+			},
+		});
 		try {
 			this.destroyFluidOnly();
 
@@ -311,6 +320,11 @@ export class Instance {
 			const dimensions = new Cesium.Cartesian3(FLUID_HORIZONTAL_SIZE, FLUID_HORIZONTAL_SIZE, fluidDepth);
 
 			if (creationId !== this.fluidCreationId) return;
+
+			setLoadingProgressDetail(
+				{ fraction: 0.85, label: '初始化水体', message: '正在构建流体渲染管线…' },
+				'cesium-fluid'
+			);
 
 			// 水体创建已确定，此时才翻转场景开关并挂天空后处理
 			this.prepareScene(viewer, Cesium);
@@ -366,7 +380,7 @@ export class Instance {
 				/* ignore */
 			}
 		} finally {
-			hideLoading();
+			hideLoading('cesium-fluid');
 		}
 	}
 

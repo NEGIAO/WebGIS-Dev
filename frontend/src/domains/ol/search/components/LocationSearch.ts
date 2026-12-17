@@ -8,7 +8,18 @@ import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { isAuthenticated } from '@common/user/services/auth';
-import { Search as SearchIcon } from '@lucide/vue';
+import {
+	Check as CheckIcon,
+	ChevronDown as ChevronDownIcon,
+	ChevronLeft as ChevronLeftIcon,
+	ChevronRight as ChevronRightIcon,
+	ChevronUp as ChevronUpIcon,
+	Copy as CopyIcon,
+	MapPin as MapPinIcon,
+	MapPinOff as MapPinOffIcon,
+	Search as SearchIcon,
+	X as ClearIcon,
+} from '@lucide/vue';
 import { globalAbortManager } from '@common/utils/abortManager';
 import { ensureApiQuota, fetchQuotaSnapshot } from '@/api/quotaGuard';
 
@@ -21,13 +32,13 @@ const propDefine = {
 	placeholder: { type: String, default: '搜索地名，如：郑州' },
 	pageSize: { type: Number, default: 10 },
 	storageKey: { type: String, default: '' },
-	defaultService: { type: String, default: 'tianditu' },
+	defaultService: { type: String, default: 'amap' },
 	services: {
 		type: Array as PropType<any[]>,
 		default: () => [
-			{ value: 'tianditu', label: '天地图' },
-			{ value: 'nominatim', label: '国际（Nominatim）' },
-			{ value: 'amap', label: '高德（Amap）' },
+			{ value: 'amap', label: '高德（推荐）', shortLabel: '高德', desc: '国内 POI 精准检索' },
+			{ value: 'tianditu', label: '天地图', shortLabel: '天地图', desc: '国家地名与行政区' },
+			{ value: 'nominatim', label: '国际（Nominatim）', shortLabel: '国际', desc: '全球 OSM 地名库' },
 		],
 	},
 } as const;
@@ -37,7 +48,18 @@ export type LocationSearchProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'LocationSearch',
-	components: { SearchIcon },
+	components: {
+		SearchIcon,
+		ClearIcon,
+		ChevronDownIcon,
+		ChevronUpIcon,
+		ChevronLeftIcon,
+		ChevronRightIcon,
+		CheckIcon,
+		MapPinIcon,
+		MapPinOffIcon,
+		CopyIcon,
+	},
 	props: propDefine,
 	emits: ['select-result'],
 	setup(props, ctx) {
@@ -51,14 +73,18 @@ export class Instance {
 	public t!: (key: string, params?: Record<string, any>) => string;
 
 	public rootRef = ref<HTMLElement | null>(null);
+	public searchInputRef = ref<HTMLInputElement | null>(null);
 	public keywords = ref('');
 	public page = ref(1);
 	public loading = ref(false);
 	public searched = ref(false);
+	public resultsExpanded = ref(false);
+	public selectedResultKey = ref('');
 	public items = ref<any[]>([]);
 	public total = ref(0);
 	public service = ref('');
 	public showServiceMenu = ref(false);
+	public copiedPoiId = ref('');
 
 	// 搜索扣费状态：本次消耗由 /me 配额差值实时反推，剩余为当日可用额度
 	public lastSearchCost = ref(0);
@@ -67,6 +93,10 @@ export class Instance {
 
 	private message: ReturnType<typeof useMessage>;
 	private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+	private hasStoredService = false;
+	/** 检索代次：清空/新检索时递增，用于丢弃过期响应并避免旧请求复位新请求的 loading */
+	private searchSeq = 0;
 
 	constructor(
 		private props: LocationSearchProps,
@@ -111,6 +141,36 @@ export class Instance {
 		return Math.max(1, Math.ceil(totalVal / pageSize));
 	});
 
+	/** 是否存在可重新展开的本地缓存结果 */
+	public hasCachedResults = computed(() => {
+		if (this.loading.value) return false;
+		if (!String(this.keywords.value || '').trim()) return false;
+		return this.searched.value || this.items.value.length > 0;
+	});
+
+	/** 是否展示结果面板（空态 / 结果卡片 / 分页） */
+	public showResultsPanel = computed(() => {
+		if (this.loading.value || !this.resultsExpanded.value) return false;
+		return this.searched.value || this.items.value.length > 0;
+	});
+
+	/** 当前选中的搜索服务源完整配置 */
+	public currentServiceOption = computed(() => {
+		return (
+			this.props.services.find((item: any) => item.value === this.service.value) ||
+			this.props.services[0] || { value: this.service.value, label: this.service.value }
+		);
+	});
+
+	/** 搜索条胶囊内展示的服务源短名称 */
+	public currentServiceShortLabel = computed(() => {
+		const option = this.currentServiceOption.value;
+		if (option?.shortLabel) return String(option.shortLabel);
+		const raw = String(option?.label || option?.value || '');
+		const stripped = raw.replace(/[（(][^）)]*[）)]/g, '').trim();
+		return stripped || raw;
+	});
+
 	//#endregion
 
 	//#region 生命周期
@@ -120,9 +180,12 @@ export class Instance {
 		watch(this.keywords, (val) => {
 			this.clearDebounceTimer();
 			if (!String(val || '').trim()) {
+				this.searchSeq += 1;
 				this.items.value = [];
 				this.total.value = 0;
 				this.searched.value = false;
+				this.resultsExpanded.value = false;
+				this.selectedResultKey.value = '';
 				return;
 			}
 			this.debounceTimer = setTimeout(() => {
@@ -130,37 +193,44 @@ export class Instance {
 			}, 500);
 		});
 
-		// 服务源切换：持久化 + 有词则立即重查
-		watch(this.service, (val) => {
-			if (this.props.storageKey) {
-				try {
-					window.localStorage.setItem(this.props.storageKey, val);
-				} catch {
-					/* localStorage 写入失败 */
+		// 未手动固化服务源时，跟随宿主默认服务源（如国内高德 / 海外 Nominatim）同步
+		watch(
+			() => this.props.defaultService,
+			(nextDefault) => {
+				if (this.hasStoredService || !nextDefault) return;
+				if (this.props.services.some((item: any) => item.value === nextDefault)) {
+					this.service.value = nextDefault;
 				}
 			}
-			if (String(this.keywords.value || '').trim()) {
-				this.clearDebounceTimer();
-				this.runSearch(1);
-			}
-		});
+		);
 
 		onMounted(() => {
 			if (this.props.storageKey) {
 				try {
 					const val = window.localStorage.getItem(this.props.storageKey);
-					if (val && this.props.services.some((item: any) => item.value === val)) this.service.value = val;
+					if (val && this.props.services.some((item: any) => item.value === val)) {
+						this.service.value = val;
+						this.hasStoredService = true;
+					}
 				} catch {
 					/* localStorage 读取失败 */
 				}
 			}
-			document.addEventListener('click', this.handleOutsideClick);
+			// 捕获阶段监听全局 pointerdown 与 focusin：即使其它控件调用 @click.stop（如底图选择器），
+			// 点击别处或 Tab 切走焦点也能立即隐藏搜索浮层避免遮挡视图
+			document.addEventListener('pointerdown', this.handleOutsidePointerDown, true);
+			document.addEventListener('focusin', this.handleOutsideFocusIn, true);
 			this.refreshQuota();
 		});
 
 		onBeforeUnmount(() => {
 			this.clearDebounceTimer();
-			document.removeEventListener('click', this.handleOutsideClick);
+			if (this.copyResetTimer) {
+				clearTimeout(this.copyResetTimer);
+				this.copyResetTimer = null;
+			}
+			document.removeEventListener('pointerdown', this.handleOutsidePointerDown, true);
+			document.removeEventListener('focusin', this.handleOutsideFocusIn, true);
 		});
 	}
 
@@ -180,6 +250,8 @@ export class Instance {
 			this.items.value = [];
 			this.total.value = 0;
 			this.searched.value = false;
+			this.resultsExpanded.value = false;
+			this.selectedResultKey.value = '';
 			return;
 		}
 
@@ -187,11 +259,21 @@ export class Instance {
 		// 额度不足时直接弹「登录提升额度」警告并中止——不再发一次注定被 402
 		// 拦截的请求，也避免用户对着「地点搜索失败」反复重试。
 		// 先置 loading：预检本身是一次网络请求，不能让界面在这段时间里毫无反馈。
+		const seq = ++this.searchSeq;
+		this.showServiceMenu.value = false;
+		this.resultsExpanded.value = true;
 		this.loading.value = true;
-		if (!(await ensureApiQuota())) {
+		if (targetPage === 1) {
+			this.selectedResultKey.value = '';
+		}
+		const quotaOk = await ensureApiQuota();
+		// 等待配额期间被清空/新检索取代：丢弃本轮，避免过期流程覆盖或复位新状态
+		if (seq !== this.searchSeq) return;
+		if (!quotaOk) {
 			this.items.value = [];
 			this.total.value = 0;
 			this.searched.value = false;
+			this.resultsExpanded.value = false;
 			this.loading.value = false;
 			return;
 		}
@@ -213,11 +295,12 @@ export class Instance {
 					signal,
 				})
 			);
+			if (seq !== this.searchSeq) return;
 			this.items.value = Array.isArray(result?.items) ? result.items : [];
 			this.total.value = Number(result?.total || 0);
 		} catch (error: any) {
 			// AbortError 表示被新请求取代，静默忽略
-			if (error?.name === 'AbortError') return;
+			if (seq !== this.searchSeq || error?.name === 'AbortError') return;
 			// V3.7.27：平台配额耗尽（402）由拦截器/API 层已弹「登录提额」提示，
 			// 此处不再叠加「地点搜索失败，请稍后重试」——那句泛化文案曾掩盖真实的
 			// 额度耗尽原因，误导用户反复重试（重试对额度耗尽无意义）。
@@ -227,11 +310,14 @@ export class Instance {
 			this.items.value = [];
 			this.total.value = 0;
 		} finally {
-			this.loading.value = false;
-			await this.refreshQuota();
-			// 用 /me 配额差值反推本次搜索消耗
-			if (preSearchUsed != null && this.quotaUsed.value != null) {
-				this.lastSearchCost.value = Math.max(0, this.quotaUsed.value - preSearchUsed);
+			// 仅本轮仍是最新检索时收尾：避免被取代的旧请求把新请求的 loading 提前复位
+			if (seq === this.searchSeq) {
+				this.loading.value = false;
+				await this.refreshQuota();
+				// 用 /me 配额差值反推本次搜索消耗
+				if (preSearchUsed != null && this.quotaUsed.value != null) {
+					this.lastSearchCost.value = Math.max(0, this.quotaUsed.value - preSearchUsed);
+				}
 			}
 		}
 	};
@@ -260,28 +346,71 @@ export class Instance {
 
 	//#region 交互
 
+	public toggleServiceMenu = () => {
+		this.showServiceMenu.value = !this.showServiceMenu.value;
+	};
+
 	public handleSubmit = () => {
 		const q = String(this.keywords.value || '').trim();
 		if (!q) {
 			this.items.value = [];
 			this.total.value = 0;
 			this.searched.value = false;
+			this.resultsExpanded.value = false;
+			this.selectedResultKey.value = '';
+			this.searchInputRef.value?.focus?.();
 			return;
 		}
-		this.showServiceMenu.value = !this.showServiceMenu.value;
-	};
-
-	public handleServicePick = (nextService: string) => {
-		this.service.value = nextService;
-		this.showServiceMenu.value = false;
 		this.clearDebounceTimer();
 		this.runSearch(1);
 	};
 
-	public handleOutsideClick = (event: MouseEvent) => {
-		if (!this.showServiceMenu.value) return;
-		if (this.rootRef.value?.contains(event.target as Node)) return;
+	public handleServicePick = (nextService: string) => {
+		this.hasStoredService = true;
+		this.service.value = nextService;
 		this.showServiceMenu.value = false;
+		if (this.props.storageKey) {
+			try {
+				window.localStorage.setItem(this.props.storageKey, nextService);
+			} catch {
+				/* localStorage 写入失败 */
+			}
+		}
+		this.clearDebounceTimer();
+		if (String(this.keywords.value || '').trim()) {
+			this.runSearch(1);
+		}
+	};
+
+	/** 点击外部或焦点转移到组件外时，立即隐藏服务源菜单与搜索结果浮层 */
+	private dismissTransientPanels = (event?: Event) => {
+		const target = event?.target as Node | null;
+		if (target && this.rootRef.value?.contains(target)) return;
+		this.showServiceMenu.value = false;
+		if (!this.loading.value && this.resultsExpanded.value) {
+			this.resultsExpanded.value = false;
+		}
+	};
+
+	public handleOutsidePointerDown = (event: Event) => {
+		this.dismissTransientPanels(event);
+	};
+
+	public handleOutsideFocusIn = (event: FocusEvent) => {
+		this.dismissTransientPanels(event);
+	};
+
+	public handleOutsideClick = (event: MouseEvent) => {
+		this.dismissTransientPanels(event);
+	};
+
+	/** 手动折叠结果列表（保留关键词与缓存） */
+	public collapseResultsPanel = () => {
+		this.showServiceMenu.value = false;
+		if (!this.loading.value) {
+			this.resultsExpanded.value = false;
+		}
+		this.blurSearchFocus();
 	};
 
 	public changePage = (nextPage: number) => {
@@ -289,8 +418,77 @@ export class Instance {
 		this.runSearch(nextPage);
 	};
 
-	public handleSelectResult = (item: any) => {
+	/** 生成单条搜索结果的稳定标识（用于保留上次点选高亮） */
+	public getResultKey = (item: any, index: number): string => {
+		const base = this.resolvePoiId(item) || String(item?.name || item?.display_name || '').trim();
+		return `${this.page.value}:${base}:${index}`;
+	};
+
+	/** 判断结果项是否为最近一次点击项 */
+	public isResultSelected = (item: any, index: number): boolean => {
+		return Boolean(this.selectedResultKey.value) && this.selectedResultKey.value === this.getResultKey(item, index);
+	};
+
+	/** 将浏览器焦点从搜索组件内部移出，避免结果关闭后仍停留在输入焦点 */
+	private blurSearchFocus() {
+		this.searchInputRef.value?.blur?.();
+		if (typeof document !== 'undefined') {
+			const active = document.activeElement;
+			if (active instanceof HTMLElement && this.rootRef.value?.contains(active)) {
+				active.blur();
+			}
+		}
+	}
+
+	/** 选中结果后立即定位并自动折叠剩余结果、移出搜索框焦点（保留关键词与本地结果缓存） */
+	public handleSelectResult = (item: any, index = 0) => {
 		this.emit('select-result', { ...(item || {}), _service: this.service.value });
+		this.selectedResultKey.value = this.getResultKey(item, index);
+		this.resultsExpanded.value = false;
+		this.showServiceMenu.value = false;
+		this.blurSearchFocus();
+	};
+
+	/** 再次聚焦或点击搜索框时，直接展开已有缓存结果（不重新发请求） */
+	public expandCachedResults = () => {
+		this.showServiceMenu.value = false;
+		if (this.hasCachedResults.value) {
+			this.resultsExpanded.value = true;
+		}
+	};
+
+	public handleInputFocus = () => {
+		this.expandCachedResults();
+	};
+
+	public handleInputClick = () => {
+		this.expandCachedResults();
+	};
+
+	/** Esc 快捷键收起结果并移出搜索焦点 */
+	public handleCollapseShortcut = () => {
+		this.showServiceMenu.value = false;
+		if (!this.loading.value) {
+			this.resultsExpanded.value = false;
+		}
+		this.blurSearchFocus();
+	};
+
+	/** 一键清空搜索关键词与缓存结果 */
+	public clearSearch = () => {
+		this.searchSeq += 1;
+		this.clearDebounceTimer();
+		globalAbortManager.abort('location-search', 'search-cleared');
+		this.keywords.value = '';
+		this.items.value = [];
+		this.total.value = 0;
+		this.page.value = 1;
+		this.searched.value = false;
+		this.loading.value = false;
+		this.resultsExpanded.value = false;
+		this.selectedResultKey.value = '';
+		this.showServiceMenu.value = false;
+		this.searchInputRef.value?.focus?.();
 	};
 
 	//#endregion
@@ -299,6 +497,14 @@ export class Instance {
 
 	public resolvePoiId = (item: any) => {
 		return String(item?.id ?? item?.poiid ?? '').trim();
+	};
+
+	/** 格式化高德周边等结果携带的米级距离 */
+	public formatDistance = (item: any): string => {
+		const raw = Number(item?.distance);
+		if (!Number.isFinite(raw) || raw < 0) return '';
+		if (raw >= 1000) return `${(raw / 1000).toFixed(1)} km`;
+		return `${Math.round(raw)} m`;
 	};
 
 	public copyPoiId = async (item: any) => {
@@ -322,6 +528,11 @@ export class Instance {
 				document.execCommand('copy');
 				document.body.removeChild(textarea);
 			}
+			this.copiedPoiId.value = poiId;
+			if (this.copyResetTimer) clearTimeout(this.copyResetTimer);
+			this.copyResetTimer = setTimeout(() => {
+				if (this.copiedPoiId.value === poiId) this.copiedPoiId.value = '';
+			}, 1500);
 			this.message.success(`已复制 POI ID：${poiId}`);
 		} catch {
 			this.message.error('复制失败，请稍后重试');

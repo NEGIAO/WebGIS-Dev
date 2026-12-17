@@ -27,9 +27,34 @@ import type { PlayerModelOptions } from './types';
 import { hasRealTerrain } from './utils/terrainHelper';
 import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
 import { createCameraRefreshScheduler } from '@cesium-domain/composables/interaction/cameraRefreshScheduler';
+import {
+    createModuleLoadingSession,
+    isAbortError,
+    throwIfAborted,
+    type ModuleLoadingSession,
+} from '@cesium-domain/utils/moduleResourceLoader';
 
 /** 按需渲染计数器 tag：漫游期间物理步进/人物动画逐帧推进，需要连续渲染 */
 const RENDER_MODE_TAG = 'player-roam';
+
+const EARTH_RADIUS_METERS = 6378137;
+/** 有真实地形时碰撞块半宽（米），1 km × 1 km 兼顾精度与采样开销 */
+const TERRAIN_HALF_METERS_REAL = 500;
+/** 无地形椭球面碰撞块半宽（米），2 km × 2 km */
+const TERRAIN_HALF_METERS_FLAT = 1000;
+
+/**
+ * 按当前经纬度（弧度）与半宽（米）构造局部地形碰撞矩形 `[west, south, east, north]`（弧度）。
+ */
+export function buildTerrainColliderRect(
+    lon: number,
+    lat: number,
+    halfMeters: number,
+): [number, number, number, number] {
+    const halfLat = halfMeters / EARTH_RADIUS_METERS;
+    const halfLon = halfMeters / (EARTH_RADIUS_METERS * Math.max(0.2, Math.cos(lat)));
+    return [lon - halfLon, lat - halfLat, lon + halfLon, lat + halfLat];
+}
 
 /** usePlayerController 宿主装配选项 */
 export interface UsePlayerControllerOptions {
@@ -75,6 +100,10 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
 
     let playerInstance: any = null;
     let preUpdateListener: any = null;
+    let terrainChangeListener: any = null;
+    let activeLoadingSession: ModuleLoadingSession | null = null;
+    let startGeneration = 0;
+    let starting = false; // 加载/初始化期间的重入保护（isActive 在初始化完成后才置 true）
     let _renderModeAcquired = false; // acquire 返回的 disposer 与当前 Viewer 配对
     let _navPickHandler: any = null; // 当前点选模式的 ScreenSpaceEventHandler（防止重复进入）
     let _navPickTimer: any = null; // 点选模式超时定时器
@@ -106,18 +135,36 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             isFirstPerson.value = false;
             isFlying.value = false;
         }
-        if (isActive.value) return;
+        if (isActive.value || starting) return;
 
+        starting = true;
+        const expectedGen = ++startGeneration;
+        const session = createModuleLoadingSession({
+            owner: 'cesium-player-roam',
+            title: '人物漫游资源加载中…',
+            label: '下载资源',
+            cancelable: true,
+            onCancel: () => {
+                startGeneration += 1;
+                message?.info?.('已取消人物漫游加载');
+            },
+        });
+        activeLoadingSession = session;
+        session.start();
+
+        let player: any = null;
         try {
-            message?.info?.('正在加载漫游控制器（物理引擎 ~2MB，首次加载较慢）...', { duration: 8000 });
+            session.setStage('正在加载漫游引擎模块…', 0.06, '初始化');
 
             // 从本地模块导入（懒加载 rapier WASM + 控制器 + loaders.gl）
             const { playerController } = await import('./index');
+            throwIfAborted(session.signal);
+            if (expectedGen !== startGeneration || viewer.isDestroyed?.()) return;
 
             // 确定出生点：用户指定 > 当前相机位置
             // 逻辑：有地形 → 地形高度 + spawnHeight | 确认平面地形 → 固定 spawnHeight
             let initPos = options.initPos;
-            const heightOffset = options.spawnHeight || 500; // 用户可配置的离地高度，默认 500m
+            const heightOffset = options.spawnHeight ?? 500; // 用户可配置的离地高度，默认 500m
             let terrainHeight = 0;
             let noTerrain = true;
             const camera = viewer.camera;
@@ -127,66 +174,61 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                 const provider = viewer.terrainProvider;
 
                 if (hasRealTerrain(provider)) {
-                    // 直接用 sampleTerrain 指定层级，避免 sampleTerrainMostDetailed 请求过高精度导致瓦片过载
-                    // 天地图用 level 10，ArcGIS/Cesium 用 level 12
+                    session.setStage('正在采样初始地形高度…', 0.1, '地形采样');
                     const prov = provider;
                     const sampleLevel = prov._bottomLevel
                         ? Math.max(0, prov._bottomLevel - 1)
                         : Math.min(prov.maximumLevel ?? 12, 12);
                     let sampled: any = null;
                     try {
-                        sampled = await Cesium.sampleTerrain(provider, sampleLevel, [carto]);
+                        sampled = await Cesium.sampleTerrain(provider, sampleLevel, [carto.clone()]);
                     } catch { /* 采样失败 */ }
+                    throwIfAborted(session.signal);
 
                     if (sampled && sampled[0] && Cesium.defined(sampled[0].height)) {
-                        // 采样成功：地形高度 + 用户设定离地高度
                         terrainHeight = sampled[0].height;
                         spawnHeight = terrainHeight + heightOffset;
                         noTerrain = false;
                     } else {
-                        // 采样失败但地形存在（网络/服务异常），仍尝试创建碰撞体
-                        spawnHeight = carto.height > 0 ? carto.height + heightOffset : heightOffset;
+                        const globeH = viewer.scene.globe.getHeight(carto);
+                        terrainHeight = Number.isFinite(globeH) ? globeH : 0;
+                        spawnHeight = terrainHeight + heightOffset;
                         noTerrain = false;
                     }
                 }
-                // else: 平面地形（EllipsoidTerrainProvider），生成平坦椭球面碰撞体
-                // 出生高度保持 heightOffset（默认 500m），noTerrain = true
 
                 initPos = Cesium.Cartesian3.fromRadians(carto.longitude, carto.latitude, spawnHeight);
+            } else {
+                noTerrain = !hasRealTerrain(viewer.terrainProvider);
             }
 
-            // 构建碰撞体：有地形时采样高程网格，无地形时创建平坦椭球面（height=0）
-            const MIN_HEIGHT = 5;
+            // 构建局部高精度碰撞体（真实地形 1km×1km / 椭球面 2km×2km）
             let staticCollider = options.staticCollider;
-            const TERRAIN_HALF = 0.03;
+            let colliderHalfMeters = noTerrain ? TERRAIN_HALF_METERS_FLAT : TERRAIN_HALF_METERS_REAL;
+            let colliderResolution = noTerrain ? 33 : 65;
             let colliderCenter = { lon: carto.longitude, lat: carto.latitude };
             if (!staticCollider) {
                 staticCollider = [{
                     type: 'terrain',
-                    rectangle: [
-                        carto.longitude - TERRAIN_HALF,
-                        carto.latitude - TERRAIN_HALF,
-                        carto.longitude + TERRAIN_HALF,
-                        carto.latitude + TERRAIN_HALF,
-                    ],
-                    resolution: 64,
+                    rectangle: buildTerrainColliderRect(carto.longitude, carto.latitude, colliderHalfMeters),
+                    resolution: colliderResolution,
                 }];
             }
 
             // 合并相机配置（局部副本，避免突变共享默认对象）
             const cameraConfig: Record<string, any> = { ...DEFAULT_CAMERA_CONFIG };
 
-            // 合并模型配置
-            // 合并后必须保留 PlayerModelOptions 的必填字段（url/scale/idleAnim/...），
-            // 用具体契约类型而非 Record<string, any>，否则无法传给 player.init
+            // 合并模型配置：默认按当前相机朝向初始化人物朝向，使第三人称视角与正面一致
+            const initialYaw = Number.isFinite(camera.heading) ? camera.heading : 0;
             const modelConfig: PlayerModelOptions = {
                 ...DEFAULT_PLAYER_MODEL_CONFIG,
                 ...DEFAULT_PHYSICS_CONFIG,
+                rotateY: initialYaw,
                 ...options.modelConfig,
             };
 
             // 创建控制器实例
-            const player = new playerController();
+            player = new playerController();
 
             await player.init({
                 viewer,
@@ -197,7 +239,15 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                 mouseSensitivity: DEFAULT_MOUSE_SENSITIVITY,
                 keyMap: DEFAULT_KEY_MAP,
                 isShowMobileControls: false,
+                signal: session.signal,
+                onAssetProgress: session.reportFileProgress,
+                onStageChange: session.setStage,
             });
+            throwIfAborted(session.signal);
+            if (expectedGen !== startGeneration || viewer.isDestroyed?.()) {
+                player.destroy();
+                return;
+            }
 
             playerInstance = player;
             // 控制器就绪 → 声明连续渲染（与 stopPlayer 的 release 成对；
@@ -205,25 +255,77 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             releaseRenderMode = acquireContinuous(viewer, RENDER_MODE_TAG);
             _renderModeAcquired = true;
 
-            // 接入 Cesium 帧循环（含最低高度保护 + 动态地形碰撞更新）
-            const TERRAIN_UPDATE_THRESHOLD = TERRAIN_HALF * 0.6; // 距碰撞中心 60% 时触发更新
+            // 接入 Cesium 帧循环（含真实地表防穿地兜底 + 地形/椭球动态碰撞网格更新）
             let updatingTerrain = false;
+            let wasFlying = player.getIsFlying();
             let lastTime = performance.now();
+
+            const rebuildColliderAround = (lon: number, lat: number) => {
+                if (updatingTerrain || !playerInstance) return;
+                updatingTerrain = true;
+                colliderCenter = { lon, lat };
+                colliderHalfMeters = noTerrain ? TERRAIN_HALF_METERS_FLAT : TERRAIN_HALF_METERS_REAL;
+                colliderResolution = noTerrain ? 33 : 65;
+                player.physics.replaceStaticColliders(viewer, {
+                    type: 'terrain',
+                    rectangle: buildTerrainColliderRect(lon, lat, colliderHalfMeters),
+                    resolution: colliderResolution,
+                }).then(async () => {
+                    if (!noTerrain && playerInstance) {
+                        try {
+                            const provider = viewer.terrainProvider;
+                            const centerCarto = new Cesium.Cartographic(lon, lat, 0);
+                            const level = provider._bottomLevel
+                                ? Math.max(0, provider._bottomLevel - 1)
+                                : Math.min(provider.maximumLevel ?? 12, 12);
+                            const sampled = await Cesium.sampleTerrain(provider, level, [centerCarto]);
+                            if (sampled && sampled[0] && Cesium.defined(sampled[0].height)) {
+                                terrainHeight = sampled[0].height;
+                            }
+                        } catch { /* 保持旧值 */ }
+                    }
+                    updatingTerrain = false;
+                }).catch(() => {
+                    updatingTerrain = false;
+                });
+            };
+
+            // 监听运行中地形源切换，实时同步碰撞网格
+            if (viewer.scene?.terrainProviderChanged?.addEventListener) {
+                terrainChangeListener = viewer.scene.terrainProviderChanged.addEventListener(() => {
+                    noTerrain = !hasRealTerrain(viewer.terrainProvider);
+                    const curPos = playerInstance?.getPosition?.();
+                    if (curPos) {
+                        const c = Cesium.Cartographic.fromCartesian(curPos);
+                        if (c) rebuildColliderAround(c.longitude, c.latitude);
+                    }
+                });
+            }
+
             preUpdateListener = viewer.scene.preUpdate.addEventListener(() => {
                 const now = performance.now();
                 const delta = (now - lastTime) / 1000;
                 lastTime = now;
                 player.update(delta);
 
-                // 最低高度保护：有地形时防止穿地（terrainHeight + 1m），无地形时兜底在椭球面(0m)
                 const pos = player.getPosition();
                 const posCarto = Cesium.Cartographic.fromCartesian(pos);
-                const floor = noTerrain ? MIN_HEIGHT : terrainHeight + MIN_HEIGHT;
-                if (posCarto.height < floor) {
+
+                // 防穿地兜底：仅在角色明显跌入地表下方超过 3 m 时才拉回地面（不阻挡正常踩地碰撞）
+                const liveGlobeH = noTerrain ? 0 : viewer.scene.globe.getHeight(posCarto);
+                const liveGround = Number.isFinite(liveGlobeH)
+                    ? (liveGlobeH as number)
+                    : (noTerrain ? 0 : terrainHeight);
+                if (!noTerrain && Number.isFinite(liveGlobeH)) {
+                    terrainHeight = liveGlobeH as number;
+                }
+                const rescueFloor = liveGround - 3;
+                if (!player.getIsFlying() && posCarto.height < rescueFloor) {
+                    const capHalfH = player.getPlayerCapsule().height * 0.5;
                     player.reset(Cesium.Cartesian3.fromRadians(
                         posCarto.longitude,
                         posCarto.latitude,
-                        floor,
+                        liveGround + capHalfH + 0.5,
                     ));
                 }
 
@@ -238,50 +340,23 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                 const vel = player.getVelocity();
                 playerSpeed.value = Math.hypot(vel.e, vel.n, vel.u);
 
-
-                // 动态地形碰撞：玩家接近碰撞边界时重新采样地形
-                if (!noTerrain && !updatingTerrain) {
-                    const dLon = Math.abs(posCarto.longitude - colliderCenter.lon);
-                    const dLat = Math.abs(posCarto.latitude - colliderCenter.lat);
-                    if (dLon > TERRAIN_UPDATE_THRESHOLD || dLat > TERRAIN_UPDATE_THRESHOLD) {
-                        updatingTerrain = true;
-                        const newLon = posCarto.longitude;
-                        const newLat = posCarto.latitude;
-                        colliderCenter = { lon: newLon, lat: newLat };
-                        // 原子替换：先解析新地形，再替换旧碰撞体，
-                        // 避免 clear→add 的异步空窗期内没有碰撞体导致角色坠落
-                        player.physics.replaceStaticColliders(viewer, {
-                            type: 'terrain',
-                            rectangle: [
-                                newLon - TERRAIN_HALF,
-                                newLat - TERRAIN_HALF,
-                                newLon + TERRAIN_HALF,
-                                newLat + TERRAIN_HALF,
-                            ],
-                            resolution: 64,
-                        }).then(async () => {
-                            // 更新地形高度基准（用于最低高度保护）
-                            try {
-                                const provider = viewer.terrainProvider;
-                                const centerCarto = new Cesium.Cartographic(newLon, newLat, 0);
-                                const level = provider._bottomLevel
-                                    ? Math.max(0, provider._bottomLevel - 1)
-                                    : Math.min(provider.maximumLevel ?? 12, 12);
-                                const sampled = await Cesium.sampleTerrain(provider, level, [centerCarto]);
-                                if (sampled && sampled[0] && Cesium.defined(sampled[0].height)) {
-                                    terrainHeight = sampled[0].height;
-                                }
-                            } catch { /* 保持旧值 */ }
-                            updatingTerrain = false;
-                        }).catch(() => {
-                            updatingTerrain = false;
-                        });
+                // 动态碰撞网格更新（行走模式出圈或刚退出飞行模式时刷新）
+                const nowFlying = player.getIsFlying();
+                const exitedFlight = wasFlying && !nowFlying;
+                wasFlying = nowFlying;
+                if (!nowFlying && !updatingTerrain) {
+                    const distMeters = Math.hypot(
+                        (posCarto.longitude - colliderCenter.lon) * EARTH_RADIUS_METERS * Math.max(0.2, Math.cos(posCarto.latitude)),
+                        (posCarto.latitude - colliderCenter.lat) * EARTH_RADIUS_METERS,
+                    );
+                    if (exitedFlight || distMeters > colliderHalfMeters * 0.6) {
+                        rebuildColliderAround(posCarto.longitude, posCarto.latitude);
                     }
                 }
             });
 
             // 监听视角切换事件
-            player.onViewChange = (firstPerson) => {
+            player.onViewChange = (firstPerson: boolean) => {
                 isFirstPerson.value = firstPerson;
             };
 
@@ -295,11 +370,17 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             isFlying.value = player.getIsFlying();
             message?.success?.('漫游模式已启动（WASD 移动 / V 切视角 / F 飞行）');
         } catch (error) {
-            // 下方 message?.error?.() 已提示用户,此处不再重复 console.error
-            // console.error('[PlayerController] 启动失败:', error);
+            try { player?.destroy?.(); } catch { /* ignore */ }
+            if (isAbortError(error) || expectedGen !== startGeneration) {
+                return;
+            }
             const errMsg = error instanceof Error ? error.message : String(error || '未知错误');
             message?.error?.(`漫游模式启动失败: ${errMsg}`);
             stopPlayer();
+        } finally {
+            session.finish();
+            if (activeLoadingSession === session) activeLoadingSession = null;
+            starting = false;
         }
     }
 
@@ -308,7 +389,15 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
      * 销毁控制器实例，恢复 Cesium 默认交互
      */
     function stopPlayer() {
-        // 移除帧监听
+        startGeneration += 1;
+        activeLoadingSession?.abortSilent();
+        activeLoadingSession = null;
+
+        // 移除地形切换监听与帧监听
+        if (terrainChangeListener) {
+            terrainChangeListener();
+            terrainChangeListener = null;
+        }
         if (preUpdateListener) {
             preUpdateListener();
             preUpdateListener = null;

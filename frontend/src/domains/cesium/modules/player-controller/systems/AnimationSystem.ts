@@ -22,12 +22,8 @@ export class AnimationSystem {
     hasThreePartJump = false; // 是否使用三段跳跃动画
     // 手动动画时钟（秒）。每帧累加已被 timeScale 缩放的 delta，经 animationTime 回调驱动动画
     private animSeconds = 0;
+    private activeRuntime: ModelAnimation | null = null; // 当前激活的 Cesium 运行时动画
     private staticPoseRuntime?: ModelAnimation; // 当前若为单关键帧静态姿势 clip，持有其 runtime，需每帧手动贴姿势
-
-    // === crossfade 混合 ===
-    private blendDuration = 0.15; // 混合时长（秒）
-    private prevEntry: AnimEntry | null = null; // 上一个动画（淡出中）
-    private blendElapsed = 0; // 当前混合已过时间
 
     // === 跳跃超时保护 ===
     private jumpStartTime = 0; // 跳跃动画开始时间
@@ -46,8 +42,11 @@ export class AnimationSystem {
     // 模型加载完成后，根据 playerModelConfig 注册动作映射
     setup(model: Model) {
         this.model = model;
-        // Cesium 模型动画跟随 viewer.clock 推进，shouldAnimate 为 false 时动画会停在第一帧不动
+        // Cesium 1.146 模型动画在 activeAnimations 集合层面控制暂停时是否由 animationTime 驱动
         this.ctrl.viewer.clock.shouldAnimate = true;
+        if (model.activeAnimations) {
+            (model.activeAnimations as unknown as { animateWhilePaused: boolean }).animateWhilePaused = true;
+        }
         const mc = this.ctrl.playerModelConfig;
         const isThreePart = Array.isArray(mc.jumpAnim);
         this.hasThreePartJump = isThreePart;
@@ -91,36 +90,51 @@ export class AnimationSystem {
         this.playByName("idle");
     }
 
-    // 按名切换动画（支持 crossfade 混合过渡）
+    /**
+     * 主动摘下并移除一个运行时动画。
+     * 必须先解绑 entry.runtime 再 remove：Cesium 的 remove 会同步触发 animationRemoved，
+     * 若仍挂着引用，onAnimFinished 会把「主动切换」误判为「一次性动画自然播完」并递归切换。
+     */
+    private detachRuntime(runtime: ModelAnimation | null | undefined, owner?: AnimEntry) {
+        if (!runtime || !this.model) return;
+        if (owner) owner.runtime = undefined;
+        for (const entry of this.actions.values()) {
+            if (entry.runtime === runtime) entry.runtime = undefined;
+        }
+        try { this.model.activeAnimations.remove(runtime); } catch { /* ignore */ }
+    }
+
+    // 按名切换动画（单活跃 runtime 干净替换，避免快速切换泄漏或误删）
     playByName(key: string) {
         if (!this.model) return;
         const next = this.actions.get(key);
         // 如果动画不存在，或已在播放，则忽略
         if (!next || this.stateKey === key) return;
 
-        // 记录旧动画用于 crossfade 淡出
-        if (this.stateKey && this.blendDuration > 0) {
+        // 移除当前正在播放的旧 runtime，并清理任何陈旧挂接
+        if (this.activeRuntime) {
+            this.detachRuntime(this.activeRuntime);
+            this.activeRuntime = null;
+        }
+        if (this.stateKey) {
             const prev = this.actions.get(this.stateKey);
             if (prev?.runtime) {
-                // 启动淡出：保留旧 runtime，update 中渐降权重
-                this.prevEntry = prev;
-                this.blendElapsed = 0;
+                this.detachRuntime(prev.runtime, prev);
             }
-        } else {
-            // 无混合：直接停掉旧状态
-            if (this.stateKey) {
-                const prev = this.actions.get(this.stateKey);
-                if (prev?.runtime) { this.model.activeAnimations.remove(prev.runtime); prev.runtime = undefined; }
-            }
+        }
+        if (next.runtime) {
+            this.detachRuntime(next.runtime, next);
         }
 
         // 播放新动画
         const runtime = this.addRuntime(next);
         next.runtime = runtime;
-        next.blendWeight = 1; // 新动画立即全权重
+        this.activeRuntime = runtime;
+        next.blendWeight = 1;
 
-        // 单关键帧 clip（_localStopTime===0）Cesium 不走时间驱动，由 update() 每帧重激活维持
-        this.staticPoseRuntime = (runtime as any)?._localStopTime === 0 ? runtime : undefined;
+        // 单关键帧 clip（localStopTime === 0）Cesium 不走时间驱动，由 update() 每帧重激活维持
+        const stopTime = (runtime as any)?.localStopTime ?? (runtime as any)?._localStopTime;
+        this.staticPoseRuntime = stopTime === 0 ? runtime : undefined;
 
         this.stateKey = key;
         this.ctrl.onAnimationChange?.(key);
@@ -139,36 +153,14 @@ export class AnimationSystem {
             name: entry.name,
             loop: entry.loop ? ModelAnimationLoop.REPEAT : ModelAnimationLoop.NONE,
             removeOnStop: !entry.loop,
-            animateWhilePaused: true, // 脱离时钟，由 animSeconds 驱动
             // duration 为 0（单关键帧）时不能除，返回 0
             animationTime: (d: number) => d === 0 ? 0 : ((this.animSeconds - start) * tScale) / d,
-        } as any);
+        });
     }
 
     // 每帧更新
     update(delta: number) {
         this.animSeconds += delta;
-
-        // === crossfade 淡出处理 ===
-        if (this.prevEntry && this.model) {
-            this.blendElapsed += delta;
-            if (this.blendElapsed >= this.blendDuration) {
-                // 淡出完成，移除旧动画
-                if (this.prevEntry.runtime) {
-                    this.model.activeAnimations.remove(this.prevEntry.runtime);
-                    this.prevEntry.runtime = undefined;
-                }
-                this.prevEntry = null;
-            } else {
-                // 淡出中：渐降旧动画速度（Cesium 不原生支持权重，用 speed 模拟淡出效果）
-                const fadeRatio = 1 - (this.blendElapsed / this.blendDuration);
-                try {
-                    if (this.prevEntry.runtime) {
-                        (this.prevEntry.runtime as any).speed = this.prevEntry.timeScale * fadeRatio;
-                    }
-                } catch { /* speed 属性可能不可写 */ }
-            }
-        }
 
         // === 跳跃超时保护 ===
         if (this.stateKey === "jumpStart" && (this.animSeconds - this.jumpStartTime) > AnimationSystem.JUMP_TIMEOUT) {
@@ -181,15 +173,20 @@ export class AnimationSystem {
         const entry = this.stateKey ? this.actions.get(this.stateKey) : undefined;
         if (sp && entry && this.model) {
             entry.runtime = undefined; // 解绑，避免 remove 的事件误清状态机
+            this.activeRuntime = null;
             this.model.activeAnimations.remove(sp);
             const fresh = this.addRuntime(entry);
             entry.runtime = fresh;
+            this.activeRuntime = fresh;
             this.staticPoseRuntime = fresh;
         }
     }
 
     // 一次性动画播放完毕的回调，推进状态机
     private onAnimFinished(evt: any) {
+        if (this.activeRuntime === evt) {
+            this.activeRuntime = null;
+        }
         // 找出完成的语义键
         let finishedKey: string | null = null;
         let finishedEntry: AnimEntry | null = null;
@@ -221,6 +218,7 @@ export class AnimationSystem {
 
     // 离地时触发 jumpLoop（三段模式专用）
     onBecomeAirborne() {
+        this.lastInputHash = "";
         if (!this.hasThreePartJump) return;
         // 如果当前已经在跳跃动画中，则不打断
         if (["jumpStart", "jumpLoop", "jumpEnd"].includes(this.stateKey ?? "")) return;
@@ -229,6 +227,7 @@ export class AnimationSystem {
 
     // 落地时触发 jumpEnd（三段模式专用）
     onLand() {
+        this.lastInputHash = "";
         const i = this.ctrl.input;
         const hasMove = i.fwd || i.bkd || i.lft || i.rgt;
         // 有移动输入则直接切走/跑等地面动画，不等缓冲；
@@ -277,12 +276,10 @@ export class AnimationSystem {
         this._onFinishedCbs.clear();
         this._returnToAfter.clear();
         this.stateKey = null;
+        this.activeRuntime = null;
         this.staticPoseRuntime = undefined;
         this.currentLocomotionSet = null;
         this.model = undefined;
-        // 清理 crossfade 状态
-        this.prevEntry = null;
-        this.blendElapsed = 0;
         this.lastInputHash = "";
     }
 
@@ -315,8 +312,8 @@ export class AnimationSystem {
         // 记录初始动画状态以便返回
         const prevKey = opts?.returnToPrev ? this.stateKey : null;
         if (opts?.force && action.runtime && this.model) {
-            this.model.activeAnimations.remove(action.runtime);
-            action.runtime = undefined;
+            this.detachRuntime(action.runtime, action);
+            if (this.activeRuntime === action.runtime) this.activeRuntime = null;
         }
         this.playByName(key);
         // 如果设置 returnToPrev，则一次性动画播完后返回之前的动画状态
@@ -349,7 +346,10 @@ export class AnimationSystem {
             this.actions.set(key, entry);
             // 如果正在播放的动画被替换，则立即切换到新动画
             if (this.stateKey === key) {
-                if (old?.runtime && this.model) { this.model.activeAnimations.remove(old.runtime); old.runtime = undefined; }
+                if (old?.runtime && this.model) {
+                    this.detachRuntime(old.runtime, old);
+                    if (this.activeRuntime === old.runtime) this.activeRuntime = null;
+                }
                 this.stateKey = null; // 强制 playByName 重新激活
                 this.playByName(key);
             }
@@ -362,7 +362,7 @@ export class AnimationSystem {
 
         // 输入变化快速检查：构造输入哈希，无变化则跳过
         const { fwd, bkd, lft, rgt, shift, space } = this.ctrl.input;
-        const hash = `${fwd ? 1 : 0}${bkd ? 1 : 0}${lft ? 1 : 0}${rgt ? 1 : 0}${shift ? 1 : 0}${space ? 1 : 0}${this.ctrl.isFlying ? 1 : 0}${this.ctrl.playerIsOnGround ? 1 : 0}`;
+        const hash = `${fwd ? 1 : 0}${bkd ? 1 : 0}${lft ? 1 : 0}${rgt ? 1 : 0}${shift ? 1 : 0}${space ? 1 : 0}${this.ctrl.isFlying ? 1 : 0}${this.ctrl.playerIsOnGround ? 1 : 0}${this.ctrl.isFirstPerson ? 1 : 0}`;
         if (hash === this.lastInputHash) return;
         this.lastInputHash = hash;
 

@@ -474,6 +474,21 @@ export function useCesiumDataImport({
                 url: new URL(`${ASSET_BASE_URL}${localModel.path}`, document.baseURI).href,
                 name: localModel.name, ...baseCtx,
             }));
+            const zipSamples: Record<string, { path: string; name: string }> = {
+                henuJinming: { path: 'ShareData/河南大学金明校区/HENU_三维建模GLB.zip', name: '河南大学金明校区 1:1 三维建模' },
+            };
+            const localZip = zipSamples[String(source.sample)];
+            if (localZip) return importItem(context, async (baseCtx) => {
+                const url = new URL(`${ASSET_BASE_URL}${localZip.path}`, document.baseURI).href;
+                context.reportProgress({ stage: 'fetching', message: `正在下载「${localZip.name}」…` });
+                const response = await fetch(url, { signal: context.signal });
+                if (!response.ok) {
+                    throw new ImportPipelineError(`HTTP_${response.status}`, `样例「${localZip.name}」加载失败：HTTP ${response.status} — ${url}`, response.status);
+                }
+                const blob = await response.blob();
+                const zipFile = new File([blob], localZip.name, { type: 'application/zip' });
+                return loadTilesetFromZip({ zipFile, ...baseCtx });
+            });
             const loaders: Record<string, (options: any) => Promise<any>> = { city: loadSampleTileset, baimo: loadSampleBaimoTileset, ion: loadSampleIonTileset, i3s: loadSampleI3sTileset, discreteLOD: loadSampleDiscreteLODTileset };
             const loader = loaders[String(source.sample || 'city')];
             if (!loader) throw new ImportPipelineError('INVALID_SOURCE', '未知的样例数据');
@@ -632,6 +647,7 @@ export function useCesiumDataImport({
         loadSampleIonTileset: () => loadSample('ion'),
         loadSampleI3sTileset: () => loadSample('i3s'),
         loadSampleDiscreteLODTileset: () => loadSample('discreteLOD'),
+        loadSampleHenuJinmingTileset: () => loadSample('henuJinming'),
         /** 远程 GLB/GLTF 直链（数据源注册与本地导入一致） */
         loadRemoteGlb,
         loadRemoteTileset,

@@ -5,6 +5,13 @@
 export default {
     search: {
         searchPlaceholder: 'Search location, e.g. Zhengzhou',
+        clearKeywords: 'Clear search keywords',
+        providerMenuTitle: 'Search provider',
+        switchProvider: 'Switch search provider (current: {provider})',
+        collapseResults: 'Collapse search results',
+        emptyHint: 'Try another keyword or switch search provider',
+        resultCount: '{count} results',
+        copyIdShort: 'Copy ID',
         noResults: 'No results found', noAddress: 'No address info',
         copyId: 'Copy ID', copyPoiIdSuccess: 'Copied POI ID: {id}',
         copyPoiIdFailed: 'Copy failed, please try again later',

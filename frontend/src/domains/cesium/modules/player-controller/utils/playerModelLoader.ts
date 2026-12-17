@@ -10,6 +10,7 @@ import type { Viewer } from "cesium";
 import type { LocalFrame } from "./frame";
 import { getGltfBboxSize } from "./gltfGeometry";
 import type { PlayerModelOptions } from "../types";
+import { fetchBlobUrlWithProgress, throwIfAborted } from "../../../utils/moduleResourceLoader";
 
 export function isMobileDevice(): boolean {
     return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
@@ -71,6 +72,8 @@ export async function loadAndConfigurePlayerModel({
     playerModelConfig,
     playerCapsuleHeight,
     capsuleHeight,
+    signal,
+    onFileProgress,
 }: {
     viewer: Viewer;
     frame: LocalFrame;
@@ -79,16 +82,44 @@ export async function loadAndConfigurePlayerModel({
     playerModelConfig: PlayerModelOptions;
     playerCapsuleHeight: number;
     capsuleHeight: number;
-}): Promise<{ model: Model; modelScale: number }> {
+    signal?: AbortSignal;
+    onFileProgress?: (file: string, loaded: number, total: number) => void;
+}): Promise<{ model: Model; modelScale: number; revokeBlobUrl: () => void }> {
+    throwIfAborted(signal);
     const modelMatrix = frame.composeModelMatrix(posEcef, yaw);
     const url = playerModelConfig.url;
-    const model = await Model.fromGltfAsync({
-        url,
-        modelMatrix,
-        scene: viewer.scene,
-    });
-    viewer.scene.primitives.add(model);
-    await waitForModelReady(model, url);
+    const downloaded = await fetchBlobUrlWithProgress(url, { signal, onFileProgress });
+    let model: Model;
+    let addedToScene = false;
+    try {
+        throwIfAborted(signal);
+        model = await Model.fromGltfAsync({
+            url: downloaded.blobUrl,
+            basePath: downloaded.basePath,
+            modelMatrix,
+            scene: viewer.scene,
+        });
+        if (signal?.aborted || viewer.isDestroyed()) {
+            throwIfAborted(signal);
+            throw new Error("Viewer destroyed during player model load");
+        }
+        viewer.scene.primitives.add(model);
+        addedToScene = true;
+        await waitForModelReady(model, url);
+        if (signal?.aborted || viewer.isDestroyed()) {
+            try { viewer.scene.primitives.remove(model); } catch { /* ignore */ }
+            addedToScene = false;
+            throwIfAborted(signal);
+            throw new Error("Viewer destroyed during player model ready");
+        }
+    } catch (err) {
+        // ready 失败 / 取消时已挂入场景的模型必须一并移除，否则调用方永远拿不到引用
+        if (addedToScene && model!) {
+            try { viewer.scene.primitives.remove(model); } catch { /* ignore */ }
+        }
+        downloaded.revoke();
+        throw err;
+    }
 
     let modelScale = 1;
     const bs = model.boundingSphere;
@@ -96,9 +127,13 @@ export async function loadAndConfigurePlayerModel({
         const modelHeight = bs.radius * 2;
         modelScale = playerCapsuleHeight / modelHeight;
     } else {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`fetch 模型失败: ${url} HTTP ${res.status}`);
-        const glbBytes = await res.arrayBuffer();
+        const glbBytes = downloaded.blob
+            ? await downloaded.blob.arrayBuffer()
+            : await (async () => {
+                const res = await fetch(url, signal ? { signal } : undefined);
+                if (!res.ok) throw new Error(`fetch 模型失败: ${url} HTTP ${res.status}`);
+                return res.arrayBuffer();
+            })();
         const size = await getGltfBboxSize(glbBytes, url);
         if (size.y > 0) modelScale = playerCapsuleHeight / size.y;
     }
@@ -114,5 +149,5 @@ export async function loadAndConfigurePlayerModel({
         playerModelConfig.facingOffset ?? 0,
     );
 
-    return { model, modelScale };
+    return { model, modelScale, revokeBlobUrl: downloaded.revoke };
 }

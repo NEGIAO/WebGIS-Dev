@@ -237,6 +237,14 @@
                                         <Building :size="16" stroke-width="2" />
                                         <span>{{ t('cesium.sampleGxu') }}</span>
                                     </button>
+                                    <button
+                                        type="button"
+                                        class="scene-sample-menu-item"
+                                        @click="emit('import-tileset-sample', { type: 'henuJinming' }); sceneSampleMenuOpen = false"
+                                    >
+                                        <Building :size="16" stroke-width="2" />
+                                        <span>{{ t('cesium.sampleHenuJinming') }}</span>
+                                    </button>
                                 </div>
                             </Teleport>
                         </div>
@@ -862,6 +870,14 @@
                                     >
                                         <Building :size="16" stroke-width="2" />
                                         <span>{{ t('cesium.sampleGxu') }}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="sample-menu-item"
+                                        @click="emit('import-tileset-sample', { type: 'henuJinming' }); sampleMenuOpen = false"
+                                    >
+                                        <Building :size="16" stroke-width="2" />
+                                        <span>{{ t('cesium.sampleHenuJinming') }}</span>
                                     </button>
                                 </div>
                             </Teleport>

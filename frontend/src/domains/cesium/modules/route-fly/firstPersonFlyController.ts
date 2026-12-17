@@ -15,6 +15,13 @@ import {
     parseImportedRouteFlyFile,
     sampleRouteSurfaceHeights,
 } from './routeFlyTimelineAndIo';
+import {
+    createModuleLoadingSession,
+    fetchBlobUrlWithProgress,
+    isAbortError,
+    throwIfAborted,
+    type ModuleLoadingSession,
+} from '@cesium-domain/utils/moduleResourceLoader';
 
 const DEFAULT_PARAMS = {
     speed: 30,
@@ -72,6 +79,10 @@ export class FirstPersonFlyController {
     private _fpDragHandler: any = null;
     private _wheelListener: any = null;
     private _savedCtrl: any = null;
+    private _loadingSession: ModuleLoadingSession | null = null;
+    private _cachedModelSourceUri = '';
+    private _cachedModelBlobUrl = '';
+    private _revokeCachedModelBlob: (() => void) | null = null;
 
     private _params = { ...DEFAULT_PARAMS };
 
@@ -316,32 +327,88 @@ export class FirstPersonFlyController {
         if (!Cesium || !viewer) return;
         if (this._isDrawing) throw new Error('DRAWING');
         if (this._positions.length < 2) throw new Error('NO_ROUTE');
+        // 上一轮仍在采样/下载：忽略重复触发，避免两个会话并发覆盖 CZML 数据源与遮罩归属
+        if (this._loadingSession) return;
 
         this.clearFlight(false);
 
-        const built = await this._buildTimeline();
-        if (!(built.duration > 0)) throw new Error('ZERO_LENGTH');
-
-        const degree = Math.min(MAX_INTERPOLATION_DEGREE, Math.max(1, built.sampleCount - 1));
-        this._czmlDataSource = new Cesium.CzmlDataSource('route-fly');
-        await viewer.dataSources.add(this._czmlDataSource);
-        await this._loadCzml(built.degrees, built.duration, degree);
-
-        this._isFlying = true;
-        this._isPaused = false;
-        this._baselineFlyHeight = Number(this._params.flyHeight) || 0;
-        viewer.clock.multiplier = this._params.speed;
-        viewer.clock.shouldAnimate = true;
-        this._syncCameraRig();
-        this._reportWorkingSet(true);
-        this._patch({
-            isFlying: true,
-            isPaused: false,
-            multiplier: this._params.speed,
-            routeLengthText: `${built.length.toFixed(1)} m`,
-            durationText: `${built.duration.toFixed(1)} s`,
-            lastPreset: this._viewMode,
+        const session = createModuleLoadingSession({
+            owner: 'cesium-route-fly',
+            title: '路线漫游资源加载中…',
+            label: '下载资源',
+            cancelable: true,
         });
+        this._loadingSession = session;
+        session.start();
+
+        try {
+            session.setStage('正在采样航线地表高程…', 0.15, '地形采样');
+            const built = await this._buildTimeline();
+            throwIfAborted(session.signal);
+            if (!(built.duration > 0)) throw new Error('ZERO_LENGTH');
+
+            let resolvedModelUri = this._params.modelUri;
+            if (this._params.showModel && this._params.modelUri) {
+                if (this._cachedModelSourceUri === this._params.modelUri && this._cachedModelBlobUrl) {
+                    resolvedModelUri = this._cachedModelBlobUrl;
+                } else {
+                    this._revokeModelBlobCache();
+                    const res = await fetchBlobUrlWithProgress(this._params.modelUri, {
+                        signal: session.signal,
+                        onFileProgress: session.reportFileProgress,
+                    });
+                    if (session.signal.aborted) {
+                        // 下载完成与取消几乎同时发生：显式释放 Blob URL，避免缓存未写入而泄漏
+                        res.revoke();
+                        throwIfAborted(session.signal);
+                    }
+                    this._cachedModelSourceUri = this._params.modelUri;
+                    this._cachedModelBlobUrl = res.blobUrl;
+                    this._revokeCachedModelBlob = res.revoke;
+                    resolvedModelUri = res.blobUrl;
+                }
+            }
+
+            session.setStage('正在构建航线飞行场景…', 0.9, '初始化');
+            const degree = Math.min(MAX_INTERPOLATION_DEGREE, Math.max(1, built.sampleCount - 1));
+            this._czmlDataSource = new Cesium.CzmlDataSource('route-fly');
+            await viewer.dataSources.add(this._czmlDataSource);
+            throwIfAborted(session.signal);
+            await this._loadCzml(built.degrees, built.duration, degree, resolvedModelUri);
+            throwIfAborted(session.signal);
+
+            this._isFlying = true;
+            this._isPaused = false;
+            this._baselineFlyHeight = Number(this._params.flyHeight) || 0;
+            viewer.clock.multiplier = this._params.speed;
+            viewer.clock.shouldAnimate = true;
+            this._syncCameraRig();
+            this._reportWorkingSet(true);
+            this._patch({
+                isFlying: true,
+                isPaused: false,
+                multiplier: this._params.speed,
+                routeLengthText: `${built.length.toFixed(1)} m`,
+                durationText: `${built.duration.toFixed(1)} s`,
+                lastPreset: this._viewMode,
+            });
+        } catch (err) {
+            if (isAbortError(err)) {
+                this.clearFlight(true);
+                return;
+            }
+            throw err;
+        } finally {
+            session.finish();
+            if (this._loadingSession === session) this._loadingSession = null;
+        }
+    }
+
+    private _revokeModelBlobCache() {
+        this._revokeCachedModelBlob?.();
+        this._revokeCachedModelBlob = null;
+        this._cachedModelBlobUrl = '';
+        this._cachedModelSourceUri = '';
     }
 
     async _buildTimeline() {
@@ -363,14 +430,17 @@ export class FirstPersonFlyController {
         );
     }
 
-    async _loadCzml(degrees: any, duration: any, degree: any) {
+    async _loadCzml(degrees: any, duration: any, degree: any, modelUriOverride?: string) {
+        const params = modelUriOverride
+            ? { ...this._params, modelUri: modelUriOverride }
+            : this._params;
         const { entity } = await loadRouteFlyCzml({
             Cesium: this._getCesium(),
             czmlDataSource: this._czmlDataSource,
             degrees,
             duration,
             degree,
-            params: this._params,
+            params,
         });
         this._entity = entity;
     }
@@ -497,7 +567,11 @@ export class FirstPersonFlyController {
     }
 
     setModelUri(uri: any) {
-        this._params.modelUri = String(uri || '');
+        const next = String(uri || '');
+        if (next !== this._params.modelUri) {
+            this._revokeModelBlobCache();
+        }
+        this._params.modelUri = next;
     }
 
     setModelShow(show: any) {
@@ -624,6 +698,8 @@ export class FirstPersonFlyController {
     }
 
     stop() {
+        this._loadingSession?.abortSilent();
+        this._loadingSession = null;
         const viewer = this._viewer;
         if (viewer) viewer.clock.shouldAnimate = false;
         this._stopFollow();
@@ -681,6 +757,7 @@ export class FirstPersonFlyController {
 
     destroy() {
         this.clearAll();
+        this._revokeModelBlobCache();
         if (this._dataSource && this._viewer) {
             this._viewer.dataSources.remove(this._dataSource, true);
         }

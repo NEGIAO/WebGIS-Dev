@@ -5,6 +5,12 @@
  */
 import Cesium from 'cesium';
 import type { Model, Viewer } from 'cesium';
+import {
+	createModuleLoadingSession,
+	fetchBlobUrlWithProgress,
+	isAbortError,
+	throwIfAborted,
+} from '@cesium-domain/utils/moduleResourceLoader';
 
 /** 是否已挂载 Model 穿地可见补丁（全局仅一次） */
 let airlineModelDepthPatched = false;
@@ -115,6 +121,8 @@ export class CreateFrustum {
 	flyModelLoading: Promise<void> | null = null;
 	/** 飞行模型加载令牌，clear 时递增以丢弃过期加载结果 */
 	flyModelLoadToken = 0;
+	/** 无人机 GLB 本地 Blob URL 释放回调 */
+	flyModelBlobRevoke: (() => void) | null = null;
 	viewer: Viewer;
 	flyToGroundLine: any;
 	flyPoint: any;
@@ -217,6 +225,8 @@ export class CreateFrustum {
 		// 使进行中的异步加载失效，防止清除后仍把旧模型挂到场景
 		this.flyModelLoadToken += 1;
 		this.flyModelLoading = null;
+		this.flyModelBlobRevoke?.();
+		this.flyModelBlobRevoke = null;
 		if (this.flyModel) {
 			this.viewer.scene.primitives.remove(this.flyModel);
 			this.flyModel = null;
@@ -473,9 +483,27 @@ export class CreateFrustum {
 		}
 
 		const token = ++this.flyModelLoadToken;
+		const session = createModuleLoadingSession({
+			owner: 'cesium-planar-drone',
+			title: '正在加载无人机模型…',
+			label: '下载资源',
+			cancelable: true,
+		});
+		session.start();
 		this.flyModelLoading = (async () => {
+			const res = await fetchBlobUrlWithProgress('./glb/drone.glb', {
+				signal: session.signal,
+				onFileProgress: session.reportFileProgress,
+			});
+			if (token !== this.flyModelLoadToken || this.flyModel || !this.viewer || this.viewer.isDestroyed()) {
+				res.revoke();
+				return;
+			}
+			throwIfAborted(session.signal);
+			session.setStage('正在装载无人机模型…', 0.9, '初始化');
 			const model = await Cesium.Model.fromGltfAsync({
-				url: './model/CesiumDrone.gltf',
+				url: res.blobUrl,
+				basePath: res.basePath,
 				modelMatrix: Cesium.Transforms.headingPitchRollToFixedFrame(this.position, new Cesium.HeadingPitchRoll(this.heading, 0, this.roll), Cesium.Ellipsoid.WGS84),
 				asynchronous: false,
 				// 紧贴地形
@@ -487,21 +515,27 @@ export class CreateFrustum {
 				maximumScale: 100000,
 			});
 			// 加载期间被 clear / removeAll，丢弃本次结果
-			if (token !== this.flyModelLoadToken || this.flyModel) {
+			if (token !== this.flyModelLoadToken || this.flyModel || session.isAborted) {
+				res.revoke();
 				return;
 			}
 			if (!this.viewer || this.viewer.isDestroyed()) {
+				res.revoke();
 				return;
 			}
 			// 穿地时无人机模型始终可见（对地线仍正常遮挡）
 			markModelAlwaysVisible(model);
+			this.flyModelBlobRevoke?.();
+			this.flyModelBlobRevoke = res.revoke;
 			this.flyModel = this.viewer.scene.primitives.add(model);
 			this.applyFlyModelMatrix();
 		})()
 			.catch((error: unknown) => {
+				if (isAbortError(error)) return;
 				console.error('[AirlineEdit] addFlyModel', error);
 			})
 			.finally(() => {
+				session.finish();
 				this.flyModelLoading = null;
 			});
 

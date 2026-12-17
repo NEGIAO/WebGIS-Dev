@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.39）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.40）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -199,9 +199,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
-| **V3.7.39** | 2026-12-17 | 本批暂存区整合为唯一版本：历史遗留清理（体积云断言对齐 0.2、贴地死导出收敛、底图目录 i18n、前后端死代码与重复实现清理、2 个死配置键注销 174→172、文档断链与 TODO 台账治理）；Turnstile 仅保留发码 `send_code` 与僵尸验证 `presence_verify`（登录移除 Turnstile），发码改为按钮上方内嵌门禁通过后才可点击，注册/重置实时校验，注册不再二次校验 `register`；HF 部署归档纳入根 README 修复前后端版本号恒 `V0.0.0`；在线僵尸检测 5 分钟无业务 API → 30 秒 Turnstile 真人验证 → 超时回收会话 token（多标签安全），自动轮询不标活，失效 token 401 `SESSION_EXPIRED`；僵尸验证可靠性修复（弹层预热 Turnstile 脚本/配置、验证中暂停超时回收并按提交时刻判定、前端提交期间冻结倒计时）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.38** | 2026-12-16 | ESRI Wayback 目录职责澄清与字段语义增强（`tile_url_template` + `tile_scheme='zyx'`、官方 `wmts_capabilities_url`、`xyz_url` 兼容别名）及 OL 瓦片网格点击查询（快照/上线日期与官方查询链接，CF Worker 边缘探测）；AI 影像地理重建扩展 2D 矢量与 3D 模型回注（`/api/georef/restore-vector`、`/restore-3d`，Blender/glTF/ENU/ECEF 坐标契约与 3D Tiles 1.1 ZIP），GeorefStudio 三模式回注与 2D/3D 提示词，Cesium 回注 3D Tiles 锁定地理坐标并保留原始材质；新增校园正射影像 LOD2.5 Blender 建模脚本与 GLB 直出；高德矢量瓦片全要素提取（五层解析/双变体抓取/GCJ-02→WGS-84 纠偏/样式映射/精确裁剪/面板分层多选，修复大包 gzip 背压死锁）；审查修复（`VITE_WAYBACK_RESOLVE_URL` 配置登记、Georef 边界校验与 GLB 负索引防护、校园脚本贴图/驳岸/屋顶悬浮与光伏越界、测试与文档同步；导入贴地失败或 3D Tiles 高度异常为 0 m 时自动关闭真实地形并消息提醒；二维视图拖入坐标重建 3D Tiles ZIP/GLB 时明确提示切换三维视图）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.37** | 2026-12-15 | 本批暂存区整合为唯一版本：TOC 标注混合图层不误兜底图层名；大批量 KML/KMZ 默认关闭标注与双引擎标注热路径、大 KML 惰性样式与 Cesium 标签视口化；OL ≥1000 要素 WebGLVector GPU 渲染与 `portrayal_*` 属性修复；跨引擎 2D↔3D TOC/拖拽导入与统一覆盖层；统一 loading 结构化进度、坐标回注上传/下载进度与独立超时；GeovisEarth token 更新与审查修复。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
+| **V3.7.40** | 2026-12-17 | 本批暂存区整合为唯一版本：本地 Docker AI 宿主网关联调（`host.docker.internal` 回环识别 + `AGENT_ALLOW_INSECURE_BASE_URL`）；移动端整页缩放锁（viewport + 触摸手势锁，地图/表单豁免）；三维模块资源加载统一 HUD 实时字节进度与取消（风场/人物漫游/路线漫游/面状航线/流体淹没），修复人物漫游碰撞失效与朝向/动画僵直；地名搜索默认高德、选中自动折叠与再聚焦无感展开、捕获阶段全局失焦收起、统一结果浮层白卡重构（hex 712→703）；本批暂存区 Code Review 另修复同 owner 加载会话互相关闭遮罩、人物漫游重入、主动切动画被误判播完、地名检索过期响应回填、路线漫游重入等缺陷。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
+| **V3.7.39** | 2026-12-17 | 历史遗留清理（体积云断言对齐 0.2、贴地死导出收敛、底图目录 i18n、死配置键注销 174→172、文档断链与 TODO 台账治理）；Turnstile 仅保留发码 `send_code` 与僵尸验证 `presence_verify`，发码内嵌门禁，HF 部署归档纳入根 README 修复版本号 `V0.0.0`；在线僵尸检测 5 分钟空闲挑战 + 30 秒超时回收 token（多标签安全），僵尸验证可靠性修复（弹层预热、验证中暂停超时、提交时刻判定、前端冻结倒计时）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
+| **V3.7.38** | 2026-12-16 | ESRI Wayback 目录字段语义增强与 OL 瓦片网格点击查询；AI 影像地理重建扩展 2D 矢量与 3D 模型回注（`/api/georef/restore-vector`、`/restore-3d`，ENU/ECEF 契约与 3D Tiles 1.1 ZIP），GeorefStudio 三模式回注与 2D/3D 提示词；高德矢量瓦片全要素提取（五层解析/GCJ-02→WGS-84 纠偏/精确裁剪/面板分层多选）；校园正射影像 LOD2.5 Blender 建模脚本；审查修复与导入贴地异常自动降级。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -269,6 +269,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.39 · 开发中 · 最后更新 2026-12-17</sub>
+<sub>V3.7.40 · 开发中 · 最后更新 2026-12-17</sub>
 
 </div>

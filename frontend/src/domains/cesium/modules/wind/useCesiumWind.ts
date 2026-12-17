@@ -10,6 +10,13 @@
 import { ref, shallowRef } from 'vue';
 import Wind2D from './Wind2D';
 import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
+import {
+    createModuleLoadingSession,
+    fetchArrayBufferWithProgress,
+    isAbortError,
+    throwIfAborted,
+    type ModuleLoadingSession,
+} from '@cesium-domain/utils/moduleResourceLoader';
 
 /** 按需渲染计数器 tag：风场粒子 compute pass 逐帧执行，存活期间需要连续渲染 */
 const RENDER_MODE_TAG = 'wind-field';
@@ -17,6 +24,7 @@ const RENDER_MODE_TAG = 'wind-field';
 export interface CesiumWindMessage {
     error: (msg: string) => void;
     success: (msg: string) => void;
+    info?: (msg: string) => void;
 }
 
 export interface UseCesiumWindOptions {
@@ -29,6 +37,8 @@ export function useCesiumWind({ getViewer, getCesium: _getCesium, message }: Use
     // shallowRef：WindLayer 为原生 WebGL 句柄，仅需引用追踪（整值赋换），无需深代理
     const wind2D = shallowRef<Wind2D | null>(null);
     let releaseRenderMode: (() => void) | null = null;
+    let loadGeneration = 0;
+    let activeSession: ModuleLoadingSession | null = null;
     const windParams = ref({
         windEnabled: false,
         // 性能:粒子数 = size²。600²=36 万粒子(库默认 100²=1 万)是帧率杀手;
@@ -45,7 +55,14 @@ export function useCesiumWind({ getViewer, getCesium: _getCesium, message }: Use
 
     /** 清除风场 */
     function clearWind2D() {
-        if (!wind2D.value) return;
+        loadGeneration += 1;
+        activeSession?.abortSilent();
+        activeSession = null;
+
+        if (!wind2D.value) {
+            windParams.value = { ...windParams.value, windEnabled: false };
+            return;
+        }
 
         try {
             wind2D.value.destroy();
@@ -68,14 +85,34 @@ export function useCesiumWind({ getViewer, getCesium: _getCesium, message }: Use
         }
 
         clearWind2D();
+        const expectedGen = ++loadGeneration;
+        const session = createModuleLoadingSession({
+            owner: 'cesium-wind',
+            title: '全球风场数据加载中…',
+            label: '下载资源',
+            cancelable: true,
+            onCancel: () => {
+                loadGeneration += 1;
+                windParams.value = { ...windParams.value, windEnabled: false };
+                message?.info?.('已取消风场数据加载');
+            },
+        });
+        activeSession = session;
+        session.start();
 
         try {
-            const response = await fetch('./json/wind_globe.json');
-            if (!response.ok) {
-                throw new Error(`风场数据加载失败：${response.status}`);
-            }
-            const raw = await response.json();
+            const buffer = await fetchArrayBufferWithProgress('./json/wind_globe.json', {
+                signal: session.signal,
+                onFileProgress: session.reportFileProgress,
+            });
+            throwIfAborted(session.signal);
+            if (expectedGen !== loadGeneration || viewer?.isDestroyed?.()) return;
+
+            session.setStage('正在解析全球风场数据…', 0.92, '解析数据');
+            const raw = JSON.parse(new TextDecoder().decode(buffer));
             const windData = normalizeWindData(raw);
+            throwIfAborted(session.signal);
+            if (expectedGen !== loadGeneration || viewer?.isDestroyed?.()) return;
 
             const wind = new Wind2D(viewer, windData, {
                 particlesTextureSize: windParams.value.particlesTextureSize,
@@ -97,11 +134,13 @@ export function useCesiumWind({ getViewer, getCesium: _getCesium, message }: Use
             windParams.value = { ...windParams.value, windEnabled: true };
             message?.success('风场加载成功');
         } catch (e) {
-            // 下方 message.error 已提示用户,此处不再重复 console.error
-            // console.error('[Wind] 风场加载失败:', e);
+            if (isAbortError(e) || expectedGen !== loadGeneration) return;
             const errorMessage = e instanceof Error && e.message ? e.message : '未知错误';
             message?.error(`风场加载失败: ${errorMessage}`);
             clearWind2D();
+        } finally {
+            session.finish();
+            if (activeSession === session) activeSession = null;
         }
     }
 

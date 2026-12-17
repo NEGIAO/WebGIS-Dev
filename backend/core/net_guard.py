@@ -18,7 +18,15 @@ import socket
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
 # 本机/内网保留名（字面量层面直接拒绝，无需解析）
-LOCAL_HOSTNAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
+LOCAL_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    # Docker Desktop 本地后端访问宿主服务的标准 host-gateway 别名；仅用于
+    # AGENT_ALLOW_INSECURE_BASE_URL=true 的回环 http 调试，生产默认关闭。
+    "host.docker.internal",
+}
 LOCAL_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 
 # DNS 解析结果缓存：{host: (到期时间戳, 是否含私网 IP)}；解析有网络开销，瓦片请求高频故加短缓存

@@ -5,6 +5,13 @@
 export default {
     search: {
         searchPlaceholder: '搜索地名，如：郑州',
+        clearKeywords: '清空搜索关键词',
+        providerMenuTitle: '选择地名搜索源',
+        switchProvider: '切换搜索源（当前：{provider}）',
+        collapseResults: '收起搜索结果',
+        emptyHint: '可尝试更换关键词或切换右上角搜索源',
+        resultCount: '共 {count} 条结果',
+        copyIdShort: '复制 ID',
         noResults: '未找到相关地点',
         noAddress: '暂无地址信息',
         copyId: '复制ID',

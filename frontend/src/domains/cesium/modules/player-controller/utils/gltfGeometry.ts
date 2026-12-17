@@ -2,6 +2,7 @@ import { Matrix4 } from "cesium";
 import { load, parse } from "@loaders.gl/core";
 import { GLTFLoader, postProcessGLTF } from "@loaders.gl/gltf";
 import type { GLTFPostprocessed, GLTFNodePostprocessed } from "@loaders.gl/gltf";
+import { fetchArrayBufferWithProgress, throwIfAborted, type AssetLoadOptions } from "../../../utils/moduleResourceLoader";
 
 export interface MergedGeometry {
     positions: Float32Array; // xyz...,模型局部空间(米)
@@ -9,7 +10,16 @@ export interface MergedGeometry {
 }
 
 // 从 URL 加载并解析 glTF/glb，返回合并后的三角网(模型局部空间,米)
-export async function loadGltfGeometry(url: string): Promise<MergedGeometry> {
+export async function loadGltfGeometry(url: string, opts?: AssetLoadOptions): Promise<MergedGeometry> {
+    throwIfAborted(opts?.signal);
+    if (opts?.signal || opts?.onFileProgress) {
+        const buffer = await fetchArrayBufferWithProgress(url, opts);
+        throwIfAborted(opts.signal);
+        const gltfWithBuffers = await parse(buffer, GLTFLoader, {
+            gltf: { loadBuffers: true, loadImages: false, decompressMeshes: true },
+        });
+        return extractGeometry(postProcessGLTF(gltfWithBuffers), url);
+    }
     // decompressMeshes 默认 true → Draco/Meshopt 自动解码;loadImages 关掉省带宽。
     const gltfWithBuffers = await load(url, GLTFLoader, {
         gltf: { loadBuffers: true, loadImages: false, decompressMeshes: true },

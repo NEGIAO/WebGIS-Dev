@@ -30,6 +30,7 @@
                 <LocationSearch
                     :fetcher="fetchLocationResults"
                     :services="serviceOptions"
+                    :default-service="defaultSearchService"
                     storage-key="map_search_selected_service"
                     @select-result="handleSearchJump"
                 />
@@ -796,10 +797,9 @@
     padding-bottom: 0;
 }
 
-/* 分页页码：LocationSearch 自身默认深灰绿（为浅底设计），但本组件只在深色
- * 面板里使用，压在深绿/深蓝上对比度不足。由宿主适配底色，不动子组件默认值。 */
+/* 分页已整合进浅色 .search-results-card 底部栏，保留子组件深色文字以保对比度 */
 .layer-switcher :deep(.page-text) {
-    color: rgba(255, 255, 255, 0.88);
+    color: var(--text-secondary);
 }
 
 /* 搜索区：作为一体化白卡上半段，底部分隔线衔接底图选择器 */
@@ -839,6 +839,23 @@
 .layer-switcher :deep(.search-form .search-input:focus) {
     outline: none;
     box-shadow: none;
+}
+
+.layer-switcher :deep(.search-form .search-clear-btn) {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    margin-right: 3px;
+    border-radius: 6px;
+}
+
+.layer-switcher :deep(.search-form .service-pill-btn) {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 6px;
+    font-size: 11px;
+    border-radius: 6px;
 }
 
 .layer-switcher :deep(.search-action) {
@@ -2492,6 +2509,21 @@
         font-size: 14px;
     }
 
+    .layer-switcher :deep(.search-form .search-clear-btn) {
+        width: 24px;
+        height: 24px;
+        min-width: 24px;
+        min-height: 24px;
+        margin-right: 2px;
+    }
+
+    .layer-switcher :deep(.search-form .service-pill-btn) {
+        height: 26px;
+        min-height: 26px;
+        padding: 0 5px;
+        font-size: 11px;
+    }
+
     .layer-switcher :deep(.search-form .search-btn) {
         width: 38px;
         height: 38px;
@@ -2729,6 +2761,21 @@
         font-size: 13px;
     }
 
+    .layer-switcher :deep(.search-form .search-clear-btn) {
+        width: 24px;
+        height: 24px;
+        min-width: 24px;
+        min-height: 24px;
+        margin-right: 2px;
+    }
+
+    .layer-switcher :deep(.search-form .service-pill-btn) {
+        height: 26px;
+        min-height: 26px;
+        padding: 0 5px;
+        font-size: 11px;
+    }
+
     .layer-switcher :deep(.search-form .search-btn) {
         width: 26px;
         height: 26px;
@@ -2768,6 +2815,21 @@
 
 @media (prefers-reduced-motion: reduce) {
     .layer-switcher .icon-toggle,
+    .layer-switcher :deep(.search-form .search-clear-btn) {
+        width: 24px;
+        height: 24px;
+        min-width: 24px;
+        min-height: 24px;
+        margin-right: 2px;
+    }
+
+    .layer-switcher :deep(.search-form .service-pill-btn) {
+        height: 26px;
+        min-height: 26px;
+        padding: 0 5px;
+        font-size: 11px;
+    }
+
     .layer-switcher :deep(.search-form .search-btn) {
         transition-duration: 0.01ms;
     }

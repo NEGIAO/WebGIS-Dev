@@ -23,6 +23,12 @@ import {
 import { parsePlanarKmz, PlanarKmzCoordinate, PlanarKmzImportResult, PlanarKmzImportedRoute } from '../utils/planarKmzImport';
 import { LocalPoint, PlanarRouteSegment } from '../utils/wayLineCalc';
 import type { FiveDirectionRouteKey } from '../utils/obliqueRoute';
+import {
+	createModuleLoadingSession,
+	fetchBlobWithProgress,
+	isAbortError,
+	throwIfAborted,
+} from '@cesium-domain/utils/moduleResourceLoader';
 
 const IMPORT_VIEW_MINIMUM_RANGE = 1000;
 const IMPORT_VIEW_SAFE_ABSOLUTE_HEIGHT = 12000;
@@ -123,14 +129,32 @@ export class KmzImportHandler {
 	 * 从远程 KMZ 地址下载并导入面状航线。
 	 */
 	async importPlanarKmzFromUrl(fileUrl: string, waylineName?: string): Promise<void> {
-		const response = await fetch(fileUrl);
-		if (!response.ok) {
-			throw new Error(t('cesium.module.planarRoute.msg.fetchKmzFailed', { status: response.statusText }));
+		const session = createModuleLoadingSession({
+			owner: 'cesium-planar-kmz',
+			title: '正在下载面状航线 KMZ…',
+			label: '下载资源',
+			cancelable: true,
+			onCancel: () => {
+				message.info('已取消航线 KMZ 下载');
+			},
+		});
+		session.start();
+		try {
+			const blob = await fetchBlobWithProgress(fileUrl, {
+				signal: session.signal,
+				onFileProgress: session.reportFileProgress,
+			});
+			throwIfAborted(session.signal);
+			const filename = waylineName ? `${waylineName}.kmz` : 'wayline.kmz';
+			const file = new File([blob], filename, { type: 'application/vnd.google-earth.kmz' });
+			session.setStage('正在解析面状航线 KMZ…', 0.9, '解析数据');
+			await this.importPlanarKmz(file);
+		} catch (error) {
+			if (isAbortError(error)) return;
+			throw error;
+		} finally {
+			session.finish();
 		}
-		const blob = await response.blob();
-		const filename = waylineName ? `${waylineName}.kmz` : 'wayline.kmz';
-		const file = new File([blob], filename, { type: 'application/vnd.google-earth.kmz' });
-		await this.importPlanarKmz(file);
 	}
 
 	/**

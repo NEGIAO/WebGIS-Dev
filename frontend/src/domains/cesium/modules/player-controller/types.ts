@@ -110,4 +110,7 @@ export type PlayerControllerOptions = {
     keyMap?: KeyMap; // 自定义键位
     isShowMobileControls?: boolean; // 移动端是否显示虚拟 UI,默认 true
     mobileControls?: MobileControlsOptions; // 移动端按钮显隐
+    signal?: AbortSignal; // 资源加载/初始化取消信号
+    onAssetProgress?: (file: string, loaded: number, total: number) => void; // 远程资源流式字节进度回调
+    onStageChange?: (message: string, fraction?: number, label?: string) => void; // 非网络初始化阶段进度回调
 };

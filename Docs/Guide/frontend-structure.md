@@ -13,7 +13,7 @@ frontend/src/
 ├── App.ts  # 根组件实例层（全局壳组件挂载）
 ├── cesium-shim.ts  # Cesium ESM 垫片（CDN window.Cesium 桥接）
 ├── cesium.d.ts  # Cesium 官方 TypeScript 类型桥接（Source/Cesium.d.ts）与 shim 扩展声明（cesiumReady / ensureCesiumLoaded 等）
-├── main.ts  # 应用入口（挂载 Router/Pinia）
+├── main.ts  # 应用入口（挂载 Router/Pinia；V3.7.40 挂载前安装移动端整页缩放锁）
 ├── vue-shims.d.ts  # .vue 单文件组件模块声明（.ts 动态 import .vue 组件时使用）
 ├── shims-modules.d.ts  # 第三方无类型声明模块补充（echarts 等）
 ├── api/
@@ -410,7 +410,8 @@ frontend/src/
 │   │   │   ├── browserIo.ts  # 浏览器侧文本剪贴与文件落盘（copyTextToClipboard 含非安全上下文 textarea 兜底 / downloadTextFile / sanitizeFileName；绘制面板与 TOC 坐标导出共用）
 │   │   │   ├── cesiumLayerSerialization.ts  # billboard 点、多层内洞/岛保真导出； Cesium 实体 → 坐标序列化（TS：LayerShape/SerializeMeta/SerializeOptions/SerializedExport/PropertyTable；point/polyline/polygon/rectangle 反解，动态属性按当前时刻取值；输出 GeoJSON FeatureCollection / CSV / TXT / KML 2.2；跨引擎可保留来源 Feature id 并剔除导出元信息，并提取属性表数据供 TOC「复制坐标」「导出坐标」「属性表」使用）
 │   │   │   ├── drawGeometry.ts  # 绘制/测量纯几何（面积/周长/矩形跨度/圆环/方位角/重心/地面距离；零 Cesium 依赖，便于 tsc 与单测）
-│   │   │   └── echartsFxRuntime.ts  # Cesium 图表运行时
+│   │   │   ├── echartsFxRuntime.ts  # Cesium 图表运行时
+│   │   │   └── moduleResourceLoader.ts  # 三维功能模块共享加载遮罩会话与流式字节下载工具（复用云 assetFetch；支持实时字节/进度条/阶段切换/可取消、Blob URL 管理、同 owner 新会话接管旧会话不关遮罩）
 │   │   └── vendors/
 │   │       └── cesium-navigation/
 │   │           ├── CesiumNavigation.ts  # 模块入口
@@ -1110,7 +1111,7 @@ frontend/src/
 │       ├── search/
 │       │   ├── components/
 │       │   │   └── LocationSearch.vue  # 地点搜索组件
-│       │   │   └── LocationSearch.ts  # 地名搜索实例层（防抖/服务源切换/分页/配额反推）
+│       │   │   └── LocationSearch.ts  # 地名搜索实例层（默认高德/防抖/服务源胶囊切换/分页/配额反推/选中折叠失焦/捕获阶段外部收起/再聚焦展开/一键清空）
 │       │   ├── composables/
 │       │   │   ├── aoiFeatureHelpers.ts  # 搜索 AOI 纯工具（环闭合/属性清洗/中心点解析）
 │       │   │   └── useMapSearchAndCoordinateInput.ts  # 地图搜索与坐标输入（AMAP AOI 落图工厂）
@@ -1189,7 +1190,8 @@ frontend/src/
 ├── stores/
 │   └── index.ts  # barrel export
 ├── utils/
-│   └── index.ts  # 路由与守卫
+│   ├── index.ts  # 路由与守卫
+│   └── mobileViewportLock.ts  # V3.7.40：移动端整页双击/双指/iOS gesture 缩放锁，保留地图与表单手势
 └── workers/
     ├── jsonWorker.ts  # 大 GeoJSON/CZML/GLB 元数据解析，完成或取消即终止
     ├── shpjs.d.ts  # shpjs 第三方模块类型垫片
@@ -1237,3 +1239,5 @@ V3.7.36 Cesium 贴地与体积云回归：`frontend/tests/cesium/tilesetTerrainC
 V3.7.37 标注/性能/跨引擎回归：`frontend/tests/georef/georefRestoreTimeout.test.ts`（坐标回注使用独立上传超时与上传/下载字节进度）；`frontend/tests/layer-tree/crossEngineImportMenu.test.ts`（TOC 导入到 2D/3D 能力菜单与事件、图层拖拽落点过滤、统一 loading 进度明细与 owner 隔离）；`frontend/tests/cesium/exportLayerGeoJson.test.ts`（跨引擎 GeoJSON 保留来源 Feature id 并剔除导出元信息，默认导出保持兼容）；`frontend/tests/portrayal/labelTextFallback.test.ts`（`portrayal_*` 内部属性不参与标注与图层名兜底）；`frontend/tests/portrayal/olPresentation.test.ts`（replace 策略不走原生 WebGL 快速路径、要素 `maxLabels` 覆盖不被图层预算粗筛误拒、WebGL 属性刷新与内部属性裁剪）。
 
 V3.7.38 坐标回注扩展与 Wayback 查询回归：`frontend/tests/ol/tileGridWayback.test.ts`（Wayback 瓦片查询用标准 XYZ 瓦片中心经纬度换算）；`frontend/tests/georef/georefPromptPresets.test.ts`（新增 `{tw}/{th}` 占位符校验与真实地面尺寸插值）；`frontend/tests/georef/georefRestoreExtensions.test.ts`（`restore-vector` / `restore-3d` 端点、查询参数、长超时、multipart 安全与进度回调）；`frontend/tests/cesium/georefTilesetImport.test.ts`（本地 ZIP 解压后 `content.uri='model.glb'` 改写为 blob URL、georef 标记跳过白膜并保留原始材质、本地 `tileset.json` 同样识别 georef 并记 `georeferenced`，普通 tileset 仍走白膜）；`frontend/tests/cesium/tilesetTerrainFitSafety.test.ts` 新增回注产物锁定用例（`fitTilesetToTerrain` 不改 `modelMatrix` 且不采样地形、`refitTilesetToTerrain` 返回 `false`、策略返回 `georeferenced`）；`frontend/tests/data-import/amapVectorFetcher.test.ts`（高德坐标数学/五层解码/gzip 大帧/wiretype 容错/裁剪/去重/选择归一，含奇数长度坐标流不产出 NaN 回归）。
+
+V3.7.40 批量回归：`frontend/tests/cesium/moduleResourceLoader.test.ts`（HUD 遮罩阶段/字节进度/取消/owner 隔离与同 owner 新会话接管、流式 Blob URL 下载与幂等释放、风场加载取消）；`frontend/tests/cesium/playerControllerFixes.test.ts`（朝向矩阵列主序无转置镜像、`animateWhilePaused` 集合层与主动切换不误判自然播完、地形三角网 +Y 法线与非有限高程清洗、`hasRealTerrain` 判定）；`frontend/tests/ui/mobileViewportLock.test.ts`（双击/双指/iOS `gesturestart`/`gesturechange` 拦截、地图与表单豁免、单指滚动放行、清理与 viewport 契约）；`frontend/tests/ol/locationSearchCollapse.test.ts`（高德默认服务源、短标签与距离格式化、选中结果自动折叠与失焦、保留关键词与本地缓存、再次聚焦/点击无感重展、捕获阶段 `pointerdown`/`focusin` 外部收起、Esc/折叠钮收起、提交与服务源切换、一键清空、清空后迟到响应不回填及模板/面板契约）。

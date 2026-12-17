@@ -92,6 +92,8 @@ export function createCesiumDataOpsHandlers({
             return dataImport.loadSampleBaimoTileset();
         } else if (type === 'player' || type === 'gxu') {
             return dataImport.loadSamplePlayerModel();
+        } else if (type === 'henuJinming') {
+            return dataImport.loadSampleHenuJinmingTileset();
         } else {
             return dataImport.loadSampleTileset();
         }

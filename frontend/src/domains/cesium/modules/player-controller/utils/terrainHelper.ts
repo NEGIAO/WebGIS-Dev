@@ -21,6 +21,9 @@
 export function hasRealTerrain(provider: any): boolean {
     if (!provider) return false;
 
+    // 显式排除 EllipsoidTerrainProvider（部分版本/mock 可能挂载占位属性）
+    if (provider.constructor?.name === 'EllipsoidTerrainProvider') return false;
+
     // 有 availability 属性 → 一定是真实地形（CesiumTerrainProvider / GeoTerrainProvider）
     if (provider.availability) return true;
 

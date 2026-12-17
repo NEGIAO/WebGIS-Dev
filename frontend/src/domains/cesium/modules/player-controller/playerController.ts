@@ -21,6 +21,7 @@ import { AnimationSystem } from "./systems/AnimationSystem";
 import { DebugColliderSystem } from "./systems/DebugColliderSystem";
 import { smoothDamp } from "./utils/math";
 import type { PlayerControllerOptions, PlayerModelOptions, KeyMap } from "./types";
+import { throwIfAborted } from "../../utils/moduleResourceLoader";
 
 export class playerController {
     // ==================== 场景引用 ====================
@@ -119,7 +120,7 @@ export class playerController {
         this.playerDeceleration = m.deceleration ?? this.playerDeceleration;
         this.yaw = m.rotateY ?? 0;
 
-        this.cam.theta = this.yaw + (this.playerModelConfig.facingOffset ?? 0) + Math.PI;
+        this.cam.theta = this.yaw + Math.PI;
         this.cam.sensitivity = opts.mouseSensitivity ?? this.cam.sensitivity;
         this.cam.mouseMode = opts.thirdMouseMode ?? this.cam.mouseMode;
         this.cam.enableSpringCamera = opts.enableSpringCamera ?? this.cam.enableSpringCamera;
@@ -145,42 +146,65 @@ export class playerController {
             await this.mobileControls.init(opts.mobileControls);
         }
 
-        this.frame.setAnchor(this.initPos);
-        await this.physics.create(this.gravity);
+        try {
+            this.frame.setAnchor(this.initPos);
+            throwIfAborted(opts.signal);
+            opts.onStageChange?.('正在初始化物理引擎（Rapier3D）…', 0.12, '初始化');
+            await this.physics.create(this.gravity);
+            throwIfAborted(opts.signal);
 
-        const r = this.playerCapsuleRadius * s * this.playerCapsuleRadiusRatio;
-        const h = this.playerCapsuleHeight * s;
-        this.capsuleInfo = { radius: r, height: h };
-        this.physics.createCharacter(this.initPos, {
-            radius: r,
-            halfHeight: Math.max(0.01, (h - 2 * r) / 2),
-        }, {
-            maxSlopeClimbDeg: 50,
-            autostepMaxHeight: 40 * s,
-        });
+            const r = this.playerCapsuleRadius * s * this.playerCapsuleRadiusRatio;
+            const h = this.playerCapsuleHeight * s;
+            this.capsuleInfo = { radius: r, height: h };
+            this.physics.createCharacter(this.initPos, {
+                radius: r,
+                halfHeight: Math.max(0.01, (h - 2 * r) / 2),
+            }, {
+                maxSlopeClimbDeg: 50,
+                autostepMaxHeight: 40 * s,
+            });
 
-        if (opts.staticCollider) await this.physics.addStaticColliders(this.viewer, opts.staticCollider);
-        if (opts.kinematicCollider) {
-            const list = Array.isArray(opts.kinematicCollider) ? opts.kinematicCollider : [opts.kinematicCollider];
-            for (const d of list) await this.physics.addKinematicCollider(this.viewer, d);
+            if (opts.staticCollider || opts.kinematicCollider) {
+                opts.onStageChange?.('正在构建地形碰撞网格…', 0.28, '地形采样');
+            }
+            if (opts.staticCollider) {
+                await this.physics.addStaticColliders(this.viewer, opts.staticCollider);
+                throwIfAborted(opts.signal);
+            }
+            if (opts.kinematicCollider) {
+                const list = Array.isArray(opts.kinematicCollider) ? opts.kinematicCollider : [opts.kinematicCollider];
+                for (const d of list) {
+                    await this.physics.addKinematicCollider(this.viewer, d);
+                    throwIfAborted(opts.signal);
+                }
+            }
+
+            await this.loadPlayerModel(opts.signal, opts.onAssetProgress);
+            throwIfAborted(opts.signal);
+
+            this.cam.takeOver();
+            this.input.bindEvents();
+            if (this.isFirstPerson) this.cam.setFirstPerson();
+            else this.cam.setOverShoulder(this.enableOverShoulderView);
+
+            callback?.();
+        } catch (err) {
+            // 清理失败（如 Viewer 已销毁）不得掩盖最初的取消/失败原因
+            try { this.destroy(); } catch { /* ignore */ }
+            throw err;
         }
-
-        await this.loadPlayerModel();
-
-        this.cam.takeOver();
-        this.input.bindEvents();
-        if (this.isFirstPerson) this.cam.setFirstPerson();
-        else this.cam.setOverShoulder(this.enableOverShoulderView);
-
-        callback?.();
     }
 
     // ==================== 玩家模型 ====================
 
     private modelScale = 1;
+    private modelBlobUrlRevoke: (() => void) | null = null;
 
-    private async loadPlayerModel(): Promise<Model> {
-        const { model, modelScale } = await loadAndConfigurePlayerModel({
+    private async loadPlayerModel(
+        signal?: AbortSignal,
+        onFileProgress?: (file: string, loaded: number, total: number) => void,
+    ): Promise<Model> {
+        const { model, modelScale, revokeBlobUrl } = await loadAndConfigurePlayerModel({
             viewer: this.viewer,
             frame: this.frame,
             posEcef: this.posEcef,
@@ -188,7 +212,11 @@ export class playerController {
             playerModelConfig: this.playerModelConfig,
             playerCapsuleHeight: this.playerCapsuleHeight,
             capsuleHeight: this.capsuleInfo.height,
+            signal,
+            onFileProgress,
         });
+        this.modelBlobUrlRevoke?.();
+        this.modelBlobUrlRevoke = revokeBlobUrl;
         this.model = model;
         this.modelScale = modelScale;
         this.animation.setup(this.model);
@@ -254,6 +282,11 @@ export class playerController {
             this.pendingJump = false;
         }
 
+        const maxFallSpeed = -200 * (this.playerModelConfig.scale / 0.01);
+        const clampFallVelocity = () => {
+            if (this.velU < maxFallSpeed) this.velU = maxFallSpeed;
+        };
+
         if (this.isFlying) {
             const targetU = dirU * this.curPlayerSpeed;
             this.velU = smoothDamp(this.velU, targetU, smoothTime, delta);
@@ -264,6 +297,7 @@ export class playerController {
 
             if (dist > maxH) {
                 this.velU += this.gravity * delta;
+                clampFallVelocity();
                 this.setOnGround(false);
             } else if (this.velU <= 0) {
                 if (this.playerIsOnGround) {
@@ -282,11 +316,13 @@ export class playerController {
                         this.setOnGround(true);
                     } else {
                         this.velU += this.gravity * delta;
+                        clampFallVelocity();
                         this.setOnGround(false);
                     }
                 }
             } else {
                 this.velU += this.gravity * delta;
+                clampFallVelocity();
                 this.setOnGround(false);
             }
         }
@@ -297,6 +333,12 @@ export class playerController {
             u: this.velU * delta + groundCorrectionU,
         };
         this.physics.moveCharacter(desiredEnu, this.posEcef);
+
+        // 结合 Rapier KinematicCharacterController 原生着地检测，避免斜坡/落地首帧漏判
+        if (!this.isFlying && this.velU <= 0 && this.physics.onGround) {
+            this.velU = 0;
+            this.setOnGround(true);
+        }
 
         for (const o of this.dynamicObjects) {
             if (o.visual) this.physics.getDynamicModelMatrix(o.body.body, o.visual.modelMatrix);
@@ -563,19 +605,29 @@ export class playerController {
     // --- 销毁 ---
     destroy() {
         this.input.unbindEvents();
-
-        this.mobileControls?.destroy();
-        this.mobileControls = null;
-
-        this.debugCollider.removeAll();
-
         this.animation.reset();
-        if (this.model) { this.viewer.scene.primitives.remove(this.model); this.model = null; }
+        // Viewer 可能已销毁（取消加载 / 切换场景）：场景相关清理需容错，保证本地状态仍被复位
+        const viewerAlive = Boolean(this.viewer && !this.viewer.isDestroyed?.());
+        if (this.model) {
+            if (viewerAlive) {
+                try { this.viewer.scene.primitives.remove(this.model); } catch { /* ignore */ }
+            }
+            this.model = null;
+        }
+        this.modelBlobUrlRevoke?.();
+        this.modelBlobUrlRevoke = null;
         this.clearDynamicObjects();
         this.physics.destroy();
+        this.mobileControls?.destroy();
+        this.mobileControls = null;
+        this.debugCollider.removeAll();
 
-        const sscc = this.viewer.scene.screenSpaceCameraController;
-        sscc.enableRotate = true; sscc.enableTranslate = true; sscc.enableZoom = true;
-        sscc.enableTilt = true; sscc.enableLook = true;
+        if (viewerAlive) {
+            const sscc = this.viewer.scene.screenSpaceCameraController;
+            if (sscc) {
+                sscc.enableRotate = true; sscc.enableTranslate = true; sscc.enableZoom = true;
+                sscc.enableTilt = true; sscc.enableLook = true;
+            }
+        }
     }
 }

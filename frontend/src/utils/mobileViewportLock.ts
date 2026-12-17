@@ -1,0 +1,99 @@
+/**
+ * 移动端整页缩放锁：只拦截双击/双指整页缩放，地图与表单手势照常通过。
+ *
+ * - 仅 `(pointer: coarse)` 触屏设备安装，桌面端不介入。
+ * - 地图画布（Cesium / OL / `[data-map-canvas]`）保留双指缩放。
+ * - input / textarea / select / contenteditable 保留点击、选字与双指操作。
+ * - 单指滚动不拦截。
+ * @returns 幂等清理函数，移除监听并复位状态。
+ */
+const DOUBLE_TAP_MS = 320;
+const DOUBLE_TAP_DISTANCE_PX = 30;
+const MAP_SELECTOR = '.cesium-widget, .ol-viewport, [data-map-canvas]';
+const FORM_SELECTOR = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+
+type TouchPoint = { target: EventTarget | null; clientX?: number; clientY?: number };
+
+function isExempt(target: EventTarget | null): boolean {
+    if (!target || typeof (target as Element).closest !== 'function') return false;
+    const element = target as Element;
+    return Boolean(element.closest(MAP_SELECTOR) || element.closest(FORM_SELECTOR));
+}
+
+function touchList(event: Event, key: 'touches' | 'changedTouches'): TouchPoint[] {
+    const list = (event as unknown as Record<string, unknown>)[key];
+    return Array.isArray(list) ? (list as TouchPoint[]) : [];
+}
+
+/**
+ * 安装移动端整页缩放锁。
+ */
+export function installMobileViewportLock(): () => void {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches) {
+        return () => {};
+    }
+
+    let lastTapAt = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let pinchFromExempt = false;
+    let installed = true;
+
+    const onTouchStart = (event: Event) => {
+        const touches = touchList(event, 'touches');
+        if (touches.length < 2) return;
+        pinchFromExempt = isExempt(touches[0]?.target ?? null);
+        if (!pinchFromExempt) event.preventDefault();
+    };
+
+    const onTouchMove = (event: Event) => {
+        const touches = touchList(event, 'touches');
+        if (touches.length < 2 || pinchFromExempt) return;
+        if (!isExempt(touches[0]?.target ?? null)) event.preventDefault();
+    };
+
+    const onTouchEnd = (event: Event) => {
+        const changed = touchList(event, 'changedTouches');
+        const touch = changed[0] ?? touchList(event, 'touches')[0];
+        if (!touch || isExempt(touch.target)) {
+            lastTapAt = 0;
+            return;
+        }
+        const now = Date.now();
+        const x = Number(touch.clientX ?? 0);
+        const y = Number(touch.clientY ?? 0);
+        if (now - lastTapAt <= DOUBLE_TAP_MS && Math.abs(x - lastX) <= DOUBLE_TAP_DISTANCE_PX && Math.abs(y - lastY) <= DOUBLE_TAP_DISTANCE_PX) {
+            event.preventDefault();
+            lastTapAt = 0;
+            return;
+        }
+        lastTapAt = now;
+        lastX = x;
+        lastY = y;
+    };
+
+    const onGesture = (event: Event) => {
+        // iOS Safari 走 gesturestart/gesturechange（忽略 viewport 的 user-scalable=no）
+        if (isExempt(event.target)) return;
+        event.preventDefault();
+    };
+
+    const options: AddEventListenerOptions = { passive: false };
+    document.addEventListener('touchstart', onTouchStart, options);
+    document.addEventListener('touchmove', onTouchMove, options);
+    document.addEventListener('touchend', onTouchEnd, options);
+    document.addEventListener('gesturestart', onGesture, options);
+    document.addEventListener('gesturechange', onGesture, options);
+
+    return () => {
+        if (!installed) return;
+        installed = false;
+        document.removeEventListener('touchstart', onTouchStart);
+        document.removeEventListener('touchmove', onTouchMove);
+        document.removeEventListener('touchend', onTouchEnd);
+        document.removeEventListener('gesturestart', onGesture);
+        document.removeEventListener('gesturechange', onGesture);
+        lastTapAt = 0;
+        pinchFromExempt = false;
+    };
+}

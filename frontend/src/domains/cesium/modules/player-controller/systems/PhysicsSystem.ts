@@ -222,6 +222,7 @@ export class PhysicsSystem {
         const desired = LocalFrame.enuToRapier(desiredEnu.e, desiredEnu.n, desiredEnu.u);
         // 控制器解算碰撞
         this.charController.computeColliderMovement(this.charCollider, desired);
+        this.onGround = this.charController.computedGrounded();
         const corrected = this.charController.computedMovement();
         // 当前位置 + 修正位移 = 下一帧目标位置
         const t = this.charBody.translation();
@@ -624,12 +625,18 @@ export class PhysicsSystem {
         const positions = new Float32Array(res * res * 3);
         const c = new Cartesian3();
         for (let k = 0; k < carts.length; k++) {
-            Cartesian3.fromRadians(carts[k].longitude, carts[k].latitude, carts[k].height, undefined, c);
+            // 清洗未定义/非有限高程，避免 NaN 顶点破坏 Rapier BVH
+            const rawH = carts[k].height;
+            const fallbackH = hasTerrain ? viewer?.scene?.globe?.getHeight?.(carts[k]) : flatHeight;
+            const safeH = Number.isFinite(rawH)
+                ? rawH
+                : (Number.isFinite(fallbackH) ? fallbackH : flatHeight);
+            Cartesian3.fromRadians(carts[k].longitude, carts[k].latitude, safeH, undefined, c);
             const rp = this.frame.ecefToRapier(c);
             positions[k * 3] = rp.x; positions[k * 3 + 1] = rp.y; positions[k * 3 + 2] = rp.z;
         }
 
-        // 生成网格索引
+        // 生成网格索引（在 Rapier Y-up 下使三角形法线严格朝 +Y 向上）
         const indices: number[] = [];
         for (let j = 0; j < res - 1; j++) {
             for (let i = 0; i < res - 1; i++) {
@@ -637,7 +644,7 @@ export class PhysicsSystem {
                 const b = a + 1;
                 const d = a + res;
                 const e = d + 1;
-                indices.push(a, d, b, b, d, e);
+                indices.push(a, b, d, b, e, d);
             }
         }
         return { positions, indices: new Uint32Array(indices) };

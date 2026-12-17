@@ -125,11 +125,11 @@ export class LocalFrame {
         Cartesian3.normalize(right, right);
         const up = Cartesian3.cross(right, fwd, this._up);
         Cartesian3.normalize(up, up);
-        // Matrix3 行主序参数；列 = [right, fwd, up]（使用 fromArray 构造避免索引赋值）
+        // Matrix3.fromArray 按列主序读入；列 = [right, fwd, up]
         let rotLocal = Matrix3.fromArray([
-            right.x, fwd.x, up.x,
-            right.y, fwd.y, up.y,
-            right.z, fwd.z, up.z,
+            right.x, right.y, right.z,
+            fwd.x, fwd.y, fwd.z,
+            up.x, up.y, up.z,
         ], 0, this._rotLocal);
         // facingOffset：绕本体 Up（+Z 列）后乘,校正模型正面轴差异（不改变 up 方向）
         if (facingOffset !== 0) {
