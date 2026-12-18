@@ -4,7 +4,7 @@
 
 import backendAPI from './client';
 import { AGENT_REQUEST_TIMEOUT_MS } from '../../config/publicRuntime';
-import { getBackendBearerToken, getOrCreateGuestDeviceId, getPresenceClientId } from '@common/user/services/auth';
+import { getAuthToken, getBackendBearerToken, getOrCreateGuestDeviceId, getPresenceClientId, markSessionExpired } from '@common/user/services/auth';
 import { getGuestToken } from '@common/user/services/guestTokenStore';
 
 /**
@@ -127,6 +127,8 @@ async function agentChatStream(
     const clientId = getPresenceClientId();
     if (clientId) headers['X-Presence-Client-Id'] = clientId;
 
+    const issuedAuth = token;
+    const issuedGuest = guestToken;
     const resp = await fetch(`${base}${path}`, {
         method: 'POST',
         headers,
@@ -135,14 +137,36 @@ async function agentChatStream(
     });
     if (!resp.ok || !resp.body) {
         let detail = `HTTP ${resp.status}`;
+        let detailCode = '';
         try {
             const j = await resp.json();
-            detail = String(j?.detail?.message || j?.detail || detail);
+            const rawDetail = j?.detail;
+            if (rawDetail && typeof rawDetail === 'object') {
+                detail = String(rawDetail.message || rawDetail.detail || detail);
+                detailCode = String(rawDetail.code || j?.detail_code || '').trim();
+            } else if (typeof rawDetail === 'string' && rawDetail.trim()) {
+                detail = rawDetail.trim();
+                detailCode = String(j?.detail_code || '').trim();
+            } else if (j?.detail_code) {
+                detailCode = String(j.detail_code).trim();
+            }
         } catch {
             /* 保留状态码文案 */
         }
         const err: any = new Error(detail);
         err.status = resp.status;
+        err.detailCode = detailCode;
+        // 与 axios 拦截器同一语义：只有结构化会话失效码才触发全局「会话过期」流程；
+        // 其余 401（游客权限不足/凭证错误）不清会话，交由调用方提示。
+        if (resp.status === 401 && (detailCode === 'SESSION_EXPIRED' || detailCode === 'SESSION_ERROR')) {
+            const currentAuth = getAuthToken() || '';
+            const currentGuest = !currentAuth ? (getGuestToken() || '') : '';
+            const credentialStillCurrent = issuedAuth
+                ? issuedAuth === currentAuth
+                : !currentAuth && (issuedGuest ? issuedGuest === currentGuest : !currentGuest);
+            if (credentialStillCurrent) markSessionExpired();
+            err.isSessionExpired = true;
+        }
         throw err;
     }
 

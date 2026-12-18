@@ -11,7 +11,7 @@ import httpx
 if TYPE_CHECKING:
     from apscheduler.schedulers.background import BackgroundScheduler
 
-from api.auth.db import get_auth_db_connection
+from api.auth.db import auth_db_generation, get_auth_db_connection
 from scripts.fetch_wayback_layers import (
     SOURCE_URL,
     TILE_SCHEME,
@@ -98,7 +98,7 @@ def fetch_wayback_entries() -> list[dict[str, str]]:
 
 def sync_wayback_layers() -> dict[str, Any]:
     """Fetch metadata and atomically replace the cached provider catalog."""
-    init_historical_imagery_storage()
+    _ensure_storage_once()
     attempted_at = _now_iso()
     try:
         entries = fetch_wayback_entries()
@@ -158,16 +158,20 @@ def sync_wayback_layers() -> dict[str, Any]:
         raise
 
 
-_storage_ready = False
+_storage_ready_gen = -1
 
 
 def _ensure_storage_once() -> None:
-    """进程内仅执行一次建表；读路径不再每次请求都拿 SQLite 写锁（避免与同步任务竞争）。"""
-    global _storage_ready
-    if _storage_ready:
+    """按 auth DB 代际守卫建表；DB 恢复/重建后代际变化会自动重跑 DDL。
+
+    读路径不再每次请求都拿 SQLite 写锁（避免与同步任务竞争）。
+    """
+    global _storage_ready_gen
+    generation = auth_db_generation()
+    if _storage_ready_gen == generation:
         return
     init_historical_imagery_storage()
-    _storage_ready = True
+    _storage_ready_gen = generation
 
 
 def build_wayback_catalog(rows: Iterable[Any], state: Any = None) -> dict[str, Any]:

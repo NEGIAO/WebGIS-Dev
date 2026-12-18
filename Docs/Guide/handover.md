@@ -29,7 +29,7 @@
 | 找某个文件/理解目录 | [project-structure.md](project-structure.md) → [frontend-structure.md](frontend-structure.md) / [backend-structure.md](backend-structure.md)（唯一权威树，改文件必同步） |
 | 理解某功能架构 | `Docs/Architecture/` 现行架构文档（30+ 篇：双引擎/底图/导入/分析/特效/账号/配置/图层管理…），入口见根 README「按意图导航」与 [project-structure.md](project-structure.md) 的 Architecture 段 |
 | 查某次改动的来龙去脉 | [CHANGELOG.md](CHANGELOG.md)（版本索引）→ `Docs/LLM_record/<日期>/`（每次任务的完整维护日志：症状/根因/方案/文件清单） |
-| 开发规范与流程 | `Docs/Force_command.md`（**强制**：先文档后代码、每任务必写日志与版本记录）+ [dev-conventions.md](dev-conventions.md) |
+| 开发规范与流程 | [`AGENTS.md`](../../AGENTS.md) + `Docs/Force_command.md`（先落日志想清楚，再持续执行与验证）+ [dev-conventions.md](dev-conventions.md) |
 
 ## 4. 三大核心架构速览（近期落地，接手必读）
 
@@ -90,14 +90,13 @@ L3 HF Secrets（SUPER_USER / OAuth secret / SMTP 密码 / API Key）→ 只有�
 | 改账号中心/偏好 | `domains/common/user/components/`（壳 + tabs）；新偏好项按 §4.4 消费模式接入 |
 | 版本号 | 只改根 README 三处（简介/表首/页脚），Vite 构建时自动注入 `__APP_VERSION__` |
 
-## 6. 门禁与提交流程（每次改动后）
+## 6. 门禁与验收流程（每次改动后）
 
-1. `python Scripts/CheckConfigRegistry.py` —— 配置登记七项扫描（裸 getenv / 未登记 key / 散落 env 读取 / 硬编码域名），违规 exit 1。
-2. `python Scripts/CheckStructureTree.py` —— 文件树与实际代码双向 diff（增删文件必同步 structure 文档）。
-3. ESLint 改动文件；TS 文件跑 `npx tsc --noEmit`（存量错误见 §8，只看自己文件）。
-4. 按 `Force_command.md` 写维护日志（`Docs/LLM_record/YY-MM-DD/`，模板含症状/根因/方案/测试/文件清单）
-   + README 版本三处 + CHANGELOG 条目（版本表只留最新三条，旧的归档 CHANGELOG）。
-5. **git 提交由用户本人执行**，Agent/协作者只准备变更。
+1. **改码前先落日志**：将本次目标、根因/方案与验收标准先写入 `Docs/LLM_record/YY-MM/YYYY-MM-DD/YYYY-MM-DD-topic.md`（禁止边做边想）。
+2. 运行仓库 7 项门禁：`CheckConfigRegistry.py`、`CheckStructureTree.py`、`CheckDocumentation.py`、`CheckDomainDeps.py`、`CheckVueParadigm.py`、`CheckUiConventions.py`、`CheckVersionConsistency.py`。
+3. 前端跑 `npm run typecheck`、`npx eslint src --max-warnings=0`、`npx vitest run`、`npm run build`；后端跑 `uv run pytest -q`。
+4. 验证通过后向日志回填实测结果与改动清单；若属发版级交付，按 `Force_command.md` §4.2 同步 README 版本三处与 CHANGELOG 顶部条目。
+5. **git 提交由用户本人执行**，Agent/协作者只准备变更并附建议 commit message。
 
 ## 7. 别处没写的坑（血泪清单）
 

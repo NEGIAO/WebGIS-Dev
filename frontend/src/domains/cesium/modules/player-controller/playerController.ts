@@ -83,6 +83,7 @@ export class playerController {
     onBeforeViewChange?: (isFirstPerson: boolean) => void;
     onViewChange?: (isFirstPerson: boolean) => void;
     onGroundChange?: (onGround: boolean) => void;
+    onFlyChange?: (flying: boolean) => void;
     onTowardChange?: (dx: number, dy: number, speed: number) => void;
 
     // ==================== 动态物体 ====================
@@ -410,6 +411,13 @@ export class playerController {
         this.onGroundChange?.(val);
         if (val) this.animation.onLand();
         else this.animation.onBecomeAirborne();
+    }
+
+    /** 设置飞行状态并通知宿主（InputSystem 的 F 键切换与任何重置路径统一走这里）。 */
+    setFlying(val: boolean) {
+        if (this.isFlying === val) return;
+        this.isFlying = val;
+        this.onFlyChange?.(val);
     }
 
     // ==================== 调试 ====================

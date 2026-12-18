@@ -17,7 +17,7 @@ import time
 from collections import deque
 from typing import Any, Deque, Dict, Optional, Tuple
 
-from config import get_int, get_str
+from config import get_effective_int, get_str
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ def sign_guest_token(guest_uid: str, ttl_hours: Optional[int] = None) -> Optiona
     if not secret:
         return None
 
-    ttl = int(ttl_hours) if ttl_hours is not None else get_int(
+    ttl = int(ttl_hours) if ttl_hours is not None else get_effective_int(
         "GUEST_TOKEN_TTL_HOURS", 4, minimum=1, maximum=4
     )
     # 会话/身份 token 统一硬上限 4 小时；这里再钳一次防止调用方显式传大值。
@@ -171,18 +171,22 @@ def register_guest_session(
     user_agent: str = "",
     guest_device_id: str = "",
     geo: Optional[Any] = None,
-) -> None:
+) -> bool:
     """游客 token 签发后同步登记 sessions 行（管理员可在一张表里维护/删除）。
 
     V3.7.12：登记新 token 前先归档并删除同一 `guest_uid` 的旧 token，
     sessions 表只保留该游客当前唯一有效 token（历史回源见 expired_sessions）。
+
+    返回：True=已成功落库；False=未写入（参数缺失或 DB 异常）。调用方不得在
+    False 时签发 token——verify_guest_token_active_strict 以 sessions 行为唯一真值，
+    未落库的 token 一使用即 401。
     """
     from .db import _iso, _utc_now, get_auth_db_connection
     from .session_archive import supersede_sessions_locked
 
     uid = str(guest_uid or "").strip()
     if not token or not uid:
-        return
+        return False
     now_iso = _iso(_utc_now())
     try:
         with get_auth_db_connection() as conn:
@@ -211,8 +215,10 @@ def register_guest_session(
                 ),
             )
             conn.commit()
+        return True
     except Exception as exc:
         logger.warning("登记游客 session 失败: %s", exc)
+        return False
 
 
 def revoke_guest_uid(guest_uid: str, reason: str = "") -> None:

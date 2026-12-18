@@ -82,7 +82,7 @@ from .utils import (
     _normalize_base_url,
     _normalize_model,
     _safe_parse_float,
-    _validate_override_base_url,
+    _validate_override_base_url_async,
 )
 
 router = APIRouter(prefix="/api/agent", tags=["agent-chat"])
@@ -181,7 +181,7 @@ async def agent_chat_completions(
     runtime_model = override_model if override_model else str(runtime.get("model") or "").strip()
     # 自定义上游必须自带 Key（否则平台/个人 Key 会被发往调用方指定的地址），并过协议/私网/白名单护栏。
     base_url = (
-        _validate_override_base_url(override_base_url, has_override_key=bool(override_api_key))
+        await _validate_override_base_url_async(override_base_url, has_override_key=bool(override_api_key))
         if override_base_url
         else str(runtime.get("base_url") or DEFAULT_AGENT_BASE_URL).strip()
     )
@@ -324,6 +324,7 @@ async def agent_chat_completions(
             status_code=upstream_status,
             elapsed_ms=elapsed_ms,
             request_params=request_params,
+            endpoint="/api/agent/chat/completions",
         )
 
 
@@ -569,6 +570,7 @@ async def agent_chat_default_proxy(
             status_code=upstream_status,
             elapsed_ms=elapsed_ms,
             request_params=request_params,
+            endpoint="/api/agent/chat/default-proxy",
         )
 
 
@@ -691,6 +693,7 @@ async def agent_chat_default_proxy_stream(
                 status_code=upstream_status,
                 elapsed_ms=elapsed_ms,
                 request_params=request_params,
+                endpoint="/api/agent/chat/default-proxy/stream",
             )
 
     return StreamingResponse(
@@ -719,6 +722,11 @@ async def agent_chat_proxy_stream(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="api_key, base_url, model are required.",
         )
+    # SSRF 护栏：个人 Key 通道允许任意公网 OpenAI 兼容服务商，但禁止回环/私网/元数据地址
+    # 与 DNS 指向内网的域名（与 override_base_url 共用同一校验，含协议与可选 host 白名单）。
+    # 个人 Key 通道只走 SSRF 护栏，不套平台 override 白名单（否则配置平台服务商白名单会
+    # 让「个人 Key 接任意 OpenAI 兼容服务商」失效）；私网/DNS 复判与 https 仍 fail-closed。
+    base_url = await _validate_override_base_url_async(base_url, has_override_key=True, enforce_host_allowlist=False)
 
     history_items = _sanitize_history(payload.history)
 
@@ -787,6 +795,7 @@ async def agent_chat_proxy_stream(
                 status_code=upstream_status,
                 elapsed_ms=elapsed_ms,
                 request_params=request_params,
+                endpoint="/api/agent/chat/proxy/stream",
             )
 
     return StreamingResponse(
@@ -830,7 +839,7 @@ async def agent_chat_completions_stream(
     )
     runtime_model = override_model if override_model else str(runtime.get("model") or "").strip()
     base_url = (
-        _validate_override_base_url(override_base_url, has_override_key=bool(override_api_key))
+        await _validate_override_base_url_async(override_base_url, has_override_key=bool(override_api_key))
         if override_base_url
         else str(runtime.get("base_url") or DEFAULT_AGENT_BASE_URL).strip()
     )
@@ -955,6 +964,7 @@ async def agent_chat_completions_stream(
                 status_code=upstream_status,
                 elapsed_ms=elapsed_ms,
                 request_params=request_params,
+                endpoint="/api/agent/chat/completions/stream",
             )
 
     return StreamingResponse(
@@ -990,7 +1000,7 @@ async def get_agent_user_config(
                 "available_models": runtime.get("available_models") if isinstance(runtime.get("available_models"), list) else [],
                 "timeout_seconds": int(runtime.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS),
                 "max_tokens": int(runtime.get("max_tokens") or DEFAULT_AGENT_MAX_TOKENS),
-                "temperature": float(runtime.get("temperature") or DEFAULT_AGENT_TEMPERATURE),
+                "temperature": float(runtime.get("temperature")) if runtime.get("temperature") is not None else DEFAULT_AGENT_TEMPERATURE,
                 "api_key_source": str(runtime.get("api_key_source") or "missing"),
             },
             "personal": {
@@ -1032,7 +1042,7 @@ async def update_agent_user_config(
         if not pending_api_key:
             existing_row = await asyncio.to_thread(_read_agent_user_config_row_sync, username) or {}
             pending_api_key = str(existing_row.get("api_key") or "").strip()
-        _validate_override_base_url(pending_base_url, has_override_key=bool(pending_api_key))
+        await _validate_override_base_url_async(pending_base_url, has_override_key=bool(pending_api_key))
 
     saved = await asyncio.to_thread(_upsert_agent_user_config_sync, username, updates, username)
     runtime = await asyncio.to_thread(_resolve_effective_agent_runtime_sync, username)
@@ -1050,7 +1060,7 @@ async def update_agent_user_config(
                 "available_models": runtime.get("available_models") if isinstance(runtime.get("available_models"), list) else [],
                 "timeout_seconds": int(runtime.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS),
                 "max_tokens": int(runtime.get("max_tokens") or DEFAULT_AGENT_MAX_TOKENS),
-                "temperature": float(runtime.get("temperature") or DEFAULT_AGENT_TEMPERATURE),
+                "temperature": float(runtime.get("temperature")) if runtime.get("temperature") is not None else DEFAULT_AGENT_TEMPERATURE,
                 "api_key_source": str(runtime.get("api_key_source") or "missing"),
             },
         },
@@ -1090,7 +1100,7 @@ async def get_available_models(
     else:
         if override_base_url_clean:
             # 同 /chat/completions：query 形式同样会把平台 Key 发往调用方地址，护栏口径必须一致。
-            base_url = _validate_override_base_url(
+            base_url = await _validate_override_base_url_async(
                 override_base_url_clean,
                 has_override_key=bool(override_api_key_clean),
             )
@@ -1300,6 +1310,10 @@ async def agent_chat_proxy(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="api_key, base_url, model are required.",
         )
+    # SSRF 护栏：与 /chat/proxy/stream 一致，禁止回环/私网/元数据地址与解析到内网的域名
+    # 个人 Key 通道只走 SSRF 护栏，不套平台 override 白名单（否则配置平台服务商白名单会
+    # 让「个人 Key 接任意 OpenAI 兼容服务商」失效）；私网/DNS 复判与 https 仍 fail-closed。
+    base_url = await _validate_override_base_url_async(base_url, has_override_key=True, enforce_host_allowlist=False)
 
     history_items = _sanitize_history(payload.history)
 
@@ -1381,4 +1395,5 @@ async def agent_chat_proxy(
             status_code=upstream_status,
             elapsed_ms=elapsed_ms,
             request_params=request_params,
+            endpoint="/api/agent/chat/proxy",
         )

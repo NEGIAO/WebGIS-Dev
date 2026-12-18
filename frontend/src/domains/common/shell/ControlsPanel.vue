@@ -34,7 +34,7 @@
             variant="draw"
             @activate="handleCesiumActivate"
             @action="handleCesiumDrawAction"
-            @close="drawPanelVisible = false"
+            @close="closeDrawPanel"
         />
         <DrawPanel
             v-else-if="drawPanelVisible"
@@ -42,7 +42,7 @@
             @edit-action="handleDrawEditAction"
             @style-change="handleDrawStyleChange"
             @clear="handleClearDraw"
-            @close="drawPanelVisible = false"
+            @close="closeDrawPanel"
         />
 
         <!-- 测量子面板：3D 走 Cesium 引擎感知面板（测距/测面/测高距/方位角），2D 走 OL MeasurePanel -->
@@ -51,13 +51,13 @@
             variant="measure"
             @activate="handleCesiumActivate"
             @action="handleCesiumDrawAction"
-            @close="measurePanelVisible = false"
+            @close="closeMeasurePanel"
         />
         <MeasurePanel
             v-else-if="measurePanelVisible"
             @measure-type="handleMeasureType"
             @clear="handleClearMeasure"
-            @close="measurePanelVisible = false"
+            @close="closeMeasurePanel"
         />
 
         <!-- 空间分析子面板 -->

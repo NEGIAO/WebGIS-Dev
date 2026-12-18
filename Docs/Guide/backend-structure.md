@@ -130,7 +130,7 @@ backend/
 │   ├── test_request_geo.py                         # IP 中枢私网跳过、请求缓存与异常降级
 │   ├── test_session_expiry.py                      # 会话过期硬上限、撤销与归档边界
 │   ├── test_agent_map_context.py                  # AgentMapContextV1 Schema 与 prompt 格式测试
-│   ├── test_agent_stream.py                       # Agent 流式单测（delta 提取/工具调用拼装/SSE 帧/IP 定位缓存，V3.7.7；流式模式三态归一、非 SSE 同轮降级与零产出诊断、思考字段 SSOT、extra_body 原样透传，V3.7.25）
+│   ├── test_agent_stream.py                       # Agent 流式单测（delta 提取/工具调用拼装/SSE 帧/IP 定位缓存，V3.7.7；流式模式三态归一、非 SSE 同轮降级与零产出诊断、思考字段 SSOT、extra_body 原样透传，V3.7.25；零输出干净 [DONE] 轮换下一候选回归，2026-12-18）
 │   ├── test_api_usage_subject.py                  # 管理面「今日用量」按配额主体查询（游客 guest_uid 映射/正式用户直查/未知用户降级，V3.7.26）
 │   ├── test_api_info_route_expansion.py           # /api/info 路由展开（FastAPI 0.165 延迟 include_router 占位展开、核心路由可达，V3.7.26）
 │   ├── test_config_env_loading.py                 # 配置与环境变量加载测试
@@ -140,22 +140,33 @@ backend/
 │   ├── test_georef_restore_alpha.py               # 坐标回注透明背景回归（4 波段 RGBA + ALPHA=YES/不透明仍 3 波段/半透明不二值化/透明像素 RGB 不被改写/路由响应头契约，V3.7.29）
 │   ├── test_georef_restore_truncated.py           # 坐标回注上传图被截断回归（缺 IEND 无损补齐 / 无 IDAT 与半截像素流拒绝 / RGB-RGBA 像素守恒，V3.7.32）
 │   ├── test_georef_zoom_fallback.py               # 坐标往返导出高缩放层级空瓦片/占位图自动探测回退单测（V3.7.30）
-│   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6）
+│   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6；sessions 行写入失败返回 False 不签发 token，2026-12-18）
 │   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成 + build_wayback_catalog 字段语义（tile_scheme/官方 WMTS URL/错误脱敏）回归
-│   ├── test_net_guard.py                          # 出站护栏回环 host 判定（host.docker.internal / 外部域名不误放行，本地 Docker AI 网关联调）
+│   ├── test_net_guard.py                          # 出站护栏：回环 host 判定 / 私网与 CGNAT IP 判定 / DNS 解析复判与 fail-closed 缓存（2026-12-18）
 │   ├── test_secret_masking.py                     # 管理面敏感值掩码（列判定/行掩码/掩码回写拦截，V3.7.6）
-│   ├── test_webhook_helpers.py                    # HF Webhook 密钥头 / Space id 信任边界 / stage 提取单元测试
+│   ├── test_webhook_helpers.py                    # HF Webhook 密钥头 / Space id 信任边界 / stage 提取单元测试（含非 ASCII secret 错配返回 401 而非 500，2026-12-18）
 │   ├── test_realtime_stats.py                     # 实时在线追踪回归（多标签隔离/同浏览器去重/注销清理/TTL/beacon/is_disconnected await 21 例）
 │   ├── test_online_presence.py                    # 在线统计加固回归（写出证据接线/名单隐私/ping 节流/设备 ID 落库/4h 硬闸/角色身份去重，V3.7.28）
 │   ├── test_sqlite_recovery.py                    # SQL 清理、维护事件、恢复成功/失败与激活回滚测试
 │   ├── test_quota_status_and_boundaries.py        # 402 状态码 / 预检只读 / admin 免扣 / 扣费边界依赖核对（V3.7.27）
 │   ├── test_statistics_supabase.py                # Supabase 访客同步 payload 测试（event_id 映射/默认值/经纬度透传/quota_subject 回退，V3.7.18）
+│   ├── test_agent_config_zero_values.py           # Agent 配置 temperature/top_p 显式 0.0 不被折叠为默认值（GET/POST user-config + provider 回退，2026-12-18）
+│   ├── test_http_exception_headers.py             # HTTPException 统一处理器透传 Retry-After 等响应头（2026-12-18）
+│   ├── test_login_legacy_throttle.py              # 旧版 username 登录分支接入失败计数与成功清零节流（2026-12-18）
+│   ├── test_download_cancel_refund.py             # 下载任务在 worker 启动前取消时退还预扣配额（2026-12-18）
+│   ├── test_spatial_auth.py                       # 空间分析接口要求登录/游客身份（不消耗配额，2026-12-18）
+│   ├── test_ssrf_outbound_guards.py               # agent override_base_url 与底图下载模板的 DNS SSRF 复判/fail-closed（2026-12-18）
+│   ├── test_guest_l2_config.py                    # 游客 TTL/签发限频/保留期改走 L2 get_effective_int 且每轮重读（2026-12-18）
+│   ├── test_oauth_bind_ticket.py                  # OAuth 绑定 ticket 携带 state 用户名并与当前 session 校验（2026-12-18）
+│   ├── test_agent_proxy_ssrf.py                   # 个人 Key 代理端点 SSRF 护栏与 Agent 调用日志端点归因（2026-12-18）
+│   ├── test_storage_generation_and_async_guards.py # historical_imagery 代际守卫 / 实时统计线程化 / api_management 单一定义（2026-12-18）
+│   ├── test_session_invalid_structured_401.py    # 会话失效 401 结构化 SESSION_EXPIRED：auth/routes 六处纯字符串 detail 修复 + 静态回归（2026-12-18）
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化
     ├── secret_masking.py                          # 敏感值掩码（列名判定/掩码器/掩码回写拦截，V3.7.6）
     ├── coord_transform.py                         # GCJ-02/WGS84 坐标纯数学（无 IO；供 location 展示）
-    ├── net_guard.py                               # SSRF 主机判定（agent override_base_url；非公开代理）
+    ├── net_guard.py                               # SSRF 主机判定（agent override_base_url / 底图下载模板；DNS 解析复判）
     ├── sqlite_maintenance.py                      # database_maintenance_events 表与恢复 JSON manifest 同步
     ├── sqlite_recovery.py                         # 时间戳损坏备份、临时重建、校验、staging 激活、回滚与空库降级
     └── time_utils.py                              # 北京时间工具 + 整点报时后台任务

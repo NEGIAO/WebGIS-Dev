@@ -30,3 +30,10 @@ it('defers HTTP initialization, shares concurrent loads, and preserves results a
     await expect(auth.apiAuthMe()).rejects.toBe(error);
     expect(http.initialized).toBe(1);
 });
+
+it('forwards request config from apiAuthMe so periodic checks can stay silent', async () => {
+    const auth = await import('../../src/api/backend/auth');
+    http.get.mockResolvedValueOnce({ user: null });
+    await auth.apiAuthMe({ silent: true });
+    expect(http.get).toHaveBeenLastCalledWith('/api/auth/me', { silent: true });
+});

@@ -111,8 +111,16 @@ export function buildSavePayload(agentConfigDraft: any) {
         return { error: t('admin.extraBodyInvalidJson') };
     }
 
+    const toFiniteNumber = (raw: unknown): number | null => {
+        if (raw === '' || raw === null || raw === undefined) return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+    };
+
     const timeoutSeconds = Number(agentConfigDraft.value.timeout_seconds);
     const maxTokens = Number(agentConfigDraft.value.max_tokens);
+    const temperatureRaw = toFiniteNumber(agentConfigDraft.value.temperature);
+    const topPRaw = toFiniteNumber(agentConfigDraft.value.top_p);
 
     const payload = {
         base_url: String(agentConfigDraft.value.base_url || '').trim(),
@@ -120,8 +128,8 @@ export function buildSavePayload(agentConfigDraft: any) {
         available_models: availableModels,
         timeout_seconds: timeoutSeconds,
         max_tokens: maxTokens,
-        temperature: Number(agentConfigDraft.value.temperature ?? 1),
-        top_p: Number(agentConfigDraft.value.top_p ?? 0.95),
+        temperature: temperatureRaw ?? 1,
+        top_p: topPRaw ?? 0.95,
         extra_body: extraBodyParsed,
         stream_mode: normalizeAdminStreamMode(agentConfigDraft.value.stream_mode),
         system_prompt: String(agentConfigDraft.value.system_prompt || '').trim(),

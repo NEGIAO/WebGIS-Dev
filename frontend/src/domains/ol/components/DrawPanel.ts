@@ -152,6 +152,11 @@ export class Instance {
 	}
 
 	public selectTool = (type: string) => {
+		if (this.activeType.value === type) {
+			this.activeType.value = '';
+			this.emit('draw-type', 'CancelInteraction');
+			return;
+		}
 		this.activeType.value = type;
 		this.emit('draw-type', type);
 	};

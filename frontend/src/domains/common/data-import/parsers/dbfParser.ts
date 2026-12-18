@@ -128,6 +128,27 @@ function detectEncoding(buffer: ArrayBuffer, _ldid: number): string {
 }
 
 /**
+ * WHATWG 编码标签归一：DBF 生态的 CP**** 标签浏览器 TextDecoder 不认识
+ * （如 'CP936' 构造即抛 RangeError → 中文全变方块），统一映射到 WHATWG 支持的小写标签。
+ */
+const WHATWG_ENCODING_ALIASES: Record<string, string> = {
+    CP936: 'gbk',
+    GBK: 'gbk',
+    GB2312: 'gbk',
+    CP950: 'big5',
+    CP932: 'shift_jis',
+    CP949: 'euc-kr',
+    UTF16LE: 'utf-16le',
+    UTF16BE: 'utf-16be',
+    ASCII: 'utf-8',
+};
+
+function toWhatwgEncoding(encoding: string): string {
+    const normalized = WHATWG_ENCODING_ALIASES[String(encoding || '').toUpperCase()] || '';
+    return normalized || String(encoding || '').toLowerCase();
+}
+
+/**
  * 将字节数组转换为指定编码的字符串
  */
 function decodeString(buffer: Uint8Array, encoding: string): string {
@@ -140,19 +161,15 @@ function decodeString(buffer: Uint8Array, encoding: string): string {
 
         const slice = buffer.slice(0, endIndex);
 
-        // 对于常见编码，使用 TextDecoder
-        // GBK/GB2312/CP936 均映射到 WHATWG 编码标准的 gbk，浏览器原生支持，
-        // 此前 GBK 走下方 fallback 会把中文全部替换成方块符，造成数据丢失。
-        const supportedEncodings = ['UTF-8', 'UTF-16LE', 'UTF-16BE', 'ASCII', 'GBK', 'GB2312', 'CP936'];
-        if (supportedEncodings.includes(encoding)) {
-            try {
-                return new TextDecoder(encoding === 'ASCII' ? 'UTF-8' : encoding, { fatal: false }).decode(slice);
-            } catch {
-                // 降级处理
-            }
+        // 统一经 WHATWG 标签归一后构造 TextDecoder：
+        // 'CP936' 不是合法 TextDecoder 标签，必须映射到 'gbk'，
+        // 否则构造即抛 RangeError 落入方块符 fallback，中文属性全部丢失。
+        try {
+            return new TextDecoder(toWhatwgEncoding(encoding), { fatal: false }).decode(slice);
+        } catch {
+            // 降级处理：继续走下方 GBK 近似方案
         }
 
-        // 对于 GBK、GBK、CP936 等，尝试使用通用方案
         if (['GBK', 'GB2312', 'CP936'].includes(encoding)) {
             // 简化处理：假设大多数数据是 ASCII
             let result = '';

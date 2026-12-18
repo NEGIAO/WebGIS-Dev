@@ -90,8 +90,11 @@ export async function fetchArcgisLayerAttributes({
         const nx = Number(x); const ny = Number(y);
         if (sr === 4326) return [nx, ny];
         if (MERCATOR_WKIDS.includes(sr)) {
+            // Web 墨卡托 → 经纬度：lat = (2·atan(exp(y/R)) − π/2)，单位度。
+            // 此前误写为 ×360/π − 180（等价于 2·atan − 180），y=0 时输出 −90°，
+            // 所有北半球要素纬度整体偏移 90°（北京算到 −50°、悉尼算到 −124°）。
             return [(nx / 20037508.342789244) * 180,
-                (Math.atan(Math.exp((ny / 20037508.342789244) * Math.PI)) * 360) / Math.PI - 180];
+                (Math.atan(Math.exp((ny / 20037508.342789244) * Math.PI)) * 360) / Math.PI - 90];
         }
         return null;
     }

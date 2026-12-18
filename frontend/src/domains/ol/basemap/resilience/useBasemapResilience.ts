@@ -132,11 +132,14 @@ export function createBasemapResilience({ message, onRuntimeTokenFailure }: Base
      */
     const monitorLayerTimeout = (layer: any, layerId: string, _isDefaultBaseLayer?: boolean, callbacks: any = {}) => {
         const monitorKey = `_isTimeoutMonitored_${layerId}`;
-        if (layer.get?.(monitorKey)) return;
-        layer.set?.(monitorKey, true);
-
+        // 源替换后 layer 仍带旧标志，但新 source 并未挂监听：若直接 return 会永久失去监测。
+        // 只有「标志为真且当前 source 仍是上次监测的 source」才判重。
+        const previous = activeMonitors.get(layerId);
         const source = layer.getSource?.();
         if (!source) return;
+        if (layer.get?.(monitorKey) && previous?.source === source) return;
+        if (previous) previous.cleanup();
+        layer.set?.(monitorKey, true);
 
         const MAX_ERRORS = 3;
         const ACTIVITY_TIMEOUT = 10000;
@@ -248,8 +251,8 @@ export function createBasemapResilience({ message, onRuntimeTokenFailure }: Base
         source.on('tileloadend', onTileLoadEnd);
         source.on('tileloaderror', onTileLoadError);
 
-        // [C4] 注册监测器以便统一清理
-        activeMonitors.set(layerId, { cleanup: cleanUp, layer });
+        // [C4] 注册监测器以便统一清理（同时记录 source 用于源替换判重）
+        activeMonitors.set(layerId, { cleanup: cleanUp, layer, source });
     };
 
     /**

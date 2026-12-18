@@ -6,7 +6,7 @@ import asyncio
 import hmac
 from typing import Any, Dict, Optional
 
-from config import get_int
+from config import get_effective_int
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 
@@ -328,7 +328,21 @@ async def handle_oauth_callback(provider: str, request: Request, code: str = "",
         mode = str(state_payload.get("mode") or "login").strip().lower()
 
         if mode == "bind":
-            ticket = create_oauth_ticket("bind", provider, {"profile": _oauth_public_profile(profile)})
+            # 安全：绑定 ticket 必须携带发起 bind 的本地用户名（来自签名 state），
+            # complete_oauth_bind 会校验 ticket.username == 当前 session.username。
+            # 此前只存 profile：攻击者可用自己的第三方账号回调拿票，再诱导受害者
+            # 携带该 ticket 访问回调页完成绑定，从而用第三方登录接管受害者账号。
+            bind_username = str(state_payload.get("username") or "").strip()
+            if not bind_username:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="OAuth 绑定 state 缺少用户信息，请重新发起绑定",
+                )
+            ticket = create_oauth_ticket(
+                "bind",
+                provider,
+                {"profile": _oauth_public_profile(profile), "username": bind_username},
+            )
             redirect_url = build_frontend_redirect(
                 True,
                 {
@@ -447,6 +461,13 @@ async def complete_oauth_bind(
     """功能：当前登录用户使用一次性 ticket 完成 Google/GitHub 绑定。"""
     _reject_binding_required(session)
     ticket_payload = consume_oauth_ticket("bind", provider, payload.ticket)
+    session_username = str(session.get("username") or "").strip()
+    ticket_username = str(ticket_payload.get("username") or "").strip()
+    if not ticket_username or not session_username or ticket_username != session_username:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="OAuth 绑定 ticket 与当前登录用户不匹配，请重新发起绑定",
+        )
     profile = dict(ticket_payload.get("profile") or {})
     await asyncio.to_thread(
         bind_oauth_account_to_username_sync,
@@ -793,7 +814,7 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
         # 续期：同一身份原样重签，不消耗签发限频额度
         guest_uid = existing_uid
     else:
-        rate_limit = get_int("GUEST_ISSUE_RATE_PER_HOUR", 6, minimum=1, maximum=1000)
+        rate_limit = get_effective_int("GUEST_ISSUE_RATE_PER_HOUR", 6, minimum=1, maximum=1000)
         if not GUEST_ISSUE_LIMITER.allow(issue_limit_key(identity_ip, request_user_agent), rate_limit):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -810,7 +831,7 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
             else _derive_uid_from_ip_ua(identity_ip, request_user_agent)
         )
 
-    ttl_hours = get_int("GUEST_TOKEN_TTL_HOURS", 4, minimum=1, maximum=4)
+    ttl_hours = get_effective_int("GUEST_TOKEN_TTL_HOURS", 4, minimum=1, maximum=4)
     guest_token = sign_guest_token(guest_uid, ttl_hours)
     if not guest_token:
         raise HTTPException(
@@ -823,7 +844,7 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
     from services.request_geo import resolve_ip_geo
 
     geo = await resolve_ip_geo(identity_ip)
-    await asyncio.to_thread(
+    persisted = await asyncio.to_thread(
         register_guest_session,
         guest_token,
         guest_uid,
@@ -832,6 +853,13 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
         device_id,
         geo,
     )
+    if not persisted:
+        # sessions 行是游客 token 的唯一真值：未落库的 token 一使用即 401，
+        # 因此不签发 token / Cookie，直接按认证存储不可用返回 503。
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=_auth_error_detail("AUTH_DB_UNAVAILABLE", "认证服务暂时不可用，请稍后重试"),
+        )
 
     guest_record = await asyncio.to_thread(_get_or_create_guest_username_sync, guest_uid)
     username = str(guest_record.get("username") or "") if isinstance(guest_record, dict) else ""
@@ -995,19 +1023,23 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
         )
 
     # 旧账号迁移入口：仅未绑定/未验证邮箱的历史用户可用旧 username 登录。
+    # 失败/成功必须与 admin/email 分支同口径接入登录节流，否则该分支可无限尝试密码。
     legacy_user = await asyncio.to_thread(_get_user_sync, credential)
     if legacy_user is None or not _verify_password(password, str(legacy_user.get("password_hash", ""))):
+        record_login_failure(normalized_credential, request_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="账号或密码错误",
         )
 
     if _is_verified_email_user(legacy_user):
+        record_login_failure(normalized_credential, request_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="请使用邮箱账号登录",
         )
 
+    clear_login_failures(normalized_credential)
     return await _build_login_response(
         request=request,
         username=str(legacy_user.get("username") or credential),
@@ -1138,7 +1170,9 @@ async def change_password(
     if not username:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="登录状态异常，请重新登录",
+            # 结构化会话失效码：全局 401 拦截器据此触发 markSessionExpired，
+            # 避免纯字符串 detail 被新语义误判为「凭证校验失败」而残留失效登录态。
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
 
     if role == ROLE_GUEST:
@@ -1223,7 +1257,9 @@ async def change_avatar(
     if not username:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="登录状态异常，请重新登录",
+            # 结构化会话失效码：全局 401 拦截器据此触发 markSessionExpired，
+            # 避免纯字符串 detail 被新语义误判为「凭证校验失败」而残留失效登录态。
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
 
     if role == ROLE_GUEST:
@@ -1277,7 +1313,9 @@ async def change_display_name(
     if not username:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="登录状态异常，请重新登录",
+            # 结构化会话失效码：全局 401 拦截器据此触发 markSessionExpired，
+            # 避免纯字符串 detail 被新语义误判为「凭证校验失败」而残留失效登录态。
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
     if role != ROLE_REGISTERED:
         raise HTTPException(
@@ -1328,7 +1366,9 @@ async def bind_email(
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="登录状态异常，请重新登录",
+            # 结构化会话失效码：全局 401 拦截器据此触发 markSessionExpired，
+            # 避免纯字符串 detail 被新语义误判为「凭证校验失败」而残留失效登录态。
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
     if _is_verified_email_user(user):
         raise HTTPException(
@@ -1461,7 +1501,9 @@ async def get_user_preferences(
     if not username:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="登录状态异常，请重新登录",
+            # 结构化会话失效码：全局 401 拦截器据此触发 markSessionExpired，
+            # 避免纯字符串 detail 被新语义误判为「凭证校验失败」而残留失效登录态。
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
 
     preferences = await asyncio.to_thread(_get_user_preferences_sync, username)
@@ -1482,7 +1524,9 @@ async def update_user_preferences(
     if not username:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="登录状态异常，请重新登录",
+            # 结构化会话失效码：全局 401 拦截器据此触发 markSessionExpired，
+            # 避免纯字符串 detail 被新语义误判为「凭证校验失败」而残留失效登录态。
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
 
     updates: Dict[str, Any] = {}
@@ -1523,7 +1567,10 @@ async def estimate_download_quota_cost(
     """
     username = str(session.get("username") or "").strip()
     if not username:
-        raise HTTPException(status_code=401, detail="登录状态异常")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
+        )
     role = str(session.get("role") or "").strip()
     from .quota import estimate_download_cost, get_user_quota_snapshot_sync
     cost = estimate_download_cost(tile_count) if tile_count > 0 else 0

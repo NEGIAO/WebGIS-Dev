@@ -4,7 +4,8 @@
  *
  * 输入为 loadedDataSources 中的记录（含 entity 句柄），按类型分派：
  * - 显隐：各类句柄统一走 .show；TIF 需同步 heightMesh 伴生 primitive
- * - 透明度：tif → ImageryLayer.alpha；gltf → Model.color alpha；
+ * - 透明度：tif → ImageryLayer.alpha；拉伸到高程后（entity 为三角网
+ *   Primitive）→ MaterialAppearance 材质 color.a 缩放；gltf → Model.color alpha；
  *   3dtiles → 由材质模式与alpha二元状态合成外观，避免互相覆盖；
  *   矢量类（geojson/kml/czml/shp/wayline）→ per-entity 材质 alpha 缩放：
  *   首次调节时以 WeakMap 快照原始颜色（新 alpha = 原始 alpha × 系数，可反复调节
@@ -64,6 +65,65 @@ export function setTilesetMaterialMode(Cesium: any, record: any, mode: string): 
 const vectorOpacityPending = new WeakMap();
 
 /**
+ * 高程网格原始材质快照：WeakMap<Primitive, { baseAlpha }>。
+ * 首次调透明度时记录 material.uniforms.color 的原始 alpha，
+ * 之后 alpha = baseAlpha × 滑杆系数，反复拖动不衰减（与矢量 per-entity
+ * 快照缩放同一策略）。Primitive 移除后由 GC 自然回收，无需清理钩子。
+ */
+const heightMeshBaseAlpha = new WeakMap();
+
+/**
+ * 判断 tif 记录的 entity 是否为「拉伸到高程」生成的三角网 Primitive
+ * （rasterHeightMesh 拉伸后 record.entity 被替换，type 仍为 'tif'）。
+ * 判据：有 appearance.material 且材质含 color uniform（Image/Color 两种
+ * 材质的 shader alpha 都乘 uniforms.color.a）。
+ */
+function isHeightMeshPrimitive(entity: any): boolean {
+    const material = entity?.appearance?.material;
+    return !!material?.uniforms?.color;
+}
+
+/**
+ * 设置高程网格 Primitive 的透明度：缩放 appearance.material 的 color
+ * uniform alpha。
+ *
+ * Cesium 侧已确认（@cesium/engine Scene/Material.js）：
+ * - Image 材质 shader：alpha = texture(image,...).a * color.a —— 缩放
+ *   color.a 可整层调透明，同时保留 NoData 掩膜像元的透明度；
+ * - Color 材质 shader：alpha = color.a；
+ * - Appearance.isTranslucent() 取决于 material.isTranslucent()
+ *   （color.a < 1），Primitive.update 检测到该值翻转时会重建带
+ *   ALPHA_BLEND 的 render state，无需额外改 appearance。
+ *
+ * 更新方式用「新 Color 换引用」而非原地写 alpha：uniform 可能是 frozen
+ * 常量（如 Cesium.Color.WHITE）传入的原对象，Cesium 每帧经
+ * _uniforms 函数读 material.uniforms.color，换引用下一帧即生效。
+ *
+ * @param {object} Cesium - Cesium 命名空间
+ * @param {object} primitive - 高程网格 Primitive（record.entity）
+ * @param {number} alpha - 0~1 滑杆系数
+ */
+function setHeightMeshOpacity(Cesium: any, primitive: any, alpha: number): void {
+    const material = primitive?.appearance?.material;
+    const color = material?.uniforms?.color;
+    if (!color) return;
+    let base = heightMeshBaseAlpha.get(primitive);
+    if (base === undefined || !Number.isFinite(base?.alpha)) {
+        // 合法 0 alpha 不应被 || 1 吞掉；仅 undefined/NaN 才回退 1
+        base = { alpha: color.alpha === undefined || color.alpha === null || !Number.isFinite(Number(color.alpha)) ? 1 : Number(color.alpha) };
+        heightMeshBaseAlpha.set(primitive, base);
+    }
+    const next = Math.min(1, Math.max(0, base.alpha * alpha));
+    if (color.alpha === next) return;
+    if (typeof Cesium?.Color === 'function') {
+        material.uniforms.color = new Cesium.Color(color.red, color.green, color.blue, next);
+    } else {
+        // 防御分支：无 Color 构造器时退回原地改（非 frozen 对象可用）
+        color.alpha = next;
+    }
+}
+
+/**
  * 设置记录显隐
  * @param {object} Cesium - Cesium 命名空间（未用到保留签名一致性）
  * @param {object} record - loadedDataSources 记录 { type, entity, heightMesh? }
@@ -103,9 +163,24 @@ export function setRecordOpacity(
     if (!Cesium || !entity) return;
     const alpha = Math.min(1, Math.max(0, Number(opacity) || 0));
 
+    // 场景内模块自管的特殊句柄（如风水罗盘）：记录 type='imagery' 但 entity 是
+    // Cesium.Entity（polygon + ImageMaterialProperty），ImageryLayer.alpha 分支对其
+    // 赋值完全无效。此类记录由登记方附带 setOpacity 回调，把 TOC 滑杆值回写到
+    // 模块状态（compassStore.opacity），由模块自己的 watch 重建材质才真正改场景。
+    if (typeof record?.setOpacity === 'function') {
+        record.setOpacity(alpha);
+        return;
+    }
+
     switch (record.type) {
         case 'tif':
         case 'imagery':
+            // 「拉伸到高程」后 record.entity 是三角网 Primitive（type 仍为 'tif'），
+            // ImageryLayer.alpha 语义失效，走 MaterialAppearance 材质缩放
+            if (isHeightMeshPrimitive(entity)) {
+                setHeightMeshOpacity(Cesium, entity, alpha);
+                break;
+            }
             // ImageryLayer 原生 alpha（tif 栅格与 Ion/在线影像同型句柄）
             entity.alpha = alpha;
             break;

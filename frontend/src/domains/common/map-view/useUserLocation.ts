@@ -251,12 +251,12 @@ export function useUserLocation({
 
     async function buildIpCandidate(ip = '', options: { disableAmapIpLocation?: boolean } = {}): Promise<LocationCandidate | null> {
         const { disableAmapIpLocation = false } = options || {};
-        if (disableAmapIpLocation) return null;
 
         try {
             // V3.7.13：复用 services/autoLocationMark 的共享 IP 候选构造，
             // 该函数同时兼容后端旧 extent 返回与新 latitude/longitude 返回。
-            const candidate = await fetchIpLocationCandidate(ip);
+            // disableAmapIpLocation 语义是「跳过高德、改用免费 IP 服务」，不是禁用 IP 定位。
+            const candidate = await fetchIpLocationCandidate(ip, disableAmapIpLocation);
             if (!candidate) return null;
             return {
                 source: 'ip',
@@ -376,12 +376,10 @@ export function useUserLocation({
                     return null;
                 });
 
-            const ipTask = disableAmapIpLocation
-                ? Promise.resolve(null)
-                : buildIpCandidate('', { disableAmapIpLocation }).catch((error: any) : any => {
-                      if (error?.isQuotaExceeded) throw error;
-                      return null;
-                  });
+            const ipTask = buildIpCandidate('', { disableAmapIpLocation }).catch((error: any) : any => {
+                if (error?.isQuotaExceeded) throw error;
+                return null;
+            });
 
             // [Fix] Promise.allSettled：GPS 和 IP 互不阻塞，任一失败不影响另一个
             const [gpsResult, ipResult] = await Promise.allSettled([gpsTask, ipTask]);

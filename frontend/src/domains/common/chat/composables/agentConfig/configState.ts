@@ -57,6 +57,45 @@ export function emptyDirectConfig(preservedModel = '') {
     };
 }
 
+/**
+ * 后端代理通道「已提交」的 override 快照（draft-then-commit）。
+ *
+ * 面板 v-model 绑定 userConfigDraft：用户改了但未点保存的字段绝不能进入下一次
+ * 对话请求（配置面板 draft-then-commit 约束）。该快照只由 saveUserConfig 在后端
+ * 确认保存成功后重建；llmCall 的代理分支只读本快照，不读草稿。保存失败（后端
+ * 拒绝/网络异常）不会执行重建，快照不会被草稿污染。
+ *
+ * 字段语义与 llmCall 代理分支一一对应：数值字段为 undefined 表示「该项无已保存
+ * 值，请求不携带对应 override_*」，由后端按其已存 runtime 自行解析——绝不能用
+ * 默认值占位（45/65536/1/0.95），否则未保存过的用户每次请求都会用前端硬编码默认
+ * 值覆盖后端/管理员配置。api_key/base_url 保留字段位但恒为空串：个人 Key 由后端
+ * runtime 自管（saveUserConfig 不写入快照），base_url 无成对 Key 透传会被后端
+ * _validate_override_base_url 拒绝（400），快照一律不携带。
+ */
+export interface CommittedProxyOverrides {
+    base_url: string;
+    api_key: string;
+    model: string;
+    timeout_seconds?: number;
+    max_tokens?: number;
+    temperature?: number;
+    top_p?: number;
+    extra_body?: Record<string, any>;
+}
+
+export function emptyCommittedProxyOverrides(): CommittedProxyOverrides {
+    return {
+        base_url: '',
+        api_key: '',
+        model: '',
+        timeout_seconds: undefined,
+        max_tokens: undefined,
+        temperature: undefined,
+        top_p: undefined,
+        extra_body: undefined,
+    };
+}
+
 /** 读取持久化的模型名（按路由模式隔离） */
 export function readSavedModel(isDefaultAIMode: boolean, isPersonalMode: boolean) {
     try {
@@ -101,6 +140,12 @@ export function createConfigState(): any {
     const config: any = reactive({
         // ── 状态 ──
         userConfigDraft: defaultDraft(),
+        /**
+         * 后端代理通道专用：只保存「点过保存且后端确认成功」的 override。
+         * 面板草稿（userConfigDraft）的即时修改不得进入 LLM 请求体，
+         * 否则选个模型/改个 URL 不保存就会影响下一次对话（违反 draft-then-commit）。
+         */
+        committedProxyOverrides: emptyCommittedProxyOverrides(),
         directConfig: emptyDirectConfig(),
         isDefaultAIMode: false,
         /** 默认 AI 模式的实际请求模型（用户保存过的选择），空值表示跟随管理员配置 */

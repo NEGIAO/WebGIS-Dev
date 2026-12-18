@@ -15,7 +15,7 @@
 
 退出码：0=通过；1=失败（第一方导入失败 / 路由缺失 / 顺序破坏）。
 只用标准库；桩名单覆盖 Docker 实有依赖（uv.lock），缺一即补一，
-第一方包名（app/api/config/core/services/tests/scripts）永不桩。
+第一方包名（app/api/config/core/domains/services/tests/scripts）永不桩。
 """
 
 from __future__ import annotations
@@ -31,7 +31,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
 # 第一方顶层包：出现在 ModuleNotFoundError 里即直接失败，禁止桩化
-FIRST_PARTY = {"app", "api", "config", "core", "services", "tests", "scripts"}
+# 注：domains/ 为 tiles 域（download/georef）的顶层包，必须受保护，
+# 否则内部模块改名/缺失会被 MagicMock 桩化并误报门禁通过。
+FIRST_PARTY = {"app", "api", "config", "core", "domains", "services", "tests", "scripts"}
 
 # 三方桩：模块名 -> 需要预置的类级属性（类定义期就会访问的名字）
 _STUB_ATTRS: dict[str, list[str]] = {

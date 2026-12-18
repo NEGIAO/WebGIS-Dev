@@ -61,6 +61,8 @@ const propDefine = {
 	engine: { type: String, default: 'ol' },
 	/** 底图卷帘模式是否开启（由 HomeView 组合根传入，避免 common/shell 直连 @ol store） */
 	swipeEnabled: { type: Boolean, default: false },
+	/** 持久化的卷帘上次配置（由 HomeView 组合根传入，用于重开弹窗回填） */
+	swipePreferences: { type: Object as PropType<Record<string, any> | null>, default: null },
 } as const;
 
 export type ControlsPanelProps = ExtractPropTypes<typeof propDefine>;
@@ -163,6 +165,13 @@ export class Instance {
 		this.isMarkModeActive = inject('isMarkModeActive', computed(() => false));
 		this.isSidePanelCollapsed = inject('isSidePanelCollapsed', ref(true));
 
+		// 从持久化卷帘偏好回填弹窗（重开卷帘或页面刷新后保留左右底图与自定义 URL）
+		watch(
+			() => this.props.swipePreferences,
+			() => this.syncSwipeDialogFromPreferences(),
+			{ immediate: true }
+		);
+
 		// 外部自定义底图 URL 作为左右两侧的默认值（仅在为空时填充）
 		watch(
 			() => this.props.customBasemapUrl,
@@ -174,6 +183,47 @@ export class Instance {
 			{ immediate: true }
 		);
 	}
+
+	private syncSwipeDialogFromPreferences() {
+		const prefs = this.props.swipePreferences;
+		if (!prefs || typeof prefs !== 'object') return;
+		const validIds = new Set(SWIPE_SUPPORTED_BASEMAPS.map((opt: any) => opt.value));
+		const nextLeft = String(prefs.leftBasemap || '').trim();
+		const nextRight = String(prefs.rightBasemap || '').trim();
+		if (nextLeft && validIds.has(nextLeft)) this.leftBasemap.value = nextLeft;
+		if (nextRight && validIds.has(nextRight)) this.rightBasemap.value = nextRight;
+		if (typeof prefs.leftCustomUrl === 'string' && prefs.leftCustomUrl.trim()) {
+			this.leftCustomUrl.value = prefs.leftCustomUrl.trim();
+		}
+		if (typeof prefs.rightCustomUrl === 'string' && prefs.rightCustomUrl.trim()) {
+			this.rightCustomUrl.value = prefs.rightCustomUrl.trim();
+		}
+		if (prefs.mode === 'horizontal' || prefs.mode === 'vertical') {
+			this.swipeMode.value = prefs.mode;
+		}
+	}
+
+	private cancelActiveDrawMeasure() {
+		if (this.isCesium.value) {
+			this.emit('cesium-draw-action', 'cancel');
+		} else {
+			this.emit('map-interaction', 'CancelInteraction');
+		}
+	}
+
+	public closeDrawPanel = () => {
+		if (!this.drawPanelVisible.value) return;
+		this.drawPanelVisible.value = false;
+		if (this.activeId.value === 'draw') this.activeId.value = 'layers';
+		this.cancelActiveDrawMeasure();
+	};
+
+	public closeMeasurePanel = () => {
+		if (!this.measurePanelVisible.value) return;
+		this.measurePanelVisible.value = false;
+		if (this.activeId.value === 'measure') this.activeId.value = 'layers';
+		this.cancelActiveDrawMeasure();
+	};
 
 	public logMonitorVisible: any;
 
@@ -216,10 +266,16 @@ export class Instance {
 
 	/** 关闭与当前激活项不相关的子面板 */
 	private closeIrrelevantPanels(activePanelId: string) {
+		if (activePanelId !== 'draw' && this.drawPanelVisible.value) {
+			this.drawPanelVisible.value = false;
+			if (activePanelId !== 'measure') this.cancelActiveDrawMeasure();
+		}
+		if (activePanelId !== 'measure' && this.measurePanelVisible.value) {
+			this.measurePanelVisible.value = false;
+			if (activePanelId !== 'draw') this.cancelActiveDrawMeasure();
+		}
 		const panelMap = {
 			adcode: this.districtPanelVisible,
-			draw: this.drawPanelVisible,
-			measure: this.measurePanelVisible,
 			analyze: this.spatialPanelVisible,
 		};
 		for (const [panelId, visRef] of Object.entries(panelMap)) {
@@ -262,13 +318,21 @@ export class Instance {
 				break;
 
 			case 'toggleDraw':
-				this.drawPanelVisible.value = !this.drawPanelVisible.value;
-				if (this.drawPanelVisible.value) this.emit('open-tab', 'toolbox');
+				if (this.drawPanelVisible.value) {
+					this.closeDrawPanel();
+				} else {
+					this.drawPanelVisible.value = true;
+					this.emit('open-tab', 'toolbox');
+				}
 				break;
 
 			case 'toggleMeasure':
-				this.measurePanelVisible.value = !this.measurePanelVisible.value;
-				if (this.measurePanelVisible.value) this.emit('open-tab', 'toolbox');
+				if (this.measurePanelVisible.value) {
+					this.closeMeasurePanel();
+				} else {
+					this.measurePanelVisible.value = true;
+					this.emit('open-tab', 'toolbox');
+				}
 				break;
 
 			case 'toggleMark':
@@ -304,6 +368,7 @@ export class Instance {
 					this.activeId.value = 'layers';
 					this.message.success(this.t('controls.swipeClosed'));
 				} else {
+					this.syncSwipeDialogFromPreferences();
 					const sharedUrl = String(this.props.customBasemapUrl || '').trim();
 					if (!this.leftCustomUrl.value) this.leftCustomUrl.value = sharedUrl;
 					if (!this.rightCustomUrl.value) this.rightCustomUrl.value = sharedUrl;
@@ -334,6 +399,7 @@ export class Instance {
 	/** 绘制类型选择 */
 	public handleDrawType = (type: string) => {
 		this.emit('map-interaction', type);
+		if (type === 'CancelInteraction') return;
 		const labelMap: Record<string, string> = {
 			Point: this.t('draw.tools.Point'),
 			LineString: this.t('draw.tools.LineString'),
@@ -367,6 +433,7 @@ export class Instance {
 
 	public handleMeasureType = (type: string) => {
 		this.emit('map-interaction', type);
+		if (type === 'CancelInteraction') return;
 		this.message.info(
 			type === 'MeasureDistance' ? this.t('controls.measureDistanceActivated') : this.t('controls.measureAreaActivated')
 		);
@@ -443,11 +510,8 @@ export class Instance {
 
 	public cancelSwipeDialog = () => {
 		this.showSwipeDialog.value = false;
-		this.leftBasemap.value = SWIPE_SUPPORTED_BASEMAPS[0]?.value || '';
-		this.rightBasemap.value = SWIPE_SUPPORTED_BASEMAPS[1]?.value || '';
-		this.leftCustomUrl.value = String(this.props.customBasemapUrl || '').trim();
-		this.rightCustomUrl.value = String(this.props.customBasemapUrl || '').trim();
-		this.swipeMode.value = 'horizontal';
+		// 仅关闭弹窗并回退到已持久化的上次选择，不清空自定义 URL 与底图选择
+		this.syncSwipeDialogFromPreferences();
 	};
 
 	/** 根据底图 ID 取显示名 */

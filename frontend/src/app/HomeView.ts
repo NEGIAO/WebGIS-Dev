@@ -202,6 +202,7 @@ export class Instance {
     public handleSpatialAnalysis!: (payload: any) => void;
     public handleControlsDistrictSelect!: (payload: any) => Promise<void>;
     public isSwipeEnabled!: Ref<boolean>;
+    public swipePreferences!: Ref<Record<string, any>>;
     public handleEnableBasemapSwipe!: (payload: any) => Promise<void>;
     public handleDisableBasemapSwipe!: () => void;
     public handleUploadData!: (data: any) => Promise<unknown>;
@@ -378,6 +379,7 @@ export class Instance {
         this.handleSpatialAnalysis = routing.handleSpatialAnalysis;
         this.handleControlsDistrictSelect = routing.handleControlsDistrictSelect;
         this.isSwipeEnabled = routing.isSwipeEnabled;
+        this.swipePreferences = routing.swipePreferences;
         this.handleEnableBasemapSwipe = routing.handleEnableBasemapSwipe;
         this.handleDisableBasemapSwipe = routing.handleDisableBasemapSwipe;
         this.handleUploadData = routing.handleUploadData;

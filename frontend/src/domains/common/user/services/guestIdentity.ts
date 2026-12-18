@@ -8,6 +8,7 @@
  *   返回 false，由路由守卫重定向 /register。
  */
 import { apiAuthGuestSession } from '@/api/backend/auth';
+import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import {
     getOrCreateGuestDeviceId,
     setGuestUserSnapshot,
@@ -52,6 +53,8 @@ export async function ensureGuestSession(options: { force?: boolean } = {}): Pro
                 if (!token || !user) return null;
                 setGuestToken(token);
                 setGuestUserSnapshot(user);
+                // 新游客身份对应全新配额桶，旧快照立即失效
+                clearCachedQuotaSnapshot();
                 // V3.7.12：游客签发也同步 URL 身份标签，使访问统计按 guest_<id> 分组
                 syncUserRoleToUrl(user);
                 return { token, user, expires_in_hours: Number(result?.expires_in_hours) || undefined };
@@ -91,4 +94,5 @@ export async function injectGuestTokenForShareMode(): Promise<boolean> {
 /** 清理游客身份（token 失效或退出分享场景时使用；快照随 clearAuthSession 一并清除） */
 export function resetGuestIdentity(): void {
     clearGuestToken();
+    clearCachedQuotaSnapshot();
 }

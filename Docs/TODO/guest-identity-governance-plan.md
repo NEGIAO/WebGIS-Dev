@@ -41,7 +41,7 @@
 1. `require_login` 恢复 fail-closed 语义；游客可达端点显式化（依赖名即语义）。
 2. 匿名身份**铸造受限**：新身份的唯一入口是签发端点，按「IP 末跳 + UA」限频；伪造 device_id 不再直接产生新配额桶。
 3. 废除随机 uid 回退；无 token 流量收敛到确定性派生桶（`H(末跳IP+UA)`）。
-4. `guest_identity_records` 有界（90 天保留期清理）。
+4. `guest_identity_records` 有界（7 天保留期清理；catalog 权威默认，2026-12-18 对齐）。
 5. 游客可见行为不回归：在线统计、分享模式、AI 对话限额提示均保持现有体验。
 
 **非目标**（明确排除）
@@ -108,7 +108,7 @@
 
 ### 3.4 `guest_identity_records` 生命周期
 
-- 启动时 + 每日定时：`DELETE FROM guest_identity_records WHERE last_seen_at < now - 90d`（L2 `GUEST_IDENTITY_RETENTION_DAYS`）。
+- 启动时 + 每日定时：`DELETE FROM guest_identity_records WHERE last_seen_at < now - 7d`（L2 `GUEST_IDENTITY_RETENTION_DAYS`，catalog 权威默认 7；**2026-12-18 实施口径**：代码兜底与任务默认已从 90 对齐为 7）。
 - 派生/签发写入复用现有 UPSERT（`user.py:156`），不动 schema——**无数据库结构变更**。
 
 ### 3.5 前端改造
@@ -128,7 +128,7 @@
 | `GUEST_TOKEN_SECRET` | L3 | 空 | 空 = 签发通道关闭（503），解析走派生兜底 |
 | `GUEST_TOKEN_TTL_HOURS` | L2 | 24 | token 有效期 |
 | `GUEST_ISSUE_RATE_PER_HOUR` | L2 | 6 | 每 (末跳IP, UA) 每小时新签发上限 |
-| `GUEST_IDENTITY_RETENTION_DAYS` | L2 | 90 | 游客记录保留期 |
+| `GUEST_IDENTITY_RETENTION_DAYS` | L2 | 7 | 游客记录保留期（2026-12-18 起 catalog 权威默认 7） |
 
 登记顺序：`deploy/.env.example` + `backend/config/catalog.py` → 读代码 → `CheckConfigRegistry.py`。
 
@@ -218,7 +218,7 @@ flowchart LR
 3. 新增 `guest_token.py`（HMAC 签发/验签 + 限频器，单一职责新文件 `.py` 后端惯例）。
 4. 新增 `POST /auth/guest/session` 端点。
 5. `dependencies.py`：`require_login` 删游客兜底；§3.1 表逐端点换依赖。
-6. `user.py` / 启动钩子：90 天清理任务。
+6. `user.py` / 启动钩子：7 天清理任务（catalog 权威默认，2026-12-18 对齐）。
 7. 单测（pytest）：签发/验签/过期/篡改/限频/派生兜底/purge/18 端点重分类回归。
 
 **Phase B（前端 + 收尾，独立会话）**
@@ -241,5 +241,5 @@ flowchart LR
 
 1. **§3.1 重分类表整体批准？**（尤其 9 个转 `or_guest_noconsume` 的端点——它们当前实际就在被游客使用，本表只是把语义显式化）
 2. **限频基线 6 次/小时/(IP,UA)** 是否合适？（可先宽松后收紧）
-3. **90 天保留期**是否合适？
+3. **保留期基线**是否合适？（治理方案原拟 90 天；**2026-12-18 已实施 7 天**：catalog 权威默认 7，代码兜底对齐，`.env.example` 为 7。如需保守保留期请调整 catalog 默认或部署 `.env` 覆盖）
 4. **Phase A/B 分两个会话**（每会话独立版本号+日志），还是合并单会话一次交付？

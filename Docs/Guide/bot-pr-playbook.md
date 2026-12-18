@@ -1,7 +1,7 @@
 # 依赖机器人 PR 操作手册（gh CLI 速查）
 
-> **定位**：`Docs/Force_command.md` §12 的操作层补充。规范只规定「能做什么、不能做什么」，本文件给出「具体敲哪条命令、报错怎么读」。
-> **权威边界**：权限、准入条件、授权流程以 [`Force_command.md` §12](../Force_command.md) 为准；本文与之冲突时以规范为准。
+> **定位**：`Docs/Force_command.md` §6 的操作层补充。规范只规定「能做什么、不能做什么」，本文件给出「具体敲哪条命令、报错怎么读」。
+> **权威边界**：权限、准入条件、授权流程以 [`Force_command.md` §6](../Force_command.md#6-线上机器人-pr-处置github-cli) 为准；本文与之冲突时以规范为准。
 > **适用**：Dependabot（`author.login = app/dependabot`）。人类 PR 不适用。
 
 ---
@@ -28,7 +28,7 @@ gh pr list --author "app/dependabot" --state open --limit 20 \
   --json number,title,headRefName,createdAt,isDraft
 ```
 
-`--author "app/dependabot"` 是机器人的正确写法（`dependabot` 不加前缀会返回空）。限定作者可避免与人类 PR 混淆——人类 PR 不在 §12 授权范围内。
+`--author "app/dependabot"` 是机器人的正确写法（`dependabot` 不加前缀会返回空）。限定作者可避免与人类 PR 混淆——人类 PR 不在授权范围内。
 
 ### 2. 判定可合并性
 
@@ -138,4 +138,4 @@ gh pr edit <n>              # 编辑
 gh api -X POST|PATCH|DELETE # 任何写方法
 ```
 
-> `gh pr checkout` 之所以禁止，是因为它切换本地工作区分支，直接落在 §2.1「改分支」的禁止范围内。需要本地复验时，改由用户自行执行，Agent 只读远端状态。
+> `gh pr checkout` 之所以禁止，是因为它切换本地工作区分支，直接落在「禁止 Git 写操作」范围内。需要本地复验时，改由用户自行执行，Agent 只读远端状态。

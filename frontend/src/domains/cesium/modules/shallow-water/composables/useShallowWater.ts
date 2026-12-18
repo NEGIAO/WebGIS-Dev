@@ -554,6 +554,14 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
     window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('keyup', handleKeyUp);
 
+    // 幂等守卫：组件与 composable 可能各触发一次 onUnmounted，
+    // 第二次进入时资源已全部释放，直接返回（避免 water.material 空引用抛错）
+    if (!renderer && !scene && !water && !cloudDome) {
+      lightning.dispose();
+      isReady.value = false;
+      return;
+    }
+
     if (renderer) {
       renderer.dispose();
       container?.removeChild(renderer.domElement);
@@ -577,7 +585,7 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
 
     // 释放 Three.js 程序化生成的纹理（material.dispose() 不会自动释放纹理）
     floorMat?.map?.dispose();
-    water.material?.dispose();
+    water?.material?.dispose();
     cloudDome?.material?.uniforms?.uNoise?.value?.dispose();
 
     // 释放闪电系统（材质 + 几何）

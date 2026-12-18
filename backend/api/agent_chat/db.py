@@ -648,8 +648,20 @@ def _resolve_effective_agent_runtime_sync(username: str) -> Dict[str, Any]:
         # V3.7.15：运行时 clamp 上限对齐 schema（131072）——原跟随 DEFAULT（65536），
         # 管理面保存 131072 会被此处静默压回（分层不一致陷阱）
         "max_tokens": _safe_parse_int(user_cfg.get("max_tokens"), int(provider.get("max_tokens") or DEFAULT_AGENT_MAX_TOKENS), 1, 131072),
-        "temperature": _safe_parse_float(user_cfg.get("temperature"), float(provider.get("temperature") or DEFAULT_AGENT_TEMPERATURE), 0.0, 2.0),
-        "top_p": _safe_parse_float(user_cfg.get("top_p"), float(provider.get("top_p") or DEFAULT_AGENT_TOP_P), 0.0, 1.0),
+        # 用 is None 判定而非 `or`：temperature/top_p 合法取值可为 0.0，
+        # `0.0 or DEFAULT` 会把管理员/用户显式设置的 0（确定性输出）静默改回默认值。
+        "temperature": _safe_parse_float(
+            user_cfg.get("temperature"),
+            float(provider.get("temperature")) if provider.get("temperature") is not None else DEFAULT_AGENT_TEMPERATURE,
+            0.0,
+            2.0,
+        ),
+        "top_p": _safe_parse_float(
+            user_cfg.get("top_p"),
+            float(provider.get("top_p")) if provider.get("top_p") is not None else DEFAULT_AGENT_TOP_P,
+            0.0,
+            1.0,
+        ),
         "extra_body": _safe_parse_extra_body(user_cfg.get("extra_body"), provider.get("extra_body") or DEFAULT_AGENT_EXTRA_BODY),
         "api_key": personal_key if use_personal_key else str(key_info.get("key_value") or "").strip(),
         "api_key_candidates": [personal_key] if use_personal_key else list(key_info.get("key_values") or []),

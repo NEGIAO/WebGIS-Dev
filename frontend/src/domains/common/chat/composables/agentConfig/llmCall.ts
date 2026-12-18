@@ -142,27 +142,30 @@ export function createLlmCallMethod(config: any) {
                     stream_mode: streamMode,
                 };
 
-                const d = config.userConfigDraft;
-                const draftBaseUrl = String(d.base_url || '').trim();
-                const draftApiKey = String(d.api_key || '').trim();
-                const draftModel = String(d.model || '').trim();
+                // V3.7.25 draft-then-commit：只读「已提交」快照，绝不读面板草稿。
+                // 用户改了某个字段但未点保存时，下一次对话必须仍按后端已存配置运行；
+                // 快照由 saveUserConfig 在后端保存成功后重建，保存失败不会污染它。
+                const committed = config.committedProxyOverrides || {};
+                const committedBaseUrl = String(committed.base_url || '').trim();
+                const committedApiKey = String(committed.api_key || '').trim();
+                const committedModel = String(committed.model || '').trim();
 
                 // 同 loadAvailableModels：base_url 与 api_key 成对才透传（防平台 Key 被发往草稿地址）
-                if (draftBaseUrl && draftApiKey) {
-                    chatPayload.override_base_url = draftBaseUrl;
-                    chatPayload.override_api_key = draftApiKey;
-                } else if (draftApiKey) {
-                    chatPayload.override_api_key = draftApiKey;
+                if (committedBaseUrl && committedApiKey) {
+                    chatPayload.override_base_url = committedBaseUrl;
+                    chatPayload.override_api_key = committedApiKey;
+                } else if (committedApiKey) {
+                    chatPayload.override_api_key = committedApiKey;
                 }
-                if (draftModel) chatPayload.override_model = draftModel;
-                if (typeof d.timeout_seconds === 'number' && d.timeout_seconds > 0)
-                    chatPayload.override_timeout_seconds = d.timeout_seconds;
-                if (typeof d.max_tokens === 'number' && d.max_tokens > 0)
-                    chatPayload.override_max_tokens = d.max_tokens;
-                if (typeof d.temperature === 'number') chatPayload.override_temperature = d.temperature;
-                if (typeof d.top_p === 'number') chatPayload.override_top_p = d.top_p;
-                if (d.extra_body !== undefined && d.extra_body !== null)
-                    chatPayload.override_extra_body = d.extra_body;
+                if (committedModel) chatPayload.override_model = committedModel;
+                if (typeof committed.timeout_seconds === 'number' && committed.timeout_seconds > 0)
+                    chatPayload.override_timeout_seconds = committed.timeout_seconds;
+                if (typeof committed.max_tokens === 'number' && committed.max_tokens > 0)
+                    chatPayload.override_max_tokens = committed.max_tokens;
+                if (typeof committed.temperature === 'number') chatPayload.override_temperature = committed.temperature;
+                if (typeof committed.top_p === 'number') chatPayload.override_top_p = committed.top_p;
+                if (committed.extra_body !== undefined && committed.extra_body !== null)
+                    chatPayload.override_extra_body = committed.extra_body;
 
                 // V3.7.7 批次 F：传入 onDelta 时走流式通道（配额语义与非流式一致）
                 if (onDelta && shouldUseStream(effectiveMode)) {

@@ -240,7 +240,7 @@ flowchart TD
 | `agent_available_models` | 可用模型列表（JSON 数组） | 上游 `/models` 缓存 |
 | `agent_system_prompt` | 系统提示词 | 环境变量 `AGENT_SYSTEM_PROMPT` |
 | `agent_timeout_seconds` | 请求超时（5~180s） | 环境变量 `AGENT_TIMEOUT_SECONDS`（默认 45） |
-| `agent_max_tokens` | 最大生成 token 数（1~32768） | 环境变量 `AGENT_MAX_TOKENS`（默认 32768） |
+| `agent_max_tokens` | 最大生成 token 数（1~131072） | 环境变量 `AGENT_MAX_TOKENS`（默认 65536；`deploy/.env` 32768 为部署显式覆盖） |
 | `agent_temperature` | 温度（0.0~2.0） | 环境变量 `AGENT_TEMPERATURE`（默认 1.0） |
 | `agent_top_p` | Top-P（0.0~1.0） | 环境变量 `AGENT_TOP_P`（默认 0.95） |
 | `agent_extra_body` | 额外请求体（JSON） | 默认 `{"chat_template_kwargs":{"enable_thinking":true},"reasoning_budget":16384}` |

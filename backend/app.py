@@ -572,11 +572,13 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         }
         if extra_detail:
             content["detail"] = extra_detail
-        return JSONResponse(status_code=exc.status_code, content=content)
+        # 透传领域代码附加的响应头（如 429 的 Retry-After）；CORS 由外层中间件补齐
+        return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
     # detail 是字符串，直接作为 message
     return JSONResponse(
         status_code=exc.status_code,
         content={"code": exc.status_code, "message": str(detail), "data": None},
+        headers=exc.headers,
     )
 
 

@@ -70,7 +70,12 @@ function loadStyleOnce(url: string, id: string) {
         link.rel = 'stylesheet';
         link.href = url;
         link.onload = () => resolve();
-        link.onerror = () => reject(new Error(`[Cesium][runtime] 样式加载失败: ${url}`));
+        link.onerror = () => {
+            // 失败的 <link> 必须摘除：否则 getElementById 守卫会把后续
+            // 重试全部短路成「已加载」，CSS 永远缺失
+            link.remove();
+            reject(new Error(`[Cesium][runtime] 样式加载失败: ${url}`));
+        };
         document.head.appendChild(link);
     });
 }

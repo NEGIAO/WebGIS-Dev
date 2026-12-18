@@ -10,7 +10,7 @@ import sqlite3
 from datetime import timedelta
 from typing import Any, Dict, Optional
 
-from config import get_int
+from config import get_effective_int
 
 from .constants import (
     _normalize_avatar_index,
@@ -326,9 +326,11 @@ def _record_login_sync(username: str) -> None:
 
 # ─── 游客身份记录保留期清理（V3.7.6 游客身份治理 §3.4）───
 
-def _purge_stale_guest_identities_sync(retention_days: int = 90) -> int:
+def _purge_stale_guest_identities_sync(retention_days: int = 7) -> int:
     """删除 last_seen_at 超过保留期的游客记录，返回删除行数。
 
+    兜底默认与 catalog 登记默认（GUEST_IDENTITY_RETENTION_DAYS=7）对齐，
+    实际生效值由 guest_identity_retention_task 每轮经 L2 get_effective_int 读取。
     last_seen_at 由 _get_or_create_guest_username_sync 的 UPSERT 随每次游客
     请求刷新，保留期内活跃的身份不受影响；`_iso` 输出带固定 +08:00 时区后缀，
     ISO 字符串字典序与时间序一致，可直接比较。
@@ -352,10 +354,15 @@ async def guest_identity_retention_task() -> None:
     取消安全（CancelledError 原样上抛供 lifespan 收尾）；单轮失败仅告警，
     不终止循环——下个周期自然重试。
     """
-    retention_days = get_int("GUEST_IDENTITY_RETENTION_DAYS", 90, minimum=1, maximum=3650)
     try:
         while True:
             try:
+                # 每轮重读 L2 配置：管理员在 DB 调整保留天数后无需重启即可生效。
+                # 显式默认取 catalog 登记值（7）：get_effective_int 不传默认时回落 0
+                # 而非 catalog 默认，因此必须显式对齐，不得残留旧 90 兜底。
+                retention_days = get_effective_int(
+                    "GUEST_IDENTITY_RETENTION_DAYS", 7, minimum=1, maximum=3650
+                )
                 deleted = await asyncio.to_thread(_purge_stale_guest_identities_sync, retention_days)
                 if deleted:
                     logger.info("游客身份保留期清理完成：删除 %d 条超期记录（保留 %d 天）", deleted, retention_days)

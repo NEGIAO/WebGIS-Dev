@@ -128,7 +128,10 @@ function cacheRoutePositionCode(route: RouteLocationNormalized) {
     persistPositionCodeFromUrl();
 }
 
-router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormalized) => {
+export async function authNavigationGuard(
+    to: RouteLocationNormalized,
+    from: RouteLocationNormalized,
+) {
     const requiresAuth = !!to.meta?.requiresAuth;
     const isHomeRoute = to.name === 'home';
     // 分享模式仅对 /home 生效：避免重定向到 /register 期间仍按旧 URL 的 s=1 反复注入。
@@ -153,11 +156,10 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
         urlParamStore.extractAndStorePendingParams(routeQueryParams);
     }
 
-    // Guard 1: Ignore pure query/hash changes (parameter updates only)
+    // Guard 1: Ignore pure query/hash changes (parameter updates only).
+    // 注意：分享模式注入必须放在该早退之前——/home → /home?s=1 属于纯 query 变化，
+    // 此前会在注入前直接 return true，导致分享链接进入时缺少游客身份。
     const isRealNavigation = !from || from.path !== to.path;
-    if (!isRealNavigation) {
-        return true;
-    }
 
     // ========== CRITICAL: Share Mode Bypass (Highest Priority) ==========
     // [优先级 1] 如果 s=1（分享模式），直接注入访客令牌，绕过登录
@@ -176,6 +178,10 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
                 query: { redirect: to.fullPath },
             };
         }
+    }
+
+    if (!isRealNavigation) {
+        return true;
     }
 
     // [优先级 2] 提取 URL 参数并存储到 urlParamStore（独立于鉴权过程）
@@ -245,6 +251,8 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
             hideLoading();
         }
     }
-});
+}
+
+router.beforeEach(authNavigationGuard);
 
 export default router;

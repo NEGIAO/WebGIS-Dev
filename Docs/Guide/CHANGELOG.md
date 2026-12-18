@@ -6,6 +6,13 @@
 
 ## 版本记录
 
+### V3.7.41 (2026-12-18) — 暂存区整批整合：Bug 与历史遗留问题集中审计修复（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：按用户本次明确指令，HEAD（V3.7.40 `6c61887c9`）之后暂存区的整批改动（Bug 与历史遗留问题审计修复，过程日志 `2026-12-18-bug-and-legacy-audit-fixes.md` 记录 39 项）统一归并为唯一正式版本 **V3.7.41**。过程日志保留原文件名作追溯，正式版本号一律以根 README 为准；本次暂存区 Code Review、补充缺陷修复与版本归并见 [V3.7.41 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-18/2026-12-18-v3741-staged-review-and-consolidation.md)。
+
+- **后端缺陷与安全修复**：Agent 配置 `temperature` / `top_p` 显式 `0.0` 不再被折叠为默认值（`routes.py` / `db.py`）；统一 `HTTPException` 处理器透传 `Retry-After` 等响应头；旧版 username 登录分支接入失败计数与成功清零的节流；游客 token 在 sessions 行落库失败时不再签发（503 `AUTH_DB_UNAVAILABLE`）；下载任务启动前取消退还预扣配额；OAuth 绑定 ticket 携带签名 state 的用户名并与当前会话校验，堵账号接管；游客 TTL / 签发限频 / 保留期改走 L2 `get_effective_int`（保留期默认对齐 catalog 7 天）；SSRF 域名 DNS 解析复判（fail-closed，异步线程池执行不阻塞事件循环）与 CGNAT / 非全局 IP 拦截；空间分析接口要求登录/游客身份（不消耗配额）；个人 Key 代理端点 SSRF 护栏（私网/DNS/https 生效，不套平台 override 主机白名单）、webhook 非 ASCII 比较、realtime 统计线程化、historical_imagery 代际守卫、`check_app_import` 保护 `domains` 第一方包；配置默认值按 catalog 权威口径统一（`AGENT_MAX_TOKENS` 默认 65536、`PRESENCE_IDLE_CHALLENGE_SECONDS` 默认 300，`.env` 显式覆盖保留）。配套新增与扩充后端回归测试。日志：[Bug 与历史遗留问题审计及集中修复](../LLM_record/26-12/2026-12-18/2026-12-18-bug-and-legacy-audit-fixes.md)。
+- **前端缺陷与状态一致性修复**：axios 拦截器细分 401 语义（会话失效 vs 凭证校验失败 vs 游客权限不足），原生 fetch 流式聊天 401 同步接入；额度快照缓存登录/登出失效、会话体检静默化；偏好加载不再覆盖请求期间的用户语言切换；分享模式 query-only 导航触发游客注入；移动端 TouchList 类数组真机缩放锁修复与双指豁免收紧；Agent 坐标 `null`/空白校验；个人 Key 保存「先落库再切换状态」并补 `draft-then-commit` 已提交代理 override 快照；飞行 HUD 状态回调；罗盘 TOC / 高程网格透明度回写；概览图天地图 tk 轮换同步、重绘幽灵路线与双击缩放恢复、ShallowWater 双重 dispose、天空 Stage 清理；data-import 编码/CRS 解析回归；坐标格式 `format_1/format_2` 保留符号与越界输入拒绝（不再静默镜像）；`hashMode=false` 修复 51.la PV 虚增；`.env.example` 应急游客示例与代码默认对齐为 `0`。配套新增与扩充前端回归测试。
+
 ### V3.7.40 (2026-12-17) — 暂存区批量整合：本地 Docker AI 网关、移动端缩放锁、三维模块加载进度与人物漫游修复、地名搜索折叠/高德默认/UI 重构（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：按用户本次明确指令，HEAD（V3.7.39）之后暂存区的整批改动（原过程编号 V3.7.40 本地 Docker AI 宿主网关联调、V3.7.41 移动端整页缩放锁、V3.7.42 三维模块资源加载进度遮罩与人物漫游碰撞/朝向姿态修复、V3.7.43 地名搜索选中自动折叠、V3.7.44 地名搜索默认高德 API 与 UI 现代化改造）统一归并为唯一正式版本 **V3.7.40**。各过程日志保留原文件名作追溯，正式版本号一律以根 README 为准；暂存区 Code Review 与版本归并见 [V3.7.40 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-17/2026-12-17-v3740-staged-review-and-consolidation.md)。

@@ -2,6 +2,7 @@
 Agent Chat 纯工具函数（无数据库、无 HTTP 访问）。
 """
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -19,6 +20,7 @@ from core.net_guard import (
     coerce_ip_literal,
     is_disallowed_host,
     is_loopback_host,
+    resolve_host_has_private_ip,
 )
 
 from .constants import (
@@ -60,17 +62,25 @@ _is_disallowed_override_host = is_disallowed_host
 _is_loopback_host = is_loopback_host
 
 
-def _validate_override_base_url(raw_base_url: str, *, has_override_key: bool) -> str:
+def _validate_override_base_url(
+    raw_base_url: str,
+    *,
+    has_override_key: bool,
+    enforce_host_allowlist: bool = True,
+) -> str:
     """校验并归一调用方传入的 override_base_url。
 
-    参数：raw_base_url —— 调用方原始值；has_override_key —— 本次请求是否同时带了 override_api_key。
+    参数：raw_base_url —— 调用方原始值；has_override_key —— 本次请求是否同时带了 override_api_key；
+    enforce_host_allowlist —— 是否应用平台方 `AGENT_ALLOWED_BASE_URL_HOSTS` 白名单。
     返回：归一后的 base_url（`_normalize_base_url` 结果）。
     核心逻辑（拒绝即抛 HTTPException 400）：
       ① **成对校验**：只给 base_url 不给 key 时，后端会把平台/个人 Key 发往调用方指定的地址——
          这是本函数存在的首要原因（P1-4 [P0 安全]），必须 fail-closed；
       ② 协议白名单：仅 https；http 仅在 AGENT_ALLOW_INSECURE_BASE_URL=true 且指向回环时放行；
       ③ 私网/回环/保留段拒绝（含整数与短点分写法，见 _coerce_ip_literal）；
-      ④ 可选 host 白名单：AGENT_ALLOWED_BASE_URL_HOSTS 非空时才生效（默认空=不限制服务商）。
+      ④ 可选 host 白名单：仅 `enforce_host_allowlist=True` 时生效（默认空=不限制服务商）。
+         个人 Key 通道传 False：其卖点是接任意公网 OpenAI 兼容服务商，不应被平台 override 白名单误伤；
+         私网/DNS 护栏与成对 Key 校验仍恒生效。
     """
     candidate = str(raw_base_url or "").strip()
     if not candidate:
@@ -111,8 +121,16 @@ def _validate_override_base_url(raw_base_url: str, *, has_override_key: bool) ->
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="override_base_url 指向内网或本机地址，已拒绝。",
             )
+        # 域名 DNS 解析复判：A/AAAA 指向私网或解析失败（fail-closed）同样拒绝，
+        # 堵「普通域名 → 内网 IP」的 SSRF 绕过（解析结果 60s 缓存）。
+        unsafe_dns, _dns_reason = resolve_host_has_private_ip(hostname)
+        if unsafe_dns:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="override_base_url 指向内网或本机地址，已拒绝。",
+            )
 
-    if AGENT_ALLOWED_BASE_URL_HOSTS:
+    if enforce_host_allowlist and AGENT_ALLOWED_BASE_URL_HOSTS:
         normalized_host = hostname.lower().rstrip(".")
         allowed = any(
             normalized_host == item or normalized_host.endswith(f".{item}")
@@ -125,6 +143,21 @@ def _validate_override_base_url(raw_base_url: str, *, has_override_key: bool) ->
             )
 
     return _normalize_base_url(candidate)
+
+
+async def _validate_override_base_url_async(
+    raw_base_url: str,
+    *,
+    has_override_key: bool,
+    enforce_host_allowlist: bool = True,
+) -> str:
+    """异步调用入口：DNS 复判的 getaddrinfo 是阻塞调用（最长约 1s），放线程池避免卡事件循环。"""
+    return await asyncio.to_thread(
+        _validate_override_base_url,
+        raw_base_url,
+        has_override_key=has_override_key,
+        enforce_host_allowlist=enforce_host_allowlist,
+    )
 
 
 def _normalize_available_models(raw_value: Any) -> List[str]:

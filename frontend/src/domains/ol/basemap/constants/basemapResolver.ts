@@ -111,7 +111,10 @@ export function createLayerConfigs(
             DEFAULT_VISIBLE_LAYER_ID_SET.size > 0
                 ? DEFAULT_VISIBLE_LAYER_ID_SET.has(definition.id)
                 : !!definition.defaultVisible,
-        createSource: () => createOlSource(definition, context),
+        // 运行时覆盖：卷帘右侧可传独立 customUrl；传空对象表示沿用创建时 context。
+        // createSource() 零参调用保持既有签名兼容（MapContainer 等）。
+        createSource: (overrides?: Partial<TileLayerContext>) =>
+            createOlSource(definition, { ...context, ...(overrides || {}) }),
     }));
 }
 

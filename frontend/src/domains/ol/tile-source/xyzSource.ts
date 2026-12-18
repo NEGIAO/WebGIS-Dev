@@ -174,6 +174,9 @@ export function createXYZSourceFromUrl(
         return new XYZ({
             tileUrlFunction: nonStandard.urlFunction,
             tilePixelRatio: xyzOptions.tilePixelRatio ?? 1,
+            // 非标准适配器（Bing/ maps-for-free 等）此前丢失 maxZoom，
+            // OL 默认 maxZoom=42 会请求远超服务实际层级的瓦片并产生大量 404
+            ...(typeof xyzOptions.maxZoom === 'number' ? { maxZoom: xyzOptions.maxZoom } : {}),
         });
     }
 

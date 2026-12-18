@@ -9,6 +9,7 @@ import {
     onMounted,
     onUnmounted,
     ref,
+    watch,
     type ExtractPropTypes,
     type PropType,
     type SetupContext,
@@ -130,6 +131,24 @@ export class Instance {
             this.swipePosition.value = this.props.swipePosition;
             this.swipeMode.value = this.props.swipeMode;
         });
+
+        watch(
+            () => this.props.swipePosition,
+            (next) => {
+                if (!this.isDragging.value && Number.isFinite(next)) {
+                    this.swipePosition.value = next;
+                }
+            },
+        );
+
+        watch(
+            () => this.props.swipeMode,
+            (next) => {
+                if (next === 'horizontal' || next === 'vertical') {
+                    this.swipeMode.value = next;
+                }
+            },
+        );
 
         onUnmounted(() => {
             this.clearLongPressTimer();

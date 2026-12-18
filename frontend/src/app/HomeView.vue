@@ -39,6 +39,7 @@
                     :custom-basemap-url="sharedCustomBasemapUrl"
                     :engine="is3DMode ? 'cesium' : 'ol'"
                     :swipe-enabled="isSwipeEnabled"
+                    :swipe-preferences="swipePreferences"
                     @open-tab="handleControlsOpenTab"
                     @toggle-tab="handleControlsToggleTab"
                     @open-toolbox-tab="handleControlsToggleToolboxTab"

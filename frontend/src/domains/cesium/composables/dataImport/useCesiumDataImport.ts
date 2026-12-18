@@ -181,15 +181,21 @@ export function useCesiumDataImport({
     // ============================================================
 
     let terrainWatcherInstalled = false;
+    let terrainWatcherViewer: any = null;
     let refitEpoch = 0;
     let removeTerrainWatcher: (() => void) | undefined;
 
     /** 幂等挂载 terrainProviderChanged 监听；viewer 未就绪时静默，等下次加载再试 */
     function ensureTerrainRefitWatcher() {
-        if (terrainWatcherInstalled) return;
         const viewer = getViewer();
+        // 按 viewer 身份判重：token 重试会重建 viewer，旧监听已随旧 viewer 失效，
+        // 必须对新 viewer 重新挂载（而不是布尔守卫直接 return）
+        if (terrainWatcherInstalled && terrainWatcherViewer === viewer) return;
         const changed = viewer?.scene?.terrainProviderChanged;
         if (!changed?.addEventListener) return;
+
+        removeTerrainWatcher?.();
+        terrainWatcherInstalled = false;
 
         const onTerrainChanged = async () => {
             const epoch = ++refitEpoch;
@@ -227,6 +233,7 @@ export function useCesiumDataImport({
             ? remove
             : () => changed.removeEventListener?.(onTerrainChanged);
         terrainWatcherInstalled = true;
+        terrainWatcherViewer = viewer;
     }
 
     if (getCurrentScope()) onScopeDispose(() => {
@@ -238,6 +245,7 @@ export function useCesiumDataImport({
         refitEpoch += 1;
         removeTerrainWatcher?.();
         terrainWatcherInstalled = false;
+        terrainWatcherViewer = null;
         for (const record of loadedDataSources.value) dropPendingGroundFit(record.id);
     });
 

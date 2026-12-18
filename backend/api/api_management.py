@@ -64,10 +64,6 @@ def _db_connection() -> sqlite3.Connection:
     return get_auth_db_connection()
 
 
-def _utc_date_str() -> str:
-    return datetime.now(_BEIJING_TZ).strftime("%Y-%m-%d")
-
-
 _ensure_api_log_table_ready_gen = -1
 
 
@@ -218,7 +214,7 @@ def _get_quota_usage_by_user_sync(days: int = 7, limit: int = 100) -> List[Dict[
 
 
 def _utc_date_str() -> str:
-    """返回 UTC 当天日期字符串 YYYY-MM-DD"""
+    """返回北京时间（Asia/Shanghai）业务日 YYYY-MM-DD（与 quota.py 的配额日口径一致）。"""
     return datetime.now(_BEIJING_TZ).strftime('%Y-%m-%d')
 
 

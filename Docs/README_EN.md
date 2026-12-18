@@ -72,7 +72,7 @@
 
 > This README is a portal and index only. Full docs live in [`Docs/Guide/`](Guide/) and [`Docs/Architecture/`](Architecture/) (the latter uses Mermaid for module relationships and data flows).
 >
-> Working with an AI agent? Read [`Force_command.md`](Force_command.md) first (red lines and quality gates).
+> Working with an AI agent? Check [`AGENTS.md`](../AGENTS.md) and [`Force_command.md`](Force_command.md) (red lines and acceptance gates).
 
 </details>
 

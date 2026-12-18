@@ -175,7 +175,7 @@ export class InputSystem {
             // 切换飞行模式
             case "toggleFly":
                 if (pressed) {
-                    c.isFlying = !c.isFlying;
+                    c.setFlying(!c.isFlying);
                     if (c.isFlying) c.resetVelocity();
                     c.animation.setAnimationByPressed();
                     if (!c.isFlying && !c.playerIsOnGround) c.animation.startJump(true);

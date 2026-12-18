@@ -44,6 +44,21 @@ function makeElement(tagName = 'div', className = '', attributes: Record<string,
 
 type Listener = (event: Event) => void;
 
+/**
+ * 构造与真实浏览器 TouchList 同形的类数组对象（非 Array）：
+ * length + 数字索引 + item()。测试必须用它，否则 Array.isArray 误判会被普通数组桩掩盖。
+ */
+function makeTouchList<T>(items: T[]): ArrayLike<T> {
+    const list: { [index: number]: T; length: number; item: (index: number) => T | null } = {
+        length: items.length,
+        item: (index: number) => items[index] ?? null,
+    };
+    items.forEach((item, index) => {
+        list[index] = item;
+    });
+    return list;
+}
+
 function installDomStub(coarse: boolean) {
     const listeners = new Map<string, Listener[]>();
     const documentStub = {
@@ -59,8 +74,8 @@ function installDomStub(coarse: boolean) {
     return {
         listeners,
         dispatch(type: string, touchTargets: StubElement[], changedTargets = touchTargets) {
-            const touches = touchTargets.map((target) => ({ target, clientX: 0, clientY: 0 }));
-            const changedTouches = changedTargets.map((target) => ({ target, clientX: 0, clientY: 0 }));
+            const touches = makeTouchList(touchTargets.map((target) => ({ target, clientX: 0, clientY: 0 })));
+            const changedTouches = makeTouchList(changedTargets.map((target) => ({ target, clientX: 0, clientY: 0 })));
             const event = {
                 type,
                 target: touchTargets[0] ?? null,
@@ -126,6 +141,28 @@ describe('installMobileViewportLock', () => {
         const map = makeElement('div', 'ol-viewport');
         const event = dom.dispatch('touchstart', [map, map]);
         expect(event.defaultPrevented).toBe(false);
+        cleanup();
+    });
+
+    it('prevents page pinch when only one of the two touches starts on the map', () => {
+        const dom = installDomStub(true);
+        const cleanup = installMobileViewportLock();
+        const map = makeElement('div', 'ol-viewport');
+        const page = makeElement();
+        const start = dom.dispatch('touchstart', [map, page]);
+        expect(start.defaultPrevented).toBe(true);
+        const move = dom.dispatch('touchmove', [map, page]);
+        expect(move.defaultPrevented).toBe(true);
+        cleanup();
+    });
+
+    it('prevents page pinch when the map touch is the second finger', () => {
+        const dom = installDomStub(true);
+        const cleanup = installMobileViewportLock();
+        const map = makeElement('div', 'cesium-widget');
+        const page = makeElement();
+        const start = dom.dispatch('touchstart', [page, map]);
+        expect(start.defaultPrevented).toBe(true);
         cleanup();
     });
 

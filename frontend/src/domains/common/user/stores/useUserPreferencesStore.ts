@@ -201,10 +201,14 @@ export const useUserPreferencesStore = defineStore('userPreferencesStore', () =>
                     ? (result as { data: unknown }).data
                     : result;
             const remote = normalizePreferences(payload?.preferences || payload || {});
-            // 本机 UI 语言与远端不一致时：保留本机（注册页/偏好即时切换的 SSOT），其它字段用远端
+            // 本机 UI 语言与远端不一致时：保留本机（注册页/偏好即时切换的 SSOT），其它字段用远端。
+            // 远端返回可能迟到：语言必须以「响应到达此刻」的最新本机值为准——在途期间
+            // 用户可能刚切换语言，若沿用请求前的快照会把切换回滚并反向写回服务端。
+            const latestLocalLanguage =
+                readCachedPreferredLanguage() || preferences.value.language || localLanguageBeforeRemote;
             const merged: UserPreferences = {
                 ...remote,
-                language: localLanguageBeforeRemote || remote.language,
+                language: latestLocalLanguage || remote.language,
             };
             preferences.value = merged;
             persistToStorage();
@@ -255,10 +259,16 @@ export const useUserPreferencesStore = defineStore('userPreferencesStore', () =>
                 result && typeof result === 'object' && 'data' in result
                     ? (result as { data: unknown }).data
                     : result;
-            const merged = normalizePreferences({
+            const serverPrefs = normalizePreferences({
                 ...preferences.value,
                 ...(payload?.preferences || payload || {}),
             });
+            // 只采纳本次提交字段的服务端规范化结果；未提交字段保留本地最新值，
+            // 避免在途期间发生的其它修改（如语言切换）被旧响应回滚。
+            const merged: UserPreferences = { ...preferences.value };
+            for (const key of Object.keys(normalizedPayload) as Array<keyof UserPreferences>) {
+                (merged as Record<string, unknown>)[key] = serverPrefs[key];
+            }
             preferences.value = merged;
             persistToStorage();
             applyRuntimePreferences();

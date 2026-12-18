@@ -25,6 +25,7 @@ vi.mock('../../src/api/backend/client', () => ({
 }));
 
 import { apiAdminUpdateAgentConfig } from '../../src/api/backend/admin';
+import { buildSavePayload, DEFAULT_AGENT_CONFIG } from '../../src/domains/common/chat/composables/useAgentConfig';
 
 /** 取最近一次 POST 的 (url, payload) */
 function lastPost() {
@@ -83,5 +84,37 @@ describe('apiAdminUpdateAgentConfig 载荷白名单（V3.7.25）', () => {
         const { payload } = lastPost();
         expect(payload).not.toHaveProperty('stream');
         expect(payload.stream_mode).toBe('on');
+    });
+});
+
+describe('admin buildSavePayload 数值清空回退默认（V3.7.41）', () => {
+    it('temperature / top_p 清空为空串时回退 1 / 0.95，显式 0 仍保留', () => {
+        const emptyResult = buildSavePayload({
+            value: {
+                ...DEFAULT_AGENT_CONFIG,
+                base_url: 'https://upstream.test/v1',
+                model: 'gpt-4o',
+                system_prompt: 'prompt',
+                temperature: '',
+                top_p: '',
+            },
+        });
+        expect(emptyResult.error).toBeUndefined();
+        expect(emptyResult.payload?.temperature).toBe(1);
+        expect(emptyResult.payload?.top_p).toBe(0.95);
+
+        const zeroResult = buildSavePayload({
+            value: {
+                ...DEFAULT_AGENT_CONFIG,
+                base_url: 'https://upstream.test/v1',
+                model: 'gpt-4o',
+                system_prompt: 'prompt',
+                temperature: 0,
+                top_p: 0,
+            },
+        });
+        expect(zeroResult.error).toBeUndefined();
+        expect(zeroResult.payload?.temperature).toBe(0);
+        expect(zeroResult.payload?.top_p).toBe(0);
     });
 });

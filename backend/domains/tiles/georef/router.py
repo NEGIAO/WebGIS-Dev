@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from api.auth import require_login
 from api.auth.constants import resolve_quota_subject
-from ..download.download import _normalize_bbox, _validate_tile_template
+from ..download.download import _normalize_bbox, _validate_tile_template_async
 from .georef_engine import (
     DEFAULT_MAX_EDGE,
     export_png,
@@ -229,7 +229,7 @@ async def export(
         if payload.max_edge not in (512, 1024, 1536, 2048):
             raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
         # 与下载域共用 SSRF 校验：模板必须含 {z}/{x}/{y} 且目标非内网
-        _validate_tile_template(payload.tile_url_template)
+        await _validate_tile_template_async(payload.tile_url_template)
         bbox4326 = _normalize_bbox(payload.bbox, payload.bbox_crs)
         plan = plan_export(bbox4326, payload.max_edge, max_zoom=payload.max_zoom)
         exported_at = datetime.now(_BEIJING_TZ).isoformat(timespec="seconds")

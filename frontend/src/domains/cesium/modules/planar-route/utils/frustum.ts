@@ -495,40 +495,48 @@ export class CreateFrustum {
 				signal: session.signal,
 				onFileProgress: session.reportFileProgress,
 			});
-			if (token !== this.flyModelLoadToken || this.flyModel || !this.viewer || this.viewer.isDestroyed()) {
-				res.revoke();
-				return;
+			// 下载完成后到所有权转移给 flyModelBlobRevoke 之前，任何 return/throw
+			// （取消 abort、token 失效、viewer 销毁、模型创建失败）都必须 revoke，
+			// 否则 blob URL 泄漏到页面刷新。
+			let transferred = false;
+			try {
+				if (token !== this.flyModelLoadToken || this.flyModel || !this.viewer || this.viewer.isDestroyed()) {
+					return;
+				}
+				throwIfAborted(session.signal);
+				session.setStage('正在装载无人机模型…', 0.9, '初始化');
+				const model = await Cesium.Model.fromGltfAsync({
+					url: res.blobUrl,
+					basePath: res.basePath,
+					modelMatrix: Cesium.Transforms.headingPitchRollToFixedFrame(this.position, new Cesium.HeadingPitchRoll(this.heading, 0, this.roll), Cesium.Ellipsoid.WGS84),
+					asynchronous: false,
+					// 紧贴地形
+					// heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+					// scene: this.viewer.scene,
+					// 固定屏幕像素大小：世界尺度极小，由 minimumPixelSize 撑到目标像素，缩放地图时视觉大小基本不变
+					scale: 0.001,
+					minimumPixelSize: 48,
+					maximumScale: 100000,
+				});
+				// 加载期间被 clear / removeAll，丢弃本次结果
+				if (token !== this.flyModelLoadToken || this.flyModel || session.isAborted) {
+					return;
+				}
+				if (!this.viewer || this.viewer.isDestroyed()) {
+					return;
+				}
+				// 穿地时无人机模型始终可见（对地线仍正常遮挡）
+				markModelAlwaysVisible(model);
+				// 先入场景成功才算所有权转移：primitives.add 抛错时仍由 finally revoke，
+				// 避免「flag 已置 true 但模型没进场景」导致 blob URL 泄漏。
+				this.flyModel = this.viewer.scene.primitives.add(model);
+				this.flyModelBlobRevoke?.();
+				this.flyModelBlobRevoke = res.revoke;
+				transferred = true;
+				this.applyFlyModelMatrix();
+			} finally {
+				if (!transferred) res.revoke();
 			}
-			throwIfAborted(session.signal);
-			session.setStage('正在装载无人机模型…', 0.9, '初始化');
-			const model = await Cesium.Model.fromGltfAsync({
-				url: res.blobUrl,
-				basePath: res.basePath,
-				modelMatrix: Cesium.Transforms.headingPitchRollToFixedFrame(this.position, new Cesium.HeadingPitchRoll(this.heading, 0, this.roll), Cesium.Ellipsoid.WGS84),
-				asynchronous: false,
-				// 紧贴地形
-				// heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-				// scene: this.viewer.scene,
-				// 固定屏幕像素大小：世界尺度极小，由 minimumPixelSize 撑到目标像素，缩放地图时视觉大小基本不变
-				scale: 0.001,
-				minimumPixelSize: 48,
-				maximumScale: 100000,
-			});
-			// 加载期间被 clear / removeAll，丢弃本次结果
-			if (token !== this.flyModelLoadToken || this.flyModel || session.isAborted) {
-				res.revoke();
-				return;
-			}
-			if (!this.viewer || this.viewer.isDestroyed()) {
-				res.revoke();
-				return;
-			}
-			// 穿地时无人机模型始终可见（对地线仍正常遮挡）
-			markModelAlwaysVisible(model);
-			this.flyModelBlobRevoke?.();
-			this.flyModelBlobRevoke = res.revoke;
-			this.flyModel = this.viewer.scene.primitives.add(model);
-			this.applyFlyModelMatrix();
 		})()
 			.catch((error: unknown) => {
 				if (isAbortError(error)) return;

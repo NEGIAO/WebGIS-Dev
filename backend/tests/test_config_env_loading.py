@@ -89,6 +89,24 @@ class ConfigEnvLoadingTests(unittest.TestCase):
                 config_load.load_project_env()
                 self.assertEqual(os.environ.get("GUEST_PASSWORD"), "from-secret")
 
+    def test_catalog_defaults_are_authoritative_for_drift_keys(self) -> None:
+        """配置默认漂移回归：catalog 登记默认是权威默认值，未设 env 时 get_int 必须回退它。
+
+        - GUEST_IDENTITY_RETENTION_DAYS: 7（代码兜底与任务默认已对齐 7，不再用旧 90）
+        - AGENT_MAX_TOKENS: 65536（deploy/.env* 的 32768 是部署显式覆盖，不是默认）
+        - PRESENCE_IDLE_CHALLENGE_SECONDS: 300（deploy/.env 的 1800 是生产覆盖，不是默认）
+        """
+        from config.catalog import CONFIG_CATALOG
+
+        self.assertEqual(CONFIG_CATALOG["GUEST_IDENTITY_RETENTION_DAYS"]["default"], 7)
+        self.assertEqual(CONFIG_CATALOG["AGENT_MAX_TOKENS"]["default"], 65536)
+        self.assertEqual(CONFIG_CATALOG["PRESENCE_IDLE_CHALLENGE_SECONDS"]["default"], 300)
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(config_load.get_int("GUEST_IDENTITY_RETENTION_DAYS"), 7)
+            self.assertEqual(config_load.get_int("AGENT_MAX_TOKENS"), 65536)
+            self.assertEqual(config_load.get_int("PRESENCE_IDLE_CHALLENGE_SECONDS"), 300)
+
 
 if __name__ == "__main__":
     unittest.main()

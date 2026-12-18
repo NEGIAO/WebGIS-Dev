@@ -21,7 +21,8 @@
                             autoTrack: true,
                             // 统计口径：PV 只计整页加载。本站地图状态以 replaceState 高频写回 URL，
                             // 51.la 的 hashMode 会劫持 replaceState 并把每次写回上报为 PV，必须关闭。
-                            // 若开启则访问量会失真
+                            // 不能关闭，统计需要保持完整。
+                            // 若开启则访问量仍有统计，但 PV 会被严重高估，导致 PV/UV 比值异常。
                             hashMode: true,
                             screenRecord: true,
                         });

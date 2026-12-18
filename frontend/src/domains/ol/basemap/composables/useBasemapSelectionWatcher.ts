@@ -51,20 +51,17 @@ export function createBasemapSelectionWatcher({
     onCircuitBreak,
     onCircuitReset,
 }: BasemapSelectionWatcherDeps) {
+    // 熔断自动回退的一次性标记：仅在 watcher 入口被读取并立即清零，只作用于紧随其后
+    // 的那一次回退切换；任何早退/失败分支都不会把它遗留到后续手动切换上。
     let isAutoSwitchingLayer = false;
     let _switchTimer: any = null;
     let switchSeq = 0;
     let watchStopHandle: any = null; // [C5] 保存 watch 停止句柄
+    // watch 回调触发时 selectedLayerRef 已被 Vue 更新为新值，不能用它当"启动默认"基准。
+    // 绑定 watcher 前快照一次真正的默认预设 ID，此后仅用于跳过管理端自定义瓦片的无效验证。
+    let defaultPresetSnapshot = String(defaultLayerId || '').trim();
 
     const failureStateMap = new Map();
-
-    /**
-     * 运行时读取实际的默认底图预设 ID（管理员 L2 配置，存入 selectedLayerRef）。
-     * defaultLayerId 参数仅为静态 fallback（初始化前使用）。
-     */
-    function getActualDefaultLayerId() {
-        return selectedLayerRef?.value || defaultLayerId;
-    }
 
     /**
      * [改进] 添加验证追踪机制，防止验证过程中的状态变化
@@ -280,10 +277,15 @@ export function createBasemapSelectionWatcher({
         message?.info?.('底图链路已重置，请重试底图切换。');
     }
 
-    async function runLayerSwitch(val: any, prevVal: any, currentSeq: number) {
+    /**
+     * @param isAutoFallback 本次切换是否由熔断守卫自动回退触发（一次性标记，仅本次有效）。
+     *   共享标志 isAutoSwitchingLayer 只在 watcher 入口被读取并立即清零，
+     *   其余所有分支一律用本参数判断，避免跨异步回调卡死导致下次熔断守卫被跳过。
+     */
+    async function runLayerSwitch(val: any, prevVal: any, currentSeq: number, isAutoFallback: boolean) {
         const activeStack = resolvePresetLayerIds?.(val) || [];
 
-        if (!isAutoSwitchingLayer && getFailureState(val).circuitOpen) {
+        if (!isAutoFallback && getFailureState(val).circuitOpen) {
             message?.warning?.('当前网络异常，请尝试手动重试。可点击“重置链路”按钮。');
             onCircuitBreak?.(String(val || ''), getFailureState(val).failures);
 
@@ -304,7 +306,7 @@ export function createBasemapSelectionWatcher({
             onUpdated: () => {
                 emitBaseLayersChange?.();
 
-                if (isAutoSwitchingLayer && mapInstanceRef?.value) {
+                if (isAutoFallback && mapInstanceRef?.value) {
                     if (
                         mapInstanceRef?.value &&
                         typeof mapInstanceRef.value.updateSize === 'function'
@@ -325,7 +327,7 @@ export function createBasemapSelectionWatcher({
          * [Fix] 默认预设图层跳过验证（管理员 L2 配置的默认底图使用自定义瓦片，
          * 仅覆盖中国区域，非中国区域瓦片必然 404，验证无意义且产生大量 message 轰炸）
          */
-        const isDefaultPreset = val === getActualDefaultLayerId();
+        const isDefaultPreset = String(val || '').trim() === defaultPresetSnapshot;
         if (isDefaultPreset) {
             const optionLabel = getBasemapOptionLabel?.(val) || val;
             if (activeStack.length > 1) {
@@ -338,7 +340,11 @@ export function createBasemapSelectionWatcher({
             return;
         }
 
-        const switchedLayer = layerInstances?.[val];
+        // layerInstances 以 definition ID 为键，val 可能是预设 ID（多图层组合），
+        // 必须解析成具体图层 ID 后再取验证句柄；custom 恰好同名，保持兼容。
+        // 仅在验证前判空：熔断守卫/切换/默认预设早退不依赖实例是否存在。
+        const switchedLayer =
+            activeStack.map((id) => layerInstances?.[String(id)]).find(Boolean) || layerInstances?.[String(val)];
         if (!switchedLayer) return;
 
         // 创建 AbortController 用于验证过程中的中止
@@ -366,7 +372,6 @@ export function createBasemapSelectionWatcher({
                     } else {
                         message?.success?.(`已成功切换到${optionLabel}底图`);
                     }
-                    isAutoSwitchingLayer = false;
                     return;
                 }
 
@@ -378,7 +383,6 @@ export function createBasemapSelectionWatcher({
                     isDefaultBaseLayer: false,
                 });
                 if (runtimeTokenHandled) {
-                    isAutoSwitchingLayer = false;
                     return;
                 }
 
@@ -399,6 +403,10 @@ export function createBasemapSelectionWatcher({
     }
 
     function bindBasemapSelectionWatcher() {
+        // 快照绑定瞬间的默认预设（管理员 L2 配置已写入 selectedLayerRef），
+        // 避免回调里把「当前值」误当「启动默认值」导致所有切换都跳过验证。
+        defaultPresetSnapshot =
+            String(selectedLayerRef?.value || defaultLayerId || '').trim();
         // Immediate reaction to selection changes: do not debounce baseline basemap switches
         watchStopHandle = watch(
             selectedLayerRef,
@@ -406,7 +414,11 @@ export function createBasemapSelectionWatcher({
                 clearSwitchTimer();
                 switchSeq += 1;
                 const currentSeq = switchSeq;
-                void runLayerSwitch(val, prevVal, currentSeq);
+                // 一次性消费自动回退标记：入口即清零并按次传入 runLayerSwitch，
+                // 避免默认预设早退/验证失败等分支把共享标志留在 true 卡死后续熔断守卫。
+                const isAutoFallback = isAutoSwitchingLayer;
+                isAutoSwitchingLayer = false;
+                void runLayerSwitch(val, prevVal, currentSeq, isAutoFallback);
                 onCleanup(() => {
                     clearSwitchTimer();
                 });

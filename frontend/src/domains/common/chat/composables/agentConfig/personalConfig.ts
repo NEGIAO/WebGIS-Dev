@@ -17,7 +17,13 @@ import {
     readCachedPreferredAgentModel,
     useUserPreferencesStore,
 } from '@common/user/stores/useUserPreferencesStore';
-import { defaultDraft, emptyDirectConfig, readSavedModel, saveModel } from './configState';
+import {
+    defaultDraft,
+    emptyCommittedProxyOverrides,
+    emptyDirectConfig,
+    readSavedModel,
+    saveModel,
+} from './configState';
 
 export interface PersonalConfigMethodDeps {
     message: any;
@@ -139,11 +145,11 @@ export function createPersonalConfigMethods(
                 // 兜底并写入 localStorage，下次打开面板会被当作"已保存选择"恢复为实际请求模型——
                 // 即"仅点开设置、未点保存，模型就被悄悄改成列表第一项"的根因。
                 if (!config.isDirectMode && !String(config.userConfigDraft.model || '').trim()) {
-                    // 账号偏好模型（用户中心-偏好设置）
+                    // 账号偏好模型（用户中心-偏好设置）——草稿仅用于本次会话展示/请求，
+                    // 不写 localStorage/后端偏好（Doc-First 场景：仅加载模型列表不等于保存选择）
                     const prefModel = readCachedPreferredAgentModel();
                     if (prefModel && models.some((m: any) => m.id === prefModel)) {
                         config.userConfigDraft.model = prefModel;
-                        saveModel(prefModel, false, false);
                         config.isLoadingModels = false;
                         return;
                     }
@@ -162,13 +168,8 @@ export function createPersonalConfigMethods(
                             const chatModels = models.filter((m: any) => m?.chat_compatible !== false);
                             if (chatModels.length > 0) {
                                 config.userConfigDraft.model = String(chatModels[0]?.id || '');
-                                if (config.userConfigDraft.model) {
-                                    apiAgentSaveModelPreference(config.userConfigDraft.model).catch(() => {});
-                                }
+                                // 仅内存兜底：点开设置/加载模型不得悄悄改写已保存偏好
                             }
-                        }
-                        if (config.userConfigDraft.model) {
-                            saveModel(config.userConfigDraft.model, false, false);
                         }
                     }
                 }
@@ -233,13 +234,24 @@ export function createPersonalConfigMethods(
                     config.userConfigDraft.extra_body = extraBodyValue;
                 }
 
+                // 数值输入框清空（''）时回退默认值，而不是被 Number('') 静默变成 0；
+                // 合法显式 0（temperature/top_p）仍保留。
+                const toFiniteNumber = (raw: unknown): number | null => {
+                    if (raw === '' || raw === null || raw === undefined) return null;
+                    const n = Number(raw);
+                    return Number.isFinite(n) ? n : null;
+                };
+                const timeoutRaw = toFiniteNumber(config.userConfigDraft.timeout_seconds);
+                const maxTokensRaw = toFiniteNumber(config.userConfigDraft.max_tokens);
+                const temperatureRaw = toFiniteNumber(config.userConfigDraft.temperature);
+                const topPRaw = toFiniteNumber(config.userConfigDraft.top_p);
                 const backendPayload: any = {
                     model: String(config.userConfigDraft.model || '').trim(),
                     system_prompt: String(config.userConfigDraft.system_prompt || '').trim(),
-                    timeout_seconds: Number(config.userConfigDraft.timeout_seconds || 45),
-                    max_tokens: Number(config.userConfigDraft.max_tokens || 65536),
-                    temperature: Number(config.userConfigDraft.temperature ?? 1),
-                    top_p: Number(config.userConfigDraft.top_p ?? 0.95),
+                    timeout_seconds: timeoutRaw !== null && timeoutRaw > 0 ? timeoutRaw : 45,
+                    max_tokens: maxTokensRaw !== null && maxTokensRaw > 0 ? maxTokensRaw : 65536,
+                    temperature: temperatureRaw ?? 1,
+                    top_p: topPRaw ?? 0.95,
                     extra_body: config.userConfigDraft.extra_body,
                 };
 
@@ -248,6 +260,43 @@ export function createPersonalConfigMethods(
                     // 从而触发 override_base_url/override_api_key 成对校验失败。
                     backendPayload.api_key = personalApiKey;
                     backendPayload.base_url = draftBaseUrl;
+                } else {
+                    // V3.7.26：显式请求清除后端已存的个人 Key。此前保存只提交模型/参数，
+                    // 后端 _upsert 在缺 api_key 字段时保留旧值 + runtime 个人 Key 优先，
+                    // 导致用户清空输入框后请求仍用旧 Key 持续失败。与「清除个人 Key」按钮同口径。
+                    backendPayload.clear_personal_key = true;
+                }
+
+                // 先落库再切换本地状态：后端拒绝（无效 Key/base_url、403、离线）时
+                // 必须抛出到外层 catch 提示失败，绝不能先乐观切换模式并提示成功。
+                const savedResponse = await apiAgentUpdateUserConfig(backendPayload);
+
+                // draft-then-commit：后端确认保存成功后，用**后端归一化后的已存值**重建
+                // 代理通道 override 快照（保存失败时本行不会执行，草稿改动不会污染快照）。
+                // 关键：只带「后端 personal 行实际非空的字段」——backendPayload 对未改动的
+                // 数值字段填的是前端默认值（45/65536/1/0.95），若照抄会让从未设置过的用户
+                // 每次请求都用前端硬编码默认覆盖后端/管理员 runtime；用 saved.provider_overrides
+                // 的 null/空语义还原「该项是否有已保存值」。个人 Key 不写快照（该通道走
+                // directConfig），base_url 无成对 Key 时后端护栏本就拒绝，快照一律不携带。
+                const savedOverrides = (savedResponse as any)?.data?.saved?.provider_overrides
+                    || (savedResponse as any)?.saved?.provider_overrides
+                    || {};
+                const committedSnapshot: Record<string, any> = { ...emptyCommittedProxyOverrides() };
+                const savedModel = String(savedOverrides.model || '').trim();
+                if (savedModel) committedSnapshot.model = savedModel;
+                if (savedOverrides.timeout_seconds !== null && savedOverrides.timeout_seconds !== undefined)
+                    committedSnapshot.timeout_seconds = Number(savedOverrides.timeout_seconds);
+                if (savedOverrides.max_tokens !== null && savedOverrides.max_tokens !== undefined)
+                    committedSnapshot.max_tokens = Number(savedOverrides.max_tokens);
+                if (savedOverrides.temperature !== null && savedOverrides.temperature !== undefined)
+                    committedSnapshot.temperature = Number(savedOverrides.temperature);
+                if (savedOverrides.top_p !== null && savedOverrides.top_p !== undefined)
+                    committedSnapshot.top_p = Number(savedOverrides.top_p);
+                if (savedOverrides.extra_body !== null && savedOverrides.extra_body !== undefined)
+                    committedSnapshot.extra_body = savedOverrides.extra_body;
+                config.committedProxyOverrides = committedSnapshot;
+
+                if (personalApiKey) {
                     config.isDefaultAIMode = false;
                     config.isPersonalMode = true;
                     config.directConfig = { api_key: personalApiKey, ...backendPayload };
@@ -261,16 +310,6 @@ export function createPersonalConfigMethods(
                     // 未填 Key：仅修改模型/参数，仍保持当前路由模式（后端代理），不算个人 Key
                     config.isPersonalMode = false;
                     config.directConfig = emptyDirectConfig();
-                    // V3.7.26：显式请求清除后端已存的个人 Key。此前保存只提交模型/参数，
-                    // 后端 _upsert 在缺 api_key 字段时保留旧值 + runtime 个人 Key 优先，
-                    // 导致用户清空输入框后请求仍用旧 Key 持续失败。与「清除个人 Key」按钮同口径。
-                    backendPayload.clear_personal_key = true;
-                }
-
-                try {
-                    await apiAgentUpdateUserConfig(backendPayload);
-                } catch (backendError: unknown) {
-                    console.warn('[ChatConfig] 后端配置保存失败（直连模式不受影响）:', (backendError as { message?: string })?.message || String(backendError));
                 }
 
                 // 仅后端代理模式（非个人 Key）将模型写入全局账号偏好；
@@ -362,6 +401,9 @@ export function createPersonalConfigMethods(
 
                 try {
                     await apiAgentUpdateUserConfig({ reset_provider_overrides: true });
+                    // 后端已把个人覆盖清空：已提交快照同步清空，代理请求回到管理员默认值。
+                    // 提交失败则保留旧快照——它与后端仍存的配置一致，清了反而失真。
+                    config.committedProxyOverrides = emptyCommittedProxyOverrides();
                 } catch {
                     // ignore
                 }

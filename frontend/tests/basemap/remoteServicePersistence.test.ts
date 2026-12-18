@@ -57,6 +57,30 @@ describe('custom remote-service persistence', () => {
         expect(restoredModule.hasRenderableRemoteServiceContent(restored[0])).toBe(true);
     });
 
+    it('preserves the hidden state when an existing service is re-registered without explicit visible', async () => {
+        const module = await import('../../src/domains/common/basemap/remoteServices');
+        const payload = {
+            kind: 'xyz',
+            url: 'https://tiles.example/{z}/{x}/{y}.png',
+            endpoint: 'https://tiles.example/{z}/{x}/{y}.png',
+            title: 'Custom XYZ',
+            selectedLayerId: '',
+            layerLabel: '',
+            layersParam: '',
+            queryable: false,
+        };
+        const id = module.registerRemoteService(payload);
+        module.setRemoteServiceVisible(id, false);
+        expect(module.getRemoteService(id)?.visible).toBe(false);
+
+        const reRegisteredId = module.registerRemoteService(payload);
+        expect(reRegisteredId).toBe(id);
+        expect(module.getRemoteService(id)?.visible).toBe(false);
+
+        const shownId = module.registerRemoteService({ ...payload, visible: true });
+        expect(module.getRemoteService(shownId)?.visible).toBe(true);
+    });
+
     it('removes the persisted source when its TOC entry is removed', async () => {
         const module = await import('../../src/domains/common/basemap/remoteServices');
         const id = module.registerRemoteService({

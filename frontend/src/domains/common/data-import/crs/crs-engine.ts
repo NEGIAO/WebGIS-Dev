@@ -71,8 +71,11 @@ function detectFromPrj(prjText = ''): string {
             .filter((value) => Number.isFinite(value));
 
         if (allAuthorityCodes.length) {
-            // For projected WKT, prefer projected codes
-            const projectedCode = allAuthorityCodes[0]; // Usually the first one is the projected code
+            // For projected WKT, prefer the outer PROJCS-level EPSG code.
+            // 标准 GDAL/QGIS WKT 的 AUTHORITY 顺序：SPHEROID → PRIMEM → DATUM →
+            // PROJECTION/UNIT → PROJCS 自身，因此投影码是【最后一个】EPSG AUTHORITY；
+            // 取第一个会拿到椭球/基准码（如 1024/4490），投影注册必然失败。
+            const projectedCode = allAuthorityCodes[allAuthorityCodes.length - 1];
             if (Number.isFinite(projectedCode)) {
                 return `EPSG:${projectedCode}`;
             }

@@ -1157,12 +1157,13 @@ async def _record_agent_call_safe(
     status_code: int,
     elapsed_ms: float,
     request_params: Optional[str] = None,
+    endpoint: str = "/api/agent/chat/completions",
 ) -> None:
     try:
         await record_api_call(
             username=username,
             role=role,
-            endpoint="/api/agent/chat/completions",
+            endpoint=endpoint,
             status_code=int(status_code),
             response_time_ms=float(max(0.0, elapsed_ms)),
             request_params=request_params,
@@ -1635,7 +1636,11 @@ async def _stream_upstream_chat_events(
                                 }
                             if stream_broke and not committed and not emitted_any:
                                 continue  # 未产出任何内容：换端点/候选重试
-                            if committed or tool_acc or stream_done or emitted_any:
+                            # stream_done（干净的 [DONE]）不计入锁定条件：零输出的干净收尾
+                            # 正是文档承诺的「零输出：换候选重试」场景（如内容过滤 / 中转网关
+                            # 对耗尽 Key 返回空流）；committed/tool_acc/emitted_any 已覆盖
+                            # 一切「轮换会重复用户可见输出」的情况。done 仅保留在诊断元数据中。
+                            if committed or tool_acc or emitted_any:
                                 stream_locked = True
                                 break  # 已锁定候选（或已流出思考字节），不再轮换
                             # 零输出：换候选重试

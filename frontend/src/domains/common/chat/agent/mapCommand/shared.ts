@@ -83,6 +83,10 @@ export interface CesiumRuntime {
 }
 
 export function parseFiniteNumber(value: unknown): number | null {
+    // 与 url-state/urlQueryReader 同口径：Number(null) / Number('') === 0，
+    // 若不拦截，Agent 传入的 null / 空串坐标会被静默当成 0（飞到 0,0 或生成错误 bbox）。
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'string' && value.trim() === '') return null;
     const numberValue = Number(value);
     return Number.isFinite(numberValue) ? numberValue : null;
 }

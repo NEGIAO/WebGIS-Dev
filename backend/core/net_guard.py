@@ -95,11 +95,16 @@ def coerce_ip_literal(hostname: str) -> Optional[Any]:
 
 
 def is_private_ip(ip: Any) -> bool:
-    """IP 是否属于「后端不得代为访问」的段（私网/回环/链路本地/保留/组播/未指定）。"""
+    """IP 是否属于「后端不得代为访问」的段（私网/回环/链路本地/保留/组播/未指定/非全局）。
+
+    注：`not ip.is_global` 额外覆盖 100.64.0.0/10（CGNAT/共享地址空间）等
+    `is_private` 为 False 但不可路由到公网的地址，防止 SSRF 经由运营商级 NAT 段。
+    """
     if ip is None:
         return False
     return bool(
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_reserved
@@ -156,14 +161,15 @@ def resolve_host_has_private_ip(hostname: str, *, timeout: float = 1.0) -> Tuple
     if cached and cached[0] > now:
         return cached[1], "缓存结果"
 
-    previous_timeout = socket.getdefaulttimeout()
+    # 注：不在 worker 线程中调用进程全局的 socket.setdefaulttimeout()（它本身不影响
+    # getaddrinfo，且并发线程交叉恢复会永久污染全局 socket 默认超时）。
     try:
-        socket.setdefaulttimeout(timeout)
         infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
     except Exception as exc:  # DNS 失败/超时：fail-closed（不缓存，下次重试）
         return True, f"解析失败：{exc!r}"
-    finally:
-        socket.setdefaulttimeout(previous_timeout)
+
+    if not infos:
+        return True, "解析结果为空"
 
     unsafe = False
     for info in infos:

@@ -90,6 +90,9 @@ export function createCesiumDrawMeasureFeature({
 }: CesiumDrawMeasureDeps) {
     /** 进行中的交互态 */
     let active: any = null;
+    /** 交互期间暂存的 Cesium 默认双击回调（结束/取消后必须恢复，否则默认双击缩放永久失效） */
+    let savedDefaultDoubleClick: { handler: any; action: any } | null = null;
+    let escapeListener: ((e: KeyboardEvent) => void) | null = null;
 
     const styleParams: DrawStyleParams = { ...DEFAULT_STYLE };
     const measureOptions: MeasureOptions = { ...DEFAULT_MEASURE_OPTIONS };
@@ -137,6 +140,10 @@ export function createCesiumDrawMeasureFeature({
 
     /** 摘除预览实体与事件处理器（不含成品） */
     function teardown() {
+        if (escapeListener && typeof window !== 'undefined') {
+            window.removeEventListener('keydown', escapeListener);
+            escapeListener = null;
+        }
         if (active?.handler) {
             try {
                 active.handler.destroy();
@@ -163,6 +170,7 @@ export function createCesiumDrawMeasureFeature({
             }
         }
         active = null;
+        restoreDefaultDoubleClick();
         emitState();
     }
 
@@ -192,14 +200,42 @@ export function createCesiumDrawMeasureFeature({
 
     // ────────────────────────── 预览 ──────────────────────────
 
-    /** 关闭默认双击追踪（否则双击会拉近相机 / 追踪实体） */
+    /** 关闭默认双击追踪（否则双击会拉近相机 / 追踪实体），并暂存原回调以便交互结束后恢复 */
     function disableDefaultDoubleClick() {
         try {
-            getViewer().cesiumWidget.screenSpaceEventHandler.removeInputAction(
-                getC().ScreenSpaceEventType.LEFT_DOUBLE_CLICK,
-            );
+            const C = getC();
+            const widgetHandler = getViewer().cesiumWidget.screenSpaceEventHandler;
+            if (!C || !widgetHandler) return;
+            const eventType = C.ScreenSpaceEventType.LEFT_DOUBLE_CLICK;
+            const existing =
+                typeof widgetHandler.getInputAction === 'function'
+                    ? widgetHandler.getInputAction(eventType)
+                    : undefined;
+            if (existing && !savedDefaultDoubleClick) {
+                savedDefaultDoubleClick = { handler: widgetHandler, action: existing };
+            }
+            widgetHandler.removeInputAction(eventType);
         } catch {
             /* viewer 未就绪时忽略 */
+        }
+    }
+
+    /** 恢复交互前被移除的 Cesium 默认双击回调（幂等；viewer 重建/销毁时静默跳过） */
+    function restoreDefaultDoubleClick() {
+        const saved = savedDefaultDoubleClick;
+        savedDefaultDoubleClick = null;
+        if (!saved) return;
+        try {
+            const C = getC();
+            const eventType = C?.ScreenSpaceEventType?.LEFT_DOUBLE_CLICK;
+            if (!eventType) return;
+            // 若交互期间已有其它逻辑重新注册了双击回调，不覆盖
+            if (typeof saved.handler.getInputAction === 'function' && saved.handler.getInputAction(eventType)) {
+                return;
+            }
+            saved.handler.setInputAction(saved.action, eventType);
+        } catch {
+            /* viewer 可能已销毁 */
         }
     }
 
@@ -506,6 +542,12 @@ export function createCesiumDrawMeasureFeature({
 
         buildPreview();
         bindEvents();
+        if (typeof window !== 'undefined' && !escapeListener) {
+            escapeListener = (event: KeyboardEvent) => {
+                if (event.key === 'Escape') cancelActive();
+            };
+            window.addEventListener('keydown', escapeListener);
+        }
         emitState();
         return true;
     }

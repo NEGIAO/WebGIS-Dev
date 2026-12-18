@@ -72,10 +72,11 @@ WebGIS_Dev/
 │   ├── Guide/                         # 指南、约定、门禁说明
 │   ├── Demo/                          # 演示页与样例数据（⚠️ 非文档）
 │   ├── TODO/                          # 方案与待办（⚠️ 入口见其 README.md）
-│   ├── Example_prompt.md              # 任务启动提示词模板
-│   ├── Force_command.md               # Agent 强制执行规范
+│   ├── Example_prompt.md              # 任务启动提示词模板（目标/交付/验收四类模板）
+│   ├── Force_command.md               # Agent 执行规范（执行原则/硬边界/验收门禁/红线/机器人 PR）
 │   └── README_EN.md                   # 英文版 README
 │
+├── AGENTS.md                          # 仓库级 Agent 自动加载指令（默认持续执行/自主纠错/验证）
 ├── LocalDev.bat                       # Windows 一键启动脚本（容器化全栈：web+api 双服务）
 ├── Write-Color.ps1                    # LocalDev.bat 彩色输出辅助脚本
 ├── .gitignore
@@ -98,7 +99,10 @@ Docs/
 │   ├── 26-09/                         # 2026-09（瓦片代理 VPS 迁移、在线 presence 身份修复）
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
-│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md；2026-12-17-legacy-issue-cleanup.md）
+│   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md；2026-12-17-legacy-issue-cleanup.md；2026-12-18-bug-and-legacy-audit-fixes.md）
+│       ├── 2026-12-18/                # Bug 与历史遗留问题审计及集中修复：后端配置/配额/节流/鉴权/SSRF + 前端手势锁/Agent draft-then-commit/401 会话/OL-Cesium 生命周期 + 八代理并行审查
+│       │   ├── 2026-12-18-bug-and-legacy-audit-fixes.md # 审计修复日志：第一批 13 项 + 第二批 11 项 + 第三批 13 项 + 第四批主题 A–F（401/SSRF/guest/spatial/OL/Cesium）+ 7 项决策台账
+│       │   └── 2026-12-18-v3741-staged-review-and-consolidation.md # 并行 V3.7.41 暂存区 Code Review 与版本归并日志（另一任务产出）
 │       ├── 2026-12-17/                # 历史遗留问题清理 + Turnstile 注册链路修复与在线僵尸用户检测 + HF 版本号/发码内嵌门禁 + 僵尸验证成功率修复；V3.7.40 归并：本地 Docker AI 宿主网关联调 + 移动端整页缩放锁 + 三维模块加载进度与人物漫游修复 + 地名搜索自动折叠与高德默认/UI 重构 + 暂存区审查归并
 │       │   ├── 2026-12-17-legacy-issue-cleanup.md # 遗留清理：cloudRenderBudget 断言恢复、forceDataSourceClampToGround 删除、isTerrainEnabled 收敛、README/CHANGELOG/TODO 链接修复
 │       │   ├── 2026-12-17-turnstile-registration-and-zombie-presence.md # Turnstile 模态/发码校验/注册实时校验 + 5min 空闲挑战、30s 超时回收 token、多标签安全
@@ -202,18 +206,19 @@ Docs/
 │   ├── portrayal-manual-test.md       # 双引擎人工验收矩阵、固定数据、第三方 KML 与真机步骤
 │   ├── configuration.md               # 三层配置指南
 │   ├── oauth-deployment.md            # Google/GitHub/HF OAuth 部署与排错
-│   ├── bot-pr-playbook.md             # 依赖机器人 PR 操作手册（§12 的命令层补充）
+│   ├── bot-pr-playbook.md             # 依赖机器人 PR 操作手册（Force_command §6 的命令层补充）
 │   ├── ESRI_Wayback_Layers_List.md    # ESRI Wayback 196 个历史影像快照清单
 │   ├── compass-types-note.md          # compass/svg/types 类型说明
 │   ├── vue-component-template.md      # Vue 组件视图层（.vue）与实例层（.ts）物理分离标准模板与检查清单
 │   └── faq.md                         # 技术栈与 FAQ
 │
-├── Example_prompt.md                  # 任务启动提示词模板（Bug/功能/重构/审计四类）
-├── Force_command.md                   # Agent 强制执行规范（速览/分级/边界/SOP/SSOT/DoD/交接块/机器人 PR）
+├── Example_prompt.md                  # 任务启动提示词模板（目标/交付/验收四类模板）
+├── Force_command.md                   # Agent 执行规范（执行原则/硬边界/验收/红线/机器人 PR）
 ├── README_EN.md                       # 英文版 README（全文翻译）
 ├── Refactor.md                        # 重构记录
 └── TODO/                              # 方案与待办（入口 README.md）
     ├── README.md # 索引与状态机（唯一入口；已实现、待验收与未实施分列）
+    ├── 2026-12-18-ui-panel-url-state-plan.md # 🟡 待批准：UI 面板树状 ID 与 URL 压缩编码状态同步方案（ui 参数 + 三阶段恢复 + 统计扩展）
     ├── 2026-12-17-mobile-page-zoom-lock-plan.md # 🔵 实施中：移动端整页缩放锁定（方案 B，已归并 V3.7.40 落地代码/测试，待真机）
     ├── 2026-12-14-v3734-acceptance-test-plan.md # V3.7.34 全功能人工验收清单（A–H 八组）
     ├── 2026-12-13-basemap-panel-bidirectional-binding-plan.md # 面板底图选择与地图引擎瓦片双向绑定（已落地，待实机验收）

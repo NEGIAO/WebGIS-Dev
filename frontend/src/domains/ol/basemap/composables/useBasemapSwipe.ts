@@ -92,6 +92,8 @@ export function createBasemapSwipe({
             customUrl: effectiveCustomUrl,
         };
 
+        // createSource 支持运行时 context 覆盖（basemapResolver.createLayerConfigs），
+        // 卷帘左右自定义 URL 必须独立传入，不能再依赖创建时固化的空 customUrl。
         return layerConfig.createSource?.(layerFactoryContext) || null;
     }
 
@@ -242,6 +244,8 @@ export function createBasemapSwipe({
 
             attachSwipeToLayers(mapInstance.value, swipeBindings);
             updateSwipeMode(mode);
+            // store 与裁剪引擎共用同一位置，避免拖拽手柄显示 0.5 而裁剪仍用旧值
+            updateSwipePosition(0.5);
 
             layerStore.setSwipeConfig({
                 enabled: true,
@@ -250,6 +254,8 @@ export function createBasemapSwipe({
                 targetLayerIds: [...leftLayerIds, ...rightLayerIds],
                 leftLayerIds,
                 rightLayerIds,
+                leftBasemapId,
+                rightBasemapId,
                 leftCustomUrl: leftBasemapId === 'custom' ? String(leftCustomUrl).trim() : '',
                 rightCustomUrl: rightBasemapId === 'custom' ? String(rightCustomUrl).trim() : '',
             });
@@ -359,6 +365,9 @@ export function createBasemapSwipe({
 
             attachSwipeToLayers(mapInstance.value, swipeBindings);
             updateSwipeMode(config.mode || 'horizontal');
+            // 刷新恢复：持久化分割线位置必须同步到 useMapSwipe 的裁剪状态，
+            // 否则手柄显示 0.8 而裁剪实际按 0.5 执行
+            updateSwipePosition(config.position);
             mapInstance.value.render();
         } catch (e) {
             console.warn('[restoreSwipe] 恢复卷帘状态失败:', e);

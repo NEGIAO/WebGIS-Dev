@@ -578,6 +578,9 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
 
                     initViewer();
                     console.warn('[Cesium][boot] viewer constructed');
+                    // viewer 创建 ⇆ capabilities 代理 builder 注册一一对应：
+                    // cleanupLayers 注销后（resetCesiumViewerForRetry→boot 重试链）必须重注册
+                    layers.registerCapabilitiesProxyBuilder?.();
                     setupInteractions();
                     hideLoading();
 

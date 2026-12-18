@@ -38,6 +38,7 @@ export function createMapInteractionPickers({ mapInstance }: { mapInstance: any 
 
         if (pendingBusPickRef.value?.reject) {
             pendingBusPickRef.value.reject(new Error('上一次选点已取消'));
+            pendingBusPickRef.value = null;
         }
         if (pendingWeatherPickRef.value?.reject) {
             pendingWeatherPickRef.value.reject(new Error('公交选点已启动，天气取点已取消'));
@@ -53,6 +54,7 @@ export function createMapInteractionPickers({ mapInstance }: { mapInstance: any 
 
     /**
      * 启动逆地理编码选点
+     * 会自动取消进行中的公交选点与天气取点（三通道互斥，避免 singleclick 被先行通道抢占消费）
      * @returns {Promise} 选点结果 { lng, lat }
      */
     function startReverseGeocodePick() {
@@ -60,8 +62,13 @@ export function createMapInteractionPickers({ mapInstance }: { mapInstance: any 
             return Promise.reject(new Error('地图尚未初始化'));
         }
 
+        if (pendingBusPickRef.value?.reject) {
+            pendingBusPickRef.value.reject(new Error('逆地理编码选点已启动，公交选点已取消'));
+            pendingBusPickRef.value = null;
+        }
         if (pendingReverseGeocodePickRef.value?.reject) {
             pendingReverseGeocodePickRef.value.reject(new Error('上一次逆地理编码选点已取消'));
+            pendingReverseGeocodePickRef.value = null;
         }
         if (pendingWeatherPickRef.value?.reject) {
             pendingWeatherPickRef.value.reject(new Error('逆地理编码选点已启动，天气取点已取消'));
@@ -99,6 +106,7 @@ export function createMapInteractionPickers({ mapInstance }: { mapInstance: any 
         }
         if (pendingWeatherPickRef.value?.reject) {
             pendingWeatherPickRef.value.reject(new Error('上一次天气取点已取消'));
+            pendingWeatherPickRef.value = null;
         }
 
         return new Promise<{ lng: number; lat: number }>((resolve, reject) => {

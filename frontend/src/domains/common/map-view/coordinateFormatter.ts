@@ -22,13 +22,13 @@ export const COORDINATE_FORMATS = {
     format_1: {
         id: 'format_1',
         label: 'Decimal (E, N)',
-        description: '十进制，经度在前 (E, N)',
+        description: '十进制，经度在前；西经/南纬带负号 (E, N)',
         example: '114.302400, 34.814600',
     },
     format_2: {
         id: 'format_2',
         label: 'Decimal (N, E)',
-        description: '十进制，纬度在前 (N, E)',
+        description: '十进制，纬度在前；西经/南纬带负号 (N, E)',
         example: '34.814600, 114.302400',
     },
     format_3: {
@@ -157,12 +157,12 @@ export function formatCoordinate(lng: number, lat: number, formatId = 'format_1'
 
     switch (formatId) {
         case 'format_1': {
-            // 十进制 (E, N)
-            return `${absLng.toFixed(decimalPlaces)}, ${absLat.toFixed(decimalPlaces)}`;
+            // 十进制 (E, N)：保留符号，复制后按同一格式解析可原样还原（跨半球不跳位）
+            return `${lng.toFixed(decimalPlaces)}, ${lat.toFixed(decimalPlaces)}`;
         }
         case 'format_2': {
-            // 十进制 (N, E)
-            return `${absLat.toFixed(decimalPlaces)}, ${absLng.toFixed(decimalPlaces)}`;
+            // 十进制 (N, E)：同上，纬度在前
+            return `${lat.toFixed(decimalPlaces)}, ${lng.toFixed(decimalPlaces)}`;
         }
         case 'format_3': {
             // 十进制带方向 (E, N)
@@ -185,7 +185,8 @@ export function formatCoordinate(lng: number, lat: number, formatId = 'format_1'
             return `${latDms.degrees}°${latDms.minutes}'${latDms.seconds.toFixed(2)}"${latDir}, ${lngDms.degrees}°${lngDms.minutes}'${lngDms.seconds.toFixed(2)}"${lngDir}`;
         }
         default:
-            return `${absLng.toFixed(decimalPlaces)}, ${absLat.toFixed(decimalPlaces)}`;
+            // 未知格式退回带符号十进制，避免静默丢失半球信息
+            return `${lng.toFixed(decimalPlaces)}, ${lat.toFixed(decimalPlaces)}`;
     }
 }
 
@@ -207,50 +208,74 @@ export function formatCoordinate(lng: number, lat: number, formatId = 'format_1'
 export function parseCoordinate(input: any, formatId: string | null = null) {
     if (!input || typeof input !== 'string') return null;
 
+    // 统一出口：越界坐标（|lat|>90 或 |lng|>180）一律判为无效，不做折叠/镜像
+    const finalize = (lng: number, lat: number) => (isValidCoordinate(lng, lat) ? { lng, lat } : null);
+
     // 标准化：中文逗号替换为英文逗号
     const normalized = String(input).trim().replace(/，/g, ',');
 
-    // ========== 第一种格式：度分秒 ==========
-    // 匹配格式如：114°18'08.64"E, 34°48'52.56"N
-    const dmsPattern = /(\d+)°(\d+)'([\d.]+)"([EWNS])\s*,\s*(\d+)°(\d+)'([\d.]+)"([EWNS])/i;
-    const dmsMatch = normalized.match(dmsPattern);
-    if (dmsMatch) {
-        const [, d1, m1, s1, dir1, d2, m2, s2, dir2] = dmsMatch;
-        const value1 = dmsToDecimal(Number(d1), Number(m1), Number(s1), dir1.toUpperCase());
-        const value2 = dmsToDecimal(Number(d2), Number(m2), Number(s2), dir2.toUpperCase());
+    const commaParts = normalized.split(',');
+    if (commaParts.length === 2) {
+        const part1 = commaParts[0].trim();
+        const part2 = commaParts[1].trim();
 
-        // 判断哪个是经度，哪个是纬度
-        const isFirst1EW = ['E', 'W'].includes(dir1.toUpperCase());
-        if (isFirst1EW) {
-            return { lng: value1, lat: value2 };
-        } else {
-            return { lng: value2, lat: value1 };
+        // ========== 第一种格式：度分秒（支持后缀 114°...E 与前缀 E114°...） ==========
+        const dmsTokenRe = /^(?:([EWNS])\s*)?(\d+)°(\d+)'([\d.]+)"(?:\s*([EWNS]))?$/i;
+        const dm1 = part1.match(dmsTokenRe);
+        const dm2 = part2.match(dmsTokenRe);
+        if (dm1 && dm2) {
+            const dir1 = (dm1[1] || dm1[5] || '').toUpperCase();
+            const dir2 = (dm2[1] || dm2[5] || '').toUpperCase();
+            const hasBoth1 = Boolean(dm1[1] && dm1[5]);
+            const hasBoth2 = Boolean(dm2[1] && dm2[5]);
+            if (!dir1 || !dir2 || hasBoth1 || hasBoth2) return null;
+            const is1EW = dir1 === 'E' || dir1 === 'W';
+            const is2EW = dir2 === 'E' || dir2 === 'W';
+            if (is1EW === is2EW) return null;
+            const value1 = dmsToDecimal(Number(dm1[2]), Number(dm1[3]), Number(dm1[4]), dir1);
+            const value2 = dmsToDecimal(Number(dm2[2]), Number(dm2[3]), Number(dm2[4]), dir2);
+            return is1EW ? finalize(value1, value2) : finalize(value2, value1);
+        }
+
+        // ========== 第二种格式：十进制带方向（支持前缀 W122.4、后缀 122.4W 与单侧混合 W122.4, -33.9） ==========
+        const decDirTokenRe = /^(?:([EWNS])\s*)?([-+]?(?:\d+\.?\d*|\.\d+))(?:\s*([EWNS]))?$/i;
+        const dd1 = part1.match(decDirTokenRe);
+        const dd2 = part2.match(decDirTokenRe);
+        if (dd1 && dd2) {
+            const dir1 = (dd1[1] || dd1[3] || '').toUpperCase();
+            const dir2 = (dd2[1] || dd2[3] || '').toUpperCase();
+            if ((dd1[1] && dd1[3]) || (dd2[1] && dd2[3])) return null;
+            if (dir1 || dir2) {
+                const num1 = Number(dd1[2]);
+                const num2 = Number(dd2[2]);
+                if (!Number.isFinite(num1) || !Number.isFinite(num2)) return null;
+                // 方向字母与负号不可混用（如 W-122.4），避免双重取反歧义
+                if ((dir1 && num1 < 0) || (dir2 && num2 < 0)) return null;
+
+                const v1 = dir1 ? dmsToDecimal(num1, 0, 0, dir1) : num1;
+                const v2 = dir2 ? dmsToDecimal(num2, 0, 0, dir2) : num2;
+
+                if (dir1 && dir2) {
+                    const is1EW = dir1 === 'E' || dir1 === 'W';
+                    const is2EW = dir2 === 'E' || dir2 === 'W';
+                    if (is1EW === is2EW) return null;
+                    return is1EW ? finalize(v1, v2) : finalize(v2, v1);
+                }
+
+                // 仅一侧带方向：凭该方向判断其是经度还是纬度，另一侧保留自身正负号
+                const onlyDir = dir1 || dir2;
+                const directedIsEW = onlyDir === 'E' || onlyDir === 'W';
+                if (dir1) {
+                    return directedIsEW ? finalize(v1, v2) : finalize(v2, v1);
+                }
+                return directedIsEW ? finalize(v2, v1) : finalize(v1, v2);
+            }
         }
     }
 
-    // ========== 第二种格式：十进制带方向 ==========
-    // 匹配格式如：114.302E, 34.814N 或 34.814N, 114.302E
-    const decimalDirPattern = /([-+]?[\d.]+)([EWNS])\s*,\s*([-+]?[\d.]+)([EWNS])/i;
-    const decimalDirMatch = normalized.match(decimalDirPattern);
-    if (decimalDirMatch) {
-        const [, val1, dir1, val2, dir2] = decimalDirMatch;
-        const num1 = Number(val1);
-        const num2 = Number(val2);
-
-        if (!Number.isFinite(num1) || !Number.isFinite(num2)) return null;
-
-        const v1 = dmsToDecimal(0, 0, num1, dir1.toUpperCase());
-        const v2 = dmsToDecimal(0, 0, num2, dir2.toUpperCase());
-
-        // 判断哪个是经度，哪个是纬度（基于方向）
-        const isFirst1EW = ['E', 'W'].includes(dir1.toUpperCase());
-        if (isFirst1EW) {
-            // 第一个是经度
-            return { lng: v1, lat: v2 };
-        } else {
-            // 第一个是纬度
-            return { lng: v2, lat: v1 };
-        }
+    // 含方向字母但未通过上方定向解析时直接判无效，绝不落入纯十进制正则而丢掉方向字母
+    if (/[EWNS]/i.test(normalized)) {
+        return null;
     }
 
     // ========== 第三种格式：纯十进制 ==========
@@ -272,7 +297,7 @@ export function parseCoordinate(input: any, formatId: string | null = null) {
         const isValid2EW = Math.abs(num2) <= 180;
         const isValid2NS = Math.abs(num2) <= 90;
 
-        // ===== 优先级 1：如果指定了格式，完全信任格式指示，不进行自动判断 =====
+        // ===== 优先级 1：指定了格式时按格式顺序判断，不做自动推断 =====
         if (formatId) {
             const isLatFirst = ['format_2', 'format_4', 'format_6'].includes(formatId);
 
@@ -290,10 +315,9 @@ export function parseCoordinate(input: any, formatId: string | null = null) {
                 }
             }
 
-            // 如果格式指示的范围检查失败，仍然尝试按格式返回
-            // 这样可以处理 51.901927 > 90 但被指定为纬度第二项的情况
-            // 原则：信任用户的格式选择
-            return isLatFirst ? { lng: num2, lat: num1 } : { lng: num1, lat: num2 };
+            // 范围检查失败即视为无效输入，不再「信任格式」放行越界值
+            // （越界值曾被 normalizeCoordinate 静默镜像成另一个地点）
+            return null;
         }
 
         // ===== 优先级 2：没有格式指示时，进行自动判断 =====
@@ -336,28 +360,13 @@ export function isValidCoordinate(lng: number, lat: number) {
 }
 
 /**
- * 规范化坐标到合法范围
+ * 校验坐标是否在合法范围内
+ * 越界（|lng|>180 或 |lat|>90）返回 null —— 不再镜像纬度或回绕经度静默折叠到另一位置。
  * @param {number} lng - 经度
  * @param {number} lat - 纬度
- * @returns {Object} { lng, lat } 规范化后的坐标
+ * @returns {Object|null} { lng, lat } 或 null（越界 / 非有限数）
  */
 export function normalizeCoordinate(lng: number, lat: number) {
-    // 纬度限制在 -90 到 90
-    let normalizedLat = lat;
-    if (normalizedLat > 90) {
-        normalizedLat = 180 - normalizedLat;
-    } else if (normalizedLat < -90) {
-        normalizedLat = -180 - normalizedLat;
-    }
-
-    // 经度限制在 -180 到 180（通过循环移位）
-    let normalizedLng = lng;
-    while (normalizedLng > 180) {
-        normalizedLng -= 360;
-    }
-    while (normalizedLng < -180) {
-        normalizedLng += 360;
-    }
-
-    return { lng: normalizedLng, lat: normalizedLat };
+    if (!isValidCoordinate(lng, lat)) return null;
+    return { lng, lat };
 }

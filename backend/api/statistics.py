@@ -1656,6 +1656,7 @@ async def get_center_statistics(
         asyncio.to_thread(_list_recent_messages_sync, 30),
         asyncio.to_thread(_get_active_announcement_sync, username),
     )
+    merged_realtime = await asyncio.to_thread(_merge_online_tracker, realtime, include_userlist=False)
 
     return {
         "status": "success",
@@ -1663,7 +1664,7 @@ async def get_center_statistics(
         "quota": quota,
         "self_stats": self_stats,
         # V3.7.28 隐私：用户中心是任意访客可达路由，不返回在线用户名名单。
-        "realtime": _merge_online_tracker(realtime, include_userlist=False),
+        "realtime": merged_realtime,
         "admin_contact": admin_contact,
         "messages": messages,
         "announcement": announcement,
@@ -1680,9 +1681,10 @@ async def get_realtime_statistics(
     `realtime_online_userlist`；在线名单只保留在管理员调试端点。
     """
     realtime = await asyncio.to_thread(_get_realtime_global_stats_sync)
+    merged_realtime = await asyncio.to_thread(_merge_online_tracker, realtime, include_userlist=False)
     return {
         "status": "success",
-        "data": _merge_online_tracker(realtime, include_userlist=False),
+        "data": merged_realtime,
     }
 
 

@@ -54,6 +54,13 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
     const tocStore = useTOCStore();
     const layerStore = useLayerStore();
     const isSwipeEnabled = computed(() => !!layerStore.swipeConfig.enabled);
+    const swipePreferences = computed(() => ({
+        leftBasemap: layerStore.swipeConfig.leftBasemapId || '',
+        rightBasemap: layerStore.swipeConfig.rightBasemapId || '',
+        leftCustomUrl: layerStore.swipeConfig.leftCustomUrl || '',
+        rightCustomUrl: layerStore.swipeConfig.rightCustomUrl || '',
+        mode: layerStore.swipeConfig.mode || 'horizontal',
+    }));
 
     const mapCoreLoadingSettled = ref(false);
     const visitLogScheduled = ref(false);
@@ -486,6 +493,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleSpatialAnalysis,
         handleControlsDistrictSelect,
         isSwipeEnabled,
+        swipePreferences,
         handleEnableBasemapSwipe,
         handleDisableBasemapSwipe,
         handleUploadData,

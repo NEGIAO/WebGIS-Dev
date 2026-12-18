@@ -267,7 +267,8 @@ class GuestIdentityPurgeTests(_TempAuthDbMixin):
         # 新鲜行用当前时间写法（_iso 同构格式）
         from api.auth.db import _iso, _utc_now
         self._insert("guest_fresh", _iso(_utc_now()))
-        deleted = _purge_stale_guest_identities_sync(90)
+        # 保留期与 catalog 默认对齐（7 天，catalog 为权威）
+        deleted = _purge_stale_guest_identities_sync(7)
         self.assertGreaterEqual(deleted, 2)
         conn = sqlite3.connect(str(self.db_path))
         remaining = {r[0] for r in conn.execute("SELECT guest_uid FROM guest_identity_records").fetchall()}
@@ -307,13 +308,20 @@ class GuestTokenRevocationTests(unittest.TestCase):
         with mock.patch("api.auth.db.get_auth_db_connection", return_value=_MemoryDbContext(conn)):
             with mock.patch("api.auth.guest_token.get_str", return_value="secret"):
                 token = sign_guest_token("guest_revoked_01", ttl_hours=2)
-                register_guest_session(token, "guest_revoked_01")
+                self.assertTrue(register_guest_session(token, "guest_revoked_01"))
                 self.assertEqual(verify_guest_token_active(token), "guest_revoked_01")
                 # 管理员在 sessions 表删行（或删除游客记录联动删除）后应立即失效
                 revoke_guest_uid("guest_revoked_01", "admin-delete-sessions")
                 self.assertIsNone(verify_guest_token_active(token))
                 self.assertEqual(peek_guest_token_uid(token), "guest_revoked_01")
         conn.close()
+
+    def test_register_guest_session_reports_persistence_failure(self):
+        """sessions 行写入失败时返回 False，调用方据此不签发不可用 token。"""
+        with mock.patch("api.auth.db.get_auth_db_connection", side_effect=RuntimeError("db down")):
+            self.assertFalse(register_guest_session("token-x", "guest_fail_01"))
+        self.assertFalse(register_guest_session("", "guest_fail_01"))
+        self.assertFalse(register_guest_session("token-x", ""))
 
     def test_revoked_guest_token_raises_session_expired(self):
         import asyncio

@@ -360,7 +360,10 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                 isFirstPerson.value = firstPerson;
             };
 
-            // 监听飞行状态变化
+            // 监听飞行状态变化（F 键 toggleFly 走 setFlying 回调；落地仍由 ground 回调兜底）
+            player.onFlyChange = (flying: boolean) => {
+                isFlying.value = flying;
+            };
             player.onGroundChange = () => {
                 isFlying.value = player.getIsFlying();
             };

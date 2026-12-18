@@ -221,6 +221,9 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         handle.entities.forEach(removeEntitySafe);
         // 快照与句柄同生命周期：不清理会让同一 id 重建后沿用旧快照（颜色基线错位）
         routeOpacitySnapshots.delete(String(handle.id));
+        // 路线档案随句柄一起销档：重绘会生成新 id 并重新 registerDrawing，
+        // 不清理旧档案会在 TOC 里残留幽灵路线条目（reset/removeHandle 场景幂等无害）
+        try { cesiumLayersStore.purgeRecord(String(handle.id)); } catch { /* store 未就绪时忽略 */ }
         routeHandles.delete(mode);
     }
 

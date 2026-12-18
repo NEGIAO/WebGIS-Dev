@@ -12,7 +12,7 @@
 | 状态 | 含义 | 处置 |
 |---|---|---|
 | 🟢 **活跃** | 正在推进的滚动项 | 留在本目录 |
-| 🟡 **待批准** | 方案完成，等用户批准（L3 禁止未批施工） | 留在本目录 |
+| 🟡 **待批准** | 方案完成，等用户批准（仅出方案模式，确认后再实施） | 留在本目录 |
 | 🔵 **实施中** | 部分已落地，剩余项待做 | 留在本目录，须注明已完成阶段 |
 | ⏸ **搁置** | 主动暂停，须写明理由与重启条件 | 留在本目录 |
 | ✅ **已完成** | 全部落地 | **迁 `archive/`** |
@@ -32,13 +32,14 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
+| [`2026-12-18-ui-panel-url-state-plan.md`](2026-12-18-ui-panel-url-state-plan.md) | 🟡 待批准 | **UI 面板树状 ID 与 URL 压缩编码状态同步**（`ui` 参数 · 互斥组 · 三阶段懒恢复） | 方案已成文（L3 架构级）；待用户批准后分三期实施，当前不改代码 |
 | [`2026-12-17-mobile-page-zoom-lock-plan.md`](2026-12-17-mobile-page-zoom-lock-plan.md) | 🔵 实施中 | 移动端整页缩放锁定（方案 B：viewport + 触屏手势锁 + iOS gesture，保留地图双指） | 用户已批准；代码/单测/门禁已落地并归并 V3.7.40，iOS 微信/浏览器真机验证待做 |
 | [`2026-12-14-large-data-import-pipeline-plan.md`](2026-12-14-large-data-import-pipeline-plan.md) | 🔵 实施中 | **大数据导入进度与性能治理** | 统一进度/取消/有界调度、JSON Worker、OL 分块/栅格采样、Cesium GLB 与影像预算、轻量样例和居中遮罩已实施；仅代码验证，最终界面/触屏与真实数据矩阵待验收 |
 | [`2026-12-14-unified-data-import-pipeline-plan.md`](2026-12-14-unified-data-import-pipeline-plan.md) | 🔵 实施中 | **外部数据导入统一生命周期** | 用户已全量授权；P0–P4 代码、双引擎/远程服务/失败反馈/资源补偿/门禁已落地，待真实 WebGL、大文件与触屏验收 |
 | [`2026-12-14-cesium-performance-grounding-rendering-unification-plan.md`](2026-12-14-cesium-performance-grounding-rendering-unification-plan.md) | 🔵 实施中 | **Cesium 性能、贴地与渲染历史债务统一调研** | 本轮贴地可逆/0m、分批代次、相机标签导航刷新/监听、预算参数与文档已交付；最后补丁依用户指示未重测，交并行 Agent debug。P0 完整性能基线、P2 按需模式开启、P3 设备调优及 P4 真实数据/设备验收仍待续 |
 | [`2026-12-14-v3734-acceptance-test-plan.md`](2026-12-14-v3734-acceptance-test-plan.md) | 🟢 活跃 | **V3.7.34 全功能人工验收清单**（A–H 八组） | 方案已成文；A 组与 B1/C5/C10/D2/D5/F1–F3 为关键回归，G 组须真机，结果待执行回填 |
 | [`2026-12-13-unified-symbolization-labeling-plan.md`](2026-12-13-unified-symbolization-labeling-plan.md) | 🔵 实施中 | **OL/Cesium 统一符号化与标注系统** | 用户已全量授权；P0–P4 主线代码、双引擎协议/编辑/持久化与 Agent 已落地，待视觉/GPU/真机验收；默认模板由独立任务维护，P5保留专项边界 |
-| `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3），所有顺带发现的登记处 | 历史复选框包含已落地未勾选、观察项与重复登记，不能把复选框数量当作有效独立任务；本轮核实见集中收口方案 |
+| `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3）+ **2026-12-18 配置口径与行为决策台账**（7 项待拍板） | 历史复选框包含已落地未勾选、观察项与重复登记，不能把复选框数量当作有效独立任务；本轮核实见集中收口方案 |
 | [`proxy-ssrf-hardening-plan.md`](proxy-ssrf-hardening-plan.md) | ✅ 已完成 | SSRF 防护历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
 | [`2026-11-28-ogc-standard-map-services-alignment-plan.md`](2026-11-28-ogc-standard-map-services-alignment-plan.md) | ✅ 已完成 | OGC 标准服务对齐历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
 | [`2026-11-28-remove-legacy-basemap-category-group-plan.md`](2026-11-28-remove-legacy-basemap-category-group-plan.md) | ✅ 已完成 | 旧底图分类移除历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
@@ -118,7 +119,7 @@
 | `<topic>-plan.md` / `plan-<topic>.md` | 专题计划（存量） | `route-fly-module-plan.md` |
 | `<topic>.md` | 无后缀（存量） | `backend-reorg-plan.md` 以外者 |
 
-> **为何不统一改名**：这些文件被 `CHANGELOG.md`、`project-structure.md`、各期维护日志引用 40+ 处；改名会让历史引用全部失效，而历史日志按 `Force_command.md` §6 不可改写。**用索引解决「找不到」，不用改名解决「不整齐」。**
+> **为何不统一改名**：这些文件被 `CHANGELOG.md`、`project-structure.md`、各期维护日志引用 40+ 处；改名会让历史引用全部失效，而历史日志按 `Force_command.md` 归档约定不可改写。**用索引解决「找不到」，不用改名解决「不整齐」。**
 
 ---
 
@@ -126,8 +127,8 @@
 
 1. **新增方案**：建文件 → 头部写 `> 状态：` → 在本索引第二节加一行。
 2. **方案完成**：改状态为 ✅ → 正文迁 `archive/` → 索引移到第三节并补「核验依据」。若有历史日志引用，原路径可保留仅含归档链接的转向页；转向页不计活跃方案。
-3. **方案废弃**：状态改 ⏸ 或直接迁 `archive/` 并注明理由，**不删除**（`Force_command.md` §2.4）。
-4. **每次 L2/L3 收尾**：若本次触碰了某个方案，同步更新其状态与本表。
+3. **方案废弃**：状态改 ⏸ 或直接迁 `archive/` 并注明理由，**不删除**历史记录。
+4. **收尾更新**：若本次触碰了某个方案，同步更新其状态与本表。
 
 ---
 

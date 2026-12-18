@@ -148,6 +148,48 @@ function splitCsvLine(line: string): string[] {
     return cells;
 }
 
+/**
+ * 功能：引号感知的 CSV 记录切分——跨物理行拼接被引号包裹的换行。
+ * 参数：source —— 完整 CSV 文本（已去 BOM）。
+ * 返回：逻辑记录行数组（每条记录的引号内换行已还原为 \n）。
+ * 说明：RFC4180 允许字段含引号内换行；此前按 /\r?\n/ 先切物理行会把这类
+ *   记录截断成多条残缺行，列位错乱、要素丢失。
+ */
+function splitCsvRecords(source: string): string[] {
+    const records: string[] = [];
+    let current = '';
+    let quoted = false;
+    for (let i = 0; i < source.length; i += 1) {
+        const ch = source[i];
+        if (quoted) {
+            current += ch;
+            if (ch === '"') {
+                if (source[i + 1] === '"') {
+                    current += '"';
+                    i += 1;
+                } else {
+                    quoted = false;
+                }
+            }
+            continue;
+        }
+        if (ch === '"') {
+            quoted = true;
+            current += ch;
+            continue;
+        }
+        if (ch === '\n' || (ch === '\r' && source[i + 1] === '\n')) {
+            if (ch === '\r') i += 1;
+            records.push(current);
+            current = '';
+            continue;
+        }
+        current += ch;
+    }
+    if (current) records.push(current);
+    return records;
+}
+
 /** 把坐标序列按 vertex 列排序后输出 */
 function sortByVertex<T extends { vertex: number; order: number; position: Position }>(items: T[]): Position[] {
     return [...items]
@@ -176,7 +218,7 @@ function closeRing(ring: Position[]): Position[] {
  */
 export function parseCsvToGeoJSON(text: string): FeatureCollectionLike {
     const source = String(text ?? '').replace(/^\uFEFF/, '');
-    const lines = source.split(/\r?\n/);
+    const lines = splitCsvRecords(source);
     const rows: string[][] = [];
     for (const line of lines) {
         if (!line.trim()) continue;

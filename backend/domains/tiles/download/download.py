@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from api.auth import require_login, require_login_readonly
 from api.auth.constants import resolve_quota_subject
+from api.auth.dependencies import _auth_error_detail
 from api.auth.quota import (
     _consume_api_quota_sync,
     _refund_api_quota_sync,
@@ -28,7 +29,7 @@ from api.auth.quota import (
 )
 from api.auth.system_config import _get_system_config_value_sync
 from config import get_bool, get_int, get_str
-from ..infra.net_guard import is_disallowed_host
+from ..infra.net_guard import is_disallowed_host, resolve_host_has_private_ip
 from .download_task import DownloadTask, create_task, get_task, update_task, list_active_tasks_by_user
 from .tile_engine import MAX_CONCURRENCY, MAX_LATITUDE, WEB_MERCATOR_EXTENT, bbox4326_to_tile_range, build_geotiff_from_tiles, clip_geotiff_to_bbox, resolution_to_zoom, MAX_ZOOM
 
@@ -117,7 +118,7 @@ async def create_download_task(
     )
     pre_deducted = 0
     try:
-        _validate_tile_template(payload.tile_url_template)
+        await _validate_tile_template_async(payload.tile_url_template)
 
         # 双模式互斥校验：resolution_m 与 zoom 必须恰好提供一个
         has_resolution = payload.resolution_m is not None
@@ -419,9 +420,19 @@ async def _process_download_task(
     )
 
     # === 执行前检查：任务已被取消则直接中止，避免无意义执行 ===
+    # 注意：此处在 try 之前，必须自行退还预扣配额（其余退款路径都在下方 try/except 内）。
     existing = get_task(task_id)
     if existing and existing.status == "cancelled":
         logger.info("下载任务 %s 已被取消，跳过执行", task_id)
+        if pre_deducted > 0:
+            _refund_api_quota_sync(
+                current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
+            )
+            logger.info(
+                "下载任务在启动前已取消，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
+                current_username, pre_deducted, task_id,
+            )
+        _cancelled_tasks.pop(task_id, None)
         return
 
     update_task(task_id, status="downloading", progress=5, message="正在下载瓦片")
@@ -507,6 +518,11 @@ async def _process_download_task(
             except Exception as clip_exc:
                 logger.warning("裁剪失败，保留原始范围：%s", str(clip_exc))
                 clip_message = "（裁剪失败，保留瓦片对齐范围）"
+
+        # 若用户在下载完成到拼接/裁剪之间触发了取消，必须在此拦截，
+        # 避免把已取消的任务覆盖为 success 并漏退预扣配额。
+        if _cancelled_tasks.get(task_id):
+            raise asyncio.CancelledError("任务已被用户取消")
 
         # 下载成功：记录实际瓦片数（复用已有的 task 对象，避免重复查询）
         actual_tiles = result.get("downloaded_tiles", existing.tile_count if existing else 0)
@@ -629,7 +645,10 @@ async def list_my_tasks(
     """获取当前用户的有效任务列表（自动过滤过期任务）"""
     username = _current_user.get("username")
     if not username:
-        raise HTTPException(status_code=401, detail="需要登录")
+        raise HTTPException(
+            status_code=401,
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
+        )
     tasks = await asyncio.to_thread(_get_active_tasks_by_user, username)
     return {"tasks": [_build_status_response(t) for t in tasks]}
 
@@ -639,6 +658,11 @@ def _get_active_tasks_by_user(username: str) -> List[DownloadTask]:
     ttl = _get_task_ttl_minutes()
     cutoff = datetime.now(_BEIJING_TZ) - timedelta(minutes=ttl)
     return list_active_tasks_by_user(username, cutoff)
+
+
+async def _validate_tile_template_async(template: str) -> None:
+    """异步入口：DNS 复判 getaddrinfo 是阻塞调用（最长约 1s），放线程池避免卡事件循环。"""
+    return await asyncio.to_thread(_validate_tile_template, template)
 
 
 def _validate_tile_template(template: str) -> None:
@@ -682,6 +706,15 @@ def _validate_tile_template(template: str) -> None:
             status_code=400,
             detail="tile_url_template 指向内网或本机地址，已拒绝。",
         )
+    # 域名 DNS 解析复判（fail-closed）：堵「普通域名解析到内网 IP」的 SSRF 绕过。
+    if not _DOWNLOAD_ALLOW_PRIVATE_HOSTS:
+        unsafe_dns, _dns_reason = resolve_host_has_private_ip(parsed_template.hostname or "")
+        if unsafe_dns:
+            logger.warning("底图下载模板域名解析到内网/失败（未开启 DOWNLOAD_ALLOW_PRIVATE_HOSTS），已拒绝：%s", template[:80])
+            raise HTTPException(
+                status_code=400,
+                detail="tile_url_template 指向内网或本机地址，已拒绝。",
+            )
 
     if "{-y}" in template:
         logger.warning("模板使用了 {-y} 占位符，但当前版本不支持：%s", template[:50])

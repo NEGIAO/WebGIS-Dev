@@ -13,8 +13,8 @@
 
 ### 2026-12-17 暂存区 V3.7.40 审查旁发现（未顺手改，待确认/可单独立项）
 
-- [ ] **人物漫游飞行 HUD 状态滞后（HEAD 存量）**：`frontend/src/domains/cesium/modules/player-controller/usePlayerController.ts` 把 `player.onGroundChange` 当作飞行态刷新入口（`isFlying.value = player.getIsFlying()`），但 `InputSystem.applyAction('toggleFly')` 直接改 `c.isFlying` 不触发 `onGroundChange`，玩家按 F 切换飞行后宿主 `isFlying` ref 可能不更新。建议在 `playerController` 新增 `onFlyChange` 回调并在 `toggleFly`/`reset` 处派发，宿主订阅之。
-- [ ] **在线僵尸检测空闲阈值口径不一致**：`deploy/.env` 被调为 `PRESENCE_IDLE_CHALLENGE_SECONDS=1800`（30 分钟），而 `deploy/.env.example` 与 `backend/config/catalog.py` 默认仍为 300（5 分钟）。V3.7.40 审查按「尊重暂存内容」保留 1800 并同步 `Docs/Architecture/identity-auth-security.md`；请用户确认是长期生产基线（则同步 `.env.example`/catalog 默认或在文档固定说明）还是误改（回退 300）。
+- [x] **人物漫游飞行 HUD 状态滞后（HEAD 存量）**：`frontend/src/domains/cesium/modules/player-controller/usePlayerController.ts` 把 `player.onGroundChange` 当作飞行态刷新入口（`isFlying.value = player.getIsFlying()`），但 `InputSystem.applyAction('toggleFly')` 直接改 `c.isFlying` 不触发 `onGroundChange`，玩家按 F 切换飞行后宿主 `isFlying` ref 可能不更新。建议在 `playerController` 新增 `onFlyChange` 回调并在 `toggleFly`/`reset` 处派发，宿主订阅之。**2026-12-18 已修**：`playerController` 新增 `onFlyChange`/`setFlying`，`InputSystem` 改调 `setFlying`，`usePlayerController` 订阅；`frontend/tests/cesium/playerFlyState.test.ts`。
+- [ ] **在线僵尸检测空闲阈值口径不一致**：`deploy/.env` 被调为 `PRESENCE_IDLE_CHALLENGE_SECONDS=1800`（30 分钟），而 `deploy/.env.example` 与 `backend/config/catalog.py` 默认仍为 300（5 分钟）。V3.7.40 审查按「尊重暂存内容」保留 1800 并同步 `Docs/Architecture/identity-auth-security.md`；请用户确认是长期生产基线（则同步 `.env.example`/catalog 默认或在文档固定说明）还是误改（回退 300）。**2026-12-18 已登记**：见下文「2026-12-18 配置口径与行为决策台账」#3。
 - 日志：[2026-12-17 V3.7.40 暂存区审查与版本归并](../LLM_record/26-12/2026-12-17/2026-12-17-v3740-staged-review-and-consolidation.md)
 
 ### 2026-12-17 本地 Docker AI 助手宿主网关联调（V3.7.40，已收口）
@@ -770,7 +770,23 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 - 原症状：`python Scripts/CheckConfigRegistry.py` 报 F2：`frontend/src/config/publicRuntime.ts` 使用 `VITE_WAYBACK_RESOLVE_URL`（默认 `https://api.negiao.cn/api/wayback/resolve`），但 `deploy/.env.example` 未登记该 key；归属 V3.7.38 暂存区 Wayback 瓦片网格查询接入。
 - 修复（V3.7.38 终审）：按配置登记前置流程在 `deploy/.env`、`deploy/.env.local`、`deploy/.env.example` 与 `backend/config/catalog.py` 同步登记 `VITE_WAYBACK_RESOLVE_URL=https://api.negiao.cn/api/wayback/resolve`（L1 公开常量，CF Worker negiao-api）；`python Scripts/CheckConfigRegistry.py` 已全绿（catalog 174 key · 前端 VITE 27 个）。
 
-### 2026-12-17 遗留清理（V3.7.39，已收口）
+### 2026-12-18 配置口径与行为决策台账（八代理审计批登记，实施状态见各行）
+
+> 来源：2026-12-18 bug 与遗留审计批次（`Docs/LLM_record/26-12/2026-12-18/2026-12-18-bug-and-legacy-audit-fixes.md`）。下表保留决策依据；行内标注「已实施」的项已按 catalog 权威/最小行为修复口径落地并通过复核，其余项仍待拍板。
+
+| # | 决策项 | 现状（实测） | 候选口径 | 影响 |
+|---|---|---|---|---|
+| 1 | `GUEST_IDENTITY_RETENTION_DAYS` 7 vs 90 | **已实施 a) 统一 7**：catalog/代码兜底/任务 L2 默认值/治理方案/.env.example 全部 7；生产 `deploy/.env` 未显式配置时即按 7 | a) 统一 7（激进清理）；b) 统一 90（保守保留） | 游客身份记录（配额主体映射）保留时长 |
+| 2 | `AGENT_MAX_TOKENS` 32768 vs 65536 | **已实施 b) 以 catalog 65536 为默认**：代码/文档默认 65536，`deploy/.env` / `.env.example` 的 32768 作为部署显式覆盖保留并加注释；schema 上限 131072 | a) 以 32768 为生产基线（同步 catalog）；b) 以 65536 为默认（同步 .env*） | Agent 单轮输出上限 |
+| 3 | `PRESENCE_IDLE_CHALLENGE_SECONDS` 1800 vs 300 | **已定口径 b) catalog 300 为默认**：调用点默认值与 catalog 对齐（回归断言），`deploy/.env` 1800 为生产显式覆盖保留；不再把部署覆盖误当默认 | a) 1800 为长期基线（同步 catalog/.env.example 与 identity-auth-security.md）；b) 回退 300 | 在线僵尸检测触发阈值；300 更激进地踢沉默标签页 |
+| 4 | `addBaseImageryLayers` 设计口径 | 仅做 remote-service 适配器/TDT 叠加/OSM 建筑/Google 3D Tiles/自定义 Ion 同步并恒返回 `true`，不直接加底图 ImageryLayer；boot 链 `basemapReady` 无判错价值 | a) 保留「启动编排钩子」语义并改返回 void/改名；b) 改为真实加载结果（需逐子项可等待） | Cesium boot 失败重试链的判据质量 |
+| 5 | `/monitor/logs/stream` 日志流鉴权 | **按用户拍板撤回鉴权（2026-12-18）**：所有用户均可见/可订阅日志监控，不设管理员门槛、不做安全设置；历史 S3 鉴权方案不再适用 | a) 一次性 ticket + SSE；b) 改 fetch 流 + Authorization；c) 维持无鉴权（用户选定） | 日志 PII 暴露面（用户明确接受） |
+| 6 | `coordinateFormatter` `format_1/format_2` 符号 | **已实施**：改为带符号小数输出（与 `parseCoordinate` 往返一致），同步格式文档与 7 例回归；`format_3/4` 的方向后缀保持不变 | a) 补方向后缀；b) 保留绝对值（复制面板场景自认） | 坐标复制跨半球无法还原 |
+| 7 | `normalizeCoordinate` 纬度越界镜像 | **已实施 a) 输入层拒绝越界**：`parseCoordinate` 越界返回 null，`normalizeCoordinate` 不再静默镜像；顺带修复带方向小数的 dmsToDecimal 度/秒参数错位 | a) 输入层拒绝越界；b) 钳制到 ±90；c) 保留现状 | 输入 91 会静默落到对面纬度 |
+
+> 已在代码中落地、不在本台账的配置项：`VITE_EMERGENCY_GUEST_MODE`（.env.example 已改回 0 与基线一致）、游客 TTL/限频/保留期走 L2 `get_effective_int`（行为修复，不改默认值）。
+
+## 2026-12-17 遗留清理（V3.7.39，已收口）
 
 - [x] 体积云画质断言对齐用户主动优化值：保留 `smooth.layer0Coverage = 0.20`、`balanced.layer1Coverage = 0.20`，`cloudRenderBudget.test.ts` 断言由 `0.28` 改为 `0.2` 并加注释说明勿改回，全量 vitest 744/744。
 - [x] 贴地导出收敛：删除 `forceDataSourceClampToGround` 死导出，`renderingRegressions.test.ts` 改逐 Entity 调用 `forceEntityClampToGround`；`isTerrainEnabled` 移入 `terrainReadiness.ts` 非导出，`terrainClampService` 改经 `isTerrainReady`。
@@ -780,7 +796,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
   - [ ] 贴地统一化实机回归、注册自检 `console.warn` 升级断言、baimo 白膜 CDN 去向、模型升降级语义（L3）。
   - [ ] 结构树门禁扩展（L3）：`CheckStructureTree.py` 现按 basename 比对，同名文件（`index.ts` 36 个、`types.ts` 11 个）可静默绕过；需解析相对路径做双向 diff 并补 fixture。
   - [ ] `CheckUiConventions.py` 的 `HEX_RE` 只匹配 6 位 hex，3 位简写色值（约 182 处 / 39 文件）未计入 `hardcoded_hex`；是否纳入指标需决策（纳入需扩展正则并重设基线，不纳入需在脚本注释记录排除范围）。
-  - [ ] `deploy/.env.example` 与 catalog/运行时默认值冲突：`VITE_EMERGENCY_GUEST_MODE=1` 注释「默认 1=开」但 `publicRuntime.ts` 兜底 `0`、catalog default `0`、`deploy/.env` 为 `0`；`AGENT_MAX_TOKENS` catalog default 65536 而 `.env.example`/`.env` 为 32768。需决定统一到哪个默认值，并考虑在 `CheckConfigRegistry.py` 增加默认值一致性校验。
+  - [ ] `deploy/.env.example` 与 catalog/运行时默认值冲突：`VITE_EMERGENCY_GUEST_MODE=1` 注释「默认 1=开」但 `publicRuntime.ts` 兜底 `0`、catalog default `0`、`deploy/.env` 为 `0`；`AGENT_MAX_TOKENS` catalog default 65536 而 `.env.example`/`.env` 为 32768。需决定统一到哪个默认值，并考虑在 `CheckConfigRegistry.py` 增加默认值一致性校验。**2026-12-18 更新**：`VITE_EMERGENCY_GUEST_MODE` 已改回 `0` 并修正注释；`AGENT_MAX_TOKENS` 见「2026-12-18 配置口径与行为决策台账」#2；默认值一致性校验仍待做。
   - [ ] 配置登记表 20+ 个已迁出 tile-proxy 的死 key（`PROXY_*`、`GCJRE_TILE_MAX_MB`、`SHIPS66_TILE_URL_TEMPLATE` 等）仍在 catalog / `.env*` / `backend/README.md`；需确认外部 tile-proxy 不依赖本仓 `deploy/.env` 后整体移除，并给 `CheckConfigRegistry.py` 增加「catalog key 无代码引用」检查与 `get_effective_int` 辅助识别。
   - [ ] `backend/pyproject.toml` 未声明 `pytest` / `pytest-asyncio` / `ruff` dev 依赖（`uv.lock` 无 pytest），需补 `[dependency-groups] dev` 并联网重生成 `uv.lock`（本地 `.venv` 为手工安装）。
   - [ ] `build:analyze` 按 `mode === 'production'` 选 env，读的是 `deploy/.env.local` 开发值，且 `isProductionLikeBuild` 又把它当生产构建；需决定 analyze 模式应读 `.env` 还是明确文档化为本地分析构建。

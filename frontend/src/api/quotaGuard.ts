@@ -12,26 +12,33 @@
 import backendAPI from './backend/client';
 import {
     getCachedQuotaSnapshot,
+    getQuotaSnapshotGeneration,
     notifyQuotaExhausted,
     setCachedQuotaSnapshot,
     type QuotaSnapshot,
 } from './quotaNotice';
 
 let inflight: Promise<QuotaSnapshot | null> | null = null;
+let inflightGeneration = -1;
+let inflightSeq = 0;
 
 /**
  * 读取当前配额快照（默认走 20s 缓存）。
  *
  * @param force 强制刷新（用户刚完成一次计费操作后需要准确值）
- * @returns 快照；无法获取（未登录/网络异常）返回 null，调用方应放行交给后端判定
+ * @returns 快照；无法获取（未登录/网络异常/身份已切换）返回 null，调用方应放行交给后端判定
  */
 export async function fetchQuotaSnapshot(force = false): Promise<QuotaSnapshot | null> {
+    const generation = getQuotaSnapshotGeneration();
     if (!force) {
         const cached = getCachedQuotaSnapshot();
         if (cached) return cached;
     }
 
-    if (!inflight) {
+    // 登录/登出/换号会递增代际号：旧身份的在途请求不得复用，也不得写回新身份缓存
+    if (!inflight || inflightGeneration !== generation) {
+        inflightGeneration = generation;
+        const seq = ++inflightSeq;
         inflight = (async () => {
             try {
                 const data: any = await backendAPI.get('/api/auth/me');
@@ -46,13 +53,14 @@ export async function fetchQuotaSnapshot(force = false): Promise<QuotaSnapshot |
                     // 游客登录后即升为注册额度，这是唯一自助提升路径
                     can_upgrade: role === 'guest',
                 };
+                if (generation !== getQuotaSnapshotGeneration()) return null;
                 setCachedQuotaSnapshot(snapshot);
                 return snapshot;
             } catch {
                 // 401/网络异常都不阻断业务：由真正的计费端点做权威判定
                 return null;
             } finally {
-                inflight = null;
+                if (inflightSeq === seq) inflight = null;
             }
         })();
     }

@@ -479,6 +479,32 @@ if __name__ == "__main__":
 class PresenceZombieChallengeTests(_PatchedTestCase):
     """V3.7.39：空闲标签页真人验证挑战、超时回收会话与多标签安全。"""
 
+    def test_idle_threshold_default_matches_catalog(self):
+        """调用点默认值必须与 catalog 登记默认一致（300），防代码/目录漂移。
+
+        deploy/.env 的 1800 是生产显式覆盖，不是默认值；catalog 是默认权威。
+        """
+        from config.catalog import CONFIG_CATALOG
+
+        recorded = {}
+
+        def _capture(key, default=0, **kwargs):
+            recorded[key] = default
+            return default
+
+        self.patch_attr(realtime_stats, "get_int", _capture)
+        self._install_broadcaster()
+        asyncio.run(realtime_stats._process_presence_challenges())
+
+        self.assertEqual(
+            recorded.get("PRESENCE_IDLE_CHALLENGE_SECONDS"),
+            CONFIG_CATALOG["PRESENCE_IDLE_CHALLENGE_SECONDS"]["default"],
+        )
+        self.assertEqual(
+            recorded.get("PRESENCE_CHALLENGE_TIMEOUT_SECONDS"),
+            CONFIG_CATALOG["PRESENCE_CHALLENGE_TIMEOUT_SECONDS"]["default"],
+        )
+
     def setUp(self):
         super().setUp()
         self.clock = {"now": 1000.0}

@@ -373,9 +373,10 @@ export class Instance {
 		} catch (error) {
 			this.message.error(t('cesium.fluidToast.createFailed'), error as any);
 			this.message.warning(t('cesium.fluidToast.pipelineUnsupported'), { closable: true });
-			// FluidRenderer 构建失败时恢复场景状态，避免全局设置残留
+			// 失败路径统一清理：除恢复场景开关外，还必须摘除 prepareScene 已挂载的全屏天空
+			// PostProcessStage 并复位半初始化状态，否则整屏后处理会残留且后续创建无法重新挂载
 			try {
-				this.restoreScene(viewer);
+				this.cleanup(true);
 			} catch {
 				/* ignore */
 			}

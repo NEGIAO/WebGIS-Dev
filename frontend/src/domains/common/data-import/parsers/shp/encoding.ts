@@ -66,19 +66,33 @@ function normalizeEncodingName(raw = ''): string {
     if (!text) return '';
     return text.toUpperCase().replace(/[^A-Z0-9_-]+/g, '');
 }
+/** WHATWG TextDecoder 合法标签归一：CP**** 标签浏览器不支持，必须映射（CP936→gbk 等） */
+const WHATWG_DBF_LABELS: Record<string, string> = {
+    CP936: 'GBK',
+    GBK: 'GBK',
+    GB2312: 'GBK',
+    CP950: 'BIG5',
+    BIG5: 'BIG5',
+    CP932: 'SHIFT_JIS',
+    CP949: 'EUC-KR',
+    UTF16LE: 'UTF-16LE',
+    UTF16BE: 'UTF-16BE',
+    ASCII: 'UTF-8',
+};
+
 export function detectDbfEncodingHint(cpgText = '', dbfBuffer?: ArrayBuffer): string {
     const normalizedCpg = normalizeEncodingName(cpgText);
-    if (normalizedCpg) return normalizedCpg;
+    if (normalizedCpg) return WHATWG_DBF_LABELS[normalizedCpg] || normalizedCpg;
     if (!(dbfBuffer instanceof ArrayBuffer) || dbfBuffer.byteLength < 32) return '';
 
     const ldid = new DataView(dbfBuffer).getUint8(29);
     const map: Record<number, string> = {
         0x03: 'CP1252',
-        0x4d: 'CP936',
-        0x4f: 'CP950',
+        0x4d: 'GBK',
+        0x4f: 'BIG5',
         0x57: 'CP1252',
-        0x78: 'CP950',
-        0x7a: 'CP936',
+        0x78: 'BIG5',
+        0x7a: 'GBK',
     };
     return map[ldid] || '';
 }

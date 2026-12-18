@@ -161,6 +161,16 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         clearGeometryEditInteractions();
     }
 
+    const handleDrawEscapeKey = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return;
+        // 退出 2D 绘制 / 测量 / 高级绘制 / 编辑交互，恢复默认双击缩放并清除提示浮层
+        clearAllDrawingInteractions();
+    };
+    if (typeof window !== 'undefined') {
+        window.addEventListener('keydown', handleDrawEscapeKey);
+        onBeforeUnmount(() => window.removeEventListener('keydown', handleDrawEscapeKey));
+    }
+
     /**
      * TOC 图层目录「编辑要素」入口：对指定托管图层启动几何编辑会话
      * @param layerId - 托管图层 ID；为空则等价于绘制面板的全图层选择编辑
@@ -350,6 +360,11 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
 
         if (type === 'CloseTools') {
             isAttributeQueryEnabled.value = false;
+            return;
+        }
+
+        if (type === 'CancelInteraction') {
+            // 激活入口顶部已调用 clearAllDrawingInteractions() 并同步清掉选点态
             return;
         }
 

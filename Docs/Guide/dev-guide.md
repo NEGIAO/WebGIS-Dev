@@ -2,7 +2,7 @@
 
 > 📌 本文件由根 [README](../../README.md) 的「开发指南」「贡献指南」章节拆分而来。返回 [README 首页](../../README.md)。
 >
-> ⚠️ 流程边界与强制约束见 [`Docs/Force_command.md`](../Force_command.md)，分层规范见 [`dev-conventions.md`](dev-conventions.md)，目录坐标见 [`project-structure.md`](project-structure.md)。
+> ⚠️ 执行原则与边界见 [`AGENTS.md`](../../AGENTS.md) 与 [`Docs/Force_command.md`](../Force_command.md)，分层规范见 [`dev-conventions.md`](dev-conventions.md)，目录坐标见 [`project-structure.md`](project-structure.md)。
 
 ---
 
@@ -66,5 +66,5 @@ export async function apiGetMyItems() {
 1. Fork 项目
 2. 创建特性分支 (`git checkout -b feature/xxx`)
 3. 按 `Docs/Force_command.md` 与 `Docs/Guide/dev-conventions.md` 完成代码、结构树同步、日志与门禁自检
-4. 提交更改（Commit message 格式见 `Docs/Force_command.md` §8）
+4. 提交更改（Commit message 格式见 `Docs/Force_command.md` §4.3）
 5. 推送分支 (`git push origin feature/xxx`) 并提交 Pull Request

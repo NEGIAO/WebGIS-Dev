@@ -1696,8 +1696,9 @@ async def _compute_and_broadcast_once() -> None:
     from api.statistics import _get_realtime_global_stats_sync, _merge_online_tracker
 
     stats = dict(await asyncio.to_thread(_get_realtime_global_stats_sync))
-    # 统一 presence 口径：online_users 与 realtime_online_users 同源 tracker
-    stats = _merge_online_tracker(stats)
+    # 统一 presence 口径：online_users 与 realtime_online_users 同源 tracker；
+    # _merge_online_tracker 内含 guest COUNT 同步 SQLite 查询，必须离开事件循环执行
+    stats = await asyncio.to_thread(_merge_online_tracker, stats)
     await get_broadcaster().broadcast("online_stats", stats)
 
 

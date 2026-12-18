@@ -6,7 +6,9 @@
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+
+from api.auth import require_api_access_or_guest_noconsume
 
 from .models import SpatialAnalysisRequest
 from .utils import (
@@ -34,11 +36,17 @@ router = APIRouter(prefix="/api/v1/spatial", tags=["空间分析"])
 
 
 @router.post("/analysis")
-async def spatial_analysis(request: SpatialAnalysisRequest):
+async def spatial_analysis(
+    request: SpatialAnalysisRequest,
+    _session: dict = Depends(require_api_access_or_guest_noconsume),
+):
     """
     空间分析接口
     输入/输出均为 GeoJSON FeatureCollection（EPSG:4326）
     内部统一在 EPSG:3857 平面坐标系下执行，所有距离/大小参数单位为米
+
+    鉴权：要求有效登录或游客 token（不消耗配额）。该接口执行 Shapely/pyproj
+    重计算，不能匿名开放，否则可被用于 CPU 消耗。
     """
     operation = request.operation.lower().strip()
 

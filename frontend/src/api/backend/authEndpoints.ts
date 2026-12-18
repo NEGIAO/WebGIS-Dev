@@ -34,8 +34,8 @@ export async function apiAuthLogin(payload: any) {
     return backendAPI.post('/api/auth/login', payload);
 }
 
-export async function apiAuthMe() {
-    return backendAPI.get('/api/auth/me');
+export async function apiAuthMe(config?: Record<string, any>) {
+    return backendAPI.get('/api/auth/me', config);
 }
 
 export async function apiAuthLogout() {

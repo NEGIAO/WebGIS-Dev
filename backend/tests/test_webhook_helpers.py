@@ -36,6 +36,25 @@ def test_provided_secret_from_headers_and_bearer():
     assert _provided_secret(_FakeReq({})) == ""
 
 
+def test_non_ascii_secret_mismatch_returns_401_not_500():
+    """compare_digest 对非 ASCII str 会抛 TypeError；编码为 bytes 后应稳定返回 401。"""
+    import asyncio
+    from unittest import mock
+    from api import webhook
+
+    class _Req:
+        # HTTP 头在 Starlette 中按 latin-1 解析；用 é/ü 等非 ASCII 拉丁字符模拟非 ASCII 投递头
+        headers = Headers({"x-webhook-secret": "clé-erronée"})
+
+        class url:  # noqa: N801 - 镜像 Starlette URL 的 .path 属性
+            path = "/api/webhook"
+
+    with mock.patch.object(webhook, "_webhook_secret", return_value="clé-correcte"):
+        response = asyncio.run(webhook.webhook_receive(_Req()))
+
+    assert response.status_code == 401
+
+
 def test_event_summary_hf_repo_shape():
     summary = _event_summary(
         {

@@ -149,15 +149,21 @@ export function createChatSession() {
     // 改为各离散变更点显式调用 schedulePersist；组件在流结束边界自行通知。
 
     // 组件作用域销毁时清理持久化定时器
-    onScopeDispose(() => {
-        if (persistTimer) {
-            // 卸载瞬间的防抖窗口内若有未落盘变更，先同步持久化再清理，
-            // 避免关闭面板/刷新页面时丢最近一次改动
-            clearTimeout(persistTimer);
-            persistTimer = null;
-            persist();
-        }
-    });
+    function flushPendingPersist() {
+        if (!persistTimer) return;
+        clearTimeout(persistTimer);
+        persistTimer = null;
+        persist();
+    }
+
+    onScopeDispose(flushPendingPersist);
+
+    // 页面隐藏/关闭（含移动端切后台、刷新、关闭标签页）时 Vue 作用域不会销毁，
+    // 必须直接监听 pagehide 同步落盘，否则最后一次会话改动会随 300ms 防抖丢失。
+    if (typeof window !== 'undefined') {
+        window.addEventListener('pagehide', flushPendingPersist);
+        onScopeDispose(() => window.removeEventListener('pagehide', flushPendingPersist));
+    }
 
     /** 为消息补充时间戳 */
     function withTime(msg: any) {

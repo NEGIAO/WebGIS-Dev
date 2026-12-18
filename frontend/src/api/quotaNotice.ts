@@ -38,6 +38,7 @@ let lastNoticeKey = '';
 
 let cachedSnapshot: QuotaSnapshot | null = null;
 let cachedAt = 0;
+let snapshotGeneration = 0;
 
 const { warning } = useMessage();
 
@@ -96,8 +97,18 @@ export function notifyQuotaExhausted(quota: QuotaSnapshot = {}): void {
     warning(buildQuotaExhaustedText(quota), { duration: 0, closable: true });
 }
 
-/** 写入额度快照缓存（402 响应会带回权威值，可直接覆盖） */
-export function setCachedQuotaSnapshot(quota: QuotaSnapshot): void {
+/**
+ * 写入额度快照缓存（402 响应会带回权威值，可直接覆盖）。
+ *
+ * @param expectedGeneration 请求发出时捕获的缓存代际号。若传入且期间身份已切换
+ *   （login/logout 调用 clearCachedQuotaSnapshot 递增代际），则丢弃这份迟到响应，
+ *   避免游客额度的快照写回已登录身份（同 quotaGuard 的在途请求保护）。
+ */
+export function setCachedQuotaSnapshot(
+    quota: QuotaSnapshot,
+    expectedGeneration?: number,
+): void {
+    if (expectedGeneration !== undefined && expectedGeneration !== snapshotGeneration) return;
     cachedSnapshot = { ...quota };
     cachedAt = Date.now();
 }
@@ -109,8 +120,17 @@ export function getCachedQuotaSnapshot(): QuotaSnapshot | null {
     return cachedSnapshot;
 }
 
-/** 主动失效缓存（额度可能已被其他标签页消耗） */
+/** 主动失效缓存（额度可能已被其他标签页消耗 / 登录换号 / 登出后身份变化） */
 export function clearCachedQuotaSnapshot(): void {
     cachedSnapshot = null;
     cachedAt = 0;
+    snapshotGeneration += 1;
+}
+
+/**
+ * 缓存代际号：每次 clear 递增。quotaGuard 用它识别「请求在途期间身份已切换」
+ * 的迟到响应，避免把旧身份（游客）的额度快照写回新身份（已登录）的缓存。
+ */
+export function getQuotaSnapshotGeneration(): number {
+    return snapshotGeneration;
 }

@@ -208,6 +208,17 @@ backend/
             self.assertEqual(counts["inline_svg"], 1)
             self.assertEqual(counts["hardcoded_hex"], 2)
 
+    def test_check_app_import_protects_domains_first_party_package(self):
+        """domains/ 是 tiles 域顶层第一方包，缺失时必须 loud 失败而不是被 MagicMock 桩化。"""
+        spec = importlib.util.spec_from_file_location(
+            "check_app_import_fixture", SCRIPTS.parent / "backend" / "scripts" / "check_app_import.py"
+        )
+        assert spec and spec.loader
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        self.assertIn("domains", gate.FIRST_PARTY)
+        self.assertIn("domains", (gate.__doc__ or ""))
+
 
 if __name__ == "__main__":
     unittest.main()

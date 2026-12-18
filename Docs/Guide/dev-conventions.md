@@ -4,28 +4,21 @@
 
 ---
 
-### 强制规范（摘要）
+### 核心工程约束（摘要）
 
-> ⚠️ **行为与流程的权威版本见 [`Docs/Force_command.md`](../Force_command.md)**（任务分级、硬边界、SOP、DoD、会话交接块）。
-> **技术约定的权威版本是本文件**（分层边界、场景数据契约、移动端基线）。`Force_command.md` §3 只保留行为级要求并链接至此，**不再复制细节** —— 这是 V3.6.37 起的分工，用于消除两处维护同一规则导致的漂移。
-> 摘要条目变动必须与正文同步。
+> ⚠️ **执行原则、硬边界与验收门禁见 [`AGENTS.md`](../../AGENTS.md) 与 [`Docs/Force_command.md`](../Force_command.md)**。
+> **本文件是技术实现约定的唯一权威**（分层边界、坐标系、场景数据契约、UI/动效、移动端基线）。
 
-1. **先定级再动手**：L0 咨询（只读）/ L1 微改（≤20 行单文件）/ L2 常规（默认，全流程）/ L3 架构级（**须先批准方案再施工**）
-2. **先写文档，再实施代码改动** —— 分析结论（症状 → 根因 → 影响模块 → 方案选型）先落文档
-3. **每次 L2/L3 任务必须创建日志**到 `Docs/LLM_record/YY-MM/YYYY-MM-DD/YYYY-MM-DD-topic.md`（唯一合法路径形式，历史旧写法不迁移）
-4. **文档单一事实来源（原子化）**：版本历史统一在 [`CHANGELOG.md`](CHANGELOG.md)，架构索引统一在根 [README](../../README.md)；三个 README 不重复版本记录、架构表、目录树（仅放链接）。**目录树唯一权威**：[project-structure.md](project-structure.md)（根级 + Docs 树）、[frontend-structure.md](frontend-structure.md)（前端）、[backend-structure.md](backend-structure.md)（后端）——任何文件增删改必须同步更新对应 structure 文件
-5. **版本号 = 每个 L2/L3 任务 +1 修订号**，同日不合并；根 README **三处**（项目简介行 / 版本表首行 / 页脚）必须同步，格式恒为 `V{主}.{次}.{修订}`
-6. **不执行任何 Git 写操作**（`commit` / `push` / `stash` / `reset` / 切分支）—— 版本控制决策权归用户
-7. **不在 `/Docs` 外新建说明类文档**；不改 `.env` / `.env.local` / `.github/workflows/` 等密钥与部署面（只提建议）
-8. **不臆造、不谎报**：API 签名 / 字段 / 配置 key / 路径必须读代码确认，未确认标 `⚠️ 未验证`；未实机运行不得写"已测试通过"
-9. **新功能必须封装**为独立 `.ts` 文件（**新建逻辑代码默认 TypeScript**，仅受运行环境限制、无法模块化的纯脚本/构建钩子可用 `.js`；既有 `.js` 不强制改写），组件内不堆叠业务逻辑（`MapContainer.vue` 等巨型文件只出不进）
-10. **新增代码必须有注释**（功能 / 参数 / 返回 / 核心逻辑）
-11. **新增配置 key 顺序恒为**：登记 `deploy/.env.example` + `backend/config/catalog.py` → 再写读取代码 → 跑门禁
-12. **数据源注册前置**：任何场景数据加载必须入 TOC/数据源店（Cesium：`loadedDataSources` + `type` 契约；OL：layer-tree），并实现显隐/透明度/定位/移除等 adapter 能力；远程 URL 模型须存 `sourceUrl`。**契约细则见本文「场景数据与移动端契约」**
-13. **移动端基线**：viewport 常带 `shrink-to-fit=no, viewport-fit=cover`；全局禁 iOS 自动调字与横向溢出；触屏目标按 `pointer: coarse` 给 ≥40px（新增 icon 同步跟进）；F12 拉窄≠真机，必须真机或设备模式复验。**细则见本文「场景数据与移动端契约」**
-14. **线上机器人 PR 只读优先**：Dependabot 依赖 PR 的查看与判定随时可做（`gh pr list` / `pr view` / `pr checks` / `pr diff`）；**合并须逐次显式授权**（用户说出「合并 #n」），且仅在「检查全绿 + diff 仅锁文件 + 版本跨越已判定 + 不触部署面」时才可提议；`pr merge --auto` / `--admin` / `pr checkout` / `pr review` / `pr close` 一律禁止；合并本身**不升版本、不写独立日志**。详见 Force_command §12
-15. **视觉层次（去「AI 生成感」）**：卡片 / 面板 / 弹层 / 按钮默认**去描边**，层次由「分层投影 + 明度差 + 留白」建立，不由常驻 `1px` 描边建立；确需硬边界时用**环状阴影** `0 0 0 1px` 而非 `border`；**表单控件与语义态（focus / error / selected / disabled）的描边属可用性提示，例外保留**；投影只走既有令牌，禁新增第四套；`transition` 禁 `all`。**细则见本文「视觉层次规范」**
-16. **旋转装饰层的动效约束（iOS）**：纯装饰图层禁同时具备「整块透明 + 圆形/异形裁剪 + 绕圆心旋转」——iOS Safari 会把该层整块渲染成黑色；旋转只挂在有实体内容（边框 / 位图 / 文字）的元素上；「点绕圈」改用 SVG `stroke-dashoffset` 或 canvas。此类改动**必须真机复验，F12 设备模拟不算通过**。**判据与排查手册见本文「动效与合成约束（iOS Safari）」**
+1. **先落日志想清楚，再持续执行到底**：改业务代码前先读清源码并将目标、根因、选定方案与验收标准写入 `Docs/LLM_record/YY-MM/YYYY-MM-DD/YYYY-MM-DD-topic.md`（禁止边做边想）；方案落盘后直接连续完成实施、测试、自主纠错、门禁复验与日志结果回填，不在中途停下要审批（除非用户要求`仅出方案`或遇不可逆/红线/重大歧义）。
+2. **Git 与密钥边界**：不执行任何 Git 写操作（`commit`/`push`/`stash`/`reset`/切分支），不合并人类 PR；L3 绝密不入库、不明文扩散。Dependabot PR 仅可随时只读核查，逐次授权后 `--squash --delete-branch` 合并（见 [`bot-pr-playbook.md`](bot-pr-playbook.md)）。
+3. **单一事实来源（SSOT）**：文件增删改必须同步对应权威文档——根目录与 `Docs` 见 [`project-structure.md`](project-structure.md)，前端见 [`frontend-structure.md`](frontend-structure.md)，后端见 [`backend-structure.md`](backend-structure.md)，TODO 见 [`TODO/README.md`](../TODO/README.md)；不新建临时 `README` / `NOTES`。版本发版归档时同步根 [`README.md`](../../README.md) 三处与 [`CHANGELOG.md`](CHANGELOG.md)。
+4. **不臆造、不谎报**：API 签名 / 字段 / 配置 key / 路径必须读代码确认；严格区分「自动化验证已通过」与「待真机/人工确认」。
+5. **新功能封装与 TypeScript 优先**：新增逻辑代码默认 `.ts`（仅纯构建钩子/受限环境脚本可用 `.js`）；有效逻辑 >150 行的组件遵循 `X.vue` + `X.ts` 范式，不在 `MapContainer.vue` / `CesiumContainer.vue` / `LandingView.vue` 等巨型文件堆叠业务。
+6. **配置 key 登记顺序**：新增 env / 配置项必须同步登记 `deploy/.env.example` + `backend/config/catalog.py`，并通过 `CheckConfigRegistry.py`（后端禁裸读 `os.getenv`，前端禁散落 `import.meta.env.VITE_*`）。**默认值以 catalog 为权威**：代码调用点兜底默认必须与 `catalog.py` 登记 `default` 一致（`get_int/get_float/get_bool` 省略默认会回退 catalog；`get_effective_int` 不会，必须显式传入 catalog 默认）；`deploy/.env` / `.env.example` 中与 catalog 不同的显式值是部署覆盖（如 `AGENT_MAX_TOKENS` catalog/代码默认 65536，部署显式覆盖 32768），不得反向改 catalog 默认，也不擅自改生产 `.env`。
+7. **数据源注册前置**：任何场景数据加载必须入 TOC/数据源店（Cesium：`loadedDataSources` + `type` 契约；OL：layer-tree），并实现显隐/透明度/定位/移除等 adapter 能力；远程 URL 模型须存 `sourceUrl`。**契约细则见本文「场景数据与移动端契约」**
+8. **移动端基线**：viewport 常带 `shrink-to-fit=no, viewport-fit=cover`；全局禁 iOS 自动调字与横向溢出；触屏目标按 `pointer: coarse` 给 ≥40px（新增 icon 同步跟进）；F12 拉窄≠真机，整页/合成问题须真机复验。**细则见本文「场景数据与移动端契约」**
+9. **视觉层次（去「AI 生成感」）**：卡片 / 面板 / 弹层 / 按钮默认**去描边**，层次由「分层投影 + 明度差 + 留白」建立；确需硬边界时用**环状阴影** `0 0 0 1px` 而非 `border`；**表单控件与语义态（focus / error / selected / disabled）例外保留**；投影只走既有令牌，`transition` 禁 `all`。**细则见本文「视觉层次规范」**
+10. **旋转装饰层的动效约束（iOS）**：纯装饰图层禁同时具备「整块透明 + 圆形/异形裁剪 + 绕圆心旋转」（iOS Safari 会渲染成黑色）；旋转只挂在有实体内容的元素上；「点绕圈」改用 SVG `stroke-dashoffset` 或 canvas。**细则见本文「动效与合成约束（iOS Safari）」**
 
 ### 分层边界
 
@@ -247,14 +240,19 @@ box-shadow:
 
 ### 提交前检查（门禁）
 
-**两个门禁脚本为收尾必过项**（`LocalDev.bat` 启动时会自动跑一遍，改动收尾需手动复跑确认）：
+**全仓 7 项静态门禁与构建/测试套件为自动化验收基线**（`LocalDev.bat` 与 `.github/workflows/pre-check.yml` 均会执行）：
 
 ```bash
 python Scripts/CheckStructureTree.py     # 结构树漂移：磁盘文件 vs frontend-structure.md 双向 diff
+python Scripts/CheckDocumentation.py     # 后端结构树与 TODO 索引覆盖
 python Scripts/CheckConfigRegistry.py    # 配置登记：禁裸读 env / key 必须登记 catalog + .env.example
+python Scripts/CheckDomainDeps.py frontend/src  # 前端领域单向依赖
+python Scripts/CheckVueParadigm.py frontend/src # Vue 视图/实例分离范式完整性
+python Scripts/CheckUiConventions.py     # UI 硬约定与四项棘轮指标
+python Scripts/CheckVersionConsistency.py # README 三处与 CHANGELOG 版本一致性
 ```
 
-脚本非零退出即视为未通过，**必须修到通过或明确说明原因**，禁止无视。完整 DoD 清单见 [`Force_command.md` 第 7 节](../Force_command.md)。
+脚本非零退出即视为未通过，**必须修到通过或明确说明原因**。完整验收口径见 [`Force_command.md` 第 4 节](../Force_command.md)。
 
 ```bash
 # 本地启动 —— Windows: 双击 LocalDev.bat
@@ -271,7 +269,8 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 | 文档 | 内容 |
 |---|---|
-| [`Docs/Force_command.md`](../Force_command.md) | **Agent 强制执行规范**（权威版）：任务分级、硬边界、SOP、SSOT、DoD、交接块 |
+| [`AGENTS.md`](../../AGENTS.md) | 仓库自动加载入口：默认执行策略、核心硬边界与验收命令 |
+| [`Docs/Force_command.md`](../Force_command.md) | **Agent 执行规范**（权威版）：目标/交付/验收原则、冲突优先级、HF 红线、机器人 PR |
 | [`Docs/Example_prompt.md`](../Example_prompt.md) | 任务启动提示词模板（Bug / 功能 / 重构 / 审计四类） |
 | [`handover.md`](handover.md) | 接手必读：文档地图、架构速览、代码坐标、坑清单 |
 | [`dev-guide.md`](dev-guide.md) | 新增页面 / API 的标准流程与代码风格 |

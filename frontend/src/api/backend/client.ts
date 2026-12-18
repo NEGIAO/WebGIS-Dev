@@ -17,7 +17,7 @@ import {
 import { getHttpStatusMessage, buildHttpErrorMessage } from '../httpStatusMap';
 import { getGuestToken } from '@common/user/services/guestTokenStore';
 import { readErrorPayload } from '../blobError';
-import { notifyQuotaExhausted, setCachedQuotaSnapshot } from '../quotaNotice';
+import { getQuotaSnapshotGeneration, notifyQuotaExhausted, setCachedQuotaSnapshot } from '../quotaNotice';
 import { BACKEND_BASE_URL as PUBLIC_BACKEND_BASE_URL, BACKEND_REQUEST_TIMEOUT_MS } from '../../config/publicRuntime';
 import { useMessage } from '@common/shell/useMessage';
 
@@ -97,6 +97,9 @@ backendAPI.interceptors.request.use(
         // 当前凭证可能已被重新登录替换，此时不得清掉新会话——否则用户刚登录即被踢回注册页。
         (config as any)._issuedAuthToken = token || '';
         (config as any)._issuedGuestToken = (!token ? guestToken : '') || '';
+        // 402 额度快照同样按代际保护：登录/登出在途期间清缓存并递增代际，
+        // 迟到的 402 不得把旧身份（游客）的额度快照写回新身份缓存。
+        (config as any)._issuedQuotaGeneration = getQuotaSnapshotGeneration();
         return config;
     },
     (error: any) => {
@@ -199,13 +202,18 @@ backendAPI.interceptors.response.use(
             message = detailMsg || buildHttpErrorMessage(status, '', { endpoint: config?.url });
 
             if (status === 401) {
-                // 区分会话过期 vs 游客/未登录权限不足
-                // SESSION_EXPIRED / SESSION_ERROR / 其它非游客 401 → 统一走 markSessionExpired：
-                // 清本地会话 + 派发事件，由 main.ts 弹「会话过期，请重新登陆」并跳 /register。
-                // 此处提前 reject，避免下方通用 toast 再弹一次「401，登录状态已失效...」。
+                // 区分「会话失效」与「凭证校验失败 / 游客权限不足」：
+                // SESSION_EXPIRED / SESSION_ERROR → 统一走 markSessionExpired：清本地会话 +
+                // 派发事件，由 main.ts 弹「会话过期，请重新登陆」并跳 /register。
+                // 此处提前 reject，避免下方通用 toast 再弹一次。
                 // GUEST_NO_TOKEN（历史码） / LOGIN_REQUIRED（未带 token 的 require_login）
                 // / GUEST_TOKEN_REQUIRED（V3.7.16：游客 token 缺失，由 s=1 路由守卫无感签发）
                 // → 仅提示，不清会话，不跳注册页。
+                // 其它无结构化 code 的 401（登录「账号或密码错误」、改密/绑邮箱「当前密码错误」、
+                // 第三方授权失败等）是业务校验失败，绝不代表当前会话失效：不清会话、不跳注册页，
+                // 也不走通用 toast（调用方各自提示，避免重复弹窗）。
+                const isSessionExpiry =
+                    detailCode === 'SESSION_EXPIRED' || detailCode === 'SESSION_ERROR';
                 const isGuestInsufficient =
                     detailCode === 'GUEST_NO_TOKEN'
                     || detailCode === 'LOGIN_REQUIRED'
@@ -215,11 +223,11 @@ backendAPI.interceptors.response.use(
                 const issuedAuth = String((config as any)?._issuedAuthToken || '');
                 const issuedGuest = String((config as any)?._issuedGuestToken || '');
                 const currentAuth = getAuthToken() || '';
-                const currentGuest = getGuestToken() || '';
+                const currentGuest = !currentAuth ? (getGuestToken() || '') : '';
                 const credentialStillCurrent = issuedAuth
                     ? issuedAuth === currentAuth
-                    : issuedGuest === currentGuest;
-                if (!isGuestInsufficient) {
+                    : !currentAuth && (issuedGuest ? issuedGuest === currentGuest : !currentGuest);
+                if (isSessionExpiry) {
                     if (credentialStillCurrent) {
                         markSessionExpired();
                     }
@@ -230,7 +238,7 @@ backendAPI.interceptors.response.use(
                     (apiError as any).isSessionExpired = true;
                     (apiError as any).originalError = error;
                     return Promise.reject(apiError);
-                } else {
+                } else if (isGuestInsufficient) {
                     // 游客权限不足：以 warning 提示，不作为 error 抛出
                     showError(message, { duration: 4000 });
                     const apiError = new Error(message);
@@ -240,6 +248,13 @@ backendAPI.interceptors.response.use(
                     (apiError as any).originalError = error;
                     return Promise.reject(apiError);
                 }
+                const apiError = new Error(message);
+                (apiError as any).status = status;
+                (apiError as any).detailCode = detailCode;
+                (apiError as any).statusText = getHttpStatusMessage(status);
+                (apiError as any).isCredentialError = true;
+                (apiError as any).originalError = error;
+                return Promise.reject(apiError);
             }
 
             if (status === 403 && detailCode === 'EMAIL_BINDING_REQUIRED') {
@@ -282,7 +297,8 @@ backendAPI.interceptors.response.use(
                 (apiError as any).quota = quotaDetail;
                 (apiError as any).originalError = error;
                 // 402 带回的是权威额度值，回填快照缓存供事前预检复用。
-                setCachedQuotaSnapshot(quotaDetail);
+                // 迟到响应（身份已切换）由 setCachedQuotaSnapshot 按代际丢弃。
+                setCachedQuotaSnapshot(quotaDetail, (config as any)?._issuedQuotaGeneration);
                 // 统一提示：quotaNotice 内部按 limit/used 10s 节流 + 常驻展示 +
                 // 按角色给「登录提额 / 明日再试 / 后台调额」不同出路，避免并发请求刷屏。
                 // 多引擎降级链路（silent）仍静默，避免中途弹 toast 打断用户。

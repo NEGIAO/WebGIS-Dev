@@ -14,6 +14,7 @@ type DownloadStatus =
     | 'stitching'
     | 'success'
     | 'failed'
+    | 'cancelled'
     | 'expired';
 
 type BBoxInput = {
@@ -302,6 +303,16 @@ export const useDownloadStore = defineStore('downloadStore', () => {
         isPolling.value = false;
     }
 
+    async function cancelActiveTask(): Promise<boolean> {
+        const targetId = String(taskId.value || '').trim();
+        if (!targetId) return false;
+        stopPolling();
+        await apiDownloadCancelTask(targetId);
+        status.value = 'cancelled';
+        message.value = 'mapDownload.statusCancelled';
+        return true;
+    }
+
     function resetTask(): void {
         // 通知后端取消任务，避免无意义执行
         if (taskId.value) {
@@ -389,7 +400,7 @@ export const useDownloadStore = defineStore('downloadStore', () => {
 
             if (status.value === 'success' || fileReady.value || progress.value >= 100) {
                 stopPolling();
-            } else if (status.value === 'failed' || isExpired.value) {
+            } else if (status.value === 'failed' || status.value === 'cancelled' || isExpired.value) {
                 stopPolling();
             }
         } catch (error) {
@@ -555,6 +566,7 @@ export const useDownloadStore = defineStore('downloadStore', () => {
         pollOnce,
         startPolling,
         stopPolling,
+        cancelActiveTask,
         resetTask,
         fetchTaskById,
         applyBboxFromExtent,

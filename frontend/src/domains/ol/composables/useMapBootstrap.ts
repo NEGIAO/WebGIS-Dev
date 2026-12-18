@@ -25,6 +25,7 @@ import { createRightDragZoomController } from '@ol/composables/useRightDragZoom'
 import { tileHDRendering } from '@ol/layer/composables/useTileHDRendering';
 import { prioritizeTileSourceRequest } from '@ol/tile-source/index';
 import { buildRasterBasemapSource } from '@ol/basemap/composables/basemapLayerFactory';
+import { registerOverviewTokenRefresher } from '@ol/composables/useRuntimeMapTokenPool';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 
 import { CompassManager } from '@common/compass/services/CompassManager';
@@ -44,6 +45,14 @@ declare const __APP_VERSION__: string;
 export const INITIAL_VIEW = { center: [114.302, 34.8146] as [number, number], zoom: 4 };
 const CRITICAL_TILE_READY_TIMEOUT_MS = 15000;
 const APP_DISPLAY_VERSION = __APP_VERSION__;
+
+/** 概览图天地图影像底图 URL 模板（tk 为运行时动态值，token 轮换时需重设） */
+const OVERVIEW_TDT_IMAGERY_URL_TEMPLATE =
+    'https://t0.tianditu.gov.cn/img_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=img&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk={tk}';
+
+function buildOverviewImageryUrl(tk: string): string {
+    return OVERVIEW_TDT_IMAGERY_URL_TEMPLATE.replace('{tk}', tk);
+}
 
 // 图层 z-index 分层方案（SSOT：@ol/layer/zIndexBands，值越大越在上层）
 const Z_INDEX = {
@@ -224,6 +233,8 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
     let compassManagerRef: CompassManager | null = null;
     let _cleanupMapEventHandlers: (() => void) | null = null;
     let _resizeObserver: ResizeObserver | null = null;
+    /** 概览图影像 source：不进 layerInstances，token 轮换时单独 setUrl */
+    let overviewImagerySource: XYZ | null = null;
 
     // ========== 分享入口解析（via composable：useSharedEntryResolver） ==========
     const { parseSharedEntryFlagFromUrl, resolveSharedAddressByLonLat } =
@@ -357,19 +368,25 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
             style: createStyleFromConfig(SEARCH_RESULT_STYLE),
         });
 
-        // 1.3 控件
+        // 1.3 控件（概览图 source 单独持有，token 轮换时显式 setUrl 同步）
+        // 天地图 img_w 在 z=0 无瓦片（会返回「该区域无影像」），限制 minZoom 避免低缩放空白
+        overviewImagerySource = new XYZ({
+            url: buildOverviewImageryUrl(getTiandituTk()),
+            minZoom: 1,
+            maxZoom: 20,
+        });
         const controls = defaultControls({ zoom: false }).extend([
             new OverviewMap({
                 className: 'ol-overviewmap ol-custom-overviewmap',
+                view: new View({
+                    minZoom: 2,
+                    maxZoom: 18,
+                    multiWorld: true,
+                }),
                 layers: [
                     new TileLayer({
                         source: buildRasterBasemapSource(
-                            prioritizeTileSourceRequest(
-                                new XYZ({
-                                    url: `https://t0.tianditu.gov.cn/img_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=img&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${getTiandituTk()}`,
-                                    maxZoom: 20,
-                                }),
-                            ),
+                            prioritizeTileSourceRequest(overviewImagerySource),
                         ),
                     }),
                 ],
@@ -378,6 +395,13 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
                 collapsed: false,
             }),
         ]);
+
+        // 注册 token 刷新钩子：启动时 hydration 与运行时轮换均经 token 池通知，
+        // 保证概览图与主图使用同一 tk（概览图层不在 layerInstances 重建路径内）
+        registerOverviewTokenRefresher((nextTiandituTk: string) => {
+            if (componentUnmountedRef.value || !overviewImagerySource) return;
+            overviewImagerySource.setUrl(buildOverviewImageryUrl(nextTiandituTk));
+        });
 
         // 1.4 实例化地图（先清理旧实例防止泄漏）
         if (mapInstance.value) {
@@ -607,6 +631,9 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
                 }
             }
 
+            // await 期间组件可能已卸载：不得再创建地图、监听器和控制器（孤儿地图泄漏）
+            if (componentUnmountedRef.value) return;
+
             // Phase 1: 同步初始化
             initMap();
             bindActiveMapViewSync();
@@ -674,6 +701,8 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
     onUnmounted(() => {
         unregisterEngineHandlers('ol');
         componentUnmountedRef.value = true;
+        registerOverviewTokenRefresher(null);
+        overviewImagerySource = null;
         if (_resizeObserver) {
             _resizeObserver.disconnect();
             _resizeObserver = null;

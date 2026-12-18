@@ -18,6 +18,22 @@ const TOKEN_POOL_LABELS: Record<string, string> = {
     ovital_tdtkey: '奥维',
 };
 
+/**
+ * 概览图（OverviewMap）token 刷新钩子（模块级单槽注册）。
+ *
+ * 概览图图层由 useMapBootstrap.initMap 创建，不在 layerInstances 内，
+ * token 轮换路径原本触及不到；由 initMap 注册刷新回调，token 变化时在此统一通知。
+ * 仅一行回调、随组件卸载注销，单槽覆盖即可（同时只存在一个 OL 主图实例）。
+ */
+let overviewTokenRefresher: ((nextTiandituTk: string) => void) | null = null;
+
+/** 注册/注销概览图 token 刷新钩子（传入 null 注销） */
+export function registerOverviewTokenRefresher(
+    refresher: ((nextTiandituTk: string) => void) | null,
+): void {
+    overviewTokenRefresher = typeof refresher === 'function' ? refresher : null;
+}
+
 export function createRuntimeMapTokenPool({
     getTiandituTk,
     setTiandituTk,
@@ -67,6 +83,9 @@ export function createRuntimeMapTokenPool({
         if (tiandituChanged) {
             setTiandituTk(nextTiandituTk);
             tiandituTkRef.value = nextTiandituTk;
+            // 概览图不参与 layerInstances 重建，须显式同步其 XYZ source URL，
+            // 否则主图已切到备用 tk、概览图仍在请求失效 key（启动 hydration 同样走这里）
+            overviewTokenRefresher?.(nextTiandituTk);
         }
         if (ovitalChanged) {
             setOvitalTdtkey(nextOvitalTdtkey);

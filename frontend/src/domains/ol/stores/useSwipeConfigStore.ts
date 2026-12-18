@@ -22,6 +22,8 @@ type SwipeConfig = {
     targetLayerIds: string[];
     leftLayerIds: string[];
     rightLayerIds: string[];
+    leftBasemapId: string;
+    rightBasemapId: string;
     leftCustomUrl: string;
     rightCustomUrl: string;
 };
@@ -66,6 +68,8 @@ export const useSwipeConfigStore = defineStore('swipeConfigStore', () => {
         targetLayerIds: normalizeLayerIdList(persisted?.targetLayerIds),
         leftLayerIds: normalizeLayerIdList(persisted?.leftLayerIds),
         rightLayerIds: normalizeLayerIdList(persisted?.rightLayerIds),
+        leftBasemapId: typeof persisted?.leftBasemapId === 'string' ? persisted.leftBasemapId : '',
+        rightBasemapId: typeof persisted?.rightBasemapId === 'string' ? persisted.rightBasemapId : '',
         leftCustomUrl: typeof persisted?.leftCustomUrl === 'string' ? persisted.leftCustomUrl : '',
         rightCustomUrl: typeof persisted?.rightCustomUrl === 'string' ? persisted.rightCustomUrl : '',
     });
@@ -86,6 +90,12 @@ export const useSwipeConfigStore = defineStore('swipeConfigStore', () => {
         }
         if (config.rightLayerIds !== undefined) {
             swipeConfig.value.rightLayerIds = normalizeLayerIdList(config.rightLayerIds);
+        }
+        if (config.leftBasemapId !== undefined) {
+            swipeConfig.value.leftBasemapId = String(config.leftBasemapId || '').trim();
+        }
+        if (config.rightBasemapId !== undefined) {
+            swipeConfig.value.rightBasemapId = String(config.rightBasemapId || '').trim();
         }
         if (config.leftCustomUrl !== undefined) {
             swipeConfig.value.leftCustomUrl = String(config.leftCustomUrl || '').trim();

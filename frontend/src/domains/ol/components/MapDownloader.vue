@@ -70,6 +70,9 @@
                             </span>
                             <span class="dock-msg">{{ displayStoreMessage || expiresHint }}</span>
                             <span v-if="hasBackendActions" class="dock-actions">
+                                <button v-if="store.isRunning && store.taskId" class="btn btn-danger btn-sm" type="button" @click="handleCancelActiveTask">
+                                    {{ t('mapDownload.cancelDownload') }}
+                                </button>
                                 <button v-if="store.isPolling" class="btn btn-ghost btn-sm" type="button" @click="store.stopPolling">
                                     {{ t('mapDownload.stopPolling') }}
                                 </button>

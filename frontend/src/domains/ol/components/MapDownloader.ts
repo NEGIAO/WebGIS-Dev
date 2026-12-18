@@ -154,6 +154,7 @@ export class Instance {
 			downloading: this.t('mapDownload.statusDownloading'),
 			stitching: this.t('mapDownload.statusStitching'),
 			success: this.t('mapDownload.statusSuccess'),
+			cancelled: this.t('mapDownload.statusCancelled'),
 			expired: this.t('mapDownload.statusExpired'),
 			failed: this.t('mapDownload.statusFailed'),
 		};
@@ -239,7 +240,9 @@ export class Instance {
 			(this.store.status === 'success' || this.transferState.value.error !== '')
 	);
 
-	public hasBackendActions = computed(() => this.store.isPolling || this.canDownloadNow.value);
+	public hasBackendActions = computed(
+		() => this.store.isPolling || (this.store.isRunning && Boolean(this.store.taskId)) || this.canDownloadNow.value
+	);
 
 	public hasTransferActions = computed(() => this.transferState.value.active || this.canRedownload.value);
 
@@ -348,7 +351,7 @@ export class Instance {
 			() => this.estimateCurrentCost()
 		);
 
-		// 监听后端状态：任务成功后根据用户选择的模式自动触发下载
+		// 监听后端状态：任务成功后自动触发下载；终态时刷新配额与任务列表
 		watch(
 			() => this.store.status,
 			(newStatus) => {
@@ -361,6 +364,19 @@ export class Instance {
 				) {
 					if (this.store.downloadMode === 'progressive') this.downloadFileToLocal();
 					else this.browserManagedDownload(this.store.taskId);
+				}
+				if (['success', 'failed', 'cancelled'].includes(newStatus)) {
+					this.loadDownloadQuota();
+					this.store.fetchMyTasks();
+				}
+			}
+		);
+
+		watch(
+			() => this.activeTab.value,
+			(tab) => {
+				if (tab === 'history') {
+					this.store.fetchMyTasks();
 				}
 			}
 		);
@@ -670,8 +686,21 @@ export class Instance {
 				this.store.clipToExtent ? this.t('mapDownload.taskSubmittedClip') : this.t('mapDownload.taskSubmittedGrid')
 			);
 			this.loadDownloadQuota();
+			this.store.fetchMyTasks();
 		} else if (this.store.lastError) {
 			this.message.error(this.resolveStoreText(this.store.lastError));
+		}
+	};
+
+	public handleCancelActiveTask = async () => {
+		try {
+			const cancelled = await this.store.cancelActiveTask();
+			if (!cancelled) return;
+			this.message.success(this.t('mapDownload.cancelSuccess'));
+			this.loadDownloadQuota();
+			this.store.fetchMyTasks();
+		} catch (error: any) {
+			this.message.error(String(error?.message || error || this.t('mapDownload.errLookupFailed')));
 		}
 	};
 
@@ -717,7 +746,13 @@ export class Instance {
 
 	public handleCancelFromList = async (task: any) => {
 		await apiDownloadCancelTask(task.task_id);
+		if (this.store.taskId === task.task_id) {
+			this.store.stopPolling();
+			this.store.status = 'cancelled';
+			this.store.message = 'mapDownload.statusCancelled';
+		}
 		this.message.success(this.t('mapDownload.cancelSuccess'));
+		this.loadDownloadQuota();
 		this.store.fetchMyTasks();
 	};
 

@@ -133,7 +133,7 @@ export class Instance {
 | 状态归属 | 业务数据进 Pinia，UI 局部态留 `Instance` | 防止「换个容器继续耦合」 |
 | 复用逻辑 | 抽 `composables/useXxx.ts`，`Instance` 只调度 | 500–600 行软上限的主要达成手段 |
 | 类型导入 | `import { type PropType }` 或 `import type` | `isolatedModules: true` |
-| 图标 | `@lucide/vue`，禁 emoji、禁 Element Plus | Force_command §3 |
+| 图标 | `@lucide/vue`，禁 emoji、禁 Element Plus | `dev-conventions.md` / `Force_command.md` §3 |
 
 ---
 

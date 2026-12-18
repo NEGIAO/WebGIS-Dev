@@ -37,6 +37,11 @@ export class Instance {
     }
 
     public selectTool = (type: string) => {
+        if (this.activeType.value === type) {
+            this.activeType.value = '';
+            this.emit('measure-type', 'CancelInteraction');
+            return;
+        }
         this.activeType.value = type;
         this.emit('measure-type', type);
     };

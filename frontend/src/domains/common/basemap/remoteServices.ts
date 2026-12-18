@@ -385,7 +385,8 @@ export function prepareRemoteServiceRecord(payload: RemoteServicePayload): Remot
         const { selectedIds: _ignoredSelection, ...restPayload } = payload;
         Object.assign(existing, restPayload, {
             url: normalizedUrl,
-            visible: payload.visible !== undefined ? payload.visible : true,
+            // 未显式传 visible 时保留既有记录状态：重注册已隐藏的服务不得被重置为可见
+            visible: payload.visible !== undefined ? payload.visible : existing.visible,
         });
         if (!preserveSelection) {
             existing.selectedIds = selectedIds;

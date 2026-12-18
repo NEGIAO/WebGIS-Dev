@@ -15,6 +15,7 @@
  */
 
 import { useAuthStore } from '@common/user/stores/useAuthStore';
+import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import { clearAuthSession, setAuthSession, syncUserRoleToUrl } from './auth';
 
 /**
@@ -25,6 +26,8 @@ import { clearAuthSession, setAuthSession, syncUserRoleToUrl } from './auth';
 export function commitLoginSession(token: string, user: any): void {
     setAuthSession({ token, user });
     syncUserRoleToUrl(user);
+    // 身份切换（游客 → 登录用户）后旧额度快照立即失效，否则 20s 内预检仍按游客额度拦截
+    clearCachedQuotaSnapshot();
     try {
         // 回填全局 authStore：SPA 内登录不会触发 ensureValidSession（守卫在 GIS 已加载
         // 时短路放行），authStore.user 若不在此同步将一直停留在登录前旧身份，
@@ -41,6 +44,7 @@ export function commitLoginSession(token: string, user: any): void {
  */
 export function resetAuthSessionState(): void {
     clearAuthSession();
+    clearCachedQuotaSnapshot();
     try {
         useAuthStore().resetValidation();
     } catch {

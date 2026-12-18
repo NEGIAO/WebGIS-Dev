@@ -51,6 +51,19 @@ describe('OL import terminal contract', () => {
         expect(records).toEqual([old]); expect(removeLayer).toHaveBeenCalledWith(layer); expect(dispose).toHaveBeenCalledOnce();
     });
 
+    it('revokes archive URLs after a successful commit and the committed layer is deleted', async () => {
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+        const packet = { kind: 'geojson', entryName: 'point.geojson', geojsonData: geo, dataProjection: 'EPSG:4326' };
+        vi.mocked(dispatchGisData).mockResolvedValueOnce({ packets: [packet], errors: [], warnings: [], blobUrls: ['blob:committed-archive'] } as any);
+        const { api, records } = setup();
+        const result = await api.addUserDataLayer({ name: 'archive.zip', type: 'zip', content: new ArrayBuffer(0) }) as ImportResult;
+        expect(result.status).toBe('succeeded'); expect(records).toHaveLength(1);
+        expect(revoke).not.toHaveBeenCalled();
+        rollbackOlImportLayer({}, records, result.layers[0].layerId);
+        expect(revoke.mock.calls).toEqual([['blob:committed-archive']]);
+        revoke.mockRestore();
+    });
+
     it('keeps the first imported archive URLs alive through a second import until its layer is removed', async () => {
         const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
         const packet = { kind: 'geojson', entryName: 'point.geojson', geojsonData: geo, dataProjection: 'EPSG:4326' };

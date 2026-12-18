@@ -38,7 +38,7 @@ export interface CesiumMapCommandAdapterOptions {
     getCesium?: () => typeof Cesium | null | undefined;
     /** 运行时状态快照读取器 */
     getRuntimeState?: GetRuntimeState;
-    /** 底图切换 sink */
+    /** 底图切换 sink（返回 true 表示成功；false / undefined / {success:false} 均为失败） */
     setBasemap?: (validated: ValidatedBasemapArg) => any;
     /** GeoJSON 导入 sink（复用统一导入管线） */
     importGeoJson?: (payload: { resources: File[]; silent: boolean }) => any;
@@ -260,10 +260,21 @@ export function createCesiumMapCommandAdapter({
         if (typeof setBasemap !== 'function') {
             return { success: false, code: 'MAP_RUNTIME_NOT_READY', message: 'Cesium basemap switching is not ready' };
         }
-        const switched = await setBasemap(validated);
+        let switched: any;
+        try {
+            switched = await setBasemap(validated);
+        } catch {
+            switched = false;
+        }
         const resultingMapState = captureState();
         const isCustomUrl = Boolean(validated.url);
-        if (switched === false) {
+        // fail-closed：sink 的实际返回语义并不统一——setBasemapById 返回 boolean，
+        // handleCustomBasemapSubmit 在验证/应用失败路径返回 undefined（WMS 不可达、
+        // XYZ URL 非法），还可能透传 { success: false } 结构化结果。
+        // 只有明确为 true / { success: true } 才算切换成功，undefined 绝不能当成功上报。
+        const switchSucceeded = switched === true
+            || (switched && typeof switched === 'object' && switched.success === true);
+        if (!switchSucceeded) {
             return {
                 success: false,
                 code: 'BASEMAP_SWITCH_FAILED',

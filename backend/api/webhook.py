@@ -254,7 +254,12 @@ async def webhook_receive(request: Request):
     secret = _webhook_secret()
     if secret:
         provided = _provided_secret(request)
-        if not provided or not hmac.compare_digest(provided, secret):
+        # 字节级比较：compare_digest 对含非 ASCII 的 str 抛 TypeError（返回 500），
+        # 编码后恒为 bytes 且长度不等时短路，既安全又不受投递头编码影响
+        if (
+            not provided
+            or not hmac.compare_digest(provided.encode("utf-8", "ignore"), secret.encode("utf-8"))
+        ):
             logger.warning("HF Webhook 密钥校验失败（path=%s）", request.url.path)
             return _ack(ok=False)
 

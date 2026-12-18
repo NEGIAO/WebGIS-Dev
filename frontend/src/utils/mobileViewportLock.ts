@@ -21,8 +21,12 @@ function isExempt(target: EventTarget | null): boolean {
 }
 
 function touchList(event: Event, key: 'touches' | 'changedTouches'): TouchPoint[] {
-    const list = (event as unknown as Record<string, unknown>)[key];
-    return Array.isArray(list) ? (list as TouchPoint[]) : [];
+    // 真实浏览器中的 event.touches / changedTouches 是 DOM TouchList（类数组对象，
+    // 有 length 与数字索引），不是 Array —— 不能用 Array.isArray 判断，否则真机上
+    // 永远得到空数组、双击/双指拦截全部失效。这里按 ArrayLike 读取后转成数组。
+    const list = (event as unknown as Record<string, unknown>)[key] as ArrayLike<TouchPoint> | null | undefined;
+    if (!list || typeof list.length !== 'number') return [];
+    return Array.from(list);
 }
 
 /**
@@ -42,14 +46,16 @@ export function installMobileViewportLock(): () => void {
     const onTouchStart = (event: Event) => {
         const touches = touchList(event, 'touches');
         if (touches.length < 2) return;
-        pinchFromExempt = isExempt(touches[0]?.target ?? null);
+        // 只有全部触点都落在豁免区域（地图/表单）才放行双指缩放：
+        // 此前只看第一个触点，一指在地图、一指在页面其它区域时整页缩放会被错误放行。
+        pinchFromExempt = touches.every((touch) => isExempt(touch?.target ?? null));
         if (!pinchFromExempt) event.preventDefault();
     };
 
     const onTouchMove = (event: Event) => {
         const touches = touchList(event, 'touches');
         if (touches.length < 2 || pinchFromExempt) return;
-        if (!isExempt(touches[0]?.target ?? null)) event.preventDefault();
+        if (!touches.every((touch) => isExempt(touch?.target ?? null))) event.preventDefault();
     };
 
     const onTouchEnd = (event: Event) => {

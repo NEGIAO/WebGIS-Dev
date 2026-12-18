@@ -224,7 +224,9 @@ export function createDrawMeasureFeature({
 
         drawInteraction = null;
         snapInteraction = null;
+        sketchFeature = null;
         helpTooltipEl = null;
+        measureTooltipEl = null;
 
         // 清理外部ref
         tooltipRef.helpTooltipEl = null;

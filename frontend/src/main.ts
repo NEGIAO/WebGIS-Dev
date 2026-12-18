@@ -52,7 +52,9 @@ window.setInterval(async () => {
     if (!getAuthToken() && !getGuestToken()) return;
     _sessionCheckInFlight = true;
     try {
-        await apiAuthMe();
+        // silent：周期体检失败（后端不可用/网络抖动）不得每分钟弹一次全局错误 toast；
+        // 真正的 401 SESSION_EXPIRED 仍由拦截器统一走 markSessionExpired 事件提示。
+        await apiAuthMe({ silent: true });
     } catch {
         /* 401 已由拦截器统一处理；其它失败静默，不打断浏览 */
     } finally {

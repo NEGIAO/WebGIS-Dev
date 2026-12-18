@@ -66,10 +66,13 @@ export function useCesiumLayers({
     cesiumIonToken,
     dataImport,
 } = {} as UseCesiumLayersOptions) {
-    setCapabilitiesProxyBuilder(
-        (url) => (url ? tileProxyUrl(url) : null),
-        'cesium',
-    );
+    // viewer 创建 ⇆ builder 注册一一对应：initViewer 时幂等执行（cleanupLayers 注销后
+    // resetCesiumViewerForRetry→boot 重试链会重新走 initViewer，保证重注册）。
+    const registerCapabilitiesProxyBuilder = () =>
+        setCapabilitiesProxyBuilder(
+            (url) => (url ? tileProxyUrl(url) : null),
+            'cesium',
+        );
 
     let cesiumRemoteAdapter: any = null;
     function ensureRemoteServiceAdapter() {
@@ -503,7 +506,7 @@ export function useCesiumLayers({
             const info = await ensureWmsServiceInfo(normalizedUrl);
             if (!info || !info.layerOptions?.length) {
                 message.warning('无法解析该地图服务（REST 与 WMS 均不可达或无可用图层）', { closable: true });
-                return;
+                return false;
             }
 
             const selectedLayer = updateCustomWmsLayerSelection(normalizedUrl, wmsLayer, info);
@@ -550,13 +553,13 @@ export function useCesiumLayers({
                 geographicBbox: info.geographicBbox as [number, number, number, number],
                 queryable: info.queryable === true,
             }, { engine: 'cesium' });
-            return;
+            return true;
         }
 
         const config = normalizeCustomXyzUrl(normalizedUrl);
         if (!config.valid) {
             message.warning(config.message, { closable: true });
-            return;
+            return false;
         }
 
         const urlChanged = customXyzBasemapUrl.value !== normalizedUrl;
@@ -567,11 +570,12 @@ export function useCesiumLayers({
                 applyBasemap(CUSTOM_XYZ_BASEMAP_ID, { forceReload: true });
             }
             message.success('已加载自定义 XYZ 图源');
-            return;
+            return true;
         }
 
         activeBasemap.value = CUSTOM_XYZ_BASEMAP_ID;
         message.success('已切换到自定义 XYZ 图源');
+        return true;
     }
 
     function cleanupLayers() {
@@ -589,6 +593,7 @@ export function useCesiumLayers({
     }
 
     return {
+        registerCapabilitiesProxyBuilder,
         activeBasemap,
         activeTerrain,
         customXyzBasemapUrl,

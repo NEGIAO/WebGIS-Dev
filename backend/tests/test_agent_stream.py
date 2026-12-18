@@ -292,6 +292,42 @@ class StreamRotationRegressionTests(unittest.TestCase):
         # HTTP 确定性失败不整轮重试：仅 1 次调用，以 error 事件收束
         self.assertEqual(len(calls), 1)
         parsed = self._parsed(events)
+
+    def test_zero_output_clean_done_rotates_to_next_candidate(self):
+        """干净 [DONE] 零输出必须轮换下一候选（不得被 stream_done 锁定）。"""
+        empty_done = [
+            'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            "data: [DONE]",
+        ]
+        events, calls = self._run(
+            [_FakeResponse(lines=empty_done), _FakeResponse(lines=SUCCESS_LINES)],
+            candidates=("k1", "k2"),
+        )
+        self.assertEqual(len(calls), 2)
+        parsed = self._parsed(events)
+        deltas = [p["delta"] for p in parsed if isinstance(p, dict) and p.get("type") == "delta"]
+        self.assertEqual(deltas, ["hello", " world"])
+        types = [p if p == "[DONE]" else p.get("type") for p in parsed]
+        self.assertIn("final", types)
+        self.assertEqual(types[-1], "[DONE]")
+
+    def test_all_candidates_zero_output_still_reports_error(self):
+        empty_done = [
+            'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":null}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            "data: [DONE]",
+        ]
+        events, calls = self._run(
+            [_FakeResponse(lines=empty_done), _FakeResponse(lines=empty_done)],
+            candidates=("k1", "k2"),
+        )
+        self.assertEqual(len(calls), 2)
+        parsed = self._parsed(events)
+        types = [p if p == "[DONE]" else p.get("type") for p in parsed]
+        self.assertIn("error", types)
+        self.assertNotIn("final", types)
+        self.assertNotIn("[DONE]", types)
         types = [p.get("type") for p in parsed if isinstance(p, dict)]
         self.assertIn("error", types)
         self.assertNotIn("final", types)

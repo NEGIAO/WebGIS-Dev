@@ -39,6 +39,18 @@ export function useCesiumCompass({
     let entity: any = null;
     let clickHandler: any = null;
 
+    // watch loadedDataSources：TOC「删除」会把记录从列表移除但不会调用本模块的
+    // removeEntity，本地 entity 引用不清空会导致后续状态变化重建幽灵记录；
+    // viewer 重建（token 重试）后旧实体随旧 viewer 销毁，同样需要置空重建。
+    watch(
+        () => loadedDataSources.value.some((item: any) => item.id === CESIUM_COMPASS_SOURCE_ID),
+        (exists) => {
+            if (!exists && entity) {
+                entity = null;
+            }
+        },
+    );
+
     function removeEntity(): void {
         const viewer = getViewer();
         if (viewer && entity) {
@@ -60,6 +72,11 @@ export function useCesiumCompass({
                     type: 'imagery',
                     entity: target,
                     managedByModule: true,
+                    // TOC 透明度滑杆经 setRecordOpacity 落到本记录；imagery 分支按
+                    // ImageryLayer.alpha 写入 Entity 是无效操作，必须回写罗盘 store
+                    // 才能由下方 watch 重建 ImageMaterialProperty.color（场景真实生效）。
+                    // 用回调而非直接耦合 store：display 适配器保持领域无关。
+                    setOpacity: (next: number) => compassStore.setOpacity(next),
                 },
             ];
         } else if (!target && exists) {
