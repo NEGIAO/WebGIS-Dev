@@ -50,7 +50,7 @@ describe('OpenLayers expression SDK integration', () => {
             label: { enabled: true, color: '#123456', haloWidth: 3, backgroundEnabled: true, offsetY: -20 } }));
         const styles = compileOlGeometry(resolved);
         expect(styles).toHaveLength(2);
-        expect(styles[0].getStroke()?.getWidth()).toBe(6);
+        expect(styles[0].getStroke()?.getWidth()).toBe(5);
         expect(styles[1].getStroke()?.getLineDash()).toEqual([10, 6]);
         const label = compileOlLabel(resolved.label, '南京');
         expect(label.getText()?.getFill()?.getColor()).toBe('#123456');
@@ -261,7 +261,8 @@ describe('OpenLayers expression SDK integration', () => {
     it('rounded bitmap labels keep the same screen offset as native text', () => {
         const noop = () => {};
         const context = { measureText: () => ({ width: 30 }), scale: noop, save: noop, restore: noop,
-            beginPath: noop, moveTo: noop, arcTo: noop, closePath: noop, fill: noop, stroke: noop, strokeText: noop, fillText: noop };
+            beginPath: noop, moveTo: noop, arcTo: noop, closePath: noop, fill: noop, stroke: noop, strokeText: noop, fillText: noop,
+            clip: noop, fillRect: noop, createLinearGradient: () => ({ addColorStop: noop }) };
         class ImageStub { width = 100; height = 40; }
         vi.stubGlobal('Image', ImageStub);
         vi.stubGlobal('document', { createElement: () => ({ width: 100, height: 40, getContext: () => context,

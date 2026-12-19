@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.41）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.42）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -199,9 +199,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.42** | 2026-12-19 | 暂存区整批整合为唯一版本：多坐标系识别与规范化（后端本地 pyproj `/api/geo/crs/resolve` + rasterio GeoTIFF 重投影 `/api/geo/raster/reproject`，EPSG 离线优先；前端支持 EPSG/URN/WKT/ESRI PRJ/`+proj=`、西安 80/北京 54/CGCS2000/UTM 与基准风险提示，非原生 CRS 导入前遮罩确认）；≥50 MB/≥200 MB 大文件导入遮罩确认；属性表 UI/交互 Bug 集中修复（图标 fill 破坏、拖拽热区、双击编辑、固定操作列等）；`AccordionCard` 手风琴卡片重构 TOC 样式/上传区/地图下载面板；符号模板净面/斜纹/网格与制图字体随机；Blender 风格相机取景；本批 Code Review 另修复 CRS 接口阻塞事件循环并校准失效的符号回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.41** | 2026-12-18 | 暂存区整批整合为唯一版本：Bug 与历史遗留问题集中审计修复（39 项）——后端 Agent 配置 `0.0` 折叠、HTTPException 响应头透传、legacy 登录节流、游客 token 落库失败仍签发、下载提前取消丢配额、OAuth 绑定账号接管、SSRF DNS 复判与 CGNAT 拦截、空间分析匿名调用、个人 Key 代理护栏、realtime 线程化等；前端 401 语义细分、会话快照缓存、TouchList 真机缩放锁失效、Agent 坐标校验、个人 Key 假成功、飞行 HUD 状态、罗盘/高程网格透明度、概览图 token 轮换等；配套新增/扩充前后端回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.40** | 2026-12-17 | 本批暂存区整合为唯一版本：本地 Docker AI 宿主网关联调（`host.docker.internal` 回环识别 + `AGENT_ALLOW_INSECURE_BASE_URL`）；移动端整页缩放锁（viewport + 触摸手势锁，地图/表单豁免）；三维模块资源加载统一 HUD 实时字节进度与取消（风场/人物漫游/路线漫游/面状航线/流体淹没），修复人物漫游碰撞失效与朝向/动画僵直；地名搜索默认高德、选中自动折叠与再聚焦无感展开、捕获阶段全局失焦收起、统一结果浮层白卡重构（hex 712→703）；本批暂存区 Code Review 另修复同 owner 加载会话互相关闭遮罩、人物漫游重入、主动切动画被误判播完、地名检索过期响应回填、路线漫游重入等缺陷。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.39** | 2026-12-17 | 历史遗留清理（体积云断言对齐 0.2、贴地死导出收敛、底图目录 i18n、死配置键注销 174→172、文档断链与 TODO 台账治理）；Turnstile 仅保留发码 `send_code` 与僵尸验证 `presence_verify`，发码内嵌门禁，HF 部署归档纳入根 README 修复版本号 `V0.0.0`；在线僵尸检测 5 分钟空闲挑战 + 30 秒超时回收 token（多标签安全），僵尸验证可靠性修复（弹层预热、验证中暂停超时、提交时刻判定、前端冻结倒计时）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -269,6 +269,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.41 · 开发中 · 最后更新 2026-12-18</sub>
+<sub>V3.7.42 · 开发中 · 最后更新 2026-12-19</sub>
 
 </div>

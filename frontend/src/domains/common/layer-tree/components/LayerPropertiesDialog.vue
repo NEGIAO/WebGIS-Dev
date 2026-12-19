@@ -180,7 +180,18 @@
                     <ThemedSelect
                         v-model="crsDraft"
                         class="lp-crs-select"
-                     :options="[{ value: '', label: '预置坐标系…' }, ...BASIC_CRS_PRESETS.map((preset: any) => ({ value: preset.code, label: `${preset.label} · ${preset.code.slice(5)}`, group: '常用' })), ...cgcsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'CGCS2000 三度带' })), ...utmPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'UTM' }))]" searchable />
+                        :options="[
+                            { value: '', label: '预置坐标系…' },
+                            ...BASIC_CRS_PRESETS.map((preset: any) => ({ value: preset.code, label: `${preset.label} · ${preset.code.slice(5)}`, group: '常用' })),
+                            ...cgcsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'CGCS2000 三度带（中央经线）' })),
+                            ...cgcsZonePresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'CGCS2000 三度带（含带号）' })),
+                            ...cgcsSixPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'CGCS2000 六度带（中央经线）' })),
+                            ...xian80Presets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: '西安 1980 三度带（缺七参数）' })),
+                            ...beijing54Presets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: '北京 1954 三度带（缺七参数）' })),
+                            ...utmPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'UTM' })),
+                        ]"
+                        searchable
+                    />
                     <input
                         v-model="crsCustom"
                         class="lp-crs-input"

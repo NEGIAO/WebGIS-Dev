@@ -148,7 +148,7 @@ describe('cross-engine delivery and asynchronous editing', () => {
         }, { isCurrent: () => current });
         current = false; release();
         expect(await pending).toEqual([]); expect(started).toEqual([target.layerId]);
-        expect(getPresentation(target)?.resolved.symbol.strokeWidth).toBe(2);
+        expect(getPresentation(target)?.resolved.symbol.strokeWidth).toBe(1);
     });
 
     it('batch edits preserve mixed fields until explicitly unified and keep each source policy', async () => {

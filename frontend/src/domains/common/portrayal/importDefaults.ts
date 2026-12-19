@@ -1,17 +1,21 @@
 /** 文件导入与业务绘制默认策略：KML/KMZ/CZML 保留源样式，其余随机（防连续重复）选用 9 套图形模板 + 4 套标注模板。 */
 import { createStyleDocument } from './documents';
 import {
+    CARTOGRAPHIC_FONT_PRESETS,
     CARTOGRAPHIC_LABEL_TEMPLATES,
     CARTOGRAPHIC_SYMBOL_TEMPLATES,
     computeSafePointLabelOffset,
+    getCartographicFontPreset,
     getCartographicLabelTemplate,
     getCartographicSymbolTemplate,
+    type CartographicFontId,
     type LabelPresetId,
 } from './symbolTemplates';
 import type { SourcePolicy, StyleDocument } from './types';
 
 let lastSymbolTemplateId = '';
 let lastLabelPresetId: LabelPresetId | '' = '';
+let lastFontPresetId: CartographicFontId | '' = '';
 
 /** 根据稳定数据键确定性挑选 9 套精修模板之一（保留供需要可重复映射的调用方）。 */
 export function pickCartographicTemplateId(key: string): string {
@@ -38,13 +42,23 @@ export function pickRandomLabelPresetId(): LabelPresetId {
     return picked;
 }
 
-/** 构造基于指定精修点线面模板 + 可选标注模板的中立 StyleDocument。 */
+/** 从 6 套制图字体中随机抽取一套（保证连续两次抽取不重复）。 */
+export function pickRandomFontPresetId(): CartographicFontId {
+    const pool = CARTOGRAPHIC_FONT_PRESETS.filter((item) => item.id !== lastFontPresetId);
+    const list = pool.length ? pool : CARTOGRAPHIC_FONT_PRESETS;
+    const picked = list[Math.floor(Math.random() * list.length)].id;
+    lastFontPresetId = picked;
+    return picked;
+}
+
+/** 构造基于指定精修点线面模板 + 可选标注模板/字体的中立 StyleDocument。 */
 export function createTemplatePresentation(
     templateId: string,
     options: {
         sourcePolicy?: SourcePolicy;
         labelEnabled?: boolean;
         labelPresetId?: LabelPresetId;
+        fontId?: CartographicFontId;
         labelField?: string;
         labelText?: string;
     } = {},
@@ -67,6 +81,9 @@ export function createTemplatePresentation(
         });
         // 标注模板的 enabled 只是预览配方，不能决定新建图层显隐；此处删除，缺省由下方 labelEnabled 决定（默认关闭）。
         delete labelOverrides.enabled;
+    }
+    if (options.fontId) {
+        labelOverrides.fontFamily = getCartographicFontPreset(options.fontId).fontFamily;
     }
     if (options.labelEnabled !== undefined) labelOverrides.enabled = options.labelEnabled;
     if (options.labelField !== undefined) labelOverrides.field = options.labelField;
@@ -96,13 +113,20 @@ export function createTemplatePresentation(
 export function buildLabelVisibilityPatch(
     document: StyleDocument | undefined,
     visible: boolean,
-    presetId: LabelPresetId = 'carto_light_halo',
+    presetId?: LabelPresetId,
 ): Record<string, unknown> {
-    const tpl = getCartographicLabelTemplate(presetId);
     const current = document?.label ?? {};
+    const shouldRandomize = visible && !presetId && !current.fontFamily;
+    const tpl = getCartographicLabelTemplate(
+        presetId ?? (shouldRandomize ? pickRandomLabelPresetId() : 'carto_light_halo'),
+    );
+    const fallbackFontFamily = shouldRandomize
+        ? getCartographicFontPreset(pickRandomFontPresetId()).fontFamily
+        : tpl.label.fontFamily;
     return {
         ...tpl.label,
         ...current,
+        fontFamily: current.fontFamily || fallbackFontFamily,
         enabled: visible,
         field: current.field ?? '',
         // 空边框色是「无边框」契约值，用 ?? 保留；其它边框字段缺省时才回退模板。
@@ -113,7 +137,7 @@ export function buildLabelVisibilityPatch(
     };
 }
 
-/** 随机组合一套图形符号模板（9 选 1）与一套标准标注模板（4 选 1），供绘制、标注、导入统一调用。 */
+/** 随机组合一套图形符号模板（9 选 1）、标准标注模板（4 选 1）与制图字体（6 选 1），供绘制、标注、导入统一调用。 */
 export function createRandomTemplatePresentation(options: {
     sourcePolicy?: SourcePolicy;
     labelEnabled?: boolean;
@@ -123,6 +147,7 @@ export function createRandomTemplatePresentation(options: {
     return createTemplatePresentation(pickRandomSymbolTemplateId(), {
         sourcePolicy: options.sourcePolicy ?? 'replace',
         labelPresetId: pickRandomLabelPresetId(),
+        fontId: pickRandomFontPresetId(),
         labelEnabled: options.labelEnabled,
         labelField: options.labelField ?? '',
         labelText: options.labelText,

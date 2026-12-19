@@ -207,11 +207,11 @@ export class Instance {
 
 	public statSummary = computed(() => {
 		const key = this.statsField.value;
-		if (!key) return { sum: '0.00', avg: '0.00' };
+		if (!key) return { sum: '—', avg: '—' };
 		const values = this.rows.value
 			.map((row: AttrRow) => Number(row.properties?.[key]))
 			.filter((value: number) => Number.isFinite(value));
-		if (!values.length) return { sum: '0.00', avg: '0.00' };
+		if (!values.length) return { sum: '—', avg: '—' };
 		const sum = values.reduce((acc: number, value: number) => acc + value, 0);
 		const avg = sum / values.length;
 		return {
@@ -394,7 +394,7 @@ export class Instance {
 
 	public commitCellEdit = (row: AttrRow, field: { key: string; type?: string }): void => {
 		const target = this.cellEditor.target.value;
-		if (!target || target.rowKey !== String(row.id)) return;
+		if (!target || target.rowKey !== String(row.id) || target.columnKey !== field.key) return;
 		const raw = String(this.editingValue.value ?? '').trim();
 		let value: unknown = raw;
 		if (field.type === 'number' && raw !== '') {
@@ -508,7 +508,7 @@ export class Instance {
 	public stopColResize = (): void => {
 		const wasResizing = !!this.colResize.value;
 		this.colResize.value = null;
-		document.body.style.cursor = 'auto';
+		document.body.style.cursor = '';
 		window.removeEventListener('pointermove', this.onColResizeMove);
 		window.removeEventListener('pointerup', this.stopColResize);
 		window.removeEventListener('pointercancel', this.stopColResize);

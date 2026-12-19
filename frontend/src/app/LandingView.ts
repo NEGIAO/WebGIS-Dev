@@ -31,6 +31,7 @@ import {
 	ChevronRight,
 	Cloud,
 	CloudSun,
+	Compass,
 	Crosshair,
 	ExternalLink,
 	FileUp,
@@ -81,9 +82,23 @@ const VISITOR_LABEL_KEYS: Record<string, string> = {
 	totalPv: 'visitorTotalPv',
 };
 
-/** 核心功能卡片：图标 + i18n key，避免 12 段近似模板重复 */
-const FEATURES = Object.freeze([
-	// hero = 桌面 3 列网格里的主卡：跨 2 列 2 行，首尾各一张主卡与环绕小卡形成呼应
+/** 核心功能卡片配置：图标 + i18n key，避免 13 段近似模板重复 */
+interface FeatureConfig {
+	key: string;
+	icon: Component;
+	/** hero = 桌面 3 列网格里的主卡：跨 2 列 2 行，首尾各一张主卡与环绕小卡形成呼应 */
+	hero?: boolean;
+	previewKey?: 'main' | 'georef';
+	/** wide = 通栏宽卡：3 列 / 2 列断点下均占满一整行，网格恰好铺满（见 CSS 说明） */
+	wide?: boolean;
+	/** 能力标签行 i18n key（' · ' 分隔短语串，与 techLayer*Tags 同一书写约定） */
+	tagsKey?: string;
+}
+
+/** 标签短语串分隔符：i18n 文案里的「 · 」 */
+const FEATURE_TAG_SEPARATOR = /\s*·\s*/;
+
+const FEATURES: readonly FeatureConfig[] = Object.freeze([
 	{ key: 'feature1', icon: Globe, hero: true, previewKey: 'main' as const },
 	{ key: 'feature2', icon: Layers },
 	{ key: 'feature3', icon: FileUp },
@@ -96,6 +111,7 @@ const FEATURES = Object.freeze([
 	{ key: 'feature12', icon: Sparkles, hero: true, previewKey: 'georef' as const },
 	{ key: 'feature10', icon: Building2 },
 	{ key: 'feature11', icon: Crosshair },
+	{ key: 'feature13', icon: Compass, wide: true, tagsKey: 'landing.feature13Tags' },
 ]);
 
 /** Hero 统计条：可量化项（num 非空）进入视口时从 0 滚到目标值 */
@@ -174,7 +190,7 @@ const NAV_SCROLL_OFFSET = 76;
 export default defineComponent({
 	name: 'LandingView',
 	// 模板以标签形式直接使用的图标，必须显式注册（<script src> 无编译期自动注入）
-	components: { BrandIcon, SectionTitle, Bot, Building2, ChartArea, ChevronRight, Cloud, CloudSun, Crosshair, ExternalLink, FileUp, GitFork, Globe, Grid2X2, IdCard, Layers, LogIn, Mail, MapPinned, Rocket, Route, Send, ShieldCheck, Star, UserRound, Wrench, X, Zap },
+	components: { BrandIcon, SectionTitle, Bot, Building2, ChartArea, ChevronRight, Cloud, CloudSun, Compass, Crosshair, ExternalLink, FileUp, GitFork, Globe, Grid2X2, IdCard, Layers, LogIn, Mail, MapPinned, Rocket, Route, Send, ShieldCheck, Star, UserRound, Wrench, X, Zap },
 	props: propDefine,
 	emits: [],
 	setup(props, ctx) {
@@ -224,6 +240,7 @@ export class Instance {
 	public chartUseFallback!: ReturnType<typeof useLandingGithubAndVersion>['chartUseFallback'];
 	public chartDead!: ReturnType<typeof useLandingGithubAndVersion>['chartDead'];
 	public appVersion!: ReturnType<typeof useLandingGithubAndVersion>['appVersion'];
+	public heroVersion!: ReturnType<typeof useLandingGithubAndVersion>['heroVersion'];
 	public formattedStars!: ReturnType<typeof useLandingGithubAndVersion>['formattedStars'];
 	public formattedForks!: ReturnType<typeof useLandingGithubAndVersion>['formattedForks'];
 	public starChartSrc!: ReturnType<typeof useLandingGithubAndVersion>['starChartSrc'];
@@ -305,6 +322,7 @@ export class Instance {
 		this.chartUseFallback = gh.chartUseFallback;
 		this.chartDead = gh.chartDead;
 		this.appVersion = gh.appVersion;
+		this.heroVersion = gh.heroVersion;
 		this.formattedStars = gh.formattedStars;
 		this.formattedForks = gh.formattedForks;
 		this.starChartSrc = gh.starChartSrc;
@@ -345,6 +363,14 @@ export class Instance {
 			no: String(index + 1).padStart(2, '0'),
 			title: this.t(`landing.${feature.key}Title`),
 			desc: this.t(`landing.${feature.key}Desc`),
+			// 能力标签：' · ' 分隔的短语串拆成数组；非宽卡为空数组（模板 v-if 不渲染）
+			tags: feature.tagsKey
+				? this
+						.t(feature.tagsKey)
+						.split(FEATURE_TAG_SEPARATOR)
+						.map((tag) => tag.trim())
+						.filter(Boolean)
+				: [],
 		}))
 	);
 

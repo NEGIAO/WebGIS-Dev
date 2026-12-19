@@ -50,19 +50,105 @@
                             <span class="dots">{{ '.'.repeat(dotFrame % 4) }}</span>
                         </div>
                         <div v-else class="import-loading-tasks">
-                            <article v-for="task in importActivity.activeImportTasks.value" :key="task.taskId" class="import-loading-task">
+                            <article v-for="entry in activeTaskEntries" :key="entry.task.taskId" class="import-loading-task">
                                 <div class="import-loading-heading">
-                                    <strong :title="task.displayName">{{ task.displayName }}</strong>
-                                    <button type="button" class="import-cancel" :aria-label="`${t('common.cancel')} ${task.displayName}`" @click="importActivity.cancelImportTask(task.taskId)">
+                                    <strong :title="entry.task.displayName">{{ entry.task.displayName }}</strong>
+                                    <button type="button" class="import-cancel" :aria-label="`${t('common.cancel')} ${entry.task.displayName}`" @click="importActivity.cancelImportTask(entry.task.taskId)">
                                         <X :size="14" aria-hidden="true" />{{ t('common.cancel') }}
                                     </button>
                                 </div>
-                                <div class="import-loading-meta">
-                                    <span class="hud-tag">{{ t(`common.importStage_${task.stage}`) }}</span>
-                                    <span class="import-progress-counter">{{ importActivity.formatImportProgress(task.progress) }}</span>
-                                </div>
-                                <progress :value="importActivity.importProgressPercent(task.progress)" max="100" :aria-label="`${task.displayName} · ${t(`common.importStage_${task.stage}`)}`"></progress>
-                                <p v-if="task.progress?.message" class="import-progress-message">{{ task.progress.message }}</p>
+                                <template v-if="entry.largeFilePrompt">
+                                    <div
+                                        class="import-crs-card"
+                                        :class="{ 'is-critical': entry.largeFilePrompt.fileInfo.severity === 'critical' }"
+                                        role="group"
+                                        :aria-label="entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeTitleCritical') : t('common.importLargeTitleWarning')"
+                                    >
+                                        <div class="import-crs-head" :class="{ 'is-critical': entry.largeFilePrompt.fileInfo.severity === 'critical' }">
+                                            <AlertTriangle :size="15" aria-hidden="true" />
+                                            <span>{{ entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeTitleCritical') : t('common.importLargeTitleWarning') }}</span>
+                                        </div>
+                                        <div class="import-crs-title">
+                                            <strong>{{ entry.largeFilePrompt.fileInfo.datasetName }}</strong>
+                                            <span class="hud-tag">{{ formatLargeSize(entry.largeFilePrompt.fileInfo.totalBytes) }}</span>
+                                        </div>
+                                        <div class="import-crs-meta">
+                                            <span>{{ t('common.importLargeTotal') }}：{{ formatLargeSize(entry.largeFilePrompt.fileInfo.totalBytes) }}</span>
+                                            <span v-if="entry.largeFilePrompt.fileInfo.fileCount > 1">{{ t('common.importLargeCount') }}：{{ entry.largeFilePrompt.fileInfo.fileCount }}</span>
+                                            <span v-if="entry.largeFilePrompt.fileInfo.fileCount > 1 && entry.largeFilePrompt.fileInfo.largestFileName">{{ t('common.importLargeLargest') }}：{{ entry.largeFilePrompt.fileInfo.largestFileName }}（{{ formatLargeSize(entry.largeFilePrompt.fileInfo.maxFileBytes) }}）</span>
+                                        </div>
+                                        <p class="import-crs-hint">
+                                            {{ entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeHintCritical', { limit: entry.largeFilePrompt.fileInfo.thresholdMB }) : t('common.importLargeHintWarning') }}
+                                        </p>
+                                        <div class="import-crs-actions">
+                                            <button
+                                                type="button"
+                                                class="import-crs-btn primary"
+                                                @click="resolveCrsPrompt(entry.task.taskId, entry.largeFilePrompt, 'confirm')"
+                                            >
+                                                <Check :size="14" aria-hidden="true" />
+                                                {{ t('common.importLargeContinue') }}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="import-crs-btn secondary"
+                                                @click="resolveCrsPrompt(entry.task.taskId, entry.largeFilePrompt, 'cancel')"
+                                            >
+                                                <X :size="14" aria-hidden="true" />
+                                                {{ t('common.importLargeCancel') }}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </template>
+                                <template v-else-if="entry.crsPrompt">
+                                    <div class="import-crs-card" role="group" :aria-label="t('common.importCrsConfirmTitle')">
+                                        <div class="import-crs-head">
+                                            <Globe :size="15" aria-hidden="true" />
+                                            <span>{{ t('common.importCrsConfirmTitle') }}</span>
+                                        </div>
+                                        <div class="import-crs-title">
+                                            <strong>{{ entry.crsPrompt.crsInfo.label }}</strong>
+                                            <span class="hud-tag">{{ entry.crsPrompt.crsInfo.code }}</span>
+                                        </div>
+                                        <div class="import-crs-meta">
+                                            <span>{{ t('common.importCrsType') }}：{{ entry.crsPrompt.crsInfo.family }}</span>
+                                            <span>{{ t('common.importCrsSource') }}：{{ entry.crsPrompt.crsInfo.sourceLabel }}</span>
+                                            <span v-if="entry.crsPrompt.crsInfo.detail">{{ entry.crsPrompt.crsInfo.detail }}</span>
+                                            <span v-if="formatCrsScale(entry.crsPrompt.crsInfo)">{{ t('common.importCrsSize') }}：{{ formatCrsScale(entry.crsPrompt.crsInfo) }}</span>
+                                        </div>
+                                        <p v-if="entry.crsPrompt.crsInfo.datumWarning" class="import-crs-warning">
+                                            <AlertTriangle :size="13" aria-hidden="true" />
+                                            <span>{{ entry.crsPrompt.crsInfo.datumWarning }}</span>
+                                        </p>
+                                        <p class="import-crs-hint">{{ t('common.importCrsConfirmHint') }}</p>
+                                        <div class="import-crs-actions">
+                                            <button
+                                                type="button"
+                                                class="import-crs-btn primary"
+                                                @click="resolveCrsPrompt(entry.task.taskId, entry.crsPrompt, 'confirm')"
+                                            >
+                                                <Check :size="14" aria-hidden="true" />
+                                                {{ t('common.importCrsConfirmContinue') }}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="import-crs-btn secondary"
+                                                @click="resolveCrsPrompt(entry.task.taskId, entry.crsPrompt, 'cancel')"
+                                            >
+                                                <X :size="14" aria-hidden="true" />
+                                                {{ t('common.importCrsConfirmCancel') }}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </template>
+                                <template v-else>
+                                    <div class="import-loading-meta">
+                                        <span class="hud-tag">{{ t(`common.importStage_${entry.task.stage}`) }}</span>
+                                        <span class="import-progress-counter">{{ importActivity.formatImportProgress(entry.task.progress) }}</span>
+                                    </div>
+                                    <progress :value="importActivity.importProgressPercent(entry.task.progress)" max="100" :aria-label="`${entry.task.displayName} · ${t(`common.importStage_${entry.task.stage}`)}`"></progress>
+                                    <p v-if="entry.task.progress?.message" class="import-progress-message">{{ entry.task.progress.message }}</p>
+                                </template>
                             </article>
                         </div>
                         <!-- 通用长任务进度模式：实时进度条 + 已加载/总量 + 百分比 + 取消（体积云/资源下载等） -->
@@ -267,6 +353,114 @@
 .import-loading-task progress::-webkit-progress-bar { background: rgba(var(--brand-accent-light-rgb), .12); border-radius: 2px; }
 .import-loading-task progress::-webkit-progress-value { background: var(--brand-accent-light); border-radius: 2px; }
 .import-loading-task progress::-moz-progress-bar { background: var(--brand-accent-light); border-radius: 2px; }
+/* 非原生坐标系遮罩确认卡片 */
+.import-crs-card {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: rgba(var(--brand-accent-light-rgb), 0.08);
+    box-shadow: inset 0 0 0 1px rgba(var(--brand-accent-light-rgb), 0.32);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12px;
+}
+.import-crs-card.is-critical {
+    background: rgba(var(--danger-rgb), 0.14);
+    box-shadow: inset 0 0 0 1px rgba(var(--danger-rgb), 0.45);
+}
+.import-crs-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--warning);
+    font-weight: 600;
+}
+.import-crs-head.is-critical {
+    color: var(--danger);
+}
+.import-crs-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.import-crs-title strong {
+    font-size: 13px;
+    color: var(--text-on-brand);
+}
+.import-crs-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--brand-accent-light);
+    font-size: 11.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.import-crs-warning {
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: 4px;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    background: rgba(var(--warning-rgb), 0.16);
+    color: var(--text-on-brand);
+    font-size: 11px;
+    line-height: 1.45;
+}
+.import-crs-warning svg {
+    flex: none;
+    margin-top: 1px;
+}
+.import-crs-hint {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.45;
+    color: rgba(255, 255, 255, 0.8);
+}
+.import-crs-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+}
+.import-crs-btn {
+    flex: 1 1 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 5px 10px;
+    border: 0;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, filter 0.15s ease;
+}
+.import-crs-btn.primary {
+    background: var(--brand-accent-light);
+    color: var(--brand-primary-dark);
+}
+.import-crs-btn.primary:hover {
+    filter: brightness(1.08);
+}
+.import-crs-btn.secondary {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-on-brand);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+.import-crs-btn.secondary:hover {
+    background: rgba(255, 255, 255, 0.18);
+}
+.import-crs-btn:focus-visible {
+    outline: 2px solid var(--brand-accent-light);
+    outline-offset: 2px;
+}
 /* 通用长任务进度块（体积云资源加载等）：需自行接收点击，遮罩本身是 pointer-events: none */
 .generic-progress { width: min(340px, calc(100vw - 92px)); min-width: 0; margin-top: 10px; pointer-events: auto; }
 .generic-progress-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--brand-accent-light); }
@@ -277,6 +471,7 @@
 @media (pointer: coarse) {
     .import-cancel { min-width: 40px; min-height: 40px; }
     .import-cancel svg { width: 16px; height: 16px; }
+    .import-crs-btn { min-height: 40px; font-size: 13px; }
     .loading-shell, .hud-text-container, .import-loading-tasks { min-width: 0; }
 }
 @media (prefers-reduced-motion: reduce) {

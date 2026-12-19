@@ -444,7 +444,7 @@ export function parseWktToGeoJSON(text: string): FeatureCollectionLike {
     let buffer = '';
 
     const flush = () => {
-        const value = buffer.trim();
+        const value = buffer.trim().replace(/^SRID\s*=\s*\d+\s*;\s*/i, '');
         buffer = '';
         if (!value) return;
         const match = /^(POINT|MULTIPOINT|LINESTRING|MULTILINESTRING|POLYGON|MULTIPOLYGON)\s*(\([\s\S]*\))$/i.exec(value);
@@ -472,8 +472,9 @@ export function parseWktToGeoJSON(text: string): FeatureCollectionLike {
             if (attr) pendingProperties[attr[1].trim()] = coerceValue(attr[2]);
             continue;
         }
-        if (!buffer && /^(POINT|MULTIPOINT|LINESTRING|MULTILINESTRING|POLYGON|MULTIPOLYGON)\s*\(/i.test(line)) {
-            buffer = line;
+        const unprefixed = line.replace(/^SRID\s*=\s*\d+\s*;\s*/i, '');
+        if (!buffer && /^(POINT|MULTIPOINT|LINESTRING|MULTILINESTRING|POLYGON|MULTIPOLYGON)\s*\(/i.test(unprefixed)) {
+            buffer = unprefixed;
         } else if (buffer) {
             buffer += ` ${line}`;
         } else {

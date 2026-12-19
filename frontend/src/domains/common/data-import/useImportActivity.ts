@@ -1,5 +1,12 @@
 import { computed, onScopeDispose, shallowRef } from 'vue';
-import { cancelImportTask, listImportTaskSummaries, listLayerHealth, subscribeImportTasks, subscribeLayerHealth } from './pipeline';
+import {
+    cancelImportTask,
+    listImportTaskSummaries,
+    listLayerHealth,
+    submitImportInput,
+    subscribeImportTasks,
+    subscribeLayerHealth,
+} from './pipeline';
 import { formatImportProgress, importProgressPercent } from './progressFormat';
 
 /** Re-export for existing consumers/tests; canonical implementation lives in progressFormat. */
@@ -18,10 +25,16 @@ export function useImportActivity() {
             const running = tasks.value.filter((task) => task.status === 'running');
             return [...running, ...tasks.value.filter((task) => task.status !== 'running').slice(0, Math.max(0, 8 - running.length))];
         }),
-        activeImportTasks: computed(() => tasks.value.filter((task) => task.status === 'running' && task.activity !== 'background' && task.stage !== 'awaiting-input')),
+        // Keep overlay-display input requests (e.g. non-native CRS confirmation) visible inside the import mask.
+        activeImportTasks: computed(() => tasks.value.filter((task) =>
+            task.status === 'running' &&
+            task.activity !== 'background' &&
+            (task.stage !== 'awaiting-input' || task.pendingInputs.some((entry) => entry.display === 'overlay')),
+        )),
         importHealthWarnings: computed(() => health.value.filter((entry) => entry.status === 'degraded')),
         formatImportProgress,
         importProgressPercent,
         cancelImportTask,
+        submitImportInput,
     };
 }

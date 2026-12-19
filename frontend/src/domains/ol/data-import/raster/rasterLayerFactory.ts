@@ -19,6 +19,8 @@
  */
 
 import { detectAlphaBandIndex, parseNodataSpec, readGdalNoData, type NodataSpec } from '@common/data-import/rasterUtils';
+import { configureOlProj4Lookup, ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
+import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 import { readInitialRasterRange } from './rasterStatistics';
 
@@ -70,6 +72,8 @@ export interface CreateManagedRasterLayerParams {
     packet?: any;
     importContext?: import('@common/data-import/pipeline').ImportContext;
     file?: File | null;
+    /** 人工指定的源坐标系（空串=自动从 GeoKeys 识别） */
+    overrideCrs?: string;
 }
 
 /**
@@ -381,6 +385,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         packet = null,
         /** 传入原始 File 对象，用于大文件 Worker 解码路径 */
         file = null,
+        overrideCrs = '',
         importContext,
     }: CreateManagedRasterLayerParams) {
         if (!mapInstance.value) return null;
@@ -450,6 +455,38 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         // NoData 比较因此是精确的整数比较。若用 `normalize: true`，
         // `['band', n]` 返回的是已归一化的 0~1，按 0~255 口径写掩膜会全部落空
         // （V3.7.29 实机「整幅全黑」即此）。代价是颜色缩放要自己做（见 bounds）。
+        // 配置 OL proj4 异步查找器（走本地公式表 + 后端 pyproj，不再访问外网 spatialreference.org）
+        configureOlProj4Lookup();
+        let resolvedOverrideProjection: string | undefined;
+        const forcedCrs = String(overrideCrs || '').trim();
+        if (forcedCrs) {
+            const ensured = await ensureProjectionAvailable(forcedCrs);
+            if (!ensured) {
+                throw new Error(`GeoTIFF 指定的源坐标系 ${forcedCrs} 无法解析`);
+            }
+            resolvedOverrideProjection = ensured;
+        } else {
+            // 提前从 GeoKeys 探测并预注册 EPSG；若为非原生坐标系，在创建 GeoTIFFSource 渲染前暂停确认
+            try {
+                const geoKeys = firstImageRef?.getGeoKeys?.();
+                const epsgNum = Number(geoKeys?.ProjectedCSTypeGeoKey || geoKeys?.GeographicTypeGeoKey || 0);
+                if (Number.isFinite(epsgNum) && epsgNum > 0 && epsgNum !== 32767) {
+                    const normalizedKey = epsgNum === 900913 ? 'EPSG:3857' : `EPSG:${epsgNum}`;
+                    await confirmNonNativeCrs(importContext, {
+                        code: normalizedKey,
+                        datasetName: name,
+                        confidence: 'declared',
+                        sourceLabel: 'GeoTIFF GeoKeys',
+                        fileSizeBytes: data instanceof ArrayBuffer ? data.byteLength : file?.size,
+                    });
+                    await ensureProjectionAvailable(normalizedKey);
+                }
+            } catch (crsError: any) {
+                if (crsError?.code === 'CANCELLED') throw crsError;
+                // ignore lookup failure: 后续仍由 loadMissingProjection 兜底
+            }
+        }
+
         const baseSourceOpts: Record<string, any> = url
             ? { url }
             : { blob: blob || new Blob([data as ArrayBuffer], { type: 'image/tiff' }) };
@@ -459,6 +496,8 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             normalize: sampleBandCount >= 1 ? false : undefined,
             sources: [baseSourceOpts],
             maximumConnections: 6,
+            loadMissingProjection: true,
+            ...(resolvedOverrideProjection ? { projection: resolvedOverrideProjection } : null),
         });
         /** 数据类型值域：把原始值显式缩放到 0~1，等价于 OL 原先的 normalize */
         const bandBounds = resolveBandBounds(firstImageRef);
@@ -514,7 +553,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         }
 
         const sourceProjection = await resolveSupportedProjection(
-            viewCfg?.projection,
+            resolvedOverrideProjection || viewCfg?.projection,
             'EPSG:4326',
             'GeoTIFF',
         );

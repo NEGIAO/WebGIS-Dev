@@ -115,25 +115,33 @@
                 </div>
             </div>
 
-            <!-- 2. 精确坐标定位区 -->
-            <div class="eco-section">
-                <div class="section-header">
-                    <span class="section-icon"><Crosshair :size="12" /></span>
-                    <span class="section-title">{{ t('layer.coordLocate') }}</span>
-                </div>
+            <!-- 2. 精确坐标定位区（默认折叠，头部显示当前坐标系） -->
+            <AccordionCard
+                :title="t('layer.coordLocate')"
+                :default-open="false"
+                variant="card"
+            >
+                <template #icon>
+                    <Crosshair :size="14" :stroke-width="2" />
+                </template>
+                <template #badge>
+                    <span class="eco-head-pill">{{ coordInputCRS === 'gcj02' ? 'GCJ-02' : 'WGS-84' }}</span>
+                </template>
 
-                <!-- 经纬度：一体化输入条 -->
+                <!-- 经纬度：一体化输入条（支持直接粘贴含经纬度的任意文本自动拆分） -->
                 <div class="join-bar">
                     <input
                         v-model.trim="coordInputLon"
                         class="join-field"
                         :placeholder="t('layer.lonPlaceholder')"
+                        @paste="handleCoordinatePaste"
                     />
                     <span class="join-sep"></span>
                     <input
                         v-model.trim="coordInputLat"
                         class="join-field"
                         :placeholder="t('layer.latPlaceholder')"
+                        @paste="handleCoordinatePaste"
                     />
                     <ThemedSelect
                         v-model="coordInputCRS"
@@ -148,7 +156,7 @@
                 </div>
 
                 <!-- P 参数码：同款输入条 -->
-                <div class="join-bar mt-8">
+                <div class="join-bar">
                     <input
                         v-model.trim="coordInputP"
                         class="join-field"
@@ -169,14 +177,17 @@
                 >
                     {{ coordInputError || coordInputPError }}
                 </div>
-            </div>
+            </AccordionCard>
 
-            <!-- 3. 地理编码工具 -->
-            <div class="eco-section">
-                <div class="section-header">
-                    <span class="section-icon"><Navigation :size="12" /></span>
-                    <span class="section-title">{{ t('layer.geocode') }}</span>
-                </div>
+            <!-- 3. 地理编码工具（默认折叠） -->
+            <AccordionCard
+                :title="t('layer.geocode')"
+                :default-open="false"
+                variant="card"
+            >
+                <template #icon>
+                    <Navigation :size="14" :stroke-width="2" />
+                </template>
 
                 <div class="join-bar">
                     <span class="join-lead">
@@ -206,7 +217,7 @@
                 </div>
 
                 <button
-                    class="eco-btn-reverse mt-12"
+                    class="eco-btn-reverse"
                     @click="startReverseGeocodePick"
                 >
                     <LocateFixed
@@ -215,7 +226,7 @@
                     />
                     {{ t('layer.reverseGeocode') }}
                 </button>
-            </div>
+            </AccordionCard>
 
             <!-- 4. 底部操作提示 (改用气泡感设计) -->
             <div class="eco-hint-box">
@@ -287,6 +298,18 @@ svg {
 .eco-section {
     display: flex;
     flex-direction: column;
+}
+
+.eco-head-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    color: var(--toc-text-secondary);
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
 }
 
 /* 分组标题：渐变小徽章 + 标题 */
@@ -732,6 +755,7 @@ svg {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    padding-right: 3px;
 }
 
 /* 触屏档：可点击目标 ≥40px（Force_command §3 移动端基线，判据为 pointer 能力而非宽度） */

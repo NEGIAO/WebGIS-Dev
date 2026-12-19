@@ -140,9 +140,16 @@
                 </div>
 
                 <div class="hero-inner">
+                    <!-- 版本徽章：构建期自 README 提取，运行时仅在 URL / 远端版本更新时被覆盖；
+                         退化值不渲染。胶囊内嵌白底小徽章，与 OSS 区 .oss-date「胶囊里站徽章」同语汇 -->
                     <p class="hero-eyebrow">
                         <MapPinned :size="16" />
-                        {{ t('landing.heroEyebrow') }}
+                        <span>{{ t('landing.heroEyebrow') }}</span>
+                        <span
+                            v-if="heroVersion"
+                            class="hero-eyebrow__version"
+                            :title="t('landing.heroVersionTitle', { version: heroVersion })"
+                        >{{ heroVersion }}</span>
                     </p>
                     <h2 class="hero-title">
                         {{ t('landing.heroExplore') }}<br />
@@ -276,7 +283,7 @@
                         :id="`feature-${feature.no}`"
                         :key="feature.key"
                         class="feature-card"
-                        :class="{ 'feature-card--hero': feature.hero }"
+                        :class="{ 'feature-card--hero': feature.hero, 'feature-card--wide': feature.wide }"
                     >
                         <!-- 序号章：装饰性，读屏器跳过 -->
                         <span
@@ -288,6 +295,16 @@
                         </div>
                         <h4>{{ feature.title }}</h4>
                         <p>{{ feature.desc }}</p>
+                        <!-- 能力标签行：仅通栏宽卡（多坐标系）带，' · ' 短语串在 features 里拆好 -->
+                        <ul
+                            v-if="feature.tags.length"
+                            class="feature-tags"
+                        >
+                            <li
+                                v-for="tag in feature.tags"
+                                :key="tag"
+                            >{{ tag }}</li>
+                        </ul>
                         <!-- 响应式预览图：不再 fetchpriority=high —— Lighthouse 实测 LCP 元素是
                              hero-bg__ring（CSS 装饰环）而非本图，high 会与主 CSS/JS 抢带宽 -->
                         <div
@@ -893,9 +910,7 @@ button:focus-visible {
    比滚动槽窄 8px，视觉上离窗口右缘留出呼吸位、不与内容边缘齐平。
    色彩全部派生自 theme.css 品牌令牌，绿/蓝主题自动联动。 */
 .landing-container {
-    /* Firefox：细槽 + 品牌色拇指 */
-    scrollbar-width: thin;
-    scrollbar-color: rgba(var(--brand-primary-rgb), 0.42) transparent;
+    /* Firefox 由 theme.css 的 @supports 分支统一接管，避免 Chromium 121+ 回退原生箭头条 */
 }
 
 .landing-container::-webkit-scrollbar {
@@ -1981,6 +1996,11 @@ button:focus-visible {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    /* 版本徽章在「极窄屏 + 长英文标语」下会落到第二行：允许换行居中，
+       而不是被 .hero-section 的 overflow:hidden 横向裁掉 */
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 4px;
     margin: 0 0 1.5rem;
     padding: 0.45rem 1.1rem;
     border-radius: 999px;
@@ -1991,6 +2011,26 @@ button:focus-visible {
     font-size: 0.85rem;
     font-weight: 600;
     letter-spacing: 0.5px;
+}
+
+/* 版本徽章：胶囊内嵌白底小徽章。白底而非再叠一层品牌色 —— 外层已是 10% 品牌淡底，
+   叠色会糊成一团；字号收一档、字重加一级，读作"元数据"而不是标语的一部分。
+   tabular-nums 让版本号位数变化时宽度不跳。
+   .hero-section 整体 user-select:none，这里单独放开：访客常要复制版本号去提 issue */
+.hero-eyebrow__version {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.55rem;
+    border-radius: 999px;
+    background: var(--bg-primary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    user-select: text;
+    -webkit-user-select: text;
 }
 
 .hero-title {
@@ -2500,6 +2540,11 @@ button:focus-visible {
         transform: translateX(30px);
     }
 
+    /* 通栏宽卡横贯整行，左右滑入与它的形状不搭：改由下方升起 */
+    .features-reveal .feature-card.feature-card--wide {
+        transform: translateY(30px);
+    }
+
     .features-reveal.in-view .feature-card {
         opacity: 1;
         transform: none;
@@ -2514,8 +2559,11 @@ button:focus-visible {
     }
 }
 
-/* 12 张卡非对称双主卡布局：3 列下 2 张主卡各占 2×2（8 格）+ 10 张普通卡 = 18 格 = 6 行；
-   2 列下 2 张主卡各占整行（4 格）+ 10 张普通卡 = 14 格 = 7 行，两种断点均恰好铺满。 */
+/* 13 张卡「非对称双主卡 + 末尾通栏」布局：3 列下 2 张主卡各占 2×2（8 格）+ 10 张普通卡
+   + 1 张通栏宽卡（3 格）= 21 格 = 7 行；2 列下 2 张主卡各占整行（4 格）+ 10 张普通卡
+   + 宽卡整行（2 格）= 16 格 = 8 行，两种断点均恰好铺满。
+   宽卡排在末尾：不打乱 01~12 序号与「首尾双主卡」呼应，且与第 11/12 卡同属
+   「数据坐标对齐」主题，收束自然。 */
 
 /* 主卡（feature1）：桌面 3 列网格里跨 2 列 2 行，制造"一张主卡 + 一圈小卡"
    的次主关系，借鉴门户"重点一块 + 环绕若干块"的版面。
@@ -2910,6 +2958,77 @@ button:focus-visible {
     font-size: 0.88rem;
     line-height: 1.7;
     color: var(--text-secondary);
+}
+
+/* ============ 通栏宽卡（feature13 · 多坐标系支持） ============
+   三列 / 两列 / 单列断点下都占满一整行（1 / -1 随列数伸缩） */
+.feature-card--wide {
+    grid-column: 1 / -1;
+}
+
+/* 3 列下卡内分三区两行：首行「图标 | 标题 | 说明」，次行能力标签通栏。
+   说明列 minmax(0,1fr) 吃掉标题右侧余量 —— 1072px 版心里约 60 个汉字/行，
+   读起来仍是一句话说明，而不是通栏长句；≤1024px 回退为普通卡的纵向流
+   （图标 → 标题 → 说明 → 标签），免得在 770px 宽的整行卡里塞三列窄条 */
+@media (min-width: 1025px) {
+    .feature-card--wide {
+        display: grid;
+        grid-template-columns: auto auto minmax(0, 1fr);
+        grid-template-areas:
+            'icon title desc'
+            'tags tags tags';
+        align-items: center;
+        column-gap: 1rem;
+        row-gap: 1.15rem;
+        padding: 1.9rem 2rem;
+    }
+
+    .feature-card--wide .feature-icon {
+        grid-area: icon;
+        margin-bottom: 0;
+    }
+
+    .feature-card--wide h4 {
+        grid-area: title;
+        margin-bottom: 0;
+        font-size: 1.2rem;
+        white-space: nowrap;
+    }
+
+    /* 左 padding 拉开与标题的距离；右 padding 让说明不钻到右上角序号章底下 */
+    .feature-card--wide > p {
+        grid-area: desc;
+        padding-left: clamp(1rem, 3.5vw, 3.25rem);
+        padding-right: 3rem;
+    }
+
+    .feature-card--wide .feature-tags {
+        grid-area: tags;
+        margin-top: 0;
+    }
+}
+
+/* 能力标签行：沿用 .tech-badge 的淡底胶囊、缩小一档 —— 它是宽卡的"证据条"，
+   不该比说明文字更抢眼。静态列表，不可点、无 hover 态 */
+.feature-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 0.5rem;
+    margin: 1rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.feature-tags li {
+    padding: 0.22rem 0.75rem;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.055);
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
 }
 
 /* ============ 技术栈 ============
@@ -4092,8 +4211,7 @@ button:focus-visible {
     max-width: 24rem;
     margin: 0 auto;
     padding: 0.75rem 0;
-    /* 浅色纸面上别横插一道深槽 */
-    scrollbar-width: thin;
+    /* Firefox 由 theme.css 的 @supports 分支统一接管 */
 }
 
 .mobile-menu__list {
@@ -4413,10 +4531,8 @@ button:focus-visible {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    /* 2 列下主卡整行 + 11 张普通卡恰满 6 行；显式复位末卡跨列，防历史样式回潮 */
-    .features-grid .feature-card:last-child {
-        grid-column: auto;
-    }
+    /* 末卡是通栏宽卡：.feature-card--wide 的 grid-column: 1 / -1 在 2 列下即占满整行。
+       主卡 ×2（4 格）+ 普通卡 ×10（10 格）+ 宽卡（2 格）= 16 格恰满 8 行 */
 
     /* 主卡在 2 列下不再跨 2 行（否则占满首屏顶部一整块），
        改为整行单列，读作"置顶推荐卡" */

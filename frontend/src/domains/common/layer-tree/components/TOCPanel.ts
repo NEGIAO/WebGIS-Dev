@@ -49,6 +49,7 @@ import AmapAoiInjectDialog from '@common/layer-tree/components/AmapAoiInjectDial
 import LayerPropertiesDialog from '@common/layer-tree/components/LayerPropertiesDialog.vue';
 import TOCUploadAndSharedSection from '@common/layer-tree/components/TOCUploadAndSharedSection.vue';
 import TOCStyleTab from '@common/layer-tree/components/TOCStyleTab.vue';
+import AccordionCard from '@common/ui/AccordionCard.vue';
 // 异步加载：下载器仅切到 download 标签页时才需要，loader 由应用组合根按依赖倒置注入
 const MapDownloader = createRegisteredDomainPanel('map-downloader', { label: '底图下载面板加载失败，请检查网络后重试', minHeight: 240 });
 import { useGeocoding } from '../composables/useGeocoding';
@@ -110,6 +111,7 @@ const TAB_VALUES = ['layers', 'draw', 'style', 'download'];
 export default defineComponent({
 	name: 'TOCPanel',
 	components: {
+        AccordionCard,
         ThemedSelect,
 		AmapAoiInjectDialog,
 		Crosshair,
@@ -197,6 +199,7 @@ export class Instance {
 	public openManualAoiDialogByPoi!: (payload?: any, options?: any) => boolean;
 	public drawAmapAoiFromManualJson!: () => void;
 	public drawPointByCoordinates!: () => void;
+	public handleCoordinatePaste!: (event: ClipboardEvent) => void;
 	public drawPointByPositionCode!: () => Promise<void>;
 	public drawPointByGeocodeAddress!: () => Promise<void>;
 	public startReverseGeocodePick!: () => void;
@@ -283,6 +286,7 @@ export class Instance {
 		this.openManualAoiDialogByPoi = geocoding.openManualAoiDialogByPoi;
 		this.drawAmapAoiFromManualJson = geocoding.drawAmapAoiFromManualJson;
 		this.drawPointByCoordinates = geocoding.drawPointByCoordinates;
+		this.handleCoordinatePaste = geocoding.handleCoordinatePaste;
 		this.drawPointByPositionCode = geocoding.drawPointByPositionCode;
 		this.drawPointByGeocodeAddress = geocoding.drawPointByGeocodeAddress;
 		this.startReverseGeocodePick = geocoding.startReverseGeocodePick;

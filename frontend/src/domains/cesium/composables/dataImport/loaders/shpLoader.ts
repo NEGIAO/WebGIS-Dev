@@ -61,9 +61,14 @@ export async function loadSHP({
         if (ext === 'cpg') parts.cpg = await sidecar.arrayBuffer();
     }
 
-    const geojson = await parseShpPartsToGeoJSON(parts, { overrideCrs, message: {
-        warning: (text: string, options?: unknown) => message.warning?.(text, options),
-    } });
+    const geojson = await parseShpPartsToGeoJSON(parts, {
+        overrideCrs,
+        datasetName: file.name,
+        importContext: context,
+        message: {
+            warning: (text: string, options?: unknown) => message.warning?.(text, options),
+        },
+    });
 
     const featureCollections = Array.isArray(geojson) ? geojson : [geojson];
     const totalFeatureCount = featureCollections.reduce(

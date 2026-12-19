@@ -17,6 +17,7 @@
  */
 
 import { pickEarthPoint, cartesianToLngLat } from './scenePicker';
+import { frameBoundingSphere } from '../camera/blenderFrameCamera';
 // 透明度缩放与矢量类共用同一实现（快照原始色 × 系数，可反复调节不衰减）
 import { applyEntityListOpacity } from '../dataImport/display/vectorColorScaling';
 import {
@@ -233,8 +234,13 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
 
     function flyToSphere(sphere: any) {
         const viewer = safeViewer();
-        if (!viewer || !sphere || !Number.isFinite(sphere.radius)) return;
-        viewer.camera.flyToBoundingSphere(sphere, { duration: 0.9 });
+        const C = getC();
+        if (!viewer || !C || !sphere || !Number.isFinite(sphere.radius)) return;
+        frameBoundingSphere(viewer, C, sphere, {
+            duration: 0.9,
+            fillFactor: 1.32,
+            minRadius: 50,
+        });
     }
 
     function registerRecord(id: string, name: string) {

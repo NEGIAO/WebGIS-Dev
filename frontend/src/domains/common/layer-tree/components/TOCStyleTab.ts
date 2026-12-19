@@ -4,6 +4,7 @@ import { Layers, Paintbrush, Palette, SlidersHorizontal, Type, ListFilter, Eye, 
 import { useLocale } from '@common/app/useLocale';
 import { useLayerStore } from '@/stores';
 import {
+    CARTOGRAPHIC_FONT_PRESETS,
     CARTOGRAPHIC_LABEL_TEMPLATES,
     CARTOGRAPHIC_SYMBOL_TEMPLATES,
     computeSafePointLabelOffset,
@@ -18,6 +19,7 @@ import { usePresentationEditor } from '@common/layer-tree/style/usePresentationE
 import { useBatchPresentationEditor, type MixedPresentationField } from '@common/layer-tree/style/useBatchPresentationEditor';
 import PortrayalShowcasePanel from '@common/portrayal/components/PortrayalShowcasePanel.vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import AccordionCard from '@common/ui/AccordionCard.vue';
 
 type EmitsType = ('apply-style-template' | 'update-draw-style' | 'update-layer-style' | 'update-cesium-layer-style')[];
 const propDefine = { selectedLayerIds: { type: Array as PropType<string[]>, default: () => [] } } as const;
@@ -25,7 +27,7 @@ export type TOCStyleTabProps = ExtractPropTypes<typeof propDefine>;
 
 export default defineComponent({
     name: 'TOCStyleTab',
-    components: { Layers, Paintbrush, Palette, SlidersHorizontal, Type, ListFilter, Eye, RotateCcw, Download, Upload, Plus, X, Sparkles, Sun, Moon, PortrayalShowcasePanel, ThemedSelect },
+    components: { AccordionCard, Layers, Paintbrush, Palette, SlidersHorizontal, Type, ListFilter, Eye, RotateCcw, Download, Upload, Plus, X, Sparkles, Sun, Moon, PortrayalShowcasePanel, ThemedSelect },
     props: propDefine,
     emits: ['apply-style-template', 'update-draw-style', 'update-layer-style', 'update-cesium-layer-style'],
     setup(props, ctx) { return new Instance(props, ctx); },
@@ -46,19 +48,62 @@ export class Instance {
     public selectedLabelPresetId = ref<LabelPresetId | null>(null);
     public labelTemplates = CARTOGRAPHIC_LABEL_TEMPLATES;
     public symbolCards = computed(() => {
-        const archetypeNames: Record<string, string> = {
-            dot: '圆点',
-            pin: '水滴针',
-            diamond: '菱形',
-            badge: '徽标',
+        const patternLabels: Record<string, string> = {
+            solid: '净面',
+            hatch: '斜纹',
+            crosshatch: '网格',
+            dots: '点阵',
         };
-        return CARTOGRAPHIC_SYMBOL_TEMPLATES.map((tpl: CartographicSymbolTemplate) => ({
-            template: tpl,
-            iconUrl: forgePointSymbol(tpl.point).dataUrl,
-            archetypeLabel: archetypeNames[tpl.point.archetype] ?? tpl.point.archetype,
-            dashCss: (tpl.line.lineDash === 'solid' ? 'solid' : tpl.line.lineDash === 'dot' ? 'dotted' : 'dashed') as 'solid' | 'dotted' | 'dashed',
-            opacityPct: Math.round(tpl.polygon.fillOpacity * 100),
-        }));
+        const toRgba = (hex: string, alpha: number): string => {
+            const clean = hex.replace('#', '');
+            if (clean.length !== 6) return hex;
+            const r = parseInt(clean.slice(0, 2), 16);
+            const g = parseInt(clean.slice(2, 4), 16);
+            const b = parseInt(clean.slice(4, 6), 16);
+            return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
+        };
+        const toDashCss = (dash: string): 'solid' | 'dotted' | 'dashed' =>
+            dash === 'solid' ? 'solid' : dash === 'dot' ? 'dotted' : 'dashed';
+        const buildPatternStyle = (pattern: string, strokeHex: string, fillAlpha: number): { image: string; size: string } => {
+            const mark = toRgba(strokeHex, Math.max(0.28, fillAlpha * 0.85));
+            if (pattern === 'dots') {
+                return { image: `radial-gradient(circle, ${mark} 1.25px, transparent 1.4px)`, size: '9px 9px' };
+            }
+            if (pattern === 'hatch') {
+                return { image: `repeating-linear-gradient(-45deg, transparent 0 4.5px, ${mark} 4.5px 5.5px)`, size: 'auto' };
+            }
+            if (pattern === 'crosshatch') {
+                return {
+                    image: `repeating-linear-gradient(-45deg, transparent 0 5px, ${mark} 5px 6px), repeating-linear-gradient(45deg, transparent 0 5px, ${mark} 5px 6px)`,
+                    size: 'auto',
+                };
+            }
+            return { image: 'none', size: 'auto' };
+        };
+        return CARTOGRAPHIC_SYMBOL_TEMPLATES.map((tpl: CartographicSymbolTemplate) => {
+            const polyDashCss = toDashCss(tpl.polygon.lineDash);
+            const polyPattern = tpl.polygon.fillPattern ?? 'solid';
+            const patternStyle = buildPatternStyle(polyPattern, tpl.polygon.strokeColor, tpl.polygon.fillOpacity);
+            const polyCasingCss = tpl.polygon.casingWidth > 0
+                ? `0 0 0 ${tpl.polygon.casingWidth}px ${tpl.polygon.casingColor}`
+                : 'none';
+            const opacityPct = Math.round(tpl.polygon.fillOpacity * 100);
+            const tagLabel = `${patternLabels[polyPattern] ?? '净面'} · ${opacityPct}%`;
+            return {
+                template: tpl,
+                iconUrl: forgePointSymbol(tpl.point).dataUrl,
+                tagLabel,
+                dashCss: polyDashCss,
+                polyFillCss: toRgba(tpl.polygon.fillColor, tpl.polygon.fillOpacity),
+                polyPatternCss: patternStyle.image,
+                polyPatternSize: patternStyle.size,
+                polyStrokeCss: toRgba(tpl.polygon.strokeColor, tpl.polygon.strokeOpacity),
+                polyStrokeWidth: tpl.polygon.strokeWidth,
+                polyDashCss,
+                polyCasingCss,
+                opacityPct,
+            };
+        });
     });
     public selectedEditLayerId = computed({
         get: () => this.layerStore.selectedEditLayerId,
@@ -82,6 +127,22 @@ export class Instance {
         const selected = this.labelForm.value.field;
         if (selected && !fields.includes(selected)) fields.push(selected);
         return [{ value: '', label: this.t('portrayal.autoField') }, ...fields.map((value) => ({ value, label: value }))];
+    });
+    public fontOptions = computed(() => {
+        const list = CARTOGRAPHIC_FONT_PRESETS.map((preset) => ({
+            value: preset.fontFamily,
+            label: preset.name,
+        }));
+        const current = this.labelForm.value.fontFamily;
+        if (current && !list.some((item) => item.value === current)) {
+            list.push({ value: current, label: current.split(',')[0].replace(/["']/g, '') || current });
+        }
+        return list;
+    });
+    public activeFontShortName = computed(() => {
+        const matched = CARTOGRAPHIC_FONT_PRESETS.find((preset) => preset.fontFamily === this.labelForm.value.fontFamily);
+        if (matched) return matched.name.split('·')[0].trim();
+        return this.labelForm.value.fontFamily?.split(',')[0]?.replace(/["']/g, '').trim() || 'Sans';
     });
     public operatorOptions = ['==', '!=', '<', '<=', '>', '>='].map((value) => ({ value, label: value }));
 
@@ -120,12 +181,13 @@ export class Instance {
         this.selectedTemplateId.value = tpl.id;
         this.styleForm.value.fillColor = tpl.polygon.fillColor;
         this.styleForm.value.fillOpacityPct = Math.round(tpl.polygon.fillOpacity * 100);
-        this.styleForm.value.strokeColor = tpl.line.strokeColor;
-        this.styleForm.value.strokeOpacityPct = Math.round(tpl.line.strokeOpacity * 100);
-        this.styleForm.value.strokeWidth = tpl.line.strokeWidth;
-        this.styleForm.value.casingColor = tpl.line.casingColor;
-        this.styleForm.value.casingWidth = tpl.line.casingWidth;
-        this.styleForm.value.lineDash = tpl.line.lineDash;
+        this.styleForm.value.fillPattern = tpl.polygon.fillPattern ?? 'solid';
+        this.styleForm.value.strokeColor = tpl.polygon.strokeColor;
+        this.styleForm.value.strokeOpacityPct = Math.round(tpl.polygon.strokeOpacity * 100);
+        this.styleForm.value.strokeWidth = tpl.polygon.strokeWidth;
+        this.styleForm.value.casingColor = tpl.polygon.casingColor;
+        this.styleForm.value.casingWidth = tpl.polygon.casingWidth;
+        this.styleForm.value.lineDash = tpl.polygon.lineDash;
         this.styleForm.value.pointShape = tpl.point.archetype === 'diamond' ? 'diamond' : 'circle';
         this.styleForm.value.pointArchetype = tpl.point.archetype;
         this.styleForm.value.pointEmblem = tpl.point.emblem ?? 'none';

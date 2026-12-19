@@ -6,7 +6,13 @@ import {
     UNSUPPORTED_PROJECTED_CRS_MESSAGE,
 } from '../crs-engine';
 import { parseDbfBuffer } from './dbfParser';
-import { detectGeoJSONProjectionDetailed } from '../crs/crsUtils';
+import {
+    detectGeoJSONProjectionDetailed,
+    ensureProjectionAvailable,
+    resolveCrsViaBackend,
+} from '../crs/crsUtils';
+import { confirmNonNativeCrs, isNativeCrs } from '../crs/crsConfirm';
+import type { ImportContext } from '../pipeline/types';
 import { ShpPartsInput } from './shp/datasets';
 import { decodeMaybeText, detectDbfEncodingHint, inspectShpHeader, toArrayBuffer } from './shp/encoding';
 import { buildProjectionFailureMessage, normalizeFeatureCollection, validateGeoJsonCoordinates } from './shp/geoValidation';
@@ -72,6 +78,8 @@ export async function parseShpPartsToGeoJSON(
     parts: ShpPartsInput,
     options: {
         overrideCrs?: string;
+        datasetName?: string;
+        importContext?: Pick<ImportContext, 'itemId' | 'waitForInput' | 'yieldToMain'>;
         /** Recoverable parser diagnostics go to the import owner, never directly to toast. */
         message?: { warning: (text: string, options?: unknown) => unknown };
         /**
@@ -95,6 +103,45 @@ export async function parseShpPartsToGeoJSON(
 
     const message = options.message || { warning: (_text: string, _options?: unknown) => undefined };
     const shpHeader = inspectShpHeader(shpBuffer);
+
+    // 先读取 .prj 声明：若为非原生坐标系（非 4326/3857），在 shpjs 解析大几何体之前就暂停确认，避免前端卡死
+    const preReadPrjText = String(parts?.prjText || '').trim() || decodeMaybeText(prjBuffer).trim();
+    let confirmedBeforeParse = false;
+    if (preReadPrjText && !options?.overrideCrs && options?.importContext) {
+        const preProj = resolveDatasetProjection({
+            prjText: preReadPrjText,
+            targetCrs: 'EPSG:4326',
+        });
+        let preCode = preProj.sourceCrs;
+        let preName = preProj.prjName;
+        let preUnits = '';
+        let preIsProjected: boolean | undefined;
+        let preDatumWarning = preProj.datumWarning || '';
+        if (preCode && !isNativeCrs(preCode)) {
+            if (/^(?:WKT:|ESRI:|EPSG:\d+\+)/i.test(preCode) && !preName) {
+                const backend = await resolveCrsViaBackend(preCode.startsWith('WKT:') ? preReadPrjText : preCode);
+                if (backend) {
+                    preCode = backend.code || preCode;
+                    preName = backend.name || preName;
+                    preUnits = backend.units;
+                    preIsProjected = backend.isProjected;
+                    preDatumWarning = preDatumWarning || backend.datumWarning;
+                }
+            }
+            await confirmNonNativeCrs(options.importContext, {
+                code: preCode,
+                datasetName: options.datasetName || 'Shapefile',
+                prjName: preName,
+                backendUnits: preUnits,
+                backendIsProjected: preIsProjected,
+                confidence: preProj.confidence,
+                sourceLabel: '.prj 投影文件',
+                datumWarning: preDatumWarning,
+                fileSizeBytes: shpBuffer.byteLength,
+            });
+            confirmedBeforeParse = true;
+        }
+    }
 
     // 容忍头部文件长度与实际长度存在少量偏差，避免误伤历史数据；仅在偏差较大时提示。
     const sizeDiff = Math.abs(shpHeader.declaredByteLength - shpBuffer.byteLength);
@@ -205,13 +252,61 @@ export async function parseShpPartsToGeoJSON(
         sourceHint: detected?.hint || '',
         targetCrs: 'EPSG:4326',
     });
-    const projectionName = projection.prjName || projection.sourceCrs || '未知投影';
-    // 诊断：投影判定结果直接打出来，便于用户/维护者确认「到底认成了什么」
+
+    // 若人工指定或 .prj 含本地未收录的 EPSG / 复杂 WKT2 / ESRI PRJ，优先走异步注册与后端 pyproj 解析
+    let resolvedSourceCrs = projection.sourceCrs;
+    let resolvedNeedsTransform = projection.needsTransform;
+    let resolvedPrjOk = projection.prjResolved;
+    let datumWarning = projection.datumWarning || '';
+
+    if (options?.overrideCrs) {
+        const forced = await ensureProjectionAvailable(options.overrideCrs);
+        if (forced) {
+            resolvedSourceCrs = forced;
+            resolvedNeedsTransform = forced !== projection.targetCrs;
+            resolvedPrjOk = true;
+        }
+    } else if (resolvedNeedsTransform) {
+        const available = await ensureProjectionAvailable(resolvedSourceCrs);
+        if (available) {
+            resolvedSourceCrs = available;
+        } else if (prjText) {
+            const backend = await resolveCrsViaBackend(prjText);
+            if (backend?.proj4) {
+                const key =
+                    backend.code && /^(?:EPSG|ESRI):\d{3,6}(?:\+\d{3,6})?$/i.test(backend.code)
+                        ? backend.code
+                        : backend.proj4;
+                const registered = await ensureProjectionAvailable(key);
+                if (registered) {
+                    resolvedSourceCrs = registered;
+                    resolvedNeedsTransform = registered !== projection.targetCrs;
+                    resolvedPrjOk = true;
+                    datumWarning = datumWarning || backend.datumWarning || '';
+                }
+            }
+        }
+    } else if (projection.prjProvided && !resolvedPrjOk && prjText) {
+        const backend = await resolveCrsViaBackend(prjText);
+        if (backend?.proj4) {
+            const registered =
+                (backend.code && (await ensureProjectionAvailable(backend.code))) ||
+                (await ensureProjectionAvailable(backend.proj4));
+            if (registered) {
+                resolvedSourceCrs = registered;
+                resolvedNeedsTransform = registered !== projection.targetCrs;
+                resolvedPrjOk = true;
+                datumWarning = datumWarning || backend.datumWarning || '';
+            }
+        }
+    }
+
+    const projectionName = projection.prjName || resolvedSourceCrs || '未知投影';
     console.warn('[SHP][CRS]', {
         prjProvided: projection.prjProvided,
-        sourceCrs: projection.sourceCrs,
+        sourceCrs: resolvedSourceCrs,
         confidence: projection.confidence,
-        needsTransform: projection.needsTransform,
+        needsTransform: resolvedNeedsTransform,
         prjName: projection.prjName,
     });
 
@@ -220,23 +315,44 @@ export async function parseShpPartsToGeoJSON(
         throw createUnsupportedProjectedCrsError(`${hintText}。请在导入区「源坐标系」指定带号或 EPSG 后重试。`, false);
     }
 
-    if (projection.prjProvided && !projection.prjResolved) {
+    if (projection.prjProvided && !resolvedPrjOk) {
         throw createUnsupportedProjectedCrsError(
             buildProjectionFailureMessage(projectionName),
             false,
         );
     }
 
-    // 无论是否真的需要变换，都把原始几何交出去：判成 4326 也可能判错
-    options?.onSourceGeometry?.(featureCollection, projection.sourceCrs);
+    if (datumWarning && resolvedNeedsTransform) {
+        message.warning(datumWarning, { duration: 5200 });
+    }
 
-    if (!projection.needsTransform) return featureCollection;
+    // 无论是否真的需要变换，都把原始几何交出去：判成 4326 也可能判错
+    options?.onSourceGeometry?.(featureCollection, resolvedSourceCrs);
+
+    if (!resolvedNeedsTransform) return featureCollection;
+
+    if (!confirmedBeforeParse && !options?.overrideCrs && options?.importContext) {
+        await confirmNonNativeCrs(options.importContext, {
+            code: resolvedSourceCrs,
+            datasetName: options.datasetName || 'Shapefile',
+            prjName: projection.prjName,
+            confidence: projection.confidence,
+            datumWarning,
+            featureCount: Array.isArray(featureCollection?.features) ? featureCollection.features.length : undefined,
+            fileSizeBytes: shpBuffer.byteLength,
+        });
+    }
 
     try {
+        // 确保目标与源在 proj4 / OL 中均已注册（含从后端 pyproj 拉取的自定义定义）
+        const ensured = await ensureProjectionAvailable(resolvedSourceCrs);
+        if (!ensured) {
+            throw createUnsupportedProjectedCrsError(`无法解析源坐标系 ${resolvedSourceCrs}`, false);
+        }
         let droppedFeatures = 0;
         const projected = reprojectGeoJSON(
             featureCollection,
-            projection.sourceCrs,
+            ensured,
             projection.targetCrs,
             {
                 onInvalid: (stats) => {

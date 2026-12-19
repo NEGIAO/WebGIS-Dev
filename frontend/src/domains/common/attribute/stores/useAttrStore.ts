@@ -321,9 +321,10 @@ export const useAttrStore = defineStore('attrStore', () => {
         const dataset = activeDataset.value;
         if (!dataset) return;
         if (!dataset.fieldConfig[fieldKey]) return;
+        // 允许用户输入过程中临时清空；展示与导出侧已有 `field.alias || field.key` 回退
         dataset.fieldConfig[fieldKey] = {
             ...dataset.fieldConfig[fieldKey],
-            alias: String(alias || fieldKey),
+            alias: String(alias ?? ''),
         };
     }
 

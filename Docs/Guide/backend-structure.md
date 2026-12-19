@@ -19,7 +19,8 @@ backend/
 │   ├── admin.py                                   # 管理员相关接口
 │   ├── api_keys_management.py                     # API 主/备密钥管理 + L2 Agent/高德 Key 池 + 运行时地图 token 池下发
 │   ├── api_management.py                          # API 使用管理接口
-│   ├── external_proxy.py                          # 外部 JSON API 代理（高德/Nominatim/EPSG/IP）· V3.6.6 自 V3.6.5 删除后恢复挂载
+│   ├── crs.py                                     # 本地离线 CRS 解析与 GeoTIFF 重投影接口（/api/geo/crs/resolve、/api/geo/raster/reproject）
+│   ├── external_proxy.py                          # 外部 JSON API 代理（高德/Nominatim/EPSG/IP，EPSG 优先本地 pyproj 离线解析）· V3.6.6 自 V3.6.5 删除后恢复挂载
 │   ├── location.py                                # 定位相关接口
 │   ├── monitor.py                                 # 日志监控接口
 │   ├── statistics.py                              # 访问统计接口（center/realtime 合并 tracker presence；online_users 统一实时口径；V3.7.28 名单仅 admin 可见 + online_login/online_guest 拆分 + DB 4h 硬闸与身份去重）
@@ -161,11 +162,13 @@ backend/
 │   ├── test_agent_proxy_ssrf.py                   # 个人 Key 代理端点 SSRF 护栏与 Agent 调用日志端点归因（2026-12-18）
 │   ├── test_storage_generation_and_async_guards.py # historical_imagery 代际守卫 / 实时统计线程化 / api_management 单一定义（2026-12-18）
 │   ├── test_session_invalid_structured_401.py    # 会话失效 401 结构化 SESSION_EXPIRED：auth/routes 六处纯字符串 detail 修复 + 静态回归（2026-12-18）
+│   ├── test_crs_service.py                        # 本地离线 pyproj CRS 解析与 rasterio GeoTIFF 重投影单元测试（2026-12-19）
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化
     ├── secret_masking.py                          # 敏感值掩码（列名判定/掩码器/掩码回写拦截，V3.7.6）
     ├── coord_transform.py                         # GCJ-02/WGS84 坐标纯数学（无 IO；供 location 展示）
+    ├── crs_service.py                             # 本地离线 pyproj CRS 解析与 rasterio GeoTIFF 重投影引擎
     ├── net_guard.py                               # SSRF 主机判定（agent override_base_url / 底图下载模板；DNS 解析复判）
     ├── sqlite_maintenance.py                      # database_maintenance_events 表与恢复 JSON manifest 同步
     ├── sqlite_recovery.py                         # 时间戳损坏备份、临时重建、校验、staging 激活、回滚与空库降级

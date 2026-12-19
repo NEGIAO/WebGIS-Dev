@@ -8,8 +8,8 @@ import {
 
 /** 地图符号默认值；与面板CSS主题解耦，避免不同渲染器读取CSS变量。 */
 export const DEFAULT_SYMBOL: Readonly<SymbolSpec> = Object.freeze({
-    fillColor: '#2980b9', fillOpacity: 0.24, strokeColor: '#2473a6', strokeOpacity: 1,
-    strokeWidth: 2, pointRadius: 5, pointShape: 'circle', iconUrl: '', iconSize: 24,
+    fillColor: '#2980b9', fillOpacity: 0.72, strokeColor: '#2473a6', strokeOpacity: 1,
+    strokeWidth: 1, pointRadius: 5, pointShape: 'circle', iconUrl: '', iconSize: 24,
     rotation: 0, lineDash: 'solid', lineCap: 'round', lineJoin: 'round',
     casingColor: '#ffffff', casingWidth: 0, fillPattern: 'solid',
 });
@@ -53,9 +53,6 @@ const definitions: ReadonlyArray<{ id: string; title: string; symbol?: Partial<S
         title: '绘制',
         symbol: {
             ...drawTpl.polygon,
-            ...drawTpl.line,
-            fillColor: drawTpl.polygon.fillColor,
-            fillOpacity: drawTpl.polygon.fillOpacity,
             pointArchetype: drawTpl.point.archetype,
             pointEmblem: drawTpl.point.emblem ?? 'none',
             iconSize: drawTpl.point.sizePx,
@@ -120,9 +117,7 @@ for (const template of CARTOGRAPHIC_SYMBOL_TEMPLATES) {
         symbol: {
             ...DEFAULT_SYMBOL,
             ...template.polygon,
-            ...template.line,
-            fillColor: template.polygon.fillColor,
-            fillOpacity: template.polygon.fillOpacity,
+            // 不再以 template.line 覆盖 polygon 的描边/线型/衬线，确保面要素与建筑白模保持细实线外框
             pointShape: template.point.archetype === 'diamond' ? 'diamond' : 'circle',
             pointArchetype: template.point.archetype,
             pointEmblem: template.point.emblem ?? 'none',

@@ -4,6 +4,7 @@
  *           三维属性表数据集生命周期管理（build/open/drop/focusAttributeFeature）、坐标系重设与 Action Router。
  */
 import { ref, toRaw, watch } from 'vue';
+import { frameEntities } from '../camera/blenderFrameCamera';
 import { translate as t } from '@common/app/useLocale';
 import { ImportPipelineError } from '@common/data-import/pipeline/errors';
 import { registerEngineHandlers, unregisterEngineHandlers } from '@common/layer-tree/actions/unifiedActionRouter';
@@ -271,7 +272,12 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             lastSelectedTarget = { ...target, featureId: String(entityId) };
             setFeatureState(lastSelectedTarget, 'selected');
         }
-        getViewer()?.flyTo(entity, { duration: 0.8 });
+        const viewer = getViewer();
+        const C = getCesium();
+        if (viewer && C && frameEntities(viewer, C, [entity], { duration: 0.85, fillFactor: 1.45, minRadius: 25 })) {
+            return;
+        }
+        viewer?.flyTo(entity, { duration: 0.8 });
     }
 
     // 统一 Action Router：注册 Cesium 引擎处理器

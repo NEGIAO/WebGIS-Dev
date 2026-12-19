@@ -253,19 +253,56 @@ export class Instance {
 		typeof window !== 'undefined' &&
 			window.matchMedia?.('(max-width: 768px), (pointer: coarse)').matches === true
 	);
+	/** 展开过渡骨架态：移动端首帧点击展开时先绘制轻量骨架，下一帧再挂载重子树（LocationSearch + 底图目录树） */
+	public isPanelExpanding = ref(false);
+	private expandFrameId: number | null = null;
+	private expandTimerId: ReturnType<typeof setTimeout> | null = null;
+
+	private cancelPendingExpand = (): void => {
+		if (this.expandFrameId !== null) {
+			cancelAnimationFrame(this.expandFrameId);
+			this.expandFrameId = null;
+		}
+		if (this.expandTimerId !== null) {
+			clearTimeout(this.expandTimerId);
+			this.expandTimerId = null;
+		}
+		this.isPanelExpanding.value = false;
+	};
 
 	/**
 	 * 切换图层面板折叠状态。
 	 * 收起时同步关闭底图下拉、图层管理器与右键菜单，避免弹层残留在地图上方。
+	 * 展开时先切到骨架态并用 rAF + setTimeout(0) 让浏览器先完成骨架帧绘制，再挂载完整面板。
 	 */
 	public togglePanelCollapse = (): void => {
-		this.isPanelCollapsed.value = !this.isPanelCollapsed.value;
 		if (this.isPanelCollapsed.value) {
-			this.isSelectDropdownOpen.value = false;
-			this.showLayerManager.value = false;
-			this.showLayerContextMenu.value = false;
-			this.showUrlSubmenu.value = false;
+			this.cancelPendingExpand();
+			this.isPanelCollapsed.value = false;
+			this.isPanelExpanding.value = true;
+			if (typeof requestAnimationFrame === 'function') {
+				this.expandFrameId = requestAnimationFrame(() => {
+					this.expandFrameId = null;
+					this.expandTimerId = setTimeout(() => {
+						this.expandTimerId = null;
+						this.isPanelExpanding.value = false;
+					}, 0);
+				});
+			} else {
+				this.expandTimerId = setTimeout(() => {
+					this.expandTimerId = null;
+					this.isPanelExpanding.value = false;
+				}, 0);
+			}
+			return;
 		}
+
+		this.cancelPendingExpand();
+		this.isPanelCollapsed.value = true;
+		this.isSelectDropdownOpen.value = false;
+		this.showLayerManager.value = false;
+		this.showLayerContextMenu.value = false;
+		this.showUrlSubmenu.value = false;
 	};
 
 	// ── 触摸设备（长按识别由 common/composables/useLongPress 承担） ──
@@ -480,6 +517,7 @@ export class Instance {
 		onBeforeUnmount(() => {
 			this.unbindAnchorListeners();
 			this.clearLongPressTimer();
+			this.cancelPendingExpand();
 			// URL 子菜单的延迟关闭定时器：卸载后仍在飞行会向已销毁的 ref 写值
 			this.cancelUrlSubmenuClose();
 			window.removeEventListener('pointerdown', this.handleGlobalPointerDown);

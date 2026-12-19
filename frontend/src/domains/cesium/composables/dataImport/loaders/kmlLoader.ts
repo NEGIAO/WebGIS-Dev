@@ -29,6 +29,8 @@ import {
     detectKmlProjectionHint,
     resolveProjectionOrDefault,
 } from '@common/data-import/crsAware';
+import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
+import type { ImportContext } from '@common/data-import/pipeline/types';
 import { transform } from 'ol/proj';
 import {
     flyToEntity,
@@ -134,7 +136,13 @@ async function reprojectKmlToWgs84(kmlText: string, sourceProjection: string | n
  * @param {string} label - 日志标签(KML / KMZ)
  * @returns {Promise<{ kmlText: string, projection: string|null }>}
  */
-async function prepareKmlText(kmlText: string, label = 'KML', overrideCrs = '') {
+async function prepareKmlText(
+    kmlText: string,
+    label = 'KML',
+    overrideCrs = '',
+    context?: ImportContext,
+    datasetName = '',
+) {
     // 1. 归一化 kml: 前缀命名空间(就算不需要重投影也要做，保证要素可解析)
     const normalized = normalizeKmlNamespace(kmlText);
     // Preserve altitudeMode/extrude so the SDK creates the source placement we can later restore.
@@ -146,6 +154,15 @@ async function prepareKmlText(kmlText: string, label = 'KML', overrideCrs = '') 
     if (resolved.warning) {
         console.warn(`[${label}] ${resolved.warning}`);
     }
+
+    await confirmNonNativeCrs(context, {
+        code: resolved.projection,
+        datasetName: datasetName || label,
+        confidence: overrideCrs ? 'override' : 'declared',
+        skipIfOverride: !!overrideCrs,
+        sourceLabel: 'KML srsName / 坐标推断',
+        fileSizeBytes: normalized.length,
+    });
 
     // 3. 非 WGS84 时在XML层面重投影坐标
     const finalText = await reprojectKmlToWgs84(normalized, resolved.projection);
@@ -217,7 +234,7 @@ export async function loadKML({
     const kmlText = decodeTextContent(buffer);
 
     // 投影检测 + 命名空间归一化 + 坐标重投影(和ol行为保持一致)
-    const { kmlText: preparedText } = await prepareKmlText(kmlText, 'KML', overrideCrs);
+    const { kmlText: preparedText } = await prepareKmlText(kmlText, 'KML', overrideCrs, context, file.name);
 
     context?.reportProgress({ stage: 'preparing', message: '正在创建 KML 实体…' });
     await context?.yieldToMain();
@@ -286,7 +303,7 @@ export async function loadKMZ({
     for (const url of resourceBlobUrls) ownImportBlob(getViewer, url);
     try {
         // 投影检测 + 命名空间归一化 + 坐标重投影
-        const { kmlText: preparedText } = await prepareKmlText(kmlString, 'KMZ', overrideCrs);
+        const { kmlText: preparedText } = await prepareKmlText(kmlString, 'KMZ', overrideCrs, context, file.name);
 
         context?.reportProgress({ stage: 'preparing', message: '正在创建 KMZ 实体…' });
         await context?.yieldToMain();

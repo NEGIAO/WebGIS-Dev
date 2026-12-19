@@ -1,5 +1,10 @@
 import proj4 from 'proj4';
-import { buildProj4DefForCode, isProj4String, projDefinitionAlias } from './crsPresets';
+import {
+    buildCrsDatumWarning,
+    buildProj4DefForCode,
+    isProj4String,
+    projDefinitionAlias,
+} from './crsPresets';
 
 /** 源坐标系的判定依据，决定界面是否要提示用户复核 */
 export type ProjectionConfidence = 'override' | 'declared' | 'inferred' | 'ambiguous' | 'default';
@@ -18,6 +23,8 @@ type ProjectionResult = {
     ambiguous: boolean;
     /** 面向用户的判定说明（歧义原因或推断依据），无内容时为空串 */
     hint: string;
+    /** 缺乏七参数等基准转换风险提示 */
+    datumWarning: string;
 };
 
 export const UNSUPPORTED_PROJECTED_CRS_CODE = 'UNSUPPORTED_PROJECTED_CRS';
@@ -36,14 +43,13 @@ function normalizeCrs(code = ''): string {
     if (!raw) return '';
 
     // Preserve custom aliases registered via proj4.defs(alias, wkt / projString).
-    if (/^WKT:/i.test(raw)) return raw;
-    // PROJ 别名统一小写：别名由 projDefinitionAlias() 生成（小写哈希），
-    // 若在此处大写会导致 proj4.defs() 查不到定义。
+    // WKT aliases use uppercase hex (`WKT:PRJ_XXXXXXXX`), PROJ aliases use lowercase hash (`PROJ:xxxxxxxx`).
+    if (/^WKT:/i.test(raw)) return `WKT:${raw.slice(4).toUpperCase()}`;
     if (/^PROJ:/i.test(raw)) return `PROJ:${raw.slice(5).toLowerCase()}`;
 
     const text = raw.toUpperCase().replace(/_/g, ':');
-    if (text.startsWith('EPSG:')) return text;
-    if (/^\d+$/.test(text)) return `EPSG:${text}`;
+    if (text.startsWith('EPSG:') || text.startsWith('ESRI:')) return text;
+    if (/^\d{3,6}(?:\+\d{3,6})?$/.test(text)) return `EPSG:${text}`;
     return text;
 }
 
@@ -57,75 +63,76 @@ export function sanitizeWktText(wkt = ''): string {
         .trim();
 }
 
+/**
+ * 从 WKT 文本中提取最外层 AUTHORITY["EPSG", code] 编码（全项目唯一实现）。
+ * 标准 GDAL/QGIS/OGC WKT 顺序：SPHEROID → PRIMEM → DATUM → PROJECTION/UNIT → 外层 CRS 自身，
+ * 因此投影 WKT 的 CRS 编码恒为【最后一个】EPSG AUTHORITY；取第一个会误取椭球/基准码（如 7019/4490）。
+ */
+export function extractWktAuthorityCodeFromText(wktText = ''): string {
+    const text = sanitizeWktText(wktText);
+    if (!text) return '';
+
+    const allAuthorities = Array.from(
+        text.matchAll(/AUTHORITY\s*\[\s*["'](EPSG|ESRI)["']\s*,\s*["']?(\d{3,6})["']?\s*\]/gi),
+    )
+        .map((item) => ({
+            authority: String(item?.[1] || '').toUpperCase(),
+            code: Number(item?.[2]),
+        }))
+        .filter((item) => (item.authority === 'EPSG' || item.authority === 'ESRI') && Number.isFinite(item.code));
+
+    if (!allAuthorities.length) return '';
+
+    const last = allAuthorities[allAuthorities.length - 1];
+    // EPSG 的 6000–9999 段通常为椭球/基准/单位等内部参数码，不作为外层投影码返回；
+    // ESRI 权威码（如 54009 / 102003 / 102100）不在该约束内。
+    if (last.authority === 'EPSG' && last.code >= 6000 && last.code <= 9999) return '';
+    return `${last.authority}:${last.code}`;
+}
+
 function detectFromPrj(prjText = ''): string {
     const text = sanitizeWktText(prjText);
-    if (!text) return 'EPSG:4326';
+    if (!text) return '';
 
     const isProjectedWkt = /\bPROJ(?:CS|CRS)\s*\[/i.test(text);
+    const authorityCode = extractWktAuthorityCodeFromText(text);
+    if (authorityCode) return authorityCode;
+
     if (isProjectedWkt) {
-        // Try to extract EPSG code from AUTHORITY block (including projected codes)
-        const allAuthorityCodes = Array.from(
-            text.matchAll(/AUTHORITY\s*\[\s*["']EPSG["']\s*,\s*["']?(\d{4,6})["']?\s*\]/gi),
-        )
-            .map((item) => Number(item?.[1]))
-            .filter((value) => Number.isFinite(value));
-
-        if (allAuthorityCodes.length) {
-            // For projected WKT, prefer the outer PROJCS-level EPSG code.
-            // 标准 GDAL/QGIS WKT 的 AUTHORITY 顺序：SPHEROID → PRIMEM → DATUM →
-            // PROJECTION/UNIT → PROJCS 自身，因此投影码是【最后一个】EPSG AUTHORITY；
-            // 取第一个会拿到椭球/基准码（如 1024/4490），投影注册必然失败。
-            const projectedCode = allAuthorityCodes[allAuthorityCodes.length - 1];
-            if (Number.isFinite(projectedCode)) {
-                return `EPSG:${projectedCode}`;
-            }
-        }
-
-        // Try to detect Gauss-Kruger or other China projections by name
-        if (/GAUSS|KRUGER|克吕格/i.test(text)) {
-            if (/Zone\s*18|18度/i.test(text)) return 'EPSG:2387';
-            if (/Zone\s*21|21度/i.test(text)) return 'EPSG:2388';
-            if (/Zone\s*24|24度/i.test(text)) return 'EPSG:2389';
-            if (/Zone\s*27|27度/i.test(text)) return 'EPSG:2390';
-        }
-
-        // Try to detect UTM projections
+        // 对无 AUTHORITY 的 UTM 投影，可根据 Zone + 半球准确推断 EPSG 码
         if (/UTM|UNIVERSAL\s+TRANSVERSE\s+MERCATOR/i.test(text)) {
-            const zoneMatch = text.match(/[Zz]one\s+(\d+)/i);
+            const zoneMatch = text.match(/[Zz]one[_\s]+(\d{1,2})\b/i);
             if (zoneMatch?.[1]) {
                 const zone = parseInt(zoneMatch[1], 10);
-                const north = /[Nn]orth|N\s*$|WGS\s*84/i.test(text);
-                if (zone >= 1 && zone <= 60) {
-                    const epsgCode = north ? 32600 + zone : 32700 + zone;
-                    return `EPSG:${epsgCode}`;
+                const isSouth = /[_\s]S\b|South|Hemisphere\s*=\s*South/i.test(text);
+                const isWgs84 = /WGS[_\s]?84/i.test(text);
+                if (isWgs84 && zone >= 1 && zone <= 60) {
+                    return `EPSG:${(isSouth ? 32700 : 32600) + zone}`;
                 }
             }
         }
-
-        // For any projected WKT we couldn't identify, return empty to allow fallback registration
+        // 其他未带 AUTHORITY 的投影 WKT 不再靠名称胡乱猜测（避免历史上 2387-2390 误映射），
+        // 返回空串交由 WKT 注册或后端 pyproj 精确解析。
         return '';
     }
 
     // Geographic coordinate systems
     if (/WGS[_\s]?84|GCS_WGS_1984/i.test(text)) return 'EPSG:4326';
-    if (/WEB_MERCATOR|PSEUDO[-_\s]?MERCATOR|3857/i.test(text)) return 'EPSG:3857';
+    if (/WEB[_\s]?MERCATOR|PSEUDO[-_\s]?MERCATOR|3857/i.test(text)) return 'EPSG:3857';
     if (/CGCS[_\s]?2000|4490|GCS_CHINA_GEODETIC_COORDINATE_SYSTEM_2000/i.test(text))
         return 'EPSG:4490';
     if (/XI'?AN[_\s]?1980|4610|GCS_XIAN_1980|西安80/i.test(text)) return 'EPSG:4610';
     if (/BEIJING[_\s]?1954|4214|GCS_BEIJING_1954|北京54/i.test(text)) return 'EPSG:4214';
 
-    const epsgMatch = text.match(/EPSG["']?\s*,\s*["']?(\d{4,6})/i);
-    if (epsgMatch?.[1]) return `EPSG:${epsgMatch[1]}`;
-
-    return 'EPSG:4326';
+    return '';
 }
 
-/** 从 KML 中提取显式 EPSG；无信号时返回空串（不再默认 4326，避免掩盖歧义） */
+/** 从 KML 中提取显式 EPSG/ESRI（含复合码）；无信号时返回空串 */
 function detectFromKml(kmlText = ''): string {
     const text = String(kmlText || '');
     if (!text) return '';
-    const match = text.match(/EPSG[:\s]*(\d{4,6})/i);
-    return match?.[1] ? normalizeCrs(match[1]) : '';
+    const match = text.match(/\b(EPSG|ESRI)[:\s]*(\d{3,6}(?:\+\d{3,6})?)/i);
+    return match?.[2] ? `${match[1].toUpperCase()}:${match[2]}` : '';
 }
 
 function extractPrjName(prjText = ''): string {
@@ -143,20 +150,18 @@ function hashText(text = ''): string {
         hash ^= value.charCodeAt(i);
         hash = Math.imul(hash, 16777619);
     }
-    return (hash >>> 0).toString(16).padStart(8, '0');
+    return (hash >>> 0).toString(16).padStart(8, '0').toUpperCase();
 }
 
-function makeWktAlias(prjText = ''): string {
-    return `WKT:PRJ_${hashText(prjText)}`;
+export function makeWktAlias(prjText = ''): string {
+    return `WKT:PRJ_${hashText(sanitizeWktText(prjText))}`;
 }
 
-function registerWktProjection(prjText = ''): PrjRegistrationResult {
+export function registerWktProjection(prjText = ''): PrjRegistrationResult {
     const text = sanitizeWktText(prjText);
     const prjName = extractPrjName(text);
 
     if (!text) {
-        // 没有 .prj 不等于「就是 4326」：返回空编码，让上层继续看 KML / 预探测 / 人工指定，
-        // 最终落到 default 或 ambiguous。旧实现直接返回 4326 会掩盖缺失。
         return {
             code: '',
             prjName,
@@ -166,6 +171,8 @@ function registerWktProjection(prjText = ''): PrjRegistrationResult {
 
     const directCode = normalizeCrs(detectFromPrj(text));
     if (directCode) {
+        // 确保本地已有该 EPSG 定义（无本地定义时仍返回 code，交由异步 ensureProjectionAvailable 查后端）
+        ensureCrsDef(directCode);
         return {
             code: directCode,
             prjName,
@@ -222,86 +229,24 @@ export function isUnsupportedProjectedCrsError(error: any): boolean {
     return String(error?.code || '').toUpperCase() === UNSUPPORTED_PROJECTED_CRS_CODE;
 }
 
+/** 从 SSOT `buildProj4DefForCode` 预注册最基础地理/WebMercator 定义 */
 function ensureProjectionDefs(): void {
-    // Geographic coordinate systems (基准地理坐标系)
-    if (!proj4.defs('EPSG:4326')) {
-        proj4.defs('EPSG:4326', '+proj=longlat +datum=WGS84 +no_defs');
-    }
-    if (!proj4.defs('EPSG:4490')) {
-        proj4.defs('EPSG:4490', '+proj=longlat +ellps=GRS80 +no_defs');
-    }
-    if (!proj4.defs('EPSG:4610')) {
-        // Xi'an 1980 (西安80) commonly uses Krasovsky ellipsoid in legacy datasets.
-        proj4.defs('EPSG:4610', '+proj=longlat +a=6378245 +rf=298.3 +no_defs');
-    }
-    if (!proj4.defs('EPSG:4214')) {
-        // Beijing 1954 (北京54) also follows Krasovsky ellipsoid parameters.
-        proj4.defs('EPSG:4214', '+proj=longlat +a=6378245 +rf=298.3 +no_defs');
-    }
-
-    // Web Mercator projection
-    if (!proj4.defs('EPSG:3857')) {
-        proj4.defs(
-            'EPSG:3857',
-            '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs',
-        );
-    }
-
-    // Projected coordinate systems for China (中国常用投影坐标系)
-    // CGCS2000 / 3-degree Gauss-Kruger System - used in China
-    if (!proj4.defs('EPSG:2387')) {
-        // CGCS2000 / Gauss-Kruger zone 18
-        proj4.defs(
-            'EPSG:2387',
-            '+proj=tmerc +lat_0=0 +lon_0=105 +k=1 +x_0=18500000 +y_0=0 +ellps=GRS80 +units=m +no_defs',
-        );
-    }
-    if (!proj4.defs('EPSG:2388')) {
-        // CGCS2000 / Gauss-Kruger zone 21
-        proj4.defs(
-            'EPSG:2388',
-            '+proj=tmerc +lat_0=0 +lon_0=111 +k=1 +x_0=21500000 +y_0=0 +ellps=GRS80 +units=m +no_defs',
-        );
-    }
-    if (!proj4.defs('EPSG:2389')) {
-        // CGCS2000 / Gauss-Kruger zone 24
-        proj4.defs(
-            'EPSG:2389',
-            '+proj=tmerc +lat_0=0 +lon_0=117 +k=1 +x_0=24500000 +y_0=0 +ellps=GRS80 +units=m +no_defs',
-        );
-    }
-    if (!proj4.defs('EPSG:2390')) {
-        // CGCS2000 / Gauss-Kruger zone 27
-        proj4.defs(
-            'EPSG:2390',
-            '+proj=tmerc +lat_0=0 +lon_0=123 +k=1 +x_0=27500000 +y_0=0 +ellps=GRS80 +units=m +no_defs',
-        );
-    }
-
-    // UTM WGS84 zones (48, 49, 50, 51) - common for worldwide data
-    if (!proj4.defs('EPSG:32649')) {
-        // UTM zone 49N
-        proj4.defs('EPSG:32649', '+proj=utm +zone=49 +datum=WGS84 +units=m +no_defs');
-    }
-    if (!proj4.defs('EPSG:32650')) {
-        // UTM zone 50N
-        proj4.defs('EPSG:32650', '+proj=utm +zone=50 +datum=WGS84 +units=m +no_defs');
-    }
-    if (!proj4.defs('EPSG:32651')) {
-        // UTM zone 51N
-        proj4.defs('EPSG:32651', '+proj=utm +zone=51 +datum=WGS84 +units=m +no_defs');
+    for (const code of ['EPSG:4326', 'EPSG:4490', 'EPSG:4610', 'EPSG:4214', 'EPSG:3857']) {
+        if (!proj4.defs(code)) {
+            const def = buildProj4DefForCode(code);
+            if (def) proj4.defs(code, def);
+        }
     }
 }
 
 /**
- * 功能：按需注册任意 EPSG 定义（含中国分带投影的本地生成）。
- * 参数：code —— EPSG 编码或 `WKT:` 别名。
- * 返回：注册后可用返回 true。
- * 说明：proj4 内置只有 4326 / 3857；CGCS2000 分带按公式现场生成，不依赖后端。
+ * 按需注册任意 EPSG / PROJ / 已注册别名到 proj4（同步版；复杂/未知 EPSG 需使用 crsUtils.ensureProjectionAvailable）。
  */
 export function ensureCrsDef(code: string): boolean {
     const raw = String(code || '').trim();
-    // PROJ 定义串：先散列成稳定别名再注册（proj4 以名字为键）
+    if (!raw) return false;
+    ensureProjectionDefs();
+
     if (isProj4String(raw)) {
         const alias = projDefinitionAlias(raw);
         if (!proj4.defs(alias)) {
@@ -313,9 +258,9 @@ export function ensureCrsDef(code: string): boolean {
         }
         return !!proj4.defs(alias);
     }
+
     const normalized = normalizeCrs(raw);
     if (!normalized) return false;
-    ensureProjectionDefs();
     if (proj4.defs(normalized)) return true;
 
     const def = buildProj4DefForCode(normalized);
@@ -329,15 +274,8 @@ export function ensureCrsDef(code: string): boolean {
 }
 
 /**
- * 功能：解析数据集应使用的源坐标系。
- * 参数：input.overrideCrs —— 人工指定（最高优先级）
- *       input.prjText —— .prj 文件内容（WKT）
- *       input.kmlText —— KML 文本
- *       input.sourceCrs / sourceConfidence / sourceHint —— 调用方预先探测的结果（如 GeoJSON）
- *       input.targetCrs —— 目标坐标系，默认 EPSG:4326
- * 返回：源/目标坐标系、是否需要重投影，以及判定依据（confidence / ambiguous / hint）。
- * 说明：优先级恒为 人工指定 > .prj > KML > 调用方探测 > 默认 4326；
- *       任何一步命中都立即返回，不做二次猜测。
+ * 解析数据集应使用的源坐标系。
+ * 优先级：人工指定 > .prj WKT > KML 显式声明 > 调用方探测 > 默认 4326。
  */
 export function resolveDatasetProjection(input: {
     prjText?: string;
@@ -360,7 +298,7 @@ export function resolveDatasetProjection(input: {
         prjError: prjResolved.error,
     };
 
-    // ① 人工指定：跳过一切推断。支持 EPSG 编码、WKT 别名与 `+proj=` 定义串
+    // ① 人工指定：跳过一切推断。支持 EPSG 编码、WKT 别名、完整 WKT 与 `+proj=` 定义串
     const rawOverride = String(input?.overrideCrs || '').trim();
     let override = '';
     if (rawOverride) {
@@ -370,10 +308,13 @@ export function resolveDatasetProjection(input: {
                 try {
                     proj4.defs(alias, rawOverride);
                 } catch {
-                    // 非法 PROJ 串：退回自动识别，由 ambiguous 分支提示
+                    // 非法 PROJ 串：交由上层异步解析或回落
                 }
             }
             override = proj4.defs(alias) ? alias : '';
+        } else if (/\b(?:PROJ(?:CS|CRS)|GEO(?:GCS|DCRS))\s*\[/i.test(rawOverride)) {
+            const wktRes = registerWktProjection(rawOverride);
+            override = wktRes.code;
         } else {
             override = normalizeCrs(rawOverride);
         }
@@ -387,6 +328,7 @@ export function resolveDatasetProjection(input: {
             confidence: 'override',
             ambiguous: false,
             hint: '',
+            datumWarning: buildCrsDatumWarning(override),
         };
     }
 
@@ -401,6 +343,7 @@ export function resolveDatasetProjection(input: {
             confidence: 'declared',
             ambiguous: false,
             hint: '',
+            datumWarning: buildCrsDatumWarning(sourceByPrj),
         };
     }
 
@@ -415,6 +358,7 @@ export function resolveDatasetProjection(input: {
             confidence: 'declared',
             ambiguous: false,
             hint: '',
+            datumWarning: buildCrsDatumWarning(sourceByKml),
         };
     }
 
@@ -429,6 +373,7 @@ export function resolveDatasetProjection(input: {
             confidence: input?.sourceConfidence === 'inferred' ? 'inferred' : 'declared',
             ambiguous: false,
             hint: input?.sourceHint || '',
+            datumWarning: buildCrsDatumWarning(sourcePreset),
         };
     }
 
@@ -442,10 +387,11 @@ export function resolveDatasetProjection(input: {
         confidence: ambiguous ? 'ambiguous' : 'default',
         ambiguous,
         hint: ambiguous ? input?.sourceHint || '未能判定源坐标系，暂按 WGS84 处理' : '',
+        datumWarning: '',
     };
 }
 
-/** 重投影统计：用于向调用方报告被丢弃的要素数（对应 mapshaper 的 badArcs 计数） */
+/** 重投影统计：用于向调用方报告被丢弃的要素数 */
 export type ReprojectStats = { droppedFeatures: number; invalidPoints: number };
 
 function transformCoordinates(
@@ -459,7 +405,6 @@ function transformCoordinates(
     if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
         const [x, y] = proj4(sourceCrs, targetCrs, [coords[0], coords[1]]);
         const extra = coords.slice(2);
-        // 非有限值或落在经纬度范围外 → 视为该点不可投影（投影边缘、参数错误等）
         if (!Number.isFinite(x) || !Number.isFinite(y)) {
             stats.invalidPoints += 1;
             return null;
@@ -494,7 +439,6 @@ export function reprojectGeoJSON<T>(
     const stats: ReprojectStats = { droppedFeatures: 0, invalidPoints: 0 };
     const rangeCheck = targetCrs === 'EPSG:4326';
 
-    // 返回 null 表示该要素含不可投影顶点；要素级整体丢弃（不留半条几何）
     const applyToFeature = (feature: any): any => {
         if (!feature?.geometry?.coordinates) return feature;
         const next = transformCoordinates(
@@ -515,8 +459,6 @@ export function reprojectGeoJSON<T>(
     if (clone?.type === 'FeatureCollection' && Array.isArray(clone.features)) {
         clone.features = clone.features.map(applyToFeature).filter(Boolean);
     } else if (clone?.type === 'Feature') {
-        // 单个要素：失败计数由 applyToFeature 内部完成，此处不可重复自增；
-        // 几何保持原样（未被赋值），不返回空壳，调用方按要素数判断空图层
         applyToFeature(clone);
     } else if (clone?.coordinates) {
         const next = transformCoordinates(

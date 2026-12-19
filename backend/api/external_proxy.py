@@ -659,6 +659,13 @@ async def proxy_epsg_proj4(
     if not re.fullmatch(r"\d{3,6}", code):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无效的 EPSG 编码")
 
+    # 优先使用本地 pyproj 离线数据库（零外网延迟、离线/内网可用）
+    from core.crs_service import get_epsg_proj4
+
+    local_proj4 = get_epsg_proj4(code)
+    if local_proj4:
+        return Response(content=local_proj4, media_type="text/plain; charset=utf-8")
+
     text, _content_type = await _request_upstream_text(
         request,
         EPSG_PROJ4_ENDPOINT.format(code=code),

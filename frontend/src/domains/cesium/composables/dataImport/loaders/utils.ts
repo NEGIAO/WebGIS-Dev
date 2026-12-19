@@ -18,6 +18,7 @@ export function getExtension(filename: any) {
 
 import { deterministicColor } from '@common/portrayal';
 import { captureSourcePlacement, writePlacementProperty } from '../../terrain/sourcePlacementSnapshot';
+import { frameBoundingSphere, frameEntities, frameRectangle } from '../../camera/blenderFrameCamera';
 
 /**
  * 功能：为一次三维矢量导入生成描边 / 填充 / 点标记颜色。
@@ -46,31 +47,32 @@ export function flyToEntity(viewer: any, Cesium: any, entity: any, format?: stri
 
     try {
         if (format === '3dtiles' && entity.boundingSphere) {
-            viewer.flyTo(entity, {
-                duration: 1.5,
-                offset: new Cesium.HeadingPitchRange(
-                    0,
-                    Cesium.Math.toRadians(-45),
-                    entity.boundingSphere.radius * 3.5,
-                ),
-            });
+            if (frameBoundingSphere(viewer, Cesium, entity.boundingSphere, { duration: 1.2, is3D: true, minRadius: 20 })) {
+                return;
+            }
+            viewer.flyTo(entity, { duration: 1.2 });
         } else if (format === 'gltf' && entity.modelMatrix && entity.boundingSphere) {
-            viewer.camera.flyToBoundingSphere(entity.boundingSphere, { duration: 1.5 });
+            if (frameBoundingSphere(viewer, Cesium, entity.boundingSphere, { duration: 1.2, is3D: true, minRadius: 15 })) {
+                return;
+            }
+            viewer.camera.flyToBoundingSphere(entity.boundingSphere, { duration: 1.2 });
         } else if (format === 'gltf' && entity.model) {
-            // Entity 模型：viewer.flyTo 直接支持
-            viewer.flyTo(entity, { duration: 1.5 });
+            if (frameEntities(viewer, Cesium, [entity], { duration: 1.2, is3D: true, minRadius: 15 })) {
+                return;
+            }
+            viewer.flyTo(entity, { duration: 1.2 });
         } else if (format === 'tif') {
             const rect = entity.imageryProvider?.rectangle;
             if (rect) {
-                viewer.camera.flyTo({ destination: rect, duration: 2 });
+                frameRectangle(viewer, Cesium, rect, { duration: 1.2 });
             }
-        } else if (format === 'kml' || format === 'kmz' || format === 'geojson' || format === 'czml' || format === 'shp') {
-            // 矢量 DataSource（含 KMZ 解包后的 KML）
-            if (entity.entities?.values?.length > 0) {
-                viewer.flyTo(entity, { duration: 2 });
+        } else if (entity.entities?.values?.length > 0) {
+            if (frameEntities(viewer, Cesium, entity.entities.values, { duration: 1.2 })) {
+                return;
             }
-        } else if (entity.entities && entity.entities.values.length > 0) {
-            viewer.flyTo(entity, { duration: 2 });
+            viewer.flyTo(entity, { duration: 1.2 });
+        } else if (frameEntities(viewer, Cesium, [entity], { duration: 1.2 })) {
+            return;
         }
     } catch (e) {
         console.warn('[CesiumDataImport] flyTo 定位失败:', e);

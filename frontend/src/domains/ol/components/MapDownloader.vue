@@ -281,12 +281,17 @@
                     </div>
                 </section>
 
-                <!-- 4 下载方式 -->
-                <section class="step">
-                    <div class="step-head">
-                        <span class="step-badge">4</span>
-                        <h3 class="step-title">{{ t('mapDownload.downloadMode') }}</h3>
-                    </div>
+                <!-- 4 下载方式（默认折叠，头部显示当前模式） -->
+                <AccordionCard
+                    :title="t('mapDownload.downloadMode')"
+                    :default-open="false"
+                    variant="soft"
+                >
+                    <template #badge>
+                        <span class="dl-acc-pill">
+                            {{ store.downloadMode === 'progressive' ? t('mapDownload.modeProgressive') : t('mapDownload.modeNative') }}
+                        </span>
+                    </template>
                     <div class="option-list" role="radiogroup" :aria-label="t('mapDownload.downloadMode')">
                         <label class="option-row" :class="{ active: store.downloadMode === 'native' }">
                             <input v-model="store.downloadMode" class="option-radio" type="radio" name="download-mode" value="native" />
@@ -303,18 +308,19 @@
                             </span>
                         </label>
                     </div>
-                </section>
+                </AccordionCard>
             </div>
 
             <!-- TAB 2: 我的任务 -->
             <div v-show="activeTab === 'history'" class="dl-col">
-                <section class="step">
-                    <div class="step-head">
-                        <span class="step-badge is-icon" aria-hidden="true">
-                            <SearchIcon :size="12" :stroke-width="2.2" aria-hidden="true" />
-                        </span>
-                        <h3 class="step-title">{{ t('mapDownload.taskLookup') }}</h3>
-                    </div>
+                <AccordionCard
+                    :title="t('mapDownload.taskLookup')"
+                    :default-open="false"
+                    variant="soft"
+                >
+                    <template #icon>
+                        <SearchIcon :size="13" :stroke-width="2.2" aria-hidden="true" />
+                    </template>
                     <div class="join-bar">
                         <span class="join-lead" aria-hidden="true">
                             <SearchIcon :size="13" aria-hidden="true" />
@@ -331,7 +337,7 @@
                             {{ t('mapDownload.query') }}
                         </button>
                     </div>
-                </section>
+                </AccordionCard>
 
                 <MyDownloadTasks
                     @download="handleDownloadFromList"
@@ -1715,5 +1721,19 @@
     50% {
         opacity: 0.35;
     }
+}
+.dl-acc-pill {
+    display: inline-flex;
+    align-items: center;
+    max-width: 128px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 </style>

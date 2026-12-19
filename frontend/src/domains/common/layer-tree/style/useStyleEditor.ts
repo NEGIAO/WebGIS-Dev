@@ -10,16 +10,16 @@ export type StyleForm = Omit<SymbolSpec, 'fillOpacity' | 'strokeOpacity'> & {
 export type StylePayload = LegacyStyleConfig & { fillOpacityPct: number };
 
 export const STYLE_TEMPLATES: StyleTemplate[] = [
-    { id: 'eco_forest', name: '生态绿', color: '#27AE60' },
-    { id: 'hydro_blue', name: '水系蓝', color: '#2980B9' },
-    { id: 'alert_red', name: '预警红', color: '#E74C3C' },
-    { id: 'alert_orange', name: '风险橙', color: '#E67E22' },
-    { id: 'road_traffic', name: '交通黄', color: '#F1C40F' },
-    { id: 'infra_purple', name: '设施紫', color: '#9B59B6' },
-    { id: 'urban_gray', name: '工业灰', color: '#95A5A6' },
-    { id: 'future_cyan', name: '科技青', color: '#1ABC9C' },
-    { id: 'energy_pink', name: '电网粉', color: '#FD79A8' },
-    { id: 'land_brown', name: '土地褐', color: '#A16946' },
+    { id: 'eco_forest', name: '生态绿', color: '#2E9E6E' },
+    { id: 'hydro_blue', name: '水系蓝', color: '#2B7BB9' },
+    { id: 'alert_red', name: '预警红', color: '#D94848' },
+    { id: 'alert_orange', name: '风险橙', color: '#E5802B' },
+    { id: 'road_traffic', name: '交通黄', color: '#EBB328' },
+    { id: 'infra_purple', name: '设施紫', color: '#7C5CBF' },
+    { id: 'urban_gray', name: '工业灰', color: '#6E8296' },
+    { id: 'future_cyan', name: '科技青', color: '#14A3A8' },
+    { id: 'energy_pink', name: '电网粉', color: '#E86B9A' },
+    { id: 'land_brown', name: '土地褐', color: '#C27D52' },
 ];
 
 /** 转换已解析符号到UI百分比，不改变原文档的稀疏覆盖。 */

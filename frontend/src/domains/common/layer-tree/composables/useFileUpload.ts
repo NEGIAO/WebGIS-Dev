@@ -34,7 +34,7 @@ export interface UseFileUploadContext {
 
 export function useFileUpload({
     t,
-    message,
+    message: _message,
     emit,
     props,
     getGisLoader,
@@ -84,29 +84,11 @@ export function useFileUpload({
         getFolderInputRef()?.click();
     }
 
-    /** 检查文件尺寸并过滤超限项；返回超限名单 */
-    function filterOversized(files: any) {
-        return files.filter((file: any) => file.size / MB > MAX_FILE_SIZE_MB);
-    }
-
     function handleFileUpload(event: any) {
         const files = Array.from(event.target.files || []);
         if (!files.length) return;
 
-        // 检查文件大小
-        const oversized = filterOversized(files);
-        if (oversized.length) {
-            message.error(
-                t('layer.fileOversizeSelected', {
-                    count: oversized.length,
-                    size: MAX_FILE_SIZE_MB,
-                    names: oversized.map((f: any) => f.name).join(', '),
-                }),
-            );
-            event.target.value = '';
-            return;
-        }
-
+        // 不再在选文件阶段硬拦截 >200 MB：统一交给导入管线在 GlobalLoading 遮罩中提醒并由用户决策
         emit(
             'upload-data',
             getGisLoader().createUploadPayloadsFromFiles(files, {
@@ -120,17 +102,6 @@ export function useFileUpload({
     function handleDirectoryUpload(event: any) {
         const files = Array.from(event.target.files || []);
         if (!files.length) return;
-
-        const oversized = filterOversized(files);
-        if (oversized.length) {
-            message.warning(
-                t('layer.fileOversizeFolder', {
-                    count: oversized.length,
-                    size: MAX_FILE_SIZE_MB,
-                }),
-                { duration: 5200 },
-            );
-        }
 
         emit(
             'upload-data',

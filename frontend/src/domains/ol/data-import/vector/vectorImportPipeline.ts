@@ -19,6 +19,11 @@ import {
 import {
     detectGeoJSONProjection,
 } from '@common/map-view/geo/index';
+import {
+    detectGeoJSONProjectionDetailed,
+    detectSridHeader,
+} from '@common/data-import/crs/crsUtils';
+import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
 import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 import { createImportPresentation, mergePresentation } from '@common/portrayal';
 import { readImportJson } from '@common/data-import/jsonReader';
@@ -78,14 +83,23 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
 
         if (normalizedType === 'kml') {
             const kmlText = decodeTextContent(content);
-            const features = await parseKmlTextToFeatures(kmlText, 'KML', getActiveOverrideCrs() || null);
+            const features = await parseKmlTextToFeatures(kmlText, 'KML', getActiveOverrideCrs() || null, {
+                importContext: getImportContext?.(),
+                datasetName: name || 'KML',
+                skipOverrideConfirm: !!getActiveOverrideCrs(),
+            });
             return { features, snapshot: null };
         }
 
         if (normalizedType === 'kmz' || normalizedType === 'zip') {
             const context = getImportContext?.();
-            const dispatched = await gisInlet.dispatch({ content, type: normalizedType, name }, {
-                message: context?.message, signal: context?.signal, onProgress: context?.reportProgress,
+            const dispatched = await gisInlet.dispatch({ content, type: normalizedType, name, overrideCrs: getActiveOverrideCrs() }, {
+                message: context?.message,
+                signal: context?.signal,
+                onProgress: context?.reportProgress,
+                itemId: context?.itemId,
+                waitForInput: context?.waitForInput,
+                yieldToMain: context?.yieldToMain,
             });
             adoptDispatchResources();
             const vectorPacket = (dispatched.packets || []).find(
@@ -107,6 +121,11 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                     vectorPacket.kmlString,
                     normalizedType === 'kmz' ? 'KMZ/KML' : 'ZIP/KML',
                     getActiveOverrideCrs() || vectorPacket.dataProjection || 'EPSG:4326',
+                    {
+                        importContext: context,
+                        datasetName: vectorPacket.entryName || name || 'KML',
+                        skipOverrideConfirm: !!getActiveOverrideCrs(),
+                    },
                 );
                 return { features, snapshot: null };
             }
@@ -117,6 +136,8 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                 const geojson = await parseShpPartsToGeoJSON(vectorPacket.shpParts, {
                     message,
                     overrideCrs: getActiveOverrideCrs(),
+                    datasetName: vectorPacket.entryName || name || 'Shapefile',
+                    importContext: context,
                     onSourceGeometry: (rawGeoJSON, crs) => {
                         sourceGeometry = rawGeoJSON;
                         sourceCrs = crs;
@@ -145,6 +166,13 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                     'EPSG:4326',
                     'GeoJSON',
                 );
+                await confirmNonNativeCrs(context, {
+                    code: dataProjection,
+                    datasetName: vectorPacket.entryName || name || 'GeoJSON',
+                    confidence: getActiveOverrideCrs() ? 'override' : 'declared',
+                    skipIfOverride: !!getActiveOverrideCrs(),
+                    featureCount: Array.isArray(geojsonData?.features) ? geojsonData.features.length : undefined,
+                });
                 const features = await readGeoJsonCooperatively(geojsonData, {
                     dataProjection,
                     featureProjection: 'EPSG:3857',
@@ -165,6 +193,14 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                 'EPSG:4326',
                 'GeoJSON',
             );
+            await confirmNonNativeCrs(getImportContext?.(), {
+                code: dataProjection,
+                datasetName: name || 'GeoJSON',
+                confidence: getActiveOverrideCrs() ? 'override' : geojsonData?.crs ? 'declared' : 'inferred',
+                skipIfOverride: !!getActiveOverrideCrs(),
+                featureCount: Array.isArray(geojsonData?.features) ? geojsonData.features.length : undefined,
+                fileSizeBytes: content instanceof ArrayBuffer ? content.byteLength : undefined,
+            });
             const features = await readGeoJsonCooperatively(geojsonData, {
                 dataProjection,
                 featureProjection: 'EPSG:3857',
@@ -190,13 +226,32 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                         : 'TXT 中没有可识别的 WKT 几何（应为 POINT / LINESTRING / POLYGON 等）',
                 );
             }
+            const headerCrs = detectSridHeader(text);
+            const detected = headerCrs ? null : detectGeoJSONProjectionDetailed(geojsonData);
+            if (!getActiveOverrideCrs() && !headerCrs && detected?.confidence === 'ambiguous') {
+                message?.warning?.(`${detected.hint}；可在导入区「源坐标系」指定带号或 EPSG。`, { duration: 5200 });
+            }
+            const dataProjection = await resolveSupportedProjection(
+                getActiveOverrideCrs() || headerCrs || detected?.code || 'EPSG:4326',
+                'EPSG:4326',
+                normalizedType.toUpperCase(),
+            );
+            await confirmNonNativeCrs(getImportContext?.(), {
+                code: dataProjection,
+                datasetName: name || normalizedType.toUpperCase(),
+                confidence: getActiveOverrideCrs() ? 'override' : headerCrs ? 'declared' : 'inferred',
+                sourceLabel: headerCrs ? 'SRID / 文件头声明' : undefined,
+                skipIfOverride: !!getActiveOverrideCrs(),
+                featureCount: geojsonData.features.length,
+                fileSizeBytes: content instanceof ArrayBuffer ? content.byteLength : undefined,
+            });
             const features = await readGeoJsonCooperatively(geojsonData, {
-                dataProjection: 'EPSG:4326',
+                dataProjection,
                 featureProjection: 'EPSG:3857',
             }, getImportContext?.());
             return {
                 features,
-                snapshot: { geojson: geojsonData, sourceCrs: 'EPSG:4326' },
+                snapshot: { geojson: geojsonData, sourceCrs: dataProjection },
             };
         }
 
@@ -212,20 +267,18 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                 {
                     message,
                     overrideCrs: getActiveOverrideCrs(),
+                    datasetName: name || 'Shapefile',
+                    importContext: getImportContext?.(),
                     onSourceGeometry: (rawGeoJSON, crs) => {
                         sourceGeometry = rawGeoJSON;
                         sourceCrs = crs;
                     },
                 },
             );
-            const detectedProjection = detectGeoJSONProjection(geojson);
-            const dataProjection = await resolveSupportedProjection(
-                detectedProjection,
-                'EPSG:4326',
-                'SHP',
-            );
+            // parseShpPartsToGeoJSON 已按 .prj / override / 量级推断完成重投影并输出 EPSG:4326，
+            // 这里不再重复探测，避免二次误判。
             const features = await readGeoJsonCooperatively(geojson, {
-                dataProjection,
+                dataProjection: 'EPSG:4326',
                 featureProjection: 'EPSG:3857',
             }, getImportContext?.());
             return {
@@ -294,6 +347,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                         fitView: importedCount === 0,
                         packet,
                         file: tifFile,
+                        overrideCrs: getActiveOverrideCrs() || undefined,
                     });
                     commitLayer(rasterId);
                     return;
@@ -311,6 +365,11 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                         normalizedType === 'kmz' ? 'KMZ/KML' : 'ZIP/KML',
                         // 人工指定优先于包内声明：KML 的 srsName 常与真实数值不符
                         getActiveOverrideCrs() || packet.dataProjection || 'EPSG:4326',
+                        {
+                            importContext: itemContext,
+                            datasetName: layerName,
+                            skipOverrideConfirm: !!getActiveOverrideCrs(),
+                        },
                     );
                     layerType = normalizedType === 'kmz' ? 'kmz' : 'kml';
                 } else if (packet.kind === 'geojson') {
@@ -319,6 +378,13 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                         'EPSG:4326',
                         'GeoJSON',
                     );
+                    await confirmNonNativeCrs(itemContext, {
+                        code: dataProjection,
+                        datasetName: layerName,
+                        confidence: getActiveOverrideCrs() ? 'override' : 'declared',
+                        skipIfOverride: !!getActiveOverrideCrs(),
+                        featureCount: Array.isArray(packet.geojsonData?.features) ? packet.geojsonData.features.length : undefined,
+                    });
                     features = await readGeoJsonCooperatively(packet.geojsonData, {
                         dataProjection,
                         featureProjection: 'EPSG:3857',
@@ -332,6 +398,8 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                     const geojson = await parseShpPartsToGeoJSON(packet.shpParts, {
                         message,
                         overrideCrs: getActiveOverrideCrs(),
+                        datasetName: layerName,
+                        importContext: itemContext,
                         onSourceGeometry: (sourceGeoJSON, sourceCrs) => {
                             sourceGeometry = sourceGeoJSON;
                             sourceGeometryCrs = sourceCrs;

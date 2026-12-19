@@ -1,5 +1,6 @@
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import UiTabs from '@common/ui/UiTabs.vue';
+import AccordionCard from '@common/ui/AccordionCard.vue';
 /**
  * 功能名称：底图下载面板
  * 日    期：2026/11/13（范式化改造）
@@ -39,6 +40,7 @@ const INITIAL_SECONDS = 1800;
 export default defineComponent({
 	name: 'MapDownloader',
 	components: {
+        AccordionCard,
         ThemedSelect,
         UiTabs, ExtentPicker, MyDownloadTasks, AlertCircle, ChevronLeft, Copy, Download, ImageIcon, SearchIcon },
 	props: propDefine,

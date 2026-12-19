@@ -8,6 +8,8 @@
 import KML from 'ol/format/KML';
 import { applyKmlStylesToFeatures } from './kmlStyleAdapter';
 import { detectProjectionFromKmlText } from '@common/map-view/geo/index';
+import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
+import type { ImportContext } from '@common/data-import/pipeline/types';
 import { extractKmlPresentationDocument, rememberKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 
 export interface KmlTextHelperDeps {
@@ -133,13 +135,30 @@ export function createKmlTextHelpers({ message, resolveSupportedProjection }: Km
      * @param {string|null} explicitProjection - 显式指定的数据投影，null 则自动检测
      * @returns {Promise<Array>} OL Feature 数组
      */
-    async function parseKmlTextToFeatures(kmlText: any, label = 'KML', explicitProjection = null) {
+    async function parseKmlTextToFeatures(
+        kmlText: any,
+        label = 'KML',
+        explicitProjection: string | null = null,
+        options: {
+            importContext?: Pick<ImportContext, 'itemId' | 'waitForInput' | 'yieldToMain'>;
+            datasetName?: string;
+            skipOverrideConfirm?: boolean;
+        } = {},
+    ) {
         const rawProjection = explicitProjection || detectProjectionFromKmlText(kmlText);
         const dataProjection = await resolveSupportedProjection(
             rawProjection,
             'EPSG:4326',
             label,
         );
+        await confirmNonNativeCrs(options.importContext, {
+            code: dataProjection,
+            datasetName: options.datasetName || label,
+            confidence: options.skipOverrideConfirm ? 'override' : explicitProjection ? 'declared' : 'inferred',
+            skipIfOverride: !!options.skipOverrideConfirm,
+            sourceLabel: explicitProjection ? 'KML srsName 声明' : 'KML 坐标特征推断',
+            fileSizeBytes: typeof kmlText === 'string' ? kmlText.length : undefined,
+        });
         // 由 SDK 读取其支持的完整 KML 样式，再交统一体系保存原生基线与中立 sidecar。
         const kmlFormat = new KML({ extractStyles: true, showPointNames: true });
         let features = kmlFormat.readFeatures(kmlText, {

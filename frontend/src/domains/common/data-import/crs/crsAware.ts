@@ -3,17 +3,28 @@ import {
     detectProjectionFromKmlText,
     ensureProjectionAvailable,
     normalizeProjectionCode,
+    resolveCrsViaBackend,
 } from '@common/data-import/crs/crsUtils';
-import { resolveDatasetProjection } from '../crs-engine';
+import {
+    extractWktAuthorityCodeFromText,
+    makeWktAlias,
+    resolveDatasetProjection,
+    sanitizeWktText,
+} from './crs-engine';
 
 const WKT_CRS_PATTERN = /\b(PROJCS|PROJCRS|GEOGCS|GEODCRS)\s*\[/i;
 
 function detectProjectionFromPrjText(prjText: any) {
-    const text = String(prjText || '');
+    const text = sanitizeWktText(String(prjText || ''));
     if (!text) return null;
 
-    const normalizedFromCode = normalizeProjectionCode(text);
-    if (normalizedFromCode?.startsWith('EPSG:')) return normalizedFromCode;
+    const authority = extractWktAuthorityCodeFromText(text);
+    if (authority) return authority;
+
+    const isProjected = /\bPROJ(?:CS|CRS)\s*\[/i.test(text);
+    if (isProjected) {
+        return null;
+    }
 
     if (/WGS[_\s]?84|GCS_WGS_1984|WGS 84/i.test(text)) return 'EPSG:4326';
     if (/Web_Mercator|Pseudo[-_\s]?Mercator|3857/i.test(text)) return 'EPSG:3857';
@@ -53,16 +64,45 @@ export async function resolveProjectionOrDefault(inputProjection: any, label = '
 }
 
 export async function detectShpProjectionFromPrj(prjText: any) {
-    const text = String(prjText || '');
-    const candidate = detectProjectionFromPrjText(text);
-    const isPcsTag = String(candidate || '').toUpperCase().startsWith('PCS:');
+    const text = sanitizeWktText(String(prjText || ''));
+    if (!text) {
+        return resolveProjectionOrDefault(null, 'Shapefile');
+    }
 
-    // 投影 WKT 但拿不到 EPSG 编号（ESRI 风格 PRJ 的常态：只有 PARAMETER 没有 AUTHORITY）：
-    // 交给 crs-engine 按参数注册别名，避免回落到 4326 或 PCS 标签导致后续无法重投影。
-    if (text && WKT_CRS_PATTERN.test(text) && (!candidate || isPcsTag)) {
+    const candidate = detectProjectionFromPrjText(text);
+    if (candidate) {
+        const available = await ensureProjectionAvailable(candidate);
+        if (available) {
+            return { projection: available, warning: null };
+        }
+    }
+
+    // 投影 WKT 但拿不到 EPSG 编号（ESRI 风格 PRJ 的常态）：
+    // 先交由 crs-engine 本地注册；失败则调后端 pyproj 精确解析。
+    if (WKT_CRS_PATTERN.test(text)) {
         const engineResolved = resolveDatasetProjection({ prjText: text });
         if (engineResolved.prjResolved && engineResolved.sourceCrs) {
-            return { projection: engineResolved.sourceCrs, warning: null };
+            const olReady = await ensureProjectionAvailable(engineResolved.sourceCrs);
+            if (olReady) {
+                return { projection: olReady, warning: null };
+            }
+        }
+
+        const backend = await resolveCrsViaBackend(text);
+        if (backend?.proj4) {
+            const key =
+                backend.code && /^(?:EPSG|ESRI):\d{3,6}(?:\+\d{3,6})?$/i.test(backend.code)
+                    ? backend.code
+                    : makeWktAlias(text);
+            const registered =
+                (await ensureProjectionAvailable(key)) ||
+                (await ensureProjectionAvailable(backend.proj4));
+            if (registered) {
+                return {
+                    projection: registered,
+                    warning: backend.datumWarning || null,
+                };
+            }
         }
     }
 

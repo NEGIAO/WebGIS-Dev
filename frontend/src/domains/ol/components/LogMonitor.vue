@@ -315,8 +315,7 @@
     flex: 1;
     overflow-y: auto;
     padding: 8px 0;
-    scrollbar-width: thin;
-    scrollbar-color: #3f3f46 transparent;
+
 }
 
 .log-line {

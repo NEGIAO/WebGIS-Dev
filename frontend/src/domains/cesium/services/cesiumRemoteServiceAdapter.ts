@@ -10,6 +10,7 @@
  */
 
 import { watch } from 'vue';
+import { frameRectangle } from '../composables/camera/blenderFrameCamera';
 import { registerRemoteServiceImportPort, type StagedRemoteService } from '@common/basemap/remoteServiceImport';
 import { registerLayerHealth, normalizeImportError, type ImportContext } from '@common/data-import/pipeline';
 import type { LayerHealthHandle } from '@common/data-import/pipeline/layerHealth';
@@ -481,11 +482,7 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
             const record = store.getRemoteService(String(id || '').replace('rsvc:', ''));
             if (!viewer?.camera || !Cesium?.Rectangle?.fromDegrees || !record?.geographicBbox) return false;
             const [w, s, e, n] = record.geographicBbox;
-            viewer.camera.flyTo({
-                destination: Cesium.Rectangle.fromDegrees(w, s, e, n),
-                duration: 1.5,
-            });
-            return true;
+            return frameRectangle(viewer, Cesium, Cesium.Rectangle.fromDegrees(w, s, e, n), { duration: 1.2 });
         },
         dispose() {
             if (typeof stopWatch === 'function') stopWatch();

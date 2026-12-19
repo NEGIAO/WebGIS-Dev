@@ -1,11 +1,17 @@
 /**
- * 功能名称：落地页 GitHub 开源指标、Star 趋势图与 README 版本号拉取/本地缓存能力层
+ * 功能名称：落地页 GitHub 开源指标、Star 趋势图与版本号（首屏徽章 / 页脚）拉取、本地缓存能力层
  * 说    明：从 LandingView.ts 抽离 GitHub Stars/Forks/UpdatedAt、Worker 边缘代理竞速、
- *           Star History 趋势图降级兜底及 README 正式版本号解析与 localStorage 缓存。
+ *           Star History 趋势图降级兜底及版本号解析（构建基线 + URL `?v=` + 远端 README）
+ *           与 localStorage 缓存。
  */
 import { computed, ref, type Ref } from 'vue';
 import { GITHUB_STATS_WORKER_URL } from '../../config/publicRuntime';
-import { LOCAL_APP_VERSION, pickNewerVersion } from '../../config/appVersion';
+import {
+    isFallbackVersion,
+    LOCAL_APP_VERSION,
+    pickNewerVersion,
+    readUrlAppVersion,
+} from '../../config/appVersion';
 
 const GITHUB_REPO = 'NEGIAO/WebGIS-Dev';
 const GITHUB_API_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
@@ -41,12 +47,21 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
     const chartDead = ref(false);
     const appVersion = ref(LOCAL_APP_VERSION);
 
-    /** 只接受不比本地构建更旧的版本，避免远端 README / 缓存把页脚拉回上一个版本。 */
+    /** 只接受不比本地构建更旧的版本，避免 URL / 远端 README / 缓存把版本拉回上一个发布。 */
     const applyVersion = (candidate: unknown) => {
         const text = String(candidate || '').trim();
         if (!text) return;
         appVersion.value = pickNewerVersion(LOCAL_APP_VERSION, text);
     };
+
+    /* URL 根 search 的 `?v=`（appVersionQuery 在入口注入）与缓存 / Worker / 远端 README 同走
+       applyVersion 闸门：只在比构建基线新时才覆盖，且**不写回 localStorage** ——
+       它是派生值且用户可改。本 composable 在组件 setup 阶段创建，晚于 main.ts 的
+       injectAppVersionToUrl()，故同步读取即可拿到；SSR / 单测无 window 时跳过。 */
+    applyVersion(readUrlAppVersion(typeof window === 'undefined' ? '' : window.location.search));
+
+    /** 首屏版本徽章：退化占位值（V0.0.0）不展示，不把"读取失败"当成版本号亮给访客。 */
+    const heroVersion = computed(() => (isFallbackVersion(appVersion.value) ? '' : appVersion.value));
 
     const formatCount = (value: number | null) => {
         if (value == null) return '—';
@@ -80,9 +95,10 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
         }
     });
 
+    /* 页脚「已迭代至」与首屏徽章同源：版本退化时走无版本号的兜底文案 */
     const ossOriginText = computed(() =>
-        appVersion.value
-            ? t('landing.ossOrigin', { version: appVersion.value })
+        heroVersion.value
+            ? t('landing.ossOrigin', { version: heroVersion.value })
             : t('landing.ossOriginFallback'),
     );
 
@@ -261,6 +277,7 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
         chartUseFallback,
         chartDead,
         appVersion,
+        heroVersion,
         formatCount,
         formattedStars,
         formattedForks,

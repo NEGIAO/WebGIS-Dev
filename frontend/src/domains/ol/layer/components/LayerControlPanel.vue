@@ -24,7 +24,37 @@
             />
         </button>
 
-        <template v-if="!isPanelCollapsed">
+        <!-- 展开过渡骨架屏：点击折叠胶囊后先渲染与真实面板等高的轻量占位，下一帧再挂载重子树 -->
+        <div
+            v-else-if="isPanelExpanding"
+            class="layer-switcher-skeleton"
+            role="status"
+            aria-busy="true"
+            aria-label="正在展开图层面板"
+        >
+            <div class="sk-ls-card" aria-hidden="true">
+                <div class="sk-ls-row">
+                    <span class="sk sk-pill sk-ls-pill"></span>
+                    <span class="sk sk-line sk-w-60"></span>
+                    <span class="sk sk-square sk-ls-btn"></span>
+                </div>
+                <div class="sk-ls-divider"></div>
+                <div class="sk-ls-row">
+                    <span class="sk sk-line sk-ls-prefix"></span>
+                    <span class="sk sk-line sk-w-50"></span>
+                    <span class="sk sk-line sk-ls-arrow"></span>
+                </div>
+            </div>
+            <div class="sk-ls-toolbar" aria-hidden="true">
+                <span class="sk sk-square sk-ls-tool"></span>
+                <span class="sk sk-square sk-ls-tool"></span>
+                <span class="sk sk-square sk-ls-tool"></span>
+                <span class="sk sk-square sk-ls-tool"></span>
+                <span class="sk sk-square sk-ls-tool sk-ls-tool-end"></span>
+            </div>
+        </div>
+
+        <template v-else>
             <!-- 顶部一体化白卡：地名检索 + 通栏底图选择器（不设 position/overflow，保证下拉与服务菜单自由锚定） -->
             <div class="switcher-card-stack">
                 <LocationSearch
@@ -1245,8 +1275,6 @@
     /* V3.7.16：纵向为主、横向仅作兜底；原生横向滚动条默认约 15px，与目录行高相比过重 */
     overflow-x: auto;
     overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(var(--brand-primary-rgb), 0.35) transparent;
     animation: fadeIn 0.15s ease-out;
 }
 
@@ -2861,5 +2889,79 @@
     width: 14px;
     height: 14px;
     cursor: pointer;
+}
+
+/* 展开过渡骨架屏：尺寸对齐 .switcher-card-stack（35 + 1 + 35）与 .switcher-toolbar（34），避免挂载瞬间高度跳变 */
+.layer-switcher-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ls-gap);
+    width: 100%;
+    min-width: 0;
+}
+
+.sk-ls-card {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--ls-card-radius);
+    background: var(--bg-primary);
+    box-shadow: 0 2px 6px rgba(var(--shadow-rgb, 20, 45, 25), 0.14);
+    overflow: hidden;
+}
+
+.sk-ls-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 35px;
+    padding: 0 8px;
+    min-width: 0;
+}
+
+.sk-ls-divider {
+    height: 1px;
+    background: rgba(var(--brand-primary-rgb), 0.14);
+}
+
+.sk-ls-pill {
+    width: 44px;
+    height: 20px;
+}
+
+.sk-ls-btn {
+    width: 24px;
+    height: 24px;
+    margin-left: auto;
+}
+
+.sk-ls-prefix {
+    width: 26px;
+}
+
+.sk-ls-arrow {
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+}
+
+.sk-ls-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 6px;
+    border-radius: var(--ls-toolbar-radius);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.22);
+}
+
+.sk-ls-tool {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.sk-ls-tool-end {
+    margin-left: auto;
 }
 </style>

@@ -8,7 +8,10 @@ import { useAppStore, type LoadingProgressDetail } from '@common/app/stores/useA
 import { useLocale } from '@common/app/useLocale';
 import { useImportActivity } from '@common/data-import/useImportActivity';
 import { formatLoadingProgressDetail } from '@common/data-import/progressFormat';
-import { Upload, X } from '@lucide/vue';
+import { formatByteSize, type CrsConfirmInfo } from '@common/data-import/crs/crsConfirm';
+import { formatLargeByteSize, type LargeFileConfirmInfo } from '@common/data-import/largeFileConfirm';
+import type { ImportInputRequest, ImportTaskSummary } from '@common/data-import/pipeline';
+import { AlertTriangle, Check, Globe, Upload, X } from '@lucide/vue';
 
 export class Instance {
     public loading: ComputedRef<boolean>;
@@ -29,6 +32,11 @@ export class Instance {
     public resolvedLoadingText: ComputedRef<string>;
     public loadingHint: ComputedRef<string>;
     public importActivity = useImportActivity();
+    public activeTaskEntries: ComputedRef<Array<{
+        task: ImportTaskSummary;
+        crsPrompt: (ImportInputRequest & { crsInfo: CrsConfirmInfo }) | null;
+        largeFilePrompt: (ImportInputRequest & { fileInfo: LargeFileConfirmInfo }) | null;
+    }>>;
     private dotTimer: ReturnType<typeof setInterval> | null = null;
 
     constructor() {
@@ -64,6 +72,14 @@ export class Instance {
             return this.t('common.loadingHard');
         });
 
+        this.activeTaskEntries = computed(() =>
+            this.importActivity.activeImportTasks.value.map((task) => ({
+                task,
+                crsPrompt: this.getOverlayCrsPrompt(task),
+                largeFilePrompt: this.getOverlayLargeFilePrompt(task),
+            })),
+        );
+
         watch(
             this.legacyLoading,
             (visible) => {
@@ -94,11 +110,45 @@ export class Instance {
         this.dotTimer = null;
         this.dotFrame.value = 0;
     };
+
+    public getOverlayCrsPrompt = (task: ImportTaskSummary): (ImportInputRequest & { crsInfo: CrsConfirmInfo }) | null => {
+        const entry = task.pendingInputs.find((item) => item.display === 'overlay' && item.kind === 'crs-confirm');
+        if (!entry?.meta) return null;
+        return { ...entry, crsInfo: entry.meta as unknown as CrsConfirmInfo };
+    };
+
+    public getOverlayLargeFilePrompt = (task: ImportTaskSummary): (ImportInputRequest & { fileInfo: LargeFileConfirmInfo }) | null => {
+        const entry = task.pendingInputs.find((item) => item.display === 'overlay' && item.kind === 'large-file-confirm');
+        if (!entry?.meta) return null;
+        return { ...entry, fileInfo: entry.meta as unknown as LargeFileConfirmInfo };
+    };
+
+    public formatLargeSize = (bytes: number): string => formatLargeByteSize(bytes);
+
+    public formatCrsScale = (info: CrsConfirmInfo): string => {
+        const parts: string[] = [];
+        if (info.featureCount && info.featureCount > 0) {
+            parts.push(this.t('common.importCrsFeatures', { count: info.featureCount.toLocaleString() }));
+        }
+        const size = formatByteSize(info.fileSizeBytes);
+        if (size) parts.push(size);
+        return parts.join(' · ');
+    };
+
+    public resolveCrsPrompt = (taskId: string, prompt: ImportInputRequest, action: 'confirm' | 'cancel'): void => {
+        void this.importActivity
+            .submitImportInput(taskId, {
+                itemId: prompt.itemId,
+                requestId: prompt.requestId,
+                value: { action },
+            })
+            .catch(() => undefined);
+    };
 }
 
 export default defineComponent({
     name: 'GlobalLoading',
-    components: { Upload, X },
+    components: { AlertTriangle, Check, Globe, Upload, X },
     setup() {
         return new Instance();
     },

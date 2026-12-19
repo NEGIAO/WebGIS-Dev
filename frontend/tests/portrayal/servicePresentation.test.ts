@@ -46,7 +46,7 @@ describe('表达服务事务', () => {
         await preview.update({ strokeWidth: 9, label: { enabled: true } });
         await preview.update({});
         await preview.commit();
-        expect(resolvePresentation(rendered(), { featureId: 'a' }).symbol.strokeWidth).toBe(2);
+        expect(resolvePresentation(rendered(), { featureId: 'a' }).symbol.strokeWidth).toBe(1);
         expect(resolvePresentation(rendered(), { featureId: 'a' }).label.enabled).toBe(false);
     });
     it('规则/要素分支无法绕过目标能力校验，legacy单要素标签仅改该要素', async () => {
@@ -106,15 +106,15 @@ describe('表达服务事务', () => {
         const failed = await service.update({ target, patch: { strokeWidth: 6 } });
         expect(failed.code).toBe('APPLY_FAILED');
         expect(service.get(target)?.revision).toBe(0);
-        expect(resolvePresentation(rendered).symbol.strokeWidth).toBe(2);
+        expect(resolvePresentation(rendered).symbol.strokeWidth).toBe(1);
     });
 
     it('预览不提交意图，取消恢复当前committed配置', async () => {
         const { service, rendered } = setup(); const preview = service.beginPreview(target);
         expect((await preview.update({ strokeWidth: 9 })).status).toBe('applied');
         expect(resolvePresentation(rendered()).symbol.strokeWidth).toBe(9);
-        expect(service.get(target)?.resolved.symbol.strokeWidth).toBe(2);
-        await preview.cancel(); expect(resolvePresentation(rendered()).symbol.strokeWidth).toBe(2);
+        expect(service.get(target)?.resolved.symbol.strokeWidth).toBe(1);
+        await preview.cancel(); expect(resolvePresentation(rendered()).symbol.strokeWidth).toBe(1);
         expect(service.get(target)?.revision).toBe(0);
     });
 
@@ -133,10 +133,10 @@ describe('表达服务事务', () => {
         await service.setLabelVisibility(feature, 'off');
         expect(service.get(feature)?.resolved.symbol.strokeWidth).toBe(8);
         expect(service.get(feature)?.resolved.label.enabled).toBe(false);
-        expect(service.get(target)?.resolved.symbol.strokeWidth).toBe(2);
+        expect(service.get(target)?.resolved.symbol.strokeWidth).toBe(1);
         await service.update({ target: feature, patch: { reset: ['symbol.strokeWidth'] } });
         await service.setLabelVisibility(feature, 'inherit');
-        expect(service.get(feature)?.resolved.symbol.strokeWidth).toBe(2);
+        expect(service.get(feature)?.resolved.symbol.strokeWidth).toBe(1);
         expect(service.get(feature)?.resolved.label.enabled).toBe(true);
     });
 

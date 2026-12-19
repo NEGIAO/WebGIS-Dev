@@ -3,6 +3,7 @@ import {
     normalizeProjectionCode,
 } from '@common/map-view/geo/index';
 import { executeImport, type ImportContext, type ImportResult, type ImportOutcome } from '@common/data-import/pipeline';
+import { confirmLargeFileImport } from '@common/data-import/largeFileConfirm';
 import { rollbackOlImportLayer, createOlImportResourceLease } from '../importTransaction';
 import { rememberSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import { createStandardItem } from '@common/layer-tree/factory';
@@ -156,14 +157,20 @@ export function useLayerDataImport({
         fallbackProjection = 'EPSG:4326',
         label = '数据',
     ) {
-        // 人工指定优先级最高：直接尝试解析，失败则明确报错而不是回落
-        const forced = normalizeProjectionCode(activeOverrideCrs || '');
-        if (forced) {
-            const supported = await ensureProjectionAvailable(forced);
+        // 人工指定优先级最高：直接支持 EPSG / +proj= / WKT 文本 / 别名，失败明确报错而不是回落
+        const rawForced = String(activeOverrideCrs || '').trim();
+        if (rawForced) {
+            const supported = await ensureProjectionAvailable(rawForced);
             if (supported) return supported;
             throw new Error(
-                `${label}指定的坐标系 ${forced} 无法解析，请核对 EPSG 编号（如 4547）或改回自动识别。`,
+                `${label}指定的坐标系 ${rawForced} 无法解析，请核对 EPSG 编号（如 4547）或改回自动识别。`,
             );
+        }
+
+        const rawCandidate = String(typeof rawProjection === 'string' ? rawProjection : '').trim();
+        if (rawCandidate && (/^(?:WKT|PROJ):/i.test(rawCandidate) || /^\s*\+proj\s*=/.test(rawCandidate))) {
+            const supported = await ensureProjectionAvailable(rawCandidate);
+            if (supported) return supported;
         }
 
         const normalized = normalizeProjectionCode(rawProjection);
@@ -343,6 +350,14 @@ export function useLayerDataImport({
                 message: `正在校验文件：${name || (isFolderImport ? '文件夹导入' : '未命名文件')}`,
             });
 
+            // 在解压/解析前轻量检测体积，超过阈值则于遮罩内提醒崩溃风险并尊重用户选择
+            await confirmLargeFileImport(currentContext, {
+                name: name || (isFolderImport ? '文件夹导入' : '未命名文件'),
+                content,
+                file,
+                resources,
+            });
+
             if (isFolderImport || normalizedType === 'zip' || normalizedType === 'kmz') {
                 reportImportProgress({
                     phase: 'dispatching',
@@ -353,9 +368,16 @@ export function useLayerDataImport({
 
                 const dispatched = await gisInlet.dispatch(
                     isFolderImport
-                        ? { resources, type: normalizedType, name }
-                        : { content, type: normalizedType, name },
-                    { message: currentContext!.message, signal: currentContext!.signal, onProgress: currentContext!.reportProgress },
+                        ? { resources, type: normalizedType, name, overrideCrs: activeOverrideCrs }
+                        : { content, type: normalizedType, name, overrideCrs: activeOverrideCrs },
+                    {
+                        message: currentContext!.message,
+                        signal: currentContext!.signal,
+                        onProgress: currentContext!.reportProgress,
+                        itemId: currentContext!.itemId,
+                        waitForInput: currentContext!.waitForInput,
+                        yieldToMain: currentContext!.yieldToMain,
+                    },
                 );
                 adoptDispatchResources();
 
@@ -388,6 +410,7 @@ export function useLayerDataImport({
                     data: buffer,
                     fitView: true,
                     file,
+                    overrideCrs: activeOverrideCrs || undefined,
                 });
                 reportImportProgress({
                     phase: 'done',

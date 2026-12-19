@@ -12,6 +12,7 @@ import {
     ensureProjectionAvailable,
 } from '@common/data-import/crs/crsUtils';
 import { rememberSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
+import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
 import { resolveDatasetProjection, reprojectGeoJSON } from '@common/data-import/crs-engine';
 import { importContext } from '../cesiumImportResources';
 import { readImportJson } from '@common/data-import/jsonReader';
@@ -216,6 +217,15 @@ export async function loadGeoJSON({
     const rawGeojson = geojsonData;
 
     if (projection.needsTransform) {
+        await confirmNonNativeCrs(context, {
+            code: projection.sourceCrs,
+            datasetName: file.name,
+            confidence: projection.confidence,
+            skipIfOverride: !!overrideCrs,
+            datumWarning: projection.datumWarning,
+            featureCount: Array.isArray(rawGeojson?.features) ? rawGeojson.features.length : undefined,
+            fileSizeBytes: file.size,
+        });
         // 与 2D 管线能力对齐：本地生成表只覆盖 CGCS2000 分带 / UTM / 少数基准面，
         // 任意 EPSG（如 2154）必须先经 ensureProjectionAvailable 注册 —— 它内部会走
         // 后端 /api/proxy/geo/epsg 兜底；否则 reprojectGeoJSON 会直接抛 UNSUPPORTED_PROJECTED_CRS。

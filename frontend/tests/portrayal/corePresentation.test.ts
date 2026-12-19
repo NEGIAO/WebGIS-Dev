@@ -28,7 +28,7 @@ describe('中立表达文档与覆盖规则', () => {
         expect(resolvePresentation(merge, context).symbol.fillColor).toBe('#00ff00');
         expect(resolvePresentation(merge, context).symbol.strokeWidth).toBe(7);
         const replace = mergePresentation(merge, { sourcePolicy: 'replace' });
-        expect(resolvePresentation(replace, context).symbol.strokeWidth).toBe(2);
+        expect(resolvePresentation(replace, context).symbol.strokeWidth).toBe(1);
         expect(context.sourceSymbol.strokeWidth).toBe(7);
     });
 
@@ -64,7 +64,7 @@ describe('中立表达文档与覆盖规则', () => {
         expect(deterministicColor('roads')).toBe(deterministicColor('roads'));
         expect(() => createStyleDocument({ preset: { id: 'default', mode: 'pinned', version: 2 } })).toThrow('PRESET_VERSION');
         const preset = getPreset(); preset.symbol.strokeWidth = 50;
-        expect(getPreset().symbol.strokeWidth).toBe(2);
+        expect(getPreset().symbol.strokeWidth).toBe(1);
     });
 
     it('标签读取保留0/false并按Unicode截断，缺字段不错误回退', () => {
@@ -107,7 +107,7 @@ describe('中立表达文档与覆盖规则', () => {
     });
 
     it('右键标注开关默认模板的空边框色可直接合入文档', () => {
-        const patch = buildLabelVisibilityPatch(undefined, true) as Record<string, any>;
+        const patch = buildLabelVisibilityPatch(undefined, true, 'carto_light_halo') as Record<string, any>;
         expect(patch.borderColor).toBe('');
         const document = mergePresentation(createStyleDocument(), { label: patch });
         expect(document.label.enabled).toBe(true);
@@ -136,7 +136,7 @@ describe('中立表达文档与覆盖规则', () => {
     });
 
     it('label visibility switch writes a complete label patch (offset/background/font/field)', () => {
-        const patch = buildLabelVisibilityPatch(undefined, true) as Record<string, any>;
+        const patch = buildLabelVisibilityPatch(undefined, true, 'carto_light_halo') as Record<string, any>;
         expect(patch.enabled).toBe(true);
         expect(patch.field).toBe('');
         for (const key of ['fontFamily', 'fontSize', 'fontWeight', 'color', 'haloColor', 'haloWidth',

@@ -3,7 +3,7 @@
  * 说    明：采用视图层（ApiManagementPanel.vue）与逻辑层（ApiManagementPanel.ts）分离范式；
  *           承载按用户配额消耗、模型调用统计、调用日志分页排序、统一 API 额度池编辑与密钥管理页签。
  */
-import { computed, defineComponent, markRaw, onMounted, ref, type Ref } from 'vue';
+import { computed, defineComponent, markRaw, onMounted, ref, type ComputedRef, type Ref } from 'vue';
 import { BarChart3, Info, KeyRound, Link2, ScrollText, Search as SearchIcon, Settings } from '@lucide/vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import {
@@ -76,16 +76,10 @@ export default defineComponent({
 });
 
 export class Instance {
-    /** 所有可见与无障碍文案共用翻译入口，getter 保证切换语言后刷新。 */
+    /** 所有可见与无障碍文案共用翻译入口，computed 保证切换语言后刷新且为实例自有属性（Vue 3 模板可访问）。 */
     public t: ReturnType<typeof useLocale>['t'];
     /** 统计天数筛选项（系统主题下拉，不使用浏览器原生 select） */
-    public get dayFilterOptions() {
-        return [
-            { value: 7, label: this.t('apiManagement.last7d') },
-            { value: 30, label: this.t('apiManagement.last30d') },
-            { value: 90, label: this.t('apiManagement.last90d') },
-        ];
-    }
+    public dayFilterOptions: ComputedRef<Array<{ value: number; label: string }>>;
     /**
      * 表格骨架的列宽节奏（V3.7.25）。
      * 按 6 列设计，实际列数更少时取前 N 项 —— 四张表（用户配额 / 模型统计 / 调用日志）
@@ -95,15 +89,7 @@ export class Instance {
     /** 表格骨架预占行数：与首屏默认分页可见行数同量级，加载完成时高度变化最小 */
     public skRowCount = 6;
     public activeTab = ref('by-user');
-    public get tabs() {
-        return [
-            { id: 'by-user', icon: markRaw(BarChart3), label: this.t('apiManagement.tabs.byUser'), desc: this.t('apiManagement.tabs.byUserDesc') },
-            { id: 'by-endpoint', icon: markRaw(Link2), label: this.t('apiManagement.tabs.byEndpoint'), desc: this.t('apiManagement.tabs.byEndpointDesc') },
-            { id: 'logs', icon: markRaw(ScrollText), label: this.t('apiManagement.tabs.logs'), desc: this.t('apiManagement.tabs.logsDesc') },
-            { id: 'quota', icon: markRaw(Settings), label: this.t('apiManagement.tabs.quota'), desc: this.t('apiManagement.tabs.quotaDesc') },
-            { id: 'api-keys', icon: markRaw(KeyRound), label: this.t('apiManagement.tabs.apiKeys'), desc: this.t('apiManagement.tabs.apiKeysDesc') },
-        ];
-    }
+    public tabs: ComputedRef<Array<{ id: string; icon: any; label: string; desc: string }>>;
 
     // 用户统计
     public userStats = ref<any[]>([]);
@@ -112,16 +98,7 @@ export class Instance {
     public userStatsSearch = ref('');
     public sortKey = ref('total_cost');
     public sortDir = ref('desc');
-    public get userStatsColumns() {
-        return [
-            { key: 'username', label: this.t('apiManagement.username') },
-            { key: 'role', label: this.t('apiManagement.role') },
-            { key: 'total_cost', label: this.t('apiManagement.totalCost') },
-            { key: 'today_cost', label: this.t('apiManagement.todayCost') },
-            { key: 'active_days', label: this.t('apiManagement.activeDays') },
-            { key: 'last_used_at', label: this.t('apiManagement.lastUsed') },
-        ];
-    }
+    public userStatsColumns: ComputedRef<Array<{ key: string; label: string }>>;
 
     // 模型调用统计
     public endpointStats = ref<any[]>([]);
@@ -129,19 +106,7 @@ export class Instance {
     public endpointStatsFilter = ref({ days: 7 });
     public endpointSortKey = ref('call_count');
     public endpointSortDir = ref('desc');
-    public get endpointStatsColumns() {
-        return [
-            { key: 'base_url', label: this.t('apiManagement.baseUrl') },
-            { key: 'model', label: this.t('apiManagement.model') },
-            { key: 'call_count', label: this.t('apiManagement.callCount') },
-            { key: 'success_count', label: this.t('apiManagement.success') },
-            { key: 'error_count', label: this.t('apiManagement.errorCount') },
-            { key: 'success_rate', label: this.t('apiManagement.successRate') },
-            { key: 'avg_response_time_ms', label: this.t('apiManagement.avgResponseTime') },
-            { key: 'max_response_time_ms', label: this.t('apiManagement.maxMinResponseTime') },
-            { key: 'last_used_at', label: this.t('apiManagement.lastUsed') },
-        ];
-    }
+    public endpointStatsColumns: ComputedRef<Array<{ key: string; label: string }>>;
 
     // API 日志
     public apiLogs = ref<any[]>([]);
@@ -155,16 +120,7 @@ export class Instance {
     });
     public logsSortKey = ref('timestamp');
     public logsSortDir = ref('desc');
-    public get logsColumns() {
-        return [
-            { key: 'timestamp', label: this.t('apiManagement.time') },
-            { key: 'username', label: this.t('apiManagement.username') },
-            { key: 'role', label: this.t('apiManagement.role') },
-            { key: 'api_endpoint', label: this.t('apiManagement.endpoint') },
-            { key: 'status_code', label: this.t('apiManagement.statusCode') },
-            { key: 'response_time_ms', label: this.t('apiManagement.responseTime') },
-        ];
-    }
+    public logsColumns: ComputedRef<Array<{ key: string; label: string }>>;
 
     // 统一 API 额度池
     public apiQuota = ref({ guest: 100, registered: 1000, admin: 9999 });
@@ -182,6 +138,52 @@ export class Instance {
     constructor() {
         const { t } = useLocale();
         this.t = t;
+
+        // Vue 3 的 setupState 只识别实例自有属性（hasOwn），class 原型 getter 在模板中会解析为 undefined；
+        // 用 computed 挂载为自有属性，既能被 proxyRefs 自动解包，又保持语言切换响应性。
+        this.dayFilterOptions = computed(() => [
+            { value: 7, label: this.t('apiManagement.last7d') },
+            { value: 30, label: this.t('apiManagement.last30d') },
+            { value: 90, label: this.t('apiManagement.last90d') },
+        ]);
+
+        this.tabs = computed(() => [
+            { id: 'by-user', icon: markRaw(BarChart3), label: this.t('apiManagement.tabs.byUser'), desc: this.t('apiManagement.tabs.byUserDesc') },
+            { id: 'by-endpoint', icon: markRaw(Link2), label: this.t('apiManagement.tabs.byEndpoint'), desc: this.t('apiManagement.tabs.byEndpointDesc') },
+            { id: 'logs', icon: markRaw(ScrollText), label: this.t('apiManagement.tabs.logs'), desc: this.t('apiManagement.tabs.logsDesc') },
+            { id: 'quota', icon: markRaw(Settings), label: this.t('apiManagement.tabs.quota'), desc: this.t('apiManagement.tabs.quotaDesc') },
+            { id: 'api-keys', icon: markRaw(KeyRound), label: this.t('apiManagement.tabs.apiKeys'), desc: this.t('apiManagement.tabs.apiKeysDesc') },
+        ]);
+
+        this.userStatsColumns = computed(() => [
+            { key: 'username', label: this.t('apiManagement.username') },
+            { key: 'role', label: this.t('apiManagement.role') },
+            { key: 'total_cost', label: this.t('apiManagement.totalCost') },
+            { key: 'today_cost', label: this.t('apiManagement.todayCost') },
+            { key: 'active_days', label: this.t('apiManagement.activeDays') },
+            { key: 'last_used_at', label: this.t('apiManagement.lastUsed') },
+        ]);
+
+        this.endpointStatsColumns = computed(() => [
+            { key: 'base_url', label: this.t('apiManagement.baseUrl') },
+            { key: 'model', label: this.t('apiManagement.model') },
+            { key: 'call_count', label: this.t('apiManagement.callCount') },
+            { key: 'success_count', label: this.t('apiManagement.success') },
+            { key: 'error_count', label: this.t('apiManagement.errorCount') },
+            { key: 'success_rate', label: this.t('apiManagement.successRate') },
+            { key: 'avg_response_time_ms', label: this.t('apiManagement.avgResponseTime') },
+            { key: 'max_response_time_ms', label: this.t('apiManagement.maxMinResponseTime') },
+            { key: 'last_used_at', label: this.t('apiManagement.lastUsed') },
+        ]);
+
+        this.logsColumns = computed(() => [
+            { key: 'timestamp', label: this.t('apiManagement.time') },
+            { key: 'username', label: this.t('apiManagement.username') },
+            { key: 'role', label: this.t('apiManagement.role') },
+            { key: 'api_endpoint', label: this.t('apiManagement.endpoint') },
+            { key: 'status_code', label: this.t('apiManagement.statusCode') },
+            { key: 'response_time_ms', label: this.t('apiManagement.responseTime') },
+        ]);
 
         const filteredUserStats = computed(() => {
             const keyword = this.userStatsSearch.value.trim().toLowerCase();
@@ -209,7 +211,7 @@ export class Instance {
     }
 
     public selectTab = (tabId: string) => {
-        if (!this.tabs.some((tab) => tab.id === tabId)) return;
+        if (!this.tabs.value.some((tab) => tab.id === tabId)) return;
         this.activeTab.value = tabId;
     };
 

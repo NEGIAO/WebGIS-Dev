@@ -6,6 +6,17 @@
 
 ## 版本记录
 
+### V3.7.42 (2026-12-19) — 暂存区整批整合：多坐标系导入规范化、大文件确认与 UI 重构（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：HEAD（V3.7.41）之后暂存区的多次提交整批（多坐标系导入、大文件遮罩确认、属性表 UI 修复及相关重构）统一归并为唯一正式版本 **V3.7.42**；过程日志保留原文件名作追溯。本次审查见 [V3.7.42 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-19/2026-12-19-v3742-staged-review-and-consolidation.md)。
+
+- **多坐标系识别与规范化**：后端新增 `core/crs_service.py` + `api/crs.py`，纯本地 pyproj/rasterio（无外网）提供 `POST /api/geo/crs/resolve`（EPSG/URN/WKT1/WKT2/ESRI PRJ/`+proj=`）与 `POST /api/geo/raster/reproject`（GeoTIFF→EPSG:4326/3857，输出尺寸与 100 MB 上传上限护栏），`/proxy/epsg` 优先本地库；前端 `crs-engine` / `crsPresets` / `crsUtils` 重写（西安 80、北京 54、CGCS2000 高斯-克吕格、UTM、地方系，WKT 别名注册到 OL，`SRID=`/`# @crs=` 头），SHP/GeoJSON/KML/GeoTIFF/表格各加载器统一走重投影；非 4326/3857 数据导入前在 `GlobalLoading` 遮罩确认（`crsConfirm.ts`），并给出七参数缺失的基准偏差提示；GeoTIFF `detectCRS` 返回规范 `EPSG:xxxx`。
+- **大文件导入确认**：新增 `largeFileConfirm.ts`，≥50 MB 警告、≥200 MB 高危，沿用 `waitForInput({ display: 'overlay' })` 暂停并支持取消；拖拽目录解平后补测体积。
+- **属性表与 UI 修复/重构**：修复 `@lucide/vue` 图标被旧 `fill/stroke` CSS 破坏、列宽拖拽热区被裁剪、最小化后缩放锚点仍可交互、单击误入编辑（改双击）、操作列固定、字段面板高度/滚动、触控 40px 热区与 `readonly` 工具栏；`useAttrStore.setFieldAlias` 允许清空别名；新增 `AccordionCard` 原语并重构 TOC 样式页、上传/共享区、地图下载面板与图层控制面板；`GlobalLoading` 增加 CRS/大文件确认卡片。
+- **制图与相机**：符号模板重设计（净面/斜纹/网格、默认描边 1 / 填充 0.72）、6 套制图字体随机、标注默认模板随机预设；新增 `blenderFrameCamera.ts`（Blender Numpad `.` 风格取景）并接入路线渲染、绘制句柄、图层与远程服务适配。
+- **本批 Code Review 修复**：CRS 解析/GeoTIFF 重投影接口改用 `run_in_threadpool`，避免 CPU 密集计算冻结事件循环；校准因符号默认值/模板重设计失效的 `tests/portrayal/*` 回归断言与 Canvas 桩（12 例）；结构树补登记 `AccordionCard` 与 `blenderFrameCamera`。
+- **已知遗留**：`tests/config/analyticsHashMode.test.ts` 在 HEAD 即失败（`public/min-enhanced.js` `hashMode: true` 与注释/测试冲突），待用户裁决统计口径。
+
 ### V3.7.41 (2026-12-18) — 暂存区整批整合：Bug 与历史遗留问题集中审计修复（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：按用户本次明确指令，HEAD（V3.7.40 `6c61887c9`）之后暂存区的整批改动（Bug 与历史遗留问题审计修复，过程日志 `2026-12-18-bug-and-legacy-audit-fixes.md` 记录 39 项）统一归并为唯一正式版本 **V3.7.41**。过程日志保留原文件名作追溯，正式版本号一律以根 README 为准；本次暂存区 Code Review、补充缺陷修复与版本归并见 [V3.7.41 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-18/2026-12-18-v3741-staged-review-and-consolidation.md)。

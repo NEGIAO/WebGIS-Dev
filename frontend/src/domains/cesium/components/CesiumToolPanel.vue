@@ -1355,8 +1355,6 @@
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-gutter: stable;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(var(--brand-primary-rgb), 0.28) transparent;
 }
 
 .panel-scroll::-webkit-scrollbar {

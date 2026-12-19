@@ -36,6 +36,7 @@ from starlette.background import BackgroundTasks
 from api.statistics import online_presence_mirror_task, router as statistics_router
 from api.location import router as location_router
 from api.external_proxy import router as external_proxy_router
+from api.crs import router as crs_router
 from api.auth import init_auth_storage, router as auth_router, check_smtp_configured
 from api.auth.user import guest_identity_retention_task
 from api.auth.session_archive import session_archive_task
@@ -603,6 +604,10 @@ logger.info("已注册位置服务路由")
 # 挂载外部服务代理路由（高德/Nominatim/EPSG/IP）
 app.include_router(external_proxy_router)
 logger.info("已注册外部服务代理路由")
+
+# 挂载本地 CRS 解析与 GeoTIFF 重投影路由（纯本地 pyproj + rasterio 计算）
+app.include_router(crs_router)
+logger.info("已注册本地 CRS 与栅格重投影路由")
 
 # 挂载管理员路由
 app.include_router(admin_router)

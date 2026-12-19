@@ -10,6 +10,8 @@ import {
     nodataSpecMatchesAll,
     type NodataSpec,
 } from '@common/data-import/rasterUtils';
+import { ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
+import backendAPI from '@/api/backend';
 import type { ImportContext } from '@common/data-import/pipeline';
 import { rasterPreviewSize, readRasterPreview } from './rasterPreview';
 
@@ -500,40 +502,98 @@ export function isMercatorBbox(bbox: any) {
 }
 
 /**
- * 检测 GeoTIFF 的 CRS，返回 CRS 标识或 null
- * @param {import('geotiff').GeoTIFFImage} image
- * @param {{ west:number, south:number, east:number, north:number }} bbox
- * @returns {'4326'|'3857'|null}
+ * 检测 GeoTIFF 的 CRS，返回规范化 EPSG 编码或 null。
+ * 优先级：ProjectedCSTypeGeoKey（900913 归一为 EPSG:3857）> GeographicTypeGeoKey > 坐标范围推断。
  */
-export function detectCRS(image: any, bbox: { west: number; south: number; east: number; north: number }) {
-    const geoKeys = image.getGeoKeys();
+export function detectCRS(image: any, bbox: { west: number; south: number; east: number; north: number }): string | null {
+    const geoKeys = image.getGeoKeys?.();
     if (geoKeys) {
-        // ProjectedCSTypeGeoKey 优先检查：3857/900913 = Web Mercator
-        // 注意：3857 影像常同时设置 ProjectedCSTypeGeoKey=3857 和 GeographicTypeGeoKey=4326，
-        // 因此必须优先检查投影坐标系类型，避免被误判为地理坐标系。
-        if (geoKeys.ProjectedCSTypeGeoKey === 3857 || geoKeys.ProjectedCSTypeGeoKey === 900913) return '3857';
-        // GeographicTypeGeoKey: 4326 = WGS84（仅当非投影坐标系时）
-        if (geoKeys.GeographicTypeGeoKey === 4326) return '4326';
+        const projKey = Number(geoKeys.ProjectedCSTypeGeoKey);
+        if (Number.isFinite(projKey) && projKey > 0 && projKey !== 32767) {
+            return projKey === 900913 ? 'EPSG:3857' : `EPSG:${projKey}`;
+        }
+        const geoKey = Number(geoKeys.GeographicTypeGeoKey);
+        if (Number.isFinite(geoKey) && geoKey > 0 && geoKey !== 32767) {
+            return `EPSG:${geoKey}`;
+        }
     }
     // 无 GeoKeys 时从数值范围推测
-    if (isGeographicBbox(bbox)) return '4326';
-    if (isMercatorBbox(bbox)) return '3857';
+    if (isGeographicBbox(bbox)) return 'EPSG:4326';
+    if (isMercatorBbox(bbox)) return 'EPSG:3857';
     return null;
 }
 
 /**
+ * 使用 proj4 将任意已注册/后端可解析投影的包围盒四顶点变换为 WGS84 包围盒。
+ */
+export async function reprojectGeoTiffBboxTo4326(
+    bbox: { west: number; south: number; east: number; north: number },
+    sourceCrs: string,
+): Promise<{ west: number; south: number; east: number; north: number }> {
+    const resolved = await ensureProjectionAvailable(sourceCrs);
+    if (!resolved) {
+        throw new Error(`无法解析 GeoTIFF 源坐标系：${sourceCrs}`);
+    }
+    const proj4 = await ensureProj4();
+    const corners: Array<[number, number]> = [
+        [bbox.west, bbox.south],
+        [bbox.east, bbox.south],
+        [bbox.east, bbox.north],
+        [bbox.west, bbox.north],
+    ];
+    let west = Infinity;
+    let south = Infinity;
+    let east = -Infinity;
+    let north = -Infinity;
+    for (const [x, y] of corners) {
+        const [lon, lat] = proj4(resolved, 'EPSG:4326', [x, y]);
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+            throw new Error(`GeoTIFF 坐标变换产生非有限值（${sourceCrs} → EPSG:4326）`);
+        }
+        if (lon < west) west = lon;
+        if (lon > east) east = lon;
+        if (lat < south) south = lat;
+        if (lat > north) north = lat;
+    }
+    return { west, south, east, north };
+}
+
+/**
  * 将 3857（Web Mercator）包围盒投影到 4326（WGS84）
- * @param {{ west:number, south:number, east:number, north:number }} bbox3857
- * @returns {Promise<{ west:number, south:number, east:number, north:number }>}
  */
 export async function transformMercatorTo4326(bbox3857: any) {
-    const proj4 = await ensureProj4();
-    const sw = proj4('EPSG:3857', 'EPSG:4326', [bbox3857.west, bbox3857.south]);
-    const ne = proj4('EPSG:3857', 'EPSG:4326', [bbox3857.east, bbox3857.north]);
-    return {
-        west: sw[0],
-        south: sw[1],
-        east: ne[0],
-        north: ne[1],
-    };
+    return reprojectGeoTiffBboxTo4326(bbox3857, 'EPSG:3857');
+}
+
+/**
+ * 调用后端 rasterio.warp 将非 EPSG:4326/3857 GeoTIFF 重投影为规范的 EPSG:4326 GeoTIFF，
+ * 消除旋转/大范围投影直接按矩形贴图造成的几何畸变。
+ */
+export async function reprojectGeoTiffViaBackend(
+    file: File,
+    sourceCrs = '',
+    targetCrs: 'EPSG:4326' | 'EPSG:3857' = 'EPSG:4326',
+): Promise<{ file: File; sourceCrs: string; datumWarning: string } | null> {
+    try {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('target_crs', targetCrs);
+        if (sourceCrs.trim()) formData.append('source_crs', sourceCrs.trim());
+
+        const response = await backendAPI.post('/api/geo/raster/reproject', formData, {
+            responseType: 'arraybuffer',
+            timeout: 120000,
+        });
+        const data = response as unknown as ArrayBuffer;
+        if (!(data instanceof ArrayBuffer) || data.byteLength === 0) return null;
+
+        const outFile = new File([data], file.name, { type: 'image/tiff' });
+        return {
+            file: outFile,
+            sourceCrs: sourceCrs || '',
+            datumWarning: '',
+        };
+    } catch {
+        return null;
+    }
 }

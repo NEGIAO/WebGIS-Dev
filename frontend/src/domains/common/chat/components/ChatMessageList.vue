@@ -277,8 +277,7 @@
     scrollbar-gutter: stable;
     /* 阻止滚动链传导到外层侧栏 */
     overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(0, 0, 0, 0.14) transparent;
+
 }
 
 /* Hero 首屏不存在悬浮钮（只有欢迎语），收掉为悬浮钮预留的底部留白 */

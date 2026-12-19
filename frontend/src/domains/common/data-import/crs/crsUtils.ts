@@ -1,11 +1,17 @@
 import { get as getProjection } from 'ol/proj.js';
-import { register } from 'ol/proj/proj4.js';
+import { register, setProjectionCodeLookup } from 'ol/proj/proj4.js';
 import proj4 from 'proj4';
 import backendAPI from '@/api/backend';
 import { buildProj4DefForCode, isProj4String, projDefinitionAlias } from './crsPresets';
+import {
+    extractWktAuthorityCodeFromText,
+    makeWktAlias,
+    sanitizeWktText,
+} from './crs-engine';
 
-const EPSG_PATTERN = /(EPSG[:/]{1,2})(\d{3,6})/i;
-const URN_EPSG_PATTERN = /urn:ogc:def:crs:EPSG::(\d{3,6})/i;
+const AUTHORITY_CODE_PATTERN = /\b(EPSG|ESRI)[:/]{1,2}(\d{3,6}(?:\+\d{3,6})?)/i;
+const URN_AUTHORITY_PATTERN = /urn:ogc:def:crs:(EPSG|ESRI):[^:]*:(\d{3,6}(?:\+\d{3,6})?)/i;
+const CANONICAL_AUTHORITY_PATTERN = /^(?:EPSG|ESRI):\d{3,6}(?:\+\d{3,6})?$/i;
 const WKT_PATTERN = /\b(PROJCS|PROJCRS|GEOGCS|GEODCRS)\s*\[/i;
 
 const WKT_NAME_TO_EPSG = [
@@ -16,35 +22,20 @@ const WKT_NAME_TO_EPSG = [
     { pattern: /BEIJING[_\s]?1954|GCS_BEIJING_1954/i, epsg: 'EPSG:4214' },
 ];
 
-const COMMON_DEFS: Record<string, string> = {
-    'EPSG:4490': '+proj=longlat +ellps=GRS80 +no_defs +type=crs',
-};
-
-function extractWktAuthorityCode(text = '') {
-    const input = String(text || '');
-    if (!input) return null;
-
-    const isProjectedWkt = /\bPROJ(?:CS|CRS)\s*\[/i.test(input);
-    const allMatches = Array.from(
-        input.matchAll(/AUTHORITY\s*\[\s*["']EPSG["']\s*,\s*["']?(\d{3,6})["']?\s*\]/gi),
-    );
-    if (!allMatches.length) return null;
-
-    if (isProjectedWkt) {
-        const geographicCodes = new Set([4326, 4490, 4610, 4214]);
-        const projected = allMatches
-            .map((item) => Number(item?.[1]))
-            .find((value) => Number.isFinite(value) && !geographicCodes.has(value));
-        if (Number.isFinite(projected)) return `EPSG:${projected}`;
-    }
-
-    const preferred = allMatches
-        .map((item) => Number(item?.[1]))
-        .find((value) => Number.isFinite(value) && value > 4000 && value !== 4326);
-    if (Number.isFinite(preferred)) return `EPSG:${preferred}`;
-
-    return `EPSG:${allMatches[0][1]}`;
+export interface ResolvedBackendCrs {
+    authority: string;
+    code: string;
+    name: string;
+    proj4: string;
+    wkt2: string;
+    isProjected: boolean;
+    isGeographic: boolean;
+    units: string;
+    datumWarning: string;
 }
+
+const backendCrsCache = new Map<string, ResolvedBackendCrs | null>();
+let olLookupConfigured = false;
 
 function extractWktProjectionName(text = '') {
     const input = String(text || '');
@@ -62,7 +53,7 @@ function makeProjectionTag(prefix: string, value: string) {
     return `${prefix}:${normalized}`;
 }
 
-export function normalizeProjectionCode(input: any) : any {
+export function normalizeProjectionCode(input: any): any {
     if (!input) return null;
 
     if (typeof input === 'object') {
@@ -70,7 +61,6 @@ export function normalizeProjectionCode(input: any) : any {
             return normalizeProjectionCode(input.getCode());
         }
 
-        // Handle plain objects like { code: 'EPSG:4547' } or { properties: { name: 'EPSG:4547' } }
         const candidates = [
             input.code,
             input.name,
@@ -92,15 +82,16 @@ export function normalizeProjectionCode(input: any) : any {
     const text = String(input).trim();
     if (!text) return null;
 
+    // 保留自定义别名（WKT:PRJ_XXXXXXXX / PROJ:xxxxxxxx）
+    if (/^WKT:/i.test(text)) return `WKT:${text.slice(4).toUpperCase()}`;
+    if (/^PROJ:/i.test(text)) return `PROJ:${text.slice(5).toLowerCase()}`;
+
     if (WKT_PATTERN.test(text)) {
         const isProjectedWkt = /\bPROJ(?:CS|CRS)\s*\[/i.test(text);
-        const fromAuthority = extractWktAuthorityCode(text);
+        const fromAuthority = extractWktAuthorityCodeFromText(text);
         if (fromAuthority) return fromAuthority;
 
-        // 投影 WKT 不能按「基准面名字」映射到地理坐标系：
-        // ESRI 风格 PRJ 常出现 SPHEROID["CGCS2000"] / GCS_WGS_1984，
-        // 若命中名字表就会把「CGCS2000 3 度带 37 带」误判成「CGCS2000 经纬度（4490）」，
-        // 于是平面坐标被当成度、整份数据落到错误位置。地理 WKT 才做名字匹配。
+        // 投影 WKT 不能按基准面名字映射到地理坐标系
         if (!isProjectedWkt) {
             for (const entry of WKT_NAME_TO_EPSG) {
                 if (entry.pattern.test(text)) return entry.epsg;
@@ -113,17 +104,40 @@ export function normalizeProjectionCode(input: any) : any {
         }
     }
 
-    const urnMatch = text.match(URN_EPSG_PATTERN);
-    if (urnMatch) return `EPSG:${urnMatch[1]}`;
+    const urnMatch = text.match(URN_AUTHORITY_PATTERN);
+    if (urnMatch) return `${urnMatch[1].toUpperCase()}:${urnMatch[2]}`;
 
-    const epsgMatch = text.match(EPSG_PATTERN);
-    if (epsgMatch) return `EPSG:${epsgMatch[2]}`;
+    const authorityMatch = text.match(AUTHORITY_CODE_PATTERN);
+    if (authorityMatch) return `${authorityMatch[1].toUpperCase()}:${authorityMatch[2]}`;
 
-    if (/^EPSG:\d{3,6}$/i.test(text)) {
+    if (/^\d{3,6}(?:\+\d{3,6})?$/.test(text)) return `EPSG:${text}`;
+    if (CANONICAL_AUTHORITY_PATTERN.test(text)) {
         return text.toUpperCase();
     }
 
     return text;
+}
+
+/**
+ * 从 CSV / WKT / EWKT 文本头部提取显式 CRS 声明：
+ *   - EWKT: `SRID=4547;POINT(...)`
+ *   - 注释头: `# @crs=EPSG:4547` / `# @srid=4547`
+ */
+export function detectSridHeader(text = ''): string {
+    const source = String(text || '').replace(/^\uFEFF/, '');
+    if (!source) return '';
+
+    const head = source.slice(0, 4096);
+    const ewktMatch = head.match(/^\s*SRID\s*=\s*(\d{3,6})\s*;/im);
+    if (ewktMatch?.[1]) return `EPSG:${ewktMatch[1]}`;
+
+    const commentMatch = head.match(/^#\s*@(?:crs|srid|epsg)\s*=\s*([^\r\n]+)/im);
+    if (commentMatch?.[1]) {
+        const candidate = commentMatch[1].trim();
+        return normalizeProjectionCode(candidate) || candidate;
+    }
+
+    return '';
 }
 
 function sampleCoordinatesFromGeometry(geometry: any, out: number[][], limit = 80) {
@@ -150,20 +164,11 @@ function sampleCoordinatesFromGeometry(geometry: any, out: number[][], limit = 8
 
 /**
  * 坐标量级推断（按中国场景校准）。
- *
- * 旧判据是「x、y 都落在 ±20037508 内即 Web 墨卡托」，但 4326 的取值区间被 3857 完全包含，
- * 且高斯-克吕格的米制坐标同样落在该区间 —— 结果所有平面数据都被判成 3857，
- * 再按墨卡托反算会落到几千公里外（实测示例：(528700, 3402800) → 约 4.7°E / 29.4°N）。
- *
- * 新判据利用「三段互不重叠」的事实：
- *   无带号 GK/UTM 东坐标：300k~700k（3 度带）/ 166k~834k（UTM）  → |x| < 1e6
- *   中国境内 Web 墨卡托东坐标：8.1e6~15.0e6（东经 73°~135°）      → 1e6 ≤ |x| ≤ 15.5e6
- *   带号前缀 GK/UTM 东坐标：13.5e6~43.5e6                         → 通常 >15.5e6
- * 其中「带号前缀 13.5e6~15.0e6」与墨卡托存在窄重叠，故该区间按 ambiguous 处理，
- * 交由界面提示用户确认，而不是静默猜测。
- *
- * @param {Array<[number, number]>} coords 采样点
- * @returns {{code: string|null, confidence: 'high'|'medium'|'ambiguous'|'none', hint: string}}
+ *   - |x| <= 180 && |y| <= 90                     → EPSG:4326 (high)
+ *   - |x| < 1e6                                   → 无带号 GK/UTM 平面坐标 (ambiguous)
+ *   - 13.5e6 <= |x| <= 15.0e6 && |y| <= 8.5e6     → 与 6 度带 13/14 带号前缀重叠 (ambiguous)
+ *   - 1e6 <= |x| <= 15.5e6 && |y| <= 8.5e6        → EPSG:3857 (medium)
+ *   - |x| >= 15.5e6 && |x| <= 46e6                → 疑似带号前缀平面坐标，提示带号 (ambiguous)
  */
 function inferProjectionFromCoordinatesDetailed(coords: any) {
     if (!coords?.length) return { code: null, confidence: 'none', hint: '' };
@@ -171,7 +176,10 @@ function inferProjectionFromCoordinatesDetailed(coords: any) {
     let total = 0;
     let inDegrees = 0;
     let planarNoZone = 0;
+    let overlapMercatorOrZone = 0;
     let mercatorLike = 0;
+    let zonePrefixedLike = 0;
+    let firstZoneCandidate = 0;
 
     for (const point of coords) {
         const x = Number(point?.[0]);
@@ -188,8 +196,14 @@ function inferProjectionFromCoordinatesDetailed(coords: any) {
         const absY = Math.abs(y);
         if (absX < 1e6) {
             planarNoZone += 1;
+        } else if (absX >= 13.5e6 && absX <= 15.0e6 && absY <= 8.5e6) {
+            overlapMercatorOrZone += 1;
+            if (!firstZoneCandidate) firstZoneCandidate = Math.floor(absX / 1e6);
         } else if (absX <= 15.5e6 && absY <= 8.5e6) {
             mercatorLike += 1;
+        } else if (absX > 15.5e6 && absX <= 46e6) {
+            zonePrefixedLike += 1;
+            if (!firstZoneCandidate) firstZoneCandidate = Math.floor(absX / 1e6);
         }
     }
 
@@ -205,6 +219,13 @@ function inferProjectionFromCoordinatesDetailed(coords: any) {
             hint: '检测到平面坐标（东坐标约 30 万~70 万米），缺少带号 / 中央经线，无法自动判定',
         };
     }
+    if (overlapMercatorOrZone / total >= 0.9) {
+        return {
+            code: null,
+            confidence: 'ambiguous',
+            hint: `东坐标落在 1350 万~1500 万米重叠区间（可能是 Web 墨卡托，也可能是第 ${firstZoneCandidate} 带带号前缀投影），请手动确认`,
+        };
+    }
     if (mercatorLike / total >= 0.9) {
         return {
             code: 'EPSG:3857',
@@ -212,24 +233,25 @@ function inferProjectionFromCoordinatesDetailed(coords: any) {
             hint: '按坐标量级推断为 Web 墨卡托（EPSG:3857）',
         };
     }
+    if (zonePrefixedLike / total >= 0.9 && firstZoneCandidate >= 13 && firstZoneCandidate <= 45) {
+        const degreeHint = firstZoneCandidate >= 25 ? '3 度带' : '6 度带';
+        return {
+            code: null,
+            confidence: 'ambiguous',
+            hint: `检测到疑似带号前缀平面坐标（第 ${firstZoneCandidate} 带，${degreeHint}），无法区分基准面（CGCS2000 / 西安 80 / 北京 54），请手动指定`,
+        };
+    }
     return {
         code: null,
         confidence: 'ambiguous',
-        hint: '坐标量级不一致或超出中国常见投影范围，需要手动指定坐标系',
+        hint: '坐标量级不一致或超出常见投影范围，需要手动指定坐标系',
     };
 }
 
-/** 兼容旧调用：只取编码，歧义时返回 null */
 function inferProjectionFromCoordinates(coords: any) {
     return inferProjectionFromCoordinatesDetailed(coords).code;
 }
 
-/**
- * 功能：探测 GeoJSON 的源坐标系，并给出置信度与歧义说明。
- * 参数：geojson —— 已解析的 GeoJSON 对象。
- * 返回：`{ code, confidence, hint }`；declared 表示文件自带声明，inferred 表示量级推断。
- * 说明：RFC 7946 已删除 `crs` 成员，但仍大量存在于国内数据中，因此先读声明再推断。
- */
 export function detectGeoJSONProjectionDetailed(geojson: any) {
     if (!geojson) return { code: null, confidence: 'none', hint: '' };
 
@@ -277,62 +299,184 @@ export function detectProjectionFromKmlText(kmlText: any) {
     return inferProjectionFromCoordinates(pairs);
 }
 
-export async function ensureProjectionAvailable(projectionCode: any) {
-    // PROJ 定义串（`+proj=…`）：散列成别名后直接注册，不走 EPSG 查询
-    const rawText = String(projectionCode || '').trim();
-    if (isProj4String(rawText)) {
-        const alias = projDefinitionAlias(rawText);
+/**
+ * 调用后端本地 pyproj 服务解析任意 EPSG / WKT1 / WKT2 / ESRI PRJ / +proj= 定义（带内存缓存）。
+ */
+export async function resolveCrsViaBackend(query: string): Promise<ResolvedBackendCrs | null> {
+    const trimmed = String(query || '').trim();
+    if (!trimmed) return null;
+    if (backendCrsCache.has(trimmed)) {
+        return backendCrsCache.get(trimmed) || null;
+    }
+
+    try {
+        const res = (await backendAPI.post('/api/geo/crs/resolve', { query: trimmed })) as any;
+        const proj4Text = String(res?.proj4 || '').trim();
+        if (res && proj4Text) {
+            const resolved: ResolvedBackendCrs = {
+                authority: String(res.authority || ''),
+                code: String(res.code || ''),
+                name: String(res.name || ''),
+                proj4: proj4Text,
+                wkt2: String(res.wkt2 || ''),
+                isProjected: Boolean(res.isProjected),
+                isGeographic: Boolean(res.isGeographic),
+                units: String(res.units || ''),
+                datumWarning: String(res.datumWarning || ''),
+            };
+            backendCrsCache.set(trimmed, resolved);
+            return resolved;
+        }
+    } catch {
+        // 忽略：下层尝试旧 GET /api/proxy/geo/epsg/{code}/proj4 兼容端点
+    }
+
+    // 兼容仅挂载旧接口的部署
+    const epsgCode = trimmed.match(/^(?:EPSG:)?(\d{3,6})$/i)?.[1];
+    if (epsgCode) {
         try {
-            if (!proj4.defs(alias)) proj4.defs(alias, rawText);
+            const defText = String(
+                await backendAPI.get(`/api/proxy/geo/epsg/${epsgCode}/proj4`, {
+                    responseType: 'text',
+                    transformResponse: [(value: any) => value],
+                }),
+            ).trim();
+            if (defText && !/Not found/i.test(defText)) {
+                const fallback: ResolvedBackendCrs = {
+                    authority: 'EPSG',
+                    code: `EPSG:${epsgCode}`,
+                    name: `EPSG:${epsgCode}`,
+                    proj4: defText,
+                    wkt2: '',
+                    isProjected: !defText.includes('+proj=longlat'),
+                    isGeographic: defText.includes('+proj=longlat'),
+                    units: defText.includes('+units=m') ? 'metre' : '',
+                    datumWarning: '',
+                };
+                backendCrsCache.set(trimmed, fallback);
+                return fallback;
+            }
+        } catch {
+            // ignore
+        }
+    }
+
+    backendCrsCache.set(trimmed, null);
+    return null;
+}
+
+function registerInOl(code: string, def?: string): string | null {
+    if (def) {
+        try {
+            if (!proj4.defs(code)) proj4.defs(code, def);
         } catch {
             return null;
         }
-        register(proj4);
-        return getProjection(alias) ? alias : null;
+    }
+    if (!proj4.defs(code)) return null;
+    register(proj4);
+    return getProjection(code) ? code : null;
+}
+
+/**
+ * 配置 OpenLayers `ol/proj/proj4.js` 的异步投影查找函数（用于 GeoTIFFSource loadMissingProjection）。
+ * 将原本访问外网 spatialreference.org 的默认实现替换为「本地公式表 → 后端本地 pyproj」。
+ */
+export function configureOlProj4Lookup(): void {
+    if (olLookupConfigured) return;
+    olLookupConfigured = true;
+
+    setProjectionCodeLookup(async (code: string) => {
+        const normalized = normalizeProjectionCode(code);
+        if (!normalized) throw new Error(`Invalid projection code: ${code}`);
+
+        const localDef = buildProj4DefForCode(normalized);
+        if (localDef) return localDef;
+
+        const backend = await resolveCrsViaBackend(normalized);
+        if (backend?.proj4) return backend.proj4;
+        if (backend?.wkt2) return backend.wkt2;
+
+        throw new Error(`Unable to resolve projection definition for ${normalized}`);
+    });
+}
+
+/**
+ * 确保给定坐标系同时在 `proj4` 与 OpenLayers 中可用，返回规范化注册键。
+ * 支持：
+ *   1. `+proj=...` 定义串
+ *   2. 已在 proj4 中注册的 `WKT:*` / `PROJ:*` 别名
+ *   3. 完整 WKT1 / WKT2 / ESRI PRJ 文本（本地注册失败时回退后端 pyproj）
+ *   4. 任意 EPSG 编码（本地公式表 → 后端本地 pyproj → 旧 proxy 端点）
+ */
+export async function ensureProjectionAvailable(projectionCode: any): Promise<string | null> {
+    const rawText = String(projectionCode || '').trim();
+    if (!rawText) return null;
+
+    // ① `+proj=` 定义串
+    if (isProj4String(rawText)) {
+        const alias = projDefinitionAlias(rawText);
+        return registerInOl(alias, rawText);
     }
 
-    const normalized = normalizeProjectionCode(projectionCode);
+    // ② 已在 proj4 中注册的 `WKT:` / `PROJ:` 别名 → 立即同步到 OL
+    if (/^(?:WKT|PROJ):/i.test(rawText)) {
+        const normalizedAlias = /^WKT:/i.test(rawText)
+            ? `WKT:${rawText.slice(4).toUpperCase()}`
+            : `PROJ:${rawText.slice(5).toLowerCase()}`;
+        return registerInOl(normalizedAlias);
+    }
+
+    // ③ 完整 WKT 文本（优先提取权威 EPSG；无码则尝试本地别名，再回退后端 pyproj）
+    if (WKT_PATTERN.test(rawText)) {
+        const cleaned = sanitizeWktText(rawText);
+        const extracted = extractWktAuthorityCodeFromText(cleaned);
+        if (extracted) {
+            const byCode = await ensureProjectionAvailable(extracted);
+            if (byCode) return byCode;
+        }
+        const alias = makeWktAlias(cleaned);
+        const localRegistered = registerInOl(alias, cleaned);
+        if (localRegistered) return localRegistered;
+
+        const backend = await resolveCrsViaBackend(cleaned);
+        if (backend?.proj4) {
+            const key = backend.code && CANONICAL_AUTHORITY_PATTERN.test(backend.code) ? backend.code : alias;
+            return registerInOl(key, backend.proj4);
+        }
+        return null;
+    }
+
+    const normalized = normalizeProjectionCode(rawText);
     if (!normalized) return null;
 
     if (normalized.startsWith('PCS:') || normalized.startsWith('GCS:')) {
         return null;
     }
 
+    // 已经注册在 OL 中
     if (getProjection(normalized)) {
         return normalized;
     }
 
-    const commonDef = COMMON_DEFS[normalized];
-    if (commonDef) {
-        proj4.defs(normalized, commonDef);
+    // 已在 proj4 中但尚未同步到 OL
+    if (proj4.defs(normalized)) {
         register(proj4);
-        return getProjection(normalized) ? normalized : null;
+        if (getProjection(normalized)) return normalized;
     }
 
-    // 中国分带投影：按 EPSG 公式本地生成定义，不依赖后端在线（离线 / 内网部署同样可用）
+    // 本地 SSOT 定义表（CGCS2000 / 西安80 / 北京54 / UTM / 2326 / 3826 等）
     const localDef = buildProj4DefForCode(normalized);
     if (localDef) {
-        proj4.defs(normalized, localDef);
-        register(proj4);
-        return getProjection(normalized) ? normalized : null;
+        return registerInOl(normalized, localDef);
     }
 
-    const epsgCode = normalized.match(/^EPSG:(\d{3,6})$/i)?.[1];
-    if (!epsgCode) return null;
-
-    try {
-        const defText = String(
-            await backendAPI.get(`/api/proxy/geo/epsg/${epsgCode}/proj4`, {
-                responseType: 'text',
-                transformResponse: [(value: any) => value],
-            }),
-        ).trim();
-        if (!defText || /Not found/i.test(defText)) return null;
-
-        proj4.defs(normalized, defText);
-        register(proj4);
-        return getProjection(normalized) ? normalized : null;
-    } catch {
-        return null;
+    // 后端本地 pyproj 数据库（离线可用，支持冷门 EPSG、ESRI:* 与 EPSG:a+b 复合码）
+    const backend = await resolveCrsViaBackend(normalized);
+    if (backend?.proj4) {
+        const key = CANONICAL_AUTHORITY_PATTERN.test(normalized) ? normalized : backend.code || normalized;
+        return registerInOl(key, backend.proj4);
     }
+
+    return null;
 }

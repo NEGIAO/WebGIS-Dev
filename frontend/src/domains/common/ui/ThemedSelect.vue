@@ -110,7 +110,6 @@
     position: fixed;
     box-sizing: border-box;
     outline: none;
-    scrollbar-width: thin;
     /* 高于全屏用户中心面板（z-index 5001）与模态遮罩，否则弹层会被盖住 */
     z-index: calc(var(--z-toast) + 1);
     max-height: min(260px, calc(100vh - 16px));

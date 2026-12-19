@@ -9,6 +9,7 @@
  */
 
 import { pickEarthPoint } from './scenePicker';
+import { frameBoundingSphere } from '../camera/blenderFrameCamera';
 import type {
     DrawHandle,
     MeasureOptions,
@@ -591,9 +592,9 @@ export function createDrawHandleRegistry({
         if (!points.length) return;
         const C = getC() as any;
         const sphere = C.BoundingSphere.fromPoints(points);
-        getViewer().camera.flyToBoundingSphere(sphere, {
-            duration: 0.8,
-            offset: new C.HeadingPitchRange(0, C.Math.toRadians(-45), Math.max(sphere.radius * 2.5, 500)),
+        frameBoundingSphere(getViewer(), C, sphere, {
+            duration: 0.9,
+            minRadius: points.length === 1 ? 60 : 30,
         });
     }
 

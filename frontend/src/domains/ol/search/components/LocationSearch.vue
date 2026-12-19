@@ -652,8 +652,6 @@
     padding: 4px;
     max-height: 236px;
     overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(var(--shadow-rgb, 20, 45, 25), 0.18) transparent;
 }
 
 .result-list--skeleton {

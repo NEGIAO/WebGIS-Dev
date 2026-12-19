@@ -164,6 +164,7 @@ Docs/
 │   ├── basemap-catalog-redesign.md    # 底图目录统一元数据与分类重构现状（V3.7.16 本批）
 │   ├── basemap-multisource-style-plan.md # 多源矢量样式（styleGroup）合成方案（V3.7.17 本批已实施）
 │   ├── multi-format-data-import.md    # 多格式数据导入：拖拽加载，2D/3D 双管线
+│   ├── multi-crs-parsing-and-normalization.md # 多坐标系识别、解析、遮罩确认与统一规范化架构（Mermaid）
 │   ├── ai-image-georeference-reconstruction.md # AI 影像地理重建：PNG/GeoJSON/GLB 三类型回注（GeoTIFF / RFC 7946 / 3D Tiles 1.1）与 Blender 坐标契约（Mermaid）
 │   ├── unified-data-import-pipeline.md # 外部导入任务、引擎端口、提交/补偿、统一反馈与健康（Mermaid）
 │   ├── cesium-rendering-and-ground-placement.md # Cesium 帧调度、贴地恢复与资源预算现状（Mermaid）

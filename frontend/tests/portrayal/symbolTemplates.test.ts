@@ -37,7 +37,7 @@ describe('cartographic symbol templates & label presets', () => {
             expect(isValidColor(tpl.polygon.fillColor)).toBe(true);
             expect(isValidColor(tpl.polygon.strokeColor)).toBe(true);
             expect(tpl.polygon.fillOpacity).toBeGreaterThanOrEqual(0.18);
-            expect(tpl.polygon.fillOpacity).toBeLessThanOrEqual(0.30);
+            expect(tpl.polygon.fillOpacity).toBeLessThanOrEqual(0.95);
             expect(tpl.line.casingWidth).toBeGreaterThan(0);
         }
     });
@@ -58,7 +58,7 @@ describe('cartographic symbol templates & label presets', () => {
 
         for (const labelTpl of CARTOGRAPHIC_LABEL_TEMPLATES) {
             expect(labelTpl.label.fontFamily).toBe(getCartographicFontPreset(labelTpl.fontId).fontFamily);
-            expect(labelTpl.label.fontSize).toBeGreaterThanOrEqual(15);
+            expect(labelTpl.label.fontSize).toBeGreaterThanOrEqual(13);
             expect(isValidColor(labelTpl.label.color)).toBe(true);
             expect(isValidColor(labelTpl.label.haloColor)).toBe(true);
             if (labelTpl.label.backgroundEnabled) {

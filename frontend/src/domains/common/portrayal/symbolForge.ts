@@ -423,11 +423,12 @@ export function forgePillLabel(spec: ForgedPillLabelSpec): ForgedPillLabelResult
 
     const fontStr = `${spec.fontWeight} ${spec.fontSize}px ${spec.fontFamily}`;
     measureCtx.font = fontStr;
-    const textWidth = Math.ceil(measureCtx.measureText(spec.text).width);
+    const metrics = measureCtx.measureText(spec.text);
+    const textWidth = Math.ceil(metrics.width);
 
-    const shadowMargin = 4;
-    const pillW = textWidth + spec.paddingX * 2;
-    const pillH = Math.ceil(spec.fontSize * 1.3 + spec.paddingY * 2);
+    const shadowMargin = 10;
+    const pillW = Math.max(24, textWidth + Math.round(spec.paddingX * 2));
+    const pillH = Math.ceil(spec.fontSize * 1.18 + spec.paddingY * 2);
     const width = pillW + shadowMargin * 2;
     const height = pillH + shadowMargin * 2;
 
@@ -442,33 +443,85 @@ export function forgePillLabel(spec: ForgedPillLabelSpec): ForgedPillLabelResult
     // 圆角按请求值绘制，上限为半高（999 之类的大值即全胶囊）。
     const radius = Math.max(0, Math.min(spec.borderRadius ?? pillH / 2, pillH / 2));
 
-    // 1. 胶囊微投影 + 底板填充
+    // 判断底板明暗，以自动匹配高光顶缘与阴影强度（浅底柔影、深底微光顶边）。
+    const rgbMatch = spec.backgroundColor.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    const hexMatch = spec.backgroundColor.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    const bgR = rgbMatch ? Number(rgbMatch[1]) : hexMatch ? parseInt(hexMatch[1], 16) : 255;
+    const bgG = rgbMatch ? Number(rgbMatch[2]) : hexMatch ? parseInt(hexMatch[2], 16) : 255;
+    const bgB = rgbMatch ? Number(rgbMatch[3]) : hexMatch ? parseInt(hexMatch[3], 16) : 255;
+    const isLightBg = (bgR * 0.299 + bgG * 0.587 + bgB * 0.114) >= 150;
+
+    // 1. 双层柔和环境阴影 + 贴底接触阴影（margin=10 保证零裁切）
     ctx.save();
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.24)';
-    ctx.shadowBlur = 5;
-    ctx.shadowOffsetY = 1.5;
+    ctx.shadowColor = isLightBg ? 'rgba(15, 23, 42, 0.16)' : 'rgba(2, 6, 23, 0.34)';
+    ctx.shadowBlur = 9;
+    ctx.shadowOffsetY = 3;
     traceRoundedRect(ctx, x, y, pillW, pillH, radius);
     ctx.fillStyle = spec.backgroundColor;
     ctx.fill();
     ctx.restore();
 
-    // 2. 胶囊细边框
+    ctx.save();
+    ctx.shadowColor = isLightBg ? 'rgba(15, 23, 42, 0.10)' : 'rgba(2, 6, 23, 0.24)';
+    ctx.shadowBlur = 2.5;
+    ctx.shadowOffsetY = 1;
+    traceRoundedRect(ctx, x, y, pillW, pillH, radius);
+    ctx.fillStyle = spec.backgroundColor;
+    ctx.fill();
+    ctx.restore();
+
+    // 2. 轻微纵向玻璃质感渐变高光（裁切在胶囊内，增强立体感而非平贴色块）
+    ctx.save();
+    traceRoundedRect(ctx, x, y, pillW, pillH, radius);
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(0, y, 0, y + pillH);
+    if (isLightBg) {
+        sheen.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+        sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.0)');
+        sheen.addColorStop(1, 'rgba(15, 23, 42, 0.045)');
+    } else {
+        sheen.addColorStop(0, 'rgba(255, 255, 255, 0.13)');
+        sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.02)');
+        sheen.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
+    }
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x, y, pillW, pillH);
+    ctx.restore();
+
+    // 3. 同心发丝外边框 + 极细内高光环（提升边缘锐度）
     if (spec.borderWidth > 0 && spec.borderColor) {
+        const inset = spec.borderWidth / 2;
+        const innerR = Math.max(0, radius - inset);
         ctx.save();
-        traceRoundedRect(ctx, x + 0.5, y + 0.5, pillW - 1, pillH - 1, radius);
+        traceRoundedRect(ctx, x + inset, y + inset, pillW - spec.borderWidth, pillH - spec.borderWidth, innerR);
         ctx.lineWidth = spec.borderWidth;
         ctx.strokeStyle = spec.borderColor;
         ctx.stroke();
         ctx.restore();
     }
+    if (pillH >= 16) {
+        const hiInset = (spec.borderWidth > 0 ? spec.borderWidth : 0.5) + 0.6;
+        const hiR = Math.max(0, radius - hiInset);
+        ctx.save();
+        traceRoundedRect(ctx, x + hiInset, y + hiInset, pillW - hiInset * 2, pillH - hiInset * 2, hiR);
+        const rimGrad = ctx.createLinearGradient(0, y, 0, y + pillH);
+        rimGrad.addColorStop(0, isLightBg ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.18)');
+        rimGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0)');
+        ctx.lineWidth = 0.75;
+        ctx.strokeStyle = rimGrad;
+        ctx.stroke();
+        ctx.restore();
+    }
 
-    // 3. 居中高对比文字（可选轻微光晕）
+    // 4. 光学居中高对比文字（按 actualBoundingBox 计算垂直中心，中英混排零偏移；默认无光晕保持笔画锐利）
     ctx.save();
     ctx.font = fontStr;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    ctx.textBaseline = 'alphabetic';
     const textX = width / 2;
-    const textY = height / 2 + 0.5;
+    const ascent = metrics.actualBoundingBoxAscent || spec.fontSize * 0.72;
+    const descent = metrics.actualBoundingBoxDescent || spec.fontSize * 0.22;
+    const textY = y + (pillH + ascent - descent) / 2;
     if (spec.haloWidth && spec.haloWidth > 0 && spec.haloColor) {
         ctx.lineJoin = 'round';
         ctx.lineWidth = spec.haloWidth * 2;

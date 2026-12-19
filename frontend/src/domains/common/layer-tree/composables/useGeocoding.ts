@@ -13,7 +13,7 @@ import {
     formatCoordinate,
 } from '@common/map-view/coordinateFormatter';
 import { apiAddressGeocode, apiReverseGeocodeWithFallback } from '@/api';
-import { generatePointName, processCoordinateInput } from '@common/map-view/coordinateInputHandler';
+import { generatePointName, parseCoordinatePairText, processCoordinateInput } from '@common/map-view/coordinateInputHandler';
 import { usePositionCodeTool } from '@common/map-view/usePositionCodeTool';
 
 const COORD_STORAGE_KEYS = {
@@ -276,8 +276,31 @@ export function useGeocoding({ t, message, emit, tiandituTk }: UseGeocodingConte
         };
     }
 
+    /** 粘贴任意含经纬度文本时自动解析并填充经度/纬度（及可选坐标系）。 */
+    function handleCoordinatePaste(event: ClipboardEvent) {
+        const text = event.clipboardData?.getData('text') || '';
+        const parsed = parseCoordinatePairText(text);
+        if (!parsed) return;
+        event.preventDefault();
+        coordInputLon.value = String(parsed.lng);
+        coordInputLat.value = String(parsed.lat);
+        if (parsed.crsType) {
+            coordInputCRS.value = parsed.crsType;
+        }
+        coordInputError.value = '';
+    }
+
     function drawPointByCoordinates() {
         coordInputError.value = '';
+        // 兜底：若用户通过自动填充/手机粘贴把整段坐标放进了单个框，绘制时自动拆分
+        if (!String(coordInputLat.value || '').trim() || !String(coordInputLon.value || '').trim()) {
+            const combined = parseCoordinatePairText(coordInputLon.value) || parseCoordinatePairText(coordInputLat.value);
+            if (combined) {
+                coordInputLon.value = String(combined.lng);
+                coordInputLat.value = String(combined.lat);
+                if (combined.crsType) coordInputCRS.value = combined.crsType;
+            }
+        }
         const crsType = String(coordInputCRS.value || 'wgs84').toLowerCase();
         const result = processCoordinateInput(coordInputLon.value, coordInputLat.value, crsType);
 
@@ -422,6 +445,7 @@ export function useGeocoding({ t, message, emit, tiandituTk }: UseGeocodingConte
         openManualAoiDialogByPoi,
         drawAmapAoiFromManualJson,
         drawPointByCoordinates,
+        handleCoordinatePaste,
         drawPointByPositionCode,
         drawPointByGeocodeAddress,
         startReverseGeocodePick,

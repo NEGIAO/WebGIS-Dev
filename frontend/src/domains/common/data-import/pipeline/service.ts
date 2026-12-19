@@ -41,9 +41,28 @@ export function getActiveImportScene(engine: ImportEngine): string | null {
     return [...ports.values()].reverse().find((binding) => binding.port.engine === engine)?.port.sceneId ?? null;
 }
 
+/** Clone plain serializable metadata attached to an input request (never retaining source buffers). */
+function cloneInputMeta(meta?: Record<string, unknown>): Record<string, unknown> | undefined {
+    if (!meta || typeof meta !== 'object') return undefined;
+    try {
+        return JSON.parse(JSON.stringify(meta));
+    } catch {
+        return undefined;
+    }
+}
+
 /** Read bounded serializable task snapshots; no source files, native objects or raw causes are retained. */
 export function listImportTaskSummaries(): ImportTaskSummary[] {
-    return [...summaries.values()].reverse().map((summary) => ({ ...summary, ...(summary.progress ? { progress: { ...summary.progress } } : {}), counts: { ...summary.counts }, diagnostics: summary.diagnostics.map((entry) => ({ ...entry })), pendingInputs: summary.pendingInputs.map((entry) => ({ ...entry })) }));
+    return [...summaries.values()].reverse().map((summary) => ({
+        ...summary,
+        ...(summary.progress ? { progress: { ...summary.progress } } : {}),
+        counts: { ...summary.counts },
+        diagnostics: summary.diagnostics.map((entry) => ({ ...entry })),
+        pendingInputs: summary.pendingInputs.map((entry) => ({
+            ...entry,
+            ...(entry.meta ? { meta: cloneInputMeta(entry.meta) } : {}),
+        })),
+    }));
 }
 
 /** Subscribe to task changes. Consumer failures never interfere with import or cleanup. */
@@ -122,7 +141,16 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
     summaries.set(taskId, summary);
     trimSummaries();
     const update = (throttled = false) => {
-        summary.stage = stage; summary.pendingInputs = [...pending.values()].map(({ itemId, requestId, prompt }) => ({ itemId, requestId, prompt: prompt ? redactImportResource(prompt) : undefined })); summary.updatedAt = Date.now();
+        summary.stage = stage;
+        summary.pendingInputs = [...pending.values()].map(({ itemId, requestId, prompt, kind, display, meta }) => ({
+            itemId,
+            requestId,
+            prompt: prompt ? redactImportResource(prompt) : undefined,
+            ...(kind ? { kind } : {}),
+            ...(display ? { display } : {}),
+            ...(meta ? { meta: cloneInputMeta(meta) } : {}),
+        }));
+        summary.updatedAt = Date.now();
         if (throttled) { progressNotification ??= setTimeout(() => { progressNotification = undefined; notify(); }, 80); }
         else { if (progressNotification) clearTimeout(progressNotification); progressNotification = undefined; notify(); }
     };
@@ -224,7 +252,17 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
                 if (pending.has(inputId)) throw new ImportPipelineError('INPUT_CONFLICT', '输入请求 ID 已存在');
                 itemStage = 'awaiting-input'; stage = itemStage; summary.progress = undefined;
                 const promise = new Promise<unknown>((resolve, reject) => {
-                    pending.set(inputId, { itemId: options.itemId ?? itemId, requestId: inputId, prompt: options.prompt, resolve, reject, validate: options.validate });
+                    pending.set(inputId, {
+                        itemId: options.itemId ?? itemId,
+                        requestId: inputId,
+                        prompt: options.prompt,
+                        kind: options.kind,
+                        display: options.display,
+                        meta: cloneInputMeta(options.meta),
+                        resolve,
+                        reject,
+                        validate: options.validate,
+                    });
                 });
                 pauseDeadline();
                 if (pending.size === 1) slot?.suspend();
@@ -379,7 +417,14 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
             if (validation) throw new ImportPipelineError('INPUT_INVALID', validation);
             pending.delete(input.requestId); target.resolve(input.value); update();
         },
-        pendingInputs: () => [...pending.values()].map(({ itemId, requestId, prompt }) => ({ itemId, requestId, prompt })),
+        pendingInputs: () => [...pending.values()].map(({ itemId, requestId, prompt, kind, display, meta }) => ({
+            itemId,
+            requestId,
+            prompt,
+            ...(kind ? { kind } : {}),
+            ...(display ? { display } : {}),
+            ...(meta ? { meta: cloneInputMeta(meta) } : {}),
+        })),
     };
     activeHandles.set(taskId, handle); return handle;
 }

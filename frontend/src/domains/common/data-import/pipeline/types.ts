@@ -34,10 +34,22 @@ export interface ImportRequest {
     isCurrent?: () => boolean;
     options?: Record<string, unknown>;
 }
-export interface ImportInputRequest { itemId: string; requestId: string; prompt?: string }
+export type ImportInputKind = 'crs-confirm' | 'large-file-confirm' | 'custom';
+export type ImportInputDisplay = 'overlay' | 'modal';
+export interface ImportInputRequest {
+    itemId: string;
+    requestId: string;
+    prompt?: string;
+    kind?: ImportInputKind;
+    display?: ImportInputDisplay;
+    meta?: Record<string, unknown>;
+}
 export interface ImportUserInput { itemId: string; requestId: string; value: unknown }
 export interface ImportInputOptions<T> {
     itemId?: string; requestId?: string; prompt?: string;
+    kind?: ImportInputKind;
+    display?: ImportInputDisplay;
+    meta?: Record<string, unknown>;
     /** Return a validation message to keep the request pending; throw also rejects that submission only. */
     validate?: (value: unknown) => string | undefined;
     map?: (value: unknown) => T;

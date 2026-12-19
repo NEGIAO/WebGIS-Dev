@@ -1,5 +1,6 @@
 import { ownImportBlob, importContext } from '../cesiumImportResources';
 import { parseNodataSpec, readGdalNoData } from '@common/data-import/rasterUtils';
+import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
 /**
  * geotiffLoader.js
  * GeoTIFF 影像加载器
@@ -16,7 +17,8 @@ import {
     extractGeoTiffBbox,
     isGeographicBbox,
     detectCRS,
-    transformMercatorTo4326,
+    reprojectGeoTiffBboxTo4326,
+    reprojectGeoTiffViaBackend,
     renderGeoTiffToCanvas,
 } from '../geoTiffUtils';
 
@@ -40,6 +42,7 @@ import {
  */
 export interface GeoTiffLoadOptions {
     file: File;
+    overrideCrs?: string;
     getCesium: () => any;
     getViewer: () => any;
     message: { success: (msg: string) => any; warning?: (msg: string) => any };
@@ -50,6 +53,7 @@ export interface GeoTiffLoadOptions {
 
 export async function loadGeoTIFF({
     file,
+    overrideCrs = '',
     getCesium,
     getViewer,
     message,
@@ -65,8 +69,67 @@ export async function loadGeoTIFF({
     context?.reportProgress({ stage: 'parsing', message: '正在读取 GeoTIFF 元数据…' });
     await context?.yieldToMain();
     const { fromBlob } = await ensureGeoTIFF();
-    const tiff = await fromBlob(file, context?.signal);
-    const image = await tiff.getImage();
+    let activeFile = file;
+    let tiff = await fromBlob(activeFile, context?.signal);
+    let image = await tiff.getImage();
+
+    // 提取地理包围盒与源坐标系（支持任意 GeoKeys / overrideCrs；非 4326/3857 优先走后端 rasterio.warp 精确重投影）
+    let bbox: any;
+    try {
+        bbox = extractGeoTiffBbox(image);
+    } catch {
+        throw new Error(
+            'GeoTIFF 缺少地理参考信息（ModelTiepoint/ModelPixelScale），无法确定影像在地图上的位置。请使用包含地理参考的 GeoTIFF。',
+        );
+    }
+
+    const forcedCrs = String(overrideCrs || '').trim();
+    const detectedCrs = forcedCrs || detectCRS(image, bbox);
+    if (!detectedCrs) {
+        throw new Error(
+            `GeoTIFF 缺少可识别的投影信息（包围盒: ${bbox.west.toFixed(1)}, ${bbox.south.toFixed(1)}, ${bbox.east.toFixed(1)}, ${bbox.north.toFixed(1)}），请在导入区手动指定源坐标系。`,
+        );
+    }
+
+    const normalizedCrs = /^\d{3,6}$/.test(detectedCrs) ? `EPSG:${detectedCrs}` : detectedCrs;
+    let reprojectedByBackend = false;
+    if (normalizedCrs.toUpperCase() !== 'EPSG:4326' && normalizedCrs.toUpperCase() !== 'EPSG:3857') {
+        await confirmNonNativeCrs(context, {
+            code: normalizedCrs,
+            datasetName: file.name,
+            confidence: forcedCrs ? 'override' : 'declared',
+            skipIfOverride: !!forcedCrs,
+            sourceLabel: forcedCrs ? '手动指定' : 'GeoTIFF GeoKeys',
+            fileSizeBytes: file.size,
+        });
+        context?.reportProgress({ stage: 'parsing', message: `正在重投影 GeoTIFF（${normalizedCrs} → EPSG:4326）…` });
+        const warped = await reprojectGeoTiffViaBackend(file, forcedCrs || normalizedCrs, 'EPSG:4326');
+        if (warped?.file) {
+            activeFile = warped.file;
+            tiff = await fromBlob(activeFile, context?.signal);
+            image = await tiff.getImage();
+            bbox = extractGeoTiffBbox(image);
+            reprojectedByBackend = true;
+        }
+    }
+
+    if (!reprojectedByBackend && normalizedCrs.toUpperCase() !== 'EPSG:4326') {
+        try {
+            bbox = await reprojectGeoTiffBboxTo4326(bbox, normalizedCrs);
+            if (normalizedCrs.toUpperCase() !== 'EPSG:3857') {
+                message.warning?.(`已离线将 ${normalizedCrs} 包围盒近似变换为 WGS84（大范围投影建议连接后端以消除畸变）`);
+            }
+        } catch (err: any) {
+            throw new Error(
+                `GeoTIFF 坐标系 ${normalizedCrs} 转换失败：${err?.message || err}。`,
+                { cause: err },
+            );
+        }
+    }
+
+    if (!isGeographicBbox(bbox)) {
+        throw new Error('CRS 转换后包围盒不在地理范围内，可能为不支持或声明错误的投影坐标系。');
+    }
 
     // 文件自带 GDAL_NODATA 时导入即生效（用户决策：导入即自动应用）；
     // 解析成规格后再下发，与右键菜单的手动输入共用同一套判据
@@ -104,29 +167,6 @@ export async function loadGeoTIFF({
         };
     }
 
-    // 提取地理包围盒
-    let bbox: any;
-    try {
-        bbox = extractGeoTiffBbox(image);
-    } catch {
-        throw new Error(
-            'GeoTIFF 缺少地理参考信息（ModelTiepoint/ModelPixelScale），无法确定影像在地图上的位置。请使用包含地理参考的 GeoTIFF。',
-        );
-    }
-
-    const crs = detectCRS(image, bbox);
-    if (crs === '3857') {
-        bbox = await transformMercatorTo4326(bbox);
-    } else if (crs !== '4326') {
-        throw new Error(
-            `GeoTIFF 使用未知投影坐标系（包围盒: ${bbox.west.toFixed(1)}, ${bbox.south.toFixed(1)}, ${bbox.east.toFixed(1)}, ${bbox.north.toFixed(1)}），目前仅支持 EPSG:4326 和 EPSG:3857（Web Mercator）。`,
-        );
-    }
-
-    if (!isGeographicBbox(bbox)) {
-        throw new Error('CRS 转换后包围盒不在地理范围内，可能为不支持的投影坐标系。');
-    }
-
     const blob = await new Promise<Blob>((resolve, reject) => {
         canvasImageData.toBlob((result) => {
             if (result) resolve(result);
@@ -155,8 +195,9 @@ export async function loadGeoTIFF({
         blobUrl,
         rectangle,
         samplesPerPixel,
-        /** 右键「背景透明（NoData）」重算渲染所需的原始文件句柄 */
-        file,
+        /** 右键「背景透明（NoData）」重算渲染所需的 GeoTIFF 文件句柄（若已重投影则保持与 rectangle 一致） */
+        file: activeFile,
+        sourceCrs: normalizedCrs,
         /** 当前生效的 NoData 规格文本（null = 未掩膜） */
         nodataValue: nodataSpec ? nodataSpec.raw : null,
         /** 文件 alpha 波段号（1-based）；0 = 无 alpha */

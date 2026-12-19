@@ -20,6 +20,8 @@ import {
 import { evaluateImportTerrainFallback } from '../terrain/importTerrainFallback';
 import { loadGeoJSON } from './loaders/geojsonLoader';
 import { parseCsvToGeoJSON, parseWktToGeoJSON } from '@common/data-import/parsers/tabularParser';
+import { detectSridHeader } from '@common/data-import/crs/crsUtils';
+import { confirmLargeFileImport } from '@common/data-import/largeFileConfirm';
 import { loadKML, loadKMZ } from './loaders/kmlLoader';
 import { loadSHP } from './loaders/shpLoader';
 import { loadGLTF, loadGltfFromUrl, loadGltfWithCoords } from './loaders/gltfLoader';
@@ -328,13 +330,14 @@ export function useCesiumDataImport({
                 const text = await file.text();
                 const data = ext === 'csv' ? parseCsvToGeoJSON(text) : parseWktToGeoJSON(text);
                 if (!data?.features?.length) throw new Error('没有可识别的坐标或 WKT 几何数据');
-                return loadGeoJSON({ file: new File([JSON.stringify(data)], `${file.name}.geojson`, { type: 'application/geo+json' }), overrideCrs, ...baseCtx });
+                const effectiveOverride = overrideCrs || detectSridHeader(text);
+                return loadGeoJSON({ file: new File([JSON.stringify(data)], `${file.name}.geojson`, { type: 'application/geo+json' }), overrideCrs: effectiveOverride, ...baseCtx });
             }
             case 'kml': return loadKML({ file, overrideCrs, ...baseCtx });
             case 'kmz': return loadKMZ({ file, overrideCrs, ...baseCtx });
             case 'shp': return loadSHP({ file, overrideCrs, ...baseCtx });
             case 'glb': case 'gltf': return loadGLTF({ file, ...baseCtx, heightSampler });
-            case 'tif': case 'tiff': return loadGeoTIFF({ file, ...baseCtx, rasterCache });
+            case 'tif': case 'tiff': return loadGeoTIFF({ file, overrideCrs, ...baseCtx, rasterCache });
             case 'czml': return loadCZML({ file, ...baseCtx });
             case 'zip': return loadTilesetFromZip({ zipFile: file, ...baseCtx });
             default: throw new ImportPipelineError('UNSUPPORTED_FORMAT', `不支持的文件格式：.${ext}`);
@@ -464,12 +467,17 @@ export function useCesiumDataImport({
                 catch (error) { await context.runItem(`read:${index}`, () => { throw error; }); }
             }
             if (!files.length && payload?.content !== undefined) files.push(new File([typeof payload.content === 'string' ? payload.content : JSON.stringify(payload.content)], payload.name || 'data.geojson'));
+            if (!files.length) return; // Individual read failures already have explicit receipts.
+            // 在解析 3D Tiles 或任意数据前检测体积，超过阈值则在遮罩内提醒崩溃风险并尊重用户选择
+            await confirmLargeFileImport(context, {
+                name: payload?.name || files[0]?.name || '导入数据',
+                files,
+            });
             if (files.length > 1 && files.some((file) => /(^|[/\\])tileset\.json$/i.test((file as any).webkitRelativePath || file.name))) {
                 const fileMap: Record<string, Blob> = {};
                 for (const file of files) fileMap[(file as any).webkitRelativePath || file.name] = file;
                 return importItem(context, (baseCtx) => loadTilesetFromFileMap({ fileMap, sourceName: payload.name || '3D Tiles', ...baseCtx }));
             }
-            if (!files.length) return; // Individual read failures already have explicit receipts.
             return importFilesInContext(context, files, payload?.overrideCrs || '');
         }
         if (source.kind === 'sample') {

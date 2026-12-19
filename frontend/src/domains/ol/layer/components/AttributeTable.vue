@@ -11,6 +11,7 @@
             <header
                 class="pro-header"
                 @pointerdown="startDrag"
+                @dblclick="toggleMinimized"
             >
                 <div class="pro-title-wrap">
                     <Table2
@@ -109,9 +110,10 @@
                                 class="pro-search-clear"
                                 type="button"
                                 :title="t('attrTable.clearSearch')"
+                                :aria-label="t('attrTable.clearSearch')"
                                 @click="clearSearch"
                             >
-                                ×
+                                <X :size="12" aria-hidden="true" />
                             </button>
                         </div>
                         <span class="divider"></span>
@@ -196,6 +198,7 @@
                             <span class="btn-label">{{ t('attrTable.clearSelection') }}</span>
                         </button>
                         <button
+                            v-if="!readonly"
                             class="pro-toolbar-btn danger-text"
                             type="button"
                             :disabled="!selectedFeatureId"
@@ -396,9 +399,9 @@
                                         v-for="field in visibleFields"
                                         :key="`cell_${item.row.featureId}_${field.key}`"
                                         class="cell data"
-                                        :class="{ 'numeric-data': field.type === 'number' }"
+                                        :class="{ 'numeric-data': field.type === 'number', readonly }"
                                         :title="formatValue(item.row.properties[field.key], field.type)"
-                                        @click="startCellEdit(item.row, field)"
+                                        @dblclick.stop="startCellEdit(item.row, field)"
                                     >
                                         <input
                                             v-if="
@@ -474,39 +477,41 @@
                 </footer>
             </div>
 
-            <!-- 八向热区缩放锚点：四边透明热区 + 四角斜线指示标，任意位置可调整窗口大小 -->
-            <div
-                class="resize-grip edge n"
-                @pointerdown.stop.prevent="startResize('top', $event)"
-            ></div>
-            <div
-                class="resize-grip edge s"
-                @pointerdown.stop.prevent="startResize('bottom', $event)"
-            ></div>
-            <div
-                class="resize-grip edge w"
-                @pointerdown.stop.prevent="startResize('left', $event)"
-            ></div>
-            <div
-                class="resize-grip edge e"
-                @pointerdown.stop.prevent="startResize('right', $event)"
-            ></div>
-            <div
-                class="resize-grip corner se"
-                @pointerdown.stop.prevent="startResize('bottom-right', $event)"
-            ></div>
-            <div
-                class="resize-grip corner sw"
-                @pointerdown.stop.prevent="startResize('bottom-left', $event)"
-            ></div>
-            <div
-                class="resize-grip corner ne"
-                @pointerdown.stop.prevent="startResize('top-right', $event)"
-            ></div>
-            <div
-                class="resize-grip corner nw"
-                @pointerdown.stop.prevent="startResize('top-left', $event)"
-            ></div>
+            <!-- 八向热区缩放锚点：四边透明热区 + 四角斜线指示标，最小化时隐藏避免误拖变形 -->
+            <template v-if="!isMinimized">
+                <div
+                    class="resize-grip edge n"
+                    @pointerdown.stop.prevent="startResize('top', $event)"
+                ></div>
+                <div
+                    class="resize-grip edge s"
+                    @pointerdown.stop.prevent="startResize('bottom', $event)"
+                ></div>
+                <div
+                    class="resize-grip edge w"
+                    @pointerdown.stop.prevent="startResize('left', $event)"
+                ></div>
+                <div
+                    class="resize-grip edge e"
+                    @pointerdown.stop.prevent="startResize('right', $event)"
+                ></div>
+                <div
+                    class="resize-grip corner se"
+                    @pointerdown.stop.prevent="startResize('bottom-right', $event)"
+                ></div>
+                <div
+                    class="resize-grip corner sw"
+                    @pointerdown.stop.prevent="startResize('bottom-left', $event)"
+                ></div>
+                <div
+                    class="resize-grip corner ne"
+                    @pointerdown.stop.prevent="startResize('top-right', $event)"
+                ></div>
+                <div
+                    class="resize-grip corner nw"
+                    @pointerdown.stop.prevent="startResize('top-left', $event)"
+                ></div>
+            </template>
         </section>
     </transition>
 </template>
@@ -545,11 +550,14 @@
 .pro-float-window {
     --at-radius: 8px;
     --at-header-h: 36px;
-    --at-line: #e5e9e6;
-    --at-line-strong: #ccd3ce;
-    --at-head-bg: #f4f6f5;
-    --at-zebra: #fafbfa;
-    --at-hover: #f0f7f1;
+    --at-line: var(--border-light);
+    --at-line-strong: var(--border-medium, var(--border-light));
+    --at-head-bg: var(--bg-secondary);
+    --at-zebra: var(--bg-tertiary, var(--bg-secondary));
+    /* sticky 首尾列必须使用 100% 不透明底色，防止横向滚动时底层文字穿透 */
+    --at-hover: color-mix(in srgb, var(--brand-primary) 9%, var(--bg-primary));
+    --at-hover-strong: color-mix(in srgb, var(--brand-primary) 15%, var(--bg-primary));
+    --at-selected: color-mix(in srgb, var(--danger) 8%, var(--bg-primary));
     --at-accent-rgb: var(--brand-primary-rgb, 74, 158, 76);
 
     position: absolute;
@@ -560,12 +568,9 @@
     min-height: 280px;
 
     background: var(--bg-primary);
-    border: 1px solid rgba(20, 40, 25, 0.16);
+    border: 1px solid var(--border-light);
     border-radius: var(--at-radius);
-    box-shadow:
-        0 16px 40px rgba(15, 35, 20, 0.16),
-        0 3px 10px rgba(15, 35, 20, 0.1),
-        inset 0 1px 0 rgba(255, 255, 255, 0.7);
+    box-shadow: var(--shadow-float, 0 16px 40px rgba(15, 35, 20, 0.16));
     font-family:
         'Segoe UI',
         'Microsoft Yahei',
@@ -604,9 +609,9 @@
     min-width: 0; /* 允许标题在窄窗口下截断省略而不是把窗口按钮挤出面板 */
 }
 .pro-header-icon {
-    width: 14px;
-    height: 14px;
-    fill: currentColor;
+    width: 15px;
+    height: 15px;
+    color: currentColor;
     opacity: 0.95;
     flex-shrink: 0;
 }
@@ -632,8 +637,8 @@
     background: transparent;
     border: none;
     border-radius: 0;
-    color: inherit;
-    cursor: default;
+    color: var(--text-on-brand);
+    cursor: pointer;
     display: flex;
     justify-content: center;
     align-items: center;
@@ -641,10 +646,13 @@
     transition: background 0.12s ease;
 }
 .win-btn svg {
-    width: 10px;
-    height: 10px;
-    stroke: none;
-    fill: white;
+    width: 14px;
+    height: 14px;
+    color: currentColor;
+}
+.win-btn:focus-visible {
+    outline: 2px solid var(--text-on-brand);
+    outline-offset: -2px;
 }
 .win-btn:hover {
     background: rgba(255, 255, 255, 0.2);
@@ -708,6 +716,7 @@
 
 /* 视图筛选勾选框（自绘方格） */
 .pro-toggle {
+    position: relative;
     display: inline-flex;
     align-items: center;
     cursor: pointer;
@@ -722,7 +731,16 @@
     background: var(--bg-brand-light);
 }
 .pro-toggle input {
-    display: none;
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    pointer-events: none;
+}
+.pro-toggle input:focus-visible + .pro-toggle-box {
+    outline: 2px solid var(--brand-accent);
+    outline-offset: 2px;
 }
 .pro-toggle-box {
     width: 15px;
@@ -739,9 +757,9 @@
         background 0.12s ease;
 }
 .icon-check {
-    width: 10px;
-    height: 10px;
-    fill: var(--brand-accent);
+    width: 11px;
+    height: 11px;
+    color: var(--brand-accent);
 }
 .pro-toggle input:checked + .pro-toggle-box {
     border-color: var(--brand-accent);
@@ -777,8 +795,8 @@
 .pro-icon-field {
     width: 14px;
     height: 14px;
-    fill: currentColor;
-    opacity: 0.82;
+    color: currentColor;
+    opacity: 0.86;
     flex-shrink: 0;
     transition: opacity 0.12s ease;
 }
@@ -964,8 +982,8 @@
 /* 字段结构面板：可见性 / 别名 / 类型三列管理 */
 /* --------------- */
 .pro-field-panel-view {
-    height: 210px;
-    background: #f8faf8;
+    max-height: min(210px, 45%);
+    background: var(--bg-secondary);
     border-bottom: 1px solid var(--at-line-strong);
     flex-shrink: 0;
     display: flex;
@@ -974,18 +992,16 @@
 .panel-desc {
     padding: 7px 14px;
     font-size: 11px;
-    color: #6d7a70;
+    color: var(--text-secondary);
     border-bottom: 1px solid var(--at-line);
-    background: #f0f4f0;
+    background: var(--bg-tertiary, var(--bg-secondary));
 }
 .pro-field-grid {
     flex: 1;
-    overflow-y: auto;
+    overflow: auto;
     font-size: 12px;
     color: var(--text-primary);
     background: var(--bg-primary);
-    scrollbar-width: thin;
-    scrollbar-color: #c3cbc6 transparent;
 }
 .pro-field-grid::-webkit-scrollbar {
     width: 12px;
@@ -1012,7 +1028,7 @@
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: #5b6660;
+    color: var(--text-secondary);
 }
 .ch-wrap {
     display: flex;
@@ -1031,12 +1047,12 @@
     grid-template-columns: 40px minmax(130px, 1.1fr) minmax(170px, 1fr) 84px;
     align-items: center;
     gap: 8px;
-    border-bottom: 1px solid #eef1ee;
+    border-bottom: 1px solid var(--at-line);
     padding: 4px 10px;
     transition: background 0.1s ease;
 }
 .field-row:hover {
-    background: #f4f9f4;
+    background: var(--at-hover);
 }
 /* 字段原名：代码感徽章，一眼区分「不可改的key」与「可改的别名」 */
 .code {
@@ -1058,9 +1074,9 @@
     font-weight: 600;
     letter-spacing: 0.03em;
     text-transform: uppercase;
-    color: #75827a;
-    background: #eef0ee;
-    border: 1px solid #dde2de;
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    border: 1px solid var(--at-line);
     border-radius: 999px;
     padding: 1px 8px;
 }
@@ -1075,14 +1091,14 @@
     border: 1px solid var(--at-line-strong);
     border-radius: 4px;
     outline: none;
-    background: #fff;
+    background: var(--bg-primary);
     box-sizing: border-box;
     transition:
         border-color 0.12s ease,
         box-shadow 0.12s ease;
 }
 .pro-input:hover {
-    border-color: #b3bcb5;
+    border-color: var(--brand-primary);
 }
 .pro-input:focus {
     border-color: var(--brand-accent);
@@ -1101,13 +1117,14 @@
     justify-content: center;
     gap: 10px;
     font-size: 12.5px;
-    color: #8a948d;
-    background: #fbfcfb;
+    color: var(--text-muted);
+    background: var(--bg-primary);
 }
 .empty-icon svg {
     width: 42px;
     height: 42px;
-    color: #c3d2c6;
+    color: var(--text-muted);
+    opacity: 0.55;
 }
 
 .pro-data-grid {
@@ -1119,9 +1136,7 @@
     width: 100%;
     height: 100%;
     overflow: auto;
-    background: #fff;
-    scrollbar-width: thin;
-    scrollbar-color: #c3cbc6 transparent;
+    background: var(--bg-primary);
 }
 .pro-scroll-area::-webkit-scrollbar {
     width: 12px;
@@ -1150,6 +1165,7 @@
 
 .pro-th-group {
     display: grid;
+    min-width: 100%;
     position: sticky;
     top: 0;
     z-index: var(--z-local-sticky);
@@ -1158,12 +1174,13 @@
 }
 .pro-tr {
     display: grid;
+    min-width: 100%;
     position: absolute;
     left: 0;
     right: 0;
     height: 30px; /* ROW_HEIGHT 锁定值 */
-    background: #fff;
-    border-bottom: 1px solid #eef1ee;
+    background: var(--bg-primary);
+    border-bottom: 1px solid var(--at-line);
 }
 /* 斑马纹按数据行号驱动（row-even 类）：虚拟滚动下 nth-child 只数可视切片，
    滚动时同一行的奇偶会漂移导致条纹"游动"，故不使用 nth-child */
@@ -1176,7 +1193,7 @@
 }
 /* 选中行：与地图高亮一致的红色语义 + ID列左缘红条锚点 */
 .pro-tr.selected {
-    background: var(--state-danger-bg);
+    background: var(--at-selected);
     color: var(--danger-dark);
 }
 
@@ -1190,8 +1207,11 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    border-right: 1px solid #edf0ed;
+    border-right: 1px solid var(--at-line);
     box-sizing: border-box;
+}
+.cell.data:not(.readonly) {
+    cursor: text;
 }
 
 /* 数值列右对齐 + 等宽数字，千分位上下严格成列 */
@@ -1204,7 +1224,7 @@
 .cell.header {
     height: 32px;
     padding: 0 10px;
-    color: #46504a;
+    color: var(--text-primary);
     font-size: 11.5px;
     font-weight: 600;
     justify-content: flex-start;
@@ -1223,7 +1243,7 @@
     user-select: none;
 }
 .cell.header.sortable:hover {
-    background: #e9efe9;
+    background: var(--at-hover);
     color: var(--text-brand-dark);
 }
 .header-sort-caret {
@@ -1233,22 +1253,22 @@
     flex-shrink: 0;
 }
 .header-sort-caret svg {
-    width: 9px;
-    height: 9px;
-    fill: currentColor;
+    width: 12px;
+    height: 12px;
+    color: currentColor;
     transition: transform 0.15s ease;
 }
 .header-sort-caret.desc svg {
     transform: rotate(180deg);
 }
 
-/* 列宽拖拽热区（覆盖表头右缘，悬停显示指示线） */
+/* 列宽拖拽热区（贴合表头右缘内部，避免被 .cell overflow:hidden 裁掉一半） */
 .col-resize-grip {
     position: absolute;
-    right: -5px;
+    right: 0;
     top: 0;
     bottom: 0;
-    width: 10px;
+    width: 8px;
     cursor: col-resize;
     z-index: var(--z-local-raised);
 }
@@ -1256,10 +1276,10 @@
 .col-resize-grip:active {
     background: linear-gradient(
         to right,
-        transparent 4px,
-        var(--brand-accent) 4px,
-        var(--brand-accent) 6px,
-        transparent 6px
+        transparent 5px,
+        var(--brand-accent) 5px,
+        var(--brand-accent) 7px,
+        transparent 7px
     );
 }
 
@@ -1275,7 +1295,7 @@
     left: 8px;
     width: 12px;
     height: 12px;
-    color: #7a857c;
+    color: var(--text-muted);
     pointer-events: none;
 }
 .pro-search-input {
@@ -1287,13 +1307,13 @@
     padding: 0 24px 0 27px;
     border: 1px solid var(--at-line-strong);
     border-radius: 5px;
-    background: #fff;
+    background: var(--bg-primary);
     box-shadow: none;
     font-family: inherit;
 }
 .pro-search-input:focus {
     border-color: var(--brand-accent);
-    background: #fff;
+    background: var(--bg-primary);
     box-shadow: 0 0 0 3px rgba(var(--at-accent-rgb), 0.15);
 }
 .pro-search-clear {
@@ -1305,9 +1325,7 @@
     border-radius: 50%;
     background: transparent;
     cursor: pointer;
-    color: #7a857c;
-    font-size: 14px;
-    line-height: 1;
+    color: var(--text-muted);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1333,15 +1351,21 @@
     flex-shrink: 0;
 }
 
-/* OID 固定列：常驻左侧的固态锚点栏 */
+/* OID 固定列：常驻左侧的固态锚点栏，跟随斑马纹/悬停/选中背景 */
 .id-col {
     position: sticky;
     left: 0;
     z-index: var(--z-local-raised);
-    background: #f7f9f8; /* 常驻固态底色，横向滚动时保持视觉锚定 */
-    color: #5a655e;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
     border-right: 1px solid var(--at-line-strong);
     font-variant-numeric: tabular-nums;
+}
+.pro-tr.row-even .id-col {
+    background: var(--at-zebra);
+}
+.pro-tr:hover .id-col {
+    background: var(--at-hover);
 }
 .cell.header.id-col {
     position: sticky;
@@ -1357,11 +1381,12 @@
         color 0.1s ease;
 }
 .pro-tr .cell.id-col:hover {
-    background: rgba(var(--at-accent-rgb), 0.12);
+    background: var(--at-hover-strong);
     color: var(--brand-primary-dark);
 }
-.pro-tr.selected .id-col {
-    background: var(--state-danger-bg);
+.pro-tr.selected .id-col,
+.pro-tr.selected:hover .id-col {
+    background: var(--at-selected);
     color: var(--danger-dark);
     box-shadow: inset 3px 0 0 var(--danger); /* 选中行左缘红条 */
 }
@@ -1382,7 +1407,7 @@
     gap: 8px;
     padding: 0 12px;
     font-size: 11px;
-    color: #5b6660;
+    color: var(--text-secondary);
 }
 /* 长文案单行截断，空间不足时省略而不是撑破信息条 */
 .footer-text {
@@ -1405,13 +1430,32 @@
     flex-shrink: 0;
 }
 
-/* 行内操作按钮（定位 / 删除）：幽灵圆角态 */
+/* 行内操作按钮（定位 / 删除）：固定右侧，横向滚动始终可见 */
 .cell.actions-col {
+    position: sticky;
+    right: 0;
+    z-index: var(--z-local-raised);
+    background: var(--bg-primary);
     justify-content: center;
     gap: 2px;
-    border-right: none; /* 末列免竖线更透气 */
+    border-right: none;
+    border-left: 1px solid var(--at-line-strong);
+}
+.pro-tr.row-even .cell.actions-col {
+    background: var(--at-zebra);
+}
+.pro-tr:hover .cell.actions-col {
+    background: var(--at-hover);
+}
+.pro-tr.selected .cell.actions-col,
+.pro-tr.selected:hover .cell.actions-col {
+    background: var(--at-selected);
 }
 .cell.header.actions-col {
+    position: sticky;
+    right: 0;
+    z-index: var(--z-local-header);
+    background: var(--at-head-bg);
     justify-content: center;
     font-weight: 600;
 }
@@ -1424,7 +1468,7 @@
     border: none;
     border-radius: 5px;
     background: transparent;
-    color: var(--text-secondary, #6b7570);
+    color: var(--text-secondary);
     cursor: pointer;
     padding: 0;
     line-height: 1;
@@ -1433,16 +1477,16 @@
         color 0.12s ease;
 }
 .row-act svg {
-    width: 13px;
-    height: 13px;
-    fill: currentColor;
+    width: 14px;
+    height: 14px;
+    color: currentColor;
 }
 .row-act:hover {
     background: rgba(var(--at-accent-rgb), 0.14);
     color: var(--brand-primary-dark, var(--brand-accent));
 }
 .row-act.danger:hover {
-    background: rgba(214, 69, 65, 0.12);
+    background: rgba(var(--danger-rgb), 0.12);
     color: var(--danger);
 }
 
@@ -1451,12 +1495,13 @@
     width: 100%;
     height: 24px;
     padding: 0 6px;
+    color: var(--text-primary);
     border: 1px solid var(--brand-accent);
     border-radius: 4px;
     font-size: 12px;
     font-family: inherit;
     outline: none;
-    background: #fff;
+    background: var(--bg-primary);
     box-shadow: 0 0 0 3px rgba(var(--at-accent-rgb), 0.15);
 }
 
@@ -1675,6 +1720,23 @@
 }
 
 @media (pointer: coarse) {
+    .pro-toolbar-btn {
+        min-height: 40px;
+        min-width: 40px;
+        justify-content: center;
+    }
+    .win-btn {
+        min-width: 44px;
+        min-height: 40px;
+    }
+    .row-act {
+        min-width: 40px;
+        min-height: 40px;
+    }
+    .pro-search-clear {
+        min-width: 28px;
+        min-height: 28px;
+    }
     .pro-select :deep(.themed-select-trigger) {
         height: auto;
         min-height: 40px;

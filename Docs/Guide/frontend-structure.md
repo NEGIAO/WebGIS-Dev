@@ -116,6 +116,7 @@ frontend/src/
 │   │   ├── composables/
 │   │   │   ├── resourceBudget.ts  # Tileset/terrain 命名资源 profile；Cesium 1.146 cache 字节参数归一
 │   │   │   ├── camera/
+│   │   │   │   ├── blenderFrameCamera.ts  # Blender 风格（Numpad .）相机取景：紧凑包围球 + FOV/宽高比反推距离 + 保留 heading 智能俯仰（V3.7.42）
 │   │   │   │   ├── useCesiumAttrViewExtentSync.ts  # 相机视域→属性表视图筛选范围（B4）
 │   │   │   │   ├── useCesiumCameraEnhanced.ts  # 相机增强
 │   │   │   │   └── useCesiumSceneActions.ts  # 场景动作
@@ -643,6 +644,7 @@ frontend/src/
 │   │   │   ├── gisUploadPayload.ts  # GIS 载荷构建函数 SSOT（createUploadPayloadsFromFiles/Folder/Entries）
 │   │   │   ├── importIntake.ts  # 外部导入公共入口：活动场景路由与延迟获取纳入同一任务
 │   │   │   ├── jsonReader.ts  # 大 JSON 在临时 Worker 内读取/解析，取消即终止、已解析对象保持身份
+│   │   │   ├── largeFileConfirm.ts  # 大体积数据导入前遮罩确认工具（≥50 MB 警告 / ≥200 MB 高危，交由用户决策）
 │   │   │   ├── progressFormat.ts  # 导入任务与统一 loading 遮罩共用的进度/字节格式化纯函数
 │   │   │   ├── useImportActivity.ts  # 全局居中 HUD/TOC 活动投影、阶段真实进度、活跃优先与取消
 │   │   │   ├── pipeline/  # 双引擎导入生命周期协议，不持有 SDK 对象或第二份图层元数据
@@ -676,10 +678,11 @@ frontend/src/
 │   │   │   ├── crs/
 │   │   │   │   ├── coordTransform.ts  # 坐标转换（GCJ-02/WGS84）
 │   │   │   │   ├── crsAware.ts  # CRS 感知层
+│   │   │   │   ├── crsConfirm.ts  # 非原生坐标系（非 4326/3857）导入前遮罩确认工具（解析摘要 + waitForInput overlay 暂停）
 │   │   │   │   ├── crs-engine.ts  # CRS 引擎（override > .prj > KML > 预探测 > 默认 4326；输出 confidence/ambiguous/hint）
-│   │   │   │   ├── crsPresets.ts  # CGCS2000 高斯-克吕格带号 ↔ EPSG 映射（3/6 度带 × 带号前缀）与 proj4 定义生成；零依赖，中央经线 ↔ EPSG 互算
+│   │   │   │   ├── crsPresets.ts  # 中国常用高斯-克吕格（CGCS2000/西安80/北京54）带号 ↔ EPSG 映射与 proj4 定义生成；零依赖
 │   │   │   │   ├── sourceSnapshot.ts  # 导入前的源几何快照注册表（非响应式、有上限）：支撑「导入后重设源坐标系」；重投影一经执行原始数值即丢失，故必须在变换前留存
-│   │   │   │   └── crsUtils.ts  # CRS 检测与注册（GeoJSON/KML 探测、量级推断、任意 EPSG 动态注册）
+│   │   │   │   └── crsUtils.ts  # CRS 检测与注册（GeoJSON/KML/SRID 探测、量级推断、本地/后端 pyproj 动态注册）
 │   │   │   ├── parsers/
 │   │   │   │   ├── amapAoiParser.ts  # 高德 AOI 解析
 │   │   │   │   ├── amapBuildingFetcher.ts  # 高德建筑白模矢量抓取（管理端 amap_key，输出 WGS-84 GeoJSON，默认直连）
@@ -864,6 +867,8 @@ frontend/src/
 │   │   │   ├── confirm.ts  # 统一确认服务（Promise API + 模块级单例；替代 window.confirm 与各处自绘弹窗）
 │   │   │   ├── UiDialog.ts  # 对话框原语逻辑层（焦点陷阱 / 滚动锁 / Esc / 焦点归还；open 驱动三个 ui hook）
 │   │   │   ├── UiDialog.vue  # 对话框原语视图（Teleport + aria-modal + 三档尺寸 + header/footer 插槽）
+│   │   │   ├── AccordionCard.ts  # 通用手风琴卡片原语逻辑层（折叠态/受控展开，TOC 样式页、上传区、地图下载共用，V3.7.42）
+│   │   │   ├── AccordionCard.vue  # 通用手风琴卡片原语视图
 │   │   │   ├── UiConfirmHost.ts  # 确认框宿主逻辑（渲染 confirmState，默认焦点落「取消」）
 │   │   │   ├── UiConfirmHost.vue  # 确认框宿主视图（App.vue 全局挂载一次）
 │   │   │   ├── selectOptions.ts  # 下拉选项过滤、禁用项跳过与多选切换纯函数

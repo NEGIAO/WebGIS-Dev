@@ -136,8 +136,6 @@ textarea {
     max-height: 132px;
     box-sizing: border-box;
     color: var(--text-primary);
-    scrollbar-width: thin;
-    scrollbar-color: rgba(0, 0, 0, 0.14) transparent;
 }
 
 textarea::-webkit-scrollbar {

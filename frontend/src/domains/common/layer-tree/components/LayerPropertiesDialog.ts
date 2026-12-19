@@ -36,8 +36,10 @@ import {
 } from '@lucide/vue';
 import {
 	BASIC_CRS_PRESETS,
+	listBeijing1954Presets,
 	listCgcs2000Presets,
 	listUtmPresets,
+	listXian1980Presets,
 } from '@common/data-import/crs/crsPresets';
 import { getSourceSnapshot, hasSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import UiDialog from '@common/ui/UiDialog.vue';
@@ -101,6 +103,10 @@ export class Instance {
 	public EyeOff = EyeOff;
 	public BASIC_CRS_PRESETS = BASIC_CRS_PRESETS;
 	public cgcsPresets = listCgcs2000Presets(3);
+	public cgcsZonePresets = listCgcs2000Presets(3, true);
+	public cgcsSixPresets = listCgcs2000Presets(6);
+	public xian80Presets = listXian1980Presets(3);
+	public beijing54Presets = listBeijing1954Presets(3);
 	public utmPresets = listUtmPresets({ zoneFrom: 43, zoneTo: 53 });
 
 	public crsDraft = ref('');

@@ -4,14 +4,21 @@
  *           源坐标系预设与自定义 EPSG、导入进度展示以及服务端共享资源目录扫描/加载。
  */
 import { computed, defineComponent, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
-import { AlertTriangle, FolderOpen, Info, Loader2, Share2, Upload } from '@lucide/vue';
+import { AlertTriangle, FolderOpen, Info, Loader2, RefreshCw, Share2, Upload } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { useGisLoader } from '@common/data-import/useGisLoader';
 import { useImportActivity } from '@common/data-import/useImportActivity';
 import { useGisDropZone } from '@common/data-import/useGisDropZone';
-import { BASIC_CRS_PRESETS, listCgcs2000Presets, listUtmPresets } from '@common/data-import/crs/crsPresets';
+import {
+    BASIC_CRS_PRESETS,
+    listBeijing1954Presets,
+    listCgcs2000Presets,
+    listUtmPresets,
+    listXian1980Presets,
+} from '@common/data-import/crs/crsPresets';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import AccordionCard from '@common/ui/AccordionCard.vue';
 import SharedResourceTreeItem from '@common/layer-tree/components/SharedResourceTreeItem.vue';
 import { useFileUpload, MAX_FILE_SIZE_MB } from '../composables/useFileUpload';
 import { useSharedResources } from '../composables/useSharedResources';
@@ -27,10 +34,12 @@ export type TOCUploadAndSharedSectionProps = ExtractPropTypes<typeof propDefine>
 export default defineComponent({
 	name: 'TOCUploadAndSharedSection',
 	components: {
+		AccordionCard,
 		AlertTriangle,
 		FolderOpen,
 		Info,
 		Loader2,
+		RefreshCw,
 		Share2,
 		SharedResourceTreeItem,
 		ThemedSelect,
@@ -57,9 +66,47 @@ export class Instance {
 	public importCrsCustom = ref('');
 	public basicCrsPresets = BASIC_CRS_PRESETS;
 	public cgcs2000CrsPresets = listCgcs2000Presets(3);
+	public cgcs2000ZoneCrsPresets = listCgcs2000Presets(3, true);
+	public cgcs2000SixCrsPresets = listCgcs2000Presets(6);
+	public xian80CrsPresets = listXian1980Presets(3);
+	public beijing54CrsPresets = listBeijing1954Presets(3);
 	public utmCrsPresets = listUtmPresets({ zoneFrom: 43, zoneTo: 53 });
 
 	public importCrsOverride = computed(() => String(this.importCrsCustom.value || '').trim() || this.importCrsPreset.value);
+
+	/** 图层页签下「上传图层」与「共享资源」默认折叠，仅保留「图层目录」始终展开 */
+	public isUploadOpen = ref(false);
+	public isSharedOpen = ref(false);
+	public sharedRootCount = computed(() =>
+		Array.isArray(this.sharedLoader.resourceTree.value) ? this.sharedLoader.resourceTree.value.length : 0
+	);
+
+	public toggleUploadOpen = (): void => {
+		this.isUploadOpen.value = !this.isUploadOpen.value;
+	};
+
+	public toggleSharedOpen = (): void => {
+		this.onSharedOpenChange(!this.isSharedOpen.value);
+	};
+
+	/** 展开共享资源时若尚未扫描则自动触发加载，省去二次「加载资源」点击 */
+	public onSharedOpenChange = (open: boolean): void => {
+		this.isSharedOpen.value = open;
+		if (
+			open &&
+			!this.lastScanAttempted.value &&
+			!this.sharedLoader.isScanning.value &&
+			!this.sharedLoader.hasResources.value
+		) {
+			void this.scanSharedResources();
+		}
+	};
+
+	/** 拖文件到折叠态上传卡片上时自动展开投放区，确保拖拽零阻断 */
+	public handleCollapsedDragEnter = (event: DragEvent): void => {
+		this.isUploadOpen.value = true;
+		this.handleUploadDragEnter(event);
+	};
 
 	// ── 文件上传能力（显式赋值，零 Object.assign） ──
 	public uploadProgressView: ReturnType<typeof useFileUpload>['uploadProgressView'];

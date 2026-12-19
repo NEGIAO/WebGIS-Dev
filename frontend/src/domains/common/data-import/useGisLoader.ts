@@ -21,7 +21,14 @@ import {
     is3DModelExtension,
     isTilesetJsonName,
 } from './threeDOnlyData';
-import { detectGeoJSONProjectionDetailed } from '@common/data-import/crs/crsUtils';
+import {
+    detectGeoJSONProjectionDetailed,
+    detectSridHeader,
+    ensureProjectionAvailable,
+} from '@common/data-import/crs/crsUtils';
+import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
+import { confirmLargeFileImport, measureImportPayloadSize } from '@common/data-import/largeFileConfirm';
+import type { ImportContext } from './pipeline/types';
 import {
     createUploadPayloadFromEntries,
     createUploadPayloadFromFolder,
@@ -106,11 +113,20 @@ function summarizePackets(packets: any[], errors: any[]): PacketSummary {
  * 说明：GeoJSON 在此处完成「探测 → 重投影到 WGS84」——3D 管线只认 4326；
  *       2D 管线另有 dataProjection 机制，互不影响。
  */
+type GisLoaderContext = {
+    signal?: AbortSignal;
+    onProgress?: (progress: ImportProgressUpdate) => void;
+    message?: Partial<ImportMessageCollector>;
+    itemId?: string;
+    waitForInput?: ImportContext['waitForInput'];
+    yieldToMain?: ImportContext['yieldToMain'];
+};
+
 async function buildSingleUploadPayload(
     resource: FlattenedResource,
     overrideCrs = '',
     warningSink?: string[],
-    context: { signal?: AbortSignal; onProgress?: (progress: ImportProgressUpdate) => void } = {},
+    context: GisLoaderContext = {},
 ): Promise<{ content: unknown; type: string; name: string } | null> {
     const ext = String(resource.ext || '').toLowerCase();
 
@@ -157,21 +173,51 @@ async function buildSingleUploadPayload(
                 `${resource.path}: ${projection.hint || `按量级推断为 ${projection.sourceCrs}`}，如位置不符请手动指定。`,
             );
         }
+        if (projection.datumWarning && projection.needsTransform) {
+            warningSink?.push(`${resource.path}: ${projection.datumWarning}`);
+        }
 
         let projected = raw;
         if (projection.needsTransform) {
+            await confirmNonNativeCrs(
+                context.waitForInput
+                    ? {
+                          itemId: context.itemId || resource.path,
+                          waitForInput: context.waitForInput,
+                          yieldToMain: context.yieldToMain || yieldSlice,
+                      }
+                    : undefined,
+                {
+                    code: overrideCrs || projection.sourceCrs,
+                    datasetName: resource.path,
+                    confidence: projection.confidence,
+                    datumWarning: projection.datumWarning,
+                    skipIfOverride: !!overrideCrs,
+                    featureCount: Array.isArray(raw?.features) ? raw.features.length : undefined,
+                    fileSizeBytes: resource.content instanceof ArrayBuffer ? resource.content.byteLength : undefined,
+                },
+            );
+            // 先异步注册定义（本地公式表未命中时自动查后端 pyproj），再执行重投影
+            const resolvedSource = await ensureProjectionAvailable(overrideCrs || projection.sourceCrs);
+            if (!resolvedSource) {
+                throw new Error(`${resource.path}: 无法解析源坐标系 ${overrideCrs || projection.sourceCrs}`);
+            }
             // Reproject bounded feature batches instead of cloning the full collection a second time.
             if (raw?.type === 'FeatureCollection' && Array.isArray(raw.features) && raw.features.length > 256) {
                 const features: any[] = [];
                 for (let offset = 0; offset < raw.features.length; offset += 256) {
                     await yieldSlice();
                     context.signal?.throwIfAborted();
-                    const part = reprojectGeoJSON({ ...raw, features: raw.features.slice(offset, offset + 256) }, projection.sourceCrs, projection.targetCrs);
+                    const part = reprojectGeoJSON({ ...raw, features: raw.features.slice(offset, offset + 256) }, resolvedSource, projection.targetCrs);
                     for (const feature of part.features) features.push(feature);
                     context.onProgress?.({ stage: 'parsing', loaded: Math.min(offset + 256, raw.features.length), total: raw.features.length, unit: 'features', message: '正在转换源坐标系…' });
                 }
                 projected = { ...raw, features };
-            } else projected = reprojectGeoJSON(raw, projection.sourceCrs, projection.targetCrs);
+            } else projected = reprojectGeoJSON(raw, resolvedSource, projection.targetCrs);
+            if (projected && typeof projected === 'object' && 'crs' in projected) {
+                const { crs: _droppedCrs, ...rest } = projected;
+                projected = rest;
+            }
         }
         return {
             content: projected,
@@ -193,8 +239,56 @@ async function buildSingleUploadPayload(
         if (!geojson.features.length) {
             throw new Error(`${resource.path}: 未识别到坐标数据（CSV 需含 lng/lat 列，TXT 需为 WKT）`);
         }
+        const headerCrs = detectSridHeader(text);
+        const detected = detectGeoJSONProjectionDetailed(geojson);
+        const projection = resolveDatasetProjection({
+            overrideCrs,
+            sourceCrs: headerCrs || detected.code || '',
+            sourceConfidence: headerCrs
+                ? 'declared'
+                : detected.confidence === 'ambiguous'
+                  ? 'ambiguous'
+                  : detected.confidence === 'none'
+                    ? 'none'
+                    : 'inferred',
+            sourceHint: detected.hint,
+            targetCrs: 'EPSG:4326',
+        });
+        let output: any = geojson;
+        if (projection.ambiguous) {
+            warningSink?.push(`${resource.path}: ${projection.hint}；可在导入区「源坐标系」指定带号或 EPSG。`);
+        }
+        if (projection.datumWarning && projection.needsTransform) {
+            warningSink?.push(`${resource.path}: ${projection.datumWarning}`);
+        }
+        if (projection.needsTransform) {
+            await confirmNonNativeCrs(
+                context.waitForInput
+                    ? {
+                          itemId: context.itemId || resource.path,
+                          waitForInput: context.waitForInput,
+                          yieldToMain: context.yieldToMain || yieldSlice,
+                      }
+                    : undefined,
+                {
+                    code: overrideCrs || projection.sourceCrs,
+                    datasetName: resource.path,
+                    confidence: projection.confidence,
+                    sourceLabel: headerCrs ? 'SRID / 文件头声明' : undefined,
+                    datumWarning: projection.datumWarning,
+                    skipIfOverride: !!overrideCrs,
+                    featureCount: geojson.features.length,
+                    fileSizeBytes: resource.content instanceof ArrayBuffer ? resource.content.byteLength : undefined,
+                },
+            );
+            const resolvedSource = await ensureProjectionAvailable(overrideCrs || projection.sourceCrs);
+            if (!resolvedSource) {
+                throw new Error(`${resource.path}: 无法解析源坐标系 ${overrideCrs || projection.sourceCrs}`);
+            }
+            output = reprojectGeoJSON(geojson, resolvedSource, 'EPSG:4326');
+        }
         return {
-            content: geojson,
+            content: output,
             type: 'geojson',
             name: resource.path,
         };
@@ -267,7 +361,7 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
         return ownedUrls;
     }
 
-    async function dispatch(input: GisDispatchInput = {}, context: { message?: Partial<ImportMessageCollector>; signal?: AbortSignal; onProgress?: (progress: ImportProgressUpdate) => void } = {}): Promise<any> {
+    async function dispatch(input: GisDispatchInput = {}, context: GisLoaderContext = {}): Promise<any> {
         if (isLoading.value) throw Object.assign(new Error('上一次解析尚未完成，请稍候再试'), { code: 'IMPORT_BUSY' });
         isLoading.value = true;
         lastError.value = null;
@@ -288,6 +382,20 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
             });
             const flattened = await flattenUploadInput(input, { signal: context.signal, onError: recordPreparationError, onProgress: context.onProgress });
             context.signal?.throwIfAborted();
+            // FileSystemEntry 拖拽目录在前置阶段无法同步读取字节数：解平后补一次大体积遮罩确认
+            if (context.waitForInput && measureImportPayloadSize(input).totalBytes === 0 && flattened.length) {
+                await confirmLargeFileImport(
+                    {
+                        itemId: context.itemId || input.name || 'upload',
+                        waitForInput: context.waitForInput,
+                        yieldToMain: context.yieldToMain || yieldSlice,
+                    },
+                    {
+                        name: input.name || '文件夹导入',
+                        resources: flattened.map((item) => ({ path: item.path, content: item.content })),
+                    },
+                );
+            }
             // 顶层 .glb/.gltf 也纳入处理以给出「请切换三维视图」提示；包内嵌套模型仍静默跳过。
             // 同批含 tileset.json 时由 tileset 提示统一代表整个三维数据包，避免重复报错。
             const hasTilesetResource = flattened.some((item) => isTilesetJsonName(item.path));
