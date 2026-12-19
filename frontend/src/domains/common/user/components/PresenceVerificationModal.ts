@@ -1,11 +1,10 @@
 /**
- * 疑似僵尸标签页真人验证模态（V3.7.39）
+ * 疑似僵尸标签页真人验证模态（V3.7.39，2026-12-19 升级前后端协同与可关闭确认）
  *
- * 后端在检测到标签页长时间无业务 API 活动后下发挑战（SSE presence_verify
- * 或 presence/ping 响应）。本组件以不可点击遮罩关闭的模态展示倒计时，
- * 用户点击按钮后唤起 Turnstile（action=presence_verify）并提交结果。
- * 超时未响应时后端会撤销会话令牌，前端既有 401 SESSION_EXPIRED 流程
- * 自动清会话并跳转登录页。
+ * 当「前后端同时判定空闲」或「前端主动判定空闲（高优先级）」时弹出倒计时模态。
+ * 用户可点击主按钮完成 Turnstile（action=presence_verify），也可直接点击右上角
+ * 关闭按钮或「我仍在操作」按钮确认恢复为真人（即使 Turnstile 正卡在验证中）。
+ * 超时未响应时后端撤销会话令牌，前端既有 401 SESSION_EXPIRED 流程自动退出登录。
  */
 import { computed, defineComponent, onBeforeUnmount, ref, watch } from 'vue';
 import UiDialog from '@common/ui/UiDialog.vue';
@@ -25,6 +24,7 @@ export default defineComponent({
         const {
             presenceVerification,
             submitPresenceVerification,
+            dismissPresenceVerification,
             clearPresenceVerification,
         } = useRealtimeStats();
 
@@ -34,6 +34,7 @@ export default defineComponent({
         const error = ref('');
         const success = ref(false);
         const expired = ref(false);
+        let attemptSeq = 0;
         let tickTimer: ReturnType<typeof setInterval> | null = null;
         let expireHideTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -79,6 +80,7 @@ export default defineComponent({
         watch(
             () => challenge.value?.challengeId || '',
             (challengeId) => {
+                attemptSeq += 1;
                 stopTimers();
                 resetState();
                 if (!challengeId) return;
@@ -106,16 +108,19 @@ export default defineComponent({
                 error.value = t('auth.presenceVerifyMissing');
                 return;
             }
+            const seq = ++attemptSeq;
             submitting.value = true;
             error.value = '';
             try {
                 const token = await widget.requestToken('presence_verify');
+                if (seq !== attemptSeq) return;
                 now.value = Date.now();
                 if (expired.value || remainingSeconds.value <= 0) {
                     markExpired();
                     return;
                 }
                 const ok = await submitPresenceVerification(current.challengeId, token);
+                if (seq !== attemptSeq) return;
                 if (!ok) {
                     error.value = t('auth.presenceVerifyFailed');
                     return;
@@ -126,16 +131,34 @@ export default defineComponent({
                     clearPresenceVerification(current.challengeId);
                 }, 700);
             } catch (e: any) {
+                if (seq !== attemptSeq) return;
                 const message = String(e?.message || '').trim();
                 error.value = message || t('auth.presenceVerifyFailed');
                 now.value = Date.now();
                 if (remainingSeconds.value <= 0) markExpired();
             } finally {
-                submitting.value = false;
+                if (seq === attemptSeq) {
+                    submitting.value = false;
+                }
             }
         };
 
+        /** 关闭弹窗或点击「我仍在操作」：立即中断 Turnstile 等待并通知后端恢复在线。 */
+        const handleDismiss = () => {
+            const current = challenge.value;
+            attemptSeq += 1;
+            stopTimers();
+            submitting.value = false;
+            error.value = '';
+            if (!current || expired.value) {
+                clearPresenceVerification(current?.challengeId);
+                return;
+            }
+            void dismissPresenceVerification(current.challengeId);
+        };
+
         onBeforeUnmount(() => {
+            attemptSeq += 1;
             stopTimers();
         });
 
@@ -149,6 +172,7 @@ export default defineComponent({
             error,
             success,
             handleVerify,
+            handleDismiss,
         };
     },
 });

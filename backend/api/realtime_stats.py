@@ -188,7 +188,10 @@ class OnlineUserTracker:
         # 每标签页最近一次「非心跳 API 活动」：用于僵尸用户判定
         # (presence_id, client_id) → {last_api, session_sig, device_presence_id, role}
         self._api_activity: Dict[Tuple[str, str], Dict[str, Any]] = {}
-        # 进行中的真人验证挑战：challenge_id → {presence_id, client_id, session_sig, ...}
+        # 每标签页最近一次前端真实交互（点击/按键/滚轮/URL 变化）：与 API 活跃协同判定
+        # (presence_id, client_id) → {last_active, reason, idle_seconds}
+        self._client_activity: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        # 进行中的真人验证挑战：challenge_id → {presence_id, client_id, session_sig, source, ...}
         self._challenges: Dict[str, Dict[str, Any]] = {}
         # (presence_id, client_id) → challenge_id
         self._client_challenges: Dict[Tuple[str, str], str] = {}
@@ -709,17 +712,79 @@ class OnlineUserTracker:
             ),
             "role": str(role or existing.get("role") or ""),
         }
-        # 新的业务活动说明用户回来了：解除僵尸抑制，并取消尚未完成的真人验证挑战
-        # （用户已通过正常业务 API 证明在线，不应再被旧挑战倒计时误判为僵尸）。
+        # 新的业务活动说明后端有真实请求：解除僵尸抑制，并仅取消 backend_idle 挑战；
+        # 若挑战是由前端空闲主动触发（frontend_idle），后台业务 API 不得误取消。
         self._zombie_clients.pop(key, None)
-        challenge_id = self._client_challenges.pop(key, None)
+        challenge_id = self._client_challenges.get(key)
         if challenge_id:
-            self._challenges.pop(challenge_id, None)
+            ch = self._challenges.get(challenge_id)
+            if ch is None or str(ch.get("source") or "backend_idle") != "frontend_idle":
+                self._client_challenges.pop(key, None)
+                self._challenges.pop(challenge_id, None)
+
+    def _record_client_activity_locked(
+        self,
+        user_id: str,
+        client_id: str,
+        *,
+        idle_seconds: float = 0.0,
+        reason: str = "",
+        has_activity: bool = False,
+        now: float,
+    ) -> None:
+        """记录前端真实交互活跃度（点击/按键/滚轮/URL 更新等；须持锁调用）。"""
+        if not user_id or not client_id:
+            return
+        key = (user_id, client_id)
+        bounded_idle = min(max(0.0, float(idle_seconds)), 86400.0)
+        reported_at = max(0.0, now - bounded_idle)
+        existing = self._client_activity.get(key) or {}
+        prev_active = float(existing.get("last_active") or 0.0)
+        last_active = max(prev_active, reported_at)
+        self._client_activity[key] = {
+            "last_active": last_active,
+            "reason": str(reason or existing.get("reason") or "")[:32],
+            "idle_seconds": round(bounded_idle, 1),
+        }
+        if has_activity:
+            self._zombie_clients.pop(key, None)
+            challenge_id = self._client_challenges.get(key)
+            if challenge_id:
+                ch = self._challenges.get(challenge_id)
+                if ch is None or str(ch.get("source") or "backend_idle") != "frontend_idle":
+                    self._client_challenges.pop(key, None)
+                    self._challenges.pop(challenge_id, None)
+
+    def record_client_activity(
+        self,
+        user_id: str,
+        client_id: str,
+        *,
+        idle_seconds: float = 0.0,
+        reason: str = "",
+        has_activity: bool = False,
+        now: Optional[float] = None,
+    ) -> None:
+        """记录前端上报的用户交互活跃时间戳（协同判定，防止 WebGIS 浏览被误判僵尸）。"""
+        resolved_client_id = normalize_client_id(client_id)
+        if not user_id or not resolved_client_id:
+            return
+        current = _time.monotonic() if now is None else now
+        with self._lock:
+            self._record_client_activity_locked(
+                user_id,
+                resolved_client_id,
+                idle_seconds=idle_seconds,
+                reason=reason,
+                has_activity=has_activity,
+                now=current,
+            )
 
     def _forget_client_state_locked(self, pid: str, client_id: str) -> None:
         """清理单个标签页的活跃/僵尸/挑战状态（须持锁调用）。"""
         key = (pid, client_id)
         self._api_activity.pop(key, None)
+        self._client_activity.pop(key, None)
         self._zombie_clients.pop(key, None)
         challenge_id = self._client_challenges.pop(key, None)
         if challenge_id:
@@ -729,6 +794,8 @@ class OnlineUserTracker:
         """按 client_id 跨身份清理标签页状态（须持锁调用）。"""
         for key in [k for k in self._api_activity if k[1] == client_id]:
             self._api_activity.pop(key, None)
+        for key in [k for k in self._client_activity if k[1] == client_id]:
+            self._client_activity.pop(key, None)
         for key in [k for k in self._zombie_clients if k[1] == client_id]:
             self._zombie_clients.pop(key, None)
         for key, challenge_id in list(self._client_challenges.items()):
@@ -740,6 +807,8 @@ class OnlineUserTracker:
         """按 presence_id 清理全部标签页状态（须持锁调用）。"""
         for key in [k for k in self._api_activity if k[0] == pid]:
             self._api_activity.pop(key, None)
+        for key in [k for k in self._client_activity if k[0] == pid]:
+            self._client_activity.pop(key, None)
         for key in [k for k in self._zombie_clients if k[0] == pid]:
             self._zombie_clients.pop(key, None)
         for key, challenge_id in list(self._client_challenges.items()):
@@ -756,6 +825,7 @@ class OnlineUserTracker:
                 continue
             if str(rec.get("session_sig") or "") == session_sig:
                 self._api_activity.pop(key, None)
+                self._client_activity.pop(key, None)
         for key, challenge_id in list(self._client_challenges.items()):
             if user_id and key[0] != user_id:
                 continue
@@ -800,9 +870,11 @@ class OnlineUserTracker:
                     if key in self._zombie_clients or key in self._client_challenges:
                         continue
                     api = self._api_activity.get(key) or {}
+                    client_act = self._client_activity.get(key) or {}
                     last_api = float(api.get("last_api") or 0.0)
+                    last_client = float(client_act.get("last_active") or 0.0)
                     created_at = float(meta.get("created_at") or meta.get("ts") or now)
-                    baseline = max(last_api, created_at)
+                    baseline = max(last_api, last_client, created_at)
                     if now - baseline < idle_seconds:
                         continue
                     challenge_id = f"pv_{secrets.token_hex(12)}"
@@ -819,6 +891,7 @@ class OnlineUserTracker:
                             or ""
                         ),
                         "role": str(api.get("role") or self._roles.get(pid) or ""),
+                        "source": "backend_idle",
                         "created_at": now,
                         "delivered_at": None,
                         "deadline": None,
@@ -828,6 +901,74 @@ class OnlineUserTracker:
                     self._client_challenges[key] = challenge_id
                     created.append(dict(rec))
         return created
+
+    def create_client_idle_challenge(
+        self,
+        user_id: str,
+        client_id: str,
+        now: float,
+        timeout_seconds: float,
+        *,
+        session_sig: str = "",
+        device_presence_id: str = "",
+        role: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """前端空闲主动触发挑战（高优先级：不受后台业务 API 活跃阻断）。
+
+        已存在待办挑战时升级来源为 frontend_idle 并直接返回（幂等）；
+        已判定僵尸的标签页返回 None。
+        """
+        resolved_client_id = normalize_client_id(client_id)
+        if not user_id or not resolved_client_id or not _is_countable_presence(user_id):
+            return None
+        key = (user_id, resolved_client_id)
+        with self._lock:
+            if key in self._zombie_clients:
+                return None
+            existing_id = self._client_challenges.get(key)
+            if existing_id and existing_id in self._challenges:
+                ch = self._challenges[existing_id]
+                ch["source"] = "frontend_idle"
+                if ch.get("delivered_at") is None:
+                    ch["delivered_at"] = now
+                    ch["deadline"] = now + float(timeout_seconds)
+                deadline = ch.get("deadline")
+                remaining = int(max(0.0, float(deadline) - now)) if deadline is not None else int(timeout_seconds)
+                return {
+                    "challenge_id": ch["challenge_id"],
+                    "expires_in": remaining,
+                    "source": "frontend_idle",
+                }
+            meta = (self._beat_clients.get(user_id) or {}).get(resolved_client_id) or {}
+            api = self._api_activity.get(key) or {}
+            challenge_id = f"pv_{secrets.token_hex(12)}"
+            rec = {
+                "challenge_id": challenge_id,
+                "presence_id": user_id,
+                "client_id": resolved_client_id,
+                "session_sig": str(
+                    session_sig or meta.get("session_sig") or api.get("session_sig") or ""
+                ),
+                "device_presence_id": str(
+                    device_presence_id
+                    or meta.get("device_presence_id")
+                    or api.get("device_presence_id")
+                    or ""
+                ),
+                "role": str(role or api.get("role") or self._roles.get(user_id) or ""),
+                "source": "frontend_idle",
+                "created_at": now,
+                "delivered_at": now,
+                "deadline": now + float(timeout_seconds),
+                "idle_baseline": now,
+            }
+            self._challenges[challenge_id] = rec
+            self._client_challenges[key] = challenge_id
+            return {
+                "challenge_id": challenge_id,
+                "expires_in": int(timeout_seconds),
+                "source": "frontend_idle",
+            }
 
     def mark_challenge_delivered(
         self, challenge_id: str, now: float, timeout_seconds: float
@@ -866,6 +1007,7 @@ class OnlineUserTracker:
             return {
                 "challenge_id": ch["challenge_id"],
                 "expires_in": remaining,
+                "source": str(ch.get("source") or "backend_idle"),
             }
 
     def expire_challenges(self, now: float) -> List[Dict[str, Any]]:
@@ -949,6 +1091,14 @@ class OnlineUserTracker:
             if ch is not None:
                 ch["verifying"] = False
 
+    def get_challenge_source(self, challenge_id: str) -> str:
+        """返回挑战来源（backend_idle | frontend_idle）；不存在返回空串。"""
+        with self._lock:
+            ch = self._challenges.get(challenge_id)
+            if ch is None:
+                return ""
+            return str(ch.get("source") or "backend_idle")
+
     def complete_challenge(
         self,
         challenge_id: str,
@@ -956,8 +1106,9 @@ class OnlineUserTracker:
         client_id: str,
         now: Optional[float] = None,
         submitted_at: Optional[float] = None,
+        source: str = "turnstile",
     ) -> bool:
-        """验证成功：清除挑战、重置 API 活跃时间并解除僵尸抑制。
+        """验证成功：清除挑战、重置 API/前端活跃时间并解除僵尸抑制。
 
         submitted_at 为客户端提交验证的时刻；只要提交时未超过 deadline，
         外部 Siteverify 校验耗时（如 8s 超时）不应把按时响应误判为超时。
@@ -987,6 +1138,14 @@ class OnlineUserTracker:
                 str(ch.get("device_presence_id") or ""),
                 str(ch.get("role") or ""),
                 current,
+            )
+            self._record_client_activity_locked(
+                user_id,
+                resolved_client_id,
+                idle_seconds=0.0,
+                reason=source,
+                has_activity=True,
+                now=current,
             )
             clients = self._beat_clients.get(user_id)
             if clients and resolved_client_id in clients:
@@ -1024,9 +1183,11 @@ class OnlineUserTracker:
                     if key in self._zombie_clients:
                         continue
                     api = self._api_activity.get(key) or {}
+                    client_act = self._client_activity.get(key) or {}
                     last_api = float(api.get("last_api") or 0.0)
+                    last_client = float(client_act.get("last_active") or 0.0)
                     created_at = float(meta.get("created_at") or meta.get("ts") or now)
-                    if max(last_api, created_at) >= now - idle_seconds:
+                    if max(last_api, last_client, created_at) >= now - idle_seconds:
                         return True
         return False
 
@@ -1073,10 +1234,16 @@ class OnlineUserTracker:
                 for (pid, cid), rec in self._api_activity.items()
                 if now - float(rec.get("last_api") or 0) <= max(self._active_window * 8, 3600)
             }
+            client_activity_age = {
+                f"{pid}|{cid}": round(now - float(rec.get("last_active") or 0), 1)
+                for (pid, cid), rec in self._client_activity.items()
+                if now - float(rec.get("last_active") or 0) <= max(self._active_window * 8, 3600)
+            }
             idle_challenges = {
                 challenge_id: {
                     "presence_id": ch["presence_id"],
                     "client_id": ch["client_id"],
+                    "source": str(ch.get("source") or "backend_idle"),
                     "delivered": ch.get("delivered_at") is not None,
                     "remaining_seconds": (
                         round(max(0.0, float(ch["deadline"]) - now), 1)
@@ -1108,6 +1275,7 @@ class OnlineUserTracker:
             "fallback_heartbeat_age_seconds": beats,
             "fallback_only_presence_ids": fallback_only,
             "api_activity_age_seconds": api_activity_age,
+            "client_activity_age_seconds": client_activity_age,
             "idle_challenges": idle_challenges,
             "zombie_clients": zombie_clients,
             "window_seconds": self._active_window,
@@ -1325,6 +1493,9 @@ class OnlineUserTracker:
         for key, rec in list(self._api_activity.items()):
             if float(rec.get("last_api") or 0) < stale_cutoff:
                 self._api_activity.pop(key, None)
+        for key, rec in list(self._client_activity.items()):
+            if float(rec.get("last_active") or 0) < stale_cutoff:
+                self._client_activity.pop(key, None)
         for key, ts in list(self._zombie_clients.items()):
             if float(ts) < stale_cutoff:
                 self._zombie_clients.pop(key, None)
@@ -1628,6 +1799,7 @@ async def _process_presence_challenges() -> bool:
                         {
                             "challenge_id": ch["challenge_id"],
                             "expires_in": int(timeout_seconds),
+                            "source": str(ch.get("source") or "backend_idle"),
                         },
                     )
                     > 0
@@ -1971,8 +2143,8 @@ def allow_presence_ping(presence_id: str, client_id: str = "") -> bool:
     return True
 
 
-async def _parse_presence_beacon(request: Request) -> Dict[str, str]:
-    """解析 /presence/{ping,offline} 附带的 client_id 与 guest_device_id（兼容 sendBeacon JSON body）。"""
+async def _parse_presence_beacon(request: Request) -> Dict[str, Any]:
+    """解析 /presence/{ping,offline} 附带的身份与可选前端活跃信号（兼容 sendBeacon JSON body）。"""
     client_id = normalize_client_id(
         request.headers.get("X-Presence-Client-Id")
         or request.query_params.get("client_id")
@@ -1981,21 +2153,39 @@ async def _parse_presence_beacon(request: Request) -> Dict[str, str]:
         request.headers.get("X-Guest-Device-Id")
         or request.query_params.get("guest_device_id")
     )
-    if not client_id or not guest_device_id:
-        try:
-            raw = await request.body()
-            if raw and len(raw) <= 4096:
-                parsed = json.loads(raw.decode("utf-8", errors="ignore"))
-                if isinstance(parsed, dict):
-                    if not client_id:
-                        client_id = normalize_client_id(parsed.get("client_id"))
-                    if not guest_device_id:
-                        guest_device_id = _normalize_guest_device_id(parsed.get("guest_device_id"))
-        except Exception:
-            pass
+    client_idle = False
+    client_has_activity = False
+    client_idle_seconds: Optional[float] = None
+    client_activity_reason = ""
+    try:
+        raw = await request.body()
+        if raw and len(raw) <= 4096:
+            parsed = json.loads(raw.decode("utf-8", errors="ignore"))
+            if isinstance(parsed, dict):
+                if not client_id:
+                    client_id = normalize_client_id(parsed.get("client_id"))
+                if not guest_device_id:
+                    guest_device_id = _normalize_guest_device_id(parsed.get("guest_device_id"))
+                client_idle = bool(parsed.get("client_idle"))
+                client_has_activity = bool(parsed.get("client_has_activity"))
+                raw_idle_sec = parsed.get("client_idle_seconds")
+                if raw_idle_sec is not None and not isinstance(raw_idle_sec, bool):
+                    try:
+                        val = float(raw_idle_sec)
+                        if val >= 0 and val != float("inf"):
+                            client_idle_seconds = min(val, 86400.0)
+                    except (TypeError, ValueError):
+                        pass
+                client_activity_reason = str(parsed.get("client_activity_reason") or "").strip()[:32]
+    except Exception:
+        pass
     return {
         "client_id": client_id,
         "guest_device_id": guest_device_id,
+        "client_idle": client_idle,
+        "client_has_activity": client_has_activity,
+        "client_idle_seconds": client_idle_seconds,
+        "client_activity_reason": client_activity_reason,
     }
 
 
@@ -2004,6 +2194,7 @@ async def _resolve_presence_context(
     *,
     require_identity: bool = False,
     reject_invalid_token: bool = False,
+    beacon: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str, str, str, str]:
     """
     从请求解析 (presence_id, client_id, session_sig, device_presence_id, role)。
@@ -2018,9 +2209,9 @@ async def _resolve_presence_context(
     from api.auth.constants import _extract_token
     from api.auth.session import _get_session_sync
 
-    beacon = await _parse_presence_beacon(request)
-    client_id = beacon["client_id"]
-    guest_device_id = beacon["guest_device_id"]
+    resolved_beacon = beacon if beacon is not None else await _parse_presence_beacon(request)
+    client_id = str(resolved_beacon.get("client_id") or "")
+    guest_device_id = str(resolved_beacon.get("guest_device_id") or "")
     device_pid = device_presence_id(guest_device_id)
 
     token = _extract_token(request)
@@ -2280,14 +2471,27 @@ async def statistics_presence_ping(request: Request):
     三类身份同口径——只要身份已签发且在 sessions 表有效即计入在线，
     与「是否为游客」无关。不写统计/会话 DB、不消耗配额，仅刷新内存 tracker。
 
+    支持可选前端活跃协同字段：
+    - client_has_activity / client_idle_seconds：刷新前端真实交互活跃度，避免 WebGIS
+      纯前端浏览/URL 更新被误判为僵尸；
+    - client_idle：前端判定空闲达到阈值（高优先级），立即创建 frontend_idle 挑战并随响应返回。
+
     V3.7.28：按「身份 + 标签页」做 1 次/PRESENCE_PING_MIN_INTERVAL_SECONDS 内存节流，
     并对同一身份加标签页数上限（防 client_id 轮换绕过）。超限请求只返回当前在线数，
     不写 tracker、不触发广播（前端 25s 一次，正常用户不会命中）。
     """
+    beacon = await _parse_presence_beacon(request)
     pid, client_id, sig, device_pid, role = await _resolve_presence_context(
-        request, require_identity=True, reject_invalid_token=True
+        request, require_identity=True, reject_invalid_token=True, beacon=beacon
+    )
+    idle_seconds = get_int(
+        "PRESENCE_IDLE_CHALLENGE_SECONDS", 300, minimum=60, maximum=3600
+    )
+    timeout_seconds = get_int(
+        "PRESENCE_CHALLENGE_TIMEOUT_SECONDS", 30, minimum=5, maximum=300
     )
     allowed = False
+    now = _time.monotonic()
     if pid:
         allowed = allow_presence_ping(pid, client_id)
         if allowed:
@@ -2298,14 +2502,36 @@ async def statistics_presence_ping(request: Request):
                 device_presence_id=device_pid,
                 role=role,
             )
+            client_idle_sec = beacon.get("client_idle_seconds")
+            client_has_activity = bool(beacon.get("client_has_activity"))
+            if not beacon.get("client_idle") and (
+                client_has_activity
+                or (client_idle_sec is not None and float(client_idle_sec) < float(idle_seconds))
+            ):
+                _online_tracker.record_client_activity(
+                    pid,
+                    client_id,
+                    idle_seconds=0.0 if client_idle_sec is None else float(client_idle_sec),
+                    reason=str(beacon.get("client_activity_reason") or ""),
+                    has_activity=client_has_activity,
+                    now=now,
+                )
     verification = None
     if pid and client_id:
-        timeout_seconds = get_int(
-            "PRESENCE_CHALLENGE_TIMEOUT_SECONDS", 30, minimum=5, maximum=300
-        )
-        verification = _online_tracker.challenge_for_client(
-            pid, client_id, _time.monotonic(), float(timeout_seconds)
-        )
+        if beacon.get("client_idle"):
+            verification = _online_tracker.create_client_idle_challenge(
+                pid,
+                client_id,
+                now,
+                float(timeout_seconds),
+                session_sig=sig,
+                device_presence_id=device_pid,
+                role=role,
+            )
+        else:
+            verification = _online_tracker.challenge_for_client(
+                pid, client_id, now, float(timeout_seconds)
+            )
     response: Dict[str, Any] = {
         "ok": True,
         "online": _online_tracker.get_online_count(),
@@ -2319,10 +2545,12 @@ async def statistics_presence_ping(request: Request):
 
 @router.post("/statistics/presence/verify")
 async def statistics_presence_verify(request: Request):
-    """真人验证挑战提交：校验 Turnstile 令牌并解除疑似僵尸状态。
+    """真人验证挑战提交：支持 Turnstile、活跃前端自动确认、用户手动关闭确认。
 
-    请求体：{challenge_id, turnstile_token, client_id?}；身份仍从 Authorization /
-    X-Guest-Token 解析（不触发在线活跃标记，验证成功后才重置 last_api）。
+    请求体：{challenge_id, mode?, turnstile_token?, client_id?, client_idle_seconds?, client_activity_reason?}
+    - mode="turnstile"（默认）：校验 Turnstile 令牌并解除疑似僵尸状态。
+    - mode="frontend_activity"：仅对 backend_idle 挑战生效，前端检测到窗口内真实交互时直接确认。
+    - mode="user_dismiss"：用户在验证弹窗主动点击关闭/“我仍在操作”，即使 Turnstile 仍在校验中也立即解除。
     """
     from api.auth.turnstile import verify_turnstile
 
@@ -2337,6 +2565,11 @@ async def statistics_presence_verify(request: Request):
             status_code=status.HTTP_400_BAD_REQUEST, detail="请求体格式错误"
         )
     challenge_id = str(payload.get("challenge_id") or "").strip()
+    mode = str(payload.get("mode") or "turnstile").strip().lower()
+    if mode not in ("turnstile", "frontend_activity", "user_dismiss"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="不支持的验证方式"
+        )
     turnstile_token = str(payload.get("turnstile_token") or "")
     pid, client_id, _sig, _device_pid, _role = await _resolve_presence_context(
         request, require_identity=True, reject_invalid_token=True
@@ -2356,6 +2589,49 @@ async def statistics_presence_verify(request: Request):
             status_code=status.HTTP_400_BAD_REQUEST, detail="验证已超时，请重新登录"
         )
     submitted_at = _time.monotonic()
+    if mode == "frontend_activity":
+        source = _online_tracker.get_challenge_source(challenge_id)
+        if source == "frontend_idle":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="当前验证需由用户显式确认",
+            )
+        if not _online_tracker.complete_challenge(
+            challenge_id,
+            pid,
+            client_id,
+            submitted_at=submitted_at,
+            source="frontend_activity",
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="验证挑战已失效，请重新登录"
+            )
+        logger.info(
+            "真人验证自动确认（前端活跃）：presence=%s client=%s reason=%s",
+            pid,
+            client_id,
+            str(payload.get("client_activity_reason") or "")[:32],
+        )
+        return {"ok": True, "online": _online_tracker.get_online_count(), "mode": mode}
+
+    if mode == "user_dismiss":
+        if not _online_tracker.complete_challenge(
+            challenge_id,
+            pid,
+            client_id,
+            submitted_at=submitted_at,
+            source="user_dismiss",
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="验证挑战已失效，请重新登录"
+            )
+        logger.info(
+            "真人验证用户手动关闭确认：presence=%s client=%s",
+            pid,
+            client_id,
+        )
+        return {"ok": True, "online": _online_tracker.get_online_count(), "mode": mode}
+
     if not _online_tracker.begin_challenge_verification(
         challenge_id, pid, client_id, submitted_at
     ):
@@ -2365,7 +2641,7 @@ async def statistics_presence_verify(request: Request):
     try:
         await verify_turnstile(turnstile_token, action="presence_verify")
         if not _online_tracker.complete_challenge(
-            challenge_id, pid, client_id, submitted_at=submitted_at
+            challenge_id, pid, client_id, submitted_at=submitted_at, source="turnstile"
         ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="验证挑战已失效，请重新登录"
@@ -2374,7 +2650,7 @@ async def statistics_presence_verify(request: Request):
         # 含客户端断开导致的 CancelledError：释放 verifying 让扫描按 deadline 正常回收
         _online_tracker.cancel_challenge_verification(challenge_id)
         raise
-    return {"ok": True, "online": _online_tracker.get_online_count()}
+    return {"ok": True, "online": _online_tracker.get_online_count(), "mode": mode}
 
 
 @router.post("/statistics/presence/offline")

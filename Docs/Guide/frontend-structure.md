@@ -927,7 +927,8 @@ frontend/src/
 │   │   │   │   ├── useAdminTable.ts  # 后台表格能力层（列表/分页/排序/搜索/行内编辑/增删/导出）
 │   │   │   │   ├── useAuthIdentity.ts
 │   │   │   │   ├── useTurnstile.ts  # 官方脚本加载、单次挑战控制器与发码内嵌门禁（销毁/超时/并发/令牌消费重建）
-│   │   │   │   └── useRealtimeStats.ts  # SSE 在线统计（ticket + 指数退避 + auth 变化重连 + offline beacon + 断线 presence ping + 真人验证挑战状态/提交）
+│   │   │   │   ├── useUserActivity.ts  # 前端真人交互与非侵入式 URL 变化追踪器（配合在线僵尸协同判定）
+│   │   │   │   └── useRealtimeStats.ts  # SSE 在线统计（ticket + 指数退避 + auth 变化重连 + offline beacon + presence ping + 前后端协同僵尸验证/关闭确认）
 │   │   │   ├── services/
 │   │   │   │   ├── auth.ts  # 鉴权工具
 │   │   │   │   ├── guestIdentity.ts  # 游客身份签发/续期（ensureGuestSession）与分享模式注入（V3.7.6）

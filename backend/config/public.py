@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from .load import get_settings, get_str
+from .load import get_int, get_settings, get_str
 
 
 def _has_l2_key(key_name: str) -> bool:
@@ -34,6 +34,14 @@ def build_public_config() -> Dict[str, Any]:
         "turnstile": {
             "mode": get_str("TURNSTILE_MODE", "off").strip().lower(),
             "site_key": get_str("TURNSTILE_SITE_KEY", ""),
+        },
+        "presence": {
+            "idle_challenge_seconds": get_int(
+                "PRESENCE_IDLE_CHALLENGE_SECONDS", 300, minimum=60, maximum=3600
+            ),
+            "challenge_timeout_seconds": get_int(
+                "PRESENCE_CHALLENGE_TIMEOUT_SECONDS", 30, minimum=5, maximum=300
+            ),
         },
         "agent": {
             # 非密默认；常变项以 L2 Admin（system_config）为准
