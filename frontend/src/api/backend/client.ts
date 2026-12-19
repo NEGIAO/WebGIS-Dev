@@ -14,15 +14,49 @@ import {
     getPresenceClientId,
     readShareModeFromUrl,
 } from '@common/user/services/auth';
-import { getHttpStatusMessage, buildHttpErrorMessage } from '../httpStatusMap';
+import { getHttpStatusMessage, buildHttpErrorMessage, type ApiMessageLanguage } from '../httpStatusMap';
 import { getGuestToken } from '@common/user/services/guestTokenStore';
 import { readErrorPayload } from '../blobError';
 import { getQuotaSnapshotGeneration, notifyQuotaExhausted, setCachedQuotaSnapshot } from '../quotaNotice';
 import { BACKEND_BASE_URL as PUBLIC_BACKEND_BASE_URL, BACKEND_REQUEST_TIMEOUT_MS } from '../../config/publicRuntime';
 import { useMessage } from '@common/shell/useMessage';
+import { translate, useLocale } from '@common/app/useLocale';
 
 /** useMessage 错误提示函数（模块顶层调用安全：useMessage 为纯模块级实现，不依赖组件 inject；注意：若 useMessage.js 未来加入 inject 依赖，需改为延迟加载模式） */
 const { error: showError } = useMessage();
+
+// ─── 接口提示本地化 ───
+// 错误 toast 必须跟随界面语言：英文界面下不再弹「403，该功能需要注册账号后使用」。
+// 文案放在常驻 core 语言包（apiErrors.*）：登录/注册首屏的请求可能早于懒加载语言包。
+const { language: uiLanguage } = useLocale();
+
+/** 接口提示语言：中文系 → zh-CN，其余 → en-US */
+function apiMessageLanguage(): ApiMessageLanguage {
+    return String(uiLanguage.value || '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US';
+}
+
+/**
+ * 已知后端结构化错误码 → core 文案键。
+ * 服务端 detail 原文为中文；非中文界面按错误码取本地化文案，未登记的码回退服务端原文。
+ */
+const LOCALIZED_DETAIL_CODE_KEYS: Record<string, string> = {
+    ACCOUNT_REQUIRED: 'apiErrors.codes.ACCOUNT_REQUIRED',
+    AUTH_DB_UNAVAILABLE: 'apiErrors.codes.AUTH_DB_UNAVAILABLE',
+    EMAIL_BINDING_REQUIRED: 'apiErrors.codes.EMAIL_BINDING_REQUIRED',
+    GUEST_ISSUANCE_DISABLED: 'apiErrors.codes.GUEST_ISSUANCE_DISABLED',
+    GUEST_TOKEN_REQUIRED: 'apiErrors.codes.GUEST_TOKEN_REQUIRED',
+    LOGIN_REQUIRED: 'apiErrors.codes.LOGIN_REQUIRED',
+    SESSION_ERROR: 'apiErrors.codes.SESSION_ERROR',
+    SESSION_EXPIRED: 'apiErrors.codes.SESSION_EXPIRED',
+};
+
+/** 按错误码取本地化文案；中文界面、未登记的码或文案缺失时返回空串（调用方回退服务端原文） */
+function localizeDetailCode(detailCode: string, language: ApiMessageLanguage): string {
+    const key = language === 'en-US' && detailCode ? LOCALIZED_DETAIL_CODE_KEYS[detailCode] : '';
+    if (!key) return '';
+    const text = translate(key);
+    return text === key ? '' : text;
+}
 
 /** 后端根地址（无尾部斜杠），统一来自 src/config/publicRuntime，供 axios 与 SSE 等共用 */
 export const BACKEND_BASE_URL = PUBLIC_BACKEND_BASE_URL;
@@ -104,7 +138,7 @@ backendAPI.interceptors.request.use(
     },
     (error: any) => {
         // console.error('[Backend API] 请求错误:', error);
-        showError(`请求发送失败: ${error.message || '未知错误'}`);
+        showError(translate('apiErrors.requestFailed', { message: error.message || translate('apiErrors.unknown') }));
         return Promise.reject(error);
     },
 );
@@ -132,7 +166,7 @@ backendAPI.interceptors.response.use(
                 return data.data || data;
             } else {
                 // 错误响应
-                const error = new Error(data.message || '请求失败,额度可能已用完');
+                const error = new Error(data.message || translate('apiErrors.quotaMaybeExhausted'));
                 (error as any).code = data.code;
                 (error as any).data = data;
                 return Promise.reject(error);
@@ -150,6 +184,8 @@ backendAPI.interceptors.response.use(
             return Promise.reject(error);
         }
 
+        const language = apiMessageLanguage();
+
         // 4xx/5xx 由 axios 直接 reject，进入 onRejected；上面 resolve 拦截器里的
         // parseBlobError() 对 HTTP 错误永远是死代码。responseType=blob/arraybuffer
         // 时 error.response.data 是二进制，data?.detail 恒为空，必须在这里先解析。
@@ -157,7 +193,7 @@ backendAPI.interceptors.response.use(
         if (rawData instanceof Blob || rawData instanceof ArrayBuffer) {
             const binary = rawData instanceof Blob ? rawData : new Blob([rawData]);
             const { message: blobMessage, detailCode: blobDetailCode } =
-                await readErrorPayload(binary, error.response.status);
+                await readErrorPayload(binary, error.response.status, language);
             // 回填成普通对象，让下方既有的 detail / detail_code 提取逻辑照常工作；
             // 原始二进制留在 originalData 便于排查，不被覆盖丢失。
             (error.response as any).originalData = rawData;
@@ -198,8 +234,12 @@ backendAPI.interceptors.response.use(
                 detailCode = String(data.detail_code).trim();
             }
 
+            // 英文界面：已知结构化错误码用本地化文案替换服务端中文原文
+            const localizedDetail = localizeDetailCode(detailCode, language);
+            if (localizedDetail) detailMsg = localizedDetail;
+
             // 用状态码映射兜底，确保每个 HTTP 码都有可读描述
-            message = detailMsg || buildHttpErrorMessage(status, '', { endpoint: config?.url });
+            message = detailMsg || buildHttpErrorMessage(status, '', { endpoint: config?.url, language });
 
             if (status === 401) {
                 // 区分「会话失效」与「凭证校验失败 / 游客权限不足」：
@@ -234,7 +274,7 @@ backendAPI.interceptors.response.use(
                     const apiError = new Error(message);
                     (apiError as any).status = status;
                     (apiError as any).detailCode = detailCode;
-                    (apiError as any).statusText = getHttpStatusMessage(status);
+                    (apiError as any).statusText = getHttpStatusMessage(status, language);
                     (apiError as any).isSessionExpired = true;
                     (apiError as any).originalError = error;
                     return Promise.reject(apiError);
@@ -243,7 +283,7 @@ backendAPI.interceptors.response.use(
                     showError(message, { duration: 4000 });
                     const apiError = new Error(message);
                     (apiError as any).status = status;
-                    (apiError as any).statusText = getHttpStatusMessage(status);
+                    (apiError as any).statusText = getHttpStatusMessage(status, language);
                     (apiError as any).isGuestInsufficient = true;
                     (apiError as any).originalError = error;
                     return Promise.reject(apiError);
@@ -251,7 +291,7 @@ backendAPI.interceptors.response.use(
                 const apiError = new Error(message);
                 (apiError as any).status = status;
                 (apiError as any).detailCode = detailCode;
-                (apiError as any).statusText = getHttpStatusMessage(status);
+                (apiError as any).statusText = getHttpStatusMessage(status, language);
                 (apiError as any).isCredentialError = true;
                 (apiError as any).originalError = error;
                 return Promise.reject(apiError);
@@ -260,7 +300,7 @@ backendAPI.interceptors.response.use(
             if (status === 403 && detailCode === 'EMAIL_BINDING_REQUIRED') {
                 const apiError = new Error(message);
                 (apiError as any).status = status;
-                (apiError as any).statusText = getHttpStatusMessage(status);
+                (apiError as any).statusText = getHttpStatusMessage(status, language);
                 (apiError as any).isEmailBindingRequired = true;
                 (apiError as any).originalError = error;
                 return Promise.reject(apiError);
@@ -272,13 +312,13 @@ backendAPI.interceptors.response.use(
             // 「登录/注册可提升至 X 次/日」引导，detailCode=QUOTA_EXCEEDED。
             // 与下游 429（上游限流，稍后重试可恢复）严格区分，不再混淆。
             if (status === 402) {
-                message = detailMsg || getHttpStatusMessage(402);
+                message = detailMsg || getHttpStatusMessage(402, language);
                 const apiError = new Error(message);
                 (apiError as any).isQuotaExceeded = true;
                 (apiError as any).isQuotaExhausted = true;
                 (apiError as any).detailCode = detailCode || 'QUOTA_EXCEEDED';
                 (apiError as any).status = status;
-                (apiError as any).statusText = getHttpStatusMessage(status);
+                (apiError as any).statusText = getHttpStatusMessage(status, language);
                 // 透传结构化额度信息，供消费点定制「建议登录提额」文案
                 const quotaDetail = {
                     limit: data?.detail?.limit ?? null,
@@ -313,12 +353,12 @@ backendAPI.interceptors.response.use(
             // 让多引擎降级链路（高德→天地图）继续工作，不弹红色报错。
             // 注意：不再标记 isQuotaExceeded（那是 402 的专属语义）。
             if (status === 429) {
-                message = detailMsg || getHttpStatusMessage(429);
+                message = detailMsg || getHttpStatusMessage(429, language);
                 const apiError = new Error(message);
                 (apiError as any).isUpstreamRateLimited = true;
                 (apiError as any).detailCode = detailCode;
                 (apiError as any).status = status;
-                (apiError as any).statusText = getHttpStatusMessage(status);
+                (apiError as any).statusText = getHttpStatusMessage(status, language);
                 (apiError as any).originalError = error;
                 // 下载额度不足（独立下载节点仍可能用 429 + 专用 code）时标记，便于上层区分提示
                 if (detailCode === 'DOWNLOAD_QUOTA_INSUFFICIENT') {
@@ -329,15 +369,15 @@ backendAPI.interceptors.response.use(
         } else if (error.request) {
             // ---- 请求已发出但没有收到响应 ----
             if (error.code === 'ECONNABORTED' || /timeout/i.test(String(error?.message || ''))) {
-                message = '请求超时，请稍后重试';
+                message = translate('apiErrors.timeout');
                 status = 408;
             } else {
-                message = '网络异常，请检查您的连接';
+                message = translate('apiErrors.network');
                 status = 0;
             }
         } else {
             // ---- 其他错误 ----
-            message = error.message || '未知错误，请稍后重试';
+            message = error.message || translate('apiErrors.unknownRetry');
         }
 
         // 平台配额耗尽（402）与上游限流（429）均已在上面提前 reject 返回，
@@ -348,14 +388,17 @@ backendAPI.interceptors.response.use(
         // config.silent 允许调用方关闭这条全局提示：多引擎降级链路（如搜索先试 Amap、
         // 失败再转 Nominatim）里，中间那次失败不该以红色报错的形式呈现给用户。
         const shouldToast = !error.config?.silent;
-        const toastMsg = detailMsg ? `${status}，${detailMsg}` : (typeof message === 'string' ? message : String(message?.message || JSON.stringify(message)));
+        // 拼接模板走文案（中文「403，说明」、英文「403 — 说明」），不写死全角标点
+        const toastMsg = detailMsg
+            ? translate('apiErrors.withStatus', { status, message: detailMsg })
+            : (typeof message === 'string' ? message : String(message?.message || JSON.stringify(message)));
         if (shouldToast) showError(toastMsg, { duration: 6000 });
 
         const apiError = new Error(message);
         (apiError as any).isQuotaExceeded = false;
         (apiError as any).status = status;
         (apiError as any).detailCode = detailCode;
-        (apiError as any).statusText = getHttpStatusMessage(status);
+        (apiError as any).statusText = getHttpStatusMessage(status, language);
         (apiError as any).originalError = error;
         return Promise.reject(apiError);
     },

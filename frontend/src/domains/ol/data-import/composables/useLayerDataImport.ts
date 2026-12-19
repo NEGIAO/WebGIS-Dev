@@ -291,10 +291,11 @@ export function useLayerDataImport({
             displayName: String(payload.name || '数据导入'), feedback: 'batch',
             signal: payload.signal, isCurrent: () => !map || mapInstance.value === map,
         }, (task) => runImport(payload, task));
-        reportImportProgress({ phase: result.status === 'failed' ? 'error' : 'done',
+        const cancelled = result.status === 'cancelled';
+        reportImportProgress({ phase: cancelled ? 'idle' : result.status === 'failed' ? 'error' : 'done',
             total: result.items.length, current: result.items.length,
             success: result.counts.committed, failed: result.counts.failed,
-            message: `导入完成：成功 ${result.counts.committed}，失败 ${result.counts.failed}` });
+            message: cancelled ? '' : `导入完成：成功 ${result.counts.committed}，失败 ${result.counts.failed}` });
         return result;
     }
 
@@ -350,15 +351,18 @@ export function useLayerDataImport({
                 message: `正在校验文件：${name || (isFolderImport ? '文件夹导入' : '未命名文件')}`,
             });
 
-            // 在解压/解析前轻量检测体积，超过阈值则于遮罩内提醒崩溃风险并尊重用户选择
-            await confirmLargeFileImport(currentContext, {
-                name: name || (isFolderImport ? '文件夹导入' : '未命名文件'),
-                content,
-                file,
-                resources,
-            });
+            const isArchiveOrFolder = isFolderImport || normalizedType === 'zip' || normalizedType === 'kmz';
+            // 解压/分发路径由 gisInlet.dispatch 在展开前完成大体积确认，这里不重复弹窗
+            if (!isArchiveOrFolder) {
+                await confirmLargeFileImport(currentContext, {
+                    name: name || '未命名文件',
+                    content,
+                    file,
+                    resources,
+                });
+            }
 
-            if (isFolderImport || normalizedType === 'zip' || normalizedType === 'kmz') {
+            if (isArchiveOrFolder) {
                 reportImportProgress({
                     phase: 'dispatching',
                     message: isFolderImport
@@ -497,10 +501,11 @@ export function useLayerDataImport({
             commitLayer(vectorLayerId);
         } catch (e: any) {
             // 用户提示统一由 addUserDataLayer 的公共任务收口，
-            // 这里只负责面板进度条的错误反馈，并向上抛出便于识别不支持投影
+            // 这里只负责面板进度条的反馈，并向上抛出便于识别不支持投影
+            const cancelled = e?.code === 'CANCELLED';
             reportImportProgress({
-                phase: 'error',
-                message: `导入失败：${e.message}`,
+                phase: cancelled ? 'idle' : 'error',
+                message: cancelled ? '' : `导入失败：${e.message}`,
             });
             throw e;
         }

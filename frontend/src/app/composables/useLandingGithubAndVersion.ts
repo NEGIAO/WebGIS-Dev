@@ -45,20 +45,24 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
     const githubIsLive = ref(false);
     const chartUseFallback = ref(false);
     const chartDead = ref(false);
-    const appVersion = ref(LOCAL_APP_VERSION);
+    /** 构建基线 / 缓存 / Worker / README 给出的版本（可写回 localStorage；不含 URL 候选）。 */
+    const remoteVersion = ref(LOCAL_APP_VERSION);
 
-    /** 只接受不比本地构建更旧的版本，避免 URL / 远端 README / 缓存把版本拉回上一个发布。 */
+    /* URL 根 search 的 `?v=`（appVersionQuery 在入口注入）是只读派生候选：与缓存 / Worker /
+       远端 README 同走「只更新、不回退」闸门，但**不写回 localStorage** —— 用户可改 URL。
+       本 composable 在组件 setup 阶段创建，晚于 main.ts 的 injectAppVersionToUrl()，
+       故同步读取即可拿到；SSR / 单测无 window 时跳过。 */
+    const urlVersion = readUrlAppVersion(typeof window === 'undefined' ? '' : window.location.search);
+
+    /** 只接受不比当前版本更旧的版本，避免 URL / 远端 README / 缓存 / Worker 以任意到达顺序把版本拉回旧值。 */
     const applyVersion = (candidate: unknown) => {
         const text = String(candidate || '').trim();
         if (!text) return;
-        appVersion.value = pickNewerVersion(LOCAL_APP_VERSION, text);
+        remoteVersion.value = pickNewerVersion(remoteVersion.value, text);
     };
 
-    /* URL 根 search 的 `?v=`（appVersionQuery 在入口注入）与缓存 / Worker / 远端 README 同走
-       applyVersion 闸门：只在比构建基线新时才覆盖，且**不写回 localStorage** ——
-       它是派生值且用户可改。本 composable 在组件 setup 阶段创建，晚于 main.ts 的
-       injectAppVersionToUrl()，故同步读取即可拿到；SSR / 单测无 window 时跳过。 */
-    applyVersion(readUrlAppVersion(typeof window === 'undefined' ? '' : window.location.search));
+    /** 展示版本 = 构建基线/远端来源与 URL 候选中较新者（不写入 localStorage）。 */
+    const appVersion = computed(() => pickNewerVersion(remoteVersion.value, urlVersion));
 
     /** 首屏版本徽章：退化占位值（V0.0.0）不展示，不把"读取失败"当成版本号亮给访客。 */
     const heroVersion = computed(() => (isFallbackVersion(appVersion.value) ? '' : appVersion.value));
@@ -181,7 +185,7 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
             if (version) {
                 applyVersion(version);
                 try {
-                    localStorage.setItem(VERSION_CACHE_KEY, appVersion.value);
+                    localStorage.setItem(VERSION_CACHE_KEY, remoteVersion.value);
                 } catch {
                     /* 隐私模式无存储也照常展示本次解析值 */
                 }
@@ -233,7 +237,7 @@ export function useLandingGithubAndVersion({ language, t }: UseLandingGithubAndV
             /* 隐私模式无存储也照常展示本次值 */
         }
         try {
-            if (appVersion.value) localStorage.setItem(VERSION_CACHE_KEY, appVersion.value);
+            if (remoteVersion.value) localStorage.setItem(VERSION_CACHE_KEY, remoteVersion.value);
         } catch {
             /* 同上 */
         }

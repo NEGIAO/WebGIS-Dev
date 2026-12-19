@@ -18,12 +18,14 @@ import {
 } from '@common/data-import/vectorUtils';
 import {
     detectGeoJSONProjection,
+    createUnsupportedProjectedCrsError,
 } from '@common/map-view/geo/index';
 import {
     detectGeoJSONProjectionDetailed,
     detectSridHeader,
 } from '@common/data-import/crs/crsUtils';
 import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
+import { translate } from '@common/app/useLocale';
 import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 import { createImportPresentation, mergePresentation } from '@common/portrayal';
 import { readImportJson } from '@common/data-import/jsonReader';
@@ -187,6 +189,13 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             const geojsonData = await readImportJson(content instanceof ArrayBuffer ? new Blob([content]) : content, { signal: getImportContext?.()?.signal });
             const tilesetHint = describeTilesetHint(geojsonData, name);
             if (tilesetHint) throw createThreeDOnlyError(tilesetHint);
+            // 歧义坐标（如带号前缀投影 / 无带号高斯平面）不得静默按 EPSG:4326 加载：
+            // 与 SHP 一致直接阻断，提示在导入区手动指定源坐标系
+            const detectedDetail = detectGeoJSONProjectionDetailed(geojsonData);
+            if (detectedDetail.confidence === 'ambiguous' && !getActiveOverrideCrs()) {
+                const hintText = detectedDetail.hint || '坐标像平面坐标（米），无法自动判定';
+                throw createUnsupportedProjectedCrsError(`${hintText}。请在导入区「源坐标系」指定带号或 EPSG 后重试。`, false);
+            }
             const detectedProjection = detectGeoJSONProjection(geojsonData);
             const dataProjection = await resolveSupportedProjection(
                 detectedProjection,
@@ -204,7 +213,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             const features = await readGeoJsonCooperatively(geojsonData, {
                 dataProjection,
                 featureProjection: 'EPSG:3857',
-            }, getImportContext?.());
+            }, getImportContext?.(), content instanceof ArrayBuffer ? content.byteLength : undefined);
             return { features, snapshot: { geojson: geojsonData, sourceCrs: dataProjection } };
         }
 
@@ -229,7 +238,9 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             const headerCrs = detectSridHeader(text);
             const detected = headerCrs ? null : detectGeoJSONProjectionDetailed(geojsonData);
             if (!getActiveOverrideCrs() && !headerCrs && detected?.confidence === 'ambiguous') {
-                message?.warning?.(`${detected.hint}；可在导入区「源坐标系」指定带号或 EPSG。`, { duration: 5200 });
+                // 与 GeoJSON / SHP / useGisLoader 一致：歧义坐标阻断并提示手动指定源坐标系
+                const hintText = detected.hint || '坐标像平面坐标（米），无法自动判定';
+                throw createUnsupportedProjectedCrsError(`${hintText}。请在导入区「源坐标系」指定带号或 EPSG 后重试。`, false);
             }
             const dataProjection = await resolveSupportedProjection(
                 getActiveOverrideCrs() || headerCrs || detected?.code || 'EPSG:4326',
@@ -240,7 +251,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                 code: dataProjection,
                 datasetName: name || normalizedType.toUpperCase(),
                 confidence: getActiveOverrideCrs() ? 'override' : headerCrs ? 'declared' : 'inferred',
-                sourceLabel: headerCrs ? 'SRID / 文件头声明' : undefined,
+                sourceLabel: headerCrs ? translate('importCrs.sourceSridHeader') : undefined,
                 skipIfOverride: !!getActiveOverrideCrs(),
                 featureCount: geojsonData.features.length,
                 fileSizeBytes: content instanceof ArrayBuffer ? content.byteLength : undefined,
@@ -248,7 +259,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             const features = await readGeoJsonCooperatively(geojsonData, {
                 dataProjection,
                 featureProjection: 'EPSG:3857',
-            }, getImportContext?.());
+            }, getImportContext?.(), content instanceof ArrayBuffer ? content.byteLength : undefined);
             return {
                 features,
                 snapshot: { geojson: geojsonData, sourceCrs: dataProjection },
@@ -280,7 +291,7 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             const features = await readGeoJsonCooperatively(geojson, {
                 dataProjection: 'EPSG:4326',
                 featureProjection: 'EPSG:3857',
-            }, getImportContext?.());
+            }, getImportContext?.(), content instanceof ArrayBuffer ? content.byteLength : undefined);
             return {
                 features,
                 snapshot: sourceGeometry ? { geojson: sourceGeometry, sourceCrs } : null,
@@ -310,6 +321,8 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
 
         const importErrors = [];
         let importedCount = 0;
+        // 用户在数据集确认卡片上选择「跳过 / 取消」不算失败：单列计数，不进入错误汇总
+        let skippedCount = 0;
         const total = packets.length;
         void batchLabel;
         const dispatcherErrors = Array.isArray(dispatched.errors) ? dispatched.errors : [];
@@ -484,18 +497,19 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                 return;
             }));
             if (result.status === 'succeeded') importedCount += 1;
+            else if (result.status === 'cancelled') skippedCount += 1;
             else importErrors.push(...result.diagnostics.map((item) => item.message));
             reportImportProgress({
                     phase: 'importing',
                     total,
-                    current: importedCount + importErrors.length,
+                    current: importedCount + skippedCount + importErrors.length,
                     success: importedCount,
                     failed: importErrors.length,
                     warnings: Array.isArray(dispatched.warnings) ? dispatched.warnings.length : 0,
                     errors:
                         (Array.isArray(dispatched.errors) ? dispatched.errors.length : 0) +
                         importErrors.length,
-                    message: `${result.status === 'succeeded' ? '已导入' : '导入失败'}：${packet.entryName || packet.kind}`,
+                    message: `${result.status === 'succeeded' ? '已导入' : result.status === 'cancelled' ? '已跳过' : '导入失败'}：${packet.entryName || packet.kind}`,
                 });
         }
         const mergedErrors = [...dispatcherErrors, ...importErrors];
@@ -509,7 +523,9 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
             failed: mergedErrors.length,
             warnings: warningCount,
             errors: mergedErrors.length,
-            message: `导入完成：成功 ${importedCount}，失败 ${mergedErrors.length}`,
+            message: skippedCount > 0
+                ? `导入完成：成功 ${importedCount}，失败 ${mergedErrors.length}，跳过 ${skippedCount}`
+                : `导入完成：成功 ${importedCount}，失败 ${mergedErrors.length}`,
         });
     }
 

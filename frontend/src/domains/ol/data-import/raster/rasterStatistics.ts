@@ -12,6 +12,7 @@ export async function readInitialRasterRange(
     nodataValue: number | null,
     pool?: any,
     context?: ImportContext,
+    totalBytes?: number,
 ): Promise<{ nodataValue: number | null; min: number; max: number; estimated: boolean }> {
     context?.assertCurrent();
     const width = Number(image.getWidth());
@@ -35,7 +36,13 @@ export async function readInitialRasterRange(
     let sampleOffset = 0;
     let completed = 0;
     const total = columns * rows;
-    context?.reportProgress({ stage: 'preparing', loaded: 0, total, unit: 'items', message: '正在采样栅格显示范围…' });
+    const byteTotal = Number(totalBytes);
+    const reportBytes = Number.isFinite(byteTotal) && byteTotal > 0;
+    context?.reportProgress({
+        stage: 'preparing',
+        message: '正在采样栅格显示范围…',
+        ...(reportBytes ? { loaded: 0, total: byteTotal, unit: 'bytes' as const } : {}),
+    });
     for (let row = 0; row < rows; row++) {
         for (let column = 0; column < columns; column++) {
             if (context) await context.yieldToMain();
@@ -47,7 +54,14 @@ export async function readInitialRasterRange(
             context?.assertCurrent();
             samples.set(data, sampleOffset);
             sampleOffset += data.length;
-            context?.reportProgress({ loaded: ++completed, total, unit: 'items' });
+            completed++;
+            if (reportBytes) {
+                context?.reportProgress({
+                    loaded: Math.min(byteTotal, Math.round(byteTotal * completed / total)),
+                    total: byteTotal,
+                    unit: 'bytes',
+                });
+            }
         }
     }
     // A sparse spatial sample cannot prove a sentinel is NoData. Only the file's declaration masks it.

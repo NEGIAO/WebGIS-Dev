@@ -90,7 +90,8 @@ export function measurePointSymbolLayout(spec: ForgedPointSymbolSpec): Omit<Forg
 
 /** 绘制带圆角的徽标底盘路径。 */
 function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-    const radius = Math.min(r, w / 2, h / 2);
+    // Canvas arcTo 在 radius < 0 时抛 IndexSizeError：极端边框/字号组合可能把内框算成负尺寸。
+    const radius = Math.max(0, Math.min(r, w / 2, h / 2));
     ctx.beginPath();
     ctx.moveTo(x + radius, y);
     ctx.arcTo(x + w, y, x + w, y + h, radius);
@@ -489,21 +490,25 @@ export function forgePillLabel(spec: ForgedPillLabelSpec): ForgedPillLabelResult
     ctx.restore();
 
     // 3. 同心发丝外边框 + 极细内高光环（提升边缘锐度）
-    if (spec.borderWidth > 0 && spec.borderColor) {
+    const borderW = pillW - spec.borderWidth;
+    const borderH = pillH - spec.borderWidth;
+    if (spec.borderWidth > 0 && spec.borderColor && borderW > 0 && borderH > 0) {
         const inset = spec.borderWidth / 2;
         const innerR = Math.max(0, radius - inset);
         ctx.save();
-        traceRoundedRect(ctx, x + inset, y + inset, pillW - spec.borderWidth, pillH - spec.borderWidth, innerR);
+        traceRoundedRect(ctx, x + inset, y + inset, borderW, borderH, innerR);
         ctx.lineWidth = spec.borderWidth;
         ctx.strokeStyle = spec.borderColor;
         ctx.stroke();
         ctx.restore();
     }
-    if (pillH >= 16) {
-        const hiInset = (spec.borderWidth > 0 ? spec.borderWidth : 0.5) + 0.6;
+    const hiInset = (spec.borderWidth > 0 ? spec.borderWidth : 0.5) + 0.6;
+    const hiW = pillW - hiInset * 2;
+    const hiH = pillH - hiInset * 2;
+    if (pillH >= 16 && hiW > 0 && hiH > 0) {
         const hiR = Math.max(0, radius - hiInset);
         ctx.save();
-        traceRoundedRect(ctx, x + hiInset, y + hiInset, pillW - hiInset * 2, pillH - hiInset * 2, hiR);
+        traceRoundedRect(ctx, x + hiInset, y + hiInset, hiW, hiH, hiR);
         const rimGrad = ctx.createLinearGradient(0, y, 0, y + pillH);
         rimGrad.addColorStop(0, isLightBg ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.18)');
         rimGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0)');

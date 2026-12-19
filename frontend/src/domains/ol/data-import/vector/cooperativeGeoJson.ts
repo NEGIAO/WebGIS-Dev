@@ -9,6 +9,7 @@ export async function readGeoJsonCooperatively(
     input: any,
     options: ReadOptions,
     context?: ImportContext,
+    totalBytes?: number,
 ) {
     context?.assertCurrent();
     const format = new GeoJSON();
@@ -23,7 +24,13 @@ export async function readGeoJsonCooperatively(
 
     const features: ReturnType<GeoJSON['readFeatures']> = [];
     const total = entries.length;
-    context?.reportProgress({ stage: 'parsing', loaded: 0, total, unit: 'features', message: '正在转换矢量要素…' });
+    const byteTotal = Number(totalBytes);
+    const reportBytes = Number.isFinite(byteTotal) && byteTotal > 0;
+    context?.reportProgress({
+        stage: 'parsing',
+        message: '正在转换矢量要素…',
+        ...(reportBytes ? { loaded: 0, total: byteTotal, unit: 'bytes' as const } : {}),
+    });
     for (let offset = 0; offset < total; offset += 256) {
         // A task boundary lets cancellation/input handlers and the import HUD paint between chunks.
         if (context) await context.yieldToMain();
@@ -31,7 +38,14 @@ export async function readGeoJsonCooperatively(
         context?.assertCurrent();
         const batch = format.readFeatures({ ...object, features: entries.slice(offset, offset + 256) }, options);
         for (const feature of batch) features.push(feature);
-        context?.reportProgress({ loaded: Math.min(offset + 256, total), total, unit: 'features' });
+        if (reportBytes) {
+            const done = Math.min(offset + 256, total);
+            context?.reportProgress({
+                loaded: Math.min(byteTotal, Math.round(byteTotal * done / total)),
+                total: byteTotal,
+                unit: 'bytes',
+            });
+        }
     }
     context?.assertCurrent();
     return features;

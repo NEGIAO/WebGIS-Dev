@@ -70,7 +70,11 @@ export function createCesiumImportResources(context: ImportContext, viewer: any,
         return Promise.resolve(true);
     }
     const camera = viewer.camera && new Proxy(viewer.camera, { get(target, key) {
-        if (key === 'flyTo') return (...args: any[]) => deferCamera(target, key, args);
+        // flyToBoundingSphere 同属「提交后的可选定位效果」：Blender 风格取景（blenderFrameCamera）
+        // 走这条路径，若不拦截会在注册校验 / 提交之前就移动相机，提交失败回滚时相机已飞走。
+        if (key === 'flyTo' || key === 'flyToBoundingSphere') {
+            return (...args: any[]) => deferCamera(target, key, args);
+        }
         const value = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
     } });

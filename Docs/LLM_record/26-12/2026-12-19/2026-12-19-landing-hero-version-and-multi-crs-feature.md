@@ -1,5 +1,7 @@
 # 落地页首屏版本徽章与「多坐标系支持」核心功能卡 实施日志
 
+> **版本归并说明（V3.7.43）**：本日志过程阶段按 V3.7.42 暂存批次记录，最终随暂存批次统一归并为唯一正式版本 **V3.7.43**；正式版本号以根 README 为准，归并与复审见 [V3.7.43 暂存区审查与版本归并日志](2026-12-19-v3743-staged-review-and-consolidation.md)。
+
 > 日期：2026-12-19  
 > 范围：`frontend/src/config/appVersion.ts`、`frontend/src/app/composables/useLandingGithubAndVersion.ts`、`frontend/src/app/LandingView.ts` / `LandingView.vue`、`frontend/src/locales/core/{zh-CN,en-US}.ts`、`frontend/tests/config/appVersion.test.ts`  
 > 依据：暂存区（V3.7.42 批次）代码；多坐标系能力口径取自 [multi-crs-parsing-and-normalization.md](../../Architecture/multi-crs-parsing-and-normalization.md) 并逐项对照 `crsConfirm.ts` / `crsPresets.ts` / `backend/api/crs.py`。
@@ -83,12 +85,49 @@
 
 ## 4. 改动文件清单
 
-（验证后回填）
+| 文件 | 改动 |
+| --- | --- |
+| `frontend/src/config/appVersion.ts` | 新增 `FALLBACK_APP_VERSION` / `isFallbackVersion()` / `readUrlAppVersion()`（纯函数，不触碰 window）；头注释同步 |
+| `frontend/src/app/composables/useLandingGithubAndVersion.ts` | 创建时读取 URL `?v=` 候选（经 `applyVersion` 闸门，不写回 localStorage）；新增 `heroVersion`；`ossOriginText` 改用 `heroVersion`（退化时走无版本号兜底文案） |
+| `frontend/src/app/LandingView.ts` | 新增 `FeatureConfig` 接口；`FEATURES` 追加 `feature13`（`wide` + `tagsKey`）；`features` 计算属性把 ' · ' 短语串拆成 `tags`；注册 `Compass`；暴露 `heroVersion` |
+| `frontend/src/app/LandingView.vue` | eyebrow 内嵌版本徽章（`.hero-eyebrow__version`，eyebrow 允许换行）；功能卡新增 `feature-card--wide` 与 `.feature-tags`；>1024px 通栏宽卡 grid 分区；宽卡入场改为下方升起；移除 ≤1024px 的末卡跨列复位规则；网格注释更新为 13 卡 |
+| `frontend/src/locales/core/zh-CN.ts` / `en-US.ts` | `heroVersionTitle`、`feature13Title` / `feature13Desc` / `feature13Tags` |
+| `frontend/tests/config/appVersion.test.ts` | 新增 2 个 describe、8 个用例（URL 读取 / 退化判定 / composable 闸门与隐藏） |
+| `README.md`、`Docs/Guide/CHANGELOG.md` | V3.7.42 条目补一句说明（版本号不变） |
+| `Docs/Guide/frontend-structure.md` | 版本基线测试说明补充 URL `?v=` 与 `heroVersion` |
 
 ## 5. 实测验证结果
 
-（验证后回填）
+### Automated Verified（最终一次编辑之后运行）
+
+- `cd frontend && npm run typecheck` → exit 0。
+- `cd frontend && npx eslint src --max-warnings=0` → exit 0（首次定向运行报 `appVersion.ts` 1 处 `no-useless-assignment`，改为无初值声明后通过）。
+- `cd frontend && npx vitest run` → 894 用例中 893 通过；`tests/config/appVersion.test.ts` **11/11 通过**。唯一失败 `tests/config/analyticsHashMode.test.ts` 为 **HEAD 既有失败**（`public/min-enhanced.js` 第 26 行 `hashMode: true`，本次未触碰；CHANGELOG V3.7.42「已知遗留」已登记，待用户裁决统计口径）。
+- `cd frontend && npm run build` → exit 0（8.77s）；产物含版本串 `V3.7.42`、`feature-card--wide`、`hero-eyebrow__version` 与第 13 卡中英文案；`frontend/dist` 已被 `.gitignore` 忽略，构建未改动任何受跟踪文件。
+- 仓库门禁全部 exit 0：`CheckStructureTree.py`（916/916）、`CheckDocumentation.py`、`CheckConfigRegistry.py`、`CheckDomainDeps.py`（TOTAL 0）、`CheckVueParadigm.py`（88 个范式化组件）、`CheckUiConventions.py`（硬编码色值 672 ≤ 基线 703，本次未新增）、`CheckVersionConsistency.py`（V3.7.42，README 三处 + CHANGELOG 一致）。
+
+### 浏览器实测（ZCode 内置浏览器 + `vite` dev @ `127.0.0.1:5199`）
+
+| 视口 | 语言 | 结果 |
+| --- | --- | --- |
+| 1440×900 | en / zh | eyebrow 单行「◎ 标语 + `V3.7.42` 徽章」；13 卡共 7 行，逐行填充率 100%；宽卡 `x=0`、宽 1144 = 网格宽，高 153（en）/ 140（zh）；10 枚能力标签单行；序号 13 与说明文字无重叠 |
+| 1024×800 | zh | 2 列共 8 行，逐行填充率 100%；宽卡 954 = 网格宽（整行），纵向流排布 |
+| 768×900 | zh | 单列 13 行；宽卡整行；eyebrow 241px 未换行 |
+| 375×812 | zh / en | eyebrow 241 / 315px，均单行、无横向溢出；宽卡纵向流，标签折 3 行 |
+| 320×640 | en | eyebrow 278px，徽章折到第二行居中，无横向溢出（预期的优雅降级） |
+
+- 徽章字号由 `0.72rem`（实测 10.08px）上调为 `0.78rem`（10.92px），能力标签同步上调。
+- **篡改 URL 实测**：分别以 `?v=3.7.43`、`?v=3.7.41`、`?v=9.9.9` 进入，入口 `injectAppVersionToUrl()` 均把地址改写回 `?v=3.7.42`，徽章恒为 `V3.7.42`——URL 参数不会污染展示。
+- 截图采集的裁剪模式（`clip`）在本机内置浏览器出现拼接伪影，已改用整视口截图复核，非页面问题。
+
+### Needs Real-Device / Manual Verification
+
+- 真机 iOS Safari / Android 内核上的首屏徽章与通栏卡（本次为桌面内核模拟视口）。
+- 蓝色主题下徽章白底与标签淡底的观感（本次仅在默认绿色主题下目视）。
+- 线上构建产物的首屏：构建期 README 注入 + 远端 README「较新覆盖」的真实链路。
 
 ## 6. 遗留与风险
 
-（验证后回填）
+1. **URL `?v=` 不是独立来源**：入口启动即把 `v` 同步为构建版本（见上方实测），因此正常运行时 URL 读取与基线恒等，只在「URL 同步被环境拦截 / 外部预先写入且基线退化」时兜底。README 仍是版本号唯一 SSOT，这与 `useAppVersionCheck.ts`「过期 bundle 判定不用 URL `?v=`」的既有结论一致。
+2. `tests/config/analyticsHashMode.test.ts` 既有失败未处理，不在本次范围。
+3. ≤320px 且为英文长标语时 eyebrow 折为两行，属预期降级；若后续要单行，可在 ≤380px 断点再收一档字号。

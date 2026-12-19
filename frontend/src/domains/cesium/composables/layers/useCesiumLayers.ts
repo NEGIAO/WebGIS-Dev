@@ -1,5 +1,6 @@
 import { importRemoteService } from '@common/basemap/remoteServiceImport';
 import { computed, ref, watch } from 'vue';
+import { translate } from '@common/app/useLocale';
 import { createArcgisIdentify } from './arcgisIdentify';
 import { createCustomIonLayerManager } from './customIonLayer';
 import { createOverlayTilesetManager } from './overlayTilesets';
@@ -223,7 +224,7 @@ export function useCesiumLayers({
                     ...option,
                     description: customXyzBasemapUrl.value
                         ? customXyzBasemapUrl.value
-                        : '输入 XYZ / WMS 图源 URL 后启用',
+                        : translate('layer.customUrlHint'),
                     source: 'custom',
                     disabled: !customXyzBasemapUrl.value,
                 };
@@ -245,26 +246,26 @@ export function useCesiumLayers({
     const overlayOptions = computed(() => [
         {
             value: 'tdt-boundaries',
-            label: '国界线',
-            description: '天地图国界、行政边界与边界注记栅格层',
+            label: translate('layer.overlayBoundaries'),
+            description: translate('layer.overlayBoundariesDesc'),
             active: tdtBoundaryLayerVisible.value,
         },
         {
             value: 'tdt-text-labels',
-            label: '文字标注',
-            description: '天地图官方文字注记栅格层',
+            label: translate('layer.overlayTextLabels'),
+            description: translate('layer.overlayTextLabelsDesc'),
             active: tdtTextLabelLayerVisible.value,
         },
         {
             value: 'cesium-osm-buildings',
-            label: 'Cesium OSM建筑',
-            description: 'Cesium ion OpenStreetMap 3D Buildings 图层',
+            label: translate('layer.overlayOsmBuildings'),
+            description: translate('layer.overlayOsmBuildingsDesc'),
             active: osmBuildingsVisible.value,
         },
         {
             value: 'google-photorealistic-3d-tiles',
-            label: 'Google真实3D模型',
-            description: 'Google Photorealistic 3D Tiles 倾斜摄影模型',
+            label: translate('layer.overlayGoogle3d'),
+            description: translate('layer.overlayGoogle3dDesc'),
             active: googlePhotorealistic3DTilesVisible.value,
         },
     ]);

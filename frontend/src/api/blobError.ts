@@ -10,7 +10,7 @@
  *   - `api/backend/client.js`（主站通用客户端）
  *   - `api/download.js`（独立下载节点客户端，刻意不复用主站拦截器）
  */
-import { getHttpStatusMessage } from './httpStatusMap';
+import { getHttpStatusMessage, type ApiMessageLanguage } from './httpStatusMap';
 
 /** 解析结果：可直接用于构造 Error 的文案与业务错误码 */
 export interface ErrorPayload {
@@ -51,11 +51,18 @@ function extractFromJson(json: unknown): ErrorPayload {
  *
  * @param data 响应体，可能是 Blob（responseType: 'blob'）、JSON 对象或空值
  * @param status HTTP 状态码，用于兜底文案
+ * @param language 兜底文案语言（缺省中文）
  * @returns 文案与业务错误码；永不为 null
  * @remarks 只读不抛：任何解析异常都退回状态码文案，避免「解析错误」覆盖「真实错误」
  */
-export async function readErrorPayload(data: unknown, status: number): Promise<ErrorPayload> {
-    const fallbackMessage = `请求失败 [${status}] ${getHttpStatusMessage(status)}`;
+export async function readErrorPayload(
+    data: unknown,
+    status: number,
+    language: ApiMessageLanguage = 'zh-CN',
+): Promise<ErrorPayload> {
+    const fallbackMessage = language === 'en-US'
+        ? `Request failed [${status}] ${getHttpStatusMessage(status, language)}`
+        : `请求失败 [${status}] ${getHttpStatusMessage(status, language)}`;
 
     // 分支一：JSON 类型的 Blob —— 读文本后按 detail 契约解析
     if (data instanceof Blob && /json/i.test(data.type || '')) {

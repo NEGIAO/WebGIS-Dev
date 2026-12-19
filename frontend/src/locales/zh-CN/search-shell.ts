@@ -38,6 +38,15 @@ export default {
             nominatim: '国际（Nominatim）',
             amap: '高德（Amap）',
         },
+        submit: '搜索',
+        providerShort: { tianditu: '天地图', nominatim: '国际', amap: '高德' },
+        providerDesc: {
+            amap: '国内 POI 精准检索',
+            tianditu: '国家地名与行政区',
+            nominatim: '全球 OSM 地名库',
+            amapOverseas: '中国大陆 POI 检索',
+        },
+        providersRecommended: { amap: '高德（推荐）', nominatim: '国际（推荐）' },
     },
     swipe: {
         title: '卷帘分析 - 选择对比底图',

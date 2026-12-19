@@ -46,9 +46,27 @@ function normalizeCrs(code = ''): string {
     // WKT aliases use uppercase hex (`WKT:PRJ_XXXXXXXX`), PROJ aliases use lowercase hash (`PROJ:xxxxxxxx`).
     if (/^WKT:/i.test(raw)) return `WKT:${raw.slice(4).toUpperCase()}`;
     if (/^PROJ:/i.test(raw)) return `PROJ:${raw.slice(5).toLowerCase()}`;
+    // PROJ 定义串必须保持原样（+proj= / +zone= 大小写敏感，整体大写后 isProj4String 与 proj4 均无法识别）
+    if (isProj4String(raw)) return raw;
 
     const text = raw.toUpperCase().replace(/_/g, ':');
-    if (text.startsWith('EPSG:') || text.startsWith('ESRI:')) return text;
+    if (text.startsWith('EPSG:') || text.startsWith('ESRI:')) {
+        // 常见别名归一：OL 内置的 900913 / 102100 / 102113 即 EPSG:3857
+        if (text === 'EPSG:900913' || text === 'EPSG:102100' || text === 'EPSG:102113') return 'EPSG:3857';
+        return text;
+    }
+    if (text === '900913' || text === '102100' || text === '102113') return 'EPSG:3857';
+    // CRS84 各写法（GeoJSON crs 成员 / OGC 规范名）即 WGS84 经纬度
+    if (
+        text === 'CRS84' ||
+        text === 'CRS:84' ||
+        text === 'OGC:CRS84' ||
+        text === 'OGC:CRS:84' ||
+        text === 'URN:OGC:DEF:CRS:OGC:1.3:CRS84' ||
+        text === 'URN:OGC:DEF:CRS:OGC::CRS84'
+    ) {
+        return 'EPSG:4326';
+    }
     if (/^\d{3,6}(?:\+\d{3,6})?$/.test(text)) return `EPSG:${text}`;
     return text;
 }
@@ -63,31 +81,74 @@ export function sanitizeWktText(wkt = ''): string {
         .trim();
 }
 
+/** 顶层 CRS 节点关键字（WKT1 / WKT2 / ESRI） */
+const TOP_LEVEL_CRS_RE = /\b(PROJCS|PROJCRS|GEOGCS|GEOGCRS|GEODCRS|COMPOUNDCRS|COMPD_CS|VERTCS|VERTCRS|LOCAL_CS|LOCALCRS|ENGCRS|BOUNDCRS)\s*\[/i;
+/** 顶层 CRS 节点的直接子项：WKT1 AUTHORITY["EPSG","code"] 或 WKT2 ID["EPSG",code,...] */
+const DIRECT_AUTHORITY_RE = /^(?:AUTHORITY|ID)\s*\[\s*["'](EPSG|ESRI)["']\s*,\s*["']?(\d{3,6})["']?/i;
+
 /**
- * 从 WKT 文本中提取最外层 AUTHORITY["EPSG", code] 编码（全项目唯一实现）。
- * 标准 GDAL/QGIS/OGC WKT 顺序：SPHEROID → PRIMEM → DATUM → PROJECTION/UNIT → 外层 CRS 自身，
- * 因此投影 WKT 的 CRS 编码恒为【最后一个】EPSG AUTHORITY；取第一个会误取椭球/基准码（如 7019/4490）。
+ * 从 WKT 文本中提取【最外层 CRS 节点自身】的 AUTHORITY / ID 编码（全项目唯一实现）。
+ *
+ * 旧实现取全文最后一个 AUTHORITY：当 PROJCS 自身没有 AUTHORITY、而末尾带 VERTCS / 内层 GEOGCS 的
+ * AUTHORITY（ArcGIS Pro 的 Z 感知数据常见 `VERTCS[…AUTHORITY["EPSG",5773]]`）时，会误返回
+ * 内层地理码或垂直码，把米制坐标当经纬度。WKT2 的 `ID["EPSG",code]` 旧实现也匹配不到。
+ *
+ * 现按括号深度只认第一个顶层 CRS 节点的**直接子项**：投影 CRS 没有自身编码时返回空串，
+ * 交由上层按 WKT 别名 / 后端 pyproj 精确解析，不再回落到内层编码。
  */
 export function extractWktAuthorityCodeFromText(wktText = ''): string {
     const text = sanitizeWktText(wktText);
     if (!text) return '';
+    const head = TOP_LEVEL_CRS_RE.exec(text);
+    if (!head) return '';
 
-    const allAuthorities = Array.from(
-        text.matchAll(/AUTHORITY\s*\[\s*["'](EPSG|ESRI)["']\s*,\s*["']?(\d{3,6})["']?\s*\]/gi),
-    )
-        .map((item) => ({
-            authority: String(item?.[1] || '').toUpperCase(),
-            code: Number(item?.[2]),
-        }))
-        .filter((item) => (item.authority === 'EPSG' || item.authority === 'ESRI') && Number.isFinite(item.code));
+    let depth = 1;
+    let index = head.index + head[0].length;
+    let quote: string | null = null;
+    let found: { authority: string; code: number } | null = null;
+    while (index < text.length && depth > 0) {
+        const ch = text[index];
+        if (quote) {
+            if (ch === quote) quote = null;
+            index += 1;
+            continue;
+        }
+        if (ch === '"' || ch === "'") {
+            quote = ch;
+            index += 1;
+            continue;
+        }
+        if (ch === '[') {
+            depth += 1;
+            index += 1;
+            continue;
+        }
+        if (ch === ']') {
+            depth -= 1;
+            index += 1;
+            continue;
+        }
+        if (depth === 1 && (ch === 'A' || ch === 'a' || ch === 'I' || ch === 'i')) {
+            const prev = index > 0 ? text[index - 1] : '';
+            if (!prev || !/[A-Za-z0-9_]/.test(prev)) {
+                const match = DIRECT_AUTHORITY_RE.exec(text.slice(index));
+                if (match) {
+                    const authority = String(match[1] || '').toUpperCase();
+                    const code = Number(match[2]);
+                    if (Number.isFinite(code) && (authority === 'EPSG' || authority === 'ESRI')) {
+                        found = { authority, code };
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
 
-    if (!allAuthorities.length) return '';
-
-    const last = allAuthorities[allAuthorities.length - 1];
+    if (!found) return '';
     // EPSG 的 6000–9999 段通常为椭球/基准/单位等内部参数码，不作为外层投影码返回；
     // ESRI 权威码（如 54009 / 102003 / 102100）不在该约束内。
-    if (last.authority === 'EPSG' && last.code >= 6000 && last.code <= 9999) return '';
-    return `${last.authority}:${last.code}`;
+    if (found.authority === 'EPSG' && found.code >= 6000 && found.code <= 9999) return '';
+    return `${found.authority}:${found.code}`;
 }
 
 function detectFromPrj(prjText = ''): string {
@@ -100,12 +161,14 @@ function detectFromPrj(prjText = ''): string {
 
     if (isProjectedWkt) {
         // 对无 AUTHORITY 的 UTM 投影，可根据 Zone + 半球准确推断 EPSG 码
+        // 兼容 GDAL「UTM zone 48N」与 ESRI「UTM_Zone_48N」两种写法（旧正则 \b 无法匹配 48N 的 N）
         if (/UTM|UNIVERSAL\s+TRANSVERSE\s+MERCATOR/i.test(text)) {
-            const zoneMatch = text.match(/[Zz]one[_\s]+(\d{1,2})\b/i);
+            const zoneMatch = text.match(/[Zz]one[_\s]*(\d{1,2})(?![0-9])/i);
             if (zoneMatch?.[1]) {
                 const zone = parseInt(zoneMatch[1], 10);
-                const isSouth = /[_\s]S\b|South|Hemisphere\s*=\s*South/i.test(text);
-                const isWgs84 = /WGS[_\s]?84/i.test(text);
+                const isSouth = /[_\s]S\b|South|Hemisphere\s*=\s*South|\d{1,2}\s*S\b/i.test(text);
+                // ESRI 的 .prj 常写 WGS_1984（不是 WGS84）
+                const isWgs84 = /WGS[_\s]?(?:19)?84/i.test(text);
                 if (isWgs84 && zone >= 1 && zone <= 60) {
                     return `EPSG:${(isSouth ? 32700 : 32600) + zone}`;
                 }

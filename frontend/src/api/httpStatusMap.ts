@@ -86,6 +86,80 @@ export const HTTP_STATUS_MAP: Record<number, string> = {
     511: '需要网络认证',
 };
 
+/** 接口提示语言：zh-CN 用 HTTP_STATUS_MAP，en-US 用 HTTP_STATUS_MAP_EN */
+export type ApiMessageLanguage = 'zh-CN' | 'en-US';
+
+// ==================== HTTP 状态码英文描述（en-US 界面） ====================
+
+export const HTTP_STATUS_MAP_EN: Record<number, string> = {
+    100: 'Continue',
+    101: 'Switching Protocols',
+    102: 'Processing',
+    103: 'Early Hints',
+
+    200: 'OK',
+    201: 'Created',
+    202: 'Accepted',
+    203: 'Non-Authoritative Information',
+    204: 'No Content',
+    205: 'Reset Content',
+    206: 'Partial Content',
+    207: 'Multi-Status',
+    208: 'Already Reported',
+    226: 'IM Used',
+
+    300: 'Multiple Choices',
+    301: 'Moved Permanently',
+    302: 'Found',
+    303: 'See Other',
+    304: 'Not Modified',
+    305: 'Use Proxy',
+    307: 'Temporary Redirect',
+    308: 'Permanent Redirect',
+
+    400: 'Invalid request parameters',
+    401: 'Unauthorized, please sign in again',
+    402: 'API quota exhausted — sign in for a higher limit',
+    403: 'Access denied',
+    404: 'Resource not found',
+    405: 'Method not allowed',
+    406: 'Not acceptable',
+    407: 'Proxy authentication required',
+    408: 'Request timeout',
+    409: 'Resource conflict',
+    410: 'Resource is gone',
+    411: 'Length required',
+    412: 'Precondition failed',
+    413: 'Payload too large',
+    414: 'URI too long',
+    415: 'Unsupported media type',
+    416: 'Range not satisfiable',
+    417: 'Expectation failed',
+    418: "I'm a teapot",
+    421: 'Misdirected request',
+    422: 'Validation failed',
+    423: 'Resource is locked',
+    424: 'Failed dependency',
+    425: 'Too early',
+    426: 'Upgrade required',
+    428: 'Precondition required',
+    429: 'Too many requests, please try again later',
+    431: 'Request header fields too large',
+    451: 'Unavailable for legal reasons',
+
+    500: 'Internal server error',
+    501: 'Not implemented',
+    502: 'Bad gateway',
+    503: 'Service unavailable',
+    504: 'Gateway timeout',
+    505: 'HTTP version not supported',
+    506: 'Variant also negotiates',
+    507: 'Insufficient storage',
+    508: 'Loop detected',
+    510: 'Not extended',
+    511: 'Network authentication required',
+};
+
 // ==================== 高德 API infocode 映射 ====================
 
 export const AMAP_INFOCODE_MAP: Record<string, string> = {
@@ -153,16 +227,26 @@ export const AMAP_INFOCODE_MAP: Record<string, string> = {
 // ==================== 辅助函数 ====================
 
 /**
- * 根据 HTTP 状态码获取中文描述
+ * 根据 HTTP 状态码获取描述
  * 优先使用自定义映射，未知码返回通用描述
  *
  * @param {number} statusCode - HTTP 状态码
- * @returns {string} 中文描述
+ * @param {ApiMessageLanguage} [language='zh-CN'] - 提示语言（缺省中文，既有调用方零改动）
+ * @returns {string} 状态描述
  */
-export function getHttpStatusMessage(statusCode: any) {
+export function getHttpStatusMessage(statusCode: any, language: ApiMessageLanguage = 'zh-CN') {
     const code = Number(statusCode);
-    if (HTTP_STATUS_MAP[code]) {
-        return HTTP_STATUS_MAP[code];
+    const map = language === 'en-US' ? HTTP_STATUS_MAP_EN : HTTP_STATUS_MAP;
+    if (map[code]) {
+        return map[code];
+    }
+    if (language === 'en-US') {
+        if (code >= 100 && code < 200) return 'Informational';
+        if (code >= 200 && code < 300) return 'Success';
+        if (code >= 300 && code < 400) return 'Redirection';
+        if (code >= 400 && code < 500) return 'Client error';
+        if (code >= 500 && code < 600) return 'Server error';
+        return `Unknown status (${code})`;
     }
     if (code >= 100 && code < 200) return '信息响应';
     if (code >= 200 && code < 300) return '成功';
@@ -191,10 +275,11 @@ export function getAmapErrorMessage(infocode: any) {
  * @param {string}   [detail]       - 后端返回的原始 detail/message
  * @param {object}   [options]      - 可选项
  * @param {string}   [options.endpoint] - 请求路径（附加到提示中便于排查）
+ * @param {ApiMessageLanguage} [options.language] - 兜底状态描述的语言（缺省中文）
  * @returns {string} 用户可读的错误消息
  */
 export function buildHttpErrorMessage(statusCode: any, detail?: any, options: any = {}) {
-    const baseMessage = getHttpStatusMessage(statusCode);
+    const baseMessage = getHttpStatusMessage(statusCode, options.language);
 
     // 优先使用后端返回的 detail，它通常更具体
     let msg = (typeof detail === 'string' && detail.trim()) ? detail.trim() : baseMessage;

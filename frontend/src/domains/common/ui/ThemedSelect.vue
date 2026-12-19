@@ -149,6 +149,7 @@
         min-height: 40px;
     }
     .themed-select-option {
+        min-height: 40px;
         padding: 11px 10px;
     }
 }

@@ -271,18 +271,27 @@ export async function parseShpPartsToGeoJSON(
         if (available) {
             resolvedSourceCrs = available;
         } else if (prjText) {
-            const backend = await resolveCrsViaBackend(prjText);
-            if (backend?.proj4) {
-                const key =
-                    backend.code && /^(?:EPSG|ESRI):\d{3,6}(?:\+\d{3,6})?$/i.test(backend.code)
-                        ? backend.code
-                        : backend.proj4;
-                const registered = await ensureProjectionAvailable(key);
-                if (registered) {
-                    resolvedSourceCrs = registered;
-                    resolvedNeedsTransform = registered !== projection.targetCrs;
-                    resolvedPrjOk = true;
-                    datumWarning = datumWarning || backend.datumWarning || '';
+            // 权威码（如 .prj 只带 AUTHORITY["ESRI",...]）本地/离线无法解析时，
+            // 退回按 .prj WKT 原文本地注册，避免原本能靠 proj4 解析的投影直接失败。
+            const localWkt = await ensureProjectionAvailable(prjText);
+            if (localWkt) {
+                resolvedSourceCrs = localWkt;
+                resolvedNeedsTransform = localWkt !== projection.targetCrs;
+                resolvedPrjOk = true;
+            } else {
+                const backend = await resolveCrsViaBackend(prjText);
+                if (backend?.proj4) {
+                    const key =
+                        backend.code && /^(?:EPSG|ESRI):\d{3,6}(?:\+\d{3,6})?$/i.test(backend.code)
+                            ? backend.code
+                            : backend.proj4;
+                    const registered = await ensureProjectionAvailable(key);
+                    if (registered) {
+                        resolvedSourceCrs = registered;
+                        resolvedNeedsTransform = registered !== projection.targetCrs;
+                        resolvedPrjOk = true;
+                        datumWarning = datumWarning || backend.datumWarning || '';
+                    }
                 }
             }
         }

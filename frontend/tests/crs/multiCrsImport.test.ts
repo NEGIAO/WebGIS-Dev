@@ -251,6 +251,36 @@ describe('Non-native CRS overlay confirmation', () => {
         expect(cancelledResult.status).toBe('cancelled');
     });
 
+    it('still asks once in the overlay for a manual override when forceConfirm is set (backend reprojection)', async () => {
+        const handle = startImport(
+            { sceneId: 'test-crs-manual', engine: 'ol', source: { kind: 'upload' }, displayName: 'manual.tif' },
+            async (context) => {
+                await confirmNonNativeCrs(context, {
+                    code: 'EPSG:4547',
+                    datasetName: 'manual.tif',
+                    confidence: 'override',
+                    skipIfOverride: true,
+                    forceConfirm: true,
+                    sourceLabel: '手动指定',
+                });
+                return context.commit({ sceneId: 'test-crs-manual', engine: 'ol', layerId: 'l-manual', tocNodeId: 'l-manual' });
+            },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const pending = handle.pendingInputs();
+        expect(pending).toHaveLength(1);
+        expect(pending[0].kind).toBe('crs-confirm');
+        expect(pending[0].display).toBe('overlay');
+        expect((pending[0].meta as any).sourceLabel).toBe('手动指定');
+
+        await submitImportInput(handle.taskId, {
+            itemId: pending[0].itemId,
+            requestId: pending[0].requestId,
+            value: { action: 'confirm' },
+        });
+        expect((await handle.result).status).toBe('succeeded');
+    });
+
     it('recognizes ESRI:* authority codes and EPSG:a+b compound CRS codes', () => {
         expect(normalizeProjectionCode('ESRI:102003')).toBe('ESRI:102003');
         expect(normalizeProjectionCode('esri:54009')).toBe('ESRI:54009');

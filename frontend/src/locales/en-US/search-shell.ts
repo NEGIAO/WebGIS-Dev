@@ -26,6 +26,15 @@ export default {
         searchStart: 'Search location name...', searchEnd: 'Search location name...',
         notSet: 'Not set',
         providers: { tianditu: 'Tianditu', nominatim: 'International (Nominatim)', amap: 'Gaode (Amap)' },
+        submit: 'Search',
+        providerShort: { tianditu: 'Tianditu', nominatim: 'Intl', amap: 'Gaode' },
+        providerDesc: {
+            amap: 'Precise POI search in China',
+            tianditu: 'Official place names & administrative divisions',
+            nominatim: 'Global OSM place-name database',
+            amapOverseas: 'POI search in mainland China',
+        },
+        providersRecommended: { amap: 'Gaode (Recommended)', nominatim: 'International (Recommended)' },
     },
     swipe: {
         title: 'Swipe Analysis - Select Comparison Basemap',

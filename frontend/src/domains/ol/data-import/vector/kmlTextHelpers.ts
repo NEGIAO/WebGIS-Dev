@@ -9,6 +9,7 @@ import KML from 'ol/format/KML';
 import { applyKmlStylesToFeatures } from './kmlStyleAdapter';
 import { detectProjectionFromKmlText } from '@common/map-view/geo/index';
 import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
+import { translate } from '@common/app/useLocale';
 import type { ImportContext } from '@common/data-import/pipeline/types';
 import { extractKmlPresentationDocument, rememberKmlPresentation } from '@common/portrayal/kmlStyleExchange';
 
@@ -145,18 +146,22 @@ export function createKmlTextHelpers({ message, resolveSupportedProjection }: Km
             skipOverrideConfirm?: boolean;
         } = {},
     ) {
+        const rawText = typeof kmlText === 'string' ? kmlText : '';
         const rawProjection = explicitProjection || detectProjectionFromKmlText(kmlText);
         const dataProjection = await resolveSupportedProjection(
             rawProjection,
             'EPSG:4326',
             label,
         );
+        const declaredByFile = !!explicitProjection || /srsName\s*=/i.test(rawText);
         await confirmNonNativeCrs(options.importContext, {
             code: dataProjection,
             datasetName: options.datasetName || label,
-            confidence: options.skipOverrideConfirm ? 'override' : explicitProjection ? 'declared' : 'inferred',
+            confidence: options.skipOverrideConfirm ? 'override' : declaredByFile ? 'declared' : 'inferred',
             skipIfOverride: !!options.skipOverrideConfirm,
-            sourceLabel: explicitProjection ? 'KML srsName 声明' : 'KML 坐标特征推断',
+            sourceLabel: declaredByFile
+                ? translate('importCrs.sourceKmlSrs')
+                : translate('importCrs.sourceKmlInferred'),
             fileSizeBytes: typeof kmlText === 'string' ? kmlText.length : undefined,
         });
         // 由 SDK 读取其支持的完整 KML 样式，再交统一体系保存原生基线与中立 sidecar。

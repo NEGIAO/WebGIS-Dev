@@ -2023,7 +2023,7 @@ button:focus-visible {
     padding: 0.1rem 0.55rem;
     border-radius: 999px;
     background: var(--bg-primary);
-    font-size: 0.72rem;
+    font-size: 0.78rem;
     font-weight: 700;
     line-height: 1.4;
     letter-spacing: 0.02em;
@@ -3024,7 +3024,7 @@ button:focus-visible {
     border-radius: 999px;
     background: rgba(var(--brand-primary-rgb), 0.055);
     color: var(--text-secondary);
-    font-size: 0.72rem;
+    font-size: 0.78rem;
     font-weight: 600;
     line-height: 1.5;
     letter-spacing: 0.01em;
@@ -4814,7 +4814,7 @@ button:focus-visible {
     }
 
     .btn-primary {
-        height: 38px;
+        height: 40px;
         padding: 0 1rem;
     }
 

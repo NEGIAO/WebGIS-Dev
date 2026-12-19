@@ -127,12 +127,32 @@ export function parseCoordinatePairText(rawText: unknown): ParsedCoordinatePair 
     const dmsRegex = /(东经|西经|北纬|南纬|[EWNS])?\s*([+-]?\d{1,3})\s*[°º度]\s*(\d{1,2})\s*['′分]\s*(\d{1,2}(?:\.\d+)?)?\s*["″秒]?\s*(东经|西经|北纬|南纬|[EWNS])?/gi;
     const dmsMatches = [...text.matchAll(dmsRegex)];
     if (dmsMatches.length >= 2) {
-        const items = dmsMatches.slice(0, 2).map((m) => {
-            const hemi = (m[1] || m[5] || '').toUpperCase();
-            return { hemi, value: dmsToDecimal(m[2], m[3], m[4] || '0', hemi) };
-        });
         const isLonHemi = (h: string) => h === 'E' || h === 'W' || h === '东经' || h === '西经';
         const isLatHemi = (h: string) => h === 'N' || h === 'S' || h === '北纬' || h === '南纬';
+        const coords = dmsMatches.slice(0, 2).map((m) => ({
+            leading: (m[1] || '').toUpperCase(),
+            trailing: (m[5] || '').toUpperCase(),
+            deg: m[2],
+            min: m[3],
+            sec: m[4] || '0',
+        }));
+        // 两个坐标仅以空白分隔时，前一坐标的正则会吞掉后一坐标的方位前缀
+        // （如「北纬39°… 西经73°…」中的「西经」）；若前后方位轴冲突且后一坐标无前缀，归还给后者。
+        const [first, second] = coords;
+        if (
+            first.leading &&
+            first.trailing &&
+            !second.leading &&
+            ((isLonHemi(first.leading) && isLatHemi(first.trailing)) ||
+                (isLatHemi(first.leading) && isLonHemi(first.trailing)))
+        ) {
+            second.leading = first.trailing;
+            first.trailing = '';
+        }
+        const items = coords.map((coord) => {
+            const hemi = coord.leading || coord.trailing;
+            return { hemi, value: dmsToDecimal(coord.deg, coord.min, coord.sec, hemi) };
+        });
         if (isLatHemi(items[0].hemi) && isLonHemi(items[1].hemi)) {
             return finalize(items[1].value, items[0].value, true);
         }

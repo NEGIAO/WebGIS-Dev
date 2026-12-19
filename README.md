@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.42）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.43）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -39,6 +39,7 @@
 | | |
 |:---|:---|
 | **AI 影像地理重建** | 导出标准画幅瓦片 PNG 供外部 AI 超分重建、要素提取、变化检测或目标识别，一键回注 WGS84/EPSG:3857 坐标与 RGBA 透明通道为 GeoTIFF，直入 2D/3D 地图参与量测与分析 |
+| **多坐标系支持** | 本地离线解析 EPSG / URN / WKT1 / WKT2 / ESRI PRJ / `+proj=`（不依赖外网 epsg.io）；自动识别 CGCS2000 / 西安 80 / 北京 54 / UTM 南北半球 / HK80 / TWD97 并提示七参数基准风险；非原生 CRS 导入前遮罩确认——矢量前端 proj4 重投影、GeoTIFF 走后端 rasterio 精确重投影（含 Helmert 基准转换与色表/掩膜保留） |
 | **双引擎同源切换** | 视图状态双向同步，URL 分享可还原 |
 | **非标准瓦片纠偏** | GCJ-02 / BD-09 逐瓦片重采样到 WGS-84，双引擎零改造 |
 | **三源建筑白模抓取** | 腾讯 / 高德 / 天地图共用解码链路，自动入库 TOC |
@@ -101,7 +102,7 @@
 | **本地跑起来** | [快速开始](#-快速开始) · [配置指南](Docs/Guide/configuration.md) · [OAuth 部署](Docs/Guide/oauth-deployment.md) · [FAQ](Docs/Guide/faq.md) |
 | **理解架构** | [系统总览](Docs/Architecture/system-architecture.md) · [双引擎](Docs/Architecture/ol-cesium-dual-engine.md) · [CI/CD](Docs/Architecture/cicd-pipeline.md) · [部署与域名](Docs/Architecture/deployment-relationship.md) · [三层配置](Docs/Architecture/configuration-three-tier.md) · [全部](Docs/Architecture/) |
 | **接手开发** | [Force_command](Docs/Force_command.md) · [交接](Docs/Guide/handover.md) · [开发约定](Docs/Guide/dev-conventions.md) · [开发指南](Docs/Guide/dev-guide.md) · [开发记录](Docs/LLM_record/) |
-| **查功能实现** | [底图源](Docs/Architecture/basemap-source-system.md) · [数据导入](Docs/Architecture/multi-format-data-import.md) · [空间分析](Docs/Architecture/spatial-analysis-backend.md) · [Agent 能力](Docs/Architecture/agent-capability-system.md) · [账号与配额](Docs/Architecture/account-system-ai-quota.md) |
+| **查功能实现** | [底图源](Docs/Architecture/basemap-source-system.md) · [数据导入](Docs/Architecture/multi-format-data-import.md) · [多坐标系解析与规范化](Docs/Architecture/multi-crs-parsing-and-normalization.md) · [空间分析](Docs/Architecture/spatial-analysis-backend.md) · [Agent 能力](Docs/Architecture/agent-capability-system.md) · [账号与配额](Docs/Architecture/account-system-ai-quota.md) |
 | **查代码位置** | [目录总览](Docs/Guide/project-structure.md) · [前端树](Docs/Guide/frontend-structure.md) · [后端树](Docs/Guide/backend-structure.md) |
 | **追溯历史** | [版本演进](#-版本演进) · [CHANGELOG](Docs/Guide/CHANGELOG.md) · [方案与待办](Docs/TODO/README.md) · [历史决策](Docs/Architecture/decisions/) |
 | **演示与样例** | [Docs/Demo](Docs/Demo/README.md) |
@@ -199,9 +200,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.43** | 2026-12-19 | 暂存区整批整合为唯一版本：落地页首屏新增版本徽章（README 构建基线，URL `?v=` 只读候选与缓存/Worker/远端同走只更新不回退闸门）与「多坐标系支持」通栏功能卡（核心功能 13 卡）；英文界面补全（地名搜索框/图层面板/搜索服务项/AI 欢迎语/错误 toast 与 CRS 确认卡片本地化，底图目录名称保持中文动态维护）并修复游客偏好 403（游客只存本机、登录账号正常远端同步）与切 3D 相机贴脸（真实垂直视场角 + 1 km 最小取景跨度）；全面评审修复后端栅格重投影 P0（仅允许 GeoTIFF 驱动、Helmert 基准转换、掩膜/色表保留、并发与体积护栏）、Cesium 后端重投影请求与取景边界、导入管线大文件前置测体积/歧义坐标阻断/overlay 输入护栏、CRS 引擎 WKT 顶层编码/别名/UTM 识别，并补齐图层属性面板与图层树/属性表/二维域 i18n、DMS 坐标粘贴、触屏 40px、落地页版本来源顺序等补审修复与回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.42** | 2026-12-19 | 暂存区整批整合为唯一版本：多坐标系识别与规范化（后端本地 pyproj `/api/geo/crs/resolve` + rasterio GeoTIFF 重投影 `/api/geo/raster/reproject`，EPSG 离线优先；前端支持 EPSG/URN/WKT/ESRI PRJ/`+proj=`、西安 80/北京 54/CGCS2000/UTM 与基准风险提示，非原生 CRS 导入前遮罩确认）；≥50 MB/≥200 MB 大文件导入遮罩确认；属性表 UI/交互 Bug 集中修复（图标 fill 破坏、拖拽热区、双击编辑、固定操作列等）；`AccordionCard` 手风琴卡片重构 TOC 样式/上传区/地图下载面板；符号模板净面/斜纹/网格与制图字体随机；Blender 风格相机取景；本批 Code Review 另修复 CRS 接口阻塞事件循环并校准失效的符号回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.41** | 2026-12-18 | 暂存区整批整合为唯一版本：Bug 与历史遗留问题集中审计修复（39 项）——后端 Agent 配置 `0.0` 折叠、HTTPException 响应头透传、legacy 登录节流、游客 token 落库失败仍签发、下载提前取消丢配额、OAuth 绑定账号接管、SSRF DNS 复判与 CGNAT 拦截、空间分析匿名调用、个人 Key 代理护栏、realtime 线程化等；前端 401 语义细分、会话快照缓存、TouchList 真机缩放锁失效、Agent 坐标校验、个人 Key 假成功、飞行 HUD 状态、罗盘/高程网格透明度、概览图 token 轮换等；配套新增/扩充前后端回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.40** | 2026-12-17 | 本批暂存区整合为唯一版本：本地 Docker AI 宿主网关联调（`host.docker.internal` 回环识别 + `AGENT_ALLOW_INSECURE_BASE_URL`）；移动端整页缩放锁（viewport + 触摸手势锁，地图/表单豁免）；三维模块资源加载统一 HUD 实时字节进度与取消（风场/人物漫游/路线漫游/面状航线/流体淹没），修复人物漫游碰撞失效与朝向/动画僵直；地名搜索默认高德、选中自动折叠与再聚焦无感展开、捕获阶段全局失焦收起、统一结果浮层白卡重构（hex 712→703）；本批暂存区 Code Review 另修复同 owner 加载会话互相关闭遮罩、人物漫游重入、主动切动画被误判播完、地名检索过期响应回填、路线漫游重入等缺陷。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -269,6 +270,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.42 · 开发中 · 最后更新 2026-12-19</sub>
+<sub>V3.7.43 · 开发中 · 最后更新 2026-12-19</sub>
 
 </div>

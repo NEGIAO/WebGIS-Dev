@@ -612,6 +612,11 @@ export default {
         inputPlaceholder: '114.302E, 34.814N 或 114°18\'08.64"E, 34°48\'52.56"N',
         toggleCoord: '显示或隐藏坐标',
     },
+    importCrs: {
+        sourceKmlSrs: 'KML srsName 声明',
+        sourceKmlInferred: 'KML 坐标特征推断',
+        sourceSridHeader: 'SRID / 文件头声明',
+    },
     // 平台额度耗尽（HTTP 402）统一提示：由 api/quotaNotice.ts 在任意计费调用
     // 被平台拦截时组装，按角色给出不同出路（游客登录提额 / 注册等次日 / 管理员调额）
     apiQuota: {

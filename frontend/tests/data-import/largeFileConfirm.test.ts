@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     CRITICAL_FILE_WARN_BYTES,
     LARGE_FILE_WARN_BYTES,
@@ -6,6 +6,7 @@ import {
     formatLargeByteSize,
     measureImportPayloadSize,
 } from '../../src/domains/common/data-import/largeFileConfirm';
+import { measureUploadPayload } from '../../src/domains/common/data-import/decompressor';
 import { startImport, submitImportInput } from '../../src/domains/common/data-import/pipeline';
 
 describe('largeFileConfirm', () => {
@@ -97,5 +98,106 @@ describe('largeFileConfirm', () => {
             value: { action: 'cancel' },
         });
         expect((await cancelHandle.result).status).toBe('cancelled');
+    });
+
+    it('marks a large batch of small files as warning, only a single huge file as critical', async () => {
+        const handle = startImport(
+            { sceneId: 'test-large', engine: 'ol', source: { kind: 'upload' }, displayName: 'tiles-dir' },
+            async (context) => {
+                // 30 个 10MB 小文件：总体积 300MB 但单文件均远低于高危阈值（3D Tiles 目录 / GeoTIFF 金字塔场景）
+                const resources = Array.from({ length: 30 }, (_, index) => ({ name: `tile-${index}.b3dm`, size: 10 * 1024 * 1024 }));
+                await confirmLargeFileImport(context, { name: 'tiles-dir', resources });
+                return context.commit({ sceneId: 'test-large', engine: 'ol', layerId: 't1', tocNodeId: 't1' });
+            },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const pending = handle.pendingInputs();
+        expect(pending).toHaveLength(1);
+        expect((pending[0].meta as any).totalBytes).toBe(300 * 1024 * 1024);
+        expect((pending[0].meta as any).maxFileBytes).toBe(10 * 1024 * 1024);
+        expect((pending[0].meta as any).severity).toBe('warning');
+        await submitImportInput(handle.taskId, {
+            itemId: pending[0].itemId,
+            requestId: pending[0].requestId,
+            value: { action: 'confirm' },
+        });
+        expect((await handle.result).status).toBe('succeeded');
+    });
+
+    it('measures dragged directory entries (FileSystemEntry) from metadata before any content is read', async () => {
+        let contentReads = 0;
+        const makeFile = (name: string, size: number) => ({
+            name,
+            size,
+            arrayBuffer: async () => {
+                contentReads += 1;
+                return new ArrayBuffer(size);
+            },
+        });
+        const makeFileEntry = (name: string, size: number) => ({
+            isFile: true,
+            isDirectory: false,
+            name,
+            fullPath: `/${name}`,
+            file: (resolve: (file: any) => void) => resolve(makeFile(name, size)),
+        });
+        const dirEntry = {
+            isFile: false,
+            isDirectory: true,
+            name: 'dataset',
+            createReader: () => {
+                let done = false;
+                return {
+                    readEntries: (cb: (entries: any[]) => void) => {
+                        if (done) return cb([]);
+                        done = true;
+                        cb([makeFileEntry('big.tif', CRITICAL_FILE_WARN_BYTES + 1), makeFileEntry('small.json', 1024)]);
+                    },
+                };
+            },
+        };
+
+        const measured = await measureUploadPayload({ name: 'dataset', resources: [dirEntry] });
+
+        expect(measured).toEqual([
+            { name: 'dataset/big.tif', size: CRITICAL_FILE_WARN_BYTES + 1 },
+            { name: 'dataset/small.json', size: 1024 },
+        ]);
+        // 只读元数据，未读取任何文件内容
+        expect(contentReads).toBe(0);
+        // 可直接喂给 measureImportPayloadSize 触发高危确认
+        const payload = measureImportPayloadSize({ name: 'dataset', resources: measured });
+        expect(payload.totalBytes).toBe(CRITICAL_FILE_WARN_BYTES + 1 + 1024);
+        expect(payload.maxFileBytes).toBe(CRITICAL_FILE_WARN_BYTES + 1);
+    });
+
+    it('measures wrapped { name, content/file } payloads and tolerates a failing entry', async () => {
+        const onError = vi.fn();
+        const failingEntry = {
+            isFile: true,
+            isDirectory: false,
+            name: 'unreadable.bin',
+            fullPath: '/unreadable.bin',
+            file: (_resolve: (file: any) => void, reject: (error: unknown) => void) => reject(new Error('denied')),
+        };
+        const measured = await measureUploadPayload(
+            {
+                name: 'bundle',
+                resources: [
+                    { name: 'wrapped.tif', content: new ArrayBuffer(CRITICAL_FILE_WARN_BYTES + 1) },
+                    { name: 'wrapped.json', file: { name: 'inner.json', size: 2048 } },
+                    failingEntry,
+                    { name: 'plain.txt', size: 512 },
+                ],
+            },
+            { onError },
+        );
+        expect(measured).toEqual([
+            { name: 'wrapped.tif', size: CRITICAL_FILE_WARN_BYTES + 1 },
+            { name: 'inner.json', size: 2048 },
+            { name: 'plain.txt', size: 512 },
+        ]);
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onError.mock.calls[0]?.[0]).toBe('/unreadable.bin');
     });
 });

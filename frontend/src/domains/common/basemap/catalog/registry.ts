@@ -32,6 +32,8 @@ import type {
  * 预设条目构建（带版本缓存）：条目优先取源图层定义中的显式元数据
  * （catalogCategory/provider/coord/description），只有服务入口等没有源图层的
  * 条目才回退到 taxonomy 推断；layers 登记变更（热重载重登记）时缓存失效重建。
+ *
+ * 底图名称由中文定义层（basemapPresets / definitions）动态维护，不做英文同步。
  */
 let entriesCache: BasemapCatalogEntry[] | null = null;
 let entriesCacheVersion = -1;

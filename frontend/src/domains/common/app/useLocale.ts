@@ -288,6 +288,14 @@ export function translate(path: string, params: Record<string, any> = {}) {
 }
 
 /**
+ * 当前界面语言（非组件环境读取用；在 computed 内调用会建立响应式依赖）。
+ * @returns {'zh-CN'|'en-US'}
+ */
+export function getLocaleLanguage() {
+    return currentLanguage.value;
+}
+
+/**
  * Vue 组合式 API 封装。
  * @returns {{ language: import('vue').ComputedRef<string>, setLanguage: typeof setLocaleLanguage, t: typeof translate, loadLocaleMessages: typeof loadLocaleMessages }}
  */

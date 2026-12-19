@@ -2,12 +2,14 @@
  * crsConfirm.ts — 非原生坐标系（非 EPSG:4326 / EPSG:3857）导入前遮罩确认工具
  *
  * 职责：
- * 1. 判断坐标系是否属于引擎原生支持（EPSG:4326 / EPSG:3857 / CRS84）；
+ * 1. 判断坐标系是否属于引擎原生支持（EPSG:4326 / EPSG:3857 / CRS84 各写法）；
  * 2. 将 EPSG / WKT / PROJ 编码解析为用户可读的坐标系摘要（家族、带号、中央经线、椭球、数据量与基准风险）；
+ *    文案随界面语言（core 语言包 common.importCrs*），中文界面保持原有措辞；
  * 3. 在执行全量几何解析与重投影之前，借助现有导入管线的 waitForInput({ display: 'overlay' })
- *    在 GlobalLoading 遮罩中暂停，等待用户决定「继续转换并导入」或「取消导入」。
+ *    在 GlobalLoading 遮罩中暂停，等待用户决定「继续转换并导入」或「跳过此数据集」。
  */
 
+import { translate } from '@common/app/useLocale';
 import { ImportPipelineError } from '../pipeline/errors';
 import type { ImportContext } from '../pipeline/types';
 import { buildCrsDatumWarning, describeGaussKruger } from './crsPresets';
@@ -55,9 +57,18 @@ export function isNativeCrs(code?: string | null): boolean {
     const raw = String(code ?? '').trim().toUpperCase();
     if (!raw) return true;
     if (raw === 'EPSG:4326' || raw === 'EPSG:3857' || raw === '4326' || raw === '3857') return true;
-    if (raw === 'CRS84' || raw === 'OGC:CRS84' || raw === 'URN:OGC:DEF:CRS:OGC:1.3:CRS84') return true;
+    if (
+        raw === 'CRS84' ||
+        raw === 'CRS:84' ||
+        raw === 'OGC:CRS84' ||
+        raw === 'OGC:CRS:84' ||
+        raw === 'URN:OGC:DEF:CRS:OGC:1.3:CRS84' ||
+        raw === 'URN:OGC:DEF:CRS:OGC::CRS84'
+    ) {
+        return true;
+    }
     if (raw === 'URN:OGC:DEF:CRS:EPSG::4326' || raw === 'URN:OGC:DEF:CRS:EPSG::3857') return true;
-    if (raw === 'EPSG:900913' || raw === '900913') return true;
+    if (raw === 'EPSG:900913' || raw === '900913' || raw === 'EPSG:102100' || raw === 'EPSG:102113') return true;
     return false;
 }
 
@@ -74,31 +85,38 @@ function confidenceText(confidence?: DescribeCrsConfirmOptions['confidence'], fa
     if (fallback) return fallback;
     switch (confidence) {
         case 'declared':
-            return '文件内声明';
+            return translate('common.importCrsSourceDeclared');
         case 'inferred':
-            return '坐标特征推断';
+            return translate('common.importCrsSourceInferred');
         case 'ambiguous':
-            return '存在歧义（需复核）';
+            return translate('common.importCrsSourceAmbiguous');
         case 'override':
-            return '手动指定';
+            return translate('common.importCrsSourceOverride');
         default:
-            return '自动识别';
+            return translate('common.importCrsSourceAuto');
     }
 }
 
+/** 中央经线文本：东经正数写 °E，西经负数写 °W（沿用中文/英文通用格式） */
+function formatCentralMeridian(cm: number): string {
+    return cm >= 0 ? `${cm}°E` : `${Math.abs(cm)}°W`;
+}
+
 /**
- * 将 EPSG / WKT / PROJ 编码解析为遮罩卡片可读的结构化信息。
+ * 将 EPSG / WKT / PROJ 编码解析为遮罩卡片可读的结构化信息（文案随界面语言）。
  */
 export function describeCrsForConfirm(options: DescribeCrsConfirmOptions): CrsConfirmInfo {
     const code = String(options.code || '').trim();
     const upper = code.toUpperCase();
     const epsgNum = /^EPSG:(\d{3,6})$/.test(upper) ? Number(upper.slice(5)) : Number.NaN;
-    const datasetName = String(options.datasetName || '当前数据').trim();
+    const datasetName = String(options.datasetName || translate('common.importCrsDefaultDataset')).trim();
     const sourceLabel = confidenceText(options.confidence, options.sourceLabel);
     const datumWarning = options.datumWarning ?? buildCrsDatumWarning(code);
 
-    let label = options.backendName || options.prjName || code || '未知坐标系';
-    let family = options.backendIsProjected ? '投影坐标系' : '非原生坐标系';
+    let label = options.backendName || options.prjName || code || translate('common.importCrsUnknown');
+    let family = options.backendIsProjected
+        ? translate('common.importCrsFamilyProjected')
+        : translate('common.importCrsFamilyNonNative');
     let detail = '';
 
     // ① UTM（WGS84）北半球 32601~32660 / 南半球 32701~32760
@@ -106,67 +124,85 @@ export function describeCrsForConfirm(options: DescribeCrsConfirmOptions): CrsCo
         const zone = epsgNum - 32600;
         const cm = zone * 6 - 183;
         label = `WGS 84 / UTM zone ${zone}N`;
-        family = 'UTM 投影';
-        detail = `第 ${zone} 带 · 北半球 · 中央经线 ${cm >= 0 ? `${cm}°E` : `${Math.abs(cm)}°W`} · 米`;
+        family = translate('common.importCrsFamilyUtm');
+        detail = translate('common.importCrsDetailUtm', {
+            zone,
+            hemisphere: translate('common.importCrsHemisphereNorth'),
+            cm: formatCentralMeridian(cm),
+        });
     } else if (epsgNum >= 32701 && epsgNum <= 32760) {
         const zone = epsgNum - 32700;
         const cm = zone * 6 - 183;
         label = `WGS 84 / UTM zone ${zone}S`;
-        family = 'UTM 投影';
-        detail = `第 ${zone} 带 · 南半球 · 中央经线 ${cm >= 0 ? `${cm}°E` : `${Math.abs(cm)}°W`} · 米`;
+        family = translate('common.importCrsFamilyUtm');
+        detail = translate('common.importCrsDetailUtm', {
+            zone,
+            hemisphere: translate('common.importCrsHemisphereSouth'),
+            cm: formatCentralMeridian(cm),
+        });
     } else {
         // ② 中国三大高斯-克吕格体系（CGCS2000 / 西安 1980 / 北京 1954）
         const gk = describeGaussKruger(code);
         if (gk) {
-            label = `${gk.label} / ${gk.degree} 度带`;
-            family = '高斯-克吕格投影';
-            detail = [
-                gk.withZonePrefix ? `带号 ${gk.zone}（含带号前缀）` : `带号 ${gk.zone}（无前缀）`,
-                `中央经线 ${gk.centralMeridian}°E`,
-                `椭球 ${gk.ellps}`,
-                '米',
-            ].join(' · ');
+            const datumLabel = gk.datum === 'xian1980'
+                ? translate('common.importCrsDatumXian80')
+                : gk.datum === 'beijing1954'
+                    ? translate('common.importCrsDatumBeijing54')
+                    : gk.label;
+            label = `${datumLabel} / ${translate('common.importCrsGkZoneSuffix', { degree: gk.degree })}`;
+            family = translate('common.importCrsFamilyGk');
+            detail = translate(
+                gk.withZonePrefix ? 'common.importCrsDetailGkPrefixed' : 'common.importCrsDetailGkNoPrefix',
+                { zone: gk.zone, cm: gk.centralMeridian, ellps: gk.ellps },
+            );
         } else if (epsgNum === 4490) {
             label = 'CGCS2000';
-            family = '地理坐标系';
-            detail = 'GRS80 椭球 · 经纬度（度）';
+            family = translate('common.importCrsFamilyGeographic');
+            detail = translate('common.importCrsDetailCgcs2000');
         } else if (epsgNum === 4610) {
-            label = '西安 1980';
-            family = '地理坐标系';
-            detail = 'IAU76 椭球 · 经纬度（度）';
+            label = translate('common.importCrsDatumXian80');
+            family = translate('common.importCrsFamilyGeographic');
+            detail = translate('common.importCrsDetailXian80');
         } else if (epsgNum === 4214) {
-            label = '北京 1954';
-            family = '地理坐标系';
-            detail = 'Krasovsky 椭球 · 经纬度（度）';
+            label = translate('common.importCrsDatumBeijing54');
+            family = translate('common.importCrsFamilyGeographic');
+            detail = translate('common.importCrsDetailBeijing54');
         } else if (epsgNum === 2326) {
             label = 'Hong Kong 1980 Grid';
-            family = '地方方格网投影';
-            detail = '横轴墨卡托 · 国际椭球 · 米';
+            family = translate('common.importCrsFamilyLocalGrid');
+            detail = translate('common.importCrsDetailHk80');
         } else if (epsgNum === 3826) {
             label = 'TWD97 / TM2 zone 121';
-            family = '地方投影';
-            detail = '中央经线 121°E · GRS80 · 米';
+            family = translate('common.importCrsFamilyLocalProjected');
+            detail = translate('common.importCrsDetailTwd97');
         } else if (upper.startsWith('ESRI:')) {
             label = options.backendName || options.prjName || upper;
-            family = 'ESRI 投影坐标系';
+            family = translate('common.importCrsFamilyEsri');
             detail = options.backendUnits
-                ? `ESRI 权威代码 · 单位 ${options.backendUnits}`
-                : 'ESRI 权威代码（由后端 pyproj 解析）';
+                ? translate('common.importCrsDetailEsriUnits', { units: options.backendUnits })
+                : translate('common.importCrsDetailEsri');
         } else if (/^EPSG:\d{3,6}\+\d{3,6}$/.test(upper)) {
             const [horiz, vert] = upper.slice(5).split('+');
             label = options.backendName || upper;
-            family = '复合坐标系（水平 + 垂直）';
-            detail = `水平 EPSG:${horiz} + 垂直 EPSG:${vert}（当前仅变换水平坐标，高程 Z 原样保留）`;
+            family = translate('common.importCrsFamilyCompound');
+            detail = translate('common.importCrsDetailCompound', {
+                horizontal: `EPSG:${horiz}`,
+                vertical: `EPSG:${vert}`,
+            });
         } else if (upper.startsWith('WKT:')) {
-            label = options.prjName || options.backendName || '自定义 WKT 投影';
-            family = 'WKT 投影定义';
-            detail = options.backendUnits ? `单位 ${options.backendUnits}` : '来自 .prj / WKT 定义';
+            label = options.prjName || options.backendName || translate('common.importCrsFamilyWkt');
+            family = translate('common.importCrsFamilyWkt');
+            detail = options.backendUnits
+                ? translate('common.importCrsDetailUnits', { units: options.backendUnits })
+                : translate('common.importCrsDetailWkt');
         } else if (upper.startsWith('PROJ:')) {
-            label = options.backendName || '自定义 PROJ 定义';
-            family = 'PROJ 字符串投影';
-            detail = options.backendUnits ? `单位 ${options.backendUnits}` : '来自 +proj= 定义';
+            label = options.backendName || translate('common.importCrsFamilyProj');
+            family = translate('common.importCrsFamilyProj');
+            detail = options.backendUnits
+                ? translate('common.importCrsDetailUnits', { units: options.backendUnits })
+                : translate('common.importCrsDetailProj');
         } else if (options.backendUnits) {
-            detail = `单位 ${options.backendUnits}`;
+            detail = translate('common.importCrsDetailUnits', { units: options.backendUnits });
         }
     }
 
@@ -191,19 +227,24 @@ export function describeCrsForConfirm(options: DescribeCrsConfirmOptions): CrsCo
 export interface ConfirmNonNativeCrsInput extends DescribeCrsConfirmOptions {
     /** 若为 true（例如用户已在上传区显式 overrideCrs），跳过重复弹窗 */
     skipIfOverride?: boolean;
+    /**
+     * 强制在遮罩中确认一次（即使 confidence=override / skipIfOverride=true）。
+     * 用于后端重投影等有服务端成本的操作：手动指定源坐标系后仍需让用户确认转换。
+     */
+    forceConfirm?: boolean;
 }
 
 /**
  * 若检测到非原生坐标系（非 4326 / 3857），在 GlobalLoading 遮罩中暂停等待用户确认。
  * - 返回 true 表示允许继续重投影与导入；
- * - 用户点击「取消导入」时抛出 ImportPipelineError('CANCELLED', ...)。
+ * - 用户点击「跳过此数据集」时抛出 ImportPipelineError('CANCELLED', ...)（批量导入中仅跳过该数据集）。
  */
 export async function confirmNonNativeCrs(
     context: Pick<ImportContext, 'itemId' | 'waitForInput' | 'yieldToMain'> | undefined | null,
     options: ConfirmNonNativeCrsInput,
 ): Promise<boolean> {
     if (!context || typeof context.waitForInput !== 'function') return true;
-    if (options.skipIfOverride || options.confidence === 'override') return true;
+    if (!options.forceConfirm && (options.skipIfOverride || options.confidence === 'override')) return true;
     if (isNativeCrs(options.code)) return true;
 
     const info = describeCrsForConfirm(options);
@@ -211,7 +252,7 @@ export async function confirmNonNativeCrs(
         itemId: context.itemId,
         kind: 'crs-confirm',
         display: 'overlay',
-        prompt: `检测到非原生坐标系 ${info.label}（${info.code}），是否转换并导入？`,
+        prompt: translate('common.importCrsPrompt', { label: info.label, code: info.code }),
         meta: info as unknown as Record<string, unknown>,
     });
 
@@ -223,7 +264,7 @@ export async function confirmNonNativeCrs(
     if (cancelled) {
         throw new ImportPipelineError(
             'CANCELLED',
-            `已取消非原生坐标系转换：${info.datasetName}（${info.code}）`,
+            translate('common.importCrsCancelMessage', { name: info.datasetName, code: info.code }),
         );
     }
 

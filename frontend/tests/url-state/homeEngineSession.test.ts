@@ -14,13 +14,18 @@ vi.mock('@common/ui/loading', () => ({ showLoading: vi.fn(), hideLoading: vi.fn(
 vi.mock('@common/app/useLocale', () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 vi.mock('@common/shell/useMessage', () => ({ useMessage: () => ({ warning: vi.fn(), error: vi.fn() }) }));
 vi.mock('@common/composables/useTimerRegistry', () => ({ useTimerRegistry: () => ({ later: () => 1, cancel: vi.fn() }) }));
-vi.mock('@common/utils/viewScale', () => ({
-    convertOlViewToCesium: ({ zoom }: { zoom: number }) => ({ cesium: { height: zoom * 100 }, canonicalResolution: 2 }),
-    convertCesiumViewToOl: vi.fn(),
-    canonicalScaleToOlView: vi.fn(),
-    nearlyEqual: vi.fn(),
-    olZoomToCesiumHeight: vi.fn(),
-}));
+// 取景口径（真实垂直视场角 / 下限）用真实实现，只替换外部换算入口
+vi.mock('@common/utils/viewScale', async (importOriginal) => {
+    const actual = await importOriginal<Record<string, any>>();
+    return {
+        ...actual,
+        convertOlViewToCesium: ({ zoom }: { zoom: number }) => ({ cesium: { height: zoom * 100 }, canonicalResolution: 2 }),
+        convertCesiumViewToOl: vi.fn(),
+        canonicalScaleToOlView: vi.fn(),
+        nearlyEqual: vi.fn(),
+        olZoomToCesiumHeight: vi.fn(),
+    };
+});
 vi.mock('@common/url-state/crypto', () => ({ encodeCesiumPoseState: () => 'pose' }));
 vi.mock('@common/url-state/urlQueryReader', async (importOriginal) => {
     const actual = await importOriginal<Record<string, any>>();

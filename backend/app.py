@@ -36,7 +36,7 @@ from starlette.background import BackgroundTasks
 from api.statistics import online_presence_mirror_task, router as statistics_router
 from api.location import router as location_router
 from api.external_proxy import router as external_proxy_router
-from api.crs import router as crs_router
+from api.crs import raster_upload_size_guard, router as crs_router
 from api.auth import init_auth_storage, router as auth_router, check_smtp_configured
 from api.auth.user import guest_identity_retention_task
 from api.auth.session_archive import session_archive_task
@@ -470,7 +470,11 @@ async def check_startup_state(request: Request, call_next):
     return await call_next(request)
 
 
-# ==================== CORS 中间件注册（必须最后注册） ====================
+# ==================== 栅格重投影上传体积前置检查 ====================
+# multipart 在路由依赖解析阶段就会整体落盘，处理函数内的体积检查发生在其后；
+# 这里只看声明头，超限直接 413、不读请求体。与 check_startup_state 一样必须注册在
+# CORS 之前（最后注册的中间件在最外层），否则 413 会绕过 CORS 被浏览器报成跨域失败。
+app.middleware("http")(raster_upload_size_guard)
 #
 # Starlette 的 `add_middleware` 实现是 `user_middleware.insert(0, ...)`，
 # 即「最后注册的中间件 = 最外层」。因此本段必须放在 check_startup_state 之后：

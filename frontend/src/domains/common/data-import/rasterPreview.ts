@@ -13,10 +13,18 @@ export function rasterPreviewSize(width: number, height: number) {
  * still allocates a full-resolution source raster before resampling, so read small windows explicitly.
  * Compressed TIFF strips/tiles are decoded by geotiff.js and can themselves exceed this output budget.
  */
-export async function readRasterPreview(image: any, options: any, width: number, height: number, context?: ImportContext, rgb = false): Promise<any> {
+export async function readRasterPreview(image: any, options: any, width: number, height: number, context?: ImportContext, rgb = false, totalBytes?: number): Promise<any> {
     const sourceWidth = image.getWidth(); const sourceHeight = image.getHeight();
     const read = rgb ? image.readRGB.bind(image) : image.readRasters.bind(image);
-    if (sourceWidth === width && sourceHeight === height) return read({ ...options, signal: context?.signal });
+    const totalPixels = Math.max(1, width * height);
+    const byteTotal = Number(totalBytes);
+    const reportBytes = Number.isFinite(byteTotal) && byteTotal > 0;
+    if (sourceWidth === width && sourceHeight === height) {
+        if (context && reportBytes) {
+            context.reportProgress({ stage: 'parsing', message: '正在生成栅格预览…', loaded: byteTotal, total: byteTotal, unit: 'bytes' });
+        }
+        return read({ ...options, signal: context?.signal });
+    }
     const stepX = Math.max(1, Math.floor(1024 * width / sourceWidth));
     const stepY = Math.max(1, Math.floor(1024 * height / sourceHeight));
     let output: any;
@@ -44,7 +52,15 @@ export async function readRasterPreview(image: any, options: any, width: number,
                 for (let row = 0; row < h; row++) targets[band].set(bands[band].subarray(row * w * stride, (row + 1) * w * stride), ((y + row) * width + x) * stride);
             }
             completed += w * h;
-            context?.reportProgress({ stage: 'parsing', message: '正在生成栅格预览…', loaded: completed, total: width * height, unit: 'pixels' });
+            if (context) {
+                if (reportBytes) {
+                    // 预览按输出像素推进；对外进度折算为输入文件字节，与其它导入阶段统一为文件大小单位。
+                    const loadedBytes = Math.min(byteTotal, Math.round(byteTotal * Math.min(1, completed / totalPixels)));
+                    context.reportProgress({ stage: 'parsing', message: '正在生成栅格预览…', loaded: loadedBytes, total: byteTotal, unit: 'bytes' });
+                } else {
+                    context.reportProgress({ stage: 'parsing', message: '正在生成栅格预览…' });
+                }
+            }
             if (performance.now() - lastYield > 12) {
                 if (context) await context.yieldToMain(); else await yieldSlice();
                 lastYield = performance.now();

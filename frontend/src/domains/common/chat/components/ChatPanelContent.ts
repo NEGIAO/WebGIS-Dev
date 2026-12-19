@@ -137,6 +137,7 @@ export class Instance {
 	public agentExecutor = ref<any>(null);
 
 	public t!: (key: string, params?: Record<string, any>) => string;
+	public loadLocaleMessages?: (force?: boolean) => Promise<void>;
 
 	private message: ReturnType<typeof useMessage>;
 	private chatStore: ReturnType<typeof useChatStore>;
@@ -161,8 +162,9 @@ export class Instance {
 	) {
 		this.emit = this.ctx.emit;
 		this.message = useMessage();
-		const { t } = useLocale();
+		const { t, language, loadLocaleMessages } = useLocale();
 		this.t = t;
+		this.loadLocaleMessages = loadLocaleMessages;
 		this.chatStore = useChatStore();
 		const md = useMarkdownRenderer();
 		this.ensureMarkdownLibs = md.ensureMarkdownLibs;
@@ -181,6 +183,17 @@ export class Instance {
 
 		// 恢复本地历史（无历史时初始化欢迎语）
 		this.session.initFromStorage(this.buildWelcome);
+
+		// 界面语言切换：等新语言包就位后重建全部会话的模板欢迎语
+		// （欢迎语是落盘文本，不重建会残留旧语言问候）
+		watch(language, async () => {
+			try {
+				await this.loadLocaleMessages?.();
+			} catch {
+				/* 语言包加载失败时 t() 回退，仍按当前可用文案重建 */
+			}
+			this.session.rebuildWelcomes(this.buildWelcome);
+		});
 
 		this.init();
 	}
@@ -205,22 +218,25 @@ export class Instance {
 		return !this.config.serviceReady || this.config.quotaExhausted;
 	});
 
-	/** 按当前服务状态构建欢迎语 */
+	/** 按当前服务状态构建欢迎语（isWelcome 标记随会话持久化，供语言/模式切换时识别模板欢迎语） */
 	public buildWelcome = () => {
 		if (this.config.isDefaultAIMode) {
 			return {
 				role: 'assistant',
+				isWelcome: true,
 				content: this.t('chat.welcomeDefault', { model: this.config.modelName || this.config.directConfig.model }),
 			};
 		}
 		if (this.config.isPersonalMode) {
 			return {
 				role: 'assistant',
+				isWelcome: true,
 				content: this.t('chat.welcomeDirect', { url: this.config.directConfig.base_url }),
 			};
 		}
 		return {
 			role: 'assistant',
+			isWelcome: true,
 			content: this.config.serviceReady ? this.t('chat.welcomeReady') : this.t('chat.welcomeNotReady'),
 		};
 	};

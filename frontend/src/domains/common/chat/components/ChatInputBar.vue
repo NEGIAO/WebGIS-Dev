@@ -341,6 +341,11 @@ textarea::placeholder {
 
 /* 触屏能力基线：不依赖宽度断点，命中区 ≥40px */
 @media (pointer: coarse) {
+    .round-btn {
+        width: 40px;
+        height: 40px;
+    }
+
     .quick-btn,
     .quick-item {
         min-width: 40px;

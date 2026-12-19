@@ -165,7 +165,7 @@
 
 @media (pointer: coarse) {
     .acc-head {
-        min-height: 36px;
+        min-height: 40px;
     }
 }
 

@@ -135,7 +135,9 @@ export async function confirmLargeFileImport(
     const triggerBytes = Math.max(measured.totalBytes, measured.maxFileBytes);
     if (triggerBytes < warnBytes) return true;
 
-    const severity: 'warning' | 'critical' = triggerBytes >= criticalBytes ? 'critical' : 'warning';
+    // 高危档只看最大单文件：浏览器卡死 / 崩溃风险来自「单个超大文件整体读入内存」，
+    // 大量小文件（3D Tiles 目录、GeoTIFF 金字塔等按需读取）不应因总体积被标成高危。
+    const severity: 'warning' | 'critical' = measured.maxFileBytes >= criticalBytes ? 'critical' : 'warning';
     const info: LargeFileConfirmInfo = {
         datasetName: String(input.name || measured.largestFileName || '导入数据'),
         totalBytes: measured.totalBytes,

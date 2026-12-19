@@ -28,6 +28,8 @@
 /** 预设分组：地理坐标系 / 投影坐标系 */
 export type CrsPresetKind = 'geographic' | 'projected';
 
+import { translate } from '@common/app/useLocale';
+
 /** 坐标系家族 */
 export type GaussKrugerDatum = 'cgcs2000' | 'xian1980' | 'beijing1954';
 
@@ -100,8 +102,9 @@ const UTM_SOUTH_FROM = 32701;
 
 /** 常见区域投影定义（已与 pyproj 核对） */
 const REGIONAL_DEFS: Record<string, string> = {
+    // HK80 → WGS84 七参数（与后端 pyproj / GDAL 使用的最佳 Helmert 转换一致；缺参数时偏差约 300 米）
     'EPSG:2326':
-        '+proj=tmerc +lat_0=22.3121333333333 +lon_0=114.178555555556 +k=1 +x_0=836694.05 +y_0=819069.8 +ellps=intl +units=m +no_defs',
+        '+proj=tmerc +lat_0=22.3121333333333 +lon_0=114.178555555556 +k=1 +x_0=836694.05 +y_0=819069.8 +ellps=intl +units=m +no_defs +towgs84=-162.619,-276.959,-161.764,0.067753,-2.243648,-1.158828,-1.094246',
     'EPSG:3826':
         '+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +units=m +no_defs',
 };
@@ -193,17 +196,20 @@ export function describeCgcs2000(
 
 /**
  * 判断是否属于缺乏显式七参数转换的老坐标系（西安 80 / 北京 54）。
- * 若数据未自带 +towgs84，返回用户可读的精度风险说明；否则返回空串。
+ * 若数据未自带 +towgs84，返回用户可读的精度风险说明（随界面语言）；否则返回空串。
  */
 export function buildCrsDatumWarning(code: string): string {
     const normalized = normalizeEpsgCode(code);
     if (!normalized) return '';
     if (normalized === 'EPSG:4610' || normalized === 'EPSG:4214') {
-        return '检测到西安 80 / 北京 54 坐标系且未提供七参数（+towgs84），转换到 WGS84/Web Mercator 可能存在数十至上百米级基准偏差。';
+        return translate('common.importCrsDatumWarningGeneric');
     }
     const meta = describeGaussKruger(normalized);
     if (meta && (meta.datum === 'xian1980' || meta.datum === 'beijing1954')) {
-        return `检测到 ${meta.label} 投影且未提供七参数（+towgs84），转换到 WGS84/Web Mercator 可能存在数十至上百米级基准偏差。`;
+        const datumLabel = meta.datum === 'xian1980'
+            ? translate('common.importCrsDatumXian80')
+            : translate('common.importCrsDatumBeijing54');
+        return translate('common.importCrsDatumWarningDatum', { datum: datumLabel });
     }
     return '';
 }
@@ -252,9 +258,9 @@ export function cgcs2000CodeFromCentralMeridian(
     return gaussKrugerCodeFromCentralMeridian('cgcs2000', centralMeridian, options);
 }
 
-/** 是否为 PROJ 定义串（`+proj=utm +zone=50 …`） */
+/** 是否为 PROJ 定义串（`+proj=utm +zone=50 …`，大小写不敏感） */
 export function isProj4String(input: unknown): boolean {
-    return /^\s*\+proj\s*=/.test(String(input ?? ''));
+    return /^\s*\+proj\s*=/i.test(String(input ?? ''));
 }
 
 /** 为 PROJ 串生成稳定别名（小写哈希，`PROJ:<8位>`） */

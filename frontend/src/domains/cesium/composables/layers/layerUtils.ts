@@ -7,6 +7,7 @@
  */
 
 import { BASEMAP_OPTIONS } from '@common/basemap/basemapOptions';
+import { translate } from '@common/app/useLocale';
 import { getBasemapEntryById } from '@common/basemap/catalog';
 import { getDescriptorById, resolvePresetLayerIds } from '@common/basemap/catalogProjection';
 import { CUSTOM_BASEMAP_URL_STORAGE_KEY } from '@common/basemap/useSharedCustomBasemapUrl';
@@ -78,11 +79,28 @@ export function getUnifiedBasemapOptions() {
 
 // --- 地形选项 ---
 
+/** 地形选项：label/description 为 getter，模板/computed 读取时随界面语言实时取值 */
 export const terrainOptions = [
-    { value: 'tianditu', label: '天地图地形', description: '天地图高程地形服务' },
-    { value: 'cesiumWorld', label: 'Cesium世界地形', description: 'Cesium ion 全球地形服务' },
-    { value: 'arcgisWorld', label: 'ArcGIS世界地形', description: 'ArcGIS World Elevation 3D 高程服务' },
-    { value: 'ellipsoid', label: '平面地形', description: '无高程的椭球地形' },
+    {
+        value: 'tianditu',
+        get label() { return translate('layer.terrainTianditu'); },
+        get description() { return translate('layer.terrainTiandituDesc'); },
+    },
+    {
+        value: 'cesiumWorld',
+        get label() { return translate('layer.terrainCesiumWorld'); },
+        get description() { return translate('layer.terrainCesiumWorldDesc'); },
+    },
+    {
+        value: 'arcgisWorld',
+        get label() { return translate('layer.terrainArcgisWorld'); },
+        get description() { return translate('layer.terrainArcgisWorldDesc'); },
+    },
+    {
+        value: 'ellipsoid',
+        get label() { return translate('layer.terrainEllipsoid'); },
+        get description() { return translate('layer.terrainEllipsoidDesc'); },
+    },
 ];
 
 // --- 地形 Picker 图标 ---

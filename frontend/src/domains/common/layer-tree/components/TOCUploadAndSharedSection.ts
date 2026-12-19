@@ -21,7 +21,11 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import AccordionCard from '@common/ui/AccordionCard.vue';
 import SharedResourceTreeItem from '@common/layer-tree/components/SharedResourceTreeItem.vue';
 import { useFileUpload, MAX_FILE_SIZE_MB } from '../composables/useFileUpload';
+import { LARGE_FILE_WARN_BYTES } from '@common/data-import/largeFileConfirm';
 import { useSharedResources } from '../composables/useSharedResources';
+
+/** 大体积提醒阈值（MB）：≥ 该值弹出确认卡片；≥ MAX_FILE_SIZE_MB 标记为高危 */
+const LARGE_FILE_WARN_MB = Math.round(LARGE_FILE_WARN_BYTES / (1024 * 1024));
 
 type EmitsType = ['upload-data'];
 
@@ -55,6 +59,7 @@ export default defineComponent({
 export class Instance {
     public importActivity = useImportActivity();
 	public readonly MAX_FILE_SIZE_MB = MAX_FILE_SIZE_MB;
+	public readonly LARGE_FILE_WARN_MB = LARGE_FILE_WARN_MB;
 
 	public emit!: SetupContext<EmitsType>['emit'];
 	public t!: (key: string, params?: Record<string, any>) => string;
@@ -77,8 +82,8 @@ export class Instance {
 	/** 图层页签下「上传图层」与「共享资源」默认折叠，仅保留「图层目录」始终展开 */
 	public isUploadOpen = ref(false);
 	public isSharedOpen = ref(false);
-	public sharedRootCount = computed(() =>
-		Array.isArray(this.sharedLoader.resourceTree.value) ? this.sharedLoader.resourceTree.value.length : 0
+	public sharedResourceCount = computed(() =>
+		Array.isArray(this.sharedLoader.resources?.value) ? this.sharedLoader.resources.value.length : 0
 	);
 
 	public toggleUploadOpen = (): void => {
@@ -102,8 +107,14 @@ export class Instance {
 		}
 	};
 
-	/** 拖文件到折叠态上传卡片上时自动展开投放区，确保拖拽零阻断 */
+	/** 拖文件到折叠态上传卡片上时自动展开投放区，确保拖拽零阻断（非文件拖拽不展开） */
 	public handleCollapsedDragEnter = (event: DragEvent): void => {
+		const transfer = event.dataTransfer;
+		const hasFilePayload =
+			Array.from(transfer?.types || []).includes('Files') ||
+			Boolean(transfer?.files?.length) ||
+			Array.from(transfer?.items || []).some((item) => item?.kind === 'file');
+		if (!hasFilePayload) return;
 		this.isUploadOpen.value = true;
 		this.handleUploadDragEnter(event);
 	};

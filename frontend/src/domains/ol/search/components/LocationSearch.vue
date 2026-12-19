@@ -12,7 +12,7 @@
                 v-model.trim="keywords"
                 class="search-input"
                 type="text"
-                :placeholder="placeholder"
+                :placeholder="placeholderText"
                 :aria-expanded="hasCachedResults ? resultsExpanded : undefined"
                 @focus="handleInputFocus"
                 @click="handleInputClick"
@@ -51,8 +51,8 @@
                 <button
                     class="search-btn"
                     type="submit"
-                    aria-label="搜索"
-                    title="搜索"
+                    :aria-label="t('search.submit')"
+                    :title="t('search.submit')"
                 >
                     <span class="btn-icon">
                         <search-icon
@@ -69,7 +69,7 @@
                     <div class="service-menu-header">{{ t('search.providerMenuTitle') }}</div>
                     <ul class="service-menu-list">
                         <li
-                            v-for="item in services"
+                            v-for="item in serviceList"
                             :key="item.value"
                             role="menuitemradio"
                             :aria-checked="item.value === service"

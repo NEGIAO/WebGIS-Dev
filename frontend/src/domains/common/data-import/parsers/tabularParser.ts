@@ -40,6 +40,9 @@ const RESERVED_COLUMNS = new Set([
     'vertex',
 ]);
 
+/** 由 detectSridHeader 消费的 CRS 声明头，不作为要素业务属性输出 */
+const CRS_HEADER_KEYS = new Set(['crs', 'srid', 'epsg']);
+
 /** 列名别名 → 语义键。比较前统一小写、去空白与下划线 */
 const COLUMN_ALIASES: Record<string, string[]> = {
     lng: ['lng', 'lon', 'long', 'longitude', 'x', '经度', '东经'],
@@ -469,7 +472,12 @@ export function parseWktToGeoJSON(text: string): FeatureCollectionLike {
         }
         if (!buffer && line.startsWith('#')) {
             const attr = /^#\s*@([^=]+)=(.*)$/.exec(line);
-            if (attr) pendingProperties[attr[1].trim()] = coerceValue(attr[2]);
+            if (attr) {
+                const key = attr[1].trim();
+                if (!CRS_HEADER_KEYS.has(key.toLowerCase())) {
+                    pendingProperties[key] = coerceValue(attr[2]);
+                }
+            }
             continue;
         }
         const unprefixed = line.replace(/^SRID\s*=\s*\d+\s*;\s*/i, '');

@@ -85,11 +85,11 @@ describe('GeoTIFF preview memory budget', () => {
             return [new Float32Array(width * height).map((_value, i) => window[0] + i % width * 256 + (window[1] + Math.floor(i / width) * 256) * 2048)];
         });
         const image = { getWidth: () => 2048, getHeight: () => 2048, readRasters };
-        const [preview] = await readRasterPreview(image, { samples: [0] }, 8, 8, context);
+        const [preview] = await readRasterPreview(image, { samples: [0] }, 8, 8, context, false, 640);
         expect(readRasters).toHaveBeenCalledTimes(4);
         expect(preview[0]).toBe(0); expect(preview[4]).toBe(1024);
         expect(preview[32]).toBe(1024 * 2048);
         expect(preview.length).toBe(64);
-        expect(context.reportProgress).toHaveBeenLastCalledWith(expect.objectContaining({ loaded: 64, total: 64, unit: 'pixels' }));
+        expect(context.reportProgress).toHaveBeenLastCalledWith(expect.objectContaining({ loaded: 640, total: 640, unit: 'bytes' }));
     });
 });

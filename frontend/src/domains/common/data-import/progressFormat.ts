@@ -1,7 +1,7 @@
 /**
  * 导入 / 长任务进度格式化（纯函数，供导入任务列表与统一 loading 遮罩共用）。
  *
- * 口径：只有拿到正的总量时才产出百分比；字节量统一用 KiB/MiB/GiB（1024 进制）。
+ * 口径：只有拿到正的总量时才产出百分比；字节量统一用 B/KB/MB/GB（1024 进制）。
  */
 export interface ImportProgressLike {
     loaded?: number;
@@ -34,28 +34,28 @@ export function importProgressPercent(progress?: ImportProgressLike | null): num
 /** 字节数人类可读格式（与导入进度展示口径一致）。 */
 export function formatByteSize(value: number): string {
     if (value < 1024) return `${Math.floor(value)} B`;
-    const unit = value < 1024 ** 2 ? 'KiB' : value < 1024 ** 3 ? 'MiB' : 'GiB';
-    const divisor = unit === 'KiB' ? 1024 : unit === 'MiB' ? 1024 ** 2 : 1024 ** 3;
+    const unit = value < 1024 ** 2 ? 'KB' : value < 1024 ** 3 ? 'MB' : 'GB';
+    const divisor = unit === 'KB' ? 1024 : unit === 'MB' ? 1024 ** 2 : 1024 ** 3;
     return `${(value / divisor).toFixed(1)} ${unit}`;
 }
 
-/** Format bounded counters without suggesting that a downloaded file is already imported. */
+/**
+ * Format bounded counters without suggesting that a downloaded file is already imported.
+ * 文件导入进度统一只展示文件大小（bytes → B/KB/MB/GB）；其它内部计数单位不渲染裸数字。
+ */
 export function formatImportProgress(progress?: ImportProgressLike | null): string {
     if (!progress || !Number.isFinite(progress.loaded)) return '';
+    if (progress.unit !== 'bytes') return '';
     const loaded = Math.max(0, progress.loaded!);
     const total =
         Number.isFinite(progress.total) && (progress.total ?? 0) > 0 ? progress.total : undefined;
-    const format = (value: number) => {
-        if (progress.unit !== 'bytes') return Math.floor(value).toLocaleString();
-        return formatByteSize(value);
-    };
     const percent = importProgressPercent(progress);
-    return `${format(loaded)}${total === undefined ? '' : ` / ${format(total)} (${percent}%)`}`;
+    return `${formatByteSize(loaded)}${total === undefined ? '' : ` / ${formatByteSize(total)} (${percent}%)`}`;
 }
 
 /**
  * 统一 loading 遮罩的进度摘要文案：
- * - 有 loaded/total（字节/条目）→ 与导入任务同格式（`1.2 MiB / 7.5 MiB (15%)`）
+ * - 有 loaded/total（字节/条目）→ 与导入任务同格式（`1.2 MB / 7.5 MB (15%)`）
  * - 仅有 fraction → `15%`
  * - 无可用数据 → 空串（模板回退到百分比或仅进度条）
  */

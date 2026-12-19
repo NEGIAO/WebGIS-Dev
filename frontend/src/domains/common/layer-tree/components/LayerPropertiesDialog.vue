@@ -2,7 +2,7 @@
     <UiDialog
         :open="visible"
         size="sm"
-        aria-label="图层属性"
+        :aria-label="t('layer.properties.title')"
         :show-close="false"
         :padded="false"
         @close="$emit('close')"
@@ -18,13 +18,13 @@
                     />
                 </div>
                 <div class="lp-heading">
-                    <h2 class="lp-title">图层属性</h2>
+                    <h2 class="lp-title">{{ t('layer.properties.title') }}</h2>
                     <p class="lp-subtitle">{{ sourceTypeLabel }} · {{ geometryLabel }}</p>
                 </div>
                 <button
                     class="lp-close"
                     type="button"
-                    aria-label="关闭"
+                    :aria-label="t('layer.close')"
                     @click="$emit('close')"
                 >
                     <X :size="15" :stroke-width="2.4" />
@@ -43,7 +43,7 @@
                     class="lp-hero-name"
                     :title="layer.name"
                 >
-                    {{ layer.name || '未命名图层' }}
+                    {{ layer.name || t('layer.unnamedLayer') }}
                 </div>
                 <div class="lp-chips">
                     <span class="lp-chip">
@@ -73,7 +73,7 @@
                 <div class="lp-stat">
                     <span class="lp-stat-label">
                         <Table :size="11" :stroke-width="2.4" />
-                        要素数量
+                        {{ t('layer.properties.featureCount') }}
                     </span>
                     <span class="lp-stat-value">{{ layer.featureCount ?? '—' }}</span>
                 </div>
@@ -84,20 +84,20 @@
                             :size="11"
                             :stroke-width="2.4"
                         />
-                        可见性
+                        {{ t('layer.properties.visibility') }}
                     </span>
                     <span
                         class="lp-badge"
                         :class="layer.visible !== false ? 'is-on' : 'is-off'"
                     >
                         <i class="lp-dot" />
-                        {{ layer.visible !== false ? '可见' : '隐藏' }}
+                        {{ layer.visible !== false ? t('layer.properties.visible') : t('layer.properties.hidden') }}
                     </span>
                 </div>
                 <div class="lp-stat">
                     <span class="lp-stat-label">
                         <Percent :size="11" :stroke-width="2.4" />
-                        透明度
+                        {{ t('layer.opacity') }}
                     </span>
                     <span class="lp-stat-value">{{ opacityPercent }}%</span>
                     <span class="lp-opbar">
@@ -111,21 +111,21 @@
                 <div class="lp-row">
                     <span class="lp-key">
                         <Hash :size="11" :stroke-width="2.4" />
-                        图层 ID
+                        {{ t('layer.properties.layerId') }}
                     </span>
                     <span class="lp-val mono">{{ layer.id }}</span>
                 </div>
                 <div class="lp-row">
                     <span class="lp-key">
                         <Shapes :size="11" :stroke-width="2.4" />
-                        几何类型
+                        {{ t('layer.properties.geometryType') }}
                     </span>
                     <span class="lp-val">{{ geometryLabel }}</span>
                 </div>
                 <div class="lp-row">
                     <span class="lp-key">
                         <Globe :size="11" :stroke-width="2.4" />
-                        坐标系
+                        {{ t('layer.properties.crs') }}
                     </span>
                     <span class="lp-val">{{ crsLabel }}</span>
                 </div>
@@ -135,7 +135,7 @@
                 >
                     <span class="lp-key">
                         <Crosshair :size="11" :stroke-width="2.4" />
-                        中心经度
+                        {{ t('layer.properties.centerLon') }}
                     </span>
                     <span class="lp-val mono">{{ Number(centerLongitude).toFixed(6) }}</span>
                 </div>
@@ -145,7 +145,7 @@
                 >
                     <span class="lp-key">
                         <Crosshair :size="11" :stroke-width="2.4" />
-                        中心纬度
+                        {{ t('layer.properties.centerLat') }}
                     </span>
                     <span class="lp-val mono">{{ Number(centerLatitude).toFixed(6) }}</span>
                 </div>
@@ -155,7 +155,7 @@
                 >
                     <span class="lp-key">
                         <Ruler :size="11" :stroke-width="2.4" />
-                        范围 (WSEN)
+                        {{ t('layer.properties.extent') }}
                     </span>
                     <span class="lp-val mono">{{ extent }}</span>
                 </div>
@@ -172,23 +172,23 @@
                 <div class="lp-crs-head">
                     <span class="lp-crs-title">
                         <Globe :size="11" :stroke-width="2.4" />
-                        重设源坐标系
+                        {{ t('layer.properties.resetCrs') }}
                     </span>
-                    <span class="lp-crs-tip">判定有误时改这里，按原始数值重新投影</span>
+                    <span class="lp-crs-tip">{{ t('layer.properties.resetCrsTip') }}</span>
                 </div>
                 <div class="lp-crs-body">
                     <ThemedSelect
                         v-model="crsDraft"
                         class="lp-crs-select"
                         :options="[
-                            { value: '', label: '预置坐标系…' },
-                            ...BASIC_CRS_PRESETS.map((preset: any) => ({ value: preset.code, label: `${preset.label} · ${preset.code.slice(5)}`, group: '常用' })),
-                            ...cgcsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'CGCS2000 三度带（中央经线）' })),
-                            ...cgcsZonePresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'CGCS2000 三度带（含带号）' })),
-                            ...cgcsSixPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'CGCS2000 六度带（中央经线）' })),
-                            ...xian80Presets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: '西安 1980 三度带（缺七参数）' })),
-                            ...beijing54Presets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: '北京 1954 三度带（缺七参数）' })),
-                            ...utmPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: 'UTM' })),
+                            { value: '', label: t('layer.crsPresetPlaceholder') },
+                            ...BASIC_CRS_PRESETS.map((preset: any) => ({ value: preset.code, label: `${preset.label} · ${preset.code.slice(5)}`, group: t('layer.crsGroupBasic') })),
+                            ...cgcsPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: t('layer.crsGroupCgcs2000') })),
+                            ...cgcsZonePresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: t('layer.crsGroupCgcs2000Zone') })),
+                            ...cgcsSixPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: t('layer.crsGroupCgcs2000Six') })),
+                            ...xian80Presets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: t('layer.crsGroupXian80') })),
+                            ...beijing54Presets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: t('layer.crsGroupBeijing54') })),
+                            ...utmPresets.map((preset: any) => ({ value: preset.code, label: `${preset.hint} · ${preset.code.slice(5)}`, group: t('layer.crsGroupUtm') })),
                         ]"
                         searchable
                     />
@@ -197,7 +197,7 @@
                         class="lp-crs-input"
                         type="text"
                         spellcheck="false"
-                        placeholder="或 EPSG:4547 / +proj=…"
+                        :placeholder="t('layer.properties.crsCustomPlaceholder')"
                     />
                     <button
                         class="lp-crs-apply"
@@ -205,11 +205,11 @@
                         :disabled="!crsNext"
                         @click="applyCrsReset"
                     >
-                        重新投影
+                        {{ t('layer.properties.reproject') }}
                     </button>
                 </div>
                 <p class="lp-crs-warn">
-                    以「原始数值」重新解释为所选坐标系，当前图层随即替换为换算结果；原始数值仍留在内存中，可反复改判。
+                    {{ t('layer.properties.resetCrsWarn') }}
                 </p>
             </section>
         </div>
@@ -219,7 +219,7 @@
             class="lp-empty"
         >
             <Info :size="26" :stroke-width="1.8" />
-            <p>暂无图层数据</p>
+            <p>{{ t('layer.properties.noData') }}</p>
         </div>
     </UiDialog>
 </template>
@@ -611,6 +611,11 @@
 
 /* 触屏：控件抬高到 40px，与上传区选择器一致 */
 @media (pointer: coarse) {
+    .lp-close {
+        width: 40px;
+        height: 40px;
+    }
+
     .lp-crs-select :deep(.themed-select-trigger) {
         height: auto;
         min-height: 40px;

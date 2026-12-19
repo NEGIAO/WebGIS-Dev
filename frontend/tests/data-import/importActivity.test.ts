@@ -67,11 +67,18 @@ describe('pipeline loading feedback', () => {
         expect(hud.importActivity.importTasks.value[0]?.taskId).toBe(task.taskId);
         const summary = hud.importActivity.activeImportTasks.value[0]!;
         expect(importProgressPercent(summary.progress)).toBe(25);
-        expect(formatImportProgress(summary.progress)).toBe('8.0 MiB / 32.0 MiB (25%)');
+        expect(formatImportProgress(summary.progress)).toBe('8.0 MB / 32.0 MB (25%)');
         ctx.setStage('parsing');
         expect(importProgressPercent(hud.importActivity.activeImportTasks.value[0]?.progress)).toBeUndefined();
         expect(hud.loading.value).toBe(true); gate.resolve(); await task.result;
         expect(hud.loading.value).toBe(false);
+    });
+
+    it('formats byte-based progress with file units', () => {
+        expect(formatImportProgress({ loaded: 3_703_002, total: 4_192_256, unit: 'bytes' })).toBe(
+            '3.5 MB / 4.0 MB (88%)',
+        );
+        expect(formatImportProgress({ loaded: 512, total: 4096, unit: 'bytes' })).toBe('512 B / 4.0 KB (12%)');
     });
 
     it('shows background and input-waiting work in TOC without obscuring input dialogs', async () => {

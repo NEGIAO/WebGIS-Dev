@@ -26,7 +26,7 @@ function setup(namespace: any = {}) {
     const active = ref(true);
     const primitives = collection(); const dataSources = collection();
     const viewer: any = { scene: { primitives, requestRender: vi.fn(), terrainProviderChanged: new C.Event(), postRender: new C.Event() },
-        camera: { flyTo: vi.fn(), pickEllipsoid: vi.fn() }, dataSources, entities: collection(), imageryLayers: collection(), terrainProvider: new C.EllipsoidTerrainProvider(),
+        camera: { flyTo: vi.fn(), flyToBoundingSphere: vi.fn(), pickEllipsoid: vi.fn() }, dataSources, entities: collection(), imageryLayers: collection(), terrainProvider: new C.EllipsoidTerrainProvider(),
         flyTo: vi.fn(async () => true) };
     const message = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() };
     const runtime = { ...C, ...namespace };
@@ -339,6 +339,24 @@ describe('Cesium shared import pipeline', () => {
             expect(result.status).toBe('succeeded');
             expect(result.diagnostics.some((entry) => entry.severity === 'warning' && entry.message.includes('camera interrupted'))).toBe(true);
             expect(state.viewer.scene.primitives.values).toHaveLength(1);
+        } finally { restore(); state.scope.stop(); }
+    });
+
+    it('defers Blender-style flyToBoundingSphere framing until after commit (camera never moves before commit)', async () => {
+        const state = setup(); const restore = configureImportFeedback(vi.fn());
+        try {
+            const result = await executeImport({ sceneId: state.api.sceneId, engine: 'cesium', source: { kind: 'test' }, displayName: 'framing' }, async (context) => {
+                const owned = createCesiumImportResources(context, state.viewer, C);
+                const sphere = { center: { x: 1, y: 1, z: 1 }, radius: 50 };
+                await owned.getViewer().camera.flyToBoundingSphere(sphere, { duration: 1.2 });
+                // 提交前不得触发任何相机动作
+                expect(state.viewer.camera.flyToBoundingSphere).not.toHaveBeenCalled();
+                context.commit({ sceneId: state.api.sceneId, engine: 'cesium', layerId: 'framed', tocNodeId: 'cesium:framed' });
+                expect(state.viewer.camera.flyToBoundingSphere).not.toHaveBeenCalled();
+                await owned.afterCommit();
+                expect(state.viewer.camera.flyToBoundingSphere).toHaveBeenCalledWith(sphere, { duration: 1.2 });
+            });
+            expect(result.status).toBe('succeeded');
         } finally { restore(); state.scope.stop(); }
     });
 

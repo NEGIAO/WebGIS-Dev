@@ -42,7 +42,7 @@ export function getUrlLayerNumberByBasemapId(value: unknown): number | null {
     return index >= 0 ? index + 1 : null;
 }
 
-/** 预设底图选项列表（用于 UI 下拉菜单） */
+/** 预设底图选项列表（用于 UI 下拉菜单）。底图名由中文定义层动态维护（不做英文同步） */
 export const BASEMAP_OPTIONS = ALL_BASEMAP_PRESETS.map((preset) => ({
     value: preset.id,
     label: preset.label,

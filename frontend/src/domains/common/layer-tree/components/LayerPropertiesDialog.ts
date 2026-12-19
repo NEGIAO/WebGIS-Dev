@@ -42,6 +42,7 @@ import {
 	listXian1980Presets,
 } from '@common/data-import/crs/crsPresets';
 import { getSourceSnapshot, hasSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
+import { useLocale } from '@common/app/useLocale';
 import UiDialog from '@common/ui/UiDialog.vue';
 
 type EmitsType = ('close' | 'reproject')[];
@@ -53,20 +54,20 @@ const propDefine = {
 
 export type LayerPropertiesDialogProps = ExtractPropTypes<typeof propDefine>;
 
-const SOURCE_TYPE_LABELS: Record<string, string> = {
-	draw: '绘制',
-	upload: '上传/导入',
-	search: '搜索结果',
-	'district-boundary': '行政区划',
+const SOURCE_TYPE_KEYS: Record<string, string> = {
+	draw: 'layer.properties.sourceDraw',
+	upload: 'layer.properties.sourceUpload',
+	search: 'layer.properties.sourceSearch',
+	'district-boundary': 'layer.properties.sourceDistrict',
 };
 
-const GEOMETRY_META: Record<string, { label: string; icon: any }> = {
-	Point: { label: '点要素', icon: CircleDot },
-	MultiPoint: { label: '点要素', icon: CircleDot },
-	LineString: { label: '线要素', icon: Route },
-	MultiLineString: { label: '线要素', icon: Route },
-	Polygon: { label: '面要素', icon: Hexagon },
-	MultiPolygon: { label: '面要素', icon: Hexagon },
+const GEOMETRY_META: Record<string, { labelKey: string; icon: any }> = {
+	Point: { labelKey: 'layer.properties.geomPoint', icon: CircleDot },
+	MultiPoint: { labelKey: 'layer.properties.geomPoint', icon: CircleDot },
+	LineString: { labelKey: 'layer.properties.geomLine', icon: Route },
+	MultiLineString: { labelKey: 'layer.properties.geomLine', icon: Route },
+	Polygon: { labelKey: 'layer.properties.geomPolygon', icon: Hexagon },
+	MultiPolygon: { labelKey: 'layer.properties.geomPolygon', icon: Hexagon },
 };
 
 export default defineComponent({
@@ -99,6 +100,7 @@ export default defineComponent({
 
 export class Instance {
 	public emit!: SetupContext<EmitsType>['emit'];
+	public t!: ReturnType<typeof useLocale>['t'];
 	public Eye = Eye;
 	public EyeOff = EyeOff;
 	public BASIC_CRS_PRESETS = BASIC_CRS_PRESETS;
@@ -121,16 +123,19 @@ export class Instance {
 
 	public sourceTypeLabel = computed(() => {
 		const st = this.props.layer?.sourceType;
-		return SOURCE_TYPE_LABELS[st] || st || '未知';
+		const key = st ? SOURCE_TYPE_KEYS[st] : '';
+		return key ? this.t(key) : st || this.t('layer.properties.unknown');
 	});
 
 	public geometryRaw = computed(() =>
 		String(this.props.layer?.layerType || this.props.layer?.raw?.type || '').trim(),
 	);
 	public geometryMeta = computed(() => GEOMETRY_META[this.geometryRaw.value] || null);
-	public geometryLabel = computed(
-		() => this.geometryMeta.value?.label || this.geometryRaw.value || '未知',
-	);
+	public geometryLabel = computed(() => {
+		const meta = this.geometryMeta.value;
+		if (meta) return this.t(meta.labelKey);
+		return this.geometryRaw.value || this.t('layer.properties.unknown');
+	});
 	public geometryIcon = computed(() => this.geometryMeta.value?.icon || Layers);
 
 	public nodeId = computed(() => String(this.props.layer?.id || '').trim());
@@ -178,6 +183,7 @@ export class Instance {
 		private ctx: SetupContext<EmitsType>,
 	) {
 		this.emit = this.ctx.emit;
+		this.t = useLocale().t;
 		this.init();
 	}
 

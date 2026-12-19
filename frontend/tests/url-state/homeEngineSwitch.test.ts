@@ -12,7 +12,18 @@ vi.mock('@common/ui/loading', () => ({ showLoading: vi.fn(), hideLoading: vi.fn(
 vi.mock('@common/app/useLocale', () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 vi.mock('@common/shell/useMessage', () => ({ useMessage: () => ({ warning: vi.fn(), error: h.error }) }));
 vi.mock('@common/composables/useTimerRegistry', () => ({ useTimerRegistry: () => ({ later: () => 1, cancel: vi.fn() }) }));
-vi.mock('@common/utils/viewScale', () => ({ convertOlViewToCesium: h.convert, convertCesiumViewToOl: vi.fn(), canonicalScaleToOlView: vi.fn(), nearlyEqual: vi.fn(), olZoomToCesiumHeight: vi.fn() }));
+// 取景口径（真实视场角 / 下限）用真实实现，只替换与外部状态相关的换算入口
+vi.mock('@common/utils/viewScale', async (importOriginal) => {
+    const actual = await importOriginal<Record<string, any>>();
+    return {
+        ...actual,
+        convertOlViewToCesium: h.convert,
+        convertCesiumViewToOl: vi.fn(),
+        canonicalScaleToOlView: vi.fn(),
+        nearlyEqual: vi.fn(),
+        olZoomToCesiumHeight: vi.fn(),
+    };
+});
 vi.mock('@common/url-state/crypto', () => ({ encodeCesiumPoseState: () => '0' }));
 vi.mock('@common/url-state/urlQueryReader', async (importOriginal) => {
     const actual = await importOriginal<Record<string, any>>();
@@ -34,6 +45,7 @@ vi.mock('@ol/url-state/useMapViewUrlState', () => ({ MAP_VIEW_CESIUM: 'cesium', 
 vi.mock('../../src/app/composables/useLazyModules', () => ({ importCesiumContainerWithRetry: h.load }));
 
 import { useHomeEngineSwitch } from '../../src/app/composables/useHomeEngineSwitch';
+import { resolveCesiumVerticalFov, cameraHeightForFootprint } from '../../src/domains/common/utils/viewScale/mirrorFraming';
 
 describe('OL conversion input selection', () => {
     const live = { lng: 118, lat: 32, zoom: 12 };
@@ -61,10 +73,10 @@ describe('Home engine-switch orchestration', () => {
         h.replace.mockImplementation(async (view: string, options: any) => { h.route.query = { ...h.route.query, ...options?.queryPatch, view }; });
     });
     /** Run the real composable in a disposable Vue scope with only external adapters isolated. */
-    function create(settled = true) {
+    function create(settled = true, viewState = { lng: 118, lat: 32, zoom: 4, size: [1000, 700] }) {
         const scope = effectScope();
         const state = scope.run(() => useHomeEngineSwitch({
-            mapContainerRef: ref({ getCurrentViewState: () => ({ lng: 118, lat: 32, zoom: 4, size: [1000, 700] }), isStartupViewSettled: () => settled }),
+            mapContainerRef: ref({ getCurrentViewState: () => viewState, isStartupViewSettled: () => settled }),
             cesiumContainerRef: ref(null), is3DMode: ref(false), isWeatherBoardMode: ref(false), sharedCustomBasemapUrl: ref(''),
             getCurrentMapView: () => String(h.route.query.view), replaceMapView: h.replace,
         }))!;
@@ -120,6 +132,34 @@ describe('Home engine-switch orchestration', () => {
             await state.setMapView('cesium');
             expect(h.convert).not.toHaveBeenCalled();
             expect(h.replace.mock.calls[0][1].queryPatch.z).toBe('20.00');
+        } finally { scope.stop(); }
+    });
+    it('mirrors with the vertical FOV derived from the viewport aspect ratio', async () => {
+        const { scope, state } = create(true, { lng: 114.304164, lat: 34.818762, zoom: 20, size: [1536, 754] });
+        try {
+            await state.setMapView('cesium');
+            expect(h.convert).toHaveBeenCalledWith(expect.objectContaining({
+                zoom: 20,
+                viewport: { width: 1536, height: 754 },
+                fovY: resolveCesiumVerticalFov({ width: 1536, height: 754 }),
+            }));
+        } finally { scope.stop(); }
+    });
+    it('raises a too-close mirror to the minimum footprint (z=80.04 regression)', async () => {
+        h.convert.mockReturnValue({ cesium: { height: 80.04 }, canonicalResolution: 0.12 });
+        const { scope, state } = create(true, { lng: 114.304164, lat: 34.818762, zoom: 20, size: [1536, 754] });
+        try {
+            await state.setMapView('cesium');
+            expect(h.route.query.z).toBe(cameraHeightForFootprint().toFixed(2));
+            expect(h.route.query.z).toBe('866.03');
+        } finally { scope.stop(); }
+    });
+    it('leaves a mirror that already shows enough context untouched', async () => {
+        h.convert.mockReturnValue({ cesium: { height: 1200 }, canonicalResolution: 2 });
+        const { scope, state } = create(true, { lng: 118, lat: 32, zoom: 17, size: [1536, 754] });
+        try {
+            await state.setMapView('cesium');
+            expect(h.route.query.z).toBe('1200.00');
         } finally { scope.stop(); }
     });
 });

@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue';
 import { dispatchGisData } from '@common/data-import/dataDispatcher';
-import { flattenUploadInput } from '@common/data-import/decompressor';
+import { flattenUploadInput, measureUploadPayload } from '@common/data-import/decompressor';
 import { loadJsZip } from '@common/data-import/loadJsZip';
 import { groupShpDatasets } from '@common/data-import/parsers/shpParser';
 import { parseKmlBuffer } from '@common/data-import/parsers/kmlParser';
@@ -8,6 +8,7 @@ import { parseCsvToGeoJSON, parseWktToGeoJSON } from '@common/data-import/parser
 import { loadTifBuffer } from '@common/data-import/parsers/tifLoader';
 import type { FlattenedResource } from '@common/data-import/decompressor';
 import {
+    createUnsupportedProjectedCrsError,
     reprojectGeoJSON,
     resolveDatasetProjection,
 } from '@common/map-view/geo/index';
@@ -27,7 +28,7 @@ import {
     ensureProjectionAvailable,
 } from '@common/data-import/crs/crsUtils';
 import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
-import { confirmLargeFileImport, measureImportPayloadSize } from '@common/data-import/largeFileConfirm';
+import { confirmLargeFileImport } from '@common/data-import/largeFileConfirm';
 import type { ImportContext } from './pipeline/types';
 import {
     createUploadPayloadFromEntries,
@@ -165,9 +166,10 @@ async function buildSingleUploadPayload(
         });
 
         if (projection.ambiguous) {
-            warningSink?.push(
-                `${resource.path}: ${projection.hint}；可在导入区的「源坐标系」中指定带号或 EPSG。`,
-            );
+            // 歧义坐标（无带号平面 / 带号前缀重叠区间等）不得静默按 EPSG:4326 加载（会落到错误位置且无提示）：
+            // 与 SHP 一致阻断该数据集，提示在导入区手动指定源坐标系
+            const hintText = projection.hint || '缺少坐标系声明，且坐标像平面坐标（米），无法自动判定';
+            throw createUnsupportedProjectedCrsError(`${hintText}。请在导入区「源坐标系」指定带号或 EPSG 后重试。`, false);
         } else if (projection.confidence === 'inferred' && projection.sourceCrs !== 'EPSG:4326') {
             warningSink?.push(
                 `${resource.path}: ${projection.hint || `按量级推断为 ${projection.sourceCrs}`}，如位置不符请手动指定。`,
@@ -205,12 +207,16 @@ async function buildSingleUploadPayload(
             // Reproject bounded feature batches instead of cloning the full collection a second time.
             if (raw?.type === 'FeatureCollection' && Array.isArray(raw.features) && raw.features.length > 256) {
                 const features: any[] = [];
+                const sourceBytes = resource.content instanceof ArrayBuffer ? resource.content.byteLength : undefined;
                 for (let offset = 0; offset < raw.features.length; offset += 256) {
                     await yieldSlice();
                     context.signal?.throwIfAborted();
                     const part = reprojectGeoJSON({ ...raw, features: raw.features.slice(offset, offset + 256) }, resolvedSource, projection.targetCrs);
                     for (const feature of part.features) features.push(feature);
-                    context.onProgress?.({ stage: 'parsing', loaded: Math.min(offset + 256, raw.features.length), total: raw.features.length, unit: 'features', message: '正在转换源坐标系…' });
+                    const done = Math.min(offset + 256, raw.features.length);
+                    context.onProgress?.(sourceBytes
+                        ? { stage: 'parsing', loaded: Math.round(sourceBytes * done / raw.features.length), total: sourceBytes, unit: 'bytes', message: '正在转换源坐标系…' }
+                        : { stage: 'parsing', message: '正在转换源坐标系…' });
                 }
                 projected = { ...raw, features };
             } else projected = reprojectGeoJSON(raw, resolvedSource, projection.targetCrs);
@@ -256,7 +262,9 @@ async function buildSingleUploadPayload(
         });
         let output: any = geojson;
         if (projection.ambiguous) {
-            warningSink?.push(`${resource.path}: ${projection.hint}；可在导入区「源坐标系」指定带号或 EPSG。`);
+            // 与 GeoJSON / SHP 一致：歧义坐标（无带号平面坐标 / 带号前缀重叠区间）不得静默按 EPSG:4326 加载
+            const hintText = projection.hint || '缺少坐标系声明，且坐标像平面坐标（米），无法自动判定';
+            throw createUnsupportedProjectedCrsError(`${hintText}。请在导入区「源坐标系」指定带号或 EPSG 后重试。`, false);
         }
         if (projection.datumWarning && projection.needsTransform) {
             warningSink?.push(`${resource.path}: ${projection.datumWarning}`);
@@ -377,13 +385,38 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
         const mergedBlobUrls: string[] = [];
         try {
             const preparationErrors: any[] = [];
-            const recordPreparationError = (entryName: string, error: any) => preparationErrors.push({
-                entryName, kind: 'prepare', message: error?.userMessage || error?.message || String(error), code: error?.code,
-            });
+            const seenPreparationErrorKeys = new Set<string>();
+            const recordPreparationError = (entryName: string, error: any) => {
+                const message = error?.message || error?.userMessage || String(error);
+                const key = `${entryName}::${message}`;
+                if (seenPreparationErrorKeys.has(key)) return;
+                seenPreparationErrorKeys.add(key);
+                preparationErrors.push({
+                    entryName, kind: 'prepare', message, code: error?.code,
+                });
+            };
+            // 大体积确认必须发生在读取 / 解压之前：拖拽目录（FileSystemEntry）先只枚举 File 元数据（entry.file() 不读内容）。
+            // 旧实现等 flattenUploadInput 读完才量体积：GB 级文件会先读取失败，50MB–1GB 文件内容已进内存才被询问。
+            const sizeItems = await measureUploadPayload(input, { signal: context.signal, onError: recordPreparationError });
+            context.signal?.throwIfAborted();
+            if (context.waitForInput && sizeItems.length) {
+                await confirmLargeFileImport(
+                    {
+                        itemId: context.itemId || input.name || 'upload',
+                        waitForInput: context.waitForInput,
+                        yieldToMain: context.yieldToMain || yieldSlice,
+                    },
+                    {
+                        name: input.name || '文件夹导入',
+                        resources: sizeItems,
+                    },
+                );
+            }
             const flattened = await flattenUploadInput(input, { signal: context.signal, onError: recordPreparationError, onProgress: context.onProgress });
             context.signal?.throwIfAborted();
-            // FileSystemEntry 拖拽目录在前置阶段无法同步读取字节数：解平后补一次大体积遮罩确认
-            if (context.waitForInput && measureImportPayloadSize(input).totalBytes === 0 && flattened.length) {
+            // 兜底：前置阶段没能量到体积（如自定义资源对象）时，解平后补一次大体积遮罩确认
+            const preMeasuredBytes = sizeItems.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+            if (context.waitForInput && preMeasuredBytes === 0 && flattened.length) {
                 await confirmLargeFileImport(
                     {
                         itemId: context.itemId || input.name || 'upload',
@@ -458,20 +491,36 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
             const mergedPackets: any[] = [];
             const mergedWarnings: string[] = [...warnings.value];
             const mergedErrors: any[] = preparationErrors;
-            const total = nonShpResources.length + shpGroups.length;
-            let completed = 0;
+            const sizeOfResource = (item: any): number => {
+                const content = item?.content;
+                if (content instanceof ArrayBuffer) return content.byteLength;
+                if (typeof Blob !== 'undefined' && content instanceof Blob) return content.size;
+                return Number(item?.size) || 0;
+            };
+            const shpGroupBytes = (group: any): number =>
+                [group?.shp, group?.shx, group?.dbf, group?.prj, group?.cpg]
+                    .filter(Boolean)
+                    .reduce((sum, item) => sum + sizeOfResource(item), 0);
+            const totalBytes =
+                nonShpResources.reduce((sum, item) => sum + sizeOfResource(item), 0) +
+                shpGroups.reduce((sum, group) => sum + shpGroupBytes(group), 0);
+            let processedBytes = 0;
+            const progressFields = (loadedBytes: number) =>
+                totalBytes > 0
+                    ? { loaded: Math.min(totalBytes, Math.max(0, loadedBytes)), total: totalBytes, unit: 'bytes' as const }
+                    : {};
 
             /** Consume each prepared payload before starting the next to bound transient parse memory. */
-            const consume = async (name: string, prepare: () => Promise<{ content: unknown; type: string; name: string } | null>) => {
+            const consume = async (name: string, bytes: number, prepare: () => Promise<{ content: unknown; type: string; name: string } | null>) => {
                 await yieldSlice();
                 context.signal?.throwIfAborted();
-                context.onProgress?.({ stage: 'parsing', loaded: completed, total, unit: 'items', message: `正在解析：${name}` });
+                context.onProgress?.({ stage: 'parsing', ...progressFields(processedBytes), message: `正在解析：${name}` });
                 let payload: Awaited<ReturnType<typeof prepare>>;
                 try { payload = await prepare(); }
                 catch (error) {
                     context.signal?.throwIfAborted();
                     recordPreparationError(name, error);
-                    completed++;
+                    processedBytes += bytes;
                     return;
                 }
                 context.signal?.throwIfAborted();
@@ -491,13 +540,14 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
                             userMessage: error?.userMessage, notified: !!error?.notified });
                     }
                 }
-                context.onProgress?.({ stage: 'parsing', loaded: ++completed, total, unit: 'items', message: `已解析：${name}` });
+                processedBytes += bytes;
+                context.onProgress?.({ stage: 'parsing', ...progressFields(processedBytes), message: `已解析：${name}` });
             };
             for (const resource of nonShpResources) {
-                await consume(resource.path, () => buildSingleUploadPayload(resource, overrideCrs, mergedWarnings, context));
+                await consume(resource.path, sizeOfResource(resource), () => buildSingleUploadPayload(resource, overrideCrs, mergedWarnings, context));
             }
             for (const group of shpGroups) {
-                await consume(group.shp.path, () => buildShpArchivePayload(group, overrideCrs, mergedWarnings));
+                await consume(group.shp.path, shpGroupBytes(group), () => buildShpArchivePayload(group, overrideCrs, mergedWarnings));
             }
             context.signal?.throwIfAborted();
             if (!mergedPackets.length && !mergedErrors.length) {

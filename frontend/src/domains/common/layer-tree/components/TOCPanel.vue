@@ -1188,5 +1188,18 @@ svg {
         height: 30px;
     }
 }
+
+@media (pointer: coarse) {
+    .join-bar,
+    .eco-btn-reverse {
+        min-height: 40px;
+    }
+
+    .mini-icon-btn,
+    .toc-icon-btn {
+        width: 40px;
+        height: 40px;
+    }
+}
 </style>
 

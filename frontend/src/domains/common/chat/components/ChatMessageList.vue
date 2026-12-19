@@ -682,6 +682,11 @@
         min-height: 40px;
         padding: 10px 14px;
     }
+
+    .scroll-fab {
+        width: 40px;
+        height: 40px;
+    }
 }
 
 /* ========== 回到底部悬浮按钮 ========== */

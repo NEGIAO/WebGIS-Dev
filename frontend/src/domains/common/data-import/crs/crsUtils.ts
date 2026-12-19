@@ -86,6 +86,23 @@ export function normalizeProjectionCode(input: any): any {
     if (/^WKT:/i.test(text)) return `WKT:${text.slice(4).toUpperCase()}`;
     if (/^PROJ:/i.test(text)) return `PROJ:${text.slice(5).toLowerCase()}`;
 
+    // 规范化常见别名：OL 内置但 proj4 未定义的编码（900913/102100/102113、CRS84 各写法）
+    // 统一归到 EPSG:3857 / EPSG:4326，避免「OL 能查投影但 reprojectGeoJSON 找不到 proj4 定义」
+    const upper = text.toUpperCase();
+    if (
+        upper === 'CRS84' ||
+        upper === 'CRS:84' ||
+        upper === 'OGC:CRS84' ||
+        upper === 'OGC:CRS:84' ||
+        upper === 'URN:OGC:DEF:CRS:OGC:1.3:CRS84' ||
+        upper === 'URN:OGC:DEF:CRS:OGC::CRS84' ||
+        upper === 'HTTP://WWW.OPENGIS.NET/DEF/CRS/OGC/1.3/CRS84'
+    ) {
+        return 'EPSG:4326';
+    }
+    if (/^EPSG:(?:900913|102100|102113)$/.test(upper)) return 'EPSG:3857';
+    if (upper === '900913' || upper === '102100' || upper === '102113') return 'EPSG:3857';
+
     if (WKT_PATTERN.test(text)) {
         const isProjectedWkt = /\bPROJ(?:CS|CRS)\s*\[/i.test(text);
         const fromAuthority = extractWktAuthorityCodeFromText(text);
@@ -309,6 +326,9 @@ export async function resolveCrsViaBackend(query: string): Promise<ResolvedBacke
         return backendCrsCache.get(trimmed) || null;
     }
 
+    // 只有「后端明确答复查不到」（400/404）才缓存负结果；网络抖动 / 5xx / 超时不缓存，
+    // 否则一次冷启动失败会让该 CRS 在整个页面会话内持续报「无法解析源坐标系」
+    let definitiveMiss: boolean;
     try {
         const res = (await backendAPI.post('/api/geo/crs/resolve', { query: trimmed })) as any;
         const proj4Text = String(res?.proj4 || '').trim();
@@ -327,8 +347,11 @@ export async function resolveCrsViaBackend(query: string): Promise<ResolvedBacke
             backendCrsCache.set(trimmed, resolved);
             return resolved;
         }
-    } catch {
+        definitiveMiss = true;
+    } catch (error: any) {
         // 忽略：下层尝试旧 GET /api/proxy/geo/epsg/{code}/proj4 兼容端点
+        const status = Number(error?.status || error?.response?.status || 0);
+        definitiveMiss = status === 400 || status === 404;
     }
 
     // 兼容仅挂载旧接口的部署
@@ -361,7 +384,7 @@ export async function resolveCrsViaBackend(query: string): Promise<ResolvedBacke
         }
     }
 
-    backendCrsCache.set(trimmed, null);
+    if (definitiveMiss) backendCrsCache.set(trimmed, null);
     return null;
 }
 
@@ -399,6 +422,29 @@ export function configureOlProj4Lookup(): void {
 
         throw new Error(`Unable to resolve projection definition for ${normalized}`);
     });
+}
+
+/**
+ * 判断坐标系是否为地理坐标系（经纬度）。
+ * 用途：GeoTIFF 后端重投影不可用时，地理坐标系的包围盒换算不涉及旋转/畸变（仅基准微移），
+ * 可以安全降级；投影坐标系（UTM / 高斯-克吕格等）按矩形拉伸会明显变形，不得静默近似。
+ * @returns true=地理；false=投影；null=无法判定
+ */
+export async function isGeographicCrs(projectionCode: any): Promise<boolean | null> {
+    const rawText = String(projectionCode || '').trim();
+    if (!rawText) return null;
+    if (isProj4String(rawText)) {
+        return /\+proj=(?:longlat|latlong)\b/i.test(rawText);
+    }
+    const normalized = normalizeProjectionCode(rawText) || rawText;
+    const localDef = buildProj4DefForCode(normalized);
+    if (localDef) return /\+proj=(?:longlat|latlong)\b/i.test(localDef);
+    const backend = await resolveCrsViaBackend(normalized);
+    if (backend) {
+        if (backend.isGeographic) return true;
+        if (backend.isProjected) return false;
+    }
+    return null;
 }
 
 /**

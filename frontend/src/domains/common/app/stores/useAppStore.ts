@@ -27,7 +27,7 @@ export const useAppStore = defineStore('appStore', () => {
     const loadingProgress = ref<number | null>(null);
     /**
      * 当前遮罩的结构化进度明细（已加载/总量/标签）。
-     * 与 loadingProgress 配套：模板据此显示 `1.2 MiB / 7.5 MiB (15%)` 形式的实时进度。
+     * 与 loadingProgress 配套：模板据此显示 `1.2 MB / 7.5 MB (15%)` 形式的实时进度。
      */
     const loadingProgressDetail = ref<LoadingProgressDetail | null>(null);
     /** 当前遮罩是否允许用户取消 */

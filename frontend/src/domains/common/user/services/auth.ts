@@ -349,7 +349,11 @@ export function injectPositionCodeToPath(path = '/home', code = '') {
  */
 export function isGuestSession() {
     const user = getAuthUser();
-    return user?.role === 'visitor' || user?.guest_uid !== undefined;
+    if (!user) return false;
+    const role = String(user?.role || '').trim().toLowerCase();
+    if (role === 'guest' || role === 'visitor') return true;
+    // 后端 user payload 对普通账号也带 guest_uid: ""，必须按非空判定
+    return String(user?.guest_uid ?? '').trim() !== '';
 }
 
 /**

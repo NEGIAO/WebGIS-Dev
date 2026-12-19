@@ -7,6 +7,7 @@
 3) 保持与前端既有数据结构兼容，尽量减少改动面。
 """
 
+import asyncio
 import re
 from typing import Any, Dict, Optional, Tuple
 
@@ -662,7 +663,8 @@ async def proxy_epsg_proj4(
     # 优先使用本地 pyproj 离线数据库（零外网延迟、离线/内网可用）
     from core.crs_service import get_epsg_proj4
 
-    local_proj4 = get_epsg_proj4(code)
+    # pyproj 查询含同步 SQLite 读与基准转换检索，放入线程池避免阻塞事件循环（与 api/crs.py 一致）
+    local_proj4 = await asyncio.to_thread(get_epsg_proj4, code)
     if local_proj4:
         return Response(content=local_proj4, media_type="text/plain; charset=utf-8")
 

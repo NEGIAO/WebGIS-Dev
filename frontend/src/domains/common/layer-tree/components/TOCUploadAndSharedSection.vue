@@ -44,10 +44,10 @@
                     <span
                         v-else
                         class="upload-limit-pill"
-                        :title="t('layer.fileSizeLimit', { size: MAX_FILE_SIZE_MB })"
+                        :title="t('layer.fileSizeLimit', { warn: LARGE_FILE_WARN_MB, critical: MAX_FILE_SIZE_MB })"
                     >
                         <AlertTriangle :size="11" aria-hidden="true" />
-                        ≤ {{ MAX_FILE_SIZE_MB }} MB
+                        ≥ {{ LARGE_FILE_WARN_MB }} MB
                     </span>
                 </template>
 
@@ -208,10 +208,10 @@
                         {{ t('layer.scanning') }}
                     </span>
                     <span
-                        v-else-if="sharedRootCount > 0"
+                        v-else-if="sharedResourceCount > 0"
                         class="shared-status-pill active"
                     >
-                        {{ sharedRootCount }}
+                        {{ sharedResourceCount }}
                     </span>
                 </template>
 
@@ -219,7 +219,7 @@
                 <div class="shared-toolbar">
                     <span class="shared-toolbar-summary">
                         <span v-if="sharedLoader.isScanning.value">{{ t('layer.scanning') }}</span>
-                        <span v-else-if="sharedLoader.hasResources.value">{{ sharedRootCount }} {{ t('layer.sharedResources') }}</span>
+                        <span v-else-if="sharedLoader.hasResources.value">{{ sharedResourceCount }} {{ t('layer.sharedResources') }}</span>
                         <span v-else-if="lastScanAttempted">{{ t('layer.noResources') }}</span>
                     </span>
                     <button
@@ -891,7 +891,7 @@ svg {
 
 @media (pointer: coarse) {
     .shared-refresh-btn {
-        min-height: 34px;
+        min-height: 40px;
         padding: 0 12px;
         font-size: 12px;
     }

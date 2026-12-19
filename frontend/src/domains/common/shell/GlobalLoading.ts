@@ -1,7 +1,7 @@
 /**
  * GlobalLoading.vue 实例逻辑（全局 HUD 加载蒙层）
  */
-import { computed, defineComponent, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from 'vue';
+import { computed, defineComponent, nextTick, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { storeToRefs } from 'pinia';
 // 深导入：GlobalLoading 随 App.vue 常驻首屏，禁止经 '@/stores' 聚合桶取 store
 import { useAppStore, type LoadingProgressDetail } from '@common/app/stores/useAppStore';
@@ -21,7 +21,7 @@ export class Instance {
     public loadingProgress: Ref<number | null>;
     /** 当前遮罩结构化进度明细（已加载/总量/标签） */
     public loadingProgressDetail: Ref<LoadingProgressDetail | null>;
-    /** 遮罩进度摘要文案（`1.2 MiB / 7.5 MiB (15%)` 或 `15%`） */
+    /** 遮罩进度摘要文案（`1.2 MB / 7.5 MB (15%)` 或 `15%`） */
     public progressDetailText: ComputedRef<string>;
     /** 当前遮罩是否提供取消按钮 */
     public loadingCancelable: Ref<boolean>;
@@ -37,7 +37,12 @@ export class Instance {
         crsPrompt: (ImportInputRequest & { crsInfo: CrsConfirmInfo }) | null;
         largeFilePrompt: (ImportInputRequest & { fileInfo: LargeFileConfirmInfo }) | null;
     }>>;
+    /** 等待用户决定的导入卡片数量（CRS 确认 / 大体积确认） */
+    public pendingPromptCount: ComputedRef<number>;
+    /** 遮罩根节点：出现待确认卡片时用于把焦点移到主按钮 */
+    public maskRef = ref<HTMLElement | null>(null);
     private dotTimer: ReturnType<typeof setInterval> | null = null;
+    private promptKeydownBound = false;
 
     constructor() {
         const appStore = useAppStore();
@@ -92,10 +97,56 @@ export class Instance {
             { immediate: true },
         );
 
+        // 待确认卡片出现：把焦点移到第一个主按钮并挂 Esc = 跳过（遮罩 pointer-events:none，无焦点陷阱）
+        this.pendingPromptCount = computed(() =>
+            this.activeTaskEntries.value.filter((entry) => entry.crsPrompt || entry.largeFilePrompt).length,
+        );
+        watch(
+            this.pendingPromptCount,
+            (count) => {
+                if (count > 0) {
+                    this.bindPromptKeydown();
+                    void nextTick(() => this.focusFirstPromptPrimary());
+                } else {
+                    this.unbindPromptKeydown();
+                }
+            },
+            { immediate: true },
+        );
+
         onBeforeUnmount(() => {
             this.stopHintAnimation();
+            this.unbindPromptKeydown();
         });
     }
+
+    private focusFirstPromptPrimary = () => {
+        const button = this.maskRef.value?.querySelector('.import-crs-btn.primary') as HTMLElement | null;
+        button?.focus?.();
+    };
+
+    /** Esc 等同于「跳过 / 取消」当前第一条待确认卡片 */
+    private handlePromptKeydown = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        const entry = this.activeTaskEntries.value.find((item) => item.crsPrompt || item.largeFilePrompt);
+        if (!entry) return;
+        const prompt = entry.crsPrompt || entry.largeFilePrompt;
+        if (!prompt) return;
+        event.preventDefault();
+        this.resolveCrsPrompt(entry.task.taskId, prompt, 'cancel');
+    };
+
+    private bindPromptKeydown = () => {
+        if (this.promptKeydownBound || typeof document === 'undefined') return;
+        this.promptKeydownBound = true;
+        document.addEventListener('keydown', this.handlePromptKeydown);
+    };
+
+    private unbindPromptKeydown = () => {
+        if (!this.promptKeydownBound || typeof document === 'undefined') return;
+        this.promptKeydownBound = false;
+        document.removeEventListener('keydown', this.handlePromptKeydown);
+    };
 
     public startHintAnimation = () => {
         if (this.dotTimer !== null) return;

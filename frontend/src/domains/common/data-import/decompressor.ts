@@ -236,6 +236,125 @@ export async function flattenResources(resources: Array<Blob | FileSystemEntry |
     return output;
 }
 
+/** 仅含元数据的体积测量项（不携带文件内容） */
+export interface UploadSizeItem {
+    name: string;
+    size: number;
+}
+
+/** 递归枚举拖拽条目：只调用 entry.file() 取 File 元数据（size），不读取任何内容 */
+async function measureEntrySize(
+    entry: any,
+    basePath: string,
+    out: UploadSizeItem[],
+    options: FlattenOptions,
+): Promise<void> {
+    options.signal?.throwIfAborted();
+    if (!entry) return;
+    if (entry.isFile) {
+        try {
+            const file = await readEntryFile(entry);
+            const path = normalizePath(
+                basePath ? `${basePath}/${file.name}` : entry.fullPath || file.webkitRelativePath || file.name,
+            );
+            out.push({ name: path, size: Number(file.size) || 0 });
+        } catch (error) {
+            options.signal?.throwIfAborted();
+            const fallbackName = basePath ? `${basePath}/${entry.name || 'unknown'}` : entry.fullPath || entry.name || 'unknown';
+            options.onError?.(fallbackName, error);
+        }
+        return;
+    }
+    if (entry.isDirectory) {
+        const nextBase = normalizePath(basePath ? `${basePath}/${entry.name}` : entry.name);
+        const children = await readDirectoryChildren(entry);
+        for (const child of children) {
+            try {
+                await measureEntrySize(child, nextBase, out, options);
+            } catch (error) {
+                options.signal?.throwIfAborted();
+                options.onError?.(`${nextBase}/${child?.name || 'unknown'}`, error);
+            }
+        }
+    }
+}
+
+/**
+ * 轻量测量上传载荷体积（只读元数据，不读取文件内容）。
+ *
+ * 拖拽上传在 Chromium 上走 FileSystemEntry（webkitGetAsEntry）：这类对象没有 size 字段，
+ * 旧实现只能等 flattenUploadInput 读完 / 解压完才量到体积，大文件确认形同虚设。
+ * 本函数在读取前通过 entry.file() 取得 File 元数据并汇总体积，供大文件确认前置执行。
+ */
+export async function measureUploadPayload(
+    input: { resources?: any[]; content?: unknown; name?: string },
+    options: FlattenOptions = {},
+): Promise<UploadSizeItem[]> {
+    options.signal?.throwIfAborted();
+    const out: UploadSizeItem[] = [];
+
+    const visit = async (item: any, index: number): Promise<void> => {
+        if (!item) return;
+        if (isEntryLike(item)) {
+            await measureEntrySize(item, '', out, options);
+            return;
+        }
+        if (isBlobLike(item)) {
+            const blob = item as Blob & { name?: string; webkitRelativePath?: string };
+            out.push({ name: blob.webkitRelativePath || blob.name || `file-${index}`, size: Number(blob.size) || 0 });
+            return;
+        }
+        if (isArrayBufferLike(item)) {
+            out.push({ name: `buffer-${index}`, size: Number(item.byteLength) || 0 });
+            return;
+        }
+        if (typeof item === 'string') {
+            out.push({ name: `text-${index}`, size: item.length * 2 });
+            return;
+        }
+        if (typeof item === 'object') {
+            const obj = item as Record<string, any>;
+            const inner = obj.file ?? obj.content;
+            const hasInner = inner !== undefined && inner !== null && inner !== item;
+            const declaredSize = Number(obj.size);
+            const hasDeclaredSize = Number.isFinite(declaredSize) && obj.size !== undefined && obj.size !== null;
+            if (hasDeclaredSize && (declaredSize > 0 || !hasInner)) {
+                out.push({ name: String(obj.name || obj.path || `item-${index}`), size: Math.max(0, declaredSize) });
+                return;
+            }
+            // 包装对象（{ name, content } / { name, file }）：递归测量内部载荷，避免 size 缺省或为 0 时漏算体积
+            if (hasInner) {
+                const before = out.length;
+                await visit(inner, index);
+                if (out.length > before && obj.name) {
+                    const measured = out[before];
+                    if (
+                        !measured.name ||
+                        measured.name === `file-${index}` ||
+                        measured.name === `buffer-${index}` ||
+                        measured.name === `text-${index}`
+                    ) {
+                        measured.name = String(obj.name);
+                    }
+                }
+                return;
+            }
+            out.push({ name: String(obj.name || obj.path || `item-${index}`), size: 0 });
+        }
+    };
+
+    if (Array.isArray(input?.resources) && input.resources.length) {
+        for (let i = 0; i < input.resources.length; i += 1) {
+            await visit(input.resources[i], i);
+        }
+        return out;
+    }
+    if (input?.content !== undefined && input?.content !== null) {
+        await visit(input.content, 0);
+    }
+    return out;
+}
+
 export async function flattenUploadInput(input: {
     resources?: any[];
     content?: unknown;

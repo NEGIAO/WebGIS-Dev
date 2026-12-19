@@ -1,4 +1,5 @@
 import { isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
+import { translate } from '@common/app/useLocale';
 import {
     looksLikeWmsSourceUrl,
     ensureWmsServiceInfo,
@@ -325,7 +326,7 @@ export function createImageryProviderBuilderSuite({
 
         const officialProviderViewModels = getDefaultImageryProviderViewModels();
         officialBasemapOptions.value = officialProviderViewModels.map((viewModel: any, index: number) => {
-            const label = String(viewModel?.name || `官方底图 ${index + 1}`).trim();
+            const label = String(viewModel?.name || translate('layer.officialBasemapFallback', { index: index + 1 })).trim();
             const value = createOfficialBasemapId(label, index);
             if (label.toLowerCase().includes('openstreetmap') && typeof viewModel?.creationFunction === 'function') {
                 const originalCreation = viewModel.creationFunction.bind(viewModel);
@@ -345,7 +346,7 @@ export function createImageryProviderBuilderSuite({
             imageryProviderIdByViewModel.set(viewModel, value);
             return {
                 value,
-                label: `官方 · ${label}`,
+                label: translate('layer.officialBasemapLabel', { name: label }),
                 description: String(viewModel?.tooltip || label),
                 source: 'official',
             };

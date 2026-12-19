@@ -388,6 +388,13 @@ export class Instance {
 		this.cellEditor.begin(row, field.key, String(row.properties?.[field.key] ?? ''));
 	};
 
+	/** 双击数据单元格：可编辑时进入编辑并阻止行双击缩放；只读模式放行给行双击缩放 */
+	public handleCellDblClick = (row: AttrRow, field: { key: string }, event?: MouseEvent): void => {
+		if (this.props.readonly) return;
+		event?.stopPropagation();
+		this.startCellEdit(row, field);
+	};
+
 	public cancelCellEdit = (): void => {
 		this.cellEditor.cancel();
 	};

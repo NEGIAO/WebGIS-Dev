@@ -10,6 +10,7 @@ export * from './precision';
 export * from './webMercator';
 export * from './openlayersScale';
 export * from './cesiumScale';
+export * from './mirrorFraming';
 export {
     olViewToCanonical,
     cesiumViewToCanonical,

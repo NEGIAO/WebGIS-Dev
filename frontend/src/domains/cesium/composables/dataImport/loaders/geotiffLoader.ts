@@ -1,6 +1,7 @@
 import { ownImportBlob, importContext } from '../cesiumImportResources';
 import { parseNodataSpec, readGdalNoData } from '@common/data-import/rasterUtils';
-import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
+import { confirmNonNativeCrs, isNativeCrs } from '@common/data-import/crs/crsConfirm';
+import { isGeographicCrs } from '@common/data-import/crs/crsUtils';
 /**
  * geotiffLoader.js
  * GeoTIFF 影像加载器
@@ -92,31 +93,53 @@ export async function loadGeoTIFF({
     }
 
     const normalizedCrs = /^\d{3,6}$/.test(detectedCrs) ? `EPSG:${detectedCrs}` : detectedCrs;
+    const isNativeCrsCode = isNativeCrs(normalizedCrs);
     let reprojectedByBackend = false;
-    if (normalizedCrs.toUpperCase() !== 'EPSG:4326' && normalizedCrs.toUpperCase() !== 'EPSG:3857') {
+    let datumWarning = '';
+    if (!isNativeCrsCode) {
         await confirmNonNativeCrs(context, {
             code: normalizedCrs,
             datasetName: file.name,
             confidence: forcedCrs ? 'override' : 'declared',
-            skipIfOverride: !!forcedCrs,
+            // 后端重投影会消耗服务端资源与配额：即使手动指定了源坐标系，也在加载遮罩中确认一次
+            forceConfirm: true,
             sourceLabel: forcedCrs ? '手动指定' : 'GeoTIFF GeoKeys',
             fileSizeBytes: file.size,
         });
         context?.reportProgress({ stage: 'parsing', message: `正在重投影 GeoTIFF（${normalizedCrs} → EPSG:4326）…` });
-        const warped = await reprojectGeoTiffViaBackend(file, forcedCrs || normalizedCrs, 'EPSG:4326');
-        if (warped?.file) {
+        const warped = await reprojectGeoTiffViaBackend(file, forcedCrs || normalizedCrs, 'EPSG:4326', {
+            signal: context?.signal,
+        });
+        if (warped.file) {
+            // 旧 tiff 句柄不再使用，释放其内部数组缓冲（geotiff.close() 可能返回 false / 无返回，容错处理）
+            try {
+                await (tiff as any)?.close?.();
+            } catch {
+                /* 释放旧句柄失败不影响已取得的重投影结果 */
+            }
             activeFile = warped.file;
             tiff = await fromBlob(activeFile, context?.signal);
             image = await tiff.getImage();
             bbox = extractGeoTiffBbox(image);
             reprojectedByBackend = true;
+            datumWarning = warped.datumWarning;
+        } else if (warped.aborted) {
+            throw new Error('GeoTIFF 导入已取消');
+        } else {
+            // 后端重投影失败：地理坐标系可安全降级为包围盒换算（无旋转畸变）；
+            // 投影坐标系按矩形拉伸会明显变形，不能静默近似，直接给出失败原因。
+            const geographic = await isGeographicCrs(normalizedCrs);
+            if (!geographic) {
+                throw new Error(`GeoTIFF 重投影失败（${normalizedCrs} → EPSG:4326）：${warped.error}`);
+            }
+            message.warning?.(`后端重投影不可用，已按包围盒近似换算 ${normalizedCrs}（地理坐标系，无旋转畸变）：${warped.error}`);
         }
     }
 
     if (!reprojectedByBackend && normalizedCrs.toUpperCase() !== 'EPSG:4326') {
         try {
             bbox = await reprojectGeoTiffBboxTo4326(bbox, normalizedCrs);
-            if (normalizedCrs.toUpperCase() !== 'EPSG:3857') {
+            if (normalizedCrs.toUpperCase() !== 'EPSG:3857' && isNativeCrsCode) {
                 message.warning?.(`已离线将 ${normalizedCrs} 包围盒近似变换为 WGS84（大范围投影建议连接后端以消除畸变）`);
             }
         } catch (err: any) {
@@ -143,7 +166,7 @@ export async function loadGeoTIFF({
         singleBandRaster,
         hasAlphaBand,
         sourceWidth, sourceHeight, downsampled,
-    } = await renderGeoTiffToCanvas(image, nodataSpec, context);
+    } = await renderGeoTiffToCanvas(image, nodataSpec, context, activeFile.size);
     context?.assertCurrent();
     if (downsampled) message.warning?.(`GeoTIFF ${sourceWidth}×${sourceHeight} 像元已生成 ${width}×${height} 渲染预览，原始文件已保留`);
     context?.reportProgress({ stage: 'preparing', message: '正在创建栅格纹理…' });
@@ -198,6 +221,8 @@ export async function loadGeoTIFF({
         /** 右键「背景透明（NoData）」重算渲染所需的 GeoTIFF 文件句柄（若已重投影则保持与 rectangle 一致） */
         file: activeFile,
         sourceCrs: normalizedCrs,
+        /** 后端重投影返回的基准转换警告（如西安 80 / 北京 54 无七参数）；无则为空串 */
+        datumWarning,
         /** 当前生效的 NoData 规格文本（null = 未掩膜） */
         nodataValue: nodataSpec ? nodataSpec.raw : null,
         /** 文件 alpha 波段号（1-based）；0 = 无 alpha */
@@ -206,6 +231,7 @@ export async function loadGeoTIFF({
 
     viewer.camera.flyTo({ destination: rectangle, duration: 2 });
 
+    if (datumWarning) message.warning?.(datumWarning);
     const bandInfo = isMultiBand ? `${samplesPerPixel}波段RGB` : '单波段（可拉伸到高程）';
     const nodataInfo = nodataSpec ? `，背景值 ${nodataSpec.raw} 已透明` : '';
     const alphaInfo = hasAlphaBand ? '，文件透明通道已生效' : '';

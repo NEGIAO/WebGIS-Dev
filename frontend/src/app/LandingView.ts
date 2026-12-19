@@ -149,7 +149,7 @@ const TECH_LAYERS: readonly TechLayerConfig[] = Object.freeze([
 		items: Object.freeze([
 			{ brand: 'vue' as const, label: 'Vue 3.5', dutyKey: 'landing.techVue' },
 			{ icon: Map, label: 'OpenLayers 10', dutyKey: 'landing.techOpenLayers' },
-			{ icon: Globe, label: 'Cesium 1.132', dutyKey: 'landing.techCesium' },
+			{ icon: Globe, label: 'Cesium 1.146', dutyKey: 'landing.techCesium' },
 		]),
 	},
 	{

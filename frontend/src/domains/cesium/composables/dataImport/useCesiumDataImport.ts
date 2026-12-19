@@ -425,18 +425,38 @@ export function useCesiumDataImport({
                 groups.set(key, group);
             } else standalone.push(file);
         }
-        const jobs: Array<{ id: string; load: (item: ImportContext) => Promise<any> }> = [];
-        for (const [key, group] of groups) jobs.push({ id: `shp:${key}`, load: (item) => importItem(item, async (baseCtx) => {
-            if (!group.file) throw new ImportPipelineError('MISSING_COMPANION', '缺少配套的 .shp 主文件');
-            return loadSHP({ file: group.file, sidecarFiles: group.sidecars, overrideCrs, ...baseCtx });
-        }) });
-        for (const [index, file] of standalone.entries()) jobs.push({ id: `file:${index}:${file.name}`, load: (item) => importItem(item, (baseCtx) => loadDataFileInternal(file, baseCtx, overrideCrs)) });
+        const jobs: Array<{ id: string; bytes: number; load: (item: ImportContext) => Promise<any> }> = [];
+        for (const [key, group] of groups) {
+            const members = [group.file, ...group.sidecars].filter(Boolean) as File[];
+            jobs.push({
+                id: `shp:${key}`,
+                bytes: members.reduce((sum, file) => sum + (Number(file.size) || 0), 0),
+                load: (item) => importItem(item, async (baseCtx) => {
+                    if (!group.file) throw new ImportPipelineError('MISSING_COMPANION', '缺少配套的 .shp 主文件');
+                    return loadSHP({ file: group.file, sidecarFiles: group.sidecars, overrideCrs, ...baseCtx });
+                }),
+            });
+        }
+        for (const [index, file] of standalone.entries()) jobs.push({
+            id: `file:${index}:${file.name}`,
+            bytes: Number(file.size) || 0,
+            load: (item) => importItem(item, (baseCtx) => loadDataFileInternal(file, baseCtx, overrideCrs)),
+        });
         if (!jobs.length) throw new ImportPipelineError('EMPTY_INPUT', '未选择可导入的数据');
+        const totalBytes = jobs.reduce((sum, job) => sum + job.bytes, 0);
+        let processedBytes = 0;
         // Bound peak CPU/GPU allocations: a failed sibling still leaves later datasets importable.
         for (const [index, job] of jobs.entries()) {
             context.assertCurrent();
-            context.reportProgress({ stage: 'preparing', message: `正在导入第 ${index + 1}/${jobs.length} 项`, loaded: index, total: jobs.length, unit: 'items' });
+            context.reportProgress({
+                stage: 'preparing',
+                message: `正在导入第 ${index + 1}/${jobs.length} 项`,
+                ...(totalBytes > 0
+                    ? { loaded: Math.min(totalBytes, processedBytes), total: totalBytes, unit: 'bytes' as const }
+                    : {}),
+            });
             await context.runItem(job.id, job.load);
+            processedBytes += job.bytes;
         }
     }
 

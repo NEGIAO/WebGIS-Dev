@@ -260,13 +260,21 @@ export async function loadTilesetFromZip({
         if (!entry.dir) entries.push(relPath);
     });
 
+    const zipBytes = Number(zipFile?.size) || 0;
+    const totalEntries = Math.max(1, entries.length);
     for (const [index, relPath] of entries.entries()) {
         context?.assertCurrent();
         const zipEntry = zip.file(relPath);
         if (!zipEntry) continue;
         const blob = await zipEntry.async('blob');
         fileMap[relPath] = blob;
-        context?.reportProgress({ stage: 'parsing', message: '正在解压 3D Tiles…', loaded: index + 1, total: entries.length, unit: 'items' });
+        context?.reportProgress({
+            stage: 'parsing',
+            message: '正在解压 3D Tiles…',
+            ...(zipBytes > 0
+                ? { loaded: Math.min(zipBytes, Math.round(zipBytes * (index + 1) / totalEntries)), total: zipBytes, unit: 'bytes' as const }
+                : {}),
+        });
         await context?.yieldToMain();
     }
 

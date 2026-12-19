@@ -96,7 +96,6 @@ export type LayerControlPanelProps = ExtractPropTypes<typeof propDefine>;
  * 且不会自愈。包装后：180ms 后显示占位 → 失败自动重试 2 次 → 仍失败给出可读失败态。
  */
 const LocationSearch = defineResilientAsync(() => import('@ol/search/components/LocationSearch.vue'), {
-	label: '搜索框加载失败，请检查网络后重试',
 	minHeight: 38,
 	// 搜索框体量小：单行列表骨架即可，避免大块灰面撑开顶部工具条
 	variant: 'list',
@@ -463,20 +462,39 @@ export class Instance {
 	/** 默认搜索服务：国内默认高德（POI 与中文匹配更佳），海外默认国际 Nominatim */
 	public defaultSearchService = computed(() => (this.props.isDomestic ? 'amap' : 'nominatim'));
 
-	/** 检索服务选项：外部传入优先，否则按国内外给默认推荐顺序（国内高德优先） */
+	/** 检索服务选项：外部传入优先，否则按国内外给默认推荐顺序（国内高德优先）；标签与说明随界面语言 */
 	public serviceOptions = computed(() => {
 		if (Array.isArray(this.props.services) && this.props.services.length) return this.props.services;
+		const t = this.t;
+		const amap = {
+			value: 'amap',
+			shortLabel: t('search.providerShort.amap'),
+			label: t('search.providers.amap'),
+			desc: t('search.providerDesc.amap'),
+		};
+		const tianditu = {
+			value: 'tianditu',
+			shortLabel: t('search.providerShort.tianditu'),
+			label: t('search.providers.tianditu'),
+			desc: t('search.providerDesc.tianditu'),
+		};
+		const nominatim = {
+			value: 'nominatim',
+			shortLabel: t('search.providerShort.nominatim'),
+			label: t('search.providers.nominatim'),
+			desc: t('search.providerDesc.nominatim'),
+		};
 		if (this.props.isDomestic) {
 			return [
-				{ value: 'amap', label: '高德（推荐）', shortLabel: '高德', desc: '国内 POI 精准检索' },
-				{ value: 'tianditu', label: '天地图', shortLabel: '天地图', desc: '国家地名与行政区' },
-				{ value: 'nominatim', label: '国际（Nominatim）', shortLabel: '国际', desc: '全球 OSM 地名库' },
+				{ ...amap, label: t('search.providersRecommended.amap') },
+				tianditu,
+				nominatim,
 			];
 		}
 		return [
-			{ value: 'nominatim', label: '国际（推荐）', shortLabel: '国际', desc: '全球 OSM 地名库' },
-			{ value: 'amap', label: '高德（Amap）', shortLabel: '高德', desc: '中国大陆 POI 检索' },
-			{ value: 'tianditu', label: '天地图', shortLabel: '天地图', desc: '国家地名与行政区' },
+			{ ...nominatim, label: t('search.providersRecommended.nominatim') },
+			{ ...amap, desc: t('search.providerDesc.amapOverseas') },
+			tianditu,
 		];
 	});
 

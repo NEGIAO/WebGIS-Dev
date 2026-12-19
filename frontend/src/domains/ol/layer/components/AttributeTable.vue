@@ -23,7 +23,10 @@
                 </div>
 
                 <!-- 右上角标准窗口控件 -->
-                <div class="pro-window-controls">
+                <div
+                    class="pro-window-controls"
+                    @dblclick.stop
+                >
                     <button
                         class="win-btn win-min"
                         type="button"
@@ -401,7 +404,7 @@
                                         class="cell data"
                                         :class="{ 'numeric-data': field.type === 'number', readonly }"
                                         :title="formatValue(item.row.properties[field.key], field.type)"
-                                        @dblclick.stop="startCellEdit(item.row, field)"
+                                        @dblclick="handleCellDblClick(item.row, field, $event)"
                                     >
                                         <input
                                             v-if="

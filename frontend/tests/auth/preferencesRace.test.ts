@@ -20,6 +20,7 @@ vi.mock('@common/app/useLocale', () => ({
 }));
 vi.mock('@common/user/services/auth', () => ({
     getAuthToken: mocks.getAuthToken,
+    getAuthUser: () => ({ role: 'registered' }),
 }));
 
 import { useUserPreferencesStore } from '../../src/domains/common/user/stores/useUserPreferencesStore';

@@ -8,6 +8,7 @@
  */
 import { computed } from 'vue';
 import { BASEMAP_OPTIONS } from '@/constants';
+import { translate } from '@common/app/useLocale';
 import { useBasemapCatalogUi } from '@common/basemap/ui/useBasemapCatalogUi';
 import { useWaybackCatalog } from '@common/basemap/useWaybackCatalog';
 
@@ -30,14 +31,14 @@ export function useBasemapCatalog(deps: BasemapCatalogDeps) {
 		if (category === 'historical') void wayback.load();
 	};
 
-	/** 当前底图显示名：历史快照优先，其次按 BASEMAP_OPTIONS 查表 */
+	/** 当前底图显示名：历史快照优先，其次按 BASEMAP_OPTIONS 查表（底图名为中文定义层动态维护） */
 	const currentLayerLabel = computed(() => {
 		if (selectedLayer() === 'custom' && customMapUrl()) {
 			const snapshot = wayback.findByUrl(customMapUrl());
 			if (snapshot) return `历史 ${snapshot.date}`;
 		}
 		const found = BASEMAP_OPTIONS.find((opt: any) => opt.value === selectedLayer());
-		return found ? found.label : '底图';
+		return found ? found.label : translate('layer.basemap');
 	});
 
 	return {

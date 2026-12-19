@@ -23,6 +23,22 @@ const MAX_SESSIONS = 10;
 const MAX_PERSISTED_MESSAGES = 200;
 /** 新会话默认标题（用于判断是否需要自动命名） */
 const DEFAULT_SESSION_TITLE = '新对话';
+/**
+ * 模板欢迎语的固定特征短语（中英文）。
+ * 仅用于兼容没有 isWelcome 标记的历史消息：首条 assistant 消息命中任一短语才视为「模板欢迎语」，
+ * 允许随模式 / 语言变化被替换；真实对话不受影响。
+ */
+const WELCOME_TEMPLATE_SIGNATURES = [
+    'AI 服务暂未就绪',
+    '由后端代理的 AI 助手',
+    '个人 Key 模式',
+    '默认 AI 模式',
+    '初始化中',
+    'Default AI mode',
+    'Personal Key mode',
+    'AI service is not ready yet',
+    'powered by backend proxy',
+];
 /** 自动命名截取长度 */
 const AUTO_TITLE_LEN = 16;
 
@@ -307,6 +323,18 @@ export function createChatSession() {
         // messages 与 current.messages 为同一引用，无需重新指向
     }
 
+    /**
+     * 判断消息是否为「模板欢迎语」。
+     * 新消息由 buildWelcome 写入 isWelcome: true（语言无关）；历史消息没有标记时回退特征短语判定。
+     */
+    function isTemplateWelcome(message: any): boolean {
+        if (!message || message.role !== 'assistant') return false;
+        if (message.isWelcome === true) return true;
+        if (message.isWelcome === false) return false;
+        const text = String(message.content || '');
+        return WELCOME_TEMPLATE_SIGNATURES.some((signature) => text.includes(signature));
+    }
+
     /** 欢迎语跟随服务状态更新（仅当首条仍是模板欢迎语时替换） */
     function updateWelcomeIfNeeded(buildWelcome: any) {
         if (messages.value.length === 0) {
@@ -314,21 +342,37 @@ export function createChatSession() {
             schedulePersist();
             return;
         }
-        const first = messages.value[0];
-        if (first?.role !== 'assistant') return;
-
-        const text = String(first?.content || '');
-        const shouldReplace =
-            text.includes('AI 服务暂未就绪') ||
-            text.includes('由后端代理的 AI 助手') ||
-            text.includes('个人 Key 模式') ||
-            text.includes('默认 AI 模式') ||
-            text.includes('初始化中');
-
-        if (shouldReplace) {
+        if (isTemplateWelcome(messages.value[0])) {
             messages.value.splice(0, 1, withTime(buildWelcome()));
             schedulePersist();
         }
+    }
+
+    /**
+     * 按当前语言 / 服务模式重建**全部会话**的模板欢迎语。
+     * 欢迎语是落盘文本，切语言或切模式后若只改当前会话，切回旧会话仍会看到旧语言问候。
+     * 只替换首条模板欢迎语（isTemplateWelcome），真实对话与空会话不受影响（空会话补一条）。
+     */
+    function rebuildWelcomes(buildWelcome: any) {
+        let changed = false;
+        for (const session of sessions.value) {
+            const list = Array.isArray(session.messages) ? session.messages : [];
+            if (list.length === 0) {
+                list.push(withTime(buildWelcome()));
+                session.messages = list;
+                changed = true;
+                continue;
+            }
+            if (isTemplateWelcome(list[0])) {
+                list.splice(0, 1, withTime(buildWelcome()));
+                changed = true;
+            }
+        }
+        if (messages.value.length === 0) {
+            messages.value.push(withTime(buildWelcome()));
+            changed = true;
+        }
+        if (changed) schedulePersist();
     }
 
     /** 构建发送给 LLM 的经济上下文（跳过欢迎语，截断压缩） */
@@ -427,6 +471,8 @@ export function createChatSession() {
         pushAssistant,
         clearAll,
         updateWelcomeIfNeeded,
+        rebuildWelcomes,
+        isTemplateWelcome,
         buildEconomyContext,
         pruneHistoryIfNeeded,
         prepareRegenerate,

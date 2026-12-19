@@ -65,35 +65,46 @@ function liftPointAlongNormal(Cesium: any, point: any, heightMeters: number): an
     }
 }
 
+/** 单实体采样结果：是否含立体几何、是否有可量测的平面几何（面/线/点注记）。 */
+interface EntitySampleResult {
+    has3D: boolean;
+    hasGeometry: boolean;
+}
+
 /** 从单个 Entity 收集真实几何采样点（同时识别是否存在 3D 拉伸/模型）。 */
 function collectEntityPoints(
     Cesium: any,
     entity: any,
     time: any,
     outPoints: any[],
-): boolean {
-    if (!entity || isDerivedPortrayalEntity(entity)) return false;
+): EntitySampleResult {
+    if (!entity || isDerivedPortrayalEntity(entity)) return { has3D: false, hasGeometry: false };
     let has3D = false;
+    let hasGeometry = false;
 
     const polygon = entity.polygon;
     if (polygon) {
+        hasGeometry = true;
         const hierarchy = readProp(polygon.hierarchy, time);
         const positions = Array.isArray(hierarchy?.positions) ? hierarchy.positions : Array.isArray(hierarchy) ? hierarchy : [];
-        const baseH = Number(readProp(polygon.height, time));
-        const extrudedH = Number(readProp(polygon.extrudedHeight, time));
-        const validBaseH = Number.isFinite(baseH) ? baseH : 0;
-        const validExtH = Number.isFinite(extrudedH) ? extrudedH : 0;
-        const deltaH = Math.abs(validExtH - validBaseH);
-        if (deltaH > 0.5) has3D = true;
+        const rawBaseH = Number(readProp(polygon.height, time));
+        const rawExtH = Number(readProp(polygon.extrudedHeight, time));
+        const baseH = Number.isFinite(rawBaseH) ? rawBaseH : 0;
+        // Cesium 语义：height 与 extrudedHeight 是体块的上下两个绝对高度，extrudedHeight 可小于 height
+        //（向下挤出）；拉伸高度必须取二者之差的绝对值并按 min/max 采样，不能假设 extrudedHeight 在上方。
+        const hasExtrusion = Number.isFinite(rawExtH) && Math.abs(rawExtH - baseH) > 0.5;
+        if (hasExtrusion) has3D = true;
+        const lowH = hasExtrusion ? Math.min(baseH, rawExtH) : baseH;
+        const highH = hasExtrusion ? Math.max(baseH, rawExtH) : baseH;
 
         // 顶点较多时按步长抽样，保持大建筑群首帧响应流畅且不失外包络精度
         const step = positions.length > 64 ? Math.ceil(positions.length / 48) : 1;
         for (let i = 0; i < positions.length; i += step) {
             const p = positions[i];
             if (!isValidCartesian(p)) continue;
-            outPoints.push(p);
-            if (has3D) {
-                const top = liftPointAlongNormal(Cesium, p, validExtH - validBaseH);
+            outPoints.push(lowH !== 0 ? liftPointAlongNormal(Cesium, p, lowH) || p : p);
+            if (highH !== lowH) {
+                const top = liftPointAlongNormal(Cesium, p, highH);
                 if (top) outPoints.push(top);
             }
         }
@@ -101,6 +112,7 @@ function collectEntityPoints(
 
     const polyline = entity.polyline;
     if (polyline) {
+        hasGeometry = true;
         const positions = readProp(polyline.positions, time);
         if (Array.isArray(positions)) {
             const step = positions.length > 96 ? Math.ceil(positions.length / 64) : 1;
@@ -113,6 +125,7 @@ function collectEntityPoints(
 
     const rectangle = entity.rectangle;
     if (rectangle) {
+        hasGeometry = true;
         const rect = readProp(rectangle.coordinates, time);
         if (rect && Number.isFinite(rect.west) && Number.isFinite(rect.east) && Number.isFinite(rect.south) && Number.isFinite(rect.north)) {
             const extrudedH = Number(readProp(rectangle.extrudedHeight, time));
@@ -131,7 +144,14 @@ function collectEntityPoints(
         }
     }
 
+    if (entity.point || entity.billboard || entity.label) {
+        // 点要素 / 注记只有锚点坐标，锚点即其真实位置
+        hasGeometry = true;
+    }
+
     if (entity.model) {
+        // 模型实体的真实尺寸要等异步加载后才可量测；这里只记录锚点并标记立体，
+        // 由 frameEntities 识别「纯模型实体」并交回 viewer.flyTo 使用模型包围球。
         has3D = true;
     }
 
@@ -140,7 +160,7 @@ function collectEntityPoints(
         outPoints.push(pos);
     }
 
-    return has3D;
+    return { has3D, hasGeometry };
 }
 
 /** 计算给定实体集合的紧凑包围球与是否含 3D 几何的判断。 */
@@ -148,22 +168,23 @@ export function computeEntitiesBoundingSphere(
     Cesium: any,
     viewer: any,
     entities: any[],
-): { sphere: any; has3D: boolean } | null {
+): { sphere: any; has3D: boolean; hasGeometry: boolean } | null {
     if (!Cesium || !Array.isArray(entities) || entities.length === 0) return null;
     const time = viewer?.clock?.currentTime ?? Cesium.JulianDate.now();
     const points: any[] = [];
     let has3D = false;
+    let hasGeometry = false;
 
     for (const entity of entities) {
-        if (collectEntityPoints(Cesium, entity, time, points)) {
-            has3D = true;
-        }
+        const sample = collectEntityPoints(Cesium, entity, time, points);
+        if (sample.has3D) has3D = true;
+        if (sample.hasGeometry) hasGeometry = true;
     }
 
     if (points.length === 0) return null;
     const sphere = Cesium.BoundingSphere.fromPoints(points);
     if (!sphere || !isValidCartesian(sphere.center) || !Number.isFinite(sphere.radius)) return null;
-    return { sphere, has3D };
+    return { sphere, has3D, hasGeometry };
 }
 
 /**
@@ -282,16 +303,23 @@ export function frameRectangle(
     if (!viewer?.camera || !Cesium || !rectangle) return false;
     try {
         const sphere = Cesium.BoundingSphere.fromRectangle3D(rectangle);
-        return frameBoundingSphere(viewer, Cesium, sphere, {
-            isFlat: true,
-            fillFactor: 1.18,
-            minRadius: 50,
-            ...options,
-        });
+        if (
+            frameBoundingSphere(viewer, Cesium, sphere, {
+                isFlat: true,
+                fillFactor: 1.18,
+                minRadius: 50,
+                ...options,
+            })
+        ) {
+            return true;
+        }
     } catch {
-        viewer.camera.flyTo({ destination: rectangle, duration: options.duration ?? 1.2 });
-        return true;
+        /* 退化矩形（如全球范围）→ 走下方矩形正俯视适配 */
     }
+    // 全球范围（[-180,-90,180,90] 或 Web 墨卡托世界范围）的包围球球心落在地心（|center|≈0），
+    // 被 frameBoundingSphere 的占位守卫拒绝；此时退回 Cesium 原生矩形适配，不能再静默无效。
+    viewer.camera.flyTo({ destination: rectangle, duration: options.duration ?? 1.2 });
+    return true;
 }
 
 /** 对 Entity 列表（DataSource / 单要素）执行 Blender `.` 风格聚焦。 */
@@ -303,6 +331,9 @@ export function frameEntities(
 ): boolean {
     const computed = computeEntitiesBoundingSphere(Cesium, viewer, entities);
     if (!computed) return false;
+    // 只有模型实体（无面/线/点注记几何）时，锚点包围球不代表模型真实尺寸：
+    // 返回 false 让调用方回退 viewer.flyTo(entity)，使用 Cesium 加载后的模型包围球。
+    if (!computed.hasGeometry) return false;
     const is3D = options.is3D ?? computed.has3D;
     return frameBoundingSphere(viewer, Cesium, computed.sphere, {
         ...options,

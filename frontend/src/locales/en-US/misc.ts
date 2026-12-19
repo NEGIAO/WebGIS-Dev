@@ -607,6 +607,11 @@ export default {
         inputPlaceholder: '114.302E, 34.814N or 114°18\'08.64"E, 34°48\'52.56"N',
         toggleCoord: 'Show or hide coordinates',
     },
+    importCrs: {
+        sourceKmlSrs: 'KML srsName declaration',
+        sourceKmlInferred: 'Inferred from KML coordinates',
+        sourceSridHeader: 'SRID / file header declaration',
+    },
     // Platform quota exhaustion (HTTP 402): assembled by api/quotaNotice.ts whenever a
     // billable call is blocked, with a role-specific way out.
     apiQuota: {

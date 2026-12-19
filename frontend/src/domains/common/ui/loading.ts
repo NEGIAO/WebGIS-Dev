@@ -30,7 +30,7 @@ export function setLoadingProgress(value: number, owner?: string) {
 
 /**
  * 刷新统一 loading 遮罩的结构化进度明细（已加载/总量/单位/标签/说明）。
- * 与 setLoadingProgress 配套，遮罩据此实时显示 `1.2 MiB / 7.5 MiB (15%)`。
+ * 与 setLoadingProgress 配套，遮罩据此实时显示 `1.2 MB / 7.5 MB (15%)`。
  */
 export function setLoadingProgressDetail(detail: LoadingProgressDetail, owner?: string) {
     const appStore = resolveAppStore();

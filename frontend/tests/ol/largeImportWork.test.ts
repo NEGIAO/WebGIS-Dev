@@ -13,13 +13,13 @@ describe('large OL import work budgets', () => {
         const report = vi.fn();
         const features = await readGeoJsonCooperatively(input, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' }, {
             assertCurrent() {}, reportProgress: report, async yieldToMain() { yields++; },
-        } as any);
+        } as any, 9000);
         expect(yields).toBeGreaterThan(1);
         expect(features).toHaveLength(900);
         expect(features.map((feature) => feature.getId())).toEqual(input.features.map((feature) => feature.id));
         expect(features[899].get('name')).toBe('feature-899');
         expect((features[0].getGeometry() as any).getCoordinates()[0]).toBeCloseTo(111319.49, 1);
-        expect(report).toHaveBeenLastCalledWith({ loaded: 900, total: 900, unit: 'features' });
+        expect(report).toHaveBeenLastCalledWith({ loaded: 9000, total: 9000, unit: 'bytes' });
     });
 
     it('cancels at a feature batch boundary before creating or committing a layer', async () => {

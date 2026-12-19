@@ -29,17 +29,15 @@ type EmitsType = ['select-result'];
 // 二、Props
 const propDefine = {
 	fetcher: { type: Function as PropType<any>, required: true },
-	placeholder: { type: String, default: '搜索地名，如：郑州' },
+	/** 空串时按当前界面语言取 search.searchPlaceholder */
+	placeholder: { type: String, default: '' },
 	pageSize: { type: Number, default: 10 },
 	storageKey: { type: String, default: '' },
 	defaultService: { type: String, default: 'amap' },
+	/** 外部传入服务列表优先；为空时按当前界面语言构建默认服务列表 */
 	services: {
 		type: Array as PropType<any[]>,
-		default: () => [
-			{ value: 'amap', label: '高德（推荐）', shortLabel: '高德', desc: '国内 POI 精准检索' },
-			{ value: 'tianditu', label: '天地图', shortLabel: '天地图', desc: '国家地名与行政区' },
-			{ value: 'nominatim', label: '国际（Nominatim）', shortLabel: '国际', desc: '全球 OSM 地名库' },
-		],
+		default: () => [],
 	},
 } as const;
 
@@ -115,9 +113,6 @@ export class Instance {
 	get fetcher() {
 		return this.props.fetcher;
 	}
-	get placeholder() {
-		return this.props.placeholder;
-	}
 	get pageSize() {
 		return this.props.pageSize;
 	}
@@ -127,9 +122,23 @@ export class Instance {
 	get defaultService() {
 		return this.props.defaultService;
 	}
-	get services() {
-		return this.props.services;
-	}
+	/** 默认搜索服务列表（跟随界面语言） */
+	public defaultServiceOptions = computed(() => [
+		{ value: 'amap', label: this.t('search.providersRecommended.amap'), shortLabel: this.t('search.providerShort.amap'), desc: this.t('search.providerDesc.amap') },
+		{ value: 'tianditu', label: this.t('search.providers.tianditu'), shortLabel: this.t('search.providerShort.tianditu'), desc: this.t('search.providerDesc.tianditu') },
+		{ value: 'nominatim', label: this.t('search.providers.nominatim'), shortLabel: this.t('search.providerShort.nominatim'), desc: this.t('search.providerDesc.nominatim') },
+	]);
+	/**
+	 * 搜索框占位文案：优先外部传入，否则随界面语言取 i18n 文案。
+	 * 必须是 own 字段（computed）而非原型 getter：模板里的 `placeholder` 会命中同名 prop（props 是 own 属性），
+	 * 原型 getter 不在 Vue 的 setupState own-key 查找范围内，会被空串 prop 遮蔽。
+	 */
+	public placeholderText = computed(() => this.props.placeholder || this.t('search.searchPlaceholder'));
+	/** 检索服务选项（own computed，理由同上：不能与 `services` prop 同名） */
+	public serviceList = computed(() => {
+		const provided = this.props.services;
+		return Array.isArray(provided) && provided.length ? provided : this.defaultServiceOptions.value;
+	});
 
 	//#endregion
 
@@ -156,9 +165,10 @@ export class Instance {
 
 	/** 当前选中的搜索服务源完整配置 */
 	public currentServiceOption = computed(() => {
+		const options = this.serviceList.value;
 		return (
-			this.props.services.find((item: any) => item.value === this.service.value) ||
-			this.props.services[0] || { value: this.service.value, label: this.service.value }
+			options.find((item: any) => item.value === this.service.value) ||
+			options[0] || { value: this.service.value, label: this.service.value }
 		);
 	});
 
@@ -198,7 +208,7 @@ export class Instance {
 			() => this.props.defaultService,
 			(nextDefault) => {
 				if (this.hasStoredService || !nextDefault) return;
-				if (this.props.services.some((item: any) => item.value === nextDefault)) {
+				if (this.serviceList.value.some((item: any) => item.value === nextDefault)) {
 					this.service.value = nextDefault;
 				}
 			}
@@ -208,7 +218,7 @@ export class Instance {
 			if (this.props.storageKey) {
 				try {
 					const val = window.localStorage.getItem(this.props.storageKey);
-					if (val && this.props.services.some((item: any) => item.value === val)) {
+					if (val && this.serviceList.value.some((item: any) => item.value === val)) {
 						this.service.value = val;
 						this.hasStoredService = true;
 					}
@@ -305,7 +315,7 @@ export class Instance {
 			// 此处不再叠加「地点搜索失败，请稍后重试」——那句泛化文案曾掩盖真实的
 			// 额度耗尽原因，误导用户反复重试（重试对额度耗尽无意义）。
 			if (!error?.isQuotaExceeded) {
-				this.message.warning('地点搜索失败，请稍后重试');
+				this.message.warning(this.t('search.searchFailed'));
 			}
 			this.items.value = [];
 			this.total.value = 0;
@@ -510,7 +520,7 @@ export class Instance {
 	public copyPoiId = async (item: any) => {
 		const poiId = this.resolvePoiId(item);
 		if (!poiId) {
-			this.message.warning('该结果不包含可复制的 POI ID');
+			this.message.warning(this.t('search.noPoiId'));
 			return;
 		}
 
@@ -533,9 +543,9 @@ export class Instance {
 			this.copyResetTimer = setTimeout(() => {
 				if (this.copiedPoiId.value === poiId) this.copiedPoiId.value = '';
 			}, 1500);
-			this.message.success(`已复制 POI ID：${poiId}`);
+			this.message.success(this.t('search.copyPoiIdSuccess', { id: poiId }));
 		} catch {
-			this.message.error('复制失败，请稍后重试');
+			this.message.error(this.t('search.copyPoiIdFailed'));
 		}
 	};
 

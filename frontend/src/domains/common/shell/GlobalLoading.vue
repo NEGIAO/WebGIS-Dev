@@ -3,11 +3,12 @@
         <transition name="loading-fade">
             <div
                 v-if="loading"
+                ref="maskRef"
                 class="global-loading-mask"
                 :class="{ 'has-imports': importActivity.activeImportTasks.value.length > 0 }"
                 role="status"
                 aria-live="polite"
-                aria-busy="true"
+                :aria-busy="pendingPromptCount > 0 ? 'false' : 'true'"
             >
                 <div class="loading-shell">
                     <div class="hud-loader">
@@ -62,6 +63,7 @@
                                         class="import-crs-card"
                                         :class="{ 'is-critical': entry.largeFilePrompt.fileInfo.severity === 'critical' }"
                                         role="group"
+                                        aria-live="assertive"
                                         :aria-label="entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeTitleCritical') : t('common.importLargeTitleWarning')"
                                     >
                                         <div class="import-crs-head" :class="{ 'is-critical': entry.largeFilePrompt.fileInfo.severity === 'critical' }">
@@ -73,9 +75,9 @@
                                             <span class="hud-tag">{{ formatLargeSize(entry.largeFilePrompt.fileInfo.totalBytes) }}</span>
                                         </div>
                                         <div class="import-crs-meta">
-                                            <span>{{ t('common.importLargeTotal') }}：{{ formatLargeSize(entry.largeFilePrompt.fileInfo.totalBytes) }}</span>
-                                            <span v-if="entry.largeFilePrompt.fileInfo.fileCount > 1">{{ t('common.importLargeCount') }}：{{ entry.largeFilePrompt.fileInfo.fileCount }}</span>
-                                            <span v-if="entry.largeFilePrompt.fileInfo.fileCount > 1 && entry.largeFilePrompt.fileInfo.largestFileName">{{ t('common.importLargeLargest') }}：{{ entry.largeFilePrompt.fileInfo.largestFileName }}（{{ formatLargeSize(entry.largeFilePrompt.fileInfo.maxFileBytes) }}）</span>
+                                            <span>{{ t('common.importLargeTotal', { size: formatLargeSize(entry.largeFilePrompt.fileInfo.totalBytes) }) }}</span>
+                                            <span v-if="entry.largeFilePrompt.fileInfo.fileCount > 1">{{ t('common.importLargeCount', { count: entry.largeFilePrompt.fileInfo.fileCount }) }}</span>
+                                            <span v-if="entry.largeFilePrompt.fileInfo.fileCount > 1 && entry.largeFilePrompt.fileInfo.largestFileName">{{ t('common.importLargeLargest', { name: entry.largeFilePrompt.fileInfo.largestFileName, size: formatLargeSize(entry.largeFilePrompt.fileInfo.maxFileBytes) }) }}</span>
                                         </div>
                                         <p class="import-crs-hint">
                                             {{ entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeHintCritical', { limit: entry.largeFilePrompt.fileInfo.thresholdMB }) : t('common.importLargeHintWarning') }}
@@ -101,7 +103,7 @@
                                     </div>
                                 </template>
                                 <template v-else-if="entry.crsPrompt">
-                                    <div class="import-crs-card" role="group" :aria-label="t('common.importCrsConfirmTitle')">
+                                    <div class="import-crs-card" role="group" aria-live="assertive" :aria-label="t('common.importCrsConfirmTitle')">
                                         <div class="import-crs-head">
                                             <Globe :size="15" aria-hidden="true" />
                                             <span>{{ t('common.importCrsConfirmTitle') }}</span>
@@ -111,10 +113,10 @@
                                             <span class="hud-tag">{{ entry.crsPrompt.crsInfo.code }}</span>
                                         </div>
                                         <div class="import-crs-meta">
-                                            <span>{{ t('common.importCrsType') }}：{{ entry.crsPrompt.crsInfo.family }}</span>
-                                            <span>{{ t('common.importCrsSource') }}：{{ entry.crsPrompt.crsInfo.sourceLabel }}</span>
+                                            <span>{{ t('common.importCrsType', { value: entry.crsPrompt.crsInfo.family }) }}</span>
+                                            <span>{{ t('common.importCrsSource', { value: entry.crsPrompt.crsInfo.sourceLabel }) }}</span>
                                             <span v-if="entry.crsPrompt.crsInfo.detail">{{ entry.crsPrompt.crsInfo.detail }}</span>
-                                            <span v-if="formatCrsScale(entry.crsPrompt.crsInfo)">{{ t('common.importCrsSize') }}：{{ formatCrsScale(entry.crsPrompt.crsInfo) }}</span>
+                                            <span v-if="formatCrsScale(entry.crsPrompt.crsInfo)">{{ t('common.importCrsSize', { value: formatCrsScale(entry.crsPrompt.crsInfo) }) }}</span>
                                         </div>
                                         <p v-if="entry.crsPrompt.crsInfo.datumWarning" class="import-crs-warning">
                                             <AlertTriangle :size="13" aria-hidden="true" />
@@ -419,7 +421,7 @@
     margin: 0;
     font-size: 11px;
     line-height: 1.45;
-    color: rgba(255, 255, 255, 0.8);
+    color: rgba(var(--brand-accent-light-rgb), 0.85);
 }
 .import-crs-actions {
     display: flex;
@@ -450,12 +452,12 @@
     filter: brightness(1.08);
 }
 .import-crs-btn.secondary {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(var(--brand-accent-light-rgb), 0.12);
     color: var(--text-on-brand);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+    box-shadow: inset 0 0 0 1px rgba(var(--brand-accent-light-rgb), 0.35);
 }
 .import-crs-btn.secondary:hover {
-    background: rgba(255, 255, 255, 0.18);
+    background: rgba(var(--brand-accent-light-rgb), 0.22);
 }
 .import-crs-btn:focus-visible {
     outline: 2px solid var(--brand-accent-light);

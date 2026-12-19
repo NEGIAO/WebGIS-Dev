@@ -432,7 +432,10 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
 
             // 单波段：只读取有界空间采样；全分辨率像素仍交给 source 按需加载。
             if (sampleBandCount === 1) {
-                const dataRange = await readInitialRasterRange(firstImage, nodataValue, pool, importContext);
+                const sourceBytes = data instanceof ArrayBuffer
+                    ? data.byteLength
+                    : Number((file as any)?.size) || undefined;
+                const dataRange = await readInitialRasterRange(firstImage, nodataValue, pool, importContext, sourceBytes);
                 nodataValue = dataRange.nodataValue;
                 singleBandStretch = { min: dataRange.min, max: dataRange.max, estimated: dataRange.estimated };
             }
@@ -457,21 +460,32 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         // （V3.7.29 实机「整幅全黑」即此）。代价是颜色缩放要自己做（见 bounds）。
         // 配置 OL proj4 异步查找器（走本地公式表 + 后端 pyproj，不再访问外网 spatialreference.org）
         configureOlProj4Lookup();
-        let resolvedOverrideProjection: string | undefined;
+        let resolvedSourceProjection: string | undefined;
+        let loadMissingProjection = true;
         const forcedCrs = String(overrideCrs || '').trim();
         if (forcedCrs) {
             const ensured = await ensureProjectionAvailable(forcedCrs);
             if (!ensured) {
                 throw new Error(`GeoTIFF 指定的源坐标系 ${forcedCrs} 无法解析`);
             }
-            resolvedOverrideProjection = ensured;
+            resolvedSourceProjection = ensured;
         } else {
             // 提前从 GeoKeys 探测并预注册 EPSG；若为非原生坐标系，在创建 GeoTIFFSource 渲染前暂停确认
+            let detectedGeoKey = '';
             try {
                 const geoKeys = firstImageRef?.getGeoKeys?.();
-                const epsgNum = Number(geoKeys?.ProjectedCSTypeGeoKey || geoKeys?.GeographicTypeGeoKey || 0);
-                if (Number.isFinite(epsgNum) && epsgNum > 0 && epsgNum !== 32767) {
+                // 与 OL GeoTIFF 取投影口径一致：优先 ProjectedCSTypeGeoKey，32767（用户自定义）时回退 GeographicTypeGeoKey
+                const projectedKey = Number(geoKeys?.ProjectedCSTypeGeoKey || 0);
+                const geographicKey = Number(geoKeys?.GeographicTypeGeoKey || 0);
+                const isValidGeoKey = (value: number) => Number.isFinite(value) && value > 0 && value !== 32767;
+                const epsgNum = isValidGeoKey(projectedKey)
+                    ? projectedKey
+                    : isValidGeoKey(geographicKey)
+                      ? geographicKey
+                      : 0;
+                if (epsgNum > 0) {
                     const normalizedKey = epsgNum === 900913 ? 'EPSG:3857' : `EPSG:${epsgNum}`;
+                    detectedGeoKey = normalizedKey;
                     await confirmNonNativeCrs(importContext, {
                         code: normalizedKey,
                         datasetName: name,
@@ -479,11 +493,15 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                         sourceLabel: 'GeoTIFF GeoKeys',
                         fileSizeBytes: data instanceof ArrayBuffer ? data.byteLength : file?.size,
                     });
-                    await ensureProjectionAvailable(normalizedKey);
+                    const ensured = await ensureProjectionAvailable(normalizedKey);
+                    if (ensured) resolvedSourceProjection = ensured;
+                    else loadMissingProjection = false;
                 }
             } catch (crsError: any) {
                 if (crsError?.code === 'CANCELLED') throw crsError;
-                // ignore lookup failure: 后续仍由 loadMissingProjection 兜底
+                // 解析失败时关闭 OL 的异步查找：否则 GeoTIFFSource.configure_ 的异常会让 getView() 永不 settle；
+                // 后续 resolveSupportedProjection 仍会给出明确的「坐标系不支持」错误
+                if (detectedGeoKey) loadMissingProjection = false;
             }
         }
 
@@ -496,8 +514,8 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             normalize: sampleBandCount >= 1 ? false : undefined,
             sources: [baseSourceOpts],
             maximumConnections: 6,
-            loadMissingProjection: true,
-            ...(resolvedOverrideProjection ? { projection: resolvedOverrideProjection } : null),
+            loadMissingProjection,
+            ...(resolvedSourceProjection ? { projection: resolvedSourceProjection } : null),
         });
         /** 数据类型值域：把原始值显式缩放到 0~1，等价于 OL 原先的 normalize */
         const bandBounds = resolveBandBounds(firstImageRef);
@@ -553,7 +571,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         }
 
         const sourceProjection = await resolveSupportedProjection(
-            resolvedOverrideProjection || viewCfg?.projection,
+            resolvedSourceProjection || viewCfg?.projection,
             'EPSG:4326',
             'GeoTIFF',
         );

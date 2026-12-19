@@ -163,6 +163,7 @@ backend/
 │   ├── test_storage_generation_and_async_guards.py # historical_imagery 代际守卫 / 实时统计线程化 / api_management 单一定义（2026-12-18）
 │   ├── test_session_invalid_structured_401.py    # 会话失效 401 结构化 SESSION_EXPIRED：auth/routes 六处纯字符串 detail 修复 + 静态回归（2026-12-18）
 │   ├── test_crs_service.py                        # 本地离线 pyproj CRS 解析与 rasterio GeoTIFF 重投影单元测试（2026-12-19）
+│   ├── test_crs_endpoints.py                      # /api/geo 路由级测试：VRT/WMS 上传 400 拒绝、损坏文件 400、413 体积上限与中间件、响应头截断（2026-12-19）
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化

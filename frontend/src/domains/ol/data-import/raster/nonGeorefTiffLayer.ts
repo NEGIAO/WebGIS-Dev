@@ -121,7 +121,7 @@ export function createNonGeorefTiffLayerFactory({
         alphaBandIndex = detectAlphaBandIndex(image, sourceBandCount);
         reportImportProgress({ phase: 'decoding', message: `正在生成栅格预览：${name}` });
         const previewOptions = { ...(pool ? { pool } : {}), ...(sourceBandCount > 4 ? { samples: [0, 1, 2] } : {}) };
-        const rasters = await readRasterPreview(image, previewOptions, width, height, importContext);
+        const rasters = await readRasterPreview(image, previewOptions, width, height, importContext, false, Number((sourceBlob as any).size) || undefined);
         importContext?.assertCurrent();
         const bands = Array.isArray(rasters) ? rasters : [rasters];
         const bandStats = bands.slice(0, 3).map(getBandMinMax);

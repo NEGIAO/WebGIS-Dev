@@ -136,6 +136,8 @@ export function createRasterNoDataSetter({
             const { canvas, samplesPerPixel, hasAlphaBand } = await renderGeoTiffToCanvas(
                 image,
                 nodataSpec,
+                undefined,
+                Number((record.file as any)?.size) || undefined,
             );
 
             const blob = await new Promise<Blob>((resolve, reject) => {

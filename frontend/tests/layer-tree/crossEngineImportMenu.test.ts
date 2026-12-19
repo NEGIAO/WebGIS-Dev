@@ -117,7 +117,7 @@ describe('统一 loading 遮罩进度明细', () => {
         );
         expect(app.loadingProgress).toBeCloseTo(1.2 / 7.5, 5);
         expect(formatLoadingProgressDetail(app.loadingProgressDetail)).toBe(
-            '1.2 MiB / 7.5 MiB (16%)',
+            '1.2 MB / 7.5 MB (16%)',
         );
         // owner 不匹配的过期任务不得污染当前遮罩
         app.setLoadingProgressDetail({ loaded: 1, total: 2, unit: 'bytes' }, 'other');

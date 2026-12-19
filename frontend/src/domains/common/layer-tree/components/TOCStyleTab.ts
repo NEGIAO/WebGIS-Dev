@@ -48,12 +48,6 @@ export class Instance {
     public selectedLabelPresetId = ref<LabelPresetId | null>(null);
     public labelTemplates = CARTOGRAPHIC_LABEL_TEMPLATES;
     public symbolCards = computed(() => {
-        const patternLabels: Record<string, string> = {
-            solid: '净面',
-            hatch: '斜纹',
-            crosshatch: '网格',
-            dots: '点阵',
-        };
         const toRgba = (hex: string, alpha: number): string => {
             const clean = hex.replace('#', '');
             if (clean.length !== 6) return hex;
@@ -88,7 +82,7 @@ export class Instance {
                 ? `0 0 0 ${tpl.polygon.casingWidth}px ${tpl.polygon.casingColor}`
                 : 'none';
             const opacityPct = Math.round(tpl.polygon.fillOpacity * 100);
-            const tagLabel = `${patternLabels[polyPattern] ?? '净面'} · ${opacityPct}%`;
+            const tagLabel = `${this.t(`portrayal.${polyPattern}`)} · ${opacityPct}%`;
             return {
                 template: tpl,
                 iconUrl: forgePointSymbol(tpl.point).dataUrl,

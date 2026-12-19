@@ -14,6 +14,8 @@ let sequence = 0;
 let portGeneration = 0;
 let publisher: ImportFeedbackPublisher = publishImportFeedback;
 const MAX_SUMMARIES = 60;
+/** GlobalLoading 仅能渲染这两类 overlay 输入卡片；其他 kind 或后台任务使用 overlay 会永久挂起。 */
+const OVERLAY_INPUT_KINDS = new Set(['crs-confirm', 'large-file-confirm']);
 const portKey = (engine: ImportEngine, sceneId: string) => `${engine}:${sceneId}`;
 
 /** Use an injected terminal feedback sink in integration tests or a dedicated application host. */
@@ -248,6 +250,14 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
             warning: (error) => addDiagnostic(error, 'warning'),
             async waitForInput<T = unknown>(options: ImportInputOptions<T> = {}): Promise<T> {
                 assertCurrent();
+                if (options.display === 'overlay') {
+                    if (!OVERLAY_INPUT_KINDS.has(options.kind ?? '')) {
+                        throw new ImportPipelineError('INPUT_INVALID', 'overlay 输入仅支持 crs-confirm / large-file-confirm 类型，请改用 modal 显示');
+                    }
+                    if (summary.activity === 'background') {
+                        throw new ImportPipelineError('INPUT_INVALID', '后台导入任务不支持 overlay 输入，请改用 modal 显示');
+                    }
+                }
                 const inputId = options.requestId ?? `${taskId}:input:${++inputSequence}`;
                 if (pending.has(inputId)) throw new ImportPipelineError('INPUT_CONFLICT', '输入请求 ID 已存在');
                 itemStage = 'awaiting-input'; stage = itemStage; summary.progress = undefined;

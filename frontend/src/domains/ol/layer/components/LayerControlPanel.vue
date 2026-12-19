@@ -8,8 +8,8 @@
             v-if="isPanelCollapsed"
             type="button"
             class="collapsed-chip"
-            title="展开图层面板"
-            aria-label="展开图层面板"
+            :title="t('layer.expandPanel')"
+            :aria-label="t('layer.expandPanel')"
             :aria-expanded="false"
             @click.stop="togglePanelCollapse"
         >
@@ -30,7 +30,7 @@
             class="layer-switcher-skeleton"
             role="status"
             aria-busy="true"
-            aria-label="正在展开图层面板"
+            :aria-label="t('layer.expandingPanel')"
         >
             <div class="sk-ls-card" aria-hidden="true">
                 <div class="sk-ls-row">
@@ -76,7 +76,7 @@
                         aria-controls="basemap-select-dropdown"
                         @click.stop="toggleSelectDropdown"
                     >
-                        <span class="preset-prefix">底图</span>
+                        <span class="preset-prefix">{{ t('layer.basemap') }}</span>
                         <span
                             class="preset-divider"
                             aria-hidden="true"
@@ -202,7 +202,7 @@
                                         <span
                                             v-if="entry.serviceType"
                                             class="entry-service-tag"
-                                            :title="`服务类型：${entry.serviceType}`"
+                                            :title="t('layer.serviceTypeInline', { type: entry.serviceType })"
                                         >{{ entry.serviceType.toUpperCase() }}</span>
                                         <span class="preset-name">{{ entry.label }}</span>
                                         <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
@@ -264,10 +264,10 @@
             <button
                 type="button"
                 class="icon-toggle has-hover-label icon-hd"
-                data-label="高清渲染"
+                :data-label="t('layer.hdRender')"
                 :class="{ 'hd-on': tileHDRendering }"
-                title="高清渲染：开启后请求上一瓦片层级并缩小渲染，牺牲性能与流量换取清晰度。"
-                aria-label="高清渲染"
+                :title="t('layer.hdRenderTitle')"
+                :aria-label="t('layer.hdRender')"
                 :aria-pressed="tileHDRendering"
                 @click.stop="onToggleHD"
             >
@@ -283,9 +283,9 @@
                     type="button"
                     class="icon-toggle has-hover-label icon-layers"
                     :class="{ active: showLayerManager }"
-                    data-label="底图排序"
-                    title="底图排序与显示"
-                    aria-label="底图排序与显示"
+                    :data-label="t('layer.basemapOrderShort')"
+                    :title="t('layer.basemapOrder')"
+                    :aria-label="t('layer.basemapOrder')"
                     :aria-expanded="showLayerManager"
                     @click="toggleLayerManager"
                 >
@@ -303,10 +303,10 @@
                 <button
                     type="button"
                     class="icon-toggle has-hover-label icon-graticule"
-                    data-label="经纬线"
+                    :data-label="t('layer.graticuleShort')"
                     :class="{ active: activeGraticule }"
-                    title="经纬度分割线"
-                    aria-label="经纬度分割线"
+                    :title="t('layer.graticule')"
+                    :aria-label="t('layer.graticule')"
                     :aria-pressed="activeGraticule"
                     @click="emit('toggle-graticule')"
                 >
@@ -318,10 +318,10 @@
                 <button
                     type="button"
                     class="icon-toggle has-hover-label icon-tile-grid"
-                    data-label="瓦片网格"
+                    :data-label="t('layer.tileGrid')"
                     :class="{ active: activeTileGrid }"
-                    title="瓦片网格：显示当前级别标准 XYZ 分割、编号与 m/px"
-                    aria-label="瓦片网格"
+                    :title="t('layer.tileGridTitle')"
+                    :aria-label="t('layer.tileGrid')"
                     :aria-pressed="activeTileGrid"
                     @click="emit('toggle-tile-grid')"
                 >
@@ -334,9 +334,9 @@
                     v-if="basemapCircuitOpen"
                     type="button"
                     class="icon-toggle danger has-hover-label icon-reset"
-                    data-label="重置链路"
-                    title="当前网络异常，点击重置底图链路"
-                    aria-label="重置底图链路"
+                    :data-label="t('layer.resetLinkShort')"
+                    :title="t('layer.networkErrorReset')"
+                    :aria-label="t('layer.resetLink')"
                     @click="emit('reset-basemap-chain')"
                 >
                     <RotateCcw
@@ -349,9 +349,9 @@
             <button
                 type="button"
                 class="icon-toggle has-hover-label icon-collapse"
-                data-label="收起面板"
-                title="收起图层面板"
-                aria-label="收起图层面板"
+                :data-label="t('layer.collapsePanelShort')"
+                :title="t('layer.collapsePanel')"
+                :aria-label="t('layer.collapsePanel')"
                 :aria-expanded="true"
                 @click.stop="togglePanelCollapse"
             >
@@ -392,16 +392,16 @@
                         :size="12"
                         :stroke-width="2.2"
                     />
-                    自定义瓦片服务
+                    {{ t('layer.customService') }}
                 </span>
-                <span class="custom-url-head-badge">自动识别</span>
+                <span class="custom-url-head-badge">{{ t('layer.autoDetect') }}</span>
             </div>
 
             <div class="custom-url-field">
                 <label
                     class="custom-field-label"
                     for="custom-tile-url"
-                >瓦片地址</label>
+                >{{ t('layer.tileUrl') }}</label>
                 <div class="custom-input-shell">
                     <Globe2
                         class="custom-input-icon"
@@ -415,20 +415,20 @@
                         type="text"
                         inputmode="url"
                         spellcheck="false"
-                        placeholder="XYZ / WMS / WMTS / MVT 服务地址"
+                        :placeholder="t('layer.serviceUrlPlaceholder')"
                         @keyup.enter="submitCustomUrl"
                     />
                     <button
                         class="custom-url-btn"
                         type="button"
-                        title="加载瓦片服务"
+                        :title="t('layer.loadServiceTitle')"
                         @click="submitCustomUrl"
                     >
                         <Check
                             :size="13"
                             :stroke-width="2.6"
                         />
-                        <span>加载</span>
+                        <span>{{ t('layer.load') }}</span>
                     </button>
                 </div>
             </div>
@@ -438,8 +438,8 @@
                     class="custom-field-label"
                     for="custom-style-url"
                 >
-                    样式地址
-                    <span class="custom-field-hint">可选 · 矢量瓦片</span>
+                    {{ t('layer.styleUrl') }}
+                    <span class="custom-field-hint">{{ t('layer.optionalVectorTile') }}</span>
                 </label>
                 <div class="custom-input-shell">
                     <Palette
@@ -460,14 +460,14 @@
             </div>
 
             <details class="ogc-advanced">
-                <summary title="仅特殊服务才需要">
+                <summary :title="t('layer.advancedOnlySpecial')">
                     <SlidersHorizontal
                         class="ogc-advanced-icon"
                         :size="12"
                         :stroke-width="2"
                     />
-                    <span class="ogc-advanced-title">高级参数</span>
-                    <span class="ogc-advanced-hint">仅特殊服务</span>
+                    <span class="ogc-advanced-title">{{ t('layer.advancedParams') }}</span>
+                    <span class="ogc-advanced-hint">{{ t('layer.advancedOnlySpecialShort') }}</span>
                     <ChevronDown
                         class="ogc-advanced-arrow"
                         :size="12"
@@ -476,27 +476,27 @@
                 </summary>
                 <div class="ogc-options-grid">
                     <label class="ogc-field">
-                        <span class="ogc-field-label">服务类型</span>
+                        <span class="ogc-field-label">{{ t('layer.serviceType') }}</span>
                         <ThemedSelect
                             v-model="ogcServiceType"
                             class="ogc-control"
-                            title="服务类型（auto = 自动探测）"
-                         :options="[{ value: 'auto', label: '自动识别' }, { value: 'xyz', label: 'XYZ' }, { value: 'wms', label: 'WMS 1.1.1 / 1.3.0' }, { value: 'wmts', label: 'WMTS 1.0.0' }, { value: 'mvt', label: 'MVT / Vector Tile' }]" />
+                            :title="t('layer.serviceTypeTitle')"
+                         :options="[{ value: 'auto', label: t('layer.autoDetect') }, { value: 'xyz', label: 'XYZ' }, { value: 'wms', label: 'WMS 1.1.1 / 1.3.0' }, { value: 'wmts', label: 'WMTS 1.0.0' }, { value: 'mvt', label: 'MVT / Vector Tile' }]" />
                     </label>
                     <label class="ogc-field">
-                        <span class="ogc-field-label">XYZ 行序</span>
+                        <span class="ogc-field-label">{{ t('layer.xyzOrder') }}</span>
                         <ThemedSelect
                             v-model="ogcYScheme"
                             class="ogc-control"
-                            title="XYZ 瓦片行序（zxy = Slippy 标准，zyx = ArcGIS，tms = 南起）"
-                         :options="[{ value: 'auto', label: '自动' }, { value: 'zxy', label: 'zxy（Slippy）' }, { value: 'zyx', label: 'zyx（ArcGIS）' }, { value: 'tms', label: 'tms（南起）' }]" />
+                            :title="t('layer.xyzOrderTitle')"
+                         :options="[{ value: 'auto', label: t('layer.auto') }, { value: 'zxy', label: t('layer.xyzSchemeZxy') }, { value: 'zyx', label: t('layer.xyzSchemeZyx') }, { value: 'tms', label: t('layer.xyzSchemeTms') }]" />
                     </label>
                     <label class="ogc-field">
                         <span class="ogc-field-label">WMS STYLES</span>
                         <input
                             v-model="ogcStyles"
                             class="ogc-control"
-                            placeholder="可选"
+                            :placeholder="t('layer.optional')"
                         />
                     </label>
                     <label class="ogc-field">
@@ -504,7 +504,7 @@
                         <input
                             v-model="ogcStyle"
                             class="ogc-control"
-                            placeholder="可选"
+                            :placeholder="t('layer.optional')"
                         />
                     </label>
                     <label class="ogc-field">
@@ -512,7 +512,7 @@
                         <input
                             v-model="ogcVersion"
                             class="ogc-control"
-                            placeholder="如 1.3.0"
+                            :placeholder="t('layer.versionPlaceholder')"
                         />
                     </label>
                     <label class="ogc-field">
@@ -520,7 +520,7 @@
                         <input
                             v-model="ogcCrs"
                             class="ogc-control"
-                            placeholder="如 EPSG:3857"
+                            :placeholder="t('layer.crsPlaceholder')"
                         />
                     </label>
                     <label class="ogc-field">
@@ -528,7 +528,7 @@
                         <input
                             v-model="ogcInfoFormat"
                             class="ogc-control"
-                            placeholder="如 text/html"
+                            :placeholder="t('layer.infoFormatPlaceholder')"
                         />
                     </label>
                     <label class="ogc-field">
@@ -536,11 +536,11 @@
                         <input
                             v-model="ogcMatrixSet"
                             class="ogc-control"
-                            placeholder="WMTS 矩阵集"
+                            :placeholder="t('layer.matrixSetPlaceholder')"
                         />
                     </label>
                     <label class="ogc-field ogc-field--wide">
-                        <span class="ogc-field-label">瓦片格式</span>
+                        <span class="ogc-field-label">{{ t('layer.tileFormat') }}</span>
                         <input
                             v-model="ogcFormat"
                             class="ogc-control"
@@ -554,7 +554,7 @@
                 v-if="detectedServiceInfo"
                 class="detected-format-hint"
             >
-                <span class="detected-format-text">已识别 · {{ detectedServiceInfo.name }}</span>
+                <span class="detected-format-text">{{ t('layer.detectedService', { name: detectedServiceInfo.name }) }}</span>
             </div>
 
             <!-- WMS / WMTS 图层选择器：输入服务地址后自动枚举可选图层 -->
@@ -592,12 +592,12 @@
                         :size="16"
                         :stroke-width="2"
                     />
-                    <span class="panel-header-title">底图排序与显隐</span>
+                    <span class="panel-header-title">{{ t('layer.layerOrder') }}</span>
                     <button
                         v-if="!isLayerSearchOpen"
                         type="button"
                         class="panel-search-toggle"
-                        title="搜索图层（名称 / ID）"
+                        :title="t('layer.searchLayersTitle')"
                         @click="toggleLayerSearch"
                     >
                         <SearchIcon
@@ -610,13 +610,13 @@
                             ref="layerSearchInputRef"
                             v-model="layerSearchQuery"
                             class="layer-search-input"
-                            placeholder="搜索图层（名称 / ID）"
+                            :placeholder="t('layer.searchLayersTitle')"
                             @keydown.esc="closeLayerSearch"
                         />
                         <button
                             type="button"
                             class="close-search-btn"
-                            aria-label="关闭搜索"
+                            :aria-label="t('layer.closeSearch')"
                             @click="closeLayerSearch"
                         >
                             <X
@@ -628,7 +628,7 @@
                     <button
                         type="button"
                         class="close-panel-btn"
-                        aria-label="关闭"
+                        :aria-label="t('layer.close')"
                         @click="showLayerManager = false"
                     >
                         <X
@@ -660,7 +660,7 @@
                     >
                         <span
                             class="drag-handle"
-                            title="拖拽排序"
+                            :title="t('layer.dragSort')"
                         >
                             <GripVertical
                                 :size="14"
@@ -671,8 +671,8 @@
                             type="button"
                             class="visibility-btn"
                             :class="{ off: !layer.visible }"
-                            :aria-label="layer.visible ? '隐藏图层' : '显示图层'"
-                            :title="layer.visible ? '隐藏图层' : '显示图层'"
+                            :aria-label="layer.visible ? t('layer.hideLayer') : t('layer.showLayer')"
+                            :title="layer.visible ? t('layer.hideLayer') : t('layer.showLayer')"
                             @click.stop="updateLayerVisibility(layer)"
                         >
                             <EyeOff
@@ -698,7 +698,7 @@
             to="#map-container"
         >
             <UiMenu
-                v-if="showLayerContextMenu" :active="showLayerContextMenu" aria-label="图层操作"
+                v-if="showLayerContextMenu" :active="showLayerContextMenu" :aria-label="t('layer.layerActions')"
                 class="layer-context-menu"
                 :style="layerContextMenuStyle"
                 @contextmenu.prevent
@@ -708,7 +708,7 @@
                     @mouseenter="openUrlSubmenu"
                     @mouseleave="scheduleUrlSubmenuClose"
                 >
-                    <span>URL 操作</span>
+                    <span>{{ t('layer.urlOps') }}</span>
                     <ChevronRight
                         class="submenu-arrow"
                         :size="14"
@@ -724,27 +724,27 @@
                             class="context-menu-item"
                             @click="triggerLayerContextAction('copy-url')"
                         >
-                            复制 URL
+                            {{ t('layer.copyUrl') }}
                         </button>
                         <button
                             class="context-menu-item"
                             @click="triggerLayerContextAction('view-url')"
                         >
-                            查看 URL
+                            {{ t('layer.viewUrl') }}
                         </button>
                     </div>
                 </div>
 
                 <!-- 透明度控制 -->
                 <div class="context-menu-item context-opacity-control">
-                    <span class="opacity-label">透明度</span>
+                    <span class="opacity-label">{{ t('layer.opacity') }}</span>
                     <input
                         type="range"
                         min="0"
                         max="100"
                         :value="Math.round((layerOpacityMap.get(contextMenuLayer?.id) ?? 1) * 100)"
                         class="opacity-slider"
-                        title="调整图层透明度"
+                        :title="t('layer.opacityTitle')"
                         @input="updateLayerOpacity($event)"
                     />
                     <span class="opacity-value">{{
@@ -756,13 +756,13 @@
                     class="context-menu-item"
                     @click="moveContextLayerToTop"
                 >
-                    图层置顶
+                    {{ t('layer.bringToFront') }}
                 </button>
                 <button
                     class="context-menu-item"
                     @click="moveContextLayerToBottom"
                 >
-                    图层置底
+                    {{ t('layer.sendToBack') }}
                 </button>
             </UiMenu>
         </Teleport>

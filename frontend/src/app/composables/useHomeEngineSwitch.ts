@@ -15,6 +15,8 @@ import {
     canonicalScaleToOlView,
     nearlyEqual,
     olZoomToCesiumHeight,
+    applyMirrorFootprintFloor,
+    resolveCesiumVerticalFov,
 } from '@common/utils/viewScale';
 import { encodeCesiumPoseState } from '@common/url-state/crypto';
 import { useLayerStore } from '@ol/stores/useLayerStore';
@@ -52,6 +54,15 @@ export interface UseHomeEngineSwitchDeps {
     sharedCustomBasemapUrl: Ref<string>;
     getCurrentMapView: () => string;
     replaceMapView: (view: string, opts?: any) => Promise<any>;
+}
+
+/** 把 [宽, 高] 归一为视口对象；尺寸非法时返回 undefined（由换算层走默认视口）。 */
+function normalizeViewportSize(size: any): { width: number; height: number } | undefined {
+    if (!Array.isArray(size)) return undefined;
+    const width = Number(size[0]);
+    const height = Number(size[1]);
+    if (!(width > 0) || !(height > 0)) return undefined;
+    return { width, height };
 }
 
 export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
@@ -417,20 +428,30 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
             zoom: Number(state.zoom),
         };
 
+        const viewport = normalizeViewportSize(state.size);
         const converted = convertOlViewToCesium({
             zoom: state.zoom,
             resolution: state.resolution ?? undefined,
             center: { longitude: state.lng, latitude: state.lat },
-            viewport: state.size ? { width: state.size[0], height: state.size[1] } : undefined,
+            viewport,
+            // Cesium 的 60° 作用于视口长边：按真实垂直视场角换算，镜像视野才与二维一致，
+            // 且不依赖射线实测校正是否成功（瓦片未加载时校正会被跳过）。
+            fovY: resolveCesiumVerticalFov(viewport),
             targetPitch: -90,
             targetHeading: 0,
             targetRoll: 0,
             earthModel: 'sphere',
         });
-        const height = converted ? converted.cesium.height : null;
-        lastOlToCesiumTarget = converted
-            ? { canonicalResolution: converted.canonicalResolution, analyticHeight: height ?? 0 }
-            : null;
+        const analyticHeight = converted ? converted.cesium.height : null;
+        // 取景下限：二维高缩放级不得镜像成几十米级的「贴脸」相机
+        //（z=80.04 即 zoom 20 在 754px 视口下的解析高度）。
+        const framed = applyMirrorFootprintFloor(analyticHeight);
+        const height = framed ? framed.height : null;
+        // 触发下限时高度不再对应二维分辨率：清掉尺度校正目标，否则校正会把相机拉回贴脸距离。
+        lastOlToCesiumTarget =
+            converted && framed && !framed.floored
+                ? { canonicalResolution: converted.canonicalResolution, analyticHeight: analyticHeight ?? 0 }
+                : null;
 
         if (globalThis.localStorage?.getItem('__zdebug') === '1') {
             const __cesiumCanvas = cesiumContainerRef.value?.getViewer?.()?.scene?.canvas;
@@ -445,6 +466,8 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
                 olResolution: state.resolution,
                 G_target: converted?.canonicalResolution ?? null,
                 h_out: height,
+                mirrorFovY: resolveCesiumVerticalFov(viewport),
+                mirrorFloored: framed?.floored ?? null,
                 olViewportH: state.size?.[1] ?? null,
                 cesiumCanvasH: __cesiumCanvas?.clientHeight ?? null,
                 cesiumFovyRad: __fovy ?? null,
@@ -473,15 +496,13 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         let equivalent = directEquivalent;
 
         if (!equivalent && camera) {
+            const viewport = normalizeViewportSize(mapContainerRef.value?.getMapSize?.());
             const conv = convertCesiumViewToOl({
                 height: camera.height,
                 pitch: camera.pitch,
-                viewport: (() => {
-                    const size = mapContainerRef.value?.getMapSize?.();
-                    return Array.isArray(size) && size.length === 2
-                        ? { width: size[0], height: size[1] }
-                        : undefined;
-                })(),
+                viewport,
+                // 与 2D→3D 镜像同口径：解析回退按真实垂直视场角换算，往返不因视场角假设漂移
+                fovY: resolveCesiumVerticalFov(viewport),
                 measureGroundResolution: () =>
                     cesiumContainerRef.value?.measureGroundResolution?.() ?? null,
             });
@@ -838,13 +859,17 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     function handleTopBarJumpView(lng: number, lat: number, z: number, layer: any): void {
         if (is3DMode.value) {
             const targetLat = Number(lat) || 0;
-            const canvasHeight = cesiumContainerRef.value?.getViewer?.()?.scene?.canvas?.clientHeight;
-            const height = olZoomToCesiumHeight({
-                zoom: Number(z) || 0,
-                centerLat: targetLat,
-                viewportHeight:
-                    Number.isFinite(canvasHeight) && canvasHeight > 0 ? canvasHeight : undefined,
-            });
+            // 与引擎切换同口径：真实垂直视场角 + 取景下限，避免按二维高缩放级跳到贴脸距离
+            const canvas = cesiumContainerRef.value?.getViewer?.()?.scene?.canvas;
+            const viewport = normalizeViewportSize([canvas?.clientWidth, canvas?.clientHeight]);
+            const height = applyMirrorFootprintFloor(
+                olZoomToCesiumHeight({
+                    zoom: Number(z) || 0,
+                    centerLat: targetLat,
+                    viewportHeight: viewport?.height,
+                    fovY: resolveCesiumVerticalFov(viewport),
+                }),
+            )?.height;
             const jumped = cesiumContainerRef.value?.jumpTo?.(lng, targetLat, height);
             if (jumped && Number.isInteger(Number(layer))) {
                 const targetLayerId = getLayerIdByIndex(Number(layer));

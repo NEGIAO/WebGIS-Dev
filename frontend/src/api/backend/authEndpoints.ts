@@ -73,7 +73,13 @@ export async function apiAuthGetPreferences() {
     return backendAPI.get('/api/auth/preferences');
 }
 
-export async function apiAuthUpdatePreferences(payload: any = {}) {
+/**
+ * @param config.silent 后台静默同步（如登录后的语言回写）：失败不弹全局错误提示
+ */
+export async function apiAuthUpdatePreferences(
+    payload: any = {},
+    config: { silent?: boolean } = {},
+) {
     const safePayload: Record<string, any> = {};
     if ('default_basemap' in payload)
         safePayload.default_basemap = String(payload.default_basemap || '').trim();
@@ -83,7 +89,7 @@ export async function apiAuthUpdatePreferences(payload: any = {}) {
     if ('preferred_agent_model' in payload)
         safePayload.preferred_agent_model = String(payload.preferred_agent_model || '').trim();
 
-    return backendAPI.post('/api/auth/preferences', safePayload);
+    return backendAPI.post('/api/auth/preferences', safePayload, { silent: config.silent === true });
 }
 
 /**
