@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
+from dataclasses import dataclass, field
 import inspect
 import logging
 import math
 from typing import Awaitable, Callable, Iterable, List, Optional, Tuple
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 import numpy as np
@@ -27,10 +30,128 @@ MAX_ZOOM = 22
 MAX_CONCURRENCY = 10
 DEFAULT_RETRIES = 3
 DEFAULT_TIMEOUT = 20.0
+NON_RETRYABLE_STATUS_CODES = frozenset({401, 403, 418})
+_SENSITIVE_QUERY_KEYS = frozenset(
+    {"tk", "key", "token", "access_token", "apikey", "api_key", "sig", "signature"}
+)
 
 ProgressCallback = Callable[[int, int, str], Optional[Awaitable[None]]]
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TileFetchStats:
+    """累计单次下载任务中的上游响应状态与失败信息。"""
+
+    status_counts: Counter[int] = field(default_factory=Counter)
+    network_errors: int = 0
+    empty_tiles: int = 0
+    last_upstream_message: str = ""
+
+    @property
+    def failed_tiles(self) -> int:
+        return sum(self.status_counts.values()) + self.network_errors
+
+    def record_status(self, status_code: int, message: str = "") -> None:
+        self.status_counts[int(status_code)] += 1
+        if message and not self.last_upstream_message:
+            self.last_upstream_message = message[:120]
+
+    def record_network_error(self) -> None:
+        self.network_errors += 1
+
+    def dominant_status(self) -> Optional[int]:
+        if not self.status_counts:
+            return None
+        return self.status_counts.most_common(1)[0][0]
+
+
+class TileDownloadUpstreamError(RuntimeError):
+    """上游瓦片服务返回不可恢复错误或全部瓦片失败时抛出。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: Optional[int] = None,
+        status_counts: Optional[dict[int, int]] = None,
+        network_errors: int = 0,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.status_counts = dict(status_counts or {})
+        self.network_errors = network_errors
+
+
+def _redact_url_for_log(url: str) -> str:
+    """脱敏日志 URL 中的敏感查询参数，避免 tk/key/token 明文落盘。"""
+    try:
+        parts = urlsplit(str(url or ""))
+        if not parts.query:
+            return str(url or "")
+        redacted = [
+            (k, "***" if k.lower() in _SENSITIVE_QUERY_KEYS else v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        ]
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(redacted), parts.fragment))
+    except Exception:
+        return str(url or "").split("?", 1)[0]
+
+
+def _extract_safe_upstream_message(response: httpx.Response) -> str:
+    """从非 200 响应体提取简短、安全的错误说明（仅 JSON msg/message 字段）。"""
+    content_type = str(response.headers.get("content-type", "")).lower()
+    if "json" not in content_type:
+        return ""
+    try:
+        data = response.json()
+    except Exception:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    for field_name in ("msg", "message", "error"):
+        value = data.get(field_name)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:80]
+    return ""
+
+
+def describe_tile_fetch_error(
+    status_counts: dict[int, int],
+    network_errors: int = 0,
+    *,
+    all_failed: bool = True,
+    upstream_message: str = "",
+) -> str:
+    """将上游非 200 状态码/网络错误汇总为面向用户的中文错误文案。"""
+    dominant_code: Optional[int] = None
+    if status_counts:
+        dominant_code = max(status_counts.items(), key=lambda item: item[1])[0]
+
+    reason_map = {
+        401: "上游瓦片服务鉴权失败（HTTP 401），请检查 Key/Token 是否有效",
+        403: "上游瓦片服务拒绝访问（HTTP 403），可能是 Key 权限、域名白名单或防盗链限制",
+        404: "所选范围或层级无可用瓦片（HTTP 404）",
+        418: "上游瓦片服务拦截了本次请求（HTTP 418），可能触发了服务端 WAF/出口 IP 风控",
+        429: "上游瓦片服务限流（HTTP 429），请稍后重试或缩小下载范围",
+    }
+
+    if dominant_code in reason_map:
+        base = reason_map[dominant_code]
+    elif dominant_code is not None and 500 <= dominant_code <= 599:
+        base = f"上游瓦片服务异常（HTTP {dominant_code}），请稍后重试"
+    elif dominant_code is not None:
+        base = f"上游瓦片服务返回异常状态码（HTTP {dominant_code}）"
+    elif network_errors > 0:
+        base = "上游瓦片请求失败或超时，请稍后重试"
+    else:
+        base = "未能获取任何有效瓦片，上游可能返回了空响应（HTTP 204/空内容）"
+
+    detail = f"：{upstream_message}" if upstream_message and dominant_code in {401, 403} else ""
+    if all_failed:
+        return f"下载失败：{base}{detail}（已退还预扣额度）"
+    return f"{base}{detail}"
 
 
 def resolution_to_zoom(resolution_m: float, lat_deg: float) -> int:
@@ -135,6 +256,7 @@ async def build_geotiff_from_tiles(
     tile_count = (max_x - min_x + 1) * (max_y - min_y + 1)
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENCY)
+    stats = TileFetchStats()
     processed_tiles = 0
     downloaded_tiles = 0
     last_reported = -1
@@ -161,7 +283,24 @@ async def build_geotiff_from_tiles(
             semaphore,
             retries,
             timeout,
+            stats=stats,
         )
+
+        # 种子瓦片若命中鉴权/权限/WAF 不可重试状态码（401/403/418），立即快速失败，
+        # 避免继续请求其余瓦片浪费资源或加重风控，也不产出空白 GeoTIFF。
+        seed_dominant = stats.dominant_status()
+        if seed_bytes is None and seed_dominant in NON_RETRYABLE_STATUS_CODES:
+            raise TileDownloadUpstreamError(
+                describe_tile_fetch_error(
+                    dict(stats.status_counts),
+                    stats.network_errors,
+                    all_failed=True,
+                    upstream_message=stats.last_upstream_message,
+                ),
+                status_code=seed_dominant,
+                status_counts=dict(stats.status_counts),
+                network_errors=stats.network_errors,
+            )
 
         if seed_bytes:
             seed_data, seed_band_count, dtype = _decode_tile(seed_bytes)
@@ -196,11 +335,12 @@ async def build_geotiff_from_tiles(
                 downloaded_tiles += 1
             await maybe_report("downloading")
 
+            # 种子坐标 (min_x, min_y) 已在上方抓取并计入 processed_tiles，无论成功与否都不要重复抓取
             coords = [
                 (x, y)
                 for y in range(min_y, max_y + 1)
                 for x in range(min_x, max_x + 1)
-                if not (seed_data is not None and x == min_x and y == min_y)
+                if not (x == min_x and y == min_y)
             ]
 
             batch_size = max(1, MAX_CONCURRENCY * 4)
@@ -216,6 +356,7 @@ async def build_geotiff_from_tiles(
                             semaphore,
                             retries,
                             timeout,
+                            stats=stats,
                         )
                     )
                     for x, y in batch
@@ -268,6 +409,10 @@ async def build_geotiff_from_tiles(
         "tile_count": tile_count,
         "processed_tiles": processed_tiles,
         "downloaded_tiles": downloaded_tiles,
+        "failed_tiles": stats.failed_tiles,
+        "http_error_counts": dict(stats.status_counts),
+        "network_errors": stats.network_errors,
+        "upstream_message": stats.last_upstream_message,
         "resampled": resampled,
         "output_path": output_path,
     }
@@ -429,9 +574,10 @@ async def _fetch_tile_for_coords(
     semaphore: asyncio.Semaphore,
     retries: int,
     timeout: float,
+    stats: TileFetchStats | None = None,
 ) -> Tuple[int, int, bytes | None]:
     url = tile_url_template.format(z=zoom, x=x, y=y)
-    content = await _fetch_tile_bytes(client, url, semaphore, retries, timeout)
+    content = await _fetch_tile_bytes(client, url, semaphore, retries, timeout, stats=stats)
     return x, y, content
 
 
@@ -441,7 +587,13 @@ async def _fetch_tile_bytes(
     semaphore: asyncio.Semaphore,
     retries: int,
     timeout: float,
+    stats: TileFetchStats | None = None,
 ) -> bytes | None:
+    safe_url = _redact_url_for_log(url)
+    last_status: Optional[int] = None
+    last_msg = ""
+    saw_network_error = False
+
     for attempt in range(retries):
         try:
             async with semaphore:
@@ -459,29 +611,51 @@ async def _fetch_tile_bytes(
                 )
             if response.status_code == 200 and response.content:
                 return response.content
-            if response.status_code in {204, 404}:
+            if response.status_code == 200:
+                if stats is not None:
+                    stats.empty_tiles += 1
                 return None
-            if response.status_code == 418:
-                # 418 为瓦片服务端拒绝非标准出站请求（如缺浏览器兼容头），重试无意义，直接放弃
+            if response.status_code == 204:
+                if stats is not None:
+                    stats.empty_tiles += 1
+                return None
+            if response.status_code == 404:
+                if stats is not None:
+                    stats.record_status(404)
+                return None
+            last_status = response.status_code
+            last_msg = _extract_safe_upstream_message(response)
+            if response.status_code in NON_RETRYABLE_STATUS_CODES:
+                # 401/403/418 为鉴权/权限/WAF 策略拦截，重试无意义，直接放弃
                 logger.warning(
-                    "Tile download rejected (418) attempt %s/%s: %s",
+                    "Tile download rejected (%s) attempt %s/%s: %s",
+                    response.status_code,
                     attempt + 1,
                     retries,
-                    url,
+                    safe_url,
                 )
+                if stats is not None:
+                    stats.record_status(response.status_code, last_msg)
                 return None
             logger.warning(
                 "Tile download failed (%s) attempt %s/%s: %s",
                 response.status_code,
                 attempt + 1,
                 retries,
-                url,
+                safe_url,
             )
         except httpx.RequestError:
-            logger.warning("Tile download error attempt %s/%s: %s", attempt + 1, retries, url)
+            saw_network_error = True
+            logger.warning("Tile download error attempt %s/%s: %s", attempt + 1, retries, safe_url)
 
         if attempt < retries - 1:
             await asyncio.sleep(0.25 * (2**attempt))
+
+    if stats is not None:
+        if last_status is not None:
+            stats.record_status(last_status, last_msg)
+        elif saw_network_error:
+            stats.record_network_error()
 
     return None
 

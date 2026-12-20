@@ -155,6 +155,7 @@ backend/
 │   ├── test_http_exception_headers.py             # HTTPException 统一处理器透传 Retry-After 等响应头（2026-12-18）
 │   ├── test_login_legacy_throttle.py              # 旧版 username 登录分支接入失败计数与成功清零节流（2026-12-18）
 │   ├── test_download_cancel_refund.py             # 下载任务在 worker 启动前取消时退还预扣配额（2026-12-18）
+│   ├── test_download_non200_error.py              # 下载非 200 状态码识别、快速熔断、日志脱敏与全额退还配额（2026-12-20）
 │   ├── test_spatial_auth.py                       # 空间分析接口要求登录/游客身份（不消耗配额，2026-12-18）
 │   ├── test_ssrf_outbound_guards.py               # agent override_base_url 与底图下载模板的 DNS SSRF 复判/fail-closed（2026-12-18）
 │   ├── test_guest_l2_config.py                    # 游客 TTL/签发限频/保留期改走 L2 get_effective_int 且每轮重读（2026-12-18）

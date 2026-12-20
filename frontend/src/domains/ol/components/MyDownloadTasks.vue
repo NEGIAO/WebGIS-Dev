@@ -116,6 +116,11 @@
                     {{ resolveTaskRemaining(task) }}
                 </div>
 
+                <!-- 失败原因（status=failed 时展示后端返回的异常说明） -->
+                <div v-if="task.status === 'failed' && task.message" class="task-item-error">
+                    {{ task.message }}
+                </div>
+
                 <!-- 第三行：快捷操作按钮组 -->
                 <div class="task-item-actions">
                     <!-- 详情/查看进度 -->
@@ -421,6 +426,18 @@
     border-radius: 4px;
     padding: 3px 8px;
     text-align: center;
+}
+
+/* 失败原因提示 */
+.task-item-error {
+    font-size: 10px;
+    line-height: 1.45;
+    color: var(--danger-dark);
+    background: var(--state-danger-bg);
+    border: 1px solid var(--danger);
+    border-radius: 4px;
+    padding: 4px 8px;
+    word-break: break-word;
 }
 
 /* 3. 底部快捷操作栏 */
