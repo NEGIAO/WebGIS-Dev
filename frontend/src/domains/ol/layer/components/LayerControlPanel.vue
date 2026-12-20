@@ -1,7 +1,11 @@
 <template>
     <div
         class="layer-switcher"
-        :class="{ 'dropdown-open': isSelectDropdownOpen, 'is-collapsed': isPanelCollapsed }"
+        :class="{
+            'dropdown-open': isSelectDropdownOpen,
+            'is-collapsed': isPanelCollapsed,
+            'is-expanding': isPanelExpanding,
+        }"
     >
         <!-- V3.7.19 折叠态：整面板缩为胶囊，保留当前底图名供识别，点击任意处展开 -->
         <button
@@ -11,6 +15,7 @@
             :title="t('layer.expandPanel')"
             :aria-label="t('layer.expandPanel')"
             :aria-expanded="false"
+            @pointerdown.passive="prefetchLocationSearch"
             @click.stop="togglePanelCollapse"
         >
             <Layers
@@ -73,7 +78,7 @@
                         type="button"
                         class="custom-select-trigger"
                         :aria-expanded="isSelectDropdownOpen"
-                        aria-controls="basemap-select-dropdown"
+                        :aria-controls="isSelectDropdownOpen ? 'basemap-select-dropdown' : undefined"
                         @click.stop="toggleSelectDropdown"
                     >
                         <span class="preset-prefix">{{ t('layer.basemap') }}</span>
@@ -96,7 +101,7 @@
                         />
                     </button>
                     <div
-                        v-show="isSelectDropdownOpen"
+                        v-if="isSelectDropdownOpen"
                         id="basemap-select-dropdown"
                         class="custom-select-dropdown"
                     >
@@ -805,6 +810,12 @@
     z-index: var(--z-local-overlay);
 }
 
+/* 展开过渡态：临时关闭 backdrop-filter，避免移动端胶囊→方形首帧重算模糊层导致纯绿底先行、白色骨架卡延后上屏 */
+.layer-switcher.is-expanding {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
 /* 展开目录时整面板上浮到弹层档：backdrop-filter 形成层叠上下文，
  * 内部 dropdown 的 z-index 无法越过地图控件，故由面板本体抬层 */
 .layer-switcher.dropdown-open {
@@ -825,6 +836,51 @@
 /* 搜索条与主行间距：抵消 LocationSearch 根节点的百分比底座，仅保留面板排版 */
 .layer-switcher :deep(.location-search) {
     padding-bottom: 0;
+}
+
+/* LocationSearch 弱网超时兜底占位：收束为单行白底搜索栏骨架，避免透明 5 行列表压在深绿底上几乎不可见且撑高面板 */
+.switcher-card-stack :deep(.async-skeleton) {
+    height: 35px !important;
+    min-height: 35px !important;
+    border-radius: var(--ls-card-radius) var(--ls-card-radius) 0 0 !important;
+    background: var(--bg-primary);
+    border-bottom: 1px solid rgba(var(--brand-primary-rgb), 0.14);
+    justify-content: center;
+    overflow: hidden;
+}
+
+.switcher-card-stack :deep(.async-skeleton > div) {
+    padding: 0 8px !important;
+    gap: 0 !important;
+    height: 100%;
+    justify-content: center;
+}
+
+.switcher-card-stack :deep(.async-skeleton > div > :nth-child(n + 2)) {
+    display: none !important;
+}
+
+.switcher-card-stack :deep(.async-skeleton > div > :first-child) {
+    padding: 0 !important;
+    align-items: center !important;
+}
+
+.switcher-card-stack :deep(.async-skeleton > div > :first-child > div) {
+    flex-direction: row !important;
+    align-items: center;
+    gap: 8px !important;
+}
+
+.switcher-card-stack :deep(.async-skeleton > div > :first-child > div > :nth-child(2)) {
+    display: none !important;
+}
+
+.switcher-card-stack :deep(.async-placeholder--failed) {
+    height: 35px !important;
+    min-height: 35px !important;
+    border-radius: var(--ls-card-radius) var(--ls-card-radius) 0 0 !important;
+    background: var(--bg-primary) !important;
+    border-bottom: 1px solid rgba(var(--brand-primary-rgb), 0.14);
 }
 
 /* 分页已整合进浅色 .search-results-card 底部栏，保留子组件深色文字以保对比度 */
@@ -2818,6 +2874,26 @@
     .layer-switcher :deep(.search-form .search-btn:active) {
         transform: scale(0.96);
     }
+
+    /* 移动端展开骨架三段高度严格对齐真实令牌（34 + 1 + 33 / 6 / 40），消除底部绿带与切换跳变 */
+    .sk-ls-card .sk-ls-row:first-child {
+        height: var(--ls-row-search);
+    }
+
+    .sk-ls-card .sk-ls-row:last-child {
+        height: var(--ls-row-basemap);
+    }
+
+    .sk-ls-toolbar {
+        height: var(--ls-row-tools);
+        flex: 0 0 var(--ls-row-tools);
+    }
+
+    .switcher-card-stack :deep(.async-skeleton),
+    .switcher-card-stack :deep(.async-placeholder--failed) {
+        height: var(--ls-row-search) !important;
+        min-height: var(--ls-row-search) !important;
+    }
 }
 
 /* 320–380px 需同时避让鹰眼图，仅收紧外距，不再增加面板高度。 */
@@ -2891,10 +2967,13 @@
     cursor: pointer;
 }
 
-/* 展开过渡骨架屏：尺寸对齐 .switcher-card-stack（35 + 1 + 35）与 .switcher-toolbar（34），避免挂载瞬间高度跳变 */
+/* 展开过渡骨架屏：尺寸对齐 .switcher-card-stack（35 + 1 + 35）与 .switcher-toolbar（32），避免挂载瞬间高度跳变 */
 .layer-switcher-skeleton {
+    position: relative;
+    z-index: var(--z-local-content);
     display: flex;
     flex-direction: column;
+    flex: 0 0 auto;
     gap: var(--ls-gap);
     width: 100%;
     min-width: 0;
@@ -2916,6 +2995,20 @@
     height: 35px;
     padding: 0 8px;
     min-width: 0;
+}
+
+.sk-ls-row .sk-w-60 {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: 60%;
+}
+
+.sk-ls-row .sk-w-50 {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: 50%;
 }
 
 .sk-ls-divider {
@@ -2948,7 +3041,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    height: 34px;
+    height: 32px;
     padding: 0 6px;
     border-radius: var(--ls-toolbar-radius);
     background: rgba(var(--shadow-rgb, 20, 45, 25), 0.22);

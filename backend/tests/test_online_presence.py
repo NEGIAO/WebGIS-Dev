@@ -949,3 +949,235 @@ class PresenceZombieChallengeTests(_PatchedTestCase):
             )
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(verify_calls, [])
+
+    def test_frontend_activity_prevents_challenge_and_auto_acks_backend_idle(self):
+        """前端持续上报交互/URL 变化：后端不触发挑战；若已有 backend_idle 挑战则自动确认。"""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import api.auth.session as session_mod
+        import api.auth.turnstile as turnstile_mod
+
+        tracker = self.tracker
+        self.clock["now"] = 1000
+        self._seed_idle_tab(client_id="c_tab_ui", session_sig="sig_ui")
+        self._keep_pinging(1000, 1250, client_id="c_tab_ui", session_sig="sig_ui")
+        # 260s 时前端上报真实 URL 更新，即便没有业务 API 调用也不应触发挑战
+        self.clock["now"] = 1260
+        tracker.record_client_activity(
+            "u:alice",
+            "c_tab_ui",
+            idle_seconds=5.0,
+            reason="url",
+            has_activity=True,
+            now=self.clock["now"],
+        )
+        self.clock["now"] = 1301
+        asyncio.run(realtime_stats._process_presence_challenges())
+        self.assertEqual(tracker.snapshot_debug()["idle_challenges"], {})
+
+        # 若后端已产生 backend_idle 挑战，frontend_activity 模式免 Turnstile 直接确认
+        self._keep_pinging(1250, 1600, client_id="c_tab_ui", session_sig="sig_ui")
+        self.clock["now"] = 1600
+        created = tracker.create_idle_challenges(self.clock["now"], 300.0)
+        self.assertEqual(len(created), 1)
+        challenge_id = created[0]["challenge_id"]
+        self.assertEqual(created[0]["source"], "backend_idle")
+        tracker.mark_challenge_delivered(challenge_id, self.clock["now"], 30.0)
+
+        self.patch_attr(
+            session_mod,
+            "_get_session_sync",
+            lambda *a, **k: {"username": "alice", "role": "registered"},
+        )
+        turnstile_called = []
+
+        async def _must_not_call(token, action=""):
+            turnstile_called.append((token, action))
+            return True
+
+        self.patch_attr(turnstile_mod, "verify_turnstile", _must_not_call)
+        app = FastAPI()
+        app.include_router(realtime_stats.router)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/statistics/presence/verify",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_tab_ui",
+                },
+                json={
+                    "challenge_id": challenge_id,
+                    "mode": "frontend_activity",
+                    "client_idle_seconds": 3,
+                    "client_activity_reason": "click",
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json().get("mode"), "frontend_activity")
+        self.assertEqual(turnstile_called, [])
+        self.assertEqual(tracker.snapshot_debug()["idle_challenges"], {})
+
+    def test_frontend_idle_has_higher_priority_and_allows_user_dismiss_while_verifying(self):
+        """前端空闲高优触发：不被业务 API 取消，不接受静默 auto-ack，但允许用户显式关闭（含 verifying 中）。"""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import api.auth.session as session_mod
+
+        tracker = self.tracker
+        self.clock["now"] = 1000
+        self._seed_idle_tab(client_id="c_tab_fe", session_sig="sig_fe")
+        self.patch_attr(
+            session_mod,
+            "_get_session_sync",
+            lambda *a, **k: {"username": "alice", "role": "registered"},
+        )
+        app = FastAPI()
+        app.include_router(realtime_stats.router)
+        with TestClient(app) as client:
+            # 尽管后端刚有 API 活动，前端主动上报 client_idle=true 仍立即创建 frontend_idle 挑战
+            ping_resp = client.post(
+                "/api/statistics/presence/ping",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_tab_fe",
+                },
+                json={"client_id": "c_tab_fe", "client_idle": True},
+            )
+            self.assertEqual(ping_resp.status_code, 200)
+            verification = ping_resp.json().get("verification")
+            self.assertIsNotNone(verification)
+            self.assertEqual(verification["source"], "frontend_idle")
+            challenge_id = verification["challenge_id"]
+
+            # 后续后台业务 API 活动不得取消 frontend_idle 挑战
+            self.clock["now"] = 1005
+            tracker.mark_authenticated_activity(
+                "u:alice",
+                client_id="c_tab_fe",
+                session_sig="sig_fe",
+                role="registered",
+            )
+            self.assertIn(challenge_id, tracker.snapshot_debug()["idle_challenges"])
+
+            # frontend_activity 静默确认不得绕过 frontend_idle 挑战
+            auto_resp = client.post(
+                "/api/statistics/presence/verify",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_tab_fe",
+                },
+                json={"challenge_id": challenge_id, "mode": "frontend_activity"},
+            )
+            self.assertEqual(auto_resp.status_code, 400)
+
+            # 模拟 Turnstile 已处于 verifying 状态，用户点击关闭/「我仍在操作」仍必须立即解除
+            self.assertTrue(
+                tracker.begin_challenge_verification(
+                    challenge_id, "u:alice", "c_tab_fe", self.clock["now"]
+                )
+            )
+            dismiss_resp = client.post(
+                "/api/statistics/presence/verify",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_tab_fe",
+                },
+                json={"challenge_id": challenge_id, "mode": "user_dismiss"},
+            )
+            self.assertEqual(dismiss_resp.status_code, 200)
+            self.assertEqual(dismiss_resp.json().get("mode"), "user_dismiss")
+            self.assertEqual(tracker.snapshot_debug()["idle_challenges"], {})
+
+    def test_public_config_includes_presence_thresholds(self):
+        from config import public
+
+        result = public.build_public_config()
+        presence = result.get("presence")
+        self.assertIsInstance(presence, dict)
+        self.assertIn("idle_challenge_seconds", presence)
+        self.assertIn("challenge_timeout_seconds", presence)
+
+    def test_frontend_activity_does_not_leak_other_users_challenge_source(self):
+        """越权传入他人 challenge_id 时，get_challenge_source 与 verify 不得泄露来源类型。"""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import api.auth.session as session_mod
+
+        tracker = self.tracker
+        self.clock["now"] = 1000
+        self._seed_idle_tab(client_id="c_owner", session_sig="sig_owner")
+        ch = tracker.create_client_idle_challenge(
+            "u:alice",
+            "c_owner",
+            self.clock["now"],
+            30.0,
+            session_sig="sig_owner",
+            role="registered",
+        )
+        challenge_id = ch["challenge_id"]
+        self.assertEqual(
+            tracker.get_challenge_source(challenge_id, "u:alice", "c_owner"),
+            "frontend_idle",
+        )
+        self.assertEqual(
+            tracker.get_challenge_source(challenge_id, "u:bob", "c_other"),
+            "",
+        )
+
+        self.patch_attr(
+            session_mod,
+            "_get_session_sync",
+            lambda *a, **k: {"username": "bob", "role": "registered"},
+        )
+        app = FastAPI()
+        app.include_router(realtime_stats.router)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/statistics/presence/verify",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_other",
+                },
+                json={"challenge_id": challenge_id, "mode": "frontend_activity"},
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json().get("detail"), "验证挑战已失效，请重新登录")
+
+    def test_stale_client_has_activity_does_not_cancel_backend_idle_challenge(self):
+        """client_idle_seconds >= 阈值时，即使携带 client_has_activity=true 也不得取消 backend_idle 挑战。"""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import api.auth.session as session_mod
+
+        tracker = self.tracker
+        self.clock["now"] = 1000
+        self._seed_idle_tab(client_id="c_stale", session_sig="sig_stale")
+        self._keep_pinging(1000, 1301, client_id="c_stale", session_sig="sig_stale")
+        self.clock["now"] = 1301
+        created = tracker.create_idle_challenges(self.clock["now"], 300.0)
+        self.assertEqual(len(created), 1)
+        challenge_id = created[0]["challenge_id"]
+
+        self.patch_attr(
+            session_mod,
+            "_get_session_sync",
+            lambda *a, **k: {"username": "alice", "role": "registered"},
+        )
+        app = FastAPI()
+        app.include_router(realtime_stats.router)
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/statistics/presence/ping",
+                headers={
+                    "Authorization": "Bearer valid-token",
+                    "X-Presence-Client-Id": "c_stale",
+                },
+                json={
+                    "client_id": "c_stale",
+                    "client_has_activity": True,
+                    "client_idle_seconds": 600,
+                    "client_activity_reason": "click",
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn(challenge_id, tracker.snapshot_debug()["idle_challenges"])

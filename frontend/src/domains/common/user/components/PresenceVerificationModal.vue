@@ -3,9 +3,10 @@
         :open="open"
         size="sm"
         :title="t('auth.presenceVerifyTitle')"
-        :show-close="false"
+        :show-close="true"
         :close-on-overlay="false"
-        :close-on-esc="false"
+        :close-on-esc="true"
+        @close="handleDismiss"
     >
         <div class="pv-body">
             <p class="pv-desc">
@@ -40,15 +41,26 @@
             >
                 {{ t('auth.presenceVerifySuccess') }}
             </p>
-            <button
+            <div
                 v-if="!expired && !success"
-                type="button"
-                class="pv-button"
-                :disabled="submitting"
-                @click="handleVerify"
+                class="pv-actions"
             >
-                {{ submitting ? t('auth.presenceVerifyChecking') : t('auth.presenceVerifyButton') }}
-            </button>
+                <button
+                    type="button"
+                    class="pv-button"
+                    :disabled="submitting"
+                    @click="handleVerify"
+                >
+                    {{ submitting ? t('auth.presenceVerifyChecking') : t('auth.presenceVerifyButton') }}
+                </button>
+                <button
+                    type="button"
+                    class="pv-secondary-button"
+                    @click="handleDismiss"
+                >
+                    {{ t('auth.presenceVerifyDismiss') }}
+                </button>
+            </div>
         </div>
     </UiDialog>
 </template>
@@ -90,6 +102,12 @@
     font-weight: 600;
 }
 
+.pv-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
 .pv-button {
     width: 100%;
     min-height: 40px;
@@ -113,8 +131,27 @@
     cursor: not-allowed;
 }
 
+.pv-secondary-button {
+    width: 100%;
+    min-height: 38px;
+    padding: 8px 16px;
+    border: 1px solid var(--border-light);
+    border-radius: 10px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.pv-secondary-button:hover {
+    background: var(--bg-hover);
+}
+
 @media (pointer: coarse) {
-    .pv-button {
+    .pv-button,
+    .pv-secondary-button {
         min-height: 44px;
         font-size: var(--fs-md);
     }

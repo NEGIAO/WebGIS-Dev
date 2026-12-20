@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.43）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.44）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -200,9 +200,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.44** | 2026-12-20 | 暂存区整批整合为唯一版本：在线僵尸用户检测升级为前后端双侧协同（新增非侵入式 `useUserActivity` 追踪点击/按键/滚轮/URL `replaceState` 变化，避免纯前端浏览被误判；前端空闲高优先级触发 `frontend_idle` 不被后台业务 API 误取消；验证弹窗增加右上角关闭钮与「我仍在操作」按钮，Turnstile 等待中仍可立即解除并屏蔽迟到响应；`/api/config/public` 下发 `presence` 阈值，`deploy/.env` 空闲阈值对齐默认 300s）；修复移动端 `.layer-switcher` 展开纯绿块与骨架屏失效（双帧 `rAF` + `LocationSearch` 预加载 + 1200ms 超时兜底、过渡态去 `backdrop-filter`、三段高度对齐令牌与单行白底兜底骨架、`#basemap-select-dropdown` 改 `v-if`）；本批 Code Review 另修复 `get_challenge_source` 跨用户归属校验、陈旧 `client_has_activity` 误取消挑战、前端空闲触发失败未重试、`success` 态多余 `user_dismiss` 请求并补充回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.43** | 2026-12-19 | 暂存区整批整合为唯一版本：落地页首屏新增版本徽章（README 构建基线，URL `?v=` 只读候选与缓存/Worker/远端同走只更新不回退闸门）与「多坐标系支持」通栏功能卡（核心功能 13 卡）；英文界面补全（地名搜索框/图层面板/搜索服务项/AI 欢迎语/错误 toast 与 CRS 确认卡片本地化，底图目录名称保持中文动态维护）并修复游客偏好 403（游客只存本机、登录账号正常远端同步）与切 3D 相机贴脸（真实垂直视场角 + 1 km 最小取景跨度）；全面评审修复后端栅格重投影 P0（仅允许 GeoTIFF 驱动、Helmert 基准转换、掩膜/色表保留、并发与体积护栏）、Cesium 后端重投影请求与取景边界、导入管线大文件前置测体积/歧义坐标阻断/overlay 输入护栏、CRS 引擎 WKT 顶层编码/别名/UTM 识别，并补齐图层属性面板与图层树/属性表/二维域 i18n、DMS 坐标粘贴、触屏 40px、落地页版本来源顺序等补审修复与回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.42** | 2026-12-19 | 暂存区整批整合为唯一版本：多坐标系识别与规范化（后端本地 pyproj `/api/geo/crs/resolve` + rasterio GeoTIFF 重投影 `/api/geo/raster/reproject`，EPSG 离线优先；前端支持 EPSG/URN/WKT/ESRI PRJ/`+proj=`、西安 80/北京 54/CGCS2000/UTM 与基准风险提示，非原生 CRS 导入前遮罩确认）；≥50 MB/≥200 MB 大文件导入遮罩确认；属性表 UI/交互 Bug 集中修复（图标 fill 破坏、拖拽热区、双击编辑、固定操作列等）；`AccordionCard` 手风琴卡片重构 TOC 样式/上传区/地图下载面板；符号模板净面/斜纹/网格与制图字体随机；Blender 风格相机取景；本批 Code Review 另修复 CRS 接口阻塞事件循环并校准失效的符号回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.41** | 2026-12-18 | 暂存区整批整合为唯一版本：Bug 与历史遗留问题集中审计修复（39 项）——后端 Agent 配置 `0.0` 折叠、HTTPException 响应头透传、legacy 登录节流、游客 token 落库失败仍签发、下载提前取消丢配额、OAuth 绑定账号接管、SSRF DNS 复判与 CGNAT 拦截、空间分析匿名调用、个人 Key 代理护栏、realtime 线程化等；前端 401 语义细分、会话快照缓存、TouchList 真机缩放锁失效、Agent 坐标校验、个人 Key 假成功、飞行 HUD 状态、罗盘/高程网格透明度、概览图 token 轮换等；配套新增/扩充前后端回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -270,6 +270,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.43 · 开发中 · 最后更新 2026-12-19</sub>
+<sub>V3.7.44 · 开发中 · 最后更新 2026-12-20</sub>
 
 </div>

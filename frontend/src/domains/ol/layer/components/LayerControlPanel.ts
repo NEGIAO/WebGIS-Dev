@@ -88,16 +88,48 @@ const propDefine = {
 
 export type LayerControlPanelProps = ExtractPropTypes<typeof propDefine>;
 
+/** 展开骨架等待异步 LocationSearch 分片预加载的超时上限（ms），避免弱网永久停留在骨架态 */
+const EXPAND_PRELOAD_TIMEOUT_MS = 1200;
+
+let cachedLocationSearchModule: unknown = null;
+let locationSearchPreloadInflight: Promise<void> | null = null;
+
+const loadLocationSearchModule = (): Promise<unknown> => {
+	if (cachedLocationSearchModule) return Promise.resolve(cachedLocationSearchModule);
+	return import('@ol/search/components/LocationSearch.vue').then((mod) => {
+		cachedLocationSearchModule = mod;
+		return mod;
+	});
+};
+
+/**
+ * 预加载 LocationSearch 异步分片（幂等 + 在途去重）。
+ * 失败时不锁死缓存，后续挂载仍由 defineResilientAsync 正常重试并呈现失败态。
+ */
+export function preloadLocationSearch(): Promise<void> {
+	if (cachedLocationSearchModule) return Promise.resolve();
+	if (!locationSearchPreloadInflight) {
+		locationSearchPreloadInflight = loadLocationSearchModule()
+			.then(() => undefined)
+			.catch(() => undefined)
+			.finally(() => {
+				locationSearchPreloadInflight = null;
+			});
+	}
+	return locationSearchPreloadInflight;
+}
+
 /**
  * 地名搜索组件，支持多个服务源（天地图、国际、高德）。
  *
  * 用 defineResilientAsync 而非裸 defineAsyncComponent：本组件是图层面板顶部唯一的
  * 搜索入口，分片请求一旦挂起/中断，裸写法的表现是**整块搜索区空白**（含搜索图标），
- * 且不会自愈。包装后：180ms 后显示占位 → 失败自动重试 2 次 → 仍失败给出可读失败态。
+ * 且不会自愈。包装后：失败自动重试 2 次 → 仍失败给出可读失败态；
+ * delayMs 置 0：展开态骨架已负责等待预加载，仅在弱网超时兜底时无缝衔接单行白底骨架。
  */
-const LocationSearch = defineResilientAsync(() => import('@ol/search/components/LocationSearch.vue'), {
-	minHeight: 38,
-	// 搜索框体量小：单行列表骨架即可，避免大块灰面撑开顶部工具条
+const LocationSearch = defineResilientAsync(loadLocationSearchModule, {
+	minHeight: 35,
+	delayMs: 0,
 	variant: 'list',
 });
 
@@ -252,15 +284,27 @@ export class Instance {
 		typeof window !== 'undefined' &&
 			window.matchMedia?.('(max-width: 768px), (pointer: coarse)').matches === true
 	);
-	/** 展开过渡骨架态：移动端首帧点击展开时先绘制轻量骨架，下一帧再挂载重子树（LocationSearch + 底图目录树） */
+	/** 展开过渡骨架态：移动端点击展开时先绘制轻量骨架并预加载 LocationSearch，双帧绘制且分片就绪后再挂载真实面板 */
 	public isPanelExpanding = ref(false);
+	private expandSeq = 0;
 	private expandFrameId: number | null = null;
+	private expandSecondFrameId: number | null = null;
 	private expandTimerId: ReturnType<typeof setTimeout> | null = null;
 
+	/** 折叠胶囊按下时提前预热 LocationSearch 分片，缩短点击后的骨架停留时长 */
+	public prefetchLocationSearch = (): void => {
+		void preloadLocationSearch();
+	};
+
 	private cancelPendingExpand = (): void => {
+		this.expandSeq += 1;
 		if (this.expandFrameId !== null) {
 			cancelAnimationFrame(this.expandFrameId);
 			this.expandFrameId = null;
+		}
+		if (this.expandSecondFrameId !== null) {
+			cancelAnimationFrame(this.expandSecondFrameId);
+			this.expandSecondFrameId = null;
 		}
 		if (this.expandTimerId !== null) {
 			clearTimeout(this.expandTimerId);
@@ -272,26 +316,54 @@ export class Instance {
 	/**
 	 * 切换图层面板折叠状态。
 	 * 收起时同步关闭底图下拉、图层管理器与右键菜单，避免弹层残留在地图上方。
-	 * 展开时先切到骨架态并用 rAF + setTimeout(0) 让浏览器先完成骨架帧绘制，再挂载完整面板。
+	 * 展开时先切到骨架态，同步预加载 LocationSearch 分片，并等待「双帧 rAF 已绘制 + 分片就绪（超时兜底）」后再切回真实面板。
 	 */
 	public togglePanelCollapse = (): void => {
 		if (this.isPanelCollapsed.value) {
 			this.cancelPendingExpand();
+			const seq = this.expandSeq;
 			this.isPanelCollapsed.value = false;
 			this.isPanelExpanding.value = true;
+
+			let framesReady = false;
+			let chunkReady = false;
+			const finishIfReady = () => {
+				if (seq !== this.expandSeq || !framesReady || !chunkReady) return;
+				if (this.expandTimerId !== null) {
+					clearTimeout(this.expandTimerId);
+					this.expandTimerId = null;
+				}
+				this.isPanelExpanding.value = false;
+			};
+
+			// 分片预加载 + 超时兜底（防止弱网/离线永久卡在骨架态）
+			this.expandTimerId = setTimeout(() => {
+				this.expandTimerId = null;
+				chunkReady = true;
+				finishIfReady();
+			}, EXPAND_PRELOAD_TIMEOUT_MS);
+
+			void preloadLocationSearch().finally(() => {
+				if (seq !== this.expandSeq) return;
+				chunkReady = true;
+				finishIfReady();
+			});
+
+			// 连续两帧 rAF：确保骨架节点在首个合成帧真正提交上屏后再允许切换真实子树
 			if (typeof requestAnimationFrame === 'function') {
 				this.expandFrameId = requestAnimationFrame(() => {
+					if (seq !== this.expandSeq) return;
 					this.expandFrameId = null;
-					this.expandTimerId = setTimeout(() => {
-						this.expandTimerId = null;
-						this.isPanelExpanding.value = false;
-					}, 0);
+					this.expandSecondFrameId = requestAnimationFrame(() => {
+						if (seq !== this.expandSeq) return;
+						this.expandSecondFrameId = null;
+						framesReady = true;
+						finishIfReady();
+					});
 				});
 			} else {
-				this.expandTimerId = setTimeout(() => {
-					this.expandTimerId = null;
-					this.isPanelExpanding.value = false;
-				}, 0);
+				framesReady = true;
+				finishIfReady();
 			}
 			return;
 		}

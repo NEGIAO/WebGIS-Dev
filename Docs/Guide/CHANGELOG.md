@@ -6,6 +6,21 @@
 
 ## 版本记录
 
+### V3.7.44 (2026-12-20) — 暂存区整批整合：僵尸用户双侧协同验证、移动端图层切换器骨架修复与 Code Review 修复（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：HEAD（V3.7.43 `d4c310b52`）之后暂存区的整批改动统一归并为唯一正式版本 **V3.7.44**；过程日志保留原文件名作追溯。本次暂存区 Code Review 与缺陷修复见 [V3.7.44 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-20/2026-12-20-v3744-staged-review-and-consolidation.md)。
+
+- **僵尸用户前后端协同判定与可关闭验证弹窗**：见 [实施日志](../LLM_record/26-12/2026-12-19/2026-12-19-presence-dual-idle-verification.md)。
+  - **后端状态机与公开配置**：`backend/config/public.py` 的 `build_public_config()` 新增 `presence: { idle_challenge_seconds, challenge_timeout_seconds }`（复用既有 L1 配置键，无新增 env key）；`backend/api/realtime_stats.py` 新增 `_client_activity` 记录前端真实交互，升级空闲基线为 `max(last_api, last_client_activity, created_at)` 并区分 `source`（`backend_idle` / `frontend_idle`）；`/api/statistics/presence/ping` 支持上报前端活跃信息与高优 `client_idle: true`（不受后台业务 API 取消）；`/api/statistics/presence/verify` 支持 `turnstile`（默认）/ `frontend_activity`（仅用于 `backend_idle` 静默确认）/ `user_dismiss`（即使 `verifying=True` 仍可立即解除）；`snapshot_debug()` 补充 `client_activity_age_seconds` 与挑战 `source`；`deploy/.env` 将 `PRESENCE_IDLE_CHALLENGE_SECONDS` 由 `1800` 对齐默认 `300`。
+  - **前端追踪与逃生通道**：新增 `useUserActivity.ts`（监听 `pointerdown`/`click`/`keydown`/`wheel`/`touchstart`/`hashchange`/`popstate` 并以非侵入式 `location.href` 增量比对捕获 `history.replaceState`，不劫持 `replaceState` 避免与 51.la 统计冲突）；`useRealtimeStats.ts` 同步公开配置阈值、ping 附带活跃快照、每 5s 检查前端空闲并高优触发 `frontend_idle`、对 `backend_idle` 在前端活跃时自动确认不弹窗；`PresenceVerificationModal.{vue,ts}` 启用右上角关闭钮与 Esc 关闭、新增次按钮「我仍在操作（关闭继续）」（触屏 ≥44px），在 Turnstile 等待中仍可立即解除并用 `attemptSeq` 屏蔽迟到响应；同步 `zh-CN`/`en-US` `account.ts` 文案。
+- **移动端图层切换器（`.layer-switcher`）展开纯绿块与骨架屏失效修复**：见 [实施日志](../LLM_record/26-12/2026-12-20/2026-12-20-layer-switcher-mobile-expand-skeleton-fix.md)。`LayerControlPanel.ts` 抽取 `loadLocationSearchModule()` / `preloadLocationSearch()`（在折叠胶囊 `pointerdown` 与点击展开时立即预加载），将 `togglePanelCollapse()` 由单次 `rAF + setTimeout(0)` 改为等待连续两帧 `rAF` + 分片就绪（1200ms 超时兜底）并用 `expandSeq` 防护快速折叠/卸载；`LayerControlPanel.vue` 在 `.is-expanding` 过渡态临时关闭 `backdrop-filter`，对齐移动端三段骨架高度（`34/33/40px`）与窄屏宽度弹性，为 `LocationSearch` 超时兜底提供单行白底 `.async-skeleton` 样式，并将 `#basemap-select-dropdown` 由 `v-show` 改为 `v-if` 减少展开瞬间 DOM 构建开销；新增 `tests/ui/layerControlPanelExpandSkeleton.test.ts`。
+- **暂存区 Code Review 修复（V3.7.44 审查）**：
+  - `backend/api/realtime_stats.py`：`get_challenge_source()` 增加 `(user_id, client_id)` 归属校验并在 `statistics_presence_verify` 传入，防止越权探知他人挑战来源；`statistics_presence_ping` 增加 `idle_within_window` 守卫，陈旧/异常的 `client_has_activity=True` + `client_idle_seconds >= 阈值` 不再误取消 `backend_idle` 挑战；`_parse_presence_beacon` 改用 `math.isfinite(val) and val >= 0`。
+  - `frontend/src/domains/common/user/composables/useRealtimeStats.ts`：`_sendPresencePingOnce` 返回 `Promise<boolean>`，前端主动触发 `client_idle: true` 请求遇瞬时网络失败时复位 `_idleReportedSeq = -1`，下个 5s 周期自动重试。
+  - `frontend/src/domains/common/user/components/PresenceVerificationModal.ts`：`handleDismiss()` 增加 `|| success.value` 提前返回，避免在验证成功 700ms 提示期内点击关闭多余请求 `user_dismiss`。
+  - 扩充 `backend/tests/test_online_presence.py`（越权不泄露来源 + 陈旧 `client_has_activity` 不取消挑战）与 `frontend/tests/auth/presenceActivity.test.ts`（`frontend_idle` 瞬时失败自动重试）。
+- **其他**：`.github/traffic.json` 更新至 2026-12-16 例行流量统计快照；`Docs/Guide/project-structure.md` 补登 `2026-12-19-presence-dual-idle-verification.md` 与 `2026-12-20-v3744-staged-review-and-consolidation.md`。
+
 ### V3.7.43 (2026-12-19) — 暂存区整批整合：落地页版本徽章与多坐标系功能卡、英文 i18n 补全、游客偏好 403、切 3D 相机贴脸修复与全面评审（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：HEAD（V3.7.42 `d0a4fedc6`）之后暂存区的整批改动（落地页首屏版本徽章与第 13 张多坐标系功能卡、英文界面残留中文与游客偏好 403 修复、切 3D 相机贴脸修复、V3.7.42 批次全面评审修复及后续补审修复）统一归并为唯一正式版本 **V3.7.43**；过程日志保留原文件名作追溯。本次暂存区 Code Review、补充缺陷修复与版本归并见 [V3.7.43 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-19/2026-12-19-v3743-staged-review-and-consolidation.md)。

@@ -100,12 +100,16 @@ Docs/
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
 │   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md；2026-12-17-legacy-issue-cleanup.md；2026-12-18-bug-and-legacy-audit-fixes.md）
+│       ├── 2026-12-20/                # V3.7.44 归并：移动端图层切换器展开骨架修复 + 暂存区 Code Review 与版本统一
+│       │   ├── 2026-12-20-layer-switcher-mobile-expand-skeleton-fix.md # 骨架生命周期（双帧 + LocationSearch 预加载 + 超时兜底）、过渡态去 blur、移动端高度对齐与单行 fallback 骨架修复日志
+│       │   └── 2026-12-20-v3744-staged-review-and-consolidation.md # V3.7.44 暂存区 Code Review、缺陷修复与版本统一
 │       ├── 2026-12-19/                # V3.7.43 归并：落地页版本徽章与多坐标系功能卡、多坐标系导入规范化、大文件遮罩确认、属性表 UI 修复、英文 i18n / 游客偏好 403 / 切 3D 贴脸修复、V3.7.42 批次全面评审与补审修复
 │       │   ├── 2026-12-19-attribute-table-ui-fixes.md # 属性表 UI/交互修复日志
 │       │   ├── 2026-12-19-en-i18n-guest-403-3d-mirror-framing-and-v3742-review.md # 英文 i18n / 游客偏好 403 / 切 3D 贴脸修复与 V3.7.42 批次全面评审
 │       │   ├── 2026-12-19-landing-hero-version-and-multi-crs-feature.md # 落地页首屏版本徽章与多坐标系功能卡
 │       │   ├── 2026-12-19-large-file-overlay-confirm.md # ≥50 MB / ≥200 MB 大文件导入遮罩确认
 │       │   ├── 2026-12-19-multi-crs-import-normalization.md # 多坐标系识别、解析、确认与规范化
+│       │   ├── 2026-12-19-presence-dual-idle-verification.md # 僵尸用户前后端双侧协同判定与可关闭验证弹窗（归入 V3.7.44）
 │       │   ├── 2026-12-19-v3742-staged-review-and-consolidation.md # V3.7.42 暂存区审查与版本归并
 │       │   └── 2026-12-19-v3743-staged-review-and-consolidation.md # V3.7.43 暂存区 Code Review、缺陷修复与版本统一
 │       ├── 2026-12-18/                # Bug 与历史遗留问题审计及集中修复：后端配置/配额/节流/鉴权/SSRF + 前端手势锁/Agent draft-then-commit/401 会话/OL-Cesium 生命周期 + 八代理并行审查
