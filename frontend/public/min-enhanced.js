@@ -19,10 +19,8 @@
                             id: '3OVJu4iCpXi3wE8k',
                             ck: '3OVJu4iCpXi3wE8k',
                             autoTrack: true,
-                            // 统计口径：PV 只计整页加载。本站地图状态以 replaceState 高频写回 URL，
-                            // 51.la 的 hashMode 会劫持 replaceState 并把每次写回上报为 PV，必须关闭。
-                            // 不能关闭，统计需要保持完整。
-                            // 若开启则访问量仍有统计，但 PV 会被严重高估，导致 PV/UV 比值异常。
+                            // 统计口径：保持开启 hashMode，以保留完整的路由与访问统计。
+                            // 注意：本站地图状态会以 replaceState 写回 URL，开启后 PV 会包含状态切换上报。
                             hashMode: true,
                             screenRecord: true,
                         });

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { get as getProjection } from 'ol/proj.js';
 import proj4 from 'proj4';
+import { getLocaleLanguage, loadLocaleMessages, setLocaleLanguage } from '../../src/domains/common/app/useLocale';
 import {
     buildCrsDatumWarning,
     buildProj4DefForCode,
@@ -164,6 +165,19 @@ describe('Coordinate inference & EWKT header detection', () => {
 });
 
 describe('Non-native CRS overlay confirmation', () => {
+    let previousLocale: ReturnType<typeof getLocaleLanguage>;
+
+    beforeAll(async () => {
+        previousLocale = getLocaleLanguage();
+        setLocaleLanguage('zh-CN');
+        await loadLocaleMessages(true);
+    });
+
+    afterAll(async () => {
+        setLocaleLanguage(previousLocale);
+        await loadLocaleMessages(true);
+    });
+
     it('treats only EPSG:4326 / EPSG:3857 / CRS84 as native CRS', () => {
         expect(isNativeCrs('EPSG:4326')).toBe(true);
         expect(isNativeCrs('EPSG:3857')).toBe(true);

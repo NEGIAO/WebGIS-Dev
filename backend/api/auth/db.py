@@ -453,11 +453,12 @@ def _db_connection() -> sqlite3.Connection:
     """
     global _auth_storage_ready
 
-    # 快路径：代际匹配 + 存活探测（SELECT 1，µs 级；损坏在获取时即可检出）
+    # 快路径：代际匹配 + 存活探测（读 sqlite_master 触碰文件头/schema 页，µs 级；
+    # SQLite 3.45+ 下 SELECT 1 不读文件头，无法检出 file is not a database 损坏）
     conn = getattr(_local, "conn", None)
     if conn is not None and _auth_storage_ready and getattr(_local, "gen", -1) == _conn_generation:
         try:
-            conn.execute("SELECT 1").fetchone()
+            conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
             return conn
         except sqlite3.DatabaseError as exc:
             # V3.7.7：损坏类消息全集——「file is not a database」与 malformed/corrupt
