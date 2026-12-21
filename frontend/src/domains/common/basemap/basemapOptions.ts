@@ -7,7 +7,7 @@
  * ol 域 basemapResolver 保持 re-export 兼容旧 import 路径。
  */
 
-import { ALL_BASEMAP_PRESETS, DEFAULT_BASEMAP_PRESET_ID } from './basemapPresets';
+import { ALL_BASEMAP_PRESETS, DEFAULT_BASEMAP_PRESET_ID } from './definitions/basemapPresets';
 
 /** 默认底图在 URL_LAYER_OPTIONS 中的索引 */
 export const DEFAULT_BASEMAP_LAYER_INDEX = (() => {
@@ -49,4 +49,4 @@ export const BASEMAP_OPTIONS = ALL_BASEMAP_PRESETS.map((preset) => ({
 }));
 
 /** URL 图层选项列表：用于 URL 参数 l 的图层索引映射（与 ALL_BASEMAP_PRESETS 同序） */
-export { URL_LAYER_OPTIONS } from './basemapPresets';
+export { URL_LAYER_OPTIONS } from './definitions/basemapPresets';

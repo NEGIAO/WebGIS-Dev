@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import { normalizeBinaryFlag, normalizeLocationFlag } from '@common/utils/normalize';
 import { DEFAULT_OL_ZOOM, normalizeMapView } from '@common/url-state/urlConstants';
 // 从纯数据层导入(basemapPresets 零 ol 依赖),避免登录页入口连带打包 OpenLayers
-import { URL_LAYER_OPTIONS } from '@common/basemap/basemapPresets';
+import { URL_LAYER_OPTIONS } from '@common/basemap/definitions/basemapPresets';
 import { DEFAULT_BASEMAP_URL_LAYER_NUMBER } from '@common/basemap/basemapOptions';
 
 /**

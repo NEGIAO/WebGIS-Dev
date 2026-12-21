@@ -20,7 +20,7 @@
  * basemapConfig.ts（SSOT + Cesium 描述符派生）与 basemapCore.ts
  *（类型/适配器/URL 构建器）已删除；旧 LayerSourceDefinition /
  * TileSourceDescriptor / createSource 类型一并删除。
- * 预设数据仍由 @common/basemap/basemapPresets 提供（见 basemapConfig 旧注）。
+ * 预设数据仍由 @common/basemap/definitions/basemapPresets 提供（见 basemapConfig 旧注）。
  */
 
 // 从 common 定义层导出（类型 + 图层定义聚合 + 描述符 + 密钥池判定）
@@ -41,11 +41,11 @@ export {
     resolveTileUrl,
 } from '@common/basemap/definitions';
 
-export type { BasemapPresetDefinition } from '@common/basemap/basemapPresets';
+export type { BasemapPresetDefinition } from '@common/basemap/definitions/basemapPresets';
 export {
     BASEMAP_PRESETS,
     DEFAULT_BASEMAP_PRESET_ID,
-} from '@common/basemap/basemapPresets';
+} from '@common/basemap/definitions/basemapPresets';
 
 // 从解析器导出（预设解析 + 图层配置工厂 + composable）
 export {

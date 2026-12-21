@@ -13,7 +13,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const defDir = resolve(process.cwd(), 'src/domains/common/basemap/definitions');
-const presetFile = resolve(process.cwd(), 'src/domains/common/basemap/basemapPresets.ts');
+const presetFile = resolve(process.cwd(), 'src/domains/common/basemap/definitions/basemapPresets.ts');
 const defFiles = readdirSync(defDir).filter((name) => name.startsWith('category-') && name.endsWith('.ts'));
 const defText = defFiles
     .map((name) => readFileSync(resolve(defDir, name), 'utf8'))

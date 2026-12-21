@@ -19,7 +19,7 @@ import { publishBasemapCatalogProjection } from '@common/basemap/catalogProjecti
 import {
     ALL_BASEMAP_PRESETS,
     DEFAULT_BASEMAP_PRESET_ID,
-} from '@common/basemap/basemapPresets';
+} from '@common/basemap/definitions/basemapPresets';
 
 // ========== 内部索引 ==========
 const LAYER_SOURCE_MAP = new Map(TILE_LAYER_DEFINITIONS.map((item) => [item.id, item]));

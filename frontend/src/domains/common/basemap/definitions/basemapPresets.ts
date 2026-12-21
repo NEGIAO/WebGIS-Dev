@@ -113,7 +113,7 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
     {
         id: 'custom_China_Blender_preset_2',
         label: 'China Blender2',
-        stack: ['custom_China_Blender', 'label_tianditu_vector'],
+        stack: ['custom_China_Blender', 'Omap_label'],
     },
     { id: 'vector_carton_light_preset', label: '浅色', stack: ['vector_carton_light'] },
     { id: 'vector_carton_dark_preset', label: '深色', stack: ['vector_carton_dark'] },
