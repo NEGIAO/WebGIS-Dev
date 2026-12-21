@@ -2,13 +2,33 @@ import type { LabelSpec, PresentationOverride, ResolveContext, ResolvedPresentat
 import { DEFAULT_LABEL, getPreset } from './presets';
 import { evaluateExpression, readProperty } from './expressions';
 
+const _uniqueRuleCache = new WeakMap<
+    object,
+    { len: number; map: Map<unknown, PresentationOverride & { ruleId: string }> }
+>();
+
 /** 按属性值选择唯一分支；缺值始终使用defaultSymbol。 */
 function resolveRule(document: StyleDocument, properties: Record<string, unknown>): PresentationOverride & { ruleId?: string } {
     const renderer = document.renderer;
     if (renderer.type === 'single') return {};
     if (renderer.type === 'unique') {
-        const branch = renderer.values.find((entry) => entry.value === readProperty(properties, renderer.field));
-        return branch ? { ...branch, ruleId: String(branch.value) } : { symbol: renderer.defaultSymbol };
+        const values = renderer.values;
+        let cached = _uniqueRuleCache.get(values);
+        if (!cached || cached.len !== values.length) {
+            const map = new Map<unknown, PresentationOverride & { ruleId: string }>();
+            for (let i = 0; i < values.length; i++) {
+                const entry = values[i];
+                // === 语义下 NaN 永不匹配，跳过避免 Map SameValueZero 语义漂移
+                if (typeof entry.value === 'number' && Number.isNaN(entry.value)) continue;
+                if (!map.has(entry.value)) {
+                    map.set(entry.value, { ...entry, ruleId: String(entry.value) });
+                }
+            }
+            cached = { len: values.length, map };
+            _uniqueRuleCache.set(values, cached);
+        }
+        const matched = cached.map.get(readProperty(properties, renderer.field));
+        return matched ?? { symbol: renderer.defaultSymbol };
     }
     if (renderer.type === 'class-breaks') {
         const value = readProperty(properties, renderer.field);
@@ -24,35 +44,67 @@ function resolveRule(document: StyleDocument, properties: Record<string, unknown
 export function resolvePresentation(document: StyleDocument, context: ResolveContext = {}): ResolvedPresentation {
     const preset = getPreset(document.preset.id, document.preset.mode === 'pinned' ? document.preset.version : undefined);
     const featureId = context.featureId ?? '';
-    const storedSource = document.sourceStyles?.[featureId];
-    const sourceSymbol = { ...context.sourceSymbol, ...storedSource?.symbol };
-    const sourceLabel = { ...context.sourceLabel, ...storedSource?.label };
+    const storedSource = document.sourceStyles ? document.sourceStyles[featureId] : undefined;
+    const isReplace = document.sourcePolicy === 'replace';
+    const isPreserve = document.sourcePolicy === 'preserve';
     const rule = resolveRule(document, context.properties ?? {});
     const feature = document.featureOverrides[featureId];
-    let symbol: SymbolSpec = { ...preset.symbol };
-    let label: LabelSpec = { ...preset.label };
-    if (document.sourcePolicy !== 'replace') { symbol = { ...symbol, ...sourceSymbol }; label = { ...label, ...sourceLabel }; }
-    symbol = { ...symbol, ...rule.symbol, ...document.symbolOverrides, ...feature?.symbol };
-    label = { ...label, ...rule.label, ...document.label, ...feature?.label };
-    if (document.sourcePolicy === 'preserve') {
-        symbol = { ...symbol, ...sourceSymbol };
-        const enabled = document.label.enabled ?? rule.label?.enabled ?? sourceLabel.enabled ?? label.enabled;
-        label = { ...label, ...sourceLabel, ...document.label, enabled };
+    const symbol: SymbolSpec = { ...preset.symbol };
+    const label: LabelSpec = { ...preset.label };
+    if (!isReplace) {
+        if (context.sourceSymbol) Object.assign(symbol, context.sourceSymbol);
+        if (storedSource?.symbol) Object.assign(symbol, storedSource.symbol);
+        if (context.sourceLabel) Object.assign(label, context.sourceLabel);
+        if (storedSource?.label) Object.assign(label, storedSource.label);
+    }
+    if (rule.symbol) Object.assign(symbol, rule.symbol);
+    Object.assign(symbol, document.symbolOverrides);
+    if (rule.label) Object.assign(label, rule.label);
+    Object.assign(label, document.label);
+    if (isPreserve) {
+        if (context.sourceSymbol) Object.assign(symbol, context.sourceSymbol);
+        if (storedSource?.symbol) Object.assign(symbol, storedSource.symbol);
+        const sourceLabelEnabled = storedSource?.label?.enabled ?? context.sourceLabel?.enabled;
+        const enabled = document.label.enabled ?? rule.label?.enabled ?? sourceLabelEnabled ?? label.enabled;
+        if (context.sourceLabel) Object.assign(label, context.sourceLabel);
+        if (storedSource?.label) Object.assign(label, storedSource.label);
+        Object.assign(label, document.label);
+        label.enabled = enabled;
     }
     // 要素级显式定制是用户对该对象的明确意图，即便图层保留来源仍可局部覆盖。
-    symbol = { ...symbol, ...feature?.symbol };
-    label = { ...label, ...feature?.label };
+    if (feature?.symbol) Object.assign(symbol, feature.symbol);
+    if (feature?.label) Object.assign(label, feature.label);
     const intent = feature?.labelVisibility ?? rule.labelVisibility;
     if (intent === 'on') label.enabled = true;
     if (intent === 'off') label.enabled = false;
     switch (context.state) {
-        case 'hover': symbol = { ...symbol, strokeWidth: Math.max(2.5, symbol.strokeWidth + 0.5), pointRadius: symbol.pointRadius + 1 }; break;
-        case 'selected': symbol = { ...symbol, strokeColor: getPreset('selected').symbol.strokeColor, strokeWidth: Math.max(3, symbol.strokeWidth + 1), pointRadius: symbol.pointRadius + 2, casingWidth: Math.max(1.5, symbol.casingWidth) }; break;
-        case 'editing': symbol = { ...symbol, strokeColor: getPreset('editing').symbol.strokeColor, lineDash: 'dash', strokeWidth: Math.max(2, symbol.strokeWidth) }; break;
-        case 'sketch': symbol = { ...symbol, lineDash: 'dash', fillOpacity: Math.min(symbol.fillOpacity, 0.18) }; break;
-        case 'invalid': symbol = { ...symbol, strokeColor: getPreset('invalid').symbol.strokeColor, lineDash: 'dash' }; break;
+        case 'hover':
+            symbol.strokeWidth = Math.max(2.5, symbol.strokeWidth + 0.5);
+            symbol.pointRadius += 1;
+            break;
+        case 'selected':
+            symbol.strokeColor = getPreset('selected').symbol.strokeColor;
+            symbol.strokeWidth = Math.max(3, symbol.strokeWidth + 1);
+            symbol.pointRadius += 2;
+            symbol.casingWidth = Math.max(1.5, symbol.casingWidth);
+            break;
+        case 'editing':
+            symbol.strokeColor = getPreset('editing').symbol.strokeColor;
+            symbol.lineDash = 'dash';
+            symbol.strokeWidth = Math.max(2, symbol.strokeWidth);
+            break;
+        case 'sketch':
+            symbol.lineDash = 'dash';
+            symbol.fillOpacity = Math.min(symbol.fillOpacity, 0.18);
+            break;
+        case 'invalid':
+            symbol.strokeColor = getPreset('invalid').symbol.strokeColor;
+            symbol.lineDash = 'dash';
+            break;
     }
-    return { symbol, label, sourcePolicy: document.sourcePolicy, ...(rule.ruleId !== undefined ? { ruleId: rule.ruleId } : {}) };
+    return rule.ruleId !== undefined
+        ? { symbol, label, sourcePolicy: document.sourcePolicy, ruleId: rule.ruleId }
+        : { symbol, label, sourcePolicy: document.sourcePolicy };
 }
 
 /** KML/KMZ 常见空值字面量；取值层归一化为空。 */
@@ -64,10 +116,23 @@ const INTERNAL_LABEL_FIELDS = new Set([
 ]);
 
 function labelValueText(value: unknown): string {
-    if (value === null || value === undefined || !['string', 'number', 'boolean'].includes(typeof value)) return '';
-    if (typeof value === 'number' && !Number.isFinite(value)) return '';
-    if (typeof value === 'string' && NULL_LABEL_LITERALS.test(value.trim())) return '';
-    const text = Array.from(String(value)).filter((char) => char.charCodeAt(0) >= 32 || char === '\t' || char === '\n' || char === '\r').join('');
+    if (value === null || value === undefined) return '';
+    const kind = typeof value;
+    if (kind !== 'string' && kind !== 'number' && kind !== 'boolean') return '';
+    if (kind === 'number' && !Number.isFinite(value as number)) return '';
+    const raw = kind === 'string' ? (value as string) : String(value);
+    if (kind === 'string' && NULL_LABEL_LITERALS.test(raw.trim())) return '';
+    let hasControl = false;
+    for (let i = 0; i < raw.length; i++) {
+        const code = raw.charCodeAt(i);
+        if (code < 32 && code !== 9 && code !== 10 && code !== 13) {
+            hasControl = true;
+            break;
+        }
+    }
+    const text = hasControl
+        ? Array.from(raw).filter((char) => char.charCodeAt(0) >= 32 || char === '\t' || char === '\n' || char === '\r').join('')
+        : raw;
     return text.trim() ? text : '';
 }
 

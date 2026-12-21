@@ -2,8 +2,6 @@
 
 import math
 
-from shapely.geometry import box, mapping, LineString, Point as ShapelyPoint
-
 from ..utils import MAX_GRID_CELLS
 
 
@@ -40,28 +38,42 @@ def do_fishnet(
 
     grid_features = []
     point_features = []
+    is_line = geometry_type == "line"
 
     for col in range(n_cols):
         cx = min_x + col * grid_size_meters
+        cell_x_min = cx
+        cell_x_max = min(cx + grid_size_meters, max_x)
+        center_x = (cell_x_min + cell_x_max) / 2.0
         for row in range(n_rows):
             cy = min_y + row * grid_size_meters
-            cell_x_min = cx
             cell_y_min = cy
-            cell_x_max = min(cx + grid_size_meters, max_x)
             cell_y_max = min(cy + grid_size_meters, max_y)
 
-            if geometry_type == "line":
-                ring_coords = [
-                    (cell_x_min, cell_y_min),
-                    (cell_x_max, cell_y_min),
-                    (cell_x_max, cell_y_max),
-                    (cell_x_min, cell_y_max),
-                    (cell_x_min, cell_y_min),
-                ]
-                geom_data = mapping(LineString(ring_coords))
+            if is_line:
+                geom_data = {
+                    "type": "LineString",
+                    "coordinates": (
+                        (cell_x_min, cell_y_min),
+                        (cell_x_max, cell_y_min),
+                        (cell_x_max, cell_y_max),
+                        (cell_x_min, cell_y_max),
+                        (cell_x_min, cell_y_min),
+                    ),
+                }
             else:
-                cell_poly = box(cell_x_min, cell_y_min, cell_x_max, cell_y_max)
-                geom_data = mapping(cell_poly)
+                geom_data = {
+                    "type": "Polygon",
+                    "coordinates": (
+                        (
+                            (cell_x_max, cell_y_min),
+                            (cell_x_max, cell_y_max),
+                            (cell_x_min, cell_y_max),
+                            (cell_x_min, cell_y_min),
+                            (cell_x_max, cell_y_min),
+                        ),
+                    ),
+                }
 
             grid_features.append({
                 "type": "Feature",
@@ -76,7 +88,6 @@ def do_fishnet(
             })
 
             if create_center_points:
-                center_x = (cell_x_min + cell_x_max) / 2.0
                 center_y = (cell_y_min + cell_y_max) / 2.0
                 point_features.append({
                     "type": "Feature",
@@ -86,7 +97,10 @@ def do_fishnet(
                         "row": row,
                         "grid_size_m": grid_size_meters,
                     },
-                    "geometry": mapping(ShapelyPoint(center_x, center_y)),
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": (center_x, center_y),
+                    },
                 })
 
     if not grid_features:

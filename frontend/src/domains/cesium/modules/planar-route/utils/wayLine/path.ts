@@ -1,6 +1,6 @@
 import { translate as t } from '@common/app/useLocale';
 
-import { LocalPoint, calculatePolylineLength, clamp, countTurns, cross, distance, dot, flattenRoutePoints, interpolate, isPointInsidePolygon, subtract } from './geometry';
+import { LocalPoint, calculatePolylineLength, countTurns, cross, distance, dot, flattenRoutePoints, isPointInsidePolygon, subtract } from './geometry';
 import { ScanInterval, createScanRows, orderScanIntervals } from './scan';
 import { EPSILON, MIN_TURN_PENALTY, PlanarRouteOptions, PlanarRoutePlan, PlanarRouteSegment } from '../wayLineCalc';
 
@@ -83,6 +83,59 @@ export function assembleRoute(options: PlanarRouteOptions, intervals: ScanInterv
 }
 
 
+interface CachedPolygonVisibility {
+	len: number;
+	sig: number;
+	segmentCache: Map<string, boolean>;
+	vertexGraph: number[][];
+}
+
+const _polygonVisCache = new WeakMap<LocalPoint[], CachedPolygonVisibility>();
+
+function getPolygonSignature(polygon: LocalPoint[]): number {
+	let h = polygon.length;
+	for (let i = 0; i < polygon.length; i++) {
+		h = (h * 31 + polygon[i].x * 13 + polygon[i].y * 17) | 0;
+	}
+	return h;
+}
+
+function getPolygonVisCache(polygon: LocalPoint[]): CachedPolygonVisibility {
+	const len = polygon.length;
+	const sig = getPolygonSignature(polygon);
+	let cached = _polygonVisCache.get(polygon);
+	if (!cached || cached.len !== len || cached.sig !== sig) {
+		cached = { len, sig, segmentCache: new Map<string, boolean>(), vertexGraph: [] };
+		_polygonVisCache.set(polygon, cached);
+	}
+	return cached;
+}
+
+function getVertexVisibilityGraph(polygon: LocalPoint[], cache: CachedPolygonVisibility): number[][] {
+	const polyLen = polygon.length;
+	if (cache.vertexGraph.length === polyLen) {
+		return cache.vertexGraph;
+	}
+	const vertexGraph: number[][] = new Array(polyLen);
+	for (let i = 0; i < polyLen; i++) {
+		const row = new Array<number>(polyLen).fill(Number.POSITIVE_INFINITY);
+		row[i] = 0;
+		vertexGraph[i] = row;
+	}
+	for (let left = 0; left < polyLen; left++) {
+		for (let right = left + 1; right < polyLen; right++) {
+			if (!isSegmentInsidePolygon(polygon[left], polygon[right], polygon)) {
+				continue;
+			}
+			const len = distance(polygon[left], polygon[right]);
+			vertexGraph[left][right] = len;
+			vertexGraph[right][left] = len;
+		}
+	}
+	cache.vertexGraph = vertexGraph;
+	return vertexGraph;
+}
+
 /**
  * 在简单多边形可见图上计算两个点之间的最短内部路径。
  */
@@ -94,30 +147,44 @@ export function findShortestPathInsidePolygon(start: LocalPoint, end: LocalPoint
 		return [start, end];
 	}
 
+	const polyLen = polygon.length;
+	const cache = getPolygonVisCache(polygon);
+	const vertexGraph = getVertexVisibilityGraph(polygon, cache);
+
 	const nodes: LocalPoint[] = [start, end];
-	for (let index = 0; index < polygon.length; index++) {
+	for (let index = 0; index < polyLen; index++) {
 		nodes.push(polygon[index]);
 	}
 
 	const nodeCount = nodes.length;
-	const graph: number[][] = [];
+	const graph: number[][] = new Array(nodeCount);
 	for (let row = 0; row < nodeCount; row++) {
-		const graphRow: number[] = [];
-		for (let column = 0; column < nodeCount; column++) {
-			graphRow.push(Number.POSITIVE_INFINITY);
-		}
+		const graphRow = new Array<number>(nodeCount).fill(Number.POSITIVE_INFINITY);
+		graphRow[row] = 0;
 		graph[row] = graphRow;
 	}
 
-	for (let left = 0; left < nodeCount; left++) {
-		graph[left][left] = 0;
-		for (let right = left + 1; right < nodeCount; right++) {
+	// 复用缓存的多边形顶点间 V×V 可见图，仅计算 start/end 到各顶点的 O(V) 边
+	for (let left = 0; left < polyLen; left++) {
+		const gLeft = left + 2;
+		const vRow = vertexGraph[left];
+		for (let right = left + 1; right < polyLen; right++) {
+			const len = vRow[right];
+			if (len < Number.POSITIVE_INFINITY) {
+				const gRight = right + 2;
+				graph[gLeft][gRight] = len;
+				graph[gRight][gLeft] = len;
+			}
+		}
+	}
+	for (let left = 0; left < 2; left++) {
+		for (let right = 2; right < nodeCount; right++) {
 			if (!isSegmentInsidePolygon(nodes[left], nodes[right], polygon)) {
 				continue;
 			}
-			const length = distance(nodes[left], nodes[right]);
-			graph[left][right] = length;
-			graph[right][left] = length;
+			const len = distance(nodes[left], nodes[right]);
+			graph[left][right] = len;
+			graph[right][left] = len;
 		}
 	}
 
@@ -195,34 +262,83 @@ export function runDijkstra(graph: number[][], source: number): number[] {
  * 通过边界交点分段检查线段是否始终位于多边形内部或边界上。
  */
 export function isSegmentInsidePolygon(start: LocalPoint, end: LocalPoint, polygon: LocalPoint[]): boolean {
+	const polyLen = polygon.length;
+	const cache = getPolygonVisCache(polygon);
+	const sx = start.x;
+	const sy = start.y;
+	const ex = end.x;
+	const ey = end.y;
+	// 无向线段对称键，避免同一多边形上的重复可见性检测
+	const key =
+		sx < ex || (sx === ex && sy <= ey)
+			? `${sx},${sy}|${ex},${ey}`
+			: `${ex},${ey}|${sx},${sy}`;
+	const cached = cache.segmentCache.get(key);
+	if (cached !== undefined) {
+		return cached;
+	}
+
+	const dx = ex - sx;
+	const dy = ey - sy;
+	const sqLen = dx * dx + dy * dy;
 	const parameters: number[] = [0, 1];
-	for (let index = 0; index < polygon.length; index++) {
-		const nextIndex = (index + 1) % polygon.length;
-		const edgeParameters = collectIntersectionParameters(start, end, polygon[index], polygon[nextIndex]);
-		for (let parameterIndex = 0; parameterIndex < edgeParameters.length; parameterIndex++) {
-			parameters.push(edgeParameters[parameterIndex]);
+	for (let index = 0; index < polyLen; index++) {
+		const a = polygon[index];
+		const b = polygon[index + 1 === polyLen ? 0 : index + 1];
+		const ax = a.x;
+		const ay = a.y;
+		const edx = b.x - ax;
+		const edy = b.y - ay;
+		const ox = ax - sx;
+		const oy = ay - sy;
+		const denominator = dx * edy - dy * edx;
+
+		if (denominator > EPSILON || denominator < -EPSILON) {
+			const parameter = (ox * edy - oy * edx) / denominator;
+			if (parameter >= -EPSILON && parameter <= 1 + EPSILON) {
+				const edgeParameter = (ox * dy - oy * dx) / denominator;
+				if (edgeParameter >= -EPSILON && edgeParameter <= 1 + EPSILON) {
+					parameters.push(parameter);
+				}
+			}
+		} else {
+			const colCross = ox * dy - oy * dx;
+			if (colCross <= EPSILON && colCross >= -EPSILON && sqLen > EPSILON) {
+				parameters.push((ox * dx + oy * dy) / sqLen);
+				parameters.push(((b.x - sx) * dx + (b.y - sy) * dy) / sqLen);
+			}
 		}
 	}
 
 	parameters.sort((left, right) => left - right);
-	const uniqueParameters: number[] = [];
+	let prev = -1;
+	let result = true;
+	const midPoint: LocalPoint = { x: 0, y: 0 };
 	for (let index = 0; index < parameters.length; index++) {
-		const parameter = clamp(parameters[index], 0, 1);
-		const previous = uniqueParameters[uniqueParameters.length - 1];
-		if (uniqueParameters.length === 0 || Math.abs(parameter - previous) > EPSILON) {
-			uniqueParameters.push(parameter);
+		let parameter = parameters[index];
+		if (parameter < 0) parameter = 0;
+		else if (parameter > 1) parameter = 1;
+		if (prev < 0) {
+			prev = parameter;
+			continue;
 		}
+		if (parameter - prev <= EPSILON) {
+			continue;
+		}
+		const middle = (prev + parameter) * 0.5;
+		midPoint.x = sx + dx * middle;
+		midPoint.y = sy + dy * middle;
+		if (!isPointInsidePolygon(midPoint, polygon)) {
+			result = false;
+			break;
+		}
+		prev = parameter;
 	}
 
-	for (let index = 0; index + 1 < uniqueParameters.length; index++) {
-		const middle = (uniqueParameters[index] + uniqueParameters[index + 1]) / 2;
-		const point = interpolate(start, end, middle);
-		if (!isPointInsidePolygon(point, polygon)) {
-			return false;
-		}
+	if (cache.segmentCache.size < 16384) {
+		cache.segmentCache.set(key, result);
 	}
-
-	return true;
+	return result;
 }
 
 

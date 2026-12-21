@@ -25,33 +25,56 @@ export function samePoint(a: LonLat, b: LonLat): boolean {
 /** Liang-Barsky 线段裁剪：返回 bbox 内线段端点，完全在外返回 null */
 export function clipSegment(a: LonLat, b: LonLat, bbox: Bbox): [LonLat, LonLat] | null {
     const [minX, minY, maxX, maxY] = bbox;
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
+    const ax = a[0];
+    const ay = a[1];
+    const dx = b[0] - ax;
+    const dy = b[1] - ay;
     let t0 = 0;
     let t1 = 1;
-    const constraints: Array<[number, number]> = [
-        [-dx, a[0] - minX],
-        [dx, maxX - a[0]],
-        [-dy, a[1] - minY],
-        [dy, maxY - a[1]],
-    ];
-    for (const [p, q] of constraints) {
-        if (p === 0) {
-            if (q < 0) return null;
-            continue;
-        }
-        const r = q / p;
-        if (p < 0) {
+
+    // x >= minX (p = -dx, q = ax - minX)
+    if (dx === 0) {
+        if (ax < minX || ax > maxX) return null;
+    } else {
+        let r = (minX - ax) / dx;
+        if (dx > 0) {
             if (r > t1) return null;
-            t0 = Math.max(t0, r);
+            if (r > t0) t0 = r;
+            r = (maxX - ax) / dx;
+            if (r < t0) return null;
+            if (r < t1) t1 = r;
         } else {
             if (r < t0) return null;
-            t1 = Math.min(t1, r);
+            if (r < t1) t1 = r;
+            r = (maxX - ax) / dx;
+            if (r > t1) return null;
+            if (r > t0) t0 = r;
         }
     }
+
+    // y >= minY, y <= maxY
+    if (dy === 0) {
+        if (ay < minY || ay > maxY) return null;
+    } else {
+        let r = (minY - ay) / dy;
+        if (dy > 0) {
+            if (r > t1) return null;
+            if (r > t0) t0 = r;
+            r = (maxY - ay) / dy;
+            if (r < t0) return null;
+            if (r < t1) t1 = r;
+        } else {
+            if (r < t0) return null;
+            if (r < t1) t1 = r;
+            r = (maxY - ay) / dy;
+            if (r > t1) return null;
+            if (r > t0) t0 = r;
+        }
+    }
+
     return [
-        [a[0] + t0 * dx, a[1] + t0 * dy],
-        [a[0] + t1 * dx, a[1] + t1 * dy],
+        [ax + t0 * dx, ay + t0 * dy],
+        [ax + t1 * dx, ay + t1 * dy],
     ];
 }
 
@@ -83,64 +106,114 @@ export function clipLine(line: LonLat[], bbox: Bbox): LonLat[][] {
 
 /** 闭合环裁剪（Sutherland-Hodgman 四边半平面裁剪），退化返回 null */
 export function clipRing(ring: LonLat[], bbox: Bbox): LonLat[] | null {
-    const closed = ring.length > 1 && samePoint(ring[0], ring[ring.length - 1]);
-    let points = closed ? ring.slice(0, -1) : ring.slice();
+    const ringLen = ring.length;
+    if (ringLen < 3) return null;
+    const closed = ringLen > 1 && samePoint(ring[0], ring[ringLen - 1]);
+    const endIdx = closed ? ringLen - 1 : ringLen;
+    if (endIdx < 3) return null;
+
     const [minX, minY, maxX, maxY] = bbox;
-    const edges = [
-        {
-            inside: (p: LonLat) => p[0] >= minX,
-            intersect: (a: LonLat, b: LonLat): LonLat => [
-                minX,
-                a[1] + ((b[1] - a[1]) * (minX - a[0])) / (b[0] - a[0]),
-            ],
-        },
-        {
-            inside: (p: LonLat) => p[0] <= maxX,
-            intersect: (a: LonLat, b: LonLat): LonLat => [
-                maxX,
-                a[1] + ((b[1] - a[1]) * (maxX - a[0])) / (b[0] - a[0]),
-            ],
-        },
-        {
-            inside: (p: LonLat) => p[1] >= minY,
-            intersect: (a: LonLat, b: LonLat): LonLat => [
-                a[0] + ((b[0] - a[0]) * (minY - a[1])) / (b[1] - a[1]),
-                minY,
-            ],
-        },
-        {
-            inside: (p: LonLat) => p[1] <= maxY,
-            intersect: (a: LonLat, b: LonLat): LonLat => [
-                a[0] + ((b[0] - a[0]) * (maxY - a[1])) / (b[1] - a[1]),
-                maxY,
-            ],
-        },
-    ];
-    for (const edge of edges) {
-        if (!points.length) break;
-        const output: LonLat[] = [];
-        let previous = points[points.length - 1];
-        let previousInside = edge.inside(previous);
-        for (const current of points) {
-            const currentInside = edge.inside(current);
-            if (currentInside !== previousInside) output.push(edge.intersect(previous, current));
-            if (currentInside) output.push(current);
-            previous = current;
-            previousInside = currentInside;
-        }
-        points = output;
+    let rMinX = ring[0][0];
+    let rMaxX = rMinX;
+    let rMinY = ring[0][1];
+    let rMaxY = rMinY;
+    for (let i = 1; i < endIdx; i += 1) {
+        const px = ring[i][0];
+        const py = ring[i][1];
+        if (px < rMinX) rMinX = px;
+        else if (px > rMaxX) rMaxX = px;
+        if (py < rMinY) rMinY = py;
+        else if (py > rMaxY) rMaxY = py;
     }
+    // AABB 完全在框外直接丢弃
+    if (rMaxX < minX || rMinX > maxX || rMaxY < minY || rMinY > maxY) return null;
+
+    let points: LonLat[];
+    if (rMinX >= minX && rMaxX <= maxX && rMinY >= minY && rMaxY <= maxY) {
+        // AABB 完全在框内，跳过四边裁剪
+        points = closed ? ring.slice(0, -1) : ring.slice();
+    } else {
+        points = closed ? ring.slice(0, -1) : ring.slice();
+        let output: LonLat[] = [];
+        // Left: x >= minX
+        if (points.length) {
+            let prev = points[points.length - 1];
+            let prevIn = prev[0] >= minX;
+            for (let i = 0; i < points.length; i += 1) {
+                const curr = points[i];
+                const currIn = curr[0] >= minX;
+                if (currIn !== prevIn) {
+                    output.push([minX, prev[1] + ((curr[1] - prev[1]) * (minX - prev[0])) / (curr[0] - prev[0])]);
+                }
+                if (currIn) output.push(curr);
+                prev = curr;
+                prevIn = currIn;
+            }
+            points = output;
+        }
+        // Right: x <= maxX
+        if (points.length) {
+            output = [];
+            let prev = points[points.length - 1];
+            let prevIn = prev[0] <= maxX;
+            for (let i = 0; i < points.length; i += 1) {
+                const curr = points[i];
+                const currIn = curr[0] <= maxX;
+                if (currIn !== prevIn) {
+                    output.push([maxX, prev[1] + ((curr[1] - prev[1]) * (maxX - prev[0])) / (curr[0] - prev[0])]);
+                }
+                if (currIn) output.push(curr);
+                prev = curr;
+                prevIn = currIn;
+            }
+            points = output;
+        }
+        // Bottom: y >= minY
+        if (points.length) {
+            output = [];
+            let prev = points[points.length - 1];
+            let prevIn = prev[1] >= minY;
+            for (let i = 0; i < points.length; i += 1) {
+                const curr = points[i];
+                const currIn = curr[1] >= minY;
+                if (currIn !== prevIn) {
+                    output.push([prev[0] + ((curr[0] - prev[0]) * (minY - prev[1])) / (curr[1] - prev[1]), minY]);
+                }
+                if (currIn) output.push(curr);
+                prev = curr;
+                prevIn = currIn;
+            }
+            points = output;
+        }
+        // Top: y <= maxY
+        if (points.length) {
+            output = [];
+            let prev = points[points.length - 1];
+            let prevIn = prev[1] <= maxY;
+            for (let i = 0; i < points.length; i += 1) {
+                const curr = points[i];
+                const currIn = curr[1] <= maxY;
+                if (currIn !== prevIn) {
+                    output.push([prev[0] + ((curr[0] - prev[0]) * (maxY - prev[1])) / (curr[1] - prev[1]), maxY]);
+                }
+                if (currIn) output.push(curr);
+                prev = curr;
+                prevIn = currIn;
+            }
+            points = output;
+        }
+    }
+
     if (points.length < 3) return null;
     let area = 0;
     for (let i = 0; i < points.length; i += 1) {
         const a = points[i];
-        const b = points[(i + 1) % points.length];
+        const b = points[i + 1 === points.length ? 0 : i + 1];
         area += a[0] * b[1] - b[0] * a[1];
     }
     if (Math.abs(area) <= 1e-14) return null;
-    const out = points.slice();
-    out.push(out[0]);
-    return out;
+    points.push(points[0]);
+    return points;
 }
 
 /**
