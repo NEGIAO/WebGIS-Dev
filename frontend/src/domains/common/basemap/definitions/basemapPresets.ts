@@ -27,7 +27,7 @@ export const DEFAULT_BASEMAP_PRESET_ID = 'custom_China_Blender_preset_2';
 
 // ========== 配置2：底图预设 ==========
 export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
-    { id: 'local_tiles_preset', label: '本地瓦片', stack: ['local_tiles'] },
+    { id: 'local_tiles_preset', label: '自定义瓦片', stack: ['imagery_tianditu','local_tiles'] },
     { id: 'custom', label: 'WMS/WMTS/MVT/XYZ', stack: ['custom'] },
 
     // 天地图系列

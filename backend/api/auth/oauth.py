@@ -22,6 +22,7 @@ from config import get_int, get_settings, get_str
 from .constants import (
     ADMIN_USERNAME,
     GUEST_USERNAME,
+    MAX_AVATAR_INDEX,
     OAUTH_PASSWORD_MARKER_PREFIX,
     OAUTH_STATE_TTL_SECONDS,
     OAUTH_TICKET_TTL_SECONDS,
@@ -35,6 +36,12 @@ from .constants import (
     normalize_role,
 )
 from .db import _db_connection, _iso, _utc_now
+from .email_avatar import (
+    derive_email_avatar_url,
+    is_github_avatar_url,
+    is_gravatar_avatar_url,
+    probe_gravatar_avatar_url,
+)
 from .session import _get_user_by_email_sync
 from .user import _generate_account_username_sync, _get_user_by_id_sync
 
@@ -548,6 +555,85 @@ def _get_user_by_username_sync(username: str) -> Optional[Dict[str, Any]]:
         return dict(row) if row else None
 
 
+async def enrich_oauth_profile_avatar_async(profile: OAuthProfile) -> OAuthProfile:
+    """低频 OAuth 登录阶段按需补充 Gravatar 头像候选。
+
+    仅当 provider 未提供头像、且已验证邮箱非纯数字 QQ 邮箱时，才发起一次带缓存的短超时 HEAD 探测；
+    结果写入瞬态字段 `email_avatar_url`，保持 `profile["avatar_url"]` 与 `oauth_accounts` 语义纯粹。
+    """
+    provider = str(profile.get("provider") or "").strip().lower()
+    provider_avatar = _normalize_avatar_url(profile.get("avatar_url"), provider=provider)
+    if provider_avatar:
+        return profile
+    if not profile.get("email_verified"):
+        return profile
+    email = str(profile.get("email") or "").strip().lower()
+    if not email or derive_email_avatar_url(email):
+        return profile
+    gravatar_url = await probe_gravatar_avatar_url(email)
+    if not gravatar_url:
+        return profile
+    return {**profile, "email_avatar_url": gravatar_url}
+
+
+def _resolve_oauth_user_avatar_url(
+    profile: OAuthProfile,
+    existing_user: Optional[Dict[str, Any]] = None,
+) -> tuple[str, str]:
+    """按统一优先级解析 OAuth 登录/绑定对应的 users.avatar_url。
+
+    返回 `(resolved_url, source_kind)`，其中 `source_kind` 为 `"qq" | "provider" | "gravatar" | ""`：
+    - GitHub：纯数字 QQ 邮箱头像 > GitHub 头像 > Gravatar 兜底；
+    - Google / Hugging Face：provider 头像 > 纯数字 QQ 邮箱头像 > Gravatar 兜底。
+    """
+    provider = str(profile.get("provider") or "").strip().lower()
+    provider_avatar = _normalize_avatar_url(profile.get("avatar_url"), provider=provider)
+    gravatar_fallback = _normalize_avatar_url(profile.get("email_avatar_url"))
+
+    qq_avatar = ""
+    if profile.get("email_verified"):
+        qq_avatar = derive_email_avatar_url(str(profile.get("email") or ""))
+    if not qq_avatar and existing_user and int(existing_user.get("email_verified") or 0) == 1:
+        qq_avatar = derive_email_avatar_url(str(existing_user.get("email") or ""))
+
+    if provider == "github":
+        if qq_avatar:
+            return qq_avatar, "qq"
+        if provider_avatar:
+            return provider_avatar, "provider"
+        if gravatar_fallback:
+            return gravatar_fallback, "gravatar"
+        return "", ""
+
+    if provider_avatar:
+        return provider_avatar, "provider"
+    if qq_avatar:
+        return qq_avatar, "qq"
+    if gravatar_fallback:
+        return gravatar_fallback, "gravatar"
+    return "", ""
+
+
+def get_github_avatar_url_sync(user_id: int) -> str:
+    """查询用户已绑定 GitHub 账号保存的原始头像 URL（用作 QQ 头像加载失败时的二级兜底）。"""
+    if int(user_id or 0) <= 0:
+        return ""
+    with _db_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT avatar_url
+            FROM oauth_accounts
+            WHERE user_id = ? AND provider = 'github'
+            LIMIT 1
+            """,
+            (int(user_id),),
+        ).fetchone()
+        if row is None:
+            return ""
+        raw_url = str(dict(row).get("avatar_url") or "").strip()
+        return _normalize_avatar_url(raw_url, provider="github")
+
+
 def _create_oauth_user_sync(profile: OAuthProfile) -> Dict[str, Any]:
     """为首次 OAuth 登录创建本地 registered 用户并返回用户记录。"""
     now_iso = _iso(_utc_now())
@@ -556,6 +642,10 @@ def _create_oauth_user_sync(profile: OAuthProfile) -> Dict[str, Any]:
     provider = str(profile.get("provider") or "").strip().lower()
     provider_user_id = str(profile.get("provider_user_id") or "").strip()
     password_marker = f"{OAUTH_PASSWORD_MARKER_PREFIX}:{provider}:{provider_user_id}"
+
+    avatar_url, _ = _resolve_oauth_user_avatar_url(profile)
+    # 最终兜底：从 12 套系统预设头像（0..MAX_AVATAR_INDEX）中随机分配，避免全员默认头像 0
+    random_avatar_index = secrets.randbelow(MAX_AVATAR_INDEX + 1)
 
     with _db_connection() as conn:
         username = _generate_account_username_sync(conn, email, display_name)
@@ -568,8 +658,8 @@ def _create_oauth_user_sync(profile: OAuthProfile) -> Dict[str, Any]:
                 username,
                 display_name,
                 password_marker,
-                0,
-                str(profile.get("avatar_url") or "").strip() or None,
+                random_avatar_index,
+                avatar_url or None,
                 email,
                 1 if profile.get("email_verified") else 0,
                 now_iso,
@@ -606,22 +696,49 @@ def _insert_oauth_account_with_conn(conn, user_id: int, profile: OAuthProfile, n
     )
 
 
-def _adopt_oauth_avatar_if_unset_sync(user_id: int, profile: OAuthProfile) -> None:
+def _adopt_oauth_avatar_if_unset_sync(
+    user_id: int,
+    profile: OAuthProfile,
+    existing_user: Optional[Dict[str, Any]] = None,
+) -> None:
     """
-    首次采用第三方头像：仅当 users.avatar_url 仍为 NULL（从未设置）时写入。
-
-    用户在账号中心改选预设头像后 avatar_url 会被置为 ''（显式放弃），
-    此后 OAuth 登录不再覆盖用户选择。
+    按统一优先级更新用户外部头像，严格遵循三态契约：
+    - users.avatar_url 为 NULL（从未设置）：采用解析后的首选头像；
+    - users.avatar_url 为 GitHub 头像且可派生 QQ 头像：升级为 QQ 头像（QQ > GitHub）；
+    - users.avatar_url 为 Gravatar 头像且新来源为 QQ 或 OAuth provider：升级（QQ / Provider > Gravatar）；
+    - users.avatar_url 为 ''（用户显式改选预设头像）或其它非低优先级头像：一律不覆盖。
     """
-    avatar_url = str(profile.get("avatar_url") or "").strip()
-    if not avatar_url or int(user_id or 0) <= 0:
+    if int(user_id or 0) <= 0:
+        return
+    resolved_url, source_kind = _resolve_oauth_user_avatar_url(profile, existing_user)
+    if not resolved_url or not source_kind:
         return
     with _db_connection() as conn:
-        conn.execute(
-            "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url IS NULL",
-            (avatar_url, int(user_id)),
+        row = conn.execute(
+            "SELECT avatar_url FROM users WHERE id = ?",
+            (int(user_id),),
+        ).fetchone()
+        if row is None:
+            return
+        current_raw = dict(row).get("avatar_url")
+        if current_raw is None:
+            conn.execute(
+                "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url IS NULL",
+                (resolved_url, int(user_id)),
+            )
+            conn.commit()
+            return
+        current_text = str(current_raw).strip()
+        should_upgrade = (
+            (source_kind == "qq" and is_github_avatar_url(current_text))
+            or (source_kind in {"qq", "provider"} and is_gravatar_avatar_url(current_text))
         )
-        conn.commit()
+        if should_upgrade and current_text != resolved_url:
+            conn.execute(
+                "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url = ?",
+                (resolved_url, int(user_id), current_raw),
+            )
+            conn.commit()
 
 
 def _link_oauth_to_user_sync(user: Dict[str, Any], profile: OAuthProfile) -> Dict[str, Any]:
@@ -634,7 +751,7 @@ def _link_oauth_to_user_sync(user: Dict[str, Any], profile: OAuthProfile) -> Dic
     with _db_connection() as conn:
         _insert_oauth_account_with_conn(conn, user_id, profile, now_iso)
         conn.commit()
-    _adopt_oauth_avatar_if_unset_sync(user_id, profile)
+    _adopt_oauth_avatar_if_unset_sync(user_id, profile, existing_user=user)
     refreshed = _get_user_by_id_sync(user_id)
     if not refreshed:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="OAuth 绑定后读取用户失败")
@@ -652,12 +769,22 @@ def resolve_oauth_login_user_sync(profile: OAuthProfile) -> Dict[str, Any]:
     account = _get_oauth_account_sync(provider, provider_user_id)
     if account:
         account_user_id = int(account.get("user_id") or 0)
-        # 存量绑定用户（本功能上线前注册）：avatar_url 仍为 NULL 时一次性采用第三方头像。
-        _adopt_oauth_avatar_if_unset_sync(account_user_id, profile)
         user = _get_user_by_id_sync(account_user_id)
-        if user:
-            return user
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="第三方账号绑定的本地用户不存在")
+        if not user:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="第三方账号绑定的本地用户不存在")
+        # 同步 provider 侧最新非空头像到 oauth_accounts，确保二级兜底地址不会滞后为空或旧链接
+        provider_avatar = _normalize_avatar_url(profile.get("avatar_url"), provider=provider)
+        stored_provider_avatar = str(account.get("avatar_url") or "").strip()
+        if provider_avatar and provider_avatar != stored_provider_avatar:
+            with _db_connection() as conn:
+                conn.execute(
+                    "UPDATE oauth_accounts SET avatar_url = ?, updated_at = ? WHERE id = ?",
+                    (provider_avatar, _iso(_utc_now()), int(account.get("id") or 0)),
+                )
+                conn.commit()
+        # 存量绑定用户：avatar_url 为 NULL 时采用首选头像，或由 GitHub/Gravatar 按统一优先级升级。
+        _adopt_oauth_avatar_if_unset_sync(account_user_id, profile, existing_user=user)
+        return _get_user_by_id_sync(account_user_id) or user
 
     email = str(profile.get("email") or "").strip().lower()
     if email and profile.get("email_verified"):

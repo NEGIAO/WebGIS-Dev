@@ -93,6 +93,15 @@ from .quota import (
     quota_exceeded_detail,
 )
 
+# ─── 邮箱头像 ───
+from .email_avatar import (
+    build_gravatar_avatar_url,
+    derive_email_avatar_url,
+    is_github_avatar_url,
+    is_gravatar_avatar_url,
+    resolve_email_avatar_url_async,
+)
+
 # ─── 邮件服务 ───
 from .email_service import check_smtp_configured
 from .dependencies import (
@@ -158,6 +167,12 @@ __all__ = [
     "_get_or_create_guest_username_sync",
     "_record_login_sync",
     "_update_user_display_name_sync",
+    # 邮箱头像
+    "derive_email_avatar_url",
+    "is_github_avatar_url",
+    "is_gravatar_avatar_url",
+    "build_gravatar_avatar_url",
+    "resolve_email_avatar_url_async",
     # 会话
     "_create_session_sync",
     "_get_session_sync",

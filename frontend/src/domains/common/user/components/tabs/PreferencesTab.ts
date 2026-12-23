@@ -3,7 +3,7 @@
  * 说    明：采用视图层（PreferencesTab.vue）与逻辑层（PreferencesTab.ts）分离范式；
  *           管理默认底图、界面语言、测量单位制、默认智能体模型、主题及头像选择与脏状态追踪。
  */
-import { computed, defineComponent, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import { computed, defineComponent, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { detectSystemLanguage, useLocale } from '@common/app/useLocale';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
@@ -14,6 +14,7 @@ import {
     Circle as CircleIcon,
     Languages,
     Loader2,
+    Mail,
     Map as MapIcon,
     RotateCcw,
     Ruler,
@@ -100,6 +101,7 @@ type EmitsType = {
     'reset-preferences': [];
     'update:selected-avatar-index': [index: number];
     'save-avatar': [];
+    'sync-email-avatar': [];
     'set-theme': [theme: string];
 };
 
@@ -146,6 +148,10 @@ const propDefine = {
         type: Boolean,
         default: false,
     },
+    emailAvatarSyncing: {
+        type: Boolean,
+        default: false,
+    },
     user: {
         type: Object as PropType<Record<string, any> | null>,
         default: null,
@@ -172,6 +178,7 @@ export default defineComponent({
         CircleIcon,
         Languages,
         Loader2,
+        Mail,
         MapIcon,
         RotateCcw,
         Ruler,
@@ -185,6 +192,7 @@ export default defineComponent({
         'reset-preferences',
         'update:selected-avatar-index',
         'save-avatar',
+        'sync-email-avatar',
         'set-theme',
     ],
     setup(props, ctx) {
@@ -214,7 +222,13 @@ export class Instance {
     public selectedBasemapUnavailable;
     public selectedModelUnavailable;
     public thirdPartyAvatarUrl;
+    public fallbackAvatarUrl;
     public hasThirdPartyAvatar;
+    public thirdPartyAvatarFailed = ref(false);
+    public fallbackAvatarFailed = ref(false);
+    public previewAvatarUrl;
+    public showThirdPartyAvatarImg;
+    public canSyncEmailAvatar;
     public avatarChanged;
     public showAvatarSave;
     public avatarHint;
@@ -323,8 +337,47 @@ export class Instance {
 
         this.thirdPartyAvatarUrl = computed(() => String(this.props.user?.avatar_url || '').trim());
 
+        this.fallbackAvatarUrl = computed(() => {
+            const url = String(this.props.user?.avatar_fallback_url || '').trim();
+            if (!/^https?:\/\//i.test(url) || url === this.thirdPartyAvatarUrl.value) return '';
+            return url;
+        });
+
+        watch(this.thirdPartyAvatarUrl, () => {
+            this.thirdPartyAvatarFailed.value = false;
+        });
+
+        watch(this.fallbackAvatarUrl, () => {
+            this.fallbackAvatarFailed.value = false;
+        });
+
         this.hasThirdPartyAvatar = computed(() => {
             return /^https?:\/\//i.test(this.thirdPartyAvatarUrl.value);
+        });
+
+        this.previewAvatarUrl = computed(() => {
+            if (this.hasThirdPartyAvatar.value && !this.thirdPartyAvatarFailed.value) {
+                return this.thirdPartyAvatarUrl.value;
+            }
+            if (this.fallbackAvatarUrl.value && !this.fallbackAvatarFailed.value) {
+                return this.fallbackAvatarUrl.value;
+            }
+            return '';
+        });
+
+        this.showThirdPartyAvatarImg = computed(() => {
+            return Boolean(this.previewAvatarUrl.value);
+        });
+
+        this.canSyncEmailAvatar = computed(() => {
+            const role = String(this.props.user?.role || '').trim();
+            const email = String(this.props.user?.email || '').trim();
+            return (
+                role === 'registered' &&
+                Boolean(email) &&
+                Boolean(this.props.user?.email_verified) &&
+                !this.hasThirdPartyAvatar.value
+            );
         });
 
         this.avatarChanged = computed(() => {
@@ -358,6 +411,10 @@ export class Instance {
 
     public get avatarSaving() {
         return this.props.avatarSaving;
+    }
+
+    public get emailAvatarSyncing() {
+        return this.props.emailAvatarSyncing;
     }
 
     public get selectedAvatarIndex() {
@@ -432,5 +489,22 @@ export class Instance {
     public handleSaveAvatar = () => {
         if (this.props.avatarSaving || !this.showAvatarSave.value) return;
         this.ctx.emit('save-avatar');
+    };
+
+    public handleThirdPartyAvatarError = () => {
+        if (this.hasThirdPartyAvatar.value && !this.thirdPartyAvatarFailed.value) {
+            this.thirdPartyAvatarFailed.value = true;
+            return;
+        }
+        if (this.fallbackAvatarUrl.value && !this.fallbackAvatarFailed.value) {
+            this.fallbackAvatarFailed.value = true;
+        }
+    };
+
+    public handleSyncEmailAvatar = () => {
+        if (this.props.emailAvatarSyncing || this.props.avatarSaving || !this.canSyncEmailAvatar.value) {
+            return;
+        }
+        this.ctx.emit('sync-email-avatar');
     };
 }

@@ -22,7 +22,7 @@ export interface RecommendedBasemapEntry {
 }
 
 export const RECOMMENDED_BASEMAPS: readonly RecommendedBasemapEntry[] = [
-    // { presetId: 'local_tiles_preset', note: '本地瓦片 [local_tiles]' },
+    { presetId: 'local_tiles_preset', note: '自定义瓦片 [local_tiles]' },
     // { presetId: 'custom', note: 'WMS/WMTS/MVT/XYZ [custom]' },
     { presetId: 'imagery_tianditu_preset', note: '天地图影像 [imagery_tianditu, label_tianditu]' },
     { presetId: 'vector_tianditu_preset', note: '天地图矢量 [vector_tianditu, label_tianditu]' },

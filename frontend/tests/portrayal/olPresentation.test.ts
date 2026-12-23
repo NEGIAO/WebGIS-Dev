@@ -20,7 +20,7 @@ import { createManagedFeatureSerializationFeature } from '../../src/domains/ol/l
 import { createDrawMeasureFeature } from '../../src/domains/ol/drawing/composables/useDrawMeasure';
 import { createAdvancedDrawingFeature } from '../../src/domains/ol/drawing/composables/useAdvancedDrawing';
 import { createGeometryEditFeature } from '../../src/domains/ol/drawing/composables/useGeometryEdit';
-import { setDrawingFeatureMetadata } from '../../src/domains/ol/drawing/composables/useDrawingFeatureStyle';
+import { applyDrawingFeatureStyle, createSelectionHighlightStyle, setDrawingFeatureMetadata } from '../../src/domains/ol/drawing/composables/useDrawingFeatureStyle';
 
 describe('OpenLayers expression SDK integration', () => {
     it('numeric zero feature IDs survive repeated serialization', () => {
@@ -319,6 +319,55 @@ describe('OpenLayers expression SDK integration', () => {
             await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
             expect(create.mock.calls[0][0].features[0].get('styleParams').radius).toBe(19);
         } finally { api.clearAdvancedDrawingInteractions(); vi.unstubAllGlobals(); }
+    });
+
+    it('large-radius circle outline (>128m) renders and highlights without pointRadius validation crash', async () => {
+        vi.stubGlobal('window', { setTimeout: vi.fn() });
+        const interactions: any[] = [];
+        const create = vi.fn(async (_options?: any) => 'big-circle');
+        const api = createAdvancedDrawingFeature({
+            mapInstanceRef: {
+                value: {
+                    addInteraction: (interaction: any) => interactions.push(interaction),
+                    removeInteraction: vi.fn(),
+                    getViewport: () => ({ style: {} }),
+                },
+            },
+            drawSource: new VectorSource(),
+            drawingStyleParamsRef: { value: normalizeDrawingStyleParams({}) },
+            drawingPanelTouchedRef: { value: false },
+            createManagedVectorLayer: create,
+        });
+        try {
+            expect(api.activateAdvancedDrawing('CircleOutline')).toBe(true);
+            const feature = new Feature(new Circle([12723000, 4140000], 5000));
+            feature.setId('circle-big-1');
+            interactions.find((interaction) => interaction instanceof Draw).dispatchEvent({ type: 'drawend', feature });
+            await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+
+            const options = create.mock.calls[0][0];
+            expect(feature.get('styleParams').radius).toBe(5000);
+            expect(options.styleConfig.pointRadius).toBeUndefined();
+
+            // 模拟真实图层渲染漏斗：sourceFor 会调用 applyDrawingFeatureStyle(feature)
+            const source = new VectorSource({ features: [feature] });
+            const layer = new VectorLayer({ source });
+            const item = {
+                layer,
+                presentation: options.styleConfig.presentation,
+                styleConfig: options.styleConfig,
+                originalFeatureStyles: new WeakMap(),
+            };
+            const renderedStyles = createManagedLayerStyleFeature().buildGeometryStyle(item)(feature);
+            expect(renderedStyles.length).toBeGreaterThan(0);
+
+            // 直接调用基础样式与选中高亮样式同样不得抛 PortrayalValidationError
+            expect(applyDrawingFeatureStyle(feature)).toBeTruthy();
+            expect(createSelectionHighlightStyle(feature).length).toBeGreaterThan(0);
+        } finally {
+            api.clearAdvancedDrawingInteractions();
+            vi.unstubAllGlobals();
+        }
     });
 
     it('committing a point carries the explicit radius into the canonical document', async () => {

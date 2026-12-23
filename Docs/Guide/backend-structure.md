@@ -40,6 +40,7 @@ backend/
 │   │   ├── constants.py                           # 常量、角色、邮箱/昵称/密码校验常量
 │   │   ├── db.py                                  # 保守连接配置、只读损坏检测与自动恢复编排
 │   │   ├── dependencies.py                        # FastAPI 依赖注入 + EMAIL_BINDING_REQUIRED 拦截 + 计费前置预检；admin 管理端点免扣（V3.7.27）
+│   │   ├── email_avatar.py                        # 邮箱头像自动解析（QQ 直链 + GitHub/Gravatar 识别 + Gravatar SHA-256 短超时有界 TTL 缓存探测）
 │   │   ├── email_service.py                       # 阿里云邮件推送 SMTP 代理转发服务
 │   │   ├── models.py                              # Pydantic 请求模型（邮箱账号/绑定/昵称）
 │   │   ├── oauth.py                               # Google/GitHub/Hugging Face OAuth 登录、自动注册与账号绑定服务（授权码 + Google OneTap 双通道）
@@ -128,6 +129,7 @@ backend/
 │   ├── test_georef_restore_model3d.py              # 最小 GLB 夹具、metric_enu/canvas_fit、cos(lat)、ECEF 正交与 3D Tiles 结构、畸形容器/TRS 与无效 CRS 均 ValueError（V3.7.38）
 │   ├── test_location_inconsistency_fix.py          # 定位中枢复用、访问事件与服务端时间戳契约
 │   ├── test_oauth_avatar_url.py                    # OAuth 头像 URL 归一化与来源安全回归
+│   ├── test_email_avatar.py                        # 邮箱头像自动解析（QQ/OAuth/Gravatar/预设统一优先级、TTL 缓存、二级兜底、三态契约）回归
 │   ├── test_request_geo.py                         # IP 中枢私网跳过、请求缓存与异常降级
 │   ├── test_session_expiry.py                      # 会话过期硬上限、撤销与归档边界
 │   ├── test_agent_map_context.py                  # AgentMapContextV1 Schema 与 prompt 格式测试

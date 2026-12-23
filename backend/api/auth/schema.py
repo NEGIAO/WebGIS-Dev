@@ -157,6 +157,47 @@ def init_auth_tables_sync(conn) -> None:
     # 新增：第三方头像 URL（NULL=从未设置，可在 OAuth 首次登录时采用；''=用户已主动改选预设头像，不再覆盖）
     if "avatar_url" not in user_columns:
         _safe_execute(conn, "ALTER TABLE users ADD COLUMN avatar_url TEXT")
+    # 幂等回填存量已验证纯数字 QQ 邮箱用户的头像：
+    # - avatar_url IS NULL：直接写入 QQ 头像；
+    # - avatar_url 为 GitHub 或 Gravatar 头像：按「QQ > GitHub > Gravatar」优先级升级为 QQ 头像；
+    # - 严格保留 ''（显式放弃态）与 Google / Hugging Face / 自定义头像。
+    try:
+        from .email_avatar import derive_email_avatar_url, is_github_avatar_url, is_gravatar_avatar_url
+
+        qq_rows = conn.execute(
+            """
+            SELECT id, email, avatar_url FROM users
+            WHERE role = 'registered'
+              AND email_verified = 1
+              AND email IS NOT NULL
+              AND email != ''
+              AND (avatar_url IS NULL OR avatar_url != '')
+            """
+        ).fetchall()
+        for qq_row in qq_rows:
+            row_data = dict(qq_row)
+            current_avatar = row_data.get("avatar_url")
+            current_text = str(current_avatar or "").strip()
+            if current_avatar is not None and not (
+                is_github_avatar_url(current_text) or is_gravatar_avatar_url(current_text)
+            ):
+                continue
+            derived_url = derive_email_avatar_url(str(row_data.get("email") or ""))
+            if not derived_url or current_text == derived_url:
+                continue
+            user_id = int(row_data.get("id") or 0)
+            if current_avatar is None:
+                conn.execute(
+                    "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url IS NULL",
+                    (derived_url, user_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url = ?",
+                    (derived_url, user_id, current_avatar),
+                )
+    except Exception:
+        logger.warning("存量 QQ 邮箱头像幂等回填跳过", exc_info=True)
     conn.execute("UPDATE users SET display_name = username WHERE display_name IS NULL OR display_name = ''")
 
     # 表：oauth_accounts

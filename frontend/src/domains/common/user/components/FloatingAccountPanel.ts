@@ -157,9 +157,11 @@ export class Instance {
 	// ── 头像与偏好（由 useAccountPreferences 托管） ──
 	public selectedAvatarIndex;
 	public avatarSaving;
+	public emailAvatarSyncing;
 	public securityTabRef = ref<any>(null);
-	/** 第三方头像加载失败标记：失败后回退预设头像 */
+	/** 外部主头像加载失败标记：失败后优先降级至二级兜底（如 GitHub），最后回退预设头像 */
 	public oauthAvatarFailed;
+	public fallbackAvatarFailed;
 	public preferenceDraft;
 	public preferenceSaving;
 	public preferenceModelOptions;
@@ -169,6 +171,7 @@ export class Instance {
 	public loadPreferenceModelOptions;
 	public handleSavePreferences;
 	public handleSaveAvatar;
+	public handleSyncEmailAvatar;
 
 	// ── OAuth、安全设置与留言动作（由 useAccountSecurityAndActions 托管） ──
 	public loadOAuthAccounts!: ReturnType<typeof useAccountSecurityAndActions>['loadOAuthAccounts'];
@@ -207,6 +210,12 @@ export class Instance {
 		return /^https?:\/\//i.test(url) ? url : '';
 	});
 
+	public fallbackAvatarUrl = computed(() => {
+		const url = String(this.user.value?.avatar_fallback_url || '').trim();
+		if (!/^https?:\/\//i.test(url) || url === this.oauthAvatarUrl.value) return '';
+		return url;
+	});
+
 	constructor(
 		private props: FloatingAccountPanelProps,
 		private ctx: SetupContext<EmitsType>
@@ -226,10 +235,13 @@ export class Instance {
 			userPreferencesStore: this.userPreferencesStore,
 			mergeUserPatch: (nextUser?: any) => this.mergeUserPatch(nextUser),
 			oauthAvatarUrl: this.oauthAvatarUrl,
+			fallbackAvatarUrl: this.fallbackAvatarUrl,
 		});
 		this.selectedAvatarIndex = accountPrefs.selectedAvatarIndex;
 		this.avatarSaving = accountPrefs.avatarSaving;
+		this.emailAvatarSyncing = accountPrefs.emailAvatarSyncing;
 		this.oauthAvatarFailed = accountPrefs.oauthAvatarFailed;
+		this.fallbackAvatarFailed = accountPrefs.fallbackAvatarFailed;
 		this.preferenceDraft = accountPrefs.preferenceDraft;
 		this.preferenceSaving = accountPrefs.preferenceSaving;
 		this.preferenceModelOptions = accountPrefs.preferenceModelOptions;
@@ -239,6 +251,7 @@ export class Instance {
 		this.loadPreferenceModelOptions = accountPrefs.loadPreferenceModelOptions;
 		this.handleSavePreferences = accountPrefs.handleSavePreferences;
 		this.handleSaveAvatar = accountPrefs.handleSaveAvatar;
+		this.handleSyncEmailAvatar = accountPrefs.handleSyncEmailAvatar;
 
 		const securityActions = useAccountSecurityAndActions({
 			t: this.t,
@@ -316,6 +329,7 @@ export class Instance {
 
 	public userAvatarSrc = computed(() => {
 		if (this.oauthAvatarUrl.value && !this.oauthAvatarFailed.value) return this.oauthAvatarUrl.value;
+		if (this.fallbackAvatarUrl.value && !this.fallbackAvatarFailed.value) return this.fallbackAvatarUrl.value;
 		return this.presetAvatarSrc.value;
 	});
 
@@ -473,7 +487,13 @@ export class Instance {
 	};
 
 	public handleAvatarImgError = (): void => {
-		if (this.oauthAvatarUrl.value && !this.oauthAvatarFailed.value) this.oauthAvatarFailed.value = true;
+		if (this.oauthAvatarUrl.value && !this.oauthAvatarFailed.value) {
+			this.oauthAvatarFailed.value = true;
+			return;
+		}
+		if (this.fallbackAvatarUrl.value && !this.fallbackAvatarFailed.value) {
+			this.fallbackAvatarFailed.value = true;
+		}
 	};
 
 	/** 合并用户补丁：缺失字段回填旧值，并同步 URL 角色与本地会话缓存 */

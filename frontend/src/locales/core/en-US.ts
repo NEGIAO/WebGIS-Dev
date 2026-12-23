@@ -140,7 +140,7 @@ export default {
         notConfigured: 'Not configured',
         instant: 'Instant',
         dirty: 'Unsaved changes',
-        thirdPartyAvatar: 'Third-party avatar',
+        thirdPartyAvatar: 'External avatar',
         avatarDirty: 'Avatar unsaved',
         currentAvatar: 'Current avatar',
         autoDispatch: 'Auto dispatch',

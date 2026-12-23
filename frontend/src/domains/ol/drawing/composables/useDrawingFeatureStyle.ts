@@ -68,7 +68,8 @@ export function createBasicDrawingStyle(drawType: any, params: any = {}) {
             strokeColor: p.strokeColor,
             strokeOpacity: p.strokeOpacity,
             strokeWidth: p.strokeWidth,
-            pointRadius: p.radius,
+            // CircleOutline 的 params.radius 是地理半径（米），不能作为点符号像素半径传给 portrayal 文档（上限 128）。
+            ...(drawType === 'Point' ? { pointRadius: Math.min(128, Math.max(0, p.radius)) } : {}),
             lineDash: p.strokeDashType === 'dashed' ? 'dash' : 'solid',
             lineCap: 'round',
             lineJoin: 'round',
@@ -231,7 +232,11 @@ export function applyDrawingFeatureStyle(feature: any) {
  * @param {Object} params - 归一化后的样式参数（取线宽/半径作为高亮基准）
  * @returns {Style[]}
  */
-function buildSelectionOverlayStyles(params: any) {
+function buildSelectionOverlayStyles(params: any, drawType?: any) {
+    const isPoint = !drawType || drawType === 'Point';
+    const basePointRadius = isPoint
+        ? Math.min(120, Math.max(0, Number(params.radius) || 0))
+        : undefined;
     const outerResolved = resolvePresentation(
         createStyleDocument({
             sourcePolicy: 'replace',
@@ -239,7 +244,7 @@ function buildSelectionOverlayStyles(params: any) {
             fillOpacity: 0.08,
             strokeColor: 'rgba(26, 188, 156, 0.55)',
             strokeWidth: params.strokeWidth + 6,
-            pointRadius: params.radius + 8,
+            ...(basePointRadius !== undefined ? { pointRadius: basePointRadius + 8 } : {}),
             casingWidth: 0,
         }, 'selected'),
     );
@@ -250,7 +255,7 @@ function buildSelectionOverlayStyles(params: any) {
             fillOpacity: 0.08,
             strokeColor: '#1ABC9C',
             strokeWidth: params.strokeWidth + 2,
-            pointRadius: params.radius + 4,
+            ...(basePointRadius !== undefined ? { pointRadius: basePointRadius + 4 } : {}),
             lineDash: 'dash',
             casingWidth: 0,
         }, 'editing'),
@@ -268,7 +273,7 @@ export function createSelectionHighlightStyle(feature: any) {
     const drawType = feature?.get?.('drawType');
     const baseStyle = createDrawingStyleFromParams(drawType, params, feature);
     const baseStyles = Array.isArray(baseStyle) ? baseStyle : baseStyle ? [baseStyle] : [];
-    return [...baseStyles, ...buildSelectionOverlayStyles(params)];
+    return [...baseStyles, ...buildSelectionOverlayStyles(params, drawType)];
 }
 
 /**

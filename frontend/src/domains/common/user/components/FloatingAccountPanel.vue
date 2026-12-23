@@ -242,6 +242,7 @@
                             :basemap-preference-options="basemapPreferenceOptions"
                             :selected-avatar-index="selectedAvatarIndex"
                             :avatar-saving="avatarSaving"
+                            :email-avatar-syncing="emailAvatarSyncing"
                             :current-avatar-index="userAvatarIndex"
                             :user="user"
                             :current-theme="themeStore.theme"
@@ -250,6 +251,7 @@
                             @reset-preferences="syncPreferenceDraftFromStore"
                             @update:selected-avatar-index="handleSelectAvatarIndex"
                             @save-avatar="handleSaveAvatar"
+                            @sync-email-avatar="handleSyncEmailAvatar"
                             @set-theme="handleSetTheme"
                         />
                     </transition>

@@ -140,7 +140,7 @@ export default {
         notConfigured: '未配置',
         instant: '即时生效',
         dirty: '有未保存修改',
-        thirdPartyAvatar: '第三方头像',
+        thirdPartyAvatar: '外部头像',
         avatarDirty: '头像未保存',
         currentAvatar: '当前头像',
         autoDispatch: '自动调度',

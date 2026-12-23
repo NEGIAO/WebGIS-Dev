@@ -55,6 +55,10 @@ export async function apiAuthChangeAvatar(newAvatarIndex: any) {
     });
 }
 
+export async function apiAuthSyncEmailAvatar() {
+    return backendAPI.post('/api/auth/sync-email-avatar');
+}
+
 export async function apiAuthChangeDisplayName(displayName: any) {
     return backendAPI.post('/api/auth/change-display-name', {
         display_name: String(displayName || '').trim(),

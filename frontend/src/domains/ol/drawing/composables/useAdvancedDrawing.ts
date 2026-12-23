@@ -173,12 +173,16 @@ export function createAdvancedDrawingFeature({
         const layerName = `绘制_${label}_${seed}`;
         const geometryType = feature.getGeometry?.()?.getType?.() || 'Geometry';
 
+        const managedStyleConfig = toManagedStyleConfig(nextParams);
+        // 非点要素（尤其 CircleOutline 的米制半径）不写入点符号像素半径，防止下游按 styleConfig 解析时越界。
+        if (type !== 'Point') delete (managedStyleConfig as Partial<typeof managedStyleConfig>).pointRadius;
+
         const layerId = await createManagedVectorLayer({
             name: layerName,
             type: geometryType,
             sourceType: 'draw',
             features: [feature],
-            styleConfig: { ...toManagedStyleConfig(nextParams), presentation: drawPresentation },
+            styleConfig: { ...managedStyleConfig, presentation: drawPresentation },
             // 标注能力始终开放，显式样式文档默认关闭文字，后续仍可从 TOC 开启。
             autoLabel: true,
             metadata: {
