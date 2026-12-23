@@ -272,6 +272,8 @@ export default {
         heroSubtitleTail:
             'Delivering 2D/3D dual-engine maps, multi-format data import, spatial analysis and 3D effects — one-stop geospatial services.',
         tryNow: 'Try It Now',
+        motePlay: 'MOTE Planet',
+        motePlayTitle: 'Play a procedural 3D tiny living planet sandbox (meteors, volcanoes, black hole, rewind)',
         githubSource: 'GitHub Source',
         statDualEngine: 'Dual-engine switch',
         statBasemaps: 'Basemap sources',

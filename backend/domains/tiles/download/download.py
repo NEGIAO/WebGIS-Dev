@@ -31,7 +31,18 @@ from api.auth.system_config import _get_system_config_value_sync
 from config import get_bool, get_int, get_str
 from ..infra.net_guard import is_disallowed_host, resolve_host_has_private_ip
 from .download_task import DownloadTask, create_task, get_task, update_task, list_active_tasks_by_user
-from .tile_engine import MAX_CONCURRENCY, MAX_LATITUDE, WEB_MERCATOR_EXTENT, bbox4326_to_tile_range, build_geotiff_from_tiles, clip_geotiff_to_bbox, resolution_to_zoom, MAX_ZOOM
+from .tile_engine import (
+    MAX_CONCURRENCY,
+    MAX_LATITUDE,
+    MAX_ZOOM,
+    TileDownloadUpstreamError,
+    WEB_MERCATOR_EXTENT,
+    bbox4326_to_tile_range,
+    build_geotiff_from_tiles,
+    clip_geotiff_to_bbox,
+    describe_tile_fetch_error,
+    resolution_to_zoom,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -482,15 +493,36 @@ async def _process_download_task(
             progress_step=0,
         )
 
+        downloaded_tiles = int(result.get("downloaded_tiles", 0) or 0)
+        http_error_counts = dict(result.get("http_error_counts") or {})
+        network_errors = int(result.get("network_errors", 0) or 0)
+        upstream_message = str(result.get("upstream_message") or "")
+        failed_tiles = int(result.get("failed_tiles", 0) or 0)
+
         resample_message = "（已重采样到目标分辨率）" if result.get("resampled") else ""
         logger.info(
-            "下载完成：%s | 已下载瓦片：%d/%d | 重采样：%s | 输出：%s",
+            "下载完成：%s | 已下载瓦片：%d/%d | 失败瓦片：%d | 重采样：%s | 输出：%s",
             task_id,
-            result.get("downloaded_tiles", 0),
+            downloaded_tiles,
             result.get("tile_count", 0),
+            failed_tiles,
             result.get("resampled", False),
             output_path,
         )
+
+        # 若全部瓦片均未成功下载，禁止写出空白 GeoTIFF 并误报 success；
+        # 统一转为上游失败异常（清理临时文件 + 返回非 200 原因 + 全额退还预扣额度）。
+        if downloaded_tiles <= 0:
+            raise TileDownloadUpstreamError(
+                describe_tile_fetch_error(
+                    http_error_counts,
+                    network_errors,
+                    all_failed=True,
+                    upstream_message=upstream_message,
+                ),
+                status_counts=http_error_counts,
+                network_errors=network_errors,
+            )
 
         update_task(task_id, status="stitching", progress=96, message="正在整理 GeoTIFF")
 
@@ -525,14 +557,24 @@ async def _process_download_task(
             raise asyncio.CancelledError("任务已被用户取消")
 
         # 下载成功：记录实际瓦片数（复用已有的 task 对象，避免重复查询）
-        actual_tiles = result.get("downloaded_tiles", existing.tile_count if existing else 0)
+        actual_tiles = downloaded_tiles
         update_task(task_id, tiles_downloaded=actual_tiles)
+
+        partial_message = ""
+        if failed_tiles > 0:
+            partial_reason = describe_tile_fetch_error(
+                http_error_counts,
+                network_errors,
+                all_failed=False,
+                upstream_message=upstream_message,
+            )
+            partial_message = f"（部分瓦片失败：{failed_tiles} 片，{partial_reason}）"
 
         update_task(
             task_id,
             status="success",
             progress=100,
-            message=f"Ready{resample_message}{clip_message}",
+            message=f"Ready{resample_message}{clip_message}{partial_message}",
         )
         _cancelled_tasks.pop(task_id, None)
 
@@ -585,10 +627,39 @@ async def _process_download_task(
             )
             logger.info("下载任务取消，已退还预扣配额：用户=%s | 退还=%d | 任务=%s", current_username, pre_deducted, task_id)
         _cancelled_tasks.pop(task_id, None)
+    except TileDownloadUpstreamError as exc:
+        logger.warning(
+            "下载任务上游异常：%s | status=%s | counts=%s | network_errors=%d | 错误：%s",
+            task_id,
+            exc.status_code,
+            exc.status_counts,
+            exc.network_errors,
+            str(exc),
+        )
+        if output_path and os.path.exists(output_path):
+            try:
+                os.remove(output_path)
+            except OSError:
+                pass
+        update_task(task_id, status="failed", progress=0, tiles_downloaded=0, message=str(exc)[:200])
+        if pre_deducted > 0:
+            _refund_api_quota_sync(
+                current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
+            )
+            logger.info(
+                "下载任务上游异常，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
+                current_username, pre_deducted, task_id,
+            )
+        _cancelled_tasks.pop(task_id, None)
     except Exception as exc:
         logger.exception("下载任务失败：%s | 错误：%s", task_id, str(exc))
+        if output_path and os.path.exists(output_path):
+            try:
+                os.remove(output_path)
+            except OSError:
+                pass
         error_msg = str(exc)[:200]
-        update_task(task_id, status="failed", progress=0, message=error_msg)
+        update_task(task_id, status="failed", progress=0, tiles_downloaded=0, message=error_msg)
         # 任务失败：退还预扣额度
         if pre_deducted > 0:
             _refund_api_quota_sync(

@@ -2,7 +2,7 @@
  * ChatInputBar.vue 实例逻辑（对话输入栏）
  */
 import { computed, defineComponent, nextTick, onBeforeUnmount, ref, type ComputedRef, type Ref, type WritableComputedRef } from 'vue';
-import { Layers3, SendHorizontal, Square } from '@lucide/vue';
+import { Compass, Layers3, SendHorizontal, Square } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
 import { BASEMAP_QUICK_GROUPS, type BasemapQuickCommand } from '@common/chat/constants/basemapQuickCommands';
 
@@ -20,6 +20,10 @@ export class Instance {
         const target = event.target as HTMLElement | null;
         if (!target?.closest?.('.chat-footer')) this.quickOpen.value = false;
     };
+
+    get mapContextLabel() {
+        return this.props.mapContextLabel;
+    }
 
     constructor(props: any, emit: any) {
         this.props = props;
@@ -50,6 +54,18 @@ export class Instance {
     };
 
     public onKeydown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+            if (this.quickOpen.value) {
+                event.preventDefault();
+                this.quickOpen.value = false;
+                return;
+            }
+            if (this.props.isLoading) {
+                event.preventDefault();
+                this.emit('stop');
+                return;
+            }
+        }
         if (event.key !== 'Enter') return;
         if (event.shiftKey) return;
         if (event.isComposing || event.keyCode === 229) return;
@@ -60,15 +76,13 @@ export class Instance {
     public submit = () => {
         if (this.sendDisabled.value || this.props.isLoading) return;
         this.emit('send');
-        nextTick(this.autoResize);
+        void nextTick(this.autoResize);
     };
 
-    /** 打开/关闭底图切片预设面板 */
     public toggleQuick = () => {
         this.quickOpen.value = !this.quickOpen.value;
     };
 
-    /** 选中预设命令：关闭面板并交给上层本地解析执行（不经 LLM） */
     public pickQuick = (cmd: BasemapQuickCommand) => {
         if (this.props.isLoading) return;
         this.quickOpen.value = false;
@@ -79,6 +93,7 @@ export class Instance {
 export default defineComponent({
     name: 'ChatInputBar',
     components: {
+        Compass,
         Layers3,
         SendHorizontal,
         Square,
@@ -88,6 +103,7 @@ export default defineComponent({
         placeholder: { type: String, default: '' },
         disabled: { type: Boolean, default: false },
         isLoading: { type: Boolean, default: false },
+        mapContextLabel: { type: String, default: '' },
     },
     emits: ['update:modelValue', 'send', 'stop', 'quick-command'],
     setup(props, { emit }) {

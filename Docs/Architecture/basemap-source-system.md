@@ -28,7 +28,7 @@ CARTO Basemaps 已按官方文档接入 **7 种栅格 PNG + 6 种 MapLibre 矢�
 | `common/basemap/definitions/validate.ts` | 启动校验：id/order 唯一、order 连续 1..307、`correction→coord` 不变量 |
 | `common/basemap/definitions/index.ts` | 聚合 `TILE_LAYER_DEFINITIONS`，登记到 `catalog/layers` |
 | `common/basemap/catalog/` | 目录元数据：`taxonomy`（分类/服务商/坐标排序）、`registry`（目录树）、`layers`（id→definition） |
-| `common/basemap/basemapPresets.ts` | 285 个可见预设 + `URL_LAYER_OPTIONS`（共 292 条，含 7 个 hidden 编号占位）（URL `l` 参数的 1-based 编号） |
+| `common/basemap/definitions/basemapPresets.ts` | 285 个可见预设 + `URL_LAYER_OPTIONS`（共 292 条，含 7 个 hidden 编号占位）（URL `l` 参数的 1-based 编号） |
 | `common/basemap/catalogProjection.ts` / `comboBasemaps.ts` | 预设→图层 id 解析、组合条目判定 |
 | `ol/basemap/loaders/createOlSource.ts` | OL 适配器：XYZ / WMTS / WMS / MVT / OSM / MFF / Bing quadkey |
 | `ol/basemap/loaders/nonStandardAdapters.ts` | 非标准 URL 适配器注册表（MFF、Bing a/r/h） |

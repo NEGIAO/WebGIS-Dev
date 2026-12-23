@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     ALL_BASEMAP_PRESETS,
-} from '../../src/domains/common/basemap/basemapPresets';
+} from '../../src/domains/common/basemap/definitions/basemapPresets';
 import {
     HIDDEN_BASEMAP_URL_IDS,
     getBasemapIdByUrlLayerNumber,

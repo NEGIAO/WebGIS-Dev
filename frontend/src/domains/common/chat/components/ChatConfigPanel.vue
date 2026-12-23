@@ -91,7 +91,7 @@
                     class="cfg-head-btn"
                     :disabled="config.isLoadingModels"
                     :title="t('chat.refreshModels')"
-                    @click.stop="config.reloadAgentConfig(true)"
+                    @click.stop="refreshModels"
                 >
                     <RefreshCw
                         :size="13"
@@ -342,8 +342,8 @@
 
 <style scoped>
 .user-config-panel {
-    border-bottom: 1px solid #eef2ef;
-    background: #f6f9f6;
+    border-bottom: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    background: var(--bg-secondary);
     padding: 10px 12px 12px;
     display: flex;
     flex-direction: column;
@@ -352,11 +352,10 @@
 
 /* ========== 分组卡片 ========== */
 .cfg-card {
-    background: #fff;
-    border: 1px solid rgba(0, 0, 0, 0.05);
+    background: var(--bg-primary);
     border-radius: 10px;
     padding: 10px 12px 11px;
-    box-shadow: 0 1px 2px rgba(34, 50, 38, 0.03);
+    box-shadow: var(--shadow-float);
 }
 
 .cfg-card-head {
@@ -497,16 +496,15 @@
 
 .cfg-input {
     width: 100%;
-    border: 1px solid #dde7e0;
+    border: 1px solid var(--border-light);
     border-radius: 8px;
     padding: 7px 10px;
     font-size: 12.5px;
     font-family: inherit;
     color: var(--text-primary);
-    background: #fbfdfb;
+    background: var(--bg-secondary);
     box-sizing: border-box;
-
-    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+    transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
 }
 
 .cfg-input.with-icon {
@@ -523,7 +521,7 @@
 .cfg-input:focus {
     outline: none;
     border-color: var(--brand-primary);
-    background: #fff;
+    background: var(--bg-primary);
     box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.1);
 }
 
@@ -567,25 +565,24 @@
 
 .cfg-textarea {
     width: 100%;
-    border: 1px solid #dde7e0;
+    border: 1px solid var(--border-light);
     border-radius: 8px;
     padding: 8px 10px;
     font-size: 12.5px;
     line-height: 1.55;
     font-family: inherit;
     color: var(--text-primary);
-    background: #fbfdfb;
+    background: var(--bg-secondary);
     box-sizing: border-box;
     resize: vertical;
     min-height: 62px;
-
-    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+    transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
 }
 
 .cfg-textarea:focus {
     outline: none;
     border-color: var(--brand-primary);
-    background: #fff;
+    background: var(--bg-primary);
     box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.1);
 }
 
@@ -615,13 +612,14 @@
     top: calc(100% + 4px);
     left: 0;
     right: 0;
-    background: #fff;
-    border: 1px solid #dde7e0;
+    background: var(--bg-primary);
     border-radius: 8px;
     max-height: 200px;
     overflow-y: auto;
     z-index: var(--z-float);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.08),
+        0 10px 24px -6px rgba(var(--shadow-rgb, 20, 45, 25), 0.22);
 }
 
 .model-dropdown-item {
@@ -684,8 +682,8 @@
 }
 
 .model-tag.upstream {
-    color: #1565c0;
-    background: #e3f2fd;
+    color: var(--info-dark);
+    background: var(--state-info-bg);
 }
 
 /* ========== 操作区 ========== */
@@ -703,7 +701,7 @@
     border-radius: 8px;
     padding: 8px 14px;
     background: linear-gradient(135deg, var(--brand-primary), var(--brand-primary-dark));
-    color: #fff;
+    color: var(--text-on-brand);
     font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;

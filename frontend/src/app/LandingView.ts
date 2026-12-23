@@ -44,6 +44,7 @@ import {
 	Mail,
 	Map,
 	MapPinned,
+	Orbit,
 	Rocket,
 	Route,
 	Send,
@@ -190,7 +191,7 @@ const NAV_SCROLL_OFFSET = 76;
 export default defineComponent({
 	name: 'LandingView',
 	// 模板以标签形式直接使用的图标，必须显式注册（<script src> 无编译期自动注入）
-	components: { BrandIcon, SectionTitle, Bot, Building2, ChartArea, ChevronRight, Cloud, CloudSun, Compass, Crosshair, ExternalLink, FileUp, GitFork, Globe, Grid2X2, IdCard, Layers, LogIn, Mail, MapPinned, Rocket, Route, Send, ShieldCheck, Star, UserRound, Wrench, X, Zap },
+	components: { BrandIcon, SectionTitle, Bot, Building2, ChartArea, ChevronRight, Cloud, CloudSun, Compass, Crosshair, ExternalLink, FileUp, GitFork, Globe, Grid2X2, IdCard, Layers, LogIn, Mail, MapPinned, Orbit, Rocket, Route, Send, ShieldCheck, Star, UserRound, Wrench, X, Zap },
 	props: propDefine,
 	emits: [],
 	setup(props, ctx) {
@@ -216,6 +217,7 @@ export class Instance {
 	/** 51.la 完整统计报表（公开只读分享页，footer 第 4 枚快捷入口） */
 	public statsReportUrl = 'https://v6.51.la/s/mgk5Bj40SftrO77';
 	public hfLogoUrl = '';
+	public moteUrl = '';
 	public brandBadgeStyle: Record<string, string> = {};
 
 	// ── 访客统计 ──
@@ -297,6 +299,7 @@ export class Instance {
 		this.previewUrl = `${normalizedBase}images/preview-540.webp`;
 		this.georefPreviewUrl = `${normalizedBase}images/georef-ai-preview.webp`;
 		this.hfLogoUrl = `${normalizedBase}images/hf-logo.svg`;
+		this.moteUrl = `${normalizedBase}play/mote/index.html`;
 		// URL 不进自定义属性：品牌徽牌 mask-image 走行内样式，轨道环纹样走文档级 <style> 注入
 		this.brandBadgeStyle = {
 			'-webkit-mask-image': `url('${this.logoUrl}')`,

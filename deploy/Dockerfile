@@ -69,7 +69,7 @@ WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock* ./
 RUN chown -R user:user /app
 USER user
-RUN uv sync --no-cache
+RUN uv sync --no-cache --no-dev
 
 # 4. 后端代码 + 运行配置（L1；本地 compose 另挂载覆盖以热更）
 COPY --chown=user backend/ ./

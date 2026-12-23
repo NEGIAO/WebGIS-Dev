@@ -71,8 +71,8 @@ export function createPersonalConfigMethods(
             }
         },
 
-        /** 加载可用模型列表（区分个人 Key/代理模式） */
-        async loadAvailableModels() {
+        /** 加载可用模型列表（区分个人 Key/代理模式；forceRefresh 跳过后端 180s 缓存） */
+        async loadAvailableModels(forceRefresh = false) {
             config.isLoadingModels = true;
             config.modelLoadHint = '正在加载模型列表...';
 
@@ -80,7 +80,10 @@ export function createPersonalConfigMethods(
                 let models: any[] = [];
 
                 if (config.isDefaultAIMode) {
-                    const response = await apiAgentListModels({ use_default_ai: true });
+                    const response = await apiAgentListModels({
+                        use_default_ai: true,
+                        ...(forceRefresh ? { refresh: true } : {}),
+                    });
                     const data = response?.data || response || {};
                     models = Array.isArray(data?.models) ? data.models : [];
                     config.modelLoadHint = models.length
@@ -103,6 +106,7 @@ export function createPersonalConfigMethods(
                     const response = await apiAgentListModels({
                         override_base_url: dc.base_url,
                         override_api_key: dc.api_key,
+                        ...(forceRefresh ? { refresh: true } : {}),
                     });
                     const data = response?.data || response || {};
                     models = Array.isArray(data?.models) ? data.models : [];
@@ -120,6 +124,9 @@ export function createPersonalConfigMethods(
                         overrideOptions.override_api_key = draftApiKey;
                     } else if (draftApiKey) {
                         overrideOptions.override_api_key = draftApiKey;
+                    }
+                    if (forceRefresh) {
+                        overrideOptions.refresh = true;
                     }
 
                     const response = await apiAgentListModels(overrideOptions);

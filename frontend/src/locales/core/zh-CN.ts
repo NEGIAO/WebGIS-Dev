@@ -275,6 +275,8 @@ export default {
         heroSubtitleTail:
             '提供 2D / 3D 双引擎地图、多格式数据导入、空间分析与三维特效等一站式地理信息服务。',
         tryNow: '立即体验',
+        motePlay: 'MOTE 星球',
+        motePlayTitle: '体验纯代码驱动的 3D 微型星球沙盒（陨石、火山、黑洞、时间倒流）',
         githubSource: 'GitHub 源码',
         statDualEngine: '双引擎切换',
         statBasemaps: '底图图源',

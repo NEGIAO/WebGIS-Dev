@@ -201,8 +201,14 @@ async def lifespan(app: FastAPI):
 
     # follow_redirects=False：共享 client 同时供 external_proxy / agent_upstream 使用，
     # 禁止自动跟随跳转以防 SSRF-via-redirect（V3.6.6 review）。
+    # 显式长连接池参数：默认 keepalive_expiry=5s 在多轮对话间隙会丢弃 TLS 套接字，抬升 TTFB。
     app.state.http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(20.0, connect=5.0),
+        limits=httpx.Limits(
+            max_connections=100,
+            max_keepalive_connections=40,
+            keepalive_expiry=60.0,
+        ),
         follow_redirects=False,
     )
     logger.info("HTTP 客户端初始化完成")

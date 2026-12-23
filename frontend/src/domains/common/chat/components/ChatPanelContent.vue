@@ -2,52 +2,89 @@
     <div class="chat-container">
         <div class="chat-header">
             <span class="chat-title">
-                <bot-icon
-                    :size="18"
-                    color="Green"
-                    :stroke-width="2"
-                />
-                {{ t('chat.title') }}
+                <span
+                    class="chat-title-icon"
+                    aria-hidden="true"
+                >
+                    <bot-icon
+                        :size="17"
+                        :stroke-width="2"
+                    />
+                </span>
+                <span class="chat-title-text">{{ t('chat.title') }}</span>
             </span>
             <div class="header-controls">
                 <button
                     class="icon-btn"
+                    type="button"
+                    :title="t('chat.newSession')"
+                    @click="createNewSession"
+                >
+                    <SquarePen :size="18" />
+                </button>
+                <button
+                    class="icon-btn sessions-btn"
+                    type="button"
+                    data-session-toggle="true"
+                    :class="{ active: showSessions }"
+                    :title="t('chat.sessionsTitle')"
+                    @click="toggleSessions"
+                >
+                    <History :size="18" />
+                    <span
+                        v-if="session.sessions.value.length > 1"
+                        class="session-count-dot"
+                    >{{ session.sessions.value.length }}</span>
+                </button>
+                <button
+                    class="icon-btn"
+                    type="button"
                     :class="{ active: showUserConfig }"
                     :title="t('chat.myAgentConfig')"
                     @click="toggleUserConfig"
                 >
-                    <Settings :size="20" />
+                    <Settings :size="18" />
                 </button>
                 <button
                     class="icon-btn"
-                    :title="t('chat.refreshStatus')"
-                    @click="config.reloadAgentConfig(true)"
-                >
-                    <RefreshCw :size="20" />
-                </button>
-                <button
-                    class="icon-btn"
+                    type="button"
                     :title="t('chat.exportMarkdown')"
                     @click="exportConversation"
                 >
-                    <Download :size="20" />
+                    <Download :size="18" />
                 </button>
                 <button
-                    class="icon-btn"
-                    :title="t('chat.clearHistory')"
+                    class="icon-btn danger-btn"
+                    :class="{ 'is-armed': clearConfirmArmed }"
+                    type="button"
+                    :title="clearConfirmArmed ? t('chat.clearConfirmHint') : t('chat.clearHistory')"
                     @click="clearHistory"
                 >
-                    <Trash2 :size="20" />
+                    <Trash2 :size="18" />
                 </button>
                 <button
                     class="icon-btn"
+                    type="button"
                     :title="t('chat.exitAI')"
                     @click="emit('close-chat')"
                 >
-                    <X :size="20" />
+                    <X :size="18" />
                 </button>
             </div>
         </div>
+
+        <!-- 历史会话抽屉 -->
+        <ChatSessionDrawer
+            :open="showSessions"
+            :sessions="session.sessions.value"
+            :active-session-id="session.activeSessionId.value"
+            :disabled="false"
+            @close="showSessions = false"
+            @create="createNewSession"
+            @switch="switchSession"
+            @rename="renameSession"
+            @delete="deleteSession"
+        />
 
         <!-- 可滚动区域：配置面板 + 服务状态 -->
         <div class="scroll-top-section">
@@ -55,21 +92,25 @@
             <ChatServiceStatus :config="config" />
         </div>
 
-        <!-- 消息列表（复制/重新生成/回到底部/建议词） -->
+        <!-- 消息列表（全宽排版 / 思考计时 / 折叠工具卡 / 编辑重发 / 重试） -->
         <ChatMessageList
             ref="messageListRef"
             :messages="session.messages.value"
             :is-loading="isLoading"
             @suggest="handleSuggest"
             @regenerate="handleRegenerate"
+            @edit-resend="handleEditResend"
+            @retry="handleRetry"
+            @open-config="handleOpenConfig"
         />
 
-        <!-- 输入栏（自适应高度 / Enter 发送 / 停止生成） -->
+        <!-- 浮动输入栏（自适应高度 / 地图上下文胶囊 / 字数 / 停止生成） -->
         <ChatInputBar
             v-model="inputMessage"
             :placeholder="inputPlaceholder"
             :disabled="sendDisabled"
             :is-loading="isLoading"
+            :map-context-label="mapContextBadge"
             @send="sendMessage"
             @stop="stopGeneration"
             @quick-command="handleQuickCommand"
@@ -77,45 +118,72 @@
     </div>
 </template>
 
-
 <script lang="ts" src="./ChatPanelContent.ts"></script>
 
 <style scoped>
 .chat-container {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
     overflow: hidden;
+    /* 保留系统 UI 字体栈：Windows 下英文/数字走 Segoe UI、中文回退 Microsoft YaHei UI，
+       避免 --font-base 将英文与坐标数字也强制落入 Microsoft YaHei */
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    background-color: #f9fbf9;
+    background-color: var(--bg-secondary);
 }
 
 .chat-header {
-    background: white;
+    background: var(--bg-primary);
     color: var(--text-primary);
-    padding: 12px 16px;
+    padding: 10px 12px 10px 14px;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-bottom: 1px solid #eef2ef;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
+    gap: 8px;
+    box-shadow: 0 1px 0 rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
+    z-index: var(--z-local-header);
 }
 
 .chat-title {
-    font-weight: bold;
-    font-size: 1em;
-    color: var(--brand-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.chat-title-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--brand-primary-dark);
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    flex-shrink: 0;
+}
+
+.chat-title-text {
+    font-weight: 700;
+    font-size: 14px;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .header-controls {
     display: flex;
     align-items: center;
     gap: 2px;
+    flex-shrink: 0;
 }
 
 .header-controls .icon-btn {
-    background: none;
+    position: relative;
+    background: transparent;
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
@@ -125,8 +193,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-
-    transition: background 0.15s, border-radius 0.15s, color 0.15s, height 0.15s, width 0.15s;
+    transition: background-color 0.15s, color 0.15s;
 }
 
 .header-controls .icon-btn:hover {
@@ -135,60 +202,60 @@
 }
 
 .header-controls .icon-btn.active {
-    background: rgba(var(--brand-primary-rgb), 0.12);
+    background: rgba(var(--brand-primary-rgb), 0.14);
     color: var(--brand-primary-dark);
 }
 
-/* 移动端：按钮略收至 30、图标 18（单边留白 6px，与桌面一致） */
-@media (max-width: 700px) {
-    .header-controls {
-        gap: 2px;
-    }
-
-    .header-controls .icon-btn {
-        width: 30px;
-        height: 30px;
-        border-radius: 8px;
-        padding: 0;
-    }
-
-    .header-controls .icon-btn :deep(svg) {
-        width: 18px;
-        height: 18px;
-    }
+.header-controls .icon-btn.danger-btn:hover,
+.header-controls .icon-btn.danger-btn.is-armed {
+    background: rgba(var(--danger-rgb), 0.12);
+    color: var(--danger-dark);
 }
 
-/* 配置面板 + 服务状态的可滚动包裹层：封顶防止展开后挤占消息区，
-   超出部分在内部滚动 */
+.session-count-dot {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 13px;
+    height: 13px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: var(--brand-primary);
+    color: var(--text-on-brand);
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 13px;
+    text-align: center;
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 配置面板 + 服务状态的可滚动包裹层 */
 .scroll-top-section {
     flex: 0 1 auto;
     min-height: 0;
     max-height: 60%;
     overflow-y: auto;
     overscroll-behavior: contain;
-    /* 底部界限标识：两端渐隐的中性细线（参考 Linear/Vercel 渐变分隔线风格，
-       可辨识但不生硬；随触屏档微调深浅） */
-    border-bottom: 1px solid;
-    border-image: linear-gradient(
-        to right,
-        rgba(15, 42, 29, 0.02),
-        rgba(15, 42, 29, 0.16) 18%,
-        rgba(15, 42, 29, 0.16) 82%,
-        rgba(15, 42, 29, 0.02)
-    ) 1;
+    box-shadow: 0 1px 0 rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
 }
 
-/* 触屏/移动端（判据 pointer: coarse，不用宽度断点——§3 基线）：
-   线体中心略加深一档，小竖屏上仍能读出分区 */
+@media (max-width: 700px) {
+    .header-controls {
+        gap: 2px;
+    }
+
+    .header-controls .icon-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+    }
+}
+
 @media (pointer: coarse) {
-    .scroll-top-section {
-        border-image: linear-gradient(
-            to right,
-            rgba(15, 42, 29, 0.02),
-            rgba(15, 42, 29, 0.22) 18%,
-            rgba(15, 42, 29, 0.22) 82%,
-            rgba(15, 42, 29, 0.02)
-        ) 1;
+    .header-controls .icon-btn {
+        width: 40px;
+        height: 40px;
     }
 }
 </style>

@@ -8,7 +8,7 @@
  *   - token 类预设（天地图等）密钥由运行时注入，Agent 只见 presetId，不进对话上下文；
  *   - url 通道（标准 XYZ 模板）仍独立开放，见 agentToolsSchema.js 安全约束。
  */
-import { BASEMAP_PRESETS } from '@common/basemap/basemapPresets';
+import { BASEMAP_PRESETS } from '@common/basemap/definitions/basemapPresets';
 
 /** Agent 可见的最小预设描述（不含 stack 等内部实现细节） */
 export interface AgentBasemapPreset {

@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const presetFile = resolve(process.cwd(), 'src/domains/common/basemap/basemapPresets.ts');
+const presetFile = resolve(process.cwd(), 'src/domains/common/basemap/definitions/basemapPresets.ts');
 const source = readFileSync(presetFile, 'utf8');
 const ids = [...source.matchAll(/\{\s*id: '([^']+)',\s*label: '[^']+',\s*stack:/g)].map((m) => m[1]);
 

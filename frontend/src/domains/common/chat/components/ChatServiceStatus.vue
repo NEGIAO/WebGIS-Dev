@@ -213,7 +213,7 @@
 }
 
 .tone-proxy {
-    color: #6a1b9a;
+    color: var(--text-brand-dark);
 }
 
 /* ========== 路由模式 pill（可点击） ========== */
@@ -221,7 +221,7 @@
     cursor: pointer;
     font-weight: 600;
     font-family: inherit;
-    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+    transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
 }
 
 .mode-pill.tone-default-ai {
@@ -235,12 +235,12 @@
 }
 
 .mode-pill.tone-proxy {
-    border-color: #e0c7ea;
-    background: #f6ecfa;
+    border-color: rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.05);
 }
 
 .mode-pill:hover {
-    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.09);
+    box-shadow: 0 1px 6px rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
 }
 
 .mode-pill:focus-visible {
@@ -249,7 +249,7 @@
 }
 
 .swap-icon {
-    opacity: 0.38;
+    opacity: 0.42;
     transition: opacity 0.15s;
 }
 
@@ -269,7 +269,7 @@
     line-height: 1.55;
     padding: 0 4px;
     border-radius: 4px;
-    background: rgba(0, 0, 0, 0.05);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
 }
 
 .src-tag.tone-default-ai {
@@ -277,11 +277,11 @@
 }
 
 .src-tag.tone-direct {
-    background: rgba(21, 101, 192, 0.12);
+    background: rgba(var(--info-rgb), 0.12);
 }
 
 .src-tag.tone-proxy {
-    background: rgba(106, 27, 154, 0.12);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.1);
 }
 
 /* ========== 消耗 / 额度 pill ========== */

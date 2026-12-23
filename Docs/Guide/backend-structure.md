@@ -132,6 +132,7 @@ backend/
 │   ├── test_session_expiry.py                      # 会话过期硬上限、撤销与归档边界
 │   ├── test_agent_map_context.py                  # AgentMapContextV1 Schema 与 prompt 格式测试
 │   ├── test_agent_stream.py                       # Agent 流式单测（delta 提取/工具调用拼装/SSE 帧/IP 定位缓存，V3.7.7；流式模式三态归一、非 SSE 同轮降级与零产出诊断、思考字段 SSOT、extra_body 原样透传，V3.7.25；零输出干净 [DONE] 轮换下一候选回归，2026-12-18）
+│   ├── test_agent_performance.py                  # Agent 性能优化回归（共享 HTTP 连接池/重定向禁用/端点探测缓存/meta 首帧契约/system_config 缓存失效/模型缓存与 refresh 绕过/Schema 放宽，2026-12-23）
 │   ├── test_api_usage_subject.py                  # 管理面「今日用量」按配额主体查询（游客 guest_uid 映射/正式用户直查/未知用户降级，V3.7.26）
 │   ├── test_api_info_route_expansion.py           # /api/info 路由展开（FastAPI 0.165 延迟 include_router 占位展开、核心路由可达，V3.7.26）
 │   ├── test_config_env_loading.py                 # 配置与环境变量加载测试
@@ -155,6 +156,7 @@ backend/
 │   ├── test_http_exception_headers.py             # HTTPException 统一处理器透传 Retry-After 等响应头（2026-12-18）
 │   ├── test_login_legacy_throttle.py              # 旧版 username 登录分支接入失败计数与成功清零节流（2026-12-18）
 │   ├── test_download_cancel_refund.py             # 下载任务在 worker 启动前取消时退还预扣配额（2026-12-18）
+│   ├── test_download_non200_error.py              # 下载非 200 状态码识别、快速熔断、日志脱敏与全额退还配额（2026-12-20）
 │   ├── test_spatial_auth.py                       # 空间分析接口要求登录/游客身份（不消耗配额，2026-12-18）
 │   ├── test_ssrf_outbound_guards.py               # agent override_base_url 与底图下载模板的 DNS SSRF 复判/fail-closed（2026-12-18）
 │   ├── test_guest_l2_config.py                    # 游客 TTL/签发限频/保留期改走 L2 get_effective_int 且每轮重读（2026-12-18）
@@ -164,6 +166,7 @@ backend/
 │   ├── test_session_invalid_structured_401.py    # 会话失效 401 结构化 SESSION_EXPIRED：auth/routes 六处纯字符串 detail 修复 + 静态回归（2026-12-18）
 │   ├── test_crs_service.py                        # 本地离线 pyproj CRS 解析与 rasterio GeoTIFF 重投影单元测试（2026-12-19）
 │   ├── test_crs_endpoints.py                      # /api/geo 路由级测试：VRT/WMS 上传 400 拒绝、损坏文件 400、413 体积上限与中间件、响应头截断（2026-12-19）
+│   ├── test_spatial_performance_parity.py         # fast-anything 性能优化等价回归：重投影/聚合/渔网/CRS 缓存拷贝隔离（2026-12-21）
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化

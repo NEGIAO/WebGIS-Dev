@@ -618,7 +618,8 @@ function injectGlobalCopyFn() {
         const btn = e.target.closest('[data-copy-btn]');
         if (!btn) return;
         try {
-            const pre = btn.closest('pre');
+            const wrapper = btn.closest('.code-block-wrapper');
+            const pre = wrapper?.querySelector('pre') || btn.closest('pre');
             const codeEl = pre?.querySelector('code');
             const text = codeEl ? codeEl.innerText : pre?.innerText || '';
             await navigator.clipboard.writeText(text);

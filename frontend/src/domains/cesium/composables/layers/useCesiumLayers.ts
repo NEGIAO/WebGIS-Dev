@@ -23,7 +23,7 @@ import {
     writeStoredString,
 } from '../core/cesiumStorage';
 import { resolvePresetLayerIds } from '@common/basemap/catalogProjection';
-import { DEFAULT_BASEMAP_PRESET_ID } from '@common/basemap/basemapPresets';
+import { DEFAULT_BASEMAP_PRESET_ID } from '@common/basemap/definitions/basemapPresets';
 import { isComboBasemapId } from '@common/basemap/comboBasemaps';
 import { abortAllDescriptorRequests } from '@cesium-domain/constants/basemapProviderFactory';
 import { useCesiumBasemapSwitcher } from './useCesiumBasemapSwitcher';

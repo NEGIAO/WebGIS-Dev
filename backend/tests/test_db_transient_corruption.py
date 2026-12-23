@@ -211,7 +211,7 @@ class AccessSerializationTests(unittest.TestCase):
             dbmod._auth_storage_ready = True  # 预置就绪态，验证耗尽后被复位
             with mock.patch("api.auth.db.time.sleep"):
                 with self.assertRaisesRegex(sqlite3.DatabaseError, "not a database"):
-                    conn.execute("SELECT 1")  # SELECT 可重试 → 耗尽 → 抛出
+                    conn.execute("SELECT name FROM sqlite_master LIMIT 1")  # 读文件头/schema → 可重试 → 耗尽 → 抛出
             self.assertFalse(dbmod._auth_storage_ready, "重试耗尽后必须复位就绪标志")
         finally:
             dbmod._auth_storage_ready = original

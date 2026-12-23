@@ -144,6 +144,12 @@ export class Instance {
             this.showModelDropdown.value = false;
         }, 150);
     };
+
+    /** 强制刷新模型列表（绕过后端 180s 缓存） */
+    public refreshModels = async () => {
+        await this.config.reloadAgentConfig(true);
+        await this.config.loadAvailableModels(true);
+    };
 }
 
 export default defineComponent({

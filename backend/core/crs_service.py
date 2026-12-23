@@ -20,6 +20,7 @@ import logging
 import math
 import re
 import warnings
+from functools import lru_cache
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
@@ -239,9 +240,10 @@ def get_epsg_proj4(epsg_code: str | int) -> Optional[str]:
     return None
 
 
-def resolve_crs_definition(query: str) -> Dict[str, Any]:
-    """解析并返回规范化 CRS 元数据（供前端 proj4 + OL 注册与 UI 提示）。"""
-    crs = parse_crs(query)
+@lru_cache(maxsize=256)
+def _resolve_crs_definition_cached(raw_query: str) -> Dict[str, Any]:
+    """带 bounded LRU 缓存的规范化 CRS 解析实现（返回只读模板字典）。"""
+    crs = parse_crs(raw_query)
     auth = crs.to_authority(min_confidence=70)
     authority = auth[0] if auth else ""
     code_num = auth[1] if auth else ""
@@ -292,6 +294,16 @@ def resolve_crs_definition(query: str) -> Dict[str, Any]:
         "areaOfUse": area_of_use,
         "datumWarning": _build_datum_warning(crs),
     }
+
+
+def resolve_crs_definition(query: str) -> Dict[str, Any]:
+    """解析并返回规范化 CRS 元数据（供前端 proj4 + OL 注册与 UI 提示）。"""
+    raw = str(query or "").strip()
+    cached = _resolve_crs_definition_cached(raw)
+    result = dict(cached)
+    if cached["areaOfUse"] is not None:
+        result["areaOfUse"] = dict(cached["areaOfUse"])
+    return result
 
 
 class UnsupportedRasterError(ValueError):

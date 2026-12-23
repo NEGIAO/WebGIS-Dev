@@ -35,20 +35,31 @@ function normalizePrimitiveValue(value: any): any {
     return String(value);
 }
 
+const _BOOL_RE = /^(true|false)$/i;
+const _NUM_RE = /^-?\d+(?:\.\d+)?$/;
+const _DATE_HINT_RE = /[-/:T ]/;
+
 export function inferValueType(value: any): string {
     if (value === null || value === undefined || value === '') return 'string';
-    if (typeof value === 'boolean') return 'boolean';
-    if (typeof value === 'number' && Number.isFinite(value)) return 'number';
-    if (value instanceof Date && Number.isFinite(value.getTime())) return 'date';
-
-    if (typeof value === 'string') {
+    const kind = typeof value;
+    if (kind === 'boolean') return 'boolean';
+    if (kind === 'number') return Number.isFinite(value) ? 'number' : 'string';
+    if (kind === 'string') {
         const compact = value.trim();
         if (!compact) return 'string';
-        if (/^(true|false)$/i.test(compact)) return 'boolean';
-        if (/^-?\d+(?:\.\d+)?$/.test(compact) && Number.isFinite(Number(compact))) return 'number';
-        const timestamp = Date.parse(compact);
-        if (Number.isFinite(timestamp) && /[-/:T ]/.test(compact)) return 'date';
+        const first = compact.charCodeAt(0);
+        if ((first === 116 || first === 84 || first === 102 || first === 70) && _BOOL_RE.test(compact)) {
+            return 'boolean';
+        }
+        if (((first >= 48 && first <= 57) || first === 45) && _NUM_RE.test(compact) && Number.isFinite(Number(compact))) {
+            return 'number';
+        }
+        if (_DATE_HINT_RE.test(compact) && Number.isFinite(Date.parse(compact))) {
+            return 'date';
+        }
+        return 'string';
     }
+    if (value instanceof Date && Number.isFinite(value.getTime())) return 'date';
 
     return 'string';
 }
@@ -69,7 +80,8 @@ export function flattenAttributes(
 ): Record<string, any> {
     if (input === null || input === undefined) return target;
 
-    if (typeof input !== 'object') {
+    const inputType = typeof input;
+    if (inputType !== 'object') {
         if (prefix) target[prefix] = normalizePrimitiveValue(input);
         return target;
     }
@@ -85,10 +97,10 @@ export function flattenAttributes(
             return target;
         }
 
-        input.forEach((item, index) => {
+        for (let index = 0; index < input.length; index++) {
             const nextKey = prefix ? `${prefix}.${index}` : String(index);
-            flattenAttributes(item, nextKey, target, seen);
-        });
+            flattenAttributes(input[index], nextKey, target, seen);
+        }
         return target;
     }
 
@@ -103,34 +115,29 @@ export function flattenAttributes(
     }
     seen.add(input);
 
-    const entries = Object.entries(input).filter(
-        ([key]) => !['geometry', 'style', 'id', '_gid'].includes(key),
-    );
-
-    if (!entries.length && prefix) {
-        target[prefix] = {};
-        return target;
-    }
-
-    entries.forEach(([key, value]) => {
+    let count = 0;
+    const keys = Object.keys(input);
+    for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        if (key === 'geometry' || key === 'style' || key === 'id' || key === '_gid') continue;
+        count++;
+        const value = input[key];
         const nextKey = prefix ? `${prefix}.${key}` : key;
         if (value === null || value === undefined) {
             target[nextKey] = value;
-            return;
+            continue;
         }
-
-        if (
-            typeof value === 'string' ||
-            typeof value === 'number' ||
-            typeof value === 'boolean' ||
-            value instanceof Date
-        ) {
+        const vType = typeof value;
+        if (vType === 'string' || vType === 'number' || vType === 'boolean' || value instanceof Date) {
             target[nextKey] = normalizePrimitiveValue(value);
-            return;
+            continue;
         }
-
         flattenAttributes(value, nextKey, target, seen);
-    });
+    }
+
+    if (count === 0 && prefix) {
+        target[prefix] = {};
+    }
 
     return target;
 }

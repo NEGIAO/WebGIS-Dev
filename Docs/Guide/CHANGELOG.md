@@ -6,6 +6,22 @@
 
 ## 版本记录
 
+### V3.7.45 (2026-12-23) — 暂存区整批整合：下载非 200 熔断退额、全链路性能优化、AI 对话全栈升级与 UI 视觉优化（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：HEAD（V3.7.44 `7aab00576`）之后暂存区的全部 82 个文件改动统一归并为唯一正式版本 **V3.7.45**；过程日志保留原文件名作追溯。本次暂存区 Code Review 与缺陷修复见 [V3.7.45 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-23/2026-12-23-v3745-staged-review-and-consolidation.md)。
+
+- **底图下载非 200 状态码识别、快速熔断与全额退还配额**：见 [实施日志](../LLM_record/26-12/2026-12-20/2026-12-20-download-non200-error-and-refund.md)。`tile_engine.py` 新增 `TileFetchStats`、`TileDownloadUpstreamError`、日志 URL 敏感参数脱敏与中文错误原因汇总；种子瓦片命中 `401/403/418` 立即快速失败且不再重复抓取种子坐标；`download.py` 对 `downloaded_tiles <= 0` 禁止写出空白 GeoTIFF，清理临时文件并返回失败原因、全额退还预扣额度，部分失败附摘要提示；`MyDownloadTasks.vue` 展示失败任务原因；新增 `backend/tests/test_download_non200_error.py`。
+- **前后端全链路性能优化（fast-anything）**：见 [实施日志](../LLM_record/26-12/2026-12-21/2026-12-21-fast-anything-perf-optimization.md)。后端向量化 `spatial/utils.py` 批量重投影、`aggregation.py` 方形网格 numpy 分桶与六边形批量 `STRtree` 统计、`fishnet.py` 直出 GeoJSON 字典、`crs_service.py` bounded LRU 缓存（返回拷贝隔离）；前端优化 `planar-route/utils/wayLine/path.ts` 多边形可见图与线段缓存、`valueUtils.ts` 类型推断与拍平、`amap/clip.ts` Liang-Barsky/Sutherland-Hodgman 裁剪与 AABB 快路径、`portrayal/resolve.ts` 唯一值 `WeakMap` 索引；`basemapPresets.ts` 迁入 `common/basemap/definitions/`（`custom_China_Blender_preset_2` 注记切 `Omap_label`）并同步引用；新增 `test_spatial_performance_parity.py` 与 `planarRouteParity.test.ts`。
+- **仓库审计修复与构建/统计口径**：见 [实施日志](../LLM_record/26-12/2026-12-21/2026-12-21-repo-audit-bugfixes.md)。`backend/api/auth/db.py` 连接存活探测由 `SELECT 1` 改为 `SELECT name FROM sqlite_master LIMIT 1`（适配 SQLite 3.45+ 检出损坏头）；`backend/pyproject.toml` 拆分 `dev` 依赖组、`deploy/Dockerfile` 切为 `uv sync --no-cache --no-dev`；`frontend/public/min-enhanced.js` 保持 `hashMode: true` 并同步 `analyticsHashMode.test.ts`；`multiCrsImport.test.ts` 显式隔离测试语言环境；`.github/traffic.json` 更新至 2026-12-19。
+- **落地页 MOTE 3D 星球沙盒入口**：见 [实施日志](../LLM_record/26-12/2026-12-22/2026-12-22-landing-mote-planet-entry.md)。新增纯静态沙盒 `frontend/public/play/mote/index.html` 并在 `LandingView.{ts,vue}` 与 `locales/core/{zh-CN,en-US}.ts` 挂接页脚入口图标。
+- **AI 对话全栈优化、多会话抽屉、ReadTimeout 健壮性与 UI 恢复**：见 [全栈优化](../LLM_record/26-12/2026-12-23/2026-12-23-agent-chat-fullstack-optimization.md)、[ReadTimeout 排查](../LLM_record/26-12/2026-12-23/2026-12-23-agent-stream-readtimeout-fix.md)、[回复 UI 与自动滚动](../LLM_record/26-12/2026-12-23/2026-12-23-chat-reply-ui-and-autoscroll.md)、[Markdown 样式恢复](../LLM_record/26-12/2026-12-23/2026-12-23-restore-chat-markdown-styles.md)、[双击确认与胶囊恢复](../LLM_record/26-12/2026-12-23/2026-12-23-chat-confirm-and-hero-chips-restore.md)。后端复用长连接池（`keepalive_expiry=60s`）、端点探测与模型列表内存缓存（支持 `?refresh=true`）、`system_config` 代际缓存、`_iter_upstream_chat_events` 单趟结构化事件、`httpx.ReadTimeout` 不触发整轮重试、流式首帧 `: connected`、`message` 放宽至 8000 / `history` 30、IP 定位跳过私网并收紧超时；前端新增 `ChatSessionDrawer.{ts,vue}`、RAF 合帧流式写入、确定性粘底滚动、逻辑回合分组、编辑重发/错误一键重试、402 `isQuotaExceeded` 区分、预算式上下文窗口、代码块复制按钮修复、清空/删除双击 toast 确认与空态 Hero 居中胶囊恢复；补充中英 `search-shell.ts` 与 `test_agent_performance.py`、`chatEnhancements.test.ts`。
+- **通用对话框视觉升级**：见 [实施日志](../LLM_record/26-12/2026-12-23/2026-12-23-ui-dialog-visual-upgrade.md)。`UiDialog.{ts,vue}` 支持 `subtitle`/`tone`/`layer`/`#icon` 语义插槽，`UiConfirmHost.{ts,vue}` 升级 `modal-high` 与语气图标；`Scripts/ui-conventions-baseline.json` 硬编码色值基线由 `703` 收紧至 `606`。
+- **暂存区 Code Review 修复（V3.7.45 审查）**：
+  - `backend/api/spatial/utils.py`：`_collect_xy_recursive` 增加有限数值类型校验（排除 `bool`/`str`/`None`），防止单条畸形坐标 Feature 打挂整批重投影；新增 `test_reproject_features_non_numeric_coords_fallback_isolated`。
+  - `backend/api/spatial/operations/aggregation.py`：方形网格向量化分桶补充对称上界 1-ULP 修正（`over_x` / `over_y`），防止极端浮点舍入误丢点。
+  - `backend/api/agent_chat/routes.py`：`get_available_models` 缓存写入条件增加 `and not use_default_ai`，防止默认 AI 模型列表污染全局平台回退缓存；新增 `test_default_ai_models_do_not_overwrite_platform_cache`。
+  - 同步 `Docs/Architecture/basemap-catalog-redesign.md` 与 `basemap-source-system.md` 中 `basemapPresets.ts` 迁移路径，修正 `ChatPanelContent.ts` 顶部过期的 `confirm()` 注释。
+
 ### V3.7.44 (2026-12-20) — 暂存区整批整合：僵尸用户双侧协同验证、移动端图层切换器骨架修复与 Code Review 修复（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：HEAD（V3.7.43 `d4c310b52`）之后暂存区的整批改动统一归并为唯一正式版本 **V3.7.44**；过程日志保留原文件名作追溯。本次暂存区 Code Review 与缺陷修复见 [V3.7.44 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-20/2026-12-20-v3744-staged-review-and-consolidation.md)。

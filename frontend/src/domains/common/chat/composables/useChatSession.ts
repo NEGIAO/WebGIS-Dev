@@ -42,22 +42,29 @@ const WELCOME_TEMPLATE_SIGNATURES = [
 /** 自动命名截取长度 */
 const AUTO_TITLE_LEN = 16;
 
-/** 上下文构建参数 */
-const MAX_CONTEXT_MESSAGES = 6;
-const MAX_CHARS_PER_MESSAGE = 600;
-const AUTO_PRUNE_AFTER_TURNS = 12;
+/** 上下文构建参数（预算式窗口：从最新消息倒序累积，避免长对话截断核心上下文） */
+const MAX_CONTEXT_MESSAGES = 12;
+const MAX_CHARS_PER_MESSAGE = 2000;
+const MAX_TOTAL_CONTEXT_CHARS = 12000;
+const AUTO_PRUNE_AFTER_TURNS = 24;
 
 /** 生成会话 id */
 function newSessionId() {
     return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** 校验并归一化单条消息 */
+/** 校验并归一化单条消息（剥离瞬态流式标记，防止刷新后停留在生成中） */
 function sanitizeMessages(list: any) {
     if (!Array.isArray(list)) return [];
     return list
         .filter((m) => m && typeof m === 'object' && typeof m.content !== 'undefined')
         .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => {
+            if (!m.streamingState) return m;
+            const copy = { ...m };
+            delete copy.streamingState;
+            return copy;
+        })
         .slice(-MAX_PERSISTED_MESSAGES);
 }
 
@@ -375,15 +382,24 @@ export function createChatSession() {
         if (changed) schedulePersist();
     }
 
-    /** 构建发送给 LLM 的经济上下文（跳过欢迎语，截断压缩） */
+    /** 构建发送给 LLM 的经济上下文（跳过欢迎语，倒序按条数与总字符预算截取） */
     function buildEconomyContext() {
-        return messages.value
+        const eligible = messages.value
             .filter((_, idx) => idx !== 0)
             .filter((m) => m.role === 'user' || m.role === 'assistant')
             .filter((m) => !m.isToolStatus && !m.isQuickCommand)
-            .filter((m) => m.content && m.content.trim())
-            .map((m) => ({ role: m.role, content: compactText(m.content) }))
-            .slice(-MAX_CONTEXT_MESSAGES);
+            .filter((m) => m.content && String(m.content).trim());
+
+        const selected: Array<{ role: string; content: string }> = [];
+        let totalChars = 0;
+        for (let i = eligible.length - 1; i >= 0 && selected.length < MAX_CONTEXT_MESSAGES; i--) {
+            const content = compactText(eligible[i].content, MAX_CHARS_PER_MESSAGE);
+            if (!content) continue;
+            if (selected.length > 0 && totalChars + content.length > MAX_TOTAL_CONTEXT_CHARS) break;
+            selected.push({ role: eligible[i].role, content });
+            totalChars += content.length;
+        }
+        return selected.reverse();
     }
 
     /** 用户轮次计数（快捷命令回执不计入，避免提前触发自动精简） */
@@ -458,6 +474,47 @@ export function createChatSession() {
         return content;
     }
 
+    /**
+     * 编辑指定用户消息并截断其后消息，供上层立即重发
+     * @returns {string} 归一化后的新内容；不合法时返回空串
+     */
+    function editAndPrepareResend(userMsgIndex: number, newContent: string) {
+        const text = String(newContent || '').trim();
+        const target = messages.value[userMsgIndex];
+        if (!text || !target || target.role !== 'user' || target.isQuickCommand) return '';
+        target.content = text;
+        target.time = Date.now();
+        messages.value.splice(userMsgIndex + 1);
+
+        const firstRealUserIdx = messages.value.findIndex((m) => m.role === 'user' && !m.isQuickCommand);
+        const current = activeSession();
+        if (current && userMsgIndex === firstRealUserIdx) {
+            current.title = text.slice(0, AUTO_TITLE_LEN) || DEFAULT_SESSION_TITLE;
+        }
+        touchActive();
+        schedulePersist();
+        return text;
+    }
+
+    /**
+     * 从指定消息（报错/助手/用户）回溯到最近一条真实用户提问并截断后续消息，供一键重试
+     * @returns {string} 找到的用户消息内容；无则返回空串
+     */
+    function prepareRetryFromMessage(msgIndex: number) {
+        const maxIdx = Math.min(msgIndex, messages.value.length - 1);
+        for (let i = maxIdx; i >= 0; i--) {
+            const m = messages.value[i];
+            if (m?.role === 'user' && !m.isQuickCommand && String(m.content || '').trim()) {
+                const content = String(m.content || '');
+                messages.value.splice(i + 1);
+                touchActive();
+                schedulePersist();
+                return content;
+            }
+        }
+        return '';
+    }
+
     return {
         messages,
         sessions,
@@ -476,6 +533,8 @@ export function createChatSession() {
         buildEconomyContext,
         pruneHistoryIfNeeded,
         prepareRegenerate,
+        editAndPrepareResend,
+        prepareRetryFromMessage,
         userTurnsCount,
         exportAsMarkdown,
         /** 供组件在流式结束边界（完成/出错/停止）显式通知持久化 */

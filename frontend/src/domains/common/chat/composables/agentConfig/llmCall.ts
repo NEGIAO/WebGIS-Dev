@@ -35,6 +35,7 @@ export function createLlmCallMethod(config: any) {
             tools,
             onDelta,
             onReasoning,
+            onMeta,
             signal,
         }: {
             message: string;
@@ -47,6 +48,8 @@ export function createLlmCallMethod(config: any) {
             onDelta?: (accumulated: string) => void;
             /** V3.7.8：思考型模型的思考增量回调（累计文本），供前端实时展示思考过程 */
             onReasoning?: (accumulated: string) => void;
+            /** 首包元数据回调（model / streamMode） */
+            onMeta?: (meta: { model?: string; streamMode?: string }) => void;
             /** 中止信号：透传给流式请求 */
             signal?: AbortSignal;
         }) {
@@ -88,7 +91,7 @@ export function createLlmCallMethod(config: any) {
                 };
                 // V3.7.7 批次 E：传入 onDelta 时走流式通道（SSE 渐进渲染，首字秒回）
                 if (onDelta && shouldUseStream(effectiveMode)) {
-                    return await defaultProxyChatStream(streamPayload, { onDelta, onReasoning, signal });
+                    return await defaultProxyChatStream(streamPayload, { onDelta, onReasoning, onMeta, signal });
                 }
                 const result = await apiAgentChatDefaultProxy(streamPayload);
                 rawData = result?.data || result || {};
@@ -124,7 +127,7 @@ export function createLlmCallMethod(config: any) {
                 };
                 // V3.7.7 批次 F：传入 onDelta 时走流式通道
                 if (onDelta && shouldUseStream(effectiveMode)) {
-                    return await apiAgentChatProxyStream(streamPayload, { onDelta, onReasoning, signal });
+                    return await apiAgentChatProxyStream(streamPayload, { onDelta, onReasoning, onMeta, signal });
                 }
                 const result = await apiAgentChatProxy(streamPayload);
                 rawData = result?.data || result || {};
@@ -169,7 +172,7 @@ export function createLlmCallMethod(config: any) {
 
                 // V3.7.7 批次 F：传入 onDelta 时走流式通道（配额语义与非流式一致）
                 if (onDelta && shouldUseStream(effectiveMode)) {
-                    return await apiAgentChatCompletionsStream(chatPayload, { onDelta, onReasoning, signal });
+                    return await apiAgentChatCompletionsStream(chatPayload, { onDelta, onReasoning, onMeta, signal });
                 }
                 const result = await apiAgentChatCompletions(chatPayload);
                 rawData = result?.data || result || {};

@@ -527,7 +527,9 @@ frontend/src/
 │   │   │   │   ├── ChatMessageList.vue
 │   │   │   │   ├── ChatMessageList.ts  # 对话消息列表实例层（Markdown 渲染、代码复制与自动滚底）
 │   │   │   │   ├── ChatPanelContent.vue
-│   │   │   │   ├── ChatPanelContent.ts  # 对话容器实例层（发送编排/工具两轮调用/打字机/软取消）
+│   │   │   │   ├── ChatPanelContent.ts  # 对话容器实例层（多会话编排/RAF合帧流式/工具多轮调用/编辑重发/重试）
+│   │   │   │   ├── ChatSessionDrawer.vue
+│   │   │   │   ├── ChatSessionDrawer.ts  # 历史会话管理悬浮抽屉实例层（排序/相对时间/行内重命名/Esc关闭）
 │   │   │   │   └── ChatServiceStatus.vue
 │   │   │   │   └── ChatServiceStatus.ts  # 对话服务状态栏实例层（模式徽标、额度展示与面板唤醒）
 │   │   │   ├── composables/

@@ -9,43 +9,68 @@
                 v-model="text"
                 :placeholder="placeholder"
                 rows="1"
+                maxlength="8000"
                 @keydown="onKeydown"
                 @input="autoResize"
             ></textarea>
-            <!-- V3.7.16：底图切片预设快捷命令（本地解析+执行，零 LLM 调用） -->
-            <button
-                class="round-btn quick-btn"
-                :class="{ 'is-open': quickOpen }"
-                :title="t('chat.quickCommandsTitle')"
-                :aria-expanded="quickOpen"
-                :disabled="isLoading"
-                @click="toggleQuick"
-            >
-                <Layers3 :size="16" />
-            </button>
-            <button
-                v-if="isLoading"
-                class="round-btn stop-btn"
-                :title="t('chat.stop')"
-                @click="emit('stop')"
-            >
-                <Square
-                    :size="13"
-                    fill="currentColor"
-                />
-            </button>
-            <button
-                v-else
-                class="round-btn send-btn"
-                :disabled="sendDisabled"
-                :title="t('chat.send')"
-                @click="submit"
-            >
-                <SendHorizontal :size="15" />
-            </button>
+
+            <div class="composer-toolbar">
+                <div class="toolbar-left">
+                    <button
+                        class="tool-btn quick-btn"
+                        type="button"
+                        :class="{ 'is-open': quickOpen }"
+                        :title="t('chat.quickCommandsTitle')"
+                        :aria-expanded="quickOpen"
+                        :disabled="isLoading"
+                        @click="toggleQuick"
+                    >
+                        <Layers3 :size="15" />
+                    </button>
+                    <span
+                        v-if="mapContextLabel"
+                        class="map-ctx-chip"
+                        :title="`${t('chat.mapContextPrefix')}: ${mapContextLabel}`"
+                    >
+                        <Compass :size="12" />
+                        <span class="map-ctx-text">{{ mapContextLabel }}</span>
+                    </span>
+                </div>
+
+                <div class="toolbar-right">
+                    <span
+                        v-if="text.length >= 500"
+                        class="char-counter"
+                        :class="{ 'is-near-limit': text.length >= 7500 }"
+                    >{{ t('chat.charCountLimit', { n: text.length, max: 8000 }) }}</span>
+
+                    <button
+                        v-if="isLoading"
+                        class="round-btn stop-btn"
+                        type="button"
+                        :title="t('chat.stop')"
+                        @click="emit('stop')"
+                    >
+                        <Square
+                            :size="12"
+                            fill="currentColor"
+                        />
+                    </button>
+                    <button
+                        v-else
+                        class="round-btn send-btn"
+                        type="button"
+                        :disabled="sendDisabled"
+                        :title="t('chat.send')"
+                        @click="submit"
+                    >
+                        <SendHorizontal :size="15" />
+                    </button>
+                </div>
+            </div>
         </div>
 
-        <!-- 预设命令面板：分组列出高德/Google 切片配置 -->
+        <!-- 预设命令面板 -->
         <Transition name="quick-pop">
             <div
                 v-if="quickOpen"
@@ -63,6 +88,7 @@
                         <button
                             v-for="cmd in group.commands"
                             :key="cmd.id"
+                            type="button"
                             class="quick-item"
                             :title="cmd.intent"
                             @click="pickQuick(cmd)"
@@ -82,59 +108,61 @@
 
 <style scoped>
 .chat-footer {
+    position: relative;
     flex: 0 0 auto;
-    padding: 8px 14px 6px;
-    border-top: 1px solid #eef2ef;
-    background: white;
-    /* 极轻的向上投影，让输入区与消息区形成层次而不靠重描边 */
-    box-shadow: 0 -3px 10px rgba(0, 0, 0, 0.02);
+    padding: 8px 12px 5px;
+    background: var(--bg-primary);
+    box-shadow: 0 -1px 0 rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
 }
 
-/* 一体化输入壳：textarea + 内嵌发送钮 */
 .input-shell {
     display: flex;
-    align-items: flex-end;
-    gap: 6px;
-    border: 1px solid #dbe7df;
-    border-radius: 16px;
-    background: #fbfdfb;
-    padding: 4px 4px 4px 12px;
-
-    transition: border-color 0.18s, box-shadow 0.18s, background 0.18s;
+    flex-direction: column;
+    gap: 4px;
+    border-radius: 14px;
+    background: var(--bg-secondary);
+    padding: 8px 8px 6px 12px;
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.1),
+        0 2px 8px -4px rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
+    transition: box-shadow 0.18s ease, background-color 0.18s ease;
 }
 
 .input-shell:hover {
-    border-color: #c6dccd;
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.35),
+        0 4px 12px -6px rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
 }
 
 .input-shell:focus-within {
-    border-color: var(--brand-primary);
-    background: #fff;
-    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.1);
+    background: var(--bg-primary);
+    box-shadow:
+        0 0 0 1.5px var(--brand-primary),
+        0 0 0 4px rgba(var(--brand-primary-rgb), 0.1);
 }
 
-/* 生成中：描边转危险色，与停止钮呼应 */
 .input-shell.is-busy {
-    border-color: rgba(var(--danger-rgb), 0.34);
+    box-shadow: 0 0 0 1px rgba(var(--danger-rgb), 0.38);
 }
 
 .input-shell.is-busy:focus-within {
-    box-shadow: 0 0 0 3px rgba(var(--danger-rgb), 0.1);
+    box-shadow:
+        0 0 0 1.5px var(--danger),
+        0 0 0 4px rgba(var(--danger-rgb), 0.1);
 }
 
 textarea {
-    flex: 1;
+    width: 100%;
     border: none;
     outline: none;
     resize: none;
     background: transparent;
     font-family: inherit;
-    font-size: 0.95em;
+    font-size: 13.5px;
     line-height: 1.55;
-    padding: 7px 0;
-    min-height: 26px;
+    padding: 2px 4px 2px 0;
+    min-height: 24px;
     max-height: 132px;
-    box-sizing: border-box;
     color: var(--text-primary);
 }
 
@@ -143,50 +171,123 @@ textarea::-webkit-scrollbar {
 }
 
 textarea::-webkit-scrollbar-thumb {
-    background-color: rgba(0, 0, 0, 0.14);
+    background-color: rgba(var(--shadow-rgb, 20, 45, 25), 0.18);
     border-radius: 3px;
 }
 
 textarea::placeholder {
-    color: var(--text-muted);
+    color: var(--text-secondary);
+    opacity: 0.75;
 }
 
-/* 圆形发送/停止钮 */
-.round-btn {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    border: none;
-    cursor: pointer;
+.composer-toolbar {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.toolbar-left,
+.toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.tool-btn {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    transition: background-color 0.15s, color 0.15s;
+}
 
-    transition: background 0.18s ease, border-color 0.18s ease, border-radius 0.18s ease, box-shadow 0.18s ease, color 0.18s ease, filter 0.18s ease, height 0.18s ease, transform 0.18s ease, width 0.18s ease;
+.tool-btn:hover:not(:disabled),
+.tool-btn.is-open {
+    color: var(--brand-primary-dark);
+    background: rgba(var(--brand-primary-rgb), 0.1);
+}
+
+.tool-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.map-ctx-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 190px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--brand-primary-dark);
+    font-size: 10.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+}
+
+.map-ctx-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.char-counter {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.char-counter.is-near-limit {
+    color: var(--danger-dark);
+    font-weight: 600;
+}
+
+.round-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease, background-color 0.16s ease;
 }
 
 .send-btn {
     background: linear-gradient(135deg, var(--brand-primary), var(--brand-primary-dark));
-    color: #fff;
-    box-shadow: 0 2px 8px rgba(var(--brand-primary-rgb), 0.35);
+    color: var(--text-on-brand);
+    box-shadow: 0 2px 8px rgba(var(--brand-primary-rgb), 0.32);
 }
 
 .send-btn:hover:not(:disabled) {
-    filter: brightness(1.08);
+    filter: brightness(1.06);
     transform: translateY(-1px);
 }
 
 .send-btn:disabled {
-    background: #cbdad0;
-    color: #fff;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.16);
+    color: var(--text-on-brand);
     box-shadow: none;
     cursor: not-allowed;
 }
 
 .stop-btn {
     background: var(--danger);
-    color: #fff;
+    color: var(--text-on-brand);
     box-shadow: 0 2px 8px rgba(var(--danger-rgb), 0.35);
     animation: stopPulse 1.4s ease-in-out infinite;
 }
@@ -200,38 +301,20 @@ textarea::placeholder {
     50% { box-shadow: 0 2px 12px rgba(var(--danger-rgb), 0.55); }
 }
 
-/* V3.7.16：底图切片预设快捷命令 */
-.quick-btn {
-    background: transparent;
-    color: var(--text-muted);
-    border: 1px solid transparent;
-}
-
-.quick-btn:hover:not(:disabled),
-.quick-btn.is-open {
-    color: var(--brand-primary);
-    background: rgba(var(--brand-primary-rgb), 0.08);
-    border-color: rgba(var(--brand-primary-rgb), 0.2);
-}
-
-.quick-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-
 .quick-panel {
     position: absolute;
-    bottom: calc(100% - 4px);
-    left: 14px;
-    right: 14px;
+    bottom: calc(100% - 2px);
+    left: 12px;
+    right: 12px;
     max-height: min(52vh, 420px);
     overflow-y: auto;
     z-index: var(--z-local-menu);
     padding: 12px;
-    border: 1px solid var(--border-light, #e3ece7);
     border-radius: 14px;
-    background: #fff;
-    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.12);
+    background: var(--bg-primary);
+    box-shadow:
+        0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.08),
+        0 -8px 28px -8px rgba(var(--shadow-rgb, 20, 45, 25), 0.24);
 }
 
 .quick-panel-title {
@@ -244,12 +327,12 @@ textarea::placeholder {
 .quick-group + .quick-group {
     margin-top: 10px;
     padding-top: 10px;
-    border-top: 1px solid var(--border-light, #eef2ef);
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
 }
 
 .quick-group-title {
     font-size: 10.5px;
-    color: var(--text-muted);
+    color: var(--text-secondary);
     margin-bottom: 6px;
 }
 
@@ -262,20 +345,21 @@ textarea::placeholder {
 .quick-item {
     padding: 7px 9px;
     min-height: 32px;
-    border: 1px solid var(--border-light, #e3ece7);
+    border: none;
     border-radius: 8px;
-    background: #fbfdfb;
+    background: var(--bg-secondary);
     color: var(--text-primary);
     font-size: 11.5px;
     text-align: left;
     cursor: pointer;
-
-    transition: background 0.16s, border-color 0.16s;
+    box-shadow: 0 0 0 1px rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
+    transition: background-color 0.15s, box-shadow 0.15s, color 0.15s;
 }
 
 .quick-item:hover {
-    background: rgba(var(--brand-primary-rgb), 0.08);
-    border-color: rgba(var(--brand-primary-rgb), 0.35);
+    background: rgba(var(--brand-primary-rgb), 0.09);
+    color: var(--brand-primary-dark);
+    box-shadow: 0 0 0 1px rgba(var(--brand-primary-rgb), 0.3);
 }
 
 .quick-pop-enter-active,
@@ -289,64 +373,40 @@ textarea::placeholder {
     transform: translateY(6px);
 }
 
-.chat-footer {
-    position: relative;
-}
-
-/* 快捷键提示：常驻高度保留（避免出现/消失时输入区跳动），
-   默认淡出，聚焦或悬停时淡入 —— 熟悉后不再长期占用视觉注意力 */
 .footer-hint {
     margin-top: 4px;
     height: 13px;
     line-height: 13px;
     text-align: center;
     font-size: 10.5px;
-    color: var(--text-muted);
+    color: var(--text-secondary);
     user-select: none;
     opacity: 0;
-
     transition: opacity 0.18s ease;
 }
 
 .chat-footer:hover .footer-hint,
 .chat-footer:focus-within .footer-hint {
-    opacity: 1;
+    opacity: 0.85;
 }
 
-/* 移动端：按钮放宽到 38（触控），输入字号 16 规避 iOS 聚焦自动缩放 */
 @media (max-width: 700px) {
-    .chat-footer {
-        padding: 8px 12px 6px;
-    }
-
-    .round-btn {
-        width: 38px;
-        height: 38px;
-    }
-
     textarea {
         font-size: 16px;
     }
 
-    /* 触屏无 hover，提示常显 */
     .footer-hint {
-        opacity: 1;
+        opacity: 0.85;
     }
 
-    .quick-item {
-        min-height: 40px;
-        font-size: 12px;
+    .map-ctx-chip {
+        max-width: 150px;
     }
 }
 
-/* 触屏能力基线：不依赖宽度断点，命中区 ≥40px */
 @media (pointer: coarse) {
-    .round-btn {
-        width: 40px;
-        height: 40px;
-    }
-
-    .quick-btn,
+    .round-btn,
+    .tool-btn,
     .quick-item {
         min-width: 40px;
         min-height: 40px;

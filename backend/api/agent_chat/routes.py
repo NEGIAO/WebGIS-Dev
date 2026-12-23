@@ -63,6 +63,9 @@ from fastapi.responses import StreamingResponse
 from .upstream import (
     _call_upstream_chat,
     _call_upstream_chat_with_key_candidates,
+    _iter_upstream_chat_events,
+    _models_cache_get,
+    _models_cache_put,
     _sse_event,
     _stream_upstream_chat_events,
     _call_upstream_models_with_key_candidates,
@@ -102,6 +105,80 @@ def _get_agent_tokens_per_unit() -> int:
     return get_int("AGENT_TOKENS_PER_UNIT")
 
 
+def _load_chat_config_bundle_sync(
+    username: str,
+    role: str,
+    quota_subject: str,
+) -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """单次线程池切换读取 /chat/config 所需的 runtime / quota / provider。"""
+    runtime = _resolve_effective_agent_runtime_sync(username)
+    quota = get_user_quota_snapshot_sync(username, role, quota_subject)
+    provider = _get_agent_provider_config_sync()
+    return runtime, quota, provider
+
+
+def _load_user_config_bundle_sync(
+    username: str,
+) -> tuple[Dict[str, Any], Optional[Dict[str, Any]], Dict[str, Any]]:
+    """单次线程池切换读取 /user-config 所需的三份数据（保留模块级引用以便单测 monkeypatch）。"""
+    runtime = _resolve_effective_agent_runtime_sync(username)
+    user_cfg = _read_agent_user_config_row_sync(username)
+    provider = _get_agent_provider_config_sync()
+    return runtime, user_cfg, provider
+
+
+def _load_completions_context_sync(
+    username: str,
+    role: str,
+    quota_subject: str,
+) -> tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """单次线程池切换完成配额预检 + runtime 解析（配额耗尽时不查 runtime）。"""
+    quota_snapshot = get_user_quota_snapshot_sync(username, role, quota_subject)
+    if quota_snapshot["remaining"] is not None and quota_snapshot["remaining"] <= 0:
+        return quota_snapshot, None
+    runtime = _resolve_effective_agent_runtime_sync(username)
+    return quota_snapshot, runtime
+
+
+def _consume_agent_quota_sync(
+    username: str,
+    role: str,
+    quota_subject: str,
+    usage: Optional[Dict[str, Any]],
+) -> tuple[int, Dict[str, Any]]:
+    """单次线程池切换完成 tokens_per_unit 读取与按 usage 折算扣费。"""
+    tokens_per_unit = _get_agent_tokens_per_unit()
+    total_tokens = int(usage.get("total_tokens", 0) if isinstance(usage, dict) else 0)
+    agent_cost = max(1, (total_tokens + tokens_per_unit - 1) // tokens_per_unit)
+    quota_after = _consume_api_quota_sync(
+        username, role, quota_subject, cost=agent_cost, action="agent",
+    )
+    return agent_cost, quota_after
+
+
+async def _resolve_location_context(raw_location: Optional[str], request: Request) -> str:
+    location_context = str(raw_location or "").strip()
+    if location_context:
+        return location_context
+    client_ip = _extract_client_ip(request)
+    ip_location = await _try_get_location_from_ip_async(client_ip, request)
+    return ip_location or ""
+
+
+def _build_chat_messages(
+    base_prompt: str,
+    location_context: str,
+    map_context: Any,
+    history_items: List[Dict[str, Any]],
+    user_message: str,
+) -> List[Dict[str, Any]]:
+    system_prompt = _build_agent_system_prompt(base_prompt, location_context, map_context)
+    request_messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    request_messages.extend(history_items)
+    request_messages.append({"role": "user", "content": str(user_message or "").strip()})
+    return request_messages
+
+
 @router.get("/chat/config")
 async def get_agent_chat_config(
     session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
@@ -112,9 +189,9 @@ async def get_agent_chat_config(
     role = normalize_role(session.get("role"), username)
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
 
-    runtime = await asyncio.to_thread(_resolve_effective_agent_runtime_sync, username)
-    quota = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
-    provider = await asyncio.to_thread(_get_agent_provider_config_sync)
+    runtime, quota, provider = await asyncio.to_thread(
+        _load_chat_config_bundle_sync, username, role, quota_subject,
+    )
 
     return {
         "status": "success",
@@ -157,16 +234,16 @@ async def agent_chat_completions(
     role = normalize_role(session.get("role"), username)
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
 
-    # 统一 API 配额预检（只读快照，不消耗；扣费仅在真正成功调用上游之后执行）
-    quota_snapshot = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
-    if quota_snapshot["remaining"] is not None and quota_snapshot["remaining"] <= 0:
+    # 统一 API 配额预检 + runtime 解析（单次线程池切换；扣费仅在成功调用上游后执行）
+    quota_snapshot, runtime = await asyncio.to_thread(
+        _load_completions_context_sync, username, role, quota_subject,
+    )
+    if runtime is None:
         # V3.7.27：额度耗尽用 402（区别于上游限流 429），前端据此提示登录提升额度
         raise HTTPException(
             status_code=STATUS_QUOTA_EXHAUSTED,
             detail=quota_exceeded_detail(quota_snapshot, role),
         )
-
-    runtime = await asyncio.to_thread(_resolve_effective_agent_runtime_sync, username)
 
     override_api_key = str(payload.override_api_key or "").strip()
     override_base_url = str(payload.override_base_url or "").strip()
@@ -207,26 +284,15 @@ async def agent_chat_completions(
         )
 
     history_items = _sanitize_history(payload.history)
-
-    location_context = str(payload.location_context or "").strip()
-
-    if not location_context:
-        client_ip = _extract_client_ip(request)
-        ip_location = await _try_get_location_from_ip_async(client_ip)
-        if ip_location:
-            location_context = ip_location
-
-    # V3.7.16：优先使用前端构建的完整工具提示词；缺省时回退运行时配置。
+    location_context = await _resolve_location_context(payload.location_context, request)
     user_system_prompt = str(payload.system_prompt or "").strip()
-    system_prompt = _build_agent_system_prompt(
+    request_messages = _build_chat_messages(
         user_system_prompt or str(runtime.get("system_prompt") or DEFAULT_AGENT_SYSTEM_PROMPT),
         location_context,
         payload.map_context,
+        history_items,
+        payload.message,
     )
-
-    request_messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
-    request_messages.extend(history_items)
-    request_messages.append({"role": "user", "content": str(payload.message or "").strip()})
 
     request_params = json.dumps(
         {
@@ -272,18 +338,10 @@ async def agent_chat_completions(
                 detail=f"Agent upstream returned empty content. {describe_empty_upstream(upstream_data)}",
             )
 
-        # 按 token 消耗折算 API 配额（tokens_per_unit tokens = 1 额度，单次至少扣 1）。
-        # 策略变更：从固定 cost=1 改为按实际 token 消耗折算，更公平地反映不同长度对话的资源消耗。
-        tokens_per_unit = await asyncio.to_thread(_get_agent_tokens_per_unit)
+        # 按 token 消耗折算 API 配额（单次线程池切换）。
         usage = upstream_data.get("usage") if isinstance(upstream_data, dict) else None
-        total_tokens = int(usage.get("total_tokens", 0) if isinstance(usage, dict) else 0)
-        agent_cost = max(1, (total_tokens + tokens_per_unit - 1) // tokens_per_unit)
-
-        # 扣费在 upstream 成功后执行。此处不拦截 allowed=False：上游已成功、答案已生成，
-        # 正常交付；超限时 _consume_api_quota_sync 封顶到每日限额（used=limit / remaining=0），
-        # 下一次请求由上方配额预检以 402 拦截，不会再出现「余额不足仍可继续请求」。
-        quota_after = await asyncio.to_thread(
-            _consume_api_quota_sync, username, role, quota_subject, cost=agent_cost, action="agent",
+        agent_cost, quota_after = await asyncio.to_thread(
+            _consume_agent_quota_sync, username, role, quota_subject, usage,
         )
 
         data = {
@@ -622,27 +680,15 @@ async def agent_chat_default_proxy_stream(
     )
 
     history_items = _sanitize_history(payload.history)
-
-    location_context = str(payload.location_context or "").strip()
-    if not location_context:
-        client_ip = _extract_client_ip(request)
-        ip_location = await _try_get_location_from_ip_async(client_ip)
-        if ip_location:
-            location_context = ip_location
-
-    # V3.7.11：优先使用前端构建的系统提示词（含 16 工具清单、选型规则与「先 list_layers
-    # 拿 id」约束），缺失时回退默认。此前恒用 DEFAULT_AGENT_SYSTEM_PROMPT（一句话通用角色），
-    # 前端 buildSystemPromptWithTools() 的内容被整段丢弃。
+    location_context = await _resolve_location_context(payload.location_context, request)
     user_system_prompt = str(payload.system_prompt or "").strip()
-    system_prompt = _build_agent_system_prompt(
+    request_messages = _build_chat_messages(
         user_system_prompt or DEFAULT_AGENT_SYSTEM_PROMPT,
         location_context,
         payload.map_context,
+        history_items,
+        payload.message,
     )
-
-    request_messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
-    request_messages.extend(history_items)
-    request_messages.append({"role": "user", "content": str(payload.message or "").strip()})
 
     request_params = json.dumps(
         {
@@ -661,8 +707,10 @@ async def agent_chat_default_proxy_stream(
 
     async def _event_generator():
         upstream_status = 200
+        # 立即输出 SSE 注释心跳刷新响应头，避免上游等待首包期间浏览器一直显示 (pending)
+        yield ": connected\n\n"
         try:
-            async for evt in _stream_upstream_chat_events(
+            async for evt in _iter_upstream_chat_events(
                 request,
                 base_url=base_url,
                 api_keys=[api_key],
@@ -677,14 +725,16 @@ async def agent_chat_default_proxy_stream(
                 tool_choice=payload.tool_choice or "auto",
                 stream_mode=normalize_stream_mode(payload.stream_mode),
             ):
-                try:
-                    if evt.startswith("data:") and evt[5:].strip() not in ("[DONE]", ""):
-                        evt_data = json.loads(evt[5:].strip())
-                        if evt_data.get("type") == "error":
-                            upstream_status = 502
-                except Exception:
-                    pass
-                yield evt
+                evt_type = evt.get("type")
+                if evt_type == "_done":
+                    yield "data: [DONE]\n\n"
+                    continue
+                if evt_type == "error":
+                    upstream_status = 502
+                yield _sse_event(evt)
+        except asyncio.CancelledError:
+            upstream_status = 499
+            raise
         finally:
             elapsed_ms = (time.perf_counter() - started_at) * 1000.0
             await _record_agent_call_safe(
@@ -729,23 +779,13 @@ async def agent_chat_proxy_stream(
     base_url = await _validate_override_base_url_async(base_url, has_override_key=True, enforce_host_allowlist=False)
 
     history_items = _sanitize_history(payload.history)
-
-    location_context = str(payload.location_context or "").strip()
-    if not location_context:
-        client_ip = _extract_client_ip(request)
-        ip_location = await _try_get_location_from_ip_async(client_ip)
-        if ip_location:
-            location_context = ip_location
-
+    location_context = await _resolve_location_context(payload.location_context, request)
     user_system_prompt = str(payload.system_prompt or "").strip()
     if not user_system_prompt:
         user_system_prompt = "You are a helpful AI assistant. Reply in concise Chinese unless the user asks for another language."
-
-    system_prompt = _build_agent_system_prompt(user_system_prompt, location_context, payload.map_context)
-
-    request_messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
-    request_messages.extend(history_items)
-    request_messages.append({"role": "user", "content": str(payload.message or "").strip()})
+    request_messages = _build_chat_messages(
+        user_system_prompt, location_context, payload.map_context, history_items, payload.message,
+    )
 
     request_params = json.dumps(
         {
@@ -763,8 +803,9 @@ async def agent_chat_proxy_stream(
 
     async def _event_generator():
         upstream_status = 200
+        yield ": connected\n\n"
         try:
-            async for evt in _stream_upstream_chat_events(
+            async for evt in _iter_upstream_chat_events(
                 request,
                 base_url=base_url,
                 api_keys=[api_key],
@@ -779,14 +820,16 @@ async def agent_chat_proxy_stream(
                 tool_choice=payload.tool_choice,
                 stream_mode=normalize_stream_mode(payload.stream_mode),
             ):
-                try:
-                    if evt.startswith("data:") and evt[5:].strip() not in ("[DONE]", ""):
-                        evt_data = json.loads(evt[5:].strip())
-                        if evt_data.get("type") == "error":
-                            upstream_status = 502
-                except Exception:
-                    pass
-                yield evt
+                evt_type = evt.get("type")
+                if evt_type == "_done":
+                    yield "data: [DONE]\n\n"
+                    continue
+                if evt_type == "error":
+                    upstream_status = 502
+                yield _sse_event(evt)
+        except asyncio.CancelledError:
+            upstream_status = 499
+            raise
         finally:
             elapsed_ms = (time.perf_counter() - started_at) * 1000.0
             await _record_agent_call_safe(
@@ -818,14 +861,14 @@ async def agent_chat_completions_stream(
     role = normalize_role(session.get("role"), username)
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
 
-    quota_snapshot = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
-    if quota_snapshot["remaining"] is not None and quota_snapshot["remaining"] <= 0:
+    quota_snapshot, runtime = await asyncio.to_thread(
+        _load_completions_context_sync, username, role, quota_subject,
+    )
+    if runtime is None:
         raise HTTPException(
             status_code=STATUS_QUOTA_EXHAUSTED,
             detail=quota_exceeded_detail(quota_snapshot, role),
         )
-
-    runtime = await asyncio.to_thread(_resolve_effective_agent_runtime_sync, username)
 
     override_api_key = str(payload.override_api_key or "").strip()
     override_base_url = str(payload.override_base_url or "").strip()
@@ -864,25 +907,15 @@ async def agent_chat_completions_stream(
         )
 
     history_items = _sanitize_history(payload.history)
-
-    location_context = str(payload.location_context or "").strip()
-    if not location_context:
-        client_ip = _extract_client_ip(request)
-        ip_location = await _try_get_location_from_ip_async(client_ip)
-        if ip_location:
-            location_context = ip_location
-
-    # V3.7.16：优先使用前端构建的完整工具提示词；缺省时回退运行时配置。
+    location_context = await _resolve_location_context(payload.location_context, request)
     user_system_prompt = str(payload.system_prompt or "").strip()
-    system_prompt = _build_agent_system_prompt(
+    request_messages = _build_chat_messages(
         user_system_prompt or str(runtime.get("system_prompt") or DEFAULT_AGENT_SYSTEM_PROMPT),
         location_context,
         payload.map_context,
+        history_items,
+        payload.message,
     )
-
-    request_messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
-    request_messages.extend(history_items)
-    request_messages.append({"role": "user", "content": str(payload.message or "").strip()})
 
     request_params = json.dumps(
         {
@@ -903,8 +936,9 @@ async def agent_chat_completions_stream(
 
     async def _event_generator():
         upstream_status = 200
+        yield ": connected\n\n"
         try:
-            async for evt in _stream_upstream_chat_events(
+            async for evt in _iter_upstream_chat_events(
                 request,
                 base_url=base_url,
                 api_keys=api_key_candidates,
@@ -919,43 +953,34 @@ async def agent_chat_completions_stream(
                 tool_choice=payload.tool_choice,
                 stream_mode=normalize_stream_mode(payload.stream_mode),
             ):
-                try:
-                    if evt.startswith("data:"):
-                        evt_text = evt[5:].strip()
-                        if evt_text == "[DONE]":
-                            yield evt
-                            continue
-                        evt_data = json.loads(evt_text)
-                        if evt_data.get("type") == "final":
-                            # 配额：按流式累计 usage 折算（缺失按最低 1 额度），语义与非流式一致。
-                            # V3.7.25 T16 修复：上游 final 事件的 usage 此前只放在 rawData.usage 内、
-                            # 顶层无该键，而这里读的是顶层 → 恒 {} → total_tokens=0 → 恒扣最低 1 额度，
-                            # 与本函数注释「按流式累计 usage 折算」不符。现上游已补发顶层 usage，
-                            # 这里同时兜底 rawData.usage（旧形状 / 其他产出方仍可正确计费）。
-                            usage = evt_data.get("usage")
-                            if not isinstance(usage, dict) or not usage:
-                                raw_data = evt_data.get("rawData")
-                                usage = raw_data.get("usage") if isinstance(raw_data, dict) else None
-                            if not isinstance(usage, dict):
-                                usage = {}
-                            total_tokens = int(usage.get("total_tokens") or 0)
-                            tokens_per_unit = await asyncio.to_thread(_get_agent_tokens_per_unit)
-                            agent_cost = max(1, (total_tokens + tokens_per_unit - 1) // tokens_per_unit)
-                            quota_after = await asyncio.to_thread(
-                                _consume_api_quota_sync, username, role, quota_subject, cost=agent_cost, action="agent",
-                            )
-                            evt_data["quota"] = quota_after
-                            evt_data["cost"] = agent_cost
-                            evt_data["usage"] = usage
-                            evt_data["model_source"] = str(runtime.get("model_source") or "unknown")
-                            evt_data["api_key_source"] = str(runtime.get("api_key_source") or "unknown")
-                            yield _sse_event(evt_data)
-                            continue
-                        if evt_data.get("type") == "error":
-                            upstream_status = 502
-                except Exception:
-                    pass
-                yield evt
+                evt_type = evt.get("type")
+                if evt_type == "_done":
+                    yield "data: [DONE]\n\n"
+                    continue
+                if evt_type == "final":
+                    usage = evt.get("usage")
+                    if not isinstance(usage, dict) or not usage:
+                        raw_data = evt.get("rawData")
+                        usage = raw_data.get("usage") if isinstance(raw_data, dict) else None
+                    if not isinstance(usage, dict):
+                        usage = {}
+                    agent_cost, quota_after = await asyncio.to_thread(
+                        _consume_agent_quota_sync, username, role, quota_subject, usage,
+                    )
+                    evt_out = dict(evt)
+                    evt_out["quota"] = quota_after
+                    evt_out["cost"] = agent_cost
+                    evt_out["usage"] = usage
+                    evt_out["model_source"] = str(runtime.get("model_source") or "unknown")
+                    evt_out["api_key_source"] = str(runtime.get("api_key_source") or "unknown")
+                    yield _sse_event(evt_out)
+                    continue
+                if evt_type == "error":
+                    upstream_status = 502
+                yield _sse_event(evt)
+        except asyncio.CancelledError:
+            upstream_status = 499
+            raise
         finally:
             elapsed_ms = (time.perf_counter() - started_at) * 1000.0
             await _record_agent_call_safe(
@@ -982,9 +1007,7 @@ async def get_agent_user_config(
     username = str(session.get("username") or "")
     role = normalize_role(session.get("role"), username)
 
-    runtime = await asyncio.to_thread(_resolve_effective_agent_runtime_sync, username)
-    user_cfg = await asyncio.to_thread(_read_agent_user_config_row_sync, username)
-    provider = await asyncio.to_thread(_get_agent_provider_config_sync)
+    runtime, user_cfg, provider = await asyncio.to_thread(_load_user_config_bundle_sync, username)
 
     return {
         "status": "success",
@@ -1074,6 +1097,7 @@ async def get_available_models(
     override_base_url: Optional[str] = Query(default=None, max_length=500),
     override_api_key: Optional[str] = Query(default=None, max_length=200),
     use_default_ai: bool = False,
+    refresh: bool = Query(default=False),
 ) -> Dict[str, Any]:
     """请求上游模型端点并返回"当前账号真实可用"的模型列表。"""
     username = str(session.get("username") or "")
@@ -1125,30 +1149,36 @@ async def get_available_models(
     upstream_models = []
     upstream_endpoint = ""
     upstream_error = None
-    try:
-        upstream_models, upstream_endpoint = await _call_upstream_models_with_key_candidates(
-            request,
-            base_url=base_url,
-            api_keys=api_key_candidates,
-            timeout_seconds=int(runtime.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS),
-        )
-    except Exception as e:
-        upstream_error = str(e)
-        logger.warning(f"Failed to fetch models from upstream: {e}, will try fallback cache")
+    cached_hit = None if refresh else _models_cache_get(base_url, api_key)
+    if cached_hit is not None:
+        upstream_models, upstream_endpoint = cached_hit
+    else:
+        try:
+            upstream_models, upstream_endpoint = await _call_upstream_models_with_key_candidates(
+                request,
+                base_url=base_url,
+                api_keys=api_key_candidates,
+                timeout_seconds=int(runtime.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS),
+            )
+            if upstream_models:
+                _models_cache_put(base_url, api_key, upstream_models, upstream_endpoint)
+        except Exception as e:
+            upstream_error = str(e)
+            logger.warning(f"Failed to fetch models from upstream: {e}, will try fallback cache")
 
     if upstream_models and not upstream_error:
         compatible_upstream_models = [
             item for item in upstream_models if bool(item.get("chat_compatible", True))
         ]
-        # 仅缓存平台自身上游的返回：override 走的是调用方自选服务商，其模型列表写进全局
-        # system_config 会污染其他用户的 fallback 列表与 /chat/config 展示。
-        if not (override_base_url_clean or override_api_key_clean):
+        # 仅缓存平台自身上游的返回且非内存缓存命中时异步落盘（避免 default AI / override 污染全局回退列表）
+        if cached_hit is None and not use_default_ai and not (override_base_url_clean or override_api_key_clean):
             asyncio.create_task(_cache_models_async(compatible_upstream_models))
     elif upstream_error:
         fallback_reason = f"上游服务暂时不可用（{upstream_error}），使用缓存模型列表"
-        cached_model_list = _normalize_available_models(
-            _get_system_config_values_sync([CONFIG_KEY_AVAILABLE_MODELS]).get(CONFIG_KEY_AVAILABLE_MODELS, "")
+        cached_raw = await asyncio.to_thread(
+            lambda: _get_system_config_values_sync([CONFIG_KEY_AVAILABLE_MODELS]).get(CONFIG_KEY_AVAILABLE_MODELS, "")
         )
+        cached_model_list = _normalize_available_models(cached_raw)
         if cached_model_list:
             upstream_models = [{"id": mid, "name": mid} for mid in cached_model_list]
             logger.info(f"Using cached {len(upstream_models)} models as fallback")
@@ -1228,6 +1258,44 @@ async def _cache_models_async(models: List[Dict[str, Any]]) -> None:
         logger.debug(f"Background model caching failed: {e}")
 
 
+def _save_user_model_preference_sync(username: str, preferred_model: str) -> None:
+    """在工作线程中校验并保存用户模型偏好，避免阻塞事件循环。"""
+    if preferred_model:
+        cached_raw = _get_system_config_values_sync([CONFIG_KEY_AVAILABLE_MODELS]).get(CONFIG_KEY_AVAILABLE_MODELS, "")
+        allowed = _normalize_available_models(cached_raw)
+        if allowed and preferred_model not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"不支持的模型: {preferred_model}",
+            )
+
+    with _db_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_preferences (
+                username TEXT PRIMARY KEY,
+                default_basemap TEXT,
+                language TEXT,
+                unit_system TEXT,
+                preferred_agent_model TEXT,
+                updated_at TEXT
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            INSERT INTO user_preferences (username, preferred_agent_model, updated_at)
+            VALUES (?, ?, datetime('now'))
+            ON CONFLICT(username)
+            DO UPDATE SET preferred_agent_model = excluded.preferred_agent_model, updated_at = datetime('now')
+            """,
+            (username, preferred_model),
+        )
+        conn.commit()
+        logger.info(f"User {username} preferred model updated to {preferred_model or '(cleared)'}")
+
+
 @router.patch("/user/preference")
 async def update_user_model_preference(
     payload: Dict[str, Any],
@@ -1237,43 +1305,10 @@ async def update_user_model_preference(
     username = str(session.get("username") or "")
     preferred_model = _normalize_model(str(payload.get("preferred_model") or ""))
 
-    # 校验 preferred_model 是否在可用模型列表中（防止任意值注入）
-    if preferred_model:
-        from api.agent_chat.db import _get_system_config_values_sync, CONFIG_KEY_AVAILABLE_MODELS
-        cached_raw = _get_system_config_values_sync([CONFIG_KEY_AVAILABLE_MODELS]).get(CONFIG_KEY_AVAILABLE_MODELS, "")
-        allowed = _normalize_available_models(cached_raw)
-        if allowed and preferred_model not in allowed:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"不支持的模型: {preferred_model}",
-            )
-
     try:
-        with _db_connection() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS user_preferences (
-                    username TEXT PRIMARY KEY,
-                    default_basemap TEXT,
-                    language TEXT,
-                    unit_system TEXT,
-                    preferred_agent_model TEXT,
-                    updated_at TEXT
-                )
-                """
-            )
-
-            conn.execute(
-                """
-                INSERT INTO user_preferences (username, preferred_agent_model, updated_at)
-                VALUES (?, ?, datetime('now'))
-                ON CONFLICT(username)
-                DO UPDATE SET preferred_agent_model = excluded.preferred_agent_model, updated_at = datetime('now')
-                """,
-                (username, preferred_model),
-            )
-            conn.commit()
-            logger.info(f"User {username} preferred model updated to {preferred_model or '(cleared)'}")
+        await asyncio.to_thread(_save_user_model_preference_sync, username, preferred_model)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to update user model preference: {e}")
         raise HTTPException(

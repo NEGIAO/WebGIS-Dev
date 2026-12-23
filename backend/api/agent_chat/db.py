@@ -5,6 +5,8 @@ Agent Chat 数据库 schema、config CRUD、API key 解析、运行时解析。
 import json
 import logging
 import sqlite3
+import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
@@ -104,6 +106,17 @@ def _ensure_api_keys_table_sync(conn: sqlite3.Connection) -> None:
 
 _ensure_agent_chat_tables_ready_gen = -1
 
+# 短 TTL 代际感知 system_config 缓存：消除每次对话/配置读取重复查询 SQLite。
+_SYSTEM_CONFIG_CACHE_TTL_SECONDS = 15.0
+_SYSTEM_CONFIG_CACHE_LOCK = threading.Lock()
+_SYSTEM_CONFIG_CACHE: Dict[Tuple[int, Tuple[str, ...]], Tuple[float, Dict[str, str]]] = {}
+
+
+def _invalidate_agent_config_cache() -> None:
+    """清空 Agent system_config 进程内缓存（配置写入或库重建后调用）。"""
+    with _SYSTEM_CONFIG_CACHE_LOCK:
+        _SYSTEM_CONFIG_CACHE.clear()
+
 
 def _ensure_agent_chat_tables_sync() -> None:
     """确保 Agent 对话域各表存在（V3.7.7 批次 A：代际守卫，库重建后自动重跑 DDL）"""
@@ -172,24 +185,6 @@ def _read_agent_user_config_row_sync(username: str) -> Optional[Dict[str, Any]]:
     _ensure_agent_chat_tables_sync()
     try:
         with _db_connection() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS agent_user_config (
-                    username TEXT PRIMARY KEY,
-                    api_key TEXT,
-                    base_url TEXT,
-                    model TEXT,
-                    system_prompt TEXT,
-                    timeout_seconds INTEGER,
-                    max_tokens INTEGER,
-                    temperature REAL,
-                    top_p REAL,
-                    extra_body TEXT,
-                    updated_at TEXT NOT NULL,
-                    updated_by TEXT
-                )
-                """
-            )
             row = conn.execute(
                 """
                 SELECT username, api_key, base_url, model, system_prompt,
@@ -271,22 +266,6 @@ def _upsert_agent_user_config_sync(username: str, updates: Dict[str, Any], updat
         with _db_connection() as conn:
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS agent_user_config (
-                    username TEXT PRIMARY KEY,
-                    api_key TEXT,
-                    base_url TEXT,
-                    model TEXT,
-                    system_prompt TEXT,
-                    timeout_seconds INTEGER,
-                    max_tokens INTEGER,
-                    temperature REAL,
-                    updated_at TEXT NOT NULL,
-                    updated_by TEXT
-                )
-                """
-            )
-            conn.execute(
-                """
                 INSERT INTO agent_user_config (
                     username, api_key, base_url, model, system_prompt,
                     timeout_seconds, max_tokens, temperature, top_p, extra_body, updated_at, updated_by
@@ -326,22 +305,21 @@ def _upsert_agent_user_config_sync(username: str, updates: Dict[str, Any], updat
         logger.error(f"Failed to upsert user agent config: {e}")
         raise
 
-    row = _read_agent_user_config_row_sync(normalized_username) or {}
     return {
         "username": normalized_username,
-        "has_personal_key": bool(str(row.get("api_key") or "").strip()),
+        "has_personal_key": bool(str(merged.get("api_key") or "").strip()),
         "provider_overrides": {
-            "base_url": str(row.get("base_url") or "").strip(),
-            "model": str(row.get("model") or "").strip(),
-            "system_prompt": str(row.get("system_prompt") or "").strip(),
-            "timeout_seconds": row.get("timeout_seconds"),
-            "max_tokens": row.get("max_tokens"),
-            "temperature": row.get("temperature"),
-            "top_p": row.get("top_p"),
-            "extra_body": _safe_parse_extra_body(row.get("extra_body")),
+            "base_url": str(merged.get("base_url") or "").strip(),
+            "model": str(merged.get("model") or "").strip(),
+            "system_prompt": str(merged.get("system_prompt") or "").strip(),
+            "timeout_seconds": merged.get("timeout_seconds"),
+            "max_tokens": merged.get("max_tokens"),
+            "temperature": merged.get("temperature"),
+            "top_p": merged.get("top_p"),
+            "extra_body": _safe_parse_extra_body(merged.get("extra_body")),
         },
-        "updated_at": str(row.get("updated_at") or ""),
-        "updated_by": str(row.get("updated_by") or ""),
+        "updated_at": str(merged.get("updated_at") or ""),
+        "updated_by": str(merged.get("updated_by") or ""),
     }
 
 
@@ -350,13 +328,24 @@ def _get_system_config_values_sync(keys: List[str]) -> Dict[str, str]:
     if not keys:
         return {}
 
-    placeholders = ", ".join(["?"] * len(keys))
+    unique_keys = tuple(sorted({str(k).strip() for k in keys if str(k).strip()}))
+    if not unique_keys:
+        return {}
+
+    gen = auth_db_generation()
+    cache_key = (gen, unique_keys)
+    now = time.monotonic()
+    with _SYSTEM_CONFIG_CACHE_LOCK:
+        cached = _SYSTEM_CONFIG_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) <= _SYSTEM_CONFIG_CACHE_TTL_SECONDS:
+            return dict(cached[1])
+
+    placeholders = ", ".join(["?"] * len(unique_keys))
     sql = f"SELECT key, value FROM system_config WHERE key IN ({placeholders})"
 
     try:
         with _db_connection() as conn:
-            _ensure_system_config_table_sync(conn)
-            rows = conn.execute(sql, tuple(keys)).fetchall()
+            rows = conn.execute(sql, unique_keys).fetchall()
 
         result: Dict[str, str] = {}
         for row in rows:
@@ -365,6 +354,10 @@ def _get_system_config_values_sync(keys: List[str]) -> Dict[str, str]:
             value = str(item.get("value") or "")
             if key:
                 result[key] = value
+        with _SYSTEM_CONFIG_CACHE_LOCK:
+            if len(_SYSTEM_CONFIG_CACHE) > 64:
+                _SYSTEM_CONFIG_CACHE.clear()
+            _SYSTEM_CONFIG_CACHE[cache_key] = (now, dict(result))
         return result
     except Exception as e:
         logger.error(f"Failed to get system config values: {e}")
@@ -529,6 +522,7 @@ def _set_agent_provider_config_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
                     rows_to_upsert,
                 )
                 conn.commit()
+                _invalidate_agent_config_cache()
                 logger.info(f"Agent config updated with {len(rows_to_upsert)} rows")
         except Exception as e:
             logger.error(f"Failed to set agent provider config: {e}")
@@ -701,6 +695,7 @@ def _cache_available_models_sync(models: List[Dict[str, Any]]) -> None:
                 (CONFIG_KEY_AVAILABLE_MODELS, cache_value),
             )
             conn.commit()
+            _invalidate_agent_config_cache()
             logger.debug(f"Cached {len(model_ids)} models to system_config")
     except Exception as e:
         logger.warning(f"Failed to cache available models: {e}")
@@ -788,6 +783,7 @@ def _set_default_ai_config_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
                     rows_to_upsert,
                 )
                 conn.commit()
+                _invalidate_agent_config_cache()
                 logger.info(f"Default AI config updated with {len(rows_to_upsert)} rows")
         except Exception as e:
             logger.error(f"Failed to set default AI config: {e}")

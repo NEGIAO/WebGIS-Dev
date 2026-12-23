@@ -136,8 +136,8 @@ class AgentMapContextV1(_StrictMapContextModel):
 
 
 class AgentChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=2000)
-    history: List[AgentChatHistoryItem] = Field(default_factory=list, max_length=20)
+    message: str = Field(..., min_length=1, max_length=8000)
+    history: List[AgentChatHistoryItem] = Field(default_factory=list, max_length=30)
     location_context: Optional[str] = Field(default=None, max_length=1000)
     map_context: Optional[AgentMapContextV1] = Field(default=None, description="Validated AgentMapContextV1 snapshot")
     override_base_url: Optional[str] = Field(default=None, max_length=240)
@@ -161,8 +161,8 @@ class AgentChatRequest(BaseModel):
 
 class AgentChatProxyRequest(BaseModel):
     """用户个人 API Key 聊天请求（使用自备 Key，不消耗平台配额）。"""
-    message: str = Field(..., min_length=1, max_length=2000)
-    history: List[AgentChatHistoryItem] = Field(default_factory=list, max_length=20)
+    message: str = Field(..., min_length=1, max_length=8000)
+    history: List[AgentChatHistoryItem] = Field(default_factory=list, max_length=30)
     location_context: Optional[str] = Field(default=None, max_length=1000)
     map_context: Optional[AgentMapContextV1] = Field(default=None, description="Validated AgentMapContextV1 snapshot")
     api_key: str = Field(..., min_length=1, max_length=5000)

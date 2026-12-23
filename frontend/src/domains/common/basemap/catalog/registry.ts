@@ -7,7 +7,7 @@
  * 结果按 layers 登记版本缓存（V3.7.16）：搜索每键触发 getBasemapTree/searchBasemapCatalog，
  * 不再每次重建 148 条条目。
  */
-import { ALL_BASEMAP_PRESETS } from '../basemapPresets';
+import { ALL_BASEMAP_PRESETS } from '../definitions/basemapPresets';
 import { RECOMMENDED_PRESET_IDS } from '../definitions/category-recommended';
 import { getLayerDefinitionById, getLayerRegistryVersion } from './layers';
 import {

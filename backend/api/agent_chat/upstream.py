@@ -2,8 +2,14 @@
 上游 LLM API 调用、消息处理、模型获取、调用记录。
 """
 
+import asyncio
+import hashlib
+import inspect
+import ipaddress
 import json
 import logging
+import time as _time
+from contextlib import asynccontextmanager
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 import httpx
@@ -87,6 +93,95 @@ def _sanitize_extra_body(extra_body: Optional[Dict[str, Any]]) -> Dict[str, Any]
     return sanitized
 
 
+# ─── 上游连接池 / 端点探测缓存 / 模型列表缓存 ───
+_CHAT_ENDPOINT_CACHE: Dict[str, Tuple[float, str]] = {}
+_CHAT_ENDPOINT_CACHE_TTL_SECONDS = 600.0
+_CHAT_ENDPOINT_CACHE_MAX_SIZE = 256
+
+_MODELS_CACHE: Dict[Tuple[str, str], Tuple[float, List[Dict[str, Any]], str]] = {}
+_MODELS_CACHE_TTL_SECONDS = 180.0
+_MODELS_CACHE_MAX_SIZE = 64
+
+
+@asynccontextmanager
+async def _http_client_ctx(
+    request: Optional[Request],
+    timeout: Optional[httpx.Timeout] = None,
+) -> AsyncGenerator[httpx.AsyncClient, None]:
+    """复用 app.state.http_client；不可用时回退创建禁用重定向的临时客户端。
+
+    仅当 shared 是真实的 httpx.AsyncClient 时才复用，确保单测传入 mock request
+    并 monkeypatch upstream.httpx.AsyncClient 时仍命中补丁实现。
+    """
+    shared = getattr(getattr(getattr(request, "app", None), "state", None), "http_client", None)
+    if isinstance(shared, httpx.AsyncClient):
+        yield shared
+        return
+    kwargs: Dict[str, Any] = {"follow_redirects": False}
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    async with httpx.AsyncClient(**kwargs) as client:
+        yield client
+
+
+def _ordered_chat_endpoints(normalized_base: str) -> List[str]:
+    """按端点缓存重排 /chat/completions 候选，避免每次请求重复探测 404。"""
+    default_endpoints = [f"{normalized_base}/chat/completions"]
+    if not normalized_base.endswith("/v1"):
+        default_endpoints.append(f"{normalized_base}/v1/chat/completions")
+
+    entry = _CHAT_ENDPOINT_CACHE.get(normalized_base)
+    if entry is not None:
+        ts, cached_ep = entry
+        if (_time.monotonic() - ts) <= _CHAT_ENDPOINT_CACHE_TTL_SECONDS and cached_ep in default_endpoints:
+            return [cached_ep] + [ep for ep in default_endpoints if ep != cached_ep]
+        _CHAT_ENDPOINT_CACHE.pop(normalized_base, None)
+    return default_endpoints
+
+
+def _chat_endpoint_cache_put(normalized_base: str, endpoint: str) -> None:
+    if not normalized_base or not endpoint:
+        return
+    if len(_CHAT_ENDPOINT_CACHE) >= _CHAT_ENDPOINT_CACHE_MAX_SIZE and normalized_base not in _CHAT_ENDPOINT_CACHE:
+        oldest = sorted(_CHAT_ENDPOINT_CACHE.items(), key=lambda kv: kv[1][0])
+        for stale_key, _ in oldest[: max(1, len(oldest) // 2)]:
+            _CHAT_ENDPOINT_CACHE.pop(stale_key, None)
+    _CHAT_ENDPOINT_CACHE[normalized_base] = (_time.monotonic(), endpoint)
+
+
+def _chat_endpoint_cache_evict(normalized_base: str, endpoint: str) -> None:
+    entry = _CHAT_ENDPOINT_CACHE.get(normalized_base)
+    if entry is not None and entry[1] == endpoint:
+        _CHAT_ENDPOINT_CACHE.pop(normalized_base, None)
+
+
+def _models_cache_key(base_url: str, api_key: str) -> Tuple[str, str]:
+    normalized_base = str(base_url or "").strip().rstrip("/")
+    key_digest = hashlib.sha256(str(api_key or "").encode("utf-8")).hexdigest()[:12]
+    return (normalized_base, key_digest)
+
+
+def _models_cache_get(base_url: str, api_key: str) -> Optional[Tuple[List[Dict[str, Any]], str]]:
+    cache_key = _models_cache_key(base_url, api_key)
+    entry = _MODELS_CACHE.get(cache_key)
+    if entry is None:
+        return None
+    ts, models, endpoint = entry
+    if (_time.monotonic() - ts) > _MODELS_CACHE_TTL_SECONDS:
+        _MODELS_CACHE.pop(cache_key, None)
+        return None
+    return [dict(m) for m in models], endpoint
+
+
+def _models_cache_put(base_url: str, api_key: str, models: List[Dict[str, Any]], endpoint: str) -> None:
+    cache_key = _models_cache_key(base_url, api_key)
+    if len(_MODELS_CACHE) >= _MODELS_CACHE_MAX_SIZE and cache_key not in _MODELS_CACHE:
+        oldest = sorted(_MODELS_CACHE.items(), key=lambda kv: kv[1][0])
+        for stale_key, _ in oldest[: max(1, len(oldest) // 2)]:
+            _MODELS_CACHE.pop(stale_key, None)
+    _MODELS_CACHE[cache_key] = (_time.monotonic(), [dict(m) for m in models], endpoint)
+
+
 def _sanitize_history(history: List[AgentChatHistoryItem]) -> List[Dict[str, Any]]:
     """
     清洗聊天历史。
@@ -113,7 +208,7 @@ def _sanitize_history(history: List[AgentChatHistoryItem]) -> List[Dict[str, Any
                 entry["tool_call_id"] = tc_id
         items.append(entry)
 
-    return items[-20:]
+    return items[-30:]
 
 
 def _extract_client_ip(request: Request) -> str:
@@ -142,35 +237,37 @@ def _resolve_amap_key() -> str:
     )
 
 
-async def _try_get_location_from_ip_async(ip: str) -> Optional[str]:
-    """尝试通过 IP 获取用户地理位置信息。（V3.7.7 批次 E：TTL 缓存，避免每条消息重复外呼高德）"""
-    import time as _time
-
-    if not ip or ip == "127.0.0.1" or ip == "::1":
+async def _try_get_location_from_ip_async(ip: str, request: Optional[Request] = None) -> Optional[str]:
+    """尝试通过 IP 获取用户地理位置信息。（TTL 缓存 + 私网跳过 + 复用连接池 + 热路径短超时）"""
+    clean_ip = str(ip or "").strip()
+    if not clean_ip:
+        return None
+    try:
+        parsed_ip = ipaddress.ip_address(clean_ip)
+        if parsed_ip.is_private or parsed_ip.is_loopback or parsed_ip.is_link_local or parsed_ip.is_reserved:
+            return None
+    except ValueError:
         return None
 
-    cached = _ip_location_cache_get(ip, _time.monotonic())
+    cached = _ip_location_cache_get(clean_ip, _time.monotonic())
     if cached is not None:
         return cached[1]
 
     amap_key = _resolve_amap_key()
     if not amap_key:
-        _ip_location_cache_put(ip, None, _time.monotonic())
+        _ip_location_cache_put(clean_ip, None, _time.monotonic())
         return None
 
     try:
-        timeout = httpx.Timeout(
-            connect=float(get_int("IP_GEO_TIMEOUT_CONNECT_SECONDS", 3, minimum=1, maximum=120)),
-            read=float(get_int("IP_GEO_TIMEOUT_READ_SECONDS", 5, minimum=1, maximum=300)),
-            write=float(get_int("IP_GEO_TIMEOUT_WRITE_SECONDS", 5, minimum=1, maximum=300)),
-            pool=float(get_int("IP_GEO_TIMEOUT_POOL_SECONDS", 3, minimum=1, maximum=120)),
-        )
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        # 对话热路径收紧超时，避免高德抖动显著拖慢 LLM 首字延迟
+        timeout = httpx.Timeout(connect=1.5, read=2.0, write=2.0, pool=1.5)
+        async with _http_client_ctx(request, timeout) as client:
             # 用 params 而非 f-string 拼 URL：ip 源自客户端可控的 X-Forwarded-For，
             # 直接拼接时形如 "1.1.1.1#" 会截断 key、"1.1.1.1&k=v" 会注入额外查询参数。
             response = await client.get(
                 get_str("IP_GEO_AMAP_ENDPOINT"),
-                params={"ip": ip, "key": amap_key},
+                params={"ip": clean_ip, "key": amap_key},
+                timeout=timeout,
             )
             data = response.json()
 
@@ -182,12 +279,12 @@ async def _try_get_location_from_ip_async(ip: str) -> Optional[str]:
 
                 if province:
                     result_text = f"来源=IP定位，省={province}，市={city}，国家={country}，编码={adcode}。"
-                    _ip_location_cache_put(ip, result_text, _time.monotonic())
+                    _ip_location_cache_put(clean_ip, result_text, _time.monotonic())
                     return result_text
     except Exception as e:
-        logger.debug(f"Failed to geolocate IP {ip}: {e}")
+        logger.debug(f"Failed to geolocate IP {clean_ip}: {e}")
 
-    _ip_location_cache_put(ip, None, _time.monotonic())
+    _ip_location_cache_put(clean_ip, None, _time.monotonic())
     return None
 
 
@@ -645,9 +742,7 @@ async def _call_upstream_chat(
     # https://api.deepseek.com），此时 {base}/chat/completions 必然 404。历史上这里只拼
     # 单一端点、并把 404 直接包装成 502 抛给前端，用户只能看到「HTTP 404」而不知道该改哪里。
     normalized_base = str(base_url or "").strip().rstrip("/")
-    endpoints = [f"{normalized_base}/chat/completions"]
-    if not normalized_base.endswith("/v1"):
-        endpoints.append(f"{normalized_base}/v1/chat/completions")
+    endpoints = _ordered_chat_endpoints(normalized_base)
 
     payload: Dict[str, Any] = {
         "model": model,
@@ -692,44 +787,34 @@ async def _call_upstream_chat(
         "Authorization": f"Bearer {api_key}",
     }
 
-    client = getattr(request.app.state, "http_client", None)
-    should_close = False
-    if client is None:
-        # 安全：禁用自动重定向，防止 SSRF-via-redirect（上游被重定向到内网 IP）
-        client = httpx.AsyncClient(follow_redirects=False)
-        should_close = True
-
     try:
         response = None
-        for endpoint in endpoints:
-            response = await client.post(
-                endpoint,
-                json=payload,
-                headers=headers,
-                timeout=max(5, min(180, int(timeout_seconds))),
-            )
-            # 404/405 说明「路径猜错」，换下一个候选重试；其余状态交给下方统一分支。
-            # 仅当还有候选时才重试，末位候选的 404 会原样落到错误分支并附带排查提示。
-            if response.status_code not in (404, 405):
+        async with _http_client_ctx(request) as client:
+            for endpoint in endpoints:
+                response = await client.post(
+                    endpoint,
+                    json=payload,
+                    headers=headers,
+                    timeout=max(5, min(180, int(timeout_seconds))),
+                )
+                # 404/405 说明「路径猜错」，淘汰缓存并换下一个候选重试；其余状态交给下方统一分支。
+                if response.status_code not in (404, 405):
+                    if 200 <= response.status_code < 300:
+                        _chat_endpoint_cache_put(normalized_base, endpoint)
+                    break
+                _chat_endpoint_cache_evict(normalized_base, endpoint)
+                if "model" in _extract_error_message(_safe_json(response)).lower():
+                    break
+                if endpoint != endpoints[-1]:
+                    logger.info("Agent chat endpoint not found (HTTP %s), trying fallback", response.status_code)
+                    continue
                 break
-            # 上游原文已明确指向 model 不存在时，换路径不可能救回来；而且若继续试下一个
-            # 候选，末位候选的错误体（常是 FastAPI 的 {"detail":"Not Found"}）会覆盖掉
-            # 这句真正有用的原因。此处提前收口。
-            if "model" in _extract_error_message(_safe_json(response)).lower():
-                break
-            if endpoint != endpoints[-1]:
-                logger.info("Agent chat endpoint not found (HTTP %s), trying fallback", response.status_code)
-                continue
-            break
     except httpx.TimeoutException as exc:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="Agent service timeout. Please try again later.",
         ) from exc
     except httpx.RequestError as exc:
-        # 网络层失败（DNS / TLS / 连接拒绝 / 代理）统一走这里。历史上只回一句
-        # "request failed."，管理员无法区分是配置错还是网络不通，故带上异常类型与
-        # 首行原因。API Key 只存在于 header，异常文本里不会出现，可安全回显。
         reason = str(exc).strip().splitlines()[0][:200] if str(exc).strip() else ""
         detail = "Agent service request failed."
         if reason:
@@ -739,9 +824,6 @@ async def _call_upstream_chat(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=detail,
         ) from exc
-    finally:
-        if should_close:
-            await client.aclose()
 
     if response.status_code == 401 or response.status_code == 403:
         detail = "Agent service key is invalid or expired. Please contact admin."
@@ -1027,79 +1109,71 @@ async def _call_upstream_models(
         "Authorization": f"Bearer {api_key}",
     }
 
-    client = getattr(request.app.state, "http_client", None)
-    should_close = False
-    if client is None:
-        # 安全：禁用自动重定向，防止 SSRF-via-redirect（上游被重定向到内网 IP）
-        client = httpx.AsyncClient(follow_redirects=False)
-        should_close = True
-
     last_status = 0
     last_detail = ""
     try:
-        for endpoint in endpoints:
-            try:
-                response = await client.get(
-                    endpoint,
-                    headers=headers,
-                    timeout=max(5, min(180, int(timeout_seconds))),
-                )
-            except httpx.TimeoutException as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                    detail="Agent models endpoint timeout.",
-                ) from exc
-            except httpx.RequestError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail="Agent models request failed.",
-                ) from exc
-
-            if response.status_code == 404:
-                last_status = 404
-                continue
-
-            if response.status_code in {401, 403}:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Agent service key is invalid or expired.",
-                )
-
-            if response.status_code == 429:
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Agent models request is rate-limited upstream.",
-                )
-
-            if response.status_code < 200 or response.status_code >= 300:
-                last_status = int(response.status_code)
+        async with _http_client_ctx(request) as client:
+            for endpoint in endpoints:
                 try:
-                    err_payload = response.json()
-                    if isinstance(err_payload, dict):
-                        last_detail = str(
-                            err_payload.get("error", {}).get("message")
-                            if isinstance(err_payload.get("error"), dict)
-                            else err_payload.get("message")
-                            or ""
-                        ).strip()
-                except Exception:
-                    last_detail = ""
-                continue
+                    response = await client.get(
+                        endpoint,
+                        headers=headers,
+                        timeout=max(5, min(180, int(timeout_seconds))),
+                    )
+                except httpx.TimeoutException as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                        detail="Agent models endpoint timeout.",
+                    ) from exc
+                except httpx.RequestError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Agent models request failed.",
+                    ) from exc
 
-            try:
-                payload = response.json()
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail="Agent models endpoint returned non-JSON response.",
-                ) from exc
+                if response.status_code == 404:
+                    last_status = 404
+                    continue
 
-            models = _extract_models_from_upstream_payload(payload)
-            return models, endpoint
+                if response.status_code in {401, 403}:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Agent service key is invalid or expired.",
+                    )
 
-    finally:
-        if should_close:
-            await client.aclose()
+                if response.status_code == 429:
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Agent models request is rate-limited upstream.",
+                    )
+
+                if response.status_code < 200 or response.status_code >= 300:
+                    last_status = int(response.status_code)
+                    try:
+                        err_payload = response.json()
+                        if isinstance(err_payload, dict):
+                            last_detail = str(
+                                err_payload.get("error", {}).get("message")
+                                if isinstance(err_payload.get("error"), dict)
+                                else err_payload.get("message")
+                                or ""
+                            ).strip()
+                    except Exception:
+                        last_detail = ""
+                    continue
+
+                try:
+                    payload = response.json()
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="Agent models endpoint returned non-JSON response.",
+                    ) from exc
+
+                models = _extract_models_from_upstream_payload(payload)
+                return models, endpoint
+    except HTTPException:
+        raise
 
     if last_status == 404:
         raise HTTPException(
@@ -1401,7 +1475,7 @@ def _one_shot_has_output(events: List[Dict[str, Any]]) -> bool:
     return False
 
 
-async def _stream_upstream_chat_events(
+async def _iter_upstream_chat_events(
     request: Request,
     *,
     base_url: str,
@@ -1416,38 +1490,28 @@ async def _stream_upstream_chat_events(
     tools: Optional[List[Dict[str, Any]]] = None,
     tool_choice: Optional[str] = None,
     stream_mode: str = "auto",
-) -> AsyncGenerator[str, None]:
-    """流式调用上游 /chat/completions 并以 SSE 事件帧转发（V3.7.7 批次 E）。
+) -> AsyncGenerator[Dict[str, Any], None]:
+    """流式调用上游 /chat/completions 并产出结构化事件 dict（单趟零重复 JSON 解析）。
 
-    事件协议（data: <json>\n\n）：
-      {"type":"delta","delta":"..."}                     内容增量（可多次）
-      {"type":"final","reply":...,"rawData":...,"model":...}  终态：rawData 与非流式
-                                                          响应结构一致（含拼装后的
-                                                          tool_calls），前端工具链路无感
-      {"type":"error","message":...}                     全部候选失败或空输出
-      data: [DONE]                                       终止帧
+    事件协议：
+      {"type":"meta","model":...,"stream_mode":...}       首个有效 SSE data 行抵达时发出
+      {"type":"reasoning","delta":"..."}                  思考增量（可多次）
+      {"type":"delta","delta":"..."}                      内容增量（可多次）
+      {"type":"final","reply":...,"rawData":...,"model":...,"usage":...}  终态
+      {"type":"error","message":...}                      全部候选失败或空输出
+      {"type":"_done"}                                    内部哨兵：映射为 data: [DONE]\\n\\n
 
-    候选轮换策略：首个 delta 产出前，任一候选失败（HTTP 非 200 / 连接错误 / 零输出）
-    即静默切换下一候选；产出首个 delta 后即「锁定」该候选，中途错误以 error 事件
-    上报（此时前端已收到部分内容，无法无损换道）。
-
-    V3.7.25 流式模式（stream_mode，见模块顶部 STREAM_MODES）：
-      auto（默认）→ 请求 SSE；若上游 200 但零 data 帧且为一次性 JSON，同轮降级解析
-                    为同构事件（final 附 stream_fallback=non_sse 诊断标记），不换 Key；
-      on          → 恒 SSE，上游非 SSE 时以 error 明确提示切「自动」；
-      off         → 前端直接走非流式端点，本函数不参与。
+    仅在需要输出 [DONE] 的路径发出 {"type":"_done"}，保持「全部候选零输出报错不含 [DONE]」契约。
     """
     candidates = _normalize_key_candidates(api_keys)
     if not candidates:
-        yield _sse_event({"type": "error", "message": "Agent key is not configured on backend. Please contact admin."})
+        yield {"type": "error", "message": "Agent key is not configured on backend. Please contact admin."}
         return
 
     mode = normalize_stream_mode(stream_mode)
 
     normalized_base = str(base_url or "").strip().rstrip("/")
-    endpoints = [f"{normalized_base}/chat/completions"]
-    if not normalized_base.endswith("/v1"):
-        endpoints.append(f"{normalized_base}/v1/chat/completions")
+    endpoints = _ordered_chat_endpoints(normalized_base)
 
     payload: Dict[str, Any] = {
         "model": model,
@@ -1473,60 +1537,67 @@ async def _stream_upstream_chat_events(
     if tool_choice:
         payload["tool_choice"] = tool_choice
 
-    # 流式读取超时按「块间隔」计：生成中的思考停顿可达数十秒，故 read 取
-    # timeout_seconds 与 120s 的较大者，避免长回复中途被 read 超时掐断。
+    # 流式读取超时按「块间隔」计：兼顾思考停顿与上游挂起快速失败，取 timeout_seconds 与 60s 的较大者。
     timeout = httpx.Timeout(
         connect=10.0,
-        read=float(max(int(timeout_seconds), 120)),
+        read=float(max(int(timeout_seconds), 60)),
         write=10.0,
         pool=10.0,
     )
 
+    is_disconnected_fn = getattr(request, "is_disconnected", None)
+    can_check_disconnect = inspect.iscoroutinefunction(is_disconnected_fn)
+
     content_parts: List[str] = []
-    reasoning_parts: List[str] = []  # V3.7.8：思考增量累积（final 事件回传权威全文）
+    reasoning_parts: List[str] = []
     tool_acc: Dict[int, Dict[str, Any]] = {}
-    usage_acc: Optional[Dict[str, Any]] = None  # 上游在 [DONE] 前最后一块通常携带 usage
+    usage_acc: Optional[Dict[str, Any]] = None
     committed = False
+    meta_emitted = False
     last_error = "upstream returned empty content"
-    last_zero_output: Optional[Dict[str, Any]] = None  # V3.7.8：最后一次零输出的诊断元数据
-    # V3.7.8：是否已向前端流出任何字节（reasoning 或 content）——流出即锁定候选，
-    # 轮换/重试会导致用户侧内容重复，故一旦置位便禁止轮换与整轮重试
+    last_zero_output: Optional[Dict[str, Any]] = None
     emitted_any = False
 
-    # V3.7.8：候选锁定标志 + 传输异常整轮重试
-    # - stream_locked：内层 break 处置 True，内层循环结束后同步 break 外层候选循环
-    #   （修复 P1：原实现成功锁定后外层继续下一候选 → 重复请求/重复计费/内容成倍重复）
-    # - pass 循环：全部候选因传输层异常（超时/连接失败）失败时整轮重试一次；
-    #   HTTP 失败 / 空流等确定性失败不重试，避免对 4xx/空响应翻倍打
     _MAX_TRANSPORT_RETRY_PASSES = 1
     had_transport_error = False
 
-    for pass_index in range(_MAX_TRANSPORT_RETRY_PASSES + 1):
-        had_transport_error = False
-        stream_locked = False
+    async with _http_client_ctx(request, timeout) as client:
+        for pass_index in range(_MAX_TRANSPORT_RETRY_PASSES + 1):
+            had_transport_error = False
+            stream_locked = False
 
-        for api_key in candidates:
-            headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-            for endpoint in endpoints:
-                stream_broke = False
-                try:
-                    async with httpx.AsyncClient(timeout=timeout) as client:
-                        async with client.stream("POST", endpoint, json=payload, headers=headers) as resp:
+            for api_key in candidates:
+                headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+                for endpoint in endpoints:
+                    stream_broke = False
+                    try:
+                        async with client.stream(
+                            "POST",
+                            endpoint,
+                            json=payload,
+                            headers=headers,
+                            timeout=timeout,
+                        ) as resp:
                             if resp.status_code != 200:
+                                if resp.status_code in (404, 405):
+                                    _chat_endpoint_cache_evict(normalized_base, endpoint)
                                 body_text = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
                                 last_error = f"HTTP {resp.status_code}: {body_text}"
                                 logger.warning("[agent-stream] candidate failed: %s %s", endpoint, last_error)
-                                continue  # 换端点/候选重试
+                                continue
 
-                            # V3.7.8：零输出/异常诊断计数——撕裂/空流四种子因自此可在日志区分
+                            _chat_endpoint_cache_put(normalized_base, endpoint)
                             raw_line_count = data_line_count = parsed_count = 0
                             reasoning_count = 0
                             first_data_preview = ""
                             last_finish_reason = None
                             stream_done = False
-                            non_sse_buffer: List[str] = []  # V3.7.25：上游忽略 stream 时的原始行
+                            non_sse_buffer: List[str] = []
                             async for raw_line in resp.aiter_lines():
                                 raw_line_count += 1
+                                if can_check_disconnect and raw_line_count % 16 == 0:
+                                    if await is_disconnected_fn():
+                                        raise asyncio.CancelledError()
                                 line = raw_line.strip()
                                 if not line.startswith("data:"):
                                     if line:
@@ -1544,6 +1615,9 @@ async def _stream_upstream_chat_events(
                                 except json.JSONDecodeError:
                                     continue
                                 parsed_count += 1
+                                if not meta_emitted:
+                                    meta_emitted = True
+                                    yield {"type": "meta", "model": model, "stream_mode": mode}
                                 if chunk.get("error"):
                                     last_error = str(chunk["error"].get("message") or chunk["error"])
                                     stream_broke = True
@@ -1554,27 +1628,23 @@ async def _stream_upstream_chat_events(
                                 if choices and choices[0].get("finish_reason"):
                                     last_finish_reason = choices[0].get("finish_reason")
                                 if choices and _stream_has_reasoning(chunk):
-                                    # V3.7.8：思考型模型的 reasoning_content 块计数（仅诊断，不透传）
                                     reasoning_count += 1
-                                # V3.7.8：思考增量以独立 SSE 事件透传给前端（实时展示思考过程）
                                 reasoning_delta = _stream_extract_reasoning(chunk)
                                 if reasoning_delta:
                                     reasoning_parts.append(reasoning_delta)
                                     emitted_any = True
-                                    yield _sse_event({"type": "reasoning", "delta": reasoning_delta})
+                                    yield {"type": "reasoning", "delta": reasoning_delta}
                                 delta = _stream_extract_delta(chunk)
                                 if delta:
                                     content_parts.append(delta)
                                     committed = True
                                     emitted_any = True
-                                    yield _sse_event({"type": "delta", "delta": delta})
+                                    yield {"type": "delta", "delta": delta}
                                 if choices:
                                     _merge_stream_tool_calls(
                                         tool_acc, choices[0].get("delta", {}).get("tool_calls")
                                     )
 
-                            # V3.7.25：运行时能力判定——上游 200 却零 data 帧时，
-                            # 尝试把原始行解析为一次性 JSON 响应（说明上游忽略 stream:true）。
                             if data_line_count == 0 and non_sse_buffer and not committed and not emitted_any:
                                 one_shot = _parse_non_sse_payload(non_sse_buffer)
                                 if one_shot is not None:
@@ -1584,40 +1654,31 @@ async def _stream_upstream_chat_events(
                                             "当前为强制流式模式。请将流式模式改为「自动」或「关闭」。"
                                         )
                                         logger.warning("[agent-stream] non-SSE response under mode=on: %s", endpoint)
-                                        # CR 修复：原实现设 stream_locked=True 后 break 只跳出内层
-                                        # aiter_lines 循环，会穿透到下方的候选轮换 continue，导致同一
-                                        # 上游被重复请求。强制流式下非 SSE 属确定性失败，直接产出 error
-                                        # 并终止（换端点/换 Key 都不会改变上游忽略 stream 的事实）。
-                                        yield _sse_event({"type": "error", "message": message})
-                                        yield "data: [DONE]\n\n"
+                                        yield {"type": "error", "message": message}
+                                        yield {"type": "_done"}
                                         return
-                                    # auto：同轮降级，合成流式同构事件，不换 Key、不二次计费
                                     fallback_events = _one_shot_payload_to_events(one_shot, model)
-                                    # V3.7.25：一次性响应也可能零产出（推理模型把 max_tokens 耗尽在
-                                    # 思维链上、或 finish_reason=content_filter）。此时若照常发 final，
-                                    # 前端只得到一个空气泡、看不到成因，故改报可自诊断的原因摘要。
                                     if not _one_shot_has_output(fallback_events):
                                         logger.warning(
                                             "[agent-stream] non-SSE fallback produced no content: %s | %s",
                                             endpoint, describe_empty_upstream(one_shot),
                                         )
-                                        yield _sse_event({
+                                        yield {
                                             "type": "error",
                                             "message": describe_empty_upstream(one_shot),
-                                        })
-                                        yield "data: [DONE]\n\n"
+                                        }
+                                        yield {"type": "_done"}
                                         return
                                     logger.info(
                                         "[agent-stream] non-SSE fallback applied (mode=auto): %s | preview=%r",
                                         endpoint, "".join(non_sse_buffer)[:120],
                                     )
                                     for fallback_evt in fallback_events:
-                                        # 仅在 final 上附诊断标记，事件序列与正常流式完全同构，前端无感
                                         if fallback_evt.get("type") == "final":
                                             fallback_evt["stream_fallback"] = "non_sse"
-                                        yield _sse_event(fallback_evt)
-                                    yield "data: [DONE]\n\n"
-                                    return  # 完整序列已发出，避免穿透到底部重复 final
+                                        yield fallback_evt
+                                    yield {"type": "_done"}
+                                    return
 
                             if not committed and not tool_acc and not emitted_any:
                                 logger.warning(
@@ -1635,38 +1696,34 @@ async def _stream_upstream_chat_events(
                                     "endpoint": endpoint,
                                 }
                             if stream_broke and not committed and not emitted_any:
-                                continue  # 未产出任何内容：换端点/候选重试
-                            # stream_done（干净的 [DONE]）不计入锁定条件：零输出的干净收尾
-                            # 正是文档承诺的「零输出：换候选重试」场景（如内容过滤 / 中转网关
-                            # 对耗尽 Key 返回空流）；committed/tool_acc/emitted_any 已覆盖
-                            # 一切「轮换会重复用户可见输出」的情况。done 仅保留在诊断元数据中。
+                                continue
                             if committed or tool_acc or emitted_any:
                                 stream_locked = True
-                                break  # 已锁定候选（或已流出思考字节），不再轮换
-                            # 零输出：换候选重试
+                                break
                             continue
-                except httpx.HTTPError as exc:
-                    last_error = f"{type(exc).__name__}: {exc}"
-                    logger.warning("[agent-stream] candidate error: %s %s", endpoint, last_error)
-                    if committed or emitted_any:
-                        # 已向前端流出部分内容（正文或思考）：换候选会导致内容重复，收束为 error 事件
-                        yield _sse_event({"type": "error", "message": f"流式中断：{last_error}"})
-                        return
-                    had_transport_error = True
-                    continue
+                    except httpx.HTTPError as exc:
+                        last_error = f"{type(exc).__name__}: {exc}"
+                        logger.warning("[agent-stream] candidate error: %s %s", endpoint, last_error)
+                        if committed or emitted_any:
+                            yield {"type": "error", "message": f"流式中断：{last_error}"}
+                            return
+                        # ReadTimeout 说明上游模型已建连但长时间无响应，整轮重试只会把等待翻倍
+                        if not isinstance(exc, httpx.ReadTimeout):
+                            had_transport_error = True
+                        continue
 
-            if stream_locked:
-                break  # V3.7.8：已锁定候选，终止外层候选轮换
+                if stream_locked:
+                    break
 
-        if committed or tool_acc or emitted_any:
-            break
-        if not had_transport_error:
-            break  # HTTP 失败 / 空流等确定性失败：不重试
-        if pass_index < _MAX_TRANSPORT_RETRY_PASSES:
-            logger.warning(
-                "[agent-stream] all candidates failed with transport errors; retrying once (pass %d)",
-                pass_index + 1,
-            )
+            if committed or tool_acc or emitted_any:
+                break
+            if not had_transport_error:
+                break
+            if pass_index < _MAX_TRANSPORT_RETRY_PASSES:
+                logger.warning(
+                    "[agent-stream] all candidates failed with transport errors; retrying once (pass %d)",
+                    pass_index + 1,
+                )
 
     if committed or tool_acc:
         content_text = "".join(content_parts)
@@ -1684,10 +1741,6 @@ async def _stream_upstream_chat_events(
             "model": model,
             "usage": usage_acc,
         }
-        # V3.7.8 修正：final.rawData 必须与非流式 data 逐字段一致（归一化形状，
-        # tool_calls 仅在有值时存在）——曾误用原始上游 choices 形状且无中生有携带空
-        # tool_calls 数组，导致前端 extractToolCalls 走原生分支拿到空数组、文本协议
-        # （```tool_call 块）降级解析永不触发，工具调用以气泡展示而永不执行。
         reply_text, normalized_tool_calls = _extract_reply_and_tools(raw_data)
         final_data: Dict[str, Any] = {
             "reply": reply_text,
@@ -1701,17 +1754,13 @@ async def _stream_upstream_chat_events(
             "reply": reply_text,
             "rawData": final_data,
             "model": model,
-            # V3.7.25 T16：顶层补 usage（此前只在 rawData 内），否则路由读顶层恒得 {}、
-            # 流式配额恒扣最低 1 额度，与「按实际 usage 折算」的语义不符。
             "usage": usage_acc,
         }
         if reasoning_parts:
-            # V3.7.8：回传权威完整思考文本（前端以 final 为准落定思考块，防增量丢包）
             final_event["reasoning"] = "".join(reasoning_parts)
-        yield _sse_event(final_event)
-        yield "data: [DONE]\n\n"
+        yield final_event
+        yield {"type": "_done"}
     else:
-        # V3.7.8：思考型模型 finish=length 零正文时给出精确成因与建议（其余维持原语义）
         message = last_error
         if last_zero_output:
             message = _build_zero_output_message(
@@ -1721,4 +1770,42 @@ async def _stream_upstream_chat_events(
                 last_zero_output.get("reasoning", 0),
                 last_error,
             )
-        yield _sse_event({"type": "error", "message": message})
+        yield {"type": "error", "message": message}
+
+
+async def _stream_upstream_chat_events(
+    request: Request,
+    *,
+    base_url: str,
+    api_keys: List[str],
+    model: str,
+    messages: List[Dict[str, str]],
+    timeout_seconds: int,
+    max_tokens: int,
+    temperature: float,
+    top_p: Optional[float] = None,
+    extra_body: Optional[Dict[str, Any]] = None,
+    tools: Optional[List[Dict[str, Any]]] = None,
+    tool_choice: Optional[str] = None,
+    stream_mode: str = "auto",
+) -> AsyncGenerator[str, None]:
+    """SSE 字符串薄封装（保持既有测试与调用签名 100% 兼容）。"""
+    async for evt in _iter_upstream_chat_events(
+        request,
+        base_url=base_url,
+        api_keys=api_keys,
+        model=model,
+        messages=messages,
+        timeout_seconds=timeout_seconds,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        top_p=top_p,
+        extra_body=extra_body,
+        tools=tools,
+        tool_choice=tool_choice,
+        stream_mode=stream_mode,
+    ):
+        if evt.get("type") == "_done":
+            yield "data: [DONE]\n\n"
+        else:
+            yield _sse_event(evt)

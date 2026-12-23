@@ -16,7 +16,7 @@
 | 关注点 | SSOT | 内容 |
 |---|---|---|
 | 图层技术定义 | `common/basemap/definitions/` | 307 条 `TileLayerDefinition`：URL 模板、加载方式、纠偏/代理、引擎能力 |
-| 预设与编号 | `common/basemap/basemapPresets.ts` | 285 条可见预设 `{id,label,stack}`（另 7 条 hidden URL 编号占位），数组顺序即 URL `l` 的 1-based 编号 |
+| 预设与编号 | `common/basemap/definitions/basemapPresets.ts` | 285 条可见预设 `{id,label,stack}`（另 7 条 hidden URL 编号占位），数组顺序即 URL `l` 的 1-based 编号 |
 
 统一目录 `common/basemap/catalog/` 是**查询视图**（只读投影），不持有第三份数据：预设条目从 `basemapPresets` 取顺序与 id，元数据从 definitions 按 `stack[0]` 取，缺失时回退 `taxonomy.ts` 推断。
 

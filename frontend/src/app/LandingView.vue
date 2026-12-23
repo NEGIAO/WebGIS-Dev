@@ -672,6 +672,26 @@
                             >
                         </span>
                     </li>
+                    <li>
+                        <span class="footer-link-pop">
+                            <a
+                                :href="moteUrl"
+                                class="footer-entry"
+                                :aria-label="t('landing.motePlay')"
+                                :title="t('landing.motePlayTitle')"
+                            >
+                                <Orbit
+                                    :size="17"
+                                    aria-hidden="true"
+                                />
+                            </a>
+                            <span
+                                class="footer-pop"
+                                role="tooltip"
+                                >{{ t('landing.motePlay') }}</span
+                            >
+                        </span>
+                    </li>
                 </ul>
                 <!-- 51.la 访客数据：取数在 fetchVisitorStats()，这里只负责渲染。
                      不让第三方脚本往 DOM 插节点 —— 该元素在 vnode 里无子节点，
@@ -3825,6 +3845,8 @@ button:focus-visible {
    给足"这是哪儿"的信息 */
 .footer-quick {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     align-items: center;
     gap: 1.15rem;
     list-style: none;

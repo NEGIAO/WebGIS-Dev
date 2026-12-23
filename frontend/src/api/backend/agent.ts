@@ -105,14 +105,22 @@ export async function apiAgentChatDefaultProxy(payload: any = {}) {
  * @param {Object} handlers - { onDelta?: (accumulated: string) => void, signal?: AbortSignal }
  * @returns {Promise<{reply: string, usedModel: string, rawData: Object|null, quota: null, cost: 0, streamed: true}>}
  */
+export interface AgentStreamMeta {
+    model?: string;
+    streamMode?: string;
+}
+
+export interface AgentStreamHandlers {
+    onDelta?: (accumulated: string) => void;
+    onReasoning?: (accumulated: string) => void;
+    onMeta?: (meta: AgentStreamMeta) => void;
+    signal?: AbortSignal;
+}
+
 async function agentChatStream(
     path: string,
     body: Record<string, any>,
-    handlers: {
-        onDelta?: (accumulated: string) => void;
-        onReasoning?: (accumulated: string) => void;
-        signal?: AbortSignal;
-    } = {},
+    handlers: AgentStreamHandlers = {},
 ) {
     const base = String((backendAPI as any).defaults?.baseURL || '').replace(/\/$/, '');
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -156,6 +164,10 @@ async function agentChatStream(
         const err: any = new Error(detail);
         err.status = resp.status;
         err.detailCode = detailCode;
+        // 402 / QUOTA_EXCEEDED 标记为额度耗尽，与普通上游错误区分
+        if (resp.status === 402 || detailCode === 'QUOTA_EXCEEDED') {
+            err.isQuotaExceeded = true;
+        }
         // 与 axios 拦截器同一语义：只有结构化会话失效码才触发全局「会话过期」流程；
         // 其余 401（游客权限不足/凭证错误）不清会话，交由调用方提示。
         if (resp.status === 401 && (detailCode === 'SESSION_EXPIRED' || detailCode === 'SESSION_ERROR')) {
@@ -179,6 +191,8 @@ async function agentChatStream(
     let rawData: any = null;
     let quota: any = null;
     let cost = 0;
+    let usage: any = null;
+    let streamFallback = '';
     let streamError = '';
     let done = false;
 
@@ -208,6 +222,10 @@ async function agentChatStream(
                         handlers.onDelta?.(reply);
                     } else if (evt.type === 'meta') {
                         usedModel = String(evt.model || usedModel);
+                        handlers.onMeta?.({
+                            model: usedModel || undefined,
+                            streamMode: evt.stream_mode ? String(evt.stream_mode) : undefined,
+                        });
                     } else if (evt.type === 'final') {
                         reply = String(evt.reply ?? reply);
                         rawData = evt.rawData || null;
@@ -216,6 +234,8 @@ async function agentChatStream(
                         if (typeof evt.reasoning === 'string' && evt.reasoning) reasoning = evt.reasoning;
                         quota = evt.quota ?? null;
                         cost = Number(evt.cost) || 0;
+                        usage = evt.usage || rawData?.usage || null;
+                        if (evt.stream_fallback) streamFallback = String(evt.stream_fallback);
                     } else if (evt.type === 'error') {
                         streamError = String(evt.message || 'upstream error');
                     }
@@ -232,42 +252,40 @@ async function agentChatStream(
         err.isStreamError = true;
         throw err;
     }
-    return { reply: reply.trim(), reasoning, usedModel, rawData, quota, cost, streamed: true as const };
+    return {
+        reply: reply.trim(),
+        reasoning,
+        usedModel,
+        rawData,
+        quota,
+        cost,
+        usage,
+        streamFallback,
+        streamed: true as const,
+    };
 }
 
 /** 默认 AI 通道流式（V3.7.7 批次 E） */
-export async function defaultProxyChatStream(payload: any = {}, handlers: {
-    onDelta?: (accumulated: string) => void;
-    onReasoning?: (accumulated: string) => void;
-    signal?: AbortSignal;
-} = {}) {
+export async function defaultProxyChatStream(payload: any = {}, handlers: AgentStreamHandlers = {}) {
     return agentChatStream('/api/agent/chat/default-proxy/stream', buildDefaultProxyBody(payload), handlers);
 }
 
 /**
  * 个人 Key 通道流式（V3.7.7 批次 F）：使用自备 Key，不消耗平台配额。
  */
-export async function apiAgentChatProxyStream(payload: any = {}, handlers: {
-    onDelta?: (accumulated: string) => void;
-    onReasoning?: (accumulated: string) => void;
-    signal?: AbortSignal;
-} = {}) {
+export async function apiAgentChatProxyStream(payload: any = {}, handlers: AgentStreamHandlers = {}) {
     return agentChatStream('/api/agent/chat/proxy/stream', buildAgentProxyBody(payload), handlers);
 }
 
 /**
- * 后端代理通道流式（V3.7.7 批次 F）：配额语义与非流式一致（预检 429 + 按 usage 折算扣费）。
+ * 后端代理通道流式（V3.7.7 批次 F）：配额语义与非流式一致（预检 402 + 按 usage 折算扣费）。
  */
-export async function apiAgentChatCompletionsStream(payload: any = {}, handlers: {
-    onDelta?: (accumulated: string) => void;
-    onReasoning?: (accumulated: string) => void;
-    signal?: AbortSignal;
-} = {}) {
+export async function apiAgentChatCompletionsStream(payload: any = {}, handlers: AgentStreamHandlers = {}) {
     return agentChatStream('/api/agent/chat/completions/stream', buildAgentCompletionsBody(payload), handlers);
 }
 
 /**
- * 规范化聊天历史：清洗、过滤无效消息、截断到最近 20 条
+ * 规范化聊天历史：清洗、过滤无效消息、截断到最近 30 条
  * 允许 user/assistant 两种角色（system 由后端统一管理，tool 角色暂未使用）
  * @param {Array} rawHistory - 原始历史消息
  * @returns {Array<{role: string, content: string}>}
@@ -280,7 +298,7 @@ function normalizeChatHistory(rawHistory: any) {
             content: String(item?.content || '').trim(),
         }))
         .filter((item) => (item.role === 'user' || item.role === 'assistant') && item.content)
-        .slice(-20);
+        .slice(-30);
 }
 
 /**
@@ -417,6 +435,9 @@ export async function apiAgentListModels(options: any = {}) {
     }
     if (options.override_api_key) {
         params.override_api_key = String(options.override_api_key).trim();
+    }
+    if (options.refresh) {
+        params.refresh = true;
     }
     return backendAPI.get('/api/agent/models', { params });
 }
