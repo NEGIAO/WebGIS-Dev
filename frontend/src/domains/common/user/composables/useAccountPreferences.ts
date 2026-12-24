@@ -5,7 +5,7 @@
  * 避免宿主面板混杂过多跨标签业务细节。
  */
 import { computed, ref, watch, type Ref } from 'vue';
-import { apiAgentListModels, apiAuthChangeAvatar } from '@/api/backend';
+import { apiAgentListModels, apiAuthChangeAvatar, apiAuthSyncEmailAvatar } from '@/api/backend';
 import { BASEMAP_OPTIONS } from '@/constants';
 import { isBasemapPreferenceSelectable, type useUserPreferencesStore } from '@/stores';
 import { detectSystemLanguage } from '@common/app/useLocale';
@@ -22,6 +22,7 @@ export interface UseAccountPreferencesOptions {
     userPreferencesStore: ReturnType<typeof useUserPreferencesStore>;
     mergeUserPatch: (nextUser?: any) => any;
     oauthAvatarUrl?: Ref<string>;
+    fallbackAvatarUrl?: Ref<string>;
 }
 
 /** 仅支持 zh-CN / en-US；其它（含空值、历史脏数据）= 未设置有效偏好 → 跟随浏览器默认 */
@@ -50,7 +51,9 @@ export function normalizeAccountPreferences(raw: any = {}) {
 export function useAccountPreferences(options: UseAccountPreferencesOptions) {
     const selectedAvatarIndex = ref(0);
     const avatarSaving = ref(false);
+    const emailAvatarSyncing = ref(false);
     const oauthAvatarFailed = ref(false);
+    const fallbackAvatarFailed = ref(false);
 
     const preferenceDraft = ref<any>({
         default_basemap: '',
@@ -71,6 +74,11 @@ export function useAccountPreferences(options: UseAccountPreferencesOptions) {
     if (options.oauthAvatarUrl) {
         watch(options.oauthAvatarUrl, () => {
             oauthAvatarFailed.value = false;
+        });
+    }
+    if (options.fallbackAvatarUrl) {
+        watch(options.fallbackAvatarUrl, () => {
+            fallbackAvatarFailed.value = false;
         });
     }
 
@@ -164,10 +172,41 @@ export function useAccountPreferences(options: UseAccountPreferencesOptions) {
         }
     };
 
+    const handleSyncEmailAvatar = async (): Promise<void> => {
+        if (emailAvatarSyncing.value || avatarSaving.value) return;
+        emailAvatarSyncing.value = true;
+        try {
+            const result: any = await apiAuthSyncEmailAvatar();
+            if (result?.status === 'success') {
+                options.message.success(options.t('account.messages.emailAvatarSynced'));
+                oauthAvatarFailed.value = false;
+                fallbackAvatarFailed.value = false;
+                options.mergeUserPatch(
+                    result?.user || {
+                        avatar_url: String(result?.avatar_url || '').trim(),
+                    },
+                );
+            } else if (result?.status === 'not_found') {
+                options.message.warning(
+                    String(result?.message || options.t('account.messages.emailAvatarNotFound')),
+                );
+            } else {
+                options.message.error(options.t('account.messages.emailAvatarSyncFailed'));
+            }
+        } catch (error: any) {
+            const detail = String(error?.message || '').trim();
+            options.message.error(detail || options.t('account.messages.emailAvatarSyncFailed'));
+        } finally {
+            emailAvatarSyncing.value = false;
+        }
+    };
+
     return {
         selectedAvatarIndex,
         avatarSaving,
+        emailAvatarSyncing,
         oauthAvatarFailed,
+        fallbackAvatarFailed,
         preferenceDraft,
         preferenceSaving,
         preferenceModelOptions,
@@ -177,5 +216,6 @@ export function useAccountPreferences(options: UseAccountPreferencesOptions) {
         loadPreferenceModelOptions,
         handleSavePreferences,
         handleSaveAvatar,
+        handleSyncEmailAvatar,
     };
 }

@@ -168,7 +168,10 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
     };
     if (typeof window !== 'undefined') {
         window.addEventListener('keydown', handleDrawEscapeKey);
-        onBeforeUnmount(() => window.removeEventListener('keydown', handleDrawEscapeKey));
+        onBeforeUnmount(() => {
+            window.removeEventListener('keydown', handleDrawEscapeKey);
+            clearAllDrawingInteractions();
+        });
     }
 
     /**

@@ -934,7 +934,7 @@
 
 .lang-btn.active {
     background: rgba(255, 255, 255, 0.92);
-    color: var(--brand-primary-dark, #1f5d3a);
+    color: var(--brand-primary-dark);
 }
 
 .lang-btn:focus-visible {

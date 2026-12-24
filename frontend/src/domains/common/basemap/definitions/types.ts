@@ -31,6 +31,7 @@ export type ProxyMode = 'direct' | 'proxy' | 'auto';
 export type TileLayerContext = {
     tiandituTk: string;
     ovitalTdtkey: string;
+    henuArcgisToken?: string;
     customUrl: string;
     /** 仅 Cesium 侧使用：{normBase} 占位符替换值 */
     normBase?: string;
@@ -115,7 +116,7 @@ export interface TileLayerDefinition {
     /** 子域名列表，用于负载均衡 */
     subdomains?: string[];
     /** 运行时需要替换的占位符列表 */
-    needsContext?: ('tiandituTk' | 'ovitalTdtkey' | 'customUrl')[];
+    needsContext?: ('tiandituTk' | 'ovitalTdtkey' | 'henuArcgisToken' | 'customUrl')[];
     /** 非标准适配器 ID（如 maps-for-free-*），method='xyz' + 此字段 */
     nonStandardAdapter?: string;
     /** 默认双引擎；Cesium 暂不支持的（如 mvt / maps-for-free）只填 ['ol'] */

@@ -210,6 +210,7 @@ export default {
             notDrawing: 'There is no drawing in progress.',
             cleared: 'All drawings and measurements have been cleared.',
             noShape: 'No shape drawn yet, nothing to zoom to.',
+            coordsCopied: 'Copied {count} coordinates',
         },
     },
     status: {

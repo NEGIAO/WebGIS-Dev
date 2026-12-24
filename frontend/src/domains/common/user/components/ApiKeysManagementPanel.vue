@@ -295,6 +295,67 @@
                 <div class="key-card">
                     <div class="key-header">
                         <h3>
+                            <KeyRound
+                                :size="16"
+                                aria-hidden="true"
+                            />{{ t('apiKeys.henuArcgisKey') }}
+                        </h3>
+                        <span :class="['status-badge', keysStatus.henu_arcgis_token?.is_set ? 'set' : 'unset']">
+                            {{ keysStatus.henu_arcgis_token?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
+                        </span>
+                    </div>
+                    <div class="key-body">
+                        <div v-if="editingKey === 'henu_arcgis_token'" class="edit-form">
+                            <textarea
+                                v-model="editValues.henu_arcgis_token"
+                                :placeholder="t('apiKeys.henuArcgisKeyPlaceholder')"
+                                rows="3"
+                                class="key-input"
+                            ></textarea>
+                            <div class="button-group">
+                                <button class="btn btn-save" @click="saveKey('henu_arcgis_token')">{{ t('apiKeys.save') }}</button>
+                                <button class="btn btn-cancel" @click="cancelEdit">{{ t('apiKeys.cancel') }}</button>
+                            </div>
+                        </div>
+                        <div v-else class="key-display">
+                            <p class="key-value mono">
+                                {{ displayKeyValue('henu_arcgis_token') }}
+                            </p>
+                            <div class="key-actions">
+                                <button
+                                    v-if="keysStatus.henu_arcgis_token?.is_set"
+                                    class="btn btn-edit"
+                                    @click="toggleReveal('henu_arcgis_token')"
+                                >
+                                    {{ isRevealed('henu_arcgis_token') ? t('apiKeys.hide') : t('apiKeys.reveal') }}
+                                </button>
+                                <button
+                                    v-if="keysStatus.henu_arcgis_token?.is_set"
+                                    class="btn btn-edit"
+                                    @click="copyKey('henu_arcgis_token')"
+                                >
+                                    {{ copiedKey === 'henu_arcgis_token' ? t('apiKeys.copied') : t('apiKeys.copy') }}
+                                </button>
+                                <button class="btn btn-edit" @click="startEdit('henu_arcgis_token')">{{ t('apiKeys.edit') }}</button>
+                                <button
+                                    v-if="keysStatus.henu_arcgis_token?.is_set"
+                                    class="btn btn-delete"
+                                    @click="deleteKey('henu_arcgis_token')"
+                                >
+                                    {{ t('apiKeys.delete') }}
+                                </button>
+                            </div>
+                            <p class="key-hint">{{ t('apiKeys.henuArcgisKeyHint') }}</p>
+                        </div>
+                    </div>
+                    <div class="key-footer">
+                        {{ t('apiKeys.lastUpdated', { time: formatTime(keysStatus.henu_arcgis_token?.updated_at) }) }}
+                    </div>
+                </div>
+
+                <div class="key-card">
+                    <div class="key-header">
+                        <h3>
                             <Snowflake
                                 :size="16"
                                 aria-hidden="true"

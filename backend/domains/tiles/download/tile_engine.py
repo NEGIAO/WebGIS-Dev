@@ -276,7 +276,7 @@ async def build_geotiff_from_tiles(
             await result
 
     async with httpx.AsyncClient(headers={"User-Agent": BROWSER_USER_AGENT}) as client:
-        seed_url = tile_url_template.format(z=zoom, x=min_x, y=min_y)
+        seed_url = render_tile_url(tile_url_template, zoom, min_x, min_y)
         seed_bytes = await _fetch_tile_bytes(
             client,
             seed_url,
@@ -384,7 +384,8 @@ async def build_geotiff_from_tiles(
     resampled = False
     if resample_to_target and not is_zoom_mode and downloaded_tiles > 0:
         target_planar_res = resolution_m / math.cos(math.radians(center_lat))
-        resampled = resample_geotiff_to_resolution(
+        resampled = await asyncio.to_thread(
+            resample_geotiff_to_resolution,
             output_path,
             target_resolution=target_planar_res,
             keep_bounds=True,
@@ -576,7 +577,7 @@ async def _fetch_tile_for_coords(
     timeout: float,
     stats: TileFetchStats | None = None,
 ) -> Tuple[int, int, bytes | None]:
-    url = tile_url_template.format(z=zoom, x=x, y=y)
+    url = render_tile_url(tile_url_template, zoom, x, y)
     content = await _fetch_tile_bytes(client, url, semaphore, retries, timeout, stats=stats)
     return x, y, content
 
@@ -658,6 +659,15 @@ async def _fetch_tile_bytes(
             stats.record_network_error()
 
     return None
+
+
+def render_tile_url(template: str, zoom: int, x: int, y: int) -> str:
+    """使用纯字面量替换瓦片坐标占位符，避免 str.format() 的 KeyError 或格式说明符注入。"""
+    return (
+        template.replace("{z}", str(zoom))
+        .replace("{x}", str(x))
+        .replace("{y}", str(y))
+    )
 
 
 def _clamp(value: float, min_value: float, max_value: float) -> float:
@@ -745,8 +755,16 @@ def clip_geotiff_to_bbox(
             transform=new_transform,
         )
 
-        with rasterio.open(output_path, "w", **profile) as dst:
-            dst.write(data)
+        try:
+            with rasterio.open(output_path, "w", **profile) as dst:
+                dst.write(data)
+        except Exception:
+            if should_replace and os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except OSError:
+                    pass
+            raise
 
     logger.info(
         "GeoTIFF 已裁剪到精确范围：[%s, %s, %s, %s] → %s",
@@ -754,7 +772,15 @@ def clip_geotiff_to_bbox(
     )
 
     if should_replace:
-        os.replace(output_path, input_path)
+        try:
+            os.replace(output_path, input_path)
+        except Exception:
+            if os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except OSError:
+                    pass
+            raise
         return input_path
 
     return output_path
@@ -824,19 +850,35 @@ def resample_geotiff_to_resolution(
         )
         # reproject 需要显式的 dtype/count/crs，profile 已包含
         temp_path = input_path + ".resample.tif"
-        with rasterio.open(temp_path, "w", **profile) as dst:
-            for band in range(1, src.count + 1):
-                reproject(
-                    source=rasterio.band(src, band),
-                    destination=rasterio.band(dst, band),
-                    src_transform=src.transform,
-                    src_crs=src.crs,
-                    dst_transform=new_transform,
-                    dst_crs=src.crs,
-                    resampling=Resampling.bilinear,
-                )
+        try:
+            with rasterio.open(temp_path, "w", **profile) as dst:
+                for band in range(1, src.count + 1):
+                    reproject(
+                        source=rasterio.band(src, band),
+                        destination=rasterio.band(dst, band),
+                        src_transform=src.transform,
+                        src_crs=src.crs,
+                        dst_transform=new_transform,
+                        dst_crs=src.crs,
+                        resampling=Resampling.bilinear,
+                    )
+        except Exception:
+            if os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+            raise
 
-    os.replace(temp_path, input_path)
+    try:
+        os.replace(temp_path, input_path)
+    except Exception:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+        raise
     logger.info(
         "GeoTIFF 重采样完成：%.4f → %.4f，尺寸 %dx%d → %dx%d",
         src_res, target_resolution, old_width, old_height, new_width, new_height,

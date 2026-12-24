@@ -74,7 +74,7 @@ describe('TOC tab state', () => {
         const placeholder = Vue.defineComponent({ render: () => null });
         const components = Object.fromEntries([
             'X', 'LayerPanel', 'AmapAoiInjectDialog', 'LayerPropertiesDialog', 'ThemedSelect',
-            'PenTool', 'Eraser', 'Maximize', 'Crosshair', 'Navigation', 'SearchIcon', 'LocateFixed',
+            'AccordionCard', 'PenTool', 'Eraser', 'Maximize', 'Crosshair', 'Navigation', 'SearchIcon', 'LocateFixed',
         ].map((name) => [name, placeholder]));
         const panel = Vue.defineComponent({
             components: {

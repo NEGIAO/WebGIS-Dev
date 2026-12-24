@@ -385,17 +385,23 @@ export const useDownloadStore = defineStore('downloadStore', () => {
         }
     }
 
+    let consecutivePollErrors = 0;
+
     async function pollOnce(): Promise<void> {
-        if (!taskId.value || pollInFlight) return;
+        const targetTaskId = taskId.value;
+        if (!targetTaskId || pollInFlight) return;
         pollInFlight = true;
         try {
-            const response = await apiDownloadTaskStatus(taskId.value);
+            const response = await apiDownloadTaskStatus(targetTaskId);
+            // 任务已切换/重置，丢弃过期轮询结果
+            if (taskId.value !== targetTaskId) return;
 
             // 验证响应有效性
             if (!response || typeof response !== 'object') {
                 throw new Error('mapDownload.errInvalidPollResponse');
             }
 
+            consecutivePollErrors = 0;
             applyTaskResponse(response);
 
             if (status.value === 'success' || fileReady.value || progress.value >= 100) {
@@ -403,11 +409,15 @@ export const useDownloadStore = defineStore('downloadStore', () => {
             } else if (status.value === 'failed' || status.value === 'cancelled' || isExpired.value) {
                 stopPolling();
             }
-        } catch (error) {
+        } catch (error: any) {
+            if (taskId.value !== targetTaskId) return;
             const errorMsg = error instanceof Error ? error.message : 'mapDownload.errPollFailed';
             lastError.value = errorMsg;
-            // 轮询瞬态失败写入 lastError,由 UI 展示;不弹 toast 避免高频打扰,此处不输出 console.error
-            // console.error('[DownloadStore] pollOnce failed:', errorMsg, error);
+            consecutivePollErrors += 1;
+            const statusCode = Number(error?.status ?? error?.response?.status ?? 0);
+            if (statusCode === 401 || statusCode === 403 || statusCode === 404 || consecutivePollErrors >= 5) {
+                stopPolling();
+            }
         } finally {
             pollInFlight = false;
         }
@@ -417,6 +427,7 @@ export const useDownloadStore = defineStore('downloadStore', () => {
         // Start a bounded polling loop for task progress.
         stopPolling();
         if (!taskId.value) return;
+        consecutivePollErrors = 0;
         isPolling.value = true;
         pollOnce();
         pollTimer = window.setInterval(pollOnce, intervalMs);

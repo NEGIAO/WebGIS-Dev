@@ -276,7 +276,7 @@
     justify-content: space-between;
     gap: 6px;
     margin: 4px 0 6px;
-    color: var(--text-secondary, #6b7280);
+    color: var(--text-secondary);
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.3px;
@@ -335,7 +335,7 @@
     align-items: center;
     gap: 6px;
     padding: 4px 0;
-    color: var(--text-brand, #374151);
+    color: var(--text-brand);
     font-size: 12px;
     cursor: pointer;
 }
@@ -372,11 +372,11 @@
 
 .result-label {
     flex: none;
-    color: var(--text-secondary, #6b7280);
+    color: var(--text-secondary);
 }
 
 .result-value {
-    color: var(--text-primary, #111827);
+    color: var(--text-primary);
     font-weight: 600;
     text-align: right;
     word-break: break-all;
@@ -388,7 +388,7 @@
 
 .empty-tip {
     padding: 6px 0;
-    color: var(--text-secondary, #6b7280);
+    color: var(--text-secondary);
     font-size: 11px;
     line-height: 1.6;
 }
@@ -409,7 +409,7 @@
     border: 1px solid var(--bg-brand-light);
     border-radius: 6px;
     background: #fff;
-    color: var(--text-brand, #374151);
+    color: var(--text-brand);
     font-size: 11px;
     cursor: pointer;
 
@@ -424,7 +424,7 @@
 .record-item {
     padding: 4px 0;
     border-bottom: 1px dashed var(--bg-brand-light);
-    color: var(--text-secondary, #6b7280);
+    color: var(--text-secondary);
     font-size: 11px;
     line-height: 1.5;
 }
@@ -453,13 +453,13 @@
     gap: 8px;
     padding: 4px 0;
     font-size: 12px;
-    color: var(--text-brand, #374151);
+    color: var(--text-brand);
 }
 
 .style-row label {
     flex: none;
     width: 72px;
-    color: var(--text-secondary, #6b7280);
+    color: var(--text-secondary);
     font-size: 11px;
 }
 
@@ -484,7 +484,7 @@
     min-width: 34px;
     text-align: right;
     font-size: 11px;
-    color: var(--text-secondary, #6b7280);
+    color: var(--text-secondary);
 }
 
 .panel-actions {
@@ -503,7 +503,7 @@
     border: 1px solid var(--bg-brand-light);
     border-radius: 6px;
     background: #fff;
-    color: var(--text-brand, #374151);
+    color: var(--text-brand);
     font-size: 11px;
     font-weight: 500;
     cursor: pointer;

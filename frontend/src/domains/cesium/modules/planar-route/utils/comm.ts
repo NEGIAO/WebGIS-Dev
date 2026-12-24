@@ -77,8 +77,7 @@ export function getImg(text: number) {
  * @returns Base64 编码的 SVG 字符串
  */
 export function svgToBase64(svgString: string): string {
-	const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-	return URL.createObjectURL(blob);
+	return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
 }
 
 /**

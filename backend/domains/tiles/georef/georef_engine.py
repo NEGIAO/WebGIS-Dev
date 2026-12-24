@@ -364,7 +364,7 @@ async def _probe_zoom_valid(
     results = await asyncio.gather(*(
         _fetch_tile_bytes(
             client,
-            tile_url_template.format(z=zoom, x=x, y=y),
+            tile_url_template.replace("{z}", str(zoom)).replace("{x}", str(x)).replace("{y}", str(y)),
             semaphore,
             retries=2,
             timeout=10.0,

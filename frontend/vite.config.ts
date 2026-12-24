@@ -130,7 +130,7 @@ export default defineConfig(({ command, mode }) => {
         plugins: [
             vue(),
             selectiveEnvPlugin(),
-            command === 'serve' && vueDevTools(),
+            command === 'serve' && !isVitestRun && vueDevTools(),
             isAnalyze &&
                 visualizer({
                     filename: 'stats.html',

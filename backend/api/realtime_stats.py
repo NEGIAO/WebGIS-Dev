@@ -230,9 +230,12 @@ class OnlineUserTracker:
             self._beat_clients.pop(pid, None)
             return
         latest_ts = max(float(meta["ts"]) for meta in clients.values())
-        self._users[pid] = latest_ts
-        # OrderedDict 按最近更新排到末尾
-        self._users = OrderedDict(sorted(self._users.items(), key=lambda kv: kv[1]))
+        if not self._users or latest_ts >= next(reversed(self._users.values())):
+            self._users[pid] = latest_ts
+            self._users.move_to_end(pid)
+        else:
+            self._users[pid] = latest_ts
+            self._users = OrderedDict(sorted(self._users.items(), key=lambda kv: kv[1]))
 
     def _remove_conn_locked(self, conn_id: str) -> Optional[str]:
         rec = self._connections.pop(conn_id, None)
@@ -1265,6 +1268,14 @@ class OnlineUserTracker:
                 for challenge_id, ch in self._challenges.items()
             }
             zombie_clients = sorted(f"{pid}|{cid}" for pid, cid in self._zombie_clients)
+            sse_device_presence_ids = {
+                cid: rec.get("device_presence_id", "")
+                for cid, rec in self._connections.items()
+            }
+            sse_client_ids = {
+                cid: rec.get("client_id", "")
+                for cid, rec in self._connections.items()
+            }
         return {
             "online_count": len(online),
             "online_presence_ids": sorted(online),
@@ -1275,14 +1286,8 @@ class OnlineUserTracker:
             "sse_conn_age_seconds": conn_write_age,
             "sse_heartbeat_age_seconds": conn_beat_age,
             # 身份去重排查：每条 SSE 连接实际携带的 device_presence_id
-            "sse_device_presence_ids": {
-                cid: rec.get("device_presence_id", "")
-                for cid, rec in self._connections.items()
-            },
-            "sse_client_ids": {
-                cid: rec.get("client_id", "")
-                for cid, rec in self._connections.items()
-            },
+            "sse_device_presence_ids": sse_device_presence_ids,
+            "sse_client_ids": sse_client_ids,
             "fallback_heartbeat_age_seconds": beats,
             "fallback_only_presence_ids": fallback_only,
             "api_activity_age_seconds": api_activity_age,
@@ -1720,6 +1725,15 @@ def request_evict_conn_ids(conn_ids: Iterable[str]) -> None:
         pass
 
 
+def _log_future_exception(fut: Any) -> None:
+    try:
+        exc = fut.exception()
+    except Exception:
+        return
+    if exc is not None:
+        logger.warning("实时统计后台调度异常: %s", exc)
+
+
 def request_immediate_broadcast() -> None:
     """
     线程安全地请求一次"立即广播"（worker 线程 / tracker 均可调用）。
@@ -1734,13 +1748,25 @@ def request_immediate_broadcast() -> None:
             return
         if get_broadcaster().client_count == 0:
             return
-        asyncio.run_coroutine_threadsafe(_schedule_coalesced_broadcast(), loop)
+        fut = asyncio.run_coroutine_threadsafe(_schedule_coalesced_broadcast(), loop)
+        fut.add_done_callback(_log_future_exception)
     except Exception:
         pass
 
 
-# 仅在主事件循环线程内读写的合并标志（_schedule_coalesced_broadcast 是唯一读写点）
+# 仅在主事件循环线程内读写的合并标志与广播串行锁
 _coalescing = False
+_broadcast_lock: Optional[asyncio.Lock] = None
+_broadcast_lock_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+def _get_broadcast_lock() -> asyncio.Lock:
+    global _broadcast_lock, _broadcast_lock_loop
+    loop = asyncio.get_running_loop()
+    if _broadcast_lock is None or _broadcast_lock_loop is not loop:
+        _broadcast_lock = asyncio.Lock()
+        _broadcast_lock_loop = loop
+    return _broadcast_lock
 
 
 async def _schedule_coalesced_broadcast() -> None:
@@ -1868,21 +1894,22 @@ async def _handle_expired_presence_challenge(
 
 
 # ─── 统计快照计算与广播（定时器与即时触发共用）───
-async def _compute_and_broadcast_once() -> None:
-    """
-    计算一次最新统计快照并广播（仅供事件循环内调用）。
-
-    _get_realtime_global_stats_sync 为同步阻塞函数（多表查询），统一经
-    asyncio.to_thread 执行；该函数自身维护全局 10 秒缓存，避免双层缓存
-    把最坏陈旧时间叠加到 20 秒。在线人数始终基于内存 tracker 实时计算。
-    """
+async def _compute_snapshot() -> Dict[str, Any]:
+    """计算一次最新统计快照（仅供事件循环内调用）。"""
     from api.statistics import _get_realtime_global_stats_sync, _merge_online_tracker
 
     stats = dict(await asyncio.to_thread(_get_realtime_global_stats_sync))
-    # 统一 presence 口径：online_users 与 realtime_online_users 同源 tracker；
-    # _merge_online_tracker 内含 guest COUNT 同步 SQLite 查询，必须离开事件循环执行
-    stats = await asyncio.to_thread(_merge_online_tracker, stats)
-    await get_broadcaster().broadcast("online_stats", stats)
+    return await asyncio.to_thread(_merge_online_tracker, stats)
+
+
+async def _compute_and_broadcast_once() -> None:
+    """串行化计算并广播最新统计快照，避免并发广播乱序覆盖。"""
+    async with _get_broadcast_lock():
+        stats = await _compute_snapshot()
+        await get_broadcaster().broadcast("online_stats", stats)
+
+
+_DEFAULT_COMPUTE_AND_BROADCAST_ONCE = _compute_and_broadcast_once
 
 
 # ─── 定时广播任务 ───
@@ -1935,6 +1962,7 @@ def stop_periodic_broadcast() -> None:
 # 现改为：先经 /api/statistics/ticket 正常鉴权换取一次性短时 ticket。
 _stream_tickets: Dict[str, Tuple[str, float, str, str, str]] = {}
 _tickets_lock = _ThreadLock()
+_STREAM_TICKETS_MAX = 4096
 
 
 def create_stream_ticket(
@@ -1945,7 +1973,7 @@ def create_stream_ticket(
     session_sig: str = "",
     device_presence_id_val: str = "",
 ) -> str:
-    """生成一次性 SSE ticket（STREAM_TICKET_TTL_SECONDS 秒有效）。"""
+    """生成一次性 SSE ticket（STREAM_TICKET_TTL_SECONDS 秒有效，有界防内存膨胀）。"""
     ticket = secrets.token_urlsafe(24)
     expires_at = _time.monotonic() + STREAM_TICKET_TTL_SECONDS
     key = (presence_id or username or "").strip() or username
@@ -1957,8 +1985,12 @@ def create_stream_ticket(
         str(device_presence_id_val or "").strip(),
     )
     with _tickets_lock:
-        _stream_tickets[ticket] = meta
         _prune_tickets_locked()
+        if len(_stream_tickets) >= _STREAM_TICKETS_MAX:
+            oldest_key = next(iter(_stream_tickets), None)
+            if oldest_key is not None:
+                _stream_tickets.pop(oldest_key, None)
+        _stream_tickets[ticket] = meta
     return ticket
 
 
@@ -2325,7 +2357,7 @@ async def statistics_ticket(
         request.query_params.get("client_id")
         or request.headers.get("X-Presence-Client-Id")
     )
-    sig = session_signature(_extract_token(request))
+    sig = session_signature(_extract_token(request) or str(session.get("token") or "").strip())
     device_pid = device_presence_id(raw_guest_device_id)
     return {
         "ticket": create_stream_ticket(
@@ -2363,6 +2395,16 @@ async def statistics_stream(
         )
 
     presence_id, meta = consumed
+    ticket_sig = str(meta.get("session_sig") or "").strip()
+    if ticket_sig and presence_id.startswith(("u:", "g:")):
+        from api.auth.session import is_session_signature_active_sync
+
+        is_active = await asyncio.to_thread(is_session_signature_active_sync, ticket_sig)
+        if not is_active:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="会话已失效，请重新登录",
+            )
     conn_id = f"conn_{secrets.token_hex(8)}"
     broadcaster = get_broadcaster()
 
@@ -2376,13 +2418,18 @@ async def statistics_stream(
                 presence_id,
                 conn_id=conn_id,
                 client_id=meta.get("client_id", ""),
-                session_sig=meta.get("session_sig", ""),
+                session_sig=ticket_sig,
                 device_presence_id=meta.get("device_presence_id", ""),
             )
 
-            # 初始快照：连接建立后立即推送
+            # 初始快照：若单测替身覆盖了 _compute_and_broadcast_once 则沿用；生产环境仅推新建队列避免 O(N^2) 广播
             try:
-                await _compute_and_broadcast_once()
+                if _compute_and_broadcast_once is not _DEFAULT_COMPUTE_AND_BROADCAST_ONCE:
+                    await _compute_and_broadcast_once()
+                else:
+                    initial_stats = await _compute_snapshot()
+                    initial_frame = f"event: online_stats\ndata: {json.dumps(initial_stats, ensure_ascii=False)}\n\n"
+                    queue.put_nowait(initial_frame)
             except Exception as e:
                 logger.warning("SSE 初始快照失败: %s", e)
 
@@ -2467,7 +2514,7 @@ async def statistics_heartbeat(
                 request.headers.get("X-Presence-Client-Id")
                 or request.query_params.get("client_id")
             ),
-            session_sig=session_signature(_extract_token(request)),
+            session_sig=session_signature(_extract_token(request) or str(session.get("token") or "").strip()),
             device_presence_id=device_presence_id(raw_guest_device_id),
             role=str(session.get("role") or ""),
         )

@@ -313,16 +313,17 @@ def delete_unused_codes(email: str, purpose: str) -> bool:
 delete_latest_code = delete_unused_codes
 
 
-def is_email_verified_for_purpose(email: str, purpose: str) -> bool:
+def is_email_verified_for_purpose(email: str, purpose: str, code: Optional[str] = None) -> bool:
     """
     检查邮箱是否已通过指定用途的验证（用于注册流程中二次确认）。
 
     参数：
     - email: 目标邮箱地址
     - purpose: 用途标识
+    - code: 可选；传入时必须与已验证记录的验证码一致（恒定时间比较），防止免码抢注窗口
 
     返回：
-    - True 已通过验证，False 未验证
+    - True 已通过验证，False 未验证或验证码不匹配
     """
     normalized_email = email.lower().strip()
     now_iso = _iso(_utc_now())
@@ -330,7 +331,7 @@ def is_email_verified_for_purpose(email: str, purpose: str) -> bool:
     with _db_connection() as conn:
         row = conn.execute(
             """
-            SELECT id FROM email_verification_codes
+            SELECT id, code FROM email_verification_codes
             WHERE email = ? AND purpose = ? AND used = 1 AND expires_at > ?
             ORDER BY created_at DESC
             LIMIT 1
@@ -338,4 +339,26 @@ def is_email_verified_for_purpose(email: str, purpose: str) -> bool:
             (normalized_email, purpose, now_iso),
         ).fetchone()
 
-    return row is not None
+    if row is None:
+        return False
+    if code is not None:
+        stored_code = str(row["code"] or "").strip()
+        provided_code = str(code or "").strip()
+        if not stored_code or not provided_code:
+            return False
+        return secrets.compare_digest(stored_code, provided_code)
+    return True
+
+
+def consume_verified_code(email: str, purpose: str, code: str) -> None:
+    """注册完成后清理对应的已验证（used=1）记录，防止重用。"""
+    normalized_email = email.lower().strip()
+    provided_code = str(code or "").strip()
+    if not normalized_email or not provided_code:
+        return
+    with _db_connection() as conn:
+        conn.execute(
+            "DELETE FROM email_verification_codes WHERE email = ? AND purpose = ? AND used = 1 AND code = ?",
+            (normalized_email, purpose, provided_code),
+        )
+        conn.commit()

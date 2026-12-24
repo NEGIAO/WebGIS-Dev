@@ -109,6 +109,7 @@ export function usePanelDragResize(options: UsePanelDragResizeOptions) {
 		document.body.style.cursor = 'auto'; // 防粘手套光标恢复
 		window.removeEventListener('pointermove', onPointerMove);
 		window.removeEventListener('pointerup', stopInteraction);
+		window.removeEventListener('pointercancel', stopInteraction);
 	}
 
 	function onPointerMove(event: PointerEvent): void {
@@ -169,6 +170,7 @@ export function usePanelDragResize(options: UsePanelDragResizeOptions) {
 		document.body.style.cursor = 'default';
 		window.addEventListener('pointermove', onPointerMove, { passive: true });
 		window.addEventListener('pointerup', stopInteraction, { passive: true, once: true });
+		window.addEventListener('pointercancel', stopInteraction, { passive: true, once: true });
 	}
 
 	function startResize(direction: ResizeDirection, event: PointerEvent): void {
@@ -184,6 +186,7 @@ export function usePanelDragResize(options: UsePanelDragResizeOptions) {
 		document.body.style.cursor = RESIZE_CURSORS[direction];
 		window.addEventListener('pointermove', onPointerMove, { passive: true });
 		window.addEventListener('pointerup', stopInteraction, { passive: true, once: true });
+		window.addEventListener('pointercancel', stopInteraction, { passive: true, once: true });
 	}
 
 	function handleWindowResize(): void {

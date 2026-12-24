@@ -614,8 +614,9 @@ function injectGlobalCopyFn() {
     if (copyFnInjected || typeof window === 'undefined') return;
     copyFnInjected = true;
 
-    document.addEventListener('click', async (e: any) => {
-        const btn = e.target.closest('[data-copy-btn]');
+    document.addEventListener('click', async (e: Event) => {
+        const target = e.target instanceof Element ? e.target : null;
+        const btn = target?.closest('[data-copy-btn]') as HTMLElement | null;
         if (!btn) return;
         try {
             const wrapper = btn.closest('.code-block-wrapper');

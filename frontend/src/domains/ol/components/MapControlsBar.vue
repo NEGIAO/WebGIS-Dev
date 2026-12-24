@@ -192,7 +192,7 @@
 }
 
 .coordinate-display.editing {
-    background: #ffffff;
+    background: var(--bg-primary);
     border-color: var(--brand-primary-light);
     box-shadow: 0 0 0 3px var(--toc-primary-bg-hover);
 }
@@ -343,7 +343,7 @@
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     overflow: hidden;
-    animation: slideUp 0.22s var(--trans-curve, ease-out);
+    animation: slideUp 0.22s ease-out;
 }
 
 @keyframes slideUp {
@@ -458,7 +458,7 @@
 .decimal-option.active {
     background: var(--brand-gradient);
     border-color: transparent;
-    color: #ffffff;
+    color: var(--text-on-brand);
     box-shadow: 0 2px 7px rgba(var(--brand-primary-dark-rgb), 0.3);
 }
 
@@ -480,7 +480,7 @@
     width: 30px;
     height: 30px;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--bg-primary);
     border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
     color: var(--brand-accent-dark);
     font-family: 'JetBrains Mono', 'Roboto Mono', monospace;
@@ -509,7 +509,7 @@
     border-radius: 50%;
     background: var(--brand-gradient);
     border: none;
-    color: #ffffff;
+    color: var(--text-on-brand);
     display: inline-flex;
     align-items: center;
     justify-content: center;

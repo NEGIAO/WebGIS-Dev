@@ -34,6 +34,7 @@ export function createImageryProviderBuilderSuite({
     getCesium,
     getTiandituToken,
     getOvitalTdtkey,
+    getHenuArcgisToken,
     customXyzBasemapUrl,
     activeBasemap,
     applyBasemap,
@@ -48,6 +49,7 @@ export function createImageryProviderBuilderSuite({
     getCesium?: () => any;
     getTiandituToken: () => string;
     getOvitalTdtkey: () => string;
+    getHenuArcgisToken?: () => string;
     customXyzBasemapUrl: { value: string };
     activeBasemap: { value: string };
     applyBasemap: (value: string, options?: any) => boolean;
@@ -280,6 +282,7 @@ export function createImageryProviderBuilderSuite({
         const ctx = {
             tiandituTk: getTiandituToken(),
             ovitalTdtkey: getOvitalTdtkey(),
+            henuArcgisToken: getHenuArcgisToken?.() || '',
             customUrl: customXyzBasemapUrl.value,
             normBase: '',
         };

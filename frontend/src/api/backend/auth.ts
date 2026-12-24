@@ -28,6 +28,7 @@ export const apiAuthMe = lazyEndpoint('apiAuthMe');
 export const apiAuthLogout = lazyEndpoint('apiAuthLogout');
 export const apiAuthChangePassword = lazyEndpoint('apiAuthChangePassword');
 export const apiAuthChangeAvatar = lazyEndpoint('apiAuthChangeAvatar');
+export const apiAuthSyncEmailAvatar = lazyEndpoint('apiAuthSyncEmailAvatar');
 export const apiAuthChangeDisplayName = lazyEndpoint('apiAuthChangeDisplayName');
 export const apiAuthBindEmail = lazyEndpoint('apiAuthBindEmail');
 export const apiAuthGetPreferences = lazyEndpoint('apiAuthGetPreferences');

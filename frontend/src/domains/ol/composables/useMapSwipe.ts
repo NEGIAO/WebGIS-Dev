@@ -22,7 +22,7 @@
  * 依赖：OpenLayers 6+
  */
 
-import { ref, computed } from 'vue';
+import { ref, computed, shallowRef } from 'vue';
 
 type SwipeMode = 'horizontal' | 'vertical';
 
@@ -49,10 +49,10 @@ export function useMapSwipe() {
     const enabled = ref(false);
     const swipePosition = ref(0.5); // 0.05 ~ 0.95
     const swipeMode = ref<SwipeMode>('horizontal');
-    const activeMapInstance = ref<any>(null);
+    const activeMapInstance = shallowRef<any>(null);
 
     // 存储当前附加的图层和处理器
-    const attachedLayers = ref<Array<{ layer: any; handlers: SwipeHandlers }>>([]);
+    const attachedLayers = shallowRef<Array<{ layer: any; handlers: SwipeHandlers }>>([]);
 
     // ========== 计算属性 ==========
     const swipeConfig = computed<SwipeConfig>(() => ({

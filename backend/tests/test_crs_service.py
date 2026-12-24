@@ -179,6 +179,7 @@ class TestRasterReproject:
         with pytest.raises(RasterioError):
             reproject_geotiff_bytes(src_bytes[: len(src_bytes) // 2])
 
+    @pytest.mark.filterwarnings("ignore::rasterio.errors.NotGeoreferencedWarning")
     def test_rejects_geotiff_without_georeferencing(self):
         with MemoryFile() as mem:
             with mem.open(driver="GTiff", height=4, width=4, count=1, dtype="uint8", crs="EPSG:4326") as dst:
@@ -286,6 +287,7 @@ class TestSelectResampling:
 class TestDatumShift:
     """proj4 串须带上 EPSG 数据库可用的 Helmert 基准转换，否则客户端自行变换会整体偏移。"""
 
+    @pytest.mark.filterwarnings("ignore:You will likely lose important projection information:UserWarning")
     def test_hk80_proj4_carries_towgs84_and_matches_gdal_path(self):
         from pyproj import Transformer
 

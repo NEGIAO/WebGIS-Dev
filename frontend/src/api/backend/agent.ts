@@ -4,7 +4,14 @@
 
 import backendAPI from './client';
 import { AGENT_REQUEST_TIMEOUT_MS } from '../../config/publicRuntime';
-import { getAuthToken, getBackendBearerToken, getOrCreateGuestDeviceId, getPresenceClientId, markSessionExpired } from '@common/user/services/auth';
+import {
+    getAuthToken,
+    getBackendBearerToken,
+    getOrCreateGuestDeviceId,
+    getPresenceClientId,
+    markSessionExpired,
+    readShareModeFromUrl,
+} from '@common/user/services/auth';
 import { getGuestToken } from '@common/user/services/guestTokenStore';
 
 /**
@@ -91,10 +98,14 @@ function buildDefaultProxyBody(payload: any = {}): Record<string, any> {
  * @param {Object} payload - { message, history, location_context?, map_context?, override_model?, tools?, tool_choice? }
  * @returns {Promise}
  */
-export async function apiAgentChatDefaultProxy(payload: any = {}) {
+export async function apiAgentChatDefaultProxy(
+    payload: any = {},
+    options: { signal?: AbortSignal } = {},
+) {
     const body = buildDefaultProxyBody(payload);
     return backendAPI.post('/api/agent/chat/default-proxy', body, {
         timeout: AGENT_REQUEST_TIMEOUT_MS,
+        signal: options.signal,
     });
 }
 
@@ -128,10 +139,13 @@ async function agentChatStream(
     if (token) headers.Authorization = `Bearer ${token}`;
     const deviceId = getOrCreateGuestDeviceId();
     if (deviceId) headers['X-Guest-Device-Id'] = deviceId;
-    // V3.7.7 批次 F 修正：游客签名身份随流式请求携带（X-Guest-Token），与 axios
-    // 请求同身份——缺失时流式请求回落派生桶，同一游客在在线统计/配额桶中裂成两人
-    const guestToken = getGuestToken();
+    // 与 client.ts 拦截器严格同口径：有登录态时不携带 X-Guest-Token，并透传分享模式标识
+    const guestToken = !token ? (getGuestToken() || '') : '';
     if (guestToken) headers['X-Guest-Token'] = guestToken;
+    if (readShareModeFromUrl()) {
+        headers['X-Share-Mode'] = '1';
+        headers['X-Guest-Allow'] = '1';
+    }
     const clientId = getPresenceClientId();
     if (clientId) headers['X-Presence-Client-Id'] = clientId;
 
@@ -196,54 +210,86 @@ async function agentChatStream(
     let streamError = '';
     let done = false;
 
-    while (!done) {
-        const { value, done: rdDone } = await reader.read();
-        if (rdDone) break;
-        buffer += decoder.decode(value, { stream: true });
-        let frameEnd: number;
-        while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
-            const frame = buffer.slice(0, frameEnd);
-            buffer = buffer.slice(frameEnd + 2);
-            for (const line of frame.split('\n')) {
-                if (!line.startsWith('data:')) continue;
-                const dataStr = line.slice(5).trim();
-                if (dataStr === '[DONE]') {
-                    done = true;
-                    break;
-                }
-                try {
-                    const evt = JSON.parse(dataStr);
-                    if (evt.type === 'reasoning') {
-                        // V3.7.8：思考型模型的思考增量（reasoning_content），供前端实时展示思考过程
-                        reasoning += String(evt.delta || '');
-                        handlers.onReasoning?.(reasoning);
-                    } else if (evt.type === 'delta') {
-                        reply += String(evt.delta || '');
-                        handlers.onDelta?.(reply);
-                    } else if (evt.type === 'meta') {
-                        usedModel = String(evt.model || usedModel);
-                        handlers.onMeta?.({
-                            model: usedModel || undefined,
-                            streamMode: evt.stream_mode ? String(evt.stream_mode) : undefined,
-                        });
-                    } else if (evt.type === 'final') {
-                        reply = String(evt.reply ?? reply);
-                        rawData = evt.rawData || null;
-                        usedModel = String(evt.model || usedModel);
-                        // V3.7.8：final 携带权威完整思考文本（覆盖增量累积，防丢包不一致）
-                        if (typeof evt.reasoning === 'string' && evt.reasoning) reasoning = evt.reasoning;
-                        quota = evt.quota ?? null;
-                        cost = Number(evt.cost) || 0;
-                        usage = evt.usage || rawData?.usage || null;
-                        if (evt.stream_fallback) streamFallback = String(evt.stream_fallback);
-                    } else if (evt.type === 'error') {
-                        streamError = String(evt.message || 'upstream error');
-                    }
-                } catch {
-                    /* 无法解析的行静默跳过 */
-                }
+    const processFrame = (frame: string) => {
+        for (const line of frame.split('\n')) {
+            if (!line.startsWith('data:')) continue;
+            const dataStr = line.slice(5).trim();
+            if (dataStr === '[DONE]') {
+                done = true;
+                break;
             }
-            if (done) break;
+            try {
+                const evt = JSON.parse(dataStr);
+                if (evt.type === 'reasoning') {
+                    // V3.7.8：思考型模型的思考增量（reasoning_content），供前端实时展示思考过程
+                    reasoning += String(evt.delta || '');
+                    handlers.onReasoning?.(reasoning);
+                } else if (evt.type === 'delta') {
+                    reply += String(evt.delta || '');
+                    handlers.onDelta?.(reply);
+                } else if (evt.type === 'meta') {
+                    usedModel = String(evt.model || usedModel);
+                    handlers.onMeta?.({
+                        model: usedModel || undefined,
+                        streamMode: evt.stream_mode ? String(evt.stream_mode) : undefined,
+                    });
+                } else if (evt.type === 'final') {
+                    reply = String(evt.reply ?? reply);
+                    rawData = evt.rawData || null;
+                    usedModel = String(evt.model || usedModel);
+                    // V3.7.8：final 携带权威完整思考文本（覆盖增量累积，防丢包不一致）
+                    if (typeof evt.reasoning === 'string' && evt.reasoning) reasoning = evt.reasoning;
+                    quota = evt.quota ?? null;
+                    cost = Number(evt.cost) || 0;
+                    usage = evt.usage || rawData?.usage || null;
+                    if (evt.stream_fallback) streamFallback = String(evt.stream_fallback);
+                } else if (evt.type === 'error') {
+                    streamError = String(evt.message || 'upstream error');
+                }
+            } catch {
+                /* 无法解析的行静默跳过 */
+            }
+        }
+    };
+
+    try {
+        while (!done) {
+            const { value, done: rdDone } = await reader.read();
+            if (rdDone) {
+                buffer += decoder.decode();
+                buffer = buffer.replace(/\r\n/g, '\n');
+                let frameEnd: number;
+                while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
+                    const frame = buffer.slice(0, frameEnd);
+                    buffer = buffer.slice(frameEnd + 2);
+                    processFrame(frame);
+                    if (done) break;
+                }
+                if (!done && buffer.trim()) {
+                    processFrame(buffer);
+                }
+                break;
+            }
+            buffer += decoder.decode(value, { stream: true });
+            buffer = buffer.replace(/\r\n/g, '\n');
+            let frameEnd: number;
+            while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
+                const frame = buffer.slice(0, frameEnd);
+                buffer = buffer.slice(frameEnd + 2);
+                processFrame(frame);
+                if (done) break;
+            }
+        }
+    } finally {
+        try {
+            await reader.cancel();
+        } catch {
+            /* ignore cancel error */
+        }
+        try {
+            reader.releaseLock();
+        } catch {
+            /* ignore release error */
         }
     }
 
@@ -418,10 +464,14 @@ function buildAgentCompletionsBody(payload: any = {}): Record<string, any> {
 /**
  * 后端代理模式聊天（非流式）
  */
-export async function apiAgentChatCompletions(payload: any = {}) {
+export async function apiAgentChatCompletions(
+    payload: any = {},
+    options: { signal?: AbortSignal } = {},
+) {
     const body = buildAgentCompletionsBody(payload);
     return backendAPI.post('/api/agent/chat/completions', body, {
         timeout: AGENT_REQUEST_TIMEOUT_MS, // LLM 推理可能需要较长时间
+        signal: options.signal,
     });
 }
 
@@ -505,9 +555,13 @@ function buildAgentProxyBody(payload: any = {}): Record<string, any> {
 /**
  * 个人 Key 聊天（后端转发，非流式）
  */
-export async function apiAgentChatProxy(payload: any = {}) {
+export async function apiAgentChatProxy(
+    payload: any = {},
+    options: { signal?: AbortSignal } = {},
+) {
     const body = buildAgentProxyBody(payload);
     return backendAPI.post('/api/agent/chat/proxy', body, {
         timeout: AGENT_REQUEST_TIMEOUT_MS, // LLM 推理可能需要较长时间
+        signal: options.signal,
     });
 }

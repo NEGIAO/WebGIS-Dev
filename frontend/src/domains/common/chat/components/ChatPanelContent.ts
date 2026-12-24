@@ -556,30 +556,33 @@ export class Instance {
 		};
 	}
 
-	private async executeToolsAndUpdateUI(toolCalls: any[], assistantMsgIndex: number) {
+	private async executeToolsAndUpdateUI(toolCalls: any[], assistantMsg: any, seq: number) {
 		const list = this.session.messages.value;
 		const statusStartedAt = Date.now();
-		const statusMsgIndex =
-			list.push({
-				role: 'assistant',
-				content: '',
-				time: statusStartedAt,
-				isToolStatus: true,
-				toolCalls: toolCalls.map((tc) => ({
-					name: tc.name,
-					label: getToolDisplayName(tc.name, tc.arguments),
-					argsSummary: summarizeToolArgs(tc.arguments),
-					status: 'executing',
-				})),
-			}) - 1;
+		const statusMsg: any = {
+			role: 'assistant',
+			content: '',
+			time: statusStartedAt,
+			isToolStatus: true,
+			toolCalls: toolCalls.map((tc) => ({
+				name: tc.name,
+				label: getToolDisplayName(tc.name, tc.arguments),
+				argsSummary: summarizeToolArgs(tc.arguments),
+				status: 'executing',
+			})),
+		};
+		list.push(statusMsg);
 
 		this.messageListRef.value?.scrollToBottom(false);
 		const toolResults = await this.agentExecutor.value.executeToolCalls(toolCalls);
+		if (seq !== this.requestSeq || !list.includes(statusMsg)) {
+			return { toolResultSummary: '', userResultSummary: '', resultingMapContext: null };
+		}
 		const totalDurationMs = Math.max(0, Date.now() - statusStartedAt);
 		const perToolFallback = toolCalls.length ? Math.round(totalDurationMs / toolCalls.length) : 0;
 
-		list[statusMsgIndex].durationMs = totalDurationMs;
-		list[statusMsgIndex].toolCalls = toolCalls.map((tc, idx) => {
+		statusMsg.durationMs = totalDurationMs;
+		statusMsg.toolCalls = toolCalls.map((tc, idx) => {
 			const result = toolResults[idx];
 			return {
 				name: tc.name,
@@ -591,10 +594,13 @@ export class Instance {
 			};
 		});
 
-		if (!list[assistantMsgIndex]?.content && !list[assistantMsgIndex]?.reasoning) {
-			list.splice(assistantMsgIndex, 1);
-		} else if (list[assistantMsgIndex]) {
-			delete list[assistantMsgIndex].streamingState;
+		const assistantIdx = assistantMsg ? list.indexOf(assistantMsg) : -1;
+		if (assistantIdx !== -1) {
+			if (!assistantMsg.content && !assistantMsg.reasoning) {
+				list.splice(assistantIdx, 1);
+			} else {
+				delete assistantMsg.streamingState;
+			}
 		}
 
 		this.messageListRef.value?.scrollToBottom(false);
@@ -641,12 +647,18 @@ export class Instance {
 			if (lastCtx?.role === 'user') requestHistory = requestHistory.slice(0, -1);
 		}
 
-		const locationContextText = await this.buildFirstMessageLocationContext();
+		// 同步置位 isLoading，防止 buildFirstMessageLocationContext() 的 await 窗口内双发
+		this.isLoading.value = true;
+		let locationContextText: string;
+		try {
+			locationContextText = await this.buildFirstMessageLocationContext();
+		} catch {
+			locationContextText = '';
+		}
 		const mapContext = this.mapContextApi.buildMapContext();
 		this.mapContextBadge.value = formatMapContextBadge(mapContext);
 
 		if (!skipUserPush) this.session.pushUser(userMsg);
-		this.isLoading.value = true;
 		this.messageListRef.value?.scrollToLatest?.(false);
 
 		const seq = ++this.requestSeq;
@@ -656,9 +668,10 @@ export class Instance {
 		let firstThinkingStart = 0;
 		const assistantMsgIndex = this.session.pushAssistant('');
 		const list = this.session.messages.value;
-		list[assistantMsgIndex].reasoning = '';
-		list[assistantMsgIndex].streamingState = 'connecting';
-		list[assistantMsgIndex].startedAt = firstStartedAt;
+		const assistantMsg = list[assistantMsgIndex];
+		assistantMsg.reasoning = '';
+		assistantMsg.streamingState = 'connecting';
+		assistantMsg.startedAt = firstStartedAt;
 
 		let totalCallCost = 0;
 		this.config.lastCallCost = 0;
@@ -720,7 +733,8 @@ export class Instance {
 
 				const { toolResultSummary, userResultSummary, resultingMapContext } = await this.executeToolsAndUpdateUI(
 					finalToolCalls,
-					assistantMsgIndex,
+					assistantMsg,
+					seq,
 				);
 				if (seq !== this.requestSeq) return;
 
@@ -835,7 +849,7 @@ export class Instance {
 					}
 					roundNo++;
 
-					const executed = await this.executeToolsAndUpdateUI(nextCalls, finalIdx);
+					const executed = await this.executeToolsAndUpdateUI(nextCalls, list[finalIdx], seq);
 					if (seq !== this.requestSeq) return;
 					lastUserResultSummary = executed.userResultSummary;
 
@@ -869,22 +883,33 @@ export class Instance {
 			}
 
 			if (!this.config.isDefaultAIMode && !this.config.isPersonalMode) {
-				await this.config.reloadAgentConfig(false);
-				this.config.lastCallCost = Math.max(0, Math.round(totalCallCost));
+				try {
+					await this.config.reloadAgentConfig(false);
+					this.config.lastCallCost = Math.max(0, Math.round(totalCallCost));
+				} catch {
+					// 回复已完成，后台配置刷新失败不得覆盖已成功答复
+				}
 			}
 		} catch (error: any) {
 			this.flushRafNow();
 			if (seq !== this.requestSeq) return;
-			delete list[assistantMsgIndex]?.streamingState;
+			const targetMsg = list.includes(assistantMsg)
+				? assistantMsg
+				: list[this.session.pushAssistant('')];
+			delete targetMsg.streamingState;
 			if (error?.isQuotaExceeded) {
 				const quotaMsg = this.t('chat.quotaToolUnavailable');
-				list[assistantMsgIndex].content = quotaMsg;
+				targetMsg.content = quotaMsg;
 				this.config.statusHint = quotaMsg;
-				await this.config.reloadAgentConfig(false);
+				try {
+					await this.config.reloadAgentConfig(false);
+				} catch {
+					/* ignore */
+				}
 			} else {
-				list[assistantMsgIndex].content = this.t('chat.requestFailed', { error: error.message });
+				targetMsg.content = this.t('chat.requestFailed', { error: error.message });
 			}
-			list[assistantMsgIndex].isError = true;
+			targetMsg.isError = true;
 		} finally {
 			if (seq === this.requestSeq) {
 				this.activeAbortController = null;
@@ -926,10 +951,12 @@ export class Instance {
 		const seq = ++this.requestSeq;
 		this.isLoading.value = true;
 		const assistantIdx = this.session.pushAssistant('');
+		const assistantMsg = this.session.messages.value[assistantIdx];
 		try {
 			const { userResultSummary } = await this.executeToolsAndUpdateUI(
 				[{ name: 'switch_basemap', arguments: { intent: cmd.intent } }],
-				assistantIdx,
+				assistantMsg,
+				seq,
 			);
 			if (seq !== this.requestSeq) return;
 			const messages = this.session.messages.value;

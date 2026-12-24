@@ -52,6 +52,8 @@ export interface UseCesiumLayersOptions {
     tiandituToken?: any;
     /** ovital tdtkey token */
     ovitalTdtkeyToken?: any;
+    /** 河南大学 ArcGIS Token */
+    henuArcgisToken?: any;
     /** Cesium ion token */
     cesiumIonToken?: any;
     /** 数据导入模块句柄 */
@@ -64,6 +66,7 @@ export function useCesiumLayers({
     message,
     tiandituToken,
     ovitalTdtkeyToken,
+    henuArcgisToken,
     cesiumIonToken,
     dataImport,
 } = {} as UseCesiumLayersOptions) {
@@ -94,6 +97,7 @@ export function useCesiumLayers({
 
     const getTiandituToken = () => readRuntimeValue(tiandituToken);
     const getOvitalTdtkey = () => readRuntimeValue(ovitalTdtkeyToken);
+    const getHenuArcgisToken = () => readRuntimeValue(henuArcgisToken);
     const getCesiumIonToken = () => readRuntimeValue(cesiumIonToken);
 
     const imageryLayerHandles: any[] = [];
@@ -203,6 +207,7 @@ export function useCesiumLayers({
         getCesium,
         getTiandituToken,
         getOvitalTdtkey,
+        getHenuArcgisToken,
         customXyzBasemapUrl,
         activeBasemap,
         applyBasemap,
@@ -280,14 +285,23 @@ export function useCesiumLayers({
         bindCesiumArcgisIdentify();
     });
 
-    const rsvcInitTimer = setInterval(() => {
+    let rsvcInitTimer: ReturnType<typeof setInterval> | null = setInterval(() => {
         if (getViewer?.() && getCesium?.()) {
-            clearInterval(rsvcInitTimer);
+            if (rsvcInitTimer) {
+                clearInterval(rsvcInitTimer);
+                rsvcInitTimer = null;
+            }
             ensureRemoteServiceAdapter();
             bindCesiumArcgisIdentify();
         }
     }, 500);
-    setTimeout(() => clearInterval(rsvcInitTimer), 15000);
+    let rsvcInitStopTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        if (rsvcInitTimer) {
+            clearInterval(rsvcInitTimer);
+            rsvcInitTimer = null;
+        }
+        rsvcInitStopTimer = null;
+    }, 15000);
 
     watch(activeTerrain, async (value) => {
         if (!getViewer?.() || !getCesium?.()) return;
@@ -580,6 +594,15 @@ export function useCesiumLayers({
     }
 
     function cleanupLayers() {
+        if (rsvcInitTimer) {
+            clearInterval(rsvcInitTimer);
+            rsvcInitTimer = null;
+        }
+        if (rsvcInitStopTimer) {
+            clearTimeout(rsvcInitStopTimer);
+            rsvcInitStopTimer = null;
+        }
+        basemapSwitcher.cleanup();
         clearBaseImageryLayers();
         clearTdtBoundaryLayer();
         clearTdtTextLabelLayer();

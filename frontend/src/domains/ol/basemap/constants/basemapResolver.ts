@@ -83,16 +83,19 @@ export function getBasemapOptionLabel(optionId: string): string {
  * @param tiandituTk 天地图 Token
  * @param ovitalTdtkey 奥维 TDT Key（L2 密钥，管理员写入数据库后运行时注入）
  * @param customUrl 自定义 URL
+ * @param henuArcgisToken 河南大学 ArcGIS Token（L2 密钥，管理员写入数据库后运行时注入）
  * @returns 图层配置列表
  */
 export function createLayerConfigs(
     tiandituTk: string = '',
     ovitalTdtkey: string = '',
     customUrl: string = '',
+    henuArcgisToken: string = '',
 ) {
     const context: TileLayerContext = {
         tiandituTk,
         ovitalTdtkey,
+        henuArcgisToken,
         customUrl,
     };
 

@@ -152,9 +152,10 @@ export function validateTileLayerDefinitions(
     // 聚合警告（V3.7.16）：url 含 token 占位符但未声明 needsContext——运行时占位符
     // 照常替换，但密钥池容灾（resolveRuntimeTokenPoolKey）无法按层判定所属池。
     // 天地图条目属既有缺失（见 bugfix-optimization-plan.md），聚合为单条警告防刷屏。
-    const PLACEHOLDER_TO_CONTEXT: ReadonlyArray<readonly [string, 'tiandituTk' | 'ovitalTdtkey']> = [
+    const PLACEHOLDER_TO_CONTEXT: ReadonlyArray<readonly [string, 'tiandituTk' | 'ovitalTdtkey' | 'henuArcgisToken']> = [
         ['{tiandituTk}', 'tiandituTk'],
         ['{ovitalTdtkey}', 'ovitalTdtkey'],
+        ['{henuArcgisToken}', 'henuArcgisToken'],
     ];
     for (const [placeholder, contextKey] of PLACEHOLDER_TO_CONTEXT) {
         const missing = definitions.filter(

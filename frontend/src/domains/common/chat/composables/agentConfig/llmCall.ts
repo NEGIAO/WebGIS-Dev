@@ -93,7 +93,7 @@ export function createLlmCallMethod(config: any) {
                 if (onDelta && shouldUseStream(effectiveMode)) {
                     return await defaultProxyChatStream(streamPayload, { onDelta, onReasoning, onMeta, signal });
                 }
-                const result = await apiAgentChatDefaultProxy(streamPayload);
+                const result = await apiAgentChatDefaultProxy(streamPayload, { signal });
                 rawData = result?.data || result || {};
                 reply = String(rawData?.reply || '').trim();
                 usedModel = String(rawData?.model || finalModel || '');
@@ -129,7 +129,7 @@ export function createLlmCallMethod(config: any) {
                 if (onDelta && shouldUseStream(effectiveMode)) {
                     return await apiAgentChatProxyStream(streamPayload, { onDelta, onReasoning, onMeta, signal });
                 }
-                const result = await apiAgentChatProxy(streamPayload);
+                const result = await apiAgentChatProxy(streamPayload, { signal });
                 rawData = result?.data || result || {};
                 reply = String(rawData?.reply || '').trim();
                 usedModel = String(rawData?.model || dc.model || '');
@@ -174,7 +174,7 @@ export function createLlmCallMethod(config: any) {
                 if (onDelta && shouldUseStream(effectiveMode)) {
                     return await apiAgentChatCompletionsStream(chatPayload, { onDelta, onReasoning, onMeta, signal });
                 }
-                const result = await apiAgentChatCompletions(chatPayload);
+                const result = await apiAgentChatCompletions(chatPayload, { signal });
                 rawData = result?.data || result || {};
                 reply = String(rawData?.reply || '').trim();
                 usedModel = String(rawData?.model || '');

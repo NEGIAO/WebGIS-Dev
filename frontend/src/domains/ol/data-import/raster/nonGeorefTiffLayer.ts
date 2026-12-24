@@ -288,8 +288,9 @@ export function createNonGeorefTiffLayerFactory({
                 rasterBandCount: sourceBandCount,
             },
         });
+        let activePngUrl = pngUrl;
         const id = addManagedLayerRecord({
-            disposeResources: () => { URL.revokeObjectURL(pngUrl); layer.getSource()?.dispose?.(); },
+            disposeResources: () => { URL.revokeObjectURL(activePngUrl); layer.getSource()?.dispose?.(); },
             name,
             type,
             sourceType,
@@ -306,19 +307,33 @@ export function createNonGeorefTiffLayerFactory({
                 sourceProjection: layerProjection,
                 sourceExtent: extent,
                 /** 右键「设置 NoData」入口：重绘预览图并整体替换 ImageStatic 源 */
-                applyRasterNodata: async (value: string | null) => {
-                    const parsed = parseNodataSpec(value ?? '');
-                    if (parsed.error) {
-                        throw new Error(parsed.error);
-                    }
-                    nodataState.spec = parsed.spec.values.length || parsed.spec.ranges.length
-                        ? parsed.spec
-                        : null;
-                    nodataState.text = nodataState.spec ? parsed.spec.raw : '';
-                    const nextBlob = await renderPreviewBlob();
-                    layer.setSource(createImageSource(URL.createObjectURL(nextBlob)));
-                    return { nodataValue: nodataState.text };
-                },
+                applyRasterNodata: (() => {
+                    let nodataSeq = 0;
+                    return async (value: string | null) => {
+                        const parsed = parseNodataSpec(value ?? '');
+                        if (parsed.error) {
+                            throw new Error(parsed.error);
+                        }
+                        const seq = ++nodataSeq;
+                        nodataState.spec = parsed.spec.values.length || parsed.spec.ranges.length
+                            ? parsed.spec
+                            : null;
+                        nodataState.text = nodataState.spec ? parsed.spec.raw : '';
+                        const nextBlob = await renderPreviewBlob();
+                        const nextUrl = URL.createObjectURL(nextBlob);
+                        if (seq !== nodataSeq) {
+                            URL.revokeObjectURL(nextUrl);
+                            return { nodataValue: nodataState.text };
+                        }
+                        const prevUrl = activePngUrl;
+                        activePngUrl = nextUrl;
+                        layer.setSource(createImageSource(nextUrl));
+                        if (prevUrl && prevUrl !== nextUrl) {
+                            URL.revokeObjectURL(prevUrl);
+                        }
+                        return { nodataValue: nodataState.text };
+                    };
+                })(),
             },
             layer,
         });

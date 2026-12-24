@@ -24,7 +24,10 @@ from api.auth.quota import (
 )
 from api.auth.system_config import _get_system_config_value_sync
 
+from pydantic import BaseModel, Field
+
 from config.load import get_int
+from core.time_utils import iso_now
 
 from .constants import (
     CONFIG_KEY_AVAILABLE_MODELS,
@@ -544,7 +547,7 @@ async def agent_chat_default_proxy(
     location_context = str(payload.location_context or "").strip()
     if not location_context:
         client_ip = _extract_client_ip(request)
-        ip_location = await _try_get_location_from_ip_async(client_ip)
+        ip_location = await _try_get_location_from_ip_async(client_ip, request)
         if ip_location:
             location_context = ip_location
 
@@ -936,6 +939,8 @@ async def agent_chat_completions_stream(
 
     async def _event_generator():
         upstream_status = 200
+        streamed_chars = 0
+        quota_consumed = False
         yield ": connected\n\n"
         try:
             async for evt in _iter_upstream_chat_events(
@@ -957,6 +962,8 @@ async def agent_chat_completions_stream(
                 if evt_type == "_done":
                     yield "data: [DONE]\n\n"
                     continue
+                if evt_type in ("delta", "reasoning"):
+                    streamed_chars += len(str(evt.get("delta") or ""))
                 if evt_type == "final":
                     usage = evt.get("usage")
                     if not isinstance(usage, dict) or not usage:
@@ -967,6 +974,7 @@ async def agent_chat_completions_stream(
                     agent_cost, quota_after = await asyncio.to_thread(
                         _consume_agent_quota_sync, username, role, quota_subject, usage,
                     )
+                    quota_consumed = True
                     evt_out = dict(evt)
                     evt_out["quota"] = quota_after
                     evt_out["cost"] = agent_cost
@@ -980,6 +988,14 @@ async def agent_chat_completions_stream(
                 yield _sse_event(evt)
         except asyncio.CancelledError:
             upstream_status = 499
+            if streamed_chars > 0 and not quota_consumed:
+                try:
+                    await asyncio.shield(
+                        asyncio.to_thread(_consume_agent_quota_sync, username, role, quota_subject, {})
+                    )
+                    quota_consumed = True
+                except Exception as q_exc:
+                    logger.warning("流式中断最低配额扣减失败: %s", q_exc)
             raise
         finally:
             elapsed_ms = (time.perf_counter() - started_at) * 1000.0
@@ -1095,7 +1111,7 @@ async def get_available_models(
     request: Request,
     session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
     override_base_url: Optional[str] = Query(default=None, max_length=500),
-    override_api_key: Optional[str] = Query(default=None, max_length=200),
+    override_api_key: Optional[str] = Query(default=None, max_length=5000),
     use_default_ai: bool = False,
     refresh: bool = Query(default=False),
 ) -> Dict[str, Any]:
@@ -1124,9 +1140,11 @@ async def get_available_models(
     else:
         if override_base_url_clean:
             # 同 /chat/completions：query 形式同样会把平台 Key 发往调用方地址，护栏口径必须一致。
+            # 传入自备 Key 时跳过平台服务商白名单（与 /chat/proxy 一致），仍强制 https/私网/DNS 校验。
             base_url = await _validate_override_base_url_async(
                 override_base_url_clean,
                 has_override_key=bool(override_api_key_clean),
+                enforce_host_allowlist=not bool(override_api_key_clean),
             )
         else:
             base_url = str(runtime.get("base_url") or DEFAULT_AGENT_BASE_URL).strip()
@@ -1258,6 +1276,10 @@ async def _cache_models_async(models: List[Dict[str, Any]]) -> None:
         logger.debug(f"Background model caching failed: {e}")
 
 
+class UpdateUserModelPreferenceRequest(BaseModel):
+    preferred_model: str = Field(default="", max_length=160)
+
+
 def _save_user_model_preference_sync(username: str, preferred_model: str) -> None:
     """在工作线程中校验并保存用户模型偏好，避免阻塞事件循环。"""
     if preferred_model:
@@ -1269,6 +1291,7 @@ def _save_user_model_preference_sync(username: str, preferred_model: str) -> Non
                 detail=f"不支持的模型: {preferred_model}",
             )
 
+    now_iso = iso_now()
     with _db_connection() as conn:
         conn.execute(
             """
@@ -1286,11 +1309,11 @@ def _save_user_model_preference_sync(username: str, preferred_model: str) -> Non
         conn.execute(
             """
             INSERT INTO user_preferences (username, preferred_agent_model, updated_at)
-            VALUES (?, ?, datetime('now'))
+            VALUES (?, ?, ?)
             ON CONFLICT(username)
-            DO UPDATE SET preferred_agent_model = excluded.preferred_agent_model, updated_at = datetime('now')
+            DO UPDATE SET preferred_agent_model = excluded.preferred_agent_model, updated_at = excluded.updated_at
             """,
-            (username, preferred_model),
+            (username, preferred_model, now_iso),
         )
         conn.commit()
         logger.info(f"User {username} preferred model updated to {preferred_model or '(cleared)'}")
@@ -1298,12 +1321,17 @@ def _save_user_model_preference_sync(username: str, preferred_model: str) -> Non
 
 @router.patch("/user/preference")
 async def update_user_model_preference(
-    payload: Dict[str, Any],
-    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
+    payload: UpdateUserModelPreferenceRequest,
+    session: Dict[str, Any] = Depends(require_account),
 ) -> Dict[str, Any]:
-    """保存用户的模型偏好设置到 user_preferences 表。"""
+    """保存用户的模型偏好设置到 user_preferences 表（仅已登录账号）。"""
+    if session.get("requires_email_binding"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="请先绑定并验证邮箱后再保存模型偏好",
+        )
     username = str(session.get("username") or "")
-    preferred_model = _normalize_model(str(payload.get("preferred_model") or ""))
+    preferred_model = _normalize_model(str(payload.preferred_model or ""))
 
     try:
         await asyncio.to_thread(_save_user_model_preference_sync, username, preferred_model)
@@ -1313,7 +1341,7 @@ async def update_user_model_preference(
         logger.error(f"Failed to update user model preference: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to save model preference: {str(e)}",
+            detail="保存模型偏好失败，请稍后重试",
         )
 
     return {
@@ -1355,7 +1383,7 @@ async def agent_chat_proxy(
     location_context = str(payload.location_context or "").strip()
     if not location_context:
         client_ip = _extract_client_ip(request)
-        ip_location = await _try_get_location_from_ip_async(client_ip)
+        ip_location = await _try_get_location_from_ip_async(client_ip, request)
         if ip_location:
             location_context = ip_location
 

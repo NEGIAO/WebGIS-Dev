@@ -419,7 +419,7 @@ svg {
 .eco-tool-tile:hover:not(.active) {
     color: var(--toc-primary);
     border-color: rgba(var(--brand-primary-dark-rgb), 0.42);
-    background: #ffffff;
+    background: var(--bg-primary);
     transform: translateY(-2px);
     box-shadow: 0 6px 14px rgba(var(--brand-primary-rgb), 0.15);
 }
@@ -434,7 +434,7 @@ svg {
 
 .eco-tool-tile.active {
     background: var(--brand-gradient);
-    color: #ffffff;
+    color: var(--text-on-brand);
     border-color: transparent;
     font-weight: 600;
     box-shadow:
@@ -526,7 +526,7 @@ svg {
     flex-shrink: 0;
     border: none;
     background: var(--brand-gradient);
-    color: #ffffff;
+    color: var(--text-on-brand);
     font-size: var(--toc-font-sm);
     font-weight: 600;
     padding: 0 13px;
@@ -609,7 +609,7 @@ svg {
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
-    background: #ffffff;
+    background: var(--bg-primary);
     color: var(--toc-text-secondary);
     border: 1px solid rgba(var(--brand-primary-rgb), 0.28);
     border-bottom-width: 2px;
@@ -741,7 +741,7 @@ svg {
 }
 
 .tab.active {
-    color: #ffffff;
+    color: var(--text-on-brand);
     font-weight: 600;
 }
 
@@ -1075,7 +1075,7 @@ svg {
 .draw-tool-btn.active {
     border-color: var(--toc-primary-light);
     background: var(--toc-primary-light);
-    color: #ffffff;
+    color: var(--text-on-brand);
     font-weight: 600;
 }
 

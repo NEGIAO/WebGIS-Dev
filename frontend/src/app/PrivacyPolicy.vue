@@ -334,7 +334,7 @@
 }
 
 .back-link-sep {
-    color: var(--border-light, #d6e2d8);
+    color: var(--border-light);
 }
 
 .back-link a {

@@ -582,6 +582,8 @@ export class Instance {
 
 	//#region 生命周期
 
+	private isUnmounted = false;
+
 	private init() {
         useDismissable({ active: this.showLayerContextMenu, outside: false, onDismiss: () => this.closeLayerContextMenu() });
 		watch(this.showLayerManager, async (visible) => {
@@ -593,6 +595,7 @@ export class Instance {
 				return;
 			}
 			await nextTick();
+			if (!this.showLayerManager.value || this.isUnmounted) return;
 			this.updateLayerManagerAnchor();
 			this.bindAnchorListeners();
 		});
@@ -605,6 +608,7 @@ export class Instance {
 		});
 
 		onBeforeUnmount(() => {
+			this.isUnmounted = true;
 			this.unbindAnchorListeners();
 			this.clearLongPressTimer();
 			this.cancelPendingExpand();
@@ -966,6 +970,7 @@ export class Instance {
 	};
 
 	private bindAnchorListeners() {
+		this.unbindAnchorListeners();
 		window.addEventListener('resize', this.updateLayerManagerAnchor);
 		window.addEventListener('scroll', this.updateLayerManagerAnchor, true);
 

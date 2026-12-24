@@ -14,7 +14,6 @@ import { getGuestToken } from '@common/user/services/guestTokenStore';
 // 该桶以 `export *` 汇总 14 个 store（含 OL / chat / data-import 域），
 // `export *` 对含副作用的模块无法被 tree-shake，会把整张 store 图拖进入口 chunk。
 import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
-import { markIpLocationFromBackend } from '@common/map-view/services/autoLocationMark';
 import { injectAppVersionToUrl } from '@common/url-state/appVersionQuery';
 import { checkAppVersionStale } from '@common/app/useAppVersionCheck';
 import { installMobileViewportLock } from '@/utils/mobileViewportLock';
@@ -76,7 +75,11 @@ void userPreferencesStore.bootstrap();
 // 仅 /home 触发（落地页 / 不需要定位标记），GPS 授权仍由既有流程覆盖为 loc=gps。
 // 失败静默不写 loc；markIpLocationFromBackend 内部保证整页只执行一次。
 router.afterEach((to) => {
-    if (to.path === '/home') void markIpLocationFromBackend(to.path);
+    if (to.path === '/home') {
+        void import('@common/map-view/services/autoLocationMark').then(({ markIpLocationFromBackend }) =>
+            markIpLocationFromBackend(to.path),
+        );
+    }
 });
 
 // Mount immediately so RouterView and GlobalLoading can render during async guards.

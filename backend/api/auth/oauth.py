@@ -22,6 +22,7 @@ from config import get_int, get_settings, get_str
 from .constants import (
     ADMIN_USERNAME,
     GUEST_USERNAME,
+    MAX_AVATAR_INDEX,
     OAUTH_PASSWORD_MARKER_PREFIX,
     OAUTH_STATE_TTL_SECONDS,
     OAUTH_TICKET_TTL_SECONDS,
@@ -35,6 +36,12 @@ from .constants import (
     normalize_role,
 )
 from .db import _db_connection, _iso, _utc_now
+from .email_avatar import (
+    derive_email_avatar_url,
+    is_github_avatar_url,
+    is_gravatar_avatar_url,
+    probe_gravatar_avatar_url,
+)
 from .session import _get_user_by_email_sync
 from .user import _generate_account_username_sync, _get_user_by_id_sync
 
@@ -231,39 +238,74 @@ async def _exchange_code_for_token(provider: str, code: str) -> str:
     else:
         form_data["client_secret"] = config["client_secret"]
 
-    async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
-        response = await client.post(
-            config["token_url"],
-            data=form_data,
-            headers=headers,
-        )
+    try:
+        async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
+            response = await client.post(
+                config["token_url"],
+                data=form_data,
+                headers=headers,
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("OAuth token exchange request failed: provider=%s error=%s", provider, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="第三方授权服务暂时不可用，请稍后重试",
+        ) from exc
     if response.status_code >= 400:
         logger.warning("OAuth token exchange failed: provider=%s status=%s", provider, response.status_code)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="第三方授权码换取失败")
 
-    payload = response.json()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="第三方授权响应格式无效",
+        ) from exc
     token = str(payload.get("access_token") or "").strip()
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="第三方授权响应缺少 access_token")
     return token
 
 
+def _parse_strict_bool(value: Any) -> bool:
+    """严格布尔解析：防止 Google tokeninfo 返回字符串 "false" 时 bool("false") 误判为 True。"""
+    if value is True:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return False
+
+
 async def _fetch_google_profile(access_token: str) -> OAuthProfile:
     """拉取并规范化 Google 用户资料。"""
     config = _oauth_config("google")
-    async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
-        response = await client.get(
-            config["profile_url"],
-            headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
-        )
+    try:
+        async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
+            response = await client.get(
+                config["profile_url"],
+                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Google profile request failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google 认证服务暂时不可用，请稍后重试",
+        ) from exc
     if response.status_code >= 400:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google 用户资料获取失败")
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google 用户资料响应格式无效",
+        ) from exc
     return _normalize_google_profile(data)
 
 
 def _normalize_google_profile(data: Dict[str, Any]) -> OAuthProfile:
-    """将 Google userinfo 响应规范化为 OAuthProfile。"""
+    """将 Google userinfo / tokeninfo 响应规范化为 OAuthProfile。"""
     provider_user_id = str(data.get("sub") or "").strip()
     if not provider_user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google 用户资料缺少 sub")
@@ -271,7 +313,7 @@ def _normalize_google_profile(data: Dict[str, Any]) -> OAuthProfile:
         "provider": "google",
         "provider_user_id": provider_user_id,
         "email": str(data.get("email") or "").strip().lower(),
-        "email_verified": bool(data.get("email_verified")),
+        "email_verified": _parse_strict_bool(data.get("email_verified")),
         "display_name": _normalize_display_name(data.get("name") or data.get("email") or "Google User"),
         "avatar_url": _normalize_avatar_url(data.get("picture")),
     }
@@ -282,7 +324,7 @@ async def verify_google_id_token(id_token: str) -> OAuthProfile:
     验证 Google One Tap / Sign In With Google 返回的 ID Token（JWT）。
 
     使用 Google oauth2/v3/tokeninfo 端点验证 token 的有效性，
-    校验 audience 与配置的 GOOGLE_OAUTH_CLIENT_ID 一致，
+    校验 issuer 与 audience 匹配配置的 GOOGLE_OAUTH_CLIENT_ID，
     返回规范化的 OAuthProfile。
     """
     if not id_token or not str(id_token).strip():
@@ -292,14 +334,33 @@ async def verify_google_id_token(id_token: str) -> OAuthProfile:
     client_id = config["client_id"]
 
     verify_url = get_str("GOOGLE_OAUTH_TOKENINFO_URL", "https://oauth2.googleapis.com/tokeninfo")
-    async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
-        # 安全：id_token 通过 params 传递而非字符串拼接，避免 token 中的 & / # 注入额外查询参数
-        response = await client.get(verify_url, params={"id_token": id_token})
+    try:
+        async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
+            # 安全：id_token 通过 params 传递而非字符串拼接，避免 token 中的 & / # 注入额外查询参数
+            response = await client.get(verify_url, params={"id_token": id_token})
+    except httpx.HTTPError as exc:
+        logger.warning("Google ID token verification request failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google 验证服务暂时不可用",
+        ) from exc
     if response.status_code >= 400:
         logger.warning("Google ID token verification failed: status=%s", response.status_code)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google ID Token 验证失败")
 
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google ID Token 响应格式无效",
+        ) from exc
+
+    # 校验 issuer 为 Google 官方签发方
+    iss = str(data.get("iss") or "").strip()
+    if iss not in {"accounts.google.com", "https://accounts.google.com"}:
+        logger.warning("Google ID token issuer invalid")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google ID Token issuer 无效")
 
     # 校验 audience 必须匹配当前 client_id
     aud = str(data.get("aud") or "").strip()
@@ -313,7 +374,10 @@ async def verify_google_id_token(id_token: str) -> OAuthProfile:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google ID Token audience 不匹配")
 
     # 校验 token 未过期
-    exp = int(data.get("exp") or 0)
+    try:
+        exp = int(data.get("exp") or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google ID Token 过期时间无效") from exc
     if exp > 0 and int(_utc_now().timestamp()) > exp:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google ID Token 已过期")
 
@@ -328,15 +392,31 @@ async def _fetch_github_profile(access_token: str) -> OAuthProfile:
         "X-GitHub-Api-Version": "2022-11-28",
     }
     config = _oauth_config("github")
-    async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
-        profile_response = await client.get(config["profile_url"], headers=headers)
-        emails_response = await client.get(get_str("GITHUB_OAUTH_EMAILS_URL"), headers=headers)
+    try:
+        async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
+            profile_response = await client.get(config["profile_url"], headers=headers)
+            emails_response = await client.get(get_str("GITHUB_OAUTH_EMAILS_URL"), headers=headers)
+    except httpx.HTTPError as exc:
+        logger.warning("GitHub profile request failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GitHub 认证服务暂时不可用，请稍后重试",
+        ) from exc
 
     if profile_response.status_code >= 400:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="GitHub 用户资料获取失败")
 
-    profile = profile_response.json()
-    emails = emails_response.json() if emails_response.status_code < 400 else []
+    try:
+        profile = profile_response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="GitHub 用户资料响应格式无效",
+        ) from exc
+    try:
+        emails = emails_response.json() if emails_response.status_code < 400 else []
+    except ValueError:
+        emails = []
     verified_email = ""
     if isinstance(emails, list):
         primary = [item for item in emails if item.get("primary") and item.get("verified")]
@@ -367,14 +447,28 @@ async def _fetch_huggingface_profile(access_token: str) -> OAuthProfile:
     （HF 注册强制邮箱验证，emailVerified 字段仅反映隐私设置，见 _normalize_huggingface_profile）。
     """
     config = _oauth_config("huggingface")
-    async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
-        response = await client.get(
-            config["profile_url"],
-            headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
-        )
+    try:
+        async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
+            response = await client.get(
+                config["profile_url"],
+                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Hugging Face profile request failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Hugging Face 认证服务暂时不可用，请稍后重试",
+        ) from exc
     if response.status_code >= 400:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Hugging Face 用户资料获取失败")
-    return _normalize_huggingface_profile(response.json())
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Hugging Face 用户资料响应格式无效",
+        ) from exc
+    return _normalize_huggingface_profile(data)
 
 
 def _normalize_huggingface_profile(data: Dict[str, Any]) -> OAuthProfile:
@@ -548,6 +642,85 @@ def _get_user_by_username_sync(username: str) -> Optional[Dict[str, Any]]:
         return dict(row) if row else None
 
 
+async def enrich_oauth_profile_avatar_async(profile: OAuthProfile) -> OAuthProfile:
+    """低频 OAuth 登录阶段按需补充 Gravatar 头像候选。
+
+    仅当 provider 未提供头像、且已验证邮箱非纯数字 QQ 邮箱时，才发起一次带缓存的短超时 HEAD 探测；
+    结果写入瞬态字段 `email_avatar_url`，保持 `profile["avatar_url"]` 与 `oauth_accounts` 语义纯粹。
+    """
+    provider = str(profile.get("provider") or "").strip().lower()
+    provider_avatar = _normalize_avatar_url(profile.get("avatar_url"), provider=provider)
+    if provider_avatar:
+        return profile
+    if not profile.get("email_verified"):
+        return profile
+    email = str(profile.get("email") or "").strip().lower()
+    if not email or derive_email_avatar_url(email):
+        return profile
+    gravatar_url = await probe_gravatar_avatar_url(email)
+    if not gravatar_url:
+        return profile
+    return {**profile, "email_avatar_url": gravatar_url}
+
+
+def _resolve_oauth_user_avatar_url(
+    profile: OAuthProfile,
+    existing_user: Optional[Dict[str, Any]] = None,
+) -> tuple[str, str]:
+    """按统一优先级解析 OAuth 登录/绑定对应的 users.avatar_url。
+
+    返回 `(resolved_url, source_kind)`，其中 `source_kind` 为 `"qq" | "provider" | "gravatar" | ""`：
+    - GitHub：纯数字 QQ 邮箱头像 > GitHub 头像 > Gravatar 兜底；
+    - Google / Hugging Face：provider 头像 > 纯数字 QQ 邮箱头像 > Gravatar 兜底。
+    """
+    provider = str(profile.get("provider") or "").strip().lower()
+    provider_avatar = _normalize_avatar_url(profile.get("avatar_url"), provider=provider)
+    gravatar_fallback = _normalize_avatar_url(profile.get("email_avatar_url"))
+
+    qq_avatar = ""
+    if profile.get("email_verified"):
+        qq_avatar = derive_email_avatar_url(str(profile.get("email") or ""))
+    if not qq_avatar and existing_user and int(existing_user.get("email_verified") or 0) == 1:
+        qq_avatar = derive_email_avatar_url(str(existing_user.get("email") or ""))
+
+    if provider == "github":
+        if qq_avatar:
+            return qq_avatar, "qq"
+        if provider_avatar:
+            return provider_avatar, "provider"
+        if gravatar_fallback:
+            return gravatar_fallback, "gravatar"
+        return "", ""
+
+    if provider_avatar:
+        return provider_avatar, "provider"
+    if qq_avatar:
+        return qq_avatar, "qq"
+    if gravatar_fallback:
+        return gravatar_fallback, "gravatar"
+    return "", ""
+
+
+def get_github_avatar_url_sync(user_id: int) -> str:
+    """查询用户已绑定 GitHub 账号保存的原始头像 URL（用作 QQ 头像加载失败时的二级兜底）。"""
+    if int(user_id or 0) <= 0:
+        return ""
+    with _db_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT avatar_url
+            FROM oauth_accounts
+            WHERE user_id = ? AND provider = 'github'
+            LIMIT 1
+            """,
+            (int(user_id),),
+        ).fetchone()
+        if row is None:
+            return ""
+        raw_url = str(dict(row).get("avatar_url") or "").strip()
+        return _normalize_avatar_url(raw_url, provider="github")
+
+
 def _create_oauth_user_sync(profile: OAuthProfile) -> Dict[str, Any]:
     """为首次 OAuth 登录创建本地 registered 用户并返回用户记录。"""
     now_iso = _iso(_utc_now())
@@ -556,6 +729,10 @@ def _create_oauth_user_sync(profile: OAuthProfile) -> Dict[str, Any]:
     provider = str(profile.get("provider") or "").strip().lower()
     provider_user_id = str(profile.get("provider_user_id") or "").strip()
     password_marker = f"{OAUTH_PASSWORD_MARKER_PREFIX}:{provider}:{provider_user_id}"
+
+    avatar_url, _ = _resolve_oauth_user_avatar_url(profile)
+    # 最终兜底：从 12 套系统预设头像（0..MAX_AVATAR_INDEX）中随机分配，避免全员默认头像 0
+    random_avatar_index = secrets.randbelow(MAX_AVATAR_INDEX + 1)
 
     with _db_connection() as conn:
         username = _generate_account_username_sync(conn, email, display_name)
@@ -568,8 +745,8 @@ def _create_oauth_user_sync(profile: OAuthProfile) -> Dict[str, Any]:
                 username,
                 display_name,
                 password_marker,
-                0,
-                str(profile.get("avatar_url") or "").strip() or None,
+                random_avatar_index,
+                avatar_url or None,
                 email,
                 1 if profile.get("email_verified") else 0,
                 now_iso,
@@ -606,22 +783,49 @@ def _insert_oauth_account_with_conn(conn, user_id: int, profile: OAuthProfile, n
     )
 
 
-def _adopt_oauth_avatar_if_unset_sync(user_id: int, profile: OAuthProfile) -> None:
+def _adopt_oauth_avatar_if_unset_sync(
+    user_id: int,
+    profile: OAuthProfile,
+    existing_user: Optional[Dict[str, Any]] = None,
+) -> None:
     """
-    首次采用第三方头像：仅当 users.avatar_url 仍为 NULL（从未设置）时写入。
-
-    用户在账号中心改选预设头像后 avatar_url 会被置为 ''（显式放弃），
-    此后 OAuth 登录不再覆盖用户选择。
+    按统一优先级更新用户外部头像，严格遵循三态契约：
+    - users.avatar_url 为 NULL（从未设置）：采用解析后的首选头像；
+    - users.avatar_url 为 GitHub 头像且可派生 QQ 头像：升级为 QQ 头像（QQ > GitHub）；
+    - users.avatar_url 为 Gravatar 头像且新来源为 QQ 或 OAuth provider：升级（QQ / Provider > Gravatar）；
+    - users.avatar_url 为 ''（用户显式改选预设头像）或其它非低优先级头像：一律不覆盖。
     """
-    avatar_url = str(profile.get("avatar_url") or "").strip()
-    if not avatar_url or int(user_id or 0) <= 0:
+    if int(user_id or 0) <= 0:
+        return
+    resolved_url, source_kind = _resolve_oauth_user_avatar_url(profile, existing_user)
+    if not resolved_url or not source_kind:
         return
     with _db_connection() as conn:
-        conn.execute(
-            "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url IS NULL",
-            (avatar_url, int(user_id)),
+        row = conn.execute(
+            "SELECT avatar_url FROM users WHERE id = ?",
+            (int(user_id),),
+        ).fetchone()
+        if row is None:
+            return
+        current_raw = dict(row).get("avatar_url")
+        if current_raw is None:
+            conn.execute(
+                "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url IS NULL",
+                (resolved_url, int(user_id)),
+            )
+            conn.commit()
+            return
+        current_text = str(current_raw).strip()
+        should_upgrade = (
+            (source_kind == "qq" and is_github_avatar_url(current_text))
+            or (source_kind in {"qq", "provider"} and is_gravatar_avatar_url(current_text))
         )
-        conn.commit()
+        if should_upgrade and current_text != resolved_url:
+            conn.execute(
+                "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url = ?",
+                (resolved_url, int(user_id), current_raw),
+            )
+            conn.commit()
 
 
 def _link_oauth_to_user_sync(user: Dict[str, Any], profile: OAuthProfile) -> Dict[str, Any]:
@@ -634,7 +838,7 @@ def _link_oauth_to_user_sync(user: Dict[str, Any], profile: OAuthProfile) -> Dic
     with _db_connection() as conn:
         _insert_oauth_account_with_conn(conn, user_id, profile, now_iso)
         conn.commit()
-    _adopt_oauth_avatar_if_unset_sync(user_id, profile)
+    _adopt_oauth_avatar_if_unset_sync(user_id, profile, existing_user=user)
     refreshed = _get_user_by_id_sync(user_id)
     if not refreshed:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="OAuth 绑定后读取用户失败")
@@ -652,12 +856,22 @@ def resolve_oauth_login_user_sync(profile: OAuthProfile) -> Dict[str, Any]:
     account = _get_oauth_account_sync(provider, provider_user_id)
     if account:
         account_user_id = int(account.get("user_id") or 0)
-        # 存量绑定用户（本功能上线前注册）：avatar_url 仍为 NULL 时一次性采用第三方头像。
-        _adopt_oauth_avatar_if_unset_sync(account_user_id, profile)
         user = _get_user_by_id_sync(account_user_id)
-        if user:
-            return user
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="第三方账号绑定的本地用户不存在")
+        if not user:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="第三方账号绑定的本地用户不存在")
+        # 同步 provider 侧最新非空头像到 oauth_accounts，确保二级兜底地址不会滞后为空或旧链接
+        provider_avatar = _normalize_avatar_url(profile.get("avatar_url"), provider=provider)
+        stored_provider_avatar = str(account.get("avatar_url") or "").strip()
+        if provider_avatar and provider_avatar != stored_provider_avatar:
+            with _db_connection() as conn:
+                conn.execute(
+                    "UPDATE oauth_accounts SET avatar_url = ?, updated_at = ? WHERE id = ?",
+                    (provider_avatar, _iso(_utc_now()), int(account.get("id") or 0)),
+                )
+                conn.commit()
+        # 存量绑定用户：avatar_url 为 NULL 时采用首选头像，或由 GitHub/Gravatar 按统一优先级升级。
+        _adopt_oauth_avatar_if_unset_sync(account_user_id, profile, existing_user=user)
+        return _get_user_by_id_sync(account_user_id) or user
 
     email = str(profile.get("email") or "").strip().lower()
     if email and profile.get("email_verified"):

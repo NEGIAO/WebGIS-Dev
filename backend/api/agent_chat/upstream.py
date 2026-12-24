@@ -217,7 +217,7 @@ def _extract_client_ip(request: Request) -> str:
         return str(request.headers["x-forwarded-for"]).split(",")[0].strip()
     if "x-real-ip" in request.headers:
         return str(request.headers["x-real-ip"]).strip()
-    return str(request.client.host or "127.0.0.1")
+    return str((request.client.host if request.client else "") or "127.0.0.1")
 
 
 def _resolve_amap_key() -> str:
@@ -903,7 +903,13 @@ def _is_agent_key_retryable_error(exc: HTTPException) -> bool:
     if int(exc.status_code or 0) != status.HTTP_503_SERVICE_UNAVAILABLE:
         return False
     detail = str(exc.detail or "").lower()
-    return "key" in detail or "rate-limit" in detail or "rate-limited" in detail
+    return (
+        "key" in detail
+        or "rate-limit" in detail
+        or "rate-limited" in detail
+        or "上游鉴权失败" in detail
+        or "unauthorized" in detail
+    )
 
 
 async def _call_upstream_chat_with_key_candidates(
@@ -1579,11 +1585,19 @@ async def _iter_upstream_chat_events(
                             timeout=timeout,
                         ) as resp:
                             if resp.status_code != 200:
-                                if resp.status_code in (404, 405):
-                                    _chat_endpoint_cache_evict(normalized_base, endpoint)
                                 body_text = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
                                 last_error = f"HTTP {resp.status_code}: {body_text}"
                                 logger.warning("[agent-stream] candidate failed: %s %s", endpoint, last_error)
+                                if resp.status_code in (404, 405):
+                                    _chat_endpoint_cache_evict(normalized_base, endpoint)
+                                    continue
+                                if resp.status_code in (401, 403, 429):
+                                    # 鉴权/限流失败：换下一个 API Key，无需重复打同一 key 的其它 endpoint
+                                    break
+                                if 400 <= resp.status_code < 500:
+                                    # 确定性客户端错误（如 400/422）：立即中止重试并透传错误
+                                    yield {"type": "error", "message": last_error}
+                                    return
                                 continue
 
                             _chat_endpoint_cache_put(normalized_base, endpoint)
@@ -1680,7 +1694,7 @@ async def _iter_upstream_chat_events(
                                     yield {"type": "_done"}
                                     return
 
-                            if not committed and not tool_acc and not emitted_any:
+                            if not committed and not tool_acc:
                                 logger.warning(
                                     "[agent-stream] candidate produced nothing: %s | lines=%d data=%d "
                                     "parsed=%d done=%s broke=%s finish=%s reasoning=%d max_tokens=%d "

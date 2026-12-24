@@ -29,8 +29,12 @@ LOCAL_HOSTNAMES = {
 }
 LOCAL_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 
-# DNS 解析结果缓存：{host: (到期时间戳, 是否含私网 IP)}；解析有网络开销，瓦片请求高频故加短缓存
+import threading
+import time
+
+# DNS 解析结果缓存：{host: (到期时间戳 monotonic, 是否含私网 IP)}；解析有网络开销，瓦片请求高频故加短缓存
 _DNS_GUARD_TTL_SECONDS = 60.0
+_dns_guard_lock = threading.Lock()
 _dns_guard_cache: dict = {}
 
 
@@ -154,12 +158,11 @@ def resolve_host_has_private_ip(hostname: str, *, timeout: float = 1.0) -> Tuple
     if literal is not None:
         return is_private_ip(literal), "IP 字面量"
 
-    import time
-
-    now = time.time()
-    cached = _dns_guard_cache.get(host)
-    if cached and cached[0] > now:
-        return cached[1], "缓存结果"
+    now = time.monotonic()
+    with _dns_guard_lock:
+        cached = _dns_guard_cache.get(host)
+        if cached and cached[0] > now:
+            return cached[1], "缓存结果"
 
     # 注：不在 worker 线程中调用进程全局的 socket.setdefaulttimeout()（它本身不影响
     # getaddrinfo，且并发线程交叉恢复会永久污染全局 socket 默认超时）。
@@ -182,10 +185,11 @@ def resolve_host_has_private_ip(hostname: str, *, timeout: float = 1.0) -> Tuple
             unsafe = True
             break
 
-    _dns_guard_cache[host] = (now + _DNS_GUARD_TTL_SECONDS, unsafe)
-    # 缓存无界增长防御：条目极多时整表清空（host 基数正常在几十以内）
-    if len(_dns_guard_cache) > 2048:
-        _dns_guard_cache.clear()
+    with _dns_guard_lock:
+        # 缓存无界增长防御：条目极多时先整表清空再写入
+        if len(_dns_guard_cache) > 2048:
+            _dns_guard_cache.clear()
+        _dns_guard_cache[host] = (time.monotonic() + _DNS_GUARD_TTL_SECONDS, unsafe)
     return unsafe, "解析后判定"
 
 

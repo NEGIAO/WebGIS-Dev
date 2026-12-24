@@ -287,12 +287,14 @@ export class Instance {
         this.tiandituTk = tiandituTk;
         let OVITAL_TDTKEY = getRuntimeMapTokensSync().ovitalTdtkey;
         const ovitalTdtkey = ref(OVITAL_TDTKEY);
+        let HENU_ARCGIS_TOKEN = getRuntimeMapTokensSync().henuArcgisToken;
+        const henuArcgisToken = ref(HENU_ARCGIS_TOKEN);
 
         const { customBasemapUrl: customMapUrl, customMapStyleUrl } = useSharedCustomBasemapUrl();
         this.customMapUrl = customMapUrl;
         this.customMapStyleUrl = customMapStyleUrl;
 
-        const LAYER_CONFIGS = createLayerConfigs(TIANDITU_TK, OVITAL_TDTKEY);
+        const LAYER_CONFIGS = createLayerConfigs(TIANDITU_TK, OVITAL_TDTKEY, '', HENU_ARCGIS_TOKEN);
         const layerList = ref(
             LAYER_CONFIGS.map((cfg: any) => ({
                 id: cfg.id,
@@ -338,6 +340,7 @@ export class Instance {
             basemapCircuitOpenRef: this.basemapCircuitOpen,
             tiandituTkRef: tiandituTk,
             ovitalTdtkeyRef: ovitalTdtkey,
+            henuArcgisTokenRef: henuArcgisToken,
             getTiandituTk: () => TIANDITU_TK,
             setTiandituTk: (value: string) => {
                 TIANDITU_TK = value;
@@ -345,6 +348,10 @@ export class Instance {
             getOvitalTdtkey: () => OVITAL_TDTKEY,
             setOvitalTdtkey: (value: string) => {
                 OVITAL_TDTKEY = value;
+            },
+            getHenuArcgisToken: () => HENU_ARCGIS_TOKEN,
+            setHenuArcgisToken: (value: string) => {
+                HENU_ARCGIS_TOKEN = value;
             },
             layerListRef: layerList,
             layerConfigs: LAYER_CONFIGS,

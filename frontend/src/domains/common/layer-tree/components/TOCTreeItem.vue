@@ -823,7 +823,7 @@
 .menu-material-select :deep(.themed-select-trigger) {
     height: 24px;
     min-height: 24px;
-    border: 1px solid var(--toc-border, #d9d9d9);
+    border: 1px solid var(--toc-border-light);
     border-radius: 6px;
     background: transparent;
     color: inherit;

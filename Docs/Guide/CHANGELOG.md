@@ -6,6 +6,24 @@
 
 ## 版本记录
 
+### V3.7.46 (2026-12-24) — 暂存区整批整合：邮箱头像自动解析与优先级收口、OL 大圆白屏修复、河南大学 ArcGIS Token L2 池化、深度体检安全/性能/UI 收口与死文件清理（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：HEAD（V3.7.45 `399462d2b`）之后暂存区的全部 138 个文件改动统一归并为唯一正式版本 **V3.7.46**；过程日志保留原文件名作追溯。本次暂存区 Code Review 与缺陷修复见 [V3.7.46 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-24/2026-12-24-v3746-staged-review-and-consolidation.md)。
+
+- **邮箱注册/OAuth 头像自动解析与统一优先级收口**：见 [实施日志](../LLM_record/26-12/2026-12-23/2026-12-23-email-avatar-auto-resolve.md)。新增 `backend/api/auth/email_avatar.py`，支持纯数字 QQ 邮箱确定性直链（零网络）与 Gravatar（SHA-256 + `d=404` 短超时 `HEAD` 探测 + 有界 LRU TTL 缓存，跳过保留测试域名）；统一三态契约与优先级（显式预设 `''` > QQ > OAuth Provider > Gravatar > 随机 12 套预设），启动迁移与登录/`/me` 懒采用自动升级，OAuth 重登同步刷新 `oauth_accounts.avatar_url`；新增 `POST /api/auth/sync-email-avatar`（带 per-user 冷却、`use_cache=False`）与前端偏好设置同步按钮、`referrerpolicy="no-referrer"` 与三级 `@error` 回退（主头像 → GitHub 兜底 → 预设头像）；更新中英文 `account.ts` / `core/` 文案并新增 `backend/tests/test_email_avatar.py`。
+- **修复 2D OpenLayers 绘制大半径圆形白屏且圆形不显示**：见 [实施日志](../LLM_record/26-12/2026-12-23/2026-12-23-fix-ol-circle-white-screen.md)。`useDrawingFeatureStyle.ts` 仅对 `Point` 传递夹紧后的 `pointRadius`（`[0, 128]`）并同步约束选中高亮叠加半径（`base <= 120`）；`useAdvancedDrawing.ts` 对非 `Point` 要素移除 `styleConfig.pointRadius`，避免 `CircleOutline` 米制半径触发 `PortrayalValidationError` 打断帧合成；`olPresentation.test.ts` 新增 5000m 大半径圆回归测试。
+- **`custom_China_Blender` 底图 ArcGIS Token 迁移至 L2 动态密钥池**：见 [实施日志](../LLM_record/26-12/2026-12-24/2026-12-24-henu-arcgis-token-l2.md)。移除源码硬编码 token，替换为 `{henuArcgisToken}` + `needsContext: ['henuArcgisToken']`；全链路接入 `api_keys`、`GET /api/runtime-config/map-tokens`、`runtimeMapTokens.ts`、OL/Cesium 容灾轮换、`MapDownloader`、`GeorefStudio` 与管理员 `ApiKeysManagementPanel`（中英文 i18n）；登记 `deploy/.env.example` 并新增前后端回归测试 `henuArcgisToken.test.ts`、`test_henu_arcgis_token.py`。
+- **深度体检安全加固、并发治理、性能优化与 UI 令牌收口**：见 [实施日志](../LLM_record/26-12/2026-12-24/2026-12-24-deep-audit-bugfix-and-perf.md)。
+  - **后端**：Google One Tap `email_verified` 严格布尔解析、`iss`/`exp` 校验与 OAuth HTTP/JSON 异常处理；瓦片下载模板 SSRF 校验拒绝 scheme/netloc 含占位符与 `{s}` 并改纯字面量替换，取消任务增加所有者/管理员校验，GDAL 裁剪与重采样移出事件循环并清理异常临时文件，定时清理僵尸非终态任务；注册验证码绑定并消费，登录节流改 `_extract_identity_ip`，密码与游客严格校验入线程池，绑定邮箱区分 `IntegrityError`（409）；`OnlineUserTracker.snapshot_debug` 锁内快照与 O(1) 快路径、SSE 票据上限与活跃校验、广播串行化与首帧直推队列、游客统计纳入 10s 缓存、`_StdoutInterceptor` 加锁与断连检测、生产全局异常脱敏；Agent 鉴权重试与流式错误分类修复、断连最低配额扣减、`GET /models` 与 `PATCH /user/preference` 护栏加固；高德定位空列表兜底、`net_guard` DNS 缓存加锁与 monotonic、密钥备用池单事务原子增删与批量查询、`admin.py` `NULL` WHERE 与容错、`spatial_analysis` 改同步 `def`。
+  - **前端与构建**：`main.ts` 动态导入 `autoLocationMark`（首屏入口包 −62.03 kB / −23.55 kB gzip），`vite.config.ts` 在 Vitest 下禁用 `vueDevTools()`；`useCesiumBasemapSwitcher.isCircuitOpen` 改 `ref` 并加 `validationSeq`，`useCesiumLayers` / `useCesiumBootstrap` 补清理与按栈消耗 token，`useCesiumInteractions` 鼠标移动 rAF 合帧，`gltfLoader` / `dataSourceLifecycle` / `comm.ts` 补空值与释放；`runtimeMapTokens` 失败不锁死且 `force:true` 不混入旧缓存；`ChatPanelContent` 同步置 `isLoading` 防双发、隔离配置刷新异常，`agentChatStream` 身份头隔离、CRLF/EOF flush 与释放 reader；OL/通用层多项清理与竞态守卫、补充 `cesium.drawMeasure.toast.coordsCopied`；清理未定义 CSS 变量与冗余 hex，UI 约定基线由 `606` 收紧至 `503`；新增 `test_audit_security_and_reliability.py`、`auditBugfixRegressions.test.ts` 并消除测试噪声告警。
+- **清理 6 个无引用前端死文件与例行维护**：见 [实施日志](../LLM_record/26-12/2026-12-24/2026-12-24-cleanup-dead-files.md)。删除 `useCesiumFrameRate.ts`、`useCesiumBeautify.ts`、`actionCodec.ts`、`orientedShoot.ts`、`tifUtils.ts`、`tiffWorker.ts` 并同步 `frontend-structure.md`、`cesium-3d-effects.md`、`cesium-planar-route.md`；`frontend/package.json` 升级 `axios` 至 `^1.22.0`；`.github/traffic.json` 更新至 2026-12-20；`local_tiles_preset` 调整为「自定义瓦片」并叠加 `imagery_tianditu`；`TopBar.ts` 快捷定位 `51Area` 图层索引更新为 `12`。
+- **暂存区 Code Review 修复（V3.7.46 审查）**：
+  - `frontend/src/domains/common/data-import/components/GeorefStudio.ts`：`refreshEstimate` 的 `finally` 增加 `seq === this.estimateSeq` 守卫，防止过期请求提前清除新请求 loading 状态。
+  - `frontend/src/domains/ol/data-import/raster/nonGeorefTiffLayer.ts`：引入 `activePngUrl` 跟踪当前活跃预览 Blob URL，在 `applyRasterNodata` 替换源及 `disposeResources` 卸载时正确释放旧 ObjectURL。
+  - `backend/api/auth/routes.py`：`sync_email_avatar` 的 `not_found` 分支补齐 `fallback_avatar_url`，与全站 `_public_user_payload` 响应契约对齐。
+  - `frontend/src/domains/common/basemap/definitions/{basemapPresets,category-recommended}.ts`：补齐 `local_tiles_preset.stack` 逗号空格并同步推荐表注释为 `[imagery_tianditu, local_tiles]`。
+  - `Docs/Guide/project-structure.md`：补登 `2026-12-23`（2 篇）与 `2026-12-24`（4 篇）`LLM_record` 日志索引。
+
 ### V3.7.45 (2026-12-23) — 暂存区整批整合：下载非 200 熔断退额、全链路性能优化、AI 对话全栈升级与 UI 视觉优化（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：HEAD（V3.7.44 `7aab00576`）之后暂存区的全部 82 个文件改动统一归并为唯一正式版本 **V3.7.45**；过程日志保留原文件名作追溯。本次暂存区 Code Review 与缺陷修复见 [V3.7.45 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-23/2026-12-23-v3745-staged-review-and-consolidation.md)。

@@ -236,7 +236,7 @@
     padding: 8px 10px;
     font-size: 12px;
     color: var(--text-brand-dark);
-    background: #ffffff;
+    background: var(--bg-primary);
     box-sizing: border-box;
 }
 
@@ -323,7 +323,7 @@
 .aoi-dialog-btn-primary {
     border-color: var(--brand-accent);
     background: var(--brand-accent);
-    color: #ffffff;
+    color: var(--text-on-brand);
 }
 
 .aoi-dialog-btn-primary:hover {
@@ -332,7 +332,7 @@
 }
 
 .aoi-dialog-btn-ghost {
-    background: #ffffff;
+    background: var(--bg-primary);
 }
 
 @media (max-width: 768px) {

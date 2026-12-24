@@ -115,6 +115,7 @@ export function createMapEventHandlers({
         const _mouseoutHandler = () => {
             if (tooltipRef?.helpTooltipEl) tooltipRef.helpTooltipEl.classList.add('hidden');
         };
+        let querySeq = 0;
         const _contextmenuHandler = async (e: any) => {
             const controller = rightDragZoomControllerRef?.value;
             if (controller?.shouldSuppressContextMenu?.()) {
@@ -133,11 +134,12 @@ export function createMapEventHandlers({
             if (!feature) return;
             const coordinate = map.getEventCoordinate?.(e) as [number, number] | undefined;
             const nodeId = String(contextLayer?.get?.('managedLayerId') || contextLayer?.get?.('layerId') || '');
+            const seq = ++querySeq;
             const envelope = await resolveRegisteredQuery({
                 feature, layer: contextLayer, coordinate, nodeId,
                 projection: map.getView().getProjection(),
             });
-            if (!envelope) return;
+            if (seq !== querySeq || !envelope) return;
             emit?.('query-result', envelope);
         };
         const _touchmoveHandler = () => {
@@ -283,6 +285,7 @@ export function createMapEventHandlers({
                 if (layerId && featureId) {
                     highlightManagedFeature?.({ layerId, featureId, mode: selectionMode });
                 }
+                const seq = ++querySeq;
                 const envelope = await resolveRegisteredQuery({
                     feature: clickedFeature,
                     layer: clickedLayer,
@@ -290,20 +293,26 @@ export function createMapEventHandlers({
                     nodeId: layerId,
                     projection: map.getView().getProjection(),
                 });
-                if (envelope?.fields.length) emit?.('query-result', envelope);
+                if (seq === querySeq && envelope?.fields.length) emit?.('query-result', envelope);
                 return;
             }
 
             // 无要素命中：按可见性 + TOC 叠序取最上层已注册栅格源（未注册不弹面板）
+            const seq = ++querySeq;
             const projection = map.getView().getProjection();
             const rasterSources = listQuerySources()
                 .filter((item) => item.kind === 'raster' && item.queryable && item.state?.visible !== false)
                 .sort((a, b) => (b.state?.order ?? 0) - (a.state?.order ?? 0));
             for (const source of rasterSources) {
-                const envelope = await source.resolve({ coordinate: evt.coordinate, projection });
-                if (envelope?.fields.length) {
-                    emit?.('query-result', envelope);
-                    break;
+                try {
+                    const envelope = await source.resolve({ coordinate: evt.coordinate, projection });
+                    if (seq !== querySeq) return;
+                    if (envelope?.fields.length) {
+                        emit?.('query-result', envelope);
+                        break;
+                    }
+                } catch (err) {
+                    console.warn('[MapEventHandlers] 栅格采样失败:', err);
                 }
             }
         }));

@@ -892,25 +892,25 @@ def _get_self_stats_sync(username: str, token: str) -> Dict[str, Any]:
 # STATS_DB_CACHE_TTL_SECONDS 秒内的快照，避免每次轮询都重查拖垮受限后端。
 # 注意：在线人数（online_users/online_sessions）由 sessions.last_seen_at 判定，
 # 缓存会引入最多 TTL 秒的延迟，可接受（实时在线另有内存 tracker 口径）。
+import threading
+import time as _time
+
 STATS_DB_CACHE_TTL_SECONDS = 10
+_stats_db_cache_lock = threading.Lock()
 _stats_db_cache: Dict[str, Any] = {"data": None, "ts": 0.0}
 
 
 def _get_realtime_global_stats_sync() -> Dict[str, Any]:
     now = _utc_now()
     now_iso = _iso(now)
-    # 在线 = 未过期 且 最近 ONLINE_WINDOW_MINUTES 内有鉴权请求（V3.4.60）。
-    # 原判定仅看 expires_at（TTL 72h），导致 3 天内登录未退出者恒被计为在线。
+    mono_now = _time.monotonic()
     online_cutoff_iso = _iso(now - timedelta(minutes=ONLINE_WINDOW_MINUTES))
-    # V3.7.28：4 小时硬闸必须在 SQL 侧复刻。`_get_session_sync` 的硬截止只在读路径
-    # 生效，旧版签发的 72h token 若「最后一次心跳后 5 分钟内无任何请求」，会一直
-    # 留在 sessions 表里被本查询计入在线（读路径永远等不到它来被作废）。
     session_created_cutoff_iso = _iso(now - timedelta(hours=SESSION_EXPIRE_HOURS))
 
-    # 命中缓存直接返回（复制防下游修改共享对象）
-    cache_ts = _stats_db_cache.get("ts") or 0.0
-    if _stats_db_cache.get("data") is not None and (now.timestamp() - cache_ts) < STATS_DB_CACHE_TTL_SECONDS:
-        return dict(_stats_db_cache["data"])
+    with _stats_db_cache_lock:
+        cache_ts = float(_stats_db_cache.get("ts") or 0.0)
+        if _stats_db_cache.get("data") is not None and (mono_now - cache_ts) < STATS_DB_CACHE_TTL_SECONDS:
+            return dict(_stats_db_cache["data"])
 
     with _db_connection() as conn:
         online_sessions = conn.execute(
@@ -936,6 +936,18 @@ def _get_realtime_global_stats_sync() -> Dict[str, Any]:
         total_messages = conn.execute(
             "SELECT COUNT(*) AS cnt FROM user_messages WHERE is_visible = 1"
         ).fetchone()
+
+        try:
+            guest_records_row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt FROM guest_identity_records
+                WHERE last_seen_at > ?
+                """,
+                (online_cutoff_iso,),
+            ).fetchone()
+            guest_records_online = int((dict(guest_records_row).get("cnt") if guest_records_row else 0) or 0)
+        except Exception:
+            guest_records_online = 0
 
         # V3.7.28 单一身份源：DISTINCT (username, role) 去重后按角色归一。
         # `online_users` / `online_guests` / `online_by_role` 全部由这一份映射派生，
@@ -984,6 +996,7 @@ def _get_realtime_global_stats_sync() -> Dict[str, Any]:
     result = {
         "online_users": online_users_count,
         "online_guests": online_guests_count,
+        "online_guest_records_db": guest_records_online,
         "online_sessions": int((dict(online_sessions).get("cnt") if online_sessions else 0) or 0),
         "total_registered_users": int((dict(total_registered_users).get("cnt") if total_registered_users else 0) or 0),
         "total_visit_count": int((dict(total_visits).get("cnt") if total_visits else 0) or 0),
@@ -993,13 +1006,9 @@ def _get_realtime_global_stats_sync() -> Dict[str, Any]:
         "snapshot_at": now_iso,
     }
 
-    # 写入缓存（供后续 TTL 内命中）
-    # 缓存与返回值必须是两个互不共享的副本：调用方 `_merge_online_tracker` 会就地
-    # 改写 `online_users` / `online_by_role` 为 tracker 口径。若把缓存本体返回出去，
-    # 下一次缓存命中就会把「tracker 口径」当成「DB 口径」回填进 `online_users_db` /
-    # `online_by_role_db`（实测：2 个去重用户 → 命中后变成 0）。
-    _stats_db_cache["data"] = dict(result, online_by_role=dict(role_online))
-    _stats_db_cache["ts"] = now.timestamp()
+    with _stats_db_cache_lock:
+        _stats_db_cache["data"] = dict(result, online_by_role=dict(role_online))
+        _stats_db_cache["ts"] = _time.monotonic()
 
     return dict(result, online_by_role=dict(role_online))
 
@@ -1032,23 +1041,7 @@ def _merge_online_tracker(
     db_guests = int(stats.get("online_guests") or 0)
     db_sessions = stats.get("online_sessions")
     db_by_role = stats.get("online_by_role")
-    guest_online = 0
-    try:
-        from api.auth import ONLINE_WINDOW_MINUTES
-
-        now = _utc_now()
-        online_cutoff_iso = _iso(now - timedelta(minutes=ONLINE_WINDOW_MINUTES))
-        with _db_connection() as conn:
-            row = conn.execute(
-                """
-                SELECT COUNT(*) AS cnt FROM guest_identity_records
-                WHERE last_seen_at > ?
-                """,
-                (online_cutoff_iso,),
-            ).fetchone()
-        guest_online = int((dict(row).get("cnt") if row else 0) or 0)
-    except Exception:
-        guest_online = 0
+    guest_online = int(stats.get("online_guest_records_db") or 0)
 
     # 保留 DB 口径供管理对比；展示主字段统一为 tracker 口径。
     stats["online_users_db"] = db_online

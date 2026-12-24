@@ -34,7 +34,7 @@
     padding: 8px 10px;
     border-radius: 10px;
     background: var(--brand-gradient);
-    color: #ffffff;
+    color: var(--text-on-brand);
 }
 
 .panel-header-icon {
@@ -66,7 +66,7 @@
     border: none;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.16);
-    color: #ffffff;
+    color: var(--text-on-brand);
     cursor: pointer;
     transition: background-color 0.2s ease;
 }
@@ -86,7 +86,7 @@
     border: none;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.16);
-    color: #ffffff;
+    color: var(--text-on-brand);
     font-family: inherit;
     font-size: 11px;
     cursor: pointer;
@@ -121,7 +121,7 @@
     padding: 10px;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
     border-radius: 10px;
-    background: #ffffff;
+    background: var(--bg-primary);
 }
 
 /* ── 去描边表面（dev-conventions「视觉层次规范」一/二节）──
@@ -204,7 +204,7 @@
 }
 
 .panel-tab.active {
-    background: #ffffff;
+    background: var(--bg-primary);
     color: var(--brand-accent-dark);
     font-weight: 700;
     box-shadow: 0 1px 3px rgba(var(--brand-primary-dark-rgb), 0.18);
@@ -337,7 +337,7 @@
 
 .panel-btn-primary {
     background: var(--brand-gradient);
-    color: #ffffff;
+    color: var(--text-on-brand);
 }
 
 .panel-btn-primary:hover:not(:disabled) {
@@ -346,7 +346,7 @@
 
 .panel-btn-ghost {
     border: 1px solid rgba(var(--brand-primary-rgb), 0.25);
-    background: #ffffff;
+    background: var(--bg-primary);
     color: var(--brand-accent-dark);
 }
 

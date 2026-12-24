@@ -193,11 +193,21 @@ def _build_where_clause(where: Dict[str, Any]) -> Dict[str, Any]:
 
     for key, value in where.items():
         if key == "__rowid":
+            try:
+                rowid_int = int(value)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="无效的 __rowid 参数",
+                ) from exc
             clauses.append("rowid = ?")
-            values.append(int(value))
+            values.append(rowid_int)
             continue
 
         col = _quote_identifier(key)
+        if value is None:
+            clauses.append(f"{col} IS NULL")
+            continue
         clauses.append(f"{col} = ?")
         values.append(_normalize_sql_value(value))
 
@@ -222,10 +232,21 @@ def _insert_row_sync(table_name: str, row: Dict[str, Any]) -> int:
     safe_table = _quote_identifier(table_name)
     sql = f"INSERT INTO {safe_table} ({cols}) VALUES ({holders})"
 
-    with _db_connection() as conn:
-        cursor = conn.execute(sql, values)
-        conn.commit()
-        return int(cursor.lastrowid or 0)
+    try:
+        with _db_connection() as conn:
+            cursor = conn.execute(sql, values)
+            conn.commit()
+            return int(cursor.lastrowid or 0)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"数据完整性冲突: {exc}",
+        ) from exc
+    except sqlite3.OperationalError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"数据库操作失败: {exc}",
+        ) from exc
 
 
 def _update_rows_sync(table_name: str, where: Dict[str, Any], values_payload: Dict[str, Any]) -> int:
@@ -255,10 +276,21 @@ def _update_rows_sync(table_name: str, where: Dict[str, Any], values_payload: Di
 
     sql = f"UPDATE {safe_table} SET {', '.join(set_parts)} WHERE {where_sql['sql']}"
 
-    with _db_connection() as conn:
-        cursor = conn.execute(sql, set_values + where_sql["values"])
-        conn.commit()
-        return int(cursor.rowcount or 0)
+    try:
+        with _db_connection() as conn:
+            cursor = conn.execute(sql, set_values + where_sql["values"])
+            conn.commit()
+            return int(cursor.rowcount or 0)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"数据完整性冲突: {exc}",
+        ) from exc
+    except sqlite3.OperationalError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"数据库操作失败: {exc}",
+        ) from exc
 
 
 def _delete_rows_sync(table_name: str, where: Dict[str, Any]) -> int:
@@ -267,10 +299,21 @@ def _delete_rows_sync(table_name: str, where: Dict[str, Any]) -> int:
 
     sql = f"DELETE FROM {safe_table} WHERE {where_sql['sql']}"
 
-    with _db_connection() as conn:
-        cursor = conn.execute(sql, where_sql["values"])
-        conn.commit()
-        return int(cursor.rowcount or 0)
+    try:
+        with _db_connection() as conn:
+            cursor = conn.execute(sql, where_sql["values"])
+            conn.commit()
+            return int(cursor.rowcount or 0)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"数据完整性冲突: {exc}",
+        ) from exc
+    except sqlite3.OperationalError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"数据库操作失败: {exc}",
+        ) from exc
 
 
 def _collect_guest_contexts_before_delete_sync(
@@ -561,6 +604,13 @@ async def update_default_basemap_index(
 
 # ========== 下载任务 TTL 配置 ==========
 
+def _safe_parse_int(raw: Any, default: int) -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
 @router.get("/config/download-ttl")
 async def get_download_ttl(
     _session: Dict[str, Any] = Depends(require_admin),
@@ -569,7 +619,7 @@ async def get_download_ttl(
     minutes = await asyncio.to_thread(
         _get_system_config_value_sync, "download_task_ttl_minutes", "30"
     )
-    return {"status": "success", "data": {"ttl_minutes": int(minutes)}}
+    return {"status": "success", "data": {"ttl_minutes": _safe_parse_int(minutes, 30)}}
 
 
 @router.post("/config/download-ttl")
@@ -607,9 +657,9 @@ async def get_api_quota(
     return {
         "status": "success",
         "data": {
-            "guest_daily_quota": int(guest),
-            "registered_daily_quota": int(registered),
-            "admin_daily_quota": int(admin),
+            "guest_daily_quota": _safe_parse_int(guest, 100),
+            "registered_daily_quota": _safe_parse_int(registered, 1000),
+            "admin_daily_quota": _safe_parse_int(admin, 9999),
         },
     }
 

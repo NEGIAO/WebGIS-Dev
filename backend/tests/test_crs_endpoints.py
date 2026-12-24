@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from rasterio.io import MemoryFile
@@ -120,6 +121,7 @@ def test_truncated_geotiff_is_a_client_error_not_500():
     assert resp.status_code == 400
 
 
+@pytest.mark.filterwarnings("ignore::rasterio.errors.NotGeoreferencedWarning")
 def test_empty_and_ungeoreferenced_uploads_are_rejected():
     client = _make_client()
     assert client.post("/api/geo/raster/reproject", files={"file": ("empty.tif", b"")}).status_code == 400

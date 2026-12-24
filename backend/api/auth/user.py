@@ -14,10 +14,12 @@ from config import get_effective_int
 
 from .constants import (
     _normalize_avatar_index,
+    _normalize_avatar_url,
     _normalize_display_name,
     _safe_username_for_path,
 )
 from .db import _db_connection, _iso, _utc_now
+from .email_avatar import derive_email_avatar_url, is_github_avatar_url, is_gravatar_avatar_url
 from .password import _hash_password
 
 logger = logging.getLogger(__name__)
@@ -78,6 +80,7 @@ def _create_user_sync(
     email: str = "",
     email_verified: int = 0,
     display_name: str = "",
+    avatar_url: Optional[str] = None,
 ) -> str:
     """
     创建注册用户。
@@ -88,6 +91,7 @@ def _create_user_sync(
     - avatar_index: 头像索引
     - email: 绑定邮箱（可为空）
     - email_verified: 邮箱是否已验证（0/1）
+    - avatar_url: 外部头像 URL（可选；未传且邮箱已验证时自动尝试纯数字 QQ 派生；无结果时保留 NULL）
 
     返回：
     - "ok" 创建成功
@@ -99,6 +103,12 @@ def _create_user_sync(
     normalized_avatar_index = _normalize_avatar_index(avatar_index)
     normalized_email = email.lower().strip() if email else ""
     normalized_display_name = _normalize_display_name(display_name or username or normalized_email.split("@", 1)[0])
+    if avatar_url is not None:
+        normalized_avatar_url: Optional[str] = _normalize_avatar_url(avatar_url) or None
+    elif int(email_verified or 0) == 1 and normalized_email:
+        normalized_avatar_url = derive_email_avatar_url(normalized_email) or None
+    else:
+        normalized_avatar_url = None
 
     try:
         with _db_connection() as conn:
@@ -114,17 +124,19 @@ def _create_user_sync(
                     password_hash,
                     role,
                     avatar_index,
+                    avatar_url,
                     email,
                     email_verified,
                     created_at
                 )
-                VALUES (?, ?, ?, 'registered', ?, ?, ?, ?)
+                VALUES (?, ?, ?, 'registered', ?, ?, ?, ?, ?)
                 """,
                 (
                     resolved_username,
                     normalized_display_name,
                     password_hash,
                     normalized_avatar_index,
+                    normalized_avatar_url,
                     normalized_email,
                     email_verified,
                     created_at,
@@ -137,6 +149,53 @@ def _create_user_sync(
         if "email" in error_msg:
             return "email_taken"
         return "username_taken"
+
+
+def _adopt_email_avatar_if_unset_sync(
+    user_id: int,
+    avatar_url: str,
+    *,
+    replace_if_url: str = "",
+) -> bool:
+    """仅当 users.avatar_url 为 NULL（从未设置）或命中低优先级 URL（GitHub / Gravatar）时写入。
+
+    严格遵循三态契约：用户主动改选预设头像后 avatar_url 为 ''，以及 Google / HF / 自定义 URL，均不会被覆盖。
+    """
+    normalized = _normalize_avatar_url(avatar_url)
+    if not normalized or int(user_id or 0) <= 0:
+        return False
+    replace_target = str(replace_if_url or "").strip()
+    can_replace = bool(
+        replace_target
+        and (is_github_avatar_url(replace_target) or is_gravatar_avatar_url(replace_target))
+    )
+    with _db_connection() as conn:
+        if can_replace:
+            cursor = conn.execute(
+                "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url = ?",
+                (normalized, int(user_id), replace_if_url),
+            )
+        else:
+            cursor = conn.execute(
+                "UPDATE users SET avatar_url = ? WHERE id = ? AND avatar_url IS NULL",
+                (normalized, int(user_id)),
+            )
+        conn.commit()
+        return int(cursor.rowcount or 0) > 0
+
+
+def _update_user_avatar_url_sync(username: str, avatar_url: str) -> bool:
+    """显式更新用户外部头像 URL（供用户主动触发同步邮箱头像）。"""
+    normalized = _normalize_avatar_url(avatar_url)
+    if not normalized or not str(username or "").strip():
+        return False
+    with _db_connection() as conn:
+        cursor = conn.execute(
+            "UPDATE users SET avatar_url = ? WHERE username = ?",
+            (normalized, username),
+        )
+        conn.commit()
+        return int(cursor.rowcount or 0) > 0
 
 
 def _update_user_display_name_sync(username: str, display_name: str) -> Optional[Dict[str, Any]]:

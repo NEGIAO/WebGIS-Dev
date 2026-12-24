@@ -196,6 +196,7 @@ def _ensure_broadcast_handler() -> None:
                 def __init__(self, orig):
                     self.orig = orig
                     self._buf = ""
+                    self._lock = threading.Lock()
 
                 def write(self, s):
                     try:
@@ -203,12 +204,15 @@ def _ensure_broadcast_handler() -> None:
                     except Exception:
                         pass
                     try:
-                        # Accumulate and emit complete lines
-                        self._buf += str(s or "")
-                        while "\n" in self._buf:
-                            line, self._buf = self._buf.split("\n", 1)
-                            if line:
-                                _schedule_fanout(line)
+                        with self._lock:
+                            self._buf += str(s or "")
+                            lines = []
+                            while "\n" in self._buf:
+                                line, self._buf = self._buf.split("\n", 1)
+                                if line:
+                                    lines.append(line)
+                        for line in lines:
+                            _schedule_fanout(line)
                     except Exception:
                         pass
 
@@ -223,6 +227,9 @@ def _ensure_broadcast_handler() -> None:
                         return self.orig.isatty()
                     except Exception:
                         return False
+
+                def __getattr__(self, name):
+                    return getattr(self.orig, name)
 
             sys.stdout = _StdoutInterceptor(_orig_stdout)
             sys.stderr = _StdoutInterceptor(_orig_stderr)
@@ -289,6 +296,8 @@ async def stream_logs(
                         return
 
                     async for line in response.aiter_lines():
+                        if await request.is_disconnected():
+                            break
                         if not line:
                             continue
                         # SSE 帧行带 `data: ` 前缀（HF 日志 API 帧格式），先剥离再尝试 JSON 解析，

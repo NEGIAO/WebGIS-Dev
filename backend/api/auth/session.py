@@ -5,6 +5,7 @@
 import hashlib
 import logging
 import secrets
+import sqlite3
 from datetime import timedelta
 from typing import Any, Dict, Optional
 
@@ -299,6 +300,26 @@ def _get_session_sync(
         return data
 
 
+def is_session_signature_active_sync(session_sig: str) -> bool:
+    """检查给定会话短指纹是否在 sessions 表中仍存在未过期有效会话。"""
+    sig = str(session_sig or "").strip()
+    if not sig:
+        return False
+    now = _utc_now()
+    now_iso = _iso(now)
+    created_cutoff_iso = _iso(now - timedelta(hours=SESSION_EXPIRE_HOURS))
+    with _db_connection() as conn:
+        rows = conn.execute(
+            "SELECT token FROM sessions WHERE expires_at > ? AND created_at > ?",
+            (now_iso, created_cutoff_iso),
+        ).fetchall()
+    for row in rows:
+        token = str(row["token"] if hasattr(row, "keys") else row[0] or "")
+        if token and hashlib.sha256(token.encode("utf-8")).hexdigest()[:16] == sig:
+            return True
+    return False
+
+
 def revoke_sessions_by_signature_sync(session_sig: str) -> int:
     """按会话令牌短指纹提前失效 sessions 行（僵尸用户超时回收）。
 
@@ -486,27 +507,24 @@ def _update_user_password_by_email_sync(email: str, new_password: str) -> bool:
         return False
 
 
-def _update_user_email_sync(username: str, email: str, email_verified: int = 1) -> bool:
+def _update_user_email_sync(username: str, email: str, email_verified: int = 1) -> bool | str:
     """
     更新用户的绑定邮箱。
 
-    参数：
-    - username: 用户名
-    - email: 新邮箱地址
-    - email_verified: 是否已验证（默认 1）
-
     返回：
-    - True 更新成功，False 更新失败
+    - True 更新成功；"email_taken" 邮箱唯一约束冲突；False 未命中或其它失败
     """
     normalized_email = email.lower().strip()
     try:
         with _db_connection() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE users SET email = ?, email_verified = ? WHERE username = ?",
                 (normalized_email, email_verified, username),
             )
             conn.commit()
-            return True
+            return cursor.rowcount > 0
+    except sqlite3.IntegrityError:
+        return "email_taken"
     except Exception:
         return False
 

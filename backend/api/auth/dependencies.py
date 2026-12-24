@@ -124,7 +124,7 @@ async def _build_temporary_guest_session_async(request: Request) -> Dict[str, An
             detail=_auth_error_detail("GUEST_TOKEN_REQUIRED", "请先获取访客身份或登录"),
         )
     try:
-        guest_uid = verify_guest_token_active_strict(presented_token)
+        guest_uid = await asyncio.to_thread(verify_guest_token_active_strict, presented_token)
     except GuestTokenDbUnavailable:
         # V3.7.16：DB 抖动不是 token 失效，禁止误判为 SESSION_EXPIRED 强制登出。
         raise HTTPException(

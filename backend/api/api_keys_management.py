@@ -11,7 +11,7 @@ import asyncio
 import logging
 import os
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -37,14 +37,21 @@ ALLOWED_API_KEYS = {
     "tianditu_tk",
     "cesium_ion_token",
     "ovital_tdtkey",
+    "henu_arcgis_token",
 }
 
-FRONTEND_RUNTIME_KEYS = ("tianditu_tk", "cesium_ion_token", "amap_key", "ovital_tdtkey")
+FRONTEND_RUNTIME_KEYS = (
+    "tianditu_tk",
+    "cesium_ion_token",
+    "amap_key",
+    "ovital_tdtkey",
+    "henu_arcgis_token",
+)
 RUNTIME_CONFIG_ALLOWED_ORIGINS_ENV = "RUNTIME_CONFIG_ALLOWED_ORIGINS"
 
 
 class ApiKeyConfig(BaseModel):
-    key_name: str = Field(..., description="密钥名称: amap_key, agent_api_key, tianditu_tk, cesium_ion_token, ovital_tdtkey")
+    key_name: str = Field(..., description="密钥名称: amap_key, agent_api_key, tianditu_tk, cesium_ion_token, ovital_tdtkey, henu_arcgis_token")
     key_value: str = Field(..., min_length=1, max_length=5000, description="密钥值")
 
 
@@ -231,12 +238,50 @@ def _set_api_key_backups_sync(
     return _get_api_key_backups_sync(safe_key_name)
 
 
+def _get_api_key_pools_batch_sync(key_names: List[str]) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+    """单事务批量读取主 token 与备用候选池，避免 N+1 事务开销。"""
+    _ensure_api_keys_table_sync()
+    safe_names = [str(k or "").strip().lower() for k in key_names if str(k or "").strip()]
+    if not safe_names:
+        return {}, {}
+    placeholders = ",".join(["?"] * len(safe_names))
+    token_map: Dict[str, str] = {name: "" for name in safe_names}
+    backup_map: Dict[str, List[str]] = {name: [] for name in safe_names}
+    with _db_connection() as conn:
+        for row in conn.execute(
+            f"SELECT key_name, key_value FROM api_keys WHERE key_name IN ({placeholders})",
+            safe_names,
+        ).fetchall():
+            name = str(row["key_name"] or "").strip().lower()
+            token_map[name] = str(row["key_value"] or "").strip()
+        for row in conn.execute(
+            f"""
+            SELECT key_name, key_value, enabled
+            FROM api_key_backups
+            WHERE key_name IN ({placeholders})
+            ORDER BY priority ASC, id ASC
+            """,
+            safe_names,
+        ).fetchall():
+            if not bool(row["enabled"]):
+                continue
+            name = str(row["key_name"] or "").strip().lower()
+            val = str(row["key_value"] or "").strip()
+            if val:
+                backup_map.setdefault(name, []).append(val)
+    pools: Dict[str, List[str]] = {}
+    for name in safe_names:
+        primary = token_map.get(name, "")
+        pools[name] = _normalize_key_values(([primary] if primary else []) + backup_map.get(name, []))
+    return token_map, pools
+
+
 def _append_api_key_backup_sync(
     key_name: str,
     key_value: str,
     updated_by: str = "admin",
 ) -> List[Dict[str, Any]]:
-    """追加一个备用 token 到当前列表末尾。"""
+    """单事务原子追加一个备用 token，保留既有备用项的 id / updated_by / updated_at / enabled。"""
     _ensure_api_keys_table_sync()
     safe_key_name = str(key_name or "").strip().lower()
     value = str(key_value or "").strip()
@@ -245,32 +290,43 @@ def _append_api_key_backup_sync(
     if not value:
         raise ValueError("备用密钥值不能为空")
 
-    backups = _get_api_key_backups_sync(safe_key_name)
-    values = [str(item.get("key_value") or "").strip() for item in backups]
-    values.append(value)
-    return _set_api_key_backups_sync(safe_key_name, values, updated_by)
+    now = iso_now()
+    with _db_connection() as conn:
+        existing_rows = conn.execute(
+            "SELECT key_value, priority FROM api_key_backups WHERE key_name = ? ORDER BY priority ASC, id ASC",
+            (safe_key_name,),
+        ).fetchall()
+        existing_vals = {str(r["key_value"] or "").strip() for r in existing_rows}
+        if value not in existing_vals and len(existing_rows) < 100:
+            max_prio = max((int(r["priority"] or 0) for r in existing_rows), default=-1)
+            conn.execute(
+                """
+                INSERT INTO api_key_backups (key_name, key_value, priority, enabled, updated_at, updated_by)
+                VALUES (?, ?, ?, 1, ?, ?)
+                """,
+                (safe_key_name, value, max_prio + 1, now, updated_by),
+            )
+            conn.commit()
+
+    logger.info("API 备用密钥已追加: %s (by %s)", safe_key_name, updated_by)
+    return _get_api_key_backups_sync(safe_key_name)
 
 
 def _delete_api_key_backup_sync(key_name: str, backup_id: int) -> bool:
-    """删除指定备用 token。"""
+    """单事务原子删除指定备用 token，保留其余备用项的 id / updated_by / updated_at / enabled。"""
     _ensure_api_keys_table_sync()
     safe_key_name = str(key_name or "").strip().lower()
     safe_backup_id = int(backup_id or 0)
     if not safe_key_name or safe_backup_id <= 0:
         return False
 
-    remaining_values: List[str] = []
-    deleted = False
-    for item in _get_api_key_backups_sync(safe_key_name):
-        if int(item.get("id") or 0) == safe_backup_id:
-            deleted = True
-            continue
-        remaining_values.append(str(item.get("key_value") or "").strip())
-
-    if deleted:
-        _set_api_key_backups_sync(safe_key_name, remaining_values)
-
-    return deleted
+    with _db_connection() as conn:
+        cursor = conn.execute(
+            "DELETE FROM api_key_backups WHERE key_name = ? AND id = ?",
+            (safe_key_name, safe_backup_id),
+        )
+        conn.commit()
+    return int(cursor.rowcount or 0) > 0
 
 
 def _backup_public_item(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -348,12 +404,36 @@ def _list_api_keys_sync() -> Dict[str, Any]:
             ORDER BY key_name ASC
             """
         ).fetchall()
-    
+        all_backup_rows = conn.execute(
+            """
+            SELECT id, key_name, key_value, priority, enabled, updated_at, updated_by
+            FROM api_key_backups
+            ORDER BY priority ASC, id ASC
+            """
+        ).fetchall()
+
+    backups_by_key: Dict[str, List[Dict[str, Any]]] = {}
+    for brow in all_backup_rows:
+        bdata = dict(brow)
+        val = str(bdata.get("key_value") or "").strip()
+        if not val:
+            continue
+        bname = str(bdata.get("key_name") or "").strip().lower()
+        backups_by_key.setdefault(bname, []).append({
+            "id": int(bdata.get("id") or 0),
+            "key_name": bname,
+            "key_value": val,
+            "priority": int(bdata.get("priority") or 0),
+            "enabled": bool(bdata.get("enabled", True)),
+            "updated_at": str(bdata.get("updated_at") or ""),
+            "updated_by": str(bdata.get("updated_by") or ""),
+        })
+
     result: Dict[str, Any] = {}
     for row in rows:
         data = dict(row)
         key_name = str(data.get("key_name") or "")
-        backups = _get_api_key_backups_sync(key_name)
+        backups = backups_by_key.get(key_name.strip().lower(), [])
         public_backups = [_backup_public_item(item) for item in backups]
         result[key_name] = {
             "is_set": bool(data.get("is_set", False)),
@@ -717,6 +797,10 @@ async def reveal_api_key(
 # ==================== 导出函数供外部模块调用 ====================
 
 
+_DEFAULT_GET_API_KEYS_SYNC = _get_api_keys_sync
+_DEFAULT_GET_API_KEY_CANDIDATES_SYNC = _get_api_key_candidates_sync
+
+
 @runtime_config_router.get("/map-tokens")
 async def get_runtime_map_tokens(
     request: Request,
@@ -728,11 +812,19 @@ async def get_runtime_map_tokens(
     改为免配额依赖。此前每次进站都扣 1 次额度，与「额度只计上游调用」冲突。
     """
     _assert_runtime_config_origin_allowed(request)
-    token_map = await asyncio.to_thread(_get_api_keys_sync, FRONTEND_RUNTIME_KEYS)
-    token_pools = {
-        key_name: await asyncio.to_thread(_get_api_key_candidates_sync, key_name)
-        for key_name in FRONTEND_RUNTIME_KEYS
-    }
+    if (
+        _get_api_keys_sync is _DEFAULT_GET_API_KEYS_SYNC
+        and _get_api_key_candidates_sync is _DEFAULT_GET_API_KEY_CANDIDATES_SYNC
+    ):
+        token_map, token_pools = await asyncio.to_thread(
+            _get_api_key_pools_batch_sync, FRONTEND_RUNTIME_KEYS
+        )
+    else:
+        token_map = await asyncio.to_thread(_get_api_keys_sync, FRONTEND_RUNTIME_KEYS)
+        token_pools = {
+            key_name: await asyncio.to_thread(_get_api_key_candidates_sync, key_name)
+            for key_name in FRONTEND_RUNTIME_KEYS
+        }
 
     return {
         "status": "success",
@@ -741,14 +833,16 @@ async def get_runtime_map_tokens(
             "cesium_ion_token": token_map.get("cesium_ion_token", ""),
             "amap_key": token_map.get("amap_key", ""),
             "ovital_tdtkey": token_map.get("ovital_tdtkey", ""),
+            "henu_arcgis_token": token_map.get("henu_arcgis_token", ""),
             "token_pools": token_pools,
             "is_set": {
                 "tianditu_tk": bool(token_pools.get("tianditu_tk")),
                 "cesium_ion_token": bool(token_pools.get("cesium_ion_token")),
                 "amap_key": bool(token_pools.get("amap_key")),
                 "ovital_tdtkey": bool(token_pools.get("ovital_tdtkey")),
+                "henu_arcgis_token": bool(token_pools.get("henu_arcgis_token")),
             },
-            "note": "These browser runtime tokens are returned once so the frontend can call Tianditu, Cesium, Amap, and Ovital directly.",
+            "note": "These browser runtime tokens are returned once so the frontend can call Tianditu, Cesium, Amap, Ovital, and HENU ArcGIS directly.",
         },
     }
 

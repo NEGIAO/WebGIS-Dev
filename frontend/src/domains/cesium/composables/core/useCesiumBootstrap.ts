@@ -554,6 +554,9 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                             Array.isArray(runtimeMapTokens.value.ovitalTdtkeys)
                                 ? runtimeMapTokens.value.ovitalTdtkeys.length
                                 : 1,
+                            Array.isArray(runtimeMapTokens.value.henuArcgisTokens)
+                                ? runtimeMapTokens.value.henuArcgisTokens.length
+                                : 1,
                             Array.isArray(runtimeMapTokens.value.cesiumIonTokens)
                                 ? runtimeMapTokens.value.cesiumIonTokens.length
                                 : 1,
@@ -563,6 +566,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                     console.warn('[Cesium][boot] runtime tokens loaded', {
                         td: !!runtimeMapTokens.value.tiandituTk,
                         ovital: !!runtimeMapTokens.value.ovitalTdtkey,
+                        henu: !!runtimeMapTokens.value.henuArcgisToken,
                         ion: !!runtimeMapTokens.value.cesiumIonToken,
                     });
                     const ns = await loadCesiumRuntime({ ionToken: getCesiumIonToken() });
@@ -632,16 +636,28 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                         return;
                     }
 
-                    const activeStackHasOvital = resolvePresetLayerIds(activeBasemap.value).some(
+                    const activeStackIds = resolvePresetLayerIds(activeBasemap.value);
+                    const activeStackHasTianditu = activeStackIds.some(
+                        (id) => resolveRuntimeTokenPoolKey(id) === 'tianditu_tk',
+                    );
+                    const activeStackHasOvital = activeStackIds.some(
                         (id) => resolveRuntimeTokenPoolKey(id) === 'ovital_tdtkey',
                     );
+                    const activeStackHasHenu = activeStackIds.some(
+                        (id) => resolveRuntimeTokenPoolKey(id) === 'henu_arcgis_token',
+                    );
 
-                    const switchedTianditu = !basemapReady
-                        ? markRuntimeMapTokenFailed('tianditu_tk')
-                        : { switched: false };
+                    const switchedTianditu =
+                        !basemapReady && activeStackHasTianditu
+                            ? markRuntimeMapTokenFailed('tianditu_tk')
+                            : { switched: false };
                     const switchedOvital =
                         !basemapReady && activeStackHasOvital
                             ? markRuntimeMapTokenFailed('ovital_tdtkey')
+                            : { switched: false };
+                    const switchedHenu =
+                        !basemapReady && activeStackHasHenu
+                            ? markRuntimeMapTokenFailed('henu_arcgis_token')
                             : { switched: false };
                     const switchedCesium = !terrainReady
                         ? markRuntimeMapTokenFailed('cesium_ion_token')
@@ -649,6 +665,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                     const switched =
                         switchedTianditu.switched ||
                         switchedOvital.switched ||
+                        switchedHenu.switched ||
                         switchedCesium.switched;
                     if (!switched) {
                         bootError = new Error('Cesium basemap or terrain failed to initialize');
@@ -658,15 +675,18 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
 
                     runtimeMapTokens.value = switchedCesium.switched
                         ? (switchedCesium as any).tokens
-                        : switchedOvital.switched
-                          ? (switchedOvital as any).tokens
-                          : (switchedTianditu as any).tokens;
+                        : switchedHenu.switched
+                          ? (switchedHenu as any).tokens
+                          : switchedOvital.switched
+                            ? (switchedOvital as any).tokens
+                            : (switchedTianditu as any).tokens;
                     resetCesiumViewerForRetry();
                     retryCount += 1;
                     console.warn('[Cesium][boot] token switch retry', {
                         retryCount,
                         tdSwitched: !!switchedTianditu.switched,
                         ovitalSwitched: !!switchedOvital.switched,
+                        henuSwitched: !!switchedHenu.switched,
                         ionSwitched: !!switchedCesium.switched,
                     });
                     message.warning(t('cesium.toast.primaryTokenFailRetry'), { closable: true });

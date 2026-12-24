@@ -4,6 +4,8 @@
  * 监听 ImageryLayer 加载事件，超时/失败后触发降级链
  */
 
+import { ref } from 'vue';
+
 /**
  * 工厂函数 - 创建 Cesium 底图切换器
  * @param {Object} options
@@ -43,10 +45,13 @@ export function useCesiumBasemapSwitcher({
     const circuitOpenSet = new Set();
 
     /** 当前是否处于熔断状态（供 UI 绑定） */
-    const isCircuitOpen = { value: false };
+    const isCircuitOpen = ref(false);
 
     /** 验证计时器 */
     let validationTimer: any = null;
+
+    /** 验证代次令牌：防止旧 provider 的 readyPromise 晚到误清/误记新底图状态 */
+    let validationSeq = 0;
 
     /** 当前监控的 imageryLayer 引用 */
     let monitoredLayers = [];
@@ -110,9 +115,11 @@ export function useCesiumBasemapSwitcher({
         }
 
         monitoredLayers = currentLayers;
+        const seq = validationSeq;
         let hasLoaded = false;
 
         const onLoad = () => {
+            if (seq !== validationSeq) return;
             hasLoaded = true;
             clearValidation();
             // 加载成功——重置失败计数
@@ -124,6 +131,7 @@ export function useCesiumBasemapSwitcher({
         };
 
         const onError = (error: any) => {
+            if (seq !== validationSeq) return;
             if (!hasLoaded) {
                 console.warn(`[CesiumBasemapSwitcher] 预设 "${presetId}" 加载出错:`, error);
                 recordFailure(presetId);
@@ -149,6 +157,7 @@ export function useCesiumBasemapSwitcher({
 
         // 超时检测
         validationTimer = setTimeout(() => {
+            if (seq !== validationSeq) return;
             if (!hasLoaded) {
                 console.warn(`[CesiumBasemapSwitcher] 预设 "${presetId}" 加载超时 (${validationTimeoutMs}ms)`);
                 recordFailure(presetId);
@@ -214,6 +223,7 @@ export function useCesiumBasemapSwitcher({
      * 清除验证计时器和事件监听
      */
     function clearValidation() {
+        validationSeq += 1;
         if (validationTimer) {
             clearTimeout(validationTimer);
             validationTimer = null;

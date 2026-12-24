@@ -101,7 +101,22 @@ export function createDataSourceLifecycle({
     function clearAllDataSources({ silent = false } = {}) {
         const viewer = getViewer();
         if (!viewer) {
+            for (const record of loadedDataSources.value) {
+                try {
+                    record.disposeImport?.();
+                } catch { /* ignore */ }
+                if (record.blobUrl) {
+                    try { URL.revokeObjectURL(record.blobUrl); } catch { /* ignore */ }
+                }
+                if (Array.isArray(record.blobUrls)) {
+                    for (const u of record.blobUrls) {
+                        if (u) try { URL.revokeObjectURL(u); } catch { /* ignore */ }
+                    }
+                }
+            }
+            rasterCache.clear();
             loadedDataSources.value = [];
+            cancelPendingGltf();
             return;
         }
 

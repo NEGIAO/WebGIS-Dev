@@ -416,7 +416,7 @@
     box-sizing: border-box;
     padding: 7px 9px;
     border-radius: 6px;
-    border: 1px solid var(--border-color, rgba(var(--shadow-rgb), 0.16));
+    border: 1px solid var(--border-light);
     background: var(--bg-secondary, var(--bg-primary));
     color: var(--text-primary);
     font-size: 12px;
@@ -437,7 +437,7 @@
     min-height: 40px;
     padding: 5px 6px;
     border-radius: 6px;
-    border: 1px solid var(--border-color, rgba(var(--shadow-rgb), 0.14));
+    border: 1px solid var(--border-light);
     background: var(--bg-secondary, var(--bg-primary));
     color: var(--text-secondary);
     cursor: pointer;
@@ -807,7 +807,7 @@
     width: 100%;
     min-height: 32px;
     padding: 4px 8px;
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.18));
+    border: 1px solid var(--border-light);
     border-radius: 6px;
     background: var(--bg-secondary, rgba(255, 255, 255, 0.7));
     color: inherit;

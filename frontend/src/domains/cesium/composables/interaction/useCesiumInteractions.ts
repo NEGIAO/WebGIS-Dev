@@ -51,13 +51,33 @@ export function useCesiumInteractions({
         cleanupInteractions();
         interactionCanvas = viewer.scene.canvas;
         handler = new Cesium.ScreenSpaceEventHandler(interactionCanvas);
+        let moveRafId: number | null = null;
+        let pendingMovePos: any = null;
+        const cancelPendingMove = () => {
+            if (moveRafId !== null) {
+                cancelAnimationFrame(moveRafId);
+                moveRafId = null;
+            }
+            pendingMovePos = null;
+        };
+
         canvasMouseLeaveHandler = () => {
+            cancelPendingMove();
             coordinateParts.value = null;
         };
+        (interactionCanvas as any).__cancelCoordMoveRaf = cancelPendingMove;
         interactionCanvas.addEventListener('mouseleave', canvasMouseLeaveHandler);
 
         handler.setInputAction((movement: any) => {
-            updateCoordinateDisplay(movement.endPosition, viewer, Cesium);
+            pendingMovePos = movement.endPosition ? { x: movement.endPosition.x, y: movement.endPosition.y } : null;
+            if (moveRafId !== null) return;
+            moveRafId = requestAnimationFrame(() => {
+                moveRafId = null;
+                if (!pendingMovePos) return;
+                const pos = pendingMovePos;
+                pendingMovePos = null;
+                updateCoordinateDisplay(pos, viewer, Cesium);
+            });
         }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
         handler.setInputAction((movement: any) => {
@@ -145,6 +165,10 @@ export function useCesiumInteractions({
     }
 
     function cleanupInteractions() {
+        if (typeof (interactionCanvas as any)?.__cancelCoordMoveRaf === 'function') {
+            (interactionCanvas as any).__cancelCoordMoveRaf();
+            delete (interactionCanvas as any).__cancelCoordMoveRaf;
+        }
         if (canvasMouseLeaveHandler && interactionCanvas) {
             interactionCanvas.removeEventListener('mouseleave', canvasMouseLeaveHandler);
             canvasMouseLeaveHandler = null;

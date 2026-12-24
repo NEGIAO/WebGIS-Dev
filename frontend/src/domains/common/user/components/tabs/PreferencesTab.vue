@@ -251,11 +251,43 @@
                         class="uc-note uc-note--info"
                     >
                         <img
+                            v-if="showThirdPartyAvatarImg"
                             class="third-party-avatar"
-                            :src="thirdPartyAvatarUrl"
+                            :src="previewAvatarUrl"
                             :alt="t('preferences.thirdPartyAlt')"
+                            referrerpolicy="no-referrer"
+                            @error="handleThirdPartyAvatarError"
                         />
                         <span>{{ t('preferences.thirdPartyNote') }}</span>
+                    </div>
+
+                    <div
+                        v-if="canSyncEmailAvatar"
+                        class="sync-email-avatar-row"
+                    >
+                        <button
+                            class="uc-btn uc-btn--ghost sync-email-avatar-btn"
+                            type="button"
+                            :disabled="emailAvatarSyncing || avatarSaving"
+                            @click="handleSyncEmailAvatar"
+                        >
+                            <Loader2
+                                v-if="emailAvatarSyncing"
+                                class="uc-spin"
+                                :size="14"
+                                aria-hidden="true"
+                            />
+                            <Mail
+                                v-else
+                                :size="14"
+                                aria-hidden="true"
+                            />
+                            {{
+                                emailAvatarSyncing
+                                    ? t('preferences.syncingEmailAvatar')
+                                    : t('preferences.syncEmailAvatar')
+                            }}
+                        </button>
                     </div>
 
                     <div
@@ -348,7 +380,7 @@
     background: linear-gradient(135deg, #42a5f5, #0d47a1);
 }
 
-/* 第三方头像提示 */
+/* 外部头像提示 */
 .third-party-avatar {
     flex-shrink: 0;
     width: 24px;
@@ -356,5 +388,21 @@
     border-radius: 50%;
     background: var(--bg-primary);
     object-fit: cover;
+}
+
+.sync-email-avatar-row {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 4px;
+}
+
+.sync-email-avatar-btn {
+    min-width: 0;
+}
+
+@media (pointer: coarse) {
+    .sync-email-avatar-btn {
+        min-height: 40px;
+    }
 }
 </style>

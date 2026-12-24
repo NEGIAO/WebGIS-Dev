@@ -243,6 +243,7 @@ export class Instance {
         };
         const getTiandituToken = () => runtimeMapTokens.value.tiandituTk;
         const getOvitalTdtkey = () => runtimeMapTokens.value.ovitalTdtkey;
+        const getHenuArcgisToken = () => runtimeMapTokens.value.henuArcgisToken;
         const getCesiumIonToken = () => runtimeMapTokens.value.cesiumIonToken;
 
         this.getViewer = getViewer;
@@ -301,6 +302,7 @@ export class Instance {
             message,
             tiandituToken: getTiandituToken,
             ovitalTdtkeyToken: getOvitalTdtkey,
+            henuArcgisToken: getHenuArcgisToken,
             cesiumIonToken: getCesiumIonToken,
             dataImport,
         });

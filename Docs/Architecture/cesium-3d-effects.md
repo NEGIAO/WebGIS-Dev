@@ -4,7 +4,7 @@
 
 日期：2026-07-21
 
-适用范围：`frontend/src/domains/cesium/` 下的三维特效相关模块，包括 `modules/cloud/`（体积云）、`modules/wind/Wind2D.ts` + `modules/wind/useCesiumWind.ts`（风场粒子，内置 vendored `index.mjs` 的 `WindLayer`）、`composables/scene/cesiumAtmosphere.ts` + `composables/scene/useCesiumBeautify.ts` + `components/CesiumAdvancedEffects.vue`（大气与后处理），以及集成入口 `composables/toolModules/useCesiumToolModules.ts` / `components/CesiumToolPanel.vue` / `components/CesiumContainer.vue`。
+适用范围：`frontend/src/domains/cesium/` 下的三维特效相关模块，包括 `modules/cloud/`（体积云）、`modules/wind/Wind2D.ts` + `modules/wind/useCesiumWind.ts`（风场粒子，内置 vendored `index.mjs` 的 `WindLayer`）、`composables/scene/cesiumAtmosphere.ts` + `components/CesiumAdvancedEffects.vue`（大气与后处理），以及集成入口 `composables/toolModules/useCesiumToolModules.ts` / `components/CesiumToolPanel.vue` / `components/CesiumContainer.vue`。
 
 本文是长期参考文档，说明 WebGIS 3.0 中"三维特效"功能的实现原理、文件组织、GPU 渲染管线与参数集成机制，供后续维护、调参与算法升级时对照。洪水淹没模拟（`FluidSimulation/`）已有独立文档 [`cesium-fluid-flood-simulation.md`](./cesium-fluid-flood-simulation.md)，本文只在 §10 说明它与本组特效的关系，不再展开。
 
@@ -27,7 +27,7 @@
 2. **风场粒子**（`Wind2D.ts` + 内置 `index.mjs`）：`Wind2D.ts` 只是对 vendored `WindLayer` 的薄包装；真正的 WebGL2 GPU 管线在 `modules/wind/index.mjs` 内：3 个 `ComputeCommand`（速度计算 / 位置更新 / 后处理）+ 1 个 `DrawCommand`（按风速着色绘制箭头/线段），粒子推进用 `calculateSpeedByRungeKutta2`（二阶 Runge-Kutta）。
 3. **热带浅水**（`ShallowWater/`）：一套**独立的 Three.js 渲染场景**，以透明叠加层形式盖在 Cesium canvas 之上（含水面折射/反射、焦散、天空、云穹、闪电），属于演示性场景而非 Cesium 原生特效。
 4. **地形提供者**（`providers/terrain/`）：天地图高度图地形、ArcGIS 地形增强包装器及配套解码 worker；`util.ts` 仅残留一个无引用的 `loadProto`（死代码）。
-5. **大气与后处理**（`composables/scene/cesiumAtmosphere.ts`、`composables/scene/useCesiumBeautify.ts`、`CesiumAdvancedEffects.vue`）：调用 **Cesium 原生** `SkyAtmosphere` / 雾 / Bloom 并调参，外加自定义的高度雾、HBAO、移轴模糊后处理级。
+5. **大气与后处理**（`composables/scene/cesiumAtmosphere.ts`、`CesiumAdvancedEffects.vue`）：调用 **Cesium 原生** `SkyAtmosphere` / 雾 / Bloom 并调参，外加自定义的高度雾、HBAO、移轴模糊后处理级。
 
 **重要边界**：除体积云与洪水模拟外，本组特效均为**视觉近似**而非物理求解器。风场粒子是运动学平流（虽用 RK2 求速度，但无动力学方程），热带浅水是离线渲染场景（不求解浅水方程），大气效果复用 Cesium 内置模型（无自研散射 LUT）。各模块的精度边界见 §11。
 
@@ -37,14 +37,14 @@
 
 | README 描述 | 出处 | 当前代码现状（已核实） |
 |------|------|------|
-| TAAU 16x 时序上采样、方差裁剪、速度重投影、STBN 蓝噪声（`useCesiumTemporalUpsampling.js`） | [根 README](../../README.md) | **独立模块不存在**。全库无此文件；场景级抗锯齿仅 **FXAA**（见 §9.2 `useCesiumBeautify.ts`）。但体积云内部自带 `history` 纹理与 `u_prevViewProjection` 重投影、`temporalEnabled` 开关（见 §5.5），三档预设当前均关闭 temporal。 |
+| TAAU 16x 时序上采样、方差裁剪、速度重投影、STBN 蓝噪声（`useCesiumTemporalUpsampling.js`） | [根 README](../../README.md) | **独立模块不存在**。全库无此文件；原独立美化模块 `useCesiumBeautify.ts` 亦已于 2026-12-24 清理。体积云内部自带 `history` 纹理与 `u_prevViewProjection` 重投影、`temporalEnabled` 开关（见 §5.5），三档预设当前均关闭 temporal。 |
 | BSM Shadow TAA 时序抗锯齿（`shadowResolveShaders.js`） | [根 README](../../README.md) | **独立文件不存在**。等价能力已并入 `Cloud/lib/ShadowResolvePass.ts`（418 行）：BSM atlas + depth-velocity atlas → variance clipping + temporalAlpha 解析，含 history 重投影；三档预设 `shadowResolveEnabled` 均为 true（见 §5.5）。 |
 | 大气散射 LUT 纹理集成（`atmosphereLutResources.js`、大气透视合成、天空辐照度计算） | [根 README](../../README.md) | **不存在**。无 `atmosphereLut` 引用；当前大气为 **Cesium 原生 `SkyAtmosphere`** 调参（见 §9.1）。 |
 | wind-core 目录：10 个核心 TS 源文件、`useWindLayer` / `windLayerController` / `windSampleData` | [根 README](../../README.md) | **`wind-core/` 目录已不存在**。其原承担的 GPU 能力现由 `modules/wind/index.mjs`（vendored `WindLayer`）就地提供：3 个 `ComputeCommand` + `DrawCommand` + `calculateSpeedByRungeKutta2`；`Wind2D.ts` 是其薄包装（见 §6）。 |
 | `cesium-wind-layer` npm 依赖 | [根 README](../../README.md) | **不作为外部依赖存在**：WindLayer 以 `index.mjs` 形式 vendored 在 `modules/wind/` 内（源码注释仍沿用旧名 `cesium-wind-layer`）。风场入口为 `modules/wind/useCesiumWind.ts`。 |
 | 旧 `Clouds/` 目录（12 文件） | [根 README](../../README.md) | **不存在**。已被 TypeScript 重写的 `Cloud/` 模块取代（见 §5）。 |
 
-**保留至今的历史结论**：[根 README](../../README.md)中「删除 atmosphere 目录 + 旧 Clouds/ 目录、新增 `useCesiumBeautify.ts` / `ShallowWater/` / 大气高度阈值」「`ArcGISTerrainProvider` 增强包装器」「体积云独立模块 `Cloud/`（TypeScript 重构）」等记录均与当前代码一致。
+**保留至今的历史结论**：[根 README](../../README.md)中「删除 atmosphere 目录 + 旧 Clouds/ 目录、新增 `ShallowWater/` / 大气高度阈值」「`ArcGISTerrainProvider` 增强包装器」「体积云独立模块 `Cloud/`（TypeScript 重构）」等记录均与当前代码一致；其中 `useCesiumBeautify.ts` 因无外部引用已于 2026-12-24 删除。
 
 > 一句话总结：**当前没有独立 TAAU 模块、没有独立 `shadowResolveShaders.js`、没有自研大气散射 LUT、没有 wind-core 目录**；场景抗锯齿=FXAA，体积云内部含 shadowResolve + history 重投影管线（三档预设仅 shadowResolve 开启、temporal 关闭），大气=Cesium 原生 SkyAtmosphere，风场=`Wind2D.ts` 薄包装 vendored `WindLayer`（3 ComputeCommand + DrawCommand + RK2）。
 
@@ -64,7 +64,6 @@
 | `modules/wind/Wind2D.ts` | 风场粒子主类：对 `WindLayer`（`index.mjs`）的薄包装（约 105 行），负责默认参数、粒子数钳制与 show/flyTo/destroy 转发 |
 | `modules/wind/useCesiumWind.ts` | 风场 Composable：按需 `fetch('./json/wind_globe.json')` + `normalizeWindData()`，创建/销毁 `Wind2D` |
 | `composables/scene/cesiumAtmosphere.ts` | 配置 Cesium 原生大气/雾/光照/Bloom，并提供状态快照与恢复 |
-| `composables/scene/useCesiumBeautify.ts` | 场景美化：HDR + PBR 色调映射 + FXAA + 定向光 + 天空微调 + 分辨率缩放 |
 | `components/CesiumAdvancedEffects.vue` | "Cinematic FX" 面板：高度雾 / HBAO / 移轴 / 大气+Bloom 四个后处理开关 + FPS 图表 |
 | `composables/toolModules/useCesiumToolModules.ts` | 特效参数总线：集中管理各模块响应式参数与控件定义（约 238 行） |
 | `components/CesiumToolPanel.vue` | 工具面板 UI：模块卡片 + 控件渲染（约 2703 行） |
@@ -252,9 +251,9 @@ flowchart LR
 
 `captureRealisticAtmosphereState` / `restoreRealisticAtmosphere` 提供完整状态快照与恢复（含 Cartesian3 序列化），确保大气增强不永久污染场景。
 
-### 9.2 useCesiumBeautify.ts — 场景美化
+### 9.2 useCesiumBeautify.ts（已于 2026-12-24 清理）
 
-`applyBeautify(params)` 提供：HDR 开关 + 曝光、`Tonemapper.PBR_NEUTRAL` 色调映射（Cesium 1.104+，旧版降级）、`DirectionalLight`/`SunLight` 切换与光强、`skyAtmosphere` 亮度/饱和/色相偏移、**FXAA 抗锯齿**（`postProcessStages.fxaa.enabled`）、`depthTestAgainstTerrain`、设备像素比缩放。`restoreDefaults` 用首次 `captureState` 的快照还原。**场景级抗锯齿方案就是这里的 FXAA**；独立的 TAAU 模块已不存在，但体积云管线自身含 `ShadowResolvePass` 与 `history` 重投影（三档预设仅 shadowResolve 开启，见 §5.5）。
+该无引用 composable 已从仓库移除；以下仅保留历史设计与能力边界说明，避免误引。原 `applyBeautify(params)` 提供 HDR 开关 + 曝光、`Tonemapper.PBR_NEUTRAL`、定向光/太阳光、`skyAtmosphere` 微调、FXAA、`depthTestAgainstTerrain` 与分辨率缩放。
 
 ### 9.3 CesiumAdvancedEffects.vue — Cinematic FX 面板
 

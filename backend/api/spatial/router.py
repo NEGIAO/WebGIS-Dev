@@ -36,7 +36,7 @@ router = APIRouter(prefix="/api/v1/spatial", tags=["空间分析"])
 
 
 @router.post("/analysis")
-async def spatial_analysis(
+def spatial_analysis(
     request: SpatialAnalysisRequest,
     _session: dict = Depends(require_api_access_or_guest_noconsume),
 ):

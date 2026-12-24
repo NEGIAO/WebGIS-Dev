@@ -16,6 +16,7 @@ import { resolveRuntimeTokenPoolKey } from '@common/basemap/definitions';
 const TOKEN_POOL_LABELS: Record<string, string> = {
     tianditu_tk: '天地图',
     ovital_tdtkey: '奥维',
+    henu_arcgis_token: '河南大学 ArcGIS',
 };
 
 /**
@@ -41,6 +42,9 @@ export function createRuntimeMapTokenPool({
     getOvitalTdtkey,
     setOvitalTdtkey,
     ovitalTdtkeyRef,
+    getHenuArcgisToken,
+    setHenuArcgisToken,
+    henuArcgisTokenRef,
     layerListRef,
     customMapUrlRef,
     selectedLayerRef,
@@ -62,9 +66,13 @@ export function createRuntimeMapTokenPool({
     function applyRuntimeMapTokens(tokens: any = {}) {
         const nextTiandituTk = String(tokens.tiandituTk || '').trim();
         const nextOvitalTdtkey = String(tokens.ovitalTdtkey || '').trim();
+        const nextHenuArcgisToken = String(tokens.henuArcgisToken || '').trim();
         const tiandituChanged = nextTiandituTk && nextTiandituTk !== getTiandituTk();
         const ovitalChanged = nextOvitalTdtkey && nextOvitalTdtkey !== getOvitalTdtkey();
-        if (!tiandituChanged && !ovitalChanged) return;
+        const henuArcgisChanged = Boolean(
+            getHenuArcgisToken && nextHenuArcgisToken && nextHenuArcgisToken !== getHenuArcgisToken(),
+        );
+        if (!tiandituChanged && !ovitalChanged && !henuArcgisChanged) return;
 
         /** 迁移用的旧图层 UI 状态快照 */
         type LayerUiState = { visible: boolean; opacity: number };
@@ -91,11 +99,16 @@ export function createRuntimeMapTokenPool({
             setOvitalTdtkey(nextOvitalTdtkey);
             ovitalTdtkeyRef.value = nextOvitalTdtkey;
         }
+        if (henuArcgisChanged) {
+            setHenuArcgisToken?.(nextHenuArcgisToken);
+            if (henuArcgisTokenRef) henuArcgisTokenRef.value = nextHenuArcgisToken;
+        }
 
         const nextLayerConfigs = createLayerConfigs(
             getTiandituTk(),
             getOvitalTdtkey(),
             customMapUrlRef.value,
+            getHenuArcgisToken?.() || '',
         );
         LAYER_CONFIGS.splice(0, LAYER_CONFIGS.length, ...nextLayerConfigs);
         layerListRef.value = LAYER_CONFIGS.map((cfg: any) => ({

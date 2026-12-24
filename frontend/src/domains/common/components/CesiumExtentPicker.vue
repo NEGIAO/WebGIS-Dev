@@ -179,14 +179,14 @@
 
     transition: background 0.2s, border-radius 0.2s, color 0.2s, font-size 0.2s, font-weight 0.2s, gap 0.2s, padding 0.2s;
     border: 1px solid var(--brand-accent);
-    background: var(--bg-hover, #f0f7f0);
-    color: var(--brand-accent-muted, #2d8a4e);
+    background: var(--bg-hover);
+    color: var(--brand-accent-muted);
 }
 
 .extent-btn:hover:not(:disabled) {
-    background: var(--bg-active, #e0f0e0);
-    border-color: var(--brand-accent-dark, #1a7a3a);
-    color: var(--brand-accent-dark, #1a7a3a);
+    background: var(--bg-active);
+    border-color: var(--brand-accent-dark);
+    color: var(--brand-accent-dark);
 }
 
 .extent-btn:disabled {
@@ -231,7 +231,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    color: var(--brand-accent, #2d8a4e);
+    color: var(--brand-accent);
     font-weight: 500;
     font-size: 10px;
     word-break: break-all;

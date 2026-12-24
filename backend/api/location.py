@@ -150,13 +150,16 @@ async def amap_reverse_geocode(lng: float, lat: float, client: httpx.AsyncClient
         if data.get("status") == "1" and data.get("regeocode"):
             regeo = data["regeocode"]
             ac = regeo.get("address_component", {})
+            def _as_str(val: Any) -> str:
+                return val.strip() if isinstance(val, str) else ""
+
             return {
-                "formattedAddress": regeo.get("formatted_address", ""),
-                "province": ac.get("province"),
-                "city": ac.get("city"),
-                "district": ac.get("district"),
-                "township": ac.get("township"),
-                "adcode": ac.get("adcode"),
+                "formattedAddress": _as_str(regeo.get("formatted_address")),
+                "province": _as_str(ac.get("province")),
+                "city": _as_str(ac.get("city")),
+                "district": _as_str(ac.get("district")),
+                "township": _as_str(ac.get("township")),
+                "adcode": _as_str(ac.get("adcode")),
             }
         return None
     except Exception as e:
@@ -291,7 +294,12 @@ async def reverse_geocode(
     此前本端点挂 resolve_optional_session 完全不扣费，形成「同一能力两条路径、
     一条计费一条免计费」的漏洞；现统一消耗 1 次配额，不足返回 402。
     """
-    client = request.app.state.http_client
+    client = getattr(request.app.state, "http_client", None)
+    if client is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="HTTP 客户端尚未初始化，请稍后重试",
+        )
 
     if request_data.prefer_service == "auto":
         # 自动选择：尝试高德 → Nominatim

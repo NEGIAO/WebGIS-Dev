@@ -48,6 +48,8 @@ export class Instance {
 		this.init();
 	}
 
+	private unmounted = false;
+
 	private init() {
 		watch(this.announcement, (newVal) => {
 			if (this.msgId) {
@@ -69,6 +71,7 @@ export class Instance {
 
 		onMounted(async () => {
 			await this.refreshAnnouncement({ silent: true });
+			if (this.unmounted) return;
 			if (typeof window !== 'undefined') {
 				this.startPolling();
 				document.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -76,6 +79,7 @@ export class Instance {
 		});
 
 		onBeforeUnmount(() => {
+			this.unmounted = true;
 			this.stopPolling();
 			if (typeof window !== 'undefined') {
 				document.removeEventListener('visibilitychange', this.handleVisibilityChange);

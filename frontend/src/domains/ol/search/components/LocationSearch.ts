@@ -191,6 +191,8 @@ export class Instance {
 			this.clearDebounceTimer();
 			if (!String(val || '').trim()) {
 				this.searchSeq += 1;
+				globalAbortManager.abort('location-search');
+				this.loading.value = false;
 				this.items.value = [];
 				this.total.value = 0;
 				this.searched.value = false;
@@ -234,6 +236,9 @@ export class Instance {
 		});
 
 		onBeforeUnmount(() => {
+			this.searchSeq += 1;
+			globalAbortManager.abort('location-search');
+			this.loading.value = false;
 			this.clearDebounceTimer();
 			if (this.copyResetTimer) {
 				clearTimeout(this.copyResetTimer);

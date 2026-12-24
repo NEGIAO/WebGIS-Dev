@@ -100,11 +100,18 @@ Docs/
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
 │   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md；2026-12-17-legacy-issue-cleanup.md；2026-12-18-bug-and-legacy-audit-fixes.md）
-│       ├── 2026-12-23/                # V3.7.45 归并：AI 对话全栈优化、ReadTimeout 健壮性、UI 升级与暂存区 Code Review
+│       ├── 2026-12-24/                # V3.7.46 归并：henu ArcGIS Token L2 池化、深度体检安全/并发/性能/UI 修复、死文件清理与暂存区 Code Review
+│       │   ├── 2026-12-24-cleanup-dead-files.md # 清理 6 个无引用前端死文件并同步结构与架构文档
+│       │   ├── 2026-12-24-deep-audit-bugfix-and-perf.md # 前后端深度体检缺陷修复、并发治理、首屏包瘦身与 UI 令牌收口
+│       │   ├── 2026-12-24-henu-arcgis-token-l2.md # custom_China_Blender ArcGIS Token 迁移至 L2 动态密钥池
+│       │   └── 2026-12-24-v3746-staged-review-and-consolidation.md # V3.7.46 暂存区 Code Review、缺陷修复与版本统一
+│       ├── 2026-12-23/                # V3.7.45 归并（AI 对话/UI）+ V3.7.46 归并（邮箱头像自动解析、OL 大半径圆白屏修复）
 │       │   ├── 2026-12-23-agent-chat-fullstack-optimization.md # Agent 后端连接池/缓存/单趟流式与前端多会话抽屉/预算窗口/RAF 合帧优化
 │       │   ├── 2026-12-23-agent-stream-readtimeout-fix.md # NVIDIA 模型 ReadTimeout 排查、防整轮重试与 `: connected` 首帧刷新
 │       │   ├── 2026-12-23-chat-confirm-and-hero-chips-restore.md # 清空/删除恢复双击 toast 确认与空态 Hero 居中胶囊布局优化
 │       │   ├── 2026-12-23-chat-reply-ui-and-autoscroll.md # 对话回复 UI 回合化与确定性粘底滚动优化
+│       │   ├── 2026-12-23-email-avatar-auto-resolve.md # 邮箱/OAuth 头像自动解析、Gravatar 缓存探测与统一优先级收口
+│       │   ├── 2026-12-23-fix-ol-circle-white-screen.md # 修复 2D OpenLayers 绘制大半径圆白屏与高亮越界
 │       │   ├── 2026-12-23-restore-chat-markdown-styles.md # 聊天 Markdown 排版与代码块复制按钮修复
 │       │   ├── 2026-12-23-ui-dialog-visual-upgrade.md # UiDialog / UiConfirmHost 语义色调、图标与层级视觉升级
 │       │   └── 2026-12-23-v3745-staged-review-and-consolidation.md # V3.7.45 暂存区 Code Review、缺陷修复与版本统一

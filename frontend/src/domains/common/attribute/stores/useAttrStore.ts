@@ -1,6 +1,8 @@
-import { computed, ref } from 'vue';
+import { computed, markRaw, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { AttrFieldConfigItem, AttrLayerDataset, AttrRow, PanelRect, buildLayerDataset, computeDatasetSignature, getRowSearchText, intersectsExtent, normalizeExtentTo4326, savePersistedFieldWidths } from './attrStoreHelpers';
+
+const zhCollator = new Intl.Collator('zh-Hans-CN');
 
 
 
@@ -47,17 +49,17 @@ export const useAttrStore = defineStore('attrStore', () => {
         );
     }
 
-    function matchesSearch(row: AttrRow): boolean {
-        const query = String(searchQuery.value || '')
-            .trim()
-            .toLowerCase();
-        if (!query) return true;
-        return getRowSearchText(row).includes(query);
-    }
-
-    const filteredRows = computed<AttrRow[]>(() =>
-        activeRows.value.filter((row) => matchesCurrentView(row) && matchesSearch(row)),
-    );
+    const filteredRows = computed<AttrRow[]>(() => {
+        const query = String(searchQuery.value || '').trim().toLowerCase();
+        const useViewFilter = filterByCurrentView.value && !!currentMapExtent.value;
+        const rows = activeRows.value;
+        if (!query && !useViewFilter) return rows;
+        return rows.filter((row) => {
+            if (useViewFilter && !matchesCurrentView(row)) return false;
+            if (query && !getRowSearchText(row).includes(query)) return false;
+            return true;
+        });
+    });
 
     const displayRows = computed<AttrRow[]>(() => {
         const rows = filteredRows.value;
@@ -68,6 +70,25 @@ export const useAttrStore = defineStore('attrStore', () => {
         if (!field) return rows;
 
         const direction = sortDirection.value === 'asc' ? 1 : -1;
+        if (field.type === 'date') {
+            return rows
+                .map((row) => {
+                    const raw = row.properties?.[fieldKey];
+                    const ts = raw === null || raw === undefined || raw === '' ? Number.NaN : new Date(String(raw)).getTime();
+                    return { row, raw, ts };
+                })
+                .sort((a, b) => {
+                    if (a.raw === b.raw) return 0;
+                    if (a.raw === null || a.raw === undefined || a.raw === '') return 1;
+                    if (b.raw === null || b.raw === undefined || b.raw === '') return -1;
+                    if (Number.isFinite(a.ts) && Number.isFinite(b.ts)) {
+                        return (a.ts - b.ts) * direction;
+                    }
+                    return zhCollator.compare(String(a.raw), String(b.raw)) * direction;
+                })
+                .map((item) => item.row);
+        }
+
         return [...rows].sort((left, right) => {
             const leftValue = left.properties?.[fieldKey];
             const rightValue = right.properties?.[fieldKey];
@@ -84,14 +105,6 @@ export const useAttrStore = defineStore('attrStore', () => {
                 }
             }
 
-            if (field.type === 'date') {
-                const leftDate = new Date(String(leftValue)).getTime();
-                const rightDate = new Date(String(rightValue)).getTime();
-                if (Number.isFinite(leftDate) && Number.isFinite(rightDate)) {
-                    return (leftDate - rightDate) * direction;
-                }
-            }
-
             if (field.type === 'boolean') {
                 const leftBoolean =
                     String(leftValue).toLowerCase() === 'true' || leftValue === true ? 1 : 0;
@@ -100,7 +113,7 @@ export const useAttrStore = defineStore('attrStore', () => {
                 return (leftBoolean - rightBoolean) * direction;
             }
 
-            return String(leftValue).localeCompare(String(rightValue), 'zh-Hans-CN') * direction;
+            return zhCollator.compare(String(leftValue), String(rightValue)) * direction;
         });
     });
 
@@ -142,6 +155,7 @@ export const useAttrStore = defineStore('attrStore', () => {
         }
 
         datasetSignatures[layerId] = nextSignature;
+        snapshot.rows = markRaw(snapshot.rows);
         datasets.value[layerId] = snapshot;
     }
 

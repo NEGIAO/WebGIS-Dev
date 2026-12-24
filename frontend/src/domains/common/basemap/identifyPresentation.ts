@@ -91,12 +91,12 @@ export function ensureIdentifyCardStyle() {
     style.id = IDENTIFY_CARD_STYLE_ID;
     style.textContent = `
 .idc-group { padding: 8px 10px; border: 2px solid #e8f0e8; border-radius: 8px; background: white; display: flex; flex-direction: column; gap: 4px; transition: border-color .2s; margin-bottom: 6px; }
-.idc-group:hover { border-color: var(--brand-accent, #3a7d44); background: var(--bg-hover, #f4faf5); }
-.idc-heading { font-size: 12px; font-weight: 600; color: var(--brand-accent-muted, #2c5e34); word-break: break-all; border-bottom: 1px dashed #e8f0e8; padding-bottom: 4px; }
+.idc-group:hover { border-color: var(--brand-accent); background: var(--bg-hover); }
+.idc-heading { font-size: 12px; font-weight: 600; color: var(--brand-accent-muted); word-break: break-all; border-bottom: 1px dashed #e8f0e8; padding-bottom: 4px; }
 .idc-row { display: flex; gap: 8px; align-items: baseline; }
-.idc-key { flex-shrink: 0; max-width: 45%; font-size: 11px; color: var(--text-muted, #7a8a7d); text-transform: uppercase; font-weight: 600; word-break: break-all; }
+.idc-key { flex-shrink: 0; max-width: 45%; font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; word-break: break-all; }
 .idc-val { font-size: 12px; color: #33443a; font-weight: 500; word-break: break-all; }
-.idc-empty { text-align: center; color: var(--text-muted, #7a8a7d); font-size: 12px; padding: 18px 0; }
+.idc-empty { text-align: center; color: var(--text-muted); font-size: 12px; padding: 18px 0; }
 `;
     document.head.appendChild(style);
     return true;

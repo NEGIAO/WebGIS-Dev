@@ -43,5 +43,5 @@ flowchart LR
 
 - `planarRouteController` 动态 import（独立懒加载 chunk）；`vendor-planar-route` 收纳 turf/@cesium-extends，不入入口预加载。
 - Element Plus 已整体移除：消息用项目自有 `useMessage`，确认弹窗用 `window.confirm`，文件选择用动态 `<input type=file>`，保存命名用面板 text 控件。
-- wpml/actionCodec 的中文是写入 KMZ 的文件格式载荷（司空生态约定），**不属于 UI 文案，不做 i18n**。
+- 原无引用的 `wpml/actionCodec.ts` 与 `wpml/orientedShoot.ts` 已于 2026-12-24 清理；若后续恢复 WPML 动作编码，注意其中的中文属于 KMZ 文件格式载荷（司空生态约定），不属于 UI 文案、不做 i18n。
 - 新增控件/动作必须同步四处：`composables/toolModules/planarRouteModule.ts`（声明）、`composables/toolModules/useCesiumToolModules.ts`（分发）、控制器 setParam/dispatch、locales 两语言包。

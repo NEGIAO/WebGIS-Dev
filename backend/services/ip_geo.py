@@ -83,11 +83,12 @@ class IpGeoResult:
 
 
 def _is_private_ip(ip: str) -> bool:
-    """判断是否为私有/保留 IP（无需请求外部服务）"""
+    """判断是否为私有/保留/非公网 IP（复用 core.net_guard 单点，覆盖 CGNAT/组播/未指定段）"""
     try:
         import ipaddress
-        addr = ipaddress.ip_address(ip)
-        return addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
+        from core.net_guard import is_private_ip
+
+        return is_private_ip(ipaddress.ip_address(ip))
     except ValueError:
         return True  # 非法 IP 格式，视为私有（跳过）
 
@@ -299,13 +300,22 @@ class IpGeoService:
                     logger.warning("高德 IP 定位配额用完: %s", error_msg)
                 return None
 
+            # 高德对境外/无归属 IP 仍返回 status="1" 且 province=[] / city=[]；
+            # 必须校验为非空字符串，否则返回 None 让上游继续降级到 ipwho.is / ip-api / ipapi.co。
+            raw_province = data.get("province")
+            raw_city = data.get("city")
+            province = raw_province.strip() if isinstance(raw_province, str) else ""
+            city = raw_city.strip() if isinstance(raw_city, str) else ""
+            if not province and not city:
+                return None
+
             # 高德仅覆盖中国 IP，country/country_code 固定
             return IpGeoResult(
                 ip=ip,
                 country="中国",
                 country_code="CN",
-                region=data.get("province", ""),
-                city=data.get("city", ""),
+                region=province,
+                city=city,
                 source="amap",
             )
         except Exception as e:

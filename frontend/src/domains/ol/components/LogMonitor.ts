@@ -65,6 +65,7 @@ export class Instance {
 	// 缓冲区优化
 	private logBuffer: any[] = [];
 	private renderPending = false;
+	private rafId: number | null = null;
 	/** 稳定自增 id：v-for key 用，避免头部裁剪后 index key 全列表重 patch */
 	private logSeq = 0;
 
@@ -73,6 +74,10 @@ export class Instance {
 	) {
 		this.message = useMessage();
 		onUnmounted(() => {
+			if (this.rafId !== null) {
+				cancelAnimationFrame(this.rafId);
+				this.rafId = null;
+			}
 			this.closeConnection();
 			this.logBuffer = [];
 			this.renderPending = false;
@@ -161,7 +166,8 @@ export class Instance {
 
 		if (this.renderPending) return;
 		this.renderPending = true;
-		requestAnimationFrame(() => {
+		this.rafId = requestAnimationFrame(() => {
+			this.rafId = null;
 			this.logEntries.value.push(...this.logBuffer);
 			this.logBuffer = [];
 
@@ -190,6 +196,7 @@ export class Instance {
 
 	public clearLogs = () => {
 		this.logEntries.value = [];
+		this.logBuffer = [];
 	};
 
 	public copyAllLogs = async () => {

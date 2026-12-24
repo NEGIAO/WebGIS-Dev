@@ -243,7 +243,7 @@
 }
 
 :deep(.ol-custom-overviewmap .ol-overviewmap-box) {
-    border: 2px solid var(--brand-accent, #57b861);
+    border: 2px solid var(--brand-accent);
     border-radius: 2px;
     background: rgba(var(--brand-accent-rgb, 87, 184, 97), 0.18);
 }
@@ -257,7 +257,7 @@
         linear-gradient(
             rgba(255, 255, 255, 0.9) 100%
         );
-    color: var(--brand-accent-dark, #0a6815);
+    color: var(--brand-accent-dark);
     font-family: var(--font-mono, 'SF Mono', 'JetBrains Mono', Consolas, monospace);
     font-size: 14px;
     font-weight: 700;
@@ -295,7 +295,7 @@
             rgba(255, 255, 255, 0.94) 100%
         );
     border-color: rgba(var(--brand-primary-rgb, 76, 175, 80), 0.55);
-    color: var(--brand-accent-dark, #0a6815);
+    color: var(--brand-accent-dark);
     box-shadow:
         0 4px 12px rgba(0, 0, 0, 0.12),
         inset 0 1px 0 rgba(255, 255, 255, 0.6);
@@ -374,7 +374,7 @@
     background: linear-gradient(
         90deg,
         transparent,
-        var(--brand-accent, #57b861),
+        var(--brand-accent),
         transparent
     );
     opacity: 0.75;
@@ -421,7 +421,7 @@
 :deep(.ol-scale-line-inner) {
     margin: 0;
     border: none !important;
-    color: var(--text-brand-dark, #2c4638) !important;
+    color: var(--text-brand-dark) !important;
     font-family: var(--font-mono, 'SF Mono', 'JetBrains Mono', Consolas, monospace) !important;
     font-size: 13px !important;
     font-weight: 600;
@@ -444,7 +444,7 @@
     max-width: calc(100% - 16px) !important;
     margin: 0 !important;
     transform: translateX(-50%) !important;
-    color: var(--brand-accent-dark, #0a6815) !important;
+    color: var(--brand-accent-dark) !important;
     font-family: var(--font-mono, 'SF Mono', 'JetBrains Mono', Consolas, monospace) !important;
     font-size: 12px !important;
     font-weight: 600 !important;
@@ -461,7 +461,7 @@
     position: absolute !important;
     bottom: auto !important;
     top: -18px !important;
-    color: var(--text-brand-dark, #2c4638) !important;
+    color: var(--text-brand-dark) !important;
     font-family: var(--font-mono, 'SF Mono', 'JetBrains Mono', Consolas, monospace) !important;
     font-size: 12px !important;
     font-weight: 600 !important;
@@ -474,7 +474,7 @@
 
 /* 向上细刻度针（覆盖 OL 内联 top）— 视觉样式；不在 step 内的针才强制 absolute */
 :deep(.ol-scale-step-marker) {
-    background-color: var(--brand-accent, #57b861) !important;
+    background-color: var(--brand-accent) !important;
     width: 1px !important;
     min-width: 1px !important;
     height: 7px !important;
@@ -529,7 +529,7 @@
 
 /* OL 使用 .ol-scale-singlebar-even / -odd（不是 nth-child） */
 :deep(.ol-scale-singlebar-even) {
-    background: var(--brand-accent, #57b861) !important;
+    background: var(--brand-accent) !important;
     box-shadow:
         0 0 4px rgba(var(--brand-accent-rgb, 87, 184, 97), 0.35),
         inset 0 0 0 1px rgba(var(--brand-accent-rgb, 87, 184, 97), 0.2);

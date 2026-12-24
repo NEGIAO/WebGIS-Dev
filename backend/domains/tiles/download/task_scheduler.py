@@ -23,36 +23,22 @@ _scheduler: Optional[BackgroundScheduler] = None
 
 
 def cleanup_expired_tasks(batch_size: int = 100) -> int:
-    """Delete terminal tasks older than TTL and return removed count.
-
-    仅清理终态任务（success/failed/cancelled/expired），
-    运行中任务（pending/downloading/stitching）不受影响。
-    TTL 从 L2 system_config 动态读取。
-    分批删除，避免一次性加载大量任务到内存。
-    """
+    """Delete terminal tasks older than TTL and clean stale non-terminal zombie tasks."""
     ttl_minutes = _get_task_ttl_minutes()
-    cutoff = datetime.now(_BEIJING_TZ) - timedelta(minutes=ttl_minutes)
+    now = datetime.now(_BEIJING_TZ)
+    cutoff = now - timedelta(minutes=ttl_minutes)
+    zombie_cutoff = now - timedelta(minutes=max(ttl_minutes, 60))
     engine = get_engine()
 
+    removed_count = 0
+    removed_ids: list[str] = []
     with Session(engine) as session:
-        # 仅查询终态且超时的任务（分批）
-        pending = session.exec(
-            select(DownloadTask.id).where(
-                DownloadTask.updated_at < cutoff,
-                DownloadTask.status.in_(TERMINAL_STATUSES),
-            ).limit(1)
-        ).first()
-        if pending is None:
-            return 0
-
         tasks = list(session.exec(
             select(DownloadTask).where(
                 DownloadTask.updated_at < cutoff,
                 DownloadTask.status.in_(TERMINAL_STATUSES),
             ).limit(batch_size)
         ))
-        removed_count = 0
-        removed_ids: list[str] = []
         for task in tasks:
             if task.file_path and os.path.exists(task.file_path):
                 try:
@@ -62,10 +48,29 @@ def cleanup_expired_tasks(batch_size: int = 100) -> int:
             removed_ids.append(task.id)
             session.delete(task)
             removed_count += 1
-        session.commit()
 
-    # 同步清理进程内缓存（任务元数据 / 取消标志），否则这两个字典会随任务数无界增长
-    forget_task_metadata(removed_ids)
+        # 清理进程崩溃/重启遗留的僵尸非终态任务（updated_at 超出 max(ttl, 60) 分钟）
+        zombie_tasks = list(session.exec(
+            select(DownloadTask).where(
+                DownloadTask.updated_at < zombie_cutoff,
+                DownloadTask.status.not_in(TERMINAL_STATUSES),
+            ).limit(batch_size)
+        ))
+        for ztask in zombie_tasks:
+            if ztask.file_path and os.path.exists(ztask.file_path):
+                try:
+                    os.remove(ztask.file_path)
+                except OSError:
+                    logger.warning("Failed to remove zombie file: %s", ztask.file_path)
+            removed_ids.append(ztask.id)
+            session.delete(ztask)
+            removed_count += 1
+
+        if removed_count > 0:
+            session.commit()
+
+    if removed_ids:
+        forget_task_metadata(removed_ids)
 
     return removed_count
 

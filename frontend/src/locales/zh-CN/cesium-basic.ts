@@ -210,6 +210,7 @@ export default {
             notDrawing: '当前没有正在进行的绘制。',
             cleared: '已清除全部绘制与测量图形。',
             noShape: '尚未绘制图形，无法定位。',
+            coordsCopied: '已复制 {count} 个坐标点',
         },
     },
     status: {

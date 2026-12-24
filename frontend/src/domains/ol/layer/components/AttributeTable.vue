@@ -554,9 +554,9 @@
     --at-radius: 8px;
     --at-header-h: 36px;
     --at-line: var(--border-light);
-    --at-line-strong: var(--border-medium, var(--border-light));
+    --at-line-strong: var(--border-light);
     --at-head-bg: var(--bg-secondary);
-    --at-zebra: var(--bg-tertiary, var(--bg-secondary));
+    --at-zebra: var(--bg-secondary);
     /* sticky 首尾列必须使用 100% 不透明底色，防止横向滚动时底层文字穿透 */
     --at-hover: color-mix(in srgb, var(--brand-primary) 9%, var(--bg-primary));
     --at-hover-strong: color-mix(in srgb, var(--brand-primary) 15%, var(--bg-primary));
@@ -997,7 +997,7 @@
     font-size: 11px;
     color: var(--text-secondary);
     border-bottom: 1px solid var(--at-line);
-    background: var(--bg-tertiary, var(--bg-secondary));
+    background: var(--bg-secondary);
 }
 .pro-field-grid {
     flex: 1;

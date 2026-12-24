@@ -40,6 +40,7 @@ backend/
 │   │   ├── constants.py                           # 常量、角色、邮箱/昵称/密码校验常量
 │   │   ├── db.py                                  # 保守连接配置、只读损坏检测与自动恢复编排
 │   │   ├── dependencies.py                        # FastAPI 依赖注入 + EMAIL_BINDING_REQUIRED 拦截 + 计费前置预检；admin 管理端点免扣（V3.7.27）
+│   │   ├── email_avatar.py                        # 邮箱头像自动解析（QQ 直链 + GitHub/Gravatar 识别 + Gravatar SHA-256 短超时有界 TTL 缓存探测）
 │   │   ├── email_service.py                       # 阿里云邮件推送 SMTP 代理转发服务
 │   │   ├── models.py                              # Pydantic 请求模型（邮箱账号/绑定/昵称）
 │   │   ├── oauth.py                               # Google/GitHub/Hugging Face OAuth 登录、自动注册与账号绑定服务（授权码 + Google OneTap 双通道）
@@ -128,6 +129,7 @@ backend/
 │   ├── test_georef_restore_model3d.py              # 最小 GLB 夹具、metric_enu/canvas_fit、cos(lat)、ECEF 正交与 3D Tiles 结构、畸形容器/TRS 与无效 CRS 均 ValueError（V3.7.38）
 │   ├── test_location_inconsistency_fix.py          # 定位中枢复用、访问事件与服务端时间戳契约
 │   ├── test_oauth_avatar_url.py                    # OAuth 头像 URL 归一化与来源安全回归
+│   ├── test_email_avatar.py                        # 邮箱头像自动解析（QQ/OAuth/Gravatar/预设统一优先级、TTL 缓存、二级兜底、三态契约）回归
 │   ├── test_request_geo.py                         # IP 中枢私网跳过、请求缓存与异常降级
 │   ├── test_session_expiry.py                      # 会话过期硬上限、撤销与归档边界
 │   ├── test_agent_map_context.py                  # AgentMapContextV1 Schema 与 prompt 格式测试
@@ -143,6 +145,8 @@ backend/
 │   ├── test_georef_restore_truncated.py           # 坐标回注上传图被截断回归（缺 IEND 无损补齐 / 无 IDAT 与半截像素流拒绝 / RGB-RGBA 像素守恒，V3.7.32）
 │   ├── test_georef_zoom_fallback.py               # 坐标往返导出高缩放层级空瓦片/占位图自动探测回退单测（V3.7.30）
 │   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6；sessions 行写入失败返回 False 不签发 token，2026-12-18）
+│   ├── test_audit_security_and_reliability.py     # 深度体检安全/并发/可靠性回归测试（2026-12-24）
+│   ├── test_henu_arcgis_token.py                  # henu_arcgis_token L2 运行时地图 Token 池注册与下发测试（2026-12-24）
 │   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成 + build_wayback_catalog 字段语义（tile_scheme/官方 WMTS URL/错误脱敏）回归
 │   ├── test_net_guard.py                          # 出站护栏：回环 host 判定 / 私网与 CGNAT IP 判定 / DNS 解析复判与 fail-closed 缓存（2026-12-18）
 │   ├── test_secret_masking.py                     # 管理面敏感值掩码（列判定/行掩码/掩码回写拦截，V3.7.6）

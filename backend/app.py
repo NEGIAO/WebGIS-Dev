@@ -383,11 +383,14 @@ def _cors_headers_for(request: Request) -> Dict[str, str]:
 # 已告警过的未登记来源：CORS 拒绝此前只在浏览器控制台可见，服务端零信号，
 # 排查时无从判断「是后端没放行」还是「后端根本没收到请求」。这里每个来源只告警一次。
 _warned_unknown_origins: set[str] = set()
+_WARNED_ORIGINS_MAX = 512
 
 
 def _warn_origin_unlisted(origin: str, detail: str) -> None:
-    """未登记来源被 CORS 拒绝时，在服务端留一条可检索的告警（每来源仅一次）。"""
+    """未登记来源被 CORS 拒绝时，在服务端留一条可检索的告警（每来源仅一次，有界防内存膨胀）。"""
     if not origin or origin in _cors_origins or origin in _warned_unknown_origins:
+        return
+    if len(_warned_unknown_origins) >= _WARNED_ORIGINS_MAX:
         return
     _warned_unknown_origins.add(origin)
     logger.warning(
@@ -541,15 +544,17 @@ async def global_exception_handler(request: Request, exc: Exception):
         request.method, request.url.path, error_type, error_detail,
         exc_info=True,
     )
+    content: dict[str, Any] = {
+        "code": 500,
+        "message": "内部服务器错误",
+        "data": None,
+    }
+    if get_settings().is_development:
+        content["error_type"] = error_type
+        content["detail"] = error_detail
     return JSONResponse(
         status_code=500,
-        content={
-            "code": 500,
-            "message": "内部服务器错误",
-            "error_type": error_type,
-            "detail": error_detail,
-            "data": None,
-        },
+        content=content,
         # ServerErrorMiddleware 处于 CORS 层之外，此响应不会经过 CORSMiddleware，
         # 必须自行补头，否则前端只能看到 CORS 报错而看不到 500 本身。
         headers=_cors_headers_for(request),

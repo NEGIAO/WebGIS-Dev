@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from api.auth import require_login, require_login_readonly
-from api.auth.constants import resolve_quota_subject
+from api.auth.constants import ROLE_ADMIN, normalize_role, resolve_quota_subject
 from api.auth.dependencies import _auth_error_detail
 from api.auth.quota import (
     _consume_api_quota_sync,
@@ -336,10 +336,15 @@ def cancel_download_task(
     task_id: str,
     _current_user: dict = Depends(require_login),
 ):
-    """取消下载任务。前端停止轮询/重置任务时调用，通知后端中止执行。"""
+    """取消下载任务。仅任务所有者或管理员可取消。"""
     task = get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task not found: {task_id}")
+    current_username = str(_current_user.get("username") or "").strip()
+    current_role = normalize_role(_current_user.get("role"), current_username)
+    task_owner = str(getattr(task, "username", "") or "").strip()
+    if current_role != ROLE_ADMIN and task_owner and task_owner != current_username:
+        raise HTTPException(status_code=403, detail="无权取消其他用户的下载任务")
     # 已终态的任务无需取消
     if task.status in ("success", "failed", "expired", "cancelled"):
         return {"task_id": task_id, "status": task.status, "cancelled": False}
@@ -540,7 +545,7 @@ async def _process_download_task(
         if payload.clip_to_extent:
             try:
                 update_task(task_id, status="stitching", progress=98, message="正在裁剪到精确范围")
-                clip_geotiff_to_bbox(output_path, bbox_4326)
+                await asyncio.to_thread(clip_geotiff_to_bbox, output_path, bbox_4326)
                 clipped_size = os.path.getsize(output_path)
                 clip_message = "（已裁剪到精确范围）"
                 logger.info(
@@ -753,23 +758,41 @@ def _validate_tile_template(template: str) -> None:
             detail=f"tile_url_template must include {', '.join(required_tokens)}, but missing: {', '.join(missing_tokens)}",
         )
 
-    # P1-4 SSRF S1：补协议与内网目标校验——此前只校验占位符，已登录用户可让服务器
-    # 抓取任意内网 URL 并把响应写进 GeoTIFF 回传（信息回传型 SSRF）。
-    # host 判定走 core/net_guard 单点（与 /proxy/** 及 agent override 同一实现）；
-    # V3.5.24：DOWNLOAD_ALLOW_PRIVATE_HOSTS=true 时放行内网/本机目标（自建内网瓦片源场景）。
-    probe_url = template.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")
-    probe_url = probe_url.replace("{s}", "a").replace("{-y}", "0")
-    # 无协议前缀（`tile.example.com/...`）与协议相对（`//host/...`）按 https 兜底解析，
-    # 与 domains.tiles.proxy_shared._build_proxy_target_url 同语义——保持既有宽松输入不被本次校验打断
-    if "//" not in probe_url.split("?", 1)[0]:
-        probe_url = f"https://{probe_url.lstrip('/')}"
-    elif probe_url.startswith("//"):
-        probe_url = f"https:{probe_url}"
-    parsed_template = urlparse(probe_url)
+    if "{-y}" in template:
+        logger.warning("模板使用了 {-y} 占位符，但当前版本不支持：%s", template[:50])
+        raise HTTPException(
+            status_code=400,
+            detail="The {-y} placeholder style is not supported. Use {y} instead.",
+        )
+
+    if "{s}" in template:
+        raise HTTPException(
+            status_code=400,
+            detail="The {s} placeholder is not supported. Provide a concrete subdomain.",
+        )
+
+    # P1-4 SSRF 加固：先在原始模板上归一协议并解析，严禁 scheme/netloc 含占位符，
+    # 防止 `http://1{x}7.0.0.1/{z}/{y}` 在替换 "0" 后绕过内网/DNS 校验。
+    raw_normalized = template.strip()
+    if "//" not in raw_normalized.split("?", 1)[0]:
+        raw_normalized = f"https://{raw_normalized.lstrip('/')}"
+    elif raw_normalized.startswith("//"):
+        raw_normalized = f"https:{raw_normalized}"
+    parsed_template = urlparse(raw_normalized)
     if (parsed_template.scheme or "").lower() not in {"http", "https"}:
         raise HTTPException(
             status_code=400,
             detail="tile_url_template must use http:// or https:// (other schemes are not allowed)",
+        )
+    if "{" in (parsed_template.scheme or "") or "}" in (parsed_template.scheme or ""):
+        raise HTTPException(
+            status_code=400,
+            detail="tile_url_template scheme must not contain placeholders",
+        )
+    if "{" in (parsed_template.netloc or "") or "}" in (parsed_template.netloc or ""):
+        raise HTTPException(
+            status_code=400,
+            detail="tile_url_template host/port must not contain placeholders",
         )
     if not _DOWNLOAD_ALLOW_PRIVATE_HOSTS and is_disallowed_host(parsed_template.hostname or ""):
         logger.warning("底图下载模板指向内网/本机（未开启 DOWNLOAD_ALLOW_PRIVATE_HOSTS），已拒绝：%s", template[:80])
@@ -786,13 +809,6 @@ def _validate_tile_template(template: str) -> None:
                 status_code=400,
                 detail="tile_url_template 指向内网或本机地址，已拒绝。",
             )
-
-    if "{-y}" in template:
-        logger.warning("模板使用了 {-y} 占位符，但当前版本不支持：%s", template[:50])
-        raise HTTPException(
-            status_code=400,
-            detail="The {-y} placeholder style is not supported. Use {y} instead.",
-        )
 
 
 def _normalize_bbox(bbox: List[float], bbox_crs: str) -> tuple[float, float, float, float]:

@@ -1452,7 +1452,7 @@
 }
 
 .history-tab.active {
-    background: #ffffff;
+    background: var(--bg-primary);
     color: var(--brand-accent-dark);
     font-weight: 600;
     box-shadow: 0 1px 3px rgba(var(--brand-primary-dark-rgb), 0.18);
@@ -1494,7 +1494,7 @@
     align-items: center;
     gap: 6px;
     padding: 7px 8px;
-    background: #ffffff;
+    background: var(--bg-primary);
     border-bottom: 1px solid rgba(var(--brand-primary-rgb), 0.10);
     color: var(--brand-accent-muted);
 }
@@ -1505,7 +1505,7 @@
     padding: 5px 8px;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.16);
     border-radius: 7px;
-    background: #ffffff;
+    background: var(--bg-primary);
     color: var(--toc-text-primary);
     font-size: 12px;
     outline: none;
@@ -1749,7 +1749,7 @@
     margin-left: auto;
     padding: 1px 7px;
     border-radius: 999px;
-    background: #ffffff;
+    background: var(--bg-primary);
     box-shadow: inset 0 0 0 1px rgba(var(--brand-primary-rgb), 0.16);
     color: var(--brand-accent-muted);
     font-size: 10px;
@@ -1800,7 +1800,7 @@
     padding: 2px;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.20);
     border-radius: 8px;
-    background: #ffffff;
+    background: var(--bg-primary);
     transition:
         border-color var(--toc-transition-slow),
         background-color var(--toc-transition-slow),
@@ -1809,7 +1809,7 @@
 
 .custom-url-field:focus-within .custom-input-shell {
     border-color: var(--brand-primary);
-    background: #ffffff;
+    background: var(--bg-primary);
     box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.12);
 }
 
@@ -1845,7 +1845,7 @@
     border: none;
     border-radius: 6px;
     background: var(--brand-gradient);
-    color: #ffffff;
+    color: var(--text-on-brand);
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
@@ -1978,7 +1978,7 @@
     padding: 0 7px;
     border: 1px solid rgba(var(--brand-primary-rgb), 0.20);
     border-radius: 6px;
-    background: #ffffff;
+    background: var(--bg-primary);
     color: #22352a;
     font-size: 11px;
     outline: none;
@@ -2191,7 +2191,7 @@
     padding: 4px 6px;
     border: 1px solid var(--brand-primary-lighter);
     border-radius: 4px;
-    background: #ffffff;
+    background: var(--bg-primary);
     color: var(--toc-text-primary);
     font-size: 12px;
     font-weight: normal;

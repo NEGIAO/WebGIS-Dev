@@ -350,6 +350,7 @@ export function createBasemapSelectionWatcher({
         // 创建 AbortController 用于验证过程中的中止
         // Start background validation: do not await – render first, validate later
         (async () => {
+            abortOutstandingValidation(val);
             const controller = new AbortController();
             ongoingValidations.set(val, controller);
             try {
@@ -359,7 +360,9 @@ export function createBasemapSelectionWatcher({
                     validationTimeoutMs,
                     controller.signal,
                 );
-                ongoingValidations.delete(val);
+                if (ongoingValidations.get(val) === controller) {
+                    ongoingValidations.delete(val);
+                }
                 if (currentSeq !== switchSeq) return;
 
                 if (result?.success) {
@@ -397,7 +400,9 @@ export function createBasemapSelectionWatcher({
             } catch { /* ignored */
 
                 controller.abort();
-                ongoingValidations.delete(val);
+                if (ongoingValidations.get(val) === controller) {
+                    ongoingValidations.delete(val);
+                }
             }
         })();
     }

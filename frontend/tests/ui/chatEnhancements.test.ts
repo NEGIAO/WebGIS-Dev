@@ -19,6 +19,7 @@ vi.mock('@common/user/services/auth', () => ({
     getOrCreateGuestDeviceId: mocks.getOrCreateGuestDeviceId,
     getPresenceClientId: mocks.getPresenceClientId,
     markSessionExpired: mocks.markSessionExpired,
+    readShareModeFromUrl: () => false,
 }));
 vi.mock('@common/user/services/guestTokenStore', () => ({
     getGuestToken: mocks.getGuestToken,

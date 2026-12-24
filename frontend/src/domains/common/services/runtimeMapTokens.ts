@@ -5,10 +5,12 @@ interface RuntimeMapTokens {
     cesiumIonToken: string;
     amapKey: string;
     ovitalTdtkey: string;
+    henuArcgisToken: string;
     tiandituTokens: string[];
     cesiumIonTokens: string[];
     amapKeys: string[];
     ovitalTdtkeys: string[];
+    henuArcgisTokens: string[];
 }
 
 const EMPTY_RUNTIME_TOKENS: RuntimeMapTokens = {
@@ -16,10 +18,12 @@ const EMPTY_RUNTIME_TOKENS: RuntimeMapTokens = {
     cesiumIonToken: '',
     amapKey: '',
     ovitalTdtkey: '',
+    henuArcgisToken: '',
     tiandituTokens: [],
     cesiumIonTokens: [],
     amapKeys: [],
     ovitalTdtkeys: [],
+    henuArcgisTokens: [],
 };
 
 let cachedTokens: RuntimeMapTokens = { ...EMPTY_RUNTIME_TOKENS };
@@ -28,9 +32,11 @@ let activeTokenIndexes = {
     cesium_ion_token: 0,
     amap_key: 0,
     ovital_tdtkey: 0,
+    henu_arcgis_token: 0,
 };
 let hasLoadedRuntimeTokens = false;
-let loadPromise: any = null;
+let loadPromise: Promise<RuntimeMapTokens> | null = null;
+let loadSeq = 0;
 
 function normalizeRuntimeKeyName(keyName: any) {
     const normalized = String(keyName || '')
@@ -41,6 +47,9 @@ function normalizeRuntimeKeyName(keyName: any) {
     if (normalized === 'tianditu_tk' || normalized === 'tianditu') return 'tianditu_tk';
     if (normalized === 'amap_key' || normalized === 'amap' || normalized === 'gaode') return 'amap_key';
     if (normalized === 'ovital_tdtkey' || normalized === 'ovital') return 'ovital_tdtkey';
+    if (normalized === 'henu_arcgis_token' || normalized === 'henu_arcgis' || normalized === 'henu') {
+        return 'henu_arcgis_token';
+    }
     return '';
 }
 
@@ -69,25 +78,26 @@ function normalizeRuntimeTokenPayload(payload: any = {}) {
         data.tianditu_tk,
         data.tiandituTk,
         ...toTokenArray(pools.tianditu_tk || pools.tiandituTk),
-        ...cachedTokens.tiandituTokens,
     ]);
     const cesiumIonTokens = normalizeTokenList([
         data.cesium_ion_token,
         data.cesiumIonToken,
         ...toTokenArray(pools.cesium_ion_token || pools.cesiumIonToken),
-        ...cachedTokens.cesiumIonTokens,
     ]);
     const amapKeys = normalizeTokenList([
         data.amap_key,
         data.amapKey,
         ...toTokenArray(pools.amap_key || pools.amapKey),
-        ...cachedTokens.amapKeys,
     ]);
     const ovitalTdtkeys = normalizeTokenList([
         data.ovital_tdtkey,
         data.ovitalTdtkey,
         ...toTokenArray(pools.ovital_tdtkey || pools.ovitalTdtkey),
-        ...cachedTokens.ovitalTdtkeys,
+    ]);
+    const henuArcgisTokens = normalizeTokenList([
+        data.henu_arcgis_token,
+        data.henuArcgisToken,
+        ...toTokenArray(pools.henu_arcgis_token || pools.henuArcgisToken),
     ]);
     activeTokenIndexes = {
         tianditu_tk: Math.min(
@@ -106,6 +116,10 @@ function normalizeRuntimeTokenPayload(payload: any = {}) {
             activeTokenIndexes.ovital_tdtkey || 0,
             Math.max(ovitalTdtkeys.length - 1, 0),
         ),
+        henu_arcgis_token: Math.min(
+            activeTokenIndexes.henu_arcgis_token || 0,
+            Math.max(henuArcgisTokens.length - 1, 0),
+        ),
     };
 
     return {
@@ -114,10 +128,13 @@ function normalizeRuntimeTokenPayload(payload: any = {}) {
             cesiumIonTokens[activeTokenIndexes.cesium_ion_token] || cesiumIonTokens[0] || '',
         amapKey: amapKeys[activeTokenIndexes.amap_key] || amapKeys[0] || '',
         ovitalTdtkey: ovitalTdtkeys[activeTokenIndexes.ovital_tdtkey] || ovitalTdtkeys[0] || '',
+        henuArcgisToken:
+            henuArcgisTokens[activeTokenIndexes.henu_arcgis_token] || henuArcgisTokens[0] || '',
         tiandituTokens,
         cesiumIonTokens,
         amapKeys,
         ovitalTdtkeys,
+        henuArcgisTokens,
     };
 }
 
@@ -134,10 +151,12 @@ export function markRuntimeMapTokenFailed(keyName: any) {
     const poolKey = normalizedKey === 'cesium_ion_token' ? 'cesiumIonTokens'
         : normalizedKey === 'amap_key' ? 'amapKeys'
         : normalizedKey === 'ovital_tdtkey' ? 'ovitalTdtkeys'
+        : normalizedKey === 'henu_arcgis_token' ? 'henuArcgisTokens'
         : 'tiandituTokens';
     const activeKey = normalizedKey === 'cesium_ion_token' ? 'cesiumIonToken'
         : normalizedKey === 'amap_key' ? 'amapKey'
         : normalizedKey === 'ovital_tdtkey' ? 'ovitalTdtkey'
+        : normalizedKey === 'henu_arcgis_token' ? 'henuArcgisToken'
         : 'tiandituTk';
     const tokens = cachedTokens[poolKey] || [];
     if (tokens.length <= 1) {
@@ -166,33 +185,41 @@ export async function loadRuntimeMapTokens({ force = false, silent = true } = {}
         return loadPromise;
     }
 
-    loadPromise = apiGetRuntimeMapTokens()
+    const seq = ++loadSeq;
+    const req = apiGetRuntimeMapTokens()
         .then((payload) => {
-            cachedTokens = normalizeRuntimeTokenPayload(payload);
-            hasLoadedRuntimeTokens = true;
+            if (seq === loadSeq) {
+                cachedTokens = normalizeRuntimeTokenPayload(payload);
+                hasLoadedRuntimeTokens = true;
+            }
             return getRuntimeMapTokensSync();
         })
         .catch((error) => {
             if (!silent) {
                 console.warn('[runtimeMapTokens] Failed to load runtime map tokens:', error);
             }
-            hasLoadedRuntimeTokens = true;
+            // 加载失败不得标记 hasLoadedRuntimeTokens=true，避免永久锁死在空 token 态
             return getRuntimeMapTokensSync();
         })
         .finally(() => {
-            loadPromise = null;
+            if (loadPromise === req) {
+                loadPromise = null;
+            }
         });
+    loadPromise = req;
 
-    return loadPromise;
+    return req;
 }
 
 export function clearRuntimeMapTokensCache() {
+    loadSeq += 1;
     cachedTokens = { ...EMPTY_RUNTIME_TOKENS };
     activeTokenIndexes = {
         tianditu_tk: 0,
         cesium_ion_token: 0,
         amap_key: 0,
         ovital_tdtkey: 0,
+        henu_arcgis_token: 0,
     };
     hasLoadedRuntimeTokens = false;
     loadPromise = null;

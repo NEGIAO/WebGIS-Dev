@@ -322,12 +322,14 @@ export async function extractGlbEmbeddedCoords(
             if (Cesium) {
                 const cartesian = new Cesium.Cartesian3(center[0], center[1], center[2]);
                 const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
-                return {
-                    lng: Cesium.Math.toDegrees(cartographic.longitude),
-                    lat: Cesium.Math.toDegrees(cartographic.latitude),
-                    height: cartographic.height,
-                    heightSemantics: 'ellipsoidal',
-                };
+                if (cartographic) {
+                    return {
+                        lng: Cesium.Math.toDegrees(cartographic.longitude),
+                        lat: Cesium.Math.toDegrees(cartographic.latitude),
+                        height: cartographic.height,
+                        heightSemantics: 'ellipsoidal',
+                    };
+                }
             }
         }
     }
@@ -358,12 +360,14 @@ export async function extractGlbEmbeddedCoords(
                     try {
                         const cartesian = new Cesium.Cartesian3(tx, ty, tz);
                         const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
-                        return {
-                            lng: Cesium.Math.toDegrees(cartographic.longitude),
-                            lat: Cesium.Math.toDegrees(cartographic.latitude),
-                            height: cartographic.height,
-                            heightSemantics: 'ellipsoidal',
-                        };
+                        if (cartographic) {
+                            return {
+                                lng: Cesium.Math.toDegrees(cartographic.longitude),
+                                lat: Cesium.Math.toDegrees(cartographic.latitude),
+                                height: cartographic.height,
+                                heightSemantics: 'ellipsoidal',
+                            };
+                        }
                     } catch { /* 转换失败，忽略 */ }
                 }
             }
@@ -416,11 +420,15 @@ export async function getAutoPlaceCoords(viewer: any, Cesium: any) {
             cartesian = viewer.camera.pickEllipsoid(center, viewer.scene.globe.ellipsoid);
         }
         if (!cartesian) {
+            if (!viewer?.camera?.positionWC) return null;
             const camCarto = Cesium.Cartographic.fromCartesian(viewer.camera.positionWC);
+            if (!camCarto) return null;
             cartesian = Cesium.Cartesian3.fromRadians(camCarto.longitude, camCarto.latitude, 0);
         }
 
+        if (!cartesian) return null;
         const carto = Cesium.Cartographic.fromCartesian(cartesian);
+        if (!carto) return null;
         const lng = Cesium.Math.toDegrees(carto.longitude);
         const lat = Cesium.Math.toDegrees(carto.latitude);
 

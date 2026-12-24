@@ -4,6 +4,7 @@
 
 import asyncio
 import hmac
+import threading
 from typing import Any, Dict, Optional
 
 from config import get_effective_int
@@ -73,7 +74,9 @@ from .oauth import (
     build_frontend_redirect,
     consume_oauth_ticket,
     create_oauth_ticket,
+    enrich_oauth_profile_avatar_async,
     fetch_oauth_profile,
+    get_github_avatar_url_sync,
     list_user_oauth_accounts_sync,
     parse_oauth_state,
     resolve_oauth_login_user_sync,
@@ -99,16 +102,50 @@ from .throttle import check_login_allowed, clear_login_failures, record_login_fa
 from .turnstile import verify_turnstile
 from .password import _verify_password
 from .user import (
+    _adopt_email_avatar_if_unset_sync,
     _create_user_sync,
     _get_guest_no_sync,
     _get_or_create_guest_username_sync,
     _get_user_by_id_sync,
     _get_user_sync,
     _record_login_sync,
+    _update_user_avatar_url_sync,
     _update_user_display_name_sync,
 )
+from .email_avatar import (
+    derive_email_avatar_url,
+    is_github_avatar_url,
+    is_gravatar_avatar_url,
+    probe_gravatar_avatar_url,
+    resolve_email_avatar_url_async,
+)
 from .email_service import check_smtp_configured, send_verification_email
-from .verification import generate_code, store_code, rate_limit_check, rate_limit_check_for_verify, verify_code, is_email_verified_for_purpose, delete_unused_codes
+from .verification import generate_code, store_code, rate_limit_check, rate_limit_check_for_verify, verify_code, is_email_verified_for_purpose, consume_verified_code, delete_unused_codes
+
+_AVATAR_SYNC_COOLDOWN_SECONDS = 15.0
+_AVATAR_SYNC_COOLDOWN_MAX = 2048
+_avatar_sync_cooldown_lock = threading.Lock()
+_avatar_sync_last_at: Dict[str, float] = {}
+
+
+def _check_avatar_sync_cooldown(username: str) -> float:
+    """检查显式头像同步冷却；返回需等待秒数（0 表示允许）。"""
+    import time as _t
+
+    key = str(username or "").strip()
+    now = _t.monotonic()
+    with _avatar_sync_cooldown_lock:
+        last = _avatar_sync_last_at.get(key)
+        if last is not None and (now - last) < _AVATAR_SYNC_COOLDOWN_SECONDS:
+            return round(_AVATAR_SYNC_COOLDOWN_SECONDS - (now - last), 1)
+        if len(_avatar_sync_last_at) >= _AVATAR_SYNC_COOLDOWN_MAX:
+            expired = [k for k, ts in _avatar_sync_last_at.items() if (now - ts) >= _AVATAR_SYNC_COOLDOWN_SECONDS]
+            for k in expired:
+                _avatar_sync_last_at.pop(k, None)
+            if len(_avatar_sync_last_at) >= _AVATAR_SYNC_COOLDOWN_MAX:
+                _avatar_sync_last_at.clear()
+        _avatar_sync_last_at[key] = now
+    return 0.0
 from .constants import (
     _normalize_email,
     _validate_email,
@@ -160,6 +197,91 @@ def _reject_binding_required(session: Dict[str, Any]) -> None:
         )
 
 
+def _resolve_user_avatar_fallback_sync(
+    user: Optional[Dict[str, Any]],
+    *,
+    fallback_override: str = "",
+) -> str:
+    """当注册用户主头像为邮箱来源（QQ 或 Gravatar）时，查询已绑定 GitHub 头像作为二级运行时兜底。"""
+    normalized_override = _normalize_avatar_url(fallback_override, provider="github")
+    if normalized_override:
+        return normalized_override
+    if not user or not _is_verified_email_user(user):
+        return ""
+    user_id = int(user.get("id") or 0)
+    if user_id <= 0:
+        return ""
+    current_avatar = str(user.get("avatar_url") or "").strip()
+    qq_avatar = derive_email_avatar_url(str(user.get("email") or ""))
+    is_email_sourced = bool(
+        (qq_avatar and current_avatar == qq_avatar) or is_gravatar_avatar_url(current_avatar)
+    )
+    if not is_email_sourced:
+        return ""
+    github_avatar = get_github_avatar_url_sync(user_id)
+    return github_avatar if github_avatar and github_avatar != current_avatar else ""
+
+
+async def _ensure_email_avatar_async(
+    user: Dict[str, Any],
+    *,
+    allow_gravatar_probe: bool,
+) -> tuple[Dict[str, Any], str]:
+    """按统一优先级补齐或升级已验证注册用户的邮箱头像（QQ > OAuth Provider > Gravatar > 预设）。
+
+    返回 `(updated_user, fallback_github_url)`：
+    - `''` 显式放弃态与 Google / Hugging Face / 自定义头像一律不触碰；
+    - QQ 头像零网络，允许写入 `NULL` 或升级 `GitHub` / `Gravatar`；
+    - Gravatar 仅在低频事件（`allow_gravatar_probe=True`）且当前 `avatar_url IS NULL` 时短超时探测（`/me` 禁探测）。
+    """
+    if not user or not _is_verified_email_user(user):
+        return user, ""
+    current_avatar = user.get("avatar_url")
+    if current_avatar == "":
+        return user, ""
+
+    email = str(user.get("email") or "")
+    user_id = int(user.get("id") or 0)
+    current_text = str(current_avatar or "").strip()
+    is_unset = current_avatar is None
+    is_github = bool(current_text and is_github_avatar_url(current_text))
+    is_gravatar = bool(current_text and is_gravatar_avatar_url(current_text))
+    if not (is_unset or is_github or is_gravatar):
+        return user, ""
+
+    qq_avatar = derive_email_avatar_url(email)
+    if qq_avatar:
+        if current_text == qq_avatar:
+            return user, ""
+        replace_target = "" if is_unset else str(current_avatar)
+        updated = await asyncio.to_thread(
+            _adopt_email_avatar_if_unset_sync,
+            user_id,
+            qq_avatar,
+            replace_if_url=replace_target,
+        )
+        if not updated:
+            refreshed = await asyncio.to_thread(_get_user_by_id_sync, user_id)
+            return refreshed or user, ""
+        fallback = _normalize_avatar_url(current_text, provider="github") if is_github else ""
+        return {**user, "avatar_url": qq_avatar}, fallback
+
+    if allow_gravatar_probe and is_unset:
+        gravatar_url = await probe_gravatar_avatar_url(email)
+        if gravatar_url:
+            updated = await asyncio.to_thread(
+                _adopt_email_avatar_if_unset_sync,
+                user_id,
+                gravatar_url,
+            )
+            if updated:
+                return {**user, "avatar_url": gravatar_url}, ""
+            refreshed = await asyncio.to_thread(_get_user_by_id_sync, user_id)
+            return refreshed or user, ""
+
+    return user, ""
+
+
 def _public_user_payload(
     *,
     username: str,
@@ -168,6 +290,7 @@ def _public_user_payload(
     session: Optional[Dict[str, Any]] = None,
     user: Optional[Dict[str, Any]] = None,
     requires_email_binding: bool = False,
+    fallback_avatar_url: str = "",
 ) -> Dict[str, Any]:
     """构造前端统一用户对象，保留 username 作为兼容键，新增邮箱账号字段。"""
     session = session or {}
@@ -178,14 +301,33 @@ def _public_user_payload(
         resolved_avatar_index = _get_admin_avatar_index_sync()
     elif user:
         resolved_avatar_index = user.get("avatar_index")
-    # 第三方头像 URL：仅注册用户可能有值；空串表示回退到 avatar_index 预设头像。
-    # 存量 HF 记录可能仍为 /avatars/xxx.svg 相对路径（修复前落库），输出时按 HF 基址补全；
-    # 已存绝对 URL 原样保留，其它协议/裸相对路径一律置空（维持前端协议白名单防线）。
+    # 外部头像 URL 优先级：已验证纯数字 QQ 头像 > GitHub 头像 > 预设随机头像；
+    # Google / Hugging Face 保留其 provider 头像；'' 表示用户显式放弃外部头像。
     resolved_avatar_url = ""
+    resolved_fallback_avatar_url = ""
     if resolved_role == ROLE_REGISTERED:
-        raw_avatar_url = str((user.get("avatar_url") if user else session.get("avatar_url")) or "").strip()
-        detected_provider = "huggingface" if raw_avatar_url.lower().startswith("/avatars/") else ""
-        resolved_avatar_url = _normalize_avatar_url(raw_avatar_url, provider=detected_provider)
+        raw_field = user.get("avatar_url") if user else session.get("avatar_url")
+        raw_avatar_url = str(raw_field or "").strip()
+        if raw_avatar_url:
+            detected_provider = "huggingface" if raw_avatar_url.lower().startswith("/avatars/") else ""
+            normalized_raw = _normalize_avatar_url(raw_avatar_url, provider=detected_provider)
+            if is_github_avatar_url(normalized_raw) and user and _is_verified_email_user(user):
+                qq_avatar = derive_email_avatar_url(user.get("email"))
+                if qq_avatar:
+                    resolved_avatar_url = qq_avatar
+                    resolved_fallback_avatar_url = normalized_raw
+                else:
+                    resolved_avatar_url = normalized_raw
+            else:
+                resolved_avatar_url = normalized_raw
+        elif user and user.get("avatar_url") is None and _is_verified_email_user(user):
+            # 三态契约：仅 NULL（从未设置）自动派生确定性 QQ 头像；'' 表示用户显式改选预设头像
+            resolved_avatar_url = derive_email_avatar_url(user.get("email"))
+
+        if resolved_avatar_url and not resolved_fallback_avatar_url and fallback_avatar_url:
+            candidate_fallback = _normalize_avatar_url(fallback_avatar_url, provider="github")
+            if candidate_fallback and candidate_fallback != resolved_avatar_url:
+                resolved_fallback_avatar_url = candidate_fallback
     display_name = str(user.get("display_name") or session.get("display_name") or username or "").strip()
     email = str(user.get("email") or session.get("email") or "").strip()
     email_verified = bool(int(user.get("email_verified") or 0)) if user else bool(session.get("email_verified"))
@@ -209,6 +351,7 @@ def _public_user_payload(
         "guest_uid": str(session.get("guest_uid") or ""),
         "avatar_index": _normalize_avatar_index(resolved_avatar_index),
         "avatar_url": resolved_avatar_url,
+        "avatar_fallback_url": resolved_fallback_avatar_url,
         "created_at": session.get("created_at") or user.get("created_at"),
         "session_created_at": session.get("created_at"),
         "expires_at": session.get("expires_at"),
@@ -257,6 +400,9 @@ async def _build_login_response(
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
     quota = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
     preferences = await asyncio.to_thread(_get_user_preferences_sync, username)
+    fallback_avatar_url = ""
+    if normalize_role(role, username) == ROLE_REGISTERED and user:
+        fallback_avatar_url = await asyncio.to_thread(_resolve_user_avatar_fallback_sync, user)
 
     return {
         "status": "success",
@@ -269,6 +415,7 @@ async def _build_login_response(
             session=session,
             user=user,
             requires_email_binding=requires_email_binding,
+            fallback_avatar_url=fallback_avatar_url,
         ),
         "preferences": preferences,
         "quota": quota,
@@ -354,6 +501,7 @@ async def handle_oauth_callback(provider: str, request: Request, code: str = "",
             )
             return RedirectResponse(redirect_url, status_code=status.HTTP_302_FOUND)
 
+        profile = await enrich_oauth_profile_avatar_async(profile)
         user = await asyncio.to_thread(resolve_oauth_login_user_sync, profile)
         ticket = create_oauth_ticket("login", provider, {"user_id": int(user.get("id") or 0)})
         redirect_url = build_frontend_redirect(
@@ -409,6 +557,7 @@ async def google_one_tap_login(payload: GoogleOneTapRequest, request: Request) -
     - quota: 配额快照
     """
     profile = await verify_google_id_token(payload.credential)
+    profile = await enrich_oauth_profile_avatar_async(profile)
     user = await asyncio.to_thread(resolve_oauth_login_user_sync, profile)
     return await _build_login_response(
         request=request,
@@ -667,7 +816,7 @@ async def register_user(payload: RegisterRequest) -> Dict[str, Any]:
         )
 
     already_verified = await asyncio.to_thread(
-        is_email_verified_for_purpose, email, "register"
+        is_email_verified_for_purpose, email, "register", email_code
     )
     if not already_verified:
         verify_result = await asyncio.to_thread(
@@ -679,6 +828,7 @@ async def register_user(payload: RegisterRequest) -> Dict[str, Any]:
                 detail=verify_result.get("message", "邮箱验证码无效"),
             )
 
+    email_avatar_url = await resolve_email_avatar_url_async(email)
     created = await asyncio.to_thread(
         _create_user_sync,
         "",
@@ -687,6 +837,7 @@ async def register_user(payload: RegisterRequest) -> Dict[str, Any]:
         email,
         1,
         display_name,
+        email_avatar_url or None,
     )
     if created == "email_taken":
         raise HTTPException(
@@ -698,6 +849,7 @@ async def register_user(payload: RegisterRequest) -> Dict[str, Any]:
             status_code=status.HTTP_409_CONFLICT,
             detail="账号创建冲突，请稍后重试",
         )
+    await asyncio.to_thread(consume_verified_code, email, "register", email_code)
 
     user = await asyncio.to_thread(_get_user_by_email_sync, email)
     username = str((user or {}).get("username") or "")
@@ -924,9 +1076,8 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
 
     normalized_credential = credential.lower()
 
-    # 登录失败节流：账号维度为主、IP 维度为辅。IP 来自请求头（X-Client-IP 等）且可伪造，
-    # 只按 IP 限流等于没有限流；账号名是攻击者必须命中的目标，无法靠改头绕过。
-    request_ip = _extract_client_ip(request)
+    # 登录失败节流：账号维度为主、身份 IP（XFF 末跳/socket peer）为辅，避免伪造 X-Client-IP 绕过限流。
+    request_ip = _extract_identity_ip(request)
     allowed, retry_after, _throttle_reason = check_login_allowed(normalized_credential, request_ip)
     if not allowed:
         raise HTTPException(
@@ -1003,10 +1154,16 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
     email = _normalize_email(credential)
     if email:
         user = await asyncio.to_thread(_get_user_by_email_sync, email)
-        if user is None or not _is_verified_email_user(user) or not _verify_password(
-            password,
-            str(user.get("password_hash", "")),
-        ):
+        password_ok = (
+            user is not None
+            and _is_verified_email_user(user)
+            and await asyncio.to_thread(
+                _verify_password,
+                password,
+                str(user.get("password_hash", "")),
+            )
+        )
+        if not password_ok:
             record_login_failure(normalized_credential, request_ip)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -1014,6 +1171,7 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
             )
 
         clear_login_failures(normalized_credential)
+        user, _ = await _ensure_email_avatar_async(user, allow_gravatar_probe=True)
         return await _build_login_response(
             request=request,
             username=str(user.get("username") or ""),
@@ -1025,7 +1183,13 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
     # 旧账号迁移入口：仅未绑定/未验证邮箱的历史用户可用旧 username 登录。
     # 失败/成功必须与 admin/email 分支同口径接入登录节流，否则该分支可无限尝试密码。
     legacy_user = await asyncio.to_thread(_get_user_sync, credential)
-    if legacy_user is None or not _verify_password(password, str(legacy_user.get("password_hash", ""))):
+    legacy_password_ok = (
+        legacy_user is not None
+        and await asyncio.to_thread(
+            _verify_password, password, str(legacy_user.get("password_hash", ""))
+        )
+    )
+    if not legacy_password_ok:
         record_login_failure(normalized_credential, request_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -1072,12 +1236,21 @@ async def get_current_user(session: Dict[str, Any] = Depends(require_api_access_
     quota = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
     preferences = await asyncio.to_thread(_get_user_preferences_sync, username)
     user = None
+    fallback_avatar_url = ""
     if normalize_role(role, username) == ROLE_REGISTERED:
         user_id = int(session.get("user_id") or 0)
         if user_id:
             user = await asyncio.to_thread(_get_user_by_id_sync, user_id)
         if user is None and username:
             user = await asyncio.to_thread(_get_user_sync, username)
+        if user and _is_verified_email_user(user):
+            # /me 为高频只读接口：仅允许零网络的 QQ 派生与升级，禁止发起 Gravatar 外部探测
+            user, fallback_avatar_url = await _ensure_email_avatar_async(user, allow_gravatar_probe=False)
+            fallback_avatar_url = await asyncio.to_thread(
+                _resolve_user_avatar_fallback_sync,
+                user,
+                fallback_override=fallback_avatar_url,
+            )
 
     return {
         "status": "success",
@@ -1088,6 +1261,7 @@ async def get_current_user(session: Dict[str, Any] = Depends(require_api_access_
             session=session,
             user=user,
             requires_email_binding=bool(session.get("requires_email_binding")),
+            fallback_avatar_url=fallback_avatar_url,
         ),
         "preferences": preferences,
         "quota": quota,
@@ -1209,7 +1383,9 @@ async def change_password(
         )
 
     user = await asyncio.to_thread(_get_user_sync, username)
-    if user is None or not _verify_password(current_password, str(user.get("password_hash", ""))):
+    if user is None or not await asyncio.to_thread(
+        _verify_password, current_password, str(user.get("password_hash", ""))
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="当前密码错误",
@@ -1301,6 +1477,96 @@ async def change_avatar(
     }
 
 
+@router.post("/sync-email-avatar")
+async def sync_email_avatar(
+    session: Dict[str, Any] = Depends(require_account),
+) -> Dict[str, Any]:
+    """显式从当前注册用户的已验证邮箱同步头像（支持纯数字 QQ 头像与 Gravatar 探测）。"""
+    username = str(session.get("username") or "").strip()
+    role = normalize_role(session.get("role"), username)
+    _reject_binding_required(session)
+
+    if not username:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
+        )
+
+    if role != ROLE_REGISTERED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="仅注册用户支持同步邮箱头像",
+        )
+
+    user = await asyncio.to_thread(_get_user_sync, username)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
+        )
+
+    if not _is_verified_email_user(user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请先绑定并验证邮箱后再同步邮箱头像",
+        )
+
+    user_email = str(user.get("email") or "")
+    if not derive_email_avatar_url(user_email):
+        wait_seconds = _check_avatar_sync_cooldown(username)
+        if wait_seconds > 0:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"头像同步操作过于频繁，请在 {wait_seconds} 秒后重试",
+                headers={"Retry-After": str(max(1, int(wait_seconds + 0.99)))},
+            )
+
+    resolved_url = await resolve_email_avatar_url_async(
+        user_email,
+        use_cache=False,
+    )
+    if not resolved_url:
+        fallback_avatar_url = await asyncio.to_thread(_resolve_user_avatar_fallback_sync, user)
+        return {
+            "status": "not_found",
+            "message": "当前邮箱暂无可自动获取的头像（支持 QQ 号码邮箱与已配置 Gravatar 的邮箱）",
+            "avatar_url": "",
+            "user": _public_user_payload(
+                username=username,
+                role=role,
+                avatar_index=_normalize_avatar_index(user.get("avatar_index")),
+                session=session,
+                user=user,
+                requires_email_binding=bool(session.get("requires_email_binding")),
+                fallback_avatar_url=fallback_avatar_url,
+            ),
+        }
+
+    updated = await asyncio.to_thread(_update_user_avatar_url_sync, username, resolved_url)
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="邮箱头像同步失败，请稍后重试",
+        )
+
+    refreshed_user = await asyncio.to_thread(_get_user_sync, username) or {**user, "avatar_url": resolved_url}
+    fallback_avatar_url = await asyncio.to_thread(_resolve_user_avatar_fallback_sync, refreshed_user)
+    return {
+        "status": "success",
+        "message": "已同步邮箱头像",
+        "avatar_url": resolved_url,
+        "user": _public_user_payload(
+            username=username,
+            role=role,
+            avatar_index=_normalize_avatar_index(refreshed_user.get("avatar_index")),
+            session=session,
+            user=refreshed_user,
+            requires_email_binding=bool(session.get("requires_email_binding")),
+            fallback_avatar_url=fallback_avatar_url,
+        ),
+    }
+
+
 @router.post("/change-display-name")
 async def change_display_name(
     payload: ChangeDisplayNameRequest,
@@ -1333,6 +1599,7 @@ async def change_display_name(
             detail="昵称更新失败，请稍后重试",
         )
 
+    fallback_avatar_url = await asyncio.to_thread(_resolve_user_avatar_fallback_sync, user)
     return {
         "status": "success",
         "message": "昵称已更新",
@@ -1343,6 +1610,7 @@ async def change_display_name(
             session=session,
             user=user,
             requires_email_binding=bool(session.get("requires_email_binding")),
+            fallback_avatar_url=fallback_avatar_url,
         ),
     }
 
@@ -1375,7 +1643,9 @@ async def bind_email(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="当前账号已绑定邮箱",
         )
-    if not _verify_password(str(payload.current_password or ""), str(user.get("password_hash", ""))):
+    if not await asyncio.to_thread(
+        _verify_password, str(payload.current_password or ""), str(user.get("password_hash", ""))
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="当前密码错误",
@@ -1403,6 +1673,11 @@ async def bind_email(
         )
 
     updated = await asyncio.to_thread(_update_user_email_sync, username, email, 1)
+    if updated == "email_taken":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该邮箱已被其他账号绑定",
+        )
     if not updated:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1412,6 +1687,8 @@ async def bind_email(
     # 绑定邮箱是身份迁移动作，注销该账号旧 session，避免其它受限 token 自动升级成完整会话。
     await asyncio.to_thread(_delete_sessions_by_username_sync, username)
     next_user = await asyncio.to_thread(_get_user_sync, username)
+    if next_user:
+        next_user, _ = await _ensure_email_avatar_async(next_user, allow_gravatar_probe=True)
     return await _build_login_response(
         request=request,
         username=username,

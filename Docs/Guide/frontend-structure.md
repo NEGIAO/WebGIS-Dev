@@ -166,7 +166,6 @@ frontend/src/
 │   │   │   │       └── utils.ts  # 加载器共享工具函数（flyTo/clamp/blobUrl + 数据源句柄对象级宿主探测卸载 detachEntityFromScene）
 │   │   │   ├── interaction/
 │   │   │   │   ├── cameraRefreshScheduler.ts  # 相机派生 UI 事件合并、频率限制与清理
-│   │   │   │   ├── useCesiumFrameRate.ts  # FPS 采样
 │   │   │   │   ├── useCesiumSceneFacade.ts  # Cesium 场景外观协调（渲染/图层/视角导出统一门面；文件/TOC 图层拖放与跨引擎导入落点）
 │   │   │   │   ├── useCesiumInteractions.ts  # 交互管理
 │   │   │   │   └── useCesiumRenderMode.ts  # 按需渲染计数器管理器（requestRenderMode，总开关一行可回退）
@@ -190,7 +189,6 @@ frontend/src/
 │   │   │   │   ├── cesiumAtmosphere.ts  # 大气渲染
 │   │   │   │   ├── useCesiumAtmosphereAndHud.ts  # 3D 大气光学开关与相机 HUD 读数同步
 │   │   │   │   ├── useCesiumEffectsChart.ts  # 场景特效性能图表采样与 ECharts 生命周期
-│   │   │   │   ├── useCesiumBeautify.ts  # 场景美化（HDR/FXAA/定向光）
 │   │   │   │   └── useCesiumCreditHider.ts  # 版权信息隐藏
 │   │   │   ├── terrain/
 │   │   │   │   ├── sourcePlacementSnapshot.ts  # Entity 原始贴地 Property/缺省状态 WeakMap 快照与批次让帧工具
@@ -343,9 +341,7 @@ frontend/src/
 │   │   │   │   │   │   └── scan.ts  # 相机间距、候选角、扫描行与区间排序
 │   │   │   │   │   └── wayLineCalc.ts  # 规划入口（类型 + calculatePlanarRoute）
 │   │   │   │   └── wpml/
-│   │   │   │       ├── actionCodec.ts  # WPML 动作编码（KMZ 导出字节级打包，中文为文件格式载荷非 UI 文案）
 │   │   │   │       ├── constants.ts  # WPML 常量
-│   │   │   │       ├── orientedShoot.ts  # WPML 定向拍摄动作
 │   │   │   │       └── types.ts  # WPML 类型定义
 │   │   │   ├── player-controller/
 │   │   │   │   ├── dynamicObject.ts  # 动态物体
@@ -667,7 +663,6 @@ frontend/src/
 │   │   │   ├── shpPacketBuilder.ts  # SHP 包构建
 │   │   │   ├── textDecoder.ts  # 文本解码
 │   │   │   ├── threeDOnlyData.ts  # 三维专用数据识别与提示（3D Tiles 根 JSON / Georef 坐标重建标记 / tileset.json / glb/gltf → 请切换三维视图，code=CESIUM_ONLY，V3.7.38）
-│   │   │   ├── tifUtils.ts  # TIF 工具
 │   │   │   ├── useGisDropZone.ts  # 通用 GIS 文件拖拽导入 composable（isDragging/dragKind + 四事件处理器；支持 TOC 图层跨引擎拖拽落点）
 │   │   │   ├── useGisLoader.ts  # GIS 上传载荷解析与分发（二维拖入 3D Tiles/坐标重建 ZIP/GLB 时给出三维视图提示，V3.7.38）
 │   │   │   ├── useKmzLoader.ts
@@ -1203,8 +1198,7 @@ frontend/src/
 │   └── mobileViewportLock.ts  # V3.7.40：移动端整页双击/双指/iOS gesture 缩放锁，保留地图与表单手势
 └── workers/
     ├── jsonWorker.ts  # 大 GeoJSON/CZML/GLB 元数据解析，完成或取消即终止
-    ├── shpjs.d.ts  # shpjs 第三方模块类型垫片
-    └── tiffWorker.ts  # TIF 解码 Worker（TS 类型化消息协议 + Transferable 契约）
+    └── shpjs.d.ts  # shpjs 第三方模块类型垫片
 ```
 
 > 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验；[reset-vite-cache.mjs](../../frontend/scripts/reset-vite-cache.mjs)：清 `node_modules/.vite` 后 `vite --force` 启动，用于源文件重命名后的旧模块图残留），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`frontend/tests/raster/` 存放栅格渲染与 NoData 单测（`rasterNodataStyle.test.ts`：NoData 规格解析/命中判定/数据类型值域/单波段色带掩膜/多波段表达式；`cesiumRasterAlpha.test.ts`：三维 alpha 波段读取与 NoData 掩膜、`setNoData` 元数据回写契约）；`frontend/tests/map-view/` 存放地图视图工具单测（`coordinateFormatter.test.ts`：坐标格式化/解析往返与越界拒绝，2026-12-18 审计批新增）；`frontend/tests/agent-config/` 存放流式模式相关单测（`streamPolicy.test.ts`：四态两层解析——default 继承管理员 / 显式覆盖 / 端点判定；`adminAgentConfigPayload.test.ts`：`apiAdminUpdateAgentConfig` 载荷白名单回归——`stream_mode` 必须转发并归一、未提供不凭空出现、未知字段仍丢弃、旧 `stream` 兼容）；`npm test` 由 Vitest 执行。

@@ -157,7 +157,7 @@
     align-items: center;
     gap: 14px;
     padding: 14px 20px 16px;
-    color: #ffffff;
+    color: var(--text-on-brand);
     cursor: default;
     user-select: none;
     transform-origin: center top;
@@ -236,7 +236,7 @@
 
 .toast-error .toast-icon {
     background: var(--danger);
-    color: #ffffff;
+    color: var(--text-on-brand);
 }
 
 .toast-warning .toast-icon {
@@ -246,7 +246,7 @@
 
 .toast-info .toast-icon {
     background: var(--info);
-    color: #ffffff;
+    color: var(--text-on-brand);
 }
 
 .toast-content {
@@ -307,7 +307,7 @@
 
 .toast-close:hover {
     background: rgba(255, 255, 255, 0.25);
-    color: #ffffff;
+    color: var(--text-on-brand);
 }
 
 /* 自动关闭进度条：时长 = 实际调度寿命(_lifeMs，含错峰偏移)，与计时器严格同相位；
