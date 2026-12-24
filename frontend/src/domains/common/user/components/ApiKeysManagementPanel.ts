@@ -36,7 +36,13 @@ const propDefine = {} as const;
 export type ApiKeysManagementPanelProps = ExtractPropTypes<typeof propDefine>;
 
 /** 需即时失效前端运行时地图 token 缓存的密钥名单 */
-const FRONTEND_RUNTIME_KEY_NAMES = new Set(['tianditu_tk', 'cesium_ion_token', 'amap_key', 'ovital_tdtkey']);
+const FRONTEND_RUNTIME_KEY_NAMES = new Set([
+	'tianditu_tk',
+	'cesium_ion_token',
+	'amap_key',
+	'ovital_tdtkey',
+	'henu_arcgis_token',
+]);
 
 /** 空编辑值模板 */
 function emptyKeyValues() {
@@ -45,6 +51,7 @@ function emptyKeyValues() {
 		agent_api_key: '',
 		tianditu_tk: '',
 		ovital_tdtkey: '',
+		henu_arcgis_token: '',
 		cesium_ion_token: '',
 	};
 }
@@ -75,6 +82,7 @@ export class Instance {
 		agent_api_key: { is_set: false, updated_at: null },
 		tianditu_tk: { is_set: false, updated_at: null },
 		ovital_tdtkey: { is_set: false, updated_at: null },
+		henu_arcgis_token: { is_set: false, updated_at: null },
 		cesium_ion_token: { is_set: false, updated_at: null },
 	});
 	public editingKey = ref<string | null>(null);
@@ -117,6 +125,7 @@ export class Instance {
 		{ key: 'agent_api_key', label: this.t('apiKeys.agentKey') },
 		{ key: 'tianditu_tk', label: this.t('apiKeys.tiandituKey') },
 		{ key: 'ovital_tdtkey', label: this.t('apiKeys.ovitalKey') },
+		{ key: 'henu_arcgis_token', label: this.t('apiKeys.henuArcgisKey') },
 		{ key: 'cesium_ion_token', label: this.t('apiKeys.cesiumKey') },
 	]);
 
@@ -253,6 +262,7 @@ export class Instance {
 				agent_api_key: this.normalizeKeyStatus(data.agent_api_key),
 				tianditu_tk: this.normalizeKeyStatus(data.tianditu_tk),
 				ovital_tdtkey: this.normalizeKeyStatus(data.ovital_tdtkey),
+				henu_arcgis_token: this.normalizeKeyStatus(data.henu_arcgis_token),
 				cesium_ion_token: this.normalizeKeyStatus(data.cesium_ion_token),
 			};
 		} catch (error: any) {

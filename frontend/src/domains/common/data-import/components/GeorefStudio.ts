@@ -191,6 +191,7 @@ export class Instance {
     private layerConfigBuilt = false;
     private tiandituTk = '';
     private ovitalTdtkey = '';
+    private henuArcgisToken = '';
     private estimateTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(_props: GeorefStudioProps, ctx: SetupContext<EmitsType>) {
@@ -467,7 +468,7 @@ export class Instance {
 
         onMounted(async () => {
             const tokens: any = await loadRuntimeMapTokens();
-            this.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey);
+            this.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey, tokens?.henuArcgisToken);
             this.scheduleEstimate(0);
         });
 
@@ -482,17 +483,24 @@ export class Instance {
     }
 
     /** 运行时 token 变化后重建底图配置；首次挂载必须构建（token 为空也有免 token 的底图可下载）。 */
-    private refreshLayerConfigs(tiandituTk: any, ovitalTdtkey: any) {
+    private refreshLayerConfigs(tiandituTk: any, ovitalTdtkey: any, henuArcgisToken: any) {
         const nextTk = String(tiandituTk || '').trim();
         const nextKey = String(ovitalTdtkey || '').trim();
+        const nextHenuToken = String(henuArcgisToken || '').trim();
         // 此前「两个 token 都为空就直接 return」会让 layerConfigMap 永远为空，
         // 于是 OSM / 高德 / 星图等免 token 底图全部从预设列表消失，只剩「自定义 URL」。
         // 需要 token 的源改由 basemapTemplate 的空令牌检测排除，不靠这里一刀切。
-        if (this.layerConfigBuilt && nextTk === this.tiandituTk && nextKey === this.ovitalTdtkey) return;
+        if (
+            this.layerConfigBuilt
+            && nextTk === this.tiandituTk
+            && nextKey === this.ovitalTdtkey
+            && nextHenuToken === this.henuArcgisToken
+        ) return;
         if (nextTk) this.tiandituTk = nextTk;
         if (nextKey) this.ovitalTdtkey = nextKey;
+        if (nextHenuToken) this.henuArcgisToken = nextHenuToken;
         this.layerConfigBuilt = true;
-        this.layerConfigMap = new Map(createLayerConfigs(this.tiandituTk, this.ovitalTdtkey)
+        this.layerConfigMap = new Map(createLayerConfigs(this.tiandituTk, this.ovitalTdtkey, '', this.henuArcgisToken)
             .map((item: any) => [item.id, item]));
         this.layerConfigVersion.value += 1;
     }

@@ -6,7 +6,7 @@
  * 环境变量 VITE_TILE_PROXY_BASE_URL），定义里永不硬编码 vpn.negiao.cn/proxy。
  *
  * 规则（与旧 createSource 逐条比对一致，见 scripts/check-basemap-migration.mjs）：
- * 1. 占位符替换：{tiandituTk} / {ovitalTdtkey} / {customUrl} / {normBase}
+ * 1. 占位符替换：{tiandituTk} / {ovitalTdtkey} / {henuArcgisToken} / {customUrl} / {normBase}
  *    由运行时上下文注入（空值替换为空串，与旧 OL buildTiandituUrl/buildOvitalUrl
  *    总是追加 `tk=` / `tdtkey=` 的行为一致）；
  * 2. correction 与 proxy 正交：纠偏决定走哪个代理子路径，代理决定走不走 VPS；
@@ -59,6 +59,7 @@ export function resolveContextPlaceholders(
     return String(url || '')
         .replace(/\{tiandituTk\}/g, ctx.tiandituTk || '')
         .replace(/\{ovitalTdtkey\}/g, ctx.ovitalTdtkey || '')
+        .replace(/\{henuArcgisToken\}/g, ctx.henuArcgisToken || '')
         .replace(/\{customUrl\}/g, ctx.customUrl || '')
         .replace(/\{normBase\}/g, ctx.normBase || '');
 }

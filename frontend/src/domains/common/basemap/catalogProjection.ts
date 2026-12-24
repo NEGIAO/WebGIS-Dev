@@ -28,7 +28,7 @@ import type { TileLayerDefinition } from './definitions/types';
 export type BasemapTileSourceDescriptor = TileLayerDefinition;
 
 /** 运行时密钥池类型 */
-export type BasemapRuntimeTokenPoolKey = 'tianditu_tk' | 'ovital_tdtkey';
+export type BasemapRuntimeTokenPoolKey = 'tianditu_tk' | 'ovital_tdtkey' | 'henu_arcgis_token';
 
 /** ol 域发布的投影实现 */
 export type BasemapCatalogProjection = {

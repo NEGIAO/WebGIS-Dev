@@ -80,7 +80,7 @@ export function getAllTileLayerIds(): string[] {
 }
 
 /** 运行时密钥池类型：与后端 api_keys 表 key_name 一一对应 */
-export type RuntimeTokenPoolKey = 'tianditu_tk' | 'ovital_tdtkey';
+export type RuntimeTokenPoolKey = 'tianditu_tk' | 'ovital_tdtkey' | 'henu_arcgis_token';
 
 /**
  * 根据图层 ID 解析其运行时密钥池（SSOT：依据 needsContext 声明判定，杜绝字符串猜测）
@@ -93,6 +93,7 @@ export function resolveRuntimeTokenPoolKey(layerId: string): RuntimeTokenPoolKey
     if (!def?.needsContext?.length) return null;
     if (def.needsContext.includes('tiandituTk')) return 'tianditu_tk';
     if (def.needsContext.includes('ovitalTdtkey')) return 'ovital_tdtkey';
+    if (def.needsContext.includes('henuArcgisToken')) return 'henu_arcgis_token';
     return null;
 }
 

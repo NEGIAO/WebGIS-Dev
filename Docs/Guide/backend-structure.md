@@ -145,6 +145,7 @@ backend/
 │   ├── test_georef_restore_truncated.py           # 坐标回注上传图被截断回归（缺 IEND 无损补齐 / 无 IDAT 与半截像素流拒绝 / RGB-RGBA 像素守恒，V3.7.32）
 │   ├── test_georef_zoom_fallback.py               # 坐标往返导出高缩放层级空瓦片/占位图自动探测回退单测（V3.7.30）
 │   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6；sessions 行写入失败返回 False 不签发 token，2026-12-18）
+│   ├── test_henu_arcgis_token.py                  # henu_arcgis_token L2 运行时地图 Token 池注册与下发测试（2026-12-24）
 │   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成 + build_wayback_catalog 字段语义（tile_scheme/官方 WMTS URL/错误脱敏）回归
 │   ├── test_net_guard.py                          # 出站护栏：回环 host 判定 / 私网与 CGNAT IP 判定 / DNS 解析复判与 fail-closed 缓存（2026-12-18）
 │   ├── test_secret_masking.py                     # 管理面敏感值掩码（列判定/行掩码/掩码回写拦截，V3.7.6）

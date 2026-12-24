@@ -40,10 +40,13 @@ export interface MapBasemapPipelineOptions {
     basemapCircuitOpenRef: Ref<boolean>;
     tiandituTkRef: Ref<string>;
     ovitalTdtkeyRef: Ref<string>;
+    henuArcgisTokenRef: Ref<string>;
     getTiandituTk: () => string;
     setTiandituTk: (value: string) => void;
     getOvitalTdtkey: () => string;
     setOvitalTdtkey: (value: string) => void;
+    getHenuArcgisToken: () => string;
+    setHenuArcgisToken: (value: string) => void;
     layerListRef: Ref<any[]>;
     layerConfigs: any[];
     layerInstances: Record<string, any>;
@@ -62,10 +65,13 @@ export function createMapBasemapPipeline(options: MapBasemapPipelineOptions) {
         basemapCircuitOpenRef,
         tiandituTkRef,
         ovitalTdtkeyRef,
+        henuArcgisTokenRef,
         getTiandituTk,
         setTiandituTk,
         getOvitalTdtkey,
         setOvitalTdtkey,
+        getHenuArcgisToken,
+        setHenuArcgisToken,
         layerListRef,
         layerConfigs,
         layerInstances,
@@ -114,6 +120,9 @@ export function createMapBasemapPipeline(options: MapBasemapPipelineOptions) {
             getOvitalTdtkey,
             setOvitalTdtkey,
             ovitalTdtkeyRef,
+            getHenuArcgisToken,
+            setHenuArcgisToken,
+            henuArcgisTokenRef,
             layerListRef,
             customMapUrlRef,
             selectedLayerRef,

@@ -88,6 +88,7 @@ export class Instance {
 	/** 运行时地图 token（随运行时配置刷新） */
 	private tiandituTk: string;
 	private ovitalTdtkey: string;
+	private henuArcgisToken: string;
 	/** 前端可视化下载的中断句柄 */
 	private abortController: AbortController | null = null;
 
@@ -104,7 +105,8 @@ export class Instance {
 		const tokens = getRuntimeMapTokensSync();
 		this.tiandituTk = tokens.tiandituTk;
 		this.ovitalTdtkey = tokens.ovitalTdtkey;
-		this.layerConfigs = createLayerConfigs(this.tiandituTk, this.ovitalTdtkey);
+		this.henuArcgisToken = tokens.henuArcgisToken;
+		this.layerConfigs = createLayerConfigs(this.tiandituTk, this.ovitalTdtkey, '', this.henuArcgisToken);
 		this.layerConfigMap = new Map(this.layerConfigs.map((item: any) => [item.id, item]));
 
 		this.init();
@@ -422,7 +424,7 @@ export class Instance {
 		onMounted(async () => {
 			this.loadDownloadQuota();
 			const tokens: any = await loadRuntimeMapTokens();
-			this.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey);
+			this.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey, tokens?.henuArcgisToken);
 			this.store.fetchMyTasks();
 			this.store.updateEstimatedTileCount(0);
 		});
@@ -482,16 +484,19 @@ export class Instance {
 	};
 
 	/** 运行时 token 变化时重建图层配置（token 未变则跳过） */
-	private refreshLayerConfigs(tiandituTk: any, ovitalTdtkey: any) {
+	private refreshLayerConfigs(tiandituTk: any, ovitalTdtkey: any, henuArcgisToken: any) {
 		const nextTiandituTk = String(tiandituTk || '').trim();
 		const nextOvitalTdtkey = String(ovitalTdtkey || '').trim();
+		const nextHenuArcgisToken = String(henuArcgisToken || '').trim();
 		const tiandituChanged = nextTiandituTk && nextTiandituTk !== this.tiandituTk;
 		const ovitalChanged = nextOvitalTdtkey && nextOvitalTdtkey !== this.ovitalTdtkey;
-		if (!tiandituChanged && !ovitalChanged) return;
+		const henuChanged = nextHenuArcgisToken && nextHenuArcgisToken !== this.henuArcgisToken;
+		if (!tiandituChanged && !ovitalChanged && !henuChanged) return;
 
 		if (tiandituChanged) this.tiandituTk = nextTiandituTk;
 		if (ovitalChanged) this.ovitalTdtkey = nextOvitalTdtkey;
-		const nextLayerConfigs = createLayerConfigs(this.tiandituTk, this.ovitalTdtkey);
+		if (henuChanged) this.henuArcgisToken = nextHenuArcgisToken;
+		const nextLayerConfigs = createLayerConfigs(this.tiandituTk, this.ovitalTdtkey, '', this.henuArcgisToken);
 		this.layerConfigs.splice(0, this.layerConfigs.length, ...nextLayerConfigs);
 		this.layerConfigMap = new Map(this.layerConfigs.map((item: any) => [item.id, item]));
 		this.layerConfigVersion.value += 1;

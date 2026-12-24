@@ -29,6 +29,7 @@ import {
 export type CesiumProviderContext = {
     tiandituTk: string;
     ovitalTdtkey: string;
+    henuArcgisToken?: string;
     customUrl: string;
     normBase: string;
 };
@@ -389,6 +390,7 @@ function resolveDescriptorTileUrl(
     return resolveTileUrl(descriptor, {
         tiandituTk: ctx.tiandituTk,
         ovitalTdtkey: ctx.ovitalTdtkey,
+        henuArcgisToken: ctx.henuArcgisToken,
         customUrl: ctx.customUrl,
         normBase: ctx.normBase,
         tileProxyBaseUrl: TILE_PROXY_BASE_URL,

@@ -52,6 +52,8 @@ export interface UseCesiumLayersOptions {
     tiandituToken?: any;
     /** ovital tdtkey token */
     ovitalTdtkeyToken?: any;
+    /** 河南大学 ArcGIS Token */
+    henuArcgisToken?: any;
     /** Cesium ion token */
     cesiumIonToken?: any;
     /** 数据导入模块句柄 */
@@ -64,6 +66,7 @@ export function useCesiumLayers({
     message,
     tiandituToken,
     ovitalTdtkeyToken,
+    henuArcgisToken,
     cesiumIonToken,
     dataImport,
 } = {} as UseCesiumLayersOptions) {
@@ -94,6 +97,7 @@ export function useCesiumLayers({
 
     const getTiandituToken = () => readRuntimeValue(tiandituToken);
     const getOvitalTdtkey = () => readRuntimeValue(ovitalTdtkeyToken);
+    const getHenuArcgisToken = () => readRuntimeValue(henuArcgisToken);
     const getCesiumIonToken = () => readRuntimeValue(cesiumIonToken);
 
     const imageryLayerHandles: any[] = [];
@@ -203,6 +207,7 @@ export function useCesiumLayers({
         getCesium,
         getTiandituToken,
         getOvitalTdtkey,
+        getHenuArcgisToken,
         customXyzBasemapUrl,
         activeBasemap,
         applyBasemap,
