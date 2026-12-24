@@ -13,7 +13,7 @@ frontend/src/
 ├── App.ts  # 根组件实例层（全局壳组件挂载）
 ├── cesium-shim.ts  # Cesium ESM 垫片（CDN window.Cesium 桥接）
 ├── cesium.d.ts  # Cesium 官方 TypeScript 类型桥接（Source/Cesium.d.ts）与 shim 扩展声明（cesiumReady / ensureCesiumLoaded 等）
-├── main.ts  # 应用入口（挂载 Router/Pinia；V3.7.40 挂载前安装移动端整页缩放锁）
+├── main.ts  # 应用入口（挂载 Router/Pinia；V3.7.40 挂载前安装移动端整页缩放锁；V3.7.48 挂载前安装分片加载失败整页恢复）
 ├── vue-shims.d.ts  # .vue 单文件组件模块声明（.ts 动态 import .vue 组件时使用）
 ├── shims-modules.d.ts  # 第三方无类型声明模块补充（echarts 等）
 ├── api/
@@ -1185,6 +1185,7 @@ frontend/src/
 │   └── index.ts  # barrel export
 ├── utils/
 │   ├── index.ts  # 路由与守卫
+│   ├── chunkLoadRecovery.ts  # V3.7.48：发版后旧分片 404 / 动态导入失败的受保护整页恢复（vite:preloadError + router.onError，sessionStorage 30s 防循环）
 │   └── mobileViewportLock.ts  # V3.7.40：移动端整页双击/双指/iOS gesture 缩放锁，保留地图与表单手势
 └── workers/
     ├── jsonWorker.ts  # 大 GeoJSON/CZML/GLB 元数据解析，完成或取消即终止

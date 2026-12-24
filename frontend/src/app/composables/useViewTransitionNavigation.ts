@@ -20,6 +20,7 @@
 
 import { nextTick } from 'vue';
 import type { Router } from 'vue-router';
+import { isChunkLoadError } from '@/utils/chunkLoadRecovery';
 
 interface ViewTransitionLike {
     finished: Promise<void>;
@@ -169,11 +170,19 @@ export function useViewTransitionNavigation(
             await runWithViewTransition(async () => {
                 await router.push(to);
             });
-        } catch {
+        } catch (error) {
             clearNavigationMark();
+            // 分片加载失败（发版后旧 hash 404 等）：不再二次 push —— 第二次动态导入必然同样
+            // 404，且会以未捕获 Promise 拒绝的形式抛出。整页恢复由全局
+            // installChunkLoadRecovery 经 router.onError 统一处理。
+            if (isChunkLoadError(error)) return;
             // 过渡异常不应阻断导航：push 已生效时无需重试
             if (router.currentRoute.value.path !== to) {
-                await router.push(to);
+                try {
+                    await router.push(to);
+                } catch {
+                    /* 二次跳转仍失败时不再向上抛，避免产生未捕获的 Promise 拒绝 */
+                }
             }
         } finally {
             if (sourceEl) {

@@ -6,6 +6,12 @@
 
 ## 版本记录
 
+### V3.7.48 (2026-12-24) — 发版后旧分片 404 / 动态导入失败整页恢复（L2）
+
+- **问题与根因**：见 [实施日志](../LLM_record/26-12/2026-12-24/2026-12-24-chunk-load-recovery.md)。生产 `webgis.negiao.cn`（GitHub Pages 自定义域 + Cloudflare 代理）发版窗口内请求新哈希分片返回 404，且 404 响应带 `Cache-Control: max-age=31536000` 被 CF 边缘（`cf-cache-status: HIT`）与浏览器长缓存；前端无任何分片失败恢复，`useViewTransitionNavigation` 二次 `router.push` 抛出 `Uncaught (in promise) TypeError: Failed to fetch dynamically imported module`，点击注册入口无反应。
+- **前端**：新增 `frontend/src/utils/chunkLoadRecovery.ts`（`isChunkLoadError` / `recoverFromChunkLoadError` / `installChunkLoadRecovery`）并接入 `main.ts`：监听 `vite:preloadError` 与 `router.onError`，分片失败时写入保护时间戳并把失败导航目标路由写入 hash 后整页重载；30s 窗口内再次失败不循环刷新并提示强制刷新（新增 `common.chunkLoadRecoveryBlocked` 中英文文案）；离线 / 非分片错误 / 存储不可用不触发重载。`useViewTransitionNavigation.ts` 分片失败直接返回不再二次 push，其余二次跳转加 `try/catch`；`main.ts` 为 `router.isReady()`、会话过期 `router.replace` 与 `autoLocationMark` 懒加载补 `.catch()`。
+- **测试与文档**：新增 `frontend/tests/app/chunkLoadRecovery.test.ts`（12 用例：错误识别、保护窗口 / 离线 / 存储不可用、默认重载写 hash、`vite:preloadError` / `router.onError`、真实 vue-router 懒加载路由失败、视图过渡导航不二次 push）；同步 `frontend-structure.md`、`project-structure.md`。
+
 ### V3.7.47 (2026-12-24) — 暂存区整批整合：全栈深度体检治理、IP/GPS 3 秒确认定位入 TOC、单波段栅格 14 色带、DBF 中文修复、TOC 分类规则重设计、高德旧版 style=7 与 Code Review 全量修复（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：HEAD（V3.7.46 `1ca83cad1`）之后暂存区的全部改动统一归并为唯一正式版本 **V3.7.47**；过程日志保留原文件名作追溯。本次暂存区 Code Review 与全量修复见 [V3.7.47 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-24/2026-12-24-v3747-staged-review-and-consolidation.md)。

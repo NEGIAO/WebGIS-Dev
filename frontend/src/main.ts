@@ -20,6 +20,7 @@ import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import { injectAppVersionToUrl } from '@common/url-state/appVersionQuery';
 import { checkAppVersionStale } from '@common/app/useAppVersionCheck';
 import { installMobileViewportLock } from '@/utils/mobileViewportLock';
+import { installChunkLoadRecovery } from '@/utils/chunkLoadRecovery';
 
 // V3.7.40：移动端整页缩放锁（保留地图双指缩放），必须在应用挂载前安装。
 installMobileViewportLock();
@@ -30,6 +31,16 @@ injectAppVersionToUrl();
 
 const app = createApp(App);
 const pinia = createPinia();
+
+// V3.7.48：发版后旧分片 404 / CDN 缓存 404 的整页恢复（vite:preloadError + router.onError）。
+// 必须在 app.use(router) 之前安装：初始导航期间按需路由组件加载失败时也要能捕获。
+installChunkLoadRecovery(router, {
+    onBlocked: () => {
+        const message = useMessage();
+        message.ensureMessageHost('top-center');
+        message.error(translate('common.chunkLoadRecoveryBlocked'), { duration: 6000 });
+    },
+});
 
 app.use(pinia);
 app.use(router);
@@ -47,7 +58,8 @@ window.addEventListener(SESSION_EXPIRED_EVENT, () => {
     const message = useMessage();
     message.ensureMessageHost('top-center');
     message.error(translate('account.messages.sessionExpired'), { duration: 5000 });
-    void router.replace('/register');
+    // 分片失败时由 chunkLoadRecovery 的 router.onError 触发整页恢复，这里只需吞掉拒绝
+    void router.replace('/register').catch(() => {});
 });
 
 // 三类身份（admin / registered / guest）统一周期性会话体检：
@@ -86,9 +98,11 @@ void userPreferencesStore.bootstrap();
 // 失败静默不写 loc；markIpLocationFromBackend 内部保证整页只执行一次。
 router.afterEach((to) => {
     if (to.path === '/home') {
-        void import('@common/map-view/services/autoLocationMark').then(({ markIpLocationFromBackend }) =>
-            markIpLocationFromBackend(to.path),
-        );
+        void import('@common/map-view/services/autoLocationMark')
+            .then(({ markIpLocationFromBackend }) => markIpLocationFromBackend(to.path))
+            .catch(() => {
+                /* 分片失败由 chunkLoadRecovery 统一整页恢复，避免未捕获拒绝 */
+            });
     }
 });
 
@@ -96,12 +110,15 @@ router.afterEach((to) => {
 app.mount('#app');
 
 // Keep message host initialization after router ready.
-router.isReady().finally(() => {
-    queueMicrotask(() => {
-        const message = useMessage();
-        message.ensureMessageHost('top-center');
-        // V3.7.18：宿主就位后再查版本，过期时由 useMessage 弹持久提示。
-        // 内部全程静默降级（后端未就绪 / 超时 / 版本回退均跳过），不阻断首屏。
-        void checkAppVersionStale();
+// 初始导航失败（如分片 404）时 isReady 会 reject，须先 catch 再 finally，避免未捕获拒绝。
+router.isReady()
+    .catch(() => undefined)
+    .finally(() => {
+        queueMicrotask(() => {
+            const message = useMessage();
+            message.ensureMessageHost('top-center');
+            // V3.7.18：宿主就位后再查版本，过期时由 useMessage 弹持久提示。
+            // 内部全程静默降级（后端未就绪 / 超时 / 版本回退均跳过），不阻断首屏。
+            void checkAppVersionStale();
+        });
     });
-});

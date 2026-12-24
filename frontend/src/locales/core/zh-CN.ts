@@ -28,6 +28,7 @@ export default {
         loading: '加载中...',
         loadingPleaseWait: '正在加载，请稍候...',
         loadingHard: '正在努力加载中',
+        chunkLoadRecoveryBlocked: '页面资源已更新，自动刷新未生效，请强制刷新页面（Ctrl+F5）后重试',
         importActive: '正在导入 {count} 项数据',
         importStage_queued: '等待其他数据导入完成',
         importStage_validating: '检查数据',

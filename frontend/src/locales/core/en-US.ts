@@ -28,6 +28,7 @@ export default {
         loading: 'Loading...',
         loadingPleaseWait: 'Loading, please wait...',
         loadingHard: 'Still working',
+        chunkLoadRecoveryBlocked: 'Page resources were updated and automatic reload did not recover. Please hard refresh (Ctrl+F5) and try again.',
         importActive: 'Importing {count} datasets',
         importStage_queued: 'Waiting for other imports',
         importStage_validating: 'Checking data',
