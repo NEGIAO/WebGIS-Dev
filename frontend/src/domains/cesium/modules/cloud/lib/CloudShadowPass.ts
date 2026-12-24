@@ -79,6 +79,11 @@ export class CloudShadowPass {
     private _offsetDirty = true;
     /** 上次 BSM 重绘时的相机位置（ECEF），用于超远位移兜底重绘 */
     private _lastRenderCamPos: any = null;
+    private _scratchSunFallback: any = null;
+    private _scratchToSun: any = null;
+    private _scratchInvLightOri: Float32Array | null = null;
+    private _scratchCamInvView: any = null;
+    private _scratchCamWorld: Float32Array | null = null;
 
     constructor(viewer: any, options: any = {}) {
         this.viewer = viewer;
@@ -382,13 +387,17 @@ export class CloudShadowPass {
             Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z) &&
             (v.x * v.x + v.y * v.y + v.z * v.z) > 1e-12;
 
+        const scratchSunFallback = this._scratchSunFallback || (this._scratchSunFallback = new Cesium.Cartesian3(1.0, 0.0, 0.0));
         let toSunSource;
         if (isValidDir(sunDirWC)) toSunSource = sunDirWC;
         else if (isValidDir(cam.positionWC)) toSunSource = cam.positionWC;
         else if (isValidDir(cam.directionWC)) toSunSource = cam.directionWC;
-        else toSunSource = new Cesium.Cartesian3(1.0, 0.0, 0.0);
+        else toSunSource = scratchSunFallback;
 
-        const toSun = Cesium.Cartesian3.normalize(toSunSource, new Cesium.Cartesian3());
+        const toSun = Cesium.Cartesian3.normalize(
+            toSunSource,
+            this._scratchToSun || (this._scratchToSun = new Cesium.Cartesian3()),
+        );
         // 太阳朝向既决定 CSM 坐标轴，也决定 snap 的 ECEF 原点。仅放宽签名里的太阳
         // 精度仍会因坐标轴每帧旋转导致 snapX/Y 每帧变化，从而绕过 interval。
         // 缓存期间沿用已渲染的光源基；到预算周期或累计角差显著时才更新整个光源基。
@@ -457,12 +466,14 @@ export class CloudShadowPass {
             this._shadowIntervals[i][1] = b;
         }
 
-        // Debug helper: inspect intervals in console if needed.
-        try {
-            (window as any).__bsmShadowIntervals = this._shadowIntervals.map((v: any) => [v[0], v[1]]);
-            (window as any).__bsmShadowFar = this._shadowFar;
-        } catch (e) {
-            // ignore
+        // Debug helper: inspect intervals in console if needed (DEV only).
+        if (import.meta.env.DEV) {
+            try {
+                (window as any).__bsmShadowIntervals = this._shadowIntervals.map((v: any) => [v[0], v[1]]);
+                (window as any).__bsmShadowFar = this._shadowFar;
+            } catch {
+                // ignore
+            }
         }
         
         // 构造光源朝向矩阵（lookAt(0, -sunDir, up)）。
@@ -471,12 +482,15 @@ export class CloudShadowPass {
         // 否则 texel snap 的 x/y 轴与最终阴影图 x/y 轴不重合。
         const upAxis = Math.abs(toSun.z) > 0.99 ? [0, 1, 0] : [0, 0, 1];
         const lightOrientation = this._lookAt([0, 0, 0], [-toSun.x, -toSun.y, -toSun.z], upAxis);
-        const invLightOrientation = new Float32Array(16);
+        const invLightOrientation = this._scratchInvLightOri || (this._scratchInvLightOri = new Float32Array(16));
         this._invert(invLightOrientation, lightOrientation);
 
         // camera.matrixWorld ~= inverseView
-        const camInvView = Cesium.Matrix4.clone(cam.inverseViewMatrix, new Cesium.Matrix4());
-        const camWorld = new Float32Array(16);
+        const camInvView = Cesium.Matrix4.clone(
+            cam.inverseViewMatrix,
+            this._scratchCamInvView || (this._scratchCamInvView = new Cesium.Matrix4()),
+        );
+        const camWorld = this._scratchCamWorld || (this._scratchCamWorld = new Float32Array(16));
         Cesium.Matrix4.toArray(camInvView, camWorld);
 
         // V3.4.7 核心修复：相机视空间 → 光空间 = (世界→光) × (相机→世界)。

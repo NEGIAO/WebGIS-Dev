@@ -49,14 +49,6 @@ export function createUserLayerApiFacadeFeature({
     }
 
     /**
-     * 查询栅格值在指定坐标处的值
-     */
-    async function queryRasterValueAtCoordinate(coordinate: any) {
-        const api = await ensureLayerDataImportApi();
-        return api.queryRasterValueAtCoordinate(coordinate);
-    }
-
-    /**
      * 设置用户图层可见性
      */
     async function setUserLayerVisibility(...args: any[]) {
@@ -78,6 +70,14 @@ export function createUserLayerApiFacadeFeature({
     async function setUserLayerNodata(...args: any[]) {
         const api = await ensureUserLayerActionsApi();
         return api.setUserLayerNodata(...args);
+    }
+
+    /**
+     * 切换单波段栅格图层色带
+     */
+    async function setUserLayerColorRamp(...args: any[]) {
+        const api = await ensureUserLayerActionsApi();
+        return api.setUserLayerColorRamp(...args);
     }
 
     /**
@@ -146,10 +146,10 @@ export function createUserLayerApiFacadeFeature({
 
     return {
         addUserDataLayer,
-        queryRasterValueAtCoordinate,
         setUserLayerVisibility,
         setUserLayerOpacity,
         setUserLayerNodata,
+        setUserLayerColorRamp,
         toggleUserLayerExtent,
         resolveUserLayerExtent4326,
         listExtentSources,

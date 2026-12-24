@@ -245,7 +245,8 @@ export async function fetchAmapPoiDetailAoi({ poiid, extensions = 'all' }: { poi
             params: { id: normalizedPoiId },
             responseType: 'text',
             transformResponse: [(value: any) => value],
-        });
+            silent: true,
+        } as any);
         const rawPayload = webResponse;
         const webData = parseAmapWebDetailPayload(rawPayload);
         if (webData && typeof webData === 'object') {

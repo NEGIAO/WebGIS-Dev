@@ -149,6 +149,13 @@ export function handleCesiumLayerTreeAction(evt: any, cesiumStore: any) {
                 console.error('[cesiumTocActions] setNoData 未捕获异常', { id, error });
             });
             return true;
+        case 'set-layer-color-ramp':
+            void Promise.resolve(
+                cesiumStore.setColorRamp?.(id, String(readPayloadField(evt, 'colorRamp') || '')),
+            ).catch((error: unknown) => {
+                console.error('[cesiumTocActions] setColorRamp 未捕获异常', { id, error });
+            });
+            return true;
         case 'terrain-fit':
             // 贴合地形：按类型分派（矢量 clamp / 3D Tiles 配准 / glTF 相对地形），异步
             void cesiumStore.fitToTerrain?.(id);

@@ -5,6 +5,7 @@ Google/GitHub/Hugging Face OAuth 登录、自动注册与账号绑定服务。
 OAuth access token 仅用于换取 profile，不写入数据库。
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -27,8 +28,6 @@ from .constants import (
     OAUTH_STATE_TTL_SECONDS,
     OAUTH_TICKET_TTL_SECONDS,
     RESERVED_USERNAMES,
-    ROLE_ADMIN,
-    ROLE_GUEST,
     ROLE_REGISTERED,
     SUPPORTED_OAUTH_PROVIDERS as AUTH_SUPPORTED_OAUTH_PROVIDERS,
     _normalize_avatar_url,
@@ -394,8 +393,10 @@ async def _fetch_github_profile(access_token: str) -> OAuthProfile:
     config = _oauth_config("github")
     try:
         async with httpx.AsyncClient(timeout=_oauth_http_timeout()) as client:
-            profile_response = await client.get(config["profile_url"], headers=headers)
-            emails_response = await client.get(get_str("GITHUB_OAUTH_EMAILS_URL"), headers=headers)
+            profile_response, emails_response = await asyncio.gather(
+                client.get(config["profile_url"], headers=headers),
+                client.get(get_str("GITHUB_OAUTH_EMAILS_URL"), headers=headers),
+            )
     except httpx.HTTPError as exc:
         logger.warning("GitHub profile request failed: %s", exc)
         raise HTTPException(

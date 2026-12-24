@@ -83,11 +83,12 @@ def test_cancel_during_stitch_still_refunds_without_marking_success(monkeypatch,
         "get_task",
         lambda task_id: SimpleNamespace(status="pending", tile_count=10),
     )
-    monkeypatch.setattr(
-        download_module,
-        "update_task",
-        lambda task_id, **fields: status_updates.append(fields.get("status")),
-    )
+    def _record_status(task_id, **fields):
+        status_updates.append(fields.get("status"))
+        return True
+
+    monkeypatch.setattr(download_module, "update_task", _record_status)
+    monkeypatch.setattr(download_module, "update_task_if_active", _record_status)
     monkeypatch.setattr(download_module, "_normalize_bbox", lambda bbox, crs: [0.0, 0.0, 1.0, 1.0])
 
     async def fake_build(*args, **kwargs):

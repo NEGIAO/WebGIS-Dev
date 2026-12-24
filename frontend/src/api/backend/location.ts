@@ -84,11 +84,14 @@ export async function apiSearchLocations(keywords: any, region = '', service = '
  * @param {boolean} options.silent - 是否静默模式（不显示错误信息，默认 false）
  */
 export async function apiLocationIpLocate(ip = '', options: any = {}) {
-    return backendAPI.post('/api/v1/location/ip-locate', {
-        ip,
-        prefer_free_service: options.preferFreeService || false,
-        silent: options.silent || false,
-    });
+    return backendAPI.post(
+        '/api/v1/location/ip-locate',
+        {
+            ip,
+            prefer_free_service: options.preferFreeService || false,
+        },
+        options.silent ? { silent: true } : undefined,
+    );
 }
 
 /**
@@ -100,17 +103,19 @@ export async function apiLocationIpLocate(ip = '', options: any = {}) {
  * @param {number} lat - WGS-84 纬度
  */
 export async function apiLocationReverse(lng: number | string, lat: number | string, options: Record<string, any> = {}) {
-    /** axios 请求配置：signal 为按需附加的可选字段 */
+    /** axios 请求配置：signal / silent 为按需附加的可选字段 */
     const config: Record<string, any> = {};
     // [Fix] 支持 AbortSignal 超时控制
     if (options.signal) {
         config.signal = options.signal;
     }
+    if (options.silent) {
+        config.silent = true;
+    }
     return backendAPI.post('/api/v1/location/reverse', {
         lng,
         lat,
         prefer_service: options.preferService || 'auto',
-        silent: options.silent || false,
     }, config);
 }
 
@@ -126,6 +131,7 @@ export async function apiLocationTrackVisit(options: any = {}) {
             referrer: options.referrer || document?.referrer || '',
         }, {
             timeout: 3000, // 非关键请求，缩短超时避免阻塞首屏
+            silent: true,
         })
         .catch((error: any) : any => {
             // 定位追踪失败不影响正常业务流程，静默处理

@@ -60,9 +60,16 @@ function sanitizeMessages(list: any) {
         .filter((m) => m && typeof m === 'object' && typeof m.content !== 'undefined')
         .filter((m) => m.role === 'user' || m.role === 'assistant')
         .map((m) => {
-            if (!m.streamingState) return m;
+            const hasExecuting =
+                Array.isArray(m.toolCalls) && m.toolCalls.some((tc: any) => tc?.status === 'executing');
+            if (!m.streamingState && !hasExecuting) return m;
             const copy = { ...m };
             delete copy.streamingState;
+            if (hasExecuting) {
+                copy.toolCalls = m.toolCalls.map((tc: any) =>
+                    tc?.status === 'executing' ? { ...tc, status: 'error', result: tc.result || '已中断' } : tc,
+                );
+            }
             return copy;
         })
         .slice(-MAX_PERSISTED_MESSAGES);

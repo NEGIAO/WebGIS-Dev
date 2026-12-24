@@ -11,14 +11,13 @@ import CircleGeom from 'ol/geom/Circle';
 import type Map from 'ol/Map';
 import type VectorSource from 'ol/source/Vector';
 import { fromLonLat } from 'ol/proj';
-import type { Ref } from 'vue';
+import { onBeforeUnmount, type Ref } from 'vue';
 import { apiAddressGeocode, apiIpCountry, apiLocationReverse } from '@/api';
 import { notifyQuotaExhausted } from '@/api/quotaNotice';
 import { useMessage } from '@common/shell/useMessage';
 import { saveUserPositionToCache } from '@common/map-view/services/userPositionCache';
 import { setGlobalUserLocationContext } from '@common/map-view/services/userLocationContext';
-import { fetchIpLocationCandidate } from '@common/map-view/services/autoLocationMark';
-import { gcj02ToWgs84 } from '@common/data-import/crs/coordTransform';
+import { fetchIpLocationCandidate, normalizeIpExtentToWgs84 } from '@common/map-view/services/autoLocationMark';
 import {
     estimateExtentAccuracyMeters,
     getExtentCenter,
@@ -27,6 +26,8 @@ import {
     resolveDeveloperModeSwitches,
     toDisplayAccuracyMeters,
 } from './userLocationMath';
+
+export { normalizeIpExtentToWgs84 };
 
 /** GPS 定位结果 */
 export interface GpsPosition {
@@ -45,6 +46,19 @@ export interface LocationCandidate {
     ipResult?: any;
 }
 
+/** 用户位置图层同步载荷（供宿主登记/更新 TOC 托管图层） */
+export interface UserLocationSyncPayload {
+    source: 'gps' | 'ip' | 'unknown';
+    lon: number;
+    lat: number;
+    accuracyMeters: number;
+    address?: string;
+    features: Feature[];
+    ipResult?: any;
+    /** 仅元数据更新（如逆地理地址补齐），无需重设要素与样式 */
+    metadataOnly?: boolean;
+}
+
 /** useUserLocation 宿主依赖 */
 export interface UseUserLocationOptions {
     /** OL 地图实例（响应式） */
@@ -55,18 +69,35 @@ export interface UseUserLocationOptions {
     isDomestic: Ref<boolean>;
     /** 视口适配回调（由宿主提供），缺省视为适配失败 */
     fitToLonLatExtent?: ((extent: number[], options?: Record<string, unknown>) => any) | null;
+    /** 位置要素写入后同步到 TOC 的回调（由宿主提供） */
+    onLocationSynced?: ((payload: UserLocationSyncPayload) => void) | null;
 }
 
-// [Fix] 单个定位流程的 AbortController，用于取消上一次请求
-let activeLocateController: AbortController | null = null;
+/** 自动定位询问用户是否移动视图的倒计时时长（ms） */
+export const LOCATION_MOVE_CONFIRM_TIMEOUT_MS = 3000;
+
+/** 定位视图移动参数 */
+const GPS_LOCATE_ZOOM = 18;
+const IP_LOCATE_ZOOM = 11;
+const LOCATE_ANIMATE_DURATION_MS = 1000;
 
 export function useUserLocation({
     mapInstance,
     userLocationSource,
     isDomestic,
     fitToLonLatExtent = null,
+    onLocationSynced = null,
 }: UseUserLocationOptions) {
     const message = useMessage();
+    // [Fix] 实例级 AbortController，避免多个 composable 实例互相取消
+    let activeLocateController: AbortController | null = null;
+
+    onBeforeUnmount(() => {
+        if (activeLocateController) {
+            activeLocateController.abort();
+            activeLocateController = null;
+        }
+    });
 
     async function detectIPLocale(options: { silent?: boolean } = {}): Promise<{ isDomestic: boolean }> {
         const { silent = false } = options || {};
@@ -127,9 +158,12 @@ export function useUserLocation({
                 };
             }
 
+            const extentCoordSystem =
+                location.coordSystem ?? (location.source === 'amap' ? 'gcj02' : null);
+            const targetExtent = normalizeIpExtentToWgs84(location.extent, extentCoordSystem);
             const didFit =
                 typeof fitToLonLatExtent === 'function'
-                    ? fitToLonLatExtent(location.extent, {
+                    ? fitToLonLatExtent(targetExtent, {
                           duration: 900,
                           padding: [90, 90, 90, 90],
                           maxZoom: 11,
@@ -163,14 +197,10 @@ export function useUserLocation({
 
             if (didFit) {
                 const estimatedAccuracy = toDisplayAccuracyMeters(
-                    estimateExtentAccuracyMeters(location.extent),
+                    estimateExtentAccuracyMeters(targetExtent),
                 );
-                // [Fix] 当 geocode 失败时，使用 IP extent 中心作为坐标回退
-                // 高德 IP 定位 extent 为 GCJ-02，需转换为 WGS-84
-                const rawCenter = getExtentCenter(location.extent);
-                const center = rawCenter
-                    ? (() => { const [cLon, cLat] = gcj02ToWgs84(rawCenter.lon, rawCenter.lat); return { lon: cLon, lat: cLat }; })()
-                    : null;
+                // [Fix] 当 geocode 失败时，使用已归一化到 WGS-84 的 IP extent 中心作为坐标回退
+                const center = getExtentCenter(targetExtent);
                 const encodedLocation = reverseGeocode
                     ? {
                           ...reverseGeocode,
@@ -318,41 +348,187 @@ export function useUserLocation({
         });
     }
 
-    function updateUserPosition(pos: { lon: number; lat: number; accuracy?: number }, animate = true): void {
-        if (!pos || !mapInstance.value) return;
+    function moveViewToCandidate(selected: Pick<LocationCandidate, 'source' | 'lon' | 'lat' | 'ipResult'>): void {
+        if (!mapInstance.value) return;
+
+        // IP 定位优先按城市范围（GCJ-02 → WGS-84）适配视野；无范围时回退城市级 zoom 11
+        if (
+            selected.source === 'ip' &&
+            Array.isArray(selected.ipResult?.extent) &&
+            selected.ipResult.extent.length >= 4 &&
+            typeof fitToLonLatExtent === 'function'
+        ) {
+            const rawExtent = selected.ipResult.extent.slice(0, 4).map((v: any) => Number(v));
+            if (rawExtent.every((v: number) => Number.isFinite(v))) {
+                const coordSystem =
+                    selected.ipResult?.coordSystem ??
+                    (selected.ipResult?.source === 'amap' ? 'gcj02' : null);
+                const fitted = fitToLonLatExtent(
+                    normalizeIpExtentToWgs84(rawExtent, coordSystem),
+                    {
+                        duration: LOCATE_ANIMATE_DURATION_MS,
+                        padding: [90, 90, 90, 90],
+                        maxZoom: IP_LOCATE_ZOOM,
+                    },
+                );
+                if (fitted) return;
+            }
+        }
+
+        const coord = fromLonLat([selected.lon, selected.lat]);
+        const targetZoom = selected.source === 'ip' ? IP_LOCATE_ZOOM : GPS_LOCATE_ZOOM;
+        mapInstance.value.getView()?.animate?.({
+            center: coord,
+            zoom: targetZoom,
+            duration: LOCATE_ANIMATE_DURATION_MS,
+        });
+    }
+
+    function requestMoveViewPermission(
+        selected: LocationCandidate,
+        detailText: string,
+        signal: AbortSignal,
+    ): Promise<boolean> {
+        if (signal.aborted) return Promise.resolve(false);
+
+        const sourceLabel = selected.source === 'gps' ? '系统定位' : 'IP定位';
+        const promptText = `已获取${sourceLabel}（${detailText}）并加入图层列表，是否将视图移动到此处？`;
+
+        return new Promise<boolean>((resolve) => {
+            let settled = false;
+            let promptId: any = null;
+
+            const onAbort = () => {
+                if (promptId != null) {
+                    message.remove?.(promptId);
+                }
+                settle(false);
+            };
+
+            const settle = (allowed: boolean) => {
+                if (settled) return;
+                settled = true;
+                signal.removeEventListener('abort', onAbort);
+                resolve(allowed);
+            };
+
+            signal.addEventListener('abort', onAbort, { once: true });
+
+            promptId = message.info(promptText, {
+                duration: LOCATION_MOVE_CONFIRM_TIMEOUT_MS,
+                strictDuration: true,
+                closable: true,
+                actions: [
+                    {
+                        label: '允许移动',
+                        primary: true,
+                        showCountdown: true,
+                        onClick: () => settle(true),
+                    },
+                    {
+                        label: '暂不',
+                        onClick: () => settle(false),
+                    },
+                ],
+                onClose: () => settle(false),
+            });
+        });
+    }
+
+    function updateUserPosition(
+        pos: { lon: number; lat: number; accuracy?: number },
+        animate = true,
+        meta: {
+            source?: 'gps' | 'ip' | 'unknown';
+            accuracyMeters?: number;
+            address?: string;
+            ipResult?: any;
+        } = {},
+    ): { accuracyFeature: Feature; positionFeature: Feature } | null {
+        if (!pos || !mapInstance.value) return null;
         const coord = fromLonLat([pos.lon, pos.lat]);
+        const source = meta.source || 'unknown';
+        const accuracyMeters = Number.isFinite(Number(meta.accuracyMeters))
+            ? Number(meta.accuracyMeters)
+            : Number(pos.accuracy || 30);
+        const sourceLabel =
+            source === 'gps' ? '系统定位' : source === 'ip' ? 'IP定位' : '用户定位';
+        const layerTitle =
+            source === 'gps'
+                ? '我的位置（系统定位）'
+                : source === 'ip'
+                  ? '我的位置（IP定位）'
+                  : '我的位置';
 
         saveUserPositionToCache(pos);
 
+        const accuracyFeature = new Feature({
+            geometry: new CircleGeom(coord, pos.accuracy || 30),
+            type: 'accuracy',
+            source: sourceLabel,
+            accuracy_m: Math.round(accuracyMeters),
+        });
+        accuracyFeature.setId('user_location_accuracy');
+
+        const positionFeature = new Feature({
+            geometry: new Point(coord),
+            type: 'position',
+            name: layerTitle,
+            source: sourceLabel,
+            lon: Number(pos.lon.toFixed(6)),
+            lat: Number(pos.lat.toFixed(6)),
+            accuracy_m: Math.round(accuracyMeters),
+            address: String(meta.address || '').trim(),
+        });
+        positionFeature.setId('user_location_point');
+
         userLocationSource.clear();
-        userLocationSource.addFeature(
-            new Feature({
-                geometry: new CircleGeom(coord, pos.accuracy || 30),
-                type: 'accuracy',
-            }),
-        );
-        userLocationSource.addFeature(
-            new Feature({
-                geometry: new Point(coord),
-                type: 'position',
-            }),
-        );
+        userLocationSource.addFeature(accuracyFeature);
+        userLocationSource.addFeature(positionFeature);
+
+        onLocationSynced?.({
+            source,
+            lon: pos.lon,
+            lat: pos.lat,
+            accuracyMeters,
+            address: String(meta.address || '').trim(),
+            features: [accuracyFeature, positionFeature],
+            ipResult: meta.ipResult,
+        });
 
         if (animate && mapInstance.value) {
-            mapInstance.value.getView().animate({ center: coord, zoom: 18, duration: 1000 });
+            if (source === 'ip') {
+                moveViewToCandidate({
+                    source: 'ip',
+                    lon: pos.lon,
+                    lat: pos.lat,
+                    ipResult: meta.ipResult,
+                });
+            } else {
+                mapInstance.value.getView().animate({
+                    center: coord,
+                    zoom: GPS_LOCATE_ZOOM,
+                    duration: LOCATE_ANIMATE_DURATION_MS,
+                });
+            }
         }
+
+        return { accuracyFeature, positionFeature };
     }
 
-    async function zoomToUser(options: { animate?: boolean; silent?: boolean } = {}) {
-        const { animate = true, silent = false } = options || {};
+    async function zoomToUser(
+        options: { animate?: boolean; silent?: boolean; confirmBeforeMove?: boolean } = {},
+    ) {
+        const { animate = true, silent = false, confirmBeforeMove = false } = options || {};
         const { disableAmapIpLocation } = resolveDeveloperModeSwitches();
 
         // [Fix] 取消上一次进行中的定位请求，防止竞态
         if (activeLocateController) {
             activeLocateController.abort();
         }
-        activeLocateController = new AbortController();
-        const { signal } = activeLocateController;
+        const controller = new AbortController();
+        activeLocateController = controller;
+        const { signal } = controller;
 
         try {
             // V3.7.6：不再前端预取公网 IP，高德 IP 定位由后端经 XFF 取真实公网 IP
@@ -431,13 +607,27 @@ export function useUserLocation({
 
             if (signal.aborted) return null;
 
-            updateUserPosition(
+            const fallbackAddress =
+                selected.source === 'ip'
+                    ? `${selected.ipResult?.province || ''}${selected.ipResult?.city || ''}`.trim()
+                    : '';
+            const initialDetailText =
+                fallbackAddress || `${selected.lon.toFixed(6)}, ${selected.lat.toFixed(6)}`;
+
+            // 无论是否允许移动视图，均先写入地图源并同步到 TOC 显示
+            const rendered = updateUserPosition(
                 {
                     lon: selected.lon,
                     lat: selected.lat,
                     accuracy: toDisplayAccuracyMeters(selected.accuracyMeters),
                 },
-                !!animate,
+                false,
+                {
+                    source: selected.source,
+                    accuracyMeters: selected.accuracyMeters,
+                    address: fallbackAddress,
+                    ipResult: selected.ipResult,
+                },
             );
 
             if (selected.source === 'gps') {
@@ -446,37 +636,72 @@ export function useUserLocation({
                 isDomestic.value = true;
             }
 
-            // [Fix] 逆地理编码：带独立超时（8s），失败不阻断主流程
-            let reverseAddress: any = null;
-            try {
-                const reverseController = new AbortController();
-                const reverseTimeout = setTimeout(() => reverseController.abort(), 8000);
+            // [Fix] 逆地理编码：带独立超时（8s），与用户询问并行执行，不拖慢 3s 提示出现
+            const reverseTask = (async () => {
+                try {
+                    const reverseController = new AbortController();
+                    const reverseTimeout = setTimeout(() => reverseController.abort(), 8000);
+                    const onLocateAbort = () => reverseController.abort();
+                    signal.addEventListener('abort', onLocateAbort, { once: true });
 
-                // apiLocationReverse 统一接受 WGS-84 坐标（后端内部转换为 GCJ-02）
-                const reverseResponse: any = await apiLocationReverse(selected.lon, selected.lat, {
-                    preferService: 'auto',
-                    silent: true,
-                    signal: reverseController.signal,
-                });
-                clearTimeout(reverseTimeout);
-                reverseAddress = reverseResponse?.data || null;
-            } catch {
-                // 逆地理编码失败时保留坐标提示，不中断定位成功主流程。
+                    try {
+                        // apiLocationReverse 统一接受 WGS-84 坐标（后端内部转换为 GCJ-02）
+                        const reverseResponse: any = await apiLocationReverse(
+                            selected.lon,
+                            selected.lat,
+                            {
+                                preferService: 'auto',
+                                silent: true,
+                                signal: reverseController.signal,
+                            },
+                        );
+                        return reverseResponse?.data || null;
+                    } finally {
+                        clearTimeout(reverseTimeout);
+                        signal.removeEventListener('abort', onLocateAbort);
+                    }
+                } catch {
+                    // 逆地理编码失败时保留坐标提示，不中断定位成功主流程。
+                    return null;
+                }
+            })();
+
+            // 询问模式：3s 内未同意则不移动视图；允许则立即移动，无需等待逆地理编码
+            if (confirmBeforeMove && !silent) {
+                const allowed = await requestMoveViewPermission(selected, initialDetailText, signal);
+                if (signal.aborted) return null;
+                if (allowed) {
+                    moveViewToCandidate(selected);
+                }
+            } else if (animate) {
+                moveViewToCandidate(selected);
             }
+
+            const reverseAddress: any = await reverseTask;
 
             if (signal.aborted) return null;
 
             const sourceLabel = selected.source === 'gps' ? '系统定位' : 'IP定位';
             const accuracyLabel = `精度约 ${Math.round(selected.accuracyMeters)}m`;
-            const fallbackAddress =
-                selected.source === 'ip'
-                    ? `${selected.ipResult?.province || ''}${selected.ipResult?.city || ''}`.trim()
-                    : '';
             const resolvedAddress = String(
                 reverseAddress?.formattedAddress || fallbackAddress,
             ).trim();
             const detailText =
                 resolvedAddress || `${selected.lon.toFixed(6)}, ${selected.lat.toFixed(6)}`;
+
+            if (rendered?.positionFeature && resolvedAddress && resolvedAddress !== fallbackAddress) {
+                rendered.positionFeature.set('address', resolvedAddress);
+                onLocationSynced?.({
+                    source: selected.source,
+                    lon: selected.lon,
+                    lat: selected.lat,
+                    accuracyMeters: selected.accuracyMeters,
+                    address: resolvedAddress,
+                    features: [rendered.accuracyFeature, rendered.positionFeature],
+                    ipResult: selected.ipResult,
+                    metadataOnly: true,
+                });
+            }
 
             const encodedLocation = reverseAddress
                 ? {
@@ -507,7 +732,7 @@ export function useUserLocation({
                 markLocationSuccessFlagInUrl(selected.source);
             }
 
-            if (!silent) {
+            if (!silent && !confirmBeforeMove) {
                 message.success(`定位成功（${sourceLabel}，${accuracyLabel}）：${detailText}`, {
                     closable: true,
                     duration: 5000,
@@ -532,6 +757,10 @@ export function useUserLocation({
                 message.error(`定位失败: ${error?.message || '未知错误'}`);
             }
             return null;
+        } finally {
+            if (activeLocateController === controller) {
+                activeLocateController = null;
+            }
         }
     }
 

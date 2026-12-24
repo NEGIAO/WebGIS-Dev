@@ -8,6 +8,7 @@ EPSG:3857，再经 pyproj 转到 WGS84；属性与第三维高程原样保留。
 
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import math
 from typing import Any, Dict, List, Tuple
@@ -15,7 +16,7 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 from pyproj import Transformer
 from shapely import make_valid, transform as shapely_transform
-from shapely.geometry import mapping, shape
+from shapely.geometry import GeometryCollection, mapping, shape
 from shapely.geometry.polygon import orient
 
 from .metadata import GeorefMetadata
@@ -56,9 +57,23 @@ def _normalize_features(payload: Any) -> List[Dict[str, Any]]:
     raise ValueError("GeoJSON 顶层必须是 FeatureCollection / Feature / 几何对象")
 
 
+@lru_cache(maxsize=64)
+def _cached_transformer(src_crs: str, dst_crs: str) -> Transformer:
+    return Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+
+
+def _orient_rfc7946(geom: Any) -> Any:
+    """RFC 7946 环序规范化：外环逆时针（sign=1.0），内环顺时针；递归处理 GeometryCollection。"""
+    if geom.geom_type in ("Polygon", "MultiPolygon"):
+        return orient(geom, sign=1.0)
+    if geom.geom_type == "GeometryCollection":
+        return GeometryCollection([_orient_rfc7946(g) for g in geom.geoms])
+    return geom
+
+
 def _make_transformer(meta: GeorefMetadata):
     try:
-        return Transformer.from_crs(meta.crs, "EPSG:4326", always_xy=True)
+        return _cached_transformer(meta.crs or meta.crs_wkt, "EPSG:4326")
     except Exception as exc:
         raise ValueError(f"无法从 {meta.crs} 转换到 WGS84：{exc}") from exc
 
@@ -162,18 +177,18 @@ def restore_vector_geojson(
             if not fixed.is_empty:
                 geom = fixed
                 state["repaired"] += 1
-        # RFC 7946 外环逆时针（sign=1.0）
-        if geom.geom_type in ("Polygon", "MultiPolygon"):
-            geom = orient(geom, sign=1.0)
+        # 必须在投影变换（含 Y 轴翻转）之后再执行 RFC 7946 环序规范化，
+        # 否则负行列式反射会把所有外环翻成顺时针（CW）。
         geom_out = shapely_transform(geom, _project_coords, include_z=None)
+        geom_out = _orient_rfc7946(geom_out)
         result_features.append({
             "type": "Feature",
             "geometry": mapping(geom_out),
             "properties": props,
         })
 
-    # 精度自检：中心与四角正投影后再反算，误差必须 < 1e-6（CRS 单位）
-    inverse = Transformer.from_crs("EPSG:4326", metadata.crs, always_xy=True)
+    # 精度自检：中心与四角正投影后再反算，误差必须 < 容差（CRS 单位）
+    inverse = _cached_transformer("EPSG:4326", metadata.crs or metadata.crs_wkt)
     for nx, ny in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)):
         x_expected = metadata.x0 + nx * metadata.width_m
         y_expected = metadata.y0 - ny * metadata.height_m

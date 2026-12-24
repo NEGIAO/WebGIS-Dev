@@ -104,7 +104,7 @@ gh pr merge <n> --squash --delete-branch
 
 **`--delete-branch` 不可省略**：本仓库 `deleteBranchOnMerge=false`（实测），不带该旗标会残留 `dependabot/*` 远端分支。
 
-执行后回报三件事：合并 commit SHA、远端分支是否已删除、**提示用户本地 `main` 已落后需自行 `git pull`**（Agent 不得代拉）。
+执行后回报三件事：合并 commit SHA、远端分支是否已删除、**提示用户本地 `main` 已落后需自行 `git pull`**（严禁执行 `git push`）。
 
 失败即停：非零退出时原样转述错误，**不重试、不改用 `--admin`、不换合并方式绕过**。
 
@@ -128,9 +128,9 @@ gh pr merge <n> --squash --delete-branch
 以下命令**任何情况下都不得执行**（即便用户口头要求，也须先说明风险再二次确认）：
 
 ```bash
+git push                    # 远端推送归用户
 gh pr merge --auto          # 开启自动合并
 gh pr merge --admin         # 绕过分支保护
-gh pr checkout <n>          # 切换本地工作区分支（属 §2.1「改分支」）
 gh pr review <n> --approve  # 自评审
 gh pr close <n>             # 关闭 PR
 gh pr comment <n> --body    # 评论
@@ -138,4 +138,4 @@ gh pr edit <n>              # 编辑
 gh api -X POST|PATCH|DELETE # 任何写方法
 ```
 
-> `gh pr checkout` 之所以禁止，是因为它切换本地工作区分支，直接落在「禁止 Git 写操作」范围内。需要本地复验时，改由用户自行执行，Agent 只读远端状态。
+> 本地 Git 操作与隔离 `git worktree`（建在仓外目录）已放开，如需本地复验可在隔离 worktree 中检出且不得破坏主工作区既有改动；但任何远端写操作（`git push`、`gh pr review/close/comment/edit`、`--auto`/`--admin`、写 API）仍严格禁止。

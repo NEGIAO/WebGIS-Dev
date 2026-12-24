@@ -1957,6 +1957,31 @@ const definitions: TileLayerDefinition[] = [
         method: 'xyz',
         maxZoom: 20,
     },
+
+    // 2026-12-24 新增：高德旧版电子地图（style=7），原版 GCJ-02 直连 + WGS-84 纠偏代理
+    {
+        order: 308,
+        id: 'vector_amap_old_style7_gcj',
+        name: '高德旧版电子(GCJ)',
+        catalogCategory: 'electronic',
+        provider: 'AMAP',
+        coord: 'GCJ02',
+        description: '高德旧版电子地图(style=7, 原版直连) · AMAP / GCJ02',
+        url: 'https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}',
+        method: 'xyz',
+    },
+    {
+        order: 309,
+        id: 'vector_amap_old_style7_wgs',
+        name: '高德旧版电子(WGS代理)',
+        catalogCategory: 'electronic',
+        provider: 'AMAP',
+        coord: 'WGS84',
+        description: '高德旧版电子地图(style=7, WGS84 纠偏代理) · AMAP / WGS84',
+        url: 'https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}',
+        method: 'xyz',
+        correction: 'gcj2wgs',
+    },
 ];
 
 export default definitions;

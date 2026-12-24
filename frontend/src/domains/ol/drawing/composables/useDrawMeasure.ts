@@ -257,13 +257,29 @@ export function createDrawMeasureFeature({
                     drawStyleConfig?.value?.radius,
             });
 
-        drawInteraction = new Draw({
+        let cachedSketchKey = '';
+        let cachedSketchStyle: any = null;
+        const getSketchStyle = (feature: any) => {
+            const params = currentDrawingStyleParams();
+            if (drawType === 'Arrow' || drawType === 'WindArrow' || drawType === 'BattleArrow') {
+                return createDrawingStyleFromParams(drawType, params, feature as any);
+            }
+            const key = `${drawType}|${JSON.stringify(params)}`;
+            if (key !== cachedSketchKey || !cachedSketchStyle) {
+                cachedSketchKey = key;
+                cachedSketchStyle = createDrawingStyleFromParams(drawType, params, feature as any);
+            }
+            return cachedSketchStyle;
+        };
+
+        const activeDraw = new Draw({
             source: drawSource,
             type: drawType,
             style: isMeasure
                 ? compileOlGeometry(resolvePresentation(createStyleDocument(undefined, 'measure'), { state: 'sketch' }))
-                : (feature: any) => createDrawingStyleFromParams(drawType, currentDrawingStyleParams(), feature as any),
+                : getSketchStyle,
         });
+        drawInteraction = activeDraw;
 
         map.addInteraction(drawInteraction);
         snapInteraction = new Snap({ source: drawSource });
@@ -292,6 +308,10 @@ export function createDrawMeasureFeature({
                 });
             }));
             drawListenerKeys.push(drawInteraction.on('drawend', async (evt: any) => {
+                if (geometryChangeKey) {
+                    unByKey(geometryChangeKey);
+                    geometryChangeKey = null;
+                }
                 // 先落库再清空 sketchFeature：Agent 要能读到这次测量（V3.7.10）
                 recordMeasureResult(sketchFeature?.getGeometry?.(), type);
                 const feature = evt.feature;
@@ -330,7 +350,9 @@ export function createDrawMeasureFeature({
                 sketchFeature = null;
                 measureTooltipEl = null;
                 measureTooltipOverlay = null;
-                createTooltips();
+                if (drawInteraction === activeDraw) {
+                    createTooltips();
+                }
                 emitGraphicsOverview();
             }));
         } else {

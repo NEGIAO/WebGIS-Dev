@@ -11,6 +11,8 @@
  */
 
 import backendAPI from './backend';
+import { isAbortOrCancelError } from './backend/client';
+import { TIANDITU_API_BASE_URL } from '@/config/publicRuntime';
 import { gcj02ToWgs84, wgs84ToGcj02 } from '@common/data-import/crs/coordTransform';
 import { getAmapErrorMessage, getHttpStatusMessage } from './httpStatusMap';
 
@@ -133,12 +135,17 @@ async function searchWithTianditu({
         count: pageSize,
     };
 
-    const url = `https://api.tianditu.gov.cn/v2/search?postStr=${encodeURIComponent(JSON.stringify(postObj))}&type=query&tk=${encodeURIComponent(tiandituTk)}`;
+    const tdtBase = String(TIANDITU_API_BASE_URL || 'https://api.tianditu.gov.cn').replace(/\/$/, '');
+    const url = `${tdtBase}/v2/search?postStr=${encodeURIComponent(JSON.stringify(postObj))}&type=query&tk=${encodeURIComponent(tiandituTk)}`;
 
     try {
         // 天地图 API 支持 CORS，浏览器直接请求（无需走后端代理）
         const res = await fetch(url, { signal });
-        if (!res.ok) throw new Error(`API Error: ${res.status}`);
+        if (!res.ok) {
+            const httpErr: any = new Error(`API Error: ${res.status}`);
+            httpErr.status = res.status;
+            throw httpErr;
+        }
         const data = await res.json();
 
         const items = parseTiandituResponse(data);
@@ -150,7 +157,7 @@ async function searchWithTianditu({
         };
     } catch (error: unknown) {
         const apiError = asSearchApiError(error);
-        if (apiError.name === 'AbortError') throw error;
+        if (isAbortOrCancelError(error)) throw error;
 
         const errorMsg = apiError.message || '搜索失败';
         const httpStatus = apiError.status || 0;
@@ -224,7 +231,7 @@ export async function searchWithNominatim({
         return { items, total };
     } catch (error: unknown) {
         const apiError = asSearchApiError(error);
-        if (apiError.name === 'AbortError') throw error;
+        if (isAbortOrCancelError(error)) throw error;
         // 处理错误并提供详细的错误信息
         // 错误经 throw 交由调用方(LocationSearch.vue 等)以 message toast 提示,此处不重复 console.error
         // console.error('Nominatim search error:', error);
@@ -398,7 +405,7 @@ async function searchWithAmap({
         return { items, total: Number.isFinite(total) ? total : items.length };
     } catch (error: unknown) {
         const apiError = asSearchApiError(error);
-        if (apiError.name === 'AbortError') throw error;
+        if (isAbortOrCancelError(error)) throw error;
         // 处理后端或 API 错误
         // 错误经 throw 交由调用方以 message toast 提示,此处不重复 console.error
         // console.error('Amap search error:', error);

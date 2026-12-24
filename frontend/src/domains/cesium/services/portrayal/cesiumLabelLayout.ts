@@ -138,6 +138,8 @@ export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer)
         const cells = new Map<string, Box[]>();
         const counts = new Map<string, number>();
         let changed = false;
+        const showTrue = new C.ConstantProperty(true);
+        const showFalse = new C.ConstantProperty(false);
         const cellKeys = (box: Box): string[] => {
             const keys: string[] = [];
             if (Math.ceil((box.right - box.left) / 64 + 2) * Math.ceil((box.bottom - box.top) / 64 + 2) > 4096) return [];
@@ -145,41 +147,46 @@ export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer)
                 for (let y = Math.floor(box.top / 64); y <= Math.floor(box.bottom / 64); y++) keys.push(`${x}:${y}`);
             return keys;
         };
-        for (const { entity, spec, ownerId, sourceShow, text: pillText, pill } of entries) {
-            // 圆角胶囊标牌由 Billboard 承载（无 label），其余仍是原生 LabelGraphics。
-            const target = pill ? entity.billboard : entity.label;
-            if (!target) continue;
-            const count = counts.get(ownerId) || 0;
-            // 先做零成本拒绝（关闭 / 宿主隐藏 / 名额已满 / 来源动态隐藏），避免大图层逐条做世界坐标与文字计算。
-            let show = spec.enabled && entity.isShowing && count < spec.maxLabels && sourceShow?.getValue(time) !== false;
-            if (show) {
-                const anchor = anchorFor(entity, time);
-                const position = anchor.position;
-                // 视口外锚点先按经纬度快速拒绝，避免大图层每次相机事件进入屏幕投影与文字宽度估算。
-                show = !!position && inViewport(anchor.lon, anchor.lat);
-                const pixel = show && position ? C.SceneTransforms.worldToWindowCoordinates(viewer.scene, position) : undefined;
-                const text = show ? (pill ? String(pillText || '') : String(entity.label!.text?.getValue(time) || '')) : '';
-                show = show && !!pixel && !!text;
+        viewer.entities?.suspendEvents?.();
+        try {
+            for (const { entity, spec, ownerId, sourceShow, text: pillText, pill } of entries) {
+                // 圆角胶囊标牌由 Billboard 承载（无 label），其余仍是原生 LabelGraphics。
+                const target = pill ? entity.billboard : entity.label;
+                if (!target) continue;
+                const count = counts.get(ownerId) || 0;
+                // 先做零成本拒绝（关闭 / 宿主隐藏 / 名额已满 / 来源动态隐藏），避免大图层逐条做世界坐标与文字计算。
+                let show = spec.enabled && entity.isShowing && count < spec.maxLabels && sourceShow?.getValue(time) !== false;
                 if (show) {
-                    const distance = C.Cartesian3.distance(position!, viewer.camera.positionWC);
-                    if (distance < spec.nearDistance || distance > spec.farDistance) show = false;
-                    if (Number.isFinite(resolution) && (resolution < spec.minResolution || resolution > spec.maxResolution)) show = false;
-                    if (show && spec.depthTest && !occluder.isPointVisible(position!)) show = false;
+                    const anchor = anchorFor(entity, time);
+                    const position = anchor.position;
+                    // 视口外锚点先按经纬度快速拒绝，避免大图层每次相机事件进入屏幕投影与文字宽度估算。
+                    show = !!position && inViewport(anchor.lon, anchor.lat);
+                    const pixel = show && position ? C.SceneTransforms.worldToWindowCoordinates(viewer.scene, position) : undefined;
+                    const text = show ? (pill ? String(pillText || '') : String(entity.label!.text?.getValue(time) || '')) : '';
+                    show = show && !!pixel && !!text;
                     if (show) {
-                        const size = pill ? { width: pill.width, height: pill.height } : estimateText(text, spec);
-                        const x = pixel!.x + spec.offsetX; const y = pixel!.y + spec.offsetY;
-                        const box = { left: x - size.width / 2, top: y - size.height / 2, right: x + size.width / 2, bottom: y + size.height / 2 };
-                        show = box.right >= 0 && box.left <= canvas.clientWidth && box.bottom >= 0 && box.top <= canvas.clientHeight;
-                        const keys = show ? cellKeys(box) : [];
-                        if (show && spec.declutter) show = !keys.some((key) => (cells.get(key) || []).some((prior) => intersects(box, prior)));
+                        const distance = C.Cartesian3.distance(position!, viewer.camera.positionWC);
+                        if (distance < spec.nearDistance || distance > spec.farDistance) show = false;
+                        if (Number.isFinite(resolution) && (resolution < spec.minResolution || resolution > spec.maxResolution)) show = false;
+                        if (show && spec.depthTest && !occluder.isPointVisible(position!)) show = false;
                         if (show) {
-                            counts.set(ownerId, count + 1);
-                            if (spec.declutter) for (const key of keys) { const bucket = cells.get(key) || []; bucket.push(box); cells.set(key, bucket); }
+                            const size = pill ? { width: pill.width, height: pill.height } : estimateText(text, spec);
+                            const x = pixel!.x + spec.offsetX; const y = pixel!.y + spec.offsetY;
+                            const box = { left: x - size.width / 2, top: y - size.height / 2, right: x + size.width / 2, bottom: y + size.height / 2 };
+                            show = box.right >= 0 && box.left <= canvas.clientWidth && box.bottom >= 0 && box.top <= canvas.clientHeight;
+                            const keys = show ? cellKeys(box) : [];
+                            if (show && spec.declutter) show = !keys.some((key) => (cells.get(key) || []).some((prior) => intersects(box, prior)));
+                            if (show) {
+                                counts.set(ownerId, count + 1);
+                                if (spec.declutter) for (const key of keys) { const bucket = cells.get(key) || []; bucket.push(box); cells.set(key, bucket); }
+                            }
                         }
                     }
                 }
+                if (target.show?.getValue(time) !== show) { target.show = show ? showTrue : showFalse; changed = true; }
             }
-            if (target.show?.getValue(time) !== show) { target.show = new C.ConstantProperty(show); changed = true; }
+        } finally {
+            viewer.entities?.resumeEvents?.();
         }
         if (changed) viewer.scene.requestRender();
     }

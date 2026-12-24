@@ -439,7 +439,17 @@ export class Instance {
 				if (this.isOpen.value === normalized) return;
 				this.setOpen(normalized);
 				if (normalized) {
+					if (!this.prefsLoadedOnce.value) {
+						this.prefsLoadedOnce.value = true;
+						void this.loadUserPreferences({ silent: true });
+					}
+					if (!this.modelsLoadedOnce.value) {
+						this.modelsLoadedOnce.value = true;
+						void this.loadPreferenceModelOptions({ silent: true });
+					}
 					this.loadCenterData({ silent: true });
+					this.refreshRealtimeData({ silent: true });
+					this.refreshMessages();
 				} else {
 					this.setFullscreen(false);
 					this.scheduleAfterPanelClose();
@@ -450,17 +460,17 @@ export class Instance {
 
 		onMounted(() => {
 			this.syncCurrentUser();
-			// 挂载预热偏好/模型（面板未开也先备好），并标记缓存已热
-			this.prefsLoadedOnce.value = true;
-			this.modelsLoadedOnce.value = true;
-			void this.loadUserPreferences({ silent: true });
-			void this.loadPreferenceModelOptions({ silent: true });
 			this.selectedAvatarIndex.value = this.userAvatarIndex.value;
-			this.loadCenterData({ silent: true });
-			this.refreshRealtimeData({ silent: true });
-			this.refreshMessages();
 
+			// 仅在面板打开时才拉取重型账号中心数据，避免 /home 首屏闭合状态下触发 6 个重复/非必需请求
 			if (this.isOpen.value) {
+				this.prefsLoadedOnce.value = true;
+				this.modelsLoadedOnce.value = true;
+				void this.loadUserPreferences({ silent: true });
+				void this.loadPreferenceModelOptions({ silent: true });
+				this.loadCenterData({ silent: true });
+				this.refreshRealtimeData({ silent: true });
+				this.refreshMessages();
 				this.startCenterPolling();
 				this.startSessionTicker();
 			}

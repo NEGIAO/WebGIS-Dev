@@ -23,6 +23,7 @@ import { getTileLevel, readDirRecursive, rewriteTilesetContentUrls } from './til
 import { fitTilesetToTerrain, isGeoreferencedTileset } from './tileset/tilesetTerrainFit';
 import { applyTilesetMaterial } from './tileset/tilesetMaterial';
 import { withCesiumTilesetResourceBudget } from '../../resourceBudget';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 
 // 对外契约再导出（useCesiumDataImport / tilesetGroundStrategy / useCesiumLayers 依赖）
 export { fitTilesetToTerrain, refitTilesetToTerrain } from './tileset/tilesetTerrainFit';
@@ -133,12 +134,27 @@ export async function loadTilesetFromFileMap({
     console.warn('[3DTiles][import] 根 tileset 路径:', rootTsPath, '→ 最终 URL:', tilesetUrl);
 
     const tileset = await Cesium.Cesium3DTileset.fromUrl(tilesetUrl, withCesiumTilesetResourceBudget({}));
+    if (!isViewerAlive(viewer)) {
+        if (!tileset.isDestroyed?.()) tileset.destroy?.();
+        return null;
+    }
     console.warn('[3DTiles][import] Cesium3DTileset.fromUrl 完成，boundingSphere:', tileset.boundingSphere);
 
     const isGeorefTileset = isGeoreferencedTileset(rootJson);
-    const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
-        tileset, viewer, Cesium, rootJson, rootJsonUrl: tilesetUrl, message,
-    });
+    let fitResult;
+    try {
+        fitResult = await fitTilesetToTerrain({
+            tileset, viewer, Cesium, rootJson, rootJsonUrl: tilesetUrl, message,
+        });
+    } catch (err) {
+        if (!tileset.isDestroyed?.()) tileset.destroy?.();
+        throw err;
+    }
+    if (!isViewerAlive(viewer)) {
+        if (!tileset.isDestroyed?.()) tileset.destroy?.();
+        return null;
+    }
+    const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = fitResult;
 
     const id = `tileset_${++nextId.current}`;
     viewer.scene.primitives.add(tileset);
@@ -193,15 +209,30 @@ export async function loadTilesetJSON({
             : `file:///${normalizedPath}`;
 
         const tileset = await Cesium.Cesium3DTileset.fromUrl(tilesetUrl, withCesiumTilesetResourceBudget({}));
+        if (!isViewerAlive(viewer)) {
+            if (!tileset.isDestroyed?.()) tileset.destroy?.();
+            return null;
+        }
 
         // 本地 tileset.json 直接解析根 JSON：既用于坐标回注判定，也避免 file:// 下 fetch 取不到
         let rootJson: any;
         try { rootJson = JSON.parse(await file.text()); } catch { rootJson = null; }
         const isGeorefTileset = isGeoreferencedTileset(rootJson);
 
-        const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
-            tileset, viewer, Cesium, rootJson, rootJsonUrl: tilesetUrl, message,
-        });
+        let fitResult;
+        try {
+            fitResult = await fitTilesetToTerrain({
+                tileset, viewer, Cesium, rootJson, rootJsonUrl: tilesetUrl, message,
+            });
+        } catch (err) {
+            if (!tileset.isDestroyed?.()) tileset.destroy?.();
+            throw err;
+        }
+        if (!isViewerAlive(viewer)) {
+            if (!tileset.isDestroyed?.()) tileset.destroy?.();
+            return null;
+        }
+        const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = fitResult;
 
         const id = `tileset_${++nextId.current}`;
         viewer.scene.primitives.add(tileset);

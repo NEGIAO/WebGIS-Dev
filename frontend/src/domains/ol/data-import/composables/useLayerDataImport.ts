@@ -268,7 +268,7 @@ export function useLayerDataImport({
         adoptDispatchResources,
     });
 
-    const { queryRasterValueAtCoordinate, projectExtentToMapView } = samplers;
+    const { projectExtentToMapView } = samplers;
 
     /**
      * 用户数据导入主入口
@@ -513,7 +513,6 @@ export function useLayerDataImport({
 
     return {
         createManagedRasterLayer,
-        queryRasterValueAtCoordinate,
         projectExtentToMapView,
         addUserDataLayer,
         parseUploadedVector,

@@ -80,10 +80,10 @@ def rate_limit_check(email: str) -> Dict[str, Any]:
     频率限制检查。
 
     规则：
-    1. 同一邮箱 30 秒内仅允许发送 1 次（仅统计未过期且未使用的验证码）
-    2. 同一邮箱每天最多发送 10 次（仅统计未过期且未使用的验证码）
+    1. 同一邮箱 30 秒内仅允许发送 1 次（不限 used / 是否过期）
+    2. 同一邮箱每天最多发送 10 次（统计当日全部发送记录，不因过期或已使用绕过）
 
-    副作用：顺带清理已过期的验证码记录，防止表膨胀。
+    副作用：顺带清理早于今日零点的历史验证码记录，防止表膨胀且保留当日计数。
 
     参数：
     - email: 目标邮箱地址
@@ -100,10 +100,10 @@ def rate_limit_check(email: str) -> Dict[str, Any]:
     today_start = _iso(now.replace(hour=0, minute=0, second=0, microsecond=0))
 
     with _db_connection() as conn:
-        # 清理已过期的验证码记录（防止表膨胀）
+        # 仅清理早于今日零点的历史记录：若按 expires_at(5分钟) 清理会导致每日 10 次上限被绕过
         conn.execute(
-            "DELETE FROM email_verification_codes WHERE expires_at < ?",
-            (now_iso,),
+            "DELETE FROM email_verification_codes WHERE created_at < ? AND expires_at < ?",
+            (today_start, now_iso),
         )
         conn.commit()
 
@@ -125,13 +125,13 @@ def rate_limit_check(email: str) -> Dict[str, Any]:
                 "retry_after": VERIFICATION_RATE_LIMIT_SECONDS,
             }
 
-        # 检查每日发送上限（仅统计未过期、未使用的验证码）
+        # 检查每日发送上限（统计今日全部发送记录，防止通过 5 分钟过期或消费后刷爆日限额）
         count_today = conn.execute(
             """
             SELECT COUNT(*) as cnt FROM email_verification_codes
-            WHERE email = ? AND created_at >= ? AND used = 0 AND expires_at > ?
+            WHERE email = ? AND created_at >= ?
             """,
-            (normalized_email, today_start, now_iso),
+            (normalized_email, today_start),
         ).fetchone()
 
         if count_today and dict(count_today).get("cnt", 0) >= VERIFICATION_DAILY_LIMIT:
@@ -346,7 +346,10 @@ def is_email_verified_for_purpose(email: str, purpose: str, code: Optional[str] 
         provided_code = str(code or "").strip()
         if not stored_code or not provided_code:
             return False
-        return secrets.compare_digest(stored_code, provided_code)
+        return secrets.compare_digest(
+            stored_code.encode("utf-8"),
+            provided_code.encode("utf-8"),
+        )
     return True
 
 

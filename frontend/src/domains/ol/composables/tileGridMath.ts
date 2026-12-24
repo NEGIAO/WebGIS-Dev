@@ -133,14 +133,3 @@ export function tileCenterLonLat(z: number, x: number, y: number): [number, numb
     return [lon, lat];
 }
 
-/**
- * 生成瓦片标签文本：首行标准 XYZ 编号，次行地面分辨率
- * @param z XYZ 层级
- * @param x 列号
- * @param y 行号
- * @param groundResolution 地面分辨率（米/像素）
- * @returns 两行标签文本
- */
-export function formatTileLabel(z: number, x: number, y: number, groundResolution: number): string {
-    return `${z}/${x}/${y}\n${formatResolution(groundResolution)} m/px`;
-}

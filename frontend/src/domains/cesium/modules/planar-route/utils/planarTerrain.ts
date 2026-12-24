@@ -6,6 +6,7 @@ import Cesium from 'cesium';
 import type { Cartesian3, Cartographic, Viewer } from 'cesium';
 import { isPointInsidePolygon, LocalPoint, PlanarRouteSegmentType } from './wayLineCalc';
 import { translate as t } from '@common/app/useLocale';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 
 const TERRAIN_SAMPLE_STEP = 30;
 const TERRAIN_BATCH_SIZE = 1000;
@@ -198,11 +199,17 @@ async function sampleTerrainHeights(viewer: Viewer, positions: Cartographic[]): 
 				sampled = await Cesium.sampleTerrain(provider, TERRAIN_SAMPLE_LEVEL, batch);
 			}
 		} catch {
+			if (!isViewerAlive(viewer)) {
+				throw new Error(t('cesium.module.planarRoute.err.terrainSampleInvalid'));
+			}
 			try {
 				sampled = await Cesium.sampleTerrain(provider, TERRAIN_SAMPLE_LEVEL, batch);
 			} catch {
 				// 固定层级仍失败时继续读取已经加载到 Globe 的 Cesium 地形瓦片。
 			}
+		}
+		if (!isViewerAlive(viewer)) {
+			throw new Error(t('cesium.module.planarRoute.err.terrainSampleInvalid'));
 		}
 
 		for (let index = 0; index < batch.length; index++) {
@@ -233,20 +240,32 @@ function createAreaSamplePoints(polygon: LocalPoint[], step: number): LocalPoint
 	let maximumX = Number.NEGATIVE_INFINITY;
 	let minimumY = Number.POSITIVE_INFINITY;
 	let maximumY = Number.NEGATIVE_INFINITY;
-	const result: LocalPoint[] = [];
-
 	for (let index = 0; index < polygon.length; index++) {
 		minimumX = Math.min(minimumX, polygon[index].x);
 		maximumX = Math.max(maximumX, polygon[index].x);
 		minimumY = Math.min(minimumY, polygon[index].y);
 		maximumY = Math.max(maximumY, polygon[index].y);
+	}
+	const MAX_AREA_SAMPLE_POINTS = 4096;
+	const width = Math.max(0, maximumX - minimumX);
+	const height = Math.max(0, maximumY - minimumY);
+	let effectiveStep = step;
+	if (width > 0 && height > 0) {
+		const estimated = (width / effectiveStep) * (height / effectiveStep);
+		if (estimated > MAX_AREA_SAMPLE_POINTS) {
+			effectiveStep = Math.sqrt((width * height) / MAX_AREA_SAMPLE_POINTS);
+		}
+	}
+	const result: LocalPoint[] = [];
+
+	for (let index = 0; index < polygon.length; index++) {
 		result.push(polygon[index]);
 
 		const nextIndex = (index + 1) % polygon.length;
 		const start = polygon[index];
 		const end = polygon[nextIndex];
 		const edgeLength = Math.hypot(end.x - start.x, end.y - start.y);
-		const edgeIntervalCount = Math.max(1, Math.ceil(edgeLength / step));
+		const edgeIntervalCount = Math.max(1, Math.ceil(edgeLength / effectiveStep));
 		for (let interval = 1; interval < edgeIntervalCount; interval++) {
 			const ratio = interval / edgeIntervalCount;
 			result.push({
@@ -256,8 +275,8 @@ function createAreaSamplePoints(polygon: LocalPoint[], step: number): LocalPoint
 		}
 	}
 
-	for (let x = minimumX + step / 2; x < maximumX; x += step) {
-		for (let y = minimumY + step / 2; y < maximumY; y += step) {
+	for (let x = minimumX + effectiveStep / 2; x < maximumX; x += effectiveStep) {
+		for (let y = minimumY + effectiveStep / 2; y < maximumY; y += effectiveStep) {
 			const point = { x, y };
 			if (isPointInsidePolygon(point, polygon)) {
 				result.push(point);

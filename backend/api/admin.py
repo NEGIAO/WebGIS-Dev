@@ -19,6 +19,7 @@ from api.auth.system_config import (
     _set_default_basemap_index_sync,
     _get_system_config_value_sync,
     _set_system_config_value_sync,
+    invalidate_system_config_cache,
 )
 from config import get_settings, l3_status_flags
 from core.time_utils import iso_now
@@ -84,6 +85,17 @@ def _normalize_sql_value(value: Any) -> Any:
     return value
 
 
+def _invalidate_table_cache(table_name: str) -> None:
+    """管理员直改配置/密钥表后失效对应进程内缓存。"""
+    normalized = str(table_name or "").strip().lower()
+    if normalized == "system_config":
+        invalidate_system_config_cache()
+    elif normalized in {"api_keys", "api_key_backups"}:
+        from api.api_keys_management import invalidate_api_key_cache
+
+        invalidate_api_key_cache()
+
+
 def _list_tables_sync() -> List[Dict[str, Any]]:
     with _db_connection() as conn:
         table_rows = conn.execute(
@@ -146,10 +158,15 @@ def _list_table_rows_sync(
             str(dict(col).get("name") or "")
             for col in conn.execute(f"PRAGMA table_info({safe_table})").fetchall()
         ]
+        if not columns:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"表不存在: {table_name}",
+            )
 
         where_clause = ""
         params: List[Any] = []
-        if keyword and columns:
+        if keyword:
             escaped = keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{escaped}%"
             clauses = [f"{_quote_identifier(col)} LIKE ? ESCAPE '\\'" for col in columns]
@@ -162,16 +179,22 @@ def _list_table_rows_sync(
             safe_dir = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
             order_clause = f"ORDER BY {_quote_identifier(sort_key)} {safe_dir}, rowid DESC"
 
-        total = int(
-            conn.execute(
-                f"SELECT COUNT(*) FROM {safe_table} {where_clause}", params
-            ).fetchone()[0]
-        )
-        rows = conn.execute(
-            f"SELECT rowid AS __rowid, * FROM {safe_table} {where_clause} "
-            f"{order_clause} LIMIT ? OFFSET ?",
-            (*params, safe_limit, safe_offset),
-        ).fetchall()
+        try:
+            total = int(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM {safe_table} {where_clause}", params
+                ).fetchone()[0]
+            )
+            rows = conn.execute(
+                f"SELECT rowid AS __rowid, * FROM {safe_table} {where_clause} "
+                f"{order_clause} LIMIT ? OFFSET ?",
+                (*params, safe_limit, safe_offset),
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"查询失败: {exc}",
+            ) from exc
 
     # V3.7.11：按用户明确指令，管理员接口返回真实值，便于直接管理 API key 与数据库。
     # 该接口受 require_admin 保护；不再做敏感列掩码。
@@ -236,7 +259,9 @@ def _insert_row_sync(table_name: str, row: Dict[str, Any]) -> int:
         with _db_connection() as conn:
             cursor = conn.execute(sql, values)
             conn.commit()
-            return int(cursor.lastrowid or 0)
+            row_id = int(cursor.lastrowid or 0)
+        _invalidate_table_cache(table_name)
+        return row_id
     except sqlite3.IntegrityError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -280,7 +305,9 @@ def _update_rows_sync(table_name: str, where: Dict[str, Any], values_payload: Di
         with _db_connection() as conn:
             cursor = conn.execute(sql, set_values + where_sql["values"])
             conn.commit()
-            return int(cursor.rowcount or 0)
+            affected = int(cursor.rowcount or 0)
+        _invalidate_table_cache(table_name)
+        return affected
     except sqlite3.IntegrityError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -303,7 +330,9 @@ def _delete_rows_sync(table_name: str, where: Dict[str, Any]) -> int:
         with _db_connection() as conn:
             cursor = conn.execute(sql, where_sql["values"])
             conn.commit()
-            return int(cursor.rowcount or 0)
+            affected = int(cursor.rowcount or 0)
+        _invalidate_table_cache(table_name)
+        return affected
     except sqlite3.IntegrityError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -376,21 +405,7 @@ def _publish_announcement_sync(message: str, admin_username: str) -> int:
 
 
 def _update_admin_contact_sync(contact: str) -> None:
-    now_iso = iso_now()
-
-    with _db_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO system_config (key, value, updated_at)
-            VALUES ('admin_contact', ?, ?)
-            ON CONFLICT(key)
-            DO UPDATE SET
-                value = excluded.value,
-                updated_at = excluded.updated_at
-            """,
-            (contact, now_iso),
-        )
-        conn.commit()
+    _set_system_config_value_sync("admin_contact", contact)
 
 
 def _get_l3_env_status() -> Dict[str, bool]:
@@ -501,17 +516,81 @@ async def update_table_rows(
     }
 
 
+def _archive_and_delete_sessions_sync(where: Dict[str, Any]) -> Dict[str, Any]:
+    """删除 sessions 行前先归档到 expired_sessions 并收集待踢线的 session_sig / guest 上下文。"""
+    from api.auth.session_archive import ARCHIVE_REASON_REVOKED, archive_and_delete_tokens_locked
+    from api.realtime_stats import session_signature
+
+    built = _build_where_clause(where)
+    try:
+        with _db_connection() as conn:
+            rows = conn.execute(
+                f"SELECT token, role, guest_uid, guest_device_id FROM sessions WHERE {built['sql']}",
+                built["values"],
+            ).fetchall()
+            tokens: List[str] = []
+            session_sigs: List[str] = []
+            guest_contexts: List[Dict[str, str]] = []
+            for row in rows:
+                tok = str(row["token"] or "")
+                if not tok:
+                    continue
+                tokens.append(tok)
+                session_sigs.append(session_signature(tok))
+                if str(row["role"] or "") == "guest":
+                    uid = str(row["guest_uid"] or "").strip()
+                    if uid:
+                        guest_contexts.append({
+                            "guest_uid": uid,
+                            "guest_device_id": str(row["guest_device_id"] or "").strip(),
+                        })
+            if tokens:
+                archive_and_delete_tokens_locked(conn, tokens, ARCHIVE_REASON_REVOKED)
+            conn.commit()
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"数据完整性冲突: {exc}",
+        ) from exc
+    except sqlite3.OperationalError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"数据库操作失败: {exc}",
+        ) from exc
+    return {
+        "affected": len(tokens),
+        "session_sigs": session_sigs,
+        "guest_contexts": guest_contexts,
+    }
+
+
 @router.post("/db/table/{table_name}/delete")
 async def delete_table_rows(
     table_name: str,
     payload: DeleteRowRequest,
     _session: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
-    contexts = await asyncio.to_thread(
-        _collect_guest_contexts_before_delete_sync, table_name, payload.where
-    )
-    affected = await asyncio.to_thread(_delete_rows_sync, table_name, payload.where)
     revoked_uids: List[str] = []
+    if table_name == "sessions":
+        result = await asyncio.to_thread(_archive_and_delete_sessions_sync, payload.where)
+        affected = result["affected"]
+        contexts = result["guest_contexts"]
+        session_sigs = result["session_sigs"]
+        if session_sigs:
+            try:
+                from api.realtime_stats import get_online_tracker
+
+                tracker = get_online_tracker()
+                for sig in session_sigs:
+                    if hasattr(tracker, "drop_session_signature"):
+                        tracker.drop_session_signature(sig)
+            except Exception:
+                pass
+    else:
+        contexts = await asyncio.to_thread(
+            _collect_guest_contexts_before_delete_sync, table_name, payload.where
+        )
+        affected = await asyncio.to_thread(_delete_rows_sync, table_name, payload.where)
     if affected:
         for context in contexts:
             uid = context["guest_uid"]

@@ -140,6 +140,7 @@ function uploadBandTexture(
     width: number,
     height: number,
     floatSupported: boolean,
+    isAlpha = false,
 ) {
     gl.activeTexture(slot);
     const tex = gl.createTexture();
@@ -156,23 +157,40 @@ function uploadBandTexture(
             gl.LUMINANCE, gl.FLOAT, ensureFloat32(bandData),
         );
     } else {
-        // Uint8 回退：归一化到 0-255（精度降低但兼容性好）
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        // Uint8 回退：归一化到 0-255（WebGL 采样返回 0.0-1.0，调用侧需配 u_min=0, u_range=1）
         const data = ensureFloat32(bandData);
         const uint8 = new Uint8Array(data.length);
         let min = Infinity, max = -Infinity;
-        for (let i = 0; i < data.length; i += 100) {
+        const step = Math.max(1, Math.floor(data.length / 4096));
+        for (let i = 0; i < data.length; i += step) {
             const v = data[i];
             if (Number.isFinite(v)) {
                 if (v < min) min = v;
                 if (v > max) max = v;
             }
         }
-        const range = (max - min) || 1;
-        for (let i = 0; i < data.length; i++) {
-            const v = data[i];
-            uint8[i] = Number.isFinite(v)
-                ? Math.max(0, Math.min(255, Math.round(((v - min) / range) * 255)))
-                : 0;
+        if (!Number.isFinite(min) || !Number.isFinite(max)) {
+            min = 0;
+            max = 1;
+        }
+        if (max === min) {
+            // 常量波段（如全不透明 Alpha 波段 255/1.0 或纯色数据）：保留原电平，避免归零变透明/全黑
+            const isFloatBand = bandData instanceof Float32Array || bandData instanceof Float64Array;
+            const constVal = isAlpha
+                ? (min > 0 ? Math.min(255, min <= 1 ? Math.round(min * 255) : Math.round(min)) : 0)
+                : Math.max(0, Math.min(255, Math.round(isFloatBand && min >= 0 && min <= 1 ? min * 255 : min)));
+            for (let i = 0; i < data.length; i++) {
+                uint8[i] = Number.isFinite(data[i]) ? constVal : 0;
+            }
+        } else {
+            const range = max - min;
+            for (let i = 0; i < data.length; i++) {
+                const v = data[i];
+                uint8[i] = Number.isFinite(v)
+                    ? Math.max(0, Math.min(255, Math.round(((v - min) / range) * 255)))
+                    : 0;
+            }
         }
         gl.texImage2D(
             gl.TEXTURE_2D, 0, gl.LUMINANCE,
@@ -268,6 +286,11 @@ export function renderBandsToCanvas({
     });
     if (!gl) return null;
 
+    const maxTexSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0);
+    if (maxTexSize > 0 && (width > maxTexSize || height > maxTexSize)) {
+        return null;
+    }
+
     const floatExt = gl.getExtension('OES_texture_float');
     const hasAlpha = bands.length >= 4;
 
@@ -295,20 +318,30 @@ export function renderBandsToCanvas({
         const texCount = hasAlpha ? 4 : 3;
 
         for (let i = 0; i < texCount; i++) {
-            const tex = uploadBandTexture(gl, slots[i], bands[i], width, height, !!floatExt);
+            const tex = uploadBandTexture(gl, slots[i], bands[i], width, height, !!floatExt, i === 3);
             textures.push(tex);
             gl.uniform1i(gl.getUniformLocation(program, bandUniforms[i]), i);
         }
 
-        // 设置拉伸参数（预计算 range = max - min，避免着色器做除法）
+        // 设置拉伸参数（Uint8 回退纹理已归一化到 0..1，不可再套用原始波段 min/range）
         for (let i = 0; i < 3; i++) {
             const s = bandStats[i];
-            gl.uniform1f(gl.getUniformLocation(program, 'u_min' + i), s.min);
-            gl.uniform1f(gl.getUniformLocation(program, 'u_range' + i), (s.max - s.min) || 1);
+            if (floatExt && s && Number.isFinite(s.min) && Number.isFinite(s.max)) {
+                gl.uniform1f(gl.getUniformLocation(program, 'u_min' + i), s.min);
+                gl.uniform1f(gl.getUniformLocation(program, 'u_range' + i), (s.max - s.min) || 1);
+            } else {
+                gl.uniform1f(gl.getUniformLocation(program, 'u_min' + i), 0);
+                gl.uniform1f(gl.getUniformLocation(program, 'u_range' + i), 1);
+            }
         }
-        if (hasAlpha && alphaStats) {
-            gl.uniform1f(gl.getUniformLocation(program, 'u_min3'), alphaStats.min);
-            gl.uniform1f(gl.getUniformLocation(program, 'u_range3'), (alphaStats.max - alphaStats.min) || 1);
+        if (hasAlpha) {
+            if (floatExt && alphaStats && Number.isFinite(alphaStats.min) && Number.isFinite(alphaStats.max)) {
+                gl.uniform1f(gl.getUniformLocation(program, 'u_min3'), alphaStats.min);
+                gl.uniform1f(gl.getUniformLocation(program, 'u_range3'), (alphaStats.max - alphaStats.min) || 1);
+            } else {
+                gl.uniform1f(gl.getUniformLocation(program, 'u_min3'), 0);
+                gl.uniform1f(gl.getUniformLocation(program, 'u_range3'), 1);
+            }
         }
 
         // GPU 渲染

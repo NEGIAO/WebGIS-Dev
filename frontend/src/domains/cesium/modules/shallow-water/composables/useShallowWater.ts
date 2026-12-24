@@ -167,6 +167,7 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
       onReady?.();
 
     } catch (error) {
+      dispose();
       const normalized = error instanceof Error ? error : new Error(String(error));
       onError?.(normalized);
     }
@@ -223,16 +224,18 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
   function initRocks() {
     const rockGeo = new THREE.DodecahedronGeometry(1, 0);
     const rockColors = [0x7a6e5a, 0x6b5b4a, 0xb5654a, 0xcf7d63, 0x8a9a5b];
-
-    for (let i = 0; i < 30; i++) {
+    const rockMaterials = rockColors.map((color) => {
       const mat = new THREE.MeshStandardMaterial({
-        color: rockColors[i % rockColors.length],
+        color,
         roughness: 0.9,
         flatShading: true,
       });
       addCaustics(mat, { uTime, uCaustic });
+      return mat;
+    });
 
-      const r = new THREE.Mesh(rockGeo, mat);
+    for (let i = 0; i < 30; i++) {
+      const r = new THREE.Mesh(rockGeo, rockMaterials[i % rockMaterials.length]);
       const s = 3 + Math.random() * 9;
       r.scale.set(s, s * (0.5 + Math.random() * 0.6), s);
       r.position.set(
@@ -351,11 +354,22 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
     keys[e.code] = false;
   }
 
+  const _fwd = new THREE.Vector3();
+  const _right = new THREE.Vector3();
+  const _move = new THREE.Vector3();
+
   function moveCamera(dt: number) {
+    if (
+      !keys['KeyW'] &&
+      !keys['KeyS'] &&
+      !keys['KeyD'] &&
+      !keys['KeyA'] &&
+      !keys['KeyE'] &&
+      !keys['KeyQ']
+    ) {
+      return;
+    }
     const speed = (keys['ShiftLeft'] || keys['ShiftRight'] ? 240 : 95) * dt;
-    const _fwd = new THREE.Vector3();
-    const _right = new THREE.Vector3();
-    const _move = new THREE.Vector3();
 
     camera.getWorldDirection(_fwd).normalize();
     _right.crossVectors(_fwd, camera.up).normalize();
@@ -478,6 +492,7 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
 
     const width = container.clientWidth;
     const height = container.clientHeight;
+    if (width <= 0 || height <= 0) return;
 
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -485,6 +500,7 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
 
     const db = new THREE.Vector2();
     renderer.getDrawingBufferSize(db);
+    if (db.x <= 0 || db.y <= 0) return;
     refractionRT.setSize(db.x, db.y);
     water.material.uniforms.resolution.value.copy(db);
   }
@@ -509,6 +525,7 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
   function updateParams(newParams: any) {
     const oldParams: Record<string, any> = { ...currentParams };
     Object.assign(currentParams, newParams);
+    if (!isReady.value) return;
 
     // 太阳位置变化
     if (
@@ -562,40 +579,60 @@ export function useShallowWater(options: ShallowWaterOptions = {}) {
       return;
     }
 
-    if (renderer) {
-      renderer.dispose();
-      container?.removeChild(renderer.domElement);
-    }
+    controls?.dispose();
 
+    const disposedGeos = new Set<any>();
+    const disposedMats = new Set<any>();
     scene?.traverse((obj: any) => {
-      if (obj.geometry) obj.geometry.dispose();
+      if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose();
+      }
       if (obj.material) {
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m: any) => m.dispose());
-        } else {
-          obj.material.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && !disposedMats.has(m)) {
+            disposedMats.add(m);
+            m.dispose();
+          }
         }
       }
     });
 
+    // 释放 Three.js 程序化生成的纹理（material.dispose() 不会自动释放纹理）
+    floorMat?.map?.dispose();
+    water?.material?.uniforms?.normalMap?.value?.dispose?.();
+    water?.material?.dispose();
+    cloudDome?.material?.uniforms?.uNoise?.value?.dispose();
+
+    refractionRT?.depthTexture?.dispose?.();
     refractionRT?.dispose();
     cubeRT?.dispose();
     envRT?.dispose();
     pmrem?.dispose();
 
-    // 释放 Three.js 程序化生成的纹理（material.dispose() 不会自动释放纹理）
-    floorMat?.map?.dispose();
-    water?.material?.dispose();
-    cloudDome?.material?.uniforms?.uNoise?.value?.dispose();
-
     // 释放闪电系统（材质 + 几何）
     lightning.dispose();
+
+    if (renderer) {
+      if (renderer.domElement?.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      renderer.dispose();
+    }
 
     scene = null;
     camera = null;
     renderer = null;
     controls = null;
+    container = null;
     water = null;
+    refractionRT = null;
+    cubeCamera = null;
+    cubeRT = null;
+    envRT = null;
+    pmrem = null;
+    floorMat = null;
     sky = null;
     sunLight = null;
     cloudDome = null;

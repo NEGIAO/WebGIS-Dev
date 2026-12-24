@@ -209,6 +209,7 @@ export class Instance {
     public handleToggleLayerVisibility!: (payload: { layerId: string; visible: boolean }) => void;
     public handleChangeLayerOpacity!: (payload: { layerId: string; opacity: number }) => void;
     public handleSetLayerNodata!: (payload: { layerId: string; nodataValue: string | null }) => void;
+    public handleSetLayerColorRamp!: (payload: { layerId: string; colorRamp: string | null }) => void;
     public handleToggleLayerExtent!: (payload: { layerId: string }) => void;
     public handleExportLayerExtent!: (payload: { layerId: string }) => void;
     public handleRenameLayer!: (payload: { layerId: string; newName: string }) => void;
@@ -260,10 +261,12 @@ export class Instance {
         const { getCurrentMapView, replaceMapView } = useMapViewUrlState();
         this.is3DMode = ref(getCurrentMapView() === MAP_VIEW_CESIUM);
 
+        let setMapViewRef: ((view: string, opts?: any) => Promise<any>) | null = null;
         const panels = useHomePanels({
             mapContainerRef: this.mapContainerRef,
             is3DMode: this.is3DMode,
             replaceMapView,
+            setMapView: (view, opts) => (setMapViewRef ? setMapViewRef(view, opts) : replaceMapView(view, opts)),
         });
 
         this.locationInfo = panels.locationInfo;
@@ -340,6 +343,7 @@ export class Instance {
         this.handleViewSync = engineSwitch.handleViewSync;
         this.handleTopBarJumpView = engineSwitch.handleTopBarJumpView;
 
+        setMapViewRef = engineSwitch.setMapView;
         const routing = useHomeLayerAndMapRouting({
             mapContainerRef: this.mapContainerRef,
             cesiumContainerRef: this.cesiumContainerRef,
@@ -386,6 +390,7 @@ export class Instance {
         this.handleToggleLayerVisibility = routing.handleToggleLayerVisibility;
         this.handleChangeLayerOpacity = routing.handleChangeLayerOpacity;
         this.handleSetLayerNodata = routing.handleSetLayerNodata;
+        this.handleSetLayerColorRamp = routing.handleSetLayerColorRamp;
         this.handleToggleLayerExtent = routing.handleToggleLayerExtent;
         this.handleExportLayerExtent = routing.handleExportLayerExtent;
         this.handleRenameLayer = routing.handleRenameLayer;

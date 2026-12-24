@@ -64,6 +64,7 @@ type EmitsType = (
 	| 'toggle-layer-visibility'
 	| 'change-layer-opacity'
 	| 'set-layer-nodata'
+	| 'set-layer-color-ramp'
 	| 'toggle-raster-extent'
 	| 'export-extent-layer'
 	| 'zoom-layer'
@@ -139,6 +140,7 @@ export default defineComponent({
 		'toggle-layer-visibility',
 		'change-layer-opacity',
 		'set-layer-nodata',
+		'set-layer-color-ramp',
 		'toggle-raster-extent',
 		'export-extent-layer',
 		'zoom-layer',
@@ -516,7 +518,7 @@ export class Instance {
 				const datasetKey = `rsvc-attr:${serviceId}:${subLayerName || 'all'}`;
 				const datasetName = `${record.title}${subLayerName ? ` · ${titleOf(subLayerName)}` : ''}`;
 
-				this.attrStore.datasets[datasetKey] = {
+				this.attrStore.setExternalDataset({
 					id: datasetKey,
 					layerId: datasetKey,
 					layerName: datasetName,
@@ -548,7 +550,7 @@ export class Instance {
 						])
 					),
 					statistics: {},
-				};
+				});
 
 				this.attrStore.openTable(datasetKey, datasetName);
 				if (merged.records.length >= 2000) {

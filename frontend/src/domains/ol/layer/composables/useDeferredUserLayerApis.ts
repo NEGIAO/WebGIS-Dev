@@ -26,6 +26,8 @@ export interface DeferredUserLayerApisDeps {
     refreshLayersState?: () => void;
     isRouteManagedLayer?: (options: { layerId: string; removed: any }) => boolean;
     onRouteManagedLayerRemoved?: (options: { layerId: string; removed: any }) => void;
+    isLocationManagedLayer?: (options: { layerId: string; removed: any }) => boolean;
+    onLocationManagedLayerRemoved?: (options: { layerId: string; removed: any }) => void;
     emitQueryResult?: (payload?: any) => void;
 }
 
@@ -49,15 +51,18 @@ export function createDeferredUserLayerApis({
     refreshLayersState,
     isRouteManagedLayer,
     onRouteManagedLayerRemoved,
+    isLocationManagedLayer,
+    onLocationManagedLayerRemoved,
     emitQueryResult,
 }: DeferredUserLayerApisDeps) {
     let layerDataImportApiPromise: any = null;
     let userLayerActionsApiPromise: any = null;
+    let loadedUserLayerActionsApi: any = null;
 
     async function ensureLayerDataImportApi() {
         if (!layerDataImportApiPromise) {
-            layerDataImportApiPromise = import('@ol/data-import/composables/useLayerDataImport').then(
-                ({ useLayerDataImport }) =>
+            layerDataImportApiPromise = import('@ol/data-import/composables/useLayerDataImport')
+                .then(({ useLayerDataImport }) =>
                     useLayerDataImport({
                         mapInstance: mapInstanceRef,
                         initialView,
@@ -67,7 +72,11 @@ export function createDeferredUserLayerApis({
                         styleTemplates: styleTemplates || {},
                         onImportProgress,
                     }),
-            );
+                )
+                .catch((err) => {
+                    layerDataImportApiPromise = null;
+                    throw err;
+                });
         }
         return layerDataImportApiPromise;
     }
@@ -77,30 +86,42 @@ export function createDeferredUserLayerApis({
             userLayerActionsApiPromise = Promise.all([
                 import('./useUserLayerActions'),
                 ensureLayerDataImportApi(),
-            ]).then(([actionsMod, dataImportApi]) =>
-                actionsMod.useUserLayerActions({
-                    mapInstance: mapInstanceRef,
-                    drawSource,
-                    userDataLayers,
-                    refreshUserLayerZIndex,
-                    emitUserLayersChange,
-                    emitGraphicsOverview,
-                    mergeStyleConfig,
-                    applyManagedLayerStyle,
-                    styleTemplates,
-                    setDrawStyle,
-                    layerList: layerListRef,
-                    selectedLayer: selectedLayerRef,
-                    refreshLayersState,
-                    projectExtentToMapView: dataImportApi.projectExtentToMapView,
-                    emitQueryResult,
-                    isRouteManagedLayer,
-                    onRouteManagedLayerRemoved,
-                }),
-            );
+            ])
+                .then(([actionsMod, dataImportApi]) => {
+                    loadedUserLayerActionsApi = actionsMod.useUserLayerActions({
+                        mapInstance: mapInstanceRef,
+                        drawSource,
+                        userDataLayers,
+                        refreshUserLayerZIndex,
+                        emitUserLayersChange,
+                        emitGraphicsOverview,
+                        mergeStyleConfig,
+                        applyManagedLayerStyle,
+                        styleTemplates,
+                        setDrawStyle,
+                        layerList: layerListRef,
+                        selectedLayer: selectedLayerRef,
+                        refreshLayersState,
+                        projectExtentToMapView: dataImportApi.projectExtentToMapView,
+                        emitQueryResult,
+                        isRouteManagedLayer,
+                        onRouteManagedLayerRemoved,
+                        isLocationManagedLayer,
+                        onLocationManagedLayerRemoved,
+                    });
+                    return loadedUserLayerActionsApi;
+                })
+                .catch((err) => {
+                    userLayerActionsApiPromise = null;
+                    throw err;
+                });
         }
 
         return userLayerActionsApiPromise;
+    }
+
+    function disposeExtentOverlay() {
+        loadedUserLayerActionsApi?.disposeExtentOverlay?.();
     }
 
     async function callUserLayerAction(method: any, ...args: any[]) {
@@ -132,5 +153,6 @@ export function createDeferredUserLayerApis({
         setLayerVisibility,
         zoomToUserLayer,
         viewUserLayer,
+        disposeExtentOverlay,
     };
 }

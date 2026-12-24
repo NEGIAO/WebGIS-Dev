@@ -1138,7 +1138,8 @@ async def _call_upstream_models(
                     ) from exc
 
                 if response.status_code == 404:
-                    last_status = 404
+                    if last_status is None:
+                        last_status = 404
                     continue
 
                 if response.status_code in {401, 403}:
@@ -1538,10 +1539,9 @@ async def _iter_upstream_chat_events(
             payload[k] = merged
         else:
             payload[k] = v
-    if tools:
+    if tools and isinstance(tools, list) and len(tools) > 0:
         payload["tools"] = tools
-    if tool_choice:
-        payload["tool_choice"] = tool_choice
+        payload["tool_choice"] = tool_choice if tool_choice is not None else "auto"
 
     # 流式读取超时按「块间隔」计：兼顾思考停顿与上游挂起快速失败，取 timeout_seconds 与 60s 的较大者。
     timeout = httpx.Timeout(
@@ -1585,11 +1585,22 @@ async def _iter_upstream_chat_events(
                             timeout=timeout,
                         ) as resp:
                             if resp.status_code != 200:
-                                body_text = (await resp.aread()).decode("utf-8", errors="ignore")[:300]
+                                if hasattr(resp, "aiter_bytes"):
+                                    err_buf = bytearray()
+                                    async for chunk_bytes in resp.aiter_bytes():
+                                        remaining = 16 * 1024 - len(err_buf)
+                                        if remaining <= 0:
+                                            break
+                                        err_buf.extend(chunk_bytes[:remaining])
+                                    body_text = err_buf.decode("utf-8", errors="ignore")[:300]
+                                else:
+                                    raw_err = await resp.aread()
+                                    body_text = bytes(raw_err or b"")[: 16 * 1024].decode("utf-8", errors="ignore")[:300]
                                 last_error = f"HTTP {resp.status_code}: {body_text}"
                                 logger.warning("[agent-stream] candidate failed: %s %s", endpoint, last_error)
                                 if resp.status_code in (404, 405):
-                                    _chat_endpoint_cache_evict(normalized_base, endpoint)
+                                    if "model" not in body_text.lower():
+                                        _chat_endpoint_cache_evict(normalized_base, endpoint)
                                     continue
                                 if resp.status_code in (401, 403, 429):
                                     # 鉴权/限流失败：换下一个 API Key，无需重复打同一 key 的其它 endpoint
@@ -1607,6 +1618,8 @@ async def _iter_upstream_chat_events(
                             last_finish_reason = None
                             stream_done = False
                             non_sse_buffer: List[str] = []
+                            non_sse_bytes = 0
+                            non_sse_truncated = False
                             async for raw_line in resp.aiter_lines():
                                 raw_line_count += 1
                                 if can_check_disconnect and raw_line_count % 16 == 0:
@@ -1614,8 +1627,13 @@ async def _iter_upstream_chat_events(
                                         raise asyncio.CancelledError()
                                 line = raw_line.strip()
                                 if not line.startswith("data:"):
-                                    if line:
-                                        non_sse_buffer.append(line)
+                                    if line and data_line_count == 0:
+                                        line_bytes = len(line.encode("utf-8"))
+                                        if not non_sse_truncated and non_sse_bytes + line_bytes <= 1_048_576:
+                                            non_sse_buffer.append(line)
+                                            non_sse_bytes += line_bytes
+                                        else:
+                                            non_sse_truncated = True
                                     continue
                                 data_line_count += 1
                                 data_str = line[5:].strip()
@@ -1628,20 +1646,26 @@ async def _iter_upstream_chat_events(
                                     chunk = json.loads(data_str)
                                 except json.JSONDecodeError:
                                     continue
+                                if not isinstance(chunk, dict):
+                                    continue
                                 parsed_count += 1
+                                if chunk.get("error"):
+                                    err_val = chunk.get("error")
+                                    last_error = str(
+                                        err_val.get("message") if isinstance(err_val, dict) else err_val
+                                    )
+                                    stream_broke = True
+                                    break
                                 if not meta_emitted:
                                     meta_emitted = True
                                     yield {"type": "meta", "model": model, "stream_mode": mode}
-                                if chunk.get("error"):
-                                    last_error = str(chunk["error"].get("message") or chunk["error"])
-                                    stream_broke = True
-                                    break
                                 if isinstance(chunk.get("usage"), dict):
                                     usage_acc = chunk["usage"]
                                 choices = chunk.get("choices") or []
-                                if choices and choices[0].get("finish_reason"):
-                                    last_finish_reason = choices[0].get("finish_reason")
-                                if choices and _stream_has_reasoning(chunk):
+                                first_choice = choices[0] if choices and isinstance(choices[0], dict) else None
+                                if first_choice and first_choice.get("finish_reason"):
+                                    last_finish_reason = first_choice.get("finish_reason")
+                                if first_choice and _stream_has_reasoning(chunk):
                                     reasoning_count += 1
                                 reasoning_delta = _stream_extract_reasoning(chunk)
                                 if reasoning_delta:
@@ -1654,10 +1678,16 @@ async def _iter_upstream_chat_events(
                                     committed = True
                                     emitted_any = True
                                     yield {"type": "delta", "delta": delta}
-                                if choices:
-                                    _merge_stream_tool_calls(
-                                        tool_acc, choices[0].get("delta", {}).get("tool_calls")
-                                    )
+                                if first_choice:
+                                    delta_obj = _stream_delta_mapping(chunk)
+                                    if delta_obj:
+                                        _merge_stream_tool_calls(tool_acc, delta_obj.get("tool_calls"))
+
+                            if data_line_count == 0 and non_sse_truncated and not committed and not emitted_any:
+                                logger.warning("[agent-stream] non-SSE payload exceeded 1 MiB limit: %s", endpoint)
+                                yield {"type": "error", "message": "上游返回的非流式响应过大（超过 1MB），已中止解析。"}
+                                yield {"type": "_done"}
+                                return
 
                             if data_line_count == 0 and non_sse_buffer and not committed and not emitted_any:
                                 one_shot = _parse_non_sse_payload(non_sse_buffer)

@@ -37,6 +37,7 @@ export default defineComponent({
         let attemptSeq = 0;
         let tickTimer: ReturnType<typeof setInterval> | null = null;
         let expireHideTimer: ReturnType<typeof setTimeout> | null = null;
+        let pendingSuccessChallengeId: string | null = null;
 
         const challenge = computed(() => presenceVerification.value);
         const open = computed(() => !!challenge.value);
@@ -119,16 +120,19 @@ export default defineComponent({
                     markExpired();
                     return;
                 }
-                const ok = await submitPresenceVerification(current.challengeId, token);
+                const ok = await submitPresenceVerification(current.challengeId, token, { deferClear: true });
                 if (seq !== attemptSeq) return;
                 if (!ok) {
                     error.value = t('auth.presenceVerifyFailed');
                     return;
                 }
                 success.value = true;
+                pendingSuccessChallengeId = current.challengeId;
                 expireHideTimer = setTimeout(() => {
                     expireHideTimer = null;
-                    clearPresenceVerification(current.challengeId);
+                    const id = pendingSuccessChallengeId || current.challengeId;
+                    pendingSuccessChallengeId = null;
+                    clearPresenceVerification(id);
                 }, 700);
             } catch (e: any) {
                 if (seq !== attemptSeq) return;
@@ -148,6 +152,7 @@ export default defineComponent({
             const current = challenge.value;
             attemptSeq += 1;
             stopTimers();
+            pendingSuccessChallengeId = null;
             submitting.value = false;
             error.value = '';
             if (!current || expired.value || success.value) {
@@ -160,6 +165,11 @@ export default defineComponent({
         onBeforeUnmount(() => {
             attemptSeq += 1;
             stopTimers();
+            if (pendingSuccessChallengeId) {
+                const id = pendingSuccessChallengeId;
+                pendingSuccessChallengeId = null;
+                clearPresenceVerification(id);
+            }
         });
 
         return {

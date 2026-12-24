@@ -12,7 +12,6 @@ import {
 } from '@ol/drawing/geometry/drawingGeometryUtils';
 import {
     hasFill,
-    isArrowTool,
     normalizeDrawingStyleParams,
 } from '@ol/drawing/registry/drawingToolRegistry';
 
@@ -149,20 +148,28 @@ interface CustomRendererState {
  */
 export function createBattleArrowStyle(feature: any, params: any = {}) {
     const p = normalizeDrawingStyleParams(params);
+    let cachedGeometry: any = null;
+    let cachedRevision = -1;
+    let cachedRing: any = null;
     return new Style({
         renderer: (pixelCoordinates, state: CustomRendererState) => {
             const geometry = state.geometry || feature?.getGeometry?.();
-            const coords = geometry?.getCoordinates?.();
-            const polygon = buildTaperedArrowPolygon(coords, p, false);
-            if (!polygon) return;
-
-            const ring = polygon.getCoordinates?.()?.[0];
+            const revision = geometry?.getRevision?.() ?? -1;
+            let ring = cachedRing;
+            if (!ring || geometry !== cachedGeometry || revision < 0 || revision !== cachedRevision) {
+                const coords = geometry?.getCoordinates?.();
+                const polygon = buildTaperedArrowPolygon(coords, p, false);
+                ring = polygon?.getCoordinates?.()?.[0] || null;
+                cachedGeometry = geometry;
+                cachedRevision = revision;
+                cachedRing = ring;
+            }
             if (!ring?.length) return;
 
             const transform = state.coordinateToPixelTransform;
             let pixelRing: any = null;
             if (transform) {
-                pixelRing = ring.map((coord) => [
+                pixelRing = ring.map((coord: number[]) => [
                     transform[0] * coord[0] + transform[2] * coord[1] + transform[4],
                     transform[1] * coord[0] + transform[3] * coord[1] + transform[5],
                 ]);
@@ -277,16 +284,6 @@ export function createSelectionHighlightStyle(feature: any) {
 }
 
 /**
- * 创建通用选中高亮样式（非绘制来源要素：上传/搜索/行政区划）
- * 仅返回光晕 + 虚线描边叠加，不重建基础样式，避免覆盖原图层样式语义
- * @param {Object} [params] - 可选样式参数（用于线宽/点半径基准）
- * @returns {Style[]}
- */
-export function createGenericSelectionHighlightStyle(params: any = {}) {
-    return buildSelectionOverlayStyles(normalizeDrawingStyleParams(params));
-}
-
-/**
  * 判断 feature 是否高级绘制要素
  * @param {Feature} feature
  * @returns {boolean}
@@ -326,13 +323,4 @@ function normalizePixelCoordinates(pixelCoordinates: any, params: any) {
     }
     const pixelPolygon = buildTaperedArrowPolygon(path, params, false);
     return pixelPolygon?.getCoordinates?.()?.[0] || null;
-}
-
-/**
- * 当前工具是否需要高级要素样式
- * @param {string} drawType
- * @returns {boolean}
- */
-export function needsDrawingFeatureStyle(drawType: any) {
-    return isArrowTool(drawType) || ['Point', 'LineString', 'Polygon', 'Rectangle', 'Ellipse', 'CircleOutline'].includes(drawType);
 }

@@ -10,8 +10,10 @@
 
 import { toRaw } from 'vue';
 import { parseNodataSpec } from '@common/data-import/rasterUtils';
+import { isValidRasterColorRampId } from '@common/data-import/rasterColorRamp';
 import { ensureGeoTIFF, renderGeoTiffToCanvas } from './geoTiffUtils';
 import { revokeBlobUrl } from './loaders/utils';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 /**
  * 连点重入令牌（纯逻辑，可脱离 Cesium 单测）。
@@ -80,6 +82,31 @@ export function createRasterNoDataSetter({
         id: string,
         nodataValue: string | null,
     ): Promise<boolean> {
+        return rerenderRaster(id, { nodataValue });
+    }
+
+    /**
+     * 切换单波段栅格色带（保留当前 NoData）
+     * @param id 图层 id
+     * @param colorRamp 色带 id（见 rasterColorRamp）
+     * @returns 是否已应用
+     */
+    async function setRasterColorRamp(id: string, colorRamp: string): Promise<boolean> {
+        if (!isValidRasterColorRampId(colorRamp)) {
+            message.warning(`不支持的色带：${colorRamp}`);
+            return false;
+        }
+        return rerenderRaster(id, { colorRamp });
+    }
+
+    /**
+     * NoData 与色带共用的重算入口：未传的一项沿用记录中的当前值，
+     * 避免改背景透明把黑白重置成高程，或换色带丢掉 NoData。
+     */
+    async function rerenderRaster(
+        id: string,
+        opts: { nodataValue?: string | null; colorRamp?: string },
+    ): Promise<boolean> {
         const Cesium = getCesium();
         const viewer = getViewer();
         if (!Cesium || !viewer) {
@@ -104,7 +131,8 @@ export function createRasterNoDataSetter({
         }
 
         // 规格解析与二维侧共用：非法写法必须显式报错，不能静默当成「清除」
-        const parsed = parseNodataSpec(nodataValue ?? '');
+        const nodataInput = opts.nodataValue === undefined ? (record.nodataValue ?? null) : opts.nodataValue;
+        const parsed = parseNodataSpec(nodataInput ?? '');
         if (parsed.error) {
             message.warning(parsed.error);
             return false;
@@ -119,6 +147,7 @@ export function createRasterNoDataSetter({
             return false;
         }
 
+        const nextRamp = opts.colorRamp ?? record.rasterColorRamp ?? 'elevation';
         const token = runGuard.claim(id);
         /** 期间有更新的调用接管 */
         const isSuperseded = () => !runGuard.isCurrent(id, token);
@@ -127,17 +156,19 @@ export function createRasterNoDataSetter({
             !(loadedDataSources.value || []).some((item: any) => item === record);
 
         let nextUrl: string | null = null;
+        let tiff: any = null;
         /** 本次 Blob URL 是否已被图层接管；未接管就必须在退出时回收 */
         let adopted = false;
         try {
             const { fromBlob } = await ensureGeoTIFF();
-            const tiff = await fromBlob(record.file);
+            tiff = await fromBlob(record.file);
             const image = await tiff.getImage();
             const { canvas, samplesPerPixel, hasAlphaBand } = await renderGeoTiffToCanvas(
                 image,
                 nodataSpec,
                 undefined,
                 Number((record.file as any)?.size) || undefined,
+                nextRamp,
             );
 
             const blob = await new Promise<Blob>((resolve, reject) => {
@@ -148,7 +179,7 @@ export function createRasterNoDataSetter({
             });
 
             // 令牌与销档判定必须紧贴写入点：此后全程同步，不给并发调用插队的机会
-            if (isSuperseded() || isRemoved()) return false;
+            if (isSuperseded() || isRemoved() || !isViewerAlive(viewer)) return false;
 
             nextUrl = URL.createObjectURL(blob);
             const isImageryLayer = oldLayer instanceof Cesium.ImageryLayer;
@@ -176,6 +207,7 @@ export function createRasterNoDataSetter({
             record.blobUrl = nextUrl;
             adopted = true;
             record.nodataValue = nodataSpec ? nodataSpec.raw : null;
+            if (record.samplesPerPixel === 1 || samplesPerPixel === 1) record.rasterColorRamp = nextRamp;
             record.samplesPerPixel = samplesPerPixel;
 
             if (cache) {
@@ -188,7 +220,9 @@ export function createRasterNoDataSetter({
             loadedDataSources.value = [...loadedDataSources.value];
             viewer.scene?.requestRender?.();
 
-            const nodataText = nodataSpec ? `背景值 ${nodataSpec.raw} 已设为透明` : '已清除 NoData';
+            const nodataText = opts.colorRamp
+                ? '色带已切换'
+                : nodataSpec ? `背景值 ${nodataSpec.raw} 已设为透明` : '已清除 NoData';
             const alphaText = hasAlphaBand ? '，透明通道按文件 alpha 显示' : '';
             message.success(nodataText + alphaText);
             return true;
@@ -196,10 +230,11 @@ export function createRasterNoDataSetter({
             message.error(`栅格背景透明重算失败：${error?.message || error}`);
             return false;
         } finally {
+            try { await tiff?.close?.(); } catch { /* ignore */ }
             // 失败 / 被取代 / 图层已移除时本次产物无人接管，不回收就是 Blob URL 泄漏
             if (nextUrl && shouldRevokeBlobUrl(adopted)) revokeBlobUrl(nextUrl);
         }
     }
 
-    return { setRasterNoData };
+    return { setRasterNoData, setRasterColorRamp };
 }

@@ -39,7 +39,7 @@ export default {
     swipe: {
         title: 'Swipe Analysis - Select Comparison Basemap',
         leftLayer: 'Left layer:', rightLayer: 'Right layer:',
-        slideMode: 'Slide mode:', horizontal: '↔ Horizontal', vertical: '↕ Vertical',
+        horizontal: '↔ Horizontal', vertical: '↕ Vertical',
         cancel: 'Cancel', enableCompare: 'Enable Compare',
     },
     log: {

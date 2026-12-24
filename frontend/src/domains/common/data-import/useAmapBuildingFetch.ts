@@ -8,7 +8,7 @@
  *   全量走 `amapVectorFetcher`（双变体抓取 + GCJ-02→WGS-84 纠偏 + 框选精确裁剪 + 分层输出），
  *   老 `startFetch` 建筑链路保持原样零回归；打包同样剥离非标准顶层 crs（复用 toSpecGeoJSON）。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import {
     amapLngLatToXyz,
     downloadGeoJSON as saveGeoJSONFile,
@@ -121,10 +121,10 @@ export function useAmapBuildingFetch() {
     const progress = ref({ done: 0, total: 0, count: 0 });
     const error = ref('');
     const result = ref<any>(null);
-    const featureCollection = ref<any>(null);
+    const featureCollection = shallowRef<any>(null);
     const fileName = ref('');
     /** 全量分层结果：{ layers: Record<层码, FC>, stats: Record<层码, stats>, fileNames: Record<层码, string> } */
-    const vectorResult = ref<AmapVectorResult | null>(null);
+    const vectorResult = shallowRef<AmapVectorResult | null>(null);
     /** 用户多选层码（默认仅建筑 building；面板勾选/全选切换写入） */
     const selectedLayers = ref<string[]>(['building']);
     let aborter: any = null;
@@ -153,15 +153,17 @@ export function useAmapBuildingFetch() {
         // 管理端 L2 密钥（API 密钥管理 → amap_key）为默认来源，与地质/天气等模块同通道；
         // inputKey 仅承载面板显式输入（面板凭证框已弃用 type="password"，不再被浏览器
         // 密码管理器自动填充，且提交前做格式闸门，见 V3.6.32 泄露修复）。
+        aborter?.abort();
+        const controller = new AbortController();
+        aborter = controller;
         await loadRuntimeMapTokens().catch(() => {});
+        if (controller.signal.aborted || aborter !== controller) return null;
         const key = String(inputKey || getRuntimeMapTokensSync().amapKey || '').trim();
         if (!key) {
             status.value = 'error';
             error.value = 'key_required';
             return null;
         }
-        aborter?.abort();
-        aborter = new AbortController();
         status.value = 'fetching';
         error.value = '';
         result.value = null;
@@ -175,17 +177,16 @@ export function useAmapBuildingFetch() {
                     zoom,
                     key,
                     batchDelay: AMAP_BATCH_DELAY,
-                    signal: aborter.signal,
+                    signal: controller.signal,
                     onProgress: (done, total, count) => {
-                        progress.value = { done, total, count };
+                        if (aborter === controller) progress.value = { done, total, count };
                     },
                 },
             );
+            if (controller.signal.aborted || aborter !== controller) return null;
             const centerLng = ((bbox.minLng + bbox.maxLng) / 2).toFixed(4);
             const centerLat = ((bbox.minLat + bbox.maxLat) / 2).toFixed(4);
             fileName.value = `高德建筑白模_z${zoom}_${centerLng}_${centerLat}.geojson`;
-            // 按框选裁剪：整瓦片外扩会带入框外楼（z14 下可达 85%），此处滤掉；
-            // 返回裁剪后包（入库/统计/判空三方一致，跨边楼已保留）
             const clipped = clipFeaturesToBbox(fc.features, bbox);
             const clippedFc: Record<string, any> = { ...fc, features: clipped };
             featureCollection.value = clippedFc;
@@ -197,9 +198,11 @@ export function useAmapBuildingFetch() {
             return clippedFc;
         } catch (err: unknown) {
             const e = err as { name?: string; message?: string };
-            if (aborter?.signal?.aborted || e?.name === 'AbortError') {
-                status.value = 'idle';
-                error.value = '';
+            if (controller.signal.aborted || aborter !== controller || e?.name === 'AbortError') {
+                if (aborter === controller) {
+                    status.value = 'idle';
+                    error.value = '';
+                }
                 return null;
             }
             status.value = 'error';
@@ -263,7 +266,8 @@ export function useAmapBuildingFetch() {
         const wanted = normalizeAmapLayerSelection(picked);
         selectedLayers.value = wanted;
         aborter?.abort();
-        aborter = new AbortController();
+        const controller = new AbortController();
+        aborter = controller;
         status.value = 'fetching';
         error.value = '';
         result.value = null;
@@ -278,11 +282,15 @@ export function useAmapBuildingFetch() {
                 layers: wanted,
                 clip: true,
                 batchDelay: AMAP_BATCH_DELAY,
-                signal: aborter.signal,
+                signal: controller.signal,
                 onProgress: (done, total, count) => {
+                    if (controller.signal.aborted || aborter !== controller) return;
                     progress.value = { done, total, count };
                 },
             });
+            if (controller.signal.aborted || aborter !== controller) {
+                return null;
+            }
             const lng = ((bbox.minLng + bbox.maxLng) / 2).toFixed(4);
             const lat = ((bbox.minLat + bbox.maxLat) / 2).toFixed(4);
             const fileNames: Record<string, string> = {};
@@ -302,9 +310,11 @@ export function useAmapBuildingFetch() {
             return vectorResult.value;
         } catch (err: unknown) {
             const e = err as { name?: string; message?: string };
-            if (aborter?.signal?.aborted || e?.name === 'AbortError') {
-                status.value = 'idle';
-                error.value = '';
+            if (controller.signal.aborted || aborter !== controller || e?.name === 'AbortError') {
+                if (aborter === controller) {
+                    status.value = 'idle';
+                    error.value = '';
+                }
                 return null;
             }
             status.value = 'error';

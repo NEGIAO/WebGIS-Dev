@@ -12,14 +12,10 @@ import asyncio
 import json
 import logging
 import sqlite3
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
 
-# 北京时间（UTC+8）
-_BEIJING_TZ = timezone(timedelta(hours=8))
-
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Query
 
 from api.auth import (
     auth_db_generation,
@@ -31,33 +27,13 @@ from api.auth import (
     ROLE_REGISTERED,
     ROLE_GUEST,
 )
-from core.time_utils import iso_now
+from core.time_utils import BEIJING_TZ, beijing_now, iso_now
+
+_BEIJING_TZ = BEIJING_TZ
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin", tags=["API Management"])
-
-
-class ApiQuotaConfig(BaseModel):
-    role: str = Field(..., description="角色: guest, registered, admin")
-    daily_limit: Optional[int] = Field(None, description="每日限额, null 表示无限制")
-
-
-class ApiUsageStats(BaseModel):
-    username: str
-    role: str
-    date: str
-    total_calls: int
-    remaining_quota: Optional[int]
-
-
-class ExternalApiLog(BaseModel):
-    timestamp: str
-    username: str
-    role: str
-    api_endpoint: str
-    status_code: int
-    response_time_ms: float
 
 
 def _db_connection() -> sqlite3.Connection:
@@ -169,7 +145,7 @@ def _get_api_usage_by_user_sync(days: int = 7, limit: int = 100) -> List[Dict[st
                 username,
                 role,
                 COUNT(*) as call_count,
-                COUNT(DISTINCT DATE(timestamp)) as active_days,
+                COUNT(DISTINCT SUBSTR(timestamp, 1, 10)) as active_days,
                 AVG(CAST(response_time_ms AS FLOAT)) as avg_response_time_ms,
                 MAX(timestamp) as last_called_at
             FROM api_call_logs
@@ -249,18 +225,18 @@ def _get_api_usage_by_endpoint_sync(days: int = 7, limit: int = 50) -> List[Dict
 
 
 def _get_api_usage_by_model_sync(days: int = 7, limit: int = 50) -> List[Dict[str, Any]]:
-    """按 base_url + model 维度聚合调用统计（解析 request_params JSON）"""
+    """按 base_url + model 维度在 SQL 层直接聚合（避免按 request_params 截断漏计）"""
     _ensure_api_log_table_sync()
 
-    cutoff_time = datetime.now(_BEIJING_TZ) - timedelta(days=days)
+    cutoff_time = beijing_now() - timedelta(days=days)
     cutoff_iso = cutoff_time.isoformat()
 
     with _db_connection() as conn:
         rows = conn.execute(
             """
             SELECT
-                api_endpoint,
-                request_params,
+                COALESCE(NULLIF(TRIM(CASE WHEN json_valid(request_params) THEN json_extract(request_params, '$.base_url') ELSE NULL END), ''), 'unknown') as base_url,
+                COALESCE(NULLIF(TRIM(CASE WHEN json_valid(request_params) THEN json_extract(request_params, '$.model') ELSE NULL END), ''), 'unknown') as model,
                 COUNT(*) as call_count,
                 SUM(CASE WHEN status_code >= 200 AND status_code < 300 THEN 1 ELSE 0 END) as success_count,
                 SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) as error_count,
@@ -270,93 +246,58 @@ def _get_api_usage_by_model_sync(days: int = 7, limit: int = 50) -> List[Dict[st
                 MAX(timestamp) as last_used_at
             FROM api_call_logs
             WHERE timestamp > ?
-            GROUP BY api_endpoint, request_params
+            GROUP BY base_url, model
             ORDER BY call_count DESC
             LIMIT ?
             """,
-            (cutoff_iso, limit * 5),
+            (cutoff_iso, max(1, int(limit))),
         ).fetchall()
 
-    # 按 base_url + model 聚合
-    agg: Dict[str, Dict[str, Any]] = {}
-    for row in rows:
-        rp = {}
-        try:
-            rp = json.loads(row["request_params"] or "{}")
-        except (json.JSONDecodeError, TypeError):
-            pass
-
-        base_url = str(rp.get("base_url") or "").strip() or "unknown"
-        model = str(rp.get("model") or "").strip() or "unknown"
-        key = f"{base_url}||{model}"
-
-        if key not in agg:
-            agg[key] = {
-                "base_url": base_url,
-                "model": model,
-                "call_count": 0,
-                "success_count": 0,
-                "error_count": 0,
-                "response_time_sum": 0.0,
-                "max_response_time_ms": 0.0,
-                "min_response_time_ms": float("inf"),
-                "last_used_at": "",
-            }
-
-        entry = agg[key]
-        entry["call_count"] += row["call_count"]
-        entry["success_count"] += row["success_count"]
-        entry["error_count"] += row["error_count"]
-        entry["response_time_sum"] += float(row["avg_response_time_ms"] or 0) * row["call_count"]
-        entry["max_response_time_ms"] = max(entry["max_response_time_ms"], row["max_response_time_ms"] or 0)
-        entry["min_response_time_ms"] = min(entry["min_response_time_ms"], row["min_response_time_ms"] or float("inf"))
-        row_last = row["last_used_at"] or ""
-        if row_last > entry["last_used_at"]:
-            entry["last_used_at"] = row_last
-
     result = []
-    for entry in agg.values():
-        avg_ms = entry["response_time_sum"] / entry["call_count"] if entry["call_count"] > 0 else 0
+    for row in rows:
+        min_ms = row["min_response_time_ms"]
         result.append({
-            "base_url": entry["base_url"],
-            "model": entry["model"],
-            "call_count": entry["call_count"],
-            "success_count": entry["success_count"],
-            "error_count": entry["error_count"],
-            "avg_response_time_ms": round(avg_ms, 2),
-            "max_response_time_ms": round(entry["max_response_time_ms"], 2),
-            "min_response_time_ms": round(entry["min_response_time_ms"], 2) if entry["min_response_time_ms"] != float("inf") else 0,
-            "last_used_at": entry["last_used_at"],
+            "base_url": str(row["base_url"] or "unknown"),
+            "model": str(row["model"] or "unknown"),
+            "call_count": int(row["call_count"] or 0),
+            "success_count": int(row["success_count"] or 0),
+            "error_count": int(row["error_count"] or 0),
+            "avg_response_time_ms": round(float(row["avg_response_time_ms"] or 0), 2),
+            "max_response_time_ms": round(float(row["max_response_time_ms"] or 0), 2),
+            "min_response_time_ms": round(float(min_ms), 2) if min_ms is not None else 0,
+            "last_used_at": str(row["last_used_at"] or ""),
         })
-
-    result.sort(key=lambda x: x["call_count"], reverse=True)
-    return result[:limit]
+    return result
 
 
-def _get_api_logs_sync(
+def _escape_like_pattern(raw: str) -> str:
+    return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _get_api_logs_with_total_sync(
     limit: int = 500,
     offset: int = 0,
     username_filter: Optional[str] = None,
     endpoint_filter: Optional[str] = None,
     days: int = 7,
-) -> List[Dict[str, Any]]:
-    """获取 API 调用日志"""
+) -> Tuple[List[Dict[str, Any]], int]:
+    """获取 API 调用日志与真实筛选总数"""
     _ensure_api_log_table_sync()
-    
-    cutoff_time = datetime.now(_BEIJING_TZ) - timedelta(days=days)
+
+    cutoff_time = beijing_now() - timedelta(days=days)
     cutoff_iso = cutoff_time.isoformat()
 
     where_clauses = ["timestamp > ?"]
-    params = [cutoff_iso]
+    params: List[Any] = [cutoff_iso]
 
     if username_filter:
-        safe_filter = str(username_filter).strip()
-        where_clauses.append("username LIKE ?")
+        safe_filter = _escape_like_pattern(str(username_filter).strip())
+        where_clauses.append("username LIKE ? ESCAPE '\\'")
         params.append(f"%{safe_filter}%")
 
     if endpoint_filter:
-        safe_filter = str(endpoint_filter).strip()
-        where_clauses.append("api_endpoint LIKE ?")
+        safe_filter = _escape_like_pattern(str(endpoint_filter).strip())
+        where_clauses.append("api_endpoint LIKE ? ESCAPE '\\'")
         params.append(f"%{safe_filter}%")
 
     where_sql = " AND ".join(where_clauses)
@@ -364,6 +305,11 @@ def _get_api_logs_sync(
     safe_offset = max(0, int(offset))
 
     with _db_connection() as conn:
+        total_row = conn.execute(
+            f"SELECT COUNT(*) FROM api_call_logs WHERE {where_sql}",
+            params,
+        ).fetchone()
+        total_records = int(total_row[0]) if total_row else 0
         rows = conn.execute(
             f"""
             SELECT
@@ -381,7 +327,25 @@ def _get_api_logs_sync(
             params + [safe_limit, safe_offset],
         ).fetchall()
 
-    return [dict(row) for row in rows]
+    return [dict(row) for row in rows], total_records
+
+
+def _get_api_logs_sync(
+    limit: int = 500,
+    offset: int = 0,
+    username_filter: Optional[str] = None,
+    endpoint_filter: Optional[str] = None,
+    days: int = 7,
+) -> List[Dict[str, Any]]:
+    """获取 API 调用日志（兼容旧签名）。"""
+    logs, _ = _get_api_logs_with_total_sync(
+        limit=limit,
+        offset=offset,
+        username_filter=username_filter,
+        endpoint_filter=endpoint_filter,
+        days=days,
+    )
+    return logs
 
 
 def _get_api_quota_summary_sync() -> Dict[str, Any]:
@@ -536,8 +500,8 @@ async def get_api_logs(
     _session: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """获取 API 调用日志（支持过滤和分页）"""
-    logs = await asyncio.to_thread(
-        _get_api_logs_sync,
+    logs, total_records = await asyncio.to_thread(
+        _get_api_logs_with_total_sync,
         limit,
         offset,
         username,
@@ -550,7 +514,7 @@ async def get_api_logs(
         "pagination": {
             "limit": limit,
             "offset": offset,
-            "total_records": len(logs),
+            "total_records": total_records,
         },
     }
 
@@ -564,7 +528,7 @@ async def get_quota_config(
     return {
         "status": "success",
         "data": config,
-        "note": "配额通过环境变量配置，如需修改请编辑后端环境变量后重启",
+        "note": "配额由 L2 system_config 实时配置（环境变量仅作缺省兜底），修改后立即生效",
     }
 
 

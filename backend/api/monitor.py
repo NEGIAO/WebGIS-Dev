@@ -11,13 +11,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sys
 import threading
 from datetime import datetime
 from typing import Literal, Set
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from config import get_bool, get_settings, get_str
@@ -47,6 +48,10 @@ _broadcast_handler: logging.Handler | None = None
 _handler_attached = False
 
 SUBSCRIBER_QUEUE_MAX = 800
+# 精确匹配 app.py 中 _SeqFormatter 的前缀格式，避免误吞普通 "[123456] ..." 输出
+_SEQ_LOG_LINE_RE = re.compile(
+    r"^\[\d{6}\] \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} \[北京时间\]"
+)
 
 
 def _LOG_token() -> str:
@@ -179,7 +184,7 @@ def _ensure_broadcast_handler() -> None:
     for name in common_logger_names:
         try:
             lg = logging.getLogger(name)
-            if not any(isinstance(h, _LogBroadcastHandler) for h in lg.handlers):
+            if not lg.propagate and not any(isinstance(h, _LogBroadcastHandler) for h in lg.handlers):
                 lg.addHandler(handler)
         except Exception:
             logger.debug("附加日志广播 handler 到 %s 失败", name, exc_info=True)
@@ -212,6 +217,9 @@ def _ensure_broadcast_handler() -> None:
                                 if line:
                                     lines.append(line)
                         for line in lines:
+                            # 跳过已由 _SeqFormatter + logging handler 广播的格式化日志行，防止本地模式 2x~3x 重复推送
+                            if _SEQ_LOG_LINE_RE.match(line):
+                                continue
                             _schedule_fanout(line)
                     except Exception:
                         pass
@@ -264,6 +272,7 @@ async def logs_stream_config():
 
 @router.get("/logs/stream")
 async def stream_logs(
+    request: Request,
     type: str = "run",  # 接收前端传来的 type 参数 (run/build)
 ):
     # 此端点代理 Hugging Face Space 运行日志，HF LOG Token 已在服务端配置，
@@ -272,7 +281,14 @@ async def stream_logs(
 
     # 1. 本地开发模式：直接广播本进程日志，不区分 run/build
     if mode == "local":
-        return StreamingResponse(_local_log_generator(), media_type="text/event-stream")
+        return StreamingResponse(
+            _local_log_generator(request),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     # 2. 线上模式：检查 Token
     token = _LOG_token()
@@ -338,12 +354,17 @@ def _convert_utc_to_local(ts_str: str) -> str:
         return ts_str
 
 
-async def _local_log_generator():
+async def _local_log_generator(request: Request):
     q = await _register_subscriber()
     try:
         yield "data: [monitor] source=local (本进程 logging)\n\n"
         while True:
-            line = await q.get()
-            yield f"data: {_sse_escape_data(line)}\n\n"
+            if await request.is_disconnected():
+                break
+            try:
+                line = await asyncio.wait_for(q.get(), timeout=15.0)
+                yield f"data: {_sse_escape_data(line)}\n\n"
+            except asyncio.TimeoutError:
+                yield ": keep-alive\n\n"
     finally:
         await _unregister_subscriber(q)

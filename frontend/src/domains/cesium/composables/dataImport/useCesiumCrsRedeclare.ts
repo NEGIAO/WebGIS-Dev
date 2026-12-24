@@ -17,6 +17,7 @@
 import { getSourceSnapshot, updateSnapshotCrs } from '@common/data-import/crs/sourceSnapshot';
 import { ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
 import { loadGeoJSON } from './loaders/geojsonLoader';
+import { isViewerAlive } from '../../utils/viewerGuard';
 import { flyToEntity } from './loaders/utils';
 
 /** TOC 三维节点 id 前缀（与 cesiumLayerNodeBuilder 的 CESIUM_NODE_PREFIX 同值） */
@@ -95,8 +96,10 @@ export function createCesiumCrsRedeclareFeature({
 
         // 与导入路径同一入口：CGCS2000 分带 / UTM 本地生成，任意 EPSG 走后端兜底
         const resolved = await ensureProjectionAvailable(nextSource);
-        if (!resolved) {
-            message.error?.(`无法获取坐标系定义：${nextSource}`, { closable: true, duration: 0 });
+        if (!resolved || !isViewerAlive(getViewer?.())) {
+            if (!resolved) {
+                message.error?.(`无法获取坐标系定义：${nextSource}`, { closable: true, duration: 0 });
+            }
             return false;
         }
 
@@ -129,17 +132,30 @@ export function createCesiumCrsRedeclareFeature({
             return false;
         }
 
+        const currentViewer = getViewer?.();
+        const latestList = loadedDataSources?.value || [];
+        const latestRecord = latestList.find((item: any) => String(item?.id) === id);
+        if (!rebuilt || !latestRecord || !isViewerAlive(currentViewer)) {
+            if (rebuilt?.entity && isViewerAlive(currentViewer)) {
+                try { currentViewer.dataSources?.remove(rebuilt.entity, true); } catch { /* ignore */ }
+            }
+            if (rebuilt?.id && Array.isArray(loadedDataSources?.value)) {
+                loadedDataSources.value = loadedDataSources.value.filter((item: any) => item?.id !== rebuilt.id);
+            }
+            return false;
+        }
+
         // 新数据源已就位再卸旧的：中途失败时原图层仍然完好
         try {
-            getViewer()?.dataSources?.remove(record.entity, true);
+            currentViewer?.dataSources?.remove(latestRecord.entity, true);
         } catch {
             /* 句柄可能已随场景销毁，忽略 */
         }
 
         // 用原 id / 原名替换，保持 TOC 位置；显隐与透明度由元数据店按 id 差量保留
-        const oldIndex = list.findIndex((item: any) => String(item?.id) === id);
-        const others = list.filter((item: any) => String(item?.id) !== id && item.id !== rebuilt.id);
-        const replaced: Record<string, any> = { ...rebuilt, id, name: record.name, type: record.type };
+        const oldIndex = latestList.findIndex((item: any) => String(item?.id) === id);
+        const others = latestList.filter((item: any) => String(item?.id) !== id && item.id !== rebuilt.id);
+        const replaced: Record<string, any> = { ...rebuilt, id, name: latestRecord.name, type: latestRecord.type };
         const insertAt = oldIndex < 0 ? others.length : Math.min(oldIndex, others.length);
         loadedDataSources.value = [
             ...others.slice(0, insertAt),

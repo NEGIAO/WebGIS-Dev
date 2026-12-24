@@ -64,7 +64,12 @@ export async function buildRouteFlyTimeline({
     setMarkersShow: (show: boolean) => void;
 }) {
     const step = Math.max(1, Number(params.sampleStep) || 20);
-    const cartos = positions.map((p) => Cesium.Cartographic.fromCartesian(p));
+    const cartos = positions
+        .map((p) => Cesium.Cartographic.fromCartesian(p))
+        .filter((c: any) => Boolean(c));
+    if (cartos.length < 2) {
+        return { degrees: [], length: 0, duration: 0, sampleCount: 0 };
+    }
 
     const samples = [];
     for (let i = 0; i < cartos.length - 1; i++) {
@@ -209,7 +214,10 @@ export function exportRouteFlyFile(Cesium: any, positions: any[], exportFormat: 
 
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     const name = `route-fly-${stamp}`;
-    const cartos = positions.map((p) => Cesium.Cartographic.fromCartesian(p));
+    const cartos = positions
+        .map((p) => Cesium.Cartographic.fromCartesian(p))
+        .filter((c: any) => Boolean(c));
+    if (cartos.length < 2) throw new Error('NO_ROUTE');
 
     if (exportFormat === 'geojson') {
         const geojson = {
@@ -240,7 +248,12 @@ export function exportRouteFlyFile(Cesium: any, positions: any[], exportFormat: 
     }
     const zip = new JSZip();
     zip.file(`${name}.kml`, kml);
-    zip.generateAsync({ type: 'blob' }).then((blob) => downloadBlobFile(blob, `${name}.kmz`));
+    return zip
+        .generateAsync({ type: 'blob' })
+        .then((blob) => downloadBlobFile(blob, `${name}.kmz`))
+        .catch((err) => {
+            console.warn('[route-fly] KMZ 导出失败:', err);
+        });
 }
 
 /**
@@ -275,6 +288,12 @@ export async function parseImportedRouteFlyFile(Cesium: any, file: any) {
     return cartographics;
 }
 
+const _scratchFollowCarto = { longitude: 0, latitude: 0, height: 0 };
+let _scratchFollowCenter: any = null;
+let _scratchFollowBackward: any = null;
+let _scratchFollowDest: any = null;
+const _scratchFollowOrientation = { heading: 0, pitch: 0, roll: 0 };
+
 /**
  * 飞行跟随单帧相机解算与定位
  */
@@ -299,55 +318,110 @@ export function applyRouteFlyFollowTick({
     viewPitch: number;
     viewDistance: number;
 }) {
-    if (!viewer || !Cesium || !entity) return;
+    if (!viewer || viewer.isDestroyed?.() || !Cesium || !entity) return;
 
+    const currentTime = viewer.clock.currentTime;
     if (entity?.model && Cesium.defined(entity.model.show)) {
         const show = !isFirstPerson && params.showModel !== false;
-        if (entity.model.show !== show) entity.model.show = show;
+        const currentShow =
+            typeof entity.model.show.getValue === 'function'
+                ? entity.model.show.getValue(currentTime)
+                : entity.model.show;
+        if (currentShow !== show) entity.model.show = show;
     }
 
-    let center = entity.position.getValue(viewer.clock.currentTime);
+    let center = entity.position.getValue(currentTime);
     if (!center) return;
 
     const current = Number(params.flyHeight) || 0;
     if (baselineFlyHeight != null && current !== baselineFlyHeight) {
-        const carto = Cesium.Cartographic.fromCartesian(center);
-        carto.height += current - baselineFlyHeight;
-        center = Cesium.Cartesian3.fromRadians(
-            carto.longitude,
-            carto.latitude,
-            carto.height,
-            viewer.scene.globe.ellipsoid,
+        const carto = Cesium.Cartographic.fromCartesian(center, viewer.scene.globe.ellipsoid, _scratchFollowCarto);
+        if (carto) {
+            carto.height += current - baselineFlyHeight;
+            _scratchFollowCenter = Cesium.Cartesian3.fromRadians(
+                carto.longitude,
+                carto.latitude,
+                carto.height,
+                viewer.scene.globe.ellipsoid,
+                _scratchFollowCenter || new Cesium.Cartesian3(),
+            );
+            center = _scratchFollowCenter;
+        }
+    }
+
+    _scratchFollowOrientation.heading = Cesium.Math.toRadians(viewHeading);
+    _scratchFollowOrientation.pitch = Cesium.Math.toRadians(viewPitch);
+    _scratchFollowOrientation.roll = 0;
+
+    const dist = Math.max(0, Number(viewDistance) || 0);
+    if (dist > 0.01) {
+        const camera = viewer.camera;
+        // 先设置朝向再取 directionNegated？避免双 setView，按 ENU 计算相机后退向量
+        const prevHeading = camera.heading;
+        const prevPitch = camera.pitch;
+        const prevRoll = camera.roll;
+        if (
+            Math.abs(prevHeading - _scratchFollowOrientation.heading) > 1e-6 ||
+            Math.abs(prevPitch - _scratchFollowOrientation.pitch) > 1e-6 ||
+            Math.abs(prevRoll) > 1e-6
+        ) {
+            // 按目标 heading/pitch 在本地 ENU 计算视线方向（避免调用两次 setView）
+            const ch = Math.cos(_scratchFollowOrientation.heading);
+            const sh = Math.sin(_scratchFollowOrientation.heading);
+            const cp = Math.cos(_scratchFollowOrientation.pitch);
+            const sp = Math.sin(_scratchFollowOrientation.pitch);
+            const localBackward = _scratchFollowBackward || (_scratchFollowBackward = new Cesium.Cartesian3());
+            localBackward.x = -sh * cp;
+            localBackward.y = -ch * cp;
+            localBackward.z = -sp;
+            const enuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(
+                center,
+                viewer.scene.globe.ellipsoid,
+            );
+            const worldOffset = Cesium.Matrix4.multiplyByPointAsVector(
+                enuToFixed,
+                localBackward,
+                localBackward,
+            );
+            Cesium.Cartesian3.normalize(worldOffset, worldOffset);
+            Cesium.Cartesian3.multiplyByScalar(worldOffset, dist, worldOffset);
+            _scratchFollowDest = Cesium.Cartesian3.add(
+                center,
+                worldOffset,
+                _scratchFollowDest || new Cesium.Cartesian3(),
+            );
+            camera.setView({
+                destination: _scratchFollowDest,
+                orientation: _scratchFollowOrientation,
+            });
+            return;
+        }
+        const backward =
+            camera.directionNegated ??
+            Cesium.Cartesian3.negate(
+                camera.direction,
+                _scratchFollowBackward || (_scratchFollowBackward = new Cesium.Cartesian3()),
+            );
+        _scratchFollowDest = Cesium.Cartesian3.add(
+            center,
+            Cesium.Cartesian3.multiplyByScalar(
+                backward,
+                dist,
+                _scratchFollowBackward || (_scratchFollowBackward = new Cesium.Cartesian3()),
+            ),
+            _scratchFollowDest || new Cesium.Cartesian3(),
         );
+        camera.setView({
+            destination: _scratchFollowDest,
+            orientation: _scratchFollowOrientation,
+        });
+        return;
     }
 
     viewer.camera.setView({
         destination: center,
-        orientation: {
-            heading: Cesium.Math.toRadians(viewHeading),
-            pitch: Cesium.Math.toRadians(viewPitch),
-            roll: 0,
-        },
+        orientation: _scratchFollowOrientation,
     });
-
-    const dist = Math.max(0, Number(viewDistance) || 0);
-    if (dist > 0.01) {
-        const backward =
-            viewer.camera.directionNegated ??
-            Cesium.Cartesian3.negate(viewer.camera.direction, new Cesium.Cartesian3());
-        viewer.camera.setView({
-            destination: Cesium.Cartesian3.add(
-                center,
-                Cesium.Cartesian3.multiplyByScalar(backward, dist, new Cesium.Cartesian3()),
-                new Cesium.Cartesian3(),
-            ),
-            orientation: {
-                heading: Cesium.Math.toRadians(viewHeading),
-                pitch: Cesium.Math.toRadians(viewPitch),
-                roll: 0,
-            },
-        });
-    }
 }
 
 /**

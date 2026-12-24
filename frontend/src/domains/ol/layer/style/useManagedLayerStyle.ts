@@ -229,6 +229,10 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
         if (document.label.enabled === false && !mayHaveVisibleLabels(document)) return () => undefined;
         const cache = new Map<string, Style>();
         const nativeCache = new WeakMap<object, { revision: number; text: string; style: Style }>();
+        const featureLabelCache = new WeakMap<
+            object,
+            { revision: number; resolution: number; viewRev: number; sourceRev: number; name: string; style: Style | undefined }
+        >();
         const metadataLabelAttributes = typeof item.metadata?.labelField === 'string' && item.metadata.labelField
             ? true : null;
         const layerMaxLabels = resolvePresentation(document).label.maxLabels;
@@ -238,39 +242,57 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
         return (feature: any, resolution = 0) => {
             if (item.visible === false) return undefined;
             const featureId = getFeatureIdFromFeature(feature);
+            const revision = (feature.getRevision?.() ?? 0) + (item._portrayalFeatureRevisions?.get(feature) ?? 0);
+            const viewRev = item._portrayalMap?.getView?.()?.getRevision?.() ?? 0;
+            const sourceRev = (item._labelAnchorSource || item.layer?.getSource?.())?.getRevision?.() ?? 0;
+            const layerName = String(item.name || '');
+            const cachedFeatureStyle = featureLabelCache.get(feature);
+            if (
+                cachedFeatureStyle &&
+                cachedFeatureStyle.revision === revision &&
+                cachedFeatureStyle.resolution === resolution &&
+                cachedFeatureStyle.viewRev === viewRev &&
+                cachedFeatureStyle.sourceRev === sourceRev &&
+                cachedFeatureStyle.name === layerName
+            ) {
+                return cachedFeatureStyle.style;
+            }
+            const remember = (style: Style | undefined) => {
+                featureLabelCache.set(feature, { revision, resolution, viewRev, sourceRev, name: layerName, style });
+                return style;
+            };
             // 先用图层级预算粗筛，避免大量视口外/超预算要素逐条走完整 resolvePresentation。
             if (!hasLabelOverrides) {
                 const coarse = visibleCandidateIds(item, layerMaxLabels);
-                if (coarse && !coarse.has(featureId)) return undefined;
+                if (coarse && !coarse.has(featureId)) return remember(undefined);
             }
             const { resolved, styles } = resolveFeature(feature, item, document);
             const label = resolved.label;
-            if (!label.enabled || resolution < label.minResolution || resolution > label.maxResolution) return undefined;
+            if (!label.enabled || resolution < label.minResolution || resolution > label.maxResolution) return remember(undefined);
             if (hasLabelOverrides || label.maxLabels !== layerMaxLabels) {
                 const candidates = visibleCandidateIds(item, label.maxLabels);
-                if (candidates && !candidates.has(featureId)) return undefined;
+                if (candidates && !candidates.has(featureId)) return remember(undefined);
             }
             const effective = !label.field && item.metadata?.labelField ? { ...label, field: item.metadata.labelField } : label;
             const hasLabelAttributes = metadataLabelAttributes ?? layerHasLabelAttributes(item);
             const text = getLabelText(effective, feature.getProperties?.() || {}, String(item.name || ''), {
                 hasLabelAttributes,
             });
-            if (!text) return undefined;
+            if (!text) return remember(undefined);
             if (styles && feature.get?.('_kmlSource') && document.sourcePolicy === 'preserve') {
-                const revision = (feature.getRevision?.() ?? 0) + (item._portrayalFeatureRevisions?.get(feature) ?? 0);
                 const native = nativeCache.get(feature);
-                if (native && native.revision === revision && native.text === text) return native.style;
+                if (native && native.revision === revision && native.text === text) return remember(native.style);
                 const featureLabel = document.featureOverrides[getFeatureIdFromFeature(feature)]?.label;
                 const style = nativeKmlLabel(styles, effective, text, { ...document.label, ...featureLabel });
                 nativeCache.set(feature, { revision, text, style });
-                return style;
+                return remember(style);
             }
             const key = JSON.stringify([text, effective]);
-            if (cache.has(key)) return cache.get(key);
+            if (cache.has(key)) return remember(cache.get(key));
             const style = compileOlLabelAuto(effective, text);
             if (cache.size >= 2048) cache.delete(cache.keys().next().value!);
             cache.set(key, style);
-            return style;
+            return remember(style);
         };
     };
 
@@ -325,13 +347,20 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
         const source = item.layer?.getSource?.();
         if (!source || item._disposePresentationSource) return;
         item._portrayalFeatureRevisions = new WeakMap();
+        let updatingWebGL = false;
         const keys = ['changefeature', 'addfeature'].map((type) => source.on(type, (event: any) => {
-            if (!event.feature) return;
+            if (!event.feature || updatingWebGL) return;
             const versions = item._portrayalFeatureRevisions;
             versions.set(event.feature, (versions.get(event.feature) ?? 0) + 1);
             if (item.layer.get?.('_useWebGL')) {
                 const resolver = webglResolverFor(item, readDocument(item));
-                event.feature.setProperties(resolver(event.feature), true);
+                updatingWebGL = true;
+                try {
+                    event.feature.setProperties(resolver(event.feature), true);
+                    event.feature.changed?.();
+                } finally {
+                    updatingWebGL = false;
+                }
             }
         }));
         item._disposePresentationSource = () => { keys.forEach((key) => unByKey(key)); item._disposePresentationSource = undefined; item._portrayalFeatureRevisions = undefined; item._webglResolver = undefined; item._webglResolverDocument = undefined; };

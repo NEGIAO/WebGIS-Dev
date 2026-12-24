@@ -167,16 +167,22 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         }
     }
 
+    let cachedStationStyle: { forged: any; routeLabel: any; routeTpl: any } | null = null;
+
     function makeStationMarker(position: any, stationName: unknown): any[] {
         const C = getC();
         const name = String(stationName || '').trim();
-        const routeTpl = getCartographicSymbolTemplate('hydro_blue');
-        const labelTpl = getCartographicLabelTemplate(routeTpl.recommendedLabelId);
-        const safeOffset = computeSafePointLabelOffset(routeTpl.point, labelTpl);
-        const forged = forgePointSymbol({ ...routeTpl.point, archetype: 'dot', sizePx: 18 });
-        const routeLabel = resolvePresentation(createStyleDocument({
-            label: { ...labelTpl.label, enabled: true, offsetY: safeOffset.offsetY, depthTest: false },
-        }, 'route')).label;
+        if (!cachedStationStyle) {
+            const routeTpl = getCartographicSymbolTemplate('hydro_blue');
+            const labelTpl = getCartographicLabelTemplate(routeTpl.recommendedLabelId);
+            const safeOffset = computeSafePointLabelOffset(routeTpl.point, labelTpl);
+            const forged = forgePointSymbol({ ...routeTpl.point, archetype: 'dot', sizePx: 18 });
+            const routeLabel = resolvePresentation(createStyleDocument({
+                label: { ...labelTpl.label, enabled: true, offsetY: safeOffset.offsetY, depthTest: false },
+            }, 'route')).label;
+            cachedStationStyle = { forged, routeLabel, routeTpl };
+        }
+        const { forged, routeLabel, routeTpl } = cachedStationStyle;
         return [
             addEntity({
                 position,
@@ -329,11 +335,17 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
             handle.positions.push(...cartesians);
         });
 
-        markers.forEach(({ lngLat, name }) => {
-            const position = getC().Cartesian3.fromDegrees(lngLat[0], lngLat[1]);
-            handle.entities.push(...makeStationMarker(position, name));
-            handle.positions.push(position);
-        });
+        const viewer = safeViewer();
+        viewer?.entities?.suspendEvents?.();
+        try {
+            markers.forEach(({ lngLat, name }) => {
+                const position = getC().Cartesian3.fromDegrees(lngLat[0], lngLat[1]);
+                handle.entities.push(...makeStationMarker(position, name));
+                handle.positions.push(position);
+            });
+        } finally {
+            viewer?.entities?.resumeEvents?.();
+        }
 
         routeHandles.set('bus', handle);
         registerRecord(id, `公交方案_${seed}`);

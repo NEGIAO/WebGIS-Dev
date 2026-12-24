@@ -67,6 +67,7 @@ export class LineAngleHandler {
 		this.showIndicatorForDrag();
 		window.addEventListener('pointermove', this.onSliderPointerMove);
 		window.addEventListener('pointercancel', this.onSliderPointerCancel);
+		window.addEventListener('pointerup', this.onSliderPointerUp);
 	};
 
 	/**
@@ -112,6 +113,7 @@ export class LineAngleHandler {
 		this.hasSliderMoved = false;
 		window.removeEventListener('pointermove', this.onSliderPointerMove);
 		window.removeEventListener('pointercancel', this.onSliderPointerCancel);
+		window.removeEventListener('pointerup', this.onSliderPointerUp);
 	}
 
 	/**
@@ -162,6 +164,19 @@ export class LineAngleHandler {
 		}
 		this.teardownSliderInteraction();
 		this.hideIndicator();
+	};
+
+	private onSliderPointerUp = () => {
+		if (!this.isSliderInteracting) {
+			return;
+		}
+		const hasDragged = this.hasSliderMoved;
+		this.teardownSliderInteraction();
+		if (hasDragged) {
+			this.hideIndicator();
+		} else {
+			this.showIndicatorTemporarily();
+		}
 	};
 
 	/**

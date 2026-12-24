@@ -15,6 +15,7 @@
  */
 
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../crs/coordTransform';
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
 
 /** 接口当前版本号（过期时重查 https://confinfo.map.qq.com/confinfo） */
 export const TX_TILE_VERSION = 2268;
@@ -301,12 +302,5 @@ export async function fetchTxBuildings(input: any, options: any = {}) {
  */
 export function downloadGeoJSON(featureCollection: any, filename = 'buildings.geojson') {
     const blob = new Blob([JSON.stringify(featureCollection, null, 1)], { type: 'application/geo+json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    triggerBrowserDownload(blob, filename);
 }

@@ -358,6 +358,7 @@ export function applyTilesetTerrainConform({
     let fixedToEnu: any;
     try {
         const carto = Cesium.Cartographic.fromCartesian(tileset.boundingSphere.center);
+        if (!carto) return null;
         const origin = Cesium.Cartesian3.fromRadians(carto.longitude, carto.latitude, 0.0);
         const enuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(origin);
         fixedToEnu = Cesium.Matrix4.inverse(enuToFixed, new Cesium.Matrix4());

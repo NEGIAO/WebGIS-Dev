@@ -16,6 +16,7 @@ import {
     normalizeStyleFontNames,
     splitHillshadeStyle,
 } from './vectorTileStyleAdapter';
+import { abortTileSourceRequests } from '@ol/tile-source/index';
 
 // Basemap layer factory helpers for raster vs vector tile sources.
 const VECTOR_TILE_LAYER_KIND = 'vector-tile';
@@ -177,9 +178,53 @@ export function isStyleGroupLayer(layer: any) {
     return layer?.get?.('basemapLayerKind') === STYLE_GROUP_LAYER_KIND;
 }
 
-/** 标记图层组已退出使用，阻止异步 apply 回调继续填充已卸载的组 */
+/** 标记图层组已退出使用，中止样式拉取并递归释放全部子图层资源 */
 export function disposeStyleGroupLayer(layer: any) {
-    if (isStyleGroupLayer(layer)) layer.set('styleGroupActive', false);
+    const isGroup = isStyleGroupLayer(layer) || typeof layer?.getLayers === 'function';
+    if (!isGroup) return;
+    if (isStyleGroupLayer(layer)) {
+        layer.set('styleGroupActive', false);
+    }
+    const controller = layer.get?.('styleGroupAbortController');
+    if (controller && typeof controller.abort === 'function') {
+        try {
+            controller.abort();
+        } catch {
+            /* ignore */
+        }
+        layer.set?.('styleGroupAbortController', null);
+    }
+    const collection = layer.getLayers?.();
+    const children = collection?.getArray?.()?.slice?.() || [];
+    children.forEach((child: any) => {
+        if (!child) return;
+        if (isStyleGroupLayer(child) || typeof child.getLayers === 'function') {
+            disposeStyleGroupLayer(child);
+        }
+        disposeVectorTileQuerySource(child);
+        const childSource = child.getSource?.();
+        if (childSource) {
+            try {
+                abortTileSourceRequests(childSource);
+            } catch {
+                /* ignore */
+            }
+            if (typeof childSource.clear === 'function') {
+                try {
+                    childSource.clear();
+                } catch {
+                    /* ignore */
+                }
+            }
+        }
+        if (typeof child.setSource === 'function') {
+            child.setSource(null);
+        }
+        if (typeof child.dispose === 'function') {
+            child.dispose();
+        }
+    });
+    collection?.clear?.();
 }
 
 /**
@@ -199,22 +244,21 @@ function createStyleGroupBasemapLayer(source: any, options: any = {}) {
         definitionId,
     } = options;
 
+    const abortController = new AbortController();
     const group = new LayerGroup({ layers: [], visible, zIndex, opacity });
     group.set('basemapLayerKind', STYLE_GROUP_LAYER_KIND);
     group.set('definitionId', definitionId);
     group.set('styleUrl', styleUrl);
     group.set('styleSource', styleSource);
     group.set('styleGroupActive', true);
+    group.set('styleGroupAbortController', abortController);
 
     const fallbackToSingleSource = (reason: any) => {
-        if (!group.get('styleGroupActive')) return;
+        if (!group.get('styleGroupActive') || abortController.signal.aborted) return;
         const layers = group.getLayers();
         if (layers.getLength() > 0) {
             // apply() 按 source 分批 finalize；后续源失败不应抹掉已合成的 hillshade / landcover
             console.warn('[basemapLayerFactory] 多源样式部分合成成功，保留已生成图层:', reason);
-            group.setVisible(visible);
-            group.setZIndex(zIndex);
-            group.setOpacity(opacity);
             return;
         }
         console.warn('[basemapLayerFactory] 多源样式合成失败，降级为单源矢量图层:', reason);
@@ -226,17 +270,19 @@ function createStyleGroupBasemapLayer(source: any, options: any = {}) {
                 opacity: 1,
                 styleUrl,
                 styleGroup: false,
+                definitionId,
             }),
         );
     };
 
     try {
-        fetch(styleUrl, { credentials: 'omit' })
+        fetch(styleUrl, { credentials: 'omit', signal: abortController.signal })
             .then((resp) => {
                 if (!resp.ok) throw new Error(`style http ${resp.status}`);
                 return resp.json();
             })
             .then(async (styleJson) => {
+                if (!group.get('styleGroupActive') || abortController.signal.aborted) return;
                 // hillshade 单独合成：其他 source finalize 失败时不再连带丢失地形阴影
                 // 字体名规范化：连字符族名（如 Americana-Italic）会被 mapbox-to-css-font
                 // 误判为 font-style，拼出非法 shorthand 令 document.fonts.load() 抛 SyntaxError
@@ -247,7 +293,7 @@ function createStyleGroupBasemapLayer(source: any, options: any = {}) {
                     : null;
                 const tasks: Promise<any>[] = [];
                 const { apply: applyMapboxStyle } = await import('ol-mapbox-style');
-                if (!group.get('styleGroupActive')) return;
+                if (!group.get('styleGroupActive') || abortController.signal.aborted) return;
                 // data:text/css 空样式：阻止 ol-mapbox-style 注入 @fontsource CDN（字体栈 URL 无效）
                 const applyOptions = { styleUrl, webfonts: 'data:text/css,' };
                 if (normalizedHillshadeStyle) {
@@ -256,7 +302,7 @@ function createStyleGroupBasemapLayer(source: any, options: any = {}) {
                 tasks.push(applyMapboxStyle(group, baseStyle, applyOptions));
 
                 const results = await Promise.allSettled(tasks);
-                if (!group.get('styleGroupActive')) return;
+                if (!group.get('styleGroupActive') || abortController.signal.aborted) return;
 
                 // apply 是追加式；按官方样式层级把 hillshade 插回原索引
                 if (hillshadeStyle && hillshadeIndex >= 0) {
@@ -271,11 +317,6 @@ function createStyleGroupBasemapLayer(source: any, options: any = {}) {
                     }
                 }
 
-                // apply 可能重建内部集合；重新断言组级显示属性
-                group.setVisible(visible);
-                group.setZIndex(zIndex);
-                group.setOpacity(opacity);
-
                 const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
                 if (rejected.length) {
                     console.warn(
@@ -287,7 +328,12 @@ function createStyleGroupBasemapLayer(source: any, options: any = {}) {
                     fallbackToSingleSource(rejected[0]?.reason);
                 }
             })
-            .catch(fallbackToSingleSource);
+            .catch(fallbackToSingleSource)
+            .finally(() => {
+                if (group.get('styleGroupAbortController') === abortController) {
+                    group.set('styleGroupAbortController', null);
+                }
+            });
     } catch (error) {
         fallbackToSingleSource(error);
     }

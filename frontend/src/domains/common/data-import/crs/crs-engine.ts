@@ -459,14 +459,13 @@ export type ReprojectStats = { droppedFeatures: number; invalidPoints: number };
 
 function transformCoordinates(
     coords: any,
-    sourceCrs: string,
-    targetCrs: string,
+    forward: (coord: [number, number]) => [number, number],
     stats: ReprojectStats,
     rangeCheck: boolean,
 ): any {
     if (!Array.isArray(coords)) return coords;
     if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
-        const [x, y] = proj4(sourceCrs, targetCrs, [coords[0], coords[1]]);
+        const [x, y] = forward([coords[0], coords[1]]);
         const extra = coords.slice(2);
         if (!Number.isFinite(x) || !Number.isFinite(y)) {
             stats.invalidPoints += 1;
@@ -479,9 +478,28 @@ function transformCoordinates(
         return [x, y, ...extra];
     }
     const mapped = coords.map((child) =>
-        transformCoordinates(child, sourceCrs, targetCrs, stats, rangeCheck),
+        transformCoordinates(child, forward, stats, rangeCheck),
     );
     return mapped.some((item) => item === null) ? null : mapped;
+}
+
+function cloneGeometryWithTransform(
+    geometry: any,
+    forward: (coord: [number, number]) => [number, number],
+    stats: ReprojectStats,
+    rangeCheck: boolean,
+): any {
+    if (!geometry || typeof geometry !== 'object') return geometry;
+    if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
+        const nextGeoms = geometry.geometries
+            .map((sub: any) => cloneGeometryWithTransform(sub, forward, stats, rangeCheck))
+            .filter(Boolean);
+        return { ...geometry, geometries: nextGeoms };
+    }
+    if (!Array.isArray(geometry.coordinates)) return { ...geometry };
+    const nextCoords = transformCoordinates(geometry.coordinates, forward, stats, rangeCheck);
+    if (nextCoords === null) return null;
+    return { ...geometry, coordinates: nextCoords };
 }
 
 export function reprojectGeoJSON<T>(
@@ -498,44 +516,36 @@ export function reprojectGeoJSON<T>(
         throw createUnsupportedProjectedCrsError(`无法解析源坐标系 ${normalizedSource}`);
     }
 
-    const clone = JSON.parse(JSON.stringify(geojson));
+    const converter = proj4(normalizedSource, targetCrs);
+    const forward = (coord: [number, number]): [number, number] => converter.forward(coord);
     const stats: ReprojectStats = { droppedFeatures: 0, invalidPoints: 0 };
     const rangeCheck = targetCrs === 'EPSG:4326';
 
     const applyToFeature = (feature: any): any => {
-        if (!feature?.geometry?.coordinates) return feature;
-        const next = transformCoordinates(
-            feature.geometry.coordinates,
-            normalizedSource,
-            targetCrs,
-            stats,
-            rangeCheck,
-        );
-        if (next === null) {
+        if (!feature || typeof feature !== 'object') return feature;
+        if (!feature.geometry) return { ...feature };
+        const nextGeom = cloneGeometryWithTransform(feature.geometry, forward, stats, rangeCheck);
+        if (nextGeom === null) {
             stats.droppedFeatures += 1;
             return null;
         }
-        feature.geometry.coordinates = next;
-        return feature;
+        return { ...feature, geometry: nextGeom };
     };
 
-    if (clone?.type === 'FeatureCollection' && Array.isArray(clone.features)) {
-        clone.features = clone.features.map(applyToFeature).filter(Boolean);
-    } else if (clone?.type === 'Feature') {
-        applyToFeature(clone);
-    } else if (clone?.coordinates) {
-        const next = transformCoordinates(
-            clone.coordinates,
-            normalizedSource,
-            targetCrs,
-            stats,
-            rangeCheck,
-        );
-        if (next) clone.coordinates = next;
+    const raw = geojson as any;
+    let out: any;
+    if (raw?.type === 'FeatureCollection' && Array.isArray(raw.features)) {
+        out = { ...raw, features: raw.features.map(applyToFeature).filter(Boolean) };
+    } else if (raw?.type === 'Feature') {
+        out = applyToFeature(raw) ?? { ...raw, geometry: null };
+    } else if (raw?.type === 'GeometryCollection' || raw?.coordinates) {
+        out = cloneGeometryWithTransform(raw, forward, stats, rangeCheck) ?? raw;
+    } else {
+        out = raw;
     }
 
     if (stats.droppedFeatures > 0 || stats.invalidPoints > 0) {
         options.onInvalid?.(stats);
     }
-    return clone;
+    return out as T;
 }

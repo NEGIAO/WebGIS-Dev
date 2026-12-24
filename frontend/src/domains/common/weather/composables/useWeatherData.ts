@@ -642,6 +642,8 @@ export function useWeatherData(chartCallbacks: any = {}) {
     /*  生命周期                                                       */
     /* ------------------------------------------------------------ */
 
+    let isUnmounted = false;
+
     onMounted(async () => {
         await hydrateRuntimeMapTokens();
 
@@ -658,7 +660,7 @@ export function useWeatherData(chartCallbacks: any = {}) {
             source: 'component-mounted',
         });
 
-        if (typeof window !== 'undefined') {
+        if (!isUnmounted && typeof window !== 'undefined') {
             window.addEventListener(
                 USER_LOCATION_CONTEXT_CHANGE_EVENT,
                 handleLocationContextChange,
@@ -667,6 +669,7 @@ export function useWeatherData(chartCallbacks: any = {}) {
     });
 
     onBeforeUnmount(() => {
+        isUnmounted = true;
         if (typeof window !== 'undefined') {
             window.removeEventListener(
                 USER_LOCATION_CONTEXT_CHANGE_EVENT,

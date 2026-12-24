@@ -34,7 +34,9 @@ export function usePlaceSearch(options: UsePlaceSearchOptions) {
 	const highlightIdx = ref(-1);
 
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let blurTimer: ReturnType<typeof setTimeout> | null = null;
 	let abortController: AbortController | null = null;
+	let searchSeq = 0;
 
 	/** 发起一次检索；空关键词直接收起下拉 */
 	async function runSearch() {
@@ -42,11 +44,13 @@ export function usePlaceSearch(options: UsePlaceSearchOptions) {
 		if (!kw) {
 			results.value = [];
 			showDropdown.value = false;
+			searching.value = false;
 			return;
 		}
 		// 中断前一个请求，避免乱序覆盖
 		if (abortController) abortController.abort();
 		abortController = new AbortController();
+		const seq = ++searchSeq;
 
 		searching.value = true;
 		try {
@@ -58,13 +62,16 @@ export function usePlaceSearch(options: UsePlaceSearchOptions) {
 				tiandituTk: getToken(),
 				signal: abortController.signal,
 			});
+			if (seq !== searchSeq) return;
 			results.value = result.items || [];
 			showDropdown.value = true;
 		} catch (e: any) {
-			if (e?.name === 'AbortError') return;
+			if (e?.name === 'AbortError' || seq !== searchSeq) return;
 			results.value = [];
 		} finally {
-			searching.value = false;
+			if (seq === searchSeq) {
+				searching.value = false;
+			}
 		}
 	}
 
@@ -78,7 +85,9 @@ export function usePlaceSearch(options: UsePlaceSearchOptions) {
 
 	/** 失焦：延迟收起下拉，让 mousedown 有机会先触发选中 */
 	function onBlur() {
-		setTimeout(() => {
+		if (blurTimer) clearTimeout(blurTimer);
+		blurTimer = setTimeout(() => {
+			blurTimer = null;
 			if (highlightIdx.value < 0) showDropdown.value = false;
 		}, 200);
 	}
@@ -114,10 +123,14 @@ export function usePlaceSearch(options: UsePlaceSearchOptions) {
 
 	/** 组件卸载时清理定时器与在途请求 */
 	function dispose() {
+		searchSeq += 1;
 		if (debounceTimer) clearTimeout(debounceTimer);
 		debounceTimer = null;
+		if (blurTimer) clearTimeout(blurTimer);
+		blurTimer = null;
 		if (abortController) abortController.abort();
 		abortController = null;
+		searching.value = false;
 	}
 
 	return { keyword, results, searching, showDropdown, highlightIdx, runSearch, onInput, onBlur, select, onKeyDown, onKeyUp, onKeyEnter, dispose };

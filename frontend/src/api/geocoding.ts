@@ -307,6 +307,8 @@ export async function locationToAddress(lng: number | string, lat: number | stri
                 radius: 1000,
                 batch: false,
             },
+            signal: options?.signal,
+            silent,
         });
 
         const data: any = response || {};

@@ -22,8 +22,18 @@ import {
 export { revokeAllBlobUrls } from './archiveProcessor';
 export { buildShpPacketsFromBrowserFiles } from './shpPacketBuilder';
 
-function normalizeType(type: any, name = '') {
+function normalizeType(type: any, name = '', content?: any) {
     const normalizedType = String(type || '').toLowerCase();
+    // 预解析的 GeoJSON 对象（如 useGisLoader 先将 .csv/.txt/.wkt 解析后传入）不可按后缀重判
+    if (
+        normalizedType === 'geojson' &&
+        typeof content === 'object' &&
+        content !== null &&
+        !(content instanceof ArrayBuffer) &&
+        !ArrayBuffer.isView(content)
+    ) {
+        return 'geojson';
+    }
     const filename = String(name || '')
         .trim()
         .toLowerCase();
@@ -58,7 +68,7 @@ export async function dispatchGisData(input: GisDispatchInput = {}, options: Dec
     const blobUrls: any[] = [];
     const errors: any[] = [];
 
-    const normalizedType = normalizeType(type, name);
+    const normalizedType = normalizeType(type, name, content);
     const topMagic = content instanceof ArrayBuffer ? detectMagicType(content) : 'unknown';
     const shouldDecompress =
         normalizedType === 'zip' || normalizedType === 'kmz' || topMagic === 'zip';
@@ -68,12 +78,19 @@ export async function dispatchGisData(input: GisDispatchInput = {}, options: Dec
             throw new Error('压缩包解析失败：请上传 ArrayBuffer 类型数据');
         }
 
-        const archive = await decompressBuffer(content, options);
+        const archiveBudget = options._archiveBudget ?? { totalBytes: 0 };
+        const archiveDepth = options._archiveDepth ?? 0;
+        const archiveOptions: DecompressOptions = {
+            ...options,
+            _archiveDepth: archiveDepth,
+            _archiveBudget: archiveBudget,
+        };
+        const archive = await decompressBuffer(content, archiveOptions);
         const batchResult = await buildArchivePackets({
             archive,
             sourceType: normalizedType,
             sourceName: name,
-            options,
+            options: archiveOptions,
         });
 
         warnings.push(...batchResult.warnings);

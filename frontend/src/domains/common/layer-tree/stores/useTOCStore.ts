@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, markRaw, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { notifyLayerRemoved } from './layerRemovalHandler';
 import { districtLevelOf, fetchDistrictTree } from '@common/district/fiveLevelDistrictClient';
@@ -161,16 +161,16 @@ export const useTOCStore = defineStore('tocStore', () => {
             longitude,
             latitude,
             features: Array.isArray(meta.features)
-                ? meta.features
+                ? markRaw(meta.features)
                 : Array.isArray(previous?.features)
-                  ? previous.features
-                  : [],
+                  ? markRaw(previous.features)
+                  : markRaw([]),
             updatedAt: normalizeText(meta.updatedAt, new Date().toISOString()),
             persistedAt: normalizeText(meta.persistedAt, previous?.persistedAt || new Date().toISOString()),
-            metadata: {
+            metadata: markRaw({
                 ...(previous?.metadata || {}),
                 ...(meta.metadata && typeof meta.metadata === 'object' ? meta.metadata : {}),
-            },
+            }),
             /**
              * 标注可见性必须显式透传（V3.7.21 修复）
              *
@@ -227,8 +227,12 @@ export const useTOCStore = defineStore('tocStore', () => {
     }
 
     function clearLayerMeta(): void {
+        const ids = Object.keys(layerMetadataMap.value);
         layerMetadataMap.value = {};
         selectedDistrictNodes.value = {};
+        for (const id of ids) {
+            notifyLayerRemoved(id);
+        }
     }
 
     function getLayerMeta(layerId: string): TOCLayerMetadata | null {
@@ -246,6 +250,25 @@ export const useTOCStore = defineStore('tocStore', () => {
     const districtTreeTotalNodeCount = computed(() => countTreeNodes(districtTree.value));
     /** 年份选择：五级树懒加载直接使用；矢量加载由 DistrictManager / Cesium 读取同一状态 */
     const districtYear = ref(DEFAULT_DISTRICT_YEAR);
+    let districtLoadSeq = 0;
+
+    function resetDynamicChildrenLoaded(nodes: DistrictTreeNode[]): void {
+        for (const node of nodes) {
+            const hasStatic = Array.isArray(node.children) && node.children.length > 0;
+            if (node.level === 'county' || node.level === 'town') {
+                node.children = [];
+                node.childrenLoaded = false;
+                node.childrenError = false;
+            } else if (hasStatic) {
+                resetDynamicChildrenLoaded(node.children!);
+            }
+        }
+    }
+
+    watch(districtYear, () => {
+        districtLoadSeq += 1;
+        resetDynamicChildrenLoaded(districtTree.value);
+    });
 
     /** 五级顺序与单复数映射统一来自数据契约，禁止在本文件另写一份 */
     const LEVEL_SEQUENCE = DISTRICT_TREE_LEVELS;
@@ -330,17 +353,20 @@ export const useTOCStore = defineStore('tocStore', () => {
         const city = nameOf('city');
         const county = nameOf('county');
         const town = nameOf('town');
+        const requestedYear = districtYear.value;
+        const seq = ++districtLoadSeq;
         target.childrenLoading = true;
         target.childrenError = false;
         try {
             const items = await fetchDistrictTree({
                 level: nextLevel,
-                year: districtYear.value,
+                year: requestedYear,
                 province,
                 city,
                 county,
                 town,
             });
+            if (seq !== districtLoadSeq || requestedYear !== districtYear.value) return;
             const context = { province, city, county, town };
             target.children = items.map((item) => ({
                 label: item.name,
@@ -494,13 +520,13 @@ export const useTOCStore = defineStore('tocStore', () => {
             extent: [],
             longitude: undefined,
             latitude: undefined,
-            features: [],
+            features: markRaw([]),
             updatedAt: new Date().toISOString(),
-            metadata: {
+            metadata: markRaw({
                 nodeType: 'layer',
                 category: 'administrative-division',
                 parentNodeLabel: node.label,
-            },
+            }),
         }),
     };
 });

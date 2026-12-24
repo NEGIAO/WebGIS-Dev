@@ -613,12 +613,16 @@ var CustomPrimitive = class {
   setGeometry(context, geometry) {
     this.geometry = geometry;
     if (defined(this.commandToExecute)) {
+      const prevVa = this.commandToExecute.vertexArray;
       this.commandToExecute.vertexArray = VertexArray.fromGeometry({
         context,
         geometry: this.geometry,
         attributeLocations: this.attributeLocations,
         bufferUsage: BufferUsage.STATIC_DRAW
       });
+      if (prevVa && !prevVa.isDestroyed?.()) {
+        prevVa.destroy();
+      }
     }
   }
   update(frameState) {
@@ -650,6 +654,10 @@ var CustomPrimitive = class {
   }
   destroy() {
     if (defined(this.commandToExecute)) {
+      if (this.commandToExecute.vertexArray && !this.commandToExecute.vertexArray.isDestroyed?.()) {
+        this.commandToExecute.vertexArray.destroy();
+      }
+      this.commandToExecute.vertexArray = void 0;
       this.commandToExecute.shaderProgram?.destroy();
       this.commandToExecute.shaderProgram = void 0;
     }
@@ -839,8 +847,8 @@ var WindParticlesComputing = class {
           particlesSpeed: () => this.particlesTextures.particlesSpeed,
           lonRange: () => this.viewerParameters.lonRange,
           latRange: () => this.viewerParameters.latRange,
-          dataLonRange: () => new Cartesian2(this.windData.bounds.west, this.windData.bounds.east),
-          dataLatRange: () => new Cartesian2(this.windData.bounds.south, this.windData.bounds.north),
+          dataLonRange: () => Cartesian2.fromElements(this.windData.bounds.west, this.windData.bounds.east, this._scratchDataLonRange ??= new Cartesian2()),
+          dataLatRange: () => Cartesian2.fromElements(this.windData.bounds.south, this.windData.bounds.north, this._scratchDataLatRange ??= new Cartesian2()),
           randomCoefficient: function() {
             return Math.random();
           },
@@ -895,9 +903,15 @@ var WindParticlesComputing = class {
     return result;
   }
   destroy() {
-    Object.values(this.windTextures).forEach((texture) => texture.destroy());
-    Object.values(this.particlesTextures).forEach((texture) => texture.destroy());
-    Object.values(this.primitives).forEach((primitive) => primitive.destroy());
+    Object.values(this.windTextures).forEach((texture) => {
+      if (texture && !texture.isDestroyed?.()) texture.destroy();
+    });
+    Object.values(this.particlesTextures).forEach((texture) => {
+      if (texture && !texture.isDestroyed?.()) texture.destroy();
+    });
+    Object.values(this.primitives).forEach((primitive) => {
+      if (primitive && !primitive.isDestroyed?.()) primitive.destroy();
+    });
     this.frameRateMonitor.destroy();
   }
 };
@@ -1118,7 +1132,11 @@ var WindParticlesRendering = class {
       bufferUsage: BufferUsage2.STATIC_DRAW
     });
     if (this.primitives.segments.commandToExecute) {
+      const prevVa = this.primitives.segments.commandToExecute.vertexArray;
       this.primitives.segments.commandToExecute.vertexArray = vertexArray;
+      if (prevVa && !prevVa.isDestroyed?.()) {
+        prevVa.destroy();
+      }
     }
   }
   onColorTableChange() {
@@ -1134,12 +1152,14 @@ var WindParticlesRendering = class {
   }
   destroy() {
     Object.values(this.framebuffers).forEach((framebuffer) => {
-      framebuffer.destroy();
+      if (framebuffer && !framebuffer.isDestroyed?.()) framebuffer.destroy();
     });
     Object.values(this.primitives).forEach((primitive) => {
-      primitive.destroy();
+      if (primitive && !primitive.isDestroyed?.()) primitive.destroy();
     });
-    this.colorTable.destroy();
+    if (this.colorTable && !this.colorTable.isDestroyed?.()) {
+      this.colorTable.destroy();
+    }
   }
 };
 
@@ -1559,9 +1579,13 @@ var _WindLayer = class _WindLayer {
    * Remove the wind layer from the scene.
    */
   remove() {
-    this.primitives.forEach((primitive) => {
-      this.scene.primitives.remove(primitive);
-    });
+    if (this.scene && !this.scene.isDestroyed?.()) {
+      this.primitives.forEach((primitive) => {
+        if (primitive && !primitive.isDestroyed?.()) {
+          this.scene.primitives.remove(primitive);
+        }
+      });
+    }
     this.primitives = [];
   }
   /**
@@ -1575,6 +1599,7 @@ var _WindLayer = class _WindLayer {
    * Destroy the wind layer and release all resources.
    */
   destroy() {
+    if (this._isDestroyed) return;
     this.remove();
     this.removeEventListeners();
     this.particleSystem.destroy();

@@ -1,6 +1,6 @@
 /**
  * core · zh-CN
- * 首屏同步文案（common / message / loading / auth / landing 等）的 {name} 部分。
+ * 首屏同步文案（common / message / loading / auth / landing 等）。
  * 由 core.js 拆分而来；键路径保持不变。
  */
 export default {
@@ -194,7 +194,7 @@ export default {
     },
     // 登录/注册首屏必需键（完整 auth 仍由懒加载 chunk 补齐）
     auth: {
-        appPurpose: '地理空间数据可视化与在线 WebGIS 平台',
+        appPurpose: '空间数据可视化&在线 WebGIS 平台',
         login: '登录',
         register: '注册',
         loginWithGoogle: '使用 Google 继续',
@@ -384,6 +384,24 @@ export default {
         loginSuccess: '{provider} 登录成功，正在为您准备系统主页...',
         exchangeFailed: '第三方登录凭证兑换失败',
         thirdParty: '第三方',
+    },
+    account: {
+        messages: {
+            sessionExpired: '会话过期，请重新登陆',
+        },
+    },
+    notFound: {
+        title: '目标星轨丢失',
+        message: '抱歉，您请求的宇宙坐标未注册，或已被虫洞吞噬。',
+        redirectTip: '系统将在倒计时结束后重构星际链接',
+        goHome: '立即折跃回首页',
+    },
+    apiQuota: {
+        exhausted: '今日 API 调用额度已用完（{used}/{limit}）',
+        guestHint: '登录或注册账号可提升至 {registered} 次/日',
+        guestHintGeneric: '登录或注册账号可获得更高额度',
+        memberHint: '请明日再试，或联系管理员提升额度',
+        adminHint: '请明日再试，或在管理后台调整管理员每日额度',
     },
     preferences: {
         language: '界面语言',

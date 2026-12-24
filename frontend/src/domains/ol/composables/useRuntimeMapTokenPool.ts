@@ -111,14 +111,42 @@ export function createRuntimeMapTokenPool({
             getHenuArcgisToken?.() || '',
         );
         LAYER_CONFIGS.splice(0, LAYER_CONFIGS.length, ...nextLayerConfigs);
-        layerListRef.value = LAYER_CONFIGS.map((cfg: any) => ({
-            id: cfg.id,
-            name: cfg.name,
-            visible: previousLayerState.has(cfg.id)
-                ? (previousLayerState.get(cfg.id)?.visible ?? cfg.visible)
-                : cfg.visible,
-            opacity: previousLayerState.get(cfg.id)?.opacity ?? 1,
-        }));
+        // 保留既有图层顺序（用户/激活置顶顺序），再追加新配置项
+        const configById = new globalThis.Map<string, any>(
+            LAYER_CONFIGS.map((cfg: any): [string, any] => [String(cfg.id), cfg]),
+        );
+        const existingOrder: string[] = (Array.isArray(layerListRef.value) ? layerListRef.value : []).map(
+            (item: any) => String(item.id),
+        );
+        const seenIds = new Set<string>();
+        const mergedList: any[] = [];
+        existingOrder.forEach((id) => {
+            const cfg = configById.get(id);
+            if (!cfg || seenIds.has(id)) return;
+            seenIds.add(id);
+            mergedList.push({
+                id: cfg.id,
+                name: cfg.name,
+                visible: previousLayerState.has(cfg.id)
+                    ? (previousLayerState.get(cfg.id)?.visible ?? cfg.visible)
+                    : cfg.visible,
+                opacity: previousLayerState.get(cfg.id)?.opacity ?? 1,
+            });
+        });
+        LAYER_CONFIGS.forEach((cfg: any) => {
+            const id = String(cfg.id);
+            if (seenIds.has(id)) return;
+            seenIds.add(id);
+            mergedList.push({
+                id: cfg.id,
+                name: cfg.name,
+                visible: previousLayerState.has(cfg.id)
+                    ? (previousLayerState.get(cfg.id)?.visible ?? cfg.visible)
+                    : cfg.visible,
+                opacity: previousLayerState.get(cfg.id)?.opacity ?? 1,
+            });
+        });
+        layerListRef.value = mergedList;
     }
 
     /** 启动时拉取运行时 token 并应用 */

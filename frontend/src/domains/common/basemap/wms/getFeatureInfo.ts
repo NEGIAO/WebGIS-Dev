@@ -131,17 +131,11 @@ export function buildWmsFeatureInfoUrl(
     const bbox = isGeographic130
         ? [yMin, xMin, yMax, xMax]
         : [xMin, yMin, xMax, yMax];
-    // V3.7.17 Code Review：像素换算必须以实际发出的 BBOX 为基准。
-    // 1.3.0 + EPSG:4326 的 BBOX 轴序为 lat,lon，若仍用 xMin/spanX（经度）配 I（纬度），
-    // 点击会被钳制到地图角落。以 bbox[0..3] 统一取第一/第二轴范围，兼容 1.1.1 与 1.3.0/3857。
-    const [bboxMinA, bboxMinB, bboxMaxA, bboxMaxB] = bbox;
-    const spanA = Math.max(bboxMaxA - bboxMinA, 1e-12);
-    const spanB = Math.max(bboxMaxB - bboxMinB, 1e-12);
-    // 1.3.0 + EPSG:4326 的轴序为 lat,lon：I 对应纬度，J 对应经度。
-    const pixelA = isGeographic130 ? clickY : clickX;
-    const pixelB = isGeographic130 ? clickX : clickY;
-    const px = Math.max(0, Math.min(width - 1, Math.floor(((pixelA - bboxMinA) / spanA) * width)));
-    const py = Math.max(0, Math.min(height - 1, Math.floor(((bboxMaxB - pixelB) / spanB) * height)));
+    // OGC WMS 1.3.0 §7.4.3.7：EPSG:4326 的 BBOX 轴序为 lat,lon，但像素坐标 I/J 始终为图像列（西→东=经度）/图像行（北→南=纬度）。
+    const spanX = Math.max(xMax - xMin, 1e-12);
+    const spanY = Math.max(yMax - yMin, 1e-12);
+    const px = Math.max(0, Math.min(width - 1, Math.floor(((clickX - xMin) / spanX) * width)));
+    const py = Math.max(0, Math.min(height - 1, Math.floor(((yMax - clickY) / spanY) * height)));
     const layers = Array.isArray(info.selectedIds) && info.selectedIds.length
         ? info.selectedIds.join(',')
         : String(info.layers || info.layersParam || '');

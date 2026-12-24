@@ -83,15 +83,10 @@ export function buildCsvFilename(layerName: string): string {
     return `${safeName}_属性表_${stamp}.csv`;
 }
 
-/** 通过 Blob + 临时锚点触发浏览器下载，并释放对象 URL。 */
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
+
+/** 通过 Blob + 临时锚点触发浏览器下载，并延迟释放对象 URL（复用 common/utils/browserDownload）。 */
 export function downloadCsv(filename: string, csvText: string): void {
     const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
+    triggerBrowserDownload(blob, filename);
 }

@@ -2,6 +2,7 @@
 
 import logging
 
+from shapely import prepare
 from shapely.ops import unary_union
 
 from ..utils import shapely_geoms_to_geojson_featurecollection
@@ -13,10 +14,11 @@ def do_intersection(geoms_a: list, geoms_b: list) -> dict:
     """交集分析（精确几何交集）"""
     result_geoms = []
 
-    # 将 B 合并为单个几何以提高性能
+    # 将 B 合并为单个几何并建立空间预索引以加速大批量判定
     b_union = unary_union(geoms_b) if geoms_b else None
     if b_union is None or b_union.is_empty:
         raise ValueError("图层 B 无有效几何")
+    prepare(b_union)
 
     for geom_a in geoms_a:
         if geom_a is None or geom_a.is_empty:
@@ -58,6 +60,7 @@ def do_difference(geoms_a: list, geoms_b: list) -> dict:
         if not result_geoms:
             raise ValueError("图层 A 无有效几何")
         return shapely_geoms_to_geojson_featurecollection(result_geoms, "difference")
+    prepare(b_union)
 
     result_geoms = []
     for geom_a in geoms_a:

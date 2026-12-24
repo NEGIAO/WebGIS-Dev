@@ -8,7 +8,7 @@
  *   入库走既有 upload-data 通道（File 载荷），OL/Cesium 两引擎自动进 TOC 对应分组，
  *   不新增数据源 type，不碰配置与后端。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import {
     downloadGeoJSON as saveGeoJSONFile,
     fetchTxBuildings,
@@ -83,7 +83,7 @@ export function useTencentBuildingFetch() {
     const progress = ref({ done: 0, total: 0, count: 0 });
     const error = ref('');
     const result = ref<any>(null);
-    const featureCollection = ref<any>(null);
+    const featureCollection = shallowRef<any>(null);
     const fileName = ref('');
     let aborter: any = null;
 
@@ -108,7 +108,8 @@ export function useTencentBuildingFetch() {
             return null;
         }
         aborter?.abort();
-        aborter = new AbortController();
+        const controller = new AbortController();
+        aborter = controller;
         status.value = 'fetching';
         error.value = '';
         result.value = null;
@@ -121,12 +122,13 @@ export function useTencentBuildingFetch() {
                 {
                     zoom,
                     batchDelay: TXB_BATCH_DELAY,
-                    signal: aborter.signal,
+                    signal: controller.signal,
                     onProgress: (done: number, total: number, count: number) => {
-                        progress.value = { done, total, count };
+                        if (aborter === controller) progress.value = { done, total, count };
                     },
                 },
             );
+            if (controller.signal.aborted || aborter !== controller) return null;
             const centerLng = ((bbox.minLng + bbox.maxLng) / 2).toFixed(4);
             const centerLat = ((bbox.minLat + bbox.maxLat) / 2).toFixed(4);
             fileName.value = `腾讯建筑白模_z${zoom}_${centerLng}_${centerLat}.geojson`;
@@ -140,9 +142,11 @@ export function useTencentBuildingFetch() {
         } catch (err: unknown) {
             const e = err as { name?: string; message?: string };
             // 主动取消视为回到 idle，不报红
-            if (aborter?.signal?.aborted || e?.name === 'AbortError') {
-                status.value = 'idle';
-                error.value = '';
+            if (controller.signal.aborted || aborter !== controller || e?.name === 'AbortError') {
+                if (aborter === controller) {
+                    status.value = 'idle';
+                    error.value = '';
+                }
                 return null;
             }
             status.value = 'error';

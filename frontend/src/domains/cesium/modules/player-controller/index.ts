@@ -6,7 +6,7 @@
  *
  * 依赖：
  * - @dimforge/rapier3d-compat（物理碰撞引擎）
- * - @loaders.gl/core + @loaders.gl/gltf + @loaders.gl/draco（glTF 碰撞体解析）
+ * - @loaders.gl/core + @loaders.gl/gltf（glTF 碰撞体解析）
  * - Cesium（通过 window.Cesium CDN 加载，Vite alias "cesium" → cesium-shim.ts）
  */
 

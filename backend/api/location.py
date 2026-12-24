@@ -9,21 +9,19 @@
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any, Dict, Optional
 
-# 北京时间（UTC+8）
-_BEIJING_TZ = timezone(timedelta(hours=8))
-
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from config import get_str
 
 from api.auth import require_api_access_or_guest, resolve_optional_session
-from services import ip_geo_service
+from api.auth.constants import _extract_client_ip, resolve_quota_subject
 from core.coord_transform import wgs2gcj
+from core.time_utils import BEIJING_TZ
 
 logger = logging.getLogger(__name__)
 
@@ -58,41 +56,8 @@ class TrackVisitRequest(BaseModel):
     referrer: str = Field(default="", description="页面来源")
 
 
-class IpLocateResponse(BaseModel):
-    """IP 定位响应"""
-    ok: bool
-    status: str
-    city: Optional[str] = None
-    province: Optional[str] = None
-    country: Optional[str] = None
-    adcode: Optional[str] = None
-    extent: Optional[list] = None  # [minLon, minLat, maxLon, maxLat]
-    source: str  # "amap" or "free"
-
-
-class ReverseGeocodeResponse(BaseModel):
-    """反向地理编码响应"""
-    formattedAddress: Optional[str] = None
-    province: Optional[str] = None
-    city: Optional[str] = None
-    district: Optional[str] = None
-    township: Optional[str] = None
-    adcode: Optional[str] = None
-    source: str  # "amap", "tianditu", "nominatim", etc.
-
-
-class TrackVisitResponse(BaseModel):
-    """访问追踪响应"""
-    ip: str
-    city: Optional[str] = None
-    province: Optional[str] = None
-    country: Optional[str] = None
-    timestamp: str
-    tracked: bool
-
-
 def _resolve_amap_key() -> str:
-    """读取 L2 高德 key；旧部署若仍写 env，则作为兜底兼容。"""
+    """读取 L2 高德 key（走缓存）；旧部署若仍写 env，则作为兜底兼容。"""
     try:
         from api.api_keys_management import _get_api_key_candidates_sync
 
@@ -112,13 +77,8 @@ def _resolve_amap_key() -> str:
 
 
 def get_client_ip(request: Request) -> str:
-    """获取客户端 IP 地址"""
-    # 检查代理头
-    if "x-forwarded-for" in request.headers:
-        return request.headers["x-forwarded-for"].split(",")[0].strip()
-    if "x-real-ip" in request.headers:
-        return request.headers["x-real-ip"]
-    return request.client.host if request.client else "127.0.0.1"
+    """获取客户端 IP 地址（复用 auth.constants 单一真相源）。"""
+    return _extract_client_ip(request)
 
 
 async def amap_reverse_geocode(lng: float, lat: float, client: httpx.AsyncClient) -> Optional[Dict[str, Any]]:
@@ -132,7 +92,7 @@ async def amap_reverse_geocode(lng: float, lat: float, client: httpx.AsyncClient
     Returns:
         成功时返回 {formattedAddress, province, city, district, adcode}，失败时返回 None
     """
-    amap_key = _resolve_amap_key()
+    amap_key = await asyncio.to_thread(_resolve_amap_key)
     if not amap_key:
         logger.warning("高德 Web 服务 Key 未配置（L2 api_keys.amap_key）")
         return None
@@ -356,7 +316,7 @@ async def track_visit(
     """
 
     # V3.7.14：时间戳统一服务端 UTC+8（不使用前端上报的 gps_timestamp，避免时钟漂移）
-    timestamp = datetime.now(_BEIJING_TZ).isoformat()
+    timestamp = datetime.now(BEIJING_TZ).isoformat()
 
     # V3.7.14：统一走 IP 地理中枢（惰性解析，同一请求内复用 request.state）
     from services.request_geo import get_request_geo
@@ -374,12 +334,13 @@ async def track_visit(
 
     username = str(current_user.get("username") or "") if current_user else ""
     role = str(current_user.get("role") or "") if current_user else ""
+    guest_uid = str(current_user.get("guest_uid") or "") if current_user else ""
     try:
         event_record = {
             "username": username or "unknown",
             "role": role or "guest",
-            "guest_uid": str(current_user.get("guest_uid") or "") if current_user else "",
-            "quota_subject": username or "unknown",
+            "guest_uid": guest_uid,
+            "quota_subject": resolve_quota_subject(username, role, guest_uid) if current_user else "unknown",
             "ip": ip,
             "ip_city": city or "Unknown",
             "ip_region": province or "Unknown",

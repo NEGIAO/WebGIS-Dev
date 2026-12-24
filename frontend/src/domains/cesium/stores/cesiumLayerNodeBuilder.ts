@@ -109,6 +109,7 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
         // 栅格背景透明（NoData）：菜单内嵌输入框要显示当前规格文本与波段数
         nodataValue: String(record.nodataValue ?? '').trim() || null,
         rasterBandCount: Number(record.rasterBandCount) || 0,
+        rasterColorRamp: record.rasterColorRamp ?? null,
         actions: {
             // 属性表：矢量类可读 entity.properties（只读表格 + 行定位）
             attribute: vector,
@@ -159,6 +160,8 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
             stretchHeight: isTif,
             // TIF 独有：背景透明（NoData）
             nodata: isTif,
+            // TIF 独有：单波段色带选择
+            colorRamp: isTif && Number(record.rasterBandCount) === 1,
         },
     };
 }

@@ -24,6 +24,7 @@ export class DecodeWorkerPool {
     _size: number;
     /** null 表示永久失效，调用方回退主线程路径 */
     _workers: Worker[] | null;
+    _disposed: boolean;
 
     /**
      * @param {() => Worker} workerFactory - 创建 Worker 的工厂（如 () => new Worker(new URL(...))）
@@ -38,11 +39,12 @@ export class DecodeWorkerPool {
         this._pending = new Map();
         this._next = 0;
         this._id = 0;
+        this._disposed = false;
     }
 
     /** Worker 是否可用（惰性创建） */
     available(): boolean {
-        if (this._workers === null) return false;
+        if (this._disposed || this._workers === null) return false;
         if (this._workers.length > 0) return true;
         try {
             for (let i = 0; i < this._size; i++) {
@@ -87,7 +89,7 @@ export class DecodeWorkerPool {
      */
     submit(payload: Record<string, unknown>, transfer: Transferable[] = []): Promise<any> {
         const workers = this._workers;
-        if (!workers || workers.length === 0) {
+        if (this._disposed || !workers || workers.length === 0) {
             return Promise.reject(new Error(`${this._label} worker pool is unavailable`));
         }
         return new Promise((resolve, reject) => {
@@ -95,17 +97,27 @@ export class DecodeWorkerPool {
             this._pending.set(id, { resolve, reject });
             const worker = workers[this._next];
             this._next = (this._next + 1) % workers.length;
-            worker.postMessage({ ...payload, id }, transfer);
+            try {
+                worker.postMessage({ ...payload, id }, transfer);
+            } catch (err) {
+                this._pending.delete(id);
+                reject(err instanceof Error ? err : new Error(String(err)));
+            }
         });
     }
 
     destroy() {
+        this._disposed = true;
         if (Array.isArray(this._workers)) {
             for (const w of this._workers) {
                 try { w.terminate(); } catch { /* ignore */ }
             }
         }
-        if (this._workers !== null) this._workers = [];
+        this._workers = null;
+        const pending = Array.from(this._pending.values());
         this._pending.clear();
+        for (const { reject } of pending) {
+            reject(new Error(`${this._label} worker pool disposed`));
+        }
     }
 }

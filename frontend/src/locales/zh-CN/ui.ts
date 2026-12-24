@@ -435,6 +435,7 @@ export default {
         // 图层属性弹窗（LayerPropertiesDialog）
         properties: {
             title: '图层属性',
+            sourceLocation: '定位（IP/GPS）',
             sourceDraw: '绘制',
             sourceUpload: '上传/导入',
             sourceSearch: '搜索结果',

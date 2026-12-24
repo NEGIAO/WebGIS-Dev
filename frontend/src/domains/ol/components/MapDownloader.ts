@@ -752,15 +752,19 @@ export class Instance {
 	};
 
 	public handleCancelFromList = async (task: any) => {
-		await apiDownloadCancelTask(task.task_id);
-		if (this.store.taskId === task.task_id) {
-			this.store.stopPolling();
-			this.store.status = 'cancelled';
-			this.store.message = 'mapDownload.statusCancelled';
+		try {
+			await apiDownloadCancelTask(task.task_id);
+			if (this.store.taskId === task.task_id) {
+				this.store.stopPolling();
+				this.store.status = 'cancelled';
+				this.store.message = 'mapDownload.statusCancelled';
+			}
+			this.message.success(this.t('mapDownload.cancelSuccess'));
+			this.loadDownloadQuota();
+			this.store.fetchMyTasks();
+		} catch (err: any) {
+			this.message.error(err?.message || this.t('mapDownload.cancelFailed'));
 		}
-		this.message.success(this.t('mapDownload.cancelSuccess'));
-		this.loadDownloadQuota();
-		this.store.fetchMyTasks();
 	};
 
 	public copyTaskId = async (taskId: string) => {

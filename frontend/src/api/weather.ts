@@ -6,6 +6,7 @@
  * 消费方经 api/index.js barrel 导入，请勿混用两者。
  */
 import { translate as t } from '@common/app/useLocale';
+import { isAbortOrCancelError } from './backend/client';
 import backendAPI from './backend';
 import { getAmapErrorMessage } from './httpStatusMap';
 
@@ -141,8 +142,8 @@ export async function getWeather(adcode: any, type = 'base', options: any = {}) 
             isQuotaExceeded?: boolean;
             status?: number;
         };
-        // AbortError 表示被新请求取代，静默传递（不弹通知）
-        if (apiErr.name === 'AbortError') throw error;
+        // AbortError / ERR_CANCELED 表示被新请求取代，静默传递（不弹通知）
+        if (isAbortOrCancelError(error)) throw error;
         if (apiErr.isQuotaExceeded) {
             // 配额用完：仅记录日志
             console.warn(t('weather.quotaExceeded'));

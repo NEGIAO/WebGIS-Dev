@@ -36,6 +36,7 @@ export function createDrawMeasureCalc({ getCesium, getMeasureOptions, labelOf }:
     function toLonLat(position: any): [number, number] {
         const C = getC();
         const carto = C.Cartographic.fromCartesian(position);
+        if (!carto) return [0, 0];
         return [toDeg(carto.longitude), toDeg(carto.latitude)];
     }
 
@@ -122,6 +123,7 @@ export function createDrawMeasureCalc({ getCesium, getMeasureOptions, labelOf }:
         const hHigh = lowIsA ? hb : ha;
         const high = lowIsA ? b : a;
         const highCarto = C.Cartographic.fromCartesian(high);
+        if (!highCarto) return null;
 
         const low = C.Cartesian3.fromRadians(lowCarto.longitude, lowCarto.latitude, hLow);
         const up = C.Cartesian3.fromRadians(lowCarto.longitude, lowCarto.latitude, hHigh);
@@ -160,7 +162,8 @@ export function createDrawMeasureCalc({ getCesium, getMeasureOptions, labelOf }:
         const horizontal = groundDistanceOf(a, b);
         // 111320 是「每度纬度的米数」，除出来是**度**，Cartographic.latitude 要**弧度**
         const dLat = ((horizontal / 111320) * Math.PI) / 180;
-        const north = C.Cartesian3.fromRadians(ca.longitude, ca.latitude + dLat, ca.height);
+        const northLat = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, ca.latitude + dLat));
+        const north = C.Cartesian3.fromRadians(ca.longitude, northLat, ca.height);
         return {
             a,
             b,

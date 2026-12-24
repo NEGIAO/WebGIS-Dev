@@ -3,7 +3,8 @@
  * Shapefile 格式加载器
  */
 
-import { ensureGisParsers, getExtension, flyToEntity, applyGroundStackingZIndex } from './utils';
+import { ensureGisParsers, getExtension, flyToEntity, applyGroundStackingZIndex, raiseClampedBillboards } from './utils';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
 import { createImportPresentation, resolvePresentation } from '@common/portrayal';
 import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
@@ -94,15 +95,18 @@ export async function loadSHP({
         strokeWidth: importedSymbol.strokeWidth,
         markerSize: importedSymbol.iconSize,
     });
+    if (!isViewerAlive(viewer)) return null;
 
     const id = `shp_${++nextId.current}`;
     dataSource.name = file.name;
 
     await viewer.dataSources.add(dataSource);
+    if (!isViewerAlive(viewer)) return null;
     // 贴地兜底：加载期选项之外再强制实体级钳制
     // 贴地由 groundPlacementService.applyOnImport → vector 策略统一承担，loader 不再各自兜底
     // 多面图层叠放定序：SHP 无 Folder 结构，按文档序等分位递进 zIndex
     applyGroundStackingZIndex(dataSource);
+    raiseClampedBillboards(dataSource, Cesium);
     flyToEntity(viewer, Cesium, dataSource, 'shp');
 
     const record = { id, name: file.name, type: 'shp', entity: dataSource,

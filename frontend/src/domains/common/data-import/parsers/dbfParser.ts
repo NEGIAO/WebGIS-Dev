@@ -78,15 +78,16 @@ const ENCODING_LDID_MAP: Record<number, string> = {
  * 检测字符串编码
  * 通过观察特征字符来推断编码方式
  */
-function detectEncoding(buffer: ArrayBuffer, _ldid: number): string {
+function detectEncoding(buffer: ArrayBuffer, _ldid: number, payloadOffset = 0): string {
     // 优先使用 DBF 文件头中的 LDID 编码标识
     if (ENCODING_LDID_MAP[_ldid]) {
         return ENCODING_LDID_MAP[_ldid];
     }
 
-    // 降级方案：采样前1KB检测
-    const sampleSize = Math.min(buffer.byteLength, 1024);
-    const sample = new Uint8Array(buffer, 0, sampleSize);
+    // 降级方案：跳过二进制文件头，从记录负载起采样最多 1KB 检测编码
+    const start = Math.max(0, Math.min(payloadOffset, buffer.byteLength));
+    const sampleSize = Math.min(buffer.byteLength - start, 1024);
+    const sample = new Uint8Array(buffer, start, sampleSize);
 
     // 检测 BOM（Byte Order Mark）
     if (sample[0] === 0xff && sample[1] === 0xfe) return 'UTF-16LE';
@@ -148,6 +149,20 @@ function toWhatwgEncoding(encoding: string): string {
     return normalized || String(encoding || '').toLowerCase();
 }
 
+const TEXT_DECODER_CACHE = new Map<string, TextDecoder | null>();
+
+function getCachedTextDecoder(label: string): TextDecoder | null {
+    if (TEXT_DECODER_CACHE.has(label)) return TEXT_DECODER_CACHE.get(label) ?? null;
+    try {
+        const decoder = new TextDecoder(label, { fatal: false });
+        TEXT_DECODER_CACHE.set(label, decoder);
+        return decoder;
+    } catch {
+        TEXT_DECODER_CACHE.set(label, null);
+        return null;
+    }
+}
+
 /**
  * 将字节数组转换为指定编码的字符串
  */
@@ -159,15 +174,11 @@ function decodeString(buffer: Uint8Array, encoding: string): string {
             endIndex--;
         }
 
-        const slice = buffer.slice(0, endIndex);
+        const slice = buffer.subarray(0, endIndex);
 
-        // 统一经 WHATWG 标签归一后构造 TextDecoder：
-        // 'CP936' 不是合法 TextDecoder 标签，必须映射到 'gbk'，
-        // 否则构造即抛 RangeError 落入方块符 fallback，中文属性全部丢失。
-        try {
-            return new TextDecoder(toWhatwgEncoding(encoding), { fatal: false }).decode(slice);
-        } catch {
-            // 降级处理：继续走下方 GBK 近似方案
+        const decoder = getCachedTextDecoder(toWhatwgEncoding(encoding));
+        if (decoder) {
+            return decoder.decode(slice);
         }
 
         if (['GBK', 'GB2312', 'CP936'].includes(encoding)) {
@@ -277,20 +288,17 @@ export function parseDbfHeader(buffer: ArrayBuffer): { header: DbfHeader; warnin
         Math.max(1, day)
     );
 
-    // 解析记录数（小端序）
-    const recordCount = view.getInt32(4, true);
-    if (recordCount < 0) {
-        throw new Error(`DBF 记录数无效 (${recordCount})`);
-    }
+    // 解析记录数（无符号小端序）
+    const recordCount = view.getUint32(4, true);
 
-    // 解析文件头长度
-    const headerLength = view.getInt16(8, true);
+    // 解析文件头长度（无符号小端序，防止超宽表 >32767 溢出为负）
+    const headerLength = view.getUint16(8, true);
     if (headerLength < 32) {
         throw new Error(`DBF 头部长度过小 (${headerLength})`);
     }
 
-    // 解析单条记录长度
-    const recordLength = view.getInt16(10, true);
+    // 解析单条记录长度（无符号小端序）
+    const recordLength = view.getUint16(10, true);
     if (recordLength < 1) {
         throw new Error(`DBF 单条记录长度无效 (${recordLength})`);
     }
@@ -394,10 +402,10 @@ function parseDbfRecord(
         if (offset + field.length > recordBytes.length) {
             console.warn(`[dbfParser] 字段 '${field.name}' 超出记录边界`);
             record.values[field.name] = null;
-            continue;
+            break;
         }
 
-        const fieldBytes = recordBytes.slice(offset, offset + field.length);
+        const fieldBytes = recordBytes.subarray(offset, offset + field.length);
         const fieldString = decodeString(fieldBytes, encoding);
 
         let value: any;
@@ -476,7 +484,7 @@ export function parseDbfBuffer(dbfBuffer: ArrayBuffer, cpgText: string = ''): Db
     // 检测编码
     const cpgEncoding = normalizeEncodingName(cpgText);
     const _ldid = new DataView(dbfBuffer).getUint8(29);
-    const encodingFromLdid = detectEncoding(dbfBuffer, _ldid);
+    const encodingFromLdid = detectEncoding(dbfBuffer, _ldid, header.headerLength);
     const encoding = cpgEncoding || encodingFromLdid || 'utf-8';
 
     console.warn(`[dbfParser] 检测编码: ${encoding} (CPG: ${cpgEncoding || 'none'}, LDID: 0x${_ldid.toString(16).toUpperCase()})`);

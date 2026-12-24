@@ -112,6 +112,9 @@ export class VisibilityAnalysis {
         const { longitude, latitude, height } = this.observer;
         const { distance, step, startAngle, endAngle } = this.params;
         const origin = Cesium.Cartesian3.fromDegrees(longitude, latitude, height);
+        const visColor = Cesium.Color.fromCssColorString(this.params.visibleColor);
+        const invisColor = Cesium.Color.fromCssColorString(this.params.invisibleColor);
+        const scratchDir = new Cesium.Cartesian3();
         const excludes = this._collectExcludes();
 
         const from = Math.min(startAngle, endAngle);
@@ -120,11 +123,18 @@ export class VisibilityAnalysis {
         let blocked = 0;
         let total = 0;
 
-        for (let angle = from; angle <= to; angle += safeStep) {
-            total += 1;
-            const dest = destinationPoint(latitude, longitude, angle, distance);
-            const end = Cesium.Cartesian3.fromDegrees(dest.longitude, dest.latitude, height);
-            if (this._castSight(Cesium, viewer, origin, end, excludes)) blocked += 1;
+        viewer.entities.suspendEvents();
+        try {
+            for (let angle = from; angle <= to; angle += safeStep) {
+                total += 1;
+                const dest = destinationPoint(latitude, longitude, angle, distance);
+                const end = Cesium.Cartesian3.fromDegrees(dest.longitude, dest.latitude, height);
+                if (this._castSight(Cesium, viewer, origin, end, excludes, visColor, invisColor, scratchDir)) {
+                    blocked += 1;
+                }
+            }
+        } finally {
+            viewer.entities.resumeEvents();
         }
 
         this._emitState({
@@ -137,13 +147,20 @@ export class VisibilityAnalysis {
      * 单条视线：pickFromRay 求首个交点，按命中距离拆分可见/遮挡两段
      * @returns {boolean} 是否存在遮挡
      */
-    _castSight(Cesium: any, viewer: Viewer, origin: Cartesian3, end: Cartesian3, excludes: any[]) {
+    _castSight(
+        Cesium: any,
+        viewer: Viewer,
+        origin: Cartesian3,
+        end: Cartesian3,
+        excludes: any[],
+        visColor: Color,
+        invisColor: Color,
+        scratchDir: Cartesian3,
+    ) {
         const direction = Cesium.Cartesian3.normalize(
-            Cesium.Cartesian3.subtract(end, origin, new Cesium.Cartesian3()),
-            new Cesium.Cartesian3(),
+            Cesium.Cartesian3.subtract(end, origin, scratchDir),
+            scratchDir,
         );
-        const visColor = Cesium.Color.fromCssColorString(this.params.visibleColor);
-        const invisColor = Cesium.Color.fromCssColorString(this.params.invisibleColor);
 
         let result: { position?: Cartesian3 } | undefined = undefined;
         // pickFromRay 为 scene 私有扩展 API，个别环境不支持时整段视为可见
@@ -242,15 +259,30 @@ export class VisibilityAnalysis {
 
     _clearLines() {
         const viewer = this._getViewer();
-        if (!viewer) return;
-        for (const entity of this._lineEntities) viewer.entities.remove(entity);
+        if (!viewer || viewer.isDestroyed?.()) {
+            this._lineEntities = [];
+            return;
+        }
+        viewer.entities.suspendEvents();
+        try {
+            for (const entity of this._lineEntities) viewer.entities.remove(entity);
+        } finally {
+            viewer.entities.resumeEvents();
+        }
         this._lineEntities = [];
     }
 
     /** 清除全部结果（保留参数与观察点坐标不变） */
     clear() {
         const viewer = this._getViewer();
-        if (!viewer) return;
+        if (!viewer || viewer.isDestroyed?.()) {
+            this._lineEntities = [];
+            this._observerEntity = null;
+            this._sectorEntity = null;
+            this.observer = null;
+            this._emitState({ hasResult: false, observerText: '', statusText: '通视：结果已清除' });
+            return;
+        }
         this._clearLines();
         if (this._observerEntity) { viewer.entities.remove(this._observerEntity); this._observerEntity = null; }
         if (this._sectorEntity) { viewer.entities.remove(this._sectorEntity); this._sectorEntity = null; }
@@ -260,7 +292,7 @@ export class VisibilityAnalysis {
 
     _teardownPickHandler() {
         const viewer = this._getViewer();
-        if (viewer) viewer.canvas.style.cursor = 'default';
+        if (viewer && !viewer.isDestroyed?.()) viewer.canvas.style.cursor = 'default';
         if (this._pickHandler) {
             this._pickHandler.destroy();
             this._pickHandler = null;

@@ -9,8 +9,8 @@ API 密钥管理模块 - 仅管理员可访问
 
 import asyncio
 import logging
-import os
 import sqlite3
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -63,11 +63,18 @@ class ApiKeyBackupConfig(BaseModel):
     key_value: str = Field(..., min_length=1, max_length=5000, description="备用密钥值")
 
 
-class ApiKeyResponse(BaseModel):
-    key_name: str
-    key_value: str
-    is_set: bool
-    updated_at: Optional[str]
+_candidates_cache_lock = threading.Lock()
+_candidates_cache: Dict[str, List[str]] = {}
+_candidates_cache_gen: int = -1
+
+
+def invalidate_api_key_cache(key_name: Optional[str] = None) -> None:
+    """清理 api_keys 候选缓存（写删/备用更新/测试时调用）。"""
+    with _candidates_cache_lock:
+        if key_name is None:
+            _candidates_cache.clear()
+        else:
+            _candidates_cache.pop(str(key_name or "").strip().lower(), None)
 
 
 def _db_connection() -> sqlite3.Connection:
@@ -197,15 +204,30 @@ def _get_api_key_backups_sync(key_name: str) -> List[Dict[str, Any]]:
 
 
 def _get_api_key_candidates_sync(key_name: str) -> List[str]:
-    """按主 token、备用 token 顺序返回可用候选值。"""
+    """按主 token、备用 token 顺序返回可用候选值（代际感知线程安全写穿缓存）。"""
     safe_key_name = str(key_name or "").strip().lower()
+    gen = auth_db_generation()
+    with _candidates_cache_lock:
+        global _candidates_cache_gen
+        if gen != _candidates_cache_gen:
+            _candidates_cache.clear()
+            _candidates_cache_gen = gen
+        cached = _candidates_cache.get(safe_key_name)
+        if cached is not None:
+            return list(cached)
+
     primary = str(_get_api_key_sync(safe_key_name) or "").strip()
     backups = [
         str(item.get("key_value") or "").strip()
         for item in _get_api_key_backups_sync(safe_key_name)
         if bool(item.get("enabled", True))
     ]
-    return _normalize_key_values(([primary] if primary else []) + backups)
+    resolved = _normalize_key_values(([primary] if primary else []) + backups)
+    with _candidates_cache_lock:
+        if auth_db_generation() == gen:
+            _candidates_cache_gen = gen
+            _candidates_cache[safe_key_name] = list(resolved)
+    return list(resolved)
 
 
 def _set_api_key_backups_sync(
@@ -234,6 +256,7 @@ def _set_api_key_backups_sync(
             )
         conn.commit()
 
+    invalidate_api_key_cache(safe_key_name)
     logger.info("API 备用密钥已更新: %s backups=%s (by %s)", safe_key_name, len(values), updated_by)
     return _get_api_key_backups_sync(safe_key_name)
 
@@ -308,6 +331,7 @@ def _append_api_key_backup_sync(
             )
             conn.commit()
 
+    invalidate_api_key_cache(safe_key_name)
     logger.info("API 备用密钥已追加: %s (by %s)", safe_key_name, updated_by)
     return _get_api_key_backups_sync(safe_key_name)
 
@@ -326,7 +350,10 @@ def _delete_api_key_backup_sync(key_name: str, backup_id: int) -> bool:
             (safe_key_name, safe_backup_id),
         )
         conn.commit()
-    return int(cursor.rowcount or 0) > 0
+    deleted = int(cursor.rowcount or 0) > 0
+    if deleted:
+        invalidate_api_key_cache(safe_key_name)
+    return deleted
 
 
 def _backup_public_item(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -363,27 +390,29 @@ def _set_api_key_sync(key_name: str, key_value: str, updated_by: str = "admin") 
             (key_name, key_value, iso_now(), updated_by)
         )
         conn.commit()
-    
+
+    invalidate_api_key_cache(key_name)
     logger.info(f"API 密钥已更新: {key_name} (by {updated_by})")
     return True
 
 
 def _delete_api_key_sync(key_name: str) -> bool:
-    """删除 API 密钥"""
+    """删除 API 密钥（含备用池；任一表有删除即返回 True）。"""
     _ensure_api_keys_table_sync()
-    
+
     with _db_connection() as conn:
         cursor = conn.execute(
             "DELETE FROM api_keys WHERE key_name = ?",
             (key_name,)
         )
-        conn.execute(
+        backup_cursor = conn.execute(
             "DELETE FROM api_key_backups WHERE key_name = ?",
             (key_name,),
         )
         conn.commit()
-    
-    affected = int(cursor.rowcount or 0)
+
+    invalidate_api_key_cache(key_name)
+    affected = int(cursor.rowcount or 0) + int(backup_cursor.rowcount or 0)
     if affected > 0:
         logger.info(f"API 密钥已删除: {key_name}")
     return affected > 0
@@ -446,7 +475,7 @@ def _list_api_keys_sync() -> Dict[str, Any]:
     for key_name in sorted(ALLOWED_API_KEYS):
         if key_name in result:
             continue
-        backups = _get_api_key_backups_sync(key_name)
+        backups = backups_by_key.get(key_name.strip().lower(), [])
         public_backups = [_backup_public_item(item) for item in backups]
         result[key_name] = {
             "is_set": False,
@@ -505,13 +534,13 @@ def _assert_runtime_config_origin_allowed(request: Request) -> None:
 async def get_api_keys_status(
     _session: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
-    """获取所有 API 密钥配置状态（V3.7.6 起返回掩码值，仅管理员）"""
+    """获取所有 API 密钥配置状态及当前配置值（V3.7.11 起仅管理员直接返回明文）。"""
     keys_info = await asyncio.to_thread(_list_api_keys_sync)
 
     return {
         "status": "success",
         "data": keys_info,
-        "note": "仅管理员可访问；key_value 为掩码值，明文经 GET /api/admin/api-keys/{name}/reveal 显式拉取",
+        "note": "仅管理员可访问；key_value 返回当前配置值，备用池仅返回脱敏状态",
     }
 
 

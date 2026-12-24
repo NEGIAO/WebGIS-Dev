@@ -382,11 +382,21 @@ export function createImageryProviderBuilderSuite({
         });
     }
 
+    function cancelWmsResolve() {
+        wmsResolvingToken += 1;
+        wmsResolvingAbort?.abort();
+        wmsResolvingAbort = null;
+        wmsResolvingPromise = null;
+        wmsResolvingUrl = '';
+        hideLoading(WMS_RESOLVE_LOADING_OWNER);
+    }
+
     return {
         getCustomWmsSelectedLayer,
         updateCustomWmsLayerSelection,
         createImageryProvidersById,
         createImageryProviderViewModels,
         createTerrainProviderViewModels,
+        cancelWmsResolve,
     };
 }

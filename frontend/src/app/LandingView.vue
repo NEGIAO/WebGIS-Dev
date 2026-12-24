@@ -2161,7 +2161,7 @@ button:focus-visible {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: #c9cdd3;
+    background: var(--border-light);
     flex-shrink: 0;
 }
 

@@ -16,7 +16,7 @@ GCJ-02 坐标转换（纯数学，无网络 IO）。
 """
 
 import logging
-from math import atan2, cos, fabs, pi as PI, sin, sqrt
+from math import cos, fabs, pi as PI, sin, sqrt
 
 logger = logging.getLogger(__name__)
 

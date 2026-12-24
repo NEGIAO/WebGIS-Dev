@@ -90,7 +90,6 @@ export default class Wind2D {
     destroy() {
         if (this._isDestroyed) return;
         if (this._windLayer) {
-            this._windLayer.remove();
             this._windLayer.destroy();
             this._windLayer = null;
         }

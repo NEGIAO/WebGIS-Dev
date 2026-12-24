@@ -12,13 +12,19 @@ from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
-# 北京时间（UTC+8）
+# 北京时间（UTC+8）统一导出供各模块复用
 _BEIJING_TZ = timezone(timedelta(hours=8))
+BEIJING_TZ = _BEIJING_TZ
+
+
+def beijing_now() -> datetime:
+    """获取当前北京时间（带 +08:00 偏移）。"""
+    return datetime.now(BEIJING_TZ)
 
 
 def iso_now() -> str:
     """当前北京时间 ISO-8601 字符串（带 +08:00 偏移），供各 API 模块统一使用。"""
-    return datetime.now(_BEIJING_TZ).isoformat()
+    return beijing_now().isoformat()
 
 
 def get_local_now() -> datetime:

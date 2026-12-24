@@ -32,7 +32,10 @@
 
 ## 3. 工程硬边界（只保留真约束）
 
-1. **Git 写操作归用户**：禁止执行 `git commit` / `push` / `stash` / `reset` / `checkout -- ` / `rebase` / 切分支及合并人类 PR；版本控制决策权 100% 归用户。Dependabot PR 的例外规则见 [第 6 节](#6-线上机器人-pr-处置github-cli)。
+1. **Git 与 Worktree 边界（仅禁远端 `git push`，放开本地 Git 与并行 worktree）**：
+   - **严禁 `git push`**（含 `--force`、`--tags` 及任意远端推送）与合并人类 PR；向远端推送的决定权 100% 归用户。Dependabot PR 的例外规则见 [第 6 节](#6-线上机器人-pr-处置github-cli)。
+   - **允许全部本地 Git 操作与并行 `git worktree` 协作审核**：包括新建/切换本地分支、`git worktree add/remove`、本地 `add`/`commit`/`merge`/`cherry-pick`/`rebase`/`stash`、分支 diff 审核与合入收口。
+   - **安全约定**：不得无保护丢弃用户既有未提交/已暂存改动（禁盲目 `git reset --hard` / `git clean -fd`）；临时 worktree **必须建在仓库根目录之外**（如 `../WebGIS-Dev-wt-<topic>`），避免被 `CheckStructureTree.py` / `CheckDocumentation.py` / Vite 扫描误报；并行完成后须审核 diff、合入主工作区、跑通验证门禁并清理临时 worktree 与分支。
 2. **密钥与配置登记顺序**：
    - L3 绝密（`SUPER_USER`、OAuth secret、SMTP 密码、HF Secrets、生产私钥）禁止写入仓库或明文扩散。
    - 新增配置 key 必须同步登记 `deploy/.env.example` + `backend/config/catalog.py`，并通过 `Scripts/CheckConfigRegistry.py`；后端禁裸读 `os.getenv`（走 `backend/config/`），前端禁散落 `import.meta.env.VITE_*`（统一走 `src/config/publicRuntime.ts`；静态底图 URL 除外）。
@@ -146,4 +149,4 @@ rg "ALLOW_PRIVATE_HOSTS=true|ALLOWED_HOSTS=\*|RATE_LIMIT=0" deploy/.env && echo 
   `gh pr list` → `gh pr view` → `gh pr checks <n> --required` → `gh pr diff <n> --name-only` → `gh pr diff <n> --patch`
 - **准入条件**（缺一暂缓）：`MERGEABLE` + `CLEAN`、必需检查全绿（`no checks reported` 不可放行）、变更仅限锁文件与依赖清单（含业务代码即转人工）、major 升级已核对 breaking change、不触及 `deploy/.env.example` / `catalog.py` / `.github/workflows/`。
 - **锁文件注意**：遇 `uv.lock` `revision` 或 `package-lock.json` `lockfileVersion` 变动时，**禁止本地重跑 `uv lock` 制造二次冲突**；直接接受机器人产物或暂缓。
-- **授权合并与禁区**：仅当用户明确说出「合并 #<n>」时执行 `gh pr merge <n> --squash --delete-branch`（本仓 `deleteBranchOnMerge=false`，必须带 `--delete-branch`），并回报 commit SHA 与提醒用户 `git pull`；失败即停，严禁 `--auto` / `--admin` / `pr checkout` / 写 API 绕过。机器人 PR 本身不升版本号、不写日志（仅代码适配部分走正常开发验证）。
+- **授权合并与禁区**：仅当用户明确说出「合并 #<n>」时执行 `gh pr merge <n> --squash --delete-branch`（本仓 `deleteBranchOnMerge=false`，必须带 `--delete-branch`），并回报 commit SHA 与提醒用户 `git pull`；失败即停，严禁 `--auto` / `--admin` / 远端写 API 绕过。机器人 PR 本身不升版本号、不写日志（仅代码适配部分走正常开发验证）。

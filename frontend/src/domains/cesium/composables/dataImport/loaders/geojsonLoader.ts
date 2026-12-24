@@ -16,6 +16,7 @@ import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
 import { resolveDatasetProjection, reprojectGeoJSON } from '@common/data-import/crs-engine';
 import { importContext } from '../cesiumImportResources';
 import { readImportJson } from '@common/data-import/jsonReader';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 
 /** 高度属性候选键（米）。缺失/非法一律保持贴地，不拉伸。 */
 const HEIGHT_PROPERTY_KEYS = ['height_m', 'height', 'HEIGHT', 'Height', 'altitude', 'elevation'];
@@ -90,20 +91,26 @@ export function resolveBuildingImportPresentation(presentation: any, fileName: s
  * @returns {number} 被拉伸的要素数
  */
 function extrudePolygonsByHeight(dataSource: any, Cesium: any): number {
-    const entities = dataSource?.entities?.values;
+    const entityCollection = dataSource?.entities;
+    const entities = entityCollection?.values;
     if (!entities) return 0;
     let count = 0;
-    for (const entity of entities) {
-        if (!entity?.polygon) continue;
-        if (entity.polygon.extrudedHeight !== undefined && entity.polygon.extrudedHeight !== null) continue;
-        const heightMeters = readFeatureHeightMeters(entity, Cesium);
-        if (heightMeters === null) continue;
-        entity.polygon.height = 0;
-        entity.polygon.extrudedHeight = heightMeters;
-        entity.polygon.perPositionHeight = false;
-        entity.polygon.heightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
-        entity.polygon.extrudedHeightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
-        count += 1;
+    entityCollection.suspendEvents?.();
+    try {
+        for (const entity of entities) {
+            if (!entity?.polygon) continue;
+            if (entity.polygon.extrudedHeight !== undefined && entity.polygon.extrudedHeight !== null) continue;
+            const heightMeters = readFeatureHeightMeters(entity, Cesium);
+            if (heightMeters === null) continue;
+            entity.polygon.height = 0;
+            entity.polygon.extrudedHeight = heightMeters;
+            entity.polygon.perPositionHeight = false;
+            entity.polygon.heightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
+            entity.polygon.extrudedHeightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
+            count += 1;
+        }
+    } finally {
+        entityCollection.resumeEvents?.();
     }
     return count;
 }
@@ -293,11 +300,13 @@ export async function loadGeoJSON({
         strokeWidth: importedSymbol.strokeWidth,
         markerSize: importedSymbol.iconSize,
     });
+    if (!isViewerAlive(viewer)) return null;
 
     const id = `geojson_${++nextId.current}`;
     dataSource.name = file.name;
 
     await viewer.dataSources.add(dataSource);
+    if (!isViewerAlive(viewer)) return null;
     // 贴地兜底：加载期选项之外再强制实体级钳制（防文件语义绕过）
     // 贴地由 groundPlacementService.applyOnImport → vector 策略统一承担，loader 不再各自兜底
     // 多面图层叠放定序：GeoJSON 无 Folder 结构，按文档中等分位给递进 zIndex，

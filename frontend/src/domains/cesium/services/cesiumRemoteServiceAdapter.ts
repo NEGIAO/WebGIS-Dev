@@ -32,6 +32,7 @@ import { buildArcgisExportTemplate } from '@common/basemap/wmsService';
 import { createStyleDocument, mergePresentation, refreshPresentation, registerPresentationPort, type StyleDocument } from '@common/portrayal';
 import { stripTrailingSlash } from '@/config/publicRuntime';
 import { createCesiumLayerLabel } from './portrayal/cesiumLayerLabel';
+import { isViewerAlive } from '../utils/viewerGuard';
 
 const MERCATOR_HALF = 20037508.342789244;
 // 容量上限由 zIndexBands 在线服务子带（100~149）约束，Cesium 侧无 zIndex 限制
@@ -233,7 +234,11 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
             if (published && layerHandles.get(record.id) === entry) {
                 if (previous) layerHandles.set(record.id, previous); else layerHandles.delete(record.id);
             }
-            for (const layer of created) viewer.imageryLayers.remove(layer, true);
+            if (isViewerAlive(viewer)) {
+                for (const layer of created) {
+                    try { viewer.imageryLayers.remove(layer, true); } catch { /* ignore */ }
+                }
+            }
             for (const item of providers) if (!created.some((layer) => (layer.imageryProvider || layer.provider) === item.provider)) item.provider.destroy?.();
             finished = true;
         };
@@ -261,7 +266,13 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
             rollback,
             finalize() {
                 if (finished) return; finished = true;
-                try { for (const layer of previous?.layers || []) viewer.imageryLayers.remove(layer, true); }
+                try {
+                    if (isViewerAlive(viewer)) {
+                        for (const layer of previous?.layers || []) {
+                            try { viewer.imageryLayers.remove(layer, true); } catch { /* ignore */ }
+                        }
+                    }
+                }
                 finally { bindHealth(record, entry); }
                 viewer.scene?.requestRender?.();
             },
@@ -462,15 +473,10 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
     );
 
     // viewer 就绪自愈：适配器可能在 viewer 创建前挂载（如引擎切换时序），
-    // 就绪瞬间补一次 reconcile，保证注册表服务必然上图
-    let stopViewerWatch: any = null;
-    stopViewerWatch = watch(
-        () => !!getViewer?.()?.imageryLayers,
-        (ready) => {
-            if (ready) reconcile(store.records.value || []);
-        },
-        { immediate: true },
-    );
+    // 直接执行一次 reconcile，并在外部重新创建适配器时自然对齐（避免死 non-reactive watch）。
+    if (isViewerAlive(getViewer?.()) && getViewer?.()?.imageryLayers) {
+        reconcile(store.records.value || []);
+    }
 
     const adapter = {
         zoomTo(id: string | number) {
@@ -480,18 +486,17 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
             const viewer = getViewer?.();
             const Cesium = getCesium?.();
             const record = store.getRemoteService(String(id || '').replace('rsvc:', ''));
-            if (!viewer?.camera || !Cesium?.Rectangle?.fromDegrees || !record?.geographicBbox) return false;
+            if (!isViewerAlive(viewer) || !viewer?.camera || !Cesium?.Rectangle?.fromDegrees || !record?.geographicBbox) return false;
             const [w, s, e, n] = record.geographicBbox;
             return frameRectangle(viewer, Cesium, Cesium.Rectangle.fromDegrees(w, s, e, n), { duration: 1.2 });
         },
         dispose() {
             if (typeof stopWatch === 'function') stopWatch();
-            if (typeof stopViewerWatch === 'function') stopViewerWatch();
             unregisterRsvcEngineApi('cesium');
             unregisterImportPort();
             health.forEach((handle) => handle.dispose()); health.clear(); healthEntries.clear();
             const viewer = getViewer?.();
-            if (viewer?.imageryLayers) {
+            if (isViewerAlive(viewer) && viewer?.imageryLayers) {
                 for (const [, entry] of layerHandles) {
                     for (const layer of entry.layers) {
                         try {

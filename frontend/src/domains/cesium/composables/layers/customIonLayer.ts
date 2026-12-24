@@ -15,6 +15,7 @@ import { fitTilesetToTerrain } from '../dataImport/loaders/tilesetLoader';
 import { WEB_MERCATOR_WKIDS, registerI3SProjectionAdapter } from './i3sWebMercator';
 import { destroyPrimitive } from './layerUtils';
 import { withCesiumTilesetResourceBudget } from '../resourceBudget';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 export interface CustomIonLayerCtx {
     /** 宿主 Viewer 获取器 */
@@ -41,6 +42,8 @@ export interface CustomIonLayerCtx {
     googlePhotorealistic3DTilesVisible: { value: boolean };
     /** 当前地形 ref（清理解除时恢复） */
     activeTerrain: { value: string };
+    /** 地形切换（清理解除时恢复，可选） */
+    applyTerrain?: (value: string) => Promise<boolean>;
     /** 地形 Provider 构造（清理解除时恢复） */
     createTerrainProviderById: (value: string) => any;
     /** ion token 实时读取 */
@@ -57,7 +60,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
         getViewer, getCesium, message, dataImport, customIonAssetId, loadedAssetType,
         customIonHeightOffset, customIon3DTilesVisible, customIonTilesetReady,
         osmBuildingsVisible, googlePhotorealistic3DTilesVisible, activeTerrain,
-        createTerrainProviderById, getCesiumIonToken,
+        applyTerrain, createTerrainProviderById, getCesiumIonToken,
     } = ctx;
     let customIonTileset: any = null;
     let customIonPrimitive: any = null;  // 实际加入 scene 的 primitive（I3SDataProvider 或 Cesium3DTileset）
@@ -74,7 +77,8 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
     // 高度偏移滑杆 → 基于原始矩阵复合平移
     watch(customIonHeightOffset, (offset: any) => {
         const Cesium = getCesium?.();
-        if (!customIonTileset || !Cesium) return;
+        const viewer = getViewer?.();
+        if (!customIonTileset || !originMatrix || !Cesium || !isViewerAlive(viewer)) return;
 
         try {
             const center = customIonTileset.boundingSphere.center;
@@ -92,15 +96,15 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
                 new Cesium.Cartesian3(),
             );
 
-            // 基于原始矩阵复合平移变换：先还原原始位姿，再叠加偏移
+            // 基于原始矩阵复合世界坐标平移变换：左乘 translationMatrix
             const translationMatrix = Cesium.Matrix4.fromTranslation(offsetVector);
             customIonTileset.modelMatrix = Cesium.Matrix4.multiply(
-                originMatrix,
                 translationMatrix,
+                originMatrix,
                 new Cesium.Matrix4(),
             );
 
-            getViewer?.()?.scene?.requestRender?.();
+            viewer.scene?.requestRender?.();
         } catch (e) {
             console.warn('[CustomIon] 高度偏移应用失败:', e);
         }
@@ -240,7 +244,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
         const loadId = ++customIonTilesetLoadId;
         customIonTilesetLoadPromise = (async () => {
             const provider = await Cesium.IonImageryProvider.fromIonAssetId(assetId);
-            if (loadId !== customIonTilesetLoadId || !customIon3DTilesVisible.value) return null;
+            if (loadId !== customIonTilesetLoadId || !customIon3DTilesVisible.value || !isViewerAlive(viewer)) return null;
             customIonImageryLayer = viewer.imageryLayers.addImageryProvider(provider);
             // 设为半透明叠加，不完全遮挡底图
             customIonImageryLayer.alpha = 0.7;
@@ -299,7 +303,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
             const provider = await Cesium.CesiumTerrainProvider.fromIonAssetId(assetId, {
                 requestVertexNormals: true,
             });
-            if (loadId !== customIonTilesetLoadId || !customIon3DTilesVisible.value) return null;
+            if (loadId !== customIonTilesetLoadId || !customIon3DTilesVisible.value || !isViewerAlive(viewer)) return null;
             viewer.scene.terrainProvider = provider;
             customIonTerrainProvider = provider;
             viewer.scene.requestRender?.();
@@ -361,7 +365,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
 
         try {
             const tileset = await customIonTilesetLoadPromise;
-            if (loadId !== customIonTilesetLoadId || !customIon3DTilesVisible.value) {
+            if (loadId !== customIonTilesetLoadId || !customIon3DTilesVisible.value || !isViewerAlive(viewer)) {
                 destroyPrimitive(tileset);
                 return null;
             }
@@ -432,41 +436,69 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
             customI3SProjectionAdapterRelease = null;
         }
 
+        // 终止进行中的加载
+        customIonTilesetLoadId += 1;
+        customIonTilesetLoadPromise = null;
+        loadedAssetType.value = null;
+
         const viewer = getViewer?.();
-        const Cesium = getCesium?.();
-        if (!viewer?.scene || !Cesium) return;
+        const viewerAlive = isViewerAlive(viewer) && Boolean(viewer?.scene);
 
         // 清理影像层
         if (customIonImageryLayer) {
-            try {
-                viewer.imageryLayers.remove(customIonImageryLayer, true);
-            } catch {
-                /* ignore */
+            if (viewerAlive) {
+                try {
+                    viewer.imageryLayers.remove(customIonImageryLayer, true);
+                } catch {
+                    /* ignore */
+                }
             }
             customIonImageryLayer = null;
         }
 
-        // 清理地形 → 恢复用户之前选择的 terrain
+        // 清理地形 → 异步恢复用户之前选择的 terrain（绝不直接将 Promise 赋值给 terrainProvider）
         if (customIonTerrainProvider) {
-            try {
-                const viewer = getViewer?.();
-                if (viewer?.scene) {
-                    // 恢复 activeTerrain 对应的 Provider，避免粗暴回退椭球
-                    const terrainProvider = createTerrainProviderById(activeTerrain.value);
-                    viewer.scene.terrainProvider = terrainProvider;
-                }
-            } catch {
-                /* ignore */
-            }
             customIonTerrainProvider = null;
+            if (viewerAlive) {
+                const targetTerrain = activeTerrain.value;
+                const loadIdAtClear = customIonTilesetLoadId;
+                void (async () => {
+                    try {
+                        if (applyTerrain) {
+                            if (loadIdAtClear !== customIonTilesetLoadId || !isViewerAlive(getViewer?.())) {
+                                return;
+                            }
+                            await applyTerrain(targetTerrain);
+                            return;
+                        }
+                        const terrainProvider = await Promise.resolve(createTerrainProviderById(targetTerrain));
+                        const currentViewer = getViewer?.();
+                        if (
+                            loadIdAtClear !== customIonTilesetLoadId ||
+                            !isViewerAlive(currentViewer) ||
+                            !currentViewer?.scene
+                        ) {
+                            return;
+                        }
+                        if (terrainProvider) {
+                            currentViewer.scene.terrainProvider = terrainProvider;
+                            currentViewer.scene.requestRender?.();
+                        }
+                    } catch {
+                        /* ignore */
+                    }
+                })();
+            }
         }
 
         // 清理 3D Tiles / I3S
         if (customIonPrimitive) {
-            try {
-                viewer.scene.primitives.remove(customIonPrimitive);
-            } catch {
-                /* ignore */
+            if (viewerAlive) {
+                try {
+                    viewer.scene.primitives.remove(customIonPrimitive);
+                } catch {
+                    /* ignore */
+                }
             }
             customIonPrimitive = null;
             customIonTileset = null;
@@ -474,18 +506,19 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
             isRemoteServiceLoad = false;
             customIonTilesetReady.value = false;
             if (
+                viewerAlive &&
                 viewer?.scene?.globe &&
                 !osmBuildingsVisible.value &&
                 !googlePhotorealistic3DTilesVisible.value
             ) {
                 viewer.scene.globe.show = true;
             }
+        } else {
+            customIonTileset = null;
+            originMatrix = null;
+            isRemoteServiceLoad = false;
+            customIonTilesetReady.value = false;
         }
-
-        // 终止进行中的加载
-        customIonTilesetLoadId += 1;
-        customIonTilesetLoadPromise = null;
-        loadedAssetType.value = null;
     }
 
     const ION_ASSET_LOADING_OWNER = 'ion-asset';
@@ -573,7 +606,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
                         enableCollision: true,
                     }),
                 });
-                if (loadId !== customIonTilesetLoadId) {
+                if (loadId !== customIonTilesetLoadId || !isViewerAlive(viewer)) {
                     destroyPrimitive(i3sProvider);
                     i3sProjectionAdapter.release();
                     ownsI3SProjectionAdapter = false;
@@ -601,7 +634,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
                     maximumScreenSpaceError: 4,
                     enableCollision: true,
                 }));
-                if (loadId !== customIonTilesetLoadId) { destroyPrimitive(tileset); return; }
+                if (loadId !== customIonTilesetLoadId || !isViewerAlive(viewer)) { destroyPrimitive(tileset); return; }
 
                 customIonPrimitive = viewer.scene.primitives.add(tileset);
                 isRemoteServiceLoad = true;
@@ -609,6 +642,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
             customIonTileset = tileset;
             // 初始贴地（与数据 Tab 卡片同一几何口径：叶子基底采样 × 地形逐点配对 + 死区判定）
             const fitResult = await fitTilesetToTerrain({ tileset, viewer, Cesium, message });
+            if (loadId !== customIonTilesetLoadId || !isViewerAlive(viewer)) return;
             // 贴地完成后保存原始 matrix 作为高程滑杆的偏移基准
             originMatrix = tileset.modelMatrix.clone();
             customIonTilesetReady.value = true;

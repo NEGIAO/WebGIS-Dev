@@ -30,6 +30,7 @@ import ChatSessionDrawer from './ChatSessionDrawer.vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { useMarkdownRenderer } from '@common/utils/useMarkdownRenderer';
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
 import { createChatAgentConfig } from '@common/chat/composables/useChatAgentConfig';
 import { useAgentMapContext } from '@common/chat/composables/useAgentMapContext';
 import { createChatSession } from '@common/chat/composables/useChatSession';
@@ -356,6 +357,7 @@ export class Instance {
 				this.typewriterTimer = null;
 			}
 			this.gisCommander.value?.dispose?.();
+			this.chatStore.clearExecutor?.();
 		});
 
 		watch(
@@ -480,10 +482,20 @@ export class Instance {
 
 		const list = this.session.messages.value;
 		const last = list[list.length - 1];
-		if (last?.role === 'assistant' && !last.isToolStatus) {
-			delete last.streamingState;
-			if (!String(last.content || '').trim() && !String(last.reasoning || '').trim()) {
-				last.content = this.t('chat.stopped');
+		if (last?.role === 'assistant') {
+			if (!last.isToolStatus) {
+				delete last.streamingState;
+				if (!String(last.content || '').trim() && !String(last.reasoning || '').trim()) {
+					last.content = this.t('chat.stopped');
+				}
+			}
+			if (Array.isArray(last.toolCalls)) {
+				last.toolCalls.forEach((tc: any) => {
+					if (tc?.status === 'executing') {
+						tc.status = 'error';
+						tc.message = tc.message || this.t('chat.stopped');
+					}
+				});
 			}
 		}
 		this.session.schedulePersist();
@@ -576,6 +588,14 @@ export class Instance {
 		this.messageListRef.value?.scrollToBottom(false);
 		const toolResults = await this.agentExecutor.value.executeToolCalls(toolCalls);
 		if (seq !== this.requestSeq || !list.includes(statusMsg)) {
+			if (Array.isArray(statusMsg.toolCalls)) {
+				statusMsg.toolCalls.forEach((tc: any) => {
+					if (tc?.status === 'executing') {
+						tc.status = 'error';
+						tc.message = tc.message || this.t('chat.stopped');
+					}
+				});
+			}
 			return { toolResultSummary: '', userResultSummary: '', resultingMapContext: null };
 		}
 		const totalDurationMs = Math.max(0, Date.now() - statusStartedAt);
@@ -793,6 +813,7 @@ export class Instance {
 						roundBindings.flush();
 					} catch (roundErr: any) {
 						roundBindings.flush();
+						if (seq !== this.requestSeq) return;
 						delete list[finalIdx]?.streamingState;
 						if (roundErr?.isQuotaExceeded) {
 							const quotaMsg = this.t('chat.quotaToolUnavailable');
@@ -878,6 +899,7 @@ export class Instance {
 				this.finalizeMessageMeta(list[assistantMsgIndex], firstRound, firstStartedAt, firstThinkingStart);
 			}
 
+			if (seq !== this.requestSeq) return;
 			if (!this.config.isDefaultAIMode && !this.config.isPersonalMode && this.config.quotaExhausted) {
 				this.config.statusHint = this.t('chat.quotaExhaustedHint');
 			}
@@ -1110,12 +1132,8 @@ export class Instance {
 			return;
 		}
 		const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = this.t('chat.exportFilename', { date: new Date().toISOString().slice(0, 10) });
-		a.click();
-		URL.revokeObjectURL(url);
+		const fileName = this.t('chat.exportFilename', { date: new Date().toISOString().slice(0, 10) });
+		triggerBrowserDownload(blob, fileName);
 		this.message.success(this.t('chat.exported'));
 	};
 

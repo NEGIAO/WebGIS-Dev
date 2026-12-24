@@ -12,19 +12,19 @@
             <!-- 状态图标指示器 -->
             <div class="status-badge" aria-live="polite">
                 <!-- 1. 加载状态：双环脉冲 Spinner -->
-                <div v-if="currentState === 'loading'" class="spinner-box" aria-label="处理中">
+                <div v-if="currentState === 'loading'" class="spinner-box" :aria-label="t('oauth.processing')">
                     <div class="spinner-ring outer"></div>
                     <div class="spinner-ring inner"></div>
                     <div class="pulse-core"></div>
                 </div>
 
                 <!-- 2. 成功状态 -->
-                <div v-else-if="currentState === 'success'" class="icon-box success-box" aria-label="成功">
+                <div v-else-if="currentState === 'success'" class="icon-box success-box" :aria-label="t('oauth.success')">
                     <Check :size="28" :stroke-width="2.5" aria-hidden="true" />
                 </div>
 
                 <!-- 3. 失败状态 -->
-                <div v-else-if="currentState === 'error'" class="icon-box error-box" aria-label="失败">
+                <div v-else-if="currentState === 'error'" class="icon-box error-box" :aria-label="t('oauth.error')">
                     <X :size="28" :stroke-width="2.5" aria-hidden="true" />
                 </div>
             </div>
@@ -48,7 +48,7 @@
                     @click="goRegister"
                 >
                     <ArrowLeft class="btn-icon" :size="18" aria-hidden="true" />
-                    <span>返回登录 / 注册</span>
+                    <span>{{ t('auth.backToLogin') }}</span>
                 </button>
             </div>
         </main>

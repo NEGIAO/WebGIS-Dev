@@ -1,6 +1,7 @@
 import { loadJsZip } from './loadJsZip';
 import { normalizePath, getExtension } from '@common/utils/pathUtils';
 import { yieldSlice } from './yieldUi';
+import { MAX_ARCHIVE_DEPTH, MAX_TOTAL_UNCOMPRESSED_BYTES } from './decompressFile';
 import type { ImportProgressUpdate } from './pipeline';
 
 export type FlattenedResource = {
@@ -90,7 +91,12 @@ async function flattenArchive(
     basePath: string,
     archiveExt = 'zip',
     options: FlattenOptions = {},
+    depth = 0,
+    budget: { totalBytes: number } = { totalBytes: 0 },
 ): Promise<FlattenedResource[]> {
+    if (depth > MAX_ARCHIVE_DEPTH) {
+        throw new Error(`压缩包嵌套层级超过上限（最多 ${MAX_ARCHIVE_DEPTH} 层）`);
+    }
     options.signal?.throwIfAborted();
     const JSZip = await loadJsZip();
     const zip = await JSZip.loadAsync(buffer);
@@ -121,6 +127,7 @@ async function flattenArchive(
     interface JsZipEntry {
         name: string;
         dir: boolean;
+        _data?: { uncompressedSize?: number };
         async(type: 'arraybuffer'): Promise<ArrayBuffer>;
     }
 
@@ -130,7 +137,19 @@ async function flattenArchive(
         options.signal?.throwIfAborted();
         const entryPath = normalizePath(entry.name);
         const entryExt = getExtension(entryPath);
+        const declaredSize = Number((entry as unknown as JsZipEntry)._data?.uncompressedSize);
+        if (
+            Number.isFinite(declaredSize) &&
+            declaredSize > 0 &&
+            declaredSize > MAX_TOTAL_UNCOMPRESSED_BYTES - budget.totalBytes
+        ) {
+            throw new Error(`压缩包解压总大小超过安全上限（${MAX_TOTAL_UNCOMPRESSED_BYTES / (1024 * 1024)} MB）`);
+        }
         const entryBuffer = await entry.async('arraybuffer');
+        budget.totalBytes += entryBuffer.byteLength;
+        if (budget.totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+            throw new Error(`压缩包解压总大小超过安全上限（${MAX_TOTAL_UNCOMPRESSED_BYTES / (1024 * 1024)} MB）`);
+        }
         options.signal?.throwIfAborted();
         options.onProgress?.({ stage: 'parsing', message: `正在解压：${entryPath}` });
 
@@ -145,7 +164,7 @@ async function flattenArchive(
 
         if (isArchive(ext)) {
             const nestedBase = innerPath.replace(/\.[^/.]+$/, '');
-            const nested = await flattenArchive(entryBuffer, nestedBase, ext, options);
+            const nested = await flattenArchive(entryBuffer, nestedBase, ext, options, depth + 1, budget);
             output.push(...nested);
             continue;
         }

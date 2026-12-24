@@ -5,12 +5,13 @@
 """
 
 import logging
+import math
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.auth import require_api_access_or_guest_noconsume
 
-from .models import SpatialAnalysisRequest
+from .models import MAX_SPATIAL_FEATURES, SpatialAnalysisRequest
 from .utils import (
     _get_transformer,
     geojson_features_to_shapely,
@@ -50,6 +51,17 @@ def spatial_analysis(
     """
     operation = request.operation.lower().strip()
 
+    if len(request.features_a.features) > MAX_SPATIAL_FEATURES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"图层 A 要素数量超过上限（最多 {MAX_SPATIAL_FEATURES}）",
+        )
+    if request.features_b and len(request.features_b.features) > MAX_SPATIAL_FEATURES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"图层 B 要素数量超过上限（最多 {MAX_SPATIAL_FEATURES}）",
+        )
+
     # 解析图层 A 几何（4326），转换到 3857
     geoms_a_4326 = geojson_features_to_shapely(request.features_a.features)
     geoms_a = reproject_geoms_to_3857(geoms_a_4326)
@@ -62,14 +74,20 @@ def spatial_analysis(
         geoms_b_4326 = geojson_features_to_shapely(request.features_b.features)
         geoms_b = reproject_geoms_to_3857(geoms_b_4326)
 
-    # bbox 转换到 3857（如果提供）
+    # bbox 转换到 3857（如果提供），校验有限值并钳制 Web Mercator 纬度上限
     bbox_3857 = None
     if request.bbox:
         if len(request.bbox) != 4:
             raise HTTPException(status_code=400, detail="bbox 必须为 [minLon, minLat, maxLon, maxLat]")
+        if not all(math.isfinite(float(v)) for v in request.bbox):
+            raise HTTPException(status_code=400, detail="bbox 含非有限数值")
+        min_lon = max(-180.0, min(180.0, float(request.bbox[0])))
+        min_lat = max(-85.05112878, min(85.05112878, float(request.bbox[1])))
+        max_lon = max(-180.0, min(180.0, float(request.bbox[2])))
+        max_lat = max(-85.05112878, min(85.05112878, float(request.bbox[3])))
         t = _get_transformer("EPSG:4326", "EPSG:3857")
-        x1, y1 = t.transform(request.bbox[0], request.bbox[1])
-        x2, y2 = t.transform(request.bbox[2], request.bbox[3])
+        x1, y1 = t.transform(min_lon, min_lat)
+        x2, y2 = t.transform(max_lon, max_lat)
         bbox_3857 = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
 
     try:
@@ -132,7 +150,7 @@ def spatial_analysis(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"空间分析异常: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"空间分析失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="空间分析处理失败，请检查输入数据或稍后重试")
 
     # 结果从 3857 转回 4326
     result = reproject_result_to_4326(result)

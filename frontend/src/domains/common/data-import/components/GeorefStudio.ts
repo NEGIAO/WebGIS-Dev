@@ -193,6 +193,7 @@ export class Instance {
     private ovitalTdtkey = '';
     private henuArcgisToken = '';
     private estimateTimer: ReturnType<typeof setTimeout> | null = null;
+    private isUnmounted = false;
 
     constructor(_props: GeorefStudioProps, ctx: SetupContext<EmitsType>) {
         this.emit = ctx.emit;
@@ -346,7 +347,7 @@ export class Instance {
      */
     public sidecarAutoHint = computed(() => {
         const meta = this.exported.value?.meta;
-        if (!meta) return this.t('georef.sidecarAutoFilled');
+        if (!meta) return '';
         const box = Array.isArray(meta.bbox_4326) && meta.bbox_4326.length === 4
             ? meta.bbox_4326.map((value) => formatMetric(value, 4)).join(', ')
             : '';
@@ -468,11 +469,14 @@ export class Instance {
 
         onMounted(async () => {
             const tokens: any = await loadRuntimeMapTokens();
+            if (this.isUnmounted) return;
             this.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey, tokens?.henuArcgisToken);
             this.scheduleEstimate(0);
         });
 
         onBeforeUnmount(() => {
+            this.isUnmounted = true;
+            this.estimateSeq += 1;
             if (this.estimateTimer !== null) {
                 clearTimeout(this.estimateTimer);
                 this.estimateTimer = null;
@@ -507,9 +511,11 @@ export class Instance {
 
     /** 防抖预览：框选或长边变化后重新计算层级与分辨率。 */
     private scheduleEstimate(delay = 350) {
+        if (this.isUnmounted) return;
         if (this.estimateTimer !== null) clearTimeout(this.estimateTimer);
         this.estimateTimer = setTimeout(() => {
             this.estimateTimer = null;
+            if (this.isUnmounted) return;
             void this.refreshEstimate();
         }, delay);
     }
@@ -607,16 +613,20 @@ export class Instance {
                 max_edge: Number(this.maxEdge.value),
                 ...(maxZoom !== undefined ? { max_zoom: maxZoom } : {}),
                 basemap_name: this.activePreset.value?.label || '',
-            }, (detail) => setLoadingProgressDetail({
-                loaded: detail.loaded,
-                total: detail.total,
-                unit: 'bytes',
-                label: '下载数据',
-            }, georefOwner)), {
+            }, (detail) => {
+                if (this.isUnmounted) return;
+                setLoadingProgressDetail({
+                    loaded: detail.loaded,
+                    total: detail.total,
+                    unit: 'bytes',
+                    label: '下载数据',
+                }, georefOwner);
+            }), {
                 owner: georefOwner,
                 progress: 0,
                 progressDetail: { loaded: 0, unit: 'bytes', label: '下载数据' },
             });
+            if (this.isUnmounted) return;
             if (
                 typeof result.info?.planned_zoom === 'number'
                 && result.info.zoom < result.info.planned_zoom
@@ -651,10 +661,13 @@ export class Instance {
             triggerBrowserDownload(this.exported.value.pngBlob, `${base}.png`);
             this.message.success(this.t('georef.exportSuccess'));
         } catch (error) {
+            if (this.isUnmounted) return;
             this.message.error(error instanceof Error ? error.message : this.t('georef.exportFailed'));
         } finally {
-            this.exporting.value = false;
-            this.progressText.value = '';
+            if (!this.isUnmounted) {
+                this.exporting.value = false;
+                this.progressText.value = '';
+            }
         }
     };
 
@@ -805,6 +818,7 @@ export class Instance {
      * 把进度条重置为 0 而不是沿用上传阶段的 100%。
      */
     private reportRestoreProgress = (owner: string, fileSize: number) => (detail: GeorefRestoreProgress): void => {
+        if (this.isUnmounted) return;
         if (detail.phase === 'upload') {
             setLoadingProgressDetail({
                 loaded: detail.loaded,
@@ -861,6 +875,7 @@ export class Instance {
                 progress: 0,
                 progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
             });
+            if (this.isUnmounted) return;
             const headers = response.headers as Record<string, any>;
             this.aspectWarning.value = headers['x-georef-aspect-warning'] === '1';
             this.downscaledWarning.value = headers['x-georef-downscaled-warning'] === '1';
@@ -877,10 +892,13 @@ export class Instance {
             this.message.success(this.t('georef.restoreSuccess'));
             // 降采样提示已在模板内联常驻（.field-hint.warning），不再额外弹 toast，避免同文案出现两次
         } catch (error) {
+            if (this.isUnmounted) return;
             this.message.error(error instanceof Error ? error.message : this.t('georef.restoreFailed'));
         } finally {
-            this.restoring.value = false;
-            this.progressText.value = '';
+            if (!this.isUnmounted) {
+                this.restoring.value = false;
+                this.progressText.value = '';
+            }
         }
     };
 
@@ -914,6 +932,7 @@ export class Instance {
                 owner, progress: 0,
                 progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
             });
+            if (this.isUnmounted) return;
             const headers = response.headers as Record<string, any>;
             const fallbackExt = mode === 'vector' ? 'geojson' : 'zip';
             const fallback = filenameFromDisposition(
@@ -939,10 +958,13 @@ export class Instance {
             }
             this.message.success(this.t(mode === 'vector' ? 'georef.vectorRestoreSuccess' : 'georef.model3dRestoreSuccess'));
         } catch (error) {
+            if (this.isUnmounted) return;
             this.message.error(error instanceof Error ? error.message : this.t('georef.restoreFailed'));
         } finally {
-            this.restoring.value = false;
-            this.progressText.value = '';
+            if (!this.isUnmounted) {
+                this.restoring.value = false;
+                this.progressText.value = '';
+            }
         }
     };
 

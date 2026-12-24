@@ -7,9 +7,9 @@ import { storeToRefs } from 'pinia';
 import { useAppStore, type LoadingProgressDetail } from '@common/app/stores/useAppStore';
 import { useLocale } from '@common/app/useLocale';
 import { useImportActivity } from '@common/data-import/useImportActivity';
-import { formatLoadingProgressDetail } from '@common/data-import/progressFormat';
-import { formatByteSize, type CrsConfirmInfo } from '@common/data-import/crs/crsConfirm';
-import { formatLargeByteSize, type LargeFileConfirmInfo } from '@common/data-import/largeFileConfirm';
+import { formatByteSize, formatLoadingProgressDetail } from '@common/data-import/progressFormat';
+import type { CrsConfirmInfo } from '@common/data-import/crs/crsConfirm';
+import type { LargeFileConfirmInfo } from '@common/data-import/largeFileConfirm';
 import type { ImportInputRequest, ImportTaskSummary } from '@common/data-import/pipeline';
 import { AlertTriangle, Check, Globe, Upload, X } from '@lucide/vue';
 
@@ -174,14 +174,14 @@ export class Instance {
         return { ...entry, fileInfo: entry.meta as unknown as LargeFileConfirmInfo };
     };
 
-    public formatLargeSize = (bytes: number): string => formatLargeByteSize(bytes);
+    public formatLargeSize = (bytes: number): string => formatByteSize(bytes);
 
     public formatCrsScale = (info: CrsConfirmInfo): string => {
         const parts: string[] = [];
         if (info.featureCount && info.featureCount > 0) {
             parts.push(this.t('common.importCrsFeatures', { count: info.featureCount.toLocaleString() }));
         }
-        const size = formatByteSize(info.fileSizeBytes);
+        const size = info.fileSizeBytes != null && info.fileSizeBytes > 0 ? formatByteSize(info.fileSizeBytes) : '';
         if (size) parts.push(size);
         return parts.join(' · ');
     };

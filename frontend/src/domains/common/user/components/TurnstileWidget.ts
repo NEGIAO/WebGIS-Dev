@@ -1,6 +1,6 @@
 /** 认证页挑战宿主：运行时公开配置为唯一来源，密钥永不进入前端。 */
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from 'vue';
-import backendAPI from '@/api/backend/client';
+import { apiGetPublicConfig } from '@/api/backend/runtime';
 import { useLocale } from '@common/app/useLocale';
 import {
     createTurnstileChallenge,
@@ -32,22 +32,14 @@ export default defineComponent({
         const gateStatus = ref<TurnstileGateStatus>('idle');
         const gateNotice = ref('');
         const isAuto = computed(() => props.auto);
-        let configPromise: Promise<TurnstileConfig> | null = null;
-
-        /** 公开配置一次缓存；失败时清空缓存允许下次重试。 */
+        /** 公开配置复用模块级缓存；失败时允许重试。 */
         const getConfig = (): Promise<TurnstileConfig> => {
-            if (!configPromise) {
-                configPromise = backendAPI.get('/api/config/public').then((response: any) => {
-                    const data = response?.data ?? response;
-                    const mode = data?.turnstile?.mode ?? 'off';
-                    if (!['off', 'log', 'enforce'].includes(mode)) throw new Error('auth.turnstileUnavailable');
-                    return { mode, siteKey: String(data?.turnstile?.site_key || '') };
-                }).catch((error: unknown) => {
-                    configPromise = null;
-                    throw error;
-                });
-            }
-            return configPromise!;
+            return apiGetPublicConfig({ silent: true }).then((response: any) => {
+                const data = response?.data ?? response;
+                const mode = data?.turnstile?.mode ?? 'off';
+                if (!['off', 'log', 'enforce'].includes(mode)) throw new Error('auth.turnstileUnavailable');
+                return { mode, siteKey: String(data?.turnstile?.site_key || '') };
+            });
         };
         const getContainer = async () => {
             await nextTick();
@@ -119,10 +111,12 @@ export default defineComponent({
                 void gate.start(props.action);
                 return;
             }
-            // 懒触发场景（僵尸验证弹层）：弹层打开即预热公开配置与官方脚本，
-            // 不渲染 widget/不发起挑战；用户点击时可直接渲染，缩短 30s 窗口消耗。
-            void getConfig().catch(() => {});
-            void loadTurnstileApi().catch(() => {});
+            // 懒触发场景（僵尸验证弹层）：仅当 Turnstile 非 off 时才预热官方脚本
+            void getConfig()
+                .then((cfg) => {
+                    if (cfg.mode !== 'off') void loadTurnstileApi().catch(() => {});
+                })
+                .catch(() => {});
         });
         onBeforeUnmount(() => {
             challenge.dispose();

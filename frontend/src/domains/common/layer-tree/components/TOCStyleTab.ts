@@ -1,17 +1,21 @@
 /** TOC统一表达编辑器；组件只编排UI，地图动作经portrayal端口完成。 */
 import { computed, defineComponent, ref, toRef, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
-import { Layers, Paintbrush, Palette, SlidersHorizontal, Type, ListFilter, Eye, RotateCcw, Download, Upload, Plus, X, Sparkles, Sun, Moon } from '@lucide/vue';
+import { ArrowLeftRight, Layers, Paintbrush, Palette, SlidersHorizontal, Trash2, Type, ListFilter, Eye, RotateCcw, Download, Upload, Plus, X, Sparkles, Sun, Moon, Wand2 } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
 import { useLayerStore } from '@/stores';
 import {
+    buildRampGradientCss,
     CARTOGRAPHIC_FONT_PRESETS,
     CARTOGRAPHIC_LABEL_TEMPLATES,
     CARTOGRAPHIC_SYMBOL_TEMPLATES,
+    COLOR_RAMPS,
     computeSafePointLabelOffset,
     forgePointSymbol,
     getCartographicLabelTemplate,
     getCartographicSymbolTemplate,
+    type BreakMethod,
     type CartographicSymbolTemplate,
+    type ColorRampId,
     type LabelPresetId,
 } from '@common/portrayal';
 import { useStyleEditor } from '@common/layer-tree/style/useStyleEditor';
@@ -27,7 +31,7 @@ export type TOCStyleTabProps = ExtractPropTypes<typeof propDefine>;
 
 export default defineComponent({
     name: 'TOCStyleTab',
-    components: { AccordionCard, Layers, Paintbrush, Palette, SlidersHorizontal, Type, ListFilter, Eye, RotateCcw, Download, Upload, Plus, X, Sparkles, Sun, Moon, PortrayalShowcasePanel, ThemedSelect },
+    components: { AccordionCard, ArrowLeftRight, Layers, Paintbrush, Palette, SlidersHorizontal, Trash2, Type, ListFilter, Eye, RotateCcw, Download, Upload, Plus, X, Sparkles, Sun, Moon, Wand2, PortrayalShowcasePanel, ThemedSelect },
     props: propDefine,
     emits: ['apply-style-template', 'update-draw-style', 'update-layer-style', 'update-cesium-layer-style'],
     setup(props, ctx) { return new Instance(props, ctx); },
@@ -113,6 +117,31 @@ export class Instance {
     public dashOptions = computed(() => ['solid', 'dash', 'dot', 'dash-dot'].map((value) => ({ value, label: this.t(`portrayal.${value}`) })));
     public patternOptions = computed(() => ['solid', 'hatch', 'crosshatch', 'dots'].map((value) => ({ value, label: this.t(`portrayal.${value}`) })));
     public rendererOptions = computed(() => ['single', 'unique', 'class-breaks', 'rules'].map((value) => ({ value, label: this.t(`portrayal.renderer.${value}`) })));
+    public rendererModes = computed(() => (['single', 'unique', 'class-breaks', 'rules'] as const).map((value) => ({
+        value,
+        label: this.t(`portrayal.rendererShort.${value}`),
+        title: this.t(`portrayal.renderer.${value}`),
+    })));
+    public breakMethodOptions = computed(() => (['quantile', 'equal-interval', 'jenks'] as const).map((value) => ({
+        value,
+        label: this.t(`portrayal.breakMethods.${value}`),
+    })));
+    public breakCountOptions = [3, 4, 5, 6, 7, 8, 9, 10].map((value) => ({ value, label: `${value}` }));
+    public activeColorRamps = computed(() => {
+        const isUnique = this.presentation.rendererType.value === 'unique';
+        return COLOR_RAMPS
+            .filter((ramp) => (isUnique ? ramp.kind === 'qualitative' : ramp.kind !== 'qualitative'))
+            .map((ramp) => ({
+                id: ramp.id,
+                gradient: buildRampGradientCss(ramp.id, this.presentation.rampReversed.value),
+            }));
+    });
+    public fieldStatsLabel = computed(() => {
+        const stats = this.presentation.fieldStats.value;
+        if (!stats) return '';
+        const typeLabel = this.t(stats.isMostlyNumeric ? 'portrayal.fieldTypeNumeric' : 'portrayal.fieldTypeCategory');
+        return this.t('portrayal.fieldStatsSummary', { type: typeLabel, unique: stats.uniqueCount, total: stats.total });
+    });
     public sourceOptions = computed(() => ['preserve', 'merge', 'replace'].map((value) => ({ value, label: this.t(`portrayal.${value}`) })));
     public placementOptions = computed(() => ['point', 'line'].map((value) => ({ value, label: this.t(`portrayal.placement.${value}`), disabled: value === 'line' && this.presentation.capabilities.value?.linePlacement.support === 'unsupported' })));
     public fieldOptions = computed(() => [{ value: '', label: this.t('portrayal.autoField') }, ...this.presentation.fields.value.map((value) => ({ value, label: value }))]);
@@ -230,5 +259,29 @@ export class Instance {
         const input = event.currentTarget;
         if (!(input instanceof HTMLInputElement)) return;
         this.labelForm.value.fontWeight = input.checked ? 'bold' : 'normal';
+    };
+
+    public pickColorRamp = (rampId: ColorRampId): void => {
+        this.presentation.applyColorRamp(rampId);
+    };
+
+    public onBreakMethodChange = (method: string): void => {
+        this.presentation.setBreakMethod(method as BreakMethod);
+    };
+
+    public onBreakCountChange = (count: string | number): void => {
+        this.presentation.setBreakCount(Number(count));
+    };
+
+    public onDefaultColorInput = (event: Event): void => {
+        const input = event.currentTarget;
+        if (!(input instanceof HTMLInputElement)) return;
+        this.presentation.setDefaultRuleColor(input.value);
+    };
+
+    public onRendererFieldChange = (event: Event): void => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement)) return;
+        this.presentation.selectRendererField(input.value.trim());
     };
 }

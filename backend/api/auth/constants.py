@@ -149,26 +149,23 @@ def _normalize_guest_device_id(raw_value: Optional[str]) -> str:
 
 
 def is_private_client_ip(raw_value: Optional[str]) -> bool:
-    """是否为私网/回环/链路本地/保留地址（容器网关 IP 属此类）。
+    """是否为私网/回环/链路本地/CGNAT/保留地址（委托 core.net_guard.is_private_ip 单一真相源）。
 
     V3.7.15 起用途扩展（安全相关）：除在线 presence 过滤外，还作为
     `_extract_identity_ip` 判定「公网可信跳」的核心依据——返回 True 的跳
-    会被跳过，不参与游客配额桶 / 签发限频键派生。因此本函数的结果直接
-    影响反滥用身份主体，不得放宽判据（如需调整须同步评估身份伪造风险）。
+    会被跳过，不参与游客配额桶 / 签发限频键派生。
     非法 IP 文本返回 False（交给其它判据处理）。
     """
+    from core.net_guard import is_private_ip
+
+    text = str(raw_value or "").strip()
+    if not text:
+        return False
     try:
-        parsed = ipaddress.ip_address(str(raw_value or "").strip())
+        ipaddress.ip_address(text)
     except ValueError:
         return False
-    return bool(
-        parsed.is_private
-        or parsed.is_loopback
-        or parsed.is_link_local
-        or parsed.is_reserved
-        or parsed.is_multicast
-        or parsed.is_unspecified
-    )
+    return is_private_ip(text)
 
 
 def is_standard_guest_device_id(raw_value: Optional[str]) -> bool:

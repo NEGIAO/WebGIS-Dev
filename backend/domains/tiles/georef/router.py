@@ -10,22 +10,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import logging
 import math
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import List, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from PIL import Image
 from pydantic import BaseModel, Field
 
 from api.auth import require_login
 from api.auth.constants import resolve_quota_subject
+from core.time_utils import BEIJING_TZ
 from ..download.download import _normalize_bbox, _validate_tile_template_async
 from .georef_engine import (
     DEFAULT_MAX_EDGE,
@@ -53,12 +56,22 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/georef", tags=["Georef"])
 
 # 北京时间（与下载任务状态一致）
-_BEIJING_TZ = timezone(timedelta(hours=8))
+_BEIJING_TZ = BEIJING_TZ
+# 限制并发重型影像/矢量/3D 回注任务数，避免同时占用 GB 级内存
+_GEOREF_SEMAPHORE = asyncio.BoundedSemaphore(2)
 # 上传图片 32MB 上限：1024² PNG 通常 < 3MB，留出 AI 输出 2048² 的余量
 _MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 # sidecar `.georef.json` 上限：与前端校验一致（纯文本坐标契约，正常 < 10KB）
 _MAX_SIDECAR_BYTES = 1024 * 1024
-_ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
+_ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "application/octet-stream"}
+
+
+def _has_valid_image_magic(data: bytes) -> bool:
+    return (
+        data.startswith(b"\x89PNG\r\n\x1a\n")
+        or data.startswith(b"\xff\xd8\xff")
+        or (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+    )
 
 
 class GeorefExportRequest(BaseModel):
@@ -233,12 +246,13 @@ async def export(
         bbox4326 = _normalize_bbox(payload.bbox, payload.bbox_crs)
         plan = plan_export(bbox4326, payload.max_edge, max_zoom=payload.max_zoom)
         exported_at = datetime.now(_BEIJING_TZ).isoformat(timespec="seconds")
-        result = await export_png(
-            payload.tile_url_template,
-            plan,
-            basemap_name=payload.basemap_name or "",
-            exported_at=exported_at,
-        )
+        async with _GEOREF_SEMAPHORE:
+            result = await export_png(
+                payload.tile_url_template,
+                plan,
+                basemap_name=payload.basemap_name or "",
+                exported_at=exported_at,
+            )
     except HTTPException:
         raise
     except ValueError as exc:
@@ -277,13 +291,16 @@ async def restore(
         raise HTTPException(status_code=400, detail="上传图片为空")
     if len(image_bytes) > _MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="上传图片超过 32MB 上限")
-    content_type = str(image.content_type or "").lower()
+    content_type = str(image.content_type or "").split(";", 1)[0].strip().lower()
     if content_type and content_type not in _ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="仅支持 PNG / JPEG / WebP 图片")
+    if not _has_valid_image_magic(image_bytes):
         raise HTTPException(status_code=400, detail="仅支持 PNG / JPEG / WebP 图片")
 
     try:
-        meta = await _read_upload_metadata(metadata, image_bytes)
-        result = restore_geotiff(image_bytes, meta)
+        async with _GEOREF_SEMAPHORE:
+            meta = await _read_upload_metadata(metadata, image_bytes)
+            result = await run_in_threadpool(restore_geotiff, image_bytes, meta)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -346,7 +363,10 @@ async def restore_vector(
         meta = await _require_metadata_upload(metadata)
         if coord_space not in VECTOR_COORD_SPACES:
             raise ValueError(f"coord_space 必须是 {', '.join(VECTOR_COORD_SPACES)} 之一")
-        result_bytes, stats = restore_vector_geojson(raw, meta, coord_space, source_w, source_h)
+        async with _GEOREF_SEMAPHORE:
+            result_bytes, stats = await run_in_threadpool(
+                restore_vector_geojson, raw, meta, coord_space, source_w, source_h
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -390,7 +410,10 @@ async def restore_3d(
         meta = await _require_metadata_upload(metadata)
         if scale_mode not in MODEL3D_SCALE_MODES:
             raise ValueError(f"scale_mode 必须是 {', '.join(MODEL3D_SCALE_MODES)} 之一")
-        result = restore_model3d_tileset(raw, meta, scale_mode, altitude_m, heading_deg)
+        async with _GEOREF_SEMAPHORE:
+            result = await run_in_threadpool(
+                restore_model3d_tileset, raw, meta, scale_mode, altitude_m, heading_deg
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:

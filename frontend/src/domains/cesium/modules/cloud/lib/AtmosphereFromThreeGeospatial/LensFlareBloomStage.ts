@@ -168,13 +168,17 @@ export class LensFlareBloomStage {
     const scene = this.viewer.scene;
     const self = this;
 
+    const scratchCamWC = new Cesium.Cartesian3();
+    const scratchSunWC = new Cesium.Cartesian3(1, 0, 0);
+    const scratchSunFallback = new Cesium.Cartesian3(1, 0, 0);
+
     this.stage = new Cesium.PostProcessStage({
       name: 'LensFlareBloom',
       fragmentShader: LENS_FLARE_FRAGMENT,
       uniforms: {
-        u_cameraPositionWC: () => self.viewer.camera.positionWC.clone(),
+        u_cameraPositionWC: () => Cesium.Cartesian3.clone(self.viewer.camera.positionWC, scratchCamWC),
         u_sunDirectionWC: () =>
-          (scene.context?.uniformState?.sunDirectionWC ?? new Cesium.Cartesian3(1, 0, 0)).clone(),
+          Cesium.Cartesian3.clone(scene.context?.uniformState?.sunDirectionWC ?? scratchSunFallback, scratchSunWC),
         u_bottomRadiusMeters: () => self.bottomRadiusMeters,
         u_bloomIntensity: () => self.bloomIntensity,
         u_ghostIntensity: () => self.ghostIntensity,
@@ -197,13 +201,14 @@ export class LensFlareBloomStage {
 
   destroy() {
     if (this._gui) {
-      this._gui.destroy();
+      try { this._gui.destroy(); } catch { /* ignore */ }
       this._gui = null;
     }
-    if (this.stage && this.viewer.scene.postProcessStages) {
-      this.viewer.scene.postProcessStages.remove(this.stage);
-      this.stage = null;
+    const alive = Boolean(this.viewer && !this.viewer.isDestroyed?.());
+    if (alive && this.stage && this.viewer?.scene?.postProcessStages) {
+      try { this.viewer.scene.postProcessStages.remove(this.stage); } catch { /* ignore */ }
     }
+    this.stage = null;
   }
 }
 

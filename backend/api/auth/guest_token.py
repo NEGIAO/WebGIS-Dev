@@ -15,7 +15,7 @@ import logging
 import threading
 import time
 from collections import deque
-from typing import Any, Deque, Dict, Optional, Tuple
+from typing import Any, Deque, Dict, Optional
 
 from config import get_effective_int, get_str
 
@@ -171,6 +171,7 @@ def register_guest_session(
     user_agent: str = "",
     guest_device_id: str = "",
     geo: Optional[Any] = None,
+    username: Optional[str] = None,
 ) -> bool:
     """游客 token 签发后同步登记 sessions 行（管理员可在一张表里维护/删除）。
 
@@ -187,6 +188,7 @@ def register_guest_session(
     uid = str(guest_uid or "").strip()
     if not token or not uid:
         return False
+    session_username = str(username or "").strip() or uid
     now_iso = _iso(_utc_now())
     try:
         with get_auth_db_connection() as conn:
@@ -201,7 +203,7 @@ def register_guest_session(
                 """,
                 (
                     token,
-                    uid,
+                    session_username,
                     uid,
                     str(guest_device_id or "")[:128],
                     str(ip or "")[:128],
@@ -222,12 +224,9 @@ def register_guest_session(
 
 
 def revoke_guest_uid(guest_uid: str, reason: str = "") -> None:
-    """撤销游客身份：归档并删除该 uid 的全部 sessions 行（含续签产生的多条 token）。"""
+    """撤销游客身份：归档并删除该 uid 的全部 sessions 行（保留地理字段）。"""
     from .db import get_auth_db_connection
-    from .session_archive import (
-        ARCHIVE_REASON_REVOKED,
-        _row_to_session_dict,
-    )
+    from .session_archive import ARCHIVE_REASON_REVOKED, archive_and_delete_tokens_locked
 
     uid = str(guest_uid or "").strip()
     if not uid:
@@ -235,20 +234,12 @@ def revoke_guest_uid(guest_uid: str, reason: str = "") -> None:
     try:
         with get_auth_db_connection() as conn:
             rows = conn.execute(
-                "SELECT token, username, role, guest_uid, guest_device_id, ip, user_agent, "
-                "requires_email_binding, created_at, expires_at, last_seen_at "
-                "FROM sessions WHERE role = 'guest' AND (guest_uid = ? OR username = ?)",
+                "SELECT token FROM sessions WHERE role = 'guest' AND (guest_uid = ? OR username = ?)",
                 (uid, uid),
             ).fetchall()
-            archived_rows = [_row_to_session_dict(row) for row in rows]
-            if archived_rows:
-                from .session_archive import archive_session_rows_locked
-
-                archive_session_rows_locked(conn, archived_rows, ARCHIVE_REASON_REVOKED)
-                conn.executemany(
-                    "DELETE FROM sessions WHERE token = ?",
-                    [(str(row.get("token") or ""),) for row in archived_rows],
-                )
+            tokens = [str(row[0] or "") for row in rows if row and row[0]]
+            if tokens:
+                archive_and_delete_tokens_locked(conn, tokens, ARCHIVE_REASON_REVOKED)
             conn.commit()
     except Exception as exc:
         logger.warning("撤销游客 session 失败: %s", exc)
@@ -299,6 +290,9 @@ def verify_guest_token_active(token: str) -> Optional[str]:
         return None
 
 
+_DEFAULT_VERIFY_GUEST_TOKEN_ACTIVE = verify_guest_token_active
+
+
 class GuestIssueLimiter:
     """进程内滑动窗口限频器（游客身份新签发专用）。
 
@@ -310,7 +304,7 @@ class GuestIssueLimiter:
     def __init__(self, window_seconds: int = 3600, max_keys: int = 100_000):
         self._window_seconds = int(window_seconds)
         self._max_keys = int(max_keys)
-        self._events: Dict[str, Deque[int]] = {}
+        self._events: Dict[str, Deque[float]] = {}
         self._lock = threading.Lock()
         self._last_prune = 0.0
 
@@ -330,9 +324,9 @@ class GuestIssueLimiter:
 
     def allow(self, key: str, limit: int) -> bool:
         """窗口内第 limit+1 次返回 False（不含本次）；limit<=0 恒 False。"""
-        now = time.time()
+        now = time.monotonic()
         with self._lock:
-            if now - self._last_prune > 600:
+            if now - self._last_prune > 600 or len(self._events) >= self._max_keys:
                 self._prune_expired_locked(now)
                 self._last_prune = now
 

@@ -129,6 +129,7 @@ export function useCesiumLayers({
         initCustomTerrain,
         applyTerrain,
         applyTerrainSceneFlags,
+        cleanupTerrain,
         createTerrainProviderById,
     } = createTerrainManager({
         getViewer,
@@ -187,6 +188,7 @@ export function useCesiumLayers({
         osmBuildingsVisible,
         googlePhotorealistic3DTilesVisible,
         activeTerrain,
+        applyTerrain,
         createTerrainProviderById,
         getCesiumIonToken,
     });
@@ -203,6 +205,7 @@ export function useCesiumLayers({
         createImageryProvidersById,
         createImageryProviderViewModels,
         createTerrainProviderViewModels,
+        cancelWmsResolve,
     } = createImageryProviderBuilderSuite({
         getCesium,
         getTiandituToken,
@@ -603,6 +606,8 @@ export function useCesiumLayers({
             rsvcInitStopTimer = null;
         }
         basemapSwitcher.cleanup();
+        cancelWmsResolve();
+        cleanupTerrain();
         clearBaseImageryLayers();
         clearTdtBoundaryLayer();
         clearTdtTextLabelLayer();

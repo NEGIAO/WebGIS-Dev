@@ -3,9 +3,12 @@
  * 说    明：从 MapContainer.ts 抽离受管图层注册、图层样式、公交换乘/驾车路线绘制与步骤交互、
  *           要素序列化与高亮、CRS 转换与重声明、搜索落图、空间分析、行政区划及延迟加载图层 API。
  */
-import { onBeforeUnmount, type Ref } from 'vue';
+import { onBeforeUnmount, ref, type Ref } from 'vue';
+import { createStyleDocument, mayHaveVisibleLabels } from '@common/portrayal';
 import { registerOlPresentationProjectCodec } from '@ol/services/portrayal/olPresentationProject';
 import { registerOlTemplateShowcase } from '@ol/services/portrayal/olTemplateShowcase';
+import { extractOlSourcePresentation } from '@ol/services/portrayal/olPresentationCompiler';
+import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import type Map from 'ol/Map';
 import type VectorSource from 'ol/source/Vector';
 
@@ -44,6 +47,7 @@ export interface MapLayerAndRoutePipelineOptions {
     layerListRef: Ref<any[]>;
     userDataLayers: any[];
     drawSource: VectorSource;
+    userLocationSource?: VectorSource;
     busRouteSource: VectorSource;
     busRouteManagedLayerIdRef: Ref<string | null>;
     getBusRouteLayer: () => any;
@@ -61,6 +65,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         layerListRef,
         userDataLayers,
         drawSource,
+        userLocationSource,
         busRouteSource,
         busRouteManagedLayerIdRef,
         getBusRouteLayer,
@@ -74,7 +79,10 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
     let routeBuilderApiPromise: Promise<any> | null = null;
     async function ensureRouteBuilderApi() {
         if (!routeBuilderApiPromise) {
-            routeBuilderApiPromise = import('@ol/routing/utils/transitRouteBuilder');
+            routeBuilderApiPromise = import('@ol/routing/utils/transitRouteBuilder').catch((err) => {
+                routeBuilderApiPromise = null;
+                throw err;
+            });
         }
         return routeBuilderApiPromise;
     }
@@ -236,9 +244,12 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         userDataLayers,
         addManagedLayerRecord,
         busRouteManagedLayerIdRef,
+        serializeManagedFeatures,
         emitUserLayersChange,
         emitGraphicsOverview,
     });
+
+    const locationManagedLayerIdRef = ref<string | null>(null);
 
     const {
         ensureLayerDataImportApi,
@@ -247,6 +258,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         setLayerVisibility,
         zoomToUserLayer,
         viewUserLayer,
+        disposeExtentOverlay,
     } = createDeferredUserLayerApis({
         mapInstanceRef,
         initialView: INITIAL_VIEW,
@@ -275,6 +287,14 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
             busRouteManagedLayerIdRef.value = null;
             routeStepFeature.resetRouteStepStates();
             busRouteSource.clear();
+        },
+        isLocationManagedLayer: ({ layerId, removed }: { layerId: string; removed: any }) =>
+            layerId === locationManagedLayerIdRef.value ||
+            removed?.sourceType === 'location' ||
+            removed?.metadata?.category === 'location',
+        onLocationManagedLayerRemoved: () => {
+            locationManagedLayerIdRef.value = null;
+            userLocationSource?.clear?.();
         },
     });
 
@@ -339,10 +359,127 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         },
     });
 
+    function resetManagedLayerIds() {
+        locationManagedLayerIdRef.value = null;
+        busRouteManagedLayerIdRef.value = null;
+    }
+
+    /**
+     * 同步用户定位图层（GPS / IP）到 TOC 托管记录。
+     * - 首次定位复用 addManagedLayerRecord 建档并保留原生蓝点/精度圈样式；
+     * - 再次定位或用户在 TOC 移除后重新定位，保证图层回到地图并保持样式不丢失。
+     */
+    function syncUserLocationManagedLayer({
+        source,
+        lon,
+        lat,
+        accuracyMeters,
+        address = '',
+        features = [],
+        metadataOnly = false,
+        getUserLocationLayer,
+        styles,
+    }: {
+        source: 'gps' | 'ip' | 'unknown';
+        lon: number;
+        lat: number;
+        accuracyMeters: number;
+        address?: string;
+        features?: any[];
+        metadataOnly?: boolean;
+        getUserLocationLayer: () => any;
+        styles: { userAccuracy: any; userPoint: any };
+    }) {
+        const map = mapInstanceRef.value;
+        const userLayer = getUserLocationLayer?.();
+        if (!map || !userLayer) return;
+
+        const name =
+            source === 'gps'
+                ? '我的位置（系统定位）'
+                : source === 'ip'
+                  ? '我的位置（IP定位）'
+                  : '我的位置';
+        const metadata = {
+            category: 'location',
+            source,
+            accuracyMeters: Math.round(accuracyMeters),
+            longitude: Number(lon.toFixed(6)),
+            latitude: Number(lat.toFixed(6)),
+            address: String(address || '').trim(),
+        };
+        const serializedFeatures = serializeManagedFeatures(features, name);
+
+        const managedItem = locationManagedLayerIdRef.value
+            ? userDataLayers.find((item) => item.id === locationManagedLayerIdRef.value)
+            : null;
+
+        if (!managedItem) {
+            if (metadataOnly) return;
+            // 若此前在 TOC 中被移除，需恢复原始样式函数并重新挂回地图再建档
+            userLayer.setStyle?.((feature: any) =>
+                feature.get('type') === 'accuracy' ? styles.userAccuracy : styles.userPoint,
+            );
+            if (!map.getLayers().getArray().includes(userLayer)) {
+                map.addLayer(userLayer);
+            }
+            userLayer.setVisible?.(true);
+            locationManagedLayerIdRef.value = addManagedLayerRecord({
+                name,
+                type: 'point',
+                sourceType: 'location',
+                layer: userLayer,
+                featureCount: features.length,
+                features: serializedFeatures,
+                styleConfig: null,
+                metadata,
+            });
+            return;
+        }
+
+        managedItem.name = name;
+        managedItem.featureCount = features.length;
+        managedItem.features = serializedFeatures;
+        managedItem.metadata = { ...(managedItem.metadata || {}), ...metadata };
+
+        if (!metadataOnly) {
+            managedItem.visible = true;
+            userLayer.setVisible?.(true);
+            const doc = createStyleDocument(managedItem.presentation || managedItem.styleConfig);
+            managedItem.labelLayer?.setVisible?.(managedItem.visible && mayHaveVisibleLabels(doc));
+            const originalFeatureStyles = managedItem.originalFeatureStyles || new WeakMap();
+            const sourceStyles: Record<string, any> = {};
+            for (const feature of features) {
+                const orig =
+                    feature.get?.('type') === 'accuracy' ? styles.userAccuracy : styles.userPoint;
+                originalFeatureStyles.set(feature, orig);
+                const extracted = extractOlSourcePresentation(orig);
+                feature.set?.('_sourcePresentation', extracted, true);
+                feature.setStyle?.(null);
+                sourceStyles[getFeatureIdFromFeature(feature)] = extracted;
+            }
+            managedItem.originalFeatureStyles = originalFeatureStyles;
+            if (managedItem.presentation) {
+                managedItem.presentation.sourceStyles = {
+                    ...(managedItem.presentation.sourceStyles || {}),
+                    ...sourceStyles,
+                };
+            }
+            userLayer.changed?.();
+            managedItem.labelLayer?.changed?.();
+        }
+
+        emitUserLayersChange();
+        emitGraphicsOverview();
+    }
+
     return {
         emitUserLayersChange,
         emitGraphicsOverview,
         refreshUserLayerZIndex,
+        syncUserLocationManagedLayer,
+        resetManagedLayerIds,
+        disposeExtentOverlay,
         createStyleFromConfig,
         mergeStyleConfig,
         applyManagedLayerStyle,

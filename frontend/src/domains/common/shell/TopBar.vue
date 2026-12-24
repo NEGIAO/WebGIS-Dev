@@ -1056,13 +1056,13 @@
     grid-column: span 2;
     justify-content: center;
     color: var(--danger);
-    background: #fff0f0;
+    background: var(--state-danger-bg);
     border: none;
 }
 
 .magic-close-btn:hover {
-    background: #ffe0e0 !important;
-    border-color: #ffb0b0;
+    background: rgba(var(--danger-rgb), 0.14) !important;
+    border-color: var(--danger-light);
     color: var(--danger);
 }
 

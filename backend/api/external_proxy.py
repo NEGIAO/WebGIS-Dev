@@ -311,7 +311,7 @@ async def _request_amap_json(
     *,
     params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    amap_keys = _resolve_amap_key_candidates()
+    amap_keys = await asyncio.to_thread(_resolve_amap_key_candidates)
     if not amap_keys:
         _require_amap_key_or_503()
 
@@ -577,7 +577,26 @@ async def proxy_amap_ip_location(
 
     params: Dict[str, Any] = {}
     if normalized_ip:
-        params["ip"] = normalized_ip
+        import ipaddress
+
+        if "%" in normalized_ip:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="IP 地址格式不合法",
+            )
+        try:
+            parsed_ip = ipaddress.ip_address(normalized_ip)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="IP 地址格式不合法",
+            )
+        if getattr(parsed_ip, "scope_id", None) is not None or _is_private_ip(normalized_ip):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="无法定位私有/内网 IP 地址",
+            )
+        params["ip"] = str(parsed_ip)
 
     return await _request_amap_json(
         request,
@@ -704,14 +723,25 @@ async def proxy_ipapi_country(
 
     normalized_ip = str(ip or "").strip() or _extract_client_ip(request)
 
-    # 输入校验：验证 IP 格式合法
+    # 输入校验：验证 IP 格式合法并拒绝 IPv6 zone-id
+    if "%" in normalized_ip:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="IP 地址格式不合法",
+        )
     try:
-        ipaddress.ip_address(normalized_ip)
+        parsed_ip = ipaddress.ip_address(normalized_ip)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="IP 地址格式不合法",
         )
+    if getattr(parsed_ip, "scope_id", None) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="IP 地址格式不合法",
+        )
+    normalized_ip = str(parsed_ip)
 
     # 私有 IP 无法定位：Docker 网关、内网 IP 等直接返回 400，避免无意义的外部请求
     if _is_private_ip(normalized_ip):

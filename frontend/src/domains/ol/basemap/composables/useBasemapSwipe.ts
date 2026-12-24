@@ -6,7 +6,8 @@
 import { ref } from 'vue';
 import { useMapSwipe } from '@ol/composables/useMapSwipe';
 import { Z_BASEMAP_SWIPE_OFFSET, BASEMAP_SWIPE_CAPACITY } from '@ol/layer/zIndexBands';
-import { disposeVectorTileQuerySource } from './basemapLayerFactory';
+import { disposeStyleGroupLayer, disposeVectorTileQuerySource } from './basemapLayerFactory';
+import { abortTileSourceRequests } from '@ol/tile-source/index';
 
 const SWIPE_COMPARE_LAYER_PREFIX = '__swipe_compare_layer__';
 
@@ -34,6 +35,8 @@ export interface BasemapSwipeDeps {
     createBasemapLayerFromSource: (source: any, options?: any) => any;
     LAYER_CONFIGS: any[];
     TIANDITU_TK?: any;
+    OVITAL_TDTKEY?: any;
+    HENU_ARCGIS_TOKEN?: any;
     customMapUrl: any;
     layerInstances: Record<string, any>;
     switchLayerById: (id: any, options?: any) => void;
@@ -50,6 +53,8 @@ export function createBasemapSwipe({
     createBasemapLayerFromSource,
     LAYER_CONFIGS,
     TIANDITU_TK,
+    OVITAL_TDTKEY,
+    HENU_ARCGIS_TOKEN,
     customMapUrl,
     layerInstances,
     switchLayerById,
@@ -67,7 +72,10 @@ export function createBasemapSwipe({
     } = useMapSwipe();
 
     const mapContainerRect = ref<any>(null);
+    let swipeSeq = 0;
     const getTiandituTk = () => readRuntimeValue(TIANDITU_TK);
+    const getOvitalTdtkey = () => readRuntimeValue(OVITAL_TDTKEY);
+    const getHenuArcgisToken = () => readRuntimeValue(HENU_ARCGIS_TOKEN);
 
     function resolveSwipeLayerIds(presetId: any) {
         const layerIds = resolvePresetLayerIds(presetId).filter((id: any) => {
@@ -89,6 +97,8 @@ export function createBasemapSwipe({
 
         const layerFactoryContext = {
             tiandituTk: getTiandituTk(),
+            ovitalTdtkey: getOvitalTdtkey(),
+            henuArcgisToken: getHenuArcgisToken(),
             customUrl: effectiveCustomUrl,
         };
 
@@ -108,8 +118,25 @@ export function createBasemapSwipe({
             );
 
         toRemove.forEach((layer: any) => {
+            disposeStyleGroupLayer(layer);
             disposeVectorTileQuerySource(layer);
+            const source = layer.getSource?.();
+            if (source) {
+                try {
+                    abortTileSourceRequests(source);
+                } catch {
+                    /* ignore */
+                }
+                if (typeof source.clear === 'function') {
+                    try {
+                        source.clear();
+                    } catch {
+                        /* ignore */
+                    }
+                }
+            }
             mapInstance.value.removeLayer(layer);
+            layer.dispose?.();
         });
     }
 
@@ -164,9 +191,13 @@ export function createBasemapSwipe({
             throw new Error('右侧自定义底图 URL 不能为空');
         }
 
+        const seq = ++swipeSeq;
         try {
             if (leftBasemapId === 'custom' && typeof setCustomBasemapByUrl === 'function') {
                 const result = await setCustomBasemapByUrl(String(leftCustomUrl).trim());
+                if (seq !== swipeSeq || !mapInstance.value) {
+                    return { success: false, message: '卷帘操作已取消' };
+                }
                 if (result?.success === false) throw new Error(result.message || '左侧自定义底图加载失败');
                 selectedLayer.value = 'custom';
             } else if (typeof switchLayerById === 'function') {
@@ -200,6 +231,9 @@ export function createBasemapSwipe({
                     setTimeout(resolve, 0);
                 }
             });
+            if (seq !== swipeSeq || !mapInstance.value) {
+                return { success: false, message: '卷帘操作已取消' };
+            }
 
             const leftTileLayers = resolveVisibleTileLayersByIds(leftLayerIds);
             if (!leftTileLayers.length) {
@@ -268,10 +302,12 @@ export function createBasemapSwipe({
         } catch (error: any) {
             // 下方 message.error 已提示用户,此处不再重复 console.error
             // console.error('[enableBasemapSwipe] Error:', error);
-            clearSwipeCompareLayers();
-            detachSwipeFromLayers();
-            layerStore.disableSwipe();
-            message.error(String(error?.message || error || '启用失败'));
+            if (seq === swipeSeq) {
+                clearSwipeCompareLayers();
+                detachSwipeFromLayers();
+                layerStore.disableSwipe();
+                message.error(String(error?.message || error || '启用失败'));
+            }
             throw error;
         }
     }

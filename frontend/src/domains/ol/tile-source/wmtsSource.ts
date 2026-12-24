@@ -231,19 +231,20 @@ export function createWmtsSourceFromDefinition(
     } else if (is3857) {
         matrixIds = Array.from({ length: levelCount }, (_, z) => String(z));
         resolutions = Array.from({ length: levelCount }, (_, z) => 156543.03392804097 / 2 ** z);
-        origin = [20037508.342789244, 20037508.342789244];
+        origin = [-20037508.342789244, 20037508.342789244];
         tileSize = [256, 256];
     } else if (is4326) {
         matrixIds = Array.from({ length: levelCount }, (_, z) => String(z));
-        resolutions = Array.from({ length: levelCount }, (_, z) => 180 / 2 ** z);
-        origin = [0, 90];
+        // OGC EPSG:4326 WMTS：z=0 为 180°/256px = 0.703125°/px，原点为西北角 [-180, 90]
+        resolutions = Array.from({ length: levelCount }, (_, z) => 0.703125 / 2 ** z);
+        origin = [-180, 90];
         tileSize = [256, 256];
     } else {
         // 未知矩阵集不猜测 scale，退化为标准 3857 网格，但保留原 matrixSet id。
         console.warn(`[WMTS] 未知矩阵集 ${wmts.matrixSet}；按标准 3857 网格近似，建议补 tileMatrixSet 元数据。`);
         matrixIds = Array.from({ length: levelCount }, (_, z) => String(z));
         resolutions = Array.from({ length: levelCount }, (_, z) => 156543.03392804097 / 2 ** z);
-        origin = [20037508.342789244, 20037508.342789244];
+        origin = [-20037508.342789244, 20037508.342789244];
         tileSize = [256, 256];
     }
 

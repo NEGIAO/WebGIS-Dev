@@ -4,12 +4,10 @@
  *           二维图层转三维导入、公交/驾车路线规划桥接、MapCore 就绪预热及访问上报。
  */
 import { computed, onMounted, onUnmounted, provide, ref, type Ref } from 'vue';
-import {
-    useAppStore,
-    useAttrStore,
-    useLayerStore,
-    useTOCStore,
-} from '@/stores';
+import { useAppStore } from '@common/app/stores/useAppStore';
+import { useAttrStore } from '@common/attribute/stores/useAttrStore';
+import { useLayerStore } from '@ol/stores/useLayerStore';
+import { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { hideLoading } from '@common/ui/loading';
@@ -366,6 +364,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleToggleLayerVisibility,
         handleChangeLayerOpacity,
         handleSetLayerNodata,
+        handleSetLayerColorRamp,
         handleToggleLayerExtent,
         handleExportLayerExtent,
         handleRenameLayer,
@@ -456,8 +455,10 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
     }
 
     const { reconnect: sseReconnect, disconnect: sseDisconnect } = useRealtimeStats();
+    let isUnmounted = false;
 
     onUnmounted(() => {
+        isUnmounted = true;
         if (typeof window === 'undefined') return;
         clearWatchdogOnUnmount();
         sseDisconnect();
@@ -465,6 +466,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
 
     onMounted(async () => {
         await setMapView(getCurrentMapView(), { writeUrl: false });
+        if (isUnmounted) return;
         sseReconnect();
     });
 
@@ -500,6 +502,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleToggleLayerVisibility,
         handleChangeLayerOpacity,
         handleSetLayerNodata,
+        handleSetLayerColorRamp,
         handleToggleLayerExtent,
         handleExportLayerExtent,
         handleRenameLayer,

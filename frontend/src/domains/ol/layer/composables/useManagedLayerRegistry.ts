@@ -1,3 +1,4 @@
+import { markRaw } from 'vue';
 import { rollbackOlImportLayer } from '@ol/data-import/importTransaction';
 import { toLonLat } from 'ol/proj';
 import VectorLayer from 'ol/layer/Vector';
@@ -109,16 +110,35 @@ async function resolveRasterQuery(
  *
  * @param options 图层身份与渲染句柄
  */
+const managedVectorQueryDescriptors = new Map<string, QuerySourceRegistration>();
+
+/** 更新已注册矢量查询源的显示名称（重命名时同步，避免来源标签滞后） */
+export function updateManagedVectorQuerySourceName(id: string, name: string): void {
+    const key = String(id || '').trim();
+    const nextName = String(name || '').trim();
+    if (!key || !nextName) return;
+    const descriptor = managedVectorQueryDescriptors.get(key);
+    if (descriptor) descriptor.name = nextName;
+}
+
+/** 清理已卸载图层的矢量查询源描述缓存 */
+export function clearManagedVectorQueryDescriptor(id: string): void {
+    const key = String(id || '').trim();
+    if (key) managedVectorQueryDescriptors.delete(key);
+}
+
 export function registerManagedVectorQuerySource({
     id,
     name,
     layer,
     labelLayer = null,
+    getName,
 }: {
     id: string;
     name: string;
     layer: any;
     labelLayer?: any;
+    getName?: () => string;
 }): void {
     const descriptor: QuerySourceRegistration = {
         id,
@@ -135,9 +155,14 @@ export function registerManagedVectorQuerySource({
         resolve: () => null,
         capabilities: { attributeTable: true },
     };
+    managedVectorQueryDescriptors.set(id, descriptor);
     registerQuerySource({
         ...descriptor,
-        resolve: (ctx) => resolveVectorQuery(descriptor, ctx as any, id, name),
+        resolve: (ctx) => {
+            const liveName = String(getName?.() || descriptor.name || name);
+            descriptor.name = liveName;
+            return resolveVectorQuery(descriptor, ctx as any, id, liveName);
+        },
     });
 }
 
@@ -275,8 +300,8 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
                     ? item.metadata.latitude
                     : undefined,
                 styleConfig: item.styleConfig || { ...styleTemplates.eco_forest },
-                presentation: item.presentation,
-                metadata: item.metadata,
+                presentation: item.presentation ? markRaw(item.presentation) : item.presentation,
+                metadata: item.metadata ? markRaw(item.metadata) : item.metadata,
             })),
         );
     }
@@ -349,7 +374,19 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
         try {
         userDataLayers.push(record);
         const vectorSource = layer?.getSource?.();
-        if (vectorSource?.getFeatures && mapInstanceRef?.value) {
+        const isRouteLayer =
+            sourceType === 'route' ||
+            metadata?.category === 'route' ||
+            /_route$/i.test(String(type || ''));
+        if (isRouteLayer && mapInstanceRef?.value) {
+            // 路线图层保留原生动态 style 函数（步骤悬停/选中实时高亮），不执行一次性快照冻结与覆盖
+            Object.assign(record, {
+                presentation: createStyleDocument(styleConfig, 'route'),
+                _portrayalMap: mapInstanceRef.value,
+                autoLabel: true,
+                labelVisible: false,
+            });
+        } else if (vectorSource?.getFeatures && mapInstanceRef?.value) {
             const originalFeatureStyles = new WeakMap();
             const nativeStyle = layer.getStyleFunction?.();
             for (const feature of vectorSource.getFeatures()) {
@@ -360,7 +397,7 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
                 }
                 feature.setStyle(null);
             }
-            const presentation = createStyleDocument(styleConfig, sourceType === 'route' ? 'route' : 'default');
+            const presentation = createStyleDocument(styleConfig, 'default');
             presentation.sourceStyles = { ...Object.fromEntries(vectorSource.getFeatures()
                 .map((feature: any) => [getFeatureIdFromFeature(feature), feature.get('_sourcePresentation') || {}])), ...presentation.sourceStyles };
             if (!styleConfig?.presentation) presentation.sourcePolicy = 'preserve';

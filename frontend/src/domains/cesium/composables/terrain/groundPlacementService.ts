@@ -46,6 +46,7 @@ import { createVectorGroundStrategy } from './strategies/vectorGroundStrategy';
 import { createTilesetGroundStrategy } from './strategies/tilesetGroundStrategy';
 import { createModelGroundStrategy } from './strategies/modelGroundStrategy';
 import { yieldPlacementFrame } from './sourcePlacementSnapshot';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 // ────────────────────────── 策略注册（模块加载即完成） ──────────────────────────
 registerStrategy(createVectorGroundStrategy());
@@ -221,12 +222,14 @@ export async function flushPendingGroundFits(params: {
     let failed = 0;
 
     for (const ctx of list) {
+        if (!isViewerAlive(viewer)) break;
         const strategy = getStrategy(ctx?.record?.type);
         if (!strategy) continue;
         // 坐标回注 3D Tiles 已锁定地理坐标，补做队列中直接跳过
         if (ctx?.record?.georeferenced) continue;
         try {
             const result = await strategy.fit({ ...ctx, viewer, Cesium, dataImport });
+            if (!isViewerAlive(viewer)) break;
             if (result.ok) {
                 fitted += 1;
                 onApplied?.(ctx.record, result);

@@ -51,8 +51,99 @@ export function useMapSwipe() {
     const swipeMode = ref<SwipeMode>('horizontal');
     const activeMapInstance = shallowRef<any>(null);
 
-    // 存储当前附加的图层和处理器
+    // 存储当前附加的图层和处理器，以及 LayerGroup 集合动态增删监听
     const attachedLayers = shallowRef<Array<{ layer: any; handlers: SwipeHandlers }>>([]);
+    const attachedGroupListeners: Array<{
+        group: any;
+        collection: any;
+        onAdd: (event: any) => void;
+        onRemove: (event: any) => void;
+    }> = [];
+
+    function attachLeafLayer(layer: any, side: SwipeSide, idx: number) {
+        if (!layer || attachedLayers.value.some((entry) => entry.layer === layer)) return;
+        try {
+            if (import.meta.env.DEV) console.warn(
+                '[useMapSwipe] Attaching to layer',
+                idx,
+                ':',
+                layer.get?.('name'),
+                'side:',
+                side,
+            );
+
+            const layerHandlers = createSwipeHandlersForLayer(side);
+
+            layer.on('prerender', layerHandlers.prerender);
+            layer.on('postrender', layerHandlers.postrender);
+
+            attachedLayers.value.push({
+                layer,
+                handlers: layerHandlers,
+            });
+            if (import.meta.env.DEV) console.warn('[useMapSwipe] Successfully attached to layer', idx, 'side:', side);
+        } catch (error) {
+            if (import.meta.env.DEV) console.warn('[useMapSwipe] Error attaching to layer', idx, ':', error);
+        }
+    }
+
+    function detachLeafLayer(layer: any) {
+        const idx = attachedLayers.value.findIndex((entry) => entry.layer === layer);
+        if (idx === -1) return;
+        const [entry] = attachedLayers.value.splice(idx, 1);
+        try {
+            entry.layer.un('prerender', entry.handlers.prerender);
+            entry.layer.un('postrender', entry.handlers.postrender);
+        } catch (error) {
+            if (import.meta.env.DEV) console.warn('[useMapSwipe] Error detaching from layer:', error);
+        }
+    }
+
+    function attachTarget(target: any, side: SwipeSide, idx: number) {
+        if (!target) return;
+        if (typeof target.getLayers === 'function') {
+            if (attachedGroupListeners.some((entry) => entry.group === target)) return;
+            const collection = target.getLayers?.();
+            const children = collection?.getArray?.() || [];
+            children.forEach((child: any) => attachTarget(child, side, idx));
+            if (collection && typeof collection.on === 'function') {
+                const onAdd = (event: any) => {
+                    if (!activeMapInstance.value) return;
+                    const added = event?.element;
+                    if (added) attachTarget(added, side, idx);
+                };
+                const onRemove = (event: any) => {
+                    const removed = event?.element;
+                    if (removed) detachTarget(removed);
+                };
+                collection.on('add', onAdd);
+                collection.on('remove', onRemove);
+                attachedGroupListeners.push({ group: target, collection, onAdd, onRemove });
+            }
+            return;
+        }
+        attachLeafLayer(target, side, idx);
+    }
+
+    function detachTarget(target: any) {
+        if (!target) return;
+        if (typeof target.getLayers === 'function') {
+            const idx = attachedGroupListeners.findIndex((entry) => entry.group === target);
+            if (idx !== -1) {
+                const [entry] = attachedGroupListeners.splice(idx, 1);
+                try {
+                    entry.collection?.un?.('add', entry.onAdd);
+                    entry.collection?.un?.('remove', entry.onRemove);
+                } catch (error) {
+                    if (import.meta.env.DEV) console.warn('[useMapSwipe] Error detaching from layer group:', error);
+                }
+            }
+            const children = target.getLayers?.()?.getArray?.() || [];
+            children.forEach((child: any) => detachTarget(child));
+            return;
+        }
+        detachLeafLayer(target);
+    }
 
     // ========== 计算属性 ==========
     const swipeConfig = computed<SwipeConfig>(() => ({
@@ -95,34 +186,10 @@ export function useMapSwipe() {
             })
             .filter((item) => !!item.layer);
 
-        // 为每个图层附加事件处理器（按 side 分别裁剪）
+        // 为每个图层（若为 LayerGroup 则递归展开并订阅集合增删事件）附加事件处理器（按 side 分别裁剪）
         descriptors.forEach((descriptor, idx) => {
-            const layer = descriptor.layer;
             const side: SwipeSide = descriptor.side === 'right' ? 'right' : 'left';
-
-            try {
-                if (import.meta.env.DEV) console.warn(
-                    '[useMapSwipe] Attaching to layer',
-                    idx,
-                    ':',
-                    layer.get?.('name'),
-                    'side:',
-                    side,
-                );
-
-                const layerHandlers = createSwipeHandlersForLayer(side);
-
-                layer.on('prerender', layerHandlers.prerender);
-                layer.on('postrender', layerHandlers.postrender);
-
-                attachedLayers.value.push({
-                    layer,
-                    handlers: layerHandlers,
-                });
-                if (import.meta.env.DEV) console.warn('[useMapSwipe] Successfully attached to layer', idx, 'side:', side);
-            } catch (error) {
-                if (import.meta.env.DEV) console.warn('[useMapSwipe] Error attaching to layer', idx, ':', error);
-            }
+            attachTarget(descriptor.layer, side, idx);
         });
 
         enabled.value = true;
@@ -225,6 +292,16 @@ export function useMapSwipe() {
      * 从所有附加的图层移除滑块效果
      */
     function detachFromLayers() {
+        attachedGroupListeners.forEach(({ collection, onAdd, onRemove }) => {
+            try {
+                collection?.un?.('add', onAdd);
+                collection?.un?.('remove', onRemove);
+            } catch (error) {
+                if (import.meta.env.DEV) console.warn('[useMapSwipe] Error detaching from layer group:', error);
+            }
+        });
+        attachedGroupListeners.length = 0;
+
         attachedLayers.value.forEach(({ layer, handlers }) => {
             try {
                 layer.un('prerender', handlers.prerender);

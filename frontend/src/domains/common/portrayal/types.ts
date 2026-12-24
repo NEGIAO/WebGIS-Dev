@@ -181,6 +181,8 @@ export interface PresentationPort {
     isReady?: () => boolean;
     read: () => unknown;
     resolveContext?: (featureId?: string) => ResolveContext;
+    /** 读取指定字段在图层各要素中的原始取值数组（用于分类与规则统计/自动分级）。 */
+    readFieldValues?: (field: string) => unknown[];
     /** 应用完整文档；成功后才更新元数据。返回 false / throw 均视为失败。 */
     apply: (document: StyleDocument, context: { revision: number; sceneEpoch: number; preview: boolean }) => boolean | void | Promise<boolean | void>;
     prepare?: (document: StyleDocument) => void | Promise<void>;

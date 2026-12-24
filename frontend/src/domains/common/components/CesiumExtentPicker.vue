@@ -195,15 +195,15 @@
 }
 
 .clear-btn {
-    border-color: #e8c8c8;
-    background: #fdf5f5;
-    color: #c44;
+    border-color: var(--danger-light);
+    background: var(--state-danger-bg);
+    color: var(--danger-dark);
 }
 
 .clear-btn:hover:not(:disabled) {
-    border-color: #d44;
-    background: #fce8e8;
-    color: #b00;
+    border-color: var(--danger);
+    background: rgba(var(--danger-rgb), 0.1);
+    color: var(--danger-dark);
 }
 
 .extent-hint {
@@ -222,7 +222,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    color: #e74c3c;
+    color: var(--danger-dark);
     font-weight: 600;
     animation: blink 1s infinite;
 }

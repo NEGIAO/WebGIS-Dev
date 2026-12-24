@@ -2,13 +2,17 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 import { useMapEngineAdapter } from '@common/map-adapter/useMapEngineAdapter';
 import {
-    beginPreview, buildLegend, createStyleDocument, deserializePresentation, findPresentationTarget,
-    getPresentation, mergePresentation, resolvePresentation, serializePresentation,
+    analyzeFieldValues,
+    beginPreview, buildClassBreakDrafts, buildLegend, buildUniqueRuleDrafts, countRuleMatches,
+    createStyleDocument, DEFAULT_OTHER_COLOR, deserializePresentation, findPresentationTarget,
+    getPresentation, getPresentationFieldValues, mergePresentation, recolorRuleDrafts,
+    resolvePresentation, serializePresentation,
     exportPresentationProject, importPresentationProject,
     createPresentationAnnotation,
     subscribePresentationChanges, updatePresentation,
-    type ApplyResult, type Expression, type PreviewSession, type RendererSpec,
-    type PresentationSnapshot, type SourcePolicy, type TargetRef,    buildLabelVisibilityPatch,
+    type ApplyResult, type BreakMethod, type ColorRampId, type Expression,
+    type FieldAnalysis, type PreviewSession, type RendererSpec,
+    type PresentationSnapshot, type SourcePolicy, type TargetRef, buildLabelVisibilityPatch,
 } from '@common/portrayal';
 import { triggerBrowserDownload } from '@common/utils/browserDownload';
 import { CESIUM_NODE_PREFIX } from '@common/layer-tree/protocol';
@@ -18,6 +22,7 @@ export interface RuleForm {
     id: string;
     value: string;
     numeric: boolean;
+    valueType?: 'string' | 'number' | 'boolean';
     min: number;
     max: number;
     color: string;
@@ -35,11 +40,13 @@ function editableComparison(filter: Expression): { field: string; value: unknown
 /** 将有限规则转成可编辑行；复杂表达式保留原文，未编辑时不重写。 */
 function toRuleRows(renderer: RendererSpec, color: string): RuleForm[] {
     const base = (): RuleForm => ({ id: '', value: '', numeric: false, min: 0, max: 100, color, title: '', operator: '==' });
-    if (renderer.type === 'unique') return renderer.values.map((rule, i) => ({ ...base(), id: String(i), value: String(rule.value ?? ''), numeric: typeof rule.value === 'number', color: rule.symbol?.fillColor ?? color, title: rule.title ?? '' }));
+    const valueTypeOf = (val: unknown): RuleForm['valueType'] =>
+        typeof val === 'boolean' ? 'boolean' : typeof val === 'number' ? 'number' : 'string';
+    if (renderer.type === 'unique') return renderer.values.map((rule, i) => ({ ...base(), id: String(i), value: String(rule.value ?? ''), numeric: typeof rule.value === 'number', valueType: valueTypeOf(rule.value), color: rule.symbol?.fillColor ?? color, title: rule.title ?? '' }));
     if (renderer.type === 'class-breaks') return renderer.breaks.map((rule, i) => ({ ...base(), id: String(i), min: rule.min, max: rule.max, color: rule.symbol?.fillColor ?? color, title: rule.title ?? '' }));
     if (renderer.type === 'rules') return renderer.rules.map((rule) => {
         const simple = editableComparison(rule.filter);
-        return { ...base(), id: rule.id, value: simple ? String(simple.value ?? '') : '', numeric: typeof simple?.value === 'number', title: rule.title ?? '', color: rule.symbol?.fillColor ?? color, operator: simple?.operator ?? '==' };
+        return { ...base(), id: rule.id, value: simple ? String(simple.value ?? '') : '', numeric: typeof simple?.value === 'number', valueType: simple ? valueTypeOf(simple.value) : undefined, title: rule.title ?? '', color: rule.symbol?.fillColor ?? color, operator: simple?.operator ?? '==' };
     });
     return [];
 }
@@ -54,6 +61,16 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
     const rendererType = ref<RendererSpec['type']>('single');
     const rendererField = ref('');
     const rules = ref<RuleForm[]>([]);
+    const selectedRampId = ref<ColorRampId>('pastel');
+    const rampReversed = ref(false);
+    const breakMethod = ref<BreakMethod>('quantile');
+    const breakCount = ref(5);
+    const defaultRuleColor = ref(DEFAULT_OTHER_COLOR);
+    const hydratedDefaultRuleColor = ref(DEFAULT_OTHER_COLOR);
+    const defaultRuleColorDirty = computed(() => defaultRuleColor.value !== hydratedDefaultRuleColor.value);
+    const uniqueTruncated = ref(false);
+    const fieldValuesCache = ref<unknown[]>([]);
+    const fieldStats = ref<FieldAnalysis | null>(null);
     const busy = ref(false);
     const error = ref('');
     const result = ref<ApplyResult | null>(null);
@@ -79,6 +96,19 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         return address ? { ...address, ...(featureId.value.trim() ? { featureId: featureId.value.trim() } : {}) } : null;
     }
 
+    /** 读取当前字段的取值并更新统计缓存（不触发地图写入）。 */
+    function loadFieldStats(field: string): unknown[] {
+        if (!target.value || !field.trim()) {
+            fieldValuesCache.value = [];
+            fieldStats.value = null;
+            return [];
+        }
+        const values = getPresentationFieldValues(target.value, field.trim());
+        fieldValuesCache.value = values;
+        fieldStats.value = values.length ? analyzeFieldValues(values) : null;
+        return values;
+    }
+
     /** 从快照回填所有表单；该路径绝不提交默认值到地图。 */
     function hydrate(next: PresentationSnapshot): void {
         snapshot.value = next;
@@ -90,9 +120,20 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
             const first = next.document.renderer.rules[0]?.filter;
             if (first && 'left' in first && first.left.op === 'get') rendererField.value = first.left.field;
         }
+        const defaultSym = 'defaultSymbol' in next.document.renderer ? next.document.renderer.defaultSymbol : undefined;
+        const initialDefaultColor = defaultSym?.fillColor ?? DEFAULT_OTHER_COLOR;
+        hydratedDefaultRuleColor.value = initialDefaultColor;
+        defaultRuleColor.value = initialDefaultColor;
+        uniqueTruncated.value = false;
         rules.value = toRuleRows(next.document.renderer, next.resolved.symbol.fillColor);
-        rulesBaseline = JSON.stringify([rendererType.value, rendererField.value, rules.value]);
+        rulesBaseline = JSON.stringify([rendererType.value, rendererField.value, rules.value, defaultRuleColorDirty.value ? defaultRuleColor.value : '']);
         formRevision = next.revision;
+        if (rendererType.value === 'unique' || rendererType.value === 'class-breaks') {
+            loadFieldStats(rendererField.value);
+        } else {
+            fieldValuesCache.value = [];
+            fieldStats.value = null;
+        }
     }
 
     /** 刷新注册状态；已有未应用编辑不因其它图层通知而被清空。 */
@@ -138,6 +179,146 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         rules.value.push({ id: `rule-${Date.now()}-${rules.value.length}`, value: '', numeric: false, min: last?.max ?? 0, max: (last?.max ?? 0) + 100, color: editor.styleForm.value.fillColor, title: '', operator: '==' });
     }
 
+    /** 移除指定索引的分类/规则行。 */
+    function removeRule(index: number): void {
+        rules.value.splice(index, 1);
+    }
+
+    /** 清空全部规则行。 */
+    function clearRules(): void {
+        rules.value = [];
+        defaultRuleColor.value = hydratedDefaultRuleColor.value;
+        uniqueTruncated.value = false;
+    }
+
+    /** 按当前字段和模式自动生成分类规则（唯一值或数值分级）。 */
+    function classifyCurrentField(): void {
+        const type = rendererType.value;
+        const field = rendererField.value.trim();
+        if (!field || (type !== 'unique' && type !== 'class-breaks')) return;
+        const values = loadFieldStats(field);
+        error.value = '';
+        if (!values.length) {
+            rules.value = [];
+            uniqueTruncated.value = false;
+            return;
+        }
+        if (type === 'unique') {
+            const draft = buildUniqueRuleDrafts(values, selectedRampId.value, { reverse: rampReversed.value });
+            rules.value = draft.rows;
+            uniqueTruncated.value = draft.truncated;
+        } else {
+            const draft = buildClassBreakDrafts(values, breakMethod.value, breakCount.value, selectedRampId.value, { reverse: rampReversed.value });
+            rules.value = draft.rows;
+            uniqueTruncated.value = false;
+        }
+    }
+
+    /** 智能选择默认分类字段：数值分级优先数值字段，唯一值优先基数适中字段。 */
+    function pickRecommendedField(type: 'unique' | 'class-breaks'): string {
+        const available = fields.value;
+        if (!available.length) return '';
+        if (!target.value) return available[0];
+        if (type === 'class-breaks') {
+            for (const f of available) {
+                const stats = analyzeFieldValues(getPresentationFieldValues(target.value, f));
+                if (stats.isMostlyNumeric && stats.uniqueCount >= 2) return f;
+            }
+            return available[0];
+        }
+        let fallback = available[0];
+        for (const f of available) {
+            const stats = analyzeFieldValues(getPresentationFieldValues(target.value, f));
+            if (stats.uniqueCount >= 2 && stats.uniqueCount <= 30) return f;
+            if (stats.uniqueCount > 1 && fallback === available[0]) fallback = f;
+        }
+        return fallback;
+    }
+
+    /** 切换渲染模式并自动匹配推荐色带与初始分类。 */
+    function setRendererType(type: RendererSpec['type']): void {
+        if (rendererType.value === type) return;
+        const prevType = rendererType.value;
+        rendererType.value = type;
+        error.value = '';
+        uniqueTruncated.value = false;
+        if (type === 'unique') {
+            if (!['pastel', 'classic', 'vivid', 'earth'].includes(selectedRampId.value)) {
+                selectedRampId.value = 'pastel';
+            }
+            if (!rendererField.value.trim()) rendererField.value = pickRecommendedField('unique');
+            if (rendererField.value.trim() && (prevType === 'single' || prevType === 'class-breaks' || rules.value.length === 0)) {
+                classifyCurrentField();
+            } else {
+                loadFieldStats(rendererField.value);
+            }
+        } else if (type === 'class-breaks') {
+            if (['pastel', 'classic', 'vivid', 'earth'].includes(selectedRampId.value)) {
+                selectedRampId.value = 'blues';
+            }
+            if (!rendererField.value.trim() || prevType === 'unique') {
+                const currentStats = rendererField.value.trim() ? analyzeFieldValues(loadFieldStats(rendererField.value)) : null;
+                if (!currentStats?.isMostlyNumeric) rendererField.value = pickRecommendedField('class-breaks');
+            }
+            if (rendererField.value.trim()) classifyCurrentField();
+        } else if (type === 'rules') {
+            fieldValuesCache.value = [];
+            fieldStats.value = null;
+            if (rules.value.length === 0) addRule();
+        } else {
+            fieldValuesCache.value = [];
+            fieldStats.value = null;
+        }
+    }
+
+    /** 切换分类字段并在唯一值/数值分级模式下立即重新统计分类。 */
+    function selectRendererField(field: string): void {
+        rendererField.value = field;
+        error.value = '';
+        if (rendererType.value === 'unique' || rendererType.value === 'class-breaks') {
+            classifyCurrentField();
+        } else {
+            loadFieldStats(field);
+        }
+    }
+
+    /** 对现有规则原地应用色带或反转色带，不丢失名称/范围修改。 */
+    function applyColorRamp(rampId?: ColorRampId, reverse?: boolean): void {
+        if (rampId) selectedRampId.value = rampId;
+        if (typeof reverse === 'boolean') rampReversed.value = reverse;
+        if (rules.value.length > 0) {
+            rules.value = recolorRuleDrafts(rules.value, selectedRampId.value, rampReversed.value);
+        }
+    }
+
+    function reverseRamp(): void {
+        applyColorRamp(selectedRampId.value, !rampReversed.value);
+    }
+
+    function setBreakMethod(method: BreakMethod): void {
+        breakMethod.value = method;
+        if (rendererType.value === 'class-breaks' && rendererField.value.trim()) classifyCurrentField();
+    }
+
+    function setBreakCount(count: number): void {
+        const clamped = Math.max(2, Math.min(12, Math.round(Number(count) || 5)));
+        breakCount.value = clamped;
+        if (rendererType.value === 'class-breaks' && rendererField.value.trim()) classifyCurrentField();
+    }
+
+    function setDefaultRuleColor(color: string): void {
+        defaultRuleColor.value = color;
+    }
+
+    /** 实时统计每条规则与其它/无值的命中要素数。 */
+    const ruleMatchSummary = computed(() => {
+        const mode = rendererType.value;
+        if ((mode !== 'unique' && mode !== 'class-breaks') || !fieldValuesCache.value.length) {
+            return { counts: {} as Record<string, number>, unmatched: 0 };
+        }
+        return countRuleMatches(fieldValuesCache.value, mode, rules.value);
+    });
+
     /** 编译面板规则；数值非法必须显示错误，不能提交NaN或静默改变字段类型。 */
     function buildRenderer(): RendererSpec {
         const type = rendererType.value;
@@ -148,8 +329,13 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         const baseline = original ? toRuleRows(original, snapshot.value!.resolved.symbol.fillColor) : [];
         const originalField = rulesBaseline ? (JSON.parse(rulesBaseline) as [string, string])[1] : '';
         if (!field && type !== 'rules') throw new Error('portrayal.fieldRequired');
-        const literal = (row: RuleForm): string | number => {
-            if (!row.numeric) return row.value;
+        const literal = (row: RuleForm): string | number | boolean => {
+            if (row.valueType === 'boolean') {
+                if (row.value === 'true') return true;
+                if (row.value === 'false') return false;
+                return row.value;
+            }
+            if (!row.numeric && row.valueType !== 'number') return row.value;
             const value = Number(row.value);
             if (!row.value.trim() || !Number.isFinite(value)) throw new Error('portrayal.invalidNumber');
             return value;
@@ -158,7 +344,13 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
             ...prior, title: row.title || undefined,
             ...(!prior || row.color !== baseline[index]?.color ? { symbol: { ...prior?.symbol, fillColor: row.color, strokeColor: row.color } } : {}),
         });
-        const defaults = original && 'defaultSymbol' in original ? { defaultSymbol: original.defaultSymbol } : {};
+        const defaults = defaultRuleColorDirty.value
+            ? { defaultSymbol: { ...(original && 'defaultSymbol' in original ? original.defaultSymbol : undefined), fillColor: defaultRuleColor.value, strokeColor: defaultRuleColor.value } }
+            : original && 'defaultSymbol' in original
+                ? { defaultSymbol: original.defaultSymbol }
+                : !original && (type === 'unique' || type === 'class-breaks')
+                    ? { defaultSymbol: { fillColor: defaultRuleColor.value, strokeColor: defaultRuleColor.value } }
+                    : {};
         if (type === 'unique') return { type, field, ...defaults, values: rules.value.map((row) => {
             const index = baseline.findIndex((entry) => entry.id === row.id);
             const prior = original?.type === 'unique' ? original.values[index] : undefined;
@@ -166,6 +358,7 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
             return { ...appearance(row, index, prior), value: unchanged ? prior.value : literal(row) };
         }) };
         if (type === 'class-breaks') return { type, field, ...defaults, breaks: rules.value.map((row) => {
+            if (!Number.isFinite(row.min) || !Number.isFinite(row.max)) throw new Error('portrayal.invalidNumber');
             const index = baseline.findIndex((entry) => entry.id === row.id);
             const prior = original?.type === 'class-breaks' ? original.breaks[index] : undefined;
             return { ...appearance(row, index, prior), min: row.min, max: row.max };
@@ -189,7 +382,7 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         const patch = editor.buildPatch() as Record<string, unknown>;
         const base = snapshot.value?.document;
         if (!featureId.value && sourcePolicy.value !== base?.sourcePolicy) patch.sourcePolicy = sourcePolicy.value;
-        if (!featureId.value && rulesBaseline !== JSON.stringify([rendererType.value, rendererField.value, rules.value])) {
+        if (!featureId.value && rulesBaseline !== JSON.stringify([rendererType.value, rendererField.value, rules.value, defaultRuleColorDirty.value ? defaultRuleColor.value : ''])) {
             patch.renderer = buildRenderer();
             if (rendererType.value !== 'single') patch.reset = ['symbol.fillColor', 'symbol.strokeColor'];
         }
@@ -340,16 +533,25 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
     const canApply = computed(() => Boolean(target.value && snapshot.value && !busy.value));
     const fields = computed(() => snapshot.value?.capabilities.fields ?? []);
     const capabilities = computed(() => snapshot.value?.capabilities ?? null);
+    const mergedDraft = computed(() => {
+        try { return mergePresentation(snapshot.value?.document ?? createStyleDocument(), buildPatch()); }
+        catch { return null; }
+    });
     const legend = computed(() => {
-        try { return buildLegend(mergePresentation(snapshot.value?.document ?? createStyleDocument(), buildPatch())); }
+        if (!mergedDraft.value) return [];
+        try { return buildLegend(mergedDraft.value); }
         catch { return []; }
     });
     const previewSymbol = computed(() => {
-        try { return resolvePresentation(mergePresentation(snapshot.value?.document ?? createStyleDocument(), buildPatch())).symbol; }
+        if (!mergedDraft.value) return snapshot.value?.resolved.symbol;
+        try { return resolvePresentation(mergedDraft.value).symbol; }
         catch { return snapshot.value?.resolved.symbol; }
     });
     return { snapshot, target, featureId, sourcePolicy, rendererType, rendererField, rules, busy, error, result,
+        selectedRampId, rampReversed, breakMethod, breakCount, defaultRuleColor, uniqueTruncated, fieldStats, ruleMatchSummary,
         previewing, tab, fields, capabilities, canApply, legend, previewSymbol,
         annotationText, annotationLon, annotationLat, addAnnotation,
-        addRule, buildPatch, applyStyle, previewStyle, cancel, reset, exportStyle, importStyle, exportProject, importProject, refresh };
+        addRule, removeRule, clearRules, classifyCurrentField, setRendererType, selectRendererField,
+        applyColorRamp, reverseRamp, setBreakMethod, setBreakCount, setDefaultRuleColor,
+        buildPatch, applyStyle, previewStyle, cancel, reset, exportStyle, importStyle, exportProject, importProject, refresh };
 }

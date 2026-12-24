@@ -1,4 +1,5 @@
 import { mergeTdtBuildings } from './tdtBuildingTopology';
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
 
 const TILE_HOSTS = ['tile0.tianditu.gov.cn', 'tile1.tianditu.gov.cn', 'tile2.tianditu.gov.cn'];
 
@@ -368,12 +369,5 @@ export { pkEncode };
 
 export function downloadGeoJSON(featureCollection: any, filename = 'buildings_tianditu.geojson') {
     const blob = new Blob([JSON.stringify(featureCollection, null, 1)], { type: 'application/geo+json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    triggerBrowserDownload(blob, filename);
 }

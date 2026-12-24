@@ -36,6 +36,8 @@ def do_spatial_aggregation(
     min_x, min_y, max_x, max_y = bbox
     if min_x >= max_x or min_y >= max_y:
         raise ValueError("bbox 范围无效")
+    if not math.isfinite(grid_size) or grid_size <= 0:
+        raise ValueError("grid_size 必须大于 0")
 
     # 提取所有点坐标
     points = []
@@ -149,13 +151,15 @@ def do_spatial_aggregation(
         for angle_deg in range(0, 360, 60)
     )
 
-    row = 0
-    y = min_y
-    while y < max_y + hex_height:
-        x_row_offset = x_step if row % 2 == 1 else 0
-        x = min_x
-        while x < max_x + hex_width:
-            cx = x + x_row_offset
+    # 平顶正六边形密铺：相邻列水平间距 x_step = 1.5R，奇数列垂直错位 +hex_height/2，
+    # 确保相邻六边形零重叠且完整覆盖 [min_x, max_x] × [min_y, max_y]。
+    col = 0
+    x = min_x
+    while x < max_x + hex_radius:
+        y_offset = half_hex_height if col % 2 == 1 else 0.0
+        y = min_y - half_hex_height + y_offset
+        while y < max_y + hex_height:
+            cx = x
             cy = y
             hex_coords = [(cx + ox, cy + oy) for ox, oy in hex_offsets]
             hex_coords.append(hex_coords[0])
@@ -176,9 +180,9 @@ def do_spatial_aggregation(
                             grid_cells.append(clipped)
                 except Exception as e:
                     logger.debug(f"跳过退化六边形: {e}")
-            x += x_step
-        y += hex_height
-        row += 1
+            y += hex_height
+        x += x_step
+        col += 1
 
     if not grid_cells:
         raise ValueError("未生成有效网格")

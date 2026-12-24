@@ -13,6 +13,7 @@ import { normalizeCustomXyzUrl } from '@domains/cesium/composables/layers/layerU
 import { TILE_PROXY_BASE_URL } from '@/config/publicRuntime';
 import { resolveTileBasemapArg } from '@common/chat/constants/tileIntentPresets';
 import { isAgentBasemapPresetId } from '../agentMapPresets';
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
 
 export const DEFAULT_TRANSITION_DURATION_MS = 700;
 const TRANSITION_TIMEOUT_BUFFER_MS = 1500;
@@ -381,17 +382,7 @@ export function downloadTextFile(
 
     try {
         const blob = new Blob([text], { type: mime || 'application/octet-stream' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = safeName;
-        link.rel = 'noopener';
-        link.style.display = 'none';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        // 延迟释放：立即 revoke 在部分浏览器会取消未开始的下载
-        window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+        triggerBrowserDownload(blob, safeName);
         return { success: true, filename: safeName };
     } catch (error: unknown) {
         return {

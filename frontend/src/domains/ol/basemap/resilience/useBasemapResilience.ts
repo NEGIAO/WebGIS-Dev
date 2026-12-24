@@ -31,14 +31,29 @@ export function createBasemapResilience({ message, onRuntimeTokenFailure }: Base
      * - [Fix] 监听 tileloadstart 确认有新瓦片开始加载，避免缓存假阳性
      * - [Fix] 至少需要 1 次 start + 1 次 end 才算成功
      */
+    function collectLeafSources(layer: any, out: any[] = []): any[] {
+        if (!layer) return out;
+        if (typeof layer.getLayers === 'function') {
+            const arr = layer.getLayers()?.getArray?.() || [];
+            arr.forEach((child: any) => collectLeafSources(child, out));
+            return out;
+        }
+        const source = layer.getSource?.();
+        if (source) out.push(source);
+        return out;
+    }
+
     const validateBaseLayerSwitch = async (_layerId: any, layer: any, checkTimeoutMs = 3000, signal?: any) => {
         // 前置检查：立即返回，不走 Promise
         if (!layer) {
             return { success: false, reason: '底图图层实例不存在' };
         }
 
-        const source = layer.getSource?.();
-        if (!source) {
+        const sources = collectLeafSources(layer);
+        if (!sources.length) {
+            if (layer.get?.('basemapLayerKind') === 'style-group' && layer.get?.('styleGroupActive') === true) {
+                return { success: true, reason: '切换成功' };
+            }
             return { success: false, reason: '底图数据源不可用' };
         }
 
@@ -90,9 +105,11 @@ export function createBasemapResilience({ message, onRuntimeTokenFailure }: Base
                     clearTimeout(timeoutId);
                     timeoutId = null;
                 }
-                source.un('tileloadstart', onTileLoadStart);
-                source.un('tileloadend', onTileLoadEnd);
-                source.un('tileloaderror', onTileLoadError);
+                sources.forEach((source) => {
+                    source.un?.('tileloadstart', onTileLoadStart);
+                    source.un?.('tileloadend', onTileLoadEnd);
+                    source.un?.('tileloaderror', onTileLoadError);
+                });
                 if (signal) {
                     signal.removeEventListener('abort', onAbort);
                 }
@@ -106,9 +123,11 @@ export function createBasemapResilience({ message, onRuntimeTokenFailure }: Base
                 signal.addEventListener('abort', onAbort);
             }
 
-            source.on('tileloadstart', onTileLoadStart);
-            source.on('tileloadend', onTileLoadEnd);
-            source.on('tileloaderror', onTileLoadError);
+            sources.forEach((source) => {
+                source.on?.('tileloadstart', onTileLoadStart);
+                source.on?.('tileloadend', onTileLoadEnd);
+                source.on?.('tileloaderror', onTileLoadError);
+            });
 
             // [Fix] 使用 checkTimeoutMs 作为唯一超时，移除了硬编码 1.5s 快失败
             timeoutId = setTimeout(() => {

@@ -5,7 +5,6 @@ import {
     reverseGeocodeTianditu,
 } from './geocoding';
 import { fetchLocationResultsByService } from './locationSearch';
-import { getIpLocation } from './ipLocation';
 import { getWeather } from './weather';
 import backendAPI, {
 } from './backend';
@@ -13,7 +12,6 @@ import backendAPI, {
 export * from './map';
 export * from './geocoding';
 export * from './locationSearch';
-export * from './ipLocation';
 export * from './weather';
 export * from './backend';
 export * from './download';
@@ -70,18 +68,6 @@ export async function apiSearchLocations(params: any = {}) {
 }
 
 /**
- * 统一 IP 定位入口。
- */
-export async function apiIpLocation(ip = '', options: any = {}) {
-    const data = await getIpLocation(ip, options);
-    return {
-        ok: !!data?.ok,
-        service: 'amap-ip',
-        data,
-    };
-}
-
-/**
  * 统一 IP 所属国家探测（后端代理 ipapi）。
  */
 export async function apiIpCountry(ip = '') {
@@ -113,6 +99,5 @@ export {
     reverseGeocodeByPriority,
     reverseGeocodeTianditu,
     fetchLocationResultsByService,
-    getIpLocation,
     getWeather,
 };

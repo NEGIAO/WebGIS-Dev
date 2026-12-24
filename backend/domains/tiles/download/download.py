@@ -30,7 +30,14 @@ from api.auth.quota import (
 from api.auth.system_config import _get_system_config_value_sync
 from config import get_bool, get_int, get_str
 from ..infra.net_guard import is_disallowed_host, resolve_host_has_private_ip
-from .download_task import DownloadTask, create_task, get_task, update_task, list_active_tasks_by_user
+from .download_task import (
+    DownloadTask,
+    create_task,
+    get_task,
+    list_active_tasks_by_user,
+    update_task,
+    update_task_if_active,
+)
 from .tile_engine import (
     MAX_CONCURRENCY,
     MAX_LATITUDE,
@@ -67,6 +74,9 @@ DEFAULT_TASK_TTL_MINUTES = get_int("DOWNLOAD_TASK_TTL_MINUTES", 30, minimum=1, m
 
 # 下载任务取消标志缓存：{task_id: True}，用于 report_progress 快速检查，避免逐瓦片 DB 查询
 _cancelled_tasks: Dict[str, bool] = {}
+
+# 持有取消清理任务强引用，防止 asyncio.shield 后协程在完成前被垃圾回收
+_CLEANUP_TASKS: set[asyncio.Task] = set()
 
 # 下载任务附加元数据缓存：用于生成更可读的下载文件名
 # key 为 task_id，value 为元数据字典，过期后由清理逻辑移除
@@ -166,6 +176,12 @@ async def create_download_task(
         effective_zoom = payload.zoom if payload.zoom is not None else None
         bbox_4326_for_estimate = _normalize_bbox(payload.bbox, payload.bbox_crs)
         tile_count = _estimate_tile_count(bbox_4326_for_estimate, payload.resolution_m, zoom=effective_zoom)
+        MAX_DOWNLOAD_TILES = 10_000
+        if tile_count > MAX_DOWNLOAD_TILES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"单次下载瓦片数 {tile_count} 超过系统上限 {MAX_DOWNLOAD_TILES}，请缩小范围或降低分辨率/缩放级别",
+            )
         estimated_seconds = _estimate_duration(tile_count)
 
         # 下载配额校验：使用统一 API 配额池，下载消耗 = ceil(tile_count / tiles_per_unit)
@@ -451,7 +467,7 @@ async def _process_download_task(
         _cancelled_tasks.pop(task_id, None)
         return
 
-    update_task(task_id, status="downloading", progress=5, message="正在下载瓦片")
+    update_task_if_active(task_id, status="downloading", progress=5, message="正在下载瓦片")
 
     _last_progress_write = 0  # 时间戳节流，避免逐瓦片写 DB
 
@@ -470,7 +486,7 @@ async def _process_download_task(
         _last_progress_write = now
         ratio = done / total
         progress = min(95, max(5, int(ratio * 90) + 5))
-        update_task(
+        update_task_if_active(
             task_id,
             status="downloading",
             progress=progress,
@@ -529,7 +545,7 @@ async def _process_download_task(
                 network_errors=network_errors,
             )
 
-        update_task(task_id, status="stitching", progress=96, message="正在整理 GeoTIFF")
+        update_task_if_active(task_id, status="stitching", progress=96, message="正在整理 GeoTIFF")
 
         if not os.path.exists(output_path):
             raise FileNotFoundError(f"Output file not created: {output_path}")
@@ -544,7 +560,7 @@ async def _process_download_task(
         clip_message = ""
         if payload.clip_to_extent:
             try:
-                update_task(task_id, status="stitching", progress=98, message="正在裁剪到精确范围")
+                update_task_if_active(task_id, status="stitching", progress=98, message="正在裁剪到精确范围")
                 await asyncio.to_thread(clip_geotiff_to_bbox, output_path, bbox_4326)
                 clipped_size = os.path.getsize(output_path)
                 clip_message = "（已裁剪到精确范围）"
@@ -561,9 +577,8 @@ async def _process_download_task(
         if _cancelled_tasks.get(task_id):
             raise asyncio.CancelledError("任务已被用户取消")
 
-        # 下载成功：记录实际瓦片数（复用已有的 task 对象，避免重复查询）
+        # 下载成功：原子条件更新，避免并发取消后把 cancelled 覆盖成 success
         actual_tiles = downloaded_tiles
-        update_task(task_id, tiles_downloaded=actual_tiles)
 
         partial_message = ""
         if failed_tiles > 0:
@@ -575,12 +590,30 @@ async def _process_download_task(
             )
             partial_message = f"（部分瓦片失败：{failed_tiles} 片，{partial_reason}）"
 
-        update_task(
+        updated = update_task_if_active(
             task_id,
             status="success",
             progress=100,
+            tiles_downloaded=actual_tiles,
             message=f"Ready{resample_message}{clip_message}{partial_message}",
         )
+        if not updated:
+            logger.info("下载任务 %s 在完成前已进入终态或被删除，跳过 success 覆盖并执行清理退款", task_id)
+            if output_path and os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except OSError:
+                    pass
+            if pre_deducted > 0:
+                _refund_api_quota_sync(
+                    current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
+                )
+                logger.info(
+                    "下载任务并发取消/终态，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
+                    current_username, pre_deducted, task_id,
+                )
+            _cancelled_tasks.pop(task_id, None)
+            return
         _cancelled_tasks.pop(task_id, None)
 
         # 下载成功：按实际瓦片数多退少补
@@ -619,19 +652,39 @@ async def _process_download_task(
                     current_username, pre_deducted, actual_cost, extra, task_id,
                 )
     except asyncio.CancelledError:
-        # 用户取消：清理半成品文件，退还预扣额度
+        # 用户取消：持久化终态 cancelled、清理半成品文件、退还预扣额度
         logger.info("下载任务 %s 被用户取消，清理半成品文件", task_id)
-        if output_path and os.path.exists(output_path):
+
+        async def _cancel_cleanup() -> None:
             try:
-                os.remove(output_path)
-            except OSError:
+                await asyncio.to_thread(update_task, task_id, status="cancelled", message="已取消")
+            except Exception:
                 pass
-        if pre_deducted > 0:
-            _refund_api_quota_sync(
-                current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
-            )
-            logger.info("下载任务取消，已退还预扣配额：用户=%s | 退还=%d | 任务=%s", current_username, pre_deducted, task_id)
-        _cancelled_tasks.pop(task_id, None)
+            if output_path and os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except OSError:
+                    pass
+            if pre_deducted > 0:
+                await asyncio.to_thread(
+                    _refund_api_quota_sync,
+                    current_username,
+                    user_role,
+                    amount=pre_deducted,
+                    quota_subject=quota_subject,
+                )
+                logger.info(
+                    "下载任务取消，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
+                    current_username, pre_deducted, task_id,
+                )
+
+        cleanup_task = asyncio.create_task(_cancel_cleanup())
+        _CLEANUP_TASKS.add(cleanup_task)
+        cleanup_task.add_done_callback(_CLEANUP_TASKS.discard)
+        try:
+            await asyncio.shield(cleanup_task)
+        finally:
+            _cancelled_tasks.pop(task_id, None)
     except TileDownloadUpstreamError as exc:
         logger.warning(
             "下载任务上游异常：%s | status=%s | counts=%s | network_errors=%d | 错误：%s",

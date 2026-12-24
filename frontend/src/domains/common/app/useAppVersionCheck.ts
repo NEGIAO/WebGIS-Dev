@@ -13,7 +13,7 @@
  * - 只提醒不自动刷新；同一远端版本在同一标签会话内只提醒一次；
  * - 网络失败静默，不打断任何业务流程。
  */
-import { backendUrl } from '@/config/publicRuntime';
+import { apiGetPublicConfig } from '@/api/backend/runtime';
 import { translate, loadLocaleMessages } from './useLocale';
 import { useMessage } from '@common/shell/useMessage';
 
@@ -21,9 +21,6 @@ declare const __APP_VERSION__: string;
 
 /** 远端版本缓存键：值为已提醒过的版本，sessionStorage 语义 = 同一标签页只提醒一次 */
 const VERSION_NOTICE_KEY = 'webgis-version-notice-v1';
-
-/** 拉取公开配置的最长等待时间（ms），与落地页 Worker 超时同量级 */
-const FETCH_TIMEOUT_MS = 8000;
 
 /** 版本元组：[主, 次, 修订] */
 export type VersionTuple = [number, number, number];
@@ -95,21 +92,12 @@ function writeNotifiedVersion(version: string): void {
  * @returns 形如 `V3.7.18` 的版本串；网络失败 / 超时 / 字段缺失返回 null
  */
 async function fetchDeployedVersion(): Promise<string | null> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-        const response = await fetch(backendUrl('/api/config/public'), {
-            signal: controller.signal,
-            cache: 'no-store',
-        });
-        if (!response.ok) return null;
-        const payload: any = await response.json();
-        const raw = payload?.data?.version;
+        const payload: any = await apiGetPublicConfig({ silent: true });
+        const raw = payload?.data?.version ?? payload?.version;
         return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
     } catch {
         return null;
-    } finally {
-        clearTimeout(timer);
     }
 }
 

@@ -15,10 +15,11 @@ from __future__ import annotations
 import ipaddress
 import logging
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Optional
 
 from fastapi import Request
 
+from core.net_guard import is_private_ip
 from services.ip_geo import IpGeoResult, ip_geo_service
 
 logger = logging.getLogger(__name__)
@@ -94,10 +95,12 @@ async def resolve_ip_geo(ip: str, *, prefer_amap: bool = True) -> RequestGeo:
     clean_ip = str(ip or "").strip()
     if not clean_ip:
         return RequestGeo.empty()
-    # 中枢层自行判断私网：确保"私网 IP 零外部请求"不依赖下游 service 实现细节
+    # 中枢层自行判断私网/CGNAT（含 IPv6 zone-id）：确保"非公网 IP 零外部请求"
+    if "%" in clean_ip:
+        return RequestGeo.empty(clean_ip)
     try:
         parsed = ipaddress.ip_address(clean_ip)
-        if parsed.is_private or parsed.is_loopback or parsed.is_link_local or parsed.is_reserved:
+        if getattr(parsed, "scope_id", None) is not None or is_private_ip(clean_ip):
             return RequestGeo.empty(clean_ip)
     except ValueError:
         return RequestGeo.empty(clean_ip)
@@ -131,17 +134,3 @@ async def get_request_geo(request: Request, *, prefer_amap: bool = True) -> Requ
         except Exception:
             pass
     return geo
-
-
-async def resolve_request_geo_middleware(request: Request) -> RequestGeo:
-    """可选的入口预热函数（V3.7.14 起默认不挂到全局中间件）。
-
-    仅在明确需要对整个请求提前解析时使用；常规业务端点应直接 get_request_geo 惰性取用。
-    """
-    return await get_request_geo(request)
-
-
-def cached_geo(request: Request) -> Optional[RequestGeo]:
-    """同步读取已解析结果（供不返回 await 的调用方取用）；未解析时返回 None。"""
-    cached = getattr(request.state, _STATE_CACHE_KEY, None)
-    return cached if isinstance(cached, RequestGeo) else None

@@ -176,7 +176,10 @@ export const useAttrStore = defineStore('attrStore', () => {
         const id = String(dataset?.id || '').trim();
         if (!id) return;
         externalDatasetIds.add(id);
-        datasets.value[id] = dataset;
+        datasets.value[id] = {
+            ...dataset,
+            rows: Array.isArray(dataset.rows) ? markRaw(dataset.rows) : dataset.rows,
+        };
     }
 
     /** 移除外部数据集（图层被删 / 容器卸载时调用，避免残留可打开的幽灵表） */

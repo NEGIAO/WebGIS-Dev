@@ -59,10 +59,14 @@ export function createRasterHeightMeshBuilder({
         const exaggeration = options.exaggeration ?? 1.0;
         const gridW = Math.min(width, MAX_MESH_SIZE);
         const gridH = Math.min(height, MAX_MESH_SIZE);
-        const stepX = Math.max(1, Math.floor(width / gridW));
-        const stepY = Math.max(1, Math.floor(height / gridH));
+        const stepX = Math.max(1, Math.ceil(width / gridW));
+        const stepY = Math.max(1, Math.ceil(height / gridH));
         const cols = Math.ceil(width / stepX);
         const rows = Math.ceil(height / stepY);
+        if (cols < 2 || rows < 2) {
+            message.warning('栅格尺寸过小（需至少 2×2 像元），无法生成高程网格');
+            return false;
+        }
 
         let dataMin = Infinity, dataMax = -Infinity;
         for (let i = 0; i < data.length; i++) {
@@ -85,9 +89,9 @@ export function createRasterHeightMeshBuilder({
         const indices = [];
 
         for (let row = 0; row < rows; row++) {
-            const srcY = Math.min(row * stepY, height - 1);
+            const srcY = row === rows - 1 ? 0 : Math.max(0, height - 1 - row * stepY);
             for (let col = 0; col < cols; col++) {
-                const srcX = Math.min(col * stepX, width - 1);
+                const srcX = col === cols - 1 ? width - 1 : Math.min(col * stepX, width - 1);
                 const rawVal = data[srcY * width + srcX];
                 // 背景像元压到最低有效高程：既不让它成为「深坑」，也不让它参与起伏
                 const isBackground = nodataSpec !== null && nodataSpecMatches(nodataSpec, rawVal);
@@ -136,7 +140,7 @@ export function createRasterHeightMeshBuilder({
                     values: uvs,
                 }),
             },
-            indices: new Uint16Array(indices),
+            indices: numVerts > 65535 ? new Uint32Array(indices) : new Uint16Array(indices),
             primitiveType: Cesium.PrimitiveType.TRIANGLES,
             boundingSphere: Cesium.BoundingSphere.fromVertices(positions),
         });

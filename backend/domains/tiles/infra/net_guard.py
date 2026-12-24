@@ -12,7 +12,6 @@ V3.6.18 恢复瓦片域（纠偏 + 下载）时不再复制第二份护栏，改
 from core.net_guard import (  # noqa: F401  （转接导出，供瓦片域名使用）
     LOCAL_HOSTNAMES,
     LOCAL_HOST_SUFFIXES,
-    _DNS_GUARD_TTL_SECONDS,
     coerce_ip_literal,
     host_matches_allowlist,
     is_disallowed_host,

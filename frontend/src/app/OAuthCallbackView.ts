@@ -6,6 +6,7 @@
 import {
 	computed,
 	defineComponent,
+	onBeforeUnmount,
 	onMounted,
 	ref,
 	type ExtractPropTypes,
@@ -21,7 +22,7 @@ import {
 	peekPersistedPositionCode,
 } from '@common/user/services/auth';
 import { commitLoginSession } from '@common/user/services/sessionCommit';
-import { apiAuthCompleteOAuthBind, apiAuthExchangeOAuthLoginTicket } from '../api/backend';
+import { apiAuthCompleteOAuthBind, apiAuthExchangeOAuthLoginTicket } from '../api/backend/auth';
 
 type EmitsType = [];
 const propDefine = {} as const;
@@ -44,7 +45,8 @@ export class Instance {
 	public t: ReturnType<typeof useLocale>['t'];
 
 	public currentState = ref('loading');
-	public statusText = ref('正在完成第三方账号授权，请稍候...');
+	public statusText = ref('');
+	private redirectTimer: ReturnType<typeof setTimeout> | null = null;
 
 	public cardTitle = computed(() => {
 		switch (this.currentState.value) {
@@ -64,6 +66,13 @@ export class Instance {
 	) {
 		const { t } = useLocale();
 		this.t = t;
+		this.statusText.value = this.t('oauth.processing');
+		onBeforeUnmount(() => {
+			if (this.redirectTimer !== null) {
+				clearTimeout(this.redirectTimer);
+				this.redirectTimer = null;
+			}
+		});
 		this.init();
 	}
 
@@ -85,12 +94,13 @@ export class Instance {
 					this.statusText.value = bindSuccess;
 					this.message.success(bindSuccess);
 
-					setTimeout(async () => {
+					this.redirectTimer = setTimeout(async () => {
+						this.redirectTimer = null;
 						await this.router.replace({ name: 'home' });
 					}, 1000);
 				} catch (error: any) {
 					this.currentState.value = 'error';
-					this.statusText.value = String(error?.message || '第三方账号绑定失败');
+					this.statusText.value = String(error?.message || this.t('oauth.error'));
 					this.message.error(this.statusText.value);
 				}
 				return;
@@ -101,7 +111,7 @@ export class Instance {
 					const result = await apiAuthExchangeOAuthLoginTicket(ticket);
 					const token = String(result?.token || '').trim();
 					const user = result?.user || null;
-					if (!token || !user) throw new Error('OAuth 登录兑换响应异常');
+					if (!token || !user) throw new Error(this.t('oauth.exchangeFailed'));
 
 					commitLoginSession(token, user);
 					this.currentState.value = 'success';
@@ -111,7 +121,8 @@ export class Instance {
 					this.statusText.value = loginSuccess;
 					this.message.success(loginSuccess);
 
-					setTimeout(async () => {
+					this.redirectTimer = setTimeout(async () => {
+						this.redirectTimer = null;
 						await this.router.replace(this.resolveRedirectTarget());
 						consumePersistedPositionCode();
 					}, 1000);

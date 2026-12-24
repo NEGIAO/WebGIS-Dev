@@ -5,7 +5,11 @@
 import backendAPI from './client';
 import { AGENT_REQUEST_TIMEOUT_MS } from '../../config/publicRuntime';
 import {
-    getAuthToken,
+    getQuotaSnapshotGeneration,
+    notifyQuotaExhausted,
+    setCachedQuotaSnapshot,
+} from '../quotaNotice';
+import {
     getBackendBearerToken,
     getOrCreateGuestDeviceId,
     getPresenceClientId,
@@ -151,26 +155,65 @@ async function agentChatStream(
 
     const issuedAuth = token;
     const issuedGuest = guestToken;
-    const resp = await fetch(`${base}${path}`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: handlers.signal,
-    });
+    const issuedQuotaGeneration = getQuotaSnapshotGeneration();
+    const timeoutController = new AbortController();
+    let timedOut = false;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    const timeoutId = setTimeout(() => {
+        timedOut = true;
+        timeoutController.abort();
+    }, AGENT_REQUEST_TIMEOUT_MS);
+    const onExternalAbort = () => {
+        timeoutController.abort();
+        void reader?.cancel().catch(() => {});
+    };
+    if (handlers.signal) {
+        if (handlers.signal.aborted) {
+            clearTimeout(timeoutId);
+            timeoutController.abort();
+        } else {
+            handlers.signal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+    }
+    let resp: Response;
+    try {
+        resp = await fetch(`${base}${path}`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal: timeoutController.signal,
+        });
+    } catch (fetchErr: any) {
+        clearTimeout(timeoutId);
+        handlers.signal?.removeEventListener('abort', onExternalAbort);
+        if (timedOut) {
+            const timeoutError: any = new Error('Agent request timed out');
+            timeoutError.status = 408;
+            timeoutError.originalError = fetchErr;
+            throw timeoutError;
+        }
+        throw fetchErr;
+    }
     if (!resp.ok || !resp.body) {
+        clearTimeout(timeoutId);
+        handlers.signal?.removeEventListener('abort', onExternalAbort);
         let detail = `HTTP ${resp.status}`;
         let detailCode = '';
+        let quotaPayload: any = null;
         try {
             const j = await resp.json();
             const rawDetail = j?.detail;
+            const topMessage = typeof j?.message === 'string' ? j.message.trim() : '';
             if (rawDetail && typeof rawDetail === 'object') {
-                detail = String(rawDetail.message || rawDetail.detail || detail);
+                detail = String(rawDetail.message || rawDetail.detail || topMessage || detail);
                 detailCode = String(rawDetail.code || j?.detail_code || '').trim();
+                quotaPayload = rawDetail;
             } else if (typeof rawDetail === 'string' && rawDetail.trim()) {
                 detail = rawDetail.trim();
                 detailCode = String(j?.detail_code || '').trim();
-            } else if (j?.detail_code) {
-                detailCode = String(j.detail_code).trim();
+            } else {
+                if (topMessage) detail = topMessage;
+                if (j?.detail_code) detailCode = String(j.detail_code).trim();
             }
         } catch {
             /* 保留状态码文案 */
@@ -178,14 +221,27 @@ async function agentChatStream(
         const err: any = new Error(detail);
         err.status = resp.status;
         err.detailCode = detailCode;
-        // 402 / QUOTA_EXCEEDED 标记为额度耗尽，与普通上游错误区分
+        // 402 / QUOTA_EXCEEDED 标记为额度耗尽，并同步额度快照与统一提示
         if (resp.status === 402 || detailCode === 'QUOTA_EXCEEDED') {
             err.isQuotaExceeded = true;
+            const flatQuota = quotaPayload && typeof quotaPayload === 'object' ? quotaPayload : {};
+            const nestedQuota = flatQuota.quota && typeof flatQuota.quota === 'object'
+                ? flatQuota.quota
+                : {};
+            const snapshot = {
+                ...flatQuota,
+                ...nestedQuota,
+                can_upgrade: flatQuota.canUpgrade ?? flatQuota.can_upgrade ?? nestedQuota.canUpgrade ?? nestedQuota.can_upgrade,
+                registered_limit: flatQuota.registeredLimit ?? flatQuota.registered_limit ?? nestedQuota.registeredLimit ?? nestedQuota.registered_limit,
+                message: detail,
+            };
+            setCachedQuotaSnapshot(snapshot, issuedQuotaGeneration);
+            notifyQuotaExhausted(snapshot);
         }
         // 与 axios 拦截器同一语义：只有结构化会话失效码才触发全局「会话过期」流程；
         // 其余 401（游客权限不足/凭证错误）不清会话，交由调用方提示。
         if (resp.status === 401 && (detailCode === 'SESSION_EXPIRED' || detailCode === 'SESSION_ERROR')) {
-            const currentAuth = getAuthToken() || '';
+            const currentAuth = getBackendBearerToken() || '';
             const currentGuest = !currentAuth ? (getGuestToken() || '') : '';
             const credentialStillCurrent = issuedAuth
                 ? issuedAuth === currentAuth
@@ -196,7 +252,6 @@ async function agentChatStream(
         throw err;
     }
 
-    const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let reply = '';
@@ -253,6 +308,7 @@ async function agentChatStream(
     };
 
     try {
+        reader = resp.body.getReader();
         while (!done) {
             const { value, done: rdDone } = await reader.read();
             if (rdDone) {
@@ -280,14 +336,24 @@ async function agentChatStream(
                 if (done) break;
             }
         }
+    } catch (streamErr: any) {
+        if (timedOut) {
+            const timeoutError: any = new Error('Agent request timed out');
+            timeoutError.status = 408;
+            timeoutError.originalError = streamErr;
+            throw timeoutError;
+        }
+        throw streamErr;
     } finally {
+        clearTimeout(timeoutId);
+        handlers.signal?.removeEventListener('abort', onExternalAbort);
         try {
-            await reader.cancel();
+            await reader?.cancel();
         } catch {
             /* ignore cancel error */
         }
         try {
-            reader.releaseLock();
+            reader?.releaseLock();
         } catch {
             /* ignore release error */
         }
@@ -374,9 +440,9 @@ export async function apiAgentUpdateUserConfig(payload: any = {}) {
     const safePayload: Record<string, any> = {};
 
     if ('api_key' in payload) safePayload.api_key = String(payload.api_key || '');
-    if (payload.base_url) safePayload.base_url = String(payload.base_url).trim();
-    if (payload.model) safePayload.model = String(payload.model).trim();
-    if (payload.system_prompt) safePayload.system_prompt = String(payload.system_prompt).trim();
+    if (payload.base_url !== undefined) safePayload.base_url = String(payload.base_url || '').trim();
+    if (payload.model !== undefined) safePayload.model = String(payload.model || '').trim();
+    if (payload.system_prompt !== undefined) safePayload.system_prompt = String(payload.system_prompt || '').trim();
     if (typeof payload.timeout_seconds !== 'undefined')
         safePayload.timeout_seconds = Number(payload.timeout_seconds);
     if (typeof payload.max_tokens !== 'undefined')

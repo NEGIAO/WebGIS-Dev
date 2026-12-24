@@ -404,6 +404,7 @@
                         <button
                             type="button"
                             class="quick-btn guest-login"
+                            :disabled="isSubmitting"
                             @click="quickGuestLogin"
                         >
                             <Footprints :size="14" />

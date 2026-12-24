@@ -119,6 +119,14 @@ function shouldUseFastDuration() {
     return isHighRate() || state.queue.length >= QUEUE_DRAIN_THRESHOLD;
 }
 
+export interface MessageAction {
+    label: string;
+    primary?: boolean;
+    /** 是否在按钮文案后附加倒计时秒数（与吐司寿命及悬停暂停同相位） */
+    showCountdown?: boolean;
+    onClick?: () => void;
+}
+
 interface ToastMessageItem {
     id: string;
     type: string;
@@ -126,6 +134,10 @@ interface ToastMessageItem {
     duration: number;
     closable: boolean;
     showTitle: boolean;
+    /** 严格按 duration 计时（不参与错峰顺延与高压快排压缩） */
+    strictDuration?: boolean;
+    /** 可选交互按钮（如「允许移动」「暂不」） */
+    actions?: MessageAction[];
     onClose?: () => void;
     _dedupCount?: number;
     _lifeMs?: number;
@@ -202,22 +214,29 @@ function flushQueue() {
     while (state.messages.length < MAX_VISIBLE && state.queue.length > 0) {
         const next = state.queue.shift();
         if (!next) continue;
-        // 方案 C：队列积压或短时大量涌入 → 加速清空（error/warning 豁免至 2.5s）
-        applyFastDuration(next);
+        // 方案 C：队列积压或短时大量涌入 → 加速清空（strictDuration / error / warning 豁免）
+        if (!next.strictDuration) {
+            applyFastDuration(next);
+        }
         state.messages.push(next);
     }
 }
 
 /**
  * 入队并执行硬上限淘汰：超过 MAX_QUEUE 时优先淘汰最旧的低优先级
- * （非 error/warning）消息；被淘汰消息触发 onClose 并清理 dedup 缓存。
+ * （非 error/warning 且无交互 actions / strictDuration）消息；被淘汰消息触发 onClose 并清理 dedup 缓存。
  * @param {object} payload
  */
 function enqueueWithCap(payload: any) {
     state.queue.push(payload);
     if (state.queue.length <= MAX_QUEUE) return;
 
-    let dropIdx = state.queue.findIndex((m) => !isImportantType(m.type));
+    const isProtected = (m: any) =>
+        isImportantType(m?.type) ||
+        Boolean(m?.strictDuration) ||
+        (Array.isArray(m?.actions) && m.actions.length > 0);
+    let dropIdx = state.queue.findIndex((m) => !isProtected(m));
+    if (dropIdx < 0) dropIdx = state.queue.findIndex((m) => !(Array.isArray(m?.actions) && m.actions.length > 0) && !m?.strictDuration);
     if (dropIdx < 0) dropIdx = 0;
     const [dropped] = state.queue.splice(dropIdx, 1);
     if (!dropped) return;
@@ -245,8 +264,11 @@ function createMessage(type: any, text: unknown, options: any = {}) {
     // 标记消息速率（在防抖合并之前，因为被合并的消息也应计入速率）
     markMessageTimestamp();
 
-    // 方案 A：防抖合并 — 1 秒内同 type+text 的消息合并计数
-    const existing = dedupCache.get(dedupKey);
+    const hasActions = Array.isArray(options.actions) && options.actions.length > 0;
+    const strictDuration = options.strictDuration === true || hasActions;
+
+    // 方案 A：防抖合并 — 1 秒内同 type+text 的消息合并计数（含交互按钮的消息不合并）
+    const existing = hasActions ? null : dedupCache.get(dedupKey);
     if (existing) {
         // 延长合并窗口
         clearTimeout(existing.timer);
@@ -268,18 +290,22 @@ function createMessage(type: any, text: unknown, options: any = {}) {
         return existing.msgId;
     }
 
-    const payload = {
+    const payload: ToastMessageItem = {
         id: nextId(),
         type,
         text: normalizedText,
         duration: getDefaultDuration(type, options.duration),
         closable: options.closable ?? true,
         showTitle: options.showTitle ?? true,
+        strictDuration,
+        actions: hasActions ? options.actions : undefined,
         onClose: options.onClose,
     };
 
-    // 方案 C：短时大量涌入或队列积压 → 快速闪过（error/warning 豁免至 2.5s）
-    applyFastDuration(payload);
+    // 方案 C：短时大量涌入或队列积压 → 快速闪过（error/warning 豁免至 2.5s；交互询问豁免）
+    if (!strictDuration) {
+        applyFastDuration(payload);
+    }
 
     if (state.messages.length >= MAX_VISIBLE) {
         enqueueWithCap(payload);
@@ -287,14 +313,16 @@ function createMessage(type: any, text: unknown, options: any = {}) {
         state.messages.push(payload);
     }
 
-    // 注册防抖缓存
-    dedupCache.set(dedupKey, {
-        msgId: payload.id,
-        count: 1,
-        timer: setTimeout(() => {
-            dedupCache.delete(dedupKey);
-        }, DEDUP_WINDOW_MS),
-    });
+    // 注册防抖缓存（交互询问不参与防抖去重）
+    if (!hasActions) {
+        dedupCache.set(dedupKey, {
+            msgId: payload.id,
+            count: 1,
+            timer: setTimeout(() => {
+                dedupCache.delete(dedupKey);
+            }, DEDUP_WINDOW_MS),
+        });
+    }
 
     return payload.id;
 }
@@ -326,8 +354,14 @@ function clearAll() {
     }
     dedupCache.clear();
 
+    const dropped = [...state.messages, ...state.queue];
     state.messages = [];
     state.queue = [];
+    for (const item of dropped) {
+        if (typeof item?.onClose === 'function') {
+            try { item.onClose(); } catch { /* ignore */ }
+        }
+    }
 }
 
 function ensureMessageHost(position = 'top-right') {

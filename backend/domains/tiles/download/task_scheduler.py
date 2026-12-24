@@ -40,11 +40,13 @@ def cleanup_expired_tasks(batch_size: int = 100) -> int:
             ).limit(batch_size)
         ))
         for task in tasks:
-            if task.file_path and os.path.exists(task.file_path):
-                try:
-                    os.remove(task.file_path)
-                except OSError:
-                    logger.warning("Failed to remove file: %s", task.file_path)
+            if task.file_path:
+                for candidate in (task.file_path, f"{task.file_path}.clip.tif", f"{task.file_path}.resample.tif"):
+                    if os.path.exists(candidate):
+                        try:
+                            os.remove(candidate)
+                        except OSError:
+                            logger.warning("Failed to remove file: %s", candidate)
             removed_ids.append(task.id)
             session.delete(task)
             removed_count += 1
@@ -57,11 +59,13 @@ def cleanup_expired_tasks(batch_size: int = 100) -> int:
             ).limit(batch_size)
         ))
         for ztask in zombie_tasks:
-            if ztask.file_path and os.path.exists(ztask.file_path):
-                try:
-                    os.remove(ztask.file_path)
-                except OSError:
-                    logger.warning("Failed to remove zombie file: %s", ztask.file_path)
+            if ztask.file_path:
+                for candidate in (ztask.file_path, f"{ztask.file_path}.clip.tif", f"{ztask.file_path}.resample.tif"):
+                    if os.path.exists(candidate):
+                        try:
+                            os.remove(candidate)
+                        except OSError:
+                            logger.warning("Failed to remove zombie file: %s", candidate)
             removed_ids.append(ztask.id)
             session.delete(ztask)
             removed_count += 1

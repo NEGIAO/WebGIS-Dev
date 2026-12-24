@@ -11,6 +11,7 @@
  */
 
 import { toLonLat } from 'ol/proj';
+import type GeoJSON from 'ol/format/GeoJSON';
 import { measureLayerFeatures, type LayerGeometrySummary } from '@common/geometry/layerGeometryMetrics';
 
 /** 圆形离散化段数：64 段在村级尺度下的面积误差 < 0.1% */
@@ -77,6 +78,28 @@ export function toWgs84GeoJsonGeometry(geometry: any): any | null {
     const coordinates = geometry.getCoordinates?.();
     if (coordinates === undefined) return null;
     return { type, coordinates: convert(coordinates) };
+}
+
+/**
+ * 序列化 OL 要素为 WGS-84 GeoJSON FeatureCollection，并将 `ol/geom/Circle` 离散为 64 边 Polygon。
+ * OL 原生 `GeoJSON.writeFeaturesObject` 会将 Circle 输出为空 GeometryCollection。
+ */
+export function writeFeaturesObjectWithCircles(
+    format: GeoJSON,
+    features: any[],
+    options: { dataProjection: string; featureProjection: string },
+): any {
+    const obj = format.writeFeaturesObject(features, options);
+    const outFeatures = Array.isArray(obj?.features) ? obj.features : [];
+    features.forEach((feature, index) => {
+        const geom = feature?.getGeometry?.();
+        if (geom?.getType?.() !== 'Circle') return;
+        const polygonGeoJson = toWgs84GeoJsonGeometry(geom);
+        if (polygonGeoJson && outFeatures[index]) {
+            outFeatures[index].geometry = polygonGeoJson;
+        }
+    });
+    return obj;
 }
 
 /** 量算结果：按要素 id 索引的几何量字段 */

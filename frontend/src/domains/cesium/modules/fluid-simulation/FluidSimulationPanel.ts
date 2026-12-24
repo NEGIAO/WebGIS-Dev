@@ -8,6 +8,7 @@ import { computed, defineComponent, onBeforeUnmount, ref, watch, type ExtractPro
 import { useMessage } from '@common/shell/useMessage';
 import { hideLoading, setLoadingProgressDetail, showLoading } from '@common/ui/loading';
 import { translate as t } from '@common/app/useLocale';
+import { isViewerAlive } from '../../utils/viewerGuard';
 import { createFluidRuntime } from './fluidRuntime';
 import LilGuiControls from '@cesium-domain/components/LilGuiControls.vue';
 import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
@@ -285,6 +286,10 @@ export class Instance {
 		this.stopPicking();
 
 		const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
+		if (!cartographic) {
+			this.message.warning(t('cesium.fluidToast.noTerrainPick'));
+			return;
+		}
 		const lon = Cesium.Math.toDegrees(cartographic.longitude);
 		const lat = Cesium.Math.toDegrees(cartographic.latitude);
 		const pickedHeight = Number(cartographic.height);
@@ -319,7 +324,7 @@ export class Instance {
 			const initialWaterLevel = resolveInitialWaterLevel(verticalRange, centerHeight);
 			const dimensions = new Cesium.Cartesian3(FLUID_HORIZONTAL_SIZE, FLUID_HORIZONTAL_SIZE, fluidDepth);
 
-			if (creationId !== this.fluidCreationId) return;
+			if (creationId !== this.fluidCreationId || !isViewerAlive(viewer)) return;
 
 			setLoadingProgressDetail(
 				{ fraction: 0.85, label: '初始化水体', message: '正在构建流体渲染管线…' },
@@ -628,17 +633,20 @@ export class Instance {
 		this.waterLevelMin.value = null;
 		this.waterLevelMax.value = null;
 
-		if (viewer && this.skyStage) {
-			try {
-				viewer.scene.postProcessStages.remove(this.skyStage);
-			} catch (error) {
-				console.warn('Fluid sky stage remove warning:', error);
+		const viewerAlive = isViewerAlive(viewer);
+		if (this.skyStage) {
+			if (viewerAlive) {
+				try {
+					viewer.scene.postProcessStages.remove(this.skyStage);
+				} catch (error) {
+					console.warn('Fluid sky stage remove warning:', error);
+				}
 			}
 			this.skyStage = null;
 		}
 
-		if (restoreSceneState && viewer) this.restoreScene(viewer);
-		viewer?.scene?.requestRender?.();
+		if (restoreSceneState && viewerAlive) this.restoreScene(viewer);
+		if (viewerAlive) viewer?.scene?.requestRender?.();
 	}
 
 	public closePanel = () => {

@@ -7,6 +7,9 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
+MAX_SPATIAL_FEATURES = 50_000
+MAX_MULTI_RING_DISTANCES = 20
+
 
 class GeoJSONFeatureCollection(BaseModel):
     type: str = Field(default="FeatureCollection", description="GeoJSON 类型")
@@ -34,6 +37,7 @@ class SpatialAnalysisRequest(BaseModel):
     distances: Optional[List[float]] = Field(
         default=None,
         description="多环缓冲区距离数组（米），如 [100, 300, 500]",
+        max_length=MAX_MULTI_RING_DISTANCES,
     )
     tolerance: Optional[float] = Field(
         default=None,

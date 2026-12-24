@@ -14,7 +14,35 @@ import {
 import { confirmNonNativeCrs, isNativeCrs } from '../crs/crsConfirm';
 import type { ImportContext } from '../pipeline/types';
 import { ShpPartsInput } from './shp/datasets';
-import { decodeMaybeText, detectDbfEncodingHint, inspectShpHeader, toArrayBuffer } from './shp/encoding';
+import {
+    decodeMaybeText,
+    detectDbfEncodingHint,
+    inspectShpHeader,
+    resolveShpjsCpgEncoding,
+    toArrayBuffer,
+} from './shp/encoding';
+
+function encodeCpgLabel(label: string): ArrayBuffer {
+    const bytes = new TextEncoder().encode(label);
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
+function countReplacementChars(fc: any): number {
+    const features = fc?.features;
+    if (!Array.isArray(features)) return 0;
+    let count = 0;
+    for (const feature of features) {
+        const props = feature?.properties;
+        if (!props || typeof props !== 'object') continue;
+        for (const value of Object.values(props)) {
+            if (typeof value !== 'string' || !value.includes('\uFFFD')) continue;
+            for (let i = 0; i < value.length; i += 1) {
+                if (value.charCodeAt(i) === 0xfffd) count += 1;
+            }
+        }
+    }
+    return count;
+}
 import { buildProjectionFailureMessage, normalizeFeatureCollection, validateGeoJsonCoordinates } from './shp/geoValidation';
 import { assignFeatureIds, enrichFeaturesWithDbfAttributes } from './shp/dbfAttributes';
 
@@ -153,7 +181,13 @@ export async function parseShpPartsToGeoJSON(
 
     const shp = await getShpParserLib();
 
-    const attempts = buildParseAttempts({ shpBuffer, dbfBuffer, shxBuffer, cpgBuffer });
+    const cpgText = String(parts?.cpgText || '').trim() || decodeMaybeText(cpgBuffer).trim();
+    // shpjs 忽略 DBF 头部的 LDID（如 0x4d=GBK），也不认识 CP936 等别名；
+    // 在送入 shpjs 前统一经 WHATWG 标签归一并合成 cpg 缓冲区，避免中文属性变 U+FFFD 乱码。
+    const effectiveCpgEncoding = resolveShpjsCpgEncoding(cpgText, dbfBuffer);
+    const shpjsCpgBuffer = effectiveCpgEncoding ? encodeCpgLabel(effectiveCpgEncoding) : cpgBuffer;
+
+    const attempts = buildParseAttempts({ shpBuffer, dbfBuffer, shxBuffer, cpgBuffer: shpjsCpgBuffer });
     const failures: Array<{ attempt: ParseAttempt; message: string }> = [];
     let raw: any = null;
     let usedAttempt: ParseAttempt | null = null;
@@ -186,8 +220,24 @@ export async function parseShpPartsToGeoJSON(
     }
 
     let featureCollection = assignFeatureIds(normalizeFeatureCollection(raw));
+    // 无 .cpg 且 LDID 缺失/误标（如 0x00 / 0x03）时，若 shpjs 按 UTF-8 解码出现 U+FFFD，自动用 GBK 重解并择优
+    if (
+        usedAttempt.usesDbf &&
+        !cpgText &&
+        effectiveCpgEncoding !== 'GBK' &&
+        countReplacementChars(featureCollection) > 0
+    ) {
+        try {
+            const gbkRaw = await shp({ ...usedAttempt.input, cpg: encodeCpgLabel('GBK') });
+            const gbkCollection = assignFeatureIds(normalizeFeatureCollection(gbkRaw));
+            if (countReplacementChars(gbkCollection) < countReplacementChars(featureCollection)) {
+                featureCollection = gbkCollection;
+            }
+        } catch {
+            // 回退失败时保留首次解析结果
+        }
+    }
     const prjText = String(parts?.prjText || '').trim() || decodeMaybeText(prjBuffer).trim();
-    const cpgText = String(parts?.cpgText || '').trim() || decodeMaybeText(cpgBuffer).trim();
     
     console.warn('[SHP] 开始属性解析链路 -', {
         hasDbf: dbfBuffer instanceof ArrayBuffer,

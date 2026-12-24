@@ -83,6 +83,7 @@ export class HeightLimitAnalysis {
 
         const boundingSphere = tileset.boundingSphere;
         const center = Cesium.Cartographic.fromCartesian(boundingSphere.center);
+        if (!center) return false;
         const centerLon = Cesium.Math.toDegrees(center.longitude);
         const centerLat = Cesium.Math.toDegrees(center.latitude);
 
@@ -222,11 +223,8 @@ export class HeightLimitAnalysis {
         this._planeEntity = viewer.entities.add({
             name: '限高截面框',
             polygon: {
-                hierarchy: new Cesium.CallbackProperty(
-                    () => new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(this.points)),
-                    false,
-                ),
-                height: new Cesium.CallbackProperty(() => this.params.limitHeight, false),
+                hierarchy: new Cesium.PolygonHierarchy(Cesium.Cartesian3.fromDegreesArray(this.points)),
+                height: this.params.limitHeight,
                 material: presentationColor(Cesium, planeTpl.polygon.fillColor, 0.16),
                 outline: true,
                 outlineColor: presentationColor(Cesium, planeTpl.polygon.strokeColor, 1),
@@ -247,14 +245,17 @@ export class HeightLimitAnalysis {
 
     _clearDraftEntities() {
         const viewer = this._getViewer();
-        if (!viewer) return;
+        if (!viewer || viewer.isDestroyed?.()) {
+            this._draftEntities = [];
+            return;
+        }
         for (const entity of this._draftEntities) viewer.entities.remove(entity);
         this._draftEntities = [];
     }
 
     _teardownDrawHandler() {
         const viewer = this._getViewer();
-        if (viewer) viewer.canvas.style.cursor = 'default';
+        if (viewer && !viewer.isDestroyed?.()) viewer.canvas.style.cursor = 'default';
         if (this._drawHandler) {
             this._drawHandler.destroy();
             this._drawHandler = null;
@@ -264,7 +265,15 @@ export class HeightLimitAnalysis {
     /** 清除分析结果与区域 */
     clear() {
         const viewer = this._getViewer();
-        if (!viewer) return;
+        if (!viewer || viewer.isDestroyed?.()) {
+            this._teardownDrawHandler();
+            this._draftEntities = [];
+            this._classification = null;
+            this._planeEntity = null;
+            this.points = [];
+            this._emitState({ isDrawing: false, hasRegion: false, statusText: '限高：结果已清除' });
+            return;
+        }
         this._teardownDrawHandler();
         this._clearDraftEntities();
         if (this._classification) { viewer.scene.primitives.remove(this._classification); this._classification = null; }

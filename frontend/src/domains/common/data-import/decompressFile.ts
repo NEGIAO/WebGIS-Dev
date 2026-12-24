@@ -2,9 +2,15 @@ import { normalizePath, getExtension } from '@common/utils/pathUtils';
 import { yieldSlice } from './yieldUi';
 import type { ImportProgressUpdate } from './pipeline';
 
+export const MAX_ARCHIVE_DEPTH = 3;
+export const MAX_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+
 export interface DecompressOptions {
     signal?: AbortSignal;
     onProgress?: (progress: ImportProgressUpdate) => void;
+    /** 内部嵌套解压深度与累计未压缩字节预算（防 zip bomb OOM） */
+    _archiveDepth?: number;
+    _archiveBudget?: { totalBytes: number };
 }
 
 function detectMagicTypeFromBytes(bytes: any) {
@@ -80,6 +86,7 @@ export async function decompressBuffer(input: any, options: DecompressOptions = 
     const zip = await JSZip.loadAsync(new Uint8Array(rawBuffer));
     options.signal?.throwIfAborted();
 
+    const budget = options._archiveBudget ?? { totalBytes: 0 };
     const entries: any[] = [];
     for (const zipEntry of Object.values(zip.files)) {
         if (zipEntry.dir) continue;
@@ -88,7 +95,19 @@ export async function decompressBuffer(input: any, options: DecompressOptions = 
 
         const path = normalizePath(zipEntry.name);
         const extension = getExtension(path);
+        const declaredSize = Number((zipEntry as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize);
+        if (
+            Number.isFinite(declaredSize) &&
+            declaredSize > 0 &&
+            declaredSize > MAX_TOTAL_UNCOMPRESSED_BYTES - budget.totalBytes
+        ) {
+            throw new Error(`压缩包解压总大小超过安全上限（${MAX_TOTAL_UNCOMPRESSED_BYTES / (1024 * 1024)} MB）`);
+        }
         const buffer = await zipEntry.async('arraybuffer');
+        budget.totalBytes += buffer.byteLength;
+        if (budget.totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+            throw new Error(`压缩包解压总大小超过安全上限（${MAX_TOTAL_UNCOMPRESSED_BYTES / (1024 * 1024)} MB）`);
+        }
         options.signal?.throwIfAborted();
         options.onProgress?.({ stage: 'parsing', message: `正在解压：${path}` });
         const magicType = detectMagicType(buffer);

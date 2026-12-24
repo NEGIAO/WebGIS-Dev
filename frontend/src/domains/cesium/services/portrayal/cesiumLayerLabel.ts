@@ -3,6 +3,7 @@ import type * as Cesium from 'cesium';
 import { getLabelText, hasLabelableAttribute, resolvePresentation, type StyleDocument } from '@common/portrayal';
 import { cesiumLabelOptions } from './cesiumLabelStyle';
 import type { CesiumLabelEntry } from './cesiumLabelLayout';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 export const CESIUM_SINGLE_LABEL_TYPES = new Set(['gltf', '3dtiles', 'tif', 'imagery', 'terrain']);
 
@@ -41,7 +42,7 @@ export function createCesiumLayerLabel(C: typeof Cesium, viewer: Cesium.Viewer) 
             const text = getLabelText(label, properties, name, { hasLabelAttributes: hasLabelableAttribute(properties) });
             let entity = entities.get(id);
             if (!label.enabled) {
-                if (entity) viewer.entities.remove(entity);
+                if (entity && isViewerAlive(viewer)) viewer.entities.remove(entity);
                 entities.delete(id);
                 return [];
             }
@@ -58,7 +59,20 @@ export function createCesiumLayerLabel(C: typeof Cesium, viewer: Cesium.Viewer) 
             return [{ entity, spec: label, text }];
         },
         setVisible(id: string, visible: boolean) { const entity = entities.get(id); if (entity) entity.show = visible; },
-        remove(id: string) { const entity = entities.get(id); if (entity) viewer.entities.remove(entity); entities.delete(id); },
-        dispose() { for (const entity of entities.values()) viewer.entities.remove(entity); entities.clear(); },
+        remove(id: string) {
+            const entity = entities.get(id);
+            if (entity && isViewerAlive(viewer)) {
+                try { viewer.entities.remove(entity); } catch { /* ignore */ }
+            }
+            entities.delete(id);
+        },
+        dispose() {
+            if (isViewerAlive(viewer)) {
+                for (const entity of entities.values()) {
+                    try { viewer.entities.remove(entity); } catch { /* ignore */ }
+                }
+            }
+            entities.clear();
+        },
     };
 }

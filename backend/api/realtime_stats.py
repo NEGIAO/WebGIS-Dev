@@ -480,6 +480,13 @@ class OnlineUserTracker:
         """剔除超过 TTL 无活动的 SSE 连接；有剔除返回 True。"""
         return bool(self.prune_stale_connections_with_ids(ttl=ttl))
 
+    def drop_session_signature(self, session_sig: str) -> List[str]:
+        """按 session_sig 精准剔除已撤销/删除会话的所有连接与心跳（供管理员删 sessions 行调用）。"""
+        sig = str(session_sig or "").strip()
+        if not sig:
+            return []
+        return self.drop_presence("", client_id="", session_sig=sig)
+
     def mark_authenticated_activity(
         self,
         user_id: str,
@@ -654,10 +661,6 @@ class OnlineUserTracker:
             before_online = self._online_names_locked(now)
             if resolved_client_id:
                 evicted_conns, _ = self._drop_client_id_locked(resolved_client_id)
-                # 带 client_id 的关页信号只撤销该标签页；同 session 其他标签必须保留。
-                # 无 client_id 的整会话注销才无条件撤销该 session_sig 的全部心跳。
-                if session_sig and not resolved_client_id:
-                    self._drop_session_beats_locked(session_sig)
             elif session_sig:
                 for cid, rec in list(self._connections.items()):
                     if rec.get("session_sig") == session_sig and (
@@ -1300,7 +1303,9 @@ class OnlineUserTracker:
 
     def _resolve_online_and_suppressed_locked(self, now: float) -> Tuple[set, set]:
         """计算有效在线身份集合与被同浏览器已登录账号去重压制的游客 ID。须持锁调用。"""
-        self._cleanup(now)
+        # 节流全量清理（至少间隔 5s），避免高频变更双倍全字典扫描
+        if now - self._last_cleanup >= 5.0:
+            self._cleanup(now)
         # V3.7.11：在线人数只认窗口内有显式客户端心跳/API 活跃的身份。
         # 裸 SSE 连接（尤其反复重连但无 presence ping 的幽灵）只用于广播下发，
         # 不再单独计入在线，避免“连接存在但客户端已不在”导致人数虚高。
@@ -2295,10 +2300,22 @@ async def _resolve_presence_context(
         except Exception:
             guest_token = ""
         if guest_token:
-            try:
-                from api.auth.guest_token import verify_guest_token_active
+            import api.auth.guest_token as _guest_token_mod
 
-                guest_uid = await asyncio.to_thread(verify_guest_token_active, guest_token)
+            try:
+                if _guest_token_mod.verify_guest_token_active is _guest_token_mod._DEFAULT_VERIFY_GUEST_TOKEN_ACTIVE:
+                    guest_uid = await asyncio.to_thread(
+                        _guest_token_mod.verify_guest_token_active_strict, guest_token
+                    )
+                else:
+                    guest_uid = await asyncio.to_thread(
+                        _guest_token_mod.verify_guest_token_active, guest_token
+                    )
+            except _guest_token_mod.GuestTokenDbUnavailable:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=_auth_error_detail("AUTH_DB_UNAVAILABLE", "认证服务暂时不可用，请稍后重试"),
+                )
             except Exception:
                 guest_uid = None
             if guest_uid:

@@ -105,11 +105,24 @@ export function createAdvancedDrawingFeature({
         const olType = getOpenLayersDrawType(type);
         if (!olType || !drawSource) return null;
 
+        let cachedSketchKey = '';
+        let cachedSketchStyle: Style | Style[] | null = null;
         const options: { source: any; type: any; style: (feature: any) => Style | Style[]; geometryFunction?: any } = {
             source: drawSource,
             type: olType,
-            // 使用实时样式参数，保证激活工具后再切换虚线/颜色也能即时生效
-            style: (feature) => createDrawingStyleFromParams(type, getCurrentDrawingParams(), feature),
+            // 使用实时样式参数并按参数序列化缓存基础样式，避免 pointermove 每帧重复编译
+            style: (feature) => {
+                const params = getCurrentDrawingParams();
+                if (type === 'Arrow' || type === 'WindArrow' || type === 'BattleArrow') {
+                    return createDrawingStyleFromParams(type, params, feature);
+                }
+                const key = `${type}|${JSON.stringify(params)}`;
+                if (key !== cachedSketchKey || !cachedSketchStyle) {
+                    cachedSketchKey = key;
+                    cachedSketchStyle = createDrawingStyleFromParams(type, params, feature);
+                }
+                return cachedSketchStyle;
+            },
         };
 
         if (type === 'Rectangle') {

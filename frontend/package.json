@@ -29,7 +29,6 @@
         "@cesium-extends/subscriber": "^1.1.1",
         "@dimforge/rapier3d-compat": "^0.21.0",
         "@loaders.gl/core": "^4.5.4",
-        "@loaders.gl/draco": "^4.5.4",
         "@loaders.gl/gltf": "^4.5.4",
         "@lucide/vue": "^1.61.0",
         "@turf/turf": "^7.2.0",
@@ -47,7 +46,6 @@
         "pako": "^2.1.0",
         "pinia": "^4.1.0",
         "proj4": "^2.22.0",
-        "protobufjs": "^7.6.6",
         "shpjs": "^6.2.0",
         "three": "^0.186.1",
         "vue": "^3.5.44",
@@ -74,7 +72,6 @@
     "allowScripts": {
         "@parcel/watcher@2.6.0": true,
         "esbuild@0.25.12": true,
-        "protobufjs@7.6.5": true,
         "vue-demi@0.14.10": true
     }
 }

@@ -260,13 +260,21 @@ function wmsStyleForSublayer(record: RemoteServiceRecord, name: string): string 
     return Object.hasOwn(styles, name) ? styles[name] || '' : '';
 }
 
+function safeDecodeURIComponent(value: string): string {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
+}
+
 export function parseRsvcNodeId(rawId: string): { serviceId: string; subLayerName: string } {
     const withoutPrefix = String(rawId || '').slice(RSVC_NODE_PREFIX.length);
     const sepIndex = withoutPrefix.indexOf(RSVC_SUB_LAYER_SEP);
     if (sepIndex === -1) return { serviceId: withoutPrefix, subLayerName: '' };
     return {
         serviceId: withoutPrefix.slice(0, sepIndex),
-        subLayerName: decodeURIComponent(withoutPrefix.slice(sepIndex + RSVC_SUB_LAYER_SEP.length)),
+        subLayerName: safeDecodeURIComponent(withoutPrefix.slice(sepIndex + RSVC_SUB_LAYER_SEP.length)),
     };
 }
 

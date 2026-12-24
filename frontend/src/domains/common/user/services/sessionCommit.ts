@@ -14,6 +14,7 @@
  * 新增登录入口一律走这两个函数，禁止散点直调 setAuthSession。
  */
 
+import { useAppStore } from '@common/app/stores/useAppStore';
 import { useAuthStore } from '@common/user/stores/useAuthStore';
 import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import { clearAuthSession, setAuthSession, syncUserRoleToUrl } from './auth';
@@ -47,6 +48,7 @@ export function resetAuthSessionState(): void {
     clearCachedQuotaSnapshot();
     try {
         useAuthStore().resetValidation();
+        useAppStore().resetGisInitComplete();
     } catch {
         // pinia 未激活时跳过；下次整页加载守卫会重新校验
     }

@@ -65,6 +65,12 @@ export class AerialPerspectiveEffect {
   _logCameraPositionEpsilonMeters: any;
   _ready: any;
   _scratchCartographic: any;
+  _scratchCamKm: any;
+  _scratchSunFallback: any;
+  _scratchDecodeFallback: any;
+  _scratchIntervalsFallback: any;
+  _scratchMatricesFallback: any;
+  _scratchTexelFallback: any;
   _tyndallScale: any;
   assetsBaseUrl: any;
   atmosphereParams: any;
@@ -208,17 +214,22 @@ export class AerialPerspectiveEffect {
     const uniforms: Record<string, any> = {
       u_cameraPosition: () => {
         const wc = self.viewer.camera.positionWC;
-        return new Cesium.Cartesian3(wc.x * 0.001, wc.y * 0.001, wc.z * 0.001);
+        const out = self._scratchCamKm || (self._scratchCamKm = new Cesium.Cartesian3());
+        out.x = wc.x * 0.001;
+        out.y = wc.y * 0.001;
+        out.z = wc.z * 0.001;
+        return out;
       },
       u_altitudeCorrection: () =>
         self._getAltitudeCorrectionOffsetKm(self.atmosphereParams.bottomRadius),
       u_sunDirection: () =>
         self.viewer.scene.context?.uniformState?.sunDirectionWC ??
-        new Cesium.Cartesian3(1, 0, 0),
+        (self._scratchSunFallback || (self._scratchSunFallback = new Cesium.Cartesian3(1, 0, 0))),
       u_cloudShadowEnabled: () => (self._cloudShadowEnabled ? 1 : 0),
       u_cloudShadowScale: () => self._cloudShadowTexScale ?? 1.0,
       u_cloudShadowDecode: () =>
-        self._cloudShadowDecode ?? new Cesium.Cartesian4(1.0, 1.0, 1.0, 1.0),
+        self._cloudShadowDecode ??
+        (self._scratchDecodeFallback || (self._scratchDecodeFallback = new Cesium.Cartesian4(1.0, 1.0, 1.0, 1.0))),
       u_cloudShadowBuffer: () =>
         self._cloudShadowBuffer ?? self._shadowDummyTexture,
       u_cloudShadowNear: () => self._cloudShadowNear ?? 0.1,
@@ -231,17 +242,20 @@ export class AerialPerspectiveEffect {
       u_cloudShadowBottomRadius: () =>
         self._cloudShadowBottomRadius ?? self.atmosphereParams.bottomRadius,
       u_cloudShadowIntervals: () =>
-        self._cloudShadowIntervals ?? [
+        self._cloudShadowIntervals ??
+        (self._scratchIntervalsFallback || (self._scratchIntervalsFallback = [
           new Cesium.Cartesian2(0, 0), new Cesium.Cartesian2(0, 0),
           new Cesium.Cartesian2(0, 0), new Cesium.Cartesian2(0, 0),
-        ],
+        ])),
       u_cloudShadowMatrices: () =>
-        self._cloudShadowMatrices ?? [
+        self._cloudShadowMatrices ??
+        (self._scratchMatricesFallback || (self._scratchMatricesFallback = [
           Cesium.Matrix4.IDENTITY.clone(), Cesium.Matrix4.IDENTITY.clone(),
           Cesium.Matrix4.IDENTITY.clone(), Cesium.Matrix4.IDENTITY.clone(),
-        ],
+        ])),
       u_cloudShadowTexelSize: () =>
-        self._cloudShadowTexelSize ?? new Cesium.Cartesian2(1 / 512, 1 / 512),
+        self._cloudShadowTexelSize ??
+        (self._scratchTexelFallback || (self._scratchTexelFallback = new Cesium.Cartesian2(1 / 512, 1 / 512))),
       u_cloudShadowPcfTaps: () =>
         Math.max(1, Math.min(16, Math.round(self._cloudShadowPcfTaps ?? 16))),
       u_geometricErrorCorrectionAmount: () =>
@@ -571,12 +585,19 @@ uniform sampler2D irradiance_texture;
     if (options.scale !== undefined) this._cloudShadowTexScale = options.scale;
     if (options.decode) {
       const d = options.decode;
-      this._cloudShadowDecode = new Cesium.Cartesian4(
-        d.x ?? 1.0,
-        d.y ?? 1.0,
-        d.z ?? 1.0,
-        d.w ?? 1.0,
-      );
+      if (!this._cloudShadowDecode) {
+        this._cloudShadowDecode = new Cesium.Cartesian4(
+          d.x ?? 1.0,
+          d.y ?? 1.0,
+          d.z ?? 1.0,
+          d.w ?? 1.0,
+        );
+      } else {
+        this._cloudShadowDecode.x = d.x ?? 1.0;
+        this._cloudShadowDecode.y = d.y ?? 1.0;
+        this._cloudShadowDecode.z = d.z ?? 1.0;
+        this._cloudShadowDecode.w = d.w ?? 1.0;
+      }
     }
     this._cloudShadowNear = options.near ?? this._cloudShadowNear ?? 0.1;
     this._cloudShadowFar = options.far ?? 200000.0;
@@ -587,10 +608,14 @@ uniform sampler2D irradiance_texture;
     this._cloudShadowIntervals = options.intervals ?? null;
     this._cloudShadowMatrices = options.matrices ?? null;
     if (options.texelSize) {
-      this._cloudShadowTexelSize = new Cesium.Cartesian2(
-        options.texelSize.x ?? options.texelSize[0] ?? 1 / 512,
-        options.texelSize.y ?? options.texelSize[1] ?? 1 / 512,
-      );
+      const sx = options.texelSize.x ?? options.texelSize[0] ?? 1 / 512;
+      const sy = options.texelSize.y ?? options.texelSize[1] ?? 1 / 512;
+      if (!this._cloudShadowTexelSize) {
+        this._cloudShadowTexelSize = new Cesium.Cartesian2(sx, sy);
+      } else {
+        this._cloudShadowTexelSize.x = sx;
+        this._cloudShadowTexelSize.y = sy;
+      }
     }
     if (options.geometricErrorCorrectionAmount !== undefined) {
       this._geometricErrorCorrectionAmount = options.geometricErrorCorrectionAmount;
@@ -633,33 +658,37 @@ uniform sampler2D irradiance_texture;
   }
 
   destroy() {
-    const scene = this.viewer?.scene;
-    if (this._cameraAltitudePostRenderHandler && scene) {
-      scene.postRender.removeEventListener(this._cameraAltitudePostRenderHandler);
-      this._cameraAltitudePostRenderHandler = null;
-    }
-    this._cameraAltitudeLogStateInitialized = false;
-    this._lastCameraPosForAltitudeLog = null;
-    this._lastCameraDirForAltitudeLog = null;
-    this._scratchCartographic = null;
-    if (this.stage && scene && scene.postProcessStages) {
-      scene.postProcessStages.remove(this.stage);
-    }
-    this.stage = null;
-    if (this.textures) {
-      for (const texture of Object.values(this.textures)) {
-        try { (texture as any)?.destroy?.(); } catch { /* ignore */ }
+    const alive = Boolean(this.viewer && !this.viewer.isDestroyed?.());
+    try {
+      const scene = alive ? this.viewer?.scene : null;
+      if (this._cameraAltitudePostRenderHandler && scene) {
+        try { scene.postRender.removeEventListener(this._cameraAltitudePostRenderHandler); } catch { /* ignore */ }
       }
-      this.textures = null;
-    }
-    this._ready = null;
-    if (this._cloudShadowCesiumTexture) {
-      this._cloudShadowCesiumTexture.destroy();
-      this._cloudShadowCesiumTexture = null;
-    }
-    if (this._shadowDummyTexture) {
-      this._shadowDummyTexture.destroy();
-      this._shadowDummyTexture = null;
+      this._cameraAltitudePostRenderHandler = null;
+      this._cameraAltitudeLogStateInitialized = false;
+      this._lastCameraPosForAltitudeLog = null;
+      this._lastCameraDirForAltitudeLog = null;
+      this._scratchCartographic = null;
+      if (this.stage && scene && scene.postProcessStages) {
+        try { scene.postProcessStages.remove(this.stage); } catch { /* ignore */ }
+      }
+      this.stage = null;
+    } finally {
+      if (this.textures) {
+        for (const texture of Object.values(this.textures)) {
+          try { (texture as any)?.destroy?.(); } catch { /* ignore */ }
+        }
+        this.textures = null;
+      }
+      this._ready = null;
+      if (this._cloudShadowCesiumTexture) {
+        try { this._cloudShadowCesiumTexture.destroy(); } catch { /* ignore */ }
+        this._cloudShadowCesiumTexture = null;
+      }
+      if (this._shadowDummyTexture) {
+        try { this._shadowDummyTexture.destroy(); } catch { /* ignore */ }
+        this._shadowDummyTexture = null;
+      }
     }
   }
 }

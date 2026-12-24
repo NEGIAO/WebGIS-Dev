@@ -11,7 +11,7 @@
  */
 
 import { useMessage } from '@common/shell/useMessage';
-import { translate } from '@common/app/useLocale';
+import { translate, useLocale } from '@common/app/useLocale';
 
 /** 后端 402 detail 的结构化配额快照（字段缺失时一律按「未知」处理） */
 export interface QuotaSnapshot {
@@ -64,19 +64,22 @@ export function buildQuotaExhaustedText(quota: QuotaSnapshot = {}): string {
     // 避免首屏极早期出现「apiQuota.exhausted」这类未翻译文案。
     if (head.includes('apiQuota.') && fallback) return fallback;
 
+    const isZh = String(useLocale().language.value || '').toLowerCase().startsWith('zh');
+    const joiner = isZh ? '。' : '. ';
+    const tail = isZh ? '。' : '.';
     const role = String(quota.role || '').trim().toLowerCase();
     if (role === 'guest' || quota.can_upgrade === true) {
         // 预检路径（/auth/me）拿不到注册额度，此时不能渲染成「提升至 — 次/日」
         const registered = Number(quota.registered_limit);
         if (!Number.isFinite(registered) || registered <= 0) {
-            return `${head}。${translate('apiQuota.guestHintGeneric')}。`;
+            return `${head}${joiner}${translate('apiQuota.guestHintGeneric')}${tail}`;
         }
-        return `${head}。${translate('apiQuota.guestHint', { registered: String(registered) })}。`;
+        return `${head}${joiner}${translate('apiQuota.guestHint', { registered: String(registered) })}${tail}`;
     }
     if (role === 'admin') {
-        return `${head}。${translate('apiQuota.adminHint')}。`;
+        return `${head}${joiner}${translate('apiQuota.adminHint')}${tail}`;
     }
-    return `${head}。${translate('apiQuota.memberHint')}。`;
+    return `${head}${joiner}${translate('apiQuota.memberHint')}${tail}`;
 }
 
 /**

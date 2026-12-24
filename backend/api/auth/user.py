@@ -7,7 +7,7 @@ import logging
 import re
 import secrets
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
 from config import get_effective_int
@@ -289,7 +289,7 @@ def _get_or_create_guest_username_sync(guest_uid: str) -> Dict[str, Any]:
 
     with _db_connection() as conn:
         existing = conn.execute(
-            "SELECT id, username FROM guest_identity_records WHERE guest_uid = ?",
+            "SELECT id, username, last_seen_at FROM guest_identity_records WHERE guest_uid = ?",
             (guest_uid,),
         ).fetchone()
         if existing:
@@ -299,6 +299,26 @@ def _get_or_create_guest_username_sync(guest_uid: str) -> Dict[str, Any]:
             visible = _guest_visible_username(row_id)
             if stored != visible:
                 visible = _canonicalize_guest_username(conn, guest_uid, row_id)
+            # 活跃游客定期刷新 last_seen_at，避免仅续签/调 API 而未访问 /log-visit 的游客 7 天后被误清
+            last_seen_raw = str(row.get("last_seen_at") or "").strip()
+            should_touch = not last_seen_raw
+            if not should_touch:
+                try:
+                    last_dt = datetime.fromisoformat(last_seen_raw.replace("Z", "+00:00"))
+                    if last_dt.tzinfo is None:
+                        last_dt = last_dt.replace(tzinfo=_utc_now().tzinfo)
+                    should_touch = (_utc_now() - last_dt).total_seconds() >= 3600
+                except ValueError:
+                    should_touch = True
+            if should_touch:
+                try:
+                    conn.execute(
+                        "UPDATE guest_identity_records SET last_seen_at = ? WHERE guest_uid = ?",
+                        (now_iso, guest_uid),
+                    )
+                    conn.commit()
+                except Exception:
+                    pass
             return {"username": visible, "no": row_id}
 
         try:

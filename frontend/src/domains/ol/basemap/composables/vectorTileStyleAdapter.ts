@@ -451,6 +451,8 @@ export async function normalizeRasterDemSources(style: any) {
  * @param {string} [explicitStyleUrl] - 显式样式地址
  * @param {string} [explicitStyleSource] - 多源样式中显式绑定的源名
  */
+const styleFetchControllers = new WeakMap<object, AbortController>();
+
 export function applyVectorTileServerStyleAsync(
     layer: any,
     source: any,
@@ -464,7 +466,15 @@ export function applyVectorTileServerStyleAsync(
     const styleUrl = explicitStyleUrl || sourceStyleUrl || deriveArcgisVectorTileStyleUrl(urls[0] || '');
     if (!styleUrl) return;
 
+    if (layer && typeof layer === 'object') {
+        const previousController = styleFetchControllers.get(layer);
+        if (previousController) previousController.abort();
+    }
     const controller = new AbortController();
+    if (layer && typeof layer === 'object') {
+        styleFetchControllers.set(layer, controller);
+    }
+    const isStale = () => controller.signal.aborted || layer?.getSource?.() !== source;
     const timeoutId = setTimeout(() => controller.abort(), STYLE_FETCH_TIMEOUT_MS);
 
     fetch(styleUrl, { signal: controller.signal, credentials: 'omit' })
@@ -473,6 +483,7 @@ export function applyVectorTileServerStyleAsync(
             return resp.json();
         })
         .then(async (styleJson) => {
+            if (isStale()) return;
             // 1. 设置背景色（例如天地图海蓝 background-color: rgba(170, 198, 238, 1)）
             // VectorTileLayer 支持 setBackground，确保海洋背景面不出现镂空透明
             const bgLayer = Array.isArray(styleJson?.layers)
@@ -492,6 +503,7 @@ export function applyVectorTileServerStyleAsync(
                 // 字体名规范化：避免连字符族名（如 Americana-Italic）被 mapbox-to-css-font
                 // 误判为 font-style，导致 document.fonts.load() 抛 SyntaxError（unhandled rejection）
                 const { applyStyle } = await import('ol-mapbox-style');
+                if (isStale()) return;
                 await applyStyle(layer, normalizeStyleFontNames(styleJson), {
                     updateSource: false,
                     styleUrl,
@@ -502,20 +514,25 @@ export function applyVectorTileServerStyleAsync(
                 });
                 return;
             } catch (olmsErr) {
+                if (isStale()) return;
                 console.warn('[vectorTileStyleAdapter] ol-mapbox-style 渲染异常，降级回退到内置解析器:', olmsErr);
             }
 
+            if (isStale()) return;
             // 4. 降级回退路径：内置轻量样式编译器
             console.warn(
                 '[vectorTileStyleAdapter] 完整 MapLibre 样式渲染失败，降级为轻量解析器；symbol/text/sprite/glyph 可能不完整。',
             );
             const styleFn = createVectorTileStyleFunction(styleJson, fallbackStyleFn, sourceId || undefined);
-            if (styleFn) layer.setStyle(styleFn);
+            if (styleFn && !isStale()) layer.setStyle(styleFn);
         })
         .catch(() => {
             // 静默降级：保持兜底样式
         })
         .finally(() => {
             clearTimeout(timeoutId);
+            if (layer && typeof layer === 'object' && styleFetchControllers.get(layer) === controller) {
+                styleFetchControllers.delete(layer);
+            }
         });
 }

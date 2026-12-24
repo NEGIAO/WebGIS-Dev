@@ -352,27 +352,27 @@
 }
 
 .view-btn {
-    border-color: #a0b8c8;
-    background: #f0f6fa;
-    color: #3a6b8a;
+    border-color: var(--state-info-border);
+    background: var(--state-info-bg);
+    color: var(--info-dark);
 }
 
 .view-btn:hover:not(:disabled) {
-    border-color: #6a9ab8;
-    background: #e0eef6;
-    color: #2a5a7a;
+    border-color: var(--info);
+    background: var(--state-info-bg);
+    color: var(--info-dark);
 }
 
 .clear-btn {
-    border-color: #e8c8c8;
-    background: #fdf5f5;
-    color: #c44;
+    border-color: var(--danger-light);
+    background: var(--state-danger-bg);
+    color: var(--danger-dark);
 }
 
 .clear-btn:hover:not(:disabled) {
-    border-color: #d44;
-    background: #fce8e8;
-    color: #b00;
+    border-color: var(--danger);
+    background: rgba(var(--danger-rgb), 0.1);
+    color: var(--danger-dark);
 }
 
 .extent-hint {
@@ -391,7 +391,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    color: #e74c3c;
+    color: var(--danger-dark);
     font-weight: 600;
     animation: blink 1s infinite;
 }

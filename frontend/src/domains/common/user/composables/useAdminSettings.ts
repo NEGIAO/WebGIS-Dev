@@ -187,6 +187,7 @@ export function useAdminSettings(deps: AdminSettingsDeps) {
 
 	/** 保存下载 TTL（钳制 1–1440 分钟） */
 	async function handleSaveDownloadTtl() {
+		if (submittingConfig.value) return;
 		submittingConfig.value = true;
 		try {
 			const ttl = Math.max(1, Math.min(1440, Number(downloadTtlMinutes.value) || 30));
@@ -214,11 +215,12 @@ export function useAdminSettings(deps: AdminSettingsDeps) {
 		}
 	}
 
-	/** 保存代理限流值（钳制 0–100000） */
+	/** 保存代理限流值（钳制 1–100000；严禁设为 0，遵守 HF 平台红线） */
 	async function handleSaveProxyRateLimit() {
+		if (submittingConfig.value) return;
 		submittingConfig.value = true;
 		try {
-			const val = Math.max(0, Math.min(100000, Number(proxyRateLimit.value)));
+			const val = Math.max(1, Math.min(100000, Number(proxyRateLimit.value)));
 			const normalized = Number.isFinite(val) ? val : 300;
 			await apiAdminUpdateProxyRateLimit(normalized);
 			proxyRateLimit.value = normalized;
@@ -246,7 +248,7 @@ export function useAdminSettings(deps: AdminSettingsDeps) {
 
 	/** 保存模型 token 折算率（钳制 100–100000） */
 	async function handleSaveAgentTokensPerUnit() {
-		if (loadingAgentTokensPerUnit.value) return;
+		if (submittingConfig.value) return;
 		submittingConfig.value = true;
 		try {
 			const val = Math.max(100, Math.min(100000, Number(agentTokensPerUnit.value) || 1000));

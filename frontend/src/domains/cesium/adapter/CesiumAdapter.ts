@@ -16,6 +16,7 @@ import type {
 } from '@common/map-adapter';
 import { getActiveMapEngineAdapter, mapCommandBus } from '@common/map-adapter';
 import { olZoomToCesiumHeight } from '@common/utils/viewScale';
+import { isViewerAlive } from '../utils/viewerGuard';
 
 export interface CesiumAdapterOptions {
     /** 获取底层 Cesium.Viewer 实例的惰性求值函数 */
@@ -89,7 +90,7 @@ export class CesiumAdapter implements IMapEngineAdapter {
     async flyTo(options: CameraViewOptions): Promise<void> {
         const viewer = this.getViewerInstance();
         const CesiumNs = (window as any).Cesium;
-        if (!viewer || !viewer.camera || !CesiumNs) return;
+        if (!isViewerAlive(viewer) || !viewer.camera || !CesiumNs) return;
 
         const [lng, lat] = options.center;
         const height =
@@ -136,7 +137,7 @@ export class CesiumAdapter implements IMapEngineAdapter {
     getViewExtent(): [number, number, number, number] {
         const viewer = this.getViewerInstance();
         const CesiumNs = (window as any).Cesium;
-        if (!viewer || !viewer.camera || !CesiumNs) return [-180, -90, 180, 90];
+        if (!isViewerAlive(viewer) || !viewer.camera || !CesiumNs) return [-180, -90, 180, 90];
 
         try {
             const rect = viewer.camera.computeViewRectangle(viewer.scene.globe.ellipsoid);
@@ -190,7 +191,7 @@ export class CesiumAdapter implements IMapEngineAdapter {
 
     setLayerVisibility(layerId: string, visible: boolean): void {
         const viewer = this.getViewerInstance();
-        if (!viewer) return;
+        if (!isViewerAlive(viewer)) return;
 
         // 1. 尝试匹配 ImageryLayers
         if (viewer.imageryLayers) {
@@ -219,7 +220,7 @@ export class CesiumAdapter implements IMapEngineAdapter {
 
     setLayerOpacity(layerId: string, opacity: number): void {
         const viewer = this.getViewerInstance();
-        if (!viewer || !viewer.imageryLayers) return;
+        if (!isViewerAlive(viewer) || !viewer.imageryLayers) return;
 
         const layers = viewer.imageryLayers;
         const alpha = Math.max(0, Math.min(1, opacity));

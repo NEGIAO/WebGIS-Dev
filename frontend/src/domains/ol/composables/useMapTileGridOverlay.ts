@@ -660,11 +660,16 @@ export function useMapTileGridOverlay(mapInstance: Ref<OlMap | null | undefined>
         return setActive(!active);
     }
 
-    /** 组件卸载：强制清理 */
+    /** 地图实例重建时复位图层与监听，保留 mapWatchStop 以补偿后续就绪与开关切换 */
+    function reset() {
+        setActive(false);
+    }
+
+    /** 组件卸载：强制清理并停止 watcher */
     function dispose() {
         mapWatchStop();
         setActive(false);
     }
 
-    return { setActive, toggle, dispose };
+    return { setActive, toggle, reset, dispose };
 }

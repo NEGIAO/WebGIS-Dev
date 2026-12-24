@@ -7,7 +7,7 @@
  */
 import { onUnmounted } from 'vue';
 import type { Router } from 'vue-router';
-import { apiAuthGoogleOneTap } from '@/api/backend';
+import { apiAuthGoogleOneTap } from '@/api/backend/auth';
 import { GOOGLE_OAUTH_CLIENT_ID } from '@/config/publicRuntime';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import {
@@ -40,6 +40,11 @@ export function useGoogleOneTapAuth(options: UseGoogleOneTapAuthOptions) {
 
     onUnmounted(() => {
         unmounted = true;
+        try {
+            (window as any).google?.accounts?.id?.cancel?.();
+        } catch {
+            // ignore GSI cancel failures during unmount
+        }
         if (activePollTimer !== null) {
             timers.cancel(activePollTimer);
             activePollTimer = null;
@@ -129,13 +134,15 @@ export function useGoogleOneTapAuth(options: UseGoogleOneTapAuthOptions) {
             await options.router.replace(options.resolveRedirectTarget());
             consumePersistedPositionCode();
         } catch (error: any) {
-            const detail = String(
-                error?.originalError?.response?.data?.detail ||
-                    error?.message ||
-                    options.t('auth.googleLoginFailed'),
-            );
-            options.setFormState('error', detail);
-            options.message.error(detail);
+            const rawDetail = error?.originalError?.response?.data?.detail;
+            const detail =
+                error?.message ||
+                (typeof rawDetail === 'string' ? rawDetail : rawDetail?.message) ||
+                options.t('auth.googleLoginFailed');
+            options.setFormState('error', String(detail));
+            if (!error?.originalError?.response || error?.isCredentialError || error?.isUpstreamRateLimited) {
+                options.message.error(String(detail));
+            }
         } finally {
             options.setSubmitting(false);
         }

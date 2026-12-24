@@ -225,7 +225,6 @@ def _get_session_sync(
             try:
                 from api.realtime_stats import (
                     device_presence_id,
-                    mark_user_active,
                     presence_id_from_fields,
                     session_signature,
                 )
@@ -246,7 +245,6 @@ def _get_session_sync(
                         session_sig=session_signature(token),
                         device_presence_id=device_presence_id(data.get("guest_device_id")),
                     )
-                    _ = mark_user_active
             except Exception:
                 pass  # 在线统计为辅助功能，任何异常不影响鉴权
 

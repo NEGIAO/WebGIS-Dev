@@ -1,4 +1,6 @@
+import { markRaw } from 'vue';
 import { transformExtent } from 'ol/proj';
+import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 
 /**
  * 地图 UI 事件处理统一库（Phase 18）
@@ -23,6 +25,8 @@ export interface MapUIEventHandlersDeps {
     zoomToManagedFeature?: (options: any) => void;
     findManagedFeature?: (layerId: any, featureId?: any) => any;
     getUserDataLayers?: () => any[];
+    emitUserLayersChange?: () => void;
+    emitGraphicsOverview?: () => void;
     toggleGraticule?: () => boolean;
     showDynamicSplitLinesRef?: any;
     selectedLayerRef?: any;
@@ -43,6 +47,8 @@ export function createMapUIEventHandlers({
     zoomToManagedFeature,
     findManagedFeature,
     getUserDataLayers,
+    emitUserLayersChange,
+    emitGraphicsOverview,
     toggleGraticule,
     showDynamicSplitLinesRef,
     selectedLayerRef,
@@ -151,19 +157,25 @@ export function createMapUIEventHandlers({
             feature.setProperties({ [payload.field]: payload.value });
         }
 
-        // 同步注册表中的序列化要素副本
+        // 同步注册表中的序列化要素副本（重建新引用以满足 revision 契约）
         const layerRec = (getUserDataLayers?.() || []).find((l: any) => l?.id === payload.layerId);
-        const serialized = (layerRec?.features || []).find(
-            (item: any) => String(item?.id || item?._gid || '') === String(payload.featureId),
-        );
-        if (serialized) {
-            serialized.properties = {
-                ...(serialized.properties || {}),
-                [payload.field]: payload.value,
-            };
+        let serializedUpdated = false;
+        if (Array.isArray(layerRec?.features)) {
+            const targetId = String(payload.featureId);
+            layerRec.features = layerRec.features.map((item: any) => {
+                if (String(item?.id || item?._gid || '') !== targetId) return item;
+                serializedUpdated = true;
+                return markRaw({
+                    ...item,
+                    properties: {
+                        ...(item?.properties || {}),
+                        [payload.field]: payload.value,
+                    },
+                });
+            });
         }
 
-        if (!feature && !serialized) {
+        if (!feature && !serializedUpdated) {
             console.warn('[AttrTable] edit target feature not found:', payload.featureId);
             return;
         }
@@ -181,6 +193,18 @@ export function createMapUIEventHandlers({
         const feature = findManagedFeature?.(payload.layerId, payload.featureId);
         const layerRec = (getUserDataLayers?.() || []).find((l: any) => l?.id === payload.layerId);
         const source = layerRec?.layer?.getSource?.();
+        if (feature) {
+            const current = getCurrentHighlightedFeature?.();
+            if (current === feature) {
+                clearManagedFeatureHighlight?.(current);
+                setCurrentHighlightedFeature?.(null);
+            }
+            try {
+                useFeatureStyleStore().clearHighlight(payload.layerId, payload.featureId, null);
+            } catch {
+                /* pinia 尚未初始化时忽略 */
+            }
+        }
         if (feature && source?.hasFeature?.(feature)) {
             source.removeFeature(feature);
         } else {
@@ -200,13 +224,13 @@ export function createMapUIEventHandlers({
         }
     }
 
-    /** 内部：递增图层修订号并触发属性表快照重建 */
+    /** 内部：递增图层修订号并经统一出站事件同步 TOC 与属性表（不透传原始 OL 图层） */
     function bumpLayerRevision(layerId: any) {
         const rec = (getUserDataLayers?.() || []).find((l: any) => l?.id === layerId);
         if (!rec) return;
         rec.revision = (Number(rec.revision) || 0) + 1;
-        const attrStore = attrStoreRef?.value ?? attrStoreRef;
-        attrStore?.syncLayers?.(getUserDataLayers?.() || []);
+        emitUserLayersChange?.();
+        emitGraphicsOverview?.();
     }
 
     /**

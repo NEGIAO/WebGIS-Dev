@@ -55,8 +55,13 @@ export function createFluidRuntime(Cesium: any) {
             this.viewer = viewer;
             this._initConfiguration(options);
             this._initState();
-            this._createResources();
-            this._setupRenderPipeline();
+            try {
+                this._createResources();
+                this._setupRenderPipeline();
+            } catch (err) {
+                this.destroy();
+                throw err;
+            }
         }
 
         // 初始化配置参数
@@ -420,33 +425,58 @@ export function createFluidRuntime(Cesium: any) {
         destroy() {
             this._isActive = false;
             if (typeof this.postRenderHandler === "function") {
-                this.postRenderHandler();
+                try {
+                    this.postRenderHandler();
+                } catch {
+                    /* ignore */
+                }
                 this.postRenderHandler = null;
             }
 
-            [this.mainRenderPass, ...(this.computePasses || [])].forEach((p) => {
-                if (p) {
-                    this.viewer.scene.primitives.remove(p);
-                }
-            });
+            const viewerAlive = Boolean(this.viewer && !this.viewer.isDestroyed?.());
             const passesToDispose = [this.mainRenderPass, ...(this.computePasses || [])];
+            if (viewerAlive) {
+                passesToDispose.forEach((p) => {
+                    if (p) {
+                        try {
+                            this.viewer.scene.primitives.remove(p);
+                        } catch {
+                            /* ignore */
+                        }
+                    }
+                });
+            }
             this.mainRenderPass = null;
             this.computePasses = [];
 
             if (this.debugEntity) {
-                this.viewer.entities.remove(this.debugEntity);
+                if (viewerAlive) {
+                    try {
+                        this.viewer.entities.remove(this.debugEntity);
+                    } catch {
+                        /* ignore */
+                    }
+                }
                 this.debugEntity = null;
             }
 
             Object.values(this.textures || {}).forEach((tex: any) => {
                 if (tex && !tex.isDestroyed?.()) {
-                    tex.destroy();
+                    try {
+                        tex.destroy();
+                    } catch {
+                        /* ignore */
+                    }
                 }
             });
             this.textures = {};
 
             if (this._heightMap && !this._heightMap.isDestroyed?.()) {
-                this._heightMap.destroy();
+                try {
+                    this._heightMap.destroy();
+                } catch {
+                    /* ignore */
+                }
                 this._heightMap = null;
             }
 
@@ -454,7 +484,11 @@ export function createFluidRuntime(Cesium: any) {
 
             passesToDispose.forEach((p) => {
                 if (p?.outputTexture && !p.outputTexture.isDestroyed?.()) {
-                    p.outputTexture.destroy();
+                    try {
+                        p.outputTexture.destroy();
+                    } catch {
+                        /* ignore */
+                    }
                 }
             });
         }
@@ -480,8 +514,14 @@ export function createFluidRuntime(Cesium: any) {
 
             const originalFramebuffer = passState.framebuffer;
             passState.framebuffer = targetFBO;
-            drawCommand.execute(context, passState);
-            passState.framebuffer = originalFramebuffer;
+            try {
+                drawCommand.execute(context, passState);
+            } finally {
+                passState.framebuffer = originalFramebuffer;
+                if (drawCommand.shaderProgram && !drawCommand.shaderProgram.isDestroyed?.()) {
+                    drawCommand.shaderProgram.destroy();
+                }
+            }
         }
 
         // 获取地形深度渲染命令：收集当前视锥下的深度预渲染命令

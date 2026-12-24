@@ -242,6 +242,6 @@ def check_smtp_configured() -> bool:
         return False
     if not smtp_host:
         return False
-    if not isinstance(smtp_port, int) or smtp_port <= 0 or smtp_port > 65535:
+    if not isinstance(smtp_port, int) or smtp_port not in {25, 80, 465, 587}:
         return False
     return True

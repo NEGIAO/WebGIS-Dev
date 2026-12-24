@@ -54,6 +54,8 @@ export function emptyDirectConfig(preservedModel = '') {
         timeout_seconds: 45,
         max_tokens: 65536,
         temperature: 1,
+        top_p: null as number | null,
+        extra_body: null as Record<string, any> | null,
     };
 }
 

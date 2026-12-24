@@ -1,9 +1,12 @@
 """
-system_config 表的读写操作。
+system_config 表的读写操作（带代际感知线程安全写穿缓存）。
 """
 
+import threading
+from typing import Dict, Tuple
+
 from .constants import _normalize_avatar_index
-from .db import _db_connection, _iso, _utc_now
+from .db import _db_connection, _iso, _utc_now, auth_db_generation
 
 __all__ = [
     "_get_system_config_value_sync",
@@ -12,22 +15,55 @@ __all__ = [
     "_get_admin_avatar_index_sync",
     "_get_default_basemap_index_sync",
     "_set_default_basemap_index_sync",
+    "invalidate_system_config_cache",
 ]
+
+_cache_lock = threading.Lock()
+_config_cache: Dict[str, str] = {}
+_cache_gen: int = -1
+
+
+def invalidate_system_config_cache(key: str | None = None) -> None:
+    """清理 system_config 内存缓存（写入/删除或测试重置时调用）。"""
+    with _cache_lock:
+        if key is None:
+            _config_cache.clear()
+        else:
+            _config_cache.pop(str(key or "").strip(), None)
+
+
+def _sync_cache_gen_locked() -> None:
+    global _cache_gen
+    gen = auth_db_generation()
+    if gen != _cache_gen:
+        _config_cache.clear()
+        _cache_gen = gen
 
 
 def _get_system_config_value_sync(key: str, default: str = "") -> str:
+    norm_key = str(key or "").strip()
+    with _cache_lock:
+        _sync_cache_gen_locked()
+        if norm_key in _config_cache:
+            cached = _config_cache[norm_key]
+            return cached if cached else str(default or "")
+
     with _db_connection() as conn:
         row = conn.execute(
             "SELECT value FROM system_config WHERE key = ?",
-            (str(key or "").strip(),),
+            (norm_key,),
         ).fetchone()
 
-    if not row:
-        return str(default or "")
-    return str(dict(row).get("value") or default or "")
+    raw_val = "" if not row else str(dict(row).get("value") or "")
+    with _cache_lock:
+        _sync_cache_gen_locked()
+        _config_cache[norm_key] = raw_val
+    return raw_val if raw_val else str(default or "")
 
 
 def _set_system_config_value_sync(key: str, value: str) -> None:
+    norm_key = str(key or "").strip()
+    norm_val = str(value or "")
     now_iso = _iso(_utc_now())
     with _db_connection() as conn:
         conn.execute(
@@ -39,9 +75,12 @@ def _set_system_config_value_sync(key: str, value: str) -> None:
                 value = excluded.value,
                 updated_at = excluded.updated_at
             """,
-            (str(key or "").strip(), str(value or ""), now_iso),
+            (norm_key, norm_val, now_iso),
         )
         conn.commit()
+    with _cache_lock:
+        _sync_cache_gen_locked()
+        _config_cache[norm_key] = norm_val
 
 
 def _set_admin_avatar_index_sync(new_avatar_index: int) -> int:

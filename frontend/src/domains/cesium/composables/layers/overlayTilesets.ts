@@ -10,6 +10,7 @@
 import { applyCesiumIonToken } from '../core/cesiumRuntime';
 import { createCesiumOsmBuildingsTileset, destroyPrimitive } from './layerUtils';
 import { withCesiumTilesetResourceBudget } from '../resourceBudget';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 export interface OverlayTilesetCtx {
     /** 宿主 Viewer 获取器 */
@@ -111,7 +112,8 @@ export function createOverlayTilesetManager(ctx: OverlayTilesetCtx) {
             const tileset = await googlePhotorealistic3DTilesetLoadPromise;
             if (
                 loadId !== googlePhotorealistic3DTilesetLoadId ||
-                !googlePhotorealistic3DTilesVisible.value
+                !googlePhotorealistic3DTilesVisible.value ||
+                !isViewerAlive(viewer)
             ) {
                 destroyPrimitive(tileset);
                 return null;
@@ -140,19 +142,21 @@ export function createOverlayTilesetManager(ctx: OverlayTilesetCtx) {
         const viewer = getViewer?.();
         googlePhotorealistic3DTilesetLoadId += 1;
         googlePhotorealistic3DTilesetLoadPromise = null;
-        if (!googlePhotorealistic3DTileset || !viewer?.scene?.primitives) {
+        if (!googlePhotorealistic3DTileset) {
             return;
         }
 
-        try {
-            viewer.scene.primitives.remove(googlePhotorealistic3DTileset);
-        } catch (error) {
-            console.warn('Google Photorealistic 3D Tiles layer remove warning:', error);
+        if (isViewerAlive(viewer) && viewer?.scene?.primitives) {
+            try {
+                viewer.scene.primitives.remove(googlePhotorealistic3DTileset);
+            } catch (error) {
+                console.warn('Google Photorealistic 3D Tiles layer remove warning:', error);
+            }
         }
 
         googlePhotorealistic3DTileset = null;
         // 仅在 OSM Buildings 也未激活时恢复 globe，避免多 Ion 图层并存时渲染闪烁
-        if (viewer?.scene?.globe && !osmBuildingsVisible.value) {
+        if (isViewerAlive(viewer) && viewer?.scene?.globe && !osmBuildingsVisible.value) {
             viewer.scene.globe.show = true;
         }
     }
@@ -175,12 +179,15 @@ export function createOverlayTilesetManager(ctx: OverlayTilesetCtx) {
         const loadId = ++osmBuildingsLoadId;
         applyCesiumIonToken(Cesium, getCesiumIonToken());
         await ensureCesiumWorldTerrainForOsmBuildings();
+        if (loadId !== osmBuildingsLoadId || !osmBuildingsVisible.value || !isViewerAlive(viewer)) {
+            return null;
+        }
         osmBuildingsLoadPromise = createCesiumOsmBuildingsTileset(Cesium, {
             maximumScreenSpaceError: 8,
         });
         try {
             const tileset = await osmBuildingsLoadPromise;
-            if (loadId !== osmBuildingsLoadId || !osmBuildingsVisible.value) {
+            if (loadId !== osmBuildingsLoadId || !osmBuildingsVisible.value || !isViewerAlive(viewer)) {
                 destroyPrimitive(tileset);
                 return null;
             }
@@ -205,15 +212,17 @@ export function createOverlayTilesetManager(ctx: OverlayTilesetCtx) {
         const viewer = getViewer?.();
         osmBuildingsLoadId += 1;
         osmBuildingsLoadPromise = null;
-        if (!osmBuildingsTileset || !viewer?.scene?.primitives) return;
+        if (!osmBuildingsTileset) return;
 
-        try {
-            viewer.scene.primitives.remove(osmBuildingsTileset);
-        } catch (error) {
-            console.warn('Cesium OSM buildings layer remove warning:', error);
+        if (isViewerAlive(viewer) && viewer?.scene?.primitives) {
+            try {
+                viewer.scene.primitives.remove(osmBuildingsTileset);
+            } catch (error) {
+                console.warn('Cesium OSM buildings layer remove warning:', error);
+            }
+            viewer.scene.requestRender?.();
         }
         osmBuildingsTileset = null;
-        viewer.scene.requestRender?.();
     }
 
     async function ensureCesiumWorldTerrainForOsmBuildings() {

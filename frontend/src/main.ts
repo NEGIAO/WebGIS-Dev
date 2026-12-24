@@ -13,7 +13,10 @@ import { getGuestToken } from '@common/user/services/guestTokenStore';
 // 深导入：禁止从 './stores' 聚合桶取 store。
 // 该桶以 `export *` 汇总 14 个 store（含 OL / chat / data-import 域），
 // `export *` 对含副作用的模块无法被 tree-shake，会把整张 store 图拖进入口 chunk。
+import { useAppStore } from '@common/app/stores/useAppStore';
+import { useAuthStore } from '@common/user/stores/useAuthStore';
 import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
+import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import { injectAppVersionToUrl } from '@common/url-state/appVersionQuery';
 import { checkAppVersionStale } from '@common/app/useAppVersionCheck';
 import { installMobileViewportLock } from '@/utils/mobileViewportLock';
@@ -34,6 +37,13 @@ app.use(router);
 // 会话过期统一出口：任意 API 检测到 token 失效后派发该事件，
 // 这里统一弹提示并强制回注册/登录页，避免各调用点各弹一套文案、各跳各的页面。
 window.addEventListener(SESSION_EXPIRED_EVENT, () => {
+    clearCachedQuotaSnapshot();
+    try {
+        useAuthStore(pinia).resetValidation();
+        useAppStore(pinia).resetGisInitComplete();
+    } catch {
+        // ignore if pinia unavailable
+    }
     const message = useMessage();
     message.ensureMessageHost('top-center');
     message.error(translate('account.messages.sessionExpired'), { duration: 5000 });

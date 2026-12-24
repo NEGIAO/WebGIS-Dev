@@ -8,6 +8,7 @@
 import { toRaw } from 'vue';
 import { revokeBlobUrl, detachEntityFromScene } from './loaders/utils';
 import { disposeTilesetMaterial } from './loaders/tileset/tilesetMaterial';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 export interface DataSourceLifecycleDeps {
     getCesium: () => any;
@@ -100,18 +101,14 @@ export function createDataSourceLifecycle({
 
     function clearAllDataSources({ silent = false } = {}) {
         const viewer = getViewer();
-        if (!viewer) {
+        if (!isViewerAlive(viewer)) {
             for (const record of loadedDataSources.value) {
                 try {
                     record.disposeImport?.();
                 } catch { /* ignore */ }
-                if (record.blobUrl) {
-                    try { URL.revokeObjectURL(record.blobUrl); } catch { /* ignore */ }
-                }
+                if (record.blobUrl) revokeBlobUrl(record.blobUrl);
                 if (Array.isArray(record.blobUrls)) {
-                    for (const u of record.blobUrls) {
-                        if (u) try { URL.revokeObjectURL(u); } catch { /* ignore */ }
-                    }
+                    for (const u of record.blobUrls) revokeBlobUrl(u);
                 }
             }
             rasterCache.clear();
@@ -173,10 +170,10 @@ export function createDataSourceLifecycle({
         }
         rasterCache.clear();
 
-        // 兜底：清空 DataSource
-        if (Array.isArray(viewer.dataSources?.dataSources)) {
-            const dataSourceList = viewer.dataSources.dataSources.slice();
-            for (const ds of dataSourceList) {
+        // 兜底：清空 DataSource（Cesium DataSourceCollection 暴露 .length / .get(i)）
+        if (viewer.dataSources && typeof viewer.dataSources.get === 'function') {
+            for (let i = viewer.dataSources.length - 1; i >= 0; i--) {
+                const ds = viewer.dataSources.get(i);
                 if (!ds || ds.isBaseLayerPickerDataSource) continue;
                 try { viewer.dataSources.remove(ds, true); } catch (e) {
                     console.warn('[CesiumDataImport] 兜底清理 DataSource 失败:', e);
@@ -184,11 +181,11 @@ export function createDataSourceLifecycle({
             }
         }
 
-        // 兜底：清除 scene.primitives 中的 3D Tiles / Model
+        // 兜底：清除 scene.primitives 中的 3D Tiles / Model（PrimitiveCollection 暴露 .length / .get(i)）
         const CesiumRuntime = getCesium();
-        if (CesiumRuntime && Array.isArray(viewer.scene?.primitives?.primitives)) {
-            const primList = viewer.scene.primitives.primitives.slice();
-            for (const prim of primList) {
+        if (CesiumRuntime && viewer.scene?.primitives && typeof viewer.scene.primitives.get === 'function') {
+            for (let i = viewer.scene.primitives.length - 1; i >= 0; i--) {
+                const prim = viewer.scene.primitives.get(i);
                 if (!prim) continue;
                 const isOur =
                     prim instanceof CesiumRuntime.Cesium3DTileset ||

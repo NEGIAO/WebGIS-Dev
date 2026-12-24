@@ -6,6 +6,7 @@ import Cesium from 'cesium';
 import type { Cartesian3, CustomDataSource } from 'cesium';
 import { Ref } from 'vue';
 import { translate as t } from '@common/app/useLocale';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 import { drawStartPoint } from '../utils/planarLine';
 import { resolveIndicatorHeightFromSegments } from '../utils/lineAngleIndicator';
 import { CartesianRouteSegment } from '../utils/planarTerrain';
@@ -110,7 +111,7 @@ export class RouteRenderer {
 				resolve();
 			};
 			const checkReady = () => {
-				if (version !== this.ctx.routeCalculationVersion || this.routeEntityIds.length === 0) {
+				if (version !== this.ctx.routeCalculationVersion || this.routeEntityIds.length === 0 || !isViewerAlive(viewer)) {
 					finish();
 					return;
 				}

@@ -7,6 +7,7 @@ import { kinks, polygon } from '@turf/turf';
 import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
 import { cesiumLabelOptions } from '../../../services/portrayal/cesiumLabelStyle';
 import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 
 export interface PolygonDrawingResult {
 	polygonEntity: Entity;
@@ -153,15 +154,14 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 		}
 		// return
 		const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
-		const lng = Cesium.Math.toDegrees(cartographic.longitude);
-		const lat = Cesium.Math.toDegrees(cartographic.latitude);
+		if (!cartographic) {
+			return;
+		}
 		polygonPositions.push(cartesian);
 		index++;
 		const pointEntity = drawDataSource.entities.add({
 			name: `polygonPoint`,
-			position: new Cesium.CallbackProperty(function () {
-				return Cesium.Cartesian3.fromDegrees(lng, lat);
-			}, false),
+			position: cartesian,
 			point: {
 				pixelSize: 8.0,
 				color: Cesium.Color.WHITE.withAlpha(0.8),
@@ -261,13 +261,13 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 			return;
 		}
 		const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
-		const lng = Cesium.Math.toDegrees(cartographic.longitude);
-		const lat = Cesium.Math.toDegrees(cartographic.latitude);
+		if (!cartographic) {
+			return;
+		}
+		const staticPositions = polygonPositions.slice();
 		const pointLast = drawDataSource.entities.add({
 			name: `polygonPoint`,
-			position: new Cesium.CallbackProperty(function () {
-				return Cesium.Cartesian3.fromDegrees(lng, lat);
-			}, false),
+			position: cartesian,
 			point: {
 				pixelSize: 8.0,
 				color: Cesium.Color.WHITE,
@@ -279,11 +279,17 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 			customData: index + 1,
 		});
 		pointEntityList.push(pointLast);
+		if (polygonEntity?.polygon) {
+			polygonEntity.polygon.hierarchy = new Cesium.ConstantProperty(
+				new Cesium.PolygonHierarchy(staticPositions),
+			);
+		}
+		if (lineEntity?.polyline) {
+			lineEntity.polyline.positions = new Cesium.ConstantProperty(staticPositions);
+		}
 		const lineLast = drawDataSource.entities.add({
 			polyline: {
-				positions: new Cesium.CallbackProperty(function () {
-					return [polygonPositions[polygonPositions.length - 1], polygonPositions[0]];
-				}, false),
+				positions: [staticPositions[staticPositions.length - 1], staticPositions[0]],
 				material: areaStrokeColor(),
 				width: 5, // 设置线段宽度
 				clampToGround: true,
@@ -337,10 +343,11 @@ export function drawImportedPolygon(viewer: Viewer, importedPositions: Cartesian
 	}
 	resetKinksState();
 
+	const staticImported = polygonPositions.slice();
 	const polygonEntity = dataSource.entities.add({
 		name: 'polygon',
 		polygon: {
-			hierarchy: new Cesium.CallbackProperty(() => new Cesium.PolygonHierarchy(polygonPositions), false),
+			hierarchy: new Cesium.PolygonHierarchy(staticImported),
 			material: createPolygonFillMaterial(),
 			outline: POLYGON_FILL_ALPHA > 0,
 			outlineColor: Cesium.Color.BLACK,
@@ -351,7 +358,7 @@ export function drawImportedPolygon(viewer: Viewer, importedPositions: Cartesian
 	});
 	const lineEntity = dataSource.entities.add({
 		polyline: {
-			positions: new Cesium.CallbackProperty(() => polygonPositions, false),
+			positions: staticImported,
 			material: areaStrokeColor(),
 			width: 5,
 			clampToGround: true,
@@ -359,7 +366,7 @@ export function drawImportedPolygon(viewer: Viewer, importedPositions: Cartesian
 	});
 	const lineLast = dataSource.entities.add({
 		polyline: {
-			positions: new Cesium.CallbackProperty(() => [polygonPositions[polygonPositions.length - 1], polygonPositions[0]], false),
+			positions: [staticImported[staticImported.length - 1], staticImported[0]],
 			material: areaStrokeColor(),
 			width: 5,
 			clampToGround: true,
@@ -410,11 +417,47 @@ export function drawImportedPolygon(viewer: Viewer, importedPositions: Cartesian
 	};
 }
 
-//移动多边形的各个边
-export function movePolygon(entityObjPolygonObj: any, viewer: any, callback: any) {
+//移动多边形的各个边（返回清理函数，防止 handler 泄漏或叠加）
+export function movePolygon(entityObjPolygonObj: any, viewer: any, callback: any): () => void {
 	entity = entityObjPolygonObj;
+	let disposed = false;
 	const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+	let callbacksBound = false;
+
+	const finalizeStatic = () => {
+		const positions = entityObjPolygonObj?.polygonPositions;
+		if (!Array.isArray(positions) || positions.length === 0) return;
+		const snapshot = positions.slice();
+		if (entityObjPolygonObj.polygonEntity?.polygon) {
+			entityObjPolygonObj.polygonEntity.polygon.hierarchy = new Cesium.ConstantProperty(
+				new Cesium.PolygonHierarchy(snapshot),
+			);
+		}
+		if (entityObjPolygonObj.lineEntity?.polyline) {
+			entityObjPolygonObj.lineEntity.polyline.positions = new Cesium.ConstantProperty(snapshot);
+		}
+		if (entityObjPolygonObj.lineLast?.polyline && snapshot.length >= 2) {
+			entityObjPolygonObj.lineLast.polyline.positions = new Cesium.ConstantProperty([
+				snapshot[snapshot.length - 1],
+				snapshot[0],
+			]);
+		}
+	};
+
+	const cleanupMove = () => {
+		if (disposed) return;
+		disposed = true;
+		if (!handler.isDestroyed?.()) {
+			handler.destroy();
+		}
+		finalizeStatic();
+	};
+
 	handler.setInputAction((event: any) => {
+		if (disposed || !isViewerAlive(viewer)) {
+			cleanupMove();
+			return;
+		}
 		const currentPosition = pickTerrainPosition(viewer, event.endPosition);
 		if (!currentPosition) {
 			return;
@@ -430,18 +473,20 @@ export function movePolygon(entityObjPolygonObj: any, viewer: any, callback: any
 		updatePolygonEdgeLabel(entityObjPolygonObj, previousEdgeIndex);
 		updatePolygonEdgeLabel(entityObjPolygonObj, pointIndex);
 
-		entityObjPolygonObj.polygonEntity.polygon.hierarchy = new Cesium.CallbackProperty(() => {
-			return new Cesium.PolygonHierarchy(entityObjPolygonObj.polygonPositions);
-		}, false);
-		entityObjPolygonObj.lineEntity.polyline.positions = new Cesium.CallbackProperty(() => {
-			return entityObjPolygonObj.polygonPositions;
-		}, false);
-		entityObjPolygonObj.lineLast.polyline.positions = new Cesium.CallbackProperty(() => {
-			return [entityObjPolygonObj.polygonPositions[pointCount - 1], entityObjPolygonObj.polygonPositions[0]];
-		}, false);
-		entityObjPolygonObj.pointEntityList[pointIndex].position = new Cesium.CallbackProperty(() => {
-			return currentPosition;
-		}, false);
+		if (!callbacksBound) {
+			callbacksBound = true;
+			entityObjPolygonObj.polygonEntity.polygon.hierarchy = new Cesium.CallbackProperty(() => {
+				return new Cesium.PolygonHierarchy(entityObjPolygonObj.polygonPositions);
+			}, false);
+			entityObjPolygonObj.lineEntity.polyline.positions = new Cesium.CallbackProperty(() => {
+				return entityObjPolygonObj.polygonPositions;
+			}, false);
+			entityObjPolygonObj.lineLast.polyline.positions = new Cesium.CallbackProperty(() => {
+				const count = entityObjPolygonObj.polygonPositions.length;
+				return [entityObjPolygonObj.polygonPositions[count - 1], entityObjPolygonObj.polygonPositions[0]];
+			}, false);
+		}
+		entityObjPolygonObj.pointEntityList[pointIndex].position = new Cesium.ConstantPositionProperty(currentPosition);
 
 		polygonPositions = entityObjPolygonObj.polygonPositions;
 		if (polygonPositions.length > 2) {
@@ -454,7 +499,7 @@ export function movePolygon(entityObjPolygonObj: any, viewer: any, callback: any
 		if (isKinks) {
 			return;
 		}
-		handler.destroy();
+		cleanupMove();
 		const params = {
 			polygonEntity: entityObjPolygonObj.polygonEntity,
 			lineEntity: entityObjPolygonObj.lineEntity,
@@ -466,6 +511,8 @@ export function movePolygon(entityObjPolygonObj: any, viewer: any, callback: any
 		};
 		callback(params);
 	}, Cesium.ScreenSpaceEventType.RIGHT_CLICK);
+
+	return cleanupMove;
 }
 
 /**

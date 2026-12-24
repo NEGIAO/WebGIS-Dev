@@ -250,16 +250,11 @@ ${sidecar ? `${sidecar}\n` : ''}${styleXml ? `${styleXml}\n` : ''}${placemarks.j
     return { content, featureCount, styleCount: styles.length, icons: [...iconBySource.values()] };
 }
 
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
+
 /** 触发 Blob 下载并返回字节数。 */
 function triggerBlobDownload(fileName: string, blob: Blob): number {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    triggerBrowserDownload(blob, fileName);
     return blob.size;
 }
 

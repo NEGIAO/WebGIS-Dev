@@ -10,7 +10,7 @@
 > **本文件是技术实现约定的唯一权威**（分层边界、坐标系、场景数据契约、UI/动效、移动端基线）。
 
 1. **先落日志想清楚，再持续执行到底**：改业务代码前先读清源码并将目标、根因、选定方案与验收标准写入 `Docs/LLM_record/YY-MM/YYYY-MM-DD/YYYY-MM-DD-topic.md`（禁止边做边想）；方案落盘后直接连续完成实施、测试、自主纠错、门禁复验与日志结果回填，不在中途停下要审批（除非用户要求`仅出方案`或遇不可逆/红线/重大歧义）。
-2. **Git 与密钥边界**：不执行任何 Git 写操作（`commit`/`push`/`stash`/`reset`/切分支），不合并人类 PR；L3 绝密不入库、不明文扩散。Dependabot PR 仅可随时只读核查，逐次授权后 `--squash --delete-branch` 合并（见 [`bot-pr-playbook.md`](bot-pr-playbook.md)）。
+2. **Git、Worktree 与密钥边界**：**严禁 `git push`** 及合并人类 PR；允许全部本地 Git 操作与并行 `git worktree` 开发/审核（worktree 建在仓外同级目录如 `../WebGIS-Dev-wt-<topic>`，不得无保护覆盖用户既有改动，合入验绿后清理临时 worktree/分支）；L3 绝密不入库、不明文扩散。Dependabot PR 仅可随时只读核查，逐次授权后 `--squash --delete-branch` 合并（见 [`bot-pr-playbook.md`](bot-pr-playbook.md)）。
 3. **单一事实来源（SSOT）**：文件增删改必须同步对应权威文档——根目录与 `Docs` 见 [`project-structure.md`](project-structure.md)，前端见 [`frontend-structure.md`](frontend-structure.md)，后端见 [`backend-structure.md`](backend-structure.md)，TODO 见 [`TODO/README.md`](../TODO/README.md)；不新建临时 `README` / `NOTES`。版本发版归档时同步根 [`README.md`](../../README.md) 三处与 [`CHANGELOG.md`](CHANGELOG.md)。
 4. **不臆造、不谎报**：API 签名 / 字段 / 配置 key / 路径必须读代码确认；严格区分「自动化验证已通过」与「待真机/人工确认」。
 5. **新功能封装与 TypeScript 优先**：新增逻辑代码默认 `.ts`（仅纯构建钩子/受限环境脚本可用 `.js`）；有效逻辑 >150 行的组件遵循 `X.vue` + `X.ts` 范式，不在 `MapContainer.vue` / `CesiumContainer.vue` / `LandingView.vue` 等巨型文件堆叠业务。

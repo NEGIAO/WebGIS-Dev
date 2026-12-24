@@ -128,7 +128,8 @@ export function createDataSourceOps({
         // 垂直平移向量：取模型中心点径向方向（地心→模型中心），乘以偏移量。
         // 不能用 fromRadians 两点相减——绕经纬度转换有精度损失，且对 Ion 等
         // 非标准投影数据方向不准；直接用模型中心点坐标归一化才是真·垂直方向。
-        const modelCenter = tileset.boundingSphere.center;
+        const modelCenter = tileset.boundingSphere?.center;
+        if (!modelCenter || !(Cesium.Cartesian3.magnitude(modelCenter) > 0)) return;
         const up = Cesium.Cartesian3.normalize(modelCenter, new Cesium.Cartesian3());
         const translation = Cesium.Cartesian3.multiplyByScalar(up, offset, new Cesium.Cartesian3());
         const translationMatrix = Cesium.Matrix4.fromTranslation(translation);

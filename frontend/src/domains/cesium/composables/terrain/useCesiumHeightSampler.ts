@@ -172,6 +172,16 @@ export function useCesiumHeightSampler({ getViewer, getCesium }: { getViewer: ()
     const _cache = new Map()
     const CACHE_TTL = 5 * 60 * 1000 // 5 分钟过期
     const CACHE_KEY_PRECISION = 5 // 经纬度小数位
+    const CACHE_MAX_SIZE = 500
+    let _lastTerrainProvider: any = null
+
+    function ensureCacheMatchesProvider(viewer: any) {
+        const provider = viewer?.terrainProvider ?? null
+        if (provider !== _lastTerrainProvider) {
+            _lastTerrainProvider = provider
+            _cache.clear()
+        }
+    }
 
     // ---- 响应式状态 ----
     /** 是否正在采样 */
@@ -213,6 +223,11 @@ export function useCesiumHeightSampler({ getViewer, getCesium }: { getViewer: ()
      */
     function setCache(data: PlainCartographic) {
         const key = cacheKey(data.longitude, data.latitude)
+        if (_cache.has(key)) _cache.delete(key)
+        else if (_cache.size >= CACHE_MAX_SIZE) {
+            const oldestKey = _cache.keys().next().value
+            if (oldestKey !== undefined) _cache.delete(oldestKey)
+        }
         _cache.set(key, new CacheEntry({ ...data }, Date.now()))
     }
 
@@ -255,11 +270,11 @@ export function useCesiumHeightSampler({ getViewer, getCesium }: { getViewer: ()
             )
             if (!ellipsoidCartesian) return null
             const carto = Cesium.Cartographic.fromCartesian(ellipsoidCartesian)
-            return cartoToPlain(Cesium, carto)
+            return carto ? cartoToPlain(Cesium, carto) : null
         }
 
         const carto = Cesium.Cartographic.fromCartesian(cartesian)
-        return cartoToPlain(Cesium, carto)
+        return carto ? cartoToPlain(Cesium, carto) : null
     }
 
     /**
@@ -302,7 +317,8 @@ export function useCesiumHeightSampler({ getViewer, getCesium }: { getViewer: ()
     function sampleHeight(position: any, options: SampleHeightOptions = {}) {
         const viewer = getViewer?.()
         const Cesium = getCesium?.()
-        if (!viewer || !Cesium) return null
+        if (!viewer || viewer.isDestroyed?.() || !Cesium) return null
+        ensureCacheMatchesProvider(viewer)
 
         const carto = toCartographic(Cesium, position)
         if (!carto) return null
@@ -317,14 +333,13 @@ export function useCesiumHeightSampler({ getViewer, getCesium }: { getViewer: ()
         }
 
         try {
-            const level = options.terrainDetailLevel ?? 0
-            const positions = [carto]
-            const sampled = level === 0
-                ? Cesium.sampleTerrain(viewer.terrainProvider, 0, positions)
-                : Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, positions)
-
-            if (sampled && sampled.length > 0) {
-                const result = cartoToPlain(Cesium, sampled[0])
+            const sampledHeight = viewer.scene?.globe?.getHeight?.(carto)
+            if (Number.isFinite(sampledHeight)) {
+                const result = {
+                    longitude: lng,
+                    latitude: lat,
+                    height: sampledHeight as number,
+                }
                 setCache(result)
                 return result
             }

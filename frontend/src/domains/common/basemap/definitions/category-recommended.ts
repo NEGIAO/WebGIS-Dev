@@ -37,6 +37,8 @@ export const RECOMMENDED_BASEMAPS: readonly RecommendedBasemapEntry[] = [
     { presetId: 'osm_Backend_Proxy_preset', note: 'OSM代理 [osm_Backend_Proxy]' },
     { presetId: 'imagery_amap_wgs_preset', note: '高德影像(WGS) [imagery_amap_wgs]' },
     { presetId: 'vector_amap_wgs_preset', note: '高德地貌+建筑(WGS) [vector_amap_wgs]' },
+    { presetId: 'vector_amap_old_style7_gcj_preset', note: '高德旧版电子(GCJ) [vector_amap_old_style7_gcj]' },
+    { presetId: 'vector_amap_old_style7_wgs_preset', note: '高德旧版电子(WGS代理) [vector_amap_old_style7_wgs]' },
     { presetId: 'vector_baidu_wgs_preset', note: '百度地图(WGS) [vector_baidu_wgs]' },
     { presetId: 'imagery_mapbox_preset', note: 'Mapbox影像 [imagery_mapbox, label_tuxin]' },
     { presetId: 'arcgis_imagery_preset', note: 'ESRI影像 [theme_arcgis_imagery_root, label_tianditu]' },

@@ -42,6 +42,7 @@ import {
 } from '@common/data-protocol/querySource';
 import { tileHDRendering } from '@ol/layer/composables/useTileHDRendering';
 import { shouldSkipIdentifyForCompass } from '@ol/layer/composables/useLayerControlHandlers';
+import { wrapLongitude } from '@ol/composables/useMapStateHelpers';
 
 /**
  * 按注册源解析点击上下文；未注册返回 null（不弹面板）
@@ -102,7 +103,7 @@ export function createMapEventHandlers({
         if (!olCoordinate || olCoordinate.length < 2) return;
         const lonLat = toLonLat(olCoordinate);
         if (currentCoordinateRef?.value !== undefined) {
-            currentCoordinateRef.value = { lng: lonLat[0], lat: lonLat[1] };
+            currentCoordinateRef.value = { lng: wrapLongitude(lonLat[0]), lat: lonLat[1] };
         }
     }
 
@@ -146,22 +147,7 @@ export function createMapEventHandlers({
             updateCurrentCoordinate(map.getView().getCenter());
         };
 
-        // ✅ 修复 Canvas 警告（正确时机：地图渲染后）
         const olKeys: any[] = [];
-        const postrenderKey = map.on('postrender', () => {
-            const canvas = viewport.querySelector('canvas');
-            if (canvas) {
-                const ctx = canvas.getContext('2d');
-                if (ctx && !ctx.willReadFrequently) {
-                    ctx.willReadFrequently = true;
-                    // [C8] 设置成功后移除 postrender 监听器，避免每帧执行
-                    unByKey(postrenderKey);
-                    const idx = olKeys.indexOf(postrenderKey);
-                    if (idx !== -1) olKeys.splice(idx, 1);
-                }
-            }
-        });
-        olKeys.push(postrenderKey);
 
         // ========== pointermove 事件 ==========
         olKeys.push(map.on('pointermove', (evt: any) => {
@@ -235,7 +221,7 @@ export function createMapEventHandlers({
 
             const clickedLonLat = toLonLat(evt.coordinate);
             emit?.('map-click', {
-                lon: Number(clickedLonLat[0].toFixed(6)),
+                lon: Number(wrapLongitude(clickedLonLat[0]).toFixed(6)),
                 lat: Number(clickedLonLat[1].toFixed(6)),
                 source: 'map-singleclick',
             });
@@ -301,8 +287,8 @@ export function createMapEventHandlers({
             const seq = ++querySeq;
             const projection = map.getView().getProjection();
             const rasterSources = listQuerySources()
-                .filter((item) => item.kind === 'raster' && item.queryable && item.state?.visible !== false)
-                .sort((a, b) => (b.state?.order ?? 0) - (a.state?.order ?? 0));
+                .filter((item) => item.engine === 'ol' && item.kind === 'raster' && item.queryable && item.state?.visible !== false)
+                .sort((a, b) => (a.state?.order ?? 0) - (b.state?.order ?? 0));
             for (const source of rasterSources) {
                 try {
                     const envelope = await source.resolve({ coordinate: evt.coordinate, projection });
@@ -345,7 +331,7 @@ export function createMapEventHandlers({
         }));
 
         // ========== 移动端触摸事件 ==========
-        viewport.addEventListener('touchmove', _touchmoveHandler, false);
+        viewport.addEventListener('touchmove', _touchmoveHandler, { passive: true });
 
         // 返回清理函数，组件卸载时移除 viewport 上的监听器
         return function cleanupMapEventHandlers() {

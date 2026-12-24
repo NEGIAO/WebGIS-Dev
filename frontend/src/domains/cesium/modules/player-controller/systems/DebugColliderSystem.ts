@@ -110,13 +110,19 @@ export class DebugColliderSystem {
     // 移除全部调试图元
     removeAll() {
         const viewer = this.ctx.getViewer();
-        for (const primitive of [this.staticPrimitive, this.capsulePrimitive]) {
-            if (primitive) viewer.scene.primitives.remove(primitive);
+        if (viewer && !viewer.isDestroyed?.()) {
+            for (const primitive of [this.staticPrimitive, this.capsulePrimitive]) {
+                if (primitive) {
+                    try { viewer.scene.primitives.remove(primitive); } catch { /* ignore */ }
+                }
+            }
         }
         this.staticPrimitive = null;
         this.capsulePrimitive = null;
         // 动态物体各自的碰撞线框
-        for (const o of this.ctx.getDynamicObjects()) this.removeDynamicObject(o);
+        if (viewer && !viewer.isDestroyed?.()) {
+            for (const o of this.ctx.getDynamicObjects()) this.removeDynamicObject(o);
+        }
     }
 
     // 由扁平 ECEF 顶点(线表)构建一个线段图元;包围盒直接用 typed array 计算(不再 Array.from)

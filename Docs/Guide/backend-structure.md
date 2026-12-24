@@ -171,6 +171,7 @@ backend/
 │   ├── test_crs_service.py                        # 本地离线 pyproj CRS 解析与 rasterio GeoTIFF 重投影单元测试（2026-12-19）
 │   ├── test_crs_endpoints.py                      # /api/geo 路由级测试：VRT/WMS 上传 400 拒绝、损坏文件 400、413 体积上限与中间件、响应头截断（2026-12-19）
 │   ├── test_spatial_performance_parity.py         # fast-anything 性能优化等价回归：重投影/聚合/渔网/CRS 缓存拷贝隔离（2026-12-21）
+│   ├── test_fullstack_audit_20261224.py           # 2026-12-24 全栈深度体检回归：GLB DAG 守卫、RFC 7946 环序、平顶 Hexbin/凸包、CRS 波段上限、monitor Request、CGNAT/IPv6 zone、验证码上限与非 ASCII、登录限流桶回收、Agent SSE 异常块、瓦片上限
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化

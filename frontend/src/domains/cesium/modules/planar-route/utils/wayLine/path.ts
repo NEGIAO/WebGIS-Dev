@@ -1,6 +1,6 @@
 import { translate as t } from '@common/app/useLocale';
 
-import { LocalPoint, calculatePolylineLength, countTurns, cross, distance, dot, flattenRoutePoints, isPointInsidePolygon, subtract } from './geometry';
+import { LocalPoint, calculatePolylineLength, countTurns, distance, flattenRoutePoints, isPointInsidePolygon } from './geometry';
 import { ScanInterval, createScanRows, orderScanIntervals } from './scan';
 import { EPSILON, MIN_TURN_PENALTY, PlanarRouteOptions, PlanarRoutePlan, PlanarRouteSegment } from '../wayLineCalc';
 
@@ -339,36 +339,4 @@ export function isSegmentInsidePolygon(start: LocalPoint, end: LocalPoint, polyg
 		cache.segmentCache.set(key, result);
 	}
 	return result;
-}
-
-
-/**
- * 收集两条线段在第一条线段上的交点参数，包含共线重叠端点。
- */
-export function collectIntersectionParameters(start: LocalPoint, end: LocalPoint, edgeStart: LocalPoint, edgeEnd: LocalPoint): number[] {
-	const direction = subtract(end, start);
-	const edgeDirection = subtract(edgeEnd, edgeStart);
-	const offset = subtract(edgeStart, start);
-	const denominator = cross(direction, edgeDirection);
-
-	if (Math.abs(denominator) > EPSILON) {
-		const parameter = cross(offset, edgeDirection) / denominator;
-		const edgeParameter = cross(offset, direction) / denominator;
-		if (parameter >= -EPSILON && parameter <= 1 + EPSILON && edgeParameter >= -EPSILON && edgeParameter <= 1 + EPSILON) {
-			return [parameter];
-		}
-		return [];
-	}
-
-	if (Math.abs(cross(offset, direction)) > EPSILON) {
-		return [];
-	}
-
-	const squaredLength = dot(direction, direction);
-	if (squaredLength <= EPSILON) {
-		return [];
-	}
-	const startParameter = dot(subtract(edgeStart, start), direction) / squaredLength;
-	const endParameter = dot(subtract(edgeEnd, start), direction) / squaredLength;
-	return [startParameter, endParameter];
 }

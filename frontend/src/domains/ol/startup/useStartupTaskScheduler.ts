@@ -25,6 +25,7 @@ export function createStartupTaskSchedulerFeature({
 }: Record<string, any>) {
     // [C10] 追踪所有待执行的调度任务句柄
     const pendingHandles: any[] = [];
+    const criticalWaitCleanups = new Set<() => void>();
     const isIdleCallback =
         typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function';
 
@@ -69,6 +70,8 @@ export function createStartupTaskSchedulerFeature({
             }
         });
         pendingHandles.length = 0;
+        criticalWaitCleanups.forEach((cleanup) => cleanup());
+        criticalWaitCleanups.clear();
     }
 
     /**
@@ -146,9 +149,11 @@ export function createStartupTaskSchedulerFeature({
                     unByKey(key);
                 });
                 tileKeys.length = 0;
+                criticalWaitCleanups.delete(finish);
 
                 resolve();
             };
+            criticalWaitCleanups.add(finish);
 
             /**
              * 最终浏览器帧确认
@@ -212,10 +217,19 @@ export function createStartupTaskSchedulerFeature({
              * 你的 initMap() 会先 initializeBasemapLayers()，
              * 这里取实际地图中的最底层 Tile / VectorTile 图层。
              */
-            const tileLayers = map
-                .getLayers()
-                .getArray()
-                .filter((layer: any) => layer instanceof TileLayer || layer instanceof VectorTileLayer);
+            const collectTileLayers = (layers: any[], out: any[] = []): any[] => {
+                layers.forEach((layer: any) => {
+                    if (!layer) return;
+                    if (typeof layer.getVisible === 'function' && !layer.getVisible()) return;
+                    if (layer instanceof TileLayer || layer instanceof VectorTileLayer) {
+                        out.push(layer);
+                    } else if (typeof layer.getLayers === 'function') {
+                        collectTileLayers(layer.getLayers()?.getArray?.() || [], out);
+                    }
+                });
+                return out;
+            };
+            const tileLayers = collectTileLayers(map.getLayers().getArray());
 
             let primaryLayer: any = null;
             let minZIndex = Infinity;

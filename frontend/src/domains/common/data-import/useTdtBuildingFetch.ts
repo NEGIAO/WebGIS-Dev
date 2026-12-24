@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import {
     downloadGeoJSON as saveGeoJSONFile,
     estimateTdtTiles,
@@ -47,10 +47,10 @@ export function useTdtBuildingFetch() {
     const progress = ref({ done: 0, total: 0, count: 0 });
     const error = ref('');
     const result = ref<any>(null);
-    const featureCollection = ref<any>(null);
+    const featureCollection = shallowRef<any>(null);
     const fileName = ref('');
     /** 全量分层结果：{ layers: Record<码, FC>, stats: Record<码, stats>, fileNames: Record<码, string> } */
-    const vectorResult = ref<TdtVectorResult | null>(null);
+    const vectorResult = shallowRef<TdtVectorResult | null>(null);
     /** 用户多选层码（默认仅建筑 CE；面板勾选/全选切换写入，老建筑链路不受影响） */
     const selectedLayers = ref(['CE']);
     let aborter: any = null;
@@ -74,15 +74,17 @@ export function useTdtBuildingFetch() {
             error.value = bad;
             return null;
         }
+        aborter?.abort();
+        const controller = new AbortController();
+        aborter = controller;
         await loadRuntimeMapTokens().catch(() => {});
+        if (controller.signal.aborted || aborter !== controller) return null;
         const tk = String(inputTk || getRuntimeMapTokensSync().tiandituTk || '').trim();
         if (!tk) {
             status.value = 'error';
             error.value = 'tdt_key_required';
             return null;
         }
-        aborter?.abort();
-        aborter = new AbortController();
         status.value = 'fetching';
         error.value = '';
         result.value = null;
@@ -95,11 +97,12 @@ export function useTdtBuildingFetch() {
                 zoom,
                 tk,
                 batchDelay: TDT_BATCH_DELAY,
-                signal: aborter.signal,
+                signal: controller.signal,
                 onProgress: (done, total, count) => {
-                    progress.value = { done, total, count };
+                    if (aborter === controller) progress.value = { done, total, count };
                 },
             });
+            if (controller.signal.aborted || aborter !== controller) return null;
             const lng = ((bbox.minLng + bbox.maxLng) / 2).toFixed(4);
             const lat = ((bbox.minLat + bbox.maxLat) / 2).toFixed(4);
             fileName.value = `天地图建筑白模_z${zoom}_${lng}_${lat}.geojson`;
@@ -109,9 +112,11 @@ export function useTdtBuildingFetch() {
             return fc;
         } catch (err: unknown) {
             const e = err as { name?: string; message?: string };
-            if (aborter?.signal?.aborted || e?.name === 'AbortError') {
-                status.value = 'idle';
-                error.value = '';
+            if (controller.signal.aborted || aborter !== controller || e?.name === 'AbortError') {
+                if (aborter === controller) {
+                    status.value = 'idle';
+                    error.value = '';
+                }
                 return null;
             }
             status.value = 'error';
@@ -148,7 +153,11 @@ export function useTdtBuildingFetch() {
             error.value = bad;
             return null;
         }
+        aborter?.abort();
+        const controller = new AbortController();
+        aborter = controller;
         await loadRuntimeMapTokens().catch(() => {});
+        if (controller.signal.aborted || aborter !== controller) return null;
         const tk = String(inputTk || getRuntimeMapTokensSync().tiandituTk || '').trim();
         if (!tk) {
             status.value = 'error';
@@ -164,8 +173,6 @@ export function useTdtBuildingFetch() {
         }
         const wanted = normalizeTdtLayerSelection(picked);
         selectedLayers.value = wanted;
-        aborter?.abort();
-        aborter = new AbortController();
         status.value = 'fetching';
         error.value = '';
         result.value = null;
@@ -179,11 +186,12 @@ export function useTdtBuildingFetch() {
                 tk,
                 layers: wanted,
                 batchDelay: TDT_BATCH_DELAY,
-                signal: aborter.signal,
+                signal: controller.signal,
                 onProgress: (done, total, count) => {
-                    progress.value = { done, total, count };
+                    if (aborter === controller) progress.value = { done, total, count };
                 },
             });
+            if (controller.signal.aborted || aborter !== controller) return null;
             const lng = ((bbox.minLng + bbox.maxLng) / 2).toFixed(4);
             const lat = ((bbox.minLat + bbox.maxLat) / 2).toFixed(4);
             const fileNames: Record<string, string> = {};
@@ -198,9 +206,11 @@ export function useTdtBuildingFetch() {
             return vectorResult.value;
         } catch (err: unknown) {
             const e = err as { name?: string; message?: string };
-            if (aborter?.signal?.aborted || e?.name === 'AbortError') {
-                status.value = 'idle';
-                error.value = '';
+            if (controller.signal.aborted || aborter !== controller || e?.name === 'AbortError') {
+                if (aborter === controller) {
+                    status.value = 'idle';
+                    error.value = '';
+                }
                 return null;
             }
             status.value = 'error';

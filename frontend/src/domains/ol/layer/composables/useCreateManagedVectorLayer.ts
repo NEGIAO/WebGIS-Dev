@@ -2,7 +2,6 @@ import { rollbackOlImportLayer } from '@ol/data-import/importTransaction';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import { Z_BAND } from '../zIndexBands';
-import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import { registerManagedVectorQuerySource } from './useManagedLayerRegistry';
 import { createImportPresentation, createStyleDocument, mergePresentation, resolvePresentation } from '@common/portrayal';
@@ -154,7 +153,7 @@ export function useCreateManagedVectorLayer({
 
         // 4. 备份 feature 级样式 → 再 setStyle(null)
         //    OL：feature 有具体 Style 时会**绕过** layer style，导致标注层永不绘制。
-        //    备份进 WeakMap + FeatureStyleStore，几何层再还原「去文字」的原样式。
+        //    仅备份进 WeakMap（随要素 GC 自动释放；不再写入未消费的 FeatureStyleStore 避免泄漏）。
         //    大批量图层不再逐要素提取中立 sidecar（曾拖慢 4207 限飞区面导入），
         //    改为一次性转换 WebGL flat 字段；未覆盖的 sidecar 留待视口首次编译/导出时按需提取。
         const candidateWebGL = features.length >= WEBGL_RENDER_THRESHOLD;
@@ -162,9 +161,7 @@ export function useCreateManagedVectorLayer({
         let nativeWebGLSupported = candidateWebGL;
         const originalFeatureStyles = new WeakMap();
         try {
-            const featureStyleStore = useFeatureStyleStore();
             features.forEach((f: any) => {
-                const featureId = getFeatureIdFromFeature(f);
                 const native = f.getStyle?.() ?? null;
                 const s = typeof native === 'function' ? native(f, mapInstanceRef.value.getView()?.getResolution() || 1) : native;
                 if (s && !(Array.isArray(s) && s.length === 0) && typeof s !== 'function') {
@@ -178,9 +175,6 @@ export function useCreateManagedVectorLayer({
                         f.set?.('_sourcePresentation', extractOlSourcePresentation(s), true);
                         if (isKml) f.set?.('_kmlSource', true, true);
                     }
-                }
-                if (featureStyleStore && typeof featureStyleStore.saveOriginalStyle === 'function' && featureId) {
-                    featureStyleStore.saveOriginalStyle(id, featureId, s ?? null);
                 }
                 try {
                     f.setStyle(null);
@@ -321,7 +315,7 @@ export function useCreateManagedVectorLayer({
         bindOlPresentation(record, () => userDataLayers.includes(record), applyPresentation, emitUserLayersChange);
 
         // 8. 注册查询能力：共享资源/上传/绘制矢量图层全部走这条建档路径
-        registerManagedVectorQuerySource({ id, name, layer, labelLayer });
+        registerManagedVectorQuerySource({ id, name, layer, labelLayer, getName: () => record.name });
 
         // 9. 触发层索引刷新和外部事件
         refreshUserLayerZIndex();

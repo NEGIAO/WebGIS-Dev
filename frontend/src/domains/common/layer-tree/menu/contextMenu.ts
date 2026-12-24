@@ -6,6 +6,7 @@ import type {
     TocSelectionState,
 } from './types';
 import { RSVC_NODE_PREFIX } from '@common/basemap/remoteServices';
+import { getRasterColorRampOptions } from '@common/data-import/rasterColorRamp';
 
 /**
  * 导出格式清单（图层级 / 批量级共用一份）
@@ -186,6 +187,15 @@ export function buildContextMenuItems({
                 label: '背景透明（NoData）',
                 value: capabilities.nodataValue ?? '',
                 bandCount: capabilities.rasterBandCount ?? 0,
+            });
+        }
+        // 单波段栅格：色带选择（黑白 / 经典高程 / Viridis 等），内嵌预览条网格
+        if (capabilities.canSetColorRamp) {
+            edit.push({
+                key: TOC_MENU_COMMANDS.COLOR_RAMP,
+                label: '栅格色带',
+                colorRamp: capabilities.rasterColorRamp ?? 'elevation',
+                colorRamps: getRasterColorRampOptions(),
             });
         }
         // 影像/瓦片：计算并切换显示数据边框

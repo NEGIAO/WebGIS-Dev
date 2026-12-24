@@ -6,9 +6,11 @@
  * - createSpatialAnalysisFeature()
  */
 
+import { getCurrentInstance, onUnmounted } from 'vue';
 import GeoJSON from 'ol/format/GeoJSON';
 import { apiSpatialAnalysis } from '@/api/backend';
 import { hideLoading, showLoading } from '@common/ui/loading';
+import { writeFeaturesObjectWithCircles } from '@ol/layer/feature/useLayerGeometryMeasure';
 
 /**
  * 工厂函数 - 返回空间分析相关的导出函数
@@ -37,6 +39,17 @@ export function createSpatialAnalysisFeature({
     let spatialRequestSeq = 0;
     let spatialActiveController: AbortController | null = null;
 
+    function disposeSpatialAnalysis() {
+        spatialRequestSeq += 1;
+        spatialCanceled = true;
+        spatialActiveController?.abort();
+        spatialActiveController = null;
+        hideLoading(SPATIAL_LOADING_OWNER);
+    }
+    if (getCurrentInstance()) {
+        onUnmounted(disposeSpatialAnalysis);
+    }
+
     /**
      * 调用后端空间分析：资源加载类提示统一走全局 loading 遮罩（可取消），不再使用 message 轻提示。
      * 取消时中止底层请求；请求结束后统一关闭遮罩。并发发起新分析时中止上一轮，
@@ -59,7 +72,8 @@ export function createSpatialAnalysisFeature({
             },
         });
         try {
-            return await apiSpatialAnalysis(payload, { signal: controller.signal });
+            const data = await apiSpatialAnalysis(payload, { signal: controller.signal });
+            return { data, seq };
         } finally {
             if (seq === spatialRequestSeq) {
                 spatialActiveController = null;
@@ -89,7 +103,7 @@ export function createSpatialAnalysisFeature({
         if (!olFeatures || !olFeatures.length) {
             return { type: 'FeatureCollection', features: [] };
         }
-        return gjFormat.writeFeaturesObject(olFeatures, {
+        return writeFeaturesObjectWithCircles(gjFormat, olFeatures, {
             featureProjection: 'EPSG:3857',
             dataProjection: 'EPSG:4326',
         });
@@ -282,7 +296,8 @@ export function createSpatialAnalysisFeature({
                     create_center_points: createCenterPoints,
                 };
 
-                const resultGeoJSON = (await requestSpatialAnalysis(payload, '正在生成渔网…')) as any;
+                const { data: resultGeoJSON, seq } = (await requestSpatialAnalysis(payload, '正在生成渔网…')) as any;
+                if (seq !== spatialRequestSeq) return;
                 if (spatialCanceled) {
                     message.info('已取消空间分析');
                     return;
@@ -366,7 +381,8 @@ export function createSpatialAnalysisFeature({
             }
 
             // 后端响应拦截器已解包：返回值即为 data.data（GeoJSON FeatureCollection）
-            const resultGeoJSON = (await requestSpatialAnalysis(payload, '正在执行空间分析…')) as any;
+            const { data: resultGeoJSON, seq } = (await requestSpatialAnalysis(payload, '正在执行空间分析…')) as any;
+            if (seq !== spatialRequestSeq) return;
             if (spatialCanceled) {
                 message.info('已取消空间分析');
                 return;
@@ -426,5 +442,6 @@ export function createSpatialAnalysisFeature({
 
     return {
         runSpatialAnalysis,
+        dispose: disposeSpatialAnalysis,
     };
 }

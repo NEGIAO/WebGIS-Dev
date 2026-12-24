@@ -233,7 +233,7 @@
 }
 
 .coord-error {
-    color: #ff8f8f;
+    color: var(--danger-light);
     font-size: 12px;
 }
 
@@ -246,7 +246,7 @@
     border-radius: 7px;
     border: 1px solid rgba(255, 143, 143, 0.34);
     background: rgba(255, 99, 99, 0.12);
-    color: #ffb4b4;
+    color: var(--danger-light);
     font-size: 12px;
     line-height: 1.5;
 }

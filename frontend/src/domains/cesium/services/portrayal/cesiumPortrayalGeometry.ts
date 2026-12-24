@@ -66,21 +66,39 @@ export function polygonLabelAnchor(C: typeof Cesium, hierarchy: Cesium.PolygonHi
     if (!hierarchy.positions.length) return undefined;
     const first = C.Cartographic.fromCartesian(hierarchy.positions[0]);
     if (!first) return hierarchy.positions[0];
-    const rings = polygonRings(hierarchy).map((ring) => ring.map((position): Coordinate => {
-        const p = C.Cartographic.fromCartesian(position);
-        return [unwrap(p.longitude, first.longitude), p.latitude];
-    }));
+    const toCoordinateRing = (positions: readonly Cesium.Cartesian3[]): Coordinate[] => {
+        const out: Coordinate[] = [];
+        for (let i = 0; i < positions.length; i++) {
+            const p = C.Cartographic.fromCartesian(positions[i]);
+            if (p) out.push([unwrap(p.longitude, first.longitude), p.latitude]);
+        }
+        return out;
+    };
+    interface RingNode { ring: Coordinate[]; holes: RingNode[] }
+    const buildNodeTree = (node: Cesium.PolygonHierarchy): RingNode => ({
+        ring: toCoordinateRing(node.positions),
+        holes: (node.holes || []).map(buildNodeTree),
+    });
+    const tree = buildNodeTree(hierarchy);
+    const rings: Coordinate[][] = [];
+    const flattenTree = (node: RingNode): void => {
+        rings.push(node.ring);
+        for (const hole of node.holes) flattenTree(hole);
+    };
+    flattenTree(tree);
     const outer = rings[0];
-    const minY = Math.min(...outer.map((p) => p[1]));
-    const maxY = Math.max(...outer.map((p) => p[1]));
+    if (!outer.length) return hierarchy.positions[0];
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < outer.length; i++) {
+        const y = outer[i][1];
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+    }
     let best: Coordinate | undefined; let bestWidth = -1;
-    const inHierarchy = (point: Coordinate, node: Cesium.PolygonHierarchy): boolean => {
-        const ring = node.positions.map((position): Coordinate => {
-            const p = C.Cartographic.fromCartesian(position);
-            return [unwrap(p.longitude, first.longitude), p.latitude];
-        });
-        if (!inside(point, ring)) return false;
-        return !(node.holes || []).some((hole) => inHierarchy(point, hole));
+    const inTree = (point: Coordinate, node: RingNode): boolean => {
+        if (!inside(point, node.ring)) return false;
+        return !node.holes.some((hole) => inTree(point, hole));
     };
     for (let row = 1; row <= 17; row++) {
         const y = minY + (maxY - minY) * row / 18;
@@ -95,7 +113,7 @@ export function polygonLabelAnchor(C: typeof Cesium, hierarchy: Cesium.PolygonHi
         for (let i = 0; i + 1 < crossings.length; i++) {
             const width = crossings[i + 1] - crossings[i];
             const candidate: Coordinate = [(crossings[i + 1] + crossings[i]) / 2, y];
-            if (width > bestWidth && inHierarchy(candidate, hierarchy)) { best = candidate; bestWidth = width; }
+            if (width > bestWidth && inTree(candidate, tree)) { best = candidate; bestWidth = width; }
         }
     }
     return best ? C.Cartesian3.fromRadians(best[0], best[1], first.height) : hierarchy.positions[0];

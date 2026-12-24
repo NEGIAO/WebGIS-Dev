@@ -1,4 +1,4 @@
-import { SEARCH_AOI_LAYER_NAME, closeLinearRing, parseCenterText, pickAoiProperties } from './aoiFeatureHelpers';
+import { closeLinearRing } from './aoiFeatureHelpers';
 
 /**
  * 地图搜索和坐标输入功能库
@@ -15,7 +15,6 @@ import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import Polygon from 'ol/geom/Polygon';
 import { fromLonLat } from 'ol/proj';
-import { fetchAmapPoiDetailAoi } from '@/api/map';
 
 
 /** 搜索 / 坐标输入工厂的宿主依赖（由 MapContainer 装配） */
@@ -64,166 +63,8 @@ export function createMapSearchAndCoordinateInputFeature({
     createManagedVectorLayer = () => null,
     gcj02ToWgs84 = () => [0, 0],
     searchResultStyle = {},
-    searchAoiStyle = {},
-    userDataLayers = [],
-    ensureFeatureId = () => '',
-    serializeManagedFeatures = () => [],
-    emitUserLayersChange = () => {},
-    emitGraphicsOverview = () => {},
     onSearchPoiResolved = () => {},
 } = {} as MapSearchFeatureOptions) {
-    let searchAoiLayerId = '';
-    const verifyPromptedPoiIds = new Set();
-
-    function openAmapVerifyWindow(verifyUrl: string) {
-        if (typeof window === 'undefined') return false;
-
-        const finalUrl = String(verifyUrl || '').trim() || 'https://www.amap.com';
-        const popup = window.open(
-            finalUrl,
-            'amap-verify-window',
-            'width=960,height=760,left=80,top=80',
-        );
-
-        return !!popup;
-    }
-
-    function requestManualOpenVerifyWindow(verifyUrl: string) {
-        if (typeof window === 'undefined') return false;
-
-        const finalUrl = String(verifyUrl || '').trim() || 'https://www.amap.com';
-        // ui-confirm-exempt: 异步确认会丢失用户手势，随后的 window.open 会被弹窗拦截；
-        // 此处必须保留同步 confirm（全项目唯一豁免点，由 CheckUiConventions 白名单放行）。
-        const shouldOpen = window.confirm(
-            '高德触发验证，浏览器可能拦截了自动弹窗。是否立即手动打开验证窗口？',
-        );
-        if (!shouldOpen) return false;
-
-        const popup = window.open(finalUrl, '_blank');
-        return !!popup;
-    }
-
-    function handleAmapVerifyRequired(error: any, poiid: any) {
-        const verifyUrl = String(error?.verifyUrl || '').trim();
-        const idKey = String(poiid || '').trim();
-
-        if (!idKey) {
-            message.warning?.('高德触发验证，请前往高德地图页面完成滑块后重试');
-            return;
-        }
-
-        const alreadyPrompted = verifyPromptedPoiIds.has(idKey);
-        if (!alreadyPrompted) {
-            const opened = openAmapVerifyWindow(verifyUrl);
-            if (opened) {
-                verifyPromptedPoiIds.add(idKey);
-                message.warning?.('已打开高德验证窗口，请完成验证后重新点击该 POI');
-                return;
-            }
-
-            const manuallyOpened = requestManualOpenVerifyWindow(verifyUrl);
-            if (manuallyOpened) {
-                verifyPromptedPoiIds.add(idKey);
-                message.warning?.('请在新窗口完成高德验证，完成后回到地图重新点击该 POI');
-                return;
-            }
-        }
-
-        if (verifyUrl) {
-            message.warning?.(`高德需要人机验证，请先访问验证页后重试：${verifyUrl}`);
-        } else {
-            message.warning?.('高德需要人机验证，请先完成验证后重新点击该 POI');
-        }
-    }
-
-    function getSearchAoiLayerItem() {
-        if (searchAoiLayerId) {
-            const byId = userDataLayers.find((item) => item.id === searchAoiLayerId) || null;
-            if (byId) return byId;
-            searchAoiLayerId = '';
-        }
-
-        const byType =
-            userDataLayers.find(
-                (item) =>
-                    item?.sourceType === 'search' &&
-                    String(item?.type || '').toLowerCase() === 'search_aoi',
-            ) || null;
-
-        if (byType?.id) {
-            searchAoiLayerId = byType.id;
-        }
-        return byType;
-    }
-
-    function appendToManagedSearchAoiLayer(feature: any, metadata: any = {}) {
-        if (!feature) return null;
-
-        const existingLayer = getSearchAoiLayerItem();
-        if (!existingLayer) {
-            const createdId = createManagedVectorLayer?.({
-                name: SEARCH_AOI_LAYER_NAME,
-                type: 'search_aoi',
-                sourceType: 'search',
-                features: [feature],
-                styleConfig: searchAoiStyle,
-                autoLabel: false,
-                metadata: {
-                    ...(metadata || {}),
-                    category: 'search-aoi',
-                    labelField: '名称',
-                },
-                fitView: false,
-            });
-            if (createdId) {
-                searchAoiLayerId = createdId;
-            }
-            return createdId;
-        }
-
-        const source = existingLayer?.layer?.getSource?.();
-        if (!source) return null;
-
-        const currentCount = Number(source.getFeatures?.().length || 0);
-        ensureFeatureId(feature, SEARCH_AOI_LAYER_NAME, currentCount);
-        source.addFeature(feature);
-
-        const allFeatures = source.getFeatures?.() || [];
-        existingLayer.featureCount = allFeatures.length;
-        existingLayer.features = serializeManagedFeatures(allFeatures, SEARCH_AOI_LAYER_NAME);
-        existingLayer.metadata = {
-            ...(existingLayer.metadata || {}),
-            ...(metadata || {}),
-            category: 'search-aoi',
-            labelField: '名称',
-        };
-
-        emitUserLayersChange?.();
-        emitGraphicsOverview?.();
-        return existingLayer.id;
-    }
-
-    function convertGcjRingsToMapRings(gcjRings: any = []) {
-        return (gcjRings || [])
-            .map((ring: any) => {
-                const mapRing = (ring || [])
-                    .map((point: any) => {
-                        const gcjLng = Number(point?.[0]);
-                        const gcjLat = Number(point?.[1]);
-                        if (!Number.isFinite(gcjLng) || !Number.isFinite(gcjLat)) return null;
-
-                        const [wgsLng, wgsLat] = gcj02ToWgs84(gcjLng, gcjLat);
-                        if (!Number.isFinite(wgsLng) || !Number.isFinite(wgsLat)) return null;
-
-                        return fromLonLat([wgsLng, wgsLat]);
-                    })
-                    .filter((coord: any) => Array.isArray(coord) && coord.length === 2);
-
-                return closeLinearRing(mapRing);
-            })
-            .filter((ring: any) => Array.isArray(ring) && ring.length >= 4);
-    }
-
     function convertWgsRingsToMapRings(wgsRings: any = []) {
         return (wgsRings || [])
             .map((ring: any) => {
@@ -241,114 +82,7 @@ export function createMapSearchAndCoordinateInputFeature({
             .filter((ring: any) => Array.isArray(ring) && ring.length >= 4);
     }
 
-    function buildAoiMetadata(detail: any, payload: any = {}) {
-        const centerText =
-            detail?.raw?.data?.spec?.mining_shape?.center ||
-            detail?.raw?.spec?.mining_shape?.center ||
-            '';
-
-        let gcjCenter = parseCenterText(centerText);
-        if (!gcjCenter) {
-            const xVal = Number.parseFloat(detail?.base?.x);
-            const yVal = Number.parseFloat(detail?.base?.y);
-            if (Number.isFinite(xVal) && Number.isFinite(yVal)) {
-                gcjCenter = [xVal, yVal];
-            }
-        }
-
-        if (gcjCenter) {
-            const [metaLng, metaLat] = gcj02ToWgs84(gcjCenter[0], gcjCenter[1]);
-            if (Number.isFinite(metaLng) && Number.isFinite(metaLat)) {
-                return {
-                    longitude: Number(metaLng.toFixed(6)),
-                    latitude: Number(metaLat.toFixed(6)),
-                    crs: 'wgs84',
-                };
-            }
-        }
-
-        const fallbackLng = Number(payload?.lng);
-        const fallbackLat = Number(payload?.lat);
-        return {
-            longitude: Number.isFinite(fallbackLng) ? fallbackLng : undefined,
-            latitude: Number.isFinite(fallbackLat) ? fallbackLat : undefined,
-            crs: 'wgs84',
-        };
-    }
-
-    function drawAoiFeatureFromDetail(detail: any, payload: any = {}, pointLayerName: string = '') {
-        if (!detail?.shape) {
-            throw new Error('AOI 详情中未包含 shape 节点');
-        }
-
-        const mapRings = convertGcjRingsToMapRings(detail?.rings || []);
-        if (!mapRings.length) {
-            throw new Error('AOI 坐标转换失败，请检查 shape 数据');
-        }
-
-        const baseProperties = pickAoiProperties(detail?.base || {});
-        const nameFromBase = String(baseProperties?.name || '').trim();
-        const preferredName = String(payload?.layerName || '').trim();
-        const defaultAoiName = nameFromBase
-            ? `${nameFromBase}_AOI`
-            : pointLayerName
-              ? `${pointLayerName}_AOI`
-              : '手动导入_AOI';
-        const aoiName = preferredName || defaultAoiName;
-        const poiid = String(payload?.poiid || detail?.poiid || baseProperties?.poiid || '').trim();
-
-        const aoiFeature = new Feature({
-            geometry: new Polygon(mapRings),
-            type: 'search_aoi',
-            名称: aoiName,
-            ...(poiid ? { POI_ID: poiid } : {}),
-            来源服务: String(detail?.source || 'amap-detail'),
-            ...(payload?.raw?.address ? { 地址: String(payload.raw.address) } : {}),
-            ...baseProperties,
-        });
-
-        appendToManagedSearchAoiLayer(aoiFeature, buildAoiMetadata(detail, payload));
-
-        return {
-            name: aoiName,
-            poiid,
-            feature: aoiFeature,
-        };
-    }
-
-    async function _fetchAndDrawSearchAoi(payload: any, pointLayerName: string) {
-        const selectedService = String(payload?.service || payload?.raw?._service || '')
-            .trim()
-            .toLowerCase();
-        const poiid = String(payload?.poiid || payload?.raw?.id || '').trim();
-        if (!poiid) {
-            if (selectedService === 'amap') {
-                message.warning?.('该高德结果缺少 POI ID，已跳过 AOI 请求');
-            }
-            return;
-        }
-
-        // 不预置 null：try 内必然赋值后才被读取，catch 分支要么 return 要么 rethrow
-        let detail;
-        try {
-            detail = await fetchAmapPoiDetailAoi({
-                poiid,
-                extensions: 'all',
-            });
-        } catch (error: any) {
-            if (error?.code === 'AMAP_VERIFY_REQUIRED') {
-                handleAmapVerifyRequired(error, poiid);
-                return;
-            }
-            throw error;
-        }
-
-        // 没有 AOI shape 则直接返回，不影响主点位流程。
-        if (!detail?.shape) return;
-        drawAoiFeatureFromDetail(detail, { ...payload, poiid }, pointLayerName);
-    }
-
-    function drawAmapAoiByDetailJsonInput(payload: any = {}) {
+    async function drawAmapAoiByDetailJsonInput(payload: any = {}) {
         try {
             const jsonText = String(payload?.jsonText || '').trim();
             if (!jsonText) {
@@ -387,7 +121,7 @@ export function createMapSearchAndCoordinateInputFeature({
             });
 
             // 调用已有的图层创建函数（随机选用 9 套图形模板 + 4 套标注模板）
-            createManagedVectorLayer?.({
+            const createdId = await createManagedVectorLayer?.({
                 name: layerName,
                 features: [aoiFeature],
                 styleConfig: {
@@ -398,6 +132,10 @@ export function createMapSearchAndCoordinateInputFeature({
                 },
                 fitView: true,
             });
+            if (!createdId) {
+                message.warning?.(`AOI 图层创建失败：${layerName}`);
+                return;
+            }
 
             message.success?.('解析成功！属性已同步至属性表');
         } catch (error: any) {
@@ -532,7 +270,7 @@ export function createMapSearchAndCoordinateInputFeature({
      * @param {number} [payload.zoom] 动画缩放级别
      * @param {Object} [payload.properties] 额外属性（会并入 Feature 属性）
      */
-    function drawPointByCoordinatesInput(payload: any) {
+    async function drawPointByCoordinatesInput(payload: any) {
         if (!mapInstanceRef.value || !payload) return;
 
         const rawLng = Number(payload.lng);
@@ -611,22 +349,31 @@ export function createMapSearchAndCoordinateInputFeature({
             }),
         };
 
-        createManagedVectorLayer?.({
-            name: layerName,
-            type: 'Point',
-            sourceType: 'draw',
-            features: [pointFeature],
-            styleConfig: pointStyleConfig,
-            autoLabel: shouldAutoLabel,
-            labelVisible: shouldLabelVisible,
-            metadata: {
-                longitude: Number(rawLng.toFixed(6)),
-                latitude: Number(rawLat.toFixed(6)),
-                crs: crsType,
-                labelField,
-            },
-            fitView: false,
-        });
+        try {
+            const createdId = await createManagedVectorLayer?.({
+                name: layerName,
+                type: 'Point',
+                sourceType: 'draw',
+                features: [pointFeature],
+                styleConfig: pointStyleConfig,
+                autoLabel: shouldAutoLabel,
+                labelVisible: shouldLabelVisible,
+                metadata: {
+                    longitude: Number(rawLng.toFixed(6)),
+                    latitude: Number(rawLat.toFixed(6)),
+                    crs: crsType,
+                    labelField,
+                },
+                fitView: false,
+            });
+            if (!createdId) {
+                message.warning?.(`点位图层创建失败：${layerName}`);
+                return;
+            }
+        } catch (error: any) {
+            message.error?.(error?.message || `点位图层创建失败：${layerName}`);
+            return;
+        }
 
         const targetZoom = Number(payload.zoom);
         mapInstanceRef.value?.getView()?.animate?.({
@@ -643,6 +390,5 @@ export function createMapSearchAndCoordinateInputFeature({
         createSearchResultLayer,
         drawPointByCoordinatesInput,
         drawAmapAoiByDetailJsonInput,
-        fetchAndDrawSearchAoi: _fetchAndDrawSearchAoi,
     };
 }

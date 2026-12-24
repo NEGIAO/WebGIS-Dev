@@ -254,6 +254,7 @@ async function tryApplyTerrainConform({
     samples,
     baseH,
     terrainRelief,
+    isCurrent,
 }: {
     tileset: any;
     viewer: any;
@@ -261,6 +262,7 @@ async function tryApplyTerrainConform({
     samples: TilesetBaseSample[];
     baseH: number;
     terrainRelief: number;
+    isCurrent?: () => boolean;
 }) {
     const heights = (samples || []).map((s) => Number(s.baseH)).filter((v) => Number.isFinite(v));
     if (!isConformEligible(heights, terrainRelief)) return null;
@@ -274,7 +276,7 @@ async function tryApplyTerrainConform({
         radius,
         baseH,
     });
-    if (!grid) return null;
+    if (!grid || (isCurrent && !isCurrent())) return null;
     const conformState = applyTilesetTerrainConform({ tileset, viewer, Cesium, grid });
     if (!conformState) return null;
     // customShader 由材质模块独占，位移通过合成进入当前材质模式
@@ -318,6 +320,15 @@ export async function fitTilesetToTerrain({
     const generation = beginTerrainFit(tileset);
     getOriginalTilesetMatrix(tileset, Cesium);
     const carto = Cesium.Cartographic.fromCartesian(tileset.boundingSphere.center);
+    if (!carto) {
+        return {
+            terrainElevation: null,
+            tilesetGeo: null,
+            currentBaseHeight: 0,
+            baseSamples: [],
+            fitResidual: null,
+        };
+    }
     const lng = Cesium.Math.toDegrees(carto.longitude);
     const lat = Cesium.Math.toDegrees(carto.latitude);
 
@@ -384,6 +395,7 @@ export async function fitTilesetToTerrain({
                 const conform = await tryApplyTerrainConform({
                     tileset, viewer, Cesium, samples, baseH: bottomH,
                     terrainRelief: Number(est.residual.span) || 0,
+                    isCurrent: () => isCurrentTerrainFit(tileset, viewer, terrainProvider, generation),
                 });
                 if (conform && isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) {
                     fitResidual.applied = true;
@@ -511,6 +523,7 @@ export async function refitTilesetToTerrain({
             const conform = await tryApplyTerrainConform({
                 tileset, viewer, Cesium, samples, baseH: Number(geo.bottomH) || 0,
                 terrainRelief: Number(est.residual.span) || 0,
+                isCurrent: () => isCurrentTerrainFit(tileset, viewer, terrainProvider, generation),
             });
             if (!isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) return false;
             if (conform) {
@@ -585,6 +598,7 @@ export async function sampleTerrainElevationRange(tileset: any, viewer: any, Ces
         const center = tileset.boundingSphere.center;
         const radius = tileset.boundingSphere.radius;
         const carto = Cesium.Cartographic.fromCartesian(center);
+        if (!carto) return null;
         const cLng = Cesium.Math.toDegrees(carto.longitude);
         const cLat = Cesium.Math.toDegrees(carto.latitude);
         const cH = carto.height;
@@ -612,7 +626,8 @@ export async function sampleTerrainElevationRange(tileset: any, viewer: any, Ces
                 const east = (u - 0.5) * spanX;
                 const local = new Cesium.Cartesian3(east, north, 0);
                 const world = Cesium.Matrix4.multiplyByPoint(enuMatrix, local, new Cesium.Cartesian3());
-                positions.push(Cesium.Cartographic.fromCartesian(world));
+                const worldCarto = Cesium.Cartographic.fromCartesian(world);
+                if (worldCarto) positions.push(worldCarto);
             }
         }
 

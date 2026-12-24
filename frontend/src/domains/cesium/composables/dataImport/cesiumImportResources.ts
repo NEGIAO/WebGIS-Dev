@@ -1,6 +1,7 @@
 /** Import-local SDK ownership. Wrappers never patch the global Cesium runtime. */
 import type { ImportContext } from '@common/data-import/pipeline/types';
 import { detachEntityFromScene, revokeBlobUrl } from './loaders/utils';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 interface ImportResources { context: ImportContext; ownBlob: (url: string) => void }
 const resources = new WeakMap<() => any, ImportResources>();
@@ -30,7 +31,7 @@ export function createCesiumImportResources(context: ImportContext, viewer: any,
     const sdkCache = new WeakMap<object, any>();
     const cleanupHandle = (handle: any) => {
         if (!handle || handle.isDestroyed?.()) return;
-        const removed = detachEntityFromScene({ viewer, Cesium, entity: handle });
+        const removed = isViewerAlive(viewer) ? detachEntityFromScene({ viewer, Cesium, entity: handle }) : false;
         if (!removed && typeof handle.destroy === 'function' && !handle.isDestroyed?.()) handle.destroy();
     };
     /** Own late SDK results before checking generation, so cancellation cannot leak them. */

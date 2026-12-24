@@ -430,7 +430,7 @@
     width: 30px;
     height: 30px;
     border-radius: 50%;
-    background: #ffffff;
+    background: var(--bg-primary);
     border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
     color: var(--brand-accent-dark);
     font-family: 'JetBrains Mono', 'Roboto Mono', monospace;
@@ -460,7 +460,7 @@
     border-radius: 50%;
     background: var(--brand-gradient);
     border: none;
-    color: #ffffff;
+    color: var(--text-on-brand);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -645,7 +645,7 @@
 
 /* 渲染被节流（throttled）：告警态用红，与上面两色都不同 */
 :global(.cesium-performanceDisplay-throttled) {
-    color: #dc2626 !important;
+    color: var(--danger-dark) !important;
     font-weight: 800 !important;
 }
 

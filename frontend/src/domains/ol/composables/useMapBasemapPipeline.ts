@@ -164,6 +164,8 @@ export function createMapBasemapPipeline(options: MapBasemapPipelineOptions) {
         createBasemapLayerFromSource,
         LAYER_CONFIGS: layerConfigs,
         TIANDITU_TK: tiandituTkRef,
+        OVITAL_TDTKEY: ovitalTdtkeyRef,
+        HENU_ARCGIS_TOKEN: henuArcgisTokenRef,
         customMapUrl: customMapUrlRef,
         layerInstances,
         switchLayerById: (id: string, opts?: any) => mapState.switchLayerById?.(id, opts),

@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.46）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.47）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -200,9 +200,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.47** | 2026-12-24 | 暂存区整批整合为唯一版本：完成全栈深度体检（安全/认证/限流/配额/SQLite 索引与写穿缓存、GLB/CRS/GeoTIFF 安全上限、Hexbin 密铺与 RFC 7946 环序、Agent 流式解析与连接池、OL `wmts`/`xyz` 原点与 `styleGroup` 全链路、Cesium 跨域解耦/Wind2D/高程网格/Worker 池/`suspendEvents` 批处理、清理 11 个死文件及冗余依赖、`hardcoded_hex` 基线 503→435）；IP/GPS 自动定位改为非阻塞 3 秒确认移动并自动注册进 TOC「定位图层」；单波段栅格新增 14 色带 SSOT 与 TOC 即时切换（锁眼历史影像默认黑白、修复单条件 `any`/`all` 白屏）；Shapefile DBF 中文乱码（LDID/`CP936`/GBK 回退）修复；TOC「分类与规则」重设计（纯函数色带与唯一值/分位数/等间距/Jenks 分级）及规则列表错位修复；新增高德旧版电子底图 `style=7`（GCJ 直连 / WGS 代理）并收录常用推荐；同步放开本地 Git/仓外 worktree 规范（仅禁 `git push`）；本批 Code Review 全量修复 `admin.py` 删除 `sessions` `KeyError`、`statistics.py` 分页 COUNT 失配与 `SupabaseClient` 泄漏、`ip_geo` singleflight 取消挂死、`agent.ts` SSE 中止/超时与 402 契约对齐、`useUserLocation` 纠偏与实例作用域、`webglRasterRenderer` 常量波段/alpha 归零、`nonGeorefTiffLayer` 卸载泄漏与 `dataSourceLifecycle` 重复释放等 P0/P1/P2 问题。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.46** | 2026-12-24 | 暂存区整批整合为唯一版本：邮箱注册/OAuth 头像自动解析与统一优先级收口（纯数字 QQ 直链 > OAuth Provider > Gravatar 带缓存短超时探测 > 随机 12 套预设，支持显式同步接口、启动迁移回填与三级 `@error` 回退）；河南大学 `China_Blender` ArcGIS Token 迁移至 L2 动态密钥池（`henu_arcgis_token`，前后端容灾轮换与管理面板维护）；修复 2D OL 绘制大半径圆（>128m）因米制半径传入 `pointRadius` 触发的整图白屏与选中高亮崩溃；完成前后端深度体检修复（Google `email_verified` 严格布尔解析与 `iss` 校验、瓦片模板 SSRF 防绕过与字面量渲染、注册验证码绑定与消费、下载取消归属校验与 GDAL 异步/临时文件清理、SSE 票据与广播串行化、Agent 流式错误处理与断连计费、Cesium 底图切换器竞态与鼠标合帧、运行时 Token 缓存与首屏包瘦身 −62 kB、UI 硬编码色值基线 606→503）；清理 6 个无引用前端死文件并同步结构与架构文档，`axios` 升级至 `^1.22.0`；本批 Code Review 另修复 `GeorefStudio` 估算 `finally` 竞态、`nonGeorefTiffLayer` ObjectURL 泄漏、`sync_email_avatar` `not_found` 二级兜底字段缺失及 `local_tiles_preset` 注释漂移。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.45** | 2026-12-23 | 暂存区整批整合为唯一版本：底图下载非 200 状态码精确识别、不可重试错误快速熔断、日志脱敏与全额退还配额；前后端全链路性能优化（空间重投影批量向量化、方形/六边形聚合加速、渔网直出 GeoJSON、CRS LRU 缓存、面状航线可见图缓存、属性拍平/裁剪/样式解析热路径优化，`basemapPresets.ts` 迁入 `definitions/`）；AI 对话全栈升级（共享长连接池、端点探测与模型列表缓存、单趟结构化 SSE、`ReadTimeout` 防整轮重试、`: connected` 首帧刷新、`ChatSessionDrawer` 多会话抽屉、双击 toast 确认与 Hero 居中胶囊恢复、Markdown 代码复制修复）；`UiDialog` / `UiConfirmHost` 视觉升级并新增落地页 MOTE 3D 星球沙盒入口；SQLite 存活探测改查 `sqlite_master`、`pyproject.toml` 拆分 `dev` 组并同步 `Dockerfile --no-dev`；本批 Code Review 另修复 `_collect_xy_recursive` 非数值坐标隔离、方形网格对称上界 1-ULP 修正、`use_default_ai` 模型不污染平台缓存与过期文档引用。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.44** | 2026-12-20 | 暂存区整批整合为唯一版本：在线僵尸用户检测升级为前后端双侧协同（新增非侵入式 `useUserActivity` 追踪点击/按键/滚轮/URL `replaceState` 变化，避免纯前端浏览被误判；前端空闲高优先级触发 `frontend_idle` 不被后台业务 API 误取消；验证弹窗增加右上角关闭钮与「我仍在操作」按钮，Turnstile 等待中仍可立即解除并屏蔽迟到响应；`/api/config/public` 下发 `presence` 阈值，`deploy/.env` 空闲阈值对齐默认 300s）；修复移动端 `.layer-switcher` 展开纯绿块与骨架屏失效（双帧 `rAF` + `LocationSearch` 预加载 + 1200ms 超时兜底、过渡态去 `backdrop-filter`、三段高度对齐令牌与单行白底兜底骨架、`#basemap-select-dropdown` 改 `v-if`）；本批 Code Review 另修复 `get_challenge_source` 跨用户归属校验、陈旧 `client_has_activity` 误取消挑战、前端空闲触发失败未重试、`success` 态多余 `user_dismiss` 请求并补充回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -270,6 +270,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.46 · 开发中 · 最后更新 2026-12-24</sub>
+<sub>V3.7.47 · 开发中 · 最后更新 2026-12-24</sub>
 
 </div>

@@ -1731,7 +1731,7 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    color: #24402c;
+    color: var(--toc-text-dark);
     font-size: 12px;
     font-weight: 600;
     white-space: nowrap;
@@ -1778,7 +1778,7 @@
     gap: 5px;
     min-width: 0;
     padding-left: 1px;
-    color: #64796c;
+    color: var(--toc-text-secondary);
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.02em;
@@ -1786,7 +1786,7 @@
 
 .custom-field-hint {
     overflow: hidden;
-    color: #9aab9f;
+    color: var(--toc-text-muted);
     font-size: 10px;
     font-weight: 400;
     white-space: nowrap;
@@ -1816,7 +1816,7 @@
 .custom-input-icon {
     flex: 0 0 auto;
     margin: 0 1px 0 6px;
-    color: #8aa094;
+    color: var(--toc-text-muted);
 }
 
 .custom-url-input {
@@ -1826,13 +1826,13 @@
     padding: 0 6px;
     border: none;
     background: transparent;
-    color: #22352a;
+    color: var(--toc-text-dark);
     font-size: 12px;
     outline: none;
 }
 
 .custom-url-input::placeholder {
-    color: #9fb0a4;
+    color: var(--toc-text-light);
 }
 
 .custom-url-btn {
@@ -1887,7 +1887,7 @@
     border-radius: 7px;
     cursor: pointer;
     list-style: none;
-    color: #55705f;
+    color: var(--toc-text-secondary);
     font-size: 11px;
     transition:
         color var(--toc-transition-fast),
@@ -1910,7 +1910,7 @@
 
 .ogc-advanced-icon {
     flex-shrink: 0;
-    color: #7c9186;
+    color: var(--toc-text-secondary);
 }
 
 .ogc-advanced-title {
@@ -1920,7 +1920,7 @@
 
 .ogc-advanced-hint {
     overflow: hidden;
-    color: #9fb0a4;
+    color: var(--toc-text-light);
     font-size: 10px;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -1929,7 +1929,7 @@
 .ogc-advanced-arrow {
     flex-shrink: 0;
     margin-left: auto;
-    color: #8aa094;
+    color: var(--toc-text-muted);
     transition: transform 0.18s ease;
 }
 
@@ -1964,7 +1964,7 @@
 .ogc-field-label {
     padding-left: 1px;
     overflow: hidden;
-    color: #7b9086;
+    color: var(--toc-text-secondary);
     font-size: 10px;
     font-weight: 600;
     white-space: nowrap;
@@ -1979,7 +1979,7 @@
     border: 1px solid rgba(var(--brand-primary-rgb), 0.20);
     border-radius: 6px;
     background: var(--bg-primary);
-    color: #22352a;
+    color: var(--toc-text-dark);
     font-size: 11px;
     outline: none;
     transition:
@@ -1988,7 +1988,7 @@
 }
 
 .ogc-control::placeholder {
-    color: #a9b8ae;
+    color: var(--toc-text-light);
 }
 
 .ogc-control:focus {
@@ -2031,7 +2031,7 @@
     gap: 5px;
     padding: 3px 7px;
     border-radius: 6px;
-    background: #eef8f0;
+    background: var(--bg-brand-light);
     color: var(--brand-accent-dark);
     font-size: 10px;
     font-weight: 500;
@@ -2062,14 +2062,14 @@
 
 .wms-layer-label {
     padding-left: 1px;
-    color: #64796c;
+    color: var(--toc-text-secondary);
     font-size: 10px;
     font-weight: 600;
 }
 
 .wms-layer-loading {
     font-weight: 400;
-    color: #9fb0a4;
+    color: var(--toc-text-light);
 }
 
 .wms-layer-select {
@@ -2284,7 +2284,7 @@
 }
 
 .layer-item:hover {
-    background: #f0f0f0;
+    background: var(--bg-secondary);
 }
 
 .layer-item.dragging {
@@ -2389,7 +2389,7 @@
     background: transparent;
     text-align: left;
     font-size: 12px;
-    color: #0f172a;
+    color: var(--text-primary);
     padding: 6px 8px;
     border-radius: 4px;
     cursor: pointer;
@@ -2417,7 +2417,7 @@
 
 .opacity-label {
     font-size: 12px;
-    color: #0f172a;
+    color: var(--text-primary);
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -2458,7 +2458,7 @@
 
 .opacity-value {
     font-size: 11px;
-    color: #0f172a;
+    color: var(--text-primary);
     min-width: 30px;
     text-align: right;
     font-weight: 600;
@@ -2477,7 +2477,7 @@
 }
 
 .submenu-arrow {
-    color: #4b5563;
+    color: var(--text-secondary);
     font-size: 10px;
 }
 

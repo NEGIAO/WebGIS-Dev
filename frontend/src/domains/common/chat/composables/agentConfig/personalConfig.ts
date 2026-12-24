@@ -38,6 +38,8 @@ export function createPersonalConfigMethods(
     config: any,
     { message }: PersonalConfigMethodDeps,
 ) {
+    let loadModelsSeq = 0;
+
     return {
         async loadUserConfig(showToast = false) {
             try {
@@ -73,6 +75,7 @@ export function createPersonalConfigMethods(
 
         /** 加载可用模型列表（区分个人 Key/代理模式；forceRefresh 跳过后端 180s 缓存） */
         async loadAvailableModels(forceRefresh = false) {
+            const seq = ++loadModelsSeq;
             config.isLoadingModels = true;
             config.modelLoadHint = '正在加载模型列表...';
 
@@ -84,6 +87,7 @@ export function createPersonalConfigMethods(
                         use_default_ai: true,
                         ...(forceRefresh ? { refresh: true } : {}),
                     });
+                    if (seq !== loadModelsSeq) return;
                     const data = response?.data || response || {};
                     models = Array.isArray(data?.models) ? data.models : [];
                     config.modelLoadHint = models.length
@@ -108,6 +112,7 @@ export function createPersonalConfigMethods(
                         override_api_key: dc.api_key,
                         ...(forceRefresh ? { refresh: true } : {}),
                     });
+                    if (seq !== loadModelsSeq) return;
                     const data = response?.data || response || {};
                     models = Array.isArray(data?.models) ? data.models : [];
                     config.modelLoadHint = models.length
@@ -130,6 +135,7 @@ export function createPersonalConfigMethods(
                     }
 
                     const response = await apiAgentListModels(overrideOptions);
+                    if (seq !== loadModelsSeq) return;
                     const data = response?.data || response || {};
                     models = Array.isArray(data?.models) ? data.models : [];
 
@@ -157,13 +163,13 @@ export function createPersonalConfigMethods(
                     const prefModel = readCachedPreferredAgentModel();
                     if (prefModel && models.some((m: any) => m.id === prefModel)) {
                         config.userConfigDraft.model = prefModel;
-                        config.isLoadingModels = false;
                         return;
                     }
 
                     const currentModel = String(
                         (await apiAgentGetChatConfig().catch(() => ({})))?.data?.model || '',
                     ).trim();
+                    if (seq !== loadModelsSeq) return;
 
                     if (currentModel) {
                         config.userConfigDraft.model = currentModel;
@@ -181,6 +187,7 @@ export function createPersonalConfigMethods(
                     }
                 }
             } catch (error: unknown) {
+                if (seq !== loadModelsSeq) return;
                 config.modelLoadHint = `加载模型列表失败: ${(error as { message?: string })?.message || String(error)}`;
                 config.configuredModels = [];
                 config.upstreamModels = [];
@@ -192,7 +199,9 @@ export function createPersonalConfigMethods(
                     ];
                 }
             } finally {
-                config.isLoadingModels = false;
+                if (seq === loadModelsSeq) {
+                    config.isLoadingModels = false;
+                }
             }
         },
 

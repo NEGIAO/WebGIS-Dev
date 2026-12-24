@@ -39,6 +39,8 @@ HEX_EXEMPT_FILES = {
     # KML 颜色交换：AABBGGRR/CSS 颜色解析的常量映射是数据，不是 UI 样式令牌。
     'domains/common/portrayal/kmlStyleExchange.ts',
     'domains/common/portrayal/symbolIcon.ts',
+    # 制图分类色带与「其它/无值」默认色是地图表达数据，不是 UI 样式令牌。
+    'domains/common/portrayal/classification.ts',
 }
 
 # 地图表达纹理是提供给Cesium的图像资源，并非Vue模板的UI图标。

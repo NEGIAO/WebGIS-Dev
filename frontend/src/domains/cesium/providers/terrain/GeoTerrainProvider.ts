@@ -226,7 +226,7 @@ export default function createGeoTerrainProvider(Cesium: any) {
                         value = (raw << 16) >> 16;
                     }
 
-                    if (value > 10000 || value < -2000) {
+                    if (!Number.isFinite(value) || value > 10000 || value < -2000) {
                         value = 0;
                     }
 

@@ -2,6 +2,7 @@ import { normalizeTdtLayerSelection } from '../tdtVectorLayers';
 import { topoTdtVectorLayers } from '../tdtVectorTopology';
 import { decodeTdtVectorTile } from './decode';
 import { TILE_HOSTS, lngLatToXyz, pkEncode, sleep } from './tileMath';
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
 
 /* ================= 抓取主流程 ================= */
 
@@ -14,12 +15,16 @@ export async function fetchTileBuffer(url: string, signal?: AbortSignal) {
             const buf = await resp.arrayBuffer();
             const ct = resp.headers.get('content-type') || '';
             if (ct.includes('json') || new Uint8Array(buf)[0] === 0x7b) {
+                let serviceError = '';
                 try {
                     const body = JSON.parse(new TextDecoder().decode(buf));
-                    if (String(body?.code) === '301010') throw new Error('tdt_permission');
-                    if (body?.code != null || body?.msg) throw new Error(String(body.msg || `tdt_code_${body.code}`));
-                } catch (e: unknown) {
-                    if (String((e as { message?: string })?.message || '').startsWith('tdt_')) throw e;
+                    if (String(body?.code) === '301010') serviceError = 'tdt_permission';
+                    else if (body?.code != null || body?.msg) serviceError = String(body.msg || `tdt_code_${body.code}`);
+                } catch {
+                    // 非 JSON 响应继续按二进制瓦片处理
+                }
+                if (serviceError) {
+                    throw new Error(serviceError.startsWith('tdt_') ? serviceError : `tdt_${serviceError}`);
                 }
             }
             if (!resp.ok) throw new Error(`tdt_http_${resp.status}`);
@@ -29,7 +34,21 @@ export async function fetchTileBuffer(url: string, signal?: AbortSignal) {
             if (signal?.aborted || err?.name === 'AbortError') throw e;
             if (String(err?.message || '').startsWith('tdt_')) throw e;
             lastErr = e;
-            await sleep(1500);
+            await new Promise<void>((resolve, reject) => {
+                if (signal?.aborted) {
+                    reject(new DOMException('Aborted', 'AbortError'));
+                    return;
+                }
+                const onAbort = () => {
+                    clearTimeout(timer);
+                    reject(new DOMException('Aborted', 'AbortError'));
+                };
+                const timer = setTimeout(() => {
+                    signal?.removeEventListener('abort', onAbort);
+                    resolve();
+                }, 1500);
+                signal?.addEventListener('abort', onAbort, { once: true });
+            });
         }
     }
     throw lastErr;
@@ -101,12 +120,5 @@ export async function fetchTdtVectorLayers({
 
 export function downloadVectorGeoJSON(featureCollection: any, filename = 'tianditu_vector.geojson') {
     const blob = new Blob([JSON.stringify(featureCollection, null, 1)], { type: 'application/geo+json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    triggerBrowserDownload(blob, filename);
 }

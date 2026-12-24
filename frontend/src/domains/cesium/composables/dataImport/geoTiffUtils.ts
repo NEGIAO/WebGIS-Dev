@@ -15,6 +15,7 @@ import { ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
 import backendAPI from '@/api/backend/client';
 import type { ImportContext } from '@common/data-import/pipeline';
 import { rasterPreviewSize, readRasterPreview } from './rasterPreview';
+import { sampleRasterRampRgb } from '@common/data-import/rasterColorRamp';
 
 // ── 懒加载缓存 ──────────────────────────────────────────
 let proj4Cache: any = null;
@@ -171,7 +172,7 @@ export function readAlphaBandIndex(image: any): number {
  * @param {import('geotiff').GeoTIFFImage} image
  * @returns {number|null}
  */
-function readPhotometricInterpretation(image: any): number | null {
+export function readPhotometricInterpretation(image: any): number | null {
     let raw: any;
     try {
         raw = image?.fileDirectory?.getValue?.('PhotometricInterpretation');
@@ -193,6 +194,7 @@ function readPhotometricInterpretation(image: any): number | null {
  * @param {ImageData} imageData
  * @param {{ min?: number, max?: number }} [range] - 可选的显式拉伸范围
  * @param {Object|null} [nodataSpec] - NoData 规格：命中的像元输出全透明，且不参与拉伸统计
+ * @param {string} [colorRamp] - 色带 id（见 rasterColorRamp），默认经典高程
  */
 export function renderSingleBandToImageData(
     raster: any,
@@ -201,6 +203,7 @@ export function renderSingleBandToImageData(
     imageData: any,
     range?: { min?: number; max?: number },
     nodataSpec: NodataSpec | null = null,
+    colorRamp: string = 'elevation',
 ) {
     let min = range?.min ?? Infinity;
     let max = range?.max ?? -Infinity;
@@ -234,7 +237,7 @@ export function renderSingleBandToImageData(
             continue;
         }
         const t = (v - min) / rangeVal;
-        rampLookup(t, color);
+        sampleRasterRampRgb(colorRamp, t, color);
         imageData.data[idx] = color.r;
         imageData.data[idx + 1] = color.g;
         imageData.data[idx + 2] = color.b;
@@ -390,6 +393,7 @@ export async function renderGeoTiffToCanvas(
     nodataSpec: NodataSpec | null = null,
     context?: ImportContext,
     fileSizeBytes?: number,
+    colorRamp: string = 'elevation',
 ) {
     const sourceWidth = image.getWidth(); const sourceHeight = image.getHeight();
     const { width, height } = rasterPreviewSize(sourceWidth, sourceHeight);
@@ -455,7 +459,7 @@ export async function renderGeoTiffToCanvas(
     } else {
         const rasters = await readRasters({ samples: [0] });
         singleBandRaster = rasters[0];
-        renderSingleBandToImageData(singleBandRaster, width, height, imageData, undefined, nodataSpec);
+        renderSingleBandToImageData(singleBandRaster, width, height, imageData, undefined, nodataSpec, colorRamp);
     }
 
     ctx.putImageData(imageData, 0, 0);

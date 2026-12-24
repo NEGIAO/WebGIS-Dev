@@ -81,13 +81,19 @@ export class Instance {
 		this.init();
 	}
 
+	private mounted = false;
+	private visibilityToken = 0;
+
 	private init() {
 		watch(
 			() => this.props.visible,
 			async (visible) => {
+				const token = ++this.visibilityToken;
 				if (visible) {
 					await this.initScene();
-					this.start();
+					if (token === this.visibilityToken && this.mounted && this.props.visible && this.isReady.value) {
+						this.start();
+					}
 				} else {
 					this.pause();
 				}
@@ -109,18 +115,26 @@ export class Instance {
 				this.props.lightningInterval,
 			],
 			() => {
+				if (!this.isReady.value) return;
 				this.syncParams();
 			},
 		);
 
-		onMounted(() => {
+		onMounted(async () => {
+			this.mounted = true;
 			window.addEventListener('resize', this.onResize);
 			if (this.props.visible) {
-				void this.initScene();
+				const token = ++this.visibilityToken;
+				await this.initScene();
+				if (token === this.visibilityToken && this.mounted && this.props.visible && this.isReady.value) {
+					this.start();
+				}
 			}
 		});
 
 		onUnmounted(() => {
+			this.mounted = false;
+			this.visibilityToken += 1;
 			window.removeEventListener('resize', this.onResize);
 			this.disposeShallowWater();
 		});
@@ -129,7 +143,7 @@ export class Instance {
 	public initScene = async () => {
 		if (!this.canvasContainerRef.value || this.isReady.value) return;
 		await this.initShallowWater(this.canvasContainerRef.value);
-		this.syncParams();
+		if (this.isReady.value) this.syncParams();
 	};
 
 	public syncParams = () => {

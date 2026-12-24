@@ -425,6 +425,7 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
         nodataValue: String(standardItem?.metadata?.nodataValue ?? '').trim() || null,
         rasterExtentVisible: standardItem?.metadata?.rasterExtentVisible === true,
         rasterBandCount: Number(standardItem?.metadata?.rasterBandCount) || 0,
+        rasterColorRamp: String(standardItem?.metadata?.rasterColorRamp ?? '').trim() || null,
         actions: {
             attribute: capabilities.attribute !== false && hasAttributeFeatures(layer),
             // 几何量算：面算面积、线算长度；结果写入要素属性，属性表/识别面板/导出共用
@@ -435,7 +436,7 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
             // 编辑要素：矢量图层统一开放（绘制/上传/搜索/区划），路线与栅格图层除外
             edit: capabilities.edit !== false && group !== 'route' && !isRasterLayer(layer),
             style: capabilities.style !== false && group !== 'route' && !isRasterLayer(layer),
-            label: isLabelGroupCapable(group) && canToggleLabel(layer),
+            label: capabilities.label !== false && isLabelGroupCapable(group) && canToggleLabel(layer),
             copyCoordinates:
                 capabilities.copyCoordinates !== false &&
                 supportsCoordinateOperations(layer) &&
@@ -457,6 +458,9 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
             zoom: capabilities.zoom !== false,
             // 栅格背景透明：仅栅格图层开放（矢量无 NoData 语义）
             nodata: isRasterLayer(layer),
+            // 栅格色带：仅单波段栅格开放
+            colorRamp:
+                isRasterLayer(layer) && Number(standardItem?.metadata?.rasterBandCount) === 1,
             // 影像/瓦片边框：支持计算并绘制数据外包矩形
             rasterExtent: isImageryOrTileLayer(layer),
             // 导入到 3D：矢量经 GeoJSON 序列化投递 Cesium；地理配准栅格投递原始 GeoTIFF
@@ -525,6 +529,7 @@ export function build2dDataGroup({
  * 与「三维数据」「在线服务」构成三大顶层分类。
  */
 export function buildLayerTree({
+    locationLayers = [],
     drawLayers,
     routeLayers,
     searchLayers,
@@ -532,6 +537,7 @@ export function buildLayerTree({
     districtLayers,
     expandedState,
 }: {
+    locationLayers?: LayerStoreLayer[];
     drawLayers: LayerStoreLayer[];
     routeLayers: LayerStoreLayer[];
     searchLayers: LayerStoreLayer[];
@@ -540,6 +546,19 @@ export function buildLayerTree({
     expandedState: Record<string, boolean>;
 }): any[] {
     const tree: any[] = [];
+
+    if (locationLayers.length) {
+        const locationChildren = locationLayers.map((layer) => toLayerNode(layer, 1, 'location'));
+        tree.push(
+            folderNode({
+                id: 'folder-location',
+                name: '定位图层',
+                level: 0,
+                children: locationChildren,
+                expandedState,
+            }),
+        );
+    }
 
     if (drawLayers.length) {
         const drawChildren = drawLayers.map((layer) => toLayerNode(layer, 1, 'draw'));

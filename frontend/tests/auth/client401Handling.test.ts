@@ -94,7 +94,9 @@ describe('backendAPI 401 handling', () => {
     });
 
     it('skips markSessionExpired when the 401 belongs to a stale token', async () => {
-        mocks.getBackendBearerToken.mockReturnValue('stale-token');
+        mocks.getBackendBearerToken
+            .mockReturnValueOnce('stale-token')
+            .mockReturnValue('fresh-token');
         mocks.getAuthToken.mockReturnValue('fresh-token');
         simulate401({ code: 'SESSION_EXPIRED', message: '会话过期，请重新登陆' });
 
@@ -110,6 +112,7 @@ describe('backendAPI 401 handling', () => {
         mocks.getGuestToken.mockReturnValue('guest-token-1');
         backendAPI.defaults.adapter = async (config: any) => {
             // 请求发出后、响应到达前用户已登录（localStorage 中的 guestToken 尚未清除）
+            mocks.getBackendBearerToken.mockReturnValue('fresh-user-token');
             mocks.getAuthToken.mockReturnValue('fresh-user-token');
             const error: any = new Error('Request failed with status code 401');
             error.isAxiosError = true;

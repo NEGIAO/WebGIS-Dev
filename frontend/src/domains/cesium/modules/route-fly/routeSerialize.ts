@@ -10,9 +10,19 @@ import type Cesium from 'cesium';
 type CesiumNamespace = typeof Cesium;
 type Cartographic = import('cesium').Cartographic;
 
+function escapeXml(value: string): string {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+}
+
 /** 生成 KML 文本（LineString + tessellate，坐标含高程） */
 export function buildRouteKml(Cesium: CesiumNamespace, name: string, cartos: Cartographic[]): string {
-            const coords = cartos
+    const safeName = escapeXml(name);
+    const coords = cartos
         .map(
             (c) =>
                 `${Cesium.Math.toDegrees(c.longitude).toFixed(8)},${Cesium.Math.toDegrees(
@@ -22,8 +32,8 @@ export function buildRouteKml(Cesium: CesiumNamespace, name: string, cartos: Car
         .join(' ');
     return (
         `<?xml version="1.0" encoding="UTF-8"?>\n` +
-        `<kml xmlns="http://www.opengis.net/kml/2.0"><Document><name>${name}</name>` +
-        `<Placemark><name>${name}</name>` +
+        `<kml xmlns="http://www.opengis.net/kml/2.0"><Document><name>${safeName}</name>` +
+        `<Placemark><name>${safeName}</name>` +
         '<LineString><tessellate>true</tessellate>' +
         `<coordinates>${coords}</coordinates></LineString></Placemark>` +
         '</Document></kml>'

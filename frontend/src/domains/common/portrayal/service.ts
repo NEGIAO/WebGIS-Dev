@@ -106,6 +106,15 @@ export class PresentationService {
     /** 返回已绑定地址副本，避免调用方改写内部注册目标。 */
     listTargets(): TargetRef[] { return [...this.bindings.values()].filter((entry) => entry.port.exists()).map((entry) => ({ ...entry.port.target })); }
 
+    /** 读取指定目标某个字段的原始取值数组，用于分类统计与自动规则生成。 */
+    getFieldValues(target: TargetRef, field: string): unknown[] {
+        if (!field) return [];
+        const binding = this.bindings.get(targetKey(target));
+        if (!binding || !binding.port.exists() || binding.port.isReady?.() === false) return [];
+        try { return binding.port.readFieldValues?.(field) ?? []; }
+        catch { return []; }
+    }
+
     /** 兼容TOC layerId寻址；多场景同名目标存在歧义时返回null。 */
     findTarget(layerId: string, engine?: TargetRef['engine']): TargetRef | null {
         const entries = this.listTargets().filter((target) => target.layerId === layerId && (!engine || target.engine === engine));
@@ -261,6 +270,8 @@ export const registerPresentationPort = (port: PresentationPort): (() => void) =
 export const unregisterPresentationPort = (target: TargetRef): void => presentationService.unregister(target);
 /** 读配置快照。 */
 export const getPresentation = (target: TargetRef): PresentationSnapshot | null => presentationService.get(target);
+/** 读取指定目标某个字段的原始取值数组（供分类与规则自动统计）。 */
+export const getPresentationFieldValues = (target: TargetRef, field: string): unknown[] => presentationService.getFieldValues(target, field);
 /** 同步旧入口的成功修改，不再次执行引擎写入。 */
 export const refreshPresentation = (target: TargetRef, document?: unknown): PresentationSnapshot | null => presentationService.refresh(target, document);
 /** 读取注册目标的实际渲染能力。 */

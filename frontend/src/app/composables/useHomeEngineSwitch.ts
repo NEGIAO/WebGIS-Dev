@@ -3,7 +3,7 @@
  * 说    明：统一承载 OL↔Cesium 视角换算与 Precision 校正环、isEngineSwitching 同步冻结窗口、
  *           CesiumContainer 懒加载与 useTimerRegistry 看门狗、Agent 命令总线及跨视图状态同步。
  */
-import { computed, markRaw, nextTick, provide, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, markRaw, nextTick, onUnmounted, provide, ref, shallowRef, watch, type Ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { showLoading, hideLoading } from '@common/ui/loading';
 import { useLocale } from '@common/app/useLocale';
@@ -146,6 +146,9 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     // 同时注册到模块级注册表：provide/inject 在部分挂载方式下会静默失效，
     // 注册表是 ESM 单例，不受组件树影响，作为可靠兜底。
     registerExtentSourceReader(readExtentSources);
+    onUnmounted(() => {
+        registerExtentSourceReader(null);
+    });
 
     function waitForOlMapIdle(
         map: any,

@@ -211,6 +211,29 @@
                             @change="handleMaterialChange"
                         />
                     </div>
+                    <!-- 单波段栅格色带：点击即切换，黑白 / 经典高程 / Viridis 等 -->
+                    <div
+                        v-else-if="item.key === 'set-color-ramp'"
+                        class="menu-ramp-item"
+                    >
+                        <span class="menu-item-label">{{ item.label }}</span>
+                        <div class="ramp-list" role="radiogroup" :aria-label="item.label">
+                            <button
+                                v-for="ramp in item.colorRamps || []"
+                                :key="ramp.value"
+                                type="button"
+                                role="radio"
+                                class="ramp-option"
+                                :class="{ active: ramp.value === item.colorRamp }"
+                                :aria-checked="ramp.value === item.colorRamp"
+                                :title="ramp.label"
+                                @click.stop="pickColorRamp(ramp.value)"
+                            >
+                                <span class="ramp-bar" :style="{ background: ramp.gradient }"></span>
+                                <span class="ramp-name">{{ ramp.label }}</span>
+                            </button>
+                        </div>
+                    </div>
                     <!-- 栅格背景透明：菜单内嵌数值输入，改完即重算渲染，不另开对话框 -->
                     <div
                         v-else-if="item.key === 'set-nodata'"
@@ -831,6 +854,61 @@
     padding: 0 6px;
 }
 
+/* ===== 单波段栅格色带选择 ===== */
+.menu-ramp-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: var(--toc-spacing-sm) 11px;
+    font-size: var(--toc-font-sm);
+    color: var(--toc-text-primary);
+}
+
+.ramp-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.ramp-option {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px 5px;
+    border: 1px solid var(--toc-border, rgba(128, 128, 128, 0.3));
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+
+.ramp-option:hover {
+    background: var(--toc-hover-bg, rgba(128, 128, 128, 0.12));
+}
+
+.ramp-option.active {
+    border-color: var(--toc-accent);
+    box-shadow: 0 0 0 1px var(--toc-accent);
+}
+
+.ramp-bar {
+    display: block;
+    height: 10px;
+    border-radius: 3px;
+}
+
+.ramp-name {
+    font-size: 10px;
+    line-height: 1.2;
+    color: var(--toc-text-light);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* ===== 栅格 NoData（背景透明）内嵌编辑器 ===== */
 .menu-nodata-item {
     display: flex;
@@ -993,6 +1071,11 @@
     .nodata-chip {
         height: 40px;
         padding: 0 14px;
+    }
+
+    .ramp-option {
+        min-height: 40px;
+        justify-content: center;
     }
 
     .toc-context-menu {

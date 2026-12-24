@@ -6,7 +6,7 @@
  *          确认框改为调用全局 confirm()（V3.7.26），本层不再持有弹窗状态与 Esc 监听，
  *          生命周期钩子随之移除，回归「纯能力层」定位。
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { confirm } from '@common/ui/confirm';
 import { useCellEditing } from '@common/composables/useCellEditing';
 import { useRequestToken } from '@common/composables/useRequestToken';
@@ -513,9 +513,17 @@ export function useAdminTable(deps: AdminTableDeps) {
 	watch(dbSearch, () => {
 		if (searchTimer) clearTimeout(searchTimer);
 		searchTimer = setTimeout(async () => {
+			searchTimer = null;
 			tablePage.value = 1;
 			await loadRows();
 		}, 300);
+	});
+
+	onScopeDispose(() => {
+		if (searchTimer) {
+			clearTimeout(searchTimer);
+			searchTimer = null;
+		}
 	});
 
 	//#endregion

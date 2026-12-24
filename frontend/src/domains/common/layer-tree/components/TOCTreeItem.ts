@@ -9,8 +9,8 @@ import {
 	defineComponent,
 	nextTick,
 	onBeforeUnmount,
-	onMounted,
 	ref,
+	watch,
 	type ExtractPropTypes,
 	type PropType,
 	type SetupContext,
@@ -39,6 +39,7 @@ import {
 	MoreHorizontal,
 	Mountain,
 	Paintbrush,
+	Palette,
 	Pencil,
 	PencilLine,
 	Scan,
@@ -85,6 +86,7 @@ const MENU_ICONS: Record<string, any> = {
 	copy: Copy,
 	opacity: Droplet,
 	'set-nodata': Eraser,
+	'set-color-ramp': Palette,
 	'toggle-raster-extent': Scan,
 	properties: Info,
 	zoom: ZoomIn,
@@ -257,6 +259,8 @@ export class Instance {
 			currentOpacity: this.props.node?.opacity ?? 1,
 			// 栅格专属：背景透明（NoData）
 			canSetNoData: !!actions.nodata,
+			canSetColorRamp: !!actions.colorRamp,
+			rasterColorRamp: String(this.props.node?.rasterColorRamp ?? '').trim() || null,
 			nodataValue: String(this.props.node?.nodataValue ?? '').trim() || null,
 			rasterBandCount: Number(this.props.node?.rasterBandCount) || 0,
 			// 影像/瓦片边框
@@ -303,9 +307,13 @@ export class Instance {
 	//#region 生命周期
 
 	private init() {
-		// 注册全局点击监听器：点击菜单外部时自动关闭
-		onMounted(() => {
-			document.addEventListener('pointerdown', this.handleGlobalPointerDown, true);
+		// 仅在菜单打开期间挂载全局捕获指针监听，避免 N 个树节点常驻 N 个全局监听器
+		watch(this.menuVisible, (open) => {
+			if (open) {
+				document.addEventListener('pointerdown', this.handleGlobalPointerDown, true);
+			} else {
+				document.removeEventListener('pointerdown', this.handleGlobalPointerDown, true);
+			}
 		});
 		onBeforeUnmount(() => {
 			document.removeEventListener('pointerdown', this.handleGlobalPointerDown, true);
@@ -419,6 +427,11 @@ export class Instance {
 			nodataValue: String(value),
 		});
 		this.closeContextMenu();
+	};
+
+	/** 单波段栅格色带：点击即切换，菜单保持打开以便对比多个色带 */
+	public pickColorRamp = (rampId: string) => {
+		this.emitAction('set-layer-color-ramp', { layerId: this.props.node.id, colorRamp: rampId });
 	};
 
 	/** 清除 NoData */

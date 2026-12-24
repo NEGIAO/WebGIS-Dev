@@ -16,6 +16,7 @@ import { renderOrderedIds, useRemoteServices } from '@common/basemap/remoteServi
 import { useCompassStore } from '@common/compass/stores/useCompassStore';
 import { getPreset } from '@common/portrayal';
 import { presentationColor } from '../../services/portrayal/cesiumMaterialPool';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 export interface ArcgisIdentifyCtx {
     /** 宿主 Viewer 获取器 */
@@ -35,6 +36,7 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
     let cesiumIdentifyHandler: any = null;
     let cesiumIdentifyInfo: any = null;
     let cesiumIdentifyEntity: any = null;
+    let identifySeq = 0;
 
     /** 外部注入/清除候选信息（自定义底图流程提交时调用） */
     function setIdentifyInfo(info: any) {
@@ -67,6 +69,7 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
         const Cesium = getCesium?.();
         if (!cartesian || !Cesium) return false;
         const carto = Cesium.Cartographic.fromCartesian(cartesian);
+        if (!carto) return false;
         const center = Cesium.Cartographic.fromDegrees(
             Number(compass.position.lng),
             Number(compass.position.lat),
@@ -115,6 +118,7 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
 
         cesiumIdentifyHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
         cesiumIdentifyHandler.setInputAction(async ({ position }: { position: any }) => {
+            if (!isViewerAlive(viewer)) return;
             const candidates = collectCandidates();
             if (!candidates.length) return;
             const cartesian = viewer.camera.pickEllipsoid(position, viewer.scene.globe.ellipsoid);
@@ -123,6 +127,7 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
             if (shouldSkipForCompass(position, cartesian)) return;
 
             const carto = Cesium.Cartographic.fromCartesian(cartesian);
+            if (!carto) return;
             const lon = Cesium.Math.toDegrees(carto.longitude);
             const lat = Cesium.Math.toDegrees(carto.latitude);
 
@@ -133,6 +138,7 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
                 Cesium.Math.toDegrees(rect.north),
             ];
             const canvas = viewer.scene.canvas;
+            const seq = ++identifySeq;
 
             // 并发查询全部候选，统一归一化为 { hits:[{layerName,attributes}] }
             // （封装见 wmsService.queryCandidateAtPoint；失败抛错由 allSettled 收集）
@@ -145,6 +151,7 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
                     }),
                 ),
             );
+            if (seq !== identifySeq || !isViewerAlive(viewer)) return;
 
             // 全部候选都失败才报错（个别层 500/404 不打断其余层的展示）
             const failures = settled.filter((entry) => entry.status === 'rejected');
@@ -193,6 +200,7 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
     }
 
     function disposeCesiumArcgisIdentify() {
+        identifySeq += 1;
         cesiumIdentifyInfo = null;
         if (cesiumIdentifyHandler) {
             try {
@@ -202,8 +210,15 @@ export function createArcgisIdentify({ getViewer, getCesium, message }: ArcgisId
             }
             cesiumIdentifyHandler = null;
         }
-        if (cesiumIdentifyEntity && getViewer?.()) {
-            getViewer().entities.remove(cesiumIdentifyEntity);
+        const viewer = getViewer?.();
+        if (cesiumIdentifyEntity) {
+            if (isViewerAlive(viewer)) {
+                try {
+                    viewer.entities.remove(cesiumIdentifyEntity);
+                } catch {
+                    /* ignore */
+                }
+            }
             cesiumIdentifyEntity = null;
         }
     }

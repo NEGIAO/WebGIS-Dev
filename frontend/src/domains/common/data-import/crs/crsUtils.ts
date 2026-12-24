@@ -160,6 +160,14 @@ export function detectSridHeader(text = ''): string {
 function sampleCoordinatesFromGeometry(geometry: any, out: number[][], limit = 80) {
     if (!geometry || !Array.isArray(out) || out.length >= limit) return;
 
+    if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
+        for (const sub of geometry.geometries) {
+            sampleCoordinatesFromGeometry(sub, out, limit);
+            if (out.length >= limit) return;
+        }
+        return;
+    }
+
     const coords = geometry.coordinates;
     if (!Array.isArray(coords)) return;
 
@@ -276,16 +284,21 @@ export function detectGeoJSONProjectionDetailed(geojson: any) {
     const normalized = normalizeProjectionCode(crsName);
     if (normalized) return { code: normalized, confidence: 'declared', hint: '' };
 
-    const features = Array.isArray(geojson?.features)
-        ? geojson.features
-        : Array.isArray(geojson)
-          ? geojson
-          : [];
-
     const samples: any[] = [];
-    for (const feature of features) {
-        sampleCoordinatesFromGeometry(feature?.geometry, samples, 120);
-        if (samples.length >= 120) break;
+    if (Array.isArray(geojson?.features)) {
+        for (const feature of geojson.features) {
+            sampleCoordinatesFromGeometry(feature?.geometry, samples, 120);
+            if (samples.length >= 120) break;
+        }
+    } else if (Array.isArray(geojson)) {
+        for (const feature of geojson) {
+            sampleCoordinatesFromGeometry(feature?.geometry || feature, samples, 120);
+            if (samples.length >= 120) break;
+        }
+    } else if (geojson?.type === 'Feature') {
+        sampleCoordinatesFromGeometry(geojson.geometry, samples, 120);
+    } else if (geojson?.coordinates || geojson?.geometries) {
+        sampleCoordinatesFromGeometry(geojson, samples, 120);
     }
 
     return inferProjectionFromCoordinatesDetailed(samples);

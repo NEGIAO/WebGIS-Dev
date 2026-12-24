@@ -303,7 +303,13 @@ async def build_geotiff_from_tiles(
             )
 
         if seed_bytes:
-            seed_data, seed_band_count, dtype = _decode_tile(seed_bytes)
+            try:
+                seed_data, seed_band_count, dtype = await asyncio.to_thread(_decode_tile, seed_bytes)
+            except Exception as dec_exc:
+                logger.warning("种子瓦片解码失败，回退默认格式：%s", dec_exc)
+                seed_data = None
+                seed_band_count = 3
+                dtype = "uint8"
         else:
             seed_data = None
             seed_band_count = 3
@@ -326,6 +332,7 @@ async def build_geotiff_from_tiles(
             "blockxsize": tile_size,
             "blockysize": tile_size,
             "interleave": "band",
+            "BIGTIFF": "IF_SAFER",
         }
 
         with rasterio.open(output_path, "w", **profile) as dst:
@@ -367,17 +374,20 @@ async def build_geotiff_from_tiles(
                         x, y, tile_bytes = await task
                         processed_tiles += 1
                         if tile_bytes:
-                            data, _, _ = _decode_tile(tile_bytes)
-                            _write_tile_array(dst, data, x, y, min_x, min_y, tile_size)
-                            downloaded_tiles += 1
+                            try:
+                                data, _, _ = await asyncio.to_thread(_decode_tile, tile_bytes)
+                                _write_tile_array(dst, data, x, y, min_x, min_y, tile_size)
+                                downloaded_tiles += 1
+                            except Exception as tile_exc:
+                                logger.debug("单瓦片解码/写入跳过 (%s,%s): %s", x, y, tile_exc)
+                                stats.network_errors += 1
                         await maybe_report("downloading")
-                except asyncio.CancelledError:
-                    # 取消时：先取消所有未完成的子任务，避免它们使用已关闭的 client
+                except BaseException:
+                    # 取消或异常时：取消所有未完成的子任务并等待退出，避免泄漏协程或触碰已关闭 client
                     for task in tasks:
                         task.cancel()
-                    # 等待所有子任务彻底结束（忽略取消异常）
                     await asyncio.gather(*tasks, return_exceptions=True)
-                    raise  # 继续向上传播 CancelledError
+                    raise
 
     # 可选重采样：仅分辨率模式且开启开关。合并已完成，此处只改写写出文件，
     # 不改变已请求的瓦片数与配额（配额按原始瓦片数结算）。
@@ -476,22 +486,19 @@ def _decode_tile(tile_bytes: bytes) -> Tuple[np.ndarray, int, str]:
                 except ValueError:
                     colormap = None
                 if colormap is not None:
-                    logger.info("Detected indexed color PNG, applying colormap")
-                    # colormap是字典: {index: (R, G, B)}
-                    # 构建查找表: 0-255每个索引对应的RGB值
-                    lut = np.zeros((256, 3), dtype=dtype)
+                    logger.debug("Detected indexed color PNG, applying colormap")
+                    max_idx = int(np.max(data)) + 1 if data.size else 256
+                    lut_size = min(max(256, max_idx), 65536)
+                    lut = np.zeros((lut_size, 3), dtype=dtype)
                     for idx, rgb in colormap.items():
-                        if 0 <= idx < 256:
-                            # RGB是元组(r, g, b)或(r, g, b, a)
+                        if 0 <= idx < lut_size:
                             lut[idx, :] = rgb[:3]
-                    
-                    # 应用颜色表: 将索引值映射到RGB
-                    # data shape: (1, H, W) -> 需要转为 (3, H, W)
-                    indexed_data = data[0]  # (H, W)
-                    rgb_data = lut[indexed_data]  # (H, W, 3)
-                    data = np.transpose(rgb_data, (2, 0, 1))  # (3, H, W)
+
+                    indexed_data = np.clip(data[0], 0, lut_size - 1)
+                    rgb_data = lut[indexed_data]
+                    data = np.transpose(rgb_data, (2, 0, 1))
                     band_count = 3
-                    logger.info("Colormap applied: %d bytes -> RGB", len(tile_bytes))
+                    logger.debug("Colormap applied: %d bytes -> RGB", len(tile_bytes))
             
             return data, band_count, dtype
 
@@ -523,21 +530,21 @@ def _write_tile_array(
     # 处理1波段数据(真正的灰度或已处理的索引颜色)
     # 注意: 索引颜色PNG应该在_decode_tile()中已转换为3波段
     if data.shape[0] == 1:
-        logger.info("Converting single grayscale band to RGB")
+        logger.debug("Converting single grayscale band to RGB")
         data = np.repeat(data, 3, axis=0)
 
     # 处理4波段RGBA → 3波段RGB (去掉Alpha通道)
     if data.shape[0] == 4:
-        logger.info("Converting RGBA to RGB by removing alpha channel")
+        logger.debug("Converting RGBA to RGB by removing alpha channel")
         data = data[:3, :, :]
     # 如果波段数超过目标，截断
     elif data.shape[0] > dst.count:
-        logger.info("Truncating tile from %d to %d bands", data.shape[0], dst.count)
+        logger.debug("Truncating tile from %d to %d bands", data.shape[0], dst.count)
         data = data[: dst.count]
 
     # 如果波段数不足目标波段数，用最后一个波段的值填充
     if data.shape[0] < dst.count:
-        logger.info(
+        logger.debug(
             "Padding tile from %d to %d bands", data.shape[0], dst.count
         )
         pad = np.full(
@@ -552,11 +559,33 @@ def _write_tile_array(
     if data.dtype != dst.dtypes[0]:
         data = data.astype(dst.dtypes[0], copy=False)
 
-    # 计算写入窗口
+    # 尺寸保护：若上游返回 512×512 Retina 瓦片与目标 256×256 不一致，先缩放避免覆盖邻瓦片
     tile_height = data.shape[1]
     tile_width = data.shape[2]
+    if tile_width != tile_size or tile_height != tile_size:
+        from PIL import Image
+
+        if data.dtype == np.uint8:
+            hwc = np.transpose(data, (1, 2, 0))
+            resized = Image.fromarray(hwc).resize((tile_size, tile_size), Image.Resampling.BILINEAR)
+            data = np.transpose(np.asarray(resized, dtype=data.dtype), (2, 0, 1))
+        else:
+            resized_bands = [
+                np.asarray(
+                    Image.fromarray(data[i]).resize((tile_size, tile_size), Image.Resampling.BILINEAR),
+                    dtype=data.dtype,
+                )
+                for i in range(data.shape[0])
+            ]
+            data = np.stack(resized_bands, axis=0)
+        tile_height = tile_size
+        tile_width = tile_size
+
+    # 计算写入窗口
     col_off = (tile_x - min_x) * tile_size
     row_off = (tile_y - min_y) * tile_size
+    if col_off < 0 or row_off < 0 or col_off + tile_width > dst.width or row_off + tile_height > dst.height:
+        return
     window = Window(col_off, row_off, tile_width, tile_height)
     dst.write(data, window=window)
 
@@ -605,46 +634,109 @@ async def _fetch_tile_bytes(
                 referer_headers = referer_headers_for(url)
                 if referer_headers:
                     headers.update(referer_headers)
-                response = await client.get(
-                    url,
-                    timeout=timeout,
-                    headers=headers,
-                )
-            if response.status_code == 200 and response.content:
-                return response.content
-            if response.status_code == 200:
-                if stats is not None:
-                    stats.empty_tiles += 1
-                return None
-            if response.status_code == 204:
-                if stats is not None:
-                    stats.empty_tiles += 1
-                return None
-            if response.status_code == 404:
-                if stats is not None:
-                    stats.record_status(404)
-                return None
-            last_status = response.status_code
-            last_msg = _extract_safe_upstream_message(response)
-            if response.status_code in NON_RETRYABLE_STATUS_CODES:
-                # 401/403/418 为鉴权/权限/WAF 策略拦截，重试无意义，直接放弃
-                logger.warning(
-                    "Tile download rejected (%s) attempt %s/%s: %s",
-                    response.status_code,
-                    attempt + 1,
-                    retries,
-                    safe_url,
-                )
-                if stats is not None:
-                    stats.record_status(response.status_code, last_msg)
-                return None
-            logger.warning(
-                "Tile download failed (%s) attempt %s/%s: %s",
-                response.status_code,
-                attempt + 1,
-                retries,
-                safe_url,
-            )
+                MAX_TILE_BYTES = 8 * 1024 * 1024
+                if hasattr(client, "stream"):
+                    async with client.stream(
+                        "GET",
+                        url,
+                        timeout=timeout,
+                        headers=headers,
+                    ) as response:
+                        if response.status_code == 200:
+                            buf = bytearray()
+                            too_large = False
+                            async for chunk in response.aiter_bytes():
+                                buf.extend(chunk)
+                                if len(buf) > MAX_TILE_BYTES:
+                                    too_large = True
+                                    break
+                            if too_large:
+                                if stats is not None:
+                                    stats.network_errors += 1
+                                return None
+                            if buf:
+                                return bytes(buf)
+                            if stats is not None:
+                                stats.empty_tiles += 1
+                            return None
+                        if response.status_code == 204:
+                            if stats is not None:
+                                stats.empty_tiles += 1
+                            return None
+                        if response.status_code == 404:
+                            if stats is not None:
+                                stats.record_status(404)
+                            return None
+                        err_body = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            rem = 4096 - len(err_body)
+                            if rem <= 0:
+                                break
+                            err_body.extend(chunk[:rem])
+                        last_status = response.status_code
+                        last_msg = _extract_safe_upstream_message(
+                            httpx.Response(response.status_code, content=bytes(err_body), headers=response.headers)
+                        )
+                        if response.status_code in NON_RETRYABLE_STATUS_CODES:
+                            # 401/403/418 为鉴权/权限/WAF 策略拦截，重试无意义，直接放弃
+                            logger.warning(
+                                "Tile download rejected (%s) attempt %s/%s: %s",
+                                response.status_code,
+                                attempt + 1,
+                                retries,
+                                safe_url,
+                            )
+                            if stats is not None:
+                                stats.record_status(response.status_code, last_msg)
+                            return None
+                        logger.warning(
+                            "Tile download failed (%s) attempt %s/%s: %s",
+                            response.status_code,
+                            attempt + 1,
+                            retries,
+                            safe_url,
+                        )
+                else:
+                    response = await client.get(url, timeout=timeout, headers=headers)
+                    if response.status_code == 200:
+                        content = response.content
+                        if len(content) > MAX_TILE_BYTES:
+                            if stats is not None:
+                                stats.network_errors += 1
+                            return None
+                        if content:
+                            return content
+                        if stats is not None:
+                            stats.empty_tiles += 1
+                        return None
+                    if response.status_code == 204:
+                        if stats is not None:
+                            stats.empty_tiles += 1
+                        return None
+                    if response.status_code == 404:
+                        if stats is not None:
+                            stats.record_status(404)
+                        return None
+                    last_status = response.status_code
+                    last_msg = _extract_safe_upstream_message(response)
+                    if response.status_code in NON_RETRYABLE_STATUS_CODES:
+                        logger.warning(
+                            "Tile download rejected (%s) attempt %s/%s: %s",
+                            response.status_code,
+                            attempt + 1,
+                            retries,
+                            safe_url,
+                        )
+                        if stats is not None:
+                            stats.record_status(response.status_code, last_msg)
+                        return None
+                    logger.warning(
+                        "Tile download failed (%s) attempt %s/%s: %s",
+                        response.status_code,
+                        attempt + 1,
+                        retries,
+                        safe_url,
+                    )
         except httpx.RequestError:
             saw_network_error = True
             logger.warning("Tile download error attempt %s/%s: %s", attempt + 1, retries, safe_url)
@@ -698,7 +790,9 @@ def clip_geotiff_to_bbox(
 
     min_lon, min_lat, max_lon, max_lat = _normalize_bbox_4326(bbox_4326)
 
-    # WGS84 → EPSG:3857
+    # WGS84 → EPSG:3857（钳制纬度防止 ±90° math.log(0)）
+    min_lat = max(-MAX_LATITUDE, min(MAX_LATITUDE, min_lat))
+    max_lat = max(-MAX_LATITUDE, min(MAX_LATITUDE, max_lat))
     min_x_3857 = min_lon * WEB_MERCATOR_EXTENT / 180.0
     max_x_3857 = max_lon * WEB_MERCATOR_EXTENT / 180.0
     min_y_3857 = (
@@ -743,8 +837,6 @@ def clip_geotiff_to_bbox(
             return input_path
 
         clipped_window = rasterio.windows.Window(col_off, row_off, win_width, win_height)
-        data = src.read(window=clipped_window)
-
         # 计算裁剪后的仿射变换
         new_transform = rasterio.windows.transform(clipped_window, src.transform)
 
@@ -753,11 +845,18 @@ def clip_geotiff_to_bbox(
             width=win_width,
             height=win_height,
             transform=new_transform,
+            BIGTIFF="IF_SAFER",
         )
 
+        # 按行条带分窗流式裁剪，避免大图整幅读入内存
+        strip_height = 512
         try:
             with rasterio.open(output_path, "w", **profile) as dst:
-                dst.write(data)
+                for local_row in range(0, win_height, strip_height):
+                    chunk_h = min(strip_height, win_height - local_row)
+                    src_win = rasterio.windows.Window(col_off, row_off + local_row, win_width, chunk_h)
+                    dst_win = rasterio.windows.Window(0, local_row, win_width, chunk_h)
+                    dst.write(src.read(window=src_win), window=dst_win)
         except Exception:
             if should_replace and os.path.exists(output_path):
                 try:

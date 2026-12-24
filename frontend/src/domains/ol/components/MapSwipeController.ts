@@ -189,11 +189,15 @@ export class Instance {
 
         let newPosition: number;
         if (this.swipeMode.value === 'horizontal') {
+            const width = Number(this.props.containerRect.width);
+            if (!(width > 0)) return;
             const relativeX = clientX - this.props.containerRect.left;
-            newPosition = Math.max(0, Math.min(1, relativeX / this.props.containerRect.width));
+            newPosition = Math.max(0, Math.min(1, relativeX / width));
         } else {
+            const height = Number(this.props.containerRect.height);
+            if (!(height > 0)) return;
             const relativeY = clientY - this.props.containerRect.top;
-            newPosition = Math.max(0, Math.min(1, relativeY / this.props.containerRect.height));
+            newPosition = Math.max(0, Math.min(1, relativeY / height));
         }
 
         const clamped = Math.max(0.05, Math.min(0.95, newPosition));
@@ -302,32 +306,35 @@ export class Instance {
     public handleSplitterKeyDown = (e: KeyboardEvent) => {
         const step = 0.02;
 
+        let handled = false;
         if (this.swipeMode.value === 'horizontal') {
             if (e.key === 'ArrowLeft') {
                 this.swipePosition.value = Math.max(0.05, this.swipePosition.value - step);
-                e.preventDefault();
+                handled = true;
             } else if (e.key === 'ArrowRight') {
                 this.swipePosition.value = Math.min(0.95, this.swipePosition.value + step);
-                e.preventDefault();
+                handled = true;
             }
         } else {
             if (e.key === 'ArrowUp') {
                 this.swipePosition.value = Math.max(0.05, this.swipePosition.value - step);
-                e.preventDefault();
+                handled = true;
             } else if (e.key === 'ArrowDown') {
                 this.swipePosition.value = Math.min(0.95, this.swipePosition.value + step);
-                e.preventDefault();
+                handled = true;
             }
         }
 
         if (e.key === 'Home') {
             this.swipePosition.value = 0.05;
-            e.preventDefault();
+            handled = true;
         } else if (e.key === 'End') {
             this.swipePosition.value = 0.95;
-            e.preventDefault();
+            handled = true;
         }
 
+        if (!handled) return;
+        e.preventDefault();
         this.ctx.emit('update:swipe-position', this.swipePosition.value);
     };
 

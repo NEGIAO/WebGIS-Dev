@@ -8,6 +8,7 @@ import { Ref } from 'vue';
 import { useMessage } from '@common/shell/useMessage';
 import { confirm } from '@common/ui/confirm';
 import { translate as t } from '@common/app/useLocale';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 import { calculateCameraFieldOfView, M3TD_WIDE_CAMERA } from '../config/cameraConfig';
 import globeConfig, { calculateMaxFlightSpeed, PLANAR_EDIT_DEFAULTS, PLANAR_SPEED_HARD_MAX } from '../config/planarConfig';
 import { drawImportedPolygon, PolygonDrawingResult } from '../utils/drawPolygon';
@@ -161,7 +162,7 @@ export class KmzImportHandler {
 	 * 校验、确认并原子替换当前面状航线。
 	 */
 	async importPlanarKmz(file: File): Promise<void> {
-		if (!window.mainViewer || !window.mainViewer.dataSources) {
+		if (!isViewerAlive(window.mainViewer) || !window.mainViewer.dataSources) {
 			message.warning(t('cesium.module.planarRoute.msg.mapNotReady'));
 			return;
 		}
@@ -173,18 +174,21 @@ export class KmzImportHandler {
 		this.ctx.isImporting.value = true;
 		try {
 			const imported = await parsePlanarKmz(file);
+			if (!isViewerAlive(window.mainViewer)) return;
 			const warnings = [...imported.warnings];
 			const config = this.normalizeImportedConfig(imported, warnings);
 			const shouldReplace = await this.confirmImportedRouteReplacement();
-			if (!shouldReplace) {
+			if (!shouldReplace || !isViewerAlive(window.mainViewer)) {
 				return;
 			}
 			const preparedRoutes = await this.prepareImportedRoutes(imported, warnings);
+			if (!isViewerAlive(window.mainViewer)) return;
 			const polygonPositions = await this.resolveImportedPolygonPositions(imported.polygon, warnings);
+			if (!isViewerAlive(window.mainViewer)) return;
 			this.applyImportedRoute(imported, config, preparedRoutes, polygonPositions);
 			const version = this.ctx.routeCalculationVersion;
 			await this.ctx.waitForRoutePreviewReady(version);
-			if (version !== this.ctx.routeCalculationVersion) {
+			if (version !== this.ctx.routeCalculationVersion || !isViewerAlive(window.mainViewer)) {
 				return;
 			}
 			message.success(t('cesium.module.planarRoute.msg.importSuccess'));
@@ -475,12 +479,13 @@ export class KmzImportHandler {
 		}
 
 		const result: CartesianRouteSegment[] = [];
+		const cursor = { seg: 0, pt: 0 };
 		for (let segmentIndex = 0; segmentIndex < roundedLocalSegments.length; segmentIndex++) {
 			const localSegment = roundedLocalSegments[segmentIndex];
 			const positions: Cartesian3[] = [];
 			for (let pointIndex = 0; pointIndex < localSegment.points.length; pointIndex++) {
 				const localPoint = localSegment.points[pointIndex];
-				const height = this.interpolateHeightOnLocalRoute(localPoint, localSegments, segmentHeights);
+				const height = this.interpolateHeightOnLocalRoute(localPoint, localSegments, segmentHeights, cursor);
 				positions.push(frame.toCartesian(localPoint, height));
 			}
 			if (positions.length >= 2) {
@@ -491,34 +496,58 @@ export class KmzImportHandler {
 	}
 
 	/**
-	 * 将圆角预览点投影回原始局部航段，线性插值航点高度。
+	 * 将圆角预览点投影回原始局部航段，按单调游标线性插值航点高度。
 	 */
-	private interpolateHeightOnLocalRoute(point: LocalPoint, localSegments: PlanarRouteSegment[], segmentHeights: number[][]): number {
+	private interpolateHeightOnLocalRoute(
+		point: LocalPoint,
+		localSegments: PlanarRouteSegment[],
+		segmentHeights: number[][],
+		cursor: { seg: number; pt: number },
+	): number {
 		let bestDistanceSquared = Number.POSITIVE_INFINITY;
 		let bestHeight = 0;
-		for (let segmentIndex = 0; segmentIndex < localSegments.length; segmentIndex++) {
+		let bestSeg = cursor.seg;
+		let bestPt = cursor.pt;
+		const evalSegPt = (segmentIndex: number, pointIndex: number) => {
 			const points = localSegments[segmentIndex].points;
 			const heights = segmentHeights[segmentIndex];
-			for (let pointIndex = 0; pointIndex + 1 < points.length; pointIndex++) {
-				const start = points[pointIndex];
-				const end = points[pointIndex + 1];
-				const dx = end.x - start.x;
-				const dy = end.y - start.y;
-				const lengthSquared = dx * dx + dy * dy;
-				let ratio = 0;
-				if (lengthSquared > 1e-14) {
-					ratio = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
-					ratio = Math.min(1, Math.max(0, ratio));
-				}
-				const projX = start.x + dx * ratio;
-				const projY = start.y + dy * ratio;
-				const distanceSquared = (point.x - projX) * (point.x - projX) + (point.y - projY) * (point.y - projY);
-				if (distanceSquared < bestDistanceSquared) {
-					bestDistanceSquared = distanceSquared;
-					bestHeight = heights[pointIndex] + (heights[pointIndex + 1] - heights[pointIndex]) * ratio;
+			const start = points[pointIndex];
+			const end = points[pointIndex + 1];
+			const dx = end.x - start.x;
+			const dy = end.y - start.y;
+			const lengthSquared = dx * dx + dy * dy;
+			let ratio = 0;
+			if (lengthSquared > 1e-14) {
+				ratio = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
+				ratio = Math.min(1, Math.max(0, ratio));
+			}
+			const projX = start.x + dx * ratio;
+			const projY = start.y + dy * ratio;
+			const distanceSquared = (point.x - projX) * (point.x - projX) + (point.y - projY) * (point.y - projY);
+			if (distanceSquared < bestDistanceSquared) {
+				bestDistanceSquared = distanceSquared;
+				bestHeight = heights[pointIndex] + (heights[pointIndex + 1] - heights[pointIndex]) * ratio;
+				bestSeg = segmentIndex;
+				bestPt = pointIndex;
+			}
+		};
+		for (let segmentIndex = cursor.seg; segmentIndex < Math.min(localSegments.length, cursor.seg + 2); segmentIndex++) {
+			const points = localSegments[segmentIndex].points;
+			const startPt = segmentIndex === cursor.seg ? cursor.pt : 0;
+			for (let pointIndex = startPt; pointIndex + 1 < points.length; pointIndex++) {
+				evalSegPt(segmentIndex, pointIndex);
+			}
+		}
+		if (bestDistanceSquared > 1) {
+			for (let segmentIndex = 0; segmentIndex < localSegments.length; segmentIndex++) {
+				const points = localSegments[segmentIndex].points;
+				for (let pointIndex = 0; pointIndex + 1 < points.length; pointIndex++) {
+					evalSegPt(segmentIndex, pointIndex);
 				}
 			}
 		}
+		cursor.seg = bestSeg;
+		cursor.pt = bestPt;
 		return bestHeight;
 	}
 
@@ -547,8 +576,11 @@ export class KmzImportHandler {
 		let range = Math.max(IMPORT_VIEW_MINIMUM_RANGE, boundingSphere.radius * 3);
 		if (useSafeAbsoluteHeight) {
 			const centerCartographic = Cesium.Cartographic.fromCartesian(boundingSphere.center);
-			range = Math.max(range, IMPORT_VIEW_SAFE_ABSOLUTE_HEIGHT - centerCartographic.height);
+			if (centerCartographic) {
+				range = Math.max(range, IMPORT_VIEW_SAFE_ABSOLUTE_HEIGHT - centerCartographic.height);
+			}
 		}
+		if (!isViewerAlive(window.mainViewer)) return;
 		window.mainViewer.camera.viewBoundingSphere(boundingSphere, new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-90), range));
 		window.mainViewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
 		window.mainViewer.scene.requestRender();
@@ -559,6 +591,7 @@ export class KmzImportHandler {
 	 */
 	private scheduleImportedTerrainCorrection(refitAfterCorrection: boolean): void {
 		this.cancelImportedTerrainCorrection();
+		if (!isViewerAlive(window.mainViewer)) return;
 		let hasPendingTiles = false;
 		const finishCorrection = () => {
 			this.cancelImportedTerrainCorrection();
@@ -584,6 +617,7 @@ export class KmzImportHandler {
 	 * 使用已加载的 Cesium 地形瓦片修正导入测区控制点并重新取景。
 	 */
 	private async correctImportedPolygonTerrain(refitAfterCorrection: boolean): Promise<void> {
+		if (!isViewerAlive(window.mainViewer)) return;
 		const polygonState = this.ctx.entityObjPolygonObj;
 		if (!polygonState || polygonState.polygonPositions.length < 3) {
 			return;
@@ -591,6 +625,7 @@ export class KmzImportHandler {
 		const cartographics: Cartographic[] = [];
 		for (let index = 0; index < polygonState.polygonPositions.length; index++) {
 			const cartographic = Cesium.Cartographic.fromCartesian(polygonState.polygonPositions[index]);
+			if (!cartographic) return;
 			cartographics.push(cartographic);
 		}
 
@@ -606,7 +641,7 @@ export class KmzImportHandler {
 				sampledHeights = [];
 			}
 		}
-		if (this.ctx.entityObjPolygonObj !== polygonState) {
+		if (this.ctx.entityObjPolygonObj !== polygonState || !isViewerAlive(window.mainViewer)) {
 			return;
 		}
 

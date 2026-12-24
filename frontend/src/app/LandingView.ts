@@ -224,7 +224,9 @@ export class Instance {
 	public visitorSnapshot = ref<any>(null);
 
 	// ── 数字滚动 ──
-	public statDisplay = ref<number[]>([]);
+	public statDisplay = ref<number[]>(
+		HERO_STATS.map((stat: any) => (stat.num != null ? stat.num : 0)),
+	);
 	public heroStatsEl = ref<HTMLElement | null>(null);
 	public heroBgEl = ref<HTMLElement | null>(null);
 	public ctaBgEl = ref<HTMLElement | null>(null);

@@ -20,6 +20,7 @@
  */
 
 import { ref, computed } from 'vue'
+import { isViewerAlive } from '../../utils/viewerGuard'
 
 // ======================== 缓动函数 ========================
 
@@ -169,12 +170,13 @@ export const FlightState = Object.freeze({
 export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getViewer?: () => any; getCesium?: () => any }) {
     // ---- 内部状态 ----
     let _flightId = 0
-    let _activeFlightId: number | null = null
+    const _activeFlightId = ref<number | null>(null)
     let _animationFrameId: number | null = null
+    let _activeOnCancel: (() => void) | null = null
 
     // ---- 响应式状态 ----
     const flightState = ref<string>(FlightState.IDLE)
-    const currentFlightId = computed(() => _activeFlightId)
+    const currentFlightId = computed(() => _activeFlightId.value)
 
     // ======================== 飞行取消 ========================
 
@@ -187,8 +189,12 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
             cancelAnimationFrame(_animationFrameId)
             _animationFrameId = null
         }
-        _activeFlightId = null
+        const hadActive = _activeFlightId.value !== null
+        const onCancel = _activeOnCancel
+        _activeFlightId.value = null
+        _activeOnCancel = null
         flightState.value = FlightState.CANCELLED
+        if (hadActive) onCancel?.()
     }
 
     // ======================== 增强 flyTo ========================
@@ -266,14 +272,39 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
         const easingFn = EasingFunctions[easingName] ?? EasingFunctions.easeInOutCubic
 
         const duration = options.duration ?? 2.5
+        if (!Number.isFinite(duration) || duration <= 0) {
+            camera.setView({
+                destination: targetDestination,
+                orientation: {
+                    heading: endHeading,
+                    pitch: endPitch,
+                    roll: endRoll,
+                },
+            })
+            _activeFlightId.value = null
+            _activeOnCancel = null
+            flightState.value = FlightState.IDLE
+            options.onTick?.(1, targetDestination)
+            options.onComplete?.()
+            return ++_flightId
+        }
+
         const flightId = ++_flightId
-        _activeFlightId = flightId
+        _activeFlightId.value = flightId
+        _activeOnCancel = typeof options.onCancel === 'function' ? options.onCancel : null
         flightState.value = FlightState.FLYING
 
         let startTime: number | null = null
 
         function tick(timestamp: number) {
-            if (_activeFlightId !== flightId) return // 已被取消或替换
+            if (_activeFlightId.value !== flightId) return // 已被取消或替换
+            if (!isViewerAlive(viewer)) {
+                _animationFrameId = null
+                _activeFlightId.value = null
+                _activeOnCancel = null
+                flightState.value = FlightState.CANCELLED
+                return
+            }
 
             if (startTime === null) startTime = timestamp
             const elapsed = (timestamp - startTime) / 1000 // 秒
@@ -310,8 +341,9 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
             } else {
                 // 飞行完成
                 _animationFrameId = null
-                if (_activeFlightId === flightId) {
-                    _activeFlightId = null
+                if (_activeFlightId.value === flightId) {
+                    _activeFlightId.value = null
+                    _activeOnCancel = null
                     flightState.value = FlightState.IDLE
                     options.onComplete?.()
                 }
@@ -362,13 +394,17 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
             lookAtTarget.longitude, lookAtTarget.latitude, lookAtTarget.height
         )
 
-        // 方向向量
+        // 在相机本地 ENU 坐标系下计算航向角和俯仰角
         const direction = Cesium.Cartesian3.subtract(targetCart, camCart, new Cesium.Cartesian3())
         Cesium.Cartesian3.normalize(direction, direction)
+        const enuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(camCart)
+        const fixedToEnu = Cesium.Matrix4.inverseTransformation(enuToFixed, new Cesium.Matrix4())
+        const localDir = Cesium.Matrix4.multiplyByPointAsVector(fixedToEnu, direction, new Cesium.Cartesian3())
+        Cesium.Cartesian3.normalize(localDir, localDir)
 
-        // 转换为 heading/pitch
-        const heading = Math.atan2(direction.x, direction.y)
-        const pitch = Math.asin(direction.z)
+        // 转换为 heading/pitch（ENU: x=East, y=North, z=Up）
+        const heading = Math.atan2(localDir.x, localDir.y)
+        const pitch = Math.asin(Math.max(-1, Math.min(1, localDir.z)))
 
         return enhancedFlyTo({
             ...options,
@@ -394,7 +430,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
         const Cesium = getCesium?.()
         if (!viewer || !Cesium) return null
 
-        const rect = new Cesium.Rectangle.fromDegrees(
+        const rect = Cesium.Rectangle.fromDegrees(
             rectangle.west, rectangle.south, rectangle.east, rectangle.north
         )
         const center = Cesium.Rectangle.center(rect)
@@ -437,15 +473,27 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
         spring.setTarget(options.targetHeight)
 
         const flightId = ++_flightId
-        _activeFlightId = flightId
+        _activeFlightId.value = flightId
+        _activeOnCancel = typeof options.onCancel === 'function' ? options.onCancel : null
         flightState.value = FlightState.FLYING
 
         let lastTime: number | null = null
 
         function tick(timestamp: number) {
-            if (_activeFlightId !== flightId) return
+            if (_activeFlightId.value !== flightId) return
+            if (!isViewerAlive(viewer)) {
+                _animationFrameId = null
+                _activeFlightId.value = null
+                _activeOnCancel = null
+                flightState.value = FlightState.CANCELLED
+                return
+            }
 
-            if (lastTime === null) { lastTime = timestamp; return }
+            if (lastTime === null) {
+                lastTime = timestamp
+                _animationFrameId = requestAnimationFrame(tick)
+                return
+            }
             const dt = (timestamp - lastTime) / 1000
             lastTime = timestamp
 
@@ -469,8 +517,9 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
                 _animationFrameId = requestAnimationFrame(tick)
             } else {
                 _animationFrameId = null
-                if (_activeFlightId === flightId) {
-                    _activeFlightId = null
+                if (_activeFlightId.value === flightId) {
+                    _activeFlightId.value = null
+                    _activeOnCancel = null
                     flightState.value = FlightState.IDLE
                     options.onComplete?.()
                 }

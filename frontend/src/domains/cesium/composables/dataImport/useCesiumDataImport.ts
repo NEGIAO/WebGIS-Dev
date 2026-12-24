@@ -157,7 +157,7 @@ export function useCesiumDataImport({
         rasterCache,
     });
 
-    const { setRasterNoData } = createRasterNoDataSetter({
+    const { setRasterNoData, setRasterColorRamp } = createRasterNoDataSetter({
         getCesium,
         getViewer,
         message,
@@ -216,7 +216,7 @@ export function useCesiumDataImport({
                 Cesium,
             });
             // 期间用户又切了一次地形：本轮作废，让最新一轮接管
-            if (epoch !== refitEpoch) return;
+            if (epoch !== refitEpoch || disposed || !v || v.isDestroyed?.()) return;
             // 队列里的待补做请求已被本轮覆盖（记录都在 loadedDataSources 内），直接清空
             if (!summary.skipped) clearPendingGroundFits();
 
@@ -575,6 +575,7 @@ export function useCesiumDataImport({
             try {
                 const provider = await C.CesiumTerrainProvider.fromIonAssetId(assetId);
                 context.assertCurrent();
+                if (!getViewer() || getViewer().isDestroyed?.()) throw new Error('Viewer destroyed');
                 const previous = getViewer().terrainProvider;
                 context.defer(() => { if (getViewer()?.terrainProvider === provider) getViewer().terrainProvider = previous; });
                 viewer.terrainProvider = provider;
@@ -584,6 +585,7 @@ export function useCesiumDataImport({
             try {
                 const provider = await C.IonImageryProvider.fromIonAssetId(assetId);
                 context.assertCurrent();
+                if (!getViewer() || getViewer().isDestroyed?.()) throw new Error('Viewer destroyed');
                 const layer = viewer.imageryLayers.addImageryProvider(provider);
                 const record = { id: `imagery_${++nextId.current}`, name: `Ion 影像 ${assetId}`, type: 'imagery', entity: layer };
                 baseCtx.loadedDataSources.value = [record]; return record;
@@ -673,6 +675,7 @@ export function useCesiumDataImport({
         stretchRasterToHeight,
         /** 栅格背景透明（NoData）运行时重算 */
         setRasterNoData,
+        setRasterColorRamp,
         setTilesetHeight,
         MATERIAL_MODES,
         applyTilesetMaterial,

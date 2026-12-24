@@ -87,7 +87,14 @@ function parseHtmlTableValue(value: any): Record<string, any> | null {
 
     // ★ 重写：列索引驱动解析，识别 <thead> 表头或首行 <tr><th>...</th></tr>
     const thead = table.querySelector('thead');
-    const headerRow = thead ? thead.querySelector('tr') : null;
+    let headerRow = thead ? thead.querySelector('tr') : null;
+    if (!headerRow) {
+        const firstRow = table.querySelector('tr');
+        // 仅当首行全为 <th>（无 <td> 数据单元格）时才视作表头，避免误跳过 `<tr><th>名</th><td>值</td></tr>` 键值行
+        if (firstRow && firstRow.querySelectorAll('th').length > 0 && firstRow.querySelectorAll('td').length === 0) {
+            headerRow = firstRow;
+        }
+    }
     const headerCells: string[] | null = headerRow
         ? Array.from(headerRow.querySelectorAll('th,td')).map((c: Element) => String(c.textContent || '').trim())
         : null;
@@ -159,7 +166,12 @@ function parseHtmlTableValue(value: any): Record<string, any> | null {
 
         if (!valueTexts.length) return;
 
-        const rawValue = valueTexts.join(' ').trim();
+        const rawValue = valueTexts.length === 1
+            ? valueTexts[0]
+            : valueTexts
+                  .map((item) => (typeof item === 'string' ? item : JSON.stringify(item)))
+                  .join(' ')
+                  .trim();
         const normalizedValue = normalizeNullString(rawValue);
 
         // ★ 同名 key 合并为数组

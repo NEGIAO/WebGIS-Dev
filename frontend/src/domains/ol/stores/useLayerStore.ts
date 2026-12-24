@@ -42,6 +42,7 @@ export const useLayerStore = defineStore('layerStore', () => {
     const handlers = ref<LayerHandlers>({});
     const layerTreeExpandedState = ref<Record<string, boolean>>({
         'folder-2d': true,
+        'folder-location': true,
         'folder-draw': true,
         'folder-route': true,
         'folder-search': true,
@@ -57,8 +58,13 @@ export const useLayerStore = defineStore('layerStore', () => {
     const sortedUserLayers = computed(() =>
         [...userLayers.value].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     );
+    const locationLayers = computed(() =>
+        sortedUserLayers.value.filter((layer) => layer.sourceType === 'location'),
+    );
     const drawLayers = computed(() =>
-        sortedUserLayers.value.filter((layer) => layer.sourceType === 'draw'),
+        sortedUserLayers.value.filter(
+            (layer) => layer.sourceType === 'draw' || layer.sourceType === 'portrayal-showcase',
+        ),
     );
     const uploadLayers = computed(() =>
         sortedUserLayers.value.filter((layer) => layer.sourceType === 'upload'),
@@ -114,6 +120,7 @@ export const useLayerStore = defineStore('layerStore', () => {
             ...cesiumGroup,
             ...remoteServiceGroup,
             ...buildLayerTree({
+                locationLayers: locationLayers.value,
                 drawLayers: drawLayers.value,
                 routeLayers: routeLayers.value,
                 searchLayers: searchLayers.value,
@@ -211,17 +218,28 @@ export const useLayerStore = defineStore('layerStore', () => {
             selectedEditLayerId.value = editable[0]?.id || '';
         }
 
-        // ★ 联动清理已移除图层的所有高亮数据
-        //    对比当前 userLayers 与 featureStyleStore 中记录的图层 ID 差量清理
+        // ★ 联动清理已移除图层的所有高亮与样式备份数据
+        //    对比当前 userLayers 与 featureStyleStore 中记录的图层 ID（含未高亮的样式备份前缀）差量清理
         try {
             const featureStyleStore = useFeatureStyleStore();
             if (featureStyleStore && typeof featureStyleStore.clearHighlightsByLayer === 'function') {
                 const nextLayerIds = new Set(normalizedLayers.map((layer) => String(layer.id)));
-                const existingLayerIds = featureStyleStore.highlightedLayerIds || [];
-                existingLayerIds.forEach((layerId) => {
-                    if (!nextLayerIds.has(String(layerId))) {
-                        featureStyleStore.clearHighlightsByLayer(String(layerId), null);
+                const staleLayerIds = new Set<string>();
+                (featureStyleStore.highlightedLayerIds || []).forEach((layerId) => {
+                    const id = String(layerId);
+                    if (id && !nextLayerIds.has(id)) staleLayerIds.add(id);
+                });
+                const styleMap = featureStyleStore.originalStylesByFeature;
+                if (styleMap && typeof styleMap.keys === 'function') {
+                    for (const key of styleMap.keys()) {
+                        const sep = String(key).indexOf('::');
+                        if (sep <= 0) continue;
+                        const id = String(key).slice(0, sep);
+                        if (!nextLayerIds.has(id)) staleLayerIds.add(id);
                     }
+                }
+                staleLayerIds.forEach((layerId) => {
+                    featureStyleStore.clearHighlightsByLayer(layerId, null);
                 });
             }
         } catch (error) {
@@ -409,6 +427,7 @@ export const useLayerStore = defineStore('layerStore', () => {
         layerTreeExpandedState,
         swipeConfig,
         sortedUserLayers,
+        locationLayers,
         drawLayers,
         uploadLayers,
         routeLayers,

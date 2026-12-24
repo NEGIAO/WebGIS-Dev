@@ -261,6 +261,10 @@ export const useAppStore = defineStore('appStore', () => {
         isInitialGisLoadComplete.value = true;
     }
 
+    function resetGisInitComplete() {
+        isInitialGisLoadComplete.value = false;
+    }
+
     function toggleLogMonitor() {
         logMonitorVisible.value = !logMonitorVisible.value;
     }
@@ -284,6 +288,7 @@ export const useAppStore = defineStore('appStore', () => {
         setLoadingProgressDetail,
         cancelLoading,
         markGisInitComplete,
+        resetGisInitComplete,
         toggleLogMonitor,
         setLogMonitorVisible,
     };

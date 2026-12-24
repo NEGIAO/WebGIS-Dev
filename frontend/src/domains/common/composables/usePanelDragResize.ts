@@ -104,9 +104,15 @@ export function usePanelDragResize(options: UsePanelDragResizeOptions) {
 		options.setRect(clampRect({ x: rect.x, y: rect.y, width: rect.width, height: rect.height }));
 	}
 
+	let resizeRafId: number | null = null;
+
 	function stopInteraction(): void {
 		interaction.value = null;
-		document.body.style.cursor = 'auto'; // 防粘手套光标恢复
+		document.body.style.cursor = ''; // 清除内联光标覆盖，恢复后代样式
+		if (resizeRafId !== null) {
+			cancelAnimationFrame(resizeRafId);
+			resizeRafId = null;
+		}
 		window.removeEventListener('pointermove', onPointerMove);
 		window.removeEventListener('pointerup', stopInteraction);
 		window.removeEventListener('pointercancel', stopInteraction);
@@ -150,8 +156,14 @@ export function usePanelDragResize(options: UsePanelDragResizeOptions) {
 			nextRect.y = state.startRect.y + dy;
 		}
 
-		options.setRect(clampRect(nextRect));
-		onResized?.();
+		const nextClamped = clampRect(nextRect);
+		options.setRect(nextClamped);
+		if (onResized && resizeRafId === null) {
+			resizeRafId = requestAnimationFrame(() => {
+				resizeRafId = null;
+				onResized();
+			});
+		}
 	}
 
 	function startDrag(event: PointerEvent): void {

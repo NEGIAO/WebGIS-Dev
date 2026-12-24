@@ -7,6 +7,7 @@
  */
 
 import { TDT_SERVICE_ROOT, TDT_SUBDOMAINS } from './layerUtils';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 export interface TdtOverlayCtx {
     /** 宿主 Viewer 获取器 */
@@ -116,24 +117,28 @@ export function createTdtOverlayManager(ctx: TdtOverlayCtx) {
 
     function clearTdtBoundaryLayer() {
         const viewer = getViewer?.();
-        if (!tdtBoundaryLayer || !viewer?.imageryLayers) return;
+        if (!tdtBoundaryLayer) return;
 
-        try {
-            viewer.imageryLayers.remove(tdtBoundaryLayer, true);
-        } catch (error) {
-            console.warn('TDT boundary layer remove warning:', error);
+        if (isViewerAlive(viewer) && viewer?.imageryLayers) {
+            try {
+                viewer.imageryLayers.remove(tdtBoundaryLayer, true);
+            } catch (error) {
+                console.warn('TDT boundary layer remove warning:', error);
+            }
         }
         tdtBoundaryLayer = null;
     }
 
     function clearTdtTextLabelLayer() {
         const viewer = getViewer?.();
-        if (!tdtTextLabelLayer || !viewer?.imageryLayers) return;
+        if (!tdtTextLabelLayer) return;
 
-        try {
-            viewer.imageryLayers.remove(tdtTextLabelLayer, true);
-        } catch (error) {
-            console.warn('TDT text label layer remove warning:', error);
+        if (isViewerAlive(viewer) && viewer?.imageryLayers) {
+            try {
+                viewer.imageryLayers.remove(tdtTextLabelLayer, true);
+            } catch (error) {
+                console.warn('TDT text label layer remove warning:', error);
+            }
         }
         tdtTextLabelLayer = null;
     }

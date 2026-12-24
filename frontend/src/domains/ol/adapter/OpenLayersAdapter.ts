@@ -17,6 +17,7 @@ import type {
     ToolType,
 } from '@common/map-adapter';
 import { getActiveMapEngineAdapter, mapCommandBus } from '@common/map-adapter';
+import { clampExtent4326 } from '@ol/composables/useMapStateHelpers';
 
 export interface OpenLayersAdapterOptions {
     /** 获取底层 OpenLayers Map 实例的惰性求值函数 */
@@ -119,12 +120,20 @@ export class OpenLayersAdapter implements IMapEngineAdapter {
         if (!map) return [-180, -90, 180, 90];
         const view = map.getView();
         const size = map.getSize();
-        if (!view || !size) return [-180, -90, 180, 90];
+        if (!view || !Array.isArray(size) || size.length < 2 || size[0] <= 0 || size[1] <= 0) {
+            return [-180, -90, 180, 90];
+        }
 
         const extent = view.calculateExtent(size);
+        if (!Array.isArray(extent) || extent.length < 4 || !extent.every(Number.isFinite)) {
+            return [-180, -90, 180, 90];
+        }
         const [minLng, minLat] = toLonLat([extent[0], extent[1]]);
         const [maxLng, maxLat] = toLonLat([extent[2], extent[3]]);
-        return [minLng, minLat, maxLng, maxLat];
+        if (![minLng, minLat, maxLng, maxLat].every(Number.isFinite)) {
+            return [-180, -90, 180, 90];
+        }
+        return clampExtent4326(minLng, minLat, maxLng, maxLat);
     }
 
     async setBasemap(id: string): Promise<void> {
@@ -167,8 +176,15 @@ export class OpenLayersAdapter implements IMapEngineAdapter {
         if (!map) return;
 
         map.getLayers().forEach((layer) => {
-            const id = layer.get('id') || layer.get('name');
-            if (id === layerId) {
+            const matched =
+                layer.get('managedLayerId') === layerId ||
+                layer.get('layerId') === layerId ||
+                layer.get('id') === layerId ||
+                layer.get('name') === layerId ||
+                (layer.get('isLabelLayer') &&
+                    (layer.get('managedLayerId') === layerId ||
+                        layer.get('layerId') === `${layerId}_label`));
+            if (matched) {
                 layer.setVisible(visible);
             }
         });
@@ -178,11 +194,19 @@ export class OpenLayersAdapter implements IMapEngineAdapter {
     setLayerOpacity(layerId: string, opacity: number): void {
         const map = this.getMapInstance();
         if (!map) return;
+        const clamped = Math.max(0, Math.min(1, opacity));
 
         map.getLayers().forEach((layer) => {
-            const id = layer.get('id') || layer.get('name');
-            if (id === layerId) {
-                layer.setOpacity(Math.max(0, Math.min(1, opacity)));
+            const matched =
+                layer.get('managedLayerId') === layerId ||
+                layer.get('layerId') === layerId ||
+                layer.get('id') === layerId ||
+                layer.get('name') === layerId ||
+                (layer.get('isLabelLayer') &&
+                    (layer.get('managedLayerId') === layerId ||
+                        layer.get('layerId') === `${layerId}_label`));
+            if (matched) {
+                layer.setOpacity(clamped);
             }
         });
     }

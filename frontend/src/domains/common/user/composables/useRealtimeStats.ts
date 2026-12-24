@@ -55,7 +55,7 @@ const TICKET_ENDPOINT = '/api/statistics/ticket';
 const PRESENCE_PING_ENDPOINT = '/api/statistics/presence/ping';
 const PRESENCE_OFFLINE_ENDPOINT = '/api/statistics/presence/offline';
 const PRESENCE_VERIFY_ENDPOINT = '/api/statistics/presence/verify';
-const PUBLIC_CONFIG_ENDPOINT = '/api/config/public';
+import { apiGetPublicConfig } from '@/api/backend/runtime';
 const REALTIME_ENDPOINT = '/api/statistics/realtime';
 const INITIAL_RETRY_MS = 2000;
 const MAX_RETRY_MS = 30000;
@@ -146,9 +146,9 @@ function _notify(data: any) {
 
 /** 合并多次同步到达的 online_stats 为下一帧一次更新（回前台积压防护） */
 function _scheduleNotify(data: any, at: number = Date.now()) {
-    // 旧连接事件 / 旧对账快照不得覆盖新快照。
-    if (at <= _lastNotifyAt) return;
-    if (_notifyScheduled && at <= _pendingAt) return;
+    // 旧连接事件 / 旧对账快照不得覆盖新快照（允许同毫秒更新）。
+    if (at < _lastNotifyAt) return;
+    if (_notifyScheduled && at < _pendingAt) return;
     _pendingData = data;
     _pendingAt = at;
     if (_notifyScheduled) return;
@@ -166,7 +166,7 @@ async function _loadPresenceConfig() {
     if (_presenceConfigLoaded) return;
     _presenceConfigLoaded = true;
     try {
-        const resp = await backendAPI.get(PUBLIC_CONFIG_ENDPOINT, { silent: true });
+        const resp = await apiGetPublicConfig({ silent: true });
         const data = resp?.data ?? resp;
         const idleSec = Number(data?.presence?.idle_challenge_seconds);
         if (Number.isFinite(idleSec) && idleSec >= 60 && idleSec <= 3600) {
@@ -250,10 +250,11 @@ function _clearPresenceVerification(challengeId?: string) {
     presenceVerification.value = null;
 }
 
-/** 提交真人验证结果（Turnstile 令牌）；成功后清除挑战并重置前端活跃计时。 */
+/** 提交真人验证结果（Turnstile 令牌）；成功后重置前端活跃计时，可选延迟清除弹窗状态以展示成功反馈。 */
 async function submitPresenceVerification(
     challengeId: string,
     turnstileToken: string,
+    options: { deferClear?: boolean } = {},
 ): Promise<boolean> {
     const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
     const resp = await backendAPI.post(
@@ -270,7 +271,9 @@ async function submitPresenceVerification(
     if (payload && typeof payload === 'object' && payload.ok === false) return false;
     _activity.recordActivity('manual', true);
     _idleReportedSeq = -1;
-    _clearPresenceVerification(challengeId);
+    if (!options.deferClear) {
+        _clearPresenceVerification(challengeId);
+    }
     return true;
 }
 
@@ -553,11 +556,13 @@ function _startStatsRefresh() {
     if (_dead) return;
     _statsRefreshTimer = setInterval(async () => {
         if (_dead) return;
+        const fetchedAt = Date.now();
         try {
             // backendAPI 自动附加 X-Presence-Client-Id；不会触发无 client_id 的匿名活跃误判。
             const resp = await backendAPI.get(REALTIME_ENDPOINT);
+            if (_dead) return;
             const payload = resp?.data ?? resp;
-            if (payload && typeof payload === 'object') _scheduleNotify(payload);
+            if (payload && typeof payload === 'object') _scheduleNotify(payload, fetchedAt);
         } catch {
             /* SSE 仍在重试；对账失败静默 */
         }

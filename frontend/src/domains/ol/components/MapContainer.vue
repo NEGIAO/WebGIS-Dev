@@ -86,7 +86,7 @@
             :coordinate="currentCoordinate"
             :current-zoom="currentZoom"
             @reset-view="resetView"
-            @locate-me="zoomToUser"
+            @locate-me="handleLocateMe"
             @jump-to="handleJumpToCoordinates"
         />
     </div>
@@ -100,7 +100,7 @@
     height: 100%;
     position: relative;
     overflow: hidden;
-    background: #f0f2f5;
+    background: var(--bg-secondary);
 }
 
 #map {

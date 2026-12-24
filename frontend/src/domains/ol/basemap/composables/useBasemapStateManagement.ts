@@ -9,7 +9,7 @@
  */
 
 import { abortTileSourceRequests } from '@ol/tile-source';
-import { buildRasterBasemapSource, applyBasemapSourceToLayer } from './basemapLayerFactory';
+import { buildRasterBasemapSource, applyBasemapSourceToLayer, disposeStyleGroupLayer } from './basemapLayerFactory';
 
 /**
  * 创建底图状态管理特性工厂函数
@@ -101,42 +101,40 @@ export function createBasemapStateManagementFeature({
     });
 
     /**
-     * 刷新 Google 图层源
+     * 高清渲染开关翻转后，重建所有可见底图 source。
      *
-     * 当 Google 主机切换后，重建相关的 Google 图层 source。
-     * 支持标准版、清洁版等不同 Google 底图变体。
-     * 被 runDeferredStartupTasks 调用。
-     */
-    function refreshGoogleLayerSources() {
-        const googleLayerIds = ['google', 'google_standard', 'google_clean'];
-        googleLayerIds.forEach((id) => {
-            const cfg = LAYER_CONFIGS.find((item: any) => item.id === id);
-            const layer = layerInstances[id];
-            if (!cfg || !layer) return;
-            // cfg.createSource() 已内含 prioritizeTileSourceRequest，再走 buildRasterBasemapSource 套 zDirection
-            const newSource = buildRasterBasemapSource(cfg.createSource());
-            if (newSource) {
-                layer.setSource(newSource);
-            }
-        });
-    }
-
-    /**
-     * 高清渲染开关翻转后，重建所有底图 source。
-     *
-     * 机制：buildRasterBasemapSource 在构造期读取 tileHDRendering 决定是否设置 zDirection（自定义函数，非整数 zoom 一律取上层）；
-     * 已建图层的 source 不会自动跟随开关变化，故翻转后需遍历 layerInstances 重建 source。
-     * 旧 source 先 abort 释放 fetch 连接，再挂新 source，避免泄漏/挂起请求。
-     * 挂载统一走 applyBasemapSourceToLayer 类型安全路径：
-     *   - raster 底图（wms/wmts/xyz，系统绝大多数）挂 TileLayer，轻量 setSource；
-     *   - 真矢量瓦片（系统唯一：HENU 边界 pbf）挂 VectorTileLayer，重建后照常生效
-     *     （OL VectorTileLayer 渲染器读取 source.zDirection，对真矢量同样按 finer-zoom 取瓦）；
-     *   - 若图层类型与 source 类型错配（启动引导期 source=null 占位所致），自动重建图层实例并替换。
+     * 隐藏图层仅中止/清空残留源，待其再次变为可见时由 ensureLayerSourceById 按需按新 HD 状态构建，
+     * 避免一次性拉取全部 ~110 个隐藏底图。
      */
     function refreshAllBasemapSourcesForHD() {
         Object.keys(layerInstances).forEach((id) => {
             const layer = layerInstances[id];
-            if (!layer || typeof layer.getSource !== 'function') return;
+            if (!layer) return;
+
+            const isVisible = typeof layer.getVisible === 'function' ? layer.getVisible() : false;
+            if (!isVisible) {
+                if (typeof layer.getLayers === 'function') {
+                    disposeStyleGroupLayer(layer);
+                    return;
+                }
+                const lingeringSource = layer.getSource?.();
+                if (lingeringSource) {
+                    abortTileSourceRequests(lingeringSource);
+                    if (typeof lingeringSource.clear === 'function') {
+                        try {
+                            lingeringSource.clear();
+                        } catch {
+                            /* ignore */
+                        }
+                    }
+                    if (typeof layer.setSource === 'function') {
+                        layer.setSource(null);
+                    }
+                }
+                return;
+            }
+
+            if (typeof layer.getSource !== 'function') return;
             const cfg = LAYER_CONFIGS.find((item: any) => item.id === id);
             if (!cfg || typeof cfg.createSource !== 'function') return;
 
@@ -163,7 +161,6 @@ export function createBasemapStateManagementFeature({
     return {
         emitBaseLayersChange,
         emitBaseLayersChangeBatched,
-        refreshGoogleLayerSources,
         refreshAllBasemapSourcesForHD,
     };
 }

@@ -159,7 +159,7 @@ export function hasAttributeFeatures(layer: any): boolean {
  * `toLayerNode`（search|upload|district）各写一份：区划能否标注取决于走哪条分支，
  * 属于典型的「同一规则两处维护、迟早漂移」。现集中在此，新增分组只改这一处。
  */
-export const LABEL_CAPABLE_GROUPS: readonly string[] = ['search', 'upload', 'district', 'draw', 'route', 'raster'];
+export const LABEL_CAPABLE_GROUPS: readonly string[] = ['location', 'search', 'upload', 'district', 'draw', 'route', 'raster'];
 
 /**
  * 分组是否允许标注开关
@@ -383,7 +383,9 @@ export function resolveLayerCapabilities(
     if (group === 'route') {
         merged.style = false;
     }
-    merged.label = canToggleLabel(layer);
+    if (merged.label === undefined) {
+        merged.label = canToggleLabel(layer);
+    }
 
     return merged;
 }

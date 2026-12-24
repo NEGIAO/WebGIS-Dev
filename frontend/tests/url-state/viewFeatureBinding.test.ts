@@ -4,11 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@common/app/useLocale', () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 vi.mock('@common/shell/useMessage', () => ({ useMessage: () => ({}) }));
-vi.mock('@/stores', () => ({
-    useWeatherStore: () => ({}),
-    useCompassStore: () => ({ setPlacementMode: vi.fn() }),
-    useChatStore: () => ({ openChatSignal: 0 }),
-}));
+vi.mock('@common/weather/stores/useWeatherStore', () => ({ useWeatherStore: () => ({}) }));
+vi.mock('@common/compass/stores/useCompassStore', () => ({ useCompassStore: () => ({ setPlacementMode: vi.fn() }) }));
+vi.mock('@common/chat/stores/useChatStore', () => ({ useChatStore: () => ({ openChatSignal: 0 }) }));
 vi.mock('@common/app/stores/useAppStore', () => ({ useAppStore: () => ({}) }));
 vi.mock('pinia', () => ({ storeToRefs: () => ({ logMonitorVisible: ref(false) }) }));
 vi.mock('@common/ui/UiMenu.vue', () => ({ default: defineComponent({ render: () => null }) }));

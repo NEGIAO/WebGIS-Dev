@@ -38,7 +38,6 @@ from ..download.tile_engine import (
     INITIAL_RESOLUTION,
     MAX_LATITUDE,
     MAX_ZOOM,
-    WEB_MERCATOR_EXTENT,
     _fetch_tile_bytes,
     bbox4326_to_tile_range,
     build_geotiff_from_tiles,
@@ -374,8 +373,30 @@ async def _probe_zoom_valid(
     valid_bytes = [content for content in results if content]
     if not valid_bytes:
         return False
-    # 多片不同坐标的瓦片字节完全一致（SHA-256 相同），说明服务端返回了静态占位图（如「此级别下无影像」）
+    # 多片不同坐标的瓦片字节完全一致（SHA-256 相同）时，区分「静态占位图」与「合法纯色海面/雪地/沙漠瓦片」
     if len(valid_bytes) >= 2 and len({hashlib.sha256(b).digest() for b in valid_bytes}) == 1:
+        try:
+            with Image.open(io.BytesIO(valid_bytes[0])) as probe_img:
+                mode = probe_img.mode
+                if mode in ("RGBA", "LA"):
+                    alpha_extrema = probe_img.getchannel("A").getextrema()
+                    if isinstance(alpha_extrema, tuple) and len(alpha_extrema) == 2 and alpha_extrema[1] == 0:
+                        return False
+                elif mode == "P" and "transparency" in probe_img.info:
+                    rgba_img = probe_img.convert("RGBA")
+                    alpha_extrema = rgba_img.getchannel("A").getextrema()
+                    if isinstance(alpha_extrema, tuple) and len(alpha_extrema) == 2 and alpha_extrema[1] == 0:
+                        return False
+                extrema = probe_img.getextrema()
+                bands = extrema if isinstance(extrema, tuple) and extrema and isinstance(extrema[0], tuple) else (extrema,)
+                is_solid_color = all(
+                    isinstance(b, tuple) and len(b) == 2 and b[0] == b[1]
+                    for b in bands
+                )
+                if is_solid_color:
+                    return True
+        except Exception:
+            pass
         return False
     return True
 
@@ -409,6 +430,98 @@ async def _resolve_valid_zoom(
                     )
                 return candidate_z
     raise RuntimeError("当前范围在可用缩放层级内均无有效影像（瓦片为空或仅返回「无影像」占位图），请更换范围或切换底图")
+
+
+def _compose_exported_png_sync(
+    tif_path: str,
+    bbox4326: Tuple[float, float, float, float],
+    plan: Dict[str, Any],
+    result: Dict[str, Any],
+    planned_zoom: int,
+    actual_zoom: int,
+    basemap_name: str,
+    exported_at: str,
+) -> Dict[str, Any]:
+    clip_geotiff_to_bbox(tif_path, bbox4326)
+
+    with rasterio.open(tif_path) as src:
+        native_w, native_h = src.width, src.height
+        transform = src.transform
+        crs_wkt = src.crs.wkt if src.crs else "EPSG:3857"
+        left, bottom, right, top = (
+            src.bounds.left, src.bounds.bottom, src.bounds.right, src.bounds.top,
+        )
+        # tile_engine 统一输出 3 波段；防御性处理 1/4 波段的异常瓦片源
+        indexes = (1, 2, 3) if src.count >= 3 else (1, 1, 1)
+        data = src.read(indexes=indexes)
+
+    width_m = right - left
+    height_m = top - bottom
+    max_edge = int(plan["max_edge"])
+    out_long = min(max_edge, max(native_w, native_h))
+    out_w = max(1, int(round(out_long * width_m / max(width_m, height_m))))
+    out_h = max(1, int(round(out_long * height_m / max(width_m, height_m))))
+
+    if (out_w, out_h) != (native_w, native_h):
+        # 降采样保持 bounds 不变：目标 transform 由实际幅面 / 目标像素数反推
+        dst_transform = Affine(
+            width_m / out_w, 0.0, left,
+            0.0, -height_m / out_h, top,
+        )
+        resized = np.empty((3, out_h, out_w), dtype=np.uint8)
+        reproject(
+            source=data,
+            destination=resized,
+            src_transform=transform,
+            src_crs=crs_wkt,
+            dst_transform=dst_transform,
+            dst_crs=crs_wkt,
+            resampling=Resampling.lanczos,
+        )
+        data = resized
+
+    metadata = GeorefMetadata(
+        version=1,
+        crs="EPSG:3857",
+        crs_wkt=crs_wkt,
+        x0=left,
+        y0=top,
+        width_m=width_m,
+        height_m=height_m,
+        out_w=out_w,
+        out_h=out_h,
+        bbox_4326=list(bbox4326),
+        basemap_name=str(basemap_name or "")[:100],
+        exported_at=str(exported_at or "")[:64],
+    )
+    metadata.validate_bounds()
+
+    png_info = PngImagePlugin.PngInfo()
+    png_info.add_text("georef", metadata_to_json(metadata))
+    image = Image.fromarray(np.transpose(data, (1, 2, 0)).astype(np.uint8), "RGB")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True, pnginfo=png_info)
+
+    info = {
+        "zoom": int(result.get("zoom", actual_zoom)),
+        "planned_zoom": planned_zoom,
+        "tile_count": int(result.get("tile_count", plan["tile_count"])),
+        "downloaded_tiles": int(result.get("downloaded_tiles", 0)),
+        "out_w": out_w,
+        "out_h": out_h,
+        "native_w": native_w,
+        "native_h": native_h,
+        # 最终地面分辨率按实际幅面 / 实际像素数现算
+        "resolution_m": (width_m / out_w)
+        * math.cos(math.radians((bbox4326[1] + bbox4326[3]) / 2.0)),
+        "resampled": (out_w, out_h) != (native_w, native_h),
+    }
+    logger.info(
+        "坐标 PNG 导出完成：z=%d | 瓦片=%d | %dx%d → %dx%d | 范围=%.4f x %.4f",
+        info["zoom"], info["tile_count"], native_w, native_h, out_w, out_h,
+        width_m, height_m,
+    )
+    return {"png_bytes": buffer.getvalue(), "metadata": metadata, "info": info}
 
 
 async def export_png(
@@ -459,86 +572,17 @@ async def export_png(
         if int(result.get("downloaded_tiles", 0)) <= 0:
             raise RuntimeError("范围内未成功下载任何瓦片，无法导出 PNG")
 
-        clip_geotiff_to_bbox(tif_path, bbox4326)
-
-        with rasterio.open(tif_path) as src:
-            native_w, native_h = src.width, src.height
-            transform = src.transform
-            crs_wkt = src.crs.wkt if src.crs else "EPSG:3857"
-            left, bottom, right, top = (
-                src.bounds.left, src.bounds.bottom, src.bounds.right, src.bounds.top,
-            )
-            # tile_engine 统一输出 3 波段；防御性处理 1/4 波段的异常瓦片源
-            indexes = (1, 2, 3) if src.count >= 3 else (1, 1, 1)
-            data = src.read(indexes=indexes)
-
-        width_m = right - left
-        height_m = top - bottom
-        max_edge = int(plan["max_edge"])
-        out_long = min(max_edge, max(native_w, native_h))
-        out_w = max(1, int(round(out_long * width_m / max(width_m, height_m))))
-        out_h = max(1, int(round(out_long * height_m / max(width_m, height_m))))
-
-        if (out_w, out_h) != (native_w, native_h):
-            # 降采样保持 bounds 不变：目标 transform 由实际幅面 / 目标像素数反推
-            dst_transform = Affine(
-                width_m / out_w, 0.0, left,
-                0.0, -height_m / out_h, top,
-            )
-            resized = np.empty((3, out_h, out_w), dtype=np.uint8)
-            reproject(
-                source=data,
-                destination=resized,
-                src_transform=transform,
-                src_crs=crs_wkt,
-                dst_transform=dst_transform,
-                dst_crs=crs_wkt,
-                resampling=Resampling.lanczos,
-            )
-            data = resized
-
-        metadata = GeorefMetadata(
-            version=1,
-            crs="EPSG:3857",
-            crs_wkt=crs_wkt,
-            x0=left,
-            y0=top,
-            width_m=width_m,
-            height_m=height_m,
-            out_w=out_w,
-            out_h=out_h,
-            bbox_4326=list(bbox4326),
-            basemap_name=str(basemap_name or "")[:100],
-            exported_at=str(exported_at or "")[:64],
+        return await asyncio.to_thread(
+            _compose_exported_png_sync,
+            tif_path,
+            bbox4326,
+            plan,
+            result,
+            planned_zoom,
+            actual_zoom,
+            basemap_name,
+            exported_at,
         )
-        metadata.validate_bounds()
-
-        png_info = PngImagePlugin.PngInfo()
-        png_info.add_text("georef", metadata_to_json(metadata))
-        image = Image.fromarray(np.transpose(data, (1, 2, 0)).astype(np.uint8), "RGB")
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG", optimize=True, pnginfo=png_info)
-
-        info = {
-            "zoom": int(result.get("zoom", actual_zoom)),
-            "planned_zoom": planned_zoom,
-            "tile_count": int(result.get("tile_count", plan["tile_count"])),
-            "downloaded_tiles": int(result.get("downloaded_tiles", 0)),
-            "out_w": out_w,
-            "out_h": out_h,
-            "native_w": native_w,
-            "native_h": native_h,
-            # 最终地面分辨率按实际幅面 / 实际像素数现算
-            "resolution_m": (width_m / out_w)
-            * math.cos(math.radians((bbox4326[1] + bbox4326[3]) / 2.0)),
-            "resampled": (out_w, out_h) != (native_w, native_h),
-        }
-        logger.info(
-            "坐标 PNG 导出完成：z=%d | 瓦片=%d | %dx%d → %dx%d | 范围=%.4f x %.4f",
-            info["zoom"], info["tile_count"], native_w, native_h, out_w, out_h,
-            width_m, height_m,
-        )
-        return {"png_bytes": buffer.getvalue(), "metadata": metadata, "info": info}
 
 
 def _transparency_state(*images: Image.Image) -> Tuple[bool, bool]:

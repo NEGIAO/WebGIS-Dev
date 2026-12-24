@@ -154,6 +154,11 @@ def test_process_download_task_all_failed_marks_failed_cleans_file_and_refunds(
         "update_task",
         lambda task_id, **fields: updates.append(fields),
     )
+    monkeypatch.setattr(
+        download_module,
+        "update_task_if_active",
+        lambda task_id, **fields: (updates.append(fields), True)[1],
+    )
     monkeypatch.setattr(download_module, "_normalize_bbox", lambda bbox, crs: [0.0, 0.0, 1.0, 1.0])
 
     async def fake_build(*args, **kwargs):
@@ -221,6 +226,11 @@ def test_process_download_task_upstream_error_marks_failed_and_refunds(monkeypat
         "update_task",
         lambda task_id, **fields: updates.append(fields),
     )
+    monkeypatch.setattr(
+        download_module,
+        "update_task_if_active",
+        lambda task_id, **fields: (updates.append(fields), True)[1],
+    )
     monkeypatch.setattr(download_module, "_normalize_bbox", lambda bbox, crs: [0.0, 0.0, 1.0, 1.0])
 
     async def fake_build(*args, **kwargs):
@@ -281,6 +291,11 @@ def test_process_download_task_partial_failure_keeps_success_with_hint(monkeypat
         download_module,
         "update_task",
         lambda task_id, **fields: updates.append(fields),
+    )
+    monkeypatch.setattr(
+        download_module,
+        "update_task_if_active",
+        lambda task_id, **fields: (updates.append(fields), True)[1],
     )
     monkeypatch.setattr(download_module, "_normalize_bbox", lambda bbox, crs: [0.0, 0.0, 1.0, 1.0])
     monkeypatch.setattr(download_module, "estimate_download_cost", lambda count: 1 if count > 0 else 0)

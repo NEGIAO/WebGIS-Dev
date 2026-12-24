@@ -480,9 +480,9 @@ export function createCesiumImageryProvider(
         return null;
     }
 
-    const { subdomains: rangeSubdomains } = normalizeSubdomainRange(url);
-    const templateUrl = toCesiumUrlTemplate(url);
-    const subdomains = descriptor.subdomains || rangeSubdomains;
+    const { url: normalizedUrl, subdomains: rangeSubdomains } = normalizeSubdomainRange(url);
+    const templateUrl = toCesiumUrlTemplate(normalizedUrl);
+    const subdomains = descriptor.subdomains?.length ? descriptor.subdomains : rangeSubdomains;
     const maxLevel = descriptor.maxZoom || 18;
 
     try {

@@ -41,11 +41,26 @@ class DownloadTask(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=_now_beijing)
 
 
+from sqlalchemy import event, update
+
 _engine = create_engine(
     f"sqlite:///{_db_path}",
     echo=False,
-    connect_args={"check_same_thread": False},
+    connect_args={"check_same_thread": False, "timeout": 30},
 )
+
+
+@event.listens_for(_engine, "connect")
+def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+    except Exception:
+        pass
+    finally:
+        cursor.close()
 
 
 def init_download_task_db() -> None:
@@ -162,6 +177,29 @@ def update_task(task_id: str, **fields) -> Optional[DownloadTask]:
         session.commit()
         session.refresh(task)
         return task
+
+
+def update_task_if_active(
+    task_id: str,
+    exclude_statuses: tuple[str, ...] = ("cancelled", "failed", "expired"),
+    **fields,
+) -> bool:
+    """Atomically update a task unless its status is in exclude_statuses.
+
+    Returns True if a row was updated, False if missing or already excluded.
+    """
+    with Session(_engine) as session:
+        values = dict(fields)
+        values["updated_at"] = _now_beijing()
+        stmt = (
+            update(DownloadTask)
+            .where(DownloadTask.id == task_id)
+            .where(DownloadTask.status.not_in(exclude_statuses))
+            .values(**values)
+        )
+        result = session.exec(stmt)
+        session.commit()
+        return bool(result.rowcount)
 
 
 def list_active_tasks_by_user(username: str, cutoff: datetime) -> list[DownloadTask]:

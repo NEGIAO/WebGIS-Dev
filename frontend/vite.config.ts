@@ -50,18 +50,28 @@ function parseEnvFile(filePath: string): Record<string, string> {
     return env;
 }
 
+function mergeProcessViteEnv(fileEnv: Record<string, string>): Record<string, string> {
+    const merged: Record<string, string> = { ...fileEnv };
+    for (const [key, value] of Object.entries(process.env)) {
+        if (key.startsWith('VITE_') && value !== undefined && value !== '') {
+            merged[key] = value;
+        }
+    }
+    return merged;
+}
+
 /**
- * 按 mode 二选一读取 deploy/ 下的 env（build→.env，dev→.env.local），
- * 替代 Vite 默认同时加载两者的行为；仅暴露 VITE_ 前缀变量。
+ * 按 command/mode 二选一读取 deploy/ 下的 env（production/build→.env，dev→.env.local），
+ * 并允许 process.env 中的 VITE_* 显式覆盖文件默认值；仅暴露 VITE_ 前缀变量。
  */
 function selectiveEnvPlugin() {
     return {
         name: 'selective-env',
-        config(_config: UserConfig, { mode }: ConfigEnv) {
+        config(_config: UserConfig, { command, mode }: ConfigEnv) {
             const envDir = fileURLToPath(new URL('../deploy', import.meta.url));
-            const isProd = mode === 'production';
+            const isProd = command === 'build' && mode !== 'development';
             const envFile = isProd ? '.env' : '.env.local';
-            const env = parseEnvFile(path.resolve(envDir, envFile));
+            const env = mergeProcessViteEnv(parseEnvFile(path.resolve(envDir, envFile)));
 
             const prefixedEnv: Record<string, string> = {};
             for (const [key, value] of Object.entries(env)) {
@@ -86,9 +96,9 @@ export default defineConfig(({ command, mode }) => {
     const isProductionLikeBuild = isBuild && mode !== 'development';
 
     const envDir = fileURLToPath(new URL('../deploy', import.meta.url));
-    const isProd = mode === 'production';
+    const isProd = isProductionLikeBuild;
     const activeEnvFile = isProd ? '.env' : '.env.local';
-    const env = parseEnvFile(path.resolve(envDir, activeEnvFile));
+    const env = mergeProcessViteEnv(parseEnvFile(path.resolve(envDir, activeEnvFile)));
 
     // 刷新共享资源清单（见 generate-sharedata-manifest.mjs）
     // 重建 shader bundle 及 public 镜像，避免源码与产物漂移（见 bundle-shaders.mjs）

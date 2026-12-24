@@ -1,14 +1,13 @@
 [project]
 name = "webgis-backend"
 version = "0.1.0"
-description = "WebGIS 后端服务（FastAPI + Pandas）"
+description = "WebGIS 后端服务（FastAPI）"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.100.0",
     "uvicorn[standard]>=0.23.0",
     "httpx>=0.24.0",
-    "pandas>=2.0.0",
     "numpy>=1.26.0",
     "pillow>=11.3.0",
     "rasterio>=1.3.9",
@@ -16,11 +15,9 @@ dependencies = [
     "apscheduler>=3.10.0",
     # 注：Supabase 同步使用自研 SupabaseClient（httpx 直连 REST，见 api/statistics.py），
     # 官方 supabase 包从未被 import，引入它会拖进 pyiceberg/zstandard 等约 36 个无用包(+61MB)
-    "pytz",
     "python-multipart>=0.0.6",
     "shapely>=2.0.0",
     "pyproj>=3.6.0",
-    "python-dotenv>=1.0.0",
 ]
 
 [dependency-groups]

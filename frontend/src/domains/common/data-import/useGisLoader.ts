@@ -28,7 +28,11 @@ import {
     ensureProjectionAvailable,
 } from '@common/data-import/crs/crsUtils';
 import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
-import { confirmLargeFileImport } from '@common/data-import/largeFileConfirm';
+import {
+    CRITICAL_FILE_WARN_BYTES,
+    LARGE_FILE_WARN_BYTES,
+    confirmLargeFileImport,
+} from '@common/data-import/largeFileConfirm';
 import type { ImportContext } from './pipeline/types';
 import {
     createUploadPayloadFromEntries,
@@ -414,9 +418,22 @@ export function useGisLoader(options: { message?: Partial<ImportMessageCollector
             }
             const flattened = await flattenUploadInput(input, { signal: context.signal, onError: recordPreparationError, onProgress: context.onProgress });
             context.signal?.throwIfAborted();
-            // 兜底：前置阶段没能量到体积（如自定义资源对象）时，解平后补一次大体积遮罩确认
+            // 兜底：前置阶段没能量到体积，或压缩包解压后体积跨过警告/高危阈值时，补一次大体积遮罩确认
             const preMeasuredBytes = sizeItems.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
-            if (context.waitForInput && preMeasuredBytes === 0 && flattened.length) {
+            const preMaxFileBytes = sizeItems.reduce((max, item) => Math.max(max, Number(item.size) || 0), 0);
+            const expandedBytes = flattened.reduce(
+                (sum, item) => sum + (item.content instanceof ArrayBuffer ? item.content.byteLength : 0),
+                0,
+            );
+            const expandedMaxFileBytes = flattened.reduce(
+                (max, item) => Math.max(max, item.content instanceof ArrayBuffer ? item.content.byteLength : 0),
+                0,
+            );
+            const needsPostFlattenConfirm =
+                preMeasuredBytes === 0 ||
+                (expandedBytes >= LARGE_FILE_WARN_BYTES && preMeasuredBytes < LARGE_FILE_WARN_BYTES) ||
+                (expandedMaxFileBytes >= CRITICAL_FILE_WARN_BYTES && preMaxFileBytes < CRITICAL_FILE_WARN_BYTES);
+            if (context.waitForInput && needsPostFlattenConfirm && flattened.length) {
                 await confirmLargeFileImport(
                     {
                         itemId: context.itemId || input.name || 'upload',

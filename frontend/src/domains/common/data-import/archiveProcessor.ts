@@ -9,7 +9,7 @@ import { buildResourcePool, classifyArchiveDatasets } from './batchProcessor';
 import { normalizePath, getExtension, getStem, getNameStem } from '@common/utils/pathUtils';
 import { decodeTextContent } from '@common/data-import/textDecoder';
 import { yieldSlice } from './yieldUi';
-import type { DecompressOptions } from './decompressFile';
+import { MAX_ARCHIVE_DEPTH, MAX_TOTAL_UNCOMPRESSED_BYTES, type DecompressOptions } from './decompressFile';
 import { readImportJson } from './jsonReader';
 import { describeTilesetHint, THREE_D_ONLY_ERROR_CODE } from './threeDOnlyData';
 
@@ -222,6 +222,17 @@ export async function buildArchivePackets({
     const packets = [];
     const blobUrls = [];
     options.signal?.throwIfAborted();
+    const archiveDepth = options._archiveDepth ?? 0;
+    const archiveBudget = options._archiveBudget ?? { totalBytes: 0 };
+    if (!options._archiveBudget && Array.isArray(archive?.entries)) {
+        for (const entry of archive.entries) {
+            const bytes = entry?.buffer instanceof ArrayBuffer ? entry.buffer.byteLength : Number(entry?.size) || 0;
+            archiveBudget.totalBytes += bytes;
+            if (archiveBudget.totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+                throw new Error(`压缩包解压总大小超过安全上限（${MAX_TOTAL_UNCOMPRESSED_BYTES / (1024 * 1024)} MB）`);
+            }
+        }
+    }
 
     const resourcePool = buildResourcePool(archive.entries);
     const tasks = classifyArchiveDatasets(archive.entries);
@@ -273,11 +284,19 @@ export async function buildArchivePackets({
             await yieldSlice(); options.signal?.throwIfAborted();
             try {
                 if (!_dispatchGisData) throw new Error('dispatchGisData 未注入');
+                const nextDepth = archiveDepth + 1;
+                if (nextDepth > MAX_ARCHIVE_DEPTH) {
+                    throw new Error(`压缩包嵌套层级超过上限（最多 ${MAX_ARCHIVE_DEPTH} 层）`);
+                }
                 const nested = await _dispatchGisData({
                     content: task.entry.buffer,
                     type: 'kmz',
                     name: task.entry.path,
-                }, options);
+                }, {
+                    ...options,
+                    _archiveDepth: nextDepth,
+                    _archiveBudget: archiveBudget,
+                });
 
                 if (Array.isArray(nested.warnings)) warnings.push(...nested.warnings);
                 if (Array.isArray(nested.errors)) errors.push(...nested.errors);

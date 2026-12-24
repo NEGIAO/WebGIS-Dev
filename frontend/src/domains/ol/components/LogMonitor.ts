@@ -61,6 +61,7 @@ export class Instance {
 	private eventSource: EventSource | null = null;
 	/** 断线自动重连定时器（仅 streamDesired=true 时调度） */
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 	// 缓冲区优化
 	private logBuffer: any[] = [];
@@ -77,6 +78,10 @@ export class Instance {
 			if (this.rafId !== null) {
 				cancelAnimationFrame(this.rafId);
 				this.rafId = null;
+			}
+			if (this.copyResetTimer !== null) {
+				clearTimeout(this.copyResetTimer);
+				this.copyResetTimer = null;
 			}
 			this.closeConnection();
 			this.logBuffer = [];
@@ -205,7 +210,13 @@ export class Instance {
 		try {
 			await navigator.clipboard.writeText(fullText);
 			this.isCopiedAll.value = true;
-			setTimeout(() => (this.isCopiedAll.value = false), 2000);
+			if (this.copyResetTimer !== null) {
+				clearTimeout(this.copyResetTimer);
+			}
+			this.copyResetTimer = setTimeout(() => {
+				this.copyResetTimer = null;
+				this.isCopiedAll.value = false;
+			}, 2000);
 		} catch {
 			// 剪贴板写入失败（常见于非安全上下文）
 			this.message.error('复制全部日志失败，请重试');

@@ -213,17 +213,11 @@ export function toCsvCell(value: unknown): string {
 /**
  * 触发文本文件下载并返回文件大小
  */
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
+
 export function triggerTextDownload(fileName: string, content: string, mimeType?: string): number {
     const blob = new Blob([content], { type: mimeType || 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-
+    triggerBrowserDownload(blob, fileName);
     return blob.size;
 }
 

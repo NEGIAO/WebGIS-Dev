@@ -13,18 +13,28 @@ function requireCanvas2D(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
 }
 
 function boxBlurTileable(src: Float32Array, size: number, radius: number): Float32Array {
+  const temp = new Float32Array(size * size);
   const dst = new Float32Array(size * size);
+  const span = 2 * radius + 1;
+  // Separable 1D horizontal + vertical box blur (tileable)
   for (let y = 0; y < size; y++) {
+    const row = y * size;
     for (let x = 0; x < size; x++) {
       let sum = 0;
-      let count = 0;
-      for (let dy = -radius; dy <= radius; dy++) {
-        for (let dx = -radius; dx <= radius; dx++) {
-          sum += src[((y + dy + size) % size) * size + ((x + dx + size) % size)];
-          count++;
-        }
+      for (let dx = -radius; dx <= radius; dx++) {
+        sum += src[row + ((x + dx + size) % size)];
       }
-      dst[y * size + x] = sum / count;
+      temp[row + x] = sum / span;
+    }
+  }
+  for (let y = 0; y < size; y++) {
+    const row = y * size;
+    for (let x = 0; x < size; x++) {
+      let sum = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        sum += temp[((y + dy + size) % size) * size + x];
+      }
+      dst[row + x] = sum / span;
     }
   }
   return dst;

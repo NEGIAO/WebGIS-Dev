@@ -120,6 +120,3 @@ export const SEARCH_RESULT_STYLE = templateToLegacy('alert_red');
 
 /** 搜索 AOI 结果样式（科技青面边界 + 标注）。 */
 export const SEARCH_AOI_STYLE = templateToLegacy('future_cyan');
-
-/** 用户协助提取 AOI 默认样式（水系蓝边界 + 标注）。 */
-export const AMAP_EXTRACT_AOI_STYLE = templateToLegacy('hydro_blue');

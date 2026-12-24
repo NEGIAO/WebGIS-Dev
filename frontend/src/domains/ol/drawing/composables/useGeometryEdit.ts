@@ -61,7 +61,11 @@ export function createGeometryEditFeature({
         const layer = getOlLayerFromItem(layerItem);
         if (!layer) return false;
         // 路线图层由路径规划器生成，几何与途径步骤强绑定，不开放手动编辑
-        if (layerItem.sourceType === 'route') return false;
+        if (
+            layerItem.sourceType === 'route' ||
+            layerItem.metadata?.category === 'route' ||
+            /_route$/i.test(String(layerItem.type || ''))
+        ) return false;
         if (typeof layer.getSource !== 'function') return false;
         // 仅矢量源可编辑（栅格/瓦片源没有 getFeatures）
         const source = layer.getSource?.();
@@ -388,6 +392,10 @@ export function createGeometryEditFeature({
         return selectedLayerItem;
     }
 
+    function isGeometryEditActive() {
+        return !!selectInteraction;
+    }
+
     return {
         activateGeometryEdit,
         clearGeometryEditInteractions,
@@ -395,6 +403,7 @@ export function createGeometryEditFeature({
         updateSelectedDrawingStyle,
         getSelectedEditFeature,
         getSelectedEditLayerItem,
+        isGeometryEditActive,
         isEditableLayer,
     };
 }

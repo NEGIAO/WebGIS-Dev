@@ -48,6 +48,7 @@ export class PolygonAreaEditor {
 	private ctx: PolygonAreaEditorContext;
 	private subscriber: Subscriber | null = null;
 	private stopPolygonDrawing: (() => void) | null = null;
+	private stopPolygonMoving: (() => void) | null = null;
 	private polygonRightClickEnableTimer: ReturnType<typeof setTimeout> | null = null;
 	private isPolygonRightClickEnabled = false;
 	private deleteButtonEl: HTMLDivElement | null = null;
@@ -117,7 +118,9 @@ export class PolygonAreaEditor {
 			}
 
 			entity.pointTndex = pickedObject.id.customData;
-			movePolygon(entity, window.mainViewer!, (value: any) => {
+			this.stopPolygonMoving?.();
+			this.stopPolygonMoving = movePolygon(entity, window.mainViewer!, (value: any) => {
+				this.stopPolygonMoving = null;
 				this.ctx.setEntity(value as PolygonDrawingResult);
 				this.ctx.onAreaUpdated();
 				this.ctx.requestRecalculate();
@@ -229,6 +232,8 @@ export class PolygonAreaEditor {
 	 * 复位交互状态（保留浮层 DOM，供下次绘制复用）。
 	 */
 	reset(): void {
+		this.stopPolygonMoving?.();
+		this.stopPolygonMoving = null;
 		this.suspendDrawing();
 		this.isPolygonRightClickEnabled = false;
 		if (this.polygonRightClickEnableTimer) {

@@ -9,8 +9,6 @@ export {
     resolveTocExportFormatFromCommand,
 } from './protocol';
 
-export { buildKmlContent, exportFeaturesAsKml } from './actions/exportService';
-
 export {
     normalizeLayerIdList,
     findTreeNodeByIdRecursive,

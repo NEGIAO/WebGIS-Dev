@@ -141,7 +141,8 @@ export function useLayerCustomWmsAndSearch(deps: LayerCustomWmsAndSearchDeps) {
 
 	const getCurrentMapBound = () => {
 		try {
-			const map = deps.mapInstance()?.value;
+			const raw = deps.mapInstance();
+			const map = raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
 			if (!map) return undefined;
 			const view = map.getView?.();
 			const size = map.getSize?.();
@@ -164,6 +165,7 @@ export function useLayerCustomWmsAndSearch(deps: LayerCustomWmsAndSearchDeps) {
 			pageSize: payload.pageSize ?? 10,
 			tiandituTk: deps.tiandituTk(),
 			mapBound: getCurrentMapBound(),
+			signal: payload.signal,
 		}).then((response: any) => response?.data || { items: [], total: 0 });
 	};
 

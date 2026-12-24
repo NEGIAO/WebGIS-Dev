@@ -126,17 +126,31 @@ def _record_bucket(key: str, max_failures: int) -> None:
 
 
 def _sweep_if_needed() -> None:
-    """桶数量超限时清理无失败记录且未锁定的条目（调用方需持锁）。"""
+    """桶数量超限时清理过期且未锁定的条目（调用方需持锁）；仍超限则淘汰最早失效条目。"""
     if len(_buckets) <= _MAX_TRACKED_BUCKETS:
         return
     now = _now()
+    cutoff = now - WINDOW_SECONDS
     stale = [
         key
         for key, bucket in _buckets.items()
-        if not bucket.get("fails") and float(bucket.get("locked_until") or 0.0) <= now
+        if float(bucket.get("locked_until") or 0.0) <= now
+        and (not bucket.get("fails") or max(bucket["fails"]) < cutoff)
     ]
     for key in stale:
         _buckets.pop(key, None)
+    if len(_buckets) > _MAX_TRACKED_BUCKETS:
+        # 硬上限保护：按最近活跃时间淘汰最旧条目
+        ordered = sorted(
+            _buckets.items(),
+            key=lambda kv: max(
+                float(kv[1].get("locked_until") or 0.0),
+                max(kv[1]["fails"]) if kv[1].get("fails") else 0.0,
+            ),
+        )
+        drop_count = len(_buckets) - _MAX_TRACKED_BUCKETS
+        for key, _ in ordered[:drop_count]:
+            _buckets.pop(key, None)
 
 
 def check_login_allowed(account: str, ip: str) -> Tuple[bool, int, str]:
@@ -176,6 +190,7 @@ def record_login_failure(account: str, ip: str) -> None:
     client_ip = str(ip or "").strip()
 
     with _lock:
+        _sweep_if_needed()
         if normalized_account:
             _record_bucket(_account_key(normalized_account), ACCOUNT_MAX_FAILURES)
         if client_ip:

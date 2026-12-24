@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import io
 import json
 import math
@@ -16,15 +17,19 @@ import zipfile
 from typing import Any, Dict, Tuple
 
 import numpy as np
-from pyproj import Transformer
+from pyproj import CRS, Transformer
 
 from .metadata import GeorefMetadata
 
 MAX_MODEL_BYTES = 64 * 1024 * 1024
 GLB_MAGIC = b"glTF"
 _JSON_CHUNK = 0x4E4F534A
-_BIN_CHUNK = 0x004E4942
 SCALE_MODES = ("metric_enu", "canvas_fit")
+
+
+@lru_cache(maxsize=64)
+def _cached_transformer(src_crs: str, dst_crs: str) -> Transformer:
+    return Transformer.from_crs(src_crs, dst_crs, always_xy=True)
 
 
 def _numeric_vec(value: Any, default: Tuple[float, ...], label: str) -> np.ndarray:
@@ -87,8 +92,10 @@ def _parse_glb_enu_bounds(model_bytes: bytes) -> Tuple[np.ndarray, np.ndarray]:
     if declared > len(model_bytes):
         raise ValueError("GLB 声明长度超过实际字节数")
     offset, gltf = 12, None
-    while offset + 8 <= len(model_bytes):
+    while offset + 8 <= declared:
         length, kind = struct.unpack_from("<II", model_bytes, offset)
+        if offset + 8 + length > declared:
+            raise ValueError("GLB chunk 长度越界")
         chunk = model_bytes[offset + 8: offset + 8 + length]
         if kind == _JSON_CHUNK:
             try:
@@ -148,15 +155,30 @@ def _parse_glb_enu_bounds(model_bytes: bytes) -> Tuple[np.ndarray, np.ndarray]:
     scene_nodes = scene.get("nodes") if isinstance(scene, dict) else None
     if scene_nodes is not None and not isinstance(scene_nodes, list):
         raise ValueError("GLB scene.nodes 必须是数组")
-    roots = scene_nodes or list(range(len(nodes)))
+    if scene_nodes is not None and len(scene_nodes) > 0:
+        roots = scene_nodes
+    else:
+        # glTF 2.0 隐式根节点：未被任何 node.children 引用的节点（避免子节点被重复遍历）
+        child_indices = {
+            c
+            for n in nodes
+            if isinstance(n, dict) and isinstance(n.get("children"), list)
+            for c in n["children"]
+            if is_index(c)
+        }
+        roots = [i for i in range(len(nodes)) if i not in child_indices]
 
     gltf_min = np.full(3, np.inf, dtype=np.float64)
     gltf_max = np.full(3, -np.inf, dtype=np.float64)
+    # glTF 2.0 §3.7.3.1 要求节点层级为森林：全局 visited 防止共享子节点 DAG 造成 O(2^N) 指数 DoS
+    visited: set[int] = set()
 
-    def visit(index: int, parent: np.ndarray, path: frozenset[int]) -> None:
-        # path 记录当前祖先链：畸形 GLB 的循环引用直接跳过，避免无限递归
-        if index < 0 or index >= len(nodes) or index in path:
+    def visit(index: int, parent: np.ndarray) -> None:
+        if index < 0 or index >= len(nodes):
             return
+        if index in visited:
+            return
+        visited.add(index)
         node = nodes[index]
         if not isinstance(node, dict):
             return
@@ -198,11 +220,11 @@ def _parse_glb_enu_bounds(model_bytes: bytes) -> Tuple[np.ndarray, np.ndarray]:
         children = node.get("children")
         for child in children if isinstance(children, list) else []:
             if is_index(child):
-                visit(child, world, path | {index})
+                visit(child, world)
 
     for root in roots:
         if is_index(root):
-            visit(root, np.eye(4, dtype=np.float64), frozenset())
+            visit(root, np.eye(4, dtype=np.float64))
 
     if not np.all(np.isfinite(gltf_min)) or not np.all(np.isfinite(gltf_max)):
         raise ValueError("GLB 未找到可用的 POSITION accessor 边界（min/max）")
@@ -225,7 +247,7 @@ def _parse_glb_enu_bounds(model_bytes: bytes) -> Tuple[np.ndarray, np.ndarray]:
 def _enu_to_ecef_matrix(lon_deg: float, lat_deg: float, altitude_m: float) -> np.ndarray:
     """ENU(Z-up) → ECEF 4×4 变换矩阵（列向量约定）。"""
     lon, lat = math.radians(lon_deg), math.radians(lat_deg)
-    transformer = Transformer.from_crs("EPSG:4979", "EPSG:4978", always_xy=True)
+    transformer = _cached_transformer("EPSG:4979", "EPSG:4978")
     ox, oy, oz = transformer.transform(lon_deg, lat_deg, altitude_m)
     east = np.array([-math.sin(lon), math.cos(lon), 0.0])
     north = np.array([-math.sin(lat) * math.cos(lon), -math.sin(lat) * math.sin(lon), math.cos(lat)])
@@ -259,7 +281,7 @@ def _region_from_local_bounds(
     Returns:
         `[west, south, east, north, min_height, max_height]`。
     """
-    ecef_to_geo = Transformer.from_crs("EPSG:4978", "EPSG:4979", always_xy=True)
+    ecef_to_geo = _cached_transformer("EPSG:4978", "EPSG:4979")
     lons: list[float] = []
     lats: list[float] = []
     heights: list[float] = []
@@ -275,6 +297,14 @@ def _region_from_local_bounds(
                 heights.append(float(height))
     west, east = min(lons), max(lons)
     south, north = min(lats), max(lats)
+    # 平面墙/扁平几何允许极小 epsilon 扩展，避免误拒合法 2D 平面模型
+    eps = 1e-7
+    if west == east:
+        west -= eps
+        east += eps
+    if south == north:
+        south -= eps
+        north += eps
     if not (west < east and south < north):
         raise ValueError("模型包围区域退化，无法生成合法 region")
     return [
@@ -311,17 +341,33 @@ def restore_model3d_tileset(
     cy_proj = metadata.y0 - 0.5 * metadata.height_m
     # sidecar 的 crs 来自用户上传：无效 CRS / 坐标不可换算属输入错误（400），
     # 不能让 pyproj 的 CRSError 落到通用 500 分支并回显内部细节。
+    src_crs_key = metadata.crs or metadata.crs_wkt
     try:
-        to_wgs84 = Transformer.from_crs(metadata.crs, "EPSG:4326", always_xy=True)
+        to_wgs84 = _cached_transformer(src_crs_key, "EPSG:4326")
         lon_c, lat_c = to_wgs84.transform(cx_proj, cy_proj)
     except Exception as exc:
         raise ValueError(f"坐标元数据 CRS 无法转换到 WGS84：{metadata.crs}") from exc
     if not (math.isfinite(lon_c) and math.isfinite(lat_c)):
         raise ValueError("影像中心投影坐标无法转换为 WGS84")
 
-    lat_scale = math.cos(math.radians(lat_c))
-    if lat_scale <= 0:
-        raise ValueError("影像中心纬度无法计算真实地面尺度")
+    # 仅 Web Mercator（EPSG:3857 等别名）需乘 cos(lat) 消除墨卡托投影拉伸；UTM/CGCS2000 等本身即真实米制
+    is_web_mercator = False
+    try:
+        epsg = CRS.from_user_input(src_crs_key).to_epsg()
+        if epsg in (3857, 900913, 3785):
+            is_web_mercator = True
+        elif epsg is None:
+            norm_crs = str(metadata.crs or "").strip().upper()
+            is_web_mercator = norm_crs in {"EPSG:3857", "EPSG:900913", "EPSG:3785"}
+    except Exception:
+        norm_crs = str(metadata.crs or "").strip().upper()
+        is_web_mercator = norm_crs in {"EPSG:3857", "EPSG:900913", "EPSG:3785"}
+    if is_web_mercator:
+        lat_scale = math.cos(math.radians(lat_c))
+        if lat_scale <= 0:
+            raise ValueError("影像中心纬度无法计算真实地面尺度")
+    else:
+        lat_scale = 1.0
     true_width_m = metadata.width_m * lat_scale
     true_height_m = metadata.height_m * lat_scale
 
@@ -381,9 +427,14 @@ def restore_model3d_tileset(
     }
 
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("tileset.json", json.dumps(tileset, ensure_ascii=False, separators=(",", ":")))
-        archive.writestr("model.glb", model_bytes)
+    with zipfile.ZipFile(buffer, "w") as archive:
+        # tileset.json 用 DEFLATE 压缩；model.glb 已高度二进制压缩，用 ZIP_STORED 省去数秒无意义 CPU 压缩
+        archive.writestr(
+            "tileset.json",
+            json.dumps(tileset, ensure_ascii=False, separators=(",", ":")),
+            compress_type=zipfile.ZIP_DEFLATED,
+        )
+        archive.writestr("model.glb", model_bytes, compress_type=zipfile.ZIP_STORED)
 
     return {
         "zip_bytes": buffer.getvalue(),

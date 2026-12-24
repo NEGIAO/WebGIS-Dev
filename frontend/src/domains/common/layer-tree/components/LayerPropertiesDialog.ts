@@ -7,8 +7,6 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import {
 	computed,
 	defineComponent,
-	onBeforeUnmount,
-	onMounted,
 	ref,
 	watch,
 	type ExtractPropTypes,
@@ -55,6 +53,7 @@ const propDefine = {
 export type LayerPropertiesDialogProps = ExtractPropTypes<typeof propDefine>;
 
 const SOURCE_TYPE_KEYS: Record<string, string> = {
+	location: 'layer.properties.sourceLocation',
 	draw: 'layer.properties.sourceDraw',
 	upload: 'layer.properties.sourceUpload',
 	search: 'layer.properties.sourceSearch',
@@ -195,24 +194,10 @@ export class Instance {
 				this.crsCustom.value = '';
 			},
 		);
-
-		onMounted(() => {
-			document.addEventListener('keydown', this.handleKeydown);
-		});
-
-		onBeforeUnmount(() => {
-			document.removeEventListener('keydown', this.handleKeydown);
-		});
 	}
 
 	public applyCrsReset = () => {
 		if (!this.crsNext.value || !this.nodeId.value) return;
 		this.emit('reproject', { layerId: this.nodeId.value, crs: this.crsNext.value });
-	};
-
-	private handleKeydown = (event: KeyboardEvent) => {
-		if (event.key === 'Escape' && this.props.visible) {
-			this.emit('close');
-		}
 	};
 }

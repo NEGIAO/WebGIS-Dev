@@ -1,3 +1,4 @@
+import { setCachedQuotaSnapshot } from '@/api/quotaNotice';
 import { apiAuthMe } from '@/api/backend/auth';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
@@ -91,6 +92,12 @@ export const useAuthStore = defineStore('authStore', () => {
                 ? (payload as { user?: AuthUser }).user
                 : null;
             user.value = nextUser && typeof nextUser === 'object' ? (nextUser as AuthUser) : null;
+            if (payload && typeof payload === 'object') {
+                const quotaObj = (payload as { quota?: Record<string, unknown> }).quota;
+                if (quotaObj && typeof quotaObj === 'object') {
+                    setCachedQuotaSnapshot(quotaObj);
+                }
+            }
             validatedToken.value = token;
             return true;
         } catch (error: any) {
@@ -101,7 +108,8 @@ export const useAuthStore = defineStore('authStore', () => {
             const isSessionExpired =
                 status === 401 &&
                 detailCode !== 'LOGIN_REQUIRED' &&
-                detailCode !== 'GUEST_NO_TOKEN';
+                detailCode !== 'GUEST_NO_TOKEN' &&
+                detailCode !== 'GUEST_TOKEN_REQUIRED';
             if (isSessionExpired) {
                 markSessionExpired();
             } else {

@@ -48,11 +48,18 @@ _LEGACY_CHINA_DATUM_KEYWORDS = ("xian 1980", "xi'an 1980", "xian_1980", "beijing
 # GeoTIFF 文件头：小端/大端 × 经典 TIFF / BigTIFF。上传内容必须以其中之一开头。
 _TIFF_MAGIC_PREFIXES = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 
-# PROJ 流水线中的 Helmert 步骤（基准转换）：proj=helmert 后紧跟若干 key=value 参数。
+# PROJ 流水线中的 Helmert 步骤（基准转换）：proj=helmert 前后或参数内均可能带 +inv / inv。
 # 兼容两种写法：`+step +proj=helmert +x=… +s=…` 与无加号的 `step proj=helmert x=… s=…`
 #（pyproj 的 Transformer.definition 在新版 PROJ 中返回后者）；参数遇下一个 step 即止。
-_HELMERT_STEP_RE = re.compile(r"\+?\s*proj=helmert(?P<body>(?:\s+\+?[A-Za-z_0-9]+=[^+\s]+)*)")
+_HELMERT_STEP_RE = re.compile(
+    r"(?:(?:^|\s)(?P<inv_pre>\+?inv)\s+)?\+?\s*proj=helmert"
+    r"(?P<body>(?:\s+(?!\+?step\b)(?:\+?inv(?=\s|$)|\+?[A-Za-z_0-9]+=[^+\s]+))*)"
+)
+_HELMERT_INV_FLAG_RE = re.compile(r"(?:^|\s)\+?inv(?=\s|$)")
 _HELMERT_PARAM_RE = re.compile(r"\+?([A-Za-z_0-9]+)=([^+\s]+)")
+
+MAX_RASTER_INPUT_PIXELS = 100_000_000
+MAX_RASTER_BANDS = 32
 
 
 def _extract_epsg_code(query: str) -> Optional[int]:
@@ -98,31 +105,33 @@ def _has_effective_towgs84(proj4_text: str) -> bool:
     return len(values) in (3, 7) and any(abs(v) > 1e-9 for v in values)
 
 
-def _resolve_datum_shift(crs: CRS) -> Tuple[str, str]:
+def _resolve_datum_shift(crs: CRS) -> str:
     """求 crs → WGS84 的最佳可用基准转换。
 
     Returns:
-        ``(towgs84 片段, 警告)``。仅当最佳操作是三/七参数 Helmert 时折算为 ``+towgs84=...``
-        （proj4 约定为 position_vector 旋转约定，coordinate_frame 需取反旋转角）；
-        格网 / 多项式类操作无法用 proj4 表达，只返回警告；同一基准（参数全零）返回空。
+        ``+towgs84=...`` 片段（无可用单步 Helmert 或多步流水线则返回空串）。
+        兼容 ``inv proj=helmert`` 逆变换（对 7 参数整体取反）与 coordinate_frame 旋转符号约定。
     """
     try:
         if not (crs.is_projected or crs.is_geographic):
-            return "", ""
-        group = TransformerGroup(crs, "EPSG:4326", always_xy=True)
+            return ""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            group = TransformerGroup(crs, "EPSG:4326", always_xy=True)
     except Exception:
-        return "", ""
+        return ""
 
     transformers = list(getattr(group, "transformers", None) or [])
     if not transformers:
-        return "", ""
+        return ""
     best = transformers[0]
     definition = str(getattr(best, "definition", "") or "")
 
-    match = _HELMERT_STEP_RE.search(definition)
-    if not match:
-        # 无需基准转换（同一基准）或非 Helmert 类操作（格网 / 多项式），均不追加参数
-        return "", ""
+    matches = list(_HELMERT_STEP_RE.finditer(definition))
+    # 多步 Helmert 流水线无法无损折叠为单个 +towgs84，跳过避免引入数十至百米级系统偏差
+    if len(matches) != 1:
+        return ""
+    match = matches[0]
 
     params: Dict[str, str] = dict(_HELMERT_PARAM_RE.findall(match.group("body")))
 
@@ -138,10 +147,14 @@ def _resolve_datum_shift(crs: CRS) -> Tuple[str, str]:
     if str(params.get("convention", "position_vector")).lower() == "coordinate_frame":
         # EPSG 9606/9607（坐标框架旋转）与 EPSG 1033（位置矢量）旋转符号相反
         rx, ry, rz = -rx, -ry, -rz
+    if match.group("inv_pre") or _HELMERT_INV_FLAG_RE.search(match.group("body")):
+        tx, ty, tz = -tx, -ty, -tz
+        rx, ry, rz = -rx, -ry, -rz
+        scale = -scale
     values = (tx, ty, tz, rx, ry, rz, scale)
     if not any(abs(v) > 1e-12 for v in values):
-        return "", ""
-    return "+towgs84=" + ",".join(f"{v:.10g}" for v in values), ""
+        return ""
+    return "+towgs84=" + ",".join(f"{v:.10g}" for v in values)
 
 
 def _build_datum_warning(crs: CRS) -> str:
@@ -183,7 +196,7 @@ def _crs_proj4(crs: CRS) -> str:
         proj4_text = ""
     if not proj4_text or _has_effective_towgs84(proj4_text):
         return proj4_text
-    towgs84, _ = _resolve_datum_shift(crs)
+    towgs84 = _resolve_datum_shift(crs)
     if not towgs84:
         return proj4_text
     # +type=crs 之后的参数在部分 proj4 实现里会被忽略，插到它前面
@@ -377,6 +390,14 @@ def reproject_geotiff_bytes(
         with src_mem.open(driver="GTiff") as src:
             if src.transform is None or src.transform.is_identity:
                 raise UnsupportedRasterError("GeoTIFF 缺少地理参考信息（仿射变换为空），无法重投影")
+            if src.width <= 0 or src.height <= 0:
+                raise UnsupportedRasterError("GeoTIFF 尺寸无效")
+            if (src.width * src.height) > MAX_RASTER_INPUT_PIXELS:
+                raise UnsupportedRasterError(
+                    f"GeoTIFF 输入像元总数超过上限（{MAX_RASTER_INPUT_PIXELS:,}），请先裁剪或降采样"
+                )
+            if src.count <= 0 or src.count > MAX_RASTER_BANDS:
+                raise UnsupportedRasterError(f"GeoTIFF 波段数超过上限（最多 {MAX_RASTER_BANDS} 波段）")
 
             # 源坐标系：人工指定 > 文件内嵌 CRS
             src_crs_input = str(source_crs or "").strip()
@@ -408,12 +429,27 @@ def reproject_geotiff_bytes(
             else:
                 src_code = str(src_crs_ri)
 
+            bounds_left, bounds_bottom, bounds_right, bounds_top = src.bounds
+            # 地理坐标系重投影至 EPSG:3857 时钳制极区纬度，防止 ±90° 投影畸变导致纵横比塌缩
+            if (
+                normalized_target == "EPSG:3857"
+                and py_src_crs is not None
+                and py_src_crs.is_geographic
+            ):
+                bounds_bottom = max(-85.05112878, bounds_bottom)
+                bounds_top = min(85.05112878, bounds_top)
+                if bounds_bottom >= bounds_top:
+                    raise ValueError("GeoTIFF 纬度范围超出 Web Mercator 有效区间（±85.05°）")
+
             transform, width, height = calculate_default_transform(
                 src_crs_ri,
                 dst_crs_ri,
                 src.width,
                 src.height,
-                *src.bounds,
+                bounds_left,
+                bounds_bottom,
+                bounds_right,
+                bounds_top,
             )
 
             if not (width > 0 and height > 0):
@@ -466,12 +502,15 @@ def reproject_geotiff_bytes(
                     colormap = None
             resampling = _select_resampling(dst_dtype, src.count, palette=colormap is not None)
 
-            # nodata 透传；源无 nodata 但带内部掩膜时，把掩膜映射到目标网格：
-            # 可折算为 nodata（浮点 NaN / 整型且 0 未被占用）就写 nodata，
-            # 否则（整型且 0 是真实值）把掩膜本身写入输出 GeoTIFF，避免透明区域信息丢失。
+            # 保留光度解释 / ExtraSamples 标签（RGBA 等）
+            colorinterp = src.colorinterp
+            has_native_alpha = bool(colorinterp and ColorInterp.alpha in colorinterp)
+
+            # nodata 透传；源无 nodata 且无原生 alpha 波段但带内部掩膜时，才提取并重投影掩膜
+            # （RGBA 若写 1-bit 内部 per_dataset 掩膜会把半透明边缘二值化）。
             dst_nodata = src_nodata
             warped_validity = None
-            if dst_nodata is None:
+            if dst_nodata is None and not has_native_alpha:
                 try:
                     validity = src.dataset_mask()
                 except Exception:
@@ -493,9 +532,6 @@ def reproject_geotiff_bytes(
                     )
             if dst_nodata is not None:
                 profile["nodata"] = dst_nodata
-
-            # 保留光度解释 / ExtraSamples 标签（RGBA 等）
-            colorinterp = src.colorinterp
 
             with MemoryFile() as dst_mem:
                 with dst_mem.open(**profile) as dst:

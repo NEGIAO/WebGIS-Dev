@@ -4,6 +4,10 @@
  *           ResizeObserver / 状态 watch 联动、统一 Action Router 注册与 onUnmounted 资源清理。
  */
 import { onMounted, onUnmounted, watch, type Ref, type ShallowRef } from 'vue';
+import { createRouteStyleFn } from '@ol/routing/renderers/useRouteRendering';
+import { unregisterQuerySource } from '@common/data-protocol/querySource';
+import { forgetSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
+import { clearManagedVectorQueryDescriptor } from '@ol/layer/composables/useManagedLayerRegistry';
 import Map from 'ol/Map';
 import View from 'ol/View';
 import { fromLonLat, toLonLat } from 'ol/proj';
@@ -133,6 +137,7 @@ export interface UseMapBootstrapDeps {
     setUserLayerOpacity: (layerId: string, opacity: number) => any;
     /** 栅格图层 NoData（背景透明）/ 忽略 alpha */
     setUserLayerNodata: (payload: { layerId: string; nodataValue: string | null }) => any;
+    setUserLayerColorRamp: (payload: { layerId: string; colorRamp: string | null }) => any;
     toggleUserLayerExtent: (payload: { layerId: string }) => any;
     resolveUserLayerExtent4326: (payload: { layerId: string }) => any;
     listExtentSources: () => any;
@@ -141,8 +146,12 @@ export interface UseMapBootstrapDeps {
     zoomToUserLayer: (layerId: string) => any;
     redeclareLayerCrs: (payload: { layerId: string; crs: string }) => any;
     olRemoteServiceAdapter: any;
+    userDataLayers?: any[];
+    disposeExtentOverlay?: () => void;
+    disposeLayerControlHandlers?: () => void;
     setDrawLayerInstance: (layer: any) => void;
     setBusRouteLayer: (layer: any) => void;
+    setUserLocationLayer?: (layer: any) => void;
     onResetRuntimeState?: () => void;
 }
 
@@ -214,6 +223,7 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         setUserLayerVisibility,
         setUserLayerOpacity,
         setUserLayerNodata,
+        setUserLayerColorRamp,
         toggleUserLayerExtent,
         resolveUserLayerExtent4326,
         listExtentSources,
@@ -222,8 +232,12 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         zoomToUserLayer,
         redeclareLayerCrs,
         olRemoteServiceAdapter,
+        userDataLayers,
+        disposeExtentOverlay,
+        disposeLayerControlHandlers,
         setDrawLayerInstance,
         setBusRouteLayer,
+        setUserLocationLayer,
         onResetRuntimeState,
     } = deps;
 
@@ -315,6 +329,7 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
             style: (feature) =>
                 feature.get('type') === 'accuracy' ? styles.userAccuracy : styles.userPoint,
         });
+        setUserLocationLayer?.(userLayer);
         const busPickLayer = new VectorLayer({
             source: busPickSource,
             zIndex: Z_INDEX.BUS_PICK,
@@ -327,37 +342,19 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
             zIndex: Z_INDEX.WEATHER_PICK,
             style: styles.weatherPick,
         });
+        const routeStyleFn = createRouteStyleFn({
+            getCurrentBusStepIndex,
+            getCurrentDriveStepIndex,
+            getBusStepStyle,
+            getBusStepPointStyle,
+            getDriveStepStyle,
+        });
         const busRouteLayer = new VectorLayer({
             source: busRouteSource,
             zIndex: Z_INDEX.BUS_ROUTE,
-            style: (feature) => {
-                if (feature.get('routeMode') === 'drive') {
-                    const stepIndex = Number(feature.get('stepIndex'));
-                    const isStepSegment = Number.isFinite(stepIndex) && stepIndex >= 0;
-                    const activeDriveStep = getCurrentDriveStepIndex();
-                    const isActive = activeDriveStep >= 0 && stepIndex === activeDriveStep;
-                    return getDriveStepStyle(stepIndex, isActive, isStepSegment);
-                }
-                if (feature.getGeometry()?.getType?.() === 'Point') {
-                    const stepIndex = Number(feature.get('stepIndex') ?? 0);
-                    const stepIndices = feature.get('stepIndices');
-                    const markerRole = String(feature.get('markerRole') || 'segment-start');
-                    const stationName = String(feature.get('stationName') || '');
-                    const activeBusStep = getCurrentBusStepIndex();
-                    const isActive =
-                        activeBusStep >= 0 &&
-                        (Array.isArray(stepIndices)
-                            ? stepIndices.map((v: any) => Number(v)).includes(activeBusStep)
-                            : activeBusStep === stepIndex);
-                    return getBusStepPointStyle(stepIndex, markerRole, isActive, stationName);
-                }
-                const segmentType = Number(feature.get('segmentType') ?? 0);
-                const stepIndex = Number(feature.get('stepIndex') ?? 0);
-                const activeBusStep = getCurrentBusStepIndex();
-                const isActive = activeBusStep >= 0 && activeBusStep === stepIndex;
-                return getBusStepStyle(stepIndex, segmentType === 1, isActive);
-            },
+            style: routeStyleFn,
         });
+        busRouteLayer.set('routeStyleFn', routeStyleFn);
         setBusRouteLayer(busRouteLayer);
 
         // 搜索结果图层（点）
@@ -497,9 +494,10 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         }
 
         // ========== 用户定位 ==========
+        // 自动定位不再擅自移动视图：分享入口静默入 TOC，普通入口询问 3s（未同意仅入 TOC 并显示）
         const locatedResult = isSharedEntry
             ? await zoomToUser({ animate: false, silent: true })
-            : await zoomToUser();
+            : await zoomToUser({ animate: false, confirmBeforeMove: true });
         if (componentUnmountedRef.value) return;
 
         if (!locatedResult) {
@@ -598,6 +596,7 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         searchLayer = null;
         setBusRouteLayer(null);
         setDrawLayerInstance(null);
+        setUserLocationLayer?.(null);
         rightDragZoomController = null;
         rightDragZoomControllerRef.value = null;
         compassManagerRef = null;
@@ -683,6 +682,8 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
             setUserLayerOpacity(layerId, opacity),
         setUserLayerNodata: ({ layerId, nodataValue }: { layerId: string; nodataValue: string | null }) =>
             setUserLayerNodata({ layerId, nodataValue }),
+        setUserLayerColorRamp: ({ layerId, colorRamp }: { layerId: string; colorRamp: string | null }) =>
+            setUserLayerColorRamp({ layerId, colorRamp }),
         toggleUserLayerExtent: ({ layerId }: { layerId: string }) =>
             toggleUserLayerExtent({ layerId }),
         resolveUserLayerExtent4326: ({ layerId }: { layerId: string }) =>
@@ -720,6 +721,25 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         rightDragZoomControllerRef.value = null;
         disposeAllMonitors?.();
         disposeSelectionWatcher?.();
+        disposeLayerControlHandlers?.();
+        olRemoteServiceAdapter?.dispose?.();
+        disposeExtentOverlay?.();
+        if (Array.isArray(userDataLayers)) {
+            userDataLayers.forEach((record: any) => {
+                const id = String(record?.id || '').trim();
+                try { record?._disposePresentation?.(); } catch { /* ignore */ }
+                try { record?._disposeImportResources?.(); } catch { /* ignore */ }
+                if (id) {
+                    unregisterQuerySource(id);
+                    unregisterQuerySource(`raster_${id}`);
+                    clearManagedVectorQueryDescriptor(id);
+                    forgetSourceSnapshot(id);
+                }
+                try { record?.labelLayer?.dispose?.(); } catch { /* ignore */ }
+                try { record?.layer?.dispose?.(); } catch { /* ignore */ }
+            });
+            userDataLayers.length = 0;
+        }
         clearOlPresentationBindings();
         clearOlPresentationResources();
         emitBaseLayersChangeBatched.cancel?.();
@@ -727,7 +747,11 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         _cleanupMapEventHandlers?.();
         _cleanupMapEventHandlers = null;
         attrStore.setMapExtent(null);
-        if (mapInstance.value) mapInstance.value.setTarget(undefined);
+        if (mapInstance.value) {
+            try { mapInstance.value.setTarget(undefined); } catch { /* ignore */ }
+            try { mapInstance.value.dispose(); } catch { /* ignore */ }
+            mapInstance.value = null;
+        }
     });
 
     return {

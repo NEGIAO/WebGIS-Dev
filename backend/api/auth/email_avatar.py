@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
 import hashlib
 import logging
@@ -146,6 +147,42 @@ def build_gravatar_avatar_url(email: Optional[str], size: int = 200) -> str:
     return GRAVATAR_AVATAR_URL_TEMPLATE.format(digest=digest, size=resolved_size)
 
 
+_REAL_ASYNC_CLIENT_CLS = httpx.AsyncClient
+_gravatar_client: httpx.AsyncClient | None = None
+_gravatar_client_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_gravatar_client() -> httpx.AsyncClient:
+    """复用 Gravatar 探测连接池（绑定当前事件循环，跨循环或关闭时重建）。"""
+    global _gravatar_client, _gravatar_client_loop
+    loop = asyncio.get_running_loop()
+    if (
+        _gravatar_client is None
+        or _gravatar_client.is_closed
+        or _gravatar_client_loop is not loop
+        or _gravatar_client_loop.is_closed()
+    ):
+        _gravatar_client = httpx.AsyncClient(
+            timeout=GRAVATAR_PROBE_TIMEOUT_SECONDS,
+            follow_redirects=True,
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+        )
+        _gravatar_client_loop = loop
+    return _gravatar_client
+
+
+async def close_gravatar_client() -> None:
+    """关闭 Gravatar 探测连接池（应用关闭时调用）。"""
+    global _gravatar_client, _gravatar_client_loop
+    client, loop = _gravatar_client, _gravatar_client_loop
+    _gravatar_client = None
+    _gravatar_client_loop = None
+    if client is not None and not client.is_closed:
+        current_loop = asyncio.get_running_loop()
+        if loop is current_loop and not loop.is_closed():
+            await client.aclose()
+
+
 async def probe_gravatar_avatar_url(
     email: Optional[str],
     *,
@@ -176,8 +213,12 @@ async def probe_gravatar_avatar_url(
 
     url = GRAVATAR_AVATAR_URL_TEMPLATE.format(digest=digest, size=resolved_size)
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            response = await client.head(url, headers={"Accept": "image/*"})
+        if httpx.AsyncClient is _REAL_ASYNC_CLIENT_CLS:
+            client = _get_gravatar_client()
+            response = await client.head(url, headers={"Accept": "image/*"}, timeout=timeout)
+        else:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+                response = await client.head(url, headers={"Accept": "image/*"})
         content_type = str(response.headers.get("content-type") or "").strip().lower()
         if response.status_code == 200 and content_type.startswith("image/"):
             _set_cached_gravatar_probe(cache_key, url, GRAVATAR_CACHE_HIT_TTL_SECONDS)

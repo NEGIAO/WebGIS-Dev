@@ -12,7 +12,7 @@ export async function apiLogVisit(payload: any = {}) {
         gps_timestamp: payload.gps_timestamp || '',
         geo_permission: payload.geo_permission || 'unknown',
         gps_error: payload.gps_error || '',
-    });
+    }, { silent: true } as any);
 }
 
 export async function apiStatisticsCenter() {

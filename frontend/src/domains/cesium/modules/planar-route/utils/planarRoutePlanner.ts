@@ -160,11 +160,63 @@ export async function planPlanarRoutes(request: PlanarRoutePlanRequest): Promise
 			return null;
 		}
 		const previewLocalSegments = roundPlanarRouteSegments(localRoute.segments);
-		const roundedCartesianSegments = await createCartesianRouteSegments(viewer, frame, previewLocalSegments, {
-			heightType: Number(globeConfig.heightType),
-			lineHeight: Number(globeConfig.lineHeight),
-			absoluteFlightHeight: heightResult.absoluteFlightHeight,
-		});
+		let roundedCartesianSegments;
+		if (Number(globeConfig.heightType) === 3 && rawCartesianSegments.length === localRoute.segments.length) {
+			// 仿地飞行复用原始航段已采样的地形高程轮廓，避免每条航线重复执行整套地形采样
+			const segmentHeights = rawCartesianSegments.map((seg) =>
+				seg.positions.map((pos) => Cesium.Cartographic.fromCartesian(pos)?.height ?? 0),
+			);
+			const cursor = { seg: 0, pt: 0 };
+			roundedCartesianSegments = previewLocalSegments.map((localSeg) => {
+				const positions = localSeg.points.map((pt) => {
+					let bestDistSq = Number.POSITIVE_INFINITY;
+					let bestHeight = 0;
+					let bestSeg = cursor.seg;
+					let bestPt = cursor.pt;
+					const evalSegPt = (si: number, pi: number) => {
+						const pts = localRoute.segments[si]?.points;
+						const hs = segmentHeights[si];
+						if (!pts || !hs || pi + 1 >= pts.length) return;
+						const s = pts[pi];
+						const e = pts[pi + 1];
+						const dx = e.x - s.x;
+						const dy = e.y - s.y;
+						const lenSq = dx * dx + dy * dy;
+						const r = lenSq > 1e-14 ? Math.min(1, Math.max(0, ((pt.x - s.x) * dx + (pt.y - s.y) * dy) / lenSq)) : 0;
+						const px = s.x + dx * r;
+						const py = s.y + dy * r;
+						const dSq = (pt.x - px) * (pt.x - px) + (pt.y - py) * (pt.y - py);
+						if (dSq < bestDistSq) {
+							bestDistSq = dSq;
+							bestHeight = hs[pi] + (hs[pi + 1] - hs[pi]) * r;
+							bestSeg = si;
+							bestPt = pi;
+						}
+					};
+					for (let si = cursor.seg; si < Math.min(localRoute.segments.length, cursor.seg + 2); si++) {
+						const pts = localRoute.segments[si].points;
+						const startPi = si === cursor.seg ? cursor.pt : 0;
+						for (let pi = startPi; pi + 1 < pts.length; pi++) evalSegPt(si, pi);
+					}
+					if (bestDistSq > 1) {
+						for (let si = 0; si < localRoute.segments.length; si++) {
+							const pts = localRoute.segments[si].points;
+							for (let pi = 0; pi + 1 < pts.length; pi++) evalSegPt(si, pi);
+						}
+					}
+					cursor.seg = bestSeg;
+					cursor.pt = bestPt;
+					return frame.toCartesian(pt, bestHeight);
+				});
+				return { ...localSeg, positions };
+			});
+		} else {
+			roundedCartesianSegments = await createCartesianRouteSegments(viewer, frame, previewLocalSegments, {
+				heightType: Number(globeConfig.heightType),
+				lineHeight: Number(globeConfig.lineHeight),
+				absoluteFlightHeight: heightResult.absoluteFlightHeight,
+			});
+		}
 		if (isStale()) {
 			return null;
 		}

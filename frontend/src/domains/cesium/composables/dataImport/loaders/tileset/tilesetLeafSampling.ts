@@ -330,11 +330,13 @@ export function resolveTilesetBaseHeight(tileset: any, Cesium: any, rootJson: an
     }
 
     const carto = Cesium.Cartographic.fromCartesian(tileset.boundingSphere.center);
-    return { baseHeight: carto.height, reliable: false, source: 'sphere-center' };
+    return { baseHeight: carto?.height ?? 0, reliable: false, source: 'sphere-center' };
 }
 
 /** 构造沿模型中心点径向方向（地心→模型中心）的垂直平移矩阵 */
 export function buildVerticalTranslation(Cesium: any, modelCenter: any, offsetMeters: number) {
+    const mag = Cesium.Cartesian3.magnitude(modelCenter);
+    if (!(mag > 0)) return Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY);
     const up = Cesium.Cartesian3.normalize(modelCenter, new Cesium.Cartesian3());
     const translation = Cesium.Cartesian3.multiplyByScalar(up, offsetMeters, new Cesium.Cartesian3());
     return Cesium.Matrix4.fromTranslation(translation);

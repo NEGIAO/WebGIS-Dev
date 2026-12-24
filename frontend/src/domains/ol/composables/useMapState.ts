@@ -21,7 +21,7 @@ import {
 } from '@common/url-state/urlQueryReader';
 import { sanitizeUrlParams } from '@common/url-state/urlParamSanitizer';
 import { createQuerySyncScheduler } from '@common/url-state/querySyncScheduler';
-import { formatNumber, formatZParam, isSameQuerySnapshot, parseInteger, parseNumber, resolvePreferredDefaultLayerIndex } from './useMapStateHelpers';
+import { formatNumber, formatZParam, isSameQuerySnapshot, parseInteger, parseNumber, resolvePreferredDefaultLayerIndex, wrapLongitude } from './useMapStateHelpers';
 import { useMapDecorations } from './useMapDecorations';
 import { useMapBasemapInstances } from './useMapBasemapInstances';
 
@@ -296,7 +296,8 @@ export function useMapState(mapInstance: any, options: UseMapStateOptions = {} a
         const zoom = view?.getZoom?.();
         if (!Array.isArray(center) || center.length < 2 || !Number.isFinite(zoom)) return false;
 
-        const [lng, lat] = toLonLat(center);
+        const [rawLng, lat] = toLonLat(center);
+        const lng = wrapLongitude(rawLng);
         const layerIndex = getLayerIndex();
         const nextQuery = buildQuery({ lng, lat, zoom, layerIndex });
         return replaceUrlQuery(nextQuery);

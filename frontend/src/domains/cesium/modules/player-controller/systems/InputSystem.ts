@@ -33,6 +33,7 @@ export class InputSystem {
         if (e.target === this.ctrl.viewer.canvas) this.ctrl.cam.setPointerLock(); // 鼠标点击绑定
     };
     private boundBlur = () => this.resetKeys(); // 页面失焦时重置按键状态
+    private boundWindowPointerUp = () => this.onDragEnd(); // 画布外松开鼠标时结束拖拽
 
     private dragging = false; // 是否正在拖拽
     private ssceHandler?: ScreenSpaceEventHandler; // Cesium 拖拽输入处理器
@@ -86,8 +87,9 @@ export class InputSystem {
         if (input.toggleFly) this.applyAction("toggleFly", true);
     }
 
-    // 绑定输入事件
+    // 绑定输入事件（幂等：先解绑旧监听器，防止重复绑定泄漏）
     bindEvents() {
+        this.unbindEvents();
         this.ctrl.isupdate = true;
         this.ctrl.cam.setPointerLock();
         window.addEventListener("keydown", this.boundKeydown);
@@ -95,6 +97,7 @@ export class InputSystem {
         window.addEventListener("mousemove", this.boundMouseMove);
         window.addEventListener("click", this.boundMouseClick);
         window.addEventListener("blur", this.boundBlur);
+        window.addEventListener("pointerup", this.boundWindowPointerUp);
 
         // 非锁定模式（2/3/4）的拖拽旋转：走 Cesium 输入管线。
         const handler = new ScreenSpaceEventHandler(this.ctrl.viewer.canvas);
@@ -122,6 +125,7 @@ export class InputSystem {
         window.removeEventListener("mousemove", this.boundMouseMove);
         window.removeEventListener("click", this.boundMouseClick);
         window.removeEventListener("blur", this.boundBlur);
+        window.removeEventListener("pointerup", this.boundWindowPointerUp);
 
         this.ssceHandler?.destroy();
         this.ssceHandler = undefined;
@@ -184,14 +188,22 @@ export class InputSystem {
         }
     }
 
+    private isEditableTarget(target: EventTarget | null): boolean {
+        if (!target || typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
+        const tag = target.tagName;
+        return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+    }
+
     // 键盘按下处理
     private onKeydown(e: KeyboardEvent) {
+        if (this.isEditableTarget(e.target)) return;
         const action = this.codeToAction.get(e.code);
         if (action) this.applyAction(action, true);
     }
 
     // 键盘抬起处理
     private onKeyup(e: KeyboardEvent) {
+        if (this.isEditableTarget(e.target)) return;
         const action = this.codeToAction.get(e.code);
         if (action) this.applyAction(action, false);
     }

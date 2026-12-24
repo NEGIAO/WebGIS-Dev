@@ -365,44 +365,49 @@ function updateLabelsInPlace(
     const collection = dataSource.entities;
     const usePill = getCartographicLabelTemplate(labelPresetId).label.backgroundEnabled;
     let updated = 0;
-    for (const sample of samples) {
-        const entity = collection.getById(sample.id);
-        if (!entity) return false;
-        const pillId = `${sample.id}:label-pill`;
-        const existingPill = collection.getById(pillId);
-        const pillOpts = usePill
-            ? buildPillBillboardOptions(C, sample.label, sample.templateId, sample.geometryType, labelPresetId, fontId)
-            : undefined;
+    collection.suspendEvents();
+    try {
+        for (const sample of samples) {
+            const entity = collection.getById(sample.id);
+            if (!entity) return false;
+            const pillId = `${sample.id}:label-pill`;
+            const existingPill = collection.getById(pillId);
+            const pillOpts = usePill
+                ? buildPillBillboardOptions(C, sample.label, sample.templateId, sample.geometryType, labelPresetId, fontId)
+                : undefined;
 
-        if (sample.geometryType === 'Point') {
-            if (pillOpts) {
-                entity.label = undefined;
-                if (existingPill) {
-                    existingPill.billboard = new C.BillboardGraphics(pillOpts);
+            if (sample.geometryType === 'Point') {
+                if (pillOpts) {
+                    entity.label = undefined;
+                    if (existingPill) {
+                        existingPill.billboard = new C.BillboardGraphics(pillOpts);
+                    } else {
+                        const [lon, lat] = sample.coordinates as number[];
+                        collection.add({
+                            id: pillId,
+                            position: C.Cartesian3.fromDegrees(lon, lat),
+                            billboard: pillOpts,
+                        });
+                    }
                 } else {
-                    const [lon, lat] = sample.coordinates as number[];
-                    collection.add({
-                        id: pillId,
-                        position: C.Cartesian3.fromDegrees(lon, lat),
-                        billboard: pillOpts,
-                    });
+                    if (existingPill) collection.remove(existingPill);
+                    entity.label = new C.LabelGraphics(
+                        buildLabelOptions(C, sample.label, sample.templateId, 'Point', labelPresetId, fontId),
+                    );
                 }
+            } else if (pillOpts) {
+                entity.label = undefined;
+                entity.billboard = new C.BillboardGraphics(pillOpts);
             } else {
-                if (existingPill) collection.remove(existingPill);
+                entity.billboard = undefined;
                 entity.label = new C.LabelGraphics(
-                    buildLabelOptions(C, sample.label, sample.templateId, 'Point', labelPresetId, fontId),
+                    buildLabelOptions(C, sample.label, sample.templateId, sample.geometryType, labelPresetId, fontId),
                 );
             }
-        } else if (pillOpts) {
-            entity.label = undefined;
-            entity.billboard = new C.BillboardGraphics(pillOpts);
-        } else {
-            entity.billboard = undefined;
-            entity.label = new C.LabelGraphics(
-                buildLabelOptions(C, sample.label, sample.templateId, sample.geometryType, labelPresetId, fontId),
-            );
+            updated += 1;
         }
-        updated += 1;
+    } finally {
+        collection.resumeEvents();
     }
     return updated > 0;
 }
@@ -517,16 +522,26 @@ function runShowcaseDeclutter(C: typeof Cesium, viewer: Cesium.Viewer, dataSourc
     });
 
     const placed: DeclutterBox[] = [];
-    for (const item of candidates) {
-        const hit = placed.some(
-            (b) =>
-                item.box.left < b.right &&
-                item.box.right > b.left &&
-                item.box.top < b.bottom &&
-                item.box.bottom > b.top,
-        );
-        item.target.show = new C.ConstantProperty(!hit);
-        if (!hit) placed.push(item.box);
+    const showTrue = new C.ConstantProperty(true);
+    const showFalse = new C.ConstantProperty(false);
+    dataSource.entities.suspendEvents();
+    try {
+        for (const item of candidates) {
+            const hit = placed.some(
+                (b) =>
+                    item.box.left < b.right &&
+                    item.box.right > b.left &&
+                    item.box.top < b.bottom &&
+                    item.box.bottom > b.top,
+            );
+            const nextShow = !hit;
+            if (item.target.show?.getValue?.(time) !== nextShow) {
+                item.target.show = nextShow ? showTrue : showFalse;
+            }
+            if (!hit) placed.push(item.box);
+        }
+    } finally {
+        dataSource.entities.resumeEvents();
     }
 }
 
@@ -538,8 +553,13 @@ function runShowcaseDeclutter(C: typeof Cesium, viewer: Cesium.Viewer, dataSourc
 export function registerCesiumTemplateShowcase(deps: CesiumTemplateShowcaseDeps): () => void {
     let activeId: string | null = null;
     let removeCameraListener: (() => void) | null = null;
+    let declutterTimer: ReturnType<typeof setTimeout> | null = null;
 
     function detachCameraListener(): void {
+        if (declutterTimer) {
+            clearTimeout(declutterTimer);
+            declutterTimer = null;
+        }
         if (removeCameraListener) {
             try {
                 removeCameraListener();
@@ -553,12 +573,20 @@ export function registerCesiumTemplateShowcase(deps: CesiumTemplateShowcaseDeps)
     function attachCameraListener(C: typeof Cesium, viewer: Cesium.Viewer, dataSource: Cesium.CustomDataSource): void {
         detachCameraListener();
         const handler = () => {
-            if (!findRecord()) {
+            if (!findRecord() || viewer.isDestroyed?.()) {
                 detachCameraListener();
                 return;
             }
-            runShowcaseDeclutter(C, viewer, dataSource);
-            viewer.scene.requestRender();
+            if (declutterTimer !== null) return;
+            declutterTimer = setTimeout(() => {
+                declutterTimer = null;
+                if (!findRecord() || viewer.isDestroyed?.()) {
+                    detachCameraListener();
+                    return;
+                }
+                runShowcaseDeclutter(C, viewer, dataSource);
+                viewer.scene.requestRender();
+            }, 80);
         };
         removeCameraListener = viewer.camera.changed.addEventListener(handler);
     }

@@ -173,8 +173,13 @@ export function clampDataSourceToGround(viewer: any, Cesium: any, dataSource: an
     }
 
     let clamped = 0;
-    for (const entity of entities) {
-        if (clampEntityToGround(Cesium, entity)) clamped++;
+    dataSource?.entities?.suspendEvents?.();
+    try {
+        for (const entity of entities) {
+            if (clampEntityToGround(Cesium, entity)) clamped++;
+        }
+    } finally {
+        dataSource?.entities?.resumeEvents?.();
     }
     return { clamped, total: entities.length, terrainEnabled: true };
 }

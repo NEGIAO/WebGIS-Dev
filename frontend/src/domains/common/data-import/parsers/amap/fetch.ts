@@ -15,6 +15,7 @@ import { amapLngLatToXyz } from './coords';
 import { clipFeatureToBbox, type Bbox } from './clip';
 import { layerFeatures, parseAmapTile, type AmapParsedTile, type AmapVectorFeature } from './decode';
 import { amapVariantsForLayers, normalizeAmapLayerSelection } from '../amapVectorLayers';
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
 
 /** 高德 pbf 接口基址（浏览器直连，与既有建筑抓取一致） */
 const JSAPI_BASE = 'https://jsapi.amap.com';
@@ -318,12 +319,5 @@ export function downloadVectorGeoJSON(featureCollection: any, filename = 'amap_v
     const blob = new Blob([JSON.stringify(featureCollection, null, 1)], {
         type: 'application/geo+json',
     });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    triggerBrowserDownload(blob, filename);
 }

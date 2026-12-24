@@ -12,6 +12,7 @@ import createGeoTerrainProvider from '../../providers/terrain/GeoTerrainProvider
 import createArcGISTerrainProvider from '../../providers/terrain/ArcGISTerrainProvider';
 import { ARCGIS_WORLD_TERRAIN_URL, TDT_SERVICE_ROOT, TDT_SUBDOMAINS } from './layerUtils';
 import { CESIUM_TERRAIN_SCENE_PROFILES } from '../resourceBudget';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 export interface TerrainManagerCtx {
     /** 宿主 Viewer 获取器 */
@@ -76,14 +77,14 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
         if (value === 'cesiumWorld') {
             try {
                 const worldTerrain = await createCesiumWorldTerrainProvider();
-                if (switchId !== terrainSwitchId) return false;
+                if (switchId !== terrainSwitchId || !isViewerAlive(viewer)) return false;
 
                 viewer.terrainProvider = worldTerrain;
                 applyTerrainSceneFlags(value);
                 viewer.scene.requestRender?.();
                 return true;
             } catch (error) {
-                if (switchId !== terrainSwitchId) return false;
+                if (switchId !== terrainSwitchId || !isViewerAlive(viewer)) return false;
 
                 viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
                 applyTerrainSceneFlags('ellipsoid');
@@ -96,14 +97,14 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
         if (value === 'arcgisWorld') {
             try {
                 const arcgisTerrain = await createArcgisWorldTerrainProvider();
-                if (switchId !== terrainSwitchId) return false;
+                if (switchId !== terrainSwitchId || !isViewerAlive(viewer)) return false;
 
                 viewer.terrainProvider = arcgisTerrain;
                 applyTerrainSceneFlags(value);
                 viewer.scene.requestRender?.();
                 return true;
             } catch (error) {
-                if (switchId !== terrainSwitchId) return false;
+                if (switchId !== terrainSwitchId || !isViewerAlive(viewer)) return false;
 
                 viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
                 applyTerrainSceneFlags('ellipsoid');
@@ -132,13 +133,34 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
         }
     }
 
+    function cleanupTerrain() {
+        terrainSwitchId += 1;
+        const viewer = getViewer?.();
+        if (isViewerAlive(viewer)) {
+            for (const cleanup of terrainCameraCleanups) {
+                try {
+                    cleanup();
+                } catch {
+                    /* ignore */
+                }
+            }
+        }
+        terrainCameraCleanups = [];
+    }
+
     function applyTerrainSceneFlags(value: any) {
         const viewer = getViewer?.();
-        if (!viewer?.scene?.globe) return;
+        if (!isViewerAlive(viewer) || !viewer?.scene?.globe) return;
         const globe = viewer.scene.globe;
 
         // 清理上一次地形的相机事件监听
-        for (const cleanup of terrainCameraCleanups) cleanup();
+        for (const cleanup of terrainCameraCleanups) {
+            try {
+                cleanup();
+            } catch {
+                /* ignore */
+            }
+        }
         terrainCameraCleanups = [];
 
         globe.depthTestAgainstTerrain = value !== 'ellipsoid';
@@ -153,14 +175,17 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
             // 动态 SSE：相机移动时适度保守，停下后恢复细节
             const camera = viewer.scene.camera;
             const onMoveStart = () => {
+                if (!isViewerAlive(viewer)) return;
                 globe.maximumScreenSpaceError = CESIUM_TERRAIN_SCENE_PROFILES.arcgisWorld.movingMaximumScreenSpaceError;
             };
             const onMoveEnd = () => {
+                if (!isViewerAlive(viewer)) return;
                 globe.maximumScreenSpaceError = CESIUM_TERRAIN_SCENE_PROFILES.arcgisWorld.settledMaximumScreenSpaceError;
             };
             camera.moveStart.addEventListener(onMoveStart);
             camera.moveEnd.addEventListener(onMoveEnd);
             terrainCameraCleanups.push(() => {
+                if (!isViewerAlive(viewer)) return;
                 camera.moveStart.removeEventListener(onMoveStart);
                 camera.moveEnd.removeEventListener(onMoveEnd);
             });
@@ -265,6 +290,7 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
         initCustomTerrain,
         applyTerrain,
         applyTerrainSceneFlags,
+        cleanupTerrain,
         createTerrainProviderById,
         createCesiumWorldTerrainProvider,
         createArcgisWorldTerrainProvider,

@@ -20,7 +20,8 @@ import {
 } from '@common/basemap/remoteServices';
 import { useCompassStore } from '@common/compass/stores/useCompassStore';
 import { samplePixelRadius } from '@common/compass/services/compassCanvasStyle';
-import { fromLonLat, transformExtent, toLonLat } from 'ol/proj';
+import { fromLonLat, get as getProjection, transformExtent, toLonLat } from 'ol/proj';
+import { unByKey } from 'ol/Observable';
 
 /**
  * 判定本次地图点击是否已由罗盘消费，避免「点罗盘宫位 / 放置罗盘」同时触发地图属性查询。
@@ -72,6 +73,10 @@ export interface LayerControlHandlersOptions {
     emitBaseLayersChange?: any;
     /** 在线服务点查命中回调：({ title, attributes }) → HomeView 属性信息面板 */
     onIdentifyResult?: any;
+    /** 抑制点查判定（绘制/测量/编辑/取点/关闭属性查询时返回 true） */
+    shouldSuppressIdentify?: () => boolean;
+    /** 属性查询开关 ref */
+    isAttributeQueryEnabledRef?: any;
 }
 
 /** loadCustomMap 的参数载荷 */
@@ -131,6 +136,8 @@ export function createLayerControlHandlers({
     emitBaseLayersChange,
     /** 在线服务点查命中回调：({ title, attributes }) → HomeView 属性信息面板 */
     onIdentifyResult,
+    shouldSuppressIdentify,
+    isAttributeQueryEnabledRef,
 } = {} as LayerControlHandlersOptions) {
     /**
      * 【关键改动 1】：内部助手函数
@@ -149,6 +156,7 @@ export function createLayerControlHandlers({
     // ========== 在线服务要素点查（结果上报 HomeView 属性信息面板，与上传图层共用同一 UI） ==========
     let arcgisIdentifyInfo: any = null; // 自定义底图流程的可查询服务（兼容保留）
     let identifyClickKey: any = null; // singleclick 监听句柄
+    let identifyBoundMap: any = null;
     const remoteStore = useRemoteServices();
     // 在线服务加载去重状态：进行中的任务与近期成功结果（见 loadCustomMap）
     let inFlightCustomLoad: { key: string; promise: Promise<any> } | null = null;
@@ -189,6 +197,8 @@ export function createLayerControlHandlers({
     let identifySeq = 0;
 
     async function handleMapIdentify(evt: any) {
+        if (isAttributeQueryEnabledRef && !isAttributeQueryEnabledRef.value) return;
+        if (shouldSuppressIdentify?.()) return;
         if (shouldSkipIdentifyForCompass(mapInstanceRef?.value, evt)) return;
         const candidates = collectIdentifyCandidates();
         if (!candidates.length) return;
@@ -263,25 +273,47 @@ export function createLayerControlHandlers({
         }
     }
 
+    function unbindIdentifyListener() {
+        if (identifyClickKey !== null) {
+            unByKey(identifyClickKey);
+            identifyClickKey = null;
+        }
+        identifyBoundMap = null;
+    }
+
+    function ensureIdentifyListener(map: any) {
+        if (identifyBoundMap === map && identifyClickKey !== null) return;
+        unbindIdentifyListener();
+        if (!map) return;
+        identifyClickKey = map.on('singleclick', handleMapIdentify);
+        identifyBoundMap = map;
+    }
+
     function bindArcgisIdentify(info: any) {
         arcgisIdentifyInfo = info;
-        const map = mapInstanceRef?.value;
-        if (!map || identifyClickKey !== null) return;
-        identifyClickKey = map.on('singleclick', handleMapIdentify);
+        ensureIdentifyListener(mapInstanceRef?.value);
     }
 
     function disableArcgisIdentify() {
         arcgisIdentifyInfo = null;
     }
 
-    // 点击查询监听常驻绑定：地图就绪即挂载，无候选时处理器自行短路。
-    // 避免"仅 custom URL 流程才挂监听"的时序缺口——注册表中任何
-    // visible && queryable 的服务（含刷新/跨引擎场景）都能保持点选查询能力。
-    watch(mapInstanceRef, (map) => {
-        if (map && identifyClickKey === null) {
-            identifyClickKey = map.on('singleclick', handleMapIdentify);
-        }
-    });
+    // 点击查询监听常驻绑定：地图就绪即挂载，地图实例变更时解绑旧监听再绑定新地图。
+    const stopMapWatch = mapInstanceRef
+        ? watch(
+              mapInstanceRef,
+              (map) => {
+                  ensureIdentifyListener(map);
+              },
+              { immediate: true },
+          )
+        : null;
+
+    function dispose() {
+        stopMapWatch?.();
+        unbindIdentifyListener();
+        arcgisIdentifyInfo = null;
+    }
 
     /**
      * 将视图缩放到服务的地理范围（仅当服务声明了有效范围时生效）
@@ -407,7 +439,8 @@ export function createLayerControlHandlers({
         if (!['xyz', 'non-standard-xyz', 'vector-tile'].includes(kind)) return;
         let tileUrl: string;
         try {
-            tileUrl = String(detected?.source?.getTileUrlFunction?.()?.([1, 0, 0], 1, 'EPSG:3857') || '');
+            const projection = getProjection('EPSG:3857');
+            tileUrl = String(detected?.source?.getTileUrlFunction?.()?.([1, 0, 0], 1, projection) || '');
         } catch {
             tileUrl = '';
         }
@@ -762,5 +795,6 @@ export function createLayerControlHandlers({
         loadCustomMap,
         handleLayerChange,
         handleLayerOrderUpdate,
+        dispose,
     };
 }

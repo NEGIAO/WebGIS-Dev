@@ -21,7 +21,10 @@ import {
     reprojectGeoTiffBboxTo4326,
     reprojectGeoTiffViaBackend,
     renderGeoTiffToCanvas,
+    readPhotometricInterpretation,
 } from '../geoTiffUtils';
+import { isViewerAlive } from '../../../utils/viewerGuard';
+import { detectDefaultRasterColorRamp } from '@common/data-import/rasterColorRamp';
 
 // ---- 主加载函数 ----
 
@@ -72,6 +75,7 @@ export async function loadGeoTIFF({
     const { fromBlob } = await ensureGeoTIFF();
     let activeFile = file;
     let tiff = await fromBlob(activeFile, context?.signal);
+    try {
     let image = await tiff.getImage();
 
     // 提取地理包围盒与源坐标系（支持任意 GeoKeys / overrideCrs；非 4326/3857 优先走后端 rasterio.warp 精确重投影）
@@ -158,6 +162,13 @@ export async function loadGeoTIFF({
     // 解析成规格后再下发，与右键菜单的手动输入共用同一套判据
     const gdalNodata = readGdalNoData(image);
     const nodataSpec = gdalNodata === null ? null : parseNodataSpec(gdalNodata).spec;
+    // 单波段默认色带：锁眼/全色/黑白类影像默认灰度，DEM 类默认经典高程
+    const rasterColorRamp = Number(image.getSamplesPerPixel?.()) === 1
+        ? detectDefaultRasterColorRamp({
+              name: file.name,
+              photometric: readPhotometricInterpretation(image),
+          })
+        : null;
     const {
         canvas: canvasImageData,
         width,
@@ -166,7 +177,7 @@ export async function loadGeoTIFF({
         singleBandRaster,
         hasAlphaBand,
         sourceWidth, sourceHeight, downsampled,
-    } = await renderGeoTiffToCanvas(image, nodataSpec, context, activeFile.size);
+    } = await renderGeoTiffToCanvas(image, nodataSpec, context, activeFile.size, rasterColorRamp ?? 'elevation');
     context?.assertCurrent();
     if (downsampled) message.warning?.(`GeoTIFF ${sourceWidth}×${sourceHeight} 像元已生成 ${width}×${height} 渲染预览，原始文件已保留`);
     context?.reportProgress({ stage: 'preparing', message: '正在创建栅格纹理…' });
@@ -197,6 +208,10 @@ export async function loadGeoTIFF({
         });
     });
     const blobUrl = ownImportBlob(getViewer, URL.createObjectURL(blob));
+    if (!isViewerAlive(viewer)) {
+        try { URL.revokeObjectURL(blobUrl); } catch { /* ignore */ }
+        return null;
+    }
 
     const rectangle = Cesium.Rectangle.fromDegrees(bbox.west, bbox.south, bbox.east, bbox.north);
 
@@ -218,7 +233,9 @@ export async function loadGeoTIFF({
         blobUrl,
         rectangle,
         samplesPerPixel,
-        /** 右键「背景透明（NoData）」重算渲染所需的 GeoTIFF 文件句柄（若已重投影则保持与 rectangle 一致） */
+        /** 单波段栅格当前色带 id（多波段为 null） */
+        rasterColorRamp,
+        /** 右键「背景透明（NoData）」与色带切换重算渲染所需的 GeoTIFF 文件句柄（若已重投影则保持与 rectangle 一致） */
         file: activeFile,
         sourceCrs: normalizedCrs,
         /** 后端重投影返回的基准转换警告（如西安 80 / 北京 54 无七参数）；无则为空串 */
@@ -238,4 +255,7 @@ export async function loadGeoTIFF({
     message.success(`GeoTIFF "${file.name}" 加载成功（${bandInfo}${nodataInfo}${alphaInfo}）`);
 
     return record;
+    } finally {
+        try { await (tiff as any)?.close?.(); } catch { /* ignore */ }
+    }
 }

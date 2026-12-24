@@ -10,6 +10,51 @@
 import { isEmpty as isExtentEmpty } from 'ol/extent';
 
 /**
+ * 构造可复用的路线图层动态样式函数（随当前高亮步骤实时切换样式，避免被注册期静态快照冻结）。
+ */
+export function createRouteStyleFn({
+    getCurrentBusStepIndex = () => -1,
+    getCurrentDriveStepIndex = () => -1,
+    getBusStepStyle = () => undefined,
+    getBusStepPointStyle = () => undefined,
+    getDriveStepStyle = () => undefined,
+}: {
+    getCurrentBusStepIndex?: () => number;
+    getCurrentDriveStepIndex?: () => number;
+    getBusStepStyle?: (...args: any[]) => any;
+    getBusStepPointStyle?: (...args: any[]) => any;
+    getDriveStepStyle?: (...args: any[]) => any;
+} = {}) {
+    return (feature: any) => {
+        if (feature.get('routeMode') === 'drive') {
+            const stepIndex = Number(feature.get('stepIndex'));
+            const isStepSegment = Number.isFinite(stepIndex) && stepIndex >= 0;
+            const activeDriveStep = getCurrentDriveStepIndex();
+            const isActive = activeDriveStep >= 0 && stepIndex === activeDriveStep;
+            return getDriveStepStyle(stepIndex, isActive, isStepSegment);
+        }
+        if (feature.getGeometry()?.getType?.() === 'Point') {
+            const stepIndex = Number(feature.get('stepIndex') ?? 0);
+            const stepIndices = feature.get('stepIndices');
+            const markerRole = String(feature.get('markerRole') || 'segment-start');
+            const stationName = String(feature.get('stationName') || '');
+            const activeBusStep = getCurrentBusStepIndex();
+            const isActive =
+                activeBusStep >= 0 &&
+                (Array.isArray(stepIndices)
+                    ? stepIndices.map((v: any) => Number(v)).includes(activeBusStep)
+                    : activeBusStep === stepIndex);
+            return getBusStepPointStyle(stepIndex, markerRole, isActive, stationName);
+        }
+        const segmentType = Number(feature.get('segmentType') ?? 0);
+        const stepIndex = Number(feature.get('stepIndex') ?? 0);
+        const activeBusStep = getCurrentBusStepIndex();
+        const isActive = activeBusStep >= 0 && activeBusStep === stepIndex;
+        return getBusStepStyle(stepIndex, segmentType === 1, isActive);
+    };
+}
+
+/**
  * 工厂函数 - 返回路线绘制相关的导出函数
  * @param {Object} options 配置选项
  * @param {Object} options.mapInstanceRef - 地图实例ref
@@ -33,6 +78,8 @@ export function createRouteRenderingFeature({
     userDataLayers = [],
     addManagedLayerRecord = () => null,
     busRouteManagedLayerIdRef = { value: null },
+    serializeManagedFeatures = () => [],
+    routeStyleFn = null,
     emitUserLayersChange = () => {},
     emitGraphicsOverview = () => {},
 }: {
@@ -44,20 +91,31 @@ export function createRouteRenderingFeature({
     userDataLayers?: any[];
     addManagedLayerRecord?: (record: any) => any;
     busRouteManagedLayerIdRef?: { value: any };
+    serializeManagedFeatures?: (features: any[], layerName?: string) => any[];
+    routeStyleFn?: ((feature: any) => any) | null;
     emitUserLayersChange?: () => void;
     emitGraphicsOverview?: () => void;
 }) {
+    function restoreRouteLayerStyle(routeLayer: any) {
+        if (!routeLayer) return;
+        const styleFn = routeStyleFn || routeLayer.get?.('routeStyleFn');
+        if (typeof styleFn === 'function') {
+            routeLayer.setStyle?.(styleFn);
+        }
+    }
+
     /**
      * 同步路线图层到托管图层记录
-     * @param {Object} payload - { name, type, category, featureCount }
+     * @param {Object} payload - { name, type, category, featureCount, features }
      */
-    function syncRouteManagedLayer({ name, type, category, featureCount }: Record<string, any>) {
+    function syncRouteManagedLayer({ name, type, category, featureCount, features = [] }: Record<string, any>) {
         const routeFeatureCount = Number(featureCount || 0);
         let managedItem = busRouteManagedLayerIdRef.value
             ? userDataLayers.find((item) => item.id === busRouteManagedLayerIdRef.value)
             : null;
 
         const routeLayer = getBusRouteLayer();
+        restoreRouteLayerStyle(routeLayer);
         if (!managedItem && routeLayer) {
             busRouteManagedLayerIdRef.value = addManagedLayerRecord({
                 name,
@@ -65,6 +123,7 @@ export function createRouteRenderingFeature({
                 sourceType: 'search',
                 layer: routeLayer,
                 featureCount: routeFeatureCount,
+                features,
                 styleConfig: null,
                 metadata: { category },
             });
@@ -73,8 +132,13 @@ export function createRouteRenderingFeature({
         }
 
         if (managedItem) {
+            managedItem.name = name;
+            managedItem.type = type;
             managedItem.featureCount = routeFeatureCount;
+            managedItem.features = features;
             managedItem.metadata = { category };
+            managedItem.layer?.set?.('name', name);
+            managedItem.labelLayer?.set?.('name', `${name} · 标注`);
             emitUserLayersChange();
         }
 
@@ -133,11 +197,13 @@ export function createRouteRenderingFeature({
 
         getBusRouteLayer()?.changed?.();
 
+        const routeFeatures = busRouteSource.getFeatures();
         syncRouteManagedLayer({
             name: '公交规划路线',
             type: 'bus_route',
             category: 'route',
-            featureCount: routeFeatureCount,
+            featureCount: routeFeatures.length,
+            features: serializeManagedFeatures(routeFeatures, '公交规划路线'),
         });
     }
 
@@ -185,11 +251,13 @@ export function createRouteRenderingFeature({
 
         getBusRouteLayer()?.changed?.();
 
+        const driveFeatures = busRouteSource.getFeatures();
         syncRouteManagedLayer({
             name: '驾车规划路线',
             type: 'drive_route',
             category: 'route',
-            featureCount: busRouteSource.getFeatures().length,
+            featureCount: driveFeatures.length,
+            features: serializeManagedFeatures(driveFeatures, '驾车规划路线'),
         });
     }
 

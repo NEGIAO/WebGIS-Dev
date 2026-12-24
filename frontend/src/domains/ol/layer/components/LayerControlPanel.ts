@@ -654,12 +654,6 @@ export class Instance {
 		toggleTileHDRendering();
 	};
 
-	/** Cesium 覆盖层开关：从 change 事件读取 checked（模板不写 TS 断言） */
-	public handleCesiumOverlayToggle = (overlay: any, event: Event) => {
-		const target = event.target as HTMLInputElement;
-		this.ctx.emit('cesium-overlay-toggle', { overlayId: overlay.value, value: target.checked });
-	};
-
 	public toggleSelectDropdown = (_event?: Event) => {
 		this.isSelectDropdownOpen.value = !this.isSelectDropdownOpen.value;
 	};

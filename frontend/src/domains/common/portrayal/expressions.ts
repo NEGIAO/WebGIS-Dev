@@ -6,11 +6,24 @@ export function readProperty(properties: Record<string, unknown>, field: string)
     return !blockedFields.has(field) && Object.hasOwn(properties, field) ? properties[field] : undefined;
 }
 
+const _safeExprCache = new WeakMap<object, boolean>();
+
 /** 检查AST结构、节点预算与深度；返回false时不执行表达式。 */
 export function isSafeExpression(value: unknown, depth = 0, budget = { nodes: 0 }): value is Expression {
+    if (depth === 0 && value && typeof value === 'object' && _safeExprCache.has(value)) {
+        return _safeExprCache.get(value) === true;
+    }
+    const ok = _checkSafeExpression(value, depth, budget);
+    if (depth === 0 && value && typeof value === 'object') {
+        _safeExprCache.set(value, ok);
+    }
+    return ok;
+}
+
+function _checkSafeExpression(value: unknown, depth: number, budget: { nodes: number }): value is Expression {
     if (++budget.nodes > 256 || depth > 12 || !value || typeof value !== 'object' || Array.isArray(value)) return false;
     const node = value as Record<string, unknown>;
-    const child = (input: unknown) => isSafeExpression(input, depth + 1, budget);
+    const child = (input: unknown) => _checkSafeExpression(input, depth + 1, budget);
     switch (node.op) {
         case 'literal': return node.value === null || ['string', 'number', 'boolean'].includes(typeof node.value) && (typeof node.value !== 'number' || Number.isFinite(node.value));
         case 'get': case 'has': return typeof node.field === 'string' && node.field.length <= 256 && !blockedFields.has(node.field);

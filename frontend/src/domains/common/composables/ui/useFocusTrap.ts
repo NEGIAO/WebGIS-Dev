@@ -109,6 +109,7 @@ export function useFocusTrap(
 
     /** 把焦点放进容器：优先自定义 → data-autofocus → 首个可聚焦 → 容器自身 */
     function focusInside(): void {
+        if (!trapping || !isTopTrap()) return;
         const el = root.value;
         if (!el) return;
 

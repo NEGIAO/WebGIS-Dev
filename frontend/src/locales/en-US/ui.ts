@@ -367,6 +367,7 @@ export default {
         // Layer properties dialog (LayerPropertiesDialog)
         properties: {
             title: 'Layer Properties',
+            sourceLocation: 'Location (IP/GPS)',
             sourceDraw: 'Drawn',
             sourceUpload: 'Uploaded / Imported',
             sourceSearch: 'Search result',

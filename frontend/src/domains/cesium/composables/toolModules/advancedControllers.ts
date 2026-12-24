@@ -66,12 +66,14 @@ export function createAdvancedControllers({
 
     let planarRouteController: any = null;
     let planarRouteControllerLoading: any = null;
+    let disposed = false;
 
     /**
      * 懒创建面状航线控制器（返回 Promise；就绪后自动绑定宿主 Viewer）。
      * 与 analysis 运行时同模式：首次交互才加载 chunk 并创建。
      */
     function ensurePlanarRouteController() {
+        if (disposed) return Promise.resolve(null);
         if (planarRouteController) {
             const viewer = getViewer();
             if (viewer) {
@@ -84,8 +86,9 @@ export function createAdvancedControllers({
             return Promise.resolve(planarRouteController);
         }
         if (!planarRouteControllerLoading) {
-            planarRouteControllerLoading = import('../../modules/planar-route/planarRouteController').then(
-                ({ PlanarRouteController }) => {
+            planarRouteControllerLoading = import('../../modules/planar-route/planarRouteController')
+                .then(({ PlanarRouteController }) => {
+                    if (disposed) return null;
                     planarRouteController = new PlanarRouteController({
                         getViewer,
                         onStateChange: (patch: any) => {
@@ -93,14 +96,15 @@ export function createAdvancedControllers({
                         },
                         onWorkingSetChange: (info) => syncPlanarSource?.(info),
                     });
-                    planarRouteControllerLoading = null;
                     const viewer = getViewer();
                     if (viewer) {
                         planarRouteController.bind(viewer);
                     }
                     return planarRouteController;
-                },
-            );
+                })
+                .finally(() => {
+                    planarRouteControllerLoading = null;
+                });
         }
         return planarRouteControllerLoading;
     }
@@ -159,6 +163,7 @@ export function createAdvancedControllers({
 
     /** 懒创建路线漫游控制器（模式同 planarRoute：首次交互才加载 chunk 并绑定宿主） */
     function ensureRouteFlyController() {
+        if (disposed) return Promise.resolve(null);
         if (routeFlyController) {
             const viewer = getViewer();
             if (viewer) {
@@ -171,8 +176,9 @@ export function createAdvancedControllers({
             return Promise.resolve(routeFlyController);
         }
         if (!routeFlyControllerLoading) {
-            routeFlyControllerLoading = import('../../modules/route-fly/firstPersonFlyController').then(
-                ({ FirstPersonFlyController }) => {
+            routeFlyControllerLoading = import('../../modules/route-fly/firstPersonFlyController')
+                .then(({ FirstPersonFlyController }) => {
+                    if (disposed) return null;
                     routeFlyController = new FirstPersonFlyController({
                         getViewer,
                         getCesium,
@@ -182,14 +188,15 @@ export function createAdvancedControllers({
                         },
                         onWorkingSetChange: (info: any) => syncRouteFlySource?.(info),
                     });
-                    routeFlyControllerLoading = null;
                     const viewer = getViewer();
                     if (viewer) {
                         routeFlyController.bind(viewer);
                     }
                     return routeFlyController;
-                },
-            );
+                })
+                .finally(() => {
+                    routeFlyControllerLoading = null;
+                });
         }
         return routeFlyControllerLoading;
     }
@@ -210,7 +217,8 @@ export function createAdvancedControllers({
             routeImportInput.type = 'file';
             routeImportInput.accept = '.geojson,.json,.kml,.kmz';
             routeImportInput.onchange = () => {
-                const file = routeImportInput.files?.[0];
+                const file = routeImportInput?.files?.[0];
+                if (routeImportInput) routeImportInput.value = '';
                 if (!file) return;
                 void ensureRouteFlyController()
                     .then((controller: any) => controller?.applyImportFile(file))
@@ -336,6 +344,9 @@ export function createAdvancedControllers({
                 case 'viewPreset':
                     controller.applyViewPreset(String(value));
                     break;
+                case 'exportFormat':
+                    controller.setExportFormat(String(value));
+                    break;
                 case 'modelUri':
                     controller.setModelUri(String(value));
                     break;
@@ -375,6 +386,15 @@ export function createAdvancedControllers({
 
     /** 销毁全部控制器（实体/事件 handler/全局 Viewer 引用全量释放） */
     function cleanupControllers() {
+        disposed = true;
+        if (routeErrorTimer) {
+            clearTimeout(routeErrorTimer);
+            routeErrorTimer = null;
+        }
+        if (routeImportInput) {
+            routeImportInput.onchange = null;
+            routeImportInput = null;
+        }
         // 销毁三维分析运行时（实体/事件 handler 全量释放）
         analysisRuntime?.destroy();
         analysisRuntime = null;

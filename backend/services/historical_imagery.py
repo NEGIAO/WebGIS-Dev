@@ -133,6 +133,7 @@ def sync_wayback_layers() -> dict[str, Any]:
                 (PROVIDER_ID, attempted_at, fetched_at, len(entries)),
             )
             conn.commit()
+        _invalidate_catalog_cache()
         logger.info("ESRI Wayback metadata synced: %d snapshots", len(entries))
         return {"provider": PROVIDER_ID, "count": len(entries), "synced_at": fetched_at}
     except Exception as exc:
@@ -158,11 +159,24 @@ def sync_wayback_layers() -> dict[str, Any]:
         raise
 
 
+import threading
+
 _storage_ready_gen = -1
+_storage_lock = threading.Lock()
+_catalog_cache_lock = threading.Lock()
+_catalog_cache_gen = -1
+_catalog_cache_value: dict[str, Any] | None = None
+
+
+def _invalidate_catalog_cache() -> None:
+    global _catalog_cache_value, _catalog_cache_gen
+    with _catalog_cache_lock:
+        _catalog_cache_value = None
+        _catalog_cache_gen = -1
 
 
 def _ensure_storage_once() -> None:
-    """按 auth DB 代际守卫建表；DB 恢复/重建后代际变化会自动重跑 DDL。
+    """按 auth DB 代际守卫建表（线程安全）；DB 恢复/重建后代际变化会自动重跑 DDL。
 
     读路径不再每次请求都拿 SQLite 写锁（避免与同步任务竞争）。
     """
@@ -170,8 +184,12 @@ def _ensure_storage_once() -> None:
     generation = auth_db_generation()
     if _storage_ready_gen == generation:
         return
-    init_historical_imagery_storage()
-    _storage_ready_gen = generation
+    with _storage_lock:
+        generation = auth_db_generation()
+        if _storage_ready_gen == generation:
+            return
+        init_historical_imagery_storage()
+        _storage_ready_gen = generation
 
 
 def build_wayback_catalog(rows: Iterable[Any], state: Any = None) -> dict[str, Any]:
@@ -217,8 +235,13 @@ def build_wayback_catalog(rows: Iterable[Any], state: Any = None) -> dict[str, A
 
 
 def get_wayback_catalog() -> dict[str, Any]:
-    """Read the cached catalog without contacting ESRI in the request path."""
+    """Read the cached catalog (memory-cached per auth DB generation) without contacting ESRI."""
+    global _catalog_cache_gen, _catalog_cache_value
     _ensure_storage_once()
+    generation = auth_db_generation()
+    with _catalog_cache_lock:
+        if _catalog_cache_value is not None and _catalog_cache_gen == generation:
+            return _catalog_cache_value
     with get_auth_db_connection() as conn:
         rows = conn.execute(
             """
@@ -235,7 +258,11 @@ def get_wayback_catalog() -> dict[str, Any]:
             """,
             (PROVIDER_ID,),
         ).fetchone()
-    return build_wayback_catalog(rows, state)
+    catalog = build_wayback_catalog(rows, state)
+    with _catalog_cache_lock:
+        _catalog_cache_gen = generation
+        _catalog_cache_value = catalog
+    return catalog
 
 
 def start_historical_imagery_scheduler() -> Any:
@@ -263,8 +290,11 @@ def start_historical_imagery_scheduler() -> Any:
 def shutdown_historical_imagery_scheduler(
     scheduler: Any = None,
 ) -> None:
+    global _scheduler
     target = scheduler or _scheduler
     if target is None:
         return
     target.shutdown(wait=False)
+    if target is _scheduler:
+        _scheduler = None
     logger.info("Historical imagery scheduler stopped")

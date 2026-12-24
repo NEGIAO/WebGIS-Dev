@@ -252,12 +252,12 @@ export function parseCsvToGeoJSON(text: string): FeatureCollectionLike {
             return ![lngIndex, latIndex, idIndex, nameIndex, geomIndex, partIndex, ringIndex, vertexIndex].includes(index);
         });
 
-    /** 按几何类型分组的顶点容器：key = id|part|ring */
+    /** 按几何类型分组的顶点容器：key = id */
     const pointFeatures: FeatureCollectionLike['features'] = [];
     const grouped = new Map<string, {
         geometryType: string;
         properties: Record<string, unknown>;
-        rings: Map<number, Array<{ vertex: number; order: number; position: Position }>>;
+        parts: Map<number, Map<number, Array<{ vertex: number; order: number; position: Position }>>>;
     }>();
 
     rows.slice(1).forEach((cells, rowIndex) => {
@@ -291,7 +291,7 @@ export function parseCsvToGeoJSON(text: string): FeatureCollectionLike {
         const part = partIndex >= 0 ? Number(cells[partIndex]) || 0 : 0;
         const ring = ringIndex >= 0 ? Number(cells[ringIndex]) || 0 : 0;
         const vertex = vertexIndex >= 0 ? Number(cells[vertexIndex]) || 0 : rowIndex + 1;
-        const key = `${id}|${part}`;
+        const key = id;
 
         let entry = grouped.get(key);
         if (!entry) {
@@ -301,36 +301,55 @@ export function parseCsvToGeoJSON(text: string): FeatureCollectionLike {
             entry = {
                 geometryType,
                 properties: featureProperties,
-                rings: new Map(),
+                parts: new Map(),
             };
             grouped.set(key, entry);
         }
-        const ringVertices = entry.rings.get(ring) || [];
+        let partRings = entry.parts.get(part);
+        if (!partRings) {
+            partRings = new Map();
+            entry.parts.set(part, partRings);
+        }
+        const ringVertices = partRings.get(ring) || [];
         ringVertices.push({ vertex, order: rowIndex, position: [lng, lat] });
-        entry.rings.set(ring, ringVertices);
+        partRings.set(ring, ringVertices);
     });
 
     const features = [...pointFeatures];
     grouped.forEach((entry) => {
-        const ringKeys = [...entry.rings.keys()].sort((a, b) => a - b);
+        const partKeys = [...entry.parts.keys()].sort((a, b) => a - b);
         if (entry.geometryType === 'Polygon' || entry.geometryType === 'MultiPolygon') {
-            const rings = ringKeys.map((ringKey) => closeRing(sortByVertex(entry.rings.get(ringKey) || [])));
-            const usable = rings.filter((ring) => ring.length >= 3);
-            if (!usable.length) return;
+            const polygons: Position[][][] = [];
+            for (const partKey of partKeys) {
+                const partMap = entry.parts.get(partKey)!;
+                const ringKeys = [...partMap.keys()].sort((a, b) => a - b);
+                // RFC 7946：闭合环至少需要 4 个点（首尾重合）
+                const usable = ringKeys
+                    .map((ringKey) => closeRing(sortByVertex(partMap.get(ringKey) || [])))
+                    .filter((ring) => ring.length >= 4);
+                if (usable.length) polygons.push(usable);
+            }
+            if (!polygons.length) return;
             features.push({
                 type: 'Feature',
                 properties: entry.properties,
                 geometry:
-                    entry.geometryType === 'MultiPolygon'
-                        ? { type: 'MultiPolygon', coordinates: usable.map((ring) => [ring]) }
-                        : { type: 'Polygon', coordinates: usable },
+                    entry.geometryType === 'MultiPolygon' || polygons.length > 1
+                        ? { type: 'MultiPolygon', coordinates: polygons }
+                        : { type: 'Polygon', coordinates: polygons[0] },
             });
             return;
         }
         // LineString / MultiLineString：每个 part 一条线
-        const lineParts = ringKeys
-            .map((ringKey) => sortByVertex(entry.rings.get(ringKey) || []))
-            .filter((line) => line.length >= 2);
+        const lineParts: Position[][] = [];
+        for (const partKey of partKeys) {
+            const partMap = entry.parts.get(partKey)!;
+            const ringKeys = [...partMap.keys()].sort((a, b) => a - b);
+            for (const ringKey of ringKeys) {
+                const line = sortByVertex(partMap.get(ringKey) || []);
+                if (line.length >= 2) lineParts.push(line);
+            }
+        }
         if (!lineParts.length) return;
         features.push({
             type: 'Feature',
@@ -441,7 +460,7 @@ function buildWktGeometry(type: string, coordinates: any): { type: string; coord
  *   3. 解析完成后清空属性暂存，避免串到下一个几何。
  */
 export function parseWktToGeoJSON(text: string): FeatureCollectionLike {
-    const lines = String(text ?? '').replace(/^\uFEFF/, '').split(/\r?\n/);
+    const lines = String(text ?? '').replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
     const features: FeatureCollectionLike['features'] = [];
     let pendingProperties: Record<string, unknown> = {};
     let buffer = '';
@@ -450,7 +469,7 @@ export function parseWktToGeoJSON(text: string): FeatureCollectionLike {
         const value = buffer.trim().replace(/^SRID\s*=\s*\d+\s*;\s*/i, '');
         buffer = '';
         if (!value) return;
-        const match = /^(POINT|MULTIPOINT|LINESTRING|MULTILINESTRING|POLYGON|MULTIPOLYGON)\s*(\([\s\S]*\))$/i.exec(value);
+        const match = /^(POINT|MULTIPOINT|LINESTRING|MULTILINESTRING|POLYGON|MULTIPOLYGON)(?:\s+(?:ZM|Z|M))?\s*(\([\s\S]*\))$/i.exec(value);
         if (!match) return;
         const type = match[1].toUpperCase();
         const coordinates = parseWktCoordinates(match[2]);
@@ -481,7 +500,7 @@ export function parseWktToGeoJSON(text: string): FeatureCollectionLike {
             continue;
         }
         const unprefixed = line.replace(/^SRID\s*=\s*\d+\s*;\s*/i, '');
-        if (!buffer && /^(POINT|MULTIPOINT|LINESTRING|MULTILINESTRING|POLYGON|MULTIPOLYGON)\s*\(/i.test(unprefixed)) {
+        if (!buffer && /^(POINT|MULTIPOINT|LINESTRING|MULTILINESTRING|POLYGON|MULTIPOLYGON)(?:\s+(?:ZM|Z|M))?\s*\(/i.test(unprefixed)) {
             buffer = unprefixed;
         } else if (buffer) {
             buffer += ` ${line}`;

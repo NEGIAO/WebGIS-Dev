@@ -4,7 +4,7 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
  * 日    期：2026/11/13（范式化改造）· 2026/12/08（横向工具轨 + 行内参数 + 底部动作栏重构）
  * 说    明：工具切换 + 参数表单 + 可运行判定 + 结果提示；分析计算全部经 emit 上抛。
  */
-import { computed, defineComponent, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import { computed, defineComponent, onUnmounted, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import {
 	AlertCircle,
 	BoxSelect,
@@ -101,6 +101,8 @@ export class Instance {
 	public fishnetGeometryType = ref('polygon');
 	public fishnetCreatePoints = ref(false);
 
+	private resultTimer: ReturnType<typeof setTimeout> | null = null;
+
 	constructor(
 		private props: SpatialAnalysisPanelProps,
 		private ctx: SetupContext<EmitsType>
@@ -108,6 +110,12 @@ export class Instance {
 		const { t } = useLocale();
 		this.t = t;
 		this.emit = this.ctx.emit;
+		onUnmounted(() => {
+			if (this.resultTimer !== null) {
+				clearTimeout(this.resultTimer);
+				this.resultTimer = null;
+			}
+		});
 	}
 
 	get availableLayers() {
@@ -164,9 +172,9 @@ export class Instance {
 	);
 
 	public canRunMultiRing = computed(() => {
-		if (!this.targetLayerId.value || !this.distancesInput.value) return false;
+		if (!this.targetLayerId.value || !this.distancesInput.value.trim()) return false;
 		const parts = this.distancesInput.value.split(/[,，\s]+/).filter(Boolean);
-		return parts.every((p) => !isNaN(Number(p)) && Number(p) > 0);
+		return parts.length > 0 && parts.every((p) => !isNaN(Number(p)) && Number(p) > 0);
 	});
 
 	public canRunSimplify = computed(() => Boolean(this.targetLayerId.value) && this.simplifyTolerance.value > 0);
@@ -356,7 +364,11 @@ export class Instance {
 	public showResult = (type: string, msg: string) => {
 		this.resultType.value = type;
 		this.resultMessage.value = msg;
-		setTimeout(() => {
+		if (this.resultTimer !== null) {
+			clearTimeout(this.resultTimer);
+		}
+		this.resultTimer = setTimeout(() => {
+			this.resultTimer = null;
 			this.resultMessage.value = '';
 		}, 4000);
 	};

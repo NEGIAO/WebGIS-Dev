@@ -6,6 +6,7 @@
  */
 
 import WKT from 'ol/format/WKT';
+import { fromCircle } from 'ol/geom/Polygon';
 import { findPresentationTarget, getPresentation, type StyleDocument } from '@common/portrayal';
 import { getFeatureIdFromFeature } from '@common/data-protocol/featureKey';
 import { exportFeaturesAsStyledKml, exportFeaturesAsStyledKmz, type StyledExportFeature } from './styledKmlExport';
@@ -290,6 +291,19 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
             features.forEach((feature: any, index: number) => {
                 const geometry = feature?.getGeometry?.();
                 if (!geometry) return;
+                let wkt: string;
+                try {
+                    const normalizedGeom =
+                        typeof geometry.getType === 'function' && geometry.getType() === 'Circle'
+                            ? fromCircle(geometry, 64)
+                            : geometry;
+                    wkt = wktFormat.writeGeometry(normalizedGeom, {
+                        dataProjection: 'EPSG:4326',
+                        featureProjection: 'EPSG:3857',
+                    });
+                } catch {
+                    return;
+                }
                 const name = getFeatureNameForExport(feature, `${layerData.name}_${index + 1}`);
                 lines.push(`# @name=${String(name).replace(/[\r\n]+/g, ' ')}`);
                 const attrs = stripGeometryFromProperties(feature);
@@ -297,15 +311,6 @@ export function createLayerExporter({ message }: LayerExporterDeps) {
                     if (/^(name|Name|NAME|名称)$/.test(key)) return; // 已作为 # @name 输出
                     lines.push(`# @${key}=${formatAttributeValue(value).replace(/[\r\n]+/g, ' ')}`);
                 });
-                let wkt;
-                try {
-                    wkt = wktFormat.writeGeometry(geometry, {
-                        dataProjection: 'EPSG:4326',
-                        featureProjection: 'EPSG:3857',
-                    });
-                } catch {
-                    return;
-                }
                 lines.push(wkt, '');
             });
             if (!lines.length) {

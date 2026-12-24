@@ -11,6 +11,7 @@ import {
 	configureRealisticAtmosphere,
 	restoreRealisticAtmosphere,
 } from '../composables/scene/cesiumAtmosphere';
+import { isViewerAlive } from '../utils/viewerGuard';
 import { useCesiumEffectsChart } from '../composables/scene/useCesiumEffectsChart';
 import LilGuiControls from './LilGuiControls.vue';
 
@@ -440,10 +441,12 @@ export class Instance {
 		let lastFogEnabled: boolean | null = null;
 		let lastFogFactor = NaN;
 		let lastHbaoEnabled: boolean | null = null;
-		let lastTiltStateKey = '';
+		let lastTiltEnabled: boolean | null = null;
+		let lastTiltStrength = NaN;
 		let lastAtmoHeight = NaN;
 
 		this.preRenderListener = scene.preRender.addEventListener(() => {
+			if (!isViewerAlive(viewer)) return;
 			const height = this.getCameraHeight(viewer);
 			const pitch = Number(viewer?.camera?.pitch ?? -1.2);
 
@@ -476,11 +479,12 @@ export class Instance {
 			if (this.tiltShiftStage) {
 				const lowAngleTrigger = pitch > -0.62;
 				const blurStrength = lowAngleTrigger ? this.clamp01((pitch + 0.62) / 0.5) : 0;
-				const stateKey = `${this.tiltShiftEnabled.value && lowAngleTrigger}|${blurStrength.toFixed(4)}`;
-				if (stateKey !== lastTiltStateKey) {
-					this.tiltShiftStage.enabled = this.tiltShiftEnabled.value && lowAngleTrigger;
+				const nextEnabled = this.tiltShiftEnabled.value && lowAngleTrigger;
+				if (nextEnabled !== lastTiltEnabled || !(Math.abs(blurStrength - lastTiltStrength) < 1e-4)) {
+					this.tiltShiftStage.enabled = nextEnabled;
 					this.tiltShiftStage.uniforms.blurStrength = blurStrength;
-					lastTiltStateKey = stateKey;
+					lastTiltEnabled = nextEnabled;
+					lastTiltStrength = blurStrength;
 				}
 			}
 
@@ -512,8 +516,8 @@ export class Instance {
 
 		if (!this.realisticAtmosphereSnapshot) {
 			this.realisticAtmosphereSnapshot = captureRealisticAtmosphereState(viewer);
+			configureRealisticAtmosphere(viewer, Cesium);
 		}
-		configureRealisticAtmosphere(viewer, Cesium);
 
 		if (typeof scene.highDynamicRange === 'boolean') scene.highDynamicRange = true;
 
@@ -624,40 +628,55 @@ export class Instance {
 		this.disposeChart();
 
 		const viewer = this.props.getViewer?.();
-		const sceneStages = viewer?.scene?.postProcessStages;
+		const viewerAlive = isViewerAlive(viewer);
+		const sceneStages = viewerAlive ? viewer?.scene?.postProcessStages : null;
 
 		if (this.preRenderListener) {
-			this.preRenderListener();
+			try { this.preRenderListener(); } catch { /* ignore */ }
 			this.preRenderListener = null;
 		}
 		if (this.renderErrorListener) {
-			this.renderErrorListener();
+			try { this.renderErrorListener(); } catch { /* ignore */ }
 			this.renderErrorListener = null;
 		}
 
-		if (this.fogStage && sceneStages) sceneStages.remove(this.fogStage);
+		if (this.fogStage && sceneStages) {
+			try { sceneStages.remove(this.fogStage); } catch { /* ignore */ }
+		}
 		this.fogStage = null;
 
-		if (this.tiltShiftStage && sceneStages) sceneStages.remove(this.tiltShiftStage);
+		if (this.tiltShiftStage && sceneStages) {
+			try { sceneStages.remove(this.tiltShiftStage); } catch { /* ignore */ }
+		}
 		this.tiltShiftStage = null;
 
 		if (this.ambientOcclusionStage) {
-			if (this.createdAmbientOcclusionStage && sceneStages) sceneStages.remove(this.ambientOcclusionStage);
+			if (this.createdAmbientOcclusionStage && sceneStages) {
+				try { sceneStages.remove(this.ambientOcclusionStage); } catch { /* ignore */ }
+			}
 			this.ambientOcclusionStage = null;
 		}
 		this.createdAmbientOcclusionStage = false;
 		this.atmosphereRestoredOnce = false;
 
-		if (viewer) this.restoreAtmosphereState(viewer);
+		if (viewerAlive) this.restoreAtmosphereState(viewer);
 
 		this.hasRenderErrorNotified = false;
 	}
+
+	private _scratchCartographic: any = null;
 
 	private getCameraHeight(viewer: any) {
 		const ellipsoid = viewer?.scene?.globe?.ellipsoid;
 		const position = viewer?.camera?.positionWC;
 		if (!ellipsoid || !position) return 0;
-		const cartographic = ellipsoid.cartesianToCartographic(position);
+		const Cesium = this.props.getCesium?.() || (window as any).Cesium;
+		if (!this._scratchCartographic && Cesium?.Cartographic) {
+			this._scratchCartographic = new Cesium.Cartographic();
+		}
+		const cartographic = this._scratchCartographic
+			? ellipsoid.cartesianToCartographic(position, this._scratchCartographic)
+			: ellipsoid.cartesianToCartographic(position);
 		return Math.max(0, Number(cartographic?.height ?? 0));
 	}
 

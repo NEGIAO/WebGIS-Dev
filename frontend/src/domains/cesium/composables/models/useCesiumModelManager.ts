@@ -333,6 +333,10 @@ export function useCesiumModelManager({
                 )
                 store.entity.orientation = Cesium.Transforms.headingPitchRollQuaternion(position, hpr)
             }
+            if (updates.name) store.entity.name = entry.name
+            if (updates.scale !== undefined && store.entity.model) {
+                store.entity.model.scale = entry.scale
+            }
         }
 
         syncModels()

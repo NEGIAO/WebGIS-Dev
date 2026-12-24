@@ -221,6 +221,36 @@ export function useHomeTocAndAttributeActions({
     }
 
     /**
+     * 单波段栅格图层切换色带（二维 OL 走 setUserLayerColorRamp；三维由 cesiumTocActions 消费同名事件）
+     */
+    function handleSetLayerColorRamp({
+        layerId,
+        colorRamp,
+    }: {
+        layerId: string;
+        colorRamp: string | null;
+    }): void {
+        const engine = resolveActionEngine(layerId);
+        if (engine !== 'ol') {
+            message.warning('二维栅格色带切换仅支持二维图层');
+            return;
+        }
+        dispatchLayerActionAsync({
+            method: 'setUserLayerColorRamp',
+            payload: { layerId, colorRamp },
+            engine,
+        }).then(({ handled, result, error }) => {
+            if (!handled) {
+                message?.error?.(`栅格色带未生效：${error?.message || error || '未知原因'}`);
+                return;
+            }
+            if (result && result.success === false) {
+                message?.error?.(`栅格色带未生效：${result.message || result.code}`);
+            }
+        });
+    }
+
+    /**
      * 计算并切换显示影像/瓦片图层边框
      */
     function handleToggleLayerExtent({ layerId }: { layerId: string }): void {
@@ -945,6 +975,7 @@ export function useHomeTocAndAttributeActions({
         handleToggleLayerVisibility,
         handleChangeLayerOpacity,
         handleSetLayerNodata,
+        handleSetLayerColorRamp,
         handleToggleLayerExtent,
         handleExportLayerExtent,
         handleRenameLayer,

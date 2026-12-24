@@ -11,6 +11,15 @@ import type { LocalFrame } from "./frame";
 import { getGltfBboxSize } from "./gltfGeometry";
 import type { PlayerModelOptions } from "../types";
 import { fetchBlobUrlWithProgress, throwIfAborted } from "../../../utils/moduleResourceLoader";
+import { isViewerAlive } from "../../../utils/viewerGuard";
+
+const _headUp = new Cartesian3();
+const _headLift = new Cartesian3();
+const _headBase = new Cartesian3();
+const _headEnu = new Matrix4();
+const _headRotZ = new Matrix3();
+const _headHeading = new Matrix4();
+const _headOffset = new Cartesian3();
 
 export function isMobileDevice(): boolean {
     return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
@@ -27,40 +36,71 @@ export function computeHeadWorldPosition(
     scale: number,
     yaw: number,
     offset?: [number, number, number],
+    out = new Cartesian3(),
 ): Cartesian3 {
-    const base = Cartesian3.add(
-        posEcef,
-        Cartesian3.multiplyByScalar(
-            Cartesian3.normalize(posEcef, new Cartesian3()),
-            capsuleHeight * 0.5,
-            new Cartesian3(),
-        ),
-        new Cartesian3(),
-    );
+    Cartesian3.normalize(posEcef, _headUp);
+    Cartesian3.multiplyByScalar(_headUp, capsuleHeight * 0.5, _headLift);
+    Cartesian3.add(posEcef, _headLift, _headBase);
     const [x, y, z] = offset ?? [0, 0, 0];
-    const enu = Transforms.eastNorthUpToFixedFrame(base, undefined, new Matrix4());
-    const heading = Matrix4.multiplyByMatrix3(enu, Matrix3.fromRotationZ(-yaw, new Matrix3()), new Matrix4());
-    return Matrix4.multiplyByPoint(heading, new Cartesian3(x * scale, y * scale, z * scale), new Cartesian3());
+    Transforms.eastNorthUpToFixedFrame(_headBase, undefined, _headEnu);
+    Matrix3.fromRotationZ(-yaw, _headRotZ);
+    Matrix4.multiplyByMatrix3(_headEnu, _headRotZ, _headHeading);
+    _headOffset.x = x * scale;
+    _headOffset.y = y * scale;
+    _headOffset.z = z * scale;
+    return Matrix4.multiplyByPoint(_headHeading, _headOffset, out);
 }
 
-function waitForModelReady(model: Model, url: string): Promise<void> {
+function waitForModelReady(model: Model, url: string, signal?: AbortSignal, viewer?: Viewer): Promise<void> {
     if (model.ready) return Promise.resolve();
+    if (signal?.aborted) {
+        return Promise.reject(new DOMException("Aborted", "AbortError"));
+    }
+    if (viewer && !isViewerAlive(viewer)) {
+        return Promise.reject(new Error("Viewer destroyed during player model ready"));
+    }
     return new Promise<void>((resolve, reject) => {
         let settled = false;
+        let destroyTimer: ReturnType<typeof setInterval> | null = null;
+        const cleanup = () => {
+            offReady();
+            offErr();
+            signal?.removeEventListener("abort", onAbort);
+            if (destroyTimer) {
+                clearInterval(destroyTimer);
+                destroyTimer = null;
+            }
+        };
+        const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new DOMException("Aborted", "AbortError"));
+        };
         const offReady = model.readyEvent.addEventListener(() => {
             if (settled) return;
             settled = true;
-            offReady();
-            offErr();
+            cleanup();
             resolve();
         });
         const offErr = model.errorEvent.addEventListener(() => {
             if (settled) return;
             settled = true;
-            offReady();
-            offErr();
+            cleanup();
             reject(new Error(`玩家模型加载失败: ${url}`));
         });
+        if (signal) {
+            signal.addEventListener("abort", onAbort, { once: true });
+        }
+        if (viewer) {
+            destroyTimer = setInterval(() => {
+                if (!isViewerAlive(viewer) && !settled) {
+                    settled = true;
+                    cleanup();
+                    reject(new Error("Viewer destroyed during player model ready"));
+                }
+            }, 250);
+        }
     });
 }
 
@@ -105,16 +145,18 @@ export async function loadAndConfigurePlayerModel({
         }
         viewer.scene.primitives.add(model);
         addedToScene = true;
-        await waitForModelReady(model, url);
-        if (signal?.aborted || viewer.isDestroyed()) {
-            try { viewer.scene.primitives.remove(model); } catch { /* ignore */ }
+        await waitForModelReady(model, url, signal, viewer);
+        if (signal?.aborted || !isViewerAlive(viewer)) {
+            if (isViewerAlive(viewer)) {
+                try { viewer.scene.primitives.remove(model); } catch { /* ignore */ }
+            }
             addedToScene = false;
             throwIfAborted(signal);
             throw new Error("Viewer destroyed during player model ready");
         }
     } catch (err) {
         // ready 失败 / 取消时已挂入场景的模型必须一并移除，否则调用方永远拿不到引用
-        if (addedToScene && model!) {
+        if (addedToScene && model! && isViewerAlive(viewer)) {
             try { viewer.scene.primitives.remove(model); } catch { /* ignore */ }
         }
         downloaded.revoke();

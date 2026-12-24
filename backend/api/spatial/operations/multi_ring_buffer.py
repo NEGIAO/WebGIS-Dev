@@ -1,5 +1,7 @@
 """多环缓冲区分析（在 EPSG:3857 下执行，距离单位：米）"""
 
+import math
+
 from shapely.geometry import mapping
 from shapely.ops import unary_union
 
@@ -12,7 +14,10 @@ def do_multi_ring_buffer(geoms_a: list, distances: list) -> dict:
     if not distances or len(distances) < 1:
         raise ValueError("至少需要一个缓冲距离")
 
-    sorted_distances = sorted(distances)
+    parsed_distances = [float(d) for d in distances]
+    if not all(math.isfinite(d) for d in parsed_distances):
+        raise ValueError("缓冲距离必须为有限正数")
+    sorted_distances = sorted(set(parsed_distances))
     if sorted_distances[0] <= 0:
         raise ValueError("缓冲距离必须大于 0")
 
@@ -23,7 +28,7 @@ def do_multi_ring_buffer(geoms_a: list, distances: list) -> dict:
     rings = []
     prev_buffer = None
     for i, dist_m in enumerate(sorted_distances):
-        current_buffer = merged.buffer(dist_m, resolution=64)
+        current_buffer = merged.buffer(dist_m, quad_segs=64)
 
         if prev_buffer is not None:
             ring = current_buffer.difference(prev_buffer)

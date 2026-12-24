@@ -41,7 +41,7 @@ export async function fetchQuotaSnapshot(force = false): Promise<QuotaSnapshot |
         const seq = ++inflightSeq;
         inflight = (async () => {
             try {
-                const data: any = await backendAPI.get('/api/auth/me');
+                const data: any = await backendAPI.get('/api/auth/me', { silent: true } as any);
                 const quota = data?.quota;
                 if (!quota || typeof quota !== 'object') return null;
                 const role = String(data?.user?.role || '').trim().toLowerCase();

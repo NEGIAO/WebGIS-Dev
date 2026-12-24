@@ -95,6 +95,22 @@ NavigationViewModel.prototype.destroy = function (this: NavigationViewModelInsta
     this._unsubcribeFromPostRender()
     this._unsubcribeFromPostRender = undefined
   }
+  if (this.orbitMouseMoveFunction || this.orbitMouseUpFunction) {
+    removeOrbitEventListener(this)
+    this.orbitMouseMoveFunction = undefined
+    this.orbitMouseUpFunction = undefined
+  }
+  if (this.orbitTickFunction && this.terria?.clock?.onTick) {
+    try {
+      this.terria.clock.onTick.removeEventListener(this.orbitTickFunction)
+    } catch { /* ignore */ }
+    this.orbitTickFunction = undefined
+  }
+  if (this.rotateMouseMoveFunction || this.rotateMouseUpFunction) {
+    removeRotateEventListener(this)
+    this.rotateMouseMoveFunction = undefined
+    this.rotateMouseUpFunction = undefined
+  }
   this.eventHelper.removeAll()
 }
 

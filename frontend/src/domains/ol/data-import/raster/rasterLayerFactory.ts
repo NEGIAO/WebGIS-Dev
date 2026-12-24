@@ -19,6 +19,12 @@
  */
 
 import { detectAlphaBandIndex, parseNodataSpec, readGdalNoData, type NodataSpec } from '@common/data-import/rasterUtils';
+import {
+    detectDefaultRasterColorRamp,
+    getRasterColorRamp,
+    isValidRasterColorRampId,
+    type RasterColorRampId,
+} from '@common/data-import/rasterColorRamp';
 import { configureOlProj4Lookup, ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
 import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
 import { Z_BAND } from '@ol/layer/zIndexBands';
@@ -33,15 +39,20 @@ const FIT_PADDING = [50, 50, 50, 50];
 /** 地图 fit 动画最大缩放级别 */
 const FIT_MAX_ZOOM = 18;
 
-/** 单波段渲染色带：低 → 中 → 高 */
-const SINGLE_BAND_COLORS = [
-    ['color', 32, 164, 72, 1],
-    ['color', 254, 224, 139, 1],
-    ['color', 215, 25, 28, 1],
-];
-
 /** 完全透明色（掩膜用） */
 const TRANSPARENT_COLOR = ['color', 0, 0, 0, 0];
+
+function readPhotometricInterpretation(image: any): number | null {
+    let raw: any;
+    try {
+        raw = image?.fileDirectory?.getValue?.('PhotometricInterpretation');
+    } catch {
+        return null;
+    }
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+}
 
 export interface RasterLayerFactoryDeps {
     mapInstance: { value: any };
@@ -238,11 +249,13 @@ function warnUnrepresentable(value: number | string) {
 export function buildMultibandColorExpression({
     bandCount,
     hasAlpha,
+    alphaBandIndex = null,
     nodataSpec,
     bounds,
 }: {
     bandCount: number;
     hasAlpha: boolean;
+    alphaBandIndex?: number | null;
     nodataSpec: NodataSpec | null;
     bounds: { min: number; max: number };
 }): any {
@@ -262,8 +275,12 @@ export function buildMultibandColorExpression({
     const redExpr = scale(1);
     const greenExpr = hasRgb ? scale(2) : scale(1);
     const blueExpr = hasRgb ? scale(3) : scale(1);
-    // alpha 恒为 8 位（ExtraSamples 不跟随主数据位深），直接按 0~255 缩放；alpha 不被 color 除
-    const alphaExpr = hasAlpha ? ['/', ['band', bandCount], 255] : 1;
+    // alpha 恒为 8 位（ExtraSamples 不跟随主数据位深），按实际 ExtraSamples 波段号缩放；alpha 不被 color 除
+    const resolvedAlphaBand =
+        alphaBandIndex !== null && alphaBandIndex !== undefined && alphaBandIndex >= 1 && alphaBandIndex <= bandCount
+            ? alphaBandIndex
+            : bandCount;
+    const alphaExpr = hasAlpha ? ['/', ['band', resolvedAlphaBand], 255] : 1;
     const baseColorExpr = ['color', redExpr, greenExpr, blueExpr, alphaExpr];
 
     // 逐波段求「该像元是否命中 NoData」，再取「全部波段都命中」——
@@ -275,7 +292,9 @@ export function buildMultibandColorExpression({
         if (condition) conditions.push(condition);
     }
     if (!conditions.length) return baseColorExpr;
-    return ['case', ['all', ...conditions], TRANSPARENT_COLOR, baseColorExpr];
+    // OL 的 all/any 表达式要求至少 2 个参数；2 波段 LA 单条件时直接传入，避免渲染帧抛错白屏
+    const condition = conditions.length === 1 ? conditions[0] : ['all', ...conditions];
+    return ['case', condition, TRANSPARENT_COLOR, baseColorExpr];
 }
 
 /**
@@ -293,10 +312,12 @@ export function buildSingleBandColorExpression({
     nodataValue,
     nodataSpec,
     stretchRange,
+    colorRamp = 'classic-gyr',
 }: {
     nodataValue?: number | null;
     nodataSpec?: NodataSpec | null;
     stretchRange: any;
+    colorRamp?: RasterColorRampId | string | null;
 }): any {
     const minVal = glslSafeBound(
         Number.isFinite(stretchRange?.min) ? stretchRange.min : 0,
@@ -308,18 +329,15 @@ export function buildSingleBandColorExpression({
     );
     // min === max 会让 interpolate 生成 (x - s) / (s - s) → NaN，整条色带失效
     const maxVal = rawMax > minVal ? rawMax : minVal + 1;
-    const midVal = (minVal + maxVal) / 2;
-    const baseColorExpr = [
-        'interpolate',
-        ['linear'],
-        ['band', 1],
-        minVal,
-        SINGLE_BAND_COLORS[0],
-        midVal,
-        SINGLE_BAND_COLORS[1],
-        maxVal,
-        SINGLE_BAND_COLORS[2],
-    ];
+    const ramp = getRasterColorRamp(colorRamp);
+    const span = maxVal - minVal;
+    const interpolateStops: any[] = [];
+    for (let i = 0; i < ramp.stops.length; i += 1) {
+        const stop = ramp.stops[i]!;
+        const value = i === 0 ? minVal : i === ramp.stops.length - 1 ? maxVal : minVal + span * stop.pos;
+        interpolateStops.push(value, ['color', stop.r, stop.g, stop.b, 1]);
+    }
+    const baseColorExpr = ['interpolate', ['linear'], ['band', 1], ...interpolateStops];
     const maskedConditions: any[] = stretchRange?.estimated ? [] : [
         ['<', ['band', 1], minVal],
         ['>', ['band', 1], maxVal],
@@ -332,7 +350,10 @@ export function buildSingleBandColorExpression({
         maskedConditions.unshift(['==', ['band', 1], nodataValue]);
     }
     // Estimated contrast bounds cannot exclude valid pixels outside the sampled distribution.
-    return maskedConditions.length ? ['case', ['any', ...maskedConditions], TRANSPARENT_COLOR, baseColorExpr] : baseColorExpr;
+    // OL 的 any 表达式要求至少 2 个参数；仅单个 NoData 条件时直接传入，否则渲染帧抛错导致整幅地图白屏
+    if (!maskedConditions.length) return baseColorExpr;
+    const condition = maskedConditions.length === 1 ? maskedConditions[0] : ['any', ...maskedConditions];
+    return ['case', condition, TRANSPARENT_COLOR, baseColorExpr];
 }
 
 /**
@@ -521,6 +542,15 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         const bandBounds = resolveBandBounds(firstImageRef);
         /** 文件自带 alpha 波段号（1-based）：只有它存在时才把最后一个波段当不透明度 */
         const alphaBandIndex = detectFileAlphaBand(firstImageRef, sampleBandCount);
+        const colorRampState: { value: RasterColorRampId } = {
+            value:
+                sampleBandCount === 1
+                    ? detectDefaultRasterColorRamp({
+                          name,
+                          photometric: readPhotometricInterpretation(firstImageRef),
+                      })
+                    : 'elevation',
+        };
         // NoData 规格用可变容器承载：右键菜单改值后，采样器读到的必须是新值
         const nodataState: { spec: NodataSpec | null; text: string } = {
             spec: null,
@@ -593,11 +623,13 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                     nodataValue: null,
                     nodataSpec: nodataState.spec,
                     stretchRange: singleBandStretch,
+                    colorRamp: colorRampState.value,
                 });
             }
             return buildMultibandColorExpression({
                 bandCount: sampleBandCount,
                 hasAlpha: alphaBandIndex !== null,
+                alphaBandIndex,
                 nodataSpec: nodataState.spec,
                 bounds: bandBounds,
             });
@@ -620,6 +652,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             projection: sourceProjection,
             getNodataSpec: () => nodataState.spec,
             stretchRange: sampleBandCount === 1 && !singleBandStretch?.estimated ? singleBandStretch : null,
+            alphaBandIndex,
         });
         const standardTocItem = buildStandardLayerItem({
             name,
@@ -632,6 +665,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 sourceExtent: viewCfg?.extent,
                 nodataValue: nodataState.text,
                 rasterBandCount: sampleBandCount,
+                rasterColorRamp: sampleBandCount === 1 ? colorRampState.value : null,
             },
         });
         const id = addManagedLayerRecord({
@@ -645,6 +679,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 standardTocItem,
                 rasterSampler,
                 rasterBandCount: sampleBandCount,
+                rasterColorRamp: sampleBandCount === 1 ? colorRampState.value : null,
                 nodataValue: nodataState.text,
                 stretchRange: sampleBandCount === 1 ? singleBandStretch : null,
                 sourceProjection,
@@ -690,6 +725,19 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                     layer.setStyle(nextColorExpression ? { color: nextColorExpression } : {});
                     return { nodataValue: nodataState.text };
                 },
+                /** 单波段色带即时切换（只换 WebGL style，不重载瓦片） */
+                applyRasterColorRamp:
+                    sampleBandCount === 1
+                        ? async (rampId: string) => {
+                              if (!isValidRasterColorRampId(rampId)) {
+                                  throw new Error(`不支持的色带：${rampId}`);
+                              }
+                              colorRampState.value = rampId;
+                              const nextColorExpression = buildColorExpression();
+                              layer.setStyle(nextColorExpression ? { color: nextColorExpression } : {});
+                              return { colorRamp: colorRampState.value };
+                          }
+                        : undefined,
             },
             layer,
         });

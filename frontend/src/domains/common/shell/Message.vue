@@ -23,8 +23,9 @@
                 :class="[
                     `toast-${resolveVisualType(item.type)}`,
                     { 'toast-soup': item.type === 'soup' },
+                    { 'toast-has-actions': hasActions(item) },
                     {
-                        clickable: item.closable !== false,
+                        clickable: item.closable !== false && !hasActions(item),
                         'toast-item-collapsing': isCollapsing(item.id),
                     },
                 ]"
@@ -54,6 +55,22 @@
                         class="toast-text"
                         v-html="formatTextWithFonts(item.text)"
                     ></div>
+                    <div
+                        v-if="hasActions(item)"
+                        class="toast-actions"
+                        @click.stop
+                    >
+                        <button
+                            v-for="(action, actionIdx) in item.actions"
+                            :key="`${item.id}_action_${actionIdx}`"
+                            type="button"
+                            class="toast-action-btn"
+                            :class="{ 'is-primary': action.primary }"
+                            @click.stop="handleActionClick(item, action)"
+                        >
+                            {{ formatActionLabel(item, action) }}
+                        </button>
+                    </div>
                 </div>
                 <button
                     v-if="item.closable !== false"
@@ -285,6 +302,73 @@
     font-family: 'SF Pro Text', 'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif;
     font-weight: 500;
     letter-spacing: -0.01em;
+}
+
+.toast-item.toast-has-actions {
+    max-height: 220px;
+}
+
+.toast-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.toast-action-btn {
+    min-height: 30px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text-on-brand);
+    font-family: 'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang SC', sans-serif;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+        background-color 0.18s ease,
+        transform 0.14s ease,
+        box-shadow 0.18s ease;
+}
+
+.toast-action-btn:hover {
+    background: rgba(255, 255, 255, 0.24);
+}
+
+.toast-action-btn:active {
+    transform: scale(0.97);
+}
+
+.toast-action-btn:focus-visible {
+    outline: 2px solid var(--brand-primary-light);
+    outline-offset: 2px;
+}
+
+.toast-action-btn.is-primary {
+    background: linear-gradient(135deg, var(--brand-primary), var(--brand-primary-dark));
+    color: var(--text-on-brand);
+    box-shadow: 0 2px 10px rgba(var(--brand-primary-rgb), 0.42);
+}
+
+.toast-action-btn.is-primary:hover {
+    background: linear-gradient(135deg, var(--brand-primary-light), var(--brand-primary));
+    box-shadow: 0 4px 14px rgba(var(--brand-primary-rgb), 0.52);
+}
+
+@media (pointer: coarse) {
+    .toast-action-btn {
+        min-height: 40px;
+        padding: 0 16px;
+        font-size: 13.5px;
+    }
+
+    .toast-close {
+        width: 40px;
+        height: 40px;
+    }
 }
 
 .toast-close {

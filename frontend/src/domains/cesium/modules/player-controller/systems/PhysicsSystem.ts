@@ -43,14 +43,24 @@ export interface CharacterControllerOpts {
 
 // Rapier 模块
 let R: typeof RAPIER | null = null;
+let _rapierInitPromise: Promise<typeof RAPIER> | null = null;
 
-// 初始化 Rapier 模块
-export async function initRapier(): Promise<typeof RAPIER> {
-    if (R) return R;
-    const mod = await import("@dimforge/rapier3d-compat");
-    await mod.init();
-    R = mod;
-    return R;
+// 初始化 Rapier 模块（并发调用共享同一 Promise，避免重复初始化 WASM）
+export function initRapier(): Promise<typeof RAPIER> {
+    if (R) return Promise.resolve(R);
+    if (!_rapierInitPromise) {
+        _rapierInitPromise = import("@dimforge/rapier3d-compat")
+            .then(async (mod) => {
+                await mod.init();
+                R = mod;
+                return mod;
+            })
+            .catch((err) => {
+                _rapierInitPromise = null;
+                throw err;
+            });
+    }
+    return _rapierInitPromise;
 }
 
 // 物理系统
@@ -142,11 +152,23 @@ export class PhysicsSystem {
     }
 
 
+    private _scratchRayOrigin = { x: 0, y: 0, z: 0 };
+    private _scratchRayDir = { x: 0, y: -1, z: 0 };
+    private _scratchGroundRay: RAPIER.Ray | null = null;
+
     // 向下射线测胶囊中心到地面的距离
     groundDistance(maxDist: number): number {
         if (!this.world || !this.charBody || !this.charCollider) return Infinity;
         const t = this.charBody.translation();
-        const ray = new this.rapier.Ray({ x: t.x, y: t.y, z: t.z }, { x: 0, y: -1, z: 0 });
+        this._scratchRayOrigin.x = t.x;
+        this._scratchRayOrigin.y = t.y;
+        this._scratchRayOrigin.z = t.z;
+        this._scratchRayDir.x = 0;
+        this._scratchRayDir.y = -1;
+        this._scratchRayDir.z = 0;
+        const ray = this._scratchGroundRay ?? (this._scratchGroundRay = new this.rapier.Ray(this._scratchRayOrigin, this._scratchRayDir));
+        ray.origin = this._scratchRayOrigin;
+        ray.dir = this._scratchRayDir;
         const hit = this.world.castRay(
             ray, maxDist, true,
             undefined, undefined, this.charCollider, this.charBody,
@@ -169,7 +191,15 @@ export class PhysicsSystem {
         const localDir = this.frame.ecefVectorToEnu(dirEcef, this._scratchDir);
         const d = LocalFrame.enuToRapier(localDir.x, localDir.y, localDir.z);
         const len = Math.hypot(d.x, d.y, d.z) || 1;
-        const ray = new this.rapier.Ray({ x: o.x, y: o.y, z: o.z }, { x: d.x / len, y: d.y / len, z: d.z / len });
+        this._scratchRayOrigin.x = o.x;
+        this._scratchRayOrigin.y = o.y;
+        this._scratchRayOrigin.z = o.z;
+        this._scratchRayDir.x = d.x / len;
+        this._scratchRayDir.y = d.y / len;
+        this._scratchRayDir.z = d.z / len;
+        const ray = this._scratchGroundRay ?? (this._scratchGroundRay = new this.rapier.Ray(this._scratchRayOrigin, this._scratchRayDir));
+        ray.origin = this._scratchRayOrigin;
+        ray.dir = this._scratchRayDir;
         const hit = this.world.castRay(
             ray, maxDist, true,
             undefined, undefined, this.charCollider ?? undefined, this.charBody ?? undefined,
@@ -592,16 +622,17 @@ export class PhysicsSystem {
         res: number,
         flatHeight = 0,
     ): Promise<ResolvedTriMesh> {
+        const safeRes = Math.max(2, Math.floor(Number(res) || 0));
         const provider = viewer.terrainProvider;
         // 判断是否有地形（兼容 ArcGIS/天地图/Cesium 三种 provider）
         const hasTerrain = hasRealTerrain(provider);
 
         const [west, south, east, north] = rect;
         const carts: Cartographic[] = [];
-        for (let j = 0; j < res; j++) {
-            for (let i = 0; i < res; i++) {
-                const lon = CMath.lerp(west, east, i / (res - 1));
-                const lat = CMath.lerp(south, north, j / (res - 1));
+        for (let j = 0; j < safeRes; j++) {
+            for (let i = 0; i < safeRes; i++) {
+                const lon = CMath.lerp(west, east, i / (safeRes - 1));
+                const lat = CMath.lerp(south, north, j / (safeRes - 1));
                 carts.push(new Cartographic(lon, lat, hasTerrain ? 0 : flatHeight));
             }
         }
@@ -620,9 +651,12 @@ export class PhysicsSystem {
             } catch {
                 console.warn('[PhysicsSystem] 地形采样失败，使用椭球面');
             }
+            if (!viewer || viewer.isDestroyed?.()) {
+                return { positions: new Float32Array(0), indices: new Uint32Array(0) };
+            }
         }
 
-        const positions = new Float32Array(res * res * 3);
+        const positions = new Float32Array(safeRes * safeRes * 3);
         const c = new Cartesian3();
         for (let k = 0; k < carts.length; k++) {
             // 清洗未定义/非有限高程，避免 NaN 顶点破坏 Rapier BVH
@@ -638,11 +672,11 @@ export class PhysicsSystem {
 
         // 生成网格索引（在 Rapier Y-up 下使三角形法线严格朝 +Y 向上）
         const indices: number[] = [];
-        for (let j = 0; j < res - 1; j++) {
-            for (let i = 0; i < res - 1; i++) {
-                const a = j * res + i;
+        for (let j = 0; j < safeRes - 1; j++) {
+            for (let i = 0; i < safeRes - 1; i++) {
+                const a = j * safeRes + i;
                 const b = a + 1;
-                const d = a + res;
+                const d = a + safeRes;
                 const e = d + 1;
                 indices.push(a, b, d, b, e, d);
             }

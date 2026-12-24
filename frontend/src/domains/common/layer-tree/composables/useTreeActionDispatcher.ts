@@ -256,6 +256,12 @@ export function useTreeActionDispatcher({
             emit('set-layer-nodata', { layerId: evt.layerId, nodataValue: text || null });
             return;
         }
+        if (type === 'set-layer-color-ramp') {
+            const raw = evt.colorRamp;
+            const text = raw === null || raw === undefined ? '' : String(raw).trim();
+            emit('set-layer-color-ramp', { layerId: evt.layerId, colorRamp: text || null });
+            return;
+        }
         if (type === 'toggle-raster-extent') {
             emit('toggle-raster-extent', { layerId: evt.layerId });
             return;

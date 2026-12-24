@@ -4,6 +4,7 @@
  *           行政区边界定位、逆地理编码选点标注、统一数据导入与拖拽投放及相机快捷操作。
  */
 import { nextTick, ref, type Ref } from 'vue';
+import { isViewerAlive } from '../../utils/viewerGuard';
 import {
     createRandomTemplatePresentation,
     createStyleDocument,
@@ -222,6 +223,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
         }
 
         const { gcj02ToWgs84 } = await import('@common/data-import/crs/coordTransform');
+        if (!isViewerAlive(viewer)) return false;
 
         try {
             // 乡镇 / 村级：阿里云 DataV 无对应文件，走 CF Worker ruiduobao 代理（几何可能是点或面）
@@ -250,6 +252,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
                 message.warning('当前行政区没有可绘制边界要素');
                 return false;
             }
+            if (!isViewerAlive(viewer)) return false;
 
             // 阿里云 DataV 为 GCJ-02 需转换；ruiduobao gson 已是 WGS84
             // （源站前端零坐标转换 + WKB SRID 4326），二次转换会造成约 500m 偏移
@@ -279,7 +282,9 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
             });
 
             dataSource.name = districtName;
+            if (!isViewerAlive(viewer)) return false;
             await viewer.dataSources.add(dataSource);
+            if (!isViewerAlive(viewer)) return false;
 
             if (dataImport?.registerExternalDataSource) {
                 dataImport.registerExternalDataSource({
@@ -353,7 +358,11 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
         });
 
         const { apiReverseGeocodeWithFallback } = await import('@/api');
-        if (!isReverseGeocodePickMode.value) return;
+        if (!isReverseGeocodePickMode.value || !isViewerAlive(viewer)) return;
+        if (reverseGeocodeClickHandler) {
+            try { reverseGeocodeClickHandler(); } catch { /* ignore */ }
+            reverseGeocodeClickHandler = null;
+        }
 
         const canvas = viewer.scene.canvas;
         const handler = new Cesium.ScreenSpaceEventHandler(canvas);
@@ -363,6 +372,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
 
         handler.setInputAction(async (click: any) => {
             cleanupReverseGeocodePick();
+            if (!isViewerAlive(viewer)) return;
 
             try {
                 const cartesian = viewer.camera.pickEllipsoid(click.position, viewer.scene.globe.ellipsoid);
@@ -371,16 +381,24 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
 
                 if (cartesian) {
                     const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
+                    if (!cartographic) {
+                        message.warning('无法获取点击位置的坐标');
+                        return;
+                    }
                     lng = Cesium.Math.toDegrees(cartographic.longitude);
                     lat = Cesium.Math.toDegrees(cartographic.latitude);
                 } else {
                     const ray = viewer.camera.getPickRay(click.position);
-                    const globePos = viewer.scene.globe.pick(ray, viewer.scene);
+                    const globePos = ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
                     if (!globePos) {
                         message.warning('无法获取点击位置的坐标');
                         return;
                     }
                     const cartographic = Cesium.Cartographic.fromCartesian(globePos);
+                    if (!cartographic) {
+                        message.warning('无法获取点击位置的坐标');
+                        return;
+                    }
                     lng = Cesium.Math.toDegrees(cartographic.longitude);
                     lat = Cesium.Math.toDegrees(cartographic.latitude);
                 }
@@ -392,6 +410,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
                 } catch {
                     reverseResult = null;
                 }
+                if (!isViewerAlive(viewer)) return;
 
                 const formattedAddress = String(reverseResult?.formattedAddress || '').trim();
                 const label = formattedAddress || `标注点_${lng.toFixed(6)}_${lat.toFixed(6)}`;

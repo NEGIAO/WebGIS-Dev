@@ -12,7 +12,7 @@ declare module 'vue-router' {
         skipAuthCheck?: boolean;
     }
 }
-import LandingView from '../app/LandingView.vue';
+const LandingView = () => import('../app/LandingView.vue');
 // RegisterView 仅 /register 路由使用，改为按需加载：
 // 避免把 2600+ 行组件及其 api/backend→axios 依赖链拉入首屏关键路径（性能追踪实测）。
 const RegisterView = () => import('../app/RegisterView.vue');
@@ -24,7 +24,6 @@ import { translate as t } from '@common/app/useLocale';
 import {
     persistPositionCode,
     persistPositionCodeFromUrl,
-    readPositionCodeFromUrl,
     getAuthToken,
     getAuthUser,
 } from '@common/user/services/auth';
@@ -120,11 +119,6 @@ function cacheRoutePositionCode(route: RouteLocationNormalized) {
         persistPositionCode(routePosCode);
         return;
     }
-    const urlPosCode = readPositionCodeFromUrl();
-    if (urlPosCode) {
-        persistPositionCode(urlPosCode);
-        return;
-    }
     persistPositionCodeFromUrl();
 }
 
@@ -184,21 +178,18 @@ export async function authNavigationGuard(
         return true;
     }
 
-    // [优先级 2] 提取 URL 参数并存储到 urlParamStore（独立于鉴权过程）
-    // Guard 3: After GIS init completes, prevent re-showing loading for home route
-    const appStore = useAppStore();
-    if (appStore.isInitialGisLoadComplete && isHomeRoute) {
-        return true;
-    }
-
     // ========== Standard Authentication Flow ==========
     if (!shouldCheckAuth) {
         return true;
     }
 
+    const appStore = useAppStore();
+    const skipAuthLoading = appStore.isInitialGisLoadComplete && isHomeRoute;
     const authStore = useAuthStore();
     authStore.beginAuthCheck();
-    showLoading(t('loading.authCheck'));
+    if (!skipAuthLoading) {
+        showLoading(t('loading.authCheck'));
+    }
     try {
         const isLoggedIn = await authStore.ensureValidSession();
         const bindingRequired =

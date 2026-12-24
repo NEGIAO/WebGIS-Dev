@@ -23,7 +23,6 @@ frontend/src/
 │   ├── geocoding.ts  # 天地图/高德地理编码
 │   ├── httpStatusMap.ts  # HTTP 状态码 + 高德 infocode 统一映射
 │   ├── index.ts  # 路由与守卫
-│   ├── ipLocation.ts  # IP 定位 API
 │   ├── locationSearch.ts  # 地点搜索 API
 │   ├── map.ts  # 地图业务 API
 │   ├── quotaGuard.ts  # 计费调用前置额度检查（/auth/me 快照 20s 缓存）
@@ -78,7 +77,6 @@ frontend/src/
 │       ├── useViewTransitionNavigation.ts  # 跨页形变跳转：包 `document.startViewTransition` → `router.push` → `nextTick`（懒加载页必须等挂载，否则新快照是空白）；不支持 / reduced-motion / skip() 时降级为普通跳转
 │       └── useRoutePrefetch.ts  # 注册页资源预取：落地页空闲时预取 `RegisterView` chunk、入口 pointerenter/focusin/touchstart 上补会话校验，并向过渡层暴露 `isRegisterRouteReady()`；解决的问题是「过渡回调里等 chunk / `/api/auth/me` 会冻结旧快照」导致的首次点击卡顿
 ├── assets/
-│   ├── logo.svg
 │   ├── skeleton.css  # 骨架屏基元（.sk 底色/扫光 + 形态与宽度修饰符 + sk-stack/sk-card/sk-table 组合容器；颜色走 --shadow-rgb 随主题切换，prefers-reduced-motion 下降级为静态灰块）
 │   ├── theme.css  # 全局主题令牌（含自托管思源宋体 @font-face + box-sizing 重置 + 移动端基线）
 │   ├── tool-panel-theme.css  # 工具面板共享骨架（panel-* 头栏/白卡/字段/按钮族；从 BuildingFetchPanel 范式提炼，四面板共同消费，视觉零新增）
@@ -319,7 +317,6 @@ frontend/src/
 │   │   │   │   ├── utils/
 │   │   │   │   │   ├── comm.ts  # 通用工具（深拷贝/防抖/序号图标/Blob 下载等）
 │   │   │   │   │   ├── drawPolygon.ts  # 测区多边形绘制（顶点拖拽/自相交提示浮层/Esc 重绘）
-│   │   │   │   │   ├── frustum.ts  # 相机视锥计算
 │   │   │   │   │   ├── lineAngleIndicator.ts  # 航线方向指示器实体
 │   │   │   │   │   ├── obliqueRoute.ts  # 五向倾斜航线规划
 │   │   │   │   │   ├── kmz/  # DJI KMZ 文档构建分层
@@ -340,9 +337,6 @@ frontend/src/
 │   │   │   │   │   │   ├── path.ts  # 单角度方案、区间串接、区内最短路（Dijkstra）
 │   │   │   │   │   │   └── scan.ts  # 相机间距、候选角、扫描行与区间排序
 │   │   │   │   │   └── wayLineCalc.ts  # 规划入口（类型 + calculatePlanarRoute）
-│   │   │   │   └── wpml/
-│   │   │   │       ├── constants.ts  # WPML 常量
-│   │   │   │       └── types.ts  # WPML 类型定义
 │   │   │   ├── player-controller/
 │   │   │   │   ├── dynamicObject.ts  # 动态物体
 │   │   │   │   ├── index.ts  # 路由与守卫
@@ -408,7 +402,8 @@ frontend/src/
 │   │   │   ├── cesiumLayerSerialization.ts  # billboard 点、多层内洞/岛保真导出； Cesium 实体 → 坐标序列化（TS：LayerShape/SerializeMeta/SerializeOptions/SerializedExport/PropertyTable；point/polyline/polygon/rectangle 反解，动态属性按当前时刻取值；输出 GeoJSON FeatureCollection / CSV / TXT / KML 2.2；跨引擎可保留来源 Feature id 并剔除导出元信息，并提取属性表数据供 TOC「复制坐标」「导出坐标」「属性表」使用）
 │   │   │   ├── drawGeometry.ts  # 绘制/测量纯几何（面积/周长/矩形跨度/圆环/方位角/重心/地面距离；零 Cesium 依赖，便于 tsc 与单测）
 │   │   │   ├── echartsFxRuntime.ts  # Cesium 图表运行时
-│   │   │   └── moduleResourceLoader.ts  # 三维功能模块共享加载遮罩会话与流式字节下载工具（复用云 assetFetch；支持实时字节/进度条/阶段切换/可取消、Blob URL 管理、同 owner 新会话接管旧会话不关遮罩）
+│   │   │   ├── moduleResourceLoader.ts  # 三维功能模块共享加载遮罩会话与流式字节下载工具（复用云 assetFetch；支持实时字节/进度条/阶段切换/可取消、Blob URL 管理、同 owner 新会话接管旧会话不关遮罩）
+│   │   │   └── viewerGuard.ts  # 共享 Cesium Viewer 存活守卫（isViewerAlive；兼容无 isDestroyed 的轻量单测 mock）
 │   │   └── vendors/
 │   │       └── cesium-navigation/
 │   │           ├── CesiumNavigation.ts  # 模块入口
@@ -446,11 +441,6 @@ frontend/src/
 │   │   │   ├── useLocale.ts
 │   │   │   ├── useAppVersionCheck.ts  # 前端 bundle 版本 vs 后端 /api/config/public 版本分段比对，旧标签页提醒刷新（只提醒一次、失败静默）
 │   │   │   ├── visitorStats.ts  # 51.la 访客数据（第三方口径）的纯函数：接口地址 + fetchVisitorStats()（返回 { metrics, updatedAt }，8s 超时、失败返回 null）+ formatVisitorNumber()（千分位/过亿降级）+ formatUpdatedAt()（ISO → 访客本地时区 MM-DD HH:mm）；不持有状态、不做缓存 —— Worker 已输出结构化 JSON，各组件自行 fetch 与渲染
-│   │   │   ├── home/
-│   │   │   │   ├── index.ts  # barrel export
-│   │   │   │   ├── useDistrictLayer.ts  # 行政区图层管理
-│   │   │   │   ├── useLayerOperations.ts  # 图层操作桥接（HomeView→MapContainer）
-│   │   │   │   └── useSidePanel.ts  # 侧边面板控制（展开/Tab切换）
 │   │   │   └── stores/
 │   │   │       ├── useAppStore.ts  # 全局应用状态
 │   │   │       └── useThemeStore.ts  # 主题状态
@@ -659,6 +649,7 @@ frontend/src/
 │   │   │   ├── loadJsZip.ts  # JSZip 动态加载
 │   │   │   ├── mapRuntimeDeps.ts  # OL 运行时依赖
 │   │   │   ├── rasterUtils.ts  # 栅格工具（拉伸/NoData/数据范围）
+│   │   │   ├── rasterColorRamp.ts  # 单波段栅格色带注册表（14 条，含灰度/高程/Viridis）+ 默认色带识别（锁眼/全色→黑白），二三维共用
 │   │   │   ├── rasterPreview.ts  # 双引擎共享栅格显示预算、分源窗口读取与像素进度
 │   │   │   ├── shpPacketBuilder.ts  # SHP 包构建
 │   │   │   ├── textDecoder.ts  # 文本解码
@@ -760,7 +751,6 @@ frontend/src/
 │   │   │   │   ├── useTreeActionDispatcher.ts  # TOC 树动作分发 + 多选集 + 拖拽排序（已接线）
 │   │   │   │   ├── useSharedResources.ts  # 共享资源扫描/加载（包装 useSharedResourceLoader）
 │   │   │   │   ├── useFileUpload.ts  # 文件/文件夹上传触发与进度视图（已接线）
-│   │   │   │   ├── exportService.ts  # KML 导出
 │   │   │   │   ├── exportFormatting.ts  # 导出格式化工具（顶点展开/CSV 单元/下载）
 │   │   │   │   ├── layerExportService.ts  # 图层导出服务
 │   │   │   │   ├── styledKmlExport.ts  # KML/KMZ 带符号系统导出：标准样式 XML + Document 级 sidecar + KMZ 图标资源
@@ -836,6 +826,7 @@ frontend/src/
 │   │   │   └── useMessageIslandMotion.ts
 │   │   ├── portrayal/  # 引擎无关的统一符号化、标注协议、高清点符号工坊与 9+4 模板库
 │   │   │   ├── annotations.ts  # 独立WGS84注记经引擎项目codec入TOC
+│   │   │   ├── classification.ts  # 纯函数分类与色带引擎（唯一值/分位数/等间距/自然间断、统计与重配色）
 │   │   │   ├── components/
 │   │   │   │   ├── PortrayalShowcasePanel.ts  # 双引擎 9+4 模板实景预览浮窗实例层
 │   │   │   │   └── PortrayalShowcasePanel.vue  # 双引擎 9+4 模板实景预览浮窗视图与样式
@@ -1044,8 +1035,7 @@ frontend/src/
 │       │   ├── useMapUIEventHandlers.ts
 │       │   ├── useRightDragZoom.ts
 │       │   ├── useRuntimeMapTokenPool.ts
-│       │   ├── useSharedEntryResolver.ts
-│       │   └── useTileSourceFactory.ts
+│       │   └── useSharedEntryResolver.ts
 │       ├── constants/
 │       │   └── mapStyles.ts  # 地图样式常量
 │       ├── data-import/
@@ -1201,7 +1191,7 @@ frontend/src/
     └── shpjs.d.ts  # shpjs 第三方模块类型垫片
 ```
 
-> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验；[reset-vite-cache.mjs](../../frontend/scripts/reset-vite-cache.mjs)：清 `node_modules/.vite` 后 `vite --force` 启动，用于源文件重命名后的旧模块图残留），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`frontend/tests/raster/` 存放栅格渲染与 NoData 单测（`rasterNodataStyle.test.ts`：NoData 规格解析/命中判定/数据类型值域/单波段色带掩膜/多波段表达式；`cesiumRasterAlpha.test.ts`：三维 alpha 波段读取与 NoData 掩膜、`setNoData` 元数据回写契约）；`frontend/tests/map-view/` 存放地图视图工具单测（`coordinateFormatter.test.ts`：坐标格式化/解析往返与越界拒绝，2026-12-18 审计批新增）；`frontend/tests/agent-config/` 存放流式模式相关单测（`streamPolicy.test.ts`：四态两层解析——default 继承管理员 / 显式覆盖 / 端点判定；`adminAgentConfigPayload.test.ts`：`apiAdminUpdateAgentConfig` 载荷白名单回归——`stream_mode` 必须转发并归一、未提供不凭空出现、未知字段仍丢弃、旧 `stream` 兼容）；`npm test` 由 Vitest 执行。
+> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验；[reset-vite-cache.mjs](../../frontend/scripts/reset-vite-cache.mjs)：清 `node_modules/.vite` 后 `vite --force` 启动，用于源文件重命名后的旧模块图残留），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`frontend/tests/raster/` 存放栅格渲染与 NoData 单测（`rasterNodataStyle.test.ts`：NoData 规格解析/命中判定/数据类型值域/单波段色带掩膜/多波段表达式；`cesiumRasterAlpha.test.ts`：三维 alpha 波段读取与 NoData 掩膜、`setNoData` 元数据回写契约；`rasterColorRamp.test.ts`：色带注册表/插值/默认色带识别（锁眼默认黑白）/GLSL 合法性）；`frontend/tests/map-view/` 存放地图视图工具单测（`coordinateFormatter.test.ts`：坐标格式化/解析往返与越界拒绝，2026-12-18 审计批新增）；`frontend/tests/agent-config/` 存放流式模式相关单测（`streamPolicy.test.ts`：四态两层解析——default 继承管理员 / 显式覆盖 / 端点判定；`adminAgentConfigPayload.test.ts`：`apiAdminUpdateAgentConfig` 载荷白名单回归——`stream_mode` 必须转发并归一、未提供不凭空出现、未知字段仍丢弃、旧 `stream` 兼容）；`npm test` 由 Vitest 执行。
 
 本批测试：frontend/tests/auth/turnstile.test.ts（挑战生命周期与载荷）、authLazyBoundary.test.ts（认证门面无 HTTP 初始化副作用、并发加载与错误透传）；frontend/tests/ogc/remoteSublayerRendering.test.ts（双引擎子层请求/透明度/顺序/删除）；frontend/tests/url-state/homeEngineSwitch.test.ts（真实切换编排与输入选择）；frontend/tests/ui/uiPrimitives.test.ts 补全屏、模态、弹层与 toast 的层级契约；frontend/tests/cesium/exportLayerGeoJson.test.ts（V3.7.32 3D 无头 GeoJSON 导出闭环与不支持类型守卫）。
 
@@ -1250,3 +1240,5 @@ V3.7.40 批量回归：`frontend/tests/cesium/moduleResourceLoader.test.ts`（HU
 V3.7.43 修复与评审回归：`frontend/tests/map-view/viewScaleMirrorFraming.test.ts`（Cesium 长边视场角换算、最小取景跨度下限 1000 m、z=80.04 贴脸回归、镜像与二维视口跨度一致）；`frontend/tests/url-state/homeEngineSwitch.test.ts` 新增镜像真实视场角/下限/已有上下文不抬高用例；`frontend/tests/auth/preferencesGuestLocalOnly.test.ts`（游客偏好只存本机：不发 GET/POST、语言切换无 403 回写，账号 `guest_uid: ""` 仍同步）、`frontend/tests/auth/guestSessionDetection.test.ts`（账号空 `guest_uid` 不被误判游客）；`frontend/tests/auth/clientErrorLocalization.test.ts`（英文界面 ACCOUNT_REQUIRED 本地化 toast、未知码/纯文本 detail 保留原文、网络错误与 silent 静默）；`frontend/tests/ui/chatWelcomeRebuild.test.ts`（`isWelcome` 标记、历史中英文模板特征判定、全部会话欢迎语重建、真实对话不被覆盖）；`frontend/tests/cesium/blenderFrameCamera.test.ts`（全球范围矩形回退矩形适配、纯模型实体回退 `viewer.flyTo`、向下挤出 min/max 采样、portrayal 派生实体剔除）；`frontend/tests/cesium/importPipeline.test.ts` 新增 `flyToBoundingSphere` 提交后延迟定位用例；`frontend/tests/data-import/largeFileConfirm.test.ts` 新增多小文件仅 warning、拖拽目录 FileSystemEntry 只读元数据测体积、包装对象测量与坏条目容错用例；`frontend/tests/data-import/tabularCrsHeader.test.ts`（CRS 头不写入属性、歧义 CSV 阻断）；`frontend/tests/data-import/inputDisplayGuard.test.ts`（overlay 输入类型/后台任务护栏）；`frontend/tests/crs/crsEngineReviewFixes.test.ts`（WKT 顶层 AUTHORITY / WKT2 ID、引号内伪 ID 忽略、UTM zone 48N/48S、CRS:84 与 900913/102100/102113 归一、`+proj=` 保持大小写并可重投影、`isGeographicCrs`）；`frontend/tests/crs/shpPrjWktFallback.test.ts`（ESRI 权威码离线回退本地 WKT）；`frontend/tests/ol/locationSearchPlaceholder.test.ts`（搜索占位/服务源 own computed）；`frontend/tests/ol/largeFileConfirmDispatch.test.ts`（归档不重复确认/直传确认/取消回 idle）；`frontend/tests/layer-tree/coordinatePasteParsing.test.ts`（DMS 方位词不吞下一坐标）；`frontend/tests/ui/landingVersionSourceOrder.test.ts`（URL `?v=` 只读候选与缓存/README 不回退）。
 
 2026-12-20 移动端图层切换器展开骨架修复回归（归入 V3.7.44）：`frontend/tests/ui/layerControlPanelExpandSkeleton.test.ts`（移动端默认折叠、双帧 `rAF` + `LocationSearch` 分片就绪前不提前拆掉骨架、1200ms 超时兜底不卡死、展开中途收起取消旧代次与帧回调、`.is-expanding` / `@pointerdown.passive` / `v-if="isSelectDropdownOpen"` / 移动端三段高度与 `.async-skeleton` 单行白底兜底契约）；`frontend/tests/auth/presenceActivity.test.ts`（前端交互与非侵入 URL 追踪、`backend_idle` 活跃自动确认、`frontend_idle` 主动触发/立即关闭及触发失败重试）。
+
+2026-12-24 全栈深度体检回归：`frontend/tests/audit/fullstackAudit20261224.test.ts`（`dataDispatcher` 预解析 GeoJSON 后缀豁免、`useMarkdownRenderer` 代码块防误伤/XSS 转义/`docker→dockerfile` 别名、WMS 1.3.0 EPSG:4326 I/J 像素轴序、`computeJenksBreaks` 半开区间内断点、`useMessage` `strictDuration` 与 `clearAll` 结算 `onClose`、`adminTableFormat.highlightText` Unicode 展开映射、OL WMTS/XYZ 原点与 4326 分辨率、`styleGroup` 容灾校验与 `multiWorld` 经度归一化、Cesium `isViewerAlive` / `{a-d}` 模板归一化 / `rasterHeightMesh` 翻转与 1px 守卫 / `DecodeWorkerPool` 销毁 reject 与禁重建）。

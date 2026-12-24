@@ -176,13 +176,6 @@ export function createFluidRenderPrimitives(Cesium: any) {
         constructor() {
         }
 
-        static loadText(filePath: string) {
-            const request = new XMLHttpRequest();
-            request.open("GET", filePath, false);
-            request.send();
-            return request.responseText;
-        }
-
         static getFullscreenQuad() {
             const fullscreenQuad = new Cesium.Geometry({
                 attributes: new Cesium.GeometryAttributes({

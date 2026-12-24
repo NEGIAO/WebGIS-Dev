@@ -93,6 +93,8 @@ from .utils import (
 
 router = APIRouter(prefix="/api/agent", tags=["agent-chat"])
 admin_router = APIRouter(prefix="/api/admin/agent", tags=["agent-chat-admin"])
+# 持有后台缓存任务强引用，避免任务在完成前被垃圾回收
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 def _get_agent_tokens_per_unit() -> int:
     """实时从 system_config 读取 Agent 每额度对应 token 数（管理员 L2 配置），无记录时回退到 env/catalog 默认。"""
@@ -154,7 +156,7 @@ def _consume_agent_quota_sync(
     total_tokens = int(usage.get("total_tokens", 0) if isinstance(usage, dict) else 0)
     agent_cost = max(1, (total_tokens + tokens_per_unit - 1) // tokens_per_unit)
     quota_after = _consume_api_quota_sync(
-        username, role, quota_subject, cost=agent_cost, action="agent",
+        username, role, quota_subject, cost=agent_cost, action="agent", cap_on_exceed=True,
     )
     return agent_cost, quota_after
 
@@ -725,7 +727,7 @@ async def agent_chat_default_proxy_stream(
                 top_p=override_top_p,
                 extra_body=override_extra_body,
                 tools=payload.tools,
-                tool_choice=payload.tool_choice or "auto",
+                tool_choice=payload.tool_choice,
                 stream_mode=normalize_stream_mode(payload.stream_mode),
             ):
                 evt_type = evt.get("type")
@@ -740,14 +742,19 @@ async def agent_chat_default_proxy_stream(
             raise
         finally:
             elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-            await _record_agent_call_safe(
-                username=username,
-                role=role,
-                status_code=upstream_status,
-                elapsed_ms=elapsed_ms,
-                request_params=request_params,
-                endpoint="/api/agent/chat/default-proxy/stream",
+            record_task = asyncio.create_task(
+                _record_agent_call_safe(
+                    username=username,
+                    role=role,
+                    status_code=upstream_status,
+                    elapsed_ms=elapsed_ms,
+                    request_params=request_params,
+                    endpoint="/api/agent/chat/default-proxy/stream",
+                )
             )
+            _BACKGROUND_TASKS.add(record_task)
+            record_task.add_done_callback(_BACKGROUND_TASKS.discard)
+            await asyncio.shield(record_task)
 
     return StreamingResponse(
         _event_generator(),
@@ -835,14 +842,19 @@ async def agent_chat_proxy_stream(
             raise
         finally:
             elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-            await _record_agent_call_safe(
-                username=username,
-                role=role,
-                status_code=upstream_status,
-                elapsed_ms=elapsed_ms,
-                request_params=request_params,
-                endpoint="/api/agent/chat/proxy/stream",
+            record_task = asyncio.create_task(
+                _record_agent_call_safe(
+                    username=username,
+                    role=role,
+                    status_code=upstream_status,
+                    elapsed_ms=elapsed_ms,
+                    request_params=request_params,
+                    endpoint="/api/agent/chat/proxy/stream",
+                )
             )
+            _BACKGROUND_TASKS.add(record_task)
+            record_task.add_done_callback(_BACKGROUND_TASKS.discard)
+            await asyncio.shield(record_task)
 
     return StreamingResponse(
         _event_generator(),
@@ -999,14 +1011,19 @@ async def agent_chat_completions_stream(
             raise
         finally:
             elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-            await _record_agent_call_safe(
-                username=username,
-                role=role,
-                status_code=upstream_status,
-                elapsed_ms=elapsed_ms,
-                request_params=request_params,
-                endpoint="/api/agent/chat/completions/stream",
+            record_task = asyncio.create_task(
+                _record_agent_call_safe(
+                    username=username,
+                    role=role,
+                    status_code=upstream_status,
+                    elapsed_ms=elapsed_ms,
+                    request_params=request_params,
+                    endpoint="/api/agent/chat/completions/stream",
+                )
             )
+            _BACKGROUND_TASKS.add(record_task)
+            record_task.add_done_callback(_BACKGROUND_TASKS.discard)
+            await asyncio.shield(record_task)
 
     return StreamingResponse(
         _event_generator(),
@@ -1040,6 +1057,8 @@ async def get_agent_user_config(
                 "timeout_seconds": int(runtime.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS),
                 "max_tokens": int(runtime.get("max_tokens") or DEFAULT_AGENT_MAX_TOKENS),
                 "temperature": float(runtime.get("temperature")) if runtime.get("temperature") is not None else DEFAULT_AGENT_TEMPERATURE,
+                "top_p": float(runtime.get("top_p")) if runtime.get("top_p") is not None else DEFAULT_AGENT_TOP_P,
+                "extra_body": runtime.get("extra_body"),
                 "api_key_source": str(runtime.get("api_key_source") or "missing"),
             },
             "personal": {
@@ -1049,7 +1068,7 @@ async def get_agent_user_config(
                 "timeout_seconds": (user_cfg or {}).get("timeout_seconds"),
                 "max_tokens": (user_cfg or {}).get("max_tokens"),
                 "temperature": (user_cfg or {}).get("temperature"),
-                "top_p": _safe_parse_float((user_cfg or {}).get("top_p"), DEFAULT_AGENT_TOP_P, 0.0, 1.0),
+                "top_p": (user_cfg or {}).get("top_p"),
                 "extra_body": _safe_parse_extra_body((user_cfg or {}).get("extra_body")),
             },
             "default_provider": provider,
@@ -1078,7 +1097,7 @@ async def update_agent_user_config(
     pending_base_url = str(updates.get("base_url") or "").strip()
     if pending_base_url:
         pending_api_key = str(updates.get("api_key") or "").strip()
-        if not pending_api_key:
+        if not pending_api_key and not bool(updates.get("clear_personal_key")):
             existing_row = await asyncio.to_thread(_read_agent_user_config_row_sync, username) or {}
             pending_api_key = str(existing_row.get("api_key") or "").strip()
         await _validate_override_base_url_async(pending_base_url, has_override_key=bool(pending_api_key))
@@ -1100,6 +1119,8 @@ async def update_agent_user_config(
                 "timeout_seconds": int(runtime.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS),
                 "max_tokens": int(runtime.get("max_tokens") or DEFAULT_AGENT_MAX_TOKENS),
                 "temperature": float(runtime.get("temperature")) if runtime.get("temperature") is not None else DEFAULT_AGENT_TEMPERATURE,
+                "top_p": float(runtime.get("top_p")) if runtime.get("top_p") is not None else DEFAULT_AGENT_TOP_P,
+                "extra_body": runtime.get("extra_body"),
                 "api_key_source": str(runtime.get("api_key_source") or "missing"),
             },
         },
@@ -1188,20 +1209,35 @@ async def get_available_models(
         compatible_upstream_models = [
             item for item in upstream_models if bool(item.get("chat_compatible", True))
         ]
-        # 仅缓存平台自身上游的返回且非内存缓存命中时异步落盘（避免 default AI / override 污染全局回退列表）
-        if cached_hit is None and not use_default_ai and not (override_base_url_clean or override_api_key_clean):
-            asyncio.create_task(_cache_models_async(compatible_upstream_models))
-    elif upstream_error:
-        fallback_reason = f"上游服务暂时不可用（{upstream_error}），使用缓存模型列表"
-        cached_raw = await asyncio.to_thread(
-            lambda: _get_system_config_values_sync([CONFIG_KEY_AVAILABLE_MODELS]).get(CONFIG_KEY_AVAILABLE_MODELS, "")
+        # 仅缓存平台自身上游的返回且非内存缓存命中时异步落盘（避免 default AI / 个人 Key / override 污染全局回退列表）
+        is_custom_upstream = (
+            use_default_ai
+            or bool(override_base_url_clean or override_api_key_clean)
+            or bool(runtime.get("has_personal_key"))
         )
-        cached_model_list = _normalize_available_models(cached_raw)
-        if cached_model_list:
-            upstream_models = [{"id": mid, "name": mid} for mid in cached_model_list]
-            logger.info(f"Using cached {len(upstream_models)} models as fallback")
+        if cached_hit is None and not is_custom_upstream:
+            cache_task = asyncio.create_task(_cache_models_async(compatible_upstream_models))
+            _BACKGROUND_TASKS.add(cache_task)
+            cache_task.add_done_callback(_BACKGROUND_TASKS.discard)
+    elif upstream_error:
+        is_custom_upstream = (
+            use_default_ai
+            or bool(override_base_url_clean or override_api_key_clean)
+            or bool(runtime.get("has_personal_key"))
+        )
+        if is_custom_upstream:
+            fallback_reason = f"自定义或默认 AI 上游服务暂时不可用（{upstream_error}）"
         else:
-            fallback_reason = "上游服务不可用，且无可用缓存模型。请检查 Agent 配置或联系管理员。"
+            fallback_reason = f"上游服务暂时不可用（{upstream_error}），使用缓存模型列表"
+            cached_raw = await asyncio.to_thread(
+                lambda: _get_system_config_values_sync([CONFIG_KEY_AVAILABLE_MODELS]).get(CONFIG_KEY_AVAILABLE_MODELS, "")
+            )
+            cached_model_list = _normalize_available_models(cached_raw)
+            if cached_model_list:
+                upstream_models = [{"id": mid, "name": mid} for mid in cached_model_list]
+                logger.info(f"Using cached {len(upstream_models)} models as fallback")
+            else:
+                fallback_reason = "上游服务不可用，且无可用缓存模型。请检查 Agent 配置或联系管理员。"
 
     compatible_upstream_models = [
         item for item in upstream_models if bool(item.get("chat_compatible", True))

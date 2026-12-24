@@ -98,16 +98,20 @@ export function useMessageIslandMotion({
                 return;
             }
 
-            // 并行计时 + 错峰：每条按自身 duration 关闭，仅当与已有消息"同时到期"时
-            // 顺延 CLOSE_STAGGER_MS，保持先来先走的顺序感而不串行叠加。
-            const latestRunningCloseAt = getLatestRunningCloseAt();
-            const earliestCloseAt = now + baseDuration;
-            const scheduledCloseAt =
-                latestRunningCloseAt > now
-                    ? Math.max(earliestCloseAt, latestRunningCloseAt + CLOSE_STAGGER_MS)
-                    : earliestCloseAt;
+            if (item?.strictDuration === true) {
+                finalDelay = baseDuration;
+            } else {
+                // 并行计时 + 错峰：每条按自身 duration 关闭，仅当与已有消息"同时到期"时
+                // 顺延 CLOSE_STAGGER_MS，保持先来先走的顺序感而不串行叠加。
+                const latestRunningCloseAt = getLatestRunningCloseAt();
+                const earliestCloseAt = now + baseDuration;
+                const scheduledCloseAt =
+                    latestRunningCloseAt > now
+                        ? Math.max(earliestCloseAt, latestRunningCloseAt + CLOSE_STAGGER_MS)
+                        : earliestCloseAt;
 
-            finalDelay = scheduledCloseAt - now;
+                finalDelay = scheduledCloseAt - now;
+            }
         }
 
         if (!Number.isFinite(finalDelay) || finalDelay <= 0) {
@@ -236,7 +240,18 @@ export function useMessageIslandMotion({
 
     function handleItemClick(item: any) {
         if (item?.closable === false) return;
+        // 含交互按钮的询问提示：仅允许通过按钮或关闭图标收起，防止误触正文直接取消
+        if (Array.isArray(item?.actions) && item.actions.length > 0) return;
         requestClose(item?.id, { animated: true });
+    }
+
+    function getRemainingMs(id: any): number | null {
+        const meta = autoCloseMeta.get(id);
+        if (!meta) return null;
+        if (meta.startedAt > 0) {
+            return Math.max(0, meta.remainingMs - (Date.now() - meta.startedAt));
+        }
+        return Math.max(0, meta.remainingMs);
     }
 
     function handleCloseButtonClick(id: any) {
@@ -312,6 +327,7 @@ export function useMessageIslandMotion({
 
     return {
         clickCollapseMs: CLICK_COLLAPSE_MS,
+        getRemainingMs,
         handleCloseButtonClick,
         handleItemClick,
         isCollapsing,

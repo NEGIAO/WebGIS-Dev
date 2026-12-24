@@ -1,5 +1,4 @@
 export function useCesiumCreditHider({ getViewer }: { getViewer: () => any }) {
-    let creditCheckIntervalId: any = null;
     let creditOverrideStyleEl: any = null;
     let creditMutationObserver: any = null;
 
@@ -14,7 +13,8 @@ export function useCesiumCreditHider({ getViewer }: { getViewer: () => any }) {
         hideCreditsAggressive();
 
         // 使用 MutationObserver 替代 setInterval 轮询，避免永久运行浪费资源
-        const targetNode = document.querySelector('.cesium-credit-container');
+        const root: ParentNode = viewer.container instanceof Element ? viewer.container : document;
+        const targetNode = root.querySelector('.cesium-credit-container');
         if (targetNode) {
             creditMutationObserver = new MutationObserver(() => {
                 if (targetNode.innerHTML.length > 0) {
@@ -49,13 +49,16 @@ export function useCesiumCreditHider({ getViewer }: { getViewer: () => any }) {
             viewer._cesiumWidget._creditContainer.innerHTML = '';
         }
 
-        const creditElems = document.querySelectorAll(
-            '[class*="credit"], [class*="geostar"], [class*="GeoStar"]',
-        );
-        creditElems.forEach((el) => {
-            (el as any).style.cssText = 'display: none !important; visibility: hidden !important;';
-            el.innerHTML = '';
-        });
+        const root: ParentNode | null = viewer.container instanceof Element ? viewer.container : null;
+        if (root) {
+            const creditElems = root.querySelectorAll(
+                '[class*="credit"], [class*="geostar"], [class*="GeoStar"]',
+            );
+            creditElems.forEach((el) => {
+                (el as any).style.cssText = 'display: none !important; visibility: hidden !important;';
+                el.innerHTML = '';
+            });
+        }
 
         if (viewer.scene && viewer.scene.frameState && viewer.scene.frameState.creditDisplay) {
             const creditDisplay = viewer.scene.frameState.creditDisplay;
@@ -87,10 +90,6 @@ export function useCesiumCreditHider({ getViewer }: { getViewer: () => any }) {
     }
 
     function cleanupCreditHider() {
-        if (creditCheckIntervalId) {
-            clearInterval(creditCheckIntervalId);
-            creditCheckIntervalId = null;
-        }
         if (creditMutationObserver) {
             creditMutationObserver.disconnect();
             creditMutationObserver = null;

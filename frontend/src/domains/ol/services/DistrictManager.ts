@@ -193,13 +193,11 @@ export class DistrictManager {
     private readonly districtSources: Map<string, VectorSource> = new Map();
     /** 行政区图层查询源注销函数：图层移除 / clear 时同步释放 */
     private readonly districtQueryDisposers = new Map<string, () => void>();
-    /**
-     * 行政区标注可见性（逐图层，缺省视为显示）
-     *
-     * 区划名称文字与几何共用同一个 style 函数，没有独立 labelLayer，
-     * 因此可见性只能由本状态驱动，不能依赖托管图层的 labelLayer 机制。
-     */
+    /** 行政区标注可见性（逐图层，缺省视为隐藏） */
     private readonly districtLabelVisible = new Map<string, boolean>();
+    /** 进行中的边界请求控制器（按 adcode 追踪，支持取消/移除/销毁） */
+    private readonly loadAbortControllers = new Map<string, AbortController>();
+    private isDisposed = false;
 
     constructor(options: DistrictManagerOptions) {
         this.map = options.map;
@@ -284,6 +282,7 @@ export class DistrictManager {
             sourceType: 'district-boundary',
             sourceUrl: meta.sourceUrl,
             visible: _layer?.getVisible() !== false,
+            labelVisible: this.districtLabelVisible.get(layerId) === true,
             featureCount: Number(meta.featureCount) || 0,
             extent: meta.extent,
             longitude: meta.longitude,
@@ -411,20 +410,38 @@ export class DistrictManager {
             : `${endpoint}/${adcode}.json`;
         const layerName = String(options?.name || `行政区-${adcode}`).trim();
 
+        // 取消同一 adcode 的旧在途请求，避免乱序覆盖
+        this.loadAbortControllers.get(adcode)?.abort();
+        const controller = new AbortController();
+        this.loadAbortControllers.set(adcode, controller);
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
+
         // 先取数据并确认有可绘制要素，再创建图层：
         // 避免请求失败 / 空数据时把未进 TOC 的「幽灵图层」留在地图上（§3 数据源注册前置）
         let rawGeoJSON: any;
-        if (isLowerLevel) {
-            rawGeoJSON = (await fetchDistrictGeoJson(adcode, year)).geojson;
-        } else {
-            const response = await fetch(sourceUrl, {
-                method: 'GET',
-                referrerPolicy: 'no-referrer',
-            });
-            if (!response.ok) {
-                throw new Error(`行政区边界请求失败（${response.status}）`);
+        try {
+            if (isLowerLevel) {
+                rawGeoJSON = (await fetchDistrictGeoJson(adcode, year)).geojson;
+            } else {
+                const response = await fetch(sourceUrl, {
+                    method: 'GET',
+                    referrerPolicy: 'no-referrer',
+                    signal: controller.signal,
+                });
+                if (!response.ok) {
+                    throw new Error(`行政区边界请求失败（${response.status}）`);
+                }
+                rawGeoJSON = await response.json();
             }
-            rawGeoJSON = await response.json();
+        } finally {
+            clearTimeout(timeoutId);
+            if (this.loadAbortControllers.get(adcode) === controller) {
+                this.loadAbortControllers.delete(adcode);
+            }
+        }
+
+        if (this.isDisposed || controller.signal.aborted) {
+            throw new DOMException('行政区边界加载已取消', 'AbortError');
         }
         // 阿里云 DataV = GCJ-02（必须转换）；ruiduobao gson = WGS84（源站零转换 + WKB SRID 4326）
         const normalizedGeoJSON = normalizeBoundaryGeoJSON(rawGeoJSON, !isLowerLevel);
@@ -436,6 +453,9 @@ export class DistrictManager {
 
         if (!features.length) {
             throw new Error('当前行政区没有可绘制边界要素');
+        }
+        if (this.isDisposed || controller.signal.aborted) {
+            throw new DOMException('行政区边界加载已取消', 'AbortError');
         }
 
         const { source } = this.createLayerForDistrict(adcode, layerName);
@@ -532,6 +552,8 @@ export class DistrictManager {
         if (_layer) {
             _layer.setVisible(visible);
             labelLayer?.setVisible(visible && this.districtLabelVisible.get(layerId) === true);
+            const record = this.userDataLayers.find((item) => item?.id === layerId);
+            if (record) record.visible = !!visible;
             const meta = this.tocStore.getLayerMeta(layerId);
             if (meta) {
                 this.tocStore.upsertLayerMeta({
@@ -539,6 +561,7 @@ export class DistrictManager {
                     visible,
                 });
             }
+            this.emitUserLayersChange?.();
         }
     }
 
@@ -579,6 +602,9 @@ export class DistrictManager {
     }
 
     removeDistrictLayer(adcode: string): void {
+        const normalized = normalizeAdcode(adcode);
+        this.loadAbortControllers.get(normalized)?.abort();
+        this.loadAbortControllers.delete(normalized);
         const layerId = `district_${adcode}`;
         this.districtQueryDisposers.get(layerId)?.();
         this.districtQueryDisposers.delete(layerId);
@@ -606,6 +632,8 @@ export class DistrictManager {
     }
 
     clear(): void {
+        this.loadAbortControllers.forEach((controller) => controller.abort());
+        this.loadAbortControllers.clear();
         this.districtQueryDisposers.forEach((dispose) => dispose());
         this.districtQueryDisposers.clear();
         this.districtLabelVisible.clear();
@@ -640,6 +668,7 @@ export class DistrictManager {
     }
 
     dispose(): void {
+        this.isDisposed = true;
         this.clear();
     }
 }

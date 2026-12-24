@@ -78,7 +78,8 @@ export function applyEntityListOpacity(
 }
 
 export function applyVectorDataSourceOpacity(Cesium: any, dataSource: any, alpha: number): void {
-    const entities = dataSource?.entities?.values;
+    const entityCollection = dataSource?.entities;
+    const entities = entityCollection?.values;
     if (!Cesium || !Array.isArray(entities)) return;
 
     let snapshots = vectorColorSnapshots.get(dataSource);
@@ -87,7 +88,12 @@ export function applyVectorDataSourceOpacity(Cesium: any, dataSource: any, alpha
         vectorColorSnapshots.set(dataSource, snapshots);
     }
 
-    applyEntityListOpacity(Cesium, entities, alpha, snapshots);
+    entityCollection.suspendEvents?.();
+    try {
+        applyEntityListOpacity(Cesium, entities, alpha, snapshots);
+    } finally {
+        entityCollection.resumeEvents?.();
+    }
 }
 
 /**
@@ -205,9 +211,20 @@ const SCALED_FROM_KEY = '__cesiumScaledFrom';
  */
 function createScaledColorProperty(Cesium: any, original: any, alpha: number): any {
 	const source = original[SCALED_FROM_KEY] || original;
-	const wrapper = new Cesium.CallbackProperty((time: any) => {
-		const color = source.getValue(time);
-		return color ? color.withAlpha(color.alpha * alpha) : color;
+	const wrapper = new Cesium.CallbackProperty((time: any, result: any) => {
+		const color = source.getValue(time, result);
+		if (!color) return color;
+		const nextAlpha = color.alpha * alpha;
+		if (result && typeof result.clone === 'function' && result === color) {
+			result.alpha = nextAlpha;
+			return result;
+		}
+		if (result && typeof color.clone === 'function') {
+			color.clone(result);
+			result.alpha = nextAlpha;
+			return result;
+		}
+		return color.withAlpha(nextAlpha);
 	}, source.isConstant !== false);
 	wrapper[SCALED_FROM_KEY] = source;
 	return wrapper;

@@ -107,6 +107,7 @@ export class Instance {
 	private renderAnswerHtml: ReturnType<typeof useMarkdownRenderer>['renderAnswerHtml'];
 	private renderThinkHtml: ReturnType<typeof useMarkdownRenderer>['renderThinkHtml'];
 	private ready: ReturnType<typeof useMarkdownRenderer>['ready'];
+	private hljsVersion: ReturnType<typeof useMarkdownRenderer>['hljsVersion'];
 
 	public chatBody = ref<HTMLElement | null>(null);
 	public chatInner = ref<HTMLElement | null>(null);
@@ -131,9 +132,8 @@ export class Instance {
 
 	/** 已完成消息渲染缓存（不随流式吐字抖动被清空） */
 	private htmlCache = new Map<string, string>();
-	/** 活跃流式消息单槽缓存 */
-	private lastStreamingKey = '';
-	private lastStreamingHtml = '';
+	/** 活跃流式消息双槽缓存（分离 answer 与 think，避免推理模型交替渲染时 100% cache miss） */
+	private streamingCache = new Map<string, { key: string; html: string }>();
 	private thinkBodies = new Map<number, HTMLElement>();
 	private thinkPrimed = new Set<number>();
 
@@ -179,6 +179,7 @@ export class Instance {
 		this.renderThinkHtml = md.renderThinkHtml;
 		this.hasThinkContent = md.hasThinkContent;
 		this.ready = md.ready;
+		this.hljsVersion = md.hljsVersion;
 
 		this.turnMeta = computed<TurnMeta[]>(() => this.computeTurnMeta(this.props.messages));
 
@@ -362,12 +363,12 @@ export class Instance {
 	}
 
 	private cachedRender(prefix: string, content: string, renderFn: (c: string) => string, isStreaming = false) {
-		const key = `${this.ready.value ? 1 : 0}|${prefix}|${content}`;
+		const key = `${this.ready.value ? 1 : 0}|${this.hljsVersion.value}|${prefix}|${content}`;
 		if (isStreaming) {
-			if (this.lastStreamingKey === key) return this.lastStreamingHtml;
+			const prev = this.streamingCache.get(prefix);
+			if (prev && prev.key === key) return prev.html;
 			const html = renderFn(content);
-			this.lastStreamingKey = key;
-			this.lastStreamingHtml = html;
+			this.streamingCache.set(prefix, { key, html });
 			return html;
 		}
 		const hit = this.htmlCache.get(key);

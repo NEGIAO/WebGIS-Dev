@@ -27,6 +27,10 @@ export interface TocMenuItem {
     choices?: Array<{ value: string; label: string }>;
     /** 栅格波段数（NoData 项据此给出单/多波段语义提示） */
     bandCount?: number;
+    /** 单波段栅格色带项：当前色带 id */
+    colorRamp?: string;
+    /** 单波段栅格色带项：可选色带（含预览渐变） */
+    colorRamps?: Array<{ value: string; label: string; gradient: string }>;
 }
 
 /** 菜单能力开关：由 TOC 节点 actions 声明，决定哪些项出现 */
@@ -58,6 +62,10 @@ export interface TocMenuCapabilities {
     currentOpacity?: number;
     /** 栅格图层：是否可设置 NoData（背景透明） */
     canSetNoData?: boolean;
+    /** 单波段栅格图层：是否可切换色带 */
+    canSetColorRamp?: boolean;
+    /** 单波段栅格图层：当前色带 id */
+    rasterColorRamp?: string | null;
     /** 影像/瓦片图层：是否可计算并显示边框 */
     canToggleRasterExtent?: boolean;
     /** 影像/瓦片图层：当前是否已显示边框 */

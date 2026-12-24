@@ -61,6 +61,7 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     OPACITY: 'opacity',
     /** 栅格背景透明：设置 NoData 值（菜单内嵌数值输入，改值后重算渲染） */
     NODATA: 'set-nodata',
+    COLOR_RAMP: 'set-color-ramp',
     /** 影像/瓦片边框：计算并切换显示数据外包矩形 */
     RASTER_EXTENT: 'toggle-raster-extent',
     /** 把边框作为面数据加入图层树（可导出） */

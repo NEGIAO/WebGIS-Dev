@@ -248,13 +248,80 @@ export class AgentExecutor {
      */
     static stripToolCallBlocks(text: string): string {
         if (!text) return '';
-        return text
+        const isToolCallJson = (raw: string): boolean => {
+            try {
+                const parsed = JSON.parse(raw.trim());
+                if (Array.isArray(parsed)) {
+                    return parsed.length > 0 && parsed.every((item) => item && typeof item === 'object' && ('tool' in item || 'name' in item) && 'arguments' in item);
+                }
+                return Boolean(parsed && typeof parsed === 'object' && ('tool' in parsed || 'name' in parsed) && 'arguments' in parsed);
+            } catch {
+                return false;
+            }
+        };
+        const result = text
             .replace(/```(?:tool_call|tool_calls?)\s*\n?[\s\S]*?\n?\s*```/g, '')
-            .replace(/```json\s*\n?\{[\s\S]*?\}\s*\n?\s*```/g, '')
-            // 移除裸 JSON tool_call（含 "name" 和 "arguments" 字段的对象）
-            .replace(/\{[^{}]*"name"\s*:\s*"[^"]+?"[^{}]*"arguments"\s*:\s*\{[^]*?\}\s*\}/g, '')
-            .replace(/\n{3,}/g, '\n\n')
-            .trim();
+            .replace(/```json\s*\n?([\s\S]*?)\n?\s*```/g, (full, body: string) =>
+                isToolCallJson(body) ? '' : full,
+            );
+        // 平衡括号扫描移除裸 JSON tool_call（支持嵌套 arguments 对象或顶层工具调用数组）
+        const findBalancedEnd = (src: string, openIdx: number, openChar: '{' | '[', closeChar: '}' | ']'): number => {
+            let depth = 0;
+            let inStr = false;
+            let esc = false;
+            for (let i = openIdx; i < src.length; i++) {
+                const ch = src[i];
+                if (inStr) {
+                    if (esc) esc = false;
+                    else if (ch === '\\') esc = true;
+                    else if (ch === '"') inStr = false;
+                    continue;
+                }
+                if (ch === '"') inStr = true;
+                else if (ch === openChar) depth += 1;
+                else if (ch === closeChar) {
+                    depth -= 1;
+                    if (depth === 0) return i;
+                }
+            }
+            return -1;
+        };
+
+        let cursor = 0;
+        let out = '';
+        while (cursor < result.length) {
+            const openBrace = result.indexOf('{', cursor);
+            const openBracket = result.indexOf('[', cursor);
+            let openIdx = -1;
+            let openChar: '{' | '[' = '{';
+            let closeChar: '}' | ']' = '}';
+            if (openBrace !== -1 && (openBracket === -1 || openBrace < openBracket)) {
+                openIdx = openBrace;
+            } else if (openBracket !== -1) {
+                openIdx = openBracket;
+                openChar = '[';
+                closeChar = ']';
+            }
+            if (openIdx === -1) {
+                out += result.slice(cursor);
+                break;
+            }
+            const endIdx = findBalancedEnd(result, openIdx, openChar, closeChar);
+            if (endIdx === -1) {
+                out += result.slice(cursor, openIdx + 1);
+                cursor = openIdx + 1;
+                continue;
+            }
+            const candidate = result.slice(openIdx, endIdx + 1);
+            if ((candidate.includes('"name"') || candidate.includes('"tool"')) && candidate.includes('"arguments"') && isToolCallJson(candidate)) {
+                out += result.slice(cursor, openIdx);
+                cursor = endIdx + 1;
+            } else {
+                out += result.slice(cursor, openIdx + 1);
+                cursor = openIdx + 1;
+            }
+        }
+        return out.replace(/\n{3,}/g, '\n\n').trim();
     }
 
     /** 构建工具执行结果消息（用于回传给 LLM） */

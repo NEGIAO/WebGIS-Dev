@@ -55,13 +55,13 @@ import {
     abortTileSourceRequests,
 } from '@ol/tile-source/index';
 import { Z_BAND } from '@ol/layer/zIndexBands';
+import { normalizeStyleFontNames } from '@ol/basemap/composables/vectorTileStyleAdapter';
 import { stripTrailingSlash } from '@/config/publicRuntime';
 
 const REMOTE_CAPACITY = 50; // 在线服务子带容量上限（100~149），见 zIndexBands 注释
 
 // WMTS Capabilities 只缓存成功解析的文档；进行中的请求属于各自任务，取消不能污染重试。
 const wmtsCapsCache = new Map();
-const wmtsPending = new Set(); // `${recordId}:${signature}` 防重复异步建源
 
 /**
  * 记录 → OL Source（与自定义底图构建逻辑同源）
@@ -263,15 +263,30 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                     const response = await fetch(record.styleUrl, { signal: context.signal });
                     if (!response.ok) throw Object.assign(new Error(`样式请求失败 HTTP ${response.status}`), { status: response.status, url: record.styleUrl });
                     const style = await response.json();
+                    ensureCurrent();
+                    // 背景色：与 vectorTileStyleAdapter 一致，避免海洋/背景镂空透明
+                    const bgLayer = Array.isArray(style?.layers)
+                        ? style.layers.find((l: any) => l.type === 'background')
+                        : null;
+                    const bgColor = bgLayer?.paint?.['background-color'];
+                    if (bgColor && typeof layer.setBackground === 'function') {
+                        layer.setBackground(bgColor);
+                    }
                     const { applyStyle } = await import('ol-mapbox-style');
                     ensureCurrent();
-                    await applyStyle(layer, style, { updateSource: false, styleUrl: record.styleUrl });
+                    await applyStyle(layer, normalizeStyleFontNames(style), {
+                        updateSource: false,
+                        styleUrl: record.styleUrl,
+                        webfonts: 'data:text/css,',
+                    });
                     ensureCurrent();
                     const allowed = new Set(effectiveSelectedIds(record));
+                    const hasDeclaredSublayers = !!(record.sublayers && record.sublayers.length);
                     const baseStyle = layer.getStyle();
-                    if (typeof baseStyle === 'function' && record.sublayers.length) layer.setStyle((feature: any, resolution: number) => {
+                    if (typeof baseStyle === 'function' && hasDeclaredSublayers) layer.setStyle((feature: any, resolution: number) => {
+                        if (allowed.size === 0) return undefined;
                         const sourceLayer = feature.get?.('layer');
-                        return allowed.size && (sourceLayer == null || allowed.has(String(sourceLayer))) ? baseStyle(feature, resolution) : undefined;
+                        return (sourceLayer == null || allowed.has(String(sourceLayer))) ? baseStyle(feature, resolution) : undefined;
                     });
                 }
             } else {
@@ -379,31 +394,6 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         }
     }
 
-    /** WMTS 异步建源调度：按服务签名 + Identifier 去重，迟到结果不得挂到已卸载图层 */
-    function scheduleWmtsSource(record: any, sourceKey: string, layer: any, ownerSignature = sourceKey) {
-        const key = `${record.id}:${sourceKey}`;
-        if (wmtsPending.has(key)) return;
-        wmtsPending.add(key);
-        const map = mapInstanceRef?.value;
-        buildWmtsSourceAsync(record, map)
-            .then((source) => {
-                const entry = layerMap.get(record.id);
-                const layerIsAlive = entry === layer || (Array.isArray(entry) && entry.includes(layer));
-                if (layerIsAlive && signatureMap.get(record.id) === ownerSignature) {
-                    layer.setSource(source);
-                    healthEntries.delete(record.id);
-                    bindHealth(record, entry);
-                } else {
-                    abortTileSourceRequests(source);
-                }
-            })
-            .catch((error) => {
-                const handle = health.get(record.id);
-                handle?.report({ ...normalizeImportError(error), severity: 'error', resource: record.url });
-            })
-            .finally(() => wmtsPending.delete(key));
-    }
-
     /** 单条 arcgis 动态子图层 → export XYZ source（每子图层独立请求） */
     function buildArcgisSublayerSource(record: any, sublayerId: string | number) {
         const template = buildArcgisExportTemplate(
@@ -417,70 +407,6 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         });
     }
 
-    /**
-     * 构建 MVT 矢量瓦片图层（kind==='vector-tile'）。
-     * - 瓦片 URL 走 resolveVectorTileUrl（OpenFreeMap planet 无版本戳 → /latest/ 稳定别名）
-     * - 样式走 ol-mapbox-style.applyStyle(updateSource:false)，与 custom 底图同源
-     * - 子层显隐：applyStyle 后包裹 style function，过滤掉未勾选 source-layer 的要素
-     * 异步步骤（URL resolve / style fetch）用 signature 校验，防止过期结果覆盖。
-     */
-    function buildVectorTileLayer(record: any, signature: string) {
-        const styleUrl = String(record.styleUrl || '').trim();
-        // 用 effectiveSelectedIds 而非裸 selectedIds：未触碰选择集时按「默认全选」消费，
-        // 与 TOC 勾选态一致。hasDeclaredSublayers 用于区分「未声明子层（全渲染）」与
-        // 「声明了但全取消（全隐藏）」——后者裸集合为空，不能因 size=0 短路成全渲染。
-        const allowed = new Set<string>(effectiveSelectedIds(record));
-        const hasDeclaredSublayers = !!(record.sublayers && record.sublayers.length);
-        const layer = new VectorTileLayer({
-            visible: record.visible !== false,
-            opacity: Number.isFinite(record.opacity) ? record.opacity : 1,
-            zIndex: 0, // 由 syncRecord 统一设置 bandZIndex
-            declutter: true,
-        });
-        layer.set('basemapLayerKind', 'vector-tile');
-
-        const isCurrent = () =>
-            layerMap.get(record.id) === layer && signatureMap.get(record.id) === signature;
-
-        // 串行：先解析瓦片 URL 设置 source，再拉样式 applyStyle，最后包裹过滤函数
-        resolveVectorTileUrl(String(record.endpoint || record.url || ''))
-            .then(async (tileUrl) => {
-                if (!isCurrent()) return;
-                layer.setSource(createVectorTileSourceFromUrl(tileUrl));
-                if (!styleUrl) return;
-                const resp = await fetch(styleUrl);
-                const styleJson = resp.ok ? await resp.json() : null;
-                if (!isCurrent() || !styleJson) return;
-                // 背景色：与 vectorTileStyleAdapter 一致，避免海洋/背景镂空透明
-                const bgLayer = Array.isArray(styleJson.layers)
-                    ? styleJson.layers.find((l: any) => l.type === 'background')
-                    : null;
-                const bgColor = bgLayer?.paint?.['background-color'];
-                if (bgColor && typeof layer.setBackground === 'function') {
-                    layer.setBackground(bgColor);
-                }
-                const { applyStyle } = await import('ol-mapbox-style');
-                await applyStyle(layer, styleJson, { updateSource: false, styleUrl });
-                if (!isCurrent()) return;
-                const baseStyle = layer.getStyle();
-                if (typeof baseStyle !== 'function') return;
-                // 按勾选的 source-layer 过滤：
-                // - 声明了子层但全取消（allowed 为空）→ 全部隐藏（避免 size=0 短路成全渲染）
-                // - 未声明子层 → 不过滤，整层渲染
-                layer.setStyle((feature: any, resolution: number) => {
-                    if (hasDeclaredSublayers && allowed.size === 0) return undefined;
-                    const sourceLayer =
-                        typeof feature?.get === 'function' ? feature.get('layer') : undefined;
-                    if (sourceLayer != null && allowed.size && !allowed.has(String(sourceLayer))) {
-                        return undefined;
-                    }
-                    return baseStyle(feature, resolution);
-                });
-            })
-            .catch((error) => health.get(record.id)?.report({ ...normalizeImportError(error), severity: 'error', resource: record.url }));
-        return layer;
-    }
-
     /** zIndex：records 头部（TOC 列表上方）= 视觉上层，反向映射 */
     function bandZIndex(index: number, recordsCount: number) {
         return Z_BAND.REMOTE_SERVICES + Math.min(recordsCount - 1 - index, REMOTE_CAPACITY - 1);
@@ -492,7 +418,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         return bandValue + 0.5 + ((safeTotal - 1 - visualIndex) / safeTotal) * 0.5;
     }
 
-    /** 卸载图层并中止其 source 请求；异步建源通过 layerMap 身份检查自动失效 */
+    /** 卸载图层并中止其 source 请求、释放底层资源；异步建源通过 layerMap 身份检查自动失效 */
     function disposeEntry(recordId: string, entry: any) {
         const map = mapInstanceRef?.value;
         const layers = Array.isArray(entry) ? entry : [entry];
@@ -503,6 +429,7 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                 /* best-effort：卸载仍须继续 */
             }
             map?.removeLayer(layer);
+            layer.dispose?.();
         });
         layerMap.delete(recordId);
         signatureMap.delete(recordId);
@@ -536,16 +463,15 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         const completeSwap = () => { if (previous) destroyLayers(map, previous); };
 
         if (!entry) {
-            // WMS / ArcGIS 动态 / WMTS：每个勾选子图层独立请求 + 独立 zIndex
+            // WMS / ArcGIS 动态：每个勾选子图层独立请求 + 独立 zIndex（wmts/vector-tile 已在上方由 rebuildAsync 拦截）
             if (usesPerSublayerRequests(record)) {
                 const orderedIds = visualOrderedSublayerIds(record);
                 if (!orderedIds.length) return;
                 const sublayerRecords = orderedIds.map((subId) => remoteServiceRecordForSublayer(record, subId));
                 const layers = orderedIds.map((subId, visualIndex) => new TileLayer({
-                    // WMTS 先落无源占位层，Capabilities 就绪后按 Identifier 分别 setSource
-                    source: record.kind === 'wmts' ? undefined
-                        : record.kind === 'wms' ? buildSourceForRecord(sublayerRecords[visualIndex])
-                            : buildArcgisSublayerSource(record, subId),
+                    source: record.kind === 'wms'
+                        ? buildSourceForRecord(sublayerRecords[visualIndex])
+                        : buildArcgisSublayerSource(record, subId),
                     visible: record.visible !== false,
                     opacity: effectiveRemoteSublayerOpacity(record, subId),
                     zIndex: splitZIndex(bandZIndex(index, recordsCount), visualIndex, orderedIds.length),
@@ -553,41 +479,6 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                 }));
                 layers.forEach((layer) => map.addLayer(layer));
                 layerMap.set(record.id, layers);
-                signatureMap.set(record.id, signature);
-                completeSwap();
-                if (record.kind === 'wmts') {
-                    layers.forEach((layer, visualIndex) => {
-                        scheduleWmtsSource(
-                            sublayerRecords[visualIndex],
-                            `${signature}:${orderedIds[visualIndex]}`,
-                            layer,
-                            signature,
-                        );
-                    });
-                }
-                return;
-            }
-            // WMTS 建源是异步的：先落无源占位图层，Capabilities 就绪后 setSource
-            if (record.kind === 'wmts') {
-                const layer = new TileLayer({
-                    visible: record.visible !== false,
-                    opacity: Number.isFinite(record.opacity) ? record.opacity : 1,
-                    zIndex: bandZIndex(index, recordsCount),
-                    properties: { remoteServiceId: record.id },
-                });
-                map.addLayer(layer);
-                layerMap.set(record.id, layer);
-                signatureMap.set(record.id, signature);
-                completeSwap();
-                scheduleWmtsSource(record, signature, layer);
-                return;
-            }
-            // MVT 矢量瓦片：VectorTileLayer + 服务端样式 + source-layer 过滤
-            if (record.kind === 'vector-tile') {
-                const layer = buildVectorTileLayer(record, signature);
-                layer.setZIndex(bandZIndex(index, recordsCount));
-                map.addLayer(layer);
-                layerMap.set(record.id, layer);
                 signatureMap.set(record.id, signature);
                 completeSwap();
                 return;

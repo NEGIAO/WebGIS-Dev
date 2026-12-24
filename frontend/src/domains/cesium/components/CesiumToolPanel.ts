@@ -323,7 +323,7 @@ export class Instance {
 			() => (this.props.modules || []).map((m: any) => m.id),
 			(moduleIds: string[]) => {
 				if (moduleIds.includes(this.activeTab.value)) return;
-				if (['scene', 'layers', 'modules'].includes(this.activeTab.value)) return;
+				if (this.panelTabs.value.some((tab) => tab.id === this.activeTab.value)) return;
 				this.activeTab.value = 'scene';
 			},
 			{ immediate: true }

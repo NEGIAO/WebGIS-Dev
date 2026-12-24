@@ -11,7 +11,6 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
@@ -37,7 +36,8 @@ from api.auth import (
 from api.auth.constants import SESSION_EXPIRE_HOURS
 from api.auth.user import _guest_visible_username
 from api.realtime_stats import device_presence_id, get_online_tracker
-from services import ip_geo_service
+from core.net_guard import is_private_ip
+from core.time_utils import BEIJING_TZ
 
 from config import get_settings
 
@@ -49,7 +49,7 @@ SUPABASE_URL = get_settings().supabase_url
 SUPABASE_KEY = get_settings().supabase_key
 SUPABASE_VISITS_TABLE = get_settings().supabase_visits_table
 
-SHANGHAI_TZ = pytz.timezone("Asia/Shanghai")
+SHANGHAI_TZ = BEIJING_TZ
 HTTP_CLIENT_TIMEOUT = httpx.Timeout(connect=3.0, read=8.0, write=8.0, pool=3.0)
 HTTP_CLIENT_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=50)
 
@@ -159,12 +159,12 @@ class SupabaseClient:
                 limits=HTTP_CLIENT_LIMITS,
             ) as client:
                 response = await client.post(endpoint, json=data, headers=headers)
-                if response.status_code in (200, 201):
-                    return True, ""
+            if response.status_code in (200, 201):
+                return True, ""
 
-                text = str(response.text or "").strip()
-                error_text = text[:500] if text else "empty response body"
-                return False, f"supabase status={response.status_code}, detail={error_text}"
+            text = str(response.text or "").strip()
+            error_text = text[:500] if text else "empty response body"
+            return False, f"supabase status={response.status_code}, detail={error_text}"
         except Exception as exc:
             logger.warning("Supabase 写入失败: %s", str(exc))
             return False, str(exc)
@@ -271,22 +271,15 @@ def _public_ip_for_display(ip: Any) -> str:
     仅用于 admin_online_presence 展示，不影响鉴权/身份派生/IP 定位。
     """
     text = str(ip or "").strip()
-    if not text:
+    if not text or "%" in text:
         return "unknown"
     try:
         parsed = ipaddress.ip_address(text)
     except ValueError:
         return "unknown"
-    if (
-        parsed.is_private
-        or parsed.is_loopback
-        or parsed.is_link_local
-        or parsed.is_reserved
-        or parsed.is_multicast
-        or parsed.is_unspecified
-    ):
+    if getattr(parsed, "scope_id", None) is not None or is_private_ip(parsed):
         return "unknown"
-    return text
+    return str(parsed)
 
 
 async def fetch_geolocation(ip: str) -> Optional[dict]:
@@ -561,17 +554,13 @@ def _get_visit_tracking_event_sync(event_id: int) -> Optional[Dict[str, Any]]:
     return dict(row) if row else None
 
 
-def _list_visit_tracking_events_sync(
-    limit: int = 100,
-    offset: int = 0,
+def _build_visit_events_where(
     username: str = "",
     coord_source: str = "",
     geo_permission: str = "",
     sync_status: str = "",
-) -> List[Dict[str, Any]]:
-    safe_limit = max(1, min(int(limit), 500))
-    safe_offset = max(0, int(offset))
-
+) -> Tuple[str, List[Any]]:
+    """构造 visit_tracking_events 列表查询与 COUNT 共用的 WHERE 条件。"""
     clauses = ["1=1"]
     values: List[Any] = []
 
@@ -591,7 +580,23 @@ def _list_visit_tracking_events_sync(
         clauses.append("supabase_sync_status = ?")
         values.append(str(sync_status).strip().lower())
 
-    where_sql = " AND ".join(clauses)
+    return " AND ".join(clauses), values
+
+
+def _list_visit_tracking_events_sync(
+    limit: int = 100,
+    offset: int = 0,
+    username: str = "",
+    coord_source: str = "",
+    geo_permission: str = "",
+    sync_status: str = "",
+) -> List[Dict[str, Any]]:
+    safe_limit = max(1, min(int(limit), 500))
+    safe_offset = max(0, int(offset))
+
+    where_sql, values = _build_visit_events_where(
+        username, coord_source, geo_permission, sync_status
+    )
     query = f"""
         SELECT *
         FROM visit_tracking_events
@@ -676,6 +681,11 @@ def _update_visit_tracking_event_admin_sync(
         values["coord_source"] = _normalize_coord_source(raw.get("coord_source"))
     if "geo_permission" in raw:
         values["geo_permission"] = _normalize_geo_permission(raw.get("geo_permission"))
+    if "role" in raw and raw.get("role") is not None:
+        values["role"] = normalize_role(raw.get("role"), str(values.get("username") or current.get("username") or ""))
+    if "supabase_sync_status" in raw and raw.get("supabase_sync_status") is not None:
+        sync_val = str(raw.get("supabase_sync_status") or "").strip().lower()
+        values["supabase_sync_status"] = sync_val if sync_val in {"pending", "synced", "failed", "skipped"} else "pending"
 
     # 若经纬度更新且未显式给 encoded_pos，则自动重算编码
     next_lng = values.get("longitude", current.get("longitude"))
@@ -1085,9 +1095,9 @@ def _session_token_sig(token: str) -> str:
 
 
 def _load_live_session_rows_sync(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
-    """读取当前有效会话（与 auth.session._get_session_sync 的 4h 硬截止同口径）。"""
+    """读取当前有效会话（与 auth.session._get_session_sync 的 SESSION_EXPIRE_HOURS 硬截止同口径）。"""
     now = _utc_now()
-    cutoff = _iso(now - timedelta(hours=4))
+    cutoff = _iso(now - timedelta(hours=SESSION_EXPIRE_HOURS))
     now_iso = _iso(now)
     rows = conn.execute(
         """
@@ -1105,13 +1115,19 @@ def _match_session_for_presence(
     presence_id: str,
     session_sigs: List[str],
     sessions: List[Dict[str, Any]],
+    sessions_by_sig: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """按 tracker 指纹优先匹配有效 session；回退 username / 设备派生 uid。"""
-    sig_set = {str(sig) for sig in session_sigs if sig}
-    if sig_set:
-        for session in sessions:
-            if _session_token_sig(session.get("token")) in sig_set:
-                return session
+    """按 tracker 指纹优先匹配有效 session（支持预索引字典 O(1) 匹配）；回退 username / 设备派生 uid。"""
+    if session_sigs:
+        if sessions_by_sig is not None:
+            for sig in session_sigs:
+                if sig and sig in sessions_by_sig:
+                    return sessions_by_sig[sig]
+        else:
+            sig_set = {str(sig) for sig in session_sigs if sig}
+            for session in sessions:
+                if _session_token_sig(session.get("token")) in sig_set:
+                    return session
 
     if presence_id.startswith("u:"):
         username = presence_id[2:]
@@ -1296,11 +1312,19 @@ def _refresh_admin_online_mirror_sync() -> int:
     active_ids: List[str] = []
     with _db_connection() as conn:
         sessions = _load_live_session_rows_sync(conn)
+        sessions_by_sig = {
+            _session_token_sig(s.get("token")): s
+            for s in sessions
+            if s.get("token")
+        }
         for item in details:
             presence_id = str(item["presence_id"])
             # 幽灵行：tracker 有心跳但 sessions 无有效会话 → 不写入镜像表。
             session = _match_session_for_presence(
-                presence_id, list(item.get("session_sigs") or []), sessions
+                presence_id,
+                list(item.get("session_sigs") or []),
+                sessions,
+                sessions_by_sig=sessions_by_sig,
             )
             if session is None:
                 continue
@@ -1640,16 +1664,20 @@ async def get_center_statistics(
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
     token = str(session.get("token") or "")
 
-    # 并行执行所有独立的数据库查询，提升响应速度
-    quota, self_stats, realtime, admin_contact, messages, announcement = await asyncio.gather(
-        asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject),
-        asyncio.to_thread(_get_self_stats_sync, username, token),
-        asyncio.to_thread(_get_realtime_global_stats_sync),
-        asyncio.to_thread(_get_admin_contact_sync),
-        asyncio.to_thread(_list_recent_messages_sync, 30),
-        asyncio.to_thread(_get_active_announcement_sync, username),
+    def _load_center_bundle_sync():
+        return (
+            get_user_quota_snapshot_sync(username, role, quota_subject),
+            _get_self_stats_sync(username, token),
+            _get_realtime_global_stats_sync(),
+            _get_admin_contact_sync(),
+            _list_recent_messages_sync(30),
+            _get_active_announcement_sync(username),
+        )
+
+    quota, self_stats, realtime, admin_contact, messages, announcement = await asyncio.to_thread(
+        _load_center_bundle_sync
     )
-    merged_realtime = await asyncio.to_thread(_merge_online_tracker, realtime, include_userlist=False)
+    merged_realtime = _merge_online_tracker(realtime, include_userlist=False)
 
     return {
         "status": "success",
@@ -1820,18 +1848,25 @@ async def admin_list_visit_events(
     - limit/offset: 分页。
     - username/coord_source/geo_permission/sync_status: 可选过滤条件。
     """
-    rows = await asyncio.to_thread(
-        _list_visit_tracking_events_sync,
-        limit,
-        offset,
-        username,
-        coord_source,
-        geo_permission,
-        sync_status,
-    )
+    def _list_events_with_total_sync():
+        rows_data = _list_visit_tracking_events_sync(
+            limit, offset, username, coord_source, geo_permission, sync_status
+        )
+        where_sql, params = _build_visit_events_where(
+            username, coord_source, geo_permission, sync_status
+        )
+        with _db_connection() as conn:
+            total_row = conn.execute(
+                f"SELECT COUNT(*) FROM visit_tracking_events WHERE {where_sql}",
+                params,
+            ).fetchone()
+        return rows_data, int(total_row[0]) if total_row else 0
+
+    rows, total = await asyncio.to_thread(_list_events_with_total_sync)
     return {
         "status": "success",
         "data": rows,
+        "total": total,
     }
 
 

@@ -380,6 +380,24 @@ export default {
         exchangeFailed: 'Failed to exchange third-party sign-in ticket',
         thirdParty: 'third-party',
     },
+    account: {
+        messages: {
+            sessionExpired: 'Session expired. Please sign in again.',
+        },
+    },
+    notFound: {
+        title: 'Star trail lost',
+        message: 'Sorry — the cosmic coordinates you requested are unregistered, or were swallowed by a wormhole.',
+        redirectTip: 'The system will rebuild the starlink when the countdown ends',
+        goHome: 'Warp back to home',
+    },
+    apiQuota: {
+        exhausted: "Today's API quota is used up ({used}/{limit})",
+        guestHint: 'Sign in or register to raise it to {registered} calls/day',
+        guestHintGeneric: 'Sign in or register for a higher quota',
+        memberHint: 'Please try again tomorrow, or contact the administrator to raise it',
+        adminHint: 'Please try again tomorrow, or adjust the admin daily quota in the admin panel',
+    },
     preferences: {
         language: 'Interface Language',
         languages: { zh: '简体中文', en: 'English' },

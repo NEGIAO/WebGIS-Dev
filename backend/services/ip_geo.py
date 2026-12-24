@@ -55,6 +55,7 @@ HTTP_HEADERS = {
 # 缓存配置
 CACHE_TTL = get_int("IP_GEO_CACHE_TTL_SECONDS", 3600, minimum=60, maximum=24 * 3600)
 CACHE_MAX_SIZE = get_int("IP_GEO_CACHE_MAX_SIZE", 2000, minimum=1, maximum=100000)
+NEGATIVE_CACHE_TTL = 120
 
 
 # ==================== 数据模型 ====================
@@ -83,12 +84,18 @@ class IpGeoResult:
 
 
 def _is_private_ip(ip: str) -> bool:
-    """判断是否为私有/保留/非公网 IP（复用 core.net_guard 单点，覆盖 CGNAT/组播/未指定段）"""
+    """判断是否为私有/保留/非公网 IP（含 IPv6 zone-id 拒绝，复用 core.net_guard 单点）"""
+    text = str(ip or "").strip()
+    if not text or "%" in text:
+        return True
     try:
         import ipaddress
         from core.net_guard import is_private_ip
 
-        return is_private_ip(ipaddress.ip_address(ip))
+        parsed = ipaddress.ip_address(text)
+        if getattr(parsed, "scope_id", None) is not None:
+            return True
+        return is_private_ip(parsed)
     except ValueError:
         return True  # 非法 IP 格式，视为私有（跳过）
 
@@ -196,6 +203,29 @@ class IpGeoService:
     def __init__(self):
         self._client: Optional[httpx.AsyncClient] = None
         self._client_lock = asyncio.Lock()
+        self._neg_cache: Dict[str, float] = {}
+        self._inflight: Dict[str, asyncio.Future] = {}
+
+    def _is_negative_cached(self, key: str) -> bool:
+        expire_at = self._neg_cache.get(key)
+        if expire_at is None:
+            return False
+        if expire_at <= time.monotonic():
+            self._neg_cache.pop(key, None)
+            return False
+        return True
+
+    def _mark_negative_cached(self, key: str) -> None:
+        if len(self._neg_cache) >= CACHE_MAX_SIZE:
+            now_m = time.monotonic()
+            expired = [k for k, exp in self._neg_cache.items() if exp <= now_m]
+            for k in expired:
+                self._neg_cache.pop(k, None)
+            if len(self._neg_cache) >= CACHE_MAX_SIZE:
+                oldest = next(iter(self._neg_cache), None)
+                if oldest:
+                    self._neg_cache.pop(oldest, None)
+        self._neg_cache[key] = time.monotonic() + NEGATIVE_CACHE_TTL
 
     async def _get_client(self) -> httpx.AsyncClient:
         """获取或创建 HTTP 客户端（线程安全）"""
@@ -233,41 +263,81 @@ class IpGeoService:
         if not ip or _is_private_ip(ip):
             return None
 
-        # 1. 检查缓存
+        key = _cache_key(ip, prefer_amap)
+
+        # 1. 检查正/负缓存
         if use_cache:
-            cached = _cache.get(_cache_key(ip, prefer_amap))
+            cached = _cache.get(key)
             if cached:
                 return cached
+            if self._is_negative_cached(key):
+                return None
 
+        # 1.5 同键并发请求合并（singleflight），防止冷 IP 重复打满上游配额
+        inflight = self._inflight.get(key)
+        if inflight is not None:
+            return await asyncio.shield(inflight)
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future = loop.create_future()
+        self._inflight[key] = future
+        try:
+            result = await self._locate_uncached(ip, prefer_amap=prefer_amap, key=key)
+            if not future.done():
+                future.set_result(result)
+            return result
+        except asyncio.CancelledError:
+            if not future.done():
+                future.cancel()
+            raise
+        except BaseException as exc:
+            if not future.done():
+                future.set_exception(exc)
+            raise
+        finally:
+            self._inflight.pop(key, None)
+
+    async def _locate_uncached(
+        self,
+        ip: str,
+        *,
+        prefer_amap: bool,
+        key: str,
+    ) -> Optional[IpGeoResult]:
         # 2. 尝试服务（按优先级）
         result = None
 
         # 优先级 1: 高德（精度高，有 key 时使用）
-        amap_key = _resolve_amap_key()
+        amap_key = await asyncio.to_thread(_resolve_amap_key) if prefer_amap else ""
         if prefer_amap and amap_key:
             result = await self._locate_amap(ip, amap_key)
             if result:
-                _cache.set(_cache_key(ip, prefer_amap), result)
+                _cache.set(key, result)
+                self._neg_cache.pop(key, None)
                 return result
 
         # 优先级 2: ipwho.is（免费，HTTPS，不屏蔽数据中心 IP）
         result = await self._locate_ipwho(ip)
         if result:
-            _cache.set(_cache_key(ip, prefer_amap), result)
+            _cache.set(key, result)
+            self._neg_cache.pop(key, None)
             return result
 
         # 优先级 3: ip-api.com（免费，仅 HTTP，不稳定，可能返回 502）
         result = await self._locate_ip_api(ip)
         if result:
-            _cache.set(_cache_key(ip, prefer_amap), result)
+            _cache.set(key, result)
+            self._neg_cache.pop(key, None)
             return result
 
         # 优先级 4: ipapi.co（有速率限制，最后兜底）
         result = await self._locate_ipapi(ip)
         if result:
-            _cache.set(_cache_key(ip, prefer_amap), result)
+            _cache.set(key, result)
+            self._neg_cache.pop(key, None)
             return result
 
+        self._mark_negative_cached(key)
         logger.warning("所有 IP 定位服务都失败: ip=%s", ip)
         return None
 
@@ -435,6 +505,7 @@ class IpGeoService:
     def clear_cache(self) -> None:
         """清空缓存"""
         _cache.clear()
+        self._neg_cache.clear()
 
     @property
     def cache_stats(self) -> Dict[str, Any]:

@@ -187,7 +187,7 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
         const next = cesiumHeightToOlZoom({
             height,
             viewportHeight: viewer?.canvas?.clientHeight || undefined,
-            fovY: Number(cam?.frustum?.fov) || undefined,
+            fovY: Number(cam?.frustum?.fovy ?? cam?.frustum?.fov) || undefined,
         });
         if (next == null || !Number.isFinite(next)) return;
         const quantized = Math.round(next * 10) / 10;
@@ -234,7 +234,9 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
 
         const low = p.groundAtmosphereFadeLowHeight ?? 100000;
         const high = p.groundAtmosphereFadeHighHeight ?? 500000;
-        const height = viewer.camera.positionCartographic.height;
+        const posCarto = viewer.camera?.positionCartographic;
+        if (!posCarto) return;
+        const height = posCarto.height;
         const normalized = Cesium.Math.clamp((height - low) / Math.max(high - low, 1), 0, 1);
         const factor = normalized * normalized * (3 - 2 * normalized);
         const fadeStep = Math.abs(factor - lastGroundAtmosphereFadeFactor);

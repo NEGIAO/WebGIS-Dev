@@ -11,7 +11,7 @@
 #
 # 容器内部拓扑（nginx 原样透传，零路径改写）：
 #   :7860 nginx ─┬─ 静态前端 dist
-#                └─ /api/* /proxy/* /tiles/* /monitor/*
+#                └─ /api/* /monitor/*
 #                   /health /docs /redoc /openapi.json
 #                   → http://127.0.0.1:8000（后端原生路径）
 #   :8000 uvicorn（仅容器内回环，不对外）
@@ -33,7 +33,7 @@ COPY README.md /src/README.md
 # 3) 构建期 VITE_* 注入：selectiveEnvPlugin 的 envDir 固定解析
 #    <frontend>/../deploy → 容器内即 /src/deploy/.env（路径错位会让
 #    env 读空、API 基址回落 localhost）。拷入后把后端基址改为同源根
-#    路径「/」——前端拼出 /api/*、/proxy/*、/tiles/* 原生路径，
+#    路径「/」——前端拼出 /api/*、/monitor/* 原生路径，
 #    nginx 无需任何改写、原样透传（ARG 可覆写）
 COPY deploy/.env /src/deploy/.env
 ARG DOCKER_VITE_BACKEND_URL=/
@@ -86,20 +86,22 @@ COPY --from=web-build /src/frontend/dist /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/nginx.conf
 # nginx 以 user 运行：静态资源/配置/临时目录归属对齐（日志与 pid 均在 /tmp 下自动创建）
 RUN chown -R user:user /usr/share/nginx/html /etc/nginx \
- && mkdir -p /tmp/nginx_cache && chown -R user:user /tmp/nginx_cache
+ && mkdir -p /tmp/nginx_cache /var/log/nginx /var/lib/nginx \
+ && chown -R user:user /tmp/nginx_cache /var/log/nginx /var/lib/nginx
 
-# 启动脚本：nginx(前台守护进程化后台运行) + uvicorn(主进程)
 # 启动脚本：nginx(前台守护进程化后台运行) + uvicorn(主进程)
 RUN cat > /opt/start.sh << 'SCRIPT'
 #!/bin/sh
 set -e
 
-nginx
-exec uv run uvicorn app:app --host 127.0.0.1 --port 8000 --no-access-log
+nginx -e /tmp/nginx-error.log
+exec uv run --no-sync uvicorn app:app --host 127.0.0.1 --port 8000 --no-access-log
 SCRIPT
 # Windows 检出会给 Dockerfile 带上 CRLF，heredoc 会把 \r 写进 start.sh
 # 导致 shebang 变成 #!/bin/sh\r 而启动失败；此处强制脱 CR（幂等，LF 检出无影响）
 RUN sed -i 's/\r$//' /opt/start.sh && chmod +x /opt/start.sh && chown user:user /opt/start.sh
+
+USER user
 
 EXPOSE 7860
 

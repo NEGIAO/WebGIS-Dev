@@ -12,6 +12,7 @@ import Cesium from 'cesium';
 import type { Cartesian3, CustomDataSource, Viewer } from 'cesium';
 import { useMessage } from '@common/shell/useMessage';
 import { translate as t } from '@common/app/useLocale';
+import { isViewerAlive } from '../../utils/viewerGuard';
 import globeConfig from './config/planarConfig';
 import { PolygonDrawingResult } from './utils/drawPolygon';
 import { addStartPoint, calculateArea, cancelStartPointPick, hideStartPointTip } from './utils/planarLine';
@@ -180,8 +181,12 @@ export class PlanarRouteController {
 		this.lineAngleHandler.cancelIndicatorHide();
 		this.cancelTakeoffPointSelection();
 		const viewer = window.mainViewer ?? this.boundViewer;
-		if (viewer && this.drawDataSource) {
-			void viewer.dataSources.remove(this.drawDataSource, true);
+		if (isViewerAlive(viewer) && this.drawDataSource) {
+			try {
+				void viewer.dataSources.remove(this.drawDataSource, true);
+			} catch {
+				/* ignore */
+			}
 		}
 		this.drawDataSource = null;
 		document.getElementById('planar-kinks-tip')?.remove();

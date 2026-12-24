@@ -58,7 +58,8 @@ export function highlightText(text: string, keyword: string): string {
 	while (idx !== -1) {
 		const textStart = charMap[idx];
 		const textEnd = charMap[idx + kwLower.length - 1] + 1;
-		result += escapeHtmlText(text.slice(cursor, textStart));
+		const prevTextCursor = cursor === 0 ? 0 : (charMap[cursor] ?? text.length);
+		result += escapeHtmlText(text.slice(prevTextCursor, textStart));
 		result += `<mark class="search-hit">${escapeHtmlText(text.slice(textStart, Math.min(textEnd, text.length)))}</mark>`;
 		cursor = idx + kwLower.length;
 		idx = lower.indexOf(kwLower, cursor);
@@ -107,15 +108,10 @@ export function buildCsv(columns: { name: string }[], rows: Record<string, any>[
 	return `\uFEFF${header}\r\n${lines.join('\r\n')}`;
 }
 
-/** 触发浏览器下载（Blob → a[download] → 回收 URL） */
+import { triggerBrowserDownload } from '@common/utils/browserDownload';
+
+/** 触发浏览器下载（统一复用 browserDownload，延迟 revokeObjectURL 防 Safari/Firefox 丢包） */
 export function downloadTextFile(filename: string, content: string, mime = 'text/csv;charset=utf-8;') {
 	const blob = new Blob([content], { type: mime });
-	const url = URL.createObjectURL(blob);
-	const link = document.createElement('a');
-	link.href = url;
-	link.download = filename;
-	document.body.appendChild(link);
-	link.click();
-	document.body.removeChild(link);
-	URL.revokeObjectURL(url);
+	triggerBrowserDownload(blob, filename);
 }

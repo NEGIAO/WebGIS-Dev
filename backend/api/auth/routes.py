@@ -40,7 +40,6 @@ from .dependencies import (
     _auth_error_detail,
     _extract_guest_token,
     require_account,
-    require_admin,
     require_api_access_or_guest_noconsume,
     require_api_access_or_guest_readonly,
     require_login_for_logout,
@@ -48,12 +47,13 @@ from .dependencies import (
 from .guest_token import (
     GUEST_ISSUE_LIMITER,
     GUEST_TOKEN_COOKIE_NAME,
+    GuestTokenDbUnavailable,
     guest_token_issuance_enabled,
     issue_limit_key,
     peek_guest_token_uid,
     register_guest_session,
     sign_guest_token,
-    verify_guest_token_active,
+    verify_guest_token_active_strict,
 )
 from .models import (
     BindEmailRequest,
@@ -485,7 +485,8 @@ async def handle_oauth_callback(provider: str, request: Request, code: str = "",
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="OAuth 绑定 state 缺少用户信息，请重新发起绑定",
                 )
-            ticket = create_oauth_ticket(
+            ticket = await asyncio.to_thread(
+                create_oauth_ticket,
                 "bind",
                 provider,
                 {"profile": _oauth_public_profile(profile), "username": bind_username},
@@ -503,7 +504,7 @@ async def handle_oauth_callback(provider: str, request: Request, code: str = "",
 
         profile = await enrich_oauth_profile_avatar_async(profile)
         user = await asyncio.to_thread(resolve_oauth_login_user_sync, profile)
-        ticket = create_oauth_ticket("login", provider, {"user_id": int(user.get("id") or 0)})
+        ticket = await asyncio.to_thread(create_oauth_ticket, "login", provider, {"user_id": int(user.get("id") or 0)})
         redirect_url = build_frontend_redirect(
             True,
             {
@@ -578,7 +579,7 @@ async def exchange_oauth_login_ticket(payload: OAuthTicketRequest, request: Requ
     last_error = None
     for candidate in ("google", "github", "huggingface"):
         try:
-            ticket_payload = consume_oauth_ticket("login", candidate, payload.ticket)
+            ticket_payload = await asyncio.to_thread(consume_oauth_ticket, "login", candidate, payload.ticket)
             provider = candidate
             break
         except HTTPException as exc:
@@ -609,7 +610,7 @@ async def complete_oauth_bind(
 ) -> Dict[str, Any]:
     """功能：当前登录用户使用一次性 ticket 完成 Google/GitHub 绑定。"""
     _reject_binding_required(session)
-    ticket_payload = consume_oauth_ticket("bind", provider, payload.ticket)
+    ticket_payload = await asyncio.to_thread(consume_oauth_ticket, "bind", provider, payload.ticket)
     session_username = str(session.get("username") or "").strip()
     ticket_username = str(ticket_payload.get("username") or "").strip()
     if not ticket_username or not session_username or ticket_username != session_username:
@@ -953,7 +954,17 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
     device_id = _normalize_guest_device_id(raw_device_id)
 
     presented_token = _extract_guest_token(request)
-    existing_uid = verify_guest_token_active(presented_token) if presented_token else None
+    try:
+        existing_uid = (
+            await asyncio.to_thread(verify_guest_token_active_strict, presented_token)
+            if presented_token
+            else None
+        )
+    except GuestTokenDbUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=_auth_error_detail("AUTH_DB_UNAVAILABLE", "认证服务暂时不可用，请稍后重试"),
+        )
     if not existing_uid and presented_token and peek_guest_token_uid(presented_token):
         # 签名有效但过期/被撤销：不再静默续签同一身份（撤销必须生效），
         # 返回结构化 401 让前端走统一“会话过期”流程。
@@ -966,7 +977,9 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
         # 续期：同一身份原样重签，不消耗签发限频额度
         guest_uid = existing_uid
     else:
-        rate_limit = get_effective_int("GUEST_ISSUE_RATE_PER_HOUR", 6, minimum=1, maximum=1000)
+        rate_limit = await asyncio.to_thread(
+            get_effective_int, "GUEST_ISSUE_RATE_PER_HOUR", 6, minimum=1, maximum=1000
+        )
         if not GUEST_ISSUE_LIMITER.allow(issue_limit_key(identity_ip, request_user_agent), rate_limit):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -983,13 +996,20 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
             else _derive_uid_from_ip_ua(identity_ip, request_user_agent)
         )
 
-    ttl_hours = get_effective_int("GUEST_TOKEN_TTL_HOURS", 4, minimum=1, maximum=4)
+    ttl_hours = await asyncio.to_thread(
+        get_effective_int, "GUEST_TOKEN_TTL_HOURS", 4, minimum=1, maximum=4
+    )
     guest_token = sign_guest_token(guest_uid, ttl_hours)
     if not guest_token:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=_auth_error_detail("GUEST_ISSUANCE_DISABLED", "游客身份签发未启用"),
         )
+    # 先解析规范游客用户名（guest_<id>），再写入 sessions 行，确保 sessions.username 与返回体一致
+    guest_record = await asyncio.to_thread(_get_or_create_guest_username_sync, guest_uid)
+    username = str(guest_record.get("username") or "") if isinstance(guest_record, dict) else ""
+    guest_no = int(guest_record.get("no") or 0) if isinstance(guest_record, dict) else 0
+
     # 三类身份统一：游客 token 也登记进 sessions 表，管理员一张表即可维护/删除。
     # V3.7.14：按身份 IP（XFF 最右侧公网跳）单独解析，不复用展示 IP 的 request.state 缓存；
     # 进程级 TTL 缓存仍保证同一 IP 只解析一次。
@@ -1004,6 +1024,7 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
         request_user_agent,
         device_id,
         geo,
+        username or guest_uid,
     )
     if not persisted:
         # sessions 行是游客 token 的唯一真值：未落库的 token 一使用即 401，
@@ -1012,10 +1033,6 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=_auth_error_detail("AUTH_DB_UNAVAILABLE", "认证服务暂时不可用，请稍后重试"),
         )
-
-    guest_record = await asyncio.to_thread(_get_or_create_guest_username_sync, guest_uid)
-    username = str(guest_record.get("username") or "") if isinstance(guest_record, dict) else ""
-    guest_no = int(guest_record.get("no") or 0) if isinstance(guest_record, dict) else 0
 
     response = JSONResponse(content={
         "status": "success",
@@ -1098,7 +1115,17 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
         # 否则确定性 H(身份IP|UA)」——轮换 device_id 不再铸造新桶；
         # device_id 仅随会话保留用于在线去重。
         presented_token = _extract_guest_token(request)
-        guest_uid = verify_guest_token_active(presented_token) if presented_token else None
+        try:
+            guest_uid = (
+                await asyncio.to_thread(verify_guest_token_active_strict, presented_token)
+                if presented_token
+                else None
+            )
+        except GuestTokenDbUnavailable:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=_auth_error_detail("AUTH_DB_UNAVAILABLE", "认证服务暂时不可用，请稍后重试"),
+            )
         if not guest_uid and presented_token and peek_guest_token_uid(presented_token):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -1850,7 +1877,7 @@ async def estimate_download_quota_cost(
         )
     role = str(session.get("role") or "").strip()
     from .quota import estimate_download_cost, get_user_quota_snapshot_sync
-    cost = estimate_download_cost(tile_count) if tile_count > 0 else 0
+    cost = await asyncio.to_thread(estimate_download_cost, tile_count) if tile_count > 0 else 0
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
     snapshot = await asyncio.to_thread(get_user_quota_snapshot_sync, username, role, quota_subject)
     return {

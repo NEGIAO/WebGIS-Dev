@@ -206,7 +206,7 @@ export function createOlMapCommandAdapter({
         const switched = await setBasemap(validated);
         const resultingMapState = captureState();
         const isCustomUrl = Boolean(validated.url);
-        if (switched?.success === false) {
+        if (switched === false || switched?.success === false) {
             return {
                 success: false,
                 code: 'BASEMAP_SWITCH_FAILED',

@@ -94,6 +94,7 @@ export class CompassManager {
 
     // ==================== 重入保护 ====================
     private isSyncingGeometry = false; // 防止 syncFeatureGeometry → setPosition 递归触发 watch
+    private disposed = false;
 
     /**
      * 构造函数
@@ -122,10 +123,12 @@ export class CompassManager {
      */
     async init(): Promise<void> {
         await this.store.ensureConfigLoaded();
+        if (this.disposed) return;
 
         // 从 URL 恢复时标记，防止 watcher 的 immediate 触发 scheduleUrlSync() 回写 cs
         this.restoringFromUrl = true;
         await this.restoreFromUrlState();
+        if (this.disposed) return;
 
         this.ensureVectorLayer();
         this.syncFeatureGeometry();
@@ -149,6 +152,7 @@ export class CompassManager {
      * 6. 移除放置模式 CSS 类
      */
     dispose(): void {
+        this.disposed = true;
         this.stopHandles.forEach((stop) => stop());
         this.stopHandles = [];
 

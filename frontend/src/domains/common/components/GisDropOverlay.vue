@@ -211,7 +211,7 @@
 }
 
 .loading-title {
-    color: #ffffff;
+    color: var(--text-on-brand);
     font-size: 16px;
     font-weight: 600;
     letter-spacing: 2px;
@@ -225,7 +225,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    color: #a0ddb6;
+    color: var(--brand-primary-lighter);
     font-size: 12px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     letter-spacing: 1px;

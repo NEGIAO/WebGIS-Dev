@@ -163,7 +163,8 @@ export function createXYZSourceFromUrl(
             url.replace(/\{s\}/gi, sub).replace(/\{[a-z]-[a-z]\}/i, sub),
         );
         const grid = new TileGrid({
-            origin: [20037508.342789244, 20037508.342789244],
+            extent: [-20037508.342789244, -20037508.342789244, 20037508.342789244, 20037508.342789244],
+            origin: [-20037508.342789244, 20037508.342789244],
             resolutions: Array.from({ length: 23 }, (_, z) => 156543.03392804097 / 2 ** z),
         });
         return new XYZ({ tileUrlFunction: createFromTemplates(templates, grid), ...xyzOptions });

@@ -633,6 +633,11 @@ def init_auth_tables_sync(conn) -> None:
     )
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_admin_online_presence_last_seen ON admin_online_presence(last_seen_at)")
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_admin_online_presence_ip ON admin_online_presence(ip)")
+    # 热点查询复合/单列索引（避免全表扫描与临时 B-tree 排序）
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_api_usage_daily_date ON api_usage_daily(usage_date)")
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_guest_identity_records_username ON guest_identity_records(username)")
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_visit_events_user_created ON visit_tracking_events(username, created_at DESC)")
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_visit_events_guest_created ON visit_tracking_events(guest_uid, created_at DESC)")
 
     # Persist corruption/recovery audit events. Failed attempts are first written as
     # JSON manifests and are synchronized here once a usable database is available.

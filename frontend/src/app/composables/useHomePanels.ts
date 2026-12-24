@@ -4,7 +4,9 @@
  *           工具箱子标签二次点击切换、天气看板 2D 联动、账号中心浮窗与属性查询结果浮窗。
  */
 import { nextTick, provide, reactive, ref, watch, type Ref } from 'vue';
-import { useChatStore, useCompassStore, useWeatherStore } from '@/stores';
+import { useChatStore } from '@common/chat/stores/useChatStore';
+import { useCompassStore } from '@common/compass/stores/useCompassStore';
+import { useWeatherStore } from '@common/weather/stores/useWeatherStore';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
@@ -20,10 +22,11 @@ export interface UseHomePanelsDeps {
     mapContainerRef: Ref<any>;
     is3DMode: Ref<boolean>;
     replaceMapView: (view: string, opts?: any) => Promise<any>;
+    setMapView?: (view: string, opts?: any) => Promise<any>;
 }
 
 export function useHomePanels(deps: UseHomePanelsDeps) {
-    const { mapContainerRef, is3DMode, replaceMapView } = deps;
+    const { mapContainerRef, is3DMode, replaceMapView, setMapView } = deps;
     const message = useMessage();
     const { t } = useLocale();
     const weatherStore = useWeatherStore();
@@ -180,8 +183,12 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
      * 框选组件依赖 OL 地图实例（provide('olMap')），故强制切回二维后再展开侧栏。
      */
     async function openGeorefPanel(): Promise<void> {
-        is3DMode.value = false;
-        await replaceMapView(MAP_VIEW_OL);
+        if (setMapView) {
+            await setMapView(MAP_VIEW_OL);
+        } else {
+            is3DMode.value = false;
+            await replaceMapView(MAP_VIEW_OL);
+        }
         openSidePanelTab('georef');
         activeFeature.value = { key: 'georef', label: t('topbar.georefStudio') };
     }
@@ -287,8 +294,12 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
             }
             activeSidePanelTab.value = 'weather';
             isSidePanelCollapsed.value = false;
-            is3DMode.value = false;
-            replaceMapView(MAP_VIEW_OL);
+            if (setMapView) {
+                void setMapView(MAP_VIEW_OL);
+            } else {
+                is3DMode.value = false;
+                void replaceMapView(MAP_VIEW_OL);
+            }
             activeFeature.value = { key: 'weather-board', label: t('shell.weather') };
         } else {
             activeSidePanelTab.value = 'info';

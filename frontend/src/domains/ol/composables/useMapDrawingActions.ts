@@ -19,7 +19,6 @@ import {
     normalizeDrawingStyleParams,
 } from '@ol/drawing/registry/drawingToolRegistry';
 import { createSystemEnvelope } from '@common/data-protocol/querySource';
-import { wgs84ToGcj02 } from '@common/data-import/crs/coordTransform';
 import { apiReverseGeocodeWithFallback } from '@/api';
 import { STYLE_TEMPLATES } from '@/constants';
 
@@ -134,6 +133,7 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         deleteSelectedDrawingFeature,
         updateSelectedDrawingStyle,
         getSelectedEditFeature,
+        isGeometryEditActive,
     } = (createGeometryEditFeature as (opts: any) => any)({
         mapInstanceRef,
         userDataLayers,
@@ -163,7 +163,9 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
 
     const handleDrawEscapeKey = (event: KeyboardEvent) => {
         if (event.key !== 'Escape') return;
-        // 退出 2D 绘制 / 测量 / 高级绘制 / 编辑交互，恢复默认双击缩放并清除提示浮层
+        // 几何编辑模式支持两段式 Escape（先取消选中要素，再退出编辑），交给 useGeometryEdit 处理
+        if (isGeometryEditActive?.()) return;
+        // 退出 2D 绘制 / 测量 / 高级绘制交互，恢复默认双击缩放并清除提示浮层
         clearAllDrawingInteractions();
     };
     if (typeof window !== 'undefined') {
@@ -304,12 +306,11 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
                   .join('、')
             : '';
 
-        // 高德 API 需要 GCJ-02 坐标，将地图拾取的 WGS-84 转为 GCJ-02 再存储
-        const [gcjLng, gcjLat] = wgs84ToGcj02(picked.lng, picked.lat);
+        // 地图拾取坐标已是 WGS-84，直接按 wgs84 存储，避免 WGS-84 → GCJ-02 → WGS-84 无意义往返漂移
         drawPointByCoordinatesInput({
-            lng: gcjLng,
-            lat: gcjLat,
-            crsType: 'gcj02',
+            lng: picked.lng,
+            lat: picked.lat,
+            crsType: 'wgs84',
             displayName: layerName,
             label: layerName,
             layerName,
@@ -481,6 +482,7 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
         tooltipRef,
         getDrawInteraction,
         getSketchFeature,
+        isGeometryEditActive,
         deleteSelectedDrawingFeature,
         updateSelectedDrawingStyle,
         clearAllDrawingInteractions,

@@ -33,6 +33,15 @@ export function bindOlPresentation(item: any, exists: () => boolean, apply: (ite
             const source = item.layer?.getSource?.(); const feature = featureId ? source?.getFeatureById?.(featureId) : undefined;
             return { properties: feature?.getProperties?.() || {} };
         },
+        readFieldValues: (field) => {
+            const sourceFeatures = item.layer?.getSource?.()?.getFeatures?.();
+            if (Array.isArray(sourceFeatures) && sourceFeatures.length > 0) {
+                return sourceFeatures.map((feature: any) => feature?.get?.(field));
+            }
+            return Array.isArray(item.features)
+                ? item.features.map((feature: any) => feature?.properties?.[field])
+                : [];
+        },
         apply: (document: StyleDocument, context) => {
             if (!exists()) return false;
             const previous = item.presentation;

@@ -125,12 +125,10 @@ export class LocalFrame {
         Cartesian3.normalize(right, right);
         const up = Cartesian3.cross(right, fwd, this._up);
         Cartesian3.normalize(up, up);
-        // Matrix3.fromArray 按列主序读入；列 = [right, fwd, up]
-        let rotLocal = Matrix3.fromArray([
-            right.x, right.y, right.z,
-            fwd.x, fwd.y, fwd.z,
-            up.x, up.y, up.z,
-        ], 0, this._rotLocal);
+        // Matrix3 按列主序直接写入 scratch 对象，避免每帧分配 9 元素数组；列 = [right, fwd, up]
+        let rotLocal = Matrix3.setColumn(this._rotLocal, 0, right, this._rotLocal);
+        Matrix3.setColumn(rotLocal, 1, fwd, rotLocal);
+        Matrix3.setColumn(rotLocal, 2, up, rotLocal);
         // facingOffset：绕本体 Up（+Z 列）后乘,校正模型正面轴差异（不改变 up 方向）
         if (facingOffset !== 0) {
             Matrix3.fromRotationZ(facingOffset, this._rz);

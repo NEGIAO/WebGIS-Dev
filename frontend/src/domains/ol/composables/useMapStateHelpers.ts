@@ -1,24 +1,37 @@
 /**
- * 功能名称：useMapState 纯工具（debounce / URL 参数解析格式化 / 默认底图序号解析）
+ * 功能名称：useMapState 纯工具（经度归一化 / URL 参数解析格式化 / 默认底图序号解析）
  * 日    期：2026/11/13
  */
 
 import { DEFAULT_BASEMAP_URL_LAYER_NUMBER, getUrlLayerNumberByBasemapId } from '@common/basemap/basemapOptions';
-/**
- * 轻量 debounce，支持 .cancel() 取消待执行的调用
- * 替代 lodash-es/debounce，减少 ~25KB 依赖
- */
-export function debounce(fn: (...args: any[]) => any, ms: number) {
-    let timer: any = null;
-    const debounced = (...args: any[]) => {
-        clearTimeout(timer);
-        timer = setTimeout(() => fn(...args), ms);
-    };
-    debounced.cancel = () => {
-        clearTimeout(timer);
-        timer = null;
-    };
-    return debounced;
+
+/** 将 multiWorld 下可能超出 [-180, 180] 的经度回卷到标准范围 */
+export function wrapLongitude(lng: number): number {
+    if (!Number.isFinite(lng)) return lng;
+    if (lng >= -180 && lng <= 180) return lng;
+    return ((((lng + 180) % 360) + 360) % 360) - 180;
+}
+
+/** 将 EPSG:4326 范围钳制至合法地理边界（跨日界线超宽时收敛为 [-180, 180]） */
+export function clampExtent4326(
+    minLon: number,
+    minLat: number,
+    maxLon: number,
+    maxLat: number,
+): [number, number, number, number] {
+    const rawMinLon = Math.min(minLon, maxLon);
+    const rawMaxLon = Math.max(minLon, maxLon);
+    const rawMinLat = Math.max(-85.051129, Math.min(85.051129, Math.min(minLat, maxLat)));
+    const rawMaxLat = Math.max(-85.051129, Math.min(85.051129, Math.max(minLat, maxLat)));
+    if (rawMaxLon - rawMinLon >= 360) {
+        return [-180, rawMinLat, 180, rawMaxLat];
+    }
+    const wrappedMinLon = wrapLongitude(rawMinLon);
+    const wrappedMaxLon = wrapLongitude(rawMaxLon);
+    if (wrappedMinLon > wrappedMaxLon) {
+        return [-180, rawMinLat, 180, rawMaxLat];
+    }
+    return [wrappedMinLon, rawMinLat, wrappedMaxLon, rawMaxLat];
 }
 const USER_PREFERENCE_BASEMAP_KEY = 'webgis_pref_default_basemap';
 /**

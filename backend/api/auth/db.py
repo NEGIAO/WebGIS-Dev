@@ -166,7 +166,7 @@ def _attempt_db_recovery(db_path: Path, *, force: bool = False) -> bool:
     """
     global _auth_storage_ready
 
-    with _recovery_lock:
+    with _recovery_lock, _db_access_lock:
         if not db_path.exists():
             return False
         if not force and not _db_file_is_corrupted(db_path):
@@ -282,6 +282,10 @@ _TRANSIENT_CORRUPTION_BACKOFF_SECONDS = 0.15
 # visit_tracking_events）；RLock 容忍同线程嵌套。
 # 不经 with 的执行（借出探测 SELECT 1、恢复流程内部）不受锁保护——由瞬态重试 /
 # 恢复分支兜底；恢复流程自身串行于 _recovery_lock。
+# 严格锁序不变量：始终按 `_recovery_lock` -> `_db_access_lock` 顺序加锁，按逆序释放；
+# 禁止在仅持有 `_db_access_lock` 时获取 `_recovery_lock`（切勿在无 `_recovery_lock` 的
+# `with conn:` 内调用 `_db_connection()` 触发慢路径恢复）。`_SelfHealingConnection.__enter__`
+# 已按此顺序同时获取两把 RLock，确保嵌套或恢复交错场景不会出现 AB-BA 死锁。
 _db_access_lock = threading.RLock()
 
 
@@ -352,15 +356,26 @@ class _SelfHealingConnection(sqlite3.Connection):
             raise
 
     def __enter__(self):
-        _db_access_lock.acquire()
-        return super().__enter__()
+        # 严格锁序：_recovery_lock -> _db_access_lock，防止与恢复分支产生 AB-BA 死锁
+        _recovery_lock.acquire()
+        try:
+            _db_access_lock.acquire()
+            try:
+                return super().__enter__()
+            except BaseException:
+                _db_access_lock.release()
+                raise
+        except BaseException:
+            _recovery_lock.release()
+            raise
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         try:
-            # 先按原语义提交/回滚，再放锁——提交必须发生在锁内
+            # 先按原语义提交/回滚，再按获取逆序放锁——提交必须发生在锁内
             return super().__exit__(exc_type, exc_val, exc_tb)
         finally:
             _db_access_lock.release()
+            _recovery_lock.release()
 
 
 def _try_connect(db_path: Path) -> sqlite3.Connection:
@@ -454,29 +469,31 @@ def _db_connection() -> sqlite3.Connection:
     global _auth_storage_ready
 
     # 快路径：代际匹配 + 存活探测（读 sqlite_master 触碰文件头/schema 页，µs 级；
-    # SQLite 3.45+ 下 SELECT 1 不读文件头，无法检出 file is not a database 损坏）
-    conn = getattr(_local, "conn", None)
-    if conn is not None and _auth_storage_ready and getattr(_local, "gen", -1) == _conn_generation:
-        try:
-            conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
-            return conn
-        except sqlite3.DatabaseError as exc:
-            # V3.7.7：损坏类消息全集——「file is not a database」与 malformed/corrupt
-            # 同属文件级失效（HF 日志 2026-11-22 10:04:51 瞬态实证），一并转恢复分支
-            if _is_corruption_message(str(exc)):
-                logger.error("Thread-local connection detected corruption: %s", exc)
-                _auth_storage_ready = False
-                _drop_thread_conn()
-            elif isinstance(exc, sqlite3.ProgrammingError) and "closed" in str(exc).lower():
-                # V3.7.7 hotfix：共享连接被调用方关闭（如历史影像的 closing 包装）时
-                # 自愈重建，而非抛 500——连接生命周期由本工厂全权管理
-                logger.warning("Thread-local connection was closed externally; recreating")
-                _drop_thread_conn()
-                return _get_thread_conn()
-            else:
-                raise
+    # SQLite 3.45+ 下 SELECT 1 不读文件头，无法检出 file is not a database 损坏）。
+    # 需持 _db_access_lock 防止与写事务重叠。
+    with _db_access_lock:
+        conn = getattr(_local, "conn", None)
+        if conn is not None and _auth_storage_ready and getattr(_local, "gen", -1) == _conn_generation:
+            try:
+                conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
+                return conn
+            except sqlite3.DatabaseError as exc:
+                # V3.7.7：损坏类消息全集——「file is not a database」与 malformed/corrupt
+                # 同属文件级失效（HF 日志 2026-11-22 10:04:51 瞬态实证），一并转恢复分支
+                if _is_corruption_message(str(exc)):
+                    logger.error("Thread-local connection detected corruption: %s", exc)
+                    _auth_storage_ready = False
+                    _drop_thread_conn()
+                elif isinstance(exc, sqlite3.ProgrammingError) and "closed" in str(exc).lower():
+                    # V3.7.7 hotfix：共享连接被调用方关闭（如历史影像的 closing 包装）时
+                    # 自愈重建，而非抛 500——连接生命周期由本工厂全权管理
+                    logger.warning("Thread-local connection was closed externally; recreating")
+                    _drop_thread_conn()
+                    return _get_thread_conn()
+                else:
+                    raise
 
-    with _recovery_lock:
+    with _recovery_lock, _db_access_lock:
         conn = getattr(_local, "conn", None)
         if _auth_storage_ready:
             # 其他线程可能刚完成恢复并推进代际：代际一致且连接仍在则直接复用

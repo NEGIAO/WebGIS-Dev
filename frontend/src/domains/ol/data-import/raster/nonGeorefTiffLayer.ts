@@ -25,6 +25,11 @@ import {
     parseNodataSpec,
     type NodataSpec,
 } from '@common/data-import/rasterUtils';
+import {
+    detectDefaultRasterColorRamp,
+    isValidRasterColorRampId,
+    type RasterColorRampId,
+} from '@common/data-import/rasterColorRamp';
 import { renderBandsToCanvas } from '@common/data-import/webglRasterRenderer';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 
@@ -150,6 +155,21 @@ export function createNonGeorefTiffLayerFactory({
             spec: initialSpec.error ? null : initialSpec.spec,
             text: initialSpec.error ? '' : initialSpec.spec.raw,
         };
+        let photometric: number | null = null;
+        try {
+            const rawPhoto = image?.fileDirectory?.getValue?.('PhotometricInterpretation');
+            if (typeof rawPhoto === 'number' || (typeof rawPhoto === 'string' && rawPhoto.trim() !== '')) {
+                const value = Number(rawPhoto);
+                if (Number.isFinite(value)) photometric = value;
+            }
+        } catch {
+            photometric = null;
+        }
+        const colorRampState: { value: RasterColorRampId } = {
+            value: isSingleBand
+                ? detectDefaultRasterColorRamp({ name, photometric })
+                : 'elevation',
+        };
         /**
          * 渲染预览 PNG。
          *
@@ -184,6 +204,7 @@ export function createNonGeorefTiffLayerFactory({
                     bandStats,
                     alphaStats,
                     alphaBandIndex,
+                    colorRamp: colorRampState.value,
                     name,
                     signal,
                 });
@@ -263,6 +284,7 @@ export function createNonGeorefTiffLayerFactory({
             extent,
             projection: layerProjection,
             getNodataSpec: () => nodataState.spec,
+            alphaBandIndex,
             readPixelValues: async (px: number, py: number) => {
                 const pixel = await image.readRasters({ window: [px, py, px + 1, py + 1], ...(pool ? { pool } : {}) });
                 return (Array.isArray(pixel) ? pixel : [pixel]).map((band: any) => band[0]);
@@ -273,6 +295,7 @@ export function createNonGeorefTiffLayerFactory({
             projection: layerProjection,
             getNodataSpec: () => nodataState.spec,
             stretchRange: isSingleBand ? singleBandStretch : null,
+            alphaBandIndex,
         });
         const standardTocItem = buildStandardLayerItem({
             name,
@@ -286,11 +309,43 @@ export function createNonGeorefTiffLayerFactory({
                 sourceWidth, sourceHeight, previewWidth: width, previewHeight: height,
                 nodataValue: nodataState.text,
                 rasterBandCount: sourceBandCount,
+                rasterColorRamp: isSingleBand ? colorRampState.value : null,
             },
         });
         let activePngUrl = pngUrl;
+        let redrawSeq = 0;
+        let disposed = false;
+        const redrawPreview = async () => {
+            const seq = ++redrawSeq;
+            const nextBlob = await renderPreviewBlob();
+            if (disposed || seq !== redrawSeq) return;
+            const nextUrl = URL.createObjectURL(nextBlob);
+            if (disposed || seq !== redrawSeq) {
+                URL.revokeObjectURL(nextUrl);
+                return;
+            }
+            const prevUrl = activePngUrl;
+            const prevSource = layer.getSource?.();
+            activePngUrl = nextUrl;
+            const nextSource = createImageSource(nextUrl);
+            layer.setSource(nextSource);
+            if (prevSource && prevSource !== nextSource) {
+                prevSource.dispose?.();
+            }
+            if (prevUrl && prevUrl !== nextUrl) {
+                URL.revokeObjectURL(prevUrl);
+            }
+        };
         const id = addManagedLayerRecord({
-            disposeResources: () => { URL.revokeObjectURL(activePngUrl); layer.getSource()?.dispose?.(); },
+            disposeResources: () => {
+                disposed = true;
+                redrawSeq += 1;
+                if (activePngUrl) {
+                    URL.revokeObjectURL(activePngUrl);
+                    activePngUrl = '';
+                }
+                layer.getSource?.()?.dispose?.();
+            },
             name,
             type,
             sourceType,
@@ -302,38 +357,49 @@ export function createNonGeorefTiffLayerFactory({
                 standardTocItem,
                 rasterSampler,
                 rasterBandCount: sourceBandCount,
+                rasterColorRamp: isSingleBand ? colorRampState.value : null,
                 nodataValue: nodataState.text,
                 stretchRange: isSingleBand ? singleBandStretch : null,
                 sourceProjection: layerProjection,
                 sourceExtent: extent,
                 /** 右键「设置 NoData」入口：重绘预览图并整体替换 ImageStatic 源 */
-                applyRasterNodata: (() => {
-                    let nodataSeq = 0;
-                    return async (value: string | null) => {
-                        const parsed = parseNodataSpec(value ?? '');
-                        if (parsed.error) {
-                            throw new Error(parsed.error);
-                        }
-                        const seq = ++nodataSeq;
-                        nodataState.spec = parsed.spec.values.length || parsed.spec.ranges.length
-                            ? parsed.spec
-                            : null;
-                        nodataState.text = nodataState.spec ? parsed.spec.raw : '';
-                        const nextBlob = await renderPreviewBlob();
-                        const nextUrl = URL.createObjectURL(nextBlob);
-                        if (seq !== nodataSeq) {
-                            URL.revokeObjectURL(nextUrl);
-                            return { nodataValue: nodataState.text };
-                        }
-                        const prevUrl = activePngUrl;
-                        activePngUrl = nextUrl;
-                        layer.setSource(createImageSource(nextUrl));
-                        if (prevUrl && prevUrl !== nextUrl) {
-                            URL.revokeObjectURL(prevUrl);
-                        }
-                        return { nodataValue: nodataState.text };
-                    };
-                })(),
+                applyRasterNodata: async (value: string | null) => {
+                    const parsed = parseNodataSpec(value ?? '');
+                    if (parsed.error) {
+                        throw new Error(parsed.error);
+                    }
+                    const prevSpec = nodataState.spec;
+                    const prevText = nodataState.text;
+                    nodataState.spec = parsed.spec.values.length || parsed.spec.ranges.length
+                        ? parsed.spec
+                        : null;
+                    nodataState.text = nodataState.spec ? parsed.spec.raw : '';
+                    try {
+                        await redrawPreview();
+                    } catch (error) {
+                        nodataState.spec = prevSpec;
+                        nodataState.text = prevText;
+                        throw error;
+                    }
+                    return { nodataValue: nodataState.text };
+                },
+                /** 单波段色带切换入口：重绘预览图并整体替换 ImageStatic 源 */
+                applyRasterColorRamp: isSingleBand
+                    ? async (rampId: string) => {
+                          if (!isValidRasterColorRampId(rampId)) {
+                              throw new Error(`不支持的色带：${rampId}`);
+                          }
+                          const prevRamp = colorRampState.value;
+                          colorRampState.value = rampId;
+                          try {
+                              await redrawPreview();
+                          } catch (error) {
+                              colorRampState.value = prevRamp;
+                              throw error;
+                          }
+                          return { colorRamp: colorRampState.value };
+                      }
+                    : undefined,
             },
             layer,
         });

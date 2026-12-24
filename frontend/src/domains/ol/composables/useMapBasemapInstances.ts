@@ -1,4 +1,9 @@
-import { buildRasterBasemapSource, applyBasemapSourceToLayer } from '@ol/basemap/composables/basemapLayerFactory';
+import {
+    buildRasterBasemapSource,
+    applyBasemapSourceToLayer,
+    isStyleGroupLayer,
+    disposeStyleGroupLayer,
+} from '@ol/basemap/composables/basemapLayerFactory';
 import { Z_BAND, allocateBasemapZIndex } from '@ol/layer/zIndexBands';
 import { isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
 import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';
@@ -38,7 +43,7 @@ export function useMapBasemapInstances(
     ) {
         if (!instanceMap || !layerId) return null;
         const layer = instanceMap[layerId];
-        if (!layer || layer.getSource?.()) return layer;
+        if (!layer || layer.getSource?.() || (isStyleGroupLayer(layer) && layer.get('styleGroupActive') === true)) return layer;
         const cfg = findLayerConfigById(layerId, configs);
         if (!cfg || typeof cfg.createSource !== 'function') return layer;
         const newSource = buildRasterBasemapSource(cfg.createSource());
@@ -116,6 +121,10 @@ export function useMapBasemapInstances(
         if (!layerInstances || !layerId) return;
         const layer = layerInstances[layerId];
         if (!layer) return;
+        if (isStyleGroupLayer(layer) || typeof layer.getLayers === 'function') {
+            disposeStyleGroupLayer(layer);
+            return;
+        }
         const source = layer.getSource?.();
         if (!source) return;
         if (typeof source.clear === 'function') {

@@ -4,7 +4,7 @@
  * 说    明：视图层逻辑入口。天地图公交 JSON 与驾车 XML 两条链路的请求、解析、
  *          步骤渲染与地图联动均集中于此；无跨组件复用逻辑，暂不拆 composable。
  */
-import { computed, defineComponent, reactive, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import { computed, defineComponent, onBeforeUnmount, reactive, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import MapPointPickerCard from './MapPointPickerCard.vue';
 import { Bus, Car, LoaderCircle, Route, TriangleAlert, X } from '@lucide/vue';
 import { parseDriveRouteXml } from '@ol/routing/utils/driveXmlParser';
@@ -168,6 +168,9 @@ export class Instance {
 
 	public t!: (key: string, params?: Record<string, any>) => string;
 	private message: ReturnType<typeof useMessage>;
+	private requestController: AbortController | null = null;
+	private requestSeq = 0;
+	private readonly loadingOwner = 'route-planner';
 
 	constructor(
 		private props: RoutePlannerPanelProps,
@@ -178,6 +181,36 @@ export class Instance {
 		this.t = t;
 		// 初始策略依赖 mode，必须在参数属性赋值后设置
 		this.strategy.value = this.props.mode === 'bus' ? '1' : '0';
+		onBeforeUnmount(() => {
+			this.requestSeq += 1;
+			this.requestController?.abort();
+			this.requestController = null;
+			hideLoading(this.loadingOwner);
+		});
+	}
+
+	private beginRouteRequest(loadingText: string): {
+		controller: AbortController;
+		seq: number;
+		clearTimeoutId: () => void;
+		isTimedOut: () => boolean;
+	} {
+		this.requestController?.abort();
+		const controller = new AbortController();
+		this.requestController = controller;
+		const seq = ++this.requestSeq;
+		let timedOut = false;
+		const timeoutId = setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, 15000);
+		showLoading(loadingText, { owner: this.loadingOwner });
+		return {
+			controller,
+			seq,
+			clearTimeoutId: () => clearTimeout(timeoutId),
+			isTimedOut: () => timedOut,
+		};
 	}
 
 	//#region props 透传
@@ -363,7 +396,7 @@ export class Instance {
 		}
 
 		this.planning.value = true;
-		showLoading(this.t('loading.busRoute'));
+		const { controller, seq, clearTimeoutId, isTimedOut } = this.beginRouteRequest(this.t('loading.busRoute'));
 		this.errorMsg.value = '';
 		this.resetDebug();
 
@@ -382,11 +415,13 @@ export class Instance {
 			// 不在 debug 中记录含 Token 的 URL，防止 Token 泄露
 			this.debug.requestUrl = `https://api.tianditu.gov.cn/transit?type=busplan`;
 
-			const res = await fetch(requestUrl, { method: 'GET' });
+			const res = await fetch(requestUrl, { method: 'GET', signal: controller.signal });
+			if (seq !== this.requestSeq) return;
 			this.debug.status = `http ${res.status}`;
 			if (!res.ok) throw new Error(this.t('routing.busRequestFailed', { status: res.status }));
 
 			const data = (await res.json()) as TransitResponse;
+			if (seq !== this.requestSeq) return;
 			const shapeKeys = data && typeof data === 'object' ? Object.keys(data).slice(0, 8).join(', ') : typeof data;
 			const extracted = this.extractLinesFromTransitResponse(data);
 			const normalized = this.normalizeTransitResults(extracted.lines);
@@ -410,10 +445,15 @@ export class Instance {
 				if (Number(data?.resultCode) !== 0) this.debug.message = `resultCode=${data?.resultCode}`;
 			}
 		} catch (err: any) {
+			if (seq !== this.requestSeq) return;
+			const timedOut = isTimedOut();
+			if (!timedOut && err?.name === 'AbortError') return;
 			const rawMessage = err?.message || '';
 			const isNetworkError = /failed\s+to\s+fetch/i.test(String(rawMessage));
 			const hint = isNetworkError ? this.t('routing.networkBlocked') : '';
-			const failText = hint || rawMessage || this.t('routing.busPlanFailed');
+			const failText = timedOut
+				? this.t('apiErrors.timeout')
+				: hint || rawMessage || this.t('routing.busPlanFailed');
 			this.errorMsg.value = failText;
 			this.routes.value = [];
 			this.selectedRouteIndex.value = -1;
@@ -422,8 +462,12 @@ export class Instance {
 			this.debug.message = failText;
 			this.message.error(failText);
 		} finally {
-			this.planning.value = false;
-			hideLoading();
+			clearTimeoutId();
+			if (seq === this.requestSeq) {
+				this.requestController = null;
+				this.planning.value = false;
+				hideLoading(this.loadingOwner);
+			}
 		}
 	};
 
@@ -542,7 +586,7 @@ export class Instance {
 		}
 
 		this.planning.value = true;
-		showLoading(this.t('loading.drivingRoute'));
+		const { controller, seq, clearTimeoutId, isTimedOut } = this.beginRouteRequest(this.t('loading.drivingRoute'));
 		this.resetDebug();
 
 		try {
@@ -560,12 +604,14 @@ export class Instance {
 			// 不在 debug 中记录含 Token 的 URL，防止 Token 泄露
 			this.debug.requestUrl = `https://api.tianditu.gov.cn/drive?type=search`;
 
-			const response = await fetch(requestUrl, { method: 'GET' });
+			const response = await fetch(requestUrl, { method: 'GET', signal: controller.signal });
+			if (seq !== this.requestSeq) return;
 			this.debug.status = `http ${response.status}`;
 			if (!response.ok) throw new Error(this.t('routing.requestFailedStatus', { status: response.status }));
 
 			// 天地图 drive API 返回 XML，交给独立解析器处理。
 			const xmlString = await response.text();
+			if (seq !== this.requestSeq) return;
 			const parsed = parseDriveRouteXml(xmlString);
 			const steps = parsed.segments
 				.map((seg) => ({ text: seg.guide, linePoint: seg.streetLatLon }))
@@ -593,9 +639,13 @@ export class Instance {
 				});
 			}
 		} catch (e) {
+			if (seq !== this.requestSeq) return;
+			const timedOut = isTimedOut();
+			if (!timedOut && e instanceof DOMException && e.name === 'AbortError') return;
 			const rawMessage = e instanceof Error ? e.message : String(e || '');
 			let text: string;
-			if (e instanceof TokenMissingError) text = this.t('routing.tokenMissing');
+			if (timedOut) text = this.t('apiErrors.timeout');
+			else if (e instanceof TokenMissingError) text = this.t('routing.tokenMissing');
 			else if (/failed\s+to\s+fetch/i.test(rawMessage)) text = this.t('routing.networkBlocked');
 			else text = rawMessage || this.t('routing.navFailed');
 
@@ -603,8 +653,12 @@ export class Instance {
 			this.debug.status = 'error';
 			this.debug.message = text;
 		} finally {
-			this.planning.value = false;
-			hideLoading();
+			clearTimeoutId();
+			if (seq === this.requestSeq) {
+				this.requestController = null;
+				this.planning.value = false;
+				hideLoading(this.loadingOwner);
+			}
 		}
 	};
 

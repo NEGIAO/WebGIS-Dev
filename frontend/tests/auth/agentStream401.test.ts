@@ -72,7 +72,9 @@ describe('agent streaming 401 handling', () => {
     });
 
     it('skips markSessionExpired when the failing request carried a stale token', async () => {
-        mocks.getBackendBearerToken.mockReturnValue('stale-token');
+        mocks.getBackendBearerToken
+            .mockReturnValueOnce('stale-token')
+            .mockReturnValue('fresh-token');
         mocks.getAuthToken.mockReturnValue('fresh-token');
         mockFetchError(401, { detail: { code: 'SESSION_EXPIRED', message: '会话过期，请重新登陆' } });
 
@@ -90,6 +92,7 @@ describe('agent streaming 401 handling', () => {
             'fetch',
             vi.fn(async () => {
                 // 请求发出后用户已登录，但旧 guestToken 仍在存储中
+                mocks.getBackendBearerToken.mockReturnValue('fresh-user-token');
                 mocks.getAuthToken.mockReturnValue('fresh-user-token');
                 return {
                     ok: false,

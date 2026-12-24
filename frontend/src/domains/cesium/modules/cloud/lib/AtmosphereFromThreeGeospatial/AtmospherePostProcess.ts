@@ -428,7 +428,14 @@ export class AtmospherePostProcess {
     if (options.scale !== undefined) this._cloudShadowTexScale = options.scale;
     if (options.decode) {
       const d = options.decode;
-      this._cloudShadowDecode = new Cesium.Cartesian4(d.x ?? 1.0, d.y ?? 1.0, d.z ?? 1.0, d.w ?? 1.0);
+      if (!this._cloudShadowDecode) {
+        this._cloudShadowDecode = new Cesium.Cartesian4(d.x ?? 1.0, d.y ?? 1.0, d.z ?? 1.0, d.w ?? 1.0);
+      } else {
+        this._cloudShadowDecode.x = d.x ?? 1.0;
+        this._cloudShadowDecode.y = d.y ?? 1.0;
+        this._cloudShadowDecode.z = d.z ?? 1.0;
+        this._cloudShadowDecode.w = d.w ?? 1.0;
+      }
     }
     this._cloudShadowNear = options.near ?? this._cloudShadowNear ?? 0.1;
     this._cloudShadowFar = options.far ?? 200000.0;
@@ -440,10 +447,14 @@ export class AtmospherePostProcess {
     this._cloudShadowMatrices = options.matrices ?? null;
     if (options.texelSize) {
       const tx = options.texelSize;
-      this._cloudShadowTexelSize = new Cesium.Cartesian2(
-        tx.x ?? tx[0] ?? 1 / 512,
-        tx.y ?? tx[1] ?? 1 / 512,
-      );
+      const sx = tx.x ?? tx[0] ?? 1 / 512;
+      const sy = tx.y ?? tx[1] ?? 1 / 512;
+      if (!this._cloudShadowTexelSize) {
+        this._cloudShadowTexelSize = new Cesium.Cartesian2(sx, sy);
+      } else {
+        this._cloudShadowTexelSize.x = sx;
+        this._cloudShadowTexelSize.y = sy;
+      }
     }
     if (options.geometricErrorCorrectionAmount !== undefined) {
       this._geometricErrorCorrectionAmount = options.geometricErrorCorrectionAmount;
@@ -503,6 +514,9 @@ export class AtmospherePostProcess {
     staticUniforms['ATMOSPHERE.bottom_radius'] = () => self.atmosphereParams.bottomRadius * METER_TO_KM;
     staticUniforms['ATMOSPHERE.top_radius'] = () => self.atmosphereParams.topRadius * METER_TO_KM;
 
+    const scratchSunFallback = new Cesium.Cartesian3(1, 0, 0);
+    const scratchCamPos = new Cesium.Cartesian3();
+
     function getUniforms() {
       return {
         ...staticUniforms,
@@ -515,11 +529,14 @@ export class AtmospherePostProcess {
         single_mie_scattering_texture: () => self.textures.scatteringTexture,
         higher_order_scattering_texture: () : any => null,
         sunDirection: () =>
-          self.viewer.scene.context?.uniformState?.sunDirectionWC ?? new Cesium.Cartesian3(1, 0, 0),
+          self.viewer.scene.context?.uniformState?.sunDirectionWC ?? scratchSunFallback,
         // 与 three-geospatial 一致：cameraPosition 为 ECEF 米（vert 中 vCameraPosition = worldToECEF*cameraPosition，再参与 * METER_TO_LENGTH_UNIT）
         cameraPosition: () => {
           const wc = self.viewer.camera.positionWC;
-          return new Cesium.Cartesian3(wc.x, wc.y, wc.z);
+          scratchCamPos.x = wc.x;
+          scratchCamPos.y = wc.y;
+          scratchCamPos.z = wc.z;
+          return scratchCamPos;
         },
       };
     }
@@ -556,26 +573,30 @@ export class AtmospherePostProcess {
   }
 
   destroy() {
-    if (this.stage && this.viewer.scene.postProcessStages) {
-      this.viewer.scene.postProcessStages.remove(this.stage);
-      this.stage = null;
-    }
-    if (this._gui) {
-      this._gui.destroy();
-      this._gui = null;
-    }
-    if (this._cloudShadowCesiumTexture) {
-      this._cloudShadowCesiumTexture.destroy();
-      this._cloudShadowCesiumTexture = null;
-    }
-    if (this.textures) {
-      for (const texture of Object.values(this.textures)) {
-        try { (texture as any)?.destroy?.(); } catch { /* ignore */ }
+    try {
+      const alive = Boolean(this.viewer && !this.viewer.isDestroyed?.());
+      if (alive && this.stage && this.viewer?.scene?.postProcessStages) {
+        try { this.viewer.scene.postProcessStages.remove(this.stage); } catch { /* ignore */ }
       }
-      this.textures = null;
+      this.stage = null;
+      if (this._gui) {
+        try { this._gui.destroy(); } catch { /* ignore */ }
+        this._gui = null;
+      }
+    } finally {
+      if (this._cloudShadowCesiumTexture) {
+        try { this._cloudShadowCesiumTexture.destroy(); } catch { /* ignore */ }
+        this._cloudShadowCesiumTexture = null;
+      }
+      if (this.textures) {
+        for (const texture of Object.values(this.textures)) {
+          try { (texture as any)?.destroy?.(); } catch { /* ignore */ }
+        }
+        this.textures = null;
+      }
+      this._cloudShadowDummyArray = null;
+      this._ready = null;
     }
-    this._cloudShadowDummyArray = null;
-    this._ready = null;
   }
 }
 

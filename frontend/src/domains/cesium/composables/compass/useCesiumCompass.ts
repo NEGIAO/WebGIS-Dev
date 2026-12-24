@@ -5,6 +5,7 @@
  *           ImageMaterialProperty 贴地渲染，HUD 由 CesiumContainer 复用公共 SVG 组件。
  */
 import { watch, type Ref } from 'vue';
+import { isViewerAlive } from '../../utils/viewerGuard';
 import { drawCompassTexture } from '@common/compass/services/drawCompassTexture';
 import { resolveCompassPalaceByPolar } from '@common/compass/services/compassHitTest';
 import { clamp } from '@common/compass/services/compassDrawUtils';
@@ -51,12 +52,16 @@ export function useCesiumCompass({
         },
     );
 
+    let lastVisualSig = '';
+    let clickHandlerViewer: any = null;
+
     function removeEntity(): void {
         const viewer = getViewer();
-        if (viewer && entity) {
-            viewer.entities.remove(entity);
+        if (isViewerAlive(viewer) && entity) {
+            try { viewer.entities.remove(entity); } catch { /* ignore */ }
         }
         entity = null;
+        lastVisualSig = '';
         syncSourceRecord(null);
     }
 
@@ -103,14 +108,25 @@ export function useCesiumCompass({
         return new Cesium.PolygonHierarchy(positions);
     }
 
-    /** 重建或刷新贴地罗盘实体 */
+    /** 重建或刷新贴地罗盘实体（仅在视觉参数变化时重绘 1024×1024 canvas） */
     function syncEntity(): void {
         const Cesium = getCesium();
         const viewer = getViewer();
-        if (!Cesium || !viewer) return;
+        if (!Cesium || !isViewerAlive(viewer)) return;
 
         if (!compassStore.enabled || compassStore.mode !== 'vector' || !compassStore.hasValidPosition) {
             removeEntity();
+            return;
+        }
+
+        const alpha = clamp(Number(compassStore.opacity), 0.1, 1);
+        const visualSig = `${compassStore.bgColor}|${compassStore.rotation}|${compassStore.renderCacheToken}|${compassStore.selectedPalace?.layerIndex ?? ''}|${compassStore.selectedPalace?.segmentIndex ?? ''}`;
+        const hierarchy = buildHierarchy(Cesium);
+
+        if (entity && visualSig === lastVisualSig && entity.polygon?.material?.color) {
+            entity.polygon.hierarchy = hierarchy;
+            entity.polygon.material.color = new Cesium.Color(1, 1, 1, alpha);
+            syncSourceRecord(entity);
             return;
         }
 
@@ -123,9 +139,9 @@ export function useCesiumCompass({
         const material = new Cesium.ImageMaterialProperty({
             image: canvas,
             transparent: true,
-            color: new Cesium.Color(1, 1, 1, clamp(Number(compassStore.opacity), 0.1, 1)),
+            color: new Cesium.Color(1, 1, 1, alpha),
         });
-        const hierarchy = buildHierarchy(Cesium);
+        lastVisualSig = visualSig;
 
         if (!entity) {
             entity = viewer.entities.add({
@@ -216,8 +232,15 @@ export function useCesiumCompass({
     function bindClickHandler(): void {
         const Cesium = getCesium();
         const viewer = getViewer();
-        if (!Cesium || !viewer || clickHandler) return;
+        if (!Cesium || !isViewerAlive(viewer)) return;
+        if (clickHandler && clickHandlerViewer === viewer) return;
+        if (clickHandler) {
+            try { clickHandler.destroy(); } catch { /* ignore */ }
+            clickHandler = null;
+            clickHandlerViewer = null;
+        }
         clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+        clickHandlerViewer = viewer;
         clickHandler.setInputAction(handleLeftClick, Cesium.ScreenSpaceEventType.LEFT_CLICK);
     }
 
@@ -237,7 +260,16 @@ export function useCesiumCompass({
             compassStore.selectedPalace?.segmentIndex,
         ],
         () => {
-            if (!cesiumReady.value) return;
+            if (!cesiumReady.value) {
+                if (clickHandler) {
+                    try { clickHandler.destroy(); } catch { /* ignore */ }
+                    clickHandler = null;
+                    clickHandlerViewer = null;
+                }
+                entity = null;
+                lastVisualSig = '';
+                return;
+            }
             bindClickHandler();
             syncEntity();
         },
@@ -246,8 +278,9 @@ export function useCesiumCompass({
 
     function dispose(): void {
         if (clickHandler) {
-            clickHandler.destroy();
+            try { clickHandler.destroy(); } catch { /* ignore */ }
             clickHandler = null;
+            clickHandlerViewer = null;
         }
         removeEntity();
     }

@@ -336,20 +336,20 @@ export function createCesiumDrawMeasureFeature({
                 );
             }
         } else if (type === 'Rectangle') {
-            active.sketch.push(
-                viewer.entities.add({
-                    show: new C.CallbackProperty(() => !!active?.previewRect, false),
-                    rectangle: {
-                        coordinates: new C.CallbackProperty(() => {
-                            const r = active?.previewRect;
-                            if (!r) return undefined;
-                            return C.Rectangle.fromDegrees(r.west, r.south, r.east, r.north);
-                        }, false),
-                        material: sketchFillMat,
-                        classificationType: C.ClassificationType.TERRAIN,
-                    },
-                }),
-            );
+            const rectFillEntity = viewer.entities.add({
+                show: Boolean(active?.previewRect),
+                rectangle: {
+                    coordinates: new C.CallbackProperty(() => {
+                        const r = active?.previewRect;
+                        if (!r || r.west === r.east || r.south === r.north) return undefined;
+                        return C.Rectangle.fromDegrees(r.west, r.south, r.east, r.north);
+                    }, false),
+                    material: sketchFillMat,
+                    classificationType: C.ClassificationType.TERRAIN,
+                },
+            });
+            active.rectFillEntity = rectFillEntity;
+            active.sketch.push(rectFillEntity);
             active.sketch.push(
                 viewer.entities.add({
                     polyline: {
@@ -371,19 +371,30 @@ export function createCesiumDrawMeasureFeature({
                 }),
             );
         } else if (type === 'Circle') {
+            let cachedAnchor: any = null;
+            let cachedRadius = -1;
+            let cachedRing: any[] = [];
+            let cachedClosedRing: any[] = [];
             const ringOf = () => {
                 if (!active?.anchor || !active.previewRadius) return [];
+                if (active.anchor === cachedAnchor && active.previewRadius === cachedRadius) {
+                    return cachedRing;
+                }
+                cachedAnchor = active.anchor;
+                cachedRadius = active.previewRadius;
                 const center = toLonLat(active.anchor);
-                return circleRingLonLats(center as any, active.previewRadius).map(([lon, lat]) =>
+                cachedRing = circleRingLonLats(center as any, active.previewRadius).map(([lon, lat]) =>
                     C.Cartesian3.fromDegrees(lon, lat),
                 );
+                cachedClosedRing = cachedRing.length ? [...cachedRing, cachedRing[0]] : [];
+                return cachedRing;
             };
             active.sketch.push(
                 viewer.entities.add({
                     polyline: {
                         positions: new C.CallbackProperty(() => {
                             const ring = ringOf();
-                            return ring.length ? [...ring, ring[0]] : [];
+                            return ring.length ? cachedClosedRing : [];
                         }, false),
                         width: styleParams.outlineWidth + 1,
                         material: sketchLineMat,
@@ -471,7 +482,10 @@ export function createCesiumDrawMeasureFeature({
                 emitState();
             } else {
                 if (active.type === 'Rectangle') {
-                    active.previewRect = rectangleFromPoints(active.anchor, picked);
+                    const rect = rectangleFromPoints(active.anchor, picked);
+                    if (rect.west === rect.east || rect.south === rect.north) return;
+                    active.previewRect = rect;
+                    if (active.rectFillEntity) active.rectFillEntity.show = true;
                 } else {
                     active.previewRadius = groundDistanceOf(active.anchor, picked);
                 }
@@ -497,7 +511,10 @@ export function createCesiumDrawMeasureFeature({
 
         if (active.model === 'anchor' && active.anchor) {
             if (active.type === 'Rectangle') {
-                active.previewRect = rectangleFromPoints(active.anchor, picked);
+                const rect = rectangleFromPoints(active.anchor, picked);
+                const validRect = rect.west !== rect.east && rect.south !== rect.north;
+                active.previewRect = validRect ? rect : null;
+                if (active.rectFillEntity) active.rectFillEntity.show = validRect;
             } else {
                 active.previewRadius = groundDistanceOf(active.anchor, picked);
             }

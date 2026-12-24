@@ -18,6 +18,7 @@ import { createCesiumPresentationBridge } from '../../services/portrayal/cesiumP
 import { cesiumBusinessEntities } from '../../services/portrayal/cesiumEntityCompiler';
 import { registerPresentationProjectCodec, findPresentationTarget, getPresentation, setFeatureState, type TargetRef, type StyleDocument } from '@common/portrayal';
 import { createCesiumProjectCodec } from '../../services/portrayal/cesiumProjectCodec';
+import { isViewerAlive } from '../../utils/viewerGuard';
 import { registerCesiumTemplateShowcase } from '../../services/portrayal/cesiumTemplateShowcase';
 import {
     fitGroundPlacement,
@@ -386,6 +387,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                                 : String(item.nodataValue).trim();
                         base.nodataValue = nodataText || null;
                         base.rasterBandCount = Number(item.samplesPerPixel) || 0;
+                        base.rasterColorRamp = item.rasterColorRamp ?? null;
                         base.canTransferTo2D = item.file instanceof Blob;
                     }
                     return base;
@@ -496,13 +498,15 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         async fitToTerrain(id: string) {
             const record = findImportRecord(id);
             const Cesium = getCesium();
-            if (!record || !Cesium) return { ok: false, reason: 'no-handle' };
+            const viewer = getViewer();
+            if (!record || !Cesium || !isViewerAlive(viewer)) return { ok: false, reason: 'no-handle' };
             const result = await fitGroundPlacement({
                 record,
-                viewer: getViewer(),
+                viewer,
                 Cesium,
                 dataImport,
             });
+            if (!isViewerAlive(viewer)) return result;
             if (result.ok) {
                 message.success(describeFitSuccess(result, record));
             } else if (result.reason === 'terrain-off') {
@@ -527,7 +531,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             const record = findImportRecord(id);
             const Cesium = getCesium();
             const viewer = getViewer();
-            if (!record || !Cesium || !viewer) return { ok: false, reason: 'no-handle' };
+            if (!record || !Cesium || !isViewerAlive(viewer)) return { ok: false, reason: 'no-handle' };
 
             const rect = viewer.camera?.computeViewRectangle?.(viewer.scene.globe.ellipsoid);
             if (!rect) {
@@ -547,6 +551,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 dataImport,
                 region,
             });
+            if (!isViewerAlive(viewer)) return result;
             if (result.ok) {
                 message.success(describeFitSuccess(result, record));
             } else if (result.reason === 'terrain-off') {
@@ -568,13 +573,15 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         async resetTerrainFit(id: string) {
             const record = findImportRecord(id);
             const Cesium = getCesium();
-            if (!record || !Cesium) return { ok: false, reason: 'no-handle' };
+            const viewer = getViewer();
+            if (!record || !Cesium || !isViewerAlive(viewer)) return { ok: false, reason: 'no-handle' };
             const result = await resetGroundPlacement({
                 record,
-                viewer: getViewer(),
+                viewer,
                 Cesium,
                 dataImport,
             });
+            if (!isViewerAlive(viewer)) return result;
             if (result.ok) message.success(t('cesium.terrainResetDone', { name: record.name }));
             else message.warning(t('cesium.terrainResetFailed'));
             return result;
@@ -591,6 +598,9 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         setNoData(id: string, nodataValue: string | null) {
             // 重算渲染由 dataImport 侧持有原始文件句柄；返回 promise 让调用方判读失败，不静默吞掉
             return dataImport.setRasterNoData?.(id, nodataValue);
+        },
+        setColorRamp(id: string, colorRamp: string) {
+            return dataImport.setRasterColorRamp?.(id, colorRamp);
         },
         setStyle(id: string, patch: any) {
             const applied = presentation.update(id, patch);

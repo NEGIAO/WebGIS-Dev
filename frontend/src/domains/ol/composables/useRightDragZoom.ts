@@ -56,17 +56,8 @@ export function createRightDragZoomController(map: any, options: any = {}) {
         const targetZoom = state.startZoom - deltaY * sensitivity;
         const clampedZoom = Math.max(minZoom, Math.min(maxZoom, targetZoom));
 
-        // 保持地图中心不变进行缩放（而不是以鼠标位置为中心）
-        const currentCenter = view?.getCenter?.();
-        if (currentCenter) {
-            view?.animate?.({
-                zoom: clampedZoom,
-                center: currentCenter,
-                duration: 0, // 无动画，立即生效
-            });
-        } else {
-            view?.setZoom?.(clampedZoom);
-        }
+        // 保持地图中心不变，直接设置缩放避免每像素动画开销
+        view?.setZoom?.(clampedZoom);
         event.preventDefault();
     };
 
@@ -84,15 +75,15 @@ export function createRightDragZoomController(map: any, options: any = {}) {
 
     viewport.addEventListener('pointerdown', onPointerDown);
     viewport.addEventListener('pointermove', onPointerMove);
-    viewport.addEventListener('pointerup', onPointerUp);
-    viewport.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
 
     return {
         dispose() {
             viewport.removeEventListener('pointerdown', onPointerDown);
             viewport.removeEventListener('pointermove', onPointerMove);
-            viewport.removeEventListener('pointerup', onPointerUp);
-            viewport.removeEventListener('pointercancel', onPointerCancel);
+            window.removeEventListener('pointerup', onPointerUp);
+            window.removeEventListener('pointercancel', onPointerCancel);
         },
         shouldSuppressContextMenu() {
             return Date.now() < state.suppressContextMenuUntil;

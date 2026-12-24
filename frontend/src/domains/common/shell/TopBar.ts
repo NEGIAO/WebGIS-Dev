@@ -403,9 +403,8 @@ export class Instance {
 				this.fallbackCopyViaExecCommand(shareUrl);
 			}
 			this.message.success(this.t('topbar.shareCopied'));
-		} catch (error: any) {
-			this.message.error(this.t('topbar.shareCopyFailed'), error);
-			this.message.error(this.t('topbar.shareManualCopy'));
+		} catch {
+			this.message.error(`${this.t('topbar.shareCopyFailed')} ${this.t('topbar.shareManualCopy')}`);
 		}
 	};
 

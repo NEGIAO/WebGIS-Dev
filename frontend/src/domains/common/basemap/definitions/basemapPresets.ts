@@ -857,6 +857,19 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
         label: '天地图MVT(暗夜黑金)',
         stack: ['vector_tianditu_mvt_dark'],
     },
+
+    // 2026-12-24 新增：高德旧版电子地图（style=7，原版 GCJ-02 + 代理纠偏 WGS-84）
+    // 只允许追加到末尾——插入中间会使后续预设的 URL l 编号整体漂移，历史分享链接失效。
+    {
+        id: 'vector_amap_old_style7_gcj_preset',
+        label: '高德旧版电子(GCJ)',
+        stack: ['vector_amap_old_style7_gcj'],
+    },
+    {
+        id: 'vector_amap_old_style7_wgs_preset',
+        label: '高德旧版电子(WGS代理)',
+        stack: ['vector_amap_old_style7_wgs'],
+    },
 ];
 
 /** Preset labels use the public 1-based URL layer number. */

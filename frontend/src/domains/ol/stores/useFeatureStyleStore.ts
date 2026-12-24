@@ -21,7 +21,7 @@
  * @author Claude (2026-06-21)
  */
 
-import { computed, ref, shallowRef } from 'vue';
+import { computed, markRaw, ref, shallowRef, triggerRef } from 'vue';
 import { defineStore } from 'pinia';
 import { registerLayerRemovalHandler } from '@common/layer-tree/stores/layerRemovalHandler';
 import {
@@ -64,7 +64,7 @@ function createFeatureRef(feature: any) {
     if (WeakRefSupported) {
         return { ref: new WeakRef(feature), fallback: null };
     }
-    return { ref: null, fallback: feature };
+    return { ref: null, fallback: feature ? markRaw(feature) : null };
 }
 
 /**
@@ -85,9 +85,9 @@ export const useFeatureStyleStore = defineStore('featureStyleStore', () => {
     // ============ 核心状态 ============
     /**
      * 当前高亮要素（key: FeatureKey, value: FeatureRef）
-     * 使用 Map 而非 WeakMap 是因为 key 是字符串
+     * 使用 shallowRef(Map) + triggerRef：避免 Vue 深度代理 FeatureRef / OL Feature。
      */
-    const highlightedFeatures = ref(new Map());
+    const highlightedFeatures = shallowRef(new Map());
 
     /**
      * 各要素的原始样式备份（key: FeatureKey, value: Style | null）
@@ -319,6 +319,7 @@ export const useFeatureStyleStore = defineStore('featureStyleStore', () => {
         if (feature) {
             const featureRef = createFeatureRef(feature);
             highlightedFeatures.value.set(featureKey, featureRef);
+            triggerRef(highlightedFeatures);
             const layerId = getLayerIdFromFeatureKey(featureKey);
 
             // 备份原始样式（如果还没有）
@@ -363,6 +364,7 @@ export const useFeatureStyleStore = defineStore('featureStyleStore', () => {
         const layerId = getLayerIdFromFeatureKey(featureKey);
 
         highlightedFeatures.value.delete(featureKey);
+        triggerRef(highlightedFeatures);
 
         // 还原样式
         const originalStyle = originalStylesByFeature.value.get(featureKey);
@@ -430,6 +432,14 @@ export const useFeatureStyleStore = defineStore('featureStyleStore', () => {
         });
 
         keysToRemove.forEach((key) => _clearSingle(key, restoreStyle));
+        // 清理该图层全部原始样式备份（含未处于高亮态的要素），避免删除图层后泄漏
+        const prefix = `${targetLayerId}::`;
+        const styleMap = originalStylesByFeature.value;
+        Array.from(styleMap.keys()).forEach((key) => {
+            if (String(key).startsWith(prefix)) {
+                styleMap.delete(key);
+            }
+        });
         layerHighlightCount.value.delete(targetLayerId);
         return keysToRemove.length;
     }
@@ -492,6 +502,9 @@ export const useFeatureStyleStore = defineStore('featureStyleStore', () => {
             originalStylesByFeature.value.delete(key);
             removed += 1;
         });
+        if (removed > 0) {
+            triggerRef(highlightedFeatures);
+        }
 
         // 重新计算计数
         layerHighlightCount.value.clear();

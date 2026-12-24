@@ -52,7 +52,7 @@ describe('large OL import work budgets', () => {
     it('does not hide real values outside an estimated contrast range', () => {
         const expression = buildSingleBandColorExpression({ stretchRange: { min: 10, max: 20, estimated: true }, nodataValue: -9999 });
         expect(expression[0]).toBe('case');
-        expect(expression[1]).toEqual(['any', ['==', ['band', 1], -9999]]);
+        expect(expression[1]).toEqual(['==', ['band', 1], -9999]);
         const withoutNodata = buildSingleBandColorExpression({ stretchRange: { min: 10, max: 20, estimated: true } });
         expect(withoutNodata[0]).toBe('interpolate');
     });

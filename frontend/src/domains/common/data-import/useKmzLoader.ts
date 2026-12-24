@@ -217,18 +217,25 @@ async function rewriteKmlResourceHrefs({
     const parseError = xml.querySelector('parsererror');
     if (parseError) return kmlText;
 
+    const hrefBlobCache = new Map<string, string>();
     const hrefNodes = Array.from(xml.getElementsByTagName('href'));
     for (const node of hrefNodes) {
         const rawHref = String(node.textContent || '').trim();
         if (!rawHref) continue;
 
         const resolved = resolveRelativePath(kmlEntryName, rawHref);
+        const cachedUrl = hrefBlobCache.get(resolved);
+        if (cachedUrl) {
+            node.textContent = cachedUrl;
+            continue;
+        }
         const zipEntry = lookupZipEntry(entryMap, resolved);
         if (!zipEntry) continue;
 
         const bytes = await zipEntry.async('arraybuffer');
         const blob = new Blob([bytes], { type: detectMimeType(resolved) });
         const blobUrl = URL.createObjectURL(blob);
+        hrefBlobCache.set(resolved, blobUrl);
         blobUrlCollector.push(blobUrl);
         onBlobUrl?.(blobUrl);
         node.textContent = blobUrl;

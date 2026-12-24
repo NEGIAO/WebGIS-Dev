@@ -9,6 +9,9 @@ import type Map from 'ol/Map';
 
 import { looksLikeWmsSourceUrl } from '@common/basemap/wmsService';
 import { createLayerExporter } from '@common/layer-tree/actions/layerExportService';
+import { writeFeaturesObjectWithCircles } from '@ol/layer/feature/useLayerGeometryMeasure';
+import { updateManagedVectorQuerySourceName } from '@ol/layer/composables/useManagedLayerRegistry';
+import { clampExtent4326 } from '@ol/composables/useMapStateHelpers';
 
 export interface UseMapContainerActionsDeps {
     mapInstanceRef: Ref<Map | null>;
@@ -167,7 +170,7 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         if (!target || !features.length) return null;
         try {
             const format = new GeoJSON();
-            const obj = format.writeFeaturesObject(features, {
+            const obj = writeFeaturesObjectWithCircles(format, features, {
                 dataProjection: 'EPSG:4326',
                 featureProjection: 'EPSG:3857',
             });
@@ -232,6 +235,7 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         target.name = name;
         target.layer?.set?.('name', name);
         target.labelLayer?.set?.('name', `${name} · 标注`);
+        updateManagedVectorQuerySourceName(id, name);
         // 样式函数在渲染时读取记录名；重命名同时使静态相机下的标签刷新。
         target.layer?.changed?.();
         target.labelLayer?.changed?.();
@@ -254,17 +258,16 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         maxLat: number;
     } | null {
         if (!mapInstanceRef.value) return null;
+        const size = mapInstanceRef.value.getSize();
+        if (!Array.isArray(size) || size.length < 2 || size[0] <= 0 || size[1] <= 0) return null;
         const view = mapInstanceRef.value.getView();
-        const extent = view.calculateExtent(mapInstanceRef.value.getSize());
-        if (!extent || extent.length < 4) return null;
-        const [minLon, minLat] = toLonLat([extent[0], extent[1]]);
-        const [maxLon, maxLat] = toLonLat([extent[2], extent[3]]);
-        return {
-            minLon: Math.min(minLon, maxLon),
-            minLat: Math.min(minLat, maxLat),
-            maxLon: Math.max(minLon, maxLon),
-            maxLat: Math.max(minLat, maxLat),
-        };
+        const extent = view.calculateExtent(size);
+        if (!extent || extent.length < 4 || !extent.every(Number.isFinite)) return null;
+        const [rawMinLon, rawMinLat] = toLonLat([extent[0], extent[1]]);
+        const [rawMaxLon, rawMaxLat] = toLonLat([extent[2], extent[3]]);
+        if (![rawMinLon, rawMinLat, rawMaxLon, rawMaxLat].every(Number.isFinite)) return null;
+        const [minLon, minLat, maxLon, maxLat] = clampExtent4326(rawMinLon, rawMinLat, rawMaxLon, rawMaxLat);
+        return { minLon, minLat, maxLon, maxLat };
     }
 
     return {

@@ -4,6 +4,7 @@ import { ImportPipelineError } from '@common/data-import/pipeline/errors';
 import { withCesiumTilesetResourceBudget } from '../../../resourceBudget';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { loadGltfFromUrl } from '../gltfLoader';
+import { isViewerAlive } from '../../../../utils/viewerGuard';
 
 export interface TilesetSampleLoaderBaseOptions {
     getCesium: () => any;
@@ -63,6 +64,10 @@ export async function loadSampleTileset({
     const tileset = await loadSampleTilesetOrThrow(Cesium, url, '镇远古城', {
         maximumScreenSpaceError: 10,
     });
+    if (!isViewerAlive(viewer)) {
+        if (!tileset.isDestroyed?.()) tileset.destroy?.();
+        return null;
+    }
 
     viewer.scene.primitives.add(tileset);
     applyTilesetMaterial(tileset, 'baimo', Cesium);
@@ -70,6 +75,7 @@ export async function loadSampleTileset({
     const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
         tileset, viewer, Cesium, rootJsonUrl: url, message,
     });
+    if (!isViewerAlive(viewer)) return null;
 
     const id = `tileset_${++nextId.current}`;
     const record = {
@@ -127,12 +133,17 @@ export async function loadSampleIonTileset({
         maximumScreenSpaceError: 4,
         enableCollision: true,
     }));
+    if (!isViewerAlive(viewer)) {
+        if (!tileset.isDestroyed?.()) tileset.destroy?.();
+        return null;
+    }
 
     viewer.scene.primitives.add(tileset);
 
     const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
         tileset, viewer, Cesium, message,
     });
+    if (!isViewerAlive(viewer)) return null;
 
     const id = `tileset_${++nextId.current}`;
     const record = {
@@ -181,12 +192,17 @@ export async function loadSampleI3sTileset({
         maximumScreenSpaceError: 4,
         enableCollision: true,
     }));
+    if (!isViewerAlive(viewer)) {
+        if (!tileset.isDestroyed?.()) tileset.destroy?.();
+        return null;
+    }
 
     viewer.scene.primitives.add(tileset);
 
     const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
         tileset, viewer, Cesium, message,
     });
+    if (!isViewerAlive(viewer)) return null;
 
     const id = `tileset_${++nextId.current}`;
     const record = {
@@ -237,11 +253,16 @@ export async function loadSampleDiscreteLODTileset({
     const url = 'https://raw.githubusercontent.com/CesiumGS/3d-tiles-samples/master/1.0/TilesetWithDiscreteLOD/tileset.json';
 
     const tileset = await Cesium.Cesium3DTileset.fromUrl(url, withCesiumTilesetResourceBudget({}));
+    if (!isViewerAlive(viewer)) {
+        if (!tileset.isDestroyed?.()) tileset.destroy?.();
+        return null;
+    }
     viewer.scene.primitives.add(tileset);
 
     const { terrainElevation, tilesetGeo, currentBaseHeight, baseSamples, fitResidual } = await fitTilesetToTerrain({
         tileset, viewer, Cesium, message,
     });
+    if (!isViewerAlive(viewer)) return null;
 
     const id = `tileset_${++nextId.current}`;
     const record = {

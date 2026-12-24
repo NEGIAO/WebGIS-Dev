@@ -184,19 +184,25 @@ async def _watch_space_build(space_id: str) -> None:
             headers={"User-Agent": "WebGIS-Webhook-Alerter/1.0"},
             follow_redirects=True,
         ) as client:
-            for delay in _CHECK_DELAYS:
+            elapsed = 0
+            seen_non_running = False
+            for idx, delay in enumerate(_CHECK_DELAYS):
                 await asyncio.sleep(delay)
+                elapsed += delay
                 try:
                     stage = await _fetch_space_stage(client, space_id)
                 except Exception as exc:
-                    logger.warning("查询 Space %s 状态失败（%ss 后）: %s", space_id, delay, exc)
+                    logger.warning("查询 Space %s 状态失败（+%ss 后）: %s", space_id, elapsed, exc)
                     continue
 
-                logger.info("Space %s 状态采样（+%ss）: %s", space_id, delay, stage or "(空)")
+                logger.info("Space %s 状态采样（+%ss）: %s", space_id, elapsed, stage or "(空)")
                 if stage in FAILURE_STAGES:
                     await _maybe_send_failure_email(space_id, stage)
                     return
-                if stage == "RUNNING":
+                if stage and stage != "RUNNING":
+                    seen_non_running = True
+                # 首次采样可能仍是旧容器的 RUNNING，至少等到第二次采样或确认曾离开 RUNNING 再退出
+                if stage == "RUNNING" and (seen_non_running or idx >= 1):
                     _notified.pop(space_id, None)
                     return
             logger.info("Space %s 观察窗口结束，未捕获失败阶段", space_id)

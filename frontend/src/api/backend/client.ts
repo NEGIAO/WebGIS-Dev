@@ -8,7 +8,6 @@
 import axios from 'axios';
 import {
     markSessionExpired,
-    getAuthToken,
     getBackendBearerToken,
     getOrCreateGuestDeviceId,
     getPresenceClientId,
@@ -91,6 +90,18 @@ const backendAPI: any = axios.create({
         'Content-Type': 'application/json',
     },
 });
+
+export function isAbortOrCancelError(error: any): boolean {
+    return Boolean(
+        axios.isCancel?.(error) ||
+            error?.code === 'ERR_CANCELED' ||
+            error?.name === 'AbortError' ||
+            error?.name === 'CanceledError' ||
+            error?.originalError?.code === 'ERR_CANCELED' ||
+            error?.originalError?.name === 'AbortError' ||
+            error?.originalError?.name === 'CanceledError',
+    );
+}
 
 /**
  * 请求拦截器
@@ -180,7 +191,7 @@ backendAPI.interceptors.response.use(
         // 用户主动取消（AbortController）不是故障：原样抛出，既不弹「网络异常」toast，
         // 也保留 CanceledError.code（调用方靠 code === 'ERR_CANCELED' 区分「已取消」与「真失败」）。
         // 若落到下方分支，取消会被归入「请求已发出但没有响应」并被改写成通用 Error，code 丢失。
-        if (axios.isCancel?.(error) || error?.code === 'ERR_CANCELED') {
+        if (isAbortOrCancelError(error)) {
             return Promise.reject(error);
         }
 
@@ -262,7 +273,7 @@ backendAPI.interceptors.response.use(
                 // 迟到的旧请求若携带已被替换的 token，清会话会误伤刚重建的登录态。
                 const issuedAuth = String((config as any)?._issuedAuthToken || '');
                 const issuedGuest = String((config as any)?._issuedGuestToken || '');
-                const currentAuth = getAuthToken() || '';
+                const currentAuth = getBackendBearerToken() || '';
                 const currentGuest = !currentAuth ? (getGuestToken() || '') : '';
                 const credentialStillCurrent = issuedAuth
                     ? issuedAuth === currentAuth
@@ -279,8 +290,10 @@ backendAPI.interceptors.response.use(
                     (apiError as any).originalError = error;
                     return Promise.reject(apiError);
                 } else if (isGuestInsufficient) {
-                    // 游客权限不足：以 warning 提示，不作为 error 抛出
-                    showError(message, { duration: 4000 });
+                    // 游客权限不足：尊重 silent 开关，默认以 warning/error 提示
+                    if (!error.config?.silent) {
+                        showError(message, { duration: 4000 });
+                    }
                     const apiError = new Error(message);
                     (apiError as any).status = status;
                     (apiError as any).statusText = getHttpStatusMessage(status, language);

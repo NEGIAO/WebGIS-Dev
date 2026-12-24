@@ -17,6 +17,8 @@ class ConfigMeta(TypedDict, total=False):
     default: Any
     secret: bool
     description: str
+    status_label: str
+    status_exclude: bool
 
 
 # key -> 元数据。default 仅用于 L1 非密项；L3 默认必须为空串。

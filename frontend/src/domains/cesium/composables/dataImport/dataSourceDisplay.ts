@@ -238,6 +238,7 @@ function scheduleVectorOpacity(Cesium: any, dataSource: any, alpha: number, onAp
         pending.scheduled = false;
         pending.timer = null;
         pending.lastRun = performance.now();
+        if (dataSource?.isDestroyed?.()) return;
         applyVectorDataSourceOpacity(Cesium, dataSource, pending.alpha);
         pending.onApplied?.();
     };

@@ -33,6 +33,7 @@ import {
     throwIfAborted,
     type ModuleLoadingSession,
 } from '@cesium-domain/utils/moduleResourceLoader';
+import { isViewerAlive } from '@cesium-domain/utils/viewerGuard';
 
 /** 按需渲染计数器 tag：漫游期间物理步进/人物动画逐帧推进，需要连续渲染 */
 const RENDER_MODE_TAG = 'player-roam';
@@ -169,6 +170,9 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             let noTerrain = true;
             const camera = viewer.camera;
             const carto = Cesium.Cartographic.fromCartesian(camera.position);
+            if (!carto) {
+                throw new Error('无法解析当前相机地理坐标');
+            }
             if (!initPos) {
                 let spawnHeight = heightOffset;
                 const provider = viewer.terrainProvider;
@@ -184,6 +188,7 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                         sampled = await Cesium.sampleTerrain(provider, sampleLevel, [carto.clone()]);
                     } catch { /* 采样失败 */ }
                     throwIfAborted(session.signal);
+                    if (expectedGen !== startGeneration || !isViewerAlive(viewer)) return;
 
                     if (sampled && sampled[0] && Cesium.defined(sampled[0].height)) {
                         terrainHeight = sampled[0].height;
@@ -260,8 +265,12 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             let wasFlying = player.getIsFlying();
             let lastTime = performance.now();
 
+            const _scratchPlayerPos = new Cesium.Cartesian3();
+            const _scratchPlayerCarto = new Cesium.Cartographic();
+            const _scratchPlayerVel = { e: 0, n: 0, u: 0 };
+
             const rebuildColliderAround = (lon: number, lat: number) => {
-                if (updatingTerrain || !playerInstance) return;
+                if (updatingTerrain || !playerInstance || !isViewerAlive(viewer)) return;
                 updatingTerrain = true;
                 colliderCenter = { lon, lat };
                 colliderHalfMeters = noTerrain ? TERRAIN_HALF_METERS_FLAT : TERRAIN_HALF_METERS_REAL;
@@ -271,7 +280,7 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                     rectangle: buildTerrainColliderRect(lon, lat, colliderHalfMeters),
                     resolution: colliderResolution,
                 }).then(async () => {
-                    if (!noTerrain && playerInstance) {
+                    if (!noTerrain && playerInstance && isViewerAlive(viewer)) {
                         try {
                             const provider = viewer.terrainProvider;
                             const centerCarto = new Cesium.Cartographic(lon, lat, 0);
@@ -279,6 +288,7 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                                 ? Math.max(0, provider._bottomLevel - 1)
                                 : Math.min(provider.maximumLevel ?? 12, 12);
                             const sampled = await Cesium.sampleTerrain(provider, level, [centerCarto]);
+                            if (!isViewerAlive(viewer)) return;
                             if (sampled && sampled[0] && Cesium.defined(sampled[0].height)) {
                                 terrainHeight = sampled[0].height;
                             }
@@ -293,23 +303,26 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             // 监听运行中地形源切换，实时同步碰撞网格
             if (viewer.scene?.terrainProviderChanged?.addEventListener) {
                 terrainChangeListener = viewer.scene.terrainProviderChanged.addEventListener(() => {
+                    if (!isViewerAlive(viewer)) return;
                     noTerrain = !hasRealTerrain(viewer.terrainProvider);
-                    const curPos = playerInstance?.getPosition?.();
+                    const curPos = playerInstance?.getPosition?.(_scratchPlayerPos);
                     if (curPos) {
-                        const c = Cesium.Cartographic.fromCartesian(curPos);
+                        const c = Cesium.Cartographic.fromCartesian(curPos, undefined, _scratchPlayerCarto);
                         if (c) rebuildColliderAround(c.longitude, c.latitude);
                     }
                 });
             }
 
             preUpdateListener = viewer.scene.preUpdate.addEventListener(() => {
+                if (!isViewerAlive(viewer)) return;
                 const now = performance.now();
                 const delta = (now - lastTime) / 1000;
                 lastTime = now;
                 player.update(delta);
 
-                const pos = player.getPosition();
-                const posCarto = Cesium.Cartographic.fromCartesian(pos);
+                const pos = player.getPosition(_scratchPlayerPos);
+                const posCarto = Cesium.Cartographic.fromCartesian(pos, undefined, _scratchPlayerCarto);
+                if (!posCarto) return;
 
                 // 防穿地兜底：仅在角色明显跌入地表下方超过 3 m 时才拉回地面（不阻挡正常踩地碰撞）
                 const liveGlobeH = noTerrain ? 0 : viewer.scene.globe.getHeight(posCarto);
@@ -329,15 +342,21 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                     ));
                 }
 
-                // 更新人物三维坐标（经纬度 + 高度）
-                playerPosition.value = {
-                    lng: Cesium.Math.toDegrees(posCarto.longitude),
-                    lat: Cesium.Math.toDegrees(posCarto.latitude),
-                    height: posCarto.height,
-                };
+                // 更新人物三维坐标（经纬度 + 高度）：复用对象，仅在变化明显时写入
+                const nextLng = Cesium.Math.toDegrees(posCarto.longitude);
+                const nextLat = Cesium.Math.toDegrees(posCarto.latitude);
+                const prevPos = playerPosition.value;
+                if (
+                    !prevPos ||
+                    Math.abs(prevPos.lng - nextLng) > 1e-7 ||
+                    Math.abs(prevPos.lat - nextLat) > 1e-7 ||
+                    Math.abs(prevPos.height - posCarto.height) > 0.01
+                ) {
+                    playerPosition.value = { lng: nextLng, lat: nextLat, height: posCarto.height };
+                }
 
                 // 更新实时速度（m/s）：ENU 速度分量合成
-                const vel = player.getVelocity();
+                const vel = player.getVelocity(_scratchPlayerVel);
                 playerSpeed.value = Math.hypot(vel.e, vel.n, vel.u);
 
                 // 动态碰撞网格更新（行走模式出圈或刚退出飞行模式时刷新）
@@ -424,13 +443,15 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
 
         // 恢复 Cesium 默认交互
         const viewer = getViewer?.();
-        if (viewer) {
+        if (isViewerAlive(viewer)) {
             const sscc = viewer.scene.screenSpaceCameraController;
-            sscc.enableRotate = true;
-            sscc.enableTranslate = true;
-            sscc.enableZoom = true;
-            sscc.enableTilt = true;
-            sscc.enableLook = true;
+            if (sscc) {
+                sscc.enableRotate = true;
+                sscc.enableTranslate = true;
+                sscc.enableZoom = true;
+                sscc.enableTilt = true;
+                sscc.enableLook = true;
+            }
         }
 
         isActive.value = false;
@@ -473,21 +494,32 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
      * @param {number} target.lat - 纬度
      * @param {string} [target.name] - 目标名称
      */
-    function setNavTarget({ lng, lat, name }: { lng: number; lat: number; name?: string }) {
+    function setNavTarget({
+        lng,
+        lat,
+        name,
+        existingEntity,
+    }: {
+        lng: number;
+        lat: number;
+        name?: string;
+        existingEntity?: any;
+    }) {
         const viewer = getViewer?.();
         const Cesium = getCesium?.();
-        if (!viewer || !Cesium) return;
+        if (!isViewerAlive(viewer) || !Cesium) return;
 
         // 清除旧目标
         clearNavTarget();
 
-        const pos = Cesium.Cartesian3.fromDegrees(lng, lat);
-        // 创建 Entity 用于 Selection Indicator 显示
-        const targetEntity = viewer.entities.add({
-            position: pos,
-            point: { pixelSize: 10, color: Cesium.Color.CYAN.withAlpha(0.8) },
-            name: name || '导航目标',
-        });
+        const ownsEntity = !existingEntity;
+        const targetEntity =
+            existingEntity ??
+            viewer.entities.add({
+                position: Cesium.Cartesian3.fromDegrees(lng, lat),
+                point: { pixelSize: 10, color: Cesium.Color.CYAN.withAlpha(0.8) },
+                name: name || '导航目标',
+            });
         viewer.selectedEntity = targetEntity;
 
         // 锁定 Selection Indicator：监听选中变化，防止点击其他地方取消选中
@@ -495,7 +527,7 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             if (navTarget.value?._entity && selectedEntity !== navTarget.value._entity) {
                 // 延迟一帧恢复，避免与 Cesium 内部逻辑冲突
                 Promise.resolve().then(() => {
-                    if (navTarget.value?._entity) {
+                    if (isViewerAlive(viewer) && navTarget.value?._entity) {
                         viewer.selectedEntity = navTarget.value._entity;
                     }
                 });
@@ -509,15 +541,17 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             bearing: 0,
             distance: 0,
             _entity: targetEntity,
+            _ownsEntity: ownsEntity,
         };
 
         // 相机变化时合并更新导航 HUD；静止相机不执行逐帧坐标转换。
         const targetCartesian = Cesium.Cartesian3.fromDegrees(lng, lat);
         const updateNavigation = () => {
-            if (!navTarget.value) return;
+            if (!navTarget.value || !isViewerAlive(viewer)) return;
 
             const cameraPos = viewer.camera.position;
             const cameraCarto = Cesium.Cartographic.fromCartesian(cameraPos);
+            if (!cameraCarto) return;
 
             // 1. 绝对方位角：相机 → 目标（度，0=北，顺时针）
             const absoluteBearing = computeBearing(
@@ -553,7 +587,7 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
 
     /**
      * 清除导航目标
-     * 移除 Cesium Entity 并取消 Selection Indicator
+     * 仅移除本模块自建的标记 Entity（绝不删除用户数据要素）并取消 Selection Indicator
      */
     function clearNavTarget() {
         const viewer = getViewer?.();
@@ -570,11 +604,15 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             _navSelectionListener = null;
         }
 
-        if (viewer && navTarget.value?._entity) {
-            try {
-                viewer.entities.remove(navTarget.value._entity);
-            } catch { /* entity 可能已被移除 */ }
-            viewer.selectedEntity = undefined;
+        if (isViewerAlive(viewer) && navTarget.value?._entity) {
+            if (navTarget.value._ownsEntity) {
+                try {
+                    viewer.entities.remove(navTarget.value._entity);
+                } catch { /* entity 可能已被移除 */ }
+            }
+            if (viewer.selectedEntity === navTarget.value._entity) {
+                viewer.selectedEntity = undefined;
+            }
         }
         navTarget.value = null;
     }
@@ -626,7 +664,11 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
         _navPickHandler = handler;
 
         handler.setInputAction((click: any) => {
-            // 优先检测是否点到了数据实体
+            if (!isViewerAlive(viewer)) {
+                cleanupNavPick();
+                return;
+            }
+            // 优先检测是否点到了数据实体（复用 setNavTarget，不拥有外部实体避免 clearNavTarget 误删）
             const picked = viewer.scene.pick(click.position);
             if (Cesium.defined(picked) && picked.id && picked.id.position) {
                 const julianDate = viewer.clock.currentTime;
@@ -634,16 +676,12 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
                 if (entityPos) {
                     const carto = Cesium.Cartographic.fromCartesian(entityPos);
                     if (carto) {
-                        viewer.selectedEntity = picked.id;
-                        navTarget.value = {
+                        setNavTarget({
                             lng: Cesium.Math.toDegrees(carto.longitude),
                             lat: Cesium.Math.toDegrees(carto.latitude),
                             name: picked.id.name || '数据要素',
-                            bearing: 0,
-                            distance: 0,
-                            _entity: picked.id,
-                        };
-                        message?.info?.(`导航目标已设置：${picked.id.name || '数据要素'}`);
+                            existingEntity: picked.id,
+                        });
                         cleanupNavPick();
                         return;
                     }
@@ -651,15 +689,19 @@ export function usePlayerController({ getViewer, getCesium, message } = {} as Us
             }
 
             // 未命中实体 → 取地形坐标
-            const cartesian = viewer.scene.pickPosition(click.position)
-                || viewer.scene.globe.pick(viewer.camera.getPickRay(click.position), viewer.scene);
+            const ray = viewer.camera.getPickRay(click.position);
+            const cartesian =
+                viewer.scene.pickPosition(click.position) ||
+                (ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined);
             if (cartesian) {
                 const carto = Cesium.Cartographic.fromCartesian(cartesian);
-                setNavTarget({
-                    lng: Cesium.Math.toDegrees(carto.longitude),
-                    lat: Cesium.Math.toDegrees(carto.latitude),
-                    name: '地图选点',
-                });
+                if (carto) {
+                    setNavTarget({
+                        lng: Cesium.Math.toDegrees(carto.longitude),
+                        lat: Cesium.Math.toDegrees(carto.latitude),
+                        name: '地图选点',
+                    });
+                }
             }
             cleanupNavPick();
         }, Cesium.ScreenSpaceEventType.LEFT_CLICK);

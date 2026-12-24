@@ -52,7 +52,6 @@ export default {
         title: '卷帘分析 - 选择对比底图',
         leftLayer: '左侧底图：',
         rightLayer: '右侧底图：',
-        slideMode: '滑动模式：',
         horizontal: '↔ 水平',
         vertical: '↕ 竖直',
         cancel: '取消',

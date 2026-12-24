@@ -6,6 +6,7 @@
  */
 import { nextTick, onUnmounted, ref } from 'vue';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 interface MessageLike {
     warning: (msg: string) => void;
@@ -175,10 +176,13 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
         });
     }
 
-    async function initEchartsRuntime(viewer: any, Cesium: any): Promise<void> {
+    let chartGeneration = 0;
+
+    async function initEchartsRuntime(viewer: any, Cesium: any, generation: number): Promise<boolean> {
         await ensureEchartsReady();
+        if (generation !== chartGeneration || !chartVisible.value || !isViewerAlive(viewer)) return false;
         await nextTick();
-        if (!chartRef.value) return;
+        if (generation !== chartGeneration || !chartVisible.value || !isViewerAlive(viewer) || !chartRef.value) return false;
 
         if (!chartInstance) {
             chartInstance = echartsModule.init(chartRef.value);
@@ -190,12 +194,13 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
         }
         chartInstance.resize();
         collectAndRenderPoint(viewer, Cesium);
+        return true;
     }
 
     function startRealtimeSampling(viewer: any, Cesium: any): void {
         if (samplingTimer !== null) return;
         samplingTimer = timers.every(() => {
-            if (!chartInstance || !chartVisible.value) return;
+            if (!chartInstance || !chartVisible.value || !isViewerAlive(viewer)) return;
             collectAndRenderPoint(viewer, Cesium);
         }, 1200);
     }
@@ -203,6 +208,7 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
     const toggleChartVisibility = async (): Promise<void> => {
         const nextVisible = !chartVisible.value;
         chartVisible.value = nextVisible;
+        const generation = ++chartGeneration;
         if (!nextVisible) {
             stopRealtimeSampling();
             return;
@@ -210,23 +216,26 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
 
         const viewer = options.getViewer();
         const Cesium = options.getCesium() || (window as any).Cesium;
-        if (!viewer || !Cesium) {
+        if (!isViewerAlive(viewer) || !Cesium) {
             chartVisible.value = false;
             options.message.warning('图表暂不可用：3D Viewer 尚未就绪。');
             return;
         }
 
         try {
-            await initEchartsRuntime(viewer, Cesium);
+            const initialized = await initEchartsRuntime(viewer, Cesium, generation);
+            if (!initialized || generation !== chartGeneration || !chartVisible.value) return;
             startRealtimeSampling(viewer, Cesium);
-            collectAndRenderPoint(viewer, Cesium);
         } catch (error) {
-            chartVisible.value = false;
-            options.message.error('图表模块加载失败', error);
+            if (generation === chartGeneration) {
+                chartVisible.value = false;
+                options.message.error('图表模块加载失败', error);
+            }
         }
     };
 
     function disposeChart(): void {
+        chartGeneration += 1;
         stopRealtimeSampling();
         if (resizeHandler) {
             window.removeEventListener('resize', resizeHandler);

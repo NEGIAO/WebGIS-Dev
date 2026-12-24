@@ -23,7 +23,6 @@ export class AnimationSystem {
     // 手动动画时钟（秒）。每帧累加已被 timeScale 缩放的 delta，经 animationTime 回调驱动动画
     private animSeconds = 0;
     private activeRuntime: ModelAnimation | null = null; // 当前激活的 Cesium 运行时动画
-    private staticPoseRuntime?: ModelAnimation; // 当前若为单关键帧静态姿势 clip，持有其 runtime，需每帧手动贴姿势
 
     // === 跳跃超时保护 ===
     private jumpStartTime = 0; // 跳跃动画开始时间
@@ -34,6 +33,7 @@ export class AnimationSystem {
 
     // Cesium activeAnimations 事件接口（TS 类型定义不完整，显式声明）
     private _animRemovedHandler?: (model: Model, animation: ModelAnimation) => void; // animationRemoved 监听器引用
+    private _savedShouldAnimate: boolean | null = null;
 
     constructor(ctrl: playerController) {
         this.ctrl = ctrl;
@@ -43,7 +43,12 @@ export class AnimationSystem {
     setup(model: Model) {
         this.model = model;
         // Cesium 1.146 模型动画在 activeAnimations 集合层面控制暂停时是否由 animationTime 驱动
-        this.ctrl.viewer.clock.shouldAnimate = true;
+        if (this.ctrl.viewer && !this.ctrl.viewer.isDestroyed?.()) {
+            if (this._savedShouldAnimate === null) {
+                this._savedShouldAnimate = Boolean(this.ctrl.viewer.clock.shouldAnimate);
+            }
+            this.ctrl.viewer.clock.shouldAnimate = true;
+        }
         if (model.activeAnimations) {
             (model.activeAnimations as unknown as { animateWhilePaused: boolean }).animateWhilePaused = true;
         }
@@ -132,9 +137,8 @@ export class AnimationSystem {
         this.activeRuntime = runtime;
         next.blendWeight = 1;
 
-        // 单关键帧 clip（localStopTime === 0）Cesium 不走时间驱动，由 update() 每帧重激活维持
-        const stopTime = (runtime as any)?.localStopTime ?? (runtime as any)?._localStopTime;
-        this.staticPoseRuntime = stopTime === 0 ? runtime : undefined;
+        // 单关键帧 clip（localStopTime === 0）通过 animationTime 回调返回 0 且保持 LOOP_REPEAT，
+        // 避免在 update() 中每帧移除并重新添加动画。
 
         this.stateKey = key;
         this.ctrl.onAnimationChange?.(key);
@@ -168,18 +172,7 @@ export class AnimationSystem {
             this.playByName("jumpLoop");
         }
 
-        // 单关键帧静态姿势：每帧重新激活 clip 强制重贴
-        const sp = this.staticPoseRuntime;
-        const entry = this.stateKey ? this.actions.get(this.stateKey) : undefined;
-        if (sp && entry && this.model) {
-            entry.runtime = undefined; // 解绑，避免 remove 的事件误清状态机
-            this.activeRuntime = null;
-            this.model.activeAnimations.remove(sp);
-            const fresh = this.addRuntime(entry);
-            entry.runtime = fresh;
-            this.activeRuntime = fresh;
-            this.staticPoseRuntime = fresh;
-        }
+        // 静态姿势通过 LOOP_REPEAT + animationTime=0 维持，无需每帧 remove/add
     }
 
     // 一次性动画播放完毕的回调，推进状态机
@@ -271,13 +264,16 @@ export class AnimationSystem {
         if (this.model) {
             try { this.model.activeAnimations.removeAll(); } catch { /* model 可能已销毁 */ }
         }
+        if (this._savedShouldAnimate !== null && this.ctrl.viewer && !this.ctrl.viewer.isDestroyed?.()) {
+            this.ctrl.viewer.clock.shouldAnimate = this._savedShouldAnimate;
+        }
+        this._savedShouldAnimate = null;
         this.actions.clear();
         this.sets.clear();
         this._onFinishedCbs.clear();
         this._returnToAfter.clear();
         this.stateKey = null;
         this.activeRuntime = null;
-        this.staticPoseRuntime = undefined;
         this.currentLocomotionSet = null;
         this.model = undefined;
         this.lastInputHash = "";

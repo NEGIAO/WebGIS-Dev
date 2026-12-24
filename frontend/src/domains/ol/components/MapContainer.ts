@@ -188,6 +188,7 @@ export class Instance {
     public handleSearchJump!: (...args: any[]) => any;
     public resetView!: () => void;
     public zoomToUser!: (opts?: any) => Promise<any>;
+    public handleLocateMe!: () => Promise<any>;
     public handleJumpToCoordinates!: (...args: any[]) => any;
 
     // ── defineExpose 对外完整能力 ──
@@ -225,6 +226,7 @@ export class Instance {
     public setUserLayerOpacity!: (...args: any[]) => any;
     /** 栅格背景透明：设置 NoData 值（null = 清除） */
     public setUserLayerNodata!: (...args: any[]) => any;
+    public setUserLayerColorRamp!: (...args: any[]) => any;
     public toggleUserLayerExtent!: (...args: any[]) => any;
     public resolveUserLayerExtent4326!: (...args: any[]) => any;
     public listExtentSources!: (...args: any[]) => any;
@@ -317,7 +319,9 @@ export class Instance {
         const weatherPickSource = new VectorSource();
 
         let busRouteLayerRef: any = null;
+        let userLocationLayerRef: any = null;
         let drawLayerInstance: any = null;
+        const mapStyles = createMapStylesObject();
         const busRouteManagedLayerIdRef = ref<string | null>(null);
         const rightDragZoomControllerRef = shallowRef<any>(null);
 
@@ -448,6 +452,12 @@ export class Instance {
             isDomestic: this.isDomestic,
             fitToLonLatExtent: (...args: any[]) =>
                 (basemapPipeline.fitToLonLatExtent as (...a: any[]) => any)(...args),
+            onLocationSynced: (payload) =>
+                layerAndRoute.syncUserLocationManagedLayer({
+                    ...payload,
+                    getUserLocationLayer: () => userLocationLayerRef,
+                    styles: mapStyles,
+                }),
         });
 
         const layerAndRoute = createMapLayerAndRoutePipeline({
@@ -456,6 +466,7 @@ export class Instance {
             layerListRef: layerList,
             userDataLayers,
             drawSource,
+            userLocationSource,
             busRouteSource,
             busRouteManagedLayerIdRef,
             getBusRouteLayer: () => busRouteLayerRef,
@@ -491,7 +502,7 @@ export class Instance {
         });
         setDrawStyleBridge = drawingActions.setDrawStyle;
 
-        const { handleLayerChange, handleLayerOrderUpdate } = createLayerControlHandlers({
+        const { handleLayerChange, handleLayerOrderUpdate, dispose: disposeLayerControlHandlers } = createLayerControlHandlers({
             selectedLayerRef: this.selectedLayer,
             customMapUrlRef: customMapUrl,
             customMapStyleUrlRef: customMapStyleUrl,
@@ -501,6 +512,15 @@ export class Instance {
             createAutoTileSourceFromUrl,
             message,
             mapInstanceRef: this.mapInstance,
+            isAttributeQueryEnabledRef: isAttributeQueryEnabled,
+            shouldSuppressIdentify: () =>
+                Boolean(
+                    pendingBusPickRef.value ||
+                    pendingReverseGeocodePickRef.value ||
+                    pendingWeatherPickRef.value ||
+                    drawingActions.getDrawInteraction()?.getActive?.() ||
+                    drawingActions.isGeometryEditActive?.(),
+                ),
             emitBaseLayersChange: basemapPipeline.emitBaseLayersChangeBatched,
             onIdentifyResult: (payload: any) => {
                 if (payload?.schemaVersion === 1) {
@@ -567,6 +587,8 @@ export class Instance {
             zoomToManagedFeature: layerAndRoute.zoomToManagedFeature,
             findManagedFeature: layerAndRoute.findManagedFeature,
             getUserDataLayers: () => userDataLayers,
+            emitUserLayersChange: layerAndRoute.emitUserLayersChange,
+            emitGraphicsOverview: layerAndRoute.emitGraphicsOverview,
             toggleGraticule: (...args: any[]) =>
                 (basemapPipeline.toggleGraticule as (...a: any[]) => any)(...args),
             showDynamicSplitLinesRef: this.showDynamicSplitLines,
@@ -621,7 +643,7 @@ export class Instance {
             busRouteSource,
             drawStyleConfig: drawingActions.drawStyleConfig,
             rightDragZoomControllerRef,
-            styles: createMapStylesObject(),
+            styles: mapStyles,
             createStyleFromConfig: layerAndRoute.createStyleFromConfig,
             parseUrlToState: basemapPipeline.parseUrlToState,
             flyToView: basemapPipeline.flyToView,
@@ -661,6 +683,7 @@ export class Instance {
             setUserLayerVisibility: layerAndRoute.userLayerFacade.setUserLayerVisibility,
             setUserLayerOpacity: layerAndRoute.userLayerFacade.setUserLayerOpacity,
             setUserLayerNodata: layerAndRoute.userLayerFacade.setUserLayerNodata,
+            setUserLayerColorRamp: layerAndRoute.userLayerFacade.setUserLayerColorRamp,
             toggleUserLayerExtent: layerAndRoute.userLayerFacade.toggleUserLayerExtent,
             resolveUserLayerExtent4326: layerAndRoute.userLayerFacade.resolveUserLayerExtent4326,
             listExtentSources: layerAndRoute.userLayerFacade.listExtentSources,
@@ -669,16 +692,23 @@ export class Instance {
             zoomToUserLayer: layerAndRoute.zoomToUserLayer,
             redeclareLayerCrs: layerAndRoute.redeclareLayerCrs,
             olRemoteServiceAdapter,
+            userDataLayers,
+            disposeExtentOverlay: layerAndRoute.disposeExtentOverlay,
+            disposeLayerControlHandlers,
             setDrawLayerInstance: (layer) => {
                 drawLayerInstance = layer;
             },
             setBusRouteLayer: (layer) => {
                 busRouteLayerRef = layer;
             },
+            setUserLocationLayer: (layer) => {
+                userLocationLayerRef = layer;
+            },
             onResetRuntimeState: () => {
-                // 地图实例会被重建：先拆除网格层与 HUD，避免残留监听指向旧 map
-                tileGridOverlay.dispose();
+                // 地图实例会被重建：复位网格层与 HUD（保留 mapWatchStop 以支持启动期切换补偿）
+                tileGridOverlay.reset();
                 this.showTileGridOverlay.value = false;
+                layerAndRoute.resetManagedLayerIds();
                 removeManagedLayerById = layerAndRoute.userLayerFacade.removeUserLayer;
                 layerAndRoute.resetRouteBuilderApiCache();
             },
@@ -717,6 +747,7 @@ export class Instance {
         this.handleSearchJump = layerAndRoute.searchFeature.handleSearchJump;
         this.resetView = uiHandlers.resetView;
         this.zoomToUser = zoomToUser;
+        this.handleLocateMe = () => zoomToUser({ animate: true, confirmBeforeMove: false });
         this.handleJumpToCoordinates = uiHandlers.handleJumpToCoordinates;
 
         this.updateViewByParams = uiHandlers.updateViewByParams;
@@ -755,6 +786,7 @@ export class Instance {
         this.setUserLayerVisibility = layerAndRoute.userLayerFacade.setUserLayerVisibility;
         this.setUserLayerOpacity = layerAndRoute.userLayerFacade.setUserLayerOpacity;
         this.setUserLayerNodata = layerAndRoute.userLayerFacade.setUserLayerNodata;
+        this.setUserLayerColorRamp = layerAndRoute.userLayerFacade.setUserLayerColorRamp;
         this.toggleUserLayerExtent = layerAndRoute.userLayerFacade.toggleUserLayerExtent;
         this.resolveUserLayerExtent4326 = layerAndRoute.userLayerFacade.resolveUserLayerExtent4326;
         this.listExtentSources = layerAndRoute.userLayerFacade.listExtentSources;

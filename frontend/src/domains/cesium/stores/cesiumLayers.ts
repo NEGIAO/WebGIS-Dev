@@ -89,6 +89,8 @@ export interface CesiumLayerRecord {
     nodataValue?: string | null;
     /** 栅格波段数（1 = 单波段色带，≥3 = 多波段 RGB） */
     rasterBandCount?: number;
+    /** 栅格当前色带 id（仅单波段；null = 多波段） */
+    rasterColorRamp?: string | null;
     /** GeoTIFF 是否保留原始文件（决定能否一键导入二维引擎） */
     canTransferTo2D?: boolean;
     /** 是否忽略文件 alpha 按 RGB 显示（坐标系：TOC 菜单勾选态） */
@@ -118,6 +120,8 @@ export interface CesiumLayerAdapter {
         id: string,
         nodataValue: string | null,
     ) => Promise<boolean | undefined> | boolean | undefined;
+    /** 单波段栅格色带切换（可选） */
+    setColorRamp?: (id: string, colorRamp: string) => Promise<boolean | undefined> | boolean | undefined;
     /** 矢量样式应用（draw 走绘制管理器，导入矢量走 DataSource 遍历） */
     setStyle?: (id: string, patch: CesiumLayerStylePatch) => boolean | void;
     /** 标注显隐切换（可选） */
@@ -210,6 +214,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             featureCount?: number;
             nodataValue?: string | null;
             rasterBandCount?: number;
+            rasterColorRamp?: string | null;
             canTransferTo2D?: boolean;
         }> = [],
     ): void {
@@ -239,6 +244,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         // 栅格 NoData 状态回填：右键改值后要刷新已有记录，否则菜单一直显示旧值
         const nodataById = new Map<string, string | null>();
         const bandCountById = new Map<string, number>();
+        const colorRampById = new Map<string, string | null>();
         for (const item of sources) {
             if (String(item.type) !== 'tif') continue;
             const nodataText =
@@ -246,6 +252,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
                     ? ''
                     : String(item.nodataValue).trim();
             nodataById.set(String(item.id), nodataText || null);
+            colorRampById.set(String(item.id), item.rasterColorRamp ?? null);
             if (Number.isFinite(item.rasterBandCount)) {
                 bandCountById.set(String(item.id), Number(item.rasterBandCount));
             }
@@ -253,13 +260,16 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         for (const record of kept) {
             if (!nodataById.has(record.id)) continue;
             record.nodataValue = nodataById.get(record.id) ?? null;
+            record.rasterColorRamp = colorRampById.get(record.id) ?? null;
             const bands = bandCountById.get(record.id);
             if (bands !== undefined) record.rasterBandCount = bands;
         }
 
         // GeoTIFF 原始文件可用性回填：决定 TOC 菜单是否出现「导入到 2D」
+        const keptById = new Map<string, CesiumLayerRecord>();
+        for (const entry of kept) keptById.set(entry.id, entry);
         for (const item of sources) {
-            const record = kept.find((entry) => entry.id === String(item.id));
+            const record = keptById.get(String(item.id));
             if (!record || record.type !== 'tif') continue;
             const next = item.canTransferTo2D === true;
             if (record.canTransferTo2D !== next) record.canTransferTo2D = next;
@@ -298,6 +308,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
                         type === 'tif' && Number.isFinite(item.rasterBandCount)
                             ? Number(item.rasterBandCount)
                             : undefined,
+                    rasterColorRamp: type === 'tif' ? item.rasterColorRamp ?? null : undefined,
                     canTransferTo2D: type === 'tif' ? item.canTransferTo2D === true : undefined,
                 };
             });
@@ -562,6 +573,27 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         return true;
     }
 
+    /**
+     * 切换三维单波段栅格色带
+     * @returns 是否已生效
+     */
+    async function setColorRamp(id: string, colorRamp: string): Promise<boolean> {
+        const record = getRecord(id);
+        if (!record || !adapter?.setColorRamp) {
+            console.warn('[cesiumLayers] setColorRamp 未生效：记录不存在或 adapter 缺少该方法', { id });
+            return false;
+        }
+        try {
+            const applied = await adapter.setColorRamp(id, colorRamp);
+            if (applied !== true) return false;
+        } catch (error) {
+            console.error('[cesiumLayers] setColorRamp 场景重算异常', { id, error });
+            return false;
+        }
+        record.rasterColorRamp = colorRamp;
+        return true;
+    }
+
     // ────────────────────────── 矢量样式 / 标注 / 坐标（TOC 右键与样式页签） ──────────────────────────
 
     /**
@@ -746,6 +778,9 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
 
     /** 容器卸载：注销 adapter 并清档（数据生命周期跟随容器，避免 TOC 幽灵记录） */
     function unregisterAdapter(): void {
+        for (const record of records.value) {
+            unregisterQuerySource(`cesium:${record.id}`);
+        }
         adapter = null;
         records.value = [];
     }
@@ -767,6 +802,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         requestReposition,
         requestStretchHeight,
         setNoData,
+        setColorRamp,
         setStyle,
         setPresentation,
         setLabelVisible,

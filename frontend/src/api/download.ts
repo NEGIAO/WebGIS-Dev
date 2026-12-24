@@ -1,5 +1,6 @@
 import axios from 'axios';
 import backendAPI from './backend';
+import { isAbortOrCancelError } from './backend/client';
 import {
     BACKEND_BASE_URL,
     BACKEND_REQUEST_TIMEOUT_MS,
@@ -52,6 +53,9 @@ if (USE_REMOTE_SERVICE) {
             return response.data;
         },
         async (error: any) => {
+            if (isAbortOrCancelError(error)) {
+                return Promise.reject(error);
+            }
             const resp = error?.response;
             const status = Number(resp?.status || 0);
 

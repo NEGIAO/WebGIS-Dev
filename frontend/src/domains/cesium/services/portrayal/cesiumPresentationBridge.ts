@@ -198,6 +198,14 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
                     const entity = featureId ? deps.findImport(id)?.entity.entities?.getById(featureId) : undefined;
                     return { properties: entity?.properties?.getValue(deps.getViewer()?.clock.currentTime) || {} };
                 },
+                readFieldValues: (field) => {
+                    const time = deps.getViewer()?.clock.currentTime;
+                    const values: Cesium.Entity[] = deps.findImport(id)?.entity?.entities?.values || deps.route.getEntitiesById?.(id) || [];
+                    return values.map((entity) => {
+                        const prop = entity?.properties?.[field];
+                        return typeof prop?.getValue === 'function' ? prop.getValue(time) : prop;
+                    });
+                },
                 apply: (document, context) => apply(id, document, context.preview),
                 getDiagnostics: () => diagnostics.get(id) || [],
                 setFeatureState(featureId: string, state: VisualState) {

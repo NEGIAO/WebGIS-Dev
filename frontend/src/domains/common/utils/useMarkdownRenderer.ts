@@ -14,47 +14,57 @@
  */
 
 import { ref } from 'vue';
-import hljs from 'highlight.js/lib/core';
 
-// 按需注册语言包（仅 GIS/开发常用语言，控制包体积）
-import javascript from 'highlight.js/lib/languages/javascript';
-import typescript from 'highlight.js/lib/languages/typescript';
-import python from 'highlight.js/lib/languages/python';
-import json from 'highlight.js/lib/languages/json';
-import xml from 'highlight.js/lib/languages/xml';
-import css from 'highlight.js/lib/languages/css';
-import bash from 'highlight.js/lib/languages/bash';
-import sql from 'highlight.js/lib/languages/sql';
-import yaml from 'highlight.js/lib/languages/yaml';
-import cpp from 'highlight.js/lib/languages/cpp';
-import java from 'highlight.js/lib/languages/java';
-import csharp from 'highlight.js/lib/languages/csharp';
-import rust from 'highlight.js/lib/languages/rust';
-import go from 'highlight.js/lib/languages/go';
-import markdown from 'highlight.js/lib/languages/markdown';
-import shell from 'highlight.js/lib/languages/shell';
-import dockerfile from 'highlight.js/lib/languages/dockerfile';
-import php from 'highlight.js/lib/languages/php';
+// 懒加载 highlight.js 核心与 18 种按需语言包（避免随 ChatPanelContent 首屏静态打入）
+let hljsInstance: any = null;
+const loadedHljsLangs = new Set<string>();
+const pendingHljsLangs = new Map<string, Promise<void>>();
+const hljsVersion = ref(0);
 
-hljs.registerLanguage('javascript', javascript);
-hljs.registerLanguage('typescript', typescript);
-hljs.registerLanguage('python', python);
-hljs.registerLanguage('json', json);
-hljs.registerLanguage('xml', xml);
-hljs.registerLanguage('html', xml);
-hljs.registerLanguage('css', css);
-hljs.registerLanguage('bash', bash);
-hljs.registerLanguage('sql', sql);
-hljs.registerLanguage('yaml', yaml);
-hljs.registerLanguage('cpp', cpp);
-hljs.registerLanguage('java', java);
-hljs.registerLanguage('csharp', csharp);
-hljs.registerLanguage('rust', rust);
-hljs.registerLanguage('go', go);
-hljs.registerLanguage('markdown', markdown);
-hljs.registerLanguage('shell', shell);
-hljs.registerLanguage('dockerfile', dockerfile);
-hljs.registerLanguage('php', php);
+const HLJS_LANG_LOADERS: Record<string, () => Promise<any>> = {
+    javascript: () => import('highlight.js/lib/languages/javascript'),
+    typescript: () => import('highlight.js/lib/languages/typescript'),
+    python: () => import('highlight.js/lib/languages/python'),
+    json: () => import('highlight.js/lib/languages/json'),
+    xml: () => import('highlight.js/lib/languages/xml'),
+    css: () => import('highlight.js/lib/languages/css'),
+    bash: () => import('highlight.js/lib/languages/bash'),
+    sql: () => import('highlight.js/lib/languages/sql'),
+    yaml: () => import('highlight.js/lib/languages/yaml'),
+    cpp: () => import('highlight.js/lib/languages/cpp'),
+    java: () => import('highlight.js/lib/languages/java'),
+    csharp: () => import('highlight.js/lib/languages/csharp'),
+    rust: () => import('highlight.js/lib/languages/rust'),
+    go: () => import('highlight.js/lib/languages/go'),
+    markdown: () => import('highlight.js/lib/languages/markdown'),
+    shell: () => import('highlight.js/lib/languages/shell'),
+    dockerfile: () => import('highlight.js/lib/languages/dockerfile'),
+    php: () => import('highlight.js/lib/languages/php'),
+};
+
+function ensureHljsLanguage(lang: string): void {
+    const hljs = hljsInstance;
+    if (!hljs || !lang || loadedHljsLangs.has(lang) || pendingHljsLangs.has(lang)) return;
+    const loader = HLJS_LANG_LOADERS[lang];
+    if (!loader) return;
+    const task = loader()
+        .then((mod) => {
+            const def = mod?.default || mod;
+            if (def && typeof hljs.registerLanguage === 'function') {
+                hljs.registerLanguage(lang, def);
+                if (lang === 'xml') hljs.registerLanguage('html', def);
+                loadedHljsLangs.add(lang);
+                hljsVersion.value += 1;
+            }
+        })
+        .catch(() => {
+            // ignore missing grammar
+        })
+        .finally(() => {
+            pendingHljsLangs.delete(lang);
+        });
+    pendingHljsLangs.set(lang, task);
+}
 
 // highlight.js 主题 CSS 通过全局 import 加载（在 ChatPanelContent.vue 中）
 
@@ -101,8 +111,22 @@ function extractMathExpressions(
 ) {
     if (!text) return text;
 
+    // 先遮蔽 fenced code block（含流式未闭合代码块）与行内代码，避免 $HOME / `${a}` 被误当成公式
+    const codeSlots: string[] = [];
+    let codeToken = 'CODEMATHMASKTOKEN';
+    while (text.includes(codeToken)) {
+        codeToken += 'X';
+    }
+    const maskCode = (segment: string) => {
+        codeSlots.push(segment);
+        return `${codeToken}${codeSlots.length - 1}END`;
+    };
+    let result = text.replace(/```[\s\S]*?```/g, maskCode);
+    result = result.replace(/```[\s\S]*$/g, maskCode);
+    result = result.replace(/`[^`\n]+`/g, maskCode);
+
     // 1. 块级公式 $$...$$（非贪婪，支持多行）
-    let result = text.replace(/\$\$([\s\S]*?)\$\$/g, (_match: string, latex: string) => {
+    result = result.replace(/\$\$([\s\S]*?)\$\$/g, (_match: string, latex: string) => {
         const placeholder = ctx.nextPlaceholder();
         ctx.store.set(placeholder, { latex: latex.trim(), displayMode: true });
         return placeholder;
@@ -116,15 +140,15 @@ function extractMathExpressions(
         return placeholder;
     });
 
+    // 还原代码块
+    for (let i = 0; i < codeSlots.length; i++) {
+        result = result.split(`${codeToken}${i}END`).join(codeSlots[i]);
+    }
     return result;
 }
 
 /**
- * 将占位符替换为 KaTeX 渲染后的 HTML
- * @param {string} html - marked 解析后的 HTML（含占位符）
- * @param {object} katex - KaTeX 库实例
- * @param {Map} mathStore - 公式存储
- * @returns {string} 替换后的 HTML
+ * 将占位符替换为 KaTeX 渲染后的 HTML（仅替换 DOM 文本节点，跳过 pre/code/script/style 与 HTML 属性，彻底杜绝属性逃逸 XSS）
  */
 function renderMathInHtml(
     html: string,
@@ -133,33 +157,78 @@ function renderMathInHtml(
 ) {
     if (!katex || !mathStore.size) return html;
 
-    let result = html;
-    for (const [placeholder, { latex, displayMode }] of mathStore) {
+    const renderEntry = (latex: string, displayMode: boolean): string => {
         try {
-            const rendered = katex.renderToString(latex, {
+            return katex.renderToString(latex, {
                 displayMode,
                 throwOnError: false,
                 strict: false,
                 trust: false,
             });
-            result = result.split(placeholder).join(rendered);
-            // 也尝试匹配 HTML 实体转义版本（& → &amp; 等）
-            const htmlEscaped = placeholder
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;');
-            if (htmlEscaped !== placeholder) {
-                result = result.split(htmlEscaped).join(rendered);
-            }
         } catch (_e) {
-            // KaTeX 解析失败时回退为原始文本
-            const fallback = displayMode
-                ? `<pre class="math-fallback">$$${latex}$$</pre>`
-                : `<code class="math-fallback">$${latex}$</code>`;
-            result = result.split(placeholder).join(fallback);
+            const safe = escapeHtml(latex);
+            return displayMode
+                ? `<pre class="math-fallback">$$${safe}$$</pre>`
+                : `<code class="math-fallback">$${safe}$</code>`;
         }
+    };
+
+    const renderedMap = new Map<string, string>();
+    for (const [placeholder, { latex, displayMode }] of mathStore) {
+        renderedMap.set(placeholder, renderEntry(latex, displayMode));
     }
-    return result;
+
+    const tokenRegex = new RegExp(`${MATH_PLACEHOLDER_PREFIX}\\d+END`, 'g');
+
+    if (typeof DOMParser !== 'undefined' && typeof NodeFilter !== 'undefined') {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+        const textNodes: Text[] = [];
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+            const parent = node.parentElement;
+            if (!parent) continue;
+            if (parent.closest('pre, code, script, style, textarea')) continue;
+            if (node.nodeValue && node.nodeValue.includes(MATH_PLACEHOLDER_PREFIX)) {
+                textNodes.push(node as Text);
+            }
+        }
+        for (const textNode of textNodes) {
+            const value = textNode.nodeValue || '';
+            tokenRegex.lastIndex = 0;
+            let lastIdx = 0;
+            let m: RegExpExecArray | null;
+            let replaced = false;
+            const frag = doc.createDocumentFragment();
+            while ((m = tokenRegex.exec(value)) !== null) {
+                const markup = renderedMap.get(m[0]);
+                if (!markup) continue;
+                replaced = true;
+                if (m.index > lastIdx) {
+                    frag.appendChild(doc.createTextNode(value.slice(lastIdx, m.index)));
+                }
+                const tmpl = doc.createElement('template');
+                tmpl.innerHTML = markup;
+                frag.appendChild(tmpl.content.cloneNode(true));
+                lastIdx = m.index + m[0].length;
+            }
+            if (!replaced) continue;
+            if (lastIdx < value.length) {
+                frag.appendChild(doc.createTextNode(value.slice(lastIdx)));
+            }
+            textNode.parentNode?.replaceChild(frag, textNode);
+        }
+        return doc.body.innerHTML;
+    }
+
+    // 非 DOM 环境兜底：仅替换标签外的文本段（忽略引号属性内的 >，防止标签/文本奇偶翻转）
+    return html
+        .split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/g)
+        .map((segment, idx) => {
+            if (idx % 2 === 1 || !segment.includes(MATH_PLACEHOLDER_PREFIX)) return segment;
+            return segment.replace(tokenRegex, (tok) => renderedMap.get(tok) ?? tok);
+        })
+        .join('');
 }
 
 // highlight.js 语言别名映射（常见缩写 → 正式语言名）
@@ -176,7 +245,7 @@ const HLJS_ALIAS_MAP: Record<string, string> = {
     'c#': 'csharp',
     cs: 'csharp',
     kt: 'kotlin',
-    dockerfile: 'docker',
+    docker: 'dockerfile',
     html: 'xml',
     vue: 'xml',
     jsx: 'javascript',
@@ -270,36 +339,30 @@ function normalizeLang(lang: any) {
     if (!lang) return '';
     const lower = lang.trim().toLowerCase();
     const mapped = HLJS_ALIAS_MAP[lower] || lower;
-    return hljs.getLanguage(mapped) ? mapped : '';
+    if (hljsInstance?.getLanguage?.(mapped)) return mapped;
+    if (HLJS_LANG_LOADERS[mapped]) {
+        ensureHljsLanguage(mapped);
+        return '';
+    }
+    return '';
 }
 
-/**
- * 对代码文本执行 highlight.js 高亮
- * @param {string} code - 原始代码文本
- * @param {string} lang - 语言标识（已规范化）
- * @returns {string} 高亮后的 HTML
- */
 function highlightCode(code: string, lang: string) {
-    if (lang) {
+    if (hljsInstance && lang && hljsInstance.getLanguage?.(lang)) {
         try {
-            return hljs.highlight(code, { language: lang }).value;
+            return hljsInstance.highlight(code, { language: lang }).value;
         } catch (_e) {
             // 某些语言包可能缺失，降级处理
         }
     }
-    // 自动检测（仅对较长代码启用，避免短片段误判）
-    if (code.length > 40) {
+    if (hljsInstance && code.length > 40 && loadedHljsLangs.size > 0) {
         try {
-            return hljs.highlightAuto(code).value;
+            return hljsInstance.highlightAuto(code).value;
         } catch (_e) {
             // noop
         }
     }
-    // 最终兜底：仅 HTML 转义
-    return code
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+    return escapeHtml(code);
 }
 
 /**
@@ -370,7 +433,12 @@ function escapeHtml(s: any) {
  * @returns {boolean}
  */
 function looksLikeHtml(text: any) {
-    return /^\s*<[^>]+>/.test(text);
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return false;
+    // 自动链接 <https://...> / <mailto:...> 不是原始 HTML
+    if (/^<(?:https?:\/\/|mailto:)/i.test(trimmed)) return false;
+    // 仅识别完整 HTML 文档或显式块级根容器，避免把 `<b>标题</b>\n\n- 列表` 误送进 raw HTML 分支
+    return /^<(?:!doctype\s+html|(?:html|body|div|table|section|article|pre|svg)\b)/i.test(trimmed);
 }
 
 /**
@@ -459,6 +527,16 @@ async function ensureMarkdownLibs() {
             katexLib.value = mod && (mod.default || mod);
         } catch (_e) {
             katexLib.value = null;
+        }
+    }
+
+    // highlight.js 核心懒加载（语言包在遇到对应代码块时按需注册）
+    if (!hljsInstance) {
+        try {
+            const mod = await import('highlight.js/lib/core');
+            hljsInstance = mod?.default || mod;
+        } catch (_e) {
+            hljsInstance = null;
         }
     }
 
@@ -656,5 +734,6 @@ export function useMarkdownRenderer() {
         hasThinkContent,
         ensureMarkdownLibs,
         ready: libsReady,
+        hljsVersion,
     };
 }

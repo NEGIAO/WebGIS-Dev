@@ -3,9 +3,9 @@
  * 手绘贴地线路 + 第一/第三人称相机漫游的无头控制器（toolPanel 模块卡片直驱）
  */
 
-import { buildRouteKml, parseRouteJson, parseRouteKml } from './routeSerialize';
 import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
 import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
+import { isViewerAlive } from '../../utils/viewerGuard';
 import {
     applyRouteFlyFollowTick,
     buildRouteFlyTimeline,
@@ -13,7 +13,6 @@ import {
     exportRouteFlyFile,
     loadRouteFlyCzml,
     parseImportedRouteFlyFile,
-    sampleRouteSurfaceHeights,
 } from './routeFlyTimelineAndIo';
 import {
     createModuleLoadingSession,
@@ -291,7 +290,7 @@ export class FirstPersonFlyController {
 
     _destroyHandler() {
         if (this._rafId) {
-            cancelAnimationFrame(this._rafId as number);
+            clearTimeout(this._rafId as ReturnType<typeof setTimeout>);
             this._rafId = null;
         }
         this._pendingPos = null;
@@ -324,7 +323,7 @@ export class FirstPersonFlyController {
     async startFly() {
         const Cesium = this._getCesium();
         const viewer = this._viewer;
-        if (!Cesium || !viewer) return;
+        if (!Cesium || !isViewerAlive(viewer)) return;
         if (this._isDrawing) throw new Error('DRAWING');
         if (this._positions.length < 2) throw new Error('NO_ROUTE');
         // 上一轮仍在采样/下载：忽略重复触发，避免两个会话并发覆盖 CZML 数据源与遮罩归属
@@ -370,12 +369,18 @@ export class FirstPersonFlyController {
             }
 
             session.setStage('正在构建航线飞行场景…', 0.9, '初始化');
+            if (!isViewerAlive(viewer)) return;
             const degree = Math.min(MAX_INTERPOLATION_DEGREE, Math.max(1, built.sampleCount - 1));
             this._czmlDataSource = new Cesium.CzmlDataSource('route-fly');
             await viewer.dataSources.add(this._czmlDataSource);
             throwIfAborted(session.signal);
+            if (!isViewerAlive(viewer)) {
+                this._czmlDataSource = null;
+                return;
+            }
             await this._loadCzml(built.degrees, built.duration, degree, resolvedModelUri);
             throwIfAborted(session.signal);
+            if (!isViewerAlive(viewer)) return;
 
             this._isFlying = true;
             this._isPaused = false;
@@ -393,8 +398,8 @@ export class FirstPersonFlyController {
                 lastPreset: this._viewMode,
             });
         } catch (err) {
+            this.clearFlight(true);
             if (isAbortError(err)) {
-                this.clearFlight(true);
                 return;
             }
             throw err;
@@ -419,15 +424,6 @@ export class FirstPersonFlyController {
             params: this._params,
             setMarkersShow: (show: boolean) => this._setMarkersShow(show),
         });
-    }
-
-    async _sampleSurfaceHeights(samples: any) {
-        return sampleRouteSurfaceHeights(
-            this._getCesium(),
-            this._viewer,
-            samples,
-            Boolean(this._params.clampToBuildings),
-        );
     }
 
     async _loadCzml(degrees: any, duration: any, degree: any, modelUriOverride?: string) {
@@ -489,16 +485,17 @@ export class FirstPersonFlyController {
             this._fpDragHandler = null;
         }
         const viewer = this._viewer;
-        if (this._wheelListener && viewer) {
+        const alive = isViewerAlive(viewer);
+        if (this._wheelListener && alive && viewer) {
             viewer.scene.canvas.removeEventListener('wheel', this._wheelListener);
-            this._wheelListener = null;
         }
-        if (viewer && this._savedCtrl) {
+        this._wheelListener = null;
+        if (alive && viewer && this._savedCtrl) {
             const ctrl = viewer.scene.screenSpaceCameraController;
             ctrl.enableRotate = this._savedCtrl.rotate;
             ctrl.enableTilt = this._savedCtrl.tilt;
-            this._savedCtrl = null;
         }
+        this._savedCtrl = null;
     }
 
     _isFirstPersonView() {
@@ -649,6 +646,7 @@ export class FirstPersonFlyController {
     async applyImportFile(file: any) {
         const Cesium = this._getCesium();
         const cartographics = await parseImportedRouteFlyFile(Cesium, file);
+        if (!isViewerAlive(this._viewer)) return;
 
         this.clearFlight();
         this._destroyHandler();
@@ -660,7 +658,16 @@ export class FirstPersonFlyController {
         this._positions = cartographics.map((c: any) =>
             Cesium.Cartesian3.fromRadians(c.longitude, c.latitude, c.height),
         );
-        this._ensureDrawLines();
+        const flyTpl = getCartographicSymbolTemplate('future_cyan');
+        this._dataSource.entities.add({
+            polyline: {
+                positions: this._positions.slice(),
+                clampToGround: true,
+                width: 3,
+                material: pooledCesiumMaterial(Cesium, { color: flyTpl.line.strokeColor, opacity: 1 }),
+                depthFailMaterial: presentationColor(Cesium, flyTpl.line.strokeColor, 0.35),
+            },
+        });
         for (const p of this._positions) this._addMarker(p);
 
         this._hasRoute = true;
@@ -672,18 +679,6 @@ export class FirstPersonFlyController {
             isFlying: false,
             isPaused: false,
         });
-    }
-
-    _buildKml(name: any, cartos: any) {
-        return buildRouteKml(this._getCesium(), name, cartos);
-    }
-
-    _parseRouteJson(text: any) {
-        return parseRouteJson(this._getCesium(), text);
-    }
-
-    _parseRouteKml(text: any) {
-        return parseRouteKml(this._getCesium(), text);
     }
 
     /* ================= 播放控制 ================= */
@@ -701,10 +696,11 @@ export class FirstPersonFlyController {
         this._loadingSession?.abortSilent();
         this._loadingSession = null;
         const viewer = this._viewer;
-        if (viewer) viewer.clock.shouldAnimate = false;
+        const alive = isViewerAlive(viewer);
+        if (alive && viewer) viewer.clock.shouldAnimate = false;
         this._stopFollow();
         const Cesium = this._getCesium();
-        if (Cesium && viewer) viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+        if (Cesium && alive && viewer) viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
         this._isFlying = false;
         this._isPaused = false;
         this._patch({ isFlying: false, isPaused: false });
@@ -712,12 +708,17 @@ export class FirstPersonFlyController {
 
     clearFlight(restoreClock = true) {
         this.stop();
-        if (this._czmlDataSource && this._viewer) {
-            this._viewer.dataSources.remove(this._czmlDataSource, true);
+        const alive = isViewerAlive(this._viewer);
+        if (this._czmlDataSource && alive && this._viewer) {
+            try {
+                this._viewer.dataSources.remove(this._czmlDataSource, true);
+            } catch {
+                /* ignore */
+            }
         }
         this._czmlDataSource = null;
         this._entity = null;
-        if (this._viewer && restoreClock) this._viewer.clock.multiplier = 1;
+        if (alive && this._viewer && restoreClock) this._viewer.clock.multiplier = 1;
     }
 
     clearAll() {
@@ -736,6 +737,13 @@ export class FirstPersonFlyController {
 
     detachForExternalRemoval() {
         this.stop();
+        if (this._czmlDataSource && isViewerAlive(this._viewer) && this._viewer) {
+            try {
+                this._viewer.dataSources.remove(this._czmlDataSource, true);
+            } catch {
+                /* ignore */
+            }
+        }
         this._czmlDataSource = null;
         this._entity = null;
         this._dataSource = null;
@@ -758,8 +766,12 @@ export class FirstPersonFlyController {
     destroy() {
         this.clearAll();
         this._revokeModelBlobCache();
-        if (this._dataSource && this._viewer) {
-            this._viewer.dataSources.remove(this._dataSource, true);
+        if (this._dataSource && isViewerAlive(this._viewer) && this._viewer) {
+            try {
+                this._viewer.dataSources.remove(this._dataSource, true);
+            } catch {
+                /* ignore */
+            }
         }
         this._dataSource = null;
         this._viewer = null;

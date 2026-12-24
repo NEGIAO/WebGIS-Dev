@@ -276,6 +276,7 @@
                     @toggle-layer-visibility="handleToggleLayerVisibility"
                     @change-layer-opacity="handleChangeLayerOpacity"
                     @set-layer-nodata="handleSetLayerNodata"
+                    @set-layer-color-ramp="handleSetLayerColorRamp"
                     @toggle-raster-extent="handleToggleLayerExtent"
                     @export-extent-layer="handleExportLayerExtent"
                     @rename-layer="handleRenameLayer"
@@ -374,7 +375,7 @@
 
 .map-wrapper {
     flex: 1;
-    background: #e6f7ff;
+    background: var(--state-info-bg);
     border-radius: 10px;
     position: relative;
     isolation: isolate;
@@ -747,7 +748,7 @@
 }
 
 .panel-placeholder:hover .placeholder-icon {
-    color: #096dd9;
+    color: var(--info-dark);
     transform: translateX(-3px);
     filter: drop-shadow(0 3px 6px rgba(24, 144, 255, 0.4));
 }
@@ -764,7 +765,7 @@
 }
 
 .panel-placeholder:hover .placeholder-text {
-    color: #096dd9;
+    color: var(--info-dark);
     text-shadow: 0 2px 4px rgba(24, 144, 255, 0.2);
 }
 

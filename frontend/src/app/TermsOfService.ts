@@ -1,16 +1,19 @@
 /**
  * TermsOfService.vue 实例逻辑（服务条款页面）
  */
-import { defineComponent, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { defineComponent, onBeforeUnmount, onMounted } from 'vue';
 import { ArrowLeft, FileText, Home } from '@lucide/vue';
 
 export class Instance {
-    constructor() {
-        useRouter();
+    private previousTitle = '';
 
+    constructor() {
         onMounted(() => {
+            this.previousTitle = document.title;
             document.title = "服务条款 - NEGIAO's WebGIS";
+        });
+        onBeforeUnmount(() => {
+            if (this.previousTitle) document.title = this.previousTitle;
         });
     }
 }

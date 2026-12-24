@@ -36,17 +36,18 @@ function createSortedComputed(
                 vb = Number(b.call_count) > 0 ? Number(b.success_count) / Number(b.call_count) : 0;
             }
 
+            if (key === 'last_used_at' || key === 'timestamp') {
+                va = new Date(va).getTime() || 0;
+                vb = new Date(vb).getTime() || 0;
+                return multiplier * (va - vb);
+            }
+
             if (typeof va === 'string' && typeof vb === 'string') {
                 return multiplier * (va < vb ? -1 : va > vb ? 1 : 0);
             }
 
-            if (key === 'last_used_at' || key === 'timestamp') {
-                va = new Date(va).getTime() || 0;
-                vb = new Date(vb).getTime() || 0;
-            } else {
-                va = Number(va) || 0;
-                vb = Number(vb) || 0;
-            }
+            va = Number(va) || 0;
+            vb = Number(vb) || 0;
 
             return multiplier * (va - vb);
         });
@@ -203,10 +204,12 @@ export class Instance {
         this.sortedLogs = createSortedComputed(this.apiLogs, this.logsSortKey, this.logsSortDir);
 
         onMounted(async () => {
-            await this.loadUserStats();
-            await this.loadEndpointStats();
-            await this.loadLogs();
-            await this.loadQuotaConfig();
+            await Promise.allSettled([
+                this.loadUserStats(),
+                this.loadEndpointStats(),
+                this.loadLogs(),
+                this.loadQuotaConfig(),
+            ]);
         });
     }
 

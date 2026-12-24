@@ -35,6 +35,26 @@ export interface IpLocationCandidate {
 let autoMarkPromise: Promise<boolean> | null = null;
 
 /**
+ * 将 IP 定位返回的城市范围统一归一化到 WGS-84（[minLon, minLat, maxLon, maxLat]）。
+ * 仅在 coordSystem 显式为 'gcj02' 时执行 GCJ-02 → WGS-84 转换，避免对 WGS-84 范围二次纠偏。
+ */
+export function normalizeIpExtentToWgs84(
+    extent: number[],
+    coordSystem?: string | null,
+): [number, number, number, number] {
+    const minLon = Math.min(Number(extent[0]), Number(extent[2]));
+    const minLat = Math.min(Number(extent[1]), Number(extent[3]));
+    const maxLon = Math.max(Number(extent[0]), Number(extent[2]));
+    const maxLat = Math.max(Number(extent[1]), Number(extent[3]));
+    if (String(coordSystem || '').toLowerCase() === 'gcj02') {
+        const [wgsMinLon, wgsMinLat] = gcj02ToWgs84(minLon, minLat);
+        const [wgsMaxLon, wgsMaxLat] = gcj02ToWgs84(maxLon, maxLat);
+        return [wgsMinLon, wgsMinLat, wgsMaxLon, wgsMaxLat];
+    }
+    return [minLon, minLat, maxLon, maxLat];
+}
+
+/**
  * 调用后端 ip-locate 并构造定位候选（纯请求，无 URL/上下文副作用）。
  *
  * @param ip 指定 IP（空串表示用请求方公网 IP）
@@ -51,16 +71,19 @@ export async function fetchIpLocationCandidate(
     });
     if (!result?.ok) return null;
 
-    const extent = Array.isArray(result.extent) ? result.extent : null;
-    const center = getExtentCenter(extent);
+    const rawExtent = Array.isArray(result.extent) && result.extent.length >= 4 ? result.extent : null;
+    const coordSystem = result.coordSystem ?? (result.source === 'amap' ? 'gcj02' : null);
+    const extent = rawExtent ? normalizeIpExtentToWgs84(rawExtent, coordSystem) : null;
+    const center = extent && extent.every(Number.isFinite) ? getExtentCenter(extent) : null;
 
     let lon: number;
     let lat: number;
     let accuracyMeters: number;
 
-    if (center) {
-        // 旧版：extent 中心为 GCJ-02，需转 WGS-84；精度估算复用既有纯函数
-        [lon, lat] = gcj02ToWgs84(center.lon, center.lat);
+    if (center && extent) {
+        // 旧版：范围按 coordSystem 归一化为 WGS-84 后取中心与精度估算
+        lon = center.lon;
+        lat = center.lat;
         accuracyMeters = estimateExtentAccuracyMeters(extent);
     } else {
         // 新版：后端直接返回经纬度（WGS-84），无 extent 不阻断定位成功。

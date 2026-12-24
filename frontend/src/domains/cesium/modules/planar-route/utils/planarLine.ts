@@ -9,7 +9,8 @@ import globeConfig, { PLANAR_FALLBACK_POSITION_DEGREES } from '../config/planarC
 import { getImg } from './comm';
 import { reactive } from 'vue';
 import { translate as t } from '@common/app/useLocale';
-import { area, booleanContains, distance, lineSlice, lineString, point, polygon } from '@turf/turf';
+import { area, polygon } from '@turf/turf';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 
 // 航线点数组
 export const airLinePointData: any = reactive({
@@ -54,6 +55,10 @@ export function hideStartPointTip(): void {
 
 /** 起飞点拾取光标（同步到 viewer.canvas 与其宿主容器） */
 export function setStartPointCursor(viewer: Viewer, enabled: boolean): void {
+	if (!isViewerAlive(viewer)) {
+		if (!enabled) hideStartPointTip();
+		return;
+	}
 	const cursor = enabled ? `url(${startPoint_icon}) 32 32, auto` : '';
 	viewer.canvas.style.cursor = cursor;
 	if (viewer.container instanceof HTMLElement) {
@@ -93,12 +98,14 @@ export function addStartPoint(viewer: Viewer, cb?: (cartesian?: any, option?: an
 	const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
 	startPointHandler = handler;
 	handler.setInputAction((e: any) => {
+		if (!isViewerAlive(viewer)) {
+			cancelStartPointPick(viewer);
+			return;
+		}
 		// 从相机位置和鼠标事件位置生成射线
-		const ray: any = viewer.camera.getPickRay(e.position);
+		const ray = viewer.camera.getPickRay(e.position);
 		// 地球表面拾取点
-		const cartesian: any = viewer.scene.globe.pick(ray, viewer.scene);
-		// 绘制起飞轨迹
-		drawFlyStartLine(viewer, cartesian);
+		const cartesian = ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
 		// 拾取完成即销毁专用 handler
 		cancelStartPointPick(viewer);
 
@@ -108,7 +115,9 @@ export function addStartPoint(viewer: Viewer, cb?: (cartesian?: any, option?: an
 			PLANAR_FALLBACK_POSITION_DEGREES.latitude,
 			PLANAR_FALLBACK_POSITION_DEGREES.height,
 		);
+		drawFlyStartLine(viewer, fallback);
 		const cartographic = Cesium.Cartographic.fromCartesian(fallback);
+		if (!cartographic) return;
 		// 获取到海拔高度
 		const hb = viewer.scene.globe.getHeight(cartographic) || 0;
 
@@ -189,26 +198,6 @@ export function drawStartPoint(point: any, container?: { entities: any }) {
 }
 
 /**
- * 获取起飞点及起飞点地面坐标
- * @param {Cesium.Cartesian3} point
- */
-export function getStartPointHeight(point: any): Array<Cartesian3> {
-	const points: Array<Cartesian3> = [];
-
-	const ellipsoid = window.mainViewer.scene.globe.ellipsoid;
-	const cartographic = ellipsoid.cartesianToCartographic(point);
-
-	const lon = Cesium.Math.toDegrees(cartographic.longitude);
-	const lat = Cesium.Math.toDegrees(cartographic.latitude);
-
-	points.push(Cesium.Cartesian3.fromDegrees(lon, lat, 0));
-
-	points.push(point);
-
-	return points;
-}
-
-/**
  * 计算面积
  * @param {Cesium.Cartesian3} positions
  * @returns {number} 单位：平方米
@@ -225,114 +214,4 @@ export function calculateArea(positions: Array<Cartesian3>) {
 	const poly = polygon([outPoint]);
 
 	return area(poly);
-}
-
-/**
- * 处理两点之间连线是否超出边界 // 待完善
- * @param {Cesium.Cartesian3} points
- * @param sidePoint
- */
-export function handleLineOutOfBoundary(points: Array<[]>, sidePoint: any) {
-	const outPoint: any[] = [];
-
-	const poly = polygon([sidePoint]);
-
-	const np = [...sidePoint];
-
-	np.pop();
-
-	const line = lineString(np);
-
-	for (let i = 0; i < points.length - 1; i++) {
-		const start = point(points[i]);
-
-		const stop = point(points[i + 1]);
-
-		const sliced = lineSlice(start, stop, line);
-
-		const nowLine = lineString([points[i], points[i + 1]]);
-
-		// console.log('边缘计算', sliced);
-		const isContained = booleanContains(poly, nowLine);
-
-		if (sliced.geometry.coordinates.length >= 3 && !isContained) {
-			// 判断方向
-			let slicedPoint = sliced.geometry.coordinates;
-
-			const dis1 = distance(point(slicedPoint[0]), points[i], { units: 'meters' });
-			const dis2 = distance(point(slicedPoint[slicedPoint.length - 1]), points[i], { units: 'meters' });
-
-			if (dis1 > dis2) {
-				slicedPoint = slicedPoint.reverse();
-			}
-
-			outPoint.push(...slicedPoint);
-			// console.log('外部');
-		} else {
-			outPoint.push(points[i]);
-			// console.log('内部');
-		}
-
-		// console.log('交点数', sliced.geometry.coordinates.length);
-	}
-	outPoint.push(points[points.length - 1]);
-
-	return outPoint;
-}
-
-/**
- * 将 linesArrs 转换为经纬度格式
- */
-export function convertToPositions(flatArray: any) {
-	let positions: any = [];
-	let i = 0;
-	while (i < flatArray.length) {
-		positions.push(flatArray.slice(i, i + 3));
-		i += 3;
-	}
-
-	positions = positions.map((res: any) => {
-		let height;
-		if (globeConfig.heightType == 1) {
-			height = globeConfig.lineHeight;
-		} else if (globeConfig.heightType == 2) {
-			height = getRelativeHeight(globeConfig.flyPosition as any, globeConfig.lineHeight);
-		} else {
-			height = getHeight(res[0], res[1]);
-		}
-		return Cesium.Cartesian3.fromDegrees(res[0], res[1], height);
-	});
-	return positions;
-}
-
-/**
- * 相对地形高度
- * @param {number} longitude
- * @param {number} latitude
- * @returns {number} 高度
- */
-function getHeight(longitude: number, latitude: number) {
-	const c3 = Cesium.Cartesian3.fromDegrees(longitude, latitude);
-
-	// 笛卡尔转为弧度
-	const cartographic = Cesium.Cartographic.fromCartesian(c3);
-	// 获取到海拔高度
-	const hb: any = window.mainViewer.scene.globe.getHeight(cartographic);
-
-	return hb + globeConfig.lineHeight;
-}
-
-/**
- * 相对起飞点高度
- * @param {Cesium.Cartesian3} position 相对起飞点
- * @param {number} height 相对高度
- */
-function getRelativeHeight(position: Cartesian3, height: number) {
-	// 笛卡尔转为弧度
-	const cartographic = Cesium.Cartographic.fromCartesian(position);
-
-	// 获取到海拔高度
-	const hb: any = window.mainViewer.scene.globe.getHeight(cartographic);
-
-	return hb + height;
 }

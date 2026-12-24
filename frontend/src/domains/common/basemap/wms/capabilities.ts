@@ -93,9 +93,14 @@ function collectNamedLayerOptions(layerNode: Element, parentPath: string[] = [])
 
 /** 去重并保证文档顺序（同名子分组先于后代出现时保留父项） */
 function dedupeLayerOptions(options: WmsLayerOption[]): WmsLayerOption[] {
-    return options.filter(
-        (option, index) => options.findIndex((item) => item.name === option.name) === index,
-    );
+    const seen = new Set<string>();
+    const out: WmsLayerOption[] = [];
+    for (const option of options) {
+        if (seen.has(option.name)) continue;
+        seen.add(option.name);
+        out.push(option);
+    }
+    return out;
 }
 
 function extractGetMapFormats(root: Element): string[] {

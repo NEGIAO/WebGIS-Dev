@@ -69,15 +69,6 @@ export function toErrorMessage(error: unknown): string {
     return String(error);
 }
 
-export function isPrivateHost(hostname: string): boolean {
-    return (
-        hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
-        hostname === '::1' ||
-        hostname.endsWith('.local')
-    );
-}
-
 export function resolveServiceEndpoint(candidateUrl: string, fallbackUrl: string): string {
     if (candidateUrl) return candidateUrl;
     const parsed = parseUrlSafe(fallbackUrl);

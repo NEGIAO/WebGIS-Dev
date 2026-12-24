@@ -113,6 +113,7 @@ def _consume_api_quota_sync(
     quota_subject: Optional[str] = None,
     cost: int = 1,
     action: str = "api_call",
+    cap_on_exceed: bool = False,
 ) -> Dict[str, Any]:
     """消耗 API 配额（支持不同操作消耗不同权重）
 
@@ -122,6 +123,8 @@ def _consume_api_quota_sync(
         quota_subject: 配额主体（默认同 username）
         cost: 本次消耗额度（默认 1）
         action: 操作类型（api_call / agent / download），仅用于日志追踪，不影响扣减逻辑
+        cap_on_exceed: 为 True 时超限封顶到 daily_limit（适用于「先调用后扣费」的 Agent 路径，
+            避免已交付结果白送）；为 False 时（默认，预扣路径）拒绝扣减且保留用户剩余额度不被清空。
     """
     normalized_role = normalize_role(role, username)
     resolved_quota_subject = str(quota_subject or "").strip() or str(username or "").strip() or "unknown"
@@ -132,6 +135,22 @@ def _consume_api_quota_sync(
     now_iso = _iso(_utc_now())
 
     with _db_connection() as conn:
+        if not cap_on_exceed and daily_limit is not None:
+            cur_row = conn.execute(
+                "SELECT calls FROM api_usage_daily WHERE username = ? AND usage_date = ?",
+                (resolved_quota_subject, usage_date),
+            ).fetchone()
+            existing_calls = int((dict(cur_row).get("calls") if cur_row else 0) or 0)
+            if existing_calls + cost > daily_limit:
+                return {
+                    "allowed": False,
+                    "limit": daily_limit,
+                    "used": min(existing_calls, daily_limit),
+                    "remaining": max(0, daily_limit - existing_calls),
+                    "usage_date": usage_date,
+                    "quota_subject": resolved_quota_subject,
+                }
+
         # 原子递增 + 超限检查：使用单条 SQL 避免 TOCTOU 竞争
         # 先尝试递增，再通过 RETURNING 子句读取当前值（SQLite 3.35+ 支持 RETURNING）
         row = conn.execute(
@@ -149,22 +168,29 @@ def _consume_api_quota_sync(
         ).fetchone()
         current_used = int((dict(row).get("calls") if row else 0) or 0)
 
-        # 如果超限：封顶为每日限额，只扣到上限，不做整单回滚。
-        # 原因：整单回滚 + allowed=False 在「先调用后扣费」的 Agent 对话路径上，
-        # 路由层不会拦截返回值（上游已成功、答案已生成），结果余额原封不动、服务白送，
-        # 用户可反复发起超限请求绕过配额。封顶后 used=limit / remaining=0：
-        # 本次请求正常交付，但下一次请求会被各端点的配额预检以 402 拦截。
         if daily_limit is not None and current_used > daily_limit:
-            conn.execute(
-                "UPDATE api_usage_daily SET calls = ?, updated_at = ? WHERE username = ? AND usage_date = ?",
-                (daily_limit, now_iso, resolved_quota_subject, usage_date),
-            )
-            conn.commit()
+            if cap_on_exceed:
+                conn.execute(
+                    "UPDATE api_usage_daily SET calls = ?, updated_at = ? WHERE username = ? AND usage_date = ?",
+                    (daily_limit, now_iso, resolved_quota_subject, usage_date),
+                )
+                conn.commit()
+                return {
+                    "allowed": False,
+                    "limit": daily_limit,
+                    "used": daily_limit,
+                    "remaining": 0,
+                    "usage_date": usage_date,
+                    "quota_subject": resolved_quota_subject,
+                }
+            # 预扣并发竞争撞上限：回滚本次递增，不没收用户剩余额度
+            conn.rollback()
+            reverted_used = min(max(0, current_used - cost), daily_limit)
             return {
                 "allowed": False,
                 "limit": daily_limit,
-                "used": daily_limit,
-                "remaining": 0,
+                "used": reverted_used,
+                "remaining": max(0, daily_limit - reverted_used),
                 "usage_date": usage_date,
                 "quota_subject": resolved_quota_subject,
             }

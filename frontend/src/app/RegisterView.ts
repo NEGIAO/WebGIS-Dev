@@ -47,7 +47,8 @@ import {
 import { commitLoginSession } from '@common/user/services/sessionCommit';
 // 深导入：注册页与落地页同属首屏入口，禁止经 '../stores' 聚合桶取 store
 import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
-import { apiAuthLogin, apiAuthRegister, apiLocationTrackVisit, redirectToOAuthProvider } from '../api/backend';
+import { apiAuthLogin, apiAuthRegister, redirectToOAuthProvider } from '../api/backend/auth';
+import { apiLocationTrackVisit } from '../api/backend/location';
 import { ASSET_BASE_URL, DEV_ADMIN_HINT, GUEST_PASSWORD } from '../config/publicRuntime';
 import AuthDecorBackground from './components/AuthDecorBackground.vue';
 import AuthGlobeStage from './components/AuthGlobeStage.vue';
@@ -527,6 +528,7 @@ export class Instance {
 
     /** 游客一键登录：账号 user，密码从环境变量读取 */
     public quickGuestLogin = async (): Promise<void> => {
+        if (this.isSubmitting.value) return;
         this.isSubmitting.value = true;
         this.setFormState('', '');
         try {
@@ -545,13 +547,16 @@ export class Instance {
             await this.router.replace(this.resolveRedirectTarget());
             consumePersistedPositionCode();
         } catch (error: any) {
+            const rawDetail = error?.originalError?.response?.data?.detail;
             const detail = String(
-                error?.originalError?.response?.data?.detail ||
-                    error?.message ||
+                error?.message ||
+                    (typeof rawDetail === 'string' ? rawDetail : rawDetail?.message) ||
                     this.t('auth.guestLoginFailed'),
             );
             this.setFormState('error', detail);
-            this.message.error(detail);
+            if (!error?.originalError?.response || error?.isCredentialError || error?.isUpstreamRateLimited) {
+                this.message.error(detail);
+            }
         } finally {
             this.isSubmitting.value = false;
         }
@@ -594,13 +599,16 @@ export class Instance {
             await this.router.replace(this.resolveRedirectTarget());
             consumePersistedPositionCode();
         } catch (error: any) {
+            const rawDetail = error?.originalError?.response?.data?.detail;
             const detail = String(
-                error?.originalError?.response?.data?.detail ||
-                    error?.message ||
+                error?.message ||
+                    (typeof rawDetail === 'string' ? rawDetail : rawDetail?.message) ||
                     this.t('auth.loginFailed'),
             );
             this.setFormState('error', detail);
-            this.message.error(detail);
+            if (!error?.originalError?.response || error?.isCredentialError || error?.isUpstreamRateLimited) {
+                this.message.error(detail);
+            }
         } finally {
             this.isSubmitting.value = false;
         }

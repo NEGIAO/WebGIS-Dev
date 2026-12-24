@@ -209,13 +209,9 @@ def shapely_geoms_to_geojson_featurecollection(
 
 
 def _count_vertices(geom) -> int:
-    """统计几何对象的节点数"""
-    if geom.geom_type == "Polygon":
-        return len(geom.exterior.coords) + sum(len(i.coords) for i in geom.interiors)
-    elif geom.geom_type == "LineString":
-        return len(geom.coords)
-    elif geom.geom_type == "MultiPolygon":
-        return sum(_count_vertices(p) for p in geom.geoms)
-    elif geom.geom_type == "MultiLineString":
-        return sum(len(ls.coords) for ls in geom.geoms)
-    return 0
+    """统计几何对象的节点数（Shapely 2 C 级统计，完整支持 Point/MultiPoint/GeometryCollection）。"""
+    import shapely
+
+    if geom is None or geom.is_empty:
+        return 0
+    return int(shapely.get_num_coordinates(geom))

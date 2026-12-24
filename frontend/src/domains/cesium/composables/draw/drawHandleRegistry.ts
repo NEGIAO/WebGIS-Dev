@@ -477,7 +477,14 @@ export function createDrawHandleRegistry({
         });
 
         const handler = new C.ScreenSpaceEventHandler(viewer.scene.canvas);
-        editSession = { id: handle.id, handle, markers, handler, positions, dragging: null };
+        const release = () => {
+            if (!editSession || editSession.dragging === null) return;
+            editSession.dragging = null;
+            window.removeEventListener('pointerup', release);
+            setCameraControlEnabled(true);
+            commitEdit();
+        };
+        editSession = { id: handle.id, handle, markers, handler, positions, dragging: null, releasePointerUp: release };
 
         handler.setInputAction((movement: any) => {
             if (!editSession) return;
@@ -486,6 +493,8 @@ export function createDrawHandleRegistry({
             if (index < 0) return;
             editSession.dragging = index;
             setCameraControlEnabled(false);
+            window.removeEventListener('pointerup', release);
+            window.addEventListener('pointerup', release, { once: true });
         }, C.ScreenSpaceEventType.LEFT_DOWN);
 
         handler.setInputAction((movement: any) => {
@@ -497,12 +506,6 @@ export function createDrawHandleRegistry({
             viewer.scene.requestRender?.();
         }, C.ScreenSpaceEventType.MOUSE_MOVE);
 
-        const release = () => {
-            if (!editSession || editSession.dragging === null) return;
-            editSession.dragging = null;
-            setCameraControlEnabled(true);
-            commitEdit();
-        };
         handler.setInputAction(release, C.ScreenSpaceEventType.LEFT_UP);
 
         return true;
@@ -511,6 +514,9 @@ export function createDrawHandleRegistry({
     /** 退出顶点编辑（提交由 LEFT_UP 完成，这里只做清理） */
     function stopVertexEdit() {
         if (!editSession) return;
+        if (editSession.releasePointerUp) {
+            window.removeEventListener('pointerup', editSession.releasePointerUp);
+        }
         try {
             editSession.handler?.destroy?.();
         } catch {

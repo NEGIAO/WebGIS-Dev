@@ -11,7 +11,7 @@ def do_buffer(geoms_a: list, radius_m: float) -> dict:
     for geom in geoms_a:
         if geom is None or geom.is_empty:
             continue
-        buffered = geom.buffer(radius_m, resolution=64)
+        buffered = geom.buffer(radius_m, quad_segs=64)
         if not buffered.is_empty:
             result_geoms.append(buffered)
 

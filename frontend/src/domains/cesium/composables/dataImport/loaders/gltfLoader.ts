@@ -12,6 +12,7 @@ import { readImportJson } from '@common/data-import/jsonReader';
  */
 
 import { getExtension, createBlobUrl, revokeBlobUrl } from './utils';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 
 /**
  * 加载 GLTF/GLB 三维模型到 Cesium
@@ -149,6 +150,7 @@ export async function loadGltfFromUrl({
     const context = importContext(getViewer);
     const resource = context ? createModelImportResource(Cesium, trimmed, context) : trimmed;
     const model = await loadGltfWithCoords(Cesium, viewer, resource, displayName, coords, importSignal(getViewer), context);
+    if (!isViewerAlive(viewer)) return null;
     const id = `gltf_${++idCounter.current}`;
     // 与本地 File 导入同一 record 契约：type='gltf' → TOC 显隐/透明度/定位/重定位/移除全链路可用
     // blobUrl 仅本地 Blob 使用；远程用 sourceUrl（confirmGltfReposition 会优先 sourceUrl）
@@ -259,6 +261,7 @@ export async function loadGltfWithCoords(
 /** Await the public renderer readiness/error events instead of treating Entity creation as success. */
 export function waitForModelReady(model: any, viewer: any, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return Promise.reject(signal.reason || new DOMException('已取消', 'AbortError'));
+    if (!isViewerAlive(viewer)) return Promise.reject(new Error('Viewer destroyed while waiting for model ready'));
     if (model.ready) return Promise.resolve();
     return new Promise((resolve, reject) => {
         const cleanups: Array<() => void> = [];
@@ -274,8 +277,20 @@ export function waitForModelReady(model: any, viewer: any, signal?: AbortSignal)
         const abort = () => finish(signal?.reason || new DOMException('已取消', 'AbortError'));
         signal?.addEventListener('abort', abort, { once: true });
         cleanups.push(() => signal?.removeEventListener('abort', abort));
+        const destroyTimer = setInterval(() => {
+            if (!isViewerAlive(viewer)) {
+                finish(new Error('Viewer destroyed while waiting for model ready'));
+            }
+        }, 250);
+        cleanups.push(() => clearInterval(destroyTimer));
         // GPU uploads can require several render frames under requestRenderMode.
-        const offRender = viewer.scene.postRender?.addEventListener(() => { if (!model.ready) viewer.scene.requestRender?.(); });
+        const offRender = viewer.scene.postRender?.addEventListener(() => {
+            if (!isViewerAlive(viewer)) {
+                finish(new Error('Viewer destroyed while waiting for model ready'));
+                return;
+            }
+            if (!model.ready) viewer.scene.requestRender?.();
+        });
         if (offRender) cleanups.push(offRender);
         viewer.scene.requestRender?.();
         if (model.ready) finish();

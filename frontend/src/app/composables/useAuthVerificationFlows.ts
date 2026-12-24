@@ -11,7 +11,7 @@ import {
     apiAuthResetPassword,
     apiAuthSendCode,
     apiAuthVerifyCode,
-} from '@/api/backend';
+} from '@/api/backend/auth';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import {
     getUserDisplayName,
@@ -47,14 +47,25 @@ export interface UseAuthVerificationFlowsOptions {
 }
 
 function extractErrorDetail(error: any, fallback: string): string {
-    return String(error?.originalError?.response?.data?.detail || error?.message || fallback);
+    const rawDetail = error?.originalError?.response?.data?.detail;
+    if (error?.message && String(error.message).trim()) return String(error.message).trim();
+    if (typeof rawDetail === 'string' && rawDetail.trim()) return rawDetail.trim();
+    if (rawDetail && typeof rawDetail === 'object' && typeof rawDetail.message === 'string') {
+        return rawDetail.message.trim() || fallback;
+    }
+    return fallback;
 }
 
 function analyzeSendError(error: any): { isTimeout: boolean; isRateLimited: boolean } {
     const isTimeout =
-        error?.code === 'ECONNABORTED' || /timeout/i.test(String(error?.message || ''));
+        error?.status === 408 ||
+        error?.code === 'ECONNABORTED' ||
+        error?.originalError?.code === 'ECONNABORTED' ||
+        /timeout/i.test(String(error?.message || ''));
     const isRateLimited =
-        Boolean(error?.isQuotaExceeded) || error?.originalError?.response?.status === 429;
+        Boolean(error?.isQuotaExceeded) ||
+        error?.status === 429 ||
+        error?.originalError?.response?.status === 429;
     return { isTimeout, isRateLimited };
 }
 

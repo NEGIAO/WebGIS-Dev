@@ -97,7 +97,7 @@
 }
 
 .switch-item input[type='checkbox'] {
-    accent-color: #4ade80;
+    accent-color: var(--brand-accent-light);
 }
 
 .fx-chart {

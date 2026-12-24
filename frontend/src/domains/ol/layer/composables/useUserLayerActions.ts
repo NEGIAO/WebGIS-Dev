@@ -17,6 +17,7 @@ import {
 import { compileOlGeometry, compileOlLabelAuto } from '@ol/services/portrayal/olPresentationCompiler';
 import { disposeOwnedOverlays } from '@ol/drawing/composables/useOwnedOverlayRegistry';
 import { createSystemEnvelope, unregisterQuerySource } from '@common/data-protocol/querySource';
+import { clearManagedVectorQueryDescriptor } from './useManagedLayerRegistry';
 import { measureOlLayerFeatures } from '@ol/layer/feature/useLayerGeometryMeasure';
 import { forgetSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import { layerActionFailed, layerActionOk, type LayerActionResult } from '@common/map-adapter/types';
@@ -31,6 +32,8 @@ export interface UserLayerActionsDeps {
     emitGraphicsOverview: () => void;
     isRouteManagedLayer?: (options: { layerId: string; removed: any }) => boolean;
     onRouteManagedLayerRemoved?: (options: { layerId: string; removed: any }) => void;
+    isLocationManagedLayer?: (options: { layerId: string; removed: any }) => boolean;
+    onLocationManagedLayerRemoved?: (options: { layerId: string; removed: any }) => void;
     mergeStyleConfig: (currentConfig: any, patch: any) => any;
     applyManagedLayerStyle: (target: any) => void;
     styleTemplates?: Record<string, any>;
@@ -51,6 +54,8 @@ export function useUserLayerActions({
     emitGraphicsOverview,
     isRouteManagedLayer,
     onRouteManagedLayerRemoved,
+    isLocationManagedLayer,
+    onLocationManagedLayerRemoved,
     mergeStyleConfig,
     applyManagedLayerStyle,
     styleTemplates,
@@ -65,10 +70,41 @@ export function useUserLayerActions({
 
     let extentOverlaySource: VectorSource | null = null;
     let extentOverlayLayer: VectorLayer<VectorSource> | null = null;
+    let extentOverlayOwnerMap: any = null;
+    const extentOverlayStyleCache = new WeakMap<object, { revision: number; key: string; styles: any[] }>();
+
+    function disposeExtentOverlay(): void {
+        if (extentOverlayLayer && extentOverlayOwnerMap) {
+            try {
+                extentOverlayOwnerMap.removeLayer(extentOverlayLayer);
+            } catch {
+                /* ignore */
+            }
+        }
+        try {
+            extentOverlaySource?.clear?.();
+        } catch {
+            /* ignore */
+        }
+        try {
+            extentOverlayLayer?.dispose?.();
+        } catch {
+            /* ignore */
+        }
+        extentOverlaySource = null;
+        extentOverlayLayer = null;
+        extentOverlayOwnerMap = null;
+    }
 
     function ensureExtentOverlay(): VectorSource | null {
-        if (!mapInstance?.value) return null;
-        if (extentOverlaySource && extentOverlayLayer) return extentOverlaySource;
+        const currentMap = mapInstance?.value;
+        if (!currentMap) return null;
+        if (extentOverlaySource && extentOverlayLayer && extentOverlayOwnerMap === currentMap) {
+            return extentOverlaySource;
+        }
+        if (extentOverlayLayer || extentOverlayOwnerMap) {
+            disposeExtentOverlay();
+        }
         extentOverlaySource = new VectorSource();
         extentOverlayLayer = new VectorLayer({
             source: extentOverlaySource,
@@ -80,6 +116,12 @@ export function useUserLayerActions({
             style: (feature) => {
                 const label = String(feature.get('label') || '');
                 const color = String(feature.get('color') || '#f59e0b');
+                const revision = typeof (feature as any).getRevision === 'function' ? (feature as any).getRevision() : 0;
+                const key = `${label}|${color}`;
+                const cached = extentOverlayStyleCache.get(feature);
+                if (cached && cached.revision === revision && cached.key === key) {
+                    return cached.styles;
+                }
                 const resolved = resolvePresentation(
                     createStyleDocument({
                         sourcePolicy: 'replace',
@@ -103,10 +145,12 @@ export function useUserLayerActions({
                 );
                 const styles = compileOlGeometry(resolved);
                 if (label) styles.push(compileOlLabelAuto(resolved.label, label));
+                extentOverlayStyleCache.set(feature, { revision, key, styles });
                 return styles;
             },
         });
-        mapInstance.value.addLayer(extentOverlayLayer);
+        currentMap.addLayer(extentOverlayLayer);
+        extentOverlayOwnerMap = currentMap;
         return extentOverlaySource;
     }
 
@@ -276,6 +320,56 @@ export function useUserLayerActions({
     }
 
     /**
+     * 切换单波段栅格图层色带。
+     */
+    async function setUserLayerColorRamp({
+        layerId,
+        colorRamp,
+    }: {
+        layerId?: any;
+        colorRamp?: string | null;
+    } = {}): Promise<LayerActionResult> {
+        const id = normalizeLayerId(layerId);
+        const target = findUserLayer(id);
+        if (!target) {
+            return layerActionFailed('LAYER_NOT_FOUND', `No user layer matches id "${id}"`, id);
+        }
+
+        const apply = target.metadata?.applyRasterColorRamp;
+        if (typeof apply !== 'function') {
+            return layerActionFailed(
+                'NOT_SINGLE_BAND_RASTER',
+                '当前图层不是单波段栅格，或未提供色带切换入口',
+                id,
+            );
+        }
+
+        const nextRamp = String(colorRamp || '').trim();
+        let applied: { colorRamp: string } | null;
+        try {
+            applied = await apply(nextRamp);
+        } catch (error: any) {
+            return layerActionFailed(
+                'COLOR_RAMP_APPLY_FAILED',
+                `切换栅格色带失败：${error?.message || error}`,
+                id,
+            );
+        }
+
+        const appliedRamp = applied?.colorRamp ?? nextRamp;
+        target.metadata = { ...(target.metadata || {}), rasterColorRamp: appliedRamp };
+        const standardItem = target.standardTocItem || target.metadata?.standardTocItem;
+        if (standardItem) {
+            standardItem.metadata = {
+                ...(standardItem.metadata || {}),
+                rasterColorRamp: appliedRamp,
+            };
+        }
+        emitUserLayersChange();
+        return layerActionOk(id, { colorRamp: appliedRamp });
+    }
+
+    /**
      * 删除用户图层（**不可撤销**）。
      *
      * @returns 统一结果，并回带被删图层的名称与要素数 —— Agent 需要据此如实汇报
@@ -306,6 +400,7 @@ export function useUserLayerActions({
         forgetSourceSnapshot(id);
         unregisterQuerySource(id);
         unregisterQuerySource(`raster_${id}`);
+        clearManagedVectorQueryDescriptor(id);
         removeLayerExtentOverlay(id);
         disposeOwnedOverlays(mapInstance.value, id);
 
@@ -315,8 +410,13 @@ export function useUserLayerActions({
                 return layerActionFailed('LAYER_NOT_FOUND', `No user layer matches id "${id}"`, id);
             }
             managedLayers.forEach((layer: any) => {
+                const layerSourceType = String(layer?.get?.('sourceType') || '');
+                const isReusable = layerSourceType === 'location' || layerSourceType === 'route';
                 clearLayerSource(layer);
                 mapInstance.value.removeLayer(layer);
+                if (!isReusable || layer?.get?.('isLabelLayer')) {
+                    layer.dispose?.();
+                }
             });
             emitGraphicsOverview();
             return layerActionOk(id, {
@@ -327,6 +427,8 @@ export function useUserLayerActions({
         }
 
         const removed = userDataLayers[idx];
+        const isRoute = !!isRouteManagedLayer?.({ layerId: id, removed });
+        const isLocation = !!isLocationManagedLayer?.({ layerId: id, removed }) || removed?.sourceType === 'location';
         removed._disposePresentation?.();
         removed._disposeImportResources?.();
         const layersToRemove = new Set(
@@ -338,11 +440,18 @@ export function useUserLayerActions({
             // 几何/标注共用 source：只清一次；clearLayerSource 内部应对二次调用安全
             clearLayerSource(layer);
             mapInstance.value.removeLayer(layer);
+            const isReusableMainLayer = (isRoute || isLocation) && layer === removed.layer;
+            if (!isReusableMainLayer) {
+                layer.dispose?.();
+            }
         });
         userDataLayers.splice(idx, 1);
 
-        if (isRouteManagedLayer?.({ layerId: id, removed })) {
+        if (isRoute) {
             onRouteManagedLayerRemoved?.({ layerId: id, removed });
+        }
+        if (isLocation) {
+            onLocationManagedLayerRemoved?.({ layerId: id, removed });
         }
 
         refreshUserLayerZIndex();
@@ -813,6 +922,7 @@ export function useUserLayerActions({
         setUserLayerVisibility,
         setUserLayerOpacity,
         setUserLayerNodata,
+        setUserLayerColorRamp,
         toggleUserLayerExtent,
         resolveUserLayerExtent4326,
         listExtentSources,
@@ -827,5 +937,6 @@ export function useUserLayerActions({
         setLayerVisibility,
         zoomToUserLayer,
         viewUserLayer,
+        disposeExtentOverlay,
     };
 }

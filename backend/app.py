@@ -28,11 +28,9 @@ from config import build_public_config, get_settings, get_str, masked_summary
 
 from core.time_utils import hourly_chime_task
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
-from starlette.background import BackgroundTasks
+from fastapi.responses import JSONResponse
 from api.statistics import online_presence_mirror_task, router as statistics_router
 from api.location import router as location_router
 from api.external_proxy import router as external_proxy_router
@@ -109,16 +107,6 @@ def _patch_uvicorn_logging_with_seq():
 
 
 _patch_uvicorn_logging_with_seq()
-
-# ==================== 统一响应模型 ====================
-
-
-class ApiResponse(BaseModel):
-    """统一 API 响应格式"""
-    code: int = 200
-    message: str = "success"
-    data: Any = None
-
 
 # ==================== 生命周期管理 ====================
 
@@ -300,6 +288,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("IP 定位服务关闭异常: %s", e)
 
+    # 关闭认证模块级复用 HTTP 客户端
+    try:
+        from api.auth.email_avatar import close_gravatar_client
+        await close_gravatar_client()
+    except Exception as e:
+        logger.warning("Gravatar 客户端关闭异常: %s", e)
+
+    try:
+        from api.auth.turnstile import close_turnstile_client
+        await close_turnstile_client()
+    except Exception as e:
+        logger.warning("Turnstile 客户端关闭异常: %s", e)
+
     try:
         client = getattr(app.state, "http_client", None)
         if client is not None:
@@ -430,7 +431,17 @@ async def check_startup_state(request: Request, call_next):
     - 正常路径：init_auth_storage() 仅做一次布尔检查即返回。
     - 降级路径：尝试重新初始化认证存储，恢复成功则继续处理。
     """
-    allowlist = {"/", "/health", "/docs", "/redoc", "/openapi.json", "/api/info", "/api/webhook"}
+    allowlist = {
+        "/",
+        "/health",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/api/info",
+        "/api/webhook",
+        "/monitor/logs/stream",
+        "/monitor/logs/config",
+    }
     if request.url.path in allowlist:
         return await call_next(request)
 

@@ -10,9 +10,12 @@
  * @param {() => import('cesium')} options.getCesium - 获取 Cesium 对象
  * @returns {{ initNavigation: () => Promise<void>, cleanupNavigation: () => void }}
  */
+import { isViewerAlive } from '../../utils/viewerGuard';
+
 export function useCesiumNavigation({ getViewer, getCesium }: { getViewer: () => any; getCesium: () => any }) {
     /** @type {InstanceType<typeof import('../../vendors/cesium-navigation/CesiumNavigation').default> | null} */
     let navigationInstance: any = null;
+    let initGeneration = 0;
 
     /**
      * 初始化导航控件（罗盘、缩放、比例尺）
@@ -20,13 +23,18 @@ export function useCesiumNavigation({ getViewer, getCesium }: { getViewer: () =>
      */
     async function initNavigation() {
         const viewer = getViewer?.();
-        if (!viewer) {
+        if (!isViewerAlive(viewer)) {
             console.warn('[CesiumNavigation] viewer 未就绪，跳过初始化');
             return;
         }
+        cleanupNavigation();
+        const gen = ++initGeneration;
 
         try {
             const { default: CesiumNavigation } = await import('../../vendors/cesium-navigation/CesiumNavigation');
+            if (gen !== initGeneration || !isViewerAlive(viewer) || getViewer?.() !== viewer) {
+                return;
+            }
             const Cesium = getCesium?.();
 
             // 内嵌 cesium-navigation 为 JS 风格构造函数（内部用 arguments 转发给 initialize），
@@ -73,6 +81,7 @@ export function useCesiumNavigation({ getViewer, getCesium }: { getViewer: () =>
      * 销毁导航控件，释放 DOM 和事件监听
      */
     function cleanupNavigation() {
+        initGeneration += 1;
         if (navigationInstance) {
             try {
                 navigationInstance.destroy();

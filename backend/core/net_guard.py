@@ -106,6 +106,14 @@ def is_private_ip(ip: Any) -> bool:
     """
     if ip is None:
         return False
+    if isinstance(ip, str):
+        text = ip.strip().strip("[]")
+        if not text or "%" in text:
+            return True
+        try:
+            ip = ipaddress.ip_address(text)
+        except ValueError:
+            return True
     return bool(
         not ip.is_global
         or ip.is_private

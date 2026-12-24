@@ -5,14 +5,14 @@
  * 主视图范围投影、多波段合成 RGBA 画布。均为纯数据加工，不触碰图层树与 UI。
  */
 
-import { toLonLat, transform, transformExtent, get as getProjection, equivalent } from 'ol/proj';
+import { transform, transformExtent, get as getProjection, equivalent } from 'ol/proj';
 import {
     stretchToByte,
     isNoDataValue,
-    isRasterUploadLayer,
     nodataSpecMatches,
     nodataSpecMatchesAll,
 } from '@common/data-import/rasterUtils';
+import { sampleRasterRampRgb } from '@common/data-import/rasterColorRamp';
 import { normalizeProjectionCode } from '@common/map-view/geo/index';
 import { yieldSlice } from '@common/data-import/yieldUi';
 
@@ -46,7 +46,6 @@ export interface RasterSamplerDeps {
 export function createRasterSamplers({
     mapInstance,
     message,
-    userDataLayers,
     reportImportProgress,
 }: RasterSamplerDeps) {
     async function getGeotiffFromBlob() {
@@ -132,18 +131,22 @@ export function createRasterSamplers({
      * @param {Object|null} stretchRange - 拉伸范围 { min, max }
      * @returns {boolean} 是否应跳过该像素
      */
-    function isAllNoDataOrOutOfRange(values: any, nodataValue: any, stretchRange: any) {
+    function isOutOfStretchRange(values: any, stretchRange: any) {
         const stretchMin = Number.isFinite(stretchRange?.min) ? stretchRange.min : null;
         const stretchMax = Number.isFinite(stretchRange?.max) ? stretchRange.max : null;
-        const outOfStretch =
+        return (
             values.length === 1 &&
             Number.isFinite(stretchMin) &&
             Number.isFinite(stretchMax) &&
             Number.isFinite(values[0]) &&
-            (values[0] < stretchMin || values[0] > stretchMax);
+            (values[0] < stretchMin || values[0] > stretchMax)
+        );
+    }
+
+    function isAllNoDataOrOutOfRange(values: any, nodataValue: any, stretchRange: any) {
         return (
             (nodataValue !== null && values.every((v: any) => isNoDataValue(v, nodataValue))) ||
-            outOfStretch
+            isOutOfStretchRange(values, stretchRange)
         );
     }
 
@@ -173,6 +176,7 @@ export function createRasterSamplers({
         getNodataValue = null,
         getNodataSpec = null,
         stretchRange = null,
+        alphaBandIndex = null,
         readPixelValues,
     }: Record<string, any>) {
         if (!width || !height || !extent || typeof readPixelValues !== 'function') return null;
@@ -206,9 +210,17 @@ export function createRasterSamplers({
             const values = await readPixelValues(px, py);
             const activeNodata = resolveNodata();
             const spec = resolveSpec();
+            // 仅用数据波段判定 NoData / 拉伸越界（剔除 alpha 波段，与 WebGL buildMultibandColorExpression 同口径）
+            const dataValues =
+                alphaBandIndex !== null && alphaBandIndex !== undefined
+                    ? values.filter((_: any, idx: number) => idx !== alphaBandIndex - 1)
+                    : values.length >= 3
+                      ? values.slice(0, 3)
+                      : values;
+            const outOfStretch = isOutOfStretchRange(dataValues, stretchRange);
             const allNoData = spec
-                ? nodataSpecMatchesAll(spec, values)
-                : isAllNoDataOrOutOfRange(values, activeNodata, stretchRange);
+                ? nodataSpecMatchesAll(spec, dataValues) || outOfStretch
+                : isAllNoDataOrOutOfRange(dataValues, activeNodata, stretchRange);
 
             return {
                 values,
@@ -231,6 +243,7 @@ export function createRasterSamplers({
         getNodataValue = null,
         getNodataSpec = null,
         stretchRange = null,
+        alphaBandIndex = null,
     }: Record<string, any>) {
         if (!image) return null;
         const width = image.getWidth();
@@ -247,6 +260,7 @@ export function createRasterSamplers({
             getNodataValue,
             getNodataSpec,
             stretchRange,
+            alphaBandIndex,
             readPixelValues: async (px: any, py: any) => {
                 const raster = await image.readRasters({ window: [px, py, px + 1, py + 1] });
                 const bands = Array.isArray(raster) ? raster : [raster];
@@ -269,6 +283,7 @@ export function createRasterSamplers({
         getNodataValue = null,
         getNodataSpec = null,
         stretchRange = null,
+        alphaBandIndex = null,
     }: Record<string, any>) {
         if (!bands?.length) return null;
 
@@ -281,63 +296,12 @@ export function createRasterSamplers({
             getNodataValue,
             getNodataSpec,
             stretchRange,
+            alphaBandIndex,
             readPixelValues: (px: any, py: any) => {
                 const idx = py * width + px;
                 return bands.map((band: any) => band?.[idx]);
             },
         });
-    }
-
-    /**
-     * 在指定地图坐标处查询所有可见栅格图层的像元值
-     * 按图层 order 倒序遍历，返回第一个有效采样结果
-     * @param {number[]} mapCoordinate - 地图坐标 [x, y]
-     * @returns {Promise<Object|null>} 包含图层名称、波段值等信息的对象，无结果时返回 null
-     */
-    async function queryRasterValueAtCoordinate(mapCoordinate: any) {
-        if (!mapInstance.value) return null;
-        const mapProjection = mapInstance.value.getView().getProjection();
-        const rasterLayers = [...userDataLayers]
-            .filter(
-                (item) =>
-                    item.visible &&
-                    isRasterUploadLayer(item) &&
-                    typeof item.metadata?.rasterSampler === 'function',
-            )
-            .sort((a, b) => (b.order ?? 0) - (a.order ?? 0));
-
-        for (const item of rasterLayers) {
-            try {
-                const sampled = await item.metadata.rasterSampler(mapCoordinate, mapProjection);
-                if (!sampled) continue;
-                if (sampled.allNoData) continue;
-
-                const lonlat = toLonLat(mapCoordinate);
-                const payload: Record<string, any> = {
-                    图层名称: item.name,
-                    图层类型: '栅格',
-                    像元列行: `${sampled.pixel[0]}, ${sampled.pixel[1]}`,
-                    点击经度: Number(lonlat[0].toFixed(6)),
-                    点击纬度: Number(lonlat[1].toFixed(6)),
-                };
-
-                sampled.values.forEach((v: any, idx: number) => {
-                    const key = `波段${idx + 1}`;
-                    payload[key] =
-                        sampled.nodataValue !== null && isNoDataValue(v, sampled.nodataValue)
-                            ? 'NoData'
-                            : Number.isFinite(v)
-                              ? Number(v.toFixed(6))
-                              : String(v);
-                });
-
-                return payload;
-            } catch (err: any) {
-                message.warning(`Raster sample failed: ${err?.message || err}`, { duration: 3200 });
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -392,6 +356,7 @@ export function createRasterSamplers({
         bandStats,
         alphaStats,
         alphaBandIndex,
+        colorRamp = 'elevation',
         name = '栅格图层',
         signal,
     }: Record<string, any>) {
@@ -408,6 +373,7 @@ export function createRasterSamplers({
             Boolean(alphaStats);
         const useChunked = pixelCount > TIF_CHUNK_THRESHOLD;
         const hasNodata = Boolean(nodataSpec?.values?.length || nodataSpec?.ranges?.length);
+        const rampColor = { r: 0, g: 0, b: 0 };
 
         const processPixelRange = (start: any, end: any) => {
             for (let i = start; i < end; i++) {
@@ -433,14 +399,14 @@ export function createRasterSamplers({
                         rgba[p + 3] = 0;
                         continue;
                     }
-                    const v = stretchToByte(
-                        rSrc,
-                        singleBandStretch?.min ?? 0,
-                        singleBandStretch?.max ?? 1,
-                    );
-                    r = v;
-                    g = 255 - v;
-                    b = 0;
+                    const minVal = singleBandStretch?.min ?? 0;
+                    const maxVal = singleBandStretch?.max ?? 1;
+                    const rangeVal = maxVal - minVal || 1;
+                    const t = (rSrc - minVal) / rangeVal;
+                    sampleRasterRampRgb(colorRamp, t, rampColor);
+                    r = rampColor.r;
+                    g = rampColor.g;
+                    b = rampColor.b;
                 } else {
                     // 多波段掩膜：三个显示波段**同时**等于 NoData 才判为背景。
                     // 用 any 会把「纯红像素（G=B=0）」一并判成背景。
@@ -526,7 +492,6 @@ export function createRasterSamplers({
         createRasterSampler,
         createGeoTiffSampler,
         createExtentRasterSampler,
-        queryRasterValueAtCoordinate,
         projectExtentToMapView,
         buildRgbaFromBands,
     };

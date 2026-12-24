@@ -1,5 +1,6 @@
 import { watch } from 'vue';
 import { abortTileSourceRequests } from '@ol/tile-source/index';
+import { disposeStyleGroupLayer } from './basemapLayerFactory';
 
 /**
  * Basemap selection watcher feature
@@ -139,6 +140,11 @@ export function createBasemapSelectionWatcher({
         const layer = layerInstances[normalizedLayerId];
         if (!layer) return;
 
+        if (typeof layer.getLayers === 'function') {
+            disposeStyleGroupLayer(layer);
+            return;
+        }
+
         const source = layer.getSource?.();
         if (source) {
             // Abort first so pending tile fetches release browser and OL queue slots.
@@ -194,6 +200,11 @@ export function createBasemapSelectionWatcher({
             if (!normalizedLayerId || keepSet.has(normalizedLayerId)) return;
 
             if (typeof isBasemapLayerId === 'function' && !isBasemapLayerId(normalizedLayerId)) {
+                return;
+            }
+
+            if (typeof layer?.getLayers === 'function') {
+                disposeStyleGroupLayer(layer);
                 return;
             }
 

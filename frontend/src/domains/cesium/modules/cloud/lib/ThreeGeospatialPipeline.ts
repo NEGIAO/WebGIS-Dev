@@ -1095,9 +1095,17 @@ uniform sampler2D irradiance_texture;
   }
 
   _taaUpdateVP() {
-    this._taa.prevVP = this._taa.curVP;
+    if (!this.params.temporalEnabled || this._cloudSplitMode) return;
+    if (!this._taa.prevVP) this._taa.prevVP = new Cesium.Matrix4();
     const cam = this.viewer.camera;
-    this._taa.curVP = Cesium.Matrix4.multiply(cam.frustum.projectionMatrix, cam.viewMatrix, new Cesium.Matrix4());
+    if (!this._taa.curVP) {
+      this._taa.curVP = new Cesium.Matrix4();
+      Cesium.Matrix4.multiply(cam.frustum.projectionMatrix, cam.viewMatrix, this._taa.curVP);
+      Cesium.Matrix4.clone(this._taa.curVP, this._taa.prevVP);
+      return;
+    }
+    Cesium.Matrix4.clone(this._taa.curVP, this._taa.prevVP);
+    Cesium.Matrix4.multiply(cam.frustum.projectionMatrix, cam.viewMatrix, this._taa.curVP);
   }
 
   // ── GUI ────────────────────────────────────────────────────────────────
@@ -1418,28 +1426,11 @@ uniform sampler2D irradiance_texture;
 
       // 9. postRender: TAA capture + frame count
       this._listeners.push(viewer.scene.postRender.addEventListener(() => {
+        if (!this.viewer || this.viewer.isDestroyed?.()) return;
         this._taaUpdateVP();
         // 拆分模式下 in-shader TAA 关闭，跳过整屏 readPixels 回读，避免无谓带宽
         if (this.params.temporalEnabled && !this._cloudSplitMode) this._taaCapture();
         this._frameCount++;
-      }));
-      this._listeners.push(viewer.camera.changed.addEventListener(() => {
-        Cesium.Cartographic.fromCartesian(
-          viewer.camera.positionWC,
-          viewer.scene.globe.ellipsoid
-        );
-        const atmBottomRadius = Number(
-          this.atmosphere?.getAtmosphereForClouds?.()?.getUniforms?.()?.bottomRadius?.() ?? NaN
-        );
-        const usedBottomRadius = Number.isFinite(atmBottomRadius)
-          ? atmBottomRadius
-          : (Number(this.params.bottomRadius) || 0);
-        const corr = this._getAltitudeCorrectionOffset(usedBottomRadius);
-        Cesium.Cartesian3.add(
-          viewer.camera.positionWC,
-          corr,
-          new Cesium.Cartesian3()
-        );
       }));
 
       if (this.enableGui) this._setupGUI();
@@ -1452,30 +1443,50 @@ uniform sampler2D irradiance_texture;
   // ── Destroy ────────────────────────────────────────────────────────────
 
   destroy() {
-    for (const remove of this._listeners) if (typeof remove === "function") remove();
-    this._listeners = [];
-    const stages = this.viewer?.scene?.postProcessStages;
-    if (stages && this.cloudStage) { try { stages.remove(this.cloudStage); } catch { /* ignore */ } }
-    this.cloudStage = null;
-    try { this.aerial?.destroy(); } catch { /* ignore */ } this.aerial = null;
-    try { this.atmosphere?.destroy(); } catch { /* ignore */ } this.atmosphere = null;
-    try { this._destroyBSMPasses({ disableShadow: false }); } catch { /* ignore */ }
-    const gl = this.viewer?.scene?.context?._gl;
-    if (gl) {
-      if (this._bsm.blitFbo) gl.deleteFramebuffer(this._bsm.blitFbo);
-      if (this._bsm.blitProg) gl.deleteProgram(this._bsm.blitProg);
-      if (this._bsm.blitVbo) gl.deleteBuffer(this._bsm.blitVbo);
-      if (this._bsm.blitVao) gl.deleteVertexArray(this._bsm.blitVao);
-      if (this._taa.texA) gl.deleteTexture(this._taa.texA);
-      if (this._taa.texB) gl.deleteTexture(this._taa.texB);
-      if (this._taa.pbo) gl.deleteBuffer(this._taa.pbo);
+    const viewerAlive = Boolean(this.viewer && !this.viewer.isDestroyed?.());
+    if (viewerAlive) {
+      for (const remove of this._listeners) {
+        if (typeof remove === "function") {
+          try { remove(); } catch { /* ignore */ }
+        }
+      }
     }
-    this._bsm = { pass: null, resolve: null, blitFbo: null, blitProg: null, blitVbo: null, blitLoc: null };
-    this._bsmResourceSignature = null;
-    this._bsmSharedTexture = null;
-    this._taa = { texA: null, texB: null, current: 0, pbo: null, pboReady: false, w: 0, h: 0, frameCount: 0, prevVP: null, curVP: null };
-    if (this.textures) { for (const k in this.textures) { try { this.textures[k]?.destroy?.(); } catch { /* ignore */ } } this.textures = null; }
-    if (this._gui) { this._gui.destroy(); this._gui = null; }
-    this._ready = null;
+    this._listeners = [];
+    try {
+      const stages = viewerAlive ? this.viewer?.scene?.postProcessStages : null;
+      if (stages && this.cloudStage) {
+        try { stages.remove(this.cloudStage); } catch { /* ignore */ }
+      }
+      this.cloudStage = null;
+      try { this.aerial?.destroy(); } catch { /* ignore */ } this.aerial = null;
+      try { this.atmosphere?.destroy(); } catch { /* ignore */ } this.atmosphere = null;
+      try { this._destroyBSMPasses({ disableShadow: false }); } catch { /* ignore */ }
+      const gl = viewerAlive ? this.viewer?.scene?.context?._gl : null;
+      if (gl) {
+        if (this._bsm.blitFbo) gl.deleteFramebuffer(this._bsm.blitFbo);
+        if (this._bsm.blitProg) gl.deleteProgram(this._bsm.blitProg);
+        if (this._bsm.blitVbo) gl.deleteBuffer(this._bsm.blitVbo);
+        if (this._bsm.blitVao) gl.deleteVertexArray(this._bsm.blitVao);
+        if (this._taa.texA) gl.deleteTexture(this._taa.texA);
+        if (this._taa.texB) gl.deleteTexture(this._taa.texB);
+        if (this._taa.pbo) gl.deleteBuffer(this._taa.pbo);
+      }
+    } finally {
+      this._bsm = { pass: null, resolve: null, blitFbo: null, blitProg: null, blitVbo: null, blitLoc: null };
+      this._bsmResourceSignature = null;
+      this._bsmSharedTexture = null;
+      this._taa = { texA: null, texB: null, current: 0, pbo: null, pboReady: false, w: 0, h: 0, frameCount: 0, prevVP: null, curVP: null };
+      if (this.textures) {
+        for (const k in this.textures) {
+          try { this.textures[k]?.destroy?.(); } catch { /* ignore */ }
+        }
+        this.textures = null;
+      }
+      if (this._gui) {
+        try { this._gui.destroy(); } catch { /* ignore */ }
+        this._gui = null;
+      }
+      this._ready = null;
+    }
   }
 }

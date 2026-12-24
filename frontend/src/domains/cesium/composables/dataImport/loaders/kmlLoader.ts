@@ -30,8 +30,11 @@ import {
     resolveProjectionOrDefault,
 } from '@common/data-import/crsAware';
 import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
+import { ensureCrsDef } from '@common/data-import/crs/crs-engine';
+import { normalizeProjectionCode } from '@common/data-import/crs/crsUtils';
 import type { ImportContext } from '@common/data-import/pipeline/types';
-import { transform } from 'ol/proj';
+import proj4 from 'proj4';
+import { isViewerAlive } from '../../../utils/viewerGuard';
 import {
     flyToEntity,
     revokeBlobUrl,
@@ -78,7 +81,8 @@ function normalizeKmlNamespace(kmlText: string): string {
  * @returns {Promise<string>} 重投影后的KML文本(解析失败原样返回)
  */
 async function reprojectKmlToWgs84(kmlText: string, sourceProjection: string | null): Promise<string> {
-    if (!sourceProjection || sourceProjection.toUpperCase() === WGS84) {
+    const normalizedSource = String(normalizeProjectionCode(sourceProjection) || '').trim();
+    if (!normalizedSource || normalizedSource.toUpperCase() === WGS84) {
         return kmlText;
     }
 
@@ -87,6 +91,17 @@ async function reprojectKmlToWgs84(kmlText: string, sourceProjection: string | n
 
     const coordinateNodes = Array.from(xml.getElementsByTagName('coordinates'));
     if (!coordinateNodes.length) return kmlText;
+
+    ensureCrsDef(WGS84);
+    const hasSource = ensureCrsDef(normalizedSource);
+    if (!hasSource) return kmlText;
+    let converter: { forward: (coords: number[]) => number[] };
+    try {
+        converter = proj4(normalizedSource, WGS84);
+    } catch (error) {
+        console.warn(`[KML] 无法初始化投影转换器 (${normalizedSource} -> ${WGS84})，保留原始坐标:`, error);
+        return kmlText;
+    }
 
     for (const node of coordinateNodes) {
         const raw = String(node.textContent || '').trim();
@@ -106,11 +121,8 @@ async function reprojectKmlToWgs84(kmlText: string, sourceProjection: string | n
                         return chunk;
                     }
                     try {
-                        const [lon, lat] = transform(
-                            [parts[0], parts[1]],
-                            sourceProjection,
-                            WGS84,
-                        );
+                        const [lon, lat] = converter.forward([parts[0], parts[1]]);
+                        if (!Number.isFinite(lon) || !Number.isFinite(lat)) return chunk;
                         const out = [Number(lon.toFixed(10)), Number(lat.toFixed(10))];
                         if (Number.isFinite(parts[2])) out.push(parts[2]);
                         return out.join(',');
@@ -230,20 +242,26 @@ export async function loadKML({
     const context = importContext(getViewer);
     context?.reportProgress({ stage: 'parsing', message: '正在解析 KML 坐标和样式…' });
     await context?.yieldToMain();
+    if (!isViewerAlive(viewer)) return null;
     const buffer = await file.arrayBuffer();
+    if (!isViewerAlive(viewer)) return null;
     const kmlText = decodeTextContent(buffer);
 
     // 投影检测 + 命名空间归一化 + 坐标重投影(和ol行为保持一致)
     const { kmlText: preparedText } = await prepareKmlText(kmlText, 'KML', overrideCrs, context, file.name);
+    if (!isViewerAlive(viewer)) return null;
 
     context?.reportProgress({ stage: 'preparing', message: '正在创建 KML 实体…' });
     await context?.yieldToMain();
+    if (!isViewerAlive(viewer)) return null;
     const dataSource = await loadKmlDataSource(Cesium, viewer, preparedText);
+    if (!isViewerAlive(viewer)) return null;
 
     const id = `kml_${++nextId.current}`;
     dataSource.name = file.name;
 
     await viewer.dataSources.add(dataSource);
+    if (!isViewerAlive(viewer)) return null;
     // 贴地统一由 groundPlacementService.applyOnImport 接管：
     // 保留源 altitudeMode/拉伸语义；后置策略临时钳制并保存可恢复的源 Property。
     // 地面叠放定序（对标 QGIS 图例：文档在前的 Folder 在上）：线/面同体系递进 zIndex，
@@ -294,25 +312,47 @@ export async function loadKMZ({
     const context = importContext(getViewer);
     context?.reportProgress({ stage: 'parsing', message: '正在解压 KMZ 资源…' });
     await context?.yieldToMain();
+    if (!isViewerAlive(viewer)) return null;
     const { extractKmlFromKmz } = await import('@common/data-import/useKmzLoader');
+    if (!isViewerAlive(viewer)) return null;
     const { kmlString, resourceBlobUrls } = await extractKmlFromKmz(file, {
         rewriteResourceBlobUrls: true,
         onBlobUrl: (url: string) => ownImportBlob(getViewer, url),
     });
 
     for (const url of resourceBlobUrls) ownImportBlob(getViewer, url);
+    if (!isViewerAlive(viewer)) {
+        for (const url of resourceBlobUrls) revokeBlobUrl(url);
+        return null;
+    }
     try {
         // 投影检测 + 命名空间归一化 + 坐标重投影
         const { kmlText: preparedText } = await prepareKmlText(kmlString, 'KMZ', overrideCrs, context, file.name);
+        if (!isViewerAlive(viewer)) {
+            for (const url of resourceBlobUrls) revokeBlobUrl(url);
+            return null;
+        }
 
         context?.reportProgress({ stage: 'preparing', message: '正在创建 KMZ 实体…' });
         await context?.yieldToMain();
+        if (!isViewerAlive(viewer)) {
+            for (const url of resourceBlobUrls) revokeBlobUrl(url);
+            return null;
+        }
         const dataSource = await loadKmlDataSource(Cesium, viewer, preparedText);
+        if (!isViewerAlive(viewer)) {
+            for (const url of resourceBlobUrls) revokeBlobUrl(url);
+            return null;
+        }
 
         const id = `kmz_${++nextId.current}`;
         dataSource.name = file.name;
 
         await viewer.dataSources.add(dataSource);
+        if (!isViewerAlive(viewer)) {
+            for (const url of resourceBlobUrls) revokeBlobUrl(url);
+            return null;
+        }
         // 贴地双保险：同 loadKML，加载后实体级强制钳制
         // 地面叠放定序：同 loadKML（文档在前者在上，线/面同体系）
         applyGroundStackingZIndex(dataSource, 64, parseKmlPolygonStackingRanks(preparedText));

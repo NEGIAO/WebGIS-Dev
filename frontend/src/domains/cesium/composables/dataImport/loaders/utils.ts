@@ -252,19 +252,24 @@ export function raiseClampedBillboards(dataSource: any, Cesium: any): number {
     const clampRef = Cesium.HeightReference.CLAMP_TO_GROUND;
     const now = Cesium.JulianDate.now();
     let count = 0;
-    for (const entity of entities) {
-        const billboard = entity?.billboard;
-        if (!billboard) continue;
-        try {
-            const raw = billboard.heightReference;
-            const value = raw && typeof raw.getValue === 'function' ? raw.getValue(now) : raw;
-            if (value !== clampRef) continue;
-            captureSourcePlacement(entity);
-            writePlacementProperty(billboard, 'disableDepthTestDistance', Number.POSITIVE_INFINITY);
-            count += 1;
-        } catch {
-            /* 单个实体失败不影响其余 */
+    dataSource?.entities?.suspendEvents?.();
+    try {
+        for (const entity of entities) {
+            const billboard = entity?.billboard;
+            if (!billboard) continue;
+            try {
+                const raw = billboard.heightReference;
+                const value = raw && typeof raw.getValue === 'function' ? raw.getValue(now) : raw;
+                if (value !== clampRef) continue;
+                captureSourcePlacement(entity);
+                writePlacementProperty(billboard, 'disableDepthTestDistance', Number.POSITIVE_INFINITY);
+                count += 1;
+            } catch {
+                /* 单个实体失败不影响其余 */
+            }
         }
+    } finally {
+        dataSource?.entities?.resumeEvents?.();
     }
     return count;
 }
@@ -372,12 +377,17 @@ export function applyGroundStackingZIndex(
         const maxRank = ranks.reduce((maximum, rank) => Math.max(maximum, rank), 0);
         if (maxRank >= 1) {
             const span = maxRank + 2;
-            groundEntities.forEach((entity: any, index: number) => {
-                // 文档在前 → zIndex 更高 → 渲染在上（与 2D renderOrder rank 语义对齐）
-                const z = buckets - 1 - clampZ(((ranks[index] + 1) / span) * buckets);
-                if (entity.polygon) entity.polygon.zIndex = z;
-                if (entity.polyline) entity.polyline.zIndex = z;
-            });
+            dataSource?.entities?.suspendEvents?.();
+            try {
+                groundEntities.forEach((entity: any, index: number) => {
+                    // 文档在前 → zIndex 更高 → 渲染在上（与 2D renderOrder rank 语义对齐）
+                    const z = buckets - 1 - clampZ(((ranks[index] + 1) / span) * buckets);
+                    if (entity.polygon) entity.polygon.zIndex = z;
+                    if (entity.polyline) entity.polyline.zIndex = z;
+                });
+            } finally {
+                dataSource?.entities?.resumeEvents?.();
+            }
             return;
         }
         // 全部同 run（单一地面图层），无需定序
@@ -388,8 +398,13 @@ export function applyGroundStackingZIndex(
     const polygons: any[] = groundEntities.filter((entity: any) => entity.polygon);
     const total = polygons.length;
     if (total > 1) {
-        polygons.forEach((entity: any, index: number) => {
-            entity.polygon.zIndex = clampZ((index / total) * buckets);
-        });
+        dataSource?.entities?.suspendEvents?.();
+        try {
+            polygons.forEach((entity: any, index: number) => {
+                entity.polygon.zIndex = clampZ((index / total) * buckets);
+            });
+        } finally {
+            dataSource?.entities?.resumeEvents?.();
+        }
     }
 }

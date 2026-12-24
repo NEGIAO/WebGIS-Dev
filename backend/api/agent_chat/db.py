@@ -230,17 +230,21 @@ def _upsert_agent_user_config_sync(username: str, updates: Dict[str, Any], updat
     merged["system_prompt"] = _normalize_optional_text("system_prompt", 2000)
 
     if "timeout_seconds" in updates:
-        merged["timeout_seconds"] = _safe_parse_int(updates.get("timeout_seconds"), DEFAULT_AGENT_TIMEOUT_SECONDS, 5, 180)
+        raw_val = updates.get("timeout_seconds")
+        merged["timeout_seconds"] = None if raw_val is None else _safe_parse_int(raw_val, DEFAULT_AGENT_TIMEOUT_SECONDS, 5, 180)
     if "max_tokens" in updates:
-        merged["max_tokens"] = _safe_parse_int(updates.get("max_tokens"), DEFAULT_AGENT_MAX_TOKENS, 1, 131072)
+        raw_val = updates.get("max_tokens")
+        merged["max_tokens"] = None if raw_val is None else _safe_parse_int(raw_val, DEFAULT_AGENT_MAX_TOKENS, 1, 131072)
     if "temperature" in updates:
-        merged["temperature"] = _safe_parse_float(updates.get("temperature"), DEFAULT_AGENT_TEMPERATURE, 0.0, 2.0)
+        raw_val = updates.get("temperature")
+        merged["temperature"] = None if raw_val is None else _safe_parse_float(raw_val, DEFAULT_AGENT_TEMPERATURE, 0.0, 2.0)
     if "top_p" in updates:
-        merged["top_p"] = _safe_parse_float(updates.get("top_p"), DEFAULT_AGENT_TOP_P, 0.0, 1.0)
+        raw_val = updates.get("top_p")
+        merged["top_p"] = None if raw_val is None else _safe_parse_float(raw_val, DEFAULT_AGENT_TOP_P, 0.0, 1.0)
     if "extra_body" in updates:
         raw_extra_body = updates.get("extra_body")
         if raw_extra_body is None:
-            merged["extra_body"] = merged.get("extra_body")
+            merged["extra_body"] = None
         elif isinstance(raw_extra_body, dict):
             merged["extra_body"] = json.dumps(raw_extra_body, ensure_ascii=False)
         else:
@@ -411,13 +415,7 @@ def _get_agent_provider_config_sync() -> Dict[str, Any]:
         0.0,
         1.0,
     )
-    extra_body = None
-    raw_extra_body = config_values.get(CONFIG_KEY_EXTRA_BODY)
-    if raw_extra_body is not None and raw_extra_body != "":
-        try:
-            extra_body = json.loads(raw_extra_body)
-        except Exception:
-            extra_body = raw_extra_body
+    extra_body = _safe_parse_extra_body(config_values.get(CONFIG_KEY_EXTRA_BODY))
 
     return {
         "base_url": base_url,
@@ -683,16 +681,19 @@ def _cache_available_models_sync(models: List[Dict[str, Any]]) -> None:
 
         cache_value = json.dumps(model_ids)
 
+        from core.time_utils import iso_now
+
+        now_iso = iso_now()
         with _db_connection() as conn:
             _ensure_system_config_table_sync(conn)
             conn.execute(
                 """
                 INSERT INTO system_config (key, value, updated_at)
-                VALUES (?, ?, datetime('now'))
+                VALUES (?, ?, ?)
                 ON CONFLICT(key)
-                DO UPDATE SET value = excluded.value, updated_at = datetime('now')
+                DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
                 """,
-                (CONFIG_KEY_AVAILABLE_MODELS, cache_value),
+                (CONFIG_KEY_AVAILABLE_MODELS, cache_value, now_iso),
             )
             conn.commit()
             _invalidate_agent_config_cache()

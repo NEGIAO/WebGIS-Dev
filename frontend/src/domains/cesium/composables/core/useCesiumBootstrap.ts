@@ -266,6 +266,10 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         layers.cleanupLayers();
         cleanupAttitudeListener?.();
         cleanupAttitudeListener = null;
+        if (cleanupGroundAtmosphereFade) {
+            cleanupGroundAtmosphereFade();
+            cleanupGroundAtmosphereFade = null;
+        }
         cleanupCreditHider();
         cleanupNavigation();
         cleanupInfoBoxTheme();
@@ -614,6 +618,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                         } else {
                             try {
                                 const defaultsRes = await apiGetRuntimeDefaults();
+                                if (componentUnmounted) return;
                                 const serverIndex = defaultsRes?.data?.default_basemap_index;
                                 if (serverIndex != null) {
                                     const serverLayerId = URL_LAYER_OPTIONS[serverIndex] || null;

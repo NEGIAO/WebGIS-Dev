@@ -13,3 +13,4 @@ export * from './showcasePort';
 export * from './importDefaults';
 export * from './kmlStyleExchange';
 export * from './symbolIcon';
+export * from './classification';

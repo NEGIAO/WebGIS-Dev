@@ -8,6 +8,7 @@
 import { toRaw } from 'vue';
 import { loadGltfWithCoords } from './loaders/gltfLoader';
 import { revokeBlobUrl } from './loaders/utils';
+import { isViewerAlive } from '../../utils/viewerGuard';
 
 /** 本模块依赖（全部由 useCesiumDataImport 注入，保持闭包同源） */
 export interface GltfRepositionDeps {
@@ -46,7 +47,8 @@ export function createGltfRepositionTools({
     async function loadGltfWithUserCoords(coords: any) {
         const Cesium = getCesium();
         const viewer = getViewer();
-        if (!pendingGltfFile.value) throw new Error('没有等待确认的模型文件');
+        if (!pendingGltfFile.value || gltfLoading.value) return;
+        if (!Cesium || !isViewerAlive(viewer)) throw new Error('Cesium 未初始化');
 
         const { blobUrl, name } = pendingGltfFile.value;
         gltfLoading.value = true;
@@ -54,6 +56,7 @@ export function createGltfRepositionTools({
 
         try {
             const model = await loadGltfWithCoords(Cesium, viewer, blobUrl, name, coords);
+            if (!isViewerAlive(viewer)) return;
             const id = `gltf_${++nextId.current}`;
 
             // modelHeightOffset 保存用户输入的语义高度：贴地策略据此保持
@@ -115,7 +118,7 @@ export function createGltfRepositionTools({
 
         const Cesium = getCesium();
         const viewer = getViewer();
-        if (!Cesium || !viewer) return;
+        if (!Cesium || !isViewerAlive(viewer) || gltfLoading.value) return;
 
         gltfLoading.value = true;
         gltfLoadError.value = '';
@@ -140,6 +143,7 @@ export function createGltfRepositionTools({
                 record.name,
                 coords,
             );
+            if (!isViewerAlive(viewer)) return;
             // Keep the previous rendered model until the replacement is actually ready.
             if (oldHadModel) viewer.entities.remove(oldEntity);
             else viewer.scene.primitives.remove(oldEntity);
@@ -163,7 +167,7 @@ export function createGltfRepositionTools({
         } catch (error) {
             // 失败时保留 repositionTarget：弹窗不自动关闭；若新模型尚未成功替换，
             // 把已移除的旧实体/图元挂回场景，用户可修正坐标重试或显式取消
-            if (!swapped && oldEntity && !oldEntity.isDestroyed?.()) {
+            if (!swapped && oldEntity && !oldEntity.isDestroyed?.() && isViewerAlive(viewer)) {
                 try {
                     if (oldHadModel) {
                         if (!viewer.entities.contains(oldEntity)) viewer.entities.add(oldEntity);

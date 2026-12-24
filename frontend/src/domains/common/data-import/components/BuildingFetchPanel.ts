@@ -4,7 +4,7 @@
  * 说    明：范围表单 + 合规确认 + 抓取进度 + 入库/下载。
  *          三个数据源各持一个 composable 实例，`cur` 按当前源路由，桥接后模板写法与单源一致。
  */
-import { computed, defineComponent, onMounted, reactive, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import { computed, defineComponent, onBeforeUnmount, onMounted, reactive, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import { Building2, CircleCheck, Download, Layers, Map as MapIcon, TriangleAlert, X } from '@lucide/vue';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import CesiumExtentPicker from '@common/components/CesiumExtentPicker.vue';
@@ -236,6 +236,13 @@ export class Instance {
 			} catch {
 				this.complianceConfirmed.value = false;
 			}
+		});
+
+		onBeforeUnmount(() => {
+			this.txb.cancel();
+			this.amb.cancel();
+			this.tdb.cancel();
+			this.resolveComplianceDialog(false);
 		});
 	}
 

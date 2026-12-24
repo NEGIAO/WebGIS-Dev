@@ -17,7 +17,6 @@ from .constants import (
     normalize_role,
     resolve_quota_subject,
 )
-from .db import _iso, _utc_now
 from .guest_token import (
     GUEST_TOKEN_COOKIE_NAME,
     GuestTokenDbUnavailable,
@@ -28,7 +27,7 @@ from .quota import (
     _precheck_api_quota_sync,
     quota_exceeded_detail,
 )
-from .session import _create_session_sync, _get_session_sync
+from .session import _get_session_sync
 from .user import _get_or_create_guest_username_sync
 
 logger = logging.getLogger(__name__)
@@ -123,24 +122,29 @@ async def _build_temporary_guest_session_async(request: Request) -> Dict[str, An
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=_auth_error_detail("GUEST_TOKEN_REQUIRED", "请先获取访客身份或登录"),
         )
+    def _load_guest_session_bundle() -> Optional[Dict[str, Any]]:
+        uid = verify_guest_token_active_strict(presented_token)
+        if not uid:
+            return None
+        sess = _get_session_sync(presented_token, False, True)
+        if sess is None:
+            return None
+        rec = _get_or_create_guest_username_sync(uid)
+        no = int(rec.get("no") or 0) if isinstance(rec, dict) else 0
+        sess["token"] = presented_token
+        sess["guest_no"] = max(0, no)
+        sess["guest_allow"] = True
+        sess["is_temporary"] = False
+        sess["temporary_credential"] = ""
+        return sess
+
     try:
-        guest_uid = await asyncio.to_thread(verify_guest_token_active_strict, presented_token)
+        session = await asyncio.to_thread(_load_guest_session_bundle)
     except GuestTokenDbUnavailable:
         # V3.7.16：DB 抖动不是 token 失效，禁止误判为 SESSION_EXPIRED 强制登出。
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=_auth_error_detail("AUTH_DB_UNAVAILABLE", "认证服务暂时不可用，请稍后重试"),
-        )
-    if not guest_uid:
-        # 签名有效但已过期/sessions 无行（被管理员撤销）→ 强制登出跳注册页。
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=_auth_error_detail("SESSION_EXPIRED", "会话过期，请重新登陆"),
-        )
-    # 从 sessions 读取该 token 的真实会话字段（唯一真值），不再内存虚构凭据。
-    try:
-        session = await asyncio.to_thread(
-            _get_session_sync, presented_token, False, True
         )
     except Exception as exc:
         logger.error("读取游客 session 失败: %s", exc, exc_info=True)
@@ -153,18 +157,6 @@ async def _build_temporary_guest_session_async(request: Request) -> Dict[str, An
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=_auth_error_detail("SESSION_EXPIRED", "会话过期，请重新登陆"),
         )
-    guest_record = await asyncio.to_thread(_get_or_create_guest_username_sync, guest_uid)
-    guest_no = int(guest_record.get("no") or 0) if isinstance(guest_record, dict) else 0
-
-    # token 保留真实值：_mark_active_safe 据此算 session_sig，P1 镜像刷新才能按指纹匹配。
-    session["token"] = presented_token
-    session["guest_no"] = max(0, guest_no)
-    session["guest_allow"] = True
-    # 兼容契约：/auth/me 与在线镜像仍读取这两个字段。游客现在来自 sessions
-    # 有效 token，已不是旧「内存临时桶」，故显式输出 false / 空凭证，
-    # 避免字段静默缺失导致下游读到与历史不同的 payload 形状。
-    session["is_temporary"] = False
-    session["temporary_credential"] = ""
     return session
 
 
@@ -267,21 +259,26 @@ async def require_api_access(request: Request) -> Dict[str, Any]:
         session.get("guest_uid"),
     )
 
-    precheck = await asyncio.to_thread(
-        _precheck_api_quota_sync, username, role, quota_subject
-    )
-    if not bool(precheck.get("sufficient")):
-        _raise_quota_exceeded(precheck, role)
+    def _check_and_consume_sync() -> Dict[str, Any]:
+        precheck = _precheck_api_quota_sync(
+            username, str(session.get("role") or ""), quota_subject, cost=1
+        )
+        if not precheck.get("sufficient", True):
+            return {
+                "allowed": False,
+                "limit": precheck.get("limit"),
+                "used": precheck.get("used"),
+                "remaining": precheck.get("remaining"),
+                "usage_date": precheck.get("usage_date"),
+                "quota_subject": precheck.get("quota_subject", quota_subject),
+            }
+        return _consume_api_quota_sync(
+            username, str(session.get("role") or ""), quota_subject, 1, "api_call", False
+        )
 
-    quota = await asyncio.to_thread(
-        _consume_api_quota_sync,
-        str(session.get("username") or ""),
-        str(session.get("role") or ""),
-        quota_subject,
-    )
+    quota = await asyncio.to_thread(_check_and_consume_sync)
 
     if not bool(quota.get("allowed")):
-        # 并发下预检通过但扣减撞上限：仍按 402 处理，语义与预检失败一致
         _raise_quota_exceeded(quota, role)
 
     session["quota"] = quota
@@ -354,19 +351,24 @@ async def require_api_access_or_guest(request: Request) -> Dict[str, Any]:
         session.get("guest_uid"),
     )
 
-    # 统一走配额预检（只读）→ 扣减，额度不足 402
-    precheck = await asyncio.to_thread(
-        _precheck_api_quota_sync, username, role, quota_subject
-    )
-    if not bool(precheck.get("sufficient")):
-        _raise_quota_exceeded(precheck, role)
+    def _check_and_consume_sync() -> Dict[str, Any]:
+        precheck = _precheck_api_quota_sync(
+            username, str(session.get("role") or ""), quota_subject, cost=1
+        )
+        if not precheck.get("sufficient", True):
+            return {
+                "allowed": False,
+                "limit": precheck.get("limit"),
+                "used": precheck.get("used"),
+                "remaining": precheck.get("remaining"),
+                "usage_date": precheck.get("usage_date"),
+                "quota_subject": precheck.get("quota_subject", quota_subject),
+            }
+        return _consume_api_quota_sync(
+            username, str(session.get("role") or ""), quota_subject, 1, "api_call", False
+        )
 
-    quota = await asyncio.to_thread(
-        _consume_api_quota_sync,
-        str(session.get("username") or ""),
-        str(session.get("role") or ""),
-        quota_subject,
-    )
+    quota = await asyncio.to_thread(_check_and_consume_sync)
 
     if not bool(quota.get("allowed")):
         _raise_quota_exceeded(quota, role)
