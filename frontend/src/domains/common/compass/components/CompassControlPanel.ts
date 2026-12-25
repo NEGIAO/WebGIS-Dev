@@ -16,7 +16,7 @@ import { CircleAlert, Compass, LoaderCircle, Map as MapIcon, Satellite, Smartpho
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { getCompassThemeIndex } from '@common/url-state/compassThemeCode';
-import { useCompassStore } from '@/stores';
+import { useCompassStore } from '@common/compass/stores/useCompassStore';
 import localThemes from '../svg/themes';
 
 type EmitsType = 'close'[];

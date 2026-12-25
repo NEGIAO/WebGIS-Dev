@@ -18,7 +18,7 @@ import { ExplanationLookup, type ExplanationResult } from '@common/compass/utils
 import { useLocale } from '@common/app/useLocale';
 import { useChatStore } from '@common/chat/stores/useChatStore';
 import { consumeCompassAnalysis } from '@common/chat/agent/compassAnalysisSession';
-import { useCompassStore } from '@/stores';
+import { useCompassStore } from '@common/compass/stores/useCompassStore';
 import { apiReverseGeocodeWithFallback } from '@/api';
 
 type EmitsType = 'close'[];

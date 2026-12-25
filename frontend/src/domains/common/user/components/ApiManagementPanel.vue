@@ -1,7 +1,11 @@
 <template>
     <div class="api-management-container">
         <!-- 标签页导航（原 display:none 的 management-header 死标记已删，V3.4.62 D10） -->
-        <div class="tabs-nav" role="tablist" :aria-label="t('apiManagement.tablistAriaLabel')">
+        <div
+            class="tabs-nav"
+            role="tablist"
+            :aria-label="t('apiManagement.tablistAriaLabel')"
+        >
             <button
                 v-for="tab in tabs"
                 :id="`api-tab-${tab.id}`"
@@ -15,7 +19,12 @@
                 :title="tab.desc ? `${tab.label} · ${tab.desc}` : tab.label"
                 @click="selectTabAndReveal(tab.id, $event)"
             >
-                <component :is="tab.icon" class="tab-btn__icon" :size="18" aria-hidden="true" />
+                <component
+                    :is="tab.icon"
+                    class="tab-btn__icon"
+                    :size="18"
+                    aria-hidden="true"
+                />
                 <span class="tab-btn__body">
                     <span class="tab-btn__label">{{ tab.label }}</span>
                     <span class="tab-btn__desc">{{ tab.desc }}</span>
@@ -98,46 +107,49 @@
                     class="data-table-wrapper"
                 >
                     <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th
-                                v-for="col in userStatsColumns"
-                                :key="col.key"
-                                scope="col"
-                                class="sortable-th"
-                                :class="{ active: sortKey === col.key }"
-                                @click="toggleSort(col.key)"
-                            >
-                                <span class="th-content">
-                                    {{ col.label }}
-                                    <span class="sort-icon" aria-hidden="true">
-                                        {{ sortKey === col.key ? (sortDir === 'asc' ? '▲' : '▼') : '⇅' }}
-                                    </span>
-                                </span>
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr
-                            v-for="(stat, idx) in sortedUserStats"
-                            :key="stat.username || idx"
-                            class="data-row"
-                        >
-                            <td class="username">{{ stat.username }}</td>
-                            <td>
-                                <span
-                                    class="role-badge"
-                                    :class="String(stat.role || '').toLowerCase()"
+                        <thead>
+                            <tr>
+                                <th
+                                    v-for="col in userStatsColumns"
+                                    :key="col.key"
+                                    scope="col"
+                                    class="sortable-th"
+                                    :class="{ active: sortKey === col.key }"
+                                    @click="toggleSort(col.key)"
                                 >
-                                    {{ stat.role }}
-                                </span>
-                            </td>
-                            <td class="highlight">{{ stat.total_cost }}</td>
-                            <td>{{ stat.today_cost }}</td>
-                            <td>{{ stat.active_days }}</td>
-                            <td class="timestamp">{{ formatTime(stat.last_used_at) }}</td>
-                        </tr>
-                    </tbody>
+                                    <span class="th-content">
+                                        {{ col.label }}
+                                        <span
+                                            class="sort-icon"
+                                            aria-hidden="true"
+                                        >
+                                            {{ sortKey === col.key ? (sortDir === 'asc' ? '▲' : '▼') : '⇅' }}
+                                        </span>
+                                    </span>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr
+                                v-for="(stat, idx) in sortedUserStats"
+                                :key="stat.username || idx"
+                                class="data-row"
+                            >
+                                <td class="username">{{ stat.username }}</td>
+                                <td>
+                                    <span
+                                        class="role-badge"
+                                        :class="String(stat.role || '').toLowerCase()"
+                                    >
+                                        {{ stat.role }}
+                                    </span>
+                                </td>
+                                <td class="highlight">{{ stat.total_cost }}</td>
+                                <td>{{ stat.today_cost }}</td>
+                                <td>{{ stat.active_days }}</td>
+                                <td class="timestamp">{{ formatTime(stat.last_used_at) }}</td>
+                            </tr>
+                        </tbody>
                     </table>
                 </div>
                 <div
@@ -208,47 +220,51 @@
                     class="data-table-wrapper"
                 >
                     <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th
-                                v-for="col in endpointStatsColumns"
-                                :key="col.key"
-                                scope="col"
-                                class="sortable-th"
-                                :class="{ active: endpointSortKey === col.key }"
-                                @click="toggleEndpointSort(col.key)"
-                            >
-                                <span class="th-content">
-                                    {{ col.label }}
-                                    <span class="sort-icon" aria-hidden="true">
-                                        {{ endpointSortKey === col.key ? (endpointSortDir === 'asc' ? '▲' : '▼') : '⇅' }}
+                        <thead>
+                            <tr>
+                                <th
+                                    v-for="col in endpointStatsColumns"
+                                    :key="col.key"
+                                    scope="col"
+                                    class="sortable-th"
+                                    :class="{ active: endpointSortKey === col.key }"
+                                    @click="toggleEndpointSort(col.key)"
+                                >
+                                    <span class="th-content">
+                                        {{ col.label }}
+                                        <span
+                                            class="sort-icon"
+                                            aria-hidden="true"
+                                        >
+                                            {{ endpointSortKey === col.key ? (endpointSortDir === 'asc' ? '▲' : '▼') :
+                                            '⇅' }}
+                                        </span>
                                     </span>
-                                </span>
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr
-                            v-for="(stat, idx) in sortedEndpointStats"
-                            :key="`${stat.base_url}-${stat.model}-${idx}`"
-                            class="data-row"
-                        >
-                            <td class="base-url">{{ stat.base_url }}</td>
-                            <td class="model-name">{{ stat.model }}</td>
-                            <td class="highlight">{{ stat.call_count }}</td>
-                            <td class="success">{{ stat.success_count }}</td>
-                            <td class="error">{{ stat.error_count }}</td>
-                            <td class="percentage">
-                                {{ calcSuccessRate(stat.success_count, stat.call_count) }}%
-                            </td>
-                            <td>{{ stat.avg_response_time_ms?.toFixed(2) || 'N/A' }} ms</td>
-                            <td class="response-range">
-                                {{ stat.max_response_time_ms?.toFixed(0) || 'N/A' }} /
-                                {{ stat.min_response_time_ms?.toFixed(0) || 'N/A' }} ms
-                            </td>
-                            <td class="timestamp">{{ formatTime(stat.last_used_at) }}</td>
-                        </tr>
-                    </tbody>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr
+                                v-for="(stat, idx) in sortedEndpointStats"
+                                :key="`${stat.base_url}-${stat.model}-${idx}`"
+                                class="data-row"
+                            >
+                                <td class="base-url">{{ stat.base_url }}</td>
+                                <td class="model-name">{{ stat.model }}</td>
+                                <td class="highlight">{{ stat.call_count }}</td>
+                                <td class="success">{{ stat.success_count }}</td>
+                                <td class="error">{{ stat.error_count }}</td>
+                                <td class="percentage">
+                                    {{ calcSuccessRate(stat.success_count, stat.call_count) }}%
+                                </td>
+                                <td>{{ stat.avg_response_time_ms?.toFixed(2) || 'N/A' }} ms</td>
+                                <td class="response-range">
+                                    {{ stat.max_response_time_ms?.toFixed(0) || 'N/A' }} /
+                                    {{ stat.min_response_time_ms?.toFixed(0) || 'N/A' }} ms
+                                </td>
+                                <td class="timestamp">{{ formatTime(stat.last_used_at) }}</td>
+                            </tr>
+                        </tbody>
                     </table>
                 </div>
                 <div
@@ -305,6 +321,7 @@
                             @change="loadLogs"
                         />
                         <button
+                            type="button"
                             class="btn-refresh"
                             @click="loadLogs"
                         >
@@ -352,53 +369,56 @@
                     class="data-table-wrapper"
                 >
                     <table class="data-table logs-table">
-                    <thead>
-                        <tr>
-                            <th
-                                v-for="col in logsColumns"
-                                :key="col.key"
-                                scope="col"
-                                class="sortable-th"
-                                :class="{ active: logsSortKey === col.key }"
-                                @click="toggleLogsSort(col.key)"
-                            >
-                                <span class="th-content">
-                                    {{ col.label }}
-                                    <span class="sort-icon" aria-hidden="true">
-                                        {{ logsSortKey === col.key ? (logsSortDir === 'asc' ? '▲' : '▼') : '⇅' }}
+                        <thead>
+                            <tr>
+                                <th
+                                    v-for="col in logsColumns"
+                                    :key="col.key"
+                                    scope="col"
+                                    class="sortable-th"
+                                    :class="{ active: logsSortKey === col.key }"
+                                    @click="toggleLogsSort(col.key)"
+                                >
+                                    <span class="th-content">
+                                        {{ col.label }}
+                                        <span
+                                            class="sort-icon"
+                                            aria-hidden="true"
+                                        >
+                                            {{ logsSortKey === col.key ? (logsSortDir === 'asc' ? '▲' : '▼') : '⇅' }}
+                                        </span>
                                     </span>
-                                </span>
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr
-                            v-for="(log, idx) in sortedLogs"
-                            :key="idx"
-                            class="data-row"
-                        >
-                            <td class="timestamp">{{ formatTime(log.timestamp) }}</td>
-                            <td>{{ log.username }}</td>
-                            <td>
-                                <span
-                                    class="role-badge"
-                                    :class="String(log.role || '').toLowerCase()"
-                                >
-                                    {{ log.role }}
-                                </span>
-                            </td>
-                            <td class="endpoint-name">{{ formatEndpoint(log.api_endpoint) }}</td>
-                            <td>
-                                <span
-                                    class="status-code"
-                                    :class="getStatusClass(log.status_code)"
-                                >
-                                    {{ log.status_code }}
-                                </span>
-                            </td>
-                            <td>{{ log.response_time_ms?.toFixed(2) || 'N/A' }} ms</td>
-                        </tr>
-                    </tbody>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr
+                                v-for="(log, idx) in sortedLogs"
+                                :key="idx"
+                                class="data-row"
+                            >
+                                <td class="timestamp">{{ formatTime(log.timestamp) }}</td>
+                                <td>{{ log.username }}</td>
+                                <td>
+                                    <span
+                                        class="role-badge"
+                                        :class="String(log.role || '').toLowerCase()"
+                                    >
+                                        {{ log.role }}
+                                    </span>
+                                </td>
+                                <td class="endpoint-name">{{ formatEndpoint(log.api_endpoint) }}</td>
+                                <td>
+                                    <span
+                                        class="status-code"
+                                        :class="getStatusClass(log.status_code)"
+                                    >
+                                        {{ log.status_code }}
+                                    </span>
+                                </td>
+                                <td>{{ log.response_time_ms?.toFixed(2) || 'N/A' }} ms</td>
+                            </tr>
+                        </tbody>
                     </table>
                 </div>
 
@@ -408,6 +428,7 @@
                     class="pagination"
                 >
                     <button
+                        type="button"
                         class="btn-paging"
                         :disabled="logsFilter.offset === 0"
                         @click="prevLogsPage"
@@ -415,9 +436,12 @@
                         {{ t('apiManagement.prevPage') }}
                     </button>
                     <span class="page-info">
-                        {{ t('apiManagement.pageInfo', { page: logsFilter.offset / logsFilter.limit + 1, count: apiLogs.length }) }}
+                        {{ t('apiManagement.pageInfo', {
+                            page: logsFilter.offset / logsFilter.limit + 1, count:
+                        apiLogs.length }) }}
                     </span>
                     <button
+                        type="button"
                         class="btn-paging"
                         :disabled="apiLogs.length < logsFilter.limit"
                         @click="nextLogsPage"
@@ -443,10 +467,11 @@
                 aria-labelledby="api-tab-quota"
             >
                 <div class="panel-header">
-                    <h2>API 额度设置</h2>
+                    <h2>{{ t('panelUx.apiQuotaTitle') }}</h2>
                     <div class="section-actions">
                         <button
                             v-if="!editingQuota"
+                            type="button"
                             class="btn btn-edit"
                             @click="startEditQuota"
                         >
@@ -527,6 +552,7 @@
                     </div>
                     <div class="button-group">
                         <button
+                            type="button"
                             class="btn btn-save"
                             :disabled="savingQuota"
                             @click="saveQuotaConfig"
@@ -534,6 +560,7 @@
                             {{ savingQuota ? t('apiManagement.saving') : t('apiManagement.save') }}
                         </button>
                         <button
+                            type="button"
                             class="btn btn-cancel"
                             @click="cancelEditQuota"
                         >
@@ -554,7 +581,8 @@
                         <div class="quota-body">
                             <div class="quota-item">
                                 <label>{{ t('apiManagement.dailyLimit') }}</label>
-                                <span class="quota-value">{{ t('apiManagement.limitCount', { count: apiQuota.guest }) }}</span>
+                                <span class="quota-value">{{ t('apiManagement.limitCount', { count: apiQuota.guest })
+                                    }}</span>
                             </div>
                         </div>
                     </div>
@@ -566,7 +594,9 @@
                         <div class="quota-body">
                             <div class="quota-item">
                                 <label>{{ t('apiManagement.dailyLimit') }}</label>
-                                <span class="quota-value">{{ t('apiManagement.limitCount', { count: apiQuota.registered }) }}</span>
+                                <span class="quota-value">{{ t('apiManagement.limitCount', {
+                                    count: apiQuota.registered
+                                    }) }}</span>
                             </div>
                         </div>
                     </div>
@@ -578,7 +608,8 @@
                         <div class="quota-body">
                             <div class="quota-item">
                                 <label>{{ t('apiManagement.dailyLimit') }}</label>
-                                <span class="quota-value">{{ t('apiManagement.limitCount', { count: apiQuota.admin }) }}</span>
+                                <span class="quota-value">{{ t('apiManagement.limitCount', { count: apiQuota.admin })
+                                    }}</span>
                             </div>
                         </div>
                     </div>
@@ -958,10 +989,12 @@
     background: rgba(33, 150, 243, 0.15);
     color: var(--info-dark);
 }
+
 .role-badge.registered {
     background: rgba(var(--brand-primary-rgb), 0.15);
     color: var(--brand-primary-dark);
 }
+
 .role-badge.admin {
     background: rgba(255, 152, 0, 0.15);
     color: var(--warning-dark);
@@ -982,6 +1015,7 @@
     color: var(--brand-primary-dark);
     font-weight: 600;
 }
+
 .error {
     color: var(--danger-dark);
     font-weight: 600;
@@ -1009,14 +1043,17 @@
     background: rgba(var(--brand-primary-rgb), 0.15);
     color: var(--brand-primary-dark);
 }
+
 .status-code.client-error {
     background: rgba(255, 87, 34, 0.15);
     color: var(--warning-dark);
 }
+
 .status-code.server-error {
     background: rgba(244, 67, 54, 0.15);
     color: var(--danger-dark);
 }
+
 .status-code.info {
     background: rgba(33, 150, 243, 0.15);
     color: var(--info-dark);

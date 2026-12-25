@@ -10,41 +10,41 @@ import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import {
-    convertOlViewToCesium,
+    applyMirrorFootprintFloor,
     convertCesiumViewToOl,
     canonicalScaleToOlView,
     nearlyEqual,
     olZoomToCesiumHeight,
-    applyMirrorFootprintFloor,
     resolveCesiumVerticalFov,
 } from '@common/utils/viewScale';
-import { encodeCesiumPoseState } from '@common/url-state/crypto';
-import { useLayerStore } from '@ol/stores/useLayerStore';
+import {
+    buildOlQueryPatchFromCesiumState,
+    buildOlRuntimeSnapshot,
+    computeCesiumQueryPatchFromOl,
+    createHomeAgentCommandAdapters,
+    isUnchangedCesiumPose,
+    normalizeViewportSize,
+    readOlViewFromQuery,
+} from './homeEngineViewBridge';
+import { useLayerStore } from '@common/layer-tree/stores/useLayerStore';
 import { buildExtentSourcesFromMap } from '@common/data-import/utils/extentFromLayers';
 import { registerExtentSourceReader } from '@common/data-import/utils/extentSourceRegistry';
-import { DEFAULT_OL_ZOOM } from '@common/url-state/urlConstants';
 import {
     readQueryValue as readQueryFromSnapshot,
     getCurrentQuerySnapshot,
     parseFiniteNumber,
-    formatZParam,
 } from '@common/url-state/urlQueryReader';
 import { createBasemapUrlMappingFeature } from '@common/url-state/useBasemapUrlMapping';
 import { URL_LAYER_OPTIONS } from '@ol/basemap/constants/basemapResolver';
 import { createMapCommandBus } from '@common/chat/agent/MapCommandBus';
-import {
-    createCesiumMapCommandAdapter,
-    createOlMapCommandAdapter,
-} from '@common/chat/agent/mapCommandAdapters';
 import type { RuntimeMapState } from '@common/chat/agent/mapCommand/shared';
 import { CESIUM_NODE_PREFIX } from '@common/layer-tree/protocol';
-import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';
-import { useDrawMeasureStore } from '@cesium-domain/stores/useDrawMeasureStore';
+import type { useCesiumLayersStore as UseCesiumLayersStoreFn } from '@cesium-domain/stores/cesiumLayers';
+import type { useDrawMeasureStore as UseDrawMeasureStoreFn } from '@cesium-domain/stores/useDrawMeasureStore';
 import { useOlMeasureStore } from '@ol/stores/useOlMeasureStore';
 import { setActiveEngineType } from '@common/map-adapter';
 import { MAP_VIEW_CESIUM, MAP_VIEW_OL } from '@ol/url-state/useMapViewUrlState';
 import { importCesiumContainerWithRetry } from './useLazyModules';
-import { resolveOlViewForConversion } from './resolveOlViewForConversion';
 
 export interface UseHomeEngineSwitchDeps {
     mapContainerRef: Ref<any>;
@@ -54,15 +54,6 @@ export interface UseHomeEngineSwitchDeps {
     sharedCustomBasemapUrl: Ref<string>;
     getCurrentMapView: () => string;
     replaceMapView: (view: string, opts?: any) => Promise<any>;
-}
-
-/** 把 [宽, 高] 归一为视口对象；尺寸非法时返回 undefined（由换算层走默认视口）。 */
-function normalizeViewportSize(size: any): { width: number; height: number } | undefined {
-    if (!Array.isArray(size)) return undefined;
-    const width = Number(size[0]);
-    const height = Number(size[1]);
-    if (!(width > 0) || !(height > 0)) return undefined;
-    return { width, height };
 }
 
 export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
@@ -81,9 +72,27 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     const route = useRoute();
     const { later, cancel } = useTimerRegistry();
 
-    // 引擎状态店：Agent 只读工具与变更 sink 都要用，须在 bridge 之前初始化（避免 TDZ）
-    const cesiumLayersStore = useCesiumLayersStore();
-    const drawMeasureStore = useDrawMeasureStore();
+    // 引擎状态店：Cesium 相关 store 改为按需懒加载，避免 2D 首屏同步拉入 cesiumLayers（36 kB）
+    let cachedUseCesiumLayersStore: typeof UseCesiumLayersStoreFn | null = null;
+    let cachedUseDrawMeasureStore: typeof UseDrawMeasureStoreFn | null = null;
+    let cesiumStoresPromise: Promise<void> | null = null;
+    const ensureCesiumStoresLoaded = async (): Promise<void> => {
+        if (cachedUseCesiumLayersStore && cachedUseDrawMeasureStore) return;
+        cesiumStoresPromise ??= Promise.all([
+            import('@cesium-domain/stores/cesiumLayers'),
+            import('@cesium-domain/stores/useDrawMeasureStore'),
+        ]).then(([layersMod, dmMod]) => {
+            cachedUseCesiumLayersStore = layersMod.useCesiumLayersStore;
+            cachedUseDrawMeasureStore = dmMod.useDrawMeasureStore;
+        }).catch((err) => {
+            cesiumStoresPromise = null;
+            throw err;
+        });
+        await cesiumStoresPromise;
+    };
+    // 3D 容器挂载时才引入 cesiumLayers / useDrawMeasureStore，避免在 2D 首屏触发动态导入无效警告
+    const getCesiumLayersStore = () => (cachedUseCesiumLayersStore ? cachedUseCesiumLayersStore() : null);
+    const getDrawMeasureStore = () => (cachedUseDrawMeasureStore ? cachedUseDrawMeasureStore() : null);
     const olMeasureStore = useOlMeasureStore();
 
     const { getLayerIdByIndex, getLayerIndexById } = createBasemapUrlMappingFeature({
@@ -188,26 +197,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     }
 
     function captureOlRuntimeState(): RuntimeMapState {
-        const state = mapContainerRef.value?.getCurrentViewState?.();
-        if (!state) return { view: 'ol' };
-        const size = Array.isArray(state.size) ? state.size : [];
-        const layerIndex = Number.isInteger(state.layerIndex) ? state.layerIndex : null;
-        const basemapId = layerIndex === null ? null : getLayerIdByIndex(layerIndex);
-
-        return {
-            view: 'ol',
-            center: { lng: state.lng, lat: state.lat },
-            ol: {
-                zoom: state.zoom,
-                resolution: state.resolution,
-                viewportWidth: size[0],
-                viewportHeight: size[1],
-            },
-            basemap: {
-                index: layerIndex,
-                id: basemapId,
-            },
-        };
+        return buildOlRuntimeSnapshot(mapContainerRef.value?.getCurrentViewState?.(), getLayerIdByIndex);
     }
 
     const agentMapRuntimeBridge = {
@@ -239,7 +229,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         listLayers() {
             const result: Array<Record<string, any>> = [];
 
-            for (const record of cesiumLayersStore.records) {
+            for (const record of getCesiumLayersStore()?.records || []) {
                 result.push({
                     id: `${CESIUM_NODE_PREFIX}${record.id}`,
                     rawId: record.id,
@@ -288,7 +278,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
          * 此前只写 tooltip DOM，Agent 读不到）。
          */
         getMeasureResult() {
-            const cesiumLast = drawMeasureStore.lastResult;
+            const cesiumLast = getDrawMeasureStore()?.lastResult ?? null;
             const olLast = olMeasureStore.lastResult;
 
             const picked = is3DMode.value
@@ -353,7 +343,10 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
 
         _cesiumLoadPromise = (async () => {
             try {
-                const module = await importCesiumContainerWithRetry();
+                const [module] = await Promise.all([
+                    importCesiumContainerWithRetry(),
+                    ensureCesiumStoresLoaded(),
+                ]);
                 CesiumContainer.value = markRaw(module.default);
                 isCesiumLoaded.value = true;
                 return true;
@@ -382,115 +375,22 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         hideLoading();
     }
 
-    function readOlViewFromUrl(fallbackSize: number[] | null = null) {
-        const lng = parseFiniteNumber(readQueryValue('lng'));
-        const lat = parseFiniteNumber(readQueryValue('lat'));
-        if (lng === null || lat === null) return null;
-
-        const rawZoom = parseFiniteNumber(readQueryValue('z'));
-        return {
-            lng,
-            lat,
-            zoom: rawZoom !== null ? rawZoom : DEFAULT_OL_ZOOM,
-            resolution: null,
-            size: Array.isArray(fallbackSize) ? fallbackSize : null,
-        };
-    }
-
     function buildCesiumQueryPatchFromOl(): Record<string, any> {
-        const liveState = mapContainerRef.value?.getCurrentViewState?.();
-
-        if (getCurrentMapView() === MAP_VIEW_CESIUM) {
-            lastOlToCesiumTarget = null;
-            olViewUsedForCesium = null;
-            const urlHeight = parseFiniteNumber(readQueryValue('z'));
-            return {
-                z: formatZParam(urlHeight !== null && urlHeight > 0 ? urlHeight : 6000000),
-                layerId: '',
-                customUrl: '',
-            };
-        }
-
-        const settled = mapContainerRef.value?.isStartupViewSettled?.() !== false;
-        const { state, source: viewSource } = resolveOlViewForConversion({
-            settled, liveState, urlView: readOlViewFromUrl(liveState?.size),
+        const result = computeCesiumQueryPatchFromOl({
+            isAlreadyCesium: getCurrentMapView() === MAP_VIEW_CESIUM,
+            liveState: mapContainerRef.value?.getCurrentViewState?.(),
+            settled: mapContainerRef.value?.isStartupViewSettled?.() !== false,
+            readQueryValue,
         });
-
-        if (!state || !Number.isFinite(state.lng) || !Number.isFinite(state.lat)) {
-            olViewUsedForCesium = null;
-            return {
-                z: formatZParam(6000000),
-                layerId: '',
-                customUrl: '',
-            };
-        }
-
-        olViewUsedForCesium = {
-            lng: Number(state.lng),
-            lat: Number(state.lat),
-            zoom: Number(state.zoom),
-        };
-
-        const viewport = normalizeViewportSize(state.size);
-        const converted = convertOlViewToCesium({
-            zoom: state.zoom,
-            resolution: state.resolution ?? undefined,
-            center: { longitude: state.lng, latitude: state.lat },
-            viewport,
-            // Cesium 的 60° 作用于视口长边：按真实垂直视场角换算，镜像视野才与二维一致，
-            // 且不依赖射线实测校正是否成功（瓦片未加载时校正会被跳过）。
-            fovY: resolveCesiumVerticalFov(viewport),
-            targetPitch: -90,
-            targetHeading: 0,
-            targetRoll: 0,
-            earthModel: 'sphere',
-        });
-        const analyticHeight = converted ? converted.cesium.height : null;
-        // 取景下限：二维高缩放级不得镜像成几十米级的「贴脸」相机
-        //（z=80.04 即 zoom 20 在 754px 视口下的解析高度）。
-        const framed = applyMirrorFootprintFloor(analyticHeight);
-        const height = framed ? framed.height : null;
-        // 触发下限时高度不再对应二维分辨率：清掉尺度校正目标，否则校正会把相机拉回贴脸距离。
-        lastOlToCesiumTarget =
-            converted && framed && !framed.floored
-                ? { canonicalResolution: converted.canonicalResolution, analyticHeight: analyticHeight ?? 0 }
-                : null;
-
-        if (globalThis.localStorage?.getItem('__zdebug') === '1') {
+        lastOlToCesiumTarget = result.target;
+        olViewUsedForCesium = result.olViewUsed;
+        if (result.debugInfo && globalThis.localStorage?.getItem('__zdebug') === '1') {
             const __cesiumCanvas = cesiumContainerRef.value?.getViewer?.()?.scene?.canvas;
             const __fovy = cesiumContainerRef.value?.getViewer?.()?.camera?.frustum?.fovy;
-            // 诊断输出：仅在 localStorage.__zdebug=1 时触发，属刻意保留的排查开关，故豁免 no-console
             // eslint-disable-next-line no-console
-            console.info('[zdebug][FWD OL→3D]', {
-                // 换算输入来源：'live' = 实时视图；'url' = 启动视图未稳定时回退 URL 坐标。
-                // 后者在用户已平移但 URL 尚处防抖窗口时可能用旧坐标覆盖视野，留痕便于事后追溯。
-                viewSource,
-                olZoom: state.zoom,
-                olResolution: state.resolution,
-                G_target: converted?.canonicalResolution ?? null,
-                h_out: height,
-                mirrorFovY: resolveCesiumVerticalFov(viewport),
-                mirrorFloored: framed?.floored ?? null,
-                olViewportH: state.size?.[1] ?? null,
-                cesiumCanvasH: __cesiumCanvas?.clientHeight ?? null,
-                cesiumFovyRad: __fovy ?? null,
-                earthModel: 'sphere',
-            });
+            console.info('[zdebug][FWD OL→3D]', { ...result.debugInfo, cesiumCanvasH: __cesiumCanvas?.clientHeight ?? null, cesiumFovyRad: __fovy ?? null, earthModel: 'sphere' });
         }
-
-        const poseCode = encodeCesiumPoseState({ heading: 0, pitch: -90, roll: 0 });
-        const patch: Record<string, any> = {
-            lng: Number(state.lng).toFixed(6),
-            lat: Number(state.lat).toFixed(6),
-            z: formatZParam(height ?? 6000000),
-            cv: poseCode && poseCode !== '0' ? poseCode : undefined,
-        };
-        patch.layerId = '';
-        if (Number.isInteger(state.layerIndex)) {
-            patch.l = String(state.layerIndex);
-        }
-        patch.customUrl = '';
-        return patch;
+        return result.patch;
     }
 
     function syncOlFromCesiumPayload(payload: any = {}): void {
@@ -548,17 +448,10 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
      * 相机没动就原样还原二维视点，使 2D↔3D 往返严格幂等。
      */
     function resolveUnchangedRoundTripOlView(): { lng: number; lat: number; zoom: number } | null {
-        if (!olViewUsedForCesium || !restoredCesiumState?.center || !restoredCesiumState?.cesium) return null;
-        const state = cesiumContainerRef.value?.getCurrentViewState?.();
-        if (!state?.center || !state?.cesium) return null;
-        const sameCenter =
-            Math.abs(state.center.lng - restoredCesiumState.center.lng) < 1e-7 &&
-            Math.abs(state.center.lat - restoredCesiumState.center.lat) < 1e-7;
-        const samePose =
-            Math.abs(state.cesium.cameraHeight - restoredCesiumState.cesium.cameraHeight) < 0.5 &&
-            Math.abs(state.cesium.heading - restoredCesiumState.cesium.heading) < 0.01 &&
-            Math.abs(state.cesium.pitch - restoredCesiumState.cesium.pitch) < 0.01;
-        return sameCenter && samePose ? olViewUsedForCesium : null;
+        if (!olViewUsedForCesium) return null;
+        return isUnchangedCesiumPose(cesiumContainerRef.value?.getCurrentViewState?.(), restoredCesiumState)
+            ? olViewUsedForCesium
+            : null;
     }
 
     function getCesiumActiveSelection() {
@@ -575,25 +468,11 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     }
 
     function buildOlQueryPatchFromCesium(): Record<string, any> | null {
-        const equivalent = latestCesiumOlEquivalent.value;
-        const patch: Record<string, any> = {};
-        if (equivalent) {
-            patch.lng = Number(equivalent.lng).toFixed(6);
-            patch.lat = Number(equivalent.lat).toFixed(6);
-            patch.z = formatZParam(equivalent.zoom);
-        }
-        patch.layerId = '';
-        patch.customUrl = '';
-        const cesiumLayerIndex = getCesiumActiveLayerIndex();
-        if (cesiumLayerIndex !== null) {
-            patch.l = String(cesiumLayerIndex);
-        } else {
-            const currentLayerIndex = parseFiniteNumber(readQueryValue('l'));
-            if (currentLayerIndex !== null) {
-                patch.l = String(currentLayerIndex);
-            }
-        }
-        return Object.keys(patch).length ? patch : null;
+        return buildOlQueryPatchFromCesiumState({
+            equivalent: latestCesiumOlEquivalent.value,
+            cesiumLayerIndex: getCesiumActiveLayerIndex(),
+            fallbackLayerIndex: parseFiniteNumber(readQueryValue('l')),
+        });
     }
 
     async function runMapViewSwitch(
@@ -696,7 +575,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         } else {
             const targetOlView = roundTripOlView
                 ? null
-                : (writeUrl ? latestCesiumOlEquivalent.value : readOlViewFromUrl());
+                : (writeUrl ? latestCesiumOlEquivalent.value : readOlViewFromQuery(readQueryValue));
             if (targetOlView) {
                 mapContainerRef.value?.syncViewFromCesium?.(targetOlView);
             }
@@ -770,55 +649,11 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         return false;
     }
 
-    const agentOlMapCommandAdapter = createOlMapCommandAdapter({
-        getMap: () => mapContainerRef.value?.mapInstance || null,
-        getRuntimeState: captureOlRuntimeState,
-        setBasemap: (params: Record<string, any> = {}) => {
-            if (!mapContainerRef.value) {
-                return { success: false, message: 'Map container not ready' };
-            }
-            if (params.url) {
-                return mapContainerRef.value.setCustomBasemapByUrl?.(params.url);
-            }
-            return mapContainerRef.value.setBaseLayerActive?.(params.presetId);
-        },
-        addSearchLayer: (payload: any) => mapContainerRef.value?.addSearchResultLayer?.(payload),
-        // 图层管理（V3.7.9）：容器方法均为 async 且返回 LayerActionResult，
-        // Agent 侧据此判断成败，不再出现「UI 没变但模型说已完成」。
-        setLayerVisibility: (id: string, visible: boolean) =>
-            mapContainerRef.value?.setUserLayerVisibility?.(id, visible),
-        setLayerOpacity: (id: string, opacity: number) =>
-            mapContainerRef.value?.setUserLayerOpacity?.(id, opacity),
-        zoomToLayer: (id: string) => mapContainerRef.value?.zoomToUserLayer?.(id),
-        soloLayer: (id: string) => mapContainerRef.value?.soloUserLayer?.(id),
-        exportLayerGeoJson: (id: string) =>
-            mapContainerRef.value?.exportUserLayerGeoJSON?.({ layerId: id }),
-        removeLayer: (id: string) => mapContainerRef.value?.removeUserLayer?.(id),
-    });
-
-    const agentCesiumMapCommandAdapter = createCesiumMapCommandAdapter({
-        getViewer: () => cesiumContainerRef.value?.getViewer?.() || null,
-        getCesium: () => cesiumContainerRef.value?.getCesium?.() || null,
-        getRuntimeState: () =>
-            cesiumContainerRef.value?.getCurrentViewState?.() || { view: MAP_VIEW_CESIUM },
-        setBasemap: (params: Record<string, any> = {}) => {
-            if (!cesiumContainerRef.value) {
-                return { success: false, message: 'Cesium container not ready' };
-            }
-            if (params.url) {
-                return cesiumContainerRef.value.handleCustomBasemapSubmit?.({ url: params.url });
-            }
-            return cesiumContainerRef.value.setBasemapById?.(params.presetId);
-        },
-        importGeoJson: (payload: any) => cesiumContainerRef.value?.importUserData?.(payload),
-        // 3D 图层操作直连 cesiumLayers store：它是「元数据 + adapter 回调」的唯一入口，
-        // 不走容器方法，避免再暴露一层同义 API。
-        setLayerVisibility: (id: string, visible: boolean) => cesiumLayersStore.setVisible(id, visible),
-        setLayerOpacity: (id: string, opacity: number) => cesiumLayersStore.setOpacity(id, opacity),
-        zoomToLayer: (id: string) => cesiumLayersStore.flyTo(id),
-        soloLayer: (id: string) => cesiumLayersStore.solo(id),
-        exportLayerGeoJson: (id: string) => cesiumLayersStore.exportGeoJsonText(id),
-        removeLayer: (id: string) => cesiumLayersStore.remove(id),
+    const { agentOlMapCommandAdapter, agentCesiumMapCommandAdapter } = createHomeAgentCommandAdapters({
+        mapContainerRef,
+        cesiumContainerRef,
+        captureOlRuntimeState,
+        getCesiumLayersStore,
     });
 
     const agentMapCommandBus = createMapCommandBus({

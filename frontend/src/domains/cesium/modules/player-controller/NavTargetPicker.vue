@@ -27,8 +27,8 @@
                         </div>
 
                         <div class="title-text-group">
-                            <span class="nav-dialog-title">设置导航目标</span>
-                            <span class="title-sub">NAV.TARGET_SET // MODE:漫游</span>
+                            <span class="nav-dialog-title">{{ t('panelUx.navTargetTitle') }}</span>
+                            <span class="title-sub">{{ t('panelUx.navTargetSub') }}</span>
                         </div>
                     </div>
 
@@ -38,8 +38,10 @@
                             <span class="geo-angle"></span>
                         </div>
                         <button
+                            type="button"
                             class="nav-dialog-close v2"
-                            title="关闭"
+                            :title="t('panelUx.navClose')"
+                            :aria-label="t('panelUx.navClose')"
                             @click="$emit('close')"
                         >
                             <span class="close-icon-v2">×</span>
@@ -49,6 +51,7 @@
 
                 <div class="nav-dialog-body">
                     <button
+                        type="button"
                         class="nav-option"
                         @click="handleOption('search')"
                     >
@@ -56,13 +59,14 @@
                             <Search :size="18" />
                         </div>
                         <div class="nav-option-text">
-                            <span class="nav-option-label">搜索地点</span>
-                            <span class="nav-option-desc">搜索 POI 兴趣点并设为漫游目标</span>
+                            <span class="nav-option-label">{{ t('panelUx.navSearchPlace') }}</span>
+                            <span class="nav-option-desc">{{ t('panelUx.navSearchPlaceDesc') }}</span>
                         </div>
                         <span class="nav-option-arrow"></span>
                     </button>
 
                     <button
+                        type="button"
                         class="nav-option"
                         @click="handleOption('data')"
                     >
@@ -70,13 +74,14 @@
                             <FolderOpen :size="18" />
                         </div>
                         <div class="nav-option-text">
-                            <span class="nav-option-label">选择数据要素</span>
-                            <span class="nav-option-desc">从已载入的 GIS 图层中选取要素点</span>
+                            <span class="nav-option-label">{{ t('panelUx.navPickFeature') }}</span>
+                            <span class="nav-option-desc">{{ t('panelUx.navPickFeatureDesc') }}</span>
                         </div>
                         <span class="nav-option-arrow"></span>
                     </button>
 
                     <button
+                        type="button"
                         class="nav-option"
                         @click="handleOption('pick')"
                     >
@@ -84,8 +89,8 @@
                             <MapPin :size="18" />
                         </div>
                         <div class="nav-option-text">
-                            <span class="nav-option-label">地图点选</span>
-                            <span class="nav-option-desc">在三维场景中交互单点击落点</span>
+                            <span class="nav-option-label">{{ t('panelUx.navPickMap') }}</span>
+                            <span class="nav-option-desc">{{ t('panelUx.navPickMapDesc') }}</span>
                         </div>
                         <span class="nav-option-arrow"></span>
                     </button>
@@ -150,7 +155,7 @@
     position: absolute;
     width: 10px;
     height: 10px;
-    border: 2px solid #00e5ff;
+    border: 2px solid var(--hud-cyan);
     pointer-events: none;
 }
 
@@ -248,8 +253,8 @@
 }
 
 .matrix-dot.active {
-    background: #00ffff;
-    box-shadow: 0 0 8px #00ffff, 0 0 2px #00ffff;
+    background: var(--hud-cyan-bright);
+    box-shadow: 0 0 8px var(--hud-cyan-bright), 0 0 2px var(--hud-cyan-bright);
 }
 
 /* 增强：模拟故障或闪烁的异步动画 */
@@ -266,7 +271,7 @@
 .nav-dialog-title {
     font-size: 15px;
     font-weight: 800;
-    color: #ffffff;
+    color: var(--text-on-brand);
     letter-spacing: 2px;
     /* 文字辉光，全息感核心 */
     text-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
@@ -312,8 +317,8 @@
     top: 0;
     width: 8px;
     height: 8px;
-    border-top: 2px solid #00ffff;
-    border-right: 2px solid #00ffff;
+    border-top: 2px solid var(--hud-cyan-bright);
+    border-right: 2px solid var(--hud-cyan-bright);
     opacity: 0.8;
 }
 
@@ -323,7 +328,7 @@
     height: 22px;
     border: 1px solid rgba(0, 255, 255, 0.3);
     background: rgba(0, 255, 255, 0.05);
-    color: #00ffff;
+    color: var(--hud-cyan-bright);
     position: relative;
     cursor: pointer;
     display: flex;
@@ -340,7 +345,7 @@
     content: '';
     position: absolute;
     inset: -1px;
-    border: 1px solid #00ffff;
+    border: 1px solid var(--hud-cyan-bright);
     border-radius: 2px;
     opacity: 0;
 
@@ -358,7 +363,7 @@
 .nav-dialog-close.v2:hover {
     background: rgba(0, 255, 255, 0.2);
     box-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
-    border-color: #00ffff;
+    border-color: var(--hud-cyan-bright);
 }
 
 .nav-dialog-close.v2:hover::after {
@@ -380,9 +385,9 @@
 
 /* 故障闪烁动画 */
 @keyframes flicker {
-    0%, 100% { opacity: 1; background: #00ffff; }
+    0%, 100% { opacity: 1; background: var(--hud-cyan-bright); }
     5%, 10% { opacity: 0.2; background: rgba(0, 255, 255, 0.2); }
-    15% { opacity: 1; background: #00ffff; }
+    15% { opacity: 1; background: var(--hud-cyan-bright); }
     80%, 85% { opacity: 0.5; }
 }
 
@@ -394,9 +399,9 @@
 
 .title-icon {
     font-size: 10px;
-    color: #00e5ff;
+    color: var(--hud-cyan);
     margin-right: 6px;
-    text-shadow: 0 0 8px #00e5ff;
+    text-shadow: 0 0 8px var(--hud-cyan);
     display: inline-block;
     animation: blink 2s infinite steps(2);
 }
@@ -404,7 +409,7 @@
 .nav-dialog-title {
     font-size: 15px;
     font-weight: 600;
-    color: #ffffff;
+    color: var(--text-on-brand);
     letter-spacing: 1px;
     text-shadow: 0 0 10px rgba(0, 229, 255, 0.4);
     display: inline-flex;
@@ -424,7 +429,7 @@
     border: 1px solid rgba(0, 210, 255, 0.2);
     border-radius: 2px;
     background: rgba(0, 210, 255, 0.05);
-    color: #00e5ff;
+    color: var(--hud-cyan);
     font-size: 18px;
     display: flex;
     align-items: center;
@@ -435,9 +440,9 @@
 }
 
 .nav-dialog-close:hover {
-    background: #00e5ff;
-    color: #040e18;
-    box-shadow: 0 0 10px #00e5ff;
+    background: var(--hud-cyan);
+    color: var(--hud-bg);
+    box-shadow: 0 0 10px var(--hud-cyan);
 }
 
 /* ==========================================================================
@@ -460,7 +465,7 @@
     border: 1px solid rgba(148, 210, 255, 0.08);
     border-radius: 4px;
     background: rgba(148, 210, 255, 0.02);
-    color: #e8f6ff;
+    color: var(--hud-text);
     cursor: pointer;
     text-align: left;
 
@@ -476,8 +481,8 @@
     transform: translateY(-50%);
     width: 3px;
     height: 0;
-    background: #00e5ff;
-    box-shadow: 0 0 8px #00e5ff;
+    background: var(--hud-cyan);
+    box-shadow: 0 0 8px var(--hud-cyan);
 
     transition: height 0.2s ease;
 }
@@ -505,16 +510,16 @@
     border-radius: 4px;
     background: rgba(0, 210, 255, 0.08);
     border: 1px solid rgba(0, 210, 255, 0.15);
-    color: #00d2ff;
+    color: var(--hud-cyan-alt);
 
     transition: background 0.2s, border-radius 0.2s, color 0.2s, font-size 0.2s, height 0.2s, width 0.2s;
 }
 
 .nav-option:hover .nav-option-icon {
     background: rgba(0, 210, 255, 0.2);
-    border-color: #00e5ff;
+    border-color: var(--hud-cyan);
     box-shadow: 0 0 8px rgba(0, 210, 255, 0.3);
-    color: #00e5ff;
+    color: var(--hud-cyan);
 }
 
 .nav-option-text {
@@ -527,7 +532,7 @@
 .nav-option-label {
     font-size: 13px;
     font-weight: 600;
-    color: #ffffff;
+    color: var(--text-on-brand);
     letter-spacing: 0.5px;
 }
 
@@ -549,7 +554,7 @@
 }
 
 .nav-option:hover .nav-option-arrow {
-    border-color: #00e5ff;
+    border-color: var(--hud-cyan);
     transform: rotate(45deg) translate(2px, -2px);
 }
 

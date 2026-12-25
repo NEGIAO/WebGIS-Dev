@@ -31,6 +31,7 @@ import type { DrawStyleParams } from '@cesium-domain/stores/useDrawMeasureStore'
 import { createStyleDocument, resolvePresentation, type StyleDocument, type LabelSpec } from '@common/portrayal';
 import { cesiumLabelOptions } from '../../services/portrayal/cesiumLabelStyle';
 import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
+import { readThemeToken } from '@common/utils/themeTokens';
 
 /** 度制矩形边界 */
 export interface LonLatBounds {
@@ -140,15 +141,15 @@ interface LabelStyleOptions {
 
 /** 测高距三条线的语义配色（不随用户样式改变，否则直角三角形的语义会丢） */
 export const HEIGHT_COLORS = Object.freeze({
-    slope: '#ffd166',
-    vertical: '#ff5d7a',
-    horizontal: '#35e0f0',
+    slope: readThemeToken('--measure-slope', 'rgb(255, 209, 102)'),
+    vertical: readThemeToken('--measure-vertical', 'rgb(255, 93, 122)'),
+    horizontal: readThemeToken('--measure-horizontal', 'rgb(53, 224, 240)'),
 });
 
 /** 方位角：箭头 + 正北参考线 */
 export const AZIMUTH_COLORS = Object.freeze({
-    arrow: '#ffd166',
-    north: '#9fb6cc',
+    arrow: readThemeToken('--measure-slope', 'rgb(255, 209, 102)'),
+    north: readThemeToken('--measure-north', 'rgb(159, 182, 204)'),
 });
 
 /** 标注文案缺省值（未注入 i18n 解析器时的兜底） */
@@ -186,7 +187,7 @@ export function createDrawEntityFactory({ getCesium, getViewer, getLabel }: Draw
 
     /** CSS 颜色 + 透明度 → Cesium.Color（委托统一材质池解析） */
     function colorOf(hexColor: string, alpha = 1): any {
-        return presentationColor(C(), String(hexColor || '#27AE60'), finiteOr(alpha, 1));
+        return presentationColor(C(), String(hexColor || readThemeToken('--map-draw-default', 'rgb(39, 174, 96)')), finiteOr(alpha, 1));
     }
 
     function add(options: any): any {

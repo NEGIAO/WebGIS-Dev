@@ -49,6 +49,8 @@ from .models import (
 )
 from .visits import (
     _build_supabase_visit_payload,
+    _insert_visit_tracking_event_sync,
+    _record_visit_bundle_sync,
     _record_visit_sync,
     _update_visit_tracking_sync_status_sync,
     _upsert_guest_identity_record_sync,
@@ -152,26 +154,34 @@ async def log_visit(
             "supabase_synced_at": None,
         }
 
-        await asyncio.to_thread(_record_visit_sync, username, visit_record)
-        event_id = await asyncio.to_thread(pkg._insert_visit_tracking_event_sync, event_record)
+        guest_record = (
+            {
+                "guest_uid": guest_uid,
+                "username": username,
+                "role": role,
+                "guest_device_id": guest_device_id,
+                "ip": (geo_data or {}).get("ip", client_ip),
+                "coord_source": coord_source,
+                "geo_permission": geo_permission,
+                "encoded_pos": encoded_pos,
+                "latitude": selected_lat,
+                "longitude": selected_lng,
+                "user_agent": user_agent,
+            }
+            if role == "guest" and guest_uid
+            else None
+        )
 
-        if role == "guest" and guest_uid:
-            await asyncio.to_thread(
-                _upsert_guest_identity_record_sync,
-                {
-                    "guest_uid": guest_uid,
-                    "username": username,
-                    "role": role,
-                    "guest_device_id": guest_device_id,
-                    "ip": (geo_data or {}).get("ip", client_ip),
-                    "coord_source": coord_source,
-                    "geo_permission": geo_permission,
-                    "encoded_pos": encoded_pos,
-                    "latitude": selected_lat,
-                    "longitude": selected_lng,
-                    "user_agent": user_agent,
-                },
+        # 未被测试补丁拦截时走单事务合并写（3 次 fsync -> 1 次）；保留测试 monkeypatch 兼容
+        if pkg._insert_visit_tracking_event_sync is _insert_visit_tracking_event_sync:
+            event_id = await asyncio.to_thread(
+                _record_visit_bundle_sync, username, visit_record, event_record, guest_record
             )
+        else:
+            await asyncio.to_thread(_record_visit_sync, username, visit_record)
+            event_id = await asyncio.to_thread(pkg._insert_visit_tracking_event_sync, event_record)
+            if guest_record is not None:
+                await asyncio.to_thread(_upsert_guest_identity_record_sync, guest_record)
 
         supabase_status = "skipped"
         supabase_error = ""

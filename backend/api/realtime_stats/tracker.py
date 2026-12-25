@@ -32,6 +32,9 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
         self._beat_clients: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self._connections: Dict[str, Dict[str, Any]] = {}
         self._pid_conns: Dict[str, set[str]] = {}
+        # 二级索引：O(1) 按 client_id 查找活跃连接与兜底心跳，消除全表扫描
+        self._client_conns: Dict[str, set[str]] = {}
+        self._client_beat_pids: Dict[str, set[str]] = {}
         self._conns: Dict[str, int] = {}
         self._conn_seen: Dict[str, float] = {}
         self._roles: Dict[str, str] = {}
@@ -42,6 +45,69 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
         self._zombie_clients: Dict[Tuple[str, str], float] = {}
         self._lock = _ThreadLock()
         self._last_cleanup = _pkg()._time.monotonic()
+
+    def _index_conn_locked(self, conn_id: str, client_id: str) -> None:
+        if client_id:
+            self._client_conns.setdefault(client_id, set()).add(conn_id)
+
+    def _unindex_conn_locked(self, conn_id: str, client_id: str) -> None:
+        if not client_id:
+            return
+        bucket = self._client_conns.get(client_id)
+        if bucket is not None:
+            bucket.discard(conn_id)
+            if not bucket:
+                self._client_conns.pop(client_id, None)
+
+    def _index_beat_locked(self, pid: str, client_id: str) -> None:
+        if client_id:
+            self._client_beat_pids.setdefault(client_id, set()).add(pid)
+
+    def _unindex_beat_locked(self, pid: str, client_id: str) -> None:
+        if not client_id:
+            return
+        bucket = self._client_beat_pids.get(client_id)
+        if bucket is not None:
+            bucket.discard(pid)
+            if not bucket:
+                self._client_beat_pids.pop(client_id, None)
+
+    def _pop_beat_locked(self, pid: str, client_id: str) -> None:
+        clients = self._beat_clients.get(pid)
+        if clients is not None and client_id in clients:
+            clients.pop(client_id, None)
+        self._unindex_beat_locked(pid, client_id)
+
+    def _can_skip_online_diff_locked(
+        self,
+        pid: str,
+        client_id: str,
+        now: float,
+        device_presence_id: str = "",
+    ) -> bool:
+        """快速路径：已在线且无同 client_id 跨身份抑制变化时跳过双次全量集合构建。"""
+        if not _is_countable_presence(pid):
+            return False
+        ts = self._users.get(pid)
+        if ts is None or (now - ts) > self._active_window:
+            return False
+        if client_id:
+            if pid.startswith("u:"):
+                existing_beat = self._beat_clients.get(pid, {}).get(client_id)
+                if (
+                    existing_beat is None
+                    or (existing_beat.get("device_presence_id") or "") != device_presence_id
+                ):
+                    return False
+            if len(self._client_beat_pids.get(client_id, ())) > 1:
+                return False
+            if len(self._client_conns.get(client_id, ())) > 1:
+                return False
+            # 若存在单条连接但归属不同身份，仍走精确比对以反映游客抑制变化
+            for cid in self._client_conns.get(client_id, ()):
+                if self._connections.get(cid, {}).get("presence_id") != pid:
+                    return False
+        return True
 
     def _sync_pid_conn_summary_locked(self, pid: str) -> None:
         conn_ids = self._pid_conns.get(pid)
@@ -81,6 +147,7 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
         rec = self._connections.pop(conn_id, None)
         if rec is None:
             return None
+        self._unindex_conn_locked(conn_id, str(rec.get("client_id") or ""))
         pid = rec["presence_id"]
         cids = self._pid_conns.get(pid)
         if cids is not None:
@@ -91,19 +158,15 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
     def _drop_client_id_locked(self, client_id: str) -> Tuple[List[str], bool]:
         if not client_id:
             return [], False
-        removed_conns = [
-            cid
-            for cid, rec in self._connections.items()
-            if rec.get("client_id") == client_id
-        ]
+        removed_conns = list(self._client_conns.get(client_id, ()))
         changed = False
         for cid in removed_conns:
             if self._remove_conn_locked(cid) is not None:
                 changed = True
-        for pid in list(self._beat_clients.keys()):
-            clients = self._beat_clients[pid]
-            if client_id in clients:
-                clients.pop(client_id, None)
+        for pid in list(self._client_beat_pids.get(client_id, ())):
+            clients = self._beat_clients.get(pid)
+            if clients is not None and client_id in clients:
+                self._pop_beat_locked(pid, client_id)
                 self._sync_pid_beat_summary_locked(pid)
                 changed = True
         self._forget_client_id_state_locked(client_id)
@@ -130,7 +193,7 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
                 if only_default and ck != "_default":
                     continue
                 if meta.get("session_sig") == session_sig:
-                    clients.pop(ck, None)
+                    self._pop_beat_locked(pid, ck)
                     removed = True
             if removed:
                 self._sync_pid_beat_summary_locked(pid)
@@ -158,23 +221,43 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
         changed = False
 
         with self._lock:
-            before_online = self._online_names_locked(now)
-            if resolved_client_id:
-                superseded_conns = [
-                    cid
-                    for cid, rec in self._connections.items()
-                    if rec.get("client_id") == resolved_client_id
+            existing_superseded = (
+                list(self._client_conns.get(resolved_client_id, ()))
+                if resolved_client_id
+                else []
+            )
+            migrated_beats = (
+                [
+                    pid
+                    for pid in list(self._client_beat_pids.get(resolved_client_id, ()))
+                    if pid != user_id
                 ]
+                if resolved_client_id
+                else []
+            )
+            same_identity_rebind = (
+                bool(resolved_client_id)
+                and not migrated_beats
+                and bool(existing_superseded)
+                and all(
+                    self._connections.get(cid, {}).get("presence_id") == user_id
+                    and self._connections.get(cid, {}).get("device_presence_id", "") == resolved_device_pid
+                    for cid in existing_superseded
+                )
+            )
+            fast_skip = same_identity_rebind
+            before_online = None if fast_skip else self._online_names_locked(now)
+            if resolved_client_id:
+                superseded_conns = existing_superseded
                 for cid in superseded_conns:
                     self._remove_conn_locked(cid)
-                for pid in list(self._beat_clients.keys()):
-                    if pid == user_id:
-                        continue
-                    clients = self._beat_clients[pid]
-                    if resolved_client_id in clients:
-                        clients.pop(resolved_client_id, None)
-                        self._sync_pid_beat_summary_locked(pid)
+                for pid in migrated_beats:
+                    self._pop_beat_locked(pid, resolved_client_id)
+                    self._sync_pid_beat_summary_locked(pid)
 
+            old_rec = self._connections.get(resolved_conn_id)
+            if old_rec is not None:
+                self._unindex_conn_locked(resolved_conn_id, str(old_rec.get("client_id") or ""))
             self._connections[resolved_conn_id] = {
                 "presence_id": user_id,
                 "client_id": resolved_client_id,
@@ -183,11 +266,15 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
                 "last_seen": now,
                 "last_write": now,
             }
+            self._index_conn_locked(resolved_conn_id, resolved_client_id)
             self._roles[user_id] = normalize_presence_role(role, user_id)
             self._pid_conns.setdefault(user_id, set()).add(resolved_conn_id)
             self._sync_pid_conn_summary_locked(user_id)
-            after_online = self._online_names_locked(now)
-            changed = before_online != after_online
+            if fast_skip:
+                changed = False
+            else:
+                after_online = self._online_names_locked(now)
+                changed = before_online != after_online
 
         if superseded_conns:
             pkg.request_evict_conn_ids(superseded_conns)
@@ -237,16 +324,11 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
                 return
             self._remove_conn_locked(conn_id)
             if resolved_client_id:
-                has_live_client_conn = any(
-                    live.get("client_id") == resolved_client_id
-                    for live in self._connections.values()
-                )
+                has_live_client_conn = bool(self._client_conns.get(resolved_client_id))
                 if not has_live_client_conn:
-                    for pid in list(self._beat_clients.keys()):
-                        clients = self._beat_clients[pid]
-                        if resolved_client_id in clients:
-                            clients.pop(resolved_client_id, None)
-                            self._sync_pid_beat_summary_locked(pid)
+                    for pid in list(self._client_beat_pids.get(resolved_client_id, ())):
+                        self._pop_beat_locked(pid, resolved_client_id)
+                        self._sync_pid_beat_summary_locked(pid)
             elif session_sig:
                 self._drop_session_beats_locked(session_sig)
             after_online = self._online_names_locked(now)
@@ -347,13 +429,18 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
                     self._sync_pid_conn_summary_locked(user_id)
                     return
 
-            before_online = self._online_names_locked(now)
-            for pid in list(self._beat_clients.keys()):
-                if pid != user_id and resolved_client_id in self._beat_clients[pid]:
-                    self._beat_clients[pid].pop(resolved_client_id, None)
-                    self._sync_pid_beat_summary_locked(pid)
-
             beat_key = resolved_client_id
+            migrated_pids = [
+                pid for pid in list(self._client_beat_pids.get(beat_key, ())) if pid != user_id
+            ]
+            fast_skip = not migrated_pids and self._can_skip_online_diff_locked(
+                user_id, beat_key, now, resolved_device_pid
+            )
+            before_online = None if fast_skip else self._online_names_locked(now)
+            for pid in migrated_pids:
+                self._pop_beat_locked(pid, beat_key)
+                self._sync_pid_beat_summary_locked(pid)
+
             existing_beat = self._beat_clients.get(user_id, {}).get(beat_key)
             self._beat_clients.setdefault(user_id, {})[beat_key] = {
                 "ts": now,
@@ -362,12 +449,16 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
                 "device_presence_id": resolved_device_pid,
                 "fallback": True,
             }
+            self._index_beat_locked(user_id, beat_key)
             self._roles[user_id] = normalize_presence_role(role, user_id)
             self._sync_pid_beat_summary_locked(user_id)
             if now - self._last_cleanup > 60:
                 self._cleanup(now)
-            after_online = self._online_names_locked(now)
-            changed = before_online != after_online
+            if fast_skip:
+                changed = False
+            else:
+                after_online = self._online_names_locked(now)
+                changed = before_online != after_online
 
         if changed:
             pkg.request_immediate_broadcast()
@@ -395,13 +486,18 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
         with self._lock:
             if (user_id, resolved_client_id) in self._zombie_clients:
                 return
-            before_online = self._online_names_locked(now)
-            for pid in list(self._beat_clients.keys()):
-                if pid != user_id and resolved_client_id in self._beat_clients[pid]:
-                    self._beat_clients[pid].pop(resolved_client_id, None)
-                    self._sync_pid_beat_summary_locked(pid)
-
             beat_key = resolved_client_id
+            migrated_pids = [
+                pid for pid in list(self._client_beat_pids.get(beat_key, ())) if pid != user_id
+            ]
+            fast_skip = not migrated_pids and self._can_skip_online_diff_locked(
+                user_id, beat_key, now, resolved_device_pid
+            )
+            before_online = None if fast_skip else self._online_names_locked(now)
+            for pid in migrated_pids:
+                self._pop_beat_locked(pid, beat_key)
+                self._sync_pid_beat_summary_locked(pid)
+
             existing_beat = self._beat_clients.get(user_id, {}).get(beat_key)
             self._beat_clients.setdefault(user_id, {})[beat_key] = {
                 "ts": now,
@@ -410,6 +506,7 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
                 "device_presence_id": resolved_device_pid,
                 "fallback": False,
             }
+            self._index_beat_locked(user_id, beat_key)
             self._roles[user_id] = normalize_presence_role(role, user_id)
             self._sync_pid_beat_summary_locked(user_id)
 
@@ -427,8 +524,11 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
 
             if now - self._last_cleanup > 60:
                 self._cleanup(now)
-            after_online = self._online_names_locked(now)
-            changed = before_online != after_online
+            if fast_skip:
+                changed = False
+            else:
+                after_online = self._online_names_locked(now)
+                changed = before_online != after_online
 
         if changed:
             pkg.request_immediate_broadcast()
@@ -465,13 +565,15 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
                     clients = self._beat_clients[pid]
                     for ck, meta in list(clients.items()):
                         if meta.get("session_sig") == session_sig:
-                            clients.pop(ck, None)
+                            self._pop_beat_locked(pid, ck)
                     self._sync_pid_beat_summary_locked(pid)
                 self._forget_session_state_locked(session_sig, user_id=user_id)
             elif user_id:
                 for cid in list(self._pid_conns.get(user_id, set())):
                     if self._remove_conn_locked(cid) is not None:
                         evicted_conns.append(cid)
+                for ck in list(self._beat_clients.get(user_id, ())):
+                    self._unindex_beat_locked(user_id, ck)
                 self._beat_clients.pop(user_id, None)
                 self._users.pop(user_id, None)
                 self._roles.pop(user_id, None)
@@ -715,11 +817,13 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
                 expired_keys = [ck for ck, meta in clients.items() if float(meta["ts"]) < cutoff]
                 if expired_keys:
                     for ck in expired_keys:
-                        clients.pop(ck, None)
+                        self._pop_beat_locked(pid, ck)
                     self._sync_pid_beat_summary_locked(pid)
                     removed_any = True
             while self._users and next(iter(self._users.values())) < cutoff:
                 pid, _ = self._users.popitem(last=False)
+                for ck in list(self._beat_clients.get(pid, ())):
+                    self._unindex_beat_locked(pid, ck)
                 self._beat_clients.pop(pid, None)
                 removed_any = True
             self._last_cleanup = now
@@ -733,11 +837,13 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
             expired_keys = [ck for ck, meta in clients.items() if float(meta["ts"]) < cutoff]
             if expired_keys:
                 for ck in expired_keys:
-                    clients.pop(ck, None)
+                    self._pop_beat_locked(pid, ck)
                 self._sync_pid_beat_summary_locked(pid)
         if self._users:
             while self._users and next(iter(self._users.values())) < cutoff:
                 pid, _ = self._users.popitem(last=False)
+                for ck in list(self._beat_clients.get(pid, ())):
+                    self._unindex_beat_locked(pid, ck)
                 self._beat_clients.pop(pid, None)
         for pid in list(self._roles.keys()):
             if pid not in self._users and pid not in self._conns:

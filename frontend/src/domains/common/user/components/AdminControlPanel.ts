@@ -4,10 +4,12 @@
  * 说    明：视图层逻辑入口。表格数据、系统配置分别由 useAdminTable / useAdminSettings
  *          承担，页签模板拆分至 ./admin/Admin*Tab.vue，共享样式在 ./admin/admin-panel-shared.css。
  */
-import { computed, defineComponent, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type ExtractPropTypes, type SetupContext } from 'vue';
 import { ArrowDown, ArrowUp, ArrowUpDown, Bot, Database, LayoutDashboard, Settings } from '@lucide/vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
+import { registerPanelPort } from '@common/url-state/panelPort';
+import { usePanelUrlStore } from '@common/url-state/stores/usePanelUrlStore';
 import { BASEMAP_OPTIONS } from '@common/basemap/basemapOptions';
 import { useAdminTable } from '../composables/useAdminTable';
 import { useAdminSettings } from '../composables/useAdminSettings';
@@ -130,6 +132,26 @@ export class Instance {
     }
 
     private init() {
+        const panelUrlStore = usePanelUrlStore();
+        const unbindAdminPort = registerPanelPort('account.admin.', (ids) => {
+            const first = ids.find((id) => id.startsWith('account.admin.'));
+            if (!first) return;
+            const tab = first.slice('account.admin.'.length);
+            if (this.tabs.some((item) => item.id === tab)) {
+                this.activeTab.value = tab;
+            }
+        });
+        watch(
+            () => this.activeTab.value,
+            (tab) => {
+                if (this.tabs.some((item) => item.id === tab)) {
+                    panelUrlStore.setNodeActive(`account.admin.${tab}`, true);
+                }
+            },
+        );
+        onBeforeUnmount(() => {
+            unbindAdminPort();
+        });
         onMounted(async () => {
             await this.settings.loadOverview();
             await this.table.loadTables();

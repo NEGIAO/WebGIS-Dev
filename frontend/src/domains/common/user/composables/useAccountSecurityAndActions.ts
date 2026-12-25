@@ -12,9 +12,9 @@ import {
 	apiAuthListOAuthAccounts,
 	apiAuthLogout,
 	apiAuthUnlinkOAuthAccount,
-	apiCreateUserMessage,
 	redirectToOAuthBindProvider,
-} from '@/api/backend';
+} from '@/api/backend/auth';
+import { apiCreateUserMessage } from '@/api/backend/statistics';
 import { resetAuthSessionState } from '@common/user/services/sessionCommit';
 import { useRealtimeStats } from '@common/user/composables/useRealtimeStats';
 

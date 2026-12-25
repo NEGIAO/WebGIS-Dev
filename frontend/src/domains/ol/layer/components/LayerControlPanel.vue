@@ -37,7 +37,10 @@
             aria-busy="true"
             :aria-label="t('layer.expandingPanel')"
         >
-            <div class="sk-ls-card" aria-hidden="true">
+            <div
+                class="sk-ls-card"
+                aria-hidden="true"
+            >
                 <div class="sk-ls-row">
                     <span class="sk sk-pill sk-ls-pill"></span>
                     <span class="sk sk-line sk-w-60"></span>
@@ -50,7 +53,10 @@
                     <span class="sk sk-line sk-ls-arrow"></span>
                 </div>
             </div>
-            <div class="sk-ls-toolbar" aria-hidden="true">
+            <div
+                class="sk-ls-toolbar"
+                aria-hidden="true"
+            >
                 <span class="sk sk-square sk-ls-tool"></span>
                 <span class="sk sk-square sk-ls-tool"></span>
                 <span class="sk sk-square sk-ls-tool"></span>
@@ -91,7 +97,9 @@
                                 v-if="currentLayerLabel.includes(' ')"
                                 class="preset-index"
                             >{{ currentLayerLabel.split(' ')[0] }}</span>
-                            <span class="preset-name">{{ currentLayerLabel.includes(' ') ? currentLayerLabel.slice(currentLayerLabel.indexOf(' ') + 1) : currentLayerLabel }}</span>
+                            <span class="preset-name">{{ currentLayerLabel.includes(' ') ?
+                                currentLayerLabel.slice(currentLayerLabel.indexOf(' ') + 1) : currentLayerLabel
+                                }}</span>
                         </span>
                         <ChevronDown
                             class="dropdown-arrow"
@@ -105,672 +113,687 @@
                         id="basemap-select-dropdown"
                         class="custom-select-dropdown"
                     >
-                    <!-- V3.7.16 修复：搜索栏整块阻断点击冒泡——容器上的 toggleSelectDropdown
+                        <!-- V3.7.16 修复：搜索栏整块阻断点击冒泡——容器上的 toggleSelectDropdown
                  * 会把「点击输入框」误判为开关下拉，导致输入框一点就收起、来不及输入 -->
-                    <div
-                        class="catalog-search-bar"
-                        @click.stop
-                        @mousedown.stop
-                    >
-                        <SearchIcon
-                            :size="14"
-                            :stroke-width="2"
-                        />
-                        <input
-                            v-model="basemapQuery"
-                            class="catalog-search-input"
-                            :placeholder="t('basemapCatalog.searchPlaceholder')"
-                        />
-                        <button
-                            v-if="isSearchActive"
-                            type="button"
-                            class="close-search-btn"
-                            :aria-label="t('basemapCatalog.clearSearch')"
-                            @click.stop="basemapQuery = ''"
-                        >
-                            <X
-                                :size="13"
-                                :stroke-width="2.2"
-                            />
-                        </button>
-                    </div>
-
-                    <template v-if="isSearchActive">
                         <div
-                            v-if="!searchResults.length"
-                            class="history-empty"
-                        >{{ t('basemapCatalog.noMatch') }}</div>
-                        <div
-                            v-for="entry in searchResults"
-                            :key="`${entry.id}:${entry.customUrl || ''}`"
-                            class="custom-select-option catalog-result"
-                            :class="{ selected: entry.customUrl ? entry.customUrl === customMapUrl : entry.id === selectedLayer }"
-                            :title="entryTitle(entry)"
-                            @click.stop="selectCatalogEntry(entry)"
+                            class="catalog-search-bar"
+                            @click.stop
+                            @mousedown.stop
                         >
-                            <span class="preset-index">{{ entry.number || '—' }}</span>
-                            <span
-                                v-if="entry.proxied"
-                                class="entry-proxy-tag"
-                                :title="t('basemapCatalog.proxyTagTitle')"
-                            >proxy</span>
-                            <span class="preset-name">{{ entry.label }}</span>
-                            <span class="catalog-crumb">{{ categoryLabel(entry.category) }} / {{ entry.provider }} / {{
-                                coordLabel(entry.coord) }}</span>
-                        </div>
-                    </template>
-
-                    <template v-else>
-                        <div
-                            v-for="cat in catalogTree"
-                            :key="cat.category"
-                            class="catalog-category-group"
-                        >
-                            <button
-                                type="button"
-                                class="history-year-toggle catalog-category-toggle"
-                                @click.stop="cat.category === 'service' ? activateCustomBasemap() : toggleCategory(cat.category)"
-                            >
-                                <span class="catalog-heading"><span class="catalog-ordinal-l1">{{
-                                        categoryOrdinal(cat.category) }}</span>{{ categoryLabel(cat.category) }}<span
-                                        v-if="cat.category !== 'service'"
-                                        class="catalog-count"
-                                    >{{ categoryEntryCount(cat) }}</span></span>
-                                <ChevronRight
-                                    v-if="cat.category !== 'service'"
-                                    class="year-chevron"
-                                    :class="{ open: isCategoryOpen(cat.category) }"
-                                    :size="14"
-                                    :stroke-width="2.2"
-                                />
-                                <span
-                                    v-else
-                                    class="catalog-trigger-chip"
-                                >{{ t('basemapCatalog.enterUrl') }}</span>
-                            </button>
-                            <template v-if="cat.category !== 'service' && isCategoryOpen(cat.category)">
-                                <template v-if="cat.category === 'recommended'">
-                                    <div
-                                        v-for="entry in cat.entries || []"
-                                        :key="entry.id"
-                                        class="custom-select-option history-option catalog-entry"
-                                        :class="{ selected: entry.id === selectedLayer }"
-                                        :title="entryTitle(entry)"
-                                        @click.stop="selectCatalogEntry(entry)"
-                                    >
-                                        <span class="preset-index">{{ entry.number }}</span>
-                                        <span
-                                            v-if="entry.proxied"
-                                            class="entry-proxy-tag"
-                                            :title="t('basemapCatalog.proxyTagTitle')"
-                                        >proxy</span>
-                                        <span
-                                            v-if="entry.serviceType"
-                                            class="entry-service-tag"
-                                            :title="t('layer.serviceTypeInline', { type: entry.serviceType })"
-                                        >{{ entry.serviceType.toUpperCase() }}</span>
-                                        <span class="preset-name">{{ entry.label }}</span>
-                                        <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
-                                    </div>
-                                </template>
-                                <template v-else>
-                                    <div
-                                        v-for="prov in cat.providers"
-                                        :key="prov.provider"
-                                        class="combo-provider-group"
-                                    >
-                                        <button
-                                            type="button"
-                                            class="history-year-toggle combo-provider-toggle"
-                                            @click.stop="toggleProvider(cat.category, prov.provider)"
-                                        >
-                                            <span class="catalog-heading"><span class="catalog-ordinal-l2">{{
-                                                    providerOrdinal(cat.category, prov.provider) }}</span>{{
-                                                prov.provider }}<span class="catalog-count">{{ providerEntryCount(prov)
-                                                    }}</span></span>
-                                            <ChevronRight
-                                                class="year-chevron"
-                                                :class="{ open: isProviderOpen(cat.category, prov.provider) }"
-                                                :size="13"
-                                                :stroke-width="2.2"
-                                            />
-                                        </button>
-                                        <template v-if="isProviderOpen(cat.category, prov.provider)">
-                                            <!-- V3.7.16：第三级坐标目录已整体移除，条目平铺在服务商层，坐标由条目徽标承载 -->
-                                            <div
-                                                v-for="entry in prov.entries"
-                                                :key="`${entry.id}:${entry.customUrl || ''}`"
-                                                class="custom-select-option history-option catalog-entry"
-                                                :class="{ selected: entry.customUrl ? entry.customUrl === customMapUrl : entry.id === selectedLayer }"
-                                                :title="entryTitle(entry)"
-                                                @click.stop="selectCatalogEntry(entry)"
-                                            >
-                                                <span class="preset-index">{{ entry.number || '—' }}</span>
-                                                <span
-                                                    v-if="entry.proxied"
-                                                    class="entry-proxy-tag"
-                                                    :title="t('basemapCatalog.proxyTagTitle')"
-                                                >proxy</span>
-                                                <span class="preset-name">{{ entry.label }}</span>
-                                                <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
-                                            </div>
-                                        </template>
-                                    </div>
-                                </template>
-                            </template>
-                        </div>
-                    </template>
-                </div>
-            </div>
-        </div>
-
-        <!-- 底部独立工具条：桌面与移动端同构，按「渲染与排序 | 辅助网格 | 收起」语义分组 -->
-        <div class="switcher-toolbar">
-            <button
-                type="button"
-                class="icon-toggle has-hover-label icon-hd"
-                :data-label="t('layer.hdRender')"
-                :class="{ 'hd-on': tileHDRendering }"
-                :title="t('layer.hdRenderTitle')"
-                :aria-label="t('layer.hdRender')"
-                :aria-pressed="tileHDRendering"
-                @click.stop="onToggleHD"
-            >
-                <span
-                    class="hd-badge"
-                    aria-hidden="true"
-                >HD</span>
-            </button>
-
-            <template v-if="engine === 'ol'">
-                <button
-                    ref="layerManageButtonRef"
-                    type="button"
-                    class="icon-toggle has-hover-label icon-layers"
-                    :class="{ active: showLayerManager }"
-                    :data-label="t('layer.basemapOrderShort')"
-                    :title="t('layer.basemapOrder')"
-                    :aria-label="t('layer.basemapOrder')"
-                    :aria-expanded="showLayerManager"
-                    @click="toggleLayerManager"
-                >
-                    <Layers
-                        :size="15"
-                        :stroke-width="1.85"
-                    />
-                </button>
-
-                <span
-                    class="toolbar-divider"
-                    aria-hidden="true"
-                ></span>
-
-                <button
-                    type="button"
-                    class="icon-toggle has-hover-label icon-graticule"
-                    :data-label="t('layer.graticuleShort')"
-                    :class="{ active: activeGraticule }"
-                    :title="t('layer.graticule')"
-                    :aria-label="t('layer.graticule')"
-                    :aria-pressed="activeGraticule"
-                    @click="emit('toggle-graticule')"
-                >
-                    <Globe
-                        :size="15"
-                        :stroke-width="1.85"
-                    />
-                </button>
-                <button
-                    type="button"
-                    class="icon-toggle has-hover-label icon-tile-grid"
-                    :data-label="t('layer.tileGrid')"
-                    :class="{ active: activeTileGrid }"
-                    :title="t('layer.tileGridTitle')"
-                    :aria-label="t('layer.tileGrid')"
-                    :aria-pressed="activeTileGrid"
-                    @click="emit('toggle-tile-grid')"
-                >
-                    <Grid2X2
-                        :size="15"
-                        :stroke-width="1.85"
-                    />
-                </button>
-                <button
-                    v-if="basemapCircuitOpen"
-                    type="button"
-                    class="icon-toggle danger has-hover-label icon-reset"
-                    :data-label="t('layer.resetLinkShort')"
-                    :title="t('layer.networkErrorReset')"
-                    :aria-label="t('layer.resetLink')"
-                    @click="emit('reset-basemap-chain')"
-                >
-                    <RotateCcw
-                        :size="14"
-                        :stroke-width="1.9"
-                    />
-                </button>
-            </template>
-
-            <button
-                type="button"
-                class="icon-toggle has-hover-label icon-collapse"
-                :data-label="t('layer.collapsePanelShort')"
-                :title="t('layer.collapsePanel')"
-                :aria-label="t('layer.collapsePanel')"
-                :aria-expanded="true"
-                @click.stop="togglePanelCollapse"
-            >
-                <ChevronsRight
-                    :size="15"
-                    :stroke-width="1.95"
-                />
-            </button>
-        </div>
-
-        <!-- Cesium 引擎：3D overlay 开关 -->
-        <div
-            v-if="engine === 'cesium' && cesiumOverlays.length"
-            class="cesium-overlay-toggles"
-        >
-            <label
-                v-for="overlay in cesiumOverlays"
-                :key="overlay.value"
-                class="cesium-overlay-item"
-            >
-                <span class="switch-label-text">{{ overlay.label }}</span>
-                <input
-                    type="checkbox"
-                    class="mini-switch"
-                    :checked="overlay.active"
-                    @change="onCesiumOverlayToggle($event, overlay.value)"
-                />
-            </label>
-        </div>
-
-        <div
-            v-if="selectedLayer === 'custom'"
-            class="custom-url-wrapper"
-        >
-            <div class="custom-url-head">
-                <span class="custom-url-head-title">
-                    <Link2
-                        :size="12"
-                        :stroke-width="2.2"
-                    />
-                    {{ t('layer.customService') }}
-                </span>
-                <span class="custom-url-head-badge">{{ t('layer.autoDetect') }}</span>
-            </div>
-
-            <div class="custom-url-field">
-                <label
-                    class="custom-field-label"
-                    for="custom-tile-url"
-                >{{ t('layer.tileUrl') }}</label>
-                <div class="custom-input-shell">
-                    <Globe2
-                        class="custom-input-icon"
-                        :size="13"
-                        :stroke-width="2"
-                    />
-                    <input
-                        id="custom-tile-url"
-                        v-model="customUrlInput"
-                        class="custom-url-input"
-                        type="text"
-                        inputmode="url"
-                        spellcheck="false"
-                        :placeholder="t('layer.serviceUrlPlaceholder')"
-                        @keyup.enter="submitCustomUrl"
-                    />
-                    <button
-                        class="custom-url-btn"
-                        type="button"
-                        :title="t('layer.loadServiceTitle')"
-                        @click="submitCustomUrl"
-                    >
-                        <Check
-                            :size="13"
-                            :stroke-width="2.6"
-                        />
-                        <span>{{ t('layer.load') }}</span>
-                    </button>
-                </div>
-            </div>
-
-            <div class="custom-url-field">
-                <label
-                    class="custom-field-label"
-                    for="custom-style-url"
-                >
-                    {{ t('layer.styleUrl') }}
-                    <span class="custom-field-hint">{{ t('layer.optionalVectorTile') }}</span>
-                </label>
-                <div class="custom-input-shell">
-                    <Palette
-                        class="custom-input-icon"
-                        :size="13"
-                        :stroke-width="2"
-                    />
-                    <input
-                        id="custom-style-url"
-                        v-model="customStyleUrlInput"
-                        class="custom-url-input"
-                        type="text"
-                        inputmode="url"
-                        spellcheck="false"
-                        placeholder="MapLibre / Mapbox style.json"
-                    />
-                </div>
-            </div>
-
-            <details class="ogc-advanced">
-                <summary :title="t('layer.advancedOnlySpecial')">
-                    <SlidersHorizontal
-                        class="ogc-advanced-icon"
-                        :size="12"
-                        :stroke-width="2"
-                    />
-                    <span class="ogc-advanced-title">{{ t('layer.advancedParams') }}</span>
-                    <span class="ogc-advanced-hint">{{ t('layer.advancedOnlySpecialShort') }}</span>
-                    <ChevronDown
-                        class="ogc-advanced-arrow"
-                        :size="12"
-                        :stroke-width="2"
-                    />
-                </summary>
-                <div class="ogc-options-grid">
-                    <label class="ogc-field">
-                        <span class="ogc-field-label">{{ t('layer.serviceType') }}</span>
-                        <ThemedSelect
-                            v-model="ogcServiceType"
-                            class="ogc-control"
-                            :title="t('layer.serviceTypeTitle')"
-                         :options="[{ value: 'auto', label: t('layer.autoDetect') }, { value: 'xyz', label: 'XYZ' }, { value: 'wms', label: 'WMS 1.1.1 / 1.3.0' }, { value: 'wmts', label: 'WMTS 1.0.0' }, { value: 'mvt', label: 'MVT / Vector Tile' }]" />
-                    </label>
-                    <label class="ogc-field">
-                        <span class="ogc-field-label">{{ t('layer.xyzOrder') }}</span>
-                        <ThemedSelect
-                            v-model="ogcYScheme"
-                            class="ogc-control"
-                            :title="t('layer.xyzOrderTitle')"
-                         :options="[{ value: 'auto', label: t('layer.auto') }, { value: 'zxy', label: t('layer.xyzSchemeZxy') }, { value: 'zyx', label: t('layer.xyzSchemeZyx') }, { value: 'tms', label: t('layer.xyzSchemeTms') }]" />
-                    </label>
-                    <label class="ogc-field">
-                        <span class="ogc-field-label">WMS STYLES</span>
-                        <input
-                            v-model="ogcStyles"
-                            class="ogc-control"
-                            :placeholder="t('layer.optional')"
-                        />
-                    </label>
-                    <label class="ogc-field">
-                        <span class="ogc-field-label">WMTS Style</span>
-                        <input
-                            v-model="ogcStyle"
-                            class="ogc-control"
-                            :placeholder="t('layer.optional')"
-                        />
-                    </label>
-                    <label class="ogc-field">
-                        <span class="ogc-field-label">VERSION</span>
-                        <input
-                            v-model="ogcVersion"
-                            class="ogc-control"
-                            :placeholder="t('layer.versionPlaceholder')"
-                        />
-                    </label>
-                    <label class="ogc-field">
-                        <span class="ogc-field-label">CRS / SRS</span>
-                        <input
-                            v-model="ogcCrs"
-                            class="ogc-control"
-                            :placeholder="t('layer.crsPlaceholder')"
-                        />
-                    </label>
-                    <label class="ogc-field">
-                        <span class="ogc-field-label">GetFeatureInfo</span>
-                        <input
-                            v-model="ogcInfoFormat"
-                            class="ogc-control"
-                            :placeholder="t('layer.infoFormatPlaceholder')"
-                        />
-                    </label>
-                    <label class="ogc-field">
-                        <span class="ogc-field-label">TileMatrixSet</span>
-                        <input
-                            v-model="ogcMatrixSet"
-                            class="ogc-control"
-                            :placeholder="t('layer.matrixSetPlaceholder')"
-                        />
-                    </label>
-                    <label class="ogc-field ogc-field--wide">
-                        <span class="ogc-field-label">{{ t('layer.tileFormat') }}</span>
-                        <input
-                            v-model="ogcFormat"
-                            class="ogc-control"
-                            placeholder="image/png"
-                        />
-                    </label>
-                </div>
-            </details>
-
-            <div
-                v-if="detectedServiceInfo"
-                class="detected-format-hint"
-            >
-                <span class="detected-format-text">{{ t('layer.detectedService', { name: detectedServiceInfo.name }) }}</span>
-            </div>
-
-            <!-- WMS / WMTS 图层选择器：输入服务地址后自动枚举可选图层 -->
-            <div
-                v-if="wmsLayersLoading || wmsLayerOptions.length"
-                class="wms-layer-picker"
-            >
-                <label class="wms-layer-label">{{ detectedServiceInfo?.kind === 'wmts' ? t('basemapCatalog.wmtsLayer') : t('basemapCatalog.wmsLayer') }}<span
-                        v-if="wmsLayersLoading"
-                        class="wms-layer-loading"
-                    >{{ t('basemapCatalog.enumerating') }}</span></label>
-                <ThemedSelect
-                    v-if="!wmsLayersLoading && wmsLayerOptions.length"
-                    v-model="selectedWmsLayer"
-                    class="wms-layer-select"
-                    :options="wmsLayerOptions.map((option: any) => ({ value: option.name, label: option.label }))"
-                    searchable
-                    @change="onWmsLayerChange"
-                />
-            </div>
-        </div>
-
-        <Teleport
-            v-if="engine === 'ol'"
-            defer
-            to="#map-container"
-        >
-            <div
-                v-if="showLayerManager"
-                class="layer-manager-panel"
-                :style="layerManagerPanelStyle"
-            >
-                <div class="panel-header">
-                    <Layers
-                        :size="16"
-                        :stroke-width="2"
-                    />
-                    <span class="panel-header-title">{{ t('layer.layerOrder') }}</span>
-                    <button
-                        v-if="!isLayerSearchOpen"
-                        type="button"
-                        class="panel-search-toggle"
-                        :title="t('layer.searchLayersTitle')"
-                        @click="toggleLayerSearch"
-                    >
-                        <SearchIcon
-                            :size="14"
-                            :stroke-width="2"
-                        />
-                    </button>
-                    <template v-else>
-                        <input
-                            ref="layerSearchInputRef"
-                            v-model="layerSearchQuery"
-                            class="layer-search-input"
-                            :placeholder="t('layer.searchLayersTitle')"
-                            @keydown.esc="closeLayerSearch"
-                        />
-                        <button
-                            type="button"
-                            class="close-search-btn"
-                            :aria-label="t('layer.closeSearch')"
-                            @click="closeLayerSearch"
-                        >
-                            <X
-                                :size="13"
-                                :stroke-width="2.2"
-                            />
-                        </button>
-                    </template>
-                    <button
-                        type="button"
-                        class="close-panel-btn"
-                        :aria-label="t('layer.close')"
-                        @click="showLayerManager = false"
-                    >
-                        <X
-                            :size="16"
-                            :stroke-width="2.2"
-                        />
-                    </button>
-                </div>
-                <div
-                    ref="layerListRef"
-                    class="layer-list"
-                >
-                    <div
-                        v-for="(layer, index) in layerList"
-                        v-show="layerMatchesSearch(layer)"
-                        :key="layer.id"
-                        class="layer-item"
-                        :draggable="!isTouchDevice && !layerSearchQuery.trim()"
-                        :class="{ dragging: draggingIndex === index, 'is-off': !layer.visible, 'touch-drop-target': touchDragActive && touchDropIndex === index && touchDragIndex !== index }"
-                        @dragstart="onDragStart($event, index)"
-                        @dragend="onDragEnd"
-                        @dragover.prevent
-                        @drop="onDrop($event, index)"
-                        @contextmenu.prevent="onLayerContextMenu(layer, index, $event)"
-                        @touchstart="onLayerTouchStart(layer, index, $event)"
-                        @touchmove="onLayerTouchMove"
-                        @touchend="onLayerTouchEnd"
-                        @touchcancel="onLayerTouchCancel"
-                    >
-                        <span
-                            class="drag-handle"
-                            :title="t('layer.dragSort')"
-                        >
-                            <GripVertical
+                            <SearchIcon
                                 :size="14"
                                 :stroke-width="2"
                             />
-                        </span>
-                        <button
-                            type="button"
-                            class="visibility-btn"
-                            :class="{ off: !layer.visible }"
-                            :aria-label="layer.visible ? t('layer.hideLayer') : t('layer.showLayer')"
-                            :title="layer.visible ? t('layer.hideLayer') : t('layer.showLayer')"
-                            @click.stop="updateLayerVisibility(layer)"
-                        >
-                            <EyeOff
-                                v-if="!layer.visible"
-                                :size="16"
-                                :stroke-width="2"
+                            <input
+                                v-model="basemapQuery"
+                                class="catalog-search-input"
+                                :placeholder="t('basemapCatalog.searchPlaceholder')"
                             />
-                            <Eye
-                                v-else
-                                :size="16"
-                                :stroke-width="2"
-                            />
-                        </button>
-                        <span class="layer-name">{{ layer.name }}</span>
+                            <button
+                                v-if="isSearchActive"
+                                type="button"
+                                class="close-search-btn"
+                                :aria-label="t('basemapCatalog.clearSearch')"
+                                @click.stop="basemapQuery = ''"
+                            >
+                                <X
+                                    :size="13"
+                                    :stroke-width="2.2"
+                                />
+                            </button>
+                        </div>
+
+                        <template v-if="isSearchActive">
+                            <div
+                                v-if="!searchResults.length"
+                                class="history-empty"
+                            >{{ t('basemapCatalog.noMatch') }}</div>
+                            <div
+                                v-for="entry in searchResults"
+                                :key="`${entry.id}:${entry.customUrl || ''}`"
+                                class="custom-select-option catalog-result"
+                                :class="{ selected: entry.customUrl ? entry.customUrl === customMapUrl : entry.id === selectedLayer }"
+                                :title="entryTitle(entry)"
+                                @click.stop="selectCatalogEntry(entry)"
+                            >
+                                <span class="preset-index">{{ entry.number || '—' }}</span>
+                                <span
+                                    v-if="entry.proxied"
+                                    class="entry-proxy-tag"
+                                    :title="t('basemapCatalog.proxyTagTitle')"
+                                >proxy</span>
+                                <span class="preset-name">{{ entry.label }}</span>
+                                <span class="catalog-crumb">{{ categoryLabel(entry.category) }} / {{ entry.provider }} /
+                                    {{
+                                        coordLabel(entry.coord) }}</span>
+                            </div>
+                        </template>
+
+                        <template v-else>
+                            <div
+                                v-for="cat in catalogTree"
+                                :key="cat.category"
+                                class="catalog-category-group"
+                            >
+                                <button
+                                    type="button"
+                                    class="history-year-toggle catalog-category-toggle"
+                                    @click.stop="cat.category === 'service' ? activateCustomBasemap() : toggleCategory(cat.category)"
+                                >
+                                    <span class="catalog-heading"><span class="catalog-ordinal-l1">{{
+                                        categoryOrdinal(cat.category) }}</span>{{ categoryLabel(cat.category)
+                                        }}<span
+                                            v-if="cat.category !== 'service'"
+                                            class="catalog-count"
+                                        >{{ categoryEntryCount(cat) }}</span></span>
+                                    <ChevronRight
+                                        v-if="cat.category !== 'service'"
+                                        class="year-chevron"
+                                        :class="{ open: isCategoryOpen(cat.category) }"
+                                        :size="14"
+                                        :stroke-width="2.2"
+                                    />
+                                    <span
+                                        v-else
+                                        class="catalog-trigger-chip"
+                                    >{{ t('basemapCatalog.enterUrl') }}</span>
+                                </button>
+                                <template v-if="cat.category !== 'service' && isCategoryOpen(cat.category)">
+                                    <template v-if="cat.category === 'recommended'">
+                                        <div
+                                            v-for="entry in cat.entries || []"
+                                            :key="entry.id"
+                                            class="custom-select-option history-option catalog-entry"
+                                            :class="{ selected: entry.id === selectedLayer }"
+                                            :title="entryTitle(entry)"
+                                            @click.stop="selectCatalogEntry(entry)"
+                                        >
+                                            <span class="preset-index">{{ entry.number }}</span>
+                                            <span
+                                                v-if="entry.proxied"
+                                                class="entry-proxy-tag"
+                                                :title="t('basemapCatalog.proxyTagTitle')"
+                                            >proxy</span>
+                                            <span
+                                                v-if="entry.serviceType"
+                                                class="entry-service-tag"
+                                                :title="t('layer.serviceTypeInline', { type: entry.serviceType })"
+                                            >{{ entry.serviceType.toUpperCase() }}</span>
+                                            <span class="preset-name">{{ entry.label }}</span>
+                                            <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
+                                        </div>
+                                    </template>
+                                    <template v-else>
+                                        <div
+                                            v-for="prov in cat.providers"
+                                            :key="prov.provider"
+                                            class="combo-provider-group"
+                                        >
+                                            <button
+                                                type="button"
+                                                class="history-year-toggle combo-provider-toggle"
+                                                @click.stop="toggleProvider(cat.category, prov.provider)"
+                                            >
+                                                <span class="catalog-heading"><span class="catalog-ordinal-l2">{{
+                                                    providerOrdinal(cat.category, prov.provider) }}</span>{{
+                                                            prov.provider }}<span class="catalog-count">{{
+                                                        providerEntryCount(prov)
+                                                        }}</span></span>
+                                                <ChevronRight
+                                                    class="year-chevron"
+                                                    :class="{ open: isProviderOpen(cat.category, prov.provider) }"
+                                                    :size="13"
+                                                    :stroke-width="2.2"
+                                                />
+                                            </button>
+                                            <template v-if="isProviderOpen(cat.category, prov.provider)">
+                                                <!-- V3.7.16：第三级坐标目录已整体移除，条目平铺在服务商层，坐标由条目徽标承载 -->
+                                                <div
+                                                    v-for="entry in prov.entries"
+                                                    :key="`${entry.id}:${entry.customUrl || ''}`"
+                                                    class="custom-select-option history-option catalog-entry"
+                                                    :class="{ selected: entry.customUrl ? entry.customUrl === customMapUrl : entry.id === selectedLayer }"
+                                                    :title="entryTitle(entry)"
+                                                    @click.stop="selectCatalogEntry(entry)"
+                                                >
+                                                    <span class="preset-index">{{ entry.number || '—' }}</span>
+                                                    <span
+                                                        v-if="entry.proxied"
+                                                        class="entry-proxy-tag"
+                                                        :title="t('basemapCatalog.proxyTagTitle')"
+                                                    >proxy</span>
+                                                    <span class="preset-name">{{ entry.label }}</span>
+                                                    <span class="entry-coord-tag">{{ coordLabel(entry.coord) }}</span>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </template>
+                                </template>
+                            </div>
+                        </template>
                     </div>
                 </div>
             </div>
-        </Teleport>
 
-        <Teleport
-            v-if="engine === 'ol'"
-            defer
-            to="#map-container"
-        >
-            <UiMenu
-                v-if="showLayerContextMenu" :active="showLayerContextMenu" :aria-label="t('layer.layerActions')"
-                class="layer-context-menu"
-                :style="layerContextMenuStyle"
-                @contextmenu.prevent
-            >
-                <div
-                    class="context-menu-item context-has-submenu"
-                    @mouseenter="openUrlSubmenu"
-                    @mouseleave="scheduleUrlSubmenuClose"
+            <!-- 底部独立工具条：桌面与移动端同构，按「渲染与排序 | 辅助网格 | 收起」语义分组 -->
+            <div class="switcher-toolbar">
+                <button
+                    type="button"
+                    class="icon-toggle has-hover-label icon-hd"
+                    :data-label="t('layer.hdRender')"
+                    :class="{ 'hd-on': tileHDRendering }"
+                    :title="t('layer.hdRenderTitle')"
+                    :aria-label="t('layer.hdRender')"
+                    :aria-pressed="tileHDRendering"
+                    @click.stop="onToggleHD"
                 >
-                    <span>{{ t('layer.urlOps') }}</span>
-                    <ChevronRight
-                        class="submenu-arrow"
-                        :size="14"
-                        :stroke-width="2.2"
-                    />
-                    <div
-                        v-if="showUrlSubmenu"
-                        class="context-submenu"
-                        :style="layerContextSubmenuStyle"
-                        @mouseenter="cancelUrlSubmenuClose"
+                    <span
+                        class="hd-badge"
+                        aria-hidden="true"
+                    >HD</span>
+                </button>
+
+                <template v-if="engine === 'ol'">
+                    <button
+                        ref="layerManageButtonRef"
+                        type="button"
+                        class="icon-toggle has-hover-label icon-layers"
+                        :class="{ active: showLayerManager }"
+                        :data-label="t('layer.basemapOrderShort')"
+                        :title="t('layer.basemapOrder')"
+                        :aria-label="t('layer.basemapOrder')"
+                        :aria-expanded="showLayerManager"
+                        @click="toggleLayerManager"
                     >
+                        <Layers
+                            :size="15"
+                            :stroke-width="1.85"
+                        />
+                    </button>
+
+                    <span
+                        class="toolbar-divider"
+                        aria-hidden="true"
+                    ></span>
+
+                    <button
+                        type="button"
+                        class="icon-toggle has-hover-label icon-graticule"
+                        :data-label="t('layer.graticuleShort')"
+                        :class="{ active: activeGraticule }"
+                        :title="t('layer.graticule')"
+                        :aria-label="t('layer.graticule')"
+                        :aria-pressed="activeGraticule"
+                        @click="emit('toggle-graticule')"
+                    >
+                        <Globe
+                            :size="15"
+                            :stroke-width="1.85"
+                        />
+                    </button>
+                    <button
+                        type="button"
+                        class="icon-toggle has-hover-label icon-tile-grid"
+                        :data-label="t('layer.tileGrid')"
+                        :class="{ active: activeTileGrid }"
+                        :title="t('layer.tileGridTitle')"
+                        :aria-label="t('layer.tileGrid')"
+                        :aria-pressed="activeTileGrid"
+                        @click="emit('toggle-tile-grid')"
+                    >
+                        <Grid2X2
+                            :size="15"
+                            :stroke-width="1.85"
+                        />
+                    </button>
+                    <button
+                        v-if="basemapCircuitOpen"
+                        type="button"
+                        class="icon-toggle danger has-hover-label icon-reset"
+                        :data-label="t('layer.resetLinkShort')"
+                        :title="t('layer.networkErrorReset')"
+                        :aria-label="t('layer.resetLink')"
+                        @click="emit('reset-basemap-chain')"
+                    >
+                        <RotateCcw
+                            :size="14"
+                            :stroke-width="1.9"
+                        />
+                    </button>
+                </template>
+
+                <button
+                    type="button"
+                    class="icon-toggle has-hover-label icon-collapse"
+                    :data-label="t('layer.collapsePanelShort')"
+                    :title="t('layer.collapsePanel')"
+                    :aria-label="t('layer.collapsePanel')"
+                    :aria-expanded="true"
+                    @click.stop="togglePanelCollapse"
+                >
+                    <ChevronsRight
+                        :size="15"
+                        :stroke-width="1.95"
+                    />
+                </button>
+            </div>
+
+            <!-- Cesium 引擎：3D overlay 开关 -->
+            <div
+                v-if="engine === 'cesium' && cesiumOverlays.length"
+                class="cesium-overlay-toggles"
+            >
+                <label
+                    v-for="overlay in cesiumOverlays"
+                    :key="overlay.value"
+                    class="cesium-overlay-item"
+                >
+                    <span class="switch-label-text">{{ overlay.label }}</span>
+                    <input
+                        type="checkbox"
+                        class="mini-switch"
+                        :checked="overlay.active"
+                        @change="onCesiumOverlayToggle($event, overlay.value)"
+                    />
+                </label>
+            </div>
+
+            <div
+                v-if="selectedLayer === 'custom'"
+                class="custom-url-wrapper"
+            >
+                <div class="custom-url-head">
+                    <span class="custom-url-head-title">
+                        <Link2
+                            :size="12"
+                            :stroke-width="2.2"
+                        />
+                        {{ t('layer.customService') }}
+                    </span>
+                    <span class="custom-url-head-badge">{{ t('layer.autoDetect') }}</span>
+                </div>
+
+                <div class="custom-url-field">
+                    <label
+                        class="custom-field-label"
+                        for="custom-tile-url"
+                    >{{ t('layer.tileUrl') }}</label>
+                    <div class="custom-input-shell">
+                        <Globe2
+                            class="custom-input-icon"
+                            :size="13"
+                            :stroke-width="2"
+                        />
+                        <input
+                            id="custom-tile-url"
+                            v-model="customUrlInput"
+                            class="custom-url-input"
+                            type="text"
+                            inputmode="url"
+                            spellcheck="false"
+                            :placeholder="t('layer.serviceUrlPlaceholder')"
+                            @keyup.enter="submitCustomUrl"
+                        />
                         <button
-                            class="context-menu-item"
-                            @click="triggerLayerContextAction('copy-url')"
+                            class="custom-url-btn"
+                            type="button"
+                            :title="t('layer.loadServiceTitle')"
+                            @click="submitCustomUrl"
                         >
-                            {{ t('layer.copyUrl') }}
-                        </button>
-                        <button
-                            class="context-menu-item"
-                            @click="triggerLayerContextAction('view-url')"
-                        >
-                            {{ t('layer.viewUrl') }}
+                            <Check
+                                :size="13"
+                                :stroke-width="2.6"
+                            />
+                            <span>{{ t('layer.load') }}</span>
                         </button>
                     </div>
                 </div>
 
-                <!-- 透明度控制 -->
-                <div class="context-menu-item context-opacity-control">
-                    <span class="opacity-label">{{ t('layer.opacity') }}</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        :value="Math.round((layerOpacityMap.get(contextMenuLayer?.id) ?? 1) * 100)"
-                        class="opacity-slider"
-                        :title="t('layer.opacityTitle')"
-                        @input="updateLayerOpacity($event)"
-                    />
-                    <span class="opacity-value">{{
-                        Math.round((layerOpacityMap.get(contextMenuLayer?.id) ?? 1) * 100)
-                    }}%</span>
+                <div class="custom-url-field">
+                    <label
+                        class="custom-field-label"
+                        for="custom-style-url"
+                    >
+                        {{ t('layer.styleUrl') }}
+                        <span class="custom-field-hint">{{ t('layer.optionalVectorTile') }}</span>
+                    </label>
+                    <div class="custom-input-shell">
+                        <Palette
+                            class="custom-input-icon"
+                            :size="13"
+                            :stroke-width="2"
+                        />
+                        <input
+                            id="custom-style-url"
+                            v-model="customStyleUrlInput"
+                            class="custom-url-input"
+                            type="text"
+                            inputmode="url"
+                            spellcheck="false"
+                            placeholder="MapLibre / Mapbox style.json"
+                        />
+                    </div>
                 </div>
 
-                <button
-                    class="context-menu-item"
-                    @click="moveContextLayerToTop"
+                <details class="ogc-advanced">
+                    <summary :title="t('layer.advancedOnlySpecial')">
+                        <SlidersHorizontal
+                            class="ogc-advanced-icon"
+                            :size="12"
+                            :stroke-width="2"
+                        />
+                        <span class="ogc-advanced-title">{{ t('layer.advancedParams') }}</span>
+                        <span class="ogc-advanced-hint">{{ t('layer.advancedOnlySpecialShort') }}</span>
+                        <ChevronDown
+                            class="ogc-advanced-arrow"
+                            :size="12"
+                            :stroke-width="2"
+                        />
+                    </summary>
+                    <div class="ogc-options-grid">
+                        <label class="ogc-field">
+                            <span class="ogc-field-label">{{ t('layer.serviceType') }}</span>
+                            <ThemedSelect
+                                v-model="ogcServiceType"
+                                class="ogc-control"
+                                :title="t('layer.serviceTypeTitle')"
+                                :options="[{ value: 'auto', label: t('layer.autoDetect') }, { value: 'xyz', label: 'XYZ' }, { value: 'wms', label: 'WMS 1.1.1 / 1.3.0' }, { value: 'wmts', label: 'WMTS 1.0.0' }, { value: 'mvt', label: 'MVT / Vector Tile' }]"
+                            />
+                        </label>
+                        <label class="ogc-field">
+                            <span class="ogc-field-label">{{ t('layer.xyzOrder') }}</span>
+                            <ThemedSelect
+                                v-model="ogcYScheme"
+                                class="ogc-control"
+                                :title="t('layer.xyzOrderTitle')"
+                                :options="[{ value: 'auto', label: t('layer.auto') }, { value: 'zxy', label: t('layer.xyzSchemeZxy') }, { value: 'zyx', label: t('layer.xyzSchemeZyx') }, { value: 'tms', label: t('layer.xyzSchemeTms') }]"
+                            />
+                        </label>
+                        <label class="ogc-field">
+                            <span class="ogc-field-label">WMS STYLES</span>
+                            <input
+                                v-model="ogcStyles"
+                                class="ogc-control"
+                                :placeholder="t('layer.optional')"
+                            />
+                        </label>
+                        <label class="ogc-field">
+                            <span class="ogc-field-label">WMTS Style</span>
+                            <input
+                                v-model="ogcStyle"
+                                class="ogc-control"
+                                :placeholder="t('layer.optional')"
+                            />
+                        </label>
+                        <label class="ogc-field">
+                            <span class="ogc-field-label">VERSION</span>
+                            <input
+                                v-model="ogcVersion"
+                                class="ogc-control"
+                                :placeholder="t('layer.versionPlaceholder')"
+                            />
+                        </label>
+                        <label class="ogc-field">
+                            <span class="ogc-field-label">CRS / SRS</span>
+                            <input
+                                v-model="ogcCrs"
+                                class="ogc-control"
+                                :placeholder="t('layer.crsPlaceholder')"
+                            />
+                        </label>
+                        <label class="ogc-field">
+                            <span class="ogc-field-label">GetFeatureInfo</span>
+                            <input
+                                v-model="ogcInfoFormat"
+                                class="ogc-control"
+                                :placeholder="t('layer.infoFormatPlaceholder')"
+                            />
+                        </label>
+                        <label class="ogc-field">
+                            <span class="ogc-field-label">TileMatrixSet</span>
+                            <input
+                                v-model="ogcMatrixSet"
+                                class="ogc-control"
+                                :placeholder="t('layer.matrixSetPlaceholder')"
+                            />
+                        </label>
+                        <label class="ogc-field ogc-field--wide">
+                            <span class="ogc-field-label">{{ t('layer.tileFormat') }}</span>
+                            <input
+                                v-model="ogcFormat"
+                                class="ogc-control"
+                                placeholder="image/png"
+                            />
+                        </label>
+                    </div>
+                </details>
+
+                <div
+                    v-if="detectedServiceInfo"
+                    class="detected-format-hint"
                 >
-                    {{ t('layer.bringToFront') }}
-                </button>
-                <button
-                    class="context-menu-item"
-                    @click="moveContextLayerToBottom"
+                    <span class="detected-format-text">{{ t('layer.detectedService', { name: detectedServiceInfo.name })
+                        }}</span>
+                </div>
+
+                <!-- WMS / WMTS 图层选择器：输入服务地址后自动枚举可选图层 -->
+                <div
+                    v-if="wmsLayersLoading || wmsLayerOptions.length"
+                    class="wms-layer-picker"
                 >
-                    {{ t('layer.sendToBack') }}
-                </button>
-            </UiMenu>
-        </Teleport>
+                    <label class="wms-layer-label">{{ detectedServiceInfo?.kind === 'wmts' ?
+                        t('basemapCatalog.wmtsLayer') :
+                        t('basemapCatalog.wmsLayer') }}<span
+                            v-if="wmsLayersLoading"
+                            class="wms-layer-loading"
+                        >{{
+                            t('basemapCatalog.enumerating') }}</span></label>
+                    <ThemedSelect
+                        v-if="!wmsLayersLoading && wmsLayerOptions.length"
+                        v-model="selectedWmsLayer"
+                        class="wms-layer-select"
+                        :options="wmsLayerOptions.map((option: any) => ({ value: option.name, label: option.label }))"
+                        searchable
+                        @change="onWmsLayerChange"
+                    />
+                </div>
+            </div>
+
+            <Teleport
+                v-if="engine === 'ol'"
+                defer
+                to="#map-container"
+            >
+                <div
+                    v-if="showLayerManager"
+                    class="layer-manager-panel"
+                    :style="layerManagerPanelStyle"
+                >
+                    <div class="panel-header">
+                        <Layers
+                            :size="16"
+                            :stroke-width="2"
+                        />
+                        <span class="panel-header-title">{{ t('layer.layerOrder') }}</span>
+                        <button
+                            v-if="!isLayerSearchOpen"
+                            type="button"
+                            class="panel-search-toggle"
+                            :title="t('layer.searchLayersTitle')"
+                            @click="toggleLayerSearch"
+                        >
+                            <SearchIcon
+                                :size="14"
+                                :stroke-width="2"
+                            />
+                        </button>
+                        <template v-else>
+                            <input
+                                ref="layerSearchInputRef"
+                                v-model="layerSearchQuery"
+                                class="layer-search-input"
+                                :placeholder="t('layer.searchLayersTitle')"
+                                @keydown.esc="closeLayerSearch"
+                            />
+                            <button
+                                type="button"
+                                class="close-search-btn"
+                                :aria-label="t('layer.closeSearch')"
+                                @click="closeLayerSearch"
+                            >
+                                <X
+                                    :size="13"
+                                    :stroke-width="2.2"
+                                />
+                            </button>
+                        </template>
+                        <button
+                            type="button"
+                            class="close-panel-btn"
+                            :aria-label="t('layer.close')"
+                            @click="showLayerManager = false"
+                        >
+                            <X
+                                :size="16"
+                                :stroke-width="2.2"
+                            />
+                        </button>
+                    </div>
+                    <div
+                        ref="layerListRef"
+                        class="layer-list"
+                    >
+                        <div
+                            v-for="(layer, index) in layerList"
+                            v-show="layerMatchesSearch(layer)"
+                            :key="layer.id"
+                            class="layer-item"
+                            :draggable="!isTouchDevice && !layerSearchQuery.trim()"
+                            :class="{ dragging: draggingIndex === index, 'is-off': !layer.visible, 'touch-drop-target': touchDragActive && touchDropIndex === index && touchDragIndex !== index }"
+                            @dragstart="onDragStart($event, index)"
+                            @dragend="onDragEnd"
+                            @dragover.prevent
+                            @drop="onDrop($event, index)"
+                            @contextmenu.prevent="onLayerContextMenu(layer, index, $event)"
+                            @touchstart="onLayerTouchStart(layer, index, $event)"
+                            @touchmove="onLayerTouchMove"
+                            @touchend="onLayerTouchEnd"
+                            @touchcancel="onLayerTouchCancel"
+                        >
+                            <span
+                                class="drag-handle"
+                                :title="t('layer.dragSort')"
+                            >
+                                <GripVertical
+                                    :size="14"
+                                    :stroke-width="2"
+                                />
+                            </span>
+                            <button
+                                type="button"
+                                class="visibility-btn"
+                                :class="{ off: !layer.visible }"
+                                :aria-label="layer.visible ? t('layer.hideLayer') : t('layer.showLayer')"
+                                :title="layer.visible ? t('layer.hideLayer') : t('layer.showLayer')"
+                                @click.stop="updateLayerVisibility(layer)"
+                            >
+                                <EyeOff
+                                    v-if="!layer.visible"
+                                    :size="16"
+                                    :stroke-width="2"
+                                />
+                                <Eye
+                                    v-else
+                                    :size="16"
+                                    :stroke-width="2"
+                                />
+                            </button>
+                            <span class="layer-name">{{ layer.name }}</span>
+                        </div>
+                    </div>
+                </div>
+            </Teleport>
+
+            <Teleport
+                v-if="engine === 'ol'"
+                defer
+                to="#map-container"
+            >
+                <UiMenu
+                    v-if="showLayerContextMenu"
+                    :active="showLayerContextMenu"
+                    :aria-label="t('layer.layerActions')"
+                    class="layer-context-menu"
+                    :style="layerContextMenuStyle"
+                    @contextmenu.prevent
+                >
+                    <div
+                        class="context-menu-item context-has-submenu"
+                        @mouseenter="openUrlSubmenu"
+                        @mouseleave="scheduleUrlSubmenuClose"
+                    >
+                        <span>{{ t('layer.urlOps') }}</span>
+                        <ChevronRight
+                            class="submenu-arrow"
+                            :size="14"
+                            :stroke-width="2.2"
+                        />
+                        <div
+                            v-if="showUrlSubmenu"
+                            class="context-submenu"
+                            :style="layerContextSubmenuStyle"
+                            @mouseenter="cancelUrlSubmenuClose"
+                        >
+                            <button
+                                type="button"
+                                class="context-menu-item"
+                                @click="triggerLayerContextAction('copy-url')"
+                            >
+                                {{ t('layer.copyUrl') }}
+                            </button>
+                            <button
+                                type="button"
+                                class="context-menu-item"
+                                @click="triggerLayerContextAction('view-url')"
+                            >
+                                {{ t('layer.viewUrl') }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 透明度控制 -->
+                    <div class="context-menu-item context-opacity-control">
+                        <span class="opacity-label">{{ t('layer.opacity') }}</span>
+                        <input
+                            type="range"
+                            min="0"
+                            max="100"
+                            :value="Math.round((layerOpacityMap.get(contextMenuLayer?.id) ?? 1) * 100)"
+                            class="opacity-slider"
+                            :title="t('layer.opacityTitle')"
+                            @input="updateLayerOpacity($event)"
+                        />
+                        <span class="opacity-value">{{
+                            Math.round((layerOpacityMap.get(contextMenuLayer?.id) ?? 1) * 100)
+                            }}%</span>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="context-menu-item"
+                        @click="moveContextLayerToTop"
+                    >
+                        {{ t('layer.bringToFront') }}
+                    </button>
+                    <button
+                        type="button"
+                        class="context-menu-item"
+                        @click="moveContextLayerToBottom"
+                    >
+                        {{ t('layer.sendToBack') }}
+                    </button>
+                </UiMenu>
+            </Teleport>
         </template>
     </div>
 </template>
@@ -793,11 +816,9 @@
     gap: var(--ls-gap);
     width: 320px;
     max-width: calc(100vw - 16px);
-    background: linear-gradient(
-        155deg,
-        rgba(var(--brand-primary-dark-rgb), 0.88) 0%,
-        color-mix(in srgb, rgba(var(--brand-primary-dark-rgb), 0.94) 76%, rgba(var(--shadow-rgb, 20, 45, 25), 0.94)) 100%
-    );
+    background: linear-gradient(155deg,
+            rgba(var(--brand-primary-dark-rgb), 0.88) 0%,
+            color-mix(in srgb, rgba(var(--brand-primary-dark-rgb), 0.94) 76%, rgba(var(--shadow-rgb, 20, 45, 25), 0.94)) 100%);
     backdrop-filter: blur(16px) saturate(150%);
     -webkit-backdrop-filter: blur(16px) saturate(150%);
     border: 0;
@@ -2493,6 +2514,7 @@
  * 任一命中即放大，桌面细指针宽屏不受影响。 */
 @media (max-width: 768px),
 (pointer: coarse) {
+
     /* 悬停提示在触屏无意义，且会遮挡相邻按钮；语义由 aria-label 承担 */
     .icon-toggle.has-hover-label::after {
         display: none;
@@ -2747,10 +2769,7 @@
         min-width: 0;
         /* 必须是 min-height 而不是 height：搜索出结果或展开自定义 URL 时内容远超 125px，
          * min-height 保持常态与鹰眼图齐平下限，内容增加时自然长高而不溢出到面板外。 */
-        min-height: calc(
-            var(--ls-row-search) + var(--ls-row-basemap) + var(--ls-row-tools) +
-            var(--ls-gap) + var(--ls-pad) * 2
-        );
+        min-height: calc(var(--ls-row-search) + var(--ls-row-basemap) + var(--ls-row-tools) + var(--ls-gap) + var(--ls-pad) * 2);
         padding: var(--ls-pad);
         gap: var(--ls-gap);
         box-sizing: border-box;
@@ -2795,7 +2814,7 @@
         display: none;
     }
 
-    .switcher-toolbar > .icon-toggle {
+    .switcher-toolbar>.icon-toggle {
         flex: 0 0 40px;
         width: var(--ls-row-tools);
         min-width: 40px;
@@ -2918,6 +2937,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+
     .layer-switcher .icon-toggle,
     .layer-switcher :deep(.search-form .search-clear-btn) {
         width: 24px;

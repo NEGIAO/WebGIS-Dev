@@ -636,6 +636,10 @@ def init_auth_tables_sync(conn) -> None:
     # 热点查询复合/单列索引（避免全表扫描与临时 B-tree 排序）
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_api_usage_daily_date ON api_usage_daily(usage_date)")
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_guest_identity_records_username ON guest_identity_records(username)")
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_guest_identity_records_last_seen ON guest_identity_records(last_seen_at)")
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_sessions_active_window ON sessions(expires_at, last_seen_at, created_at)")
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_user_messages_visible_id ON user_messages(is_visible, id DESC)")
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_announcements_active_updated ON announcements(is_active, updated_at DESC, id DESC)")
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_visit_events_user_created ON visit_tracking_events(username, created_at DESC)")
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_visit_events_guest_created ON visit_tracking_events(guest_uid, created_at DESC)")
 

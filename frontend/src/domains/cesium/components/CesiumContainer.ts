@@ -6,6 +6,7 @@
  */
 import {
     computed,
+    defineAsyncComponent,
     defineComponent,
     markRaw,
     onUnmounted,
@@ -30,14 +31,14 @@ import { compassBgVars } from '@common/compass/utils/compassStyleUtils';
 import FengShuiCompassSvg from '@common/compass/svg/feng-shui-compass-svg.vue';
 import PalaceExplanationPanel from '@common/compass/components/PalaceExplanationPanel.vue';
 
-import CesiumAdvancedEffects from './CesiumAdvancedEffects.vue';
+const CesiumAdvancedEffects = defineAsyncComponent(() => import('./CesiumAdvancedEffects.vue'));
 import CesiumToolPanel from './CesiumToolPanel.vue';
 import GisDropOverlay from '@common/components/GisDropOverlay.vue';
-import CesiumDataImportDialog from './CesiumDataImportDialog.vue';
-import FluidSimulationPanel from '@cesium-domain/modules/fluid-simulation/FluidSimulationPanel.vue';
-import PlayerGuidePanel from '@cesium-domain/modules/player-controller/PlayerGuidePanel.vue';
-import NavGuideHUD from '@cesium-domain/modules/player-controller/NavGuideHUD.vue';
-import NavTargetPicker from '@cesium-domain/modules/player-controller/NavTargetPicker.vue';
+const CesiumDataImportDialog = defineAsyncComponent(() => import('./CesiumDataImportDialog.vue'));
+const FluidSimulationPanel = defineAsyncComponent(() => import('@cesium-domain/modules/fluid-simulation/FluidSimulationPanel.vue'));
+const PlayerGuidePanel = defineAsyncComponent(() => import('@cesium-domain/modules/player-controller/PlayerGuidePanel.vue'));
+const NavGuideHUD = defineAsyncComponent(() => import('@cesium-domain/modules/player-controller/NavGuideHUD.vue'));
+const NavTargetPicker = defineAsyncComponent(() => import('@cesium-domain/modules/player-controller/NavTargetPicker.vue'));
 
 import { registerCesiumTreePort } from '../layers/toc-adapters/registerCesiumTreePort';
 import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';

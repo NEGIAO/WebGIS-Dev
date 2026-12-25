@@ -78,6 +78,7 @@
                 <div class="dialog-header">
                     <h3>{{ t('controls.swipeDialogTitle') }}</h3>
                     <button
+                        type="button"
                         class="close-btn"
                         @click="cancelSwipeDialog"
                     >
@@ -91,7 +92,8 @@
                         <ThemedSelect
                             v-model="leftBasemap"
                             class="basemap-select"
-                         :options="swipeSupportedBasemaps" />
+                            :options="swipeSupportedBasemaps"
+                        />
                         <input
                             v-if="leftBasemap === 'custom'"
                             v-model="leftCustomUrl"
@@ -107,7 +109,8 @@
                         <ThemedSelect
                             v-model="rightBasemap"
                             class="basemap-select"
-                         :options="swipeSupportedBasemaps" />
+                            :options="swipeSupportedBasemaps"
+                        />
                         <input
                             v-if="rightBasemap === 'custom'"
                             v-model="rightCustomUrl"
@@ -122,6 +125,7 @@
                         <label>{{ t('controls.swipeMode') }}</label>
                         <div class="mode-selector">
                             <button
+                                type="button"
                                 class="mode-btn"
                                 :class="{ active: swipeMode === 'horizontal' }"
                                 @click="swipeMode = 'horizontal'"
@@ -129,6 +133,7 @@
                                 ↔ {{ t('controls.horizontal') }}
                             </button>
                             <button
+                                type="button"
                                 class="mode-btn"
                                 :class="{ active: swipeMode === 'vertical' }"
                                 @click="swipeMode = 'vertical'"
@@ -141,12 +146,14 @@
 
                 <div class="dialog-footer">
                     <button
+                        type="button"
                         class="cancel-btn"
                         @click="cancelSwipeDialog"
                     >
                         {{ t('common.cancel') }}
                     </button>
                     <button
+                        type="button"
                         class="confirm-btn"
                         @click="confirmSwipeConfig"
                     >
@@ -294,6 +301,7 @@
         opacity: 0;
         transform: translateY(-8px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -478,4 +486,3 @@
     transform: translateY(0);
 }
 </style>
-

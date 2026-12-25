@@ -1,8 +1,16 @@
 import { translate as t } from '@common/app/useLocale';
 
-import { LocalPoint, calculatePolylineLength, countTurns, distance, flattenRoutePoints, isPointInsidePolygon } from './geometry';
-import { ScanInterval, createScanRows, orderScanIntervals } from './scan';
-import { EPSILON, MIN_TURN_PENALTY, PlanarRouteOptions, PlanarRoutePlan, PlanarRouteSegment } from '../wayLineCalc';
+import { calculatePolylineLength, countTurns, distance, flattenRoutePoints, isPointInsidePolygon } from './geometry';
+import { createScanRows, orderScanIntervals } from './scan';
+import {
+	EPSILON,
+	MIN_TURN_PENALTY,
+	type LocalPoint,
+	type PlanarRouteOptions,
+	type PlanarRoutePlan,
+	type PlanarRouteSegment,
+	type ScanInterval,
+} from './types';
 
 
 /**

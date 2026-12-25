@@ -393,6 +393,8 @@ def _try_connect(db_path: Path) -> sqlite3.Connection:
             )
         conn.execute("PRAGMA synchronous=FULL;")
         conn.execute("PRAGMA foreign_keys=ON;")
+        conn.execute("PRAGMA temp_store=MEMORY;")
+        conn.execute("PRAGMA cache_size=-8000;")
         return conn
     except Exception:
         conn.close()

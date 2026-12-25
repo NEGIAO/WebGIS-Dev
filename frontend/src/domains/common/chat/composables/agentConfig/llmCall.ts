@@ -12,7 +12,7 @@ import {
     apiAgentChatProxyStream,
     apiAgentChatCompletionsStream,
     defaultProxyChatStream,
-} from '@/api/backend';
+} from '@/api/backend/agent';
 import { resolveStreamMode, shouldUseStream } from './streamPolicy';
 
 /**

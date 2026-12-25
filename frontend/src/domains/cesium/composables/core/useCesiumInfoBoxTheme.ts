@@ -44,12 +44,12 @@ function readThemeTokens() {
     const cs = getComputedStyle(root);
     const pick = (name: any, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
     return {
-        text: pick('--text-primary', '#333'),
-        textMuted: pick('--text-muted', '#999'),
-        brand: pick('--brand-primary', '#4caf50'),
-        brandDark: pick('--brand-primary-dark', '#2e7d32'),
-        brandBg: pick('--brand-primary-bg', '#e8f5e9'),
-        brandLight: pick('--brand-primary-light', '#81c784'),
+        text: pick('--text-primary', 'rgb(51, 51, 51)'),
+        textMuted: pick('--text-muted', 'rgb(153, 153, 153)'),
+        brand: pick('--brand-primary', 'rgb(76, 175, 80)'),
+        brandDark: pick('--brand-primary-dark', 'rgb(46, 125, 50)'),
+        brandBg: pick('--brand-primary-bg', 'rgb(232, 245, 233)'),
+        brandLight: pick('--brand-primary-light', 'rgb(129, 199, 132)'),
     };
 }
 

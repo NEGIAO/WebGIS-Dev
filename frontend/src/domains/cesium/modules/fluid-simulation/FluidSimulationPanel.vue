@@ -5,10 +5,12 @@
     >
         <div class="fluid-panel">
             <div class="panel-head">
-                <span class="panel-title">水体流体</span>
+                <span class="panel-title">{{ t('panelUx.fluidTitle') }}</span>
                 <button
+                    type="button"
                     class="panel-close"
-                    title="关闭"
+                    :title="t('panelUx.navClose')"
+                    :aria-label="t('panelUx.navClose')"
                     @click="closePanel"
                 >
                     ×
@@ -17,18 +19,20 @@
 
             <div class="panel-actions">
                 <button
+                    type="button"
                     class="action-btn primary"
                     :class="{ active: isPicking }"
                     @click="startPickHeightMap"
                 >
-                    {{ isPicking ? '等待选点' : '捕捉高度图' }}
+                    {{ isPicking ? t('panelUx.fluidPicking') : t('panelUx.fluidCaptureHeight') }}
                 </button>
                 <button
+                    type="button"
                     class="action-btn"
                     :disabled="!hasFluid && !isPicking"
                     @click="clearFluid"
                 >
-                    清除
+                    {{ t('panelUx.fluidClear') }}
                 </button>
             </div>
 
@@ -65,7 +69,7 @@
     border: 1px solid rgba(148, 210, 255, 0.32);
     border-radius: 8px;
     background: rgba(9, 27, 42, 0.86);
-    color: #e8f6ff;
+    color: var(--hud-text);
     box-shadow: 0 12px 28px rgba(2, 10, 18, 0.34);
     backdrop-filter: blur(10px);
     pointer-events: auto;
@@ -90,7 +94,7 @@
     border: 0;
     border-radius: 50%;
     background: transparent;
-    color: #e8f6ff;
+    color: var(--hud-text);
     font-size: 20px;
     line-height: 1;
     cursor: pointer;
@@ -111,7 +115,7 @@
     border: 1px solid rgba(148, 210, 255, 0.36);
     border-radius: 8px;
     background: rgba(12, 46, 70, 0.72);
-    color: #e8f6ff;
+    color: var(--hud-text);
     padding: 0 14px;
     cursor: pointer;
 }

@@ -14,7 +14,7 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { layerActionFailed, layerActionOk, type LayerActionResult } from '@common/map-adapter/types';
-import { createStyleDocument, mergePresentation, toLegacyStyleConfig, type StyleDocument, type LegacyStyleConfig } from '@common/portrayal';
+import { createStyleDocument, mergePresentation, toLegacyStyleConfig, type StyleDocument } from '@common/portrayal';
 import {
     buildQueryEnvelope,
     registerQuerySource,
@@ -22,158 +22,15 @@ import {
     type QuerySourceRegistration,
 } from '@common/data-protocol/querySource';
 
-/**
- * 支持透明度调节的类型（二期已放开矢量类：per-entity 原色快照缩放，
- * 实现见 dataSourceDisplay.js applyVectorDataSourceOpacity）
- * 注：draw 支持 per-handle 回放；route 自 V3.6.40 起按「原始色快照 × 系数」整体缩放
- * （此前留空实现并以 supportsOpacity=false 关闭滑杆，导致菜单里滑杆在路线图层上无效）。
- */
-const OPACITY_SUPPORTED_TYPES = new Set([
-    'tif',
-    'gltf',
-    '3dtiles',
-    'geojson',
-    'kml',
-    // KMZ 解包后同为 KML DataSource，透明度路径与 kml/geojson 同构
-    'kmz',
-    'czml',
-    'shp',
-    'wayline',
-    'draw',
-    // 路线：句柄持有 entities 数组，与矢量类同构（快照原始色后整体缩放）
-    'route',
-    // Ion 等外部影像图层：ImageryLayer.alpha 原生支持透明度调节
-    'imagery',
-]);
-
-/** 引擎内生成类目（非导入数据）：生命周期由管理器句柄表驱动 */
-const MANAGED_CATEGORIES = new Set(['draw', 'route']);
-
-/** Cesium 图层元数据记录（禁止出现任何 Cesium 对象字段） */
-export interface CesiumLayerRecord {
-    id: string;
-    name: string;
-    type: string;              // geojson|kml|kmz|czml|shp|tif|gltf|3dtiles|wayline|draw|route|imagery
-    /** 记录来源：data=导入数据（默认）；draw=绘制/测量；route=公交/驾车路线 */
-    category?: 'data' | 'draw' | 'route';
-    /**
-     * 绘制 / 路线成品的具体几何类型（Point / Polygon / MeasureHeight / drive …）。
-     * `type` 只能表达 category，TOC 能力位（是否可编辑要素等）需要更细的判据。
-     */
-    shapeType?: string;
-    engine: 'cesium';
-    visible: boolean;
-    opacity: number;           // 0~1
-    supportsOpacity: boolean;
-    createdAt: number;
-    /** 3D Tiles 高程范围（min/max 米），由 CesiumContainer 采样回填 */
-    heightRange?: { min: number; max: number };
-    /** 当前基座高程（米，3dtiles 专用，TOC 高程滑杆值源） */
-    baseHeight?: number;
-    /** 当前材质模式（3dtiles 专用） */
-    materialMode?: string;
-    /** 标注显隐（矢量类可切换；TOC 右键「开启 / 关闭标注」回写） */
-    labelVisible?: boolean;
-    /** 最近一次应用的样式补丁（仅元数据留痕，供审计与后续回填；样式页签当前不自动回填表单） */
-    style?: CesiumLayerStylePatch;
-    presentation?: StyleDocument;
-    /**
-     * 要素数量（矢量 DataSource 的实体数）。
-     * 由 CesiumContainer 同步时回填；tif / 3dtiles / gltf 无实体语义，保持 undefined，
-     * 属性面板显示「—」而不是谎报 0。
-     */
-    featureCount?: number;
-    /** GLTF 相对地形的高度偏移（米，TOC 高程滑杆值源；正值抬升，用于修正原点在几何中心的模型） */
-    modelHeightOffset?: number;
-    /** 栅格当前生效的 NoData 值（null = 未掩膜）；TOC 右键菜单取值源 */
-    nodataValue?: string | null;
-    /** 栅格波段数（1 = 单波段色带，≥3 = 多波段 RGB） */
-    rasterBandCount?: number;
-    /** 栅格当前色带 id（仅单波段；null = 多波段） */
-    rasterColorRamp?: string | null;
-    /** GeoTIFF 是否保留原始文件（决定能否一键导入二维引擎） */
-    canTransferTo2D?: boolean;
-    /** 是否忽略文件 alpha 按 RGB 显示（坐标系：TOC 菜单勾选态） */
-}
-
-/** 矢量样式补丁（与 OL drawingToolRegistry 的字段口径对齐） */
-export type CesiumLayerStylePatch = LegacyStyleConfig;
-
-/** 场景操作适配器（由 CesiumContainer 挂载时注册） */
-export interface CesiumLayerAdapter {
-    setVisible: (id: string, visible: boolean) => void;
-    setOpacity: (id: string, opacity: number) => void;
-    flyTo: (id: string) => void;
-    remove: (id: string) => void;
-    /** 3D Tiles 高程调节（可选） */
-    setBaseHeight?: (id: string, height: number) => void;
-    /** 按当前视野样本估算整体高程（仅 3D Tiles；可选） */
-    fitToTerrainInView?: (id: string) => Promise<any>;
-    /** 3D Tiles 材质模式切换（可选） */
-    setMaterialMode?: (id: string, mode: string) => void;
-    /** GLTF 重定位（打开坐标弹窗，可选） */
-    reposition?: (id: string) => void;
-    /** GeoTIFF 单波段拉伸至高程（可选） */
-    stretchToHeight?: (id: string) => void;
-    /** 栅格 NoData 重算渲染（可选）；返回是否已生效，供调用方决定是否回写元数据 */
-    setNoData?: (
-        id: string,
-        nodataValue: string | null,
-    ) => Promise<boolean | undefined> | boolean | undefined;
-    /** 单波段栅格色带切换（可选） */
-    setColorRamp?: (id: string, colorRamp: string) => Promise<boolean | undefined> | boolean | undefined;
-    /** 矢量样式应用（draw 走绘制管理器，导入矢量走 DataSource 遍历） */
-    setStyle?: (id: string, patch: CesiumLayerStylePatch) => boolean | void;
-    /** 标注显隐切换（可选） */
-    setLabelVisible?: (id: string, visible: boolean) => boolean | void;
-    /** 复制坐标为文本（返回 false = 无可复制坐标） */
-    copyCoordinates?: (id: string) => boolean;
-    /** 无头序列化矢量图层为 GeoJSON 文本（不触发下载，供 Agent 导出使用） */
-    serializeGeoJson?: (id: string) => { text: string; name?: string } | null;
-    /** 无头导出图层为可投递二维引擎的源数据（矢量 → GeoJSON，GeoTIFF → 原始文件） */
-    exportTo2D?: (id: string) =>
-        | { kind: 'geojson'; text: string; name?: string }
-        | { kind: 'file'; file: File; name?: string }
-        | null;
-    /** 导出坐标为文件 */
-    exportData?: (id: string, format: string) => boolean;
-    /** 打开属性表（只读，UI 挂在 CesiumContainer） */
-    openAttributeTable?: (id: string) => boolean;
-    /** 进入要素编辑（仅绘制成品，导入数据为只读） */
-    editFeature?: (id: string) => boolean;
-    /** 贴合地形（矢量 clamp / 3D Tiles 配准 / glTF 相对地形），异步 */
-    fitToTerrain?: (id: string) => Promise<{ ok: boolean; reason?: string }>;
-    /** 恢复数据自带原始高程 */
-    resetTerrainFit?: (id: string) => Promise<{ ok: boolean; reason?: string }> | { ok: boolean; reason?: string };
-}
-
-/**
- * 支持样式修改的类型（矢量类）。
- * 栅格 / 模型 / 3D Tiles 无「填充色 / 边线色」语义，其外观由透明度与材质模式承载。
- */
-const STYLE_SUPPORTED_TYPES = new Set([
-    'geojson',
-    'kml',
-    'kmz',
-    'czml',
-    'shp',
-    'wayline',
-    'draw',
-    'route',
-]);
-
-/** 支持标注显隐与坐标导出的类型（有顶点语义的矢量类） */
-const VECTOR_TYPES = new Set([...STYLE_SUPPORTED_TYPES]);
-
-/** 类型是否支持矢量样式修改（TOC 菜单与样式页签共用判据，避免两处各写一份白名单） */
-export function isCesiumStyleSupportedType(type: string): boolean {
-    return STYLE_SUPPORTED_TYPES.has(String(type || ''));
-}
-
-/** 类型是否具备顶点语义（标注显隐 / 复制坐标 / 导出坐标） */
-export function isCesiumVectorType(type: string): boolean {
-    return VECTOR_TYPES.has(String(type || ''));
-}
+import {
+    MANAGED_CATEGORIES,
+    OPACITY_SUPPORTED_TYPES,
+    STYLE_SUPPORTED_TYPES,
+    VECTOR_TYPES,
+    type CesiumLayerAdapter,
+    type CesiumLayerRecord,
+    type CesiumLayerStylePatch,
+} from './cesiumLayerTypes';
 
 /**
  * 贴地能力判据已收口到 `terrain/groundPlacementCapabilities`（单一事实来源），

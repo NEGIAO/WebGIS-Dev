@@ -4,8 +4,10 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
  * 日    期：2026/11/13（范式化改造）
  * 说    明：菜单项统一经 handleSelect 分发；子面板显隐互斥；3D 引擎下绘制/测量切换为 Cesium 面板。
  */
-import { computed, defineComponent, inject, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import { computed, defineComponent, inject, onBeforeUnmount, onMounted, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import { storeToRefs } from 'pinia';
+import { registerPanelPort } from '@common/url-state/panelPort';
+import { usePanelUrlStore } from '@common/url-state/stores/usePanelUrlStore';
 import { useMessage } from '@common/shell/useMessage';
 import { createRegisteredDomainPanel } from '@common/shell/domainPanelRegistry';
 import { useLocale } from '@common/app/useLocale';
@@ -182,6 +184,39 @@ export class Instance {
 			},
 			{ immediate: true }
 		);
+
+		this.bindPanelUrlPort();
+	}
+
+	private bindPanelUrlPort() {
+		const panelUrlStore = usePanelUrlStore();
+		const floatMap: Array<[string, typeof this.drawPanelVisible]> = [
+			['float.olDraw', this.drawPanelVisible],
+			['float.olMeasure', this.measurePanelVisible],
+			['float.olSpatial', this.spatialPanelVisible],
+			['float.olDistrict', this.districtPanelVisible],
+		];
+		const applyFloatClaim = (ids: string[]) => {
+			if (this.props.engine === 'cesium') return;
+			for (const [id, visRef] of floatMap) {
+				if (ids.includes(id)) visRef.value = true;
+			}
+		};
+		const unbind = registerPanelPort('float.ol', applyFloatClaim);
+		onMounted(() => {
+			if (this.props.engine === 'cesium') return;
+			const claimed = panelUrlStore.claimByPrefix('float.ol');
+			if (claimed.length > 0) applyFloatClaim(claimed);
+		});
+		onBeforeUnmount(() => {
+			unbind();
+		});
+		for (const [id, visRef] of floatMap) {
+			watch(visRef, (open) => {
+				if (this.props.engine !== 'ol') return;
+				panelUrlStore.setNodeActive(id, Boolean(open));
+			});
+		}
 	}
 
 	private syncSwipeDialogFromPreferences() {

@@ -8,7 +8,7 @@
 
 import { getCurrentInstance, onUnmounted } from 'vue';
 import GeoJSON from 'ol/format/GeoJSON';
-import { apiSpatialAnalysis } from '@/api/backend';
+import { apiSpatialAnalysis } from '@/api/backend/spatial';
 import { hideLoading, showLoading } from '@common/ui/loading';
 import { writeFeaturesObjectWithCircles } from '@ol/layer/feature/useLayerGeometryMeasure';
 

@@ -20,6 +20,7 @@
                 class="menu-host"
             >
                 <button
+                    type="button"
                     class="nav-btn"
                     :class="{ 'is-open': showToolMenu }"
                     :title="t('topbar.menuTitle')"
@@ -35,159 +36,181 @@
                     </span>
                     <span class="btn-text">{{ t('topbar.menu') }}</span>
                 </button>
-                <UiPopover v-model:open="showToolMenu" :anchor="menuHostRef" placement="bottom-end" class="floating-menu tools-menu" :aria-label="t('topbar.featureMenu')">
-                    <UiMenu :active="showToolMenu" :initial-focus="false" selector=".menu-body button:not(:disabled)" :aria-label="t('topbar.featureMenu')">
-                    <div class="menu-header">
-                        <span class="menu-header-title">{{ t('topbar.featureMenu') }}</span>
-                        <button
-                            type="button"
-                            class="menu-header-close"
-                            :aria-label="t('topbar.closeMenu')"
-                            :title="t('topbar.closeMenu')"
-                            @click="showToolMenu = false"
-                        >
-                            <x-icon :size="14" />
-                        </button>
-                    </div>
-                    <div class="menu-body">
-                        <!-- 主操作：全菜单唯一的强调块（图层管理是所有工具的总入口） -->
-                        <button
-                            class="menu-item menu-primary"
-                            @click="handleOpenToolbox"
-                        >
-                            <span class="menu-primary-icon">
-                                <layers-icon :size="18" />
-                            </span>
-                            <span class="menu-primary-label">{{ t('topbar.layerManage') }}</span>
-                            <chevron-right-icon
-                                :size="15"
-                                class="menu-primary-arrow"
-                            />
-                        </button>
-
-                        <!-- 工具：分析 + 路线合并为一个 2×2 区块，避免「两行两标题」的碎片感 -->
-                        <div class="menu-section-title">{{ t('topbar.sectionTools') }}</div>
-                        <div class="menu-grid-layout">
+                <UiPopover
+                    v-model:open="showToolMenu"
+                    :anchor="menuHostRef"
+                    placement="bottom-end"
+                    class="floating-menu tools-menu"
+                    :aria-label="t('topbar.featureMenu')"
+                >
+                    <UiMenu
+                        :active="showToolMenu"
+                        :initial-focus="false"
+                        selector=".menu-body button:not(:disabled)"
+                        :aria-label="t('topbar.featureMenu')"
+                    >
+                        <div class="menu-header">
+                            <span class="menu-header-title">{{ t('topbar.featureMenu') }}</span>
                             <button
-                                class="menu-item"
-                                @click="handleOpenCompass"
+                                type="button"
+                                class="menu-header-close"
+                                :aria-label="t('topbar.closeMenu')"
+                                :title="t('topbar.closeMenu')"
+                                @click="showToolMenu = false"
                             >
-                                <compass-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.compass') }}
-                            </button>
-                            <button
-                                class="menu-item"
-                                @click="handleOpenBuildings"
-                            >
-                                <building2-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.buildings') }}
-                            </button>
-                            <button
-                                class="menu-item"
-                                @click="handleOpenGeoref"
-                            >
-                                <images-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.georefStudio') }}
-                            </button>
-                            <button
-                                class="menu-item"
-                                @click="handleOpenBusPlanner"
-                            >
-                                <bus-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.busPlanner') }}
-                            </button>
-                            <button
-                                class="menu-item"
-                                @click="handleOpenDrivePlanner"
-                            >
-                                <car-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.drivePlanner') }}
+                                <x-icon :size="14" />
                             </button>
                         </div>
-
-                        <!-- 视图与调试：开关项，图标 + 标题 + 右侧状态点表达开/关 -->
-                        <div class="menu-section-title">{{ t('topbar.sectionView') }}</div>
-                        <div class="menu-toggle-row">
+                        <div class="menu-body">
+                            <!-- 主操作：全菜单唯一的强调块（图层管理是所有工具的总入口） -->
                             <button
-                                class="menu-toggle"
-                                :class="{ 'is-on': isWeatherBoardMode }"
-                                :aria-pressed="isWeatherBoardMode"
-                                @click="handleToggleWeatherBoard"
+                                type="button"
+                                class="menu-item menu-primary"
+                                @click="handleOpenToolbox"
                             >
-                                <component
-                                    :is="isWeatherBoardMode ? MapIcon : CloudSunIcon"
-                                    :size="15"
-                                    class="m-icon"
-                                />
-                                <span class="menu-toggle-label">{{
-                                    isWeatherBoardMode ? t('topbar.backToMap') : t('topbar.weatherBoard')
-                                }}</span>
-                                <span class="toggle-dot"></span>
-                            </button>
-                            <button
-                                class="menu-toggle"
-                                :class="{ 'is-on': logMonitorVisible }"
-                                :aria-pressed="logMonitorVisible"
-                                @click="handleToggleLogMonitor"
-                            >
-                                <activity-icon
-                                    :size="15"
-                                    class="m-icon"
-                                />
-                                <span class="menu-toggle-label">{{
-                                    logMonitorVisible ? t('topbar.closeLogMonitor') : t('topbar.logMonitor')
-                                }}</span>
-                                <span class="toggle-dot"></span>
-                            </button>
-                        </div>
-
-                        <!-- 常用地点 -->
-                        <div class="menu-section-title">{{ t('topbar.quickLocations') }}</div>
-                        <div class="quick-loc-container">
-                            <button
-                                v-for="loc in quickLocations"
-                                :key="loc.key"
-                                class="menu-item menu-item-quick"
-                                @click="handleJump(loc)"
-                            >
-                                <span class="menu-item-icon">
-                                    <map-pin-icon :size="12" />
+                                <span class="menu-primary-icon">
+                                    <layers-icon :size="18" />
                                 </span>
-                                <span class="menu-item-label">{{ loc.label }}</span>
+                                <span class="menu-primary-label">{{ t('topbar.layerManage') }}</span>
+                                <chevron-right-icon
+                                    :size="15"
+                                    class="menu-primary-arrow"
+                                />
+                            </button>
+
+                            <!-- 工具：分析 + 路线合并为一个 2×2 区块，避免「两行两标题」的碎片感 -->
+                            <div class="menu-section-title">{{ t('topbar.sectionTools') }}</div>
+                            <div class="menu-grid-layout">
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleOpenCompass"
+                                >
+                                    <compass-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.compass') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleOpenBuildings"
+                                >
+                                    <building2-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.buildings') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleOpenGeoref"
+                                >
+                                    <images-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.georefStudio') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleOpenBusPlanner"
+                                >
+                                    <bus-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.busPlanner') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleOpenDrivePlanner"
+                                >
+                                    <car-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.drivePlanner') }}
+                                </button>
+                            </div>
+
+                            <!-- 视图与调试：开关项，图标 + 标题 + 右侧状态点表达开/关 -->
+                            <div class="menu-section-title">{{ t('topbar.sectionView') }}</div>
+                            <div class="menu-toggle-row">
+                                <button
+                                    type="button"
+                                    class="menu-toggle"
+                                    :class="{ 'is-on': isWeatherBoardMode }"
+                                    :aria-pressed="isWeatherBoardMode"
+                                    @click="handleToggleWeatherBoard"
+                                >
+                                    <component
+                                        :is="isWeatherBoardMode ? MapIcon : CloudSunIcon"
+                                        :size="15"
+                                        class="m-icon"
+                                    />
+                                    <span class="menu-toggle-label">{{
+                                        isWeatherBoardMode ? t('topbar.backToMap') : t('topbar.weatherBoard')
+                                        }}</span>
+                                    <span class="toggle-dot"></span>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-toggle"
+                                    :class="{ 'is-on': logMonitorVisible }"
+                                    :aria-pressed="logMonitorVisible"
+                                    @click="handleToggleLogMonitor"
+                                >
+                                    <activity-icon
+                                        :size="15"
+                                        class="m-icon"
+                                    />
+                                    <span class="menu-toggle-label">{{
+                                        logMonitorVisible ? t('topbar.closeLogMonitor') : t('topbar.logMonitor')
+                                        }}</span>
+                                    <span class="toggle-dot"></span>
+                                </button>
+                            </div>
+
+                            <!-- 常用地点 -->
+                            <div class="menu-section-title">{{ t('topbar.quickLocations') }}</div>
+                            <div class="quick-loc-container">
+                                <button
+                                    v-for="loc in quickLocations"
+                                    :key="loc.key"
+                                    type="button"
+                                    class="menu-item menu-item-quick"
+                                    @click="handleJump(loc)"
+                                >
+                                    <span class="menu-item-icon">
+                                        <map-pin-icon :size="12" />
+                                    </span>
+                                    <span class="menu-item-label">{{ loc.label }}</span>
+                                </button>
+                            </div>
+
+                            <!-- 彩蛋：与业务功能分开，只做趣味入口 -->
+                            <button
+                                type="button"
+                                class="menu-soup"
+                                :title="t('topbar.soupTitle')"
+                                @click="handleSoup"
+                            >
+                                <smile-icon :size="14" />
+                                {{ t('topbar.soup') }}
                             </button>
                         </div>
-
-                        <!-- 彩蛋：与业务功能分开，只做趣味入口 -->
-                        <button
-                            class="menu-soup"
-                            :title="t('topbar.soupTitle')"
-                            @click="handleSoup"
-                        >
-                            <smile-icon :size="14" />
-                            {{ t('topbar.soup') }}
-                        </button>
-                    </div>
 
                     </UiMenu>
                 </UiPopover>
             </div>
 
             <button
+                type="button"
                 class="nav-btn"
                 :title="t('topbar.shareTitle')"
                 @click="handleShareView"
@@ -202,6 +225,7 @@
             </button>
 
             <button
+                type="button"
                 class="nav-btn"
                 :title="t('topbar.aiAssistant')"
                 @click="handleOpenChat"
@@ -216,6 +240,7 @@
             </button>
 
             <button
+                type="button"
                 class="nav-btn"
                 :title="t('topbar.toggleViewTitle')"
                 @click="handleToggle3D"
@@ -232,6 +257,7 @@
             </button>
 
             <button
+                type="button"
                 class="nav-btn account-btn"
                 :title="t('topbar.userCenterTitle')"
                 @click="handleToggleAccountCenter"
@@ -250,6 +276,7 @@
                 class="menu-host"
             >
                 <button
+                    type="button"
                     class="nav-btn magic-btn"
                     :class="{ 'is-open': showMagicMenu }"
                     :title="t('topbar.magicEffectsTitle')"
@@ -263,88 +290,106 @@
                     </span>
                     <span class="btn-text">{{ t('topbar.magicEffects') }}</span>
                 </button>
-                <UiPopover v-model:open="showMagicMenu" :anchor="magicMenuHostRef" placement="bottom-end" class="floating-menu magic-menu" :aria-label="t('topbar.magicEffects')">
-                    <UiMenu :active="showMagicMenu" :initial-focus="false" selector=".menu-body button:not(:disabled)" :aria-label="t('topbar.magicEffects')">
-                    <div class="menu-header">
-                        <span class="menu-header-title">{{ t('topbar.magicEffects') }}</span>
-                    </div>
-                    <div class="menu-body">
-                        <!-- 特效采用高效的 2 列网格 -->
-                        <div class="magic-grid-layout">
+                <UiPopover
+                    v-model:open="showMagicMenu"
+                    :anchor="magicMenuHostRef"
+                    placement="bottom-end"
+                    class="floating-menu magic-menu"
+                    :aria-label="t('topbar.magicEffects')"
+                >
+                    <UiMenu
+                        :active="showMagicMenu"
+                        :initial-focus="false"
+                        selector=".menu-body button:not(:disabled)"
+                        :aria-label="t('topbar.magicEffects')"
+                    >
+                        <div class="menu-header">
+                            <span class="menu-header-title">{{ t('topbar.magicEffects') }}</span>
+                        </div>
+                        <div class="menu-body">
+                            <!-- 特效采用高效的 2 列网格 -->
+                            <div class="magic-grid-layout">
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleActivateMagic('fluid')"
+                                >
+                                    <wind-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.fluid') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleActivateMagic('gravity')"
+                                >
+                                    <orbit-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.gravity') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleActivateMagic('void')"
+                                >
+                                    <aperture-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.void') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleActivateMagic('wave')"
+                                >
+                                    <waves-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.wave') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item highlight-magic"
+                                    @click="handleActivateMagic('singularity')"
+                                >
+                                    <circle-dot-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.singularity') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="menu-item"
+                                    @click="handleActivateMagic('ring-explosion')"
+                                >
+                                    <circle-icon
+                                        :size="16"
+                                        class="m-icon"
+                                    />
+                                    {{ t('topbar.ringExplosion') }}
+                                </button>
+                            </div>
+
+                            <div class="menu-divider"></div>
                             <button
-                                class="menu-item"
-                                @click="handleActivateMagic('fluid')"
+                                type="button"
+                                class="menu-item magic-close-btn"
+                                @click="handleActivateMagic('off')"
                             >
-                                <wind-icon
+                                <circle-x-icon
                                     :size="16"
                                     class="m-icon"
                                 />
-                                {{ t('topbar.fluid') }}
-                            </button>
-                            <button
-                                class="menu-item"
-                                @click="handleActivateMagic('gravity')"
-                            >
-                                <orbit-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.gravity') }}
-                            </button>
-                            <button
-                                class="menu-item"
-                                @click="handleActivateMagic('void')"
-                            >
-                                <aperture-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.void') }}
-                            </button>
-                            <button
-                                class="menu-item"
-                                @click="handleActivateMagic('wave')"
-                            >
-                                <waves-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.wave') }}
-                            </button>
-                            <button
-                                class="menu-item highlight-magic"
-                                @click="handleActivateMagic('singularity')"
-                            >
-                                <circle-dot-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.singularity') }}
-                            </button>
-                            <button
-                                class="menu-item"
-                                @click="handleActivateMagic('ring-explosion')"
-                            >
-                                <circle-icon
-                                    :size="16"
-                                    class="m-icon"
-                                />
-                                {{ t('topbar.ringExplosion') }}
+                                {{ t('topbar.closeEffects') }}
                             </button>
                         </div>
-
-                        <div class="menu-divider"></div>
-                        <button
-                            class="menu-item magic-close-btn"
-                            @click="handleActivateMagic('off')"
-                        >
-                            <circle-x-icon
-                                :size="16"
-                                class="m-icon"
-                            />
-                            {{ t('topbar.closeEffects') }}
-                        </button>
-                    </div>
 
                     </UiMenu>
                 </UiPopover>
@@ -414,9 +459,9 @@
         linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
     background-size: 150px 150px, 150px 150px, 30px 30px, 30px 30px;
     mask-image: linear-gradient(96deg,
-        rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.75) 50%, rgba(0, 0, 0, 0.5) 100%);
+            rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.75) 50%, rgba(0, 0, 0, 0.5) 100%);
     -webkit-mask-image: linear-gradient(96deg,
-        rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.75) 50%, rgba(0, 0, 0, 0.5) 100%);
+            rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.75) 50%, rgba(0, 0, 0, 0.5) 100%);
 }
 
 .branding {
@@ -471,7 +516,7 @@
 
 .btn-text {
     font-size: 16px;
-    font-family:'Cinzel', 'Times New Roman', serif;
+    font-family: 'Cinzel', 'Times New Roman', serif;
     font-weight: 600;
     letter-spacing: 0.3px;
 }
@@ -492,8 +537,8 @@
     font-size: var(--fs-md);
     color: rgba(255, 255, 255, 0.92);
     background: linear-gradient(180deg,
-        rgba(255, 255, 255, 0.18) 0%,
-        rgba(255, 255, 255, 0.07) 100%);
+            rgba(255, 255, 255, 0.18) 0%,
+            rgba(255, 255, 255, 0.07) 100%);
     border: 1px solid rgba(255, 255, 255, 0.22);
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.28),
@@ -509,8 +554,8 @@
 
 .nav-btn:hover {
     background: linear-gradient(180deg,
-        rgba(255, 255, 255, 0.3) 0%,
-        rgba(255, 255, 255, 0.14) 100%);
+            rgba(255, 255, 255, 0.3) 0%,
+            rgba(255, 255, 255, 0.14) 100%);
     border-color: rgba(255, 255, 255, 0.45);
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.38),
@@ -544,8 +589,8 @@
 
 .magic-btn:hover {
     background: linear-gradient(135deg,
-        rgba(var(--warning-rgb), 0.3),
-        rgba(var(--brand-accent-rgb), 0.2));
+            rgba(var(--warning-rgb), 0.3),
+            rgba(var(--brand-accent-rgb), 0.2));
     border-color: rgba(var(--warning-rgb), 0.6);
     text-shadow: 0 0 10px rgba(var(--warning-rgb), 0.55);
     box-shadow:
@@ -557,15 +602,15 @@
 /* 用户中心：品牌强调色玻璃，与普通按钮区分层级 */
 .account-btn {
     background: linear-gradient(180deg,
-        rgba(var(--brand-accent-light-rgb), 0.32),
-        rgba(var(--brand-accent-light-rgb), 0.14));
+            rgba(var(--brand-accent-light-rgb), 0.32),
+            rgba(var(--brand-accent-light-rgb), 0.14));
     border-color: rgba(var(--brand-accent-light-rgb), 0.45);
 }
 
 .account-btn:hover {
     background: linear-gradient(180deg,
-        rgba(var(--brand-accent-light-rgb), 0.45),
-        rgba(var(--brand-accent-light-rgb), 0.22));
+            rgba(var(--brand-accent-light-rgb), 0.45),
+            rgba(var(--brand-accent-light-rgb), 0.22));
     border-color: rgba(var(--brand-accent-light-rgb), 0.7);
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.35),
@@ -606,6 +651,7 @@
         opacity: 0;
         transform: translateY(-4px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -619,8 +665,13 @@
 }
 
 /* 菜单宽度 */
-.tools-menu { width: min(320px, calc(100vw - 24px)); }
-.magic-menu { width: 260px; }
+.tools-menu {
+    width: min(320px, calc(100vw - 24px));
+}
+
+.magic-menu {
+    width: 260px;
+}
 
 /* ---- 品牌渐变顶栏（与 DrawPanel panel-header 一致） ---- */
 .menu-header {
@@ -642,7 +693,8 @@
 }
 
 /* ---- 2列网格 ---- */
-.menu-grid-layout, .magic-grid-layout {
+.menu-grid-layout,
+.magic-grid-layout {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 8px;
@@ -995,6 +1047,7 @@
 
 /* 触屏档：命中区 ≥40px */
 @media (pointer: coarse) {
+
     .tools-menu .menu-grid-layout .menu-item,
     .tools-menu .menu-toggle {
         min-height: 46px;
@@ -1099,9 +1152,9 @@
     .btn-icon {
         font-size: 17px;
     }
+
     .logo-link {
         gap: 6px;
     }
 }
 </style>
-

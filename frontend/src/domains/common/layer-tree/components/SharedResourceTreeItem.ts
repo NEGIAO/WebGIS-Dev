@@ -3,10 +3,12 @@
  */
 import { computed, defineComponent, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { ChevronRight, Folder, FolderOpen } from '@lucide/vue';
+import { useLocale } from '@common/app/useLocale';
 
 export class Instance {
     public props: any;
     public emit: any;
+    public t: (key: string, params?: Record<string, any>) => string;
     public isFolder: ComputedRef<boolean>;
     public expanded: Ref<boolean>;
     public fileTypeLabel: ComputedRef<string>;
@@ -15,6 +17,7 @@ export class Instance {
     constructor(props: any, emit: any) {
         this.props = props;
         this.emit = emit;
+        this.t = useLocale().t;
 
         this.isFolder = computed(() => props.node?.type === 'folder');
         this.expanded = ref(true);

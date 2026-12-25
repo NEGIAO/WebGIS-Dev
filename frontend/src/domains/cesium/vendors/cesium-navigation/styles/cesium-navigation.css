@@ -281,8 +281,8 @@ screen and (max-height: 420px) {
   top: 0;
   width: 95px;
   height: 95px;
-  fill: #e11d48;
-  color: #e11d48;
+  fill: var(--nav-alert-rose);
+  color: var(--nav-alert-rose);
   filter:
     drop-shadow(0 0 3px rgba(255, 255, 255, 0.95))
     drop-shadow(0 0 6px rgba(225, 29, 72, 0.85));

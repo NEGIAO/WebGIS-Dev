@@ -15,7 +15,7 @@
                         />
                         {{ t('admin.dbManagement') }}
                     </h3>
-                    <p class="card-subtitle">实时查看、动态插入与快速维护数据表记录</p>
+                    <p class="card-subtitle">{{ t('admin.dbSubtitle') }}</p>
                 </div>
                 <div class="card-head-aside">
                     <button
@@ -42,7 +42,7 @@
                         :size="16"
                         aria-hidden="true"
                     />
-                    <span class="sr-only">切换当前操作表：</span>
+                    <span class="sr-only">{{ t('admin.dbSelectTableLabel') }}</span>
                     <ThemedSelect
                         class="table-select"
                         :model-value="selectedTable"
@@ -248,7 +248,7 @@
                                 <th
                                     scope="col"
                                     class="actions-th"
-                                >操作</th>
+                                >{{ t('admin.dbActionsCol') }}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -287,8 +287,8 @@
                                             <button
                                                 class="btn-icon"
                                                 type="button"
-                                                title="保存"
-                                                aria-label="保存"
+                                                :title="t('admin.dbSave')"
+                                                :aria-label="t('admin.dbSave')"
                                                 @click="emit('save-edit-cell', row, col.name)"
                                             >
                                                 <Check
@@ -299,8 +299,8 @@
                                             <button
                                                 class="btn-icon"
                                                 type="button"
-                                                title="取消"
-                                                aria-label="取消"
+                                                :title="t('admin.dbCancel')"
+                                                :aria-label="t('admin.dbCancel')"
                                                 @click="emit('cancel-edit-cell')"
                                             >
                                                 <X
@@ -350,14 +350,14 @@
                                                         :size="13"
                                                         aria-hidden="true"
                                                     />
-                                                    编辑 JSON 记录
+                                                    {{ t('admin.dbEditJsonTitle') }}
                                                 </span>
                                             </div>
                                             <textarea
                                                 :value="editingJsonText"
                                                 class="form-textarea monospace"
                                                 rows="6"
-                                                placeholder="请输入有效 JSON..."
+                                                :placeholder="t('admin.dbJsonPlaceholder')"
                                                 @input="emit('update:editingJsonText', ($event.target as HTMLTextAreaElement).value)"
                                             ></textarea>
                                             <div class="form-actions-right">
@@ -367,7 +367,7 @@
                                                     :disabled="submittingTable"
                                                     @click="emit('cancel-edit-row')"
                                                 >
-                                                    取消
+                                                    {{ t('admin.dbCancel') }}
                                                 </button>
                                                 <button
                                                     class="btn btn-primary btn-sm"
@@ -375,7 +375,7 @@
                                                     :disabled="submittingTable"
                                                     @click="emit('save-edit-row', row)"
                                                 >
-                                                    保存更新
+                                                    {{ t('admin.dbSaveUpdate') }}
                                                 </button>
                                             </div>
                                         </div>

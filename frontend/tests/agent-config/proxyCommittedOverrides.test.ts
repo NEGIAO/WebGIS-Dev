@@ -25,7 +25,7 @@ const apiMocks = vi.hoisted(() => ({
     apiAgentUpdateUserConfig: vi.fn(),
 }));
 
-vi.mock('@/api/backend', () => apiMocks);
+vi.mock('@/api/backend/agent', () => apiMocks);
 vi.mock('@common/user/stores/useUserPreferencesStore', () => ({
     USER_PREFERENCE_AGENT_MODEL_KEY: 'webgis:pref:agent_model',
     readCachedPreferredAgentModel: vi.fn(() => ''),

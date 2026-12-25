@@ -7,7 +7,7 @@ import { buildRemoteServiceGroup } from '../../src/domains/common/basemap/remote
 import { handleRemoteServiceAction } from '../../src/domains/common/basemap/remoteServiceTocActions';
 import { buildContextMenuItems } from '../../src/domains/common/layer-tree/menu/contextMenu';
 import { TOC_MENU_COMMANDS } from '../../src/domains/common/layer-tree/protocol';
-import { collectStyleEditableLayerNodes } from '../../src/domains/ol/stores/layer/layerHelpers';
+import { collectStyleEditableLayerNodes } from '../../src/domains/common/layer-tree/stores/layer/layerHelpers';
 
 vi.mock('@common/shell/useMessage', () => ({ useMessage: () => ({ warning: vi.fn() }) }));
 

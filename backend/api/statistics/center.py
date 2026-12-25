@@ -1,16 +1,44 @@
 """User messages, announcements, and personal center statistics DB helpers."""
 
 import sys
+import threading
+import time as _time
 from typing import Any, Dict, List, Optional
 
 from api.auth import (
     ROLE_ADMIN,
+    auth_db_generation,
     _get_admin_avatar_index_sync,
     _iso,
     _normalize_avatar_index,
     _safe_parse_iso,
     _utc_now,
 )
+
+ACTIVE_ANNOUNCEMENT_CACHE_TTL_SECONDS = 30.0
+RECENT_MESSAGES_CACHE_TTL_SECONDS = 15.0
+_announcement_cache_lock = threading.Lock()
+_announcement_cache: Dict[str, Any] = {"populated": False, "ts": 0.0, "gen": -1, "data": None}
+_messages_cache_lock = threading.Lock()
+_messages_cache: Dict[str, Any] = {"populated": False, "ts": 0.0, "gen": -1, "items": []}
+
+
+def invalidate_recent_messages_cache() -> None:
+    """用户发表留言或管理员改写 user_messages 表后失效近期留言缓存。"""
+    with _messages_cache_lock:
+        _messages_cache["populated"] = False
+        _messages_cache["ts"] = 0.0
+        _messages_cache["gen"] = -1
+        _messages_cache["items"] = []
+
+
+def invalidate_active_announcement_cache() -> None:
+    """管理员发布或修改公告后失效进程内缓存。"""
+    with _announcement_cache_lock:
+        _announcement_cache["populated"] = False
+        _announcement_cache["ts"] = 0.0
+        _announcement_cache["gen"] = -1
+        _announcement_cache["data"] = None
 
 
 def _pkg():
@@ -19,6 +47,15 @@ def _pkg():
 
 def _list_recent_messages_sync(limit: int = 30) -> List[Dict[str, Any]]:
     safe_limit = max(1, min(int(limit), 100))
+    now_mono = _time.monotonic()
+    gen = auth_db_generation()
+    with _messages_cache_lock:
+        if (
+            _messages_cache["populated"]
+            and _messages_cache["gen"] == gen
+            and (now_mono - float(_messages_cache["ts"])) < RECENT_MESSAGES_CACHE_TTL_SECONDS
+        ):
+            return [dict(item) for item in _messages_cache["items"][:safe_limit]]
 
     with _pkg()._db_connection() as conn:
         rows = conn.execute(
@@ -27,12 +64,18 @@ def _list_recent_messages_sync(limit: int = 30) -> List[Dict[str, Any]]:
             FROM user_messages
             WHERE is_visible = 1
             ORDER BY id DESC
-            LIMIT ?
+            LIMIT 100
             """,
-            (safe_limit,),
         ).fetchall()
 
-    return [dict(row) for row in rows]
+    items = [dict(row) for row in rows]
+    with _messages_cache_lock:
+        if auth_db_generation() == gen:
+            _messages_cache["populated"] = True
+            _messages_cache["ts"] = _time.monotonic()
+            _messages_cache["gen"] = gen
+            _messages_cache["items"] = [dict(item) for item in items]
+    return items[:safe_limit]
 
 
 def _create_user_message_sync(username: str, content: str) -> int:
@@ -47,25 +90,52 @@ def _create_user_message_sync(username: str, content: str) -> int:
             (username, content, now_iso),
         )
         conn.commit()
-        return int(cursor.lastrowid or 0)
+        row_id = int(cursor.lastrowid or 0)
+    invalidate_recent_messages_cache()
+    return row_id
 
 
 def _get_active_announcement_sync(username: str) -> Optional[Dict[str, Any]]:
-    with _pkg()._db_connection() as conn:
-        row = conn.execute(
-            """
-            SELECT id, message, created_by, created_at, updated_at
-            FROM announcements
-            WHERE is_active = 1
-            ORDER BY updated_at DESC, id DESC
-            LIMIT 1
-            """
-        ).fetchone()
+    now_mono = _time.monotonic()
+    gen = auth_db_generation()
+    announcement: Optional[Dict[str, Any]] = None
+    cache_hit = False
 
-        if row is None:
+    with _announcement_cache_lock:
+        if (
+            _announcement_cache["populated"]
+            and _announcement_cache["gen"] == gen
+            and (now_mono - float(_announcement_cache["ts"])) < ACTIVE_ANNOUNCEMENT_CACHE_TTL_SECONDS
+        ):
+            cached = _announcement_cache["data"]
+            announcement = dict(cached) if cached is not None else None
+            cache_hit = True
+
+    if cache_hit and announcement is None:
+        return None
+
+    with _pkg()._db_connection() as conn:
+        if not cache_hit:
+            row = conn.execute(
+                """
+                SELECT id, message, created_by, created_at, updated_at
+                FROM announcements
+                WHERE is_active = 1
+                ORDER BY updated_at DESC, id DESC
+                LIMIT 1
+                """
+            ).fetchone()
+            announcement = dict(row) if row is not None else None
+            with _announcement_cache_lock:
+                if auth_db_generation() == gen:
+                    _announcement_cache["populated"] = True
+                    _announcement_cache["ts"] = _time.monotonic()
+                    _announcement_cache["gen"] = gen
+                    _announcement_cache["data"] = dict(announcement) if announcement is not None else None
+
+        if announcement is None:
             return None
 
-        announcement = dict(row)
         dismissed = conn.execute(
             """
             SELECT 1 FROM announcement_dismissals

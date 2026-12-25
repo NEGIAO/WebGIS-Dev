@@ -4,7 +4,8 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
  */
 import { computed, defineComponent, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { Globe, Search, X } from '@lucide/vue';
-import { useTOCStore } from '@/stores';
+import { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
+import { useLocale } from '@common/app/useLocale';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import { districtLevelOf, queryDistrictByPoint, searchDistricts } from '@common/district/fiveLevelDistrictClient';
 import type { DistrictSearchItem } from '@common/district/fiveLevelDistrictTypes';
@@ -18,6 +19,7 @@ import AdministrativeDivisionTreeNode from './AdministrativeDivisionTreeNode.vue
 
 export class Instance {
     public emit: any;
+    public t = useLocale().t;
     public tocStore: any;
     public ASSET_BASE_URL = ASSET_BASE_URL;
     public searchKeyword: Ref<string>;

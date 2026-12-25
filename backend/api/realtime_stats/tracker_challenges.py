@@ -164,9 +164,8 @@ class OnlineUserTrackerChallengeMixin:
         with self._lock:
             return [
                 cid
-                for cid, rec in self._connections.items()
-                if rec.get("presence_id") == user_id
-                and rec.get("client_id") == resolved_client_id
+                for cid in self._client_conns.get(resolved_client_id, ())
+                if self._connections.get(cid, {}).get("presence_id") == user_id
             ]
 
     def create_idle_challenges(

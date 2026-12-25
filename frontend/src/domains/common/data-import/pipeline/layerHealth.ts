@@ -1,3 +1,4 @@
+import { bindImportActivityPipeline } from '../importActivityBridge';
 import { normalizeImportError, redactImportResource } from './errors';
 import type { ImportEngine } from './types';
 
@@ -67,3 +68,8 @@ export function listLayerHealth(): LayerHealthSnapshot[] { return [...entries.va
 
 /** Observe health changes for TOC status projections; unsubscribe during host disposal. */
 export function subscribeLayerHealth(listener: () => void): () => void { subscribers.add(listener); return () => { subscribers.delete(listener); }; }
+
+bindImportActivityPipeline({
+    listHealth: listLayerHealth,
+    subscribeHealth: subscribeLayerHealth,
+});

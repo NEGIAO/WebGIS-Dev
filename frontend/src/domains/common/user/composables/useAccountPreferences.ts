@@ -5,9 +5,10 @@
  * 避免宿主面板混杂过多跨标签业务细节。
  */
 import { computed, ref, watch, type Ref } from 'vue';
-import { apiAgentListModels, apiAuthChangeAvatar, apiAuthSyncEmailAvatar } from '@/api/backend';
+import { apiAgentListModels } from '@/api/backend/agent';
+import { apiAuthChangeAvatar, apiAuthSyncEmailAvatar } from '@/api/backend/auth';
 import { BASEMAP_OPTIONS } from '@/constants';
-import { isBasemapPreferenceSelectable, type useUserPreferencesStore } from '@/stores';
+import { isBasemapPreferenceSelectable, type useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
 import { detectSystemLanguage } from '@common/app/useLocale';
 
 interface MessageLike {

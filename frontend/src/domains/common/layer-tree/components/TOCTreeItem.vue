@@ -24,7 +24,7 @@
             <span
                 v-if="node.droppable"
                 class="drag-grip"
-                title="拖拽排序"
+                :title="t('panelUx.dragReorder')"
             >
                 <GripVertical
                     :size="12"
@@ -35,7 +35,7 @@
             <button
                 v-if="node.type === 'folder'"
                 class="tree-toggle"
-                :aria-label="isExpanded ? '折叠' : '展开'"
+                :aria-label="isExpanded ? t('panelUx.collapse') : t('panelUx.expand')"
                 @click.stop="handleToggleExpand"
             >
                 <ChevronRight
@@ -77,8 +77,7 @@
                     class="name"
                     :title="node.displayName || node.name"
                     @dblclick.stop="startRename"
-                    >{{ node.displayName || node.name }}</span
-                >
+                >{{ node.displayName || node.name }}</span>
                 <input
                     v-else
                     ref="renameInputRef"
@@ -100,15 +99,15 @@
             <span
                 v-if="node.type === 'layer' && (node.featureCount || 0) > 0"
                 class="feature-badge"
-                >{{ node.featureCount }}</span
-            >
+            >{{ node.featureCount }}</span>
 
             <!-- 可见性：ESRI 式眼睛开关（文件夹支持半选态） -->
             <button
+                type="button"
                 class="visibility-btn"
                 :class="{ off: !isVisible, partial: isPartialVisible }"
-                :aria-label="isVisible ? '隐藏图层' : '显示图层'"
-                :title="isPartialVisible ? '部分子图层可见' : isVisible ? '隐藏图层' : '显示图层'"
+                :aria-label="isVisible ? t('panelUx.hideLayer') : t('panelUx.showLayer')"
+                :title="isPartialVisible ? t('panelUx.partialSublayersVisible') : isVisible ? t('panelUx.hideLayer') : t('panelUx.showLayer')"
                 @click.stop="handleToggleVisibility"
             >
                 <EyeOff
@@ -125,8 +124,9 @@
 
             <button
                 v-if="menuItems.length"
+                type="button"
                 class="more-btn"
-                aria-label="更多操作"
+                :aria-label="t('panelUx.moreActions')"
                 @click.stop="openContextMenuFromButton"
             >
                 <MoreHorizontal
@@ -217,7 +217,11 @@
                         class="menu-ramp-item"
                     >
                         <span class="menu-item-label">{{ item.label }}</span>
-                        <div class="ramp-list" role="radiogroup" :aria-label="item.label">
+                        <div
+                            class="ramp-list"
+                            role="radiogroup"
+                            :aria-label="item.label"
+                        >
                             <button
                                 v-for="ramp in item.colorRamps || []"
                                 :key="ramp.value"
@@ -229,7 +233,10 @@
                                 :title="ramp.label"
                                 @click.stop="pickColorRamp(ramp.value)"
                             >
-                                <span class="ramp-bar" :style="{ background: ramp.gradient }"></span>
+                                <span
+                                    class="ramp-bar"
+                                    :style="{ background: ramp.gradient }"
+                                ></span>
                                 <span class="ramp-name">{{ ramp.label }}</span>
                             </button>
                         </div>
@@ -242,15 +249,15 @@
                         <div class="nodata-head">
                             <span class="menu-item-label">{{ item.label }}</span>
                             <span class="nodata-hint">{{ (item.bandCount || 0) > 1
-                                ? '多波段同值'
-                                : '单波段' }}</span>
+                                ? t('panelUx.multiBandSameValue')
+                                : t('panelUx.singleBand') }}</span>
                         </div>
                         <div class="nodata-controls">
                             <input
                                 class="nodata-input"
                                 type="text"
                                 inputmode="decimal"
-                                placeholder="如 0 或 0,255 或 0-10"
+                                :placeholder="t('panelUx.nodataPlaceholder')"
                                 :value="nodataInput"
                                 @input="handleNodataInput"
                                 @keydown.enter="applyNodata"
@@ -260,27 +267,27 @@
                                 class="nodata-btn primary"
                                 type="button"
                                 @click.stop="applyNodata"
-                            >应用</button>
+                            >{{ t('panelUx.apply') }}</button>
                             <button
                                 class="nodata-btn"
                                 type="button"
-                                title="清除 NoData，恢复默认渲染"
+                                :title="t('panelUx.clearNodataTitle')"
                                 @click.stop="clearNodata"
-                            >清除</button>
+                            >{{ t('panelUx.clear') }}</button>
                         </div>
-                        <p class="nodata-tip">支持单值 5、多值 0,255、区间 0-10（可混写）</p>
+                        <p class="nodata-tip">{{ t('panelUx.nodataTip') }}</p>
                         <div class="nodata-presets">
-                            <span class="nodata-preset-label">常用</span>
+                            <span class="nodata-preset-label">{{ t('panelUx.common') }}</span>
                             <button
                                 class="nodata-chip"
                                 type="button"
-                                title="以 0 为背景值（黑底）"
+                                :title="t('panelUx.nodataZeroTitle')"
                                 @click.stop="applyNodataPreset(0)"
                             >0</button>
                             <button
                                 class="nodata-chip"
                                 type="button"
-                                title="以 255 为背景值（白底）"
+                                :title="t('panelUx.nodata255Title')"
                                 @click.stop="applyNodataPreset(255)"
                             >255</button>
                         </div>
@@ -288,6 +295,7 @@
                     <!-- 分组项（如「导出数据」）：点击就地展开格式子项，不占主菜单常驻空间 -->
                     <template v-else-if="item.children?.length">
                         <button
+                            type="button"
                             class="menu-item has-submenu"
                             :class="{ 'is-open': openSubmenuKey === item.key }"
                             :aria-expanded="openSubmenuKey === item.key ? 'true' : 'false'"
@@ -314,6 +322,7 @@
                             <button
                                 v-for="child in item.children"
                                 :key="child.key"
+                                type="button"
                                 class="menu-item menu-subitem"
                                 :class="{ danger: !!child.danger }"
                                 @click="handleMenuCommand(child.key)"
@@ -324,6 +333,7 @@
                     </template>
                     <button
                         v-else
+                        type="button"
                         class="menu-item"
                         :class="{ danger: !!item.danger }"
                         @click="handleMenuCommand(item.key)"
@@ -636,11 +646,9 @@
 
 /* 文件夹行：轻品牌色着色 + 加粗标题 */
 .toc-row.is-folder {
-    background: linear-gradient(
-        135deg,
-        rgba(var(--brand-primary-rgb), 0.13) 0%,
-        rgba(var(--brand-primary-rgb), 0.04) 100%
-    );
+    background: linear-gradient(135deg,
+            rgba(var(--brand-primary-rgb), 0.13) 0%,
+            rgba(var(--brand-primary-rgb), 0.04) 100%);
 
     transition: background-color var(--toc-transition-slow);
 }
@@ -778,6 +786,7 @@
         opacity: 0;
         transform: translateY(-3px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -1091,4 +1100,3 @@
     }
 }
 </style>
-

@@ -3,8 +3,10 @@
         <div class="panel-header">
             <span class="panel-title">{{ t('draw.title') }}</span>
             <button
+                type="button"
                 class="close-btn"
                 :title="t('common.close')"
+                :aria-label="t('common.close')"
                 @click="$emit('close')"
             >
                 <X :size="14" />
@@ -18,16 +20,23 @@
                 class="tool-section"
             >
                 <div class="section-title">{{ group.label }}</div>
-                <div class="tool-grid" :class="{ 'tool-grid-dense': group.tools.length > 3 }">
+                <div
+                    class="tool-grid"
+                    :class="{ 'tool-grid-dense': group.tools.length > 3 }"
+                >
                     <button
                         v-for="tool in group.tools"
                         :key="tool.type"
+                        type="button"
                         class="tool-btn"
                         :class="{ active: activeType === tool.type }"
                         :title="tool.hint"
                         @click="selectTool(tool.type)"
                     >
-                        <component :is="tool.icon" :size="16" />
+                        <component
+                            :is="tool.icon"
+                            :size="16"
+                        />
                         <span class="tool-label">{{ tool.label }}</span>
                     </button>
                 </div>
@@ -53,6 +62,7 @@
                     <button
                         v-for="color in presetColors"
                         :key="`stroke-${color}`"
+                        type="button"
                         class="preset-swatch"
                         :class="{ active: styleForm.strokeColor.toUpperCase() === color.toUpperCase() }"
                         :style="{ background: color }"
@@ -93,10 +103,14 @@
                     </div>
                 </div>
 
-                <div v-if="showStrokeDash" class="style-row">
+                <div
+                    v-if="showStrokeDash"
+                    class="style-row"
+                >
                     <label>{{ t('draw.strokeType') }}</label>
                     <div class="dash-toggle-group">
                         <button
+                            type="button"
                             class="dash-toggle-btn"
                             :class="{ active: styleForm.strokeDashType === 'solid' }"
                             @click="styleForm.strokeDashType = 'solid'; emitStyleChange()"
@@ -104,6 +118,7 @@
                             {{ t('draw.solidLine') }}
                         </button>
                         <button
+                            type="button"
                             class="dash-toggle-btn"
                             :class="{ active: styleForm.strokeDashType === 'dashed' }"
                             @click="styleForm.strokeDashType = 'dashed'; emitStyleChange()"
@@ -143,7 +158,10 @@
                     </div>
                 </template>
 
-                <div v-if="showRadius" class="style-row">
+                <div
+                    v-if="showRadius"
+                    class="style-row"
+                >
                     <label>{{ radiusLabel }}</label>
                     <div class="style-control">
                         <input
@@ -220,6 +238,7 @@
 
             <div class="panel-actions">
                 <button
+                    type="button"
                     class="action-btn secondary-btn"
                     :disabled="activeType !== 'SelectEdit'"
                     @click="handleDeleteSelected"
@@ -227,11 +246,16 @@
                     <Trash2 :size="14" />
                     <span>{{ t('draw.deleteSelected') }}</span>
                 </button>
-                <button class="action-btn secondary-btn" @click="handleUndoLast">
+                <button
+                    type="button"
+                    class="action-btn secondary-btn"
+                    @click="handleUndoLast"
+                >
                     <Undo2 :size="14" />
                     <span>{{ t('draw.undoLast') }}</span>
                 </button>
                 <button
+                    type="button"
                     class="action-btn clear-btn"
                     :title="t('draw.clearAllTitle')"
                     @click="handleClear"
@@ -271,6 +295,7 @@
         opacity: 0;
         transform: translateX(-8px);
     }
+
     to {
         opacity: 1;
         transform: translateX(0);
@@ -523,6 +548,16 @@
     .draw-panel {
         width: min(248px, calc(100vw - 24px));
         max-height: min(70vh, 560px);
+    }
+}
+
+@media (pointer: coarse) {
+
+    .draw-panel button,
+    .draw-panel .action-btn,
+    .draw-panel .close-btn {
+        min-height: 40px;
+        min-width: 40px;
     }
 }
 </style>

@@ -47,15 +47,16 @@ import {
     getOrCreateGuestDeviceId,
     getPresenceClientId,
 } from '@common/user/services/auth';
-import { getGuestToken } from '@common/user/services/guestTokenStore';
 import { getUserActivityTracker } from './useUserActivity';
 
 const SSE_ENDPOINT = '/api/statistics/stream';
 const TICKET_ENDPOINT = '/api/statistics/ticket';
-const PRESENCE_PING_ENDPOINT = '/api/statistics/presence/ping';
-const PRESENCE_OFFLINE_ENDPOINT = '/api/statistics/presence/offline';
-const PRESENCE_VERIFY_ENDPOINT = '/api/statistics/presence/verify';
-import { apiGetPublicConfig } from '@/api/backend/runtime';
+import {
+    createRealtimePresenceController,
+    PRESENCE_OFFLINE_ENDPOINT,
+    PRESENCE_PING_ENDPOINT,
+    type PresenceChallengeSource,
+} from './useRealtimePresence';
 const REALTIME_ENDPOINT = '/api/statistics/realtime';
 const INITIAL_RETRY_MS = 2000;
 const MAX_RETRY_MS = 30000;
@@ -66,11 +67,9 @@ const STATS_REFRESH_MS = 30000;
 /** 后端每 30s 周期广播：若超过 65s 仍无事件到达（如休眠/半开断网），切回前台时强制重连 */
 const SILENT_STALL_MS = 65000;
 /** 默认前端空闲判定窗口（秒），启动后会从 /api/config/public 同步覆盖 */
-const DEFAULT_IDLE_CHALLENGE_SECONDS = 300;
 /** 前端活跃/URL 增量检查间隔（毫秒） */
 const IDLE_CHECK_INTERVAL_MS = 5000;
 
-export type PresenceChallengeSource = 'backend_idle' | 'frontend_idle';
 
 // ─── 模块级单例状态（所有调用方共享同一连接）───
 const stats = ref<any>(null);
@@ -80,18 +79,24 @@ const connected = ref(false);
  * - backend_idle：后端 API 空闲触发；若前端窗口内有真实操作/URL 变化则自动确认不弹窗。
  * - frontend_idle：前端长时间无操作/URL 变化主动触发（高优先级），必须由用户响应或关闭。
  */
-const presenceVerification = ref<{
-    challengeId: string;
-    expiresAt: number;
-    receivedAt: number;
-    source: PresenceChallengeSource;
-} | null>(null);
 const _activity = getUserActivityTracker();
-const _autoAckInFlight = new Set<string>();
-let _idleChallengeSeconds = DEFAULT_IDLE_CHALLENGE_SECONDS;
-let _presenceConfigLoaded = false;
 let _idleCheckTimer: any = null;
 let _idleReportedSeq = -1;
+const _presence = createRealtimePresenceController(_activity, {
+    isDead: () => _dead,
+    hasSentOfflineBeacon: () => _offlineBeaconSent,
+    markOfflineBeaconSent: () => { _offlineBeaconSent = true; },
+    resetIdleReportedSeq: () => { _idleReportedSeq = -1; },
+});
+const presenceVerification = _presence.presenceVerification;
+const _loadPresenceConfig = _presence.loadPresenceConfig;
+const _setPresenceVerification = _presence.setPresenceVerification;
+const _clearPresenceVerification = _presence.clearPresenceVerification;
+const submitPresenceVerification = _presence.submitPresenceVerification;
+const dismissPresenceVerification = _presence.dismissPresenceVerification;
+const _buildPresenceHeaders = _presence.buildPresenceHeaders;
+const _sendPresenceBeacon = _presence.sendPresenceBeacon;
+void (undefined as unknown as PresenceChallengeSource);
 let _eventSource: any = null;
 let _retryTimer: any = null;
 let _retryMs = INITIAL_RETRY_MS;
@@ -106,6 +111,9 @@ let _lastStatsEventAt = 0;
 let _authWatchHandle: any = null;
 let _authListenerBound = false;
 let _authSyncInFlight = false;
+let _authResyncTimer: any = null;
+let _esStatsListener: ((event: MessageEvent) => void) | null = null;
+let _esVerifyListener: ((event: MessageEvent) => void) | null = null;
 let _lastAuthToken = typeof getBackendBearerToken === 'function' ? getBackendBearerToken() : '';
 /** 已注册的 onStats 回调集合（多消费者共享同一连接） */
 const _callbacks = new Set<(data: any) => void>();
@@ -162,148 +170,6 @@ function _scheduleNotify(data: any, at: number = Date.now()) {
     }
 }
 
-async function _loadPresenceConfig() {
-    if (_presenceConfigLoaded) return;
-    _presenceConfigLoaded = true;
-    try {
-        const resp = await apiGetPublicConfig({ silent: true });
-        const data = resp?.data ?? resp;
-        const idleSec = Number(data?.presence?.idle_challenge_seconds);
-        if (Number.isFinite(idleSec) && idleSec >= 60 && idleSec <= 3600) {
-            _idleChallengeSeconds = Math.floor(idleSec);
-        }
-    } catch {
-        // 拉取失败沿用默认 300s，并允许下次重连重试
-        _presenceConfigLoaded = false;
-    }
-}
-
-async function _autoAckBackendChallenge(
-    challengeId: string,
-    idleSeconds: number,
-    reason: string,
-) {
-    if (_autoAckInFlight.has(challengeId)) return;
-    _autoAckInFlight.add(challengeId);
-    try {
-        const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
-        await backendAPI.post(
-            PRESENCE_VERIFY_ENDPOINT,
-            {
-                challenge_id: challengeId,
-                mode: 'frontend_activity',
-                client_id: clientId || undefined,
-                client_idle_seconds: idleSeconds,
-                client_activity_reason: reason,
-            },
-            { headers: _buildPresenceHeaders(), silent: true },
-        );
-    } catch {
-        /* 网络波动静默忽略，后续 ping 会继续上报前端活跃状态 */
-    } finally {
-        _autoAckInFlight.delete(challengeId);
-    }
-}
-
-function _setPresenceVerification(
-    challengeId: string,
-    expiresInSeconds: unknown,
-    source: unknown = 'backend_idle',
-) {
-    const normalized = String(challengeId || '').trim();
-    if (!normalized) return;
-    const normalizedSource: PresenceChallengeSource = source === 'frontend_idle'
-        ? 'frontend_idle'
-        : 'backend_idle';
-    const existing = presenceVerification.value;
-    // 同一挑战经 SSE 与 ping 重复下发时保留首次计算的截止时间，但允许升级为 frontend_idle
-    if (existing && existing.challengeId === normalized) {
-        if (normalizedSource === 'frontend_idle' && existing.source !== 'frontend_idle') {
-            presenceVerification.value = { ...existing, source: 'frontend_idle' };
-        }
-        return;
-    }
-
-    // 后端单独触发的挑战：若前端窗口内存在真实操作/URL 变化，直接静默替用户确认，不打扰用户
-    if (normalizedSource !== 'frontend_idle' && !existing) {
-        const snapshot = _activity.getSnapshot();
-        if (snapshot.idleSeconds < _idleChallengeSeconds) {
-            void _autoAckBackendChallenge(normalized, snapshot.idleSeconds, snapshot.reason);
-            return;
-        }
-    }
-
-    const parsed = Number(expiresInSeconds);
-    const seconds = Number.isFinite(parsed) ? Math.max(1, parsed) : 30;
-    const receivedAt = Date.now();
-    presenceVerification.value = {
-        challengeId: normalized,
-        expiresAt: receivedAt + seconds * 1000,
-        receivedAt,
-        source: normalizedSource,
-    };
-}
-
-function _clearPresenceVerification(challengeId?: string) {
-    if (!presenceVerification.value) return;
-    if (challengeId && presenceVerification.value.challengeId !== String(challengeId)) return;
-    presenceVerification.value = null;
-}
-
-/** 提交真人验证结果（Turnstile 令牌）；成功后重置前端活跃计时，可选延迟清除弹窗状态以展示成功反馈。 */
-async function submitPresenceVerification(
-    challengeId: string,
-    turnstileToken: string,
-    options: { deferClear?: boolean } = {},
-): Promise<boolean> {
-    const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
-    const resp = await backendAPI.post(
-        PRESENCE_VERIFY_ENDPOINT,
-        {
-            challenge_id: challengeId,
-            mode: 'turnstile',
-            turnstile_token: turnstileToken,
-            client_id: clientId || undefined,
-        },
-        { headers: _buildPresenceHeaders(), silent: true },
-    );
-    const payload = resp?.data ?? resp;
-    if (payload && typeof payload === 'object' && payload.ok === false) return false;
-    _activity.recordActivity('manual', true);
-    _idleReportedSeq = -1;
-    if (!options.deferClear) {
-        _clearPresenceVerification(challengeId);
-    }
-    return true;
-}
-
-/** 用户主动点击弹窗关闭/“我仍在操作”确认仍在浏览，免 Turnstile 立即恢复。 */
-async function dismissPresenceVerification(challengeId?: string): Promise<boolean> {
-    const targetId = String(challengeId || presenceVerification.value?.challengeId || '').trim();
-    _activity.recordActivity('modal_dismiss', true);
-    _idleReportedSeq = -1;
-    _clearPresenceVerification(targetId || undefined);
-    if (!targetId) return true;
-    try {
-        const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
-        const resp = await backendAPI.post(
-            PRESENCE_VERIFY_ENDPOINT,
-            {
-                challenge_id: targetId,
-                mode: 'user_dismiss',
-                client_id: clientId || undefined,
-            },
-            { headers: _buildPresenceHeaders(), silent: true },
-        );
-        const payload = resp?.data ?? resp;
-        if (payload && typeof payload === 'object' && payload.ok === false) return false;
-        return true;
-    } catch {
-        // 401 SESSION_EXPIRED 由全局拦截器处理；网络瞬断不阻塞关闭交互
-        return false;
-    }
-}
-
 async function _fetchTicket() {
     const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
     // 设备 ID 不在这里显式传递：backendAPI 请求拦截器已为每个请求附带
@@ -326,118 +192,6 @@ function _buildUrl() {
     // 登录用户与游客（携带 X-Guest-Device-Id 的访客）都建立 SSE 推送通道；
     // 在线判定以后端连接存活与鉴权活跃为准。
     return `${String(BACKEND_BASE_URL || '').replace(/\/$/, '')}${SSE_ENDPOINT}`;
-}
-
-function _buildPresenceHeaders(
-    extra: Record<string, any> = {},
-    tokenOverride?: string,
-) {
-    const headers: Record<string, any> = { ...extra };
-    const token =
-        tokenOverride !== undefined
-            ? tokenOverride
-            : typeof getBackendBearerToken === 'function'
-                ? getBackendBearerToken()
-                : '';
-    if (token) {
-        headers.Authorization = `Bearer ${token}`;
-    } else {
-        // 游客身份与登录同口径（V3.7.12）：presence ping 携带已验签 guest token，
-        // 后端才能把游客按真实在线用户统计，不再依赖 /auth/me 搭车保活。
-        try {
-            const guestToken = getGuestToken();
-            if (guestToken) {
-                headers['X-Guest-Token'] = guestToken;
-            }
-        } catch {
-            /* storage 不可用时忽略 */
-        }
-    }
-    try {
-        const deviceId = getOrCreateGuestDeviceId();
-        if (deviceId) {
-            headers['X-Guest-Device-Id'] = deviceId;
-        }
-        const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
-        if (clientId) {
-            headers['X-Presence-Client-Id'] = clientId;
-        }
-    } catch {
-        /* storage 不可用时忽略 */
-    }
-    return headers;
-}
-
-async function _sendPresenceBeacon(
-    path: string,
-    {
-        tokenOverride,
-        force = false,
-        preferBeacon = false,
-    }: { tokenOverride?: string; force?: boolean; preferBeacon?: boolean } = {},
-) {
-    const isOfflinePath = path === PRESENCE_OFFLINE_ENDPOINT;
-    if (isOfflinePath) {
-        if (!force && (_dead || _offlineBeaconSent)) return;
-        _offlineBeaconSent = true;
-    }
-
-    const clientId = typeof getPresenceClientId === 'function' ? getPresenceClientId() : '';
-    let deviceId = '';
-    try {
-        deviceId = getOrCreateGuestDeviceId();
-    } catch {
-        /* ignore */
-    }
-
-    const base = `${String(BACKEND_BASE_URL || '').replace(/\/$/, '')}${path}`;
-    const url = clientId ? `${base}?client_id=${encodeURIComponent(clientId)}` : base;
-    const token =
-        tokenOverride !== undefined
-            ? tokenOverride
-            : typeof getBackendBearerToken === 'function'
-                ? getBackendBearerToken()
-                : '';
-    // sendBeacon 无法附带自定义 Header；把 client_id 与 guest_device_id 同步放进 JSON body，
-    // 确保游客关页 beacon 也能精确撤销对应标签页的在线信号。
-    const body = JSON.stringify({
-        client_id: clientId || undefined,
-        guest_device_id: deviceId || undefined,
-    });
-
-    const trySendTextBeacon = () => {
-        if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') {
-            return false;
-        }
-        // 使用 CORS 简单类型 text/plain：前后端分离跨域部署在 pagehide/beforeunload 下
-        // 不触发 OPTIONS 预检，避免被浏览器在卸载期中止；后端 _parse_presence_beacon 直接解析原始 body JSON。
-        const blob = new Blob([body], { type: 'text/plain;charset=UTF-8' });
-        return navigator.sendBeacon(url, blob);
-    };
-
-    const headers = _buildPresenceHeaders({ 'Content-Type': 'application/json' }, tokenOverride);
-    const fetchOptions: RequestInit = {
-        method: 'POST',
-        headers,
-        credentials: 'include',
-        body,
-        keepalive: true,
-    };
-    try {
-        if (preferBeacon && trySendTextBeacon()) {
-            return;
-        }
-        if (token) {
-            await fetch(url, fetchOptions);
-            return;
-        }
-        if (trySendTextBeacon()) {
-            return;
-        }
-        await fetch(url, fetchOptions);
-    } catch {
-        /* beacon 尽力而为 */
-    }
 }
 
 function _stopFallbackPing() {
@@ -508,7 +262,7 @@ function _stopIdleWatch() {
 function _checkFrontendIdle() {
     if (_dead) return;
     const snapshot = _activity.getSnapshot();
-    if (snapshot.idleSeconds < _idleChallengeSeconds) {
+    if (snapshot.idleSeconds < _presence.getIdleChallengeSeconds()) {
         _idleReportedSeq = -1;
         return;
     }
@@ -580,21 +334,30 @@ function _closeActiveEventSourceOnUnload() {
     _stopFallbackPing();
 }
 
+function _onBeforeUnload() {
+    if (_dead) return;
+    void _sendPresenceBeacon(PRESENCE_OFFLINE_ENDPOINT, { preferBeacon: true });
+}
+
+function _onPageHide() {
+    if (_dead) return;
+    // 离开页面时同步主动关闭 SSE 并使用零预检 sendBeacon 上送离线信号，防止代理层长留半开连接
+    _closeActiveEventSourceOnUnload();
+    void _sendPresenceBeacon(PRESENCE_OFFLINE_ENDPOINT, { preferBeacon: true });
+}
+
 function _bindOfflineBeacon() {
     if (_offlineBeaconBound || typeof window === 'undefined') return;
-    const onBeforeUnload = () => {
-        if (_dead) return;
-        void _sendPresenceBeacon(PRESENCE_OFFLINE_ENDPOINT, { preferBeacon: true });
-    };
-    const onPageHide = () => {
-        if (_dead) return;
-        // 离开页面时同步主动关闭 SSE 并使用零预检 sendBeacon 上送离线信号，防止代理层长留半开连接
-        _closeActiveEventSourceOnUnload();
-        void _sendPresenceBeacon(PRESENCE_OFFLINE_ENDPOINT, { preferBeacon: true });
-    };
-    window.addEventListener('pagehide', onPageHide, { passive: true });
-    window.addEventListener('beforeunload', onBeforeUnload, { passive: true });
+    window.addEventListener('pagehide', _onPageHide, { passive: true });
+    window.addEventListener('beforeunload', _onBeforeUnload, { passive: true });
     _offlineBeaconBound = true;
+}
+
+function _unbindOfflineBeacon() {
+    if (!_offlineBeaconBound || typeof window === 'undefined') return;
+    window.removeEventListener('pagehide', _onPageHide);
+    window.removeEventListener('beforeunload', _onBeforeUnload);
+    _offlineBeaconBound = false;
 }
 
 async function _syncAuthStateAndReconnectIfChanged() {
@@ -622,7 +385,9 @@ async function _syncAuthStateAndReconnectIfChanged() {
         const latestToken =
             typeof getBackendBearerToken === 'function' ? getBackendBearerToken() : '';
         if (latestToken !== _lastAuthToken && !_dead) {
-            setTimeout(() => {
+            if (_authResyncTimer) clearTimeout(_authResyncTimer);
+            _authResyncTimer = setTimeout(() => {
+                _authResyncTimer = null;
                 void _syncAuthStateAndReconnectIfChanged();
             }, 0);
         }
@@ -779,7 +544,7 @@ async function connect() {
         _startFallbackPing();
     };
 
-    es.addEventListener('online_stats', (event) => {
+    _esStatsListener = (event: MessageEvent) => {
         if (_dead || generation !== _connectionGeneration || _eventSource !== es) return;
         try {
             const data = JSON.parse(event.data);
@@ -788,9 +553,10 @@ async function connect() {
         } catch (_e) {
             // 解析失败静默跳过
         }
-    });
+    };
+    es.addEventListener('online_stats', _esStatsListener);
 
-    es.addEventListener('presence_verify', (event) => {
+    _esVerifyListener = (event: MessageEvent) => {
         if (_dead || generation !== _connectionGeneration || _eventSource !== es) return;
         try {
             const data = JSON.parse(event.data);
@@ -800,7 +566,8 @@ async function connect() {
         } catch (_e) {
             // 解析失败静默跳过
         }
-    });
+    };
+    es.addEventListener('presence_verify', _esVerifyListener);
 
     es.onerror = () => {
         if (generation !== _connectionGeneration || _eventSource !== es) return;
@@ -829,8 +596,19 @@ function _disconnect() {
     _connecting = false;
     connected.value = false;
     if (_eventSource) {
-        _eventSource.close();
+        const es = _eventSource;
         _eventSource = null;
+        if (_esStatsListener) {
+            es.removeEventListener?.('online_stats', _esStatsListener);
+            _esStatsListener = null;
+        }
+        if (_esVerifyListener) {
+            es.removeEventListener?.('presence_verify', _esVerifyListener);
+            _esVerifyListener = null;
+        }
+        es.onopen = null;
+        es.onerror = null;
+        es.close();
     }
     if (_retryTimer) {
         clearTimeout(_retryTimer);
@@ -851,10 +629,15 @@ function disconnect(options: { sendOffline?: boolean } = {}) {
     _stopIdleWatch();
     _activity.stop();
     _idleReportedSeq = -1;
-    _autoAckInFlight.clear();
+    _presence.clearAutoAckInFlight();
     _clearPresenceVerification();
     _stopFallbackPing();
     _unbindVisibilityListener();
+    _unbindOfflineBeacon();
+    if (_authResyncTimer) {
+        clearTimeout(_authResyncTimer);
+        _authResyncTimer = null;
+    }
     if (_authListenerBound && typeof window !== 'undefined') {
         window.removeEventListener(AUTH_CHANGED_EVENT, _onAuthChangedEvent);
         _authListenerBound = false;

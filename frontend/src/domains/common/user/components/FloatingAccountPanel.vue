@@ -942,5 +942,20 @@
         font-size: 11.5px;
     }
 }
+
+@media (pointer: coarse) {
+    .account-fab,
+    .btn-fullscreen,
+    .btn-logout,
+    .nav-tab,
+    .account-panel button {
+        min-height: 40px;
+        min-width: 40px;
+    }
+
+    .account-panel {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+}
 </style>
 

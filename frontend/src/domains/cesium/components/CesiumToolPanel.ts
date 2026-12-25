@@ -5,7 +5,9 @@ import ThemedSelect from '@common/ui/ThemedSelect.vue';
  * 说    明：视图层逻辑入口。页签与折叠态持久化、WMS 图层枚举、模块/动作图标映射、
  *          叠加层与数据导入事件派发。
  */
-import { computed, defineComponent, nextTick, ref, watch, type ComputedRef, type ExtractPropTypes, type PropType, type Ref, type SetupContext } from 'vue';
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type ExtractPropTypes, type PropType, type Ref, type SetupContext } from 'vue';
+import { registerPanelPort } from '@common/url-state/panelPort';
+import { usePanelUrlStore } from '@common/url-state/stores/usePanelUrlStore';
 import {
 	Box,
 	Building,
@@ -333,6 +335,71 @@ export class Instance {
 			deep: true,
 		});
 
+		const panelUrlStore = usePanelUrlStore();
+		const cesiumTabIds = new Set(['scene', 'layers', 'modules', 'data']);
+		const cesiumModIds = new Set([
+			'scene',
+			'atmosphere',
+			'cloud',
+			'wind',
+			'fluid',
+			'shallowWater',
+			'player',
+			'analysis',
+			'planarRoute',
+			'routeFly',
+		]);
+		const applyCesiumClaim = (ids: string[]) => {
+			const first = ids.find((id) => id.startsWith('cesium.console.'));
+			if (!first) return;
+			const tab = first.slice('cesium.console.'.length);
+			if (cesiumTabIds.has(tab)) {
+				this.activeTab.value = tab;
+				this.emit('update:open', true);
+			}
+		};
+		const applyCesiumModClaim = (ids: string[]) => {
+			const next = new Set(this.expandedModuleIds.value);
+			let matched = false;
+			for (const id of ids) {
+				if (!id.startsWith('cesium.mod.')) continue;
+				const modId = id.slice('cesium.mod.'.length);
+				if (cesiumModIds.has(modId)) {
+					next.add(modId);
+					matched = true;
+				}
+			}
+			if (matched) {
+				this.expandedModuleIds.value = next;
+				this.activeTab.value = 'modules';
+				this.emit('update:open', true);
+			}
+		};
+		const unbindCesiumPort = registerPanelPort('cesium.console.', applyCesiumClaim);
+		const unbindCesiumModPort = registerPanelPort('cesium.mod.', applyCesiumModClaim);
+		onMounted(() => {
+			const claimed = panelUrlStore.claimByPrefix('cesium.console.');
+			if (claimed.length > 0) applyCesiumClaim(claimed);
+			const modClaimed = panelUrlStore.claimByPrefix('cesium.mod.');
+			if (modClaimed.length > 0) applyCesiumModClaim(modClaimed);
+		});
+		onBeforeUnmount(() => {
+			unbindCesiumPort();
+			unbindCesiumModPort();
+		});
+		watch(
+			[this.isPanelOpen, this.activeTab],
+			([open, tab]) => {
+				if (!open) {
+					panelUrlStore.clearByPrefix('cesium.');
+					return;
+				}
+				if (cesiumTabIds.has(tab)) {
+					panelUrlStore.setNodeActive(`cesium.console.${tab}`, true);
+				}
+			},
+		);
+
 		watch(
 			() => this.props.customBasemapUrl,
 			(url) => {
@@ -471,9 +538,12 @@ export class Instance {
 
 	public toggleModule = (moduleId: string) => {
 		const next = new Set(this.expandedModuleIds.value);
-		if (next.has(moduleId)) next.delete(moduleId);
-		else next.add(moduleId);
+		const expanding = !next.has(moduleId);
+		if (expanding) next.add(moduleId);
+		else next.delete(moduleId);
 		this.expandedModuleIds.value = next;
+		const panelUrlStore = usePanelUrlStore();
+		panelUrlStore.setNodeActive(`cesium.mod.${moduleId}`, expanding);
 	};
 
 	public selectBasemapOption = (option: any) => {

@@ -42,7 +42,8 @@ import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { RSVC_NODE_PREFIX, useRemoteServices, parseRsvcNodeId } from '@common/basemap/remoteServices';
 import { fetchArcgisLayerAttributes, mergeSublayerAttributes } from '@common/basemap/arcgisAttributeQuery';
-import { useLayerStore, useAttrStore } from '@/stores';
+import { useLayerStore } from '@common/layer-tree/stores/useLayerStore';
+import { useAttrStore } from '@common/attribute/stores/useAttrStore';
 import { getRuntimeMapTokensSync, loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
 import LayerPanel from '@common/layer-tree/components/LayerPanel.vue';
 import AmapAoiInjectDialog from '@common/layer-tree/components/AmapAoiInjectDialog.vue';
@@ -58,6 +59,7 @@ import { useTreeActionDispatcher } from '../composables/useTreeActionDispatcher'
 // 一、Emits 类型
 type EmitsType = (
 	| 'close'
+	| 'tab-change'
 	| 'upload-data'
 	| 'interaction'
 	| 'layer-selected'
@@ -134,6 +136,7 @@ export default defineComponent({
 	props: propDefine,
 	emits: [
 		'close',
+		'tab-change',
 		'upload-data',
 		'interaction',
 		'layer-selected',
@@ -380,6 +383,15 @@ export class Instance {
 				this.activeTab.value = this.normalizeTab(next);
 			},
 			{ immediate: true }
+		);
+
+		watch(
+			() => this.activeTab.value,
+			(tab) => {
+				if (tab !== this.normalizeTab(this.props.defaultTab)) {
+					this.ctx.emit('tab-change', tab);
+				}
+			},
 		);
 
 		onMounted(async () => {

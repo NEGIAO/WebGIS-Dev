@@ -5,7 +5,6 @@ import type { Ref } from 'vue';
 import { findPresentationTarget, getPresentation } from '@common/portrayal';
 import { fetchFileWithLoadingProgress } from '@common/data-import/fetchFileWithProgress';
 import { MAP_VIEW_CESIUM, MAP_VIEW_OL } from '@ol/url-state/useMapViewUrlState';
-import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';
 
 export function useHomeCrossEngineTransfer({
     mapContainerRef,
@@ -113,6 +112,7 @@ export function useHomeCrossEngineTransfer({
         const rawId = layerId.startsWith('cesium:') ? layerId.slice('cesium:'.length) : layerId;
         if (!rawId) return;
 
+        const { useCesiumLayersStore } = await import('@cesium-domain/stores/cesiumLayers');
         const cesiumStore = useCesiumLayersStore();
         const exported = cesiumStore.exportTo2D(rawId);
         if (!exported.ok) {

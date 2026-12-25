@@ -16,6 +16,7 @@ import {
 } from 'vue';
 import { GripHorizontal, GripVertical, Hand, RotateCw, X } from '@lucide/vue';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
+import { useLocale } from '@common/app/useLocale';
 
 const LONG_PRESS_DELAY = 300;
 const LONG_PRESS_TOLERANCE = 15;
@@ -62,6 +63,7 @@ export default defineComponent({
 });
 
 export class Instance {
+    public t = useLocale().t;
     public presetPositions = [
         { label: '25%', value: 0.25 },
         { label: '50%', value: 0.5 },

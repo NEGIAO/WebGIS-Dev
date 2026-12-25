@@ -19,7 +19,7 @@ import {
 	apiAdminUpdateDefaultBasemapIndex,
 	apiAdminUpdateDownloadTTL,
 	apiAdminUpdateProxyRateLimit,
-} from '@/api/backend';
+} from '@/api/backend/admin';
 
 export interface AdminSettingsDeps {
 	message: {

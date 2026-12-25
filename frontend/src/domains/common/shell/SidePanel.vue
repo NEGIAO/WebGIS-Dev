@@ -72,6 +72,7 @@
                     :latest-search-poi="latestSearchPoi"
                     :active-engine="activeEngine"
                     @close="$emit('switch-tab', 'info')"
+                    @tab-change="$emit('toolbox-tab-change', $event)"
                     @upload-data="$emit('upload-data', $event)"
                     @interaction="$emit('interaction', $event)"
                     @toggle-layer-visibility="$emit('toggle-layer-visibility', $event)"
@@ -742,12 +743,12 @@
 }
 
 .rank-top2 {
-    color: #6b7f8c;
+    color: var(--rank-silver);
     background: rgba(160, 184, 200, 0.16);
 }
 
 .rank-top3 {
-    color: #9c6644;
+    color: var(--rank-bronze);
     background: rgba(200, 144, 112, 0.16);
 }
 
@@ -844,6 +845,19 @@
 
 .footer-status.live .status-dot {
     animation: dotPulse 2s ease-out infinite;
+}
+
+@media (pointer: coarse) {
+    .side-panel button,
+    .side-panel .tab-btn,
+    .side-panel .platform-btn {
+        min-height: 40px;
+        min-width: 40px;
+    }
+
+    .side-panel {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
 }
 </style>
 

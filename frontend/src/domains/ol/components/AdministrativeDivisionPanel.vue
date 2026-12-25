@@ -3,18 +3,18 @@
         <section
             v-if="visible"
             class="eco-district-panel"
-            aria-label="行政区划面板"
+            :aria-label="t('panelUx.districtPanelLabel')"
         >
             <!-- 头部：鲜艳绿色背景 -->
             <header class="eco-header">
                 <div class="header-left">
                     <span class="header-icon"><Globe :size="16" /></span>
-                    <h3 class="eco-title">行政区划</h3>
+                    <h3 class="eco-title">{{ t('panelUx.districtTitle') }}</h3>
                 </div>
                 <button
                     class="eco-close-btn"
                     type="button"
-                    aria-label="关闭面板"
+                    :aria-label="t('panelUx.closePanel')"
                     @click="emit('close')"
                 >
                     <X
@@ -31,14 +31,14 @@
                         v-model.trim="searchKeyword"
                         class="eco-input"
                         type="text"
-                        placeholder="搜索区划名/adcode，或输入经纬度 lng,lat..."
+                        :placeholder="t('panelUx.districtSearchPlaceholder')"
                         autocomplete="off"
                     />
                     <span class="search-icon"><Search :size="14" /></span>
                 </div>
                 <label class="eco-year-row">
-                    <span>年份</span>
-                    <ThemedSelect v-model="tocStore.districtYear" class="eco-year-select" aria-label="行政区划年份" :options="years.map((year) => ({ value: year, label: year }))" />
+                    <span>{{ t('panelUx.year') }}</span>
+                    <ThemedSelect v-model="tocStore.districtYear" class="eco-year-select" :aria-label="t('panelUx.districtYearLabel')" :options="years.map((year) => ({ value: year, label: year }))" />
                 </label>
             </div>
 
@@ -48,39 +48,39 @@
                     v-if="isRemoteSearch && remoteSearchLoading"
                     class="eco-status-tag loading"
                 >
-                    正在搜索全部层级...
+                    {{ t('panelUx.districtSearchingAll') }}
                 </div>
                 <div
                     v-else-if="isRemoteSearch && remoteSearchError"
                     class="eco-status-tag error"
                 >
-                    跨级搜索失败
+                    {{ t('panelUx.districtCrossSearchFailed') }}
                 </div>
                 <div
                     v-else-if="isRemoteSearch"
                     class="eco-stats"
                 >
-                    <span class="stat-item">跨级结果: {{ matchedNodeCount }}</span>
+                    <span class="stat-item">{{ t('panelUx.districtCrossResults', { count: matchedNodeCount }) }}</span>
                 </div>
                 <div
                     v-else-if="tocStore.districtTreeLoading"
                     class="eco-status-tag loading"
                 >
-                    数据加载中...
+                    {{ t('panelUx.dataLoading') }}
                 </div>
                 <div
                     v-else-if="tocStore.districtTreeError"
                     class="eco-status-tag error"
                 >
-                    加载失败
+                    {{ t('panelUx.loadFailed') }}
                 </div>
                 <div
                     v-else
                     class="eco-stats"
                 >
-                    <span class="stat-item">总数: {{ tocStore.districtTreeTotalNodeCount }}</span>
+                    <span class="stat-item">{{ t('panelUx.totalCount', { count: tocStore.districtTreeTotalNodeCount }) }}</span>
                     <span class="stat-divider"></span>
-                    <span class="stat-item">匹配: {{ matchedNodeCount }}</span>
+                    <span class="stat-item">{{ t('panelUx.matchedCount', { count: matchedNodeCount }) }}</span>
                 </div>
             </div>
 
@@ -94,7 +94,7 @@
                         aria-live="polite"
                     >
                         <div class="spinner"></div>
-                        <p>正在搜索全部行政区层级...</p>
+                        <p>{{ t('panelUx.districtSearchingAllDetail') }}</p>
                     </div>
                     <div
                         v-else-if="remoteSearchError"
@@ -106,7 +106,7 @@
                     <ul
                         v-else-if="remoteSearchResults.length"
                         class="eco-search-results"
-                        aria-label="跨层级搜索结果"
+                        :aria-label="t('panelUx.districtCrossResultsLabel')"
                     >
                         <li
                             v-for="result in remoteSearchResults"
@@ -128,7 +128,7 @@
                         v-else
                         class="eco-empty-state"
                     >
-                        没有匹配到跨层级区划
+                        {{ t('panelUx.districtNoCrossMatch') }}
                     </div>
                 </template>
                 <div v-show="!isRemoteSearch">
@@ -137,7 +137,7 @@
                         class="eco-loading"
                     >
                         <div class="spinner"></div>
-                        <p>正在读取 adcode 树...</p>
+                        <p>{{ t('panelUx.districtLoadingTree') }}</p>
                     </div>
 
                     <div
@@ -150,7 +150,7 @@
                             class="eco-retry-btn"
                             @click="tocStore.loadDistrictTree(ASSET_BASE_URL, true)"
                         >
-                            重试
+                            {{ t('panelUx.retry') }}
                         </button>
                     </div>
 
@@ -174,7 +174,7 @@
                             v-else
                             class="eco-empty-state"
                         >
-                            没有匹配到行政区节点
+                            {{ t('panelUx.districtNoNodeMatch') }}
                         </div>
                     </template>
                 </div>
@@ -422,7 +422,7 @@
     }
 }
 
-/* 加载与重试样式 */
+/* 加载与{{ t('panelUx.retry') }}样式 */
 .eco-loading {
     padding: 40px 0;
     text-align: center;

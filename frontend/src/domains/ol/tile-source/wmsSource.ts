@@ -24,6 +24,7 @@ export function detectWmsByUrl(urlObj: URL): boolean {
     const service = getSearchParamCaseInsensitive(urlObj, 'SERVICE').toUpperCase();
     const request = getSearchParamCaseInsensitive(urlObj, 'REQUEST').toUpperCase();
     if (service === 'WMS') return true;
+    if (service && service !== 'WMS') return false;
     if (request === 'GETMAP' || request === 'GETCAPABILITIES') return true;
     if (/wms/i.test(urlObj.pathname)) return true;
     return false;

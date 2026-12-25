@@ -32,28 +32,28 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
-| [`2026-12-18-ui-panel-url-state-plan.md`](2026-12-18-ui-panel-url-state-plan.md) | 🟡 待批准 | **UI 面板树状 ID 与 URL 压缩编码状态同步**（`ui` 参数 · 互斥组 · 三阶段懒恢复） | 方案已成文（L3 架构级）；待用户批准后分三期实施，当前不改代码 |
+| [`2026-12-18-ui-panel-url-state-plan.md`](2026-12-18-ui-panel-url-state-plan.md) | 🔵 实施中 | **UI 面板树状 ID 与 URL 压缩编码状态同步**（`ui` 参数 · 互斥组 · 三阶段懒恢复） | 一期/二期及三期（`float.ol*`、`cesium.mod.*` bits 44..53、`onPanelUrlEvent` 事件出口）与单测已落地；真机刷新/分享/无权降级待验收 |
 | [`2026-12-17-mobile-page-zoom-lock-plan.md`](2026-12-17-mobile-page-zoom-lock-plan.md) | 🔵 实施中 | 移动端整页缩放锁定（方案 B：viewport + 触屏手势锁 + iOS gesture，保留地图双指） | 用户已批准；代码/单测/门禁已落地并归并 V3.7.40，iOS 微信/浏览器真机验证待做 |
 | [`2026-12-14-large-data-import-pipeline-plan.md`](2026-12-14-large-data-import-pipeline-plan.md) | 🔵 实施中 | **大数据导入进度与性能治理** | 统一进度/取消/有界调度、JSON Worker、OL 分块/栅格采样、Cesium GLB 与影像预算、轻量样例和居中遮罩已实施；仅代码验证，最终界面/触屏与真实数据矩阵待验收 |
-| [`2026-12-14-unified-data-import-pipeline-plan.md`](2026-12-14-unified-data-import-pipeline-plan.md) | 🔵 实施中 | **外部数据导入统一生命周期** | 用户已全量授权；P0–P4 代码、双引擎/远程服务/失败反馈/资源补偿/门禁已落地，待真实 WebGL、大文件与触屏验收 |
-| [`2026-12-14-cesium-performance-grounding-rendering-unification-plan.md`](2026-12-14-cesium-performance-grounding-rendering-unification-plan.md) | 🔵 实施中 | **Cesium 性能、贴地与渲染历史债务统一调研** | 本轮贴地可逆/0m、分批代次、相机标签导航刷新/监听、预算参数与文档已交付；最后补丁依用户指示未重测，交并行 Agent debug。P0 完整性能基线、P2 按需模式开启、P3 设备调优及 P4 真实数据/设备验收仍待续 |
+| [`2026-12-14-unified-data-import-pipeline-plan.md`](2026-12-14-unified-data-import-pipeline-plan.md) | 🔵 实施中 | **外部数据导入统一生命周期** | P0–P4 代码与 R2-W5 回滚/租约/取消竞态/健康恢复单测已落地；待真实 WebGL、大文件与触屏验收 |
+| [`2026-12-14-cesium-performance-grounding-rendering-unification-plan.md`](2026-12-14-cesium-performance-grounding-rendering-unification-plan.md) | 🔵 实施中 | **Cesium 性能、贴地与渲染历史债务统一调研** | 本轮贴地可逆/0m、预算与 R2-W5 贴地代次/云像素预算/渲染引用计数单测已落地；P0 完整基线、按需模式开启与 P4 真实数据/设备验收仍待续 |
 | [`2026-12-14-v3734-acceptance-test-plan.md`](2026-12-14-v3734-acceptance-test-plan.md) | 🟢 活跃 | **V3.7.34 全功能人工验收清单**（A–H 八组） | 方案已成文；A 组与 B1/C5/C10/D2/D5/F1–F3 为关键回归，G 组须真机，结果待执行回填 |
-| [`2026-12-13-unified-symbolization-labeling-plan.md`](2026-12-13-unified-symbolization-labeling-plan.md) | 🔵 实施中 | **OL/Cesium 统一符号化与标注系统** | 用户已全量授权；P0–P4 主线代码、双引擎协议/编辑/持久化与 Agent 已落地，待视觉/GPU/真机验收；默认模板由独立任务维护，P5保留专项边界 |
-| `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3）+ **2026-12-18 配置口径与行为决策台账**（7 项待拍板） | 历史复选框包含已落地未勾选、观察项与重复登记，不能把复选框数量当作有效独立任务；本轮核实见集中收口方案 |
+| [`2026-12-13-unified-symbolization-labeling-plan.md`](2026-12-13-unified-symbolization-labeling-plan.md) | 🔵 实施中 | **OL/Cesium 统一符号化与标注系统** | P0–P4 代码与 R2-W5 分类极值/表达式截断/持久化兼容单测已落地；待视觉/GPU/真机验收 |
+| `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3）+ **2026-12-18 配置口径与行为决策台账**（7/7 已闭环） | 7 项决策台账已全部在代码中落地（#4 于 W5-A 收口）；真机/密钥验收项保留跟踪 |
 | [`proxy-ssrf-hardening-plan.md`](proxy-ssrf-hardening-plan.md) | ✅ 已完成 | SSRF 防护历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
 | [`2026-11-28-ogc-standard-map-services-alignment-plan.md`](2026-11-28-ogc-standard-map-services-alignment-plan.md) | ✅ 已完成 | OGC 标准服务对齐历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
 | [`2026-11-28-remove-legacy-basemap-category-group-plan.md`](2026-11-28-remove-legacy-basemap-category-group-plan.md) | ✅ 已完成 | 旧底图分类移除历史方案归档入口 | 仅保留旧路径转向，正文与状态见 archive；不作为新的实施任务 |
-| `2026-12-13-basemap-panel-bidirectional-binding-plan.md` | 🔵 实施中 | **面板底图选择与地图引擎瓦片双向绑定**（Georef / 下载面板 ↔ OL / Cesium） | V3.7.32 已按方案 A 落地（补 `onSetBasemap` / `getBasemap` / `notifyExternalBasemapChange`，两面板接入双向绑定，10 例契约单测）；待实机验收 2D/3D 与 URL 深链场景 |
+| `2026-12-13-basemap-panel-bidirectional-binding-plan.md` | 🔵 实施中 | **面板底图选择与地图引擎瓦片双向绑定**（Georef / 下载面板 ↔ OL / Cesium） | V3.7.32 方案 A 及 R2-W5 双引擎防抖/MVT 拒收保护/Wayback 同步单测已落地；待实机验收 2D/3D 与 URL 深链场景 |
 | `2026-12-12-legacy-backlog-closeout-plan.md` | 🔵 实施中 | 遗留盘点集中收口 | 本轮 SMTP、CI、搜索、图层状态与 UI P1/P2 修复及自动化验证完成；外部实机/Worker 验收和 UI P3 分类迁移仍待推进 |
 | `2026-12-12-legacy-todo-followthrough-plan.md` | 🔵 实施中 | 遗留第二批实施与文档对账 | 引擎切换回归、子层透明度、Turnstile、UI令牌与auth加载修复完成；外部验收及逐体贴地限制见方案 |
-| `2026-11-23-agent-tool-expansion-plan.md` | 🔵 实施中 | Agent 工具能力扩展 | V3.7.9 已实现只读/可逆工具与双引擎分发；后续导出/删除已扩展，仍待真实模型多轮实机验收 |
+| `2026-11-23-agent-tool-expansion-plan.md` | 🔵 实施中 | Agent 工具能力扩展 | V3.7.9 双引擎分发及 R2-W5 注册表/Schema 对齐与边界拒收单测已落地；仍待真实模型多轮实机验收 |
 | `2026-11-25-auth-issuance-architecture-plan.md` | 🔵 实施中 | 会话签发收敛、landing 零签发 | V3.7.13 A2 已获批并实施；剩 Network 与分享/失效会话实机验收，原待确认段失效 |
 | `2026-11-26-ip-city-persistence-plan.md` | 🔵 实施中 | 统一 IP 地理中枢与城市持久化 | V3.7.14 已实施，最终用 M2 惰性消费；剩真实公网 sessions/在线表/缓存验收 |
-| `2026-11-28-online-mirror-session-subset-plan.md` | 🔵 实施中 | **在线镜像表收敛为 sessions 子集**：tracker 候选 + session 指纹双闸，剔除幽灵在线行（V3.7.16 已落地） | P1 已实施；P2（标活前校验 session_sig）待做 |
+| `2026-11-28-online-mirror-session-subset-plan.md` | 🔵 实施中 | **在线镜像表收敛为 sessions 子集**：tracker 候选 + session 指纹双闸，剔除幽灵在线行（V3.7.16 已落地） | P1 与 P2（`statistics_heartbeat` 标活前校验 `session_sig` + 回归测试）已实施；待线上实测验收 |
 | `2026-11-28-no-anonymous-token-plan.md` | 🔵 实施中 | **废除无 token 匿名通道**：所有身份必须持有 sessions 有效 token，仅 `s=1` 前端无感签发（V3.7.16 已落地） | 已实施；应急游客开关待评估 |
 | `guest-identity-governance-plan.md` | 🔵 实施中 | 游客身份治理：require_login fail-closed + 服务端签发游客 token（限频）+ 废随机 uid + 记录 90 天清理（P1-4 三项打包，V3.7.6 已落地） | 实机八步验证待用户（含 HF Secrets 配置 `GUEST_TOKEN_SECRET`） |
 | `2026-11-30-five-level-administrative-divisions-plan.md` | 🔵 实施中 | 五级行政区划扩展 | P1–P4、层级徽标、跨层级搜索与坐标落区 UI 均已实施；公开 Worker 实测 403/1010，待部署/访问与真机验收 |
-| `2026-12-08-ui-primitives-plan.md` | 🔵 实施中 | UI 原语层建设 | P0–P2 已实施；本批 P3 下线 Font Awesome 并收编令牌；当前 z-index 0、SVG 12、hex 712（基线 714 → 2026-12-17 收紧至 712），剩余色值/专用图形需分类，桌面触屏待验收 |
+| `2026-12-08-ui-primitives-plan.md` | 🔵 实施中 | UI 原语层建设 | P0–P2 已实施；R2-W4 当前 z-index 0、SVG 12、hex **172**（自 712 → 435 → 319 → 172 棘轮收紧），Top 15 面板补 132 个显式按钮 `type`；桌面触屏待验收 |
 | `2026-11-08-per-model-terrain-clamp-plan.md` | ⏸ 搁置 | 逐体 3D Tiles / 多模型 GLB 真地形贴合 | 已授权核验；尚无逐体实现，原路线依赖私有 GPU/节点结构，需代表性数据与兼容性/GPU验收后重启 |
 | `account-panel-ui-optimization.md` | 🔵 实施中 | 账号面板 UI 优化 | 代码已于 V3.4.55 实施；仅待本文第 4 节桌面/触屏/全屏实机验收，旧 2/8 计数失效 |
 | `loading-performance-optimization-plan.md` | 🔵 实施中 | 登录页 / 首屏加载性能 | 批次 1+2 与关闭录屏已实施；批次 3 资源/仓库治理建议仍待处理，旧 1/4 计数失效 |

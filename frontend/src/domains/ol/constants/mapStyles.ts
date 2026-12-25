@@ -11,6 +11,7 @@ import {
     toLegacyStyleConfig,
 } from '@common/portrayal';
 import type { SymbolSpec } from '@common/portrayal/types';
+import { readThemeToken } from '@common/utils/themeTokens';
 import { compileOlGeometry } from '@ol/services/portrayal/olPresentationCompiler';
 
 /** 从 9 套精修点线面模板投影为兼容旧字段对象，并保留旧键名别名以防外部调用断链。 */
@@ -43,62 +44,62 @@ function compileSymbol(symbol: Partial<SymbolSpec>, presetId = 'default') {
 export function createMapStylesObject() {
     return {
         draw: compileSymbol({
-            fillColor: '#ffffff',
+            fillColor: readThemeToken('--map-surface-white', 'rgb(255, 255, 255)'),
             fillOpacity: 0.2,
-            strokeColor: '#ffcc33',
+            strokeColor: readThemeToken('--map-draw-stroke', 'rgb(255, 204, 51)'),
             strokeWidth: 2,
             pointRadius: 7,
             casingWidth: 0,
         }, 'draw'),
         userPoint: compileSymbol({
-            fillColor: '#1E90FF',
+            fillColor: readThemeToken('--map-user-blue', 'rgb(30, 144, 255)'),
             fillOpacity: 1,
-            strokeColor: '#ffffff',
+            strokeColor: readThemeToken('--map-surface-white', 'rgb(255, 255, 255)'),
             strokeWidth: 2,
             pointRadius: 8,
             pointArchetype: undefined,
             casingWidth: 0,
         }),
         userAccuracy: compileSymbol({
-            fillColor: '#1E90FF',
+            fillColor: readThemeToken('--map-user-blue', 'rgb(30, 144, 255)'),
             fillOpacity: 0.12,
             strokeColor: 'rgba(30,144,255,0.3)',
             strokeWidth: 1,
             casingWidth: 0,
         }),
         busStart: compileSymbol({
-            fillColor: '#22c55e',
+            fillColor: readThemeToken('--map-bus-start', 'rgb(34, 197, 94)'),
             fillOpacity: 1,
-            strokeColor: '#ffffff',
+            strokeColor: readThemeToken('--map-surface-white', 'rgb(255, 255, 255)'),
             strokeWidth: 2,
             pointRadius: 8,
             casingWidth: 0,
         }),
         busEnd: compileSymbol({
-            fillColor: '#ef4444',
+            fillColor: readThemeToken('--map-bus-end', 'rgb(239, 68, 68)'),
             fillOpacity: 1,
-            strokeColor: '#ffffff',
+            strokeColor: readThemeToken('--map-surface-white', 'rgb(255, 255, 255)'),
             strokeWidth: 2,
             pointRadius: 8,
             casingWidth: 0,
         }),
         weatherPick: compileSymbol({
-            fillColor: '#0ea5e9',
+            fillColor: readThemeToken('--map-weather-pick', 'rgb(14, 165, 233)'),
             fillOpacity: 1,
-            strokeColor: '#ffffff',
+            strokeColor: readThemeToken('--map-surface-white', 'rgb(255, 255, 255)'),
             strokeWidth: 2,
             pointRadius: 8,
             casingWidth: 0,
         }),
         busRouteTransit: compileSymbol({
-            strokeColor: '#2563eb',
+            strokeColor: readThemeToken('--map-bus-transit', 'rgb(37, 99, 235)'),
             strokeWidth: 4,
             lineCap: 'round',
             lineJoin: 'round',
             casingWidth: 0,
         }, 'route'),
         busRouteWalk: compileSymbol({
-            strokeColor: '#6b7280',
+            strokeColor: readThemeToken('--map-bus-walk', 'rgb(107, 114, 128)'),
             strokeWidth: 3,
             lineDash: 'dash',
             lineCap: 'round',

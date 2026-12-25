@@ -3,9 +3,13 @@
  */
 import { defineComponent } from 'vue';
 import { Mouse, Plane, X } from '@lucide/vue';
+import { useLocale } from '@common/app/useLocale';
 
 export class Instance {
-    constructor() {}
+    public t: (key: string, params?: Record<string, any>) => string;
+    constructor() {
+        this.t = useLocale().t;
+    }
 }
 
 export default defineComponent({

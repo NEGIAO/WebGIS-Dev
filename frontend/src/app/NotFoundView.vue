@@ -70,8 +70,8 @@
           />
           <defs>
             <linearGradient id="cyberGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stop-color="#00ff66" />
-              <stop offset="100%" stop-color="#059669" />
+              <stop offset="0%" stop-color="var(--nf-neon)" />
+              <stop offset="100%" stop-color="var(--nf-emerald)" />
             </linearGradient>
           </defs>
         </svg>
@@ -126,7 +126,7 @@
   align-items: center;
   justify-content: center;
   min-height: 100vh;
-  background-color: #030804; /* 更偏向黑绿色的暗底 */
+  background-color: var(--nf-bg); /* 更偏向黑绿色的暗底 */
   font-family: 'Consolas', 'Segoe UI', system-ui, sans-serif;
   overflow: hidden;
   position: relative;
@@ -179,7 +179,7 @@
 .forest-glow {
   width: 500px;
   height: 500px;
-  background: #047857; /* 深翠绿 */
+  background: var(--nf-emerald-dark); /* 深翠绿 */
   top: -100px;
   left: -50px;
   animation: glowPulse 4s ease-in-out infinite alternate;
@@ -188,7 +188,7 @@
 .mint-glow {
   width: 450px;
   height: 450px;
-  background: #00ff66; /* 亮荧光绿 */
+  background: var(--nf-neon); /* 亮荧光绿 */
   bottom: -100px;
   right: -50px;
   animation: glowPulse 5s ease-in-out infinite alternate-reverse;
@@ -232,14 +232,14 @@
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 3px;
-  color: #00ff66;
+  color: var(--nf-neon);
   text-shadow: 0 0 10px rgba(0, 255, 102, 0.4);
 }
 
 .status-dot {
   width: 6px;
   height: 6px;
-  background: #00ff66;
+  background: var(--nf-neon);
   border-radius: 50%;
   box-shadow: 0 0 8px rgba(0, 255, 102, 0.6);
 }
@@ -247,7 +247,7 @@
 .radar-ping {
   width: 8px;
   height: 8px;
-  background-color: #00ff66;
+  background-color: var(--nf-neon);
   border-radius: 50%;
   box-shadow: 0 0 0 0 rgba(0, 255, 102, 0.7);
   animation: ping 1.5s infinite ease-in-out;
@@ -306,13 +306,13 @@
 .glitch::before {
   animation: glitch-skew 1.5s infinite linear alternate-reverse;
   clip-path: polygon(0 0, 100% 0, 100% 43%, 0 43%);
-  text-shadow: -3px 0 #00ff66;
+  text-shadow: -3px 0 var(--nf-neon);
 }
 
 .glitch::after {
   animation: glitch-skew 2s infinite linear alternate-reverse;
   clip-path: polygon(0 50%, 100% 50%, 100% 100%, 0 100%);
-  text-shadow: 3px 0 #059669;
+  text-shadow: 3px 0 var(--nf-emerald);
 }
 
 .error-title {
@@ -484,7 +484,7 @@
 .btn-text {
   position: relative;
   z-index: var(--z-local-raised);
-  color: #00ff66;
+  color: var(--nf-neon);
   font-size: 0.88rem;
   font-weight: 700;
   letter-spacing: 2px;

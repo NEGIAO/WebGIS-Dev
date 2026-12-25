@@ -315,6 +315,16 @@ async def statistics_heartbeat(
         or session.get("guest_device_id")
     )
     pid = presence_id_from_session(session, guest_device_id=raw_guest_device_id)
+    sig = session_signature(_extract_token(request) or str(session.get("token") or "").strip())
+    if sig and pid.startswith(("u:", "g:")):
+        from api.auth.session import is_session_signature_active_sync
+
+        is_active = await asyncio.to_thread(is_session_signature_active_sync, sig)
+        if not is_active:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=_auth_error_detail("SESSION_EXPIRED", "会话过期，请重新登陆"),
+            )
     if pid:
         tracker.mark_heartbeat(
             pid,
@@ -322,7 +332,7 @@ async def statistics_heartbeat(
                 request.headers.get("X-Presence-Client-Id")
                 or request.query_params.get("client_id")
             ),
-            session_sig=session_signature(_extract_token(request) or str(session.get("token") or "").strip()),
+            session_sig=sig,
             device_presence_id=device_presence_id(raw_guest_device_id),
             role=str(session.get("role") or ""),
         )

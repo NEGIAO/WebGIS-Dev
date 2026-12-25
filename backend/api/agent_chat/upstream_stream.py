@@ -83,10 +83,27 @@ def _build_zero_output_message(
     return last_error
 
 
+def _extract_stream_delta_fields(chunk: Dict[str, Any]) -> tuple[Optional[Dict[str, Any]], Dict[str, Any], str, str]:
+    """单趟解包流式 chunk 的 first_choice / delta_obj / content / reasoning，避免循环内重复寻址。"""
+    try:
+        choices = chunk.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            return None, {}, "", ""
+        first_choice = choices[0]
+        delta_obj = first_choice.get("delta")
+        if not isinstance(delta_obj, dict):
+            return first_choice, {}, "", ""
+        content = str(delta_obj.get("content") or "")
+        reasoning = _extract_reasoning_from_mapping(delta_obj)
+        return first_choice, delta_obj, content, reasoning
+    except (AttributeError, TypeError):
+        return None, {}, "", ""
+
+
 def _merge_stream_tool_calls(
     acc: Dict[int, Dict[str, Any]], delta_tool_calls: Optional[List[Dict[str, Any]]]
 ) -> None:
-    """把流式 chunk 里的 tool_calls 增量按 index 合并进累加器。"""
+    """把流式 chunk 里的 tool_calls 增量按 index 合并进累加器（列表累积，避免 O(N²) 字符串拷贝）。"""
     for tc in delta_tool_calls or []:
         if not isinstance(tc, dict):
             continue
@@ -97,14 +114,13 @@ def _merge_stream_tool_calls(
             index = int(tc.get("index") or 0)
         except (TypeError, ValueError):
             index = 0
-        slot = acc.setdefault(index, {"id": "", "function": {"name": "", "arguments": ""}})
+        slot = acc.setdefault(index, {"id": "", "name_parts": [], "arg_parts": []})
         if tc.get("id"):
             slot["id"] = str(tc["id"])
-        fn = tc.get("function") or {}
         if fn.get("name"):
-            slot["function"]["name"] += str(fn["name"])
+            slot.setdefault("name_parts", []).append(str(fn["name"]))
         if fn.get("arguments"):
-            slot["function"]["arguments"] += str(fn["arguments"])
+            slot.setdefault("arg_parts", []).append(str(fn["arguments"]))
 
 
 def _assemble_stream_tool_calls(acc: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -112,13 +128,16 @@ def _assemble_stream_tool_calls(acc: Dict[int, Dict[str, Any]]) -> List[Dict[str
     assembled: List[Dict[str, Any]] = []
     for index in sorted(acc):
         slot = acc[index]
+        fn_legacy = slot.get("function") or {}
+        name_val = "".join(slot["name_parts"]) if "name_parts" in slot else (fn_legacy.get("name") or "")
+        args_val = "".join(slot["arg_parts"]) if "arg_parts" in slot else (fn_legacy.get("arguments") or "")
         assembled.append(
             {
                 "id": slot.get("id") or f"call_{index}",
                 "type": "function",
                 "function": {
-                    "name": slot.get("function", {}).get("name") or "",
-                    "arguments": slot.get("function", {}).get("arguments") or "",
+                    "name": name_val,
+                    "arguments": args_val,
                 },
             }
         )
@@ -371,27 +390,22 @@ async def _iter_upstream_chat_events(
                                     yield {"type": "meta", "model": model, "stream_mode": mode}
                                 if isinstance(chunk.get("usage"), dict):
                                     usage_acc = chunk["usage"]
-                                choices = chunk.get("choices") or []
-                                first_choice = choices[0] if choices and isinstance(choices[0], dict) else None
+                                first_choice, delta_obj, delta, reasoning_delta = _extract_stream_delta_fields(chunk)
                                 if first_choice and first_choice.get("finish_reason"):
                                     last_finish_reason = first_choice.get("finish_reason")
-                                if first_choice and _stream_has_reasoning(chunk):
+                                if first_choice and reasoning_delta.strip():
                                     reasoning_count += 1
-                                reasoning_delta = _stream_extract_reasoning(chunk)
                                 if reasoning_delta:
                                     reasoning_parts.append(reasoning_delta)
                                     emitted_any = True
                                     yield {"type": "reasoning", "delta": reasoning_delta}
-                                delta = _stream_extract_delta(chunk)
                                 if delta:
                                     content_parts.append(delta)
                                     committed = True
                                     emitted_any = True
                                     yield {"type": "delta", "delta": delta}
-                                if first_choice:
-                                    delta_obj = _stream_delta_mapping(chunk)
-                                    if delta_obj:
-                                        _merge_stream_tool_calls(tool_acc, delta_obj.get("tool_calls"))
+                                if delta_obj:
+                                    _merge_stream_tool_calls(tool_acc, delta_obj.get("tool_calls"))
 
                             if data_line_count == 0 and non_sse_truncated and not committed and not emitted_any:
                                 logger.warning("[agent-stream] non-SSE payload exceeded 1 MiB limit: %s", endpoint)

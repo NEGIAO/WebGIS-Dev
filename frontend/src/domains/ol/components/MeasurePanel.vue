@@ -2,7 +2,13 @@
     <div class="measure-panel">
         <div class="panel-header">
             <span class="panel-title">{{ t('measure.title') }}</span>
-            <button class="close-btn" :title="t('common.close')" @click="$emit('close')">
+            <button
+                type="button"
+                class="close-btn"
+                :title="t('common.close')"
+                :aria-label="t('common.close')"
+                @click="$emit('close')"
+            >
                 <X :size="14" />
             </button>
         </div>
@@ -11,17 +17,25 @@
             <button
                 v-for="tool in measureTools"
                 :key="tool.type"
+                type="button"
                 class="tool-btn"
                 :class="{ active: activeType === tool.type }"
                 @click="selectTool(tool.type)"
             >
-                <component :is="tool.icon" :size="18" />
+                <component
+                    :is="tool.icon"
+                    :size="18"
+                />
                 <span class="tool-label">{{ tool.label }}</span>
             </button>
         </div>
 
         <div class="panel-actions">
-            <button class="action-btn clear-btn" @click="handleClear">
+            <button
+                type="button"
+                class="action-btn clear-btn"
+                @click="handleClear"
+            >
                 <Trash2 :size="14" />
                 <span>{{ t('measure.clear') }}</span>
             </button>
@@ -53,6 +67,7 @@
         opacity: 0;
         transform: translateX(-8px);
     }
+
     to {
         opacity: 1;
         transform: translateX(0);
@@ -176,6 +191,16 @@
 @media (max-width: 768px) {
     .measure-panel {
         width: min(200px, calc(100vw - 24px));
+    }
+}
+
+@media (pointer: coarse) {
+
+    .measure-panel button,
+    .measure-panel .action-btn,
+    .measure-panel .close-btn {
+        min-height: 40px;
+        min-width: 40px;
     }
 }
 </style>

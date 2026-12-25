@@ -1,4 +1,4 @@
-import { apiGetRuntimeMapTokens } from '@/api/backend';
+import { apiGetRuntimeMapTokens } from '@/api/backend/runtime';
 
 interface RuntimeMapTokens {
     tiandituTk: string;

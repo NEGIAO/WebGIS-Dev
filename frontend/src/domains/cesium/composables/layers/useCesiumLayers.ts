@@ -385,13 +385,12 @@ export function useCesiumLayers({
         layerPickerSubscriptions = [];
     }
 
-    function addBaseImageryLayers() {
+    function addBaseImageryLayers(): void {
         ensureRemoteServiceAdapter();
         syncTdtOverlayLayers();
         void syncOsmBuildingsLayer();
         void syncGooglePhotorealistic3DTilesLayer();
         void syncCustomIonLayer();
-        return true;
     }
 
     function clearBaseImageryLayers() {

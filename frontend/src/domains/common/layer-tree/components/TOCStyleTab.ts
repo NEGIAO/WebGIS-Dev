@@ -2,7 +2,7 @@
 import { computed, defineComponent, ref, toRef, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
 import { ArrowLeftRight, Layers, Paintbrush, Palette, SlidersHorizontal, Trash2, Type, ListFilter, Eye, RotateCcw, Download, Upload, Plus, X, Sparkles, Sun, Moon, Wand2 } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
-import { useLayerStore } from '@/stores';
+import { useLayerStore } from '@common/layer-tree/stores/useLayerStore';
 import {
     buildRampGradientCss,
     CARTOGRAPHIC_FONT_PRESETS,

@@ -632,7 +632,7 @@
    FPS 用常量蓝而非 --brand-primary，是为了保证绿/蓝两套主题下 FPS 始终是同一个蓝、
    不随主题主色变来变去。 */
 :global(.cesium-performanceDisplay-fps) {
-    color: #2563eb !important;
+    color: var(--perf-fps-color) !important;
     font-weight: 800 !important;
     font-size: 12px !important;
 }
@@ -900,7 +900,7 @@
     background: rgba(12, 18, 28, 0.78);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    color: #e8f1ff;
+    color: var(--hud-text-soft);
     font-size: 12px;
     line-height: 1.6;
     white-space: nowrap;
@@ -908,7 +908,7 @@
 }
 
 .route-fly-hud .hud-tip {
-    color: #7fd4ff;
+    color: var(--hud-sky-bright);
     font-weight: 600;
 }
 

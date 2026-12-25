@@ -6,7 +6,7 @@
 import { computed, onMounted, onUnmounted, provide, ref, type Ref } from 'vue';
 import { useAppStore } from '@common/app/stores/useAppStore';
 import { useAttrStore } from '@common/attribute/stores/useAttrStore';
-import { useLayerStore } from '@ol/stores/useLayerStore';
+import { useLayerStore } from '@common/layer-tree/stores/useLayerStore';
 import { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';

@@ -143,11 +143,11 @@
 
 <style scoped lang="scss">
 // 颜色定义
-$feng-shui-gold: #d4af37;
-$feng-shui-dark: #1a1a2e;
-$feng-shui-light: #f5f5dc;
-$feng-shui-red: #8b0000;
-$feng-shui-green: #2d5016;
+$feng-shui-gold: var(--compass-gold);
+$feng-shui-dark: var(--compass-dark);
+$feng-shui-light: var(--compass-light);
+$feng-shui-red: var(--compass-red);
+$feng-shui-green: var(--compass-green);
 
 // 过渡动画
 .panel-fade-enter-active,
@@ -240,7 +240,7 @@ $feng-shui-green: #2d5016;
 // 头部
 .panel-header {
     padding: 20px 20px 15px;
-    border-bottom: 1px solid rgba($feng-shui-gold, 0.3);
+    border-bottom: 1px solid rgba(var(--compass-gold-rgb), 0.3);
 
     .header-top {
         display: flex;
@@ -273,7 +273,7 @@ $feng-shui-green: #2d5016;
         &:hover {
             opacity: 1;
             transform: scale(1.2) rotate(90deg);
-            color: #ffd700;
+            color: var(--compass-gold-bright);
         }
     }
 
@@ -283,7 +283,7 @@ $feng-shui-green: #2d5016;
         font-size: 24px;
         font-weight: bold;
         color: $feng-shui-gold;
-        text-shadow: 0 0 10px rgba($feng-shui-gold, 0.5);
+        text-shadow: 0 0 10px rgba(var(--compass-gold-rgb), 0.5);
         font-family: 'SimSun', serif;
         letter-spacing: 2px;
     }
@@ -291,15 +291,15 @@ $feng-shui-green: #2d5016;
     .layer-badge {
         background: linear-gradient(
             135deg,
-            rgba($feng-shui-gold, 0.2) 0%,
-            rgba($feng-shui-gold, 0.1) 100%
+            rgba(var(--compass-gold-rgb), 0.2) 0%,
+            rgba(var(--compass-gold-rgb), 0.1) 100%
         );
         color: $feng-shui-gold;
         padding: 4px 10px;
         border-radius: 4px;
         font-size: 12px;
         font-weight: 600;
-        border: 1px solid rgba($feng-shui-gold, 0.4);
+        border: 1px solid rgba(var(--compass-gold-rgb), 0.4);
         margin-right: 40px; /* 👈 只加这一行！数值可以自己调（20/30/40px） */
     }
 
@@ -307,9 +307,9 @@ $feng-shui-green: #2d5016;
         height: 1px;
         background: linear-gradient(
             90deg,
-            rgba($feng-shui-gold, 0.3) 0%,
+            rgba(var(--compass-gold-rgb), 0.3) 0%,
             transparent 50%,
-            rgba($feng-shui-gold, 0.3) 100%
+            rgba(var(--compass-gold-rgb), 0.3) 100%
         );
     }
 }
@@ -326,7 +326,7 @@ $feng-shui-green: #2d5016;
     }
 
     &::-webkit-scrollbar-track {
-        background: rgba($feng-shui-gold, 0.1);
+        background: rgba(var(--compass-gold-rgb), 0.1);
         border-radius: 3px;
     }
 
@@ -335,7 +335,7 @@ $feng-shui-green: #2d5016;
         border-radius: 3px;
 
         &:hover {
-            background: #ffd700;
+            background: var(--compass-gold-bright);
         }
     }
 }
@@ -344,7 +344,7 @@ $feng-shui-green: #2d5016;
 .explanation-section {
     margin-bottom: 18px;
     padding: 14px;
-    background: rgba($feng-shui-gold, 0.05);
+    background: rgba(var(--compass-gold-rgb), 0.05);
     border-left: 3px solid $feng-shui-gold;
     border-radius: 6px;
     transition:
@@ -352,8 +352,8 @@ $feng-shui-green: #2d5016;
         box-shadow 0.3s ease;
 
     &:hover {
-        background: rgba($feng-shui-gold, 0.08);
-        box-shadow: inset 0 0 15px rgba($feng-shui-gold, 0.05);
+        background: rgba(var(--compass-gold-rgb), 0.08);
+        box-shadow: inset 0 0 15px rgba(var(--compass-gold-rgb), 0.05);
     }
 
     .section-header {
@@ -391,7 +391,7 @@ $feng-shui-green: #2d5016;
         .explanation-desc {
             margin: 0;
             font-size: 12px;
-            color: rgba($feng-shui-light, 0.75);
+            color: rgba(var(--compass-light-rgb), 0.75);
             line-height: 1.6;
             text-align: justify;
         }
@@ -401,16 +401,16 @@ $feng-shui-green: #2d5016;
 // 底部
 .panel-footer {
     padding: 15px 20px 18px;
-    border-top: 1px solid rgba($feng-shui-gold, 0.3);
-    background: rgba($feng-shui-gold, 0.03);
+    border-top: 1px solid rgba(var(--compass-gold-rgb), 0.3);
+    background: rgba(var(--compass-gold-rgb), 0.03);
 
     .footer-divider {
         height: 1px;
         background: linear-gradient(
             90deg,
-            rgba($feng-shui-gold, 0.3) 0%,
+            rgba(var(--compass-gold-rgb), 0.3) 0%,
             transparent 50%,
-            rgba($feng-shui-gold, 0.3) 100%
+            rgba(var(--compass-gold-rgb), 0.3) 100%
         );
         margin-bottom: 12px;
     }
@@ -431,10 +431,10 @@ $feng-shui-green: #2d5016;
         color: $feng-shui-gold;
         background: linear-gradient(
             135deg,
-            rgba($feng-shui-gold, 0.18) 0%,
-            rgba($feng-shui-gold, 0.06) 100%
+            rgba(var(--compass-gold-rgb), 0.18) 0%,
+            rgba(var(--compass-gold-rgb), 0.06) 100%
         );
-        border: 1px solid rgba($feng-shui-gold, 0.45);
+        border: 1px solid rgba(var(--compass-gold-rgb), 0.45);
         border-radius: 6px;
         cursor: pointer;
         transition:
@@ -447,14 +447,14 @@ $feng-shui-green: #2d5016;
         }
 
         &:hover {
-            color: #ffd700;
-            border-color: rgba($feng-shui-gold, 0.85);
+            color: var(--compass-gold-bright);
+            border-color: rgba(var(--compass-gold-rgb), 0.85);
             background: linear-gradient(
                 135deg,
-                rgba($feng-shui-gold, 0.28) 0%,
-                rgba($feng-shui-gold, 0.12) 100%
+                rgba(var(--compass-gold-rgb), 0.28) 0%,
+                rgba(var(--compass-gold-rgb), 0.12) 100%
             );
-            box-shadow: 0 0 16px rgba($feng-shui-gold, 0.25);
+            box-shadow: 0 0 16px rgba(var(--compass-gold-rgb), 0.25);
         }
 
         &:active {
@@ -467,7 +467,7 @@ $feng-shui-green: #2d5016;
         align-items: center;
         gap: 8px;
         font-size: 12px;
-        color: rgba($feng-shui-gold, 0.8);
+        color: rgba(var(--compass-gold-rgb), 0.8);
 
         .tip-icon {
             font-size: 14px;

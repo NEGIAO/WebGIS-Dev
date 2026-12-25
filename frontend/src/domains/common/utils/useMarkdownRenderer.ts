@@ -688,11 +688,14 @@ function hasThinkContent(rawContent: any) {
  * 通过容器 click 事件委托到 [data-copy-btn] 按钮，避免 onclick 属性 XSS
  */
 let copyFnInjected = false;
+let copyClickHandler: ((e: Event) => Promise<void>) | null = null;
+const copyResetTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
 function injectGlobalCopyFn() {
     if (copyFnInjected || typeof window === 'undefined') return;
     copyFnInjected = true;
 
-    document.addEventListener('click', async (e: Event) => {
+    copyClickHandler = async (e: Event) => {
         const target = e.target instanceof Element ? e.target : null;
         const btn = target?.closest('[data-copy-btn]') as HTMLElement | null;
         if (!btn) return;
@@ -704,14 +707,28 @@ function injectGlobalCopyFn() {
             await navigator.clipboard.writeText(text);
             btn.classList.add('copied');
             btn.textContent = 'Copied!';
-            setTimeout(() => {
+            const prevTimer = copyResetTimers.get(btn);
+            if (prevTimer !== undefined) clearTimeout(prevTimer);
+            const timer = setTimeout(() => {
+                copyResetTimers.delete(btn);
                 btn.classList.remove('copied');
                 btn.textContent = 'Copy';
             }, 1500);
+            copyResetTimers.set(btn, timer);
         } catch (_e) {
             // clipboard API 失败时静默忽略
         }
-    });
+    };
+    document.addEventListener('click', copyClickHandler);
+}
+
+/** 仅用于单测卸载全局复制按钮事件委托。 */
+export function resetGlobalCopyListenerForTest(): void {
+    if (copyClickHandler && typeof document !== 'undefined') {
+        document.removeEventListener('click', copyClickHandler);
+    }
+    copyClickHandler = null;
+    copyFnInjected = false;
 }
 
 /**

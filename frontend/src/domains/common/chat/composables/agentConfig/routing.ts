@@ -9,7 +9,7 @@ import {
     apiAgentGetChatConfig,
     apiAgentListModels,
     apiGetDefaultAIConfig,
-} from '@/api/backend';
+} from '@/api/backend/agent';
 import { readCachedPreferredAgentModel } from '@common/user/stores/useUserPreferencesStore';
 import { emptyDirectConfig, normalizeQuota, readSavedModel } from './configState';
 import { normalizeAdminStreamMode } from './streamPolicy';

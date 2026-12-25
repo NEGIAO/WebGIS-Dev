@@ -11,7 +11,7 @@ import {
     resolveWaybackTileUrl,
     type WaybackCatalogLayer,
     type WaybackCatalogResponse,
-} from '@/api/backend';
+} from '@/api/backend/historicalImagery';
 import type { BasemapCatalogEntry } from './catalog';
 
 export function useWaybackCatalog() {

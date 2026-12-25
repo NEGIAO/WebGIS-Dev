@@ -12,7 +12,7 @@ import {
     apiAdminGetApiQuota,
     apiAdminQuotaUsageByUser,
     apiAdminUpdateApiQuota,
-} from '@/api/backend';
+} from '@/api/backend/admin';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
 import { formatDateTime } from '@common/utils/datetime';

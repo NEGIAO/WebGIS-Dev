@@ -36,6 +36,8 @@ python Scripts/CheckDomainDeps.py frontend/src
 python Scripts/CheckVueParadigm.py frontend/src
 python Scripts/CheckUiConventions.py
 python Scripts/CheckVersionConsistency.py
+python Scripts/CheckArchGuardrails.py --quiet
+python Scripts/CheckBundleBudget.py   # run after frontend npm run build
 
 # Frontend & Backend checks
 cd frontend && npm run typecheck && npx eslint src --max-warnings=0 && npx vitest run

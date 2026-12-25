@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from api.auth import require_login
 from api.auth.constants import resolve_quota_subject
 from core.time_utils import BEIJING_TZ
-from ..download.download import _normalize_bbox, _validate_tile_template_async
+from ..download.download_helpers import _normalize_bbox, _validate_tile_template_async
 from .georef_engine import (
     DEFAULT_MAX_EDGE,
     export_png,

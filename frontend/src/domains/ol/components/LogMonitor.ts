@@ -4,13 +4,21 @@
  * 说    明：SSE 流式接收后端日志，rAF 批量冲刷 + 超限批量裁剪；
  *          断线 3s 自动重连（仅用户意图为「连接」时），支持按日志级别着色。
  */
-import { computed, defineComponent, markRaw, onUnmounted, ref, type ExtractPropTypes } from 'vue';
+import { computed, defineComponent, markRaw, onUnmounted, ref, shallowRef, type ExtractPropTypes } from 'vue';
 import { Check, CircleHelp, Copy, Play, Square, Terminal, Trash2 } from '@lucide/vue';
-import { BACKEND_BASE_URL } from '@/api/backend';
+import { BACKEND_BASE_URL } from '@/api/backend/client';
 import { useMessage } from '@common/shell/useMessage';
+import { useLocale } from '@common/app/useLocale';
 
 /** 断线自动重连延迟 */
 const RECONNECT_DELAY_MS = 3000;
+const SHANGHAI_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+	hour12: false,
+	timeZone: 'Asia/Shanghai',
+	hour: '2-digit',
+	minute: '2-digit',
+	second: '2-digit',
+});
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
@@ -43,11 +51,12 @@ export default defineComponent({
 // 四、组件实例
 export class Instance {
 	public Check = markRaw(Check);
+	public t = useLocale().t;
 	public Copy = markRaw(Copy);
 	public Square = markRaw(Square);
 	public Play = markRaw(Play);
 
-	public logEntries = ref<any[]>([]);
+	public logEntries = shallowRef<any[]>([]);
 	public isConnected = ref(false);
 	public streamDesired = ref(false);
 	/** 滚动锁定 */
@@ -154,17 +163,10 @@ export class Instance {
 
 	/** 缓冲一行日志，rAF 批量冲刷到响应式列表 */
 	private pushLine(rawMessage: any) {
-		const timeString = new Date().toLocaleTimeString('zh-CN', {
-			hour12: false,
-			timeZone: 'Asia/Shanghai',
-			hour: '2-digit',
-			minute: '2-digit',
-			second: '2-digit',
-		});
+		const timeString = SHANGHAI_TIME_FORMATTER.format(new Date());
 
 		const text = String(rawMessage ?? '');
-		// Object.freeze：Vue 对冻结对象跳过深响应式转换，2500 行日志渲染读取零 proxy 开销
-		// （数组 push 仍触发列表更新；日志条目本身不可变，冻结安全）
+		// Object.freeze + shallowRef：彻底跳过数组元素深层 Proxy 转换，2500 行冲刷零 trap 开销
 		this.logBuffer.push(
 			Object.freeze({ id: ++this.logSeq, message: text, time: timeString, className: this.getLogClass(text) })
 		);
@@ -173,12 +175,12 @@ export class Instance {
 		this.renderPending = true;
 		this.rafId = requestAnimationFrame(() => {
 			this.rafId = null;
-			this.logEntries.value.push(...this.logBuffer);
+			const merged = this.logEntries.value.concat(this.logBuffer);
 			this.logBuffer = [];
 
 			// 超限 10% 才批量裁剪：避免高频日志时每帧一次 O(n) 头部搬移
-			const overflow = this.logEntries.value.length - this.props.maxLines;
-			if (overflow > this.props.maxLines * 0.1) this.logEntries.value.splice(0, overflow);
+			const overflow = merged.length - this.props.maxLines;
+			this.logEntries.value = overflow > this.props.maxLines * 0.1 ? merged.slice(overflow) : merged;
 
 			// 仅在用户未锁定滚动时才强制滚动
 			if (!this.isLocked.value) this.scrollToBottom();

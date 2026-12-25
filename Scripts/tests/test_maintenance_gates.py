@@ -219,6 +219,125 @@ backend/
         self.assertIn("domains", gate.FIRST_PARTY)
         self.assertIn("domains", (gate.__doc__ or ""))
 
+    def test_bundle_budget_gate_ratchet_blocks_growth(self):
+        """包体积门禁：超出基线必须退出 1；--update 拒绝回退，下降后允许收紧。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "dist"
+            baseline = root / "baseline.json"
+            self.put(dist, "index.html", '<script type="module" src="./assets/index-aaa.js"></script>')
+            self.put(dist, "assets/index-aaa.js", 'import{a}from"./dep-bbb.js";console.log(a);')
+            self.put(dist, "assets/dep-bbb.js", "export const a=" + "1+" * 300 + "0;")
+
+            init_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update")
+            self.assertEqual(init_res.returncode, 0, init_res.stdout + init_res.stderr)
+
+            pass_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline))
+            self.assertEqual(pass_res.returncode, 0, pass_res.stdout + pass_res.stderr)
+
+            # 增大体积后必须失败，且 --update 默认拒绝抬高基线
+            self.put(dist, "assets/index-aaa.js", 'import{a}from"./dep-bbb.js";console.log(a,"' + "x" * 2000 + '");')
+            grow_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline))
+            self.assertEqual(grow_res.returncode, 1, grow_res.stdout + grow_res.stderr)
+            refuse_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update")
+            self.assertEqual(refuse_res.returncode, 1, refuse_res.stdout + refuse_res.stderr)
+
+    def test_arch_guardrails_blocks_cycles_shims_vue_and_oversized(self):
+        """架构防腐化门禁：阻断循环依赖、遗留桶回归、新增纯通配垫片、大内联 Vue 脚本与超长文件。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline = root / "arch-baseline.json"
+            self.put(root, "frontend/src/a.ts", "export const a = 1;\n")
+            self.put(root, "backend/pkg/__init__.py", "")
+            self.put(root, "backend/pkg/one.py", "X = 1\n")
+
+            init_res = self.run_gate("CheckArchGuardrails.py", "--root", str(root), "--baseline", str(baseline), "--update", "--allow-init")
+            self.assertEqual(init_res.returncode, 0, init_res.stdout + init_res.stderr)
+            self.assertEqual(self.run_gate("CheckArchGuardrails.py", "--root", str(root), "--baseline", str(baseline)).returncode, 0)
+
+            # 1) 循环依赖
+            self.put(root, "frontend/src/a.ts", "import { b } from './b';\nexport const a = b;\n")
+            self.put(root, "frontend/src/b.ts", "import { a } from './a';\nexport const b = a;\n")
+            res = self.run_gate("CheckArchGuardrails.py", "--root", str(root), "--baseline", str(baseline))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("前端循环依赖", res.stdout)
+            self.put(root, "frontend/src/a.ts", "export const a = 1;\n")
+            self.put(root, "frontend/src/b.ts", "export const b = 2;\n")
+
+            # 2) 遗留桶回归
+            self.put(root, "frontend/src/stores/index.ts", "export const x = 1;\n")
+            res = self.run_gate("CheckArchGuardrails.py", "--root", str(root), "--baseline", str(baseline))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("遗留聚合桶禁止回归", res.stdout)
+            (root / "frontend/src/stores/index.ts").unlink()
+
+            # 3) 新增纯通配垫片
+            self.put(root, "frontend/src/shim.ts", "export * from './a';\nexport * from './b';\nexport * from './c';\n")
+            res = self.run_gate("CheckArchGuardrails.py", "--root", str(root), "--baseline", str(baseline))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("新增纯通配重导出垫片", res.stdout)
+            (root / "frontend/src/shim.ts").unlink()
+
+            # 4) Vue 内联脚本超过 150 行
+            body = "\n".join(f"const v{i} = {i};" for i in range(155))
+            self.put(root, "frontend/src/Big.vue", f"<template><div/></template>\n<script setup lang=\"ts\">\n{body}\n</script>\n")
+            res = self.run_gate("CheckArchGuardrails.py", "--root", str(root), "--baseline", str(baseline))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("Vue 内联脚本超过 150 行", res.stdout)
+            (root / "frontend/src/Big.vue").unlink()
+
+            # 5) 新增超长 TS 文件
+            self.put(root, "frontend/src/huge.ts", "\n".join(f"export const x{i} = {i};" for i in range(705)))
+            res = self.run_gate("CheckArchGuardrails.py", "--root", str(root), "--baseline", str(baseline))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("新增超长 TS 文件", res.stdout)
+
+    def test_structure_tree_detects_duplicate_basename_drift(self):
+        """同名文件（如两个 index.ts）漏登记其中一个时必须报错。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.put(root, "frontend/src/a/index.ts", "")
+            self.put(root, "frontend/src/b/index.ts", "")
+            self.put(
+                root,
+                "Docs/Guide/frontend-structure.md",
+                "```text\nsrc/\n└── a/\n    └── index.ts\n```\n",
+            )
+            res = self.run_gate("CheckStructureTree.py", "--root", str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("同名计数漂移 1", res.stdout)
+
+    def test_config_registry_b2_effective_helpers_and_b5_default_drift(self):
+        """get_effective_int 未登记触发 B2；字面量默认值与 catalog 不一致触发 B5。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.put(
+                root,
+                "backend/config/catalog.py",
+                "CONFIG_CATALOG = {'SAMPLE_LIMIT': {'layer': 'L1', 'default': 10, 'secret': False, 'description': 'limit'}}\n",
+            )
+            self.put(root, "deploy/.env.example", "SAMPLE_LIMIT=10\n")
+            self.put(
+                root,
+                "backend/app_sample.py",
+                "from config import get_effective_int\n"
+                "A = get_effective_int('UNREG_EFF_KEY', 5)\n"
+                "B = get_effective_int('SAMPLE_LIMIT', 99)\n",
+            )
+            fail_res = self.run_gate("CheckConfigRegistry.py", "--root", str(root))
+            self.assertEqual(fail_res.returncode, 1, fail_res.stdout + fail_res.stderr)
+            self.assertIn("UNREG_EFF_KEY", fail_res.stdout)
+            self.assertIn("[B5]", fail_res.stdout)
+            self.assertIn("99 != catalog 10", fail_res.stdout)
+
+            self.put(
+                root,
+                "backend/app_sample.py",
+                "from config import get_effective_int\nB = get_effective_int('SAMPLE_LIMIT', 10)\n",
+            )
+            ok_res = self.run_gate("CheckConfigRegistry.py", "--root", str(root))
+            self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

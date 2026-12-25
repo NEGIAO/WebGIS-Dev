@@ -12,7 +12,7 @@ import {
 	type ExtractPropTypes,
 	type SetupContext,
 } from 'vue';
-import { apiDismissAnnouncement, apiGetCurrentAnnouncement } from '@/api/backend';
+import { apiDismissAnnouncement, apiGetCurrentAnnouncement } from '@/api/backend/statistics';
 import { useMessage } from '@common/shell/useMessage';
 import { formatDateTime } from '@common/utils/datetime';
 

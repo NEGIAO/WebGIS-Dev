@@ -302,6 +302,18 @@ async def lifespan(app: FastAPI):
         logger.warning("Turnstile 客户端关闭异常: %s", e)
 
     try:
+        from api.auth.oauth_providers import close_oauth_http_client
+        await close_oauth_http_client()
+    except Exception as e:
+        logger.warning("OAuth 客户端关闭异常: %s", e)
+
+    try:
+        from api.statistics.codec import close_supabase_client
+        await close_supabase_client()
+    except Exception as e:
+        logger.warning("Supabase 客户端关闭异常: %s", e)
+
+    try:
         client = getattr(app.state, "http_client", None)
         if client is not None:
             await client.aclose()

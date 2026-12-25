@@ -15,8 +15,8 @@ from .oauth import (
     enrich_oauth_profile_avatar_async,
     resolve_oauth_login_user_sync,
     unlink_oauth_account_sync,
-    verify_google_id_token,
 )
+from .oauth_providers import verify_google_id_token
 from .user import _get_user_by_id_sync
 
 

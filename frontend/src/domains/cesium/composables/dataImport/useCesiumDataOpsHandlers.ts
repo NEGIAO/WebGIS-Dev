@@ -126,8 +126,15 @@ export function createCesiumDataOpsHandlers({
         input.style.display = 'none';
         document.body.appendChild(input);
 
-        /** 清理 DOM 中的 input 元素 */
+        let focusTimer: ReturnType<typeof setTimeout> | null = null;
+
+        /** 清理 DOM 中的 input 元素、focus 监听与定时器 */
         function cleanup() {
+            window.removeEventListener('focus', onFocus);
+            if (focusTimer !== null) {
+                clearTimeout(focusTimer);
+                focusTimer = null;
+            }
             if (input.parentNode) {
                 document.body.removeChild(input);
             }
@@ -144,7 +151,8 @@ export function createCesiumDataOpsHandlers({
         // 用户取消选择：通过 window focus 事件检测
         const onFocus = () => {
             window.removeEventListener('focus', onFocus);
-            setTimeout(() => {
+            focusTimer = setTimeout(() => {
+                focusTimer = null;
                 if (!input.files || input.files.length === 0) {
                     cleanup();
                 }

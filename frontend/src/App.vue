@@ -47,8 +47,8 @@
 <template>
     <RouterView />
     <GlobalLoading />
-    <!-- 全局确认框宿主：confirm() 的 Promise 在这里落地，全站只挂一次 -->
-    <UiConfirmHost />
+    <!-- 全局确认框宿主：confirm() 首次触发时按需挂载，全站只挂一次 -->
+    <UiConfirmHost v-if="confirmHostMounted" />
 </template>
 
 <script lang="ts" src="./App.ts"></script>

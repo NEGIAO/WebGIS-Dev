@@ -1,3 +1,4 @@
+import { bindImportActivityPipeline } from '../importActivityBridge';
 import { ImportPipelineError, normalizeImportError, redactImportResource } from './errors';
 import { publishImportFeedback } from './feedback';
 import { ImportResourceScope } from './resourceScope';
@@ -441,3 +442,11 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
 
 /** Awaitable import entry point used by callers that do not require interactive continuation. */
 export function executeImport(request: ImportRequest, operation?: ImportOperation): Promise<ImportResult> { return startImport(request, operation).result; }
+
+// 将任务状态与控制句柄注入轻量桥接层，保持 GlobalLoading 首屏零静态依赖本模块。
+bindImportActivityPipeline({
+    listTaskSummaries: listImportTaskSummaries,
+    subscribeTasks: subscribeImportTasks,
+    cancelTask: cancelImportTask,
+    submitInput: submitImportInput,
+});

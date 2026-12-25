@@ -23,6 +23,7 @@ export function detectWmtsByUrl(urlObj: URL): boolean {
     const service = getSearchParamCaseInsensitive(urlObj, 'SERVICE').toUpperCase();
     const request = getSearchParamCaseInsensitive(urlObj, 'REQUEST').toUpperCase();
     if (service === 'WMTS') return true;
+    if (service && service !== 'WMTS') return false;
     if (request === 'GETTILE' || request === 'GETCAPABILITIES') return true;
     if (/wmts/i.test(urlObj.pathname)) return true;
     return false;

@@ -233,7 +233,9 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
      */
     function bindCameraViewSync({ initialSync = false, getActivePresetId }: { initialSync?: boolean; getActivePresetId?: () => any } = {}) {
         const camera = getCamera();
-        if (!camera?.moveEnd || removeMoveEndListener) return;
+        if (!camera?.moveEnd) return;
+        // 重绑/重试前先注销旧监听，防止 camera.changed / moveEnd 叠加泄漏
+        cleanupCameraViewSync();
 
         const handleCameraChange = () => {
             cameraUrlSyncScheduler.request({

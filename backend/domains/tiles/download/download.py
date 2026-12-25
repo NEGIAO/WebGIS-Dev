@@ -38,39 +38,33 @@ from .download_task import (
     update_task,
     update_task_if_active,
 )
+from .download_helpers import (
+    DEFAULT_TASK_TTL_MINUTES,
+    _DOWNLOAD_ALLOW_PRIVATE_HOSTS,
+    _build_readable_filename,
+    _estimate_duration,
+    _estimate_tile_count,
+    _extract_basemap_id,
+    _format_file_size,
+    _get_expiration,
+    _get_task_ttl_minutes,
+    _normalize_bbox,
+    _validate_tile_template_async,
+)
 from .tile_engine import (
-    MAX_CONCURRENCY,
-    MAX_LATITUDE,
     MAX_ZOOM,
     TileDownloadUpstreamError,
-    WEB_MERCATOR_EXTENT,
-    bbox4326_to_tile_range,
     build_geotiff_from_tiles,
-    clip_geotiff_to_bbox,
     describe_tile_fetch_error,
-    resolution_to_zoom,
 )
+from .tile_postprocess import clip_geotiff_to_bbox
 
 logger = logging.getLogger(__name__)
 
-# 下载器内网放行独立开关（V3.5.24）：与 /proxy 面的 PROXY_ALLOW_PRIVATE_HOSTS 解耦，
-# 避免共用配置互相影响（proxy 的白名单是收紧语义）。默认关闭=拒绝内网/本机目标。
-_DOWNLOAD_ALLOW_PRIVATE_HOSTS = get_bool("DOWNLOAD_ALLOW_PRIVATE_HOSTS", False)
-
-
-def _format_file_size(size_bytes: int) -> str:
-    """将字节数转换为可读的文件大小格式（B/KB/MB/GB/TB）。"""
-    size = float(size_bytes)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if size < 1024:
-            return f"{size:.2f} {unit}" if unit != "B" else f"{int(size)} {unit}"
-        size /= 1024
-    return f"{size:.2f} TB"
 
 router = APIRouter(prefix="/api/download", tags=["Download"])
 
 DEFAULT_OUTPUT_DIR = get_str("DOWNLOAD_OUTPUT_DIR")
-DEFAULT_TASK_TTL_MINUTES = get_int("DOWNLOAD_TASK_TTL_MINUTES", 30, minimum=1, maximum=24 * 60)
 
 # 下载任务取消标志缓存：{task_id: True}，用于 report_progress 快速检查，避免逐瓦片 DB 查询
 _cancelled_tasks: Dict[str, bool] = {}
@@ -187,7 +181,9 @@ async def create_download_task(
         # 下载配额校验：使用统一 API 配额池，下载消耗 = ceil(tile_count / tiles_per_unit)
         # 提交时预扣估算额度，任务完成后按实际瓦片数多退少补；失败/取消时退还
         download_cost = estimate_download_cost(tile_count)
-        quota_snapshot = get_user_quota_snapshot_sync(current_username, user_role, quota_subject)
+        quota_snapshot = await asyncio.to_thread(
+            get_user_quota_snapshot_sync, current_username, user_role, quota_subject
+        )
         if quota_snapshot["remaining"] is not None and quota_snapshot["remaining"] < download_cost:
             raise HTTPException(
                 status_code=429,
@@ -203,9 +199,13 @@ async def create_download_task(
 
         # 预扣估算额度（管理员不受配额限制，无需预扣）
         if quota_snapshot["remaining"] is not None:
-            consume_result = _consume_api_quota_sync(
-                current_username, user_role, quota_subject=quota_subject,
-                cost=download_cost, action="download",
+            consume_result = await asyncio.to_thread(
+                _consume_api_quota_sync,
+                current_username,
+                user_role,
+                quota_subject=quota_subject,
+                cost=download_cost,
+                action="download",
             )
             if not consume_result["allowed"]:
                 # 扣减失败（理论上不会发生，因为已校验），回退
@@ -225,7 +225,8 @@ async def create_download_task(
                 current_username, pre_deducted, task_id, consume_result["remaining"],
             )
 
-        task = create_task(
+        task = await asyncio.to_thread(
+            create_task,
             task_id,
             file_path=output_path,
             username=current_username,
@@ -479,14 +480,15 @@ async def _process_download_task(
             raise asyncio.CancelledError("任务已被用户取消")
         if total <= 0:
             return
-        # 时间节流：最多每 300ms 写一次 DB（远快于前端 1.5s 轮询，保证实时性）
+        # 终态/首次进度立即落库，其余按 300ms 节流并卸载至线程避免阻塞事件循环
         now = time.monotonic()
-        if now - _last_progress_write < 0.3:
+        if done < total and _last_progress_write > 0 and (now - _last_progress_write) < 0.3:
             return
         _last_progress_write = now
         ratio = done / total
         progress = min(95, max(5, int(ratio * 90) + 5))
-        update_task_if_active(
+        await asyncio.to_thread(
+            update_task_if_active,
             task_id,
             status="downloading",
             progress=progress,
@@ -788,268 +790,6 @@ def _get_active_tasks_by_user(username: str) -> List[DownloadTask]:
     cutoff = datetime.now(_BEIJING_TZ) - timedelta(minutes=ttl)
     return list_active_tasks_by_user(username, cutoff)
 
-
-async def _validate_tile_template_async(template: str) -> None:
-    """异步入口：DNS 复判 getaddrinfo 是阻塞调用（最长约 1s），放线程池避免卡事件循环。"""
-    return await asyncio.to_thread(_validate_tile_template, template)
-
-
-def _validate_tile_template(template: str) -> None:
-    """校验瓦片 URL 模板是否有效，且必须包含必要占位符。"""
-    if not template or not isinstance(template, str):
-        raise HTTPException(
-            status_code=400,
-            detail="tile_url_template must be a non-empty string",
-        )
-
-    required_tokens = ("{z}", "{x}", "{y}")
-    missing_tokens = [token for token in required_tokens if token not in template]
-
-    if missing_tokens:
-        raise HTTPException(
-            status_code=400,
-            detail=f"tile_url_template must include {', '.join(required_tokens)}, but missing: {', '.join(missing_tokens)}",
-        )
-
-    if "{-y}" in template:
-        logger.warning("模板使用了 {-y} 占位符，但当前版本不支持：%s", template[:50])
-        raise HTTPException(
-            status_code=400,
-            detail="The {-y} placeholder style is not supported. Use {y} instead.",
-        )
-
-    if "{s}" in template:
-        raise HTTPException(
-            status_code=400,
-            detail="The {s} placeholder is not supported. Provide a concrete subdomain.",
-        )
-
-    # P1-4 SSRF 加固：先在原始模板上归一协议并解析，严禁 scheme/netloc 含占位符，
-    # 防止 `http://1{x}7.0.0.1/{z}/{y}` 在替换 "0" 后绕过内网/DNS 校验。
-    raw_normalized = template.strip()
-    if "//" not in raw_normalized.split("?", 1)[0]:
-        raw_normalized = f"https://{raw_normalized.lstrip('/')}"
-    elif raw_normalized.startswith("//"):
-        raw_normalized = f"https:{raw_normalized}"
-    parsed_template = urlparse(raw_normalized)
-    if (parsed_template.scheme or "").lower() not in {"http", "https"}:
-        raise HTTPException(
-            status_code=400,
-            detail="tile_url_template must use http:// or https:// (other schemes are not allowed)",
-        )
-    if "{" in (parsed_template.scheme or "") or "}" in (parsed_template.scheme or ""):
-        raise HTTPException(
-            status_code=400,
-            detail="tile_url_template scheme must not contain placeholders",
-        )
-    if "{" in (parsed_template.netloc or "") or "}" in (parsed_template.netloc or ""):
-        raise HTTPException(
-            status_code=400,
-            detail="tile_url_template host/port must not contain placeholders",
-        )
-    if not _DOWNLOAD_ALLOW_PRIVATE_HOSTS and is_disallowed_host(parsed_template.hostname or ""):
-        logger.warning("底图下载模板指向内网/本机（未开启 DOWNLOAD_ALLOW_PRIVATE_HOSTS），已拒绝：%s", template[:80])
-        raise HTTPException(
-            status_code=400,
-            detail="tile_url_template 指向内网或本机地址，已拒绝。",
-        )
-    # 域名 DNS 解析复判（fail-closed）：堵「普通域名解析到内网 IP」的 SSRF 绕过。
-    if not _DOWNLOAD_ALLOW_PRIVATE_HOSTS:
-        unsafe_dns, _dns_reason = resolve_host_has_private_ip(parsed_template.hostname or "")
-        if unsafe_dns:
-            logger.warning("底图下载模板域名解析到内网/失败（未开启 DOWNLOAD_ALLOW_PRIVATE_HOSTS），已拒绝：%s", template[:80])
-            raise HTTPException(
-                status_code=400,
-                detail="tile_url_template 指向内网或本机地址，已拒绝。",
-            )
-
-
-def _normalize_bbox(bbox: List[float], bbox_crs: str) -> tuple[float, float, float, float]:
-    """将边界框标准化，并在必要时转换为 EPSG:4326。"""
-    if len(bbox) != 4:
-        raise HTTPException(status_code=400, detail="bbox must have 4 numbers")
-
-    min_x, min_y, max_x, max_y = bbox
-
-    # 先保证最小值在前，避免用户传入反向范围
-    if min_x > max_x:
-        min_x, max_x = max_x, min_x
-    if min_y > max_y:
-        min_y, max_y = max_y, min_y
-
-    crs = str(bbox_crs or "").strip().upper()
-    if crs in {"EPSG:3857", "EPSG3857", "3857"}:
-        return _bbox_3857_to_4326(min_x, min_y, max_x, max_y)
-
-    # 默认按 WGS84 处理，并做范围裁剪
-    min_x = _clamp(min_x, -180.0, 180.0)
-    max_x = _clamp(max_x, -180.0, 180.0)
-    min_y = _clamp(min_y, -MAX_LATITUDE, MAX_LATITUDE)
-    max_y = _clamp(max_y, -MAX_LATITUDE, MAX_LATITUDE)
-    return min_x, min_y, max_x, max_y
-
-
-def _bbox_3857_to_4326(
-    min_x: float,
-    min_y: float,
-    max_x: float,
-    max_y: float,
-) -> tuple[float, float, float, float]:
-    """将 EPSG:3857(Web Mercator) 边界框转换为 EPSG:4326。"""
-    def to_lonlat(x: float, y: float) -> tuple[float, float]:
-        """将单个点从 EPSG:3857 转换为 EPSG:4326。"""
-        clamped_x = _clamp(x, -WEB_MERCATOR_EXTENT, WEB_MERCATOR_EXTENT)
-        clamped_y = _clamp(y, -WEB_MERCATOR_EXTENT, WEB_MERCATOR_EXTENT)
-        lon = (clamped_x / WEB_MERCATOR_EXTENT) * 180.0
-        lat = (180.0 / math.pi) * (
-            2 * math.atan(math.exp(clamped_y / WEB_MERCATOR_EXTENT * math.pi)) - math.pi / 2
-        )
-        lat = _clamp(lat, -MAX_LATITUDE, MAX_LATITUDE)
-        return lon, lat
-
-    lon1, lat1 = to_lonlat(min_x, min_y)
-    lon2, lat2 = to_lonlat(max_x, max_y)
-    min_lon, max_lon = (lon1, lon2) if lon1 <= lon2 else (lon2, lon1)
-    min_lat, max_lat = (lat1, lat2) if lat1 <= lat2 else (lat2, lat1)
-    return min_lon, min_lat, max_lon, max_lat
-
-
-def _estimate_tile_count(
-    bbox: List[float],
-    resolution_m: Optional[float],
-    zoom: Optional[int] = None,
-) -> int:
-    """根据 bbox 估算瓦片总数。层级模式用 zoom，分辨率模式用 resolution_m 推导层级。
-
-    Args:
-        bbox: [min_lon, min_lat, max_lon, max_lat]。
-        resolution_m: 期望地面分辨率（分辨率模式）。
-        zoom: 指定瓦片层级（层级模式），提供时优先使用。
-    """
-    # 防御：本函数只接受 EPSG:4326。米制（3857）经度会被 bbox4326_to_tile_range 的
-    # _clamp 截到 ±180，四个角塌缩到同一瓦片 → 瓦片数恒为 1。V3.7.28 Code Review 实测
-    # 同一 3km×2km 范围误算 1 片（正确 70 片），导致预扣额度只有实际的 1/70。
-    if any(abs(float(value)) > 180.0 for value in (bbox[0], bbox[2])):
-        raise ValueError("_estimate_tile_count 只接受 EPSG:4326 经纬度，请先调用 _normalize_bbox 转换坐标系")
-
-    if zoom is not None:
-        effective_zoom = max(0, min(MAX_ZOOM, int(zoom)))
-    elif resolution_m and resolution_m > 0:
-        effective_zoom = resolution_to_zoom(resolution_m, lat_deg=(bbox[1] + bbox[3]) / 2)
-    else:
-        return 0
-    min_x, max_x, min_y, max_y = bbox4326_to_tile_range(tuple(bbox), effective_zoom)
-    return (max_x - min_x + 1) * (max_y - min_y + 1)
-
-
-def _estimate_duration(tile_count: int) -> int:
-    """估算下载总耗时（秒）
-
-    模型：
-      - 单瓦片下载耗时 ≈ 0.1s（含网络延迟 + 解码）
-      - 并发数 = 10（MAX_CONCURRENCY）
-      - 安全系数 = 1.5（应对网络波动）
-      - 拼接固定开销 = 30s
-    """
-    download_time = (tile_count / MAX_CONCURRENCY) * 0.1 * 1.5
-    return int(download_time + 30)
-
-
-def _get_task_ttl_minutes() -> int:
-    """从 L2 system_config 读取 TTL，fallback 到 L1 env，最终默认 30 分钟"""
-    raw = _get_system_config_value_sync("download_task_ttl_minutes", "")
-    if raw:
-        try:
-            return max(1, min(1440, int(raw)))
-        except (ValueError, TypeError):
-            pass
-    return DEFAULT_TASK_TTL_MINUTES  # L1 env fallback
-
-
-def _get_expiration(task: DownloadTask) -> tuple[datetime, int, bool]:
-    """计算任务的过期时间、剩余秒数与是否过期。
-
-    使用 updated_at（最后进度回写时间）而非 created_at 作为基准，
-    保证下载中的任务每次回写进度都会续命，只有真正卡死/被遗忘的任务才会过期。
-    TTL 从 L2 system_config 动态读取，管理员面板修改后立即生效。
-    """
-    last_active = task.updated_at if task.updated_at else task.created_at
-    ttl_minutes = _get_task_ttl_minutes()
-    expires_at = last_active + timedelta(minutes=ttl_minutes)
-    now = datetime.now(_BEIJING_TZ)
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=_BEIJING_TZ)
-    expires_in = max(0, int((expires_at - now).total_seconds()))
-    return expires_at, expires_in, now >= expires_at
-
-
-def _clamp(value: float, min_value: float, max_value: float) -> float:
-    """将数值限制在指定区间内。"""
-    return max(min_value, min(value, max_value))
-
-
-def _extract_basemap_id(tile_url_template: str) -> str:
-    """从瓦片请求模板中提取底图标识，优先使用请求域名。"""
-    raw = str(tile_url_template or "").strip()
-    if not raw:
-        return "basemap"
-
-    parsed = urlparse(raw)
-    host = (parsed.hostname or parsed.netloc or "").strip()
-
-    # 如果模板缺少协议，urlparse 可能无法正确识别域名，这里做一次补救
-    if not host and raw.startswith("//"):
-        parsed = urlparse(f"https:{raw}")
-        host = (parsed.hostname or parsed.netloc or "").strip()
-
-    if not host:
-        # 再兜底一次：从 URL 前缀里粗略提取主机段
-        match = re.match(r"^(?:https?://)?([^/?:]+)", raw, flags=re.IGNORECASE)
-        if match:
-            host = match.group(1).strip()
-
-    host = host.lower()
-    host = re.sub(r"[^a-z0-9.\-]+", "_", host)
-    host = host.strip("._-")
-    return host or "basemap"
-
-
-def _format_quality_for_filename(
-    resolution_m: Optional[float],
-    zoom: Optional[int] = None,
-) -> str:
-    """格式化质量标识：层级模式用 z{N}，分辨率模式用 {N}m。"""
-    if zoom is not None:
-        return f"z{zoom}"
-    if resolution_m is not None:
-        return f"{resolution_m:g}m".replace(" ", "")
-    return "basemap"
-
-
-def _build_readable_filename(
-    basemap_id: str,
-    created_at: datetime,
-    resolution_m: Optional[float] = None,
-    zoom: Optional[int] = None,
-    basemap_name: Optional[str] = None,
-) -> str:
-    """生成可读的导出文件名。优先使用前端传入的显示名称。"""
-    timestamp = created_at.strftime("%m_%d_%H")
-    if basemap_name:
-        safe_basemap = _sanitize_filename_component(basemap_name)
-    else:
-        safe_basemap = _sanitize_filename_component(basemap_id)
-    safe_quality = _sanitize_filename_component(_format_quality_for_filename(resolution_m, zoom))
-    return f"{safe_basemap}_{safe_quality}_{timestamp}.tif"
-
-
-def _sanitize_filename_component(value: str) -> str:
-    """清理文件名片段中的非法或不友好字符。"""
-    text = str(value or "").strip()
-    text = re.sub(r"[\\/:*?\"<>|]+", "_", text)
-    text = re.sub(r"\s+", "_", text)
-    text = re.sub(r"_+", "_", text)
-    return text.strip("._-") or "basemap"
 
 
 def _build_download_filename(task_id: str) -> str:

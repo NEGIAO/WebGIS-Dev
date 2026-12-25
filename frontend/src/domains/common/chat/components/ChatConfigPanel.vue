@@ -39,6 +39,7 @@
                             autocomplete="new-password"
                         />
                         <button
+                            type="button"
                             class="cfg-input-btn"
                             :title="showKey ? t('chat.hide') : t('chat.show')"
                             @click="showKey = !showKey"
@@ -88,6 +89,7 @@
                 />
                 <span class="cfg-card-title">{{ t('chat.model') }}</span>
                 <button
+                    type="button"
                     class="cfg-head-btn"
                     :disabled="config.isLoadingModels"
                     :title="t('chat.refreshModels')"
@@ -121,6 +123,7 @@
                         @input="onModelQueryInput"
                     />
                     <button
+                        type="button"
                         class="cfg-input-btn"
                         :title="t('chat.expandModels')"
                         @click.stop="toggleModelDropdown"
@@ -205,7 +208,8 @@
                 <div class="cfg-field">
                     <div class="cfg-label-row">
                         <span class="cfg-label">Temperature</span>
-                        <span class="cfg-value-chip">{{ Number(config.userConfigDraft.temperature ?? 1).toFixed(1) }}</span>
+                        <span class="cfg-value-chip">{{ Number(config.userConfigDraft.temperature ?? 1).toFixed(1)
+                            }}</span>
                     </div>
                     <input
                         v-model.number="config.userConfigDraft.temperature"
@@ -250,19 +254,20 @@
                      统计「原生 <select>」为只降不增的棘轮指标，本批新增会直接导致门禁失败，
                      且原生下拉在触屏档无法保证 ≥40px 触达区。 -->
                 <label class="cfg-field">
-                    <span class="cfg-label">流式模式</span>
+                    <span class="cfg-label">{{ t('panelUx.streamMode') }}</span>
                     <ThemedSelect
                         :model-value="config.streamMode"
                         :options="streamModeOptions"
-                        aria-label="流式模式"
+                        :aria-label="t('panelUx.streamMode')"
                         @change="onStreamModeChange"
                     />
-                    <span class="cfg-hint">{{ config.adminStreamMode === 'off' ? '管理员默认：关闭流式' : '跟随管理员时继承后台设置；选自动时上游不支持 SSE 会无缝降级' }}</span>
+                    <span class="cfg-hint">{{ config.adminStreamMode === 'off' ? t('panelUx.streamModeAdminOff') :
+                        t('panelUx.streamModeHint') }}</span>
                 </label>
 
                 <!-- V3.7.8：Extra Body（高级）——自备端点的思考开关等上游特定参数注入通道 -->
                 <label class="cfg-field">
-                    <span class="cfg-label">Extra Body（高级，JSON）</span>
+                    <span class="cfg-label">{{ t('panelUx.extraBodyAdvanced') }}</span>
                     <textarea
                         class="cfg-input cfg-extra-body"
                         rows="3"
@@ -309,6 +314,7 @@
         <!-- ── 操作区 ── -->
         <div class="cfg-actions">
             <button
+                type="button"
                 class="cfg-primary-btn"
                 :disabled="config.userConfigSaving"
                 @click="config.saveUserConfig()"
@@ -317,6 +323,7 @@
                 {{ config.userConfigSaving ? t('chat.saving') : t('chat.saveConfig') }}
             </button>
             <button
+                type="button"
                 class="cfg-text-btn"
                 :disabled="config.userConfigSaving"
                 :title="t('chat.clearKeyTitle')"
@@ -326,6 +333,7 @@
                 {{ t('chat.clearKey') }}
             </button>
             <button
+                type="button"
                 class="cfg-text-btn"
                 :disabled="config.userConfigSaving"
                 :title="t('chat.resetDefaultTitle')"
@@ -436,7 +444,9 @@
 }
 
 @keyframes cfgSpin {
-    to { transform: rotate(360deg); }
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 /* ========== 字段 ========== */
@@ -743,5 +753,16 @@
 .cfg-text-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+}
+
+@media (pointer: coarse) {
+
+    .cfg-head-btn,
+    .cfg-input-btn,
+    .cfg-primary-btn,
+    .cfg-text-btn {
+        min-height: 40px;
+        min-width: 40px;
+    }
 }
 </style>

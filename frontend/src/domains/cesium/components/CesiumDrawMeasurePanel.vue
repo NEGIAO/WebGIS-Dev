@@ -2,7 +2,13 @@
     <div class="cesium-dm-panel">
         <div class="panel-header">
             <span class="panel-title">{{ title }}</span>
-            <button class="close-btn" :title="t('common.close')" @click="$emit('close')">
+            <button
+                type="button"
+                class="close-btn"
+                :title="t('common.close')"
+                :aria-label="t('common.close')"
+                @click="$emit('close')"
+            >
                 <X :size="14" />
             </button>
         </div>
@@ -15,12 +21,16 @@
                     <button
                         v-for="tool in tools"
                         :key="tool.type"
+                        type="button"
                         class="tool-btn"
                         :class="{ active: activeType === tool.type }"
                         :title="t(`cesium.drawMeasure.hints.${tool.type}`)"
                         @click="selectTool(tool.type)"
                     >
-                        <component :is="tool.icon" :size="16" />
+                        <component
+                            :is="tool.icon"
+                            :size="16"
+                        />
                         <span class="tool-label">{{ t(`cesium.drawMeasure.tools.${tool.type}`) }}</span>
                     </button>
                 </div>
@@ -37,7 +47,10 @@
                     />
                     <span>{{ t('cesium.drawMeasure.options.measure') }}</span>
                 </label>
-                <label class="check-row" :class="{ disabled: subOptionsDisabled }">
+                <label
+                    class="check-row"
+                    :class="{ disabled: subOptionsDisabled }"
+                >
                     <input
                         type="checkbox"
                         :disabled="subOptionsDisabled"
@@ -46,7 +59,10 @@
                     />
                     <span>{{ t('cesium.drawMeasure.options.area') }}</span>
                 </label>
-                <label class="check-row" :class="{ disabled: subOptionsDisabled }">
+                <label
+                    class="check-row"
+                    :class="{ disabled: subOptionsDisabled }"
+                >
                     <input
                         type="checkbox"
                         :disabled="subOptionsDisabled"
@@ -58,24 +74,45 @@
             </section>
 
             <!-- 结果读数 -->
-            <section v-if="lastResult" class="result-section">
+            <section
+                v-if="lastResult"
+                class="result-section"
+            >
                 <div class="section-title">
                     {{ t('cesium.drawMeasure.result.title') }}
                     <span class="type-chip">{{ t(`cesium.drawMeasure.tools.${lastResult.type}`) }}</span>
                 </div>
-                <div v-if="!rows.length" class="empty-tip">
+                <div
+                    v-if="!rows.length"
+                    class="empty-tip"
+                >
                     {{ t('cesium.drawMeasure.result.drawOnly') }}
                 </div>
-                <div v-for="row in rows" :key="row.label" class="result-row">
+                <div
+                    v-for="row in rows"
+                    :key="row.label"
+                    class="result-row"
+                >
                     <span class="result-label">{{ row.label }}</span>
-                    <span class="result-value" :class="{ accent: row.accent }">{{ row.value }}</span>
+                    <span
+                        class="result-value"
+                        :class="{ accent: row.accent }"
+                    >{{ row.value }}</span>
                 </div>
                 <div class="result-actions">
-                    <button class="mini-btn" @click="copyCoords">
+                    <button
+                        type="button"
+                        class="mini-btn"
+                        @click="copyCoords"
+                    >
                         <Copy :size="12" />
                         <span>{{ t('cesium.drawMeasure.actions.copy') }}</span>
                     </button>
-                    <button class="mini-btn" @click="exportGeoJson">
+                    <button
+                        type="button"
+                        class="mini-btn"
+                        @click="exportGeoJson"
+                    >
                         <Download :size="12" />
                         <span>{{ t('cesium.drawMeasure.actions.export') }}</span>
                     </button>
@@ -83,20 +120,34 @@
             </section>
 
             <!-- 测量记录 -->
-            <section v-if="records.length" class="record-section">
+            <section
+                v-if="records.length"
+                class="record-section"
+            >
                 <div class="section-title">
                     {{ t('cesium.drawMeasure.records.title') }}（{{ records.length }}）
                 </div>
-                <div v-for="record in records" :key="record.id" class="record-item">
+                <div
+                    v-for="record in records"
+                    :key="record.id"
+                    class="record-item"
+                >
                     <b>{{ record.name }}</b> — {{ record.summary }}
                 </div>
-                <button class="link-btn" @click="clearRecords">
+                <button
+                    type="button"
+                    class="link-btn"
+                    @click="clearRecords"
+                >
                     {{ t('cesium.drawMeasure.records.clear') }}
                 </button>
             </section>
 
             <!-- 样式（仅绘制面板） -->
-            <section v-if="variant === 'draw'" class="style-section">
+            <section
+                v-if="variant === 'draw'"
+                class="style-section"
+            >
                 <div class="section-title">{{ t('cesium.drawMeasure.style.title') }}</div>
 
                 <div class="style-row">
@@ -151,7 +202,10 @@
                     />
                     <span>{{ t('cesium.drawMeasure.style.showVertices') }}</span>
                 </label>
-                <div v-if="style.showVertices" class="style-row">
+                <div
+                    v-if="style.showVertices"
+                    class="style-row"
+                >
                     <label>{{ t('cesium.drawMeasure.style.vertexSize') }}</label>
                     <input
                         type="range"
@@ -169,24 +223,44 @@
             <!-- 动作 -->
             <div class="panel-actions">
                 <template v-if="drawing">
-                    <button class="action-btn" @click="$emit('action', 'finish')">
+                    <button
+                        type="button"
+                        class="action-btn"
+                        @click="$emit('action', 'finish')"
+                    >
                         <Play :size="13" />
                         <span>{{ t('cesium.drawMeasure.actions.finish') }}</span>
                     </button>
-                    <button class="action-btn" @click="$emit('action', 'cancel')">
+                    <button
+                        type="button"
+                        class="action-btn"
+                        @click="$emit('action', 'cancel')"
+                    >
                         <Ban :size="13" />
                         <span>{{ t('cesium.drawMeasure.actions.cancel') }}</span>
                     </button>
                 </template>
-                <button class="action-btn" @click="$emit('action', 'undo')">
+                <button
+                    type="button"
+                    class="action-btn"
+                    @click="$emit('action', 'undo')"
+                >
                     <Undo2 :size="13" />
                     <span>{{ t('cesium.drawMeasure.actions.undo') }}</span>
                 </button>
-                <button class="action-btn" @click="$emit('action', 'flyTo')">
+                <button
+                    type="button"
+                    class="action-btn"
+                    @click="$emit('action', 'flyTo')"
+                >
                     <Maximize :size="13" />
                     <span>{{ t('cesium.drawMeasure.actions.flyTo') }}</span>
                 </button>
-                <button class="action-btn clear-btn" @click="$emit('action', 'clear')">
+                <button
+                    type="button"
+                    class="action-btn clear-btn"
+                    @click="$emit('action', 'clear')"
+                >
                     <Eraser :size="13" />
                     <span>{{ t('cesium.drawMeasure.actions.clear') }}</span>
                 </button>
@@ -223,6 +297,7 @@
         opacity: 0;
         transform: translateX(-8px);
     }
+
     to {
         opacity: 1;
         transform: translateX(0);

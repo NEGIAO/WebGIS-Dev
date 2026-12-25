@@ -15,9 +15,10 @@ import {
 	type SetupContext,
 } from 'vue';
 import { FolderTree, Search, SearchX, Inbox, X } from '@lucide/vue';
-import { useLayerStore } from '@/stores';
+import { useLayerStore } from '@common/layer-tree/stores/useLayerStore';
 import TOCTreeItem from '@common/layer-tree/components/TOCTreeItem.vue';
 import { RSVC_NODE_PREFIX, RSVC_GROUP_NODE_ID } from '@common/basemap/remoteServices';
+import { useLocale } from '@common/app/useLocale';
 
 type EmitsType = 'action'[];
 
@@ -39,6 +40,7 @@ export default defineComponent({
 
 export class Instance {
 	public emit!: SetupContext<EmitsType>['emit'];
+	public t = useLocale().t;
 	public SearchX = SearchX;
 	public Inbox = Inbox;
 	private layerStore = useLayerStore();

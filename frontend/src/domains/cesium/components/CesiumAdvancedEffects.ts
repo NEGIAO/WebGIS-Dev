@@ -5,6 +5,7 @@
  *          渲染异常自动降级、ECharts 实时采样曲线。
  */
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import {
 	captureRealisticAtmosphereState,
@@ -123,6 +124,7 @@ export default defineComponent({
 // 四、组件实例
 export class Instance {
 	public chartRef;
+	public t: (key: string, params?: Record<string, any>) => string;
 
 	public fogEnabled = ref(false);
 	public hbaoEnabled = ref(false);
@@ -164,6 +166,7 @@ export class Instance {
 		_ctx: SetupContext<EmitsType>
 	) {
 		this.message = useMessage();
+		this.t = useLocale().t;
 		const effectsChart = useCesiumEffectsChart({
 			getViewer: () => this.props.getViewer?.(),
 			getCesium: () => this.props.getCesium?.(),

@@ -62,7 +62,7 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
     {
         id: 'imagery_tianditu_omap_contour_preset',
         label: '奥维等高线',
-        stack: ['imagery_tianditu', 'terrain_omap_contour', 'label_tianditu'],
+        stack: ['imagery_tianditu', 'terrain_omap_contour', 'Omap_label'],
     },
     {
         id: 'google_Backend_Proxy_preset',
@@ -113,7 +113,7 @@ export const BASEMAP_PRESETS: BasemapPresetDefinition[] = [
     {
         id: 'custom_China_Blender_preset_2',
         label: 'China Blender2',
-        stack: ['custom_China_Blender', 'Omap_label'],
+        stack: ['custom_China_Blender', 'label_tianditu'],
     },
     { id: 'vector_carton_light_preset', label: '浅色', stack: ['vector_carton_light'] },
     { id: 'vector_carton_dark_preset', label: '深色', stack: ['vector_carton_dark'] },

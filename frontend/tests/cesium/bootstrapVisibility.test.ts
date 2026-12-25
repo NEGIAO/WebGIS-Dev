@@ -7,7 +7,7 @@ vi.mock('vue', async (original) => ({
     onMounted: vi.fn(),
     onUnmounted: vi.fn(),
 }));
-vi.mock('@/api/backend', () => ({ apiGetRuntimeDefaults: vi.fn() }));
+vi.mock('@/api/backend/runtime', () => ({ apiGetRuntimeDefaults: vi.fn() }));
 vi.mock('@common/basemap/basemapOptions', () => ({ URL_LAYER_OPTIONS: [] }));
 vi.mock('@common/basemap/catalogProjection', () => ({ resolvePresetLayerIds: vi.fn(), resolveRuntimeTokenPoolKey: vi.fn() }));
 vi.mock('@common/app/useLocale', () => ({ translate: (key: string) => key }));

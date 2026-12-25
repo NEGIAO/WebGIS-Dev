@@ -4,10 +4,11 @@
 
 检查项（任一违规 exit 1，供 CR / 本地自检 / CI 使用）：
   [B1] 后端业务代码禁止裸读 os.getenv / os.environ（仅 backend/config 包内允许）
-  [B2] 后端经 config helper（get_str/get_int/get_float/get_bool）读取的字面量 key
+  [B2] 后端经 config helper（get_str/get_int/get_float/get_bool/get_effective_*）读取的字面量 key
        必须已登记 backend/config/catalog.py（平台注入变量白名单除外）
   [B3] catalog 全部 key 必须出现在deploy/.env.example（登记门禁：先登记再写代码）
   [B4] deploy/.env.example 的非 VITE_/L2_ key 必须存在于 catalog（防清单孤儿）
+  [B5] 后端 config helper 传入的字面量默认值必须与 catalog.default 一致（防止隐性口径漂移）
   [F1] 前端业务代码禁止散落 import.meta.env.VITE_*（仅 src/config/publicRuntime.ts 允许）
   [F2] 前端使用到的 VITE_* key 必须登记在deploy/.env.example
   [F3] 前端 src 禁止硬编码原作者后端域名
@@ -46,7 +47,16 @@ FRONTEND_ENV_ALLOWLIST = {"config/publicRuntime.ts"}
 # 前端禁止出现的硬编码部署域名
 FORBIDDEN_FRONTEND_DOMAIN = re.compile(r"negiao-webgis\.hf\.space")
 
-CONFIG_HELPERS = {"get_str", "get_int", "get_float", "get_bool", "get_effective_str"}
+CONFIG_HELPERS = {
+    "get_str",
+    "get_int",
+    "get_float",
+    "get_bool",
+    "get_effective_str",
+    "get_effective_int",
+    "get_effective_float",
+    "get_effective_bool",
+}
 
 # 后端扫描排除目录：config 包（helper 定义处）、缓存/虚拟环境，以及 tests（单元测试为验证 env 加载
 # 需直接操作 os.environ，属测试写法而非业务代码裸读；B1 规则按「业务代码」意图对齐）
@@ -64,17 +74,25 @@ def _iter_backend_py(backend_dir: Path):
         yield path, rel
 
 
-def _load_catalog_keys(backend_dir: Path) -> set[str]:
-    """导入 backend/config/catalog.py（纯标准库）获取登记 key 集合。"""
+def _load_catalog(backend_dir: Path) -> dict[str, dict]:
+    """导入 backend/config/catalog.py（纯标准库）获取完整登记表。"""
     catalog_file = backend_dir / "config" / "catalog.py"
     if not catalog_file.exists():
-        return set()
+        return {}
     sys.path.insert(0, str(backend_dir))
+    saved = sys.modules.pop("config.catalog", None)
+    saved_pkg = sys.modules.pop("config", None)
     try:
         from config.catalog import CONFIG_CATALOG  # type: ignore
+        return dict(CONFIG_CATALOG)
     finally:
         sys.path.pop(0)
-    return set(CONFIG_CATALOG.keys())
+        sys.modules.pop("config.catalog", None)
+        sys.modules.pop("config", None)
+        if saved_pkg is not None:
+            sys.modules["config"] = saved_pkg
+        if saved is not None:
+            sys.modules["config.catalog"] = saved
 
 
 def _is_os_environ_node(node: ast.AST) -> bool:
@@ -85,10 +103,23 @@ def _is_os_environ_node(node: ast.AST) -> bool:
     return False
 
 
-def scan_backend(catalog_keys: set[str], backend_dir: Path = BACKEND):
-    """扫描后端：裸 os 读取（B1）与未登记 helper key（B2）。"""
+def _defaults_match(code_val, cat_val) -> bool:
+    if str(code_val).lower() == str(cat_val).lower():
+        return True
+    if isinstance(code_val, (int, float)) and not isinstance(code_val, bool):
+        try:
+            return float(code_val) == float(cat_val)
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def scan_backend(catalog: dict[str, dict], backend_dir: Path = BACKEND):
+    """扫描后端：裸 os 读取（B1）、未登记 helper key（B2）与字面量默认值漂移（B5）。"""
+    catalog_keys = set(catalog.keys())
     bare_env: list[str] = []
     unregistered: list[str] = []
+    default_drifts: list[str] = []
     for path, rel in _iter_backend_py(backend_dir):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -114,7 +145,27 @@ def scan_backend(catalog_keys: set[str], backend_dir: Path = BACKEND):
                             unregistered.append(
                                 f"backend/{rel}:{node.lineno}: {name}(\"{key}\") 未登记 catalog"
                             )
-    return bare_env, unregistered
+                        spec = catalog.get(key)
+                        if spec and "default" in spec:
+                            default_arg = node.args[1] if len(node.args) >= 2 else None
+                            if default_arg is None:
+                                for kw in node.keywords:
+                                    if kw.arg == "default":
+                                        default_arg = kw.value
+                                        break
+                            if default_arg is not None:
+                                try:
+                                    code_val = ast.literal_eval(default_arg)
+                                except Exception:
+                                    code_val = None
+                                    has_literal = False
+                                else:
+                                    has_literal = True
+                                if has_literal and not _defaults_match(code_val, spec["default"]):
+                                    default_drifts.append(
+                                        f"backend/{rel}:{node.lineno}: {name}(\"{key}\") 默认值 {code_val!r} != catalog {spec['default']!r}"
+                                    )
+    return bare_env, unregistered, default_drifts
 
 
 def scan_frontend(frontend_src: Path = FRONTEND_SRC, root_dir: Path = ROOT):
@@ -202,8 +253,9 @@ def main() -> int:
     except Exception:
         pass
 
-    catalog_keys = _load_catalog_keys(backend_dir)
-    bare_env, unregistered = scan_backend(catalog_keys, backend_dir)
+    catalog = _load_catalog(backend_dir)
+    catalog_keys = set(catalog.keys())
+    bare_env, unregistered, default_drifts = scan_backend(catalog, backend_dir)
     scattered, used_vite, domain_hits = scan_frontend(frontend_src, root_dir)
     catalog_missing, vite_missing, orphan = check_env_example(catalog_keys, used_vite, env_example)
 
@@ -212,6 +264,7 @@ def main() -> int:
         ("[B2] 后端 helper key 未登记 catalog", unregistered),
         ("[B3] catalog key 未登记deploy/.env.example", catalog_missing),
         ("[B4] .env.example 孤儿 key（catalog 缺失）", orphan),
+        ("[B5] 后端 helper 默认值与 catalog 不一致", default_drifts),
         ("[F1] 前端散落 import.meta.env", scattered),
         ("[F2] 前端 VITE_ key 未登记deploy/.env.example", vite_missing),
         ("[F3] 前端硬编码部署域名", domain_hits),

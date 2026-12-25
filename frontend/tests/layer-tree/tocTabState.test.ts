@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@common/app/useLocale', () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 vi.mock('@common/shell/useMessage', () => ({ useMessage: () => ({}) }));
-vi.mock('@/stores', () => ({
+vi.mock('@common/layer-tree/stores/useLayerStore', () => ({
     useLayerStore: () => ({ selectedEditLayerId: 'layer-1', editableLayers: [], setStyleTarget: vi.fn() }),
 }));
 vi.mock('@common/data-import/useGisLoader', () => ({ useGisLoader: () => ({}) }));

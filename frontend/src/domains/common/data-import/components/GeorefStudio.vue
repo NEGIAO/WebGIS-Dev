@@ -124,9 +124,9 @@
                         GPT-image（ChatGPT）
                     </span>
                     <span class="platform-chip">Gemini Nano Banana</span>
-                    <span class="platform-chip">千问</span>
-                    <span class="platform-chip">豆包</span>
-                    <span class="platform-chip">腾讯混元</span>
+                    <span class="platform-chip">{{ t('panelUx.georefPlatformQwen') }}</span>
+                    <span class="platform-chip">{{ t('panelUx.georefPlatformDoubao') }}</span>
+                    <span class="platform-chip">{{ t('panelUx.georefPlatformHunyuan') }}</span>
                 </div>
                 <p class="field-hint mt-8">{{ t('georef.platformRecommendHint') }}</p>
                 <!-- 提示词方向：点击即切换并复制；1–5 条硬约束恒定，仅替换第 6 条任务描述 -->

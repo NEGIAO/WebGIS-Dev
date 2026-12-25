@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, markRaw, ref, shallowRef } from 'vue';
 import { defineStore } from 'pinia';
 import { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
 import { useSwipeConfigStore } from './useSwipeConfigStore';
@@ -22,8 +22,9 @@ import {
 export const useLayerStore = defineStore('layerStore', () => {
     const tocStore = useTOCStore();
     const remoteServicesStore = useRemoteServices();
-    const userLayers = ref<LayerStoreLayer[]>([]);
-    const overview = ref<any>({ drawCount: 0, uploadCount: 0, layers: [] });
+    // shallowRef：大矢量图层列表以整体替换方式写入，避免 Vue 对数万个要素对象建深层 Proxy
+    const userLayers = shallowRef<LayerStoreLayer[]>([]);
+    const overview = shallowRef<any>({ drawCount: 0, uploadCount: 0, layers: [] });
     const selectedDrawTool = ref('AttributeQuery');
     // 空态不指向任何虚拟目标：样式页签只编辑 TOC 中真实存在的图层。
     const selectedEditLayerId = ref('');
@@ -39,7 +40,7 @@ export const useLayerStore = defineStore('layerStore', () => {
     const attributeTableVisible = ref(false);
     const selectedAttributeFeatureId = ref('');
     const draggingLayerId = ref('');
-    const handlers = ref<LayerHandlers>({});
+    const handlers = shallowRef<LayerHandlers>({});
     const layerTreeExpandedState = ref<Record<string, boolean>>({
         'folder-2d': true,
         'folder-location': true,
@@ -58,31 +59,36 @@ export const useLayerStore = defineStore('layerStore', () => {
     const sortedUserLayers = computed(() =>
         [...userLayers.value].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
     );
-    const locationLayers = computed(() =>
-        sortedUserLayers.value.filter((layer) => layer.sourceType === 'location'),
-    );
-    const drawLayers = computed(() =>
-        sortedUserLayers.value.filter(
-            (layer) => layer.sourceType === 'draw' || layer.sourceType === 'portrayal-showcase',
-        ),
-    );
-    const uploadLayers = computed(() =>
-        sortedUserLayers.value.filter((layer) => layer.sourceType === 'upload'),
-    );
-    const routeLayers = computed(() =>
-        sortedUserLayers.value.filter((layer) => {
-            if (layer.sourceType !== 'search') return false;
-            if (layer.category === 'route') return true;
-            return /_route$/i.test(String(layer.type || ''));
-        }),
-    );
-    const searchLayers = computed(() =>
-        sortedUserLayers.value.filter((layer) => {
-            if (layer.sourceType !== 'search') return false;
-            if (layer.category === 'route') return false;
-            return !/_route$/i.test(String(layer.type || ''));
-        }),
-    );
+    // 单趟分桶：替代原本 5 次全量 .filter() 重复遍历
+    const layerBuckets = computed(() => {
+        const location: LayerStoreLayer[] = [];
+        const draw: LayerStoreLayer[] = [];
+        const upload: LayerStoreLayer[] = [];
+        const route: LayerStoreLayer[] = [];
+        const search: LayerStoreLayer[] = [];
+        for (const layer of sortedUserLayers.value) {
+            const srcType = layer.sourceType;
+            if (srcType === 'location') {
+                location.push(layer);
+            } else if (srcType === 'draw' || srcType === 'portrayal-showcase') {
+                draw.push(layer);
+            } else if (srcType === 'upload') {
+                upload.push(layer);
+            } else if (srcType === 'search') {
+                if (layer.category === 'route' || /_route$/i.test(String(layer.type || ''))) {
+                    route.push(layer);
+                } else {
+                    search.push(layer);
+                }
+            }
+        }
+        return { location, draw, upload, route, search };
+    });
+    const locationLayers = computed(() => layerBuckets.value.location);
+    const drawLayers = computed(() => layerBuckets.value.draw);
+    const uploadLayers = computed(() => layerBuckets.value.upload);
+    const routeLayers = computed(() => layerBuckets.value.route);
+    const searchLayers = computed(() => layerBuckets.value.search);
 
     const districtLayers = computed(() => {
         return (tocStore.layerMetadataList || [])
@@ -176,7 +182,13 @@ export const useLayerStore = defineStore('layerStore', () => {
 
     function syncLayers(nextLayers: any[] = [], nextOverview: any = {}): void {
         const normalizedLayers = Array.isArray(nextLayers)
-            ? nextLayers.map((layer) => normalizeLayerRecord(layer))
+            ? nextLayers.map((layer) => {
+                  const normalized = normalizeLayerRecord(layer);
+                  if (Array.isArray(normalized.features)) {
+                      normalized.features = markRaw(normalized.features);
+                  }
+                  return normalized;
+              })
             : [];
 
         userLayers.value = normalizedLayers;

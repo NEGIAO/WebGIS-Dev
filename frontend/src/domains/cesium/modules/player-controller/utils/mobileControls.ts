@@ -153,6 +153,19 @@ export class MobileControls {
     isLookDown = false; // 视角区是否正在触摸
     lastTouchX = 0; // 上次触摸 X
     lastTouchY = 0; // 上次触摸 Y
+    private unbindFns: Array<() => void> = [];
+
+    private addListener(
+        el: EventTarget,
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: AddEventListenerOptions,
+    ) {
+        el.addEventListener(type, listener, options);
+        this.unbindFns.push(() => {
+            el.removeEventListener(type, listener, options);
+        });
+    }
 
     constructor(setInput: SetInputFn) {
         this.setInput = setInput;
@@ -231,25 +244,25 @@ export class MobileControls {
         this.blockTouch(this.lookAreaEl);
 
         // 绑定视角触摸事件
-        this.lookAreaEl.addEventListener("pointerdown", this.onPointerDown, { passive: false });
-        this.lookAreaEl.addEventListener("pointermove", this.onPointerMove, { passive: false });
-        this.lookAreaEl.addEventListener("pointerup", this.onPointerUp, { passive: false });
-        this.lookAreaEl.addEventListener("pointercancel", this.onPointerUp, { passive: false });
+        this.addListener(this.lookAreaEl, "pointerdown", this.onPointerDown as EventListener, { passive: false });
+        this.addListener(this.lookAreaEl, "pointermove", this.onPointerMove as EventListener, { passive: false });
+        this.addListener(this.lookAreaEl, "pointerup", this.onPointerUp as EventListener, { passive: false });
+        this.addListener(this.lookAreaEl, "pointercancel", this.onPointerUp as EventListener, { passive: false });
 
         // 创建操作按钮
         if (showJump) {
             this.jumpBtnEl = this.createBtn(container, 14, 14, jumpIcon);
-            this.jumpBtnEl.addEventListener("touchstart", (e) => { e.preventDefault(); this.setInput({ jump: true }); }, { passive: false });
-            this.jumpBtnEl.addEventListener("touchend", (e) => { e.preventDefault(); this.setInput({ jump: false }); }, { passive: false });
-            this.jumpBtnEl.addEventListener("touchcancel", (e) => { e.preventDefault(); this.setInput({ jump: false }); }, { passive: false });
+            this.addListener(this.jumpBtnEl, "touchstart", (e) => { e.preventDefault(); this.setInput({ jump: true }); }, { passive: false });
+            this.addListener(this.jumpBtnEl, "touchend", (e) => { e.preventDefault(); this.setInput({ jump: false }); }, { passive: false });
+            this.addListener(this.jumpBtnEl, "touchcancel", (e) => { e.preventDefault(); this.setInput({ jump: false }); }, { passive: false });
         }
         if (showFly) {
             this.flyBtnEl = this.createBtn(container, 14, 14 + 80, flyIcon);
-            this.flyBtnEl.addEventListener("touchstart", (e) => { e.preventDefault(); this.setInput({ toggleFly: true }); }, { passive: false });
+            this.addListener(this.flyBtnEl, "touchstart", (e) => { e.preventDefault(); this.setInput({ toggleFly: true }); }, { passive: false });
         }
         if (showView) {
             this.viewBtnEl = this.createBtn(container, 14, 14 + 200, viewIcon);
-            this.viewBtnEl.addEventListener("touchstart", (e) => { e.preventDefault(); this.setInput({ toggleView: true }); }, { passive: false });
+            this.addListener(this.viewBtnEl, "touchstart", (e) => { e.preventDefault(); this.setInput({ toggleView: true }); }, { passive: false });
         }
     }
 
@@ -259,12 +272,12 @@ export class MobileControls {
             this.joystick?.destroy();
             this.joystick = null;
 
-            if (this.lookAreaEl) {
-                this.lookAreaEl.removeEventListener("pointerdown", this.onPointerDown);
-                this.lookAreaEl.removeEventListener("pointermove", this.onPointerMove);
-                this.lookAreaEl.removeEventListener("pointerup", this.onPointerUp);
-                this.lookAreaEl.removeEventListener("pointercancel", this.onPointerUp);
+            const fns = this.unbindFns.splice(0);
+            for (const unbind of fns) {
+                unbind();
             }
+            this.isLookDown = false;
+            this.lookPointerId = null;
 
             // 移除所有 DOM 元素
             [this.joystickZoneEl, this.lookAreaEl, this.jumpBtnEl, this.flyBtnEl, this.viewBtnEl]
@@ -310,7 +323,7 @@ export class MobileControls {
     // 阻止默认触摸
     private blockTouch(el: HTMLElement) {
         ["touchstart", "touchmove", "touchend", "touchcancel"].forEach(name => {
-            el.addEventListener(name, e => e.preventDefault(), { passive: false });
+            this.addListener(el, name, e => e.preventDefault(), { passive: false });
         });
     }
 
@@ -341,7 +354,7 @@ export class MobileControls {
         });
         container.appendChild(btn);
         ["touchstart", "touchend", "touchcancel"].forEach(name => {
-            btn.addEventListener(name, e => e.preventDefault(), { passive: false });
+            this.addListener(btn, name, e => e.preventDefault(), { passive: false });
         });
         return btn;
     }

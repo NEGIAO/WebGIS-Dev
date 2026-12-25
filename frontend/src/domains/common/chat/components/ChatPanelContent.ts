@@ -35,7 +35,7 @@ import { createChatSession } from '@common/chat/composables/useChatSession';
 import { createGISCommander } from '@common/command-bus/GISCommander';
 import { AgentExecutor } from '@common/chat/agent/AgentExecutor';
 import { createCompassAgentTool } from '@common/chat/agent/agentCompassTool';
-import { useCompassStore } from '@/stores';
+import { useCompassStore } from '@common/compass/stores/useCompassStore';
 import type { BasemapQuickCommand } from '@common/chat/constants/basemapQuickCommands';
 import { useChatStore } from '@common/chat/stores/useChatStore';
 import { useChatOrchestrator } from '../composables/useChatOrchestrator';

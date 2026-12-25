@@ -11,10 +11,8 @@
  */
 import { registerEngineTreePort } from '@common/layer-tree/engineTreePort';
 import { CESIUM_NODE_PREFIX } from '@common/layer-tree/protocol';
-import {
-	useCesiumLayersStore,
-	isCesiumStyleSupportedType,
-} from '@cesium-domain/stores/cesiumLayers';
+import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';
+import { isCesiumStyleSupportedType } from '@cesium-domain/stores/cesiumLayerTypes';
 import { buildCesiumDataGroup } from '@cesium-domain/stores/cesiumLayerNodeBuilder';
 import { handleCesiumLayerTreeAction } from './cesiumTocActions';
 

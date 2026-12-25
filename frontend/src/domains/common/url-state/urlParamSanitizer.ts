@@ -10,6 +10,7 @@
  *   （读取端 normalizeLocationFlag 对 '1'→gps 的兼容映射保持不变）
  * - `p`：仅非空且非 '0' 保留（GPS 编码坐标）；未编码不写
  * - `cs`：仅非空且非 '0' 保留（罗盘编码，cs=0 表示罗盘关闭）
+ * - `ui`：仅非空且非 '0' 保留（UI 面板树状 ID 位图压缩编码）
  * - 通用：空串值删除；数值参数（lng/lat/z/l）的合法 0 保留
  *
  * 读取端对旧链接占位值仍向后兼容，本函数只影响"新写入"，不破坏历史链接。
@@ -35,6 +36,7 @@ const PARAM_KEEPERS: Record<string, (value: string) => boolean> = {
     loc: (v) => v === 'gps' || v === 'ip',
     p: (v) => v.length > 0 && v !== '0',
     cs: (v) => v.length > 0 && v !== '0',
+    ui: (v) => v.length > 0 && v !== '0',
 };
 
 /**

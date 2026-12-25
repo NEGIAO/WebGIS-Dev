@@ -12,47 +12,27 @@
  */
 
 import { translate as t } from '@common/app/useLocale';
-import type { LocalPoint } from './wayLine/geometry';
 import { normalizeAxisAngle } from './wayLine/geometry';
 import { calculatePlanForAngle } from './wayLine/path';
 import { collectCandidateAngles, validateOptions } from './wayLine/scan';
+import {
+	EPSILON,
+	MIN_TURN_PENALTY,
+	type LocalPoint,
+	type PlanarRouteOptions,
+	type PlanarRoutePlan,
+	type PlanarRouteSegment,
+	type PlanarRouteSegmentType,
+} from './wayLine/types';
 
-
-export const EPSILON = 1e-7;
-
-export const MIN_TURN_PENALTY = 5;
-
-
-export type PlanarRouteSegmentType = 'scan' | 'transit';
-
-
-export interface PlanarRouteSegment {
-	type: PlanarRouteSegmentType;
-	points: LocalPoint[];
-	captureGroupId?: number;
-}
-
-
-export interface PlanarRoutePlan {
-	angle: number;
-	lineSpacing: number;
-	scanLength: number;
-	transitLength: number;
-	totalLength: number;
-	turnCount: number;
-	entryDistance: number;
-	score: number;
-	segments: PlanarRouteSegment[];
-}
-
-
-export interface PlanarRouteOptions {
-	polygon: LocalPoint[];
-	maximumLineSpacing: number;
-	footprintWidth: number;
-	takeoffPoint?: LocalPoint;
-	manualAngle?: number;
-}
+export { EPSILON, MIN_TURN_PENALTY };
+export type {
+	LocalPoint,
+	PlanarRouteOptions,
+	PlanarRoutePlan,
+	PlanarRouteSegment,
+	PlanarRouteSegmentType,
+};
 
 
 /**
@@ -84,4 +64,3 @@ export function calculatePlanarRoute(options: PlanarRouteOptions): PlanarRoutePl
 
 export { calculateMaximumLineSpacing, calculatePhotoDistance } from './wayLine/scan';
 export { isPointInsidePolygon } from './wayLine/geometry';
-export type { LocalPoint } from './wayLine/geometry';

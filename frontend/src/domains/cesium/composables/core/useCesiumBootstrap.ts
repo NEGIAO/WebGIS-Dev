@@ -4,12 +4,8 @@
  *           （集成 useTimerRegistry）、resetCesiumViewerForRetry 与 onUnmounted 全链路清理。
  */
 import { onMounted, onUnmounted, watch, type Ref } from 'vue';
-import { apiGetRuntimeDefaults } from '@/api/backend';
+import { apiGetRuntimeDefaults } from '@/api/backend/runtime';
 import { URL_LAYER_OPTIONS } from '@common/basemap/basemapOptions';
-import {
-    resolvePresetLayerIds,
-    resolveRuntimeTokenPoolKey,
-} from '@common/basemap/catalogProjection';
 import { translate as t } from '@common/app/useLocale';
 import { showLoading, hideLoading } from '@common/ui/loading';
 import { markRuntimeMapTokenFailed, loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
@@ -592,9 +588,9 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                     setupInteractions();
                     hideLoading();
 
-                    const basemapReady = layers.addBaseImageryLayers();
+                    layers.addBaseImageryLayers();
                     const terrainReady = await layers.initCustomTerrain();
-                    console.warn('[Cesium][boot] base layers', { basemapReady, terrainReady });
+                    console.warn('[Cesium][boot] base layers', { terrainReady });
                     if (componentUnmounted) {
                         resetCesiumViewerForRetry();
                         return;
@@ -633,7 +629,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                     }
 
                     syncBasemapToUrl({ id: activeBasemap.value });
-                    if (basemapReady && terrainReady) {
+                    if (terrainReady) {
                         await waitForInitialSceneReady();
                         if (componentUnmounted) return;
                         bootSucceeded = true;
@@ -641,58 +637,19 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                         return;
                     }
 
-                    const activeStackIds = resolvePresetLayerIds(activeBasemap.value);
-                    const activeStackHasTianditu = activeStackIds.some(
-                        (id) => resolveRuntimeTokenPoolKey(id) === 'tianditu_tk',
-                    );
-                    const activeStackHasOvital = activeStackIds.some(
-                        (id) => resolveRuntimeTokenPoolKey(id) === 'ovital_tdtkey',
-                    );
-                    const activeStackHasHenu = activeStackIds.some(
-                        (id) => resolveRuntimeTokenPoolKey(id) === 'henu_arcgis_token',
-                    );
-
-                    const switchedTianditu =
-                        !basemapReady && activeStackHasTianditu
-                            ? markRuntimeMapTokenFailed('tianditu_tk')
-                            : { switched: false };
-                    const switchedOvital =
-                        !basemapReady && activeStackHasOvital
-                            ? markRuntimeMapTokenFailed('ovital_tdtkey')
-                            : { switched: false };
-                    const switchedHenu =
-                        !basemapReady && activeStackHasHenu
-                            ? markRuntimeMapTokenFailed('henu_arcgis_token')
-                            : { switched: false };
-                    const switchedCesium = !terrainReady
-                        ? markRuntimeMapTokenFailed('cesium_ion_token')
-                        : { switched: false };
-                    const switched =
-                        switchedTianditu.switched ||
-                        switchedOvital.switched ||
-                        switchedHenu.switched ||
-                        switchedCesium.switched;
-                    if (!switched) {
-                        bootError = new Error('Cesium basemap or terrain failed to initialize');
+                    const switchedCesium = markRuntimeMapTokenFailed('cesium_ion_token');
+                    if (!switchedCesium.switched) {
+                        bootError = new Error('Cesium terrain failed to initialize');
                         message.error(t('cesium.toast.basemapTerrainFail'), { closable: true });
                         return;
                     }
 
-                    runtimeMapTokens.value = switchedCesium.switched
-                        ? (switchedCesium as any).tokens
-                        : switchedHenu.switched
-                          ? (switchedHenu as any).tokens
-                          : switchedOvital.switched
-                            ? (switchedOvital as any).tokens
-                            : (switchedTianditu as any).tokens;
+                    runtimeMapTokens.value = (switchedCesium as any).tokens;
                     resetCesiumViewerForRetry();
                     retryCount += 1;
                     console.warn('[Cesium][boot] token switch retry', {
                         retryCount,
-                        tdSwitched: !!switchedTianditu.switched,
-                        ovitalSwitched: !!switchedOvital.switched,
-                        henuSwitched: !!switchedHenu.switched,
-                        ionSwitched: !!switchedCesium.switched,
+                        ionSwitched: true,
                     });
                     message.warning(t('cesium.toast.primaryTokenFailRetry'), { closable: true });
                 } catch (error) {

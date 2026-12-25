@@ -1,5 +1,6 @@
 """Coordinate Base62 encoding, IP geolocation, DB connection helper, and Supabase client."""
 
+import asyncio
 import ipaddress
 import logging
 import sqlite3
@@ -36,6 +37,42 @@ def _pkg():
     return sys.modules["api.statistics"]
 
 
+_REAL_ASYNC_CLIENT_CLS = httpx.AsyncClient
+_supabase_client: Optional[httpx.AsyncClient] = None
+_supabase_client_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+def _get_supabase_http_client() -> httpx.AsyncClient:
+    """复用模块级 Supabase HTTP 连接池（绑定当前事件循环）。"""
+    global _supabase_client, _supabase_client_loop
+    loop = asyncio.get_running_loop()
+    if (
+        _supabase_client is None
+        or _supabase_client.is_closed
+        or _supabase_client_loop is not loop
+        or _supabase_client_loop.is_closed()
+    ):
+        _supabase_client = httpx.AsyncClient(
+            timeout=HTTP_CLIENT_TIMEOUT,
+            limits=HTTP_CLIENT_LIMITS,
+            follow_redirects=False,
+        )
+        _supabase_client_loop = loop
+    return _supabase_client
+
+
+async def close_supabase_client() -> None:
+    """关闭 Supabase 复用 HTTP 客户端（应用关闭时调用）。"""
+    global _supabase_client, _supabase_client_loop
+    client, loop = _supabase_client, _supabase_client_loop
+    _supabase_client = None
+    _supabase_client_loop = None
+    if client is not None and not client.is_closed:
+        current_loop = asyncio.get_running_loop()
+        if loop is current_loop and not loop.is_closed():
+            await client.aclose()
+
+
 class SupabaseClient:
     """可选的 Supabase 异步写入客户端（失败不影响主流程）。"""
 
@@ -57,11 +94,15 @@ class SupabaseClient:
         endpoint = f"{self.url}/rest/v1/{self.table_name}"
 
         try:
-            async with httpx.AsyncClient(
-                timeout=HTTP_CLIENT_TIMEOUT,
-                limits=HTTP_CLIENT_LIMITS,
-            ) as client:
+            if httpx.AsyncClient is _REAL_ASYNC_CLIENT_CLS:
+                client = _get_supabase_http_client()
                 response = await client.post(endpoint, json=data, headers=headers)
+            else:
+                async with httpx.AsyncClient(
+                    timeout=HTTP_CLIENT_TIMEOUT,
+                    limits=HTTP_CLIENT_LIMITS,
+                ) as client:
+                    response = await client.post(endpoint, json=data, headers=headers)
             if response.status_code in (200, 201):
                 return True, ""
 

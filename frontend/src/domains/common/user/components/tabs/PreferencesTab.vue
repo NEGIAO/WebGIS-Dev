@@ -373,11 +373,11 @@
 
 /* 主题色板：必须展示「另一套主题」的真实品牌色，故不跟随当前主题令牌 */
 .theme-preview-default {
-    background: linear-gradient(135deg, #57b861, #2e7d32);
+    background: linear-gradient(135deg, var(--brand-accent), var(--brand-primary-dark));
 }
 
 .theme-preview-blue {
-    background: linear-gradient(135deg, #42a5f5, #0d47a1);
+    background: linear-gradient(135deg, var(--swatch-blue-light), var(--swatch-blue-dark));
 }
 
 /* 外部头像提示 */

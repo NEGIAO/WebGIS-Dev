@@ -4,10 +4,12 @@ import { districtLevelOf } from '@common/district/fiveLevelDistrictClient';
  */
 import { computed, defineComponent, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { ChevronRight, Folder, FolderOpen, MapPin } from '@lucide/vue';
+import { useLocale } from '@common/app/useLocale';
 
 export class Instance {
     public props: any;
     public emit: any;
+    public t = useLocale().t;
     public expanded: Ref<boolean>;
     public hasChildren: ComputedRef<boolean>;
     public childrenLoading: ComputedRef<boolean>;

@@ -57,6 +57,7 @@ export default defineComponent({
 
 // 四、组件实例
 export class Instance {
+	public t = t;
 
 
 	public threshold = ref(10);

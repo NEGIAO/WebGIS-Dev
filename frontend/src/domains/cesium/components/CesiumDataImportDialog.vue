@@ -10,7 +10,7 @@
                 class="cesium-data-dialog"
                 role="dialog"
                 aria-modal="true"
-                aria-label="输入 3D 模型放置坐标"
+                :aria-label="t('panelUx.modelCoordAria')"
             >
                 <header class="dialog-header">
                     <div class="dialog-title-row">
@@ -18,11 +18,11 @@
                             :size="18"
                             stroke-width="2"
                         />
-                        <span class="dialog-title">{{ mode === 'reposition' ? '调整模型放置位置' : '输入模型放置坐标' }}</span>
+                        <span class="dialog-title">{{ mode === 'reposition' ? t('panelUx.modelRepositionTitle') : t('panelUx.modelCoordTitle') }}</span>
                     </div>
                     <p class="dialog-file-name">{{ fileName }}</p>
                     <p class="dialog-hint">
-                        {{ mode === 'reposition' ? '修改坐标以调整已加载模型的位置。' : '该模型未包含嵌入的地理坐标，请输入要放置的位置。' }}
+                        {{ mode === 'reposition' ? t('panelUx.modelRepositionDesc') : t('panelUx.modelCoordDesc') }}
                     </p>
                 </header>
 
@@ -32,7 +32,7 @@
                 >
                     <div class="coord-fields">
                         <label class="coord-field">
-                            <span class="coord-label">经度 (Longitude)</span>
+                            <span class="coord-label">{{ t('panelUx.longitudeLabel') }}</span>
                             <input
                                 ref="lngInputRef"
                                 v-model="lngStr"
@@ -41,7 +41,7 @@
                                 step="any"
                                 :min="-180"
                                 :max="180"
-                                placeholder="例如: 104.1954"
+                                :placeholder="t('panelUx.exampleLon')"
                                 :disabled="busy"
                                 @input="validate"
                             />
@@ -52,7 +52,7 @@
                         </label>
 
                         <label class="coord-field">
-                            <span class="coord-label">纬度 (Latitude)</span>
+                            <span class="coord-label">{{ t('panelUx.latitudeLabel') }}</span>
                             <input
                                 v-model="latStr"
                                 class="coord-input"
@@ -60,7 +60,7 @@
                                 step="any"
                                 :min="-90"
                                 :max="90"
-                                placeholder="例如: 35.8617"
+                                :placeholder="t('panelUx.exampleLat')"
                                 :disabled="busy"
                                 @input="validate"
                             />
@@ -71,14 +71,14 @@
                         </label>
 
                         <label class="coord-field">
-                            <span class="coord-label">高度 (Height 米)</span>
+                            <span class="coord-label">{{ t('panelUx.heightLabel') }}</span>
                             <input
                                 v-model="heightStr"
                                 class="coord-input"
                                 type="number"
                                 step="any"
                                 min="0"
-                                placeholder="例如: 0"
+                                :placeholder="t('panelUx.exampleHeight')"
                                 :disabled="busy"
                                 @input="validate"
                             />
@@ -97,7 +97,7 @@
                             :size="13"
                             stroke-width="2"
                         />
-                        <span>{{ loadError }}（可修正坐标后重试，或取消后重新导入）</span>
+                        <span>{{ loadError }}{{ t('panelUx.modelLoadErrorSuffix') }}</span>
                     </p>
 
                     <div class="dialog-actions">
@@ -107,7 +107,7 @@
                             :disabled="busy"
                             @click="$emit('cancel')"
                         >
-                            取消
+                            {{ t('panelUx.cancel') }}
                         </button>
                         <button
                             class="dialog-btn confirm-btn"
@@ -118,7 +118,7 @@
                                 :size="14"
                                 stroke-width="2"
                             />
-                            {{ busy ? '加载中…' : (mode === 'reposition' ? '确认调整' : '确认放置') }}
+                            {{ busy ? t('panelUx.loadingEllipsis') : (mode === 'reposition' ? t('panelUx.confirmReposition') : t('panelUx.confirmPlace')) }}
                         </button>
                     </div>
                 </form>
@@ -147,7 +147,7 @@
     border-radius: 12px;
     background: rgba(12, 28, 40, 0.96);
     box-shadow: 0 24px 56px rgba(0, 8, 15, 0.52);
-    color: #eefbf3;
+    color: var(--dialog-text-mint);
     overflow: hidden;
 }
 
@@ -161,13 +161,13 @@
     align-items: center;
     gap: 10px;
     margin-bottom: 8px;
-    color: #b9e8ff;
+    color: var(--dialog-text-sky);
 }
 
 .dialog-title {
     font-size: 15px;
     font-weight: 800;
-    color: #f6fffb;
+    color: var(--dialog-text-mint-bright);
 }
 
 .dialog-file-name {
@@ -175,7 +175,7 @@
     padding: 4px 8px;
     border-radius: 6px;
     background: rgba(74, 222, 128, 0.12);
-    color: #a7f3d0;
+    color: var(--dialog-text-jade);
     font-size: 12px;
     font-weight: 700;
     word-break: break-all;
@@ -215,7 +215,7 @@
     border-radius: 7px;
     padding: 0 10px;
     background: rgba(4, 22, 34, 0.92);
-    color: #f6fffb;
+    color: var(--dialog-text-mint-bright);
     font-size: 14px;
     font-variant-numeric: tabular-nums;
 
@@ -292,7 +292,7 @@
 .confirm-btn {
     border-color: rgba(74, 222, 128, 0.48);
     background: rgba(21, 128, 79, 0.78);
-    color: #f5fff9;
+    color: var(--dialog-text-mint-soft);
 }
 
 .confirm-btn:hover:not(:disabled) {
@@ -303,5 +303,12 @@
 .confirm-btn:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+}
+
+@media (pointer: coarse) {
+    .dialog-btn {
+        min-height: 40px;
+        min-width: 40px;
+    }
 }
 </style>

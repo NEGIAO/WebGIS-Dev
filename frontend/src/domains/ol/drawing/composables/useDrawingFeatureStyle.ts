@@ -5,6 +5,7 @@
 
 import { Fill, Stroke, Style } from 'ol/style';
 import { createStyleDocument, resolvePresentation } from '@common/portrayal';
+import { readThemeToken } from '@common/utils/themeTokens';
 import { compileOlGeometry, olColorWithOpacity } from '@ol/services/portrayal/olPresentationCompiler';
 import {
     buildSmallArrowHeadPolygon,
@@ -22,7 +23,7 @@ import {
  * @returns {string}
  */
 export function hexToRgba(hex: any, alpha = 1) {
-    return olColorWithOpacity(String(hex || '#27AE60'), alpha);
+    return olColorWithOpacity(String(hex || readThemeToken('--map-draw-default', 'rgb(39, 174, 96)')), alpha);
 }
 
 /**
@@ -247,7 +248,7 @@ function buildSelectionOverlayStyles(params: any, drawType?: any) {
     const outerResolved = resolvePresentation(
         createStyleDocument({
             sourcePolicy: 'replace',
-            fillColor: '#1ABC9C',
+            fillColor: readThemeToken('--map-edit-teal', 'rgb(26, 188, 156)'),
             fillOpacity: 0.08,
             strokeColor: 'rgba(26, 188, 156, 0.55)',
             strokeWidth: params.strokeWidth + 6,
@@ -258,9 +259,9 @@ function buildSelectionOverlayStyles(params: any, drawType?: any) {
     const innerResolved = resolvePresentation(
         createStyleDocument({
             sourcePolicy: 'replace',
-            fillColor: '#1ABC9C',
+            fillColor: readThemeToken('--map-edit-teal', 'rgb(26, 188, 156)'),
             fillOpacity: 0.08,
-            strokeColor: '#1ABC9C',
+            strokeColor: readThemeToken('--map-edit-teal', 'rgb(26, 188, 156)'),
             strokeWidth: params.strokeWidth + 2,
             ...(basePointRadius !== undefined ? { pointRadius: basePointRadius + 4 } : {}),
             lineDash: 'dash',

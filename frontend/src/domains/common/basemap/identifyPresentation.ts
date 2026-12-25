@@ -47,7 +47,7 @@ export function buildAttributeTableHtml(attributes: any, maxRows = 20) {
             // 内联颜色为兜底，保证即便主题样式未注入也仍是深色可读文字。
             return (
                 `<tr><th class="cesium-identify-key" style="color:#777;padding:2px 6px 2px 0;text-align:left;white-space:nowrap;vertical-align:top;font-weight:normal">${escapeHtmlText(key)}</th>` +
-                `<td class="cesium-identify-value" style="word-break:break-all;color:#33443a">${escapeHtmlText(display)}</td></tr>`
+                `<td class="cesium-identify-value" style="word-break:break-all;color:var(--identify-val,rgb(51,68,58))">${escapeHtmlText(display)}</td></tr>`
             );
         })
         .join('');
@@ -71,7 +71,7 @@ export function buildIdentifyGroupsHtml(groups: any, options: any = {}) {
         .map(
             (group) =>
                 // 类名供 Cesium InfoBox iframe 主题样式挂钩；内联色为兜底（默认绿色主题一致）
-                `<div class="cesium-identify-heading" style="font-weight:600;margin:6px 0 2px;color:#2e7d32">${escapeHtmlText(group.heading)}</div>` +
+                `<div class="cesium-identify-heading" style="font-weight:600;margin:6px 0 2px;color:var(--brand-primary-dark,rgb(46,125,50))">${escapeHtmlText(group.heading)}</div>` +
                 buildAttributeTableHtml(group.attributes),
         )
         .join('');
@@ -90,12 +90,12 @@ export function ensureIdentifyCardStyle() {
     const style = document.createElement('style');
     style.id = IDENTIFY_CARD_STYLE_ID;
     style.textContent = `
-.idc-group { padding: 8px 10px; border: 2px solid #e8f0e8; border-radius: 8px; background: white; display: flex; flex-direction: column; gap: 4px; transition: border-color .2s; margin-bottom: 6px; }
+.idc-group { padding: 8px 10px; border: 2px solid var(--identify-border); border-radius: 8px; background: white; display: flex; flex-direction: column; gap: 4px; transition: border-color .2s; margin-bottom: 6px; }
 .idc-group:hover { border-color: var(--brand-accent); background: var(--bg-hover); }
-.idc-heading { font-size: 12px; font-weight: 600; color: var(--brand-accent-muted); word-break: break-all; border-bottom: 1px dashed #e8f0e8; padding-bottom: 4px; }
+.idc-heading { font-size: 12px; font-weight: 600; color: var(--brand-accent-muted); word-break: break-all; border-bottom: 1px dashed var(--identify-border); padding-bottom: 4px; }
 .idc-row { display: flex; gap: 8px; align-items: baseline; }
 .idc-key { flex-shrink: 0; max-width: 45%; font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; word-break: break-all; }
-.idc-val { font-size: 12px; color: #33443a; font-weight: 500; word-break: break-all; }
+.idc-val { font-size: 12px; color: var(--identify-val); font-weight: 500; word-break: break-all; }
 .idc-empty { text-align: center; color: var(--text-muted); font-size: 12px; padding: 18px 0; }
 `;
     document.head.appendChild(style);

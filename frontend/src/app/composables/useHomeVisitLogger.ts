@@ -1,7 +1,7 @@
 /**
  * 功能名称：HomeView 访问记录上报与 URL 定位参数同步辅助
  */
-import { apiLogVisit } from '@/api/backend';
+import { apiLogVisit } from '@/api/backend/statistics';
 import { sanitizeUrlParams } from '@common/url-state/urlParamSanitizer';
 
 export async function buildVisitLogPayload() {

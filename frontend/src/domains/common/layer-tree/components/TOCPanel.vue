@@ -5,8 +5,10 @@
                 <div class="title">{{ t('layer.toolbox') }}</div>
             </div>
             <button
+                type="button"
                 class="toc-icon-btn"
                 :title="t('layer.close')"
+                :aria-label="t('layer.close')"
                 @click="emit('close')"
             >
                 <X :size="16" />
@@ -20,6 +22,7 @@
             <button
                 v-for="item in tabItems"
                 :key="item.value"
+                type="button"
                 class="tab"
                 :class="{ active: activeTab === item.value }"
                 @click="activeTab = item.value"
@@ -72,12 +75,16 @@
             <!-- 1. 核心绘图工具区 -->
             <div class="eco-section">
                 <div class="section-header">
-                    <span class="section-icon"><PenTool :size="12" /></span>
+                    <span class="section-icon">
+                        <PenTool :size="12" />
+                    </span>
                     <span class="section-title">{{ t('layer.basicDraw') }}</span>
                     <span class="header-actions">
                         <button
+                            type="button"
                             class="mini-icon-btn"
                             :title="t('layer.zoomAll')"
+                            :aria-label="t('layer.zoomAll')"
                             @click="emit('interaction', 'ZoomToGraphics')"
                         >
                             <Maximize
@@ -86,8 +93,10 @@
                             />
                         </button>
                         <button
+                            type="button"
                             class="mini-icon-btn danger"
                             :title="t('layer.clearCanvas')"
+                            :aria-label="t('layer.clearCanvas')"
                             @click="emit('interaction', 'Clear')"
                         >
                             <Eraser
@@ -101,6 +110,7 @@
                     <button
                         v-for="tool in drawTools"
                         :key="tool.value"
+                        type="button"
                         class="eco-tool-tile"
                         :class="{ active: selectedDrawTool === tool.value }"
                         @click="activateDrawTool(tool.value)"
@@ -122,7 +132,10 @@
                 variant="card"
             >
                 <template #icon>
-                    <Crosshair :size="14" :stroke-width="2" />
+                    <Crosshair
+                        :size="14"
+                        :stroke-width="2"
+                    />
                 </template>
                 <template #badge>
                     <span class="eco-head-pill">{{ coordInputCRS === 'gcj02' ? 'GCJ-02' : 'WGS-84' }}</span>
@@ -146,8 +159,10 @@
                     <ThemedSelect
                         v-model="coordInputCRS"
                         class="join-select"
-                     :options="[{ value: 'wgs84', label: 'WGS-84' }, { value: 'gcj02', label: 'GCJ-02' }]" />
+                        :options="[{ value: 'wgs84', label: 'WGS-84' }, { value: 'gcj02', label: 'GCJ-02' }]"
+                    />
                     <button
+                        type="button"
                         class="join-go"
                         @click="drawPointByCoordinates"
                     >
@@ -163,6 +178,7 @@
                         :placeholder="t('layer.pParamPlaceholder')"
                     />
                     <button
+                        type="button"
                         class="join-go"
                         :disabled="isDecodePBusy"
                         @click="drawPointByPositionCode"
@@ -186,7 +202,10 @@
                 variant="card"
             >
                 <template #icon>
-                    <Navigation :size="14" :stroke-width="2" />
+                    <Navigation
+                        :size="14"
+                        :stroke-width="2"
+                    />
                 </template>
 
                 <div class="join-bar">
@@ -208,6 +227,7 @@
                         :placeholder="t('layer.cityOptionalPlaceholder')"
                     />
                     <button
+                        type="button"
                         class="join-go"
                         :disabled="isGeocodeBusy"
                         @click="drawPointByGeocodeAddress"
@@ -217,6 +237,7 @@
                 </div>
 
                 <button
+                    type="button"
                     class="eco-btn-reverse"
                     @click="startReverseGeocodePick"
                 >
@@ -680,17 +701,14 @@ svg {
     top: var(--tab-pad);
     bottom: var(--tab-pad);
     width: calc((100% - var(--tab-pad) * 2 - var(--tab-gap) * 3) / 4);
-    left: calc(
-        var(--tab-pad) + var(--active-index, 0) *
-            ((100% - var(--tab-pad) * 2 - var(--tab-gap) * 3) / 4 + var(--tab-gap))
-    );
+    left: calc(var(--tab-pad) + var(--active-index, 0) * ((100% - var(--tab-pad) * 2 - var(--tab-gap) * 3) / 4 + var(--tab-gap)));
     border-radius: 999px;
     background: var(--toc-tab-active-bg);
     box-shadow:
         0 4px 12px rgba(36, 125, 72, 0.32),
         inset 0 1px 0 rgba(255, 255, 255, 0.28);
 
-        transition: left 0.32s cubic-bezier(0.34, 1.2, 0.44, 1);
+    transition: left 0.32s cubic-bezier(0.34, 1.2, 0.44, 1);
 }
 
 .tab {
@@ -1190,6 +1208,7 @@ svg {
 }
 
 @media (pointer: coarse) {
+
     .join-bar,
     .eco-btn-reverse {
         min-height: 40px;
@@ -1202,4 +1221,3 @@ svg {
     }
 }
 </style>
-

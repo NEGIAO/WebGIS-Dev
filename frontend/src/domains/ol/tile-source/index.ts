@@ -7,7 +7,8 @@
  *   tileLifecycle.ts — 请求生命周期管理
  *   wmsSource.ts   — WMS 源创建
  *   wmtsSource.ts  — WMTS 源创建
- *   xyzSource.ts   — XYZ 源 + 自动检测编排器
+ *   xyzSource.ts      — XYZ 源创建
+ *   autoTileSource.ts — 自动检测编排器
  */
 
 export * from './types';
@@ -16,3 +17,4 @@ export * from './tileLifecycle';
 export * from './wmsSource';
 export * from './wmtsSource';
 export * from './xyzSource';
+export * from './autoTileSource';

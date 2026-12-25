@@ -74,7 +74,7 @@ describe('2026-12-24 深度体检修复回归', () => {
 
     it('runtimeMapTokens: 初次加载失败不锁死，force:true 重载不保留已移除 token', async () => {
         const apiMock = vi.fn();
-        vi.doMock('@/api/backend', () => ({
+        vi.doMock('@/api/backend/runtime', () => ({
             apiGetRuntimeMapTokens: apiMock,
         }));
         const mod = await import('@common/services/runtimeMapTokens');

@@ -14,7 +14,7 @@ from fastapi import HTTPException
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from api.agent_chat import utils as agent_utils
-from domains.tiles.download import download as download_module
+from domains.tiles.download import download_helpers as download_module
 
 
 class TestOverrideBaseUrlDnsGuard:

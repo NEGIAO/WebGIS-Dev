@@ -41,9 +41,9 @@ from ..download.tile_engine import (
     _fetch_tile_bytes,
     bbox4326_to_tile_range,
     build_geotiff_from_tiles,
-    clip_geotiff_to_bbox,
     resolution_to_zoom,
 )
+from ..download.tile_postprocess import clip_geotiff_to_bbox
 from ..infra.http_headers import BROWSER_USER_AGENT
 from .metadata import GeorefMetadata, metadata_to_json
 

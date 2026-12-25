@@ -11,7 +11,7 @@
                 v-if="hasChildren"
                 class="tree-toggle"
                 type="button"
-                :aria-label="expanded ? '收起子节点' : '展开子节点'"
+                :aria-label="expanded ? t('panelUx.collapseChildren') : t('panelUx.expandChildren')"
                 @click.stop="toggleExpand"
             >
                 <ChevronRight
@@ -59,19 +59,19 @@
                 <span
                     v-if="node.selectable === false"
                     class="node-group-tag"
-                    title="分组节点，无独立边界"
-                    >分组</span
+                    :title="t('panelUx.groupNodeTitle')"
+                    >{{ t('panelUx.groupNode') }}</span
                 >
                 <span
                     v-if="childrenLoading"
                     class="node-loading"
-                    >加载中</span
+                    >{{ t('panelUx.loading') }}</span
                 >
                 <span
                     v-if="childrenError"
                     class="node-error"
-                    title="展开可重试"
-                    >加载失败</span
+                    :title="t('panelUx.expandToRetry')"
+                    >{{ t('panelUx.loadFailed') }}</span
                 >
             </button>
         </div>

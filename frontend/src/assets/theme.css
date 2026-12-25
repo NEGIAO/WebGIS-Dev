@@ -199,6 +199,143 @@
     --fs-base: 14px; /* 页面正文/表单 */
     --fs-lg: 16px;   /* 面板标题 */
     --fs-xl: 20px;   /* 页面标题 */
+
+    /* ===== 深色日志终端令牌（LogMonitor 专用） ===== */
+    --console-bg: #09090b;
+    --console-surface: #18181b;
+    --console-surface-alt: #27272a;
+    --console-border: #3f3f46;
+    --console-muted-strong: #52525b;
+    --console-muted: #71717a;
+    --console-text-dim: #a1a1aa;
+    --console-text-mid: #d4d4d8;
+    --console-text-soft: #d4d8d6;
+    --console-text: #e4e4e7;
+    --console-text-bright: #f4f4f5;
+    --console-ok-bg: #166534;
+    --console-ok-text: #bbf7d0;
+    --console-err-bg: #7f1d1d;
+    --console-err: #f87171;
+    --console-warn: #fbbf24;
+    --console-info: #109942;
+    --console-success: #4ade80;
+    --console-build: #818cf8;
+    --console-run: #1ab142;
+    --console-stream: #0bb867;
+    --console-live: #22c55e;
+    --console-paused: #eab308;
+    --console-accent: #5dce3a;
+
+    /* ===== 漫游导航 HUD 令牌（NavTargetPicker / NavGuideHUD） ===== */
+    --hud-cyan: #00e5ff;
+    --hud-cyan-bright: #00ffff;
+    --hud-cyan-alt: #00d2ff;
+    --hud-mint: #00ffaa;
+    --hud-bg: #040e18;
+    --hud-text: #e8f6ff;
+
+    /* ===== 罗盘古风面板令牌（PalaceExplanationPanel） ===== */
+    --compass-gold: #d4af37;
+    --compass-gold-rgb: 212, 175, 55;
+    --compass-gold-bright: #ffd700;
+    --compass-dark: #1a1a2e;
+    --compass-light: #f5f5dc;
+    --compass-light-rgb: 245, 245, 220;
+    --compass-red: #8b0000;
+    --compass-green: #2d5016;
+
+    /* ===== 深色对话框文字与主题色板令牌 ===== */
+    --dialog-text-mint: #eefbf3;
+    --dialog-text-mint-bright: #f6fffb;
+    --dialog-text-mint-soft: #f5fff9;
+    --dialog-text-sky: #b9e8ff;
+    --dialog-text-jade: #a7f3d0;
+    --swatch-blue-light: #42a5f5;
+    --swatch-blue-dark: #0d47a1;
+
+    /* ===== Toast / 404 / 排行 / 导航告警令牌（R2-W4） ===== */
+    --toast-surface: #000000;
+    --toast-ink: #000000;
+    --nf-bg: #030804;
+    --nf-neon: #00ff66;
+    --nf-emerald: #059669;
+    --nf-emerald-dark: #047857;
+    --rank-silver: #6b7f8c;
+    --rank-bronze: #9c6644;
+    --perf-fps-color: #2563eb;
+    --hud-text-soft: #e8f1ff;
+    --hud-sky-bright: #7fd4ff;
+    --hud-mint-soft: #ddf8e8;
+    --hud-mint-alt: #def8e8;
+    --nav-alert-rose: #e11d48;
+
+    /* ===== Chat / Markdown 代码高亮令牌（R2-W4） ===== */
+    --hljs-comment: #768390;
+    --hljs-keyword: #f47067;
+    --hljs-string: #6cb6ff;
+    --hljs-type: #f69d50;
+    --hljs-title: #dcbdfb;
+    --hljs-link: #96d0ff;
+    --hljs-tag: #8ddb8c;
+    --hljs-text: #adbac7;
+    --hljs-border: #373e47;
+    --hljs-bg: #22272e;
+    --hljs-copy: #cdd9e5;
+
+    /* ===== 天气 / Cesium 图表令牌（R2-W4） ===== */
+    --chart-tooltip-text: #ecfff2;
+    --chart-legend: #2a5a3f;
+    --chart-axis-line: #7fb79a;
+    --chart-axis-label: #2c6045;
+    --chart-temp-day: #3cb46b;
+    --chart-temp-day-mark: #2f9b58;
+    --chart-temp-night: #2d8cff;
+    --chart-temp-night-mark: #1f73d6;
+    --chart-wind-start: #8ddca6;
+    --chart-wind-mid: #42b970;
+    --chart-wind-end: #207a46;
+    --chart-wind-axis-label: #6a907a;
+    --chart-wind-title: #5d856c;
+    --chart-wind-detail: #1f5a37;
+    --chart-wind-avg: #2f7f58;
+    --chart-fx-legend: #ddf7e8;
+    --chart-fx-height: #67e8f9;
+    --chart-fx-pitch: #facc15;
+    --chart-fx-fps: #86efac;
+
+    /* ===== 地图绘制 / 路线 / 点查 / 底图徽标色板令牌（R2-W4） ===== */
+    --map-surface-white: #ffffff;
+    --map-draw-stroke: #ffcc33;
+    --map-draw-default: #27ae60;
+    --map-user-blue: #1e90ff;
+    --map-bus-start: #22c55e;
+    --map-bus-end: #ef4444;
+    --map-weather-pick: #0ea5e9;
+    --map-bus-transit: #2563eb;
+    --map-bus-walk: #6b7280;
+    --map-edit-teal: #1abc9c;
+    --measure-slope: #ffd166;
+    --measure-vertical: #ff5d7a;
+    --measure-horizontal: #35e0f0;
+    --measure-north: #9fb6cc;
+    --route-blue: #3b82f6;
+    --route-emerald: #10b981;
+    --route-violet: #8b5cf6;
+    --route-amber: #f59e0b;
+    --route-pink: #ec4899;
+    --route-cyan: #06b6d4;
+    --route-sky: #0ea5e9;
+    --route-red: #ef4444;
+    --route-teal: #14b8a6;
+    --picker-bg: #0f2432;
+    --picker-imagery: #5ea1ff;
+    --picker-vector: #37d67a;
+    --picker-terrain: #d0a449;
+    --picker-historical: #a78bfa;
+    --picker-electronic: #f59e0b;
+    --picker-service: #f472b6;
+    --identify-val: #33443a;
+    --identify-border: #e8f0e8;
 }
 
 /* ===== 蓝色主题 ===== */

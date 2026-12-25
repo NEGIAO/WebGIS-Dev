@@ -1,11 +1,26 @@
 import { Style } from 'ol/style';
 import { createStyleDocument, getPreset, resolvePresentation } from '@common/portrayal';
 import type { LabelSpec, SymbolSpec } from '@common/portrayal/types';
+import { readThemeToken } from '@common/utils/themeTokens';
 import { compileOlGeometry, compileOlLabel } from '@ol/services/portrayal/olPresentationCompiler';
 
-const BUS_STEP_COLOR_PALETTE = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899', '#06B6D4'];
+const BUS_STEP_COLOR_PALETTE = [
+    readThemeToken('--route-blue', 'rgb(59, 130, 246)'),
+    readThemeToken('--route-emerald', 'rgb(16, 185, 129)'),
+    readThemeToken('--route-violet', 'rgb(139, 92, 246)'),
+    readThemeToken('--route-amber', 'rgb(245, 158, 11)'),
+    readThemeToken('--route-pink', 'rgb(236, 72, 153)'),
+    readThemeToken('--route-cyan', 'rgb(6, 182, 212)'),
+];
 
-const DRIVE_STEP_COLOR_PALETTE = ['#10B981', '#0EA5E9', '#F59E0B', '#8B5CF6', '#EF4444', '#14B8A6'];
+const DRIVE_STEP_COLOR_PALETTE = [
+    readThemeToken('--route-emerald', 'rgb(16, 185, 129)'),
+    readThemeToken('--route-sky', 'rgb(14, 165, 233)'),
+    readThemeToken('--route-amber', 'rgb(245, 158, 11)'),
+    readThemeToken('--route-violet', 'rgb(139, 92, 246)'),
+    readThemeToken('--route-red', 'rgb(239, 68, 68)'),
+    readThemeToken('--route-teal', 'rgb(20, 184, 166)'),
+];
 
 /**
  * 路线步骤样式功能库

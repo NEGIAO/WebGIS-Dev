@@ -6,6 +6,7 @@
  */
 
 import { translate as t } from '@common/app/useLocale';
+import { readThemeToken } from '@common/utils/themeTokens';
 import { formatDateLabel, toNumberOrNull } from '@common/weather/utils/weatherUtils';
 
 export interface TrendChartOptionInput {
@@ -42,7 +43,7 @@ export function buildTrendChartOption({ echarts, weatherData, metrics }: TrendCh
             backgroundColor: 'rgba(16, 44, 31, 0.88)',
             borderColor: 'rgba(101, 183, 132, 0.65)',
             borderWidth: 1,
-            textStyle: { color: '#ecfff2' },
+            textStyle: { color: readThemeToken('--chart-tooltip-text', 'rgb(236, 255, 242)') },
             formatter(params: any) {
                 const list = Array.isArray(params) ? params : [];
                 if (!list.length) return '--';
@@ -66,7 +67,7 @@ export function buildTrendChartOption({ echarts, weatherData, metrics }: TrendCh
             itemWidth: metrics.legendItemWidth,
             itemHeight: metrics.legendItemHeight,
             itemGap: metrics.narrow ? 10 : 14,
-            textStyle: { color: '#2a5a3f', fontSize: metrics.legendFontSize },
+            textStyle: { color: readThemeToken('--chart-legend', 'rgb(42, 90, 63)'), fontSize: metrics.legendFontSize },
         },
         grid: {
             left: metrics.gridLeft,
@@ -78,9 +79,9 @@ export function buildTrendChartOption({ echarts, weatherData, metrics }: TrendCh
         xAxis: {
             type: 'category',
             data: dates,
-            axisLine: { lineStyle: { color: '#7fb79a' } },
+            axisLine: { lineStyle: { color: readThemeToken('--chart-axis-line', 'rgb(127, 183, 154)') } },
             axisLabel: {
-                color: '#2c6045',
+                color: readThemeToken('--chart-axis-label', 'rgb(44, 96, 69)'),
                 fontSize: metrics.axisFontSize,
                 rotate: metrics.xLabelRotate,
             },
@@ -92,8 +93,8 @@ export function buildTrendChartOption({ echarts, weatherData, metrics }: TrendCh
             min: yMin,
             max: yMax,
             axisLine: { show: false },
-            axisLabel: { color: '#2c6045', fontSize: metrics.axisFontSize },
-            nameTextStyle: { color: '#2c6045', fontSize: metrics.axisNameFontSize },
+            axisLabel: { color: readThemeToken('--chart-axis-label', 'rgb(44, 96, 69)'), fontSize: metrics.axisFontSize },
+            nameTextStyle: { color: readThemeToken('--chart-axis-label', 'rgb(44, 96, 69)'), fontSize: metrics.axisNameFontSize },
             splitLine: { lineStyle: { color: 'rgba(90, 150, 110, 0.18)' } },
         },
         series: [
@@ -105,8 +106,8 @@ export function buildTrendChartOption({ echarts, weatherData, metrics }: TrendCh
                 symbolSize: metrics.symbolSize,
                 data: dayTemps,
                 connectNulls: true,
-                lineStyle: { width: metrics.lineWidth, color: '#3cb46b' },
-                itemStyle: { color: '#3cb46b' },
+                lineStyle: { width: metrics.lineWidth, color: readThemeToken('--chart-temp-day', 'rgb(60, 180, 107)') },
+                itemStyle: { color: readThemeToken('--chart-temp-day', 'rgb(60, 180, 107)') },
                 areaStyle: {
                     color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
                         { offset: 0, color: 'rgba(60, 180, 107, 0.35)' },
@@ -117,14 +118,14 @@ export function buildTrendChartOption({ echarts, weatherData, metrics }: TrendCh
                 markPoint: {
                     symbolSize: metrics.markPointSize,
                     label: {
-                        color: '#ffffff',
+                        color: readThemeToken('--map-surface-white', 'rgb(255, 255, 255)'),
                         fontSize: metrics.markPointFontSize,
                         formatter(params: any) {
                             const value = Number(params?.value);
                             return Number.isFinite(value) ? `${value}°` : '';
                         },
                     },
-                    itemStyle: { color: '#2f9b58' },
+                    itemStyle: { color: readThemeToken('--chart-temp-day-mark', 'rgb(47, 155, 88)') },
                     data: [
                         { type: 'max', name: t('weather.maxMark') },
                         { type: 'min', name: t('weather.minMark') },
@@ -139,8 +140,8 @@ export function buildTrendChartOption({ echarts, weatherData, metrics }: TrendCh
                 symbolSize: metrics.symbolSize,
                 data: nightTemps,
                 connectNulls: true,
-                lineStyle: { width: metrics.lineWidth, color: '#2d8cff' },
-                itemStyle: { color: '#2d8cff' },
+                lineStyle: { width: metrics.lineWidth, color: readThemeToken('--chart-temp-night', 'rgb(45, 140, 255)') },
+                itemStyle: { color: readThemeToken('--chart-temp-night', 'rgb(45, 140, 255)') },
                 areaStyle: {
                     color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
                         { offset: 0, color: 'rgba(45, 140, 255, 0.32)' },
@@ -151,14 +152,14 @@ export function buildTrendChartOption({ echarts, weatherData, metrics }: TrendCh
                 markPoint: {
                     symbolSize: metrics.markPointSize,
                     label: {
-                        color: '#ffffff',
+                        color: readThemeToken('--map-surface-white', 'rgb(255, 255, 255)'),
                         fontSize: metrics.markPointFontSize,
                         formatter(params: any) {
                             const value = Number(params?.value);
                             return Number.isFinite(value) ? `${value}°` : '';
                         },
                     },
-                    itemStyle: { color: '#1f73d6' },
+                    itemStyle: { color: readThemeToken('--chart-temp-night-mark', 'rgb(31, 115, 214)') },
                     data: [
                         { type: 'max', name: t('weather.maxMark') },
                         { type: 'min', name: t('weather.minMark') },

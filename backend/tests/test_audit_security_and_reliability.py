@@ -18,8 +18,8 @@ from api import admin, api_keys_management, location, realtime_stats
 from api.agent_chat import routes as agent_routes
 from api.agent_chat import upstream as agent_upstream
 from api.auth import db as auth_db
-from api.auth import oauth, routes as auth_routes, schema as auth_schema, verification
-from domains.tiles.download import download as tile_download
+from api.auth import oauth, oauth_providers, routes as auth_routes, schema as auth_schema, verification
+from domains.tiles.download import download as tile_download, download_helpers as tile_download_helpers
 from domains.tiles.download.tile_engine import render_tile_url
 from services.ip_geo import IpGeoService
 
@@ -48,16 +48,16 @@ def isolated_auth_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_normalize_google_profile_strict_email_verified() -> None:
-    p_false = oauth._normalize_google_profile(
+    p_false = oauth_providers._normalize_google_profile(
         {"sub": "g-1", "email": "victim@example.com", "email_verified": "false"}
     )
-    p_true = oauth._normalize_google_profile(
+    p_true = oauth_providers._normalize_google_profile(
         {"sub": "g-2", "email": "user@example.com", "email_verified": "true"}
     )
-    p_bool_true = oauth._normalize_google_profile(
+    p_bool_true = oauth_providers._normalize_google_profile(
         {"sub": "g-3", "email": "user@example.com", "email_verified": True}
     )
-    p_none = oauth._normalize_google_profile(
+    p_none = oauth_providers._normalize_google_profile(
         {"sub": "g-4", "email": "user@example.com"}
     )
     assert p_false["email_verified"] is False
@@ -101,18 +101,18 @@ def test_verify_google_id_token_rejects_bad_issuer_and_handles_http_error(
         async def get(self, *args, **kwargs):
             return _FakeResp()
 
-    monkeypatch.setattr(oauth.httpx, "AsyncClient", _BadIssClient)
+    monkeypatch.setattr(oauth_providers.httpx, "AsyncClient", _BadIssClient)
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(oauth.verify_google_id_token("dummy-token"))
+        asyncio.run(oauth_providers.verify_google_id_token("dummy-token"))
     assert exc.value.status_code == 401
 
     class _FailingClient(_BadIssClient):
         async def get(self, *args, **kwargs):
             raise httpx.ConnectTimeout("timeout")
 
-    monkeypatch.setattr(oauth.httpx, "AsyncClient", _FailingClient)
+    monkeypatch.setattr(oauth_providers.httpx, "AsyncClient", _FailingClient)
     with pytest.raises(HTTPException) as exc2:
-        asyncio.run(oauth.verify_google_id_token("dummy-token"))
+        asyncio.run(oauth_providers.verify_google_id_token("dummy-token"))
     assert exc2.value.status_code == 503
 
 
@@ -122,8 +122,8 @@ def test_verify_google_id_token_rejects_bad_issuer_and_handles_http_error(
 def test_validate_tile_template_blocks_host_placeholders_and_s(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(tile_download, "_DOWNLOAD_ALLOW_PRIVATE_HOSTS", False)
-    monkeypatch.setattr(tile_download, "resolve_host_has_private_ip", lambda host: (False, "ok"))
+    monkeypatch.setattr(tile_download_helpers, "_DOWNLOAD_ALLOW_PRIVATE_HOSTS", False)
+    monkeypatch.setattr(tile_download_helpers, "resolve_host_has_private_ip", lambda host: (False, "ok"))
 
     for bad_url in (
         "http://1{x}7.0.0.1/{z}/{y}",
@@ -132,7 +132,7 @@ def test_validate_tile_template_blocks_host_placeholders_and_s(
         "https://{s}.tile.example.com/{z}/{x}/{y}.png",
     ):
         with pytest.raises(HTTPException) as exc:
-            tile_download._validate_tile_template(bad_url)
+            tile_download_helpers._validate_tile_template(bad_url)
         assert exc.value.status_code == 400
 
 

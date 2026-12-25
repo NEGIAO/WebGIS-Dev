@@ -39,7 +39,10 @@
                 </div>
             </div>
 
-            <div v-else class="keys-grid">
+            <div
+                v-else
+                class="keys-grid"
+            >
                 <div class="key-card">
                     <div class="key-header">
                         <h3>
@@ -53,7 +56,10 @@
                         </span>
                     </div>
                     <div class="key-body">
-                        <div v-if="editingKey === 'amap_key'" class="edit-form">
+                        <div
+                            v-if="editingKey === 'amap_key'"
+                            class="edit-form"
+                        >
                             <textarea
                                 v-model="editValues.amap_key"
                                 :placeholder="t('apiKeys.amapKeyPlaceholder')"
@@ -61,17 +67,29 @@
                                 class="key-input"
                             ></textarea>
                             <div class="button-group">
-                                <button class="btn btn-save" @click="saveKey('amap_key')">{{ t('apiKeys.save') }}</button>
-                                <button class="btn btn-cancel" @click="cancelEdit">{{ t('apiKeys.cancel') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-save"
+                                    @click="saveKey('amap_key')"
+                                >{{ t('apiKeys.save') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-cancel"
+                                    @click="cancelEdit"
+                                >{{ t('apiKeys.cancel') }}</button>
                             </div>
                         </div>
-                        <div v-else class="key-display">
+                        <div
+                            v-else
+                            class="key-display"
+                        >
                             <p class="key-value mono">
                                 {{ displayKeyValue('amap_key') }}
                             </p>
                             <div class="key-actions">
                                 <button
                                     v-if="keysStatus.amap_key?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="toggleReveal('amap_key')"
                                 >
@@ -79,14 +97,20 @@
                                 </button>
                                 <button
                                     v-if="keysStatus.amap_key?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="copyKey('amap_key')"
                                 >
                                     {{ copiedKey === 'amap_key' ? t('apiKeys.copied') : t('apiKeys.copy') }}
                                 </button>
-                                <button class="btn btn-edit" @click="startEdit('amap_key')">{{ t('apiKeys.edit') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-edit"
+                                    @click="startEdit('amap_key')"
+                                >{{ t('apiKeys.edit') }}</button>
                                 <button
                                     v-if="keysStatus.amap_key?.is_set"
+                                    type="button"
                                     class="btn btn-delete"
                                     @click="deleteKey('amap_key')"
                                 >
@@ -118,11 +142,15 @@
                             />{{ t('apiKeys.agentKey') }}
                         </h3>
                         <span :class="['status-badge', keysStatus.agent_api_key?.is_set ? 'set' : 'unset']">
-                            {{ keysStatus.agent_api_key?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
+                            {{ keysStatus.agent_api_key?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured')
+                            }}
                         </span>
                     </div>
                     <div class="key-body">
-                        <div v-if="editingKey === 'agent_api_key'" class="edit-form">
+                        <div
+                            v-if="editingKey === 'agent_api_key'"
+                            class="edit-form"
+                        >
                             <textarea
                                 v-model="editValues.agent_api_key"
                                 :placeholder="t('apiKeys.agentKeyPlaceholder')"
@@ -130,17 +158,29 @@
                                 class="key-input"
                             ></textarea>
                             <div class="button-group">
-                                <button class="btn btn-save" @click="saveKey('agent_api_key')">{{ t('apiKeys.save') }}</button>
-                                <button class="btn btn-cancel" @click="cancelEdit">{{ t('apiKeys.cancel') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-save"
+                                    @click="saveKey('agent_api_key')"
+                                >{{ t('apiKeys.save') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-cancel"
+                                    @click="cancelEdit"
+                                >{{ t('apiKeys.cancel') }}</button>
                             </div>
                         </div>
-                        <div v-else class="key-display">
+                        <div
+                            v-else
+                            class="key-display"
+                        >
                             <p class="key-value mono">
                                 {{ displayKeyValue('agent_api_key') }}
                             </p>
                             <div class="key-actions">
                                 <button
                                     v-if="keysStatus.agent_api_key?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="toggleReveal('agent_api_key')"
                                 >
@@ -148,14 +188,20 @@
                                 </button>
                                 <button
                                     v-if="keysStatus.agent_api_key?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="copyKey('agent_api_key')"
                                 >
                                     {{ copiedKey === 'agent_api_key' ? t('apiKeys.copied') : t('apiKeys.copy') }}
                                 </button>
-                                <button class="btn btn-edit" @click="startEdit('agent_api_key')">{{ t('apiKeys.edit') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-edit"
+                                    @click="startEdit('agent_api_key')"
+                                >{{ t('apiKeys.edit') }}</button>
                                 <button
                                     v-if="keysStatus.agent_api_key?.is_set"
+                                    type="button"
                                     class="btn btn-delete"
                                     @click="deleteKey('agent_api_key')"
                                 >
@@ -183,7 +229,10 @@
                         </span>
                     </div>
                     <div class="key-body">
-                        <div v-if="editingKey === 'tianditu_tk'" class="edit-form">
+                        <div
+                            v-if="editingKey === 'tianditu_tk'"
+                            class="edit-form"
+                        >
                             <textarea
                                 v-model="editValues.tianditu_tk"
                                 :placeholder="t('apiKeys.tiandituKeyPlaceholder')"
@@ -191,17 +240,29 @@
                                 class="key-input"
                             ></textarea>
                             <div class="button-group">
-                                <button class="btn btn-save" @click="saveKey('tianditu_tk')">{{ t('apiKeys.save') }}</button>
-                                <button class="btn btn-cancel" @click="cancelEdit">{{ t('apiKeys.cancel') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-save"
+                                    @click="saveKey('tianditu_tk')"
+                                >{{ t('apiKeys.save') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-cancel"
+                                    @click="cancelEdit"
+                                >{{ t('apiKeys.cancel') }}</button>
                             </div>
                         </div>
-                        <div v-else class="key-display">
+                        <div
+                            v-else
+                            class="key-display"
+                        >
                             <p class="key-value mono">
                                 {{ displayKeyValue('tianditu_tk') }}
                             </p>
                             <div class="key-actions">
                                 <button
                                     v-if="keysStatus.tianditu_tk?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="toggleReveal('tianditu_tk')"
                                 >
@@ -209,14 +270,20 @@
                                 </button>
                                 <button
                                     v-if="keysStatus.tianditu_tk?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="copyKey('tianditu_tk')"
                                 >
                                     {{ copiedKey === 'tianditu_tk' ? t('apiKeys.copied') : t('apiKeys.copy') }}
                                 </button>
-                                <button class="btn btn-edit" @click="startEdit('tianditu_tk')">{{ t('apiKeys.edit') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-edit"
+                                    @click="startEdit('tianditu_tk')"
+                                >{{ t('apiKeys.edit') }}</button>
                                 <button
                                     v-if="keysStatus.tianditu_tk?.is_set"
+                                    type="button"
                                     class="btn btn-delete"
                                     @click="deleteKey('tianditu_tk')"
                                 >
@@ -240,11 +307,15 @@
                             />{{ t('apiKeys.ovitalKey') }}
                         </h3>
                         <span :class="['status-badge', keysStatus.ovital_tdtkey?.is_set ? 'set' : 'unset']">
-                            {{ keysStatus.ovital_tdtkey?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
+                            {{ keysStatus.ovital_tdtkey?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured')
+                            }}
                         </span>
                     </div>
                     <div class="key-body">
-                        <div v-if="editingKey === 'ovital_tdtkey'" class="edit-form">
+                        <div
+                            v-if="editingKey === 'ovital_tdtkey'"
+                            class="edit-form"
+                        >
                             <textarea
                                 v-model="editValues.ovital_tdtkey"
                                 :placeholder="t('apiKeys.ovitalKeyPlaceholder')"
@@ -252,17 +323,29 @@
                                 class="key-input"
                             ></textarea>
                             <div class="button-group">
-                                <button class="btn btn-save" @click="saveKey('ovital_tdtkey')">{{ t('apiKeys.save') }}</button>
-                                <button class="btn btn-cancel" @click="cancelEdit">{{ t('apiKeys.cancel') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-save"
+                                    @click="saveKey('ovital_tdtkey')"
+                                >{{ t('apiKeys.save') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-cancel"
+                                    @click="cancelEdit"
+                                >{{ t('apiKeys.cancel') }}</button>
                             </div>
                         </div>
-                        <div v-else class="key-display">
+                        <div
+                            v-else
+                            class="key-display"
+                        >
                             <p class="key-value mono">
                                 {{ displayKeyValue('ovital_tdtkey') }}
                             </p>
                             <div class="key-actions">
                                 <button
                                     v-if="keysStatus.ovital_tdtkey?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="toggleReveal('ovital_tdtkey')"
                                 >
@@ -270,14 +353,20 @@
                                 </button>
                                 <button
                                     v-if="keysStatus.ovital_tdtkey?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="copyKey('ovital_tdtkey')"
                                 >
                                     {{ copiedKey === 'ovital_tdtkey' ? t('apiKeys.copied') : t('apiKeys.copy') }}
                                 </button>
-                                <button class="btn btn-edit" @click="startEdit('ovital_tdtkey')">{{ t('apiKeys.edit') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-edit"
+                                    @click="startEdit('ovital_tdtkey')"
+                                >{{ t('apiKeys.edit') }}</button>
                                 <button
                                     v-if="keysStatus.ovital_tdtkey?.is_set"
+                                    type="button"
                                     class="btn btn-delete"
                                     @click="deleteKey('ovital_tdtkey')"
                                 >
@@ -301,11 +390,15 @@
                             />{{ t('apiKeys.henuArcgisKey') }}
                         </h3>
                         <span :class="['status-badge', keysStatus.henu_arcgis_token?.is_set ? 'set' : 'unset']">
-                            {{ keysStatus.henu_arcgis_token?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
+                            {{ keysStatus.henu_arcgis_token?.is_set ? t('apiKeys.configured') :
+                                t('apiKeys.notConfigured') }}
                         </span>
                     </div>
                     <div class="key-body">
-                        <div v-if="editingKey === 'henu_arcgis_token'" class="edit-form">
+                        <div
+                            v-if="editingKey === 'henu_arcgis_token'"
+                            class="edit-form"
+                        >
                             <textarea
                                 v-model="editValues.henu_arcgis_token"
                                 :placeholder="t('apiKeys.henuArcgisKeyPlaceholder')"
@@ -313,17 +406,29 @@
                                 class="key-input"
                             ></textarea>
                             <div class="button-group">
-                                <button class="btn btn-save" @click="saveKey('henu_arcgis_token')">{{ t('apiKeys.save') }}</button>
-                                <button class="btn btn-cancel" @click="cancelEdit">{{ t('apiKeys.cancel') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-save"
+                                    @click="saveKey('henu_arcgis_token')"
+                                >{{ t('apiKeys.save') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-cancel"
+                                    @click="cancelEdit"
+                                >{{ t('apiKeys.cancel') }}</button>
                             </div>
                         </div>
-                        <div v-else class="key-display">
+                        <div
+                            v-else
+                            class="key-display"
+                        >
                             <p class="key-value mono">
                                 {{ displayKeyValue('henu_arcgis_token') }}
                             </p>
                             <div class="key-actions">
                                 <button
                                     v-if="keysStatus.henu_arcgis_token?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="toggleReveal('henu_arcgis_token')"
                                 >
@@ -331,14 +436,20 @@
                                 </button>
                                 <button
                                     v-if="keysStatus.henu_arcgis_token?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="copyKey('henu_arcgis_token')"
                                 >
                                     {{ copiedKey === 'henu_arcgis_token' ? t('apiKeys.copied') : t('apiKeys.copy') }}
                                 </button>
-                                <button class="btn btn-edit" @click="startEdit('henu_arcgis_token')">{{ t('apiKeys.edit') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-edit"
+                                    @click="startEdit('henu_arcgis_token')"
+                                >{{ t('apiKeys.edit') }}</button>
                                 <button
                                     v-if="keysStatus.henu_arcgis_token?.is_set"
+                                    type="button"
                                     class="btn btn-delete"
                                     @click="deleteKey('henu_arcgis_token')"
                                 >
@@ -362,11 +473,15 @@
                             />{{ t('apiKeys.cesiumKey') }}
                         </h3>
                         <span :class="['status-badge', keysStatus.cesium_ion_token?.is_set ? 'set' : 'unset']">
-                            {{ keysStatus.cesium_ion_token?.is_set ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
+                            {{ keysStatus.cesium_ion_token?.is_set ? t('apiKeys.configured') :
+                                t('apiKeys.notConfigured') }}
                         </span>
                     </div>
                     <div class="key-body">
-                        <div v-if="editingKey === 'cesium_ion_token'" class="edit-form">
+                        <div
+                            v-if="editingKey === 'cesium_ion_token'"
+                            class="edit-form"
+                        >
                             <textarea
                                 v-model="editValues.cesium_ion_token"
                                 :placeholder="t('apiKeys.cesiumKeyPlaceholder')"
@@ -374,17 +489,29 @@
                                 class="key-input"
                             ></textarea>
                             <div class="button-group">
-                                <button class="btn btn-save" @click="saveKey('cesium_ion_token')">{{ t('apiKeys.save') }}</button>
-                                <button class="btn btn-cancel" @click="cancelEdit">{{ t('apiKeys.cancel') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-save"
+                                    @click="saveKey('cesium_ion_token')"
+                                >{{ t('apiKeys.save') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-cancel"
+                                    @click="cancelEdit"
+                                >{{ t('apiKeys.cancel') }}</button>
                             </div>
                         </div>
-                        <div v-else class="key-display">
+                        <div
+                            v-else
+                            class="key-display"
+                        >
                             <p class="key-value mono">
                                 {{ displayKeyValue('cesium_ion_token') }}
                             </p>
                             <div class="key-actions">
                                 <button
                                     v-if="keysStatus.cesium_ion_token?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="toggleReveal('cesium_ion_token')"
                                 >
@@ -392,14 +519,20 @@
                                 </button>
                                 <button
                                     v-if="keysStatus.cesium_ion_token?.is_set"
+                                    type="button"
                                     class="btn btn-edit"
                                     @click="copyKey('cesium_ion_token')"
                                 >
                                     {{ copiedKey === 'cesium_ion_token' ? t('apiKeys.copied') : t('apiKeys.copy') }}
                                 </button>
-                                <button class="btn btn-edit" @click="startEdit('cesium_ion_token')">{{ t('apiKeys.edit') }}</button>
+                                <button
+                                    type="button"
+                                    class="btn btn-edit"
+                                    @click="startEdit('cesium_ion_token')"
+                                >{{ t('apiKeys.edit') }}</button>
                                 <button
                                     v-if="keysStatus.cesium_ion_token?.is_set"
+                                    type="button"
                                     class="btn btn-delete"
                                     @click="deleteKey('cesium_ion_token')"
                                 >
@@ -415,7 +548,10 @@
                 </div>
             </div>
 
-            <div v-if="!loading" class="backup-token-section">
+            <div
+                v-if="!loading"
+                class="backup-token-section"
+            >
                 <div class="section-header-row">
                     <h3>
                         <RefreshCcw
@@ -426,12 +562,19 @@
                     <p class="config-note">{{ t('apiKeys.backupPoolNote') }}</p>
                 </div>
                 <div class="backup-grid">
-                    <div v-for="item in managedApiKeys" :key="item.key" class="backup-card">
+                    <div
+                        v-for="item in managedApiKeys"
+                        :key="item.key"
+                        class="backup-card"
+                    >
                         <div class="backup-card-head">
                             <strong>{{ item.label }}</strong>
                             <span>{{ t('apiKeys.backupCount', { count: getBackupCount(item.key) }) }}</span>
                         </div>
-                        <div v-if="getBackups(item.key).length" class="backup-list">
+                        <div
+                            v-if="getBackups(item.key).length"
+                            class="backup-list"
+                        >
                             <div
                                 v-for="backup in getBackups(item.key)"
                                 :key="backup.id"
@@ -439,6 +582,7 @@
                             >
                                 <span>{{ t('apiKeys.backupItemSet', { n: Number(backup.priority || 0) + 1 }) }}</span>
                                 <button
+                                    type="button"
                                     class="btn btn-delete btn-compact"
                                     @click="deleteBackupKey(item.key, backup.id)"
                                 >
@@ -446,9 +590,15 @@
                                 </button>
                             </div>
                         </div>
-                        <p v-else class="backup-empty">{{ t('apiKeys.backupEmpty') }}</p>
+                        <p
+                            v-else
+                            class="backup-empty"
+                        >{{ t('apiKeys.backupEmpty') }}</p>
 
-                        <div v-if="editingBackupKey === item.key" class="backup-edit">
+                        <div
+                            v-if="editingBackupKey === item.key"
+                            class="backup-edit"
+                        >
                             <textarea
                                 v-model="backupEditValues[item.key]"
                                 class="key-input"
@@ -456,15 +606,28 @@
                                 :placeholder="t('apiKeys.backupPlaceholder', { label: item.label })"
                             ></textarea>
                             <div class="button-group">
-                                <button class="btn btn-save" @click="saveBackupKey(item.key)">
+                                <button
+                                    type="button"
+                                    class="btn btn-save"
+                                    @click="saveBackupKey(item.key)"
+                                >
                                     {{ t('apiKeys.saveBackup') }}
                                 </button>
-                                <button class="btn btn-cancel" @click="cancelBackupEdit">
+                                <button
+                                    type="button"
+                                    class="btn btn-cancel"
+                                    @click="cancelBackupEdit"
+                                >
                                     {{ t('apiKeys.cancel') }}
                                 </button>
                             </div>
                         </div>
-                        <button v-else class="btn btn-edit" @click="startBackupEdit(item.key)">
+                        <button
+                            v-else
+                            type="button"
+                            class="btn btn-edit"
+                            @click="startBackupEdit(item.key)"
+                        >
                             {{ t('apiKeys.addBackup') }}
                         </button>
                     </div>
@@ -481,9 +644,14 @@
                     />{{ t('apiKeys.agentParamsTitle') }}
                 </h3>
                 <div class="section-actions">
-                    <button class="btn btn-edit" @click="loadAgentConfigWrapper">{{ t('apiKeys.refresh') }}</button>
+                    <button
+                        type="button"
+                        class="btn btn-edit"
+                        @click="loadAgentConfigWrapper"
+                    >{{ t('apiKeys.refresh') }}</button>
                     <button
                         v-if="!editingAgentConfig"
+                        type="button"
                         class="btn btn-edit"
                         @click="startEditAgentConfig"
                     >
@@ -511,7 +679,10 @@
                 </div>
             </div>
 
-            <div v-else-if="editingAgentConfig" class="edit-form">
+            <div
+                v-else-if="editingAgentConfig"
+                class="edit-form"
+            >
                 <div class="config-grid">
                     <label class="config-item">
                         <span>Base URL</span>
@@ -590,17 +761,17 @@
                         ></textarea>
                     </label>
                     <label class="config-item">
-                        <span>流式模式（管理员默认）</span>
+                        <span>{{ t('admin.apiStreamModeLabel') }}</span>
                         <!-- V3.7.25 CR：改用 ThemedSelect——原生 <select> 是 CheckUiConventions
                              的只降不增棘轮指标，本批新增会直接导致门禁失败；ThemedSelect 同时
                              提供键盘可访问性（combobox/listbox）与触屏档 ≥40px 触达区。 -->
                         <ThemedSelect
                             v-model="agentConfigDraft.stream_mode"
                             :options="streamModeOptions"
-                            aria-label="流式模式（管理员默认）"
+                            :aria-label="t('admin.apiStreamModeLabel')"
                             style="margin-top: 8px;"
                         />
-                        <small class="config-hint">作为平台默认值：用户配置面板选「跟随管理员」时继承此设置。自动：优先流式并无缝降级；强制流式：非 SSE 时报错；关闭：非流式</small>
+                        <small class="config-hint">{{ t('admin.apiStreamModeHint') }}</small>
                     </label>
                     <label class="config-item config-item-full">
                         <span>System Prompt</span>
@@ -614,12 +785,23 @@
                 </div>
 
                 <div class="button-group">
-                    <button class="btn btn-save" @click="saveAgentConfigWrapper">{{ t('apiKeys.saveParams') }}</button>
-                    <button class="btn btn-cancel" @click="cancelEditAgentConfig">{{ t('apiKeys.cancel') }}</button>
+                    <button
+                        type="button"
+                        class="btn btn-save"
+                        @click="saveAgentConfigWrapper"
+                    >{{ t('apiKeys.saveParams') }}</button>
+                    <button
+                        type="button"
+                        class="btn btn-cancel"
+                        @click="cancelEditAgentConfig"
+                    >{{ t('apiKeys.cancel') }}</button>
                 </div>
             </div>
 
-            <div v-else class="config-view">
+            <div
+                v-else
+                class="config-view"
+            >
                 <div class="config-grid">
                     <div class="config-item">
                         <span>Base URL</span>
@@ -633,7 +815,7 @@
                         <span>Available Models</span>
                         <strong>{{
                             (agentConfig.available_models || []).join(', ') || t('apiKeys.notConfigured')
-                        }}</strong>
+                            }}</strong>
                     </div>
                     <div class="config-item">
                         <span>Timeout</span>
@@ -664,7 +846,7 @@
                         }}</strong>
                     </div>
                     <div class="config-item">
-                        <span>流式模式（管理员默认）</span>
+                        <span>{{ t('admin.apiStreamModeLabel') }}</span>
                         <strong>{{ streamModeLabels[agentConfig.stream_mode || 'auto'] }}</strong>
                     </div>
                     <div class="config-item config-item-full">
@@ -687,9 +869,14 @@
                     {{ defaultAIConfig.is_configured ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
                 </span>
                 <div class="section-actions">
-                    <button class="btn btn-edit" @click="loadDefaultAIConfig">{{ t('apiKeys.refresh') }}</button>
+                    <button
+                        type="button"
+                        class="btn btn-edit"
+                        @click="loadDefaultAIConfig"
+                    >{{ t('apiKeys.refresh') }}</button>
                     <button
                         v-if="!editingDefaultAI"
+                        type="button"
                         class="btn btn-edit"
                         @click="startEditDefaultAI"
                     >
@@ -698,7 +885,10 @@
                 </div>
             </div>
 
-            <p class="config-note" style="margin-bottom: 12px">{{ t('apiKeys.defaultAIDesc') }}</p>
+            <p
+                class="config-note"
+                style="margin-bottom: 12px"
+            >{{ t('apiKeys.defaultAIDesc') }}</p>
 
             <!-- 默认 AI 配置骨架：同上，字段更多（含 API Key / Base URL / 模型 / 提示词） -->
             <div
@@ -719,7 +909,10 @@
                 </div>
             </div>
 
-            <div v-else-if="editingDefaultAI" class="edit-form">
+            <div
+                v-else-if="editingDefaultAI"
+                class="edit-form"
+            >
                 <div class="config-grid">
                     <label class="config-item config-item-full">
                         <span>API Key</span>
@@ -761,18 +954,29 @@
                 </div>
 
                 <div class="button-group">
-                    <button class="btn btn-save" @click="saveDefaultAIConfig">{{ t('apiKeys.saveConfig') }}</button>
-                    <button class="btn btn-cancel" @click="cancelEditDefaultAI">{{ t('apiKeys.cancel') }}</button>
+                    <button
+                        type="button"
+                        class="btn btn-save"
+                        @click="saveDefaultAIConfig"
+                    >{{ t('apiKeys.saveConfig') }}</button>
+                    <button
+                        type="button"
+                        class="btn btn-cancel"
+                        @click="cancelEditDefaultAI"
+                    >{{ t('apiKeys.cancel') }}</button>
                 </div>
             </div>
 
-            <div v-else class="config-view">
+            <div
+                v-else
+                class="config-view"
+            >
                 <div class="config-grid">
                     <div class="config-item config-item-full">
                         <span>API Key</span>
                         <strong>{{
                             defaultAIConfig.api_key ? t('apiKeys.masked') : t('apiKeys.notConfigured')
-                        }}</strong>
+                            }}</strong>
                     </div>
                     <div class="config-item">
                         <span>Base URL</span>
@@ -805,7 +1009,9 @@
         </div>
 
         <div class="warning-box">
-            <span class="warning-icon"><AlertTriangle :size="16" /></span>
+            <span class="warning-icon">
+                <AlertTriangle :size="16" />
+            </span>
             <div class="warning-content">
                 <p><strong>{{ t('apiKeys.securityTitle') }}</strong></p>
                 <ul>
@@ -1096,7 +1302,7 @@ textarea.key-input {
     flex: 1 1 120px;
 }
 
-.backup-card > .btn {
+.backup-card>.btn {
     align-self: flex-start;
     flex: 0 0 auto;
 }
@@ -1384,6 +1590,7 @@ textarea.key-input {
 }
 
 @media (max-width: 900px) {
+
     .config-grid,
     .backup-grid {
         grid-template-columns: 1fr;
@@ -1461,16 +1668,17 @@ textarea.key-input {
     .key-actions .btn,
     .section-actions .btn,
     .backup-row .btn,
-    .backup-card > .btn {
+    .backup-card>.btn {
         flex: 1 1 auto;
     }
 
-    .backup-card > .btn {
+    .backup-card>.btn {
         align-self: stretch;
     }
 }
 
-@media (max-width: 640px), (max-width: 900px) and (orientation: portrait) {
+@media (max-width: 640px),
+(max-width: 900px) and (orientation: portrait) {
     .keys-grid {
         grid-template-columns: 1fr;
         gap: 12px;
@@ -1544,11 +1752,11 @@ textarea.key-input {
     .key-actions .btn,
     .section-actions .btn,
     .backup-row .btn,
-    .backup-card > .btn {
+    .backup-card>.btn {
         flex: 1 1 auto;
     }
 
-    .backup-card > .btn {
+    .backup-card>.btn {
         align-self: stretch;
     }
 }
@@ -1557,6 +1765,7 @@ textarea.key-input {
 
 /* 触屏档：标题/状态注释新增图标 glyph 同步放大（判据 pointer: coarse） */
 @media (pointer: coarse) {
+
     .keys-header h2 svg,
     .key-header h3 svg,
     .section-header-row h3 svg,

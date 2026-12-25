@@ -81,8 +81,8 @@
     left: 10%;
     width: 80%;
     height: 1px;
-    background: linear-gradient(90deg, transparent, #00ffff, transparent);
-    box-shadow: 0 0 8px #00ffff;
+    background: linear-gradient(90deg, transparent, var(--hud-cyan-bright), transparent);
+    box-shadow: 0 0 8px var(--hud-cyan-bright);
     filter: blur(1px);
 }
 
@@ -105,8 +105,8 @@
 .tag-dot {
     width: 4px;
     height: 4px;
-    background: #00ffff;
-    box-shadow: 0 0 6px #00ffff;
+    background: var(--hud-cyan-bright);
+    box-shadow: 0 0 6px var(--hud-cyan-bright);
     border-radius: 50%;
     animation: blink 1.5s infinite steps(2);
 }
@@ -122,7 +122,7 @@
 .nav-target-name {
     font-size: 16px;
     font-weight: 800;
-    color: #ffffff;
+    color: var(--text-on-brand);
     letter-spacing: 1px;
     text-shadow: 0 0 8px rgba(0, 255, 255, 0.5);
     max-width: 180px;
@@ -147,7 +147,7 @@
 .nav-distance {
     font-size: 15px;
     font-weight: 700;
-    color: #00ffff;
+    color: var(--hud-cyan-bright);
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     text-shadow: 0 0 6px rgba(0, 255, 255, 0.3);
 }
@@ -209,8 +209,8 @@
     height: 0;
     border-left: 5px solid transparent;
     border-right: 5px solid transparent;
-    border-bottom: 12px solid #00ffff;
-    filter: drop-shadow(0 0 4px #00ffff);
+    border-bottom: 12px solid var(--hud-cyan-bright);
+    filter: drop-shadow(0 0 4px var(--hud-cyan-bright));
 }
 
 .compass-center {
@@ -227,9 +227,9 @@
 .center-core {
     width: 4px;
     height: 4px;
-    background: #00ffff;
+    background: var(--hud-cyan-bright);
     border-radius: 50%;
-    box-shadow: 0 0 6px #00ffff;
+    box-shadow: 0 0 6px var(--hud-cyan-bright);
 }
 
 /* ==========================================================================
@@ -244,19 +244,19 @@
 }
 
 .arrived .hud-bg-glow {
-    background: linear-gradient(90deg, transparent, #00ffaa, transparent);
-    box-shadow: 0 0 10px #00ffaa;
+    background: linear-gradient(90deg, transparent, var(--hud-mint), transparent);
+    box-shadow: 0 0 10px var(--hud-mint);
 }
 
 .arrived .tag-dot, 
 .arrived .center-core {
-    background: #00ffaa;
-    box-shadow: 0 0 8px #00ffaa;
+    background: var(--hud-mint);
+    box-shadow: 0 0 8px var(--hud-mint);
 }
 
 .arrived .tag-text,
 .arrived .nav-distance {
-    color: #00ffaa;
+    color: var(--hud-mint);
     text-shadow: 0 0 8px rgba(0, 255, 170, 0.5);
 }
 
@@ -271,8 +271,8 @@
 }
 
 .arrived .hud-pointer {
-    border-bottom-color: #00ffaa;
-    filter: drop-shadow(0 0 6px #00ffaa);
+    border-bottom-color: var(--hud-mint);
+    filter: drop-shadow(0 0 6px var(--hud-mint));
     animation: pulse 1s infinite alternate; /* 到达后指针轻微扩张呼吸 */
 }
 

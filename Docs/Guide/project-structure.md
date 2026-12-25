@@ -57,6 +57,11 @@ WebGIS_Dev/
 │   ├── CheckUiConventions.py          # UI 约定门禁（硬错误 window.confirm/alert、transition:all + 四项棘轮指标：z-index 魔数 / 原生 select / 内联 svg / 硬编码色值）
 │   ├── CheckVueParadigm.py            # Vue 视图/实例分离范式完整性门禁（单 script src / 样式内聚禁外置 src / 零宏 / 零保留前缀 / 零原型公有方法）
 │   ├── CheckVersionConsistency.py     # 版本号一致性门禁（README 简介行/版本表首行/页脚 ⇄ CHANGELOG 首条；版本表恒定 3 行）
+│   ├── CheckArchGuardrails.py         # 架构防腐化门禁（前后端零环、禁遗留桶/纯通配垫片、Vue 内联脚本上限、超长文件棘轮）
+│   ├── CheckBundleBudget.py           # 前端包体积棘轮门禁（entry JS / 静态闭包 / 核心分片 gzip 只降不增）
+│   ├── arch-guardrails-baseline.json  # CheckArchGuardrails 的棘轮基线（--update 收紧）
+│   ├── bundle-budget-baseline.json    # CheckBundleBudget 的棘轮基线（--update 收紧）
+│   ├── BenchmarkBackend.py            # 开发期后端热点性能基准脚本（tracker/广播/瓦片下载阻塞/SQLite/SSE，不进 HF 运行时）
 │   ├── campus_fine_3d.py              # 校园正射影像 LOD2.5 精细三维建模与 GLB 直出（Blender 3.6+/4.x/5.x）
 │   ├── campus_output/                 # 建模脚本运行产物（campus_fine_3d.glb / verify_topdown.png，不入源码门禁）
 │   ├── SyncStructureTree.py           # 结构树文档 .js → .ts 批量同步辅助脚本
@@ -100,9 +105,17 @@ Docs/
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
 │   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md；2026-12-17-legacy-issue-cleanup.md；2026-12-18-bug-and-legacy-audit-fixes.md）
-│       ├── 2026-12-25/                # 超大模块拆分重构 + V3.7.49 暂存区审查与版本归并（2 篇）
+│       ├── 2026-12-25/                # 超大模块拆分重构 + V3.7.49/V3.7.50 暂存区审查 + 两轮优化台账与日志（10 篇）
 │       │   ├── 2026-12-25-large-module-modularization-refactor.md # 前后端 6+9 个大模块拆分为包/子模块/composable/子组件并保持既有测试与导出契约
-│       │   └── 2026-12-25-v3749-staged-review-and-consolidation.md # V3.7.49 暂存区 Code Review、AdminControlPanel ref 写入缺陷修复与版本统一
+│       │   ├── 2026-12-25-optimization-ledger.md # W1–W5 与 R2-W1–R2-W5 优化批次总台账（状态/数据/提交/门禁，已归并 V3.7.50）
+│       │   ├── 2026-12-25-r2-engineering-optimization.md # R2-W1–R2-W5 第二轮深度工程优化日志（性能/并发/拆包/令牌/盲区单测）
+│       │   ├── 2026-12-25-v3749-staged-review-and-consolidation.md # V3.7.49 暂存区 Code Review、AdminControlPanel ref 写入缺陷修复与版本统一
+│       │   ├── 2026-12-25-v3750-staged-review-and-consolidation.md # V3.7.50 暂存区 Code Review、PanelPort/tracker 4 处边界缺陷修复与版本归并
+│       │   ├── 2026-12-25-w1-frontend-perf.md # W1 前端性能：包体积棘轮门禁、入口按需加载、泄漏与响应式优化
+│       │   ├── 2026-12-25-w2-backend-perf.md # W2 后端性能与稳健性：基准脚本与 4 热点路径优化
+│       │   ├── 2026-12-25-w3-architecture-guardrails.md # W3 组织架构治理：消环、删遗留桶与防腐化门禁
+│       │   ├── 2026-12-25-w4-ux-interaction.md # W4 交互与体验：面板 URL 同步、触控目标、i18n 与主题令牌棘轮
+│       │   └── 2026-12-25-w5-quality-closure.md # W5 质量闭环：授权拍板项收口、盲区测试与 TODO 对账
 │       ├── 2026-12-24/                # V3.7.46 归并（4 篇）+ V3.7.47 归并（8 篇：高德旧版底图、全栈深度体检、IP/GPS 确认与 TOC、栅格色带、DBF 编码、分类规则重设计、规则列表 UI 修复与暂存区 Code Review）+ V3.7.48 分片加载失败恢复（1 篇）
 │       │   ├── 2026-12-24-amap-old-style7-basemap.md # 新增高德旧版 style=7 电子底图（GCJ 直连 / WGS 代理）与推荐收录
 │       │   ├── 2026-12-24-chunk-load-recovery.md # V3.7.48 发版后旧分片 404 / 动态导入失败的受保护整页恢复与 CF 404 长缓存根因

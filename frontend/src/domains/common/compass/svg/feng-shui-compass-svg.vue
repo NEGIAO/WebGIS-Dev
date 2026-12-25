@@ -95,7 +95,7 @@
                         :font-size="m.autoFontSize ? baseFontSize : layer.fontSize"
                         text-anchor="middle"
                         dominant-baseline="middle"
-                        font-family="楷书"
+                        font-family="'KaiTi', 'STKaiti', serif"
                         style="cursor: pointer"
                         @click="handleLatticeClick(textIndex, layerIndex)"
                     >
@@ -120,7 +120,7 @@
                             :font-size="m.autoFontSize ? baseFontSize : layer.fontSize"
                             text-anchor="middle"
                             dominant-baseline="middle"
-                            font-family="楷书"
+                            font-family="'KaiTi', 'STKaiti', serif"
                             style="cursor: pointer"
                             @click="handleLatticeClick(textIndex, layerIndex)"
                         >

@@ -531,4 +531,13 @@
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
 }
+
+@media (pointer: coarse) {
+    .action-btn,
+    .btn-icon-text,
+    .icon-btn {
+        min-height: 40px;
+        min-width: 40px;
+    }
+}
 </style>

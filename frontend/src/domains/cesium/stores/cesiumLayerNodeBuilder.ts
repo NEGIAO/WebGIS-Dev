@@ -8,8 +8,8 @@
  * 记录为空时返回空数组；二维/三维切换保留三维会话，目录及图层元数据持续可用。
  */
 
-import type { CesiumLayerRecord } from './cesiumLayers';
-import { isCesiumStyleSupportedType, isCesiumVectorType } from './cesiumLayers';
+import type { CesiumLayerRecord } from './cesiumLayerTypes';
+import { isCesiumStyleSupportedType, isCesiumVectorType } from './cesiumLayerTypes';
 import { getGroundCapability } from '../composables/terrain/groundPlacementCapabilities';
 import { EDITABLE_TYPES } from '../composables/draw/drawMeasureSpec';
 

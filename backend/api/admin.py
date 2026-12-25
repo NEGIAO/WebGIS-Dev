@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from api.admin_overview import get_admin_overview_sync, invalidate_admin_overview_cache
 from api.auth import get_auth_db_connection, require_admin
 from api.auth.guest_token import revoke_guest_uid
 from api.auth.system_config import (
@@ -86,7 +87,7 @@ def _normalize_sql_value(value: Any) -> Any:
 
 
 def _invalidate_table_cache(table_name: str) -> None:
-    """管理员直改配置/密钥表后失效对应进程内缓存。"""
+    """管理员直改配置/密钥/业务表后失效对应进程内缓存。"""
     normalized = str(table_name or "").strip().lower()
     if normalized == "system_config":
         invalidate_system_config_cache()
@@ -94,6 +95,18 @@ def _invalidate_table_cache(table_name: str) -> None:
         from api.api_keys_management import invalidate_api_key_cache
 
         invalidate_api_key_cache()
+    elif normalized == "announcements":
+        from api.statistics.center import invalidate_active_announcement_cache
+
+        invalidate_active_announcement_cache()
+        invalidate_admin_overview_cache()
+    elif normalized == "user_messages":
+        from api.statistics.center import invalidate_recent_messages_cache
+
+        invalidate_recent_messages_cache()
+        invalidate_admin_overview_cache()
+    elif normalized in {"users", "sessions"}:
+        invalidate_admin_overview_cache()
 
 
 def _list_tables_sync() -> List[Dict[str, Any]]:
@@ -401,6 +414,10 @@ def _publish_announcement_sync(message: str, admin_username: str) -> int:
             (message, admin_username, now_iso, now_iso),
         )
         conn.commit()
+        from api.statistics.center import invalidate_active_announcement_cache
+
+        invalidate_active_announcement_cache()
+        invalidate_admin_overview_cache()
         return int(cursor.lastrowid or 0)
 
 
@@ -419,27 +436,7 @@ def _get_l3_env_status() -> Dict[str, bool]:
 
 
 def _get_admin_overview_sync() -> Dict[str, Any]:
-    with _db_connection() as conn:
-        table_count = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        ).fetchone()
-
-        total_users = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
-        total_sessions = conn.execute("SELECT COUNT(*) AS cnt FROM sessions").fetchone()
-        total_messages = conn.execute("SELECT COUNT(*) AS cnt FROM user_messages").fetchone()
-        active_announcement = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM announcements WHERE is_active = 1"
-        ).fetchone()
-
-    return {
-        "table_count": int((dict(table_count).get("cnt") if table_count else 0) or 0),
-        "total_users": int((dict(total_users).get("cnt") if total_users else 0) or 0),
-        "total_sessions": int((dict(total_sessions).get("cnt") if total_sessions else 0) or 0),
-        "total_messages": int((dict(total_messages).get("cnt") if total_messages else 0) or 0),
-        "active_announcement": int((dict(active_announcement).get("cnt") if active_announcement else 0) or 0),
-        "l3_env_status": _get_l3_env_status(),
-        "snapshot_at": iso_now(),
-    }
+    return get_admin_overview_sync(_db_connection)
 
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])

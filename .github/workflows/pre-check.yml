@@ -30,6 +30,7 @@ jobs:
           python Scripts/CheckVueParadigm.py frontend/src
           python Scripts/CheckUiConventions.py
           python Scripts/CheckVersionConsistency.py
+          python Scripts/CheckArchGuardrails.py --quiet
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -44,6 +45,9 @@ jobs:
             npm ci || npm install
             npx eslint src --max-warnings=0
             npm run build --if-present
+            cd ..
+            python Scripts/CheckBundleBudget.py
+            cd frontend
             npm run typecheck --if-present
             npm run check:layer-definitions --if-present
             npm run check:basemap-catalog --if-present

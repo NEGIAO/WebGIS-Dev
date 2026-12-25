@@ -7,29 +7,29 @@
             <!-- 状态指示器 -->
             <div class="guide-pill">
                 <span class="pill-dot" :class="{ fp: isFirstPerson }" />
-                <span class="pill-label">{{ isFirstPerson ? '第一人称' : '第三人称' }}</span>
+                <span class="pill-label">{{ isFirstPerson ? t('panelUx.playerFirstPerson') : t('panelUx.playerThirdPerson') }}</span>
                 <span v-if="isFlying" class="pill-fly"><Plane :size="12" /></span>
-                <button class="pill-close" title="关闭提示" @click="$emit('close')"><X :size="14" /></button>
+                <button type="button" class="pill-close" :title="t('panelUx.playerCloseGuide')" :aria-label="t('panelUx.playerCloseGuide')" @click="$emit('close')"><X :size="14" /></button>
             </div>
             <!-- 键位提示条 -->
             <div class="guide-keys">
                 <span class="key-group">
                     <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>
-                    <em>移动</em>
+                    <em>{{ t('panelUx.playerMove') }}</em>
                 </span>
                 <span class="key-sep" />
                 <span class="key-group">
-                    <kbd>⇧</kbd><em>跑</em>
-                    <kbd>␣</kbd><em>跳</em>
+                    <kbd>⇧</kbd><em>{{ t('panelUx.playerSprint') }}</em>
+                    <kbd>␣</kbd><em>{{ t('panelUx.playerJump') }}</em>
                 </span>
                 <span class="key-sep" />
                 <span class="key-group">
-                    <kbd>V</kbd><em>视角</em>
-                    <kbd>F</kbd><em>飞行</em>
+                    <kbd>V</kbd><em>{{ t('panelUx.playerView') }}</em>
+                    <kbd>F</kbd><em>{{ t('panelUx.playerFly') }}</em>
                 </span>
                 <span class="key-sep" />
                 <span class="key-group">
-                    <span class="key-mouse"><Mouse :size="14" /></span><em>旋转</em>
+                    <span class="key-mouse"><Mouse :size="14" /></span><em>{{ t('panelUx.playerRotate') }}</em>
                 </span>
             </div>
         </div>

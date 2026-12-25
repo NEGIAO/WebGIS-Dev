@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.49）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.50）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -200,9 +200,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.50** | 2026-12-25 | 暂存区整批整合为唯一版本：归并 V3.7.49 后两轮 13 次全栈深度工程优化提交（Round 1 `W1-A`–`W5-A` + Round 2 `R2-W1`–`R2-W5`）——新增 `CheckBundleBudget` 与 `CheckArchGuardrails` 两道 CI 门禁，入口 JS gzip `57.68→23.27 kB`（`-59.7%`）、`HomeView` `-25.8%`、`CesiumContainer` `-11.1%`，零 `[INEFFECTIVE_DYNAMIC_IMPORT]` 警告；修复 7 处监听/定时器泄漏并以 `shallowRef`+`markRaw` 将 50k 要素扫描提速 `22.6×`；后端新增 `BenchmarkBackend` 基准，`OnlineUserTracker` 二级索引提速 `113×`、SQLite 单事务合并写 `-57.7%`、公告/留言/概览代际感知缓存、SSE O(N) 工具拼接与 GDAL/下载异步卸载；前后端循环依赖清零并删除遗留聚合桶，按职责拆分 9+3 个超大模块（`TS>700: 28→23`、`PY>850: 5→2`）；落地 UI 面板 URL 压缩状态与 `PanelPort` 三期（含 `cesium.mod.*`、`float.ol*` 与统一事件出口）、`hardcoded_hex` `435→172`、11 面板 40px 触屏热区、22 模板 i18n、132 个显式 `type="button"` 与盲区单测；修复本轮 Code Review 检出的 4 处边界缺陷（`FloatingAccountPanel` 打开同步、`CesiumToolPanel` 恢复展开与 `cesium.*` 清理、`useHomePanelUrlSync` 鉴权时机/游客判定与跨引擎清理、`tracker.py` `device_presence_id` 抑制快路径）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.49** | 2026-12-25 | 暂存区整批整合为唯一版本：前后端 15 个超大型模块零回归模块化拆分（后端 `sqlite_recovery`/`agent_chat` 路由与上游/`auth` 路由/`statistics`/`realtime_stats` 拆包或拆子模块；前端 `LandingView`/`AdminControlPanel`/`ChatPanelContent`/`GeorefStudio`/`LayerControlPanel`/`useHomeTocAndAttributeActions`/`useUserLayerActions`/`CloudShadowPass`/`ThreeGeospatialPipeline` 拆出子组件与 composable），保持既有路由、导出、monkeypatch 缝与测试契约不变；暂存区 Code Review 修复 `AdminControlPanel.ts` 表单回调未写入 `ref.value` 导致模型配置与新增记录输入失效（P1）；同步前后端结构文档与 `V3.7.49` 版本记录。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.48** | 2026-12-24 | 修复发版后旧分片 404 导致动态导入失败（`Failed to fetch dynamically imported module`）与点击注册入口无反应：新增 `chunkLoadRecovery` 受保护整页恢复（监听 `vite:preloadError` + `router.onError`，把失败导航的目标路由写入 hash 后整页重载；`sessionStorage` 30s 保护窗口防止无限刷新，被拦截时提示强制刷新）；`useViewTransitionNavigation` 分片失败不再二次 `router.push` 并消除未捕获 Promise 拒绝；`main.ts` 为 `router.isReady`、会话过期跳转与定位懒加载补 `.catch()`。根因包含生产 CDN 对 `/assets/*` 404 响应施加 1 年缓存（需同步收紧 Cloudflare 缓存规则）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.47** | 2026-12-24 | 暂存区整批整合为唯一版本：完成全栈深度体检（安全/认证/限流/配额/SQLite 索引与写穿缓存、GLB/CRS/GeoTIFF 安全上限、Hexbin 密铺与 RFC 7946 环序、Agent 流式解析与连接池、OL `wmts`/`xyz` 原点与 `styleGroup` 全链路、Cesium 跨域解耦/Wind2D/高程网格/Worker 池/`suspendEvents` 批处理、清理 11 个死文件及冗余依赖、`hardcoded_hex` 基线 503→435）；IP/GPS 自动定位改为非阻塞 3 秒确认移动并自动注册进 TOC「定位图层」；单波段栅格新增 14 色带 SSOT 与 TOC 即时切换（锁眼历史影像默认黑白、修复单条件 `any`/`all` 白屏）；Shapefile DBF 中文乱码（LDID/`CP936`/GBK 回退）修复；TOC「分类与规则」重设计（纯函数色带与唯一值/分位数/等间距/Jenks 分级）及规则列表错位修复；新增高德旧版电子底图 `style=7`（GCJ 直连 / WGS 代理）并收录常用推荐；同步放开本地 Git/仓外 worktree 规范（仅禁 `git push`）；本批 Code Review 全量修复 `admin.py` 删除 `sessions` `KeyError`、`statistics.py` 分页 COUNT 失配与 `SupabaseClient` 泄漏、`ip_geo` singleflight 取消挂死、`agent.ts` SSE 中止/超时与 402 契约对齐、`useUserLocation` 纠偏与实例作用域、`webglRasterRenderer` 常量波段/alpha 归零、`nonGeorefTiffLayer` 卸载泄漏与 `dataSourceLifecycle` 重复释放等 P0/P1/P2 问题。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -270,6 +270,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.49 · 开发中 · 最后更新 2026-12-25</sub>
+<sub>V3.7.50 · 开发中 · 最后更新 2026-12-25</sub>
 
 </div>

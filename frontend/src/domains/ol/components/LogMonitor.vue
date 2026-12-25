@@ -11,12 +11,14 @@
                     class="log-type-switcher"
                 >
                     <button
+                        type="button"
                         :class="['type-btn', { active: currentType === 'run' }]"
                         @click="switchType('run')"
                     >
                         RUN
                     </button>
                     <button
+                        type="button"
                         :class="['type-btn', { active: currentType === 'build' }]"
                         @click="switchType('build')"
                     >
@@ -41,22 +43,42 @@
 
                 <div class="divider"></div>
                 <span
-                    :class="[
-                        'status-dot',
-                        { active: isConnected, pending: streamDesired && !isConnected },
-                    ]"
-                ></span>
+:class="[
+                    'status-dot',
+                    { active: isConnected, pending: streamDesired && !isConnected },
+                ]"></span>
                 <span class="env-hint">{{ displaySourceLabel }}</span>
                 <div class="color-legend-wrap">
-                    <CircleHelp :size="13" class="legend-icon" />
+                    <CircleHelp
+                        :size="13"
+                        class="legend-icon"
+                    />
                     <div class="color-legend">
-                        <div class="legend-title">日志颜色说明</div>
-                        <div class="legend-item"><span class="dot" style="background:#f87171"></span>ERROR / FAILED / 5xx 服务端错误</div>
-                        <div class="legend-item"><span class="dot" style="background:#fbbf24"></span>WARN / 4xx 客户端错误</div>
-                        <div class="legend-item"><span class="dot" style="background:#109942"></span>INFO 普通信息</div>
-                        <div class="legend-item"><span class="dot" style="background:#4ade80"></span>SUCCESS / 2xx 成功</div>
-                        <div class="legend-item"><span class="dot" style="background:#818cf8"></span>[BUILD] 构建流程</div>
-                        <div class="legend-item"><span class="dot" style="background:#1ab142"></span>[RUN] 运行流程</div>
+                        <div class="legend-title">{{ t('panelUx.logLegendTitle') }}</div>
+                        <div class="legend-item"><span
+                                class="dot"
+                                style="background:var(--console-err)"
+                            ></span>{{ t('panelUx.logServerError') }}</div>
+                        <div class="legend-item"><span
+                                class="dot"
+                                style="background:var(--console-warn)"
+                            ></span>{{ t('panelUx.logClientError') }}</div>
+                        <div class="legend-item"><span
+                                class="dot"
+                                style="background:var(--console-info)"
+                            ></span>{{ t('panelUx.logInfo') }}</div>
+                        <div class="legend-item"><span
+                                class="dot"
+                                style="background:var(--console-success)"
+                            ></span>{{ t('panelUx.logSuccess') }}</div>
+                        <div class="legend-item"><span
+                                class="dot"
+                                style="background:var(--console-build)"
+                            ></span>{{ t('panelUx.logBuild') }}</div>
+                        <div class="legend-item"><span
+                                class="dot"
+                                style="background:var(--console-run)"
+                            ></span>{{ t('panelUx.logRun') }}</div>
                     </div>
                 </div>
             </div>
@@ -71,7 +93,7 @@
                         :is="isCopiedAll ? Check : Copy"
                         :size="14"
                     />
-                    <span class="btn-label">{{ isCopiedAll ? '已复制' : '复制全部' }}</span>
+                    <span class="btn-label">{{ isCopiedAll ? t('panelUx.copied') : t('panelUx.copyAll') }}</span>
                 </button>
 
                 <button
@@ -81,7 +103,7 @@
                     @click="clearLogs"
                 >
                     <Trash2 :size="14" />
-                    清空
+                    {{ t('panelUx.clear') }}
                 </button>
 
                 <button
@@ -93,7 +115,7 @@
                         :is="streamDesired ? Square : Play"
                         :size="14"
                     />
-                    {{ streamDesired ? '停止' : '开启' }}
+                    {{ streamDesired ? t('panelUx.stop') : t('panelUx.start') }}
                 </button>
             </div>
         </div>
@@ -107,7 +129,7 @@
                 v-for="(log, index) in logEntries"
                 :key="log.id"
                 class="log-line"
-                title="双击复制此行内容"
+                :title="t('panelUx.doubleClickCopyLine')"
                 @dblclick="copySingleLine(log.message)"
             >
                 <span class="line-number">{{ index + 1 }}</span>
@@ -130,7 +152,7 @@
 /* 保持原本的所有样式 */
 .log-type-switcher {
     display: flex;
-    background: #27272a;
+    background: var(--console-surface-alt);
     padding: 2px;
     border-radius: 4px;
 }
@@ -140,7 +162,7 @@
     font-size: 10px;
     border: none;
     background: transparent;
-    color: #71717a;
+    color: var(--console-muted);
     cursor: pointer;
     border-radius: 2px;
     font-weight: 700;
@@ -149,8 +171,8 @@
 }
 
 .type-btn.active {
-    background: #3f3f46;
-    color: #f4f4f5;
+    background: var(--console-border);
+    color: var(--console-text-bright);
 }
 
 .webgis-log-panel {
@@ -158,9 +180,9 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: #09090b;
-    color: #e4e4e7;
-    border: 1px solid #27272a;
+    background: var(--console-bg);
+    color: var(--console-text);
+    border: 1px solid var(--console-surface-alt);
     border-radius: 6px;
     font-family: 'Fira Code', 'Cascadia Code', Consolas, monospace;
     overflow: hidden;
@@ -168,14 +190,14 @@
 }
 
 .panel-header {
-    background: #18181b;
+    background: var(--console-surface);
     padding: 6px 12px;
     min-height: 36px;
     height: auto;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-bottom: 1px solid #27272a;
+    border-bottom: 1px solid var(--console-surface-alt);
     flex-wrap: wrap;
     gap: 6px;
 }
@@ -191,21 +213,21 @@
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.05em;
-    color: #a1a1aa;
+    color: var(--console-text-dim);
 }
 
 .divider {
     width: 1px;
     height: 14px;
-    background: #3f3f46;
+    background: var(--console-border);
 }
 
 .env-hint {
     font-size: 10px;
-    background: #27272a;
+    background: var(--console-surface-alt);
     padding: 1px 6px;
     border-radius: 4px;
-    color: #71717a;
+    color: var(--console-muted);
 }
 
 .color-legend-wrap {
@@ -216,13 +238,13 @@
 }
 
 .legend-icon {
-    color: #52525b;
+    color: var(--console-muted-strong);
 
     transition: color 0.2s;
 }
 
 .color-legend-wrap:hover .legend-icon {
-    color: #a1a1aa;
+    color: var(--console-text-dim);
 }
 
 .color-legend {
@@ -231,8 +253,8 @@
     top: calc(100% + 6px);
     left: 50%;
     transform: translateX(-50%);
-    background: #18181b;
-    border: 1px solid #3f3f46;
+    background: var(--console-surface);
+    border: 1px solid var(--console-border);
     border-radius: 6px;
     padding: 8px 12px;
     z-index: var(--z-float);
@@ -246,7 +268,7 @@
 
 .legend-title {
     font-size: 10px;
-    color: #71717a;
+    color: var(--console-muted);
     margin-bottom: 6px;
     font-weight: 600;
     letter-spacing: 0.05em;
@@ -257,7 +279,7 @@
     align-items: center;
     gap: 6px;
     font-size: 11px;
-    color: #a1a1aa;
+    color: var(--console-text-dim);
     padding: 2px 0;
 }
 
@@ -293,21 +315,21 @@
 
 .action-btn.secondary {
     background: transparent;
-    color: #a1a1aa;
+    color: var(--console-text-dim);
 }
 
 .action-btn.secondary:hover {
-    color: #f4f4f5;
-    background: #27272a;
+    color: var(--console-text-bright);
+    background: var(--console-surface-alt);
 }
 
 .action-btn.success {
-    background: #166534;
-    color: #bbf7d0;
+    background: var(--console-ok-bg);
+    color: var(--console-ok-text);
 }
 
 .action-btn.danger {
-    background: #7f1d1d;
+    background: var(--console-err-bg);
     color: var(--danger-light);
 }
 
@@ -329,18 +351,18 @@
 }
 
 .log-line:hover {
-    background: #18181b;
+    background: var(--console-surface);
 }
 
 .line-number {
-    color: #0bb867;
+    color: var(--console-stream);
     width: 24px;
     text-align: right;
     user-select: none;
 }
 
 .timestamp {
-    color: #52525b;
+    color: var(--console-muted-strong);
     flex-shrink: 0;
     font-size: 11px;
 }
@@ -348,33 +370,33 @@
 .content {
     word-break: break-all;
     white-space: pre-wrap;
-    color: #d4d4d8;
+    color: var(--console-text-mid);
 }
 
 .log-error {
-    color: #f87171;
+    color: var(--console-err);
     font-weight: 500;
 }
 
 .log-warning {
-    color: #fbbf24;
+    color: var(--console-warn);
 }
 
 .log-info {
-    color: #109942;
+    color: var(--console-info);
 }
 
 .log-success {
-    color: #4ade80;
+    color: var(--console-success);
 }
 
 .log-build {
-    color: #818cf8;
+    color: var(--console-build);
     font-weight: 500;
 }
 
 .log-run {
-    color: #1ab142;
+    color: var(--console-run);
     font-weight: 500;
 }
 
@@ -382,18 +404,18 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #3f3f46;
+    background: var(--console-border);
 
     transition: background 0.3s, box-shadow 0.3s;
 }
 
 .status-dot.active {
-    background: #22c55e;
-    box-shadow: 0 0 8px #22c55e;
+    background: var(--console-live);
+    box-shadow: 0 0 8px var(--console-live);
 }
 
 .status-dot.pending {
-    background: #eab308;
+    background: var(--console-paused);
 }
 
 /* --- 按照图片新增的 Lock scroll 样式 --- */
@@ -411,9 +433,9 @@
 .custom-checkbox {
     width: 14px;
     height: 14px;
-    border: 1px solid #3f3f46;
+    border: 1px solid var(--console-border);
     border-radius: 3px;
-    background: #18181b;
+    background: var(--console-surface);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -422,38 +444,38 @@
 }
 
 .custom-checkbox.checked {
-    border-color: #52525b;
-    background: #27272a;
+    border-color: var(--console-muted-strong);
+    background: var(--console-surface-alt);
 }
 
 .inner-check {
     width: 6px;
     height: 6px;
-    background: #5dce3a;
+    background: var(--console-accent);
     border-radius: 1px;
 }
 
 .lock-text {
     font-size: 11px;
-    color: #d4d8d6;
+    color: var(--console-text-soft);
     /* 稍微亮一点，符合图片感观 */
     font-weight: 500;
 }
 
 .lock-scroll-option:hover .lock-text {
-    color: #ffffff;
+    color: var(--text-on-brand);
 }
 
 .empty-tip {
     padding: 20px;
-    color: #3f3f46;
+    color: var(--console-border);
     font-style: italic;
 }
 
 .scan-line {
     width: 2px;
     height: 14px;
-    background: #4ade80;
+    background: var(--console-success);
     display: inline-block;
     animation: blink 1s infinite;
     vertical-align: middle;
@@ -657,7 +679,21 @@
 
     .webgis-log-panel .action-btn {
         padding: 8px;
-        min-width: 36px;
+        min-width: 40px;
+    }
+}
+
+@media (pointer: coarse) {
+
+    .webgis-log-panel .action-btn,
+    .webgis-log-panel .type-btn,
+    .webgis-log-panel button {
+        min-height: 40px;
+        min-width: 40px;
+    }
+
+    .webgis-log-panel {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
     }
 }
 </style>

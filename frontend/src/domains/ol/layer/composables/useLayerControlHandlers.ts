@@ -8,56 +8,14 @@
 import { watch } from 'vue';
 import { executeImport, type ImportContext } from '@common/data-import/pipeline';
 import { importRemoteService } from '@common/basemap/remoteServiceImport';
-import { abortTileSourceRequests, buildRequestProxyUrl, looksLikeVectorTileUrl } from '@ol/tile-source/index';
-import { ensureWmsServiceInfo, queryCandidateAtPoint } from '@common/basemap/wmsService';
-import { composeIdentifyHeading } from '@common/basemap/identifyPresentation';
-import { getQuerySource } from '@common/data-protocol/querySource';
+import { abortTileSourceRequests, looksLikeVectorTileUrl } from '@ol/tile-source/index';
+import { ensureWmsServiceInfo } from '@common/basemap/wmsService';
 import { detectTileYScheme, ensureWmtsServiceInfo } from '@common/basemap/xyzWmtsCapabilities';
 import {
     useRemoteServices,
     commitRemoteServiceRecord,
-    renderOrderedIds,
 } from '@common/basemap/remoteServices';
-import { useCompassStore } from '@common/compass/stores/useCompassStore';
-import { samplePixelRadius } from '@common/compass/services/compassCanvasStyle';
-import { fromLonLat, get as getProjection, transformExtent, toLonLat } from 'ol/proj';
-import { unByKey } from 'ol/Observable';
-
-/**
- * 判定本次地图点击是否已由罗盘消费，避免「点罗盘宫位 / 放置罗盘」同时触发地图属性查询。
- * - 放置模式：任意点击都用于罗盘定位，全部让路
- * - Vector：仅点击落在罗盘圆周内时让路，圆外仍可正常点查
- * - HUD：仅点击落在屏幕中央 HUD 占位内时让路
- */
-export function shouldSkipIdentifyForCompass(map: any, evt: any): boolean {
-    const compass = useCompassStore();
-    if (!compass.enabled) return false;
-
-    if (compass.placementMode) return true;
-
-    if (compass.mode === 'hud') {
-        const size = map?.getSize?.();
-        const pixel = evt?.pixel;
-        if (!Array.isArray(size) || size.length < 2 || !Array.isArray(pixel)) return true;
-        const half = Number(compass.hudSizePx || 340) / 2 + 16;
-        return Math.hypot(pixel[0] - size[0] / 2, pixel[1] - size[1] / 2) <= half;
-    }
-
-    if (compass.mode !== 'vector' || !compass.hasValidPosition) return false;
-
-    const pixel = evt?.pixel;
-    if (!Array.isArray(pixel)) return false;
-    const projection = map?.getView?.()?.getProjection?.();
-    const centerCoord = fromLonLat(
-        [Number(compass.position.lng), Number(compass.position.lat)],
-        projection,
-    ) as [number, number];
-    const centerPixel = map?.getPixelFromCoordinate?.(centerCoord);
-    if (!Array.isArray(centerPixel)) return false;
-    const radiusPx = samplePixelRadius(map, centerCoord, Number(compass.physicalRadiusMeters));
-    if (!Number.isFinite(radiusPx)) return false;
-    return Math.hypot(pixel[0] - centerPixel[0], pixel[1] - centerPixel[1]) <= radiusPx;
-}
+import { get as getProjection, transformExtent } from 'ol/proj';
 
 /** 图层控制处理器装配依赖（由 HomeView/图层树宿主注入） */
 export interface LayerControlHandlersOptions {
@@ -153,166 +111,63 @@ export function createLayerControlHandlers({
         }
     }
 
-    // ========== 在线服务要素点查（结果上报 HomeView 属性信息面板，与上传图层共用同一 UI） ==========
-    let arcgisIdentifyInfo: any = null; // 自定义底图流程的可查询服务（兼容保留）
-    let identifyClickKey: any = null; // singleclick 监听句柄
-    let identifyBoundMap: any = null;
     const remoteStore = useRemoteServices();
+    type IdentifyController = ReturnType<(typeof import('./useServiceFeatureIdentify'))['createServiceFeatureIdentify']>;
+    let identifyController: IdentifyController | null = null;
+    let identifyPromise: Promise<void> | null = null;
+    let pendingArcgisInfo: any = null;
+    let disposed = false;
+
+    function ensureIdentifyLoaded(): void {
+        if (disposed || identifyController || identifyPromise) return;
+        identifyPromise = import('./useServiceFeatureIdentify')
+            .then(({ createServiceFeatureIdentify }) => {
+                if (disposed) return;
+                identifyController = createServiceFeatureIdentify({
+                    selectedLayerRef,
+                    mapInstanceRef,
+                    onIdentifyResult,
+                    shouldSuppressIdentify,
+                    isAttributeQueryEnabledRef,
+                });
+                if (pendingArcgisInfo) {
+                    identifyController.bindArcgisIdentify(pendingArcgisInfo);
+                }
+            })
+            .catch(() => {
+                identifyPromise = null;
+            });
+    }
+
+    function bindArcgisIdentify(info: any): void {
+        pendingArcgisInfo = info;
+        if (identifyController) identifyController.bindArcgisIdentify(info);
+        else ensureIdentifyLoaded();
+    }
+
+    function disableArcgisIdentify(): void {
+        pendingArcgisInfo = null;
+        identifyController?.disableArcgisIdentify();
+    }
+
+    const stopRemoteIdentifyWatch = watch(
+        () => remoteStore.records.value.some((record) => record.queryable),
+        (hasQueryable) => {
+            if (hasQueryable) ensureIdentifyLoaded();
+        },
+        { immediate: true },
+    );
+
     // 在线服务加载去重状态：进行中的任务与近期成功结果（见 loadCustomMap）
     let inFlightCustomLoad: { key: string; promise: Promise<any> } | null = null;
     const recentCustomLoads = new Map<string, { at: number; result: any }>();
 
-    /**
-     * 收集可查询候选：自定义底图服务 + 注册表中可见且开放 Query 的全部服务。
-     * 每个勾选的子图层展开为独立候选（精确 top:单层），并按视觉叠放序
-     * （renderOrderedIds：头部=最上层）排序 —— 点击命中的第一组即用户看到的最上层要素。
-     */
-    function collectIdentifyCandidates() {
-        const candidates = [];
-        if (arcgisIdentifyInfo && selectedLayerRef?.value === 'custom') {
-            candidates.push({ serviceTitle: arcgisIdentifyInfo.title || '自定义服务', info: arcgisIdentifyInfo });
-        }
-        for (const record of remoteStore.records.value) {
-            if (!record.visible || !record.queryable) continue;
-            if (record.kind === 'wms') {
-                candidates.push({
-                    serviceTitle: record.title || record.url,
-                    info: { ...record, wms: true },
-                });
-                continue;
-            }
-            if (record.kind !== 'arcgis') continue;
-            for (const name of renderOrderedIds(record)) {
-                candidates.push({
-                    serviceTitle: record.title || record.url,
-                    info: { ...record, arcgis: true },
-                    subLayerName: name,
-                });
-            }
-        }
-        return candidates;
-    }
-
-    // 点查序号：连续点击时仅最后一次点击允许上报，防止慢请求过期回填
-    let identifySeq = 0;
-
-    async function handleMapIdentify(evt: any) {
-        if (isAttributeQueryEnabledRef && !isAttributeQueryEnabledRef.value) return;
-        if (shouldSuppressIdentify?.()) return;
-        if (shouldSkipIdentifyForCompass(mapInstanceRef?.value, evt)) return;
-        const candidates = collectIdentifyCandidates();
-        if (!candidates.length) return;
-        const map = mapInstanceRef?.value;
-        if (!map || !evt?.coordinate) return;
-
-        const view = map.getView();
-        const size = map.getSize();
-        if (!size?.[0]) return;
-        const lonLat = toLonLat(evt.coordinate, view.getProjection());
-        let extentDeg: any[] = [];
-        try {
-            extentDeg = transformExtent(view.calculateExtent(size), view.getProjection(), 'EPSG:4326');
-        } catch {
-            /* 投影转换失败时留空 —— 仅 identify 回退路径消费 */
-        }
-
-        const seq = ++identifySeq;
-
-        // 并发查询全部候选，统一归一化为 { candidate, hits:[{layerName,attributes}] }
-        // 请求通道带硬超时 + 后端代理兜底（见 wmsService.requestServiceJson），
-        // 保证 Promise 必然落地。
-        const settled = await Promise.allSettled(
-            candidates.map((candidate) =>
-                queryCandidateAtPoint(
-                    candidate,
-                    lonLat as [number, number],
-                    { extent: extentDeg, width: size[0], height: size[1] },
-                    { buildProxyUrl: buildRequestProxyUrl },
-                ),
-            ),
-        );
-
-        // 过期响应（期间用户又点击了别处）直接丢弃
-        if (seq !== identifySeq) return;
-
-        // 失败诊断：逐候选输出原因（跨域/超时/HTTP 状态），便于现场定位
-        settled.forEach((entry, index) => {
-            if (entry.status === 'rejected') {
-                console.warn(
-                    '[Identify] 候选查询失败:',
-                    candidates[index]?.subLayerName || candidates[index]?.serviceTitle || '(未知)',
-                    '→',
-                    entry.reason?.message,
-                );
-            }
-        });
-
-        // ── 只取视觉最上层有命中的候选的首条要素（与 ArcGIS Pro 行为一致）──
-        // 命中即回调 onIdentifyResult 上报至左下角「属性信息」面板；
-        // 无命中 / 全部失败不打扰用户（原因已进控制台）。
-        for (const entry of settled) {
-            if (entry.status !== 'fulfilled') continue;
-            const { candidate, hits } = entry.value;
-            const hit = hits?.[0];
-            if (!hit) continue;
-            const attributes = hit.attributes && Object.keys(hit.attributes).length
-                ? hit.attributes
-                : {
-                    服务名称: candidate.serviceTitle || '在线服务',
-                    图层名称: hit.layerName || '—',
-                    提示: '该服务未返回可查询属性',
-                };
-            const registered = getQuerySource(`rsvc:${candidate.info?.id || ''}`);
-            onIdentifyResult?.({
-                title: composeIdentifyHeading(candidate.serviceTitle, hit.layerName),
-                attributes,
-                sourceId: registered?.id,
-                sourceName: registered?.name || candidate.serviceTitle,
-            });
-            return;
-        }
-    }
-
-    function unbindIdentifyListener() {
-        if (identifyClickKey !== null) {
-            unByKey(identifyClickKey);
-            identifyClickKey = null;
-        }
-        identifyBoundMap = null;
-    }
-
-    function ensureIdentifyListener(map: any) {
-        if (identifyBoundMap === map && identifyClickKey !== null) return;
-        unbindIdentifyListener();
-        if (!map) return;
-        identifyClickKey = map.on('singleclick', handleMapIdentify);
-        identifyBoundMap = map;
-    }
-
-    function bindArcgisIdentify(info: any) {
-        arcgisIdentifyInfo = info;
-        ensureIdentifyListener(mapInstanceRef?.value);
-    }
-
-    function disableArcgisIdentify() {
-        arcgisIdentifyInfo = null;
-    }
-
-    // 点击查询监听常驻绑定：地图就绪即挂载，地图实例变更时解绑旧监听再绑定新地图。
-    const stopMapWatch = mapInstanceRef
-        ? watch(
-              mapInstanceRef,
-              (map) => {
-                  ensureIdentifyListener(map);
-              },
-              { immediate: true },
-          )
-        : null;
-
     function dispose() {
-        stopMapWatch?.();
-        unbindIdentifyListener();
-        arcgisIdentifyInfo = null;
+        disposed = true;
+        stopRemoteIdentifyWatch();
+        pendingArcgisInfo = null;
+        identifyController?.dispose();
+        identifyController = null;
     }
 
     /**

@@ -225,6 +225,132 @@ def _upsert_guest_identity_record_sync(record: Dict[str, Any]) -> None:
         conn.commit()
 
 
+def _record_visit_bundle_sync(
+    username: str,
+    visit_record: Dict[str, Any],
+    event_record: Dict[str, Any],
+    guest_record: Optional[Dict[str, Any]] = None,
+) -> int:
+    """单事务合并写入 user_visits / user_metrics / visit_tracking_events / guest_identity_records。
+
+    将原本 3 次独立 commit（synchronous=FULL 下 3 次 fsync）合并为 1 次，显著降低写入延迟与锁竞争。
+    """
+    now_iso = _iso(_utc_now())
+
+    with _pkg()._db_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_visits (
+                username, ip, city, latitude, longitude, visit_time, user_agent, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                username,
+                str(visit_record.get("ip") or "unknown"),
+                str(visit_record.get("city") or "Unknown"),
+                visit_record.get("latitude"),
+                visit_record.get("longitude"),
+                str(visit_record.get("visit_time") or get_current_shanghai_time()),
+                str(visit_record.get("user_agent") or "Unknown"),
+                now_iso,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO user_metrics (username, total_visit_count, updated_at)
+            VALUES (?, 1, ?)
+            ON CONFLICT(username)
+            DO UPDATE SET
+                total_visit_count = user_metrics.total_visit_count + 1,
+                updated_at = excluded.updated_at
+            """,
+            (username, now_iso),
+        )
+        cursor = conn.execute(
+            """
+            INSERT INTO visit_tracking_events (
+                username, role, guest_uid, quota_subject, ip, ip_city, ip_region, ip_country,
+                latitude, longitude, coord_source, geo_permission, gps_accuracy, gps_error,
+                gps_timestamp, encoded_pos, visit_time, user_agent, created_at,
+                supabase_sync_status, supabase_sync_error, supabase_synced_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(event_record.get("username") or "unknown"),
+                str(event_record.get("role") or "guest"),
+                str(event_record.get("guest_uid") or ""),
+                str(event_record.get("quota_subject") or str(event_record.get("username") or "unknown")),
+                str(event_record.get("ip") or "unknown"),
+                str(event_record.get("ip_city") or "Unknown"),
+                str(event_record.get("ip_region") or "Unknown"),
+                str(event_record.get("ip_country") or "Unknown"),
+                event_record.get("latitude"),
+                event_record.get("longitude"),
+                _normalize_coord_source(event_record.get("coord_source")),
+                _normalize_geo_permission(event_record.get("geo_permission")),
+                event_record.get("gps_accuracy"),
+                str(event_record.get("gps_error") or ""),
+                str(event_record.get("gps_timestamp") or ""),
+                str(event_record.get("encoded_pos") or "0"),
+                str(event_record.get("visit_time") or get_current_shanghai_time()),
+                str(event_record.get("user_agent") or "Unknown"),
+                str(event_record.get("created_at") or now_iso),
+                str(event_record.get("supabase_sync_status") or "pending"),
+                str(event_record.get("supabase_sync_error") or ""),
+                event_record.get("supabase_synced_at"),
+            ),
+        )
+        event_id = int(cursor.lastrowid or 0)
+
+        if guest_record and str(guest_record.get("guest_uid") or "").strip():
+            from api.auth.user import _guest_username_from_uid
+
+            guest_uid = str(guest_record.get("guest_uid") or "").strip()
+            g_username = str(guest_record.get("username") or "user")
+            g_role = normalize_role(guest_record.get("role"), g_username)
+            derived_username = _guest_username_from_uid(guest_uid)
+            stable_username = g_username if g_username and g_username != "user" else derived_username
+            conn.execute(
+                """
+                INSERT INTO guest_identity_records (
+                    guest_uid, username, role, guest_device_id, ip, coord_source,
+                    geo_permission, encoded_pos, last_latitude, last_longitude,
+                    user_agent, visit_count, first_seen_at, last_seen_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                ON CONFLICT(guest_uid) DO UPDATE SET
+                    role = excluded.role,
+                    guest_device_id = excluded.guest_device_id,
+                    ip = excluded.ip,
+                    coord_source = excluded.coord_source,
+                    geo_permission = excluded.geo_permission,
+                    encoded_pos = excluded.encoded_pos,
+                    last_latitude = excluded.last_latitude,
+                    last_longitude = excluded.last_longitude,
+                    user_agent = excluded.user_agent,
+                    visit_count = visit_count + 1,
+                    last_seen_at = excluded.last_seen_at
+                """,
+                (
+                    guest_uid,
+                    stable_username,
+                    g_role,
+                    str(guest_record.get("guest_device_id") or "").strip(),
+                    str(guest_record.get("ip") or "unknown"),
+                    _normalize_coord_source(guest_record.get("coord_source")),
+                    _normalize_geo_permission(guest_record.get("geo_permission")),
+                    str(guest_record.get("encoded_pos") or "0"),
+                    _coerce_float(guest_record.get("latitude")),
+                    _coerce_float(guest_record.get("longitude")),
+                    str(guest_record.get("user_agent") or ""),
+                    now_iso,
+                    now_iso,
+                ),
+            )
+
+        conn.commit()
+        return event_id
+
+
 def _get_visit_tracking_event_sync(event_id: int) -> Optional[Dict[str, Any]]:
     with _pkg()._db_connection() as conn:
         row = conn.execute(

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const apiGetRuntimeMapTokensMock = vi.fn();
 
-vi.mock('@/api/backend', () => ({
+vi.mock('@/api/backend/runtime', () => ({
     apiGetRuntimeMapTokens: (...args: any[]) => apiGetRuntimeMapTokensMock(...args),
 }));
 

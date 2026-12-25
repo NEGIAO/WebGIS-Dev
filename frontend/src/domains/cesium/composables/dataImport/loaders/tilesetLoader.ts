@@ -336,7 +336,14 @@ function importTilesetFromDirectoryFallback({
         input.style.display = 'none';
         document.body.appendChild(input);
 
+        let focusTimer: ReturnType<typeof setTimeout> | null = null;
+
         function cleanup() {
+            window.removeEventListener('focus', onFocus);
+            if (focusTimer !== null) {
+                clearTimeout(focusTimer);
+                focusTimer = null;
+            }
             if (input.parentNode) {
                 document.body.removeChild(input);
             }
@@ -379,7 +386,8 @@ function importTilesetFromDirectoryFallback({
 
         const onFocus = () => {
             window.removeEventListener('focus', onFocus);
-            setTimeout(() => {
+            focusTimer = setTimeout(() => {
+                focusTimer = null;
                 if (!input.files || input.files.length === 0) {
                     cleanup();
                     resolve(null);

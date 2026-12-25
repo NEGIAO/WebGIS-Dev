@@ -26,7 +26,7 @@ import {
     setGroundOffset,
 } from '../terrain/groundPlacementService';
 import { collectEntityShapes, serializeShapes, type LayerShape } from '../../utils/cesiumLayerSerialization';
-import { isCesiumVectorType } from '@cesium-domain/stores/cesiumLayers';
+import { isCesiumVectorType } from '@cesium-domain/stores/cesiumLayerTypes';
 import { exportFeaturesAsStyledKml, exportFeaturesAsStyledKmz, type StyledExportFeature } from '@common/layer-tree/actions/styledKmlExport';
 import { copyTextToClipboard, downloadTextFile, sanitizeFileName } from '../../utils/browserIo';
 import {

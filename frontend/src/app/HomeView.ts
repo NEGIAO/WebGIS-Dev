@@ -4,7 +4,7 @@
  *           具体状态与路由分发下沉至 useHomePanels、useHomeEngineSwitch 与 useHomeLayerAndMapRouting，
  *           本文件负责组件注册、核心引用装配与模板统一暴露。
  */
-import { defineAsyncComponent, defineComponent, ref, type Ref } from 'vue';
+import { computed, defineAsyncComponent, defineComponent, ref, type ComputedRef, type Ref } from 'vue';
 import { Leaf, ChevronLeft } from '@lucide/vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '@common/app/stores/useAppStore';
@@ -13,13 +13,13 @@ import { useMessage } from '@common/shell/useMessage';
 import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';
 import type { QueryResultEnvelope } from '@common/data-protocol/querySource';
 import { MAP_VIEW_CESIUM, useMapViewUrlState } from '@ol/url-state/useMapViewUrlState';
+import { useRealtimeStats } from '@common/user/composables/useRealtimeStats';
 
 import TopBar from '@common/shell/TopBar.vue';
 import ControlsPanel from '@common/shell/ControlsPanel.vue';
 import MapContainer from '@ol/components/MapContainer.vue';
 import MagicCursor from '@common/shell/MagicCursor.vue';
 import FloatingAccountPanel from '@common/user/components/FloatingAccountPanel.vue';
-import PresenceVerificationModal from '@common/user/components/PresenceVerificationModal.vue';
 import PersistentAnnouncementBar from '@common/shell/PersistentAnnouncementBar.vue';
 import ResizeHandle from '@common/shell/ResizeHandle.vue';
 
@@ -32,6 +32,7 @@ import {
 } from './composables/useHomePanels';
 import { useHomeEngineSwitch } from './composables/useHomeEngineSwitch';
 import { useHomeLayerAndMapRouting } from './composables/useHomeLayerAndMapRouting';
+import { useHomePanelUrlSync } from './composables/useHomePanelUrlSync';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
 import { registerDomainPanelLoader } from '@common/shell/domainPanelRegistry';
 
@@ -56,6 +57,13 @@ const AttributeTable = defineResilientAsync(() => import('@ol/layer/components/A
 	// 属性表首屏即数据网格：表格骨架预占行高，避免打开瞬间的塌陷
 	variant: 'table',
 });
+const PresenceVerificationModal = defineResilientAsync(
+	() => import('@common/user/components/PresenceVerificationModal.vue'),
+	{
+		label: '验证窗口加载失败，请检查网络后重试',
+		minHeight: 160,
+	},
+);
 const SidePanel = defineAsyncComponent({
     loader: loadSidePanelModule,
     delay: 0,
@@ -103,6 +111,7 @@ export class Instance {
     public MAX_SIDE_PANEL_RATIO = MAX_SIDE_PANEL_RATIO;
 
     public logMonitorVisible!: Ref<boolean>;
+    public hasPresenceChallenge!: ComputedRef<boolean>;
     public sharedCustomBasemapUrl!: Ref<string>;
     public is3DMode!: Ref<boolean>;
     public mapContainerRef = ref<any>(null);
@@ -154,6 +163,7 @@ export class Instance {
     public handleGeorefRestored!: (payload: any) => Promise<void>;
     public handleActivateFeature!: (feature: any) => void;
     public handleSwitchSidePanelTab!: (tab: string) => void;
+    public handleSwitchToolboxTab!: (tab: string) => void;
     public handleControlsOpenTab!: (tab: string) => void;
     public handleControlsToggleTab!: (tab: string) => void;
     public handleControlsToggleToolboxTab!: (tab: string) => void;
@@ -254,6 +264,8 @@ export class Instance {
 
         const { logMonitorVisible } = storeToRefs(useAppStore());
         this.logMonitorVisible = logMonitorVisible;
+        const { presenceVerification } = useRealtimeStats();
+        this.hasPresenceChallenge = computed(() => Boolean(presenceVerification.value));
 
         const { customBasemapUrl: sharedCustomBasemapUrl } = useSharedCustomBasemapUrl();
         this.sharedCustomBasemapUrl = sharedCustomBasemapUrl;
@@ -307,6 +319,7 @@ export class Instance {
         this.handleGeorefRestored = panels.handleGeorefRestored;
         this.handleActivateFeature = panels.handleActivateFeature;
         this.handleSwitchSidePanelTab = panels.handleSwitchSidePanelTab;
+        this.handleSwitchToolboxTab = panels.handleSwitchToolboxTab;
         this.handleControlsOpenTab = panels.handleControlsOpenTab;
         this.handleControlsToggleTab = panels.handleControlsToggleTab;
         this.handleControlsToggleToolboxTab = panels.handleControlsToggleToolboxTab;
@@ -424,6 +437,20 @@ export class Instance {
         this.handleLayerSelected = routing.handleLayerSelected;
         this.handleMapCoreReady = routing.handleMapCoreReady;
         this.handleMapCoreFailed = routing.handleMapCoreFailed;
+
+        useHomePanelUrlSync({
+            is3DMode: this.is3DMode,
+            isSidePanelCollapsed: panels.isSidePanelCollapsed,
+            shouldLoadSidePanel: panels.shouldLoadSidePanel,
+            activeSidePanelTab: panels.activeSidePanelTab,
+            toolboxTab: panels.toolboxTab,
+            isWeatherBoardMode: panels.isWeatherBoardMode,
+            shouldLoadWeatherChartPanel: panels.shouldLoadWeatherChartPanel,
+            logMonitorVisible,
+            isAccountPanelOpen: panels.isAccountPanelOpen,
+            openCompassPanel: panels.openCompassPanel,
+            openGeorefPanel: panels.openGeorefPanel,
+        });
     }
 
     public handleToggleMagicActive = (val: boolean): void => {

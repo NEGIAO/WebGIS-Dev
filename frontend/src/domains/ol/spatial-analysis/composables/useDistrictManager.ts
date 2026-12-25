@@ -3,8 +3,6 @@
  * 负责行政区边界加载、聚焦、可见性控制
  */
 
-import { DistrictManager } from '@ol/services/DistrictManager';
-
 /**
  * 创建行政区划管理功能
  * @param {Object} deps - 依赖注入
@@ -24,26 +22,35 @@ export function createDistrictManagerFeature({
     serializeManagedFeatures,
 }: Record<string, any>) {
     let districtManagerRef: any = null;
+    let districtManagerPromise: Promise<any> | null = null;
+    let disposed = false;
 
     /**
-     * 确保行政区划管理器已初始化
-     * @returns {DistrictManager|null} 管理器实例
+     * 按需懒加载并确保行政区划管理器已初始化（避免 2D 首屏同步拉入 DistrictManager）。
      */
-    function ensureDistrictManager() {
-        if (!mapInstance.value) return null;
-
-        if (!districtManagerRef) {
-            districtManagerRef = new DistrictManager({
-                map: mapInstance.value,
-                tocStore,
-                userDataLayers,
-                emitUserLayersChange,
-                emitGraphicsOverview,
-                serializeManagedFeatures,
-            });
+    async function ensureDistrictManager() {
+        if (disposed || !mapInstance.value) return null;
+        if (districtManagerRef) return districtManagerRef;
+        if (!districtManagerPromise) {
+            districtManagerPromise = import('@ol/services/DistrictManager')
+                .then(({ DistrictManager }) => {
+                    if (disposed || !mapInstance.value) return null;
+                    districtManagerRef = new DistrictManager({
+                        map: mapInstance.value,
+                        tocStore,
+                        userDataLayers,
+                        emitUserLayersChange,
+                        emitGraphicsOverview,
+                        serializeManagedFeatures,
+                    });
+                    return districtManagerRef;
+                })
+                .catch((error) => {
+                    districtManagerPromise = null;
+                    throw error;
+                });
         }
-
-        return districtManagerRef;
+        return districtManagerPromise;
     }
 
     /**
@@ -60,7 +67,7 @@ export function createDistrictManagerFeature({
             throw new Error('行政区 adcode 必须是 6 位（省市县）或 12 位（乡镇村）数字');
         }
 
-        const manager = ensureDistrictManager();
+        const manager = await ensureDistrictManager();
         if (!manager) {
             throw new Error('地图尚未初始化');
         }
@@ -78,9 +85,8 @@ export function createDistrictManagerFeature({
      * @param {boolean} visible - 是否可见
      */
     function setDistrictLayerVisibility(adcode: any, visible: boolean) {
-        const manager = ensureDistrictManager();
-        if (manager) {
-            manager.setDistrictLayerVisibility(adcode, visible);
+        if (districtManagerRef) {
+            districtManagerRef.setDistrictLayerVisibility(adcode, visible);
         }
     }
 
@@ -91,9 +97,8 @@ export function createDistrictManagerFeature({
      * @param {boolean} visible - 是否显示标注
      */
     function setDistrictLabelVisibility(adcode: any, visible: boolean) {
-        const manager = ensureDistrictManager();
-        if (manager) {
-            manager.setDistrictLabelVisibility(adcode, visible);
+        if (districtManagerRef) {
+            districtManagerRef.setDistrictLabelVisibility(adcode, visible);
         }
     }
 
@@ -102,9 +107,8 @@ export function createDistrictManagerFeature({
      * @param {string} adcode - 行政区划代码
      */
     function removeDistrictLayer(adcode: any) {
-        const manager = ensureDistrictManager();
-        if (manager) {
-            manager.removeDistrictLayer(adcode);
+        if (districtManagerRef) {
+            districtManagerRef.removeDistrictLayer(adcode);
         }
     }
 
@@ -113,6 +117,8 @@ export function createDistrictManagerFeature({
      * 组件卸载时调用，避免内存泄漏
      */
     function disposeDistrictManager() {
+        disposed = true;
+        districtManagerPromise = null;
         if (districtManagerRef) {
             districtManagerRef.dispose?.();
             districtManagerRef = null;

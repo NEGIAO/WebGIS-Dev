@@ -17,7 +17,7 @@ import {
 	type SetupContext,
 } from 'vue';
 import { CloudSun, Crosshair, MapPin, RefreshCw, X } from '@lucide/vue';
-import { useWeatherStore } from '@/stores';
+import { useWeatherStore } from '@common/weather/stores/useWeatherStore';
 import { useMessage } from '@common/shell/useMessage';
 import { useWeatherCharts } from '@common/weather/composables/useWeatherCharts';
 import { useWeatherData } from '@common/weather/composables/useWeatherData';

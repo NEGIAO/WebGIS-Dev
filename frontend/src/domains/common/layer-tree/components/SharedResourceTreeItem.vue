@@ -10,7 +10,8 @@
             <button
                 v-if="isFolder"
                 class="shared-tree-toggle"
-                :aria-label="expanded ? '折叠' : '展开'"
+                type="button"
+                :aria-label="expanded ? t('panelUx.foldAria') : t('panelUx.expand')"
                 @click.stop="toggleFolder"
             >
                 <ChevronRight
@@ -23,6 +24,7 @@
 
             <button
                 v-if="!isFolder"
+                type="button"
                 class="shared-tree-file-btn"
                 :title="node.path"
                 @click="handleFileClick"

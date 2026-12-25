@@ -8,7 +8,7 @@
             ref="tabsNavRef"
             class="tabs-nav"
             role="tablist"
-            aria-label="管理后台页签"
+            :aria-label="t('panelUx.adminTabsAria')"
             @mousedown="onTabsNavDragStart"
             @mousemove="onTabsNavDragMove"
             @mouseup="onTabsNavDragEnd"

@@ -1,7 +1,7 @@
 import { get as getProjection } from 'ol/proj.js';
 import { register, setProjectionCodeLookup } from 'ol/proj/proj4.js';
 import proj4 from 'proj4';
-import backendAPI from '@/api/backend';
+import backendAPI from '@/api/backend/client';
 import { buildProj4DefForCode, isProj4String, projDefinitionAlias } from './crsPresets';
 import {
     extractWktAuthorityCodeFromText,

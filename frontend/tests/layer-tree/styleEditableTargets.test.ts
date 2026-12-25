@@ -18,8 +18,8 @@ vi.mock('@common/basemap/remoteServices', async (importOriginal) => {
     const actual = await importOriginal<any>();
     return { ...actual, useRemoteServices: () => ({ records: { value: [] } }) };
 });
-import { collectStyleEditableLayerNodes } from '../../src/domains/ol/stores/layer/layerHelpers';
-import { useLayerStore } from '../../src/domains/ol/stores/useLayerStore';
+import { collectStyleEditableLayerNodes } from '../../src/domains/common/layer-tree/stores/layer/layerHelpers';
+import { useLayerStore } from '../../src/domains/common/layer-tree/stores/useLayerStore';
 
 /** TOC layer 节点最小夹具；actions.style 是样式页签目标的唯一判据。 */
 function layerNode(id: string, style: boolean | undefined, extra: Record<string, unknown> = {}) {

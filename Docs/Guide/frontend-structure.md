@@ -77,12 +77,14 @@ frontend/src/
 │   │   ├── useGoogleOneTapAuth.ts  # Google One Tap 鉴权初始化与 SDK 轮询加载
 │   │   ├── useHomeCrossEngineTransfer.ts  # HomeView 跨引擎 2D↔3D 图层迁移编排
 │   │   ├── useHomeDistrictActions.ts  # HomeView 行政区边界加载与切换动作
+│   │   ├── homeEngineViewBridge.ts  # 2D↔3D 视图快照换算、URL Query Patch 构建与 Agent 引擎适配器工厂（R2-W3 拆分）
 │   │   ├── useHomeEngineSwitch.ts  # HomeView 2D/3D 引擎切换与 Agent 运行时状态适配器
 │   │   ├── useHomeLayerAndMapRouting.ts  # HomeView 图层操作桥接、底图与地图路由编排
 │   │   ├── useHomeRasterAndExtentActions.ts  # HomeView 栅格样式/范围框选与回注上图动作
 │   │   ├── useHomeTocAndAttributeActions.ts  # HomeView TOC 图层、行政区边界与属性表动作聚合门面
 │   │   ├── useHomeVisitLogger.ts  # HomeView 访问记录上报逻辑
 │   │   ├── useHomePanels.ts  # HomeView 面板互斥开关与响应式布局交互
+│   │   ├── useHomePanelUrlSync.ts  # HomeView 壳层与 ui 压缩参数三阶段双向同步
 │   │   ├── useLandingGithubAndVersion.ts  # 落地页 GitHub 开源指标、Star 趋势图降级与 README 版本号拉取/本地缓存
 │   │   ├── useLandingObservers.ts  # 落地页数字滚动、入场动效、锚点 scroll spy 与视口断点监听
 │   │   ├── useLazyModules.ts  # CesiumContainer / SidePanel 懒加载 + 重试逻辑（**重试必须复用同一静态字面量 specifier**：带 `?t=${Date.now()}` 的运行时变量 specifier 无法被 Vite 分析，dev 抛 Unknown variable dynamic import、prod 指向不存在路径；瞬态失败判据覆盖 Chromium/Firefox/Safari 三种措辞 + 150ms×n 退避）
@@ -359,7 +361,8 @@ frontend/src/
 │   │   │   │   │   ├── wayLine/  # 航线规划算法分层
 │   │   │   │   │   │   ├── geometry.ts  # 几何原语（相交/面积/旋转还原/点积叉积/距离）
 │   │   │   │   │   │   ├── path.ts  # 单角度方案、区间串接、区内最短路（Dijkstra）
-│   │   │   │   │   │   └── scan.ts  # 相机间距、候选角、扫描行与区间排序
+│   │   │   │   │   │   ├── scan.ts  # 相机间距、候选角、扫描行与区间排序
+│   │   │   │   │   │   └── types.ts  # 航线共享常量与类型（打破 wayLine ↔ wayLineCalc 环）
 │   │   │   │   │   └── wayLineCalc.ts  # 规划入口（类型 + calculatePlanarRoute）
 │   │   │   ├── player-controller/
 │   │   │   │   ├── dynamicObject.ts  # 动态物体
@@ -419,7 +422,8 @@ frontend/src/
 │   │   │       └── lercDecode.worker.ts  # LERC 瓦片解码 Worker（主线程卡顿修复）
 │   │   ├── stores/
 │   │   │   ├── cesiumLayerNodeBuilder.ts  # Cesium 元数据 → TOC 树节点映射（TYPE_LABELS 含 draw/route；sourceType = cesium-draw / cesium-route / cesium-data；矢量类开放 style/label/copyCoordinates/exportLayerData（含 KML）+ soloEvent，贴合地形/恢复高程由 groundPlacementCapabilities 能力表驱动，**编辑要素判据读 drawMeasureSpec.EDITABLE_TYPES + record.shapeType**；坐标系/AOI 显式关闭）
-│   │   │   ├── cesiumLayers.ts  # Cesium 三维数据元数据店（OPACITY_SUPPORTED_TYPES 含 draw；MANAGED_CATEGORIES = {'draw','route'} 免于 loadedDataSources 清除；setStyle/setLabelVisible/solo/copyCoordinates/exportData/fitToTerrain/resetTerrainFit/requestAttributeTable/editFeature + isCesiumStyleSupportedType/isCesiumVectorType 类型判据；record 增加 labelVisible/style/shapeType 留痕，registerDrawing 可携带具体几何类型）
+│   │   │   ├── cesiumLayers.ts  # Cesium 三维数据元数据店（OPACITY_SUPPORTED_TYPES 含 draw；MANAGED_CATEGORIES = {'draw','route'} 免于 loadedDataSources 清除；setStyle/setLabelVisible/solo/copyCoordinates/exportData/fitToTerrain/resetTerrainFit/requestAttributeTable/editFeature；record 增加 labelVisible/style/shapeType 留痕，registerDrawing 可携带具体几何类型）
+│   │   │   ├── cesiumLayerTypes.ts  # Cesium 图层元数据契约类型与类型能力白名单判据（R2-W3 拆分）
 │   │   │   └── useDrawMeasureStore.ts  # 3D 绘制/测量面板↔引擎共享状态（measureOptions/style/activeType/drawing/lastResult/records；只存可序列化数据，禁止 Cartesian3/Entity 入店）
 │   │   ├── utils/
 │   │   │   ├── browserIo.ts  # 浏览器侧文本剪贴与文件落盘（copyTextToClipboard 含非安全上下文 textarea 兜底 / downloadTextFile / sanitizeFileName；绘制面板与 TOC 坐标导出共用）
@@ -471,8 +475,10 @@ frontend/src/
 │   │   ├── basemap/
 │   │   │   ├── basemapPresets.ts  # 底图预设纯数据（BASEMAP_PRESETS + ALL_BASEMAP_PRESETS + URL_LAYER_OPTIONS，零 ol/cesium 依赖，自 ol 域迁入）
 │   │   │   ├── basemapOptions.ts  # 底图选项常量 + 公开 1-based URL 图层编号双向 helper（底图名为中文定义层动态维护，不做英文同步）
+│   │   │   ├── basemapUrlBounds.ts # 底图 URL 编号纯数值边界（零依赖，供入口路由与 useUrlParamStore 校验，由 check-basemap-catalog 校核）
 │   │   │   ├── basemapRegistry.ts  # 双引擎底图选择规范化、旧路由兼容与历史年份分组
 │   │   │   ├── useWaybackCatalog.ts  # ESRI Wayback 动态历史影像目录（OL/Cesium 共用 composable，按需加载并映射为统一目录条目；经 resolveWaybackTileUrl 取规范模板，findByUrl 兼容 xyz_url 别名）
+│   │   │   ├── remoteServicePersistence.ts  # 自定义 XYZ/MVT 持久化、WMS 样式快照与查询源注册辅助（R2-W3 拆分）
 │   │   │   ├── remoteServices.ts  # 在线服务注册表（WMS/WMTS/MVT/XYZ/ArcGIS 元数据 SSOT：多子层选择/顺序、逐层参数、渲染签名、TOC 动作与引擎定位 API）
 │   │   │   ├── remoteServiceImport.ts  # 在线源事务：引擎 staging、共享记录更新仲裁、原子提交与旧源补偿
 │   │   │   ├── remoteServiceNodeBuilder.ts  # 注册表记录 → TOC「在线服务」分组节点（folder + 多选子图层叶子；WMS/WMTS/ArcGIS 动态支持拖拽排序）
@@ -567,6 +573,7 @@ frontend/src/
 │   │   │       └── useChatStore.ts  # Chat 状态
 │   │   ├── command-bus/
 │   │   │   ├── GISCommander.ts  # Agent 工具门面（检索/底图/相机/天气；地图变更经 MapCommandBus）
+│   │   │   ├── gisCommanderSearch.ts  # 附近意图识别、Nominatim/高德分级检索与定位落地（R2-W3 拆分）
 │   │   ├── compass/
 │   │   │   ├── components/
 │   │   │   │   ├── CompassControlPanel.vue
@@ -587,7 +594,6 @@ frontend/src/
 │   │   │   ├── svg/
 │   │   │   │   ├── feng-shui-compass-svg.ts  # 风水罗盘 SVG 渲染器（纯几何计算 + SVG 输出，模板经 render proxy 调用）
 │   │   │   │   ├── feng-shui-compass-svg.vue
-│   │   │   │   ├── feng-shui-compass-svg.ts  # 罗盘实例层（几何计算/路径生成/文字变换/刻度）
 │   │   │   │   ├── Explanation/
 │   │   │   │   │   ├── circle_explanation.json
 │   │   │   │   │   ├── compass_explanation.json
@@ -661,6 +667,7 @@ frontend/src/
 │   │   │   ├── jsonReader.ts  # 大 JSON 在临时 Worker 内读取/解析，取消即终止、已解析对象保持身份
 │   │   │   ├── largeFileConfirm.ts  # 大体积数据导入前遮罩确认工具（≥50 MB 警告 / ≥200 MB 高危，交由用户决策）
 │   │   │   ├── progressFormat.ts  # 导入任务与统一 loading 遮罩共用的进度/字节格式化纯函数
+│   │   │   ├── importActivityBridge.ts # 零 pipeline 依赖的导入活动桥接层（供 App/GlobalLoading 首屏消费，由 pipeline 模块绑定）
 │   │   │   ├── useImportActivity.ts  # 全局居中 HUD/TOC 活动投影、阶段真实进度、活跃优先与取消
 │   │   │   ├── pipeline/  # 双引擎导入生命周期协议，不持有 SDK 对象或第二份图层元数据
 │   │   │   │   ├── types.ts  # 请求/结果/逐项上下文、提交回执、反馈与定址输入契约
@@ -807,7 +814,14 @@ frontend/src/
 │   │   │   │   ├── contextMenu.ts  # 右键菜单项构建
 │   │   │   │   └── types.ts  # 菜单项/能力/多选上下文类型
 │   │   │   └── stores/
+│   │   │       ├── layer/
+│   │   │       │   ├── index.ts  # barrel export
+│   │   │       │   ├── layerHelpers.ts  # 图层工具函数
+│   │   │       │   └── layerTreeBuilder.ts  # 图层树构建器
 │   │   │       ├── layerRemovalHandler.ts  # 图层移除回调注册表（跨域解耦：引擎域注册、common 触发）
+│   │   │       ├── useFeatureStyleStore.ts  # 要素高亮样式（原始样式 Map shallowRef 避免批量 Style 深度代理）
+│   │   │       ├── useLayerStore.ts  # 图层状态（引擎无关，自 ol/stores 归位）
+│   │   │       ├── useSwipeConfigStore.ts  # 卷帘配置
 │   │   │       └── useTOCStore.ts  # TOC 元数据状态
 │   │   │   ├── components/AmapAoiInjectDialog.vue  # 高德 AOI 注入弹窗（引擎无关，自 ol/search 上移）
 │   │   │   ├── components/AmapAoiInjectDialog.ts  # 高德 AOI 注入弹窗实例层（JSON 解析校验与注入触发）
@@ -911,11 +925,15 @@ frontend/src/
 │   │   │   ├── index.ts  # 路由与守卫
 │   │   │   ├── querySyncScheduler.ts  # URL 参数逐帧合并写回调度器（request/flush/cancel；外部并发改动文件，本次仅补登记）
 │   │   │   ├── urlConstants.ts  # URL 常量
-│   │   │   ├── urlParamSanitizer.ts  # URL 占位参数清洗（s/loc/p/cs 空值剔除）
+│   │   │   ├── panelCodec.ts  # UI 面板位图 Base62 压缩编解码（1. 前缀 + 4-bit XOR 校验）
+│   │   │   ├── panelPort.ts  # 面板 URL 恢复注册式端口（含懒挂载暂存补发）
+│   │   │   ├── panelRegistry.ts  # UI 面板树状逻辑 ID、稳定 bit 槽位与互斥组 SSOT
+│   │   │   ├── urlParamSanitizer.ts  # URL 占位参数清洗（s/loc/p/cs/ui 空值剔除）
 │   │   │   ├── urlQueryReader.ts  # hash/query 参数统一读取
 │   │   │   ├── useBasemapUrlMapping.ts  # 底图 URL 参数映射
 │   │   │   ├── useMapViewUrlState.ts  # 地图视图 URL 状态（2D/3D 切换）
 │   │   │   └── stores/
+│   │   │       ├── usePanelUrlStore.ts  # UI 面板 URL 状态聚合与三阶段懒恢复队列
 │   │   │       └── useUrlParamStore.ts  # URL 参数管理
 │   │   ├── user/
 │   │   │   ├── components/
@@ -954,6 +972,7 @@ frontend/src/
 │   │   │   │   ├── useAuthIdentity.ts
 │   │   │   │   ├── useTurnstile.ts  # 官方脚本加载、单次挑战控制器与发码内嵌门禁（销毁/超时/并发/令牌消费重建）
 │   │   │   │   ├── useUserActivity.ts  # 前端真人交互与非侵入式 URL 变化追踪器（配合在线僵尸协同判定）
+│   │   │   │   ├── useRealtimePresence.ts  # 僵尸验证挑战状态机与 Presence Beacon / Headers（R2-W3 拆分）
 │   │   │   │   └── useRealtimeStats.ts  # SSE 在线统计（ticket + 指数退避 + auth 变化重连 + offline beacon + presence ping + 前后端协同僵尸验证/关闭确认）
 │   │   │   ├── services/
 │   │   │   │   ├── auth.ts  # 鉴权工具
@@ -968,6 +987,7 @@ frontend/src/
 │   │   │   ├── browserDownload.ts  # 浏览器下载触发工具（Blob / URL 两种模式）
 │   │   │   ├── clipboard.ts  # 剪贴板工具（复制文本，降级 execCommand）
 │   │   │   ├── datetime.ts  # 日期时间格式化单源（parseDateValue/formatDateTime/formatTimeShort/formatDateEpoch）
+│   │   │   ├── themeTokens.ts  # 读取 CSS 主题令牌（SSR/Node 安全回退，R2-W4）
 │   │   │   ├── defineResilientAsync.ts  # 异步组件韧性工厂（结构化骨架占位 + 线性退避重试 + 超时兜底；variant 选 panel/chat/cards/table/list，布局内联、观感走 skeleton.css）
 │   │   │   ├── labelValidator.ts  # 标签校验
 │   │   │   ├── mapDefaults.ts  # 跨域地图默认参数单源（DEFAULT_SEARCH_ZOOM/MAX_SEARCH_ZOOM）
@@ -978,6 +998,7 @@ frontend/src/
 │   │   │   ├── viewScaleConverter.ts  # 兼容入口（再导出 viewScale/ 模块；旧 API 签名不变）
 │   │   │   ├── viewScale/
 │   │   │   │   ├── constants.ts  # 双引擎尺度系统常量（地球半径/容差/FOV 默认/相机高度与 OL zoom 边界，含兼容别名）
+│   │   │   │   ├── index.ts  # viewScale barrel export
 │   │   │   │   ├── constants-and-precision.ts  # 常量+浮点工具聚合（兼容入口）
 │   │   │   │   ├── precision.ts  # nearlyEqual 浮点判定 + 负零归一化 + 边界钳制
 │   │   │   │   ├── webMercator.ts  # EPSG:3857 zoom↔resolution + 纬度修正（groundResolution）
@@ -1115,6 +1136,8 @@ frontend/src/
 │       │   │   ├── useDeferredUserLayerApis.ts
 │       │   │   ├── useLayerContextAndDrag.ts  # 图层面板右键菜单、透明度、URL 子菜单与桌面/触屏拖拽排序
 │       │   │   ├── useLayerControlHandlers.ts
+│       │   │   ├── useServiceFeatureIdentify.ts  # 在线服务要素点查（R2-W3 拆分，按需异步加载）
+│       │   │   ├── compassIdentifyGuard.ts  # 罗盘点击让路纯判据（R2-W3 拆出避免静态拉入点查链路）
 │       │   │   ├── useLayerCustomWmsAndSearch.ts  # 自定义 WMS/WMTS/XYZ 图源加载、能力探测与地点检索转发
 │       │   │   ├── useLayerCrsRedeclare.ts  # 图层「重设源坐标系」：按快照原始数值重新投影并替换要素（与 toggleLayerCRS 的 GCJ-02 偏移换算职责分离）
 │       │   │   ├── useLayerManagerAnchor.ts  # 图层管理器浮层锚定、ResizeObserver 与图层搜索过滤
@@ -1172,15 +1195,9 @@ frontend/src/
 │       │   ├── useStartupUrlRestoreGuard.ts  # URL 状态恢复守卫
 │       │   └── useStartupViewResolver.ts  # 视图状态解析
 │       ├── stores/
-│       │   ├── useFeatureStyleStore.ts  # 要素高亮样式（原始样式 Map shallowRef 避免批量 Style 深度代理）
-│       │   ├── useLayerStore.ts  # 图层状态
-│       │   ├── useOlMeasureStore.ts  # 2D 测量结果（Agent get_measure_result 数据源）
-│       │   ├── useSwipeConfigStore.ts  # 卷帘配置
-│       │   └── layer/
-│       │       ├── index.ts  # barrel export
-│       │       ├── layerHelpers.ts  # 图层工具函数
-│       │       └── layerTreeBuilder.ts  # 图层树构建器
+│       │   └── useOlMeasureStore.ts  # 2D 测量结果（Agent get_measure_result 数据源）
 │       ├── tile-source/
+│       │   ├── autoTileSource.ts  # 服务类型自动检测与创建编排器（打破 wmtsSource ↔ xyzSource 环）
 │       │   ├── index.ts  # barrel export
 │       │   ├── tileLifecycle.ts  # 瓦片生命周期（AbortController 中断）
 │       │   ├── tileSourceAdapters.ts  # 非标准瓦片源适配器
@@ -1225,10 +1242,7 @@ frontend/src/
 ├── router/
 │   ├── index.ts  # 路由与守卫
 │   └── lazyHomeViewLoader.ts  # HomeView 二段式懒加载
-├── stores/
-│   └── index.ts  # barrel export
 ├── utils/
-│   ├── index.ts  # 路由与守卫
 │   ├── chunkLoadRecovery.ts  # V3.7.48：发版后旧分片 404 / 动态导入失败的受保护整页恢复（vite:preloadError + router.onError，sessionStorage 30s 防循环）
 │   └── mobileViewportLock.ts  # V3.7.40：移动端整页双击/双指/iOS gesture 缩放锁，保留地图与表单手势
 └── workers/
@@ -1244,7 +1258,7 @@ frontend/src/
 
 `frontend/tests/basemap/basemapPanelBinding.test.ts`：下载/影像面板真实实例方法回归，覆盖订阅即对齐、切换失败恢复、引擎未就绪不下发。
 
-`frontend/tests/layer-tree/styleEditableTargets.test.ts`（V3.7.33）：样式页签编辑目标枚举回归——空 TOC 无虚拟 `绘制图形 (0)` 占位、树节点深度优先收集与栅格/路线/在线服务排除、真实绘制图层只以 TOC 节点 id 入列表。`domains/ol/stores/layer/layerHelpers.ts` 的 `collectStyleEditableLayerNodes` 是该判据的唯一实现。
+`frontend/tests/layer-tree/styleEditableTargets.test.ts`（V3.7.33）：样式页签编辑目标枚举回归——空 TOC 无虚拟 `绘制图形 (0)` 占位、树节点深度优先收集与栅格/路线/在线服务排除、真实绘制图层只以 TOC 节点 id 入列表。`domains/common/layer-tree/stores/layer/layerHelpers.ts` 的 `collectStyleEditableLayerNodes` 是该判据的唯一实现。
 
 `frontend/tests/layer-tree/b3FollowRepro.test.ts`（V3.7.33）：B3 编辑目标换选跟随回归——组件级构造 `TOCTreeItem.Instance` 断言点图层名（`handleLabelClick`）对 layer 节点发出 `layer-selected`、folder 节点不发出；store 级断言 `activeTocLayerId` 从建筑切湖泊后 `selectedEditLayerId` 跟随。`components/TOCTreeItem.ts` 的 `handleLabelClick` 是「点名字」入口的唯一实现（`.row-label` 的 `@click.stop` 使点击不走父级 `handlePrimaryClick`）。
 

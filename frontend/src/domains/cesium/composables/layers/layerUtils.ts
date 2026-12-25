@@ -11,6 +11,7 @@ import { translate } from '@common/app/useLocale';
 import { getBasemapEntryById } from '@common/basemap/catalog';
 import { getDescriptorById, resolvePresetLayerIds } from '@common/basemap/catalogProjection';
 import { CUSTOM_BASEMAP_URL_STORAGE_KEY } from '@common/basemap/useSharedCustomBasemapUrl';
+import { readThemeToken } from '@common/utils/themeTokens';
 import { withCesiumTilesetResourceBudget } from '../resourceBudget';
 
 // --- 模块级常量 ---
@@ -207,18 +208,18 @@ export function getBasemapTooltip(option: any) {
  */
 export function getPresetPickerColor(presetId: any) {
     const stackIds = resolvePresetLayerIds(presetId);
-    if (!stackIds.length) return '#37d67a';
+    if (!stackIds.length) return readThemeToken('--picker-vector', 'rgb(55, 214, 122)');
     const firstDesc = getDescriptorById(stackIds[0]);
-    if (!firstDesc) return '#37d67a';
+    if (!firstDesc) return readThemeToken('--picker-vector', 'rgb(55, 214, 122)');
     // V3.7.16：改用统一目录分类（旧 category 字段已删除）。
     const cat = firstDesc.catalogCategory;
-    if (cat === 'imagery') return '#5ea1ff';
-    if (cat === 'vector') return '#37d67a';
-    if (cat === 'terrain') return '#d0a449';
-    if (cat === 'historical') return '#a78bfa';
-    if (cat === 'electronic') return '#f59e0b';
-    if (cat === 'service') return '#f472b6';
-    return '#37d67a';
+    if (cat === 'imagery') return readThemeToken('--picker-imagery', 'rgb(94, 161, 255)');
+    if (cat === 'vector') return readThemeToken('--picker-vector', 'rgb(55, 214, 122)');
+    if (cat === 'terrain') return readThemeToken('--picker-terrain', 'rgb(208, 164, 73)');
+    if (cat === 'historical') return readThemeToken('--picker-historical', 'rgb(167, 139, 250)');
+    if (cat === 'electronic') return readThemeToken('--picker-electronic', 'rgb(245, 158, 11)');
+    if (cat === 'service') return readThemeToken('--picker-service', 'rgb(244, 114, 182)');
+    return readThemeToken('--picker-vector', 'rgb(55, 214, 122)');
 }
 
 /**
@@ -340,9 +341,9 @@ export function createPickerIcon(color: any, shortLabel: any) {
     const safeLabel = String(shortLabel || '').replace(/[<>&"']/g, '').slice(0, 2);
     const svg = `
         <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-            <rect width="64" height="64" rx="10" fill="#0f2432"/>
+            <rect width="64" height="64" rx="10" fill="${readThemeToken('--picker-bg', 'rgb(15, 36, 50)')}"/>
             <circle cx="32" cy="30" r="18" fill="${color}" opacity="0.9"/>
-            <text x="32" y="53" text-anchor="middle" fill="#ffffff" font-size="10" font-family="Arial">${safeLabel}</text>
+            <text x="32" y="53" text-anchor="middle" fill="${readThemeToken('--map-surface-white', 'rgb(255, 255, 255)')}" font-size="10" font-family="Arial">${safeLabel}</text>
         </svg>
     `;
     return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;

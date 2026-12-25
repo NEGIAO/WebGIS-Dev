@@ -14,6 +14,7 @@ import {
 	type SetupContext,
 } from 'vue';
 import { Box, Send, TriangleAlert } from '@lucide/vue';
+import { useLocale } from '@common/app/useLocale';
 
 type EmitsType = ('confirm' | 'cancel')[];
 
@@ -40,6 +41,7 @@ export default defineComponent({
 
 export class Instance {
 	public emit!: SetupContext<EmitsType>['emit'];
+	public t = useLocale().t;
 	public lngStr = ref('');
 	public latStr = ref('');
 	public heightStr = ref('0');

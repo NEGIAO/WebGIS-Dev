@@ -1,4 +1,3 @@
-import { apiAuthMe } from '@/api/backend/auth';
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
@@ -9,6 +8,7 @@ import {
     getAuthToken,
     SESSION_EXPIRED_EVENT,
 } from '@common/user/services/auth';
+import { apiAuthMe } from '@/api/backend/auth';
 import { getGuestToken } from '@common/user/services/guestTokenStore';
 // 深导入：禁止从 './stores' 聚合桶取 store。
 // 该桶以 `export *` 汇总 14 个 store（含 OL / chat / data-import 域），
@@ -18,7 +18,6 @@ import { useAuthStore } from '@common/user/stores/useAuthStore';
 import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
 import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import { injectAppVersionToUrl } from '@common/url-state/appVersionQuery';
-import { checkAppVersionStale } from '@common/app/useAppVersionCheck';
 import { installMobileViewportLock } from '@/utils/mobileViewportLock';
 import { installChunkLoadRecovery } from '@/utils/chunkLoadRecovery';
 
@@ -73,8 +72,7 @@ window.setInterval(async () => {
     if (!getAuthToken() && !getGuestToken()) return;
     _sessionCheckInFlight = true;
     try {
-        // silent：周期体检失败（后端不可用/网络抖动）不得每分钟弹一次全局错误 toast；
-        // 真正的 401 SESSION_EXPIRED 仍由拦截器统一走 markSessionExpired 事件提示。
+        // apiAuthMe 为轻量门面，调用时才按需加载 authEndpoints/axios 依赖链
         await apiAuthMe({ silent: true });
     } catch {
         /* 401 已由拦截器统一处理；其它失败静默，不打断浏览 */
@@ -117,8 +115,10 @@ router.isReady()
         queueMicrotask(() => {
             const message = useMessage();
             message.ensureMessageHost('top-center');
-            // V3.7.18：宿主就位后再查版本，过期时由 useMessage 弹持久提示。
+            // V3.7.18：宿主就位后再按需加载并查版本，避免入口静态引入 axios / client.ts。
             // 内部全程静默降级（后端未就绪 / 超时 / 版本回退均跳过），不阻断首屏。
-            void checkAppVersionStale();
+            void import('@common/app/useAppVersionCheck')
+                .then(({ checkAppVersionStale }) => checkAppVersionStale())
+                .catch(() => undefined);
         });
     });

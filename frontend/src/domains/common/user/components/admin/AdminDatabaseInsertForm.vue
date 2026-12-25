@@ -9,7 +9,7 @@
                 type="button"
                 @click="emit('toggle')"
             >
-                {{ showInsertRow ? '收起' : '展开' }}
+                {{ showInsertRow ? t('panelUx.collapse') : t('panelUx.expand') }}
             </button>
         </div>
         <div
@@ -44,7 +44,7 @@
                     type="button"
                     @click="emit('reset')"
                 >
-                    清空
+                    {{ t('panelUx.clear') }}
                 </button>
                 <button
                     class="btn btn-primary"

@@ -70,7 +70,7 @@ import {
     normalizeIpExtentToWgs84,
     useUserLocation,
 } from '@common/map-view/useUserLocation';
-import { buildLayerTree } from '@ol/stores/layer/layerTreeBuilder';
+import { buildLayerTree } from '@common/layer-tree/stores/layer/layerTreeBuilder';
 
 function createMapStub() {
     const animate = vi.fn();

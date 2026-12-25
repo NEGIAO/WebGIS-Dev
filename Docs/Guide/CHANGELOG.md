@@ -6,6 +6,34 @@
 
 ## 版本记录
 
+### V3.7.50 (2026-12-25) — 暂存区整批整合：两轮全栈深度工程优化（性能/架构门禁/UI 面板 URL 状态/主题令牌与 i18n/盲区单测）与 Code Review 修复（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：HEAD（V3.7.49 `1a7bd36a2`）之后的全部 13 个过程提交（Round 1 `W1-A`–`W5-A` 共 8 个 + Round 2 `R2-W1`–`R2-W5` 共 5 个）软重置至暂存区并统一归并为唯一正式版本 **V3.7.50**。过程实施日志见 [优化台账](../LLM_record/26-12/2026-12-25/2026-12-25-optimization-ledger.md)、[W1 前端性能](../LLM_record/26-12/2026-12-25/2026-12-25-w1-frontend-perf.md)、[W2 后端性能](../LLM_record/26-12/2026-12-25/2026-12-25-w2-backend-perf.md)、[W3 架构门禁](../LLM_record/26-12/2026-12-25/2026-12-25-w3-architecture-guardrails.md)、[W4 交互体验](../LLM_record/26-12/2026-12-25/2026-12-25-w4-ux-interaction.md)、[W5 质量闭环](../LLM_record/26-12/2026-12-25/2026-12-25-w5-quality-closure.md) 与 [R2 深度优化](../LLM_record/26-12/2026-12-25/2026-12-25-r2-engineering-optimization.md)；本次暂存区 Code Review 与缺陷修复见 [V3.7.50 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-25/2026-12-25-v3750-staged-review-and-consolidation.md)。
+
+- **前端性能瘦身、包体积棘轮门禁与泄漏/响应式修复（W1-A / W1-B / R2-W1）**：
+  - 新增 `Scripts/CheckBundleBudget.py` 与 `Scripts/bundle-budget-baseline.json`（接入 CI、`AGENTS.md`、`dev-conventions.md`）；拆分 `basemapUrlBounds.ts`、`importActivityBridge.ts`，收敛 `@/api/backend` 桶导入并按需加载 `apiAuthMe`、`useAppVersionCheck`、`UiConfirmHost`、`PresenceVerificationModal`、`cesiumLayers`、`LayerControlPanel`、`CompassManager`、`DistrictManager` 等模块；消除 `[INEFFECTIVE_DYNAMIC_IMPORT]` 警告。
+  - 包体积基线：`entry_js_gzip_kb` `57.68→23.27 kB`（`-59.7%`）、`entry_closure_gzip_kb` `122.46→84.16 kB`（`-31.3%`，`16→13 chunks`）、`home_view_gzip_kb` `276.71→205.38 kB`（`-25.8%`）、`cesium_container_gzip_kb` `208.90→185.68 kB`（`-11.1%`）、`landing_view_gzip_kb` `13.77 kB`（注：本轮 4 处审查修复与版本字串更新使 `entry_js`/`entry_closure` 浮动 `+0.01 kB`、`home_view` `+0.10 kB`，已重定棘轮基线）。
+  - 修复 7 处监听/定时器/计算路径（`mobileControls.ts`、`useRealtimeStats.ts`、`useCesiumUrlTracking.ts`、`useMarkdownRenderer.ts`、`LogMonitor.ts`、`tilesetLoader.ts`、`useCesiumDataOpsHandlers.ts`、`AttributeTable.ts`）；`useLayerStore.ts` 改用 `shallowRef` + `markRaw` + 单趟 `layerBuckets`，10×5,000 要素遍历耗时 `218.10→9.65 ms`（`22.6×`）。
+- **后端热点性能与并发稳健性（W2-A / R2-W2）**：
+  - 新增 `Scripts/BenchmarkBackend.py`；`OnlineUserTracker` 引入 `_client_conns`/`_client_beat_pids` 二级索引与未跨边界快路径（heartbeat/reconnect p95 `0.68→0.006 ms`，约 `114×`）。
+  - SQLite 维持 `journal_mode=DELETE` 与 `synchronous=FULL`，新增 `temp_store=MEMORY`、`cache_size=-8000` 与 4 条热点索引；访问记录改为单事务 `_record_visit_bundle_sync`（visit 写 p95 `12.018→5.086 ms`，`-57.7%`）；`admin_overview.py` 合并 5 条 COUNT 为单标量子查询并加 5s 代际感知缓存（p95 `0.288→0.002 ms`，`144×`）；公告（30s、`52×`）与近期留言（15s、`50×`）增加代际感知缓存及写穿/改表失效。
+  - `agent_chat/upstream_stream.py` 改为列表累积 O(N) 工具参数拼接（p95 `3.806→2.759 ms`、峰值 `-22.7%`）；`tile_engine` GDAL open/write/close 与 `download.py` 任务创建/300ms 节流进度写库卸载 `asyncio.to_thread`；`oauth_providers`/`supabase` HTTP 客户端连接池复用并在 `app.py` lifespan 统一关闭。
+- **架构防腐蚀、模块拆分与门禁强化（W3-A / W3-B / R2-W3 / W5-A）**：
+  - 打破前端 2 处循环依赖（`FE SCC 2→0`、`BE SCC 0`），零引擎依赖图层 store 迁至 `common/layer-tree/stores/`，物理删除 `src/stores/index.ts` 与 `src/utils/index.ts`。
+  - 新增 `Scripts/CheckArchGuardrails.py`（CI 门禁）与基线文件；升级 `Scripts/CheckStructureTree.py` 同名文件计数漂移校验；`Scripts/CheckConfigRegistry.py` 纳入 `get_effective_*` 与 `[B5]` 字面量默认值一致性硬阻断。
+  - 按职责拆分后端 3 模块（`tile_postprocess.py`、`download_helpers.py`、`oauth_providers.py`）与前端 6+1 模块（`useRealtimePresence.ts`、`homeEngineViewBridge.ts`、`gisCommanderSearch.ts`、`remoteServicePersistence.ts`、`useServiceFeatureIdentify.ts`、`compassIdentifyGuard.ts`、`cesiumLayerTypes.ts`），`TS>700: 28→23`、`PY>850: 5→2`。
+- **交互体验、UI 面板 URL 压缩状态与盲区测试（W4-A / W4-B / W5-A / R2-W4 / R2-W5）**：
+  - 落地 UI 面板树状 ID（`panelRegistry.ts`）、Base62+4-bit XOR 编解码（`panelCodec.ts`）、跨域 `PanelPort`（`panelPort.ts`）、`usePanelUrlStore.ts`、`useHomePanelUrlSync.ts` 及三期扩展（`cesium.mod.*` bits `44..53`、`float.ol*` 引擎过滤、`onPanelUrlEvent` 统一出口）。
+  - 新增 `themeTokens.ts` 与 `theme.css` 语义令牌，零扩表豁免迁移 25 个文件，`hardcoded_hex` `435→319→172`（`-60.5%`）；11 个高频面板补齐 `@media (pointer: coarse)` `≥40px` 触控目标，Top 15 面板补 132 个显式 `type="button"` / `aria-label` / Escape 关闭，22 个 `.vue` 模板硬编码中文清零并对称补齐中英文语言包。
+  - 收口 W5-A 拍板项（`addBaseImageryLayers` 改 `void`、修复 WMS/WMTS `GetCapabilities` 抢先判定、`statistics_heartbeat` `session_sig` 活跃校验、移除失效 `docs:index`），补齐 W5-A 与 R2-W5 共 12 个盲区单测文件并对账 `Docs/TODO/README.md`。
+- **V3.7.50 暂存区 Code Review 修复**：
+  - `frontend/src/domains/common/url-state/stores/usePanelUrlStore.ts`：新增 `clearByPrefix(prefix, options)`，供关闭控制台及跨引擎切换原子清理。
+  - `frontend/src/domains/common/user/components/FloatingAccountPanel.ts`：`watch([this.isOpen, this.activeMenu], ...)`，修复打开面板停留在默认/原页签时不写 URL `ui`（P1）。
+  - `frontend/src/domains/cesium/components/CesiumToolPanel.ts`：`applyCesiumClaim` / `applyCesiumModClaim` 命中时发射 `update:open` 自动展开控制台，关闭时改用 `clearByPrefix('cesium.')` 清除残留 `cesium.mod.*`（P1）。
+  - `frontend/src/app/composables/useHomePanelUrlSync.ts`：Stage 3 增加 `authStore.isAuthChecking` 守卫与 `role !== 'guest'` 排除，同时监听 `[() => authStore.user, () => authStore.isAuthChecking]`；新增 `is3DMode` 监听在 2D↔3D 切换时清理另一引擎残留 `float.ol*` / `cesium.*`（P1/P2）。
+  - `backend/api/realtime_stats/tracker.py`：`_can_skip_online_diff_locked` 增加 `device_presence_id` 校验，避免 `u:*` 携带同设备游客 ID 更新心跳时漏发抑制广播（P2）。
+  - 补充前后端回归测试（`panelUrlState.test.ts` +2 例、`test_backend_perf_optimizations.py` +1 例），同步 `Docs/Guide/project-structure.md` 登记 `2026-12-25/` 共 10 篇日志与优化台账归并说明。
+
 ### V3.7.49 (2026-12-25) — 暂存区整批整合：前后端 15 个超大型模块零回归模块化拆分与 Code Review 修复（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：HEAD（V3.7.48 `537f9ce5f`）之后暂存区的全部改动（多次过程提交）统一归并为唯一正式版本 **V3.7.49**；过程日志保留原文件名作追溯。模块化拆分实施见 [拆分日志](../LLM_record/26-12/2026-12-25/2026-12-25-large-module-modularization-refactor.md)，本次暂存区 Code Review、缺陷修复与版本归并见 [V3.7.49 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-25/2026-12-25-v3749-staged-review-and-consolidation.md)。

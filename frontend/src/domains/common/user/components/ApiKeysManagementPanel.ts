@@ -21,10 +21,12 @@ import {
 	apiAdminDeleteApiKeyBackup,
 	apiAdminGetApiKeysStatus,
 	apiAdminRevealApiKey,
-	apiAdminGetDefaultAIConfig,
 	apiAdminSetApiKey,
+} from '@/api/backend/admin';
+import {
+	apiAdminGetDefaultAIConfig,
 	apiAdminUpdateDefaultAIConfig,
-} from '@/api/backend';
+} from '@/api/backend/agent';
 import { clearRuntimeMapTokensCache } from '@common/services/runtimeMapTokens';
 
 // 一、Emits（本组件无对外事件）

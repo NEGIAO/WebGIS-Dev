@@ -11,7 +11,7 @@ import {
     apiAgentListModels,
     apiAgentSaveModelPreference,
     apiAgentUpdateUserConfig,
-} from '@/api/backend';
+} from '@/api/backend/agent';
 import {
     USER_PREFERENCE_AGENT_MODEL_KEY,
     readCachedPreferredAgentModel,

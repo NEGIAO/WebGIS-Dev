@@ -9,7 +9,7 @@ const backendMocks = vi.hoisted(() => ({
     }),
 }));
 
-vi.mock('@/api/backend', () => ({ default: backendMocks }));
+vi.mock('@/api/backend/client', () => ({ default: backendMocks }));
 vi.mock('shpjs', () => ({
     default: async () => ({
         type: 'FeatureCollection',

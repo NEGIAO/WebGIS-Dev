@@ -1,6 +1,6 @@
 import { markRaw } from 'vue';
 import { transformExtent } from 'ol/proj';
-import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
+import { useFeatureStyleStore } from '@common/layer-tree/stores/useFeatureStyleStore';
 
 /**
  * 地图 UI 事件处理统一库（Phase 18）

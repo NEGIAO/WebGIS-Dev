@@ -10,7 +10,7 @@
                     >
                         <FolderTree :size="13" />
                     </span>
-                    <span class="card-title">图层目录</span>
+                    <span class="card-title">{{ t('panelUx.layerCatalog') }}</span>
                 </div>
                 <span
                     v-if="matchedCount"
@@ -29,7 +29,7 @@
                     v-model="searchQuery"
                     class="layer-search-input"
                     type="text"
-                    placeholder="搜索图层..."
+                    :placeholder="t('panelUx.searchLayersPlaceholder')"
                     @focus="isSearchFocused = true"
                     @blur="isSearchFocused = false"
                 />
@@ -38,7 +38,7 @@
                         v-if="searchQuery"
                         class="search-clear"
                         type="button"
-                        aria-label="清除搜索"
+                        :aria-label="t('panelUx.clearSearch')"
                         @click="clearSearch"
                     >
                         <X :size="14" />
@@ -68,7 +68,7 @@
                     :size="26"
                     stroke-width="1.5"
                 />
-                <span>{{ searchQuery ? '无匹配图层' : '暂无图层' }}</span>
+                <span>{{ searchQuery ? t('panelUx.noMatchingLayers') : t('panelUx.noLayers') }}</span>
             </div>
         </div>
     </div>
@@ -245,5 +245,13 @@
 
 .empty svg {
     opacity: 0.45;
+}
+
+@media (pointer: coarse) {
+    .search-clear,
+    .layer-panel button {
+        min-height: 40px;
+        min-width: 40px;
+    }
 }
 </style>

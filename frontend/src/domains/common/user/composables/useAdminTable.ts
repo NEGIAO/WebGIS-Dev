@@ -16,7 +16,7 @@ import {
 	apiAdminInsertRow,
 	apiAdminListTables,
 	apiAdminUpdateRows,
-} from '@/api/backend';
+} from '@/api/backend/admin';
 import { buildCsv, downloadTextFile, formatCellValue, getRowKey, highlightText, resolveWhere, toEditablePayload } from './adminTableFormat';
 
 export interface AdminTableDeps {

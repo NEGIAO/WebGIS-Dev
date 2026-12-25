@@ -16,6 +16,10 @@
     基线存 Scripts/ui-conventions-baseline.json；当前值超过基线即失败。
     降低后请手动更新基线（或运行 --update）。
 
+色值扫描口径说明（2026-12-25 拍板）：
+    HEX_RE 仅扫描 6 位十六进制色值（#[0-9a-fA-F]{6}\\b），刻意排除 3 位短写（#fff/#000 等）
+    以避免误伤 URL fragment 锚点与短 ID 文本，同时完整覆盖业务色板与主题令牌。
+
 用法：
     python Scripts/CheckUiConventions.py              # 校验
     python Scripts/CheckUiConventions.py --update      # 用当前值重写基线（仅在有下降时使用）

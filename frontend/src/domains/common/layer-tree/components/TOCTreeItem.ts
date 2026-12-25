@@ -1,3 +1,4 @@
+import { useLocale } from '@common/app/useLocale';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 /**
  * 功能名称：图层树节点（递归组件）
@@ -120,6 +121,7 @@ export default defineComponent({
 export class Instance {
 	/** 模板直接调用的 emit（对应原 <script setup> 中 defineEmits 的返回值） */
 	public emit!: SetupContext<EmitsType>['emit'];
+	public t = useLocale().t;
 	public menuVisible = ref(false);
 	public menuX = ref(0);
 	public menuY = ref(0);

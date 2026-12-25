@@ -1397,32 +1397,32 @@
 
 /* highlight.js github-dark-dimmed 主题 token 颜色覆盖 */
 .markdown-body pre .hljs-comment,
-.markdown-body pre .hljs-quote { color: #768390; font-style: italic; }
+.markdown-body pre .hljs-quote { color: var(--hljs-comment); font-style: italic; }
 .markdown-body pre .hljs-keyword,
-.markdown-body pre .hljs-selector-tag { color: #f47067; }
+.markdown-body pre .hljs-selector-tag { color: var(--hljs-keyword); }
 .markdown-body pre .hljs-string,
-.markdown-body pre .hljs-addition { color: #6cb6ff; }
+.markdown-body pre .hljs-addition { color: var(--hljs-string); }
 .markdown-body pre .hljs-number,
-.markdown-body pre .hljs-literal { color: #6cb6ff; }
+.markdown-body pre .hljs-literal { color: var(--hljs-string); }
 .markdown-body pre .hljs-built_in,
-.markdown-body pre .hljs-type { color: #f69d50; }
+.markdown-body pre .hljs-type { color: var(--hljs-type); }
 .markdown-body pre .hljs-function,
-.markdown-body pre .hljs-title { color: #dcbdfb; }
+.markdown-body pre .hljs-title { color: var(--hljs-title); }
 .markdown-body pre .hljs-attr,
-.markdown-body pre .hljs-attribute { color: #6cb6ff; }
+.markdown-body pre .hljs-attribute { color: var(--hljs-string); }
 .markdown-body pre .hljs-variable,
-.markdown-body pre .hljs-template-variable { color: #f69d50; }
+.markdown-body pre .hljs-template-variable { color: var(--hljs-type); }
 .markdown-body pre .hljs-regexp,
-.markdown-body pre .hljs-link { color: #96d0ff; }
+.markdown-body pre .hljs-link { color: var(--hljs-link); }
 .markdown-body pre .hljs-symbol,
-.markdown-body pre .hljs-bullet { color: #f69d50; }
-.markdown-body pre .hljs-meta { color: #6cb6ff; }
-.markdown-body pre .hljs-deletion { color: #f47067; }
-.markdown-body pre .hljs-selector-class { color: #6cb6ff; }
-.markdown-body pre .hljs-selector-id { color: #dcbdfb; }
+.markdown-body pre .hljs-bullet { color: var(--hljs-type); }
+.markdown-body pre .hljs-meta { color: var(--hljs-string); }
+.markdown-body pre .hljs-deletion { color: var(--hljs-keyword); }
+.markdown-body pre .hljs-selector-class { color: var(--hljs-string); }
+.markdown-body pre .hljs-selector-id { color: var(--hljs-title); }
 .markdown-body pre .hljs-tag,
-.markdown-body pre .hljs-name { color: #8ddb8c; }
-.markdown-body pre .hljs-params { color: #adbac7; }
+.markdown-body pre .hljs-name { color: var(--hljs-tag); }
+.markdown-body pre .hljs-params { color: var(--hljs-text); }
 
 .markdown-body ul.contains-task-list {
     list-style: none;
@@ -1502,13 +1502,13 @@
     position: relative;
     margin: 10px 0;
     border-radius: 8px;
-    border: 1px solid #373e47;
+    border: 1px solid var(--hljs-border);
     box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.25);
 }
 
 .markdown-body .code-block-wrapper pre {
-    background: #22272e;
-    color: #adbac7;
+    background: var(--hljs-bg);
+    color: var(--hljs-text);
     padding: 12px 14px;
     border-radius: 8px;
     overflow-x: auto;
@@ -1529,8 +1529,8 @@
     position: absolute;
     top: 0;
     left: 0;
-    background: #373e47;
-    color: #adbac7;
+    background: var(--hljs-border);
+    color: var(--hljs-text);
     padding: 2px 9px;
     font-size: 0.72em;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1553,7 +1553,7 @@
     align-items: center;
     justify-content: center;
     background: rgba(255, 255, 255, 0.1);
-    color: #cdd9e5;
+    color: var(--hljs-copy);
     border: 1px solid rgba(255, 255, 255, 0.14);
     padding: 3px 10px;
     border-radius: 4px;

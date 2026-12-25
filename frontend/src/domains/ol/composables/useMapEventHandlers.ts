@@ -41,7 +41,7 @@ import {
     type QueryResultEnvelope,
 } from '@common/data-protocol/querySource';
 import { tileHDRendering } from '@ol/layer/composables/useTileHDRendering';
-import { shouldSkipIdentifyForCompass } from '@ol/layer/composables/useLayerControlHandlers';
+import { shouldSkipIdentifyForCompass } from '@ol/layer/composables/compassIdentifyGuard';
 import { wrapLongitude } from '@ol/composables/useMapStateHelpers';
 
 /**

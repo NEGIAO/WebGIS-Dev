@@ -779,7 +779,7 @@ Sprint 3（穿插）：P3-1 容器二轮（O1/O2 交替）→ P2-1 bundle 分析
 | 1 | `GUEST_IDENTITY_RETENTION_DAYS` 7 vs 90 | **已实施 a) 统一 7**：catalog/代码兜底/任务 L2 默认值/治理方案/.env.example 全部 7；生产 `deploy/.env` 未显式配置时即按 7 | a) 统一 7（激进清理）；b) 统一 90（保守保留） | 游客身份记录（配额主体映射）保留时长 |
 | 2 | `AGENT_MAX_TOKENS` 32768 vs 65536 | **已实施 b) 以 catalog 65536 为默认**：代码/文档默认 65536，`deploy/.env` / `.env.example` 的 32768 作为部署显式覆盖保留并加注释；schema 上限 131072 | a) 以 32768 为生产基线（同步 catalog）；b) 以 65536 为默认（同步 .env*） | Agent 单轮输出上限 |
 | 3 | `PRESENCE_IDLE_CHALLENGE_SECONDS` 1800 vs 300 | **已定口径 b) catalog 300 为默认**：调用点默认值与 catalog 对齐（回归断言），`deploy/.env` 1800 为生产显式覆盖保留；不再把部署覆盖误当默认 | a) 1800 为长期基线（同步 catalog/.env.example 与 identity-auth-security.md）；b) 回退 300 | 在线僵尸检测触发阈值；300 更激进地踢沉默标签页 |
-| 4 | `addBaseImageryLayers` 设计口径 | 仅做 remote-service 适配器/TDT 叠加/OSM 建筑/Google 3D Tiles/自定义 Ion 同步并恒返回 `true`，不直接加底图 ImageryLayer；boot 链 `basemapReady` 无判错价值 | a) 保留「启动编排钩子」语义并改返回 void/改名；b) 改为真实加载结果（需逐子项可等待） | Cesium boot 失败重试链的判据质量 |
+| 4 | `addBaseImageryLayers` 设计口径 | **已实施 a) 改为 `void` 并移除死变量 `basemapReady`（W5-A，2026-12-25）**：仅做启动编排触发，避免字面量 `return true` 误导调用方 | a) 保留「启动编排钩子」语义并改返回 void/改名；b) 改为真实加载结果（需逐子项可等待） | Cesium boot 失败重试链的判据质量 |
 | 5 | `/monitor/logs/stream` 日志流鉴权 | **按用户拍板撤回鉴权（2026-12-18）**：所有用户均可见/可订阅日志监控，不设管理员门槛、不做安全设置；历史 S3 鉴权方案不再适用 | a) 一次性 ticket + SSE；b) 改 fetch 流 + Authorization；c) 维持无鉴权（用户选定） | 日志 PII 暴露面（用户明确接受） |
 | 6 | `coordinateFormatter` `format_1/format_2` 符号 | **已实施**：改为带符号小数输出（与 `parseCoordinate` 往返一致），同步格式文档与 7 例回归；`format_3/4` 的方向后缀保持不变 | a) 补方向后缀；b) 保留绝对值（复制面板场景自认） | 坐标复制跨半球无法还原 |
 | 7 | `normalizeCoordinate` 纬度越界镜像 | **已实施 a) 输入层拒绝越界**：`parseCoordinate` 越界返回 null，`normalizeCoordinate` 不再静默镜像；顺带修复带方向小数的 dmsToDecimal 度/秒参数错位 | a) 输入层拒绝越界；b) 钳制到 ±90；c) 保留现状 | 输入 91 会静默落到对面纬度 |

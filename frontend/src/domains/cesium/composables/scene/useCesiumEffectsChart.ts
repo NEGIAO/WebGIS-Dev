@@ -5,6 +5,7 @@
  * 懒加载 ECharts 运行时、采集相机高度/俯仰角/FPS 环形序列、监听 resize 与统一释放。
  */
 import { nextTick, onUnmounted, ref } from 'vue';
+import { readThemeToken } from '@common/utils/themeTokens';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import { isViewerAlive } from '../../utils/viewerGuard';
 
@@ -90,7 +91,7 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
             legend: {
                 top: 10,
                 left: 'center',
-                textStyle: { color: '#ddf7e8', fontSize: 11 },
+                textStyle: { color: readThemeToken('--chart-fx-legend', 'rgb(221, 247, 232)'), fontSize: 11 },
                 itemGap: 22,
             },
             grid: { left: 38, right: 20, top: 85, bottom: 24 },
@@ -127,7 +128,7 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
                     type: 'line',
                     smooth: true,
                     showSymbol: false,
-                    lineStyle: { width: 2, color: '#67e8f9' },
+                    lineStyle: { width: 2, color: readThemeToken('--chart-fx-height', 'rgb(103, 232, 249)') },
                     areaStyle: { color: 'rgba(103, 232, 249, 0.14)' },
                     data: [],
                 },
@@ -137,7 +138,7 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
                     yAxisIndex: 1,
                     smooth: true,
                     showSymbol: false,
-                    lineStyle: { width: 2, color: '#facc15' },
+                    lineStyle: { width: 2, color: readThemeToken('--chart-fx-pitch', 'rgb(250, 204, 21)') },
                     areaStyle: { color: 'rgba(250, 204, 21, 0.12)' },
                     data: [],
                 },
@@ -146,7 +147,7 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
                     type: 'line',
                     smooth: true,
                     showSymbol: false,
-                    lineStyle: { width: 2, color: '#86efac' },
+                    lineStyle: { width: 2, color: readThemeToken('--chart-fx-fps', 'rgb(134, 239, 172)') },
                     areaStyle: { color: 'rgba(134, 239, 172, 0.1)' },
                     data: [],
                 },

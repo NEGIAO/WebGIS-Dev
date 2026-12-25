@@ -2,9 +2,11 @@ import { ref, computed } from 'vue';
 import { defineStore } from 'pinia';
 import { normalizeBinaryFlag, normalizeLocationFlag } from '@common/utils/normalize';
 import { DEFAULT_OL_ZOOM, normalizeMapView } from '@common/url-state/urlConstants';
-// 从纯数据层导入(basemapPresets 零 ol 依赖),避免登录页入口连带打包 OpenLayers
-import { URL_LAYER_OPTIONS } from '@common/basemap/definitions/basemapPresets';
-import { DEFAULT_BASEMAP_URL_LAYER_NUMBER } from '@common/basemap/basemapOptions';
+// 仅导入纯数值边界常量，避免首屏入口连带打包 basemapPresets.ts（44 kB）与 OpenLayers
+import {
+    DEFAULT_BASEMAP_URL_LAYER_NUMBER,
+    MAX_URL_LAYER_NUMBER,
+} from '@common/basemap/basemapUrlBounds';
 
 /**
  * @description URL 路由参数持久化 & 延迟应用仓库
@@ -289,7 +291,7 @@ function validateViewZ(value: unknown, view: 'ol' | 'cesium'): number | null {
 function validateLayerIndex(value: unknown): number | null {
     const num = Number(String(value ?? '').trim());
     if (!Number.isInteger(num)) return null;
-    if (num < 1 || num > URL_LAYER_OPTIONS.length) return null;
+    if (num < 1 || num > MAX_URL_LAYER_NUMBER) return null;
     return num;
 }
 

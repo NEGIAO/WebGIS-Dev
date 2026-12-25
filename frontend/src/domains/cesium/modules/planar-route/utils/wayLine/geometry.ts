@@ -1,11 +1,4 @@
-import { RotatedPoint } from './scan';
-import { EPSILON, PlanarRouteSegment } from '../wayLineCalc';
-
-
-export interface LocalPoint {
-	x: number;
-	y: number;
-}
+import { EPSILON, type LocalPoint, type PlanarRouteSegment, type RotatedPoint } from './types';
 
 
 /**

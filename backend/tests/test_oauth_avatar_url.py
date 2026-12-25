@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from api.auth.constants import _huggingface_base_url, _normalize_avatar_url
-from api.auth.oauth import _normalize_huggingface_profile, _normalize_google_profile
+from api.auth.oauth_providers import _normalize_huggingface_profile, _normalize_google_profile
 
 
 class HuggingFaceAvatarUrlTests(unittest.TestCase):

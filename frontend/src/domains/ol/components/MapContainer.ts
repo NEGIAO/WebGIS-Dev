@@ -50,11 +50,15 @@ import {
     createAutoTileSourceFromUrl,
 } from '@ol/tile-source/index';
 
-import LayerControlPanel from '@ol/layer/components/LayerControlPanel.vue';
+import { defineResilientAsync } from '@common/utils/defineResilientAsync';
 import { resolvePresetLayerIds } from '@ol/basemap/constants';
 import MapControlsBar from './MapControlsBar.vue';
 import GisDropOverlay from '@common/components/GisDropOverlay.vue';
 
+const LayerControlPanel = defineResilientAsync(() => import('@ol/layer/components/LayerControlPanel.vue'), {
+    label: '图层控制面板加载失败，请检查网络后重试',
+    minHeight: 88,
+});
 const FengShuiCompassSvg = defineAsyncComponent(() => import('@common/compass/svg/feng-shui-compass-svg.vue'));
 const PalaceExplanationPanel = defineAsyncComponent(() => import('@common/compass/components/PalaceExplanationPanel.vue'));
 const MapSwipeController = defineAsyncComponent(() => import('./MapSwipeController.vue'));
@@ -66,7 +70,7 @@ import {
 } from '@/constants';
 import { useAttrStore } from '@common/attribute/stores/useAttrStore';
 import { useCompassStore } from '@common/compass/stores/useCompassStore';
-import { useLayerStore } from '@ol/stores/useLayerStore';
+import { useLayerStore } from '@common/layer-tree/stores/useLayerStore';
 import { useTOCStore } from '@common/layer-tree/stores/useTOCStore';
 import { useUrlParamStore } from '@common/url-state/stores/useUrlParamStore';
 

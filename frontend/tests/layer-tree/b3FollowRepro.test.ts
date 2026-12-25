@@ -12,7 +12,7 @@ vi.mock('@common/portrayal/components/PortrayalShowcasePanel.vue', () => ({ defa
 
 import { Instance as StyleInstance } from '../../src/domains/common/layer-tree/components/TOCStyleTab';
 import { Instance as TreeItemInstance } from '../../src/domains/common/layer-tree/components/TOCTreeItem';
-import { useLayerStore } from '../../src/domains/ol/stores/useLayerStore';
+import { useLayerStore } from '../../src/domains/common/layer-tree/stores/useLayerStore';
 
 /** 构造最小 TOCTreeItem props，覆盖 handleLabelClick 所需的 node 字段。 */
 function minimalNodeProps(node: any) {

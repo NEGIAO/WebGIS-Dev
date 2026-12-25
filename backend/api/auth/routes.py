@@ -34,10 +34,10 @@ from .oauth import (
     build_frontend_redirect,
     consume_oauth_ticket,
     create_oauth_ticket,
-    fetch_oauth_profile,
     list_user_oauth_accounts_sync,
     parse_oauth_state,
 )
+from .oauth_providers import fetch_oauth_profile
 from .password import _verify_password
 from .preferences import _get_user_preferences_sync
 from .quota import get_user_quota_snapshot_sync

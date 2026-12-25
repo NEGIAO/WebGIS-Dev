@@ -6,7 +6,7 @@
         aria-labelledby="admin-tab-system"
     >
         <div class="grid-layout-2col">
-            <!-- 卡片 1：运营公告与联系人 -->
+            <!-- 卡片 1：{{ t('admin.sysAnnouncementTitle') }} -->
             <section class="card">
                 <div class="card-header">
                     <div class="card-head-main">
@@ -15,9 +15,9 @@
                                 :size="16"
                                 aria-hidden="true"
                             />
-                            运营公告与联系人
+                            {{ t('admin.sysAnnouncementTitle') }}
                         </h3>
-                        <p class="card-subtitle">实时更新全局系统顶部广播信息与联系通道</p>
+                        <p class="card-subtitle">{{ t('admin.sysAnnouncementSubtitle') }}</p>
                     </div>
                 </div>
                 <div class="form-stack">
@@ -72,7 +72,7 @@
                 </div>
             </section>
 
-            <!-- 卡片 2：资源与缓存限额设置 -->
+            <!-- 卡片 2：{{ t('admin.sysLimitsTitle') }} -->
             <section class="card">
                 <div class="card-header">
                     <div class="card-head-main">
@@ -81,10 +81,10 @@
                                 :size="16"
                                 aria-hidden="true"
                             />
-                            资源与缓存限额设置
+                            {{ t('admin.sysLimitsTitle') }}
                         </h3>
                         <p class="card-subtitle">
-                            控制后台任务过期销毁与 AI Agent Token 单位计算
+                            {{ t('admin.sysLimitsSubtitle') }}
                         </p>
                     </div>
                 </div>

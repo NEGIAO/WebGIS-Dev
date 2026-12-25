@@ -275,7 +275,16 @@ async def build_geotiff_from_tiles(
         if inspect.isawaitable(result):
             await result
 
-    async with httpx.AsyncClient(headers={"User-Agent": BROWSER_USER_AGENT}) as client:
+    client_limits = httpx.Limits(
+        max_connections=MAX_CONCURRENCY * 2,
+        max_keepalive_connections=MAX_CONCURRENCY,
+    )
+    client_timeout = httpx.Timeout(timeout, connect=min(float(timeout), 10.0))
+    async with httpx.AsyncClient(
+        headers={"User-Agent": BROWSER_USER_AGENT},
+        limits=client_limits,
+        timeout=client_timeout,
+    ) as client:
         seed_url = render_tile_url(tile_url_template, zoom, min_x, min_y)
         seed_bytes = await _fetch_tile_bytes(
             client,
@@ -335,10 +344,15 @@ async def build_geotiff_from_tiles(
             "BIGTIFF": "IF_SAFER",
         }
 
-        with rasterio.open(output_path, "w", **profile) as dst:
+        # GDAL open/write/close 均移至线程池，并通过单文件锁保证 DatasetWriter 串行写入，
+        # 避免压缩落盘与文件关闭阻塞 asyncio 事件循环。
+        dst_lock = asyncio.Lock()
+        dst = await asyncio.to_thread(lambda: rasterio.open(output_path, "w", **profile))
+        try:
             processed_tiles += 1
             if seed_data is not None:
-                _write_tile_array(dst, seed_data, min_x, min_y, min_x, min_y, tile_size)
+                async with dst_lock:
+                    await asyncio.to_thread(_write_tile_array, dst, seed_data, min_x, min_y, min_x, min_y, tile_size)
                 downloaded_tiles += 1
             await maybe_report("downloading")
 
@@ -376,7 +390,8 @@ async def build_geotiff_from_tiles(
                         if tile_bytes:
                             try:
                                 data, _, _ = await asyncio.to_thread(_decode_tile, tile_bytes)
-                                _write_tile_array(dst, data, x, y, min_x, min_y, tile_size)
+                                async with dst_lock:
+                                    await asyncio.to_thread(_write_tile_array, dst, data, x, y, min_x, min_y, tile_size)
                                 downloaded_tiles += 1
                             except Exception as tile_exc:
                                 logger.debug("单瓦片解码/写入跳过 (%s,%s): %s", x, y, tile_exc)
@@ -388,11 +403,16 @@ async def build_geotiff_from_tiles(
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
                     raise
+        finally:
+            async with dst_lock:
+                await asyncio.to_thread(dst.close)
 
     # 可选重采样：仅分辨率模式且开启开关。合并已完成，此处只改写写出文件，
     # 不改变已请求的瓦片数与配额（配额按原始瓦片数结算）。
     resampled = False
     if resample_to_target and not is_zoom_mode and downloaded_tiles > 0:
+        from .tile_postprocess import resample_geotiff_to_resolution
+
         target_planar_res = resolution_m / math.cos(math.radians(center_lat))
         resampled = await asyncio.to_thread(
             resample_geotiff_to_resolution,
@@ -768,218 +788,3 @@ def _clamp(value: float, min_value: float, max_value: float) -> float:
 
 def _clamp_int(value: int, min_value: int, max_value: int) -> int:
     return max(min_value, min(value, max_value))
-
-
-def clip_geotiff_to_bbox(
-    input_path: str,
-    bbox_4326: Tuple[float, float, float, float],
-    output_path: str | None = None,
-) -> str:
-    """将 GeoTIFF 裁剪到精确的 WGS84 范围。
-
-    Args:
-        input_path: 源 GeoTIFF 路径（EPSG:3857）
-        bbox_4326: 精确裁剪范围 (min_lon, min_lat, max_lon, max_lat)
-        output_path: 输出路径，None 则覆盖原文件
-
-    Returns:
-        裁剪后的文件路径
-    """
-    import os
-    from rasterio.windows import from_bounds as window_from_bounds
-
-    min_lon, min_lat, max_lon, max_lat = _normalize_bbox_4326(bbox_4326)
-
-    # WGS84 → EPSG:3857（钳制纬度防止 ±90° math.log(0)）
-    min_lat = max(-MAX_LATITUDE, min(MAX_LATITUDE, min_lat))
-    max_lat = max(-MAX_LATITUDE, min(MAX_LATITUDE, max_lat))
-    min_x_3857 = min_lon * WEB_MERCATOR_EXTENT / 180.0
-    max_x_3857 = max_lon * WEB_MERCATOR_EXTENT / 180.0
-    min_y_3857 = (
-        WEB_MERCATOR_EXTENT
-        / math.pi
-        * math.log(math.tan(math.pi / 4 + math.radians(min_lat) / 2))
-    )
-    max_y_3857 = (
-        WEB_MERCATOR_EXTENT
-        / math.pi
-        * math.log(math.tan(math.pi / 4 + math.radians(max_lat) / 2))
-    )
-
-    # 保证顺序正确
-    clip_left = min(min_x_3857, max_x_3857)
-    clip_right = max(min_x_3857, max_x_3857)
-    clip_bottom = min(min_y_3857, max_y_3857)
-    clip_top = max(min_y_3857, max_y_3857)
-
-    should_replace = output_path is None
-    if output_path is None:
-        output_path = input_path + ".clip.tif"
-
-    with rasterio.open(input_path) as src:
-        # 计算精确裁剪窗口
-        window = window_from_bounds(
-            clip_left, clip_bottom, clip_right, clip_top,
-            transform=src.transform,
-        )
-
-        # 取整并限制在源数据范围内
-        col_off = max(0, int(math.floor(window.col_off)))
-        row_off = max(0, int(math.floor(window.row_off)))
-        col_end = min(src.width, int(math.ceil(window.col_off + window.width)))
-        row_end = min(src.height, int(math.ceil(window.row_off + window.height)))
-
-        win_width = col_end - col_off
-        win_height = row_end - row_off
-
-        if win_width <= 0 or win_height <= 0:
-            logger.warning("裁剪窗口为空，跳过裁剪")
-            return input_path
-
-        clipped_window = rasterio.windows.Window(col_off, row_off, win_width, win_height)
-        # 计算裁剪后的仿射变换
-        new_transform = rasterio.windows.transform(clipped_window, src.transform)
-
-        profile = src.profile.copy()
-        profile.update(
-            width=win_width,
-            height=win_height,
-            transform=new_transform,
-            BIGTIFF="IF_SAFER",
-        )
-
-        # 按行条带分窗流式裁剪，避免大图整幅读入内存
-        strip_height = 512
-        try:
-            with rasterio.open(output_path, "w", **profile) as dst:
-                for local_row in range(0, win_height, strip_height):
-                    chunk_h = min(strip_height, win_height - local_row)
-                    src_win = rasterio.windows.Window(col_off, row_off + local_row, win_width, chunk_h)
-                    dst_win = rasterio.windows.Window(0, local_row, win_width, chunk_h)
-                    dst.write(src.read(window=src_win), window=dst_win)
-        except Exception:
-            if should_replace and os.path.exists(output_path):
-                try:
-                    os.remove(output_path)
-                except OSError:
-                    pass
-            raise
-
-    logger.info(
-        "GeoTIFF 已裁剪到精确范围：[%s, %s, %s, %s] → %s",
-        min_lon, min_lat, max_lon, max_lat, output_path,
-    )
-
-    if should_replace:
-        try:
-            os.replace(output_path, input_path)
-        except Exception:
-            if os.path.exists(output_path):
-                try:
-                    os.remove(output_path)
-                except OSError:
-                    pass
-            raise
-        return input_path
-
-    return output_path
-
-
-def resample_geotiff_to_resolution(
-    input_path: str,
-    target_resolution: float,
-    keep_bounds: bool = True,
-) -> bool:
-    """将 GeoTIFF 按目标像元分辨率重采样，地理范围保持不变。
-
-    典型场景：请求的瓦片层级分辨率更精细（如 3.7m/px），用户目标较粗（如 5m/px），
-    此时按目标分辨率降采样到 5m/px，像素变大、图像变小，地理范围不变。
-
-    Args:
-        input_path: 源 GeoTIFF 路径（原地覆盖）。
-        target_resolution: 目标像元分辨率，单位与源 CRS 一致（EPSG:3857 为米/像素）。
-        keep_bounds: 是否保持原始地理范围（True 时按原 bounds 反推输出宽高）。
-
-    Returns:
-        True 表示已重采样写出；False 表示目标更精细或等价（放大无意义），跳过。
-
-    核心逻辑：
-        目标分辨率数值 <= 源分辨率数值（目标更精细或相等）→ 跳过；
-        否则按 bounds 与目标分辨率计算新宽高，用 reproject + bilinear 写出临时
-        文件后原子替换。band 数、dtype、CRS、压缩方式全部沿用源 profile。
-    """
-    import os
-    from rasterio.warp import reproject, Resampling
-
-    if target_resolution <= 0:
-        raise ValueError("target_resolution must be positive")
-
-    with rasterio.open(input_path) as src:
-        src_res = abs(src.transform.a)
-        old_width, old_height = src.width, src.height
-        # 目标更精细（数值更小）或相等 → 上采样/等价，无意义，跳过
-        if target_resolution <= src_res:
-            logger.info(
-                "目标分辨率 %.4f 不粗于源分辨率 %.4f，跳过重采样",
-                target_resolution, src_res,
-            )
-            return False
-
-        bounds = src.bounds
-        if keep_bounds:
-            new_width = max(1, int(math.ceil((bounds.right - bounds.left) / target_resolution)))
-            new_height = max(1, int(math.ceil((bounds.top - bounds.bottom) / target_resolution)))
-            new_transform = Affine(
-                target_resolution, 0.0, bounds.left,
-                0.0, -target_resolution, bounds.top,
-            )
-        else:
-            new_width = max(1, int(round(old_width * src_res / target_resolution)))
-            new_height = max(1, int(round(old_height * src_res / target_resolution)))
-            new_transform = Affine(
-                target_resolution, 0.0, bounds.left,
-                0.0, -target_resolution, bounds.top,
-            )
-
-        profile = src.profile.copy()
-        profile.update(
-            width=new_width,
-            height=new_height,
-            transform=new_transform,
-        )
-        # reproject 需要显式的 dtype/count/crs，profile 已包含
-        temp_path = input_path + ".resample.tif"
-        try:
-            with rasterio.open(temp_path, "w", **profile) as dst:
-                for band in range(1, src.count + 1):
-                    reproject(
-                        source=rasterio.band(src, band),
-                        destination=rasterio.band(dst, band),
-                        src_transform=src.transform,
-                        src_crs=src.crs,
-                        dst_transform=new_transform,
-                        dst_crs=src.crs,
-                        resampling=Resampling.bilinear,
-                    )
-        except Exception:
-            if os.path.exists(temp_path):
-                try:
-                    os.remove(temp_path)
-                except OSError:
-                    pass
-            raise
-
-    try:
-        os.replace(temp_path, input_path)
-    except Exception:
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except OSError:
-                pass
-        raise
-    logger.info(
-        "GeoTIFF 重采样完成：%.4f → %.4f，尺寸 %dx%d → %dx%d",
-        src_res, target_resolution, old_width, old_height, new_width, new_height,
-    )
-    return True

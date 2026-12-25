@@ -32,7 +32,7 @@
                 class="form-stack"
             >
                 <div class="section">
-                    <h4 class="section-title">接口节点与模型选型</h4>
+                    <h4 class="section-title">{{ t('admin.agentEndpointSection') }}</h4>
                     <div class="form-grid-2">
                         <div class="form-group">
                             <label
@@ -52,7 +52,7 @@
                             <label
                                 class="field-label"
                                 for="agent-model"
-                            >Model (主模型)</label>
+                            >{{ t('admin.agentModelLabel') }}</label>
                             <input
                                 id="agent-model"
                                 :value="agentConfigDraft.model"
@@ -80,7 +80,7 @@
                 </div>
 
                 <div class="section">
-                    <h4 class="section-title">生成超参数控制 (Hyperparameters)</h4>
+                    <h4 class="section-title">{{ t('admin.agentHyperSection') }}</h4>
                     <div class="form-grid-4">
                         <div class="form-group">
                             <label
@@ -148,13 +148,13 @@
                 </div>
 
                 <div class="section">
-                    <h4 class="section-title">扩展提示词与 Extra Body</h4>
+                    <h4 class="section-title">{{ t('admin.agentPromptSection') }}</h4>
                     <div class="form-grid-2">
                         <div class="form-group">
                             <label
                                 class="field-label"
                                 for="agent-system-prompt"
-                            >System Prompt (系统级提示词)</label>
+                            >{{ t('admin.agentSystemPromptLabel') }}</label>
                             <textarea
                                 id="agent-system-prompt"
                                 :value="agentConfigDraft.system_prompt"
@@ -168,7 +168,7 @@
                             <label
                                 class="field-label"
                                 for="agent-extra-body"
-                            >Extra Body (扩展 JSON 参数)</label>
+                            >{{ t('admin.agentExtraBodyLabel') }}</label>
                             <textarea
                                 id="agent-extra-body"
                                 :value="agentConfigDraft.extra_body"

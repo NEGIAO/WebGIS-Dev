@@ -42,22 +42,30 @@
         <div class="swipe-controls">
             <!-- 模式切换按钮 -->
             <button
+                type="button"
                 class="control-btn mode-toggle-btn"
-                title="模式切换（水平/垂直）"
+                :title="t('panelUx.swipeModeToggle')"
                 aria-label="Toggle swipe mode"
                 @click="toggleMode"
             >
-                <RotateCw :size="16" aria-hidden="true" />
+                <RotateCw
+                    :size="16"
+                    aria-hidden="true"
+                />
             </button>
 
             <!-- 关闭按钮 -->
             <button
+                type="button"
                 class="control-btn close-btn"
-                title="关闭卷帘模式"
-                aria-label="关闭卷帘模式"
+                :title="t('panelUx.swipeClose')"
+                :aria-label="t('panelUx.swipeClose')"
                 @click="closeSwipe"
             >
-                <X :size="16" aria-hidden="true" />
+                <X
+                    :size="16"
+                    aria-hidden="true"
+                />
             </button>
         </div>
 
@@ -68,6 +76,7 @@
                 <button
                     v-for="preset in presetPositions"
                     :key="preset.value"
+                    type="button"
                     class="preset-btn"
                     :class="{ active: Math.abs(swipePosition - preset.value) < 0.02 }"
                     @click="setPresetPosition(preset.value)"
@@ -102,8 +111,10 @@
             v-if="showLongPressHint"
             class="long-press-hint"
         >
-            <span class="hint-icon"><Hand :size="16" /></span>
-            <span class="hint-text">已激活拖拽</span>
+            <span class="hint-icon">
+                <Hand :size="16" />
+            </span>
+            <span class="hint-text">{{ t('panelUx.swipeDragging') }}</span>
         </div>
 
         <!-- 位置指示器 -->
@@ -202,6 +213,7 @@
     from {
         box-shadow: 0 0 8px rgba(var(--brand-accent-light-rgb), 0.3);
     }
+
     to {
         box-shadow: 0 0 20px rgba(var(--brand-accent-light-rgb), 0.6);
     }
@@ -239,6 +251,7 @@
         opacity: 0;
         transform: translate(-50%, -50%) scale(0.8);
     }
+
     to {
         opacity: 1;
         transform: translate(-50%, -50%) scale(1);
@@ -249,6 +262,7 @@
     from {
         opacity: 1;
     }
+
     to {
         opacity: 0;
     }
@@ -527,6 +541,15 @@
     .swipe-splitter.vertical {
         border-top-color: rgba(var(--brand-accent-light-rgb), 0.6);
         border-bottom-color: rgba(var(--brand-accent-light-rgb), 0.4);
+    }
+}
+
+@media (pointer: coarse) {
+
+    .control-btn,
+    .preset-btn {
+        min-height: 40px;
+        min-width: 40px;
     }
 }
 </style>

@@ -65,6 +65,23 @@ for (const recommendedId of recommendedIds) {
     expect(ids.includes(recommendedId), `精选底图 ${recommendedId} 在 basemapPresets.ts 中不存在`);
 }
 
+// V3.7.49+ W1-A：校验纯数值边界常量 basemapUrlBounds.ts 与 basemapPresets.ts 严格一致，
+// 确保入口瘦身拆离后不发生编号或默认底图漂移。
+const boundsFile = resolve(process.cwd(), 'src/domains/common/basemap/basemapUrlBounds.ts');
+const boundsSource = readFileSync(boundsFile, 'utf8');
+const maxBoundMatch = boundsSource.match(/export const MAX_URL_LAYER_NUMBER\s*=\s*(\d+)/);
+const defBoundMatch = boundsSource.match(/export const DEFAULT_BASEMAP_URL_LAYER_NUMBER\s*=\s*(\d+)/);
+const defPresetMatch = source.match(/export const DEFAULT_BASEMAP_PRESET_ID\s*=\s*'([^']+)'/);
+const expectedDefaultNum = defPresetMatch ? ids.indexOf(defPresetMatch[1]) + 1 : 0;
+expect(
+    maxBoundMatch && Number(maxBoundMatch[1]) === ids.length,
+    `basemapUrlBounds.MAX_URL_LAYER_NUMBER (${maxBoundMatch?.[1]}) 与预设总数 (${ids.length}) 不一致`,
+);
+expect(
+    defBoundMatch && expectedDefaultNum > 0 && Number(defBoundMatch[1]) === expectedDefaultNum,
+    `basemapUrlBounds.DEFAULT_BASEMAP_URL_LAYER_NUMBER (${defBoundMatch?.[1]}) 与默认底图编号 (${expectedDefaultNum}) 不一致`,
+);
+
 if (failures.length) {
     console.error('[basemap-catalog] FAIL');
     for (const failure of failures) console.error(`  - ${failure}`);

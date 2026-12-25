@@ -1,0 +1,42 @@
+{
+  "allowed_wildcard_barrels": [
+    "api/backend/index.ts",
+    "domains/common/basemap/catalog/index.ts",
+    "domains/common/compass/svg/types/index.ts",
+    "domains/common/map-adapter/index.ts",
+    "domains/common/portrayal/index.ts",
+    "domains/common/utils/viewScale/index.ts",
+    "domains/ol/tile-source/index.ts"
+  ],
+  "oversized_ts_limit": 700,
+  "oversized_ts_files": {
+    "app/composables/useHomeEngineSwitch.ts": 742,
+    "domains/cesium/composables/core/useCesiumBootstrap.ts": 784,
+    "domains/cesium/composables/draw/drawHandleRegistry.ts": 754,
+    "domains/cesium/composables/interaction/useCesiumSceneFacade.ts": 721,
+    "domains/cesium/composables/layers/customIonLayer.ts": 712,
+    "domains/cesium/composables/layers/useCesiumLayerAdapter.ts": 785,
+    "domains/cesium/constants/basemapProviderFactory.ts": 733,
+    "domains/cesium/modules/cloud/lib/cloudFragmentShader.ts": 860,
+    "domains/cesium/modules/cloud/lib/ThreeGeospatialPipeline.ts": 759,
+    "domains/cesium/modules/player-controller/systems/PhysicsSystem.ts": 701,
+    "domains/cesium/modules/player-controller/usePlayerController.ts": 781,
+    "domains/cesium/modules/route-fly/firstPersonFlyController.ts": 779,
+    "domains/common/chat/constants/agentToolsSchema.ts": 708,
+    "domains/common/components/ExtentPicker.ts": 758,
+    "domains/common/map-view/useUserLocation.ts": 775,
+    "domains/common/user/components/FloatingAccountPanel.ts": 828,
+    "domains/common/utils/useMarkdownRenderer.ts": 756,
+    "domains/common/weather/composables/useWeatherData.ts": 722,
+    "domains/ol/components/MapContainer.ts": 834,
+    "domains/ol/components/MapDownloader.ts": 797,
+    "domains/ol/composables/useMapBootstrap.ts": 772,
+    "domains/ol/data-import/raster/rasterLayerFactory.ts": 765,
+    "domains/ol/routing/components/RoutePlannerPanel.ts": 718
+  },
+  "oversized_py_limit": 850,
+  "oversized_py_files": {
+    "api/api_keys_management.py": 905,
+    "api/realtime_stats/tracker.py": 882
+  }
+}

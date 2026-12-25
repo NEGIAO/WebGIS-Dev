@@ -30,6 +30,7 @@ import {
 } from '@common/portrayal';
 import { cesiumLabelOptions } from '../../services/portrayal/cesiumLabelStyle';
 import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
+import { readThemeToken } from '@common/utils/themeTokens';
 
 /**
  * @param {object} deps
@@ -40,9 +41,16 @@ import { pooledCesiumMaterial, presentationColor } from '../../services/portraya
 
 
 /** 与 OL useRouteStepStyles 色板一致（域边界禁止反向 import @ol，本地常量化） */
-const BUS_PALETTE = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899', '#06B6D4'];
-const DRIVE_MAIN_COLOR = '#10B981';
-const DRIVE_PREVIEW_COLOR = '#F59E0B';
+const BUS_PALETTE = [
+    readThemeToken('--route-blue', 'rgb(59, 130, 246)'),
+    readThemeToken('--route-emerald', 'rgb(16, 185, 129)'),
+    readThemeToken('--route-violet', 'rgb(139, 92, 246)'),
+    readThemeToken('--route-amber', 'rgb(245, 158, 11)'),
+    readThemeToken('--route-pink', 'rgb(236, 72, 153)'),
+    readThemeToken('--route-cyan', 'rgb(6, 182, 212)'),
+];
+const DRIVE_MAIN_COLOR = readThemeToken('--route-emerald', 'rgb(16, 185, 129)');
+const DRIVE_PREVIEW_COLOR = readThemeToken('--route-amber', 'rgb(245, 158, 11)');
 
 // ────────────────── 坐标串解析（纯函数，语义对齐 transitRouteBuilder.js） ──────────────────
 
@@ -136,7 +144,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
     }
 
     function colorOf(hexColor: any, alpha = 1) {
-        return presentationColor(getC(), String(hexColor || '#10B981'), alpha);
+        return presentationColor(getC(), String(hexColor || readThemeToken('--route-emerald', 'rgb(16, 185, 129)')), alpha);
     }
 
     function toCartesians(lngLatList: Array<[number, number]>): any[] {
@@ -200,7 +208,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
                     : {
                         point: {
                             pixelSize: 9,
-                            color: colorOf('#FFFFFF', 1),
+                            color: colorOf(readThemeToken('--map-surface-white', 'rgb(255, 255, 255)'), 1),
                             outlineColor: colorOf(routeTpl.line.strokeColor, 1),
                             outlineWidth: 2,
                             heightReference: C.HeightReference.CLAMP_TO_GROUND,

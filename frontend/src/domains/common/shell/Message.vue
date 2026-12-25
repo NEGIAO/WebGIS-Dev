@@ -145,7 +145,7 @@
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    background: #000000;
+    background: var(--toast-surface);
     max-width: 100%;
     /* 空态切换只改这四项；显式声明避免全属性过渡牵动布局属性。
        容器反复挂载，150ms ease-out 比 400ms 回弹更少注意力成本。 */
@@ -236,19 +236,19 @@
     padding: 0 4px;
     border-radius: 8px;
     background: rgba(255, 255, 255, 0.92);
-    color: #000000;
+    color: var(--toast-ink);
     font-size: 10px;
     font-weight: 700;
     line-height: 16px;
     text-align: center;
     box-sizing: border-box;
-    border: 2px solid #000000;
+    border: 2px solid var(--toast-surface);
     font-family: 'SF Pro Text', 'Segoe UI', Arial, sans-serif;
 }
 
 .toast-success .toast-icon {
     background: var(--success);
-    color: #000000;
+    color: var(--toast-ink);
 }
 
 .toast-error .toast-icon {
@@ -258,7 +258,7 @@
 
 .toast-warning .toast-icon {
     background: var(--warning);
-    color: #000000;
+    color: var(--toast-ink);
 }
 
 .toast-info .toast-icon {

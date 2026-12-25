@@ -32,7 +32,7 @@ import { buildRasterBasemapSource } from '@ol/basemap/composables/basemapLayerFa
 import { registerOverviewTokenRefresher } from '@ol/composables/useRuntimeMapTokenPool';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 
-import { CompassManager } from '@common/compass/services/CompassManager';
+import type { CompassManager } from '@common/compass/services/CompassManager';
 import { looksLikeWmsSourceUrl } from '@common/basemap/wmsService';
 import { getCurrentQuerySnapshot } from '@common/url-state/urlQueryReader';
 import {
@@ -41,8 +41,8 @@ import {
 } from '@common/layer-tree/actions/unifiedActionRouter';
 
 import { SEARCH_RESULT_STYLE, URL_LAYER_OPTIONS } from '@/constants';
-import { apiGetRuntimeDefaults } from '@/api/backend';
-import { readCachedPreferredBasemap } from '@/stores';
+import { apiGetRuntimeDefaults } from '@/api/backend/runtime';
+import { readCachedPreferredBasemap } from '@common/user/stores/useUserPreferencesStore';
 
 declare const __APP_VERSION__: string;
 
@@ -445,12 +445,19 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         );
 
         compassManagerRef?.dispose?.();
-        compassManagerRef = new CompassManager({
-            map: mapInstance.value,
-            store: compassStore,
-            mapContainerElement: mapContainerRef.value,
-        });
-        void compassManagerRef.init();
+        compassManagerRef = null;
+        const targetMap = mapInstance.value;
+        const targetContainer = mapContainerRef.value;
+        void import('@common/compass/services/CompassManager').then(({ CompassManager: CompassManagerCtor }) => {
+            if (componentUnmountedRef.value || mapInstance.value !== targetMap || !targetMap) return;
+            compassManagerRef?.dispose?.();
+            compassManagerRef = new CompassManagerCtor({
+                map: targetMap,
+                store: compassStore,
+                mapContainerElement: targetContainer,
+            });
+            void compassManagerRef.init();
+        }).catch(() => {});
 
         const initialCenter = mapInstance.value.getView().getCenter();
         if (initialCenter) {

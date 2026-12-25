@@ -3,7 +3,7 @@
  * 说    明：集中管理 SidePanel 展开/收起（含 useTimerRegistry 扫光动画定时器）、拖拽调宽、
  *           工具箱子标签二次点击切换、天气看板 2D 联动、账号中心浮窗与属性查询结果浮窗。
  */
-import { nextTick, provide, reactive, ref, watch, type Ref } from 'vue';
+import { nextTick, provide, reactive, ref, shallowRef, watch, type Ref } from 'vue';
 import { useChatStore } from '@common/chat/stores/useChatStore';
 import { useCompassStore } from '@common/compass/stores/useCompassStore';
 import { useWeatherStore } from '@common/weather/stores/useWeatherStore';
@@ -51,13 +51,13 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
     const shouldLoadSidePanel = ref(false);
     const activeSidePanelTab = ref('info');
     const toolboxTab = ref('layers');
-    const userLayers = ref<any[]>([]);
+    const userLayers = shallowRef<any[]>([]);
     const featureQueryMeta = ref<{ title?: string } | null>(null);
     /** V3.7.28：统一查询信封；存在时面板优先按分组字段渲染 */
     const queryEnvelope = ref<QueryResultEnvelope | null>(null);
     const showQueryPanel = ref(false);
-    const toolboxOverview = ref({ drawCount: 0, uploadCount: 0, layers: [] as any[] });
-    const baseLayers = ref<any[]>([]);
+    const toolboxOverview = shallowRef({ drawCount: 0, uploadCount: 0, layers: [] as any[] });
+    const baseLayers = shallowRef<any[]>([]);
     const uploadProgress = ref<{ phase: string; [key: string]: any }>({ phase: 'idle' });
     const latestSearchPoi = ref<Record<string, any>>({});
     const activeFeature = ref({ key: 'info', label: '' });
@@ -217,6 +217,11 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
             stopCompassTransientInteractions();
         }
         activeSidePanelTab.value = tab;
+    }
+
+    function handleSwitchToolboxTab(tab: string): void {
+        const next = String(tab || '').trim();
+        if (next) toolboxTab.value = next;
     }
 
     function handleControlsOpenTab(tab: string): void {
@@ -398,6 +403,7 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         handleGeorefRestored,
         handleActivateFeature,
         handleSwitchSidePanelTab,
+        handleSwitchToolboxTab,
         handleControlsOpenTab,
         handleControlsToggleTab,
         handleControlsToggleToolboxTab,

@@ -17,6 +17,7 @@ backend/
 ├── api/                                           # API 路由模块
 │   ├── __init__.py                                # 路由注册入口
 │   ├── admin.py                                   # 管理员相关接口
+│   ├── admin_overview.py                          # 管理员概览单查询与代际感知短 TTL 缓存
 │   ├── api_keys_management.py                     # API 主/备密钥管理 + L2 Agent/高德 Key 池 + 运行时地图 token 池下发
 │   ├── api_management.py                          # API 使用管理接口
 │   ├── crs.py                                     # 本地离线 CRS 解析与 GeoTIFF 重投影接口（/api/geo/crs/resolve、/api/geo/raster/reproject）
@@ -68,6 +69,7 @@ backend/
 │   │   ├── email_service.py                       # 阿里云邮件推送 SMTP 代理转发服务
 │   │   ├── models.py                              # Pydantic 请求模型（邮箱账号/绑定/昵称）
 │   │   ├── oauth.py                               # Google/GitHub/Hugging Face OAuth 登录、自动注册与账号绑定服务（授权码 + Google OneTap 双通道）
+│   │   ├── oauth_providers.py                     # OAuth 上游 HTTP 客户端连接池、换码与资料归一化
 │   │   ├── guest_token.py                         # 游客身份签名 token（HMAC 签发/验签/限频器，V3.7.6）
 │   │   ├── password.py                            # 密码哈希/验证
 │   │   ├── preferences.py                         # 用户偏好
@@ -120,8 +122,10 @@ backend/
 │       ├── download/                              # 底图下载（httpx 直连瓦片 + rasterio 合成 GeoTIFF）
 │       │   ├── __init__.py
 │       │   ├── download.py                        # /api/download/* 路由：双模式任务、配额预扣/退还、进度/取消
+│       │   ├── download_helpers.py                # 下载纯校验/坐标转换/估算/TTL/文件名辅助函数
 │       │   ├── download_task.py                   # SQLite 任务表（SQLModel）+ TTL 迁移
-│       │   ├── tile_engine.py                     # 瓦片拉取/合并/可选重采样/可选裁剪核心算法
+│       │   ├── tile_engine.py                     # 瓦片拉取/合并核心算法
+│       │   ├── tile_postprocess.py                # GeoTIFF 精确裁剪与目标分辨率重采样
 │       │   └── task_scheduler.py                  # APScheduler 过期任务清理调度器
 │       └── georef/                                # 坐标回注（V3.7.28 PNG→GeoTIFF；V3.7.38 扩展 GeoJSON / GLB，均不扣配额）
 │           ├── __init__.py                        # 子域出口
@@ -175,6 +179,10 @@ backend/
 │   ├── test_georef_zoom_fallback.py               # 坐标往返导出高缩放层级空瓦片/占位图自动探测回退单测（V3.7.30）
 │   ├── test_guest_identity.py                     # 游客身份治理（token 签发/验签/限频/派生桶/保留期清理，V3.7.6；sessions 行写入失败返回 False 不签发 token，2026-12-18）
 │   ├── test_audit_security_and_reliability.py     # 深度体检安全/并发/可靠性回归测试（2026-12-24）
+│   ├── test_auth_boundaries.py                    # W5-A 鉴权与在线镜像 P2 边界回归（require_admin 403/游客伪造拒签/吊销 session_sig 心跳 401）
+│   ├── test_backend_perf_optimizations.py         # W2-A 后端性能优化回归（tracker 二级索引/单事务写入/公告缓存/异步 GDAL 关闭）
+│   ├── test_crs_edge_cases.py                     # W5-A 后端 CRS/Web Mercator 瓦片数学边界回归
+│   ├── test_download_boundaries.py                # W5-A 下载服务 SSRF/账号隔离/取消清理边界回归
 │   ├── test_henu_arcgis_token.py                  # henu_arcgis_token L2 运行时地图 Token 池注册与下发测试（2026-12-24）
 │   ├── test_historical_imagery.py                 # 历史影像 _normalize_entries 排序/去重/XYZ URL 生成 + build_wayback_catalog 字段语义（tile_scheme/官方 WMTS URL/错误脱敏）回归
 │   ├── test_net_guard.py                          # 出站护栏：回环 host 判定 / 私网与 CGNAT IP 判定 / DNS 解析复判与 fail-closed 缓存（2026-12-18）
@@ -201,6 +209,10 @@ backend/
 │   ├── test_crs_endpoints.py                      # /api/geo 路由级测试：VRT/WMS 上传 400 拒绝、损坏文件 400、413 体积上限与中间件、响应头截断（2026-12-19）
 │   ├── test_spatial_performance_parity.py         # fast-anything 性能优化等价回归：重投影/聚合/渔网/CRS 缓存拷贝隔离（2026-12-21）
 │   ├── test_fullstack_audit_20261224.py           # 2026-12-24 全栈深度体检回归：GLB DAG 守卫、RFC 7946 环序、平顶 Hexbin/凸包、CRS 波段上限、monitor Request、CGNAT/IPv6 zone、验证码上限与非 ASCII、登录限流桶回收、Agent SSE 异常块、瓦片上限
+│   ├── test_r2_backend_perf_and_concurrency.py    # R2-W2 后端性能、缓存失效、并发 SQLite 与下载异步卸载回归
+│   ├── test_tile_postprocess.py                   # R2-W3 GeoTIFF 裁剪与重采样行为测试
+│   ├── test_download_helpers.py                   # R2-W3 下载辅助函数行为测试
+│   ├── test_oauth_providers.py                    # R2-W3 OAuth 提供商归一化与 ID Token 校验测试
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化

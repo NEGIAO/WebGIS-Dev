@@ -34,7 +34,7 @@ import {
     type QuerySourceRegistration,
 } from '@common/data-protocol/querySource';
 import { tileHDRendering } from '@ol/basemap/basemapSystem';
-import { apiGetHistoricalImageryLayers, type WaybackCatalogLayer } from '@/api/backend';
+import { apiGetHistoricalImageryLayers, type WaybackCatalogLayer } from '@/api/backend/historicalImagery';
 import { resolveWaybackTileStatus } from './waybackTileStatus';
 import {
     XYZ_HALF_WORLD,

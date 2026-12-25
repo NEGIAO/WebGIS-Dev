@@ -208,12 +208,18 @@ export class Instance {
 	public statSummary = computed(() => {
 		const key = this.statsField.value;
 		if (!key) return { sum: '—', avg: '—' };
-		const values = this.rows.value
-			.map((row: AttrRow) => Number(row.properties?.[key]))
-			.filter((value: number) => Number.isFinite(value));
-		if (!values.length) return { sum: '—', avg: '—' };
-		const sum = values.reduce((acc: number, value: number) => acc + value, 0);
-		const avg = sum / values.length;
+		const rows = this.rows.value;
+		let sum = 0;
+		let count = 0;
+		for (let i = 0; i < rows.length; i += 1) {
+			const num = Number(rows[i].properties?.[key]);
+			if (Number.isFinite(num)) {
+				sum += num;
+				count += 1;
+			}
+		}
+		if (!count) return { sum: '—', avg: '—' };
+		const avg = sum / count;
 		return {
 			sum: sum.toLocaleString('zh-CN', { maximumFractionDigits: 3 }),
 			avg: avg.toLocaleString('zh-CN', { minimumFractionDigits: 3, maximumFractionDigits: 4 }),

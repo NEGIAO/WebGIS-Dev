@@ -13,7 +13,7 @@ import { translate as t } from '@common/app/useLocale';
 import {
     apiAdminGetAgentConfig,
     apiAdminUpdateAgentConfig,
-} from '@/api/backend';
+} from '@/api/backend/admin';
 import { normalizeAdminStreamMode } from './agentConfig/streamPolicy';
 
 /**

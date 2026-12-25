@@ -18,7 +18,7 @@
 
 import { createStyleDocument, resolvePresentation } from '@common/portrayal';
 import { compileOlGeometry } from '@ol/services/portrayal/olPresentationCompiler';
-import { useFeatureStyleStore } from '@ol/stores/useFeatureStyleStore';
+import { useFeatureStyleStore } from '@common/layer-tree/stores/useFeatureStyleStore';
 import {
     getFeatureIdFromFeature,
     getFeatureIdFromFeatureKey,

@@ -5,6 +5,7 @@
  */
 
 import { translate as t } from '@common/app/useLocale';
+import { readThemeToken } from '@common/utils/themeTokens';
 import { clampValue, formatDateLabel, normalizeWindPower } from '@common/weather/utils/weatherUtils';
 
 export interface WindChartOptionInput {
@@ -62,7 +63,7 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
             itemWidth: metrics.legendItemWidth,
             itemHeight: metrics.legendItemHeight,
             itemGap: metrics.legendItemGap,
-            textStyle: { color: '#2a5a3f', fontSize: metrics.legendFontSize },
+            textStyle: { color: readThemeToken('--chart-legend', 'rgb(42, 90, 63)'), fontSize: metrics.legendFontSize },
         },
         grid: {
             left: metrics.gridLeft,
@@ -75,12 +76,12 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
             type: 'category',
             data: dateLabels,
             axisLabel: {
-                color: '#2c6045',
+                color: readThemeToken('--chart-axis-label', 'rgb(44, 96, 69)'),
                 fontSize: metrics.axisFontSize,
                 rotate: xLabelRotate,
                 margin: 10,
             },
-            axisLine: { lineStyle: { color: '#7fb79a' } },
+            axisLine: { lineStyle: { color: readThemeToken('--chart-axis-line', 'rgb(127, 183, 154)') } },
         },
         yAxis: {
             type: 'value',
@@ -89,12 +90,12 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
             max: axisMax,
             interval: axisInterval,
             axisLabel: {
-                color: '#2c6045',
+                color: readThemeToken('--chart-axis-label', 'rgb(44, 96, 69)'),
                 fontSize: metrics.axisFontSize,
                 margin: 8,
             },
             nameGap: 10,
-            nameTextStyle: { color: '#2c6045', fontSize: metrics.yNameFontSize },
+            nameTextStyle: { color: readThemeToken('--chart-axis-label', 'rgb(44, 96, 69)'), fontSize: metrics.yNameFontSize },
             splitLine: { lineStyle: { color: 'rgba(90, 150, 110, 0.18)' } },
         },
         tooltip: {
@@ -104,7 +105,7 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
             backgroundColor: 'rgba(16, 44, 31, 0.88)',
             borderColor: 'rgba(101, 183, 132, 0.65)',
             borderWidth: 1,
-            textStyle: { color: '#ecfff2' },
+            textStyle: { color: readThemeToken('--chart-tooltip-text', 'rgb(236, 255, 242)') },
             formatter(params: any) {
                 const list = Array.isArray(params) ? params : [];
                 if (!list.length) return '--';
@@ -148,9 +149,9 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
                     overlap: false,
                     itemStyle: {
                         color: new echarts.graphic.LinearGradient(0, 0, 1, 0, [
-                            { offset: 0, color: '#8ddca6' },
-                            { offset: 0.58, color: '#42b970' },
-                            { offset: 1, color: '#207a46' },
+                            { offset: 0, color: readThemeToken('--chart-wind-start', 'rgb(141, 220, 166)') },
+                            { offset: 0.58, color: readThemeToken('--chart-wind-mid', 'rgb(66, 185, 112)') },
+                            { offset: 1, color: readThemeToken('--chart-wind-end', 'rgb(32, 122, 70)') },
                         ]),
                     },
                 },
@@ -173,7 +174,7 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
                 },
                 axisLabel: {
                     show: metrics.showGaugeLabels,
-                    color: '#6a907a',
+                    color: readThemeToken('--chart-wind-axis-label', 'rgb(106, 144, 122)'),
                     fontSize: metrics.gaugeAxisFontSize,
                     distance: metrics.gaugeLabelDistance,
                     formatter(value: any) {
@@ -191,7 +192,7 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
                 title: {
                     show: true,
                     offsetCenter: [0, '62%'],
-                    color: '#5d856c',
+                    color: readThemeToken('--chart-wind-title', 'rgb(93, 133, 108)'),
                     fontSize: metrics.gaugeTitleFontSize,
                     fontWeight: 600,
                 },
@@ -199,7 +200,7 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
                     valueAnimation: true,
                     fontSize: metrics.gaugeDetailFontSize,
                     fontWeight: 800,
-                    color: '#1f5a37',
+                    color: readThemeToken('--chart-wind-detail', 'rgb(31, 90, 55)'),
                     lineHeight: metrics.gaugeDetailFontSize + 2,
                     offsetCenter: [0, '18%'],
                     formatter: t('weather.windLevelFmt'),
@@ -243,8 +244,8 @@ export function buildWindChartOption({ echarts, weatherData, metrics }: WindChar
                 showSymbol: metrics.showLineSymbol,
                 symbolSize: metrics.lineSymbolSize,
                 data: averagePowers,
-                lineStyle: { width: 2, color: '#2f7f58', type: 'dashed' },
-                itemStyle: { color: '#2f7f58' },
+                lineStyle: { width: 2, color: readThemeToken('--chart-wind-avg', 'rgb(47, 127, 88)'), type: 'dashed' },
+                itemStyle: { color: readThemeToken('--chart-wind-avg', 'rgb(47, 127, 88)') },
             },
         ],
     };

@@ -72,8 +72,8 @@
                     :show-fab="false"
                     @fullscreen-change="handleAccountPanelFullscreenChange"
                 />
-                <!-- 疑似僵尸标签页真人验证模态（后端 presence_verify 挑战触发，Teleport 至 body） -->
-                <PresenceVerificationModal />
+                <!-- 疑似僵尸标签页真人验证模态（仅挑战激活时按需挂载，Teleport 至 body） -->
+                <PresenceVerificationModal v-if="hasPresenceChallenge" />
                 <!--
                   优化点：
                   1. MapContainer 使用 v-show。2D地图是核心，需优先加载且切换3D时不销毁(保持状态)。
@@ -303,6 +303,7 @@
                     @import-to-3d="handleImportOlLayerTo3D"
                     @import-to-2d="handleImportCesiumLayerTo2D"
                     @switch-tab="handleSwitchSidePanelTab"
+                    @toolbox-tab-change="handleSwitchToolboxTab"
                     @georef-restored="handleGeorefRestored"
                     @toggle-panel="toggleSidePanel"
                     @close-chat="handleCloseChat"

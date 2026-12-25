@@ -8,7 +8,7 @@ import { setActiveEngineType } from '../../src/domains/common/map-adapter/useMap
 
 const store = reactive({ selectedEditLayerId: 'label-only', editableLayers: [{ id: 'label-only', name: '影像' }],
     activeTocLayerId: '', attributeTableLayerId: '', setStyleTarget: vi.fn() });
-vi.mock('@/stores', () => ({ useLayerStore: () => store }));
+vi.mock('@common/layer-tree/stores/useLayerStore', () => ({ useLayerStore: () => store }));
 vi.mock('@common/app/useLocale', () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 vi.mock('@common/ui/ThemedSelect.vue', () => ({ default: defineComponent({ render: () => null }) }));
 vi.mock('@common/portrayal/components/PortrayalShowcasePanel.vue', () => ({ default: defineComponent({ render: () => null }) }));

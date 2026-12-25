@@ -7,10 +7,11 @@
             <div class="panel-head">
                 <span class="panel-title">Cinematic FX</span>
                 <button
+                    type="button"
                     class="panel-btn"
                     @click="toggleChartVisibility"
                 >
-                    {{ chartVisible ? '隐藏图表' : '显示图表' }}
+                    {{ chartVisible ? t('panelUx.hideChart') : t('panelUx.showChart') }}
                 </button>
             </div>
 
@@ -48,7 +49,7 @@
     border: 1px solid rgba(162, 245, 190, 0.22);
     background: linear-gradient(155deg, rgba(9, 38, 23, 0.82), rgba(20, 71, 44, 0.78));
     box-shadow: 0 14px 28px rgba(3, 17, 10, 0.35);
-    color: #ddf8e8;
+    color: var(--hud-mint-soft);
     backdrop-filter: blur(10px);
     pointer-events: auto;
 }
@@ -70,7 +71,7 @@
 .panel-btn {
     border: 1px solid rgba(162, 245, 190, 0.35);
     background: rgba(13, 55, 33, 0.6);
-    color: #def8e8;
+    color: var(--hud-mint-alt);
     border-radius: 8px;
     padding: 4px 10px;
     font-size: 12px;

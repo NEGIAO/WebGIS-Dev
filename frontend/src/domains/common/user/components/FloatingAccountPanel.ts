@@ -8,23 +8,26 @@ import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type
 import { useRouter } from 'vue-router';
 import { useMessage } from '@common/shell/useMessage';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
+import { apiAdminOverview } from '@/api/backend/admin';
+import { apiAuthMe } from '@/api/backend/auth';
 import {
-	apiAdminOverview,
-	apiAuthMe,
 	apiListUserMessages,
 	apiStatisticsCenter,
 	apiStatisticsRealtime,
-} from '@/api/backend';
+} from '@/api/backend/statistics';
 import { getAuthToken, getAuthUser } from '@common/user/services/auth';
 import { commitLoginSession } from '@common/user/services/sessionCommit';
 import { useAuthStore } from '@common/user/stores/useAuthStore';
-import { useThemeStore, useUserPreferencesStore } from '@/stores';
+import { useThemeStore } from '@common/app/stores/useThemeStore';
+import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import { useAccountPreferences } from '@common/user/composables/useAccountPreferences';
 import { useAccountSecurityAndActions } from '@common/user/composables/useAccountSecurityAndActions';
 import { getUserDisplayName } from '@common/user/composables/useAuthIdentity';
 import { useRealtimeStats } from '@common/user/composables/useRealtimeStats';
 import { useLocale } from '@common/app/useLocale';
+import { dispatchPanelPortClaim, registerPanelPort } from '@common/url-state/panelPort';
+import { usePanelUrlStore } from '@common/url-state/stores/usePanelUrlStore';
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
 import {
 	BadgeCheck,
@@ -478,7 +481,42 @@ export class Instance {
 			document.addEventListener('keydown', this.handleDocumentKeydown);
 		});
 
+		const panelUrlStore = usePanelUrlStore();
+		const applyAccountClaim = (ids: string[]) => {
+			const first = ids[0];
+			if (!first) return;
+			if (first.startsWith('account.admin.')) {
+				this.activeMenu.value = 'admin';
+				dispatchPanelPortClaim('account.admin.', ids);
+			} else if (first === 'account.api') {
+				this.activeMenu.value = 'api-management';
+			} else if (first === 'account.security') {
+				this.activeMenu.value = 'security';
+			} else if (first === 'account.preferences') {
+				this.activeMenu.value = 'preferences';
+			} else if (first === 'account.overview') {
+				this.activeMenu.value = 'overview';
+			}
+		};
+		const unbindAccountPort = registerPanelPort('account.', applyAccountClaim);
+
+		watch(
+			[this.isOpen, this.activeMenu],
+			([open, menu]) => {
+				if (!open) return;
+				if (menu === 'overview') panelUrlStore.setNodeActive('account.overview', true);
+				else if (menu === 'security') panelUrlStore.setNodeActive('account.security', true);
+				else if (menu === 'preferences') panelUrlStore.setNodeActive('account.preferences', true);
+				else if (menu === 'api-management') panelUrlStore.setNodeActive('account.api', true);
+				else if (menu === 'admin') {
+					const currentAdmin = panelUrlStore.activeIds.find((id) => id.startsWith('account.admin.'));
+					panelUrlStore.setNodeActive(currentAdmin || 'account.admin.overview', true);
+				}
+			},
+		);
+
 		onBeforeUnmount(() => {
+			unbindAccountPort();
 			this.setFullscreen(false);
 			this.stopCenterPolling();
 			this.stopSessionTicker();

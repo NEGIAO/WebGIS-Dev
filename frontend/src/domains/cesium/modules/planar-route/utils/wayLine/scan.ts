@@ -1,28 +1,7 @@
 import { translate as t } from '@common/app/useLocale';
 
-import { LocalPoint, axisAngleDifference, calculateSignedArea, normalizeAxisAngle, restorePoint, rotatePoint } from './geometry';
-import { EPSILON, PlanarRouteOptions } from '../wayLineCalc';
-
-
-export interface RotatedPoint {
-	along: number;
-	cross: number;
-}
-
-
-export interface ScanInterval {
-	start: LocalPoint;
-	end: LocalPoint;
-	startAlong: number;
-	endAlong: number;
-	captureGroupId: number;
-}
-
-
-export interface ScanRow {
-	cross: number;
-	intervals: ScanInterval[];
-}
+import { axisAngleDifference, calculateSignedArea, normalizeAxisAngle, restorePoint, rotatePoint } from './geometry';
+import { EPSILON, type LocalPoint, type PlanarRouteOptions, type RotatedPoint, type ScanInterval, type ScanRow } from './types';
 
 
 /**

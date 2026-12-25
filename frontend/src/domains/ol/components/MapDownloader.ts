@@ -20,6 +20,8 @@ import { resolvePresetTemplate } from '@common/data-import/utils/basemapTemplate
 import { getActiveMapEngineAdapter } from '@common/map-adapter';
 import { BASEMAP_OPTIONS, createLayerConfigs } from '@/constants';
 import { getRuntimeMapTokensSync, loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
+import { registerPanelPort } from '@common/url-state/panelPort';
+import { usePanelUrlStore } from '@common/url-state/stores/usePanelUrlStore';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import MyDownloadTasks from './MyDownloadTasks.vue';
 
@@ -293,6 +295,7 @@ export class Instance {
 
 	/** 当前订阅的底图变更解绑函数（引擎切换时需先解绑再重订） */
 	private unbindBasemapSync: (() => void) | null = null;
+	private unbindPanelPort: (() => void) | null = null;
 
 	/** 对齐真实底图；回填与列表初始化只更新表单，不反向触发地图切换。 */
 	private syncBasemapSelection(id = getActiveMapEngineAdapter()?.getBasemap() || ''): void {
@@ -382,6 +385,11 @@ export class Instance {
 				if (tab === 'history') {
 					this.store.fetchMyTasks();
 				}
+				const panelUrlStore = usePanelUrlStore();
+				panelUrlStore.setNodeActive(
+					tab === 'history' ? 'side.toolbox.download.tasks' : 'side.toolbox.download.config',
+					true,
+				);
 			}
 		);
 
@@ -422,6 +430,15 @@ export class Instance {
 		watch(() => getActiveMapEngineAdapter(), () => this.bindBasemapSync(), { immediate: true });
 
 		onMounted(async () => {
+			const panelUrlStore = usePanelUrlStore();
+			const applyDownloadClaim = (ids: string[]) => {
+				if (ids.includes('side.toolbox.download.tasks')) this.activeTab.value = 'history';
+				else if (ids.includes('side.toolbox.download.config')) this.activeTab.value = 'config';
+			};
+			this.unbindPanelPort = registerPanelPort('side.toolbox.download.', applyDownloadClaim);
+			const claimed = panelUrlStore.claimByPrefix('side.toolbox.download.');
+			if (claimed.length > 0) applyDownloadClaim(claimed);
+
 			this.loadDownloadQuota();
 			const tokens: any = await loadRuntimeMapTokens();
 			this.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey, tokens?.henuArcgisToken);
@@ -430,6 +447,8 @@ export class Instance {
 		});
 
 		onBeforeUnmount(() => {
+			this.unbindPanelPort?.();
+			this.unbindPanelPort = null;
 			this.unbindBasemapSync?.();
 			this.unbindBasemapSync = null;
 			this.store.dispose();
