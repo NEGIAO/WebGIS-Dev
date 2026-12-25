@@ -6,6 +6,26 @@
 
 ## 版本记录
 
+### V3.7.51 (2026-12-25) — 暂存区整批整合：非原生 GeoTIFF 双模重投影、OL 虚拟金字塔与后端加速、二进制错误体解析、共享资源目录默认折叠及 Code Review 修复（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：HEAD（V3.7.50 `0e185b547`）之后暂存区的 30 个文件（4 项功能/修复批次）与本轮 Code Review 定点修复统一归并为唯一正式版本 **V3.7.51**。过程日志见 [双模重投影](../LLM_record/26-12/2026-12-25/2026-12-25-raster-reproject-mode-choice.md)、[OL 虚拟金字塔与重投影弹性](../LLM_record/26-12/2026-12-25/2026-12-25-ol-raster-pyramid-and-reproject-resilience.md)、[二进制错误体解析修复](../LLM_record/26-12/2026-12-25/2026-12-25-fix-arraybuffer-blob-error-parsing.md)、[共享资源文件夹默认折叠](../LLM_record/26-12/2026-12-25/2026-12-25-shared-resource-folders-default-collapsed.md) 与 [V3.7.51 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-25/2026-12-25-v3751-staged-review-and-consolidation.md)。
+
+- **非标准坐标系 GeoTIFF 前后端双模重投影与智能推荐（OL 2D + Cesium 3D）**：
+  - 新增 `rasterReproject.ts` 与 `confirmNonNativeRasterCrs`；`GlobalLoading` 支持双模按钮（推荐项前置与徽章、取消按钮、移动端 `>=40px` 触控高度），保持入口闭包零引入 `proj4` / `rasterReproject` / `backendAPI`。
+  - 移动端或桌面 `> 25 MB` 默认推荐后端重投影，桌面 `<= 25 MB` 默认推荐前端在线解析；OL 2D 接入后端 `EPSG:3857` 与前端 `ImageStatic` 安全路径避开 `glreproj.js` 峰值 OOM；Cesium 3D 接入控制网 `warpCanvasTo4326` 并记录 `frontendWarpSpec` 供 `rasterNoData.ts` 重渲染保持配准。
+  - 后端 `/api/geo/raster/reproject` 新增 `max_pixels` 表单参数（服务端钳制 `[65_536, MAX_RASTER_OUTPUT_PIXELS]`）与大图内部金字塔构建。
+- **OL 栅格虚拟金字塔全幅渲染修复与后端重投影加速/超时兜底**：
+  - 新增 `geotiffOverviewSource.ts`，为无金字塔小分块 GeoTIFF 构建内存概览 + 按需窗口直读的 `DataTile` 虚拟金字塔源，消除 OL 默认 `cacheSize=512` 下的全幅纹理淘汰死循环；原生 `GeoTIFFSource` 兜底同步动态 `cacheSize`。
+  - 后端新增 `include_overviews`（Cesium 传 `false`）、`zlevel=1` 与信号量排队 `15s` 超时快速返回 `503`；前端默认超时收敛至 `45s`，增加上传/计算/下载阶段进度上报与移动端 `> 25 MB` 回退保护。
+- **修复 `arraybuffer` / 无类型 `Blob` JSON 错误体截断与共享资源目录默认折叠**：
+  - `blobError.ts` 直接支持 `ArrayBuffer`/`ArrayBuffer.isView` 与无类型 JSON `Blob`；`api/backend/client.ts` 保留 `content-type` 与完整结构化 `detail` 供 `402` 配额快照缓存复用；`formatBackendFallbackReason` 去除尾部标点避免 `"。，"` 连用。
+  - `SharedResourceTreeItem.ts` 文件夹节点初始化默认折叠，仅在 `[id, type]` 变化或非文件夹时重置，同 `id` 刷新保留展开态。
+- **V3.7.51 暂存区 Code Review 定点修复**：
+  - `rasterLayerFactory.ts` / `nonGeorefTiffLayer.ts`：回填 `activeTiff.source.fileSize` 与 `fetch` 后 `uploadFile.size`，修复 URL 场景移动端 `> 25 MB` 回退保护绕过与二次下载；闭环 `activeTiff`/`tiff` 句柄回收；透传 `alphaBandIndex` 与 `transferData`。
+  - `geotiffOverviewSource.ts`：RGBA/LA `downsampleMipLevel` 改用 alpha 预乘加权均值并仅对数据波段判定 NoData，越界/填充瓦片与 `readRasters` `fillValue` 将 alpha 置 `0`，消除透明黑边晕边。
+  - `geotiffLoader.ts` / `rasterNoData.ts`：`warped.aborted` 改抛 `ImportPipelineError('CANCELLED', ...)`；非 `warpSpec` 重渲染回退 `getRasterPreviewLimits()`，重投影前补齐取消/销档守卫与 `ensureProjectionAvailable`，并在未接管退出/报错时清零画布像素缓冲。
+  - `backend/api/crs.py` / `client.ts` / `rasterReproject.ts`：信号量等待改用 Python 3.12 原生 `async with asyncio.timeout(...)` 防名额泄漏；`client.ts` 补齐 `ArrayBuffer.isView` 分支；`reprojectGeoTiffViaBackend` 优先回填 `x-source-crs` 响应头，`warpImageBufferTo4326` 容错单个越域角点抛错，`warpCanvasTo4326` 改用零拷贝 `Uint8ClampedArray` 视图构造 `ImageData`。
+
 ### V3.7.50 (2026-12-25) — 暂存区整批整合：两轮全栈深度工程优化（性能/架构门禁/UI 面板 URL 状态/主题令牌与 i18n/盲区单测）与 Code Review 修复（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：HEAD（V3.7.49 `1a7bd36a2`）之后的全部 13 个过程提交（Round 1 `W1-A`–`W5-A` 共 8 个 + Round 2 `R2-W1`–`R2-W5` 共 5 个）软重置至暂存区并统一归并为唯一正式版本 **V3.7.50**。过程实施日志见 [优化台账](../LLM_record/26-12/2026-12-25/2026-12-25-optimization-ledger.md)、[W1 前端性能](../LLM_record/26-12/2026-12-25/2026-12-25-w1-frontend-perf.md)、[W2 后端性能](../LLM_record/26-12/2026-12-25/2026-12-25-w2-backend-perf.md)、[W3 架构门禁](../LLM_record/26-12/2026-12-25/2026-12-25-w3-architecture-guardrails.md)、[W4 交互体验](../LLM_record/26-12/2026-12-25/2026-12-25-w4-ux-interaction.md)、[W5 质量闭环](../LLM_record/26-12/2026-12-25/2026-12-25-w5-quality-closure.md) 与 [R2 深度优化](../LLM_record/26-12/2026-12-25/2026-12-25-r2-engineering-optimization.md)；本次暂存区 Code Review 与缺陷修复见 [V3.7.50 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-25/2026-12-25-v3750-staged-review-and-consolidation.md)。

@@ -700,7 +700,8 @@ frontend/src/
 │   │   │   ├── crs/
 │   │   │   │   ├── coordTransform.ts  # 坐标转换（GCJ-02/WGS84）
 │   │   │   │   ├── crsAware.ts  # CRS 感知层
-│   │   │   │   ├── crsConfirm.ts  # 非原生坐标系（非 4326/3857）导入前遮罩确认工具（解析摘要 + waitForInput overlay 暂停）
+│   │   │   │   ├── crsConfirm.ts  # 非原生坐标系（非 4326/3857）导入前遮罩确认工具（解析摘要 + waitForInput overlay 暂停 + 栅格双模确认）
+│   │   │   │   ├── rasterReproject.ts  # 非原生 GeoTIFF 前后端双模重投影公共工具（推荐策略、后端重投影 API、proj4 控制网重采样）
 │   │   │   │   ├── crs-engine.ts  # CRS 引擎（override > .prj > KML > 预探测 > 默认 4326；输出 confidence/ambiguous/hint）
 │   │   │   │   ├── crsPresets.ts  # 中国常用高斯-克吕格（CGCS2000/西安80/北京54）带号 ↔ EPSG 映射与 proj4 定义生成；零依赖
 │   │   │   │   ├── sourceSnapshot.ts  # 导入前的源几何快照注册表（非响应式、有上限）：支撑「导入后重设源坐标系」；重投影一经执行原始数值即丢失，故必须在变换前留存
@@ -1102,6 +1103,7 @@ frontend/src/
 │       │   ├── composables/
 │       │   │   └── useLayerDataImport.ts  # 导入主入口（串行闸门/格式分派/图层登记）
 │       │   ├── raster/
+│       │   │   ├── geotiffOverviewSource.ts  # 无金字塔 GeoTIFF 虚拟多级金字塔 DataTile 数据源（避免 OL 缓存抖动全幅渲染）
 │       │   │   ├── nonGeorefTiffLayer.ts  # 无坐标参考 TIF 兜底落图
 │       │   │   ├── rasterLayerFactory.ts  # 受管 GeoTIFF 图层构造（波段合成/拉伸/登记）
 │       │   │   ├── rasterStatistics.ts  # 初始色带统计分窗采样预算，估计范围不裁掉真实极值

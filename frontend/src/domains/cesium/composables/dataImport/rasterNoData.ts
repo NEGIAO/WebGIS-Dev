@@ -11,6 +11,8 @@
 import { toRaw } from 'vue';
 import { parseNodataSpec } from '@common/data-import/rasterUtils';
 import { isValidRasterColorRampId } from '@common/data-import/rasterColorRamp';
+import { ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
+import { getRasterPreviewLimits, warpCanvasTo4326 } from '@common/data-import/crs/rasterReproject';
 import { ensureGeoTIFF, renderGeoTiffToCanvas } from './geoTiffUtils';
 import { revokeBlobUrl } from './loaders/utils';
 import { isViewerAlive } from '../../utils/viewerGuard';
@@ -157,19 +159,46 @@ export function createRasterNoDataSetter({
 
         let nextUrl: string | null = null;
         let tiff: any = null;
+        let pendingCanvas: HTMLCanvasElement | null = null;
+        let canvasAdopted = false;
         /** 本次 Blob URL 是否已被图层接管；未接管就必须在退出时回收 */
         let adopted = false;
         try {
             const { fromBlob } = await ensureGeoTIFF();
             tiff = await fromBlob(record.file);
             const image = await tiff.getImage();
-            const { canvas, samplesPerPixel, hasAlphaBand } = await renderGeoTiffToCanvas(
+            const warpSpec = record.frontendWarpSpec;
+            const previewLimits = warpSpec
+                ? { maxSide: warpSpec.maxSide, maxPixels: warpSpec.maxPixels }
+                : getRasterPreviewLimits();
+            const rendered = await renderGeoTiffToCanvas(
                 image,
                 nodataSpec,
                 undefined,
                 Number((record.file as any)?.size) || undefined,
                 nextRamp,
+                previewLimits,
             );
+            let canvas = rendered.canvas;
+            pendingCanvas = canvas;
+            const { samplesPerPixel, hasAlphaBand } = rendered;
+            if (warpSpec) {
+                if (isSuperseded() || isRemoved() || !isViewerAlive(viewer)) return false;
+                await ensureProjectionAvailable(warpSpec.sourceCrs);
+                if (isSuperseded() || isRemoved() || !isViewerAlive(viewer)) return false;
+                const warped = await warpCanvasTo4326({
+                    canvas,
+                    sourceBbox: warpSpec.sourceBbox,
+                    sourceCrs: warpSpec.sourceCrs,
+                    maxSide: warpSpec.maxSide,
+                    maxPixels: warpSpec.maxPixels,
+                });
+                canvas.width = 0;
+                canvas.height = 0;
+                canvas = warped.canvas;
+                pendingCanvas = canvas;
+            }
+            if (isSuperseded() || isRemoved() || !isViewerAlive(viewer)) return false;
 
             const blob = await new Promise<Blob>((resolve, reject) => {
                 canvas.toBlob((result) => {
@@ -212,6 +241,7 @@ export function createRasterNoDataSetter({
 
             if (cache) {
                 cache.canvas = canvas;
+                canvasAdopted = true;
                 cache.nodataValue = record.nodataValue;
                 cache.hasAlphaBand = hasAlphaBand;
             }
@@ -231,6 +261,10 @@ export function createRasterNoDataSetter({
             return false;
         } finally {
             try { await tiff?.close?.(); } catch { /* ignore */ }
+            if (!canvasAdopted && pendingCanvas) {
+                pendingCanvas.width = 0;
+                pendingCanvas.height = 0;
+            }
             // 失败 / 被取代 / 图层已移除时本次产物无人接管，不回收就是 Blob URL 泄漏
             if (nextUrl && shouldRevokeBlobUrl(adopted)) revokeBlobUrl(nextUrl);
         }

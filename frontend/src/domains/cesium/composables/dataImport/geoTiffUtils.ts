@@ -11,11 +11,15 @@ import {
     type NodataSpec,
 } from '@common/data-import/rasterUtils';
 import { ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
-// 深导入轻量 client：`@/api/backend` 聚合桶会连带全部 API 模块进入 chunk
-import backendAPI from '@/api/backend/client';
 import type { ImportContext } from '@common/data-import/pipeline';
 import { rasterPreviewSize, readRasterPreview } from './rasterPreview';
 import { sampleRasterRampRgb } from '@common/data-import/rasterColorRamp';
+export {
+    reprojectGeoTiffViaBackend,
+    type BackendReprojectSuccess,
+    type BackendReprojectFailure,
+    type BackendReprojectResult,
+} from '@common/data-import/crs/rasterReproject';
 
 // ── 懒加载缓存 ──────────────────────────────────────────
 let proj4Cache: any = null;
@@ -394,9 +398,10 @@ export async function renderGeoTiffToCanvas(
     context?: ImportContext,
     fileSizeBytes?: number,
     colorRamp: string = 'elevation',
+    previewLimits?: { maxSide?: number; maxPixels?: number },
 ) {
     const sourceWidth = image.getWidth(); const sourceHeight = image.getHeight();
-    const { width, height } = rasterPreviewSize(sourceWidth, sourceHeight);
+    const { width, height } = rasterPreviewSize(sourceWidth, sourceHeight, previewLimits);
     const readRasters = (options: any) => readRasterPreview(image, options, width, height, context, false, fileSizeBytes);
     const readRGB = (options: any) => readRasterPreview(image, options, width, height, context, true, fileSizeBytes);
     const samplesPerPixel = Number(image.getSamplesPerPixel()) || 1;
@@ -571,105 +576,4 @@ export async function reprojectGeoTiffBboxTo4326(
  */
 export async function transformMercatorTo4326(bbox3857: any) {
     return reprojectGeoTiffBboxTo4326(bbox3857, 'EPSG:3857');
-}
-
-/** 后端栅格重投影成功结果 */
-export interface BackendReprojectSuccess {
-    file: File;
-    sourceCrs: string;
-    datumWarning: string;
-    error?: undefined;
-}
-
-/** 后端栅格重投影失败结果（带原因，供调用方决定近似/失败提示） */
-export interface BackendReprojectFailure {
-    file: null;
-    /** 面向用户的失败原因（后端 400 的 detail 或网络错误） */
-    error: string;
-    /** HTTP 状态码；无响应时为 0 */
-    status: number;
-    /** 请求被调用方取消（导入中止） */
-    aborted?: boolean;
-}
-
-export type BackendReprojectResult = BackendReprojectSuccess | BackendReprojectFailure;
-
-/** 读取响应头（axios AxiosHeaders 大小写不敏感，普通对象回退小写键） */
-function readResponseHeader(headers: any, name: string): string {
-    if (!headers) return '';
-    if (typeof headers.get === 'function') {
-        const value = headers.get(name);
-        if (value != null) return String(value);
-    }
-    const lower = name.toLowerCase();
-    const key = Object.keys(headers).find((k) => k.toLowerCase() === lower);
-    return key ? String(headers[key] ?? '') : '';
-}
-
-/** 解码后端 percent-encoded 响应头文本（如 X-Datum-Warning），失败时返回原文 */
-function decodeHeaderText(value: string): string {
-    const text = String(value || '').trim();
-    if (!text) return '';
-    try {
-        return decodeURIComponent(text);
-    } catch {
-        return text;
-    }
-}
-
-/**
- * 调用后端 rasterio.warp 将非 EPSG:4326/3857 GeoTIFF 重投影为规范的 EPSG:4326 GeoTIFF，
- * 消除旋转/大范围投影直接按矩形贴图造成的几何畸变。
- *
- * 注意（V3.7.43 评审 P1 修复）：
- * - backendAPI 默认 `Content-Type: application/json`，axios 会把 FormData 整体 JSON 序列化，
- *   后端收不到文件直接 422；必须置 `headers: { 'Content-Type': null }` 让浏览器生成 multipart boundary；
- * - 拦截器对 `arraybuffer` 响应返回完整 AxiosResponse，数据在 `response.data`、元信息在 `response.headers`；
- * - 后台请求带 `silent: true`，失败由调用方按原因决定提示，不弹全局错误 toast。
- */
-export async function reprojectGeoTiffViaBackend(
-    file: File,
-    sourceCrs = '',
-    targetCrs: 'EPSG:4326' | 'EPSG:3857' = 'EPSG:4326',
-    options: { signal?: AbortSignal } = {},
-): Promise<BackendReprojectResult> {
-    try {
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('target_crs', targetCrs);
-        if (sourceCrs.trim()) formData.append('source_crs', sourceCrs.trim());
-
-        const response = (await backendAPI.post('/api/geo/raster/reproject', formData, {
-            responseType: 'arraybuffer',
-            timeout: 120000,
-            silent: true,
-            headers: { 'Content-Type': null } as any,
-            signal: options.signal,
-        })) as any;
-
-        const data = response?.data;
-        if (!(data instanceof ArrayBuffer) || data.byteLength === 0) {
-            return {
-                file: null,
-                error: '后端未返回重投影结果',
-                status: Number(response?.status) || 0,
-            };
-        }
-
-        const outFile = new File([data], file.name, { type: 'image/tiff' });
-        return {
-            file: outFile,
-            sourceCrs: sourceCrs || '',
-            datumWarning: decodeHeaderText(readResponseHeader(response?.headers, 'x-datum-warning')),
-        };
-    } catch (error: any) {
-        if (error?.code === 'ERR_CANCELED' || options.signal?.aborted) {
-            return { file: null, error: '已取消', status: 0, aborted: true };
-        }
-        return {
-            file: null,
-            error: String(error?.message || error || '重投影请求失败'),
-            status: Number(error?.status) || 0,
-        };
-    }
 }

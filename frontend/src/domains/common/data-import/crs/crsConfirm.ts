@@ -13,6 +13,11 @@ import { translate } from '@common/app/useLocale';
 import { ImportPipelineError } from '../pipeline/errors';
 import type { ImportContext } from '../pipeline/types';
 import { buildCrsDatumWarning, describeGaussKruger } from './crsPresets';
+import {
+    recommendRasterReprojectMode,
+    type RasterReprojectMode,
+    type RasterReprojectReason,
+} from './rasterReproject';
 
 /** 遮罩确认请求附带的可序列化坐标系信息 */
 export interface CrsConfirmInfo {
@@ -36,6 +41,11 @@ export interface CrsConfirmInfo {
     fileSizeBytes?: number;
     /** 是否为异步重投影提醒（默认 true） */
     isNonNative: true;
+    /** 栅格双模重投影选择与智能推荐（矢量确认不设置此字段） */
+    reprojectChoice?: {
+        recommended: RasterReprojectMode;
+        reason: RasterReprojectReason;
+    };
 }
 
 export interface DescribeCrsConfirmOptions {
@@ -273,4 +283,68 @@ export async function confirmNonNativeCrs(
         await context.yieldToMain();
     }
     return true;
+}
+
+/**
+ * 栅格专用的非原生坐标系确认入口：向用户展示「前端在线解析 / 后端重投影」双模选项及智能默认推荐。
+ * - 矢量数据继续调用 `confirmNonNativeCrs`，此函数不影响既有调用方契约；
+ * - 返回用户选定的 `'frontend'` 或 `'backend'`（旧式 `{ action: 'confirm' }` / `true` 默认取推荐模式）；
+ * - 用户取消时抛出 `ImportPipelineError('CANCELLED', ...)`。
+ */
+export async function confirmNonNativeRasterCrs(
+    context: Pick<ImportContext, 'itemId' | 'waitForInput' | 'yieldToMain'> | undefined | null,
+    options: ConfirmNonNativeCrsInput,
+): Promise<RasterReprojectMode> {
+    if (isNativeCrs(options.code)) return 'frontend';
+    const recommendation = recommendRasterReprojectMode({
+        fileSizeBytes: options.fileSizeBytes,
+    });
+    if (!context || typeof context.waitForInput !== 'function') {
+        return recommendation.recommended;
+    }
+    if (!options.forceConfirm && (options.skipIfOverride || options.confidence === 'override')) {
+        return recommendation.recommended;
+    }
+
+    const info: CrsConfirmInfo = {
+        ...describeCrsForConfirm(options),
+        reprojectChoice: {
+            recommended: recommendation.recommended,
+            reason: recommendation.reason,
+        },
+    };
+    const answer = await context.waitForInput<{ action?: string; mode?: string } | string | boolean>({
+        itemId: context.itemId,
+        kind: 'crs-confirm',
+        display: 'overlay',
+        prompt: translate('common.importCrsPrompt', { label: info.label, code: info.code }),
+        meta: info as unknown as Record<string, unknown>,
+    });
+
+    const cancelled =
+        answer === false ||
+        answer === 'cancel' ||
+        (typeof answer === 'object' && answer !== null && answer.action === 'cancel');
+    if (cancelled) {
+        throw new ImportPipelineError(
+            'CANCELLED',
+            translate('common.importCrsCancelMessage', { name: info.datasetName, code: info.code }),
+        );
+    }
+
+    let selected: RasterReprojectMode = recommendation.recommended;
+    if (answer === 'frontend' || answer === 'backend') {
+        selected = answer;
+    } else if (typeof answer === 'object' && answer !== null) {
+        if (answer.mode === 'frontend' || answer.mode === 'backend') {
+            selected = answer.mode;
+        } else if (answer.action === 'frontend' || answer.action === 'backend') {
+            selected = answer.action;
+        }
+    }
+
+    if (typeof context.yieldToMain === 'function') {
+        await context.yieldToMain();
+    }
+    return selected;
 }

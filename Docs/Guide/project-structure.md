@@ -105,12 +105,17 @@ Docs/
 │   ├── 26-10/                         # 2026-10（天地图多环裁剪、落地页 NJNU 重构、Cesium 绘制测量+贴地统一化、V3.6.24/3.6.36 归并）
 │   ├── 26-11/                         # 2026-11（全量 TS 严格模式、Vue 范式化组件重构、Cesium OSM 容灾、在线用户统计高精度修复）
 │   └── 26-12/                         # 2026-12（五级行政区划扩展、暂存区 Code Review 修复、文档体系重构、全站 emoji 图标化、用户中心视觉与弹层修复、天地图 MVT 主题族、HF OAuth 头像修复、GeoJSON 严格合规、骨架屏体系、UI 原语层、工具面板 UI 对齐、天气地图取点与 429 防护、四面板 UI 重构、批次版本归并、Agent 流式模式统一规范、默认 AI 思考链路、思考参数原样透传、API Key 自动回填、管理员配额扣减、TODO 全量核实、遗留收口 / SMTP TLS / CI 门禁 / UI 原语清零 `<select>` / 天地图矢量属性保留、第二批遗留回归 / 子层透明度 / Turnstile / 认证惰性门面；2026-12-12-legacy-todo-followthrough.md；2026-12-13-layer-switcher-ui-redesign.md；2026-12-13-cesium-tool-panel-ui-redesign.md；2026-12-13-backlog-p1-p2-batch-and-bundle-slim.md；2026-12-13-staged-batch-review-and-version-merge.md；2026-12-13-georef-prompt-presets.md；2026-12-13-docs-and-todo-reconciliation.md；2026-12-13-code-and-asset-cleanup.md；2026-12-13-ui-icons-and-tokens-cleanup.md；2026-12-13-l3-architecture-cleanup.md；2026-12-13-basemap-panel-bidirectional-binding.md；2026-12-13-georef-restore-truncated-png.md；2026-12-13-v3732-staged-review-and-consolidation.md；2026-12-13-extent-source-unification.md；2026-12-13-fix-export-extent-layer-command.md；2026-12-13-fix-extent-layer-event-forwarding.md；2026-12-13-fix-extent-picker-toc-wired.md；2026-12-13-v3732-final-review-and-release-consolidation.md；2026-12-17-legacy-issue-cleanup.md；2026-12-18-bug-and-legacy-audit-fixes.md）
-│       ├── 2026-12-25/                # 超大模块拆分重构 + V3.7.49/V3.7.50 暂存区审查 + 两轮优化台账与日志（10 篇）
+│       ├── 2026-12-25/                # 超大模块拆分重构 + V3.7.49/V3.7.50/V3.7.51 暂存区审查与归并 + 两轮优化台账与日志 + 栅格双模重投影与虚拟金字塔 + 二进制错误体解析修复 + 共享资源文件夹默认折叠（15 篇）
+│       │   ├── 2026-12-25-fix-arraybuffer-blob-error-parsing.md # 修复 arraybuffer/无类型 Blob 响应 JSON 错误体截断并保留结构化 detail
 │       │   ├── 2026-12-25-large-module-modularization-refactor.md # 前后端 6+9 个大模块拆分为包/子模块/composable/子组件并保持既有测试与导出契约
 │       │   ├── 2026-12-25-optimization-ledger.md # W1–W5 与 R2-W1–R2-W5 优化批次总台账（状态/数据/提交/门禁，已归并 V3.7.50）
+│       │   ├── 2026-12-25-ol-raster-pyramid-and-reproject-resilience.md # OL 栅格虚拟金字塔全幅渲染修复与后端重投影加速/超时兜底
 │       │   ├── 2026-12-25-r2-engineering-optimization.md # R2-W1–R2-W5 第二轮深度工程优化日志（性能/并发/拆包/令牌/盲区单测）
+│       │   ├── 2026-12-25-raster-reproject-mode-choice.md # 非标准坐标系 GeoTIFF 前后端双模重投影与智能推荐（OL 2D + Cesium 3D）
+│       │   ├── 2026-12-25-shared-resource-folders-default-collapsed.md # 共享资源目录树文件夹默认折叠，点击后再展开
 │       │   ├── 2026-12-25-v3749-staged-review-and-consolidation.md # V3.7.49 暂存区 Code Review、AdminControlPanel ref 写入缺陷修复与版本统一
 │       │   ├── 2026-12-25-v3750-staged-review-and-consolidation.md # V3.7.50 暂存区 Code Review、PanelPort/tracker 4 处边界缺陷修复与版本归并
+│       │   ├── 2026-12-25-v3751-staged-review-and-consolidation.md # V3.7.51 暂存区 Code Review、4 组栅格/并发/错误解析缺陷修复与版本归并
 │       │   ├── 2026-12-25-w1-frontend-perf.md # W1 前端性能：包体积棘轮门禁、入口按需加载、泄漏与响应式优化
 │       │   ├── 2026-12-25-w2-backend-perf.md # W2 后端性能与稳健性：基准脚本与 4 热点路径优化
 │       │   ├── 2026-12-25-w3-architecture-guardrails.md # W3 组织架构治理：消环、删遗留桶与防腐化门禁

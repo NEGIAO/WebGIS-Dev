@@ -201,17 +201,42 @@ backendAPI.interceptors.response.use(
         // parseBlobError() 对 HTTP 错误永远是死代码。responseType=blob/arraybuffer
         // 时 error.response.data 是二进制，data?.detail 恒为空，必须在这里先解析。
         const rawData = error?.response?.data;
-        if (rawData instanceof Blob || rawData instanceof ArrayBuffer) {
-            const binary = rawData instanceof Blob ? rawData : new Blob([rawData]);
-            const { message: blobMessage, detailCode: blobDetailCode } =
+        if (rawData instanceof Blob || rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData)) {
+            const headers = error.response?.headers;
+            const contentType = String(
+                (typeof headers?.get === 'function' ? headers.get('content-type') : '') ||
+                    headers?.['content-type'] ||
+                    headers?.['Content-Type'] ||
+                    '',
+            );
+            const binary =
+                rawData instanceof Blob
+                    ? rawData
+                    : ArrayBuffer.isView(rawData)
+                      ? new Blob(
+                            [new Uint8Array(rawData.buffer as ArrayBuffer, rawData.byteOffset, rawData.byteLength)],
+                            contentType ? { type: contentType } : undefined,
+                        )
+                      : new Blob([rawData], contentType ? { type: contentType } : undefined);
+            const { message: blobMessage, detailCode: blobDetailCode, json: blobJson } =
                 await readErrorPayload(binary, error.response.status, language);
-            // 回填成普通对象，让下方既有的 detail / detail_code 提取逻辑照常工作；
+            // 回填完整结构化 JSON（保留 402 配额 detail 等字段），仅在缺失时补充 message / detail_code；
             // 原始二进制留在 originalData 便于排查，不被覆盖丢失。
             (error.response as any).originalData = rawData;
-            error.response.data = {
-                detail: blobMessage,
-                ...(blobDetailCode ? { detail_code: blobDetailCode } : {}),
-            };
+            error.response.data = blobJson
+                ? {
+                      ...blobJson,
+                      ...(blobMessage && !blobJson.message && typeof blobJson.detail !== 'string'
+                          ? { message: blobMessage }
+                          : {}),
+                      ...(blobDetailCode && !blobJson.detail_code
+                          ? { detail_code: blobDetailCode }
+                          : {}),
+                  }
+                : {
+                      detail: blobMessage,
+                      ...(blobDetailCode ? { detail_code: blobDetailCode } : {}),
+                  };
         }
 
         // 处理网络错误、超时等

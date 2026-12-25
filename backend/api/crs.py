@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+import time
+from typing import Any, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
@@ -39,6 +40,8 @@ UPLOAD_CHUNK_BYTES = 1024 * 1024
 MAX_HEADER_TEXT_LENGTH = 200
 # 同时在途的重投影数量：CPU / 内存密集的同步计算，限制并发以免占满线程池与内存
 MAX_CONCURRENT_RASTER_WARPS = 2
+# 重投影队列等待上限：避免 HF 拥塞时请求长时间挂死，快速返回 503 让前端回退
+RASTER_WARP_QUEUE_TIMEOUT_SECONDS = 15.0
 
 router = APIRouter(prefix="/api/geo", tags=["crs"])
 _raster_warp_semaphore = asyncio.BoundedSemaphore(MAX_CONCURRENT_RASTER_WARPS)
@@ -103,6 +106,8 @@ async def reproject_raster_endpoint(
     file: UploadFile = File(...),
     target_crs: str = Form(default="EPSG:4326"),
     source_crs: str = Form(default=""),
+    max_pixels: Optional[int] = Form(default=None),
+    include_overviews: bool = Form(default=True),
     _current_user: dict = Depends(require_api_access_or_guest),
 ) -> Response:
     """将上传的 GeoTIFF 重投影为规范的 EPSG:4326 或 EPSG:3857 GeoTIFF。"""
@@ -133,14 +138,39 @@ async def reproject_raster_endpoint(
 
     try:
         # rasterio.warp 为 CPU 密集同步计算（最长数十秒），必须放入线程池，否则阻塞整个事件循环；
-        # 信号量限制同时在途数量，超出的请求排队而不是并发吃满内存。
-        async with _raster_warp_semaphore:
+        # 信号量限制同时在途数量，且设置排队超时快速返回 503，防止拥塞时请求长期挂起。
+        try:
+            async with asyncio.timeout(RASTER_WARP_QUEUE_TIMEOUT_SECONDS):
+                await _raster_warp_semaphore.acquire()
+        except TimeoutError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="后端重投影队列繁忙，请稍后重试或改用前端在线解析",
+            ) from exc
+        try:
+            t0 = time.perf_counter()
             out_bytes, meta = await run_in_threadpool(
                 reproject_geotiff_bytes,
                 data,
                 target_crs=target_crs,
                 source_crs=source_crs or None,
+                max_pixels=max_pixels,
+                include_overviews=include_overviews,
             )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            logger.info(
+                "GeoTIFF 重投影完成: %s -> %s size=%sx%s in=%.2fMB out=%.2fMB overviews=%s elapsed=%.0fms",
+                meta.get("sourceCrs", ""),
+                meta.get("targetCrs", target_crs),
+                meta.get("width", ""),
+                meta.get("height", ""),
+                len(data) / (1024 * 1024),
+                len(out_bytes) / (1024 * 1024),
+                include_overviews,
+                elapsed_ms,
+            )
+        finally:
+            _raster_warp_semaphore.release()
     except ValueError as exc:
         # 入参问题（非 GeoTIFF / 缺地理参考 / 目标坐标系不支持 / 源坐标系无法解析）→ 400
         raise HTTPException(
@@ -159,6 +189,8 @@ async def reproject_raster_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="GeoTIFF 文件无法读取或重投影计算失败，请确认文件为有效的 GeoTIFF",
         ) from exc
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001 - 其余未预期异常保持 500，明细仅记录服务端日志
         logger.exception("GeoTIFF 重投影异常")
         raise HTTPException(

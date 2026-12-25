@@ -2,9 +2,15 @@ import type { ImportContext } from '@common/data-import/pipeline';
 import { yieldSlice } from '@common/data-import/yieldUi';
 
 /** SingleTile imagery needs a bounded texture; the original File remains available for later operations. */
-export function rasterPreviewSize(width: number, height: number) {
+export function rasterPreviewSize(
+    width: number,
+    height: number,
+    limits?: { maxSide?: number; maxPixels?: number },
+) {
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) throw new Error('GeoTIFF 影像尺寸无效');
-    const scale = Math.min(1, 4096 / width, 4096 / height, Math.sqrt((2048 * 2048) / (width * height)));
+    const maxSide = Number.isFinite(limits?.maxSide) && (limits?.maxSide as number) > 0 ? (limits!.maxSide as number) : 4096;
+    const maxPixels = Number.isFinite(limits?.maxPixels) && (limits?.maxPixels as number) > 0 ? (limits!.maxPixels as number) : 2048 * 2048;
+    const scale = Math.min(1, maxSide / width, maxSide / height, Math.sqrt(maxPixels / (width * height)));
     return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
 }
 

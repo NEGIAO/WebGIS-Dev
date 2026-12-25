@@ -209,3 +209,130 @@ def test_concurrent_warp_semaphore_is_bounded():
 
     assert crs_module.MAX_CONCURRENT_RASTER_WARPS == 2
     assert crs_module._raster_warp_semaphore._value == 2
+
+
+def test_reproject_builds_overviews_and_tiles_for_large_output():
+    import rasterio
+
+    data = np.random.randint(0, 255, size=(640, 640), dtype=np.uint8)
+    with MemoryFile() as mem:
+        with mem.open(
+            driver="GTiff",
+            height=640,
+            width=640,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4547",
+            transform=from_origin(500000, 3400000, 10, 10),
+        ) as dst:
+            dst.write(data, 1)
+        raw = mem.read()
+
+    resp = _make_client().post(
+        "/api/geo/raster/reproject",
+        files={"file": ("large.tif", raw)},
+        data={"target_crs": "EPSG:3857"},
+    )
+    assert resp.status_code == 200
+    with MemoryFile(resp.content) as out_mem:
+        with out_mem.open(driver="GTiff") as src:
+            assert src.crs.to_string() == "EPSG:3857"
+            assert bool(src.profile.get("tiled")) is True
+            assert len(src.overviews(1)) > 0
+
+
+def test_reproject_clamps_max_pixels_parameter():
+    from core.crs_service import MAX_RASTER_OUTPUT_PIXELS
+
+    data = np.zeros((640, 640), dtype=np.uint8)
+    with MemoryFile() as mem:
+        with mem.open(
+            driver="GTiff",
+            height=640,
+            width=640,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4547",
+            transform=from_origin(500000, 3400000, 10, 10),
+        ) as dst:
+            dst.write(data, 1)
+        raw = mem.read()
+
+    client = _make_client()
+    capped = client.post(
+        "/api/geo/raster/reproject",
+        files={"file": ("cap.tif", raw)},
+        data={"target_crs": "EPSG:3857", "max_pixels": "65536"},
+    )
+    assert capped.status_code == 200
+    with MemoryFile(capped.content) as out_mem:
+        with out_mem.open(driver="GTiff") as src:
+            assert src.width * src.height <= 65_536
+
+    oversized = client.post(
+        "/api/geo/raster/reproject",
+        files={"file": ("huge.tif", raw)},
+        data={"target_crs": "EPSG:3857", "max_pixels": "999999999"},
+    )
+    assert oversized.status_code == 200
+    with MemoryFile(oversized.content) as out_mem:
+        with out_mem.open(driver="GTiff") as src:
+            assert src.width * src.height <= MAX_RASTER_OUTPUT_PIXELS
+
+
+def test_reproject_skips_overviews_when_disabled():
+    data = np.random.randint(0, 255, size=(640, 640), dtype=np.uint8)
+    with MemoryFile() as mem:
+        with mem.open(
+            driver="GTiff",
+            height=640,
+            width=640,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4547",
+            transform=from_origin(500000, 3400000, 10, 10),
+        ) as dst:
+            dst.write(data, 1)
+        raw = mem.read()
+
+    client = _make_client()
+    with_ov = client.post(
+        "/api/geo/raster/reproject",
+        files={"file": ("with_ov.tif", raw)},
+        data={"target_crs": "EPSG:4326", "include_overviews": "true"},
+    )
+    without_ov = client.post(
+        "/api/geo/raster/reproject",
+        files={"file": ("no_ov.tif", raw)},
+        data={"target_crs": "EPSG:4326", "include_overviews": "false"},
+    )
+    assert with_ov.status_code == 200
+    assert without_ov.status_code == 200
+    with MemoryFile(without_ov.content) as out_mem:
+        with out_mem.open(driver="GTiff") as src:
+            assert src.overviews(1) == []
+    assert len(without_ov.content) < len(with_ov.content)
+
+
+def test_reproject_returns_503_when_semaphore_busy(monkeypatch):
+    import asyncio
+    import api.crs as crs_module
+
+    monkeypatch.setattr(crs_module, "RASTER_WARP_QUEUE_TIMEOUT_SECONDS", 0.05)
+
+    async def _acquire_twice():
+        await crs_module._raster_warp_semaphore.acquire()
+        await crs_module._raster_warp_semaphore.acquire()
+
+    asyncio.run(_acquire_twice())
+    try:
+        resp = _make_client().post(
+            "/api/geo/raster/reproject",
+            files={"file": ("busy.tif", _make_geotiff())},
+            data={"target_crs": "EPSG:3857"},
+        )
+        assert resp.status_code == 503
+        assert "繁忙" in resp.json()["detail"]
+    finally:
+        crs_module._raster_warp_semaphore.release()
+        crs_module._raster_warp_semaphore.release()

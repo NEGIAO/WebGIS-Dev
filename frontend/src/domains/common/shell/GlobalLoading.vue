@@ -122,8 +122,58 @@
                                             <AlertTriangle :size="13" aria-hidden="true" />
                                             <span>{{ entry.crsPrompt.crsInfo.datumWarning }}</span>
                                         </p>
-                                        <p class="import-crs-hint">{{ t('common.importCrsConfirmHint') }}</p>
-                                        <div class="import-crs-actions">
+                                        <p class="import-crs-hint">
+                                            {{ entry.crsPrompt.crsInfo.reprojectChoice ? t(rasterHintKey(entry.crsPrompt.crsInfo.reprojectChoice.reason)) : t('common.importCrsConfirmHint') }}
+                                        </p>
+                                        <div v-if="entry.crsPrompt.crsInfo.reprojectChoice" class="import-crs-actions is-dual-mode">
+                                            <template v-if="entry.crsPrompt.crsInfo.reprojectChoice.recommended === 'backend'">
+                                                <button
+                                                    type="button"
+                                                    class="import-crs-btn primary"
+                                                    @click="resolveCrsPrompt(entry.task.taskId, entry.crsPrompt, 'confirm', 'backend')"
+                                                >
+                                                    <Server :size="14" aria-hidden="true" />
+                                                    <span>{{ t('common.importCrsModeBackend') }}</span>
+                                                    <span class="crs-rec-badge">{{ t('common.importCrsRecommended') }}</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="import-crs-btn secondary"
+                                                    @click="resolveCrsPrompt(entry.task.taskId, entry.crsPrompt, 'confirm', 'frontend')"
+                                                >
+                                                    <Monitor :size="14" aria-hidden="true" />
+                                                    <span>{{ t('common.importCrsModeFrontend') }}</span>
+                                                </button>
+                                            </template>
+                                            <template v-else>
+                                                <button
+                                                    type="button"
+                                                    class="import-crs-btn primary"
+                                                    @click="resolveCrsPrompt(entry.task.taskId, entry.crsPrompt, 'confirm', 'frontend')"
+                                                >
+                                                    <Monitor :size="14" aria-hidden="true" />
+                                                    <span>{{ t('common.importCrsModeFrontend') }}</span>
+                                                    <span class="crs-rec-badge">{{ t('common.importCrsRecommended') }}</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="import-crs-btn secondary"
+                                                    @click="resolveCrsPrompt(entry.task.taskId, entry.crsPrompt, 'confirm', 'backend')"
+                                                >
+                                                    <Server :size="14" aria-hidden="true" />
+                                                    <span>{{ t('common.importCrsModeBackend') }}</span>
+                                                </button>
+                                            </template>
+                                            <button
+                                                type="button"
+                                                class="import-crs-btn secondary is-cancel-full"
+                                                @click="resolveCrsPrompt(entry.task.taskId, entry.crsPrompt, 'cancel')"
+                                            >
+                                                <X :size="14" aria-hidden="true" />
+                                                {{ t('common.importCrsConfirmCancel') }}
+                                            </button>
+                                        </div>
+                                        <div v-else class="import-crs-actions">
                                             <button
                                                 type="button"
                                                 class="import-crs-btn primary"
@@ -429,6 +479,21 @@
     gap: 8px;
     margin-top: 2px;
 }
+.import-crs-actions.is-dual-mode {
+    flex-wrap: wrap;
+}
+.import-crs-btn.is-cancel-full {
+    flex: 1 1 100%;
+}
+.crs-rec-badge {
+    font-size: 10px;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.18);
+    color: currentColor;
+    white-space: nowrap;
+}
 .import-crs-btn {
     flex: 1 1 0;
     display: inline-flex;
@@ -443,6 +508,7 @@
     font-weight: 600;
     cursor: pointer;
     transition: background-color 0.15s ease, filter 0.15s ease;
+    white-space: nowrap;
 }
 .import-crs-btn.primary {
     background: var(--brand-accent-light);
@@ -473,7 +539,7 @@
 @media (pointer: coarse) {
     .import-cancel { min-width: 40px; min-height: 40px; }
     .import-cancel svg { width: 16px; height: 16px; }
-    .import-crs-btn { min-height: 40px; font-size: 13px; }
+    .import-crs-btn { min-height: 40px; font-size: 13px; white-space: normal; }
     .loading-shell, .hud-text-container, .import-loading-tasks { min-width: 0; }
 }
 @media (prefers-reduced-motion: reduce) {

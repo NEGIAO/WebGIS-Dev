@@ -26,7 +26,24 @@ import {
     type RasterColorRampId,
 } from '@common/data-import/rasterColorRamp';
 import { configureOlProj4Lookup, ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
-import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
+import { buildCrsDatumWarning } from '@common/data-import/crs/crsPresets';
+import { confirmNonNativeRasterCrs, isNativeCrs } from '@common/data-import/crs/crsConfirm';
+import { ImportPipelineError } from '@common/data-import/pipeline/errors';
+import {
+    DESKTOP_BACKEND_OL_MAX_PIXELS,
+    formatBackendFallbackReason,
+    getRasterPreviewLimits,
+    isMobileLikeDevice,
+    MOBILE_BACKEND_MAX_PIXELS,
+    MOBILE_FRONTEND_FALLBACK_MAX_BYTES,
+    reprojectGeoTiffViaBackend,
+    type BackendReprojectProgress,
+    type RasterReprojectMode,
+} from '@common/data-import/crs/rasterReproject';
+import {
+    createVirtualPyramidDataTileSource,
+    shouldUseVirtualPyramid,
+} from './geotiffOverviewSource';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 import { readInitialRasterRange } from './rasterStatistics';
 
@@ -422,23 +439,36 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         // URL 模式使用 fromUrl（仅读元数据，不下载全部像素）
         // Blob 模式使用 fromBlob
         // 使用 Worker Pool 在后台线程解码，不阻塞 UI
-        let sampleBandCount;
-        let nodataValue;
+        let sampleBandCount = 0;
+        let nodataValue: number | null = null;
         let singleBandStretch: any = null;
         let firstImageRef: any = null;
-        let blob: any = null;
-        try {
-            let tiff;
-            if (url) {
-                const fromUrl = await getGeotiffFromUrl();
-                tiff = await fromUrl(url, {}, importContext?.signal);
-            } else {
-                blob = new Blob([data as ArrayBuffer], { type: 'image/tiff' });
-                const fromBlob = await getGeotiffFromBlob();
-                tiff = await fromBlob(blob);
+        let activeData: ArrayBuffer | null = data instanceof ArrayBuffer ? data : null;
+        let activeUrl: string | null = url || null;
+        let activeBlob: Blob | null = null;
+        let activeFile: File | null = file || null;
+        let activeTiff: any = null;
+        let tiffAdopted = false;
+        const closeActiveTiff = async () => {
+            const target = activeTiff;
+            activeTiff = null;
+            try {
+                await target?.close?.();
+            } catch {
+                /* ignore */
             }
-            const firstImage = await tiff.getImage();
-            importContext?.assertCurrent();
+        };
+        importContext?.defer(() => {
+            if (!tiffAdopted) void closeActiveTiff();
+        });
+        let reprojectedByBackend = false;
+        let reprojectMode: RasterReprojectMode | 'native' = 'native';
+        let datumWarning = '';
+        let sourceBytesHint: number | undefined = activeData
+            ? activeData.byteLength
+            : Number((activeFile as any)?.size) || undefined;
+
+        const readImageMeta = async (firstImage: any, bytesForStats?: number) => {
             firstImageRef = firstImage;
             sampleBandCount = Number(
                 firstImage?.getSamplesPerPixel?.() ??
@@ -453,13 +483,34 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
 
             // 单波段：只读取有界空间采样；全分辨率像素仍交给 source 按需加载。
             if (sampleBandCount === 1) {
-                const sourceBytes = data instanceof ArrayBuffer
-                    ? data.byteLength
-                    : Number((file as any)?.size) || undefined;
-                const dataRange = await readInitialRasterRange(firstImage, nodataValue, pool, importContext, sourceBytes);
+                const dataRange = await readInitialRasterRange(firstImage, nodataValue, pool, importContext, bytesForStats);
                 nodataValue = dataRange.nodataValue;
                 singleBandStretch = { min: dataRange.min, max: dataRange.max, estimated: dataRange.estimated };
+            } else {
+                singleBandStretch = null;
             }
+        };
+
+        const ensureTiffFileName = () => (/\.(tiff?)$/i.test(name) ? name : `${name}.tif`);
+
+        try {
+            if (activeUrl) {
+                const fromUrl = await getGeotiffFromUrl();
+                activeTiff = await fromUrl(activeUrl, {}, importContext?.signal);
+            } else {
+                activeBlob = new Blob([activeData as ArrayBuffer], { type: 'image/tiff' });
+                const fromBlob = await getGeotiffFromBlob();
+                activeTiff = await fromBlob(activeBlob);
+            }
+            const firstImage = await activeTiff.getImage();
+            importContext?.assertCurrent();
+            if (sourceBytesHint === undefined) {
+                const remoteSize = Number(activeTiff?.source?.fileSize);
+                if (Number.isFinite(remoteSize) && remoteSize > 0) {
+                    sourceBytesHint = remoteSize;
+                }
+            }
+            await readImageMeta(firstImage, sourceBytesHint);
         } catch (_e) {
             importContext?.assertCurrent();
             sampleBandCount = 0;
@@ -468,31 +519,16 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
         }
         importContext?.assertCurrent();
 
-        // 阶段 2：创建 GeoTIFFSource
-        // URL 模式：直接传 URL，OL 通过 Range Requests 按需加载瓦片
-        // Blob 模式：传 Blob，OL 在内存中按需读取
-        //
-        // NoData 不走 source.nodata，而是统一由 style 掩膜表达——这样「单值 / 多值 /
-        // 连续区间」可以共用一套判据，且改值只换 style（不必重建 source、不重载瓦片）。
-        //
-        // `normalize: false` 是关键：它让 `['band', n]` 返回**原始值**，
-        // NoData 比较因此是精确的整数比较。若用 `normalize: true`，
-        // `['band', n]` 返回的是已归一化的 0~1，按 0~255 口径写掩膜会全部落空
-        // （V3.7.29 实机「整幅全黑」即此）。代价是颜色缩放要自己做（见 bounds）。
+        // 阶段 2：配置 CRS、双模重投影选择与安全渲染路径分流
         // 配置 OL proj4 异步查找器（走本地公式表 + 后端 pyproj，不再访问外网 spatialreference.org）
         configureOlProj4Lookup();
         let resolvedSourceProjection: string | undefined;
         let loadMissingProjection = true;
         const forcedCrs = String(overrideCrs || '').trim();
+        let detectedCrs = '';
         if (forcedCrs) {
-            const ensured = await ensureProjectionAvailable(forcedCrs);
-            if (!ensured) {
-                throw new Error(`GeoTIFF 指定的源坐标系 ${forcedCrs} 无法解析`);
-            }
-            resolvedSourceProjection = ensured;
+            detectedCrs = forcedCrs;
         } else {
-            // 提前从 GeoKeys 探测并预注册 EPSG；若为非原生坐标系，在创建 GeoTIFFSource 渲染前暂停确认
-            let detectedGeoKey = '';
             try {
                 const geoKeys = firstImageRef?.getGeoKeys?.();
                 // 与 OL GeoTIFF 取投影口径一致：优先 ProjectedCSTypeGeoKey，32767（用户自定义）时回退 GeographicTypeGeoKey
@@ -505,39 +541,236 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                       ? geographicKey
                       : 0;
                 if (epsgNum > 0) {
-                    const normalizedKey = epsgNum === 900913 ? 'EPSG:3857' : `EPSG:${epsgNum}`;
-                    detectedGeoKey = normalizedKey;
-                    await confirmNonNativeCrs(importContext, {
-                        code: normalizedKey,
-                        datasetName: name,
-                        confidence: 'declared',
-                        sourceLabel: 'GeoTIFF GeoKeys',
-                        fileSizeBytes: data instanceof ArrayBuffer ? data.byteLength : file?.size,
-                    });
-                    const ensured = await ensureProjectionAvailable(normalizedKey);
-                    if (ensured) resolvedSourceProjection = ensured;
-                    else loadMissingProjection = false;
+                    detectedCrs = epsgNum === 900913 ? 'EPSG:3857' : `EPSG:${epsgNum}`;
                 }
-            } catch (crsError: any) {
-                if (crsError?.code === 'CANCELLED') throw crsError;
-                // 解析失败时关闭 OL 的异步查找：否则 GeoTIFFSource.configure_ 的异常会让 getView() 永不 settle；
-                // 后续 resolveSupportedProjection 仍会给出明确的「坐标系不支持」错误
-                if (detectedGeoKey) loadMissingProjection = false;
+            } catch {
+                detectedCrs = '';
             }
         }
 
-        const baseSourceOpts: Record<string, any> = url
-            ? { url }
-            : { blob: blob || new Blob([data as ArrayBuffer], { type: 'image/tiff' }) };
-        const source = new GeoTIFFSource({
-            convertToRGB: 'auto',
-            // 波段数探测失败时退回 OL 默认归一化：此时给不出颜色缩放，原始值会整幅溢出成白
-            normalize: sampleBandCount >= 1 ? false : undefined,
-            sources: [baseSourceOpts],
-            maximumConnections: 6,
-            loadMissingProjection,
-            ...(resolvedSourceProjection ? { projection: resolvedSourceProjection } : null),
-        });
+        if (detectedCrs && !isNativeCrs(detectedCrs)) {
+            const chosenMode = await confirmNonNativeRasterCrs(importContext, {
+                code: detectedCrs,
+                datasetName: name,
+                confidence: forcedCrs ? 'override' : 'declared',
+                forceConfirm: !!forcedCrs,
+                sourceLabel: forcedCrs ? '手动指定' : 'GeoTIFF GeoKeys',
+                fileSizeBytes: sourceBytesHint,
+            });
+            reprojectMode = chosenMode;
+
+            if (chosenMode === 'backend') {
+                let uploadFile: File | null = null;
+                if (activeFile instanceof File) {
+                    uploadFile = activeFile;
+                } else if (activeData) {
+                    uploadFile = new File([activeData], ensureTiffFileName(), { type: 'image/tiff' });
+                } else if (activeUrl) {
+                    try {
+                        const fetchResp = await fetch(activeUrl, { signal: importContext?.signal });
+                        if (!fetchResp.ok) {
+                            throw new Error(`下载源影像失败（HTTP ${fetchResp.status}）`);
+                        }
+                        const fetchedBlob = await fetchResp.blob();
+                        uploadFile = new File([fetchedBlob], ensureTiffFileName(), { type: 'image/tiff' });
+                        if (sourceBytesHint === undefined && uploadFile.size > 0) {
+                            sourceBytesHint = uploadFile.size;
+                        }
+                    } catch (fetchErr: any) {
+                        if (fetchErr?.name === 'AbortError' || importContext?.signal?.aborted) {
+                            throw new ImportPipelineError('CANCELLED', 'GeoTIFF 导入已取消');
+                        }
+                        message?.warning?.(`后端重投影不可用，已自动回退前端在线解析：${fetchErr?.message || fetchErr}`);
+                        reprojectMode = 'frontend';
+                    }
+                }
+
+                if (uploadFile) {
+                    const formatMb = (bytes?: number) => `${((bytes || 0) / (1024 * 1024)).toFixed(1)} MB`;
+                    importContext?.reportProgress({
+                        stage: 'preparing',
+                        message: `正在后端重投影 GeoTIFF（${detectedCrs} → EPSG:3857）…`,
+                    });
+                    const warped = await reprojectGeoTiffViaBackend(uploadFile, detectedCrs, 'EPSG:3857', {
+                        signal: importContext?.signal,
+                        maxPixels: isMobileLikeDevice()
+                            ? MOBILE_BACKEND_MAX_PIXELS
+                            : DESKTOP_BACKEND_OL_MAX_PIXELS,
+                        includeOverviews: true,
+                        onProgress: (p: BackendReprojectProgress) => {
+                            if (p.phase === 'uploading') {
+                                importContext?.reportProgress({
+                                    stage: 'preparing',
+                                    message: p.total
+                                        ? `正在上传 GeoTIFF 至后端（${formatMb(p.loaded)} / ${formatMb(p.total)}）…`
+                                        : `正在上传 GeoTIFF 至后端（${formatMb(p.loaded)}）…`,
+                                });
+                            } else if (p.phase === 'processing') {
+                                importContext?.reportProgress({
+                                    stage: 'preparing',
+                                    message: `后端重投影计算中（已等待 ${p.elapsedSec ?? 0}s）…`,
+                                });
+                            } else {
+                                importContext?.reportProgress({
+                                    stage: 'preparing',
+                                    message: p.total
+                                        ? `正在下载重投影结果（${formatMb(p.loaded)} / ${formatMb(p.total)}）…`
+                                        : `正在下载重投影结果（${formatMb(p.loaded)}）…`,
+                                });
+                            }
+                        },
+                    });
+                    if (warped.file) {
+                        await closeActiveTiff();
+                        activeFile = warped.file;
+                        activeBlob = warped.file;
+                        activeData = null;
+                        activeUrl = null;
+                        const fromBlob = await getGeotiffFromBlob();
+                        activeTiff = await fromBlob(activeBlob);
+                        const warpedFirstImage = await activeTiff.getImage();
+                        importContext?.assertCurrent();
+                        await readImageMeta(warpedFirstImage, warped.file.size);
+                        resolvedSourceProjection = 'EPSG:3857';
+                        reprojectedByBackend = true;
+                        datumWarning = warped.datumWarning || '';
+                    } else if (warped.aborted) {
+                        await closeActiveTiff();
+                        throw new ImportPipelineError('CANCELLED', 'GeoTIFF 导入已取消');
+                    } else {
+                        const reason = formatBackendFallbackReason(warped);
+                        const fallbackBytes = uploadFile.size || sourceBytesHint || 0;
+                        if (isMobileLikeDevice() && fallbackBytes > MOBILE_FRONTEND_FALLBACK_MAX_BYTES) {
+                            await closeActiveTiff();
+                            throw new Error(
+                                `${reason}。当前文件超过移动端安全回退上限（25 MB），建议在桌面端操作，或提前用 QGIS/GDAL 投影为 EPSG:3857 / EPSG:4326 后上传。`,
+                            );
+                        }
+                        if (!activeBlob && !activeFile && activeUrl) {
+                            activeBlob = uploadFile;
+                        }
+                        message?.warning?.(
+                            `${reason}，已自动回退前端在线解析（大栅格建议提前转为 EPSG:3857 / EPSG:4326 后上传）`,
+                            { duration: 6000 },
+                        );
+                        reprojectMode = 'frontend';
+                    }
+                }
+            }
+
+            if (!reprojectedByBackend) {
+                datumWarning = buildCrsDatumWarning(detectedCrs);
+            }
+        }
+
+        if (!reprojectedByBackend) {
+            if (forcedCrs) {
+                const ensured = await ensureProjectionAvailable(forcedCrs);
+                if (!ensured) {
+                    await closeActiveTiff();
+                    throw new Error(`GeoTIFF 指定的源坐标系 ${forcedCrs} 无法解析`);
+                }
+                resolvedSourceProjection = ensured;
+            } else if (detectedCrs) {
+                try {
+                    const ensured = await ensureProjectionAvailable(detectedCrs);
+                    if (ensured) resolvedSourceProjection = ensured;
+                    else loadMissingProjection = false;
+                } catch (crsError: any) {
+                    if (crsError?.code === 'CANCELLED') {
+                        await closeActiveTiff();
+                        throw crsError;
+                    }
+                    // 解析失败时关闭 OL 的异步查找：否则 GeoTIFFSource.configure_ 的异常会让 getView() 永不 settle；
+                    // 后续 resolveSupportedProjection 仍会给出明确的「坐标系不支持」错误
+                    loadMissingProjection = false;
+                }
+            }
+        }
+
+        // 提取源图像几何/分块/金字塔元信息，供非 3857 安全分流与虚拟金字塔源共用
+        let sourceExtent: number[] | null = null;
+        try {
+            const rawBbox = firstImageRef?.getBoundingBox?.(true);
+            if (Array.isArray(rawBbox) && rawBbox.length === 4 && rawBbox.every((v: any) => Number.isFinite(v))) {
+                sourceExtent = rawBbox;
+            }
+        } catch {
+            sourceExtent = null;
+        }
+        const srcW = Number(firstImageRef?.getWidth?.() || 0);
+        const srcH = Number(firstImageRef?.getHeight?.() || 0);
+        const rawTileW = Number(firstImageRef?.getTileWidth?.() || 256);
+        const rawTileH = Number(firstImageRef?.getTileHeight?.() || 256);
+        let hasOverviews: boolean;
+        try {
+            hasOverviews = typeof activeTiff?.getImageCount === 'function'
+                ? (await activeTiff.getImageCount()) > 1
+                : false;
+        } catch {
+            hasOverviews = false;
+        }
+        const photometric = readPhotometricInterpretation(firstImageRef);
+        let hasRotationMatrix = false;
+        try {
+            const mt = firstImageRef?.fileDirectory?.getValue?.('ModelTransformation');
+            if (mt && mt.length >= 6) {
+                hasRotationMatrix = Math.abs(Number(mt[1]) || 0) > 0 || Math.abs(Number(mt[4]) || 0) > 0;
+            }
+        } catch {
+            hasRotationMatrix = false;
+        }
+
+        // 前端安全重投影分流：移动端或「无金字塔且像素 > 2M」的非 3857 栅格绕过 OL 10 glreproj.js WebGL1 重投影，
+        // 改为 ImageLayer + ImageStatic 有界预览（避免 Float32Array stitchTexture 峰值与显存泄漏）。
+        if (!reprojectedByBackend && resolvedSourceProjection && resolvedSourceProjection !== 'EPSG:3857') {
+            if (sourceExtent && (isMobileLikeDevice() || (!hasOverviews && srcW * srcH > 2_000_000))) {
+                if (!activeBlob && !activeFile && activeUrl) {
+                    try {
+                        const fetchResp = await fetch(activeUrl, { signal: importContext?.signal });
+                        if (!fetchResp.ok) {
+                            throw new Error(`下载源影像失败（HTTP ${fetchResp.status}）`);
+                        }
+                        activeBlob = await fetchResp.blob();
+                    } catch (fetchErr: any) {
+                        await closeActiveTiff();
+                        if (fetchErr?.name === 'AbortError' || importContext?.signal?.aborted) {
+                            throw new ImportPipelineError('CANCELLED', 'GeoTIFF 导入已取消');
+                        }
+                        throw fetchErr;
+                    }
+                }
+                const limits = getRasterPreviewLimits();
+                await closeActiveTiff();
+                return createNonGeorefTiffLayer({
+                    blob: activeBlob,
+                    file: activeFile,
+                    name,
+                    type,
+                    sourceType,
+                    fitView,
+                    imageExtent: sourceExtent,
+                    projection: resolvedSourceProjection,
+                    alertMessage: '',
+                    datumWarning,
+                    metadata: {
+                        noGeorefFallback: false,
+                        frontendReprojected: true,
+                        reprojectMode: 'frontend',
+                    },
+                    nodataValue,
+                    stretchRange: singleBandStretch?.estimated ? null : singleBandStretch,
+                    packet,
+                    maxPreviewSide: limits.maxSide,
+                    maxPreviewPixels: limits.maxPixels,
+                    transferFile: activeFile,
+                    transferData: activeData,
+                    transferUrl: activeUrl,
+                    importContext,
+                });
+            }
+        }
+
         /** 数据类型值域：把原始值显式缩放到 0~1，等价于 OL 原先的 normalize */
         const bandBounds = resolveBandBounds(firstImageRef);
         /** 文件自带 alpha 波段号（1-based）：只有它存在时才把最后一个波段当不透明度 */
@@ -547,7 +780,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 sampleBandCount === 1
                     ? detectDefaultRasterColorRamp({
                           name,
-                          photometric: readPhotometricInterpretation(firstImageRef),
+                          photometric,
                       })
                     : 'elevation',
         };
@@ -562,53 +795,129 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             nodataState.text = initial.error ? '' : initial.spec.raw;
         }
 
-        const releaseSourceRollback = importContext?.defer(() => source.dispose?.());
-        let viewCfg: any = null;
-        let hasGeorefExtent;
-        try {
-            viewCfg = await source.getView();
-            hasGeorefExtent = !!(
-                viewCfg?.extent && viewCfg.extent.every((v: any) => Number.isFinite(v))
-            );
-        } catch (_e) {
-            importContext?.assertCurrent();
-            hasGeorefExtent = false;
-        }
-        importContext?.assertCurrent();
+        let source: any;
+        let activeExtent: number[] | null;
+        let sourceProjection: string;
+        let effectiveSampleBandCount = sampleBandCount;
+        let effectiveAlphaBandIndex = alphaBandIndex;
+        let disposeOverview: (() => void) | null = null;
+        let tileCacheSize = 512;
 
-        if (!hasGeorefExtent) {
-            source.dispose?.(); releaseSourceRollback?.();
-            return createNonGeorefTiffLayer({
-                blob,
-                name,
-                type,
-                sourceType,
-                fitView,
-                alertMessage:
-                    sampleBandCount === 1
-                        ? '该 TIF 为单波段且未检测到坐标参考，已按当前视图中心临时加载。'
-                        : '该 TIF 未检测到坐标参考，已按当前视图中心临时加载。',
-                metadata: {
-                    noGeorefFallback: true,
-                    singleBandRendered: sampleBandCount === 1,
-                },
-                nodataValue,
-                stretchRange: singleBandStretch?.estimated ? null : singleBandStretch,
-                packet,
-                file,
-                importContext,
-            });
-        }
-
-        const sourceProjection = await resolveSupportedProjection(
-            resolvedSourceProjection || viewCfg?.projection,
-            'EPSG:4326',
-            'GeoTIFF',
+        const canUseVirtualPyramid = Boolean(
+            sourceExtent &&
+                shouldUseVirtualPyramid({
+                    hasOverviews,
+                    width: srcW,
+                    height: srcH,
+                    tileWidth: rawTileW,
+                    tileHeight: rawTileH,
+                    bandCount: sampleBandCount,
+                    alphaBandIndex,
+                    photometric,
+                    hasRotationMatrix,
+                }),
         );
+
+        if (canUseVirtualPyramid && sourceExtent && (resolvedSourceProjection || detectedCrs)) {
+            sourceProjection = await resolveSupportedProjection(
+                resolvedSourceProjection || detectedCrs,
+                'EPSG:4326',
+                'GeoTIFF',
+            );
+            importContext?.reportProgress({ stage: 'preparing', message: '正在构建多级栅格金字塔预览…' });
+            const pyramid = await createVirtualPyramidDataTileSource({
+                image: firstImageRef,
+                extent: sourceExtent,
+                projection: sourceProjection,
+                sampleBandCount,
+                alphaBandIndex,
+                nodataValue,
+                maxOverviewPixels: isMobileLikeDevice() ? 1024 * 1024 : 2048 * 2048,
+                pool,
+                importContext,
+                sourceBytes: reprojectedByBackend ? activeFile?.size : sourceBytesHint,
+            });
+            source = pyramid.source;
+            disposeOverview = pyramid.disposeOverview;
+            activeExtent = pyramid.extent;
+            effectiveSampleBandCount = pyramid.effectiveBandCount;
+            effectiveAlphaBandIndex =
+                alphaBandIndex !== null && alphaBandIndex <= effectiveSampleBandCount
+                    ? alphaBandIndex
+                    : null;
+            importContext?.defer(() => {
+                disposeOverview?.();
+                source.dispose?.();
+            });
+        } else {
+            const baseSourceOpts: Record<string, any> = activeUrl
+                ? { url: activeUrl }
+                : { blob: activeBlob || new Blob([activeData as ArrayBuffer], { type: 'image/tiff' }) };
+            source = new GeoTIFFSource({
+                convertToRGB: 'auto',
+                // 波段数探测失败时退回 OL 默认归一化：此时给不出颜色缩放，原始值会整幅溢出成白
+                normalize: sampleBandCount >= 1 ? false : undefined,
+                sources: [baseSourceOpts],
+                maximumConnections: 6,
+                loadMissingProjection,
+                ...(resolvedSourceProjection ? { projection: resolvedSourceProjection } : null),
+            });
+            const releaseSourceRollback = importContext?.defer(() => source.dispose?.());
+            let viewCfg: any = null;
+            let hasGeorefExtent;
+            try {
+                viewCfg = await source.getView();
+                hasGeorefExtent = !!(
+                    viewCfg?.extent && viewCfg.extent.every((v: any) => Number.isFinite(v))
+                );
+            } catch (_e) {
+                importContext?.assertCurrent();
+                hasGeorefExtent = false;
+            }
+            importContext?.assertCurrent();
+
+            if (!hasGeorefExtent) {
+                source.dispose?.(); releaseSourceRollback?.();
+                await closeActiveTiff();
+                return createNonGeorefTiffLayer({
+                    blob: activeBlob,
+                    name,
+                    type,
+                    sourceType,
+                    fitView,
+                    alertMessage:
+                        sampleBandCount === 1
+                            ? '该 TIF 为单波段且未检测到坐标参考，已按当前视图中心临时加载。'
+                            : '该 TIF 未检测到坐标参考，已按当前视图中心临时加载。',
+                    metadata: {
+                        noGeorefFallback: true,
+                        singleBandRendered: sampleBandCount === 1,
+                    },
+                    nodataValue,
+                    stretchRange: singleBandStretch?.estimated ? null : singleBandStretch,
+                    packet,
+                    file: activeFile,
+                    transferData: activeData,
+                    importContext,
+                });
+            }
+
+            sourceProjection = await resolveSupportedProjection(
+                resolvedSourceProjection || viewCfg?.projection,
+                'EPSG:4326',
+                'GeoTIFF',
+            );
+            activeExtent = viewCfg.extent;
+            const estimatedLevel0Tiles =
+                Math.ceil(srcW / Math.max(1, rawTileW)) * Math.ceil(srcH / Math.max(1, rawTileH));
+            tileCacheSize = Math.max(512, Math.min(2048, hasOverviews ? 512 : estimatedLevel0Tiles + 64));
+        }
 
         const layerOptions: any = {
             source,
             zIndex: Z_BAND.DATA,
+            preload: 1,
+            cacheSize: tileCacheSize,
             properties: { name },
         };
         /**
@@ -618,7 +927,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
          * 所以单波段与多波段都必须给显式 style。
          */
         const buildColorExpression = (): any => {
-            if (sampleBandCount === 1) {
+            if (effectiveSampleBandCount === 1) {
                 return buildSingleBandColorExpression({
                     nodataValue: null,
                     nodataSpec: nodataState.spec,
@@ -627,9 +936,9 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 });
             }
             return buildMultibandColorExpression({
-                bandCount: sampleBandCount,
-                hasAlpha: alphaBandIndex !== null,
-                alphaBandIndex,
+                bandCount: effectiveSampleBandCount,
+                hasAlpha: effectiveAlphaBandIndex !== null,
+                alphaBandIndex: effectiveAlphaBandIndex,
                 nodataSpec: nodataState.spec,
                 bounds: bandBounds,
             });
@@ -651,8 +960,8 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             image: firstImageRef,
             projection: sourceProjection,
             getNodataSpec: () => nodataState.spec,
-            stretchRange: sampleBandCount === 1 && !singleBandStretch?.estimated ? singleBandStretch : null,
-            alphaBandIndex,
+            stretchRange: effectiveSampleBandCount === 1 && !singleBandStretch?.estimated ? singleBandStretch : null,
+            alphaBandIndex: effectiveAlphaBandIndex,
         });
         const standardTocItem = buildStandardLayerItem({
             name,
@@ -662,14 +971,18 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             packet,
             metadata: {
                 sourceProjection,
-                sourceExtent: viewCfg?.extent,
+                sourceExtent: activeExtent,
                 nodataValue: nodataState.text,
-                rasterBandCount: sampleBandCount,
-                rasterColorRamp: sampleBandCount === 1 ? colorRampState.value : null,
+                rasterBandCount: effectiveSampleBandCount,
+                rasterColorRamp: effectiveSampleBandCount === 1 ? colorRampState.value : null,
             },
         });
         const id = addManagedLayerRecord({
-            disposeResources: () => source.dispose?.(),
+            disposeResources: () => {
+                disposeOverview?.();
+                source.dispose?.();
+                void closeActiveTiff();
+            },
             name,
             type,
             sourceType,
@@ -678,19 +991,21 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             metadata: {
                 standardTocItem,
                 rasterSampler,
-                rasterBandCount: sampleBandCount,
-                rasterColorRamp: sampleBandCount === 1 ? colorRampState.value : null,
+                rasterBandCount: effectiveSampleBandCount,
+                rasterColorRamp: effectiveSampleBandCount === 1 ? colorRampState.value : null,
                 nodataValue: nodataState.text,
-                stretchRange: sampleBandCount === 1 ? singleBandStretch : null,
+                stretchRange: effectiveSampleBandCount === 1 ? singleBandStretch : null,
                 sourceProjection,
-                sourceExtent: viewCfg?.extent,
+                sourceExtent: activeExtent,
                 /**
                  * 跨引擎转换（2D → 3D）源数据句柄：保留导入时的原始 GeoTIFF，
                  * 避免转换时丢失精度或依赖网络；不复制 ArrayBuffer（File/Data 引用同一份数据）。
                  */
-                transferFile: file || null,
-                transferData: data instanceof ArrayBuffer ? data : null,
-                transferUrl: url || null,
+                transferFile: activeFile || null,
+                transferData: reprojectedByBackend ? null : (data instanceof ArrayBuffer ? data : null),
+                transferUrl: activeUrl || null,
+                reprojectMode,
+                datumWarning,
                 /**
                  * 右键「设置 NoData」的唯一落地入口。
                  *
@@ -727,7 +1042,7 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
                 },
                 /** 单波段色带即时切换（只换 WebGL style，不重载瓦片） */
                 applyRasterColorRamp:
-                    sampleBandCount === 1
+                    effectiveSampleBandCount === 1
                         ? async (rampId: string) => {
                               if (!isValidRasterColorRampId(rampId)) {
                                   throw new Error(`不支持的色带：${rampId}`);
@@ -741,11 +1056,12 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             },
             layer,
         });
+        tiffAdopted = true;
 
         try {
-        if (fitView && mapInstance.value) {
+        if (fitView && mapInstance.value && activeExtent) {
             const fitExtent =
-                projectExtentToMapView(viewCfg.extent, sourceProjection) || viewCfg.extent;
+                projectExtentToMapView(activeExtent, sourceProjection) || activeExtent;
             mapInstance.value.getView().fit(fitExtent, {
                 padding: FIT_PADDING,
                 duration: FIT_DURATION_LONG,
@@ -753,11 +1069,16 @@ export function createRasterLayerFactory(deps: RasterLayerFactoryDeps) {
             });
         }
 
+        if (datumWarning) {
+            message?.warning?.(datumWarning, { duration: 6000 });
+        }
+
         } catch (viewError) { if (importContext) importContext.warning(viewError); else message.warning('图层已加载，视图定位失败'); }
         return id;
         } catch (error) {
             ownerMap?.removeLayer(layer);
             layer.dispose?.();
+            await closeActiveTiff();
             throw error;
         }
     }

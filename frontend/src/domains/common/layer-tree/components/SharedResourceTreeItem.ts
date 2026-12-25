@@ -20,7 +20,7 @@ export class Instance {
         this.t = useLocale().t;
 
         this.isFolder = computed(() => props.node?.type === 'folder');
-        this.expanded = ref(true);
+        this.expanded = ref(false);
 
         this.fileTypeLabel = computed(() => {
             const type = String(props.node?.resource?.type || '').toUpperCase();
@@ -38,13 +38,11 @@ export class Instance {
         });
 
         watch(
-            () => props.node,
-            (nextNode) => {
-                if (!nextNode || nextNode.type !== 'folder') {
+            () => [props.node?.id, props.node?.type] as const,
+            ([nextId, nextType], prev) => {
+                if (nextType !== 'folder' || (prev && nextId !== prev[0])) {
                     this.expanded.value = false;
-                    return;
                 }
-                this.expanded.value = true;
             },
             { immediate: true },
         );

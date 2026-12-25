@@ -102,6 +102,12 @@ export function createNonGeorefTiffLayerFactory({
         nodataValue = null,
         stretchRange = null,
         packet = null,
+        maxPreviewSide = null,
+        maxPreviewPixels = null,
+        transferFile = null,
+        transferData = null,
+        transferUrl = null,
+        datumWarning = '',
         /** 传入 File 对象时，大文件走 Worker 解码路径 */
         file = null,
         importContext,
@@ -114,13 +120,33 @@ export function createNonGeorefTiffLayerFactory({
         let alphaBandIndex: number | null = null;
         const geotiffFromBlob = await getGeotiffFromBlob();
         const pool = await getPool();
-        const tiff = await geotiffFromBlob(sourceBlob);
+        let tiff: any = await geotiffFromBlob(sourceBlob);
+        let tiffAdopted = false;
+        const closeTiff = async () => {
+            const target = tiff;
+            tiff = null;
+            try {
+                await target?.close?.();
+            } catch {
+                /* ignore */
+            }
+        };
+        importContext?.defer(() => {
+            if (!tiffAdopted) void closeTiff();
+        });
         const image = await tiff.getImage();
         importContext?.assertCurrent();
         const sourceWidth = image.getWidth();
         const sourceHeight = image.getHeight();
         const sourceBandCount = image.getSamplesPerPixel();
-        const { width, height } = rasterPreviewSize(sourceWidth, sourceHeight);
+        const previewLimits =
+            maxPreviewSide || maxPreviewPixels
+                ? {
+                      ...(maxPreviewSide ? { maxSide: maxPreviewSide } : {}),
+                      ...(maxPreviewPixels ? { maxPixels: maxPreviewPixels } : {}),
+                  }
+                : undefined;
+        const { width, height } = rasterPreviewSize(sourceWidth, sourceHeight, previewLimits);
         const downsampled = width !== sourceWidth || height !== sourceHeight;
         if (nodataValue === null) nodataValue = readGdalNoData(image);
         alphaBandIndex = detectAlphaBandIndex(image, sourceBandCount);
@@ -345,6 +371,7 @@ export function createNonGeorefTiffLayerFactory({
                     activePngUrl = '';
                 }
                 layer.getSource?.()?.dispose?.();
+                void closeTiff();
             },
             name,
             type,
@@ -362,6 +389,10 @@ export function createNonGeorefTiffLayerFactory({
                 stretchRange: isSingleBand ? singleBandStretch : null,
                 sourceProjection: layerProjection,
                 sourceExtent: extent,
+                transferFile: transferFile || file || null,
+                transferData: transferData || null,
+                transferUrl: transferUrl || null,
+                datumWarning: datumWarning || '',
                 /** 右键「设置 NoData」入口：重绘预览图并整体替换 ImageStatic 源 */
                 applyRasterNodata: async (value: string | null) => {
                     const parsed = parseNodataSpec(value ?? '');
@@ -403,6 +434,7 @@ export function createNonGeorefTiffLayerFactory({
             },
             layer,
         });
+        tiffAdopted = true;
 
         try {
         if (fitView) {
@@ -414,6 +446,9 @@ export function createNonGeorefTiffLayerFactory({
             });
         }
 
+        if (datumWarning) {
+            message.warning(datumWarning, { duration: 6000 });
+        }
         if (alertMessage) {
             message.warning(alertMessage, { duration: 5200 });
         }
@@ -423,6 +458,7 @@ export function createNonGeorefTiffLayerFactory({
             ownerMap?.removeLayer(layer);
             layer.dispose?.();
             URL.revokeObjectURL(pngUrl);
+            await closeTiff();
             throw error;
         }
     }

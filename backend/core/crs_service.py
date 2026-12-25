@@ -359,6 +359,8 @@ def reproject_geotiff_bytes(
     data: bytes,
     target_crs: str = "EPSG:4326",
     source_crs: Optional[str] = None,
+    max_pixels: Optional[int] = None,
+    include_overviews: bool = True,
 ) -> Tuple[bytes, Dict[str, str]]:
     """使用 rasterio.warp 将 GeoTIFF 重投影为 EPSG:4326 或 EPSG:3857。
 
@@ -384,6 +386,12 @@ def reproject_geotiff_bytes(
 
     dst_crs_obj = CRS.from_user_input(normalized_target)
     dst_crs_ri = rasterio.crs.CRS.from_wkt(dst_crs_obj.to_wkt())
+
+    effective_max_pixels = (
+        max(65_536, min(int(max_pixels), MAX_RASTER_OUTPUT_PIXELS))
+        if max_pixels is not None
+        else MAX_RASTER_OUTPUT_PIXELS
+    )
 
     with MemoryFile(data) as src_mem:
         # 驱动固定：禁止 GDAL 按内容识别（与上方文件头嗅探共同构成双重防护）
@@ -454,12 +462,12 @@ def reproject_geotiff_bytes(
 
             if not (width > 0 and height > 0):
                 raise ValueError("重投影后的栅格尺寸无效")
-            if width > MAX_RASTER_OUTPUT_DIM or height > MAX_RASTER_OUTPUT_DIM or (width * height) > MAX_RASTER_OUTPUT_PIXELS:
+            if width > MAX_RASTER_OUTPUT_DIM or height > MAX_RASTER_OUTPUT_DIM or (width * height) > effective_max_pixels:
                 # 若投影畸变导致默认输出尺寸过大，按等比例上限收敛，避免 OOM
                 scale = min(
                     MAX_RASTER_OUTPUT_DIM / max(width, 1),
                     MAX_RASTER_OUTPUT_DIM / max(height, 1),
-                    math.sqrt(MAX_RASTER_OUTPUT_PIXELS / max(width * height, 1)),
+                    math.sqrt(effective_max_pixels / max(width * height, 1)),
                 )
                 new_width = max(1, int(math.floor(width * scale)))
                 new_height = max(1, int(math.floor(height * scale)))
@@ -484,6 +492,7 @@ def reproject_geotiff_bytes(
                 width=width,
                 height=height,
                 compress="deflate",
+                zlevel=1,
                 tiled=width >= 256 and height >= 256,
             )
             if profile.get("tiled"):
@@ -572,6 +581,21 @@ def reproject_geotiff_bytes(
                         if warped_validity is not None and dst_nodata is not None:
                             dst_band[warped_validity == 0] = dst_nodata
                         dst.write(dst_band, band_idx)
+
+                    if include_overviews and max(width, height) >= 512:
+                        factors = [f for f in (2, 4, 8, 16, 32) if max(width, height) // f >= 256]
+                        if factors:
+                            dtype_str = str(dst_dtype)
+                            overview_resampling = (
+                                Resampling.nearest
+                                if colormap is not None or (not dtype_str.startswith("float") and dtype_str != "uint8")
+                                else Resampling.average
+                            )
+                            try:
+                                dst.build_overviews(factors, overview_resampling)
+                                dst.update_tags(ns="rio_overview", resampling=overview_resampling.name)
+                            except Exception as exc:
+                                logger.debug("GeoTIFF 金字塔构建失败，按无金字塔输出: %s", exc)
 
                 out_bytes = dst_mem.read()
 

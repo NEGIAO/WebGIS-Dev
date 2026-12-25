@@ -11,7 +11,7 @@ import { formatByteSize, formatLoadingProgressDetail } from '@common/data-import
 import type { CrsConfirmInfo } from '@common/data-import/crs/crsConfirm';
 import type { LargeFileConfirmInfo } from '@common/data-import/largeFileConfirm';
 import type { ImportInputRequest, ImportTaskSummary } from '@common/data-import/pipeline';
-import { AlertTriangle, Check, Globe, Upload, X } from '@lucide/vue';
+import { AlertTriangle, Check, Globe, Monitor, Server, Upload, X } from '@lucide/vue';
 
 export class Instance {
     public loading: ComputedRef<boolean>;
@@ -186,20 +186,31 @@ export class Instance {
         return parts.join(' · ');
     };
 
-    public resolveCrsPrompt = (taskId: string, prompt: ImportInputRequest, action: 'confirm' | 'cancel'): void => {
+    public resolveCrsPrompt = (
+        taskId: string,
+        prompt: ImportInputRequest,
+        action: 'confirm' | 'cancel',
+        mode?: 'frontend' | 'backend',
+    ): void => {
         void this.importActivity
             .submitImportInput(taskId, {
                 itemId: prompt.itemId,
                 requestId: prompt.requestId,
-                value: { action },
+                value: mode ? { action, mode } : { action },
             })
             .catch(() => undefined);
+    };
+
+    public rasterHintKey = (reason: 'mobile' | 'large-file' | 'desktop-small'): string => {
+        if (reason === 'mobile') return 'common.importCrsHintRasterMobile';
+        if (reason === 'large-file') return 'common.importCrsHintRasterLarge';
+        return 'common.importCrsHintRasterDesktop';
     };
 }
 
 export default defineComponent({
     name: 'GlobalLoading',
-    components: { AlertTriangle, Check, Globe, Upload, X },
+    components: { AlertTriangle, Check, Globe, Monitor, Server, Upload, X },
     setup() {
         return new Instance();
     },
