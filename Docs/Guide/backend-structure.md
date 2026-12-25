@@ -23,17 +23,41 @@ backend/
 │   ├── external_proxy.py                          # 外部 JSON API 代理（高德/Nominatim/EPSG/IP，EPSG 优先本地 pyproj 离线解析）· V3.6.6 自 V3.6.5 删除后恢复挂载
 │   ├── location.py                                # 定位相关接口
 │   ├── monitor.py                                 # 日志监控接口
-│   ├── statistics.py                              # 访问统计接口（center/realtime 合并 tracker presence；online_users 统一实时口径；V3.7.28 名单仅 admin 可见 + online_login/online_guest 拆分 + DB 4h 硬闸与身份去重）
-│   ├── realtime_stats.py                          # 实时在线统计 SSE（conn_id / presence_id tracker + 同浏览器去重 + 广播回收 + beacon JSON + admin debug；V3.7.28 写出证据与心跳证据分离 + ping 1 次/5s 节流）
+│   ├── statistics/                                # 访问统计包（原 statistics.py 拆分为 9 个子模块，对外门面保持原导出）
+│   │   ├── __init__.py                            # 门面 re-export 与 router 注册
+│   │   ├── center.py                              # center 聚合与用户/访客统计
+│   │   ├── codec.py                               # 统计数据编解码与归档辅助
+│   │   ├── endpoints.py                           # 公开统计接口
+│   │   ├── endpoints_admin.py                     # 管理员统计接口
+│   │   ├── models.py                              # Pydantic 模型与数据结构
+│   │   ├── online_mirror.py                       # 在线镜像 session 子集同步
+│   │   ├── realtime.py                            # 实时统计快照合并
+│   │   └── visits.py                              # 访问事件写入与查询
+│   ├── realtime_stats/                            # 实时在线统计 SSE 包（原 realtime_stats.py 拆分为 7 个子模块）
+│   │   ├── __init__.py                            # 门面 re-export 与 router 注册
+│   │   ├── broadcaster.py                         # SSE 广播循环与即时刷新
+│   │   ├── constants.py                           # 超时/心跳/节流常量
+│   │   ├── endpoints.py                           # SSE、ping、beacon 与 admin debug 端点
+│   │   ├── tickets.py                             # SSE 连接票据签发与校验
+│   │   ├── tracker.py                             # 在线连接与同浏览器去重追踪器
+│   │   └── tracker_challenges.py                  # 空闲僵尸验证挑战混入
 │   ├── historical_imagery.py                      # 历史影像公开目录接口（ESRI Wayback 元数据只读缓存与适配；不中转瓦片/不自建 WMTS，响应附官方 wmts_capabilities_url 与 tile_scheme='zyx' 字段语义）
 │   ├── webhook.py                                 # Hugging Face Hub Webhook 接收 + Space 失败邮件告警
 │   ├── agent_chat/                                # AI 对话代理（模块化拆分）
 │   │   ├── __init__.py                            # 门面 re-export
 │   │   ├── constants.py                           # 常量、环境变量
 │   │   ├── db.py                                  # DB schema、config CRUD
-│   │   ├── routes.py                              # 路由处理函数
+│   │   ├── routes.py                              # 路由门面与 register_*_routes 注册
+│   │   ├── routes_chat.py                         # 对话与流式代理端点
+│   │   ├── routes_config.py                       # 用户/管理配置端点
+│   │   ├── routes_helpers.py                      # 鉴权、配额与共享辅助
+│   │   ├── routes_models.py                       # 模型列表端点
 │   │   ├── schemas.py                             # Pydantic 模型
-│   │   ├── upstream.py                            # 上游 LLM API 调用
+│   │   ├── upstream.py                            # 上游 LLM 调用门面
+│   │   ├── upstream_http.py                       # 共享 HTTP 连接池与端点探测缓存
+│   │   ├── upstream_parse.py                      # 上游响应与工具调用解析
+│   │   ├── upstream_prompt.py                     # 提示词与地图/位置上下文拼装
+│   │   ├── upstream_stream.py                     # SSE 流式读取与降级处理
 │   │   └── utils.py                               # 纯工具函数
 │   ├── auth/                                      # 鉴权模块（模块化拆分）
 │   │   ├── __init__.py                            # 门面 re-export
@@ -48,7 +72,12 @@ backend/
 │   │   ├── password.py                            # 密码哈希/验证
 │   │   ├── preferences.py                         # 用户偏好
 │   │   ├── quota.py                               # 配额追踪、只读预检、402 额度耗尽 detail 构造（V3.7.27）
-│   │   ├── routes.py                              # 认证路由（邮箱注册/登录/绑定/重置/OAuth/游客身份签发）
+│   │   ├── routes.py                              # 认证路由门面与 register_*_routes 注册
+│   │   ├── routes_account.py                      # 账号信息、密码与偏好接口
+│   │   ├── routes_helpers.py                      # 认证路由共享辅助与冷却检查
+│   │   ├── routes_oauth.py                        # Google/GitHub/HF OAuth 路由
+│   │   ├── routes_session.py                      # 会话登录/刷新/退出/游客签发路由
+│   │   ├── routes_verification.py                 # 验证码发送与校验路由
 │   │   ├── schema.py                              # DDL、邮箱账号迁移与数据库维护事件同步
 │   │   ├── session.py                             # 会话管理、邮箱与受限绑定 session
 │   │   ├── session_archive.py                     # 过期/被取代/被撤销会话归档到 expired_sessions + 30min 清理任务（V3.7.12）
@@ -180,7 +209,14 @@ backend/
     ├── crs_service.py                             # 本地离线 pyproj CRS 解析与 rasterio GeoTIFF 重投影引擎
     ├── net_guard.py                               # SSRF 主机判定（agent override_base_url / 底图下载模板；DNS 解析复判）
     ├── sqlite_maintenance.py                      # database_maintenance_events 表与恢复 JSON manifest 同步
-    ├── sqlite_recovery.py                         # 时间戳损坏备份、临时重建、校验、staging 激活、回滚与空库降级
+    ├── sqlite_recovery/                           # SQLite 损坏备份与自动恢复包（原 sqlite_recovery.py 拆分为 7 个子模块）
+    │   ├── __init__.py                            # 门面 re-export
+    │   ├── activation.py                          # staging 激活、回滚与空库降级
+    │   ├── bundle_io.py                           # 源库文件束拷贝与时间戳备份
+    │   ├── models.py                              # 恢复结果与上下文模型
+    │   ├── orchestrator.py                        # 完整恢复流程编排
+    │   ├── sql_ops.py                             # SQL 导出与重建操作
+    │   └── validation.py                          # 数据库完整性校验
     └── time_utils.py                              # 北京时间工具 + 整点报时后台任务
 ```
 

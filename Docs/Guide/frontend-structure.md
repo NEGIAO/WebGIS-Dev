@@ -59,23 +59,39 @@ frontend/src/
 │   │   ├── AuthDecorBackground.vue  # 认证页装饰层（底纹渐变 + 经纬网 + 等高线×2 + 散点/点位 + 天光 + 双轨异径逆向椭圆，每轨内套「外/中/核」三环综合圆环（同一 PNG 按 124%/96%/90% 缩放落在不同半径）+ 动态 SVG（流动轨迹 / 定位脉冲 / 自绘星座 / 漂浮宇航员：纯白填充 + 白色包边与落地投影，与脚下线框地球形成材质差）+ 光斑×3；`boost` prop 可加速双轨 PNG 圆环；≤768px 整层关闭）
 │   │   ├── AuthDecorBackground.ts  # 认证页装饰背景实例层（轨道环加速与星轨动画参数）
 │   │   ├── AuthGlobeStage.vue  # 认证页线框地球（3 条 rx 递减椭圆自转伪造球体 + 2 条纬线 ±5° 慢摆 + conic 扫掠光 + 三层脉冲环 + 差速轨道环 20s / 卫星 13s + 九道流星 3.8~6.7s 错峰；线稿走 --brand-primary-rgb alpha 以适配浅色底，整层透明度由 --globe-opacity 单一开关收敛，球底贴屏幕底边（left 9% + bottom 0 + translateX(-50%)，直径 min(230px,24vw,40vh)），≤1100px 收一档、≤768px 整层关闭）
+│   │   ├── landing/  # 落地页各区块子组件（从 LandingView.vue 拆分）
+│   │   │   ├── LandingCtaSection.vue  # CTA 转化卡片与登录方式徽标
+│   │   │   ├── LandingFeaturesSection.vue  # 核心功能 13 卡非对称网格
+│   │   │   ├── LandingFooter.vue  # 三层页脚与访客统计
+│   │   │   ├── LandingHeroSection.vue  # 首屏 Hero 与四枚统计圆币
+│   │   │   ├── LandingMobileMenu.vue  # 移动端全屏两级菜单覆层
+│   │   │   ├── LandingNavbar.vue  # 顶部透明/玻璃导航条
+│   │   │   ├── LandingOssSection.vue  # 开源认可与 Star History 趋势图
+│   │   │   └── LandingTechSection.vue  # 三层技术架构与依赖徽章
 │   │   └── SectionTitle.vue  # 通用节标题三件套（印章 + 衬线标题 + 罗盘水印；LandingView 各节复用）
 │   │   └── SectionTitle.ts  # 通用节标题三件套实例层（印章/标题/副标题 Props）
-│   └── composables/
-│       ├── resolveOlViewForConversion.ts  # OL→Cesium 视图换算输入解析纯函数（启动未稳定时优先 URL 视图，零经纬度有效）
-│       ├── useAuthVerificationFlows.ts  # 注册/认证验证码与邮件确认倒计时状态机
-│       ├── useDataImportCoordinator.ts  # 外部导入 UI 装配：活动引擎寻址、等待统一结果与遮罩生命周期
-│       ├── useGoogleOneTapAuth.ts  # Google One Tap 鉴权初始化与 SDK 轮询加载
-│       ├── useHomeEngineSwitch.ts  # HomeView 2D/3D 引擎切换与 Agent 运行时状态适配器
-│       ├── useHomeLayerAndMapRouting.ts  # HomeView 图层操作桥接、底图与地图路由编排
-│       ├── useHomeTocAndAttributeActions.ts  # HomeView TOC 图层、行政区边界与属性表动作分发、访问记录上报及跨引擎 2D↔3D 导入编排
-│       ├── useHomePanels.ts  # HomeView 面板互斥开关与响应式布局交互
-│       ├── useLandingGithubAndVersion.ts  # 落地页 GitHub 开源指标、Star 趋势图降级与 README 版本号拉取/本地缓存
-│       ├── useLazyModules.ts  # CesiumContainer / SidePanel 懒加载 + 重试逻辑（**重试必须复用同一静态字面量 specifier**：带 `?t=${Date.now()}` 的运行时变量 specifier 无法被 Vite 分析，dev 抛 Unknown variable dynamic import、prod 指向不存在路径；瞬态失败判据覆盖 Chromium/Firefox/Safari 三种措辞 + 150ms×n 退避）
-│       ├── useRingPatternStyle.ts  # 轨道环旋转纹样 PNG 注入（文档级 `<style>` 承载相对 url()，绕开 scoped CSS 的 /assets/ 解析基准；Landing / 认证页共用，**单图源** `d-bg2_1.png` 桌面与移动共用（原 webp 双图源已合并），图源由 ASSET_BASE_URL 派生）
-│       ├── useSpinBoost.ts  # 悬停加速：对已有 CSS 动画改 playbackRate，4× 起手、按停留时长线性递增（1.5/s、16× 封顶）、指数平滑跟随、页面隐藏归位；按动画名 `ring-spin` 过滤，解决「按钮与背景环是兄弟分支，CSS `:hover` 跨不过去」与「改 animation-duration 会跳帧」两个问题
-│       ├── useViewTransitionNavigation.ts  # 跨页形变跳转：包 `document.startViewTransition` → `router.push` → `nextTick`（懒加载页必须等挂载，否则新快照是空白）；不支持 / reduced-motion / skip() 时降级为普通跳转
-│       └── useRoutePrefetch.ts  # 注册页资源预取：落地页空闲时预取 `RegisterView` chunk、入口 pointerenter/focusin/touchstart 上补会话校验，并向过渡层暴露 `isRegisterRouteReady()`；解决的问题是「过渡回调里等 chunk / `/api/auth/me` 会冻结旧快照」导致的首次点击卡顿
+│   ├── composables/
+│   │   ├── resolveOlViewForConversion.ts  # OL→Cesium 视图换算输入解析纯函数（启动未稳定时优先 URL 视图，零经纬度有效）
+│   │   ├── useAuthVerificationFlows.ts  # 注册/认证验证码与邮件确认倒计时状态机
+│   │   ├── useDataImportCoordinator.ts  # 外部导入 UI 装配：活动引擎寻址、等待统一结果与遮罩生命周期
+│   │   ├── useGoogleOneTapAuth.ts  # Google One Tap 鉴权初始化与 SDK 轮询加载
+│   │   ├── useHomeCrossEngineTransfer.ts  # HomeView 跨引擎 2D↔3D 图层迁移编排
+│   │   ├── useHomeDistrictActions.ts  # HomeView 行政区边界加载与切换动作
+│   │   ├── useHomeEngineSwitch.ts  # HomeView 2D/3D 引擎切换与 Agent 运行时状态适配器
+│   │   ├── useHomeLayerAndMapRouting.ts  # HomeView 图层操作桥接、底图与地图路由编排
+│   │   ├── useHomeRasterAndExtentActions.ts  # HomeView 栅格样式/范围框选与回注上图动作
+│   │   ├── useHomeTocAndAttributeActions.ts  # HomeView TOC 图层、行政区边界与属性表动作聚合门面
+│   │   ├── useHomeVisitLogger.ts  # HomeView 访问记录上报逻辑
+│   │   ├── useHomePanels.ts  # HomeView 面板互斥开关与响应式布局交互
+│   │   ├── useLandingGithubAndVersion.ts  # 落地页 GitHub 开源指标、Star 趋势图降级与 README 版本号拉取/本地缓存
+│   │   ├── useLandingObservers.ts  # 落地页数字滚动、入场动效、锚点 scroll spy 与视口断点监听
+│   │   ├── useLazyModules.ts  # CesiumContainer / SidePanel 懒加载 + 重试逻辑（**重试必须复用同一静态字面量 specifier**：带 `?t=${Date.now()}` 的运行时变量 specifier 无法被 Vite 分析，dev 抛 Unknown variable dynamic import、prod 指向不存在路径；瞬态失败判据覆盖 Chromium/Firefox/Safari 三种措辞 + 150ms×n 退避）
+│   │   ├── useRingPatternStyle.ts  # 轨道环旋转纹样 PNG 注入（文档级 `<style>` 承载相对 url()，绕开 scoped CSS 的 /assets/ 解析基准；Landing / 认证页共用，**单图源** `d-bg2_1.png` 桌面与移动共用（原 webp 双图源已合并），图源由 ASSET_BASE_URL 派生）
+│   │   ├── useSpinBoost.ts  # 悬停加速：对已有 CSS 动画改 playbackRate，4× 起手、按停留时长线性递增（1.5/s、16× 封顶）、指数平滑跟随、页面隐藏归位；按动画名 `ring-spin` 过滤，解决「按钮与背景环是兄弟分支，CSS `:hover` 跨不过去」与「改 animation-duration 会跳帧」两个问题
+│   │   ├── useViewTransitionNavigation.ts  # 跨页形变跳转：包 `document.startViewTransition` → `router.push` → `nextTick`（懒加载页必须等挂载，否则新快照是空白）；不支持 / reduced-motion / skip() 时降级为普通跳转
+│   │   └── useRoutePrefetch.ts  # 注册页资源预取：落地页空闲时预取 `RegisterView` chunk、入口 pointerenter/focusin/touchstart 上补会话校验，并向过渡层暴露 `isRegisterRouteReady()`；解决的问题是「过渡回调里等 chunk / `/api/auth/me` 会冻结旧快照」导致的首次点击卡顿
+│   └── data/
+│       └── landingConfig.ts  # 落地页静态配置（语言/访客标签/核心功能/统计条/技术层/导航锚点）
 ├── assets/
 │   ├── skeleton.css  # 骨架屏基元（.sk 底色/扫光 + 形态与宽度修饰符 + sk-stack/sk-card/sk-table 组合容器；颜色走 --shadow-rgb 随主题切换，prefers-reduced-motion 下降级为静态灰块）
 │   ├── theme.css  # 全局主题令牌（含自托管思源宋体 @font-face + box-sizing 重置 + 移动端基线）
@@ -261,10 +277,18 @@ frontend/src/
 │   │   │   │   └── lib/
 │   │   │   │       ├── assetFetch.ts  # 带进度/取消信号的资源拉取（统一接入全局 loading 遮罩）
 │   │   │   │       ├── assetPaths.ts  # 静态资源 URL 常量
+│   │   │   │       ├── cloudBsmBlit.ts  # BSM 共享纹理 blit 与资源签名比较辅助
+│   │   │   │       ├── cloudDebugGui.ts  # 可选 dat.gui 体积云调试面板挂载
+│   │   │   │       ├── cloudPipelineUniforms.ts  # 体积云 scratch 池与 PostProcessStage uniform map 构建
 │   │   │   │       ├── CloudShadowFrag.glsl.ts  # BSM 着色器内联
 │   │   │   │       ├── CloudShadowPass.ts  # Beer Shadow Map 级联（偏移阈值/太阳基缓存驱动刷新 + 发布矩阵快照 + 颜色图集双缓冲 + GL 状态隔离）
+│   │   │   │       ├── cloudTaaHistory.ts  # TAA 历史帧纹理管理、PBO 回读与 prevVP 更新
+│   │   │   │       ├── cloudTextureLoader.ts  # 体积云 2D/3D 纹理加载与片元着色器拼装
+│   │   │   │       ├── pipelineParams.ts  # 体积云默认参数、预设合并与 ShadowPass 参数装配
+│   │   │   │       ├── shadowCascadeMath.ts  # CSM 级联分割、光源空间 bbox 与 texel snap 计算
 │   │   │   │       ├── shadowMath.ts  # 阴影矩阵数学工具（lookAt/ortho/multiply/invert/lerp4 等）
 │   │   │   │       ├── shadowGlState.ts  # 与 Cesium 共享 WebGL2 上下文时的 VAO/纹理/光栅状态隔离
+│   │   │   │       ├── shadowPassUniforms.ts  # ShadowPass uniform 与纹理单元绑定
 │   │   │   │       ├── createCloudAtmosphere.ts  # 一行创建入口
 │   │   │   │       ├── getCesium.ts  # 全局 Cesium 引用桥接
 │   │   │   │       ├── index.ts  # 路由与守卫
@@ -520,6 +544,7 @@ frontend/src/
 │   │   │   │   └── ChatServiceStatus.ts  # 对话服务状态栏实例层（模式徽标、额度展示与面板唤醒）
 │   │   │   ├── composables/
 │   │   │   │   ├── chatIntentFallback.ts
+│   │   │   │   ├── chatStreamHelpers.ts  # 工具签名去重/摘要、地图徽标、首条位置文本与 RAF/打字机控制器
 │   │   │   │   ├── useAgentConfig.ts
 │   │   │   │   ├── useAgentMapContext.ts
 │   │   │   │   ├── agentConfig/  # 配置与模式分层（状态/路由/个人配置/LLM 调用）
@@ -529,7 +554,9 @@ frontend/src/
 │   │   │   │   │   ├── routing.ts  # 模式判定/切换、服务状态与额度刷新
 │   │   │   │   │   └── streamPolicy.ts  # 流式模式四态 SSOT（用户 default/auto/on/off + 管理员三态、两层解析、localStorage v2、共享响应式）
 │   │   │   │   ├── useChatAgentConfig.ts  # 工厂入口（装配四组方法到同一 reactive）
-│   │   │   │   └── useChatSession.ts
+│   │   │   │   ├── useChatOrchestrator.ts  # AI 流式对话、工具多轮编排与快捷命令状态机
+│   │   │   │   ├── useChatSession.ts
+│   │   │   │   └── useChatSessionActions.ts  # 多会话创建/切换/重命名/删除确认/清空与导出
 │   │   │   ├── constants/
 │   │   │   │   ├── agentCapabilityRegistry.ts  # 工具能力注册表 SSOT（分组/触发词/罗盘机制段，派生 router 与 Prompt）
 │   │   │   │   ├── agentToolsSchema.ts  # Agent Function Calling 工具声明与 System Prompt（机制段按需注入）
@@ -716,9 +743,13 @@ frontend/src/
 │   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/矢量源泛化多选/合规确认/范围表单/入库）
 │   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：导出 PNG → 外部处理 → 栅格/2D 矢量/3D 模型三模式回注向导
 │   │   │   │   └── GeorefStudio.ts  # 坐标回注实例层（框选/底图预设/estimate/export/restore* 编排；模式切换、矢量与 3D 参数、上传/下载进度与独立超时）
+│   │   │   ├── composables/
+│   │   │   │   ├── useGeorefDropzone.ts  # 坐标回注文件拖拽/原生选择/校验状态机
+│   │   │   │   └── useGeorefRestore.ts  # 坐标回注模式切换、进度上报与栅格/矢量/模型还原编排
 │   │   │   ├── utils/
 │   │   │   │   ├── basemapTemplate.ts  # 通用底图模板解析（下载面板与坐标往返面板共用）
 │   │   │   │   ├── georefAspectRatio.ts  # 坐标往返导出框选宽高比预设与 EPSG:3857 几何换算纯函数
+│   │   │   │   ├── georefPromptBuilder.ts  # 坐标回注提示词拼装、文件大小格式化与上传校验纯函数
 │   │   │   │   ├── extentFromFile.ts  # 矢量文件→4326 包围盒纯函数（GeoJSON/KML/KMZ/SHP，范围选择共享来源）
 │   │   │   │   ├── extentMetrics.ts  # 范围度量纯函数（跨度/近似 km/比例缩略框，二三维选择器共用）
 │   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
@@ -890,6 +921,13 @@ frontend/src/
 │   │   │   ├── components/
 │   │   │   │   ├── AdminControlPanel.vue
 │   │   │   │   ├── AdminControlPanel.ts  # 后台面板实例层（页签导航 + 横向拖拽滚动 + 生命周期编排）
+│   │   │   │   ├── admin/  # 管理后台页签子组件与共享样式（从 AdminControlPanel.vue 拆分）
+│   │   │   │   │   ├── admin-panel-shared.css  # 作用域限定于 .admin-layout 的跨页签共享样式
+│   │   │   │   │   ├── AdminAgentTab.vue  # LLM 参数与默认底图配置页签
+│   │   │   │   │   ├── AdminDatabaseInsertForm.vue  # 数据表新增记录表单
+│   │   │   │   │   ├── AdminDatabaseTab.vue  # 数据表浏览、分页搜索与行内/JSON 编辑页签
+│   │   │   │   │   ├── AdminOverviewTab.vue  # 概览 KPI 与 L3 环境密钥状态页签
+│   │   │   │   │   └── AdminSystemTab.vue  # 运营公告、联系方式与限额设置页签
 │   │   │   │   ├── ApiKeysManagementPanel.vue
 │   │   │   │   ├── ApiKeysManagementPanel.ts  # 密钥面板实例层（掩码显隐/复制/备份增删/默认 AI 配置）
 │   │   │   │   ├── ApiManagementPanel.vue
@@ -1075,13 +1113,19 @@ frontend/src/
 │       │   │   ├── usePlaceSearch.ts  # 地名联想搜索（防抖 + 请求中断 + 下拉高亮）
 │       │   │   ├── useCreateManagedVectorLayer.ts  # 托管矢量图层装配（几何+标注双层；≥1000 要素且样式可等价表达时走 WebGL GPU 通道；KML/KMZ 默认关闭标注）
 │       │   │   ├── useDeferredUserLayerApis.ts
+│       │   │   ├── useLayerContextAndDrag.ts  # 图层面板右键菜单、透明度、URL 子菜单与桌面/触屏拖拽排序
 │       │   │   ├── useLayerControlHandlers.ts
 │       │   │   ├── useLayerCustomWmsAndSearch.ts  # 自定义 WMS/WMTS/XYZ 图源加载、能力探测与地点检索转发
 │       │   │   ├── useLayerCrsRedeclare.ts  # 图层「重设源坐标系」：按快照原始数值重新投影并替换要素（与 toggleLayerCRS 的 GCJ-02 偏移换算职责分离）
+│       │   │   ├── useLayerManagerAnchor.ts  # 图层管理器浮层锚定、ResizeObserver 与图层搜索过滤
+│       │   │   ├── useLayerPanelExpand.ts  # 图层面板折叠与双帧展开骨架状态机
 │       │   │   ├── useManagedLayerRegistry.ts  # 托管图层注册、查询源与要素查询（过滤 _/$/portrayal_* 内部属性）
 │       │   │   ├── useTileHDRendering.ts
 │       │   │   ├── useUserLayerActions.ts
-│       │   │   └── useUserLayerApiFacade.ts
+│       │   │   ├── useUserLayerApiFacade.ts
+│       │   │   ├── useUserLayerExtentOverlay.ts  # 用户图层范围高亮框覆盖层
+│       │   │   ├── useUserLayerRasterActions.ts  # 用户栅格图层色带/拉伸/NoData 动作
+│       │   │   └── useUserLayerStyleAndMeasure.ts  # 用户图层样式面板与几何量算动作
 │       │   ├── feature/
 │       │   │   ├── useLayerGeometryMeasure.ts  # 几何量算适配器（OL 投影→WGS-84，复用 common 算法）
 │       │   │   ├── useManagedFeatureHighlight.ts

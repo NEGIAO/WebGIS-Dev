@@ -1,0 +1,888 @@
+<template>
+    <section class="hero-section">
+        <div
+            ref="heroBgEl"
+            class="hero-bg"
+            aria-hidden="true"
+        >
+            <div class="hero-bg__grid"></div>
+            <div class="hero-bg__sun"></div>
+            <div class="hero-bg__rings">
+                <div class="hero-bg__ring hero-bg__ring--outer"></div>
+                <div class="hero-bg__ring hero-bg__ring--mid"></div>
+                <div class="hero-bg__ring hero-bg__ring--inner"></div>
+            </div>
+            <div class="hero-bg__blob hero-bg__blob--1"></div>
+            <div class="hero-bg__blob hero-bg__blob--2"></div>
+        </div>
+
+        <div class="hero-inner">
+            <p class="hero-eyebrow">
+                <MapPinned :size="16" />
+                <span>{{ t('landing.heroEyebrow') }}</span>
+                <span
+                    v-if="heroVersion"
+                    class="hero-eyebrow__version"
+                    :title="t('landing.heroVersionTitle', { version: heroVersion })"
+                >{{ heroVersion }}</span>
+            </p>
+            <h2 class="hero-title">
+                {{ t('landing.heroExplore') }}<br />
+                <span class="hero-title-accent">{{ t('landing.heroAccent') }}</span>
+            </h2>
+
+            <p class="hero-subtitle">
+                {{ t('landing.heroSubtitleLead') }}<br />
+                {{ t('landing.heroSubtitleTail') }}
+            </p>
+
+            <div
+                ref="heroStatsEl"
+                class="hero-stats"
+            >
+                <div
+                    v-for="(stat, index) in heroStats"
+                    :key="stat.labelKey"
+                    class="stat-item"
+                >
+                    <span class="stat-face">
+                        <span class="stat-value">{{
+                            stat.num != null ? `${statDisplay[index]}${stat.suffix}` : stat.value
+                        }}</span>
+                    </span>
+                    <span class="stat-label">{{ stat.label }}</span>
+                </div>
+            </div>
+
+            <div
+                class="hero-actions"
+                @mouseenter="emit('spin-start')"
+                @mouseleave="emit('spin-stop')"
+                @focusin="emit('spin-start')"
+                @focusout="emit('spin-stop')"
+            >
+                <a
+                    href="#/register"
+                    class="btn-large"
+                    @pointerenter="emit('warm-register')"
+                    @focusin="emit('warm-register')"
+                    @touchstart.passive="emit('warm-register')"
+                    @click="emit('register-click', $event)"
+                >
+                    <Rocket :size="18" />
+                    {{ t('landing.tryNow') }}
+                </a>
+                <a
+                    :href="githubPageUrl"
+                    target="_blank"
+                    rel="noopener"
+                    class="btn-outline"
+                >
+                    <BrandIcon
+                        class="icon-github"
+                        name="github"
+                        :size="15"
+                    />
+                    {{ t('landing.githubSource') }}
+                </a>
+            </div>
+
+            <div
+                class="github-live"
+                aria-live="polite"
+            >
+                <a
+                    :href="githubPageUrl"
+                    target="_blank"
+                    rel="noopener"
+                    class="github-pill"
+                >
+                    <Star :size="15" />
+                    <span class="github-pill-label">{{ t('landing.ossStars') }}</span>
+                    <span class="github-pill-value">{{ formattedStars }}</span>
+                    <span
+                        class="live-dot"
+                        :class="{ on: githubIsLive }"
+                    ></span>
+                    <span class="live-text">{{
+                        githubIsLive ? t('landing.ossLive') : t('landing.ossCached')
+                    }}</span>
+                </a>
+                <a
+                    :href="`${githubPageUrl}/fork`"
+                    target="_blank"
+                    rel="noopener"
+                    class="github-pill"
+                >
+                    <GitFork :size="15" />
+                    <span class="github-pill-label">{{ t('landing.ossForks') }}</span>
+                    <span class="github-pill-value">{{ formattedForks }}</span>
+                </a>
+            </div>
+        </div>
+    </section>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue';
+import { GitFork, MapPinned, Rocket, Star } from '@lucide/vue';
+import BrandIcon from '@common/ui/BrandIcon.vue';
+
+defineProps<{
+    heroVersion: string;
+    heroStats: Array<{ value?: string; num?: number; suffix?: string; labelKey: string; label: string }>;
+    statDisplay: number[];
+    githubPageUrl: string;
+    formattedStars: string;
+    formattedForks: string;
+    githubIsLive: boolean;
+    t: (key: string, params?: Record<string, any>) => string;
+}>();
+
+const emit = defineEmits<{
+    (e: 'spin-start'): void;
+    (e: 'spin-stop'): void;
+    (e: 'warm-register'): void;
+    (e: 'register-click', event: MouseEvent): void;
+}>();
+
+const heroBgEl = ref<HTMLElement | null>(null);
+const heroStatsEl = ref<HTMLElement | null>(null);
+
+defineExpose({ heroBgEl, heroStatsEl });
+</script>
+
+<style scoped>
+.hero-section {
+    position: relative;
+    text-align: center;
+    padding: 4rem 2rem 0;
+    overflow: hidden;
+    flex: 1;
+    min-height: calc(100vh - var(--landing-navbar-h));
+    min-height: calc(100dvh - var(--landing-navbar-h));
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.hero-bg {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    view-transition-name: hero-decor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .hero-bg {
+        animation: hero-kenburns 9s ease-out 1 both;
+        transform-origin: 50% 40%;
+    }
+}
+
+@keyframes hero-kenburns {
+    from {
+        transform: scale(1.06);
+    }
+    to {
+        transform: scale(1);
+    }
+}
+
+.hero-bg__grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(rgba(var(--brand-primary-rgb), 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(var(--brand-primary-rgb), 0.06) 1px, transparent 1px);
+    background-size: 42px 42px;
+    -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 20%, transparent 100%);
+    mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 20%, transparent 100%);
+}
+
+.hero-bg__sun {
+    position: absolute;
+    top: -14vw;
+    right: -12vw;
+    width: 46vw;
+    height: 46vw;
+    pointer-events: none;
+    background:
+        radial-gradient(circle at 50% 50%, rgba(var(--brand-gold-rgb), 0.16), rgba(var(--brand-gold-rgb), 0) 58%),
+        repeating-conic-gradient(
+            from 0deg at 50% 50%,
+            rgba(var(--brand-primary-rgb), 0.06) 0deg 5deg,
+            rgba(var(--brand-primary-rgb), 0) 5deg 11deg
+        );
+    -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 64%);
+    mask-image: radial-gradient(circle at 50% 50%, #000 0%, transparent 64%);
+    opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .hero-bg__grid {
+        animation: hero-grid-drift 10s linear infinite;
+    }
+}
+
+@keyframes hero-grid-drift {
+    from {
+        background-position: 0 0, 0 0;
+    }
+    to {
+        background-position: 42px 42px, 42px 42px;
+    }
+}
+
+.hero-bg__blob {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(80px);
+    opacity: 0.35;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .hero-bg__blob--1 {
+        animation: hero-blob-breathe 18s ease-in-out infinite alternate;
+    }
+
+    .hero-bg__blob--2 {
+        animation: hero-blob-breathe 18s ease-in-out -9s infinite alternate;
+    }
+}
+
+@keyframes hero-blob-breathe {
+    from {
+        transform: scale(1);
+    }
+    to {
+        transform: scale(1.08);
+    }
+}
+
+.hero-bg__rings {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+}
+
+.hero-bg__ring {
+    position: relative;
+    grid-area: 1 / 1;
+    border-radius: 50%;
+}
+
+.hero-bg__ring::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background-repeat: no-repeat;
+    background-position: center;
+}
+
+.hero-bg__ring--outer {
+    width: min(960px, 86vw);
+    height: min(960px, 86vw);
+    border: 1px dashed rgba(var(--brand-primary-rgb), 0.5);
+}
+
+.hero-bg__ring--outer::before {
+    background-size: 124% 124%;
+    opacity: 0.85;
+}
+
+.hero-bg__ring--outer::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+    border-radius: 50%;
+    background: radial-gradient(
+        circle 7px at 50% 7px,
+        transparent 5.5px,
+        var(--brand-gold) 5.5px 7px,
+        transparent 7px
+    );
+}
+
+.hero-bg__ring--mid {
+    width: min(680px, 60vw);
+    height: min(680px, 60vw);
+    border: 1px dashed rgba(var(--brand-primary-rgb), 0.34);
+}
+
+.hero-bg__ring--mid::before {
+    background-size: 96% 96%;
+    opacity: 0.7;
+}
+
+.hero-bg__ring--mid::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    background: radial-gradient(
+        circle 4px at 50% 4px,
+        var(--brand-gold) 4px,
+        transparent 4px
+    );
+}
+
+.hero-bg__ring--inner {
+    width: min(420px, 40vw);
+    height: min(420px, 40vw);
+    border: 1px dashed rgba(var(--brand-primary-rgb), 0.28);
+}
+
+.hero-bg__ring--inner::before {
+    background-size: 90% 90%;
+    opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .hero-bg__ring--outer {
+        animation: ring-spin 130s linear infinite;
+    }
+
+    .hero-bg__ring--mid {
+        animation: ring-spin-rev 70s linear infinite;
+    }
+
+    .hero-bg__ring--inner {
+        animation: ring-spin 140s linear infinite;
+    }
+
+    .hero-bg__ring--outer::after {
+        animation: ring-spin 69s linear infinite;
+    }
+
+    .hero-bg__ring--mid::after {
+        animation: ring-spin-rev 62s linear infinite;
+    }
+}
+
+@keyframes ring-spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes ring-spin-rev {
+    from {
+        transform: rotate(360deg);
+    }
+    to {
+        transform: rotate(0deg);
+    }
+}
+
+.hero-bg__blob--1 {
+    width: 420px;
+    height: 420px;
+    top: -120px;
+    left: -100px;
+    background: rgba(var(--brand-primary-rgb), 0.25);
+}
+
+.hero-bg__blob--2 {
+    width: 380px;
+    height: 380px;
+    bottom: -80px;
+    right: -80px;
+    background: rgba(var(--brand-accent-rgb, 87, 184, 97), 0.2);
+}
+
+@media (max-width: 768px) {
+    .hero-bg__ring--outer {
+        width: min(86vw, 70vh);
+        height: min(86vw, 70vh);
+        border-color: rgba(var(--brand-primary-rgb), 0.45);
+    }
+
+    .hero-bg__ring--mid {
+        width: min(60vw, 48.9vh);
+        height: min(60vw, 48.9vh);
+        border-color: rgba(var(--brand-primary-rgb), 0.35);
+    }
+
+    .hero-bg__ring--inner {
+        width: min(40vw, 32.6vh);
+        height: min(40vw, 32.6vh);
+        border-color: rgba(var(--brand-primary-rgb), 0.28);
+    }
+
+    .hero-bg__ring--outer::after,
+    .hero-bg__ring--mid::after {
+        display: none;
+    }
+
+    .hero-bg__ring--outer::before {
+        opacity: 0.75;
+    }
+
+    .hero-bg__ring--mid::before {
+        opacity: 0.65;
+    }
+
+    .hero-bg__ring--inner::before {
+        opacity: 0.4;
+    }
+
+    .hero-bg__grid {
+        animation: none;
+    }
+
+    .hero-bg__blob {
+        filter: blur(48px);
+    }
+
+    .hero-bg__blob--1 {
+        width: 300px;
+        height: 300px;
+    }
+
+    .hero-bg__blob--2 {
+        width: 260px;
+        height: 260px;
+    }
+
+    .hero-bg__sun {
+        background: radial-gradient(
+            circle at 50% 50%,
+            rgba(var(--brand-gold-rgb), 0.16),
+            rgba(var(--brand-gold-rgb), 0) 58%
+        );
+        opacity: 0.7;
+        animation: none;
+    }
+}
+
+.hero-inner {
+    position: relative;
+    z-index: var(--z-local-content);
+    width: 100%;
+    max-width: 1200px;
+    margin: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .hero-inner > :not(.hero-stats) {
+        animation: hero-rise 0.7s cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
+    }
+
+    .hero-inner > :nth-child(1) {
+        animation-delay: 0.05s;
+    }
+
+    .hero-inner > :nth-child(2) {
+        animation-delay: 0.16s;
+    }
+
+    .hero-inner > :nth-child(3) {
+        animation-delay: 0.24s;
+    }
+
+    .hero-inner > :nth-child(5) {
+        animation-delay: 0.42s;
+    }
+
+    .hero-inner > :nth-child(6) {
+        animation-delay: 0.5s;
+    }
+}
+
+@keyframes hero-rise {
+    from {
+        opacity: 0;
+        transform: translateY(16px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.hero-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 4px;
+    margin: 0 0 1.5rem;
+    padding: 0.45rem 1.1rem;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    border: 0;
+    color: var(--brand-primary-dark);
+    font-size: 0.85rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+.hero-eyebrow__version {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.55rem;
+    border-radius: 999px;
+    background: var(--bg-primary);
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.hero-title {
+    margin: 0 0 1.1rem;
+    font-size: clamp(2rem, 5vw, 3.2rem);
+    font-weight: 800;
+    line-height: 1.25;
+    color: var(--text-primary);
+    letter-spacing: 0.5px;
+    font-family: var(--font-serif);
+    text-wrap: balance;
+}
+
+.hero-title::after {
+    content: '';
+    display: block;
+    width: 72px;
+    height: 2px;
+    margin: 0.85rem auto 0;
+    border-radius: 1px;
+    background: linear-gradient(
+        90deg,
+        transparent 0%,
+        var(--brand-gold) 20%,
+        var(--brand-gold) 80%,
+        transparent 100%
+    );
+}
+
+.hero-title-accent {
+    background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-primary-dark) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    font-family: var(--font-serif);
+}
+
+.hero-subtitle {
+    max-width: 720px;
+    margin: 0 auto 2.5rem;
+    font-size: 1.05rem;
+    line-height: 1.8;
+    color: var(--text-secondary);
+    text-wrap: pretty;
+}
+
+.hero-actions {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.25rem;
+}
+
+.github-live {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 2.5rem;
+}
+
+.github-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0.45rem 1rem;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.055);
+    border: 0;
+    color: var(--text-primary);
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.github-pill svg {
+    color: var(--brand-primary-dark);
+}
+
+.github-pill:hover {
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--brand-primary-dark);
+}
+
+.github-pill-value {
+    font-variant-numeric: tabular-nums;
+}
+
+.live-text {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-muted);
+}
+
+.btn-large,
+.btn-outline {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0.85rem 2rem;
+    border-radius: 10px;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 1rem;
+    transition:
+        color 0.2s ease,
+        filter 0.2s ease,
+        box-shadow 0.2s ease,
+        transform 0.2s ease;
+}
+
+.btn-large {
+    background: linear-gradient(135deg, var(--brand-primary), var(--brand-primary-dark));
+    color: #fff;
+    box-shadow: 0 4px 16px rgba(var(--brand-primary-rgb), 0.35);
+}
+
+.btn-large:hover {
+    filter: brightness(1.06);
+    transform: translateY(-2px);
+    box-shadow: 0 8px 24px rgba(var(--brand-primary-rgb), 0.45);
+}
+
+.btn-outline {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 0;
+    box-shadow:
+        0 1px 2px rgba(20, 45, 25, 0.05),
+        0 10px 22px -18px rgba(20, 45, 25, 0.55);
+}
+
+.btn-outline:hover {
+    color: var(--brand-primary-dark);
+    transform: translateY(-2px);
+    box-shadow:
+        0 2px 4px rgba(20, 45, 25, 0.06),
+        0 18px 30px -20px rgba(20, 45, 25, 0.6);
+}
+
+.btn-large:focus-visible,
+.btn-outline:focus-visible,
+.github-pill:focus-visible {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.55);
+    outline-offset: 2px;
+}
+
+.hero-stats {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 0.5rem 2rem;
+    flex-wrap: wrap;
+    max-width: 860px;
+    margin: 0 auto 2.5rem;
+}
+
+.stat-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.7rem;
+    width: 104px;
+}
+
+.stat-item:nth-child(even) {
+    margin-top: 18px;
+}
+
+.stat-face {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 92px;
+    height: 92px;
+    border-radius: 50%;
+    background: var(--bg-primary);
+    border: 0;
+    box-shadow: 0 4px 14px rgba(20, 45, 25, 0.07);
+    transition: box-shadow 0.25s ease;
+}
+
+.stat-face::after {
+    content: '';
+    position: absolute;
+    inset: 7px;
+    border-radius: 50%;
+    border: 1px dashed rgba(var(--brand-primary-rgb), 0.22);
+    transition: border-color 0.25s ease;
+}
+
+.stat-item:hover .stat-face {
+    border-color: rgba(var(--brand-gold-rgb), 0.5);
+    box-shadow: 0 6px 18px rgba(20, 45, 25, 0.1);
+}
+
+.stat-item:hover .stat-face::after {
+    border-color: rgba(var(--brand-gold-rgb), 0.45);
+}
+
+.stat-value {
+    font-family: var(--font-num);
+    font-size: 2rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.5px;
+    background: linear-gradient(135deg, var(--brand-primary), var(--brand-primary-dark));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+}
+
+.stat-label {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    transition: color 0.25s ease;
+}
+
+.stat-item:hover .stat-label {
+    color: var(--text-secondary);
+}
+
+@media (max-width: 768px) {
+    .hero-inner {
+        padding-top: 3.5rem;
+    }
+
+    .hero-actions {
+        margin-top: 3.5rem;
+    }
+
+    .hero-inner .hero-stats {
+        gap: 0.5rem 5px;
+    }
+
+    .hero-stats .stat-item {
+        flex: 0 0 auto;
+        width: 66px;
+    }
+
+    .hero-stats .stat-item:nth-child(even) {
+        margin-top: 14px;
+    }
+
+    .hero-stats .stat-face {
+        width: 56px;
+        height: 56px;
+    }
+
+    .hero-stats .stat-value {
+        font-size: 1rem;
+    }
+
+    .hero-stats .stat-label {
+        font-size: 0.65rem;
+    }
+
+    .hero-bg__rings {
+        transform: translateY(-146px);
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .stat-item {
+        animation: hero-rise 0.7s cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
+    }
+
+    .stat-item:nth-child(1) {
+        animation-delay: 0.3s;
+    }
+
+    .stat-item:nth-child(2) {
+        animation-delay: 0.22s;
+    }
+
+    .stat-item:nth-child(3) {
+        animation-delay: 0.22s;
+    }
+
+    .stat-item:nth-child(4) {
+        animation-delay: 0.3s;
+    }
+}
+
+@media (max-width: 768px) {
+    .hero-section {
+        padding: 3rem 1rem 0;
+    }
+
+    .hero-title {
+        font-size: 1.8rem;
+    }
+
+    .hero-subtitle {
+        font-size: 0.95rem;
+    }
+
+    .hero-actions {
+        flex-direction: column;
+        width: 100%;
+    }
+
+    .btn-large,
+    .btn-outline {
+        width: 100%;
+        justify-content: center;
+    }
+
+    .hero-stats {
+        gap: 0.5rem 1rem;
+    }
+
+    .stat-item {
+        width: 88px;
+    }
+
+    .stat-face {
+        width: 76px;
+        height: 76px;
+    }
+
+    .stat-value {
+        font-size: 1.35rem;
+    }
+}
+
+@media (max-width: 480px) {
+    .hero-stats {
+        flex-wrap: wrap;
+    }
+
+    .stat-item {
+        flex: 1 1 40%;
+    }
+
+    .stat-item:nth-child(even) {
+        margin-top: 12px;
+    }
+}
+</style>

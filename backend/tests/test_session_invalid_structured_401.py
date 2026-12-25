@@ -51,8 +51,11 @@ def test_download_quota_estimate_and_list_tasks_without_username_raise_structure
 
 
 def test_all_session_invalid_401_sites_are_structured():
-    """静态回归：auth/routes.py 不再有纯字符串「登录状态异常」401 出口。"""
-    source = (Path(routes.__file__)).read_text(encoding="utf-8")
+    """静态回归：auth/routes*.py 不再有纯字符串「登录状态异常」401 出口。"""
+    source = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(Path(routes.__file__).parent.glob("routes*.py"))
+    )
     assert 'detail="登录状态异常，请重新登录"' not in source
     assert 'detail="登录状态异常"' not in source
     assert source.count('_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录")') >= 7

@@ -6,6 +6,34 @@
 
 ## 版本记录
 
+### V3.7.49 (2026-12-25) — 暂存区整批整合：前后端 15 个超大型模块零回归模块化拆分与 Code Review 修复（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：HEAD（V3.7.48 `537f9ce5f`）之后暂存区的全部改动（多次过程提交）统一归并为唯一正式版本 **V3.7.49**；过程日志保留原文件名作追溯。模块化拆分实施见 [拆分日志](../LLM_record/26-12/2026-12-25/2026-12-25-large-module-modularization-refactor.md)，本次暂存区 Code Review、缺陷修复与版本归并见 [V3.7.49 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-25/2026-12-25-v3749-staged-review-and-consolidation.md)。
+
+- **后端 6 个超大型模块拆包 / 拆子模块（保持路由、导出符号与单测 monkeypatch 缝不变）**：
+  - `backend/core/sqlite_recovery.py`（1371 行）→ 包 `backend/core/sqlite_recovery/`（`models/validation/bundle_io/sql_ops/activation/orchestrator`），`.dump/.recover` 重试循环抽为 `_attempt_logical_rebuild`。
+  - `backend/api/agent_chat/upstream.py`（1855 行）→ 门面 + `upstream_{parse,prompt,http,stream}.py`（连接池/端点与模型缓存单实例，动态解析 `httpx`、`record_api_call`、`_http_client_ctx` 等可补丁符号）。
+  - `backend/api/agent_chat/routes.py`（1498 行）→ 门面 + `routes_{helpers,chat,config,models}.py`（顶层唯一 `router`/`admin_router` + `_BACKGROUND_TASKS` 强引用集合）。
+  - `backend/api/auth/routes.py`（1890 行）→ 门面 + `routes_{helpers,oauth,verification,session,account}.py`。
+  - `backend/api/statistics.py`（2016 行）→ 包 `backend/api/statistics/`（`models/codec/visits/center/realtime/online_mirror/endpoints/endpoints_admin`）。
+  - `backend/api/realtime_stats.py`（2764 行）→ 包 `backend/api/realtime_stats/`（`constants/tracker_challenges/tracker/broadcaster/tickets/endpoints`，`OnlineUserTracker` 挑战逻辑以 Mixin 拆出）。
+  - `backend/tests/test_session_invalid_structured_401.py` 扩展扫描同包 `routes*.py`，不改变业务断言。
+- **前端 9 个超大型模块拆分（模板/逻辑/样式等价，保持原型方法、原型测试与视觉行为不变）**：
+  - `LandingView.vue`（4962 行）/`LandingView.ts`（715 行）→ 8 个 `components/landing/Landing*.vue` 区块组件 + `data/landingConfig.ts` + `composables/useLandingObservers.ts`，保留 `:deep()` 共享原子类与 4 级媒体查询层叠。
+  - `AdminControlPanel.vue`（2487 行）→ 4 个 Tab 子组件与 `AdminDatabaseInsertForm.vue`，共享样式收敛为 `admin/admin-panel-shared.css`（作用域限定 `.admin-layout`）。
+  - `ChatPanelContent.ts`（1155 行）→ `chatStreamHelpers.ts`、`useChatOrchestrator.ts`、`useChatSessionActions.ts`。
+  - `GeorefStudio.ts`（975 行）→ `georefPromptBuilder.ts`、`useGeorefDropzone.ts`、`useGeorefRestore.ts`，保留 `bindBasemapSync`/`pushBasemapToMap`/`syncBasemapSelection` 原型方法。
+  - `LayerControlPanel.ts`（986 行）→ `useLayerPanelExpand.ts`、`useLayerManagerAnchor.ts`、`useLayerContextAndDrag.ts`（`.vue` 零改动）。
+  - `useUserLayerActions.ts`（942 行）→ `useUserLayerExtentOverlay.ts`、`useUserLayerRasterActions.ts`、`useUserLayerStyleAndMeasure.ts`。
+  - `useHomeTocAndAttributeActions.ts`（1013 行）→ `useHomeDistrictActions.ts`、`useHomeRasterAndExtentActions.ts`、`useHomeCrossEngineTransfer.ts`、`useHomeVisitLogger.ts`。
+  - `CloudShadowPass.ts`（1057 行）→ 清理废弃注释 + `shadowCascadeMath.ts`、`shadowPassUniforms.ts`。
+  - `ThreeGeospatialPipeline.ts`（1492 行）→ `pipelineParams.ts`、`cloudTextureLoader.ts`、`cloudPipelineUniforms.ts`、`cloudBsmBlit.ts`、`cloudTaaHistory.ts`、`cloudDebugGui.ts`。
+  - 同步 `backend-structure.md`、`frontend-structure.md`、`project-structure.md` 登记全部新增文件。
+- **V3.7.49 暂存区 Code Review 修复（P1）**：
+  - `frontend/src/domains/common/user/components/AdminControlPanel.ts`：拆分新增的 `updateAgentDraftField` 与 `updateInsertField` 误将值直接写到 `Ref` 实例（`(this.settings.agentConfigDraft as Record<string, any>)[key] = value` / `(this.table.insertRowData as Record<string, any>)[colName] = value`），未写入 `.value`；导致「模型与地图」页签全部输入不更新且保存读取旧草稿、数据管理「新增记录」输入不生效。已改为写入 `.value` 并补充注释。
+  - Review 核验：后端 6 模块拆分前后顶层符号 0 缺失、路由集合完全一致（16/26/15/7）、函数体差异仅门面动态解析与 `_attempt_logical_rebuild` 等价抽取；前端 9 模块导出键、生命周期清理与组件通信复核通过。
+- **版本与文档**：根 `README.md` 三处更新至 `V3.7.49`（版本演进表保持 3 行：V3.7.49 / V3.7.48 / V3.7.47）、本 CHANGELOG 顶部条目与 `project-structure.md` 登记 2026-12-25 两篇日志；既有拆分日志更正版本归并说明。
+
 ### V3.7.48 (2026-12-24) — 发版后旧分片 404 / 动态导入失败整页恢复（L2）
 
 - **问题与根因**：见 [实施日志](../LLM_record/26-12/2026-12-24/2026-12-24-chunk-load-recovery.md)。生产 `webgis.negiao.cn`（GitHub Pages 自定义域 + Cloudflare 代理）发版窗口内请求新哈希分片返回 404，且 404 响应带 `Cache-Control: max-age=31536000` 被 CF 边缘（`cf-cache-status: HIT`）与浏览器长缓存；前端无任何分片失败恢复，`useViewTransitionNavigation` 二次 `router.push` 抛出 `Uncaught (in promise) TypeError: Failed to fetch dynamically imported module`，点击注册入口无反应。
