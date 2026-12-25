@@ -35,6 +35,7 @@ from rasterio.warp import reproject, transform_bounds
 from rasterio.transform import Affine
 
 from ..download.tile_engine import (
+    _DOWNLOAD_ALLOW_PRIVATE_HOSTS,
     INITIAL_RESOLUTION,
     MAX_LATITUDE,
     MAX_ZOOM,
@@ -45,6 +46,7 @@ from ..download.tile_engine import (
 )
 from ..download.tile_postprocess import clip_geotiff_to_bbox
 from ..infra.http_headers import BROWSER_USER_AGENT
+from ..infra.net_guard import build_ssrf_safe_transport
 from .metadata import GeorefMetadata, metadata_to_json
 
 logger = logging.getLogger(__name__)
@@ -412,7 +414,14 @@ async def _resolve_valid_zoom(
     """从计划层级向下探测首个有效瓦片层级，避免高缩放级返回空瓦片或「无影像」占位图。"""
 
     semaphore = asyncio.Semaphore(4)
-    async with httpx.AsyncClient(headers={"User-Agent": BROWSER_USER_AGENT}) as client:
+    transport = build_ssrf_safe_transport(allow_private_hosts=_DOWNLOAD_ALLOW_PRIVATE_HOSTS)
+    async with httpx.AsyncClient(
+        headers={"User-Agent": BROWSER_USER_AGENT},
+        timeout=httpx.Timeout(10.0, connect=5.0),
+        follow_redirects=False,
+        trust_env=_DOWNLOAD_ALLOW_PRIVATE_HOSTS,
+        transport=transport,
+    ) as client:
         for step in range(max_steps + 1):
             candidate_z = planned_zoom - step
             if candidate_z < 1:

@@ -6,6 +6,23 @@
 
 ## 版本记录
 
+### V3.7.52 (2026-12-25) — 安全告警深度审计与真问题修复：SSRF 纵深防御（防 DNS rebinding 与逐跳重定向校验）、日志格式化层防注入、前端原型污染/动态方法/URL hostname 加固（L3）
+
+> 审计与设计日志见 [2026-12-25-security-alerts-audit-and-fix.md](../LLM_record/26-12/2026-12-25/2026-12-25-security-alerts-audit-and-fix.md)。本轮仅修复真安全问题，不动 250 条质量类告警、`frontend/public/cesium/` vendored 目录及无修复版的 Pillow `CVE-2026-137940`（已核实全仓零 `ImageMath` 调用）。
+
+- **后端 SSRF 纵深防御（Critical `py/full-ssrf` `#661`, `#662`）**：
+  - `backend/core/net_guard.py` 新增 `SSRFBlockedError`、无缓存实时公网 DNS 校验 `resolve_public_ips`（拒私网/回环/链路本地/CGNAT/云元数据 `169.254.169.254`/IPv4-mapped 私网/zone-id，解析失败或为空 fail-closed）、`validate_outbound_url`（仅 `http`/`https`、拒控制字符与 netloc 反斜杠）、`SafeAsyncNetworkBackend`（TCP 建连阶段实时解析并直接绑定已校验公网 IP，`httpcore` TLS SNI 仍保留原域名，堵 DNS rebinding；拒绝 Unix socket）与 `build_ssrf_safe_transport`（`trust_env=allow_private_hosts`），经 `domains/tiles/infra/net_guard.py` 转接导出。
+  - `backend/domains/tiles/download/tile_engine.py` 强制 `follow_redirects=False`、逐跳重定向校验（上限 `MAX_REDIRECTS=5`）、`trust_env=_DOWNLOAD_ALLOW_PRIVATE_HOSTS`、`Content-Length` 与流式 8 MiB 体积上限及超时上限钳制（`[1.0, 60.0]`s），遇 `SSRFBlockedError` 或嵌套在 `httpx.RequestError` 中的重绑定拦截立即上抛且不重试；同步加固 `georef_engine.py:_resolve_valid_zoom` 的 `AsyncClient`。
+  - 保持 `deploy/.env` 中 `PROXY_ALLOW_PRIVATE_HOSTS=false`、`DOWNLOAD_ALLOW_PRIVATE_HOSTS=false` 语义不变。
+- **后端日志格式化层统一防注入（Medium `py/log-injection` ×30）**：
+  - 新增 `backend/core/log_sanitizer.py`（`sanitize_log_text` + `SanitizingFormatter`），统一在 `formatMessage` 转义 `\r`/`\n`/`\u2028`/`\u2029` 并还原 `record.message`，在 `formatException` 转义行分隔符并为非缩进续行加 `  | ` 前缀；`app.py` 的 `_SeqFormatter` 继承 `SanitizingFormatter`、`api/monitor.py` 的 `_LogBroadcastHandler` 换用 `SanitizingFormatter`，覆盖主日志、uvicorn 与本地 SSE 日志广播。
+- **前端真问题修复与防御加固**：
+  - `frontend/src/domains/common/app/useLocale.ts`（`#391`）：`deepMerge` 显式拒绝 `__proto__`/`constructor`/`prototype` 键并使用 `Object.prototype.hasOwnProperty.call` 读取自有属性，导出 `mergeLocaleMessages`。
+  - `frontend/src/domains/common/url-state/urlParamSanitizer.ts`（`#483`）：`PARAM_KEEPERS` 改为 `ReadonlyMap` 白名单（`.get(key)`），消除外部查询参数触发 `Object.prototype` 属性动态调用的风险。
+  - `frontend/src/domains/common/basemap/osmTileFallback.ts` / `basemapProviderFactory.ts`（`#417`, `#418`）：改用 WHATWG `new URL(...)` 解析后严格比对 `hostname`（兼容 `{s}/{z}/{x}/{y}` 占位符与 `/proxy/` 代理前缀），导出 `isOpenStreetMapUrl` 并消除子串伪造风险。
+- **回归测试与文档同步**：
+  - 新增 `backend/tests/test_tile_engine_ssrf.py`、`backend/tests/test_log_sanitizer.py` 与 `frontend/tests/security/securityFixes.test.ts`；更新 `test_download_non200_error.py` 与 `panelUrlState.test.ts`；同步 `Docs/Guide/backend-structure.md`；`Scripts/bundle-budget-baseline.json` 同步微调（`cesium_container_gzip_kb` `186.02→186.03 kB`、`entry_closure_gzip_kb` `85.21→85.27 kB`）。
+
 ### V3.7.51 (2026-12-25) — 暂存区整批整合：非原生 GeoTIFF 双模重投影、OL 虚拟金字塔与后端加速、二进制错误体解析、共享资源目录默认折叠及 Code Review 修复（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：HEAD（V3.7.50 `0e185b547`）之后暂存区的 30 个文件（4 项功能/修复批次）与本轮 Code Review 定点修复统一归并为唯一正式版本 **V3.7.51**。过程日志见 [双模重投影](../LLM_record/26-12/2026-12-25/2026-12-25-raster-reproject-mode-choice.md)、[OL 虚拟金字塔与重投影弹性](../LLM_record/26-12/2026-12-25/2026-12-25-ol-raster-pyramid-and-reproject-resilience.md)、[二进制错误体解析修复](../LLM_record/26-12/2026-12-25/2026-12-25-fix-arraybuffer-blob-error-parsing.md)、[共享资源文件夹默认折叠](../LLM_record/26-12/2026-12-25/2026-12-25-shared-resource-folders-default-collapsed.md) 与 [V3.7.51 暂存区审查与版本归并日志](../LLM_record/26-12/2026-12-25/2026-12-25-v3751-staged-review-and-consolidation.md)。

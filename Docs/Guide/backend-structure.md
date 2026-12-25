@@ -213,13 +213,16 @@ backend/
 │   ├── test_tile_postprocess.py                   # R2-W3 GeoTIFF 裁剪与重采样行为测试
 │   ├── test_download_helpers.py                   # R2-W3 下载辅助函数行为测试
 │   ├── test_oauth_providers.py                    # R2-W3 OAuth 提供商归一化与 ID Token 校验测试
+│   ├── test_tile_engine_ssrf.py                   # 瓦片下载 SSRF 纵深防御回归（协议/私网/元数据/DNS rebinding/重定向/体积上限，V3.7.52）
+│   ├── test_log_sanitizer.py                      # 日志格式化层 CR/LF 与行分隔符防注入回归（V3.7.52）
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化
+    ├── log_sanitizer.py                           # 日志格式化层 CR/LF 与行分隔符防注入清洗器（V3.7.52）
     ├── secret_masking.py                          # 敏感值掩码（列名判定/掩码器/掩码回写拦截，V3.7.6）
     ├── coord_transform.py                         # GCJ-02/WGS84 坐标纯数学（无 IO；供 location 展示）
     ├── crs_service.py                             # 本地离线 pyproj CRS 解析与 rasterio GeoTIFF 重投影引擎
-    ├── net_guard.py                               # SSRF 主机判定（agent override_base_url / 底图下载模板；DNS 解析复判）
+    ├── net_guard.py                               # SSRF 主机判定与实时防重绑定传输层（agent override_base_url / 底图下载模板 / tile_engine / georef_engine；V3.7.52）
     ├── sqlite_maintenance.py                      # database_maintenance_events 表与恢复 JSON manifest 同步
     ├── sqlite_recovery/                           # SQLite 损坏备份与自动恢复包（原 sqlite_recovery.py 拆分为 7 个子模块）
     │   ├── __init__.py                            # 门面 re-export

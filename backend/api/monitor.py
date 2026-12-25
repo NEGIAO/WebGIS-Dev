@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from config import get_bool, get_settings, get_str
+from core.log_sanitizer import SanitizingFormatter
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +164,7 @@ def _ensure_broadcast_handler() -> None:
     # 安全：日志级别由配置控制，避免生产环境泄露敏感数据
     handler.setLevel(getattr(logging, get_settings().log_level.upper(), logging.INFO))
     handler.setFormatter(
-        logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        SanitizingFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     )
     root = logging.getLogger()
     root.addHandler(handler)

@@ -161,6 +161,15 @@ describe('urlParamSanitizer & panelPort', () => {
         expect(keep.get('ui')).toBe(encoded);
     });
 
+    it('ignores Object.prototype keys in sanitizeUrlParams without invoking inherited methods', () => {
+        const params = new URLSearchParams('view=ol&__proto__=1&constructor=1&toString=1&valueOf=1&hasOwnProperty=&empty=');
+        expect(() => sanitizeUrlParams(params)).not.toThrow();
+        expect(params.get('view')).toBe('ol');
+        expect(params.get('valueOf')).toBe('1');
+        expect(params.has('hasOwnProperty')).toBe(false);
+        expect(params.has('empty')).toBe(false);
+    });
+
     it('buffers port claims dispatched before lazy mount and clears on unregister', () => {
         const received: string[][] = [];
         expect(dispatchPanelPortClaim('cesium.console.', ['cesium.console.layers'])).toBe(false);

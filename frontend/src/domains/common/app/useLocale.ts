@@ -133,20 +133,23 @@ export function setLocaleLanguage(value: any) {
     return next;
 }
 
+const DANGEROUS_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
  * 深度合并 source → target（就地修改 target）。
- * 仅递归纯对象；数组与其它值直接覆盖。
+ * 仅递归纯对象；数组与其它值直接覆盖；显式拒绝原型链污染键。
  * @param {object} target
  * @param {object} source
  * @returns {object}
  */
-function deepMerge(target: Record<string, any>, source: Record<string, any>) {
+export function mergeLocaleMessages(target: Record<string, any>, source: Record<string, any>) {
     if (!target || typeof target !== 'object' || !source || typeof source !== 'object') {
         return target;
     }
     for (const key of Object.keys(source)) {
+        if (DANGEROUS_MERGE_KEYS.has(key)) continue;
         const srcVal = source[key];
-        const tgtVal = target[key];
+        const tgtVal = Object.prototype.hasOwnProperty.call(target, key) ? target[key] : undefined;
         if (
             srcVal &&
             typeof srcVal === 'object' &&
@@ -155,13 +158,15 @@ function deepMerge(target: Record<string, any>, source: Record<string, any>) {
             typeof tgtVal === 'object' &&
             !Array.isArray(tgtVal)
         ) {
-            deepMerge(tgtVal, srcVal);
+            mergeLocaleMessages(tgtVal, srcVal);
         } else {
             target[key] = srcVal;
         }
     }
     return target;
 }
+
+const deepMerge = mergeLocaleMessages;
 
 /**
  * 确保 messages 上存在指定语言槽位（基于 core 深拷贝）。

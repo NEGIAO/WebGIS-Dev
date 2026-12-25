@@ -26,12 +26,50 @@ export const OSM_DE_MIRROR_ORIGIN = 'https://tile.openstreetmap.de';
  */
 export const OSM_BLOCKED_TILE_BYTES = 6987;
 
+const OSM_ROOT_HOST = 'openstreetmap.org';
+
 /**
- * 判断 URL 是否指向 OSM 官方瓦片。
- * 兼容直连 URL 与 `{proxyBase}/proxy/tile.openstreetmap.org/...` 形式的代理 URL。
+ * 解析瓦片 URL（含 {s}/{z}/{x}/{y} 占位符及 `/proxy/{target}` 代理前缀）的目标 hostname。
+ */
+function extractTargetHostname(url: string): string | null {
+    if (typeof url !== 'string') return null;
+    const trimmed = url.trim();
+    if (!trimmed) return null;
+    const normalized = trimmed.replace(/\{[^}]+\}/g, 'x');
+    try {
+        const parsed = normalized.startsWith('/')
+            ? new URL(normalized, 'https://local.invalid')
+            : new URL(normalized);
+        const proxyMatch = parsed.pathname.match(
+            /^\/proxy\/(?:(?:gcj2wgs|wgs2gcj|bd2wgs|wgs2bd)\/)?(.+)$/i,
+        );
+        if (proxyMatch?.[1]) {
+            const innerRaw = proxyMatch[1].trim();
+            const innerUrl = /^https?:\/\//i.test(innerRaw) ? innerRaw : `https://${innerRaw}`;
+            const innerParsed = new URL(innerUrl);
+            return innerParsed.hostname.toLowerCase();
+        }
+        return parsed.hostname.toLowerCase();
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * 判断 URL 的目标主机是否为 OSM 官方瓦片域名（严格 hostname 比对，防子串伪造）。
+ * 兼容直连 URL、占位符模板与 `{proxyBase}/proxy/tile.openstreetmap.org/...` 代理 URL。
  */
 export function isOsmTileUrl(url: string): boolean {
-    return typeof url === 'string' && url.toLowerCase().includes(OSM_TILE_HOST);
+    const hostname = extractTargetHostname(url);
+    return !!hostname && (hostname === OSM_TILE_HOST || hostname.endsWith(`.${OSM_TILE_HOST}`));
+}
+
+/**
+ * 判断 URL 的目标主机是否属于 openstreetmap.org 域（严格 hostname 比对，防子串伪造）。
+ */
+export function isOpenStreetMapUrl(url: string): boolean {
+    const hostname = extractTargetHostname(url);
+    return !!hostname && (hostname === OSM_ROOT_HOST || hostname.endsWith(`.${OSM_ROOT_HOST}`));
 }
 
 /**

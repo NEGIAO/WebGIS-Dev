@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 import inspect
 import logging
 import math
-from typing import Awaitable, Callable, Iterable, List, Optional, Tuple
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from typing import Any, Awaitable, Callable, Iterable, List, Optional, Tuple
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 import numpy as np
@@ -16,10 +16,18 @@ from rasterio.io import MemoryFile
 from rasterio.transform import Affine
 from rasterio.windows import Window
 
+from config import get_bool
 from ..infra.http_headers import (
     BROWSER_USER_AGENT,
     build_browser_headers_no_br,
     referer_headers_for,
+)
+from ..infra.net_guard import (
+    SSRFBlockedError,
+    build_ssrf_safe_transport,
+    is_disallowed_host,
+    resolve_public_ips,
+    validate_outbound_url,
 )
 
 WEB_MERCATOR_EXTENT = 20037508.342789244
@@ -30,6 +38,11 @@ MAX_ZOOM = 22
 MAX_CONCURRENCY = 10
 DEFAULT_RETRIES = 3
 DEFAULT_TIMEOUT = 20.0
+MAX_TILE_TIMEOUT = 60.0
+MAX_TILE_BYTES = 8 * 1024 * 1024
+MAX_REDIRECTS = 5
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+_DOWNLOAD_ALLOW_PRIVATE_HOSTS = get_bool("DOWNLOAD_ALLOW_PRIVATE_HOSTS", False)
 NON_RETRYABLE_STATUS_CODES = frozenset({401, 403, 418})
 _SENSITIVE_QUERY_KEYS = frozenset(
     {"tk", "key", "token", "access_token", "apikey", "api_key", "sig", "signature"}
@@ -275,23 +288,33 @@ async def build_geotiff_from_tiles(
         if inspect.isawaitable(result):
             await result
 
+    effective_timeout = _clamp_timeout(timeout)
+    seed_url = render_tile_url(tile_url_template, zoom, min_x, min_y)
+    _precheck_template_literal(seed_url)
+
     client_limits = httpx.Limits(
         max_connections=MAX_CONCURRENCY * 2,
         max_keepalive_connections=MAX_CONCURRENCY,
     )
-    client_timeout = httpx.Timeout(timeout, connect=min(float(timeout), 10.0))
+    client_timeout = httpx.Timeout(effective_timeout, connect=min(effective_timeout, 10.0))
+    client_transport = build_ssrf_safe_transport(
+        allow_private_hosts=_DOWNLOAD_ALLOW_PRIVATE_HOSTS,
+        limits=client_limits,
+    )
     async with httpx.AsyncClient(
         headers={"User-Agent": BROWSER_USER_AGENT},
         limits=client_limits,
         timeout=client_timeout,
+        follow_redirects=False,
+        trust_env=_DOWNLOAD_ALLOW_PRIVATE_HOSTS,
+        transport=client_transport,
     ) as client:
-        seed_url = render_tile_url(tile_url_template, zoom, min_x, min_y)
         seed_bytes = await _fetch_tile_bytes(
             client,
             seed_url,
             semaphore,
             retries,
-            timeout,
+            effective_timeout,
             stats=stats,
         )
 
@@ -631,137 +654,173 @@ async def _fetch_tile_for_coords(
     return x, y, content
 
 
+def _clamp_timeout(timeout: float) -> float:
+    return _clamp(float(timeout), 1.0, MAX_TILE_TIMEOUT)
+
+
+def _extract_ssrf_error(exc: BaseException) -> Optional[SSRFBlockedError]:
+    seen: set[int] = set()
+    cur: Optional[BaseException] = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, SSRFBlockedError):
+            return cur
+        cur = cur.__cause__ if cur.__cause__ is not None else cur.__context__
+    return None
+
+
+def _get_header_ci(headers: Any, name: str) -> str:
+    if not headers:
+        return ""
+    if hasattr(headers, "get") and (val := headers.get(name)) is not None:
+        return str(val)
+    target = name.lower()
+    for k, v in (headers.items() if hasattr(headers, "items") else ()):
+        if str(k).lower() == target:
+            return str(v)
+    return ""
+
+
+def _exceeds_content_length(headers: Any, limit: int) -> bool:
+    raw = _get_header_ci(headers, "content-length").strip()
+    try:
+        return bool(raw) and int(raw) > limit
+    except ValueError:
+        return False
+
+
+def _precheck_template_literal(url: str) -> None:
+    """入口快速校验协议与字面量私网主机（不触发 DNS，保留 mock _fetch_tile_bytes 单测语义）。"""
+    parts = urlsplit(str(url or "").strip())
+    if (parts.scheme or "").lower() not in {"http", "https"}:
+        raise SSRFBlockedError(f"仅允许 http/https 协议，已拒绝：{parts.scheme or '<empty>'}")
+    if not _DOWNLOAD_ALLOW_PRIVATE_HOSTS and is_disallowed_host(parts.hostname or ""):
+        raise SSRFBlockedError(f"目标主机属于本机/内网/保留地址：{parts.hostname or '<empty>'}")
+
+
+async def _validate_tile_url_async(url: str) -> str:
+    normalized, _ = await asyncio.to_thread(
+        validate_outbound_url,
+        url,
+        allow_private_hosts=_DOWNLOAD_ALLOW_PRIVATE_HOSTS,
+        resolver=resolve_public_ips,
+    )
+    return normalized
+
+
+async def _read_stream_bytes(response: Any, limit: int) -> Tuple[bytes, bool]:
+    buf = bytearray()
+    async for chunk in response.aiter_bytes():
+        if len(buf) + len(chunk) > limit:
+            return b"", True
+        buf.extend(chunk)
+    return bytes(buf), False
+
+
+async def _perform_single_tile_request(
+    client: httpx.AsyncClient, url: str, timeout: float, headers: dict[str, str],
+) -> Tuple[int, bytes, Any, bool, str]:
+    """执行单次非重定向 GET（兼容 stream 与单测 mock get），强制执行体积上限。"""
+    if hasattr(client, "stream"):
+        async with client.stream("GET", url, timeout=timeout, headers=headers, follow_redirects=False) as response:
+            status, resp_headers = int(response.status_code), response.headers
+            if status in _REDIRECT_STATUS_CODES or status in (204, 404):
+                return status, b"", resp_headers, False, ""
+            if status == 200:
+                if _exceeds_content_length(resp_headers, MAX_TILE_BYTES):
+                    return status, b"", resp_headers, True, ""
+                body, too_large = await _read_stream_bytes(response, MAX_TILE_BYTES)
+                return status, body, resp_headers, too_large, ""
+            err_body = bytearray()
+            async for chunk in response.aiter_bytes():
+                rem = 4096 - len(err_body)
+                if rem <= 0:
+                    break
+                err_body.extend(chunk[:rem])
+            err_msg = _extract_safe_upstream_message(httpx.Response(status, content=bytes(err_body), headers=resp_headers))
+            return status, bytes(err_body), resp_headers, False, err_msg
+
+    try:
+        response = await client.get(url, timeout=timeout, headers=headers, follow_redirects=False)
+    except TypeError:
+        response = await client.get(url, timeout=timeout, headers=headers)
+    status, resp_headers = int(response.status_code), response.headers
+    if status == 200:
+        content = response.content or b""
+        too_large = _exceeds_content_length(resp_headers, MAX_TILE_BYTES) or len(content) > MAX_TILE_BYTES
+        return status, (b"" if too_large else content), resp_headers, too_large, ""
+    if status in _REDIRECT_STATUS_CODES or status in (204, 404):
+        return status, b"", resp_headers, False, ""
+    return status, (response.content or b"")[:4096], resp_headers, False, _extract_safe_upstream_message(response)
+
+
 async def _fetch_tile_bytes(
-    client: httpx.AsyncClient,
-    url: str,
-    semaphore: asyncio.Semaphore,
-    retries: int,
-    timeout: float,
-    stats: TileFetchStats | None = None,
+    client: httpx.AsyncClient, url: str, semaphore: asyncio.Semaphore,
+    retries: int, timeout: float, stats: TileFetchStats | None = None,
 ) -> bytes | None:
-    safe_url = _redact_url_for_log(url)
-    last_status: Optional[int] = None
-    last_msg = ""
-    saw_network_error = False
+    safe_log_url, effective_timeout = _redact_url_for_log(url), _clamp_timeout(timeout)
+    last_status, last_msg, saw_network_error = None, "", False
 
     for attempt in range(retries):
+        current_url, hops, retry_attempt = url, 0, False
         try:
             async with semaphore:
-                # 完整浏览器特征头（本面需 httpx 解压响应体 → 不广告 br/zstd，
-                # 见 core/http_headers.build_browser_headers_no_br 注释）
-                # + 白名单防盗链 Referer（非白名单源不附加）
-                headers = build_browser_headers_no_br()
-                referer_headers = referer_headers_for(url)
-                if referer_headers:
-                    headers.update(referer_headers)
-                MAX_TILE_BYTES = 8 * 1024 * 1024
-                if hasattr(client, "stream"):
-                    async with client.stream(
-                        "GET",
-                        url,
-                        timeout=timeout,
-                        headers=headers,
-                    ) as response:
-                        if response.status_code == 200:
-                            buf = bytearray()
-                            too_large = False
-                            async for chunk in response.aiter_bytes():
-                                buf.extend(chunk)
-                                if len(buf) > MAX_TILE_BYTES:
-                                    too_large = True
-                                    break
-                            if too_large:
-                                if stats is not None:
-                                    stats.network_errors += 1
-                                return None
-                            if buf:
-                                return bytes(buf)
+                while True:
+                    validated_url = await _validate_tile_url_async(current_url)
+                    hop_log_url = _redact_url_for_log(validated_url)
+                    headers = build_browser_headers_no_br()
+                    headers.update(referer_headers_for(validated_url) or {})
+                    status, body, resp_headers, too_large, err_msg = await _perform_single_tile_request(
+                        client, validated_url, effective_timeout, headers,
+                    )
+                    if status in _REDIRECT_STATUS_CODES:
+                        location = _get_header_ci(resp_headers, "location").strip()
+                        if not location or hops >= MAX_REDIRECTS:
+                            logger.warning("Tile download redirect rejected (hops=%d): %s", hops, hop_log_url)
                             if stats is not None:
-                                stats.empty_tiles += 1
+                                stats.record_network_error()
                             return None
-                        if response.status_code == 204:
+                        current_url, hops = urljoin(validated_url, location), hops + 1
+                        continue
+                    if status == 200:
+                        if too_large:
+                            logger.warning("Tile download exceeded %d bytes: %s", MAX_TILE_BYTES, hop_log_url)
                             if stats is not None:
-                                stats.empty_tiles += 1
+                                stats.record_network_error()
                             return None
-                        if response.status_code == 404:
-                            if stats is not None:
-                                stats.record_status(404)
-                            return None
-                        err_body = bytearray()
-                        async for chunk in response.aiter_bytes():
-                            rem = 4096 - len(err_body)
-                            if rem <= 0:
-                                break
-                            err_body.extend(chunk[:rem])
-                        last_status = response.status_code
-                        last_msg = _extract_safe_upstream_message(
-                            httpx.Response(response.status_code, content=bytes(err_body), headers=response.headers)
-                        )
-                        if response.status_code in NON_RETRYABLE_STATUS_CODES:
-                            # 401/403/418 为鉴权/权限/WAF 策略拦截，重试无意义，直接放弃
-                            logger.warning(
-                                "Tile download rejected (%s) attempt %s/%s: %s",
-                                response.status_code,
-                                attempt + 1,
-                                retries,
-                                safe_url,
-                            )
-                            if stats is not None:
-                                stats.record_status(response.status_code, last_msg)
-                            return None
-                        logger.warning(
-                            "Tile download failed (%s) attempt %s/%s: %s",
-                            response.status_code,
-                            attempt + 1,
-                            retries,
-                            safe_url,
-                        )
-                else:
-                    response = await client.get(url, timeout=timeout, headers=headers)
-                    if response.status_code == 200:
-                        content = response.content
-                        if len(content) > MAX_TILE_BYTES:
-                            if stats is not None:
-                                stats.network_errors += 1
-                            return None
-                        if content:
-                            return content
+                        if body:
+                            return body
                         if stats is not None:
                             stats.empty_tiles += 1
                         return None
-                    if response.status_code == 204:
+                    if status == 204:
                         if stats is not None:
                             stats.empty_tiles += 1
                         return None
-                    if response.status_code == 404:
+                    if status == 404:
                         if stats is not None:
                             stats.record_status(404)
                         return None
-                    last_status = response.status_code
-                    last_msg = _extract_safe_upstream_message(response)
-                    if response.status_code in NON_RETRYABLE_STATUS_CODES:
-                        logger.warning(
-                            "Tile download rejected (%s) attempt %s/%s: %s",
-                            response.status_code,
-                            attempt + 1,
-                            retries,
-                            safe_url,
-                        )
+                    last_status, last_msg = status, err_msg
+                    if status in NON_RETRYABLE_STATUS_CODES:
+                        logger.warning("Tile download rejected (%s) attempt %s/%s: %s", status, attempt + 1, retries, hop_log_url)
                         if stats is not None:
-                            stats.record_status(response.status_code, last_msg)
+                            stats.record_status(status, last_msg)
                         return None
-                    logger.warning(
-                        "Tile download failed (%s) attempt %s/%s: %s",
-                        response.status_code,
-                        attempt + 1,
-                        retries,
-                        safe_url,
-                    )
-        except httpx.RequestError:
-            saw_network_error = True
-            logger.warning("Tile download error attempt %s/%s: %s", attempt + 1, retries, safe_url)
+                    logger.warning("Tile download failed (%s) attempt %s/%s: %s", status, attempt + 1, retries, hop_log_url)
+                    retry_attempt = True
+                    break
+        except SSRFBlockedError as exc:
+            logger.warning("Tile download blocked by SSRF guard: %s (%s)", safe_log_url, exc)
+            raise
+        except httpx.RequestError as exc:
+            if (ssrf_exc := _extract_ssrf_error(exc)) is not None:
+                logger.warning("Tile download blocked by SSRF guard: %s (%s)", safe_log_url, ssrf_exc)
+                raise ssrf_exc from exc
+            saw_network_error, retry_attempt = True, True
+            logger.warning("Tile download error attempt %s/%s: %s", attempt + 1, retries, safe_log_url)
 
-        if attempt < retries - 1:
+        if retry_attempt and attempt < retries - 1:
             await asyncio.sleep(0.25 * (2**attempt))
 
     if stats is not None:
@@ -769,17 +828,12 @@ async def _fetch_tile_bytes(
             stats.record_status(last_status, last_msg)
         elif saw_network_error:
             stats.record_network_error()
-
     return None
 
 
 def render_tile_url(template: str, zoom: int, x: int, y: int) -> str:
     """使用纯字面量替换瓦片坐标占位符，避免 str.format() 的 KeyError 或格式说明符注入。"""
-    return (
-        template.replace("{z}", str(zoom))
-        .replace("{x}", str(x))
-        .replace("{y}", str(y))
-    )
+    return template.replace("{z}", str(zoom)).replace("{x}", str(x)).replace("{y}", str(y))
 
 
 def _clamp(value: float, min_value: float, max_value: float) -> float:

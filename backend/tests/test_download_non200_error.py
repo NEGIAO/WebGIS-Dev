@@ -75,6 +75,7 @@ def test_seed_tile_non_retryable_status_fails_fast_without_creating_tiff(
             )
         return _FakeResponse(status_code, content=b"blocked")
 
+    monkeypatch.setattr(tile_engine, "resolve_public_ips", lambda _host: ["93.184.216.34"])
     monkeypatch.setattr(
         tile_engine.httpx,
         "AsyncClient",
@@ -108,6 +109,7 @@ def test_seed_tile_404_is_not_refetched_in_batch_loop(monkeypatch, tmp_path):
         requested_urls.append(url)
         return _FakeResponse(404)
 
+    monkeypatch.setattr(tile_engine, "resolve_public_ips", lambda _host: ["93.184.216.34"])
     monkeypatch.setattr(
         tile_engine.httpx,
         "AsyncClient",
@@ -354,6 +356,7 @@ def test_fetch_tile_bytes_records_network_error_without_leaking_key(monkeypatch,
         async def get(self, url, timeout=None, headers=None):
             raise httpx.ConnectTimeout("timeout")
 
+    monkeypatch.setattr(tile_engine, "resolve_public_ips", lambda _host: ["93.184.216.34"])
     stats = tile_engine.TileFetchStats()
     with caplog.at_level("WARNING"):
         content = asyncio.run(

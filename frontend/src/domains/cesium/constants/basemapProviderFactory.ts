@@ -16,7 +16,7 @@ import {
     OSM_DE_MIRROR_ORIGIN,
     OSM_TILE_HOST,
     OSM_TILE_TEMPLATE,
-    isOsmBlockedTileBlob,
+    isOsmBlockedTileBlob, isOpenStreetMapUrl,
 } from '@common/basemap/osmTileFallback';
 import {
     TILE_AUTO_PROXY_ENABLED,
@@ -593,7 +593,7 @@ export function createCesiumImageryProvider(
                     enablePickFeatures: false,
                 });
 
-                if (templateUrl.includes('openstreetmap.org')) {
+                if (isOpenStreetMapUrl(templateUrl)) {
                     wrapProviderWithFetchFallback(Cesium, provider, abortSignal, {
                         isOsm: true,
                         descriptorId: descriptor.id,

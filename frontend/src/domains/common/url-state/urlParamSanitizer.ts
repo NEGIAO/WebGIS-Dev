@@ -30,14 +30,14 @@ export function isSearchOnlyQueryKey(key: string): boolean {
     return (SEARCH_ONLY_QUERY_KEYS as readonly string[]).includes(key);
 }
 
-/** 需要按专门语义清洗的参数判定表：返回 true 表示保留 */
-const PARAM_KEEPERS: Record<string, (value: string) => boolean> = {
-    s: (v) => v === '1',
-    loc: (v) => v === 'gps' || v === 'ip',
-    p: (v) => v.length > 0 && v !== '0',
-    cs: (v) => v.length > 0 && v !== '0',
-    ui: (v) => v.length > 0 && v !== '0',
-};
+/** 需要按专门语义清洗的参数判定表（使用 Map 避免原型链查找）：返回 true 表示保留 */
+const PARAM_KEEPERS: ReadonlyMap<string, (value: string) => boolean> = new Map<string, (value: string) => boolean>([
+    ['s', (v) => v === '1'],
+    ['loc', (v) => v === 'gps' || v === 'ip'],
+    ['p', (v) => v.length > 0 && v !== '0'],
+    ['cs', (v) => v.length > 0 && v !== '0'],
+    ['ui', (v) => v.length > 0 && v !== '0'],
+]);
 
 /**
  * 原地清洗 URLSearchParams 中的占位参数。
@@ -54,7 +54,7 @@ export function sanitizeUrlParams<T extends URLSearchParams>(params: T): T {
             continue;
         }
         const value = String(params.get(key) ?? '');
-        const keeper = PARAM_KEEPERS[key];
+        const keeper = PARAM_KEEPERS.get(key);
         if (keeper) {
             if (!keeper(value)) params.delete(key);
         } else if (value === '') {

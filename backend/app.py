@@ -26,6 +26,7 @@ from typing import Any, Dict
 
 from config import build_public_config, get_settings, get_str, masked_summary
 
+from core.log_sanitizer import SanitizingFormatter
 from core.time_utils import hourly_chime_task
 
 from fastapi import FastAPI, HTTPException, Request
@@ -67,7 +68,7 @@ _handler = logging.StreamHandler()
 _log_level = getattr(logging, get_settings().log_level.upper(), logging.INFO)
 
 
-class _SeqFormatter(logging.Formatter):
+class _SeqFormatter(SanitizingFormatter):
     """为每条日志记录前置全局递增序号（线程安全），方便 Docker 日志排序追踪。"""
     _counter = 0
     _lock = _threading.Lock()

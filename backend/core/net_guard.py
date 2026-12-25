@@ -11,11 +11,21 @@
 - resolve_host_has_private_ip(h)  DNS 解析后复判（堵域名指向内网；解析失败视为不安全）
 - host_matches_allowlist(h, list) 白名单匹配（精确 + `*.suffix` 通配 + 裸后缀）
 - parse_host_allowlist(raw)       逗号分隔白名单串解析
+- SSRFBlockedError                SSRF 护栏拒绝异常
+- resolve_public_ips(h)           无缓存实时 DNS 解析并校验全部 IP 为公网
+- validate_outbound_url(url, ...) 严格校验出站 URL（仅 http/https + 私网/DNS 拦截）
+- SafeAsyncNetworkBackend         httpcore 网络后端（TCP 建连阶段绑定已校验公网 IP，堵 DNS rebinding）
+- build_ssrf_safe_transport(...)  构造绑定 SafeAsyncNetworkBackend 的 httpx.AsyncHTTPTransport
 """
 
+import asyncio
 import ipaddress
 import socket
-from typing import Any, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple
+from urllib.parse import urlsplit, urlunsplit
+
+import httpcore
+import httpx
 
 # 本机/内网保留名（字面量层面直接拒绝，无需解析）
 LOCAL_HOSTNAMES = {
@@ -228,3 +238,204 @@ def host_matches_allowlist(hostname: str, allowlist: Sequence[str]) -> bool:
     if not host:
         return False
     return any(host == item or host.endswith(f".{item}") for item in allowlist)
+
+
+class SSRFBlockedError(ValueError):
+    """出站请求被 SSRF 护栏拒绝时抛出（协议非法、私网/元数据目标、DNS 异常或重绑定）。"""
+
+
+def resolve_public_ips(hostname: str) -> List[str]:
+    """无缓存实时 DNS 解析 host，并校验全部 A/AAAA 记录均为公网地址。
+
+    与带 60s TTL 缓存的 `resolve_host_has_private_ip` 不同，本函数专用于实际出站
+    建连与逐跳重定向校验，杜绝缓存滞后与 DNS rebinding 窗口；解析失败/结果为空
+    /含 IPv6 zone-id/任一记录落在非公网段均 fail-closed 抛 `SSRFBlockedError`。
+    """
+    host = normalize_host(hostname)
+    if not host:
+        raise SSRFBlockedError("目标主机名为空")
+    if "%" in host:
+        raise SSRFBlockedError(f"目标主机名包含非法 zone-id：{host}")
+    if is_disallowed_host(host):
+        raise SSRFBlockedError(f"目标主机属于本机/内网/保留地址：{host}")
+
+    literal = coerce_ip_literal(host)
+    if literal is not None:
+        if is_private_ip(literal):
+            raise SSRFBlockedError(f"目标 IP 属于非公网地址：{literal}")
+        return [str(literal)]
+
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except Exception as exc:
+        raise SSRFBlockedError(f"目标域名 DNS 解析失败：{host} ({exc!r})") from exc
+
+    if not infos:
+        raise SSRFBlockedError(f"目标域名 DNS 解析结果为空：{host}")
+
+    public_ips: List[str] = []
+    seen: set[str] = set()
+    for info in infos:
+        raw_address = str(info[4][0]) if isinstance(info[4], tuple) and info[4] else ""
+        if not raw_address or "%" in raw_address:
+            raise SSRFBlockedError(f"目标域名解析出非法地址：{host}")
+        try:
+            ip = ipaddress.ip_address(raw_address)
+        except ValueError as exc:
+            raise SSRFBlockedError(f"目标域名解析出无效 IP：{host}") from exc
+        if is_private_ip(ip):
+            raise SSRFBlockedError(f"目标域名解析到非公网地址：{host} -> {ip}")
+        ip_str = str(ip)
+        if ip_str not in seen:
+            seen.add(ip_str)
+            public_ips.append(ip_str)
+
+    if not public_ips:
+        raise SSRFBlockedError(f"目标域名未解析出有效公网 IP：{host}")
+    return public_ips
+
+
+def validate_outbound_url(
+    url: str,
+    *,
+    allow_private_hosts: bool = False,
+    resolver: Optional[Callable[[str], List[str]]] = None,
+) -> Tuple[str, Optional[List[str]]]:
+    """校验单次出站 URL 并返回 `(规范化URL, 已校验公网IP列表或None)`。
+
+    - 恒拒绝非字符串、控制字符、非 http/https 协议、空主机、非法端口与 netloc 反斜杠；
+    - 剥离 fragment；
+    - `allow_private_hosts=False` 时强制字面量 + 实时 DNS 全部公网校验。
+    """
+    if not isinstance(url, str):
+        raise SSRFBlockedError("出站 URL 必须是字符串")
+    text = url.strip()
+    if not text:
+        raise SSRFBlockedError("出站 URL 不能为空")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise SSRFBlockedError("出站 URL 含非法控制字符")
+
+    try:
+        parts = urlsplit(text)
+    except ValueError as exc:
+        raise SSRFBlockedError(f"出站 URL 格式无效：{exc}") from exc
+
+    scheme = (parts.scheme or "").lower()
+    if scheme not in {"http", "https"}:
+        raise SSRFBlockedError(f"仅允许 http/https 协议，已拒绝：{scheme or '<empty>'}")
+    if "\\" in (parts.netloc or ""):
+        raise SSRFBlockedError("出站 URL 主机部分含非法反斜杠")
+    hostname = parts.hostname
+    if not hostname:
+        raise SSRFBlockedError("出站 URL 缺少主机名")
+    try:
+        _ = parts.port
+    except ValueError as exc:
+        raise SSRFBlockedError(f"出站 URL 端口无效：{exc}") from exc
+
+    normalized = urlunsplit((scheme, parts.netloc, parts.path, parts.query, ""))
+    if allow_private_hosts:
+        return normalized, None
+
+    if is_disallowed_host(hostname):
+        raise SSRFBlockedError(f"目标主机属于本机/内网/保留地址：{hostname}")
+    resolve_fn = resolver or resolve_public_ips
+    ips = resolve_fn(hostname)
+    if not ips:
+        raise SSRFBlockedError(f"目标域名未解析出有效公网 IP：{hostname}")
+    return normalized, ips
+
+
+class SafeAsyncNetworkBackend(httpcore.AsyncNetworkBackend):
+    """在 TCP 建连瞬间实时校验并直接绑定公网 IP 的 httpcore 网络后端。
+
+    连接目标改为已校验的公网 IP 字面量，httpcore 随后在 start_tls 阶段仍以原始域名
+    做 TLS SNI 与证书主机名校验，从而彻底消除校验与建连之间的 DNS rebinding TOCTOU。
+    """
+
+    def __init__(
+        self,
+        *,
+        allow_private_hosts: bool = False,
+        resolver: Optional[Callable[[str], List[str]]] = None,
+        inner: Optional[httpcore.AsyncNetworkBackend] = None,
+    ) -> None:
+        self._allow_private_hosts = allow_private_hosts
+        self._resolver = resolver or resolve_public_ips
+        self._inner = inner or httpcore.AnyIOBackend()
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: Optional[float] = None,
+        local_address: Optional[str] = None,
+        socket_options: Optional[Iterable[Any]] = None,
+    ) -> httpcore.AsyncNetworkStream:
+        if self._allow_private_hosts:
+            return await self._inner.connect_tcp(
+                host=host,
+                port=port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+        try:
+            ips = await asyncio.to_thread(self._resolver, host)
+            if not ips:
+                raise SSRFBlockedError(f"目标域名未解析出有效公网 IP：{host}")
+            validated_ips: List[str] = []
+            for ip_text in ips:
+                literal = coerce_ip_literal(ip_text)
+                if literal is None or is_private_ip(literal):
+                    raise SSRFBlockedError(f"解析返回非公网或无效 IP：{host} -> {ip_text}")
+                validated_ips.append(str(literal))
+        except SSRFBlockedError as exc:
+            raise httpcore.ConnectError(f"SSRF blocked: {exc}") from exc
+
+        last_exc: Optional[BaseException] = None
+        for ip in validated_ips:
+            try:
+                return await self._inner.connect_tcp(
+                    host=ip,
+                    port=port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout, OSError) as exc:
+                last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+        raise httpcore.ConnectError(f"无法连接到已校验公网地址：{host}")
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: Optional[float] = None,
+        socket_options: Optional[Iterable[Any]] = None,
+    ) -> httpcore.AsyncNetworkStream:
+        raise httpcore.ConnectError("Unix socket connections are disallowed by SSRF guard")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def build_ssrf_safe_transport(
+    *,
+    allow_private_hosts: bool = False,
+    limits: Optional[httpx.Limits] = None,
+    network_backend: Optional[httpcore.AsyncNetworkBackend] = None,
+) -> httpx.AsyncHTTPTransport:
+    """构造挂载 `SafeAsyncNetworkBackend` 且按开关控制 `trust_env` 的 httpx 传输层。"""
+    transport = httpx.AsyncHTTPTransport(
+        limits=limits if limits is not None else httpx.Limits(),
+        trust_env=allow_private_hosts,
+    )
+    pool = getattr(transport, "_pool", None)
+    if pool is not None and hasattr(pool, "_network_backend"):
+        pool._network_backend = network_backend or SafeAsyncNetworkBackend(
+            allow_private_hosts=allow_private_hosts,
+        )
+    return transport
