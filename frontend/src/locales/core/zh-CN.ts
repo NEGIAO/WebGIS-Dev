@@ -315,7 +315,7 @@ export default {
         feature11Title: '非标准瓦片在线纠偏',
         feature11Desc: '服务端逐瓦片重采样，GCJ-02 / BD-09 对齐 WGS-84 网格，双引擎零改造。',
         feature12Title: 'AI 影像地理重建',
-        feature12Desc: '打通普通 PNG/JPG 与 GIS 数据的最后一步：导出标准画幅瓦片交由任意 AI 模型发挥（超分重建、要素提取、变化检测、目标识别等），一键还原 GeoTIFF 坐标与透明通道直入 2D/3D 地图。',
+        feature12Desc: '打通普通影像与 GIS 数据全闭环：导出标准瓦片交由任意 AI 超分、提取或生成，一键回注 GeoTIFF / 2D / 3D 坐标，更可直接矢量化为分色 GeoJSON 回流 2D/3D 地图与图层树。',
         /* 通栏宽卡：多坐标系（V3.7.43 暂存批次）。Tags 用 · 分隔，模板拆成能力标签行 */
         feature13Title: '多坐标系支持',
         feature13Desc: '导入即识别 .prj / WKT / EPSG 等坐标系声明，无声明时按坐标量级推断候选投影，覆盖 CGCS2000、西安 80、北京 54、UTM 与各类地方坐标系；导入前确认投影与基准风险，矢量自动重投影、GeoTIFF 服务端重采样，精准落位 2D/3D 双引擎。',

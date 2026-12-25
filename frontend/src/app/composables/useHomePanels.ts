@@ -13,6 +13,7 @@ import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import { MAP_VIEW_OL } from '@ol/url-state/useMapViewUrlState';
 import type { QueryResultEnvelope } from '@common/data-protocol/querySource';
 import { importIntoActiveScene } from '@common/data-import/importIntake';
+import type { GeorefRestoreReadyPayload } from '@common/data-import/utils/georefVectorizeUtils';
 
 export const DEFAULT_SIDE_PANEL_RATIO = 30;
 export const MIN_SIDE_PANEL_RATIO = 20;
@@ -194,18 +195,24 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
     }
 
     /**
-     * 坐标往返还原完成后自动加载 GeoTIFF。
-     * 复用既有 addUserDataLayer 管线：TIF 分支会 fitView 并通过 addManagedLayerRecord 登记 TOC，
-     * 因此这里不需要（也不能从 app 层）直接操作 ol 图层树。
+     * 坐标往返还原/矢量化完成后自动加载到二维场景并登记 TOC。
+     * 若等待期间用户已切到三维视图，先切回二维 OL 再入图，避免导入静默落空。
+     * - GeoJSON（影像矢量化）：透传 `presentation` 唯一值分色渲染规则，走单文件导入直通分支；
+     * - GeoTIFF（栅格回注）：走既有栅格导入管线 fitView 并登记 TOC。
      */
-    async function handleGeorefRestored(payload: { blob: Blob; filename: string }): Promise<void> {
-        const blob = payload?.blob;
-        if (!(blob instanceof Blob) || !blob.size) return;
-        const name = String(payload?.filename || '').trim() || `georef_restored_${Date.now()}.tif`;
-        await importIntoActiveScene({
-            name, origin: 'georef',
-            load: async () => ({ resources: [new File([blob], name, { type: 'image/tiff' })], name }),
-        }, 'ol');
+    async function handleGeorefRestored(payload: GeorefRestoreReadyPayload): Promise<void> {
+        if (!payload?.intake) return;
+        if (is3DMode.value) {
+            if (setMapView) {
+                await setMapView(MAP_VIEW_OL);
+            } else {
+                is3DMode.value = false;
+                await replaceMapView(MAP_VIEW_OL);
+            }
+            await nextTick();
+            mapContainerRef.value?.updateSize?.();
+        }
+        await importIntoActiveScene(payload.intake, 'ol');
     }
 
     function handleActivateFeature(feature: any): void {

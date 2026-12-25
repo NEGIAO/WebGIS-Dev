@@ -15,6 +15,16 @@ import { withImportMask } from '@common/data-import/yieldUi';
 import { setLoadingProgressDetail } from '@common/ui/loading';
 import type { useMessage } from '@common/shell/useMessage';
 import type { GeorefRestoreMode } from '../utils/georefPromptBuilder';
+import type { GeorefRestoreReadyPayload } from '../utils/georefVectorizeUtils';
+
+export interface LastRestoredRaster {
+    file: File;
+    filename: string;
+    sidecarFile: File | null;
+    alphaPreserved: boolean;
+    aspectWarning: boolean;
+    downscaledWarning: boolean;
+}
 
 export interface GeorefRestoreDeps {
     editedFile: Ref<File | null>;
@@ -24,14 +34,15 @@ export interface GeorefRestoreDeps {
     progressText: Ref<string>;
     outputBase: ComputedRef<string>;
     isUnmounted: () => boolean;
-    onRestoreReady: (payload: { blob: Blob; filename: string }) => void;
+    onRestoreReady: (payload: GeorefRestoreReadyPayload) => void;
     message: ReturnType<typeof useMessage>;
     t: (key: string, params?: Record<string, any>) => string;
 }
 
 export function useGeorefRestore(deps: GeorefRestoreDeps) {
-    /** 回注模式：栅格影像 / 2D 矢量 / 3D 模型 */
+    /** 回注模式：栅格影像 / 影像矢量化 / 2D 矢量 / 3D 模型 */
     const restoreMode = ref<GeorefRestoreMode>('raster');
+    let lastNonVectorizeMode: Exclude<GeorefRestoreMode, 'vectorize'> = 'raster';
     /** 矢量回注坐标空间；3D 回注缩放模式与锚定参数 */
     const coordSpace = ref<'pixel' | 'normalized_1' | 'normalized_1000'>('pixel');
     const scaleMode = ref<'metric_enu' | 'canvas_fit'>('metric_enu');
@@ -44,6 +55,8 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
     const downscaledWarning = ref(false);
     /** 回注时是否识别并保留了 PNG 的透明背景（后端 X-Georef-Alpha-Preserved） */
     const alphaPreserved = ref(false);
+    /** 最近一次成功的栅格回注产物，供「继续矢量化」零拖拽直连 */
+    const lastRestoredRaster: Ref<LastRestoredRaster | null> = ref(null);
 
     const coordSpaceOptions = computed(() => [
         { value: 'pixel', label: deps.t('georef.coordSpacePixel') },
@@ -64,20 +77,24 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
         scaleMode.value = String(value) === 'canvas_fit' ? 'canvas_fit' : 'metric_enu';
     };
 
-    /** 回注模式选项（模板 v-for） */
-    const restoreModes = [
-        { value: 'raster' as const, labelKey: 'georef.modeRaster' },
-        { value: 'vector' as const, labelKey: 'georef.modeVector' },
-        { value: 'model3d' as const, labelKey: 'georef.modeModel3d' },
+    /** 回注模式选项（2×2 网格顺序：栅格 / 矢量化 / 2D 矢量 / 3D 模型） */
+    const restoreModes: Array<{ value: GeorefRestoreMode; labelKey: string }> = [
+        { value: 'raster', labelKey: 'georef.modeRaster' },
+        { value: 'vectorize', labelKey: 'georef.modeVectorize' },
+        { value: 'vector', labelKey: 'georef.modeVector' },
+        { value: 'model3d', labelKey: 'georef.modeModel3d' },
     ];
 
-    /** 切换回注模式：清空已选产物与上一次回注的栅格警告，避免把 PNG 提交给矢量端点或残留提示 */
+    /** 切换回注模式：矢量化独立持有文件状态；离开非矢量化模式 A 再进入另一非矢量化模式 B 时清空已选产物避免误投端点 */
     const onRestoreModeChange = (mode: GeorefRestoreMode): void => {
         if (restoreMode.value === mode) return;
         restoreMode.value = mode;
+        deps.fileError.value = '';
+        if (mode === 'vectorize') return;
+        if (mode === lastNonVectorizeMode) return;
+        lastNonVectorizeMode = mode;
         deps.editedFile.value = null;
         restoreSummary.value = '';
-        deps.fileError.value = '';
         aspectWarning.value = false;
         downscaledWarning.value = false;
         alphaPreserved.value = false;
@@ -193,6 +210,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
             deps.message.error(deps.t('georef.errNoImage'));
             return;
         }
+        if (restoreMode.value === 'vectorize') return;
         if (restoreMode.value !== 'raster') {
             await restoreNonRaster(file);
             return;
@@ -202,6 +220,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
         aspectWarning.value = false;
         downscaledWarning.value = false;
         alphaPreserved.value = false;
+        lastRestoredRaster.value = null;
         try {
             const formData = new FormData();
             formData.append('image', file, file.name);
@@ -231,9 +250,27 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
             );
             const filename = deps.outputBase.value ? `${deps.outputBase.value}.tif` : fallback;
             triggerBrowserDownload(response.data, filename);
+            const tifFile = new File([response.data], filename, { type: 'image/tiff' });
+            lastRestoredRaster.value = {
+                file: tifFile,
+                filename,
+                sidecarFile: deps.sidecarFile.value,
+                alphaPreserved: alphaPreserved.value,
+                aspectWarning: aspectWarning.value,
+                downscaledWarning: downscaledWarning.value,
+            };
             // 交给 app 层复用既有 addUserDataLayer 管线：自动缩放视野并登记 TOC，
             // 不在这里反向 import ol 域（common → ol 被门禁禁止）。
-            deps.onRestoreReady({ blob: response.data, filename });
+            deps.onRestoreReady({
+                blob: response.data,
+                filename,
+                kind: 'raster',
+                intake: {
+                    name: filename,
+                    origin: 'georef',
+                    load: async () => ({ resources: [tifFile], name: filename }),
+                },
+            });
             deps.message.success(deps.t('georef.restoreSuccess'));
             // 降采样提示已在模板内联常驻（.field-hint.warning），不再额外弹 toast，避免同文案出现两次
         } catch (error) {
@@ -258,6 +295,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
         aspectWarning,
         downscaledWarning,
         alphaPreserved,
+        lastRestoredRaster,
         coordSpaceOptions,
         scaleModeOptions,
         restoreModes,

@@ -1,7 +1,7 @@
 /**
- * 功能名称：GeoTIFF ↔ PNG 坐标往返 API
- * 说    明：对应后端 /api/georef/{estimate,export,restore}；默认走主后端同源路径，
- *           复用登录态。导出/还原均不消耗下载配额（2026-12-11 用户确认）。
+ * 功能名称：AI 影像地理重建与矢量化 API
+ * 说    明：对应后端 /api/georef/{estimate,export,restore,restore-vector,restore-3d,vectorize/inspect,vectorize}；
+ *           默认走主后端同源路径，复用登录态。导出/还原/矢量化均不消耗下载配额（2026-12-11 用户确认）。
  */
 import type { AxiosResponse } from 'axios';
 import backendAPI from './backend';
@@ -209,5 +209,102 @@ export async function apiGeorefRestoreModel3d(
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
         headers: { 'Content-Type': null } as any,
         ...createRestoreProgressHandlers(onProgress),
+    });
+}
+
+/** 矢量化预检主色色卡项 */
+export interface GeorefVectorizePaletteItem {
+    hex: string;
+    rgb: [number, number, number];
+    ratio: number;
+    pixel_count: number;
+}
+
+/** 矢量化预检响应 */
+export interface GeorefVectorizeInspectResult {
+    status?: string;
+    width: number;
+    height: number;
+    source_format: 'geotiff' | 'png' | 'jpeg' | 'webp';
+    has_georef: boolean;
+    georef_source: 'geotiff' | 'sidecar' | 'embedded_png' | 'none';
+    crs: string;
+    bbox_4326: number[];
+    pixel_size_m: [number, number] | number[];
+    has_alpha: boolean;
+    transparent_ratio: number;
+    suggested_mode: 'alpha' | 'color_classes';
+    palette: GeorefVectorizePaletteItem[];
+}
+
+/** 多色板分类请求中的单个语义类别（支持多色合并） */
+export interface GeorefVectorizeClassGroupPayload {
+    class_id: string;
+    class_cn: string;
+    colors: string[];
+    display_color?: string;
+}
+
+/** 矢量化执行配置（与后端 VectorizeConfig Pydantic 模型一致） */
+export interface GeorefVectorizeConfig {
+    mode: 'alpha' | 'color_classes';
+    alpha_threshold?: number;
+    alpha_class_id?: string;
+    alpha_class_cn?: string;
+    alpha_color?: string;
+    classes?: GeorefVectorizeClassGroupPayload[];
+    background_colors?: string[];
+    color_tolerance?: number;
+    morph_clean?: boolean;
+    smooth_contour?: boolean;
+    keep_holes?: boolean;
+    min_area_m2?: number;
+    simplify_px?: number;
+    connectivity?: 4 | 8;
+}
+
+/** 矢量化响应头中的单类统计摘要 */
+export interface GeorefVectorizeClassStat {
+    class: string;
+    class_cn: string;
+    color: string;
+    count: number;
+    area_m2: number;
+}
+
+/**
+ * 矢量化预检：检测 GeoTIFF 内置坐标 / 透明通道并聚类主色色板。
+ */
+export async function apiGeorefVectorizeInspect(
+    formData: FormData,
+    params: { max_colors?: number } = {},
+    signal?: AbortSignal,
+): Promise<GeorefVectorizeInspectResult> {
+    const query: Record<string, number> = {};
+    if (Number.isFinite(params.max_colors)) {
+        query.max_colors = Math.max(2, Math.min(24, Math.floor(Number(params.max_colors))));
+    }
+    return backendAPI.post('/api/georef/vectorize/inspect', formData, {
+        params: query,
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        headers: { 'Content-Type': null } as any,
+        ...(signal ? { signal } : {}),
+    });
+}
+
+/**
+ * 执行影像矢量化：GeoTIFF 或 PNG+sidecar → RFC 7946 (WGS84) GeoJSON blob。
+ */
+export async function apiGeorefVectorize(
+    formData: FormData,
+    onProgress?: (detail: GeorefRestoreProgress) => void,
+    signal?: AbortSignal,
+): Promise<AxiosResponse<Blob>> {
+    return backendAPI.post('/api/georef/vectorize', formData, {
+        responseType: 'blob',
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        headers: { 'Content-Type': null } as any,
+        ...createRestoreProgressHandlers(onProgress),
+        ...(signal ? { signal } : {}),
     });
 }

@@ -34,6 +34,7 @@ from rasterio.io import MemoryFile
 from rasterio.warp import reproject, transform_bounds
 from rasterio.transform import Affine
 
+from core.log_sanitizer import sanitize_log_text
 from ..download.tile_engine import (
     _DOWNLOAD_ALLOW_PRIVATE_HOSTS,
     INITIAL_RESOLUTION,
@@ -59,6 +60,14 @@ MIN_EXPORT_EDGE = 256
 MAX_ZOOM_FALLBACK_STEPS = 5
 # 还原端可接受的编辑图上限（防止恶意超大图耗尽内存）
 MAX_IMAGE_EDGE = 8192
+# 显式锁定 Pillow 解压炸弹像素上限与业务上限对齐（8192×8192 = 67,108,864），收紧默认 89.5M 阈值
+MAX_IMAGE_PIXELS = MAX_IMAGE_EDGE * MAX_IMAGE_EDGE
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+# 上游瓦片探测单瓦片边长上限（常规瓦片 256/512px，阻断解码前内存放大）
+MAX_PROBE_TILE_EDGE = 4096
+# 显式限定 Pillow 解码器白名单：上传回注仅允许 PNG/JPEG/WEBP，瓦片探测额外兼容 GIF 底图
+ALLOWED_PIL_FORMATS: Tuple[str, ...] = ("PNG", "JPEG", "WEBP")
+PROBE_TILE_PIL_FORMATS: Tuple[str, ...] = ("PNG", "JPEG", "WEBP", "GIF")
 # 宽高比偏差超过该阈值时，提示用户模型可能加了边框或裁切
 ASPECT_WARN_RATIO = 0.02
 # 已知「一定不带透明信息」的 PIL 模式；不在此集合内一律按「有透明」保守处理
@@ -202,7 +211,7 @@ def _validate_png_pixel_stream(image_bytes: bytes) -> None:
             if chunk_type == b"IEND":
                 break
     except zlib.error as exc:
-        logger.warning("回注 PNG 像素压缩流校验失败：%s", exc)
+        logger.warning("回注 PNG 像素压缩流校验失败：%s", sanitize_log_text(exc))
         raise ValueError(_TRUNCATED_IMAGE_MSG) from exc
     if not decoder.eof or produced != expected:
         logger.warning(
@@ -378,7 +387,14 @@ async def _probe_zoom_valid(
     # 多片不同坐标的瓦片字节完全一致（SHA-256 相同）时，区分「静态占位图」与「合法纯色海面/雪地/沙漠瓦片」
     if len(valid_bytes) >= 2 and len({hashlib.sha256(b).digest() for b in valid_bytes}) == 1:
         try:
-            with Image.open(io.BytesIO(valid_bytes[0])) as probe_img:
+            with Image.open(io.BytesIO(valid_bytes[0]), formats=PROBE_TILE_PIL_FORMATS) as probe_img:
+                if (
+                    probe_img.width <= 0
+                    or probe_img.height <= 0
+                    or probe_img.width > MAX_PROBE_TILE_EDGE
+                    or probe_img.height > MAX_PROBE_TILE_EDGE
+                ):
+                    return False
                 mode = probe_img.mode
                 if mode in ("RGBA", "LA"):
                     alpha_extrema = probe_img.getchannel("A").getextrema()
@@ -662,7 +678,7 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
     if truncated and repaired_bytes is None:
         # 块级细节只进日志：响应里只给「不完整 + 重新上传」，避免把内部解析细节回显给用户
         logger.warning(
-            "回注图片被截断（%d 字节）：%s", len(image_bytes), truncation_detail,
+            "回注图片被截断（%d 字节）：%s", len(image_bytes), sanitize_log_text(truncation_detail),
         )
         raise ValueError(_TRUNCATED_IMAGE_MSG)
     if repaired_bytes is not None:
@@ -672,7 +688,7 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
         image_bytes = repaired_bytes
 
     try:
-        opened = Image.open(io.BytesIO(image_bytes))
+        opened = Image.open(io.BytesIO(image_bytes), formats=ALLOWED_PIL_FORMATS)
     except (MemoryError, KeyboardInterrupt):
         raise
     except Image.DecompressionBombError as exc:
@@ -724,7 +740,7 @@ def restore_geotiff(image_bytes: bytes, metadata: GeorefMetadata) -> Dict[str, A
             if "truncated" in str(exc).lower():
                 logger.warning(
                     "回注图片像素流不完整（%d 字节，模式=%s）：%s",
-                    len(image_bytes), opened.mode, exc,
+                    len(image_bytes), sanitize_log_text(opened.mode), sanitize_log_text(exc),
                 )
                 raise ValueError(_TRUNCATED_IMAGE_MSG) from exc
             logger.exception(

@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from core.log_sanitizer import sanitize_log_text
 from .constants import _normalize_email
 
 logger = logging.getLogger(__name__)
@@ -204,6 +205,7 @@ async def probe_gravatar_avatar_url(
         return ""
 
     resolved_size = max(32, min(640, int(size)))
+    # codeql[py/weak-sensitive-data-hashing] Gravatar 官方协议要求使用规范化邮箱的 SHA-256 摘要，非口令存储
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
     cache_key = f"{digest}:{resolved_size}"
     if use_cache:
@@ -225,7 +227,11 @@ async def probe_gravatar_avatar_url(
             return url
         _set_cached_gravatar_probe(cache_key, "", GRAVATAR_CACHE_MISS_TTL_SECONDS)
     except (httpx.HTTPError, OSError, ValueError) as exc:
-        logger.debug("Gravatar probe skipped/failed for domain=%s: %s", domain, exc)
+        logger.debug(
+            "Gravatar probe skipped/failed for domain=%s: %s",
+            sanitize_log_text(domain),
+            sanitize_log_text(exc),
+        )
         _set_cached_gravatar_probe(cache_key, "", GRAVATAR_CACHE_ERROR_TTL_SECONDS)
     return ""
 

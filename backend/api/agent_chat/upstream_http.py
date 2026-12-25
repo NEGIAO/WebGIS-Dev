@@ -11,6 +11,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 import httpx
 from fastapi import HTTPException, Request, status
 
+from core.log_sanitizer import sanitize_log_text
 from .constants import logger
 from .upstream_parse import (
     _GENERIC_NOT_FOUND_MESSAGES,
@@ -84,6 +85,7 @@ def _chat_endpoint_cache_evict(normalized_base: str, endpoint: str) -> None:
 
 def _models_cache_key(base_url: str, api_key: str) -> Tuple[str, str]:
     normalized_base = str(base_url or "").strip().rstrip("/")
+    # codeql[py/weak-sensitive-data-hashing] 仅用作进程内短暂模型列表缓存键脱敏，非口令存储或鉴权校验
     key_digest = hashlib.sha256(str(api_key or "").encode("utf-8")).hexdigest()[:12]
     return (normalized_base, key_digest)
 
@@ -214,7 +216,7 @@ async def _call_upstream_chat(
         detail = "Agent service request failed."
         if reason:
             detail = f"{detail} ({exc.__class__.__name__}: {reason})"
-        logger.warning("Agent upstream request error: %s", reason or exc.__class__.__name__)
+        logger.warning("Agent upstream request error: %s", sanitize_log_text(reason or exc.__class__.__name__))
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=detail,

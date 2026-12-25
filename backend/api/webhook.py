@@ -28,6 +28,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from config import get_settings, get_str
+from core.log_sanitizer import sanitize_log_text
 
 from api.auth.email_service import check_smtp_configured, send_alert_email
 
@@ -266,7 +267,7 @@ async def webhook_receive(request: Request):
             not provided
             or not hmac.compare_digest(provided.encode("utf-8", "ignore"), secret.encode("utf-8"))
         ):
-            logger.warning("HF Webhook 密钥校验失败（path=%s）", request.url.path)
+            logger.warning("HF Webhook 密钥校验失败（path=%s）", sanitize_log_text(request.url.path))
             return _ack(ok=False)
 
     payload: Optional[Any] = None
@@ -275,14 +276,14 @@ async def webhook_receive(request: Request):
     except Exception:
         logger.info(
             "HF Webhook 收到非 JSON 体 content-type=%s",
-            request.headers.get("content-type", ""),
+            sanitize_log_text(request.headers.get("content-type", "")),
         )
 
     summary = _event_summary(payload) if payload is not None else "empty-body"
-    logger.info("HF Webhook 投递已接收: %s", summary)
+    logger.info("HF Webhook 投递已接收: %s", sanitize_log_text(summary))
 
     space_id = _watch_space_id(payload)
     _spawn_watch(space_id)
-    logger.info("已启动 Space 状态监视任务: %s", space_id)
+    logger.info("已启动 Space 状态监视任务: %s", sanitize_log_text(space_id))
 
     return _ack(ok=True)

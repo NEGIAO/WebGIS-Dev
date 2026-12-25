@@ -20,6 +20,7 @@ function parseHtmlText(html: any): string {
             // fallback to regex
         }
     }
+    // codeql[js/bad-tag-filter, js/incomplete-multi-character-sanitization] 主路径已用 DOMParser+stripScriptsAndStyles+textContent；正则仅作无 DOMParser 环境纯文本兜底，输出不进 v-html/innerHTML
     return String(html || '').replace(/<script[\s\S]*?<\/script>/gi, '')
         .replace(/<style[\s\S]*?<\/style>/gi, '')
         .replace(/<noscript[\s\S]*?<\/noscript>/gi, '')

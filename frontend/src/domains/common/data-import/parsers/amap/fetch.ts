@@ -13,7 +13,14 @@
 import { wgs84ToGcj02 } from '../../crs/coordTransform';
 import { amapLngLatToXyz } from './coords';
 import { clipFeatureToBbox, type Bbox } from './clip';
-import { layerFeatures, parseAmapTile, type AmapParsedTile, type AmapVectorFeature } from './decode';
+import { extractAmapTileFeaturesInt, parseAmapTile, type AmapParsedTile, type AmapVectorFeature } from './decode';
+import {
+    emitAmapGeoJsonFeature,
+    processAmapLayerInt,
+    type AmapIntFeature,
+    type AmapLayerTopoStats,
+} from './topology';
+import { canonicalPolyKey, type PolygonRings } from '../topology/planarRing';
 import { amapVariantsForLayers, normalizeAmapLayerSelection } from '../amapVectorLayers';
 import { triggerBrowserDownload } from '@common/utils/browserDownload';
 
@@ -43,8 +50,8 @@ export interface FetchAmapVectorOptions {
 export interface AmapVectorFetchResult {
     /** 层码 → GeoJSON FeatureCollection（顶层 crs 为本模块非标准标记，入库前剥离） */
     layers: Record<string, any>;
-    /** 层码 → { in: 瓦片原始要素数, out: 裁剪去重后要素数 } */
-    stats: Record<string, { in: number; out: number }>;
+    /** 层码 → 拓扑统计 */
+    stats: Record<string, AmapLayerTopoStats>;
     /** 实际请求的瓦片总数（格网瓦片数 × 变体数） */
     tiles: number;
     /** 失败记录（auth 批次 / 瓦片 HTTP / 解码 / 单层提取） */
@@ -108,7 +115,7 @@ async function authBatch(
     return resp.json();
 }
 
-/** 单要素几何去重键（点坐标 / 线坐标串 / 面外环，7 位小数） */
+/** 单要素几何去重键（点/线 7 位小数；面走起点与绕向无关的规范化指纹）。 */
 function geometryKey(feature: AmapVectorFeature): string {
     const g: any = feature.geometry;
     const lineKey = (line: number[][]) =>
@@ -116,7 +123,13 @@ function geometryKey(feature: AmapVectorFeature): string {
     if (g.type === 'Point') return `${g.coordinates}`;
     if (g.type === 'LineString') return lineKey(g.coordinates);
     if (g.type === 'MultiLineString') return g.coordinates.map(lineKey).join('|');
-    return g.coordinates[0].map((p: number[]) => p.map((v) => v.toFixed(7)).join(',')).join(';');
+    const polys: PolygonRings[] =
+        g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
+    return polys
+        .map((poly) => canonicalPolyKey(poly, 1e-9, 1e7))
+        .filter(Boolean)
+        .sort()
+        .join('#');
 }
 
 /**
@@ -177,8 +190,8 @@ export async function fetchAmapVectorLayers({
     const totalTiles = tiles.length * variants.length;
     onProgress?.(0, totalTiles, 0); // 先报总量，避免首轮完成前面板停在 0/0
     const clipBbox: Bbox | null = clip ? [minLng, minLat, maxLng, maxLat] : null;
-    const perLayer = new Map<string, AmapVectorFeature[]>(
-        wanted.map((l): [string, AmapVectorFeature[]] => [l, []]),
+    const perLayerInt = new Map<string, AmapIntFeature[]>(
+        wanted.map((l): [string, AmapIntFeature[]] => [l, []]),
     );
     const rawCounts = new Map<string, number>(wanted.map((l): [string, number] => [l, 0]));
     const failures: Array<Record<string, any>> = [];
@@ -264,16 +277,11 @@ export async function fetchAmapVectorLayers({
                             if (parsed) {
                                 for (const w of wanted) {
                                     try {
-                                        const features = layerFeatures(parsed, w);
-                                        rawCounts.set(w, (rawCounts.get(w) || 0) + features.length);
-                                        const kept = clipBbox
-                                            ? features
-                                                .map((f) => clipFeatureToBbox(f, clipBbox))
-                                                .filter((f): f is AmapVectorFeature => !!f)
-                                            : features;
-                                        const bucket = perLayer.get(w);
-                                        if (bucket) bucket.push(...kept);
-                                        collected += kept.length;
+                                        const intFeats = extractAmapTileFeaturesInt(parsed, w);
+                                        rawCounts.set(w, (rawCounts.get(w) || 0) + intFeats.length);
+                                        const bucket = perLayerInt.get(w);
+                                        if (bucket) bucket.push(...intFeats);
+                                        collected += intFeats.length;
                                     } catch (e: unknown) {
                                         failures.push({
                                             tag,
@@ -302,14 +310,26 @@ export async function fetchAmapVectorLayers({
         }
     }
 
-    // 每层按几何键去重（跨瓦接缝/双变体 transit 重复兜底）
+    // 阶段 2：先在全局精确整数格网 (R, N) 完成去重 / 接缝缝合 / LOD 去重 / 重叠审计，再一次性投影与安全裁剪
     const layersOut: Record<string, any> = {};
-    const stats: Record<string, { in: number; out: number }> = {};
+    const stats: Record<string, AmapLayerTopoStats> = {};
     for (const w of wanted) {
-        const raw = perLayer.get(w) || [];
-        const uniq = dedupeAmapFeatures(raw);
-        layersOut[w] = { type: 'FeatureCollection', crs: 'WGS84', features: uniq };
-        stats[w] = { in: rawCounts.get(w) || 0, out: uniq.length };
+        const rawInt = perLayerInt.get(w) || [];
+        const topo = processAmapLayerInt(w, rawInt);
+        const wgsFeats = topo.features
+            .map(emitAmapGeoJsonFeature)
+            .filter((f): f is AmapVectorFeature => !!f);
+        const finalFeatures = clipBbox
+            ? wgsFeats
+                .map((f) => clipFeatureToBbox(f, clipBbox))
+                .filter((f): f is AmapVectorFeature => !!f)
+            : wgsFeats;
+        layersOut[w] = {
+            type: 'FeatureCollection',
+            crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:OGC:1.3:CRS84' } },
+            features: finalFeatures,
+        };
+        stats[w] = { ...topo.stats, in: rawCounts.get(w) || 0, out: finalFeatures.length };
     }
     return { layers: layersOut, stats, tiles: totalTiles, failures };
 }

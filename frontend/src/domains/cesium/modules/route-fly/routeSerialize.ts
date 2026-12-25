@@ -83,6 +83,7 @@ export function parseRouteJson(Cesium: CesiumNamespace, text: string): Cartograp
 /** 解析 KML 文本：取首个 LineString 的 coordinates */
 export function parseRouteKml(Cesium: CesiumNamespace, text: string): Cartographic[] {
             try {
+        // codeql[js/xss-through-dom] DOMParser 解析游离 XML 文档后仅取 coordinates textContent 转为有限数值，不写回活跃 DOM
         const doc = new DOMParser().parseFromString(text, 'text/xml');
         const node = doc.getElementsByTagName('coordinates')[0];
         const raw = String(node?.textContent || '').trim();

@@ -168,17 +168,30 @@
                 <span class="section-title">{{ t('georef.step3') }}</span>
             </div>
             <div class="card">
-                <div class="restore-mode-row" role="group" :aria-label="t('georef.restoreModeLabel')">
+                <div class="restore-mode-grid" role="group" :aria-label="t('georef.restoreModeLabel')">
                     <button
                         v-for="m in restoreModes"
                         :key="m.value"
                         type="button"
-                        class="ghost-btn compact"
+                        class="mode-grid-btn"
                         :class="{ active: restoreMode === m.value }"
                         :aria-pressed="restoreMode === m.value"
                         @click="onRestoreModeChange(m.value)"
-                    >{{ t(m.labelKey) }}</button>
+                    >
+                        <component :is="restoreModeIcon(m.value)" :size="14" aria-hidden="true" />
+                        <span>{{ t(m.labelKey) }}</span>
+                    </button>
                 </div>
+
+                <!-- 影像矢量化工作台 -->
+                <GeorefVectorizeWorkbench
+                    v-if="restoreMode === 'vectorize'"
+                    :controller="vectorize"
+                    :disabled="exporting"
+                />
+
+                <!-- 既有栅格 / 2D 矢量 / 3D 模型回注表单 -->
+                <template v-else>
                 <div class="form-field">
                     <label class="field-label">{{ restoreMode === 'raster' ? t('georef.imageFile') : restoreMode === 'vector' ? t('georef.vectorFile') : t('georef.modelFile') }}</label>
                     <div
@@ -300,6 +313,23 @@
                 <p v-if="alphaPreserved" class="field-hint mt-8">
                     <CheckCircle2 :size="13" /> {{ t('georef.restoreAlphaPreserved') }}
                 </p>
+                <!-- 栅格回注结果摘要卡 + 一键继续矢量化 -->
+                <div v-if="restoreMode === 'raster' && lastRestoredRaster" class="restore-result-card mt-12">
+                    <div class="restore-result-info">
+                        <CheckCircle2 :size="14" />
+                        <span class="restore-result-name">{{ lastRestoredRaster.filename }}</span>
+                    </div>
+                    <button
+                        type="button"
+                        class="continue-vec-btn"
+                        @click="continueToVectorize"
+                    >
+                        <Shapes :size="14" />
+                        <span>{{ t('georef.continueVectorize') }}</span>
+                        <ArrowRight :size="13" />
+                    </button>
+                </div>
+                </template>
             </div>
         </section>
     </div>
@@ -776,17 +806,92 @@
     }
 }
 
-/* V3.7.38：2D/3D 回注模式切换与参数区 */
-.restore-mode-row {
-    display: flex;
-    flex-wrap: wrap;
+/* Step 3：2×2 回注/转换模式网格与栅格→矢量化快捷衔接卡片 */
+.restore-mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
 }
 
-.restore-mode-row .ghost-btn.active {
-    color: var(--brand-accent-dark);
-    background: rgba(255, 255, 255, 0.92);
+.mode-grid-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.05);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease;
+}
+
+.mode-grid-btn:hover {
+    background: rgba(var(--brand-primary-rgb), 0.09);
+    color: var(--brand-primary-dark);
+}
+
+.mode-grid-btn.active {
+    background: rgba(var(--brand-primary-rgb), 0.14);
+    color: var(--brand-primary-dark);
+    box-shadow: 0 0 0 1px rgba(var(--brand-primary-rgb), 0.35);
+}
+
+.restore-result-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: rgba(var(--brand-primary-rgb), 0.07);
+}
+
+.restore-result-info {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--brand-primary-dark);
+}
+
+.restore-result-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.continue-vec-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--bg-primary);
+    color: var(--brand-primary-dark);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow:
+        0 1px 2px rgba(var(--shadow-rgb, 20, 45, 25), 0.06),
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.25);
+    transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.continue-vec-btn:hover {
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    box-shadow:
+        0 1px 3px rgba(var(--shadow-rgb, 20, 45, 25), 0.08),
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.42);
 }
 
 .restore-options {
@@ -809,12 +914,13 @@
     padding: 4px 8px;
     border: 1px solid var(--border-light);
     border-radius: 6px;
-    background: var(--bg-secondary, rgba(255, 255, 255, 0.7));
+    background: var(--bg-secondary, var(--bg-primary));
     color: inherit;
 }
 
 @media (pointer: coarse) {
-    .restore-mode-row .ghost-btn,
+    .mode-grid-btn,
+    .continue-vec-btn,
     .restore-options .text-input {
         min-height: 40px;
     }

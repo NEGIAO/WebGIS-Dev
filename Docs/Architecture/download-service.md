@@ -120,6 +120,7 @@ access-control-expose-headers: Content-Disposition, X-Georef-Aspect-Warning, X-G
 `Access-Control-Expose-Headers` 由 `backend/app.py` 的 CORS 中间件统一声明（`expose_headers`），
 跨域下前端才能读到 `Content-Disposition`。**未声明时 JS 拿到的是 `null` 而不是报错**，
 表现为「下载文件名永远退回前端自拼名」——这类静默降级极难定位，改动 CORS 配置时勿删。
+上述响应头为简略示例，完整跨域暴露清单（含 `X-Georef-Vectorize-*` 等业务头）以 `backend/app.py` 及 [`ai-image-georeference-reconstruction.md`](ai-image-georeference-reconstruction.md) §7 为准。
 
 ### 2.4 CORS 契约
 

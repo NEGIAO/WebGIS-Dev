@@ -2,8 +2,9 @@
 """/api/georef/* 路由：底图 → PNG → 外部编辑 → GeoTIFF / GeoJSON / 3D Tiles 的坐标往返。
 
 功能：提供 estimate（预览层级/尺寸）、export（导出带坐标元数据 PNG）、
-      restore（编辑后的 PNG/JPEG 回注 GeoTIFF）、restore-vector（局部 GeoJSON → WGS84）、
-      restore-3d（局部 GLB → 3D Tiles 1.1 ZIP）五个端点。
+      restore（编辑后的 PNG/JPEG/WebP 回注 GeoTIFF）、restore-vector（局部 GeoJSON → WGS84）、
+      restore-3d（局部 GLB → 3D Tiles 1.1 ZIP）、vectorize/inspect（影像预检与主色提取）、
+      vectorize（影像矢量化为 RFC 7946 WGS84 GeoJSON）七个端点。
 
 约束：按用户 2026-12-11 决策，全部端点均**不扣下载配额**；仅复用登录态、限频与 SSRF 校验。
 """
@@ -12,7 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 import io
+import json
 import logging
 import math
 import re
@@ -20,18 +23,21 @@ from datetime import datetime
 from typing import List, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from api.auth import require_login
 from api.auth.constants import resolve_quota_subject
+from core.log_sanitizer import sanitize_log_text
 from core.time_utils import BEIJING_TZ
 from ..download.download_helpers import _normalize_bbox, _validate_tile_template_async
 from .georef_engine import (
+    ALLOWED_PIL_FORMATS,
     DEFAULT_MAX_EDGE,
+    MAX_IMAGE_EDGE,
     export_png,
     plan_export,
     restore_geotiff,
@@ -47,6 +53,14 @@ from .vector_engine import (
     MAX_GEOJSON_BYTES,
     restore_vector_geojson,
 )
+from .vectorize_engine import (
+    MAX_CONFIG_BYTES,
+    MAX_VECTORIZE_BYTES,
+    VectorizeConfig,
+    inspect_raster_for_vectorize,
+    is_tiff_magic,
+    vectorize_raster,
+)
 from .throttle import MAX_REQUESTS as RATE_LIMIT_MAX
 from .throttle import WINDOW_SECONDS as RATE_LIMIT_WINDOW
 from .throttle import try_acquire
@@ -59,11 +73,51 @@ router = APIRouter(prefix="/api/georef", tags=["Georef"])
 _BEIJING_TZ = BEIJING_TZ
 # 限制并发重型影像/矢量/3D 回注任务数，避免同时占用 GB 级内存
 _GEOREF_SEMAPHORE = asyncio.BoundedSemaphore(2)
+# 并发槽位排队上限：超时快速返回 503，防止上游/反代无限期挂起
+_GEOREF_QUEUE_TIMEOUT_SECONDS = 15.0
+# 类别汇总响应头编码后最大字节数，避免触发 Nginx / HF Space 反代 502
+_MAX_CLASSES_HEADER_BYTES = 3072
 # 上传图片 32MB 上限：1024² PNG 通常 < 3MB，留出 AI 输出 2048² 的余量
 _MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 # sidecar `.georef.json` 上限：与前端校验一致（纯文本坐标契约，正常 < 10KB）
 _MAX_SIDECAR_BYTES = 1024 * 1024
 _ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "application/octet-stream"}
+
+
+@asynccontextmanager
+async def _acquire_georef_slot():
+    """带超时的并发槽位守卫：排队超时抛 503，正常/异常退出均保证释放信号量。"""
+    try:
+        async with asyncio.timeout(_GEOREF_QUEUE_TIMEOUT_SECONDS):
+            await _GEOREF_SEMAPHORE.acquire()
+    except TimeoutError as exc:
+        raise HTTPException(status_code=503, detail="影像处理队列繁忙，请稍后重试") from exc
+    try:
+        yield
+    finally:
+        _GEOREF_SEMAPHORE.release()
+
+
+def _encode_vectorize_classes_header(
+    classes: List[dict], max_encoded_bytes: int = _MAX_CLASSES_HEADER_BYTES
+) -> str:
+    """将矢量化类别汇总裁剪并 URL 编码至有界响应头长度内。"""
+    kept: List[dict] = []
+    encoded = "[]"
+    for item in classes[:16]:
+        trimmed = {
+            **item,
+            "class": str(item.get("class") or "")[:32],
+            "class_cn": str(item.get("class_cn") or "")[:32],
+        }
+        candidate_list = [*kept, trimmed]
+        candidate_json = json.dumps(candidate_list, ensure_ascii=False, separators=(",", ":"))
+        candidate_encoded = quote(candidate_json, safe="")
+        if len(candidate_encoded.encode("ascii")) > max_encoded_bytes:
+            break
+        kept = candidate_list
+        encoded = candidate_encoded
+    return encoded
 
 
 def _has_valid_image_magic(data: bytes) -> bool:
@@ -85,18 +139,16 @@ class GeorefExportRequest(BaseModel):
     basemap_name: Optional[str] = Field(default="", max_length=100)
 
 
-def _enforce_rate_limit(current_user: dict) -> None:
-    """对 export / restore 做按主体的频率限制（不扣配额，只拦频率）。
+def _enforce_rate_limit(current_user: dict, *, scope: str = "default") -> None:
+    """对 georef 重型端点做按主体的频率限制（不扣配额，只拦频率）。
 
     Args:
         current_user: `require_login` 注入的用户上下文。
+        scope: `"default"` 使用主桶（export/restore/vectorize）；
+            `"inspect"` 使用独立预检桶（上限至少为 24 次/窗口），防止 64MB 预检洪泛且不消耗主桶。
 
     Raises:
         HTTPException: 429，`detail` 含 `code` / `retry_after`，并带 `Retry-After` 头。
-
-    核心逻辑：这两个端点单次开销可达「256 片瓦片」或「8192px 图片解码」，且按
-    用户决策不计入下载配额；没有频率闸时登录账号可无限刷，等同免费算力/带宽。
-    `estimate` 不在此列——它是纯算术，且前端框选防抖会高频调用。
     """
 
     subject = resolve_quota_subject(
@@ -104,7 +156,14 @@ def _enforce_rate_limit(current_user: dict) -> None:
         current_user.get("role") or "",
         current_user.get("guest_uid"),
     )
-    allowed, retry_after = try_acquire(subject)
+    if scope == "inspect":
+        limit = max(RATE_LIMIT_MAX * 2, 24)
+        allowed, retry_after = try_acquire(f"{subject}:inspect", max_requests=limit)
+        action_label = "影像预检"
+    else:
+        limit = RATE_LIMIT_MAX
+        allowed, retry_after = try_acquire(subject)
+        action_label = "导出/回注"
     if allowed:
         return
     raise HTTPException(
@@ -112,7 +171,7 @@ def _enforce_rate_limit(current_user: dict) -> None:
         detail={
             "code": "GEOREF_RATE_LIMITED",
             "message": (
-                f"操作过于频繁：每 {RATE_LIMIT_WINDOW} 秒最多 {RATE_LIMIT_MAX} 次导出/回注，"
+                f"操作过于频繁：每 {RATE_LIMIT_WINDOW} 秒最多 {limit} 次{action_label}，"
                 f"请 {retry_after} 秒后重试。"
             ),
             "retry_after": retry_after,
@@ -157,8 +216,23 @@ def _read_embedded_metadata(image_bytes: bytes) -> GeorefMetadata:
     """
 
     try:
-        with Image.open(io.BytesIO(image_bytes)) as image:
+        with Image.open(io.BytesIO(image_bytes), formats=ALLOWED_PIL_FORMATS) as image:
+            if (
+                image.width <= 0
+                or image.height <= 0
+                or image.width > MAX_IMAGE_EDGE
+                or image.height > MAX_IMAGE_EDGE
+            ):
+                raise ValueError(
+                    f"上传图片超过 {MAX_IMAGE_EDGE}px 上限（像素量过大），请先缩小后再回注"
+                )
             raw = image.info.get("georef")
+    except ValueError:
+        raise
+    except Image.DecompressionBombError as exc:
+        raise ValueError(
+            f"上传图片超过 {MAX_IMAGE_EDGE}px 上限（像素量过大），请先缩小后再回注"
+        ) from exc
     except Exception as exc:
         # 不回显 exc：PIL 异常含文件路径/解码器内部细节，会沿 ValueError 透传到前端
         logger.exception("读取 PNG 内嵌坐标元数据失败")
@@ -246,7 +320,7 @@ async def export(
         bbox4326 = _normalize_bbox(payload.bbox, payload.bbox_crs)
         plan = plan_export(bbox4326, payload.max_edge, max_zoom=payload.max_zoom)
         exported_at = datetime.now(_BEIJING_TZ).isoformat(timespec="seconds")
-        async with _GEOREF_SEMAPHORE:
+        async with _acquire_georef_slot():
             result = await export_png(
                 payload.tile_url_template,
                 plan,
@@ -298,9 +372,11 @@ async def restore(
         raise HTTPException(status_code=400, detail="仅支持 PNG / JPEG / WebP 图片")
 
     try:
-        async with _GEOREF_SEMAPHORE:
+        async with _acquire_georef_slot():
             meta = await _read_upload_metadata(metadata, image_bytes)
             result = await run_in_threadpool(restore_geotiff, image_bytes, meta)
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -363,10 +439,12 @@ async def restore_vector(
         meta = await _require_metadata_upload(metadata)
         if coord_space not in VECTOR_COORD_SPACES:
             raise ValueError(f"coord_space 必须是 {', '.join(VECTOR_COORD_SPACES)} 之一")
-        async with _GEOREF_SEMAPHORE:
+        async with _acquire_georef_slot():
             result_bytes, stats = await run_in_threadpool(
                 restore_vector_geojson, raw, meta, coord_space, source_w, source_h
             )
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -410,10 +488,12 @@ async def restore_3d(
         meta = await _require_metadata_upload(metadata)
         if scale_mode not in MODEL3D_SCALE_MODES:
             raise ValueError(f"scale_mode 必须是 {', '.join(MODEL3D_SCALE_MODES)} 之一")
-        async with _GEOREF_SEMAPHORE:
+        async with _acquire_georef_slot():
             result = await run_in_threadpool(
                 restore_model3d_tileset, raw, meta, scale_mode, altitude_m, heading_deg
             )
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -433,3 +513,100 @@ async def restore_3d(
         "X-Georef-3D-Auto-Scale": f"{result['scale']:.4f}",
     }
     return Response(content=result["zip_bytes"], media_type="application/zip", headers=headers)
+
+
+# --------------------------------------------------------------------------- #
+# 影像矢量化（GeoTIFF / AI PNG+sidecar → RFC 7946 WGS84 GeoJSON）
+# --------------------------------------------------------------------------- #
+async def _read_optional_sidecar(upload: Optional[UploadFile]) -> Optional[GeorefMetadata]:
+    """可选读取 .georef.json；超限报 413，格式非法抛 ValueError。"""
+    if upload is None:
+        return None
+    raw = await upload.read(_MAX_SIDECAR_BYTES + 1)
+    if not raw:
+        return None
+    if len(raw) > _MAX_SIDECAR_BYTES:
+        raise HTTPException(status_code=413, detail=f"坐标元数据超过 {_MAX_SIDECAR_BYTES // 1024}KB 上限")
+    return parse_metadata(raw)
+
+
+async def _read_vectorize_image(upload: UploadFile) -> bytes:
+    """限量读取待矢量化影像，接受 GeoTIFF 或 PNG/JPEG/WebP 魔数。"""
+    image_bytes = await upload.read(MAX_VECTORIZE_BYTES + 1)
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="上传影像为空")
+    if len(image_bytes) > MAX_VECTORIZE_BYTES:
+        raise HTTPException(status_code=413, detail="上传影像超过 64MB 上限")
+    if not (is_tiff_magic(image_bytes) or _has_valid_image_magic(image_bytes)):
+        raise HTTPException(status_code=400, detail="仅支持 GeoTIFF / PNG / JPEG / WebP 影像")
+    return image_bytes
+
+
+@router.post("/vectorize/inspect")
+async def vectorize_inspect(
+    image: UploadFile = File(..., description="GeoTIFF 或 AI 分类/透明底图片（≤64MB）"),
+    metadata: Optional[UploadFile] = File(None, description="可选 .georef.json"),
+    max_colors: int = Query(12, ge=2, le=24),
+    _current_user: dict = Depends(require_login),
+):
+    """预检影像空间参考、透明通道并提取去噪主色色卡（使用独立预检限频桶、不扣配额）。"""
+    _enforce_rate_limit(_current_user, scope="inspect")
+    image_bytes = await _read_vectorize_image(image)
+    try:
+        meta = await _read_optional_sidecar(metadata)
+        async with _acquire_georef_slot():
+            result = await run_in_threadpool(inspect_raster_for_vectorize, image_bytes, meta, max_colors)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("影像矢量化预检失败")
+        raise HTTPException(status_code=500, detail="预检失败，请稍后重试") from exc
+    return {"status": "success", **result}
+
+
+@router.post("/vectorize")
+async def vectorize(
+    image: UploadFile = File(..., description="GeoTIFF 或 AI 分类/透明底图片（≤64MB）"),
+    metadata: Optional[UploadFile] = File(None, description="可选 .georef.json"),
+    config: str = Form(..., description="矢量化配置 JSON"),
+    _current_user: dict = Depends(require_login),
+):
+    """将带坐标影像矢量化为 RFC 7946（WGS84）GeoJSON 并附测地线面积/周长（不扣配额）。"""
+    _enforce_rate_limit(_current_user)
+    if len(config.encode("utf-8")) > MAX_CONFIG_BYTES:
+        raise HTTPException(status_code=413, detail="矢量化配置超过 64KB 上限")
+    try:
+        parsed_config = VectorizeConfig.model_validate_json(config)
+    except ValidationError as exc:
+        logger.warning("矢量化配置校验失败：%s", sanitize_log_text(exc))
+        raise HTTPException(status_code=400, detail="矢量化配置格式或取值无效") from exc
+
+    image_bytes = await _read_vectorize_image(image)
+    try:
+        meta = await _read_optional_sidecar(metadata)
+        async with _acquire_georef_slot():
+            result_bytes, stats = await run_in_threadpool(vectorize_raster, image_bytes, parsed_config, meta)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("影像矢量化失败")
+        raise HTTPException(status_code=500, detail="矢量化失败，请稍后重试") from exc
+
+    stem = _safe_name(re.sub(r"\.[^.]+$", "", str(image.filename or "vectorized")))
+    filename = f"{stem}_vectorized.geojson"
+    encoded_name = quote(filename.encode("utf-8"), safe="")
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "X-Georef-Feature-Count": str(stats["feature_count"]),
+        "X-Georef-Vectorize-Mode": str(stats["mode"]),
+        "X-Georef-Vectorize-Total-Area": f"{stats['total_area_m2']:.2f}",
+        "X-Georef-Vectorize-Classes": _encode_vectorize_classes_header(stats["classes"]),
+    }
+    if stats["repaired_count"]:
+        headers["X-Georef-Repaired-Features"] = str(stats["repaired_count"])
+    return Response(content=result_bytes, media_type="application/geo+json", headers=headers)

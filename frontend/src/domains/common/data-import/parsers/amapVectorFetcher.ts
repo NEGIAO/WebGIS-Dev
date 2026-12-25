@@ -17,16 +17,35 @@ export {
     amapVectorLayerOptions,
     normalizeAmapLayerSelection,
 } from './amapVectorLayers';
-export { amapInnerToLngLat, amapLngLatToXyz, path2Coords } from './amap/coords';
+export {
+    amapInnerToLngLat,
+    amapLngLatToXyz,
+    globalIntToGcj02,
+    globalIntToWgs84,
+    path2Coords,
+    path2GlobalInt,
+    tileBoundsInt,
+} from './amap/coords';
 export { clipFeatureToBbox, clipLine, clipRing, clipSegment } from './amap/clip';
 export {
     LAYER_NAMES,
     LAYER_SPECS,
     REGION_CLASSES,
     decodeAmapTile,
+    extractAmapTileFeaturesInt,
     layerFeatures,
     parseAmapTile,
     regionClassOf,
     resolveKeys,
 } from './amap/decode';
+export {
+    auditAmapPolygons,
+    dedupAmapIntFeatures,
+    dedupAmapRegionLod,
+    dedupNearAmapBuildings,
+    emitAmapGeoJsonFeature,
+    processAmapLayerInt,
+    stitchAmapBuildings,
+    stitchAmapRegions,
+} from './amap/topology';
 export { dedupeAmapFeatures, downloadVectorGeoJSON, fetchAmapVectorLayers } from './amap/fetch';

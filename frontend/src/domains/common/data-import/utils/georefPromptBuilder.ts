@@ -6,11 +6,12 @@ import {
     type GeorefAspectRatioId,
 } from '@common/data-import/utils/georefAspectRatio';
 
-/** 与后端 /api/georef/restore 的上传上限对齐 */
+/** 与后端 /api/georef/restore 与 /vectorize 的上传上限对齐 */
 export const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+export const MAX_VECTORIZE_BYTES = 64 * 1024 * 1024;
 export const MAX_SIDECAR_BYTES = 1024 * 1024;
 
-export type GeorefRestoreMode = 'raster' | 'vector' | 'model3d';
+export type GeorefRestoreMode = 'raster' | 'vectorize' | 'vector' | 'model3d';
 
 export function buildGeorefPromptText(params: {
     estimate: GeorefEstimateResult | null;
@@ -69,25 +70,35 @@ export function validateGeorefUploadFile(options: {
 }): { ok: true } | { ok: false; error: string } {
     const { kind, file, restoreMode: mode, t } = options;
     const isImage = /^image\/(png|jpeg|webp)$/i.test(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name);
+    const isTiff = /^image\/tiff$/i.test(file.type) || /\.(tiff?)$/i.test(file.name);
+    const isVectorizeInput = isImage || isTiff;
     // 排除坐标 sidecar（*.georef.json）：它属于第 2 个投放区，不能当矢量回注载荷提交
     const isVector = /\.(geojson|json)$/i.test(file.name) && !/\.georef\.json$/i.test(file.name);
     const isModel = /\.glb$/i.test(file.name);
     const isSidecar = /\.json$/i.test(file.name) || /json/i.test(file.type);
 
     if (kind === 'image') {
-        const accepted = mode === 'raster' ? isImage : mode === 'vector' ? isVector : isModel;
+        const accepted = mode === 'raster'
+            ? isImage
+            : mode === 'vectorize'
+                ? isVectorizeInput
+                : mode === 'vector'
+                    ? isVector
+                    : isModel;
         if (!accepted) {
             return {
                 ok: false,
                 error: mode === 'raster'
                     ? t('georef.errImageType')
-                    : mode === 'vector'
-                        ? t('georef.errVectorType')
-                        : t('georef.errModelType'),
+                    : mode === 'vectorize'
+                        ? t('georef.errVectorizeType')
+                        : mode === 'vector'
+                            ? t('georef.errVectorType')
+                            : t('georef.errModelType'),
             };
         }
-        const limit = mode === 'model3d'
-            ? 64 * 1024 * 1024
+        const limit = mode === 'model3d' || mode === 'vectorize'
+            ? MAX_VECTORIZE_BYTES
             : mode === 'vector'
                 ? 16 * 1024 * 1024
                 : MAX_IMAGE_BYTES;
@@ -96,7 +107,9 @@ export function validateGeorefUploadFile(options: {
                 ok: false,
                 error: mode === 'raster'
                     ? t('georef.errImageSize')
-                    : t('georef.errInputSize'),
+                    : mode === 'vectorize'
+                        ? t('georef.errVectorizeSize')
+                        : t('georef.errInputSize'),
             };
         }
         return { ok: true };

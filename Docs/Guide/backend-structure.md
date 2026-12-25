@@ -127,14 +127,16 @@ backend/
 │       │   ├── tile_engine.py                     # 瓦片拉取/合并核心算法
 │       │   ├── tile_postprocess.py                # GeoTIFF 精确裁剪与目标分辨率重采样
 │       │   └── task_scheduler.py                  # APScheduler 过期任务清理调度器
-│       └── georef/                                # 坐标回注（V3.7.28 PNG→GeoTIFF；V3.7.38 扩展 GeoJSON / GLB，均不扣配额）
+│       └── georef/                                # 坐标回注与影像矢量化（V3.7.28 PNG→GeoTIFF；V3.7.38 扩展 GeoJSON / GLB；2026-12-25 扩展影像矢量化，均不扣配额）
 │           ├── __init__.py                        # 子域出口
-│           ├── router.py                          # /api/georef/{estimate,export,restore,restore-vector,restore-3d} 路由与上传校验
+│           ├── router.py                          # /api/georef/{estimate,export,restore,restore-vector,restore-3d,vectorize/inspect,vectorize} 路由与上传校验
 │           ├── georef_engine.py                   # 自动选 z / PNG+tEXt 导出 / 现算分辨率回注与四角自检
 │           ├── vector_engine.py                   # 局部 GeoJSON → RFC 7946 WGS84（Shapely 2 非废弃批量 transform + pyproj；拒绝 NaN/Infinity、投影溢出与非对象 properties，逆投影容差按坐标量级自适应，V3.7.38）
+│           ├── vectorize_engine.py                # 影像矢量化引擎（GeoTIFF 直入 + PNG/JPEG/WebP+sidecar → 6-bit 聚类 ≤11.0 预检、竞争背景原型默认容差 22.0、像素坐标系平滑后投影 WGS84 并输出 RFC 7946 环序与测地线面积周长，2026-12-25）
+│           ├── vectorize_geometry.py              # 影像矢量化纯几何与形态学清洗（5×5 近似圆盘开运算、单值互斥 label_map 主类优先去噪、细长条带过滤与道路豁免、倒角还原与锁角等弧长 Taubin 平滑，2026-12-25）
 │           ├── model3d_engine.py                  # 局部 GLB → ENU/ECEF root.transform → 3D Tiles 1.1 ZIP（region 取变换后 8 角点包络，节点遍历防环与负索引拒绝；蒙皮/morph/实例显式拒绝；畸形容器/TRS/accessor 字段统一 ValueError→400、无效 CRS 归一 400 干净文案，V3.7.38）
 │           ├── metadata.py                        # .georef.json v1 契约（Pydantic 解析/校验）
-│           └── throttle.py                        # export/restore* 按配额主体的进程内滑动窗口限流（不扣配额）
+│           └── throttle.py                        # export/restore*/vectorize 按配额主体的进程内滑动窗口限流（不扣配额）
 │
 ├── data/                                          # 运行时数据目录
 │   └── webgis_auth.db                             # SQLite 认证库（HF 网络挂载默认 DELETE journal）
@@ -215,6 +217,8 @@ backend/
 │   ├── test_oauth_providers.py                    # R2-W3 OAuth 提供商归一化与 ID Token 校验测试
 │   ├── test_tile_engine_ssrf.py                   # 瓦片下载 SSRF 纵深防御回归（协议/私网/元数据/DNS rebinding/重定向/体积上限，V3.7.52）
 │   ├── test_log_sanitizer.py                      # 日志格式化层 CR/LF 与行分隔符防注入回归（V3.7.52）
+│   ├── test_georef_pillow_hardening.py            # Pillow 解码白名单、Image.MAX_IMAGE_PIXELS 锁定、畸形 TIFF/损坏图片 400 与瓦片探测尺寸门禁回归（V3.7.54）
+│   ├── test_georef_vectorize.py                   # 影像矢量化引擎与 HTTP 契约回归：GeoTIFF 直入、PNG+sidecar/内嵌 tEXt、高德浅色底图防吞没、Alpha 提取、多色合并、内环空洞与 RFC 7946 环序、CORS 响应头、400/413/VRT/500 安全边界（2026-12-25）
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化

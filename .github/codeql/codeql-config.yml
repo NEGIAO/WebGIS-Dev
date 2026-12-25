@@ -1,0 +1,15 @@
+name: "WebGIS CodeQL 安全扫描配置"
+
+# 使用 CodeQL 默认高精安全套件（不启用 security-and-quality，消除 250 条质量/风格噪声）
+disable-default-queries: false
+
+# 排除第三方 vendored 产物、静态演示页、打包报告、测试集与本地构建/检查脚本
+paths-ignore:
+  - 'frontend/public/cesium/**'
+  - 'frontend/public/play/**'
+  - 'frontend/stats.html'
+  - 'frontend/tests/**'
+  - 'frontend/scripts/**'
+  - 'backend/tests/**'
+  - 'Scripts/**'
+  - 'Docs/**'

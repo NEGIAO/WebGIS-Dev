@@ -44,6 +44,7 @@
 
 | | |
 |:---|:---|
+| **AI imagery geo-reconstruction** | Closed-loop pipeline from ordinary images to GIS: export standard-ratio PNG tiles for any AI model (super-resolution, extraction, change detection, 3D generation), restore GeoTIFF / 2D vector / 3D model coordinates, or vectorize rasters & AI masks into RFC 7946 GeoJSON straight into the 2D/3D map and TOC |
 | **Dual-engine unified-source switching** | Bidirectional view sync, shareable URL state |
 | **Non-standard tile rectification** | GCJ-02 / BD-09 resampled per tile to WGS-84, zero changes in either engine |
 | **Three-source building footprints** | Tencent / Amap / Tianditu share one decoding pipeline, auto-registered into TOC |

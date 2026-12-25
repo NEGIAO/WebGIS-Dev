@@ -85,17 +85,22 @@ export function estimateAmapTiles(bbox: any, zoom: number, layers?: string[]) {
  */
 export function clipFeaturesToBbox(features: any[], bbox: any, eps = 1e-9) {
     if (!Array.isArray(features) || !bbox) return [];
+    const inBox = (p: any) =>
+        Array.isArray(p) &&
+        p[0] >= bbox.minLng - eps &&
+        p[0] <= bbox.maxLng + eps &&
+        p[1] >= bbox.minLat - eps &&
+        p[1] <= bbox.maxLat + eps;
     return features.filter((f) => {
-        const ring = f?.geometry?.coordinates?.[0];
-        if (!Array.isArray(ring)) return false;
-        return ring.some(
-            (p) =>
-                Array.isArray(p) &&
-                p[0] >= bbox.minLng - eps &&
-                p[0] <= bbox.maxLng + eps &&
-                p[1] >= bbox.minLat - eps &&
-                p[1] <= bbox.maxLat + eps,
-        );
+        const geom = f?.geometry;
+        if (!geom || !Array.isArray(geom.coordinates)) return false;
+        const rings =
+            geom.type === 'MultiPolygon'
+                ? geom.coordinates.flat()
+                : geom.type === 'Polygon'
+                    ? geom.coordinates
+                    : [];
+        return rings.some((ring: any) => Array.isArray(ring) && ring.some(inBox));
     });
 }
 

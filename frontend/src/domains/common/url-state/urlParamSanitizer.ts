@@ -55,7 +55,8 @@ export function sanitizeUrlParams<T extends URLSearchParams>(params: T): T {
         }
         const value = String(params.get(key) ?? '');
         const keeper = PARAM_KEEPERS.get(key);
-        if (keeper) {
+        // codeql[js/unvalidated-dynamic-method-call] PARAM_KEEPERS 为静态白名单 ReadonlyMap，且显式校验函数类型
+        if (typeof keeper === 'function') {
             if (!keeper(value)) params.delete(key);
         } else if (value === '') {
             // 通用空值：数值 0 属合法值（如 l=0、z=0），不在清理范围

@@ -23,6 +23,7 @@ from typing import Any, Dict, Optional
 import httpx
 
 from config import get_int, get_str
+from core.log_sanitizer import sanitize_log_text
 
 logger = logging.getLogger(__name__)
 
@@ -338,7 +339,7 @@ class IpGeoService:
             return result
 
         self._mark_negative_cached(key)
-        logger.warning("所有 IP 定位服务都失败: ip=%s", ip)
+        logger.warning("所有 IP 定位服务都失败: ip=%s", sanitize_log_text(ip))
         return None
 
     async def _locate_amap(self, ip: str, amap_key: str) -> Optional[IpGeoResult]:
@@ -361,13 +362,13 @@ class IpGeoService:
             try:
                 data = resp.json()
             except ValueError:
-                logger.debug("高德返回非 JSON 响应: ip=%s", ip)
+                logger.debug("高德返回非 JSON 响应: ip=%s", sanitize_log_text(ip))
                 return None
 
             if not isinstance(data, dict) or data.get("status") != "1":
                 error_msg = str(data.get("info", "")) if isinstance(data, dict) else ""
                 if "查询" in error_msg or "服务" in error_msg:
-                    logger.warning("高德 IP 定位配额用完: %s", error_msg)
+                    logger.warning("高德 IP 定位配额用完: %s", sanitize_log_text(error_msg))
                 return None
 
             # 高德对境外/无归属 IP 仍返回 status="1" 且 province=[] / city=[]；
@@ -389,7 +390,7 @@ class IpGeoService:
                 source="amap",
             )
         except Exception as e:
-            logger.debug("高德 IP 定位失败: ip=%s, error=%s", ip, str(e))
+            logger.debug("高德 IP 定位失败: ip=%s, error=%s", sanitize_log_text(ip), sanitize_log_text(e))
             return None
 
     async def _locate_ip_api(self, ip: str) -> Optional[IpGeoResult]:
@@ -404,7 +405,7 @@ class IpGeoService:
             try:
                 data = resp.json()
             except ValueError:
-                logger.debug("ip-api.com 返回非 JSON 响应: ip=%s", ip)
+                logger.debug("ip-api.com 返回非 JSON 响应: ip=%s", sanitize_log_text(ip))
                 return None
 
             if not isinstance(data, dict) or data.get("status") != "success":
@@ -421,7 +422,7 @@ class IpGeoService:
                 source="ip-api",
             )
         except Exception as e:
-            logger.debug("ip-api.com 定位失败: ip=%s, error=%s", ip, str(e))
+            logger.debug("ip-api.com 定位失败: ip=%s, error=%s", sanitize_log_text(ip), sanitize_log_text(e))
             return None
 
     async def _locate_ipwho(self, ip: str) -> Optional[IpGeoResult]:
@@ -436,7 +437,7 @@ class IpGeoService:
             try:
                 data = resp.json()
             except ValueError:
-                logger.debug("ipwho.is 返回非 JSON 响应: ip=%s", ip)
+                logger.debug("ipwho.is 返回非 JSON 响应: ip=%s", sanitize_log_text(ip))
                 return None
 
             if not isinstance(data, dict) or not data.get("success", True):
@@ -453,7 +454,7 @@ class IpGeoService:
                 source="ipwho",
             )
         except Exception as e:
-            logger.debug("ipwho.is 定位失败: ip=%s, error=%s", ip, str(e))
+            logger.debug("ipwho.is 定位失败: ip=%s, error=%s", sanitize_log_text(ip), sanitize_log_text(e))
             return None
 
     async def _locate_ipapi(self, ip: str) -> Optional[IpGeoResult]:
@@ -471,7 +472,7 @@ class IpGeoService:
             try:
                 data = resp.json()
             except ValueError:
-                logger.debug("ipapi.co 返回非 JSON 响应: ip=%s", ip)
+                logger.debug("ipapi.co 返回非 JSON 响应: ip=%s", sanitize_log_text(ip))
                 return None
 
             if not isinstance(data, dict) or data.get("error"):
@@ -488,10 +489,10 @@ class IpGeoService:
                 source="ipapi",
             )
         except (httpx.TimeoutException, httpx.RequestError) as e:
-            logger.debug("ipapi.co 网络异常: ip=%s, error=%s", ip, str(e))
+            logger.debug("ipapi.co 网络异常: ip=%s, error=%s", sanitize_log_text(ip), sanitize_log_text(e))
             return None
         except Exception as e:
-            logger.debug("ipapi.co 定位失败: ip=%s, error=%s", ip, str(e))
+            logger.debug("ipapi.co 定位失败: ip=%s, error=%s", sanitize_log_text(ip), sanitize_log_text(e))
             return None
 
     async def close(self) -> None:

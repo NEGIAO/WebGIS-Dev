@@ -19,6 +19,7 @@ from typing import Optional
 
 from fastapi import Request
 
+from core.log_sanitizer import sanitize_log_text
 from core.net_guard import is_private_ip
 from services.ip_geo import IpGeoResult, ip_geo_service
 
@@ -78,12 +79,12 @@ class RequestGeo:
 
 
 def _mask_ip(ip: str) -> str:
-    """调试日志脱敏：仅保留网段前缀，避免完整客户端 IP 落盘。"""
+    """调试日志脱敏：仅保留网段前缀并剥离行分隔符，避免完整客户端 IP 落盘与日志注入。"""
     if "." in ip:
         parts = ip.split(".")
-        return ".".join(parts[:2] + ["*", "*"]) if len(parts) == 4 else "*.*.*.*"
+        return sanitize_log_text(".".join(parts[:2] + ["*", "*"])) if len(parts) == 4 else "*.*.*.*"
     if ":" in ip:
-        return ip.split(":", 2)[0] + "::*"
+        return sanitize_log_text(ip.split(":", 2)[0] + "::*")
     return "***"
 
 
@@ -107,7 +108,7 @@ async def resolve_ip_geo(ip: str, *, prefer_amap: bool = True) -> RequestGeo:
     try:
         result = await ip_geo_service.locate(clean_ip, prefer_amap=prefer_amap, use_cache=True)
     except Exception as exc:
-        logger.debug("IP 地理解析失败（静默留空）: ip=%s, error=%s", _mask_ip(clean_ip), exc)
+        logger.debug("IP 地理解析失败（静默留空）: ip=%s, error=%s", sanitize_log_text(_mask_ip(clean_ip)), sanitize_log_text(exc))
         return RequestGeo.empty(clean_ip)
     return RequestGeo.from_geo(result) if result else RequestGeo.empty(clean_ip)
 

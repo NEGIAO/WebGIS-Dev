@@ -31,6 +31,7 @@ from core.crs_service import (
     reproject_geotiff_bytes,
     resolve_crs_definition,
 )
+from core.log_sanitizer import sanitize_log_text
 
 logger = logging.getLogger(__name__)
 
@@ -160,13 +161,13 @@ async def reproject_raster_endpoint(
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             logger.info(
                 "GeoTIFF 重投影完成: %s -> %s size=%sx%s in=%.2fMB out=%.2fMB overviews=%s elapsed=%.0fms",
-                meta.get("sourceCrs", ""),
-                meta.get("targetCrs", target_crs),
-                meta.get("width", ""),
-                meta.get("height", ""),
+                sanitize_log_text(meta.get("sourceCrs", "")),
+                sanitize_log_text(meta.get("targetCrs", target_crs)),
+                sanitize_log_text(meta.get("width", "")),
+                sanitize_log_text(meta.get("height", "")),
                 len(data) / (1024 * 1024),
                 len(out_bytes) / (1024 * 1024),
-                include_overviews,
+                sanitize_log_text(bool(include_overviews)),
                 elapsed_ms,
             )
         finally:
@@ -184,7 +185,7 @@ async def reproject_raster_endpoint(
         ) from exc
     except RasterioError as exc:
         # 文件损坏 / 截断 / 重投影计算失败：属上传内容问题，不回显 GDAL 内部路径，记日志后返回 400
-        logger.info("GeoTIFF 重投影失败（输入文件问题）: %s", exc)
+        logger.info("GeoTIFF 重投影失败（输入文件问题）: %s", sanitize_log_text(exc))
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="GeoTIFF 文件无法读取或重投影计算失败，请确认文件为有效的 GeoTIFF",

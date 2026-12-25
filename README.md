@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.52）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.53）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -38,7 +38,7 @@
 
 | | |
 |:---|:---|
-| **AI 影像地理重建** | 导出标准画幅瓦片 PNG 供外部 AI 超分重建、要素提取、变化检测或目标识别，一键回注 WGS84/EPSG:3857 坐标与 RGBA 透明通道为 GeoTIFF，直入 2D/3D 地图参与量测与分析 |
+| **AI 影像地理重建** | 打通普通影像与 GIS 数据的完整闭环：导出标准画幅瓦片 PNG 交由外部 AI 超分重建、要素提取、变化检测或 3D 生成，一键回注 GeoTIFF / 2D 矢量 / 3D 模型坐标，并支持将 GeoTIFF 与 AI 分类/透明图直接矢量化为 RFC 7946 GeoJSON，自动分色回流 2D/3D 地图与 TOC 参与量测分析 |
 | **多坐标系支持** | 本地离线解析 EPSG / URN / WKT1 / WKT2 / ESRI PRJ / `+proj=`（不依赖外网 epsg.io）；自动识别 CGCS2000 / 西安 80 / 北京 54 / UTM 南北半球 / HK80 / TWD97 并提示七参数基准风险；非原生 CRS 导入前遮罩确认——矢量前端 proj4 重投影、GeoTIFF 走后端 rasterio 精确重投影（含 Helmert 基准转换与色表/掩膜保留） |
 | **双引擎同源切换** | 视图状态双向同步，URL 分享可还原 |
 | **非标准瓦片纠偏** | GCJ-02 / BD-09 逐瓦片重采样到 WGS-84，双引擎零改造 |
@@ -88,7 +88,7 @@
 | **🏢 建筑白模抓取** | **✨ AI 影像地理重建** |
 | <a href="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6"><img src="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6" width="400" alt="建筑白模抓取演示" /></a> | <a href="./frontend/public/images/georef-ai-preview.webp"><img src="./frontend/public/images/georef-ai-preview.webp" width="400" alt="AI 影像地理重建效果演示" /></a> |
 
-<sub>✨ **AI 影像地理重建**：打通普通 PNG/JPG 与 GIS 坐标数据的最后一步——下图为 AI 超分辨率重建后一键还原 GeoTIFF 坐标并叠加底图的效果，同一工作流亦可用于 AI 要素提取、变化检测与目标识别。</sub>
+<sub>✨ **AI 影像地理重建**：打通普通影像与 GIS 数据的完整闭环——导出标准画幅瓦片交由外部 AI 加工，一键回注 GeoTIFF / 2D 矢量 / 3D 模型坐标，更支持将 GeoTIFF 与 AI 分类/透明图直接矢量化为 RFC 7946 GeoJSON 并自动分色加载到地图与 TOC。</sub>
 
 </div>
 
@@ -200,9 +200,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.53** | 2026-12-25 | 暂存区三路整合为唯一版本：Security & Quality 残留 305 条清理（28 处 `py/log-injection` 调用点清洗、CodeQL 默认安全套件与 `paths-ignore` 配置、误报注释）及 Pillow Dependabot `#188`（`ImageMath` 零命中）解码白名单与像素上限加固；AI 影像地理重建闭环落地（`/vectorize/inspect` & `/vectorize`、8 邻域平坦主色聚类、5×5 圆盘去鬼影与锁角 Taubin 平滑、RFC 7946 GeoJSON 自动分色回流地图/TOC，并同步更新 Landing 首页说明文字）；建筑数据抓取与拓扑升级（新增纯 TS 共享平面几何内核 `planarRing`/`planarBoolean` 与高德整数格网拓扑，统一高德/腾讯/天地图整数优先缝合与重叠审计）；以及本轮三路并行 Code Review 定点修复（控制字符清洗与 URL 密钥脱敏、预检独立限流与信号量 503 超时、响应头字节限长、`uint16`/nodata/调色板与旋转 GeoTIFF 修复、前端模式切换/色卡拆分/空要素与 3D 切回修复、半平面裁剪防崩溃、WGS-84 尺度容差与孔感知重叠判定、全链路 x-sweep 性能优化）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.52** | 2026-12-25 | 安全告警深度审计与真问题修复（L3）：`core/net_guard.py` 新增 `SSRFBlockedError`、无缓存公网 DNS 解析 `resolve_public_ips`、`validate_outbound_url` 与 TCP 建连阶段 IP 绑定 `SafeAsyncNetworkBackend`，并在 `tile_engine.py` / `georef_engine.py` 补齐仅 `http`/`https`、私网/回环/链路本地/元数据（`169.254.169.254` 等）拦截、逐跳重定向校验（上限 5 跳、`follow_redirects=False`）、`trust_env=False`、`Content-Length`/流式 8 MiB 体积上限与超时钳制（保持 `PROXY_ALLOW_PRIVATE_HOSTS=false`、`DOWNLOAD_ALLOW_PRIVATE_HOSTS=false`）；新增 `core/log_sanitizer.py` 在 `_SeqFormatter` 与 `monitor._LogBroadcastHandler` 格式化层统一剥离 CR/LF 与 Unicode 行分隔符（覆盖 30 条 Log Injection）；前端 `useLocale.ts` 拒绝原型污染键、`urlParamSanitizer.ts` 改用 `ReadonlyMap` 白名单、`osmTileFallback.ts`/`basemapProviderFactory.ts` 改用 WHATWG `URL` 严格比对 `hostname`；同步核实 Worker `postMessage`、DOMParser XML、OAuth 前端分发、非口令 SHA-256、CI 正则与 Pillow `ImageMath` 为误报/不受影响（未改质量类与 vendored Cesium），新增前后端安全回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.51** | 2026-12-25 | 暂存区整批整合为唯一版本：非原生 GeoTIFF 前后端双模重投影与智能推荐（OL 2D + Cesium 3D，含控制网像元级重采样与 `GlobalLoading` 双模卡片）；OL 2D 无金字塔小分块虚拟金字塔 `DataTile` 源消除缩小时缓存抖动与显示不全；后端 `/api/geo/raster/reproject` 加速（`zlevel=1`、`include_overviews`、信号量 `503` 快速失败）与前端 `45s` 超时/阶段进度/移动端 `> 25 MB` 安全回退；修复 `arraybuffer`/无类型 `Blob` 402 JSON 错误体截断；共享资源目录树文件夹默认折叠；本轮 Code Review 定点修复 URL 体积回填与二次下载、`tiff` 句柄闭环、RGBA 虚拟金字塔 alpha 预乘降采样、Cesium `CANCELLED` 错误码与画布回收、`asyncio.timeout` 信号量安全、`ArrayBuffer.isView` 解析及 `ImageData` 零拷贝。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.50** | 2026-12-25 | 暂存区整批整合为唯一版本：归并 V3.7.49 后两轮 13 次全栈深度工程优化提交（Round 1 `W1-A`–`W5-A` + Round 2 `R2-W1`–`R2-W5`）——新增 `CheckBundleBudget` 与 `CheckArchGuardrails` 两道 CI 门禁，入口 JS gzip `57.68→23.27 kB`（`-59.7%`）、`HomeView` `-25.8%`、`CesiumContainer` `-11.1%`，零 `[INEFFECTIVE_DYNAMIC_IMPORT]` 警告；修复 7 处监听/定时器泄漏并以 `shallowRef`+`markRaw` 将 50k 要素扫描提速 `22.6×`；后端新增 `BenchmarkBackend` 基准，`OnlineUserTracker` 二级索引提速 `113×`、SQLite 单事务合并写 `-57.7%`、公告/留言/概览代际感知缓存、SSE O(N) 工具拼接与 GDAL/下载异步卸载；前后端循环依赖清零并删除遗留聚合桶，按职责拆分 9+3 个超大模块（`TS>700: 28→23`、`PY>850: 5→2`）；落地 UI 面板 URL 压缩状态与 `PanelPort` 三期（含 `cesium.mod.*`、`float.ol*` 与统一事件出口）、`hardcoded_hex` `435→172`、11 面板 40px 触屏热区、22 模板 i18n、132 个显式 `type="button"` 与盲区单测；修复本轮 Code Review 检出的 4 处边界缺陷（`FloatingAccountPanel` 打开同步、`CesiumToolPanel` 恢复展开与 `cesium.*` 清理、`useHomePanelUrlSync` 鉴权时机/游客判定与跨引擎清理、`tracker.py` `device_presence_id` 抑制快路径）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -270,6 +270,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.52 · 开发中 · 最后更新 2026-12-25</sub>
+<sub>V3.7.53 · 开发中 · 最后更新 2026-12-25</sub>
 
 </div>

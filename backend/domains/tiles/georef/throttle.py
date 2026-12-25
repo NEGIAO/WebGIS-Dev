@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from config import get_int
 
@@ -56,27 +56,29 @@ def _sweep_if_needed(now: float) -> None:
         _buckets.pop(key, None)
 
 
-def try_acquire(subject: str) -> Tuple[bool, int]:
-    """尝试为一次 export / restore 请求占用一个配额位。
+def try_acquire(subject: str, max_requests: Optional[int] = None) -> Tuple[bool, int]:
+    """尝试为一次 export / restore / vectorize 请求占用一个配额位。
 
     Args:
-        subject: 配额主体（登录 username 或游客 guest_uid）。
+        subject: 配额主体（登录 username 或游客 guest_uid，可附加子桶后缀）。
+        max_requests: 可选覆盖单窗口上限；为 `None` 时沿用全局 `MAX_REQUESTS`。
 
     Returns:
         `(allowed, retry_after_seconds)`。`allowed=False` 时第二项为建议的等待秒数
         （≥1），供响应头 `Retry-After` 与前端文案使用。
 
-    核心逻辑：滑动窗口内保留最近 MAX_REQUESTS 次时间戳；未超限则记录本次并放行，
+    核心逻辑：滑动窗口内保留最近 limit 次时间戳；未超限则记录本次并放行，
     超限则不记录、按最老一条时间戳推算还需等待多久。
     """
     key = str(subject or "").strip() or "anonymous"
+    limit = MAX_REQUESTS if max_requests is None else max(1, int(max_requests))
     now = _now()
     cutoff = now - WINDOW_SECONDS
 
     with _lock:
         stamps = [stamp for stamp in _buckets.get(key, []) if stamp >= cutoff]
 
-        if len(stamps) >= MAX_REQUESTS:
+        if len(stamps) >= limit:
             # 不记录被拒绝的请求，否则持续重试会把窗口越推越远（惩罚性滚雪球）
             _buckets[key] = stamps
             # 向上取整到秒，并钳在窗口内：`+1` 会给出「60 秒窗口却要等 61 秒」的别扭文案

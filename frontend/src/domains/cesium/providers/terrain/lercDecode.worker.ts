@@ -28,6 +28,7 @@ const workerScope = self as unknown as {
     postMessage(message: any, transfer?: Transferable[]): void;
 };
 
+// codeql[js/missing-origin-check] Dedicated Web Worker 仅接收同源宿主线程消息，MessageEvent.origin 恒为空串
 workerScope.onmessage = (event) => {
     const { id, buffer } = event.data || {};
     try {

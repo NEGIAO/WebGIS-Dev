@@ -84,6 +84,7 @@ export class Instance {
 			const errorMessage = String(this.route.query?.message || '第三方登录失败').trim();
 			this.clearCallbackQuery();
 
+			// codeql[js/user-controlled-bypass] 仅驱动前端回调页展示分支，真实鉴权由后端一次性 bind ticket + 会话归属强制校验
 			if (status === 'bind_pending' && ticket) {
 				try {
 					await apiAuthCompleteOAuthBind(provider, ticket);
@@ -106,6 +107,7 @@ export class Instance {
 				return;
 			}
 
+			// codeql[js/user-controlled-bypass] 仅驱动前端回调页展示分支，真实鉴权由后端一次性 login ticket 强制校验
 			if (status === 'success' && ticket) {
 				try {
 					const result = await apiAuthExchangeOAuthLoginTicket(ticket);
@@ -142,7 +144,7 @@ export class Instance {
 
 	private resolveRedirectTarget() {
 		const redirect = String(this.route.query?.redirect || '/home').trim();
-		const safeRedirect = redirect.startsWith('/') ? redirect : '/home';
+		const safeRedirect = redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/home';
 		const persistedPositionCode = peekPersistedPositionCode();
 		return injectPositionCodeToPath(safeRedirect, persistedPositionCode);
 	}

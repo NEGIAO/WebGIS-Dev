@@ -26,7 +26,7 @@ from typing import Any, Dict
 
 from config import build_public_config, get_settings, get_str, masked_summary
 
-from core.log_sanitizer import SanitizingFormatter
+from core.log_sanitizer import SanitizingFormatter, sanitize_log_text
 from core.time_utils import hourly_chime_task
 
 from fastapi import FastAPI, HTTPException, Request
@@ -410,8 +410,8 @@ def _warn_origin_unlisted(origin: str, detail: str) -> None:
     logger.warning(
         "CORS 拒绝了未登记来源 %s（%s）：响应不会带 Access-Control-Allow-Origin，"
         "浏览器将报 CORS 失败。如需放行，请把该来源加入 CORS_ALLOWED_ORIGINS 后重启服务。",
-        origin,
-        detail,
+        sanitize_log_text(origin),
+        sanitize_log_text(detail),
     )
 
 
@@ -550,6 +550,9 @@ app.add_middleware(
         "X-Georef-3D-Scale-Mode",
         "X-Georef-3D-Ground-Size",
         "X-Georef-3D-Auto-Scale",
+        "X-Georef-Vectorize-Mode",
+        "X-Georef-Vectorize-Total-Area",
+        "X-Georef-Vectorize-Classes",
         "Retry-After",
     ],
 )
@@ -565,7 +568,7 @@ async def global_exception_handler(request: Request, exc: Exception):
     error_detail = str(exc)[:500]
     logger.error(
         "未处理异常 [%s %s]: %s: %s",
-        request.method, request.url.path, error_type, error_detail,
+        sanitize_log_text(request.method), sanitize_log_text(request.url.path), sanitize_log_text(error_type), sanitize_log_text(error_detail),
         exc_info=True,
     )
     content: dict[str, Any] = {

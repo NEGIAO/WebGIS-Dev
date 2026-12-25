@@ -1,22 +1,25 @@
-# AI 影像地理重建架构（GeoTIFF / GeoJSON / 3D Tiles 坐标回注）
+# AI 影像地理重建与影像矢量化架构（GeoTIFF / GeoJSON / 3D Tiles / Raster-to-Vector）
 
-> 状态：**已实现并持续加固**（设计批准 2026-12-11，V3.7.28 落地；V3.7.29–V3.7.37 陆续补强；V3.7.38 扩展 2D 矢量与 3D 模型）
-> 功能定位：把地图框选范围导出为**无坐标 PNG**供外部 AI/Blender/Agent 编辑（超分、要素提取、矢量建模、三维建模），再把外部产物**无损锚定回原地理范围**：栅格 → GeoTIFF、局部 GeoJSON → RFC 7946 WGS84 GeoJSON、局部 GLB → 3D Tiles 1.1 ZIP，均可回到 2D/3D 地图参与量测与分析。
-> 权威来源：本文结合「设计文档 + 实际代码」整理；原始方案见 [`../TODO/archive/2026-12-11-geotiff-ai-roundtrip-plan.md`](../TODO/archive/2026-12-11-geotiff-ai-roundtrip-plan.md)，实施记录见 [`../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md`](../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md)。
+> 状态：**已实现并持续加固**（设计批准 2026-12-11，V3.7.28 落地；V3.7.29–V3.7.37 陆续补强；V3.7.38 扩展 2D 矢量与 3D 模型；2026-12-25 补齐影像矢量化（Raster-to-Vector）全栈闭环、5×5 圆盘去鬼影/锁角 Taubin 平滑与真实高德样本调优）
+> 功能定位：把地图框选范围导出为**无坐标 PNG**供外部 AI/Blender/Agent 编辑（超分、要素提取、语义分割、矢量建模、三维建模），再把外部产物**无损锚定回原地理范围**：栅格 → GeoTIFF、局部 GeoJSON → RFC 7946 WGS84 GeoJSON、局部 GLB → 3D Tiles 1.1 ZIP；同时支持**纯本地影像矢量化**（带坐标 GeoTIFF 直入或 AI 分类/透明底图 ± `.georef.json` 一步直出），生成精确 RFC 7946 WGS84 GeoJSON 并按类别自动分色加载至 2D 地图与 TOC 参与属性查看和量测。
+> 权威来源：本文结合「设计文档 + 实际代码 + 实测基准」整理；原始方案见 [`../TODO/archive/2026-12-11-geotiff-ai-roundtrip-plan.md`](../TODO/archive/2026-12-11-geotiff-ai-roundtrip-plan.md)，初始实施记录见 [`../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md`](../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md)，影像矢量化与平滑调优记录见 [`../LLM_record/26-12/2026-12-25/2026-12-25-georef-raster-to-vector.md`](../LLM_record/26-12/2026-12-25/2026-12-25-georef-raster-to-vector.md)。
 
 ---
 
 ## 1. 一句话架构
 
-**产物内容与地理语义解耦**：本平台不接任何生图/建模/矢量化模型；外部工具只改内容，平台负责位置。导出的 PNG 带坐标元数据副本，栅格回注用「原始幅面 ÷ 实际像素数」现算六参数；矢量与模型回注复用同一幅面不变量，分别映射到 WGS84 与 ENU→ECEF，**全程不重采样、不改外部产物内容**。
+**产物内容与地理语义解耦**：本平台不接任何生图/建模/视觉 AI 模型；外部工具只改内容，平台负责空间位置与几何矢量转换。导出的 PNG 带坐标元数据副本，栅格回注用「原始幅面 ÷ 实际像素数」现算六参数；矢量与模型回注复用同一幅面不变量，分别映射到 WGS84 与 ENU→ECEF，**回注全程不重采样、不改外部产物内容**。影像矢量化作为第 4 支线打通最后一环，在纯本地零新增依赖条件下将栅格/AI 分类图提取为严格 RFC 7946 WGS84 GeoJSON，并通过唯一值 `StyleDocument` 自动分色回流至地图与 TOC。
 
-```
+```text
 框选范围 + 底图 → 后端选 z / 裁瓦片 → PNG(tEXt) + .georef.json
       → 外部 AI / Blender / Agent 产出
-      ├─ 编辑影像 (±sidecar) → restore → GeoTIFF（四角自检）
-      ├─ 局部 GeoJSON + sidecar → restore-vector → RFC 7946 WGS84 GeoJSON
-      └─ 局部 GLB + sidecar → restore-3d → tileset.json + model.glb 的 3D Tiles 1.1 ZIP
-      → 走既有导入管线回到地图
+      ├─ 编辑影像 (±sidecar) → restore → GeoTIFF（四角自检）──► 自动加载至 OL 地图
+      │                                         └─ 「继续矢量化」内存直连 ──┐
+      ├─ 带坐标 GeoTIFF / 分类与透明底图 (±sidecar) ◄───────────────────────┘
+      │     → vectorize/inspect → vectorize → RFC 7946 WGS84 GeoJSON
+      │     → 唯一值分类 StyleDocument ──► 自动分色加载至 OL 地图 + TOC
+      ├─ 局部 GeoJSON + sidecar → restore-vector → RFC 7946 WGS84 GeoJSON（下载后拖入）
+      └─ 局部 GLB + sidecar → restore-3d → tileset.json + model.glb 的 3D Tiles 1.1 ZIP（下载后拖入 Cesium）
 ```
 
 ---
@@ -25,11 +28,12 @@
 
 | 纳入 | 不纳入 |
 |---|---|
-| `/api/georef/{estimate,export,restore,restore-vector,restore-3d}` 五个端点 | 生图/建模/矢量化模型 API、密钥与模型配额 |
-| TopBar 功能菜单入口 + SidePanel 独立面板（三段式向导，栅格/矢量/模型三模式） | 编辑后图层自动上地图（用户走既有数据导入） |
-| PNG 内嵌 `tEXt` + `.georef.json` 双元数据通道；矢量/模型强制 `.georef.json` | 世界文件 `.pgw`、外部坐标文件猜测 |
-| 复用既有底图预设、瓦片引擎、登录态、SSRF 校验、3D Tiles 导入管线 | 代理 / 纠偏 / `/proxy/*` / `/tiles/*`（平台红线，见 `tile-rectify-system.md`） |
-| 导出/所有回注**不扣下载配额**，但按主体限频 | 配额扣减（用户 2026-12-11 明确决策） |
+| `/api/georef/{estimate,export,restore,restore-vector,restore-3d,vectorize/inspect,vectorize}` 七个端点 | 外部 AI 生图/建模/视觉 API、密钥与模型配额 |
+| TopBar 功能菜单入口 + SidePanel 独立面板（三段式向导；步骤 3 为 2×2 模式网格：栅格 GeoTIFF / 影像矢量化 / 2D 矢量 / 3D 模型） | 服务端重型视觉/深度学习依赖（严禁引入 OpenCV / SciPy 以防 HF Space 镜像膨胀） |
+| 栅格回注与影像矢量化自动上图（`restore-ready` → `useHomePanels.ts` → `importIntoActiveScene` → OL 地图与 TOC，矢量化自动按 `class`/`source_color` 分色） | 2D 矢量回注 / 3D Tiles 回注自动上图（由用户下载后拖入对应 2D/3D 场景） |
+| PNG 内嵌 `tEXt` + `.georef.json` 双元数据通道；GeoTIFF 直入内置坐标；矢量/模型强制 `.georef.json` | 世界文件 `.pgw`、外部坐标文件猜测 |
+| 复用既有底图预设、瓦片引擎、登录态、SSRF 校验、统一导入管线与 portrayal 唯一值表达 | 代理 / 纠偏 / `/proxy/*` / `/tiles/*`（平台红线，见 [`tile-rectify-system.md`](tile-rectify-system.md)） |
+| 导出、全部回注与矢量化**不扣下载配额**，但写/重算端点按主体限频 | 配额扣减（用户 2026-12-11 明确决策） |
 
 依赖：`pillow`、`rasterio`、`python-multipart`、`shapely`、`pyproj`、`numpy` 均已在 `backend/pyproject.toml`，**零新增 Python 依赖**；`app.py` 仅增加 `georef_router` 挂载，不挂 `tiles_router`。
 
@@ -50,6 +54,12 @@
 | 模型尺度修正 | `true_width_m=width_m·cos(lat_c)`、`true_height_m=height_m·cos(lat_c)`；中心/四至由投影坐标现算，不信任展示用 `bbox_4326` | `model3d_engine.restore_model3d_tileset()` |
 | Blender→glTF→3D Tiles | Blender `(E,N,U)` 经默认 `+Y Up` 导出写为 glTF `(E,U,−N)`；Cesium 加载 `.glb` 自动还原 ENU，故 `root.transform` **只做 ENU→ECEF，不额外绕 X 轴旋转 90°** | 同上 + `tilesetLoader.ts` |
 | 传输快照 | 元数据 `(x0,y0,width_m,height_m)` 在导出时固化，编辑后尺寸/局部坐标系变化不影响范围 | `metadata.py` v1 契约 |
+| 像素空间提取（GDAL） | `shapes(..., transform=Affine.identity())` 在精确像素空间完成小洞过滤、平滑、倒角还原与半宽校验，再一次性仿射变换并批量投影至 WGS84；规避 EPSG:4326 经纬度各向异性扭曲，且无 OpenCV `findContours` 像素中心语义造成的 `-0.5 px` 左上偏移与 `-1.0 px` 宽高缩水 | `vectorize_engine.vectorize_raster()` |
+| 8 邻域平坦内部主色 | 6-bit 粗量化（`>> 2`）+ 8 邻域通道最大差 `<= 6` 平坦度门禁（占比 `< 15%` 或 `< 32` 样本自动回退全像元采样以兼容高噪航拍图）+ RGB 欧氏距离 `<= 11.0` 贪心归并 + 2 轮有界质心精炼（`<= 16.0`），兼顾浅色底图防吞没与清除 1–2 px 抗锯齿过渡色 | `vectorize_engine._extract_palette()` |
+| 竞争背景原型归类 | 未勾选主色以 `class_id = 0` 竞争原型参与最近 RGB 欧氏距离竞争（已选色优先于同名背景色），默认 `color_tolerance = 22.0` | `vectorize_engine._build_label_map()` |
+| 单值互斥与去鬼影防线 | `sieve` → 按像素面积降序竞争写入同一张 `int32 label_map`，非线状类执行半径 2 近似圆盘 `5×5` 开运算（Minkowski 分解 `H3 ⊕ V3 ⊕ Cross3` = 21 点，仅 8 次布尔切片，反扩张 $M \circ B \subseteq M$ 永不侵占他类）→ 主类优先非侵占 `3×3` 闭运算补 1 px 细缝；提取后逐分量校验 `mean_half_width = area / perimeter >= 1.8 px`（道路/线状类 `is_linear_class` 豁免开运算与条带过滤） | `vectorize_geometry.apply_exclusive_morph_clean()` / `filter_thin_ribbons()` |
+| 三阶段保角平滑与小洞过滤 | `filter_small_holes` 按 `min_area_m2` 剔除碎噪点内环 → ① `simplify(0.75 px)` 去 1 px 台阶 → ② 短倒角还原（`25° < ang < 115°`, `l_mid <= 3.6 px`, 邻边 `> 3 px`，兼容 `(n-1, 0)` 环绕）+ 锁角（`< 125°` 且两侧边长 `> 3 px`）+ 2 轮等弧长截断 Taubin 保体积平滑（`λ=0.5, μ=-0.53, max_step=2.5 px`；面积坍缩 `< 25%` 回退）→ ③ 终抽稀 `simplify_px`（默认 `1.1`）+ `make_valid` | `vectorize_geometry.filter_small_holes()` / `smooth_and_simplify_pixel_geometry()` |
+| 测地线量测与 RFC 7946 | 投影后 `_orient_rfc7946`（外环 CCW、内环 CW），`pyproj.Geod(ellps="WGS84")` 计算真实 `area_m2` / `perimeter_m`，写入顺序 `id`（`{class}_{seq:03d}`）、`class`、`class_cn`、`source_color`、`pixel_area`，并执行四角+中心逆投影自检 | `vectorize_engine.vectorize_raster()` |
 
 ---
 
@@ -59,45 +69,57 @@
 flowchart TD
     subgraph FE["前端（Vue 3；导出框选依赖 OpenLayers）"]
         MENU["TopBar 功能菜单 → emit('open-georef')"]
-        HOME["HomeView.openGeorefPanel()<br/>强制切回 OL 2D（ExtentPicker 依赖 provide('olMap')）"]
+        HOME["useHomePanels.openGeorefPanel()<br/>强制切回 OL 2D（ExtentPicker 依赖 provide('olMap')）"]
         SIDE["SidePanel v-show='georef' 懒加载"]
-        STUDIO["GeorefStudio.vue / .ts<br/>框选 + 底图预设 + 三段式向导<br/>步骤2提示词：栅格 / 2D 矢量 / 3D Blender<br/>步骤3回注：栅格 / 矢量 / 模型"]
-        API["api/georef.ts<br/>estimate / export / restore / restore-vector / restore-3d<br/>长超时 · 进度 · multipart"]
-        UTIL["georefTransfer.ts · georefAspectRatio.ts<br/>georefPromptPresets.ts（tw/th 真实地面尺寸）"]
+        STUDIO["GeorefStudio.vue / .ts<br/>框选 + 底图预设 + 三段式向导<br/>步骤3：2×2 模式网格"]
+        RESTORE_C["useGeorefRestore.ts<br/>栅格 / 2D矢量 / 3D模型编排<br/>缓存 lastRestoredRaster"]
+        VEC_UI["GeorefVectorizeWorkbench.vue / .ts<br/>自适应双视图（透明前景 / 主色色卡）<br/>可折叠高级设置（含轮廓平滑开关）"]
+        VEC_C["useGeorefVectorize.ts + georefVectorizeUtils.ts<br/>预检防竞态 / 色卡合并拆分 / 唯一值 StyleDocument"]
+        API["api/georef.ts<br/>7 端点封装 · 长超时 · 进度 · multipart"]
+        INBOUND["useHomePanels.handleGeorefRestored()<br/>→ importIntoActiveScene(intake, 'ol')"]
+        MAP["OL 地图与 TOC 图层树<br/>唯一值分色渲染 / 属性查询 / 量测"]
     end
 
-    subgraph BE["后端（FastAPI）"]
+    subgraph BE["后端（FastAPI · 零新增依赖）"]
         R1["GET /estimate → plan_export()"]
-        R2["POST /export → plan_export → _resolve_valid_zoom → export_png"]
-        R3["POST /restore → restore_geotiff"]
-        R4["POST /restore-vector → restore_vector_geojson"]
-        R5["POST /restore-3d → restore_model3d_tileset"]
+        R2["POST /export → export_png()"]
+        R3["POST /restore → restore_geotiff()"]
+        R4["POST /restore-vector → restore_vector_geojson()"]
+        R5["POST /restore-3d → restore_model3d_tileset()"]
+        R6["POST /vectorize/inspect → inspect_raster_for_vectorize()"]
+        R7["POST /vectorize → vectorize_raster()"]
         ENG["georef_engine.py"]
-        VEC["vector_engine.py：Shapely + pyproj"]
-        M3D["model3d_engine.py：GLB AABB + 3D Tiles 1.1 ZIP"]
-        META["metadata.py：GeorefMetadata v1"]
-        THR["throttle.py：按主体滑动窗口限频"]
+        VEC["vector_engine.py（Shapely + pyproj）"]
+        M3D["model3d_engine.py（GLB AABB + 3D Tiles 1.1）"]
+        VZ["vectorize_engine.py（GTiff/PIL 双入口 + 聚类 + 投影）"]
+        VG["vectorize_geometry.py（5×5 圆盘 + 互斥 + 锁角 Taubin）"]
+        META["metadata.py（GeorefMetadata v1）"]
+        THR["throttle.py（按主体滑动窗口限频）"]
         TILE["domains/tiles/download/tile_engine.py"]
     end
 
     MENU --> HOME --> SIDE --> STUDIO
-    STUDIO --> API
+    STUDIO --> RESTORE_C
+    STUDIO --> VEC_UI --> VEC_C
+    RESTORE_C -->|"继续矢量化（内存直连）"| VEC_C
+    RESTORE_C --> API
+    VEC_C --> API
+    RESTORE_C -->|"restore-ready（GeoTIFF intake）"| INBOUND
+    VEC_C -->|"restore-ready（GeoJSON + unique StyleDocument）"| INBOUND
+    INBOUND --> MAP
     API --> R1 --> ENG
     API --> R2 --> ENG --> TILE
     API --> R3 --> META --> ENG
     API --> R4 --> META --> VEC
     API --> R5 --> META --> M3D
+    API --> R6 --> VZ
+    API --> R7 --> VZ --> VG
     R2 -.-> THR
     R3 -.-> THR
     R4 -.-> THR
     R5 -.-> THR
-    R2 -.->|"不扣配额"| FREE["无配额扣减"]
-    R3 -.-> FREE
-    R4 -.-> FREE
-    R5 -.-> FREE
-    STUDIO -.->|"步骤2：外部 AI / Agent / Blender"| AI["Gemini / GPT / 千问 / 豆包 / 混元 / Blender"]
-    AI -.->|"PNG / GeoJSON / GLB"| STUDIO
-    M3D -.->|"3D Tiles ZIP"| IMPORT["Cesium 既有本地导入管线<br/>blob URL 重写 content.uri → model.glb"]
+    R7 -.-> THR
+    M3D -.->|"3D Tiles ZIP"| CESIUM["Cesium 既有本地导入管线<br/>blob URL 重写 content.uri → model.glb"]
 ```
 
 ---
@@ -106,15 +128,17 @@ flowchart TD
 
 ### 5.1 模块与职责
 
-```
+```text
 backend/domains/tiles/georef/
-├── __init__.py          # 子域出口
-├── router.py            # 五个端点、Pydantic 请求模型、登录态、限频、上传限制
-├── georef_engine.py     # plan_export / 层级探测 / PNG 导出+tEXt / GeoTIFF 回注+自检
-├── vector_engine.py     # 局部 GeoJSON → RFC 7946 / Shapely 拓扑修复 + pyproj
-├── model3d_engine.py    # 局部 GLB → ENU/ECEF root.transform → 3D Tiles 1.1 ZIP
-├── metadata.py          # GeorefMetadata v1（Pydantic）与 tEXt↔JSON 解析
-└── throttle.py          # 进程内滑动窗口（按配额主体，非 IP）
+├── __init__.py            # 子域出口
+├── router.py              # 七个端点、Pydantic 请求模型、登录态、限频、并发闸与上传门禁
+├── georef_engine.py       # plan_export / 层级探测 / PNG 导出+tEXt / GeoTIFF 回注+自检
+├── vector_engine.py       # 局部 GeoJSON → RFC 7946 / Shapely 拓扑修复 + pyproj（共用投影与环序工具）
+├── vectorize_engine.py    # 影像矢量化主引擎（GTiff/PIL 双入口、8 邻域平坦聚类、竞争背景、测地线量测）
+├── vectorize_geometry.py  # 纯几何与形态学清洗（5×5 圆盘开运算、单值互斥、小洞/条带过滤、锁角 Taubin 平滑）
+├── model3d_engine.py      # 局部 GLB → ENU/ECEF root.transform → 3D Tiles 1.1 ZIP
+├── metadata.py            # GeorefMetadata v1（Pydantic）与 tEXt↔JSON 解析
+└── throttle.py            # 进程内滑动窗口（按配额主体，非 IP）
 ```
 
 ### 5.2 端点契约
@@ -147,69 +171,87 @@ backend/domains/tiles/georef/
   "image_base64": "iVBORw0...",
   "image_filename": "georef_google-satellite_1024.png",
   "metadata_filename": "georef_google-satellite_1024.georef.json",
-  "metadata": { /* §6 */ },
+  "metadata": { "version": 1, "crs": "EPSG:3857" },
   "info": { "zoom": 16, "planned_zoom": 17, "tile_count": 9, "downloaded_tiles": 9,
             "out_w": 1024, "out_h": 768, "native_w": 1024, "native_h": 768,
             "resolution_m": 0.28, "resampled": false }
 }
 ```
 
-流程：
-
-1. `_validate_tile_template()`（必须含 `{z}/{x}/{y}` 且非内网）+ `_normalize_bbox()`；
-2. `plan_export()` 选 z（见 §5.3）；
-3. `_resolve_valid_zoom()` 从计划层级向下探测有效影像（最多 5 级）；
-4. `build_geotiff_from_tiles()` + `clip_geotiff_to_bbox()` 得到精确 bbox；
-5. rasterio 读 3 波段 uint8，`out_long = min(max_edge, native_long)`，仅当缩小时用 Lanczos；
-6. Pillow 写 PNG（`optimize=True`），`PngInfo.add_text("georef", json)`；
-7. 从**裁剪后栅格 transform 现算** `x0/y0/width_m/height_m` 写 sidecar；
-8. `TemporaryDirectory` 自动清理；不扣配额。
+流程：`_validate_tile_template()`（含 `{z}/{x}/{y}` 且非内网）+ `_normalize_bbox()` → `plan_export()` 选 z → `_resolve_valid_zoom()` 最多下探 5 级 → `build_geotiff_from_tiles()` + `clip_geotiff_to_bbox()` → rasterio 读 3 波段 uint8（仅缩小时 Lanczos）→ Pillow 写 PNG（`PngInfo.add_text("georef", json)`）→ 从裁剪后栅格 transform 现算 metadata 写 sidecar → `TemporaryDirectory` 自动清理。
 
 **`POST /api/georef/restore`**（登录态，限频，`multipart/form-data`，不扣配额）
 
 - 字段：`image`（PNG/JPEG/WebP，≤8192×8192，≤32MB）、`metadata`（可选 `.georef.json`，≤1MB）。
-- 元数据源优先级：**sidecar 权威** → PNG `tEXt` 回落（外部平台重编码常丢 tEXt）。
-- 流程：PNG 截断预检（仅缺 IEND 可无损补齐）→ 像素流校验 → EXIF 方向归一 → 4 波段 alpha 判定 → 现算 `sx/sy` → `Affine` + WKT 写 GTiff（LZW、≥256px 用 TILED、>20M 像素 BIGTIFF）→ 回读四角/波段自检 → 返回 `image/tiff` blob。
+- 元数据源优先级：**sidecar 权威** → PNG `tEXt` 回落。
+- 响应头：`Content-Disposition`、`X-Georef-Aspect-Warning: 1`、`X-Georef-Downscaled-Warning: 1`、`X-Georef-Alpha-Preserved: 1`。
+
+**`POST /api/georef/restore-vector`**（V3.7.38，登录态，限频，不扣配额）
+
+- `multipart/form-data`：`geojson`（≤16MB）与**必需** `metadata`（`.georef.json`，≤1MB）。
+- 查询参数：`coord_space=pixel|normalized_1|normalized_1000`（默认 `pixel`）、`source_w/source_h`（可选）。
+- 响应：`application/geo+json`，`Content-Disposition` 为 `{safe_stem}_restored.geojson`；`X-Georef-Feature-Count` 必有，`X-Georef-Repaired-Features` / `X-Georef-Out-Of-Bounds` 仅在 >0 时返回。
+
+**`POST /api/georef/restore-3d`**（V3.7.38，登录态，限频，不扣配额）
+
+- `multipart/form-data`：`model`（glTF 2.0 `.glb`，≤64MB）与**必需** `metadata`。
+- 查询参数：`scale_mode=metric_enu|canvas_fit`（默认 `metric_enu`）、`altitude_m`（默认 0）、`heading_deg`（默认 0）。
+- 响应：`application/zip`（`tileset.json` + `model.glb`），`X-Georef-3D-Scale-Mode` / `X-Georef-3D-Ground-Size` / `X-Georef-3D-Auto-Scale`。
+- `tileset.json`：`asset.version='1.1'`、`asset.extras.georef`、`root.transform` 列主序、`boundingVolume.region` 取变换后 8 角点包络、`content.uri='model.glb'`。
+
+**`POST /api/georef/vectorize/inspect`**（2026-12-25，登录态，独立预检频率闸默认 24 次/60 秒，不扣配额）
+
+- `multipart/form-data`：`image`（GeoTIFF / PNG / JPEG / WebP，≤64MB，魔数严格分流）、`metadata`（可选 `.georef.json`，≤1MB）。
+- 查询参数：`max_colors`（2–24，默认 12）。
+- 安全解析：TIFF 魔数（`II*\x00` / `MM\x00*` / `II+\x00` / `MM\x00+`）固定以 `MemoryFile(data).open(driver="GTiff")` 打开（禁止经 Pillow 解码防 TIFF 解码风险，禁止 GDAL 自动探测 VRT/WMS），尺寸 `1..8192`、波段 `1..16`；普通图走 Pillow 白名单与 PNG 截断/像素流校验。
+- 返回：
+
+```json
+{
+  "status": "success",
+  "width": 2225,
+  "height": 2226,
+  "source_format": "geotiff",
+  "has_georef": true,
+  "georef_source": "geotiff",
+  "crs": "EPSG:3857",
+  "bbox_4326": [114.29, 34.81, 114.30, 34.82],
+  "pixel_size_m": [0.4909, 0.4885],
+  "has_alpha": false,
+  "transparent_ratio": 0.0,
+  "suggested_mode": "color_classes",
+  "palette": [{ "hex": "#dce9ef", "rgb": [220, 233, 239], "ratio": 0.3679, "pixel_count": 1821922 }]
+}
+```
+
+**`POST /api/georef/vectorize`**（2026-12-25，登录态，限频，不扣配额）
+
+- `multipart/form-data`：`image`（≤64MB）、`metadata`（可选 ≤1MB）、`config`（必填 JSON 字符串，≤64KB，经 `VectorizeConfig` Pydantic 严格校验）。
+- 核心配置项：`mode`（`"alpha" | "color_classes"`）、`alpha_threshold`（1–255，默认 128）、`alpha_class_id`/`alpha_class_cn`/`alpha_color`、`classes`（支持多色合并为同一语义类，≤32 组）、`background_colors`（≤64 个未勾选主色，作 `class_id=0` 竞争原型）、`color_tolerance`（默认 `22.0`，1–200）、`morph_clean`（默认 `true`）、`smooth_contour`（默认 `true`）、`keep_holes`（默认 `true`）、`min_area_m2`（默认 `5.0`）、`simplify_px`（默认 `1.1`，0–20）、`connectivity`（`4 | 8`，默认 `8`）。
+- 输出：标准 `application/geo+json`，每要素 `properties` 含 `id`（`{class}_{seq:03d}`）、`class`、`class_cn`、`source_color`、`area_m2`、`perimeter_m`、`pixel_area`；最大要素数 `20,000`。
 - 响应头：
 
 | 头 | 含义 |
 |---|---|
-| `Content-Disposition` | UTF-8 编码的 `{safe_name}_restored.tif` |
-| `X-Georef-Aspect-Warning: 1` | 宽高比偏差 > 2%（AI 加边框/裁切，按同范围拉伸） |
-| `X-Georef-Downscaled-Warning: 1` | 输出像素低于导出像素（范围正确但细节被降采样） |
-| `X-Georef-Alpha-Preserved: 1` | 检测到透明像素并以 4 波段 RGBA 保留（`ALPHA=YES`） |
-
-#### `POST /api/georef/restore-vector`（V3.7.38，登录态，限频，不扣配额）
-
-- `multipart/form-data`：`geojson`（`FeatureCollection` / `Feature` / 单几何，≤16MB）与**必需** `metadata`（`.georef.json`，≤1MB）。
-- 查询参数：`coord_space=pixel|normalized_1|normalized_1000`（默认 `pixel`）、`source_w/source_h`（可选，默认 `meta.out_w/out_h`）。
-- 流程序列：`parse_metadata()` → 归一化 Feature → `make_valid()` / `orient(sign=1.0)` → Shapely 2 批量坐标回调（`pyproj.Transformer(meta.crs → EPSG:4326, always_xy=True)`，第三维原样保留）→ 中心/四角逆投影自检（容差 `max(1e-6, 1e-12 × 坐标量级)`，避免大坐标误报）。
-- 响应：`application/geo+json`，UTF-8 `Content-Disposition` 为 `{safe_stem}_restored.geojson`；`X-Georef-Feature-Count` 必有，`X-Georef-Repaired-Features` / `X-Georef-Out-Of-Bounds` 仅在 >0 时返回。
-- sidecar 必填原因：GeoJSON 没有 PNG `tEXt` 通道，无法从文件本身恢复幅面契约。
-
-#### `POST /api/georef/restore-3d`（V3.7.38，登录态，限频，不扣配额）
-
-- `multipart/form-data`：`model`（glTF 2.0 `.glb`，magic `glTF` + version 2，≤64MB）与**必需** `metadata`。
-- 查询参数：`scale_mode=metric_enu|canvas_fit`（默认 `metric_enu`）、`altitude_m`（默认 0）、`heading_deg`（默认 0）。
-- 包围盒：纯 `struct` + `json` + `numpy` 解析 GLB JSON chunk 默认 scene；用 accessor `min/max` 与节点 TRS/matrix 的 8 角点求 glTF AABB，再按 `(E,U,−N) → (E,N,U)` 映射为 ENU。
-- `metric_enu`：缩放恒为 1，适合 Blender 按真实米建模；`canvas_fit`：等比 `s=min(true_width_m/dx, true_height_m/dy)`、水平居中、底面 `min_z` 归零，适合图生 3D/全幅网格。两者均按 `root.transform = M_enu_to_ecef · M_heading · M_local_fit` 组合。
-- 响应：`application/zip`（`tileset.json` + `model.glb` 位于根目录），`X-Georef-3D-Scale-Mode` / `X-Georef-3D-Ground-Size` / `X-Georef-3D-Auto-Scale` 暴露实际模式、真实地面尺寸与缩放倍数。
-- `tileset.json`：`asset.version='1.1'`、`asset.extras.georef`（中心经纬度/模式/真实尺寸/高度/偏航/缩放）、`geometricError=max(true_width_m,true_height_m)`、`root.transform` 16 元素**列主序**、`boundingVolume.region` 由「变换后模型 8 角点经 ECEF→WGS84」求包络（弧度四至 + 椭球高区间，覆盖 heading 旋转 / `canvas_fit` 缩放 / `altitude_m` 偏移）、`refine='ADD'`、`content.uri='model.glb'`。
+| `Content-Disposition` | UTF-8 编码的 `{safe_name}_vectorized.geojson` |
+| `X-Georef-Feature-Count` | 输出要素总数 |
+| `X-Georef-Repaired-Features` | 拓扑自动修复次数（仅 >0 时返回） |
+| `X-Georef-Vectorize-Mode` | 实际提取模式（`alpha` / `color_classes`） |
+| `X-Georef-Vectorize-Total-Area` | 测地线总面积（m²，保留 2 位小数） |
+| `X-Georef-Vectorize-Classes` | URL 编码 JSON 类别统计（前 16 类、名称截断 32 字符且编码后严格 ≤3072 字节：`class`/`class_cn`/`color`/`count`/`area_m2`；超长或缺失时前端自动由 GeoJSON body 兜底） |
 
 ### 5.3 自动选层级（`plan_export` + `_resolve_valid_zoom`）
 
-- `target_res = max(width_m, height_m) × cos(center_lat) / max_edge`（**地面分辨率**，不能直接用 3857 平面幅面）；
-- `zoom = resolution_to_zoom(target_res, center_lat)`（ceil：不劣于目标档位，高档位必须真请求更细瓦片）；
-- 提供 `max_zoom` 时封顶 `min(zoom, max_zoom)`（避免对只到 z18 的底图请求 z20/z21）；
-- **瓦片数 > `MAX_EXPORT_TILES`（实现为 256）直接 400 要求缩小范围，不静默降清晰度**（原方案写 64，实现已放宽）；
-- 输出长边 < `MIN_EXPORT_EDGE=256` → 400；
-- 高 zoom 空瓦片/统一占位图探测：取最多 3 个代表坐标（单瓦片时加 1 邻片），多片 SHA-256 完全相同视为占位图，逐级下探最多 5 级；全失败 → 502/400 要求换范围或底图。
+- `target_res = max(width_m, height_m) × cos(center_lat) / max_edge`（**地面分辨率**）；
+- `zoom = resolution_to_zoom(target_res, center_lat)`（ceil）；提供 `max_zoom` 时封顶 `min(zoom, max_zoom)`；
+- 瓦片数 > `MAX_EXPORT_TILES`（256）直接 400；输出长边 < `MIN_EXPORT_EDGE=256` → 400；
+- 高 zoom 空瓦片/占位图探测：取最多 3 个代表坐标（单瓦片加 1 邻片），多片 SHA-256 相同视为占位图，逐级下探最多 5 级。
 
 ### 5.4 透明与截断的工程处理（V3.7.29–V3.7.37 加固）
 
-- **透明底 PNG**：旧实现把 alpha 合成到白底，回注后出现白色实心块；现在只要确有非不透明像素就写 4 波段 RGBA，`ALPHA=YES` 让 GDAL 登记 `ColorInterp.alpha`；**不写 GDAL 内部 mask**（1-bit 会把半透明边缘二值化）。全不透明时仍写 3 波段，避免 25% 体积浪费。
-- **截断 PNG**：`_inspect_png_truncation()` 区分“仅缺 IEND”（无损补齐）与“真实数据缺失”（明确拒绝）；`_validate_png_pixel_stream()` 防 zlib 提前结束导致的半张图。
-- **安全**：`estimate` 不限频（纯算术、防抖高频调用）；`export/restore` 由 `throttle.py` 按**配额主体**（username / guest_uid，非可伪造 IP）做进程内滑动窗口，默认 12 次/60 秒，配置键 `GEOREF_RATE_LIMIT_MAX` / `GEOREF_RATE_LIMIT_WINDOW_SECONDS`，超限 429 + `Retry-After`。
+- **透明底 PNG**：有非不透明像素时写 4 波段 RGBA，`ALPHA=YES` 登记 `ColorInterp.alpha`；**不写 GDAL 1-bit 内部 mask**（避免半透明边缘二值化）。全不透明仍写 3 波段。
+- **截断 PNG**：`_inspect_png_truncation()` 区分“仅缺 IEND”（无损补齐）与“真实数据缺失”（明确拒绝）；`_validate_png_pixel_stream()` 拦截半截像素流。
+- **限流与并发超时**：`estimate` 免限频；`vectorize/inspect` 走独立预检滑动窗口（`subject:inspect`，默认 `max(2×MAX, 24)` 次/60 秒）；其余 5 个重算/写端点走 `throttle.py` 主窗口（默认 12 次/60 秒，配置键 `GEOREF_RATE_LIMIT_MAX` / `GEOREF_RATE_LIMIT_WINDOW_SECONDS`，超限 429 + `Retry-After`）；重算信号量 `_GEOREF_SEMAPHORE` 排队 15 秒超时快速返回 503。
 
 ### 5.5 元数据契约 v1（`.georef.json` 与 PNG tEXt 共用）
 
@@ -230,66 +272,110 @@ backend/domains/tiles/georef/
 }
 ```
 
-- `version` 恒为 1；`width_m/height_m > 0`；WKT ≤ 8192 字符；
-- `validate_bounds()`：有限数、Web Mercator 覆盖内、幅面有效；
-- `out_w/out_h` 仅为提示，**不约束还原尺寸**；`bbox_4326` 仅展示。
+- `version` 恒为 1；`width_m/height_m > 0`；WKT ≤ 8192 字符；`out_w/out_h` 仅作提示；`bbox_4326` 仅作展示。
 
 ### 5.6 2D / 3D 坐标契约细节
 
-**2D 局部坐标语义**：三个 `coord_space` 共享「左上原点、`+u` 向右、`+v` 向下」；`normalized_1000` 适配多模态模型常见的 0–1000 整数输出。越界判定容差 `1e-6`，只统计不裁剪，避免静默改变外部产物。非法几何先 `make_valid()`（可能拆为 MultiPolygon），再做 RFC 7946 环向归一；因此测试按角点集合而非原始顶点顺序比对。
+**2D 局部坐标语义**：三个 `coord_space` 共享「左上原点、`+u` 向右、`+v` 向下」；`normalized_1000` 适配多模态模型 0–1000 整数输出。越界只统计不裁剪，非法几何先 `make_valid()` 再做 RFC 7946 环向归一。
 
-**3D 坐标链**：
+**3D 坐标链**：`Blender Z-up (E,N,U)` → 默认 `+Y Up` 导出为 `glTF (E,U,-N)` → Cesium 3D Tiles 自动还原 `(E,N,U)` → `root.transform` 仅做 `ENU→ECEF`（不额外绕 X 轴转 90°）。`boundingVolume.region` 取变换后 8 角点经 `EPSG:4978 → EPSG:4979` 求包络。
 
+**地理坐标锁定（V3.7.38 修复）**：`asset.extras.georef` 标记该 tileset 保留原始材质（`materialMode='none'`）且记录 `georeferenced: true`，导入自动贴地、地形切换重贴与手动「贴合地形」均直接跳过（不改 `modelMatrix`、不弹失败提示），需要微调时仅通过 TOC 高程滑杆垂直平移。
+
+### 5.7 影像矢量化算法管线与真实高德样本调优沉淀（2026-12-25）
+
+```mermaid
+flowchart LR
+    IN["双入口影像<br/>GeoTIFF（driver=GTiff）<br/>或 PNG/JPEG/WebP ± sidecar"]
+    PAL["预检：8 邻域平坦度门禁<br/>6-bit 量化 + 距离 ≤ 11.0 聚类<br/>（高噪图自动回退全像元）"]
+    CLS["单值 label_map 分类<br/>alpha 阈值 或 RGB 最近原型<br/>（未勾选主色 = class 0 竞争）"]
+    MORPH["互斥形态学清洗<br/>sieve → 主类优先 5×5 圆盘开运算<br/>→ 非侵占 3×3 闭运算<br/>（道路/线状类豁免开运算）"]
+    SHAPES["像素空间 shapes()<br/>Affine.identity()"]
+    HOLE["小洞过滤 / 去洞<br/>filter_small_holes(min_area_m2)"]
+    SMOOTH["三阶段锁角平滑<br/>① simplify(0.75px)<br/>② 倒角还原 + 等弧长 Taubin<br/>③ simplify(1.1px) + make_valid"]
+    RIBBON["细长条带过滤<br/>area/perimeter ≥ 1.8px<br/>（道路/线状类豁免）"]
+    OUT["批量仿射 + WGS84 投影<br/>_orient_rfc7946 + Geod 量测<br/>顺序 id + 逆投影自检"]
+
+    IN --> PAL -.->|"色卡选择/合并"| CLS
+    IN --> CLS
+    CLS --> MORPH --> SHAPES --> HOLE --> SMOOTH --> RIBBON --> OUT
 ```
-Blender Z-up (E,N,U)
-  -- 默认 +Y Up 导出 --> glTF (E,U,-N)
-  -- Cesium 3D Tiles 自动转换 --> (E,N,U)
-  -- root.transform --> ECEF 地点原点
-```
 
-不再叠加额外的 X 轴 90° 旋转，否则会把北向误当高度。`center_lon/center_lat` 由 `meta.crs → EPSG:4326` 现算；`boundingVolume.region` 按 `root.transform` 变换后的 8 个局部角点经 `EPSG:4978 → EPSG:4979` 求包络（heading 旋转、`canvas_fit` 缩放或 `altitude_m` 偏移后模型会偏离原始幅面，若沿用未旋转幅面四至，Cesium 视锥剔除可能在部分视角裁掉模型）；`altitude_m` 是相对椭球面的权威高度偏移，生成端不硬编码地形高程。
+**核心调优依据（均为实测数据驱动）**：
+1. **浅色底图防吞没（高德校园实测）**：校园底色 `#DCE9EF` 与建筑 `#EFF1EC` 的 RGB 欧氏距离仅 `20.8`，外背景 `#FCF9F2` 与建筑距离仅 `16.4`。早期 5-bit 量化 + 归并阈值 `28` 会将建筑直接并入背景；收紧为 **6-bit 量化 + 阈值 `11.0` + 未勾选色 `class_id=0` 竞争原型 + 默认 `color_tolerance=22.0`** 后建筑完整独立保留。
+2. **8 邻域平坦度主色提取**：全像元采样会把 1–2 px 抗锯齿过渡色（`#d0e5b6` / `#dceae1` / `#d7e8cc`）混入主色卡，未勾选时甚至会抢占 `12,469 px` 真实绿地边界。增加 `max_diff <= 6` 平坦度门禁（占比 `< 15%` 或 `< 32` 样本自动回退全像元）后，过渡幽灵色彻底清零。
+3. **等弧长截断 Taubin 与短倒角还原**：`5×5` 圆盘开运算会削掉建筑 90° 直角 1 px 倒角，而标准无权 Taubin 在「长直边（33 px）邻接短边（1.4 px）」时会把拐点拽偏造成 >10% 面积误差。通过 `_snap_chamfered_corners`（正确处理首尾 `(n-1, 0)` 环绕）还原直角，并对邻点向量执行 `max_step = 2.5 px` 等弧长截断后再跑 2 轮 Taubin（`λ=0.5, μ=-0.53`），做到**直角利落、斜线与弯道丝滑、面积保真**。
+4. **细碎孔洞过滤与道路豁免**：`color_tolerance` 收紧至 `14.0` 时运动场白色分道线会击穿出 `43` 个噪点小洞；引入 `filter_small_holes`（阈值由 `min_area_m2` 折算像素面积）后归零且完整保留 `12/12` 真实建筑天井。显式道路/线状类（按英文词元与中文关键字匹配 `road`/`street`/`道路` 等，避免 `broad`/`outline` 误匹配）豁免开运算与条带过滤。
 
-**本地 ZIP 导入闭环**：`tilesetLoader.ts` 将 ZIP 内 `tileset.json` 与 `model.glb` 全部映射为 blob URL，`rewriteTilesetContentUrls()` 同时处理 `content.url` 与 `content.uri` 且不按扩展名过滤，因此 `content.uri='model.glb'` 会被改写为 blob URL；3D Tiles 1.1 的 `.glb` 可直接被 Cesium 1.146 加载。回注产物的 `asset.extras.georef` 作为识别标记，导入时记录 `materialMode='none'` 并跳过白膜贴图覆盖，保留 Blender/AI 原始材质；普通 tileset 仍走 `baimo`。
+**真实 `2225×2226` 高德纠偏底图对标基准**（`EPSG:3857`, `~0.49 m/px`, 对比 OpenCV `findContours` 参考产物 128 要素）：
 
-**地理坐标锁定（V3.7.38 修复）**：`asset.extras.georef` 同时表示 `root.transform` 已是导出时的精确 WGS84/椭球高位姿，**不得再被地形自动配准改写**。`fitTilesetToTerrain()` 识别 georef 后直接返回（不采样地形、不改 `modelMatrix`、不做逐顶点贴合，`tilesetGeo.bottomH` 取 region 最低椭球高），记录写 `georeferenced: true`；`refitTilesetToTerrain()` 对 `record.georeferenced` 直接返回 `false`，贴地门面 `applyOnImport()` / `reapplyAllOnTerrainChange()` / `flushPendingGroundFits()` 对 georeferenced 记录直接跳过（不入队、不计失败、不弹「贴合失败」提示），显式「贴合地形」经 `tilesetGroundStrategy.fit()` 返回 `GROUND_REASON.GEOREFERENCED`（适配层提示「已按导出坐标锚定，不再参与地形自动配准」）。因此导入自动贴地、地形切换重贴与手动「贴合地形」都不会移动模型；此前 `fitTilesetToTerrain()` 会把回注模型按「地形高程 − 基底高程」整体平移甚至逐顶点位移，导致拖入 Cesium 后模型偏离导出坐标。需要微调时仍可使用 TOC 高程滑杆（相对原始位姿左乘垂直平移，不破坏 georef）。
+| 指标 | 优化前 / 参考产物 | 现行引擎实测 |
+|---|---|---|
+| 自动主色色卡 | 12 色（混入 `#d0e5b6` / `#dceae1` / `#d7e8cc` 过渡色） | **9 色纯内部填色**（过渡色清零，自动背景 `['#dce9ef', '#fcf9f2', '#efe2cf']`） |
+| 空间对齐基准 | 参考产物 93.1%–97.7% 落整数格点（相对 GDAL 偏左上 `0.5 px`、宽高缩水 `1.0 px`） | **GDAL `PixelIsArea` 外角精确对齐**（建筑对齐后中位 Hausdorff `1.59 px`） |
+| 建筑锐利直角 / 短毛刺边（`<3 px`） | 参考产物：`164` 直角 / `174` 短毛刺边 | **`331` 直角 / `20` 短毛刺边** |
+| `tol=22.0` 全类要素 / IoU | `128 / 128`（`water 97.1%` / `green 97.9%` / `sports 97.8%` / `building 96.4%`） | **`128 / 128`（`water 97.12%` / `green 97.87%` / `sports 98.07%` / `building 96.48%`）** |
+| `tol=14.0` `sports` 噪点孔洞 | `43` 个（被分道线击穿） | **`0` 个（IoU 升至 `98.52%`；`water 97.85%` / `green 98.38%` / `building 96.53%`）** |
+| 建筑天井保留 / 要素顺序 `id` | `12 / 12` / 有 `water_001` 等 | **`12 / 12` / 有 `building_001`, `green_001`, ...** |
+
+**合成场景前后量化对比**（`EPSG:3857`, `1 m/px`）：
+
+| 场景 | 原始输出（无清洗/平滑） | 旧管线（`sieve+close3x3` + 裸 `simplify=1.0`） | 现行管线（`5×5` 开运算 + 条带过滤 + 锁角 Taubin + `simplify=1.1`） |
+|---|---|---|---|
+| 1–2 px 抗锯齿包边场景 | 5 要素（含包边鬼影） | 5 要素（3 个鬼影条带） | **2 要素（0 鬼影，无重叠）** |
+| 45° 斜边三角形 `tri45` | 142 顶点 / 141 处 90° 台阶 | 4 顶点 / 1 处 90° 台阶 / 误差 0.00% | **5 顶点 / 0 处 90° 台阶 / 误差 0.62%** |
+| 圆形地物 `circle_r32` | 156 顶点 / 156 处 90° 台阶 | 24 顶点 / 0 处 90° 台阶 / 误差 1.06% | **16 顶点 / 0 处 90° 台阶 / 误差 1.72%** |
+| S 形弯曲河道 `river_sbend` | 334 顶点 / 334 处 90° 台阶 | 33 顶点 / 1 处 90° 台阶 / 误差 0.68% | **23 顶点 / 0 处 90° 台阶 / 误差 0.41%** |
+| 正交建筑 `rect_35x40` | 4 顶点 / 0 处 90° 台阶 | 4 顶点 / 0 处 90° 台阶 / 误差 0.00% | **4 顶点 / 0 处 90° 台阶 / 误差 0.00%** |
 
 ---
 
 ## 6. 前端设计
 
-### 6.1 入口与状态链（实际代码）
+### 6.1 入口与状态链
 
-```
-TopBar.vue 功能菜单 → TopBar.ts emit('open-georef') + activate-feature('georef')
-  → HomeView.vue @open-georef="openGeorefPanel"
-  → useHomePanels.openGeorefPanel()：强制切回 OL 2D + openSidePanelTab('georef') + activeFeature
+```text
+TopBar.vue 功能菜单 → emit('open-georef') + activate-feature('georef')
+  → HomeView.vue → useHomePanels.openGeorefPanel()：强制切回 OL 2D + 打开 sidePanel 'georef'
   → SidePanel.vue v-show="activeTab === 'georef'" 懒加载
-  → GeorefStudio.vue/.ts（common 域，不 import @ol/*；只经 ExtentPicker 取地图）
+  → GeorefStudio.vue/.ts（common 域，严禁 import @ol/* 或 @cesium/*）
+      ├─ useGeorefRestore.ts（栅格 / 2D 矢量 / 3D 模型）
+      └─ GeorefVectorizeWorkbench.vue/.ts + useGeorefVectorize.ts（影像矢量化）
+  → emit('restore-ready', { blob, filename, kind, presentation, intake })
+  → useHomePanels.handleGeorefRestored() → importIntoActiveScene(payload.intake, 'ol')
 ```
-
-**为什么强制切回 OL**：`ExtentPicker` 依赖 `provide('olMap')`，Cesium 3D 下不可用。
 
 ### 6.2 文件与职责
 
 | 文件 | 职责 |
 |---|---|
-| `frontend/src/api/georef.ts` | 5 端点类型化封装；export 用 `DOWNLOAD_REQUEST_TIMEOUT_MS`，三个回注端点用 `UPLOAD_REQUEST_TIMEOUT_MS`；FormData 时强制 `Content-Type: null` 让浏览器生成 boundary；矢量/模型查询参数分别携带 `coord_space`/`source_w|h` 与 `scale_mode`/`altitude_m`/`heading_deg` |
-| `domains/common/data-import/components/GeorefStudio.vue/.ts` | 三段式向导视图 + 实例层：框选、底图预设、estimate 防抖 350ms、栅格/矢量/模型三模式切换、导出/还原编排、进度与警告提示、sidecar 自动回填与回注摘要 |
-| `domains/common/data-import/utils/georefTransfer.ts` | `base64ToBlob` / `metadataToBlob` / `safeFileName` / `readFileAsText` / `filenameFromDisposition` |
-| `domains/common/data-import/utils/georefAspectRatio.ts` | 1:1 / 9:16 / 3:4 / 4:3 / 16:9 / free 预设，锚定/居中适配 3857 extent，预期输出尺寸 |
-| `domains/common/data-import/utils/georefPromptPresets.ts` | 10 个提示词方向（原 8 个栅格 + `vectorGeojson` + `model3dBlender`）；1–5 条硬约束恒定，第 6 条按方向切换；3D 模板注入纬度修正后的 `{tw}/{th}` |
-| `domains/cesium/composables/dataImport/loaders/tilesetLoader.ts` | 本地 ZIP/目录/本地 `tileset.json` 3D Tiles 导入；识别 `asset.extras.georef` 保留原始材质并记录 `georeferenced: true`（锁定导出坐标，不参与地形自动配准），普通数据仍套白膜；配合 `tilesetPath.ts` 重写 `.glb` 的 `content.uri` |
-| `domains/cesium/composables/dataImport/loaders/tileset/tilesetTerrainFit.ts`、`domains/cesium/composables/terrain/strategies/tilesetGroundStrategy.ts` | georef 识别（`isGeoreferencedTileset`）：`fitTilesetToTerrain` 提前返回不改位姿、`refitTilesetToTerrain` 对 `record.georeferenced` 返回 `false`、策略返回 `GROUND_REASON.GEOREFERENCED`，地形切换/自动贴地/手动贴合均不覆盖导出坐标 |
-| `domains/common/shell/TopBar.*`、`app/HomeView.vue`、`app/composables/useHomePanels.ts`、`shell/SidePanel.*` | 入口与面板宿主 |
-| `locales/{zh-CN,en-US}/ui.ts`、`misc.ts` | `topbar.georefStudio` 与 `georef.*` 双语文案 |
+| `frontend/src/api/georef.ts` | 7 端点类型化封装（新增 `apiGeorefVectorizeInspect`、`apiGeorefVectorize`）；export 用 `DOWNLOAD_REQUEST_TIMEOUT_MS`，回注/矢量化用 `UPLOAD_REQUEST_TIMEOUT_MS`；FormData 置 `Content-Type: null`；inspect 支持 `AbortSignal` |
+| `domains/common/data-import/components/GeorefStudio.vue/.ts` | 三段式向导壳层：框选、底图预设、estimate 防抖 350ms、步骤 3 2×2 模式网格、栅格回注摘要卡（「继续矢量化」一键直连）、Step 1 自动 sidecar 与 Step 2 提示词预设联动 |
+| `domains/common/data-import/components/GeorefVectorizeWorkbench.vue/.ts` | 影像矢量化工作台（`X.vue` + `X.ts` 分离）：坐标/尺寸状态条、自适应双视图（透明前景极简表单 / 交互式色卡勾选、占比条、改名、合并 `ThemedSelect` 与拆分色片）、可折叠高级设置（含「轮廓平滑」开关、`simplifyPx` `step=0.1`）与结果统计卡 |
+| `domains/common/data-import/composables/useGeorefRestore.ts` | 4 模式状态机，缓存 `lastRestoredRaster` 供「继续矢量化」零重复拖拽，并在懒分片内构造栅格 `ImportIntake` |
+| `domains/common/data-import/composables/useGeorefVectorize.ts` | 矢量化状态机：`AbortController` + 递增序号防竞态预检、透明/多色自动切换、`withImportMask` 上传/下载双阶段进度、响应头缺失兜底解析与唯一值 `StyleDocument` `ImportIntake` 构造 |
+| `domains/common/data-import/utils/georefVectorizeUtils.ts` | 纯工具（零地图引擎依赖、零硬编码 6 位 hex，兜底复用 `DEFAULT_OTHER_COLOR`）：色组初始化/合并/拆分、配置组装（`DEFAULT_VECTORIZE_COLOR_TOLERANCE = 22`、`DEFAULT_VECTORIZE_SIMPLIFY_PX = 1.1`、`smooth_contour` 默认 `true`）、响应头解析、唯一值 `StyleDocument` 构造与面积格式化 |
+| `domains/common/data-import/utils/georefPromptBuilder.ts` | `GeorefRestoreMode = 'raster' \| 'vectorize' \| 'vector' \| 'model3d'` 与文件类型/体积（64MB GeoTIFF/PNG/JPEG/WebP）校验 |
+| `domains/common/data-import/gisUploadPayload.ts` | `GisDispatchInput` 扩展可选 `presentation?: StyleDocument` |
+| `domains/common/data-import/utils/georefTransfer.ts`、`georefAspectRatio.ts`、`georefPromptPresets.ts` | 下载/Base64 工具、画布比例适配与 10 个双语提示词方向（含 `{tw}/{th}`） |
+| `domains/cesium/composables/dataImport/loaders/tilesetLoader.ts`、`tilesetTerrainFit.ts`、`tilesetGroundStrategy.ts` | 3D Tiles 1.1 ZIP 本地导入、`asset.extras.georef` 原始材质保留与地理坐标锁定 |
+| `app/composables/useHomePanels.ts`、`locales/{zh-CN,en-US}/misc.ts` | `handleGeorefRestored` 纯 3 行透传委托；全量双语文案 |
 
-### 6.3 三段式工作流
+### 6.3 三段式工作流与 Step 3 重构
 
-1. **导出**：框选范围（ExtentPicker）→ 选底图预设/自定义模板 → 选长边档位（1024 标准 / 1536 高清 / 2048 超清；512 仅 API 兼容）→ 选宽高比 → `estimate` 预览 → `exportPng()` 下载 PNG + 自动落 `.georef.json`。
-2. **外部处理**：按任务切换提示词方向；栅格编辑保持画布比例、不加边框/图例/水印、不旋转/平移/裁切；`vectorGeojson` 约束左上原点的局部像素坐标与 RFC 7946 结构（建筑附 `class`/`name`/`height`）；`model3dBlender` 注入 `{tw}×{th}` 米制参考平面、METERS 单位、`+X` 东/`+Y` 北/`+Z` 上、地面 Z=0、Apply All Transforms 与默认 `+Y Up` 导出。平台不调用任何外部模型。
-3. **回注**：步骤 3 选择「栅格影像 / 2D 矢量 / 3D 模型」→ 接受 `.png/.jpg/.webp`、`.geojson/.json`、`.glb`；矢量/模型必须附 `.georef.json`（导出后自动回填），并可配置 `coord_space` 或 `scale_mode`/`altitude_m`/`heading_deg` → 触发对应端点并下载 `.tif` / `_restored.geojson` / `_3dtiles.zip`（按钮与处理中文案随模式切换）；展示要素数/修复数/越界数或地面尺寸/缩放比摘要，3D ZIP 提示可直接拖入 Cesium 导入。**只有栅格回注会 `emit('restore-ready')` 由 app 层按 GeoTIFF 自动上图**；矢量/模型不触发该事件（`handleGeorefRestored` 固定以 `image/tiff` 导入），由用户按提示拖入地图/三维场景。
+1. **导出**：框选范围（`ExtentPicker`）→ 选底图预设/自定义模板 → 选长边档位 → 选宽高比 → `estimate` 预览 → `exportPng()` 下载 PNG + 自动落 `.georef.json`（并自动继承至矢量化与回注侧）。
+2. **外部处理**：按任务切换 10 类提示词预设；选择道路/建筑/水体/植被提取预设时，自动同步为矢量化透明前景模式的默认语义类别键与中文名。
+3. **回注 / 矢量化（2×2 分段网格）**：
+   - **栅格 GeoTIFF**：编辑图 ± sidecar → 生成并下载 `.tif` + 自动加载 OL；摘要卡提供**「继续矢量化」**一键按钮，直接将内存 GeoTIFF（及 sidecar）载入矢量化工作台。
+   - **影像矢量化**：拖入带坐标 GeoTIFF 或普通图 ± sidecar 自动调用 `/vectorize/inspect`；`has_alpha=true` 自动切至透明前景极简视图，否则切至交互式主色色卡工作台（勾选/改名/归并到同类/拆分色片，未勾选色自动作为竞争背景）；高级设置可调 `最小面积`、`简化容差（默认 1.1，step 0.1）`、`色彩容差（默认 22）`、`连通性（4/8）`、`形态学去噪`、`轮廓平滑`、`保留内环空洞`；提交后触发浏览器下载并自动分色上图。
+   - **2D 矢量 / 3D 模型**：需附 `.georef.json`，分别输出 `_restored.geojson` / `_3dtiles.zip` 并展示质量摘要。
 
-前端状态：`exported`、`editedFile`、`sidecarFile`、`sidecarAutoFilled`、`restoreMode`、`coordSpace`、`scaleMode`、`altitudeM`、`headingDeg`、`restoreSummary`、`aspectWarning`、`downscaledWarning`、`alphaPreserved`、`progressText` 等；`canExport/canRestore` 由有效范围、模板、模式对应的文件齐备与 `isBusy` 计算。切换回注模式会清空已选产物与上一次栅格回注的警告，防止把 PNG 提交给矢量/模型端点。三种回注共用 `reportRestoreProgress()`：上传缺 `total` 时用本地文件大小兜底，下载缺 `Content-Length` 时把进度条重置为 0。
+### 6.4 唯一值自动分色回流与工程约束（坑点沉淀）
+
+1. **单文件导入与 `presentation` 生效路径**：在 `useLayerDataImport.ts` 中，传递 `resources: [File]` 会进入 `importDispatchedPackets` 并被 `getRandomStyle()` 覆盖；必须以单文件 `{ content: blob, type: 'geojson', name, origin: 'georef', presentation }` 传入 `importIntoActiveScene`，才能完整保留唯一值分类样式、TOC 分色与点击属性查询。
+2. **防 `symbolOverrides` 遮盖规则色**：`portrayal/resolve.ts` 会在 `rule.symbol` 之后执行 `Object.assign(symbol, document.symbolOverrides)`，因此 `buildVectorizedPresentation` 必须保持 `symbolOverrides: {}`，把 `fillColor` / `strokeColor` / `fillOpacity: 1` / `strokeOpacity: 1` / `strokeWidth` 写入每条 `renderer.values[i].symbol` 与 `defaultSymbol`（默认不透明纯色还原），并将 `label: { enabled: false, field: 'class_cn' }` 预绑定以便在 TOC 一键开启中文标签。响应头缺失 `X-Georef-Vectorize-Classes` 时，由 `buildVectorizedPresentationFromGeoJsonText` 从 GeoJSON body 兜底推导。
+3. **首屏包体积收口**：`ImportIntake` 与 GeoJSON 兜底逻辑全部收口在懒加载 `GeorefStudio` 分片（`useGeorefRestore.ts` / `useGeorefVectorize.ts`）内构造，`useHomePanels.ts` 的 `handleGeorefRestored` 仅做 2D 视图兜底切回与纯透传委托（零新增静态导入），保证 `home_view_gzip_kb` 严格低于基线。
+4. **Vue 3 `X.vue` + `X.ts` 类实例组件 getter 陷阱**：Vue 3 运行时代理用 `hasOwn(setupState, key)` 查属性，无法命中 ES6 原型 getter，随后回退查 `props`。因此在类实例组件中暴露 prop 的 getter 必须与 prop **严格同名**（`get controller()`、`get disabled()`），严禁改名为 `get ctrl()` / `get isDisabled()`（曾导致首次渲染 `subTree === null` 与级联更新崩溃，已加真实编译模板挂载回归测试守护）。
 
 ---
 
@@ -297,13 +383,12 @@ TopBar.vue 功能菜单 → TopBar.ts emit('open-georef') + activate-feature('ge
 
 | 维度 | 策略 |
 |---|---|
-| 下载配额 | 导出与三个回注端点**均不扣**（用户决策）；不调用 `_consume_api_quota_sync` / `_refund_api_quota_sync` |
-| 频率闸 | `export/restore/restore-vector/restore-3d` 按主体 12 次/60 秒（可配置），`estimate` 豁免；进程内滑动窗口，多 worker 需换共享存储 |
-| 登录 | 五端点均 `Depends(require_login)` |
-| SSRF | 仅 `export` 需要瓦片模板；`_validate_tile_template()` 校验 `{z}/{x}/{y}` 且主机非内网；回注端点不访问外网 |
-| 上传 | 图片 ≤32MB / ≤8192px、GeoJSON ≤16MB、GLB ≤64MB、sidecar ≤1MB；回注 sidecar 必填 |
-| CORS | `backend/app.py` 的 `expose_headers` 显式暴露新增 `X-Georef-Feature-Count` / `X-Georef-Repaired-Features` / `X-Georef-Out-Of-Bounds` / `X-Georef-3D-Scale-Mode` / `X-Georef-3D-Ground-Size` / `X-Georef-3D-Auto-Scale` |
-| 错误 | 内部异常不回显文本（PIL/rasterio/Shapely/pyproj 细节只进日志），统一 400/413/429/500/502 |
+| 下载配额 | 全部 7 个 `/api/georef/*` 端点**均不扣配额** |
+| 频率闸与并发 | `estimate` 免限频；`vectorize/inspect` 走独立预检窗口（默认 24 次/60 秒）；其余 5 端点走 `throttle.py` 主窗口（默认 12 次/60 秒，`GEOREF_RATE_LIMIT_MAX` / `GEOREF_RATE_LIMIT_WINDOW_SECONDS`，超限 429 + `Retry-After`）；重 CPU 计算均经 `_GEOREF_SEMAPHORE`（15 秒排队超时→503）与 `run_in_threadpool` |
+| 登录与 SSRF | 7 端点均 `Depends(require_login)`；仅 `export` 校验瓦片模板与非内网主机；其余端点纯本地计算不访问外网 |
+| 上传体积与解码安全 | 回注图片 ≤32MB（≤8192px）、GeoJSON ≤16MB、GLB ≤64MB、矢量化影像 ≤64MB（≤8192px、≤16 波段）、sidecar ≤1MB、矢量化 `config` ≤64KB；全部采用 `read(LIMIT + 1)` 门禁；GeoTIFF 按魔数固定 `driver="GTiff"`，杜绝 VRT/WMS 驱动注入与 Pillow TIFF 解码风险 |
+| CORS | `backend/app.py` 的 `expose_headers` 显式暴露：`Content-Disposition`、`X-Georef-Aspect-Warning`、`X-Georef-Downscaled-Warning`、`X-Georef-Alpha-Preserved`、`X-Georef-Feature-Count`、`X-Georef-Repaired-Features`、`X-Georef-Out-Of-Bounds`、`X-Georef-3D-Scale-Mode`、`X-Georef-3D-Ground-Size`、`X-Georef-3D-Auto-Scale`、`X-Georef-Vectorize-Mode`、`X-Georef-Vectorize-Total-Area`、`X-Georef-Vectorize-Classes`、`Retry-After` |
+| 错误脱敏 | 内部异常（PIL / rasterio / Shapely / pyproj / `/vsimem` 路径）仅记服务端日志，统一返回干净 400/413/429/500/502 文案 |
 
 ---
 
@@ -315,61 +400,67 @@ sequenceDiagram
     participant F as GeorefStudio
     participant B as /api/georef
     participant T as 瓦片源
-    participant A as 外部 AI / Blender
-    participant C as Cesium 导入管线
+    participant A as "外部 AI / Blender"
+    participant O as "OL 地图与 TOC"
+    participant C as "Cesium 导入管线"
 
     U->>F: 框选范围 / 选底图 / 档位
-    F->>B: GET /estimate (bbox, max_edge, max_zoom)
-    B-->>F: zoom / tile_count / out_w/out_h / resolution_m / ground_width_m(3857)
+    F->>B: "GET /estimate (bbox, max_edge, max_zoom)"
+    B-->>F: "zoom / tile_count / out_w/out_h / resolution_m"
     U->>F: 点击导出
-    F->>B: POST /export (模板, bbox, max_edge, max_zoom)
-    B->>T: 抓取计划层级的瓦片（探测有效性）
+    F->>B: "POST /export"
+    B->>T: 抓取瓦片并探测有效性
     T-->>B: PNG/JPEG 瓦片
-    B->>B: 裁剪 → PNG+tEXt → sidecar
-    B-->>F: JSON(base64 PNG + metadata + info)
+    B-->>F: "JSON(base64 PNG + metadata + info)"
     F-->>U: 下载 PNG + .georef.json
 
     alt 栅格编辑
-        U->>A: 通用/超分/提取提示词 + PNG
-        A-->>U: 编辑图（tEXt 常被清除）
+        U->>A: 提示词 + PNG
+        A-->>U: 编辑图
         U->>F: 上传编辑图 ± sidecar
         F->>B: POST /restore
-        B->>B: 现算 sx/sy → GeoTIFF → 四角自检
-        B-->>F: image/tiff + 警告头
+        B-->>F: "image/tiff + 警告头"
+        F->>O: "restore-ready → importIntoActiveScene（自动上图）"
+        U->>F: "可选：点击「继续矢量化」内存直连"
+    else "影像矢量化（GeoTIFF 直入 / 分类或透明底图）"
+        U->>F: 拖入 GeoTIFF 或 AI 产物（或从栅格回注直连）
+        F->>B: "POST /vectorize/inspect"
+        B-->>F: "crs / has_alpha / 8 邻域平坦主色色卡"
+        U->>F: 确认模式 / 合并色卡 / 高级参数
+        F->>B: "POST /vectorize (image, sidecar?, config)"
+        B-->>F: "application/geo+json + X-Georef-Vectorize-*"
+        F-->>U: 触发浏览器下载 GeoJSON
+        F->>O: "restore-ready（唯一值 StyleDocument）→ 自动分色加载 + TOC"
     else 2D 矢量提取
-        U->>A: vectorGeojson 提示词（像素尺寸 + RFC 7946）
+        U->>A: vectorGeojson 提示词
         A-->>U: 局部坐标 GeoJSON
         U->>F: 上传 GeoJSON + 必需 sidecar
-        F->>B: POST /restore-vector?coord_space=...
-        B->>B: 拓扑修复 → 投影 WGS84 → 逆投影自检
-        B-->>F: application/geo+json + 质量头
+        F->>B: "POST /restore-vector?coord_space=..."
+        B-->>F: "application/geo+json + 质量头"
     else 3D Blender 建模
-        U->>A: model3dBlender 提示词（{tw}/{th} 米制平面）
-        A-->>U: 局部 GLB（+Y Up）
+        U->>A: model3dBlender 提示词
+        A-->>U: 局部 GLB
         U->>F: 上传 GLB + 必需 sidecar
-        F->>B: POST /restore-3d?scale_mode=...
-        B->>B: GLB AABB → ENU/ECEF → 3D Tiles 1.1 ZIP
-        B-->>F: application/zip + 地面尺寸头
-        F-->>U: 下载 _3dtiles.zip → 拖入 Cesium
-        U->>C: 本地 ZIP 导入
-        C->>C: content.uri=model.glb → blob URL；georef 标记保留原始材质
+        F->>B: "POST /restore-3d?scale_mode=..."
+        B-->>F: "application/zip + 地面尺寸头"
+        U->>C: 拖入 _3dtiles.zip（保留原始材质与锁定坐标）
     end
 ```
 
-> 三条分支共用同一段 `GeorefMetadata v1`，因此幅面、左上角外角与 EPSG:3857 金字塔对齐是跨类型一致性的根，而不是各引擎各自的约定。
-
 ---
 
-## 9. 测试与门禁
+## 9. 测试与门禁（最新实测）
 
-| 层 | 项目 |
+| 层 | 覆盖与最新状态 |
 |---|---|
-| 后端单测 | `backend/tests/test_georef_throttle.py`（限流/身份隔离）、`test_georef_restore_alpha.py`（RGBA/alpha 登记/半透明不被二值化）、`test_georef_restore_truncated.py`（缺 IEND 补齐、缺 IDAT 拒绝）、`test_georef_zoom_fallback.py`（层级回退）、`test_georef_restore_vector.py`（三种坐标空间/拓扑修复/Z/properties/越界/逆投影自检）、`test_georef_restore_model3d.py`（GLB 夹具/metric_enu/canvas_fit/cos(lat)/ECEF 正交/region/畸形容器与 TRS/无效 CRS 均 400）、`test_georef_restore_endpoints.py`（HTTP 契约：sidecar 必填、400/413、下载文件名、统计头与 CORS、畸形 GLB / 无效 CRS 返回 400） |
-| 后端门禁 | `python -m py_compile`、`pytest`（backend venv：404 passed）、`check_app_import.py`（137 条路由，无 `/proxy/*` 与 `/tiles/*`）、`CheckStructureTree.py` / `CheckConfigRegistry.py` |
-| 前端单测 | `georefPromptPresets.test.ts`（双语键/占位符/`{tw}/{th}` 插值）、`georefRestoreTimeout.test.ts`（超时与进度）、`georefRestoreExtensions.test.ts`（新端点参数/超时/进度）、`georefTilesetImport.test.ts`（ZIP 内 `.glb` URI 重写 + georef 原始材质）、`importTerrainFallback.test.ts`（贴地异常降级判定与集成）；相关用例全过 |
-| 前端门禁 | `vue-tsc --noEmit`、改动文件 ESLint、`vitest run` 相关用例全过；全量 744 例中 743 通过，唯一失败为 HEAD 存量 `cloudRenderBudget.layer0Coverage` 断言（0.28 → 实际 0.2），与本任务无关，已在 V3.7.37 审查日志记录 |
-| 端到端 | 假瓦片服务跑 estimate/export/restore；矢量断言角点投影误差 `< 1e-6`、环向合规；模型断言 1.1 结构、`region` 与中心位置；像素字节守恒与 tEXt 仍按旧用例验收 |
-| 实机 | 三条分支分别回注并拖入地图；3D Tiles 地形开/关两态、Blender 原始材质、tEXt 丢失补传 sidecar、宽高比/降采样/透明提示；移动端 `pointer: coarse` 按钮可达性 |
+| 后端矢量化单测 | `backend/tests/test_georef_vectorize.py`：GeoTIFF 3857/4326 直入、PNG+sidecar/内嵌 `tEXt`、高德浅色底图防吞没、Alpha 提取与拒不透明、多色合并与内环空洞 RFC 7946 环序、抗锯齿包边消除与无重叠、条带过滤与道路豁免、45° 斜边/圆形/正交建筑平滑精度、单值互斥防双线、8 邻域平坦度与高噪回退、小噪点孔洞过滤与顺序 `id`、HTTP 契约/VRT/400/413/500 脱敏/CORS 暴露 |
+| 后端其他单测 | `test_georef_throttle.py`、`test_georef_restore_alpha.py`、`test_georef_restore_truncated.py`、`test_georef_zoom_fallback.py`、`test_georef_restore_vector.py`、`test_georef_restore_model3d.py`、`test_georef_restore_endpoints.py`、`test_georef_pillow_hardening.py` |
+| 后端全量结果 | `uv run pytest -q` → **`759 passed, 4 warnings, 24 subtests passed in 8.98s`** |
+| 前端矢量化单测 | `frontend/tests/georef/georefVectorizeApi.test.ts`（multipart/AbortSignal/进度/响应头解析）、`georefVectorizeWorkflow.test.ts`（色卡合并拆分、`background_colors` + 容差 22、`simplify_px=1.1` + `smooth_contour`、唯一值 `StyleDocument`、头缺失兜底、真实编译模板挂载/更新零警告回归） |
+| 前端其他单测 | `georefPromptPresets.test.ts`、`georefRestoreTimeout.test.ts`、`georefRestoreExtensions.test.ts`、`georefTilesetImport.test.ts`、`importTerrainFallback.test.ts` |
+| 前端全量结果 | `npm run typecheck`（0 错）、`npx eslint src --max-warnings=0`（0 警告）、`npx vitest run`（**`176 files / 1170 tests passed`**）、`npm run build`（`GeorefStudio` 69.46 kB / gzip 19.40 kB） |
+| 仓内门禁 | `CheckStructureTree.py`（1036/1036）、`CheckDocumentation.py`（后端 200/200、TODO 46/46）、`CheckConfigRegistry.py`、`CheckDomainDeps.py`（TOTAL: 0）、`CheckVueParadigm.py`（90/90）、`CheckUiConventions.py`（0/0/12/172）、`CheckArchGuardrails.py`（FE/BE SCC=0, PY>850=2/2）、`CheckBundleBudget.py`（**PASS**：`home_view_gzip_kb 205.25 kB` vs 基线 `205.34 kB`） |
+| 待实机人工验收 | 真实浏览器上传高德 GeoTIFF 目视核对 9 色色卡、轮廓平滑度与建筑直角、属性表 `id`/测地线量测、TOC `class_cn` 标签开关、亮/暗主题与移动端 `pointer: coarse` ≥40px 触控区；以及 3D Tiles 1.1 在 Cesium 1.146 下的实景渲染 |
 
 ---
 
@@ -377,19 +468,14 @@ sequenceDiagram
 
 | 限制 | 缓解 |
 |---|---|
-| AI 平台重编码丢 PNG tEXt | `.georef.json` 为权威通道；UI 明确提示同时保存 JSON，并支持自动回填/手动补传 |
-| AI 加边框/改构图 | 提示词硬约束 + 宽高比 >2% 警告头；几何仍按同范围守恒 |
-| AI 输出低于导出像素 | `X-Georef-Downscaled-Warning` 提示细节丢失，范围仍正确 |
-| 高 zoom 无影像/占位图 | 采样探测 + 最多 5 级下探；全失败明确报错 |
-| 大范围导出失败 | 256 瓦片上限 + 长超时 + 低于 256px 直接 400 |
-| 免费端点滥用 | 登录 + SSRF + 限频（无配额扣减是用户决策） |
-| 多 worker 部署 | 限频为进程内状态；扩容需改共享存储（如 Redis） |
-| 高 DPI/移动网络 | 前端分段超时与上传/下载进度反馈；`Content-Type: null` 修复 multipart 边界 |
-| 矢量拓扑被自动修复 | `make_valid()` 可能改变顶点顺序或拆分几何；通过 `X-Georef-Repaired-Features` 如实告知，不静默声称零修改 |
-| 局部坐标空间约定错误 | `coord_space` 默认 `pixel`；模型输出归一化坐标时必须显式切换，越界只统计不裁剪，便于回查 |
-| GLB 仅解析 accessor 边界 | `metric_enu` / `canvas_fit` 按节点 TRS/matrix 的保守 AABB 计算，不读取顶点流；蒙皮 / morph target / `EXT_mesh_gpu_instancing` 会在运行时改写顶点，静态 AABB 无法保证 region 覆盖，故生成端直接拒绝并要求先烘焙变换；极端非均匀父级缩放仍建议以真实渲染复核 |
-| 3D 高度基准 | `altitude_m` 相对椭球面；回注产物记录 `georeferenced: true`，导入自动贴地、地形切换重贴与手动「贴合地形」均被拒绝，不依赖也不改写既有 Cesium 地形配准管线；需要微调时用 TOC 高程滑杆（相对原始位姿垂直平移）；不要在服务端写死地形高程 |
-| 3D Tiles 1.1 实机验证 | 单测已覆盖 ZIP 解压、`content.uri='model.glb'` 重写与 georef 材质分支；Cesium 1.146 真机渲染/贴地与 Blender 产物仍需人工验收 |
+| AI 平台重编码丢 PNG tEXt | `.georef.json` 为权威通道；UI 自动回填并支持手动补传 |
+| AI 加边框/改构图/降采样 | 提示词硬约束 + `X-Georef-Aspect-Warning` / `X-Georef-Downscaled-Warning` 提示 |
+| 高频纹理航拍/卫星图色彩连续 | 平坦像素占比 `< 15%` 或 `< 32` 时自动回退全像元采样；复杂地类建议先经 AI 语义分割成平涂色再矢量化 |
+| 极细非道路线状要素被去噪滤除 | 默认 `5×5` 开运算与 `mean_half_width < 1.8 px` 仅豁免道路/线状语义类（`road`/`street`/`道路` 等）；提取非道路细要素时可关闭「形态学去噪」或按线状命名 |
+| 多阴影地类被拆成多个色卡 | 工作台支持多选合并归入同一语义类别（及点击色片拆回），输出统一 `class` |
+| 矢量化要素数硬上限 `20,000` | 超限返回 400 提示提高最小面积阈值、启用去噪或收紧色彩容差 |
+| 多 worker 限频一致性 | `throttle.py` 为进程内滑动窗口；横向扩容需替换为共享存储（如 Redis） |
+| 3D 高度基准与静态 AABB | `altitude_m` 相对椭球面，`georeferenced: true` 锁定坐标禁自动贴地；拒绝含蒙皮/morph/实例化的 GLB |
 
 ---
 
@@ -397,18 +483,22 @@ sequenceDiagram
 
 | 主题 | 路径 |
 |---|---|
-| 五个端点 | `backend/domains/tiles/georef/router.py` |
-| 选 z / 导出 / 栅格回注 | `backend/domains/tiles/georef/georef_engine.py`：`plan_export()`、`_resolve_valid_zoom()`、`export_png()`、`restore_geotiff()` |
-| 矢量回注 | `backend/domains/tiles/georef/vector_engine.py`：`restore_vector_geojson()` |
-| 3D 模型回注 | `backend/domains/tiles/georef/model3d_engine.py`：`restore_model3d_tileset()` |
-| 元数据契约 | `backend/domains/tiles/georef/metadata.py`：`GeorefMetadata` / `parse_metadata()` |
-| 限频 | `backend/domains/tiles/georef/throttle.py` |
-| 路由挂载与 CORS | `backend/app.py`（`georef_router`、`expose_headers`） |
-| 前端 API | `frontend/src/api/georef.ts` |
-| 前端面板 | `frontend/src/domains/common/data-import/components/GeorefStudio.vue/.ts` |
-| 前端工具 | `frontend/src/domains/common/data-import/utils/georefTransfer.ts`、`georefAspectRatio.ts`、`georefPromptPresets.ts` |
-| 3D Tiles 本地导入 | `frontend/src/domains/cesium/composables/dataImport/loaders/tilesetLoader.ts`、`tileset/tilesetPath.ts` |
-| 入口 | `frontend/src/domains/common/shell/TopBar.*`、`frontend/src/app/HomeView.vue`、`useHomePanels.ts`、`SidePanel.*` |
-| 结构说明 | `Docs/Guide/backend-structure.md`、`Docs/Guide/frontend-structure.md` |
+| 七个端点与上传/并发门禁 | `backend/domains/tiles/georef/router.py` |
+| 选 z / 导出 / 栅格回注 | `backend/domains/tiles/georef/georef_engine.py` |
+| 2D 矢量回注与共享投影/环序工具 | `backend/domains/tiles/georef/vector_engine.py` |
+| 影像矢量化主引擎 | `backend/domains/tiles/georef/vectorize_engine.py` |
+| 形态学清洗 / 小洞与条带过滤 / 锁角 Taubin 平滑 | `backend/domains/tiles/georef/vectorize_geometry.py` |
+| 3D 模型回注 | `backend/domains/tiles/georef/model3d_engine.py` |
+| 元数据契约与限频 | `backend/domains/tiles/georef/metadata.py`、`throttle.py` |
+| 路由挂载与 CORS `expose_headers` | `backend/app.py` |
+| 前端 7 端点 API 封装 | `frontend/src/api/georef.ts` |
+| 向导主壳层（2×2 模式与一键直连） | `frontend/src/domains/common/data-import/components/GeorefStudio.vue/.ts` |
+| 影像矢量化工作台 UI | `frontend/src/domains/common/data-import/components/GeorefVectorizeWorkbench.vue/.ts` |
+| 回注与矢量化状态机 | `frontend/src/domains/common/data-import/composables/useGeorefRestore.ts`、`useGeorefVectorize.ts` |
+| 色卡工具、配置组装与唯一值 `StyleDocument` | `frontend/src/domains/common/data-import/utils/georefVectorizeUtils.ts` |
+| 模式校验 / 提示词预设 / 传输与比例工具 | `frontend/src/domains/common/data-import/utils/georefPromptBuilder.ts`、`georefPromptPresets.ts`、`georefTransfer.ts`、`georefAspectRatio.ts` |
+| 导入载荷扩展与自动回流入口 | `frontend/src/domains/common/data-import/gisUploadPayload.ts`、`frontend/src/app/composables/useHomePanels.ts` |
+| 3D Tiles 本地导入与坐标锁定 | `frontend/src/domains/cesium/composables/dataImport/loaders/tilesetLoader.ts`、`tileset/tilesetTerrainFit.ts`、`terrain/strategies/tilesetGroundStrategy.ts` |
+| 权威目录树 | `Docs/Guide/backend-structure.md`、`Docs/Guide/frontend-structure.md` |
 
-> 阅读顺序建议：先看本文 §3 数学不变量与 §5.6 坐标契约 → §6 三段式工作流 → 后端 `router.py` / `vector_engine.py` / `model3d_engine.py` → `metadata.py` → 前端 `GeorefStudio.ts` → `tilesetLoader.ts`。
+> 阅读顺序建议：先看本文 §3 数学不变量与 §5.7 矢量化调优沉淀 → §6 前端工作流与坑点 → 后端 `router.py` / `vectorize_engine.py` / `vectorize_geometry.py` → 前端 `useGeorefVectorize.ts` / `georefVectorizeUtils.ts` / `GeorefVectorizeWorkbench.vue/.ts`。

@@ -4,8 +4,28 @@ import { clipFeatureToBbox, type Bbox } from '../../src/domains/common/data-impo
 import {
     amapInnerToLngLat,
     amapLngLatToXyz,
+    globalIntToGcj02,
     path2Coords,
+    path2GlobalInt,
+    tileBoundsInt,
 } from '../../src/domains/common/data-import/parsers/amap/coords';
+import {
+    auditAmapPolygons,
+    dedupAmapRegionLod,
+    dedupNearAmapBuildings,
+    stitchAmapBuildings,
+    stitchAmapRegions,
+} from '../../src/domains/common/data-import/parsers/amap/topology';
+import { clipFeaturesToBbox } from '../../src/domains/common/data-import/useAmapBuildingFetch';
+import {
+    WGS_AREA_EPS,
+    WGS_EPS,
+    isRingSimple,
+    polyNetArea,
+    signedRingArea,
+    type PolygonRings,
+} from '../../src/domains/common/data-import/parsers/topology/planarRing';
+import { clipPolygonToRect } from '../../src/domains/common/data-import/parsers/topology/planarBoolean';
 import {
     REGION_CLASSES,
     layerFeatures,
@@ -613,5 +633,278 @@ describe('Amap layer selection and dedupe', () => {
         const deduped = dedupeAmapFeatures(features);
         expect(deduped).toHaveLength(3);
         expect(deduped[0]).toBe(features[0]);
+    });
+});
+
+describe('Amap global integer grid topology', () => {
+    it('roundtrips path2GlobalInt and aligns adjacent tile seam edges exactly', () => {
+        const stream = [10, 20, 50, 0, 0, 40];
+        const intPts = path2GlobalInt(stream, TX, TY, TZ, 12);
+        const gcjFromInt = intPts.map(([r, n]) => globalIntToGcj02(r, n));
+        const gcjDirect = path2Coords(stream, TX, TY, TZ, 12);
+        gcjFromInt.forEach((pt, idx) => {
+            expect(pt[0]).toBeCloseTo(gcjDirect[idx][0], 12);
+            expect(pt[1]).toBeCloseTo(gcjDirect[idx][1], 12);
+        });
+        const westBounds = tileBoundsInt(TX, TY, TZ, 12);
+        const eastBounds = tileBoundsInt(TX + 1, TY, TZ, 12);
+        expect(westBounds.maxR).toBe(eastBounds.minR);
+    });
+
+    it('stitches split building halves across a tile seam only when heights match', () => {
+        const bW = tileBoundsInt(TX, TY, TZ, 12);
+        const bE = tileBoundsInt(TX + 1, TY, TZ, 12);
+        const seamR = bW.maxR;
+        const n0 = bW.minN + 100 * bW.step;
+        const n1 = n0 + 100 * bW.step;
+        const dx = 100 * bW.step;
+        const leftHalf = {
+            kind: 'polygon' as const,
+            polys: [[[[seamR - dx, n0], [seamR, n0], [seamR, n1], [seamR - dx, n1], [seamR - dx, n0]] as [number, number][]]],
+            bounds: bW,
+            properties: { layer: 'building', layer_tile: `${TZ}_${TX}_${TY}`, subKey: 1, height_m: 30 },
+        };
+        const rightHalf = {
+            kind: 'polygon' as const,
+            polys: [[[[seamR, n0], [seamR + dx, n0], [seamR + dx, n1], [seamR, n1], [seamR, n0]] as [number, number][]]],
+            bounds: bE,
+            properties: { layer: 'building', layer_tile: `${TZ}_${TX + 1}_${TY}`, subKey: 1, height_m: 30 },
+        };
+        const diffHeight = {
+            ...rightHalf,
+            properties: { ...rightHalf.properties, height_m: 50 },
+        };
+        const stitched = stitchAmapBuildings([leftHalf, rightHalf]);
+        expect(stitched.seamUnion).toBe(1);
+        expect(stitched.features).toHaveLength(1);
+        expect(stitched.features[0].properties._seam_merged).toBe(1);
+
+        const separated = stitchAmapBuildings([leftHalf, diffHeight]);
+        expect(separated.seamUnion).toBe(0);
+        expect(separated.features).toHaveLength(2);
+    });
+
+    it('dedupes same-height near-duplicate buildings and preserves richer vertex count', () => {
+        const simple = {
+            kind: 'polygon' as const,
+            polys: [[[[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]] as [number, number][]]],
+            properties: { layer: 'building', layer_tile: '14_1_1', height_m: 20 },
+        };
+        const richer = {
+            kind: 'polygon' as const,
+            polys: [[[[1, 0], [50, 0], [100, 0], [100, 50], [100, 100], [1, 100], [1, 0]] as [number, number][]]],
+            properties: { layer: 'building', layer_tile: '14_2_1', height_m: 20 },
+        };
+        const res = dedupNearAmapBuildings([simple, richer]);
+        expect(res.nearDedup).toBe(1);
+        expect(res.features).toHaveLength(1);
+        expect(res.features[0]).toBe(richer);
+    });
+
+    it('dedupes multi-LOD region polygons without collapsing distinct region classes', () => {
+        const coarseWater = {
+            kind: 'polygon' as const,
+            polys: [[[[0, 0], [1000, 0], [1000, 1000], [0, 1000], [0, 0]] as [number, number][]]],
+            properties: { layer: 'region', region_class: 'water', mainKey: 30001, subKey: 2, minZoom: 10, resolution: 12 },
+        };
+        const fineWater = {
+            kind: 'polygon' as const,
+            polys: [[[[0, 0], [1000, 0], [1000, 1000], [0, 1000], [0, 0]] as [number, number][]]],
+            properties: { layer: 'region', region_class: 'water', mainKey: 30001, subKey: 2, minZoom: 14, resolution: 12 },
+        };
+        const greenOverlap = {
+            kind: 'polygon' as const,
+            polys: [[[[0, 0], [1000, 0], [1000, 1000], [0, 1000], [0, 0]] as [number, number][]]],
+            properties: { layer: 'region', region_class: 'green', mainKey: 30001, subKey: 2, minZoom: 10, resolution: 12 },
+        };
+        const res = dedupAmapRegionLod([coarseWater, fineWater, greenOverlap]);
+        expect(res.lodDedup).toBe(1);
+        expect(res.features).toHaveLength(2);
+        expect(res.features).toContain(fineWater);
+        expect(res.features).toContain(greenOverlap);
+    });
+
+    it('clips concave U-shapes to valid MultiPolygon and preserves holes', () => {
+        const uShape = {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+                type: 'Polygon',
+                coordinates: [[[0, 0], [10, 0], [10, 10], [8, 10], [8, 2], [2, 2], [2, 10], [0, 10], [0, 0]]],
+            },
+        };
+        const clippedU = clipFeatureToBbox(uShape, [0, 5, 10, 10]);
+        expect(clippedU.geometry.type).toBe('MultiPolygon');
+        expect(clippedU.geometry.coordinates).toHaveLength(2);
+        for (const poly of clippedU.geometry.coordinates) {
+            expect(signedRingArea(poly[0])).toBeGreaterThan(0);
+        }
+
+        const withHole = {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+                type: 'Polygon',
+                coordinates: [
+                    [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]],
+                    [[3, 3], [7, 3], [7, 7], [3, 7], [3, 3]],
+                ],
+            },
+        };
+        const clippedHole = clipFeatureToBbox(withHole, [1, 1, 9, 9]);
+        expect(clippedHole.geometry.type).toBe('Polygon');
+        expect(clippedHole.geometry.coordinates).toHaveLength(2);
+        expect(signedRingArea(clippedHole.geometry.coordinates[0])).toBeGreaterThan(0);
+        expect(signedRingArea(clippedHole.geometry.coordinates[1])).toBeLessThan(0);
+    });
+
+    it('retains MultiPolygon features in useAmapBuildingFetch clipFeaturesToBbox', () => {
+        const multi = {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+                type: 'MultiPolygon',
+                coordinates: [
+                    [[[120, 30], [120.001, 30], [120.001, 30.001], [120, 30.001], [120, 30]]],
+                ],
+            },
+        };
+        const outside = {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+                type: 'MultiPolygon',
+                coordinates: [
+                    [[[122, 32], [122.001, 32], [122.001, 32.001], [122, 32.001], [122, 32]]],
+                ],
+            },
+        };
+        const kept = clipFeaturesToBbox([multi, outside], {
+            minLng: 119.99,
+            minLat: 29.99,
+            maxLng: 120.01,
+            maxLat: 30.01,
+        });
+        expect(kept).toEqual([multi]);
+    });
+
+    it('preserves real-scale WGS-84 courtyard buildings (~50m outer, ~5m wall) when wholly inside or partially clipped', () => {
+        const courtyard: PolygonRings = [
+            [
+                [118.7800, 32.0600],
+                [118.7805, 32.0600],
+                [118.7805, 32.0605],
+                [118.7800, 32.0605],
+                [118.7800, 32.0600],
+            ],
+            [
+                [118.78005, 32.06005],
+                [118.78005, 32.06045],
+                [118.78045, 32.06045],
+                [118.78045, 32.06005],
+                [118.78005, 32.06005],
+            ],
+        ];
+        // 1) Wholly inside bbox: hole preserved without collapsing 5m walls
+        const inside = clipPolygonToRect(courtyard, [118.779, 32.059, 118.782, 32.062], WGS_EPS, WGS_AREA_EPS);
+        expect(inside).toHaveLength(1);
+        expect(inside[0]).toHaveLength(2);
+        expect(polyNetArea(inside[0])).toBeCloseTo(0.0005 * 0.0005 - 0.0004 * 0.0004, 12);
+        expect(isRingSimple(inside[0][0], WGS_EPS)).toBe(true);
+        expect(isRingSimple(inside[0][1], WGS_EPS)).toBe(true);
+
+        // 2) Partially clipped shaving 2m off the 5m east wall (forces subtractPolygons at WGS-84 scale)
+        const shavedWall = clipPolygonToRect(courtyard, [118.779, 32.059, 118.78048, 32.062], WGS_EPS, WGS_AREA_EPS);
+        expect(shavedWall).toHaveLength(1);
+        expect(shavedWall[0]).toHaveLength(2);
+        expect(polyNetArea(shavedWall[0])).toBeCloseTo(0.00048 * 0.0005 - 0.0004 * 0.0004, 12);
+        expect(isRingSimple(shavedWall[0][0], WGS_EPS)).toBe(true);
+        expect(isRingSimple(shavedWall[0][1], WGS_EPS)).toBe(true);
+
+        // 3) Partially clipped through the courtyard opening it into a C-shape
+        const opened = clipPolygonToRect(courtyard, [118.779, 32.059, 118.78025, 32.062], WGS_EPS, WGS_AREA_EPS);
+        expect(opened).toHaveLength(1);
+        expect(opened[0]).toHaveLength(1);
+        expect(polyNetArea(opened[0])).toBeCloseTo(0.00025 * 0.0005 - 0.0002 * 0.0004, 12);
+        expect(isRingSimple(opened[0][0], WGS_EPS)).toBe(true);
+    });
+
+    it('stitches regions when layer_tile is undefined and backfills missing name/uid from peer tile', () => {
+        const bW = tileBoundsInt(TX, TY, TZ, 12);
+        const bE = tileBoundsInt(TX + 1, TY, TZ, 12);
+        const seamR = bW.maxR;
+        const n0 = bW.minN + 100 * bW.step;
+        const n1 = n0 + 100 * bW.step;
+        const dx = 100 * bW.step;
+        const west = {
+            kind: 'polygon' as const,
+            polys: [[[[seamR - dx, n0], [seamR, n0], [seamR, n1], [seamR - dx, n1], [seamR - dx, n0]] as [number, number][]]],
+            bounds: bW,
+            properties: {
+                layer: 'region',
+                region_class: 'water',
+                mainKey: 30001,
+                subKey: 2,
+                drawOrder: 10,
+                tile: `${TZ}_${TX}_${TY}`,
+            },
+        };
+        const east = {
+            kind: 'polygon' as const,
+            polys: [[[[seamR, n0], [seamR + dx, n0], [seamR + dx, n1], [seamR, n1], [seamR, n0]] as [number, number][]]],
+            bounds: bE,
+            properties: {
+                layer: 'region',
+                region_class: 'water',
+                mainKey: 30001,
+                subKey: 2,
+                drawOrder: 10,
+                tile: `${TZ}_${TX + 1}_${TY}`,
+                name: '玄武湖',
+                uid: 9001,
+                nameZh: { name: '玄武湖', lang: 'zh' },
+                nameEng: { name: 'Xuanwu Lake', lang: 'en' },
+                nameLoc: { name: '玄武湖', lang: 'zh' },
+            },
+        };
+        const stitched = stitchAmapRegions([west, east]);
+        expect(stitched.seamUnion).toBe(1);
+        expect(stitched.features).toHaveLength(1);
+        expect(stitched.features[0].properties).toMatchObject({
+            _seam_merged: 1,
+            _fused_from: 2,
+            name: '玄武湖',
+            uid: 9001,
+            nameZh: { name: '玄武湖', lang: 'zh' },
+            nameEng: { name: 'Xuanwu Lake', lang: 'en' },
+            nameLoc: { name: '玄武湖', lang: 'zh' },
+        });
+    });
+
+    it('reports auditAmapPolygons overlap count equal to actual _topo_overlap tagged features', () => {
+        const recs = [
+            {
+                kind: 'polygon' as const,
+                polys: [[[[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]] as [number, number][]]],
+                properties: { layer: 'building', height_m: 20 } as Record<string, any>,
+            },
+            {
+                kind: 'polygon' as const,
+                polys: [[[[50, 0], [150, 0], [150, 100], [50, 100], [50, 0]] as [number, number][]]],
+                properties: { layer: 'building', height_m: 20 } as Record<string, any>,
+            },
+            {
+                kind: 'polygon' as const,
+                polys: [[[[10, 10], [40, 10], [40, 40], [10, 40], [10, 10]] as [number, number][]]],
+                properties: { layer: 'building', height_m: 80 } as Record<string, any>,
+            },
+        ];
+        const stats = auditAmapPolygons(recs, true);
+        const taggedReview = recs.filter((r) => r.properties._topo_review === 1).length;
+        const taggedOverlap = recs.filter((r) => r.properties._topo_overlap === 1).length;
+        expect(stats.review).toBe(2);
+        expect(stats.overlap).toBe(1);
+        expect(stats.review).toBe(taggedReview);
+        expect(stats.overlap).toBe(taggedOverlap);
     });
 });

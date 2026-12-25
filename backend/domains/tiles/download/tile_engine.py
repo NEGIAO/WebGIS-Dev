@@ -17,6 +17,7 @@ from rasterio.transform import Affine
 from rasterio.windows import Window
 
 from config import get_bool
+from core.log_sanitizer import sanitize_log_text
 from ..infra.http_headers import (
     BROWSER_USER_AGENT,
     build_browser_headers_no_br,
@@ -98,18 +99,19 @@ class TileDownloadUpstreamError(RuntimeError):
 
 
 def _redact_url_for_log(url: str) -> str:
-    """脱敏日志 URL 中的敏感查询参数，避免 tk/key/token 明文落盘。"""
+    """脱敏日志 URL 中的敏感查询参数并剥离行分隔符，避免密钥明文与日志注入。"""
+    raw = str(url or "")
     try:
-        parts = urlsplit(str(url or ""))
+        parts = urlsplit(raw)
         if not parts.query:
-            return str(url or "")
+            return sanitize_log_text(raw)
         redacted = [
             (k, "***" if k.lower() in _SENSITIVE_QUERY_KEYS else v)
             for k, v in parse_qsl(parts.query, keep_blank_values=True)
         ]
-        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(redacted), parts.fragment))
+        return sanitize_log_text(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(redacted), parts.fragment)))
     except Exception:
-        return str(url or "").split("?", 1)[0]
+        return sanitize_log_text(raw.split("?", 1)[0])
 
 
 def _extract_safe_upstream_message(response: httpx.Response) -> str:
@@ -811,11 +813,11 @@ async def _fetch_tile_bytes(
                     retry_attempt = True
                     break
         except SSRFBlockedError as exc:
-            logger.warning("Tile download blocked by SSRF guard: %s (%s)", safe_log_url, exc)
+            logger.warning("Tile download blocked by SSRF guard: %s (%s)", safe_log_url, sanitize_log_text(exc))
             raise
         except httpx.RequestError as exc:
             if (ssrf_exc := _extract_ssrf_error(exc)) is not None:
-                logger.warning("Tile download blocked by SSRF guard: %s (%s)", safe_log_url, ssrf_exc)
+                logger.warning("Tile download blocked by SSRF guard: %s (%s)", safe_log_url, sanitize_log_text(ssrf_exc))
                 raise ssrf_exc from exc
             saw_network_error, retry_attempt = True, True
             logger.warning("Tile download error attempt %s/%s: %s", attempt + 1, retries, safe_log_url)

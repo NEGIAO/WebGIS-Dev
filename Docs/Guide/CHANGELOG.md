@@ -6,6 +6,26 @@
 
 ## 版本记录
 
+### V3.7.53 (2026-12-25) — 暂存区三路整合：Security & Quality 治理、AI 影像地理重建矢量化闭环、三源建筑拓扑内核升级及 Code Review 修复（L2；本批暂存区整合为唯一版本）
+
+> **版本归并说明**：HEAD（V3.7.52 `b9a0d197b`）之后暂存区的 72 个文件（三大主题批次）与本轮三路并行 Code Review 缺陷修复、Landing 首页说明文案同步统一归并为唯一正式版本 **V3.7.53**。过程日志见 [安全残留清理](../LLM_record/26-12/2026-12-25/2026-12-25-security-residual-alerts-cleanup.md)、[Pillow #188 审计加固](../LLM_record/26-12/2026-12-25/2026-12-25-pillow-dependabot-188-audit-and-hardening.md)、[AI 影像矢量化闭环](../LLM_record/26-12/2026-12-25/2026-12-25-georef-raster-to-vector.md)、[三源矢量瓦片拓扑升级](../LLM_record/26-12/2026-12-25/2026-12-25-vector-tile-topology-upgrade.md) 与 [V3.7.53 暂存区三路并行审查与归并日志](../LLM_record/26-12/2026-12-25/2026-12-25-v3753-staged-review-and-consolidation.md)。
+
+- **Security & Quality 治理与 Pillow Dependabot `#188` 加固**：
+  - 后端 28 处 `py/log-injection` 残留调用点（`tile_engine.py`、`download.py`、`crs.py`、`webhook.py`、`ip_geo.py`、`request_geo.py`）及 `app.py`、`upstream_http.py` 显式接入 `sanitize_log_text`；复核 3 处 Weak Hash 与前端 7 个文件误报并补充 `codeql[...]` 理由注释，`urlParamSanitizer.ts` 补齐 `typeof keeper === 'function'` 显式守卫。
+  - 新增 `.github/codeql/codeql-config.yml` 并切回 CodeQL 默认高精安全套件（配置 `paths-ignore` 排除 vendored Cesium、演示页、打包报告、测试与脚本），同步更新 `.github/workflows/codeql.yml`。
+  - 核实 Pillow `CVE-2026-137940`（`ImageMath`）全仓零命中；在 `georef_engine.py` 显式锁定 `Image.MAX_IMAGE_PIXELS = 8192²`、为 `restore_geotiff` / `_probe_zoom_valid` / `_read_embedded_metadata` 添加解码格式白名单与 `MAX_PROBE_TILE_EDGE = 4096` 尺寸门禁，并新增 `test_georef_pillow_hardening.py`。
+- **AI 影像地理重建闭环（Raster-to-Vector 与自动分色回流）及 Landing 文案同步**：
+  - 后端新增 `vectorize_engine.py`、`vectorize_geometry.py` 及 `/api/georef/vectorize/inspect`、`/api/georef/vectorize`（零新增依赖），支持 GeoTIFF 直入与 PNG±sidecar/内嵌 tEXt、8 邻域平坦主色聚类（6-bit 量化 + 竞争背景原型）、5×5 近似圆盘开运算去包边鬼影、细长条带过滤、锁角等弧长截断 Taubin 亚像素轮廓平滑、噪点小孔滤除、RFC 7946 环序、测地线面积/周长与顺序 `id`，并在 `app.py` 暴露对应 CORS 头。
+  - 前端升级 `GeorefStudio` Step 3 为 2×2 模式网格（新增「影像矢量化」与「继续矢量化」一键流转），新增 `GeorefVectorizeWorkbench.vue/.ts`、`useGeorefVectorize.ts` 与 `georefVectorizeUtils.ts`，输出不透明唯一值 `StyleDocument` 自动分色回流地图与 TOC，且将构造逻辑收口至懒加载分片严守首屏包体积基线。
+  - 同步更新 Landing 首页中英文说明文案（`locales/core/{zh-CN,en-US}.ts` `landing.feature12Desc`）、根 `README.md` 与 `Docs/Architecture/ai-image-georeference-reconstruction.md`，完整反映「导出瓦片 → AI 加工 → 栅格/2D/3D 坐标回注 → 影像矢量化 RFC 7946 GeoJSON 自动分色上图」全闭环。
+- **建筑数据抓取逻辑优化与共享平面拓扑引擎升级（高德 / 腾讯 / 天地图）**：
+  - 新增纯 TS 零依赖平面几何内核 `parsers/topology/{planarRing,planarBoolean}.ts`（原点平移鞋带面积、180° 折返毛刺剥离、孔感知 `planarOp` 布尔运算、`cwFromBack` 尖点转向与 `splitRingCycles` 环分解、SoS 半平面多环裁剪、RFC 7946 绕向规范化与严格重叠审计）及高德全局 `(R, N)` 整数格网拓扑模块 `parsers/amap/topology.ts`。
+  - 天地图（`tdtBuildingTopology.ts`、`tdt/topology/*`）、腾讯（`tencentBuildingFetcher.ts`，同步 `TX_TILE_VERSION = 2271`、修复双闭合点与跨瓦近重复/裙楼塔楼审计）与高德（`amap/{coords,clip,decode,fetch}`、`amapBuildingFetcher.ts`、`useAmapBuildingFetch.ts` 支持 `MultiPolygon`）全面迁移至全局整数格网优先处理 + 单次边界转 WGS-84。
+- **V3.7.53 暂存区三路并行 Code Review 定点修复**：
+  - **安全与限流**：`log_sanitizer.py` 放宽入参类型为 `object` 并补齐 `\x1b`/`\x85`/`\x0b`/`\x0c`/`\x00` 控制字符转义；补齐 `router.py`（`ValidationError`）、`georef_engine.py`、`vectorize_engine.py`、`email_avatar.py` 日志调用点清洗及 `download.py` URL 密钥脱敏；`/vectorize/inspect` 接入独立预检频率闸（`2×` 额度），全部 6 个重算端点信号量增加 `15s` 超时→`503`；`X-Georef-Vectorize-Classes` 严格限长 `<= 3072` 字节防反代 502；`_read_embedded_metadata` 补齐 `8193..11585` 告警区间尺寸拒收；修正 `test_georef_pillow_hardening.py` 恒真断言；`OAuthCallbackView.ts` 收紧 `!redirect.startsWith('//')`；`codeql.yml` 排除 `!backend/tests/**`。
+  - **AI 影像重建闭环**：`vectorize_engine.py` 修复 `uint16`/浮点全不透明 Alpha 塌陷、`nodata` 拉伸污染、1 波段调色板 `colormap` 丢失、复数波段拒绝、逐波段读取控内存峰值及旋转 GeoTIFF `array_bounds`；`vectorize_geometry.py` 修复英文道路类豁免、Polsby-Popper 紧致度防误杀小方体与 Taubin 孔洞平滑非法回退；前端修复 `A→vectorize→B` 残留 `editedFile`、合并后拆分 `class_id` 冲突、空要素静默警告不误下载/报红、3D 下完成回注自动切回 2D OL、清空容差兜底与 `AbortSignal` 回收。
+  - **建筑抓取与平面拓扑**：`planarBoolean.ts` 修复 `clipRingHalfPlane` 死区跳过致奇数交点崩溃与 `t=1` 1-ULP SoS 漂移，修复 `planarOp`/`isRingSimple` 在 WGS-84 度尺度下的硬编码像素容差与 3×3 邻格交点归并，新增 `clipPolygonToRect` 内部快路径；`planarRing.ts` 新增孔感知 `interiorPointOfPoly` 消除孔内岛假阳性与同洞重合假阴性，阻断外环退化提升内洞、`NaN` 透传与闭合点漂移；全链路（`planarOp`、高德/腾讯/天地图）接入 bbox/1D x-sweep 剪枝与 `stitchAmapRegions` 顶点数保护/元数据回填；修复 `tdtBuildingTopology.ts` `hasOverlap` 守卫、`amapBuildingFetcher.ts` gzip 背压与帧边界守卫及双源可中止 `sleep`。
+
 ### V3.7.52 (2026-12-25) — 安全告警深度审计与真问题修复：SSRF 纵深防御（防 DNS rebinding 与逐跳重定向校验）、日志格式化层防注入、前端原型污染/动态方法/URL hostname 加固（L3）
 
 > 审计与设计日志见 [2026-12-25-security-alerts-audit-and-fix.md](../LLM_record/26-12/2026-12-25/2026-12-25-security-alerts-audit-and-fix.md)。本轮仅修复真安全问题，不动 250 条质量类告警、`frontend/public/cesium/` vendored 目录及无修复版的 Pillow `CVE-2026-137940`（已核实全仓零 `ImageMath` 调用）。

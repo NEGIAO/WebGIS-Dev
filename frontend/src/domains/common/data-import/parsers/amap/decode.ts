@@ -9,10 +9,18 @@
  *   `resolveKeys` / `regionClassOf` / `propsOf` / `itemsOf`；GCJ-02→WGS-84 复用 `crs/coordTransform`。
  */
 
-import { gcj02ToWgs84 } from '../../crs/coordTransform';
-import { path2Coords } from './coords';
+import { path2GlobalInt, tileBoundsInt } from './coords';
 import { decodeMsg, toHex, type Spec } from './pbf';
 import { getAmapStyleMap, type AmapStyleRegionSeg } from './styleMap';
+import {
+    AREA_EPS,
+    GEOM_EPS,
+    closeRing as coreCloseRing,
+    nestRingsToPolygons,
+    type Ring,
+} from '../topology/planarRing';
+import { cleanRingToPolygons } from '../topology/planarBoolean';
+import { emitAmapGeoJsonFeature, type AmapIntFeature } from './topology';
 
 /* ================= 五层 schema（字段号与参考脚本严格一致） ================= */
 
@@ -293,7 +301,7 @@ export interface AmapVectorFeature {
     type: 'Feature';
     properties: Record<string, any>;
     geometry: {
-        type: 'Point' | 'LineString' | 'Polygon';
+        type: 'Point' | 'LineString' | 'MultiLineString' | 'Polygon' | 'MultiPolygon';
         coordinates: any;
     };
 }
@@ -397,28 +405,18 @@ function propsOf(f: any): Record<string, any> {
     return p;
 }
 
-const toWgs = (pts: [number, number][]): [number, number][] =>
-    pts.map(([lo, la]) => gcj02ToWgs84(lo, la) as [number, number]);
-
-const closeRing = (ring: [number, number][]): [number, number][] => {
-    const r = ring.slice();
-    if (r.length && (r[0][0] !== r[r.length - 1][0] || r[0][1] !== r[r.length - 1][1])) r.push(r[0]);
-    return r;
-};
-
 /**
- * 从单个 parsed tile 提取某类图层的 features（WGS-84）。
- * @param {AmapParsedTile} parsed 已解析瓦片
- * @param {string} layerName poi / road / building / transit / region（全部子类）/ region_<class>（单子类）
- * @returns {AmapVectorFeature[]} 该层要素数组
+ * 从单个 parsed tile 提取某类图层的全局精确整数 `(R, N)` 要素（不做 WGS-84 投影/裁剪）。
  */
-export function layerFeatures(parsed: AmapParsedTile, layerName: string): AmapVectorFeature[] {
-    const feats: AmapVectorFeature[] = [];
+export function extractAmapTileFeaturesInt(
+    parsed: AmapParsedTile,
+    layerName: string,
+): AmapIntFeature[] {
+    const recs: AmapIntFeature[] = [];
     const wantClass = layerName.startsWith('region_') ? layerName.slice(7) : null;
     for (const l of parsed.layers) {
         if (wantClass ? l.name !== 'region' : l.name !== layerName) continue;
         if (!l.load) continue;
-        // region 有两组容器（polygons 面 + lines 线），transit 有三组，其余层一组
         const groupSets: Array<[string | null, any[]]> = l.type === 2
             ? [
                 ['polygons', l.load.polygons || []],
@@ -441,14 +439,13 @@ export function layerFeatures(parsed: AmapParsedTile, layerName: string): AmapVe
                 ]];
         for (const [cont, gs] of groupSets) {
             for (const g of gs || []) {
-                // resolution wire 缺失时回退 12（bundle `|| 12` 同款先例）但必须打标，不静默
                 const res = g.resolution ?? 12;
                 const resAssumed = g.resolution == null;
+                const bounds = tileBoundsInt(l.x, l.y, l.z, res);
                 for (const { meta, feats: its } of itemsOf(g)) {
                     const isLine = l.type === 2 && cont === 'lines';
                     const rk = resolveKeys(l.name, g.mainKey, g.subKey);
                     const sm = getAmapStyleMap();
-                    // region 面：按补全后的 (mainKey|subKey) 取官方填充色（同键不同 zoom 段颜色不同）
                     let styleSeg: AmapStyleRegionSeg | null = null;
                     if (l.type === 2 && !isLine) {
                         const segs = sm.regionSub[`${rk.mk}|${rk.sk}`] || [];
@@ -484,6 +481,9 @@ export function layerFeatures(parsed: AmapParsedTile, layerName: string): AmapVe
                             tile: `${parsed.z}_${parsed.x}_${parsed.y}`,
                             layer_tile: `${l.z}_${l.x}_${l.y}`,
                         };
+                        if (meta.minZoom != null) rec.minZoom = meta.minZoom;
+                        if (meta.maxZoom != null) rec.maxZoom = meta.maxZoom;
+                        if (meta.drawOrder != null) rec.drawOrder = meta.drawOrder;
                         if (resAssumed) rec._resAssumed = true;
                         if (rk.mkSrc !== 'wire' || rk.skSrc !== 'wire') {
                             rec.keySrc = `${rk.mkSrc}/${rk.skSrc}`;
@@ -491,7 +491,6 @@ export function layerFeatures(parsed: AmapParsedTile, layerName: string): AmapVe
                         if (rk.mkSrc !== 'wire') rec.mainKeyWire = g.mainKey ?? null;
                         if (rk.skSrc !== 'wire') rec.subKeyWire = g.subKey ?? null;
                         if (regionClass) rec.region_class = regionClass;
-                        // 样式派生字段（官方样式表对照）
                         const mkInfo = rk.mk != null ? sm.mainKey[String(rk.mk)] : null;
                         if (mkInfo) {
                             rec.style_kind = mkInfo.kind;
@@ -500,7 +499,6 @@ export function layerFeatures(parsed: AmapParsedTile, layerName: string): AmapVe
                             if (mkInfo.color) rec.style_color = mkInfo.color;
                             if (mkInfo.zoom) rec.style_zoom = `${mkInfo.zoom[0]}-${mkInfo.zoom[1]}`;
                         }
-                        // POI：subKey 必须与 mainKey 联合查（同一 subKey 在不同组含义完全不同）
                         if (l.name === 'poi') {
                             const pk = sm.poiKey && sm.poiKey[`${rk.mk}|${rk.sk}`];
                             const pc =
@@ -514,89 +512,85 @@ export function layerFeatures(parsed: AmapParsedTile, layerName: string): AmapVe
                                 if (pc.source) rec.poi_source = pc.source;
                             }
                         }
-                        // region：写入该要素的官方填充色与按色相细分的面类
                         if (styleSeg) {
                             rec.style_color = styleSeg.color;
                             rec.region_class2 = styleSeg.cls;
                         }
-                        Object.assign(rec, propsOf(f)); // 要素级全部字段（含未知 fN）
+                        Object.assign(rec, propsOf(f));
                         if (
                             (l.type === 0 || (l.type === 4 && cont === 'points')) &&
                             f.pos &&
                             f.pos.length >= 2
                         ) {
-                            const p = path2Coords(f.pos, l.x, l.y, l.z, res)[0];
-                            feats.push({
-                                type: 'Feature',
-                                properties: rec,
-                                geometry: {
-                                    type: 'Point',
-                                    coordinates: gcj02ToWgs84(p[0], p[1]),
-                                },
-                            });
+                            const pts = path2GlobalInt(f.pos, l.x, l.y, l.z, res);
+                            if (pts.length) {
+                                recs.push({ kind: 'point', point: pts[0], properties: rec });
+                            }
                         } else if (f.polygons) {
+                            const rawRings: Ring[] = [];
+                            let sanitized = false;
                             for (const gp of f.polygons) {
                                 if (!gp.polygon || gp.polygon.length < 6) continue;
-                                feats.push({
-                                    type: 'Feature',
-                                    properties: { ...rec, geom: 'poly' },
-                                    geometry: {
-                                        type: 'Polygon',
-                                        coordinates: [
-                                            closeRing(
-                                                toWgs(
-                                                    path2Coords(
-                                                        gp.polygon,
-                                                        l.x,
-                                                        l.y,
-                                                        l.z,
-                                                        res,
-                                                    ),
-                                                ),
-                                            ),
-                                        ],
-                                    },
+                                const intPts = path2GlobalInt(gp.polygon, l.x, l.y, l.z, res);
+                                const closedLen = coreCloseRing(intPts, GEOM_EPS).length;
+                                const cp = cleanRingToPolygons(intPts, GEOM_EPS, AREA_EPS);
+                                if (cp.length !== 1 || cp[0].length !== 1 || cp[0][0].length !== closedLen) {
+                                    sanitized = true;
+                                }
+                                for (const poly of cp) for (const rr of poly) rawRings.push(rr);
+                            }
+                            for (const poly of nestRingsToPolygons(rawRings, GEOM_EPS, AREA_EPS)) {
+                                recs.push({
+                                    kind: 'polygon',
+                                    polys: [poly],
+                                    bounds,
+                                    properties: sanitized
+                                        ? { ...rec, geom: 'poly', _sanitized: 1 }
+                                        : { ...rec, geom: 'poly' },
                                 });
                             }
                         } else if (f.polygon) {
                             if (f.polygon.length < 6) continue;
-                            feats.push({
-                                type: 'Feature',
-                                properties: { ...rec, geom: 'poly' },
-                                geometry: {
-                                    type: 'Polygon',
-                                    coordinates: [
-                                        closeRing(
-                                            toWgs(
-                                                path2Coords(
-                                                    f.polygon,
-                                                    l.x,
-                                                    l.y,
-                                                    l.z,
-                                                    res,
-                                                ),
-                                            ),
-                                        ),
-                                    ],
-                                },
-                            });
+                            const intPts = path2GlobalInt(f.polygon, l.x, l.y, l.z, res);
+                            const closedLen = coreCloseRing(intPts, GEOM_EPS).length;
+                            const cp = cleanRingToPolygons(intPts, GEOM_EPS, AREA_EPS);
+                            const sanitized =
+                                cp.length !== 1 || cp[0].length !== 1 || cp[0][0].length !== closedLen;
+                            const polys = nestRingsToPolygons(cp.flatMap((p) => p), GEOM_EPS, AREA_EPS);
+                            if (polys.length) {
+                                recs.push({
+                                    kind: 'polygon',
+                                    polys,
+                                    bounds,
+                                    properties: sanitized
+                                        ? { ...rec, geom: 'poly', _sanitized: 1 }
+                                        : { ...rec, geom: 'poly' },
+                                });
+                            }
                         } else if (f.line) {
                             if (f.line.length < 4) continue;
-                            feats.push({
-                                type: 'Feature',
-                                properties: { ...rec, geom: 'line' },
-                                geometry: {
-                                    type: 'LineString',
-                                    coordinates: toWgs(
-                                        path2Coords(f.line, l.x, l.y, l.z, res),
-                                    ),
-                                },
-                            });
+                            const intPts = path2GlobalInt(f.line, l.x, l.y, l.z, res);
+                            if (intPts.length >= 2) {
+                                recs.push({
+                                    kind: 'line',
+                                    line: intPts,
+                                    properties: { ...rec, geom: 'line' },
+                                });
+                            }
                         }
                     }
                 }
             }
         }
     }
-    return feats;
+    return recs;
+}
+
+/**
+ * 从单个 parsed tile 提取某类图层的 features（WGS-84，已做整数域清洗与孔洞嵌套）。
+ */
+export function layerFeatures(parsed: AmapParsedTile, layerName: string): AmapVectorFeature[] {
+    return extractAmapTileFeaturesInt(parsed, layerName)
+        .map(emitAmapGeoJsonFeature)
+        .filter((f): f is AmapVectorFeature => !!f);
 }

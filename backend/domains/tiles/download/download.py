@@ -29,6 +29,7 @@ from api.auth.quota import (
 )
 from api.auth.system_config import _get_system_config_value_sync
 from config import get_bool, get_int, get_str
+from core.log_sanitizer import sanitize_log_text
 from ..infra.net_guard import is_disallowed_host, resolve_host_has_private_ip
 from .download_task import (
     DownloadTask,
@@ -54,6 +55,7 @@ from .download_helpers import (
 from .tile_engine import (
     MAX_ZOOM,
     TileDownloadUpstreamError,
+    _redact_url_for_log,
     build_geotiff_from_tiles,
     describe_tile_fetch_error,
 )
@@ -156,7 +158,7 @@ async def create_download_task(
 
         crs = str(payload.bbox_crs or "").strip().upper()
         if crs not in {"EPSG:4326", "EPSG:3857", "EPSG4326", "EPSG3857", "4326", "3857"}:
-            logger.warning("不支持的 CRS：%s，将按 EPSG:4326 处理", crs)
+            logger.warning("不支持的 CRS：%s，将按 EPSG:4326 处理", sanitize_log_text(crs))
 
         os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
 
@@ -209,7 +211,7 @@ async def create_download_task(
             )
             if not consume_result["allowed"]:
                 # 扣减失败（理论上不会发生，因为已校验），回退
-                logger.warning("预扣下载配额失败：用户=%s | 任务=%s", current_username, task_id)
+                logger.warning("预扣下载配额失败：用户=%s | 任务=%s", sanitize_log_text(current_username), sanitize_log_text(task_id))
                 raise HTTPException(
                     status_code=429,
                     detail={
@@ -222,7 +224,7 @@ async def create_download_task(
             pre_deducted = download_cost
             logger.info(
                 "预扣下载配额：用户=%s | 预扣=%d | 任务=%s | 剩余=%s",
-                current_username, pre_deducted, task_id, consume_result["remaining"],
+                sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id), sanitize_log_text(consume_result["remaining"]),
             )
 
         task = await asyncio.to_thread(
@@ -256,11 +258,11 @@ async def create_download_task(
 
         logger.info(
             "创建下载任务：%s | 底图：%s | CRS：%s | 模式：%s | 用户：%s | 瓦片数：%d | 预计耗时：%ds",
-            task_id,
-            payload.tile_url_template[:50],
-            crs,
-            f"z={payload.zoom}" if payload.zoom is not None else f"{payload.resolution_m}m(resample={payload.resample_to_target})",
-            current_username,
+            sanitize_log_text(task_id),
+            _redact_url_for_log(payload.tile_url_template)[:80],
+            sanitize_log_text(crs),
+            sanitize_log_text(f"z={payload.zoom}" if payload.zoom is not None else f"{payload.resolution_m}m(resample={payload.resample_to_target})"),
+            sanitize_log_text(current_username),
             tile_count,
             estimated_seconds,
         )
@@ -282,7 +284,7 @@ async def create_download_task(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("创建下载任务失败：%s", str(exc))
+        logger.exception("创建下载任务失败：%s", sanitize_log_text(exc))
         # 已预扣但任务行未落库：后台流程不存在，必须就地退还，否则额度静默丢失
         if pre_deducted > 0:
             try:
@@ -291,10 +293,10 @@ async def create_download_task(
                 )
                 logger.info(
                     "创建任务失败，已退还预扣配额：用户=%s | 退还=%d",
-                    current_username, pre_deducted,
+                    sanitize_log_text(current_username), pre_deducted,
                 )
             except Exception as refund_exc:  # 退还失败不得掩盖原始错误
-                logger.error("创建任务失败后退还配额异常：%s", str(refund_exc))
+                logger.error("创建任务失败后退还配额异常：%s", sanitize_log_text(refund_exc))
         raise HTTPException(
             status_code=500,
             detail=f"Failed to create task: {str(exc)[:100]}",
@@ -368,7 +370,7 @@ def cancel_download_task(
     # 设置内存取消标志，使 report_progress 无需 DB 查询即可中止
     _cancelled_tasks[task_id] = True
     update_task(task_id, status="cancelled", message="任务已被用户取消")
-    logger.info("下载任务已取消：%s", task_id)
+    logger.info("下载任务已取消：%s", sanitize_log_text(task_id))
     return {"task_id": task_id, "status": "cancelled", "cancelled": True}
 
 
@@ -401,14 +403,14 @@ def download_task_file(task_id: str):
         )
 
     if not task.file_path or not os.path.exists(task.file_path):
-        logger.error("任务 %s 的输出文件缺失：%s", task_id, task.file_path)
+        logger.error("任务 %s 的输出文件缺失：%s", sanitize_log_text(task_id), sanitize_log_text(task.file_path))
         raise HTTPException(
             status_code=500,
             detail="Output file not found on server. Task may have been cleaned up.",
         )
 
     file_size = os.path.getsize(task.file_path)
-    logger.info("下载任务文件：%s | 路径：%s | 大小：%s", task_id, task.file_path, _format_file_size(file_size))
+    logger.info("下载任务文件：%s | 路径：%s | 大小：%s", sanitize_log_text(task_id), sanitize_log_text(task.file_path), _format_file_size(file_size))
 
     # 优先使用创建任务时缓存的可读文件名，失败时回退到 task_id
     filename = _build_download_filename(task_id)
@@ -446,24 +448,24 @@ async def _process_download_task(
     """
     logger.info(
         "开始执行下载任务：%s | 底图：%s | CRS：%s | 模式：%s",
-        task_id,
-        payload.tile_url_template[:50],
-        payload.bbox_crs,
-        f"z={payload.zoom}" if payload.zoom is not None else f"{payload.resolution_m}m(resample={payload.resample_to_target})",
+        sanitize_log_text(task_id),
+        _redact_url_for_log(payload.tile_url_template)[:80],
+        sanitize_log_text(payload.bbox_crs),
+        sanitize_log_text(f"z={payload.zoom}" if payload.zoom is not None else f"{payload.resolution_m}m(resample={payload.resample_to_target})"),
     )
 
     # === 执行前检查：任务已被取消则直接中止，避免无意义执行 ===
     # 注意：此处在 try 之前，必须自行退还预扣配额（其余退款路径都在下方 try/except 内）。
     existing = get_task(task_id)
     if existing and existing.status == "cancelled":
-        logger.info("下载任务 %s 已被取消，跳过执行", task_id)
+        logger.info("下载任务 %s 已被取消，跳过执行", sanitize_log_text(task_id))
         if pre_deducted > 0:
             _refund_api_quota_sync(
                 current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
             )
             logger.info(
                 "下载任务在启动前已取消，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
-                current_username, pre_deducted, task_id,
+                sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id),
             )
         _cancelled_tasks.pop(task_id, None)
         return
@@ -502,7 +504,7 @@ async def _process_download_task(
         if not bbox_4326 or len(bbox_4326) != 4:
             raise ValueError(f"Invalid normalized bbox: {bbox_4326}")
 
-        logger.debug("标准化后的 bbox：%s", bbox_4326)
+        logger.debug("标准化后的 bbox：%s", sanitize_log_text(bbox_4326))
 
         # resolution_m 在层级模式下为 None；tile_engine 依据 zoom 推导层级，不再用分辨率
         result = await build_geotiff_from_tiles(
@@ -525,12 +527,12 @@ async def _process_download_task(
         resample_message = "（已重采样到目标分辨率）" if result.get("resampled") else ""
         logger.info(
             "下载完成：%s | 已下载瓦片：%d/%d | 失败瓦片：%d | 重采样：%s | 输出：%s",
-            task_id,
+            sanitize_log_text(task_id),
             downloaded_tiles,
             result.get("tile_count", 0),
             failed_tiles,
             result.get("resampled", False),
-            output_path,
+            sanitize_log_text(output_path),
         )
 
         # 若全部瓦片均未成功下载，禁止写出空白 GeoTIFF 并误报 success；
@@ -556,7 +558,7 @@ async def _process_download_task(
         if file_size == 0:
             raise ValueError(f"Output file is empty: {output_path}")
 
-        logger.info("输出文件校验通过：%s | 大小：%s", output_path, _format_file_size(file_size))
+        logger.info("输出文件校验通过：%s | 大小：%s", sanitize_log_text(output_path), _format_file_size(file_size))
 
         # 按用户选择裁剪到精确范围
         clip_message = ""
@@ -568,10 +570,10 @@ async def _process_download_task(
                 clip_message = "（已裁剪到精确范围）"
                 logger.info(
                     "裁剪完成：%s | 裁剪前：%s | 裁剪后：%s",
-                    output_path, _format_file_size(file_size), _format_file_size(clipped_size),
+                    sanitize_log_text(output_path), _format_file_size(file_size), _format_file_size(clipped_size),
                 )
             except Exception as clip_exc:
-                logger.warning("裁剪失败，保留原始范围：%s", str(clip_exc))
+                logger.warning("裁剪失败，保留原始范围：%s", sanitize_log_text(clip_exc))
                 clip_message = "（裁剪失败，保留瓦片对齐范围）"
 
         # 若用户在下载完成到拼接/裁剪之间触发了取消，必须在此拦截，
@@ -600,7 +602,7 @@ async def _process_download_task(
             message=f"Ready{resample_message}{clip_message}{partial_message}",
         )
         if not updated:
-            logger.info("下载任务 %s 在完成前已进入终态或被删除，跳过 success 覆盖并执行清理退款", task_id)
+            logger.info("下载任务 %s 在完成前已进入终态或被删除，跳过 success 覆盖并执行清理退款", sanitize_log_text(task_id))
             if output_path and os.path.exists(output_path):
                 try:
                     os.remove(output_path)
@@ -612,7 +614,7 @@ async def _process_download_task(
                 )
                 logger.info(
                     "下载任务并发取消/终态，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
-                    current_username, pre_deducted, task_id,
+                    sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id),
                 )
             _cancelled_tasks.pop(task_id, None)
             return
@@ -629,12 +631,12 @@ async def _process_download_task(
                 )
                 logger.info(
                     "下载配额多退少补（退还差额）：用户=%s | 预扣=%d | 实扣=%d | 退还=%d | 任务=%s",
-                    current_username, pre_deducted, actual_cost, refund, task_id,
+                    sanitize_log_text(current_username), pre_deducted, actual_cost, refund, sanitize_log_text(task_id),
                 )
             else:
                 logger.info(
                     "下载配额扣减完成（预扣=实扣）：用户=%s | 扣除=%d | 任务=%s",
-                    current_username, actual_cost, task_id,
+                    sanitize_log_text(current_username), actual_cost, sanitize_log_text(task_id),
                 )
         else:
             # 实际消耗 > 预扣：补扣差额
@@ -646,16 +648,16 @@ async def _process_download_task(
             if not consume_result["allowed"]:
                 logger.warning(
                     "下载配额补扣失败（用户配额已耗尽）：用户=%s | 任务=%s | 应补扣=%d",
-                    current_username, task_id, extra,
+                    sanitize_log_text(current_username), sanitize_log_text(task_id), extra,
                 )
             else:
                 logger.info(
                     "下载配额多退少补（补扣差额）：用户=%s | 预扣=%d | 实扣=%d | 补扣=%d | 任务=%s",
-                    current_username, pre_deducted, actual_cost, extra, task_id,
+                    sanitize_log_text(current_username), pre_deducted, actual_cost, extra, sanitize_log_text(task_id),
                 )
     except asyncio.CancelledError:
         # 用户取消：持久化终态 cancelled、清理半成品文件、退还预扣额度
-        logger.info("下载任务 %s 被用户取消，清理半成品文件", task_id)
+        logger.info("下载任务 %s 被用户取消，清理半成品文件", sanitize_log_text(task_id))
 
         async def _cancel_cleanup() -> None:
             try:
@@ -677,7 +679,7 @@ async def _process_download_task(
                 )
                 logger.info(
                     "下载任务取消，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
-                    current_username, pre_deducted, task_id,
+                    sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id),
                 )
 
         cleanup_task = asyncio.create_task(_cancel_cleanup())
@@ -690,11 +692,11 @@ async def _process_download_task(
     except TileDownloadUpstreamError as exc:
         logger.warning(
             "下载任务上游异常：%s | status=%s | counts=%s | network_errors=%d | 错误：%s",
-            task_id,
+            sanitize_log_text(task_id),
             exc.status_code,
-            exc.status_counts,
+            sanitize_log_text(exc.status_counts),
             exc.network_errors,
-            str(exc),
+            sanitize_log_text(exc),
         )
         if output_path and os.path.exists(output_path):
             try:
@@ -708,11 +710,11 @@ async def _process_download_task(
             )
             logger.info(
                 "下载任务上游异常，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
-                current_username, pre_deducted, task_id,
+                sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id),
             )
         _cancelled_tasks.pop(task_id, None)
     except Exception as exc:
-        logger.exception("下载任务失败：%s | 错误：%s", task_id, str(exc))
+        logger.exception("下载任务失败：%s | 错误：%s", sanitize_log_text(task_id), sanitize_log_text(exc))
         if output_path and os.path.exists(output_path):
             try:
                 os.remove(output_path)
@@ -725,7 +727,7 @@ async def _process_download_task(
             _refund_api_quota_sync(
                 current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
             )
-            logger.info("下载任务失败，已退还预扣配额：用户=%s | 退还=%d | 任务=%s", current_username, pre_deducted, task_id)
+            logger.info("下载任务失败，已退还预扣配额：用户=%s | 退还=%d | 任务=%s", sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id))
         _cancelled_tasks.pop(task_id, None)
 
 

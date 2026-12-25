@@ -4,7 +4,7 @@
 
 ## 入口与依赖
 
-用户发起的上传、共享资源、建筑抓取和 Georef 还原使用 `common/data-import/importIntake.ts` 的 `importIntoActiveScene`；Home 由 `useDataImportCoordinator` 管理 loading。`executeImport` 通过实例场景端口调用引擎实现，不让 common 引用 OL/Cesium SDK。
+用户发起的上传、共享资源、建筑抓取和 Georef 还原（含栅格回注与携带唯一值分类 `StyleDocument` 的单文件影像矢量化 GeoJSON `ImportIntake`）均使用 `common/data-import/importIntake.ts` 的 `importIntoActiveScene`；Home 由 `useDataImportCoordinator` 管理 loading。`executeImport` 通过实例场景端口调用引擎实现，不让 common 引用 OL/Cesium SDK。
 
 ```mermaid
 flowchart TD

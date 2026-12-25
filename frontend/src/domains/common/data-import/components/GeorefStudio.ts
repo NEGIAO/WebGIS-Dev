@@ -6,21 +6,16 @@
  *          提示词与校验纯函数在 georefPromptBuilder.ts。
  */
 import {
-    computed,
-    defineComponent,
-    onBeforeUnmount,
-    onMounted,
-    reactive,
-    ref,
-    watch,
-    type ComputedRef,
-    type ExtractPropTypes,
-    type Ref,
-    type SetupContext,
+    computed, defineComponent, onBeforeUnmount, onMounted, reactive, ref, watch,
+    type ComputedRef, type ExtractPropTypes, type Ref, type SetupContext,
 } from 'vue';
-import { CheckCircle2, Clipboard, Download, FileText, ImagePlus, Loader2, TriangleAlert, Upload, X } from '@lucide/vue';
+import {
+    ArrowRight, Box, CheckCircle2, Clipboard, Download, FileCode2, FileText,
+    ImagePlus, Layers, Loader2, Shapes, TriangleAlert, Upload, X,
+} from '@lucide/vue';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import GeorefVectorizeWorkbench from './GeorefVectorizeWorkbench.vue';
 import { createLayerConfigs } from '@/constants';
 import { loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
 import {
@@ -60,7 +55,8 @@ import { withImportMask } from '@common/data-import/yieldUi';
 import { setLoadingProgressDetail } from '@common/ui/loading';
 import { buildGeorefPromptText, type GeorefRestoreMode } from '../utils/georefPromptBuilder';
 import { useGeorefDropzone } from '../composables/useGeorefDropzone';
-import { useGeorefRestore } from '../composables/useGeorefRestore';
+import { useGeorefRestore, type LastRestoredRaster } from '../composables/useGeorefRestore';
+import { useGeorefVectorize, type GeorefVectorizeController } from '../composables/useGeorefVectorize';
 
 type EmitsType = ['close', 'restore-ready'];
 const propDefine = {} as const;
@@ -76,7 +72,10 @@ const EDGE_TIERS = [
 
 export default defineComponent({
     name: 'GeorefStudio',
-    components: { CheckCircle2, Clipboard, Download, ExtentPicker, FileText, ImagePlus, Loader2, ThemedSelect, TriangleAlert, Upload, X },
+    components: {
+        ArrowRight, Box, CheckCircle2, Clipboard, Download, ExtentPicker, FileCode2, FileText,
+        GeorefVectorizeWorkbench, ImagePlus, Layers, Loader2, Shapes, ThemedSelect, TriangleAlert, Upload, X,
+    },
     props: propDefine,
     emits: ['close', 'restore-ready'],
     setup(props, ctx) {
@@ -145,6 +144,8 @@ export class Instance {
     public aspectWarning!: Ref<boolean>;
     public downscaledWarning!: Ref<boolean>;
     public alphaPreserved!: Ref<boolean>;
+    public lastRestoredRaster!: Ref<LastRestoredRaster | null>;
+    public vectorize!: GeorefVectorizeController;
     public coordSpaceOptions!: ComputedRef<Array<{ value: string; label: string }>>;
     public scaleModeOptions!: ComputedRef<Array<{ value: string; label: string }>>;
     public restoreModes!: Array<{ value: GeorefRestoreMode; labelKey: string }>;
@@ -181,6 +182,7 @@ export class Instance {
             onImageAccepted: () => {
                 this.aspectWarning.value = false;
                 this.restoreSummary.value = '';
+                this.lastRestoredRaster.value = null;
             },
             message: this.message,
             t: this.t,
@@ -227,6 +229,7 @@ export class Instance {
         this.aspectWarning = restore.aspectWarning;
         this.downscaledWarning = restore.downscaledWarning;
         this.alphaPreserved = restore.alphaPreserved;
+        this.lastRestoredRaster = restore.lastRestoredRaster;
         this.coordSpaceOptions = restore.coordSpaceOptions;
         this.scaleModeOptions = restore.scaleModeOptions;
         this.restoreModes = restore.restoreModes;
@@ -235,6 +238,14 @@ export class Instance {
         this.onRestoreModeChange = restore.onRestoreModeChange;
         this.restoreBtnLabel = restore.restoreBtnLabel;
         this.restoreTif = restore.restoreTif;
+
+        this.vectorize = useGeorefVectorize({
+            outputBase: this.outputBase,
+            isUnmounted: () => this.isUnmounted,
+            onVectorReady: (payload) => this.emit('restore-ready', payload),
+            message: this.message,
+            t: this.t,
+        });
 
         this.init();
     }
@@ -350,11 +361,32 @@ export class Instance {
         this.hasExtent.value && Boolean(this.tileTemplate.value) && !this.exporting.value && !this.restoring.value,
     );
     public canRestore = computed(() =>
-        Boolean(this.editedFile.value)
+        this.restoreMode.value !== 'vectorize'
+        && Boolean(this.editedFile.value)
         && (this.restoreMode.value === 'raster' || Boolean(this.sidecarFile.value))
         && !this.exporting.value && !this.restoring.value,
     );
-    public isBusy = computed(() => this.estimating.value || this.exporting.value || this.restoring.value);
+    public isBusy = computed(() =>
+        this.estimating.value
+        || this.exporting.value
+        || this.restoring.value
+        || this.vectorize.vectorizing.value,
+    );
+
+    public restoreModeIcon = (mode: GeorefRestoreMode) => {
+        if (mode === 'vectorize') return Shapes;
+        if (mode === 'vector') return FileCode2;
+        if (mode === 'model3d') return Box;
+        return Layers;
+    };
+
+    /** 栅格回注完成后一键带入矢量化工作台（零重复拖拽）。 */
+    public continueToVectorize = (): void => {
+        const restored = this.lastRestoredRaster.value;
+        if (!restored) return;
+        this.vectorize.loadFromRestoredRaster(restored.file, restored.sidecarFile);
+        this.onRestoreModeChange('vectorize');
+    };
 
     // ── 生命周期与底图双向同步（保持原型方法以兼容 Object.create 测试契约） ──
 
@@ -433,6 +465,19 @@ export class Instance {
             () => this.scheduleEstimate(),
         );
 
+        watch(
+            this.sidecarFile,
+            (file) => {
+                if (this.sidecarAutoFilled.value) this.vectorize.syncAutoSidecar(file);
+            },
+        );
+
+        watch(
+            this.activePromptPresetId,
+            (presetId) => this.vectorize.applyPromptPresetDefaults(presetId),
+            { immediate: true },
+        );
+
         onMounted(async () => {
             const tokens: any = await loadRuntimeMapTokens();
             if (this.isUnmounted) return;
@@ -449,6 +494,7 @@ export class Instance {
             }
             this.unbindBasemapSync?.();
             this.unbindBasemapSync = null;
+            this.vectorize.dispose();
         });
     }
 
@@ -604,6 +650,7 @@ export class Instance {
                     { type: 'application/json' },
                 );
                 this.sidecarAutoFilled.value = true;
+                this.vectorize.syncAutoSidecar(this.sidecarFile.value);
             }
             triggerBrowserDownload(this.exported.value.pngBlob, `${base}.png`);
             this.message.success(this.t('georef.exportSuccess'));

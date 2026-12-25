@@ -1,3 +1,11 @@
+import {
+    pointInRing as corePointInRing,
+    ringArea as coreRingArea,
+    ringsArea as coreRingsArea,
+    type Point2D,
+    type Ring,
+} from '../../topology/planarRing';
+
 export const EXTENT = 4096;
 /** CE/AP 入围裁剪盒（对齐 mjs：buffer 盒替代整要素丢弃，bbox 边缘不断楼）。 */
 export const CLIP_LO = -82;
@@ -30,21 +38,13 @@ export function fc(features: any[]) {
 }
 
 export function ringArea(ring: number[][]) {
-    let a = 0;
-    for (let i = 0; i + 1 < ring.length; i++) a += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
-    return Math.abs(a / 2);
+    return coreRingArea(ring as Ring);
 }
 
-export const ringsArea = (rings: number[][][]) => rings.reduce((s: number, r: number[][]) => s + ringArea(r), 0);
+export const ringsArea = (rings: number[][][]) => coreRingsArea(rings as Ring[]);
 
 export function pointInRing(ring: number[][], pt: number[]) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const a = ring[i];
-        const b = ring[j];
-        if (a[1] > pt[1] !== b[1] > pt[1] && pt[0] < ((b[0] - a[0]) * (pt[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
-    }
-    return inside;
+    return corePointInRing(pt as Point2D, ring as Ring);
 }
 
 /** 环是否跨瓦接缝带（对齐 mjs touchesTileSeam）。 */

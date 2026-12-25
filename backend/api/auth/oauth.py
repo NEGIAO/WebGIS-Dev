@@ -76,6 +76,7 @@ def _get_state_secret() -> str:
 
 def _sign_payload(payload_text: str) -> str:
     """使用 HMAC-SHA256 给 state payload 签名。"""
+    # codeql[py/weak-sensitive-data-hashing] HMAC-SHA256 签名短期 OAuth state 令牌，非用户口令哈希
     digest = hmac.new(
         _get_state_secret().encode("utf-8"),
         payload_text.encode("utf-8"),

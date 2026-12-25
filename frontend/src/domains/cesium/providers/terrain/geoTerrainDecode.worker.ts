@@ -69,6 +69,7 @@ function transformBuffer(data: Uint8Array, dataType: string, width: number, heig
     return output;
 }
 
+// codeql[js/missing-origin-check] Dedicated Web Worker 仅接收同源宿主线程消息，MessageEvent.origin 恒为空串
 workerScope.onmessage = (event) => {
     const { id, buffer, dataType, width, height } = event.data || {};
     try {

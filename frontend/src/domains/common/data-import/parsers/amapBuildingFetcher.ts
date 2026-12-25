@@ -20,32 +20,49 @@
  * Node 版（同逻辑，带文件落盘）：Pages/Note/resources/amap-building-reverse/amap_building_to_geojson.mjs
  */
 
-import { gcj02ToWgs84, wgs84ToGcj02 } from '../crs/coordTransform';
+import { wgs84ToGcj02 } from '../crs/coordTransform';
 import { triggerBrowserDownload } from '@common/utils/browserDownload';
+import { path2GlobalInt, tileBoundsInt } from './amap/coords';
+import {
+    emitAmapGeoJsonFeature,
+    processAmapLayerInt,
+    type AmapIntPolygonFeature,
+} from './amap/topology';
+import {
+    AREA_EPS,
+    GEOM_EPS,
+    closeRing,
+    nestRingsToPolygons,
+} from './topology/planarRing';
+import { cleanRingToPolygons } from './topology/planarBoolean';
 
 const AMAP_UTF8_DECODER = new TextDecoder('utf-8');
 
 export const AMAP_TILE_SIZE = 256;
 
-/** 输出要素：底面环（WGS-84，首尾闭合）+ 楼高（米） */
+/** 输出要素：底面面（WGS-84，RFC 7946 单次闭合）+ 楼高（米） */
 export interface AmapBuildingFeature {
     type: 'Feature';
-    properties: { height_m: number; tile: string; name?: string };
-    geometry: { type: 'Polygon'; coordinates: number[][][] };
+    properties: {
+        height_m: number;
+        tile: string;
+        name?: string;
+        _seam_merged?: number;
+        _fused_from?: number;
+        _topo_review?: number;
+        _topo_overlap?: number;
+        _sanitized?: number;
+    };
+    geometry:
+        | { type: 'Polygon'; coordinates: number[][][] }
+        | { type: 'MultiPolygon'; coordinates: number[][][][] };
 }
 
-/** 输出集合：顶层 crs 为本模块的非标准标记，入库前会被剥离 */
+/** 输出集合：兼容旧 `'WGS84'` 标记与标准 CRS84 对象 */
 export interface AmapFeatureCollection {
     type: 'FeatureCollection';
-    crs: 'WGS84';
+    crs: 'WGS84' | { type: 'name'; properties: { name: string } };
     features: AmapBuildingFeature[];
-}
-
-/** 单块瓦片解出的建筑（坐标仍为 GCJ-02） */
-interface DecodedBuilding {
-    ring: number[][];
-    height: number;
-    name: string;
 }
 
 /* ---------------- 最小 protobuf reader（按高德 bundle 内 pbf 语义） ---------------- */
@@ -252,7 +269,23 @@ export function amapLngLatToXyz(lng: number, lat: number, z: number) {
     return [Math.floor(((lng + 180) / 360) * n), Math.floor(((90 - lat) * n) / 180)];
 }
 
-const sleep = (ms: any) => new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(new DOMException('已取消', 'AbortError'));
+            return;
+        }
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(new DOMException('已取消', 'AbortError'));
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+}
 
 /** 抓取范围输入：bbox 与 center/delta 二选一，均为 WGS-84 */
 export interface AmapBboxInput {
@@ -370,59 +403,75 @@ export async function fetchAmapBuildings(
         return resp.json();
     };
 
-    const gunzipPacket = async (packet: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> => {
-        const s = new DecompressionStream('gzip');
-        const w = s.writable.getWriter();
-        w.write(packet);
-        w.close();
-        return new Uint8Array(await new Response(s.readable).arrayBuffer());
+    const gunzipPacket = async (packet: Uint8Array): Promise<Uint8Array> => {
+        const stream = new Blob([packet as unknown as BlobPart])
+            .stream()
+            .pipeThrough(new DecompressionStream('gzip'));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
     };
 
-    const decodePbfTile = async (arrayBuffer: ArrayBuffer): Promise<DecodedBuilding[]> => {
+    const decodePbfTileInt = async (
+        arrayBuffer: ArrayBuffer,
+        tileTag: string,
+    ): Promise<AmapIntPolygonFeature[]> => {
         const buf = new Uint8Array(arrayBuffer);
         const view = new DataView(buf.buffer, buf.byteOffset, buf.length);
-        const out: DecodedBuilding[] = [];
+        const out: AmapIntPolygonFeature[] = [];
         let off = 0;
-        while (off < buf.length) {
+        while (off + 4 <= buf.length) {
             const len = view.getUint32(off, false);
             off += 4;
             if (len <= 0 || len > buf.length - off) break;
-            const raw = await gunzipPacket(buf.slice(off, off + len));
+            const packet = buf.subarray(off, off + len);
             off += len;
+            if (packet.length < 2 || packet[0] !== 0x1f || packet[1] !== 0x8b) continue;
+            const raw = await gunzipPacket(packet);
             const res = readResult(raw);
             for (const t of res.tiles || []) {
                 for (const l of t.layers || []) {
                     if (l.type !== 3 || !l.d) continue;
                     const bl = readBuildingLayer(l.d);
+                    const lx = l.x ?? t.x;
+                    const ly = l.y ?? t.y;
+                    const lz = l.z ?? t.z;
                     for (const g of bl.buildings || []) {
                         const res2 = g.resolution || 12;
+                        const bounds = tileBoundsInt(lx, ly, lz, res2);
                         for (const it of g.items || []) {
                             for (const sf of it.shapeFeatures || []) {
                                 if (!sf.polygon || sf.polygon.length < 6) continue;
-                                const b = sf.polygon;
-                                const pts: number[][] = [];
-                                let T = b[0];
-                                let S = b[1];
-                                for (let m = 0; m < b.length / 2; m++) {
-                                    let I = b[2 * m];
-                                    let P = b[2 * m + 1];
-                                    if (m !== 0) {
-                                        I += T;
-                                        P += S;
-                                    }
-                                    T = I;
-                                    S = P;
-                                    pts.push(
-                                        amapInnerToLngLat(l.x ?? t.x, l.y ?? t.y, l.z ?? t.z, I, P, res2),
-                                    );
-                                }
-                                pts.push(pts[0]);
+                                const intPts = path2GlobalInt(sf.polygon, lx, ly, lz, res2);
+                                const closedLen = closeRing(intPts, GEOM_EPS).length;
+                                const cp = cleanRingToPolygons(intPts, GEOM_EPS, AREA_EPS);
+                                const sanitized =
+                                    cp.length !== 1 ||
+                                    cp[0].length !== 1 ||
+                                    cp[0][0].length !== closedLen;
+                                const polys = nestRingsToPolygons(
+                                    cp.flatMap((p) => p),
+                                    GEOM_EPS,
+                                    AREA_EPS,
+                                );
+                                if (!polys.length) continue;
                                 const name =
                                     (sf.nameZh && sf.nameZh[0] && sf.nameZh[0].name) || '';
+                                const height = sf.mainBuildingHeight ?? 6;
                                 out.push({
-                                    ring: pts,
-                                    height: sf.mainBuildingHeight ?? 6,
-                                    name,
+                                    kind: 'polygon',
+                                    polys,
+                                    bounds,
+                                    properties: {
+                                        layer: 'building',
+                                        mainKey: g.mainKey ?? 55001,
+                                        subKey: g.subKey ?? 1,
+                                        height_m: height,
+                                        tile: tileTag,
+                                        layer_tile: `${lz}_${lx}_${ly}`,
+                                        ...(sf.bz ? { bz: sf.bz } : {}),
+                                        ...(sf.uid != null ? { uid: sf.uid } : {}),
+                                        ...(name ? { name } : {}),
+                                        ...(sanitized ? { _sanitized: 1 } : {}),
+                                    },
                                 });
                             }
                         }
@@ -433,7 +482,7 @@ export async function fetchAmapBuildings(
         return out;
     };
 
-    const raw: AmapBuildingFeature[] = [];
+    const rawInt: AmapIntPolygonFeature[] = [];
     let oversea = '0';
     for (let i = 0; i < tiles.length; i += batchSize) {
         const group = tiles.slice(i, i + batchSize);
@@ -454,7 +503,7 @@ export async function fetchAmapBuildings(
             } catch (err) {
                 if (signal && signal.aborted) throw err;
                 if (attempt === 3) break;
-                await sleep(1500);
+                await sleep(1500, signal);
             }
         }
         if (!urls) continue;
@@ -462,39 +511,28 @@ export async function fetchAmapBuildings(
             const r = await fetch(`${proxyBase}${u}`, { signal });
             if (!r.ok) continue;
             try {
-                // 从 URL 取瓦片号(x_y_z)，与返回顺序无关
                 const m = /\/pbf\/\d+\/(\d+)_(\d+)_(\d+)/.exec(u);
                 const tileTag = m ? `${m[3]}_${m[1]}_${m[2]}` : `${zoom}_?_?`;
-                for (const b of await decodePbfTile(await r.arrayBuffer())) {
-                    const ring = b.ring.map(([lo, la]) => gcj02ToWgs84(lo, la));
-                    ring.push(ring[0]);
-                    raw.push({
-                        type: 'Feature',
-                        properties: { height_m: b.height, tile: tileTag, ...(b.name ? { name: b.name } : {}) },
-                        geometry: { type: 'Polygon', coordinates: [ring] },
-                    });
-                }
+                const items = await decodePbfTileInt(await r.arrayBuffer(), tileTag);
+                rawInt.push(...items);
             } catch {
                 // 单块失败跳过
             }
-            await sleep(300);
+            await sleep(300, signal);
         }
-        if (onProgress) onProgress(Math.min(i + batchSize, tiles.length), tiles.length, raw.length);
-        await sleep(batchDelay);
+        if (onProgress) onProgress(Math.min(i + batchSize, tiles.length), tiles.length, rawInt.length);
+        await sleep(batchDelay, signal);
     }
 
-    const seen = new Set<string>();
-    const features: AmapBuildingFeature[] = [];
-    for (const f of raw) {
-        const ring = f.geometry.coordinates[0];
-        const k =
-            ring.map((p) => `${p[0].toFixed(7)},${p[1].toFixed(7)}`).join(';') +
-            `|${f.properties.height_m}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        features.push(f);
-    }
-    return { type: 'FeatureCollection', crs: 'WGS84', features };
+    const topo = processAmapLayerInt('building', rawInt);
+    const features = topo.features
+        .map(emitAmapGeoJsonFeature)
+        .filter((f): f is AmapBuildingFeature => !!f);
+    return {
+        type: 'FeatureCollection',
+        crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:OGC:1.3:CRS84' } },
+        features,
+    };
 }
 
 /**

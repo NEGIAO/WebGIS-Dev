@@ -708,16 +708,17 @@ frontend/src/
 │   │   │   │   └── crsUtils.ts  # CRS 检测与注册（GeoJSON/KML/SRID 探测、量级推断、本地/后端 pyproj 动态注册）
 │   │   │   ├── parsers/
 │   │   │   │   ├── amapAoiParser.ts  # 高德 AOI 解析
-│   │   │   │   ├── amapBuildingFetcher.ts  # 高德建筑白模矢量抓取（管理端 amap_key，输出 WGS-84 GeoJSON，默认直连）
-│   │   │   │   ├── amap/  # 高德矢量瓦片全要素解析（五层 + 样式映射 + 精确裁剪，V3.7.38）
+│   │   │   │   ├── amapBuildingFetcher.ts  # 高德建筑白模矢量抓取（管理端 amap_key，全局整数 (R,N) 接缝缝合与 RFC 7946 输出）
+│   │   │   │   ├── amap/  # 高德矢量瓦片全要素解析（五层 + 样式映射 + 全局整数拓扑 + 安全多环裁剪，V3.7.38）
 │   │   │   │   │   ├── amapStyleClassMap.json  # 高德官方样式 2.0.2.45 映射数据（POI 分类 / 区域填色 / 样式派生，与参考脚本一致）
-│   │   │   │   │   ├── clip.ts  # WGS-84 bbox 精确裁剪（点/线/面，Liang-Barsky + Sutherland-Hodgman）
-│   │   │   │   │   ├── coords.ts  # 瓦片内坐标 → GCJ-02、path2Coords（奇数长度坐标流丢弃末尾落单值，防 NaN）、高德瓦片号换算
-│   │   │   │   │   ├── decode.ts  # 帧解包（gzip+protobuf）+ 五层统一 GeoJSON 出口 + 键补全/区域分类
-│   │   │   │   │   ├── fetch.ts  # 双数据变体抓取（重试/限速/裁剪/去重/统计）+ 下载
+│   │   │   │   │   ├── clip.ts  # WGS-84 bbox 安全多环裁剪（点/线/面，Liang-Barsky + SoS 半平面多环裁剪）
+│   │   │   │   │   ├── coords.ts  # 瓦片内坐标 ↔ 全局整数 (R,N) ↔ GCJ-02/WGS-84、path2GlobalInt/path2Coords、瓦片边界计算
+│   │   │   │   │   ├── decode.ts  # 帧解包（gzip+protobuf）+ 全局整数提取 extractAmapTileFeaturesInt + 五层 GeoJSON 出口
+│   │   │   │   │   ├── fetch.ts  # 双数据变体抓取（先全量解码至 (R,N) 拓扑缝合/去重/审计，再投影与安全裁剪）+ 下载
 │   │   │   │   │   ├── pbf.ts  # protobuf 底层（reader / packed 数组 / schema 驱动 decodeMsg）
-│   │   │   │   │   └── styleMap.ts  # 官方样式映射访问（POI 分类 / 区域填色 / 样式派生字段）
-│   │   │   │   ├── amapVectorFetcher.ts  # 高德全量矢量抓取入口（re-export 图层字典/解码/裁剪/抓取）
+│   │   │   │   │   ├── styleMap.ts  # 官方样式映射访问（POI 分类 / 区域填色 / 样式派生字段）
+│   │   │   │   │   └── topology.ts  # 全局 (R,N) 拓扑（规范去重 / 建筑接缝缝合 / 近重复去重 / 区域多 LOD 去重与缝合 / 重叠审计）
+│   │   │   │   ├── amapVectorFetcher.ts  # 高德全量矢量抓取入口（re-export 图层字典/解码/拓扑/裁剪/抓取）
 │   │   │   │   ├── amapVectorLayers.ts  # 高德五层字典（poi/road/region/building/transit）+ 选择归一化 + 变体映射
 │   │   │   │   ├── dbfParser.ts  # DBF 解析
 │   │   │   │   ├── kmlParser.ts  # KML/KMZ 解析
@@ -730,7 +731,7 @@ frontend/src/
 │   │   │   │   │   └── geoValidation.ts  # 几何有效性校验与修复
 │   │   │   │   ├── tabularParser.ts  # CSV / WKT → GeoJSON（本系统导出的 CSV/TXT 回读入口；列名与导出侧共用同一契约）
 │   │   │   │   ├── tdtBuildingFetcher.ts  # 天地图建筑矢量抓取（浏览器 VTS 解码、权限错误处理）
-│   │   │   │   ├── tdtBuildingTopology.ts  # 天地图建筑跨瓦片 Union（无第三方依赖、接缝窄带优化；clipRingToRectMulti 半平面多环裁剪，V3.6.17）
+│   │   │   │   ├── tdtBuildingTopology.ts  # 天地图建筑跨瓦片拓扑融合（复用共享平面内核：SoS 裁剪、孔感知 Union、RFC 7946 输出）
 │   │   │   │   ├── tdt/  # 天地图矢量抓取与拓扑分层
 │   │   │   │   │   ├── decode.ts  # 三种编码变体（标准/前导层/裸块）解析与统一出口
 │   │   │   │   │   ├── fetch.ts  # 瓦片抓取（重试/限速/进度）+ GeoJSON 下载
@@ -744,16 +745,22 @@ frontend/src/
 │   │   │   │   ├── tdtVectorFetcher.ts  # 入口（re-export 抓取/解码/拓扑）
 │   │   │   │   ├── tdtVectorLayers.ts  # 天地图 12 层字典（码→中文含义→关键属性→拓扑策略，V3.6.17）
 │   │   │   │   ├── tdtVectorTopology.ts  # 天地图全量分层拓扑（CE/AP 按 id 合：buffer 盒裁剪 + 瓦片核心裁剪恢复（多环化，V3.6.17） + 接缝条件 Union + 守恒回退 + 洞嵌套；CK/BM 按 S8 分组连通融合；点线裁剪去重；残余重叠洞感知审计，AP 豁免纯包含，V3.6.17）
-│   │   │   │   ├── tencentBuildingFetcher.ts  # 腾讯建筑白模矢量抓取（浏览器直跑，输出 WGS-84 GeoJSON）
+│   │   │   │   ├── tencentBuildingFetcher.ts  # 腾讯建筑白模矢量抓取（全局整数像素清洗/规范去重/近重复去重/重叠审计/RFC 7946 输出）
+│   │   │   │   ├── topology/  # 三源共享纯 TS 平面几何与布尔内核（零依赖）
+│   │   │   │   │   ├── planarBoolean.ts  # 局部原点平移 + 动态量化平面布尔（union/subtract/intersect/self_evenodd）与 SoS 半平面多环裁剪
+│   │   │   │   │   └── planarRing.ts  # 原点平移面积、折返毛刺清洗、规范指纹、扫描线内点、奇偶层孔嵌套、RFC 7946 绕向与严格重叠/十字交叉判定
 │   │   │   │   └── tifLoader.ts  # GeoTIFF 加载
 │   │   │   ├── components/
 │   │   │   │   ├── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 高德/天地图分层多选 + 入库/下载）
 │   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/矢量源泛化多选/合规确认/范围表单/入库）
-│   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：导出 PNG → 外部处理 → 栅格/2D 矢量/3D 模型三模式回注向导
-│   │   │   │   └── GeorefStudio.ts  # 坐标回注实例层（框选/底图预设/estimate/export/restore* 编排；模式切换、矢量与 3D 参数、上传/下载进度与独立超时）
+│   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：导出 PNG → 外部处理 → 栅格/矢量化/2D 矢量/3D 模型 2×2 四模式回注向导
+│   │   │   │   ├── GeorefStudio.ts  # 坐标回注实例层（框选/底图预设/estimate/export/restore*/vectorize 编排与栅格→矢量化一键衔接）
+│   │   │   │   ├── GeorefVectorizeWorkbench.vue  # 影像矢量化自适应工作台（GeoTIFF 直入/Alpha 极简提取/交互式主色色卡合并拆分/折叠高级设置/摘要卡）
+│   │   │   │   └── GeorefVectorizeWorkbench.ts  # 影像矢量化工作台实例层（物理分离范式）
 │   │   │   ├── composables/
 │   │   │   │   ├── useGeorefDropzone.ts  # 坐标回注文件拖拽/原生选择/校验状态机
-│   │   │   │   └── useGeorefRestore.ts  # 坐标回注模式切换、进度上报与栅格/矢量/模型还原编排
+│   │   │   │   ├── useGeorefRestore.ts  # 坐标回注模式切换、进度上报与栅格/矢量/模型还原编排（缓存最近栅格结果供继续矢量化）
+│   │   │   │   └── useGeorefVectorize.ts  # 影像矢量化预检防竞态、色卡状态机、双阶段进度与自动分色回流编排
 │   │   │   ├── utils/
 │   │   │   │   ├── basemapTemplate.ts  # 通用底图模板解析（下载面板与坐标往返面板共用）
 │   │   │   │   ├── georefAspectRatio.ts  # 坐标往返导出框选宽高比预设与 EPSG:3857 几何换算纯函数
@@ -763,7 +770,8 @@ frontend/src/
 │   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
 │   │   │   │   ├── extentFromLayers.ts  # 从地图图层枚举范围候选（managedLayerId 口径，选择器自行调用）
 │   │   │   │   ├── georefPromptPresets.ts  # 坐标回注提示词预设（8 个栅格方向 + vectorGeojson / model3dBlender；3D 注入 {tw}/{th} 真实米制平面，V3.7.38）
-│   │   │   │   └── georefTransfer.ts  # 坐标往返字节/元数据/文件名纯函数
+│   │   │   │   ├── georefTransfer.ts  # 坐标往返字节/元数据/文件名纯函数
+│   │   │   │   └── georefVectorizeUtils.ts  # 影像矢量化纯函数（色卡合并/拆分、background_colors 竞争背景配置、响应头解析、唯一值 StyleDocument 生成与面积格式化）
 │   │   │   └── stores/
 │   │   │       └── useDownloadStore.ts  # 下载任务状态
 │   │   ├── data-protocol/

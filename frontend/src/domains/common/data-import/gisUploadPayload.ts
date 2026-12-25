@@ -1,3 +1,5 @@
+import type { StyleDocument } from '@common/portrayal/types';
+
 export type GisDispatchInput = {
     resources?: Array<File | Blob | any>;
     content?: unknown;
@@ -8,6 +10,8 @@ export type GisDispatchInput = {
      * 空串或缺省表示「自动识别」：.prj > KML 声明 > GeoJSON crs > 坐标量级推断。
      */
     overrideCrs?: string;
+    /** 可选的中立表达文档（如矢量化回流携带的唯一值分色渲染规则） */
+    presentation?: StyleDocument;
 };
 
 /** 上传载荷的构建选项（目前只有源坐标系覆盖） */

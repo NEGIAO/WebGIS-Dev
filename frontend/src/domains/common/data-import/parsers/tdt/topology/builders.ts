@@ -1,7 +1,24 @@
-import { clipRingToTile, unionRings } from '../../tdtBuildingTopology';
-import { clipPolylineToTile, fc, globalRing, globalTileToLngLat, pointInRing, ringsArea, round7, tilePointToLngLat } from './geometry';
+import { clipRingToTile } from '../../tdtBuildingTopology';
+import {
+    AREA_EPS,
+    GEOM_EPS,
+    bboxHit,
+    canonicalPolyKey,
+    nestRingsToPolygons,
+    normalizeWgsPolygons,
+    polysBBox,
+    polysNetArea,
+    polyVertexCount,
+    polygonsStrictlyOverlap,
+    polygonsTouchOrOverlap,
+    type Point2D,
+    type PolygonRings,
+    type Ring,
+} from '../../topology/planarRing';
+import { cleanRingToPolygons, unionPolygons } from '../../topology/planarBoolean';
+import { clipPolylineToTile, fc, globalRing, globalTileToLngLat, round7, tilePointToLngLat } from './geometry';
 import { bufferClippedRingsOf, closedRingsOf, labelFromProps, mergeRawProperties, stableProps, validLabel } from './props';
-import { auditResidualOverlap, mergeIdPolygons, nestRings } from './rings';
+import { auditResidualOverlap, mergeIdPolygons } from './rings';
 
 export function topoPoints(records: any[], zoom: number, layer: string) {
     const stats = { in: records.length, out: 0, union: 0, fallback: 0, fused: 0, dedup: 0, review: 0 };
@@ -103,14 +120,15 @@ export function topoPassthrough(records: any[], zoom: number) {
     return { features, stats: { in: records.length, out: features.length, union: 0, fallback: 0, fused: 0, dedup: 0, review: 0 } };
 }
 
-/** CK/BM 覆盖面融合：核心裁剪 → S8 分组 → 一致去重 → 连通并查集 → Union → 洞嵌套（对齐 mjs）。 */
+/** CK/BM 覆盖面融合：核心裁剪 → 逐记录清洗与孔洞嵌套 → S8 分组 → 规范去重 → 接触/交叉并查集 → 孔感知 Union → RFC 7946 输出。 */
 export function fuseByS8(records: any[], zoom: number) {
     const stats = { in: records.length, out: 0, union: 0, fallback: 0, fused: 0, dedup: 0, review: 0, clipped: 0, fused_skip: 0 };
-    const byS8 = new Map();
+    const byS8 = new Map<string, any[]>();
     for (const [sourceOrder, record] of records.entries()) {
         if (record.type !== 2) continue;
         const s8 = String(record.props?.S8 ?? '__none__');
         if (!byS8.has(s8)) byS8.set(s8, []);
+        const recRings: Ring[] = [];
         for (const ring of closedRingsOf(record)) {
             const clippedRings = clipRingToTile(ring);
             if (!clippedRings.length) {
@@ -118,8 +136,22 @@ export function fuseByS8(records: any[], zoom: number) {
                 continue;
             }
             for (const c of clippedRings) {
-                byS8.get(s8).push({ ring: c, tx: record.tx, ty: record.ty, zoom, partial: !!record.partial, s8v: record.props?.S8 ?? null, sourceOrder, props: { ...record.props } });
+                for (const p of cleanRingToPolygons(c as Ring, GEOM_EPS, AREA_EPS)) {
+                    for (const rr of p) recRings.push(rr);
+                }
             }
+        }
+        for (const poly of nestRingsToPolygons(recRings, GEOM_EPS, AREA_EPS)) {
+            byS8.get(s8)!.push({
+                poly,
+                tx: record.tx,
+                ty: record.ty,
+                zoom,
+                partial: !!record.partial,
+                s8v: record.props?.S8 ?? null,
+                sourceOrder,
+                props: { ...record.props },
+            });
         }
     }
     const features: any[] = [];
@@ -127,7 +159,7 @@ export function fuseByS8(records: any[], zoom: number) {
         if (!items.length) continue;
         const z = items[0].zoom;
         const globals = items.map((it: any) => ({
-            ring: globalRing(it.ring, it.tx, it.ty),
+            poly: (it.poly as PolygonRings).map((r) => globalRing(r, it.tx, it.ty) as Ring),
             s8v: it.s8v,
             propSources: [{ order: it.sourceOrder, props: { ...it.props } }],
             tile: `${it.zoom}_${it.tx}_${it.ty}`,
@@ -136,10 +168,11 @@ export function fuseByS8(records: any[], zoom: number) {
         const seenR = new Map<string, any>();
         const uniq: any[] = [];
         for (const g of globals) {
-            const key = g.ring.map((q: any) => q.join(',')).join(';');
+            const key = canonicalPolyKey(g.poly, GEOM_EPS, 1);
+            if (!key) continue;
             const duplicate = seenR.get(key);
             if (duplicate) {
-                // 去掉重复环前先补属性，防跨瓦重叠片带来的额外字段被几何去重吞掉。
+                // 去掉重复面之前先补属性源，保留按原 records 顺序的首值优先规则。
                 duplicate.propSources.push(...g.propSources);
                 duplicate.partial ||= g.partial;
                 stats.dedup += 1;
@@ -150,84 +183,75 @@ export function fuseByS8(records: any[], zoom: number) {
         }
         const n = uniq.length;
         const parent = uniq.map((_, i) => i);
-        const find = (a: number) : number => (parent[a] === a ? a : (parent[a] = find(parent[a])));
+        const find = (a: number): number => (parent[a] === a ? a : (parent[a] = find(parent[a])));
         const uni = (a: number, b: number) => {
             parent[find(a)] = find(b);
         };
-        const keys = uniq.map((g) => new Set(g.ring.map((p: any) => `${Math.round(p[0])},${Math.round(p[1])}`)));
-        const bbs = uniq.map((g) => {
-            const a = [1e18, 1e18, -1e18, -1e18];
-            for (const p of g.ring) {
-                if (p[0] < a[0]) a[0] = p[0];
-                if (p[1] < a[1]) a[1] = p[1];
-                if (p[0] > a[2]) a[2] = p[0];
-                if (p[1] > a[3]) a[3] = p[1];
-            }
-            return a;
-        });
-        for (let i = 0; i < n; i++) {
-            for (let j = i + 1; j < n; j++) {
-                const a = bbs[i];
-                const b = bbs[j];
-                if (!(a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1])) continue;
-                let link = false;
-                for (const k of keys[i]) {
-                    if (keys[j].has(k)) {
-                        link = true;
-                        break;
-                    }
-                }
-                if (!link) {
-                    const ri = uniq[i].ring;
-                    const rj = uniq[j].ring;
-                    for (const pt of ri) {
-                        if (pointInRing(rj, pt)) {
-                            link = true;
-                            break;
-                        }
-                    }
-                    if (!link) for (const pt of rj) {
-                        if (pointInRing(ri, pt)) {
-                            link = true;
-                            break;
-                        }
-                    }
-                }
-                if (link) uni(i, j);
+        const bbs = uniq.map((g) => polysBBox([g.poly]));
+        const order = uniq.map((_, i) => i).sort((a, b) => bbs[a][0] - bbs[b][0]);
+        for (let a = 0; a < n; a += 1) {
+            const i = order[a];
+            for (let b = a + 1; b < n; b += 1) {
+                const j = order[b];
+                if (bbs[j][0] > bbs[i][2] + GEOM_EPS) break;
+                if (!bboxHit(bbs[i], bbs[j], GEOM_EPS)) continue;
+                if (polygonsTouchOrOverlap(uniq[i].poly, uniq[j].poly, GEOM_EPS)) uni(i, j);
             }
         }
-        const comps = new Map();
+        const comps = new Map<number, any[]>();
         uniq.forEach((g, i) => {
             const r = find(i);
             if (!comps.has(r)) comps.set(r, []);
-            comps.get(r).push(g);
+            comps.get(r)!.push(g);
         });
         for (const [, members] of comps) {
-            let outRings: any = null;
+            const memberPolys: PolygonRings[] = members.map((mb: any) => mb.poly);
+            let outPolys: PolygonRings[] = memberPolys;
             let fused = false;
             let partial = false;
             for (const mb of members) if (mb.partial) partial = true;
             if (members.length > 1) {
-                const edgeCount = members.reduce((s: number, mb: any) => s + mb.ring.length, 0);
+                const edgeCount = polyVertexCount(memberPolys);
                 if (edgeCount <= 20000) {
+                    const areas = memberPolys.map((p) => polysNetArea([p]));
+                    const sumArea = areas.reduce((s, a) => s + a, 0);
+                    const maxArea = Math.max(...areas);
+                    let hasOverlap = false;
+                    for (let i = 0; i < memberPolys.length && !hasOverlap; i += 1) {
+                        for (let j = i + 1; j < memberPolys.length; j += 1) {
+                            if (polygonsStrictlyOverlap(memberPolys[i], memberPolys[j], GEOM_EPS)) {
+                                hasOverlap = true;
+                                break;
+                            }
+                        }
+                    }
+                    const minExpected = hasOverlap ? maxArea * 0.99 - 1 : sumArea * 0.99 - 1;
                     try {
-                        const u = unionRings(members.map((mb: any) => mb.ring));
-                        if (u.length && ringsArea(u) >= ringsArea(members.map((mb: any) => mb.ring)) * 0.99 - 1) {
-                            outRings = u;
+                        const u = unionPolygons(memberPolys, GEOM_EPS, AREA_EPS);
+                        const uArea = polysNetArea(u);
+                        if (u.length && uArea >= minExpected && uArea <= sumArea * 1.01 + 1) {
+                            outPolys = u;
                             fused = true;
                             stats.fused += 1;
-                        } else stats.fallback += 1;
+                        } else {
+                            stats.fallback += 1;
+                        }
                     } catch {
                         stats.fallback += 1;
                     }
-                } else stats.fused_skip += 1;
+                } else {
+                    stats.fused_skip += 1;
+                }
             }
-            if (!outRings) outRings = members.map((mb: any) => mb.ring);
-            const ll = outRings.map((r: any) => r.map(([x, y]: number[]) => globalTileToLngLat(x, y, z)));
-            const nested = nestRings(ll);
+            const wgsPolys = normalizeWgsPolygons(
+                outPolys.map((poly) =>
+                    poly.map((r) => r.map(([x, y]) => globalTileToLngLat(x, y, z) as Point2D)),
+                ),
+            );
+            if (!wgsPolys.length) continue;
             const props: Record<string, any> = {};
-            // 重复环的属性仍按原 records 顺序参与取值，不让几何去重改变首值优先规则。
-            const propSources = members.flatMap((member: any) => member.propSources)
+            const propSources = members
+                .flatMap((member: any) => member.propSources)
                 .sort((a: any, b: any) => a.order - b.order);
             for (const source of propSources) mergeRawProperties(props, source.props);
             if (props.S8 == null && members[0].s8v != null) props.S8 = members[0].s8v;
@@ -238,9 +262,10 @@ export function fuseByS8(records: any[], zoom: number) {
             features.push({
                 type: 'Feature',
                 properties: props,
-                geometry: nested.length > 1
-                    ? { type: 'MultiPolygon', coordinates: nested }
-                    : { type: 'Polygon', coordinates: nested[0] },
+                geometry:
+                    wgsPolys.length > 1
+                        ? { type: 'MultiPolygon', coordinates: wgsPolys }
+                        : { type: 'Polygon', coordinates: wgsPolys[0] },
             });
         }
     }

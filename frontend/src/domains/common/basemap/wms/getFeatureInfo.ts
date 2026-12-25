@@ -59,6 +59,7 @@ function parseInfoResponse(text: string, format: string): Array<Record<string, a
             const doc = new DOMParser().parseFromString(text, 'application/xml');
             if (doc.querySelector('ServiceExceptionReport, ExceptionReport')) return [];
             const members = Array.from(doc.querySelectorAll('*')).filter(
+                // codeql[js/regex/missing-regexp-anchor] 仅用于匹配 WMS GetFeatureInfo XML 节点 localName，非安全校验或 URL 过滤
                 (el) => /featuremember|feature$/i.test(el.localName || ''),
             );
             const nodes = members.length ? members : Array.from(doc.querySelectorAll('*')).filter(

@@ -1,12 +1,12 @@
 /**
  * 高德瓦片坐标换算（bundle tileInnerCoord2LngLat 移植）。
  *
- * 功能：把高德数据瓦片（x 同标准 slippy，y 为等距纬度行）内的整数坐标换算为 GCJ-02 经纬度；
- *   提供 `path2Coords`（首点绝对 + 逐点 zigzag 差分累加，bundle buildingPath 同款）。
- * 参数：瓦片号 (x,y,z)、组内 resolution（缺省 12）、瓦片内整数坐标序列。
- * 返回：GCJ-02 经纬度 `[lng, lat]`（数据层即 GCJ-02，WGS-84 纠偏由上层调用 coordTransform）。
- * 核心逻辑：与参考脚本 `amap_vector_fetch.mjs` 数值逐行一致，防手抄漂移。
+ * 功能：把高德数据瓦片（x 同标准 slippy，y 为等距纬度行）内的整数坐标换算为全局精确
+ *   整数 `(R, N)` 格网或 GCJ-02/WGS-84 经纬度；提供 `path2GlobalInt`（整数域无损解码）与
+ *   `path2Coords`（首点绝对 + 逐点 zigzag 差分累加，GCJ-02 兼容入口）。
  */
+
+import { gcj02ToWgs84 } from '../../crs/coordTransform';
 
 const NDS = 2147483648;
 const DEG = 180;
@@ -31,12 +31,72 @@ function tileSW(x: number, y: number, z: number, res: number): [number, number] 
     return [-wx / 2 + (x * wx) / n, wh / 2 - ((y + 1) * wh) / n];
 }
 
+/** 瓦片在全局精确整数格网 `(R, N)` 下的边界与量化步长。 */
+export interface AmapTileBoundsInt {
+    minR: number;
+    maxR: number;
+    minN: number;
+    maxN: number;
+    step: number;
+}
+
+/** 计算瓦片四条接缝边在全局整数格网 `(R, N)` 中的精确范围。 */
+export function tileBoundsInt(x: number, y: number, z: number, res = 12): AmapTileBoundsInt {
+    const sw = tileSW(x, y, z, res);
+    const swNext = tileSW(x + 1, y - 1, z, res);
+    const step = 2 ** (33 - res - z);
+    return {
+        minR: sw[0] * step,
+        maxR: swNext[0] * step,
+        minN: sw[1] * step,
+        maxN: swNext[1] * step,
+        step,
+    };
+}
+
+/** 全局精确整数 `(R, N)` → GCJ-02 经纬度。 */
+export function globalIntToGcj02(R: number, N: number, sw0 = 0): [number, number] {
+    return [coord2Degree(sw0 > 0 && R < 0 ? NDS - 1 : R), coord2Degree(N)];
+}
+
+/** 全局精确整数 `(R, N)` → WGS-84 经纬度。 */
+export function globalIntToWgs84(R: number, N: number, sw0 = 0): [number, number] {
+    const [lng, lat] = globalIntToGcj02(R, N, sw0);
+    return gcj02ToWgs84(lng, lat) as [number, number];
+}
+
+/**
+ * 差分坐标流直接解码为全局精确整数 `(R, N)`（奇数长度时丢弃末尾落单值，防 NaN）。
+ */
+export function path2GlobalInt(
+    poly: number[],
+    tx: number,
+    ty: number,
+    tz: number,
+    res = 12,
+): [number, number][] {
+    const pts: [number, number][] = [];
+    if (!Array.isArray(poly) || poly.length < 2) return pts;
+    const sw = tileSW(tx, ty, tz, res);
+    const step = 2 ** (33 - res - tz);
+    let T = poly[0];
+    let S = poly[1];
+    for (let m = 0; 2 * m + 1 < poly.length; m += 1) {
+        let I = poly[2 * m];
+        let P = poly[2 * m + 1];
+        if (m !== 0) {
+            I += T;
+            P += S;
+        }
+        T = I;
+        S = P;
+        pts.push([(I + sw[0]) * step, (P + sw[1]) * step]);
+    }
+    return pts;
+}
+
 /**
  * 瓦片内坐标转 GCJ-02 经纬度。
- * @param {number} x/y/z 数据瓦片号（x 同 slippy，y 为等距纬度行）
- * @param {number} ix/iy 瓦片内整数坐标
- * @param {number} [res=12] 该组数据的 resolution（tile 内自带，缺省 12）
- * @returns {[number, number]} [经度, 纬度]（GCJ-02）
  */
 export function amapInnerToLngLat(
     x: number,
@@ -50,15 +110,11 @@ export function amapInnerToLngLat(
     const shift = 33 - res - z;
     const R = (ix + sw[0]) * 2 ** shift;
     const N = (iy + sw[1]) * 2 ** shift;
-    return [coord2Degree(sw[0] > 0 && R < 0 ? NDS - 1 : R), coord2Degree(N)];
+    return globalIntToGcj02(R, N, sw[0]);
 }
 
 /**
  * 差分坐标流 → GCJ-02 经纬度序列（首点绝对，其后逐点累加 zigzag 差分）。
- * @param {number[]} poly 扁平整数坐标流 [I0,P0,dI1,dP1,...]
- * @param {number} tx/ty/tz 数据瓦片号
- * @param {number} res 组内 resolution
- * @returns {[number, number][]} GCJ-02 坐标序列
  */
 export function path2Coords(
     poly: number[],
@@ -67,23 +123,8 @@ export function path2Coords(
     tz: number,
     res: number,
 ): [number, number][] {
-    const pts: [number, number][] = [];
-    if (!Array.isArray(poly) || poly.length < 2) return pts;
-    let T = poly[0];
-    let S = poly[1];
-    // 差分流按 (I, P) 成对编码：奇数长度时丢弃末尾落单值，避免 undefined 运算产出 NaN 坐标
-    for (let m = 0; 2 * m + 1 < poly.length; m += 1) {
-        let I = poly[2 * m];
-        let P = poly[2 * m + 1];
-        if (m !== 0) {
-            I += T;
-            P += S;
-        }
-        T = I;
-        S = P;
-        pts.push(amapInnerToLngLat(tx, ty, tz, I, P, res));
-    }
-    return pts;
+    const sw0 = tileSW(tx, ty, tz, res)[0];
+    return path2GlobalInt(poly, tx, ty, tz, res).map(([R, N]) => globalIntToGcj02(R, N, sw0));
 }
 
 /** 高德数据瓦片号：x 同标准 slippy，y 为等距纬度行（y=(90-lat)*2^z/180），输入 GCJ-02。 */
