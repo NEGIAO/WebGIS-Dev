@@ -259,6 +259,135 @@ describe('useGeorefExport', () => {
         expect(ctrl.estimateMetrics.value).toBeNull();
         ctrl.dispose();
     });
+
+    it('intercepts z19+ export for default imagery presets and allows Google imagery', async () => {
+        const message = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } as any;
+        const activePreset = ref<any>({
+            id: 'imagery_tianditu_preset',
+            label: '天地图影像',
+            template: 'https://t0.tianditu.gov.cn/img_w/wmts?TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
+        });
+        const ctrl = useGeorefExport({
+            tileTemplate: computed(() => activePreset.value.template),
+            activePreset: computed(() => activePreset.value),
+            isBusyExternal: ref(false),
+            isUnmounted: () => false,
+            onAutoFillSidecar: vi.fn(),
+            message,
+            t,
+        });
+
+        apiEstimate.mockResolvedValueOnce({
+            status: 'success',
+            zoom: 19,
+            tile_count: 81,
+            out_w: 1024,
+            out_h: 1024,
+            resolution_m: 0.52,
+            ground_width_m: 599,
+            ground_height_m: 599,
+            clipped: false,
+        });
+        ctrl.applyExtentFromPicker({ extent: [112.306139, 27.477413, 112.311521, 27.482188] });
+        await vi.waitFor(() => expect(ctrl.estimateMetrics.value?.zoom).toBe(19));
+
+        expect(ctrl.supportedMaxZoom.value).toBe(18);
+        expect(ctrl.isZoomUnsupported.value).toBe(true);
+        expect(ctrl.zoomUnsupportedMessage.value).toContain('georef.zoomUnsupportedWarn');
+        expect(ctrl.canExport.value).toBe(false);
+
+        await ctrl.exportPng();
+        expect(apiExport).not.toHaveBeenCalled();
+        expect(message.warning).toHaveBeenCalledTimes(1);
+
+        // Switching to Google imagery lifts the z19 interception
+        activePreset.value = {
+            id: 'imagery_gac_preset',
+            label: '谷歌影像(gac)',
+            template: 'https://gac-geo.googlecnapps.club/maps/vt?lyrs=s&x={x}&y={y}&z={z}',
+            maxZoom: 20,
+        };
+        expect(ctrl.supportedMaxZoom.value).toBe(20);
+        expect(ctrl.isZoomUnsupported.value).toBe(false);
+        expect(ctrl.canExport.value).toBe(true);
+
+        // Google preset without explicit maxZoom still supports z19
+        activePreset.value = {
+            id: 'google_Backend_Proxy_preset',
+            label: 'Google卫星影像(后端代理)',
+            template: 'https://proxy.example.com/{z}/{x}/{y}',
+        };
+        expect(ctrl.supportedMaxZoom.value).toBe(20);
+        expect(ctrl.isZoomUnsupported.value).toBe(false);
+        expect(ctrl.canExport.value).toBe(true);
+
+        ctrl.dispose();
+    });
+
+    it('suppresses error toast when export is canceled via AbortError', async () => {
+        const message = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } as any;
+        const ctrl = useGeorefExport({
+            tileTemplate: computed(() => 'https://gac-geo.googlecnapps.club/maps/vt?lyrs=s&x={x}&y={y}&z={z}'),
+            activePreset: computed(() => ({
+                id: 'imagery_gac_preset',
+                label: '谷歌影像(gac)',
+                template: 'https://gac-geo.googlecnapps.club/maps/vt?lyrs=s&x={x}&y={y}&z={z}',
+                maxZoom: 20,
+            } as any)),
+            isBusyExternal: ref(false),
+            isUnmounted: () => false,
+            onAutoFillSidecar: vi.fn(),
+            message,
+            t,
+        });
+        apiEstimate.mockResolvedValueOnce({
+            status: 'success',
+            zoom: 16,
+            tile_count: 4,
+            out_w: 1024,
+            out_h: 1024,
+            resolution_m: 1.0,
+            ground_width_m: 1024,
+            ground_height_m: 1024,
+            clipped: false,
+        });
+        ctrl.applyExtentFromPicker({ extent: [113.9, 34.8, 113.91, 34.81] });
+        const cancelErr = Object.assign(new Error('canceled'), { code: 'ERR_CANCELED', name: 'CanceledError' });
+        apiExport.mockRejectedValueOnce(cancelErr);
+
+        await ctrl.exportPng();
+        expect(message.error).not.toHaveBeenCalled();
+        expect(ctrl.exporting.value).toBe(false);
+        ctrl.dispose();
+    });
+
+    it('maps structured backend export error codes to clear localized messages', async () => {
+        const { resolveGeorefExportErrorMessage } = await import(
+            '../../src/domains/common/data-import/composables/useGeorefExport'
+        );
+        expect(
+            resolveGeorefExportErrorMessage(
+                { detailCode: 'GEOREF_TIANDITU_BACKEND_BLOCKED', status: 502, message: 'raw' },
+                t,
+            ),
+        ).toBe('georef.errTiandituBackendBlocked');
+        expect(
+            resolveGeorefExportErrorMessage(
+                {
+                    detailCode: 'GEOREF_UPSTREAM_BLOCKED',
+                    status: 502,
+                    originalError: { response: { data: { detail: { upstream_status: 403 } } } },
+                },
+                t,
+            ),
+        ).toBe('georef.errUpstreamBlocked:{"status":403}');
+        expect(
+            resolveGeorefExportErrorMessage({ detailCode: 'GEOREF_UPSTREAM_UNREACHABLE', status: 504 }, t),
+        ).toBe('georef.errUpstreamUnreachable');
+        expect(
+            resolveGeorefExportErrorMessage({ detailCode: 'GEOREF_NO_IMAGERY', status: 422 }, t),
+        ).toBe('georef.errNoImagery');
+    });
 });
 
 describe('GeorefStudio 4-step wizard & GeorefVectorizeWorkbench UI', () => {

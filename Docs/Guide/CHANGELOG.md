@@ -6,6 +6,32 @@
 
 ## 版本记录
 
+### V3.7.57 (2026-12-26) — 导出上游错误结构化分类、矢量化无缝全图分区、z19 前期拦截、全局遮罩统一取消、OL 选中要素置顶与落地页直达面板
+
+> 审查与整合记录见 [2026-12-26-v3757-review-integration.md](../LLM_record/26-12/2026-12-26/2026-12-26-v3757-review-integration.md)；各功能设计与验证记录见同目录 [georef-upstream-error-classification](../LLM_record/26-12/2026-12-26/2026-12-26-georef-upstream-error-classification.md)、[georef-vectorize-seamless](../LLM_record/26-12/2026-12-26/2026-12-26-georef-vectorize-seamless.md)、[georef-z19-early-intercept](../LLM_record/26-12/2026-12-26/2026-12-26-georef-z19-early-intercept.md)、[global-loading-unified-cancel](../LLM_record/26-12/2026-12-26/2026-12-26-global-loading-unified-cancel.md) 与 [ol-selected-feature-zindex](../LLM_record/26-12/2026-12-26/2026-12-26-ol-selected-feature-zindex.md)。
+
+- **导出上游错误结构化分类与单条精准提示**：
+  - 新增 `backend/domains/tiles/georef/upstream_errors.py`（`GeorefTileUpstreamError` / `HARD_BLOCK_STATUS_CODES` / `is_tianditu_template` / `classify_upstream_failure` / `sample_probe_coords`）；`georef_engine._probe_zoom_valid()` 经可选 `stats` 回传 `TileFetchStats`，`_resolve_valid_zoom()` 遇 401/403/418/429 或整层网络失败立即短路（不再盲目回退 5 层），`export_png()` 将 `TileDownloadUpstreamError` 统一转换为结构化异常。
+  - `router.py` `/api/georef/export` 按 `code` 映射 HTTP：`GEOREF_UPSTREAM_UNREACHABLE→504`、`GEOREF_UPSTREAM_BLOCKED(429)→429`、`GEOREF_NO_IMAGERY→422`、其余 `→502`，`detail` 返回 `{code, message, retryable, upstream_status?}`。
+  - 前端 `apiGeorefExport` 改 `silent: true`，`useGeorefExport` 新增 `resolveGeorefExportErrorMessage()` 按 `detailCode` 映射中英文文案，消除拦截器与业务层双弹 toast。
+- **矢量化无缝全图分区（消除相邻类别白缝）**：
+  - 新增 `backend/domains/tiles/georef/vectorize_seamless.py`：`sieve_seamless_label_map()` 在像素空间用 4 邻域 sieve 让碎斑并入邻接主类；`extract_seamless_geometries()` 将整数格点环拆解为唯一规范化无向弧（含无节点闭环岛洞），每条弧仅平滑/抽稀一次且两侧反向复用同一坐标序列，任一多边形重组失效则同步回退原始格点弧。`VectorizeConfig.seamless` 仅在 `rgb_direct` / `color_classes` 且 ≥2 类且无背景色时生效，强制 `keep_holes=True` 且不再按 `min_area_m2` 挖洞。
+  - 前端 `GeorefVectorizeConfig.seamless` 透传，`landCoverClassify` 预设自动开启（同时置 `smoothContour=true`），单类提取预设保持关闭；`GeorefVectorizeWorkbench` 高级设置新增「无缝全图分区」开关与中英文说明。
+- **导出 z19 前期拦截与 Google 影像一键切换**：
+  - `useGeorefExport` 新增 `GEOREF_DEFAULT_IMAGERY_MAX_ZOOM=18`、`isGoogleImageryPreset()`、`getGeorefPresetSupportedZoom()` 与 `isZoomUnsupported` / `zoomUnsupportedMessage`；`canExport` 与 `exportPng()` 入口双重拦截，不再请求 `/api/georef/export`。
+  - `GeorefStudio` 新增 `recommendedGooglePreset` / `switchToGoogleBasemap`；预估区 `z{z}` 徽章 `is-warn` 高亮并展示 `.gs-zoom-guard` 拦截卡片（触屏 ≥40px）。
+- **全局加载/下载遮罩统一取消按钮**：
+  - `GlobalLoading.vue` 移除进度行内弱对比 `.import-cancel`，在 `.hud-text-container` 底部新增统一 `.loading-cancel-bar` / `.loading-cancel-btn`（主题令牌、`focus-visible`、触屏 ≥40px）；`GlobalLoading.ts` 新增 `canCancelGenericLoading` 并让 `Escape` 同时支持取消可取消的通用遮罩。
+  - `yieldUi.withImportMask()` 内置 `AbortController`：`run(signal)` 签名（零参回调完全兼容）、可选 `signal` / `cancelable` / `onCancel`，`nextPaint()` 期间取消直接抛 `AbortError`；`georefTransfer.isGeorefAbortError()` 供各 composable 静默吞掉用户取消；`api/georef.ts` 6 个请求函数补 `signal`，`RoutePlannerPanel.beginRouteRequest` 补 `cancelable: true, onCancel`。
+- **OpenLayers 点击高亮要素置顶**：
+  - `useManagedLayerStyle.buildGeometryStyle()` 对 `state !== 'normal'` 的整组 Style 统一 `setZIndex(9000 + index)`（hover）/ `10000 + index`（selected），覆盖 `arrow` / `preserve` / `merge` / `standard` 四分支并保持内部叠序，取消选中后随 feature revision 失效自动恢复。
+- **落地页直达面板、文档外链与部署清单**：
+  - `landingConfig.ts` 为 13 张特色卡片新增 `tryQuery`（OL 用 `z` 层级、Cesium 用相机高度），`LandingView.ts` / `LandingFeaturesSection.vue` 渲染站内「直达面板体验」胶囊按钮并与 GitHub 案例外链并存；`README.md` 与 `Docs/README_EN.md` 同步线上直达链接。
+  - `.github/workflows/deploy.yml` 两个 HF 推送 job 补 `git lfs track "*.zip"`（案例演示压缩包），同步 `Scripts/bundle-budget-baseline.json`。
+- **审查修复**：
+  - 修复本次 `_probe_zoom_valid(stats=…)` 改动遗漏的两处测试契约（`tests/test_georef_pillow_hardening.py`、`tests/test_fullstack_audit_20261224.py` 的 `fake_fetch` 补 `stats=None`），后端 `uv run pytest -q` 恢复全绿。
+  - 订正 `2026-12-26-ol-selected-feature-zindex.md`「涉及文件」中并不存在的 `frontend/tests/ol/managedFeatureHighlightZIndex.test.ts`。
+
 ### V3.7.56 (2026-12-26) — AI 影像重建第 4 步暂存 GeoTIFF 复用修复、耕地地块提取应用案例 Demo 与多端直达链接接入
 
 > 修复与文档记录见 [2026-12-26-georef-step4-staged-reuse-fix.md](../LLM_record/26-12/2026-12-26/2026-12-26-georef-step4-staged-reuse-fix.md) 与 [2026-12-26-georef-cropland-demo-doc-and-links.md](../LLM_record/26-12/2026-12-26/2026-12-26-georef-cropland-demo-doc-and-links.md)。

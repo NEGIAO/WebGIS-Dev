@@ -70,6 +70,10 @@ function layerHasLabelAttributes(item: any): boolean {
     return value;
 }
 
+/** OpenLayers Canvas 要素级置顶绘制层级（仅作用于单图层 Style 排序，不影响图层 zIndex 带） */
+const HOVER_FEATURE_Z_INDEX = 9000;
+const SELECTED_FEATURE_Z_INDEX = 10000;
+
 /** 维持旧依赖注入签名；默认值最终由 common presets 单一维护。 */
 export interface ManagedLayerStyleOptions { styleTemplates?: Record<string, any>; maxLabelLength?: number }
 
@@ -195,6 +199,13 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
                         return style;
                     });
                 }
+            }
+            if (state !== 'normal') {
+                // 置顶选中/悬停要素整组 Style（保持底衬 < 主填充 < 高亮描边的内部叠序），防止被同层后画要素遮挡
+                const baseZ = state === 'selected' ? SELECTED_FEATURE_Z_INDEX : HOVER_FEATURE_Z_INDEX;
+                compiled.forEach((style, index) => {
+                    style.setZIndex(baseZ + index);
+                });
             }
             cache.set(feature, { revision: (feature.getRevision?.() ?? 0) + (item._portrayalFeatureRevisions?.get(feature) ?? 0), styles: compiled });
             return compiled;

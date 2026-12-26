@@ -148,7 +148,10 @@
                             <span>{{ t('georef.metricZoom', { z: '...' }) }}</span>
                         </div>
                         <div v-else-if="estimateMetrics" class="gs-metric-bar">
-                            <span class="gs-metric-chip code-font">{{ t('georef.metricZoom', { z: estimateMetrics.zoom }) }}</span>
+                            <span
+                                class="gs-metric-chip code-font"
+                                :class="{ 'is-warn': isZoomUnsupported }"
+                            >{{ t('georef.metricZoom', { z: estimateMetrics.zoom }) }}</span>
                             <span class="gs-metric-chip code-font">{{ t('georef.metricTiles', { tiles: estimateMetrics.tiles }) }}</span>
                             <span class="gs-metric-chip code-font">{{ estimateMetrics.width }}×{{ estimateMetrics.height }}</span>
                             <span class="gs-metric-chip code-font">{{ t('georef.metricRes', { res: estimateMetrics.res }) }}</span>
@@ -157,6 +160,20 @@
                         <div v-else-if="estimateError" class="panel-error">
                             <TriangleAlert :size="13" aria-hidden="true" />
                             <span>{{ estimateError }}</span>
+                        </div>
+                        <div v-if="isZoomUnsupported" class="gs-zoom-guard" role="alert">
+                            <div class="gs-zoom-guard-body">
+                                <TriangleAlert :size="14" aria-hidden="true" />
+                                <span>{{ zoomUnsupportedMessage }}</span>
+                            </div>
+                            <button
+                                v-if="recommendedGooglePreset"
+                                type="button"
+                                class="gs-zoom-guard-btn"
+                                @click="switchToGoogleBasemap"
+                            >
+                                {{ t('georef.switchToGoogleImagery') }}
+                            </button>
                         </div>
                     </template>
 
@@ -1236,6 +1253,62 @@
     font-size: 10px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+}
+
+.gs-metric-chip.is-warn {
+    background: rgba(var(--color-warning-rgb, 217, 119, 6), 0.16);
+    color: var(--color-warning-dark, #b45309);
+    border: 1px solid rgba(var(--color-warning-rgb, 217, 119, 6), 0.38);
+}
+
+.gs-zoom-guard {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: rgba(var(--color-warning-rgb, 217, 119, 6), 0.1);
+    border: 1px solid rgba(var(--color-warning-rgb, 217, 119, 6), 0.32);
+    color: var(--color-warning-dark, #92400e);
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+.gs-zoom-guard-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+}
+
+.gs-zoom-guard-body svg {
+    flex: none;
+    margin-top: 2px;
+}
+
+.gs-zoom-guard-btn {
+    align-self: flex-start;
+    padding: 5px 11px;
+    border: 1px solid rgba(var(--color-warning-rgb, 217, 119, 6), 0.42);
+    border-radius: 8px;
+    background: var(--bg-primary);
+    color: var(--color-warning-dark, #92400e);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.gs-zoom-guard-btn:hover {
+    background: rgba(var(--color-warning-rgb, 217, 119, 6), 0.16);
+    border-color: rgba(var(--color-warning-rgb, 217, 119, 6), 0.6);
+}
+
+@media (pointer: coarse) {
+    .gs-zoom-guard-btn {
+        min-height: 40px;
+        padding: 8px 14px;
+    }
 }
 
 .gs-info-strip {

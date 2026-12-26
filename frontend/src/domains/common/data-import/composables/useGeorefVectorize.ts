@@ -109,6 +109,7 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
     const morphClean = ref(true);
     const smoothContour = ref(true);
     const keepHoles = ref(true);
+    const seamless = ref(false);
     const connectivity = ref<4 | 8>(8);
 
     const vectorizing = ref(false);
@@ -352,6 +353,7 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             colorTolerance.value = DEFAULT_VECTORIZE_COLOR_TOLERANCE;
             morphClean.value = false;
             smoothContour.value = false;
+            seamless.value = false;
             simplifyPx.value = DEFAULT_RGB_DIRECT_SIMPLIFY_PX;
             return;
         }
@@ -361,6 +363,8 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             directRgbRules.value = buildLandCoverDirectRgbRules(deps.t);
             colorTolerance.value = DEFAULT_RGB_DIRECT_COLOR_TOLERANCE;
             morphClean.value = false;
+            smoothContour.value = true;
+            seamless.value = true;
             simplifyPx.value = DEFAULT_RGB_DIRECT_SIMPLIFY_PX;
             return;
         }
@@ -371,6 +375,7 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             directRgbRules.value = buildSingleExtractDirectRgbRules(preset.extractColor, deps.t);
             colorTolerance.value = DEFAULT_RGB_DIRECT_COLOR_TOLERANCE;
             morphClean.value = false;
+            seamless.value = false;
             simplifyPx.value = DEFAULT_RGB_DIRECT_SIMPLIFY_PX;
             if (!alphaClassCustomized.value) {
                 const hit = resolveAlphaPresetDefaults(presetId, deps.t);
@@ -382,6 +387,7 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             return;
         }
         preferredModeLocked = false;
+        seamless.value = false;
         colorTolerance.value = DEFAULT_VECTORIZE_COLOR_TOLERANCE;
         if (alphaClassCustomized.value) return;
         const hit = resolveAlphaPresetDefaults(presetId, deps.t);
@@ -474,6 +480,7 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
                 morphClean: morphClean.value,
                 smoothContour: smoothContour.value,
                 keepHoles: keepHoles.value,
+                seamless: seamless.value,
                 minAreaM2: minAreaM2.value,
                 simplifyPx: simplifyPx.value,
                 connectivity: connectivity.value,
@@ -499,10 +506,13 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             const owner = 'georef-vectorize';
             const response = await withImportMask(
                 progressText.value,
-                () => apiGeorefVectorize(formData, reportProgress(owner, sourceSize), controller.signal),
+                (signal) => apiGeorefVectorize(formData, reportProgress(owner, sourceSize), signal),
                 {
                     owner,
                     progress: 0,
+                    signal: controller.signal,
+                    cancelable: true,
+                    onCancel: () => controller.abort(),
                     progressDetail: {
                         loaded: 0,
                         ...(staged ? {} : { total: sourceSize }),
@@ -617,6 +627,7 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
         morphClean,
         smoothContour,
         keepHoles,
+        seamless,
         connectivity,
         vectorizing,
         progressText,

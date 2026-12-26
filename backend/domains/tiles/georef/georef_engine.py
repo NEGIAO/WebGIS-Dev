@@ -40,6 +40,8 @@ from ..download.tile_engine import (
     INITIAL_RESOLUTION,
     MAX_LATITUDE,
     MAX_ZOOM,
+    TileDownloadUpstreamError,
+    TileFetchStats,
     _fetch_tile_bytes,
     bbox4326_to_tile_range,
     build_geotiff_from_tiles,
@@ -49,6 +51,12 @@ from ..download.tile_postprocess import clip_geotiff_to_bbox
 from ..infra.http_headers import BROWSER_USER_AGENT
 from ..infra.net_guard import build_ssrf_safe_transport
 from .metadata import GeorefMetadata, metadata_to_json
+from .upstream_errors import (
+    GeorefTileUpstreamError,
+    HARD_BLOCK_STATUS_CODES as _HARD_BLOCK_STATUS_CODES,
+    classify_upstream_failure as _classify_upstream_failure,
+    sample_probe_coords as _sample_probe_coords,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -335,42 +343,19 @@ def plan_export(
     }
 
 
-def _sample_probe_coords(
-    min_x: int,
-    max_x: int,
-    min_y: int,
-    max_y: int,
-    zoom: int,
-) -> List[Tuple[int, int]]:
-    """从瓦片范围中抽取最多 3 个代表坐标用于探测层级有效性（含单瓦片时的邻接对比）。"""
-
-    mid_x = (min_x + max_x) // 2
-    mid_y = (min_y + max_y) // 2
-    coords: List[Tuple[int, int]] = []
-    for coord in ((min_x, min_y), (max_x, max_y), (mid_x, mid_y)):
-        if coord not in coords:
-            coords.append(coord)
-
-    # 仅命中 1 片瓦片时，额外探测 1 片相邻瓦片，以便比对是否为统一占位图
-    if len(coords) == 1:
-        max_index = (2 ** zoom) - 1
-        neighbor_x = min_x + 1 if min_x < max_index else max(0, min_x - 1)
-        if neighbor_x != min_x:
-            coords.append((neighbor_x, min_y))
-    return coords
-
-
 async def _probe_zoom_valid(
     client: httpx.AsyncClient,
     tile_url_template: str,
     bbox4326: Tuple[float, float, float, float],
     zoom: int,
     semaphore: asyncio.Semaphore,
+    stats: Optional[TileFetchStats] = None,
 ) -> bool:
-    """探测指定 zoom 是否存在有效影像（排除全 404 及「无影像」占位瓦片）。"""
+    """探测指定 zoom 是否存在有效影像（通过可选 stats 回传上游状态以区分封禁/超时/空瓦片）。"""
 
     min_x, max_x, min_y, max_y = bbox4326_to_tile_range(bbox4326, zoom)
     coords = _sample_probe_coords(min_x, max_x, min_y, max_y, zoom)
+    step_stats = stats if stats is not None else TileFetchStats()
     results = await asyncio.gather(*(
         _fetch_tile_bytes(
             client,
@@ -378,6 +363,7 @@ async def _probe_zoom_valid(
             semaphore,
             retries=2,
             timeout=10.0,
+            stats=step_stats,
         )
         for x, y in coords
     ))
@@ -427,8 +413,9 @@ async def _resolve_valid_zoom(
     height_m: float,
     max_steps: int = MAX_ZOOM_FALLBACK_STEPS,
 ) -> int:
-    """从计划层级向下探测首个有效瓦片层级，避免高缩放级返回空瓦片或「无影像」占位图。"""
+    """从计划层级向下探测首个有效瓦片层级；遇到拦截/网络失败立即短路返回结构化错误。"""
 
+    total_stats = TileFetchStats()
     semaphore = asyncio.Semaphore(4)
     transport = build_ssrf_safe_transport(allow_private_hosts=_DOWNLOAD_ALLOW_PRIVATE_HOSTS)
     async with httpx.AsyncClient(
@@ -446,7 +433,11 @@ async def _resolve_valid_zoom(
                 planar_res = INITIAL_RESOLUTION / (2 ** candidate_z)
                 if max(width_m, height_m) / planar_res < 64:
                     break
-            if await _probe_zoom_valid(client, tile_url_template, bbox4326, candidate_z, semaphore):
+            step_stats = TileFetchStats()
+            is_valid = await _probe_zoom_valid(
+                client, tile_url_template, bbox4326, candidate_z, semaphore, step_stats,
+            )
+            if is_valid:
                 if step > 0:
                     logger.warning(
                         "Georef 瓦片层级 z=%d 无有效影像（空响应或占位图），已自动回退至 z=%d",
@@ -454,7 +445,30 @@ async def _resolve_valid_zoom(
                         candidate_z,
                     )
                 return candidate_z
-    raise RuntimeError("当前范围在可用缩放层级内均无有效影像（瓦片为空或仅返回「无影像」占位图），请更换范围或切换底图")
+            total_stats.status_counts.update(step_stats.status_counts)
+            total_stats.network_errors += step_stats.network_errors
+            total_stats.empty_tiles += step_stats.empty_tiles
+            if step_stats.last_upstream_message and not total_stats.last_upstream_message:
+                total_stats.last_upstream_message = step_stats.last_upstream_message
+
+            # 鉴权/风控硬拦截或整层网络不可达：回退更低层级也不会成功，直接短路报错
+            has_hard_block = any(code in _HARD_BLOCK_STATUS_CODES for code in step_stats.status_counts)
+            pure_network_failure = (
+                step_stats.network_errors > 0
+                and step_stats.empty_tiles == 0
+                and not any(code == 404 for code in step_stats.status_counts)
+            )
+            if has_hard_block or pure_network_failure:
+                raise _classify_upstream_failure(
+                    tile_url_template,
+                    step_stats.status_counts,
+                    step_stats.network_errors,
+                )
+    raise _classify_upstream_failure(
+        tile_url_template,
+        total_stats.status_counts,
+        total_stats.network_errors,
+    )
 
 
 def _compose_exported_png_sync(
@@ -584,18 +598,25 @@ async def export_png(
     )
     with tempfile.TemporaryDirectory(prefix="webgis-georef-") as tmp_dir:
         tif_path = os.path.join(tmp_dir, "mosaic.tif")
-        result = await build_geotiff_from_tiles(
-            tile_url_template,
-            bbox4326,
-            float(plan["resolution_m"]),
-            tif_path,
-            zoom=actual_zoom,
-            resample_to_target=False,
-            progress_callback=progress_callback,
-            progress_step=5,
-        )
+        try:
+            result = await build_geotiff_from_tiles(
+                tile_url_template,
+                bbox4326,
+                float(plan["resolution_m"]),
+                tif_path,
+                zoom=actual_zoom,
+                resample_to_target=False,
+                progress_callback=progress_callback,
+                progress_step=5,
+            )
+        except TileDownloadUpstreamError as exc:
+            raise _classify_upstream_failure(
+                tile_url_template,
+                exc.status_counts,
+                exc.network_errors,
+            ) from exc
         if int(result.get("downloaded_tiles", 0)) <= 0:
-            raise RuntimeError("范围内未成功下载任何瓦片，无法导出 PNG")
+            raise _classify_upstream_failure(tile_url_template, {}, 0)
 
         return await asyncio.to_thread(
             _compose_exported_png_sync,

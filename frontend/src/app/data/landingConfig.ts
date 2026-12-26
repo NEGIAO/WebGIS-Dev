@@ -42,33 +42,41 @@ export interface FeatureConfig {
 	previewKey?: 'main' | 'georef';
 	wide?: boolean;
 	tagsKey?: string;
+	/** 站内哈希直达查询串（配合 #/home?<tryQuery> 自动切换引擎并展开对应面板） */
+	tryQuery?: string;
 	linkPath?: string;
 	linkLabelKey?: string;
 }
 
 export const FEATURE_TAG_SEPARATOR = /\s*·\s*/;
 
+const PANEL_COORDS = 'lng=114.302000&lat=34.814600';
+const OL_PANEL_BASE = `${PANEL_COORDS}&z=4.00&l=3`;
+/** view=cesium 下 z 为相机离地高度（米），不可复用 OL 的 zoom 级别 */
+const CESIUM_PANEL_BASE = `${PANEL_COORDS}&z=4000.00&l=3`;
+
 export const FEATURES: readonly FeatureConfig[] = Object.freeze([
-	{ key: 'feature1', icon: Globe, hero: true, previewKey: 'main' as const },
-	{ key: 'feature2', icon: Layers },
-	{ key: 'feature3', icon: FileUp },
-	{ key: 'feature4', icon: ChartArea },
-	{ key: 'feature5', icon: CloudSun },
-	{ key: 'feature6', icon: Route },
-	{ key: 'feature7', icon: Bot },
-	{ key: 'feature8', icon: ShieldCheck },
-	{ key: 'feature9', icon: Wrench },
+	{ key: 'feature1', icon: Globe, hero: true, previewKey: 'main' as const, tryQuery: `view=cesium&${CESIUM_PANEL_BASE}` },
+	{ key: 'feature2', icon: Layers, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
+	{ key: 'feature3', icon: FileUp, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
+	{ key: 'feature4', icon: ChartArea, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.iIDD` },
+	{ key: 'feature5', icon: CloudSun, tryQuery: `view=cesium&${CESIUM_PANEL_BASE}&ui=1.tZKWbQ70` },
+	{ key: 'feature6', icon: Route, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.CUu` },
+	{ key: 'feature7', icon: Bot, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.1` },
+	{ key: 'feature8', icon: ShieldCheck, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.CPDfN` },
+	{ key: 'feature9', icon: Wrench, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.C0II` },
 	{
 		key: 'feature12',
 		icon: Sparkles,
 		hero: true,
 		previewKey: 'georef' as const,
+		tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.xG`,
 		linkPath: 'blob/main/Docs/Guide/georef-ai-cropland-demo.md',
 		linkLabelKey: 'landing.feature12DemoLink',
 	},
-	{ key: 'feature10', icon: Building2 },
-	{ key: 'feature11', icon: Crosshair },
-	{ key: 'feature13', icon: Compass, wide: true, tagsKey: 'landing.feature13Tags' },
+	{ key: 'feature10', icon: Building2, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.PQ` },
+	{ key: 'feature11', icon: Crosshair, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
+	{ key: 'feature13', icon: Compass, wide: true, tagsKey: 'landing.feature13Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
 ]);
 
 export const HERO_STATS = Object.freeze([

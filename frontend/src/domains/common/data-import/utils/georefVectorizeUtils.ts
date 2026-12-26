@@ -291,6 +291,7 @@ export function buildVectorizeConfigPayload(input: {
     morphClean: boolean;
     smoothContour?: boolean;
     keepHoles: boolean;
+    seamless?: boolean;
     minAreaM2: number;
     simplifyPx: number;
     connectivity: 4 | 8;
@@ -349,6 +350,7 @@ export function buildVectorizeConfigPayload(input: {
             classes,
             background_colors: [],
             color_tolerance: resolveTolerance(input.colorTolerance),
+            seamless: Boolean(input.seamless),
             ...common,
         };
     }
@@ -382,6 +384,7 @@ export function buildVectorizeConfigPayload(input: {
         classes,
         background_colors: [...backgroundColorSet],
         color_tolerance: resolveTolerance(input.colorTolerance),
+        seamless: Boolean(input.seamless),
         ...common,
     };
 }

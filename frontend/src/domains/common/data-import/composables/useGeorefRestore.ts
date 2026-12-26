@@ -7,6 +7,7 @@ import {
 } from '@/api/georef';
 import {
     filenameFromDisposition,
+    isGeorefAbortError,
     readFileAsText,
     safeFileName,
 } from '@common/data-import/utils/georefTransfer';
@@ -124,6 +125,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
         restoring.value = true;
         deps.progressText.value = deps.t('georef.restoreProcessingNonRaster');
         restoreSummary.value = '';
+        let activeSignal: AbortSignal | null = null;
         try {
             const formData = new FormData();
             formData.append('model', file, file.name);
@@ -132,22 +134,26 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
             const owner = 'georef-restore-model3d';
             const response = await withImportMask(
                 deps.progressText.value,
-                () => apiGeorefRestoreModel3d(
-                    formData,
-                    {
-                        scale_mode: scaleMode.value,
-                        altitude_m: Number(altitudeM.value) || 0,
-                        heading_deg: Number(headingDeg.value) || 0,
-                    },
-                    reportRestoreProgress(owner, file.size),
-                ),
+                (signal) => {
+                    activeSignal = signal;
+                    return apiGeorefRestoreModel3d(
+                        formData,
+                        {
+                            scale_mode: scaleMode.value,
+                            altitude_m: Number(altitudeM.value) || 0,
+                            heading_deg: Number(headingDeg.value) || 0,
+                        },
+                        reportRestoreProgress(owner, file.size),
+                        signal,
+                    );
+                },
                 {
                     owner,
                     progress: 0,
                     progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
                 },
             );
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(null, activeSignal)) return;
             const headers = response.headers as Record<string, any>;
             const fallback = filenameFromDisposition(
                 headers['content-disposition'],
@@ -162,7 +168,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
             });
             deps.message.success(deps.t('georef.model3dRestoreSuccess'));
         } catch (error) {
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(error, activeSignal)) return;
             deps.message.error(error instanceof Error ? error.message : deps.t('georef.restoreFailed'));
         } finally {
             if (!deps.isUnmounted()) {
@@ -195,6 +201,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
         downscaledWarning.value = false;
         alphaPreserved.value = false;
         lastRestoredRaster.value = null;
+        let activeSignal: AbortSignal | null = null;
         try {
             const formData = new FormData();
             formData.append('image', file, file.name);
@@ -205,14 +212,17 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
             const owner = 'georef-restore-staged';
             const result = await withImportMask(
                 deps.progressText.value,
-                () => apiGeorefRestoreStaged(formData, reportRestoreProgress(owner, file.size)),
+                (signal) => {
+                    activeSignal = signal;
+                    return apiGeorefRestoreStaged(formData, reportRestoreProgress(owner, file.size), signal);
+                },
                 {
                     owner,
                     progress: 0,
                     progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
                 },
             );
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(null, activeSignal)) return;
             aspectWarning.value = Boolean(result.aspect_warning);
             downscaledWarning.value = Boolean(result.downscaled);
             alphaPreserved.value = Boolean(result.alpha_preserved);
@@ -236,7 +246,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
             });
             deps.message.success(deps.t('georef.restoreStagedSuccess'));
         } catch (error) {
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(error, activeSignal)) return;
             deps.message.error(error instanceof Error ? error.message : deps.t('georef.restoreFailed'));
         } finally {
             if (!deps.isUnmounted()) {
@@ -251,7 +261,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
         const owner = 'georef-staged-download';
         const response = await withImportMask(
             deps.t('georef.downloadingStaged'),
-            () => apiGeorefDownloadStaged(staged.rasterId, reportRestoreProgress(owner, staged.sizeBytes)),
+            (signal) => apiGeorefDownloadStaged(staged.rasterId, reportRestoreProgress(owner, staged.sizeBytes), signal),
             {
                 owner,
                 progress: 0,
@@ -273,7 +283,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
             triggerBrowserDownload(blob, staged.filename);
             deps.message.success(deps.t('georef.stagedDownloadSuccess'));
         } catch (error) {
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(error)) return;
             deps.message.error(error instanceof Error ? error.message : deps.t('georef.stagedExpired'));
         } finally {
             if (!deps.isUnmounted()) downloadingStaged.value = false;
@@ -301,7 +311,7 @@ export function useGeorefRestore(deps: GeorefRestoreDeps) {
             });
             deps.message.success(deps.t('georef.stagedLoadSuccess'));
         } catch (error) {
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(error)) return;
             deps.message.error(error instanceof Error ? error.message : deps.t('georef.stagedExpired'));
         } finally {
             if (!deps.isUnmounted()) loadingStaged.value = false;

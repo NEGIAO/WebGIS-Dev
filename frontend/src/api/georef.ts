@@ -130,9 +130,13 @@ export async function apiGeorefExport(
         basemap_name?: string;
     },
     onProgress?: (detail: { loaded: number; total?: number }) => void,
+    signal?: AbortSignal,
 ): Promise<GeorefExportResult> {
     return backendAPI.post('/api/georef/export', payload, {
         timeout: DOWNLOAD_REQUEST_TIMEOUT_MS,
+        // 由调用方按 detailCode 统一展示精准提示，避免拦截器与业务层双弹 toast
+        silent: true,
+        ...(signal ? { signal } : {}),
         ...(onProgress
             ? {
                   onDownloadProgress: (event: any) => {
@@ -183,11 +187,13 @@ function createRestoreProgressHandlers(onProgress?: (detail: GeorefRestoreProgre
 export async function apiGeorefRestore(
     formData: FormData,
     onProgress?: (detail: GeorefRestoreProgress) => void,
+    signal?: AbortSignal,
 ): Promise<AxiosResponse<Blob>> {
     return backendAPI.post('/api/georef/restore', formData, {
         responseType: 'blob',
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
         headers: { 'Content-Type': null } as any,
+        ...(signal ? { signal } : {}),
         ...createRestoreProgressHandlers(onProgress),
     });
 }
@@ -198,10 +204,12 @@ export async function apiGeorefRestore(
 export async function apiGeorefFromGeoTiff(
     formData: FormData,
     onProgress?: (detail: GeorefRestoreProgress) => void,
+    signal?: AbortSignal,
 ): Promise<GeorefFromTiffResult> {
     return backendAPI.post('/api/georef/from-geotiff', formData, {
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
         headers: { 'Content-Type': null } as any,
+        ...(signal ? { signal } : {}),
         ...createRestoreProgressHandlers(onProgress),
     });
 }
@@ -213,11 +221,13 @@ export async function apiGeorefFromGeoTiff(
 export async function apiGeorefRestoreStaged(
     formData: FormData,
     onProgress?: (detail: GeorefRestoreProgress) => void,
+    signal?: AbortSignal,
 ): Promise<GeorefStagedRestoreResult> {
     return backendAPI.post('/api/georef/restore', formData, {
         params: { defer_download: true },
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
         headers: { 'Content-Type': null } as any,
+        ...(signal ? { signal } : {}),
         ...(onProgress
             ? {
                   onUploadProgress: (event: any) => {
@@ -241,10 +251,12 @@ export async function apiGeorefRestoreStaged(
 export async function apiGeorefDownloadStaged(
     rasterId: string,
     onProgress?: (detail: GeorefRestoreProgress) => void,
+    signal?: AbortSignal,
 ): Promise<AxiosResponse<Blob>> {
     return backendAPI.get(`/api/georef/staged/${encodeURIComponent(rasterId)}/download`, {
         responseType: 'blob',
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
         ...(onProgress
             ? {
                   onDownloadProgress: (event: any) => {
@@ -273,6 +285,7 @@ export async function apiGeorefRestoreModel3d(
         heading_deg?: number;
     } = {},
     onProgress?: (detail: GeorefRestoreProgress) => void,
+    signal?: AbortSignal,
 ): Promise<AxiosResponse<Blob>> {
     const query: Record<string, string | number> = {};
     if (params.scale_mode) query.scale_mode = params.scale_mode;
@@ -283,6 +296,7 @@ export async function apiGeorefRestoreModel3d(
         responseType: 'blob',
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
         headers: { 'Content-Type': null } as any,
+        ...(signal ? { signal } : {}),
         ...createRestoreProgressHandlers(onProgress),
     });
 }
@@ -343,6 +357,7 @@ export interface GeorefVectorizeConfig {
     morph_clean?: boolean;
     smooth_contour?: boolean;
     keep_holes?: boolean;
+    seamless?: boolean;
     min_area_m2?: number;
     simplify_px?: number;
     connectivity?: 4 | 8;

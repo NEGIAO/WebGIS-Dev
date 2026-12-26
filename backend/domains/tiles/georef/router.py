@@ -40,6 +40,7 @@ from ..download.download_helpers import _normalize_bbox, _validate_tile_template
 from .georef_engine import (
     ALLOWED_PIL_FORMATS,
     DEFAULT_MAX_EDGE,
+    GeorefTileUpstreamError,
     MAX_IMAGE_EDGE,
     export_png,
     plan_export,
@@ -340,6 +341,23 @@ async def export(
         raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GeorefTileUpstreamError as exc:
+        if exc.code == "GEOREF_NO_IMAGERY":
+            http_status = 422
+        elif exc.code == "GEOREF_UPSTREAM_UNREACHABLE":
+            http_status = 504
+        elif exc.code == "GEOREF_UPSTREAM_BLOCKED" and exc.upstream_status == 429:
+            http_status = 429
+        else:
+            http_status = 502
+        detail = {
+            "code": exc.code,
+            "message": str(exc),
+            "retryable": exc.retryable,
+        }
+        if exc.upstream_status is not None:
+            detail["upstream_status"] = exc.upstream_status
+        raise HTTPException(status_code=http_status, detail=detail) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:

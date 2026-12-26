@@ -973,3 +973,83 @@ def test_parcel_instances_splits_closed_colored_parcels_without_overlap_or_mergi
         assert LinearRing(feat["geometry"]["coordinates"][0]).is_ccw
         for j in range(i + 1, len(polys)):
             assert polys[i].intersection(polys[j]).area <= 1e-12, f"地块 {i} 与 {j} 存在重叠"
+
+
+def test_rgb_direct_seamless_partition_eliminates_gaps_and_overlaps():
+    """无缝全图 6 类划分：含 2px 抗锯齿过渡色、孤立岛洞、平滑与抽稀后仍零缝隙零重叠。"""
+    from shapely.ops import unary_union
+
+    # 构造 100x100 全图 6 类 + 蓝水体嵌套在绿林环内的岛洞 + 边界 2px 混色过渡带
+    img = np.full((100, 100, 3), (250, 204, 21), dtype=np.uint8)   # 耕地（黄）
+    img[:50, :50] = (34, 197, 94)                                  # 林地（绿）
+    img[15:35, 15:35] = (37, 99, 235)                              # 水体（蓝，嵌套在绿林内）
+    img[:50, 50:] = (239, 68, 68)                                  # 建筑（红）
+    img[50:56, :] = (168, 85, 247)                                 # 道路（紫）
+    img[72:96, 65:95] = (217, 119, 6)                              # 裸土（橙）
+    # 人为注入抗锯齿过渡色带（到所有 6 类欧氏距离均 > 32，模拟 AI 导出的 JPEG/抗锯齿边）
+    img[49:51, :50] = (101, 141, 170)                              # 绿↔紫混色
+    img[:50, 49:51] = (136, 132, 81)                               # 绿↔红混色
+    img[15:35, 15] = (36, 148, 165)                                # 绿↔蓝混色
+    img[72, 65:95] = (233, 161, 14)                                # 黄↔橙混色
+    # 注入一个 1px 孤立杂点（seamless 下应由 sieve 并入邻接主类，不挖白洞）
+    img[80, 20] = (239, 68, 68)
+
+    tif = _make_geotiff(img)
+    classes = [
+        VectorizeClassGroup(class_id="cropland", class_cn="耕地", colors=["#facc15"]),
+        VectorizeClassGroup(class_id="forest", class_cn="林地植被", colors=["#22c55e"]),
+        VectorizeClassGroup(class_id="water", class_cn="水体", colors=["#2563eb"]),
+        VectorizeClassGroup(class_id="building", class_cn="建设用地", colors=["#ef4444"]),
+        VectorizeClassGroup(class_id="road", class_cn="道路交通", colors=["#a855f7"]),
+        VectorizeClassGroup(class_id="bare_soil", class_cn="裸土", colors=["#d97706"]),
+    ]
+
+    # 对照组：seamless=False 会因过渡色带与独立平滑产生空隙
+    non_seamless_cfg = VectorizeConfig(
+        mode="rgb_direct",
+        classes=classes,
+        color_tolerance=24.0,
+        morph_clean=False,
+        smooth_contour=True,
+        simplify_px=0.8,
+        min_area_m2=10.0,
+        seamless=False,
+    )
+    ns_raw, ns_stats = vectorize_raster(tif, non_seamless_cfg)
+    assert ns_raw
+    # 实验组：seamless=True（含平滑与抽稀）必须覆盖全图、零缝隙、零重叠
+    seamless_cfg = VectorizeConfig(
+        mode="rgb_direct",
+        classes=classes,
+        color_tolerance=24.0,
+        morph_clean=False,
+        smooth_contour=True,
+        simplify_px=0.8,
+        min_area_m2=10.0,
+        seamless=True,
+    )
+    s_raw, s_stats = vectorize_raster(tif, seamless_cfg)
+    fc = json.loads(s_raw)
+    polys = [shape(f["geometry"]) for f in fc["features"]]
+    assert len(polys) >= 6
+    assert all(p.is_valid and not p.is_empty for p in polys)
+
+    # 覆盖全部 6 类
+    found_classes = {f["properties"]["class"] for f in fc["features"]}
+    assert found_classes == {"cropland", "forest", "water", "building", "road", "bare_soil"}
+
+    # 总面积显著大于有白缝的对照组，且无重叠（union 面积 == 各面面积之和）
+    union_geom = unary_union(polys)
+    sum_area = sum(p.area for p in polys)
+    assert s_stats["total_area_m2"] > ns_stats["total_area_m2"]
+    assert abs(union_geom.area - sum_area) <= union_geom.area * 1e-9
+
+    # 用全图无过渡纯色基准获取精确地理外包矩形面积，断言 100% 无缝覆盖
+    full_raw, full_stats = vectorize_raster(
+        _make_geotiff(np.full((100, 100, 3), (250, 204, 21), dtype=np.uint8)),
+        VectorizeConfig(mode="rgb_direct", classes=classes[:1], color_tolerance=12.0, smooth_contour=False, simplify_px=0.0, min_area_m2=0.0),
+    )
+    full_poly = shape(json.loads(full_raw)["features"][0]["geometry"])
+    sym_diff = union_geom.symmetric_difference(full_poly)
+    assert sym_diff.area <= full_poly.area * 1e-9
+    assert s_stats["total_area_m2"] == pytest.approx(full_stats["total_area_m2"], rel=1e-4)

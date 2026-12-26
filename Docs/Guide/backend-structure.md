@@ -132,10 +132,12 @@ backend/
 │           ├── __init__.py                        # 子域出口
 │           ├── router.py                          # /api/georef/{estimate,export,from-geotiff,restore,staged/{id}/download,restore-3d,vectorize/inspect,vectorize} 路由与上传校验
 │           ├── georef_engine.py                   # 自动选 z / PNG+tEXt 导出 / 现算分辨率回注与四角自检
+│           ├── upstream_errors.py                 # 导出瓦片探测坐标抽样与上游错误结构化分类（天地图受限/封禁/超时/无影像）
 │           ├── geotiff_import.py                  # 自有 GeoTIFF 提取 .georef.json（零像素快路径）与导出内嵌坐标 PNG（含非正北自动转正北）
 │           ├── raster_cache.py                    # 步骤 3 重建 GeoTIFF 用户隔离磁盘暂存缓存（TTL 20min / 容量上限 / raster_id 零上传复用）
 │           ├── vectorize_engine.py                # 影像矢量化引擎（alpha / color_classes / rgb_direct 指定 RGB 直提 / parcel_instances 纯色闭合地块实例，输出 simplestyle 与顶层 id）
 │           ├── vectorize_geometry.py              # 影像矢量化纯几何、形态学清洗与 CRS 往返/RFC 7946 环序共享工具
+│           ├── vectorize_seamless.py              # 无缝全图分类分区矢量化（像素空间碎斑吞并 + 共享拓扑弧单次简化回退，零缝隙零重叠）
 │           ├── model3d_engine.py                  # 局部 GLB → ENU/ECEF root.transform → 3D Tiles 1.1 ZIP（region 取变换后 8 角点包络，节点遍历防环与负索引拒绝；蒙皮/morph/实例显式拒绝；畸形容器/TRS/accessor 字段统一 ValueError→400、无效 CRS 归一 400 干净文案，V3.7.38）
 │           ├── metadata.py                        # .georef.json v1 契约（Pydantic 解析/校验）
 │           └── throttle.py                        # export/restore*/vectorize 按配额主体的进程内滑动窗口限流（不扣配额）

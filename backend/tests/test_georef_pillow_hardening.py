@@ -179,7 +179,7 @@ def test_probe_zoom_valid_rejects_tiff_and_oversized_png_but_allows_gif(
     gif_bytes = _minimal_gif_bytes()
 
     async def _run_probe(tile_bytes: bytes) -> bool:
-        async def fake_fetch(client, url, semaphore, retries, timeout, _b=tile_bytes):
+        async def fake_fetch(client, url, semaphore, retries, timeout, stats=None, _b=tile_bytes):
             return _b
 
         monkeypatch.setattr(georef_engine, "_fetch_tile_bytes", fake_fetch)

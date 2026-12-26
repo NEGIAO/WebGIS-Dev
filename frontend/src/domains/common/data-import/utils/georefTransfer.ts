@@ -104,3 +104,18 @@ export function filenameFromDisposition(header: string | null, fallback: string)
     const plain = raw.match(/filename="?([^";]+)"?/i);
     return plain?.[1]?.trim() || fallback;
 }
+
+/** 判断异常是否源于用户主动取消（AbortController / Axios cancel），避免误弹错误提示。 */
+export function isGeorefAbortError(error: unknown, signal?: AbortSignal | null): boolean {
+    if (signal?.aborted) return true;
+    const candidate = error as { name?: string; code?: string; originalError?: { name?: string; code?: string } } | null;
+    if (!candidate || typeof candidate !== 'object') return false;
+    return (
+        candidate.code === 'ERR_CANCELED'
+        || candidate.name === 'AbortError'
+        || candidate.name === 'CanceledError'
+        || candidate.originalError?.code === 'ERR_CANCELED'
+        || candidate.originalError?.name === 'AbortError'
+        || candidate.originalError?.name === 'CanceledError'
+    );
+}

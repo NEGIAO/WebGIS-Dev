@@ -16,6 +16,7 @@ import {
     base64ToBlob,
     createGeorefExportZip,
     formatMetric,
+    isGeorefAbortError,
     metadataToBlob,
     safeFileName,
 } from '@common/data-import/utils/georefTransfer';
@@ -206,17 +207,21 @@ export function useGeorefTiffSource(deps: GeorefTiffSourceDeps) {
         localTifError.value = '';
         localTifProgressText.value = deps.t('georef.extractingLocalTif');
         const owner = 'georef-from-tif';
+        let activeSignal: AbortSignal | null = null;
         try {
             const result = await withImportMask(
                 localTifProgressText.value,
-                () => apiGeorefFromGeoTiff(formData, reportProgress(owner, file.size)),
+                (signal) => {
+                    activeSignal = signal;
+                    return apiGeorefFromGeoTiff(formData, reportProgress(owner, file.size), signal);
+                },
                 {
                     owner,
                     progress: 0,
                     progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
                 },
             );
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(null, activeSignal)) return;
 
             const fallbackBase = safeFileName(result.metadata_filename.replace(/\.georef\.json$/i, ''));
             const baseName = deps.outputBase.value || fallbackBase;
@@ -263,7 +268,7 @@ export function useGeorefTiffSource(deps: GeorefTiffSourceDeps) {
                 deps.message.success(deps.t('georef.extractJsonSuccess'));
             }
         } catch (error) {
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(error, activeSignal)) return;
             const msg = error instanceof Error ? error.message : deps.t('georef.exportFailed');
             localTifError.value = msg;
             deps.message.error(msg);

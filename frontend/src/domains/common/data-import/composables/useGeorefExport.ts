@@ -14,6 +14,7 @@ import {
     base64ToBlob,
     createGeorefExportZip,
     formatMetric,
+    isGeorefAbortError,
     metadataToBlob,
     safeFileName,
 } from '@common/data-import/utils/georefTransfer';
@@ -29,6 +30,56 @@ import { setLoadingProgressDetail } from '@common/ui/loading';
 import type { useMessage } from '@common/shell/useMessage';
 
 export const DEFAULT_GEOREF_BBOX = { minLon: 113.90, minLat: 34.80, maxLon: 113.93, maxLat: 34.82 };
+/** 大多数影像底图仅稳定支持至 18 级，19 级及以上在导出前默认拦截提示 */
+export const GEOREF_DEFAULT_IMAGERY_MAX_ZOOM = 18;
+
+/** 判断预设是否为 Google 影像源（支持更高缩放层级） */
+export function isGoogleImageryPreset(preset: DownloadablePreset | null): boolean {
+    if (!preset || preset.isCustom) return false;
+    return /google/i.test(preset.id) || /google|谷歌/i.test(preset.label);
+}
+
+/** 按后端结构化错误码解析导出失败原因，避免把后端封禁/网络受限误报为「无影像」。 */
+export function resolveGeorefExportErrorMessage(
+    error: unknown,
+    t: (key: string, params?: Record<string, any>) => string,
+): string {
+    const err = error as {
+        message?: string;
+        detailCode?: string;
+        status?: number;
+        originalError?: { response?: { data?: { detail?: { code?: string; upstream_status?: number; message?: string } } } };
+    } | null;
+    const rawDetail = err?.originalError?.response?.data?.detail;
+    const detailCode = String(err?.detailCode || rawDetail?.code || '').trim();
+    const upstreamStatus = Number(rawDetail?.upstream_status);
+
+    if (detailCode === 'GEOREF_TIANDITU_BACKEND_BLOCKED') {
+        return t('georef.errTiandituBackendBlocked');
+    }
+    if (detailCode === 'GEOREF_UPSTREAM_BLOCKED') {
+        return t('georef.errUpstreamBlocked', {
+            status: Number.isFinite(upstreamStatus) && upstreamStatus > 0 ? upstreamStatus : (err?.status || 502),
+        });
+    }
+    if (detailCode === 'GEOREF_UPSTREAM_UNREACHABLE') {
+        return t('georef.errUpstreamUnreachable');
+    }
+    if (detailCode === 'GEOREF_NO_IMAGERY') {
+        return t('georef.errNoImagery');
+    }
+    return err instanceof Error && err.message ? err.message : t('georef.exportFailed');
+}
+
+/** 估算当前底图预设可稳定导出的最大瓦片层级 */
+export function getGeorefPresetSupportedZoom(preset: DownloadablePreset | null): number {
+    if (!preset || preset.isCustom) return GEOREF_DEFAULT_IMAGERY_MAX_ZOOM;
+    if (typeof preset.maxZoom === 'number' && Number.isFinite(preset.maxZoom)) {
+        return Math.floor(preset.maxZoom);
+    }
+    if (isGoogleImageryPreset(preset)) return 20;
+    return GEOREF_DEFAULT_IMAGERY_MAX_ZOOM;
+}
 
 export interface GeorefExportedBundle {
     pngBlob: Blob | null;
@@ -144,9 +195,29 @@ export function useGeorefExport(deps: GeorefExportDeps) {
         return `${fmtTag} · ${nameTag}`;
     });
 
+    const supportedMaxZoom = computed(() =>
+        getGeorefPresetSupportedZoom(deps.activePreset.value),
+    );
+
+    const isZoomUnsupported = computed(() => {
+        const info = estimate.value;
+        if (!info) return false;
+        return info.zoom > supportedMaxZoom.value;
+    });
+
+    const zoomUnsupportedMessage = computed(() => {
+        const info = estimate.value;
+        if (!info || info.zoom <= supportedMaxZoom.value) return '';
+        return deps.t('georef.zoomUnsupportedWarn', {
+            z: info.zoom,
+            maxZ: supportedMaxZoom.value,
+        });
+    });
+
     const canExport = computed(() =>
         hasExtent.value
         && Boolean(deps.tileTemplate.value)
+        && !isZoomUnsupported.value
         && !exporting.value
         && !deps.isBusyExternal.value,
     );
@@ -261,34 +332,42 @@ export function useGeorefExport(deps: GeorefExportDeps) {
             deps.message.error(deps.t('georef.errNoTemplate'));
             return;
         }
+        if (isZoomUnsupported.value) {
+            deps.message.warning(zoomUnsupportedMessage.value);
+            return;
+        }
         exporting.value = true;
         progressText.value = deps.t('georef.exporting', {
             tiles: estimate.value?.tile_count ?? '?',
         });
+        let activeSignal: AbortSignal | null = null;
         try {
             const maxZoom = deps.activePreset.value?.maxZoom;
             const georefOwner = 'georef-export';
-            const result = await withImportMask(progressText.value, () => apiGeorefExport({
-                tile_url_template: template,
-                bbox: [bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat],
-                bbox_crs: 'EPSG:4326',
-                max_edge: Number(maxEdge.value),
-                ...(maxZoom !== undefined ? { max_zoom: maxZoom } : {}),
-                basemap_name: deps.activePreset.value?.label || '',
-            }, (detail) => {
-                if (deps.isUnmounted()) return;
-                setLoadingProgressDetail({
-                    loaded: detail.loaded,
-                    total: detail.total,
-                    unit: 'bytes',
-                    label: '下载数据',
-                }, georefOwner);
-            }), {
+            const result = await withImportMask(progressText.value, (signal) => {
+                activeSignal = signal;
+                return apiGeorefExport({
+                    tile_url_template: template,
+                    bbox: [bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat],
+                    bbox_crs: 'EPSG:4326',
+                    max_edge: Number(maxEdge.value),
+                    ...(maxZoom !== undefined ? { max_zoom: maxZoom } : {}),
+                    basemap_name: deps.activePreset.value?.label || '',
+                }, (detail) => {
+                    if (deps.isUnmounted()) return;
+                    setLoadingProgressDetail({
+                        loaded: detail.loaded,
+                        total: detail.total,
+                        unit: 'bytes',
+                        label: '下载数据',
+                    }, georefOwner);
+                }, signal);
+            }, {
                 owner: georefOwner,
                 progress: 0,
                 progressDetail: { loaded: 0, unit: 'bytes', label: '下载数据' },
             });
-            if (deps.isUnmounted()) return;
+            if (deps.isUnmounted() || isGeorefAbortError(null, activeSignal)) return;
             if (
                 typeof result.info?.planned_zoom === 'number'
                 && result.info.zoom < result.info.planned_zoom
@@ -323,8 +402,8 @@ export function useGeorefExport(deps: GeorefExportDeps) {
                 deps.message.success(deps.t('georef.exportSuccess'));
             }
         } catch (error) {
-            if (deps.isUnmounted()) return;
-            deps.message.error(error instanceof Error ? error.message : deps.t('georef.exportFailed'));
+            if (deps.isUnmounted() || isGeorefAbortError(error, activeSignal)) return;
+            deps.message.error(resolveGeorefExportErrorMessage(error, deps.t));
         } finally {
             if (!deps.isUnmounted()) {
                 exporting.value = false;
@@ -388,6 +467,9 @@ export function useGeorefExport(deps: GeorefExportDeps) {
         aspectRatioHint,
         outputBase,
         outputSummaryBadge,
+        supportedMaxZoom,
+        isZoomUnsupported,
+        zoomUnsupportedMessage,
         canExport,
         selectAspectRatio,
         selectExportFormat,

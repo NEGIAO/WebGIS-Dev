@@ -50,6 +50,7 @@ from .vectorize_geometry import (
     normalize_hex_color as _normalize_hex, parse_hex_rgb, rgb_to_hex,
     smooth_and_simplify_pixel_geometry, strip_holes,
 )
+from .vectorize_seamless import assign_class_labels_chunked, extract_seamless_geometries, is_seamless_partition_active as _is_seamless_partition_active, sieve_seamless_label_map
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +138,7 @@ class VectorizeConfig(BaseModel):
     morph_clean: bool = True
     smooth_contour: bool = True
     keep_holes: bool = True
+    seamless: bool = False
     min_area_m2: float = Field(default=5.0, ge=0.0, le=1e8)
     simplify_px: float = Field(default=DEFAULT_SIMPLIFY_PX, ge=0.0, le=20.0)
     connectivity: Literal[4, 8] = 8
@@ -628,7 +630,6 @@ def _build_label_map(loaded: _LoadedRaster, config: VectorizeConfig) -> Tuple[np
             max_features=MAX_VECTORIZE_FEATURES, chunk_rows=_CHUNK_ROWS,
         )
 
-    h, w = loaded.height, loaded.width
     class_meta: Dict[int, Dict[str, str]] = {}
     if config.mode == "alpha":
         if not loaded.has_alpha or loaded.alpha is None:
@@ -662,21 +663,11 @@ def _build_label_map(loaded: _LoadedRaster, config: VectorizeConfig) -> Tuple[np
             proto_rgbs.append(parse_hex_rgb(bg_hex))
             proto_cls.append(0)
 
-    protos = np.asarray(proto_rgbs, dtype=np.float32)
-    cls_lut = np.asarray(proto_cls, dtype=np.int32)
-    tol_sq = float(config.color_tolerance) ** 2
-    label_map = np.zeros((h, w), dtype=np.int32)
-    for y0 in range(0, h, _CHUNK_ROWS):
-        y1 = min(h, y0 + _CHUNK_ROWS)
-        diff = loaded.rgb[y0:y1].astype(np.float32)[:, :, None, :] - protos[None, None, :, :]
-        dist_sq = np.sum(diff * diff, axis=-1)
-        best_idx = np.argmin(dist_sq, axis=-1)
-        min_dist_sq = np.take_along_axis(dist_sq, best_idx[..., None], axis=-1)[..., 0]
-        assigned = np.where(min_dist_sq <= tol_sq, cls_lut[best_idx], 0)
-        if loaded.alpha is not None:
-            assigned = np.where(loaded.alpha[y0:y1] >= int(config.alpha_threshold), assigned, 0)
-        label_map[y0:y1] = assigned
-    return label_map, class_meta
+    return assign_class_labels_chunked(
+        loaded.rgb, loaded.alpha, proto_rgbs, proto_cls,
+        color_tolerance=float(config.color_tolerance), alpha_threshold=int(config.alpha_threshold),
+        seamless=_is_seamless_partition_active(config), chunk_rows=_CHUNK_ROWS,
+    ), class_meta
 
 
 def _verify_roundtrip(crs_wkt: str, transform: Affine, width: int, height: int) -> None:
@@ -708,18 +699,15 @@ def vectorize_raster(
     label_map, class_meta = _build_label_map(loaded, config)
     is_parcel_mode = config.mode == "parcel_instances"
     is_direct_mode = config.mode == "rgb_direct"
-    if config.morph_clean and not is_parcel_mode and bool((label_map > 0).any()):
-        if is_direct_mode:
-            # 指定 RGB 直提跳过 5×5 开运算，仅做轻量 sieve 去碎斑以保细窄地物与锐角
-            label_map = apply_light_sieve_clean(
-                label_map, config.connectivity,
-                config.min_area_m2, loaded.pixel_size_m, config.keep_holes,
-            )
+    is_seamless = _is_seamless_partition_active(config)
+    if is_seamless and bool((label_map > 0).any()):
+        label_map = sieve_seamless_label_map(label_map, config.min_area_m2, loaded.pixel_size_m)
+    elif config.morph_clean and not is_parcel_mode and bool((label_map > 0).any()):
+        clean_fn = apply_light_sieve_clean if is_direct_mode else None
+        if clean_fn is not None:
+            label_map = clean_fn(label_map, config.connectivity, config.min_area_m2, loaded.pixel_size_m, config.keep_holes)
         else:
-            label_map = apply_exclusive_morph_clean(
-                label_map, class_meta, config.connectivity,
-                config.min_area_m2, loaded.pixel_size_m, config.keep_holes,
-            )
+            label_map = apply_exclusive_morph_clean(label_map, class_meta, config.connectivity, config.min_area_m2, loaded.pixel_size_m, config.keep_holes)
 
     pixel_crs_area = abs(float(loaded.transform.determinant))
     if pixel_crs_area <= 0.0:
@@ -753,35 +741,47 @@ def vectorize_raster(
     fg_mask = label_map > 0
     shape_connectivity = 4 if is_parcel_mode else config.connectivity
     if bool(fg_mask.any()):
-        for geom_dict, raw_val in shapes(label_map, mask=fg_mask, connectivity=shape_connectivity, transform=Affine.identity()):
-            cid = int(raw_val)
-            meta = class_meta.get(cid)
-            if meta is None:
-                continue
-            geom_px = shape(geom_dict)
-            if geom_px.is_empty:
-                continue
-            if not config.keep_holes:
-                geom_px = strip_holes(geom_px)
-            elif min_hole_px_area > 0.0:
-                geom_px = filter_small_holes(geom_px, min_hole_px_area)
-            geom_px, smooth_repaired = smooth_and_simplify_pixel_geometry(
-                geom_px, smooth_contour=config.smooth_contour, simplify_px=float(config.simplify_px),
+        if is_seamless:
+            # 无缝分区中岛洞本身是独立类别多边形，强制保留内环以防母面覆盖岛面
+            raw_items: List[Tuple[int, Any]] = extract_seamless_geometries(
+                label_map,
+                smooth_contour=config.smooth_contour,
+                simplify_px=float(config.simplify_px),
+                keep_holes=True,
             )
-            repaired_count += smooth_repaired
-            if geom_px is None or geom_px.is_empty:
+        else:
+            raw_items = [
+                (int(raw_val), shape(geom_dict))
+                for geom_dict, raw_val in shapes(
+                    label_map, mask=fg_mask, connectivity=shape_connectivity, transform=Affine.identity(),
+                )
+            ]
+        for cid, geom_px in raw_items:
+            meta = class_meta.get(cid)
+            if meta is None or geom_px.is_empty:
                 continue
-            # rgb_direct 与 parcel_instances 均跳过细长条带过滤，避免删除狭长梯田/路网/沟渠
-            if (
-                config.morph_clean
-                and not is_parcel_mode
-                and not is_direct_mode
-                and not is_linear_class(meta["class"], meta["class_cn"])
-            ):
-                geom_px, dropped = filter_thin_ribbons(geom_px)
-                filtered_ribbon_count += dropped
+            if not is_seamless:
+                if not config.keep_holes:
+                    geom_px = strip_holes(geom_px)
+                elif min_hole_px_area > 0.0:
+                    geom_px = filter_small_holes(geom_px, min_hole_px_area)
+                geom_px, smooth_repaired = smooth_and_simplify_pixel_geometry(
+                    geom_px, smooth_contour=config.smooth_contour, simplify_px=float(config.simplify_px),
+                )
+                repaired_count += smooth_repaired
                 if geom_px is None or geom_px.is_empty:
                     continue
+                # rgb_direct 与 parcel_instances 均跳过细长条带过滤，避免删除狭长梯田/路网/沟渠
+                if (
+                    config.morph_clean
+                    and not is_parcel_mode
+                    and not is_direct_mode
+                    and not is_linear_class(meta["class"], meta["class_cn"])
+                ):
+                    geom_px, dropped = filter_thin_ribbons(geom_px)
+                    filtered_ribbon_count += dropped
+                    if geom_px is None or geom_px.is_empty:
+                        continue
             pixel_area = max(1, int(round(geom_px.area)))
             geom_4326 = shapely_transform(geom_px, _pixel_to_4326, include_z=False)
             if not geom_4326.is_valid:
@@ -793,7 +793,7 @@ def vectorize_raster(
             area_m2, perimeter_m = round(abs(float(signed_area)), 2), round(abs(float(perim)), 2)
             if not (math.isfinite(area_m2) and math.isfinite(perimeter_m)):
                 continue
-            if area_m2 < float(config.min_area_m2):
+            if not is_seamless and area_m2 < float(config.min_area_m2):
                 filtered_small_count += 1
                 continue
             if len(features) >= MAX_VECTORIZE_FEATURES:

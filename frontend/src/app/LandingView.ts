@@ -227,6 +227,8 @@ export class Instance {
 						.map((tag) => tag.trim())
 						.filter(Boolean)
 				: [],
+			tryUrl: feature.tryQuery ? `#/home?${feature.tryQuery}` : '',
+			tryLabel: feature.tryQuery ? this.t('landing.featureTryPanel') : '',
 			linkUrl: feature.linkPath ? `${GITHUB_PAGE_URL}/${feature.linkPath}` : '',
 			linkLabel: feature.linkLabelKey ? this.t(feature.linkLabelKey) : '',
 		}))

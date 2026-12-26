@@ -596,6 +596,19 @@
                 </label>
 
                 <div class="vw-toggle-list">
+                    <label
+                        v-if="controller.extractMode.value === 'rgb_direct' || controller.extractMode.value === 'color_classes'"
+                        class="vw-check-row"
+                    >
+                        <input v-model="controller.seamless.value" type="checkbox" class="vw-check" />
+                        <span>{{ t('georef.vectorizeSeamless') }}</span>
+                    </label>
+                    <p
+                        v-if="(controller.extractMode.value === 'rgb_direct' || controller.extractMode.value === 'color_classes') && controller.seamless.value"
+                        class="vw-hint"
+                    >
+                        {{ t('georef.vectorizeSeamlessHint') }}
+                    </p>
                     <label v-if="controller.extractMode.value !== 'parcel_instances'" class="vw-check-row">
                         <input v-model="controller.morphClean.value" type="checkbox" class="vw-check" />
                         <span>{{ t('georef.vectorizeMorphClean') }}</span>

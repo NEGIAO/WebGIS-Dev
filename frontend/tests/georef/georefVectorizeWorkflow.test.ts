@@ -577,17 +577,41 @@ describe('georef vectorize utilities, ZIP roundtrip & 4-step workflow', () => {
         expect(vec.extractMode.value).toBe('rgb_direct');
         expect(vec.colorTolerance.value).toBe(32);
         expect(vec.morphClean.value).toBe(false);
+        expect(vec.seamless.value).toBe(false);
         expect(vec.directRgbRules.value).toHaveLength(1);
         expect(vec.directRgbRules.value[0].classId).toBe('road');
         expect(vec.directRgbRules.value[0].hex).toBe('#ff00ff');
 
+        vec.applyPromptPresetDefaults('landCoverClassify');
+        expect(vec.extractMode.value).toBe('rgb_direct');
+        expect(vec.seamless.value).toBe(true);
+        const lcCfg = buildVectorizeConfigPayload({
+            mode: vec.extractMode.value,
+            alphaThreshold: vec.alphaThreshold.value,
+            alphaClassId: vec.alphaClassId.value,
+            alphaClassCn: vec.alphaClassCn.value,
+            swatchGroups: [],
+            directRgbRules: vec.directRgbRules.value,
+            colorTolerance: vec.colorTolerance.value,
+            morphClean: vec.morphClean.value,
+            smoothContour: vec.smoothContour.value,
+            keepHoles: vec.keepHoles.value,
+            seamless: vec.seamless.value,
+            minAreaM2: vec.minAreaM2.value,
+            simplifyPx: vec.simplifyPx.value,
+            connectivity: vec.connectivity.value,
+        });
+        expect(lcCfg.seamless).toBe(true);
+
         vec.applyPromptPresetDefaults('buildingExtract');
         expect(vec.extractMode.value).toBe('rgb_direct');
         expect(vec.colorTolerance.value).toBe(32);
+        expect(vec.seamless.value).toBe(false);
         expect(vec.directRgbRules.value[0].classId).toBe('building');
         expect(vec.directRgbRules.value[0].hex).toBe('#ff0080');
 
         vec.applyPromptPresetDefaults('superResolution');
+        expect(vec.seamless.value).toBe(false);
         expect(vec.colorTolerance.value).toBe(DEFAULT_VECTORIZE_COLOR_TOLERANCE);
     });
 });

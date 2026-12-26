@@ -99,4 +99,53 @@ describe('pipeline loading feedback', () => {
         expect(useFileUpload({ ...context, props: { uploadProgress: { phase: 'error', total: 0 } } }).uploadProgressPercent.value).toBeUndefined();
         expect(importProgressPercent({ itemId: 'data', stage: 'fetching', loaded: 8, unit: 'bytes' })).toBeUndefined();
     });
+
+    it('exposes unified generic cancel state and aborts withImportMask tasks cleanly', async () => {
+        const { withImportMask } = await import('../../src/domains/common/data-import/yieldUi');
+        setActivePinia(createPinia());
+        const hud = mount(() => new Instance());
+        const app = useAppStore();
+
+        // Non-cancelable startup mask does not show cancel button
+        app.showLoading('startup', { timeoutMs: 0 });
+        expect(hud.canCancelGenericLoading.value).toBe(false);
+        app.hideLoading();
+
+        // withImportMask automatically enables unified cancel when callback accepts AbortSignal
+        let observedSignal: AbortSignal | undefined;
+        let rejectTask!: (err: unknown) => void;
+        const promise = withImportMask(
+            'exporting',
+            (signal) => new Promise<void>((_resolve, reject) => {
+                observedSignal = signal;
+                rejectTask = reject;
+            }),
+            { owner: 'test-cancel' },
+        );
+
+        expect(hud.canCancelGenericLoading.value).toBe(true);
+        await vi.waitFor(() => expect(observedSignal).toBeDefined());
+        expect(observedSignal?.aborted).toBe(false);
+
+        hud.cancelLoading();
+        expect(observedSignal?.aborted).toBe(true);
+        expect(hud.canCancelGenericLoading.value).toBe(false);
+        expect(hud.loading.value).toBe(false);
+
+        const abortErr = new Error('canceled');
+        abortErr.name = 'AbortError';
+        rejectTask(abortErr);
+        await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+
+        // Explicit cancelable: false keeps button hidden even when callback accepts signal
+        const nonCancelable = withImportMask(
+            'locked',
+            async (_signal) => {
+                expect(hud.canCancelGenericLoading.value).toBe(false);
+            },
+            { owner: 'test-locked', cancelable: false },
+        );
+        await nonCancelable;
+        expect(hud.loading.value).toBe(false);
+    });
 });

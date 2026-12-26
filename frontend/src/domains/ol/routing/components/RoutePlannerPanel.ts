@@ -396,7 +396,11 @@ export class Instance {
 			timedOut = true;
 			controller.abort();
 		}, REQUEST_TIMEOUT_MS);
-		showLoading(loadingText, { owner: this.loadingOwner });
+		showLoading(loadingText, {
+			owner: this.loadingOwner,
+			cancelable: true,
+			onCancel: () => this.cancelInFlightRequest(),
+		});
 		return {
 			controller,
 			seq,

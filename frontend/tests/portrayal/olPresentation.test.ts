@@ -464,4 +464,42 @@ describe('OpenLayers expression SDK integration', () => {
             expect((rendered.at(-1)!.getImage() as CircleStyle).getRadius()).toBe(17);
         } finally { api.clearGeometryEditInteractions(); vi.unstubAllGlobals(); }
     });
+
+    it('elevates hovered and selected feature styles above normal siblings and restores on deselect', () => {
+        const polygon = new Polygon([[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]);
+        const target = new Feature({ geometry: polygon, class: 'building' }); target.setId('building_043');
+        const neighbor = new Feature({ geometry: polygon, class: 'road' }); neighbor.setId('road_001');
+        const source = new VectorSource({ features: [target, neighbor] });
+        const layer = new VectorLayer({ source });
+        const item: any = {
+            layer,
+            presentation: createStyleDocument({ casingWidth: 2, fillColor: '#ef4444', strokeColor: '#a02e2e', strokeWidth: 1.5 }),
+        };
+        createManagedLayerStyleFeature().applyManagedLayerStyle(item);
+        const getStyle = layer.getStyleFunction()!;
+
+        // normal 状态保持默认 zIndex
+        const normalStyles = getStyle(target, 1) as Style[];
+        expect(normalStyles.every((s) => s.getZIndex() === undefined)).toBe(true);
+
+        // hover 状态整体置顶且保留内部叠序（底衬 < 主填充）
+        target.set('_portrayalState', 'hover');
+        const hoverStyles = getStyle(target, 1) as Style[];
+        expect(hoverStyles.length).toBeGreaterThanOrEqual(2);
+        expect(hoverStyles[0].getZIndex()).toBe(9000);
+        expect(hoverStyles[1].getZIndex()).toBe(9001);
+
+        // selected 状态高于 hover 与同层普通相邻要素
+        target.set('_portrayalState', 'selected');
+        const selectedStyles = getStyle(target, 1) as Style[];
+        expect(selectedStyles[0].getZIndex()).toBe(10000);
+        expect(selectedStyles[1].getZIndex()).toBe(10001);
+        const neighborStyles = getStyle(neighbor, 1) as Style[];
+        expect(neighborStyles.every((s) => s.getZIndex() === undefined)).toBe(true);
+
+        // 取消选中恢复默认层级
+        target.set('_portrayalState', 'normal');
+        const restoredStyles = getStyle(target, 1) as Style[];
+        expect(restoredStyles.every((s) => s.getZIndex() === undefined)).toBe(true);
+    });
 });

@@ -199,10 +199,11 @@ jobs:
             git lfs track "*.cmpt"
             # 云纹理数据
             git lfs track "*.bin"
-            # 地理数据（Vite 哈希重命名后的副本）
+            # 地理数据（Vite 哈希重命名后的副本与案例演示压缩包）
             git lfs track "assets/*.kmz"
             git lfs track "assets/*.kml"
             git lfs track "*.geojson"
+            git lfs track "*.zip"
             # 共享资源
             git lfs track "ShareData/**"
             # GeoTIFF / 影像：与全栈 job 保持同一份扩展名清单，避免 TIF 落在
@@ -319,7 +320,7 @@ jobs:
             # HF 要求二进制走 LFS/Xet 存储，裸 blob 大文件会被 pre-receive 拒绝
             git lfs track "*.webp" "*.png" "*.jpg" "*.jpeg" "*.gif" "*.ico"
             git lfs track "*.glb" "*.gltf" "*.b3dm" "*.i3dm" "*.pnts" "*.cmpt"
-            git lfs track "*.bin" "*.wasm" "*.geojson" "*.kmz" "*.kml"
+            git lfs track "*.bin" "*.wasm" "*.geojson" "*.kmz" "*.kml" "*.zip"
             # 字体：frontend/public/fontawesome/webfonts/*.woff2 会随 git archive 一起进包，
             # 另有 frontend/src/assets/fonts/noto-serif-sc-700.woff2；漏配同样整次拒收
             git lfs track "*.woff2" "*.woff" "*.ttf" "*.otf" "*.eot"

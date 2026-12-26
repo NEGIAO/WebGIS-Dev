@@ -70,41 +70,72 @@ export interface ImportMaskOptions {
         message?: string;
         fraction?: number;
     } | null;
-    /** 是否显示取消按钮 */
+    /** 是否显示取消按钮（传入 onCancel 或 run 接收 AbortSignal 时默认开启） */
     cancelable?: boolean;
     /** 取消回调 */
     onCancel?: () => void;
+    /** 可选外部 AbortSignal（与遮罩内部取消按钮联动） */
+    signal?: AbortSignal;
+}
+
+function createAbortError(): Error {
+    const error = new Error('Operation canceled');
+    error.name = 'AbortError';
+    return error;
 }
 
 /**
  * 导入遮罩包装
  *
  * @param {string} text - 遮罩文案（如"正在解析 KMZ…"）
- * @param {() => Promise<T>} run - 实际导入任务
+ * @param {(signal: AbortSignal) => Promise<T>} run - 实际导入/加载任务（接收 signal 即自动启用统一取消按钮）
  * @param {ImportMaskOptions} [options] - 归属 / 进度 / 取消选项
  * @returns {Promise<T>} run 的返回值
  * @template T
  */
 export async function withImportMask<T = any>(
     text: string,
-    run: () => Promise<T>,
+    run: (signal: AbortSignal) => Promise<T>,
     options: ImportMaskOptions = {},
 ): Promise<T> {
     const owner = options.owner;
+    const controller = new AbortController();
+    const externalSignal = options.signal;
+    const forwardExternalAbort = () => controller.abort();
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            controller.abort();
+        } else {
+            externalSignal.addEventListener('abort', forwardExternalAbort, { once: true });
+        }
+    }
+    const cancelable = options.cancelable === false
+        ? false
+        : Boolean(options.cancelable === true || typeof options.onCancel === 'function' || run.length > 0);
+    const handleCancel = () => {
+        controller.abort();
+        options.onCancel?.();
+    };
     showLoading(text, {
         timeoutMs: 0,
         owner,
         progress: Number.isFinite(options.progress as number) ? Number(options.progress) : null,
         progressDetail: options.progressDetail ?? null,
-        cancelable: options.cancelable === true && typeof options.onCancel === 'function',
-        onCancel: options.onCancel,
+        cancelable,
+        onCancel: cancelable ? handleCancel : undefined,
     });
     try {
         // 双 rAF 等待遮罩上屏再进入重活，避免"任务开跑时遮罩还没绘制"
         await nextPaint();
         await nextPaint();
-        return await run();
+        if (controller.signal.aborted) {
+            throw createAbortError();
+        }
+        return await run(controller.signal);
     } finally {
+        if (externalSignal) {
+            externalSignal.removeEventListener('abort', forwardExternalAbort);
+        }
         hideLoading(owner);
     }
 }

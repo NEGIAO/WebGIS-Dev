@@ -509,7 +509,7 @@ def test_georef_probe_zoom_valid_rejects_transparent_tiles(monkeypatch):
         ("p-transparent", transparent_p, False),
         ("rgba-opaque", opaque_rgba, True),
     ):
-        async def fake_fetch(client, url, semaphore, retries, timeout, _b=tile_bytes):
+        async def fake_fetch(client, url, semaphore, retries, timeout, stats=None, _b=tile_bytes):
             return _b
 
         monkeypatch.setattr(georef_engine, "_fetch_tile_bytes", fake_fetch)

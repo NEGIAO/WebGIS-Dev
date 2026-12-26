@@ -5,6 +5,7 @@ import { createRenderer, nextTick } from 'vue';
 import { compileTemplate, parse } from '@vue/compiler-sfc';
 import { describe, expect, it } from 'vitest';
 import { FEATURES } from '../../src/app/data/landingConfig';
+import { decodePanelState } from '../../src/domains/common/url-state/panelCodec';
 import zhCore from '../../src/locales/core/zh-CN';
 import enCore from '../../src/locales/core/en-US';
 
@@ -78,6 +79,25 @@ describe('AI imagery geo-reconstruction demo doc & LandingView GitHub link', () 
         expect(feature12?.linkLabelKey).toBe('landing.feature12DemoLink');
         expect(zhCore.landing.feature12DemoLink.trim().length).toBeGreaterThan(0);
         expect(enCore.landing.feature12DemoLink.trim().length).toBeGreaterThan(0);
+    });
+
+    it('configures valid tryQuery panel links for every LandingView feature', () => {
+        expect(FEATURES.length).toBeGreaterThanOrEqual(13);
+        expect(zhCore.landing.featureTryPanel.trim().length).toBeGreaterThan(0);
+        expect(enCore.landing.featureTryPanel.trim().length).toBeGreaterThan(0);
+        for (const item of FEATURES) {
+            expect(item.tryQuery, `missing tryQuery on ${item.key}`).toBeTruthy();
+            const params = new URLSearchParams(item.tryQuery);
+            const ui = params.get('ui');
+            if (ui) {
+                expect(decodePanelState(ui).length, `invalid ui code ${ui} on ${item.key}`).toBeGreaterThan(0);
+            }
+            if (params.get('view') === 'cesium') {
+                expect(Number(params.get('z')), `cesium z on ${item.key} must be height in meters`).toBeGreaterThanOrEqual(100);
+            }
+        }
+        const georef = FEATURES.find((item) => item.key === 'feature12');
+        expect(decodePanelState(new URLSearchParams(georef?.tryQuery).get('ui'))).toEqual(['side.georef']);
     });
 
     it('keeps case-study document and all referenced demo assets intact on disk', () => {

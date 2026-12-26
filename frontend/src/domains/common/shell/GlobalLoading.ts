@@ -25,6 +25,8 @@ export class Instance {
     public progressDetailText: ComputedRef<string>;
     /** 当前遮罩是否提供取消按钮 */
     public loadingCancelable: Ref<boolean>;
+    /** 当前是否显示通用遮罩统一取消按钮（无并发导入任务卡片且允许取消） */
+    public canCancelGenericLoading: ComputedRef<boolean>;
     public progressPercent: ComputedRef<number>;
     public cancelLoading: () => void;
     public t: any;
@@ -56,6 +58,11 @@ export class Instance {
         this.loadingProgress = loadingProgress;
         this.loadingProgressDetail = loadingProgressDetail;
         this.loadingCancelable = loadingCancelable;
+        this.canCancelGenericLoading = computed(() =>
+            this.legacyLoading.value
+            && !this.importActivity.activeImportTasks.value.length
+            && this.loadingCancelable.value,
+        );
         this.progressPercent = computed(() => {
             const value = Number(this.loadingProgress.value);
             return Number.isFinite(value) ? Math.min(100, Math.max(0, Math.round(value * 100))) : 0;
@@ -102,13 +109,21 @@ export class Instance {
             this.activeTaskEntries.value.filter((entry) => entry.crsPrompt || entry.largeFilePrompt).length,
         );
         watch(
+            () => this.pendingPromptCount.value > 0 || this.canCancelGenericLoading.value,
+            (active) => {
+                if (active) {
+                    this.bindPromptKeydown();
+                } else {
+                    this.unbindPromptKeydown();
+                }
+            },
+            { immediate: true },
+        );
+        watch(
             this.pendingPromptCount,
             (count) => {
                 if (count > 0) {
-                    this.bindPromptKeydown();
                     void nextTick(() => this.focusFirstPromptPrimary());
-                } else {
-                    this.unbindPromptKeydown();
                 }
             },
             { immediate: true },
@@ -125,15 +140,21 @@ export class Instance {
         button?.focus?.();
     };
 
-    /** Esc 等同于「跳过 / 取消」当前第一条待确认卡片 */
+    /** Esc 等同于「跳过 / 取消」当前待确认卡片，或取消当前可取消的通用加载遮罩 */
     private handlePromptKeydown = (event: KeyboardEvent) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         const entry = this.activeTaskEntries.value.find((item) => item.crsPrompt || item.largeFilePrompt);
-        if (!entry) return;
-        const prompt = entry.crsPrompt || entry.largeFilePrompt;
-        if (!prompt) return;
-        event.preventDefault();
-        this.resolveCrsPrompt(entry.task.taskId, prompt, 'cancel');
+        if (entry) {
+            const prompt = entry.crsPrompt || entry.largeFilePrompt;
+            if (!prompt) return;
+            event.preventDefault();
+            this.resolveCrsPrompt(entry.task.taskId, prompt, 'cancel');
+            return;
+        }
+        if (this.canCancelGenericLoading.value) {
+            event.preventDefault();
+            this.cancelLoading();
+        }
     };
 
     private bindPromptKeydown = () => {

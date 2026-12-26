@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.56）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.57）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -38,13 +38,13 @@
 
 | | |
 |:---|:---|
-| **AI 影像地理重建** | 打通普通影像与 GIS 数据的完整闭环：导出标准画幅瓦片 PNG 交由外部 AI 超分重建、要素提取、变化检测或 3D 生成，一键回注 GeoTIFF / 2D 矢量 / 3D 模型坐标，并支持将 GeoTIFF 与 AI 分类/透明图直接矢量化为 RFC 7946 GeoJSON，自动分色回流 2D/3D 地图与 TOC 参与量测分析（[完整应用案例 Demo](Docs/Guide/georef-ai-cropland-demo.md)） |
-| **多坐标系支持** | 本地离线解析 EPSG / URN / WKT1 / WKT2 / ESRI PRJ / `+proj=`（不依赖外网 epsg.io）；自动识别 CGCS2000 / 西安 80 / 北京 54 / UTM 南北半球 / HK80 / TWD97 并提示七参数基准风险；非原生 CRS 导入前遮罩确认——矢量前端 proj4 重投影、GeoTIFF 走后端 rasterio 精确重投影（含 Helmert 基准转换与色表/掩膜保留） |
-| **双引擎同源切换** | 视图状态双向同步，URL 分享可还原 |
-| **非标准瓦片纠偏** | GCJ-02 / BD-09 逐瓦片重采样到 WGS-84，双引擎零改造 |
-| **三源建筑白模抓取** | 腾讯 / 高德 / 天地图共用解码链路，自动入库 TOC |
-| **AI 对话式控图** | 三种 Key 模式 + function calling + 双引擎命令适配器 |
-| **底图与分析** | 285 底图预设、9 类绘制、8 空间算子、三维特效与航线规划 |
+| **AI 影像地理重建** | 打通普通影像与 GIS 数据的完整闭环：导出标准画幅瓦片 PNG 交由外部 AI 超分重建、要素提取、变化检测或 3D 生成，一键回注 GeoTIFF / 2D 矢量 / 3D 模型坐标，并支持将 GeoTIFF 与 AI 分类/透明图直接矢量化为 RFC 7946 GeoJSON，自动分色回流 2D/3D 地图与 TOC 参与量测分析（[直达面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG) · [完整案例 Demo](Docs/Guide/georef-ai-cropland-demo.md)） |
+| **多坐标系支持** | 本地离线解析 EPSG / URN / WKT1 / WKT2 / ESRI PRJ / `+proj=`（不依赖外网 epsg.io）；自动识别 CGCS2000 / 西安 80 / 北京 54 / UTM 南北半球 / HK80 / TWD97 并提示七参数基准风险；非原生 CRS 导入前遮罩确认——矢量前端 proj4 重投影、GeoTIFF 走后端 rasterio 精确重投影（含 Helmert 基准转换与色表/掩膜保留）（[直达图层管理](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)） |
+| **双引擎同源切换** | 视图状态双向同步，URL 分享可还原（[进入三维视图](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3)） |
+| **非标准瓦片纠偏** | GCJ-02 / BD-09 逐瓦片重采样到 WGS-84，双引擎零改造（[直达图层管理](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)） |
+| **三源建筑白模抓取** | 腾讯 / 高德 / 天地图共用解码链路，自动入库 TOC（[直达建筑抓取面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.PQ)） |
+| **AI 对话式控图** | 三种 Key 模式 + function calling + 双引擎命令适配器（[直达 AI 助手](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.1)） |
+| **底图与分析** | 285 底图预设、9 类绘制、8 空间算子、三维特效与航线规划（[空间分析](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.iIDD) · [三维模块](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.tZKWbQ70) · [路线规划](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.CUu)） |
 
 **技术栈**
 
@@ -78,14 +78,14 @@
 
 <div align="center">
 
-| **🗺️ 底图卷帘对比** | **🧭 罗盘寻龙点穴** |
+| **[🗺️ 底图卷帘对比](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)** | **[🧭 罗盘寻龙点穴](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.U7)** |
 | :---: | :---: |
 | <a href="https://github.com/user-attachments/assets/c8cb6f16-04e0-4b9a-983f-22538e0bd65a"><img src="https://github.com/user-attachments/assets/c8cb6f16-04e0-4b9a-983f-22538e0bd65a" width="400" /></a> | <a href="https://github.com/user-attachments/assets/acbb5a56-bff7-44c3-848b-dbe178c52301"><img src="https://github.com/user-attachments/assets/acbb5a56-bff7-44c3-848b-dbe178c52301" width="400" /></a> |
-| **📐 二维数据管理** | **☁️ 三维漫游云景** |
+| **[📐 二维数据管理](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)** | **[☁️ 三维漫游云景](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.unSZJBZn1)** |
 | <a href="https://github.com/user-attachments/assets/da18b733-8979-4beb-9ac6-c07423b86ba2"><img src="https://github.com/user-attachments/assets/da18b733-8979-4beb-9ac6-c07423b86ba2" width="400" /></a> | <a href="https://github.com/user-attachments/assets/7bedba67-d965-4640-ac32-f5d75630e434"><img src="https://github.com/user-attachments/assets/7bedba67-d965-4640-ac32-f5d75630e434" width="400" /></a> |
-| **🤖 智能助手交互** | **🌊 动态淹没分析** |
+| **[🤖 智能助手交互](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.1)** | **[🌊 动态淹没分析](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.gzBN9gCnh)** |
 | <a href="https://github.com/user-attachments/assets/b79777bb-6227-4375-898a-d3a612888294"><img src="https://github.com/user-attachments/assets/b79777bb-6227-4375-898a-d3a612888294" width="400" /></a> | <a href="https://github.com/user-attachments/assets/e26761db-8f91-4f05-90f2-106b28223ab5"><img src="https://github.com/user-attachments/assets/e26761db-8f91-4f05-90f2-106b28223ab5" width="400" /></a> |
-| **🏢 建筑白模抓取** | **✨ AI 影像地理重建** |
+| **[🏢 建筑白模抓取](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.PQ)** | **[✨ AI 影像地理重建](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG)** |
 | <a href="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6"><img src="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6" width="400" alt="建筑白模抓取演示" /></a> | <a href="./frontend/public/images/georef-ai-preview.webp"><img src="./frontend/public/images/georef-ai-preview.webp" width="400" alt="AI 影像地理重建效果演示" /></a> |
 
 <sub>✨ **AI 影像地理重建**：打通普通影像与 GIS 数据的完整闭环——导出标准画幅瓦片交由外部 AI 加工，一键回注 GeoTIFF / 2D 矢量 / 3D 模型坐标，更支持将 GeoTIFF 与 AI 分类/透明图直接矢量化为 RFC 7946 GeoJSON 并自动分色加载到地图与 TOC。 👉 [一键直达面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG) · [查看完整耕地地块提取案例 Demo（含四阶段对比图与原始数据）](Docs/Guide/georef-ai-cropland-demo.md) · [观看教程视频](https://meeting.tencent.com/crm/NQ8R4yyp1a)</sub>
@@ -200,9 +200,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.57** | 2026-12-26 | 导出上游错误结构化分类、矢量化无缝全图分区、z19 前期拦截、全局遮罩统一取消与 OL 选中要素置顶：新增 `upstream_errors.py`（天地图受限/封禁/超时/无影像结构化 `code` 与 504/429/422/502 映射，探测遇 401/403/418/429 或整层网络失败立即短路不再盲目回退 5 层，前端 `silent` 单条精准提示消除双弹）；新增 `vectorize_seamless.py` 无缝全图分区（像素空间碎斑吞并 + 共享拓扑弧单次简化回退，零缝隙零重叠，`landCoverClassify` 预设自动开启并提供开关）；导出前按底图最大有效层级拦截 z19+ 并提供「切换为 Google 影像」一键恢复；`GlobalLoading` 母组件统一取消操作栏（`withImportMask` 内置 `AbortController`、`Escape` 取消、6 个 georef 请求与路线规划全部接通且取消后静默不弹错误）；`buildGeometryStyle` 对 hover/selected 整组 Style 置顶（9000/10000）消除相邻要素遮挡；落地页 13 张特色卡片新增站内直达面板链接、README / README_EN 同步直达链接、两个 HF 推送 job 补 `git lfs track "*.zip"`；并修复本次改动遗漏的两处后端探测测试契约与 zindex 日志文件漂移。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.56** | 2026-12-26 | AI 影像地理重建第 4 步暂存 GeoTIFF 复用修复、耕地地块提取应用案例 Demo 与多端直达链接接入：修复进入第 4 步（`nextStep` / tab / 键盘）未自动衔接第 3 步暂存 GeoTIFF、`GeorefVectorizeWorkbench` 缺失显式「复用第 3 步 GeoTIFF」按钮与重算升级 `rasterId` 问题（尊重「改用本地文件」退出态且不覆盖已选本地文件）；新增完整应用案例文档 `Docs/Guide/georef-ai-cropland-demo.md` 与 `frontend/public/demo/` 5 份样例数据（天地图 18 级 1K 导出包、AI 2× 超分、AI 耕地地块提取、217 要素 / `38,389.00 m²` GeoJSON 矢量化结果与四图对比 `demo.png`）；接入腾讯会议录制教程视频与线上直达面板链接（`ui=1.xG`，剔除 `ut`/`loc`/旧 `v=`），并在 `LandingView` `feature12` 特色卡片新增指向 GitHub 案例文档的双语胶囊外链按钮。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.55** | 2026-12-26 | 合并统一「路线规划」面板、高德路径规划代理、手动触发与数据源可选（默认高德），并将结果图层纳入统一符号系统：原驾车/公交双实例合并为统一 `route` 页签（驾车/公交/步行/骑行，TopBar 合并为「路线规划」，URL 新增 `side.route` 并兼容还原旧 `side.bus`/`side.drive`）；新增后端高德路径规划代理 `/api/proxy/amap/direction/{driving,transit,walking,riding}`（复用 key 池与配额、坐标校验 400、驾车固定 `extensions=all`、公交 `city`/`cityd` 逆地理编码补齐、骑行走 v4），面板提供高德/天地图分段选择（默认高德），显式指定严格单源不静默切换，高德 404 给出明确后端未加载提示并支持一键换源重试；改为手动点击「开始规划」（去掉切方式/改偏好/交换/选点自动请求，参数变更取消在途请求并提示更新）；路线收敛为引擎无关 `RoutePlan` 并经 `portrayal/routeDocument.ts` 覆写 `StyleDocument`（17 条互斥规则 + `labelText` 标注 + 箭头 `featureOverrides.rotation`），删除私有 `useRouteStepStyles.ts` 与 `transitRouteBuilder.ts`，OL/Cesium 均支持 TOC 样式/渲染器/预设/标注编辑与重绘保留定制；方向箭头改为不翻转三角符号（起点→终点），步骤高亮移出业务图层改走临时高亮层/实体，天地图折线补齐 `lat,lng` 颠倒保护、逆序定向与公交 `linetype` 映射。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.54** | 2026-12-26 | AI 影像地理重建全链路重构与 GeoJSON/KML/KMZ 符号读写闭环：移除冗余 `restore-vector`，新增用户隔离磁盘暂存 `raster_cache.py`（`defer_download` + `raster_id` 零上传复用）、`rgb_direct` 指定 RGB 直提与 `parcel_instances` 耕地地块实例矢量化并统一输出 simplestyle 与顶层 Feature `id`；新增 `geotiff_import.py` 与 `POST /api/georef/from-geotiff` 支持自有 GeoTIFF 零像素快路径提取 `.georef.json`、导出内嵌坐标 PNG/ZIP、非正北自动转正北及 CGCS2000/UTM 边界兼容；提示词以 `croplandParcel` 替换 `vectorGeojson`，建立 6 类地类固定 RGB 与单类高反差霓虹 Chroma-Key 原位平涂单一事实来源并引入 5 类模式专属规则消除冲突、自动联动步骤 4 `rgb_direct`；新增引擎中立 `geojsonStyleExchange.ts`（`webgisPresentation` 无损 sidecar + simplestyle）打通 OL/Cesium 导入导出符号往返并兼容 `class-breaks` 字符串数值；`GeorefStudio` 与 `GeorefVectorizeWorkbench` 对齐 `.panel-shell` / `AccordionCard` 体系并升级四步 `v-show` 保活向导与吸底动作坞。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -270,6 +270,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.56 · 开发中 · 最后更新 2026-12-26</sub>
+<sub>V3.7.57 · 开发中 · 最后更新 2026-12-26</sub>
 
 </div>

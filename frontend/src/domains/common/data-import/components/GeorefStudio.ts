@@ -37,7 +37,11 @@ import {
     useGeorefBasemapSync,
 } from '../composables/useGeorefBasemapSync';
 import { useGeorefDropzone } from '../composables/useGeorefDropzone';
-import { useGeorefExport, type GeorefExportController } from '../composables/useGeorefExport';
+import {
+    isGoogleImageryPreset,
+    useGeorefExport,
+    type GeorefExportController,
+} from '../composables/useGeorefExport';
 import { useGeorefRestore } from '../composables/useGeorefRestore';
 import { useGeorefTiffSource, type GeorefTiffSourceController } from '../composables/useGeorefTiffSource';
 import {
@@ -222,6 +226,16 @@ export class Instance {
     public localTifEdgeTiers = computed(() =>
         LOCAL_TIF_TIER_DEFS.map((item) => ({ value: item.value, label: this.t(item.labelKey) })),
     );
+
+    public recommendedGooglePreset = computed(() => {
+        const list = this.basemapSync.tilePresets.value;
+        const preferredIds = ['imagery_gac_preset', 'imagery_google_preset', 'google_Backend_Proxy_preset'];
+        for (const id of preferredIds) {
+            const match = list.find((preset) => preset.id === id);
+            if (match) return match;
+        }
+        return list.find((preset) => isGoogleImageryPreset(preset)) ?? null;
+    });
 
     public stepDone = computed(() => ({
         s1: Boolean(this.exportState.exported.value),
@@ -500,6 +514,12 @@ export class Instance {
 
     public close = (): void => {
         this.emit('close');
+    };
+
+    public switchToGoogleBasemap = async (): Promise<void> => {
+        const target = this.recommendedGooglePreset.value;
+        if (!target) return;
+        await this.basemapSync.onPresetChange(target.id);
     };
 
     // ── 兼容 basemapPanelBinding.test.ts 的原型转发钩子 ──

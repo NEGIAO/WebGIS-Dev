@@ -203,24 +203,15 @@
                                 </template>
                             </article>
                         </div>
-                        <!-- 通用长任务进度模式：实时进度条 + 已加载/总量 + 百分比 + 取消（体积云/资源下载等） -->
+                        <!-- 通用长任务进度模式：实时进度条 + 已加载/总量 + 百分比（体积云/资源下载/导出等） -->
                         <div
-                            v-if="!importActivity.activeImportTasks.value.length && (loadingProgress !== null || loadingCancelable || loadingProgressDetail)"
+                            v-if="!importActivity.activeImportTasks.value.length && (loadingProgress !== null || loadingProgressDetail)"
                             class="generic-progress"
                         >
                             <div class="generic-progress-meta">
                                 <span v-if="loadingProgressDetail?.label" class="hud-tag">{{ loadingProgressDetail.label }}</span>
                                 <span v-if="progressDetailText" class="import-progress-counter">{{ progressDetailText }}</span>
                                 <span v-else-if="loadingProgress !== null" class="import-progress-counter">{{ progressPercent }}%</span>
-                                <button
-                                    v-if="loadingCancelable"
-                                    type="button"
-                                    class="import-cancel"
-                                    :aria-label="t('common.cancel')"
-                                    @click="cancelLoading"
-                                >
-                                    <X :size="14" aria-hidden="true" />{{ t('common.cancel') }}
-                                </button>
                             </div>
                             <p v-if="loadingProgressDetail?.message" class="import-progress-message">{{ loadingProgressDetail.message }}</p>
                             <progress
@@ -229,6 +220,21 @@
                                 max="100"
                                 :aria-label="resolvedLoadingText"
                             ></progress>
+                        </div>
+                        <!-- 统一取消操作栏：母组件集中封装，所有可取消的通用加载/下载/导出遮罩共用 -->
+                        <div
+                            v-if="canCancelGenericLoading"
+                            class="loading-cancel-bar"
+                        >
+                            <button
+                                type="button"
+                                class="loading-cancel-btn"
+                                :aria-label="t('common.cancel')"
+                                @click="cancelLoading"
+                            >
+                                <X :size="14" aria-hidden="true" />
+                                <span>{{ t('common.cancel') }}</span>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -529,22 +535,61 @@
     outline: 2px solid var(--brand-accent-light);
     outline-offset: 2px;
 }
-/* 通用长任务进度块（体积云资源加载等）：需自行接收点击，遮罩本身是 pointer-events: none */
+/* 通用长任务进度块（体积云资源加载/导出/下载等）：需自行接收点击，遮罩本身是 pointer-events: none */
 .generic-progress { width: min(340px, calc(100vw - 92px)); min-width: 0; margin-top: 10px; pointer-events: auto; }
 .generic-progress-meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--brand-accent-light); }
 .generic-progress progress { display: block; width: 100%; height: 5px; margin-top: 8px; border: 0; border-radius: 2px; accent-color: var(--brand-accent-light); background: rgba(var(--brand-accent-light-rgb), .12); }
 .generic-progress progress::-webkit-progress-bar { background: rgba(var(--brand-accent-light-rgb), .12); border-radius: 2px; }
 .generic-progress progress::-webkit-progress-value { background: var(--brand-accent-light); border-radius: 2px; }
 .generic-progress progress::-moz-progress-bar { background: var(--brand-accent-light); border-radius: 2px; }
+/* 统一取消操作栏：所有可取消遮罩共享同一外观与热区 */
+.loading-cancel-bar {
+    display: flex;
+    justify-content: center;
+    margin-top: 12px;
+    pointer-events: auto;
+}
+.loading-cancel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 88px;
+    min-height: 30px;
+    padding: 5px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(var(--brand-accent-light-rgb), 0.14);
+    box-shadow: inset 0 0 0 1px rgba(var(--brand-accent-light-rgb), 0.42);
+    color: var(--text-on-brand);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+    transition: background-color .15s ease, box-shadow .15s ease;
+}
+.loading-cancel-btn:hover {
+    background: rgba(var(--brand-accent-light-rgb), 0.24);
+    box-shadow: inset 0 0 0 1px rgba(var(--brand-accent-light-rgb), 0.65);
+}
+.loading-cancel-btn:active {
+    background: rgba(var(--brand-accent-light-rgb), 0.32);
+}
+.loading-cancel-btn:focus-visible {
+    outline: 2px solid var(--brand-accent-light);
+    outline-offset: 2px;
+}
 @media (pointer: coarse) {
     .import-cancel { min-width: 40px; min-height: 40px; }
     .import-cancel svg { width: 16px; height: 16px; }
+    .loading-cancel-btn { min-width: 104px; min-height: 40px; padding: 8px 18px; font-size: 13px; }
     .import-crs-btn { min-height: 40px; font-size: 13px; white-space: normal; }
     .loading-shell, .hud-text-container, .import-loading-tasks { min-width: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
     .ring-outer, .ring-middle, .ring-inner, .radar-sweep, .core-glow, .hud-text-container::before { animation: none; }
-    .loading-fade-enter-active, .loading-fade-leave-active, .import-cancel { transition: none; }
+    .loading-fade-enter-active, .loading-fade-leave-active, .import-cancel, .loading-cancel-btn { transition: none; }
 }
 
 .hud-text-container::before {
