@@ -6,6 +6,22 @@
 
 ## 版本记录
 
+### V3.7.56 (2026-12-26) — AI 影像重建第 4 步暂存 GeoTIFF 复用修复、耕地地块提取应用案例 Demo 与多端直达链接接入
+
+> 修复与文档记录见 [2026-12-26-georef-step4-staged-reuse-fix.md](../LLM_record/26-12/2026-12-26/2026-12-26-georef-step4-staged-reuse-fix.md) 与 [2026-12-26-georef-cropland-demo-doc-and-links.md](../LLM_record/26-12/2026-12-26/2026-12-26-georef-cropland-demo-doc-and-links.md)。
+
+- **AI 影像重建第 4 步暂存 GeoTIFF 自动衔接与显式复用入口**：
+  - `GeorefStudio.{ts,vue}` 新增 `availableStep3StagedRaster`、`reuseStep3StagedRaster`、`onDismissStagedRaster` 与 `syncStep3StagedIntoStep4()`：通过「下一步」、顶部「4 矢量化」tab 或键盘切换进入第 4 步自动衔接并预检（`continueToVectorize()` 去重不重复触发 `inspect`）；第 3 步重算生成新 `rasterId` 时自动升级；尊重用户点击「改用本地文件」的退出记忆且不覆盖已选本地文件。
+  - `GeorefVectorizeWorkbench.{ts,vue}` 新增 `availableStagedRaster` prop 与 `use-staged` / `clear-staged` emits，未绑定时在「影像输入与预检」卡片顶部展示显式「复用第 3 步 GeoTIFF」主按钮卡片（适配 `@media (pointer: coarse)` ≥40px 触屏热区）；对称补齐中英文 `georef.stagedAvailableTitle`、`georef.stagedReuseBtn`。
+  - `frontend/tests/georef/georefStudioPanel.test.ts` 新增自动衔接、去重预检、退出记忆、本地文件保护、新 `rasterId` 自动升级与复用按钮渲染回归测试。
+- **耕地地块提取应用案例 Demo 与 5 份样例数据**：
+  - 新增 `Docs/Guide/georef-ai-cropland-demo.md`，引用 `frontend/public/demo/` 全部 5 份实测数据（`01_Tianditu_Z18_1024.zip`、`02_Gemini_Super_Resolution.jpeg`、`03_Gemini_Parcel_Extraction.jpeg`、`04_Vectorization.geojson`、`demo.png`），记录真实坐标参数、217 个闭合耕地地块 / `38,389.00 m²` 统计结果、`parcel_001` 属性示例及快速复现步骤。
+  - 接入腾讯会议录制教程视频（`https://meeting.tencent.com/crm/NQ8R4yyp1a`）与线上直达面板链接（`https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG`，按分享规范剔除 `ut`/`loc`/旧 `v=`），同步更新 `README.md`、`Docs/README_EN.md`、`Docs/Guide/project-structure.md` 与 `Docs/Architecture/ai-image-georeference-reconstruction.md`。
+- **LandingView 特色卡片 GitHub 案例文档外链与包体积基线**：
+  - `frontend/src/app/data/landingConfig.ts`、`LandingView.ts`、`LandingFeaturesSection.vue` 与 `locales/core/{zh-CN,en-US}.ts` 为 `feature12`（「AI 影像地理重建」）新增指向 GitHub 案例文档的双语胶囊外链按钮，复用 `GITHUB_PAGE_URL`、`BrandIcon` 与 `ExternalLink`。
+  - 新增 `frontend/tests/ui/landingFeatureDemoLink.test.ts`（配置、双语键、文档与 5 份样例文件存在性及外链渲染回归）。
+  - 同步更新 `Scripts/bundle-budget-baseline.json`：`landing_view_gzip_kb` `13.78→13.92 kB`（`+0.14`）、`entry_closure_gzip_kb` `85.27→85.32 kB`（`+0.05`）、`entry_js_gzip_kb` `23.79 kB`（`+0.00`）、`home_view_gzip_kb` `203.79 kB`（`+0.00`）、`cesium_container_gzip_kb` `186.20→186.19 kB`（`-0.01`）。
+
 ### V3.7.55 (2026-12-26) — 统一路线规划面板（驾车/公交/步行/骑行）、高德路径规划代理、手动触发与数据源可选（默认高德）及路线结果图层纳入统一符号系统
 
 > 设计、反馈修正与本地合并记录见 [2026-12-26-unified-route-planner.md](../LLM_record/26-12/2026-12-26/2026-12-26-unified-route-planner.md) 与 [2026-12-26-v3754-v3755-worktree-merge.md](../LLM_record/26-12/2026-12-26/2026-12-26-v3754-v3755-worktree-merge.md)。架构说明同步更新 [route-planning.md](../Architecture/route-planning.md)。

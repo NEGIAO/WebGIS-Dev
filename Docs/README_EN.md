@@ -44,7 +44,7 @@
 
 | | |
 |:---|:---|
-| **AI imagery geo-reconstruction** | Closed-loop pipeline from ordinary images to GIS: export standard-ratio PNG tiles for any AI model (super-resolution, extraction, change detection, 3D generation), restore GeoTIFF / 2D vector / 3D model coordinates, or vectorize rasters & AI masks into RFC 7946 GeoJSON straight into the 2D/3D map and TOC |
+| **AI imagery geo-reconstruction** | Closed-loop pipeline from ordinary images to GIS: export standard-ratio PNG tiles for any AI model (super-resolution, extraction, change detection, 3D generation), restore GeoTIFF / 2D vector / 3D model coordinates, or vectorize rasters & AI masks into RFC 7946 GeoJSON straight into the 2D/3D map and TOC ([Case Study Demo](Guide/georef-ai-cropland-demo.md)) |
 | **Dual-engine unified-source switching** | Bidirectional view sync, shareable URL state |
 | **Non-standard tile rectification** | GCJ-02 / BD-09 resampled per tile to WGS-84, zero changes in either engine |
 | **Three-source building footprints** | Tencent / Amap / Tianditu share one decoding pipeline, auto-registered into TOC |
@@ -109,7 +109,7 @@
 | **Find a feature** | [Basemaps](Architecture/basemap-source-system.md) · [Data import](Architecture/multi-format-data-import.md) · [Spatial analysis](Architecture/spatial-analysis-backend.md) · [Agent capabilities](Architecture/agent-capability-system.md) · [Accounts & quota](Architecture/account-system-ai-quota.md) |
 | **Find code** | [Directory overview](Guide/project-structure.md) · [Frontend tree](Guide/frontend-structure.md) · [Backend tree](Guide/backend-structure.md) |
 | **Trace history** | [Version history](#-version-history) · [CHANGELOG](Guide/CHANGELOG.md) · [Plans & TODO](TODO/README.md) · [Past decisions](Architecture/decisions/) |
-| **Demos & samples** | [Docs/Demo](Demo/README.md) |
+| **Demos & samples** | [Open AI Reconstruction Panel](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG) · [AI Geo-Reconstruction Demo](Guide/georef-ai-cropland-demo.md) · [Video Tutorial](https://meeting.tencent.com/crm/NQ8R4yyp1a) · [Docs/Demo](Demo/README.md) |
 
 ---
 

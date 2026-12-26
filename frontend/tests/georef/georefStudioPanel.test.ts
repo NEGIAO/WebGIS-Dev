@@ -98,7 +98,8 @@ vi.mock('@common/ui/AccordionCard.vue', () => ({
 vi.mock('../../src/domains/common/data-import/components/GeorefVectorizeWorkbench.vue', () => ({
     default: {
         name: 'GeorefVectorizeWorkbench',
-        props: ['controller', 'disabled', 'hideActionBar'],
+        props: ['controller', 'disabled', 'hideActionBar', 'availableStagedRaster'],
+        emits: ['use-staged', 'clear-staged'],
         template: '<div class="vec-workbench-stub"></div>',
     },
 }));
@@ -368,12 +369,208 @@ describe('GeorefStudio 4-step wizard & GeorefVectorizeWorkbench UI', () => {
         vm.continueToVectorize();
         expect(vm.activeStep.value).toBe(4);
         expect(vm.vectorize.stagedRaster.value?.rasterId).toBe('c'.repeat(32));
+        expect(apiInspect).toHaveBeenCalledTimes(1);
 
         // Footer CTA delegates to step 4 vectorize when ready
         await nextTick();
         expect(vm.footerPrimaryLabel.value).toBe('georef.vectorizeBtn');
 
         app.unmount();
+        expect(errors).toEqual([]);
+        expect(warnings).toEqual([]);
+    });
+
+    it('auto-handoffs step-3 staged raster via nextStep/tab, respects dismiss, preserves local file and upgrades newer rasterId', async () => {
+        const { default: GeorefStudioDef } = await import(
+            '../../src/domains/common/data-import/components/GeorefStudio'
+        );
+        const render = compileSfcRender(
+            '../../src/domains/common/data-import/components/GeorefStudio.vue',
+            'gs-staged-sync-test',
+        );
+        const warnings: string[] = [];
+        const errors: unknown[] = [];
+        const nodeOps = createNodeOps();
+        const renderer = createRenderer<any, any>(nodeOps);
+        let vm: any = null;
+
+        const app = renderer.createApp({
+            ...GeorefStudioDef,
+            render,
+            setup(props: any, ctx: any) {
+                vm = GeorefStudioDef.setup!(props, ctx);
+                return vm;
+            },
+        });
+        app.config.warnHandler = (msg) => warnings.push(msg);
+        app.config.errorHandler = (err) => errors.push(err);
+        app.mount(nodeOps.createElement('div'));
+        await nextTick();
+
+        const inspectPayload = {
+            width: 512,
+            height: 512,
+            source_format: 'geotiff',
+            has_georef: true,
+            georef_source: 'geotiff',
+            crs: 'EPSG:3857',
+            bbox_4326: [113.9, 34.8, 113.91, 34.81],
+            pixel_size_m: [1, 1],
+            has_alpha: false,
+            transparent_ratio: 0,
+            parcel_candidate_ratio: 0.1,
+            suggested_mode: 'color_classes',
+            palette: [],
+        };
+        apiInspect.mockResolvedValue(inspectPayload);
+
+        const makeStaged = (ch: string, name: string) => ({
+            rasterId: ch.repeat(32),
+            filename: name,
+            sizeBytes: 8192,
+            width: 512,
+            height: 512,
+            bandCount: 3,
+            alphaPreserved: false,
+            aspectWarning: false,
+            downscaledWarning: false,
+            cachedBlob: null,
+            sidecarFile: null,
+        });
+
+        // Entering step 4 via footer nextStep() auto-binds step-3 raster once
+        vm.lastRestoredRaster.value = makeStaged('a', 'first.tif');
+        vm.jumpToStep(3);
+        await nextTick();
+        expect(vm.vectorize.stagedRaster.value).toBeNull();
+        vm.nextStep();
+        await nextTick();
+        expect(vm.activeStep.value).toBe(4);
+        expect(vm.vectorize.stagedRaster.value?.rasterId).toBe('a'.repeat(32));
+        expect(apiInspect).toHaveBeenCalledTimes(1);
+
+        // Dismissing keeps step-3 raster available but blocks forced re-bind on step round-trip
+        vm.vectorize.clearStagedRaster();
+        vm.onDismissStagedRaster();
+        expect(vm.vectorize.stagedRaster.value).toBeNull();
+        expect(vm.availableStep3StagedRaster.value?.rasterId).toBe('a'.repeat(32));
+        vm.jumpToStep(3);
+        vm.jumpToStep(4);
+        await nextTick();
+        expect(vm.vectorize.stagedRaster.value).toBeNull();
+        expect(apiInspect).toHaveBeenCalledTimes(1);
+
+        // Explicit reuse re-binds immediately
+        vm.reuseStep3StagedRaster();
+        await nextTick();
+        expect(vm.vectorize.stagedRaster.value?.rasterId).toBe('a'.repeat(32));
+        expect(apiInspect).toHaveBeenCalledTimes(2);
+
+        // Rebuilding a newer rasterId while staying on step 4 upgrades automatically
+        vm.lastRestoredRaster.value = makeStaged('b', 'second.tif');
+        await nextTick();
+        expect(vm.vectorize.stagedRaster.value?.rasterId).toBe('b'.repeat(32));
+        expect(apiInspect).toHaveBeenCalledTimes(3);
+
+        // Local file already selected in step 4 is NOT clobbered when re-entering step 4
+        vm.vectorize.clearStagedRaster();
+        vm.onDismissStagedRaster();
+        vm.vectorize.imageFile.value = new File([new Uint8Array([1, 2, 3])], 'local.png', { type: 'image/png' });
+        vm.lastRestoredRaster.value = makeStaged('d', 'third.tif');
+        vm.jumpToStep(3);
+        vm.jumpToStep(4);
+        await nextTick();
+        expect(vm.vectorize.stagedRaster.value).toBeNull();
+        expect(vm.vectorize.imageFile.value?.name).toBe('local.png');
+        expect(vm.availableStep3StagedRaster.value?.rasterId).toBe('d'.repeat(32));
+
+        app.unmount();
+        expect(errors).toEqual([]);
+        expect(warnings).toEqual([]);
+    });
+
+    it('renders explicit reuse button in GeorefVectorizeWorkbench when availableStagedRaster is unbound', async () => {
+        const { default: WorkbenchDef } = await import(
+            '../../src/domains/common/data-import/components/GeorefVectorizeWorkbench'
+        );
+        const render = compileSfcRender(
+            '../../src/domains/common/data-import/components/GeorefVectorizeWorkbench.vue',
+            'vw-reuse-card-test',
+        );
+        apiInspect.mockResolvedValueOnce({
+            width: 128,
+            height: 128,
+            source_format: 'geotiff',
+            has_georef: true,
+            georef_source: 'geotiff',
+            crs: 'EPSG:3857',
+            bbox_4326: [113.9, 34.8, 113.91, 34.81],
+            pixel_size_m: [1, 1],
+            has_alpha: false,
+            transparent_ratio: 0,
+            parcel_candidate_ratio: 0.05,
+            suggested_mode: 'color_classes',
+            palette: [],
+        });
+
+        const warnings: string[] = [];
+        const errors: unknown[] = [];
+        const onUseStaged = vi.fn();
+        const nodeOps = createNodeOps();
+        const ctrl = useGeorefVectorize({
+            outputBase: computed(() => ''),
+            isUnmounted: () => false,
+            onVectorReady: vi.fn(),
+            message: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } as any,
+            t,
+        });
+        const available = {
+            rasterId: 'e'.repeat(32),
+            filename: 'step3.tif',
+            sizeBytes: 2048,
+            width: 128,
+            height: 128,
+        };
+        const renderer = createRenderer<any, any>(nodeOps);
+        let vm: any = null;
+        const app = renderer.createApp({
+            ...WorkbenchDef,
+            render,
+            setup(props: any, ctx: any) {
+                vm = WorkbenchDef.setup!(props, ctx);
+                return vm;
+            },
+        }, {
+            controller: ctrl,
+            disabled: false,
+            hideActionBar: true,
+            availableStagedRaster: available,
+            onUseStaged,
+        });
+        app.config.warnHandler = (msg) => warnings.push(msg);
+        app.config.errorHandler = (err) => errors.push(err);
+
+        const root = nodeOps.createElement('div');
+        app.mount(root);
+        await nextTick();
+
+        const hasClass = (node: any, cls: string): boolean => {
+            if (typeof node?.props?.class === 'string' && node.props.class.includes(cls)) return true;
+            return Array.isArray(node?.children) && node.children.some((child: any) => hasClass(child, cls));
+        };
+        expect(hasClass(root, 'vw-reuse-btn')).toBe(true);
+        expect(vm.hasReusableStagedRaster.value).toBe(true);
+
+        vm.onUseStagedRaster();
+        await nextTick();
+        expect(onUseStaged).toHaveBeenCalledTimes(1);
+        expect(ctrl.stagedRaster.value?.rasterId).toBe('e'.repeat(32));
+        expect(apiInspect).toHaveBeenCalledTimes(1);
+        expect(vm.hasReusableStagedRaster.value).toBe(false);
+        expect(hasClass(root, 'vw-reuse-btn')).toBe(false);
+
+        app.unmount();
+        ctrl.dispose();
         expect(errors).toEqual([]);
         expect(warnings).toEqual([]);
     });

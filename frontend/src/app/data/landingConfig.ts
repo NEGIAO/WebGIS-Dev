@@ -42,6 +42,8 @@ export interface FeatureConfig {
 	previewKey?: 'main' | 'georef';
 	wide?: boolean;
 	tagsKey?: string;
+	linkPath?: string;
+	linkLabelKey?: string;
 }
 
 export const FEATURE_TAG_SEPARATOR = /\s*·\s*/;
@@ -56,7 +58,14 @@ export const FEATURES: readonly FeatureConfig[] = Object.freeze([
 	{ key: 'feature7', icon: Bot },
 	{ key: 'feature8', icon: ShieldCheck },
 	{ key: 'feature9', icon: Wrench },
-	{ key: 'feature12', icon: Sparkles, hero: true, previewKey: 'georef' as const },
+	{
+		key: 'feature12',
+		icon: Sparkles,
+		hero: true,
+		previewKey: 'georef' as const,
+		linkPath: 'blob/main/Docs/Guide/georef-ai-cropland-demo.md',
+		linkLabelKey: 'landing.feature12DemoLink',
+	},
 	{ key: 'feature10', icon: Building2 },
 	{ key: 'feature11', icon: Crosshair },
 	{ key: 'feature13', icon: Compass, wide: true, tagsKey: 'landing.feature13Tags' },

@@ -591,6 +591,8 @@ export default {
         stagedExpired: '后端缓存的 GeoTIFF 已过期，请重新执行第 3 步坐标重建',
         stagedSourceTitle: '已复用第 3 步后端 GeoTIFF（免上传）',
         stagedUseLocalBtn: '改用本地文件',
+        stagedAvailableTitle: '第 3 步已暂存 GeoTIFF（免上传）',
+        stagedReuseBtn: '复用第 3 步 GeoTIFF',
         errVectorizeType: '请选择 GeoTIFF 或 PNG / JPEG / WebP 影像',
         errVectorizeSize: '影像超过 64MB 上限',
         vectorizeFileLabel: '待矢量化影像（GeoTIFF / PNG / JPEG / WebP）',

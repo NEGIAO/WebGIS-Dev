@@ -9,6 +9,29 @@
                 </span>
             </div>
 
+            <div v-if="hasReusableStagedRaster && availableStagedRaster" class="vw-staged-card is-available">
+                <div class="vw-staged-head">
+                    <HardDrive :size="15" aria-hidden="true" />
+                    <span class="vw-staged-title">{{ t('georef.stagedAvailableTitle') }}</span>
+                </div>
+                <div class="vw-staged-meta code-font">
+                    <span>{{ availableStagedRaster.filename }}</span>
+                    <span>
+                        {{ availableStagedRaster.width }}×{{ availableStagedRaster.height }} ·
+                        {{ controller.formatFileSize(availableStagedRaster.sizeBytes) }}
+                    </span>
+                </div>
+                <button
+                    type="button"
+                    class="panel-btn panel-btn-primary vw-reuse-btn"
+                    :disabled="disabled || controller.vectorizing.value"
+                    @click="onUseStagedRaster"
+                >
+                    <HardDrive :size="13" aria-hidden="true" />
+                    <span>{{ t('georef.stagedReuseBtn') }}</span>
+                </button>
+            </div>
+
             <div v-if="controller.stagedRaster.value" class="vw-staged-card">
                 <div class="vw-staged-head">
                     <HardDrive :size="15" aria-hidden="true" />
@@ -24,7 +47,7 @@
                 <button
                     type="button"
                     class="vw-mini-btn"
-                    @click="controller.clearStagedRaster"
+                    @click="onClearStagedRaster"
                 >
                     {{ t('georef.stagedUseLocalBtn') }}
                 </button>
@@ -683,6 +706,17 @@
     background: rgba(var(--brand-primary-rgb), 0.085);
 }
 
+.vw-staged-card.is-available {
+    box-shadow: inset 0 0 0 1px rgba(var(--brand-primary-rgb), 0.3);
+}
+
+.vw-reuse-btn {
+    width: 100%;
+    min-height: 34px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
 .vw-staged-head {
     display: flex;
     align-items: center;
@@ -1284,6 +1318,7 @@
 
 @media (pointer: coarse) {
     .vw-run-btn,
+    .vw-reuse-btn,
     .vw-mini-btn,
     .vw-tip-btn,
     .vw-hex-input,

@@ -30,13 +30,22 @@ import {
 import AccordionCard from '@common/ui/AccordionCard.vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import { useLocale } from '@common/app/useLocale';
-import type { GeorefVectorizeController } from '../composables/useGeorefVectorize';
+import type {
+    GeorefVectorizeController,
+    StagedVectorizeSource,
+} from '../composables/useGeorefVectorize';
 import { hexToRgbText, type VectorizeSwatchGroup } from '../utils/georefVectorizeUtils';
+
+type WorkbenchEmits = ['use-staged', 'clear-staged'];
 
 const propDefine = {
     controller: { type: Object as PropType<GeorefVectorizeController>, required: true },
     disabled: { type: Boolean, default: false },
     hideActionBar: { type: Boolean, default: false },
+    availableStagedRaster: {
+        type: Object as PropType<StagedVectorizeSource | null>,
+        default: null,
+    },
 } as const;
 
 export type GeorefVectorizeWorkbenchProps = ExtractPropTypes<typeof propDefine>;
@@ -64,8 +73,9 @@ export default defineComponent({
         X,
     },
     props: propDefine,
+    emits: ['use-staged', 'clear-staged'],
     setup(props, ctx) {
-        return new Instance(props as GeorefVectorizeWorkbenchProps, ctx as SetupContext);
+        return new Instance(props as GeorefVectorizeWorkbenchProps, ctx as SetupContext<WorkbenchEmits>);
     },
 });
 
@@ -73,11 +83,13 @@ export class Instance {
     public t!: (key: string, params?: Record<string, any>) => string;
     public imageInput = ref<HTMLInputElement | null>(null);
     public sidecarInput = ref<HTMLInputElement | null>(null);
+    private emit: SetupContext<WorkbenchEmits>['emit'];
 
     constructor(
         private props: GeorefVectorizeWorkbenchProps,
-        _ctx: SetupContext,
+        ctx: SetupContext<WorkbenchEmits>,
     ) {
+        this.emit = ctx.emit;
         const { t } = useLocale();
         this.t = t;
     }
@@ -93,6 +105,17 @@ export class Instance {
     get hideActionBar(): boolean {
         return Boolean(this.props.hideActionBar);
     }
+
+    get availableStagedRaster(): StagedVectorizeSource | null {
+        return this.props.availableStagedRaster ?? null;
+    }
+
+    public hasReusableStagedRaster = computed(() =>
+        Boolean(
+            this.props.availableStagedRaster
+            && this.controller.stagedRaster.value?.rasterId !== this.props.availableStagedRaster.rasterId,
+        ),
+    );
 
     public connectivityOptions = computed(() => [
         { value: 8, label: this.t('georef.vectorizeConn8') },
@@ -291,6 +314,20 @@ export class Instance {
         const span = max - min;
         const pct = span > 0 ? Math.max(0, Math.min(100, ((Number(value) - min) / span) * 100)) : 0;
         return { '--fill': `${pct.toFixed(1)}%` };
+    };
+
+    public onUseStagedRaster = (): void => {
+        const staged = this.props.availableStagedRaster;
+        if (!staged) return;
+        this.emit('use-staged', staged);
+        if (this.controller.stagedRaster.value?.rasterId !== staged.rasterId) {
+            this.controller.loadFromStagedRaster(staged);
+        }
+    };
+
+    public onClearStagedRaster = (): void => {
+        this.controller.clearStagedRaster();
+        this.emit('clear-staged');
     };
 
     public onRunVectorize = (): void => {

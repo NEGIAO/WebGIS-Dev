@@ -36,6 +36,24 @@
                 </div>
                 <h4>{{ feature.title }}</h4>
                 <p>{{ feature.desc }}</p>
+                <a
+                    v-if="feature.linkUrl && feature.linkLabel"
+                    :href="feature.linkUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="feature-link"
+                >
+                    <BrandIcon
+                        class="icon-github"
+                        name="github"
+                        :size="14"
+                    />
+                    <span>{{ feature.linkLabel }}</span>
+                    <ExternalLink
+                        :size="13"
+                        aria-hidden="true"
+                    />
+                </a>
                 <ul
                     v-if="feature.tags.length"
                     class="feature-tags"
@@ -67,6 +85,8 @@
 
 <script setup lang="ts">
 import { ref, type Component } from 'vue';
+import { ExternalLink } from '@lucide/vue';
+import BrandIcon from '@common/ui/BrandIcon.vue';
 import SectionTitle from '../SectionTitle.vue';
 
 defineProps<{
@@ -80,6 +100,8 @@ defineProps<{
         title: string;
         desc: string;
         tags: string[];
+        linkUrl?: string;
+        linkLabel?: string;
     }>;
     previewUrl: string;
     georefPreviewUrl: string;
@@ -233,7 +255,8 @@ defineExpose({ featuresGridEl });
 
     .feature-card--hero .feature-icon,
     .feature-card--hero h4,
-    .feature-card--hero p {
+    .feature-card--hero p,
+    .feature-card--hero .feature-link {
         position: relative;
         z-index: var(--z-local-content);
     }
@@ -477,6 +500,52 @@ defineExpose({ featuresGridEl });
     color: var(--text-secondary);
 }
 
+.feature-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: fit-content;
+    max-width: 100%;
+    margin-top: 0.85rem;
+    padding: 0.42rem 0.85rem;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--brand-primary-dark);
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.3;
+    text-decoration: none;
+    transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+}
+
+.feature-link:hover {
+    background: rgba(var(--brand-primary-rgb), 0.18);
+    color: var(--brand-primary-dark);
+    transform: translateY(-1px);
+}
+
+.feature-card--hero .feature-link {
+    margin-top: -0.55rem;
+    margin-bottom: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .feature-link {
+        transition: none;
+    }
+
+    .feature-link:hover {
+        transform: none;
+    }
+}
+
+@media (pointer: coarse) {
+    .feature-link {
+        min-height: 40px;
+        padding: 0.5rem 0.95rem;
+    }
+}
+
 .feature-card--wide {
     grid-column: 1 / -1;
 }
@@ -552,7 +621,8 @@ defineExpose({ featuresGridEl });
 
     .feature-card--hero .feature-icon,
     .feature-card--hero h4,
-    .feature-card--hero p {
+    .feature-card--hero p,
+    .feature-card--hero .feature-link {
         position: relative;
         z-index: var(--z-local-content);
     }

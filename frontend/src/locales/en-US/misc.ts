@@ -586,6 +586,8 @@ export default {
         stagedExpired: 'The staged GeoTIFF expired; please run step 3 restore again',
         stagedSourceTitle: 'Reusing step-3 staged GeoTIFF (no re-upload)',
         stagedUseLocalBtn: 'Use local file',
+        stagedAvailableTitle: 'Step-3 GeoTIFF staged (no re-upload)',
+        stagedReuseBtn: 'Reuse step-3 GeoTIFF',
         errVectorizeType: 'Please select a GeoTIFF or PNG / JPEG / WebP image',
         errVectorizeSize: 'Image exceeds the 64MB limit',
         vectorizeFileLabel: 'Source image (GeoTIFF / PNG / JPEG / WebP)',

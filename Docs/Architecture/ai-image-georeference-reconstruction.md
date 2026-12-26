@@ -2,7 +2,7 @@
 
 > 状态：**已实现并持续加固**（设计批准 2026-12-11，V3.7.28 落地；V3.7.29–V3.7.37 陆续补强；V3.7.38 扩展 2D 矢量与 3D 模型；2026-12-25 补齐影像矢量化（Raster-to-Vector）全栈闭环、5×5 圆盘去鬼影/锁角 Taubin 平滑与真实高德样本调优）
 > 功能定位：把地图框选范围导出为**无坐标 PNG**供外部 AI/Blender/Agent 编辑（超分、要素提取、语义分割、矢量建模、三维建模），再把外部产物**无损锚定回原地理范围**：栅格 → GeoTIFF、局部 GeoJSON → RFC 7946 WGS84 GeoJSON、局部 GLB → 3D Tiles 1.1 ZIP；同时支持**纯本地影像矢量化**（带坐标 GeoTIFF 直入或 AI 分类/透明底图 ± `.georef.json` 一步直出），生成精确 RFC 7946 WGS84 GeoJSON 并按类别自动分色加载至 2D 地图与 TOC 参与属性查看和量测。
-> 权威来源：本文结合「设计文档 + 实际代码 + 实测基准」整理；原始方案见 [`../TODO/archive/2026-12-11-geotiff-ai-roundtrip-plan.md`](../TODO/archive/2026-12-11-geotiff-ai-roundtrip-plan.md)，初始实施记录见 [`../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md`](../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md)，影像矢量化与平滑调优记录见 [`../LLM_record/26-12/2026-12-25/2026-12-25-georef-raster-to-vector.md`](../LLM_record/26-12/2026-12-25/2026-12-25-georef-raster-to-vector.md)。
+> 权威来源：本文结合「设计文档 + 实际代码 + 实测基准」整理；原始方案见 [`../TODO/archive/2026-12-11-geotiff-ai-roundtrip-plan.md`](../TODO/archive/2026-12-11-geotiff-ai-roundtrip-plan.md)，初始实施记录见 [`../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md`](../LLM_record/26-12/2026-12-11/2026-12-11-geotiff-ai-roundtrip.md)，影像矢量化与平滑调优记录见 [`../LLM_record/26-12/2026-12-25/2026-12-25-georef-raster-to-vector.md`](../LLM_record/26-12/2026-12-25/2026-12-25-georef-raster-to-vector.md)，完整端到端应用案例与样例数据见 [`../Guide/georef-ai-cropland-demo.md`](../Guide/georef-ai-cropland-demo.md)。
 
 ---
 

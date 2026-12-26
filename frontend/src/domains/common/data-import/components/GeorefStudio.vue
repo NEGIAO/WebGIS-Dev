@@ -895,6 +895,9 @@
                     :controller="vectorize"
                     :disabled="exporting"
                     :hide-action-bar="true"
+                    :available-staged-raster="availableStep3StagedRaster"
+                    @use-staged="reuseStep3StagedRaster"
+                    @clear-staged="onDismissStagedRaster"
                 />
             </section>
         </div>

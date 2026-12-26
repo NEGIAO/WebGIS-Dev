@@ -280,6 +280,7 @@ Docs/
 │   ├── oauth-deployment.md            # Google/GitHub/HF OAuth 部署与排错
 │   ├── bot-pr-playbook.md             # 依赖机器人 PR 操作手册（Force_command §6 的命令层补充）
 │   ├── ESRI_Wayback_Layers_List.md    # ESRI Wayback 196 个历史影像快照清单
+│   ├── georef-ai-cropland-demo.md     # AI 影像地理重建应用案例（天地图 18 级 → AI 超分 → 耕地地块提取 → GeoJSON 矢量化，引用 frontend/public/demo/）
 │   ├── compass-types-note.md          # compass/svg/types 类型说明
 │   ├── vue-component-template.md      # Vue 组件视图层（.vue）与实例层（.ts）物理分离标准模板与检查清单
 │   └── faq.md                         # 技术栈与 FAQ

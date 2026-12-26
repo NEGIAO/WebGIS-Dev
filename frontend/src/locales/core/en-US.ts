@@ -313,6 +313,7 @@ export default {
         feature11Desc: 'Server-side resampling aligns GCJ-02 and BD-09 tiles to the WGS-84 grid — no engine changes required.',
         feature12Title: 'AI Imagery Geo-Reconstruction',
         feature12Desc: 'Close the AI-to-GIS loop: export standard tiles for any AI model (SR, extraction, 3D), restore GeoTIFF / 2D / 3D coordinates, or vectorize rasters & AI masks into classified GeoJSON straight into 2D/3D and TOC.',
+        feature12DemoLink: 'View case study & sample data (GitHub)',
         /* Full-width card: multi-CRS (V3.7.43 staged batch). Tags are ·-separated and split in the template */
         feature13Title: 'Multi-CRS Support',
         feature13Desc: 'Detects .prj / WKT / EPSG declarations on import and infers candidate projections from coordinate magnitudes when none is declared — covering CGCS2000, Xian 80, Beijing 54, UTM and local grids; confirms projection & datum risks before import, reprojects vectors and resamples GeoTIFF server-side to land precisely in both 2D/3D engines.',

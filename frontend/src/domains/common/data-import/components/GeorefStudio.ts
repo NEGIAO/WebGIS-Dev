@@ -40,7 +40,11 @@ import { useGeorefDropzone } from '../composables/useGeorefDropzone';
 import { useGeorefExport, type GeorefExportController } from '../composables/useGeorefExport';
 import { useGeorefRestore } from '../composables/useGeorefRestore';
 import { useGeorefTiffSource, type GeorefTiffSourceController } from '../composables/useGeorefTiffSource';
-import { useGeorefVectorize, type GeorefVectorizeController } from '../composables/useGeorefVectorize';
+import {
+    useGeorefVectorize,
+    type GeorefVectorizeController,
+    type StagedVectorizeSource,
+} from '../composables/useGeorefVectorize';
 
 type EmitsType = ['close', 'restore-ready'];
 type WizardStep = 1 | 2 | 3 | 4;
@@ -120,6 +124,7 @@ export class Instance {
     public unbindBasemapSync: (() => void) | null = null;
     private basemapSync!: BasemapSyncController;
     private copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+    private dismissedStagedRasterId = '';
     private isUnmounted = false;
 
     constructor(_props: GeorefStudioProps, ctx: SetupContext<EmitsType>) {
@@ -268,6 +273,17 @@ export class Instance {
 
     public hasContextPills = computed(() => this.contextPills.value.length > 0);
     public activePromptPreset = computed(() => resolveGeorefPromptPreset(this.activePromptPresetId.value));
+    public availableStep3StagedRaster = computed<StagedVectorizeSource | null>(() => {
+        const restored = this.restoreState.lastRestoredRaster.value;
+        if (!restored) return null;
+        return {
+            rasterId: restored.rasterId,
+            filename: restored.filename,
+            sizeBytes: restored.sizeBytes,
+            width: restored.width,
+            height: restored.height,
+        };
+    });
 
     public promptText = computed(() => buildGeorefPromptText({
         estimate: this.exportState.estimate.value,
@@ -404,8 +420,38 @@ export class Instance {
         this.message.success(this.t('georef.promptCopied'));
     };
 
+    private syncStep3StagedIntoStep4(): void {
+        const staged = this.availableStep3StagedRaster.value;
+        if (!staged) return;
+        const currentId = this.vectorize.stagedRaster.value?.rasterId;
+        if (currentId === staged.rasterId) return;
+        if (currentId && currentId !== staged.rasterId) {
+            this.dismissedStagedRasterId = '';
+            this.vectorize.loadFromStagedRaster(staged);
+            return;
+        }
+        if (!this.vectorize.imageFile.value && this.dismissedStagedRasterId !== staged.rasterId) {
+            this.vectorize.loadFromStagedRaster(staged);
+        }
+    }
+
+    public reuseStep3StagedRaster = (): void => {
+        const staged = this.availableStep3StagedRaster.value;
+        if (!staged) return;
+        this.dismissedStagedRasterId = '';
+        this.vectorize.loadFromStagedRaster(staged);
+    };
+
+    public onDismissStagedRaster = (): void => {
+        this.dismissedStagedRasterId = this.restoreState.lastRestoredRaster.value?.rasterId || '';
+        if (this.vectorize.stagedRaster.value) {
+            this.vectorize.clearStagedRaster();
+        }
+    };
+
     public jumpToStep = (step: WizardStep): void => {
         this.activeStep.value = step;
+        if (step === 4) this.syncStep3StagedIntoStep4();
         void nextTick(() => {
             this.bodyScrollRef.value?.scrollTo?.({ top: 0, behavior: 'smooth' });
         });
@@ -435,15 +481,8 @@ export class Instance {
     };
 
     public continueToVectorize = (): void => {
-        const restored = this.restoreState.lastRestoredRaster.value;
-        if (!restored) return;
-        this.vectorize.loadFromStagedRaster({
-            rasterId: restored.rasterId,
-            filename: restored.filename,
-            sizeBytes: restored.sizeBytes,
-            width: restored.width,
-            height: restored.height,
-        });
+        if (!this.availableStep3StagedRaster.value) return;
+        this.reuseStep3StagedRaster();
         this.jumpToStep(4);
     };
 
@@ -523,6 +562,14 @@ export class Instance {
             (presetId) => this.vectorize.applyPromptPresetDefaults(presetId),
             { immediate: true },
         );
+
+        watch(this.restoreState.lastRestoredRaster, (restored) => {
+            if (!restored) return;
+            if (this.dismissedStagedRasterId && this.dismissedStagedRasterId !== restored.rasterId) {
+                this.dismissedStagedRasterId = '';
+            }
+            if (this.activeStep.value === 4) this.syncStep3StagedIntoStep4();
+        });
 
         onMounted(async () => {
             const tokens: any = await loadRuntimeMapTokens();
