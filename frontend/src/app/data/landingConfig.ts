@@ -56,26 +56,27 @@ const OL_PANEL_BASE = `${PANEL_COORDS}&z=4.00&l=3`;
 const CESIUM_PANEL_BASE = `${PANEL_COORDS}&z=4000.00&l=3`;
 
 export const FEATURES: readonly FeatureConfig[] = Object.freeze([
-	{ key: 'feature1', icon: Globe, hero: true, previewKey: 'main' as const, tryQuery: `view=cesium&${CESIUM_PANEL_BASE}` },
-	{ key: 'feature2', icon: Layers, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
-	{ key: 'feature3', icon: FileUp, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
-	{ key: 'feature4', icon: ChartArea, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.iIDD` },
-	{ key: 'feature5', icon: CloudSun, tryQuery: `view=cesium&${CESIUM_PANEL_BASE}&ui=1.tZKWbQ70` },
+	{ key: 'feature1', icon: Globe, hero: true, previewKey: 'main' as const, tagsKey: 'landing.feature1Tags', tryQuery: `view=cesium&${CESIUM_PANEL_BASE}` },
+	{ key: 'feature2', icon: Layers, tagsKey: 'landing.feature2Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
+	{ key: 'feature3', icon: FileUp, tagsKey: 'landing.feature3Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
+	{ key: 'feature4', icon: ChartArea, tagsKey: 'landing.feature4Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.iIDD` },
+	{ key: 'feature5', icon: CloudSun, tagsKey: 'landing.feature5Tags', tryQuery: `view=cesium&${CESIUM_PANEL_BASE}&ui=1.tZKWbQ70` },
 	{ key: 'feature6', icon: Route, tagsKey: 'landing.feature6Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.CUu` },
-	{ key: 'feature7', icon: Bot, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.1` },
-	{ key: 'feature8', icon: ShieldCheck, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.CPDfN` },
-	{ key: 'feature9', icon: Wrench, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.C0II` },
+	{ key: 'feature7', icon: Bot, tagsKey: 'landing.feature7Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.1` },
+	{ key: 'feature8', icon: ShieldCheck, tagsKey: 'landing.feature8Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.CPDfN` },
+	{ key: 'feature9', icon: Wrench, tagsKey: 'landing.feature9Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.C0II` },
 	{
 		key: 'feature12',
 		icon: Sparkles,
 		hero: true,
 		previewKey: 'georef' as const,
+		tagsKey: 'landing.feature12Tags',
 		tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.xG`,
 		linkPath: 'blob/main/Docs/Guide/georef-ai-cropland-demo.md',
 		linkLabelKey: 'landing.feature12DemoLink',
 	},
-	{ key: 'feature10', icon: Building2, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.PQ` },
-	{ key: 'feature11', icon: Crosshair, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
+	{ key: 'feature10', icon: Building2, tagsKey: 'landing.feature10Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.PQ` },
+	{ key: 'feature11', icon: Crosshair, tagsKey: 'landing.feature11Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
 	{ key: 'feature13', icon: Compass, wide: true, tagsKey: 'landing.feature13Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
 ]);
 
@@ -135,6 +136,7 @@ export const TECH_LAYERS: readonly TechLayerConfig[] = Object.freeze([
 		items: Object.freeze([
 			{ brand: 'docker' as const, label: 'Docker', dutyKey: 'landing.techDocker' },
 			{ brand: 'github' as const, label: 'GitHub Pages', dutyKey: 'landing.techGithubPages' },
+			{ icon: Cloud, label: 'Cloudflare', dutyKey: 'landing.techCloudflare' },
 		]),
 	},
 ]);

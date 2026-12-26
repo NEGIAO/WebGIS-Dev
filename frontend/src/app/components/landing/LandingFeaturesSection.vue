@@ -22,7 +22,12 @@
                 :id="`feature-${feature.no}`"
                 :key="feature.key"
                 class="feature-card"
-                :class="{ 'feature-card--hero': feature.hero, 'feature-card--wide': feature.wide }"
+                :class="{
+                    'feature-card--hero': feature.hero,
+                    'feature-card--wide': feature.wide,
+                    'is-active': activeFeatureKey === feature.key,
+                }"
+                @click="handleCardClick(feature.key, $event)"
             >
                 <span
                     class="feature-no"
@@ -100,7 +105,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, type Component } from 'vue';
+import { onBeforeUnmount, onMounted, ref, type Component } from 'vue';
 import { ArrowUpRight, ExternalLink } from '@lucide/vue';
 import BrandIcon from '@common/ui/BrandIcon.vue';
 import SectionTitle from '../SectionTitle.vue';
@@ -127,6 +132,35 @@ defineProps<{
 }>();
 
 const featuresGridEl = ref<HTMLElement | null>(null);
+const activeFeatureKey = ref<string | null>(null);
+
+const isTouchMode = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(hover: none), (pointer: coarse)').matches;
+
+const handleCardClick = (key: string, event: MouseEvent) => {
+    if (!isTouchMode()) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('a')) return;
+    activeFeatureKey.value = activeFeatureKey.value === key ? null : key;
+};
+
+const handleOutsidePointerDown = (event: PointerEvent) => {
+    if (!activeFeatureKey.value) return;
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.feature-card')) {
+        activeFeatureKey.value = null;
+    }
+};
+
+onMounted(() => {
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+});
+
+onBeforeUnmount(() => {
+    document.removeEventListener('pointerdown', handleOutsidePointerDown);
+});
 
 defineExpose({ featuresGridEl });
 </script>
@@ -274,7 +308,8 @@ defineExpose({ featuresGridEl });
     .feature-card--hero .feature-icon,
     .feature-card--hero h4,
     .feature-card--hero p,
-    .feature-card--hero .feature-links {
+    .feature-card--hero .feature-links,
+    .feature-card--hero .feature-tags {
         position: relative;
         z-index: var(--z-local-content);
     }
@@ -365,7 +400,7 @@ defineExpose({ featuresGridEl });
     top: 1.15rem;
     right: 1.3rem;
     font-family: var(--font-num);
-    font-size: 0.95rem;
+    font-size: 1.25rem;
     font-weight: 800;
     line-height: 1;
     letter-spacing: 0.06em;
@@ -373,8 +408,20 @@ defineExpose({ featuresGridEl });
     transition: font-size 0.25s ease;
 }
 
-.feature-card:hover .feature-no {
-    font-size: 1.25rem;
+.feature-card.is-active .feature-no {
+    font-size: 1.55rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .feature-card:hover .feature-no {
+        font-size: 1.55rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .feature-no {
+        transition: none;
+    }
 }
 
 .feature-no::before {
@@ -558,10 +605,31 @@ defineExpose({ featuresGridEl });
 .feature-link--try {
     background: var(--brand-primary);
     color: var(--bg-primary);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(4px);
+    transition:
+        opacity 0.2s ease,
+        transform 0.2s ease,
+        background-color 0.2s ease,
+        color 0.2s ease;
+}
+
+.feature-card.is-active .feature-link--try,
+.feature-card:focus-within .feature-link--try {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
 }
 
 /* 悬停态只在真鼠标 / 触控笔下生效，避免触屏点击后 hover 粘滞成“一直浮起” */
 @media (hover: hover) and (pointer: fine) {
+    .feature-card:hover .feature-link--try {
+        opacity: 1;
+        pointer-events: auto;
+        transform: translateY(0);
+    }
+
     .feature-link--try:hover {
         background: var(--brand-primary-dark);
         color: var(--bg-primary);
@@ -598,17 +666,27 @@ defineExpose({ featuresGridEl });
     margin-bottom: 0.5rem;
 }
 
+.feature-card--hero .feature-tags {
+    max-width: 38%;
+}
+
 @media (max-width: 1024px) {
-    .feature-card--hero .feature-links {
+    .feature-card--hero .feature-links,
+    .feature-card--hero .feature-tags {
         max-width: min(44%, 34ch);
     }
 }
 
 @media (max-width: 768px) {
-    .feature-card--hero .feature-links {
+    .feature-card--hero .feature-links,
+    .feature-card--hero .feature-tags {
         max-width: none;
         margin-top: 0;
         margin-bottom: 1rem;
+    }
+
+    .feature-card--hero .feature-tags {
+        margin-bottom: 0.75rem;
     }
 }
 
@@ -721,7 +799,8 @@ defineExpose({ featuresGridEl });
     .feature-card--hero .feature-icon,
     .feature-card--hero h4,
     .feature-card--hero p,
-    .feature-card--hero .feature-links {
+    .feature-card--hero .feature-links,
+    .feature-card--hero .feature-tags {
         position: relative;
         z-index: var(--z-local-content);
     }

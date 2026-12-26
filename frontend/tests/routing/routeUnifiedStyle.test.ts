@@ -7,6 +7,7 @@ import {
     findPresentationTarget,
     getLabelText,
     getPresentation,
+    isSafeIconUrl,
     mergeRouteStyleDocumentForPlan,
     registerPresentationPort,
     resolvePresentation,
@@ -122,12 +123,25 @@ describe('路线结果图层纳入统一符号系统', () => {
         expect(leg.label.enabled).toBe(true);
         expect(getLabelText(leg.label, { labelText: '地铁1号线' })).toBe('地铁1号线');
 
-        const arrow = resolvePresentation(doc, {
+        const arrowDrive = resolvePresentation(doc, {
             featureId: 'route-arrow-0-0',
             properties: { routeRole: 'arrow', legKind: 'drive', labelText: '' },
         });
-        expect(arrow.symbol.pointShape).toBe('triangle');
-        expect(arrow.label.enabled).toBe(false);
+        const arrowRide = resolvePresentation(doc, {
+            featureId: 'route-arrow-0-1',
+            properties: { routeRole: 'arrow', legKind: 'ride', labelText: '' },
+        });
+        const arrowWalk = resolvePresentation(doc, {
+            featureId: 'route-arrow-0-2',
+            properties: { routeRole: 'arrow', legKind: 'walk', labelText: '' },
+        });
+        for (const arrow of [arrowDrive, arrowRide, arrowWalk]) {
+            expect(arrow.symbol.iconUrl.length).toBeGreaterThan(0);
+            expect(isSafeIconUrl(arrow.symbol.iconUrl)).toBe(true);
+            expect(arrow.symbol.iconSize).toBeGreaterThanOrEqual(20);
+            expect(arrow.label.enabled).toBe(false);
+        }
+        expect(new Set([arrowDrive.symbol.iconUrl, arrowRide.symbol.iconUrl, arrowWalk.symbol.iconUrl]).size).toBe(3);
     });
 
     it('OpenLayers 统一管线：业务要素无独立 Style，TOC 编辑颜色/切换渲染器/开关标注均生效，重绘保留定制', async () => {
@@ -281,6 +295,15 @@ describe('路线结果图层纳入统一符号系统', () => {
         const arrowEntity = routeEntities.find((entity) => entity.id.startsWith('route-arrow-'));
         expect(arrowEntity).toBeTruthy();
         expect(arrowEntity!.billboard).toBeTruthy();
+        const resolvedDriveArrow = resolvePresentation(currentDoc, {
+            featureId: arrowEntity!.id,
+            properties: { routeRole: 'arrow', legKind: 'drive', labelText: '' },
+        });
+        const billboardImg = String(arrowEntity!.billboard!.image?.getValue(time) || '');
+        expect(billboardImg.length).toBeGreaterThan(0);
+        expect(isSafeIconUrl(billboardImg)).toBe(true);
+        expect(billboardImg).toBe(resolvedDriveArrow.symbol.iconUrl);
+        expect(arrowEntity!.billboard!.color?.getValue(time).equals(C.Color.WHITE)).toBe(true);
         const expectedDeg = built.arrowRotations[arrowEntity!.id];
         expect(Number(arrowEntity!.billboard!.rotation?.getValue(time))).toBeCloseTo(-C.Math.toRadians(expectedDeg), 6);
 

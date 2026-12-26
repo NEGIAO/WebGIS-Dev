@@ -144,7 +144,7 @@ function buildPillBillboardOptions(
         horizontalOrigin: C.HorizontalOrigin.CENTER,
         verticalOrigin: C.VerticalOrigin.CENTER,
         heightReference: C.HeightReference.CLAMP_TO_GROUND,
-        disableDepthTestDistance: 0,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
         scaleByDistance: new C.NearFarScalar(NEAR_DIST, NEAR_SCALE, FAR_DIST, FAR_SCALE),
     };
 }
@@ -183,7 +183,7 @@ function buildLabelOptions(
         horizontalOrigin: C.HorizontalOrigin.CENTER,
         verticalOrigin: C.VerticalOrigin.CENTER,
         heightReference: C.HeightReference.CLAMP_TO_GROUND,
-        disableDepthTestDistance: 0,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
         scaleByDistance: new C.NearFarScalar(NEAR_DIST, NEAR_SCALE, FAR_DIST, FAR_SCALE),
     };
 }
@@ -331,7 +331,7 @@ function populateDataSource(
                           horizontalOrigin: C.HorizontalOrigin.CENTER,
                           verticalOrigin,
                           heightReference: C.HeightReference.CLAMP_TO_GROUND,
-                          disableDepthTestDistance: 0,
+                          disableDepthTestDistance: Number.POSITIVE_INFINITY,
                           eyeOffset: new C.Cartesian3(0, 0, -4),
                           scaleByDistance: new C.NearFarScalar(NEAR_DIST, NEAR_SCALE, FAR_DIST, FAR_SCALE),
                       }

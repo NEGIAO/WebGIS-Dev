@@ -8,11 +8,19 @@
  *   框选 / 当前视图 / 上传边界文件 / 从图层树取范围 四种来源，
  *   且**任何来源都会绘制选区**——用户必须看到「将要处理的范围」。
  */
-import { computed, defineComponent, inject, onUnmounted, ref, type ExtractPropTypes, type PropType, type Ref, type SetupContext } from 'vue';
-import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, FolderTree, Loader2, Upload } from '@lucide/vue';
+import { computed, defineComponent, inject, onUnmounted, ref, watch, type ExtractPropTypes, type PropType, type Ref, type SetupContext } from 'vue';
+import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, EyeOff, FolderTree, Loader2, Upload } from '@lucide/vue';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
-import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
+import {
+	buildNonInteractiveOverlayMeta,
+	resolveExtentFramePalette,
+} from '@common/data-import/utils/extentFrameStyle';
+import {
+	computeAnchoredLonLatAspectExtent,
+	fitCenteredLonLatAspectExtent,
+} from '@common/data-import/utils/georefAspectRatio';
+import { createCesiumExtentFrame } from './cesiumExtentFrame';
 import {
 	EXTENT_FILE_ACCEPT,
 	ExtentFileError,
@@ -36,7 +44,7 @@ import {
 } from '@common/data-import/utils/extentFromLayers';
 
 // 一、Emits
-type EmitsType = ['extent-change', 'extent-clear', 'extent-source'];
+type EmitsType = ['extent-change', 'extent-clear', 'extent-source', 'update:overlay-visible'];
 
 // 二、Props
 const propDefine = {
@@ -46,6 +54,8 @@ const propDefine = {
 	getCesium: { type: Function as PropType<any>, default: null },
 	/** 框选完成后是否保留蓝色覆盖层（默认 true） */
 	showOverlay: { type: Boolean, default: true },
+	/** 所属面板/步骤当前是否处于可见激活态；切为 false 时取消拾取并暂隐覆盖层（保留 bbox） */
+	active: { type: Boolean, default: true },
 	/** 按钮禁用状态 */
 	disabled: { type: Boolean, default: false },
 	/** 锁定宽高比（width / height）；null 表示自由 */
@@ -65,9 +75,9 @@ export type CesiumExtentPickerProps = ExtractPropTypes<typeof propDefine>;
 // 三、组件注册入口
 export default defineComponent({
 	name: 'CesiumExtentPicker',
-	components: { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, FolderTree, Loader2, Upload },
+	components: { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, EyeOff, FolderTree, Loader2, Upload },
 	props: propDefine,
-	emits: ['extent-change', 'extent-clear', 'extent-source'],
+	emits: ['extent-change', 'extent-clear', 'extent-source', 'update:overlay-visible'],
 	setup(props, ctx) {
 		return new Instance(props, ctx);
 	},
@@ -80,6 +90,8 @@ export class Instance {
 
 	public picking = ref(false);
 	public hasExtent = ref(false);
+	/** 三维覆盖层是否可见（与 bbox 数值解耦：隐藏不清空范围） */
+	public overlayVisible = ref(true);
 	public extentLabel = ref('');
 	public sourceKind = ref<ExtentSourceKind>('draw');
 	public fileBusy = ref(false);
@@ -112,9 +124,12 @@ export class Instance {
 	// ── 三维拾取实例（非响应式） ──
 	private pickHandler: any = null;
 	private previewEntity: any = null;
+	private frame = createCesiumExtentFrame();
 	private dragStart: any = null;
 	private savedEnableRotate: any = null;
 	private dragDepth = 0;
+	private selectedEntityWatcherViewer: any = null;
+	private removeSelectedEntityListener: (() => void) | null = null;
 
 	/**
 	 * app 层注入的候选读取器（函数而非列表：展开时实时调用才不陈旧）。
@@ -168,34 +183,50 @@ export class Instance {
 		this.message = useMessage();
 		this.emit = this.ctx.emit;
 
+		watch(
+			() => this.props.active,
+			(nextActive) => {
+				const viewer = this.props.getViewer?.();
+				const Cesium = this.props.getCesium?.();
+				if (!nextActive && this.picking.value && viewer && Cesium) {
+					this.finishPick(viewer, Cesium, false);
+				}
+				this.syncOverlayVisibility(viewer);
+			},
+		);
+
+		watch(
+			() => this.props.showOverlay,
+			() => this.syncOverlayVisibility(),
+		);
+
+		watch(
+			() => this.props.aspectRatio,
+			(nextRatio) => {
+				if (!this.hasExtent.value || !this.extent4326.value) return;
+				if (!nextRatio || !Number.isFinite(nextRatio) || nextRatio <= 0) return;
+				this.applyExtent4326(this.extent4326.value, this.sourceKind.value);
+			},
+		);
+
 		onUnmounted(() => {
 			const viewer = this.props.getViewer?.();
 			const Cesium = this.props.getCesium?.();
 			if (viewer && Cesium) this.finishPick(viewer, Cesium, false);
+			this.detachSelectedEntityGuard();
 			this.removePreviewEntity(viewer);
 		});
 	}
 
 	//#region props 透传
 
-	get getViewer() {
-		return this.props.getViewer;
-	}
-	get getCesium() {
-		return this.props.getCesium;
-	}
-	get showOverlay() {
-		return this.props.showOverlay;
-	}
-	get disabled() {
-		return this.props.disabled;
-	}
-	get allowFile() {
-		return this.props.allowFile;
-	}
-	get allowToc() {
-		return this.props.allowToc;
-	}
+	get getViewer() { return this.props.getViewer; }
+	get getCesium() { return this.props.getCesium; }
+	get showOverlay() { return this.props.showOverlay; }
+	get disabled() { return this.props.disabled; }
+	get allowFile() { return this.props.allowFile; }
+	get allowToc() { return this.props.allowToc; }
+	public showOverlayEnabled = computed<boolean>(() => this.props.showOverlay);
 	/**
 	 * 候选：prop 优先，否则用展开时实时读取到的结果。
 	 * 必须是自有 computed 字段且不与 prop 同名：原型 getter 不是 setupState 自有属性，
@@ -223,23 +254,6 @@ export class Instance {
 		return typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0 ? fallback : null;
 	}
 
-	/**
-	 * 以中心为锚点把 bbox 调整到目标宽高比（度空间近似）。
-	 *
-	 * 三维下用度空间而非米空间：Cesium 的 rectangle 本来就是经纬度，
-	 * 换算成米再换回来只会引入不必要的椭球近似误差。
-	 */
-	private fitRatio(bbox: number[], ratio: number, keep = 0.92): number[] {
-		const [minLng, minLat, maxLng, maxLat] = bbox;
-		const cx = (minLng + maxLng) / 2;
-		const cy = (minLat + maxLat) / 2;
-		let width = (maxLng - minLng) * keep;
-		let height = (maxLat - minLat) * keep;
-		if (width / height > ratio) width = height * ratio;
-		else height = width / ratio;
-		return [cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2];
-	}
-
 	//#endregion
 
 	//#region 几何换算
@@ -257,15 +271,15 @@ export class Instance {
 		}
 	}
 
-	/** 由两屏点算归一化 bbox，非法返回 null（过小视为误触） */
+	/** 由两屏点算归一化 bbox；锁定比例时在 EPSG:3857 空间按起点锚点约束，对齐二维与后端 */
 	private boxFromScreenPoints(viewer: any, Cesium: any, a: any, b: any): number[] | null {
 		const pa = this.screenToLonLat(viewer, Cesium, a);
 		const pb = this.screenToLonLat(viewer, Cesium, b);
 		if (!pa || !pb) return null;
-		const minLng = Math.min(pa[0], pb[0]);
-		const maxLng = Math.max(pa[0], pb[0]);
-		const minLat = Math.min(pa[1], pb[1]);
-		const maxLat = Math.max(pa[1], pb[1]);
+		const locked = this.getLockedAspectRatio();
+		const [minLng, minLat, maxLng, maxLat] = locked
+			? computeAnchoredLonLatAspectExtent(pa, pb, locked)
+			: [Math.min(pa[0], pb[0]), Math.min(pa[1], pb[1]), Math.max(pa[0], pb[0]), Math.max(pa[1], pb[1])];
 		if (![minLng, minLat, maxLng, maxLat].every(Number.isFinite)) return null;
 		if (maxLng - minLng < 1e-6 || maxLat - minLat < 1e-6) return null;
 		return [minLng, minLat, maxLng, maxLat];
@@ -275,42 +289,91 @@ export class Instance {
 
 	//#region 预览实体
 
-	/** 红色预览样式 / 蓝色完成样式切换（配色来自 common/portrayal 模板与预设） */
-	private stylePreviewEntity(entity: any, Cesium: any, done: boolean) {
+	private stylePreviewEntity(entity: any, Cesium: any, done: boolean, bbox?: number[]) {
 		if (!entity) return;
-		if (done) {
-			const tpl = getCartographicSymbolTemplate('hydro_blue');
-			entity.rectangle.material = Cesium.Color.fromCssColorString(tpl.polygon.fillColor).withAlpha(0.16);
-			entity.rectangle.outlineColor = Cesium.Color.fromCssColorString(tpl.polygon.strokeColor);
-		} else {
-			const invalid = getPreset('invalid').symbol;
-			entity.rectangle.material = Cesium.Color.fromCssColorString(invalid.strokeColor).withAlpha(0.12);
-			entity.rectangle.outlineColor = Cesium.Color.fromCssColorString(invalid.strokeColor);
+		const p = resolveExtentFramePalette();
+		entity.rectangle.material = Cesium.Color.fromCssColorString(done ? p.overlayFill : p.previewFill);
+		const viewer = this.props.getViewer?.();
+		if (!viewer) return;
+		if (!done) {
+			this.frame.clear(viewer);
+			if (bbox) this.frame.updatePreviewBorder(viewer, Cesium, bbox);
+			return;
 		}
+		if (bbox) this.frame.rebuildCommittedFrame(viewer, Cesium, bbox);
+	}
+
+	private detachSelectedEntityGuard(): void {
+		try { this.removeSelectedEntityListener?.(); } catch { /* 视图已销毁 */ }
+		this.removeSelectedEntityListener = null;
+		this.selectedEntityWatcherViewer = null;
+	}
+
+	private attachSelectedEntityGuard(viewer: any): void {
+		if (!viewer || this.selectedEntityWatcherViewer === viewer) return;
+		this.detachSelectedEntityGuard();
+		const event = viewer.selectedEntityChanged;
+		if (typeof event?.addEventListener !== 'function') return;
+		const handler = (entity: any) => {
+			if (entity && (entity === this.previewEntity || this.frame.contains(entity))) {
+				try { viewer.selectedEntity = undefined; } catch { /* 忽略 */ }
+			}
+		};
+		event.addEventListener(handler);
+		this.selectedEntityWatcherViewer = viewer;
+		this.removeSelectedEntityListener = () => event.removeEventListener?.(handler);
 	}
 
 	private ensurePreviewEntity(viewer: any, Cesium: any) {
+		this.attachSelectedEntityGuard(viewer);
 		if (this.previewEntity && viewer.entities.contains(this.previewEntity)) return this.previewEntity;
-		const invalid = getPreset('invalid').symbol;
+		const p = resolveExtentFramePalette();
 		this.previewEntity = viewer.entities.add({
+			name: '__extent_picker_overlay__',
+			properties: buildNonInteractiveOverlayMeta(Cesium),
 			rectangle: {
 				coordinates: Cesium.Rectangle.fromDegrees(0, 0, 0, 0),
-				material: Cesium.Color.fromCssColorString(invalid.strokeColor).withAlpha(0.12),
-				outline: true,
-				outlineColor: Cesium.Color.fromCssColorString(invalid.strokeColor),
-				outlineWidth: invalid.strokeWidth,
+				material: Cesium.Color.fromCssColorString(p.previewFill),
+				outline: false,
+				classificationType: Cesium.ClassificationType?.TERRAIN,
 			},
 		});
 		return this.previewEntity;
 	}
 
-	private removePreviewEntity(viewer: any) {
-		if (!this.previewEntity) return;
-		try {
-			viewer?.entities?.remove?.(this.previewEntity);
-		} catch {
-			// 视图已销毁时忽略
+	private syncOverlayVisibility(viewer?: any): void {
+		const shouldShow = this.picking.value || Boolean(
+			this.props.showOverlay && this.props.active && this.overlayVisible.value && this.hasExtent.value,
+		);
+		if (this.previewEntity) this.previewEntity.show = shouldShow;
+		this.frame.setVisible(shouldShow);
+		(viewer ?? this.props.getViewer?.())?.scene?.requestRender?.();
+	}
+
+	/** 仅切换三维覆盖层显隐，不修改或清空已选范围数值 */
+	public setOverlayVisible = (visible: boolean): void => {
+		const next = Boolean(visible);
+		const viewer = this.props.getViewer?.();
+		const Cesium = this.props.getCesium?.();
+		if (!next && this.picking.value && viewer && Cesium) {
+			this.finishPick(viewer, Cesium, false);
 		}
+		const changed = this.overlayVisible.value !== next;
+		this.overlayVisible.value = next;
+		this.syncOverlayVisibility(viewer);
+		if (changed) this.emit('update:overlay-visible', next);
+	};
+
+	public hideOverlay = (): void => this.setOverlayVisible(false);
+	public revealOverlay = (): void => this.setOverlayVisible(true);
+	public toggleOverlayVisible = (): void => {
+		if (this.hasExtent.value) this.setOverlayVisible(!this.overlayVisible.value);
+	};
+
+	private removePreviewEntity(viewer: any) {
+		this.frame.clear(viewer);
+		if (!this.previewEntity) return;
+		try { viewer?.entities?.remove?.(this.previewEntity); } catch { /* 视图已销毁 */ }
 		this.previewEntity = null;
 	}
 
@@ -334,7 +397,21 @@ export class Instance {
 		this.dragStart = null;
 		this.picking.value = false;
 		if (!keepOverlay) this.removePreviewEntity(viewer);
-		else if (this.previewEntity) this.stylePreviewEntity(this.previewEntity, Cesium, true);
+		else if (this.previewEntity) this.stylePreviewEntity(this.previewEntity, Cesium, true, this.extent4326.value ?? undefined);
+	}
+
+	private commitExtent(viewer: any, bbox: [number, number, number, number], source: ExtentSourceKind, sourceLabel = ''): void {
+		const wasHidden = !this.overlayVisible.value;
+		this.overlayVisible.value = true;
+		this.hasExtent.value = true;
+		const box = `${bbox[0].toFixed(4)},${bbox[1].toFixed(4)} → ${bbox[2].toFixed(4)},${bbox[3].toFixed(4)}`;
+		this.extentLabel.value = sourceLabel ? `${sourceLabel} · ${box}` : box;
+		this.extent4326.value = [bbox[0], bbox[1], bbox[2], bbox[3]];
+		this.sourceKind.value = source;
+		this.syncOverlayVisibility(viewer);
+		if (wasHidden) this.emit('update:overlay-visible', true);
+		this.emit('extent-source', source);
+		this.emit('extent-change', { extent: bbox, crs: 'EPSG:4326' });
 	}
 
 	/** 开始拖拽框选 */
@@ -370,20 +447,21 @@ export class Instance {
 			const bbox = this.boxFromScreenPoints(viewer, Cesium, this.dragStart, movement.endPosition);
 			if (!bbox || !this.previewEntity) return;
 			this.previewEntity.rectangle.coordinates = Cesium.Rectangle.fromDegrees(bbox[0], bbox[1], bbox[2], bbox[3]);
+			this.frame.updatePreviewBorder(viewer, Cesium, bbox);
 		}, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
 		this.pickHandler.setInputAction((movement: any) => {
 			const bbox = this.dragStart ? this.boxFromScreenPoints(viewer, Cesium, this.dragStart, movement.position) : null;
 			const keep = this.props.showOverlay && !!bbox;
-			this.finishPick(viewer, Cesium, keep);
-			if (!keep) this.removePreviewEntity(viewer);
-			if (!bbox) return;
-			this.hasExtent.value = true;
-			this.extentLabel.value = `${bbox[0].toFixed(4)},${bbox[1].toFixed(4)} → ${bbox[2].toFixed(4)},${bbox[3].toFixed(4)}`;
-			this.extent4326.value = [bbox[0], bbox[1], bbox[2], bbox[3]];
-			this.sourceKind.value = 'draw';
-			this.emit('extent-source', 'draw');
-			this.emit('extent-change', { extent: bbox, crs: 'EPSG:4326' });
+			this.finishPick(viewer, Cesium, false);
+			if (bbox) {
+				if (keep) {
+					const entity = this.ensurePreviewEntity(viewer, Cesium);
+					entity.rectangle.coordinates = Cesium.Rectangle.fromDegrees(bbox[0], bbox[1], bbox[2], bbox[3]);
+					this.stylePreviewEntity(entity, Cesium, true, bbox);
+				}
+				this.commitExtent(viewer, bbox as [number, number, number, number], 'draw');
+			}
 		}, Cesium.ScreenSpaceEventType.LEFT_UP);
 	};
 
@@ -391,31 +469,28 @@ export class Instance {
 	 * 用 4326 bbox 设置范围（当前视图 / 文件 / 图层树共用）。
 	 * **总是绘制选区**：用户必须看到「将要处理的范围」，否则只是改了个看不见的数字。
 	 */
-	public applyExtent4326 = (bbox: number[], source: ExtentSourceKind, sourceLabel = ''): void => {
+	public applyExtent4326 = (bbox: number[], source: ExtentSourceKind, sourceLabel = '', skipAspectRefit = false): void => {
 		const viewer = this.props.getViewer?.();
 		const Cesium = this.props.getCesium?.();
 		if (!viewer || !Cesium) return;
 
-		const [minLng, minLatRaw, maxLng, maxLatRaw] = Array.from(bbox || []).slice(0, 4).map(Number);
-		if (![minLng, minLatRaw, maxLng, maxLatRaw].every(Number.isFinite)) return;
-		if (maxLng <= minLng || maxLatRaw <= minLatRaw) return;
+		const [minLngRaw, minLatRaw, maxLngRaw, maxLatRaw] = Array.from(bbox || []).slice(0, 4).map(Number);
+		if (![minLngRaw, minLatRaw, maxLngRaw, maxLatRaw].every(Number.isFinite)) return;
+		if (maxLngRaw <= minLngRaw || maxLatRaw <= minLatRaw) return;
 		// Cesium 的 Rectangle 在极点附近会退化，限制到 ±85°
-		const minLat = Math.max(-85, minLatRaw);
-		const maxLat = Math.min(85, maxLatRaw);
-		if (maxLat <= minLat) return;
+		const clamped: [number, number, number, number] = [minLngRaw, Math.max(-85, minLatRaw), maxLngRaw, Math.min(85, maxLatRaw)];
+		if (clamped[3] <= clamped[1]) return;
+
+		const locked = !skipAspectRefit ? this.getLockedAspectRatio() : null;
+		const [minLng, minLat, maxLng, maxLat] = locked
+			? fitCenteredLonLatAspectExtent(clamped, locked, 'preserve-area', 1)
+			: clamped;
 
 		this.finishPick(viewer, Cesium, false);
 		const entity = this.ensurePreviewEntity(viewer, Cesium);
 		entity.rectangle.coordinates = Cesium.Rectangle.fromDegrees(minLng, minLat, maxLng, maxLat);
-		this.stylePreviewEntity(entity, Cesium, true);
-
-		this.hasExtent.value = true;
-		const box = `${minLng.toFixed(4)},${minLat.toFixed(4)} → ${maxLng.toFixed(4)},${maxLat.toFixed(4)}`;
-		this.extentLabel.value = sourceLabel ? `${sourceLabel} · ${box}` : box;
-		this.extent4326.value = [minLng, minLat, maxLng, maxLat];
-		this.sourceKind.value = source;
-		this.emit('extent-source', source);
-		this.emit('extent-change', { extent: [minLng, minLat, maxLng, maxLat], crs: 'EPSG:4326' });
+		this.stylePreviewEntity(entity, Cesium, true, [minLng, minLat, maxLng, maxLat]);
+		this.commitExtent(viewer, [minLng, minLat, maxLng, maxLat], source, sourceLabel);
 	};
 
 	/** 取当前视图范围（默认 1:1 内接，且必定绘制） */
@@ -436,16 +511,16 @@ export class Instance {
 		}
 
 		const toDeg = (radians: number) => (Number(radians) * 180) / Math.PI;
-		const raw = [toDeg(rect.west), toDeg(rect.south), toDeg(rect.east), toDeg(rect.north)];
+		const raw: [number, number, number, number] = [toDeg(rect.west), toDeg(rect.south), toDeg(rect.east), toDeg(rect.north)];
 		if (!raw.every(Number.isFinite) || raw[2] <= raw[0] || raw[3] <= raw[1]) {
 			this.message.warning(this.t('extent.viewUnavailable'));
 			return;
 		}
 
 		const ratio = this.getCurrentViewAspectRatio();
-		// 锁定/兜底比例 → 内接该比例；自由比例 → 保留视图自身比例但向内缩一圈，
-		// 避免选区贴死视口边缘被侧栏/控件压住（与二维 ExtentPicker 同口径）。
-		this.applyExtent4326(ratio ? this.fitRatio(raw, ratio) : insetExtent(raw as [number, number, number, number], 0.92), 'view');
+		// 锁定/兜底比例 → EPSG:3857 空间内接该比例；自由比例 → 保留视图比例内缩一圈（与二维同口径）。
+		const next = ratio ? fitCenteredLonLatAspectExtent(raw, ratio, 'inscribe', 0.92) : insetExtent(raw, 0.92);
+		this.applyExtent4326(next, 'view', '', true);
 	};
 
 	/** 清除选区 */
@@ -454,11 +529,14 @@ export class Instance {
 		const Cesium = this.props.getCesium?.();
 		if (viewer && Cesium) this.finishPick(viewer, Cesium, false);
 		this.removePreviewEntity(viewer);
+		const wasHidden = !this.overlayVisible.value;
+		this.overlayVisible.value = true;
 		this.hasExtent.value = false;
 		this.extentLabel.value = '';
 		this.sourceKind.value = 'draw';
 		this.dragging.value = false;
 		this.extent4326.value = null;
+		if (wasHidden) this.emit('update:overlay-visible', true);
 		this.emit('extent-clear');
 	};
 

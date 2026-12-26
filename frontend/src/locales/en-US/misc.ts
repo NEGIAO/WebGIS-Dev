@@ -806,6 +806,8 @@ export default {
         pickAgain: 'Reselect',
         picking: 'Selecting...',
         currentView: 'Current view',
+        hideOverlay: 'Hide extent box',
+        showOverlay: 'Show extent box',
         clear: 'Clear',
         hintPicking: 'Drag a rectangle on the map to select an extent',
         hintIdle: 'Drag a box, upload a boundary file, or use “Current view”',

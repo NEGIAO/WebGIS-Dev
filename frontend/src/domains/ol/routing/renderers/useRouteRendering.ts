@@ -148,7 +148,7 @@ export function createRouteRenderingFeature({
 
         const { buildRoutePlanRenderData, fitExtentToCoverage } = await ensureRouteBuilderApi();
         const renderData = buildRoutePlanRenderData(plan, {
-            resolution: map.getView?.()?.getResolution?.(),
+            mapSize: map.getSize?.(),
         });
         const { features, fitExtent, featureCount, hasGeometry, arrowRotations, stepGeometries } = renderData;
 

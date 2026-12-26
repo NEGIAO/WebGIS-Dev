@@ -68,30 +68,36 @@
 
             <p class="tech-stack-caption">{{ t('landing.techStackCaption') }}</p>
             <div class="tech-badges">
-                <span
-                    v-for="tech in techStack"
-                    :key="tech.label"
-                    class="tech-badge"
+                <div
+                    v-for="(row, rowIndex) in techBadgeRows"
+                    :key="rowIndex"
+                    class="tech-badges__row"
                 >
-                    <BrandIcon
-                        v-if="tech.brand"
-                        :name="tech.brand"
-                        :size="16"
-                    />
-                    <component
-                        :is="tech.icon"
-                        v-else
-                        :size="16"
-                    />
-                    {{ tech.label }}
-                </span>
+                    <span
+                        v-for="tech in row"
+                        :key="tech.label"
+                        class="tech-badge"
+                    >
+                        <BrandIcon
+                            v-if="tech.brand"
+                            :name="tech.brand"
+                            :size="16"
+                        />
+                        <component
+                            :is="tech.icon"
+                            v-else
+                            :size="16"
+                        />
+                        {{ tech.label }}
+                    </span>
+                </div>
             </div>
         </div>
     </section>
 </template>
 
 <script setup lang="ts">
-import type { Component } from 'vue';
+import { computed, type Component } from 'vue';
 import type { BrandIconName } from '@common/ui/BrandIcon';
 import BrandIcon from '@common/ui/BrandIcon.vue';
 import SectionTitle from '../SectionTitle.vue';
@@ -103,7 +109,7 @@ interface TechItemView {
     duty: string;
 }
 
-defineProps<{
+const props = defineProps<{
     techLayers: Array<{
         no: string;
         en: string;
@@ -119,6 +125,13 @@ defineProps<{
     }>;
     t: (key: string, params?: Record<string, any>) => string;
 }>();
+
+/** 移动端固定 2-3-3 分行；桌面端 .tech-badges__row 为 display: contents，不改变原排布 */
+const techBadgeRows = computed(() => {
+    const items = props.techStack;
+    if (items.length !== 8) return [items];
+    return [items.slice(0, 2), items.slice(2, 5), items.slice(5, 8)];
+});
 </script>
 
 <style scoped>
@@ -216,8 +229,8 @@ defineProps<{
 
 .tech-layer__no {
     flex: none;
-    width: 42px;
-    height: 42px;
+    width: 48px;
+    height: 48px;
     display: grid;
     place-items: center;
     border-radius: 50%;
@@ -228,10 +241,27 @@ defineProps<{
         transparent
     );
     font-family: var(--font-num);
-    font-size: 1rem;
+    font-size: 1.25rem;
     font-weight: 800;
     line-height: 1;
     color: var(--brand-gold-dark);
+    transition: font-size 0.25s ease;
+}
+
+.tech-layer:active .tech-layer__no {
+    font-size: 1.55rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .tech-layer:hover .tech-layer__no {
+        font-size: 1.55rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tech-layer__no {
+        transition: none;
+    }
 }
 
 .tech-layer__titles {
@@ -349,6 +379,10 @@ defineProps<{
     flex-wrap: wrap;
 }
 
+.tech-badges__row {
+    display: contents;
+}
+
 .tech-badge {
     display: inline-flex;
     align-items: center;
@@ -392,6 +426,33 @@ defineProps<{
 
     .tech-layer {
         padding: 1.5rem 1.25rem 1.25rem;
+    }
+
+    .tech-badges {
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+
+    .tech-badges__row {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-wrap: nowrap;
+        gap: 0.45rem;
+        width: 100%;
+    }
+
+    .tech-badge {
+        gap: 5px;
+        padding: 0.45rem 0.68rem;
+        font-size: 0.76rem;
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 359px) {
+    .tech-badges__row {
+        flex-wrap: wrap;
     }
 }
 </style>

@@ -146,6 +146,7 @@
                     :get-cesium-viewer="getCesiumViewer"
                     :get-cesium="getCesiumNamespace"
                     :active-engine="activeEngine"
+                    :active="!isCollapsed && activeTab === 'buildings'"
                     @upload-data="$emit('upload-data', $event)"
                     @close="$emit('switch-tab', 'info')"
                 />
@@ -158,6 +159,7 @@
             >
                 <GeorefStudioPanel
                     v-if="loadedTabs.has('georef')"
+                    :active="!isCollapsed && activeTab === 'georef'"
                     @close="$emit('switch-tab', 'info')"
                     @restore-ready="$emit('georef-restored', $event)"
                 />

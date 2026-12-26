@@ -240,8 +240,6 @@ export function useMessageIslandMotion({
 
     function handleItemClick(item: any) {
         if (item?.closable === false) return;
-        // 含交互按钮的询问提示：仅允许通过按钮或关闭图标收起，防止误触正文直接取消
-        if (Array.isArray(item?.actions) && item.actions.length > 0) return;
         requestClose(item?.id, { animated: true });
     }
 

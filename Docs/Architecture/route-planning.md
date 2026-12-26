@@ -39,7 +39,7 @@
 | `domains/ol/routing/utils/driveXmlParser.ts` | 天地图驾车 XML 解析：`parseDriveRouteXml`（含 `<status>` 错误节点与道路名解析） |
 | `domains/ol/routing/utils/routePlanFeatures.ts` | `RoutePlan` → OpenLayers 干净业务要素（`buildRoutePlanRenderData`：仅几何 + `routeRole`/`legKind`/`labelText` 等属性，返回 `arrowRotations` 与 `stepGeometries`）与 `fitExtentToCoverage` 视野适配 |
 | `domains/common/portrayal/routeDocument.ts` | 路线图层与实时叠加层默认 `StyleDocument` 覆写模板（`createRouteStyleDocument` / `mergeRouteStyleDocumentForPlan`）：预设 `default` + `sourcePolicy: 'replace'` + 互斥规则（含 `route-waypoint` / `route-avoid-polygon` / `route-avoid-draft` / `route-avoid-draft-vertex`）+ `label.field='labelText'` + 方向箭头 `featureOverrides.rotation` |
-| `domains/common/portrayal/routeTourIcons.ts` + `assets/icons/route-tour-*.svg` | 逐步演示 4 枚独立矢量 SVG 交通工具图标（驾车/公交/骑行朝正北 0° 自动转向；步行圆章保持正向不倒置）与公共映射表 |
+| `domains/common/portrayal/routeTourIcons.ts` + `assets/icons/route-tour-*.svg` + `assets/icons/route-arrow-*.svg` | 逐步演示 4 枚独立矢量 SVG 交通工具图标（驾车/公交/骑行朝正北 0° 自动转向；步行圆章保持正向不倒置）与 3 枚流线胶囊双人字方向箭头图标（驾车/骑行/步行朝正北 0°） |
 | `domains/ol/routing/renderers/useRouteInputOverlay.ts` | OL 实时输入叠加层（起终点/途经点/红斜线避让区/草稿，经 `StyleDocument` 编译并清空旧 `busPickSource` 防重复） |
 | `domains/ol/routing/renderers/useRouteStepInteraction.ts` | OL 步骤高亮与逐步演示：临时高亮层 + `interpolateProjectedPolylineWithHeading` + 2° 量化 SVG `Icon` 样式缓存 + `easeInOutSine` RAF 沿线平滑转向 |
 | `domains/ol/routing/renderers/useRouteRendering.ts` | 路线绘制落地：把业务要素写入 `busRouteSource`，以 `styleConfig.presentation` 走 `addManagedLayerRecord` 常规矢量分支（共享标注层 `labelLayer` + `applyManagedLayerStyle` + `bindOlPresentation`），重绘复用同一托管记录并保留用户定制 |
@@ -199,20 +199,20 @@ postStr: { keyWord, level: 12, mapBound, queryType: 1, start, count }
 
 ### 8.1 默认覆写模板（`routeDocument.ts`）
 
-`createRouteStyleDocument` 以预设 `default` 为底，`sourcePolicy: 'replace'`，`symbolOverrides: {}`（避免全局覆盖压过规则），`label: { enabled: true, field: 'labelText' }`，`renderer.type: 'rules'` 共 17 条互斥规则（均带中文 `title` 供规则编辑器展示）：
+`createRouteStyleDocument` 以预设 `default` 为底，`sourcePolicy: 'replace'`，`symbolOverrides: {}`（避免全局覆盖压过规则），`label: { enabled: true, field: 'labelText' }`，`renderer.type: 'rules'` 共 22 条互斥规则（均带中文 `title` 供规则编辑器展示）：
 
 | 业务 `routeRole` | 默认符号覆写（`StyleDocument`） | 默认标注（取属性 `labelText`） |
 |------|------|--------|
 | `leg`（`legKind` = drive / ride / walk） | 驾车蓝 7px 白外衬；骑行绿 5px 白外衬；步行灰虚线 4px 白外衬 | 默认关闭（规则 `labelVisibility: 'off'`，可在规则编辑器改开） |
 | `leg`（`legKind` = bus / subway / railway） | 公交橙 6px；地铁紫 8px；铁路深灰 `dash-dot` 5px（均带白外衬，由编译器自动生成外衬/派生外衬） | 线中点标注 `labelText`（线路名，面板注入 `displayLabel`） |
-| `arrow`（驾车 / 骑行，Point） | 白芯 + 线路色描边三角 `pointShape: 'triangle'`；逐要素朝向写 `featureOverrides[id].symbol.rotation`（顺时针自北向度数） | 关闭 |
+| `arrow`（驾车 / 骑行 / 纯步行方案，Point） | 流线胶囊双人字方向箭头 SVG（`route-arrow-{drive,ride,walk}.svg`，`iconUrl` + `iconSize`）；逐要素朝向写 `featureOverrides[id].symbol.rotation`（顺时针自北向度数） | 关闭 |
 | `traffic`（驾车路况叠加，Line） | `trafficLevel` 规则：畅通绿 / 缓行黄 / 拥堵红 / 严重拥堵深红 / 未知灰，宽 4px 无外衬 | 关闭 |
 | `via`（途经站，Point） | 小圆点（半径 3.5px） | 关闭（防拥挤） |
 | `stop`（上/下车站与换乘站，Point） | 白底橙边圆点（同坐标上下车合并为 board / alight / transfer） | 站名（`offsetY: -18`） |
-| `start` / `end`（起终点，Point） | 起点绿、终点红圆形（半径 12px + 白边 3px） | `起 名称` / `终 名称`（写入 `labelText`） |
+| `start` / `end`（起终点，Point） | 起点绿、终点红圆形（半径 7px + 白边 2px） | `起 名称` / `终 名称`（写入 `labelText`） |
 
 关键约束（均有单测/编译管线保证）：
-- **方向箭头不翻转**：不用 OL `Text` `placement: 'line'` 字符箭头（会被正立规则翻转），改用 `SymbolSpec.pointShape = 'triangle'` + `featureOverrides.rotation`；OL `compileImage` 的 `RegularShape` 与 Cesium `markerImage` + `billboard.rotation = -toRadians(rotation)` 角度约定完全一致（0° 朝上/北，顺时针为正）。折线采样函数 `sampleRouteArrows`（OL）与 `sampleLegArrowBearings`（Cesium）均严格按坐标顺序求切向。
+- **方向箭头清晰且不随视角漂移**：不用 OL `Text` `placement: 'line'` 字符箭头（会被正立规则翻转）或等边三角形，改用 `SymbolSpec.iconUrl` 指向 `route-arrow-{drive,ride,walk}.svg` 流线胶囊双人字箭头 + `featureOverrides.rotation`（不设 `symbolOverrides.fillColor` 防 Cesium 单色染色）。OL `useRouteRendering` 传入 `{ mapSize }` 由 `fitExtent` 估算目标分辨率避免全国缩放下退化为单箭头；Cesium `sampleLegArrowBearings` 对市内/城际路段按对数曲线均匀分布 1–12 个箭头，并在 `cesiumPresentationBridge` 仅对 `route-arrow-*` 包装 `CallbackProperty(() => (Number(viewer.camera?.heading) || 0) + baseRad, false)` 以对齐三维旋转视角（规避 `alignedAxis` GLSL 除零 NaN）。纯步行方案（`plan.mode === 'walk'`）亦绘制灰蓝方向箭头，驾车/公交内的短步行接驳段保持无箭头。
 - **不写 `label.placement: 'line'`**：Cesium `linePlacement` 能力为 `unsupported`，若在规则里写 `placement: 'line'`，`updatePresentation` 会因 `CAPABILITY_UNSUPPORTED` 拒绝用户在三维对该图层的任何后续编辑。默认 `'point'` 在 OL（`getCoordinateAt(0.5)`）与 Cesium（线锚点）下都落在线中点，双端一致且用户编辑不被拒。
 - **无步骤脏要素污染业务图层**：步骤几何不进路线业务图层，也不再画 `stepEnd` 序号圆标；默认不会误在起点旁压橙色「2」徽标。
 
@@ -229,7 +229,7 @@ postStr: { keyWord, level: 12, mapBound, queryType: 1, start, count }
 `useCesiumRouteRendering.ts` 消费同一 `RoutePlan`（结构类型在 `cesiumRoutePlan.ts` 本地声明）：
 
 - 只把 `buildCesiumRouteEntitySpecs` 产出的业务描述转换为 Cesium 业务实体（`polyline` 带 `clampToGround: true` 或 `point`，均附 `new C.PropertyBag(properties)`，不创建任何私有标签/徽标/箭头贴图实体），登记进 `handle.entities` 作为 `getEntitiesById(id)` 数据源。
-- `registerDrawing({ id, name, category: 'route' })` 建档后调用 `cesiumLayersStore.setPresentation(id, nextDoc)` 写入种子 `StyleDocument`，由既有 `cesiumPresentationBridge` 在 `sync()` 注册端口并调用 `applyCesiumEntityPresentation` 统一编译线宽/材质/派生外衬/点形/三角旋转与派生标注，并交 `layout.setLayer` 做标签避让；透明度由桥接 `applyVectorDataSourceOpacity` 统一合成（`setOpacity` 调 `replayPresentation` 回放当前文档）。
+- `registerDrawing({ id, name, category: 'route' })` 建档后调用 `cesiumLayersStore.setPresentation(id, nextDoc)` 写入种子 `StyleDocument`，由既有 `cesiumPresentationBridge` 在 `sync()` 注册端口并调用 `applyCesiumEntityPresentation` 统一编译线宽/材质/派生外衬/点形/方向箭头广告牌（含相机 `heading` 实时对齐）与派生标注，并交 `layout.setLayer` 做标签避让；透明度由桥接 `applyVectorDataSourceOpacity` 统一合成（`setOpacity` 调 `replayPresentation` 回放当前文档）。
 - `route` 已在 `STYLE_SUPPORTED_TYPES` / `OPACITY_SUPPORTED_TYPES` / `VECTOR_TYPES` 与桥接 `supported` 列表内，TOC 右键「样式设置」与「开启/关闭标注」在三维同样可用。
 - 步骤选中 / 悬停高亮使用独立临时地面线实体（`activeEntities` / `previewEntities`，不属于 `handle.entities`），颜色取自统一 `StyleDocument` 的 `selected` 状态色，移除图层或重绘时清理。
 
@@ -254,7 +254,7 @@ postStr: { keyWord, level: 12, mapBound, queryType: 1, start, count }
 1. 天地图无骑行接口，骑行在高德不可用时没有兜底，只能显式报错。
 2. 铁路段或缺失真实折线的公交段（高德 / 天地图）不伪造直线，仅能给出明确提醒并引导换源或调整起终点。
 3. 公交票价、打车参考依赖高德返回，天地图降级结果没有这些字段。
-4. 统一符号编译器在 Cesium 对贴地折线的材质、点/三角广告牌与标签锚点由其通用编译实现决定（标签统一为点/线中点锚点文字，不支持 OL 式沿线排字）。
+4. 统一符号编译器在 Cesium 对贴地折线的材质、点/方向箭头广告牌与标签锚点由其通用编译实现决定（标签统一为点/线中点锚点文字，不支持 OL 式沿线排字）。
 5. 在线依赖：路径质量与可用性完全依赖上游服务，无本地路网兜底；`v2/search` 默认 `mapBound` 为全国范围，未利用当前视图缩小搜索域。
 
 **升级方向：**

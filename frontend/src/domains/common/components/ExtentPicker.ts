@@ -20,14 +20,15 @@ import {
 import type OlMap from 'ol/Map';
 import type Geometry from 'ol/geom/Geometry';
 import { fromExtent as polygonFromExtent } from 'ol/geom/Polygon';
+import MultiLineString from 'ol/geom/MultiLineString';
+import Point from 'ol/geom/Point';
 import { fromLonLat, toLonLat } from 'ol/proj';
 import DragBox, { type DragBoxEvent } from 'ol/interaction/DragBox';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import Feature from 'ol/Feature';
-import { Fill, Stroke, Style } from 'ol/style';
-import { getCartographicSymbolTemplate, getDashArray, getPreset } from '@common/portrayal';
-import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, FolderTree, Loader2, Upload } from '@lucide/vue';
+import { Fill, Stroke, Style, Text } from 'ol/style';
+import { BoxSelect, CircleCheck, Crosshair, Eraser, Eye, EyeOff, FolderTree, Loader2, Upload } from '@lucide/vue';
 import { formatCoordinateValue } from '@common/map-view/coordinateFormatter';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
@@ -50,6 +51,19 @@ import {
     trimExtentNumber,
 } from '@common/data-import/utils/extentMetrics';
 import {
+    buildCornerBracketCoords,
+    computeAdaptiveCornerLength,
+    formatExtentFrameLabel,
+    resolveExtentFramePalette,
+    type ExtentFramePalette,
+} from '@common/data-import/utils/extentFrameStyle';
+import CesiumExtentPicker from './CesiumExtentPicker.vue';
+
+interface CesiumPickerBridge {
+    getViewer: () => any;
+    getCesium: () => any;
+}
+import {
     hasExtentSourceReader,
     readRegisteredExtentSources,
 } from '@common/data-import/utils/extentSourceRegistry';
@@ -70,11 +84,18 @@ type EmitsType = {
     'extent-clear': [];
     /** 范围来源变化，便于调用方做差异化提示（如「来自边界文件」） */
     'extent-source': [source: ExtentSourceKind];
+    /** 地图覆盖层显隐状态变化（不影响已选 bbox 数值） */
+    'update:overlay-visible': [visible: boolean];
 };
 
 const propDefine = {
     /** 框选完成后是否保留蓝色覆盖层（默认 true，所有场景都显示） */
     showOverlay: {
+        type: Boolean,
+        default: true,
+    },
+    /** 所属面板/步骤当前是否处于可见激活态；切为 false 时取消拾取并暂隐覆盖层（保留 bbox） */
+    active: {
         type: Boolean,
         default: true,
     },
@@ -124,16 +145,18 @@ export default defineComponent({
     name: 'ExtentPicker',
     components: {
         BoxSelect,
+        CesiumExtentPicker,
         CircleCheck,
         Crosshair,
         Eraser,
         Eye,
+        EyeOff,
         FolderTree,
         Loader2,
         Upload,
     },
     props: propDefine,
-    emits: ['extent-change', 'extent-clear', 'extent-source'],
+    emits: ['extent-change', 'extent-clear', 'extent-source', 'update:overlay-visible'],
     setup(props, ctx) {
         return new Instance(props, ctx);
     },
@@ -146,6 +169,8 @@ export class Instance {
     // ========== 内部状态 ==========
     public picking = ref(false);
     public hasExtent = ref(false);
+    /** 地图蓝色覆盖层是否可见（与 bbox 数值解耦：隐藏不清空范围） */
+    public overlayVisible = ref(true);
     public extentLabel = ref('');
     /** 当前范围的来源，用于提示区区分「框选」与「来自文件/图层」 */
     public sourceKind = ref<ExtentSourceKind>('draw');
@@ -190,6 +215,22 @@ export class Instance {
 
     // ========== 注入地图实例 ==========
     private olMapRef: Ref<any> | null = inject<Ref<any> | null>('olMap', null);
+    private activeMapEngineRef: Ref<string> | null = inject<Ref<string> | null>('activeMapEngine', null);
+    private cesiumPickerBridge: CesiumPickerBridge | null = inject<CesiumPickerBridge | null>('cesiumPickerBridge', null);
+    public cesiumPickerRef = ref<any>(null);
+    /** 当前处于 3D Cesium 视图且宿主已提供三维桥时，自动委派给 CesiumExtentPicker */
+    public useCesiumPicker = computed<boolean>(
+        () => this.activeMapEngineRef?.value === 'cesium' && Boolean(this.cesiumPickerBridge),
+    );
+    public getCesiumViewer = () => this.cesiumPickerBridge?.getViewer?.() ?? null;
+    public getCesiumNamespace = () => this.cesiumPickerBridge?.getCesium?.() ?? null;
+    public activeEnabled = computed<boolean>(() => this.props.active);
+    public disabledEnabled = computed<boolean>(() => this.props.disabled);
+    public aspectRatioProp = computed<number | null>(() => this.props.aspectRatio);
+    public currentViewAspectRatioProp = computed<number | null>(() => this.props.currentViewAspectRatio);
+    public allowFileEnabled = computed<boolean>(() => this.props.allowFile);
+    public allowTocEnabled = computed<boolean>(() => this.props.allowToc);
+    public tocExtentSourcesProp = computed<ExtentTocSource[]>(() => this.props.tocExtentSources || []);
 
     /**
      * app 层注入的候选读取器。
@@ -239,9 +280,11 @@ export class Instance {
     private overlayLayer: VectorLayer<VectorSource> | null = null;
     private overlaySource: VectorSource | null = null;
 
-    // ========== 样式常量（懒加载） ==========
-    private PREVIEW_STYLE: Style | null = null;
-    private OVERLAY_STYLE: Style | null = null;
+    // ========== 样式缓存（按主题色板 key 失效，零硬编码 hex） ==========
+    private cachedPaletteKey = '';
+    private cachedPalette: ExtentFramePalette | null = null;
+    private cachedPreviewStyles: Style[] | null = null;
+    private cachedOverlayBaseStyles: Style[] | null = null;
 
     constructor(
         private props: ExtentPickerProps,
@@ -262,6 +305,36 @@ export class Instance {
             },
         );
 
+        // 面板切换/收起/向导切步时：取消未完成框选并暂隐覆盖层，保留 bbox 与用户显隐记忆
+        watch(
+            () => this.props.active,
+            (nextActive) => {
+                if (!nextActive && this.picking.value) this.cleanupInteraction();
+                this.syncOverlayVisibility();
+            },
+        );
+
+        watch(
+            () => this.props.showOverlay,
+            () => this.syncOverlayVisibility(),
+        );
+
+        // 从 OL 切到 Cesium 时清理隐藏画布上的旧选区交互与覆盖层，避免残留幽灵框
+        watch(
+            this.useCesiumPicker,
+            (isCesium) => {
+                if (isCesium) {
+                    this.cleanupInteraction();
+                    this.clearOverlayLayer();
+                    this.hasExtent.value = false;
+                    this.extentLabel.value = '';
+                    this.extent4326.value = null;
+                    this.currentExtent = null;
+                    this.currentExtent3857 = null;
+                }
+            },
+        );
+
         // ========== 生命周期清理 ==========
         onUnmounted(() => {
             this.cleanupInteraction();
@@ -274,6 +347,8 @@ export class Instance {
     public get disabled() {
         return this.props.disabled;
     }
+
+    public showOverlayEnabled = computed<boolean>(() => this.props.showOverlay);
 
     public get allowFile() {
         return this.props.allowFile;
@@ -383,37 +458,118 @@ export class Instance {
         return (val?.value ?? val ?? null) as OlMap | null;
     }
 
-    /** 获取红色预览样式（拖拽过程中） */
-    private getPreviewStyle(): Style {
-        if (!this.PREVIEW_STYLE) {
-            const preview = getPreset('invalid').symbol;
-            this.PREVIEW_STYLE = new Style({
-                stroke: new Stroke({
-                    color: preview.strokeColor,
-                    width: preview.strokeWidth,
-                    lineDash: getDashArray('dash'),
-                }),
-                fill: new Fill({ color: 'rgba(220, 38, 38, 0.12)' }),
-            });
+    private getPalette(): ExtentFramePalette {
+        const next = resolveExtentFramePalette();
+        if (this.cachedPaletteKey !== next.key) {
+            this.cachedPaletteKey = next.key;
+            this.cachedPalette = next;
+            this.cachedPreviewStyles = null;
+            this.cachedOverlayBaseStyles = null;
         }
-        return this.PREVIEW_STYLE;
+        return this.cachedPalette ?? next;
     }
 
-    /** 获取蓝色完成样式（框选完成后） */
-    private getOverlayStyle(): Style {
-        if (!this.OVERLAY_STYLE) {
-            const tpl = getCartographicSymbolTemplate('hydro_blue');
-            this.OVERLAY_STYLE = new Style({
-                stroke: new Stroke({
-                    color: tpl.polygon.strokeColor,
-                    width: tpl.polygon.strokeWidth,
-                    lineDash: getDashArray('dash'),
+    /** 拖拽预览态：白光晕外衬 + 珊瑚红虚线主框 + 极轻内部填色 */
+    private getPreviewStyle = (): Style[] => {
+        const p = this.getPalette();
+        if (!this.cachedPreviewStyles) {
+            this.cachedPreviewStyles = [
+                new Style({
+                    fill: new Fill({ color: p.previewFill }),
+                    stroke: new Stroke({ color: p.previewHalo, width: 4.5, lineJoin: 'round' }),
                 }),
-                fill: new Fill({ color: 'rgba(41, 128, 185, 0.16)' }),
-            });
+                new Style({
+                    stroke: new Stroke({ color: p.previewStroke, width: 2.2, lineDash: [8, 5], lineJoin: 'round' }),
+                }),
+            ];
         }
-        return this.OVERLAY_STYLE;
-    }
+        return this.cachedPreviewStyles;
+    };
+
+    /** 已确认取景框：双层反差边框 + 自适应四角 L 角标 + 中心准星 + 顶部尺寸标牌 */
+    private getOverlayStyle = (feature: any, resolution: number): Style[] => {
+        const p = this.getPalette();
+        if (!this.cachedOverlayBaseStyles) {
+            this.cachedOverlayBaseStyles = [
+                new Style({
+                    fill: new Fill({ color: p.overlayFill }),
+                    stroke: new Stroke({ color: p.overlayHalo, width: 4.5, lineJoin: 'round' }),
+                }),
+                new Style({
+                    stroke: new Stroke({ color: p.overlayStroke, width: 1.8, lineDash: [8, 5], lineJoin: 'round' }),
+                }),
+            ];
+        }
+        const geom = feature?.getGeometry?.();
+        const ext = geom?.getExtent?.();
+        if (!ext || ext.length < 4 || !Number.isFinite(resolution) || resolution <= 0) {
+            return this.cachedOverlayBaseStyles;
+        }
+        const [minX, minY, maxX, maxY] = ext;
+        const w = maxX - minX;
+        const h = maxY - minY;
+        const pxW = w / resolution;
+        const pxH = h / resolution;
+        const styles = [...this.cachedOverlayBaseStyles];
+
+        const cornerLen = computeAdaptiveCornerLength(Math.min(w, h), resolution, 10, 22);
+        if (cornerLen > 0) {
+            const bracketGeom = new MultiLineString(
+                buildCornerBracketCoords(minX, minY, maxX, maxY, cornerLen, cornerLen),
+            );
+            styles.push(
+                new Style({
+                    geometry: bracketGeom,
+                    stroke: new Stroke({ color: p.overlayHalo, width: 5.8, lineCap: 'square', lineJoin: 'miter' }),
+                }),
+                new Style({
+                    geometry: bracketGeom,
+                    stroke: new Stroke({ color: p.cornerStroke, width: 3.2, lineCap: 'square', lineJoin: 'miter' }),
+                }),
+            );
+        }
+
+        if (pxW >= 64 && pxH >= 64) {
+            const cx = (minX + maxX) / 2;
+            const cy = (minY + maxY) / 2;
+            const arm = Math.min(7 * resolution, Math.min(w, h) * 0.12);
+            const crossGeom = new MultiLineString([
+                [[cx - arm, cy], [cx + arm, cy]],
+                [[cx, cy - arm], [cx, cy + arm]],
+            ]);
+            styles.push(
+                new Style({
+                    geometry: crossGeom,
+                    stroke: new Stroke({ color: p.overlayHalo, width: 3.2, lineCap: 'round' }),
+                }),
+                new Style({
+                    geometry: crossGeom,
+                    stroke: new Stroke({ color: p.crosshairStroke, width: 1.5, lineCap: 'round' }),
+                }),
+            );
+        }
+
+        const labelText = pxW >= 96 ? String(feature.get?.('frameLabel') || '') : '';
+        if (labelText) {
+            styles.push(
+                new Style({
+                    geometry: new Point([(minX + maxX) / 2, maxY]),
+                    text: new Text({
+                        text: labelText,
+                        font: '600 11px system-ui, -apple-system, sans-serif',
+                        textBaseline: 'bottom',
+                        offsetY: -8,
+                        padding: [3, 7, 2, 7],
+                        fill: new Fill({ color: p.labelText }),
+                        backgroundFill: new Fill({ color: p.labelBg }),
+                        backgroundStroke: new Stroke({ color: p.labelBorder, width: 1 }),
+                    }),
+                }),
+            );
+        }
+
+        return styles;
+    };
 
     // ========== 预览图层管理 ==========
 
@@ -425,6 +581,11 @@ export class Instance {
             source: this.previewSource,
             style: this.getPreviewStyle(),
             zIndex: 99999,
+            properties: {
+                isSystemOverlay: true,
+                nonInteractive: true,
+                name: '__extent_picker_preview__',
+            },
         });
         map.addLayer(this.previewLayer);
     }
@@ -444,16 +605,23 @@ export class Instance {
 
     // ========== 持久化覆盖层管理 ==========
 
-    private showExtentOverlay(geometry: Geometry | null): void {
+    private showExtentOverlay(geometry: Geometry | null, frameLabel = ''): void {
         this.clearOverlayLayer();
         const map = this.getMap();
         if (!map || !geometry) return;
         this.overlaySource = new VectorSource();
-        this.overlaySource.addFeature(new Feature({ geometry }));
+        const feature = new Feature({ geometry });
+        if (frameLabel) feature.set('frameLabel', frameLabel);
+        this.overlaySource.addFeature(feature);
         this.overlayLayer = new VectorLayer({
             source: this.overlaySource,
-            style: this.getOverlayStyle(),
+            style: this.getOverlayStyle,
             zIndex: 9999,
+            properties: {
+                isSystemOverlay: true,
+                nonInteractive: true,
+                name: '__extent_picker_overlay__',
+            },
         });
         map.addLayer(this.overlayLayer);
     }
@@ -464,6 +632,79 @@ export class Instance {
         this.overlayLayer = null;
         this.overlaySource = null;
     }
+
+    private syncOverlayVisibility(): void {
+        const shouldShow = Boolean(
+            this.props.showOverlay
+            && this.props.active
+            && this.overlayVisible.value
+            && this.currentExtent3857,
+        );
+        if (!shouldShow) {
+            this.overlayLayer?.setVisible(false);
+            return;
+        }
+        if (this.overlayLayer) {
+            this.overlayLayer.setVisible(true);
+            return;
+        }
+        this.showExtentOverlay(
+            polygonFromExtent(this.currentExtent3857!),
+            formatExtentFrameLabel(this.currentExtent),
+        );
+    }
+
+    public forwardExtentChange = (payload: ExtentChangePayload): void => {
+        this.ctx.emit('extent-change', payload);
+    };
+    public forwardExtentClear = (): void => {
+        this.ctx.emit('extent-clear');
+    };
+    public forwardExtentSource = (source: ExtentSourceKind): void => {
+        this.ctx.emit('extent-source', source);
+    };
+    public forwardOverlayVisible = (visible: boolean): void => {
+        this.ctx.emit('update:overlay-visible', visible);
+    };
+
+    /** 仅切换地图覆盖层显隐，不修改或清空已选范围数值 */
+    public setOverlayVisible = (visible: boolean): void => {
+        if (this.useCesiumPicker.value) {
+            this.cesiumPickerRef.value?.setOverlayVisible?.(visible);
+            return;
+        }
+        const next = Boolean(visible);
+        if (!next && this.picking.value) this.cleanupInteraction();
+        const changed = this.overlayVisible.value !== next;
+        this.overlayVisible.value = next;
+        this.syncOverlayVisibility();
+        if (changed) this.ctx.emit('update:overlay-visible', next);
+    };
+
+    public hideOverlay = (): void => {
+        if (this.useCesiumPicker.value) {
+            this.cesiumPickerRef.value?.hideOverlay?.();
+            return;
+        }
+        this.setOverlayVisible(false);
+    };
+
+    public revealOverlay = (): void => {
+        if (this.useCesiumPicker.value) {
+            this.cesiumPickerRef.value?.revealOverlay?.();
+            return;
+        }
+        this.setOverlayVisible(true);
+    };
+
+    public toggleOverlayVisible = (): void => {
+        if (this.useCesiumPicker.value) {
+            this.cesiumPickerRef.value?.toggleOverlayVisible?.();
+            return;
+        }
+        if (!this.hasExtent.value) return;
+        this.setOverlayVisible(!this.overlayVisible.value);
+    };
 
     // ========== 框选交互 ==========
 
@@ -495,13 +736,20 @@ export class Instance {
 
     private commitExtent3857(ext: Extent3857, showOverlay: boolean, sourceLabel = ''): void {
         this.currentExtent3857 = ext;
-        if (showOverlay) {
-            this.showExtentOverlay(polygonFromExtent(ext));
-        }
-
         const [minLon, minLat] = toLonLat([ext[0], ext[1]]);
         const [maxLon, maxLat] = toLonLat([ext[2], ext[3]]);
         this.currentExtent = [minLon, minLat, maxLon, maxLat];
+        const frameLabel = formatExtentFrameLabel(this.currentExtent);
+
+        const wasHidden = !this.overlayVisible.value;
+        this.overlayVisible.value = true;
+        if (showOverlay && this.props.active) {
+            this.showExtentOverlay(polygonFromExtent(ext), frameLabel);
+        } else {
+            // 非激活或关闭覆盖层时不立即绘制，保留几何状态待激活/显式展开时重建
+            this.clearOverlayLayer();
+        }
+        if (wasHidden) this.ctx.emit('update:overlay-visible', true);
 
         this.hasExtent.value = true;
         const box = `${formatCoordinateValue(minLon)},${formatCoordinateValue(minLat)} → ${formatCoordinateValue(maxLon)},${formatCoordinateValue(maxLat)}`;
@@ -520,6 +768,10 @@ export class Instance {
      * 而蓝色覆盖层展示的就是最终会被导出的矩形，用户所见即所得。
      */
     public applyExtent4326 = (bbox: [number, number, number, number], source: ExtentSourceKind, sourceLabel = ''): void => {
+        if (this.useCesiumPicker.value) {
+            this.cesiumPickerRef.value?.applyExtent4326?.(bbox, source, sourceLabel);
+            return;
+        }
         if (!bbox || bbox.length < 4 || !bbox.every(Number.isFinite)) return;
         const [minLon, minLat, maxLon, maxLat] = bbox;
         if (maxLon <= minLon || maxLat <= minLat) return;
@@ -638,6 +890,10 @@ export class Instance {
 
     /** 开始拖拽框选 */
     public startPick = (): void => {
+        if (this.useCesiumPicker.value) {
+            this.cesiumPickerRef.value?.startPick?.();
+            return;
+        }
         const map = this.getMap();
         if (!map) return;
 
@@ -650,7 +906,7 @@ export class Instance {
         this.dragBoxInteraction = new DragBox({
             condition: () => true,
             // 锁定比例时隐藏 OL 原生自由比例 DOM 框，由 VectorLayer 精确渲染受约束矩形
-            className: lockedRatio ? 'ol-dragbox extent-picker-dragbox-hidden' : 'ol-dragbox',
+            className: lockedRatio ? 'ol-dragbox extent-picker-dragbox-hidden' : 'ol-dragbox extent-picker-dragbox',
             // 单边横向/纵向拖拽也允许按拖拽距离成框，不被默认像素面积阈值拒绝
             boxEndCondition: (_mapBrowserEvent, startPixel, endPixel) =>
                 Math.hypot(endPixel[0] - startPixel[0], endPixel[1] - startPixel[1]) >= 8,
@@ -719,14 +975,28 @@ export class Instance {
 
     /** 获取当前地图可视范围 */
     public getMapViewExtent = (): void => {
+        if (this.useCesiumPicker.value) {
+            this.cesiumPickerRef.value?.getMapViewExtent?.();
+            return;
+        }
         const map = this.getMap();
         if (!map) return;
+
+        const size = map.getSize?.();
+        if (!Array.isArray(size) || size.length < 2 || !(size[0] > 0) || !(size[1] > 0)) {
+            this.message.warning(this.t('extent.viewUnavailable'));
+            return;
+        }
+        const view = map.getView();
+        const ext = view.calculateExtent(size);
+        if (!Array.isArray(ext) || ext.length < 4 || !ext.every(Number.isFinite) || ext[2] <= ext[0] || ext[3] <= ext[1]) {
+            this.message.warning(this.t('extent.viewUnavailable'));
+            return;
+        }
 
         this.cleanupInteraction();
         this.clearOverlayLayer();
 
-        const view = map.getView();
-        const ext = view.calculateExtent(map.getSize());
         const rawExt: Extent3857 = [ext[0], ext[1], ext[2], ext[3]];
         const ratio = this.getCurrentViewAspectRatio();
         // 锁定/兜底比例 → 内接该比例；自由比例 → 保留视图自身比例但向内缩一圈。
@@ -744,8 +1014,14 @@ export class Instance {
 
     /** 清除选区 */
     public clearExtent = (): void => {
+        if (this.useCesiumPicker.value) {
+            this.cesiumPickerRef.value?.clearExtent?.();
+            return;
+        }
         this.cleanupInteraction();
         this.clearOverlayLayer();
+        const wasHidden = !this.overlayVisible.value;
+        this.overlayVisible.value = true;
         this.hasExtent.value = false;
         this.extentLabel.value = '';
         this.sourceKind.value = 'draw';
@@ -753,6 +1029,7 @@ export class Instance {
         this.currentExtent = null;
         this.currentExtent3857 = null;
         this.extent4326.value = null;
+        if (wasHidden) this.ctx.emit('update:overlay-visible', true);
         this.ctx.emit('extent-clear');
     };
 }

@@ -72,6 +72,7 @@ export class Instance {
 
 	// ── 工具与参数 ──
 	public activeTool = ref('');
+	public extentPickerRef = ref<any>(null);
 	public bufferRadius = ref(1000);
 	public targetLayerId = ref('');
 	public layerA = ref('');
@@ -292,6 +293,7 @@ export class Instance {
 			gridType: this.gridType.value,
 			gridSize: this.gridSize.value,
 		});
+		this.extentPickerRef.value?.hideOverlay?.();
 		const gridLabel = this.gridType.value === 'hexbin' ? this.t('spatial.hexLabel') : this.t('spatial.squareLabel');
 		this.showResult('success', this.t('spatial.aggregateSubmitted', { grid: gridLabel }));
 	};
@@ -326,6 +328,7 @@ export class Instance {
 			geometryType: this.fishnetGeometryType.value,
 			createCenterPoints: this.fishnetCreatePoints.value,
 		});
+		this.extentPickerRef.value?.hideOverlay?.();
 		const typeLabel = this.fishnetGeometryType.value === 'polygon' ? this.t('spatial.fishnetPolygon') : this.t('spatial.fishnetLine');
 		const pointLabel = this.fishnetCreatePoints.value ? this.t('spatial.fishnetWithCenter') : '';
 		this.showResult(

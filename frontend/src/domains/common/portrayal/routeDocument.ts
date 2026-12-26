@@ -14,6 +14,9 @@
  * - 颜色统一写 `rgb(...)` 字符串，避免 UI 约定门禁的 hex 棘轮膨胀。
  */
 
+import driveArrowIconUrl from '@/assets/icons/route-arrow-drive.svg';
+import rideArrowIconUrl from '@/assets/icons/route-arrow-ride.svg';
+import walkArrowIconUrl from '@/assets/icons/route-arrow-walk.svg';
 import { createStyleDocument } from './documents';
 import type { Expression, LabelSpec, PresentationOverride, RendererRule, StyleDocument, SymbolSpec } from './types';
 
@@ -113,23 +116,29 @@ function buildPointRules(): RendererRule[] {
         pointShape: 'circle', pointRadius: radius, fillColor: color, fillOpacity: 1,
         strokeColor: WHITE, strokeOpacity: 1, strokeWidth: width,
     });
-    const arrowSymbol = (borderColor: string): Partial<SymbolSpec> => ({
-        pointShape: 'triangle', pointRadius: 6.5, fillColor: WHITE, fillOpacity: 1,
-        strokeColor: borderColor, strokeOpacity: 1, strokeWidth: 1.6, rotation: 0,
+    const arrowSymbol = (iconUrl: string, borderColor: string, iconSize = 22): Partial<SymbolSpec> => ({
+        iconUrl, iconSize, fillOpacity: 1, strokeColor: borderColor, strokeOpacity: 1, rotation: 0,
     });
     return [
         {
             id: 'route-arrow-drive',
             title: '驾车方向箭头',
             filter: arrowFilter('drive'),
-            symbol: arrowSymbol('rgb(37, 99, 235)'),
+            symbol: arrowSymbol(driveArrowIconUrl, 'rgb(37, 99, 235)', 22),
             labelVisibility: 'off',
         },
         {
             id: 'route-arrow-ride',
             title: '骑行方向箭头',
             filter: arrowFilter('ride'),
-            symbol: arrowSymbol('rgb(16, 185, 129)'),
+            symbol: arrowSymbol(rideArrowIconUrl, 'rgb(16, 185, 129)', 20),
+            labelVisibility: 'off',
+        },
+        {
+            id: 'route-arrow-walk',
+            title: '步行方向箭头',
+            filter: arrowFilter('walk'),
+            symbol: arrowSymbol(walkArrowIconUrl, 'rgb(107, 114, 128)', 20),
             labelVisibility: 'off',
         },
         {
@@ -146,32 +155,32 @@ function buildPointRules(): RendererRule[] {
             id: 'route-waypoint',
             title: '驾车途经点',
             filter: { op: 'all', args: [eq('routeRole', 'stop'), eq('stopRole', 'waypoint')] },
-            symbol: markerSymbol('rgb(245, 158, 11)', 2.5, 8),
-            label: { ...labelBase, offsetY: -18, fontSize: 11, fontWeight: 'bold', color: 'rgb(146, 64, 14)' },
+            symbol: markerSymbol('rgb(245, 158, 11)', 2, 6),
+            label: { ...labelBase, offsetY: -15, fontSize: 11, fontWeight: 'bold', color: 'rgb(146, 64, 14)' },
         },
         {
             id: 'route-stop',
             title: '上车站与换乘站',
             filter: eq('routeRole', 'stop'),
             symbol: {
-                pointShape: 'circle', pointRadius: 6, fillColor: WHITE, fillOpacity: 1,
-                strokeColor: 'rgb(245, 158, 11)', strokeOpacity: 1, strokeWidth: 2.5,
+                pointShape: 'circle', pointRadius: 5, fillColor: WHITE, fillOpacity: 1,
+                strokeColor: 'rgb(245, 158, 11)', strokeOpacity: 1, strokeWidth: 2,
             },
-            label: { ...labelBase, offsetY: -18, fontSize: 11 },
+            label: { ...labelBase, offsetY: -14, fontSize: 11 },
         },
         {
             id: 'route-start',
             title: '起点',
             filter: eq('routeRole', 'start'),
-            symbol: markerSymbol('rgb(16, 185, 129)', 3, 12),
-            label: { ...labelBase, offsetY: -22, fontSize: 12, fontWeight: 'bold', color: 'rgb(6, 95, 70)' },
+            symbol: markerSymbol('rgb(16, 185, 129)', 2, 7),
+            label: { ...labelBase, offsetY: -16, fontSize: 12, fontWeight: 'bold', color: 'rgb(6, 95, 70)' },
         },
         {
             id: 'route-end',
             title: '终点',
             filter: eq('routeRole', 'end'),
-            symbol: markerSymbol('rgb(239, 68, 68)', 3, 12),
-            label: { ...labelBase, offsetY: -22, fontSize: 12, fontWeight: 'bold', color: 'rgb(153, 27, 27)' },
+            symbol: markerSymbol('rgb(239, 68, 68)', 2, 7),
+            label: { ...labelBase, offsetY: -16, fontSize: 12, fontWeight: 'bold', color: 'rgb(153, 27, 27)' },
         },
     ];
 }

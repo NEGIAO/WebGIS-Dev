@@ -55,6 +55,29 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         return records.value.find((item) => String(item.id) === key) || null;
     }
 
+    /** 注册期声明查询能力：Cesium 侧无属性表，仅提供元数据展示 */
+    function registerRecordQuerySource(record: CesiumLayerRecord): void {
+        const descriptor: QuerySourceRegistration = {
+            id: `cesium:${record.id}`,
+            nodeId: `cesium:${record.id}`,
+            kind: 'vector',
+            engine: 'cesium',
+            name: record.name,
+            queryable: true,
+            matcher: (ctx) => String(ctx.nodeId || '').startsWith(`cesium:${record.id}`),
+            resolve: () => null,
+            capabilities: { attributeTable: false, identify: false },
+        };
+        registerQuerySource({
+            ...descriptor,
+            resolve: () => buildQueryEnvelope(descriptor, [
+                { key: '图层名称', label: '图层名称', value: record.name },
+                { key: '图层类型', label: '图层类型', value: record.type },
+                { key: '要素数量', label: '要素数量', value: record.featureCount ?? '—' },
+            ]),
+        });
+    }
+
     /**
      * 与 loadedDataSources 差量同步（CesiumContainer watch 调用）：
      * 新增建档（默认可见/不透明），消失删档，已有记录保留用户改过的元数据。
@@ -73,6 +96,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             rasterBandCount?: number;
             rasterColorRamp?: string | null;
             canTransferTo2D?: boolean;
+            labelVisible?: boolean;
         }> = [],
     ): void {
         const now = Date.now();
@@ -144,6 +168,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
                     visible: true,
                     opacity: 1,
                     supportsOpacity: OPACITY_SUPPORTED_TYPES.has(type),
+                    ...(typeof item.labelVisible === 'boolean' ? { labelVisible: item.labelVisible } : {}),
                     createdAt: now,
                     featureCount: Number.isFinite(item.featureCount)
                         ? Number(item.featureCount)
@@ -177,27 +202,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         for (const id of previousIds) {
             if (!nextIds.has(id) && !keptIds.has(id)) unregisterQuerySource(`cesium:${id}`);
         }
-        for (const record of added) {
-            const descriptor: QuerySourceRegistration = {
-                id: `cesium:${record.id}`,
-                nodeId: `cesium:${record.id}`,
-                kind: 'vector',
-                engine: 'cesium',
-                name: record.name,
-                queryable: true,
-                matcher: (ctx) => String(ctx.nodeId || '').startsWith(`cesium:${record.id}`),
-                resolve: () => null,
-                capabilities: { attributeTable: false, identify: false },
-            };
-            registerQuerySource({
-                ...descriptor,
-                resolve: () => buildQueryEnvelope(descriptor, [
-                    { key: '图层名称', label: '图层名称', value: record.name },
-                    { key: '图层类型', label: '图层类型', value: record.type },
-                    { key: '要素数量', label: '要素数量', value: record.featureCount ?? '—' },
-                ]),
-            });
-        }
+        for (const record of added) registerRecordQuerySource(record);
     }
 
     /**
@@ -319,6 +324,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         adapter?.remove(key);
         // draw / route 类无 loadedDataSources 回声链路，由 store 即时删档
         if (MANAGED_CATEGORIES.has(record.category || 'data')) {
+            unregisterQuerySource(`cesium:${key}`);
             records.value = records.value.filter((item) => item.id !== key);
         }
 
@@ -336,32 +342,33 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         name: string;
         category: 'draw' | 'route';
         shapeType?: string;
+        featureCount?: number;
     }): void {
         const id = String(input?.id || '').trim();
-        if (!id) return;
-        if (getRecord(id)) return;
+        if (!id || getRecord(id)) return;
         const category = input.category === 'route' ? 'route' : 'draw';
-        records.value = [
-            ...records.value,
-            {
-                id,
-                name: String(input.name || '未命名').slice(0, 60),
-                type: category,
-                category,
-                shapeType: input.shapeType ? String(input.shapeType) : undefined,
-                engine: 'cesium' as const,
-                visible: true,
-                opacity: 1,
-                // draw 与 route 都走「per-handle 实体颜色缩放」，故均为 true
-                supportsOpacity: true,
-                createdAt: Date.now(),
-            },
-        ];
+        const nextRecord: CesiumLayerRecord = {
+            id,
+            name: String(input.name || '未命名').slice(0, 60),
+            type: category,
+            category,
+            shapeType: input.shapeType ? String(input.shapeType) : undefined,
+            featureCount: Number.isFinite(input.featureCount) ? Number(input.featureCount) : undefined,
+            engine: 'cesium' as const,
+            visible: true,
+            opacity: 1,
+            supportsOpacity: true,
+            createdAt: Date.now(),
+        };
+        records.value = [...records.value, nextRecord];
+        registerRecordQuerySource(nextRecord);
     }
 
     /** 纯元数据删档（不触发 adapter；绘制管理器清空链路使用，避免回调环路） */
     function purgeRecord(id: string): void {
-        records.value = records.value.filter((item) => item.id !== String(id));
+        const key = String(id);
+        unregisterQuerySource(`cesium:${key}`);
+        records.value = records.value.filter((item) => item.id !== key);
     }
 
     /** 3D Tiles 高程调节（回写 record 供 TOC 滑杆取值） */

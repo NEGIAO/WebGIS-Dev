@@ -811,6 +811,8 @@ export default {
         pickAgain: '重新框选',
         picking: '框选中...',
         currentView: '当前视图',
+        hideOverlay: '隐藏范围框',
+        showOverlay: '显示范围框',
         clear: '清除',
         hintPicking: '在地图上拖拽矩形框选范围',
         hintIdle: '拖拽框选、上传边界文件或点击“当前视图”获取范围',

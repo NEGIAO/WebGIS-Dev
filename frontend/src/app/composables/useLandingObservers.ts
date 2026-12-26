@@ -13,10 +13,37 @@ export interface LandingObserversDeps {
 export function useLandingObservers(deps: LandingObserversDeps) {
 	let statObserver: IntersectionObserver | null = null;
 	let statRafId = 0;
+	const extraRafIds: number[] = [];
 	let featureObserver: IntersectionObserver | null = null;
 	let revealObserver: IntersectionObserver | null = null;
 	let anchorObserver: IntersectionObserver | null = null;
 	let viewportMediaQuery: MediaQueryList | null = null;
+
+	const rollNumberText = (el: HTMLElement, duration = 900) => {
+		const raw = (el.textContent || '').trim();
+		const target = Number.parseInt(raw, 10);
+		if (!Number.isFinite(target) || target <= 0) return;
+		const padLen = raw.length;
+		const startTime = performance.now();
+		const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+		el.textContent = '0'.padStart(padLen, '0');
+		const tick = (now: number) => {
+			const progress = Math.min(1, (now - startTime) / duration);
+			const eased = easeOutCubic(progress);
+			el.textContent = String(Math.round(target * eased)).padStart(padLen, '0');
+			if (progress < 1) {
+				extraRafIds.push(requestAnimationFrame(tick));
+			}
+		};
+		extraRafIds.push(requestAnimationFrame(tick));
+	};
+
+	const cancelExtraRafs = () => {
+		while (extraRafIds.length > 0) {
+			const id = extraRafIds.pop();
+			if (id) cancelAnimationFrame(id);
+		}
+	};
 
 	const rollStatsToFinal = () => {
 		const targets = deps.heroStats.value.map((stat: any) => (stat.num != null ? stat.num : null));
@@ -96,6 +123,7 @@ export function useLandingObservers(deps: LandingObserversDeps) {
 			featureObserver.disconnect();
 			featureObserver = null;
 		}
+		cancelExtraRafs();
 	};
 
 	const observeReveal = () => {
@@ -105,15 +133,25 @@ export function useLandingObservers(deps: LandingObserversDeps) {
 			window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		if (prefersReduced || typeof IntersectionObserver !== 'function') return;
 		const targets = document.querySelectorAll(
-			'.section-head, .tech-badges, .oss-support, .cta-card, .footer-quick, .footer-rule, .footer-meta'
+			'.section-head, .tech-badges, .feature-no, .tech-layer__no, .oss-support, .cta-card, .footer-quick, .footer-rule, .footer-meta'
 		);
 		if (!targets.length) return;
-		targets.forEach((target) => target.classList.add('reveal-pending'));
+		const isCountTarget = (el: Element) =>
+			el.classList.contains('feature-no') || el.classList.contains('tech-layer__no');
+		targets.forEach((target) => {
+			if (!isCountTarget(target)) {
+				target.classList.add('reveal-pending');
+			}
+		});
 		revealObserver = new IntersectionObserver(
 			(entries, observer) => {
 				entries.forEach((entry) => {
 					if (entry.isIntersecting) {
-						entry.target.classList.add('reveal-in');
+						if (isCountTarget(entry.target)) {
+							rollNumberText(entry.target as HTMLElement);
+						} else {
+							entry.target.classList.add('reveal-in');
+						}
 						observer.unobserve(entry.target);
 					}
 				});

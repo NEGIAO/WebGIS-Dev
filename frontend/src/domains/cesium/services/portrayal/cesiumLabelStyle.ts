@@ -18,7 +18,12 @@ export function validateCesiumLabelDistance(label: LabelSpec): void {
     }
 }
 
-/** 从共享文字配方生成原生选项；深度测试默认开启，不自动穿透地形。 */
+/**
+ * 从共享文字配方生成原生选项。
+ * 贴地标注（CLAMP_TO_GROUND）须关闭硬件深度测试：Cesium 1.132 下屏幕偏移的字形仍沿用锚点常数对数深度，
+ * 在 curved ellipsoid / terrain 上会被部分裁切（与 terrainClampService / raiseClampedBillboards 契约一致）；
+ * 非贴地三维标注仍遵循 label.depthTest。背面地平线剔除由 cesiumLabelLayout 的 EllipsoidalOccluder 负责。
+ */
 export function cesiumLabelOptions(C: typeof Cesium, label: LabelSpec, text: string, clamp = false): Cesium.LabelGraphics.ConstructorOptions {
     validateCesiumLabelDistance(label);
     const padX = label.paddingX ?? label.padding;
@@ -39,7 +44,7 @@ export function cesiumLabelOptions(C: typeof Cesium, label: LabelSpec, text: str
         verticalOrigin: C.VerticalOrigin.CENTER,
         heightReference: clamp ? C.HeightReference.CLAMP_TO_GROUND : C.HeightReference.NONE,
         distanceDisplayCondition: new C.DistanceDisplayCondition(label.nearDistance, label.farDistance),
-        disableDepthTestDistance: label.depthTest ? 0 : Number.POSITIVE_INFINITY,
+        disableDepthTestDistance: clamp || !label.depthTest ? Number.POSITIVE_INFINITY : 0,
         scaleByDistance: label.scaleByDistance ? new C.NearFarScalar(500, 1, 300000, 0.5) : undefined,
     };
 }
@@ -77,7 +82,7 @@ export function cesiumPillBillboard(C: typeof Cesium, label: LabelSpec, text: st
             verticalOrigin: C.VerticalOrigin.CENTER,
             heightReference: clamp ? C.HeightReference.CLAMP_TO_GROUND : C.HeightReference.NONE,
             distanceDisplayCondition: new C.DistanceDisplayCondition(label.nearDistance, label.farDistance),
-            disableDepthTestDistance: label.depthTest ? 0 : Number.POSITIVE_INFINITY,
+            disableDepthTestDistance: clamp || !label.depthTest ? Number.POSITIVE_INFINITY : 0,
             scaleByDistance: label.scaleByDistance ? new C.NearFarScalar(500, 1, 300000, 0.5) : undefined,
         },
     };

@@ -1,7 +1,7 @@
 {
-  "cesium_container_gzip_kb": 188.08,
+  "cesium_container_gzip_kb": 188.21,
   "entry_closure_gzip_kb": 86.02,
-  "entry_js_gzip_kb": 23.88,
-  "home_view_gzip_kb": 208.62,
+  "entry_js_gzip_kb": 23.87,
+  "home_view_gzip_kb": 208.61,
   "landing_view_gzip_kb": 14.2
 }

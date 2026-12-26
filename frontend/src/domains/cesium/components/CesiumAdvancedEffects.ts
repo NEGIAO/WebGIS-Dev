@@ -252,12 +252,12 @@ export class Instance {
 
 	private bootstrapWhenReady() {
 		let attempts = 0;
-		this.bootstrapTimer = window.setInterval(async () => {
+		this.bootstrapTimer = window.setInterval(() => {
 			attempts += 1;
 			const viewer = this.props.getViewer?.();
 			const Cesium = this.props.getCesium?.() || (window as any).Cesium;
 
-			if (viewer && Cesium) {
+			if (isViewerAlive(viewer) && Cesium) {
 				clearInterval(this.bootstrapTimer as number);
 				this.bootstrapTimer = null;
 				try {
@@ -345,9 +345,9 @@ export class Instance {
 		this.initAmbientOcclusion(viewer, Cesium);
 		this.initTiltShiftStage(viewer, Cesium);
 
-		// 仅在用户已开启大气效果时应用，否则恢复原始状态
+		// 仅在用户已开启大气效果时应用，否则恢复原始状态并标记已恢复，避免首帧 preRender 重复恢复
 		if (this.atmosphereEnabled.value) this.applyAtmosphereEnhancement(viewer, Cesium, 1200);
-		else this.restoreAtmosphereState(viewer);
+		else { this.restoreAtmosphereState(viewer); this.atmosphereRestoredOnce = true; }
 	}
 
 	private initRenderErrorGuard(viewer: any) {
@@ -375,6 +375,8 @@ export class Instance {
 		if (this.fogStage) this.fogStage.enabled = false;
 		if (this.tiltShiftStage) this.tiltShiftStage.enabled = false;
 		if (this.ambientOcclusionStage) this.ambientOcclusionStage.enabled = false;
+		const viewer = this.props.getViewer?.();
+		if (isViewerAlive(viewer)) { this.restoreAtmosphereState(viewer); this.atmosphereRestoredOnce = true; }
 	}
 
 	//#endregion
@@ -667,18 +669,18 @@ export class Instance {
 		this.hasRenderErrorNotified = false;
 	}
 
-	private _scratchCartographic: any = null;
+	private scratchCartographic: any = null;
 
 	private getCameraHeight(viewer: any) {
 		const ellipsoid = viewer?.scene?.globe?.ellipsoid;
 		const position = viewer?.camera?.positionWC;
 		if (!ellipsoid || !position) return 0;
 		const Cesium = this.props.getCesium?.() || (window as any).Cesium;
-		if (!this._scratchCartographic && Cesium?.Cartographic) {
-			this._scratchCartographic = new Cesium.Cartographic();
+		if (!this.scratchCartographic && Cesium?.Cartographic) {
+			this.scratchCartographic = new Cesium.Cartographic();
 		}
-		const cartographic = this._scratchCartographic
-			? ellipsoid.cartesianToCartographic(position, this._scratchCartographic)
+		const cartographic = this.scratchCartographic
+			? ellipsoid.cartesianToCartographic(position, this.scratchCartographic)
 			: ellipsoid.cartesianToCartographic(position);
 		return Math.max(0, Number(cartographic?.height ?? 0));
 	}

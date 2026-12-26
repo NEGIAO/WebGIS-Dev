@@ -318,4 +318,33 @@ describe('Cesium expression SDK integration', () => {
         expect(restored.measurement).toBe(0);
         expect(resolvePresentation(createStyleDocument()).label.depthTest).toBe(true);
     });
+
+    it('clamped labels, pills, and preserved source labels disable hardware depth test to avoid Cesium 1.132 clipping', () => {
+        const label = { ...resolvePresentation(createStyleDocument()).label, enabled: true, depthTest: true, backgroundEnabled: true, borderRadius: 999 };
+        expect(cesiumLabelOptions(C, label, '贴地标注', true).disableDepthTestDistance).toBe(Number.POSITIVE_INFINITY);
+        expect(cesiumLabelOptions(C, label, '浮动标注', false).disableDepthTestDistance).toBe(0);
+
+        pillEnabled.value = true;
+        expect(cesiumPillBillboard(C, label, '贴地胶囊', true)?.options.disableDepthTestDistance).toBe(Number.POSITIVE_INFINITY);
+        expect(cesiumPillBillboard(C, label, '浮动胶囊', false)?.options.disableDepthTestDistance).toBe(0);
+
+        const data = source();
+        const clampedEntity = data.entities.add({
+            id: 'kml-clamped-label',
+            position: C.Cartesian3.fromDegrees(117.9, 37.5),
+            point: { heightReference: C.HeightReference.CLAMP_TO_GROUND },
+            label: { text: '滨州', show: true, heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: 0 },
+        });
+        applyCesiumEntityPresentation(C, data.entities, createStyleDocument({ sourcePolicy: 'preserve' }), { time });
+        expect(clampedEntity.label?.disableDepthTestDistance?.getValue(time)).toBe(Number.POSITIVE_INFINITY);
+
+        const explicitEntity = data.entities.add({
+            id: 'kml-clamped-explicit-ddt',
+            position: C.Cartesian3.fromDegrees(117.9, 37.5),
+            point: { heightReference: C.HeightReference.CLAMP_TO_GROUND },
+            label: { text: '滨州', show: true, heightReference: C.HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: 5000 },
+        });
+        applyCesiumEntityPresentation(C, data.entities, createStyleDocument({ sourcePolicy: 'preserve' }), { time });
+        expect(explicitEntity.label?.disableDepthTestDistance?.getValue(time)).toBe(5000);
+    });
 });

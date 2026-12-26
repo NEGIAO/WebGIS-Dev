@@ -151,7 +151,7 @@ function stopRoleOf(marker: StopMarker): 'board' | 'alight' | 'transfer' {
  */
 export function buildRoutePlanRenderData(
     plan: RoutePlan,
-    options: { resolution?: number } = {},
+    options: { resolution?: number; mapSize?: number[] } = {},
 ): RoutePlanRenderData {
     const legFeatures: Feature[] = [];
     const trafficFeatures: Feature[] = [];
@@ -163,8 +163,7 @@ export function buildRoutePlanRenderData(
     const stepGeometries: RoutePlanStepGeometry[] = [];
     const fitExtent = createEmpty();
     let hasGeometry = false;
-    const resolution = Number(options.resolution) > 0 ? Number(options.resolution) : 1200;
-    const arrowSpacingMap = 115 * resolution;
+    const arrowLegs: Array<{ legIndex: number; legKind: RouteLegKind; projected: number[][] }> = [];
 
     const extendTo = (coord: number[]) => {
         extendExtent(fitExtent, [coord[0], coord[1], coord[0], coord[1]]);
@@ -205,22 +204,40 @@ export function buildRoutePlanRenderData(
         });
         if (lineFeature) legFeatures.push(lineFeature);
 
-        // 方向箭头：按折线顺序（起点 → 终点）沿局部切线采样，角度写入 arrowRotations
-        if (ARROW_LEG_KINDS.has(leg.kind) && leg.coords.length >= 2) {
-            const projected = leg.coords.map(toMapCoord);
-            sampleRouteArrows(projected, arrowSpacingMap).forEach((arrow, index) => {
-                const id = `${ROUTE_ARROW_FEATURE_PREFIX}${leg.index}-${index}`;
-                arrowFeatures.push(
-                    toPointFeature(id, [arrow.x, arrow.y], {
-                        routeRole: 'arrow',
-                        legKind: leg.kind,
-                        legIndex: leg.index,
-                        labelText: '',
-                    }),
-                );
-                arrowRotations[id] = arrow.angleDeg;
+        // 方向箭头：记录待采样路段，待 fitExtent 完整后再按目标分辨率均匀采样
+        if ((ARROW_LEG_KINDS.has(leg.kind) || (plan.mode === 'walk' && leg.kind === 'walk')) && leg.coords.length >= 2) {
+            arrowLegs.push({
+                legIndex: leg.index,
+                legKind: leg.kind,
+                projected: leg.coords.map(toMapCoord),
             });
         }
+    }
+
+    let resolution = 1200;
+    if (Number(options.resolution) > 0) {
+        resolution = Number(options.resolution);
+    } else if (!isExtentEmpty(fitExtent)) {
+        const usableW = Math.max(240, (Number(options.mapSize?.[0]) || 1200) - 160);
+        const usableH = Math.max(240, (Number(options.mapSize?.[1]) || 720) - 160);
+        const spanW = Math.max(1, getExtentWidth(fitExtent)) / 0.72;
+        const spanH = Math.max(1, getExtentHeight(fitExtent)) / 0.72;
+        resolution = Math.max(spanW / usableW, spanH / usableH, 0.5);
+    }
+    const arrowSpacingMap = 115 * resolution;
+    for (const item of arrowLegs) {
+        sampleRouteArrows(item.projected, arrowSpacingMap).forEach((arrow, index) => {
+            const id = `${ROUTE_ARROW_FEATURE_PREFIX}${item.legIndex}-${index}`;
+            arrowFeatures.push(
+                toPointFeature(id, [arrow.x, arrow.y], {
+                    routeRole: 'arrow',
+                    legKind: item.legKind,
+                    legIndex: item.legIndex,
+                    labelText: '',
+                }),
+            );
+            arrowRotations[id] = arrow.angleDeg;
+        });
     }
 
     // 2. 驾车路况色带（叠在驾车主线之上，仅高德提供）

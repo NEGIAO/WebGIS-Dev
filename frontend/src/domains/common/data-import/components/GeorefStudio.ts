@@ -52,7 +52,10 @@ import {
 
 type EmitsType = ['close', 'restore-ready'];
 type WizardStep = 1 | 2 | 3 | 4;
-const propDefine = {} as const;
+const propDefine = {
+    /** 面板当前是否处于可见激活态（SidePanel 使用 v-show 保活，切走或切步时自动暂隐范围框） */
+    active: { type: Boolean, default: true },
+} as const;
 export type GeorefStudioProps = ExtractPropTypes<typeof propDefine>;
 
 const QUALITY_TIER_DEFS = [
@@ -109,6 +112,8 @@ export class Instance {
 
     public activeStep = ref<WizardStep>(1);
     public bodyScrollRef = ref<HTMLElement | null>(null);
+    public extentPickerRef = ref<any>(null);
+    public isExtentPickerActive = computed<boolean>(() => Boolean(this.props.active) && this.activeStep.value === 1);
     public promptExpanded = ref(false);
     public promptJustCopied = ref(false);
     public promptCopiedOnce = ref(false);
@@ -131,7 +136,7 @@ export class Instance {
     private dismissedStagedRasterId = '';
     private isUnmounted = false;
 
-    constructor(_props: GeorefStudioProps, ctx: SetupContext<EmitsType>) {
+    constructor(private props: GeorefStudioProps, ctx: SetupContext<EmitsType>) {
         this.emit = ctx.emit;
         this.message = useMessage();
         const { t } = useLocale();
@@ -189,7 +194,10 @@ export class Instance {
             progressText: this.exportState.progressText,
             outputBase: this.exportState.outputBase,
             isUnmounted: () => this.isUnmounted,
-            onRestoreReady: (payload) => this.emit('restore-ready', payload),
+            onRestoreReady: (payload) => {
+                this.hideExtentOverlay();
+                this.emit('restore-ready', payload);
+            },
             message: this.message,
             t: this.t,
         });
@@ -209,7 +217,10 @@ export class Instance {
         this.vectorize = useGeorefVectorize({
             outputBase: this.exportState.outputBase,
             isUnmounted: () => this.isUnmounted,
-            onVectorReady: (payload) => this.emit('restore-ready', payload),
+            onVectorReady: (payload) => {
+                this.hideExtentOverlay();
+                this.emit('restore-ready', payload);
+            },
             message: this.message,
             t: this.t,
         });
@@ -510,6 +521,11 @@ export class Instance {
         if (step === 2) { void this.copyPrompt(); return; }
         if (step === 3) { void this.restoreState.restoreTif(); return; }
         void this.vectorize.executeVectorize();
+    };
+
+    /** 重建或矢量化结果上屏后自动收起范围框（保留步骤 1 选区参数供复用） */
+    public hideExtentOverlay = (): void => {
+        this.extentPickerRef.value?.hideOverlay?.();
     };
 
     public close = (): void => {

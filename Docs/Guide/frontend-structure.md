@@ -104,6 +104,9 @@ frontend/src/
 │   ├── fonts/
 │   │   └── noto-serif-sc-700.woff2  # 思源宋体 700 子集（122 字符，落地页标题用字；相对路径经 Vite 打包）
 │   └── icons/
+│       ├── route-arrow-drive.svg  # 路线方向指示：驾车流线胶囊双人字箭头（朝正北 0°）
+│       ├── route-arrow-ride.svg  # 路线方向指示：骑行流线胶囊双人字箭头（朝正北 0°）
+│       ├── route-arrow-walk.svg  # 路线方向指示：步行流线胶囊双人字箭头（朝正北 0°）
 │       ├── route-tour-bus.svg  # 路线逐步演示：公交/轨交客车俯视矢量图标（朝正北 0°）
 │       ├── route-tour-drive.svg  # 路线逐步演示：驾车汽车俯视矢量图标（朝正北 0°）
 │       ├── route-tour-ride.svg  # 路线逐步演示：骑行俯视矢量图标（朝正北 0°）
@@ -630,6 +633,7 @@ frontend/src/
 │   │   ├── components/
 │   │   │   ├── CesiumExtentPicker.vue  # 三维范围框选（ScreenSpace 左键拖拽 + 椭球拾取，ExtentPicker 镜像，V3.6.14）
 │   │   │   ├── CesiumExtentPicker.ts  # 3D 框选实例层（椭球拾取/预览实体/相机旋转守卫）
+│   │   │   ├── cesiumExtentFrame.ts  # 3D 取景框装饰实体管理（贴地双层边框 + 四角 L 角标 + 尺寸标牌）
 │   │   │   ├── ExtentPicker.vue  # 地图范围框选（自包含 DragBox）
 │   │   │   ├── ExtentPicker.ts  # 地图范围框选实例层（DragBox 交互与范围事件派发）
 │   │   │   ├── GisDropOverlay.vue  # 双引擎统一拖拽投放覆盖层（HUD Sci-Fi 风格，OL/Cesium 共用）
@@ -777,6 +781,7 @@ frontend/src/
 │   │   │   │   ├── georefPromptBuilder.ts  # 坐标回注提示词拼装、文件大小格式化与上传校验纯函数
 │   │   │   │   ├── extentFromFile.ts  # 矢量文件→4326 包围盒纯函数（GeoJSON/KML/KMZ/SHP，范围选择共享来源）
 │   │   │   │   ├── extentMetrics.ts  # 范围度量纯函数（跨度/近似 km/比例缩略框，二三维选择器共用）
+│   │   │   │   ├── extentFrameStyle.ts  # 范围框高对比测绘取景框共享色板与角标/标牌纯几何助手（零引擎依赖）
 │   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
 │   │   │   │   ├── extentFromLayers.ts  # 从地图图层枚举范围候选（managedLayerId 口径，选择器自行调用）
 │   │   │   │   ├── georefPromptPresets.ts  # 坐标回注提示词预设（含 croplandParcel 耕地地块与 landCoverClassify 6 类固定 RGB 色表单一事实来源）

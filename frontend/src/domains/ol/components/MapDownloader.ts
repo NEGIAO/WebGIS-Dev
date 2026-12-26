@@ -57,6 +57,7 @@ export class Instance {
 	/** 模板直接调用的 emit（对应原 <script setup> 中 defineEmits 的返回值） */
 	public emit!: SetupContext<EmitsType>['emit'];
 	public activeTab = ref('config');
+	public extentPickerRef = ref<any>(null);
 
 	// ── 下载配额 ──
 	public quotaRemaining = ref<number | null>(null);
@@ -708,6 +709,7 @@ export class Instance {
 
 		const ok = await this.store.submitTask();
 		if (ok) {
+			this.extentPickerRef.value?.hideOverlay?.();
 			this.message.success(
 				this.store.clipToExtent ? this.t('mapDownload.taskSubmittedClip') : this.t('mapDownload.taskSubmittedGrid')
 			);

@@ -32,26 +32,53 @@
             </h2>
 
             <p class="hero-subtitle">
-                {{ t('landing.heroSubtitleLead') }}<br />
-                {{ t('landing.heroSubtitleTail') }}
+                <span class="hero-subtitle__line">{{ t('landing.heroSubtitleLead') }}</span>
+                <span class="hero-subtitle__line">{{ t('landing.heroSubtitleTail') }}</span>
             </p>
 
             <div
                 ref="heroStatsEl"
                 class="hero-stats"
             >
-                <div
+                <button
                     v-for="(stat, index) in heroStats"
                     :key="stat.labelKey"
+                    type="button"
                     class="stat-item"
+                    :class="[
+                        `stat-item--${STAT_VARIANTS[index] ?? 'dual'}`,
+                        {
+                            'is-active': activeStatKey === stat.labelKey,
+                            'is-pulsing': pulsingStatKey === stat.labelKey,
+                        },
+                    ]"
+                    :aria-pressed="activeStatKey === stat.labelKey || undefined"
+                    @pointermove="onStatPointerMove"
+                    @pointerleave="resetStatTilt"
+                    @click="onStatClick(stat.labelKey)"
                 >
                     <span class="stat-face">
+                        <span
+                            v-if="pulsingStatKey === stat.labelKey"
+                            :key="pulseSeq"
+                            class="stat-pulse"
+                            aria-hidden="true"
+                            @animationend="clearStatPulse(stat.labelKey)"
+                        ></span>
+                        <span
+                            class="stat-face__fx"
+                            aria-hidden="true"
+                        ></span>
+                        <span
+                            class="stat-face__glow"
+                            aria-hidden="true"
+                        ></span>
                         <span class="stat-value">{{
                             stat.num != null ? `${statDisplay[index]}${stat.suffix}` : stat.value
                         }}</span>
                     </span>
                     <span class="stat-label">{{ stat.label }}</span>
-                </div>
+                </button>
             </div>
 
             <div
@@ -124,9 +151,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { GitFork, MapPinned, Rocket, Star } from '@lucide/vue';
 import BrandIcon from '@common/ui/BrandIcon.vue';
+
+const STAT_VARIANTS = ['dual', 'basemaps', 'analysis', 'ai'] as const;
 
 defineProps<{
     heroVersion: string;
@@ -148,6 +177,79 @@ const emit = defineEmits<{
 
 const heroBgEl = ref<HTMLElement | null>(null);
 const heroStatsEl = ref<HTMLElement | null>(null);
+const activeStatKey = ref<string | null>(null);
+const pulsingStatKey = ref<string | null>(null);
+const pulseSeq = ref(0);
+let pulseTimer: number | null = null;
+
+const matchesQuery = (query: string) =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(query).matches;
+
+const isTouchMode = () => matchesQuery('(hover: none), (pointer: coarse)');
+const prefersReducedMotion = () => matchesQuery('(prefers-reduced-motion: reduce)');
+
+const onStatPointerMove = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || isTouchMode() || prefersReducedMotion()) return;
+    const el = event.currentTarget as HTMLElement | null;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const px = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const py = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
+    el.style.setProperty('--stat-tilt-x', `${((0.5 - py) * 18).toFixed(2)}deg`);
+    el.style.setProperty('--stat-tilt-y', `${((px - 0.5) * 18).toFixed(2)}deg`);
+    el.style.setProperty('--stat-glow-x', `${(px * 100).toFixed(1)}%`);
+    el.style.setProperty('--stat-glow-y', `${(py * 100).toFixed(1)}%`);
+};
+
+const resetStatTilt = (event: PointerEvent) => {
+    const el = event.currentTarget as HTMLElement | null;
+    if (!el) return;
+    el.style.removeProperty('--stat-tilt-x');
+    el.style.removeProperty('--stat-tilt-y');
+    el.style.removeProperty('--stat-glow-x');
+    el.style.removeProperty('--stat-glow-y');
+};
+
+const clearStatPulse = (key?: string) => {
+    if (key && pulsingStatKey.value !== key) return;
+    pulsingStatKey.value = null;
+    if (pulseTimer !== null) {
+        window.clearTimeout(pulseTimer);
+        pulseTimer = null;
+    }
+};
+
+const onStatClick = (key: string) => {
+    if (!prefersReducedMotion()) {
+        pulseSeq.value += 1;
+        pulsingStatKey.value = key;
+        if (pulseTimer !== null) window.clearTimeout(pulseTimer);
+        pulseTimer = window.setTimeout(() => clearStatPulse(key), 700);
+    }
+    if (isTouchMode()) {
+        activeStatKey.value = activeStatKey.value === key ? null : key;
+    }
+};
+
+const handleOutsideStatPointerDown = (event: PointerEvent) => {
+    if (!activeStatKey.value) return;
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.stat-item')) {
+        activeStatKey.value = null;
+    }
+};
+
+onMounted(() => {
+    document.addEventListener('pointerdown', handleOutsideStatPointerDown);
+});
+
+onBeforeUnmount(() => {
+    document.removeEventListener('pointerdown', handleOutsideStatPointerDown);
+    clearStatPulse();
+});
 
 defineExpose({ heroBgEl, heroStatsEl });
 </script>
@@ -586,6 +688,10 @@ defineExpose({ heroBgEl, heroStatsEl });
     text-wrap: pretty;
 }
 
+.hero-subtitle__line {
+    display: block;
+}
+
 .hero-actions {
     display: flex;
     justify-content: center;
@@ -707,6 +813,24 @@ defineExpose({ heroBgEl, heroStatsEl });
     align-items: center;
     gap: 0.7rem;
     width: 104px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    perspective: 420px;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.stat-item:focus-visible {
+    outline: none;
+}
+
+.stat-item:focus-visible .stat-face {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.55);
+    outline-offset: 5px;
 }
 
 .stat-item:nth-child(even) {
@@ -723,8 +847,29 @@ defineExpose({ heroBgEl, heroStatsEl });
     border-radius: 50%;
     background: var(--bg-primary);
     border: 0;
-    box-shadow: 0 4px 14px rgba(20, 45, 25, 0.07);
-    transition: box-shadow 0.25s ease;
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.08),
+        0 4px 14px rgba(20, 45, 25, 0.07);
+    transform-style: preserve-3d;
+    will-change: transform;
+    transition:
+        transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+        box-shadow 0.28s ease;
+}
+
+.stat-face::before {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    border-top-color: rgba(var(--brand-gold-rgb), 0.88);
+    border-right-color: rgba(var(--brand-primary-rgb), 0.48);
+    border-bottom-color: rgba(var(--brand-gold-rgb), 0.26);
+    opacity: 0;
+    transform: scale(0.92) rotate(0deg);
+    pointer-events: none;
+    transition: opacity 0.28s ease, transform 0.36s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .stat-face::after {
@@ -733,19 +878,271 @@ defineExpose({ heroBgEl, heroStatsEl });
     inset: 7px;
     border-radius: 50%;
     border: 1px dashed rgba(var(--brand-primary-rgb), 0.22);
-    transition: border-color 0.25s ease;
+    pointer-events: none;
+    transition: border-color 0.28s ease, transform 0.36s ease;
 }
 
-.stat-item:hover .stat-face {
-    border-color: rgba(var(--brand-gold-rgb), 0.5);
-    box-shadow: 0 6px 18px rgba(20, 45, 25, 0.1);
+.stat-face__fx,
+.stat-face__glow {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.28s ease;
 }
 
-.stat-item:hover .stat-face::after {
-    border-color: rgba(var(--brand-gold-rgb), 0.45);
+.stat-face__glow {
+    background: radial-gradient(
+        circle 52px at var(--stat-glow-x, 50%) var(--stat-glow-y, 35%),
+        rgba(var(--brand-gold-rgb), 0.22),
+        rgba(var(--brand-primary-rgb), 0.08) 46%,
+        transparent 74%
+    );
+}
+
+.stat-pulse {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 1.5px solid rgba(var(--brand-gold-rgb), 0.72);
+    pointer-events: none;
+    opacity: 0;
+}
+
+/* 共享激活态（桌面悬停 / 键盘聚焦 / 触控点击） */
+.stat-item:hover .stat-face,
+.stat-item:focus-visible .stat-face,
+.stat-item.is-active .stat-face {
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-gold-rgb), 0.52),
+        0 12px 26px -8px rgba(var(--brand-primary-rgb), 0.28),
+        0 6px 14px rgba(20, 45, 25, 0.09);
+}
+
+.stat-item:hover .stat-face::before,
+.stat-item:focus-visible .stat-face::before,
+.stat-item.is-active .stat-face::before {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+}
+
+.stat-item:hover .stat-face::after,
+.stat-item:focus-visible .stat-face::after,
+.stat-item.is-active .stat-face::after {
+    border-color: rgba(var(--brand-gold-rgb), 0.58);
+}
+
+.stat-item:hover .stat-face__fx,
+.stat-item:focus-visible .stat-face__fx,
+.stat-item.is-active .stat-face__fx,
+.stat-item:hover .stat-face__glow,
+.stat-item:focus-visible .stat-face__glow,
+.stat-item.is-active .stat-face__glow {
+    opacity: 1;
+}
+
+/* 差异化表盘纹理底效：分别对应 2D/3D、400+、8、AI 语义 */
+.stat-item--dual .stat-face__fx {
+    background: linear-gradient(
+        125deg,
+        transparent 18%,
+        rgba(var(--brand-primary-rgb), 0.14) 44%,
+        rgba(var(--brand-gold-rgb), 0.18) 54%,
+        transparent 80%
+    );
+}
+
+.stat-item--basemaps .stat-face__fx::before {
+    content: '';
+    position: absolute;
+    inset: 14px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(var(--brand-primary-rgb), 0.34);
+    opacity: 0;
+}
+
+.stat-item--analysis .stat-face__fx {
+    background: conic-gradient(
+        from 0deg,
+        rgba(var(--brand-primary-rgb), 0.24) 0deg 58deg,
+        rgba(var(--brand-gold-rgb), 0.12) 58deg 82deg,
+        transparent 82deg 360deg
+    );
+}
+
+.stat-item--ai .stat-face__fx {
+    background:
+        radial-gradient(circle at 28% 26%, rgba(var(--brand-gold-rgb), 0.26), transparent 56%),
+        radial-gradient(circle at 74% 76%, rgba(var(--brand-primary-rgb), 0.24), transparent 58%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .stat-item:hover .stat-face,
+    .stat-item:focus-visible .stat-face,
+    .stat-item.is-active .stat-face {
+        transform:
+            translateY(-6px)
+            scale(1.06)
+            rotateX(var(--stat-tilt-x, 0deg))
+            rotateY(var(--stat-tilt-y, 0deg));
+    }
+
+    .stat-item:active .stat-face {
+        transform:
+            translateY(-2px)
+            scale(0.95)
+            rotateX(var(--stat-tilt-x, 0deg))
+            rotateY(var(--stat-tilt-y, 0deg));
+        transition-duration: 0.12s;
+    }
+
+    .stat-item:hover .stat-face::before,
+    .stat-item:focus-visible .stat-face::before,
+    .stat-item.is-active .stat-face::before {
+        animation: stat-ring-orbit 5.2s linear infinite;
+    }
+
+    .stat-item:hover .stat-face::after,
+    .stat-item:focus-visible .stat-face::after,
+    .stat-item.is-active .stat-face::after {
+        animation: stat-dial-spin 11s linear infinite;
+    }
+
+    .stat-item--dual:hover .stat-value,
+    .stat-item--dual:focus-visible .stat-value,
+    .stat-item--dual.is-active .stat-value {
+        animation: stat-dual-flip 0.72s cubic-bezier(0.22, 0.61, 0.36, 1) 1;
+    }
+
+    .stat-item--basemaps:hover .stat-face__fx::before,
+    .stat-item--basemaps:focus-visible .stat-face__fx::before,
+    .stat-item--basemaps.is-active .stat-face__fx::before {
+        animation: stat-layer-ripple 1.8s ease-out infinite;
+    }
+
+    .stat-item--basemaps:hover .stat-value,
+    .stat-item--basemaps:focus-visible .stat-value,
+    .stat-item--basemaps.is-active .stat-value {
+        transform: scale(1.08);
+    }
+
+    .stat-item--analysis:hover .stat-face__fx,
+    .stat-item--analysis:focus-visible .stat-face__fx,
+    .stat-item--analysis.is-active .stat-face__fx {
+        animation: stat-radar-sweep 2.8s linear infinite;
+    }
+
+    .stat-item--analysis:hover .stat-value,
+    .stat-item--analysis:focus-visible .stat-value,
+    .stat-item--analysis.is-active .stat-value {
+        transform: scale(1.1);
+    }
+
+    .stat-item--ai:hover .stat-face__fx,
+    .stat-item--ai:focus-visible .stat-face__fx,
+    .stat-item--ai.is-active .stat-face__fx {
+        animation: stat-ai-orbit 3.6s ease-in-out infinite alternate;
+    }
+
+    .stat-item--ai:hover .stat-value,
+    .stat-item--ai:focus-visible .stat-value,
+    .stat-item--ai.is-active .stat-value {
+        animation: stat-ai-shimmer 1.8s ease-in-out infinite alternate;
+    }
+
+    .stat-item.is-pulsing .stat-pulse {
+        animation: stat-click-pulse 0.65s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+    }
+}
+
+@keyframes stat-ring-orbit {
+    from {
+        transform: scale(1) rotate(0deg);
+    }
+    to {
+        transform: scale(1) rotate(360deg);
+    }
+}
+
+@keyframes stat-dial-spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(-360deg);
+    }
+}
+
+@keyframes stat-dual-flip {
+    0% {
+        transform: rotateY(0deg) scale(1);
+    }
+    38% {
+        transform: rotateY(28deg) scale(1.07);
+    }
+    70% {
+        transform: rotateY(-14deg) scale(1.04);
+    }
+    100% {
+        transform: rotateY(0deg) scale(1.03);
+    }
+}
+
+@keyframes stat-layer-ripple {
+    0% {
+        opacity: 0.72;
+        transform: scale(0.58);
+    }
+    100% {
+        opacity: 0;
+        transform: scale(1.32);
+    }
+}
+
+@keyframes stat-radar-sweep {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes stat-ai-orbit {
+    from {
+        transform: rotate(-18deg) scale(0.96);
+    }
+    to {
+        transform: rotate(28deg) scale(1.08);
+    }
+}
+
+@keyframes stat-ai-shimmer {
+    from {
+        filter: brightness(1);
+        transform: scale(1.02);
+    }
+    to {
+        filter: brightness(1.18);
+        transform: scale(1.09);
+    }
+}
+
+@keyframes stat-click-pulse {
+    from {
+        opacity: 0.85;
+        transform: scale(0.96);
+    }
+    to {
+        opacity: 0;
+        transform: scale(1.42);
+    }
 }
 
 .stat-value {
+    position: relative;
     font-family: var(--font-num);
     font-size: 2rem;
     font-weight: 500;
@@ -756,16 +1153,47 @@ defineExpose({ heroBgEl, heroStatsEl });
     background-clip: text;
     -webkit-text-fill-color: transparent;
     color: transparent;
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.28s ease;
 }
 
 .stat-label {
+    position: relative;
     font-size: 0.78rem;
     color: var(--text-muted);
+    padding-bottom: 4px;
     transition: color 0.25s ease;
 }
 
-.stat-item:hover .stat-label {
-    color: var(--text-secondary);
+.stat-label::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 22px;
+    height: 1.5px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        var(--brand-gold),
+        transparent
+    );
+    transform: translateX(-50%) scaleX(0);
+    opacity: 0;
+    transition: transform 0.28s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.25s ease;
+}
+
+.stat-item:hover .stat-label,
+.stat-item:focus-visible .stat-label,
+.stat-item.is-active .stat-label {
+    color: var(--brand-primary-dark);
+}
+
+.stat-item:hover .stat-label::after,
+.stat-item:focus-visible .stat-label::after,
+.stat-item.is-active .stat-label::after {
+    transform: translateX(-50%) scaleX(1);
+    opacity: 1;
 }
 
 @media (max-width: 768px) {
@@ -840,7 +1268,19 @@ defineExpose({ heroBgEl, heroStatsEl });
     }
 
     .hero-subtitle {
-        font-size: 0.95rem;
+        max-width: 34rem;
+        padding: 0 0.5rem;
+        margin-bottom: 2rem;
+        font-size: 0.88rem;
+        line-height: 1.75;
+    }
+
+    .hero-subtitle__line {
+        text-wrap: balance;
+    }
+
+    .hero-subtitle__line + .hero-subtitle__line {
+        margin-top: 0.4rem;
     }
 
     .hero-actions {

@@ -1,45 +1,47 @@
 <template>
     <div class="panel-shell building-panel">
         <!-- 合规确认对话框：首次抓取前弹出，会话内确认一次（写 sessionStorage） -->
-        <div
-            v-if="complianceDialogOpen"
-            class="bf-dialog-backdrop"
-            role="presentation"
-            @click.self="resolveComplianceDialog(false)"
-        >
-            <section
-                class="bf-dialog"
-                role="dialog"
-                aria-modal="true"
-                :aria-labelledby="complianceDialogTitleId"
+        <Teleport to="body">
+            <div
+                v-if="complianceDialogOpen"
+                class="bf-dialog-backdrop"
+                role="presentation"
+                @click.self="resolveComplianceDialog(false)"
             >
-                <h3
-                    :id="complianceDialogTitleId"
-                    class="bf-dialog-title"
+                <section
+                    class="bf-dialog"
+                    role="dialog"
+                    aria-modal="true"
+                    :aria-labelledby="complianceDialogTitleId"
                 >
-                    {{ t('shell.buildings.complianceTitle') }}
-                </h3>
-                <p class="bf-dialog-message">
-                    {{ t('shell.buildings.compliancePopup') }}
-                </p>
-                <div class="bf-dialog-actions">
-                    <button
-                        type="button"
-                        class="panel-btn panel-btn-ghost"
-                        @click="resolveComplianceDialog(false)"
+                    <h3
+                        :id="complianceDialogTitleId"
+                        class="bf-dialog-title"
                     >
-                        {{ t('shell.buildings.complianceCancel') }}
-                    </button>
-                    <button
-                        type="button"
-                        class="panel-btn panel-btn-primary"
-                        @click="resolveComplianceDialog(true)"
-                    >
-                        {{ t('shell.buildings.complianceContinue') }}
-                    </button>
-                </div>
-            </section>
-        </div>
+                        {{ t('shell.buildings.complianceTitle') }}
+                    </h3>
+                    <p class="bf-dialog-message">
+                        {{ t('shell.buildings.compliancePopup') }}
+                    </p>
+                    <div class="bf-dialog-actions">
+                        <button
+                            type="button"
+                            class="panel-btn panel-btn-ghost"
+                            @click="resolveComplianceDialog(false)"
+                        >
+                            {{ t('shell.buildings.complianceCancel') }}
+                        </button>
+                        <button
+                            type="button"
+                            class="panel-btn panel-btn-primary"
+                            @click="resolveComplianceDialog(true)"
+                        >
+                            {{ t('shell.buildings.complianceContinue') }}
+                        </button>
+                    </div>
+                </section>
+            </div>
+        </Teleport>
 
         <div class="panel-header-bar">
             <span class="panel-header-icon">
@@ -155,12 +157,16 @@
             <!-- 框选：OL 用 DragBox 自包含组件，Cesium 用三维拾取镜像版 -->
             <ExtentPicker
                 v-if="activeEngine !== 'cesium'"
+                ref="extentPickerRef"
+                :active="isExtentPickerActive"
                 :disabled="isFetching"
                 @extent-change="onExtentPicked"
                 @extent-clear="clearFormBbox"
             />
             <CesiumExtentPicker
                 v-else
+                ref="extentPickerRef"
+                :active="isExtentPickerActive"
                 :get-viewer="getCesiumViewer"
                 :get-cesium="getCesium"
                 :disabled="isFetching"

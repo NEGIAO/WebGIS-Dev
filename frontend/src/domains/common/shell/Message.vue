@@ -25,7 +25,7 @@
                     { 'toast-soup': item.type === 'soup' },
                     { 'toast-has-actions': hasActions(item) },
                     {
-                        clickable: item.closable !== false && !hasActions(item),
+                        clickable: item.closable !== false,
                         'toast-item-collapsing': isCollapsing(item.id),
                     },
                 ]"

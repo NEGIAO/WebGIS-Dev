@@ -41,6 +41,8 @@ const propDefine = {
 	getCesium: { type: Function as PropType<any>, default: null },
 	/** 当前引擎 'ol' | 'cesium'（决定用哪种框选） */
 	activeEngine: { type: String, default: 'ol' },
+	/** 面板当前是否处于可见激活态（SidePanel 使用 v-show 保活，切走时通知框选器暂隐覆盖层） */
+	active: { type: Boolean, default: true },
 } as const;
 
 export type BuildingFetchPanelProps = ExtractPropTypes<typeof propDefine>;
@@ -79,6 +81,8 @@ export class Instance {
 	public complianceConfirmed = ref(false);
 	public complianceDialogOpen = ref(false);
 	public complianceDialogTitleId = 'building-compliance-dialog-title';
+	public extentPickerRef = ref<any>(null);
+	public isExtentPickerActive = computed<boolean>(() => this.props.active);
 
 	private complianceDialogResolve: ((confirmed: boolean) => void) | null = null;
 	private message: ReturnType<typeof useMessage>;
@@ -297,6 +301,11 @@ export class Instance {
 
 	//#region 表单与校验
 
+	/** 抓取结果入库后自动收起范围框（保留表单 bbox 便于换源/换级别复用） */
+	public hideExtentOverlay = () => {
+		this.extentPickerRef.value?.hideOverlay?.();
+	};
+
 	/** 框选器点「清除」时同步清空表单（表单是抓取的事实来源） */
 	public clearFormBbox = () => {
 		this.form.minLng = '';
@@ -389,6 +398,7 @@ export class Instance {
 			}
 			await importIntoActiveScene({ resources: files, name: this.fileName.value, origin: 'building' },
 				this.activeEngine === 'cesium' ? 'cesium' : 'ol');
+			this.hideExtentOverlay();
 			return;
 		}
 
@@ -406,6 +416,7 @@ export class Instance {
 		if (file) {
             await importIntoActiveScene({ resources: [file], name: this.fileName.value, origin: 'building' },
                 this.activeEngine === 'cesium' ? 'cesium' : 'ol');
+            this.hideExtentOverlay();
 		} else {
 			this.message.success(
 				this.t('shell.buildings.result', {

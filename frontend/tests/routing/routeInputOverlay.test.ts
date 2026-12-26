@@ -124,8 +124,10 @@ describe('routeDocument：起终点、途经点与避让输入叠加层规则', 
             properties: { routeRole: 'stop', stopRole: 'board', labelText: '站A' },
         });
         expect(wpStyle.symbol.fillColor).toBe('rgb(245, 158, 11)');
-        expect(wpStyle.symbol.pointRadius).toBe(8);
+        expect(wpStyle.symbol.pointRadius).toBe(6);
+        expect(wpStyle.symbol.strokeWidth).toBe(2);
         expect(busStopStyle.symbol.fillColor).toBe('rgb(255, 255, 255)');
+        expect(busStopStyle.symbol.pointRadius).toBe(5);
     });
 
     it('起终点、避让区、避让草稿及顶点均由统一 StyleDocument 规则解析', () => {
@@ -135,10 +137,14 @@ describe('routeDocument：起终点、途经点与避让输入叠加层规则', 
         const avoid = resolvePresentation(doc, { properties: { routeRole: 'avoid-polygon', labelText: '避让区域 1' } });
         const draft = resolvePresentation(doc, { properties: { routeRole: 'avoid-draft', labelText: '' } });
         const vertex = resolvePresentation(doc, { properties: { routeRole: 'avoid-draft-vertex', labelText: '1' } });
+        const wp = resolvePresentation(doc, { properties: { routeRole: 'stop', stopRole: 'waypoint', labelText: '途经 1' } });
         expect(start.symbol.fillColor).toBe('rgb(16, 185, 129)');
-        expect(start.symbol.pointRadius).toBe(12);
+        expect(start.symbol.pointRadius).toBe(7);
+        expect(start.symbol.strokeWidth).toBe(2);
+        expect(start.symbol.pointRadius).toBeGreaterThan(wp.symbol.pointRadius);
         expect(end.symbol.fillColor).toBe('rgb(239, 68, 68)');
-        expect(end.symbol.pointRadius).toBe(12);
+        expect(end.symbol.pointRadius).toBe(7);
+        expect(end.symbol.strokeWidth).toBe(2);
         expect(avoid.symbol.fillPattern).toBe('hatch');
         expect(avoid.symbol.lineDash).toBe('dash');
         expect(draft.symbol.lineDash).toBe('dot');
@@ -229,11 +235,13 @@ describe('Cesium createCesiumRouteFeature.syncRouteOverlays（统一符号系统
         const avoidEntity = dataSource.entities.getById('route-overlay-avoid-1');
         const avoidOutline = dataSource.entities.getById('route-overlay-avoid-1:portrayal:outline:0');
 
-        expect(startEntity?.point?.pixelSize?.getValue(now)).toBe(24);
+        expect(startEntity?.point?.pixelSize?.getValue(now)).toBe(14);
+        expect(startEntity?.point?.outlineWidth?.getValue(now)).toBe(2);
         expect(startEntity?.point?.color?.getValue(now).toCssColorString()).toBe('rgb(16,185,129)');
         expect(startEntity?.label?.text?.getValue(now)).toBe('起 环堤路');
 
-        expect(endEntity?.point?.pixelSize?.getValue(now)).toBe(24);
+        expect(endEntity?.point?.pixelSize?.getValue(now)).toBe(14);
+        expect(endEntity?.point?.outlineWidth?.getValue(now)).toBe(2);
         expect(endEntity?.point?.color?.getValue(now).toCssColorString()).toBe('rgb(239,68,68)');
         expect(endEntity?.label?.text?.getValue(now)).toBe('终 陇海四路');
 

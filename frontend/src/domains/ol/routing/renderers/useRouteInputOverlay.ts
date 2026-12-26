@@ -226,12 +226,12 @@ function resolveOverlayStyle(kind: string, labelText: string): Style[] {
             return compileOverlayStyles(
                 {
                     pointShape: 'circle',
-                    pointRadius: 11,
+                    pointRadius: 7,
                     fillColor: 'rgb(16, 185, 129)',
                     fillOpacity: 1,
                     strokeColor: 'rgb(255, 255, 255)',
                     strokeOpacity: 1,
-                    strokeWidth: 3,
+                    strokeWidth: 2,
                     casingWidth: 0,
                 },
                 {
@@ -247,7 +247,7 @@ function resolveOverlayStyle(kind: string, labelText: string): Style[] {
                     borderRadius: 6,
                     paddingX: 6,
                     paddingY: 2,
-                    offsetY: -24,
+                    offsetY: -18,
                     declutter: false,
                 },
                 labelText,
@@ -256,12 +256,12 @@ function resolveOverlayStyle(kind: string, labelText: string): Style[] {
             return compileOverlayStyles(
                 {
                     pointShape: 'circle',
-                    pointRadius: 11,
+                    pointRadius: 7,
                     fillColor: 'rgb(239, 68, 68)',
                     fillOpacity: 1,
                     strokeColor: 'rgb(255, 255, 255)',
                     strokeOpacity: 1,
-                    strokeWidth: 3,
+                    strokeWidth: 2,
                     casingWidth: 0,
                 },
                 {
@@ -277,7 +277,7 @@ function resolveOverlayStyle(kind: string, labelText: string): Style[] {
                     borderRadius: 6,
                     paddingX: 6,
                     paddingY: 2,
-                    offsetY: -24,
+                    offsetY: -18,
                     declutter: false,
                 },
                 labelText,
@@ -286,12 +286,12 @@ function resolveOverlayStyle(kind: string, labelText: string): Style[] {
             return compileOverlayStyles(
                 {
                     pointShape: 'circle',
-                    pointRadius: 8,
+                    pointRadius: 6,
                     fillColor: 'rgb(245, 158, 11)',
                     fillOpacity: 1,
                     strokeColor: 'rgb(255, 255, 255)',
                     strokeOpacity: 1,
-                    strokeWidth: 2.5,
+                    strokeWidth: 2,
                     casingWidth: 0,
                 },
                 {
@@ -307,7 +307,7 @@ function resolveOverlayStyle(kind: string, labelText: string): Style[] {
                     borderRadius: 6,
                     paddingX: 6,
                     paddingY: 2,
-                    offsetY: -20,
+                    offsetY: -16,
                     declutter: false,
                 },
                 labelText,

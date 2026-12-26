@@ -125,7 +125,17 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     });
     const stopPresentationSync = watch(
         () => [cesiumLayersStore.records, dataImport.loadedDataSources.value],
-        () => presentation.sync(),
+        () => {
+            presentation.sync();
+            const aliveIds = new Set<string>([
+                ...(dataImport.loadedDataSources.value || []).map((item: any) => String(item.id)),
+                ...(cesiumLayersStore.records || []).map((item: any) => String(item.id)),
+            ]);
+            [...openedAttrDatasetIds].forEach((key) => {
+                const layerId = key.slice(CESIUM_ATTR_DATASET_PREFIX.length);
+                if (!aliveIds.has(layerId)) dropAttrDataset(layerId);
+            });
+        },
         { immediate: true, deep: false },
     );
     const unregisterProjectCodec = registerPresentationProjectCodec('cesium', createCesiumProjectCodec({
@@ -175,9 +185,32 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         return ok;
     }
 
+    function resolveLayerEntities(id: string): { entities: any[]; name: string } | null {
+        if (routeFeature.isManaged(id)) {
+            return {
+                entities: routeFeature.getEntitiesById?.(id) || [],
+                name: cesiumLayersStore.getRecord(id)?.name || id,
+            };
+        }
+        if (drawMeasureFeature.isManaged(id)) {
+            return {
+                entities: drawMeasureFeature.getEntitiesById?.(id)?.entities || [],
+                name: cesiumLayersStore.getRecord(id)?.name || id,
+            };
+        }
+        const record = findImportRecord(id);
+        const collection = toRaw(record?.entity)?.entities;
+        const entities = collection ? cesiumBusinessEntities(collection) : undefined;
+        return record && Array.isArray(entities) ? { entities, name: record.name } : null;
+    }
+
     function collectLayerShapes(id: string) {
         if (drawMeasureFeature.isManaged(id)) return drawMeasureFeature.getShapesById(id);
-        if (routeFeature.isManaged(id)) return routeFeature.getShapesById?.(id) || [];
+        if (routeFeature.isManaged(id)) {
+            return routeFeature.getShapesById
+                ? routeFeature.getShapesById(id)
+                : collectEntityShapes(getCesium(), routeFeature.getEntitiesById?.(id) || []);
+        }
         const record = findImportRecord(id);
         const collection = toRaw(record?.entity)?.entities;
         const entities = collection ? cesiumBusinessEntities(collection) : undefined;
@@ -227,18 +260,16 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     }
 
     function showAttributeTable(id: string): boolean {
-        const record = findImportRecord(id);
-        const collection = toRaw(record?.entity)?.entities;
-        const entities = collection ? cesiumBusinessEntities(collection) : undefined;
-        if (!record || !Array.isArray(entities) || !entities.length) {
+        const resolved = resolveLayerEntities(id);
+        if (!resolved || !resolved.entities.length) {
             message.warning(t('cesium.attributeTable.empty'));
             return false;
         }
         const { dataset, truncated, rowCount } = buildCesiumAttrDataset({
             Cesium: getCesium(),
-            entities,
+            entities: resolved.entities,
             layerId: id,
-            layerName: record.name,
+            layerName: resolved.name,
         });
         if (!dataset || !rowCount) {
             message.warning(t('cesium.attributeTable.empty'));
@@ -253,8 +284,8 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     }
 
     function focusAttributeFeature(entityId: string): void {
-        const record = findImportRecord(attrTableRecordId.value);
-        const entity = toRaw(record?.entity)?.entities?.getById?.(String(entityId || ''));
+        const resolved = resolveLayerEntities(attrTableRecordId.value);
+        const entity = resolved?.entities.find((item: any) => String(item?.id || '') === String(entityId || ''));
         if (!entity) return;
         const target = findPresentationTarget(attrTableRecordId.value, 'cesium');
         if (target) {
@@ -352,6 +383,9 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                         name: item.name,
                         type: item.type,
                     };
+                    if (typeof item.presentation?.label?.enabled === 'boolean') {
+                        base.labelVisible = item.presentation.label.enabled;
+                    }
                     const collection = toRaw(item.entity)?.entities;
                     const entityValues = collection ? cesiumBusinessEntities(collection) : undefined;
                     if (Array.isArray(entityValues)) base.featureCount = entityValues.length;
@@ -382,12 +416,6 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                     return base;
                 }),
             );
-
-            const aliveIds = new Set((list || []).map((item) => String(item.id)));
-            [...openedAttrDatasetIds].forEach((key) => {
-                const layerId = key.slice(CESIUM_ATTR_DATASET_PREFIX.length);
-                if (!aliveIds.has(layerId)) dropAttrDataset(layerId);
-            });
         },
         { immediate: true, deep: false },
     );
@@ -395,13 +423,14 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     // 注册场景操作 adapter
     cesiumLayersStore.registerAdapter({
         setVisible(id: string, visible: boolean) {
-            presentation.scheduleLayout();
             if (drawMeasureFeature.isManaged(id)) {
                 drawMeasureFeature.setVisible(id, visible);
+                presentation.scheduleLayout();
                 return;
             }
             if (routeFeature.isManaged(id)) {
                 routeFeature.setVisible(id, visible);
+                presentation.scheduleLayout();
                 return;
             }
             const record = findImportRecord(id);
@@ -410,6 +439,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 return;
             }
             setRecordVisible(getCesium(), record, visible);
+            presentation.scheduleLayout();
             getViewer()?.scene?.requestRender?.();
         },
         setOpacity(id: string, opacity: number) {

@@ -128,6 +128,7 @@
                             </label>
                         </div>
                         <ExtentPicker
+                            ref="extentPickerRef"
                             @extent-change="fillBbox"
                             @extent-clear="clearBbox"
                         />

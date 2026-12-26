@@ -145,6 +145,22 @@ export function useCesiumInteractions({
         return isValidCartesian(ellipsoidPosition) ? ellipsoidPosition : null;
     }
 
+    function readEntityFlag(properties: any, key: string): boolean {
+        if (!properties) return false;
+        const prop = properties[key];
+        if (typeof prop === 'boolean') return prop;
+        if (typeof prop?.getValue === 'function') return Boolean(prop.getValue());
+        return false;
+    }
+
+    function isNonInteractivePick(picked: any): boolean {
+        const entity = picked?.id;
+        if (!entity) return false;
+        if (entity.name === '__extent_picker_overlay__') return true;
+        return readEntityFlag(entity.properties, 'nonInteractive')
+            || readEntityFlag(entity.properties, 'isSystemOverlay');
+    }
+
     function pickSceneDepthPosition(windowPosition: any, scene: any, Cesium: any) {
         if (!scene.pickPositionSupported || typeof scene.pickPosition !== 'function') {
             return null;
@@ -152,6 +168,15 @@ export function useCesiumInteractions({
 
         const pickedObject = typeof scene.pick === 'function' ? scene.pick(windowPosition) : null;
         if (!Cesium.defined(pickedObject)) return null;
+
+        if (isNonInteractivePick(pickedObject)) {
+            if (typeof scene.drillPick !== 'function') return null;
+            const drilled = scene.drillPick(windowPosition, 8);
+            const realHit = Array.isArray(drilled)
+                ? drilled.find((item: any) => Cesium.defined(item) && !isNonInteractivePick(item))
+                : null;
+            if (!realHit) return null;
+        }
 
         const position = scene.pickPosition(windowPosition);
         return isValidCartesian(position) ? position : null;

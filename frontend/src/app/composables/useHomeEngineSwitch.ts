@@ -125,6 +125,15 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     const olMap = computed(() => mapContainerRef.value?.mapInstance ?? null);
     provide('olMap', olMap);
 
+    // 供所有复用 <ExtentPicker> 的面板在 3D 视图下自动切换到 CesiumExtentPicker，
+    // 避免隐藏的 OL 地图（0×0 尺寸）返回零面积 bbox 或把范围框画到不可见画布上。
+    const activeMapEngine = computed<'ol' | 'cesium'>(() => (is3DMode.value ? 'cesium' : 'ol'));
+    provide('activeMapEngine', activeMapEngine);
+    provide('cesiumPickerBridge', {
+        getViewer: () => cesiumContainerRef.value?.getViewer?.() ?? null,
+        getCesium: () => cesiumContainerRef.value?.getCesium?.() ?? null,
+    });
+
     // 供任意面板的 ExtentPicker 复用「从图层树取范围」：面板在 common 域读不到 ol store，
     // 故在此（app 层）注入**读取函数**而非缓存列表——选择器在「点击展开」时实时调用，
     // 天然反映图层增删改，不会因为 computed 缓存或 setup 时序拿到空数组。
