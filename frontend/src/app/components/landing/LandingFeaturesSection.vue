@@ -36,24 +36,40 @@
                 </div>
                 <h4>{{ feature.title }}</h4>
                 <p>{{ feature.desc }}</p>
-                <a
-                    v-if="feature.linkUrl && feature.linkLabel"
-                    :href="feature.linkUrl"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="feature-link"
+                <div
+                    v-if="(feature.tryUrl && feature.tryLabel) || (feature.linkUrl && feature.linkLabel)"
+                    class="feature-links"
                 >
-                    <BrandIcon
-                        class="icon-github"
-                        name="github"
-                        :size="14"
-                    />
-                    <span>{{ feature.linkLabel }}</span>
-                    <ExternalLink
-                        :size="13"
-                        aria-hidden="true"
-                    />
-                </a>
+                    <a
+                        v-if="feature.tryUrl && feature.tryLabel"
+                        :href="feature.tryUrl"
+                        class="feature-link feature-link--try"
+                    >
+                        <span>{{ feature.tryLabel }}</span>
+                        <ArrowUpRight
+                            :size="13"
+                            aria-hidden="true"
+                        />
+                    </a>
+                    <a
+                        v-if="feature.linkUrl && feature.linkLabel"
+                        :href="feature.linkUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="feature-link"
+                    >
+                        <BrandIcon
+                            class="icon-github"
+                            name="github"
+                            :size="14"
+                        />
+                        <span>{{ feature.linkLabel }}</span>
+                        <ExternalLink
+                            :size="13"
+                            aria-hidden="true"
+                        />
+                    </a>
+                </div>
                 <ul
                     v-if="feature.tags.length"
                     class="feature-tags"
@@ -85,7 +101,7 @@
 
 <script setup lang="ts">
 import { ref, type Component } from 'vue';
-import { ExternalLink } from '@lucide/vue';
+import { ArrowUpRight, ExternalLink } from '@lucide/vue';
 import BrandIcon from '@common/ui/BrandIcon.vue';
 import SectionTitle from '../SectionTitle.vue';
 
@@ -100,6 +116,8 @@ defineProps<{
         title: string;
         desc: string;
         tags: string[];
+        tryUrl?: string;
+        tryLabel?: string;
         linkUrl?: string;
         linkLabel?: string;
     }>;
@@ -256,7 +274,7 @@ defineExpose({ featuresGridEl });
     .feature-card--hero .feature-icon,
     .feature-card--hero h4,
     .feature-card--hero p,
-    .feature-card--hero .feature-link {
+    .feature-card--hero .feature-links {
         position: relative;
         z-index: var(--z-local-content);
     }
@@ -272,7 +290,7 @@ defineExpose({ featuresGridEl });
     .feature-card--hero p {
         font-size: 0.92rem;
         max-width: 34%;
-        margin-bottom: 1.5rem;
+        margin-bottom: 1.1rem;
     }
 
     .feature-hero-preview {
@@ -500,33 +518,75 @@ defineExpose({ featuresGridEl });
     color: var(--text-secondary);
 }
 
+.feature-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.55rem;
+    margin-top: 0.85rem;
+}
+
 .feature-link {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: 0.35rem;
     width: fit-content;
     max-width: 100%;
-    margin-top: 0.85rem;
-    padding: 0.42rem 0.85rem;
+    padding: 0.4rem 0.82rem;
     border-radius: 999px;
     background: rgba(var(--brand-primary-rgb), 0.1);
     color: var(--brand-primary-dark);
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     font-weight: 600;
     line-height: 1.3;
     text-decoration: none;
     transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
 }
 
-.feature-link:hover {
+.feature-link--try {
+    background: var(--brand-primary);
+    color: var(--bg-primary);
+}
+
+.feature-link--try:hover {
+    background: var(--brand-primary-dark);
+    color: var(--bg-primary);
+}
+
+.feature-link:not(.feature-link--try):hover {
     background: rgba(var(--brand-primary-rgb), 0.18);
     color: var(--brand-primary-dark);
+}
+
+.feature-link:hover {
     transform: translateY(-1px);
 }
 
-.feature-card--hero .feature-link {
-    margin-top: -0.55rem;
+.feature-card--hero .feature-links {
+    max-width: 38%;
+    margin-top: 0;
     margin-bottom: 0.5rem;
+}
+
+@media (max-width: 1024px) {
+    .feature-card--hero .feature-links {
+        max-width: min(44%, 34ch);
+    }
+}
+
+@media (max-width: 768px) {
+    .feature-card--hero .feature-links {
+        max-width: none;
+        margin-top: 0;
+        margin-bottom: 1rem;
+    }
+}
+
+@media (min-width: 1025px) {
+    .feature-card--wide .feature-links {
+        grid-area: links;
+        margin-top: 0;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -556,6 +616,7 @@ defineExpose({ featuresGridEl });
         grid-template-columns: auto auto minmax(0, 1fr);
         grid-template-areas:
             'icon title desc'
+            'links links links'
             'tags tags tags';
         align-items: center;
         column-gap: 1rem;
@@ -622,14 +683,14 @@ defineExpose({ featuresGridEl });
     .feature-card--hero .feature-icon,
     .feature-card--hero h4,
     .feature-card--hero p,
-    .feature-card--hero .feature-link {
+    .feature-card--hero .feature-links {
         position: relative;
         z-index: var(--z-local-content);
     }
 
     .feature-card--hero p {
         max-width: min(40%, 30ch);
-        margin-bottom: 2rem;
+        margin-bottom: 1.25rem;
     }
 
     .feature-hero-preview {

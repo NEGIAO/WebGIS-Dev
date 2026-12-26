@@ -44,12 +44,12 @@
 
 | | |
 |:---|:---|
-| **AI imagery geo-reconstruction** | Closed-loop pipeline from ordinary images to GIS: export standard-ratio PNG tiles for any AI model (super-resolution, extraction, change detection, 3D generation), restore GeoTIFF / 2D vector / 3D model coordinates, or vectorize rasters & AI masks into RFC 7946 GeoJSON straight into the 2D/3D map and TOC ([Case Study Demo](Guide/georef-ai-cropland-demo.md)) |
-| **Dual-engine unified-source switching** | Bidirectional view sync, shareable URL state |
-| **Non-standard tile rectification** | GCJ-02 / BD-09 resampled per tile to WGS-84, zero changes in either engine |
-| **Three-source building footprints** | Tencent / Amap / Tianditu share one decoding pipeline, auto-registered into TOC |
-| **AI conversational map control** | Three key modes + function calling + dual-engine command adapters |
-| **Basemaps & analysis** | 285 basemap presets, 9 draw types, 8 spatial operators, 3D effects and route planning |
+| **AI imagery geo-reconstruction** | Closed-loop pipeline from ordinary images to GIS: export standard-ratio PNG tiles for any AI model (super-resolution, extraction, change detection, 3D generation), restore GeoTIFF / 2D vector / 3D model coordinates, or vectorize rasters & AI masks into RFC 7946 GeoJSON straight into the 2D/3D map and TOC ([Open Panel](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG) · [Case Study Demo](Guide/georef-ai-cropland-demo.md)) |
+| **Dual-engine unified-source switching** | Bidirectional view sync, shareable URL state ([Open 3D View](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3)) |
+| **Non-standard tile rectification** | GCJ-02 / BD-09 resampled per tile to WGS-84, zero changes in either engine ([Open Layer Manager](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)) |
+| **Three-source building footprints** | Tencent / Amap / Tianditu share one decoding pipeline, auto-registered into TOC ([Open Building Fetch](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.PQ)) |
+| **AI conversational map control** | Three key modes + function calling + dual-engine command adapters ([Open AI Assistant](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.1)) |
+| **Basemaps & analysis** | 285 basemap presets, 9 draw types, 8 spatial operators, 3D effects and route planning ([Spatial Analysis](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.iIDD) · [3D Modules](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.tZKWbQ70) · [Route Planner](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.CUu)) |
 
 **Tech stack**
 

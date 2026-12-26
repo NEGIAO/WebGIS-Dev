@@ -38,13 +38,13 @@
 
 | | |
 |:---|:---|
-| **AI 影像地理重建** | 打通普通影像与 GIS 数据的完整闭环：导出标准画幅瓦片 PNG 交由外部 AI 超分重建、要素提取、变化检测或 3D 生成，一键回注 GeoTIFF / 2D 矢量 / 3D 模型坐标，并支持将 GeoTIFF 与 AI 分类/透明图直接矢量化为 RFC 7946 GeoJSON，自动分色回流 2D/3D 地图与 TOC 参与量测分析（[完整应用案例 Demo](Docs/Guide/georef-ai-cropland-demo.md)） |
-| **多坐标系支持** | 本地离线解析 EPSG / URN / WKT1 / WKT2 / ESRI PRJ / `+proj=`（不依赖外网 epsg.io）；自动识别 CGCS2000 / 西安 80 / 北京 54 / UTM 南北半球 / HK80 / TWD97 并提示七参数基准风险；非原生 CRS 导入前遮罩确认——矢量前端 proj4 重投影、GeoTIFF 走后端 rasterio 精确重投影（含 Helmert 基准转换与色表/掩膜保留） |
-| **双引擎同源切换** | 视图状态双向同步，URL 分享可还原 |
-| **非标准瓦片纠偏** | GCJ-02 / BD-09 逐瓦片重采样到 WGS-84，双引擎零改造 |
-| **三源建筑白模抓取** | 腾讯 / 高德 / 天地图共用解码链路，自动入库 TOC |
-| **AI 对话式控图** | 三种 Key 模式 + function calling + 双引擎命令适配器 |
-| **底图与分析** | 285 底图预设、9 类绘制、8 空间算子、三维特效与航线规划 |
+| **AI 影像地理重建** | 打通普通影像与 GIS 数据的完整闭环：导出标准画幅瓦片 PNG 交由外部 AI 超分重建、要素提取、变化检测或 3D 生成，一键回注 GeoTIFF / 2D 矢量 / 3D 模型坐标，并支持将 GeoTIFF 与 AI 分类/透明图直接矢量化为 RFC 7946 GeoJSON，自动分色回流 2D/3D 地图与 TOC 参与量测分析（[直达面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG) · [完整案例 Demo](Docs/Guide/georef-ai-cropland-demo.md)） |
+| **多坐标系支持** | 本地离线解析 EPSG / URN / WKT1 / WKT2 / ESRI PRJ / `+proj=`（不依赖外网 epsg.io）；自动识别 CGCS2000 / 西安 80 / 北京 54 / UTM 南北半球 / HK80 / TWD97 并提示七参数基准风险；非原生 CRS 导入前遮罩确认——矢量前端 proj4 重投影、GeoTIFF 走后端 rasterio 精确重投影（含 Helmert 基准转换与色表/掩膜保留）（[直达图层管理](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)） |
+| **双引擎同源切换** | 视图状态双向同步，URL 分享可还原（[进入三维视图](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3)） |
+| **非标准瓦片纠偏** | GCJ-02 / BD-09 逐瓦片重采样到 WGS-84，双引擎零改造（[直达图层管理](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)） |
+| **三源建筑白模抓取** | 腾讯 / 高德 / 天地图共用解码链路，自动入库 TOC（[直达建筑抓取面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.PQ)） |
+| **AI 对话式控图** | 三种 Key 模式 + function calling + 双引擎命令适配器（[直达 AI 助手](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.1)） |
+| **底图与分析** | 285 底图预设、9 类绘制、8 空间算子、三维特效与航线规划（[空间分析](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.iIDD) · [三维模块](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.tZKWbQ70) · [路线规划](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.CUu)） |
 
 **技术栈**
 
@@ -78,14 +78,14 @@
 
 <div align="center">
 
-| **🗺️ 底图卷帘对比** | **🧭 罗盘寻龙点穴** |
+| **[🗺️ 底图卷帘对比](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)** | **[🧭 罗盘寻龙点穴](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.U7)** |
 | :---: | :---: |
 | <a href="https://github.com/user-attachments/assets/c8cb6f16-04e0-4b9a-983f-22538e0bd65a"><img src="https://github.com/user-attachments/assets/c8cb6f16-04e0-4b9a-983f-22538e0bd65a" width="400" /></a> | <a href="https://github.com/user-attachments/assets/acbb5a56-bff7-44c3-848b-dbe178c52301"><img src="https://github.com/user-attachments/assets/acbb5a56-bff7-44c3-848b-dbe178c52301" width="400" /></a> |
-| **📐 二维数据管理** | **☁️ 三维漫游云景** |
+| **[📐 二维数据管理](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)** | **[☁️ 三维漫游云景](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.unSZJBZn1)** |
 | <a href="https://github.com/user-attachments/assets/da18b733-8979-4beb-9ac6-c07423b86ba2"><img src="https://github.com/user-attachments/assets/da18b733-8979-4beb-9ac6-c07423b86ba2" width="400" /></a> | <a href="https://github.com/user-attachments/assets/7bedba67-d965-4640-ac32-f5d75630e434"><img src="https://github.com/user-attachments/assets/7bedba67-d965-4640-ac32-f5d75630e434" width="400" /></a> |
-| **🤖 智能助手交互** | **🌊 动态淹没分析** |
+| **[🤖 智能助手交互](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.1)** | **[🌊 动态淹没分析](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.gzBN9gCnh)** |
 | <a href="https://github.com/user-attachments/assets/b79777bb-6227-4375-898a-d3a612888294"><img src="https://github.com/user-attachments/assets/b79777bb-6227-4375-898a-d3a612888294" width="400" /></a> | <a href="https://github.com/user-attachments/assets/e26761db-8f91-4f05-90f2-106b28223ab5"><img src="https://github.com/user-attachments/assets/e26761db-8f91-4f05-90f2-106b28223ab5" width="400" /></a> |
-| **🏢 建筑白模抓取** | **✨ AI 影像地理重建** |
+| **[🏢 建筑白模抓取](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.PQ)** | **[✨ AI 影像地理重建](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG)** |
 | <a href="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6"><img src="https://github.com/user-attachments/assets/b823dd99-1f51-46a2-821c-7778e2b008e6" width="400" alt="建筑白模抓取演示" /></a> | <a href="./frontend/public/images/georef-ai-preview.webp"><img src="./frontend/public/images/georef-ai-preview.webp" width="400" alt="AI 影像地理重建效果演示" /></a> |
 
 <sub>✨ **AI 影像地理重建**：打通普通影像与 GIS 数据的完整闭环——导出标准画幅瓦片交由外部 AI 加工，一键回注 GeoTIFF / 2D 矢量 / 3D 模型坐标，更支持将 GeoTIFF 与 AI 分类/透明图直接矢量化为 RFC 7946 GeoJSON 并自动分色加载到地图与 TOC。 👉 [一键直达面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG) · [查看完整耕地地块提取案例 Demo（含四阶段对比图与原始数据）](Docs/Guide/georef-ai-cropland-demo.md) · [观看教程视频](https://meeting.tencent.com/crm/NQ8R4yyp1a)</sub>
