@@ -490,7 +490,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
                     cursorEntity.position = new C.CallbackPositionProperty((_time: any, result: any) => {
                         const p = cursorAnim === anim ? currentCursorProgress(anim) : anim.frozenProgress;
                         const s = interpolateCesiumStepCoord(anim.coords, p);
-                        return C.Cartesian3.fromDegrees(s.coord[0], s.coord[1], 0, result);
+                        return C.Cartesian3.fromDegrees(s.coord[0], s.coord[1], 0, undefined, result);
                     }, false);
                     if (cursorEntity.billboard) {
                         cursorEntity.billboard.rotation = new C.CallbackProperty(() => {

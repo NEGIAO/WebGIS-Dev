@@ -401,18 +401,29 @@ describe('2D OL 与 3D Cesium zoomToRouteStep 演示模式选项', () => {
         expect(postRenderListeners.size).toBe(1);
 
         const toLng = (pos: any) => C.Math.toDegrees(C.Cartographic.fromCartesian(pos).longitude);
-        const startLng = toLng(cursor!.position!.getValue(now));
+        const scratch = new C.Cartesian3();
+        // 复现 BillboardVisualizer.update 传入预分配 scratch Cartesian3 的调用模式
+        const startPos = cursor!.position!.getValue(now, scratch);
+        expect(startPos).toBe(scratch);
+        expect(C.Property.getValueOrUndefined(cursor!.position, now, scratch)).toBe(scratch);
+        const startLng = toLng(startPos);
         expect(startLng).toBeCloseTo(116.39, 4);
 
         // 推进到移动中段：坐标平滑推进至中点附近
         nowVal = 1000 + timing.leadInMs + timing.moveDurationMs / 2;
-        const midLng = toLng(cursor!.position!.getValue(now));
+        const midPos = cursor!.position!.getValue(now, scratch);
+        expect(midPos).toBe(scratch);
+        const midLng = toLng(midPos);
         expect(midLng).toBeCloseTo(116.395, 4);
 
         // 暂停后即使时间继续推进也冻结在当前位置并释放 postRender
         feature.zoomToRouteStep(-1, { pauseCursor: true });
         expect(postRenderListeners.size).toBe(0);
         nowVal = 1000 + timing.leadInMs + timing.moveDurationMs + 500;
+        const pausedPos = cursor!.position!.getValue(now, scratch);
+        expect(pausedPos).toBe(scratch);
+        expect(toLng(pausedPos)).toBeCloseTo(midLng, 4);
+        // 不传 result 参数时仍返回有效的 Cartesian3 实例
         expect(toLng(cursor!.position!.getValue(now))).toBeCloseTo(midLng, 4);
 
         feature.zoomToRouteStep(-1, { clear: true });
