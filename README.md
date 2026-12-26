@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.54）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.55）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -200,9 +200,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.55** | 2026-12-26 | 合并统一「路线规划」面板、高德路径规划代理、手动触发与数据源可选（默认高德），并将结果图层纳入统一符号系统：原驾车/公交双实例合并为统一 `route` 页签（驾车/公交/步行/骑行，TopBar 合并为「路线规划」，URL 新增 `side.route` 并兼容还原旧 `side.bus`/`side.drive`）；新增后端高德路径规划代理 `/api/proxy/amap/direction/{driving,transit,walking,riding}`（复用 key 池与配额、坐标校验 400、驾车固定 `extensions=all`、公交 `city`/`cityd` 逆地理编码补齐、骑行走 v4），面板提供高德/天地图分段选择（默认高德），显式指定严格单源不静默切换，高德 404 给出明确后端未加载提示并支持一键换源重试；改为手动点击「开始规划」（去掉切方式/改偏好/交换/选点自动请求，参数变更取消在途请求并提示更新）；路线收敛为引擎无关 `RoutePlan` 并经 `portrayal/routeDocument.ts` 覆写 `StyleDocument`（17 条互斥规则 + `labelText` 标注 + 箭头 `featureOverrides.rotation`），删除私有 `useRouteStepStyles.ts` 与 `transitRouteBuilder.ts`，OL/Cesium 均支持 TOC 样式/渲染器/预设/标注编辑与重绘保留定制；方向箭头改为不翻转三角符号（起点→终点），步骤高亮移出业务图层改走临时高亮层/实体，天地图折线补齐 `lat,lng` 颠倒保护、逆序定向与公交 `linetype` 映射。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.54** | 2026-12-26 | AI 影像地理重建全链路重构与 GeoJSON/KML/KMZ 符号读写闭环：移除冗余 `restore-vector`，新增用户隔离磁盘暂存 `raster_cache.py`（`defer_download` + `raster_id` 零上传复用）、`rgb_direct` 指定 RGB 直提与 `parcel_instances` 耕地地块实例矢量化并统一输出 simplestyle 与顶层 Feature `id`；新增 `geotiff_import.py` 与 `POST /api/georef/from-geotiff` 支持自有 GeoTIFF 零像素快路径提取 `.georef.json`、导出内嵌坐标 PNG/ZIP、非正北自动转正北及 CGCS2000/UTM 边界兼容；提示词以 `croplandParcel` 替换 `vectorGeojson`，建立 6 类地类固定 RGB 与单类高反差霓虹 Chroma-Key 原位平涂单一事实来源并引入 5 类模式专属规则消除冲突、自动联动步骤 4 `rgb_direct`；新增引擎中立 `geojsonStyleExchange.ts`（`webgisPresentation` 无损 sidecar + simplestyle）打通 OL/Cesium 导入导出符号往返并兼容 `class-breaks` 字符串数值；`GeorefStudio` 与 `GeorefVectorizeWorkbench` 对齐 `.panel-shell` / `AccordionCard` 体系并升级四步 `v-show` 保活向导与吸底动作坞。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.53** | 2026-12-25 | 暂存区三路整合为唯一版本：Security & Quality 残留 305 条清理（28 处 `py/log-injection` 调用点清洗、CodeQL 默认安全套件与 `paths-ignore` 配置、误报注释）及 Pillow Dependabot `#188`（`ImageMath` 零命中）解码白名单与像素上限加固；AI 影像地理重建闭环落地（`/vectorize/inspect` & `/vectorize`、8 邻域平坦主色聚类、5×5 圆盘去鬼影与锁角 Taubin 平滑、RFC 7946 GeoJSON 自动分色回流地图/TOC，并同步更新 Landing 首页说明文字）；建筑数据抓取与拓扑升级（新增纯 TS 共享平面几何内核 `planarRing`/`planarBoolean` 与高德整数格网拓扑，统一高德/腾讯/天地图整数优先缝合与重叠审计）；以及本轮三路并行 Code Review 定点修复（控制字符清洗与 URL 密钥脱敏、预检独立限流与信号量 503 超时、响应头字节限长、`uint16`/nodata/调色板与旋转 GeoTIFF 修复、前端模式切换/色卡拆分/空要素与 3D 切回修复、半平面裁剪防崩溃、WGS-84 尺度容差与孔感知重叠判定、全链路 x-sweep 性能优化）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.52** | 2026-12-25 | 安全告警深度审计与真问题修复（L3）：`core/net_guard.py` 新增 `SSRFBlockedError`、无缓存公网 DNS 解析 `resolve_public_ips`、`validate_outbound_url` 与 TCP 建连阶段 IP 绑定 `SafeAsyncNetworkBackend`，并在 `tile_engine.py` / `georef_engine.py` 补齐仅 `http`/`https`、私网/回环/链路本地/元数据（`169.254.169.254` 等）拦截、逐跳重定向校验（上限 5 跳、`follow_redirects=False`）、`trust_env=False`、`Content-Length`/流式 8 MiB 体积上限与超时钳制（保持 `PROXY_ALLOW_PRIVATE_HOSTS=false`、`DOWNLOAD_ALLOW_PRIVATE_HOSTS=false`）；新增 `core/log_sanitizer.py` 在 `_SeqFormatter` 与 `monitor._LogBroadcastHandler` 格式化层统一剥离 CR/LF 与 Unicode 行分隔符（覆盖 30 条 Log Injection）；前端 `useLocale.ts` 拒绝原型污染键、`urlParamSanitizer.ts` 改用 `ReadonlyMap` 白名单、`osmTileFallback.ts`/`basemapProviderFactory.ts` 改用 WHATWG `URL` 严格比对 `hostname`；同步核实 Worker `postMessage`、DOMParser XML、OAuth 前端分发、非口令 SHA-256、CI 正则与 Pillow `ImageMath` 为误报/不受影响（未改质量类与 vendored Cesium），新增前后端安全回归测试。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -270,6 +270,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.54 · 开发中 · 最后更新 2026-12-26</sub>
+<sub>V3.7.55 · 开发中 · 最后更新 2026-12-26</sub>
 
 </div>

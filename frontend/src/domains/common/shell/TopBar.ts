@@ -13,8 +13,7 @@ import {
 	Aperture as ApertureIcon,
 	Bot as BotIcon,
 	Building2 as Building2Icon,
-	Bus as BusIcon,
-	Car as CarIcon,
+	Route as RouteIcon,
 	ChevronRight as ChevronRightIcon,
 	Circle as CircleIcon,
 	CircleDot as CircleDotIcon,
@@ -51,8 +50,7 @@ type EmitsType = (
 	| 'open-chat'
 	| 'open-toolbox'
 	| 'open-compass'
-	| 'open-bus'
-	| 'open-drive'
+	| 'open-route'
 	| 'open-buildings'
 	| 'open-georef'
 	| 'toggle-weather-board'
@@ -98,8 +96,7 @@ export default defineComponent({
 		ApertureIcon,
 		BotIcon,
 		Building2Icon,
-		BusIcon,
-		CarIcon,
+		RouteIcon,
 		ChevronRightIcon,
 		CircleIcon,
 		CircleDotIcon,
@@ -129,8 +126,7 @@ export default defineComponent({
 		'open-chat',
 		'open-toolbox',
 		'open-compass',
-		'open-bus',
-		'open-drive',
+		'open-route',
 		'open-buildings',
 		'open-georef',
 		'toggle-weather-board',
@@ -207,16 +203,10 @@ export class Instance {
 		this.ctx.emit('open-compass');
 	};
 
-	public handleOpenBusPlanner = () => {
+	public handleOpenRoutePlanner = () => {
 		this.showToolMenu.value = false;
-		this.ctx.emit('activate-feature', { key: 'bus', label: this.t('topbar.busPlanner') });
-		this.ctx.emit('open-bus');
-	};
-
-	public handleOpenDrivePlanner = () => {
-		this.showToolMenu.value = false;
-		this.ctx.emit('activate-feature', { key: 'drive', label: this.t('topbar.drivePlanner') });
-		this.ctx.emit('open-drive');
+		this.ctx.emit('activate-feature', { key: 'route', label: this.t('topbar.routePlanner') });
+		this.ctx.emit('open-route');
 	};
 
 	public handleOpenBuildings = () => {

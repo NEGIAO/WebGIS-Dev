@@ -378,8 +378,8 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
             sourceType === 'route' ||
             metadata?.category === 'route' ||
             /_route$/i.test(String(type || ''));
-        if (isRouteLayer && mapInstanceRef?.value) {
-            // 路线图层保留原生动态 style 函数（步骤悬停/选中实时高亮），不执行一次性快照冻结与覆盖
+        if (isRouteLayer && !styleConfig?.presentation && mapInstanceRef?.value) {
+            // 仅当调用方未提供显式 StyleDocument 时保留原生动态样式；传入 presentation 的路线图层走统一表达管线
             Object.assign(record, {
                 presentation: createStyleDocument(styleConfig, 'route'),
                 _portrayalMap: mapInstanceRef.value,

@@ -1,4 +1,19 @@
-import { createEmpty, extend as extendExtent, isEmpty as isExtentEmpty } from 'ol/extent';
+/**
+ * 路线步骤交互（OpenLayers）。
+ *
+ * 步骤高亮属于临时选中态（不进入路线业务图层、不参与符号编辑），
+ * 使用独立的临时高亮层承载高亮几何，高亮样式本身由统一符号系统的
+ * `StyleDocument`（state `'selected'` / `'hover'`）经 `resolvePresentation` + `compileOlGeometry` 编译。
+ */
+
+import Feature from 'ol/Feature';
+import LineString from 'ol/geom/LineString';
+import VectorLayer from 'ol/layer/Vector';
+import VectorSource from 'ol/source/Vector';
+import { boundingExtent, createEmpty, extend as extendExtent, isEmpty as isExtentEmpty } from 'ol/extent';
+import { createStyleDocument, resolvePresentation } from '@common/portrayal';
+import { compileOlGeometry } from '@ol/services/portrayal/olPresentationCompiler';
+import { Z_BAND } from '@ol/layer/zIndexBands';
 
 export interface RouteStepInteractionDeps {
     mapInstanceRef: { value: any };
@@ -7,95 +22,125 @@ export interface RouteStepInteractionDeps {
     ensureRouteBuilderApi: () => Promise<any>;
 }
 
+function routeStepError(code: string, message: string): Error {
+    const error = new Error(message);
+    (error as any).code = code;
+    return error;
+}
+
+function normalizeStepIndex(value: unknown): number {
+    const num = Number(value);
+    return Number.isFinite(num) ? Math.trunc(num) : -1;
+}
+
 /**
- * 路线步骤交互功能库
- * 职责：步骤激活状态、悬停预览状态、步骤缩放。
+ * 路线步骤交互功能库。
  */
 export function createRouteStepInteraction({
     mapInstanceRef,
-    routeSource,
     getRouteLayer,
     ensureRouteBuilderApi,
 }: RouteStepInteractionDeps) {
-    let busActiveStepIndex = -1;
-    let busHoverStepIndex = -1;
-    let driveActiveStepIndex = -1;
-    let driveHoverStepIndex = -1;
+    let activeStepIndex = -1;
+    let hoverStepIndex = -1;
+    let stepGeometryMap = new Map<number, number[][]>();
 
-    const notifyRouteLayerChanged = () => {
-        getRouteLayer?.()?.changed?.();
+    const highlightSource = new VectorSource();
+    const selectedStyles = compileOlGeometry(
+        resolvePresentation(createStyleDocument({ symbolOverrides: { strokeWidth: 9 } }), { state: 'selected' }),
+    );
+    const previewStyles = compileOlGeometry(
+        resolvePresentation(
+            createStyleDocument({ symbolOverrides: { strokeWidth: 7, strokeOpacity: 0.82 } }),
+            { state: 'selected' },
+        ),
+    );
+    const highlightLayer = new VectorLayer({
+        source: highlightSource,
+        zIndex: Z_BAND.DATA + 305,
+        visible: false,
+        properties: { name: 'route-step-highlight', isRouteStepHighlight: true },
+        style: (feature: any) => (feature.get('hlKind') === 'preview' ? previewStyles : selectedStyles),
+    });
+
+    let selectedFeature: Feature | null = null;
+    let previewFeature: Feature | null = null;
+
+    const syncHighlightLayer = () => {
+        const map = mapInstanceRef?.value;
+        if (map && !map.getLayers().getArray().includes(highlightLayer)) {
+            map.addLayer(highlightLayer);
+        }
+        const baseZ = Number(getRouteLayer?.()?.getZIndex?.()) || Z_BAND.DATA;
+        highlightLayer.setZIndex(Math.min(Z_BAND.DATA_LABEL - 1, baseZ + 1));
+
+        if (selectedFeature) selectedFeature.setStyle(null);
+        if (previewFeature) previewFeature.setStyle(null);
+        const wanted: Feature[] = [];
+        if (selectedFeature) wanted.push(selectedFeature);
+        if (previewFeature) wanted.push(previewFeature);
+        highlightSource.clear();
+        if (wanted.length) highlightSource.addFeatures(wanted);
+        highlightLayer.setVisible(wanted.length > 0);
+        highlightLayer.changed();
     };
 
-    const getCurrentBusStepIndex = () => {
-        return busHoverStepIndex >= 0 ? busHoverStepIndex : busActiveStepIndex;
+    const buildHighlightFeature = (stepIndex: number, kind: 'selected' | 'preview') => {
+        const coords = stepGeometryMap.get(stepIndex);
+        if (!coords || coords.length < 2) return null;
+        const feature = new Feature({ geometry: new LineString(coords), hlKind: kind, stepIndex });
+        return feature;
     };
 
-    const getCurrentDriveStepIndex = () => {
-        return driveHoverStepIndex >= 0 ? driveHoverStepIndex : driveActiveStepIndex;
+    const setStepGeometries = (steps: Array<{ index: number; coords: number[][] }>) => {
+        const next = new Map<number, number[][]>();
+        for (const item of steps || []) {
+            const idx = Number(item?.index);
+            if (Number.isFinite(idx) && Array.isArray(item?.coords) && item.coords.length >= 2) {
+                next.set(Math.trunc(idx), item.coords);
+            }
+        }
+        stepGeometryMap = next;
     };
+
+    /** 当前应高亮的步骤：悬停优先于点击选中（供外部只读查询） */
+    const getCurrentStepIndex = () => (hoverStepIndex >= 0 ? hoverStepIndex : activeStepIndex);
 
     const resetRouteStepStates = () => {
-        busActiveStepIndex = -1;
-        busHoverStepIndex = -1;
-        driveActiveStepIndex = -1;
-        driveHoverStepIndex = -1;
-        notifyRouteLayerChanged();
+        activeStepIndex = -1;
+        hoverStepIndex = -1;
+        selectedFeature = null;
+        previewFeature = null;
+        syncHighlightLayer();
     };
 
-    const getRouteStepFeatures = (routeMode: 'bus' | 'drive' | string, stepIndex: number | string) => {
-        const targetStepIndex = Number(stepIndex);
-        if (!Number.isFinite(targetStepIndex) || targetStepIndex < 0) return [];
-
-        return routeSource
-            .getFeatures()
-            .filter(
-                (feature: any) =>
-                    feature.get('routeMode') === routeMode &&
-                    Number(feature.get('stepIndex')) === targetStepIndex,
-            );
-    };
-
-    const zoomToRouteStep = async (
-        routeMode: 'bus' | 'drive' | string,
-        stepIndex: number | string,
-        options: any = {},
-    ) => {
+    const zoomToRouteStep = async (stepIndex: number | string, options: any = {}) => {
         const map = mapInstanceRef?.value;
         if (!map) {
-            throw new Error('地图尚未初始化');
+            throw routeStepError('MAP_NOT_READY', 'map is not ready');
+        }
+
+        const targetStepIndex = normalizeStepIndex(stepIndex);
+        if (targetStepIndex < 0) {
+            throw routeStepError('ROUTE_STEP_INDEX_INVALID', 'invalid step index');
         }
 
         const { fitExtentToCoverage } = await ensureRouteBuilderApi();
-
-        const targetStepIndex = Number(stepIndex);
-        if (!Number.isFinite(targetStepIndex) || targetStepIndex < 0) {
-            throw new Error('步骤索引无效');
+        const coords = stepGeometryMap.get(targetStepIndex);
+        if (!coords || coords.length < 2) {
+            throw routeStepError('ROUTE_STEP_NOT_FOUND', `step ${targetStepIndex + 1} has no geometry`);
         }
 
-        const stepFeatures = getRouteStepFeatures(routeMode, targetStepIndex);
-        if (!stepFeatures.length) {
-            const routeLabel = routeMode === 'drive' ? '驾车' : '公交';
-            throw new Error(`未找到${routeLabel}步骤 ${targetStepIndex + 1} 对应路段`);
-        }
+        activeStepIndex = targetStepIndex;
+        hoverStepIndex = -1;
+        selectedFeature = buildHighlightFeature(targetStepIndex, 'selected');
+        previewFeature = null;
+        syncHighlightLayer();
 
-        if (routeMode === 'drive') {
-            driveActiveStepIndex = targetStepIndex;
-            driveHoverStepIndex = -1;
-        } else {
-            busActiveStepIndex = targetStepIndex;
-            busHoverStepIndex = -1;
-            driveActiveStepIndex = -1;
-            driveHoverStepIndex = -1;
-        }
-        notifyRouteLayerChanged();
-
-        const stepExtent = createEmpty();
-        stepFeatures.forEach((feature: any) => {
-            const geometry = feature.getGeometry();
-            if (!geometry) return;
-            extendExtent(stepExtent, geometry.getExtent());
-        });
-
+        const stepExtent = coords.reduce(
+            (extent: number[], coord: number[]) => extendExtent(extent, boundingExtent([coord])),
+            createEmpty(),
+        );
         if (!isExtentEmpty(stepExtent)) {
             fitExtentToCoverage(map, stepExtent, {
                 targetCoverage: options.targetCoverage ?? 0.84,
@@ -110,82 +155,31 @@ export function createRouteStepInteraction({
         }
     };
 
-    const previewRouteStep = (routeMode: 'bus' | 'drive' | string, stepIndex: number | string) => {
-        const targetStepIndex = Number(stepIndex);
-        const normalized =
-            Number.isFinite(targetStepIndex) && targetStepIndex >= 0 ? targetStepIndex : -1;
-
-        if (routeMode === 'drive') {
-            driveHoverStepIndex = normalized;
-        } else {
-            busHoverStepIndex = normalized;
+    const previewRouteStep = (stepIndex: number | string) => {
+        const idx = normalizeStepIndex(stepIndex);
+        const feature = idx >= 0 ? buildHighlightFeature(idx, 'preview') : null;
+        if (!feature) {
+            clearRouteStepPreview();
+            return false;
         }
-        notifyRouteLayerChanged();
+        hoverStepIndex = idx;
+        previewFeature = feature;
+        syncHighlightLayer();
+        return true;
     };
 
-    const clearRouteStepPreview = (routeMode: any) => {
-        if (routeMode === 'drive') {
-            driveHoverStepIndex = -1;
-        } else {
-            busHoverStepIndex = -1;
-        }
-        notifyRouteLayerChanged();
-    };
-
-    const zoomToDriveRouteStep = async (stepIndex: any) => {
-        return zoomToRouteStep('drive', stepIndex, {
-            targetCoverage: 0.84,
-            bufferRatio: 0.16,
-            minBufferMeters: 120,
-            maxBufferMeters: 1200,
-            padding: [72, 72, 72, 72],
-            duration: 650,
-            minZoom: 10,
-            maxZoom: 19,
-        });
-    };
-
-    const zoomToBusRouteStep = async (stepIndex: any) => {
-        return zoomToRouteStep('bus', stepIndex, {
-            targetCoverage: 0.84,
-            bufferRatio: 0.16,
-            minBufferMeters: 120,
-            maxBufferMeters: 1200,
-            padding: [72, 72, 72, 72],
-            duration: 650,
-            minZoom: 10,
-            maxZoom: 19,
-        });
-    };
-
-    const previewBusRouteStep = (stepIndex: any) => {
-        previewRouteStep('bus', stepIndex);
-    };
-
-    const clearBusRouteStepPreview = () => {
-        clearRouteStepPreview('bus');
-    };
-
-    const previewDriveRouteStep = (stepIndex: any) => {
-        previewRouteStep('drive', stepIndex);
-    };
-
-    const clearDriveRouteStepPreview = () => {
-        clearRouteStepPreview('drive');
+    const clearRouteStepPreview = () => {
+        hoverStepIndex = -1;
+        previewFeature = null;
+        syncHighlightLayer();
     };
 
     return {
-        getCurrentBusStepIndex,
-        getCurrentDriveStepIndex,
+        getCurrentStepIndex,
+        setStepGeometries,
         resetRouteStepStates,
         zoomToRouteStep,
-        zoomToDriveRouteStep,
-        zoomToBusRouteStep,
         previewRouteStep,
         clearRouteStepPreview,
-        previewBusRouteStep,
-        clearBusRouteStepPreview,
-        previewDriveRouteStep,
-        clearDriveRouteStepPreview,
     };
 }

@@ -167,12 +167,12 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         await compassStore.ensureConfigLoaded();
     }
 
-    function openBusPlanner(): void {
-        openSidePanelTab('bus');
-    }
+    /** 路线规划面板的初始交通方式（入口 / URL 还原时写入，面板挂载或变化时读取） */
+    const routeInitialMode = ref('drive');
 
-    function openDrivePlanner(): void {
-        openSidePanelTab('drive');
+    function openRoutePlanner(mode?: string): void {
+        if (mode) routeInitialMode.value = mode;
+        openSidePanelTab('route');
     }
 
     function openBuildingsPanel(): void {
@@ -403,8 +403,8 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         openChat,
         openToolbox,
         openCompassPanel,
-        openBusPlanner,
-        openDrivePlanner,
+        routeInitialMode,
+        openRoutePlanner,
         openBuildingsPanel,
         openGeorefPanel,
         handleGeorefRestored,

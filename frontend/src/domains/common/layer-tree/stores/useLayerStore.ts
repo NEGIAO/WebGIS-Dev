@@ -75,7 +75,11 @@ export const useLayerStore = defineStore('layerStore', () => {
             } else if (srcType === 'upload') {
                 upload.push(layer);
             } else if (srcType === 'search') {
-                if (layer.category === 'route' || /_route$/i.test(String(layer.type || ''))) {
+                if (
+                    layer.category === 'route' ||
+                    (layer as any).metadata?.category === 'route' ||
+                    /_route$/i.test(String(layer.type || ''))
+                ) {
                     route.push(layer);
                 } else {
                     search.push(layer);

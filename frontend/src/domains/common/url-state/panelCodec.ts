@@ -39,7 +39,8 @@ export function encodePanelState(ids: Iterable<string>): string {
 
 /**
  * 解码 `ui` URL 参数为叶节点 ID 列表；遇未知前缀、校验失败、畸形 Base62 均安全返回 []。
- * 对废弃/未知位静默忽略；同互斥组若被手工同时置位，按 bit 从小到大仅保留首个节点。
+ * 废弃节点仍可解码（历史分享链接还原），但不会被重新编码；未知位静默忽略；
+ * 同互斥组若被手工同时置位，按 bit 从小到大仅保留首个节点。
  */
 export function decodePanelState(raw: string | null | undefined): string[] {
     const text = String(raw || '').trim();
@@ -62,7 +63,7 @@ export function decodePanelState(raw: string | null | undefined): string[] {
     while (remaining > 0n) {
         if ((remaining & 1n) === 1n) {
             const node = getPanelNodeByBit(bit);
-            if (node && !node.deprecated && isLeafPanelId(node.id) && !blocked.has(node.id)) {
+            if (node && isLeafPanelId(node.id) && !blocked.has(node.id)) {
                 accepted.push(node.id);
                 for (const conflictId of getConflictIds(node.id)) {
                     blocked.add(conflictId);

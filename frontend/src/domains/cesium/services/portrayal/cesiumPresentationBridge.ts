@@ -195,7 +195,10 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
                 isReady: () => !!deps.getCesium() && !!deps.getViewer() && !deps.getViewer()?.isDestroyed(),
                 read: () => read(id),
                 resolveContext: (featureId) => {
-                    const entity = featureId ? deps.findImport(id)?.entity.entities?.getById(featureId) : undefined;
+                    const entity = featureId
+                        ? deps.findImport(id)?.entity.entities?.getById(featureId)
+                            || deps.route.getEntitiesById?.(id)?.find((item) => item.id === featureId)
+                        : undefined;
                     return { properties: entity?.properties?.getValue(deps.getViewer()?.clock.currentTime) || {} };
                 },
                 readFieldValues: (field) => {

@@ -241,7 +241,8 @@ frontend/src/
 │   │   │       ├── drawHandleRegistry.ts  # 绘制与测量实体句柄构建、动态预览与 TOC 注册辅助
 │   │   │       └── useCesiumDrawMeasure.ts  # 绘制/测量管理器（三态交互状态机：逐点/锚点两点/两点即完成；9 类型 Point/LineString/Polygon/Rectangle/Circle/MeasureDistance/MeasureArea/MeasureHeight/MeasureAzimuth；测距 EllipsoidGeodesic、测面 ENU shoelace、矩形/圆/方位角走 drawGeometry；测量开关实时重算标注；cancelActive 同步摘除预览 Label 防泄漏，removeHandle 带 contains 回执强校验）
 
-│   │   │       └── useCesiumRouteRendering.ts  # P2 公交/驾车路线渲染（消费路线载荷 → 贴地折线/站点，含透明度缩放）
+│   │   │       ├── cesiumRoutePlan.ts  # 路线规划结构类型与业务实体描述构建（Cesium 域内本地声明，禁 import @ol；样式由统一 StyleDocument 编译）
+│   │   │       └── useCesiumRouteRendering.ts  # 路线规划渲染（业务实体 + PropertyBag 注册 route 档案并交 cesiumPresentationBridge 统一编译；临时步骤高亮与起终点选点）
 │   │   ├── constants/
 │   │   │   └── basemapProviderFactory.ts  # Cesium ImageryProvider 工厂
 │   │   ├── layers/
@@ -898,6 +899,7 @@ frontend/src/
 │   │   │   ├── presets.ts  # 角色预设与语义虚线映射
 │   │   │   ├── project.ts  # 跨引擎表达项目快照编解码注册表
 │   │   │   ├── resolve.ts  # 来源/预设/规则/覆盖与临时状态解析器（含图层级标注属性判据与图层名兜底开关；自动标注排除 _/$/portrayal_* 内部字段）
+│   │   │   ├── routeDocument.ts  # 路线规划图层默认 StyleDocument 覆写模板（规则+labelText 标注+箭头 featureOverrides 角度；重绘保留用户定制）
 │   │   │   ├── service.ts  # PresentationService 端口注册与串行更新事务
 │   │   │   ├── showcasePort.ts  # 双引擎模板实景预览端口注册表与 3×3 WGS-84 样板生成器
 │   │   │   ├── symbolForge.ts  # DPR=2 Canvas 2D 高清点符号工坊（圆点/水滴针/菱形/徽标，LRU 缓存）
@@ -1173,17 +1175,22 @@ frontend/src/
 │       │       ├── useManagedLayerStyle.ts  # 托管图层表达漏斗（Canvas/WebGL 双通道；非 replace 且无 sourceStyles 时原生样式转 GPU 属性、指纹跳过无关全量重算、单要素状态刷新；标注整层判据与视口预算（有规则/要素覆盖时不粗筛））
 │       ├── routing/
 │       │   ├── components/
-│       │   │   ├── RoutePlannerPanel.vue  # 路线规划统一面板（mode=bus/drive 双触发模式，含策略选择/调试信息/结果渲染）
-│       │   │   ├── RoutePlannerPanel.ts  # 路线面板实例层（公交 JSON/驾车 XML 解析、步骤渲染、地图联动）
+│       │   │   ├── RoutePlannerPanel.vue  # 路线规划统一面板（驾车/公交/步行/骑行四段交通方式、起终点交换、偏好、候选方案、摘要与分腿步骤；V3.7.55）
+│       │   │   ├── RoutePlannerPanel.ts  # 路线面板实例层（手动点击规划、高德/天地图可选（默认高德）、单条在途请求 + 取消/超时、步骤定位与悬停预览、文案注入）
 │       │   │   └── MapPointPickerCard.vue  # 地图点选卡片（起点/终点/途经点选择）
 │       │   │   └── MapPointPickerCard.ts  # 取点卡片实例层（起终点联想搜索 + 选择回填）
+│       │   ├── model/
+│       │   │   └── routePlan.ts  # 与引擎无关的路线规划模型（RoutePlan/legs/steps/traffic/stops + 坐标去重与汇总工具）
 │       │   ├── renderers/
-│       │   │   ├── useRouteRendering.ts  # 路线渲染（天地图驾车/公交）
-│       │   │   ├── useRouteStepInteraction.ts
-│       │   │   └── useRouteStepStyles.ts
+│       │   │   ├── useRouteRendering.ts  # 路线绘制入统一符号系统（业务要素写入托管 route 图层，StyleDocument + applyManagedLayerStyle + bindOlPresentation，重绘保留用户定制）
+│       │   │   └── useRouteStepInteraction.ts  # 步骤激活与悬停定位（独立临时高亮层，样式由统一 StyleDocument selected 状态编译）
+│       │   ├── services/
+│       │   │   ├── amapDirection.ts  # 高德路径规划（走后端代理；驾车/公交/步行/骑行解析为 RoutePlan，GCJ-02→WGS-84；404 可读提示）
+│       │   │   ├── routePlanner.ts  # 规划编排（指定 provider 严格单源不静默切换；未指定时高德优先 → 天地图降级；取消不重试）
+│       │   │   └── tiandituDirection.ts  # 天地图路径规划（驾车/步行/公交，坐标颠倒与逆序纠正；骑行抛不支持）
 │       │   └── utils/
 │       │       ├── driveXmlParser.ts  # 驾车路线 XML 解析
-│       │       └── transitRouteBuilder.ts  # 路线渲染数据构建
+│       │       └── routePlanFeatures.ts  # RoutePlan → 干净业务要素（leg/traffic/arrow/via/stop/start/end + arrowRotations + stepGeometries + 视野适配）
 │       ├── search/
 │       │   ├── components/
 │       │   │   └── LocationSearch.vue  # 地点搜索组件

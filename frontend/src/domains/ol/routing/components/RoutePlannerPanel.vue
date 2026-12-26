@@ -1,28 +1,25 @@
 <template>
-    <div
-        class="panel-shell route-planner-panel"
-        :class="`is-${mode}`"
-    >
+    <div class="panel-shell route-planner-panel">
         <!-- 头栏：共享渐变横幅（tool-panel-theme.css 共享骨架） -->
         <div class="panel-header-bar">
             <span class="panel-header-icon">
-                <Bus
-                    v-if="mode === 'bus'"
-                    :size="16"
-                    :stroke-width="1.9"
-                />
-                <Car
-                    v-else
+                <Route
                     :size="16"
                     :stroke-width="1.9"
                 />
             </span>
             <div class="panel-header-text">
-                <div class="panel-header-title">{{ mode === 'bus' ? t('routing.busTitle') : t('routing.driveTitle') }}</div>
-                <div class="panel-header-subtitle">
-                    {{ mode === 'bus' ? t('routing.busSubtitle') : t('routing.driveSubtitle') }}
-                </div>
+                <div class="panel-header-title">{{ t('routing.title') }}</div>
+                <div class="panel-header-subtitle">{{ t('routing.subtitle') }}</div>
             </div>
+            <span
+                v-if="providerBadgeText"
+                class="rp-provider"
+                :class="`is-${provider}`"
+                :title="t('routing.providerHint')"
+            >
+                {{ providerBadgeText }}
+            </span>
             <button
                 type="button"
                 class="panel-header-close"
@@ -34,7 +31,68 @@
             </button>
         </div>
 
-        <!-- 起终点：一个表面内两行（起点 / 终点），窄侧栏不再双列挤压 -->
+        <!-- 交通方式：四段控件（仅改参数，点击「开始规划」才请求） -->
+        <div
+            class="panel-tabs rp-modes"
+            role="group"
+            :aria-label="t('routing.modeLabel')"
+        >
+            <button
+                v-for="opt in modeOptions"
+                :key="opt.value"
+                type="button"
+                class="panel-tab rp-mode"
+                :class="{ active: mode === opt.value }"
+                :aria-pressed="mode === opt.value"
+                @click="setMode(opt.value)"
+            >
+                <Car
+                    v-if="opt.value === 'drive'"
+                    :size="14"
+                    :stroke-width="2"
+                />
+                <Bus
+                    v-else-if="opt.value === 'transit'"
+                    :size="14"
+                    :stroke-width="2"
+                />
+                <Footprints
+                    v-else-if="opt.value === 'walk'"
+                    :size="14"
+                    :stroke-width="2"
+                />
+                <Bike
+                    v-else
+                    :size="14"
+                    :stroke-width="2"
+                />
+                <span class="rp-mode-label">{{ opt.label }}</span>
+            </button>
+        </div>
+
+        <!-- 数据源：用户可选高德 / 天地图（默认高德），切换不自动请求 -->
+        <div class="rp-provider-select">
+            <span class="rp-provider-select-label">{{ t('routing.providerSelectLabel') }}</span>
+            <div
+                class="panel-tabs rp-providers"
+                role="group"
+                :aria-label="t('routing.providerSelectLabel')"
+            >
+                <button
+                    v-for="opt in providerOptions"
+                    :key="opt.value"
+                    type="button"
+                    class="panel-tab rp-provider-btn"
+                    :class="{ active: selectedProvider === opt.value }"
+                    :aria-pressed="selectedProvider === opt.value"
+                    @click="setProvider(opt.value)"
+                >
+                    {{ opt.label }}
+                </button>
+            </div>
+        </div>
+
+        <!-- 起终点：一个表面内两行 + 交换钮 -->
         <section class="panel-surface rp-endpoints">
             <MapPointPickerCard
                 :pick-mode="pickMode"
@@ -43,7 +101,7 @@
                 :start-address="startAddress"
                 :end-address="endAddress"
                 :tianditu-tk="token"
-                :theme="mode"
+                theme="bus"
                 :start-label="t('routing.setStartShort')"
                 :end-label="t('routing.setEndShort')"
                 :start-picking-text="t('routing.startHint')"
@@ -56,14 +114,27 @@
                 @select-start-result="onSelectStartResult"
                 @select-end-result="onSelectEndResult"
             />
+            <button
+                type="button"
+                class="rp-swap"
+                :disabled="!startPoint && !endPoint"
+                @click="swapPoints"
+            >
+                <ArrowUpDown
+                    :size="13"
+                    :stroke-width="2"
+                />
+                <span>{{ t('routing.swap') }}</span>
+            </button>
         </section>
 
-        <!-- 策略分段 + 主操作 -->
+        <!-- 偏好（仅驾车 / 公交）+ 主操作 -->
         <section class="rp-plan-bar">
             <div
+                v-if="strategyOptions.length"
                 class="panel-tabs rp-strategy"
                 role="group"
-                :aria-label="mode === 'bus' ? t('routing.busStrategy') : t('routing.driveStrategy')"
+                :aria-label="t('routing.strategyLabel')"
             >
                 <button
                     v-for="opt in strategyOptions"
@@ -72,7 +143,7 @@
                     class="panel-tab"
                     :class="{ active: strategy === opt.value }"
                     :aria-pressed="strategy === opt.value"
-                    @click="strategy = opt.value"
+                    @click="setStrategy(opt.value)"
                 >
                     {{ opt.label }}
                 </button>
@@ -82,7 +153,7 @@
                 class="panel-btn panel-btn-primary rp-go"
                 :class="{ 'is-busy': planning }"
                 :disabled="planning"
-                @click="mode === 'bus' ? startTransitPlan() : startDriveSearch()"
+                @click="startPlan"
             >
                 <LoaderCircle
                     v-if="planning"
@@ -98,7 +169,29 @@
             </button>
         </section>
 
-        <!-- 状态：错误（取点提示由起终点行内联承载，不再与错误共用一行） -->
+        <!-- 参数已变更提示（有旧结果但尚未按新条件重新规划） -->
+        <div
+            v-if="showStaleHint"
+            class="rp-stale"
+            role="status"
+        >
+            {{ t('routing.staleHint') }}
+        </div>
+
+        <!-- 降级提示：未显式指定数据源而自动降级时显式告知 -->
+        <div
+            v-if="fallbackNotice"
+            class="panel-error rp-notice"
+            role="status"
+        >
+            <TriangleAlert
+                :size="13"
+                :stroke-width="2"
+            />
+            <span>{{ fallbackNotice }}</span>
+        </div>
+
+        <!-- 错误（附换源重试按钮） -->
         <div
             v-if="errorMsg"
             class="panel-error rp-error"
@@ -108,244 +201,162 @@
                 :size="13"
                 :stroke-width="2"
             />
-            <span>{{ errorMsg }}</span>
+            <div class="rp-error-body">
+                <span>{{ errorMsg }}</span>
+                <button
+                    v-if="canRetryOtherProvider"
+                    type="button"
+                    class="rp-error-retry"
+                    @click="retryWithOtherProvider"
+                >
+                    {{ retryOtherProviderLabel }}
+                </button>
+            </div>
         </div>
 
-        <!-- 结果区：公交 = 候选路线 + 分段步骤；驾车 = 概览 + 导航步骤 -->
-        <template v-if="mode === 'bus'">
-            <div
-                v-if="!routes.length && !errorMsg"
-                class="rp-empty"
+        <!-- 结果区：候选方案 → 摘要 → 按腿分组的步骤 -->
+        <div
+            v-if="planCards.length"
+            class="rp-results"
+        >
+            <section
+                v-if="planCards.length > 1"
+                class="panel-surface rp-plans"
             >
-                <Route :size="18" />
-                <span>{{ t('routing.busEmpty') }}</span>
-            </div>
-
-            <div
-                v-else-if="routes.length"
-                class="rp-results is-bus"
-            >
-                <section class="panel-surface rp-plans">
-                    <div class="panel-surface-title rp-title">
-                        <span class="rp-dot"></span>
-                        <span>{{ t('routing.candidateRoutes') }}</span>
-                        <span class="rp-count">{{ routes.length }}</span>
-                    </div>
-
-                    <div class="rp-plan-list">
-                        <button
-                            v-for="(route, idx) in routes"
-                            :key="route.id"
-                            type="button"
-                            class="rp-plan"
-                            :class="{ active: selectedRouteIndex === idx }"
-                            :aria-pressed="selectedRouteIndex === idx"
-                            @click="handleSelectRoute(route, idx)"
-                        >
-                            <span class="rp-plan-index">{{ idx + 1 }}</span>
-                            <span class="rp-plan-body">
-                                <span class="rp-plan-name">{{ route.lineName }}</span>
-                                <span class="rp-plan-meta">{{ t('routing.mileage', { text: route.distanceText }) }}</span>
+                <div class="panel-surface-title">
+                    <span class="rp-dot"></span>
+                    <span>{{ t('routing.plansTitle') }}</span>
+                    <span class="rp-count">{{ planCards.length }}</span>
+                </div>
+                <div class="rp-plan-list">
+                    <button
+                        v-for="card in planCards"
+                        :key="card.id"
+                        type="button"
+                        class="rp-plan"
+                        :class="{ active: card.index === selectedPlanIndex }"
+                        @click="selectPlan(card.index)"
+                    >
+                        <span class="rp-plan-index">{{ card.index + 1 }}</span>
+                        <span class="rp-plan-body">
+                            <span class="rp-plan-name">{{ card.summary }}</span>
+                            <span class="rp-plan-meta">
+                                {{ card.distanceText }}
+                                <template v-if="card.costText"> · {{ card.costText }}</template>
                             </span>
-                            <span class="rp-plan-time">{{ t('routing.durationMinutes', { n: route.time }) }}</span>
-                        </button>
-                    </div>
-                </section>
+                        </span>
+                        <span class="rp-plan-time">{{ card.durationText }}</span>
+                    </button>
+                </div>
+            </section>
 
-                <section class="panel-surface rp-steps">
-                    <div class="panel-surface-title rp-title">
-                        <span class="rp-dot"></span>
-                        <span>{{ t('routing.navSteps') }}</span>
-                        <span
-                            v-if="selectedRoute?.steps?.length"
-                            class="rp-count"
-                            >{{ selectedRoute.steps.length }}</span
-                        >
+            <section class="panel-surface rp-summary">
+                <div class="panel-surface-title">
+                    <span class="rp-dot"></span>
+                    <span>{{ t('routing.summaryTitle') }}</span>
+                </div>
+                <div class="rp-metrics">
+                    <div
+                        v-for="item in summaryItems"
+                        :key="item.key"
+                        class="rp-metric"
+                    >
+                        <span class="rp-metric-label">{{ item.label }}</span>
+                        <span class="rp-metric-value">{{ item.value }}</span>
                     </div>
+                </div>
+                <div
+                    v-if="trafficSummary.length"
+                    class="rp-traffic"
+                >
+                    <span
+                        v-for="item in trafficSummary"
+                        :key="item.level"
+                        class="rp-traffic-item"
+                        :class="`is-${item.level}`"
+                    >
+                        <i class="rp-traffic-swatch"></i>
+                        {{ item.label }} {{ item.distanceText }}
+                    </span>
+                </div>
+            </section>
 
-                    <p
-                        v-if="!selectedRoute"
-                        class="rp-hint"
+            <section class="panel-surface rp-steps">
+                <div class="panel-surface-title">
+                    <span class="rp-dot"></span>
+                    <span>{{ t('routing.stepsTitle') }}</span>
+                    <span class="rp-count">{{ selectedPlan ? selectedPlan.steps.length : 0 }}</span>
+                </div>
+                <div
+                    v-for="group in legGroups"
+                    :key="group.legIndex"
+                    class="rp-leg"
+                >
+                    <div
+                        class="rp-leg-head"
+                        :class="`is-${group.kind}`"
                     >
-                        {{ t('routing.busSelectPlanHint') }}
-                    </p>
-                    <ol
-                        v-else-if="selectedRoute.steps?.length"
-                        class="rp-timeline"
-                    >
+                        <span class="rp-leg-name">{{ group.title }}</span>
+                        <span class="rp-leg-meta">
+                            {{ group.durationText }}
+                            <template v-if="group.distanceText"> · {{ group.distanceText }}</template>
+                        </span>
+                    </div>
+                    <ul class="rp-timeline">
                         <li
-                            v-for="(step, stepIndex) in selectedRoute.steps"
-                            :key="`${selectedRoute.id}_${stepIndex}`"
+                            v-for="step in group.steps"
+                            :key="step.index"
                         >
                             <button
                                 type="button"
                                 class="rp-step"
-                                :class="{
-                                    active: selectedBusStepIndex === stepIndex,
-                                    'is-walk': step.segmentType === 1,
-                                }"
-                                @mouseenter="handlePreviewStep(stepIndex)"
-                                @mouseleave="clearStepPreview"
-                                @click="handleSelectStep(stepIndex)"
+                                :class="{ active: activeStepIndex === step.index }"
+                                @click="selectStep(step.index)"
+                                @mouseenter="previewStep(step.index)"
+                                @mouseleave="clearStepPreview()"
                             >
-                                <span class="rp-node">{{ stepIndex + 1 }}</span>
-                                <span class="rp-step-body">
-                                    <span class="rp-step-title">
-                                        <span class="rp-step-mode">{{ step.modeText }}</span>
-                                        <span
-                                            v-if="step.segmentName !== step.modeText"
-                                            class="rp-step-name"
-                                            >{{ step.segmentName }}</span
-                                        >
-                                    </span>
-                                    <span class="rp-step-sub">{{ step.startName }} → {{ step.endName }}</span>
-                                </span>
-                                <span class="rp-step-metrics">
-                                    <span class="rp-step-time">{{ t('routing.durationMinutes', { n: step.time }) }}</span>
-                                    <span class="rp-step-dist">{{ step.distanceText }}</span>
-                                </span>
-                            </button>
-                        </li>
-                    </ol>
-                    <p
-                        v-else
-                        class="rp-hint"
-                    >
-                        {{ t('routing.busNoSegmentSteps') }}
-                    </p>
-                </section>
-            </div>
-        </template>
-
-        <template v-else>
-            <div
-                v-if="!routeResult && !errorMsg"
-                class="rp-empty"
-            >
-                <Route :size="18" />
-                <span>{{ t('routing.driveEmptyHint') }}</span>
-            </div>
-
-            <div
-                v-else-if="routeResult"
-                class="rp-results is-drive"
-            >
-                <section class="panel-surface rp-summary">
-                    <div class="rp-metric">
-                        <span class="rp-metric-label">{{ t('routing.totalDuration') }}</span>
-                        <span class="rp-metric-value is-strong">{{ routeResult.durationText }}</span>
-                    </div>
-                    <div class="rp-metric">
-                        <span class="rp-metric-label">{{ t('routing.totalDistance') }}</span>
-                        <span class="rp-metric-value">{{ routeResult.distanceText }}</span>
-                    </div>
-                </section>
-
-                <section class="panel-surface rp-steps">
-                    <div class="panel-surface-title rp-title">
-                        <span class="rp-dot"></span>
-                        <span>{{ t('routing.navSteps') }}</span>
-                        <span
-                            v-if="routeResult.steps.length"
-                            class="rp-count"
-                            >{{ routeResult.steps.length }}</span
-                        >
-                    </div>
-
-                    <ol
-                        v-if="routeResult.steps.length"
-                        class="rp-timeline"
-                    >
-                        <li
-                            v-for="(step, index) in routeResult.steps"
-                            :key="`${index}_${step.text.slice(0, 20)}`"
-                        >
-                            <button
-                                type="button"
-                                class="rp-step is-colored"
-                                :class="{ active: selectedDriveStepIndex === index }"
-                                :style="{ '--step-color': getStepColor(index) }"
-                                @mouseenter="handlePreviewDriveStep(index)"
-                                @mouseleave="clearDriveStepPreview"
-                                @click="handleSelectDriveStep(index)"
-                            >
-                                <span class="rp-node">{{ index + 1 }}</span>
+                                <span class="rp-node">{{ step.number }}</span>
                                 <span class="rp-step-body">
                                     <span class="rp-step-text">{{ step.text }}</span>
+                                    <span
+                                        v-if="step.approximate"
+                                        class="rp-step-flag"
+                                    >
+                                        {{ t('routing.approximateHint') }}
+                                    </span>
+                                    <span
+                                        v-if="step.distanceText || step.durationText"
+                                        class="rp-step-meta"
+                                    >
+                                        {{ step.distanceText }}
+                                        <template v-if="step.durationText"> · {{ step.durationText }}</template>
+                                    </span>
                                 </span>
                             </button>
                         </li>
-                    </ol>
-                    <p
-                        v-else
-                        class="rp-hint"
-                    >
-                        {{ t('routing.driveEmpty') }}
-                    </p>
-                </section>
-            </div>
-        </template>
+                    </ul>
+                </div>
+            </section>
+        </div>
 
-        <!-- 调试信息：收进折叠区并置于末尾，不占主流程（默认收起） -->
-        <details class="panel-disclosure rp-debug">
-            <summary>{{ t('routing.debugInfo') }}</summary>
-            <template v-if="mode === 'bus'">
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.requestStatus') }}</span><span>{{ debug.status }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.resultCode') }}</span><span>{{ debug.resultCode || '-' }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.groupCount') }}</span><span>{{ debug.groupCount }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.lineCount') }}</span><span>{{ debug.lineCount }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.requestUrl') }}</span
-                    ><span class="rp-debug-text">{{ debug.requestUrl || t('routing.noRequestYet') }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.responseShape') }}</span
-                    ><span class="rp-debug-text">{{ debug.responseShape || '-' }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.candidateCount') }}</span><span>{{ debug.candidateCount }}</span>
-                </div>
-            </template>
-            <template v-else>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.requestStatus') }}</span><span>{{ debug.status }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.requestUrl') }}</span><span class="rp-debug-text">{{ debug.requestUrl || '-' }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>distance</span><span>{{ debug.rawDistance || '-' }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>duration</span><span>{{ debug.rawDuration || '-' }}</span>
-                </div>
-                <div class="rp-debug-row">
-                    <span>{{ t('routing.stepCount') }}</span><span>{{ debug.stepCount }}</span>
-                </div>
-            </template>
-            <div class="rp-debug-row">
-                <span>{{ t('routing.hint') }}</span><span class="rp-debug-text">{{ debug.message || '-' }}</span>
-            </div>
-        </details>
+        <!-- 空态 -->
+        <div
+            v-else-if="!planning && !errorMsg"
+            class="rp-empty"
+        >
+            <Route :size="18" />
+            <span>{{ t('routing.emptyHint') }}</span>
+        </div>
     </div>
 </template>
 
 <script lang="ts" src="./RoutePlannerPanel.ts"></script>
 
 <style scoped>
-/* 路线规划面板（公交 / 驾车）
-   窄侧栏优先：侧栏宽度由 sidePanelRatio 决定（默认 30% → 约 430–580px），
-   宽度自适应一律走容器查询，不按视口断点拍脑袋。
-   层次手法与天气看板一致：表面去描边（.panel-surface）+ 分层投影，
-   调试信息收进 .panel-disclosure，面板底只留一层极淡品牌晕染。 */
+/* 路线规划面板（驾车 / 公交 / 步行 / 骑行）
+
+   窄侧栏优先：宽度自适应走容器查询，不按视口断点拍脑袋。
+   层次手法：表面去描边（.panel-surface）+ 分层投影；颜色一律走 theme.css 令牌。 */
 .route-planner-panel {
     height: 100%;
     min-width: 0;
@@ -364,6 +375,58 @@
     container-name: route-planner;
 }
 
+/* ===== 数据源徽标 ===== */
+.rp-provider {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: var(--brand-primary-dark);
+    background: rgba(var(--brand-primary-rgb), 0.1);
+}
+
+/* ===== 交通方式 ===== */
+.rp-modes .panel-tab {
+    min-height: 32px;
+    white-space: nowrap;
+}
+
+.rp-mode-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ===== 数据源选择 ===== */
+.rp-provider-select {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 2px;
+    min-width: 0;
+}
+
+.rp-provider-select-label {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.rp-providers {
+    flex: 1;
+    min-width: 0;
+}
+
+.rp-provider-btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 28px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
 /* ===== 表面 ===== */
 .rp-endpoints,
 .rp-plans,
@@ -376,7 +439,6 @@
     min-width: 0;
 }
 
-/* 小节标题：共享 .panel-surface-title + 品牌圆点 + 数量胶囊 */
 .rp-dot {
     flex-shrink: 0;
     width: 6px;
@@ -398,7 +460,33 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* ===== 策略 + 主操作 ===== */
+/* ===== 起终点交换 ===== */
+.rp-swap {
+    align-self: flex-end;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--brand-primary-dark);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.rp-swap:hover:not(:disabled) {
+    background: rgba(var(--brand-primary-rgb), 0.16);
+}
+
+.rp-swap:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* ===== 偏好 + 主操作 ===== */
 .rp-plan-bar {
     display: flex;
     flex-direction: column;
@@ -418,7 +506,7 @@
     min-height: 36px;
 }
 
-/* 忙碌态：图标旋转挂在有实体内容的 SVG 上（iOS 合成约束第 2 条） */
+/* 忙碌态：图标旋转挂在有实体内容的 SVG 上 */
 .rp-go.is-busy svg {
     animation: rp-spin 0.9s linear infinite;
 }
@@ -430,13 +518,63 @@
 }
 
 /* ===== 状态 ===== */
-/* 共享 .panel-error 的 --danger 在 11px 浅红底上仅约 3.5:1，正文换深一档 */
-.rp-error {
+.rp-error,
+.rp-notice {
     color: var(--danger-dark);
     line-height: 1.5;
 }
 
-.rp-error svg {
+.rp-notice {
+    color: var(--warning-dark);
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.05);
+}
+
+.rp-error {
+    align-items: flex-start;
+    flex-wrap: nowrap;
+}
+
+.rp-stale {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--warning-dark);
+    padding: 0 4px;
+}
+
+.rp-error-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.rp-error-retry {
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.rp-error-retry:hover {
+    background: rgba(var(--brand-primary-rgb), 0.22);
+}
+
+.rp-error-retry:focus-visible,
+.rp-provider-btn:focus-visible {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.55);
+    outline-offset: 1px;
+}
+
+.rp-error svg,
+.rp-notice svg {
     flex-shrink: 0;
     margin-top: 2px;
 }
@@ -457,14 +595,6 @@
     color: rgba(var(--brand-primary-rgb), 0.5);
 }
 
-.rp-hint {
-    margin: 0;
-    padding: 6px 2px;
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--text-secondary);
-}
-
 /* ===== 结果区 ===== */
 .rp-results {
     display: grid;
@@ -473,7 +603,7 @@
     min-width: 0;
 }
 
-/* 候选路线 */
+/* 候选方案 */
 .rp-plan-list {
     display: flex;
     flex-direction: column;
@@ -504,7 +634,7 @@
     background: rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
 }
 
-/* 选中态：描边承载状态（规范第四节「语义态」例外），用内嵌环状阴影而非 border */
+/* 选中态：内嵌环状阴影承载状态 */
 .rp-plan.active {
     background: rgba(var(--brand-primary-rgb), 0.08);
     box-shadow: inset 0 0 0 1px rgba(var(--brand-primary-rgb), 0.38);
@@ -563,6 +693,116 @@
     white-space: nowrap;
 }
 
+/* 摘要指标 */
+.rp-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+.rp-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.035);
+    min-width: 0;
+}
+
+.rp-metric-label {
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.rp-metric-value {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 路况图例 */
+.rp-traffic {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.rp-traffic-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.rp-traffic-swatch {
+    width: 14px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--route-traffic-unknown);
+}
+
+.rp-traffic-item.is-smooth .rp-traffic-swatch {
+    background: var(--route-traffic-smooth);
+}
+
+.rp-traffic-item.is-slow .rp-traffic-swatch {
+    background: var(--route-traffic-slow);
+}
+
+.rp-traffic-item.is-congested .rp-traffic-swatch {
+    background: var(--route-traffic-congested);
+}
+
+.rp-traffic-item.is-severe .rp-traffic-swatch {
+    background: var(--route-traffic-severe);
+}
+
+/* 分腿标题 */
+.rp-leg {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.rp-leg + .rp-leg {
+    padding-top: 8px;
+    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
+}
+
+.rp-leg-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 2px 2px 4px;
+    min-width: 0;
+}
+
+.rp-leg-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rp-leg-meta {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
 /* 步骤时间轴 */
 .rp-timeline {
     list-style: none;
@@ -574,7 +814,7 @@
 .rp-step {
     position: relative;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
     gap: 10px;
     width: 100%;
@@ -597,14 +837,14 @@
     background: rgba(var(--brand-primary-rgb), 0.07);
 }
 
-/* 键盘焦点：仅 :focus-visible 出现，不占鼠标点击态（语义态描边，规范第四节例外） */
 .rp-plan:focus-visible,
-.rp-step:focus-visible {
+.rp-step:focus-visible,
+.rp-swap:focus-visible {
     outline: 2px solid rgba(var(--brand-primary-rgb), 0.55);
     outline-offset: 1px;
 }
 
-/* 轴线：结构性线条（规范第四节例外），起止于首末节点圆心（行内边距 8 + 节点半径 10） */
+/* 轴线：结构性线条，起止于首末节点圆心 */
 .rp-step::before {
     content: '';
     position: absolute;
@@ -643,200 +883,38 @@
 .rp-step.active .rp-node {
     color: var(--text-on-brand);
     background: var(--brand-primary-dark);
-    box-shadow: 0 0 0 4px rgba(var(--brand-primary-rgb), 0.16);
-}
-
-/* 驾车：节点环色跟随地图分段配色（--step-color 由内联样式注入），
-   序号保持深色文字——配色板里的琥珀 / 天蓝对白字不足 3:1 */
-.rp-step.is-colored .rp-node {
-    color: var(--text-primary);
-    box-shadow: inset 0 0 0 1.5px var(--step-color);
-}
-
-.rp-step.is-colored.active .rp-node {
-    color: var(--text-primary);
-    background: var(--bg-primary);
-    box-shadow:
-        inset 0 0 0 1.5px var(--step-color),
-        0 0 0 4px color-mix(in srgb, var(--step-color) 22%, transparent);
+    box-shadow: none;
 }
 
 .rp-step-body {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 3px;
-}
-
-.rp-step-title {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    min-width: 0;
-}
-
-/* 方式胶囊：文字本身即方式，不靠颜色单独承载语义 */
-.rp-step-mode {
-    flex-shrink: 0;
-    padding: 1px 7px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--brand-primary-dark);
-    background: rgba(var(--brand-primary-rgb), 0.1);
-}
-
-.rp-step.is-walk .rp-step-mode {
-    color: var(--text-secondary);
-    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
-}
-
-.rp-step-name {
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 1.35;
-    color: var(--text-primary);
-}
-
-.rp-step-sub {
-    font-size: 12px;
-    line-height: 1.4;
-    color: var(--text-secondary);
-    word-break: break-word;
+    gap: 2px;
 }
 
 .rp-step-text {
-    font-size: 13px;
-    line-height: 1.45;
+    font-size: 12.5px;
+    line-height: 1.5;
     color: var(--text-primary);
+    overflow-wrap: anywhere;
 }
 
-.rp-step-metrics {
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 2px;
+.rp-step-flag {
+    font-size: 11px;
+    color: var(--warning-dark);
+}
+
+.rp-step-meta {
+    font-size: 11px;
+    color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
 }
 
-.rp-step-time {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--text-primary);
-    white-space: nowrap;
-}
-
-.rp-step-dist {
-    font-size: 11px;
-    color: var(--text-secondary);
-    white-space: nowrap;
-}
-
-/* 驾车概览：两项指标块，靠浅底色块区分，不描边 */
-.rp-summary {
-    flex-direction: row;
-    gap: 8px;
-}
-
-.rp-metric {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: rgba(var(--brand-primary-rgb), 0.055);
-}
-
-.rp-metric-label {
-    font-size: 11px;
-    color: var(--text-secondary);
-}
-
-.rp-metric-value {
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--text-primary);
-    font-variant-numeric: tabular-nums;
-    word-break: break-word;
-}
-
-.rp-metric-value.is-strong {
-    font-size: 16px;
-    color: var(--brand-primary-dark);
-}
-
-/* ===== 调试折叠区 ===== */
-.rp-debug {
-    font-size: 11px;
-    color: var(--text-secondary);
-}
-
-.rp-debug-row {
-    display: grid;
-    grid-template-columns: 84px minmax(0, 1fr);
-    gap: 8px;
-    padding: 3px 0;
-}
-
-.rp-debug-row + .rp-debug-row {
-    border-top: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
-}
-
-.rp-debug-row > span:last-child {
-    color: var(--text-primary);
-    font-variant-numeric: tabular-nums;
-}
-
-.rp-debug-text {
-    word-break: break-all;
-}
-
-/* 宽面板（侧栏拖到 ≥640px）：候选路线与分段步骤左右分栏 */
-@container route-planner (min-width: 640px) {
-    .rp-results.is-bus {
-        grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.2fr);
-        align-items: start;
-    }
-}
-
-/* 极窄面板（侧栏拖到 20%）：策略分段改 2×2，避免四段文字换行 */
-@container route-planner (max-width: 320px) {
-    .rp-endpoints,
-    .rp-plans,
-    .rp-steps,
-    .rp-summary {
-        padding: 12px;
-    }
-
-    .rp-strategy {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .rp-summary {
-        flex-direction: column;
-    }
-}
-
-/* 触屏基线：可点击目标 ≥40px（判据用触屏能力，不用宽度断点） */
-@media (pointer: coarse) {
-    .rp-go {
-        min-height: 40px;
-    }
-
-    .rp-plan,
-    .rp-step {
-        min-height: 44px;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .rp-go.is-busy svg {
-        animation: none;
+/* 窄侧栏：交通方式只留图标，摘要指标两列 */
+@container route-planner (max-width: 340px) {
+    .rp-mode-label {
+        display: none;
     }
 }
 </style>

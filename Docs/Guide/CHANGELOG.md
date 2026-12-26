@@ -6,6 +6,32 @@
 
 ## 版本记录
 
+### V3.7.55 (2026-12-26) — 统一路线规划面板（驾车/公交/步行/骑行）、高德路径规划代理、手动触发与数据源可选（默认高德）及路线结果图层纳入统一符号系统
+
+> 设计、反馈修正与本地合并记录见 [2026-12-26-unified-route-planner.md](../LLM_record/26-12/2026-12-26/2026-12-26-unified-route-planner.md) 与 [2026-12-26-v3754-v3755-worktree-merge.md](../LLM_record/26-12/2026-12-26/2026-12-26-v3754-v3755-worktree-merge.md)。架构说明同步更新 [route-planning.md](../Architecture/route-planning.md)。
+
+- **面板合并与手动点击规划**：
+  - 原「驾车规划」「公交规划」两个 `RoutePlannerPanel` 实例合并为统一「路线规划」面板（`SidePanel.vue` 页签 `route`），面板内四段交通方式：驾车 / 公交 / 步行 / 骑行；Layout 为头栏（数据源徽标）→ 交通方式 → 数据源选择 → 起终点卡片 + 交换钮 → 偏好分段 + 开始规划 → 降级/错误提示 → 候选方案 → 摘要指标 + 路况图例 → 按腿分组步骤列表（点击定位、悬停预览）。
+  - TopBar 两个菜单项合并为「路线规划」（`open-route`）；URL 面板位新增 `side.route`（bit 8），`side.bus` / `side.drive` 标记废弃但解码仍兼容还原。
+  - **手动触发**：切换交通方式、改偏好、交换起终点、地图点选、搜索选点、切换数据源均不发起路线规划请求；参数变更取消在途请求（单条序号 + `AbortController` + 20s 超时），保留上次结果并提示「条件已变更，点击「开始规划」更新路线」，仅点击「开始规划」（或失败后换源重试按钮）发起规划。
+- **高德路径规划代理与可选数据源（默认高德）**：
+  - 新增 `backend/api/amap_direction.py`（由 `external_proxy.py` include 到同一 router）：`/api/proxy/amap/direction/{driving,transit,walking,riding}`，均走 `require_api_access_or_guest` 并复用统一高德 key 池与错误映射；坐标范围校验 400（规范 6 位小数），驾车固定 `extensions=all` 获取路段 `tmcs` 路况，公交缺省 `city` 时逆地理编码补齐（跨城带 `cityd`，失败 502），骑行走 v4 `/direction/bicycling`。
+  - 前端面板新增 `高德` / `天地图` 分段选择（默认 `amap`）；`RoutePlanRequest.provider` 显式指定时严格单源不静默跨源降级，内联报错并提供「改用天地图 / 高德重试」按钮；`provider` 未传时保留「高德优先 → 天地图降级」兼容逻辑。
+  - 高德代理返回 404 时给出明确中文提示（后端未加载新端点），不再仅显示英文 `Not Found`。
+  - 新增 `backend/tests/test_amap_direction_proxy.py`，并在 `test_quota_status_and_boundaries.py` 登记 4 条计费端点。
+- **统一模型与统一符号系统（支持 TOC 编辑与切换）**：
+  - 新增引擎无关 `model/routePlan.ts`、`utils/routePlanFeatures.ts` 与 Cesium 域 `cesiumRoutePlan.ts`，删除 `utils/transitRouteBuilder.ts` 与私有样式模块 `useRouteStepStyles.ts`；文案由面板按当前语言注入模型。
+  - 新增 `domains/common/portrayal/routeDocument.ts`：在预设 `default` 上用 `StyleDocument` 覆写 `renderer.rules`（17 条带中文标题互斥规则）、`label.field = 'labelText'` 与箭头 `featureOverrides.rotation`（`sourcePolicy: 'replace'`、`symbolOverrides: {}`），刻意不写 `label.placement: 'line'` 以兼容三维能力校验。
+  - OL 路线图层改走 `addManagedLayerRecord` 常规矢量分支（共享 `labelLayer` + `applyManagedLayerStyle` + `bindOlPresentation`），归入 TOC「路线」分组并开放 `actions.style` 与右键「样式设置」；Cesium 业务实体（`polyline`/`point` + `PropertyBag`）经 `cesiumLayersStore.setPresentation` 交 `cesiumPresentationBridge` + `applyCesiumEntityPresentation` 统一编译，桥接 `resolveContext` 补查路线业务实体。
+  - 重绘新方案经 `mergeRouteStyleDocumentForPlan` 保留用户在 TOC 已提交的样式与标注定制，仅替换 `route-arrow-` 前缀角度覆盖。
+- **箭头方向、步骤高亮与天地图健壮性修正**：
+  - 方向箭头改用 `SymbolSpec.pointShape = 'triangle'` + `featureOverrides.rotation`（按投影折线局部切线角 `atan2(dx, dy)` 计算，0° 朝北、顺时针为正），OL 与 Cesium 同约定严格从起点指向终点，杜绝字符箭头翻转。
+  - 步骤选中/悬停高亮移出业务图层，改走不进 TOC 的临时高亮层（OL）与临时高亮实体（Cesium），颜色取自统一 `StyleDocument` 的 `selected` 状态，消除默认误高亮第 2 步并在起点旁压橙色序号「2」的缺陷。
+  - 天地图折线增加 `lat,lng` 顺序颠倒保护与 `orientRouteCoords` / `snapRouteEndpoints` 方向定向、公交 `linetype` 显式映射。
+- **回归测试与包体积基线**：
+  - 新增 `frontend/tests/routing/routeUnifiedStyle.test.ts` 与 `routePlanModelAndService.test.ts`，更新 `renderingRegressions.test.ts`；同步 `Docs/Architecture/route-planning.md`、`Docs/Guide/frontend-structure.md`、`Docs/Guide/backend-structure.md`。
+  - 合并后前端包体积基线同步更新（`Scripts/bundle-budget-baseline.json`，gzip level=9 / 入口闭包 13 chunks）：`cesium_container_gzip_kb` `186.03→186.20 kB`（`+0.17`）、`entry_js_gzip_kb` `23.78→23.79 kB`（`+0.01`）、`landing_view_gzip_kb` `13.77→13.78 kB`（`+0.01`）、`entry_closure_gzip_kb` `85.27 kB`（`+0.00`）、`home_view_gzip_kb` `205.34→203.79 kB`（`-1.55`）。
+
 ### V3.7.54 (2026-12-26) — AI 影像地理重建全链路重构、自有 GeoTIFF 往返、Chroma-Key 提示词规范、面板四步向导 UI 重构与 GeoJSON/KML/KMZ 符号读写闭环
 
 > 本版本整合 2026-12-26 四个内聚批次，过程设计与验证记录见 [全链路矢量化与符号读写闭环](../LLM_record/26-12/2026-12-26/2026-12-26-georef-vectorize-symbology-overhaul.md)、[自有 GeoTIFF 往返导出](../LLM_record/26-12/2026-12-26/2026-12-26-georef-local-geotiff-export.md)、[Chroma-Key 提示词工程润色](../LLM_record/26-12/2026-12-26/2026-12-26-georef-extraction-prompt-polish.md) 与 [GeorefStudio 面板 UI 与交互架构重构](../LLM_record/26-12/2026-12-26/2026-12-26-georef-panel-ui-refactor.md)。

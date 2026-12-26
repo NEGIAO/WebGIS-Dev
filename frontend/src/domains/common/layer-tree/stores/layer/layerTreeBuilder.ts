@@ -435,7 +435,8 @@ export function toLayerNode(layer: LayerStoreLayer, level: number, group: string
                 !isRasterLayer(layer),
             // 编辑要素：矢量图层统一开放（绘制/上传/搜索/区划），路线与栅格图层除外
             edit: capabilities.edit !== false && group !== 'route' && !isRasterLayer(layer),
-            style: capabilities.style !== false && group !== 'route' && !isRasterLayer(layer),
+            // 样式编辑对所有矢量分组开放（含路线分组，走统一 StyleDocument）；路线仍不开放几何量算与要素编辑
+            style: capabilities.style !== false && !isRasterLayer(layer),
             label: capabilities.label !== false && isLabelGroupCapable(group) && canToggleLabel(layer),
             copyCoordinates:
                 capabilities.copyCoordinates !== false &&

@@ -324,7 +324,7 @@ export function resolveLayerCapabilities(
             group !== 'route' &&
             !isRasterLayer(layer) &&
             (hasAttributeFeatures(layer) || Array.isArray(layer?.features)),
-        style: group !== 'route' && !isRasterLayer(layer),
+        style: !isRasterLayer(layer),
         label: isLabelGroupCapable(group) && canToggleLabel(layer),
         copyCoordinates: coordinateOpsSupported && layerHasCoordinates(layer),
         toggleLayerCRS: coordinateOpsSupported,

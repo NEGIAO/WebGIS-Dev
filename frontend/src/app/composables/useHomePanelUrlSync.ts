@@ -14,8 +14,7 @@ import { usePanelUrlStore } from '@common/url-state/stores/usePanelUrlStore';
 const DIRECT_SIDE_TABS = new Set([
     'info',
     'chat',
-    'bus',
-    'drive',
+    'route',
     'compass',
     'buildings',
     'georef',
@@ -36,6 +35,8 @@ export interface UseHomePanelUrlSyncDeps {
     isSidePanelCollapsed: Ref<boolean>;
     shouldLoadSidePanel: Ref<boolean>;
     activeSidePanelTab: Ref<string>;
+    /** 路线规划面板初始交通方式（还原旧 bus / drive 链接时落到对应方式） */
+    routeInitialMode: Ref<string>;
     toolboxTab: Ref<string>;
     isWeatherBoardMode: Ref<boolean>;
     shouldLoadWeatherChartPanel: Ref<boolean>;
@@ -101,6 +102,12 @@ export function useHomePanelUrlSync(deps: UseHomePanelUrlSyncDeps): void {
                 void deps.openCompassPanel();
             } else if (tab === 'georef' && !deps.is3DMode.value) {
                 void deps.openGeorefPanel();
+            } else if (tab === 'bus' || tab === 'drive') {
+                // V3.7.54：旧分享链接的公交 / 驾车页签已合并为路线规划，落到对应交通方式
+                deps.routeInitialMode.value = tab === 'bus' ? 'transit' : 'drive';
+                deps.activeSidePanelTab.value = 'route';
+                deps.shouldLoadSidePanel.value = true;
+                deps.isSidePanelCollapsed.value = false;
             } else if (DIRECT_SIDE_TABS.has(tab)) {
                 if (tab === 'weather') deps.shouldLoadWeatherChartPanel.value = true;
                 deps.activeSidePanelTab.value = tab;

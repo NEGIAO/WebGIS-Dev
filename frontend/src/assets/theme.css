@@ -327,6 +327,18 @@
     --route-sky: #0ea5e9;
     --route-red: #ef4444;
     --route-teal: #14b8a6;
+    /* 路线规划统一符号（V3.7.54）：分方式线色 / 描边 / 标注 / 路况色带 */
+    --route-walk: #6b7280;
+    --route-railway: #475569;
+    --route-casing: #ffffff;
+    --route-on-color: #ffffff;
+    --route-label: #1f2937;
+    --route-highlight: #f59e0b;
+    --route-traffic-smooth: #22c55e;
+    --route-traffic-slow: #facc15;
+    --route-traffic-congested: #ef4444;
+    --route-traffic-severe: #991b1b;
+    --route-traffic-unknown: #9ca3af;
     --picker-bg: #0f2432;
     --picker-imagery: #5ea1ff;
     --picker-vector: #37d67a;

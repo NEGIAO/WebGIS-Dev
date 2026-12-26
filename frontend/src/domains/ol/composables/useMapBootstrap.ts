@@ -4,7 +4,6 @@
  *           ResizeObserver / 状态 watch 联动、统一 Action Router 注册与 onUnmounted 资源清理。
  */
 import { onMounted, onUnmounted, watch, type Ref, type ShallowRef } from 'vue';
-import { createRouteStyleFn } from '@ol/routing/renderers/useRouteRendering';
 import { unregisterQuerySource } from '@common/data-protocol/querySource';
 import { forgetSourceSnapshot } from '@common/data-import/crs/sourceSnapshot';
 import { clearManagedVectorQueryDescriptor } from '@ol/layer/composables/useManagedLayerRegistry';
@@ -124,12 +123,8 @@ export interface UseMapBootstrapDeps {
     emitUserLayersChange: () => void;
     syncAttributeTableMapExtent: () => void;
     bindMapEvents: () => (() => void) | null | undefined;
-    getCurrentBusStepIndex: () => number;
-    getCurrentDriveStepIndex: () => number;
-    getBusStepStyle: (...args: any[]) => any;
-    getBusStepPointStyle: (...args: any[]) => any;
-    getDriveStepStyle: (...args: any[]) => any;
-    clearRouteStepStyleCache: () => void;
+    getActiveRouteStepIndex?: () => number;
+    clearRouteStepStyleCache?: () => void;
     zoomToUser: (opts?: any) => Promise<any>;
     detectIPLocale: (opts?: any) => Promise<any>;
     setCustomBasemapByUrl: (url: string) => Promise<any>;
@@ -211,11 +206,6 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         emitUserLayersChange,
         syncAttributeTableMapExtent,
         bindMapEvents,
-        getCurrentBusStepIndex,
-        getCurrentDriveStepIndex,
-        getBusStepStyle,
-        getBusStepPointStyle,
-        getDriveStepStyle,
         clearRouteStepStyleCache,
         zoomToUser,
         detectIPLocale,
@@ -342,19 +332,12 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
             zIndex: Z_INDEX.WEATHER_PICK,
             style: styles.weatherPick,
         });
-        const routeStyleFn = createRouteStyleFn({
-            getCurrentBusStepIndex,
-            getCurrentDriveStepIndex,
-            getBusStepStyle,
-            getBusStepPointStyle,
-            getDriveStepStyle,
-        });
+        // 路线图层几何样式与标注样式均由统一符号系统（StyleDocument + applyManagedLayerStyle）接管，
+        // 此处不挂私有 routeStyleFn；首次绘制前未注册样式时使用 OL 默认样式且不会触发路线绘制。
         const busRouteLayer = new VectorLayer({
             source: busRouteSource,
             zIndex: Z_INDEX.BUS_ROUTE,
-            style: routeStyleFn,
         });
-        busRouteLayer.set('routeStyleFn', routeStyleFn);
         setBusRouteLayer(busRouteLayer);
 
         // 搜索结果图层（点）

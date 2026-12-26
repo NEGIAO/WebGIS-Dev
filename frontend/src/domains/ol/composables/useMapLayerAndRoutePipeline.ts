@@ -19,7 +19,6 @@ import { registerEngineHandlers } from '@common/layer-tree/actions/unifiedAction
 
 import { createRouteRenderingFeature } from '@ol/routing/renderers/useRouteRendering';
 import { createRouteStepInteraction } from '@ol/routing/renderers/useRouteStepInteraction';
-import { createRouteStepStyles } from '@ol/routing/renderers/useRouteStepStyles';
 import { createSpatialAnalysisFeature } from '@ol/spatial-analysis/composables/useSpatialAnalysis';
 import { createDistrictManagerFeature } from '@ol/spatial-analysis/composables/useDistrictManager';
 import { createCoordinateSystemConversionFeature } from '@ol/utils/useCoordinateSystemConversion';
@@ -79,7 +78,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
     let routeBuilderApiPromise: Promise<any> | null = null;
     async function ensureRouteBuilderApi() {
         if (!routeBuilderApiPromise) {
-            routeBuilderApiPromise = import('@ol/routing/utils/transitRouteBuilder').catch((err) => {
+            routeBuilderApiPromise = import('@ol/routing/utils/routePlanFeatures').catch((err) => {
                 routeBuilderApiPromise = null;
                 throw err;
             });
@@ -115,8 +114,8 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         applyManagedLayerStyle,
     } = createManagedLayerStyleFeature({ styleTemplates: STYLE_TEMPLATES });
 
-    const { getBusStepStyle, getBusStepPointStyle, getDriveStepStyle, clearRouteStepStyleCache } =
-        createRouteStepStyles();
+    // 路线已纳入统一符号系统，样式缓存由 useManagedLayerStyle 按文档与要素版本自失效，不再另持私有缓存。
+    const clearRouteStepStyleCache = () => {};
 
     const routeStepFeature = createRouteStepInteraction({
         mapInstanceRef,
@@ -235,11 +234,12 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         message,
     });
 
-    const { drawRouteOnMap, drawDriveRouteOnMap } = createRouteRenderingFeature({
+    const { drawRoutePlan } = createRouteRenderingFeature({
         mapInstanceRef,
         getBusRouteLayer,
         busRouteSource,
         resetRouteStepStates: routeStepFeature.resetRouteStepStates,
+        setStepGeometries: routeStepFeature.setStepGeometries,
         ensureRouteBuilderApi,
         userDataLayers,
         addManagedLayerRecord,
@@ -483,9 +483,6 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         createStyleFromConfig,
         mergeStyleConfig,
         applyManagedLayerStyle,
-        getBusStepStyle,
-        getBusStepPointStyle,
-        getDriveStepStyle,
         clearRouteStepStyleCache,
         routeStepFeature,
         resetRouteBuilderApiCache,
@@ -503,8 +500,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         zoomToManagedFeature,
         findManagedFeature,
         runSpatialAnalysis,
-        drawRouteOnMap,
-        drawDriveRouteOnMap,
+        drawRoutePlan,
         setBaseLayerActiveDeferred,
         setLayerVisibility,
         zoomToUserLayer,

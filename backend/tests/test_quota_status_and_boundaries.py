@@ -211,6 +211,10 @@ class RouteDependencyBoundaryTests(unittest.TestCase):
             ("/api/v1/location/reverse", "POST"),
             ("/api/v1/location/ip-locate", "POST"),
             ("/api/proxy/amap/place/text", "GET"),
+            ("/api/proxy/amap/direction/driving", "GET"),
+            ("/api/proxy/amap/direction/transit", "GET"),
+            ("/api/proxy/amap/direction/walking", "GET"),
+            ("/api/proxy/amap/direction/riding", "GET"),
         ]
         for path, method in cases:
             with self.subTest(path=path):

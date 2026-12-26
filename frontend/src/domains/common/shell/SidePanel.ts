@@ -101,14 +101,12 @@ const propDefine = {
 	cancelWeatherPointPick: { type: Function as PropType<any>, default: null },
 	/** 清除天气取点标记（V3.7.26） */
 	clearWeatherPickMarker: { type: Function as PropType<any>, default: null },
-	drawRouteOnMap: { type: Function as PropType<any>, default: null },
-	zoomToBusRouteStep: { type: Function as PropType<any>, default: null },
-	previewBusRouteStep: { type: Function as PropType<any>, default: null },
-	clearBusRouteStepPreview: { type: Function as PropType<any>, default: null },
-	drawDriveRouteOnMap: { type: Function as PropType<any>, default: null },
-	zoomToDriveRouteStep: { type: Function as PropType<any>, default: null },
-	previewDriveRouteStep: { type: Function as PropType<any>, default: null },
-	clearDriveRouteStepPreview: { type: Function as PropType<any>, default: null },
+	/** 路线规划面板初始交通方式（V3.7.54，入口 / URL 还原写入） */
+	routeInitialMode: { type: String, default: 'drive' },
+	drawRoutePlan: { type: Function as PropType<any>, default: null },
+	zoomToRouteStep: { type: Function as PropType<any>, default: null },
+	previewRouteStep: { type: Function as PropType<any>, default: null },
+	clearRouteStepPreview: { type: Function as PropType<any>, default: null },
 	/** 是否加载天气看板组件（延迟加载优化） */
 	shouldLoadWeather: { type: Boolean, default: false },
 } as const;
@@ -296,29 +294,20 @@ export class Instance {
 	get clearWeatherPickMarker() {
 		return this.props.clearWeatherPickMarker;
 	}
-	get drawRouteOnMap() {
-		return this.props.drawRouteOnMap;
+	get routeInitialMode() {
+		return this.props.routeInitialMode;
 	}
-	get zoomToBusRouteStep() {
-		return this.props.zoomToBusRouteStep;
+	get drawRoutePlan() {
+		return this.props.drawRoutePlan;
 	}
-	get previewBusRouteStep() {
-		return this.props.previewBusRouteStep;
+	get zoomToRouteStep() {
+		return this.props.zoomToRouteStep;
 	}
-	get clearBusRouteStepPreview() {
-		return this.props.clearBusRouteStepPreview;
+	get previewRouteStep() {
+		return this.props.previewRouteStep;
 	}
-	get drawDriveRouteOnMap() {
-		return this.props.drawDriveRouteOnMap;
-	}
-	get zoomToDriveRouteStep() {
-		return this.props.zoomToDriveRouteStep;
-	}
-	get previewDriveRouteStep() {
-		return this.props.previewDriveRouteStep;
-	}
-	get clearDriveRouteStepPreview() {
-		return this.props.clearDriveRouteStepPreview;
+	get clearRouteStepPreview() {
+		return this.props.clearRouteStepPreview;
 	}
 	get shouldLoadWeather() {
 		return this.props.shouldLoadWeather;

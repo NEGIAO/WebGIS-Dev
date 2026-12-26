@@ -216,11 +216,11 @@ export class Instance {
     public flyToCesiumDrawing!: () => any;
     public getCesiumDrawState!: () => any;
     public startRoutePointPick!: (type: string) => any;
-    public drawCesiumBusRoute!: (route: any) => any;
-    public drawCesiumDriveRoute!: (payload: any) => any;
-    public zoomToCesiumRouteStep!: (mode: string, stepIndex: number) => any;
-    public previewCesiumRouteStep!: (mode: string, stepIndex: number) => any;
-    public clearCesiumStepPreview!: (mode: string) => boolean;
+    /** 统一路线规划（V3.7.54）：与二维侧同签名的 4 个回调 */
+    public drawRoutePlan!: (plan: any) => any;
+    public zoomToRouteStep!: (stepIndex: number) => any;
+    public previewRouteStep!: (stepIndex: number) => any;
+    public clearRouteStepPreview!: () => boolean;
     public jumpTo!: (lng: number, lat: number, heightMeters?: number) => boolean;
     public measureGroundResolution!: () => number | null;
     public getCameraHeight!: () => number | null;
@@ -679,15 +679,9 @@ export class Instance {
         this.flyToCesiumDrawing = () => drawMeasureFeature.flyToLast();
         this.getCesiumDrawState = () => drawMeasureFeature.getState();
         this.startRoutePointPick = (type: string) => routeFeature.startPointPick(type);
-        this.drawCesiumBusRoute = (route: any) => routeFeature.drawBusRoute(route);
-        this.drawCesiumDriveRoute = (payload: any) => routeFeature.drawDriveRoute(payload);
-        this.zoomToCesiumRouteStep = (mode: string, stepIndex: number) =>
-            routeFeature.zoomToRouteStep(mode, stepIndex);
-        this.previewCesiumRouteStep = (mode: string, stepIndex: number) =>
-            routeFeature.previewRouteStep(mode, stepIndex);
-        this.clearCesiumStepPreview = (mode: string) => {
-            if (mode === 'bus' || mode === 'drive') routeFeature.clearPreview();
-            return true;
-        };
+        this.drawRoutePlan = (plan: any) => routeFeature.drawRoutePlan(plan);
+        this.zoomToRouteStep = (stepIndex: number) => routeFeature.zoomToRouteStep(stepIndex);
+        this.previewRouteStep = (stepIndex: number) => routeFeature.previewRouteStep(stepIndex);
+        this.clearRouteStepPreview = () => routeFeature.clearRouteStepPreview();
     }
 }

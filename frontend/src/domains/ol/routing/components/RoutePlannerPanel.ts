@@ -1,118 +1,88 @@
 /**
- * 功能名称：路线规划面板（公交 / 驾车）
- * 日    期：2026/11/13（范式化改造）
- * 说    明：视图层逻辑入口。天地图公交 JSON 与驾车 XML 两条链路的请求、解析、
- *          步骤渲染与地图联动均集中于此；无跨组件复用逻辑，暂不拆 composable。
+ * 功能名称：路线规划面板（驾车 / 公交 / 步行 / 骑行）
+ * 日    期：2026/12/26（V3.7.54 统一面板重构；V3.7.55 手动规划 + 数据源可选）
+ * 说    明：视图层逻辑入口。数据源由用户在面板内选择（高德 / 天地图，默认高德，严格按所选源请求）；
+ *          改起终点、交通方式、偏好或数据源均不自动发请求，只在点击「开始规划」时请求。
+ *          方案 / 步骤列表与地图联动集中于此；解析与符号化分别落在 services / renderers。
  */
-import { computed, defineComponent, onBeforeUnmount, reactive, ref, type ExtractPropTypes, type PropType, type SetupContext } from 'vue';
+import {
+	computed,
+	defineComponent,
+	onBeforeUnmount,
+	ref,
+	watch,
+	type ExtractPropTypes,
+	type PropType,
+	type SetupContext,
+} from 'vue';
 import MapPointPickerCard from './MapPointPickerCard.vue';
-import { Bus, Car, LoaderCircle, Route, TriangleAlert, X } from '@lucide/vue';
-import { parseDriveRouteXml } from '@ol/routing/utils/driveXmlParser';
+import {
+	ArrowUpDown,
+	Bike,
+	Bus,
+	Car,
+	Footprints,
+	LoaderCircle,
+	Route,
+	TriangleAlert,
+	X,
+} from '@lucide/vue';
 import { locationToAddress } from '@/api';
 import { showLoading, hideLoading } from '@common/ui/loading';
 import { useLocale } from '@common/app/useLocale';
 import { formatDistanceMeasure } from '@common/map-view/units';
-import { useMessage } from '@common/shell/useMessage';
+import { isRouteRequestAborted, planRoutes, RoutePlanError } from '../services/routePlanner';
+import {
+	isRouteProviderId,
+	isRouteTravelMode,
+	ROUTE_PROVIDERS,
+	ROUTE_TRAVEL_MODES,
+	type RouteCoord,
+	type RouteLeg,
+	type RoutePlan,
+	type RouteProviderId,
+	type RouteStep,
+	type RouteTrafficLevel,
+	type RouteTravelMode,
+} from '../model/routePlan';
 
-// ── 类型定义 ──
-export interface TransitStation {
-	name: string;
-	lonlat: string;
+/** 偏好选项：value 与高德 strategy 一致；key 为文案键后缀（天地图侧由服务层映射） */
+const STRATEGY_OPTIONS: Record<'drive' | 'transit', Array<{ value: number; key: string }>> = {
+	drive: [
+		{ value: 0, key: 'fast' },
+		{ value: 2, key: 'shortest' },
+		{ value: 4, key: 'avoidCongestion' },
+	],
+	transit: [
+		{ value: 0, key: 'quick' },
+		{ value: 2, key: 'lessTransfer' },
+		{ value: 3, key: 'lessWalk' },
+		{ value: 5, key: 'noSubway' },
+	],
+};
+
+const REQUEST_TIMEOUT_MS = 20000;
+
+interface PointState {
+	lng: number;
+	lat: number;
 }
-
-export interface TransitSegmentLine {
-	linePoint: string;
-	lineName: string;
-	segmentTime?: number | string;
-	segmentDistance?: number | string;
-}
-
-export interface TransitSegment {
-	segmentType: 1 | 2 | number;
-	stationStart: TransitStation;
-	stationEnd: TransitStation;
-	segmentLine: TransitSegmentLine[];
-}
-
-export interface TransitLine {
-	lineName?: string;
-	segments: TransitSegment[];
-}
-
-export interface TransitResultGroup {
-	lineType?: string | number;
-	lines?: TransitLine[];
-}
-
-export interface TransitResponse {
-	resultCode?: string | number;
-	msg?: string;
-	message?: string;
-	results?: TransitResultGroup[];
-}
-
-export interface StepInfo {
-	index: number;
-	segmentType: number;
-	modeText: string;
-	segmentName: string;
-	startName: string;
-	endName: string;
-	time: number;
-	/** 带单位的距离展示文本（跟随用户偏好单位制） */
-	distanceText: string;
-}
-
-export interface RouteCandidate {
-	id: string;
-	lineName: string;
-	time: number;
-	/** 带单位的距离展示文本（跟随用户偏好单位制） */
-	distanceText: string;
-	segments: TransitSegment[];
-	steps: StepInfo[];
-}
-
-export interface ParsedRouteResult {
-	/** 带单位的距离展示文本（跟随用户偏好单位制） */
-	distanceText: string;
-	durationText: string;
-	routelatlon: string;
-	steps: Array<{ text: string; linePoint: string }>;
-}
-
-/** 天地图 Token 未配置或为空 */
-class TokenMissingError extends Error {
-	constructor() {
-		super('TokenMissing');
-		this.name = 'TokenMissingError';
-	}
-}
-
-/** 驾车分段配色板（步骤序号取模） */
-const DRIVE_STEP_COLOR_PALETTE = ['#10B981', '#0EA5E9', '#F59E0B', '#8B5CF6', '#EF4444', '#14B8A6'];
 
 // ── Props ──
 const propDefine = {
-	/** 触发模式：公交 / 驾车 */
-	mode: { type: String as PropType<'bus' | 'drive'>, required: true },
+	/** 天地图 Token（选择天地图数据源时使用） */
 	token: { type: String, default: '' },
-	/** 地图取点（两个模式共用同一实现） */
+	/** 初始交通方式（URL 还原 / 入口指定） */
+	initialMode: { type: String as PropType<RouteTravelMode>, default: 'drive' },
+	/** 地图取点 */
 	startPointPick: {
 		type: Function as PropType<(type: 'start' | 'end') => Promise<{ lng: number; lat: number } | null>>,
 	},
-	// ---- 公交模式回调 ----
-	drawRouteOnMap: { type: Function as PropType<(route: RouteCandidate) => Promise<void> | void> },
-	zoomToBusRouteStep: { type: Function as PropType<(stepIndex: number) => Promise<void> | void> },
-	previewBusRouteStep: { type: Function as PropType<(stepIndex: number) => Promise<void> | void> },
-	clearBusRouteStepPreview: { type: Function as PropType<() => Promise<void> | void> },
-	// ---- 驾车模式回调 ----
-	drawDriveRouteOnMap: {
-		type: Function as PropType<(payload: { routeLatLonStr: string; stepLinePoints: string[] }) => Promise<void> | void>,
-	},
-	zoomToDriveRouteStep: { type: Function as PropType<(stepIndex: number) => Promise<void> | void> },
-	previewDriveRouteStep: { type: Function as PropType<(stepIndex: number) => Promise<void> | void> },
-	clearDriveRouteStepPreview: { type: Function as PropType<() => Promise<void> | void> },
+	/** 绘制一个方案（二维 / 三维同签名） */
+	drawRoutePlan: { type: Function as PropType<(plan: RoutePlan) => Promise<void> | void> },
+	zoomToRouteStep: { type: Function as PropType<(stepIndex: number) => Promise<void> | void> },
+	previewRouteStep: { type: Function as PropType<(stepIndex: number) => Promise<void> | void> },
+	clearRouteStepPreview: { type: Function as PropType<() => Promise<void> | void> },
 } as const;
 
 export type RoutePlannerPanelProps = ExtractPropTypes<typeof propDefine>;
@@ -120,7 +90,18 @@ export type RoutePlannerPanelProps = ExtractPropTypes<typeof propDefine>;
 // ── 组件注册入口 ──
 export default defineComponent({
 	name: 'RoutePlannerPanel',
-	components: { MapPointPickerCard, Bus, Car, LoaderCircle, Route, TriangleAlert, X },
+	components: {
+		MapPointPickerCard,
+		ArrowUpDown,
+		Bike,
+		Bus,
+		Car,
+		Footprints,
+		LoaderCircle,
+		Route,
+		TriangleAlert,
+		X,
+	},
 	props: propDefine,
 	emits: ['close'],
 	setup(props, ctx) {
@@ -130,45 +111,34 @@ export default defineComponent({
 
 // ── 组件实例 ──
 export class Instance {
-
-
 	// ── 共享状态 ──
+	public mode = ref<RouteTravelMode>('drive');
+	public strategy = ref(0);
+	/** 用户选择的数据源（默认高德） */
+	public selectedProvider = ref<RouteProviderId>('amap');
 	public pickMode = ref<'' | 'start' | 'end'>('');
-	public startPoint = ref<{ lng: number; lat: number } | undefined>(undefined);
-	public endPoint = ref<{ lng: number; lat: number } | undefined>(undefined);
+	public startPoint = ref<PointState | undefined>(undefined);
+	public endPoint = ref<PointState | undefined>(undefined);
 	public startAddress = ref('');
 	public endAddress = ref('');
 	public planning = ref(false);
 	public errorMsg = ref('');
-	public strategy = ref('');
+	public fallbackNotice = ref('');
+	/** 当前结果（或当前尝试）的服务商，用于头栏徽标 */
+	public provider = ref<RouteProviderId>('amap');
+	/** 参数在上次成功规划后被修改过（保留旧结果但提示用户点击开始规划） */
+	public resultStale = ref(false);
+	/** 最近一次「开始规划」是否失败（决定是否展示换源重试按钮） */
+	public lastPlanFailed = ref(false);
 
-	// ── 调试信息（两模式字段并集，按模式渲染子集） ──
-	public debug = reactive({
-		status: 'idle',
-		requestUrl: '',
-		responseShape: '',
-		candidateCount: 0,
-		message: '',
-		resultCode: '',
-		groupCount: 0,
-		lineCount: 0,
-		rawDistance: '',
-		rawDuration: '',
-		stepCount: 0,
-	});
-
-	// ── 公交状态 ──
-	public routes = ref<RouteCandidate[]>([]);
-	public selectedRouteIndex = ref(-1);
-	public selectedBusStepIndex = ref(-1);
-
-	// ── 驾车状态 ──
-	public routeResult = ref<ParsedRouteResult | null>(null);
-	public selectedDriveStepIndex = ref(-1);
+	// ── 结果状态 ──
+	public plans = ref<RoutePlan[]>([]);
+	public selectedPlanIndex = ref(-1);
+	public activeStepIndex = ref(-1);
 
 	public t!: (key: string, params?: Record<string, any>) => string;
-	private message: ReturnType<typeof useMessage>;
 	private requestController: AbortController | null = null;
+	private requestTimeoutId: ReturnType<typeof setTimeout> | null = null;
 	private requestSeq = 0;
 	private readonly loadingOwner = 'route-planner';
 
@@ -176,490 +146,445 @@ export class Instance {
 		private props: RoutePlannerPanelProps,
 		_ctx: SetupContext<['close']>
 	) {
-		this.message = useMessage();
 		const { t } = useLocale();
 		this.t = t;
-		// 初始策略依赖 mode，必须在参数属性赋值后设置
-		this.strategy.value = this.props.mode === 'bus' ? '1' : '0';
+
+		// 初始交通方式依赖 props，必须在参数属性赋值后设置
+		this.mode.value = isRouteTravelMode(this.props.initialMode) ? this.props.initialMode : 'drive';
+		this.strategy.value = this.defaultStrategy(this.mode.value);
+
+		watch(
+			() => this.props.initialMode,
+			(next) => {
+				if (isRouteTravelMode(next)) this.setMode(next);
+			}
+		);
+
 		onBeforeUnmount(() => {
-			this.requestSeq += 1;
-			this.requestController?.abort();
-			this.requestController = null;
-			hideLoading(this.loadingOwner);
+			this.cancelInFlightRequest();
 		});
+	}
+
+	//#region 计算属性
+
+	public modeOptions = computed(() =>
+		ROUTE_TRAVEL_MODES.map((value) => ({
+			value,
+			label: this.t(`routing.mode.${value}`),
+		}))
+	);
+
+	public providerOptions = computed(() =>
+		ROUTE_PROVIDERS.map((value) => ({
+			value,
+			label: this.t(`routing.provider.${value}`),
+		}))
+	);
+
+	public providerBadgeText = computed(() => this.t(`routing.provider.${this.provider.value}`));
+
+	public strategyOptions = computed(() => {
+		if (this.mode.value !== 'drive' && this.mode.value !== 'transit') return [];
+		return STRATEGY_OPTIONS[this.mode.value].map((option) => ({
+			value: option.value,
+			label: this.t(`routing.strategy.${option.key}`),
+		}));
+	});
+
+	public selectedPlan = computed<RoutePlan | null>(
+		() => this.plans.value[this.selectedPlanIndex.value] || null
+	);
+
+	public planButtonText = computed(() =>
+		this.planning.value ? this.t('routing.planning') : this.t('routing.plan')
+	);
+
+	public showStaleHint = computed(
+		() => this.resultStale.value && this.plans.value.length > 0 && !this.planning.value
+	);
+
+	public canRetryOtherProvider = computed(() => {
+		if (!this.lastPlanFailed.value || this.planning.value) return false;
+		// 高德骑行失败时天地图没有骑行接口，不提供无意义的换源重试
+		return !(this.selectedProvider.value === 'amap' && this.mode.value === 'ride');
+	});
+
+	public retryOtherProviderLabel = computed(() => {
+		const other: RouteProviderId = this.selectedProvider.value === 'amap' ? 'tianditu' : 'amap';
+		return this.t('routing.retryOtherProvider', { provider: this.t(`routing.provider.${other}`) });
+	});
+
+	public planCards = computed(() =>
+		this.plans.value.map((plan, index) => ({
+			id: plan.id,
+			index,
+			title: this.t('routing.planIndex', { n: index + 1 }),
+			summary: plan.summary || this.t(`routing.leg.${plan.mode}`),
+			distanceText: formatDistanceMeasure(plan.distance),
+			durationText: this.formatDuration(plan.duration),
+			costText: this.costText(plan.mode === 'drive' ? plan.tolls : plan.cost),
+		}))
+	);
+
+	public summaryItems = computed(() => {
+		const plan = this.selectedPlan.value;
+		if (!plan) return [];
+		const items: Array<{ key: string; label: string; value: string }> = [
+			{ key: 'distance', label: this.t('routing.summaryDistance'), value: formatDistanceMeasure(plan.distance) },
+			{ key: 'duration', label: this.t('routing.summaryDuration'), value: this.formatDuration(plan.duration) },
+		];
+		if (plan.mode === 'drive') {
+			const tolls = this.costText(plan.tolls);
+			if (tolls) items.push({ key: 'tolls', label: this.t('routing.summaryTolls'), value: tolls });
+			if (plan.trafficLights != null && plan.trafficLights > 0) {
+				items.push({
+					key: 'lights',
+					label: this.t('routing.summaryTrafficLights'),
+					value: String(plan.trafficLights),
+				});
+			}
+		} else if (plan.mode === 'transit') {
+			const fare = this.costText(plan.cost);
+			if (fare) items.push({ key: 'cost', label: this.t('routing.summaryCost'), value: fare });
+			const taxi = this.costText(plan.taxiCost);
+			if (taxi) items.push({ key: 'taxi', label: this.t('routing.summaryTaxi'), value: taxi });
+		}
+		return items;
+	});
+
+	public trafficSummary = computed(() => {
+		const plan = this.selectedPlan.value;
+		if (!plan || !plan.traffic.length) return [];
+		const totals = new Map<RouteTrafficLevel, number>();
+		for (const segment of plan.traffic) {
+			if (segment.level === 'unknown') continue;
+			totals.set(segment.level, (totals.get(segment.level) || 0) + segment.distance);
+		}
+		return (['severe', 'congested', 'slow', 'smooth'] as const)
+			.filter((level) => (totals.get(level) || 0) > 0)
+			.map((level) => ({
+				level,
+				label: this.t(`routing.traffic.${level}`),
+				distanceText: formatDistanceMeasure(totals.get(level) || 0),
+			}));
+	});
+
+	public legGroups = computed(() => {
+		const plan = this.selectedPlan.value;
+		if (!plan) return [];
+		return plan.legs.map((leg) => ({
+			legIndex: leg.index,
+			kind: leg.kind,
+			title: this.legTitle(leg),
+			distanceText: leg.distance > 0 ? formatDistanceMeasure(leg.distance) : '',
+			durationText: leg.duration > 0 ? this.formatDuration(leg.duration) : '',
+			steps: plan.steps
+				.filter((step) => step.legIndex === leg.index)
+				.map((step) => ({
+					index: step.index,
+					number: step.index + 1,
+					kind: step.kind,
+					text: this.stepText(step),
+					distanceText: step.distance > 0 ? formatDistanceMeasure(step.distance) : '',
+					durationText: step.duration > 0 ? this.formatDuration(step.duration) : '',
+					approximate: step.approximate,
+				})),
+		}));
+	});
+
+	//#endregion
+
+	//#region 文案与格式化
+
+	private defaultStrategy(mode: RouteTravelMode): number {
+		return mode === 'drive' || mode === 'transit' ? STRATEGY_OPTIONS[mode][0].value : 0;
+	}
+
+	public formatDuration = (seconds: number): string => {
+		const totalMinutes = Math.max(1, Math.round((Number(seconds) || 0) / 60));
+		if (totalMinutes < 60) return this.t('routing.minutes', { n: totalMinutes });
+		return this.t('routing.hoursMinutes', {
+			h: Math.floor(totalMinutes / 60),
+			m: totalMinutes % 60,
+		});
+	};
+
+	private costText(value: number | null): string {
+		const amount = Number(value);
+		if (!Number.isFinite(amount) || amount <= 0) return '';
+		return this.t('routing.yuan', { n: Math.round(amount) });
+	}
+
+	private coordText(coord: RouteCoord): string {
+		return `${coord[0].toFixed(5)}, ${coord[1].toFixed(5)}`;
+	}
+
+	private legTitle(leg: RouteLeg): string {
+		return String(leg.lineName || '').trim() || this.t(`routing.leg.${leg.kind}`);
+	}
+
+	private stepText(step: RouteStep): string {
+		const instruction = String(step.instruction || '').trim();
+		if (instruction) return instruction;
+		if (step.kind === 'bus' || step.kind === 'subway') {
+			return this.t('routing.rideStep', {
+				from: step.fromName || this.t('routing.unknownStop'),
+				to: step.toName || this.t('routing.unknownStop'),
+				stops: step.stopCount,
+			});
+		}
+		if (step.kind === 'railway') {
+			return this.t('routing.railwayStep', {
+				from: step.fromName || this.t('routing.unknownStop'),
+				to: step.toName || this.t('routing.unknownStop'),
+			});
+		}
+		return this.t(`routing.leg.${step.kind}`);
+	}
+
+	private planErrorText(error: any): string {
+		if (error instanceof RoutePlanError) {
+			const providerName = this.t(`routing.provider.${this.selectedProvider.value}`);
+			const text = this.t('routing.errorProviderPlanFailed', {
+				provider: providerName,
+				reason: error.primaryReason,
+			});
+			if (this.selectedProvider.value === 'amap' && this.mode.value === 'ride') {
+				return `${text}（${this.t('routing.rideAmapOnlyHint')}）`;
+			}
+			return text;
+		}
+		return String(error?.message || '').trim() || this.t('routing.errorPlanFailedGeneric');
+	}
+
+	private renderErrorText(error: any): string {
+		const code = String(error?.code || '');
+		if (code === 'MAP_NOT_READY') return this.t('routing.errorMapNotReady');
+		if (code === 'ROUTE_PLAN_EMPTY') return this.t('routing.errorNoGeometry');
+		if (code === 'ROUTE_STEP_NOT_FOUND') return this.t('routing.errorStepNotFound');
+		if (code === 'ROUTE_STEP_INDEX_INVALID') return this.t('routing.errorStepInvalid');
+		return String(error?.message || '').trim() || this.t('routing.errorDrawFailed');
+	}
+
+	//#endregion
+
+	//#region 请求编排
+
+	private cancelInFlightRequest(): void {
+		if (this.requestTimeoutId !== null) {
+			clearTimeout(this.requestTimeoutId);
+			this.requestTimeoutId = null;
+		}
+		this.requestController?.abort();
+		this.requestController = null;
+		this.requestSeq += 1;
+		this.planning.value = false;
+		hideLoading(this.loadingOwner);
 	}
 
 	private beginRouteRequest(loadingText: string): {
 		controller: AbortController;
 		seq: number;
-		clearTimeoutId: () => void;
 		isTimedOut: () => boolean;
 	} {
-		this.requestController?.abort();
+		this.cancelInFlightRequest();
 		const controller = new AbortController();
 		this.requestController = controller;
-		const seq = ++this.requestSeq;
+		const seq = this.requestSeq;
 		let timedOut = false;
-		const timeoutId = setTimeout(() => {
+		this.requestTimeoutId = setTimeout(() => {
 			timedOut = true;
 			controller.abort();
-		}, 15000);
+		}, REQUEST_TIMEOUT_MS);
 		showLoading(loadingText, { owner: this.loadingOwner });
 		return {
 			controller,
 			seq,
-			clearTimeoutId: () => clearTimeout(timeoutId),
 			isTimedOut: () => timedOut,
 		};
 	}
 
-	//#region props 透传
-
-	get mode() {
-		return this.props.mode;
-	}
-	get token() {
-		return this.props.token;
-	}
-	get startPointPick() {
-		return this.props.startPointPick;
-	}
-	get drawRouteOnMap() {
-		return this.props.drawRouteOnMap;
-	}
-	get zoomToBusRouteStep() {
-		return this.props.zoomToBusRouteStep;
-	}
-	get previewBusRouteStep() {
-		return this.props.previewBusRouteStep;
-	}
-	get clearBusRouteStepPreview() {
-		return this.props.clearBusRouteStepPreview;
-	}
-	get drawDriveRouteOnMap() {
-		return this.props.drawDriveRouteOnMap;
-	}
-	get zoomToDriveRouteStep() {
-		return this.props.zoomToDriveRouteStep;
-	}
-	get previewDriveRouteStep() {
-		return this.props.previewDriveRouteStep;
-	}
-	get clearDriveRouteStepPreview() {
-		return this.props.clearDriveRouteStepPreview;
-	}
-
-	//#endregion
-
-	//#region 派生
-
-	public strategyOptions = computed(() =>
-		this.props.mode === 'bus'
-			? [
-					{ value: '1', label: this.t('routing.strategy.fast') },
-					{ value: '2', label: this.t('routing.strategy.lessTransfer') },
-					{ value: '3', label: this.t('routing.strategy.lessWalk') },
-					{ value: '4', label: this.t('routing.strategy.noMetro') },
-				]
-			: [
-					{ value: '0', label: this.t('routing.strategy.fastest') },
-					{ value: '1', label: this.t('routing.strategy.shortest') },
-					{ value: '2', label: this.t('routing.strategy.avoidHighway') },
-					{ value: '3', label: this.t('routing.strategy.walkMode') },
-				]
-	);
-
-	public planButtonText = computed(() => {
-		if (this.planning.value) return this.props.mode === 'bus' ? this.t('routing.planning') : this.t('routing.navigating');
-		return this.props.mode === 'bus' ? this.t('routing.startBusPlan') : this.t('routing.startNav');
-	});
-
-	public selectedRoute = computed<RouteCandidate | null>(() => {
-		const idx = Number(this.selectedRouteIndex.value);
-		if (idx < 0 || idx >= this.routes.value.length) return null;
-		return this.routes.value[idx] || null;
-	});
-
-	//#endregion
-
-	//#region 调试
-
-	private resetDebug() {
-		this.debug.status = 'requesting';
-		this.debug.requestUrl = '';
-		this.debug.responseShape = '';
-		this.debug.candidateCount = 0;
-		this.debug.message = '';
-		this.debug.resultCode = '';
-		this.debug.groupCount = 0;
-		this.debug.lineCount = 0;
-		this.debug.rawDistance = '';
-		this.debug.rawDuration = '';
-		this.debug.stepCount = 0;
-	}
-
-	//#endregion
-
-	//#region 公交解析
-
-	private parseSegmentMetrics(segment: TransitSegment) {
-		const firstLine = Array.isArray(segment?.segmentLine) ? segment.segmentLine[0] : undefined;
-		const time = Number(firstLine?.segmentTime ?? 0);
-		const distance = Number(firstLine?.segmentDistance ?? 0);
-		return {
-			time: Number.isFinite(time) ? time : 0,
-			distance: Number.isFinite(distance) ? distance : 0,
+	/** 给方案注入展示文案（托管图层名、起终点徽标、沿线标注），渲染层不硬编码文字 */
+	private decoratePlan(plan: RoutePlan): RoutePlan {
+		const modeLabel = this.t(`routing.mode.${plan.mode}`);
+		const providerLabel = this.t(`routing.provider.${plan.provider}`);
+		plan.displayName = this.t('routing.layerName', { mode: modeLabel, provider: providerLabel });
+		plan.start = {
+			...plan.start,
+			name: this.startAddress.value || this.coordText(plan.start.coord),
+			badge: this.t('routing.badgeStart'),
 		};
+		plan.end = {
+			...plan.end,
+			name: this.endAddress.value || this.coordText(plan.end.coord),
+			badge: this.t('routing.badgeEnd'),
+		};
+		for (const leg of plan.legs) {
+			const lineName = String(leg.lineName || '').trim();
+			leg.displayLabel = lineName
+				? this.t('routing.legLabel', {
+						line: lineName,
+						minutes: Math.max(1, Math.round((Number(leg.duration) || 0) / 60)),
+					})
+				: '';
+		}
+		return plan;
 	}
 
-	private resolveStationName(name: string | undefined, type: 'start' | 'end', index: number, total: number): string {
-		const normalized = String(name || '').trim();
-		if (normalized) return normalized;
-		if (type === 'start' && index === 0) return this.t('routing.start');
-		if (type === 'end' && index === total - 1) return this.t('routing.end');
-		return this.t('routing.via');
-	}
+	private drawSelectedPlan = async () => {
+		const plan = this.selectedPlan.value;
+		if (!plan) return;
+		if (!this.props.drawRoutePlan) {
+			this.errorMsg.value = this.t('routing.errorMapNotReady');
+			return;
+		}
+		try {
+			await this.props.drawRoutePlan(plan);
+		} catch (error: any) {
+			this.errorMsg.value = this.renderErrorText(error);
+		}
+	};
 
-	private getSegmentDisplayName(segment: TransitSegment, stepIndex: number): string {
-		const firstLine = Array.isArray(segment?.segmentLine) ? segment.segmentLine[0] : undefined;
-		const lineName = String(firstLine?.lineName || '').trim();
-		if (Number(segment?.segmentType ?? 0) === 1) return lineName || this.t('routing.walk');
-		return lineName || this.t('routing.busSegment', { n: stepIndex + 1 });
-	}
-
-	private normalizeTransitResults(raw: TransitLine[]): RouteCandidate[] {
-		if (!Array.isArray(raw)) return [];
-
-		return raw.map((item, idx) => {
-			const segmentList = Array.isArray(item?.segments) ? item.segments : [];
-			const total = segmentList.reduce(
-				(acc, segment) => {
-					const metrics = this.parseSegmentMetrics(segment);
-					return { time: acc.time + metrics.time, distance: acc.distance + metrics.distance };
-				},
-				{ time: 0, distance: 0 }
-			);
-
-			const lineName =
-				String(item?.lineName || '')
-					.replace(/\s*\|\s*$/, '')
-					.trim() || this.t('routing.planIndex', { n: idx + 1 });
-
-			const steps: StepInfo[] = segmentList.map((segment, segmentIndex) => {
-				const metrics = this.parseSegmentMetrics(segment);
-				const segmentType = Number(segment?.segmentType ?? 0);
-				const startName = this.resolveStationName(segment?.stationStart?.name, 'start', segmentIndex, segmentList.length);
-				const endName = this.resolveStationName(segment?.stationEnd?.name, 'end', segmentIndex, segmentList.length);
-				const segmentName = this.getSegmentDisplayName(segment, segmentIndex);
-
-				return {
-					index: segmentIndex,
-					segmentType,
-					modeText: segmentType === 1 ? this.t('routing.walk') : this.t('routing.transitMode'),
-					segmentName,
-					startName,
-					endName,
-					time: Math.round(metrics.time),
-					distanceText: formatDistanceMeasure(metrics.distance),
-				};
-			});
-
-			return {
-				id: `${idx}_${lineName}`,
-				lineName,
-				time: Math.round(total.time),
-				distanceText: formatDistanceMeasure(total.distance),
-				segments: segmentList,
-				steps,
-			};
-		});
-	}
-
-	private extractLinesFromTransitResponse(data: TransitResponse) {
-		const groups = Array.isArray(data?.results) ? data.results : [];
-		const allLines: TransitLine[] = [];
-		groups.forEach((group) => {
-			const lines = Array.isArray(group?.lines) ? group.lines : [];
-			lines.forEach((line) => allLines.push(line));
-		});
-		return { groups, lines: allLines };
-	}
-
-	//#endregion
-
-	//#region 公交规划
-
-	public startTransitPlan = async () => {
-		if (!this.startPoint.value || !this.endPoint.value) {
+	/** 开始规划：只在用户点击按钮（或失败后的换源重试按钮）时触发；单条在途请求，慢响应不覆盖新结果 */
+	public startPlan = async () => {
+		const start = this.startPoint.value;
+		const end = this.endPoint.value;
+		if (!start || !end) {
 			this.errorMsg.value = this.t('routing.needStartEnd');
 			return;
 		}
 
+		const { controller, seq, isTimedOut } = this.beginRouteRequest(this.t('routing.planning'));
 		this.planning.value = true;
-		const { controller, seq, clearTimeoutId, isTimedOut } = this.beginRouteRequest(this.t('loading.busRoute'));
 		this.errorMsg.value = '';
-		this.resetDebug();
+		this.fallbackNotice.value = '';
+		this.lastPlanFailed.value = false;
 
 		try {
-			const tk = String(this.props.token || '').trim();
-			if (!tk) throw new Error(this.t('routing.tokenMissing'));
-
-			const postObj = {
-				startposition: `${this.startPoint.value.lng},${this.startPoint.value.lat}`,
-				endposition: `${this.endPoint.value.lng},${this.endPoint.value.lat}`,
-				linetype: String(this.strategy.value),
-			};
-
-			const encodedPostStr = encodeURIComponent(JSON.stringify(postObj));
-			const requestUrl = `https://api.tianditu.gov.cn/transit?tk=${encodeURIComponent(tk)}&type=busplan&postStr=${encodedPostStr}`;
-			// 不在 debug 中记录含 Token 的 URL，防止 Token 泄露
-			this.debug.requestUrl = `https://api.tianditu.gov.cn/transit?type=busplan`;
-
-			const res = await fetch(requestUrl, { method: 'GET', signal: controller.signal });
+			const result = await planRoutes({
+				mode: this.mode.value,
+				start: [start.lng, start.lat],
+				end: [end.lng, end.lat],
+				strategy: this.strategy.value,
+				provider: this.selectedProvider.value,
+				signal: controller.signal,
+				tiandituTk: this.props.token,
+			});
 			if (seq !== this.requestSeq) return;
-			this.debug.status = `http ${res.status}`;
-			if (!res.ok) throw new Error(this.t('routing.busRequestFailed', { status: res.status }));
 
-			const data = (await res.json()) as TransitResponse;
+			this.plans.value = result.plans.map((plan) => this.decoratePlan(plan));
+			this.provider.value = result.provider;
+			this.resultStale.value = false;
+			this.fallbackNotice.value = result.fallbackReason
+				? this.t('routing.fallbackNotice', { reason: result.fallbackReason })
+				: '';
+			this.selectedPlanIndex.value = 0;
+			this.activeStepIndex.value = -1;
+			await this.drawSelectedPlan();
+		} catch (error: any) {
 			if (seq !== this.requestSeq) return;
-			const shapeKeys = data && typeof data === 'object' ? Object.keys(data).slice(0, 8).join(', ') : typeof data;
-			const extracted = this.extractLinesFromTransitResponse(data);
-			const normalized = this.normalizeTransitResults(extracted.lines);
-
-			this.debug.responseShape = shapeKeys || '-';
-			this.debug.candidateCount = normalized.length;
-			this.debug.message = data?.msg || data?.message || '';
-			this.debug.resultCode = String(data?.resultCode ?? '');
-			this.debug.groupCount = extracted.groups.length;
-			this.debug.lineCount = extracted.lines.length;
-
-			this.routes.value = normalized;
-			this.selectedRouteIndex.value = normalized.length ? 0 : -1;
-			this.selectedBusStepIndex.value = -1;
-
-			if (normalized.length && this.props.drawRouteOnMap) await this.props.drawRouteOnMap(normalized[0]);
-
-			if (!normalized.length) {
-				this.errorMsg.value = this.t('routing.busNoPlan');
-				this.debug.status = 'empty';
-				if (Number(data?.resultCode) !== 0) this.debug.message = `resultCode=${data?.resultCode}`;
+			if (isRouteRequestAborted(error)) {
+				if (isTimedOut()) this.errorMsg.value = this.t('routing.errorTimeout');
+				return;
 			}
-		} catch (err: any) {
-			if (seq !== this.requestSeq) return;
-			const timedOut = isTimedOut();
-			if (!timedOut && err?.name === 'AbortError') return;
-			const rawMessage = err?.message || '';
-			const isNetworkError = /failed\s+to\s+fetch/i.test(String(rawMessage));
-			const hint = isNetworkError ? this.t('routing.networkBlocked') : '';
-			const failText = timedOut
-				? this.t('apiErrors.timeout')
-				: hint || rawMessage || this.t('routing.busPlanFailed');
-			this.errorMsg.value = failText;
-			this.routes.value = [];
-			this.selectedRouteIndex.value = -1;
-			this.selectedBusStepIndex.value = -1;
-			this.debug.status = 'error';
-			this.debug.message = failText;
-			this.message.error(failText);
+			this.plans.value = [];
+			this.selectedPlanIndex.value = -1;
+			this.activeStepIndex.value = -1;
+			this.provider.value = this.selectedProvider.value;
+			this.resultStale.value = false;
+			this.lastPlanFailed.value = true;
+			this.errorMsg.value = this.planErrorText(error);
 		} finally {
-			clearTimeoutId();
+			if (this.requestTimeoutId !== null) {
+				clearTimeout(this.requestTimeoutId);
+				this.requestTimeoutId = null;
+			}
 			if (seq === this.requestSeq) {
-				this.requestController = null;
 				this.planning.value = false;
+				this.requestController = null;
 				hideLoading(this.loadingOwner);
 			}
 		}
 	};
 
-	public handleSelectRoute = async (route: RouteCandidate, idx: number) => {
-		this.selectedRouteIndex.value = idx;
-		this.selectedBusStepIndex.value = -1;
-		if (!this.props.drawRouteOnMap) return;
-		try {
-			await this.props.drawRouteOnMap(route);
-		} catch (err: any) {
-			this.errorMsg.value = err?.message || this.t('routing.drawRouteFailed');
-		}
-	};
-
-	public handleSelectStep = async (stepIndex: number) => {
-		this.selectedBusStepIndex.value = stepIndex;
-		try {
-			if (this.props.drawRouteOnMap && this.selectedRoute.value) await this.props.drawRouteOnMap(this.selectedRoute.value);
-			if (!this.props.zoomToBusRouteStep) return;
-			await this.props.zoomToBusRouteStep(stepIndex);
-		} catch (err: any) {
-			this.errorMsg.value = err?.message || this.t('routing.stepLocateFailed');
-		}
-	};
-
-	public handlePreviewStep = async (stepIndex: number) => {
-		try {
-			if (!this.props.previewBusRouteStep) return;
-			await this.props.previewBusRouteStep(stepIndex);
-		} catch {
-			// 预览失败不影响主流程
-		}
-	};
-
-	public clearStepPreview = async () => {
-		try {
-			if (!this.props.clearBusRouteStepPreview) return;
-			await this.props.clearBusRouteStepPreview();
-		} catch {
-			// 预览失败不影响主流程
-		}
+	/** 失败后一键换源重试（用户主动点击，不自动跨源） */
+	public retryWithOtherProvider = () => {
+		if (!this.canRetryOtherProvider.value) return;
+		const other: RouteProviderId = this.selectedProvider.value === 'amap' ? 'tianditu' : 'amap';
+		this.selectedProvider.value = other;
+		this.provider.value = other;
+		void this.startPlan();
 	};
 
 	//#endregion
 
-	//#region 驾车
+	//#region 交互（参数修改只标记待规划，不自动发起请求）
 
-	public getStepColor = (stepIndex: number): string => {
-		const idx = Math.abs(Number(stepIndex || 0)) % DRIVE_STEP_COLOR_PALETTE.length;
-		return DRIVE_STEP_COLOR_PALETTE[idx];
-	};
-
-	private isValidLngLat(lng: number, lat: number): boolean {
-		return Number.isFinite(lng) && Number.isFinite(lat) && lng >= -180 && lng <= 180 && lat >= -90 && lat <= 90;
-	}
-
-	private formatDuration(seconds: number): string {
-		if (!Number.isFinite(seconds) || seconds <= 0) return this.t('routing.duration.zeroMin');
-		const totalMinutes = Math.round(seconds / 60);
-		const hours = Math.floor(totalMinutes / 60);
-		const minutes = totalMinutes % 60;
-		if (hours <= 0) return this.t('routing.duration.minutes', { n: minutes });
-		if (minutes <= 0) return this.t('routing.duration.hours', { n: hours });
-		return this.t('routing.duration.hoursMinutes', { h: hours, m: minutes });
-	}
-
-	public handleSelectDriveStep = async (stepIndex: number): Promise<void> => {
-		this.selectedDriveStepIndex.value = stepIndex;
-		try {
-			if (!this.routeResult.value) return;
-			if (this.props.drawDriveRouteOnMap) {
-				await this.props.drawDriveRouteOnMap({
-					routeLatLonStr: this.routeResult.value.routelatlon,
-					// 不过滤空项，保留步骤索引与分段索引的一一对应关系。
-					stepLinePoints: this.routeResult.value.steps.map((step) => step.linePoint),
-				});
-			}
-			if (!this.props.zoomToDriveRouteStep) return;
-			await this.props.zoomToDriveRouteStep(stepIndex);
-		} catch (e) {
-			this.errorMsg.value = e instanceof Error ? e.message : this.t('routing.stepLocateFailed');
-		}
-	};
-
-	public handlePreviewDriveStep = async (stepIndex: number): Promise<void> => {
-		try {
-			if (!this.props.previewDriveRouteStep) return;
-			await this.props.previewDriveRouteStep(stepIndex);
-		} catch {
-			// 预览失败不影响主流程
-		}
-	};
-
-	public clearDriveStepPreview = async (): Promise<void> => {
-		try {
-			if (!this.props.clearDriveRouteStepPreview) return;
-			await this.props.clearDriveRouteStepPreview();
-		} catch {
-			// 预览失败不影响主流程
-		}
-	};
-
-	public startDriveSearch = async (): Promise<void> => {
+	private markInputsChanged(): void {
+		this.cancelInFlightRequest();
+		this.resultStale.value = true;
 		this.errorMsg.value = '';
-		this.routeResult.value = null;
-		this.selectedDriveStepIndex.value = -1;
+		this.lastPlanFailed.value = false;
+		this.activeStepIndex.value = -1;
+		this.props.clearRouteStepPreview?.();
+	}
 
-		const oLng = Number(this.startPoint.value?.lng);
-		const oLat = Number(this.startPoint.value?.lat);
-		const dLng = Number(this.endPoint.value?.lng);
-		const dLat = Number(this.endPoint.value?.lat);
+	/** 切换交通方式：保留起终点，等待用户点击「开始规划」 */
+	public setMode = (next: RouteTravelMode) => {
+		if (next === this.mode.value) return;
+		this.mode.value = next;
+		this.strategy.value = this.defaultStrategy(next);
+		this.markInputsChanged();
+	};
 
-		if (!this.isValidLngLat(oLng, oLat) || !this.isValidLngLat(dLng, dLat)) {
-			this.errorMsg.value = this.t('routing.needValidCoords');
-			return;
-		}
+	public setStrategy = (value: number) => {
+		if (value === this.strategy.value) return;
+		this.strategy.value = value;
+		this.markInputsChanged();
+	};
 
-		this.planning.value = true;
-		const { controller, seq, clearTimeoutId, isTimedOut } = this.beginRouteRequest(this.t('loading.drivingRoute'));
-		this.resetDebug();
+	public setProvider = (next: RouteProviderId | string) => {
+		if (!isRouteProviderId(next) || next === this.selectedProvider.value) return;
+		this.selectedProvider.value = next;
+		this.provider.value = next;
+		this.markInputsChanged();
+	};
 
+	public swapPoints = () => {
+		const startPoint = this.startPoint.value;
+		const endPoint = this.endPoint.value;
+		const startAddress = this.startAddress.value;
+		const endAddress = this.endAddress.value;
+		this.startPoint.value = endPoint;
+		this.endPoint.value = startPoint;
+		this.startAddress.value = endAddress;
+		this.endAddress.value = startAddress;
+		this.markInputsChanged();
+	};
+
+	public selectPlan = (index: number) => {
+		if (index === this.selectedPlanIndex.value) return;
+		this.selectedPlanIndex.value = index;
+		this.activeStepIndex.value = -1;
+		void this.drawSelectedPlan();
+	};
+
+	public selectStep = async (stepIndex: number) => {
+		this.activeStepIndex.value = stepIndex;
+		if (!this.props.zoomToRouteStep) return;
 		try {
-			const token = String(this.props.token || '').trim();
-			if (!token) throw new TokenMissingError();
-
-			const postObj = {
-				orig: `${oLng.toFixed(6)},${oLat.toFixed(6)}`,
-				dest: `${dLng.toFixed(6)},${dLat.toFixed(6)}`,
-				style: String(this.strategy.value),
-			};
-
-			const encodedPostStr = encodeURIComponent(JSON.stringify(postObj));
-			const requestUrl = `https://api.tianditu.gov.cn/drive?tk=${encodeURIComponent(token)}&type=search&postStr=${encodedPostStr}`;
-			// 不在 debug 中记录含 Token 的 URL，防止 Token 泄露
-			this.debug.requestUrl = `https://api.tianditu.gov.cn/drive?type=search`;
-
-			const response = await fetch(requestUrl, { method: 'GET', signal: controller.signal });
-			if (seq !== this.requestSeq) return;
-			this.debug.status = `http ${response.status}`;
-			if (!response.ok) throw new Error(this.t('routing.requestFailedStatus', { status: response.status }));
-
-			// 天地图 drive API 返回 XML，交给独立解析器处理。
-			const xmlString = await response.text();
-			if (seq !== this.requestSeq) return;
-			const parsed = parseDriveRouteXml(xmlString);
-			const steps = parsed.segments
-				.map((seg) => ({ text: seg.guide, linePoint: seg.streetLatLon }))
-				.filter((step) => step.text);
-
-			this.routeResult.value = {
-				distanceText: formatDistanceMeasure(Number.isFinite(parsed.distanceKm) ? parsed.distanceKm * 1000 : 0),
-				durationText: parsed.durationText || this.formatDuration(parsed.durationSec),
-				routelatlon: parsed.routeLatLon,
-				steps,
-			};
-
-			this.debug.rawDistance = String(parsed.distanceKm || 0);
-			this.debug.rawDuration = String(parsed.durationSec || 0);
-			this.debug.stepCount = steps.length;
-			this.debug.status = 'success';
-
-			if (!steps.length) this.debug.message = this.t('routing.noStepsParsed');
-
-			// 地图渲染（可能抛出错误，但不影响已解析的数据）
-			if (parsed.routeLatLon && this.props.drawDriveRouteOnMap) {
-				await this.props.drawDriveRouteOnMap({
-					routeLatLonStr: parsed.routeLatLon,
-					stepLinePoints: steps.map((step) => step.linePoint),
-				});
-			}
-		} catch (e) {
-			if (seq !== this.requestSeq) return;
-			const timedOut = isTimedOut();
-			if (!timedOut && e instanceof DOMException && e.name === 'AbortError') return;
-			const rawMessage = e instanceof Error ? e.message : String(e || '');
-			let text: string;
-			if (timedOut) text = this.t('apiErrors.timeout');
-			else if (e instanceof TokenMissingError) text = this.t('routing.tokenMissing');
-			else if (/failed\s+to\s+fetch/i.test(rawMessage)) text = this.t('routing.networkBlocked');
-			else text = rawMessage || this.t('routing.navFailed');
-
-			this.errorMsg.value = text;
-			this.debug.status = 'error';
-			this.debug.message = text;
-		} finally {
-			clearTimeoutId();
-			if (seq === this.requestSeq) {
-				this.requestController = null;
-				this.planning.value = false;
-				hideLoading(this.loadingOwner);
-			}
+			await this.props.zoomToRouteStep(stepIndex);
+		} catch (error: any) {
+			this.errorMsg.value = this.renderErrorText(error);
 		}
+	};
+
+	public previewStep = (stepIndex: number) => {
+		this.props.previewRouteStep?.(stepIndex);
+	};
+
+	public clearStepPreview = () => {
+		this.props.clearRouteStepPreview?.();
 	};
 
 	//#endregion
@@ -668,7 +593,7 @@ export class Instance {
 
 	public enablePick = async (type: 'start' | 'end') => {
 		if (!this.props.startPointPick) {
-			this.errorMsg.value = this.t('routing.mapNotReady');
+			this.errorMsg.value = this.t('routing.errorMapNotReady');
 			return;
 		}
 
@@ -685,6 +610,7 @@ export class Instance {
 
 			if (type === 'start') this.startPoint.value = { lng, lat };
 			else this.endPoint.value = { lng, lat };
+			this.markInputsChanged();
 
 			try {
 				const reverse: any = await locationToAddress(lng, lat, 'base');
@@ -705,13 +631,13 @@ export class Instance {
 	public onSelectStartResult = (result: { lng: number; lat: number; address: string }) => {
 		this.startPoint.value = { lng: result.lng, lat: result.lat };
 		this.startAddress.value = result.address || '';
-		this.errorMsg.value = '';
+		this.markInputsChanged();
 	};
 
 	public onSelectEndResult = (result: { lng: number; lat: number; address: string }) => {
 		this.endPoint.value = { lng: result.lng, lat: result.lat };
 		this.endAddress.value = result.address || '';
-		this.errorMsg.value = '';
+		this.markInputsChanged();
 	};
 
 	//#endregion

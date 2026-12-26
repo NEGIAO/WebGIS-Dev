@@ -131,60 +131,33 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         mapContainerRef.value?.clearWeatherPickMarker?.();
     }
 
-    function drawRouteOnMap(route: any) {
+    /** 统一路线规划（V3.7.54）：二维 / 三维同签名，引擎内各自按 RoutePlan 符号化 */
+    function drawRoutePlan(plan: any) {
         if (is3DMode.value) {
-            return callCesiumBridge('drawCesiumBusRoute', route);
+            return callCesiumBridge('drawRoutePlan', plan);
         }
-        return mapContainerRef.value?.drawRouteOnMap?.(route);
+        return mapContainerRef.value?.drawRoutePlan?.(plan);
     }
 
-    function zoomToBusRouteStep(stepIndex: number) {
+    function zoomToRouteStep(stepIndex: number) {
         if (is3DMode.value) {
-            return callCesiumBridge('zoomToCesiumRouteStep', 'bus', stepIndex);
+            return callCesiumBridge('zoomToRouteStep', stepIndex);
         }
-        return mapContainerRef.value?.zoomToBusRouteStep?.(stepIndex);
+        return mapContainerRef.value?.zoomToRouteStep?.(stepIndex);
     }
 
-    function previewBusRouteStep(stepIndex: number) {
+    function previewRouteStep(stepIndex: number) {
         if (is3DMode.value) {
-            return callCesiumBridge('previewCesiumRouteStep', 'bus', stepIndex);
+            return callCesiumBridge('previewRouteStep', stepIndex);
         }
-        return mapContainerRef.value?.previewBusRouteStep?.(stepIndex);
+        return mapContainerRef.value?.previewRouteStep?.(stepIndex);
     }
 
-    function clearBusRouteStepPreview() {
+    function clearRouteStepPreview() {
         if (is3DMode.value) {
-            return callCesiumBridge('clearCesiumStepPreview', 'bus');
+            return callCesiumBridge('clearRouteStepPreview');
         }
-        return mapContainerRef.value?.clearBusRouteStepPreview?.();
-    }
-
-    function drawDriveRouteOnMap(routeLatLonStr: string) {
-        if (is3DMode.value) {
-            return callCesiumBridge('drawCesiumDriveRoute', routeLatLonStr);
-        }
-        return mapContainerRef.value?.drawDriveRouteOnMap?.(routeLatLonStr);
-    }
-
-    function zoomToDriveRouteStep(stepIndex: number) {
-        if (is3DMode.value) {
-            return callCesiumBridge('zoomToCesiumRouteStep', 'drive', stepIndex);
-        }
-        return mapContainerRef.value?.zoomToDriveRouteStep?.(stepIndex);
-    }
-
-    function previewDriveRouteStep(stepIndex: number) {
-        if (is3DMode.value) {
-            return callCesiumBridge('previewCesiumRouteStep', 'drive', stepIndex);
-        }
-        return mapContainerRef.value?.previewDriveRouteStep?.(stepIndex);
-    }
-
-    function clearDriveRouteStepPreview() {
-        if (is3DMode.value) {
-            return callCesiumBridge('clearCesiumStepPreview', 'drive');
-        }
-        return mapContainerRef.value?.clearDriveRouteStepPreview?.();
+        return mapContainerRef.value?.clearRouteStepPreview?.();
     }
 
     // ────────────────────────── 地图交互 / 绘制 / 分析 / 行政区 / 卷帘路由 ──────────────────────────
@@ -478,14 +451,10 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         startWeatherPointPick,
         cancelWeatherPointPick,
         clearWeatherPickMarker,
-        drawRouteOnMap,
-        zoomToBusRouteStep,
-        previewBusRouteStep,
-        clearBusRouteStepPreview,
-        drawDriveRouteOnMap,
-        zoomToDriveRouteStep,
-        previewDriveRouteStep,
-        clearDriveRouteStepPreview,
+        drawRoutePlan,
+        zoomToRouteStep,
+        previewRouteStep,
+        clearRouteStepPreview,
         handleControlsMapInteraction,
         handleInteraction,
         handleControlsDrawStyleChange,

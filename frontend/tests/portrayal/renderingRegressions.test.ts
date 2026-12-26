@@ -6,10 +6,9 @@ import Style from 'ol/style/Style';
 import { forceEntityClampToGround } from '../../src/domains/cesium/composables/dataImport/loaders/utils';
 import { applyTilesetMaterial, disposeTilesetMaterial, getTilesetGradientFrame } from '../../src/domains/cesium/composables/dataImport/loaders/tileset/tilesetMaterial';
 import { createOlDistrictStyle } from '../../src/domains/ol/services/portrayal/olDistrictStyle';
-import { createRouteStepStyles } from '../../src/domains/ol/routing/renderers/useRouteStepStyles';
-import { olColorWithOpacity } from '../../src/domains/ol/services/portrayal/olPresentationCompiler';
+import { olColorWithOpacity, compileOlGeometry } from '../../src/domains/ol/services/portrayal/olPresentationCompiler';
 import { applyCesiumEntityPresentation, disposeCesiumEntityPresentation } from '../../src/domains/cesium/services/portrayal/cesiumEntityCompiler';
-import { createStyleDocument } from '../../src/domains/common/portrayal';
+import { createStyleDocument, mergePresentation, resolvePresentation } from '../../src/domains/common/portrayal';
 
 const time = C.JulianDate.fromIso8601('2026-12-13T00:00:00Z');
 
@@ -74,14 +73,18 @@ describe('symbol rendering regressions', () => {
         const renamed = district(feature, 1) as Style[];
         expect(renamed).not.toBe(first);
         expect(renamed.at(-1)?.getText()?.getText()).toBe('城区');
-        const route = createRouteStepStyles();
-        const station = route.getBusStepPointStyle(-1.7, 'segment-start', false, '站一');
-        expect(route.getBusStepPointStyle(-1.7, 'segment-start', false, '站一')).toBe(station);
-        expect(route.getBusStepPointStyle(1, 'segment-start', true, '站一')).not.toBe(station);
+        // 路线改由统一 StyleDocument 驱动：同文档解析缓存与 mergePresentation 后重解析符合统一语义
+        const baseDoc = createStyleDocument({ symbolOverrides: { strokeColor: 'rgb(37, 99, 235)', strokeWidth: 4 } });
+        const stopProps = { routeRole: 'stop', legKind: 'bus', name: '站一' };
+        const firstResolved = resolvePresentation(baseDoc, { properties: stopProps, featureId: 'f1' });
+        expect(resolvePresentation(baseDoc, { properties: stopProps, featureId: 'f1' })).toEqual(firstResolved);
+        const editedDoc = mergePresentation(baseDoc, { symbolOverrides: { strokeWidth: 9 } });
+        const editedResolved = resolvePresentation(editedDoc, { properties: stopProps, featureId: 'f1' });
+        expect(editedResolved.symbol.strokeWidth).toBe(9);
+        expect(compileOlGeometry(editedResolved)[0].getStroke()?.getWidth()).toBe(9);
         expect(olColorWithOpacity('#fff', .5)).toBe('rgba(255,255,255,0.5)');
-        expect(route.getBusStepStyle(Number.NaN)?.getStroke()?.getColor()).not.toContain('NaN');
-        route.clearRouteStepStyleCache();
-        expect(route.getBusStepPointStyle(-1.7, 'segment-start', false, '站一')).not.toBe(station);
+        const lineStyles = compileOlGeometry(resolvePresentation(baseDoc, { properties: { routeRole: 'leg', legKind: 'drive' } }));
+        expect(String(lineStyles[0].getStroke()?.getColor())).not.toContain('NaN');
     });
 
     it('preserve retains KML icon and native label appearance through captured sidecar replay', () => {

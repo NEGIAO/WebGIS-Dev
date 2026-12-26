@@ -18,10 +18,11 @@ backend/
 │   ├── __init__.py                                # 路由注册入口
 │   ├── admin.py                                   # 管理员相关接口
 │   ├── admin_overview.py                          # 管理员概览单查询与代际感知短 TTL 缓存
+│   ├── amap_direction.py                          # 高德路径规划代理（驾车/公交/步行/骑行，坐标校验、公交 city 补齐、骑行 v4；共用 external_proxy 的 key 池与错误映射，V3.7.55）
 │   ├── api_keys_management.py                     # API 主/备密钥管理 + L2 Agent/高德 Key 池 + 运行时地图 token 池下发
 │   ├── api_management.py                          # API 使用管理接口
 │   ├── crs.py                                     # 本地离线 CRS 解析与 GeoTIFF 重投影接口（/api/geo/crs/resolve、/api/geo/raster/reproject）
-│   ├── external_proxy.py                          # 外部 JSON API 代理（高德/Nominatim/EPSG/IP，EPSG 优先本地 pyproj 离线解析）· V3.6.6 自 V3.6.5 删除后恢复挂载
+│   ├── external_proxy.py                          # 外部 JSON API 代理（高德/Nominatim/EPSG/IP，EPSG 优先本地 pyproj 离线解析；include 高德路径规划子路由）· V3.6.6 自 V3.6.5 删除后恢复挂载
 │   ├── location.py                                # 定位相关接口
 │   ├── monitor.py                                 # 日志监控接口
 │   ├── statistics/                                # 访问统计包（原 statistics.py 拆分为 9 个子模块，对外门面保持原导出）
@@ -155,6 +156,7 @@ backend/
 │
 ├── tests/                                         # 单元测试（按域分组；子目录无 __init__，各文件自插 backend 到 sys.path）
 │   ├── test_admin_quota.py                         # 管理员调用计费、账户归一与配额上限回归
+│   ├── test_amap_direction_proxy.py                # 高德路径规划代理回归（坐标校验 400、驾车固定 extensions=all、公交 city/cityd 补齐与 502、骑行走 v4，V3.7.55）
 │   ├── test_turnstile.py                          # 人机校验模式、策略、路由接线与公开配置保密回归
 │   ├── test_send_code_throttle.py                 # 发码独立IP窗口、并发、过期、信任头与邮箱限频回归
 │   ├── test_cors_middleware.py                     # 跨域业务响应头暴露与 CORS 配置回归

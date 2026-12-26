@@ -22,15 +22,17 @@ export interface PanelNodeDef {
 }
 
 export const PANEL_NODES: readonly PanelNodeDef[] = Object.freeze([
-    // ── SidePanel 主页签（0..7）──
+    // ── SidePanel 主页签（0..8）──
     { id: 'side.info', bit: 0, parent: 'side', groups: ['side-main'], engine: 'common' },
     { id: 'side.chat', bit: 1, parent: 'side', groups: ['side-main'], engine: 'common' },
-    { id: 'side.bus', bit: 2, parent: 'side', groups: ['side-main'], engine: 'common' },
-    { id: 'side.drive', bit: 3, parent: 'side', groups: ['side-main'], engine: 'common' },
+    // V3.7.54：公交 / 驾车页签合并为「路线规划」，旧位保留仅供历史链接还原，不再编码
+    { id: 'side.bus', bit: 2, parent: 'side', groups: ['side-main'], engine: 'common', deprecated: true },
+    { id: 'side.drive', bit: 3, parent: 'side', groups: ['side-main'], engine: 'common', deprecated: true },
     { id: 'side.compass', bit: 4, parent: 'side', groups: ['side-main'], engine: 'common' },
     { id: 'side.buildings', bit: 5, parent: 'side', groups: ['side-main'], engine: 'common' },
     { id: 'side.georef', bit: 6, parent: 'side', groups: ['side-main'], engine: 'ol' },
     { id: 'side.weather', bit: 7, parent: 'side', groups: ['side-main'], engine: 'common' },
+    { id: 'side.route', bit: 8, parent: 'side', groups: ['side-main'], engine: 'common' },
 
     // ── Toolbox 与 MapDownloader（10..17）──
     { id: 'side.toolbox.layers', bit: 10, parent: 'side.toolbox', groups: ['side-main', 'toolbox-sub'], engine: 'common' },

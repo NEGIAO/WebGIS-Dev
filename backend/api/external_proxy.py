@@ -70,6 +70,12 @@ AMAP_WEB_DETAIL_HEADERS = {
 
 router = APIRouter(prefix="/api/proxy", tags=["external-proxy"])
 
+# 高德路径规划端点独立成模块（V3.7.54）：共用本模块的 key 池、配额与错误映射，
+# 路由挂到同一个 router 上，对外路径与鉴权保持不变。
+from api.amap_direction import router as amap_direction_router  # noqa: E402
+
+router.include_router(amap_direction_router)
+
 
 def _get_api_key_from_db_sync(key_name: str) -> Optional[str]:
     """从数据库获取 API 密钥"""

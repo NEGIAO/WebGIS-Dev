@@ -156,8 +156,8 @@ export class Instance {
     public openChat!: () => void;
     public openToolbox!: () => void;
     public openCompassPanel!: () => Promise<void>;
-    public openBusPlanner!: () => void;
-    public openDrivePlanner!: () => void;
+    public openRoutePlanner!: () => void;
+    public routeInitialMode!: Ref<string>;
     public openBuildingsPanel!: () => void;
     public openGeorefPanel!: () => Promise<void>;
     public handleGeorefRestored!: (payload: any) => Promise<void>;
@@ -194,14 +194,10 @@ export class Instance {
     public cancelWeatherPointPick!: () => boolean;
     /** 清除天气取点标记（V3.7.26） */
     public clearWeatherPickMarker!: () => void;
-    public drawRouteOnMap!: (route: any) => any;
-    public zoomToBusRouteStep!: (stepIndex: number) => any;
-    public previewBusRouteStep!: (stepIndex: number) => any;
-    public clearBusRouteStepPreview!: () => any;
-    public drawDriveRouteOnMap!: (routeLatLonStr: string) => any;
-    public zoomToDriveRouteStep!: (stepIndex: number) => any;
-    public previewDriveRouteStep!: (stepIndex: number) => any;
-    public clearDriveRouteStepPreview!: () => any;
+    public drawRoutePlan!: (plan: any) => any;
+    public zoomToRouteStep!: (stepIndex: number) => any;
+    public previewRouteStep!: (stepIndex: number) => any;
+    public clearRouteStepPreview!: () => any;
 
     public handleControlsMapInteraction!: (type: string) => void;
     public handleInteraction!: (type: string) => void;
@@ -312,8 +308,8 @@ export class Instance {
         this.openChat = panels.openChat;
         this.openToolbox = panels.openToolbox;
         this.openCompassPanel = panels.openCompassPanel;
-        this.openBusPlanner = panels.openBusPlanner;
-        this.openDrivePlanner = panels.openDrivePlanner;
+        this.openRoutePlanner = panels.openRoutePlanner;
+        this.routeInitialMode = panels.routeInitialMode;
         this.openBuildingsPanel = panels.openBuildingsPanel;
         this.openGeorefPanel = panels.openGeorefPanel;
         this.handleGeorefRestored = panels.handleGeorefRestored;
@@ -379,14 +375,10 @@ export class Instance {
         this.startWeatherPointPick = routing.startWeatherPointPick;
         this.cancelWeatherPointPick = routing.cancelWeatherPointPick;
         this.clearWeatherPickMarker = routing.clearWeatherPickMarker;
-        this.drawRouteOnMap = routing.drawRouteOnMap;
-        this.zoomToBusRouteStep = routing.zoomToBusRouteStep;
-        this.previewBusRouteStep = routing.previewBusRouteStep;
-        this.clearBusRouteStepPreview = routing.clearBusRouteStepPreview;
-        this.drawDriveRouteOnMap = routing.drawDriveRouteOnMap;
-        this.zoomToDriveRouteStep = routing.zoomToDriveRouteStep;
-        this.previewDriveRouteStep = routing.previewDriveRouteStep;
-        this.clearDriveRouteStepPreview = routing.clearDriveRouteStepPreview;
+        this.drawRoutePlan = routing.drawRoutePlan;
+        this.zoomToRouteStep = routing.zoomToRouteStep;
+        this.previewRouteStep = routing.previewRouteStep;
+        this.clearRouteStepPreview = routing.clearRouteStepPreview;
         this.handleControlsMapInteraction = routing.handleControlsMapInteraction;
         this.handleInteraction = routing.handleInteraction;
         this.handleControlsDrawStyleChange = routing.handleControlsDrawStyleChange;
@@ -443,6 +435,7 @@ export class Instance {
             isSidePanelCollapsed: panels.isSidePanelCollapsed,
             shouldLoadSidePanel: panels.shouldLoadSidePanel,
             activeSidePanelTab: panels.activeSidePanelTab,
+            routeInitialMode: panels.routeInitialMode,
             toolboxTab: panels.toolboxTab,
             isWeatherBoardMode: panels.isWeatherBoardMode,
             shouldLoadWeatherChartPanel: panels.shouldLoadWeatherChartPanel,

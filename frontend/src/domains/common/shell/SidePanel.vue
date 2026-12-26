@@ -30,8 +30,7 @@
                 'no-padding':
                     activeTab === 'chat' ||
                     activeTab === 'toolbox' ||
-                    activeTab === 'bus' ||
-                    activeTab === 'drive' ||
+                    activeTab === 'route' ||
                     activeTab === 'compass' ||
                     activeTab === 'buildings' ||
                     activeTab === 'georef' ||
@@ -106,38 +105,20 @@
                 />
             </div>
 
-            <!-- 模式 3: 公交规划 -->
+            <!-- 模式 3: 路线规划（驾车 / 公交 / 步行 / 骑行） -->
             <div
-                v-show="activeTab === 'bus'"
+                v-show="activeTab === 'route'"
                 class="toolbox-content"
             >
                 <RoutePlannerPanel
-                    v-if="loadedTabs.has('bus')"
-                    mode="bus"
+                    v-if="loadedTabs.has('route')"
                     :token="tiandituToken"
+                    :initial-mode="routeInitialMode"
                     :start-point-pick="startBusPointPick"
-                    :draw-route-on-map="drawRouteOnMap"
-                    :zoom-to-bus-route-step="zoomToBusRouteStep"
-                    :preview-bus-route-step="previewBusRouteStep"
-                    :clear-bus-route-step-preview="clearBusRouteStepPreview"
-                    @close="$emit('switch-tab', 'info')"
-                />
-            </div>
-
-            <!-- 模式 4: 驾车规划 -->
-            <div
-                v-show="activeTab === 'drive'"
-                class="toolbox-content"
-            >
-                <RoutePlannerPanel
-                    v-if="loadedTabs.has('drive')"
-                    mode="drive"
-                    :token="tiandituToken"
-                    :start-point-pick="startBusPointPick"
-                    :draw-drive-route-on-map="drawDriveRouteOnMap"
-                    :zoom-to-drive-route-step="zoomToDriveRouteStep"
-                    :preview-drive-route-step="previewDriveRouteStep"
-                    :clear-drive-route-step-preview="clearDriveRouteStepPreview"
+                    :draw-route-plan="drawRoutePlan"
+                    :zoom-to-route-step="zoomToRouteStep"
+                    :preview-route-step="previewRouteStep"
+                    :clear-route-step-preview="clearRouteStepPreview"
                     @close="$emit('switch-tab', 'info')"
                 />
             </div>

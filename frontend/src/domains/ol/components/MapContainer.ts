@@ -211,14 +211,11 @@ export class Instance {
     public cancelWeatherPointPick!: () => boolean;
     /** 清除天气取点标记（V3.7.26） */
     public clearWeatherPickMarker!: () => void;
-    public drawRouteOnMap!: (...args: any[]) => any;
-    public zoomToBusRouteStep!: (...args: any[]) => any;
-    public previewBusRouteStep!: (...args: any[]) => any;
-    public clearBusRouteStepPreview!: (...args: any[]) => any;
-    public drawDriveRouteOnMap!: (...args: any[]) => any;
-    public zoomToDriveRouteStep!: (...args: any[]) => any;
-    public previewDriveRouteStep!: (...args: any[]) => any;
-    public clearDriveRouteStepPreview!: (...args: any[]) => any;
+    /** 统一路线规划：绘制一个方案（V3.7.54，取代原公交 / 驾车两套入口） */
+    public drawRoutePlan!: (...args: any[]) => any;
+    public zoomToRouteStep!: (...args: any[]) => any;
+    public previewRouteStep!: (...args: any[]) => any;
+    public clearRouteStepPreview!: (...args: any[]) => any;
     public setDrawStyle!: (styleCfg: any) => void;
     public updateDrawingStyleParams!: (stylePatch?: Record<string, any>) => void;
     public deleteSelectedDrawingFeature!: (...args: any[]) => any;
@@ -675,11 +672,7 @@ export class Instance {
             emitUserLayersChange: layerAndRoute.emitUserLayersChange,
             syncAttributeTableMapExtent,
             bindMapEvents,
-            getCurrentBusStepIndex: layerAndRoute.routeStepFeature.getCurrentBusStepIndex,
-            getCurrentDriveStepIndex: layerAndRoute.routeStepFeature.getCurrentDriveStepIndex,
-            getBusStepStyle: layerAndRoute.getBusStepStyle,
-            getBusStepPointStyle: layerAndRoute.getBusStepPointStyle,
-            getDriveStepStyle: layerAndRoute.getDriveStepStyle,
+            getActiveRouteStepIndex: layerAndRoute.routeStepFeature.getCurrentStepIndex,
             clearRouteStepStyleCache: layerAndRoute.clearRouteStepStyleCache,
             zoomToUser,
             detectIPLocale,
@@ -772,14 +765,10 @@ export class Instance {
         this.startWeatherPointPick = startWeatherPointPick;
         this.cancelWeatherPointPick = cancelWeatherPointPick;
         this.clearWeatherPickMarker = () => weatherPickSource.clear();
-        this.drawRouteOnMap = layerAndRoute.drawRouteOnMap;
-        this.zoomToBusRouteStep = layerAndRoute.routeStepFeature.zoomToBusRouteStep;
-        this.previewBusRouteStep = layerAndRoute.routeStepFeature.previewBusRouteStep;
-        this.clearBusRouteStepPreview = layerAndRoute.routeStepFeature.clearBusRouteStepPreview;
-        this.drawDriveRouteOnMap = layerAndRoute.drawDriveRouteOnMap;
-        this.zoomToDriveRouteStep = layerAndRoute.routeStepFeature.zoomToDriveRouteStep;
-        this.previewDriveRouteStep = layerAndRoute.routeStepFeature.previewDriveRouteStep;
-        this.clearDriveRouteStepPreview = layerAndRoute.routeStepFeature.clearDriveRouteStepPreview;
+        this.drawRoutePlan = layerAndRoute.drawRoutePlan;
+        this.zoomToRouteStep = layerAndRoute.routeStepFeature.zoomToRouteStep;
+        this.previewRouteStep = layerAndRoute.routeStepFeature.previewRouteStep;
+        this.clearRouteStepPreview = layerAndRoute.routeStepFeature.clearRouteStepPreview;
         this.setDrawStyle = drawingActions.setDrawStyle;
         this.updateDrawingStyleParams = drawingActions.updateDrawingStyleParams;
         this.deleteSelectedDrawingFeature = drawingActions.deleteSelectedDrawingFeature;

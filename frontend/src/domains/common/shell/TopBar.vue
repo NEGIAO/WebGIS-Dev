@@ -117,24 +117,13 @@
                                 <button
                                     type="button"
                                     class="menu-item"
-                                    @click="handleOpenBusPlanner"
+                                    @click="handleOpenRoutePlanner"
                                 >
-                                    <bus-icon
+                                    <route-icon
                                         :size="16"
                                         class="m-icon"
                                     />
-                                    {{ t('topbar.busPlanner') }}
-                                </button>
-                                <button
-                                    type="button"
-                                    class="menu-item"
-                                    @click="handleOpenDrivePlanner"
-                                >
-                                    <car-icon
-                                        :size="16"
-                                        class="m-icon"
-                                    />
-                                    {{ t('topbar.drivePlanner') }}
+                                    {{ t('topbar.routePlanner') }}
                                 </button>
                             </div>
 
