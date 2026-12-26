@@ -1,0 +1,450 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import * as vue from 'vue';
+import { computed, createRenderer, nextTick, ref } from 'vue';
+import { compileTemplate, parse } from '@vue/compiler-sfc';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const apiEstimate = vi.hoisted(() => vi.fn());
+const apiExport = vi.hoisted(() => vi.fn());
+const apiInspect = vi.hoisted(() => vi.fn());
+const apiVectorize = vi.hoisted(() => vi.fn());
+const apiRestoreStaged = vi.hoisted(() => vi.fn());
+const apiDownloadStaged = vi.hoisted(() => vi.fn());
+const apiFromGeoTiff = vi.hoisted(() => vi.fn());
+const triggerDownload = vi.hoisted(() => vi.fn());
+const copyClipboard = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+
+vi.mock('../../src/api/georef', () => ({
+    apiGeorefEstimate: apiEstimate,
+    apiGeorefExport: apiExport,
+    apiGeorefRestoreStaged: apiRestoreStaged,
+    apiGeorefDownloadStaged: apiDownloadStaged,
+    apiGeorefRestoreModel3d: vi.fn(),
+    apiGeorefVectorizeInspect: apiInspect,
+    apiGeorefVectorize: apiVectorize,
+    apiGeorefFromGeoTiff: apiFromGeoTiff,
+}));
+
+vi.mock('@common/utils/browserDownload', () => ({
+    triggerBrowserDownload: triggerDownload,
+}));
+
+vi.mock('@common/utils/clipboard', () => ({
+    copyToClipboard: copyClipboard,
+}));
+
+vi.mock('@common/data-import/yieldUi', () => ({
+    withImportMask: (_label: string, fn: () => Promise<any>) => fn(),
+}));
+
+vi.mock('@common/ui/loading', () => ({
+    setLoadingProgressDetail: vi.fn(),
+}));
+
+vi.mock('@common/app/useLocale', () => ({
+    useLocale: () => ({ t: (key: string) => key }),
+}));
+
+vi.mock('@common/shell/useMessage', () => ({
+    useMessage: () => ({
+        success: vi.fn(),
+        warning: vi.fn(),
+        error: vi.fn(),
+        info: vi.fn(),
+    }),
+}));
+
+vi.mock('@common/services/runtimeMapTokens', () => ({
+    loadRuntimeMapTokens: vi.fn().mockResolvedValue({}),
+}));
+
+vi.mock('@/constants', () => ({
+    BASEMAP_OPTIONS: [],
+    createLayerConfigs: () => [],
+}));
+
+vi.mock('@common/map-adapter', () => ({
+    getActiveMapEngineAdapter: () => null,
+}));
+
+vi.mock('@common/components/ExtentPicker.vue', () => ({
+    default: {
+        name: 'ExtentPicker',
+        props: ['aspectRatio'],
+        emits: ['extent-change', 'extent-clear'],
+        template: '<div class="extent-picker-stub"></div>',
+    },
+}));
+
+vi.mock('@common/ui/ThemedSelect.vue', () => ({
+    default: {
+        name: 'ThemedSelect',
+        props: ['modelValue', 'options', 'placeholder', 'ariaLabel', 'searchable', 'compact'],
+        emits: ['update:modelValue'],
+        template: '<div class="themed-select-stub"></div>',
+    },
+}));
+
+vi.mock('@common/ui/AccordionCard.vue', () => ({
+    default: {
+        name: 'AccordionCard',
+        props: ['title', 'modelValue', 'defaultOpen', 'variant', 'highlight'],
+        emits: ['update:modelValue'],
+        template: '<section class="acc-stub"><slot name="icon"></slot><slot name="badge"></slot><slot></slot></section>',
+    },
+}));
+
+vi.mock('../../src/domains/common/data-import/components/GeorefVectorizeWorkbench.vue', () => ({
+    default: {
+        name: 'GeorefVectorizeWorkbench',
+        props: ['controller', 'disabled', 'hideActionBar'],
+        template: '<div class="vec-workbench-stub"></div>',
+    },
+}));
+
+import { useGeorefExport } from '../../src/domains/common/data-import/composables/useGeorefExport';
+import { useGeorefVectorize } from '../../src/domains/common/data-import/composables/useGeorefVectorize';
+
+const SAMPLE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const t = (key: string, params?: Record<string, any>) =>
+    params ? `${key}:${JSON.stringify(params)}` : key;
+
+function createNodeOps() {
+    return {
+        insert(el: any, parent: any, anchor: any) {
+            if (!parent) throw new Error('INSERT_NO_PARENT');
+            el.parentNode = parent;
+            const idx = anchor ? parent.children.indexOf(anchor) : -1;
+            if (idx >= 0) parent.children.splice(idx, 0, el);
+            else parent.children.push(el);
+        },
+        remove(el: any) {
+            const p = el.parentNode;
+            if (p) {
+                const i = p.children.indexOf(el);
+                if (i >= 0) p.children.splice(i, 1);
+                el.parentNode = null;
+            }
+        },
+        createElement(tag: string) {
+            return {
+                tag,
+                props: {},
+                style: {},
+                children: [],
+                parentNode: null,
+                value: '',
+                checked: false,
+                scrollTo: vi.fn(),
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+                dispatchEvent: vi.fn(),
+                click: vi.fn(),
+                focus: vi.fn(),
+                setAttribute: vi.fn(),
+                removeAttribute: vi.fn(),
+            };
+        },
+        createText(text: string) { return { tag: '#text', text, parentNode: null }; },
+        createComment(text: string) { return { tag: '#comment', text, parentNode: null }; },
+        setText(node: any, text: string) { node.text = text; },
+        setElementText(el: any, text: string) { el.children = []; el.text = text; },
+        parentNode(node: any) { return node.parentNode; },
+        nextSibling(node: any) {
+            const p = node.parentNode;
+            if (!p) return null;
+            return p.children[p.children.indexOf(node) + 1] || null;
+        },
+        patchProp(el: any, key: string, _prev: any, next: any) {
+            el.props[key] = next;
+            if (key === 'value') el.value = next;
+            if (key === 'checked') el.checked = next;
+        },
+    };
+}
+
+function compileSfcRender(vueRelPath: string, id: string) {
+    const vuePath = resolve(__dirname, vueRelPath);
+    const { descriptor } = parse(readFileSync(vuePath, 'utf-8'));
+    const compiled = compileTemplate({
+        source: descriptor.template!.content,
+        filename: vueRelPath,
+        id,
+    });
+    expect(compiled.errors).toEqual([]);
+    const impLine = compiled.code.split('\n')[0];
+    const bindings = [...impLine.matchAll(/(\w+) as (_?\w+)/g)].map((m) => [m[2], (vue as Record<string, any>)[m[1]]]);
+    return new Function(
+        ...bindings.map((b) => b[0]),
+        compiled.code.slice(impLine.length + 1).replace('export function render', 'return function render'),
+    )(...bindings.map((b) => b[1]));
+}
+
+describe('useGeorefExport', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('tracks extent, quality tiers, estimate metrics, output badge and ZIP/PNG export', async () => {
+        const message = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } as any;
+        const onAutoFillSidecar = vi.fn();
+        const ctrl = useGeorefExport({
+            tileTemplate: computed(() => 'https://tiles.example.com/{z}/{x}/{y}.png'),
+            activePreset: computed(() => ({ id: 'osm', label: 'OSM', template: 'https://tiles.example.com/{z}/{x}/{y}.png' } as any)),
+            isBusyExternal: ref(false),
+            isUnmounted: () => false,
+            onAutoFillSidecar,
+            message,
+            t,
+        });
+
+        expect(ctrl.canExport.value).toBe(false);
+        expect(ctrl.outputSummaryBadge.value).toContain('georef.formatTagZip');
+        expect(ctrl.outputSummaryBadge.value).toContain('georef.autoNameTag');
+
+        ctrl.outputName.value = 'my campus!';
+        ctrl.selectExportFormat('png');
+        expect(ctrl.outputSummaryBadge.value).toContain('georef.formatTagPng');
+        expect(ctrl.outputSummaryBadge.value).toContain('my-campus');
+
+        apiEstimate.mockResolvedValueOnce({
+            status: 'success',
+            zoom: 16,
+            tile_count: 12,
+            out_w: 1536,
+            out_h: 1024,
+            resolution_m: 1.25,
+            ground_width_m: 1920,
+            ground_height_m: 1280,
+            clipped: false,
+        });
+        ctrl.applyExtentFromPicker({ extent: [113.9, 34.8, 113.92, 34.81] });
+        ctrl.onEdgeChange(1536);
+        ctrl.selectAspectRatio('16:9');
+        expect(ctrl.canExport.value).toBe(true);
+        await vi.waitFor(() => expect(ctrl.estimateMetrics.value?.zoom).toBe(16));
+        expect(ctrl.estimateMetrics.value?.tiles).toBe(12);
+
+        apiExport.mockResolvedValueOnce({
+            status: 'success',
+            image_base64: SAMPLE_PNG_BASE64,
+            image_filename: 'out.png',
+            metadata: {
+                version: 1,
+                crs: 'EPSG:3857',
+                crs_wkt: '',
+                x0: 0,
+                y0: 0,
+                width_m: 100,
+                height_m: 100,
+                out_w: 1536,
+                out_h: 864,
+                bbox_4326: [113.9, 34.8, 113.92, 34.81],
+                basemap_name: 'OSM',
+                exported_at: '2026-12-26T10:00:00Z',
+            },
+            info: { zoom: 16, planned_zoom: 16 },
+        });
+        ctrl.selectExportFormat('zip');
+        await ctrl.exportPng();
+        expect(ctrl.exported.value?.zipBlob).toBeInstanceOf(Blob);
+        expect(onAutoFillSidecar).toHaveBeenCalledTimes(1);
+        expect(triggerDownload).toHaveBeenCalledTimes(1);
+        expect(triggerDownload.mock.calls[0][1]).toMatch(/\.zip$/);
+
+        ctrl.clearExtent();
+        expect(ctrl.hasExtent.value).toBe(false);
+        expect(ctrl.estimateMetrics.value).toBeNull();
+        ctrl.dispose();
+    });
+});
+
+describe('GeorefStudio 4-step wizard & GeorefVectorizeWorkbench UI', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('mounts GeorefStudio without warnings and handles step navigation, copy feedback, staged handoff and cleanup', async () => {
+        const { default: GeorefStudioDef } = await import(
+            '../../src/domains/common/data-import/components/GeorefStudio'
+        );
+        const render = compileSfcRender(
+            '../../src/domains/common/data-import/components/GeorefStudio.vue',
+            'gs-test',
+        );
+        const warnings: string[] = [];
+        const errors: unknown[] = [];
+        const nodeOps = createNodeOps();
+        const renderer = createRenderer<any, any>(nodeOps);
+        let vm: any = null;
+
+        const app = renderer.createApp({
+            ...GeorefStudioDef,
+            render,
+            setup(props: any, ctx: any) {
+                vm = GeorefStudioDef.setup!(props, ctx);
+                return vm;
+            },
+        });
+        app.config.warnHandler = (msg) => warnings.push(msg);
+        app.config.errorHandler = (err) => errors.push(err);
+
+        const root = nodeOps.createElement('div');
+        app.mount(root);
+        await nextTick();
+        expect(errors).toEqual([]);
+        expect(vm).not.toBeNull();
+
+        // 4-step wizard navigation & keyboard wrapping
+        expect(vm.activeStep.value).toBe(1);
+        vm.nextStep();
+        expect(vm.activeStep.value).toBe(2);
+        vm.onStepKeydown({ key: 'ArrowRight', preventDefault: vi.fn() } as unknown as KeyboardEvent);
+        expect(vm.activeStep.value).toBe(3);
+        vm.onStepKeydown({ key: 'End', preventDefault: vi.fn() } as unknown as KeyboardEvent);
+        expect(vm.activeStep.value).toBe(4);
+        vm.onStepKeydown({ key: 'ArrowRight', preventDefault: vi.fn() } as unknown as KeyboardEvent);
+        expect(vm.activeStep.value).toBe(1);
+        vm.onStepKeydown({ key: 'ArrowLeft', preventDefault: vi.fn() } as unknown as KeyboardEvent);
+        expect(vm.activeStep.value).toBe(4);
+        vm.onStepKeydown({ key: 'Home', preventDefault: vi.fn() } as unknown as KeyboardEvent);
+        expect(vm.activeStep.value).toBe(1);
+        vm.jumpToStep(2);
+        expect(vm.activeStep.value).toBe(2);
+        vm.prevStep();
+        expect(vm.activeStep.value).toBe(1);
+
+        // Prompt preset switch & temporary copied feedback timer
+        await vm.selectPromptPreset('landCoverClassify');
+        expect(copyClipboard).toHaveBeenCalledTimes(1);
+        expect(vm.promptCopiedOnce.value).toBe(true);
+        expect(vm.promptJustCopied.value).toBe(true);
+        vi.advanceTimersByTime(1900);
+        expect(vm.promptJustCopied.value).toBe(false);
+
+        await vm.copyPrompt();
+        expect(copyClipboard).toHaveBeenCalledTimes(2);
+        expect(vm.promptJustCopied.value).toBe(true);
+        vm.togglePromptExpanded();
+        expect(vm.promptExpanded.value).toBe(true);
+
+        // Step 3 staged raster handoff to step 4
+        apiInspect.mockResolvedValueOnce({
+            width: 256,
+            height: 256,
+            source_format: 'geotiff',
+            has_georef: true,
+            georef_source: 'geotiff',
+            crs: 'EPSG:3857',
+            bbox_4326: [113.9, 34.8, 113.91, 34.81],
+            pixel_size_m: [1, 1],
+            has_alpha: false,
+            transparent_ratio: 0,
+            parcel_candidate_ratio: 0.1,
+            suggested_mode: 'color_classes',
+            palette: [],
+        });
+        vm.lastRestoredRaster.value = {
+            rasterId: 'c'.repeat(32),
+            filename: 'staged.tif',
+            sizeBytes: 4096,
+            width: 256,
+            height: 256,
+            bandCount: 3,
+            alphaPreserved: false,
+            aspectWarning: false,
+            downscaledWarning: false,
+            cachedBlob: null,
+            sidecarFile: null,
+        };
+        await nextTick();
+        expect(vm.contextPills.value.some((p: any) => p.id === 'staged')).toBe(true);
+        vm.continueToVectorize();
+        expect(vm.activeStep.value).toBe(4);
+        expect(vm.vectorize.stagedRaster.value?.rasterId).toBe('c'.repeat(32));
+
+        // Footer CTA delegates to step 4 vectorize when ready
+        await nextTick();
+        expect(vm.footerPrimaryLabel.value).toBe('georef.vectorizeBtn');
+
+        app.unmount();
+        expect(errors).toEqual([]);
+        expect(warnings).toEqual([]);
+    });
+
+    it('mounts GeorefVectorizeWorkbench cleanly with hideActionBar true and false', async () => {
+        const { default: WorkbenchDef } = await import(
+            '../../src/domains/common/data-import/components/GeorefVectorizeWorkbench'
+        );
+        const render = compileSfcRender(
+            '../../src/domains/common/data-import/components/GeorefVectorizeWorkbench.vue',
+            'vw-hide-bar-test',
+        );
+
+        for (const hideActionBar of [false, true]) {
+            const warnings: string[] = [];
+            const errors: unknown[] = [];
+            const nodeOps = createNodeOps();
+            const ctrl = useGeorefVectorize({
+                outputBase: computed(() => ''),
+                isUnmounted: () => false,
+                onVectorReady: vi.fn(),
+                message: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } as any,
+                t,
+            });
+            ctrl.inspectResult.value = {
+                width: 64,
+                height: 64,
+                source_format: 'geotiff',
+                has_georef: true,
+                georef_source: 'geotiff',
+                crs: 'EPSG:3857',
+                bbox_4326: [113.9, 34.8, 113.91, 34.81],
+                pixel_size_m: [1, 1],
+                has_alpha: true,
+                transparent_ratio: 0.4,
+                parcel_candidate_ratio: 0.2,
+                suggested_mode: 'color_classes',
+                palette: [],
+            };
+
+            const renderer = createRenderer<any, any>(nodeOps);
+            let vm: any = null;
+            const app = renderer.createApp({
+                ...WorkbenchDef,
+                render,
+                setup(props: any, ctx: any) {
+                    vm = WorkbenchDef.setup!(props, ctx);
+                    return vm;
+                },
+            }, { controller: ctrl, disabled: false, hideActionBar });
+            app.config.warnHandler = (msg) => warnings.push(msg);
+            app.config.errorHandler = (err) => errors.push(err);
+
+            const root = nodeOps.createElement('div');
+            app.mount(root);
+            await nextTick();
+
+            vm.onAdvancedModelUpdate(true);
+            expect(ctrl.advancedOpen.value).toBe(true);
+            expect(vm.sliderFillStyle(50, 0, 100)).toEqual({ '--fill': '50.0%' });
+            const hasClass = (node: any, cls: string): boolean => {
+                if (typeof node?.props?.class === 'string' && node.props.class.includes(cls)) return true;
+                return Array.isArray(node?.children) && node.children.some((child: any) => hasClass(child, cls));
+            };
+            const hasPrimaryBtn = hasClass(root, 'vw-run-btn');
+            expect(hasPrimaryBtn).toBe(!hideActionBar);
+
+            app.unmount();
+            ctrl.dispose();
+            expect(errors).toEqual([]);
+            expect(warnings).toEqual([]);
+        }
+    });
+});

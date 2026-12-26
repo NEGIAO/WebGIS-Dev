@@ -11,14 +11,119 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from rasterio.features import sieve
+from pyproj import Transformer
+from rasterio.features import rasterize, sieve, shapes
+from rasterio.transform import Affine
 from shapely import make_valid
-from shapely.geometry import LinearRing, MultiPolygon, Polygon
+from shapely.geometry import GeometryCollection, LinearRing, MultiPolygon, Polygon
+from shapely.geometry.polygon import orient
+
+_ROUNDTRIP_TOL = 1e-6
+_ROUNDTRIP_REL = 1e-12
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+DEFAULT_PARCEL_MIN_SATURATION = 120
+DEFAULT_PARCEL_FLAT_TOL = 12
+
+
+def normalize_hex_color(value: str) -> str:
+    """校验并归一 `#RRGGBB` 颜色值为小写。"""
+    raw = str(value or "").strip()
+    if not _HEX_COLOR_RE.fullmatch(raw):
+        raise ValueError(f"颜色值格式无效，需为 #RRGGBB：{raw[:24]}")
+    return raw.lower()
+
+
+def parse_hex_rgb(hex_str: str) -> Tuple[int, int, int]:
+    """把合法 `#RRGGBB` 转为 `(r, g, b)` 整数三元组。"""
+    clean = normalize_hex_color(hex_str)
+    return int(clean[1:3], 16), int(clean[3:5], 16), int(clean[5:7], 16)
+
+
+def rgb_to_hex(rgb: Sequence[float]) -> str:
+    """把 RGB 数值序列钳制并格式化为小写 `#rrggbb`。"""
+    r, g, b = (max(0, min(255, int(round(float(rgb[i]))))) for i in range(3))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def darken_hex(hex_color: str, factor: float = 0.72) -> str:
+    """按比例压暗 `#rrggbb` 生成清晰描边色。"""
+    r, g, b = parse_hex_rgb(hex_color)
+    return (
+        f"#{max(0, min(255, int(round(r * factor)))):02x}"
+        f"{max(0, min(255, int(round(g * factor)))):02x}"
+        f"{max(0, min(255, int(round(b * factor)))):02x}"
+    )
+
+
+def compute_rgb_hsv_sat_val(rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """纯 NumPy 计算 uint8 RGB 的 HSV 饱和度 S（0..255）与明度 V（0..255）。"""
+    arr = rgb.astype(np.int32)
+    v_ch = np.max(arr, axis=-1)
+    min_ch = np.min(arr, axis=-1)
+    s_ch = np.where(v_ch > 0, ((v_ch - min_ch) * 255) // np.maximum(v_ch, 1), 0)
+    return s_ch.astype(np.int16), v_ch.astype(np.int16)
+
+
+def compute_local_gradient_4(rgb: np.ndarray) -> np.ndarray:
+    """4 邻域最大通道差梯度（内部纯色平涂值小，轮廓/色界处值大）。"""
+    p = np.pad(rgb.astype(np.int16), ((1, 1), (1, 1), (0, 0)), mode="edge")
+    center = p[1:-1, 1:-1]
+    grad = np.max(np.abs(center - p[:-2, 1:-1]), axis=-1)
+    np.maximum(grad, np.max(np.abs(center - p[2:, 1:-1]), axis=-1), out=grad)
+    np.maximum(grad, np.max(np.abs(center - p[1:-1, :-2]), axis=-1), out=grad)
+    np.maximum(grad, np.max(np.abs(center - p[1:-1, 2:]), axis=-1), out=grad)
+    return grad
+
+
+def compute_parcel_candidate_ratio(
+    rgb: np.ndarray,
+    alpha: Optional[np.ndarray],
+    min_saturation: int = DEFAULT_PARCEL_MIN_SATURATION,
+    flat_tol: int = DEFAULT_PARCEL_FLAT_TOL,
+    border_max_v: int = 55,
+) -> float:
+    """估算影像中「高饱和 + 高色度且局部平涂」的潜在地块像元占比，辅助前端模式建议。"""
+    h, w = int(rgb.shape[0]), int(rgb.shape[1])
+    if h < 3 or w < 3:
+        return 0.0
+    step = max(1, int(math.sqrt(float(h * w) / 40_000.0)))
+    sampled = rgb[::step, ::step]
+    opaque = (alpha[::step, ::step] >= 128) if alpha is not None else np.ones(sampled.shape[:2], dtype=bool)
+    opaque_count = int(opaque.sum())
+    if opaque_count == 0:
+        return 0.0
+    s_ch, v_ch = compute_rgb_hsv_sat_val(sampled)
+    chroma = v_ch - np.min(sampled, axis=-1).astype(np.int16)
+    min_chroma = int(min_saturation * 0.55)
+    grad = compute_local_gradient_4(sampled)
+    is_dark_border = (v_ch <= border_max_v) & (s_ch <= 90)
+    cand = opaque & (~is_dark_border) & (s_ch >= min_saturation) & (chroma >= min_chroma) & (grad <= flat_tol)
+    return round(float(cand.sum()) / float(opaque_count), 4)
+
+
+def _roundtrip_tolerance(x: float, y: float) -> float:
+    """逆投影自检容差（CRS 单位）：绝对下限 + 按坐标量级的相对项。"""
+    return max(_ROUNDTRIP_TOL, _ROUNDTRIP_REL * max(abs(float(x)), abs(float(y))))
+
+
+@lru_cache(maxsize=64)
+def _cached_transformer(src_crs: str, dst_crs: str) -> Transformer:
+    return Transformer.from_crs(src_crs, dst_crs, always_xy=True)
+
+
+def _orient_rfc7946(geom: Any) -> Any:
+    """RFC 7946 环序规范化：外环逆时针（sign=1.0），内环顺时针；递归处理 GeometryCollection。"""
+    if geom.geom_type in ("Polygon", "MultiPolygon"):
+        return orient(geom, sign=1.0)
+    if geom.geom_type == "GeometryCollection":
+        return GeometryCollection([_orient_rfc7946(g) for g in geom.geoms])
+    return geom
 
 DEFAULT_SIMPLIFY_PX = 1.1
 MIN_RIBBON_HALF_WIDTH_PX = 1.8
@@ -157,6 +262,20 @@ def apply_exclusive_morph_clean(
             if fill_target.any():
                 cleaned[fill_target] = cid
     return cleaned
+
+
+def apply_light_sieve_clean(
+    label_map: np.ndarray,
+    connectivity: int,
+    min_area_m2: float,
+    pixel_size_m: Sequence[float],
+    keep_holes: bool,
+) -> np.ndarray:
+    """轻量碎斑过滤（仅 sieve，不做 5×5 开运算，保护 rgb_direct 模式的细窄地物与锐角边界）。"""
+    px_area = float(pixel_size_m[0]) * float(pixel_size_m[1]) if len(pixel_size_m) == 2 else 0.0
+    sieve_px = min(16, max(4, int(min_area_m2 / px_area * 0.25))) if (px_area > 0.0 and min_area_m2 > 0.0) else 4
+    sieve_mask = (label_map > 0).astype(np.uint8) if keep_holes else None
+    return sieve(label_map, size=sieve_px, mask=sieve_mask, connectivity=connectivity).astype(np.int32)
 
 
 def extract_polygonal(geom: Any) -> Optional[Any]:
@@ -442,3 +561,131 @@ def smooth_and_simplify_pixel_geometry(
         cur = extract_polygonal(make_valid(cur))
         repaired += 1
     return (cur if (cur is not None and not cur.is_empty) else None), repaired
+
+
+def build_parcel_instances(
+    rgb: np.ndarray,
+    alpha: Optional[np.ndarray],
+    pixel_size_m: Sequence[float],
+    config: Any,
+    *,
+    max_features: int,
+    chunk_rows: int = 256,
+) -> Tuple[np.ndarray, Dict[int, Dict[str, str]]]:
+    """纯色闭合地块实例提取：4 邻域梯度 + HSV 饱和度 + 深色轮廓排除 → 互斥外扩吸收轮廓边。"""
+    h, w = int(rgb.shape[0]), int(rgb.shape[1])
+    s_ch, v_ch = compute_rgb_hsv_sat_val(rgb)
+    chroma = v_ch - np.min(rgb, axis=-1).astype(np.int16)
+    min_chroma = int(config.parcel_min_saturation * 0.55)
+    grad = compute_local_gradient_4(rgb)
+    opaque = (alpha >= int(config.alpha_threshold)) if alpha is not None else np.ones((h, w), dtype=bool)
+    is_dark_border = (v_ch <= int(config.parcel_border_max_v)) & (s_ch <= 90)
+
+    is_bg = np.zeros((h, w), dtype=bool)
+    if config.background_colors:
+        bg_protos = np.asarray([parse_hex_rgb(c) for c in config.background_colors], dtype=np.float32)
+        tol_sq = float(config.color_tolerance) ** 2
+        for y0 in range(0, h, chunk_rows):
+            y1 = min(h, y0 + chunk_rows)
+            diff = rgb[y0:y1].astype(np.float32)[:, :, None, :] - bg_protos[None, None, :, :]
+            is_bg[y0:y1] = np.min(np.sum(diff * diff, axis=-1), axis=-1) <= tol_sq
+
+    core_mask = (
+        opaque
+        & (~is_dark_border)
+        & (~is_bg)
+        & (s_ch >= int(config.parcel_min_saturation))
+        & (chroma >= min_chroma)
+        & (grad <= int(config.parcel_flat_tol))
+    )
+    if not bool(core_mask.any()):
+        return np.zeros((h, w), dtype=np.int32), {}
+
+    px_area_m2 = float(pixel_size_m[0]) * float(pixel_size_m[1]) if len(pixel_size_m) == 2 else 0.0
+    min_core_px = (
+        max(12, min(128, int((float(config.min_area_m2) / px_area_m2) * 0.7)))
+        if (config.min_area_m2 > 0.0 and px_area_m2 > 0.0)
+        else 12
+    )
+    sieved_core = sieve(core_mask.astype(np.int32), size=min_core_px, connectivity=4)
+    if not bool((sieved_core > 0).any()):
+        return np.zeros((h, w), dtype=np.int32), {}
+
+    geom_items: List[Tuple[Dict[str, Any], int]] = []
+    pid = 0
+    for geom_dict, raw_val in shapes(
+        sieved_core.astype(np.uint8),
+        mask=(sieved_core > 0),
+        connectivity=4,
+        transform=Affine.identity(),
+    ):
+        if int(raw_val) <= 0:
+            continue
+        pid += 1
+        if pid > max_features:
+            raise ValueError(f"识别地块实例超过 {max_features} 个上限，请提高饱和度或最小面积阈值")
+        geom_items.append((geom_dict, pid))
+
+    if not geom_items:
+        return np.zeros((h, w), dtype=np.int32), {}
+
+    instance_map = rasterize(
+        geom_items,
+        out_shape=(h, w),
+        fill=0,
+        dtype=np.int32,
+        all_touched=False,
+    )
+    max_pid = pid
+    flat_ids = instance_map.ravel()
+    counts = np.bincount(flat_ids, minlength=max_pid + 1).astype(np.float64)
+    mean_rgb = np.zeros((max_pid + 1, 3), dtype=np.float32)
+    valid_pids = counts > 0
+    valid_pids[0] = False
+    for ch in range(3):
+        sums = np.bincount(flat_ids, weights=rgb[..., ch].ravel().astype(np.float64), minlength=max_pid + 1)
+        mean_rgb[valid_pids, ch] = (sums[valid_pids] / counts[valid_pids]).astype(np.float32)
+
+    expand_rounds = int(config.parcel_border_expand_px)
+    if expand_rounds > 0:
+        expand_sat_floor = max(20, int(config.parcel_min_saturation * 0.45))
+        expand_chroma_floor = int(config.parcel_min_saturation * 0.25)
+        can_absorb = opaque & (~is_bg) & (is_dark_border | ((s_ch >= expand_sat_floor) & (chroma >= expand_chroma_floor)))
+        for _ in range(expand_rounds):
+            padded = np.pad(instance_map, 1, mode="constant", constant_values=0)
+            up = padded[0:h, 1:w + 1]
+            down = padded[2:h + 2, 1:w + 1]
+            left = padded[1:h + 1, 0:w]
+            right = padded[1:h + 1, 2:w + 2]
+            frontier = (instance_map == 0) & can_absorb & ((up > 0) | (down > 0) | (left > 0) | (right > 0))
+            ys, xs = np.nonzero(frontier)
+            if ys.size == 0:
+                break
+            px_rgb = rgb[ys, xs].astype(np.float32)
+            best_pid = np.zeros(ys.size, dtype=np.int32)
+            best_dist = np.full(ys.size, np.inf, dtype=np.float32)
+            for nb in (up[ys, xs], down[ys, xs], left[ys, xs], right[ys, xs]):
+                nz = nb > 0
+                if not bool(nz.any()):
+                    continue
+                diff = px_rgb[nz] - mean_rgb[nb[nz]]
+                dist = np.sum(diff * diff, axis=-1)
+                cur_d = best_dist[nz]
+                cur_p = best_pid[nz]
+                take = (dist < cur_d) | ((dist == cur_d) & (nb[nz] < cur_p))
+                if bool(take.any()):
+                    nz_idx = np.nonzero(nz)[0][take]
+                    best_dist[nz_idx] = dist[take]
+                    best_pid[nz_idx] = nb[nz][take]
+            instance_map[ys, xs] = best_pid
+
+    class_meta: Dict[int, Dict[str, str]] = {}
+    for cid in range(1, max_pid + 1):
+        if counts[cid] <= 0:
+            continue
+        class_meta[cid] = {
+            "class": config.parcel_class_id,
+            "class_cn": config.parcel_class_cn or config.parcel_class_id,
+            "source_color": rgb_to_hex(mean_rgb[cid]),
+        }
+    return instance_map, class_meta

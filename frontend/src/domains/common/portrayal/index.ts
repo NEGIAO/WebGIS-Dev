@@ -12,5 +12,6 @@ export * from './symbolTemplates';
 export * from './showcasePort';
 export * from './importDefaults';
 export * from './kmlStyleExchange';
+export * from './geojsonStyleExchange';
 export * from './symbolIcon';
 export * from './classification';

@@ -11,26 +11,32 @@ import {
 } from 'vue';
 import {
     CheckCircle2,
-    ChevronDown,
-    ChevronUp,
     FileText,
+    HardDrive,
     ImagePlus,
+    LayoutGrid,
     Loader2,
     Merge,
     Palette,
+    Pipette,
+    Plus,
     Shapes,
+    SlidersHorizontal,
     Sparkles,
+    Trash2,
     TriangleAlert,
     X,
 } from '@lucide/vue';
+import AccordionCard from '@common/ui/AccordionCard.vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import { useLocale } from '@common/app/useLocale';
 import type { GeorefVectorizeController } from '../composables/useGeorefVectorize';
-import type { VectorizeSwatchGroup } from '../utils/georefVectorizeUtils';
+import { hexToRgbText, type VectorizeSwatchGroup } from '../utils/georefVectorizeUtils';
 
 const propDefine = {
     controller: { type: Object as PropType<GeorefVectorizeController>, required: true },
     disabled: { type: Boolean, default: false },
+    hideActionBar: { type: Boolean, default: false },
 } as const;
 
 export type GeorefVectorizeWorkbenchProps = ExtractPropTypes<typeof propDefine>;
@@ -38,17 +44,22 @@ export type GeorefVectorizeWorkbenchProps = ExtractPropTypes<typeof propDefine>;
 export default defineComponent({
     name: 'GeorefVectorizeWorkbench',
     components: {
+        AccordionCard,
         CheckCircle2,
-        ChevronDown,
-        ChevronUp,
         FileText,
+        HardDrive,
         ImagePlus,
+        LayoutGrid,
         Loader2,
         Merge,
         Palette,
+        Pipette,
+        Plus,
         Shapes,
+        SlidersHorizontal,
         Sparkles,
         ThemedSelect,
+        Trash2,
         TriangleAlert,
         X,
     },
@@ -79,9 +90,20 @@ export class Instance {
         return Boolean(this.props.disabled);
     }
 
+    get hideActionBar(): boolean {
+        return Boolean(this.props.hideActionBar);
+    }
+
     public connectivityOptions = computed(() => [
         { value: 8, label: this.t('georef.vectorizeConn8') },
         { value: 4, label: this.t('georef.vectorizeConn4') },
+    ]);
+
+    public borderExpandOptions = computed(() => [
+        { value: 0, label: '0 px' },
+        { value: 1, label: '1 px' },
+        { value: 2, label: '2 px' },
+        { value: 3, label: '3 px' },
     ]);
 
     public georefStatusText = computed(() => {
@@ -101,6 +123,11 @@ export class Instance {
         return `~${dx.toFixed(2)} m/px`;
     });
 
+    public parcelCandidatePct = computed(() => {
+        const ratio = Number(this.controller.inspectResult.value?.parcel_candidate_ratio ?? 0);
+        return Math.round(Math.max(0, Math.min(1, ratio)) * 100);
+    });
+
     public advancedSummary = computed(() =>
         this.t('georef.vectorizeAdvancedSummary', {
             area: this.controller.minAreaM2.value,
@@ -108,6 +135,8 @@ export class Instance {
             tol: this.controller.colorTolerance.value,
         }),
     );
+
+    public rgbHintText = (hex: string): string => hexToRgbText(hex);
 
     public openImagePicker = (): void => {
         this.imageInput.value?.click();
@@ -152,12 +181,12 @@ export class Instance {
     public onSidecarDrop = (event: DragEvent): void => {
         event.preventDefault();
         this.controller.sidecarDragging.value = false;
-        this.controller.acceptSidecarFile(event.dataTransfer?.files?.[0]);
+        void this.controller.acceptSidecarFile(event.dataTransfer?.files?.[0]);
     };
 
     public onSidecarInput = (event: Event): void => {
         const input = event.target as HTMLInputElement;
-        this.controller.acceptSidecarFile(input.files?.[0]);
+        void this.controller.acceptSidecarFile(input.files?.[0]);
         input.value = '';
     };
 
@@ -195,13 +224,51 @@ export class Instance {
         this.controller.connectivity.value = Number(value) === 4 ? 4 : 8;
     };
 
+    public onBorderExpandChange = (value: string | number): void => {
+        const num = Number(value);
+        this.controller.parcelBorderExpandPx.value = Number.isFinite(num)
+            ? Math.max(0, Math.min(4, Math.round(num)))
+            : 1;
+    };
+
     public onAlphaThresholdInput = (event: Event): void => {
         const raw = Number((event.target as HTMLInputElement).value);
         if (Number.isFinite(raw)) this.controller.alphaThreshold.value = Math.max(1, Math.min(255, Math.round(raw)));
     };
 
+    public onParcelSatInput = (event: Event): void => {
+        const raw = Number((event.target as HTMLInputElement).value);
+        if (Number.isFinite(raw)) this.controller.parcelMinSaturation.value = Math.max(0, Math.min(240, Math.round(raw)));
+    };
+
+    public onParcelFlatTolInput = (event: Event): void => {
+        const raw = Number((event.target as HTMLInputElement).value);
+        if (Number.isFinite(raw)) this.controller.parcelFlatTol.value = Math.max(4, Math.min(80, Math.round(raw)));
+    };
+
+    public onColorToleranceRangeInput = (event: Event): void => {
+        const raw = Number((event.target as HTMLInputElement).value);
+        if (Number.isFinite(raw)) this.controller.colorTolerance.value = Math.max(1, Math.min(200, Math.round(raw)));
+    };
+
     public onClassCnInput = (id: string, event: Event): void => {
         this.controller.updateSwatchClassCn(id, (event.target as HTMLInputElement).value);
+    };
+
+    public onRgbColorPickerInput = (id: string, event: Event): void => {
+        this.controller.updateDirectRgbRule(id, { hex: (event.target as HTMLInputElement).value });
+    };
+
+    public onRgbHexTextChange = (id: string, event: Event): void => {
+        this.controller.updateDirectRgbRule(id, { hex: (event.target as HTMLInputElement).value });
+    };
+
+    public onRgbClassCnInput = (id: string, event: Event): void => {
+        this.controller.updateDirectRgbRule(id, { classCn: (event.target as HTMLInputElement).value });
+    };
+
+    public onRgbClassIdInput = (id: string, event: Event): void => {
+        this.controller.updateDirectRgbRule(id, { classId: (event.target as HTMLInputElement).value });
     };
 
     public onAlphaCnInput = (event: Event): void => {
@@ -214,6 +281,16 @@ export class Instance {
 
     public toggleAdvanced = (): void => {
         this.controller.advancedOpen.value = !this.controller.advancedOpen.value;
+    };
+
+    public onAdvancedModelUpdate = (open: boolean): void => {
+        this.controller.advancedOpen.value = Boolean(open);
+    };
+
+    public sliderFillStyle = (value: number, min: number, max: number): { '--fill': string } => {
+        const span = max - min;
+        const pct = span > 0 ? Math.max(0, Math.min(100, ((Number(value) - min) / span) * 100)) : 0;
+        return { '--fill': `${pct.toFixed(1)}%` };
     };
 
     public onRunVectorize = (): void => {

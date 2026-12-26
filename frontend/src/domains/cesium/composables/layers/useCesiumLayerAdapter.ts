@@ -25,7 +25,12 @@ import {
     resetGroundPlacement,
     setGroundOffset,
 } from '../terrain/groundPlacementService';
-import { collectEntityShapes, serializeShapes, type LayerShape } from '../../utils/cesiumLayerSerialization';
+import {
+    buildGeoJSONFeatureCollection,
+    collectEntityShapes,
+    serializeShapes,
+    type LayerShape,
+} from '../../utils/cesiumLayerSerialization';
 import { isCesiumVectorType } from '@cesium-domain/stores/cesiumLayerTypes';
 import { exportFeaturesAsStyledKml, exportFeaturesAsStyledKmz, type StyledExportFeature } from '@common/layer-tree/actions/styledKmlExport';
 import { copyTextToClipboard, downloadTextFile, sanitizeFileName } from '../../utils/browserIo';
@@ -179,43 +184,27 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         return Array.isArray(entities) ? collectEntityShapes(getCesium(), entities) : [];
     }
 
-    /** 闭合环（GeoJSON Polygon 要求首尾相同）。 */
-    function closeShapeRing(ring: Array<[number, number]>): Array<[number, number]> {
-        if (!ring.length) return ring;
-        const first = ring[0];
-        const last = ring[ring.length - 1];
-        return first[0] === last[0] && first[1] === last[1] ? ring : [...ring, [first[0], first[1]]];
-    }
-
     /**
-     * 功能：把三维几何形状归一为带样式导出器输入（WGS-84 GeoJSON + featureId + 属性）。
+     * 功能：把三维几何形状归一为带样式导出器输入（复用 buildGeoJSONFeatureCollection 避免重复几何构造）。
      * 参数：shapes —— collectLayerShapes 结果；layerName —— 取名兜底。
      * 返回：StyledExportFeature[]。
      */
     function shapesToStyledFeatures(shapes: LayerShape[], layerName: string): StyledExportFeature[] {
-        const out: StyledExportFeature[] = [];
-        (shapes || []).forEach((shape, index) => {
-            let geometry: any = null;
-            if (shape.type === 'point' && shape.lonLats.length) {
-                geometry = { type: 'Point', coordinates: shape.lonLats[0] };
-            } else if (shape.type === 'line' && shape.lonLats.length >= 2) {
-                geometry = { type: 'LineString', coordinates: shape.lonLats };
-            } else if (shape.type === 'polygon' && shape.lonLats.length >= 3) {
-                geometry = {
-                    type: 'Polygon',
-                    coordinates: [closeShapeRing(shape.lonLats), ...(shape.holes || []).map(closeShapeRing)],
-                };
-            }
-            if (!geometry) return;
-            const props = shape.properties || {};
-            out.push({
-                id: shape.featureId || `f-${index + 1}`,
+        const valid = (shapes || []).filter((shape) =>
+            (shape.type === 'point' && shape.lonLats.length >= 1)
+            || (shape.type === 'line' && shape.lonLats.length >= 2)
+            || (shape.type === 'polygon' && shape.lonLats.length >= 3),
+        );
+        const fc = buildGeoJSONFeatureCollection(valid, { id: 'f' }, { preserveFeatureIds: true, includeMetaProperties: false });
+        return fc.features.map((f: any, index: number) => {
+            const props = f.properties || {};
+            return {
+                id: String(f.id || `f-${index + 1}`),
                 name: String(props.name ?? props.Name ?? props['名称'] ?? `${layerName}_${index + 1}`),
-                geometry,
+                geometry: f.geometry,
                 properties: props,
-            });
+            };
         });
-        return out;
     }
 
     /**
@@ -698,15 +687,16 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             const shapes = collectLayerShapes(id);
             const record = cesiumLayersStore.getRecord(id);
             const normalizedFormat = String(format || 'geojson').toLowerCase();
+            const baseName = sanitizeFileName(record?.name || id, 'cesium-layer');
+            const warnEmpty = (): false => {
+                message.warning(t('cesium.noCoordinates'));
+                return false;
+            };
 
             // KML/KMZ：带符号系统导出（标准样式 + StyleDocument sidecar；KMZ 另打包点符号图标）。
             if (normalizedFormat === 'kml' || normalizedFormat === 'kmz') {
                 const styledFeatures = shapesToStyledFeatures(shapes, record?.name || id);
-                if (!styledFeatures.length) {
-                    message.warning(t('cesium.noCoordinates'));
-                    return false;
-                }
-                const baseName = sanitizeFileName(record?.name || id, 'cesium-layer');
+                if (!styledFeatures.length) return warnEmpty();
                 const exportOptions = {
                     layerName: record?.name || id,
                     features: styledFeatures,
@@ -715,20 +705,15 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 };
                 if (normalizedFormat === 'kml') {
                     const result = exportFeaturesAsStyledKml(exportOptions);
-                    if (!result.featureCount) {
-                        message.warning(t('cesium.noCoordinates'));
-                        return false;
-                    }
+                    if (!result.featureCount) return warnEmpty();
                     message.success(t('cesium.exported', { name: result.fileName }));
                     return true;
                 }
                 void exportFeaturesAsStyledKmz(exportOptions)
                     .then((result) => {
-                        if (!result.featureCount) {
-                            message.warning(t('cesium.noCoordinates'));
-                            return;
-                        }
+                        if (!result.featureCount) return warnEmpty();
                         message.success(t('cesium.exported', { name: result.fileName }));
+                        return true;
                     })
                     .catch((error: unknown) => {
                         console.error('[useCesiumLayerAdapter] KMZ 导出失败', error);
@@ -737,12 +722,15 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 return true;
             }
 
-            const serialized = serializeShapes(shapes, format, { id, name: record?.name });
-            if (!serialized) {
-                message.warning(t('cesium.noCoordinates'));
-                return false;
-            }
-            const baseName = sanitizeFileName(record?.name || id, 'cesium-layer');
+            const serialized = serializeShapes(
+                shapes,
+                format,
+                { id, name: record?.name },
+                normalizedFormat === 'geojson'
+                    ? { preserveFeatureIds: true, presentation: resolveCesiumPresentation(id, record) }
+                    : undefined,
+            );
+            if (!serialized) return warnEmpty();
             downloadTextFile(
                 serialized.text,
                 `${baseName}.${serialized.extension}`,

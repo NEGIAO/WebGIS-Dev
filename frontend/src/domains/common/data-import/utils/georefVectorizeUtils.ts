@@ -1,21 +1,33 @@
 /**
  * 影像矢量化前端纯工具函数（零地图引擎依赖、零硬编码 UI 色值）。
- * 负责色卡分组初始化/合并/拆分、请求配置组装、响应头统计解析与唯一值 StyleDocument 生成。
+ * 负责色卡分组/合并/拆分、指定 RGB 规则解析与预设生成、请求配置组装、
+ * 响应头统计解析与唯一值 StyleDocument 生成。
  */
 import type {
     GeorefVectorizeClassStat,
     GeorefVectorizeConfig,
+    GeorefVectorizeMode,
     GeorefVectorizePaletteItem,
 } from '@/api/georef';
-import { createStyleDocument } from '@common/portrayal';
+import { createStyleDocument, extractGeoJsonPresentation } from '@common/portrayal';
 import { DEFAULT_OTHER_COLOR } from '@common/portrayal/classification';
 import type { StyleDocument } from '@common/portrayal/types';
 import type { ImportIntake } from '../importIntake';
+import { LAND_COVER_FIXED_PALETTE, type SingleExtractColorSpec } from './georefPromptPresets';
 
 /** 与后端 DEFAULT_COLOR_TOLERANCE 对齐（防止浅色底图建筑被邻近背景吞没） */
 export const DEFAULT_VECTORIZE_COLOR_TOLERANCE = 22;
+/** 指定 RGB 直提默认容差（兼顾 AI 高反差纯平涂色轻微 JPEG/编码色偏） */
+export const DEFAULT_RGB_DIRECT_COLOR_TOLERANCE = 32;
 /** 与后端 DEFAULT_SIMPLIFY_PX 对齐（亚像素保角平滑后的最终抽稀容差） */
 export const DEFAULT_VECTORIZE_SIMPLIFY_PX = 1.1;
+/** 指定 RGB 直提默认较轻抽稀容差 */
+export const DEFAULT_RGB_DIRECT_SIMPLIFY_PX = 0.8;
+/** 纯色地块实例默认参数（与后端 VectorizeConfig 对齐） */
+export const DEFAULT_PARCEL_MIN_SATURATION = 120;
+export const DEFAULT_PARCEL_FLAT_TOL = 12;
+export const DEFAULT_PARCEL_BORDER_MAX_V = 55;
+export const DEFAULT_PARCEL_BORDER_EXPAND_PX = 1;
 
 /** 交互式色卡组（支持多个相近色块合并为一个语义类别） */
 export interface VectorizeSwatchGroup {
@@ -29,6 +41,15 @@ export interface VectorizeSwatchGroup {
     displayColor: string;
 }
 
+/** 指定 RGB 直提规则行 */
+export interface DirectRgbRule {
+    id: string;
+    selected: boolean;
+    classId: string;
+    classCn: string;
+    hex: string;
+}
+
 /** `restore-ready` 事件统一载荷（向后兼容栅格自动上图） */
 export interface GeorefRestoreReadyPayload {
     blob: Blob;
@@ -39,12 +60,65 @@ export interface GeorefRestoreReadyPayload {
 }
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const SHORT_HEX_RE = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i;
 
-/** 归一 6 位 hex 色值；非法值回落 `DEFAULT_OTHER_COLOR`（避免散落硬编码色值）。 */
+/** 归一 6 位 hex 色值；非法值回落 `DEFAULT_OTHER_COLOR`。 */
 export function normalizeHexColor(raw: unknown): string {
     const text = String(raw || '').trim();
     if (HEX_COLOR_RE.test(text)) return text.toLowerCase();
     return DEFAULT_OTHER_COLOR;
+}
+
+/** 解析用户输入的 `#rrggbb` / `#rgb` / `r, g, b` / `rgb(r,g,b)` 为规范小写 `#rrggbb`。 */
+export function parseRgbInput(raw: string): string | null {
+    const text = String(raw || '').trim();
+    if (!text) return null;
+    if (HEX_COLOR_RE.test(text)) return text.toLowerCase();
+    const shortMatch = text.match(SHORT_HEX_RE);
+    if (shortMatch) {
+        return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`.toLowerCase();
+    }
+    const rgbMatch = text.match(/^(?:rgb\s*\(\s*)?(\d{1,3})\s*[\s,，]\s*(\d{1,3})\s*[\s,，]\s*(\d{1,3})\s*\)?$/i);
+    if (!rgbMatch) return null;
+    const channels = [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
+    if (channels.some((ch) => !Number.isFinite(ch) || ch < 0 || ch > 255)) return null;
+    return `#${channels.map((ch) => Math.round(ch).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** `#rrggbb` → `"r, g, b"` 展示串。 */
+export function hexToRgbText(hex: string): string {
+    const clean = normalizeHexColor(hex).slice(1);
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `${r}, ${g}, ${b}`;
+}
+
+/** 由 `LAND_COVER_FIXED_PALETTE` 生成 6 类指定 RGB 直提预设规则。 */
+export function buildLandCoverDirectRgbRules(t: (key: string) => string): DirectRgbRule[] {
+    return LAND_COVER_FIXED_PALETTE.map((entry, idx) => ({
+        id: `rgb_lc_${idx + 1}_${entry.classId}`,
+        selected: true,
+        classId: entry.classId,
+        classCn: t(entry.labelKey),
+        hex: entry.hex.toLowerCase(),
+    }));
+}
+
+/** 由单类提取 Chroma-Key 色规范生成 1 条预勾选的指定 RGB 直提规则。 */
+export function buildSingleExtractDirectRgbRules(
+    spec: SingleExtractColorSpec,
+    t: (key: string) => string,
+): DirectRgbRule[] {
+    return [
+        {
+            id: `rgb_ex_${spec.classId}`,
+            selected: true,
+            classId: spec.classId,
+            classCn: t(spec.classLabelKey),
+            hex: spec.hex.toLowerCase(),
+        },
+    ];
 }
 
 /** 将 hex 颜色按比例压暗生成清晰描边色。 */
@@ -178,13 +252,41 @@ export function splitColorFromGroup(
     return next;
 }
 
-/** 构造提交至 `/api/georef/vectorize` 的 JSON 配置（未勾选色自动作为竞争背景原型）。 */
+/** 生成不重复的类别键。 */
+function deduplicateClassId(raw: string, fallback: string, used: Set<string>): string {
+    const base = raw.trim() || fallback;
+    let classId = base;
+    if (used.has(classId)) {
+        let suffix = 2;
+        while (used.has(`${base}_${suffix}`)) suffix += 1;
+        classId = `${base}_${suffix}`;
+    }
+    used.add(classId);
+    return classId;
+}
+
+function resolveTolerance(raw: number | string | null | undefined): number {
+    const empty = raw === undefined || raw === null || String(raw).trim() === '';
+    const num = empty ? Number.NaN : Number(raw);
+    return Number.isFinite(num)
+        ? Math.max(1, Math.min(200, num))
+        : DEFAULT_VECTORIZE_COLOR_TOLERANCE;
+}
+
+/** 构造提交至 `/api/georef/vectorize` 的 JSON 配置（覆盖全部 4 种提取模式）。 */
 export function buildVectorizeConfigPayload(input: {
-    mode: 'alpha' | 'color_classes';
+    mode: GeorefVectorizeMode;
     alphaThreshold: number;
     alphaClassId: string;
     alphaClassCn: string;
     swatchGroups: VectorizeSwatchGroup[];
+    directRgbRules?: DirectRgbRule[];
+    parcelClassId?: string;
+    parcelClassCn?: string;
+    parcelMinSaturation?: number;
+    parcelFlatTol?: number;
+    parcelBorderMaxV?: number;
+    parcelBorderExpandPx?: number;
     colorTolerance?: number | string | null;
     morphClean: boolean;
     smoothContour?: boolean;
@@ -213,22 +315,51 @@ export function buildVectorizeConfigPayload(input: {
         };
     }
 
+    if (input.mode === 'parcel_instances') {
+        const classId = (input.parcelClassId || '').trim() || 'cropland';
+        return {
+            mode: 'parcel_instances',
+            parcel_class_id: classId,
+            parcel_class_cn: (input.parcelClassCn || '').trim() || classId,
+            parcel_min_saturation: Math.max(0, Math.min(240, Math.round(Number(input.parcelMinSaturation ?? DEFAULT_PARCEL_MIN_SATURATION)))),
+            parcel_flat_tol: Math.max(4, Math.min(80, Math.round(Number(input.parcelFlatTol ?? DEFAULT_PARCEL_FLAT_TOL)))),
+            parcel_border_max_v: Math.max(0, Math.min(120, Math.round(Number(input.parcelBorderMaxV ?? DEFAULT_PARCEL_BORDER_MAX_V)))),
+            parcel_border_expand_px: Math.max(0, Math.min(4, Math.round(Number(input.parcelBorderExpandPx ?? DEFAULT_PARCEL_BORDER_EXPAND_PX)))),
+            ...common,
+            morph_clean: false,
+            connectivity: 4,
+        };
+    }
+
+    if (input.mode === 'rgb_direct') {
+        const usedClassIds = new Set<string>();
+        const selectedRules = (input.directRgbRules || []).filter((rule) => rule.selected);
+        const classes = selectedRules.map((rule, idx) => {
+            const hex = normalizeHexColor(rule.hex);
+            const classId = deduplicateClassId(rule.classId, `rgb_${idx + 1}`, usedClassIds);
+            return {
+                class_id: classId,
+                class_cn: rule.classCn.trim() || classId,
+                colors: [hex],
+                display_color: hex,
+            };
+        });
+        return {
+            mode: 'rgb_direct',
+            classes,
+            background_colors: [],
+            color_tolerance: resolveTolerance(input.colorTolerance),
+            ...common,
+        };
+    }
+
     const selectedGroups = input.swatchGroups.filter((group) => group.selected && group.colors.length > 0);
     const selectedColorSet = new Set<string>();
     const usedClassIds = new Set<string>();
     const classes = selectedGroups.map((group, idx) => {
         const colors = group.colors.map(normalizeHexColor);
         colors.forEach((hex) => selectedColorSet.add(hex));
-        const baseClassId = group.classId.trim() || `class_${idx + 1}`;
-        let classId = baseClassId;
-        if (usedClassIds.has(classId)) {
-            let suffix = 2;
-            while (usedClassIds.has(`${baseClassId}_${suffix}`)) {
-                suffix += 1;
-            }
-            classId = `${baseClassId}_${suffix}`;
-        }
-        usedClassIds.add(classId);
+        const classId = deduplicateClassId(group.classId, `class_${idx + 1}`, usedClassIds);
         return {
             class_id: classId,
             class_cn: group.classCn.trim() || classId,
@@ -246,20 +377,11 @@ export function buildVectorizeConfigPayload(input: {
         }
     }
 
-    const toleranceEmpty =
-        input.colorTolerance === undefined
-        || input.colorTolerance === null
-        || String(input.colorTolerance).trim() === '';
-    const rawTolerance = toleranceEmpty ? Number.NaN : Number(input.colorTolerance);
-    const colorTolerance = Number.isFinite(rawTolerance)
-        ? Math.max(1, Math.min(200, rawTolerance))
-        : DEFAULT_VECTORIZE_COLOR_TOLERANCE;
-
     return {
         mode: 'color_classes',
         classes,
         background_colors: [...backgroundColorSet],
-        color_tolerance: colorTolerance,
+        color_tolerance: resolveTolerance(input.colorTolerance),
         ...common,
     };
 }
@@ -285,7 +407,7 @@ export function parseVectorizeClassHeader(rawHeader: string | null | undefined):
     }
 }
 
-/** 基于类别统计生成唯一值分类渲染 `StyleDocument`（留空 symbolOverrides 防止遮盖规则色）。 */
+/** 基于类别统计生成唯一值分类渲染 `StyleDocument`。 */
 export function buildVectorizedPresentation(
     classStats: GeorefVectorizeClassStat[],
 ): StyleDocument | undefined {
@@ -331,10 +453,17 @@ export function buildVectorizedPresentation(
     });
 }
 
-/** 从 GeoJSON 文本兜底提取类别配色并生成 `StyleDocument`。 */
+/**
+ * 从 GeoJSON 文本推导渲染 `StyleDocument`：
+ * 优先委托 `extractGeoJsonPresentation`（原生识别每块异色的耕地地块 `fill`/`source_color`、
+ * 以及类别统一样式的 `class` 唯一值），失败再按 `source_color` 兜底。
+ */
 export function buildVectorizedPresentationFromGeoJsonText(text: string): StyleDocument | undefined {
     try {
         const parsed = JSON.parse(text);
+        const extracted = extractGeoJsonPresentation(parsed);
+        if (extracted) return extracted;
+
         const features = Array.isArray(parsed?.features) ? parsed.features : [];
         const byClass = new Map<string, GeorefVectorizeClassStat>();
         for (const feature of features) {

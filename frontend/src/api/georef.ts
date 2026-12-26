@@ -1,6 +1,6 @@
 /**
  * 功能名称：AI 影像地理重建与矢量化 API
- * 说    明：对应后端 /api/georef/{estimate,export,restore,restore-vector,restore-3d,vectorize/inspect,vectorize}；
+ * 说    明：对应后端 /api/georef/{estimate,export,restore,staged/{id}/download,restore-3d,vectorize/inspect,vectorize}；
  *           默认走主后端同源路径，复用登录态。导出/还原/矢量化均不消耗下载配额（2026-12-11 用户确认）。
  */
 import type { AxiosResponse } from 'axios';
@@ -54,6 +54,45 @@ export interface GeorefExportResult {
         resolution_m: number;
         resampled: boolean;
     };
+}
+
+/** 后端 from-geotiff 响应（仅 JSON 时 image_base64 为空串） */
+export interface GeorefFromTiffResult {
+    status: string;
+    image_base64: string;
+    image_filename: string;
+    metadata_filename: string;
+    metadata: GeorefMetadata;
+    info: {
+        native_w: number;
+        native_h: number;
+        out_w: number;
+        out_h: number;
+        band_count: number;
+        has_alpha: boolean;
+        crs: string;
+        bbox_4326: number[];
+        resolution_m: number;
+        ground_width_m: number;
+        ground_height_m: number;
+        resampled: boolean;
+        north_up_warped: boolean;
+    };
+}
+
+/** 步骤 3 `defer_download=true` 暂存 GeoTIFF 的轻量响应 */
+export interface GeorefStagedRestoreResult {
+    status: string;
+    raster_id: string;
+    filename: string;
+    size_bytes: number;
+    width: number;
+    height: number;
+    band_count: number;
+    alpha_preserved: boolean;
+    aspect_warning: boolean;
+    downscaled: boolean;
+    expires_in_sec: number;
 }
 
 /**
@@ -118,7 +157,7 @@ export interface GeorefRestoreProgress {
 }
 
 /**
- * 生成上传/下载字节进度回调（restore / restore-vector / restore-3d 共用）。
+ * 生成上传/下载字节进度回调（restore / restore-3d / vectorize 共用）。
  * 浏览器未提供 total 时不写入该键，由调用方决定是否用本地文件大小兜底。
  */
 function createRestoreProgressHandlers(onProgress?: (detail: GeorefRestoreProgress) => void) {
@@ -139,12 +178,7 @@ function createRestoreProgressHandlers(onProgress?: (detail: GeorefRestoreProgre
 }
 
 /**
- * 把编辑后的 PNG/JPEG 回注为 GeoTIFF。
- *
- * 超时不能沿用全局 20s（BACKEND_REQUEST_TIMEOUT_MS）：该请求包含「上传图片 +
- * 服务端解码并写 GeoTIFF + 下载结果」全过程，线上 3MB 图片在慢上行链路上
- * 会稳定触发 20s 超时并被浏览器标记为 canceled（DevTools 约 19.7s 处中止）。
- * @returns 完整响应对象（需读取 Content-Disposition 与宽高比警告头）
+ * 把编辑后的 PNG/JPEG 回注为 GeoTIFF（默认直接返回 TIFF Blob，保持既有契约）。
  */
 export async function apiGeorefRestore(
     formData: FormData,
@@ -153,37 +187,78 @@ export async function apiGeorefRestore(
     return backendAPI.post('/api/georef/restore', formData, {
         responseType: 'blob',
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
-        // backendAPI 默认带 Content-Type: application/json；axios 1.20 会把 FormData
-        // 整体 JSON.stringify 成字符串，导致后端收不到 image 文件而返回 422。
-        // 置 null 让 axios 删除该头，由浏览器自动生成 multipart boundary。
         headers: { 'Content-Type': null } as any,
         ...createRestoreProgressHandlers(onProgress),
     });
 }
 
 /**
- * 矢量坐标回注：局部 GeoJSON + 必需 sidecar → RFC 7946 GeoJSON blob。
- * 与 restore 一致使用长超时与 multipart（Content-Type: null）。
+ * 上传自有 GeoTIFF，提取 `.georef.json` 或导出带内嵌坐标的 PNG。
  */
-export async function apiGeorefRestoreVector(
+export async function apiGeorefFromGeoTiff(
     formData: FormData,
-    params: {
-        coord_space?: 'pixel' | 'normalized_1' | 'normalized_1000';
-        source_w?: number;
-        source_h?: number;
-    } = {},
     onProgress?: (detail: GeorefRestoreProgress) => void,
-): Promise<AxiosResponse<Blob>> {
-    const query: Record<string, string | number> = {};
-    if (params.coord_space) query.coord_space = params.coord_space;
-    if (Number.isFinite(params.source_w)) query.source_w = Number(params.source_w);
-    if (Number.isFinite(params.source_h)) query.source_h = Number(params.source_h);
-    return backendAPI.post('/api/georef/restore-vector', formData, {
-        params: query,
-        responseType: 'blob',
+): Promise<GeorefFromTiffResult> {
+    return backendAPI.post('/api/georef/from-geotiff', formData, {
         timeout: UPLOAD_REQUEST_TIMEOUT_MS,
         headers: { 'Content-Type': null } as any,
         ...createRestoreProgressHandlers(onProgress),
+    });
+}
+
+/**
+ * 步骤 3 坐标重建（暂存模式）：后端写回 GeoTIFF 后暂存于当前用户隔离缓存，
+ * 仅返回轻量 JSON 与 `raster_id`，避免紧接步骤 4 矢量化时重复上传/下载大文件。
+ */
+export async function apiGeorefRestoreStaged(
+    formData: FormData,
+    onProgress?: (detail: GeorefRestoreProgress) => void,
+): Promise<GeorefStagedRestoreResult> {
+    return backendAPI.post('/api/georef/restore', formData, {
+        params: { defer_download: true },
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        headers: { 'Content-Type': null } as any,
+        ...(onProgress
+            ? {
+                  onUploadProgress: (event: any) => {
+                      const loaded = Number(event?.loaded);
+                      if (!Number.isFinite(loaded)) return;
+                      const total = Number(event?.total);
+                      onProgress({
+                          phase: 'upload',
+                          loaded,
+                          ...(Number.isFinite(total) && total > 0 ? { total } : {}),
+                      });
+                  },
+              }
+            : {}),
+    });
+}
+
+/**
+ * 按需下载步骤 3 暂存在后端的 GeoTIFF Blob。
+ */
+export async function apiGeorefDownloadStaged(
+    rasterId: string,
+    onProgress?: (detail: GeorefRestoreProgress) => void,
+): Promise<AxiosResponse<Blob>> {
+    return backendAPI.get(`/api/georef/staged/${encodeURIComponent(rasterId)}/download`, {
+        responseType: 'blob',
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        ...(onProgress
+            ? {
+                  onDownloadProgress: (event: any) => {
+                      const loaded = Number(event?.loaded);
+                      if (!Number.isFinite(loaded)) return;
+                      const total = Number(event?.total);
+                      onProgress({
+                          phase: 'download',
+                          loaded,
+                          ...(Number.isFinite(total) && total > 0 ? { total } : {}),
+                      });
+                  },
+              }
+            : {}),
     });
 }
 
@@ -212,6 +287,9 @@ export async function apiGeorefRestoreModel3d(
     });
 }
 
+/** 矢量化提取模式 */
+export type GeorefVectorizeMode = 'alpha' | 'color_classes' | 'rgb_direct' | 'parcel_instances';
+
 /** 矢量化预检主色色卡项 */
 export interface GeorefVectorizePaletteItem {
     hex: string;
@@ -233,11 +311,12 @@ export interface GeorefVectorizeInspectResult {
     pixel_size_m: [number, number] | number[];
     has_alpha: boolean;
     transparent_ratio: number;
-    suggested_mode: 'alpha' | 'color_classes';
+    parcel_candidate_ratio?: number;
+    suggested_mode: GeorefVectorizeMode;
     palette: GeorefVectorizePaletteItem[];
 }
 
-/** 多色板分类请求中的单个语义类别（支持多色合并） */
+/** 多色板/直提 RGB 请求中的单个语义类别（支持多色合并） */
 export interface GeorefVectorizeClassGroupPayload {
     class_id: string;
     class_cn: string;
@@ -247,7 +326,7 @@ export interface GeorefVectorizeClassGroupPayload {
 
 /** 矢量化执行配置（与后端 VectorizeConfig Pydantic 模型一致） */
 export interface GeorefVectorizeConfig {
-    mode: 'alpha' | 'color_classes';
+    mode: GeorefVectorizeMode;
     alpha_threshold?: number;
     alpha_class_id?: string;
     alpha_class_cn?: string;
@@ -255,6 +334,12 @@ export interface GeorefVectorizeConfig {
     classes?: GeorefVectorizeClassGroupPayload[];
     background_colors?: string[];
     color_tolerance?: number;
+    parcel_class_id?: string;
+    parcel_class_cn?: string;
+    parcel_min_saturation?: number;
+    parcel_flat_tol?: number;
+    parcel_border_max_v?: number;
+    parcel_border_expand_px?: number;
     morph_clean?: boolean;
     smooth_contour?: boolean;
     keep_holes?: boolean;
@@ -273,7 +358,7 @@ export interface GeorefVectorizeClassStat {
 }
 
 /**
- * 矢量化预检：检测 GeoTIFF 内置坐标 / 透明通道并聚类主色色板。
+ * 矢量化预检：检测 GeoTIFF 内置坐标 / 透明通道并聚类主色色板（支持 raster_id 零上传复用）。
  */
 export async function apiGeorefVectorizeInspect(
     formData: FormData,
@@ -293,7 +378,7 @@ export async function apiGeorefVectorizeInspect(
 }
 
 /**
- * 执行影像矢量化：GeoTIFF 或 PNG+sidecar → RFC 7946 (WGS84) GeoJSON blob。
+ * 执行影像矢量化：GeoTIFF / PNG+sidecar / 缓存 raster_id → RFC 7946 (WGS84) GeoJSON blob。
  */
 export async function apiGeorefVectorize(
     formData: FormData,

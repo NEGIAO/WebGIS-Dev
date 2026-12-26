@@ -868,3 +868,108 @@ def test_oversized_classes_header_bounded_and_inspect_rate_limit():
             data={"config": cfg_json},
         )
         assert still_ok.status_code == 200
+
+
+def test_rgb_direct_land_cover_preserves_thin_road_and_writes_simplestyle():
+    """指定 RGB 直提：6 类土地利用固定配色，跳过 5×5 开运算保留 2px 细路并写入 simplestyle。"""
+    img = np.full((100, 100, 3), (34, 197, 94), dtype=np.uint8)   # 林地植被
+    img[10:40, 10:40] = (250, 204, 21)                             # 耕地
+    img[60:90, 10:45] = (37, 99, 235)                              # 水体
+    img[15:35, 60:88] = (239, 68, 68)                              # 建设用地
+    img[50:52, 5:95] = (168, 85, 247)                              # 仅 2px 宽细长道路
+    img[70:92, 62:90] = (217, 119, 6)                              # 裸土
+    tif = _make_geotiff(img)
+
+    cfg = VectorizeConfig(
+        mode="rgb_direct",
+        classes=[
+            VectorizeClassGroup(class_id="cropland", class_cn="耕地", colors=["#facc15"]),
+            VectorizeClassGroup(class_id="forest", class_cn="林地植被", colors=["#22c55e"]),
+            VectorizeClassGroup(class_id="water", class_cn="水体", colors=["#2563eb"]),
+            VectorizeClassGroup(class_id="building", class_cn="建设用地", colors=["#ef4444"]),
+            VectorizeClassGroup(class_id="road", class_cn="道路交通", colors=["#a855f7"]),
+            VectorizeClassGroup(class_id="bare_soil", class_cn="裸土", colors=["#d97706"]),
+        ],
+        color_tolerance=12.0,
+        morph_clean=True,
+        smooth_contour=False,
+        simplify_px=0.0,
+        min_area_m2=10.0,
+    )
+    raw, stats = vectorize_raster(tif, cfg)
+    fc = json.loads(raw)
+    classes = {f["properties"]["class"] for f in fc["features"]}
+    assert classes == {"cropland", "forest", "water", "building", "road", "bare_soil"}
+    assert stats["feature_count"] == 6
+    for feat in fc["features"]:
+        props = feat["properties"]
+        assert feat["id"] == props["id"]
+        assert props["fill"] == props["source_color"]
+        assert props["stroke"].startswith("#")
+        assert props["fill-opacity"] == 1.0
+        assert props["stroke-width"] == 1.5
+
+
+def test_parcel_instances_splits_closed_colored_parcels_without_overlap_or_merging():
+    """纯色闭合地块实例提取：自然背景噪点 + 细黑轮廓邻接 + 无缝异色邻接 + 狭长弯曲地块。"""
+    rng = np.random.default_rng(42)
+    base = np.stack([
+        rng.integers(58, 78, size=(120, 140), dtype=np.uint8),
+        rng.integers(72, 92, size=(120, 140), dtype=np.uint8),
+        rng.integers(55, 72, size=(120, 140), dtype=np.uint8),
+    ], axis=-1)
+
+    # 地块 1 与地块 2：被 2px 黑色轮廓分隔
+    base[12:48, 12:48] = (34, 197, 94)      # 亮绿
+    base[12:48, 50:86] = (249, 115, 22)     # 亮橙
+    base[11:49, 11:87][0, :] = (0, 0, 0)
+    base[11:49, 11:87][-1, :] = (0, 0, 0)
+    base[11:49, 11] = (0, 0, 0)
+    base[11:49, 48:50] = (0, 0, 0)
+    base[11:49, 86] = (0, 0, 0)
+
+    # 地块 3 与地块 4：直接无缝接触（无黑边），靠颜色梯度自然断开
+    base[62:96, 14:46] = (6, 182, 212)      # 青色
+    base[62:96, 46:78] = (168, 85, 247)     # 紫色
+
+    # 地块 5：狭长弯曲 L 形梯田地块（不得被细长条带过滤删掉）
+    base[16:96, 102:108] = (239, 68, 68)
+    base[90:96, 102:130] = (239, 68, 68)
+
+    tif = _make_geotiff(base)
+    info = inspect_raster_for_vectorize(tif, max_colors=8)
+    assert info["parcel_candidate_ratio"] > 0.15
+
+    cfg = VectorizeConfig(
+        mode="parcel_instances",
+        parcel_class_id="cropland",
+        parcel_class_cn="耕地地块",
+        parcel_min_saturation=120,
+        parcel_flat_tol=12,
+        parcel_border_max_v=55,
+        parcel_border_expand_px=1,
+        smooth_contour=False,
+        simplify_px=0.0,
+        min_area_m2=10.0,
+    )
+    raw, stats = vectorize_raster(tif, cfg)
+    fc = json.loads(raw)
+    assert stats["feature_count"] == 5, f"期望 5 个独立地块，实际 {stats['feature_count']}"
+    assert len(stats["classes"]) == 1
+    assert stats["classes"][0]["count"] == 5
+
+    colors = {f["properties"]["source_color"] for f in fc["features"]}
+    assert len(colors) == 5, f"5 个地块应保有各自独立色值：{colors}"
+
+    polys = [shape(f["geometry"]) for f in fc["features"]]
+    for i, feat in enumerate(fc["features"]):
+        props = feat["properties"]
+        assert feat["id"] == props["id"]
+        assert props["class"] == "cropland"
+        assert props["fill"] == props["source_color"]
+        assert props["fill-opacity"] == 0.78
+        assert props["stroke"] == "#111827"
+        assert props["parcel_id"] >= 1
+        assert LinearRing(feat["geometry"]["coordinates"][0]).is_ccw
+        for j in range(i + 1, len(polys)):
+            assert polys[i].intersection(polys[j]).area <= 1e-12, f"地块 {i} 与 {j} 存在重叠"

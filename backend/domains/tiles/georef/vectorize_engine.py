@@ -8,6 +8,9 @@
 - 浅色底图防吞没调优（高德校园 #dce9ef / 建筑 #eff1ec / 外背景 #fcf9f2）：
   1. 预检主色聚类使用 6-bit 粗量化 + RGB 欧氏距离 <= 11.0 贪心归并。
   2. `color_classes` 支持未勾选主色 `background_colors` 作为 `class_id = 0` 竞争原型，默认 `color_tolerance = 22.0`。
+- `rgb_direct` 按指定固定 RGB/Hex 类别直接提取，跳过破坏细窄地物的 5×5 开运算，仅保留可选轻量 `sieve`。
+- `parcel_instances` 基于 4 邻域梯度 + HSV 饱和度 + 深色轮廓排除切分独立纯色闭合地块，
+  互斥外扩吸收轮廓边（零重叠、零双线），保留弯曲狭长梯田并输出每块独立 `source_color` 与 simplestyle 属性。
 """
 
 from __future__ import annotations
@@ -16,9 +19,8 @@ import io
 import json
 import logging
 import math
-import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -39,10 +41,14 @@ from .georef_engine import (
     _transparency_state, _validate_png_pixel_stream,
 )
 from .metadata import GeorefMetadata, parse_metadata
-from .vector_engine import _cached_transformer, _orient_rfc7946, _roundtrip_tolerance
 from .vectorize_geometry import (
-    DEFAULT_SIMPLIFY_PX, apply_exclusive_morph_clean, extract_polygonal,
-    filter_small_holes, filter_thin_ribbons, is_linear_class, smooth_and_simplify_pixel_geometry, strip_holes,
+    DEFAULT_PARCEL_FLAT_TOL, DEFAULT_PARCEL_MIN_SATURATION, DEFAULT_SIMPLIFY_PX,
+    _cached_transformer, _orient_rfc7946, _roundtrip_tolerance,
+    apply_exclusive_morph_clean, apply_light_sieve_clean, build_parcel_instances,
+    compute_parcel_candidate_ratio, darken_hex as _darken_hex, extract_polygonal,
+    filter_small_holes, filter_thin_ribbons, is_linear_class,
+    normalize_hex_color as _normalize_hex, parse_hex_rgb, rgb_to_hex,
+    smooth_and_simplify_pixel_geometry, strip_holes,
 )
 
 logger = logging.getLogger(__name__)
@@ -65,7 +71,6 @@ _PALETTE_FLAT_MIN_SAMPLES = 32
 _CHUNK_ROWS = 256
 _DEFAULT_ALPHA_FALLBACK_HEX = "#2e7d32"
 _TIFF_MAGIC_PREFIXES = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
-_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _UNSUPPORTED_SOURCE_MSG = "仅支持 GeoTIFF / PNG / JPEG / WebP 影像"
 _CORRUPT_GEOTIFF_MSG = "无法解析 GeoTIFF 文件，请确认文件未损坏且为标准 GeoTIFF"
 _CORRUPT_IMAGE_MSG = "无法解析上传图片（仅支持 PNG / JPEG / WebP）"
@@ -83,25 +88,6 @@ def _is_standard_image_magic(data: bytes) -> bool:
         or data.startswith(b"\xff\xd8\xff")
         or (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP")
     )
-
-
-def _normalize_hex(value: str) -> str:
-    raw = str(value or "").strip()
-    if not _HEX_COLOR_RE.fullmatch(raw):
-        raise ValueError(f"颜色值格式无效，需为 #RRGGBB：{raw[:24]}")
-    return raw.lower()
-
-
-def parse_hex_rgb(hex_str: str) -> Tuple[int, int, int]:
-    """把合法 `#RRGGBB` 转为 `(r, g, b)` 整数三元组。"""
-    clean = _normalize_hex(hex_str)
-    return int(clean[1:3], 16), int(clean[3:5], 16), int(clean[5:7], 16)
-
-
-def rgb_to_hex(rgb: Sequence[float]) -> str:
-    """把 RGB 数值序列钳制并格式化为小写 `#rrggbb`。"""
-    r, g, b = (max(0, min(255, int(round(float(rgb[i]))))) for i in range(3))
-    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 class VectorizeClassGroup(BaseModel):
@@ -134,7 +120,7 @@ class VectorizeClassGroup(BaseModel):
 class VectorizeConfig(BaseModel):
     """矢量化执行参数（由前端 JSON 字符串传入并经 Pydantic 严格校验）。"""
 
-    mode: Literal["alpha", "color_classes"] = "alpha"
+    mode: Literal["alpha", "color_classes", "rgb_direct", "parcel_instances"] = "alpha"
     alpha_threshold: int = Field(default=128, ge=1, le=255)
     alpha_class_id: str = Field(default="foreground", min_length=1, max_length=64)
     alpha_class_cn: str = Field(default="前景要素", max_length=64)
@@ -142,12 +128,26 @@ class VectorizeConfig(BaseModel):
     classes: List[VectorizeClassGroup] = Field(default_factory=list, max_length=32)
     background_colors: List[str] = Field(default_factory=list, max_length=64)
     color_tolerance: float = Field(default=DEFAULT_COLOR_TOLERANCE, ge=1.0, le=200.0)
+    parcel_class_id: str = Field(default="cropland", min_length=1, max_length=64)
+    parcel_class_cn: str = Field(default="耕地地块", max_length=64)
+    parcel_min_saturation: int = Field(default=DEFAULT_PARCEL_MIN_SATURATION, ge=0, le=240)
+    parcel_flat_tol: int = Field(default=DEFAULT_PARCEL_FLAT_TOL, ge=4, le=80)
+    parcel_border_max_v: int = Field(default=55, ge=0, le=120)
+    parcel_border_expand_px: int = Field(default=1, ge=0, le=4)
     morph_clean: bool = True
     smooth_contour: bool = True
     keep_holes: bool = True
     min_area_m2: float = Field(default=5.0, ge=0.0, le=1e8)
     simplify_px: float = Field(default=DEFAULT_SIMPLIFY_PX, ge=0.0, le=20.0)
     connectivity: Literal[4, 8] = 8
+
+    @field_validator("parcel_class_id")
+    @classmethod
+    def _strip_parcel_class_id(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("地块类别键不能为空")
+        return text
 
     @field_validator("alpha_color")
     @classmethod
@@ -608,19 +608,26 @@ def _extract_palette(rgb: np.ndarray, alpha: Optional[np.ndarray], max_colors: i
 def inspect_raster_for_vectorize(
     image_bytes: bytes, metadata: Optional[GeorefMetadata] = None, max_colors: int = 12
 ) -> Dict[str, Any]:
-    """预检上传影像尺寸、坐标来源、透明通道与主色色卡。"""
+    """预检上传影像尺寸、坐标来源、透明通道、主色色卡与地块候选占比。"""
     loaded = _load_raster_source(image_bytes, metadata)
     return {
         "width": loaded.width, "height": loaded.height, "source_format": loaded.source_format,
         "has_georef": loaded.has_georef, "georef_source": loaded.georef_source,
         "crs": loaded.crs_label, "bbox_4326": loaded.bbox_4326, "pixel_size_m": loaded.pixel_size_m,
         "has_alpha": loaded.has_alpha, "transparent_ratio": loaded.transparent_ratio,
+        "parcel_candidate_ratio": compute_parcel_candidate_ratio(loaded.rgb, loaded.alpha),
         "suggested_mode": "alpha" if loaded.has_alpha else "color_classes",
         "palette": _extract_palette(loaded.rgb, loaded.alpha, max_colors=max_colors),
     }
 
 
 def _build_label_map(loaded: _LoadedRaster, config: VectorizeConfig) -> Tuple[np.ndarray, Dict[int, Dict[str, str]]]:
+    if config.mode == "parcel_instances":
+        return build_parcel_instances(
+            loaded.rgb, loaded.alpha, loaded.pixel_size_m, config,
+            max_features=MAX_VECTORIZE_FEATURES, chunk_rows=_CHUNK_ROWS,
+        )
+
     h, w = loaded.height, loaded.width
     class_meta: Dict[int, Dict[str, str]] = {}
     if config.mode == "alpha":
@@ -699,11 +706,20 @@ def vectorize_raster(
         raise ValueError("影像坐标系无法转换为 WGS84") from exc
 
     label_map, class_meta = _build_label_map(loaded, config)
-    if config.morph_clean and bool((label_map > 0).any()):
-        label_map = apply_exclusive_morph_clean(
-            label_map, class_meta, config.connectivity,
-            config.min_area_m2, loaded.pixel_size_m, config.keep_holes,
-        )
+    is_parcel_mode = config.mode == "parcel_instances"
+    is_direct_mode = config.mode == "rgb_direct"
+    if config.morph_clean and not is_parcel_mode and bool((label_map > 0).any()):
+        if is_direct_mode:
+            # 指定 RGB 直提跳过 5×5 开运算，仅做轻量 sieve 去碎斑以保细窄地物与锐角
+            label_map = apply_light_sieve_clean(
+                label_map, config.connectivity,
+                config.min_area_m2, loaded.pixel_size_m, config.keep_holes,
+            )
+        else:
+            label_map = apply_exclusive_morph_clean(
+                label_map, class_meta, config.connectivity,
+                config.min_area_m2, loaded.pixel_size_m, config.keep_holes,
+            )
 
     pixel_crs_area = abs(float(loaded.transform.determinant))
     if pixel_crs_area <= 0.0:
@@ -733,10 +749,11 @@ def vectorize_raster(
     )
     features: List[Dict[str, Any]] = []
     repaired_count, filtered_small_count, filtered_ribbon_count, total_area_m2 = 0, 0, 0, 0.0
-    class_stats: Dict[int, Dict[str, Any]] = {}
+    class_stats: Dict[str, Dict[str, Any]] = {}
     fg_mask = label_map > 0
+    shape_connectivity = 4 if is_parcel_mode else config.connectivity
     if bool(fg_mask.any()):
-        for geom_dict, raw_val in shapes(label_map, mask=fg_mask, connectivity=config.connectivity, transform=Affine.identity()):
+        for geom_dict, raw_val in shapes(label_map, mask=fg_mask, connectivity=shape_connectivity, transform=Affine.identity()):
             cid = int(raw_val)
             meta = class_meta.get(cid)
             if meta is None:
@@ -754,7 +771,13 @@ def vectorize_raster(
             repaired_count += smooth_repaired
             if geom_px is None or geom_px.is_empty:
                 continue
-            if config.morph_clean and not is_linear_class(meta["class"], meta["class_cn"]):
+            # rgb_direct 与 parcel_instances 均跳过细长条带过滤，避免删除狭长梯田/路网/沟渠
+            if (
+                config.morph_clean
+                and not is_parcel_mode
+                and not is_direct_mode
+                and not is_linear_class(meta["class"], meta["class_cn"])
+            ):
                 geom_px, dropped = filter_thin_ribbons(geom_px)
                 filtered_ribbon_count += dropped
                 if geom_px is None or geom_px.is_empty:
@@ -775,20 +798,35 @@ def vectorize_raster(
                 continue
             if len(features) >= MAX_VECTORIZE_FEATURES:
                 raise ValueError(f"提取要素超过 {MAX_VECTORIZE_FEATURES} 个上限，请提高最小面积阈值、启用去噪或收紧色彩容差")
-            seq = (class_stats[cid]["count"] + 1) if cid in class_stats else 1
+            stat_key = meta["class"]
+            seq = (class_stats[stat_key]["count"] + 1) if stat_key in class_stats else 1
+            src_color = meta["source_color"]
+            feat_id = f"parcel_{seq:03d}" if is_parcel_mode else f"{stat_key}_{seq:03d}"
+            props: Dict[str, Any] = {
+                "id": feat_id,
+                **({"parcel_id": seq} if is_parcel_mode else {}),
+                "class": meta["class"],
+                "class_cn": meta["class_cn"],
+                "source_color": src_color,
+                "fill": src_color,
+                "fill-opacity": 0.78 if is_parcel_mode else 1.0,
+                "stroke": "#111827" if is_parcel_mode else _darken_hex(src_color),
+                "stroke-opacity": 1.0,
+                "stroke-width": 1.5,
+                "area_m2": area_m2,
+                "perimeter_m": perimeter_m,
+                "pixel_area": pixel_area,
+            }
             features.append({
                 "type": "Feature",
+                "id": feat_id,
                 "geometry": mapping(geom_4326),
-                "properties": {
-                    "id": f"{meta['class']}_{seq:03d}",
-                    "class": meta["class"], "class_cn": meta["class_cn"], "source_color": meta["source_color"],
-                    "area_m2": area_m2, "perimeter_m": perimeter_m, "pixel_area": pixel_area,
-                },
+                "properties": props,
             })
             total_area_m2 += area_m2
-            entry = class_stats.get(cid)
+            entry = class_stats.get(stat_key)
             if entry is None:
-                class_stats[cid] = {"class": meta["class"], "class_cn": meta["class_cn"], "color": meta["source_color"], "count": 1, "area_m2": area_m2}
+                class_stats[stat_key] = {"class": meta["class"], "class_cn": meta["class_cn"], "color": src_color, "count": 1, "area_m2": area_m2}
             else:
                 entry["count"] += 1
                 entry["area_m2"] = round(entry["area_m2"] + area_m2, 2)

@@ -127,13 +127,14 @@ backend/
 │       │   ├── tile_engine.py                     # 瓦片拉取/合并核心算法
 │       │   ├── tile_postprocess.py                # GeoTIFF 精确裁剪与目标分辨率重采样
 │       │   └── task_scheduler.py                  # APScheduler 过期任务清理调度器
-│       └── georef/                                # 坐标回注与影像矢量化（V3.7.28 PNG→GeoTIFF；V3.7.38 扩展 GeoJSON / GLB；2026-12-25 扩展影像矢量化，均不扣配额）
+│       └── georef/                                # 坐标回注与影像矢量化（四阶段：ZIP 导出 → AI 编辑 → GeoTIFF 暂存/3D Tiles → 可选矢量化；均不扣配额）
 │           ├── __init__.py                        # 子域出口
-│           ├── router.py                          # /api/georef/{estimate,export,restore,restore-vector,restore-3d,vectorize/inspect,vectorize} 路由与上传校验
+│           ├── router.py                          # /api/georef/{estimate,export,from-geotiff,restore,staged/{id}/download,restore-3d,vectorize/inspect,vectorize} 路由与上传校验
 │           ├── georef_engine.py                   # 自动选 z / PNG+tEXt 导出 / 现算分辨率回注与四角自检
-│           ├── vector_engine.py                   # 局部 GeoJSON → RFC 7946 WGS84（Shapely 2 非废弃批量 transform + pyproj；拒绝 NaN/Infinity、投影溢出与非对象 properties，逆投影容差按坐标量级自适应，V3.7.38）
-│           ├── vectorize_engine.py                # 影像矢量化引擎（GeoTIFF 直入 + PNG/JPEG/WebP+sidecar → 6-bit 聚类 ≤11.0 预检、竞争背景原型默认容差 22.0、像素坐标系平滑后投影 WGS84 并输出 RFC 7946 环序与测地线面积周长，2026-12-25）
-│           ├── vectorize_geometry.py              # 影像矢量化纯几何与形态学清洗（5×5 近似圆盘开运算、单值互斥 label_map 主类优先去噪、细长条带过滤与道路豁免、倒角还原与锁角等弧长 Taubin 平滑，2026-12-25）
+│           ├── geotiff_import.py                  # 自有 GeoTIFF 提取 .georef.json（零像素快路径）与导出内嵌坐标 PNG（含非正北自动转正北）
+│           ├── raster_cache.py                    # 步骤 3 重建 GeoTIFF 用户隔离磁盘暂存缓存（TTL 20min / 容量上限 / raster_id 零上传复用）
+│           ├── vectorize_engine.py                # 影像矢量化引擎（alpha / color_classes / rgb_direct 指定 RGB 直提 / parcel_instances 纯色闭合地块实例，输出 simplestyle 与顶层 id）
+│           ├── vectorize_geometry.py              # 影像矢量化纯几何、形态学清洗与 CRS 往返/RFC 7946 环序共享工具
 │           ├── model3d_engine.py                  # 局部 GLB → ENU/ECEF root.transform → 3D Tiles 1.1 ZIP（region 取变换后 8 角点包络，节点遍历防环与负索引拒绝；蒙皮/morph/实例显式拒绝；畸形容器/TRS/accessor 字段统一 ValueError→400、无效 CRS 归一 400 干净文案，V3.7.38）
 │           ├── metadata.py                        # .georef.json v1 契约（Pydantic 解析/校验）
 │           └── throttle.py                        # export/restore*/vectorize 按配额主体的进程内滑动窗口限流（不扣配额）
@@ -159,8 +160,7 @@ backend/
 │   ├── test_cors_middleware.py                     # 跨域业务响应头暴露与 CORS 配置回归
 │   ├── test_download_quota_estimate.py             # 下载估算前 CRS 归一化与配额瓦片数回归
 │   ├── test_georef_throttle.py                     # 坐标往返滑动窗口限流、重试和身份隔离
-│   ├── test_georef_restore_vector.py               # 局部 GeoJSON 三坐标空间/拓扑修复/Z 与 properties/越界统计/逆投影容差（V3.7.38）
-│   ├── test_georef_restore_endpoints.py            # restore-vector/restore-3d HTTP 契约：sidecar 必填、400/413、下载文件名、统计头与 CORS 暴露、畸形 GLB 与无效 CRS 返回 400（V3.7.38 审查修复）
+│   ├── test_georef_restore_endpoints.py            # restore 暂存/按需下载/跨用户隔离/raster_id 复用矢量化与 restore-3d HTTP 契约（含已移除 restore-vector 断言）
 │   ├── test_georef_restore_model3d.py              # 最小 GLB 夹具、metric_enu/canvas_fit、cos(lat)、ECEF 正交与 3D Tiles 结构、畸形容器/TRS 与无效 CRS 均 ValueError（V3.7.38）
 │   ├── test_location_inconsistency_fix.py          # 定位中枢复用、访问事件与服务端时间戳契约
 │   ├── test_oauth_avatar_url.py                    # OAuth 头像 URL 归一化与来源安全回归
@@ -218,6 +218,7 @@ backend/
 │   ├── test_tile_engine_ssrf.py                   # 瓦片下载 SSRF 纵深防御回归（协议/私网/元数据/DNS rebinding/重定向/体积上限，V3.7.52）
 │   ├── test_log_sanitizer.py                      # 日志格式化层 CR/LF 与行分隔符防注入回归（V3.7.52）
 │   ├── test_georef_pillow_hardening.py            # Pillow 解码白名单、Image.MAX_IMAGE_PIXELS 锁定、畸形 TIFF/损坏图片 400 与瓦片探测尺寸门禁回归（V3.7.54）
+│   ├── test_georef_from_geotiff.py                # 自有 GeoTIFF 提取 .georef.json 与 PNG 导出回归（UTM 零像素/16 位 RGBA 与 NoData/CGCS2000 42 带/旋转校正/非法 400）
 │   ├── test_georef_vectorize.py                   # 影像矢量化引擎与 HTTP 契约回归：GeoTIFF 直入、PNG+sidecar/内嵌 tEXt、高德浅色底图防吞没、Alpha 提取、多色合并、内环空洞与 RFC 7946 环序、CORS 响应头、400/413/VRT/500 安全边界（2026-12-25）
 │
 └── core/                                          # 横切基础能力

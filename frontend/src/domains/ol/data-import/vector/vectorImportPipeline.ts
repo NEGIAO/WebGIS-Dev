@@ -27,7 +27,7 @@ import {
 import { confirmNonNativeCrs } from '@common/data-import/crs/crsConfirm';
 import { translate } from '@common/app/useLocale';
 import { takeKmlPresentation } from '@common/portrayal/kmlStyleExchange';
-import { createImportPresentation, mergePresentation } from '@common/portrayal';
+import { createImportPresentation, extractGeoJsonPresentation, mergePresentation } from '@common/portrayal';
 import { readImportJson } from '@common/data-import/jsonReader';
 import {
     createThreeDOnlyError,
@@ -460,17 +460,30 @@ export function createVectorImportPipeline(deps: VectorImportPipelineDeps) {
                 const kmlPresentation = sidecarPresentation ?? (isKmlOrKmz && labelField
                     ? mergePresentation(createImportPresentation(layerType, layerName), { label: { field: labelField } })
                     : null);
+                const geojsonPresentation = layerType === 'geojson' && sourceGeometry
+                    ? extractGeoJsonPresentation(sourceGeometry)
+                    : null;
+                if (geojsonPresentation?.sourcePolicy === 'preserve' && geojsonPresentation.sourceStyles) {
+                    features.forEach((feature: any, idx: number) => {
+                        const key = String(feature.getId?.() ?? feature.get?.('id') ?? feature.get?.('ID') ?? `f-${idx + 1}`);
+                        if (!feature.get?.('_sourcePresentation') && geojsonPresentation.sourceStyles?.[key]?.symbol) {
+                            feature.set?.('_sourcePresentation', geojsonPresentation.sourceStyles[key], true);
+                        }
+                    });
+                }
                 itemContext.assertCurrent();
                 const newLayerId = await createManagedVectorLayer({
                     name: layerName,
                     type: layerType,
                     sourceType: 'upload',
                     features,
-                    styleConfig: kmlPresentation
-                        ? { presentation: kmlPresentation }
-                        : isKmlOrKmz
-                          ? undefined
-                          : getRandomStyle(),
+                    styleConfig: geojsonPresentation
+                        ? { presentation: geojsonPresentation }
+                        : kmlPresentation
+                          ? { presentation: kmlPresentation }
+                          : isKmlOrKmz
+                            ? undefined
+                            : getRandomStyle(),
                     autoLabel: true,
                     metadata: {
                         labelField,

@@ -1,13 +1,14 @@
 import { ref, type Ref } from 'vue';
 import type { useMessage } from '@common/shell/useMessage';
+import { extractSidecarFromZipFile } from '@common/data-import/utils/georefTransfer';
 import {
     formatGeorefFileSize,
     validateGeorefUploadFile,
-    type GeorefRestoreMode,
+    type GeorefUploadMode,
 } from '../utils/georefPromptBuilder';
 
 export interface GeorefDropzoneDeps {
-    getRestoreMode: () => GeorefRestoreMode;
+    getRestoreMode: () => GeorefUploadMode;
     onImageAccepted: () => void;
     message: ReturnType<typeof useMessage>;
     t: (key: string, params?: Record<string, any>) => string;
@@ -24,8 +25,8 @@ export function useGeorefDropzone(deps: GeorefDropzoneDeps) {
     const imageInput = ref<HTMLInputElement | null>(null);
     const sidecarInput = ref<HTMLInputElement | null>(null);
 
-    /** 统一文件校验：按用途限制类型与体积，成功才写入状态。 */
-    const acceptFile = (kind: 'image' | 'sidecar', file: File | undefined): void => {
+    /** 统一文件校验：按用途限制类型与体积；sidecar 支持直接投放步骤 1 导出的 .zip 自动解包。 */
+    const acceptFile = async (kind: 'image' | 'sidecar', file: File | undefined): Promise<void> => {
         fileError.value = '';
         if (!file) return;
         const result = validateGeorefUploadFile({
@@ -42,11 +43,23 @@ export function useGeorefDropzone(deps: GeorefDropzoneDeps) {
         if (kind === 'image') {
             editedFile.value = file;
             deps.onImageAccepted();
-        } else {
-            sidecarFile.value = file;
-            // 用户手动选择即接管自动回填的元数据，提示文案随之消失
-            sidecarAutoFilled.value = false;
+            return;
         }
+        if (/\.zip$/i.test(file.name)) {
+            const extracted = await extractSidecarFromZipFile(file);
+            if (!extracted) {
+                const errMsg = deps.t('georef.errSidecarZipEmpty');
+                fileError.value = errMsg;
+                deps.message.error(errMsg);
+                return;
+            }
+            sidecarFile.value = extracted;
+            sidecarAutoFilled.value = false;
+            deps.message.success(deps.t('georef.sidecarZipExtracted', { name: extracted.name }));
+            return;
+        }
+        sidecarFile.value = file;
+        sidecarAutoFilled.value = false;
     };
 
     const onDragOver = (event: DragEvent, kind: 'image' | 'sidecar'): void => {
@@ -64,13 +77,13 @@ export function useGeorefDropzone(deps: GeorefDropzoneDeps) {
     const onImageDrop = (event: DragEvent): void => {
         event.preventDefault();
         imageDragging.value = false;
-        acceptFile('image', event.dataTransfer?.files?.[0]);
+        void acceptFile('image', event.dataTransfer?.files?.[0]);
     };
 
     const onSidecarDrop = (event: DragEvent): void => {
         event.preventDefault();
         sidecarDragging.value = false;
-        acceptFile('sidecar', event.dataTransfer?.files?.[0]);
+        void acceptFile('sidecar', event.dataTransfer?.files?.[0]);
     };
 
     const openImagePicker = (): void => {
@@ -83,12 +96,12 @@ export function useGeorefDropzone(deps: GeorefDropzoneDeps) {
 
     const onImageInput = (event: Event): void => {
         const input = event.target as HTMLInputElement;
-        acceptFile('image', input.files?.[0]);
+        void acceptFile('image', input.files?.[0]);
     };
 
     const onSidecarInput = (event: Event): void => {
         const input = event.target as HTMLInputElement;
-        acceptFile('sidecar', input.files?.[0]);
+        void acceptFile('sidecar', input.files?.[0]);
     };
 
     const removeImage = (): void => {

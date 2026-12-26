@@ -6,6 +6,29 @@
 
 ## 版本记录
 
+### V3.7.54 (2026-12-26) — AI 影像地理重建全链路重构、自有 GeoTIFF 往返、Chroma-Key 提示词规范、面板四步向导 UI 重构与 GeoJSON/KML/KMZ 符号读写闭环
+
+> 本版本整合 2026-12-26 四个内聚批次，过程设计与验证记录见 [全链路矢量化与符号读写闭环](../LLM_record/26-12/2026-12-26/2026-12-26-georef-vectorize-symbology-overhaul.md)、[自有 GeoTIFF 往返导出](../LLM_record/26-12/2026-12-26/2026-12-26-georef-local-geotiff-export.md)、[Chroma-Key 提示词工程润色](../LLM_record/26-12/2026-12-26/2026-12-26-georef-extraction-prompt-polish.md) 与 [GeorefStudio 面板 UI 与交互架构重构](../LLM_record/26-12/2026-12-26/2026-12-26-georef-panel-ui-refactor.md)。
+
+- **后端矢量化与用户隔离暂存缓存重构**：
+  - 移除冗余 `restore-vector` 与 `vector_engine.py`（将 CRS 往返与 RFC 7946 环序共享工具迁至 `vectorize_geometry.py`），同步更新 `router.py`、`__init__.py`、`test_fullstack_audit_20261224.py` 与 `test_georef_restore_endpoints.py`。
+  - 新增 `backend/domains/tiles/georef/raster_cache.py`：独立临时目录按用户隔离暂存重建 GeoTIFF（TTL 20min、上限 24 条 / 每用户 4 条 / 256 MB、`atexit` 清理），`POST /api/georef/restore?defer_download=true` 返回 `raster_id` 供 `GET /api/georef/staged/{raster_id}/download` 按需下载与 `/vectorize/inspect`、`/vectorize` 零上传复用（默认 `defer_download=false` 保持向后兼容）。
+  - `vectorize_engine.py` 新增 `rgb_direct`（指定 RGB/Hex 分块直提，跳过 5×5 开运算保细窄地物）与 `parcel_instances`（零新增依赖 HSV 饱和度/色度/梯度连通分量 + 互斥外扩吸收轮廓边提取独立闭合地块），全模式统一输出顶层 Feature `id` 与 simplestyle 属性；`inspect` 补充 `parcel_candidate_ratio`。
+- **自有 GeoTIFF 提取 `.georef.json` 与导出 PNG/ZIP 往返包**：
+  - 新增 `backend/domains/tiles/georef/geotiff_import.py` 与 `POST /api/georef/from-geotiff`（`64 MB` 上限、TIFF 魔数与 `MemoryFile(driver="GTiff")` 安全读取）：支持 `include_png=false` 零像素快路径提取坐标元数据、正北影像降采样转 RGB/RGBA 并内嵌 `georef` `tEXt`、非正北旋转 GeoTIFF 在 `include_png=true` 时自动校正转正北（纯 JSON 模式拒收并提示）。
+  - `metadata.py` 对 `EPSG:3857`/`900913` 维持严格 Web Mercator 上限，对 CGCS2000 带号/UTM/4326 等坐标系放宽至 `1e8` 边界校验。
+  - 前端新增 `apiGeorefFromGeoTiff` 与 `useGeorefTiffSource.ts`，支持 `zip`（推荐）/ `png` / `jsonOnly` 模式并自动同步 `bbox`、`estimate` 与第 3/4 步 `sidecarFile`；`georefTransfer.ts` 新增 ZIP 打包与拖拽自动解包提取 `.georef.json`。
+- **提示词工程与 Chroma-Key 原位平涂规范**：
+  - `georefPromptPresets.ts` 以 `croplandParcel`（耕地地块提取）替换 `vectorGeojson`，建立 `LAND_COVER_FIXED_PALETTE`（6 类地类固定 RGB）与 4 类单类高反差霓虹平涂色表（道路品红、建筑玫红、水体纯亮青、植被荧光翠绿）单一事实来源，通过 `rgbTupleToHex` 派生 hex。
+  - 引入 5 类模式专属规则 `promptModeRule.{preserve,overlay,segment,stylize,model3d}` 消除旧版光照/阴影/「其余保持原样」自相矛盾，彻底弃用易触发伪透明棋盘格的 `alpha = 0` 默认提示词；选中单类提取预设时自动联动步骤 4 为 `rgb_direct`（`colorTolerance=32`、`morphClean=false`、`simplifyPx=0.8`）。
+- **GeoJSON / KML / KMZ 统一符号读写闭环**：
+  - 新增引擎中立 `frontend/src/domains/common/portrayal/geojsonStyleExchange.ts`（`webgisPresentation` 原生无损 sidecar → `class` 唯一值 → 颜色字段唯一值 ≤256 种 → 逐要素 `sourceStyles` 兜底），打通 OL（`layerExportService.ts` / `useLayerDataImport.ts` / `vectorImportPipeline.ts`）与 Cesium（`cesiumLayerSerialization.ts` / `useCesiumLayerAdapter.ts` / `geojsonLoader.ts`）导出导入符号往返。
+  - `resolve.ts` 的 `class-breaks` 兼容字符串数值属性（如 KML `ExtendedData` 往返）。
+- **面板 UI 与交互架构重构**：
+  - `GeorefStudio.{vue,ts}` 对齐共享 `.panel-shell` / `.panel-header-bar` / `.panel-surface` / `.panel-tabs` / `AccordionCard` 体系，升级为固定渐变头 + 4 步 `role="tablist"` 向导条（键盘导航）+ 上下文胶囊条 + `v-show` 保活滚动体 + 吸底动作坞。
+  - `GeorefVectorizeWorkbench.{vue,ts}` 新增 `hideActionBar` prop、统一三卡结构、`AccordionCard` 高级设置与填充轨滑杆。
+  - 拆出 `useGeorefExport.ts`、`useGeorefBasemapSync.ts`、`useGeorefVectorizeRules.ts`（严守 TS 700 行棘轮）；新增 `georefLocalTiffExport.test.ts`、`georefStudioPanel.test.ts`、`geojsonStyleExchange.test.ts` 并同步前后端结构树。
+
 ### V3.7.53 (2026-12-25) — 暂存区三路整合：Security & Quality 治理、AI 影像地理重建矢量化闭环、三源建筑拓扑内核升级及 Code Review 修复（L2；本批暂存区整合为唯一版本）
 
 > **版本归并说明**：HEAD（V3.7.52 `b9a0d197b`）之后暂存区的 72 个文件（三大主题批次）与本轮三路并行 Code Review 缺陷修复、Landing 首页说明文案同步统一归并为唯一正式版本 **V3.7.53**。过程日志见 [安全残留清理](../LLM_record/26-12/2026-12-25/2026-12-25-security-residual-alerts-cleanup.md)、[Pillow #188 审计加固](../LLM_record/26-12/2026-12-25/2026-12-25-pillow-dependabot-188-audit-and-hardening.md)、[AI 影像矢量化闭环](../LLM_record/26-12/2026-12-25/2026-12-25-georef-raster-to-vector.md)、[三源矢量瓦片拓扑升级](../LLM_record/26-12/2026-12-25/2026-12-25-vector-tile-topology-upgrade.md) 与 [V3.7.53 暂存区三路并行审查与归并日志](../LLM_record/26-12/2026-12-25/2026-12-25-v3753-staged-review-and-consolidation.md)。

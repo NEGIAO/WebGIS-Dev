@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
-"""`/api/georef/restore-vector` 与 `/restore-3d` 的 HTTP 契约回归（V3.7.38 审查修复）。
-
-引擎单测只覆盖坐标数学；本文件固定前端实际依赖的传输契约：
-登录/限频、强制 sidecar、400/413 错误、Content-Disposition、统计响应头与 CORS 暴露。
+"""`/api/georef/restore`（含 `defer_download` 暂存）、`/staged/{raster_id}/download`、
+`/restore-3d` 与 `raster_id` 复用矢量化端点的 HTTP 契约回归。
 """
 
 from __future__ import annotations
@@ -16,9 +14,9 @@ import uuid
 import zipfile
 from pathlib import Path
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 from starlette.middleware.cors import CORSMiddleware
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +25,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from api.auth import require_login  # noqa: E402
 from domains.tiles.georef.metadata import GeorefMetadata  # noqa: E402
+from domains.tiles.georef.raster_cache import clear_staged_rasters  # noqa: E402
 
 router_module = importlib.import_module("domains.tiles.georef.router")  # noqa: E402
 
@@ -36,22 +35,36 @@ META = GeorefMetadata(
     y0=3238443.8633,
     width_m=256.0,
     height_m=192.0,
-    out_w=1024,
-    out_h=768,
+    out_w=64,
+    out_h=48,
 )
 
 
-def _sidecar() -> tuple[tuple[str, bytes, str], ...]:
+def _sidecar() -> tuple[str, bytes, str]:
     return (
-        ("meta.georef.json", META.model_dump_json().encode("utf-8"), "application/json"),
+        "meta.georef.json",
+        META.model_dump_json().encode("utf-8"),
+        "application/json",
     )
 
 
-def _make_client() -> TestClient:
+def _make_png() -> bytes:
+    import numpy as np
+
+    arr = np.zeros((48, 64, 3), dtype=np.uint8)
+    arr[:, :] = (40, 60, 40)
+    arr[10:38, 12:52] = (239, 68, 68)
+    buf = io.BytesIO()
+    Image.fromarray(arr, "RGB").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _make_client(username: str | None = None) -> TestClient:
     app = FastAPI()
     app.include_router(router_module.router)
+    user = username or f"georef-endpoint-test-{uuid.uuid4().hex[:10]}"
     app.dependency_overrides[require_login] = lambda: {
-        "username": f"georef-endpoint-test-{uuid.uuid4().hex[:10]}",
+        "username": user,
         "role": "registered",
     }
     return TestClient(app)
@@ -75,68 +88,95 @@ def _glb() -> bytes:
     )
 
 
-def test_restore_vector_http_contract():
-    geojson = {
-        "type": "FeatureCollection",
-        "features": [{
-            "type": "Feature",
-            "geometry": {"type": "Polygon", "coordinates": [[
-                [0, 0], [1024, 0], [1024, 768], [0, 768], [0, 0],
-            ]]},
-            "properties": {"name": "A"},
-        }],
-    }
-    files = {
-        "geojson": ("local.geojson", json.dumps(geojson).encode("utf-8"), "application/geo+json"),
-        "metadata": _sidecar()[0],
-    }
-    with _make_client() as client:
-        response = client.post("/api/georef/restore-vector", files=files)
+def test_restore_staged_download_isolation_and_vectorize_reuse():
+    clear_staged_rasters()
+    owner_a = f"alice-{uuid.uuid4().hex[:6]}"
+    owner_b = f"bob-{uuid.uuid4().hex[:6]}"
+    png_bytes = _make_png()
 
-    assert response.status_code == 200, response.text
-    assert response.headers["content-type"].startswith("application/geo+json")
-    assert "attachment;" in response.headers["content-disposition"]
-    assert "local_restored.geojson" in response.headers["content-disposition"]
-    assert response.headers["x-georef-feature-count"] == "1"
-    assert "x-georef-repaired-features" not in response.headers
-    assert "x-georef-out-of-bounds" not in response.headers
-    payload = response.json()
-    assert payload["type"] == "FeatureCollection"
-    assert payload["features"][0]["properties"] == {"name": "A"}
-
-
-def test_restore_vector_requires_metadata_and_rejects_empty(monkeypatch):
-    empty = ("local.geojson", b"", "application/geo+json")
-    with _make_client() as client:
-        # FastAPI 在端点前拦截缺失的 multipart 字段
-        missing = client.post("/api/georef/restore-vector", files={"geojson": empty})
-        no_data = client.post(
-            "/api/georef/restore-vector",
-            files={"geojson": empty, "metadata": _sidecar()[0]},
-        )
-    assert missing.status_code == 422
-    assert no_data.status_code == 400
-    assert "为空" in no_data.json()["detail"]
-
-    # 缩小运行时上限，避免为 413 分支分配 16MB 测试载荷
-    monkeypatch.setattr(router_module, "MAX_GEOJSON_BYTES", 16)
-    payload = b'{"type":"Point","coordinates":[0,0]}'
-    with _make_client() as client:
-        oversize = client.post(
-            "/api/georef/restore-vector",
+    with _make_client(owner_a) as client_a:
+        staged_res = client_a.post(
+            "/api/georef/restore",
+            params={"defer_download": "true"},
             files={
-                "geojson": ("local.geojson", payload, "application/geo+json"),
-                "metadata": _sidecar()[0],
+                "image": ("scene.png", png_bytes, "image/png"),
+                "metadata": _sidecar(),
             },
         )
-    assert oversize.status_code == 413
-    assert "16MB" in oversize.json()["detail"]
+        assert staged_res.status_code == 200, staged_res.text
+        staged = staged_res.json()
+        assert staged["status"] == "success"
+        raster_id = staged["raster_id"]
+        assert len(raster_id) == 32
+        assert staged["width"] == 64
+        assert staged["height"] == 48
+        assert staged["size_bytes"] > 0
+        assert staged["expires_in_sec"] > 0
+
+        # 本人可按需下载
+        dl = client_a.get(f"/api/georef/staged/{raster_id}/download")
+        assert dl.status_code == 200
+        assert dl.headers["content-type"].startswith("image/tiff")
+        assert len(dl.content) == staged["size_bytes"]
+
+        # 复用 raster_id 免上传预检
+        inspect_res = client_a.post(
+            "/api/georef/vectorize/inspect",
+            data={"raster_id": raster_id},
+        )
+        assert inspect_res.status_code == 200, inspect_res.text
+        inspect_json = inspect_res.json()
+        assert inspect_json["has_georef"] is True
+        assert inspect_json["georef_source"] == "geotiff"
+
+        # 复用 raster_id 免上传矢量化（指定 RGB 直提）
+        cfg = json.dumps({
+            "mode": "rgb_direct",
+            "classes": [{"class_id": "building", "class_cn": "建设用地", "colors": ["#ef4444"]}],
+            "color_tolerance": 20,
+            "morph_clean": False,
+            "smooth_contour": False,
+            "simplify_px": 0.0,
+            "min_area_m2": 1.0,
+        })
+        vec_res = client_a.post(
+            "/api/georef/vectorize",
+            data={"raster_id": raster_id, "config": cfg},
+        )
+        assert vec_res.status_code == 200, vec_res.text
+        assert int(vec_res.headers["x-georef-feature-count"]) == 1
+        fc = vec_res.json()
+        feat = fc["features"][0]
+        assert feat["id"] == feat["properties"]["id"]
+        assert feat["properties"]["fill"] == "#ef4444"
+        assert feat["properties"]["class"] == "building"
+
+        # 既无 image 也无 raster_id 返回 400
+        empty_inspect = client_a.post("/api/georef/vectorize/inspect")
+        assert empty_inspect.status_code == 400
+
+        # 非法 / 未知 raster_id 返回 404
+        assert client_a.get("/api/georef/staged/not-a-valid-id/download").status_code == 404
+        assert client_a.get(f"/api/georef/staged/{'0' * 32}/download").status_code == 404
+
+    # 跨用户隔离：bob 不得访问 alice 的暂存 GeoTIFF
+    with _make_client(owner_b) as client_b:
+        assert client_b.get(f"/api/georef/staged/{raster_id}/download").status_code == 404
+        assert client_b.post("/api/georef/vectorize/inspect", data={"raster_id": raster_id}).status_code == 404
+
+    clear_staged_rasters()
+
+
+def test_restore_vector_route_removed():
+    with _make_client() as client:
+        res = client.post("/api/georef/restore-vector")
+    assert res.status_code in (404, 405)
 
 
 def test_restore_3d_http_contract():
     files = {
         "model": ("building.glb", _glb(), "model/gltf-binary"),
-        "metadata": _sidecar()[0],
+        "metadata": _sidecar(),
     }
     with _make_client() as client:
         response = client.post(
@@ -177,20 +217,10 @@ def test_cors_exposes_new_georef_headers():
         "x-georef-3d-scale-mode",
         "x-georef-3d-ground-size",
         "x-georef-3d-auto-scale",
+        "x-georef-vectorize-mode",
+        "x-georef-vectorize-total-area",
+        "x-georef-vectorize-classes",
     } <= exposed
-
-
-@pytest.mark.parametrize("bad_mode", ["normalized_2", "canvas_fit"])
-def test_restore_vector_rejects_invalid_coord_space(bad_mode):
-    files = {
-        "geojson": ("local.geojson", b'{"type":"Point","coordinates":[0,0]}', "application/geo+json"),
-        "metadata": _sidecar()[0],
-    }
-    with _make_client() as client:
-        response = client.post(
-            "/api/georef/restore-vector", files=files, params={"coord_space": bad_mode}
-        )
-    assert response.status_code == 400
 
 
 def test_restore_3d_returns_400_for_malformed_glb_and_invalid_crs():
@@ -215,7 +245,7 @@ def test_restore_3d_returns_400_for_malformed_glb_and_invalid_crs():
     with _make_client() as client:
         malformed = client.post(
             "/api/georef/restore-3d",
-            files={"model": ("broken.glb", bad_glb, "model/gltf-binary"), "metadata": _sidecar()[0]},
+            files={"model": ("broken.glb", bad_glb, "model/gltf-binary"), "metadata": _sidecar()},
         )
         invalid_crs = client.post(
             "/api/georef/restore-3d",

@@ -1,175 +1,126 @@
 /**
  * 功能名称：影像坐标往返面板（SidePanel 独立面板）
- * 日    期：2026-12-11
- * 说    明：三段式向导——框选底图导出带坐标 PNG → 外部平台编辑 → 回注为 GeoTIFF/GeoJSON/3D Tiles。
- *          文件投放与校验委托 useGeorefDropzone，回注流程委托 useGeorefRestore，
- *          提示词与校验纯函数在 georefPromptBuilder.ts。
+ * 说    明：四步聚焦向导——1 导出 ZIP/PNG 坐标包 → 2 AI 生图提示词 → 3 坐标重建（GeoTIFF 暂存 / 3D Tiles）
+ *           → 4 可选影像矢量化（支持免重传复用步骤 3 暂存 GeoTIFF）。
  */
 import {
-    computed, defineComponent, onBeforeUnmount, onMounted, reactive, ref, watch,
-    type ComputedRef, type ExtractPropTypes, type Ref, type SetupContext,
+    computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch,
+    type ExtractPropTypes, type Ref, type SetupContext,
 } from 'vue';
 import {
-    ArrowRight, Box, CheckCircle2, Clipboard, Download, FileCode2, FileText,
-    ImagePlus, Layers, Loader2, Shapes, TriangleAlert, Upload, X,
+    Archive, ArrowLeft, ArrowRight, Box, Check, CheckCircle2, ChevronDown, ChevronUp,
+    Clipboard, Download, FileText, HardDrive, ImagePlus, Layers, Loader2, RefreshCw,
+    Shapes, Sparkles, TriangleAlert, Upload, X,
 } from '@lucide/vue';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
+import AccordionCard from '@common/ui/AccordionCard.vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import GeorefVectorizeWorkbench from './GeorefVectorizeWorkbench.vue';
-import { createLayerConfigs } from '@/constants';
 import { loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
+import { formatMetric } from '@common/data-import/utils/georefTransfer';
+import type { GeorefAspectRatioId } from '@common/data-import/utils/georefAspectRatio';
 import {
-    listDownloadablePresets,
-    type DownloadablePreset,
-} from '@common/data-import/utils/basemapTemplate';
-import {
-    apiGeorefEstimate,
-    apiGeorefExport,
-    type GeorefEstimateResult,
-    type GeorefMetadata,
-} from '@/api/georef';
-import {
-    base64ToBlob,
-    formatMetric,
-    metadataToBlob,
-    safeFileName,
-} from '@common/data-import/utils/georefTransfer';
-import {
-    GEOREF_ASPECT_RATIO_PRESETS,
-    computeExpectedOutputSize,
-    getAspectRatioValue,
-    type GeorefAspectRatioId,
-} from '@common/data-import/utils/georefAspectRatio';
-import {
+    CROPLAND_PARCEL_SAMPLE_COLORS,
     DEFAULT_GEOREF_PROMPT_PRESET_ID,
     GEOREF_PROMPT_PRESETS,
+    LAND_COVER_FIXED_PALETTE,
     resolveGeorefPromptPreset,
     type GeorefPromptPresetId,
 } from '@common/data-import/utils/georefPromptPresets';
-import { triggerBrowserDownload } from '@common/utils/browserDownload';
 import { copyToClipboard } from '@common/utils/clipboard';
-import { getActiveMapEngineAdapter } from '@common/map-adapter';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
-import { withImportMask } from '@common/data-import/yieldUi';
-import { setLoadingProgressDetail } from '@common/ui/loading';
 import { buildGeorefPromptText, type GeorefRestoreMode } from '../utils/georefPromptBuilder';
+import {
+    bindBasemapSyncHost,
+    pushBasemapToMapHost,
+    useGeorefBasemapSync,
+} from '../composables/useGeorefBasemapSync';
 import { useGeorefDropzone } from '../composables/useGeorefDropzone';
-import { useGeorefRestore, type LastRestoredRaster } from '../composables/useGeorefRestore';
+import { useGeorefExport, type GeorefExportController } from '../composables/useGeorefExport';
+import { useGeorefRestore } from '../composables/useGeorefRestore';
+import { useGeorefTiffSource, type GeorefTiffSourceController } from '../composables/useGeorefTiffSource';
 import { useGeorefVectorize, type GeorefVectorizeController } from '../composables/useGeorefVectorize';
 
 type EmitsType = ['close', 'restore-ready'];
+type WizardStep = 1 | 2 | 3 | 4;
 const propDefine = {} as const;
 export type GeorefStudioProps = ExtractPropTypes<typeof propDefine>;
 
-const DEFAULT_BBOX = { minLon: 113.90, minLat: 34.80, maxLon: 113.93, maxLat: 34.82 };
-/** 导出画质三档：默认保持 V3.7.28 的 1024px；上限 2048 避免超出视觉 API 合理输入尺寸 */
-const EDGE_TIERS = [
-    { value: 1024, labelKey: 'georef.qualityStandard' },
-    { value: 1536, labelKey: 'georef.qualityHd' },
-    { value: 2048, labelKey: 'georef.qualityUltra' },
-];
+const QUALITY_TIER_DEFS = [
+    { value: 1024, labelKey: 'georef.qualityTierStandard' },
+    { value: 1536, labelKey: 'georef.qualityTierHd' },
+    { value: 2048, labelKey: 'georef.qualityTierUltra' },
+] as const;
+
+const LOCAL_TIF_TIER_DEFS = [
+    { value: 2048, labelKey: 'georef.qualityTierUltra' },
+    { value: 1536, labelKey: 'georef.qualityTierHd' },
+    { value: 1024, labelKey: 'georef.qualityTierStandard' },
+    { value: 0, labelKey: 'georef.localTifTierNative' },
+] as const;
+
+const RATIO_PREVIEW_BOXES: Record<GeorefAspectRatioId, { width: string; height: string }> = {
+    '1:1': { width: '16px', height: '16px' },
+    '9:16': { width: '10px', height: '18px' },
+    '3:4': { width: '13px', height: '17px' },
+    '4:3': { width: '18px', height: '14px' },
+    '16:9': { width: '20px', height: '11px' },
+    free: { width: '18px', height: '14px' },
+};
+
+const COPY_FEEDBACK_MS = 1800;
+
+type DropzoneMembers = ReturnType<typeof useGeorefDropzone>;
+type RestoreMembers = ReturnType<typeof useGeorefRestore>;
+type BasemapSyncController = ReturnType<typeof useGeorefBasemapSync>;
+type BasemapMembers = Omit<BasemapSyncController, 'dispose' | 'refreshLayerConfigs' | 'setupWatchers'>;
+type ExportMembers = Omit<GeorefExportController, 'dispose' | 'scheduleEstimate' | 'refreshEstimate' | 'setExtractedExport'>;
+type GeorefStudioExposed = Instance & DropzoneMembers & RestoreMembers & BasemapMembers & ExportMembers;
 
 export default defineComponent({
     name: 'GeorefStudio',
     components: {
-        ArrowRight, Box, CheckCircle2, Clipboard, Download, ExtentPicker, FileCode2, FileText,
-        GeorefVectorizeWorkbench, ImagePlus, Layers, Loader2, Shapes, ThemedSelect, TriangleAlert, Upload, X,
+        AccordionCard, Archive, ArrowLeft, ArrowRight, Box, Check, CheckCircle2, ChevronDown,
+        ChevronUp, Clipboard, Download, ExtentPicker, FileText, GeorefVectorizeWorkbench,
+        HardDrive, ImagePlus, Layers, Loader2, RefreshCw, Shapes, Sparkles, ThemedSelect,
+        TriangleAlert, Upload, X,
     },
     props: propDefine,
     emits: ['close', 'restore-ready'],
     setup(props, ctx) {
-        return new Instance(props as GeorefStudioProps, ctx as SetupContext<EmitsType>);
+        return new Instance(props as GeorefStudioProps, ctx as SetupContext<EmitsType>) as GeorefStudioExposed;
     },
 });
 
-/** 面板实例：持有表单状态、导出/还原编排与提示文案。 */
+/** 面板实例：编排四步聚焦向导、跨步上下文胶囊、复制反馈、预览图与吸底动作坞。 */
 export class Instance {
     public emit!: SetupContext<EmitsType>['emit'];
     public t!: (key: string, params?: Record<string, any>) => string;
     private message: ReturnType<typeof useMessage>;
 
-    // ── 导出表单 ──
-    public bbox = reactive({ ...DEFAULT_BBOX });
-    public hasExtent = ref(false);
-    /** 默认锁定 1:1 标准画幅，避免自由框选出非标准比例导致多模态生图变形 */
-    public aspectRatioId = ref<GeorefAspectRatioId>('1:1');
-    public readonly aspectRatioPresets = GEOREF_ASPECT_RATIO_PRESETS;
-    public selectedPreset = ref('');
+    public activeStep = ref<WizardStep>(1);
+    public bodyScrollRef = ref<HTMLElement | null>(null);
+    public promptExpanded = ref(false);
+    public promptJustCopied = ref(false);
+    public promptCopiedOnce = ref(false);
+    public editedImagePreviewUrl = ref('');
     public customTemplate = ref('');
-    public maxEdge = ref<number>(1024);
-    public estimate = ref<GeorefEstimateResult | null>(null);
-    public estimating = ref(false);
-    public exporting = ref(false);
-    public estimateError = ref('');
-    public exported = ref<{
-        pngBlob: Blob;
-        metaBlob: Blob;
-        meta: GeorefMetadata;
-        imageFilename: string;
-        metaFilename: string;
-    } | null>(null);
-    public outputName = ref('');
-    public progressText = ref('');
 
-    // ── 拖拽投放（useGeorefDropzone） ──
-    public editedFile!: Ref<File | null>;
-    public sidecarFile!: Ref<File | null>;
-    public sidecarAutoFilled!: Ref<boolean>;
-    public imageDragging!: Ref<boolean>;
-    public sidecarDragging!: Ref<boolean>;
-    public fileError!: Ref<string>;
-    public imageInput!: Ref<HTMLInputElement | null>;
-    public sidecarInput!: Ref<HTMLInputElement | null>;
-    public formatFileSize!: (bytes: number) => string;
-    public onDragOver!: (event: DragEvent, kind: 'image' | 'sidecar') => void;
-    public onDragLeave!: (event: DragEvent, kind: 'image' | 'sidecar') => void;
-    public onImageDrop!: (event: DragEvent) => void;
-    public onSidecarDrop!: (event: DragEvent) => void;
-    public openImagePicker!: () => void;
-    public openSidecarPicker!: () => void;
-    public onImageInput!: (event: Event) => void;
-    public onSidecarInput!: (event: Event) => void;
-    public removeImage!: () => void;
-    public removeSidecar!: () => void;
-
-    // ── 还原表单（useGeorefRestore） ──
-    public restoreMode!: Ref<GeorefRestoreMode>;
-    public coordSpace!: Ref<'pixel' | 'normalized_1' | 'normalized_1000'>;
-    public scaleMode!: Ref<'metric_enu' | 'canvas_fit'>;
-    public altitudeM!: Ref<number>;
-    public headingDeg!: Ref<number>;
-    public restoreSummary!: Ref<string>;
-    public restoring!: Ref<boolean>;
-    public aspectWarning!: Ref<boolean>;
-    public downscaledWarning!: Ref<boolean>;
-    public alphaPreserved!: Ref<boolean>;
-    public lastRestoredRaster!: Ref<LastRestoredRaster | null>;
+    private dropzone!: DropzoneMembers;
+    private restoreState!: RestoreMembers;
+    public exportState!: GeorefExportController;
+    public tiffSource!: GeorefTiffSourceController;
     public vectorize!: GeorefVectorizeController;
-    public coordSpaceOptions!: ComputedRef<Array<{ value: string; label: string }>>;
-    public scaleModeOptions!: ComputedRef<Array<{ value: string; label: string }>>;
-    public restoreModes!: Array<{ value: GeorefRestoreMode; labelKey: string }>;
-    public onCoordSpaceChange!: (value: string | number) => void;
-    public onScaleModeChange!: (value: string | number) => void;
-    public onRestoreModeChange!: (mode: GeorefRestoreMode) => void;
-    public restoreBtnLabel!: ComputedRef<string>;
-    public restoreTif!: () => Promise<void>;
+    public readonly landCoverPalette = LAND_COVER_FIXED_PALETTE;
+    public readonly croplandSampleColors = CROPLAND_PARCEL_SAMPLE_COLORS;
+    public readonly promptPresets = GEOREF_PROMPT_PRESETS;
+    public activePromptPresetId = ref<GeorefPromptPresetId>(DEFAULT_GEOREF_PROMPT_PRESET_ID);
 
-    // ── 底图预设 ──
-    public edgeOptions = computed(() =>
-        EDGE_TIERS.map((tier) => ({ value: tier.value, label: this.t(tier.labelKey) })),
-    );
-    public layerConfigVersion = ref(0);
-    private layerConfigMap = new Map<string, any>();
-    private layerConfigBuilt = false;
-    private tiandituTk = '';
-    private ovitalTdtkey = '';
-    private henuArcgisToken = '';
-    private estimateTimer: ReturnType<typeof setTimeout> | null = null;
-    private estimateSeq = 0;
+    public unbindBasemapSync: (() => void) | null = null;
+    private basemapSync!: BasemapSyncController;
+    private copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
     private isUnmounted = false;
-    /** 当前订阅的底图变更解绑函数（引擎切换时需先解绑再重订） */
-    private unbindBasemapSync: (() => void) | null = null;
 
     constructor(_props: GeorefStudioProps, ctx: SetupContext<EmitsType>) {
         this.emit = ctx.emit;
@@ -177,70 +128,77 @@ export class Instance {
         const { t } = useLocale();
         this.t = t;
 
-        const dropzone = useGeorefDropzone({
-            getRestoreMode: () => this.restoreMode.value,
+        this.dropzone = useGeorefDropzone({
+            getRestoreMode: () => this.restoreState.restoreMode.value,
             onImageAccepted: () => {
-                this.aspectWarning.value = false;
-                this.restoreSummary.value = '';
-                this.lastRestoredRaster.value = null;
+                this.restoreState.aspectWarning.value = false;
+                this.restoreState.downscaledWarning.value = false;
+                this.restoreState.alphaPreserved.value = false;
+                this.restoreState.restoreSummary.value = '';
+                this.restoreState.lastRestoredRaster.value = null;
             },
             message: this.message,
             t: this.t,
         });
-        this.editedFile = dropzone.editedFile;
-        this.sidecarFile = dropzone.sidecarFile;
-        this.sidecarAutoFilled = dropzone.sidecarAutoFilled;
-        this.imageDragging = dropzone.imageDragging;
-        this.sidecarDragging = dropzone.sidecarDragging;
-        this.fileError = dropzone.fileError;
-        this.imageInput = dropzone.imageInput;
-        this.sidecarInput = dropzone.sidecarInput;
-        this.formatFileSize = dropzone.formatFileSize;
-        this.onDragOver = dropzone.onDragOver;
-        this.onDragLeave = dropzone.onDragLeave;
-        this.onImageDrop = dropzone.onImageDrop;
-        this.onSidecarDrop = dropzone.onSidecarDrop;
-        this.openImagePicker = dropzone.openImagePicker;
-        this.openSidecarPicker = dropzone.openSidecarPicker;
-        this.onImageInput = dropzone.onImageInput;
-        this.onSidecarInput = dropzone.onSidecarInput;
-        this.removeImage = dropzone.removeImage;
-        this.removeSidecar = dropzone.removeSidecar;
+        Object.assign(this, this.dropzone);
 
-        const restore = useGeorefRestore({
-            editedFile: this.editedFile,
-            sidecarFile: this.sidecarFile,
-            fileError: this.fileError,
-            imageInput: this.imageInput,
-            progressText: this.progressText,
-            outputBase: this.outputBase,
+        this.basemapSync = useGeorefBasemapSync({
+            customTemplate: this.customTemplate,
+            onPresetChanged: () => this.exportState?.scheduleEstimate(0),
+            message: this.message,
+            t: this.t,
+        });
+        Object.assign(this, {
+            selectedPreset: this.basemapSync.selectedPreset,
+            layerConfigVersion: this.basemapSync.layerConfigVersion,
+            tilePresets: this.basemapSync.tilePresets,
+            presetOptions: this.basemapSync.presetOptions,
+            activePreset: this.basemapSync.activePreset,
+            isCustomPreset: this.basemapSync.isCustomPreset,
+            tileTemplate: this.basemapSync.tileTemplate,
+            onPresetChange: this.basemapSync.onPresetChange,
+        });
+
+        this.exportState = useGeorefExport({
+            tileTemplate: this.basemapSync.tileTemplate,
+            activePreset: this.basemapSync.activePreset,
+            isBusyExternal: computed(() => this.restoreState?.restoring.value ?? false) as unknown as Ref<boolean>,
+            isUnmounted: () => this.isUnmounted,
+            onAutoFillSidecar: (metaBlob, base) => this.autoFillSidecar(metaBlob, base),
+            message: this.message,
+            t: this.t,
+        });
+        const { dispose: _ed, scheduleEstimate: _se, refreshEstimate: _re, setExtractedExport: _ee, ...exportPublic } = this.exportState;
+        void _ed; void _se; void _re; void _ee;
+        Object.assign(this, exportPublic);
+
+        this.restoreState = useGeorefRestore({
+            editedFile: this.dropzone.editedFile,
+            sidecarFile: this.dropzone.sidecarFile,
+            fileError: this.dropzone.fileError,
+            imageInput: this.dropzone.imageInput,
+            progressText: this.exportState.progressText,
+            outputBase: this.exportState.outputBase,
             isUnmounted: () => this.isUnmounted,
             onRestoreReady: (payload) => this.emit('restore-ready', payload),
             message: this.message,
             t: this.t,
         });
-        this.restoreMode = restore.restoreMode;
-        this.coordSpace = restore.coordSpace;
-        this.scaleMode = restore.scaleMode;
-        this.altitudeM = restore.altitudeM;
-        this.headingDeg = restore.headingDeg;
-        this.restoreSummary = restore.restoreSummary;
-        this.restoring = restore.restoring;
-        this.aspectWarning = restore.aspectWarning;
-        this.downscaledWarning = restore.downscaledWarning;
-        this.alphaPreserved = restore.alphaPreserved;
-        this.lastRestoredRaster = restore.lastRestoredRaster;
-        this.coordSpaceOptions = restore.coordSpaceOptions;
-        this.scaleModeOptions = restore.scaleModeOptions;
-        this.restoreModes = restore.restoreModes;
-        this.onCoordSpaceChange = restore.onCoordSpaceChange;
-        this.onScaleModeChange = restore.onScaleModeChange;
-        this.onRestoreModeChange = restore.onRestoreModeChange;
-        this.restoreBtnLabel = restore.restoreBtnLabel;
-        this.restoreTif = restore.restoreTif;
+        Object.assign(this, this.restoreState);
+
+        this.tiffSource = useGeorefTiffSource({
+            outputBase: this.exportState.outputBase,
+            isUnmounted: () => this.isUnmounted,
+            message: this.message,
+            t: this.t,
+            onExtracted: (payload) => {
+                this.exportState.setExtractedExport(payload);
+                this.autoFillSidecar(payload.metaBlob, payload.baseName);
+            },
+        });
 
         this.vectorize = useGeorefVectorize({
-            outputBase: this.outputBase,
+            outputBase: this.exportState.outputBase,
             isUnmounted: () => this.isUnmounted,
             onVectorReady: (payload) => this.emit('restore-ready', payload),
             message: this.message,
@@ -250,225 +208,313 @@ export class Instance {
         this.init();
     }
 
-    // ── 派生 ──
+    // ── 派生状态 ──
 
-    public tilePresets = computed<DownloadablePreset[]>(() => {
-        void this.layerConfigVersion.value;
-        return listDownloadablePresets(this.layerConfigMap);
-    });
-
-    public presetOptions = computed(() =>
-        this.tilePresets.value.map((preset) => ({ value: preset.id, label: preset.label })),
+    public qualityTiers = computed(() =>
+        QUALITY_TIER_DEFS.map((item) => ({ value: item.value, label: this.t(item.labelKey) })),
     );
 
-    public activePreset = computed(() =>
-        this.tilePresets.value.find((preset) => preset.id === this.selectedPreset.value) || null,
+    public localTifEdgeTiers = computed(() =>
+        LOCAL_TIF_TIER_DEFS.map((item) => ({ value: item.value, label: this.t(item.labelKey) })),
     );
 
-    public isCustomPreset = computed(() => this.activePreset.value?.isCustom === true);
+    public stepDone = computed(() => ({
+        s1: Boolean(this.exportState.exported.value),
+        s2: this.promptCopiedOnce.value,
+        s3: Boolean(this.restoreState.lastRestoredRaster.value),
+        s4: Boolean(this.vectorize.resultSummary.value?.featureCount),
+    }));
 
-    public tileTemplate = computed(() => {
-        if (this.isCustomPreset.value) return this.customTemplate.value.trim();
-        return this.activePreset.value?.template || '';
+    public steps = computed<Array<{ id: WizardStep; shortLabel: string; done: boolean }>>(() => [
+        { id: 1, shortLabel: this.t('georef.step1Short'), done: this.stepDone.value.s1 },
+        { id: 2, shortLabel: this.t('georef.step2Short'), done: this.stepDone.value.s2 },
+        { id: 3, shortLabel: this.t('georef.step3Short'), done: this.stepDone.value.s3 },
+        { id: 4, shortLabel: this.t('georef.step4Short'), done: this.stepDone.value.s4 },
+    ]);
+
+    public currentStepDone = computed(() => {
+        const s = this.activeStep.value;
+        if (s === 1) return this.stepDone.value.s1;
+        if (s === 2) return this.stepDone.value.s2;
+        if (s === 3) return this.stepDone.value.s3;
+        return this.stepDone.value.s4;
     });
 
-    public extentLabel = computed(() => {
-        const { minLon, minLat, maxLon, maxLat } = this.bbox;
-        return `${formatMetric(minLon, 5)}, ${formatMetric(minLat, 5)} → ${formatMetric(maxLon, 5)}, ${formatMetric(maxLat, 5)}`;
-    });
-
-    public estimateText = computed(() => {
-        const info = this.estimate.value;
-        if (!info) return this.estimateError.value || '';
-        return this.t('georef.estimate', {
-            z: info.zoom,
-            tiles: info.tile_count,
-            w: info.out_w,
-            h: info.out_h,
-            res: formatMetric(info.resolution_m, 2),
-            gw: formatMetric(info.ground_width_m, 0),
-            gh: formatMetric(info.ground_height_m, 0),
-        });
-    });
-
-    public activeAspectRatio = computed<number | null>(() => getAspectRatioValue(this.aspectRatioId.value));
-
-    public isFreeAspectRatio = computed(() => this.aspectRatioId.value === 'free');
-
-    public expectedSize = computed(() => {
-        const info = this.estimate.value;
-        if (info?.out_w && info?.out_h) {
-            return { width: info.out_w, height: info.out_h };
+    public contextPills = computed<Array<{ id: string; step: WizardStep; label: string; tone: 'info' | 'ok' }>>(() => {
+        const pills: Array<{ id: string; step: WizardStep; label: string; tone: 'info' | 'ok' }> = [];
+        if (this.exportState.exported.value) {
+            const meta = this.exportState.exported.value.meta;
+            pills.push({
+                id: 'frame',
+                step: 1,
+                label: this.t('georef.contextBoundSpec', {
+                    w: meta.out_w,
+                    h: meta.out_h,
+                    ratio: this.exportState.aspectRatioId.value === 'free'
+                        ? `${meta.out_w}:${meta.out_h}`
+                        : this.exportState.aspectRatioId.value,
+                }),
+                tone: 'info',
+            });
         }
-        return computeExpectedOutputSize(Number(this.maxEdge.value), this.activeAspectRatio.value);
-    });
-
-    public aspectRatioHint = computed(() => {
-        const size = this.expectedSize.value;
-        if (this.isFreeAspectRatio.value) {
-            return this.t('georef.aspectRatioFreeWarn', { w: size.width, h: size.height });
+        if (this.dropzone.sidecarAutoFilled.value && this.dropzone.sidecarFile.value) {
+            pills.push({ id: 'sidecar', step: 3, label: this.t('georef.contextSidecarReady'), tone: 'ok' });
         }
-        return this.t('georef.aspectRatioPresetHint', {
-            ratio: this.aspectRatioId.value,
-            w: size.width,
-            h: size.height,
-        });
+        if (this.restoreState.lastRestoredRaster.value) {
+            pills.push({ id: 'staged', step: 3, label: this.t('georef.contextStagedReady'), tone: 'ok' });
+        }
+        return pills;
     });
 
-    public selectAspectRatio = (id: GeorefAspectRatioId): void => {
-        this.aspectRatioId.value = id;
-    };
-
-    public promptPresets = GEOREF_PROMPT_PRESETS;
-    public activePromptPresetId = ref<GeorefPromptPresetId>(DEFAULT_GEOREF_PROMPT_PRESET_ID);
+    public hasContextPills = computed(() => this.contextPills.value.length > 0);
     public activePromptPreset = computed(() => resolveGeorefPromptPreset(this.activePromptPresetId.value));
 
     public promptText = computed(() => buildGeorefPromptText({
-        estimate: this.estimate.value,
-        expectedSize: this.expectedSize.value,
-        aspectRatioId: this.aspectRatioId.value,
-        bbox: this.bbox,
+        estimate: this.exportState.estimate.value,
+        expectedSize: this.exportState.expectedSize.value,
+        aspectRatioId: this.exportState.aspectRatioId.value,
+        bbox: this.exportState.bbox,
         taskKey: this.activePromptPreset.value.taskKey,
+        presetId: this.activePromptPresetId.value,
         t: this.t,
     }));
 
-    public selectPromptPreset = async (id: GeorefPromptPresetId): Promise<void> => {
-        this.activePromptPresetId.value = id;
-        await copyToClipboard(this.promptText.value);
-        this.message.success(this.t('georef.promptPresetCopied'));
-    };
-
-    /** 自定义输出名（已清洗）；留空时返回空串，由调用方回落后端/服务端生成名。 */
-    public outputBase = computed(() => {
-        const raw = String(this.outputName.value || '').trim();
-        return raw ? safeFileName(raw) : '';
+    public sidecarAutoReadyTitle = computed(() => {
+        const meta = this.exportState.exported.value?.meta;
+        return meta
+            ? this.t('georef.sidecarAutoReadyTitle', { w: meta.out_w, h: meta.out_h })
+            : this.t('georef.contextSidecarReady');
     });
 
     public sidecarAutoHint = computed(() => {
-        const meta = this.exported.value?.meta;
+        const meta = this.exportState.exported.value?.meta;
         if (!meta) return '';
         const box = Array.isArray(meta.bbox_4326) && meta.bbox_4326.length === 4
             ? meta.bbox_4326.map((value) => formatMetric(value, 4)).join(', ')
             : '';
-        return this.t('georef.sidecarAutoFilled', {
-            w: meta.out_w,
-            h: meta.out_h,
-            box: box || '—',
-        });
+        return this.t('georef.sidecarAutoFilled', { w: meta.out_w, h: meta.out_h, box: box || '—' });
     });
 
-    public canExport = computed(() =>
-        this.hasExtent.value && Boolean(this.tileTemplate.value) && !this.exporting.value && !this.restoring.value,
-    );
     public canRestore = computed(() =>
-        this.restoreMode.value !== 'vectorize'
-        && Boolean(this.editedFile.value)
-        && (this.restoreMode.value === 'raster' || Boolean(this.sidecarFile.value))
-        && !this.exporting.value && !this.restoring.value,
-    );
-    public isBusy = computed(() =>
-        this.estimating.value
-        || this.exporting.value
-        || this.restoring.value
-        || this.vectorize.vectorizing.value,
+        Boolean(this.dropzone.editedFile.value)
+        && (this.restoreState.restoreMode.value === 'raster' || Boolean(this.dropzone.sidecarFile.value))
+        && !this.exportState.exporting.value
+        && !this.restoreState.restoring.value,
     );
 
-    public restoreModeIcon = (mode: GeorefRestoreMode) => {
-        if (mode === 'vectorize') return Shapes;
-        if (mode === 'vector') return FileCode2;
-        if (mode === 'model3d') return Box;
-        return Layers;
-    };
-
-    /** 栅格回注完成后一键带入矢量化工作台（零重复拖拽）。 */
-    public continueToVectorize = (): void => {
-        const restored = this.lastRestoredRaster.value;
-        if (!restored) return;
-        this.vectorize.loadFromRestoredRaster(restored.file, restored.sidecarFile);
-        this.onRestoreModeChange('vectorize');
-    };
-
-    // ── 生命周期与底图双向同步（保持原型方法以兼容 Object.create 测试契约） ──
-
-    /** 对齐真实底图；回填与列表初始化只更新表单，不反向触发地图切换。 */
-    private syncBasemapSelection(id = getActiveMapEngineAdapter()?.getBasemap() || ''): void {
-        const nextId = String(id || '').trim();
-        if (this.tilePresets.value.some((item) => item.id === nextId)) {
-            this.selectedPreset.value = nextId;
+    public isFooterBusy = computed(() => {
+        if (this.activeStep.value === 1) {
+            return this.tiffSource.sourceMode.value === 'localTif'
+                ? this.tiffSource.extractingLocalTif.value
+                : this.exportState.exporting.value;
         }
-    }
+        if (this.activeStep.value === 3) return this.restoreState.restoring.value;
+        if (this.activeStep.value === 4) return this.vectorize.vectorizing.value;
+        return false;
+    });
 
-    /** 订阅当前活跃引擎的 basemap-change，把「地图侧切换」回灌到面板下拉。 */
-    private bindBasemapSync(): void {
-        this.unbindBasemapSync?.();
-        this.unbindBasemapSync = null;
-        const adapter = getActiveMapEngineAdapter();
-        if (!adapter) return;
-        const handler = (payload: { id?: string } | undefined): void => {
-            this.syncBasemapSelection(payload?.id);
-        };
-        adapter.on('basemap-change', handler);
-        this.unbindBasemapSync = () => adapter.off('basemap-change', handler);
-        this.syncBasemapSelection(adapter.getBasemap());
-    }
-
-    /** 正向同步：面板选择 → 地图切换（供实时预览）。 */
-    private async pushBasemapToMap(id: string): Promise<void> {
-        const nextId = String(id || '').trim();
-        if (!nextId || nextId === 'custom') return;
-        const adapter = getActiveMapEngineAdapter();
-        if (!adapter) return;
-        if (adapter.getBasemap() === nextId) return;
-        try {
-            if (!adapter.isReady()) throw new Error('Map engine is not ready');
-            await adapter.setBasemap(nextId);
-        } catch {
-            this.message.warning(`${this.t('georef.basemap')}：${this.t('district.loadFailed')}`);
-        } finally {
-            if (getActiveMapEngineAdapter() === adapter) this.syncBasemapSelection(adapter.getBasemap());
+    public canRunFooterPrimary = computed(() => {
+        const step = this.activeStep.value;
+        if (step === 1) {
+            return this.tiffSource.sourceMode.value === 'localTif'
+                ? this.tiffSource.canExtract.value
+                : this.exportState.canExport.value;
         }
-    }
+        if (step === 2) return true;
+        if (step === 3) return this.canRestore.value;
+        return this.vectorize.canVectorize.value && !this.exportState.exporting.value;
+    });
 
-    /** 仅用户选择向引擎下发；初始化、token 更新与反向事件不会调用此入口。 */
-    public onPresetChange = async (value: string | number): Promise<void> => {
-        this.selectedPreset.value = String(value);
-        await this.pushBasemapToMap(String(value));
+    public footerPrimaryLabel = computed(() => {
+        const step = this.activeStep.value;
+        if (step === 1) {
+            if (this.tiffSource.sourceMode.value === 'localTif') {
+                const mode = this.tiffSource.localTifExportMode.value;
+                return mode === 'jsonOnly'
+                    ? this.t('georef.extractJsonOnlyBtn')
+                    : mode === 'zip'
+                        ? this.t('georef.convertTifZipBtn')
+                        : this.t('georef.convertTifPngBtn');
+            }
+            return this.exportState.exportFormat.value === 'zip'
+                ? this.t('georef.exportBtnZip')
+                : this.t('georef.exportBtn');
+        }
+        if (step === 2) {
+            return this.promptJustCopied.value ? this.t('georef.promptCopiedState') : this.t('georef.copyPrompt');
+        }
+        if (step === 3) return this.restoreState.restoreBtnLabel.value;
+        return this.t('georef.vectorizeBtn');
+    });
+
+    public footerStatusText = computed(() => {
+        const step = this.activeStep.value;
+        if (step === 1) {
+            if (this.tiffSource.sourceMode.value === 'localTif') {
+                return this.tiffSource.extractingLocalTif.value
+                    ? this.tiffSource.localTifProgressText.value
+                    : (this.tiffSource.summaryText.value || this.t('georef.quotaFree'));
+            }
+            if (this.exportState.exporting.value) return this.exportState.progressText.value;
+            return this.exportState.hasExtent.value ? this.t('georef.quotaFree') : this.t('georef.extentHint');
+        }
+        if (step === 2) {
+            return this.t('georef.footStep2Ready', { preset: this.t(this.activePromptPreset.value.labelKey) });
+        }
+        if (step === 3) {
+            if (this.restoreState.restoring.value) return this.exportState.progressText.value;
+            if (this.restoreState.lastRestoredRaster.value) return this.t('georef.stagedReadyMeta');
+            return this.canRestore.value ? this.t('georef.footStep3Ready') : this.t('georef.footStep3NeedFile');
+        }
+        if (this.vectorize.vectorizing.value) return this.vectorize.progressText.value;
+        return this.vectorize.canVectorize.value
+            ? this.t('georef.footStep4Ready')
+            : this.t('georef.footStep4NeedSource');
+    });
+
+    // ── 方法（全部箭头函数类字段，满足 Vue 模板绑定与 CheckVueParadigm） ──
+
+    public restoreModeIcon = (mode: GeorefRestoreMode) => (mode === 'model3d' ? Box : Layers);
+    public aspectRatioPreviewStyle = (id: GeorefAspectRatioId) => RATIO_PREVIEW_BOXES[id];
+
+    public togglePromptExpanded = (): void => {
+        this.promptExpanded.value = !this.promptExpanded.value;
     };
 
-    private init() {
-        watch(
-            this.tilePresets,
-            (list) => {
-                if (!this.layerConfigBuilt || !list.length) return;
-                if (this.selectedPreset.value !== 'custom') this.syncBasemapSelection();
-                if (list.some((item) => item.id === this.selectedPreset.value)) return;
-                const mapId = getActiveMapEngineAdapter()?.getBasemap() || '';
-                const preferred = list.find((item) => item.id === mapId) || list[0];
-                this.selectedPreset.value = preferred.id;
-            },
-            { immediate: true },
-        );
+    private markPromptCopied(): void {
+        this.promptCopiedOnce.value = true;
+        this.promptJustCopied.value = true;
+        if (this.copyFeedbackTimer !== null) clearTimeout(this.copyFeedbackTimer);
+        this.copyFeedbackTimer = setTimeout(() => {
+            this.copyFeedbackTimer = null;
+            this.promptJustCopied.value = false;
+        }, COPY_FEEDBACK_MS);
+    }
 
-        watch(this.selectedPreset, (id) => {
-            const preset = this.tilePresets.value.find((item) => item.id === id);
-            if (preset?.template) this.customTemplate.value = preset.template;
-            this.scheduleEstimate(0);
+    public selectPromptPreset = async (id: GeorefPromptPresetId): Promise<void> => {
+        this.activePromptPresetId.value = id;
+        await copyToClipboard(this.promptText.value);
+        this.markPromptCopied();
+        this.message.success(this.t('georef.promptPresetCopied'));
+    };
+
+    public copyPrompt = async (): Promise<void> => {
+        await copyToClipboard(this.promptText.value);
+        this.markPromptCopied();
+        this.message.success(this.t('georef.promptCopied'));
+    };
+
+    public jumpToStep = (step: WizardStep): void => {
+        this.activeStep.value = step;
+        void nextTick(() => {
+            this.bodyScrollRef.value?.scrollTo?.({ top: 0, behavior: 'smooth' });
         });
+    };
 
-        watch(() => getActiveMapEngineAdapter(), () => this.bindBasemapSync(), { immediate: true });
+    public prevStep = (): void => {
+        if (this.activeStep.value > 1) this.jumpToStep((this.activeStep.value - 1) as WizardStep);
+    };
+
+    public nextStep = (): void => {
+        if (this.activeStep.value < 4) this.jumpToStep((this.activeStep.value + 1) as WizardStep);
+    };
+
+    public onStepKeydown = (event: KeyboardEvent): void => {
+        const cur = this.activeStep.value;
+        let next: WizardStep | null = null;
+        if (event.key === 'ArrowRight') next = (cur === 4 ? 1 : cur + 1) as WizardStep;
+        else if (event.key === 'ArrowLeft') next = (cur === 1 ? 4 : cur - 1) as WizardStep;
+        else if (event.key === 'Home') next = 1;
+        else if (event.key === 'End') next = 4;
+        if (!next) return;
+        event.preventDefault();
+        this.jumpToStep(next);
+        void nextTick(() => {
+            if (typeof document !== 'undefined') document.getElementById(`georef-tab-${next}`)?.focus?.();
+        });
+    };
+
+    public continueToVectorize = (): void => {
+        const restored = this.restoreState.lastRestoredRaster.value;
+        if (!restored) return;
+        this.vectorize.loadFromStagedRaster({
+            rasterId: restored.rasterId,
+            filename: restored.filename,
+            sizeBytes: restored.sizeBytes,
+            width: restored.width,
+            height: restored.height,
+        });
+        this.jumpToStep(4);
+    };
+
+    public handleFooterPrimary = (): void => {
+        const step = this.activeStep.value;
+        if (step === 1) {
+            if (this.tiffSource.sourceMode.value === 'localTif') void this.tiffSource.extractFromLocalTif();
+            else void this.exportState.exportPng();
+            return;
+        }
+        if (step === 2) { void this.copyPrompt(); return; }
+        if (step === 3) { void this.restoreState.restoreTif(); return; }
+        void this.vectorize.executeVectorize();
+    };
+
+    public close = (): void => {
+        this.emit('close');
+    };
+
+    // ── 兼容 basemapPanelBinding.test.ts 的原型转发钩子 ──
+
+    protected bindBasemapSync(): void {
+        bindBasemapSyncHost(this as unknown as Parameters<typeof bindBasemapSyncHost>[0]);
+    }
+
+    protected async pushBasemapToMap(id: string): Promise<void> {
+        await pushBasemapToMapHost(this as unknown as Parameters<typeof pushBasemapToMapHost>[0], id);
+    }
+
+    private autoFillSidecar(metaBlob: Blob, base: string): void {
+        if (!this.dropzone.sidecarFile.value || this.dropzone.sidecarAutoFilled.value) {
+            this.dropzone.sidecarFile.value = new File([metaBlob], `${base}.georef.json`, { type: 'application/json' });
+            this.dropzone.sidecarAutoFilled.value = true;
+            this.vectorize.syncAutoSidecar(this.dropzone.sidecarFile.value);
+        }
+    }
+
+    private revokePreviewUrl(): void {
+        if (
+            this.editedImagePreviewUrl.value
+            && typeof URL !== 'undefined'
+            && typeof URL.revokeObjectURL === 'function'
+        ) {
+            URL.revokeObjectURL(this.editedImagePreviewUrl.value);
+        }
+        this.editedImagePreviewUrl.value = '';
+    }
+
+    private init(): void {
+        this.basemapSync.setupWatchers();
 
         watch(
             () => [
-                this.bbox.minLon, this.bbox.minLat, this.bbox.maxLon, this.bbox.maxLat,
-                this.maxEdge.value,
+                this.exportState.bbox.minLon, this.exportState.bbox.minLat,
+                this.exportState.bbox.maxLon, this.exportState.bbox.maxLat,
+                this.exportState.maxEdge.value,
             ],
-            () => this.scheduleEstimate(),
+            () => this.exportState.scheduleEstimate(),
         );
 
+        watch(this.dropzone.sidecarFile, (file) => {
+            if (this.dropzone.sidecarAutoFilled.value) this.vectorize.syncAutoSidecar(file);
+        });
+
         watch(
-            this.sidecarFile,
-            (file) => {
-                if (this.sidecarAutoFilled.value) this.vectorize.syncAutoSidecar(file);
+            () => [this.dropzone.editedFile.value, this.restoreState.restoreMode.value] as const,
+            ([file, mode]) => {
+                this.revokePreviewUrl();
+                if (file && mode === 'raster' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                    this.editedImagePreviewUrl.value = URL.createObjectURL(file);
+                }
             },
         );
 
@@ -481,202 +527,20 @@ export class Instance {
         onMounted(async () => {
             const tokens: any = await loadRuntimeMapTokens();
             if (this.isUnmounted) return;
-            this.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey, tokens?.henuArcgisToken);
-            this.scheduleEstimate(0);
+            this.basemapSync.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey, tokens?.henuArcgisToken);
+            this.exportState.scheduleEstimate(0);
         });
 
         onBeforeUnmount(() => {
             this.isUnmounted = true;
-            this.estimateSeq += 1;
-            if (this.estimateTimer !== null) {
-                clearTimeout(this.estimateTimer);
-                this.estimateTimer = null;
+            if (this.copyFeedbackTimer !== null) {
+                clearTimeout(this.copyFeedbackTimer);
+                this.copyFeedbackTimer = null;
             }
-            this.unbindBasemapSync?.();
-            this.unbindBasemapSync = null;
+            this.revokePreviewUrl();
+            this.exportState.dispose();
+            this.basemapSync.dispose();
             this.vectorize.dispose();
         });
     }
-
-    /** 运行时 token 变化后重建底图配置；首次挂载必须构建。 */
-    private refreshLayerConfigs(tiandituTk: any, ovitalTdtkey: any, henuArcgisToken: any) {
-        const nextTk = String(tiandituTk || '').trim();
-        const nextKey = String(ovitalTdtkey || '').trim();
-        const nextHenuToken = String(henuArcgisToken || '').trim();
-        if (
-            this.layerConfigBuilt
-            && nextTk === this.tiandituTk
-            && nextKey === this.ovitalTdtkey
-            && nextHenuToken === this.henuArcgisToken
-        ) return;
-        if (nextTk) this.tiandituTk = nextTk;
-        if (nextKey) this.ovitalTdtkey = nextKey;
-        if (nextHenuToken) this.henuArcgisToken = nextHenuToken;
-        this.layerConfigBuilt = true;
-        this.layerConfigMap = new Map(createLayerConfigs(this.tiandituTk, this.ovitalTdtkey, '', this.henuArcgisToken)
-            .map((item: any) => [item.id, item]));
-        this.layerConfigVersion.value += 1;
-    }
-
-    private scheduleEstimate(delay = 350) {
-        if (this.isUnmounted) return;
-        if (this.estimateTimer !== null) clearTimeout(this.estimateTimer);
-        this.estimateTimer = setTimeout(() => {
-            this.estimateTimer = null;
-            if (this.isUnmounted) return;
-            void this.refreshEstimate();
-        }, delay);
-    }
-
-    public refreshEstimate = async (): Promise<void> => {
-        const seq = ++this.estimateSeq;
-        if (!this.hasExtent.value) {
-            this.estimate.value = null;
-            this.estimateError.value = '';
-            this.estimating.value = false;
-            return;
-        }
-        this.estimating.value = true;
-        this.estimateError.value = '';
-        try {
-            const bbox = [this.bbox.minLon, this.bbox.minLat, this.bbox.maxLon, this.bbox.maxLat];
-            const result = await apiGeorefEstimate(
-                bbox,
-                Number(this.maxEdge.value),
-                this.activePreset.value?.maxZoom,
-            );
-            if (seq !== this.estimateSeq) return;
-            this.estimate.value = result?.status === 'success' ? result : null;
-        } catch (error) {
-            if (seq !== this.estimateSeq) return;
-            this.estimate.value = null;
-            this.estimateError.value = error instanceof Error ? error.message : this.t('georef.estimateFailed');
-        } finally {
-            if (seq === this.estimateSeq) {
-                this.estimating.value = false;
-            }
-        }
-    };
-
-    // ── 范围与底图 ──
-
-    public applyExtentFromPicker = (payload: { extent?: number[] }): void => {
-        const extent = payload?.extent;
-        if (!Array.isArray(extent) || extent.length < 4) return;
-        const [minLon, minLat, maxLon, maxLat] = extent;
-        if (![minLon, minLat, maxLon, maxLat].every((value) => Number.isFinite(value))) return;
-        this.bbox.minLon = minLon;
-        this.bbox.minLat = minLat;
-        this.bbox.maxLon = maxLon;
-        this.bbox.maxLat = maxLat;
-        this.hasExtent.value = true;
-        this.scheduleEstimate(0);
-    };
-
-    public clearExtent = (): void => {
-        Object.assign(this.bbox, DEFAULT_BBOX);
-        this.hasExtent.value = false;
-        this.estimate.value = null;
-        this.estimateError.value = '';
-    };
-
-    public onEdgeChange = (value: string | number): void => {
-        const parsed = Number(value);
-        this.maxEdge.value = parsed === 1024 || parsed === 1536 || parsed === 2048 ? parsed : 1024;
-        this.scheduleEstimate(0);
-    };
-
-    // ── 导出 ──
-
-    public exportPng = async (): Promise<void> => {
-        if (!this.hasExtent.value) {
-            this.message.error(this.t('georef.errNoExtent'));
-            return;
-        }
-        const template = this.tileTemplate.value;
-        if (!template) {
-            this.message.error(this.t('georef.errNoTemplate'));
-            return;
-        }
-        this.exporting.value = true;
-        this.progressText.value = this.t('georef.exporting', {
-            tiles: this.estimate.value?.tile_count ?? '?',
-        });
-        try {
-            const maxZoom = this.activePreset.value?.maxZoom;
-            const georefOwner = 'georef-export';
-            const result = await withImportMask(this.progressText.value, () => apiGeorefExport({
-                tile_url_template: template,
-                bbox: [this.bbox.minLon, this.bbox.minLat, this.bbox.maxLon, this.bbox.maxLat],
-                bbox_crs: 'EPSG:4326',
-                max_edge: Number(this.maxEdge.value),
-                ...(maxZoom !== undefined ? { max_zoom: maxZoom } : {}),
-                basemap_name: this.activePreset.value?.label || '',
-            }, (detail) => {
-                if (this.isUnmounted) return;
-                setLoadingProgressDetail({
-                    loaded: detail.loaded,
-                    total: detail.total,
-                    unit: 'bytes',
-                    label: '下载数据',
-                }, georefOwner);
-            }), {
-                owner: georefOwner,
-                progress: 0,
-                progressDetail: { loaded: 0, unit: 'bytes', label: '下载数据' },
-            });
-            if (this.isUnmounted) return;
-            if (
-                typeof result.info?.planned_zoom === 'number'
-                && result.info.zoom < result.info.planned_zoom
-            ) {
-                this.message.warning(
-                    `所选底图在 z${result.info.planned_zoom} 无有效影像，已自动回退至 z${result.info.zoom} 导出`,
-                );
-            }
-            const fallbackBase = safeFileName(result.image_filename.replace(/\.png$/i, ''));
-            const base = this.outputBase.value || fallbackBase;
-            this.exported.value = {
-                pngBlob: base64ToBlob(result.image_base64, 'image/png'),
-                metaBlob: metadataToBlob(result.metadata),
-                meta: result.metadata,
-                imageFilename: base,
-                metaFilename: base,
-            };
-            if (!this.sidecarFile.value || this.sidecarAutoFilled.value) {
-                this.sidecarFile.value = new File(
-                    [this.exported.value.metaBlob],
-                    `${base}.georef.json`,
-                    { type: 'application/json' },
-                );
-                this.sidecarAutoFilled.value = true;
-                this.vectorize.syncAutoSidecar(this.sidecarFile.value);
-            }
-            triggerBrowserDownload(this.exported.value.pngBlob, `${base}.png`);
-            this.message.success(this.t('georef.exportSuccess'));
-        } catch (error) {
-            if (this.isUnmounted) return;
-            this.message.error(error instanceof Error ? error.message : this.t('georef.exportFailed'));
-        } finally {
-            if (!this.isUnmounted) {
-                this.exporting.value = false;
-                this.progressText.value = '';
-            }
-        }
-    };
-
-    public downloadSidecar = (): void => {
-        const exported = this.exported.value;
-        if (!exported) return;
-        triggerBrowserDownload(exported.metaBlob, `${exported.metaFilename}.georef.json`);
-    };
-
-    public copyPrompt = async (): Promise<void> => {
-        await copyToClipboard(this.promptText.value);
-        this.message.success(this.t('georef.promptCopied'));
-    };
-
-    public close = (): void => {
-        this.emit('close');
-    };
 }

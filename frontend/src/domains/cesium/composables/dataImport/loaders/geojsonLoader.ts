@@ -5,7 +5,13 @@
 
 import { flyToEntity, applyGroundStackingZIndex, raiseClampedBillboards } from './utils';
 import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
-import { createImportPresentation, resolvePresentation, mergePresentation, deterministicColor } from '@common/portrayal';
+import {
+    createImportPresentation,
+    deterministicColor,
+    extractGeoJsonPresentation,
+    mergePresentation,
+    resolvePresentation,
+} from '@common/portrayal';
 import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
 import {
     detectGeoJSONProjectionDetailed,
@@ -280,10 +286,12 @@ export async function loadGeoJSON({
         geojsonData = rest;
     }
 
-    // 建筑白模（含高度属性、会被拉伸）：实体样式不透明随机色，避免侧面互相透色。
-    // 普通面数据仍走 V3.7.33 统一符号化的模板配方。
-    const basePresentation = createImportPresentation('geojson', file.name);
-    const { presentation, isBuilding } = resolveBuildingImportPresentation(basePresentation, file.name, geojsonData);
+    // 优先读取 GeoJSON 内嵌 webgisPresentation sidecar 或 simplestyle / source_color 符号信息；
+    // 无自带样式时再按建筑白模或统一模板配方处理。
+    const importedPresentation = extractGeoJsonPresentation(rawGeojson);
+    const { presentation, isBuilding } = importedPresentation
+        ? { presentation: importedPresentation, isBuilding: false }
+        : resolveBuildingImportPresentation(createImportPresentation('geojson', file.name), file.name, geojsonData);
     const importedSymbol = resolvePresentation(presentation).symbol;
     const fill = presentationColor(Cesium, importedSymbol.fillColor, importedSymbol.fillOpacity);
     const stroke = presentationColor(Cesium, importedSymbol.strokeColor, importedSymbol.strokeOpacity);

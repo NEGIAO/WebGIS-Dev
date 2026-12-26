@@ -753,14 +753,18 @@ frontend/src/
 │   │   │   ├── components/
 │   │   │   │   ├── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 高德/天地图分层多选 + 入库/下载）
 │   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/矢量源泛化多选/合规确认/范围表单/入库）
-│   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：导出 PNG → 外部处理 → 栅格/矢量化/2D 矢量/3D 模型 2×2 四模式回注向导
-│   │   │   │   ├── GeorefStudio.ts  # 坐标回注实例层（框选/底图预设/estimate/export/restore*/vectorize 编排与栅格→矢量化一键衔接）
-│   │   │   │   ├── GeorefVectorizeWorkbench.vue  # 影像矢量化自适应工作台（GeoTIFF 直入/Alpha 极简提取/交互式主色色卡合并拆分/折叠高级设置/摘要卡）
+│   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：四步聚焦向导（固定渐变头/步骤条/上下文胶囊 + v-show 保活滚动体 + 吸底动作坞）
+│   │   │   │   ├── GeorefStudio.ts  # 坐标回注实例层（四步向导状态机/键盘导航/复制反馈/图片预览/吸底 CTA 编排）
+│   │   │   │   ├── GeorefVectorizeWorkbench.vue  # 影像矢量化工作台（panel-surface 三卡结构 + AccordionCard 高级设置 + 填充轨滑杆 + hideActionBar）
 │   │   │   │   └── GeorefVectorizeWorkbench.ts  # 影像矢量化工作台实例层（物理分离范式）
 │   │   │   ├── composables/
-│   │   │   │   ├── useGeorefDropzone.ts  # 坐标回注文件拖拽/原生选择/校验状态机
-│   │   │   │   ├── useGeorefRestore.ts  # 坐标回注模式切换、进度上报与栅格/矢量/模型还原编排（缓存最近栅格结果供继续矢量化）
-│   │   │   │   └── useGeorefVectorize.ts  # 影像矢量化预检防竞态、色卡状态机、双阶段进度与自动分色回流编排
+│   │   │   │   ├── useGeorefBasemapSync.ts  # 坐标回注面板底图预设与活动地图引擎双向同步
+│   │   │   │   ├── useGeorefDropzone.ts  # 坐标回注文件拖拽/校验（支持直接拖入 ZIP 自动提取 .georef.json）
+│   │   │   │   ├── useGeorefExport.ts  # 步骤 1 在线底图框选导出、画幅比例、结构化估算指标与输出摘要徽章编排
+│   │   │   │   ├── useGeorefRestore.ts  # 步骤 3 坐标重建编排（raster 暂存缓存/按需下载/加载到地图 + model3d）
+│   │   │   │   ├── useGeorefTiffSource.ts  # 步骤 1 自有 GeoTIFF 来源编排（仅提取 .georef.json 或转换导出 PNG/ZIP）
+│   │   │   │   ├── useGeorefVectorize.ts  # 步骤 4 矢量化预检防竞态、raster_id 免重传复用、四模式状态与自动分色上图
+│   │   │   │   └── useGeorefVectorizeRules.ts  # 步骤 4 矢量化主色色卡组与指定 RGB 直提规则编辑状态
 │   │   │   ├── utils/
 │   │   │   │   ├── basemapTemplate.ts  # 通用底图模板解析（下载面板与坐标往返面板共用）
 │   │   │   │   ├── georefAspectRatio.ts  # 坐标往返导出框选宽高比预设与 EPSG:3857 几何换算纯函数
@@ -769,9 +773,9 @@ frontend/src/
 │   │   │   │   ├── extentMetrics.ts  # 范围度量纯函数（跨度/近似 km/比例缩略框，二三维选择器共用）
 │   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
 │   │   │   │   ├── extentFromLayers.ts  # 从地图图层枚举范围候选（managedLayerId 口径，选择器自行调用）
-│   │   │   │   ├── georefPromptPresets.ts  # 坐标回注提示词预设（8 个栅格方向 + vectorGeojson / model3dBlender；3D 注入 {tw}/{th} 真实米制平面，V3.7.38）
-│   │   │   │   ├── georefTransfer.ts  # 坐标往返字节/元数据/文件名纯函数
-│   │   │   │   └── georefVectorizeUtils.ts  # 影像矢量化纯函数（色卡合并/拆分、background_colors 竞争背景配置、响应头解析、唯一值 StyleDocument 生成与面积格式化）
+│   │   │   │   ├── georefPromptPresets.ts  # 坐标回注提示词预设（含 croplandParcel 耕地地块与 landCoverClassify 6 类固定 RGB 色表单一事实来源）
+│   │   │   │   ├── georefTransfer.ts  # 坐标往返字节/元数据/文件名及 ZIP 打包与解包纯函数
+│   │   │   │   └── georefVectorizeUtils.ts  # 影像矢量化纯函数（RGB 直提解析/预设、纯色地块配置、色卡合并拆分、GeoJSON 表达推导）
 │   │   │   └── stores/
 │   │   │       └── useDownloadStore.ts  # 下载任务状态
 │   │   ├── data-protocol/
@@ -886,6 +890,7 @@ frontend/src/
 │   │   │   │   └── PortrayalShowcasePanel.vue  # 双引擎 9+4 模板实景预览浮窗视图与样式
 │   │   │   ├── documents.ts  # StyleDocument 校验、归一化、合并与序列化
 │   │   │   ├── expressions.ts  # 有界安全表达式求值器
+│   │   │   ├── geojsonStyleExchange.ts  # 引擎中立 GeoJSON simplestyle 属性与 webgisPresentation sidecar 读写往返
 │   │   │   ├── importDefaults.ts  # KML 来源保留与非 KML 导入模板选择策略
 │   │   │   ├── index.ts  # portrayal 公共出口
 │   │   │   ├── kmlStyleExchange.ts  # 引擎中立 KML 样式 XML 生成与 StyleDocument sidecar 往返
@@ -1276,7 +1281,7 @@ frontend/src/
 
 `styleEditableTargets.test.ts` 另含双引擎枚举回归：`useLayerStore.styleEngine` / `setStyleEngine` 按当前视图（`is3DMode`←URL `view=`）过滤 `editableLayers`（2D 只列 2D、3D 只列 `cesium:` 前缀），并验证切换引擎时清理跨引擎残留的编辑目标与活动层。
 
-`frontend/tests/portrayal/`：`corePresentation.test.ts`（覆盖/规则/安全/图例）、`servicePresentation.test.ts`（事务/代次/预览/能力）、`olPresentation.test.ts`（真实OL编译/状态/属性缓存）、`cesiumPresentation.test.ts`（真实Entity动态来源/描边/高程/材质隔离）、`cesiumRegistry.test.ts`（测量所有权/稳定ID/完整项目CZML）、`projectAndEditor.test.ts`（几何/注记/稀疏表单）、`crossEngineAndAsyncEditor.test.ts`（跨引擎/异步切层/mixed）、`agentPresentation.test.ts`（AI命令全链）、`kmlPresentation.test.ts`（来源保真）、`kmlStyledExport.test.ts`（带样式导出/颜色AABBGGRR/sidecar无损往返/样式去重/Node降级）、`renderingRegressions.test.ts`（ENU/贴地/缓存/native动态）、`symbolTemplates.test.ts`（独立模板任务）、`defaultLabelsOff.test.ts`（新建图层标注默认关闭：模板不泄漏enabled/随机缺省关闭/显式开启与导入保持）、`labelTextFallback.test.ts`（属性标注优先级、图层级可标注属性判据与兜底开关）、`olLayerNameLabels.test.ts`（OL 混合图层不误兜底/整层无标注属性回退/KML 关闭态早退/绘制与影像服务重命名联动）、`cesiumLayerNameLabels.test.ts`（Cesium 混合图层无值要素不生成标签/整层无属性兜底/关闭态零标签实体与重建/单锚点重命名联动）、`performance.bench.ts`（固定1k/10k CPU基准，独立bench运行）。
+`frontend/tests/portrayal/`：`corePresentation.test.ts`（覆盖/规则/安全/图例）、`servicePresentation.test.ts`（事务/代次/预览/能力）、`olPresentation.test.ts`（真实OL编译/状态/属性缓存）、`cesiumPresentation.test.ts`（真实Entity动态来源/描边/高程/材质隔离）、`cesiumRegistry.test.ts`（测量所有权/稳定ID/完整项目CZML）、`projectAndEditor.test.ts`（几何/注记/稀疏表单）、`crossEngineAndAsyncEditor.test.ts`（跨引擎/异步切层/mixed）、`agentPresentation.test.ts`（AI命令全链）、`kmlPresentation.test.ts`（来源保真）、`kmlStyledExport.test.ts`（带样式导出/颜色AABBGGRR/sidecar无损往返/样式去重/Node降级）、`geojsonStyleExchange.test.ts`（GeoJSON simplestyle 与 webgisPresentation 导出导入往返/土地利用 class 唯一值/耕地地块逐色唯一值/超过 256 色兜底）、`renderingRegressions.test.ts`（ENU/贴地/缓存/native动态）、`symbolTemplates.test.ts`（独立模板任务）、`defaultLabelsOff.test.ts`（新建图层标注默认关闭：模板不泄漏enabled/随机缺省关闭/显式开启与导入保持）、`labelTextFallback.test.ts`（属性标注优先级、图层级可标注属性判据与兜底开关）、`olLayerNameLabels.test.ts`（OL 混合图层不误兜底/整层无标注属性回退/KML 关闭态早退/绘制与影像服务重命名联动）、`cesiumLayerNameLabels.test.ts`（Cesium 混合图层无值要素不生成标签/整层无属性兜底/关闭态零标签实体与重建/单锚点重命名联动）、`performance.bench.ts`（固定1k/10k CPU基准，独立bench运行）。
 
 Cesium 帧调度回归：`frontend/tests/cesium/renderGovernance.test.ts`（连续渲染租约按 Viewer 捕获且幂等释放、相机刷新合并/移动结束立即刷新、隐藏时暂停、动态标签才订阅时钟并随 owner/active 生命周期解绑）；`navigationRenderSubscriptions.test.ts` 覆盖内嵌罗盘/比例尺 postRender listener 在 destroy 后移除。
 

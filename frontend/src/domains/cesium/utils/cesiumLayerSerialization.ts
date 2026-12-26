@@ -10,6 +10,11 @@
  * 属性可能是常量、CallbackProperty 或时间动态属性，统一按当前时刻取值。
  */
 
+import {
+    applyPresentationToGeoJsonFeatureCollection,
+    type StyleDocument,
+} from '@common/portrayal';
+
 /** 单条几何（经纬度点序，WGS84 度） */
 export interface LayerShape {
     type: 'point' | 'line' | 'polygon';
@@ -40,6 +45,8 @@ export interface SerializeOptions {
     preserveFeatureIds?: boolean;
     /** 是否向每个 Feature 注入 layerId/layerName/shapeType/vertexCount 元信息（默认 true） */
     includeMetaProperties?: boolean;
+    /** 可选符号文档：传入时附加 simplestyle 逐要素属性与 webgisPresentation sidecar。 */
+    presentation?: StyleDocument | null;
 }
 
 /** 可直接落盘的序列化结果 */
@@ -268,11 +275,14 @@ export function buildGeoJSONFeatureCollection(
         };
     });
 
-    return {
+    const fc = {
         type: 'FeatureCollection',
         properties: { layerId: meta.id || null, layerName: meta.name || null },
         features,
     };
+    return options.presentation
+        ? applyPresentationToGeoJsonFeatureCollection(fc, options.presentation)
+        : fc;
 }
 
 /** CSV 单元格转义：仅当值含逗号 / 引号 / 换行时加引号，保持既有前四列原样 */

@@ -60,39 +60,41 @@ def test_model3d_engine_dag_visited_guard_prevents_exponential_traversal():
 
 def test_vector_engine_restores_rfc7946_ccw_exterior_ring():
     """投影（含 Y 轴翻转）后外环必须为逆时针（signed area > 0）。"""
-    from domains.tiles.georef.metadata import GeorefMetadata
-    from domains.tiles.georef.vector_engine import restore_vector_geojson
+    import numpy as np
+    from rasterio.io import MemoryFile
+    from rasterio.transform import Affine
+    from domains.tiles.georef.vectorize_engine import (
+        VectorizeClassGroup,
+        VectorizeConfig,
+        vectorize_raster,
+    )
 
-    meta = GeorefMetadata(
-        crs="EPSG:3857",
-        crs_wkt="",
-        x0=12900000.0,
-        y0=4850000.0,
-        width_m=1000.0,
-        height_m=1000.0,
-        out_w=1000,
-        out_h=1000,
+    arr = np.zeros((64, 64, 3), dtype=np.uint8)
+    arr[12:52, 12:52] = (239, 68, 68)
+    with MemoryFile() as mem:
+        with mem.open(
+            driver="GTiff",
+            width=64,
+            height=64,
+            count=3,
+            dtype="uint8",
+            crs="EPSG:3857",
+            transform=Affine(10.0, 0.0, 12900000.0, 0.0, -10.0, 4850000.0),
+            photometric="RGB",
+        ) as dst:
+            dst.write(np.transpose(arr, (2, 0, 1)))
+        tif_bytes = mem.read()
+
+    cfg = VectorizeConfig(
+        mode="rgb_direct",
+        classes=[VectorizeClassGroup(class_id="building", class_cn="建筑", colors=["#ef4444"])],
+        morph_clean=False,
+        smooth_contour=False,
+        simplify_px=0.0,
+        min_area_m2=10.0,
     )
-    payload = {
-        "type": "FeatureCollection",
-        "features": [
-            {
-                "type": "Feature",
-                "geometry": {
-                    "type": "Polygon",
-                    "coordinates": [[[100, 100], [900, 100], [900, 900], [100, 900], [100, 100]]],
-                },
-                "properties": {"name": "square"},
-            }
-        ],
-    }
-    out_bytes, _stats = restore_vector_geojson(
-        json.dumps(payload).encode("utf-8"),
-        meta,
-        coord_space="pixel",
-        source_w=1000,
-        source_h=1000,
-    )
+    out_bytes, stats = vectorize_raster(tif_bytes, cfg)
+    assert stats["feature_count"] == 1
     out = json.loads(out_bytes.decode("utf-8"))
     coords = out["features"][0]["geometry"]["coordinates"][0]
     area = 0.0

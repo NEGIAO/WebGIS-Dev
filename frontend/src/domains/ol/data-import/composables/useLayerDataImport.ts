@@ -10,7 +10,13 @@ import { createStandardItem } from '@common/layer-tree/factory';
 import { useGisLoader } from '@common/data-import/useGisLoader';
 import { useMessage } from '@common/shell/useMessage';
 import { isTiffType } from '@common/data-import/rasterUtils';
-import { createImportPresentation, createRandomTemplatePresentation, mergePresentation, toLegacyStyleConfig } from '@common/portrayal';
+import {
+    createImportPresentation,
+    createRandomTemplatePresentation,
+    extractGeoJsonPresentation,
+    mergePresentation,
+    toLegacyStyleConfig,
+} from '@common/portrayal';
 import {
     getNormalizedUploadType,
     pickFeatureLabelField,
@@ -456,7 +462,19 @@ export function useLayerDataImport({
             const kmlPresentation = sidecarPresentation ?? (isKmlOrKmz && labelField
                 ? mergePresentation(createImportPresentation(String(normalizedType || ''), name), { label: { field: labelField } })
                 : null);
-            // 跨引擎投递（3D → 2D）可携带三维侧的中立表达；优先于随机样式，保证样式往返可复现。
+            const isGeoJsonType = /^(geojson|json)$/i.test(String(normalizedType || ''));
+            const geojsonPresentation = isGeoJsonType && snapshot?.geojson
+                ? extractGeoJsonPresentation(snapshot.geojson)
+                : null;
+            if (geojsonPresentation?.sourcePolicy === 'preserve' && geojsonPresentation.sourceStyles) {
+                features.forEach((feature: any, index: number) => {
+                    const key = String(feature.getId?.() ?? feature.get?.('id') ?? feature.get?.('ID') ?? `f-${index + 1}`);
+                    if (!feature.get?.('_sourcePresentation') && geojsonPresentation.sourceStyles?.[key]?.symbol) {
+                        feature.set?.('_sourcePresentation', geojsonPresentation.sourceStyles[key], true);
+                    }
+                });
+            }
+            // 跨引擎投递（3D → 2D / 矢量化回流）> GeoJSON 自带样式/sidecar > KML 样式/sidecar > 随机模板。
             const incomingPresentation =
                 presentation && typeof presentation === 'object' ? presentation : null;
             currentContext!.assertCurrent();
@@ -468,11 +486,13 @@ export function useLayerDataImport({
                 features,
                 styleConfig: incomingPresentation
                     ? { presentation: incomingPresentation }
-                    : kmlPresentation
-                      ? { presentation: kmlPresentation }
-                      : isKmlOrKmz
-                        ? undefined
-                        : getRandomStyle(),
+                    : geojsonPresentation
+                      ? { presentation: geojsonPresentation }
+                      : kmlPresentation
+                        ? { presentation: kmlPresentation }
+                        : isKmlOrKmz
+                          ? undefined
+                          : getRandomStyle(),
                 autoLabel: true,
                 metadata: {
                     labelField,

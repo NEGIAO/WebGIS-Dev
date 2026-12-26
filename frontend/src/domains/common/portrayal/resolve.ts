@@ -31,8 +31,13 @@ function resolveRule(document: StyleDocument, properties: Record<string, unknown
         return matched ?? { symbol: renderer.defaultSymbol };
     }
     if (renderer.type === 'class-breaks') {
-        const value = readProperty(properties, renderer.field);
-        if (typeof value !== 'number' || !Number.isFinite(value)) return { symbol: renderer.defaultSymbol };
+        const raw = readProperty(properties, renderer.field);
+        const value = typeof raw === 'number'
+            ? raw
+            : typeof raw === 'string' && raw.trim() !== ''
+                ? Number(raw)
+                : Number.NaN;
+        if (!Number.isFinite(value)) return { symbol: renderer.defaultSymbol };
         const index = renderer.breaks.findIndex((entry, position) => value >= entry.min && (value < entry.max || position === renderer.breaks.length - 1 && value === entry.max));
         return index < 0 ? { symbol: renderer.defaultSymbol } : { ...renderer.breaks[index], ruleId: String(index) };
     }

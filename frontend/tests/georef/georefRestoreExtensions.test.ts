@@ -1,54 +1,60 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const post = vi.hoisted(() => vi.fn());
+const get = vi.hoisted(() => vi.fn());
 
 vi.mock('../../src/api/backend', () => ({
-    default: { post, get: vi.fn() },
+    default: { post, get },
 }));
 
 import {
+    apiGeorefDownloadStaged,
     apiGeorefRestoreModel3d,
-    apiGeorefRestoreVector,
+    apiGeorefRestoreStaged,
     type GeorefRestoreProgress,
 } from '../../src/api/georef';
 import { UPLOAD_REQUEST_TIMEOUT_MS } from '../../src/config/publicRuntime';
 
-function stubResponse() {
-    post.mockReset();
-    post.mockResolvedValueOnce({ data: new Blob(), headers: {} });
-}
-
-function lastCall() {
-    const call = post.mock.calls.at(-1);
-    expect(call, 'backend post was not called').toBeTruthy();
-    return { url: call![0], body: call![1], config: call![2] as Record<string, any> };
-}
-
 describe('extended Georef restore APIs', () => {
-    it('posts local GeoJSON with coordinate-space params and multipart safety', async () => {
-        stubResponse();
+    it('posts staged raster restore with defer_download=true and upload progress', async () => {
+        post.mockReset();
+        post.mockResolvedValueOnce({ status: 'success', raster_id: 'abc' });
+        const events: GeorefRestoreProgress[] = [];
         const form = new FormData();
-        await apiGeorefRestoreVector(form, {
-            coord_space: 'normalized_1000',
-            source_w: 1280,
-            source_h: 960,
-        });
 
-        const { url, body, config } = lastCall();
-        expect(url).toBe('/api/georef/restore-vector');
+        await apiGeorefRestoreStaged(form, (detail) => events.push(detail));
+
+        const [url, body, config] = post.mock.calls.at(-1)!;
+        expect(url).toBe('/api/georef/restore');
         expect(body).toBe(form);
-        expect(config.params).toEqual({
-            coord_space: 'normalized_1000',
-            source_w: 1280,
-            source_h: 960,
-        });
+        expect(config.params).toEqual({ defer_download: true });
         expect(config.timeout).toBe(UPLOAD_REQUEST_TIMEOUT_MS);
-        expect(config.responseType).toBe('blob');
         expect(config.headers['Content-Type']).toBeNull();
+        expect(config.responseType).toBeUndefined();
+
+        config.onUploadProgress({ loaded: 128, total: 512 });
+        expect(events).toEqual([{ phase: 'upload', loaded: 128, total: 512 }]);
+    });
+
+    it('downloads a staged raster by id as blob with download progress', async () => {
+        get.mockReset();
+        get.mockResolvedValueOnce({ data: new Blob(), headers: {} });
+        const events: GeorefRestoreProgress[] = [];
+
+        await apiGeorefDownloadStaged('a1b2c3d4', (detail) => events.push(detail));
+
+        const [url, config] = get.mock.calls.at(-1)!;
+        expect(url).toBe('/api/georef/staged/a1b2c3d4/download');
+        expect(config.responseType).toBe('blob');
+        expect(config.timeout).toBe(UPLOAD_REQUEST_TIMEOUT_MS);
+
+        config.onDownloadProgress({ loaded: 2048, total: 4096 });
+        expect(events).toEqual([{ phase: 'download', loaded: 2048, total: 4096 }]);
     });
 
     it('posts GLB anchoring params and forwards upload/download progress', async () => {
-        stubResponse();
+        post.mockReset();
+        post.mockResolvedValueOnce({ data: new Blob(), headers: {} });
         const events: GeorefRestoreProgress[] = [];
         const form = new FormData();
         await apiGeorefRestoreModel3d(form, {
@@ -57,7 +63,7 @@ describe('extended Georef restore APIs', () => {
             heading_deg: 30,
         }, (detail) => events.push(detail));
 
-        const { url, body, config } = lastCall();
+        const [url, body, config] = post.mock.calls.at(-1)!;
         expect(url).toBe('/api/georef/restore-3d');
         expect(body).toBe(form);
         expect(config.params).toEqual({
@@ -78,12 +84,13 @@ describe('extended Georef restore APIs', () => {
     });
 
     it('omits unset options instead of sending undefined/NaN query values', async () => {
-        stubResponse();
+        post.mockReset();
+        post.mockResolvedValueOnce({ data: new Blob(), headers: {} });
         await apiGeorefRestoreModel3d(new FormData(), {
             altitude_m: Number.NaN,
             heading_deg: undefined,
         });
 
-        expect(lastCall().config.params).toEqual({});
+        expect(post.mock.calls.at(-1)![2].params).toEqual({});
     });
 });

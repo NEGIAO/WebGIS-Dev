@@ -1,6 +1,6 @@
 /**
  * 功能名称：坐标往返的前端纯工具函数
- * 说    明：只做字节/文本/文件名转换，不触碰 store 与 DOM 之外的副作用。
+ * 说    明：字节/文本/文件名转换与步骤 1 ZIP 打包/坐标文件解包辅助，不触碰 store 与 DOM 之外的副作用。
  */
 import type { GeorefMetadata } from '@/api/georef';
 
@@ -23,6 +23,44 @@ export function metadataToBlob(metadata: GeorefMetadata): Blob {
     return new Blob([JSON.stringify(metadata, null, 2)], {
         type: 'application/json;charset=utf-8',
     });
+}
+
+/**
+ * 将导出的底图 PNG 与 `.georef.json` 打包为单个 ZIP（PNG 走 STORE 免重压保画质与速度，JSON 走 DEFLATE）。
+ */
+export async function createGeorefExportZip(params: {
+    pngBlob: Blob;
+    metaBlob: Blob;
+    baseName: string;
+}): Promise<Blob> {
+    const { default: JSZip } = await import('jszip');
+    const base = safeFileName(params.baseName);
+    const zip = new JSZip();
+    zip.file(`${base}.png`, params.pngBlob, { compression: 'STORE' });
+    zip.file(`${base}.georef.json`, params.metaBlob, { compression: 'DEFLATE' });
+    return zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
+}
+
+/**
+ * 从步骤 1 导出的 ZIP 包中自动提取 `*.georef.json`（或首个 `.json`）为 `File`。
+ * 未找到合法 JSON 时返回 null。
+ */
+export async function extractSidecarFromZipFile(file: File): Promise<File | null> {
+    try {
+        const { default: JSZip } = await import('jszip');
+        const buffer = await file.arrayBuffer();
+        const zip = await JSZip.loadAsync(buffer);
+        const names = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
+        const target =
+            names.find((name) => /\.georef\.json$/i.test(name))
+            || names.find((name) => /\.json$/i.test(name));
+        if (!target) return null;
+        const text = await zip.files[target].async('string');
+        const leafName = target.split('/').pop() || 'metadata.georef.json';
+        return new File([text], leafName, { type: 'application/json' });
+    } catch {
+        return null;
+    }
 }
 
 /** 清理文件名片段：只允许 ASCII 字母数字、下划线与连字符 */

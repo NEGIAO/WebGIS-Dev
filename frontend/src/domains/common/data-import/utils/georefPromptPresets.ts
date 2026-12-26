@@ -1,28 +1,28 @@
 /**
  * @file georefPromptPresets.ts
- * @description 影像坐标往返面板（GeorefStudio）「提示词方向」预设清单。
- *
- * 背景：外部平台编辑提示词的第 6 条「本次编辑任务」是唯一需要用户替换的部分，
- * 其余 1–5 条是保证「地理范围不变 / 分辨率不降 / 无边框水印 / 光照一致」的硬约束。
- * 但让用户自己写第 6 条门槛很高——多数人不知道多模态模型能吃哪些 GIS/RS 任务，
- * 也不知道该怎么描述才能让模型不重绘几何。本模块把常见方向固化为可一键切换的预设，
- * 每条只替换第 6 条任务描述，硬约束始终由 `georef.prompt` 统一拼装。
- *
- * 方向选取依据（AI 图像理解 × GIS/RS 的交叉能力）：
- *   重建类 —— 超分辨率重建（不改变语义，仅提升细节）；
- *   提取类 —— 道路 / 建筑 / 水体 / 植被（非目标区域置透明，产出可直接叠图的工作图层）；
- *   分类类 —— 地类语义分割上色（产出专题制图底图）；
- *   风格类 —— 整体风格化 / 地形晕渲（几何不变，仅改变表达）。
+ * @description 影像坐标往返面板（GeorefStudio）「提示词方向」预设与标准 RGB 色表单一事实来源。
  *
  * 维护约定：新增方向只需在 `GEOREF_PROMPT_PRESETS` 追加一项，并在
  * `locales/{zh-CN,en-US}/misc.ts` 的 `georef.promptPreset` / `georef.promptTask` /
- * `georef.promptPresetHint` 三处补齐同名键即可，组件层无需改动。
+ * `georef.promptPresetHint` 三处补齐同名键即可。
  */
 import type { Component } from 'vue';
-import { Box, Brush, Building, Droplets, Mountain, Palette, Route, Sparkles, TreePine } from '@lucide/vue';
+import {
+    Box,
+    Brush,
+    Building,
+    Droplets,
+    LayoutGrid,
+    Mountain,
+    Palette,
+    Route,
+    Sparkles,
+    TreePine,
+} from '@lucide/vue';
 
 export type GeorefPromptPresetId =
     | 'superResolution'
+    | 'croplandParcel'
     | 'roadExtract'
     | 'buildingExtract'
     | 'waterExtract'
@@ -30,8 +30,18 @@ export type GeorefPromptPresetId =
     | 'landCoverClassify'
     | 'styleTransfer'
     | 'terrainRelief'
-    | 'vectorGeojson'
     | 'model3dBlender';
+
+export type GeorefPromptCategory = 'preserve' | 'overlay' | 'segment' | 'stylize' | 'model3d';
+
+/** 单类原位高反差 Chroma-Key 提取色规范（Step 2 提示词、预览条与 Step 4 指定 RGB 直提共用单一事实来源） */
+export interface SingleExtractColorSpec {
+    classId: string;
+    classLabelKey: string;
+    colorNameKey: string;
+    hex: string;
+    rgb: readonly [number, number, number];
+}
 
 export interface GeorefPromptPreset {
     id: GeorefPromptPresetId;
@@ -39,28 +49,110 @@ export interface GeorefPromptPreset {
     labelKey: string;
     /** 悬停说明（i18n key） */
     hintKey: string;
-    /** 注入提示词第 6 条的任务描述（i18n key，支持 {w}/{h}/{ratio}/{res}/{gw}/{gh} 占位符） */
+    /** 注入提示词第 5 条的任务描述（i18n key，支持 {w}/{h}/{ratio}/{res}/{gw}/{gh}/{tw}/{th}/{landCoverPalette}/{extractColor} 占位符） */
     taskKey: string;
+    /** 模式类别（驱动基础提示词第 4 条 {modeRule}，避免不同任务之间自相矛盾） */
+    category: GeorefPromptCategory;
+    /** 注入基础提示词第 4 条的模式专属视觉约束（i18n key） */
+    modeRuleKey: string;
+    /** 单类提取任务的高反差 Chroma-Key 目标色（仅 4 类单目标提取预设携带） */
+    extractColor?: SingleExtractColorSpec;
     /** 芯片图标（Lucide 组件，随 currentColor 适配主题） */
     icon: Component;
 }
 
-/**
- * 提示词方向预设。首项为默认值（与旧版单提示词行为等价）。
- */
+/** 固定 RGB 分类配色条目（Step 2 提示词与 Step 4 指定 RGB 直提共用单一事实来源） */
+export interface LandCoverColorEntry {
+    classId: string;
+    labelKey: string;
+    hex: string;
+    rgb: readonly [number, number, number];
+}
+
+function rgbTupleToHex(rgb: readonly [number, number, number]): string {
+    return `#${rgb.map((ch) => Math.max(0, Math.min(255, Math.round(ch))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function makeLandCoverColor(
+    classId: string,
+    labelKey: string,
+    rgb: readonly [number, number, number],
+): LandCoverColorEntry {
+    return { classId, labelKey, rgb, hex: rgbTupleToHex(rgb) };
+}
+
+function makeExtractColor(
+    classId: string,
+    classLabelKey: string,
+    colorNameKey: string,
+    rgb: readonly [number, number, number],
+): SingleExtractColorSpec {
+    return { classId, classLabelKey, colorNameKey, rgb, hex: rgbTupleToHex(rgb) };
+}
+
+/** 4 类单目标原位提取高反差 Chroma-Key 色表（两两欧氏距离 ≥127，远超自然影像与 color_tolerance=32） */
+export const SINGLE_EXTRACT_COLOR_MAP: Record<
+    'roadExtract' | 'buildingExtract' | 'waterExtract' | 'vegetationExtract',
+    SingleExtractColorSpec
+> = {
+    roadExtract: makeExtractColor('road', 'georef.landCoverClass.road', 'georef.extractColorName.magenta', [255, 0, 255]),
+    buildingExtract: makeExtractColor('building', 'georef.landCoverClass.building', 'georef.extractColorName.hotPink', [255, 0, 128]),
+    waterExtract: makeExtractColor('water', 'georef.landCoverClass.water', 'georef.extractColorName.cyan', [0, 255, 255]),
+    vegetationExtract: makeExtractColor('vegetation', 'georef.landCoverClass.forest', 'georef.extractColorName.neonGreen', [0, 255, 64]),
+};
+
+/** 土地利用分类 6 类高区分度固定 RGB 配色表（与 zh-CN/en-US `landCoverClassify` 提示词由 builder 动态同步） */
+export const LAND_COVER_FIXED_PALETTE: readonly LandCoverColorEntry[] = [
+    makeLandCoverColor('cropland', 'georef.landCoverClass.cropland', [250, 204, 21]),
+    makeLandCoverColor('forest', 'georef.landCoverClass.forest', [34, 197, 94]),
+    makeLandCoverColor('water', 'georef.landCoverClass.water', [37, 99, 235]),
+    makeLandCoverColor('building', 'georef.landCoverClass.building', [239, 68, 68]),
+    makeLandCoverColor('road', 'georef.landCoverClass.road', [168, 85, 247]),
+    makeLandCoverColor('bare_soil', 'georef.landCoverClass.bareSoil', [217, 119, 6]),
+] as const;
+
+/** 耕地地块提取示例纯色色板（供 Step 2 直观展示「每块高饱和异色 + 黑边闭合」示意） */
+export const CROPLAND_PARCEL_SAMPLE_COLORS: readonly string[] = (
+    [
+        [34, 197, 94],
+        [249, 115, 22],
+        [6, 182, 212],
+        [234, 179, 8],
+        [168, 85, 247],
+        [239, 68, 68],
+        [59, 130, 246],
+        [236, 72, 153],
+    ] as const
+).map(rgbTupleToHex);
+
+/** 提示词方向预设。首项为默认值。 */
 export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
     {
         id: 'superResolution',
         labelKey: 'georef.promptPreset.superResolution',
         hintKey: 'georef.promptPresetHint.superResolution',
         taskKey: 'georef.promptTask.superResolution',
+        category: 'preserve',
+        modeRuleKey: 'georef.promptModeRule.preserve',
         icon: Sparkles,
+    },
+    {
+        id: 'croplandParcel',
+        labelKey: 'georef.promptPreset.croplandParcel',
+        hintKey: 'georef.promptPresetHint.croplandParcel',
+        taskKey: 'georef.promptTask.croplandParcel',
+        category: 'overlay',
+        modeRuleKey: 'georef.promptModeRule.overlay',
+        icon: LayoutGrid,
     },
     {
         id: 'roadExtract',
         labelKey: 'georef.promptPreset.roadExtract',
         hintKey: 'georef.promptPresetHint.roadExtract',
         taskKey: 'georef.promptTask.roadExtract',
+        category: 'overlay',
+        modeRuleKey: 'georef.promptModeRule.overlay',
+        extractColor: SINGLE_EXTRACT_COLOR_MAP.roadExtract,
         icon: Route,
     },
     {
@@ -68,6 +160,9 @@ export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
         labelKey: 'georef.promptPreset.buildingExtract',
         hintKey: 'georef.promptPresetHint.buildingExtract',
         taskKey: 'georef.promptTask.buildingExtract',
+        category: 'overlay',
+        modeRuleKey: 'georef.promptModeRule.overlay',
+        extractColor: SINGLE_EXTRACT_COLOR_MAP.buildingExtract,
         icon: Building,
     },
     {
@@ -75,6 +170,9 @@ export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
         labelKey: 'georef.promptPreset.waterExtract',
         hintKey: 'georef.promptPresetHint.waterExtract',
         taskKey: 'georef.promptTask.waterExtract',
+        category: 'overlay',
+        modeRuleKey: 'georef.promptModeRule.overlay',
+        extractColor: SINGLE_EXTRACT_COLOR_MAP.waterExtract,
         icon: Droplets,
     },
     {
@@ -82,6 +180,9 @@ export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
         labelKey: 'georef.promptPreset.vegetationExtract',
         hintKey: 'georef.promptPresetHint.vegetationExtract',
         taskKey: 'georef.promptTask.vegetationExtract',
+        category: 'overlay',
+        modeRuleKey: 'georef.promptModeRule.overlay',
+        extractColor: SINGLE_EXTRACT_COLOR_MAP.vegetationExtract,
         icon: TreePine,
     },
     {
@@ -89,6 +190,8 @@ export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
         labelKey: 'georef.promptPreset.landCoverClassify',
         hintKey: 'georef.promptPresetHint.landCoverClassify',
         taskKey: 'georef.promptTask.landCoverClassify',
+        category: 'segment',
+        modeRuleKey: 'georef.promptModeRule.segment',
         icon: Palette,
     },
     {
@@ -96,6 +199,8 @@ export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
         labelKey: 'georef.promptPreset.styleTransfer',
         hintKey: 'georef.promptPresetHint.styleTransfer',
         taskKey: 'georef.promptTask.styleTransfer',
+        category: 'stylize',
+        modeRuleKey: 'georef.promptModeRule.stylize',
         icon: Brush,
     },
     {
@@ -103,25 +208,22 @@ export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
         labelKey: 'georef.promptPreset.terrainRelief',
         hintKey: 'georef.promptPresetHint.terrainRelief',
         taskKey: 'georef.promptTask.terrainRelief',
+        category: 'preserve',
+        modeRuleKey: 'georef.promptModeRule.preserve',
         icon: Mountain,
-    },
-    {
-        id: 'vectorGeojson',
-        labelKey: 'georef.promptPreset.vectorGeojson',
-        hintKey: 'georef.promptPresetHint.vectorGeojson',
-        taskKey: 'georef.promptTask.vectorGeojson',
-        icon: Route,
     },
     {
         id: 'model3dBlender',
         labelKey: 'georef.promptPreset.model3dBlender',
         hintKey: 'georef.promptPresetHint.model3dBlender',
         taskKey: 'georef.promptTask.model3dBlender',
+        category: 'model3d',
+        modeRuleKey: 'georef.promptModeRule.model3d',
         icon: Box,
     },
 ] as const;
 
-/** 默认方向：超分辨率重建（与历史单提示词一致）。 */
+/** 默认方向：超分辨率重建。 */
 export const DEFAULT_GEOREF_PROMPT_PRESET_ID: GeorefPromptPresetId = 'superResolution';
 
 /** 按 id 取预设；未知 id 回落到默认项，避免旧持久化值导致空提示词。 */

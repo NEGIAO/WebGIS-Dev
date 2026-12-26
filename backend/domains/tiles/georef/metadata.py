@@ -18,8 +18,9 @@ from typing import Any, Dict, List, Literal, Union
 
 from pydantic import BaseModel, Field
 
-# Web Mercator 半周长；用于粗粒度越界校验（不替代 CRS 校验）
+# Web Mercator 半周长与通用投影/带号东偏坐标粗校验上限（不替代 CRS 校验）
 _WEB_MERCATOR_EXTENT = 20037508.342789244
+_NON_MERCATOR_EXTENT_LIMIT = 1e8
 
 
 class GeorefMetadata(BaseModel):
@@ -45,7 +46,11 @@ class GeorefMetadata(BaseModel):
                 self.x0 + self.width_m, self.y0)
 
     def validate_bounds(self) -> None:
-        """粗校验坐标是否落在 Web Mercator 可表达范围内。
+        """校验坐标是否落在对应 CRS 可表达范围内。
+
+        EPSG:3857/900913 保持严格的 2×WebMercator 半周长上限；
+        其他投影/地理坐标系（如 CGCS2000 3°/6° 带号东偏 42,500,000、UTM、EPSG:4326）
+        放宽至 1e8，仍校验有限性、幅面方向与合理尺寸上限。
 
         Raises:
             ValueError: 非有限数、超出覆盖范围或幅面异常。
@@ -54,11 +59,14 @@ class GeorefMetadata(BaseModel):
         numbers = [self.x0, self.y0, self.width_m, self.height_m]
         if not all(math.isfinite(float(value)) for value in numbers):
             raise ValueError("坐标元数据含非有限数值")
-        limit = 2 * _WEB_MERCATOR_EXTENT
+        norm_crs = str(self.crs or "").strip().upper()
+        is_mercator = norm_crs in ("", "EPSG:3857", "EPSG:900913")
+        limit = (2 * _WEB_MERCATOR_EXTENT) if is_mercator else _NON_MERCATOR_EXTENT_LIMIT
         left, bottom, right, top = self.extent()
         if not (-limit <= left <= limit and -limit <= right <= limit
                 and -limit <= bottom <= limit and -limit <= top <= limit):
-            raise ValueError("坐标元数据超出 Web Mercator 覆盖范围")
+            label = "Web Mercator" if is_mercator else (self.crs or "目标坐标系")
+            raise ValueError(f"坐标元数据超出 {label} 覆盖范围")
         if right <= left or top <= bottom:
             raise ValueError("坐标元数据幅面无效")
         if self.width_m > limit or self.height_m > limit:

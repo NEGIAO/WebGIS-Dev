@@ -1,7 +1,7 @@
 /**
  * 影像矢量化工作台状态机 composable（零地图引擎依赖）。
- * 负责文件接收、两阶段预检防竞态、色卡勾选/改名/合并/拆分、
- * 与栅格回注产物直连衔接、双阶段进度上报及 `restore-ready` 自动上图分发。
+ * 负责本地文件接收或步骤 3 后端暂存 `raster_id` 零上传复用、两阶段预检防竞态、
+ * 四模式（指定 RGB 直提 / 纯色地块实例 / 透明前景 / 主色色板）状态管理与自动分色上图。
  */
 import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import {
@@ -10,8 +10,10 @@ import {
     type GeorefRestoreProgress,
     type GeorefVectorizeClassStat,
     type GeorefVectorizeInspectResult,
+    type GeorefVectorizeMode,
 } from '@/api/georef';
 import {
+    extractSidecarFromZipFile,
     filenameFromDisposition,
     readFileAsText,
     safeFileName,
@@ -25,20 +27,35 @@ import {
     validateGeorefUploadFile,
 } from '../utils/georefPromptBuilder';
 import {
+    DEFAULT_PARCEL_BORDER_EXPAND_PX,
+    DEFAULT_PARCEL_BORDER_MAX_V,
+    DEFAULT_PARCEL_FLAT_TOL,
+    DEFAULT_PARCEL_MIN_SATURATION,
+    DEFAULT_RGB_DIRECT_COLOR_TOLERANCE,
+    DEFAULT_RGB_DIRECT_SIMPLIFY_PX,
     DEFAULT_VECTORIZE_COLOR_TOLERANCE,
     DEFAULT_VECTORIZE_SIMPLIFY_PX,
+    buildLandCoverDirectRgbRules,
+    buildSingleExtractDirectRgbRules,
     buildSwatchGroupsFromPalette,
     buildVectorizeConfigPayload,
     buildVectorizedPresentation,
     buildVectorizedPresentationFromGeoJsonText,
     formatAreaMetric,
-    mergeSwatchGroups,
     parseVectorizeClassHeader,
     resolveAlphaPresetDefaults,
-    splitColorFromGroup,
     type GeorefRestoreReadyPayload,
-    type VectorizeSwatchGroup,
 } from '../utils/georefVectorizeUtils';
+import { resolveGeorefPromptPreset } from '../utils/georefPromptPresets';
+import { useGeorefVectorizeRules } from './useGeorefVectorizeRules';
+
+export interface StagedVectorizeSource {
+    rasterId: string;
+    filename: string;
+    sizeBytes: number;
+    width: number;
+    height: number;
+}
 
 export interface GeorefVectorizeResultSummary {
     featureCount: number;
@@ -59,6 +76,7 @@ export interface GeorefVectorizeDeps {
 
 export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
     const imageFile: Ref<File | null> = ref(null);
+    const stagedRaster: Ref<StagedVectorizeSource | null> = ref(null);
     const sidecarFile: Ref<File | null> = ref(null);
     const sidecarAutoFilled = ref(false);
     const imageDragging = ref(false);
@@ -68,17 +86,25 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
     const inspecting = ref(false);
     const inspectResult: Ref<GeorefVectorizeInspectResult | null> = ref(null);
 
-    const extractMode = ref<'alpha' | 'color_classes'>('color_classes');
+    const extractMode = ref<GeorefVectorizeMode>('color_classes');
+    let preferredModeLocked = false;
     const alphaClassId = ref('foreground');
     const alphaClassCn = ref('');
     const alphaClassCustomized = ref(false);
     const alphaThreshold = ref(128);
 
-    const swatchGroups: Ref<VectorizeSwatchGroup[]> = ref([]);
+    const rules = useGeorefVectorizeRules({ inspectResult, t: deps.t });
+    const { swatchGroups, selectedSwatchCount, directRgbRules, selectedDirectRgbCount } = rules;
+    const parcelClassId = ref('cropland');
+    const parcelClassCn = ref('');
+    const parcelMinSaturation = ref(DEFAULT_PARCEL_MIN_SATURATION);
+    const parcelFlatTol = ref(DEFAULT_PARCEL_FLAT_TOL);
+    const parcelBorderMaxV = ref(DEFAULT_PARCEL_BORDER_MAX_V);
+    const parcelBorderExpandPx = ref(DEFAULT_PARCEL_BORDER_EXPAND_PX);
+
     const advancedOpen = ref(false);
     const minAreaM2 = ref(5);
     const simplifyPx = ref(DEFAULT_VECTORIZE_SIMPLIFY_PX);
-    /** 默认 22，与后端 DEFAULT_COLOR_TOLERANCE 一致（防浅色底图建筑被邻近背景吞没） */
     const colorTolerance = ref(DEFAULT_VECTORIZE_COLOR_TOLERANCE);
     const morphClean = ref(true);
     const smoothContour = ref(true);
@@ -93,21 +119,22 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
     let inspectAbort: AbortController | null = null;
     let vectorizeAbortController: AbortController | null = null;
 
-    const selectedSwatchCount = computed(
-        () => swatchGroups.value.filter((group) => group.selected).length,
-    );
-
     const needsSidecar = computed(() => {
+        if (stagedRaster.value) return false;
         const info = inspectResult.value;
         if (!info) return false;
         return !info.has_georef || info.georef_source === 'sidecar';
     });
 
+    const hasSource = computed(() => Boolean(stagedRaster.value || imageFile.value));
+
     const canVectorize = computed(() => {
         const info = inspectResult.value;
-        if (!imageFile.value || !info || !info.has_georef) return false;
+        if (!hasSource.value || !info || !info.has_georef) return false;
         if (inspecting.value || vectorizing.value) return false;
         if (extractMode.value === 'alpha') return Boolean(info.has_alpha);
+        if (extractMode.value === 'rgb_direct') return selectedDirectRgbCount.value > 0;
+        if (extractMode.value === 'parcel_instances') return true;
         return selectedSwatchCount.value > 0;
     });
 
@@ -122,10 +149,11 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
         vectorizeAbortController = null;
     };
 
-    /** 调用后端 `/api/georef/vectorize/inspect`（带序号防竞态与取消句柄）。 */
+    /** 调用后端 `/api/georef/vectorize/inspect`（支持 `raster_id` 零上传预检）。 */
     const runInspect = async (): Promise<void> => {
+        const staged = stagedRaster.value;
         const file = imageFile.value;
-        if (!file) {
+        if (!staged && !file) {
             cancelPendingInspect();
             inspectResult.value = null;
             inspectError.value = '';
@@ -143,14 +171,18 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
 
         try {
             const formData = new FormData();
-            formData.append('image', file, file.name);
-            if (sidecarFile.value) {
-                const text = await readFileAsText(sidecarFile.value);
-                formData.append(
-                    'metadata',
-                    new Blob([text], { type: 'application/json' }),
-                    sidecarFile.value.name,
-                );
+            if (staged) {
+                formData.append('raster_id', staged.rasterId);
+            } else if (file) {
+                formData.append('image', file, file.name);
+                if (sidecarFile.value) {
+                    const text = await readFileAsText(sidecarFile.value);
+                    formData.append(
+                        'metadata',
+                        new Blob([text], { type: 'application/json' }),
+                        sidecarFile.value.name,
+                    );
+                }
             }
             const info = await apiGeorefVectorizeInspect(
                 formData,
@@ -159,13 +191,21 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             );
             if (seq !== inspectSeq || deps.isUnmounted()) return;
             inspectResult.value = info;
-            extractMode.value = info.has_alpha ? 'alpha' : 'color_classes';
             swatchGroups.value = buildSwatchGroupsFromPalette(
                 info.palette || [],
                 deps.t('georef.vectorizeClassPrefix'),
             );
             if (!alphaClassCustomized.value && !alphaClassCn.value) {
                 alphaClassCn.value = deps.t('georef.vectorizeAlphaDefaultName');
+            }
+            if (!parcelClassCn.value) {
+                parcelClassCn.value = deps.t('georef.vectorizeParcelDefaultName');
+            }
+            // 保留已由 Step 2 预设或用户显式选择的直提/地块模式；否则按透明通道智能切换
+            if (!preferredModeLocked) {
+                extractMode.value = info.has_alpha ? 'alpha' : 'color_classes';
+            } else if (extractMode.value === 'alpha' && !info.has_alpha) {
+                extractMode.value = 'color_classes';
             }
         } catch (error) {
             if (seq !== inspectSeq || deps.isUnmounted()) return;
@@ -197,12 +237,13 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             deps.message.error(check.error);
             return;
         }
+        stagedRaster.value = null;
         imageFile.value = file;
         resultSummary.value = null;
         void runInspect();
     };
 
-    const acceptSidecarFile = (file: File | undefined): void => {
+    const acceptSidecarFile = async (file: File | undefined): Promise<void> => {
         fileError.value = '';
         if (!file) return;
         const check = validateGeorefUploadFile({
@@ -216,17 +257,41 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             deps.message.error(check.error);
             return;
         }
-        sidecarFile.value = file;
-        sidecarAutoFilled.value = false;
-        if (imageFile.value) void runInspect();
+        if (/\.zip$/i.test(file.name)) {
+            const extracted = await extractSidecarFromZipFile(file);
+            if (!extracted) {
+                const errMsg = deps.t('georef.errSidecarZipEmpty');
+                fileError.value = errMsg;
+                deps.message.error(errMsg);
+                return;
+            }
+            sidecarFile.value = extracted;
+            sidecarAutoFilled.value = false;
+            deps.message.success(deps.t('georef.sidecarZipExtracted', { name: extracted.name }));
+        } else {
+            sidecarFile.value = file;
+            sidecarAutoFilled.value = false;
+        }
+        if (imageFile.value && !stagedRaster.value) void runInspect();
     };
 
     const removeImage = (): void => {
         cancelPendingInspect();
         imageFile.value = null;
+        stagedRaster.value = null;
         inspectResult.value = null;
         inspectError.value = '';
         fileError.value = '';
+        swatchGroups.value = [];
+        resultSummary.value = null;
+        inspecting.value = false;
+    };
+
+    const clearStagedRaster = (): void => {
+        cancelPendingInspect();
+        stagedRaster.value = null;
+        inspectResult.value = null;
+        inspectError.value = '';
         swatchGroups.value = [];
         resultSummary.value = null;
         inspecting.value = false;
@@ -236,13 +301,25 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
         sidecarFile.value = null;
         sidecarAutoFilled.value = false;
         fileError.value = '';
-        if (imageFile.value) void runInspect();
+        if (imageFile.value && !stagedRaster.value) void runInspect();
     };
 
-    /** 从栅格回注结果一键带入内存 GeoTIFF（及当前 sidecar），零重复拖拽。 */
+    /** 步骤 3 后端暂存 GeoTIFF 零上传直连预检。 */
+    const loadFromStagedRaster = (staged: StagedVectorizeSource): void => {
+        fileError.value = '';
+        resultSummary.value = null;
+        imageFile.value = null;
+        sidecarFile.value = null;
+        sidecarAutoFilled.value = false;
+        stagedRaster.value = { ...staged };
+        void runInspect();
+    };
+
+    /** 本地 GeoTIFF 一键带入（保留向后兼容与单测覆盖）。 */
     const loadFromRestoredRaster = (file: File, sidecar?: File | null): void => {
         fileError.value = '';
         resultSummary.value = null;
+        stagedRaster.value = null;
         imageFile.value = file;
         if (sidecar) {
             sidecarFile.value = sidecar;
@@ -254,9 +331,8 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
         void runInspect();
     };
 
-    /** 继承 Step 1 导出的自动 sidecar（若用户未手动接管）。 */
     const syncAutoSidecar = (file: File | null): void => {
-        if (!file) return;
+        if (!file || stagedRaster.value) return;
         if (!sidecarFile.value || sidecarAutoFilled.value) {
             sidecarFile.value = file;
             sidecarAutoFilled.value = true;
@@ -266,8 +342,47 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
         }
     };
 
-    /** 同步 Step 2 提示词方向预设为 Alpha 前景默认语义类别（未手改时生效）。 */
+    /** 同步 Step 2 提示词方向预设至 Step 4 默认提取模式与类别规则。 */
     const applyPromptPresetDefaults = (presetId: string): void => {
+        if (presetId === 'croplandParcel') {
+            extractMode.value = 'parcel_instances';
+            preferredModeLocked = true;
+            parcelClassId.value = 'cropland';
+            parcelClassCn.value = deps.t('georef.vectorizeParcelDefaultName');
+            colorTolerance.value = DEFAULT_VECTORIZE_COLOR_TOLERANCE;
+            morphClean.value = false;
+            smoothContour.value = false;
+            simplifyPx.value = DEFAULT_RGB_DIRECT_SIMPLIFY_PX;
+            return;
+        }
+        if (presetId === 'landCoverClassify') {
+            extractMode.value = 'rgb_direct';
+            preferredModeLocked = true;
+            directRgbRules.value = buildLandCoverDirectRgbRules(deps.t);
+            colorTolerance.value = DEFAULT_RGB_DIRECT_COLOR_TOLERANCE;
+            morphClean.value = false;
+            simplifyPx.value = DEFAULT_RGB_DIRECT_SIMPLIFY_PX;
+            return;
+        }
+        const preset = resolveGeorefPromptPreset(presetId);
+        if (preset.extractColor) {
+            extractMode.value = 'rgb_direct';
+            preferredModeLocked = true;
+            directRgbRules.value = buildSingleExtractDirectRgbRules(preset.extractColor, deps.t);
+            colorTolerance.value = DEFAULT_RGB_DIRECT_COLOR_TOLERANCE;
+            morphClean.value = false;
+            simplifyPx.value = DEFAULT_RGB_DIRECT_SIMPLIFY_PX;
+            if (!alphaClassCustomized.value) {
+                const hit = resolveAlphaPresetDefaults(presetId, deps.t);
+                if (hit) {
+                    alphaClassId.value = hit.classId;
+                    alphaClassCn.value = hit.classCn;
+                }
+            }
+            return;
+        }
+        preferredModeLocked = false;
+        colorTolerance.value = DEFAULT_VECTORIZE_COLOR_TOLERANCE;
         if (alphaClassCustomized.value) return;
         const hit = resolveAlphaPresetDefaults(presetId, deps.t);
         if (hit) {
@@ -279,9 +394,25 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
         }
     };
 
-    const setExtractMode = (mode: 'alpha' | 'color_classes'): void => {
+    const setExtractMode = (mode: GeorefVectorizeMode): void => {
         if (mode === 'alpha' && inspectResult.value && !inspectResult.value.has_alpha) return;
         extractMode.value = mode;
+        preferredModeLocked = mode === 'rgb_direct' || mode === 'parcel_instances';
+        if (mode === 'rgb_direct') {
+            morphClean.value = false;
+            if (simplifyPx.value === DEFAULT_VECTORIZE_SIMPLIFY_PX) {
+                simplifyPx.value = DEFAULT_RGB_DIRECT_SIMPLIFY_PX;
+            }
+            if (!directRgbRules.value.length) {
+                directRgbRules.value = buildLandCoverDirectRgbRules(deps.t);
+            }
+        } else if (mode === 'parcel_instances') {
+            morphClean.value = false;
+            smoothContour.value = false;
+            if (!parcelClassCn.value) {
+                parcelClassCn.value = deps.t('georef.vectorizeParcelDefaultName');
+            }
+        }
     };
 
     const setAlphaClassCn = (value: string): void => {
@@ -292,46 +423,6 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
     const setAlphaClassId = (value: string): void => {
         alphaClassCustomized.value = true;
         alphaClassId.value = value;
-    };
-
-    const toggleSwatchSelected = (id: string): void => {
-        swatchGroups.value = swatchGroups.value.map((group) =>
-            group.id === id ? { ...group, selected: !group.selected } : group,
-        );
-    };
-
-    const selectAllSwatches = (): void => {
-        swatchGroups.value = swatchGroups.value.map((group) => ({ ...group, selected: true }));
-    };
-
-    const clearAllSwatches = (): void => {
-        swatchGroups.value = swatchGroups.value.map((group) => ({ ...group, selected: false }));
-    };
-
-    const updateSwatchClassCn = (id: string, value: string): void => {
-        swatchGroups.value = swatchGroups.value.map((group) =>
-            group.id === id ? { ...group, classCn: value } : group,
-        );
-    };
-
-    const updateSwatchClassId = (id: string, value: string): void => {
-        swatchGroups.value = swatchGroups.value.map((group) =>
-            group.id === id ? { ...group, classId: value } : group,
-        );
-    };
-
-    const mergeGroupInto = (sourceId: string, targetId: string): void => {
-        if (!targetId || sourceId === targetId) return;
-        swatchGroups.value = mergeSwatchGroups(swatchGroups.value, sourceId, targetId);
-    };
-
-    const splitSwatchColor = (groupId: string, hex: string): void => {
-        swatchGroups.value = splitColorFromGroup(
-            swatchGroups.value,
-            groupId,
-            hex,
-            deps.t('georef.vectorizeClassPrefix'),
-        );
     };
 
     const reportProgress = (owner: string, fileSize: number) => (detail: GeorefRestoreProgress): void => {
@@ -355,9 +446,10 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
     };
 
     const executeVectorize = async (): Promise<void> => {
+        const staged = stagedRaster.value;
         const file = imageFile.value;
         const info = inspectResult.value;
-        if (!file || !info?.has_georef || !canVectorize.value) return;
+        if ((!staged && !file) || !info?.has_georef || !canVectorize.value) return;
 
         cancelPendingVectorize();
         const controller = new AbortController();
@@ -371,6 +463,13 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
                 alphaClassId: alphaClassId.value,
                 alphaClassCn: alphaClassCn.value,
                 swatchGroups: swatchGroups.value,
+                directRgbRules: directRgbRules.value,
+                parcelClassId: parcelClassId.value,
+                parcelClassCn: parcelClassCn.value,
+                parcelMinSaturation: parcelMinSaturation.value,
+                parcelFlatTol: parcelFlatTol.value,
+                parcelBorderMaxV: parcelBorderMaxV.value,
+                parcelBorderExpandPx: parcelBorderExpandPx.value,
                 colorTolerance: colorTolerance.value,
                 morphClean: morphClean.value,
                 smoothContour: smoothContour.value,
@@ -380,25 +479,36 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
                 connectivity: connectivity.value,
             });
             const formData = new FormData();
-            formData.append('image', file, file.name);
-            if (info.georef_source !== 'geotiff' && sidecarFile.value) {
-                const text = await readFileAsText(sidecarFile.value);
-                formData.append(
-                    'metadata',
-                    new Blob([text], { type: 'application/json' }),
-                    sidecarFile.value.name,
-                );
+            if (staged) {
+                formData.append('raster_id', staged.rasterId);
+            } else if (file) {
+                formData.append('image', file, file.name);
+                if (info.georef_source !== 'geotiff' && sidecarFile.value) {
+                    const text = await readFileAsText(sidecarFile.value);
+                    formData.append(
+                        'metadata',
+                        new Blob([text], { type: 'application/json' }),
+                        sidecarFile.value.name,
+                    );
+                }
             }
             formData.append('config', JSON.stringify(config));
 
+            const sourceName = staged?.filename || file?.name || 'vectorized';
+            const sourceSize = staged?.sizeBytes || file?.size || 0;
             const owner = 'georef-vectorize';
             const response = await withImportMask(
                 progressText.value,
-                () => apiGeorefVectorize(formData, reportProgress(owner, file.size), controller.signal),
+                () => apiGeorefVectorize(formData, reportProgress(owner, sourceSize), controller.signal),
                 {
                     owner,
                     progress: 0,
-                    progressDetail: { loaded: 0, total: file.size, unit: 'bytes', label: '上传数据' },
+                    progressDetail: {
+                        loaded: 0,
+                        ...(staged ? {} : { total: sourceSize }),
+                        unit: 'bytes',
+                        label: staged ? '处理数据' : '上传数据',
+                    },
                 },
             );
             if (deps.isUnmounted() || controller.signal.aborted) return;
@@ -406,7 +516,7 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             const headers = response.headers as Record<string, any>;
             const fallbackName = filenameFromDisposition(
                 headers['content-disposition'],
-                `${safeFileName(file.name.replace(/\.[^.]+$/, ''))}_vectorized.geojson`,
+                `${safeFileName(sourceName.replace(/\.[^.]+$/, ''))}_vectorized.geojson`,
             );
             const filename = deps.outputBase.value ? `${deps.outputBase.value}.geojson` : fallbackName;
             const featureCount = Number(headers['x-georef-feature-count']) || 0;
@@ -429,11 +539,12 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
             }
 
             triggerBrowserDownload(response.data, filename);
+            // 优先从返回的 GeoJSON 推导表达（可为耕地地块每块独立颜色生成唯一值规则）
             const presentation =
-                buildVectorizedPresentation(classes)
-                ?? (typeof response.data?.text === 'function'
+                (typeof response.data?.text === 'function'
                     ? buildVectorizedPresentationFromGeoJsonText(await response.data.text())
-                    : undefined);
+                    : undefined)
+                ?? buildVectorizedPresentation(classes);
             if (deps.isUnmounted() || controller.signal.aborted) return;
             deps.onVectorReady({
                 blob: response.data,
@@ -480,6 +591,7 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
 
     return {
         imageFile,
+        stagedRaster,
         sidecarFile,
         sidecarAutoFilled,
         imageDragging,
@@ -492,8 +604,12 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
         alphaClassId,
         alphaClassCn,
         alphaThreshold,
-        swatchGroups,
-        selectedSwatchCount,
+        parcelClassId,
+        parcelClassCn,
+        parcelMinSaturation,
+        parcelFlatTol,
+        parcelBorderMaxV,
+        parcelBorderExpandPx,
         advancedOpen,
         minAreaM2,
         simplifyPx,
@@ -512,20 +628,16 @@ export function useGeorefVectorize(deps: GeorefVectorizeDeps) {
         acceptImageFile,
         acceptSidecarFile,
         removeImage,
+        clearStagedRaster,
         removeSidecar,
+        loadFromStagedRaster,
         loadFromRestoredRaster,
         syncAutoSidecar,
         applyPromptPresetDefaults,
         setExtractMode,
         setAlphaClassCn,
         setAlphaClassId,
-        toggleSwatchSelected,
-        selectAllSwatches,
-        clearAllSwatches,
-        updateSwatchClassCn,
-        updateSwatchClassId,
-        mergeGroupInto,
-        splitSwatchColor,
+        ...rules,
         executeVectorize,
         dispose,
     };
