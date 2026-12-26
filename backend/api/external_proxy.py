@@ -9,7 +9,7 @@
 
 import asyncio
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -70,11 +70,9 @@ AMAP_WEB_DETAIL_HEADERS = {
 
 router = APIRouter(prefix="/api/proxy", tags=["external-proxy"])
 
-# 高德路径规划端点独立成模块（V3.7.54）：共用本模块的 key 池、配额与错误映射，
-# 路由挂到同一个 router 上，对外路径与鉴权保持不变。
-from api.amap_direction import router as amap_direction_router  # noqa: E402
-
-router.include_router(amap_direction_router)
+# 高德路径规划端点独立成模块（V3.7.54）：共用本模块的 key 池、配额与错误映射。
+# V3.7.58：改为由 app.py 与本 router **并列**挂载——曾用 include_router 挂到本 router 上，
+# 父子各带一次 /api/proxy 前缀会拼成 `/api/proxy/api/proxy/...` 双前缀（前端恒 404）。
 
 
 def _get_api_key_from_db_sync(key_name: str) -> Optional[str]:
@@ -316,6 +314,7 @@ async def _request_amap_json(
     endpoint_name: str,
     *,
     params: Optional[Dict[str, Any]] = None,
+    payload_transform: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     amap_keys = await asyncio.to_thread(_resolve_amap_key_candidates)
     if not amap_keys:
@@ -332,6 +331,9 @@ async def _request_amap_json(
             f"{AMAP_REST_ROOT}{endpoint_path}",
             params=attempt_params,
         )
+        # v4 等非 v3 信封（无 status/infocode）由调用方先归一化，再进统一成功判定与密钥池重试
+        if payload_transform is not None:
+            payload = payload_transform(payload)
         last_payload = payload
         if str(payload.get("status") or "").strip() == AMAP_SUCCESS_STATUS:
             return _ensure_amap_success(payload, endpoint_name)

@@ -12,6 +12,7 @@ import {
 import {
     isRouteProviderId,
     orientRouteCoords,
+    polygonAreaKm2,
     snapRouteEndpoints,
 } from '../../src/domains/ol/routing/model/routePlan';
 import {
@@ -92,6 +93,10 @@ describe('路线规划：数据源选择、手动策略与方向模型', () => {
         const snapped = snapRouteEndpoints(farLine, START, END, 0.05);
         expect(snapped[0]).toEqual(START);
         expect(snapped[1]).toEqual([120, 30]);
+
+        // 空几何或单点几何绝不伪造起终点直线
+        expect(snapRouteEndpoints([], START, END)).toEqual([]);
+        expect(snapRouteEndpoints([START], START, END)).toEqual([]);
     });
 
     it('parseTiandituLinePoint 兼容 lat,lng 颠倒与分隔符差异', () => {
@@ -131,7 +136,8 @@ describe('路线规划：数据源选择、手动策略与方向模型', () => {
         backendGetMock.mockRejectedValue(err);
 
         await expect(planRoutes(baseRequest({ provider: 'amap' }))).rejects.toBeInstanceOf(RoutePlanError);
-        expect(backendGetMock).toHaveBeenCalledTimes(1);
+        // 单前缀 404 后允许静默尝试一次旧双前缀路径（后端路由回退，不跨数据源）；两者均 404 才判失败
+        expect(backendGetMock).toHaveBeenCalledTimes(2);
         expect(fetchMock).not.toHaveBeenCalled();
 
         try {
@@ -277,6 +283,46 @@ describe('路线符号化：箭头方向、步骤高亮与渲染要素', () => {
         const cesiumArrows = cesiumBuilt.items.filter((item) => item.properties.routeRole === 'arrow');
         expect(cesiumArrows.length).toBe(arrowFeatures.length);
         expect(Object.keys(cesiumBuilt.arrowRotations).length).toBe(arrowFeatures.length);
+    });
+
+    it('polygonAreaKm2 面积估算与 OL/Cesium leg.waypoints 渲染一致', () => {
+        // 小矩形约 0.01° × 0.01° @ 39.9°N：约 0.85 km × 1.11 km ≈ 0.95 km²
+        const smallArea = polygonAreaKm2([
+            [116.38, 39.9],
+            [116.39, 39.9],
+            [116.39, 39.91],
+            [116.38, 39.91],
+        ]);
+        expect(smallArea).toBeGreaterThan(0.8);
+        expect(smallArea).toBeLessThan(1.1);
+
+        // 大矩形 1° × 1° @ 40°N：约 85.27 km × 111.32 km ≈ 9493 km²
+        const largeArea = polygonAreaKm2([
+            [116, 39.5],
+            [117, 39.5],
+            [117, 40.5],
+            [116, 40.5],
+        ]);
+        expect(largeArea).toBeGreaterThan(9000);
+        expect(largeArea).toBeLessThan(10000);
+        expect(polygonAreaKm2([[116, 39], [117, 39]])).toBe(0);
+
+        const plan = buildDrivePlanFixture();
+        plan.legs[0].waypoints = [
+            { name: '途经 1', coord: [116.9, 32.95] },
+            { name: '开封服务区', coord: [116.85, 32.92] },
+        ];
+        const olData = buildRoutePlanRenderData(plan, { resolution: 500 });
+        const olWaypoints = olData.features.filter((f) => f.get('stopRole') === 'waypoint');
+        expect(olWaypoints).toHaveLength(2);
+        expect(olWaypoints.every((f) => f.get('routeRole') === 'stop')).toBe(true);
+        expect(olWaypoints.map((f) => f.get('labelText'))).toEqual(['途经 1', '开封服务区']);
+
+        const cesiumBuilt = buildCesiumRouteEntitySpecs(plan);
+        const cesiumWaypoints = cesiumBuilt.items.filter((i) => i.properties.stopRole === 'waypoint');
+        expect(cesiumWaypoints).toHaveLength(2);
+        expect(cesiumWaypoints.every((i) => i.properties.routeRole === 'stop')).toBe(true);
+        expect(cesiumWaypoints.map((i) => i.properties.labelText)).toEqual(['途经 1', '开封服务区']);
     });
 });
 

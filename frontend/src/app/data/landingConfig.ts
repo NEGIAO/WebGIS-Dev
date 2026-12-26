@@ -61,7 +61,7 @@ export const FEATURES: readonly FeatureConfig[] = Object.freeze([
 	{ key: 'feature3', icon: FileUp, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.Uxg` },
 	{ key: 'feature4', icon: ChartArea, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.iIDD` },
 	{ key: 'feature5', icon: CloudSun, tryQuery: `view=cesium&${CESIUM_PANEL_BASE}&ui=1.tZKWbQ70` },
-	{ key: 'feature6', icon: Route, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.CUu` },
+	{ key: 'feature6', icon: Route, tagsKey: 'landing.feature6Tags', tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.CUu` },
 	{ key: 'feature7', icon: Bot, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.1` },
 	{ key: 'feature8', icon: ShieldCheck, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.CPDfN` },
 	{ key: 'feature9', icon: Wrench, tryQuery: `view=ol&${OL_PANEL_BASE}&ui=1.C0II` },

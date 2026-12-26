@@ -101,8 +101,13 @@ frontend/src/
 │   ├── toc-theme.css
 │   ├── ui-panel-theme.css  # 通用 UI 面板模板（白色面板 + 品牌渐变横幅 + 经纬网格，全局面板观感基准）
 │   ├── user-center-theme.css  # 用户中心共享原语（uc-* 前缀：卡片/指标条/设置行/分段导航/按钮/表格/输入组/状态胶囊/空态；缩小态与放大态共用一套版式，靠 @container uc-panel 切换档位；App.vue 全局引入）
-│   └── fonts/
-│       └── noto-serif-sc-700.woff2  # 思源宋体 700 子集（122 字符，落地页标题用字；相对路径经 Vite 打包）
+│   ├── fonts/
+│   │   └── noto-serif-sc-700.woff2  # 思源宋体 700 子集（122 字符，落地页标题用字；相对路径经 Vite 打包）
+│   └── icons/
+│       ├── route-tour-bus.svg  # 路线逐步演示：公交/轨交客车俯视矢量图标（朝正北 0°）
+│       ├── route-tour-drive.svg  # 路线逐步演示：驾车汽车俯视矢量图标（朝正北 0°）
+│       ├── route-tour-ride.svg  # 路线逐步演示：骑行俯视矢量图标（朝正北 0°）
+│       └── route-tour-walk.svg  # 路线逐步演示：步行正向圆章矢量图标（不随航向旋转）
 ├── config/
 │   ├── appVersion.ts  # 本地构建版本基线与远端/缓存版本比较，防止旧缓存反向覆盖
 │   └── publicRuntime.ts  # 后端/瓦片代理基址单点派生（VITE_* → URL 拼接 helper，禁止硬编码域名）；另导出 dev-only 常量 DEV_ADMIN_HINT（import.meta.env.DEV 常量折叠，生产为 null）
@@ -899,7 +904,8 @@ frontend/src/
 │   │   │   ├── presets.ts  # 角色预设与语义虚线映射
 │   │   │   ├── project.ts  # 跨引擎表达项目快照编解码注册表
 │   │   │   ├── resolve.ts  # 来源/预设/规则/覆盖与临时状态解析器（含图层级标注属性判据与图层名兜底开关；自动标注排除 _/$/portrayal_* 内部字段）
-│   │   │   ├── routeDocument.ts  # 路线规划图层默认 StyleDocument 覆写模板（规则+labelText 标注+箭头 featureOverrides 角度；重绘保留用户定制）
+│   │   │   ├── routeDocument.ts  # 路线规划图层默认 StyleDocument 覆写模板（规则+避让区/草稿/顶点+labelText 标注+箭头 featureOverrides 角度；重绘保留用户定制）
+│   │   │   ├── routeTourIcons.ts  # 路线逐步演示交通工具 SVG 图标注册表（drive/bus/ride/walk 映射与航向旋转策略）
 │   │   │   ├── service.ts  # PresentationService 端口注册与串行更新事务
 │   │   │   ├── showcasePort.ts  # 双引擎模板实景预览端口注册表与 3×3 WGS-84 样板生成器
 │   │   │   ├── symbolForge.ts  # DPR=2 Canvas 2D 高清点符号工坊（圆点/水滴针/菱形/徽标，LRU 缓存）
@@ -1149,6 +1155,7 @@ frontend/src/
 │       │   ├── composables/
 │       │   │   ├── useBasemapCatalog.ts  # 底图目录与历史影像
 │       │   │   ├── usePlaceSearch.ts  # 地名联想搜索（防抖 + 请求中断 + 下拉高亮）
+│       │   │   ├── useRouteStepTour.ts  # 导航步骤逐步演示状态机（自动顺序推进、倍速与自适应时长、暂停/继续/跳转/销毁令牌）
 │       │   │   ├── useCreateManagedVectorLayer.ts  # 托管矢量图层装配（几何+标注双层；≥1000 要素且样式可等价表达时走 WebGL GPU 通道；KML/KMZ 默认关闭标注）
 │       │   │   ├── useDeferredUserLayerApis.ts
 │       │   │   ├── useLayerContextAndDrag.ts  # 图层面板右键菜单、透明度、URL 子菜单与桌面/触屏拖拽排序
@@ -1175,22 +1182,26 @@ frontend/src/
 │       │       ├── useManagedLayerStyle.ts  # 托管图层表达漏斗（Canvas/WebGL 双通道；非 replace 且无 sourceStyles 时原生样式转 GPU 属性、指纹跳过无关全量重算、单要素状态刷新；标注整层判据与视口预算（有规则/要素覆盖时不粗筛））
 │       ├── routing/
 │       │   ├── components/
-│       │   │   ├── RoutePlannerPanel.vue  # 路线规划统一面板（驾车/公交/步行/骑行四段交通方式、起终点交换、偏好、候选方案、摘要与分腿步骤；V3.7.55）
-│       │   │   ├── RoutePlannerPanel.ts  # 路线面板实例层（手动点击规划、高德/天地图可选（默认高德）、单条在途请求 + 取消/超时、步骤定位与悬停预览、文案注入）
+│       │   │   ├── RoutePlannerPanel.vue  # 路线规划统一面板（驾车/公交/步行/骑行四段交通方式、起终点交换、驾车途经点编辑器、按「方式×数据源」的偏好与高德专属参数（车辆类型/轮渡/限行号牌/避让区域/出发日期时刻与清空）、候选方案与去重标签、摘要与分腿步骤）
+│       │   │   ├── RoutePlannerPanel.ts  # 路线面板实例层（手动点击规划、高德/天地图可选（默认高德）、偏好随方式/数据源回落、候选方案标签消歧、途经点/避让区域/号牌/出发时间校验与透传、单条在途请求 + 取消/超时、步骤定位与悬停预览、文案注入）
 │       │   │   └── MapPointPickerCard.vue  # 地图点选卡片（起点/终点/途经点选择）
 │       │   │   └── MapPointPickerCard.ts  # 取点卡片实例层（起终点联想搜索 + 选择回填）
+│       │   │   ├── RouteWaypointEditor.vue  # 驾车途经点编辑卡片（已添加列表与顺序调整、搜索联想与地图选点添加）
+│       │   │   └── RouteWaypointEditor.ts  # 途经点编辑实例层（usePlaceSearch 复用、地图选点与逆地理回填、上限守卫、change 事件上抛）
 │       │   ├── model/
-│       │   │   └── routePlan.ts  # 与引擎无关的路线规划模型（RoutePlan/legs/steps/traffic/stops + 坐标去重与汇总工具）
+│       │   │   └── routePlan.ts  # 与引擎/服务商无关的路线规划模型（RoutePlan/legs/steps/traffic/stops/waypoints、RoutePreferenceId 与「方式×数据源」偏好表、polygonAreaKm2 面积预检 + 坐标去重与汇总工具）
 │       │   ├── renderers/
+│       │   │   ├── useRouteInputOverlay.ts  # 路线输入叠加层（非 TOC 双层实时全量渲染途经点、已添加避让区域与绘制草稿顶点/边线/面 + 区域定位）
 │       │   │   ├── useRouteRendering.ts  # 路线绘制入统一符号系统（业务要素写入托管 route 图层，StyleDocument + applyManagedLayerStyle + bindOlPresentation，重绘保留用户定制）
-│       │   │   └── useRouteStepInteraction.ts  # 步骤激活与悬停定位（独立临时高亮层，样式由统一 StyleDocument selected 状态编译）
+│       │   │   └── useRouteStepInteraction.ts  # 步骤激活与悬停定位（独立临时高亮层 + 逐步演示蓝白光标 RAF 沿线插值动画，支持 pauseCursor/clear）
 │       │   ├── services/
-│       │   │   ├── amapDirection.ts  # 高德路径规划（走后端代理；驾车/公交/步行/骑行解析为 RoutePlan，GCJ-02→WGS-84；404 可读提示）
+│       │   │   ├── amapDirection.ts  # 高德路径规划（走后端代理；10~20 全 11 项多方案策略、waypoints/avoidpolygons/province/number/roadaggregation/date/time/cartype/ferry/nightflag 透传、path.strategy 方案标签，GCJ-02→WGS-84；单前缀 404 静默回退旧双前缀并缓存/双向自恢复，旧路径 strategy 自动回落 0..9）
 │       │   │   ├── routePlanner.ts  # 规划编排（指定 provider 严格单源不静默切换；未指定时高德优先 → 天地图降级；取消不重试）
-│       │   │   └── tiandituDirection.ts  # 天地图路径规划（驾车/步行/公交，坐标颠倒与逆序纠正；骑行抛不支持）
+│       │   │   └── tiandituDirection.ts  # 天地图路径规划（驾车 style 0/1/2 + mid 途经点 + 分段道路名与空结果取线守卫，公交 linetype 位掩码多组与 resultCode 映射、平行替代线/分钟耗时/换乘段/负值消毒；骑行抛不支持）
 │       │   └── utils/
-│       │       ├── driveXmlParser.ts  # 驾车路线 XML 解析
-│       │       └── routePlanFeatures.ts  # RoutePlan → 干净业务要素（leg/traffic/arrow/via/stop/start/end + arrowRotations + stepGeometries + 视野适配）
+│       │       ├── driveXmlParser.ts  # 驾车路线 XML 解析（simple 分段含 streetNames/linkStreetName 道路名与 status 错误码）
+│       │       ├── planCardLabels.ts  # 候选方案卡片标签消歧纯函数（重复策略标签按唯一胜出者 + 全局指标 + 独有主干道路名拆分，公交展开摘要，最终唯一性兜底）
+│       │       └── routePlanFeatures.ts  # RoutePlan → 干净业务要素（leg/traffic/arrow/via/stop/waypoint/start/end + arrowRotations + stepGeometries + 视野适配）
 │       ├── search/
 │       │   ├── components/
 │       │   │   └── LocationSearch.vue  # 地点搜索组件

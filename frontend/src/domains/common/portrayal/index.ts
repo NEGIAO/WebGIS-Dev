@@ -16,3 +16,4 @@ export * from './geojsonStyleExchange';
 export * from './symbolIcon';
 export * from './classification';
 export * from './routeDocument';
+export * from './routeTourIcons';

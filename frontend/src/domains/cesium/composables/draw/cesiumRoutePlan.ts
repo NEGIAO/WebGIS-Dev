@@ -34,6 +34,7 @@ export interface RouteLeg {
     to: RouteStop | null;
     stops: RouteStop[];
     approximate: boolean;
+    waypoints?: RouteStop[];
 }
 
 export interface RouteStep {
@@ -60,15 +61,112 @@ export interface RoutePlan {
     displayName?: string;
 }
 
+export interface RouteOverlayEndpoint {
+    coord: RouteCoord;
+    name: string;
+    badge: string;
+}
+
+export interface RouteOverlaysState {
+    start?: RouteOverlayEndpoint | null;
+    end?: RouteOverlayEndpoint | null;
+    waypoints: Array<{ coord: RouteCoord; label: string; index: number }>;
+    avoidPolygons: Array<{ ring: RouteCoord[]; label: string; index: number }>;
+    avoidDraft: RouteCoord[];
+}
+
 /** 业务实体描述（交给 useCesiumRouteRendering 转成 Cesium Entity 后由统一编译器渲染） */
 export interface CesiumRouteEntitySpec {
     id: string;
-    kind: 'line' | 'point';
+    kind: 'line' | 'point' | 'polygon';
     /** 经纬度坐标串（point 为单元素数组） */
     coords: RouteCoord[];
     /** 贴地折线 zIndex：主线 0，路况叠加 1 */
     zIndex?: number;
     properties: Record<string, string | number | boolean>;
+}
+
+/**
+ * 纯函数：将路线输入叠加层快照（起终点/途经点/避让区域/草稿）转换为 Cesium 业务实体描述，
+ * 由统一符号系统（`createRouteStyleDocument` + `applyCesiumEntityPresentation`）编译。
+ */
+export function buildCesiumOverlayEntitySpecs(
+    state: RouteOverlaysState | null | undefined,
+): CesiumRouteEntitySpec[] {
+    if (!state) return [];
+    const specs: CesiumRouteEntitySpec[] = [];
+    const pushEndpoint = (
+        id: string,
+        role: 'start' | 'end',
+        ep: RouteOverlayEndpoint | null | undefined,
+    ) => {
+        if (!ep || !isValidCoord(ep.coord)) return;
+        const badge = String(ep.badge || '').trim();
+        const name = String(ep.name || '').trim();
+        specs.push({
+            id,
+            kind: 'point',
+            coords: [ep.coord],
+            properties: {
+                routeRole: role,
+                name,
+                badge,
+                labelText: [badge, name].filter(Boolean).join(' '),
+            },
+        });
+    };
+    pushEndpoint('route-overlay-start', 'start', state.start);
+    pushEndpoint('route-overlay-end', 'end', state.end);
+
+    for (const item of state.avoidPolygons || []) {
+        const validRing = (item.ring || []).filter(isValidCoord);
+        if (validRing.length < 3) continue;
+        const label = String(item.label || '').trim();
+        specs.push({
+            id: `route-overlay-avoid-${item.index}`,
+            kind: 'polygon',
+            coords: validRing,
+            properties: { routeRole: 'avoid-polygon', name: label, labelText: label },
+        });
+    }
+
+    const draft = (state.avoidDraft || []).filter(isValidCoord);
+    if (draft.length >= 3) {
+        specs.push({
+            id: 'route-overlay-avoid-draft',
+            kind: 'polygon',
+            coords: draft,
+            properties: { routeRole: 'avoid-draft', labelText: '' },
+        });
+    } else if (draft.length === 2) {
+        specs.push({
+            id: 'route-overlay-avoid-draft',
+            kind: 'line',
+            coords: draft,
+            properties: { routeRole: 'avoid-draft', labelText: '' },
+        });
+    }
+
+    draft.forEach((coord, idx) => {
+        specs.push({
+            id: `route-overlay-avoid-draft-vertex-${idx}`,
+            kind: 'point',
+            coords: [coord],
+            properties: { routeRole: 'avoid-draft-vertex', labelText: String(idx + 1) },
+        });
+    });
+
+    for (const wp of state.waypoints || []) {
+        if (!isValidCoord(wp.coord)) continue;
+        const label = String(wp.label || '').trim();
+        specs.push({
+            id: `route-overlay-waypoint-${wp.index}`,
+            kind: 'point',
+            coords: [wp.coord],
+            properties: { routeRole: 'stop', stopRole: 'waypoint', name: label, labelText: label },
+        });
+    }
+    return specs;
 }
 
 export interface CesiumRouteEntityBuildResult {
@@ -106,6 +204,108 @@ function haversineKm(a: RouteCoord, b: RouteCoord): number {
         Math.sin(dLat / 2) ** 2 +
         Math.cos(a[1] * DEG_TO_RAD) * Math.cos(b[1] * DEG_TO_RAD) * Math.sin(dLng / 2) ** 2;
     return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * 纯函数：按经纬度折线的局部平面弧长插值位置与航向角（顺时针自北向度数：0=北，90=东，180=南，-90=西）。
+ * 跳过零长度退化段，与 `sampleLegArrowBearings` 的方位角定义保持一致。
+ */
+export function interpolateCesiumStepCoord(
+    coords: RouteCoord[],
+    progress: number,
+): { coord: RouteCoord; headingDeg: number } {
+    const valid = (Array.isArray(coords) ? coords : []).filter(isValidCoord);
+    if (!valid.length) return { coord: [0, 0], headingDeg: 0 };
+    if (valid.length === 1) return { coord: [valid[0][0], valid[0][1]], headingDeg: 0 };
+
+    const headingBetween = (a: RouteCoord, b: RouteCoord): number | null => {
+        const midLat = ((a[1] + b[1]) / 2) * DEG_TO_RAD;
+        const dx = (b[0] - a[0]) * Math.cos(midLat);
+        const dy = b[1] - a[1];
+        if (Math.hypot(dx, dy) < 1e-9) return null;
+        return (Math.atan2(dx, dy) * 180) / Math.PI;
+    };
+
+    const cum: number[] = [0];
+    for (let i = 1; i < valid.length; i++) {
+        const midLat = ((valid[i - 1][1] + valid[i][1]) / 2) * DEG_TO_RAD;
+        const dx = (valid[i][0] - valid[i - 1][0]) * Math.cos(midLat);
+        const dy = valid[i][1] - valid[i - 1][1];
+        cum.push(cum[i - 1] + Math.hypot(dx, dy));
+    }
+
+    const total = cum[cum.length - 1];
+    if (total <= 1e-12) {
+        return { coord: [valid[0][0], valid[0][1]], headingDeg: 0 };
+    }
+
+    const fallbackHeading = (preferredIdx: number): number => {
+        for (let i = preferredIdx; i < valid.length; i++) {
+            const h = headingBetween(valid[i - 1], valid[i]);
+            if (h !== null) return h;
+        }
+        for (let i = preferredIdx - 1; i >= 1; i--) {
+            const h = headingBetween(valid[i - 1], valid[i]);
+            if (h !== null) return h;
+        }
+        return 0;
+    };
+
+    const t = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+    if (t <= 0) {
+        return { coord: [valid[0][0], valid[0][1]], headingDeg: fallbackHeading(1) };
+    }
+    const last = valid[valid.length - 1];
+    if (t >= 1) {
+        return { coord: [last[0], last[1]], headingDeg: fallbackHeading(valid.length - 1) };
+    }
+
+    const target = total * t;
+    for (let i = 1; i < cum.length; i++) {
+        if (target <= cum[i] || i === cum.length - 1) {
+            const span = cum[i] - cum[i - 1];
+            const ratio = span > 0 ? (target - cum[i - 1]) / span : 0;
+            const p0 = valid[i - 1];
+            const p1 = valid[i];
+            const headingDeg = headingBetween(p0, p1) ?? fallbackHeading(i);
+            return {
+                coord: [p0[0] + (p1[0] - p0[0]) * ratio, p0[1] + (p1[1] - p0[1]) * ratio],
+                headingDeg,
+            };
+        }
+    }
+    return { coord: [last[0], last[1]], headingDeg: fallbackHeading(valid.length - 1) };
+}
+
+export interface TourCursorTiming {
+    leadInMs: number;
+    moveDurationMs: number;
+}
+
+/** 平滑缓动曲线（正弦缓入缓出，输入输出均钳制于 [0, 1]）。 */
+export function easeInOutSine(t: number): number {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
+    return 0.5 - 0.5 * Math.cos(Math.PI * clamped);
+}
+
+/**
+ * 计算 Cesium 逐步演示图标的启动缓冲与移动时长：
+ * 给相机飞入留一小段前导时间，随后在剩余停留时间内完成平滑巡航。
+ */
+export function computeCesiumTourTiming(flyDurationMs: number, dwellMs: number): TourCursorTiming {
+    const leadInMs = Math.min(180, Math.max(60, Math.round((Number(flyDurationMs) || 700) * 0.18)));
+    const moveDurationMs = Math.max(450, (Number(dwellMs) || 1800) - leadInMs - 100);
+    return { leadInMs, moveDurationMs };
+}
+
+/** 计算给定流逝毫秒数下的原始进度、缓动进度与结束标记。 */
+export function computeCesiumTourProgress(
+    elapsedMs: number,
+    timing: TourCursorTiming,
+): { raw: number; eased: number; done: boolean } {
+    const span = Math.max(1, Number(timing.moveDurationMs) || 1);
+    const raw = Math.max(0, Math.min(1, (elapsedMs - timing.leadInMs) / span));
+    return { raw, eased: easeInOutSine(raw), done: raw >= 1 };
 }
 
 /**
@@ -282,6 +482,25 @@ export function buildCesiumRouteEntitySpecs(plan: RoutePlan): CesiumRouteEntityB
             },
         });
     });
+
+    for (const leg of legs) {
+        for (const wp of leg.waypoints || []) {
+            if (!wp || !isValidCoord(wp.coord)) continue;
+            const label = String(wp.name || '').trim();
+            items.push({
+                id: `route-waypoint-${stopSeq++}`,
+                kind: 'point',
+                coords: [wp.coord],
+                properties: {
+                    routeRole: 'stop',
+                    stopRole: 'waypoint',
+                    legKind: leg.kind,
+                    name: label,
+                    labelText: label,
+                },
+            });
+        }
+    }
 
     if (isValidCoord(plan?.start?.coord)) {
         const badge = String(plan.start.badge || '起').trim();

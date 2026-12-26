@@ -143,6 +143,13 @@ function buildPointRules(): RendererRule[] {
             labelVisibility: 'off',
         },
         {
+            id: 'route-waypoint',
+            title: '驾车途经点',
+            filter: { op: 'all', args: [eq('routeRole', 'stop'), eq('stopRole', 'waypoint')] },
+            symbol: markerSymbol('rgb(245, 158, 11)', 2.5, 8),
+            label: { ...labelBase, offsetY: -18, fontSize: 11, fontWeight: 'bold', color: 'rgb(146, 64, 14)' },
+        },
+        {
             id: 'route-stop',
             title: '上车站与换乘站',
             filter: eq('routeRole', 'stop'),
@@ -169,6 +176,82 @@ function buildPointRules(): RendererRule[] {
     ];
 }
 
+/** 输入叠加层规则（避让区域、避让绘制草稿及顶点编号，二三维统一符号） */
+function buildOverlayRules(): RendererRule[] {
+    return [
+        {
+            id: 'route-avoid-polygon',
+            title: '避让区域',
+            filter: eq('routeRole', 'avoid-polygon'),
+            symbol: {
+                fillColor: 'rgb(239, 68, 68)',
+                fillOpacity: 0.22,
+                fillPattern: 'hatch',
+                strokeColor: 'rgb(220, 38, 38)',
+                strokeOpacity: 0.95,
+                strokeWidth: 2.5,
+                lineDash: 'dash',
+                casingWidth: 0,
+            },
+            label: {
+                color: 'rgb(153, 27, 27)',
+                fontSize: 12,
+                fontWeight: 'bold',
+                haloColor: WHITE,
+                haloWidth: 3,
+                backgroundEnabled: true,
+                backgroundColor: 'rgba(255, 255, 255, 0.9)',
+                borderColor: 'rgba(220, 38, 38, 0.45)',
+                borderWidth: 1,
+                borderRadius: 6,
+                paddingX: 6,
+                paddingY: 3,
+                declutter: false,
+            },
+        },
+        {
+            id: 'route-avoid-draft',
+            title: '避让绘制草稿',
+            filter: eq('routeRole', 'avoid-draft'),
+            symbol: {
+                fillColor: 'rgb(249, 115, 22)',
+                fillOpacity: 0.16,
+                fillPattern: 'solid',
+                strokeColor: 'rgb(234, 88, 12)',
+                strokeOpacity: 0.95,
+                strokeWidth: 2.2,
+                lineDash: 'dot',
+                casingWidth: 0,
+            },
+            labelVisibility: 'off',
+        },
+        {
+            id: 'route-avoid-draft-vertex',
+            title: '避让草稿顶点',
+            filter: eq('routeRole', 'avoid-draft-vertex'),
+            symbol: {
+                pointShape: 'circle',
+                pointRadius: 5.5,
+                fillColor: WHITE,
+                fillOpacity: 1,
+                strokeColor: 'rgb(234, 88, 12)',
+                strokeOpacity: 1,
+                strokeWidth: 2.2,
+                casingWidth: 0,
+            },
+            label: {
+                offsetY: -14,
+                fontSize: 11,
+                fontWeight: 'bold',
+                color: 'rgb(194, 65, 12)',
+                haloColor: WHITE,
+                haloWidth: 3,
+                declutter: false,
+            },
+        },
+    ];
+}
+
 function buildArrowFeatureOverrides(arrowRotations: Record<string, number>): Record<string, PresentationOverride> {
     const entries: Array<[string, PresentationOverride]> = [];
     for (const [id, rotation] of Object.entries(arrowRotations || {})) {
@@ -191,7 +274,7 @@ export function createRouteStyleDocument(
             sourcePolicy: 'replace',
             renderer: {
                 type: 'rules',
-                rules: [...buildLegRules(), ...buildTrafficRules(), ...buildPointRules()],
+                rules: [...buildLegRules(), ...buildTrafficRules(), ...buildPointRules(), ...buildOverlayRules()],
                 defaultSymbol: { strokeColor: 'rgb(37, 99, 235)', strokeWidth: 5, casingColor: WHITE, casingWidth: 1.5 },
             },
             symbolOverrides: {},

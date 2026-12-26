@@ -527,6 +527,7 @@ defineExpose({ featuresGridEl });
 }
 
 .feature-link {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -540,7 +541,18 @@ defineExpose({ featuresGridEl });
     font-weight: 600;
     line-height: 1.3;
     text-decoration: none;
+    -webkit-tap-highlight-color: transparent;
     transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+}
+
+/* 窄屏长文案（英文案例外链）允许在胶囊内折行，不横向溢出卡片 */
+.feature-link > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.feature-link svg {
+    flex: none;
 }
 
 .feature-link--try {
@@ -548,18 +560,36 @@ defineExpose({ featuresGridEl });
     color: var(--bg-primary);
 }
 
-.feature-link--try:hover {
+/* 悬停态只在真鼠标 / 触控笔下生效，避免触屏点击后 hover 粘滞成“一直浮起” */
+@media (hover: hover) and (pointer: fine) {
+    .feature-link--try:hover {
+        background: var(--brand-primary-dark);
+        color: var(--bg-primary);
+    }
+
+    .feature-link:not(.feature-link--try):hover {
+        background: rgba(var(--brand-primary-rgb), 0.18);
+        color: var(--brand-primary-dark);
+    }
+
+    .feature-link:hover {
+        transform: translateY(-1px);
+    }
+}
+
+/* 按压反馈：触屏与鼠标共用 */
+.feature-link:active {
+    transform: translateY(1px);
+}
+
+.feature-link--try:active {
     background: var(--brand-primary-dark);
     color: var(--bg-primary);
 }
 
-.feature-link:not(.feature-link--try):hover {
-    background: rgba(var(--brand-primary-rgb), 0.18);
+.feature-link:not(.feature-link--try):active {
+    background: rgba(var(--brand-primary-rgb), 0.24);
     color: var(--brand-primary-dark);
-}
-
-.feature-link:hover {
-    transform: translateY(-1px);
 }
 
 .feature-card--hero .feature-links {
@@ -594,15 +624,23 @@ defineExpose({ featuresGridEl });
         transition: none;
     }
 
-    .feature-link:hover {
+    .feature-link:hover,
+    .feature-link:active {
         transform: none;
     }
 }
 
+/* 触屏档：胶囊视觉与桌面端保持一致（细小），不再撑高撑宽；
+   可点击目标用透明热区补到 ≥40px（符合仓库 pointer: coarse 基线），行距同步拉开避免热区互相重叠 */
 @media (pointer: coarse) {
-    .feature-link {
-        min-height: 40px;
-        padding: 0.5rem 0.95rem;
+    .feature-links {
+        gap: 1.15rem 0.55rem;
+    }
+
+    .feature-link::after {
+        content: '';
+        position: absolute;
+        inset: -8px -2px;
     }
 }
 

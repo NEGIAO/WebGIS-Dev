@@ -175,14 +175,18 @@ export function createMapEventHandlers({
             if (pendingBusPick) {
                 const lonLat = toLonLat(evt.coordinate);
                 const pickType = pendingBusPick.type;
-                busPickSource
-                    ?.getFeatures?.()
-                    .forEach(
-                        (f: any) => f.get('busPickType') === pickType && busPickSource.removeFeature(f),
+                // 仅起终点保留 busPickSource 单点标记；途经点 / 避让区域由 syncRouteOverlays 全量渲染，
+                // 避免在 busPickSource 中反复删除旧点导致「只显示最后一个」或留下无法清理的临时绿点。
+                if (pickType === 'start' || pickType === 'end') {
+                    busPickSource
+                        ?.getFeatures?.()
+                        .forEach(
+                            (f: any) => f.get('busPickType') === pickType && busPickSource.removeFeature(f),
+                        );
+                    busPickSource?.addFeature?.(
+                        new Feature({ geometry: new Point(evt.coordinate), busPickType: pickType }),
                     );
-                busPickSource?.addFeature?.(
-                    new Feature({ geometry: new Point(evt.coordinate), busPickType: pickType }),
-                );
+                }
                 pendingBusPick.resolve({
                     lng: Number(lonLat[0].toFixed(6)),
                     lat: Number(lonLat[1].toFixed(6)),

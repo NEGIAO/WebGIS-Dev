@@ -13,14 +13,31 @@
 
 import { pickEarthPoint, cartesianToLngLat } from './scenePicker';
 import { frameBoundingSphere } from '../camera/blenderFrameCamera';
-import { createStyleDocument, mergeRouteStyleDocumentForPlan, replayPresentation, resolvePresentation } from '@common/portrayal';
+import { acquireContinuous } from '../interaction/useCesiumRenderMode';
+import {
+    createRouteStyleDocument,
+    createStyleDocument,
+    getRouteTourIcon,
+    mergeRouteStyleDocumentForPlan,
+    replayPresentation,
+    resolvePresentation,
+} from '@common/portrayal';
+import {
+    applyCesiumEntityPresentation,
+    disposeCesiumEntityPresentation,
+} from '../../services/portrayal/cesiumEntityCompiler';
 import { pooledCesiumMaterial } from '../../services/portrayal/cesiumMaterialPool';
 import {
+    buildCesiumOverlayEntitySpecs,
     buildCesiumRouteEntitySpecs,
+    computeCesiumTourProgress,
+    computeCesiumTourTiming,
+    interpolateCesiumStepCoord,
     isValidCoord,
     routeError,
+    type TourCursorTiming,
 } from './cesiumRoutePlan';
-import type { RouteCoord, RoutePlan } from './cesiumRoutePlan';
+import type { RouteCoord, RouteOverlaysState, RoutePlan } from './cesiumRoutePlan';
 
 export interface CesiumRouteFeatureDeps {
     getCesium: () => any;
@@ -32,11 +49,12 @@ interface RouteHandle {
     id: string;
     entities: any[];
     stepPositions: Map<number, any[]>;
+    stepCoords: Map<number, RouteCoord[]>;
     positions: any[];
 }
 
 interface PendingPickSession {
-    type: 'start' | 'end';
+    type: string;
     resolve: (result: { lng: number; lat: number } | null) => void;
     handler: any;
 }
@@ -50,6 +68,41 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
     let activeEntities: any[] = [];
     /** 当前悬停步骤预览临时实体 */
     let previewEntities: any[] = [];
+    /** 路线输入叠加层业务实体（起终点、途经点、避让区域与绘制草稿；由统一符号系统编译） */
+    let overlayEntities: any[] = [];
+    const overlayScope = {};
+    /** 逐步演示 SVG 导航光标（独立作用域由统一符号系统编译为 BillboardGraphics） */
+    const tourCursorScope = {};
+    let cursorEntity: any = null;
+    interface CursorAnimState {
+        coords: RouteCoord[];
+        startAt: number;
+        timing: TourCursorTiming;
+        paused: boolean;
+        frozenProgress: number;
+        releaseRender: (() => void) | null;
+        unsubPostRender: (() => void) | null;
+    }
+    let cursorAnim: CursorAnimState | null = null;
+    const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const releaseCursorDrivers = (anim: CursorAnimState | null) => {
+        if (!anim) return;
+        const { unsubPostRender, releaseRender } = anim;
+        anim.unsubPostRender = null;
+        anim.releaseRender = null;
+        try { unsubPostRender?.(); } catch { /* ignore */ }
+        try { releaseRender?.(); } catch { /* ignore */ }
+    };
+    const currentCursorProgress = (anim: CursorAnimState): number => {
+        if (anim.paused) return anim.frozenProgress;
+        const state = computeCesiumTourProgress(nowMs() - anim.startAt, anim.timing);
+        if (state.done) {
+            anim.paused = true;
+            anim.frozenProgress = 1;
+            releaseCursorDrivers(anim);
+        }
+        return state.eased;
+    };
     /** 进行中的选点 */
     let pendingPick: PendingPickSession | null = null;
     let seed = 0;
@@ -99,14 +152,113 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         });
     }
 
+    function stopCursorAnimation() {
+        if (!cursorAnim) return;
+        cursorAnim.frozenProgress = currentCursorProgress(cursorAnim);
+        cursorAnim.paused = true;
+        releaseCursorDrivers(cursorAnim);
+    }
+
+    function clearCursor() {
+        stopCursorAnimation();
+        cursorAnim = null;
+        const viewer = safeViewer();
+        if (viewer) {
+            try {
+                disposeCesiumEntityPresentation(viewer.entities, tourCursorScope);
+            } catch {
+                /* ignore */
+            }
+        }
+        if (cursorEntity) {
+            removeEntitySafe(cursorEntity);
+            cursorEntity = null;
+        }
+    }
+
     function clearPreview() {
         previewEntities.forEach(removeEntitySafe);
         previewEntities = [];
     }
 
     function clearActive() {
+        clearCursor();
         activeEntities.forEach(removeEntitySafe);
         activeEntities = [];
+    }
+
+    function clearOverlays() {
+        const viewer = safeViewer();
+        if (viewer) {
+            try {
+                disposeCesiumEntityPresentation(viewer.entities, overlayScope);
+            } catch {
+                /* ignore */
+            }
+        }
+        overlayEntities.forEach(removeEntitySafe);
+        overlayEntities = [];
+    }
+
+    /** 实时同步起终点、途经点、避让区域与绘制草稿（接入统一符号系统，不进入 TOC） */
+    function syncRouteOverlays(
+        state: RouteOverlaysState | null | undefined,
+        options?: { focusCoords?: RouteCoord[] },
+    ) {
+        clearOverlays();
+        const C = getC();
+        const viewer = safeViewer();
+        if (!C || !viewer || !state) return;
+
+        for (const spec of buildCesiumOverlayEntitySpecs(state)) {
+            const props = new C.PropertyBag({ ...spec.properties });
+            const name = String(spec.properties.name || spec.properties.labelText || '');
+            let entity: any;
+            if (spec.kind === 'polygon') {
+                entity = addEntity({
+                    id: spec.id,
+                    name,
+                    polygon: { hierarchy: new C.PolygonHierarchy(toCartesians(spec.coords)) },
+                    properties: props,
+                });
+            } else if (spec.kind === 'line') {
+                entity = addEntity({
+                    id: spec.id,
+                    polyline: { positions: toCartesians(spec.coords), width: 2.2, clampToGround: true },
+                    properties: props,
+                });
+            } else {
+                const [lng, lat] = spec.coords[0];
+                entity = addEntity({
+                    id: spec.id,
+                    name,
+                    position: C.Cartesian3.fromDegrees(lng, lat),
+                    point: {
+                        pixelSize: 12,
+                        heightReference: C.HeightReference.CLAMP_TO_GROUND,
+                        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                    },
+                    properties: props,
+                });
+            }
+            if (entity) overlayEntities.push(entity);
+        }
+
+        if (overlayEntities.length) {
+            applyCesiumEntityPresentation(C, viewer.entities, createRouteStyleDocument(), {
+                entities: overlayEntities,
+                scope: overlayScope,
+                omitDisabledLabels: true,
+            });
+        }
+
+        const focusCoords = (options?.focusCoords || []).filter(isValidCoord);
+        if (focusCoords.length) {
+            const focusPositions = toCartesians(focusCoords);
+            if (focusPositions.length) flyToSphere(boundingSphereOf(focusPositions));
+        }
+
+        viewer.scene?.requestRender?.();
     }
 
     function destroyHandle(key: string) {
@@ -126,12 +278,12 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         return getC().BoundingSphere.fromPoints(cartesians);
     }
 
-    function flyToSphere(sphere: any) {
+    function flyToSphere(sphere: any, durationSec = 0.9) {
         const viewer = safeViewer();
         const C = getC();
         if (!viewer || !C || !sphere || !Number.isFinite(sphere.radius)) return;
         frameBoundingSphere(viewer, C, sphere, {
-            duration: 0.9,
+            duration: durationSec,
             fillFactor: 1.32,
             minRadius: 50,
         });
@@ -198,7 +350,13 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         clearActive();
         seed += 1;
         const id = `cesium-route-${Date.now()}-${seed}`;
-        const handle: RouteHandle = { id, entities: [], stepPositions: new Map(), positions: [] };
+        const handle: RouteHandle = {
+            id,
+            entities: [],
+            stepPositions: new Map(),
+            stepCoords: new Map(),
+            positions: [],
+        };
 
         const viewer = safeViewer();
         viewer?.entities?.suspendEvents?.();
@@ -213,8 +371,13 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         }
 
         for (const step of Array.isArray(plan.steps) ? plan.steps : []) {
-            const cartesians = toCartesians(step.coords);
-            if (cartesians.length) handle.stepPositions.set(Number(step.index), cartesians);
+            const validCoords = (Array.isArray(step.coords) ? step.coords : []).filter(isValidCoord);
+            const cartesians = toCartesians(validCoords);
+            if (cartesians.length) {
+                const idx = Number(step.index);
+                handle.stepPositions.set(idx, cartesians);
+                handle.stepCoords.set(idx, validCoords);
+            }
         }
 
         routeHandles.set(HANDLE_KEY, handle);
@@ -241,19 +404,126 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
     /** 步骤高亮色取自统一 selected 状态（琥珀色），宽度随状态增粗规则一致 */
     function selectedStrokeColor(): string {
         return resolvePresentation(
-            createStyleDocument({ symbolOverrides: { strokeWidth: 9 } }),
+            createStyleDocument({ schemaVersion: 1, symbolOverrides: { strokeWidth: 9 } }),
             { state: 'selected' },
         ).symbol.strokeColor;
     }
 
-    /** 选中步骤：定位并保留高亮段（临时实体，不写入业务图层符号） */
-    function zoomToRouteStep(stepIndex: number | string) {
+    /** 选中步骤：定位并保留高亮段（临时实体，不写入业务图层符号）；支持 SVG 交通工具演示光标 */
+    function zoomToRouteStep(stepIndex: number | string, options: Record<string, any> = {}) {
+        if (options?.clear) {
+            clearActive();
+            clearPreview();
+            safeViewer()?.scene?.requestRender?.();
+            return true;
+        }
+        if (options?.pauseCursor) {
+            stopCursorAnimation();
+            return true;
+        }
         const positions = requireStepPositions(stepIndex);
         clearActive();
         clearPreview();
         const highlight = addGroundPolyline(positions, selectedStrokeColor(), 11, 0.95);
         if (highlight) activeEntities.push(highlight);
-        flyToSphere(boundingSphereOf(positions));
+        const C = getC();
+        const viewer = safeViewer();
+        if (options?.tour && C && viewer && positions.length) {
+            const rawStepCoords = routeHandles.get(HANDLE_KEY)?.stepCoords?.get(Number(stepIndex)) || [];
+            const animCoords: RouteCoord[] = rawStepCoords.length >= 2
+                ? rawStepCoords
+                : positions
+                    .map((p: any) => {
+                        const ll = cartesianToLngLat(C, p);
+                        return ll ? ([ll.lng, ll.lat] as RouteCoord) : null;
+                    })
+                    .filter(isValidCoord);
+            const icon = getRouteTourIcon(String(options.legKind || 'drive'));
+            const initSample = animCoords.length >= 2 ? interpolateCesiumStepCoord(animCoords, 0) : null;
+            const initPos = initSample
+                ? C.Cartesian3.fromDegrees(initSample.coord[0], initSample.coord[1])
+                : positions[Math.floor(positions.length / 2)];
+            const initHeadingDeg = initSample ? initSample.headingDeg : 0;
+            const toBillboardRad = (headingDeg: number) =>
+                icon.rotateWithHeading
+                    ? (Number(safeViewer()?.camera?.heading) || 0) - C.Math.toRadians(headingDeg)
+                    : 0;
+            cursorEntity = addEntity({
+                id: 'route-step-tour-cursor',
+                position: initPos,
+                point: {
+                    pixelSize: 12,
+                    heightReference: C.HeightReference.CLAMP_TO_GROUND,
+                    disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                },
+                properties: new C.PropertyBag({ routeRole: 'tour-cursor' }),
+            });
+            if (cursorEntity) {
+                // 不传 fillColor，避免 cesiumEntityCompiler 置 hasCustomFill=true 将彩色 SVG 染成单色
+                applyCesiumEntityPresentation(
+                    C,
+                    viewer.entities,
+                    createStyleDocument({
+                        schemaVersion: 1,
+                        sourcePolicy: 'replace',
+                        symbolOverrides: {
+                            iconUrl: icon.iconUrl,
+                            iconSize: icon.iconSize,
+                            rotation: icon.rotateWithHeading ? initHeadingDeg : 0,
+                            fillOpacity: 1,
+                        },
+                        label: { enabled: false },
+                    }),
+                    { entities: [cursorEntity], scope: tourCursorScope, omitDisabledLabels: true },
+                );
+                if (animCoords.length >= 2) {
+                    const anim: CursorAnimState = {
+                        coords: animCoords,
+                        startAt: nowMs(),
+                        timing: computeCesiumTourTiming(Number(options.duration) || 700, Number(options.dwellMs) || 1800),
+                        paused: false,
+                        frozenProgress: 0,
+                        releaseRender: acquireContinuous(viewer, 'route-step-tour'),
+                        unsubPostRender: null,
+                    };
+                    cursorAnim = anim;
+                    cursorEntity.position = new C.CallbackPositionProperty((_time: any, result: any) => {
+                        const p = cursorAnim === anim ? currentCursorProgress(anim) : anim.frozenProgress;
+                        const s = interpolateCesiumStepCoord(anim.coords, p);
+                        return C.Cartesian3.fromDegrees(s.coord[0], s.coord[1], 0, result);
+                    }, false);
+                    if (cursorEntity.billboard) {
+                        cursorEntity.billboard.rotation = new C.CallbackProperty(() => {
+                            if (!icon.rotateWithHeading) return 0;
+                            const p = cursorAnim === anim ? currentCursorProgress(anim) : anim.frozenProgress;
+                            return toBillboardRad(interpolateCesiumStepCoord(anim.coords, p).headingDeg);
+                        }, false);
+                        cursorEntity.billboard.eyeOffset = new C.ConstantProperty(new C.Cartesian3(0, 0, -30));
+                    }
+                    const removePost = viewer.scene?.postRender?.addEventListener?.(() => {
+                        if (cursorAnim !== anim || anim.paused) {
+                            releaseCursorDrivers(anim);
+                            return;
+                        }
+                        if (computeCesiumTourProgress(nowMs() - anim.startAt, anim.timing).done) {
+                            anim.paused = true;
+                            anim.frozenProgress = 1;
+                            releaseCursorDrivers(anim);
+                            return;
+                        }
+                        safeViewer()?.scene?.requestRender?.();
+                    });
+                    if (typeof removePost === 'function') anim.unsubPostRender = removePost;
+                } else if (cursorEntity.billboard) {
+                    cursorEntity.billboard.rotation = new C.ConstantProperty(toBillboardRad(initHeadingDeg));
+                }
+            }
+        }
+        const durationSec = options?.duration
+            ? Math.max(0.35, Number(options.duration) / 1000)
+            : 0.9;
+        flyToSphere(boundingSphereOf(positions), durationSec);
+        safeViewer()?.scene?.requestRender?.();
         return true;
     }
 
@@ -288,7 +558,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         return new Promise<{ lng: number; lat: number } | null>((resolve) => {
             const handler = new C.ScreenSpaceEventHandler(viewer.scene.canvas);
             pendingPick = {
-                type: type === 'end' ? 'end' : 'start',
+                type: String(type || 'start'),
                 resolve,
                 handler,
             };
@@ -366,6 +636,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
     function reset() {
         clearPreview();
         clearActive();
+        clearOverlays();
         for (const handle of routeHandles.values()) {
             try {
                 cesiumLayersStore.purgeRecord(handle.id);
@@ -382,6 +653,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         zoomToRouteStep,
         previewRouteStep,
         clearRouteStepPreview,
+        syncRouteOverlays,
         startPointPick,
         cancelPendingPick,
         isManaged,

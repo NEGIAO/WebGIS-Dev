@@ -6,6 +6,10 @@ export interface DriveSegment {
     streetDistanceMeter: number;
     streetDistanceText: string;
     streetLatLon: string;
+    /** 当前行驶路段名称（含多个路段，天地图 simple 分段字段） */
+    streetNames: string;
+    /** 合并段之间衔接的道路名称 */
+    linkStreetName: string;
 }
 
 export interface DriveResult {
@@ -16,6 +20,10 @@ export interface DriveResult {
     durationText: string;
     routeLatLon: string;
     segments: DriveSegment[];
+    /** `<status><code>`：上游显式错误码（成功响应无 status 节点时为空串） */
+    statusCode: string;
+    /** `<status><msg>`：上游错误说明 */
+    statusMessage: string;
 }
 
 function textFromTag(parent: Element | null | undefined, tagName: string): string {
@@ -53,6 +61,11 @@ export function parseDriveRouteXml(xmlString: string): DriveResult {
     const durationSec = Number(textFromTag(root, 'duration')) || 0;
     const routeLatLon = textFromTag(root, 'routelatlon');
 
+    // 上游对部分起终点只回空 `<result></result>`（无 status、无 routelatlon），错误响应才带 status
+    const statusNode = root.getElementsByTagName('status')?.[0] || null;
+    const statusCode = textFromTag(statusNode, 'code');
+    const statusMessage = textFromTag(statusNode, 'msg');
+
     const simpleNode = root.getElementsByTagName('simple')?.[0] || null;
     const items = simpleNode ? Array.from(simpleNode.getElementsByTagName('item')) : [];
 
@@ -68,6 +81,8 @@ export function parseDriveRouteXml(xmlString: string): DriveResult {
             streetDistanceMeter,
             streetDistanceText,
             streetLatLon,
+            streetNames: textFromTag(item, 'streetNames'),
+            linkStreetName: textFromTag(item, 'linkStreetName'),
         };
     });
 
@@ -79,5 +94,7 @@ export function parseDriveRouteXml(xmlString: string): DriveResult {
         durationText: toMinuteText(durationSec),
         routeLatLon,
         segments,
+        statusCode,
+        statusMessage,
     };
 }

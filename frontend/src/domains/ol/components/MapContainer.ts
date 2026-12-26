@@ -216,6 +216,7 @@ export class Instance {
     public zoomToRouteStep!: (...args: any[]) => any;
     public previewRouteStep!: (...args: any[]) => any;
     public clearRouteStepPreview!: (...args: any[]) => any;
+    public syncRouteOverlays!: (...args: any[]) => any;
     public setDrawStyle!: (styleCfg: any) => void;
     public updateDrawingStyleParams!: (stylePatch?: Record<string, any>) => void;
     public deleteSelectedDrawingFeature!: (...args: any[]) => any;
@@ -468,6 +469,7 @@ export class Instance {
             userDataLayers,
             drawSource,
             userLocationSource,
+            busPickSource,
             busRouteSource,
             busRouteManagedLayerIdRef,
             getBusRouteLayer: () => busRouteLayerRef,
@@ -769,6 +771,7 @@ export class Instance {
         this.zoomToRouteStep = layerAndRoute.routeStepFeature.zoomToRouteStep;
         this.previewRouteStep = layerAndRoute.routeStepFeature.previewRouteStep;
         this.clearRouteStepPreview = layerAndRoute.routeStepFeature.clearRouteStepPreview;
+        this.syncRouteOverlays = layerAndRoute.routeInputOverlay.syncRouteOverlays;
         this.setDrawStyle = drawingActions.setDrawStyle;
         this.updateDrawingStyleParams = drawingActions.updateDrawingStyleParams;
         this.deleteSelectedDrawingFeature = drawingActions.deleteSelectedDrawingFeature;

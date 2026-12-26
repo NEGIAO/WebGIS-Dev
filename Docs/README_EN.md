@@ -49,7 +49,8 @@
 | **Non-standard tile rectification** | GCJ-02 / BD-09 resampled per tile to WGS-84, zero changes in either engine ([Open Layer Manager](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)) |
 | **Three-source building footprints** | Tencent / Amap / Tianditu share one decoding pipeline, auto-registered into TOC ([Open Building Fetch](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.PQ)) |
 | **AI conversational map control** | Three key modes + function calling + dual-engine command adapters ([Open AI Assistant](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.1)) |
-| **Basemaps & analysis** | 285 basemap presets, 9 draw types, 8 spatial operators, 3D effects and route planning ([Spatial Analysis](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.iIDD) · [3D Modules](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.tZKWbQ70) · [Route Planner](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.CUu)) |
+| **Dual-provider full-API route planning & animated tour** | Unified driving, transit, walking and riding planner powered by full Amap (backend-proxied) and Tianditu APIs: 11 driving strategies (10–20 multi-route), up to 16 waypoints, 32 avoid polygons (≤81 km² pre-check), license-plate restrictions, vehicle/ferry options and live traffic; transit bitmask, night buses and departure schedule; v4 cycling, smart candidate disambiguation and zero straight-line fallback. Renders live 2D/3D unified portrayal overlays (`start`/`end`/waypoints/hatched avoid areas) and a smooth step-by-step animated tour with directional SVG vehicle icons ([Open Panel](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.CUu) · [Architecture](Architecture/route-planning.md)) |
+| **Basemaps & analysis** | 285 basemap presets, 9 draw types, 8 spatial operators and 3D effects ([Spatial Analysis](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.iIDD) · [3D Modules](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.tZKWbQ70)) |
 
 **Tech stack**
 
@@ -69,7 +70,7 @@
 | OpenLayers-specific | Drawing & measurement · spatial analysis · routing · place search · basemap · administrative divisions · URL state · startup orchestration |
 | Common | Layer tree · data import · AI chat · compass · weather · user accounts · command bus · shell UI |
 
-8 sidebar tabs (lazy-loaded): news / toolbox / driving route / transit route / fengshui compass / building scraping / weather / AI assistant.
+8 sidebar tabs (lazy-loaded): news / toolbox / route planner (driving · transit · walking · riding) / fengshui compass / building scraping / weather / AI geo-reconstruction / AI assistant.
 
 > This README is a portal and index only. Full docs live in [`Docs/Guide/`](Guide/) and [`Docs/Architecture/`](Architecture/) (the latter uses Mermaid for module relationships and data flows).
 >
@@ -106,7 +107,7 @@
 | **Run locally** | [Quick start](#-quick-start) · [Configuration](Guide/configuration.md) · [OAuth deployment](Guide/oauth-deployment.md) · [FAQ](Guide/faq.md) |
 | **Understand architecture** | [System overview](Architecture/system-architecture.md) · [Dual engine](Architecture/ol-cesium-dual-engine.md) · [CI/CD](Architecture/cicd-pipeline.md) · [Deployment & domains](Architecture/deployment-relationship.md) · [Three-tier config](Architecture/configuration-three-tier.md) · [All docs](Architecture/) |
 | **Contribute** | [Force_command](Force_command.md) · [Handover](Guide/handover.md) · [Conventions](Guide/dev-conventions.md) · [Dev guide](Guide/dev-guide.md) · [Records](LLM_record/) |
-| **Find a feature** | [Basemaps](Architecture/basemap-source-system.md) · [Data import](Architecture/multi-format-data-import.md) · [Spatial analysis](Architecture/spatial-analysis-backend.md) · [Agent capabilities](Architecture/agent-capability-system.md) · [Accounts & quota](Architecture/account-system-ai-quota.md) |
+| **Find a feature** | [Basemaps](Architecture/basemap-source-system.md) · [Data import](Architecture/multi-format-data-import.md) · [Route planning](Architecture/route-planning.md) · [Spatial analysis](Architecture/spatial-analysis-backend.md) · [Agent capabilities](Architecture/agent-capability-system.md) · [Accounts & quota](Architecture/account-system-ai-quota.md) |
 | **Find code** | [Directory overview](Guide/project-structure.md) · [Frontend tree](Guide/frontend-structure.md) · [Backend tree](Guide/backend-structure.md) |
 | **Trace history** | [Version history](#-version-history) · [CHANGELOG](Guide/CHANGELOG.md) · [Plans & TODO](TODO/README.md) · [Past decisions](Architecture/decisions/) |
 | **Demos & samples** | [Open AI Reconstruction Panel](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG) · [AI Geo-Reconstruction Demo](Guide/georef-ai-cropland-demo.md) · [Video Tutorial](https://meeting.tencent.com/crm/NQ8R4yyp1a) · [Docs/Demo](Demo/README.md) |

@@ -128,22 +128,32 @@
             </button>
         </section>
 
-        <!-- 偏好（仅驾车 / 公交）+ 主操作 -->
+        <!-- 途经点（仅两家原生支持的驾车模式展示；支持搜索与地图点选、调序） -->
+        <RouteWaypointEditor
+            v-if="showWaypoints"
+            :items="waypointItems"
+            :token="token"
+            :start-point-pick="startPointPick"
+            @change="onWaypointsChange"
+        />
+
+        <!-- 偏好（仅驾车 / 公交；选项随「方式 × 数据源」变化）+ 主操作 -->
         <section class="rp-plan-bar">
             <div
-                v-if="strategyOptions.length"
+                v-if="preferenceOptions.length"
                 class="panel-tabs rp-strategy"
                 role="group"
-                :aria-label="t('routing.strategyLabel')"
+                :aria-label="t('routing.preferenceLabel')"
             >
                 <button
-                    v-for="opt in strategyOptions"
+                    v-for="opt in preferenceOptions"
                     :key="opt.value"
                     type="button"
                     class="panel-tab"
-                    :class="{ active: strategy === opt.value }"
-                    :aria-pressed="strategy === opt.value"
-                    @click="setStrategy(opt.value)"
+                    :class="{ active: preference === opt.value }"
+                    :title="opt.title"
+                    :aria-pressed="preference === opt.value"
+                    @click="setPreference(opt.value)"
                 >
                     {{ opt.label }}
                 </button>
@@ -168,6 +178,238 @@
                 <span>{{ planButtonText }}</span>
             </button>
         </section>
+
+        <!-- 高德独有能力：车辆类型 / 轮渡（仅高德驾车；天地图无对应参数，隐藏） -->
+        <div
+            v-if="showAmapDriveExtras"
+            class="rp-provider-select"
+        >
+            <span class="rp-provider-select-label">{{ t('routing.cartypeLabel') }}</span>
+            <div
+                class="panel-tabs rp-providers"
+                role="group"
+                :aria-label="t('routing.cartypeLabel')"
+            >
+                <button
+                    v-for="opt in cartypeOptions"
+                    :key="opt.value"
+                    type="button"
+                    class="panel-tab rp-provider-btn"
+                    :class="{ active: cartype === opt.value }"
+                    :aria-pressed="cartype === opt.value"
+                    @click="setCartype(opt.value)"
+                >
+                    {{ opt.label }}
+                </button>
+            </div>
+        </div>
+        <div
+            v-if="showAmapDriveExtras"
+            class="rp-provider-select"
+        >
+            <span class="rp-provider-select-label">{{ t('routing.ferryLabel') }}</span>
+            <div
+                class="panel-tabs rp-providers"
+                role="group"
+                :aria-label="t('routing.ferryLabel')"
+            >
+                <button
+                    v-for="opt in ferryOptions"
+                    :key="opt.value"
+                    type="button"
+                    class="panel-tab rp-provider-btn"
+                    :class="{ active: ferry === opt.value }"
+                    :aria-pressed="ferry === opt.value"
+                    @click="setFerry(opt.value)"
+                >
+                    {{ opt.label }}
+                </button>
+            </div>
+        </div>
+
+        <!-- 高德驾车限行号牌（province + number，成对填写后参与限行规避） -->
+        <div
+            v-if="showAmapDriveExtras"
+            class="rp-provider-select"
+        >
+            <span class="rp-provider-select-label">{{ t('routing.plateLabel') }}</span>
+            <div class="rp-inline-inputs">
+                <input
+                    v-model="province"
+                    type="text"
+                    class="rp-text-input rp-province-input"
+                    maxlength="2"
+                    :placeholder="t('routing.provincePlaceholder')"
+                    :aria-label="t('routing.plateLabel')"
+                    @input="markExtrasChanged"
+                />
+                <input
+                    v-model="plateNumber"
+                    type="text"
+                    class="rp-text-input"
+                    maxlength="12"
+                    :placeholder="t('routing.plateNumberPlaceholder')"
+                    :aria-label="t('routing.plateNumberPlaceholder')"
+                    @input="markExtrasChanged"
+                />
+            </div>
+        </div>
+
+        <!-- 高德驾车避让区域（avoidpolygons：地图连续点选绘制 + 坐标文本添加） -->
+        <section
+            v-if="showAmapDriveExtras"
+            class="panel-surface rp-avoid"
+        >
+            <div class="rp-avoid-head">
+                <span class="rp-provider-select-label">{{ t('routing.avoidLabel') }}</span>
+                <span class="rp-avoid-count">{{ avoidPolygons.length }}/32</span>
+            </div>
+            <div class="rp-avoid-btns">
+                <button
+                    type="button"
+                    class="rp-avoid-btn"
+                    :class="{ 'is-active': avoidDrawing }"
+                    @click="toggleAvoidDraw"
+                >
+                    <Crosshair :size="13" />
+                    <span>{{ avoidDrawing ? t('routing.avoidCancel') : t('routing.avoidDrawStart') }}</span>
+                </button>
+                <button
+                    v-if="avoidDrawing || avoidDraft.length"
+                    type="button"
+                    class="rp-avoid-btn"
+                    :disabled="!avoidDraft.length"
+                    @click="undoAvoidVertex"
+                >
+                    {{ t('routing.avoidUndoPoint') }}
+                </button>
+                <button
+                    v-if="avoidDrawing || avoidDraft.length"
+                    type="button"
+                    class="rp-avoid-btn is-primary"
+                    :disabled="avoidDraft.length < 3"
+                    @click="finishAvoidPolygon"
+                >
+                    {{ t('routing.avoidFinish') }}
+                </button>
+            </div>
+            <div
+                v-if="avoidDrawing || avoidDraft.length"
+                class="rp-avoid-tip"
+            >
+                {{ avoidDrawing ? t('routing.avoidDrawingHint') : '' }}
+                {{ t('routing.avoidDraftCount', { n: avoidDraft.length }) }}
+            </div>
+            <div class="rp-avoid-input-row">
+                <input
+                    v-model="avoidInputText"
+                    type="text"
+                    class="rp-text-input"
+                    :placeholder="t('routing.avoidInputPlaceholder')"
+                    @keydown.enter.prevent="addAvoidFromText"
+                />
+                <button
+                    type="button"
+                    class="rp-avoid-btn"
+                    :disabled="!avoidInputText.trim()"
+                    @click="addAvoidFromText"
+                >
+                    {{ t('routing.avoidAddInput') }}
+                </button>
+            </div>
+            <div
+                v-if="avoidHint"
+                class="rp-avoid-hint"
+                role="status"
+            >
+                {{ avoidHint }}
+            </div>
+            <div
+                v-if="avoidCards.length"
+                class="rp-avoid-chips"
+            >
+                <span
+                    v-for="card in avoidCards"
+                    :key="card.index"
+                    class="rp-avoid-chip"
+                >
+                    <button
+                        type="button"
+                        class="rp-avoid-chip-label"
+                        :title="t('routing.avoidFocusHint')"
+                        @click="focusAvoidPolygon(card.index)"
+                    >
+                        {{ card.label }}
+                    </button>
+                    <button
+                        type="button"
+                        class="rp-avoid-chip-x"
+                        :title="t('routing.remove')"
+                        :aria-label="t('routing.remove')"
+                        @click="removeAvoidPolygon(card.index)"
+                    >
+                        <X :size="12" />
+                    </button>
+                </span>
+            </div>
+        </section>
+
+        <!-- 高德独有能力：夜班车 + 出发日期/时间（仅高德公交） -->
+        <div
+            v-if="showAmapTransitExtras"
+            class="rp-provider-select"
+        >
+            <span class="rp-provider-select-label">{{ t('routing.nightflagLabel') }}</span>
+            <div
+                class="panel-tabs rp-providers"
+                role="group"
+                :aria-label="t('routing.nightflagLabel')"
+            >
+                <button
+                    v-for="opt in nightflagOptions"
+                    :key="opt.value"
+                    type="button"
+                    class="panel-tab rp-provider-btn"
+                    :class="{ active: nightflag === opt.value }"
+                    :aria-pressed="nightflag === opt.value"
+                    @click="setNightflag(opt.value)"
+                >
+                    {{ opt.label }}
+                </button>
+            </div>
+        </div>
+        <div
+            v-if="showAmapTransitExtras"
+            class="rp-provider-select"
+        >
+            <span class="rp-provider-select-label">{{ t('routing.transitTimeLabel') }}</span>
+            <div class="rp-inline-inputs">
+                <input
+                    :value="transitDate"
+                    type="date"
+                    class="rp-text-input"
+                    :aria-label="t('routing.transitDateAria')"
+                    @input="onTransitDateInput"
+                />
+                <input
+                    :value="transitTime"
+                    type="time"
+                    class="rp-text-input"
+                    :aria-label="t('routing.transitTimeAria')"
+                    @input="onTransitTimeInput"
+                />
+                <button
+                    v-if="transitDate || transitTime"
+                    type="button"
+                    class="rp-avoid-btn rp-clear-btn"
+                    :title="t('routing.transitScheduleClear')"
+                    :aria-label="t('routing.transitScheduleClear')"
+                    @click="clearTransitSchedule"
+                >
+                    <X :size="13" />
+                </button>
+            </div>
+        </div>
 
         <!-- 参数已变更提示（有旧结果但尚未按新条件重新规划） -->
         <div
@@ -239,7 +481,10 @@
                     >
                         <span class="rp-plan-index">{{ card.index + 1 }}</span>
                         <span class="rp-plan-body">
-                            <span class="rp-plan-name">{{ card.summary }}</span>
+                            <span
+                                class="rp-plan-name"
+                                :title="card.summary"
+                            >{{ card.summary }}</span>
                             <span class="rp-plan-meta">
                                 {{ card.distanceText }}
                                 <template v-if="card.costText"> · {{ card.costText }}</template>
@@ -281,11 +526,101 @@
                 </div>
             </section>
 
-            <section class="panel-surface rp-steps">
+            <section
+                ref="stepsSectionEl"
+                class="panel-surface rp-steps"
+            >
                 <div class="panel-surface-title">
                     <span class="rp-dot"></span>
                     <span>{{ t('routing.stepsTitle') }}</span>
                     <span class="rp-count">{{ selectedPlan ? selectedPlan.steps.length : 0 }}</span>
+                </div>
+                <div
+                    v-if="hasPlayableSteps"
+                    class="rp-tour"
+                    role="group"
+                    :aria-label="t('routing.tour.controlsAria')"
+                >
+                    <div class="rp-tour-controls">
+                        <button
+                            type="button"
+                            class="rp-tour-play"
+                            :class="{ 'is-playing': tourIsPlaying }"
+                            @click="toggleStepTour"
+                        >
+                            <Pause
+                                v-if="tourIsPlaying"
+                                :size="13"
+                            />
+                            <RotateCcw
+                                v-else-if="tourIsCompleted"
+                                :size="13"
+                            />
+                            <Play
+                                v-else
+                                :size="13"
+                            />
+                            <span>{{ tourPlayLabel }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="rp-tour-btn"
+                            :disabled="!tourCanPrev"
+                            :title="t('routing.tour.prev')"
+                            :aria-label="t('routing.tour.prev')"
+                            @click="stepTourPrev"
+                        >
+                            <SkipBack :size="13" />
+                        </button>
+                        <button
+                            type="button"
+                            class="rp-tour-btn"
+                            :disabled="!tourCanNext"
+                            :title="t('routing.tour.next')"
+                            :aria-label="t('routing.tour.next')"
+                            @click="stepTourNext"
+                        >
+                            <SkipForward :size="13" />
+                        </button>
+                        <button
+                            type="button"
+                            class="rp-tour-btn"
+                            :disabled="!tourIsActive && !tourIsCompleted"
+                            :title="t('routing.tour.stop')"
+                            :aria-label="t('routing.tour.stop')"
+                            @click="stopStepTour"
+                        >
+                            <Square :size="12" />
+                        </button>
+                        <button
+                            type="button"
+                            class="rp-tour-speed"
+                            :aria-label="t('routing.tour.speedAria', { speed: tourSpeed })"
+                            :title="t('routing.tour.speedAria', { speed: tourSpeed })"
+                            @click="cycleTourSpeed"
+                        >
+                            {{ tourSpeed }}×
+                        </button>
+                    </div>
+                    <div
+                        v-if="tourIsActive || tourIsCompleted"
+                        class="rp-tour-status"
+                    >
+                        <div class="rp-tour-track">
+                            <div
+                                class="rp-tour-fill"
+                                :style="{ width: `${tourProgressPercent}%` }"
+                            ></div>
+                        </div>
+                        <div class="rp-tour-meta">
+                            <span class="rp-tour-count">{{ tourProgressText }}</span>
+                            <span
+                                v-if="tourActiveStepText && !tourIsCompleted"
+                                class="rp-tour-caption"
+                                :title="tourActiveStepText"
+                            >{{ tourActiveStepText }}</span>
+                        </div>
+                    </div>
                 </div>
                 <div
                     v-for="group in legGroups"
@@ -310,7 +645,11 @@
                             <button
                                 type="button"
                                 class="rp-step"
-                                :class="{ active: activeStepIndex === step.index }"
+                                :class="{
+                                    active: activeStepIndex === step.index,
+                                    'is-tour-playing': tourIsPlaying && activeStepIndex === step.index,
+                                }"
+                                :data-step-index="step.index"
                                 @click="selectStep(step.index)"
                                 @mouseenter="previewStep(step.index)"
                                 @mouseleave="clearStepPreview()"
@@ -494,11 +833,199 @@
     min-width: 0;
 }
 
+.rp-strategy {
+    flex-wrap: wrap;
+}
+
 .rp-strategy .panel-tab {
+    flex: 1 1 82px;
+    min-width: 0;
     padding: 6px 4px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* ===== 高德扩展参数：号牌 / 避让区域 / 出发时间 ===== */
+.rp-inline-inputs {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 6px;
+}
+
+.rp-text-input {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid rgba(var(--shadow-rgb, 20, 45, 25), 0.14);
+    border-radius: 7px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-family: inherit;
+}
+
+.rp-province-input {
+    max-width: 96px;
+    flex: 0 0 96px;
+}
+
+.rp-avoid {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    min-width: 0;
+}
+
+.rp-avoid-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.rp-avoid-count {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--brand-primary-dark);
+    font-variant-numeric: tabular-nums;
+}
+
+.rp-avoid-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.rp-avoid-input-row {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+}
+
+.rp-avoid-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--brand-primary-dark);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.rp-avoid-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.rp-avoid-btn.is-active {
+    background: var(--brand-primary);
+    color: var(--text-on-brand);
+}
+
+.rp-avoid-btn.is-primary {
+    background: rgba(var(--brand-primary-rgb), 0.2);
+    font-weight: 700;
+}
+
+.rp-clear-btn {
+    flex-shrink: 0;
+    padding: 0 8px;
+}
+
+.rp-avoid-tip {
+    font-size: 11px;
+    color: var(--warning-dark);
+    line-height: 1.4;
+}
+
+.rp-avoid-hint {
+    font-size: 11px;
+    color: var(--danger-dark);
+    line-height: 1.4;
+}
+
+.rp-avoid-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.rp-avoid-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px 3px 9px;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--text-primary);
+    font-size: 11px;
+}
+
+.rp-avoid-chip-label {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.rp-avoid-chip-label:hover {
+    color: var(--brand-primary-dark);
+    text-decoration: underline;
+}
+
+.rp-avoid-chip-x {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.rp-avoid-chip-x:hover {
+    background: rgba(var(--brand-primary-rgb), 0.18);
+    color: var(--danger-dark);
+}
+
+@media (pointer: coarse) {
+    .rp-text-input,
+    .rp-avoid-btn {
+        min-height: 40px;
+    }
+
+    .rp-clear-btn {
+        min-width: 40px;
+        min-height: 40px;
+    }
+
+    .rp-avoid-chip-label {
+        min-height: 40px;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .rp-avoid-chip-x {
+        min-width: 40px;
+        min-height: 40px;
+        margin: -10px -8px -10px 0;
+    }
 }
 
 .rp-go {
@@ -909,6 +1436,137 @@
     font-size: 11px;
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
+}
+
+/* ===== 导航步骤逐步演示控制条 ===== */
+.rp-tour {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(var(--brand-primary-rgb), 0.055);
+}
+
+.rp-tour-controls {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.rp-tour-play {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 30px;
+    padding: 0 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--brand-primary);
+    color: var(--text-on-brand);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.rp-tour-play.is-playing {
+    background: var(--brand-primary-dark);
+}
+
+.rp-tour-btn,
+.rp-tour-speed {
+    flex-shrink: 0;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    color: var(--brand-primary-dark);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+.rp-tour-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.rp-tour-play:focus-visible,
+.rp-tour-btn:focus-visible,
+.rp-tour-speed:focus-visible {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.55);
+    outline-offset: 1px;
+}
+
+.rp-tour-status {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.rp-tour-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.14);
+    overflow: hidden;
+}
+
+.rp-tour-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--brand-primary);
+    transition: width 0.25s ease;
+}
+
+.rp-tour-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.rp-tour-count {
+    flex-shrink: 0;
+    font-weight: 700;
+    color: var(--brand-primary-dark);
+    font-variant-numeric: tabular-nums;
+}
+
+.rp-tour-caption {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rp-step.is-tour-playing {
+    box-shadow: inset 0 0 0 1px rgba(var(--brand-primary-rgb), 0.4);
+}
+
+@media (pointer: coarse) {
+    .rp-tour-play,
+    .rp-tour-btn,
+    .rp-tour-speed {
+        min-height: 40px;
+        min-width: 40px;
+    }
 }
 
 /* 窄侧栏：交通方式只留图标，摘要指标两列 */

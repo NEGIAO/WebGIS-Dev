@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.57）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.58）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -44,7 +44,8 @@
 | **非标准瓦片纠偏** | GCJ-02 / BD-09 逐瓦片重采样到 WGS-84，双引擎零改造（[直达图层管理](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.Uxg)） |
 | **三源建筑白模抓取** | 腾讯 / 高德 / 天地图共用解码链路，自动入库 TOC（[直达建筑抓取面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.PQ)） |
 | **AI 对话式控图** | 三种 Key 模式 + function calling + 双引擎命令适配器（[直达 AI 助手](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.1)） |
-| **底图与分析** | 285 底图预设、9 类绘制、8 空间算子、三维特效与航线规划（[空间分析](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.iIDD) · [三维模块](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.tZKWbQ70) · [路线规划](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.CUu)） |
+| **双源全功能路径规划与动画演示** | 统一驾车 / 公交 / 步行 / 骑行面板，全面接入高德（后端代理）与天地图双源 API（驾车 11 种多方案偏好、途经点 ≤16、避让区 ≤32、车牌限行、车型/轮渡、实时路况、公交位掩码/夜班车/出发时刻、骑行 v4）；候选方案智能消歧、严格零直线兜底；2D/3D 统一符号系统实时渲染起终点/途经点/红斜线避让区叠加层，并内置彩色 SVG 交通工具图标沿路线自动转向的逐步平滑动画演示（支持倍速 / 暂停 / 视图自动跟随）（[直达面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.CUu) · [架构说明](Docs/Architecture/route-planning.md)） |
+| **底图与分析** | 285 底图预设、9 类绘制、8 空间算子与三维特效（[空间分析](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.iIDD) · [三维模块](https://webgis.negiao.cn/#/home?view=cesium&lng=114.302000&lat=34.814600&z=4000.00&l=3&ui=1.tZKWbQ70)） |
 
 **技术栈**
 
@@ -64,7 +65,7 @@
 | OpenLayers 专有 | 绘制测量 · 空间分析 · 路径规划 · 地名检索 · 底图 · 行政区划 · URL 状态 · 启动编排 |
 | 公共域 | 图层树 · 数据导入 · AI 对话 · 罗盘 · 天气 · 用户账号 · 命令总线 · 侧栏外壳 |
 
-侧栏标签页共 8 个（懒加载）：新闻热榜 / 工具箱 / 驾车规划 / 公交规划 / 风水罗盘 / 建筑抓取 / 天气 / AI 助手。
+侧栏标签页共 8 个（懒加载）：新闻热榜 / 工具箱 / 路线规划（驾车·公交·步行·骑行） / 风水罗盘 / 建筑抓取 / 天气 / AI 影像重建 / AI 助手。
 
 > 本 README 只做门户与索引。完整文档见 [`Docs/Guide/`](Docs/Guide/) 与 [`Docs/Architecture/`](Docs/Architecture/)（后者用 Mermaid 描述模块关系与数据流）。
 >
@@ -102,7 +103,7 @@
 | **本地跑起来** | [快速开始](#-快速开始) · [配置指南](Docs/Guide/configuration.md) · [OAuth 部署](Docs/Guide/oauth-deployment.md) · [FAQ](Docs/Guide/faq.md) |
 | **理解架构** | [系统总览](Docs/Architecture/system-architecture.md) · [双引擎](Docs/Architecture/ol-cesium-dual-engine.md) · [CI/CD](Docs/Architecture/cicd-pipeline.md) · [部署与域名](Docs/Architecture/deployment-relationship.md) · [三层配置](Docs/Architecture/configuration-three-tier.md) · [全部](Docs/Architecture/) |
 | **接手开发** | [Force_command](Docs/Force_command.md) · [交接](Docs/Guide/handover.md) · [开发约定](Docs/Guide/dev-conventions.md) · [开发指南](Docs/Guide/dev-guide.md) · [开发记录](Docs/LLM_record/) |
-| **查功能实现** | [底图源](Docs/Architecture/basemap-source-system.md) · [数据导入](Docs/Architecture/multi-format-data-import.md) · [多坐标系解析与规范化](Docs/Architecture/multi-crs-parsing-and-normalization.md) · [空间分析](Docs/Architecture/spatial-analysis-backend.md) · [Agent 能力](Docs/Architecture/agent-capability-system.md) · [账号与配额](Docs/Architecture/account-system-ai-quota.md) |
+| **查功能实现** | [底图源](Docs/Architecture/basemap-source-system.md) · [数据导入](Docs/Architecture/multi-format-data-import.md) · [多坐标系解析与规范化](Docs/Architecture/multi-crs-parsing-and-normalization.md) · [路径规划](Docs/Architecture/route-planning.md) · [空间分析](Docs/Architecture/spatial-analysis-backend.md) · [Agent 能力](Docs/Architecture/agent-capability-system.md) · [账号与配额](Docs/Architecture/account-system-ai-quota.md) |
 | **查代码位置** | [目录总览](Docs/Guide/project-structure.md) · [前端树](Docs/Guide/frontend-structure.md) · [后端树](Docs/Guide/backend-structure.md) |
 | **追溯历史** | [版本演进](#-版本演进) · [CHANGELOG](Docs/Guide/CHANGELOG.md) · [方案与待办](Docs/TODO/README.md) · [历史决策](Docs/Architecture/decisions/) |
 | **演示与样例** | [一键打开 AI 重建面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG) · [AI 影像重建案例 Demo](Docs/Guide/georef-ai-cropland-demo.md) · [教程视频](https://meeting.tencent.com/crm/NQ8R4yyp1a) · [Docs/Demo](Docs/Demo/README.md) |
@@ -200,9 +201,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.58** | 2026-12-26 | 双源全功能路径规划、统一符号实时叠加层、零直线兜底与 2D/3D SVG 交通工具平滑逐步演示动画：高德代理改为在 `app.py` 并列挂载（修复 `/api/proxy` 双前缀 404，前端支持新旧前缀自动回退）并补齐 v4 骑行信封归一化；全面开放高德驾车 11 种多方案偏好（10~20）、车型/轮渡、途经点（≤16）、避让区（≤32，含 ≤81 km² 预检）、车牌限行、道路聚合与公交位掩码/夜班车/出发时刻，天地图同步支持驾车 `mid` 途经点、空 XML 守卫与公交 `linetype` 位掩码（1/2/4/8/15）；新增 `planCardLabels.ts` 对重复候选方案标签智能消歧，移除全部直线兜底并改由全局 `useMessage()` 提醒；起终点、途经点、红斜线避让区与绘制草稿在 OL/Cesium 双端统一接入 `StyleDocument` 渲染并在逆地理完成后自动刷新地址；新增 `useRouteStepTour.ts` 与 4 枚独立矢量 SVG 交通工具图标，OL 走 RAF、Cesium 改用 `CallbackPositionProperty` / `CallbackProperty` + `acquireContinuous` + `postRender` 实现缓入缓出沿线平滑移动与航向旋转；同步修复 `createStyleDocument` 缺少 `schemaVersion: 1`、`enablePick` 互斥取消与 `RouteWaypointEditor` 卸载竞态，更新 README、README_EN、LandingView 与 `route-planning.md`。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.57** | 2026-12-26 | 导出上游错误结构化分类、矢量化无缝全图分区、z19 前期拦截、全局遮罩统一取消与 OL 选中要素置顶：新增 `upstream_errors.py`（天地图受限/封禁/超时/无影像结构化 `code` 与 504/429/422/502 映射，探测遇 401/403/418/429 或整层网络失败立即短路不再盲目回退 5 层，前端 `silent` 单条精准提示消除双弹）；新增 `vectorize_seamless.py` 无缝全图分区（像素空间碎斑吞并 + 共享拓扑弧单次简化回退，零缝隙零重叠，`landCoverClassify` 预设自动开启并提供开关）；导出前按底图最大有效层级拦截 z19+ 并提供「切换为 Google 影像」一键恢复；`GlobalLoading` 母组件统一取消操作栏（`withImportMask` 内置 `AbortController`、`Escape` 取消、6 个 georef 请求与路线规划全部接通且取消后静默不弹错误）；`buildGeometryStyle` 对 hover/selected 整组 Style 置顶（9000/10000）消除相邻要素遮挡；落地页 13 张特色卡片新增站内直达面板链接、README / README_EN 同步直达链接、两个 HF 推送 job 补 `git lfs track "*.zip"`；并修复本次改动遗漏的两处后端探测测试契约与 zindex 日志文件漂移。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.56** | 2026-12-26 | AI 影像地理重建第 4 步暂存 GeoTIFF 复用修复、耕地地块提取应用案例 Demo 与多端直达链接接入：修复进入第 4 步（`nextStep` / tab / 键盘）未自动衔接第 3 步暂存 GeoTIFF、`GeorefVectorizeWorkbench` 缺失显式「复用第 3 步 GeoTIFF」按钮与重算升级 `rasterId` 问题（尊重「改用本地文件」退出态且不覆盖已选本地文件）；新增完整应用案例文档 `Docs/Guide/georef-ai-cropland-demo.md` 与 `frontend/public/demo/` 5 份样例数据（天地图 18 级 1K 导出包、AI 2× 超分、AI 耕地地块提取、217 要素 / `38,389.00 m²` GeoJSON 矢量化结果与四图对比 `demo.png`）；接入腾讯会议录制教程视频与线上直达面板链接（`ui=1.xG`，剔除 `ut`/`loc`/旧 `v=`），并在 `LandingView` `feature12` 特色卡片新增指向 GitHub 案例文档的双语胶囊外链按钮。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.55** | 2026-12-26 | 合并统一「路线规划」面板、高德路径规划代理、手动触发与数据源可选（默认高德），并将结果图层纳入统一符号系统：原驾车/公交双实例合并为统一 `route` 页签（驾车/公交/步行/骑行，TopBar 合并为「路线规划」，URL 新增 `side.route` 并兼容还原旧 `side.bus`/`side.drive`）；新增后端高德路径规划代理 `/api/proxy/amap/direction/{driving,transit,walking,riding}`（复用 key 池与配额、坐标校验 400、驾车固定 `extensions=all`、公交 `city`/`cityd` 逆地理编码补齐、骑行走 v4），面板提供高德/天地图分段选择（默认高德），显式指定严格单源不静默切换，高德 404 给出明确后端未加载提示并支持一键换源重试；改为手动点击「开始规划」（去掉切方式/改偏好/交换/选点自动请求，参数变更取消在途请求并提示更新）；路线收敛为引擎无关 `RoutePlan` 并经 `portrayal/routeDocument.ts` 覆写 `StyleDocument`（17 条互斥规则 + `labelText` 标注 + 箭头 `featureOverrides.rotation`），删除私有 `useRouteStepStyles.ts` 与 `transitRouteBuilder.ts`，OL/Cesium 均支持 TOC 样式/渲染器/预设/标注编辑与重绘保留定制；方向箭头改为不翻转三角符号（起点→终点），步骤高亮移出业务图层改走临时高亮层/实体，天地图折线补齐 `lat,lng` 颠倒保护、逆序定向与公交 `linetype` 映射。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -270,6 +271,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.57 · 开发中 · 最后更新 2026-12-26</sub>
+<sub>V3.7.58 · 开发中 · 最后更新 2026-12-26</sub>
 
 </div>

@@ -195,9 +195,10 @@ export class Instance {
     /** 清除天气取点标记（V3.7.26） */
     public clearWeatherPickMarker!: () => void;
     public drawRoutePlan!: (plan: any) => any;
-    public zoomToRouteStep!: (stepIndex: number) => any;
+    public zoomToRouteStep!: (stepIndex: number, options?: any) => any;
     public previewRouteStep!: (stepIndex: number) => any;
     public clearRouteStepPreview!: () => any;
+    public syncRouteOverlays!: (state: any, options?: any) => void;
 
     public handleControlsMapInteraction!: (type: string) => void;
     public handleInteraction!: (type: string) => void;
@@ -379,6 +380,7 @@ export class Instance {
         this.zoomToRouteStep = routing.zoomToRouteStep;
         this.previewRouteStep = routing.previewRouteStep;
         this.clearRouteStepPreview = routing.clearRouteStepPreview;
+        this.syncRouteOverlays = routing.syncRouteOverlays;
         this.handleControlsMapInteraction = routing.handleControlsMapInteraction;
         this.handleInteraction = routing.handleInteraction;
         this.handleControlsDrawStyleChange = routing.handleControlsDrawStyleChange;

@@ -119,6 +119,7 @@
                     :zoom-to-route-step="zoomToRouteStep"
                     :preview-route-step="previewRouteStep"
                     :clear-route-step-preview="clearRouteStepPreview"
+                    :sync-route-overlays="syncRouteOverlays"
                     @close="$emit('switch-tab', 'info')"
                 />
             </div>

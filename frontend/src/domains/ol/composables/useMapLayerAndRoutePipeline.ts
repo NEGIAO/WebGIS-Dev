@@ -19,6 +19,7 @@ import { registerEngineHandlers } from '@common/layer-tree/actions/unifiedAction
 
 import { createRouteRenderingFeature } from '@ol/routing/renderers/useRouteRendering';
 import { createRouteStepInteraction } from '@ol/routing/renderers/useRouteStepInteraction';
+import { createRouteInputOverlay } from '@ol/routing/renderers/useRouteInputOverlay';
 import { createSpatialAnalysisFeature } from '@ol/spatial-analysis/composables/useSpatialAnalysis';
 import { createDistrictManagerFeature } from '@ol/spatial-analysis/composables/useDistrictManager';
 import { createCoordinateSystemConversionFeature } from '@ol/utils/useCoordinateSystemConversion';
@@ -47,6 +48,7 @@ export interface MapLayerAndRoutePipelineOptions {
     userDataLayers: any[];
     drawSource: VectorSource;
     userLocationSource?: VectorSource;
+    busPickSource?: VectorSource;
     busRouteSource: VectorSource;
     busRouteManagedLayerIdRef: Ref<string | null>;
     getBusRouteLayer: () => any;
@@ -65,6 +67,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         userDataLayers,
         drawSource,
         userLocationSource,
+        busPickSource,
         busRouteSource,
         busRouteManagedLayerIdRef,
         getBusRouteLayer,
@@ -122,6 +125,12 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         routeSource: busRouteSource,
         getRouteLayer: getBusRouteLayer,
         ensureRouteBuilderApi,
+    });
+
+    const routeInputOverlay = createRouteInputOverlay({
+        mapInstanceRef,
+        ensureRouteBuilderApi,
+        busPickSource,
     });
 
     const { ensureFeatureId, serializeManagedFeatures } =
@@ -485,6 +494,7 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         applyManagedLayerStyle,
         clearRouteStepStyleCache,
         routeStepFeature,
+        routeInputOverlay,
         resetRouteBuilderApiCache,
         serializeManagedFeatures,
         toggleLayerCRS,

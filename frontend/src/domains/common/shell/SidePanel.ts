@@ -107,6 +107,7 @@ const propDefine = {
 	zoomToRouteStep: { type: Function as PropType<any>, default: null },
 	previewRouteStep: { type: Function as PropType<any>, default: null },
 	clearRouteStepPreview: { type: Function as PropType<any>, default: null },
+	syncRouteOverlays: { type: Function as PropType<any>, default: null },
 	/** 是否加载天气看板组件（延迟加载优化） */
 	shouldLoadWeather: { type: Boolean, default: false },
 } as const;
@@ -308,6 +309,9 @@ export class Instance {
 	}
 	get clearRouteStepPreview() {
 		return this.props.clearRouteStepPreview;
+	}
+	get syncRouteOverlays() {
+		return this.props.syncRouteOverlays;
 	}
 	get shouldLoadWeather() {
 		return this.props.shouldLoadWeather;

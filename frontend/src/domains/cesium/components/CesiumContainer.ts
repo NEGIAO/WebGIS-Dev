@@ -218,9 +218,10 @@ export class Instance {
     public startRoutePointPick!: (type: string) => any;
     /** 统一路线规划（V3.7.54）：与二维侧同签名的 4 个回调 */
     public drawRoutePlan!: (plan: any) => any;
-    public zoomToRouteStep!: (stepIndex: number) => any;
+    public zoomToRouteStep!: (stepIndex: number, options?: any) => any;
     public previewRouteStep!: (stepIndex: number) => any;
     public clearRouteStepPreview!: () => boolean;
+    public syncRouteOverlays!: (state: any, options?: any) => void;
     public jumpTo!: (lng: number, lat: number, heightMeters?: number) => boolean;
     public measureGroundResolution!: () => number | null;
     public getCameraHeight!: () => number | null;
@@ -680,8 +681,9 @@ export class Instance {
         this.getCesiumDrawState = () => drawMeasureFeature.getState();
         this.startRoutePointPick = (type: string) => routeFeature.startPointPick(type);
         this.drawRoutePlan = (plan: any) => routeFeature.drawRoutePlan(plan);
-        this.zoomToRouteStep = (stepIndex: number) => routeFeature.zoomToRouteStep(stepIndex);
+        this.zoomToRouteStep = (stepIndex: number, options?: any) => routeFeature.zoomToRouteStep(stepIndex, options);
         this.previewRouteStep = (stepIndex: number) => routeFeature.previewRouteStep(stepIndex);
         this.clearRouteStepPreview = () => routeFeature.clearRouteStepPreview();
+        this.syncRouteOverlays = (state: any, options?: any) => routeFeature.syncRouteOverlays(state, options);
     }
 }

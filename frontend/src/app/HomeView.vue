@@ -267,6 +267,7 @@
                     :zoom-to-route-step="zoomToRouteStep"
                     :preview-route-step="previewRouteStep"
                     :clear-route-step-preview="clearRouteStepPreview"
+                    :sync-route-overlays="syncRouteOverlays"
                     @upload-data="handleUploadData"
                     @interaction="handleInteraction"
                     @toggle-layer-visibility="handleToggleLayerVisibility"

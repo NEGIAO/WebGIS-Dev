@@ -1,5 +1,5 @@
 # 路径规划（驾车 / 公交 / 步行 / 骑行）架构说明
-> 架构核对：2026-12-26 · V3.7.55（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
+> 架构核对：2026-12-26 · V3.7.58（以当前代码为准；历史决策记录 `decisions/` 不改写；文中行号仅作导航，以符号名为准）。
 
 
 日期：2026-12-26
@@ -25,24 +25,29 @@
 
 | 文件 | 职责 |
 |------|------|
-| `domains/ol/routing/components/RoutePlannerPanel.vue` / `RoutePlannerPanel.ts` | **唯一**面板 + 编排层（Vue 模板 + TS `Instance` 类）：交通方式、起终点、偏好、候选方案、摘要、分腿步骤；单条在途请求（序号 + `AbortController` + 20s 超时）；向模型注入展示文案（`displayName`、起终点 `badge`、腿 `displayLabel`） |
+| `domains/ol/routing/components/RoutePlannerPanel.vue` / `RoutePlannerPanel.ts` | **唯一**面板 + 编排层（Vue 模板 + TS `Instance` 类）：交通方式、数据源、起终点、途经点、避让区、限行号牌、偏好、公交出发时刻、候选方案、摘要、分腿步骤与逐步演示控制条；单条在途请求（序号 + `AbortController` + 20s 超时）；向模型注入展示文案并同步实时输入叠加层 |
+| `domains/ol/routing/components/RouteWaypointEditor.vue` / `RouteWaypointEditor.ts` | 驾车途经点编辑器（搜索联想 + 地图点选添加、排序、删除、清空，≤16 个） |
 | `domains/ol/routing/components/MapPointPickerCard.vue` / `MapPointPickerCard.ts` | 起终点选点卡片：地图点选按钮 + 关键词搜索下拉 |
 | `domains/ol/routing/composables/usePlaceSearch.ts` | 搜索编排：400ms 防抖 + `AbortController` 中断在途请求 + 下拉高亮/键盘选择，调用 `fetchLocationResultsByService` |
+| `domains/ol/routing/composables/useRouteStepTour.ts` | 逐步演示状态机（无引擎依赖）：`0.75×/1×/1.5×/2×` 倍速、自适应飞行与停留时长、单调 `tourSeq` 令牌、自动顺序推进/暂停/继续/上下步/停止/销毁 |
+| `domains/ol/routing/utils/planCardLabels.ts` | 候选方案卡片标签智能消歧（重复标签结合独有主干道与最优指标，最终保证唯一） |
 | `api/locationSearch.ts` | 地名/POI 搜索模块：`fetchLocationResultsByService` 统一入口；声明 WGS-84 坐标契约，透传 `signal` |
-| `domains/ol/routing/model/routePlan.ts` | **与引擎无关的统一模型**：`RoutePlan` / `RouteLeg` / `RouteStep` / `RouteStop` / `RouteTrafficSegment` / `RoutePlanRequest` / `RoutePlanResult`，以及 `isRouteTravelMode`、`isValidRouteCoord`、`dedupeRouteCoords`、`concatLegCoords`、`summarizeLegs` |
-| `domains/ol/routing/services/amapDirection.ts` | 高德路径规划：经后端代理请求，解析驾车 / 公交 / 步行 / 骑行四类返回为 `RoutePlan`；GCJ-02 ↔ WGS-84 互转 |
-| `domains/ol/routing/services/tiandituDirection.ts` | 天地图请求：驾车（style 0/1/2）、步行（style 3）、公交（linetype 1/2/3/4）；骑行抛 `TiandituUnsupportedModeError`；坐标顺序与首末端点方向纠正 |
+| `domains/ol/routing/model/routePlan.ts` | **与引擎无关的统一模型**：`RoutePlan` / `RouteLeg` / `RouteStep` / `RouteStop` / `RouteTrafficSegment` / `RouteOverlaysState` / `RoutePlanRequest` / `RoutePlanResult`，及 `polygonAreaKm2`、`orientRouteCoords`、`snapRouteEndpoints`（不足 2 点返回空数组，零直线兜底） |
+| `domains/ol/routing/services/amapDirection.ts` | 高德路径规划：经后端代理（单/双前缀自动回退缓存），支持驾车 11 种多方案偏好及全量扩展参数、公交 `nightflag`/`date`/`time`、步行与骑行 v4；GCJ-02 ↔ WGS-84 互转，零直线兜底 |
+| `domains/ol/routing/services/tiandituDirection.ts` | 天地图请求：驾车（`style` 0/1/2 + `mid` 途经点 + `pickTiandituDriveLine` 空 XML 守卫）、步行（`style` 3）、公交（`linetype` 位掩码 1/2/4/8/15）；骑行抛 `TiandituUnsupportedModeError`；零直线兜底 |
 | `domains/ol/routing/services/routePlanner.ts` | 规划编排 `planRoutes`：指定 `provider` 时严格只用该源；未指定时高德优先 → 天地图降级并回传 `fallbackReason`；取消不重试；`RoutePlanError`、`isRouteRequestAborted` |
-| `domains/ol/routing/utils/driveXmlParser.ts` | 天地图驾车 XML 解析：`parseDriveRouteXml` |
+| `domains/ol/routing/utils/driveXmlParser.ts` | 天地图驾车 XML 解析：`parseDriveRouteXml`（含 `<status>` 错误节点与道路名解析） |
 | `domains/ol/routing/utils/routePlanFeatures.ts` | `RoutePlan` → OpenLayers 干净业务要素（`buildRoutePlanRenderData`：仅几何 + `routeRole`/`legKind`/`labelText` 等属性，返回 `arrowRotations` 与 `stepGeometries`）与 `fitExtentToCoverage` 视野适配 |
-| `domains/common/portrayal/routeDocument.ts` | 路线图层默认 `StyleDocument` 覆写模板（`createRouteStyleDocument` / `mergeRouteStyleDocumentForPlan`）：预设 `default` + `sourcePolicy: 'replace'` + `renderer.rules`（含中文 `title`）+ `label.field='labelText'` + 方向箭头 `featureOverrides.rotation`；重绘保留用户已提交定制 |
-| `domains/ol/routing/renderers/useRouteStepInteraction.ts` | 步骤状态与定位/悬停：步骤几何存于独立内存 Map，高亮画在**不进 TOC 的临时高亮层**，高亮样式由统一 `StyleDocument` `state: 'selected'` 经 `resolvePresentation` + `compileOlGeometry` 编译 |
+| `domains/common/portrayal/routeDocument.ts` | 路线图层与实时叠加层默认 `StyleDocument` 覆写模板（`createRouteStyleDocument` / `mergeRouteStyleDocumentForPlan`）：预设 `default` + `sourcePolicy: 'replace'` + 互斥规则（含 `route-waypoint` / `route-avoid-polygon` / `route-avoid-draft` / `route-avoid-draft-vertex`）+ `label.field='labelText'` + 方向箭头 `featureOverrides.rotation` |
+| `domains/common/portrayal/routeTourIcons.ts` + `assets/icons/route-tour-*.svg` | 逐步演示 4 枚独立矢量 SVG 交通工具图标（驾车/公交/骑行朝正北 0° 自动转向；步行圆章保持正向不倒置）与公共映射表 |
+| `domains/ol/routing/renderers/useRouteInputOverlay.ts` | OL 实时输入叠加层（起终点/途经点/红斜线避让区/草稿，经 `StyleDocument` 编译并清空旧 `busPickSource` 防重复） |
+| `domains/ol/routing/renderers/useRouteStepInteraction.ts` | OL 步骤高亮与逐步演示：临时高亮层 + `interpolateProjectedPolylineWithHeading` + 2° 量化 SVG `Icon` 样式缓存 + `easeInOutSine` RAF 沿线平滑转向 |
 | `domains/ol/routing/renderers/useRouteRendering.ts` | 路线绘制落地：把业务要素写入 `busRouteSource`，以 `styleConfig.presentation` 走 `addManagedLayerRecord` 常规矢量分支（共享标注层 `labelLayer` + `applyManagedLayerStyle` + `bindOlPresentation`），重绘复用同一托管记录并保留用户定制 |
-| `domains/cesium/composables/draw/cesiumRoutePlan.ts` | Cesium 域内的结构类型（本地声明，禁 import `@ol`）与纯函数 `buildCesiumRouteEntitySpecs`（业务实体描述 `kind/coords/zIndex/properties` + `arrowRotations`，不含颜色/材质/标签实体） |
-| `domains/cesium/composables/draw/useCesiumRouteRendering.ts` | Cesium 渲染器：只创建业务 `polyline`/`point` 实体 + `PropertyBag`，`registerDrawing({ category: 'route' })` 后 `setPresentation` 写入种子 `StyleDocument` 交 `cesiumPresentationBridge` 编译；步骤高亮用独立临时实体 |
-| `backend/api/amap_direction.py` | 高德路径规划代理：`/api/proxy/amap/direction/{driving,transit,walking,riding}`，由 `api/external_proxy.py` include 到同一 router |
+| `domains/cesium/composables/draw/cesiumRoutePlan.ts` | Cesium 域内结构类型与纯函数：`buildCesiumRouteEntitySpecs`、`buildCesiumOverlayEntitySpecs`、`interpolateCesiumStepCoord`、`easeInOutSine`、`computeCesiumTourTiming`、`computeCesiumTourProgress` |
+| `domains/cesium/composables/draw/useCesiumRouteRendering.ts` | Cesium 渲染器：路线业务实体登记 `route` 档案走 `cesiumPresentationBridge` 编译；实时叠加层经 `applyCesiumEntityPresentation` 编译；逐步演示使用动态 `CallbackPositionProperty` / `CallbackProperty` + `acquireContinuous` + `postRender` 实现 SVG 图标帧同步平滑移动与转向 |
+| `backend/api/amap_direction.py` | 高德路径规划代理：`/api/proxy/amap/direction/{driving,transit,walking,riding}`，在 `backend/app.py` 与 `external_proxy.router` **并列挂载**（避免双 `/api/proxy` 前缀 404），含全量参数校验与 `_normalize_amap_v4_payload` |
 
-集成位置：`domains/common/shell/SidePanel.vue` 在 `activeTab === 'route'` 时挂载**单个** `RoutePlannerPanel`，传 `initialMode` 与 4 个地图回调；`domains/ol/components/MapContainer.ts` 通过 `createRouteRenderingFeature` 创建绘制函数，并以**动态导入**加载 `routePlanFeatures.ts`（按需加载）。
+集成位置：`domains/common/shell/SidePanel.vue` 在 `activeTab === 'route'` 时挂载**单个** `RoutePlannerPanel`，传 `initialMode` 与 5 个地图回调（含 `syncRouteOverlays`）；`domains/ol/components/MapContainer.ts` 通过 `createRouteRenderingFeature`、`createRouteStepInteraction` 与 `createRouteInputOverlay` 装配二维管线；`useHomeLayerAndMapRouting` 缓存最新 `latestRouteOverlays` 并在 2D↔3D 切换或 Cesium 延迟挂载后自动重放。
 
 ## 3. 管线总览
 
@@ -55,27 +60,34 @@ flowchart TD
         SEARCH["关键词搜索<br/>→ usePlaceSearch / fetchLocationResultsByService"]
     end
 
-    PANEL["RoutePlannerPanel<br/>方式 / 偏好 / 单条在途请求"]
+    PANEL["RoutePlannerPanel<br/>方式 / 双源全功能参数 / 消歧 / 逐步演示"]
     PLAN["routePlanner.planRoutes"]
+    OVERLAY["syncRouteOverlays<br/>起终点 / 途经点 / 避让区 / 草稿"]
+    TOUR["useRouteStepTour + routeTourIcons<br/>4 枚彩色 SVG 交通工具图标"]
 
     subgraph AMAP["高德（默认数据源，后端代理）"]
-        A1["/api/proxy/amap/direction/*"] --> A2["amapDirection<br/>解析 + GCJ-02→WGS-84"]
+        A1["/api/proxy/amap/direction/*"] --> A2["amapDirection<br/>全参数 + v4 归一 + GCJ-02→WGS-84"]
     end
 
     subgraph TDT["天地图（可选数据源，浏览器直连）"]
-        T1["drive / transit 接口"] --> T2["tiandituDirection<br/>XML / JSON 解析"]
+        T1["drive (mid) / transit (位掩码)"] --> T2["tiandituDirection<br/>XML 守卫 / JSON 解析（零直线兜底）"]
     end
 
-    MODEL["RoutePlan（与引擎无关）"]
+    MODEL["RoutePlan（与引擎无关，零直线兜底）"]
     OLF["OL 业务要素<br/>routePlanFeatures.ts"]
     CES["Cesium 业务实体<br/>cesiumRoutePlan.ts"]
     DOC["默认覆写 StyleDocument<br/>routeDocument.ts（统一符号系统）"]
-    OL["OpenLayers：labelLayer +<br/>applyManagedLayerStyle + bindOlPresentation"]
-    CESIUM["Cesium：cesiumPresentationBridge +<br/>applyCesiumEntityPresentation"]
+    OL["OpenLayers：labelLayer +<br/>overlay + RAF SVG 转向动画"]
+    CESIUM["Cesium：cesiumPresentationBridge +<br/>overlay + CallbackPositionProperty 动画"]
 
     PICK --> PANEL
     SEARCH --> PANEL
+    PANEL --> OVERLAY
+    OVERLAY --> DOC
     PANEL --> PLAN
+    PANEL --> TOUR
+    TOUR --> OL
+    TOUR --> CESIUM
     PLAN --> A1
     PLAN -->|用户选择天地图（或未指定源时降级）| T1
     A2 --> MODEL
@@ -106,28 +118,28 @@ flowchart TD
 
 | 方式 | 后端端点 | 高德上游 | 备注 |
 |------|----------|----------|------|
-| 驾车 | `/api/proxy/amap/direction/driving` | `/v3/direction/driving` | `strategy` 0..9，固定 `extensions=all`（拿分段 polyline 与 `tmcs` 路况） |
-| 公交 | `/api/proxy/amap/direction/transit` | `/v3/direction/transit/integrated` | `strategy` 0..5；`city` 必填，缺省时后端用逆地理编码补齐，跨城才带 `cityd` |
+| 驾车 | `/api/proxy/amap/direction/driving` | `/v3/direction/driving` | `strategy` 0..20（面板默认使用 10~20 多方案族全部 11 种偏好），固定 `extensions=all`（拿分段 polyline 与 `tmcs` 路况）；支持 `cartype`（0/1/2）、`ferry`（0/1）、`waypoints`（≤16）、`avoidpolygons`（≤32 区 / 3~16 顶点 / 单区 ≤81 km² 预检）、`province`/`number` 限行号牌与 `roadaggregation` |
+| 公交 | `/api/proxy/amap/direction/transit` | `/v3/direction/transit/integrated` | `strategy` 0/1/2/3/5；`city` 必填，缺省时后端用逆地理编码补齐，跨城才带 `cityd`；支持 `nightflag`、`date`（`YYYY-MM-DD`）与 `time`（`HH:MM`） |
 | 步行 | `/api/proxy/amap/direction/walking` | `/v3/direction/walking` | — |
-| 骑行 | `/api/proxy/amap/direction/riding` | `/v4/direction/bicycling` | v4 顶层字段为 `data` |
+| 骑行 | `/api/proxy/amap/direction/riding` | `/v4/direction/bicycling` | v4 顶层字段为 `data`，代理层经 `_normalize_amap_v4_payload` 归一化 `errcode`/`errmsg` 信封 |
 
-后端处理：
+后端处理（在 `app.py` 与 `external_proxy.router` **并列挂载**，避免曾因嵌套导致的 `/api/proxy/api/proxy/...` 双前缀 404；前端 `amapDirection.ts` 保留单/双前缀自动回退缓存，旧后端自动回落 `strategy 0..9`）：
 
 1. `_normalize_amap_location`：只接受 `lng,lat`，格式或范围非法直接 **400**，合法则规范到 6 位小数；
 2. `_resolve_amap_city_code`：逆地理编码取 `citycode`，解析失败返回 **502**，不猜城市；
-3. 四个端点均依赖 `require_api_access_or_guest`，复用 `external_proxy` 的高德 key 池与错误映射。
+3. 四个端点均依赖 `require_api_access_or_guest`，复用 `external_proxy` 的高德 key 池与错误映射，并在代理层预检 `waypoints`、`avoidpolygons`（≤81 km²）、限行号牌及 `date`/`time`。
 
 前端解析要点：
 
-- 公交按 `segments` 生成 walk / bus / subway / railway 腿；地铁判定正则 `/地铁|轨道交通|轻轨|有轨电车|磁悬浮|市域|城际/`；线路名去掉尾部括号段；
-- 铁路无几何时以起讫站间直线示意并标 `approximate`；
+- 公交按 `segments` 生成 walk / bus / subway 腿；地铁判定正则 `/地铁|轨道交通|轻轨|有轨电车|磁悬浮|市域|城际/`；线路名去掉尾部括号段；
+- **严格零直线兜底**：高德驾车/步行/骑行无有效折线、公交或铁路段缺少真实几何时一律丢弃或显式报错，绝不用起讫点直线冒充真实线路；
 - 高德坐标为 GCJ-02，用 `@common/data-import/crs/coordTransform` 的 `wgs84ToGcj02` / `gcj02ToWgs84` 与内部 WGS-84 互转。
 
 ### 5.2 天地图（可选数据源）
 
-`tiandituDirection.ts` 保持浏览器直连：驾车 `drive?type=search`（XML，`style` 0 最快 / 1 最短 / 2 躲避拥堵 / 3 步行）、公交 `transit?type=busplan`（JSON，`linetype` 1 较快捷 / 2 少换乘 / 3 少步行 / 4 不乘地铁；高德 strategy 0/2/3/5 映射到 1/2/3/4）。**无骑行接口**，骑行请求直接抛 `TiandituUnsupportedModeError`。
+`tiandituDirection.ts` 保持浏览器直连：驾车 `drive?type=search`（XML，`style` 0 最快 / 1 最短 / 2 避开高速 / 3 步行，支持原生 `mid` 途经点 ≤16 个）、公交 `transit?type=busplan`（JSON，`linetype` **位掩码**：1 较快捷 / 2 少换乘 / 4 少步行 / 8 不坐地铁 / 15 四种全取；高德 strategy 0/2/3/5 映射到 1/2/4/8）。**无骑行接口**，骑行请求直接抛 `TiandituUnsupportedModeError`。
 
-解析健壮性：`parseTiandituLinePoint` 兼容 `lat,lng` 顺序颠倒（`|首| ≤ 90 且 |次| > 90` 时交换）；`orientRouteCoords` 比较折线首末点到 from/to 的距离和，若上游逆序返回则先反转，再用 `snapRouteEndpoints` 在阈值内吸附首末端点（阈值外前插/后插，杜绝拉出跨城长直线尖刺）。
+解析健壮性：`parseTiandituLinePoint` 兼容 `lat,lng` 顺序颠倒（`|首| ≤ 90 且 |次| > 90` 时交换）；`pickTiandituDriveLine` 拦截上游错误码与空 `<result></result>` 假成功；公交主干段缺失 `linePoint` 时丢弃残缺方案（零直线兜底）；`orientRouteCoords` 比较折线首末点到 from/to 的距离和，再用 `snapRouteEndpoints` 在阈值内吸附（不足 2 点直接返回空数组）。
 
 ### 5.3 服务商选择策略（routePlanner.ts）
 
@@ -173,7 +185,10 @@ postStr: { keyWord, level: 12, mapBound, queryType: 1, start, count }
 - **数据源**：两段切换（高德 / 天地图），默认高德；头栏徽标显示当前数据源。
 - **偏好**：驾车 0 速度优先 / 2 距离优先 / 4 躲避拥堵；公交 0 最快捷 / 2 少换乘 / 3 少步行 / 5 不乘地铁；步行与骑行无偏好。
 - **单条在途请求**：请求序号 + `AbortController` + 20s 超时，慢响应不覆盖新结果；规划中按钮禁用。
-- **候选方案**：多方案时默认选中第 1 个，点击切换重绘（本地重绘已返回的方案，不发请求）。
+- **候选方案与消歧**：多方案时默认选中第 1 个，点击切换本地重绘；`planCardLabels.ts` 在出现同名标签（如三条均标「速度最快」）时结合独有主干道与最优耗时/费用/距离/红绿灯指标自动消歧。
+- **实时输入叠加层**：起终点、全部途经点、红斜线避让区与避让绘制草稿在 OL/Cesium 双端统一经 `syncRouteOverlays` + `StyleDocument` 渲染；交互选点后先展示坐标并在逆地理返回后自动刷新为地址（`endpointPickSeq` 令牌防范互斥取消误报）。
+- **逐步动画演示（2D & 3D）**：`useRouteStepTour.ts` 在「导航步骤」顶部提供播放 / 暂停 / 继续 / 重新演示 / 上一步 / 下一步 / 停止 / 倍速（`0.75×`~`2×`）控制条与进度栏，按路段距离与倍速自适应飞行与停留时长并自动 `scrollIntoView` 跟随；2D OL 使用 `requestAnimationFrame` + `easeInOutSine` 驱动 2° 量化缓存的彩色 SVG `Icon` 沿线转向；3D Cesium 使用原生动态 `CallbackPositionProperty` / `CallbackProperty` + `acquireContinuous` + `scene.postRender` + `easeInOutSine` 驱动彩色 SVG `BillboardGraphics`（不传 `fillColor` 防单色染色，步行徽章保持正向不倒置）帧同步平滑移动并考虑相机航向自动旋转。
+- **错误提醒**：无起终点、号牌不完整、缺失真实路线几何失败与绘制失败均经全局 `useMessage().warning()` 提醒用户。
 - **摘要**：距离、耗时，以及按方式出现的过路费 / 红绿灯 / 票价 / 打车参考；驾车有路况时显示路况图例。
 - **分腿步骤**：按腿分组，点击定位（`zoomToRouteStep`），悬停预览（`previewRouteStep` / `clearRouteStepPreview`）。
 - **文案注入**：图层名、起终点徽标、腿标签由面板按当前语言写入模型，渲染层不硬编码中文。
@@ -237,7 +252,7 @@ postStr: { keyWord, level: 12, mapBound, queryType: 1, start, count }
 **现有局限：**
 
 1. 天地图无骑行接口，骑行在高德不可用时没有兜底，只能显式报错。
-2. 铁路腿无线路几何时以起讫站间直线示意（`approximate`），不代表真实线位。
+2. 铁路段或缺失真实折线的公交段（高德 / 天地图）不伪造直线，仅能给出明确提醒并引导换源或调整起终点。
 3. 公交票价、打车参考依赖高德返回，天地图降级结果没有这些字段。
 4. 统一符号编译器在 Cesium 对贴地折线的材质、点/三角广告牌与标签锚点由其通用编译实现决定（标签统一为点/线中点锚点文字，不支持 OL 式沿线排字）。
 5. 在线依赖：路径质量与可用性完全依赖上游服务，无本地路网兜底；`v2/search` 默认 `mapBound` 为全国范围，未利用当前视图缩小搜索域。
@@ -245,5 +260,5 @@ postStr: { keyWord, level: 12, mapBound, queryType: 1, start, count }
 **升级方向：**
 
 1. 搜索 `mapBound` 接入当前地图视图范围，提高地名命中相关性。
-2. 视需求支持途经点（`RoutePlanRequest` 预留扩展）与多方案对比。
-3. 缓存最近一次规划结果，弱网下先展示旧结果再刷新。
+2. 缓存最近一次规划结果，弱网下先展示旧结果再刷新。
+3. 视需求支持跨步连贯轨迹回放与路线 GPX/GeoJSON 导出。

@@ -34,7 +34,10 @@ export function createMapInteractionPickers({ mapInstance }: { mapInstance: any 
             pendingReverseGeocodePickRef.value = null;
         }
 
-        const pickType = type === 'end' ? 'end' : 'start';
+        // 起终点保持 'start'/'end'；途经点/避让区域等传入其它标识（如 'waypoint'、'avoid-area'）时原样保留，
+        // 使地图上的临时选点标记按 busPickType 分组隔离，不覆盖起点标记（'start'）。
+        const pickType =
+            type === 'end' ? 'end' : type === 'start' || !type ? 'start' : String(type);
 
         if (pendingBusPickRef.value?.reject) {
             pendingBusPickRef.value.reject(new Error('上一次选点已取消'));

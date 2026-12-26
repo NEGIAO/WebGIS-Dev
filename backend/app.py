@@ -35,6 +35,7 @@ from fastapi.responses import JSONResponse
 from api.statistics import online_presence_mirror_task, router as statistics_router
 from api.location import router as location_router
 from api.external_proxy import router as external_proxy_router
+from api.amap_direction import router as amap_direction_router
 from api.crs import raster_upload_size_guard, router as crs_router
 from api.auth import init_auth_storage, router as auth_router, check_smtp_configured
 from api.auth.user import guest_identity_retention_task
@@ -646,6 +647,10 @@ logger.info("已注册位置服务路由")
 # 挂载外部服务代理路由（高德/Nominatim/EPSG/IP）
 app.include_router(external_proxy_router)
 logger.info("已注册外部服务代理路由")
+
+# 挂载高德路径规划代理路由（与 external_proxy 并列挂载，避免 /api/proxy 前缀重复）
+app.include_router(amap_direction_router)
+logger.info("已注册高德路径规划代理路由")
 
 # 挂载本地 CRS 解析与 GeoTIFF 重投影路由（纯本地 pyproj + rasterio 计算）
 app.include_router(crs_router)

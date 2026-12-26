@@ -3,7 +3,7 @@
  * 说    明：统一承载 OL/Cesium 交互分发、绘制样式与编辑动作、TOC 图层与属性表联动、
  *           二维图层转三维导入、公交/驾车路线规划桥接、MapCore 就绪预热及访问上报。
  */
-import { computed, onMounted, onUnmounted, provide, ref, type Ref } from 'vue';
+import { computed, onMounted, onUnmounted, provide, ref, watch, type Ref } from 'vue';
 import { useAppStore } from '@common/app/stores/useAppStore';
 import { useAttrStore } from '@common/attribute/stores/useAttrStore';
 import { useLayerStore } from '@common/layer-tree/stores/useLayerStore';
@@ -139,11 +139,23 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         return mapContainerRef.value?.drawRoutePlan?.(plan);
     }
 
-    function zoomToRouteStep(stepIndex: number) {
+    /** 最近一次路线输入叠加状态：切换 2D↔3D 或 Cesium 延迟挂载后自动重放 */
+    let latestRouteOverlays: any = null;
+    function syncRouteOverlays(state: any, options?: any) {
+        latestRouteOverlays = state;
+        mapContainerRef.value?.syncRouteOverlays?.(state, is3DMode.value ? undefined : options);
+        cesiumContainerRef.value?.syncRouteOverlays?.(state, is3DMode.value ? options : undefined);
+    }
+
+    watch([is3DMode, () => cesiumContainerRef.value], () => {
+        if (latestRouteOverlays) syncRouteOverlays(latestRouteOverlays);
+    });
+
+    function zoomToRouteStep(stepIndex: number, options?: any) {
         if (is3DMode.value) {
-            return callCesiumBridge('zoomToRouteStep', stepIndex);
+            return callCesiumBridge('zoomToRouteStep', stepIndex, options);
         }
-        return mapContainerRef.value?.zoomToRouteStep?.(stepIndex);
+        return mapContainerRef.value?.zoomToRouteStep?.(stepIndex, options);
     }
 
     function previewRouteStep(stepIndex: number) {
@@ -455,6 +467,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         zoomToRouteStep,
         previewRouteStep,
         clearRouteStepPreview,
+        syncRouteOverlays,
         handleControlsMapInteraction,
         handleInteraction,
         handleControlsDrawStyleChange,

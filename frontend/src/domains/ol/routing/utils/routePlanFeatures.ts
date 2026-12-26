@@ -267,6 +267,24 @@ export function buildRoutePlanRenderData(
         );
     });
 
+    // 3b. 用户指定的驾车途经点（leg.waypoints）：用站点样式 + 名称标注区分于普通中间站小点
+    let waypointSeq = 0;
+    for (const leg of plan.legs) {
+        for (const wp of leg.waypoints || []) {
+            if (!wp || !Array.isArray(wp.coord)) continue;
+            const label = String(wp.name || '').trim();
+            stopFeatures.push(
+                toPointFeature(`route-waypoint-${leg.index}-${waypointSeq++}`, toMapCoord(wp.coord), {
+                    routeRole: 'stop',
+                    stopRole: 'waypoint',
+                    legKind: leg.kind,
+                    name: label,
+                    labelText: label,
+                }),
+            );
+        }
+    }
+
     // 4. 步骤几何只供定位/悬停高亮，不写入路线业务要素集
     for (const step of plan.steps || []) {
         if (!Array.isArray(step.coords) || step.coords.length < 2) continue;

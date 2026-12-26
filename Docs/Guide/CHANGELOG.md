@@ -6,6 +6,26 @@
 
 ## 版本记录
 
+### V3.7.58 (2026-12-26) — 双源全功能路线规划、统一符号实时叠加层、零直线兜底、2D/3D 彩色 SVG 交通工具平滑逐步演示动画与文档/落地页同步
+
+> 设计、审查与整合记录见 [2026-12-26-v3758-cesium-smooth-tour-review-release.md](../LLM_record/26-12/2026-12-26/2026-12-26-v3758-cesium-smooth-tour-review-release.md)、[2026-12-26-cesium-endpoints-and-svg-tour-icons.md](../LLM_record/26-12/2026-12-26/2026-12-26-cesium-endpoints-and-svg-tour-icons.md)、[2026-12-26-route-step-tour-animation.md](../LLM_record/26-12/2026-12-26/2026-12-26-route-step-tour-animation.md)、[2026-12-26-route-no-straight-line-fallback.md](../LLM_record/26-12/2026-12-26/2026-12-26-route-no-straight-line-fallback.md)、[2026-12-26-route-waypoints-avoid-overlay-fix.md](../LLM_record/26-12/2026-12-26/2026-12-26-route-waypoints-avoid-overlay-fix.md)、[2026-12-26-route-planner-full-api-capabilities.md](../LLM_record/26-12/2026-12-26/2026-12-26-route-planner-full-api-capabilities.md)、[2026-12-26-route-planner-dual-provider-capability.md](../LLM_record/26-12/2026-12-26/2026-12-26-route-planner-dual-provider-capability.md)、[2026-12-26-route-planner-prefix-v4-tianditu-empty.md](../LLM_record/26-12/2026-12-26/2026-12-26-route-planner-prefix-v4-tianditu-empty.md) 与 [2026-12-26-route-planner-404-and-tdt-coverage-fix.md](../LLM_record/26-12/2026-12-26/2026-12-26-route-planner-404-and-tdt-coverage-fix.md)。架构说明同步更新 [route-planning.md](../Architecture/route-planning.md)。
+
+- **双源全功能 API 与代理路由修复**：
+  - `backend/api/amap_direction.py` 改为由 `backend/app.py` 与 `external_proxy.router` 并列挂载，修复曾因双 `/api/proxy` 前缀导致的 404；前端 `amapDirection.ts` 支持单/双前缀自动回退（会话缓存）并兼容旧后端策略映射；新增 `_normalize_amap_v4_payload` 归一化高德骑行 v4 响应信封。
+  - 全面开放高德驾车 11 种多方案偏好（`strategy` 10~20）、车型（`cartype`）、轮渡（`ferry`）、途经点（`waypoints`，≤16）、避让区域（`avoidpolygons`，≤32 区 / 3~16 顶点 / 单区 ≤81 km² 预检）、限行号牌（`province`/`number`）与 `roadaggregation`，以及公交偏好（0/1/2/3/5）、夜班车（`nightflag`）与出发时刻（`date`/`time`）；天地图同步支持驾车 `mid` 途经点、空 XML 结果守卫 `pickTiandituDriveLine` 与公交 `linetype` 位掩码（1/2/4/8/15）。
+  - 新增 `RouteWaypointEditor.{vue,ts}` 与 `planCardLabels.ts`（重复候选方案智能消歧，结合独有主干道与最优指标标签消除全显示「速度最快」）。
+- **严格零直线兜底与统一消息提醒**：
+  - 移除 `routePlan.ts`、`amapDirection.ts`、`tiandituDirection.ts` 全部 5 处起终点/站间直线兜底逻辑；上游缺失真实几何时显式丢弃或报错，并在 `RoutePlannerPanel.ts` 经全局 `useMessage().warning()` 提醒用户。
+- **2D / 3D 统一符号实时输入叠加层**：
+  - `RouteOverlaysState` 镜像扩展 `start` / `end`，`routeDocument.ts` 新增 `route-avoid-polygon`（红斜线 `hatch` + 虚线描边 + 胶囊标注）、`route-avoid-draft` 与 `route-avoid-draft-vertex` 规则（纯 `rgb`/`rgba`）。
+  - Cesium `useCesiumRouteRendering.ts` + `cesiumRoutePlan.ts`（`buildCesiumOverlayEntitySpecs`）全面接入 `applyCesiumEntityPresentation` / `disposeCesiumEntityPresentation`；OL `useRouteInputOverlay.ts` 同步渲染起终点胶囊并清空 `busPickSource` 防重复圆点；`RoutePlannerPanel.ts` 在逆地理完成后校验点位未变更再二次 `syncOverlays()` 刷新地址。
+- **2D / 3D 彩色 SVG 交通工具平滑逐步演示动画**：
+  - 新增 `useRouteStepTour.ts` 逐步演示状态机（播放/暂停/继续/重新演示/上下步/停止/倍速 `0.75×`~`2×`、自适应飞行与停留时长、自动滚动跟随）及 `frontend/src/assets/icons/route-tour-{drive,bus,ride,walk}.svg` + `routeTourIcons.ts` 图标注册表（步行徽章保持正向不旋转）。
+  - 2D OL `useRouteStepInteraction.ts` 按 2° 量化缓存 SVG `Icon` 样式并以 `easeInOutSine` + `requestAnimationFrame` 驱动位置与航向角；3D Cesium `useCesiumRouteRendering.ts` 修复图标卡在中点不动的缺陷，改为基于原生动态 `CallbackPositionProperty` / `CallbackProperty` + `acquireContinuous` + `scene.postRender` + `easeInOutSine`（缺失 `stepCoords` 时由 `positions` 反算）实现帧同步平滑移动、转向与暂停冻结，且编译 SVG 时不传 `fillColor` 避免单色染色。
+- **代码审查修复、文档/落地页更新与包体积基线**：
+  - 补齐 `createStyleDocument` 传入 `symbolOverrides` 时的 `schemaVersion: 1`（`useCesiumRouteRendering.ts`、`useRouteStepInteraction.ts`、`useRouteInputOverlay.ts`），修复 `RoutePlannerPanel.enablePick()` 互斥取消误报与避让绘制冲突，修复 `RouteWaypointEditor.addViaMapPick()` 卸载后异步回填竞态；`useCesiumRouteRendering.ts` 抽出纯描述构建逻辑至 `cesiumRoutePlan.ts`，保持 `<700` 行。
+  - 更新 `README.md`、`Docs/README_EN.md`、`LandingView`（`landingConfig.ts` + 双语 `core` 文案）与 `Docs/Architecture/route-planning.md`，突出双源全功能 API 与 2D/3D 动画演示亮点；同步更新 `Scripts/bundle-budget-baseline.json`（gzip level=9 / 入口闭包 13 chunks）：`cesium_container_gzip_kb` `186.20→188.09 kB`（`+1.89`）、`entry_closure_gzip_kb` `85.36→86.02 kB`（`+0.66`）、`entry_js_gzip_kb` `23.81→23.87 kB`（`+0.06`）、`home_view_gzip_kb` `203.81→208.62 kB`（`+4.81`）、`landing_view_gzip_kb` `14.20 kB`（`+0.00`）。
+
 ### V3.7.57 (2026-12-26) — 导出上游错误结构化分类、矢量化无缝全图分区、z19 前期拦截、全局遮罩统一取消、OL 选中要素置顶与落地页直达面板
 
 > 审查与整合记录见 [2026-12-26-v3757-review-integration.md](../LLM_record/26-12/2026-12-26/2026-12-26-v3757-review-integration.md)；各功能设计与验证记录见同目录 [georef-upstream-error-classification](../LLM_record/26-12/2026-12-26/2026-12-26-georef-upstream-error-classification.md)、[georef-vectorize-seamless](../LLM_record/26-12/2026-12-26/2026-12-26-georef-vectorize-seamless.md)、[georef-z19-early-intercept](../LLM_record/26-12/2026-12-26/2026-12-26-georef-z19-early-intercept.md)、[global-loading-unified-cancel](../LLM_record/26-12/2026-12-26/2026-12-26-global-loading-unified-cancel.md) 与 [ol-selected-feature-zindex](../LLM_record/26-12/2026-12-26/2026-12-26-ol-selected-feature-zindex.md)。
