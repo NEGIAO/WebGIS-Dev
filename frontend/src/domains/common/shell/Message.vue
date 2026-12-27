@@ -25,11 +25,11 @@
                     { 'toast-soup': item.type === 'soup' },
                     { 'toast-has-actions': hasActions(item) },
                     {
-                        clickable: item.closable !== false && !hasActions(item),
+                        clickable: item.closable !== false,
                         'toast-item-collapsing': isCollapsing(item.id),
                     },
                 ]"
-                @click="handleItemClick(item)"
+                @click="handleItemClick(item, $event)"
             >
                 <div class="toast-icon-wrap">
                     <div class="toast-icon">
@@ -313,7 +313,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    margin-top: 10px;
+    padding-top: 10px;
 }
 
 .toast-action-btn {

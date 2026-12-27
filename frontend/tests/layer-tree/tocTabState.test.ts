@@ -103,7 +103,7 @@ describe('TOC tab state', () => {
                 }),
             },
             setup: () => ({
-                activeTab, tabIndex: 0, tabItems: [], t: (key: string) => key, emit: vi.fn(),
+                activeTab, isPanelActive: true, tabIndex: 0, tabItems: [], t: (key: string) => key, emit: vi.fn(),
                 multiSelectedLayerIds: [], handleLayerTreeAction: vi.fn(), uploadProgress: {},
                 manualAoiDialogVisible: false, manualAoiPoiId: '', manualAoiJsonText: '', manualAoiDetailUrl: '',
                 manualAoiSourceLayerName: '', manualAoiError: '', openManualAoiDetailLink: vi.fn(),

@@ -180,13 +180,14 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
     let chartGeneration = 0;
 
     async function initEchartsRuntime(viewer: any, Cesium: any, generation: number): Promise<boolean> {
-        await ensureEchartsReady();
+        const echarts = await ensureEchartsReady();
         if (generation !== chartGeneration || !chartVisible.value || !isViewerAlive(viewer)) return false;
         await nextTick();
         if (generation !== chartGeneration || !chartVisible.value || !isViewerAlive(viewer) || !chartRef.value) return false;
 
+        echartsModule = echarts;
         if (!chartInstance) {
-            chartInstance = echartsModule.init(chartRef.value);
+            chartInstance = echarts.init(chartRef.value);
             renderChartOption();
         }
         if (!resizeHandler) {
@@ -201,7 +202,11 @@ export function useCesiumEffectsChart(options: UseCesiumEffectsChartOptions) {
     function startRealtimeSampling(viewer: any, Cesium: any): void {
         if (samplingTimer !== null) return;
         samplingTimer = timers.every(() => {
-            if (!chartInstance || !chartVisible.value || !isViewerAlive(viewer)) return;
+            if (!isViewerAlive(viewer)) {
+                stopRealtimeSampling();
+                return;
+            }
+            if (!chartInstance || !chartVisible.value) return;
             collectAndRenderPoint(viewer, Cesium);
         }, 1200);
     }

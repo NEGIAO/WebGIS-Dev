@@ -368,7 +368,10 @@ export class Instance {
 	}
 
 	public onMenuKeydown = (e: KeyboardEvent) => {
-		if (e.key === 'Escape' && this.menuOpen.value) this.closeMenu();
+		if (e.key === 'Escape' && this.menuOpen.value) {
+			e.preventDefault();
+			this.closeMenu();
+		}
 	};
 
 	public cjkBreak = (text: string, twoLine = this.isNarrowViewport.value) => {

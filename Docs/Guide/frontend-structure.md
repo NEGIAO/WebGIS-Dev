@@ -60,10 +60,11 @@ frontend/src/
 │   │   ├── AuthDecorBackground.ts  # 认证页装饰背景实例层（轨道环加速与星轨动画参数）
 │   │   ├── AuthGlobeStage.vue  # 认证页线框地球（3 条 rx 递减椭圆自转伪造球体 + 2 条纬线 ±5° 慢摆 + conic 扫掠光 + 三层脉冲环 + 差速轨道环 20s / 卫星 13s + 九道流星 3.8~6.7s 错峰；线稿走 --brand-primary-rgb alpha 以适配浅色底，整层透明度由 --globe-opacity 单一开关收敛，球底贴屏幕底边（left 9% + bottom 0 + translateX(-50%)，直径 min(230px,24vw,40vh)），≤1100px 收一档、≤768px 整层关闭）
 │   │   ├── landing/  # 落地页各区块子组件（从 LandingView.vue 拆分）
+│   │   │   ├── HeroPlayProgress.vue  # 首屏旋律可折叠可拖动进度条（开启声音后按需异步加载）
 │   │   │   ├── LandingCtaSection.vue  # CTA 转化卡片与登录方式徽标
 │   │   │   ├── LandingFeaturesSection.vue  # 核心功能 13 卡非对称网格
 │   │   │   ├── LandingFooter.vue  # 三层页脚与访客统计
-│   │   │   ├── LandingHeroSection.vue  # 首屏 Hero 与四枚统计圆币
+│   │   │   ├── LandingHeroSection.vue  # 首屏 Hero 与六枚统计圆币（视口离屏冻结动画、纯合成器背景与节拍）
 │   │   │   ├── LandingMobileMenu.vue  # 移动端全屏两级菜单覆层
 │   │   │   ├── LandingNavbar.vue  # 顶部透明/玻璃导航条
 │   │   │   ├── LandingOssSection.vue  # 开源认可与 Star History 趋势图
@@ -83,6 +84,11 @@ frontend/src/
 │   │   ├── useHomeRasterAndExtentActions.ts  # HomeView 栅格样式/范围框选与回注上图动作
 │   │   ├── useHomeTocAndAttributeActions.ts  # HomeView TOC 图层、行政区边界与属性表动作聚合门面
 │   │   ├── useHomeVisitLogger.ts  # HomeView 访问记录上报逻辑
+│   │   ├── heroRingMeteorRenderer.ts  # 落地页首屏背景三环按需尺寸 Canvas 2D 流星绘制器（idle 异步分片）
+│   │   ├── heroStatSequencerRuntime.ts  # 落地页首屏双曲编排运行时（仅用户主动触发时按需加载；加载 heroMelodyScores、静音离屏冻结 / 开声全页持续演奏、键盘 1–6）
+│   │   ├── heroStatSynth.ts  # 落地页首屏 Web Audio 琴音合成器（开声时按需懒加载，含钢琴低通琴槌滤波与延迟残响）
+│   │   ├── useHeroRingMeteors.ts  # 落地页首屏流星轻壳（idle 延后加载绘制器、调色板监听、resize 防抖）
+│   │   ├── useHeroStatSequencer.ts  # 落地页首屏 6 枚亮点卡片编排轻壳（默认静音、15s 单次主题纯视觉预览后静息、完整演奏严格用户触发按需加载）
 │   │   ├── useHomePanels.ts  # HomeView 面板互斥开关与响应式布局交互
 │   │   ├── useHomePanelUrlSync.ts  # HomeView 壳层与 ui 压缩参数三阶段双向同步
 │   │   ├── useLandingGithubAndVersion.ts  # 落地页 GitHub 开源指标、Star 趋势图降级与 README 版本号拉取/本地缓存
@@ -93,6 +99,7 @@ frontend/src/
 │   │   ├── useViewTransitionNavigation.ts  # 跨页形变跳转：包 `document.startViewTransition` → `router.push` → `nextTick`（懒加载页必须等挂载，否则新快照是空白）；不支持 / reduced-motion / skip() 时降级为普通跳转
 │   │   └── useRoutePrefetch.ts  # 注册页资源预取：落地页空闲时预取 `RegisterView` chunk、入口 pointerenter/focusin/touchstart 上补会话校验，并向过渡层暴露 `isRegisterRouteReady()`；解决的问题是「过渡回调里等 chunk / `/api/auth/me` 会冻结旧快照」导致的首次点击卡顿
 │   └── data/
+│       ├── heroMelodyScores.ts  # 落地页首屏双曲完整总谱与音位频率配置（随 heroStatSequencerRuntime 按需加载：《圣诞快乐劳伦斯》5 页原版与《卡农》64 步）
 │       └── landingConfig.ts  # 落地页静态配置（语言/访客标签/核心功能/统计条/技术层/导航锚点）
 ├── assets/
 │   ├── skeleton.css  # 骨架屏基元（.sk 底色/扫光 + 形态与宽度修饰符 + sk-stack/sk-card/sk-table 组合容器；颜色走 --shadow-rgb 随主题切换，prefers-reduced-motion 下降级为静态灰块）
@@ -104,6 +111,9 @@ frontend/src/
 │   ├── fonts/
 │   │   └── noto-serif-sc-700.woff2  # 思源宋体 700 子集（122 字符，落地页标题用字；相对路径经 Vite 打包）
 │   └── icons/
+│       ├── route-arrow-drive.svg  # 路线方向指示：驾车流线胶囊双人字箭头（朝正北 0°）
+│       ├── route-arrow-ride.svg  # 路线方向指示：骑行流线胶囊双人字箭头（朝正北 0°）
+│       ├── route-arrow-walk.svg  # 路线方向指示：步行流线胶囊双人字箭头（朝正北 0°）
 │       ├── route-tour-bus.svg  # 路线逐步演示：公交/轨交客车俯视矢量图标（朝正北 0°）
 │       ├── route-tour-drive.svg  # 路线逐步演示：驾车汽车俯视矢量图标（朝正北 0°）
 │       ├── route-tour-ride.svg  # 路线逐步演示：骑行俯视矢量图标（朝正北 0°）
@@ -630,6 +640,7 @@ frontend/src/
 │   │   ├── components/
 │   │   │   ├── CesiumExtentPicker.vue  # 三维范围框选（ScreenSpace 左键拖拽 + 椭球拾取，ExtentPicker 镜像，V3.6.14）
 │   │   │   ├── CesiumExtentPicker.ts  # 3D 框选实例层（椭球拾取/预览实体/相机旋转守卫）
+│   │   │   ├── cesiumExtentFrame.ts  # 3D 取景框装饰实体管理（贴地双层边框 + 四角 L 角标 + 尺寸标牌）
 │   │   │   ├── ExtentPicker.vue  # 地图范围框选（自包含 DragBox）
 │   │   │   ├── ExtentPicker.ts  # 地图范围框选实例层（DragBox 交互与范围事件派发）
 │   │   │   ├── GisDropOverlay.vue  # 双引擎统一拖拽投放覆盖层（HUD Sci-Fi 风格，OL/Cesium 共用）
@@ -777,6 +788,7 @@ frontend/src/
 │   │   │   │   ├── georefPromptBuilder.ts  # 坐标回注提示词拼装、文件大小格式化与上传校验纯函数
 │   │   │   │   ├── extentFromFile.ts  # 矢量文件→4326 包围盒纯函数（GeoJSON/KML/KMZ/SHP，范围选择共享来源）
 │   │   │   │   ├── extentMetrics.ts  # 范围度量纯函数（跨度/近似 km/比例缩略框，二三维选择器共用）
+│   │   │   │   ├── extentFrameStyle.ts  # 范围框高对比测绘取景框共享色板与角标/标牌纯几何助手（零引擎依赖）
 │   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
 │   │   │   │   ├── extentFromLayers.ts  # 从地图图层枚举范围候选（managedLayerId 口径，选择器自行调用）
 │   │   │   │   ├── georefPromptPresets.ts  # 坐标回注提示词预设（含 croplandParcel 耕地地块与 landCoverClassify 6 类固定 RGB 色表单一事实来源）

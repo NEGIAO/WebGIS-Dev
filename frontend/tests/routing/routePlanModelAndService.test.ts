@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Feature from 'ol/Feature';
-import RegularShape from 'ol/style/RegularShape';
+import Icon from 'ol/style/Icon';
 
 const backendGetMock = vi.hoisted(() => vi.fn());
 vi.mock('@/api/backend/client', () => ({ default: { get: backendGetMock } }));
@@ -17,6 +17,7 @@ import {
 } from '../../src/domains/ol/routing/model/routePlan';
 import {
     createRouteStyleDocument,
+    isSafeIconUrl,
     resolvePresentation,
 } from '../../src/domains/common/portrayal';
 import { compileOlGeometry } from '../../src/domains/ol/services/portrayal/olPresentationCompiler';
@@ -251,7 +252,21 @@ describe('路线符号化：箭头方向、步骤高亮与渲染要素', () => {
         expect(startFeature.get('labelText')).toContain('起');
     });
 
-    it('统一 StyleDocument 解析方向箭头：featureOverrides.rotation 驱动旋转三角，从起点指向终点', () => {
+    it('统一 StyleDocument 解析方向箭头：featureOverrides.rotation 驱动 SVG 箭头图标，从起点指向终点', () => {
+        vi.stubGlobal(
+            'Image',
+            class MockImage {
+                src = '';
+                crossOrigin: string | null = null;
+                width = 32;
+                height = 32;
+                naturalWidth = 32;
+                naturalHeight = 32;
+                complete = false;
+                addEventListener() {}
+                removeEventListener() {}
+            },
+        );
         const data = buildRoutePlanRenderData(buildDrivePlanFixture(), { resolution: 500 });
         const doc = createRouteStyleDocument({ arrowRotations: data.arrowRotations });
         const arrowFeature = data.features.find((f) => f.get('routeRole') === 'arrow') as Feature;
@@ -265,13 +280,15 @@ describe('路线符号化：箭头方向、步骤高亮与渲染要素', () => {
         });
         expect(resolved.label.enabled).toBe(false);
         const styles = compileOlGeometry(resolved);
-        const shape = styles[0].getImage() as RegularShape;
-        expect(shape).toBeInstanceOf(RegularShape);
-        expect(shape.getPoints()).toBe(3);
-        expect(shape.getRotation()).toBeCloseTo((resolved.symbol.rotation * Math.PI) / 180, 6);
+        const image = styles[0].getImage() as Icon;
+        expect(image).toBeInstanceOf(Icon);
+        const src = image.getSrc() || '';
+        expect(src.length).toBeGreaterThan(0);
+        expect(isSafeIconUrl(src)).toBe(true);
+        expect(image.getRotation()).toBeCloseTo((resolved.symbol.rotation * Math.PI) / 180, 6);
     });
 
-    it('buildRoutePlanRenderData 只为驾车/骑行生成方向箭头业务要素，Cesium 业务实体同源', () => {
+    it('方向箭头密度与模式筛选：驾车接驳不标步行、市内路线均匀分布、纯步行方案生成步行箭头', () => {
         const plan = buildDrivePlanFixture();
         const data = buildRoutePlanRenderData(plan, { resolution: 500 });
         const arrowFeatures = data.features.filter((f) => f.get('routeRole') === 'arrow');
@@ -279,10 +296,58 @@ describe('路线符号化：箭头方向、步骤高亮与渲染要素', () => {
         expect(arrowFeatures.every((f) => f.get('legKind') === 'drive')).toBe(true);
         expect(arrowFeatures.every((f) => data.arrowRotations[String(f.getId())] !== undefined)).toBe(true);
 
+        // OL 传入 mapSize（未传过期 resolution）时，按 fitExtent 估算目标分辨率避免坍缩为单箭头
+        const fittedData = buildRoutePlanRenderData(plan, { mapSize: [1280, 720] });
+        const fittedArrows = fittedData.features.filter((f) => f.get('routeRole') === 'arrow');
+        expect(fittedArrows.length).toBeGreaterThanOrEqual(3);
+
+        // Cesium 端约 21 km 驾车段均匀生成 ≥4 个箭头，且不标短步行接驳段
         const cesiumBuilt = buildCesiumRouteEntitySpecs(plan);
         const cesiumArrows = cesiumBuilt.items.filter((item) => item.properties.routeRole === 'arrow');
-        expect(cesiumArrows.length).toBe(arrowFeatures.length);
-        expect(Object.keys(cesiumBuilt.arrowRotations).length).toBe(arrowFeatures.length);
+        expect(cesiumArrows.length).toBeGreaterThanOrEqual(4);
+        expect(cesiumArrows.every((item) => item.properties.legKind === 'drive')).toBe(true);
+        expect(Object.keys(cesiumBuilt.arrowRotations).length).toBe(cesiumArrows.length);
+
+        // Cesium 端约 5 km 市内路线同样均匀分布 ≥4 个箭头
+        const urbanBearings = sampleLegArrowBearings([[116.35, 39.9], [116.41, 39.9]]);
+        expect(urbanBearings.length).toBeGreaterThanOrEqual(4);
+
+        // 纯步行方案（mode: 'walk'）在 OL 与 Cesium 均生成 legKind === 'walk' 箭头
+        const walkPlan: RoutePlan = {
+            ...plan,
+            id: 'p-walk',
+            mode: 'walk',
+            distance: 2000,
+            duration: 1500,
+            legs: [
+                {
+                    index: 0,
+                    kind: 'walk',
+                    name: '步行',
+                    lineName: '',
+                    distance: 2000,
+                    duration: 1500,
+                    coords: [[116.39, 39.9], [116.41, 39.91]],
+                    from: null,
+                    to: null,
+                    stops: [],
+                    approximate: false,
+                },
+            ],
+            steps: [],
+            coords: [[116.39, 39.9], [116.41, 39.91]],
+            start: { name: '起点', coord: [116.39, 39.9] },
+            end: { name: '终点', coord: [116.41, 39.91] },
+        };
+        const olWalkArrows = buildRoutePlanRenderData(walkPlan, { mapSize: [1280, 720] }).features
+            .filter((f) => f.get('routeRole') === 'arrow');
+        expect(olWalkArrows.length).toBeGreaterThan(0);
+        expect(olWalkArrows.every((f) => f.get('legKind') === 'walk')).toBe(true);
+
+        const cesiumWalkArrows = buildCesiumRouteEntitySpecs(walkPlan).items
+            .filter((item) => item.properties.routeRole === 'arrow');
+        expect(cesiumWalkArrows.length).toBeGreaterThan(0);
+        expect(cesiumWalkArrows.every((item) => item.properties.legKind === 'walk')).toBe(true);
     });
 
     it('polygonAreaKm2 面积估算与 OL/Cesium leg.waypoints 渲染一致', () => {

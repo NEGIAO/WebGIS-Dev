@@ -320,7 +320,7 @@ export function sampleLegArrowBearings(coords: RouteCoord[]): Array<{ coord: Rou
     const cumKm: number[] = [0];
     for (let i = 1; i < valid.length; i++) cumKm.push(cumKm[i - 1] + haversineKm(valid[i - 1], valid[i]));
     const totalKm = cumKm[cumKm.length - 1];
-    if (totalKm < 0.3) return [];
+    if (totalKm < 0.08) return [];
 
     const atKm = (km: number): RouteCoord => {
         const target = Math.max(0, Math.min(totalKm, km));
@@ -336,11 +336,16 @@ export function sampleLegArrowBearings(coords: RouteCoord[]): Array<{ coord: Rou
         return valid[valid.length - 1];
     };
 
-    const count = Math.max(1, Math.min(12, Math.round(totalKm / 50)));
-    const deltaKm = Math.min(totalKm * 0.04, Math.max(0.1, (totalKm / count) * 0.2));
+    const count =
+        totalKm < 0.3
+            ? 1
+            : totalKm < 1.0
+              ? 3
+              : Math.max(4, Math.min(12, Math.round(3 + Math.log2(totalKm) * 1.45)));
+    const deltaKm = Math.min(totalKm * 0.04, Math.max(0.015, (totalKm / count) * 0.18));
     const result: Array<{ coord: RouteCoord; bearing: number }> = [];
     for (let j = 0; j < count; j++) {
-        const f = 0.12 + (0.76 * (j + 0.5)) / count;
+        const f = 0.1 + (0.8 * (j + 0.5)) / count;
         const km = f * totalKm;
         const coord = atKm(km);
         const before = atKm(km - deltaKm);
@@ -406,7 +411,7 @@ export function buildCesiumRouteEntitySpecs(plan: RoutePlan): CesiumRouteEntityB
     });
 
     for (const leg of legs) {
-        if (!ARROW_LEG_KINDS.has(leg.kind)) continue;
+        if (!ARROW_LEG_KINDS.has(leg.kind) && !(plan?.mode === 'walk' && leg.kind === 'walk')) continue;
         sampleLegArrowBearings(leg.coords).forEach((arrow, index) => {
             const id = `${ROUTE_ARROW_FEATURE_PREFIX}${leg.index}-${index}`;
             items.push({

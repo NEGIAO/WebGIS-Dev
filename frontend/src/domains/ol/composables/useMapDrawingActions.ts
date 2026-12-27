@@ -314,6 +314,8 @@ export function createMapDrawingActions(deps: UseMapDrawingActionsDeps) {
             displayName: layerName,
             label: layerName,
             layerName,
+            // 逆地理编码标注本身为单点标注，需同步显式开启 labelVisible，避免被 drawPointByCoordinatesInput 默认 false 覆盖
+            labelVisible: true,
             styleConfig: {
                 presentation: createRandomTemplatePresentation({
                     sourcePolicy: 'replace',

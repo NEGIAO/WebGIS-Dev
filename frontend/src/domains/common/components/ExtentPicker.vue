@@ -20,7 +20,25 @@
  */
 -->
 <template>
-    <div class="extent-picker">
+    <CesiumExtentPicker
+        v-if="useCesiumPicker"
+        ref="cesiumPickerRef"
+        :get-viewer="getCesiumViewer"
+        :get-cesium="getCesiumNamespace"
+        :show-overlay="showOverlayEnabled"
+        :active="activeEnabled"
+        :disabled="disabledEnabled"
+        :aspect-ratio="aspectRatioProp"
+        :current-view-aspect-ratio="currentViewAspectRatioProp"
+        :allow-file="allowFileEnabled"
+        :allow-toc="allowTocEnabled"
+        :toc-extent-sources="tocExtentSourcesProp"
+        @extent-change="forwardExtentChange"
+        @extent-clear="forwardExtentClear"
+        @extent-source="forwardExtentSource"
+        @update:overlay-visible="forwardOverlayVisible"
+    />
+    <div v-else class="extent-picker">
         <div class="extent-actions">
             <button
                 class="extent-btn pick-btn"
@@ -39,6 +57,19 @@
             >
                 <Eye :size="12" />
                 {{ t('extent.currentView') }}
+            </button>
+            <button
+                v-if="hasExtent && showOverlayEnabled"
+                class="extent-btn overlay-toggle-btn"
+                :class="{ 'is-hidden': !overlayVisible }"
+                type="button"
+                :disabled="disabled"
+                :aria-pressed="overlayVisible ? 'true' : 'false'"
+                @click="toggleOverlayVisible"
+            >
+                <EyeOff v-if="overlayVisible" :size="12" />
+                <Eye v-else :size="12" />
+                {{ overlayVisible ? t('extent.hideOverlay') : t('extent.showOverlay') }}
             </button>
             <button
                 v-if="hasExtent"
@@ -363,6 +394,23 @@
     color: var(--info-dark);
 }
 
+.overlay-toggle-btn {
+    border-color: rgba(var(--shadow-rgb, 20, 45, 25), 0.22);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+}
+
+.overlay-toggle-btn:hover:not(:disabled) {
+    border-color: var(--brand-primary);
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--brand-primary-dark);
+}
+
+.overlay-toggle-btn.is-hidden {
+    border-style: dashed;
+    color: var(--text-muted);
+}
+
 .clear-btn {
     border-color: var(--danger-light);
     background: var(--state-danger-bg);
@@ -441,6 +489,14 @@
     display: none !important;
 }
 
+/* 自由框选拖拽框：与矢量取景框同款的亮白外衬 + 高对比虚线边框 */
+:global(.extent-picker-dragbox) {
+    border: 2px dashed rgba(var(--danger-rgb), 0.95);
+    background: rgba(var(--danger-rgb), 0.065);
+    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.88), inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+    border-radius: 1px;
+}
+
 /* 范围度量：缩略框按真实比例，文字两行（跨度 / 近似尺寸） */
 .extent-metrics {
     display: flex;
@@ -461,8 +517,9 @@
 }
 
 .extent-metrics-rect {
-    border: 1px solid var(--brand-primary);
-    background: rgba(var(--brand-primary-rgb), 0.18);
+    border: 1.5px solid var(--brand-primary-dark);
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
     border-radius: 1px;
 }
 

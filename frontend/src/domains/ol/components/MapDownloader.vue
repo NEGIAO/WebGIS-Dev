@@ -176,6 +176,8 @@
                     </div>
                     <div class="surface">
                         <ExtentPicker
+                            ref="extentPickerRef"
+                            :active="visible && activeTab === 'config'"
                             :show-overlay="true"
                             :current-view-aspect-ratio="null"
                             @extent-change="applyExtentFromPicker"

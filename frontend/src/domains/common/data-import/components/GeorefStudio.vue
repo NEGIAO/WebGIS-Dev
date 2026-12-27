@@ -137,6 +137,8 @@
                         <div class="panel-field">
                             <span>{{ t('georef.extent') }}</span>
                             <ExtentPicker
+                                ref="extentPickerRef"
+                                :active="isExtentPickerActive"
                                 :aspect-ratio="activeAspectRatio"
                                 @extent-change="applyExtentFromPicker"
                                 @extent-clear="clearExtent"

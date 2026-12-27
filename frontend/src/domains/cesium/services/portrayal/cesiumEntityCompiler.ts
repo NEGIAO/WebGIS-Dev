@@ -368,7 +368,8 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
                 const clamp = (!!area && polygonTopSurface(C, area, time).ground)
                     || entity.polyline?.clampToGround?.getValue(time) === true
                     || entity.point?.heightReference?.getValue(time) === C.HeightReference.CLAMP_TO_GROUND
-                    || entity.billboard?.heightReference?.getValue(time) === C.HeightReference.CLAMP_TO_GROUND;
+                    || entity.billboard?.heightReference?.getValue(time) === C.HeightReference.CLAMP_TO_GROUND
+                    || source.label?.heightReference?.getValue(time) === C.HeightReference.CLAMP_TO_GROUND;
                 const explicitLabel = [document.label, featureIntent?.label].some((spec) => spec && Object.keys(spec).some((key) => key !== 'enabled'));
                 const preserveSourceLabel = document.sourcePolicy === 'preserve' && source.label && !explicitLabel;
                 // 圆角胶囊：派生同 owner 的 Billboard 承载底板+文字，主 Entity 不再挂直角 LabelGraphics。
@@ -385,6 +386,13 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
                     labels.push({ entity: part, spec: { ...label, enabled: shouldLabel }, text, pill: { width: pill.width, height: pill.height } });
                 } else {
                     entity.label = preserveSourceLabel ? source.label!.clone() : new C.LabelGraphics(cesiumLabelOptions(C, { ...label, enabled: shouldLabel }, text, clamp));
+                    // 保留 KML/KMZ 源贴地标注时补齐关闭深度测试，避免 Cesium 1.132 曲率/地形裁切字符。
+                    if (preserveSourceLabel && clamp && entity.label.disableDepthTestDistance?.isConstant !== false) {
+                        const existingDdt = value<number>(entity.label.disableDepthTestDistance, time);
+                        if (existingDdt === undefined || existingDdt === 0) {
+                            entity.label.disableDepthTestDistance = new C.ConstantProperty(Number.POSITIVE_INFINITY);
+                        }
+                    }
                     if (preserveSourceLabel && !preserveDynamicText) entity.label.text = new C.ConstantProperty(text);
                     if (!preserveSourceLabel && area) {
                         entity.label.heightReference = new C.CallbackProperty((at: Cesium.JulianDate | undefined) => polygonTopSurface(C, area, at || time).reference, constantAnchor);

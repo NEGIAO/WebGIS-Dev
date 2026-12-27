@@ -1,27 +1,18 @@
 <template>
     <div class="panel-shell building-panel">
-        <!-- 合规确认对话框：首次抓取前弹出，会话内确认一次（写 sessionStorage） -->
-        <div
-            v-if="complianceDialogOpen"
-            class="bf-dialog-backdrop"
-            role="presentation"
-            @click.self="resolveComplianceDialog(false)"
+        <!-- 合规确认对话框：复用 UiDialog 原语（焦点陷阱 / Esc / 滚动锁 / modal-high 层级） -->
+        <UiDialog
+            :open="complianceDialogOpen"
+            size="sm"
+            layer="modal-high"
+            tone="warning"
+            :title="t('shell.buildings.complianceTitle')"
+            @update:open="onComplianceDialogOpenChange"
         >
-            <section
-                class="bf-dialog"
-                role="dialog"
-                aria-modal="true"
-                :aria-labelledby="complianceDialogTitleId"
-            >
-                <h3
-                    :id="complianceDialogTitleId"
-                    class="bf-dialog-title"
-                >
-                    {{ t('shell.buildings.complianceTitle') }}
-                </h3>
-                <p class="bf-dialog-message">
-                    {{ t('shell.buildings.compliancePopup') }}
-                </p>
+            <p class="bf-dialog-message">
+                {{ t('shell.buildings.compliancePopup') }}
+            </p>
+            <template #footer>
                 <div class="bf-dialog-actions">
                     <button
                         type="button"
@@ -38,8 +29,8 @@
                         {{ t('shell.buildings.complianceContinue') }}
                     </button>
                 </div>
-            </section>
-        </div>
+            </template>
+        </UiDialog>
 
         <div class="panel-header-bar">
             <span class="panel-header-icon">
@@ -155,12 +146,16 @@
             <!-- 框选：OL 用 DragBox 自包含组件，Cesium 用三维拾取镜像版 -->
             <ExtentPicker
                 v-if="activeEngine !== 'cesium'"
+                ref="extentPickerRef"
+                :active="isExtentPickerActive"
                 :disabled="isFetching"
                 @extent-change="onExtentPicked"
                 @extent-clear="clearFormBbox"
             />
             <CesiumExtentPicker
                 v-else
+                ref="extentPickerRef"
+                :active="isExtentPickerActive"
                 :get-viewer="getCesiumViewer"
                 :get-cesium="getCesium"
                 :disabled="isFetching"
@@ -850,33 +845,7 @@
     font-size: 11px;
 }
 
-/* ── 合规对话框 ── */
-.bf-dialog-backdrop {
-    position: fixed;
-    z-index: var(--z-modal-high);
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-    background: rgba(var(--shadow-rgb), 0.46);
-}
-
-.bf-dialog {
-    width: min(440px, 100%);
-    border: 0;
-    border-radius: 16px;
-    background: var(--toc-bg-dialog);
-    box-shadow: var(--toc-shadow-dialog);
-    padding: 18px;
-}
-
-.bf-dialog-title {
-    margin: 0 0 10px;
-    color: var(--toc-text-primary);
-    font-size: 16px;
-}
-
+/* ── 合规对话框内容 ── */
 .bf-dialog-message {
     margin: 0;
     color: var(--toc-text-secondary);
@@ -889,7 +858,10 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
-    margin-top: 18px;
+}
+
+.bf-surface :deep(.overlay-toggle-btn.is-hidden) {
+    border: 1px dashed rgba(var(--shadow-rgb, 20, 45, 25), 0.28);
 }
 
 /* ── 窄侧栏：数据源分段隐藏图标，三等分更从容 ── */
@@ -914,7 +886,8 @@
         min-height: 40px;
     }
 
-    .bf-actions .panel-btn {
+    .bf-actions .panel-btn,
+    .bf-dialog-actions .panel-btn {
         min-height: 44px;
     }
 

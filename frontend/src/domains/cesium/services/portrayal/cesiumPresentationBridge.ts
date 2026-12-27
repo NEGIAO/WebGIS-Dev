@@ -3,6 +3,7 @@ import type * as Cesium from 'cesium';
 import { watch } from 'vue';
 import {
     createStyleDocument, createImportPresentation, mergePresentation, registerPresentationPort, resolvePresentation, refreshPresentation,
+    ROUTE_ARROW_FEATURE_PREFIX,
     type StyleDocument, type TargetCapabilities, type VisualState, type PresentationDiagnostic,
 } from '@common/portrayal';
 import { applyCesiumEntityPresentation, cesiumEntityCapabilities, disposeCesiumEntityPresentation, setCesiumEntityState } from './cesiumEntityCompiler';
@@ -135,6 +136,17 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             if (!result.applied) return false;
             diagnostics.set(id, result.diagnostics);
             nextDocument = document.sourceStyles ? document : { ...document, sourceStyles: result.sourceStyles };
+            if (!imported && routes?.length) {
+                for (const entity of routes) {
+                    if (!String(entity.id || '').startsWith(ROUTE_ARROW_FEATURE_PREFIX) || !entity.billboard?.rotation) continue;
+                    const baseRad = Number(entity.billboard.rotation.getValue(viewer.clock.currentTime));
+                    if (!Number.isFinite(baseRad)) continue;
+                    entity.billboard.rotation = new C.CallbackProperty(
+                        () => (viewer.isDestroyed?.() ? 0 : (Number(viewer.camera?.heading) || 0)) + baseRad,
+                        false,
+                    );
+                }
+            }
             const opacitySource = imported?.entity || { entities: { values: [...(routes || []), ...result.parts] } };
             invalidateVectorColorSnapshots(opacitySource, true);
             applyVectorDataSourceOpacity(C, opacitySource, record.opacity ?? 1);
@@ -159,7 +171,7 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             const collection = sources.get(id);
             if (collection) disposeCesiumEntityPresentation(collection);
             const scope = routeScopes.get(id); const viewer = deps.getViewer();
-            if (scope && viewer) disposeCesiumEntityPresentation(viewer.entities, scope);
+            if (scope && viewer && !viewer.isDestroyed?.()) disposeCesiumEntityPresentation(viewer.entities, scope);
             dispose(); unregister.delete(id); documents.delete(id); routeScopes.delete(id); drawLabels.delete(id); layout?.removeLayer(id);
             sources.delete(id);
             diagnostics.delete(id);

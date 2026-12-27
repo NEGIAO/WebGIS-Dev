@@ -1,5 +1,9 @@
 <template>
-    <section class="hero-section">
+    <section
+        ref="heroSectionEl"
+        class="hero-section"
+        :class="{ 'is-offscreen': !isHeroInView }"
+    >
         <div
             ref="heroBgEl"
             class="hero-bg"
@@ -9,8 +13,20 @@
             <div class="hero-bg__sun"></div>
             <div class="hero-bg__rings">
                 <div class="hero-bg__ring hero-bg__ring--outer"></div>
+                <canvas
+                    ref="outerMeteorEl"
+                    class="hero-bg__ring-compass hero-bg__ring-compass--outer"
+                ></canvas>
                 <div class="hero-bg__ring hero-bg__ring--mid"></div>
+                <canvas
+                    ref="midMeteorEl"
+                    class="hero-bg__ring-compass hero-bg__ring-compass--mid"
+                ></canvas>
                 <div class="hero-bg__ring hero-bg__ring--inner"></div>
+                <canvas
+                    ref="innerMeteorEl"
+                    class="hero-bg__ring-compass hero-bg__ring-compass--inner"
+                ></canvas>
             </div>
             <div class="hero-bg__blob hero-bg__blob--1"></div>
             <div class="hero-bg__blob hero-bg__blob--2"></div>
@@ -32,26 +48,154 @@
             </h2>
 
             <p class="hero-subtitle">
-                {{ t('landing.heroSubtitleLead') }}<br />
-                {{ t('landing.heroSubtitleTail') }}
+                <span class="hero-subtitle__line">{{ t('landing.heroSubtitleLead') }}</span>
+                <span class="hero-subtitle__line">{{ t('landing.heroSubtitleTail') }}</span>
             </p>
 
             <div
                 ref="heroStatsEl"
                 class="hero-stats"
             >
-                <div
+                <button
                     v-for="(stat, index) in heroStats"
                     :key="stat.labelKey"
+                    type="button"
                     class="stat-item"
+                    :class="[
+                        `stat-item--${STAT_VARIANTS[index] ?? 'dual'}`,
+                        {
+                            'is-active': activeStatKey === stat.labelKey,
+                            'is-pulsing': Boolean(userPulseSeqs[stat.labelKey]),
+                            'is-pulsing--alt': Boolean((userPulseSeqs[stat.labelKey] ?? 0) % 2 === 0 && userPulseSeqs[stat.labelKey]),
+                            'is-beat': Boolean(djBeatMap[stat.labelKey]),
+                            'is-beat--alt': Boolean(djBeatMap[stat.labelKey] && djBeatMap[stat.labelKey].seq % 2 === 0),
+                            'is-beat--soft': djBeatMap[stat.labelKey]?.velocity === 'soft',
+                            'is-beat--accent': djBeatMap[stat.labelKey]?.velocity === 'accent',
+                        },
+                    ]"
+                    :aria-pressed="activeStatKey === stat.labelKey || undefined"
+                    @pointerenter="onStatPointerEnter($event, stat.labelKey)"
+                    @pointermove="onStatPointerMove"
+                    @pointerleave="onStatPointerLeave($event, stat.labelKey)"
+                    @click="onStatClick(stat.labelKey)"
                 >
+                    <span
+                        class="stat-note-pop"
+                        aria-hidden="true"
+                    >
+                        <Music
+                            class="stat-note-pop__icon"
+                            :size="12"
+                        />
+                        <span>{{ currentTrack.notes[index] ?? 'La' }}</span>
+                        <kbd class="stat-note-pop__key">{{ STAT_KEY_BINDINGS[index] }}</kbd>
+                    </span>
                     <span class="stat-face">
+                        <span
+                            class="stat-pulse"
+                            aria-hidden="true"
+                        ></span>
+                        <span
+                            class="stat-face__fx"
+                            aria-hidden="true"
+                        ></span>
+                        <span
+                            class="stat-face__glow"
+                            aria-hidden="true"
+                        ></span>
                         <span class="stat-value">{{
                             stat.num != null ? `${statDisplay[index]}${stat.suffix}` : stat.value
                         }}</span>
                     </span>
                     <span class="stat-label">{{ stat.label }}</span>
+                </button>
+            </div>
+
+            <div
+                class="hero-play-hint"
+                :class="{ 'is-manual': isManualMode, 'is-audio-open': isAudioActive }"
+            >
+                <div class="hero-play-hint__row">
+                    <span
+                        class="hero-play-hint__label"
+                        aria-live="polite"
+                    >
+                        <Keyboard
+                            class="hero-play-hint__icon"
+                            :size="13"
+                            aria-hidden="true"
+                        />
+                        <span>{{
+                            isManualMode
+                                ? t('landing.statKeyManual')
+                                : isPreviewFinished && !isAudioActive
+                                  ? t('landing.statPreviewDoneHint')
+                                  : t('landing.statKeyHint')
+                        }}</span>
+                    </span>
+                    <button
+                        type="button"
+                        class="hero-play-hint__btn hero-play-hint__btn--track"
+                        :title="t('landing.statKeySwitchTrack')"
+                        @click="switchTrack"
+                    >
+                        <Disc3
+                            :size="12"
+                            aria-hidden="true"
+                        />
+                        <span>{{ t(currentTrack.titleKey) }}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="hero-play-hint__btn hero-play-hint__btn--sound"
+                        :aria-label="isAudioActive ? t('landing.statKeySoundOn') : t('landing.statPlayFullTitle')"
+                        :title="isAudioActive ? t('landing.statKeySoundOn') : t('landing.statPlayFullTitle')"
+                        :aria-busy="isLoadingFull || undefined"
+                        @click="toggleSound"
+                    >
+                        <Volume2
+                            v-if="isAudioActive"
+                            :size="13"
+                            aria-hidden="true"
+                        />
+                        <template v-else>
+                            <VolumeX
+                                :size="13"
+                                aria-hidden="true"
+                            />
+                            <span>{{ t('landing.statPlayFull') }}</span>
+                        </template>
+                    </button>
+                    <button
+                        v-if="isManualMode"
+                        type="button"
+                        class="hero-play-hint__btn hero-play-hint__btn--resume"
+                        @click="resumeAutoMelody"
+                    >
+                        <Play
+                            :size="11"
+                            aria-hidden="true"
+                        />
+                        <span>{{ t('landing.statKeyResume') }}</span>
+                        <kbd class="hero-play-hint__kbd">Esc</kbd>
+                    </button>
                 </div>
+                <HeroPlayProgress
+                    v-if="hasActivatedAudio"
+                    :open="isAudioActive"
+                    :progress="progress"
+                    :formatted-current-time="formattedCurrentTime"
+                    :formatted-total-time="formattedTotalTime"
+                    :total-duration-ms="totalDurationMs"
+                    :current-section-key="currentSectionKey"
+                    :progress-tick-markers="progressTickMarkers"
+                    :is-scrubbing="isScrubbing"
+                    :t="t"
+                    @scrub-start="onScrubStart"
+                    @scrub-preview="onScrubPreview"
+                    @scrub-commit="onScrubCommit"
+                    @scrub-cancel="onScrubCancel"
+                />
             </div>
 
             <div
@@ -124,11 +268,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
-import { GitFork, MapPinned, Rocket, Star } from '@lucide/vue';
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
+import { Disc3, GitFork, Keyboard, MapPinned, Music, Play, Rocket, Star, Volume2, VolumeX } from '@lucide/vue';
 import BrandIcon from '@common/ui/BrandIcon.vue';
+import { useHeroRingMeteors } from '../../composables/useHeroRingMeteors';
+import { STAT_KEY_BINDINGS, useHeroStatSequencer } from '../../composables/useHeroStatSequencer';
 
-defineProps<{
+const HeroPlayProgress = defineAsyncComponent(() => import('./HeroPlayProgress.vue'));
+const STAT_VARIANTS = ['dual', 'basemaps', 'crs', 'analysis', 'fx', 'ai'] as const;
+
+const props = defineProps<{
     heroVersion: string;
     heroStats: Array<{ value?: string; num?: number; suffix?: string; labelKey: string; label: string }>;
     statDisplay: number[];
@@ -146,8 +295,129 @@ const emit = defineEmits<{
     (e: 'register-click', event: MouseEvent): void;
 }>();
 
+const heroSectionEl = ref<HTMLElement | null>(null);
 const heroBgEl = ref<HTMLElement | null>(null);
 const heroStatsEl = ref<HTMLElement | null>(null);
+const outerMeteorEl = ref<HTMLCanvasElement | null>(null);
+const midMeteorEl = ref<HTMLCanvasElement | null>(null);
+const innerMeteorEl = ref<HTMLCanvasElement | null>(null);
+const hoveredStatKey = ref<string | null>(null);
+const isHeroInView = ref(true);
+let heroInViewObserver: IntersectionObserver | null = null;
+
+onMounted(() => {
+    if (typeof IntersectionObserver !== 'function' || !heroSectionEl.value) return;
+    heroInViewObserver = new IntersectionObserver(
+        (entries) => {
+            isHeroInView.value = entries.some((entry) => entry.isIntersecting);
+        },
+        { threshold: 0.02 },
+    );
+    heroInViewObserver.observe(heroSectionEl.value);
+});
+
+let statTiltRafId: number | null = null;
+let pendingStatTilt: { el: HTMLElement; rect: DOMRect; x: number; y: number } | null = null;
+const statRectCache = new WeakMap<HTMLElement, DOMRect>();
+
+onBeforeUnmount(() => {
+    heroInViewObserver?.disconnect();
+    heroInViewObserver = null;
+    if (statTiltRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(statTiltRafId);
+        statTiltRafId = null;
+    }
+    pendingStatTilt = null;
+});
+
+const matchesQuery = (query: string) =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(query).matches;
+
+const isTouchMode = () => matchesQuery('(hover: none), (pointer: coarse)');
+const prefersReducedMotion = () => matchesQuery('(prefers-reduced-motion: reduce)');
+
+useHeroRingMeteors(outerMeteorEl, midMeteorEl, innerMeteorEl, matchesQuery);
+
+const {
+    activeStatKey,
+    userPulseSeqs,
+    djBeatMap,
+    currentTrack,
+    isManualMode,
+    hasActivatedAudio,
+    isPreviewFinished,
+    isLoadingFull,
+    isAudioActive,
+    progress,
+    formattedCurrentTime,
+    formattedTotalTime,
+    totalDurationMs,
+    currentSectionKey,
+    progressTickMarkers,
+    isScrubbing,
+    onStatClick,
+    resumeAutoMelody,
+    switchTrack,
+    toggleSound,
+    onScrubStart,
+    onScrubPreview,
+    onScrubCommit,
+    onScrubCancel,
+} = useHeroStatSequencer({
+    getKeys: () => props.heroStats.map((stat) => stat.labelKey),
+    isReducedMotion: prefersReducedMotion,
+    isTouchMode,
+    hoveredStatKey,
+    isInView: isHeroInView,
+});
+
+const onStatPointerEnter = (event: PointerEvent, key: string) => {
+    hoveredStatKey.value = key;
+    if (event.pointerType !== 'mouse' || isTouchMode() || prefersReducedMotion()) return;
+    const el = event.currentTarget as HTMLElement | null;
+    if (el) statRectCache.set(el, el.getBoundingClientRect());
+};
+
+const onStatPointerMove = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || isTouchMode() || prefersReducedMotion()) return;
+    const el = event.currentTarget as HTMLElement | null;
+    if (!el) return;
+    const rect = statRectCache.get(el) ?? el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    statRectCache.set(el, rect);
+    pendingStatTilt = { el, rect, x: event.clientX, y: event.clientY };
+    if (statTiltRafId !== null) return;
+    statTiltRafId = requestAnimationFrame(() => {
+        statTiltRafId = null;
+        const next = pendingStatTilt;
+        pendingStatTilt = null;
+        if (!next || !next.rect.width || !next.rect.height) return;
+        const px = Math.min(1, Math.max(0, (next.x - next.rect.left) / next.rect.width));
+        const py = Math.min(1, Math.max(0, (next.y - next.rect.top) / next.rect.height));
+        next.el.style.setProperty('--stat-tilt-x', `${((0.5 - py) * 18).toFixed(2)}deg`);
+        next.el.style.setProperty('--stat-tilt-y', `${((px - 0.5) * 18).toFixed(2)}deg`);
+        next.el.style.setProperty('--stat-glow-x', `${(px * 100).toFixed(1)}%`);
+        next.el.style.setProperty('--stat-glow-y', `${(py * 100).toFixed(1)}%`);
+    });
+};
+
+const resetStatTilt = (event: PointerEvent) => {
+    const el = event.currentTarget as HTMLElement | null;
+    if (!el) return;
+    if (pendingStatTilt?.el === el) pendingStatTilt = null;
+    statRectCache.delete(el);
+    el.style.removeProperty('--stat-tilt-x');
+    el.style.removeProperty('--stat-tilt-y');
+    el.style.removeProperty('--stat-glow-x');
+    el.style.removeProperty('--stat-glow-y');
+};
+
+const onStatPointerLeave = (event: PointerEvent, key: string) => {
+    if (hoveredStatKey.value === key) hoveredStatKey.value = null;
+    resetStatTilt(event);
+};
 
 defineExpose({ heroBgEl, heroStatsEl });
 </script>
@@ -171,6 +441,7 @@ defineExpose({ heroBgEl, heroStatsEl });
     position: absolute;
     inset: 0;
     pointer-events: none;
+    contain: layout style paint;
     view-transition-name: hero-decor;
 }
 
@@ -193,12 +464,19 @@ defineExpose({ heroBgEl, heroStatsEl });
 .hero-bg__grid {
     position: absolute;
     inset: 0;
+    overflow: hidden;
+    -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 20%, transparent 100%);
+    mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 20%, transparent 100%);
+}
+
+.hero-bg__grid::before {
+    content: '';
+    position: absolute;
+    inset: -42px 0 0 -42px;
     background-image:
         linear-gradient(rgba(var(--brand-primary-rgb), 0.06) 1px, transparent 1px),
         linear-gradient(90deg, rgba(var(--brand-primary-rgb), 0.06) 1px, transparent 1px);
     background-size: 42px 42px;
-    -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 20%, transparent 100%);
-    mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 20%, transparent 100%);
 }
 
 .hero-bg__sun {
@@ -221,25 +499,25 @@ defineExpose({ heroBgEl, heroStatsEl });
 }
 
 @media (prefers-reduced-motion: no-preference) {
-    .hero-bg__grid {
+    .hero-bg__grid::before {
         animation: hero-grid-drift 10s linear infinite;
     }
 }
 
 @keyframes hero-grid-drift {
     from {
-        background-position: 0 0, 0 0;
+        transform: translate3d(0, 0, 0);
     }
     to {
-        background-position: 42px 42px, 42px 42px;
+        transform: translate3d(42px, 42px, 0);
     }
 }
 
 .hero-bg__blob {
     position: absolute;
     border-radius: 50%;
-    filter: blur(80px);
-    opacity: 0.35;
+    pointer-events: none;
+    opacity: 0.55;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -262,6 +540,12 @@ defineExpose({ heroBgEl, heroStatsEl });
 }
 
 .hero-bg__rings {
+    --ring-outer-size: min(960px, 86vw);
+    --ring-mid-size: min(680px, 60vw);
+    --ring-inner-size: min(420px, 40vw);
+    --ring-outer-pad: 52px;
+    --ring-mid-pad: 40px;
+    --ring-inner-pad: 28px;
     position: absolute;
     inset: 0;
     display: grid;
@@ -284,8 +568,8 @@ defineExpose({ heroBgEl, heroStatsEl });
 }
 
 .hero-bg__ring--outer {
-    width: min(960px, 86vw);
-    height: min(960px, 86vw);
+    width: var(--ring-outer-size);
+    height: var(--ring-outer-size);
     border: 1px dashed rgba(var(--brand-primary-rgb), 0.5);
 }
 
@@ -308,8 +592,8 @@ defineExpose({ heroBgEl, heroStatsEl });
 }
 
 .hero-bg__ring--mid {
-    width: min(680px, 60vw);
-    height: min(680px, 60vw);
+    width: var(--ring-mid-size);
+    height: var(--ring-mid-size);
     border: 1px dashed rgba(var(--brand-primary-rgb), 0.34);
 }
 
@@ -331,14 +615,44 @@ defineExpose({ heroBgEl, heroStatsEl });
 }
 
 .hero-bg__ring--inner {
-    width: min(420px, 40vw);
-    height: min(420px, 40vw);
+    width: var(--ring-inner-size);
+    height: var(--ring-inner-size);
     border: 1px dashed rgba(var(--brand-primary-rgb), 0.28);
 }
 
 .hero-bg__ring--inner::before {
     background-size: 90% 90%;
     opacity: 0.55;
+}
+
+.hero-bg__ring-compass {
+    grid-area: 1 / 1;
+    display: block;
+    pointer-events: none;
+}
+
+/* 外环：4 道逆时针流星（平级单层旋转 + 去圆形裁剪，避开 iOS Safari 黑块合成缺陷） */
+.hero-bg__ring-compass--outer {
+    width: calc(var(--ring-outer-size) + var(--ring-outer-pad));
+    height: calc(var(--ring-outer-size) + var(--ring-outer-pad));
+    opacity: 1;
+    transform: rotate(-18deg);
+}
+
+/* 中环：3 道顺时针流星（整体后退 opacity 0.48） */
+.hero-bg__ring-compass--mid {
+    width: calc(var(--ring-mid-size) + var(--ring-mid-pad));
+    height: calc(var(--ring-mid-size) + var(--ring-mid-pad));
+    opacity: 0.48;
+    transform: rotate(32deg);
+}
+
+/* 内环：2 道逆时针轻盈流星（整体隐退 opacity 0.22，不抢中心文字） */
+.hero-bg__ring-compass--inner {
+    width: calc(var(--ring-inner-size) + var(--ring-inner-pad));
+    height: calc(var(--ring-inner-size) + var(--ring-inner-pad));
+    opacity: 0.22;
+    transform: rotate(-42deg);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -361,6 +675,18 @@ defineExpose({ heroBgEl, heroStatsEl });
     .hero-bg__ring--mid::after {
         animation: ring-spin-rev 62s linear infinite;
     }
+
+    .hero-bg__ring-compass--outer {
+        animation: ring-spin-rev 86s linear -8s infinite;
+    }
+
+    .hero-bg__ring-compass--mid {
+        animation: ring-spin 66s linear -11s infinite;
+    }
+
+    .hero-bg__ring-compass--inner {
+        animation: ring-spin-rev 56s linear -17s infinite;
+    }
 }
 
 @keyframes ring-spin {
@@ -382,43 +708,68 @@ defineExpose({ heroBgEl, heroStatsEl });
 }
 
 .hero-bg__blob--1 {
-    width: 420px;
-    height: 420px;
-    top: -120px;
-    left: -100px;
-    background: rgba(var(--brand-primary-rgb), 0.25);
+    width: 620px;
+    height: 620px;
+    top: -220px;
+    left: -200px;
+    background: radial-gradient(
+        circle at 50% 50%,
+        rgba(var(--brand-primary-rgb), 0.2) 0%,
+        rgba(var(--brand-primary-rgb), 0.08) 42%,
+        transparent 72%
+    );
 }
 
 .hero-bg__blob--2 {
-    width: 380px;
-    height: 380px;
-    bottom: -80px;
-    right: -80px;
-    background: rgba(var(--brand-accent-rgb, 87, 184, 97), 0.2);
+    width: 560px;
+    height: 560px;
+    bottom: -170px;
+    right: -170px;
+    background: radial-gradient(
+        circle at 50% 50%,
+        rgba(var(--brand-accent-rgb, 87, 184, 97), 0.16) 0%,
+        rgba(var(--brand-accent-rgb, 87, 184, 97), 0.06) 42%,
+        transparent 72%
+    );
 }
 
 @media (max-width: 768px) {
+    .hero-bg__rings {
+        --ring-outer-size: min(86vw, 70vh);
+        --ring-mid-size: min(60vw, 48.9vh);
+        --ring-inner-size: min(40vw, 32.6vh);
+        --ring-outer-pad: 28px;
+        --ring-mid-pad: 24px;
+        --ring-inner-pad: 20px;
+    }
+
     .hero-bg__ring--outer {
-        width: min(86vw, 70vh);
-        height: min(86vw, 70vh);
         border-color: rgba(var(--brand-primary-rgb), 0.45);
     }
 
     .hero-bg__ring--mid {
-        width: min(60vw, 48.9vh);
-        height: min(60vw, 48.9vh);
         border-color: rgba(var(--brand-primary-rgb), 0.35);
     }
 
     .hero-bg__ring--inner {
-        width: min(40vw, 32.6vh);
-        height: min(40vw, 32.6vh);
         border-color: rgba(var(--brand-primary-rgb), 0.28);
     }
 
     .hero-bg__ring--outer::after,
     .hero-bg__ring--mid::after {
         display: none;
+    }
+
+    .hero-bg__ring-compass--outer {
+        opacity: 0.78;
+    }
+
+    .hero-bg__ring-compass--mid {
+        opacity: 0.36;
+    }
+
+    .hero-bg__ring-compass--inner {
+        opacity: 0.16;
     }
 
     .hero-bg__ring--outer::before {
@@ -433,22 +784,20 @@ defineExpose({ heroBgEl, heroStatsEl });
         opacity: 0.4;
     }
 
-    .hero-bg__grid {
+    .hero-bg__grid::before,
+    .hero-bg__blob--1,
+    .hero-bg__blob--2 {
         animation: none;
     }
 
-    .hero-bg__blob {
-        filter: blur(48px);
-    }
-
     .hero-bg__blob--1 {
-        width: 300px;
-        height: 300px;
+        width: 420px;
+        height: 420px;
     }
 
     .hero-bg__blob--2 {
-        width: 260px;
-        height: 260px;
+        width: 380px;
+        height: 380px;
     }
 
     .hero-bg__sun {
@@ -488,10 +837,14 @@ defineExpose({ heroBgEl, heroStatsEl });
     }
 
     .hero-inner > :nth-child(5) {
-        animation-delay: 0.42s;
+        animation-delay: 0.36s;
     }
 
     .hero-inner > :nth-child(6) {
+        animation-delay: 0.42s;
+    }
+
+    .hero-inner > :nth-child(7) {
         animation-delay: 0.5s;
     }
 }
@@ -586,6 +939,10 @@ defineExpose({ heroBgEl, heroStatsEl });
     text-wrap: pretty;
 }
 
+.hero-subtitle__line {
+    display: block;
+}
+
 .hero-actions {
     display: flex;
     justify-content: center;
@@ -672,16 +1029,16 @@ defineExpose({ heroBgEl, heroStatsEl });
     color: var(--text-primary);
     border: 0;
     box-shadow:
-        0 1px 2px rgba(20, 45, 25, 0.05),
-        0 10px 22px -18px rgba(20, 45, 25, 0.55);
+        0 1px 2px rgba(var(--shadow-rgb, 20, 45, 25), 0.05),
+        0 10px 22px -18px rgba(var(--shadow-rgb, 20, 45, 25), 0.55);
 }
 
 .btn-outline:hover {
     color: var(--brand-primary-dark);
     transform: translateY(-2px);
     box-shadow:
-        0 2px 4px rgba(20, 45, 25, 0.06),
-        0 18px 30px -20px rgba(20, 45, 25, 0.6);
+        0 2px 4px rgba(var(--shadow-rgb, 20, 45, 25), 0.06),
+        0 18px 30px -20px rgba(var(--shadow-rgb, 20, 45, 25), 0.6);
 }
 
 .btn-large:focus-visible,
@@ -695,18 +1052,206 @@ defineExpose({ heroBgEl, heroStatsEl });
     display: flex;
     justify-content: center;
     align-items: flex-start;
-    gap: 0.5rem 2rem;
+    gap: 0.5rem 1.45rem;
     flex-wrap: wrap;
-    max-width: 860px;
-    margin: 0 auto 2.5rem;
+    max-width: 960px;
+    margin: 0 auto 1rem;
+}
+
+.hero-play-hint {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    max-width: min(460px, 100%);
+    margin: 0 auto 1.65rem;
+    padding: 0.28rem 0.78rem;
+    border-radius: 999px;
+    background: rgba(var(--brand-primary-rgb), 0.055);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    transition:
+        background-color 0.25s ease,
+        color 0.25s ease,
+        box-shadow 0.25s ease,
+        border-radius 0.28s ease,
+        padding 0.28s ease;
+}
+
+.hero-play-hint.is-audio-open {
+    border-radius: 18px;
+    padding: 0.42rem 0.9rem 0.48rem;
+}
+
+.hero-play-hint__row {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.hero-play-hint.is-manual {
+    background: rgba(var(--brand-gold-rgb), 0.12);
+    color: var(--brand-primary-dark);
+    box-shadow: 0 0 0 1px rgba(var(--brand-gold-rgb), 0.34);
+}
+
+.hero-play-hint__label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.hero-play-hint__icon {
+    color: var(--brand-gold);
+    flex-shrink: 0;
+}
+
+.hero-play-hint__btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0.18rem 0.52rem;
+    border: 0;
+    border-radius: 999px;
+    background: var(--bg-primary);
+    color: var(--brand-primary-dark);
+    font: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+    box-shadow: 0 1px 3px rgba(var(--shadow-rgb, 20, 45, 25), 0.08);
+    transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+}
+
+.hero-play-hint__btn[aria-busy='true'] {
+    opacity: 0.72;
+    cursor: wait;
+}
+
+.hero-play-hint__btn:hover {
+    background: rgba(var(--brand-primary-rgb), 0.1);
+}
+
+.hero-play-hint__btn:focus-visible {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.55);
+    outline-offset: 2px;
+}
+
+.hero-play-hint__btn--track svg {
+    color: var(--brand-gold);
+    flex-shrink: 0;
+}
+
+.hero-play-hint__kbd {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--text-secondary);
+    font-family: var(--font-num);
+    font-size: 0.64rem;
+    line-height: 1.4;
 }
 
 .stat-item {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 0.7rem;
     width: 104px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+    perspective: 420px;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.stat-note-pop {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transform: translate(-50%, 6px);
+    padding: 0.32rem 0.62rem;
+    border-radius: 8px;
+    background: var(--bg-primary);
+    box-shadow: 0 8px 20px rgba(var(--shadow-rgb, 20, 45, 25), 0.12);
+    color: var(--brand-primary-dark);
+    font-family: var(--font-num);
+    font-size: 0.76rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.09s ease-out, transform 0.12s cubic-bezier(0.22, 0.61, 0.36, 1), visibility 0.09s;
+    z-index: calc(var(--z-panel) - 1);
+}
+
+.stat-note-pop__icon {
+    color: var(--brand-gold);
+    flex-shrink: 0;
+}
+
+.stat-note-pop__key {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgba(var(--brand-primary-rgb), 0.1);
+    color: var(--text-secondary);
+    font-family: var(--font-num);
+    font-size: 0.65rem;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+.stat-note-pop::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    margin-left: -5px;
+    border: 5px solid transparent;
+    border-top-color: var(--bg-primary);
+}
+
+.stat-item:hover .stat-note-pop,
+.stat-item:focus-visible .stat-note-pop,
+.stat-item.is-active .stat-note-pop,
+.stat-item.is-pulsing .stat-note-pop,
+.stat-item.is-beat .stat-note-pop {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+}
+
+.stat-item.is-beat--soft .stat-note-pop {
+    opacity: 0.72;
+    transform: translate(-50%, 2px);
+}
+
+.stat-item.is-beat--accent .stat-note-pop {
+    transform: translate(-50%, -3px) scale(1.06);
+    box-shadow: 0 10px 24px rgba(var(--brand-gold-rgb), 0.24);
+}
+
+.stat-item:focus-visible {
+    outline: none;
+}
+
+.stat-item:focus-visible .stat-face {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.55);
+    outline-offset: 5px;
 }
 
 .stat-item:nth-child(even) {
@@ -723,8 +1268,28 @@ defineExpose({ heroBgEl, heroStatsEl });
     border-radius: 50%;
     background: var(--bg-primary);
     border: 0;
-    box-shadow: 0 4px 14px rgba(20, 45, 25, 0.07);
-    transition: box-shadow 0.25s ease;
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-primary-rgb), 0.08),
+        0 4px 14px rgba(var(--shadow-rgb, 20, 45, 25), 0.07);
+    transform-style: preserve-3d;
+    transition:
+        transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+        box-shadow 0.28s ease;
+}
+
+.stat-face::before {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    border-top-color: rgba(var(--brand-gold-rgb), 0.88);
+    border-right-color: rgba(var(--brand-primary-rgb), 0.48);
+    border-bottom-color: rgba(var(--brand-gold-rgb), 0.26);
+    opacity: 0;
+    transform: scale(0.92) rotate(0deg);
+    pointer-events: none;
+    transition: opacity 0.28s ease, transform 0.36s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 .stat-face::after {
@@ -733,19 +1298,476 @@ defineExpose({ heroBgEl, heroStatsEl });
     inset: 7px;
     border-radius: 50%;
     border: 1px dashed rgba(var(--brand-primary-rgb), 0.22);
-    transition: border-color 0.25s ease;
+    pointer-events: none;
+    transition: border-color 0.28s ease, transform 0.36s ease;
 }
 
-.stat-item:hover .stat-face {
-    border-color: rgba(var(--brand-gold-rgb), 0.5);
-    box-shadow: 0 6px 18px rgba(20, 45, 25, 0.1);
+.stat-face__fx,
+.stat-face__glow {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.28s ease;
 }
 
-.stat-item:hover .stat-face::after {
+.stat-face__glow {
+    background: radial-gradient(
+        circle 52px at var(--stat-glow-x, 50%) var(--stat-glow-y, 35%),
+        rgba(var(--brand-gold-rgb), 0.22),
+        rgba(var(--brand-primary-rgb), 0.08) 46%,
+        transparent 74%
+    );
+}
+
+.stat-pulse {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 1.5px solid rgba(var(--brand-gold-rgb), 0.72);
+    pointer-events: none;
+    opacity: 0;
+}
+
+/* 共享激活态（桌面悬停 / 键盘聚焦 / 触控点击走阴影提升；自动节拍仅走纯合成 opacity/transform） */
+.stat-item:hover .stat-face,
+.stat-item:focus-visible .stat-face,
+.stat-item.is-active .stat-face {
+    box-shadow:
+        0 0 0 1px rgba(var(--brand-gold-rgb), 0.52),
+        0 12px 26px -8px rgba(var(--brand-primary-rgb), 0.28),
+        0 6px 14px rgba(var(--shadow-rgb, 20, 45, 25), 0.09);
+}
+
+.stat-item:is(:hover, :focus-visible, .is-active, .is-beat) .stat-face::before {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+}
+
+.stat-item:is(:hover, :focus-visible, .is-active) .stat-face::after {
+    border-color: rgba(var(--brand-gold-rgb), 0.58);
+}
+
+.stat-item:is(:hover, :focus-visible, .is-active, .is-beat) :is(.stat-face__fx, .stat-face__glow) {
+    opacity: 1;
+}
+
+/* 差异化表盘纹理底效：分别对应 2D/3D、400+、CRS、8、FX、AI 语义 */
+.stat-item--dual .stat-face__fx {
+    background: linear-gradient(
+        125deg,
+        transparent 18%,
+        rgba(var(--brand-primary-rgb), 0.14) 44%,
+        rgba(var(--brand-gold-rgb), 0.18) 54%,
+        transparent 80%
+    );
+}
+
+.stat-item--basemaps .stat-face__fx::before {
+    content: '';
+    position: absolute;
+    inset: 14px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(var(--brand-primary-rgb), 0.34);
+    opacity: 0;
+}
+
+.stat-item--crs .stat-face__fx {
+    background:
+        linear-gradient(
+            90deg,
+            transparent calc(50% - 0.5px),
+            rgba(var(--brand-primary-rgb), 0.28) 50%,
+            transparent calc(50% + 0.5px)
+        ),
+        linear-gradient(
+            0deg,
+            transparent calc(50% - 0.5px),
+            rgba(var(--brand-gold-rgb), 0.3) 50%,
+            transparent calc(50% + 0.5px)
+        );
+}
+
+.stat-item--analysis .stat-face__fx {
+    background: conic-gradient(
+        from 0deg,
+        rgba(var(--brand-primary-rgb), 0.24) 0deg 58deg,
+        rgba(var(--brand-gold-rgb), 0.12) 58deg 82deg,
+        transparent 82deg 360deg
+    );
+}
+
+.stat-item--fx .stat-face__fx {
+    background:
+        radial-gradient(circle at 30% 34%, rgba(var(--brand-primary-rgb), 0.22), transparent 52%),
+        radial-gradient(circle at 68% 46%, rgba(var(--brand-gold-rgb), 0.24), transparent 48%),
+        radial-gradient(circle at 46% 74%, rgba(var(--brand-primary-rgb), 0.18), transparent 54%);
+}
+
+.stat-item--ai .stat-face__fx {
+    background:
+        radial-gradient(circle at 28% 26%, rgba(var(--brand-gold-rgb), 0.26), transparent 56%),
+        radial-gradient(circle at 74% 76%, rgba(var(--brand-primary-rgb), 0.24), transparent 58%);
+}
+
+/* 三档视觉力度（soft / mid / accent，纯合成透明度与脉冲环描边区分） */
+.stat-item.is-beat--soft .stat-face::before {
+    opacity: 0.65;
+}
+
+.stat-item.is-beat--soft .stat-face__glow {
+    opacity: 0.55;
+}
+
+.stat-item.is-beat--soft .stat-pulse {
     border-color: rgba(var(--brand-gold-rgb), 0.45);
 }
 
+.stat-item.is-beat--accent .stat-pulse {
+    border-width: 2px;
+    border-color: rgba(var(--brand-gold-rgb), 0.92);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .stat-item:hover .stat-face,
+    .stat-item:focus-visible .stat-face,
+    .stat-item.is-active .stat-face {
+        transform:
+            translateY(-6px)
+            scale(1.06)
+            rotateX(var(--stat-tilt-x, 0deg))
+            rotateY(var(--stat-tilt-y, 0deg));
+    }
+
+    .stat-item:active .stat-face {
+        transform:
+            translateY(-2px)
+            scale(0.95)
+            rotateX(var(--stat-tilt-x, 0deg))
+            rotateY(var(--stat-tilt-y, 0deg));
+        transition-duration: 0.12s;
+    }
+
+    .stat-item.is-pulsing .stat-face {
+        animation: stat-dj-tap 0.36s cubic-bezier(0.22, 0.61, 0.36, 1);
+    }
+
+    .stat-item.is-pulsing.is-pulsing--alt .stat-face {
+        animation: stat-dj-tap-alt 0.36s cubic-bezier(0.22, 0.61, 0.36, 1);
+    }
+
+    .stat-item.is-beat .stat-face {
+        animation: stat-dj-tap 0.27s cubic-bezier(0.22, 0.61, 0.36, 1);
+    }
+
+    .stat-item.is-beat.is-beat--alt .stat-face {
+        animation: stat-dj-tap-alt 0.27s cubic-bezier(0.22, 0.61, 0.36, 1);
+    }
+
+    .stat-item.is-beat--soft .stat-face {
+        animation: stat-dj-tap-soft 0.21s cubic-bezier(0.22, 0.61, 0.36, 1);
+    }
+
+    .stat-item.is-beat--soft.is-beat--alt .stat-face {
+        animation: stat-dj-tap-soft-alt 0.21s cubic-bezier(0.22, 0.61, 0.36, 1);
+    }
+
+    .stat-item.is-beat--accent .stat-face {
+        animation: stat-dj-tap-accent 0.35s cubic-bezier(0.22, 0.61, 0.36, 1);
+    }
+
+    .stat-item.is-beat--accent.is-beat--alt .stat-face {
+        animation: stat-dj-tap-accent-alt 0.35s cubic-bezier(0.22, 0.61, 0.36, 1);
+    }
+
+    .stat-item:is(:hover, :focus-visible, .is-active) .stat-face::before {
+        animation: stat-ring-orbit 5.2s linear infinite;
+    }
+
+    .stat-item:is(:hover, :focus-visible, .is-active) .stat-face::after {
+        animation: stat-dial-spin 11s linear infinite;
+    }
+
+    .stat-item--dual:is(:hover, :focus-visible, .is-active) .stat-value {
+        animation: stat-dual-flip 0.72s cubic-bezier(0.22, 0.61, 0.36, 1) 1;
+    }
+
+    .stat-item--basemaps:is(:hover, :focus-visible, .is-active) .stat-face__fx::before {
+        animation: stat-layer-ripple 1.8s ease-out infinite;
+    }
+
+    .stat-item--basemaps:is(:hover, :focus-visible, .is-active) .stat-value {
+        transform: scale(1.08);
+    }
+
+    .stat-item--crs:is(:hover, :focus-visible, .is-active) .stat-face__fx {
+        animation: stat-crs-lock 1.4s ease-in-out infinite alternate;
+    }
+
+    .stat-item--crs:is(:hover, :focus-visible, .is-active) .stat-value {
+        transform: scale(1.06);
+    }
+
+    .stat-item--analysis:is(:hover, :focus-visible, .is-active) .stat-face__fx {
+        animation: stat-radar-sweep 2.8s linear infinite;
+    }
+
+    .stat-item--analysis:is(:hover, :focus-visible, .is-active) .stat-value {
+        transform: scale(1.1);
+    }
+
+    .stat-item--fx:is(:hover, :focus-visible, .is-active) .stat-face__fx {
+        animation: stat-fx-drift 2.6s ease-in-out infinite alternate;
+    }
+
+    .stat-item--fx:is(:hover, :focus-visible, .is-active) .stat-value {
+        animation: stat-ai-shimmer 2s ease-in-out infinite alternate;
+    }
+
+    .stat-item--ai:is(:hover, :focus-visible, .is-active) .stat-face__fx {
+        animation: stat-ai-orbit 3.6s ease-in-out infinite alternate;
+    }
+
+    .stat-item--ai:is(:hover, :focus-visible, .is-active) .stat-value {
+        animation: stat-ai-shimmer 1.8s ease-in-out infinite alternate;
+    }
+
+    .stat-item.is-pulsing .stat-pulse {
+        animation: stat-click-pulse 0.62s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+    }
+
+    .stat-item.is-pulsing.is-pulsing--alt .stat-pulse {
+        animation: stat-click-pulse-alt 0.62s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+    }
+
+    .stat-item.is-beat .stat-pulse {
+        animation: stat-click-pulse 0.36s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+    }
+
+    .stat-item.is-beat.is-beat--alt .stat-pulse {
+        animation: stat-click-pulse-alt 0.36s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+    }
+}
+
+@keyframes stat-ring-orbit {
+    from {
+        transform: scale(1) rotate(0deg);
+    }
+    to {
+        transform: scale(1) rotate(360deg);
+    }
+}
+
+@keyframes stat-dial-spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(-360deg);
+    }
+}
+
+@keyframes stat-dual-flip {
+    0% {
+        transform: rotateY(0deg) scale(1);
+    }
+    38% {
+        transform: rotateY(28deg) scale(1.07);
+    }
+    70% {
+        transform: rotateY(-14deg) scale(1.04);
+    }
+    100% {
+        transform: rotateY(0deg) scale(1.03);
+    }
+}
+
+@keyframes stat-layer-ripple {
+    0% {
+        opacity: 0.72;
+        transform: scale(0.58);
+    }
+    100% {
+        opacity: 0;
+        transform: scale(1.32);
+    }
+}
+
+@keyframes stat-crs-lock {
+    from {
+        transform: rotate(-18deg) scale(0.92);
+    }
+    to {
+        transform: rotate(18deg) scale(1.04);
+    }
+}
+
+@keyframes stat-radar-sweep {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes stat-fx-drift {
+    from {
+        transform: translate(-4px, 2px) scale(0.95);
+    }
+    to {
+        transform: translate(5px, -3px) scale(1.12);
+    }
+}
+
+@keyframes stat-ai-orbit {
+    from {
+        transform: rotate(-18deg) scale(0.96);
+    }
+    to {
+        transform: rotate(28deg) scale(1.08);
+    }
+}
+
+@keyframes stat-ai-shimmer {
+    from {
+        opacity: 0.86;
+        transform: scale(1.02);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1.09);
+    }
+}
+
+@keyframes stat-dj-tap {
+    0% {
+        transform: translateY(0) scale(1);
+    }
+    18% {
+        transform: translateY(2px) scale(0.94);
+    }
+    48% {
+        transform: translateY(-6px) scale(1.07);
+    }
+    76% {
+        transform: translateY(-1px) scale(1.01);
+    }
+    100% {
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes stat-dj-tap-alt {
+    0% {
+        transform: translateY(0) scale(1);
+    }
+    18% {
+        transform: translateY(2px) scale(0.94);
+    }
+    48% {
+        transform: translateY(-6px) scale(1.07);
+    }
+    76% {
+        transform: translateY(-1px) scale(1.01);
+    }
+    100% {
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes stat-dj-tap-soft {
+    0% {
+        transform: translateY(0) scale(1);
+    }
+    24% {
+        transform: translateY(1.5px) scale(0.96);
+    }
+    54% {
+        transform: translateY(-4px) scale(1.045);
+    }
+    100% {
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes stat-dj-tap-soft-alt {
+    0% {
+        transform: translateY(0) scale(1);
+    }
+    24% {
+        transform: translateY(1.5px) scale(0.96);
+    }
+    54% {
+        transform: translateY(-4px) scale(1.045);
+    }
+    100% {
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes stat-dj-tap-accent {
+    0% {
+        transform: translateY(0) scale(1);
+    }
+    16% {
+        transform: translateY(3px) scale(0.92);
+    }
+    44% {
+        transform: translateY(-8px) scale(1.09);
+    }
+    72% {
+        transform: translateY(-2px) scale(1.02);
+    }
+    100% {
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes stat-dj-tap-accent-alt {
+    0% {
+        transform: translateY(0) scale(1);
+    }
+    16% {
+        transform: translateY(3px) scale(0.92);
+    }
+    44% {
+        transform: translateY(-8px) scale(1.09);
+    }
+    72% {
+        transform: translateY(-2px) scale(1.02);
+    }
+    100% {
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes stat-click-pulse {
+    from {
+        opacity: 0.85;
+        transform: scale(0.96);
+    }
+    to {
+        opacity: 0;
+        transform: scale(1.42);
+    }
+}
+
+@keyframes stat-click-pulse-alt {
+    from {
+        opacity: 0.85;
+        transform: scale(0.96);
+    }
+    to {
+        opacity: 0;
+        transform: scale(1.42);
+    }
+}
+
 .stat-value {
+    position: relative;
     font-family: var(--font-num);
     font-size: 2rem;
     font-weight: 500;
@@ -756,43 +1778,137 @@ defineExpose({ heroBgEl, heroStatsEl });
     background-clip: text;
     -webkit-text-fill-color: transparent;
     color: transparent;
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .stat-label {
+    position: relative;
     font-size: 0.78rem;
     color: var(--text-muted);
+    padding-bottom: 4px;
     transition: color 0.25s ease;
 }
 
-.stat-item:hover .stat-label {
-    color: var(--text-secondary);
+.stat-label::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    width: 22px;
+    height: 1.5px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        var(--brand-gold),
+        transparent
+    );
+    transform: translateX(-50%) scaleX(0);
+    opacity: 0;
+    transition: transform 0.28s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.25s ease;
+}
+
+.stat-item:is(:hover, :focus-visible, .is-active, .is-beat) .stat-label {
+    color: var(--brand-primary-dark);
+}
+
+.stat-item:is(:hover, :focus-visible, .is-active, .is-beat) .stat-label::after {
+    transform: translateX(-50%) scaleX(1);
+    opacity: 1;
+}
+
+.hero-section.is-offscreen .hero-bg,
+.hero-section.is-offscreen .hero-bg__grid::before,
+.hero-section.is-offscreen .hero-bg__blob,
+.hero-section.is-offscreen .hero-bg__ring,
+.hero-section.is-offscreen .hero-bg__ring::after,
+.hero-section.is-offscreen .hero-bg__ring-compass,
+.hero-section.is-offscreen .stat-face,
+.hero-section.is-offscreen .stat-face::before,
+.hero-section.is-offscreen .stat-face::after,
+.hero-section.is-offscreen .stat-face__fx,
+.hero-section.is-offscreen .stat-item--basemaps .stat-face__fx::before,
+.hero-section.is-offscreen .stat-value {
+    animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hero-play-hint,
+    .stat-note-pop,
+    .stat-face {
+        transition: none;
+    }
+}
+
+@media (hover: none), (pointer: coarse) {
+    .hero-bg__grid::before,
+    .hero-bg__blob--1,
+    .hero-bg__blob--2 {
+        animation: none;
+    }
+
+    .hero-play-hint__label,
+    .hero-play-hint__kbd,
+    .stat-note-pop__key {
+        display: none;
+    }
+
+    .hero-play-hint__btn {
+        min-height: 40px;
+        min-width: 40px;
+        padding: 0.35rem 0.78rem;
+        justify-content: center;
+        font-size: 0.78rem;
+    }
 }
 
 @media (max-width: 768px) {
+    .hero-play-hint__label,
+    .hero-play-hint__kbd,
+    .stat-note-pop__key {
+        display: none;
+    }
+
+    .hero-play-hint {
+        width: min(320px, calc(100% - 1rem));
+        padding: 0.36rem 0.65rem;
+        margin: 0 auto 1.25rem;
+    }
+
     .hero-inner {
         padding-top: 3.5rem;
     }
 
     .hero-actions {
-        margin-top: 3.5rem;
+        margin-top: 1.25rem;
     }
 
     .hero-inner .hero-stats {
-        gap: 0.5rem 5px;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        justify-items: center;
+        gap: 0.75rem 0.5rem;
+        max-width: 280px;
+        margin-bottom: 1rem;
+    }
+
+    .hero-stats .stat-note-pop {
+        bottom: calc(100% + 6px);
+        padding: 0.18rem 0.42rem;
+        font-size: 0.65rem;
     }
 
     .hero-stats .stat-item {
-        flex: 0 0 auto;
-        width: 66px;
+        width: 82px;
     }
 
     .hero-stats .stat-item:nth-child(even) {
-        margin-top: 14px;
+        margin-top: 10px;
     }
 
     .hero-stats .stat-face {
-        width: 56px;
-        height: 56px;
+        width: 58px;
+        height: 58px;
     }
 
     .hero-stats .stat-value {
@@ -800,7 +1916,7 @@ defineExpose({ heroBgEl, heroStatsEl });
     }
 
     .hero-stats .stat-label {
-        font-size: 0.65rem;
+        font-size: 0.66rem;
     }
 
     .hero-bg__rings {
@@ -814,19 +1930,27 @@ defineExpose({ heroBgEl, heroStatsEl });
     }
 
     .stat-item:nth-child(1) {
-        animation-delay: 0.3s;
+        animation-delay: 0.32s;
     }
 
     .stat-item:nth-child(2) {
-        animation-delay: 0.22s;
+        animation-delay: 0.26s;
     }
 
     .stat-item:nth-child(3) {
-        animation-delay: 0.22s;
+        animation-delay: 0.2s;
     }
 
     .stat-item:nth-child(4) {
-        animation-delay: 0.3s;
+        animation-delay: 0.2s;
+    }
+
+    .stat-item:nth-child(5) {
+        animation-delay: 0.26s;
+    }
+
+    .stat-item:nth-child(6) {
+        animation-delay: 0.32s;
     }
 }
 
@@ -840,7 +1964,19 @@ defineExpose({ heroBgEl, heroStatsEl });
     }
 
     .hero-subtitle {
-        font-size: 0.95rem;
+        max-width: 34rem;
+        padding: 0 0.5rem;
+        margin-bottom: 2rem;
+        font-size: 0.88rem;
+        line-height: 1.75;
+    }
+
+    .hero-subtitle__line {
+        text-wrap: balance;
+    }
+
+    .hero-subtitle__line + .hero-subtitle__line {
+        margin-top: 0.4rem;
     }
 
     .hero-actions {
@@ -853,36 +1989,12 @@ defineExpose({ heroBgEl, heroStatsEl });
         width: 100%;
         justify-content: center;
     }
-
-    .hero-stats {
-        gap: 0.5rem 1rem;
-    }
-
-    .stat-item {
-        width: 88px;
-    }
-
-    .stat-face {
-        width: 76px;
-        height: 76px;
-    }
-
-    .stat-value {
-        font-size: 1.35rem;
-    }
 }
 
 @media (max-width: 480px) {
-    .hero-stats {
-        flex-wrap: wrap;
-    }
-
-    .stat-item {
-        flex: 1 1 40%;
-    }
-
-    .stat-item:nth-child(even) {
-        margin-top: 12px;
+    .hero-inner .hero-stats {
+        max-width: 264px;
+        gap: 0.65rem 0.35rem;
     }
 }
 </style>

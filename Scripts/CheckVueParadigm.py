@@ -70,12 +70,12 @@ def check(root):
         if re.search(r'<style[^>]*\bsrc\s*=', text):
             problems.append('%s: 视图层禁止使用 <style src="..."> 外置样式（.vue 承担 DOM 组织与样式内聚，仅剥离 <script> 到 .ts）' % rel)
 
-        # 2.5 实例层不得暴露 _ / $ 前缀的公有属性（Vue 3 保留前缀），且公有方法须为箭头属性而非原型方法
+        # 2.5 实例层不得存在 _ / $ 前缀的实例属性（TS private/protected 在运行时仍为 setup 返回对象的自有属性，会触发 Vue 3 保留前缀告警），且公有方法须为箭头属性而非原型方法
         cls_m = re.search(r'export\s+class\s+Instance\b(.*)$', ts_text, re.S)
         if cls_m:
             cls_body = cls_m.group(1)
-            for res_m in re.finditer(r'^\s*public\s+(?:readonly\s+)?([_$][A-Za-z0-9_$]*)', cls_body, re.M):
-                problems.append('%s: 实例层暴露了 Vue 保留前缀属性 %s' % (rel, res_m.group(1)))
+            for res_m in re.finditer(r'^[ \t]*(?:public|private|protected)\s+(?:readonly\s+)?([_$][A-Za-z0-9_$]*)\s*(?::|=|;|\?)', cls_body, re.M):
+                problems.append('%s: 实例层存在 Vue 保留前缀属性 %s（运行时仍为 setup 返回对象自有属性）' % (rel, res_m.group(1)))
             for proto_m in re.finditer(r'^\s*public\s+(?:async\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\([^=]*?\)\s*(?::\s*[^{=]+)?\{', cls_body, re.M):
                 problems.append('%s: 实例层公有方法 %s() 定义在原型上（Vue setupState 仅识别自有属性，请改为箭头函数属性）' % (rel, proto_m.group(1)))
 

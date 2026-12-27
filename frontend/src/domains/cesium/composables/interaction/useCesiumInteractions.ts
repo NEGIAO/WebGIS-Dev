@@ -73,7 +73,7 @@ export function useCesiumInteractions({
             if (moveRafId !== null) return;
             moveRafId = requestAnimationFrame(() => {
                 moveRafId = null;
-                if (!pendingMovePos) return;
+                if (viewer.isDestroyed?.() || !pendingMovePos) return;
                 const pos = pendingMovePos;
                 pendingMovePos = null;
                 updateCoordinateDisplay(pos, viewer, Cesium);
@@ -145,6 +145,28 @@ export function useCesiumInteractions({
         return isValidCartesian(ellipsoidPosition) ? ellipsoidPosition : null;
     }
 
+    function readEntityFlag(properties: any, key: string, time?: any): boolean {
+        if (!properties) return false;
+        const prop = properties[key];
+        if (typeof prop === 'boolean') return prop;
+        if (typeof prop?.getValue === 'function') {
+            try {
+                return Boolean(prop.getValue(time));
+            } catch {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    function isNonInteractivePick(picked: any, time?: any): boolean {
+        const entity = picked?.id;
+        if (!entity) return false;
+        if (entity.name === '__extent_picker_overlay__') return true;
+        return readEntityFlag(entity.properties, 'nonInteractive', time)
+            || readEntityFlag(entity.properties, 'isSystemOverlay', time);
+    }
+
     function pickSceneDepthPosition(windowPosition: any, scene: any, Cesium: any) {
         if (!scene.pickPositionSupported || typeof scene.pickPosition !== 'function') {
             return null;
@@ -152,6 +174,12 @@ export function useCesiumInteractions({
 
         const pickedObject = typeof scene.pick === 'function' ? scene.pick(windowPosition) : null;
         if (!Cesium.defined(pickedObject)) return null;
+
+        const time = scene.frameState?.time;
+        if (isNonInteractivePick(pickedObject, time)) {
+            // 顶层非交互叠加层自身会写入深度缓冲，直接回退地形/椭球拾取避免读到叠加层假高程
+            return null;
+        }
 
         const position = scene.pickPosition(windowPosition);
         return isValidCartesian(position) ? position : null;

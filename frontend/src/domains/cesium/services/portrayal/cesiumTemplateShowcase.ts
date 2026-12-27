@@ -144,7 +144,7 @@ function buildPillBillboardOptions(
         horizontalOrigin: C.HorizontalOrigin.CENTER,
         verticalOrigin: C.VerticalOrigin.CENTER,
         heightReference: C.HeightReference.CLAMP_TO_GROUND,
-        disableDepthTestDistance: 0,
+        disableDepthTestDistance: 100_000,
         scaleByDistance: new C.NearFarScalar(NEAR_DIST, NEAR_SCALE, FAR_DIST, FAR_SCALE),
     };
 }
@@ -183,7 +183,7 @@ function buildLabelOptions(
         horizontalOrigin: C.HorizontalOrigin.CENTER,
         verticalOrigin: C.VerticalOrigin.CENTER,
         heightReference: C.HeightReference.CLAMP_TO_GROUND,
-        disableDepthTestDistance: 0,
+        disableDepthTestDistance: 100_000,
         scaleByDistance: new C.NearFarScalar(NEAR_DIST, NEAR_SCALE, FAR_DIST, FAR_SCALE),
     };
 }
@@ -331,7 +331,7 @@ function populateDataSource(
                           horizontalOrigin: C.HorizontalOrigin.CENTER,
                           verticalOrigin,
                           heightReference: C.HeightReference.CLAMP_TO_GROUND,
-                          disableDepthTestDistance: 0,
+                          disableDepthTestDistance: 100_000,
                           eyeOffset: new C.Cartesian3(0, 0, -4),
                           scaleByDistance: new C.NearFarScalar(NEAR_DIST, NEAR_SCALE, FAR_DIST, FAR_SCALE),
                       }
@@ -438,50 +438,33 @@ function runShowcaseDeclutter(C: typeof Cesium, viewer: Cesium.Viewer, dataSourc
     const time = viewer.clock.currentTime;
     const cameraPos = viewer.camera.positionWC;
     const scene = viewer.scene;
-
-    type Candidate = {
-        target: Cesium.LabelGraphics | Cesium.BillboardGraphics;
-        priority: number;
-        distance: number;
-        box: DeclutterBox;
-    };
+    const ellipsoid = scene.globe?.ellipsoid;
+    const occluder = typeof C.EllipsoidalOccluder === 'function' && ellipsoid && cameraPos
+        ? new C.EllipsoidalOccluder(ellipsoid, cameraPos) : null;
+    const showTrue = new C.ConstantProperty(true);
+    const showFalse = new C.ConstantProperty(false);
+    type Candidate = { target: Cesium.LabelGraphics | Cesium.BillboardGraphics; priority: number; distance: number; box: DeclutterBox };
     const candidates: Candidate[] = [];
 
     for (const entity of dataSource.entities.values) {
         const id = String(entity.id || '');
-        if (!id.startsWith('showcase:')) continue;
-        if (id.endsWith(':casing') || id.endsWith(':outline')) continue;
-
+        if (!id.startsWith('showcase:') || id.endsWith(':casing') || id.endsWith(':outline')) continue;
         const isPointPill = id.endsWith(':label-pill');
         const isPointGeom = id.endsWith(':point');
-        const isLine = id.endsWith(':line');
-        const isPolygon = id.endsWith(':polygon');
-
-        // 决定当前承担文字标注的图形对象
-        let target: Cesium.LabelGraphics | Cesium.BillboardGraphics | undefined;
-        let priority = 10;
-        if (isPointPill && entity.billboard) {
-            target = entity.billboard;
-            priority = 30;
-        } else if (isPointGeom && entity.label) {
-            target = entity.label;
-            priority = 30;
-        } else if (isLine) {
-            target = entity.label ?? entity.billboard;
-            priority = 20;
-        } else if (isPolygon) {
-            target = entity.label ?? entity.billboard;
-            priority = 10;
-        }
-        if (!target) continue;
-
         const worldPos = entity.position?.getValue(time);
-        if (!worldPos) continue;
-        const screen = C.SceneTransforms.worldToWindowCoordinates(scene, worldPos);
-        if (!screen) {
-            target.show = new C.ConstantProperty(false);
-            continue;
+        const occluded = Boolean(occluder && worldPos && !occluder.isPointVisible(worldPos));
+        // 点位符号 billboard 同步做地球背面地平线剔除，防止穿透显示
+        if (isPointGeom && entity.billboard && entity.billboard.show?.getValue?.(time) !== !occluded) {
+            entity.billboard.show = occluded ? showFalse : showTrue;
         }
+        const target = isPointPill ? entity.billboard
+            : isPointGeom ? entity.label
+                : id.endsWith(':line') || id.endsWith(':polygon') ? (entity.label ?? entity.billboard) : undefined;
+        const priority = isPointPill || isPointGeom ? 30 : id.endsWith(':line') ? 20 : 10;
+        if (!target || !worldPos) continue;
+        if (occluded) { target.show = showFalse; continue; }
+        const screen = C.SceneTransforms.worldToWindowCoordinates(scene, worldPos);
+        if (!screen) { target.show = showFalse; continue; }
 
         const distance = C.Cartesian3.distance(cameraPos, worldPos);
         const scale = interpolateScale(distance);
@@ -522,8 +505,6 @@ function runShowcaseDeclutter(C: typeof Cesium, viewer: Cesium.Viewer, dataSourc
     });
 
     const placed: DeclutterBox[] = [];
-    const showTrue = new C.ConstantProperty(true);
-    const showFalse = new C.ConstantProperty(false);
     dataSource.entities.suspendEvents();
     try {
         for (const item of candidates) {

@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.58）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.59）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -201,9 +201,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.59** | 2026-12-27 | 2D/3D 路线与范围框选全面升级、Cesium 渲染/TOC 闭环修复、落地页首屏 15s 预览/按需分包/GPU 与移动端适配优化及审查收口：新增驾车/骑行/步行流线胶囊双人字方向箭头 SVG 并统一双端采样密度与朝向，调优起终点符号尺寸，修复 Cesium 逐步演示 `fromDegrees` 崩溃与路线图层 TOC 注册/显隐/透明度/定位/清除全链路；升级 2D/3D 高对比测绘取景框，支持 `ExtentPicker` 自动桥接 Cesium 3D、EPSG:3857 画幅比例锁定、大范围 `ArcType.RHUMB` 对齐、叠加层点击穿透与完成后自动隐藏；修复 Cesium 贴地标注深度裁切、`CesiumAdvancedEffects` setup 保留前缀警告（强化 `CheckVueParadigm.py`）、逆地理标注 TOC 默认开启、`BuildingFetchPanel` 合规框迁移至 `UiDialog` 及含按钮吐司点击正文收起；落地页首屏升级为 6 枚亮点卡片、双曲真实曲调编排（默认 15s 单次视觉预览后静息，完整演奏与进度条严格按需分包）与三环指南针流星 `<canvas>`，并完成全量代码审查修复（修复 `extentTocSources` 失败、`MapDownloader` 折叠保活泄漏、`CesiumExtentPicker` 销毁/相机锁死、硬件时钟负值回绕、乐谱力度覆盖、iOS `interrupted` 音频恢复、旋转 `<canvas>` 与 `-webkit-mask` 触屏/平板合成风险、`HeroPlayProgress` 窄屏拖拽布局与 `@lostpointercapture`、`cesiumPresentationBridge` 销毁守卫及模板展板背面剔除等）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.58** | 2026-12-26 | 双源全功能路径规划、统一符号实时叠加层、零直线兜底与 2D/3D SVG 交通工具平滑逐步演示动画：高德代理改为在 `app.py` 并列挂载（修复 `/api/proxy` 双前缀 404，前端支持新旧前缀自动回退）并补齐 v4 骑行信封归一化；全面开放高德驾车 11 种多方案偏好（10~20）、车型/轮渡、途经点（≤16）、避让区（≤32，含 ≤81 km² 预检）、车牌限行、道路聚合与公交位掩码/夜班车/出发时刻，天地图同步支持驾车 `mid` 途经点、空 XML 守卫与公交 `linetype` 位掩码（1/2/4/8/15）；新增 `planCardLabels.ts` 对重复候选方案标签智能消歧，移除全部直线兜底并改由全局 `useMessage()` 提醒；起终点、途经点、红斜线避让区与绘制草稿在 OL/Cesium 双端统一接入 `StyleDocument` 渲染并在逆地理完成后自动刷新地址；新增 `useRouteStepTour.ts` 与 4 枚独立矢量 SVG 交通工具图标，OL 走 RAF、Cesium 改用 `CallbackPositionProperty` / `CallbackProperty` + `acquireContinuous` + `postRender` 实现缓入缓出沿线平滑移动与航向旋转；同步修复 `createStyleDocument` 缺少 `schemaVersion: 1`、`enablePick` 互斥取消与 `RouteWaypointEditor` 卸载竞态，更新 README、README_EN、LandingView 与 `route-planning.md`。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.57** | 2026-12-26 | 导出上游错误结构化分类、矢量化无缝全图分区、z19 前期拦截、全局遮罩统一取消与 OL 选中要素置顶：新增 `upstream_errors.py`（天地图受限/封禁/超时/无影像结构化 `code` 与 504/429/422/502 映射，探测遇 401/403/418/429 或整层网络失败立即短路不再盲目回退 5 层，前端 `silent` 单条精准提示消除双弹）；新增 `vectorize_seamless.py` 无缝全图分区（像素空间碎斑吞并 + 共享拓扑弧单次简化回退，零缝隙零重叠，`landCoverClassify` 预设自动开启并提供开关）；导出前按底图最大有效层级拦截 z19+ 并提供「切换为 Google 影像」一键恢复；`GlobalLoading` 母组件统一取消操作栏（`withImportMask` 内置 `AbortController`、`Escape` 取消、6 个 georef 请求与路线规划全部接通且取消后静默不弹错误）；`buildGeometryStyle` 对 hover/selected 整组 Style 置顶（9000/10000）消除相邻要素遮挡；落地页 13 张特色卡片新增站内直达面板链接、README / README_EN 同步直达链接、两个 HF 推送 job 补 `git lfs track "*.zip"`；并修复本次改动遗漏的两处后端探测测试契约与 zindex 日志文件漂移。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.56** | 2026-12-26 | AI 影像地理重建第 4 步暂存 GeoTIFF 复用修复、耕地地块提取应用案例 Demo 与多端直达链接接入：修复进入第 4 步（`nextStep` / tab / 键盘）未自动衔接第 3 步暂存 GeoTIFF、`GeorefVectorizeWorkbench` 缺失显式「复用第 3 步 GeoTIFF」按钮与重算升级 `rasterId` 问题（尊重「改用本地文件」退出态且不覆盖已选本地文件）；新增完整应用案例文档 `Docs/Guide/georef-ai-cropland-demo.md` 与 `frontend/public/demo/` 5 份样例数据（天地图 18 级 1K 导出包、AI 2× 超分、AI 耕地地块提取、217 要素 / `38,389.00 m²` GeoJSON 矢量化结果与四图对比 `demo.png`）；接入腾讯会议录制教程视频与线上直达面板链接（`ui=1.xG`，剔除 `ut`/`loc`/旧 `v=`），并在 `LandingView` `feature12` 特色卡片新增指向 GitHub 案例文档的双语胶囊外链按钮。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -271,6 +271,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.58 · 开发中 · 最后更新 2026-12-26</sub>
+<sub>V3.7.59 · 开发中 · 最后更新 2026-12-27</sub>
 
 </div>

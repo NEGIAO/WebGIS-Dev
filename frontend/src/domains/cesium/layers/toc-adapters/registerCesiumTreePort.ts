@@ -9,19 +9,16 @@
  * 懒加载的 CesiumContainer 模块注册，不再要求「早于首次渲染」；`listRecords` / `buildGroup`
  * 内部即时读取 Pinia 状态，因此保持响应式追踪，不得改为一次性快照。
  */
-import { registerEngineTreePort } from '@common/layer-tree/engineTreePort';
+import { getEngineTreePort, registerEngineTreePort } from '@common/layer-tree/engineTreePort';
 import { CESIUM_NODE_PREFIX } from '@common/layer-tree/protocol';
 import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';
 import { isCesiumStyleSupportedType } from '@cesium-domain/stores/cesiumLayerTypes';
 import { buildCesiumDataGroup } from '@cesium-domain/stores/cesiumLayerNodeBuilder';
 import { handleCesiumLayerTreeAction } from './cesiumTocActions';
 
-let registered = false;
-
-/** 注册三维引擎的图层树端口（幂等） */
+/** 注册三维引擎的图层树端口（按端口表实际存在性幂等判断，避免热更新/复位后失联） */
 export function registerCesiumTreePort() {
-	if (registered) return;
-	registered = true;
+	if (getEngineTreePort(CESIUM_NODE_PREFIX)) return;
 
 	registerEngineTreePort({
 		prefix: CESIUM_NODE_PREFIX,

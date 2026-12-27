@@ -13,10 +13,48 @@ export interface LandingObserversDeps {
 export function useLandingObservers(deps: LandingObserversDeps) {
 	let statObserver: IntersectionObserver | null = null;
 	let statRafId = 0;
+	const extraRafIds = new Set<number>();
 	let featureObserver: IntersectionObserver | null = null;
 	let revealObserver: IntersectionObserver | null = null;
 	let anchorObserver: IntersectionObserver | null = null;
 	let viewportMediaQuery: MediaQueryList | null = null;
+
+	const writeNumericText = (el: HTMLElement, text: string) => {
+		const first = el.firstChild;
+		if (first && first.nodeType === Node.TEXT_NODE) {
+			first.nodeValue = text;
+		} else {
+			el.textContent = text;
+		}
+	};
+
+	const rollNumberText = (el: HTMLElement, duration = 900) => {
+		const raw = (el.textContent || '').trim();
+		const target = Number.parseInt(raw, 10);
+		if (!Number.isFinite(target) || target <= 0) return;
+		const padLen = raw.length;
+		const startTime = performance.now();
+		const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+		writeNumericText(el, '0'.padStart(padLen, '0'));
+		let currentId = 0;
+		const tick = (now: number) => {
+			extraRafIds.delete(currentId);
+			const progress = Math.min(1, (now - startTime) / duration);
+			const eased = easeOutCubic(progress);
+			writeNumericText(el, String(Math.round(target * eased)).padStart(padLen, '0'));
+			if (progress < 1) {
+				currentId = requestAnimationFrame(tick);
+				extraRafIds.add(currentId);
+			}
+		};
+		currentId = requestAnimationFrame(tick);
+		extraRafIds.add(currentId);
+	};
+
+	const cancelExtraRafs = () => {
+		extraRafIds.forEach((id) => cancelAnimationFrame(id));
+		extraRafIds.clear();
+	};
 
 	const rollStatsToFinal = () => {
 		const targets = deps.heroStats.value.map((stat: any) => (stat.num != null ? stat.num : null));
@@ -96,6 +134,7 @@ export function useLandingObservers(deps: LandingObserversDeps) {
 			featureObserver.disconnect();
 			featureObserver = null;
 		}
+		cancelExtraRafs();
 	};
 
 	const observeReveal = () => {
@@ -105,15 +144,25 @@ export function useLandingObservers(deps: LandingObserversDeps) {
 			window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		if (prefersReduced || typeof IntersectionObserver !== 'function') return;
 		const targets = document.querySelectorAll(
-			'.section-head, .tech-badges, .oss-support, .cta-card, .footer-quick, .footer-rule, .footer-meta'
+			'.section-head, .tech-badges, .feature-no, .tech-layer__no, .oss-support, .cta-card, .footer-quick, .footer-rule, .footer-meta'
 		);
 		if (!targets.length) return;
-		targets.forEach((target) => target.classList.add('reveal-pending'));
+		const isCountTarget = (el: Element) =>
+			el.classList.contains('feature-no') || el.classList.contains('tech-layer__no');
+		targets.forEach((target) => {
+			if (!isCountTarget(target)) {
+				target.classList.add('reveal-pending');
+			}
+		});
 		revealObserver = new IntersectionObserver(
 			(entries, observer) => {
 				entries.forEach((entry) => {
 					if (entry.isIntersecting) {
-						entry.target.classList.add('reveal-in');
+						if (isCountTarget(entry.target)) {
+							rollNumberText(entry.target as HTMLElement);
+						} else {
+							entry.target.classList.add('reveal-in');
+						}
 						observer.unobserve(entry.target);
 					}
 				});
@@ -128,6 +177,7 @@ export function useLandingObservers(deps: LandingObserversDeps) {
 			revealObserver.disconnect();
 			revealObserver = null;
 		}
+		cancelExtraRafs();
 	};
 
 	const observeAnchors = () => {

@@ -371,6 +371,7 @@ export class Instance {
         this.cameraEnhanced = cameraEnhanced;
 
         const cesiumLayersStore = useCesiumLayersStore();
+        registerCesiumTreePort();
         const drawMeasureStore = useDrawMeasureStore();
         const drawMeasureFeature = createCesiumDrawMeasureFeature({
             getCesium,

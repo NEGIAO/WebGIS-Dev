@@ -269,7 +269,7 @@
             class="panel-scroll"
         >
             <MapDownloader
-                :visible="true"
+                :visible="isPanelActive"
                 @close="activeTab = 'layers'"
             />
         </div>

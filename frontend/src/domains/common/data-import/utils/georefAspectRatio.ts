@@ -239,3 +239,78 @@ export function formatActualAspectRatio(width: number, height: number): string {
     }
     return `${(width / height).toFixed(2)}:1`;
 }
+
+const MERCATOR_RADIUS = 6378137;
+const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
+const MAX_MERCATOR_LAT = 85;
+const MERCATOR_Y_BOUND = MERCATOR_RADIUS * Math.log(Math.tan(Math.PI / 4 + (MAX_MERCATOR_LAT * DEG_TO_RAD) / 2));
+
+const clampMercatorY = (value: number): number =>
+    Math.max(-MERCATOR_Y_BOUND, Math.min(MERCATOR_Y_BOUND, value));
+
+const clampLonLatAspectMercator = (extent: Extent3857, targetRatio: number | null): Extent3857 => {
+    const [x0, y0, x1, y1] = extent;
+    const minY = clampMercatorY(Math.min(y0, y1));
+    const maxY = clampMercatorY(Math.max(y0, y1));
+    if (!targetRatio || !Number.isFinite(targetRatio) || targetRatio <= 0 || (minY === Math.min(y0, y1) && maxY === Math.max(y0, y1))) {
+        return [x0, minY, x1, maxY];
+    }
+    const maxH = maxY - minY;
+    const curW = Math.max(0, x1 - x0);
+    const nextW = Math.min(curW, maxH * targetRatio);
+    const cx = (x0 + x1) / 2;
+    return [cx - nextW / 2, minY, cx + nextW / 2, maxY];
+};
+
+/** EPSG:4326 经纬度 → EPSG:3857 投影坐标（米），用于与二维和后端一致的画幅比例约束。 */
+export function lonLatToMercator(lon: number, lat: number): [number, number] {
+    const safeLat = Math.max(-MAX_MERCATOR_LAT, Math.min(MAX_MERCATOR_LAT, lat));
+    const x = MERCATOR_RADIUS * lon * DEG_TO_RAD;
+    const y = MERCATOR_RADIUS * Math.log(Math.tan(Math.PI / 4 + (safeLat * DEG_TO_RAD) / 2));
+    return [clampCoord(x), clampMercatorY(y)];
+}
+
+/** EPSG:3857 投影坐标（米）→ EPSG:4326 经纬度（限制在 Cesium 安全纬度 ±85°）。 */
+export function mercatorToLonLat(x: number, y: number): [number, number] {
+    const lon = (x / MERCATOR_RADIUS) * RAD_TO_DEG;
+    const lat = (2 * Math.atan(Math.exp(y / MERCATOR_RADIUS)) - Math.PI / 2) * RAD_TO_DEG;
+    return [Math.max(-180, Math.min(180, lon)), Math.max(-85, Math.min(85, lat))];
+}
+
+/** 在 EPSG:3857 投影空间按锚点拖拽约束经纬度包围盒宽高比（供 Cesium 3D 复用）。 */
+export function computeAnchoredLonLatAspectExtent(
+    start: [number, number],
+    end: [number, number],
+    targetRatio: number | null,
+): [number, number, number, number] {
+    const m = clampLonLatAspectMercator(
+        computeAnchoredAspectExtent(
+            lonLatToMercator(start[0], start[1]),
+            lonLatToMercator(end[0], end[1]),
+            targetRatio,
+        ),
+        targetRatio,
+    );
+    const [w, s] = mercatorToLonLat(m[0], m[1]);
+    const [e, n] = mercatorToLonLat(m[2], m[3]);
+    return [w, s, e, n];
+}
+
+/** 在 EPSG:3857 投影空间保持中心不变重算经纬度包围盒宽高比（供 Cesium 3D 复用）。 */
+export function fitCenteredLonLatAspectExtent(
+    bbox: [number, number, number, number],
+    targetRatio: number | null,
+    mode: FitAspectMode = 'preserve-area',
+    scale = 1,
+): [number, number, number, number] {
+    const [x0, y0] = lonLatToMercator(bbox[0], bbox[1]);
+    const [x1, y1] = lonLatToMercator(bbox[2], bbox[3]);
+    const m = clampLonLatAspectMercator(
+        fitCenteredAspectExtent([x0, y0, x1, y1], targetRatio, mode, scale),
+        targetRatio,
+    );
+    const [w, s] = mercatorToLonLat(m[0], m[1]);
+    const [e, n] = mercatorToLonLat(m[2], m[3]);
+    return [w, s, e, n];
+}

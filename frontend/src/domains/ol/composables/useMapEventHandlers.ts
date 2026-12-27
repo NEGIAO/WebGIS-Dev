@@ -99,6 +99,16 @@ export function createMapEventHandlers({
     weatherPickSource,
     highlightManagedFeature,
 }: MapEventHandlersDeps) {
+    function isNonInteractiveHit(feature: any, layer: any): boolean {
+        return Boolean(
+            feature?.get?.('tileGridDebugOnly')
+            || feature?.get?.('nonInteractive')
+            || feature?.get?.('isSystemOverlay')
+            || layer?.get?.('nonInteractive')
+            || layer?.get?.('isSystemOverlay'),
+        );
+    }
+
     function updateCurrentCoordinate(olCoordinate: any) {
         if (!olCoordinate || olCoordinate.length < 2) return;
         const lonLat = toLonLat(olCoordinate);
@@ -128,7 +138,7 @@ export function createMapEventHandlers({
             const pixel = map.getEventPixel(e);
             let contextLayer: any = null;
             const feature = map.forEachFeatureAtPixel(pixel, (f: any, layer: any) => {
-                if (!f || f.get?.('tileGridDebugOnly')) return undefined;
+                if (!f || isNonInteractiveHit(f, layer)) return undefined;
                 contextLayer = layer;
                 return f;
             });
@@ -252,7 +262,7 @@ export function createMapEventHandlers({
             let clickedFeature: any = null;
             let clickedLayer: any = null;
             map.forEachFeatureAtPixel(evt.pixel, (f: any, layer: any) => {
-                if (!f || f.get?.('tileGridDebugOnly')) return false;
+                if (!f || isNonInteractiveHit(f, layer)) return false;
                 hits.push({ feature: f, layer });
                 // 取第一个作为默认响应（避免点空：必须有一个被高亮的）
                 if (!clickedFeature) {

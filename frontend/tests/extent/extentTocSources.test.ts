@@ -340,7 +340,7 @@ describe('ExtentPicker TOC 候选列表模板可见性', () => {
                 'utf8',
             );
             expect(source).toMatch(/v-for="item in tocSourceItems"/);
-            expect(source).not.toMatch(/tocExtentSources/);
+            expect(source).not.toMatch(/\btocExtentSources\b/);
         });
     }
 });

@@ -103,6 +103,8 @@ const propDefine = {
 	defaultTab: { type: String, default: 'layers' },
 	// 当前渲染引擎：'ol' | 'cesium'（在线服务动作按此优先分发）
 	activeEngine: { type: String, default: 'ol' },
+	/** 面板当前是否处于可见激活态（SidePanel 使用 v-show 保活，切走或折叠时通知子面板暂隐覆盖层） */
+	active: { type: Boolean, default: true },
 } as const;
 
 export type TOCPanelProps = ExtractPropTypes<typeof propDefine>;
@@ -226,6 +228,7 @@ export class Instance {
 	/** 模板直接调用的 emit（对应原 <script setup> 中 defineEmits 的返回值） */
 	public emit!: SetupContext<EmitsType>['emit'];
 	public activeTab = ref('layers');
+	public isPanelActive = computed<boolean>(() => this.props.active);
 	public tiandituTk = ref(getRuntimeMapTokensSync().tiandituTk);
 
 	public tabItems = [

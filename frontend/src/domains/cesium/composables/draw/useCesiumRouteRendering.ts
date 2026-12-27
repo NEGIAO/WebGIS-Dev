@@ -12,6 +12,7 @@
  */
 
 import { pickEarthPoint, cartesianToLngLat } from './scenePicker';
+import { collectEntityShapes } from '../../utils/cesiumLayerSerialization';
 import { frameBoundingSphere } from '../camera/blenderFrameCamera';
 import { acquireContinuous } from '../interaction/useCesiumRenderMode';
 import {
@@ -289,8 +290,8 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         });
     }
 
-    function registerRecord(id: string, name: string) {
-        cesiumLayersStore.registerDrawing({ id, name, category: 'route' });
+    function registerRecord(id: string, name: string, featureCount?: number) {
+        cesiumLayersStore.registerDrawing({ id, name, category: 'route', featureCount });
     }
 
     /** 把一条业务描述转成 Cesium 业务实体（初始图形仅作占位与位置承载，统一编译器覆盖符号） */
@@ -382,7 +383,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
 
         routeHandles.set(HANDLE_KEY, handle);
         const nextDocument = mergeRouteStyleDocumentForPlan(prevPresentation, built.arrowRotations);
-        registerRecord(id, String(plan.displayName || plan.mode || 'route'));
+        registerRecord(id, String(plan.displayName || plan.mode || 'route'), handle.entities.length);
         // 种子 StyleDocument 写入 store 并触发桥接 sync → 首次注册端口即编译应用该文档
         cesiumLayersStore.setPresentation(id, nextDocument);
         safeViewer()?.scene?.requestRender?.();
@@ -490,7 +491,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
                     cursorEntity.position = new C.CallbackPositionProperty((_time: any, result: any) => {
                         const p = cursorAnim === anim ? currentCursorProgress(anim) : anim.frozenProgress;
                         const s = interpolateCesiumStepCoord(anim.coords, p);
-                        return C.Cartesian3.fromDegrees(s.coord[0], s.coord[1], 0, result);
+                        return C.Cartesian3.fromDegrees(s.coord[0], s.coord[1], 0, undefined, result);
                     }, false);
                     if (cursorEntity.billboard) {
                         cursorEntity.billboard.rotation = new C.CallbackProperty(() => {
@@ -529,6 +530,11 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
 
     /** 悬停预览：临时高亮段，不影响已选中的步骤 */
     function previewRouteStep(stepIndex: number | string) {
+        const handle = routeHandles.get(HANDLE_KEY);
+        if (handle && cesiumLayersStore.getRecord(handle.id)?.visible === false) {
+            clearPreview();
+            return false;
+        }
         let positions: any[];
         try {
             positions = requireStepPositions(stepIndex);
@@ -600,6 +606,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
             if (handle.id === String(id)) {
                 clearPreview();
                 clearActive();
+                clearOverlays();
                 destroyHandle(key);
                 safeViewer()?.scene?.requestRender?.();
                 return true;
@@ -610,12 +617,12 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
 
     function setVisible(id: string | number, visible: boolean) {
         const handle = [...routeHandles.values()].find((h) => h.id === String(id));
-        handle?.entities.forEach((e: any) => {
-            try {
-                e.show = !!visible;
-            } catch {
-                /* ignore */
-            }
+        if (!handle) return;
+        const show = !!visible;
+        if (!show) stopCursorAnimation();
+        [...handle.entities, ...activeEntities, ...previewEntities, cursorEntity].forEach((e: any) => {
+            if (!e) return;
+            try { e.show = show; } catch { /* ignore */ }
         });
         safeViewer()?.scene?.requestRender?.();
     }
@@ -637,13 +644,7 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         clearPreview();
         clearActive();
         clearOverlays();
-        for (const handle of routeHandles.values()) {
-            try {
-                cesiumLayersStore.purgeRecord(handle.id);
-            } catch {
-                /* store 未就绪时忽略 */
-            }
-        }
+        [...routeHandles.keys()].forEach(destroyHandle);
         routeHandles.clear();
         settlePendingPick(null);
     }
@@ -659,7 +660,12 @@ export function createCesiumRouteFeature({ getCesium, getViewer, cesiumLayersSto
         isManaged,
         /** 统一表达桥接读取的业务实体列表（不含步骤临时高亮实体） */
         getEntitiesById: (id: string) =>
-            [...routeHandles.values()].find((handle) => handle.id === id)?.entities || [],
+            [...routeHandles.values()].find((handle) => handle.id === String(id))?.entities || [],
+        /** TOC 导出 / 复制坐标 / 导入 2D 读取的路线几何形状 */
+        getShapesById: (id: string) => {
+            const entities = [...routeHandles.values()].find((handle) => handle.id === String(id))?.entities || [];
+            return entities.length ? collectEntityShapes(getC(), entities) : [];
+        },
         removeHandle,
         setVisible,
         setOpacity,
