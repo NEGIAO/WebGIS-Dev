@@ -1,0 +1,64 @@
+name: Update Bundle Budget Baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: '更新基线的原因（写入 commit message）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bundle-budget-baseline
+  cancel-in-progress: false
+
+jobs:
+  update-baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: 'frontend/.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: './frontend/package-lock.json'
+
+      # 与 PR Check / deploy 使用同一套锁文件安装 + 构建入口，保证基线来自 CI 实测分包
+      - name: Build frontend with locked toolchain
+        working-directory: ./frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Update bundle budget baseline from CI measurement
+        env:
+          CI: 'true'
+        run: python Scripts/CheckBundleBudget.py --update --allow-increase
+
+      - name: Commit baseline if changed
+        env:
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -e
+          if git diff --quiet -- Scripts/bundle-budget-baseline.json; then
+            echo "Baseline unchanged; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Scripts/bundle-budget-baseline.json
+          git commit -m "chore(ci): 更新包体积门禁基线（CI 实测）" -m "${REASON}"
+          git push origin HEAD:main

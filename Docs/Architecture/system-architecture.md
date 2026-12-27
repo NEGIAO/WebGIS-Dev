@@ -27,7 +27,7 @@ flowchart TB
     %% ============================================================
     subgraph CI["⚙️ CI / CD（GitHub Actions · deploy.yml）"]
         direction LR
-        JOB_BUILD["① build<br/>npm install + shaders:check + npm run build → dist<br/>上传 pages artifact 与 dist-files artifact"]
+        JOB_BUILD["① build<br/>npm ci + shaders:check + npm run build → dist<br/>上传 pages artifact 与 dist-files artifact"]
         JOB_SELF["② deploy-to-self<br/>actions/deploy-pages → 本仓库 GitHub Pages"]
         JOB_SYNC["③ sync-to-main-repo<br/>dist → 主页仓库 WebGIS/ 目录"]
         JOB_HF_STATIC["④ deploy-frontend-to-hf<br/>dist（LFS）→ HF Space NEGIAO/Web"]
@@ -117,19 +117,19 @@ tiles.negiao.cc.cd"]
 
 ### 第二层：CI/CD 层
 
-**主部署工作流**：[.github/workflows/deploy.yml](../../.github/workflows/deploy.yml)；另有 4 个辅助工作流：`codeql.yml`（CodeQL 安全扫描）、`pre-check.yml`（PR Check）、`auto-merge.yml`（机器人 PR 自动合并，由 PR Check 完成事件/定时触发）、`traffic-counter.yml`（访问统计更新）。
+**主部署工作流**：[.github/workflows/deploy.yml](../../.github/workflows/deploy.yml)；另有 5 个辅助工作流：`codeql.yml`（CodeQL 安全扫描）、`pre-check.yml`（PR Check）、`auto-merge.yml`（机器人 PR 自动合并，由 PR Check 完成事件/定时触发）、`traffic-counter.yml`（访问统计更新）、`bundle-budget-baseline.yml`（包体积门禁基线 CI 实测更新，`workflow_dispatch` + 必填 reason）。
 
 触发条件：`main` 分支 push 或手动触发（`workflow_dispatch`）
 
 `deploy.yml` 共 5 个 job：`build` 完成后并行触发其余 4 路（均 `needs: build`）：
 
-1. **build** — `setup-node` 固定 Node.js 22，依次执行 `npm install` → `npm run shaders:check` → `npm run build`，产出 `frontend/dist`，并上传 pages artifact 与普通 `dist-files` artifact。
+1. **build** — `setup-node` 通过 `frontend/.nvmrc` 锁定 Node.js 24，依次执行 `npm ci` → `npm run shaders:check` → `npm run build`，产出 `frontend/dist`，并上传 pages artifact 与普通 `dist-files` artifact。
 2. **deploy-to-self** — `actions/deploy-pages@v5` 把 pages artifact 部署到本仓库 GitHub Pages。
 3. **sync-to-main-repo** — 把 `dist-files` 同步到 `NEGIAO.github.io` 仓库的 `WebGIS/` 目录（触发主页仓库的下游部署）。
 4. **deploy-frontend-to-hf** — 把 dist（二进制走 Git LFS）推送到 Hugging Face Static Space `NEGIAO/Web`。
 5. **sync-to-huggingface** — `git archive deploy backend frontend` 组装全栈上下文，推送到 Hugging Face Docker Space `NEGIAO/WebGIS`（nginx 前端 + FastAPI）。
 
-> **Actions 运行时强制 Node 24**：`deploy.yml` 顶层 `env` 设置 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`，GitHub Actions 内置 JS Action 以 Node 24 运行时执行；这与 `build` job 中 `setup-node` 指定的 Node.js 22（项目构建所用版本）是两个不同层面。
+> **Actions 运行时强制 Node 24**：`deploy.yml` 顶层 `env` 设置 `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`，GitHub Actions 内置 JS Action 以 Node 24 运行时执行；应用侧构建也通过 `frontend/.nvmrc` 与 `engines.node ">=24 <25"` 统一为 Node 24（`packageManager npm@11.18.0`）。
 
 > 详细流水线分析见 [cicd-pipeline.md](cicd-pipeline.md)
 

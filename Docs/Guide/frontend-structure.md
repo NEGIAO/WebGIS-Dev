@@ -85,10 +85,8 @@ frontend/src/
 │   │   ├── useHomeTocAndAttributeActions.ts  # HomeView TOC 图层、行政区边界与属性表动作聚合门面
 │   │   ├── useHomeVisitLogger.ts  # HomeView 访问记录上报逻辑
 │   │   ├── heroRingMeteorRenderer.ts  # 落地页首屏背景三环按需尺寸 Canvas 2D 流星绘制器（idle 异步分片）
-│   │   ├── heroStatSequencerRuntime.ts  # 落地页首屏双曲编排运行时（仅用户主动触发时按需加载；加载 heroMelodyScores、静音离屏冻结 / 开声全页持续演奏、键盘 1–6）
-│   │   ├── heroStatSynth.ts  # 落地页首屏 Web Audio 琴音合成器（开声时按需懒加载，含钢琴低通琴槌滤波与延迟残响）
 │   │   ├── useHeroRingMeteors.ts  # 落地页首屏流星轻壳（idle 延后加载绘制器、调色板监听、resize 防抖）
-│   │   ├── useHeroStatSequencer.ts  # 落地页首屏 6 枚亮点卡片编排轻壳（默认静音、15s 单次主题纯视觉预览后静息、完整演奏严格用户触发按需加载）
+│   │   ├── useHeroStatSequencer.ts  # 落地页首屏 6 枚亮点卡片编排轻壳（默认静音、15s 单次主题纯视觉预览后静息、完整演奏委派 @common/music 按需加载）
 │   │   ├── useHomePanels.ts  # HomeView 面板互斥开关与响应式布局交互
 │   │   ├── useHomePanelUrlSync.ts  # HomeView 壳层与 ui 压缩参数三阶段双向同步
 │   │   ├── useLandingGithubAndVersion.ts  # 落地页 GitHub 开源指标、Star 趋势图降级与 README 版本号拉取/本地缓存
@@ -99,7 +97,6 @@ frontend/src/
 │   │   ├── useViewTransitionNavigation.ts  # 跨页形变跳转：包 `document.startViewTransition` → `router.push` → `nextTick`（懒加载页必须等挂载，否则新快照是空白）；不支持 / reduced-motion / skip() 时降级为普通跳转
 │   │   └── useRoutePrefetch.ts  # 注册页资源预取：落地页空闲时预取 `RegisterView` chunk、入口 pointerenter/focusin/touchstart 上补会话校验，并向过渡层暴露 `isRegisterRouteReady()`；解决的问题是「过渡回调里等 chunk / `/api/auth/me` 会冻结旧快照」导致的首次点击卡顿
 │   └── data/
-│       ├── heroMelodyScores.ts  # 落地页首屏双曲完整总谱与音位频率配置（随 heroStatSequencerRuntime 按需加载：《圣诞快乐劳伦斯》5 页原版与《卡农》64 步）
 │       └── landingConfig.ts  # 落地页静态配置（语言/访客标签/核心功能/统计条/技术层/导航锚点）
 ├── assets/
 │   ├── skeleton.css  # 骨架屏基元（.sk 底色/扫光 + 形态与宽度修饰符 + sk-stack/sk-card/sk-table 组合容器；颜色走 --shadow-rgb 随主题切换，prefers-reduced-motion 下降级为静态灰块）
@@ -900,6 +897,31 @@ frontend/src/
 │   │   │   ├── TopBar.ts  # 顶栏实例层（功能/魔法菜单含影像坐标往返入口、快捷地点、分享链接、日志监控开关）
 │   │   │   ├── useMessage.ts
 │   │   │   └── useMessageIslandMotion.ts
+│   │   ├── music/  # 全站常驻琴音播放器与多声部合成领域（按需懒加载，跨路由/跨标签保持播放，支持 TopBar 滑翔停靠）
+│   │   │   ├── components/
+│   │   │   │   ├── GlobalMusicDock.vue  # 全站常驻播放器视图与样式（双 Teleport 隔离飞行画布与停靠本体，适配 TopBar/浮球/白玻三态）
+│   │   │   │   └── GlobalMusicDock.ts  # 全站常驻播放器实例层（X.vue/X.ts 分离，桥接 useMusicDockController）
+│   │   │   ├── composables/
+│   │   │   │   ├── useGlobalMusicEngine.ts  # 全站常驻琴音播放引擎单例（严格按需加载 runtime，跨路由/跨标签保持播放）
+│   │   │   │   └── useMusicDockController.ts  # 播放器控制器（模式自适应、GlobalLoading 延后滑翔、轨迹与弹入编排）
+│   │   │   ├── data/
+│   │   │   │   ├── scores/
+│   │   │   │   │   ├── areYouLostPianoScore.ts  # 《Are You Lost》20 小节节选总谱构建器（4 降号、♩=95）
+│   │   │   │   │   ├── lawrencePianoScore.ts  # 《Merry Christmas Mr. Lawrence》5 页 104 小节原版总谱构建器
+│   │   │   │   │   └── missYouPianoScore.ts  # 《我好想你》完整版总谱构建器（1=A、♩=76）
+│   │   │   │   ├── timbres.ts  # 7 档可选乐器音色枚举与菜单元数据
+│   │   │   │   └── trackCatalog.ts  # 曲目目录、时间轴与段落查询纯函数
+│   │   │   └── services/
+│   │   │       ├── globalMusicBridge.ts  # 零重依赖状态与动作桥接（入口闭包唯一新增轻分片）
+│   │   │       ├── musicDockTrailRenderer.ts  # Canvas 2D 彗星弧线飞行轨迹绘制器（上下行视口安全贝塞尔曲线）
+│   │   │       ├── musicPreload.ts  # 完整演奏按需分片意图预热（hover/focus 仅写模块缓存，零首屏开销）
+│   │   │       ├── musicSequencerRuntime.ts  # 多声部曲谱调度器与 Web Audio lookahead 运行时（≤ 700 行）
+│   │   │       └── synth/
+│   │   │           ├── balladPianoSynth.ts  # 抒情温暖钢琴独立混响总线（我好想你专用）
+│   │   │           ├── characterSynths.ts  # 特色乐器合成器（八音盒 / 风琴 / 吉他）
+│   │   │           ├── lawrencePianoSynth.ts  # 银色清透音乐会三角钢琴独立混响总线（Merry Christmas Mr. Lawrence 专用）
+│   │   │           ├── physicalPianoSynths.ts  # 四套零依赖物理建模钢琴引擎合集（近场毛毡/模态/波导/交感共振）
+│   │   │           └── pianoSynth.ts  # 琴音合成器总路由与清透三角钢琴音乐厅总线
 │   │   ├── portrayal/  # 引擎无关的统一符号化、标注协议、高清点符号工坊与 9+4 模板库
 │   │   │   ├── annotations.ts  # 独立WGS84注记经引擎项目codec入TOC
 │   │   │   ├── classification.ts  # 纯函数分类与色带引擎（唯一值/分位数/等间距/自然间断、统计与重配色）
@@ -1295,7 +1317,7 @@ frontend/src/
     └── shpjs.d.ts  # shpjs 第三方模块类型垫片
 ```
 
-> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验；[reset-vite-cache.mjs](../../frontend/scripts/reset-vite-cache.mjs)：清 `node_modules/.vite` 后 `vite --force` 启动，用于源文件重命名后的旧模块图残留），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`frontend/tests/raster/` 存放栅格渲染与 NoData 单测（`rasterNodataStyle.test.ts`：NoData 规格解析/命中判定/数据类型值域/单波段色带掩膜/多波段表达式；`cesiumRasterAlpha.test.ts`：三维 alpha 波段读取与 NoData 掩膜、`setNoData` 元数据回写契约；`rasterColorRamp.test.ts`：色带注册表/插值/默认色带识别（锁眼默认黑白）/GLSL 合法性）；`frontend/tests/map-view/` 存放地图视图工具单测（`coordinateFormatter.test.ts`：坐标格式化/解析往返与越界拒绝，2026-12-18 审计批新增）；`frontend/tests/agent-config/` 存放流式模式相关单测（`streamPolicy.test.ts`：四态两层解析——default 继承管理员 / 显式覆盖 / 端点判定；`adminAgentConfigPayload.test.ts`：`apiAdminUpdateAgentConfig` 载荷白名单回归——`stream_mode` 必须转发并归一、未提供不凭空出现、未知字段仍丢弃、旧 `stream` 兼容）；`npm test` 由 Vitest 执行。
+> 注：`frontend/src/` 之外的 `frontend/scripts/` 存放构建辅助脚本（如 [bundle-shaders.mjs](../../frontend/scripts/bundle-shaders.mjs)：将体积云 Shaders/ 真源打包为 lib/shaders/bundledShaders.js 并同步 public 镜像，已由 vite.config 求值期自动调用——dev/build 全覆盖；`--check` 模式供 CI 与本地校验；[build-with-base.mjs](../../frontend/scripts/build-with-base.mjs)：注入 base 路径构建；[check-basemap-catalog.mjs](../../frontend/scripts/check-basemap-catalog.mjs)：预设数量/编号契约；[check-layer-definitions.mjs](../../frontend/scripts/check-layer-definitions.mjs)：定义 order/id/配对/枚举门禁；[check-basemap-migration.mjs](../../frontend/scripts/check-basemap-migration.mjs)：迁移定义等价校验；[reset-vite-cache.mjs](../../frontend/scripts/reset-vite-cache.mjs)：清 `node_modules/.vite` 后 `vite --force` 启动，用于源文件重命名后的旧模块图残留），不属于本树扫描范围，改动时仍需保持与本文件注释一致。`frontend/.nvmrc`（24）与 `package.json` 的 `engines.node`（`>=24 <25`）/`packageManager`（`npm@11.18.0`）统一 CI 与本地 Node/npm 版本，CI 安装统一 `npm ci`；`frontend/vite.config.ts` 在构建/启动前校验已安装 vite/rolldown/terser 与 `package-lock.json` 一致，防止陈旧 `node_modules` 造成分包漂移。`frontend/tests/ogc/` 存放 OGC 服务合规单测（`getFeatureInfo.test.ts`：WMS 1.1.1/1.3.0 GetFeatureInfo URL 契约与 I/J 像素换算）；`frontend/tests/url-state/` 存放 URL 同步与编号回退单测（`querySyncScheduler.test.ts`、`useCesiumUrlTrackingRealtime.test.ts`、`useMapStateRealtime.test.ts`、`hiddenBasemapUrlFallback.test.ts`）；`frontend/tests/version-check/` 存放版本数字分段比较单测（`useAppVersionCheck.test.ts`：9 vs 17 回归）；`frontend/tests/raster/` 存放栅格渲染与 NoData 单测（`rasterNodataStyle.test.ts`：NoData 规格解析/命中判定/数据类型值域/单波段色带掩膜/多波段表达式；`cesiumRasterAlpha.test.ts`：三维 alpha 波段读取与 NoData 掩膜、`setNoData` 元数据回写契约；`rasterColorRamp.test.ts`：色带注册表/插值/默认色带识别（锁眼默认黑白）/GLSL 合法性）；`frontend/tests/map-view/` 存放地图视图工具单测（`coordinateFormatter.test.ts`：坐标格式化/解析往返与越界拒绝，2026-12-18 审计批新增）；`frontend/tests/agent-config/` 存放流式模式相关单测（`streamPolicy.test.ts`：四态两层解析——default 继承管理员 / 显式覆盖 / 端点判定；`adminAgentConfigPayload.test.ts`：`apiAdminUpdateAgentConfig` 载荷白名单回归——`stream_mode` 必须转发并归一、未提供不凭空出现、未知字段仍丢弃、旧 `stream` 兼容）；`npm test` 由 Vitest 执行。
 
 本批测试：frontend/tests/auth/turnstile.test.ts（挑战生命周期与载荷）、authLazyBoundary.test.ts（认证门面无 HTTP 初始化副作用、并发加载与错误透传）；frontend/tests/ogc/remoteSublayerRendering.test.ts（双引擎子层请求/透明度/顺序/删除）；frontend/tests/url-state/homeEngineSwitch.test.ts（真实切换编排与输入选择）；frontend/tests/ui/uiPrimitives.test.ts 补全屏、模态、弹层与 toast 的层级契约；frontend/tests/cesium/exportLayerGeoJson.test.ts（V3.7.32 3D 无头 GeoJSON 导出闭环与不支持类型守卫）。
 

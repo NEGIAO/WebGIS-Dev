@@ -50,6 +50,61 @@ function parseEnvFile(filePath: string): Record<string, string> {
     return env;
 }
 
+/**
+ * 校验构建工具链与 lockfile / engines 一致。
+ * 背景：本地曾因陈旧 node_modules（vite 8.3.5 / rolldown 1.2.15）与 lockfile
+ * （vite 8.4.4 / rolldown 1.5.1）分包策略不同，产出与 CI 不一致的 chunk 归属。
+ * 任何构建/启动前先对齐版本，不一致直接失败并提示 npm ci，避免污染产物与包体积基线。
+ */
+function assertToolchainAligned() {
+    const frontendDir = fileURLToPath(new URL('.', import.meta.url));
+    const pkgPath = path.resolve(frontendDir, 'package.json');
+    const lockPath = path.resolve(frontendDir, 'package-lock.json');
+    if (!fs.existsSync(pkgPath) || !fs.existsSync(lockPath)) return;
+
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { engines?: { node?: string } };
+    const lock = JSON.parse(fs.readFileSync(lockPath, 'utf-8')) as {
+        packages?: Record<string, { version?: string }>;
+    };
+    const problems: string[] = [];
+
+    const nodeRange = pkg.engines?.node;
+    if (nodeRange) {
+        const major = Number(process.versions.node.split('.')[0]);
+        const minMatch = />=?\s*(\d+)/.exec(nodeRange);
+        const maxMatch = /<\s*(\d+)/.exec(nodeRange);
+        const minMajor = minMatch ? Number(minMatch[1]) : 0;
+        const maxMajor = maxMatch ? Number(maxMatch[1]) : Number.POSITIVE_INFINITY;
+        if (major < minMajor || major >= maxMajor) {
+            problems.push(`node ${process.versions.node} 不满足 engines.node "${nodeRange}"`);
+        }
+    }
+
+    for (const name of ['vite', 'rolldown', 'terser']) {
+        const expected = lock.packages?.[`node_modules/${name}`]?.version;
+        const installedPath = path.resolve(frontendDir, 'node_modules', name, 'package.json');
+        if (!expected) continue;
+        if (!fs.existsSync(installedPath)) {
+            problems.push(`${name}: 未安装（lockfile ${expected}）`);
+            continue;
+        }
+        const installed = (
+            JSON.parse(fs.readFileSync(installedPath, 'utf-8')) as { version?: string }
+        ).version;
+        if (installed !== expected) {
+            problems.push(`${name}: 已安装 ${installed ?? '未知'} ≠ lockfile ${expected}`);
+        }
+    }
+
+    if (problems.length > 0) {
+        throw new Error(
+            '[toolchain] 本地依赖与 frontend/package-lock.json 不一致，拒绝继续（避免与 CI 分包漂移）：\n' +
+                problems.map((item) => `  - ${item}`).join('\n') +
+                '\n请在 frontend/ 执行 npm ci 后重试。'
+        );
+    }
+}
+
 function mergeProcessViteEnv(fileEnv: Record<string, string>): Record<string, string> {
     const merged: Record<string, string> = { ...fileEnv };
     for (const [key, value] of Object.entries(process.env)) {
@@ -105,6 +160,7 @@ export default defineConfig(({ command, mode }) => {
     // Vitest（VITEST 环境 / test 模式）不触发：测试只读源码，不应改写仓库内受版本控制的产物文件
     const isVitestRun = !!process.env.VITEST || mode === 'test';
     if (!isVitestRun) {
+        assertToolchainAligned();
         generateShareDataManifest();
         bundleShaders();
     }
@@ -230,8 +286,13 @@ export default defineConfig(({ command, mode }) => {
                 polyfill: true,
             },
 
-            // 分包交给 rolldown 默认策略；此处仅约束 chunk 名不以下划线开头
-            rollupOptions: {
+            // 分包保留 rolldown 1.5 默认自动策略（确定性依赖 lockfile 锁定的 vite/rolldown 版本）：
+            // 入口与路由分片会吸收其静态闭包以降低请求数与重复压缩开销，门禁以闭包体积为准。
+            // 实测显式 codeSplitting.groups（vue-vendor / ol-vendor）会退回细粒度公共分片：
+            // entry 闭包 +1.7 kB、HomeView 闭包 +24.8 kB（ol-vendor 更会把懒加载模块提前吞入，+43%）；
+            // manualChunks 亦会把应用模块卷入第三方分片导致入口被迫加载 geotiff。
+            // 因此这里只约束 chunk 名不以下划线开头，不要再加手动分组。
+            rolldownOptions: {
                 output: {
                     /**
                      * GitHub Pages 的 Jekyll 会丢弃 `_` 前缀产物（如 _plugin-vue_export-helper-*.js），
@@ -239,9 +300,6 @@ export default defineConfig(({ command, mode }) => {
                      */
                     chunkFileNames: (chunkInfo) =>
                         `assets/${String(chunkInfo.name || 'chunk').replace(/^_+/, '')}-[hash].js`,
-                    // manualChunks 已移除：Vite 8/rolldown 的分组语义会把应用模块塞进第三方 chunk，
-                    // 使入口被迫加载约 218 kB geotiff；改回默认分组后首屏传输约降为三分之一。
-                    // 若需按包分组，改用 output.advancedChunks。
                 },
             },
         },

@@ -251,7 +251,7 @@ python Scripts/CheckVueParadigm.py frontend/src # Vue 视图/实例分离范式�
 python Scripts/CheckUiConventions.py     # UI 硬约定与四项棘轮指标
 python Scripts/CheckVersionConsistency.py # README 三处与 CHANGELOG 版本一致性
 python Scripts/CheckArchGuardrails.py --quiet # 架构防腐化：前后端零环、禁遗留桶/纯通配垫片、Vue 内联上限、大文件棘轮
-python Scripts/CheckBundleBudget.py      # 前端包体积棘轮门禁（npm run build 后执行）
+python Scripts/CheckBundleBudget.py      # 前端包体积棘轮门禁（npm ci + npm run build 后执行；硬指标为入口/路由静态闭包，entry_js 仅告警，基线仅 CI workflow 可更新）
 ```
 
 脚本非零退出即视为未通过，**必须修到通过或明确说明原因**。完整验收口径见 [`Force_command.md` 第 4 节](../Force_command.md)。

@@ -6,8 +6,9 @@ import UiPopover from '@common/ui/UiPopover.vue';
  * 说    明：视图层逻辑入口。工具菜单 / 魔法菜单、快捷地点跳转、分享链接复制与
  *          日志监控开关集中于此；无跨组件复用逻辑，故不额外拆 composable。
  */
-import { computed, defineComponent, ref, type ExtractPropTypes, type SetupContext } from 'vue';
+import { computed, defineComponent, getCurrentInstance, onBeforeUnmount, onMounted, ref, type ExtractPropTypes, type SetupContext } from 'vue';
 import { storeToRefs } from 'pinia';
+import { globalMusicState, setTopBarMounted } from '@common/music/services/globalMusicBridge';
 import {
 	Activity as ActivityIcon,
 	Aperture as ApertureIcon,
@@ -158,6 +159,7 @@ export class Instance {
 
 	public t!: (key: string, params?: Record<string, any>) => string;
 	public logMonitorVisible!: any;
+	public showTopBarMusicSlot = computed(() => globalMusicState.active);
 
 	private message: ReturnType<typeof useMessage>;
 	private appStore: ReturnType<typeof useAppStore>;
@@ -172,7 +174,10 @@ export class Instance {
 		this.appStore = useAppStore();
 		const refs = storeToRefs(this.appStore);
 		this.logMonitorVisible = refs.logMonitorVisible;
-
+		if (getCurrentInstance()) {
+			onMounted(() => setTopBarMounted(true));
+			onBeforeUnmount(() => setTopBarMounted(false));
+		}
 	}
 
 	get isWeatherBoardMode() {

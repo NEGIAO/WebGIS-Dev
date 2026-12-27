@@ -9,4 +9,11 @@ describe('51.la 统计口径回归', () => {
         expect(source).toMatch(/hashMode:\s*true/);
         expect(source).not.toMatch(/hashMode:\s*false/);
     });
+
+    it('min-enhanced.js 加载 51.la perf SDK 不强制设置 crossOrigin（避免 CDN 缺 ACAO 头被 CORS 拦截）', () => {
+        const root = fileURLToPath(new URL('../../', import.meta.url));
+        const source = readFileSync(`${root}public/min-enhanced.js`, 'utf8');
+        expect(source).toContain('https://sdk.51.la/perf/js-sdk-perf.min.js');
+        expect(source).not.toMatch(/\.crossOrigin\s*=/);
+    });
 });

@@ -20,8 +20,8 @@ flowchart LR
 
     subgraph BUILD["① Build Job"]
         CHECKOUT["checkout WebGIS-Dev"]
-        SETUP_NODE["setup Node.js 22"]
-        NPM_INSTALL["npm install"]
+        SETUP_NODE["setup Node.js 24 (frontend/.nvmrc)"]
+        NPM_INSTALL["npm ci"]
         SHADERS["npm run shaders:check<br/>shader bundle 一致性门禁"]
         NPM_BUILD["npm run build → dist"]
         UPLOAD["upload dist artifact"]
@@ -57,8 +57,8 @@ HF Docker Space"]
 | 步骤 | 说明 |
 |------|------|
 | `actions/checkout@v4` | 检出 WebGIS-Dev 仓库 |
-| `actions/setup-node@v4` | Node.js 22，缓存 `frontend/package-lock.json` |
-| `npm install` | 安装前端依赖 |
+| `actions/setup-node@v4` | Node.js 24（`node-version-file: frontend/.nvmrc`），缓存 `frontend/package-lock.json` |
+| `npm ci` | 按 lockfile 安装前端依赖（`engine-strict=true`，与本地工具链校验一致） |
 | `npm run shaders:check` | Shader bundle 一致性门禁：仓库内 `frontend/src/domains/cesium/modules/cloud/lib/shaders/bundledShaders.ts` / public 镜像须与 `Shaders/` 真源一致，漂移则失败（`deploy.yml:47-49`） |
 | `npm run build` | 构建生产产物 → `frontend/dist` |
 | `upload-pages-artifact@v5` | 为 GitHub Pages 准备 artifact |
@@ -66,7 +66,7 @@ HF Docker Space"]
 
 **关键设计**：构建只发生一次，后续 Jobs 各自下载 artifact，避免重复构建。
 
-**运行时环境**：工作流顶层 `env.FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`（`deploy.yml:21`），强制 Actions 自身使用 Node 24 运行时（规避 Node 20 弃用警告）；与 `setup-node` 安装的应用侧 Node 22 互不冲突。
+**运行时环境**：工作流顶层 `env.FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`（`deploy.yml:21`），强制 Actions 自身使用 Node 24 运行时（规避 Node 20 弃用警告）；应用侧构建同样通过 `node-version-file: frontend/.nvmrc` 锁定 Node 24（`engines.node ">=24 <25"`、`packageManager npm@11.18.0`）。
 
 ### Job 2：deploy-to-self（GitHub Pages 本仓库部署）
 
@@ -158,7 +158,7 @@ push to main
 ┌──────────────────────────────────────────────────────┐
 │  build job                                           │
 │  ┌─────────┐  ┌──────────┐  ┌────────────────────┐  │
-│  │ checkout │→│ npm install │→│ npm run build → dist │ │
+│  │ checkout │→│ npm ci │→│ npm run build → dist │ │
 │  └─────────┘  └──────────┘  └────────────────────┘  │
 └──────────────────────────────────────────────────────┘
     │
@@ -176,7 +176,7 @@ push to main
             (git archive 全栈 → 单容器镜像)
 ```
 
-> build job 实际步骤（上图简写）：`checkout → setup Node 22 → npm install → npm run shaders:check → npm run build → upload artifact`（`deploy.yml:30-67`）。
+> build job 实际步骤（上图简写）：`checkout → setup Node 24（frontend/.nvmrc）→ npm ci → npm run shaders:check → npm run build → upload artifact`（`deploy.yml:30-67`）。
 
 ---
 

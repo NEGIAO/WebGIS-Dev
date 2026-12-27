@@ -297,19 +297,19 @@ const onProgressKeydown = (event: KeyboardEvent) => {
     .hero-play-progress.is-open {
         width: 100%;
     }
-}
 
-@media (max-width: 480px) {
     .hero-play-progress__inner {
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 2px 8px;
-        padding: 0.12rem 8px 0.08rem;
+        gap: 6px;
+        padding: 0.16rem 4px;
     }
 
-    .hero-play-progress__track {
-        order: -1;
-        flex: 1 0 100%;
+    .hero-play-progress__time {
+        font-size: 0.64rem;
+    }
+
+    .hero-play-progress__section {
+        padding: 0.06rem 0.34rem;
+        font-size: 0.6rem;
     }
 }
 

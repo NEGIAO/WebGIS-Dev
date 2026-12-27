@@ -116,7 +116,7 @@
 
 ## 🚀 Quick start
 
-**Prerequisites**: Node.js 20 LTS+ · npm 10+ · Docker Desktop (full-stack debugging only). Backend runs fixed at Python 3.12 in a container; bare `uvicorn` is not supported.
+**Prerequisites**: Node.js 24.x (`frontend/.nvmrc` / `engines.node ">=24 <25"`) · npm 11+ (`packageManager` records `npm@11.18.0`) · Docker Desktop (full-stack debugging only). Backend runs fixed at Python 3.12 in a container; bare `uvicorn` is not supported.
 
 **One-click launch (Windows)**: double-click `LocalDev.bat` → frontend http://localhost:5173 · API docs http://localhost:7860/docs. Default admin `admin` / `123456` (development only; production requires `SUPER_USER`).
 
@@ -125,7 +125,7 @@
 
 ```bash
 # Frontend dev server
-cd frontend && npm install && npm run dev        # → http://localhost:5173
+cd frontend && npm ci && npm run dev        # → http://localhost:5173
 
 # Local dual-port dev (api :7860 + web :5173, real HMR)
 docker compose -f deploy/docker-compose.yml up -d --build

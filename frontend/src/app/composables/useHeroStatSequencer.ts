@@ -1,5 +1,18 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref, type WatchStopHandle } from 'vue';
-import type { HeroTrackSectionMarker, StatBeatVelocity } from '../data/heroMelodyScores';
+import type { HeroTrackSectionMarker, StatBeatVelocity } from '@common/music/data/trackCatalog';
+import type { HeroTimbreMode } from '@common/music/data/timbres';
+import {
+    attachGlobalHeroTarget,
+    detachGlobalHeroTarget,
+    ensureGlobalRuntime,
+    getGlobalMusicEngine,
+    resumeGlobalAutoMelody,
+    seekGlobalRatio,
+    setGlobalTimbreMode,
+    switchGlobalTrack,
+    toggleGlobalSound,
+    type GlobalHeroTarget,
+} from '@common/music/composables/useGlobalMusicEngine';
 
 export const STAT_KEY_BINDINGS = ['1', '2', '3', '4', '5', '6'] as const;
 export const LAWRENCE_PREVIEW_STEP_MS = 250;
@@ -44,10 +57,20 @@ export interface HeroTrackViewMeta {
 }
 
 const DEFAULT_TRACK_VIEW: HeroTrackViewMeta = Object.freeze({
-    id: 'lawrence',
-    titleKey: 'landing.statTrackLawrence',
-    notes: ['La', 'Do', 'Re', 'Mi', 'Sol', "Do'"] as const,
+    id: 'areYouLost',
+    titleKey: 'landing.statTrackAreYouLost',
+    notes: ['Do', 'Re', 'Mi', 'Sol', 'La', "Do'"] as const,
 });
+
+// 10ms / 8kHz / 单声道 / 16-bit 全零 PCM 静音 WAV，用于旧版 iOS / WKWebView 将会话切至 playback（外放不受侧边静音键拦截）
+const SILENT_WAV_DATA_URI =
+    'data:audio/wav;base64,UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+const isAppleMobileDevice = (): boolean => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+};
 
 const isEditableTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof HTMLElement)) return false;
@@ -71,38 +94,46 @@ export interface HeroStatSequencerOptions {
     isTouchMode: () => boolean;
     hoveredStatKey: Ref<string | null>;
     isInView?: Ref<boolean>;
+    /** 启用全站常驻引擎（离开 LandingView 保持播放、切回无缝同步） */
+    persistGlobal?: boolean;
 }
 
 type SequencerRuntime = ReturnType<
-    typeof import('./heroStatSequencerRuntime').createHeroStatSequencerRuntime
+    typeof import('@common/music/services/musicSequencerRuntime').createHeroStatSequencerRuntime
 >;
 
 export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
-    const activeStatKey = ref<string | null>(null);
-    const userPulseSeqs = ref<Record<string, number>>({});
-    const djBeatMap = ref<Record<string, StatBeatState>>({});
-    const currentTrack = ref<HeroTrackViewMeta>(DEFAULT_TRACK_VIEW);
-    const isManualMode = ref(false);
+    const useGlobal = Boolean(options.persistGlobal);
+    const engine = useGlobal ? getGlobalMusicEngine() : null;
+    const activeStatKey = engine ? engine.activeStatKey : ref<string | null>(null);
+    const userPulseSeqs = engine ? engine.userPulseSeqs : ref<Record<string, number>>({});
+    const djBeatMap = engine ? engine.djBeatMap : ref<Record<string, StatBeatState>>({});
+    const currentTrack = engine ? engine.currentTrack : ref<HeroTrackViewMeta>(DEFAULT_TRACK_VIEW);
+    const timbreMode = engine ? engine.timbreMode : ref<HeroTimbreMode>('auto');
+    const isManualMode = engine ? engine.isManualMode : ref(false);
     // 默认关闭声音，完整演奏包仅在用户主动触发（开声/切歌/键盘 1–6/恢复自动/跳转进度）时按需加载
-    const soundEnabled = ref(false);
-    const autoSoundEnabled = ref(false);
-    const hasActivatedAudio = ref(false);
-    const isPreviewFinished = ref(false);
-    const isLoadingFull = ref(false);
-    const isAudioActive = computed(() =>
-        isManualMode.value ? soundEnabled.value : soundEnabled.value && autoSoundEnabled.value,
-    );
-    const progress = ref(0);
-    const currentTimeMs = ref(0);
-    const totalDurationMs = ref(0);
-    const currentSectionKey = ref<string | null>(null);
-    const trackSections = ref<readonly HeroTrackSectionMarker[]>([]);
-    const progressTickMarkers = computed(() => trackSections.value.filter((sec) => sec.ratio > 0.01));
-    const isScrubbing = ref(false);
-    const formattedCurrentTime = computed(() => formatClockTime(currentTimeMs.value));
-    const formattedTotalTime = computed(() => formatClockTime(totalDurationMs.value));
+    const soundEnabled = engine ? engine.soundEnabled : ref(false);
+    const autoSoundEnabled = engine ? engine.autoSoundEnabled : ref(false);
+    const hasActivatedAudio = engine ? engine.hasActivatedAudio : ref(false);
+    const isPreviewFinished = engine ? engine.isPreviewFinished : ref(false);
+    const isLoadingFull = engine ? engine.isLoadingFull : ref(false);
+    const isAudioActive = engine
+        ? engine.isAudioActive
+        : computed(() => (isManualMode.value ? soundEnabled.value : soundEnabled.value && autoSoundEnabled.value));
+    const progress = engine ? engine.progress : ref(0);
+    const currentTimeMs = engine ? engine.currentTimeMs : ref(0);
+    const totalDurationMs = engine ? engine.totalDurationMs : ref(0);
+    const currentSectionKey = engine ? engine.currentSectionKey : ref<string | null>(null);
+    const trackSections = engine ? engine.trackSections : ref<readonly HeroTrackSectionMarker[]>([]);
+    const progressTickMarkers = engine
+        ? engine.progressTickMarkers
+        : computed(() => trackSections.value.filter((sec) => sec.ratio > 0.01));
+    const isScrubbing = engine ? engine.isScrubbing : ref(false);
+    const formattedCurrentTime = engine ? engine.formattedCurrentTime : computed(() => formatClockTime(currentTimeMs.value));
+    const formattedTotalTime = engine ? engine.formattedTotalTime : computed(() => formatClockTime(totalDurationMs.value));
 
     let audioCtx: AudioContext | null = null;
+    let silentUnlockAudio: HTMLAudioElement | null = null;
     let runtime: SequencerRuntime | null = null;
     let runtimePromise: Promise<SequencerRuntime | null> | null = null;
     let previewIdleId: number | null = null;
@@ -113,6 +144,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     let earlyPulseCounter = 0;
     let stopPreviewViewWatch: WatchStopHandle | null = null;
     let stopAudioActiveWatch: WatchStopHandle | null = null;
+    let stopActivatedWatch: WatchStopHandle | null = null;
     let earlyListenersAttached = false;
     let previewVisibilityAttached = false;
     let disposed = false;
@@ -158,6 +190,18 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         }
     };
 
+    const attachPreviewWatchers = () => {
+        if (typeof document === 'undefined') return;
+        if (!previewVisibilityAttached) {
+            document.addEventListener('visibilitychange', onPreviewVisibilityChange);
+            previewVisibilityAttached = true;
+        }
+        if (!earlyListenersAttached) {
+            document.addEventListener('pointerdown', handleEarlyOutsideStatPointerDown);
+            earlyListenersAttached = true;
+        }
+    };
+
     const detachPreviewWatchers = (removeOutside: boolean) => {
         stopPreviewViewWatch?.();
         stopPreviewViewWatch = null;
@@ -173,19 +217,23 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         }
     };
 
-    const stopPreview = (clearBeats = true, removeOutside = true) => {
-        clearPreviewTimers(clearBeats);
-        detachPreviewWatchers(removeOutside);
-    };
+    const stopPreview = (clearBeats = true, removeOutside = true) => { clearPreviewTimers(clearBeats); detachPreviewWatchers(removeOutside); };
 
-    const pausePreview = () => {
-        clearPreviewTimers(true);
-    };
+    const pausePreview = () => { clearPreviewTimers(true); };
+
+    const getActiveRuntime = (): SequencerRuntime | null => (engine ? engine.runtime : runtime);
+    const ensureActiveRuntime = (mountOpts?: { autoStart?: boolean }): Promise<SequencerRuntime | null> => (engine ? ensureGlobalRuntime(mountOpts) : ensureRuntime(mountOpts));
+
+    const heroTarget: GlobalHeroTarget | null = useGlobal
+        ? {
+              getKeys: options.getKeys, isReducedMotion: options.isReducedMotion, isTouchMode: options.isTouchMode,
+              hoveredStatKey: options.hoveredStatKey, isInView: options.isInView,
+              stopPreview: (clearBeats = true, removeOutside = true) => stopPreview(clearBeats, removeOutside),
+          }
+        : null;
 
     const canRunPreview = (): boolean => {
-        if (disposed || runtime || runtimePromise || isPreviewFinished.value || isManualMode.value) {
-            return false;
-        }
+        if (disposed || getActiveRuntime() || (engine ? engine.runtimePromise : runtimePromise) || isPreviewFinished.value || isManualMode.value) return false;
         if (typeof window === 'undefined' || options.isReducedMotion()) return false;
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
         return options.isInView?.value ?? true;
@@ -206,9 +254,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
 
             for (const padIdx of pads) {
                 const key = keys[padIdx];
-                if (!key || options.hoveredStatKey.value === key || now < (earlyMuteUntil.get(key) ?? 0)) {
-                    continue;
-                }
+                if (!key || options.hoveredStatKey.value === key || now < (earlyMuteUntil.get(key) ?? 0)) continue;
                 previewBeatCounter += 1;
                 if (!nextMap) nextMap = { ...djBeatMap.value };
                 nextMap[key] = { seq: previewBeatCounter, velocity };
@@ -236,6 +282,15 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     const startPreview = (delayMs = 280) => {
         if (!canRunPreview() || previewStepTimer !== null) return;
         previewStepTimer = window.setTimeout(runPreviewStep, delayMs);
+    };
+
+    const restartPreview = (delayMs = 280) => {
+        if (disposed) return;
+        previewStep = 0;
+        isPreviewFinished.value = false;
+        clearPreviewTimers(true);
+        attachPreviewWatchers();
+        startPreview(delayMs);
     };
 
     const onPreviewVisibilityChange = () => {
@@ -269,6 +324,53 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         earlyUserPulseTimers.set(key, id);
     };
 
+    const setIosPlaybackSession = (active: boolean) => {
+        if (typeof navigator === 'undefined') return;
+        let sessionHandled = false;
+        const audioSession = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+        if (audioSession && typeof audioSession.type === 'string') {
+            try {
+                audioSession.type = active ? 'playback' : 'auto';
+                sessionHandled = true;
+            } catch {
+                // 部分 WKWebView 不允许写入 audioSession.type，继续走静音 <audio> 兜底
+            }
+        }
+        if (sessionHandled) return;
+        if (!active) { silentUnlockAudio?.pause(); return; }
+        if (!isAppleMobileDevice() || typeof Audio !== 'function') return;
+        try {
+            if (!silentUnlockAudio) {
+                const el = new Audio(SILENT_WAV_DATA_URI);
+                el.loop = true;
+                el.preload = 'auto';
+                el.volume = 1;
+                (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+                el.setAttribute?.('playsinline', '');
+                silentUnlockAudio = el;
+            }
+            const playResult = silentUnlockAudio.play();
+            if (playResult && typeof playResult.catch === 'function') {
+                void playResult.catch(() => {});
+            }
+        } catch {
+            // 受限/无音频环境静默降级
+        }
+    };
+
+    const disposeIosPlaybackSession = () => {
+        setIosPlaybackSession(false);
+        if (!silentUnlockAudio) return;
+        try {
+            silentUnlockAudio.pause();
+            silentUnlockAudio.removeAttribute?.('src');
+            silentUnlockAudio.load?.();
+        } catch {
+            // 忽略已释放节点
+        }
+        silentUnlockAudio = null;
+    };
+
     const ensureAudioContext = (): AudioContext | null => {
         if (typeof window === 'undefined') return null;
         try {
@@ -286,11 +388,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         }
     };
 
-    const removeEarlyKeydown = () => {
-        if (typeof window !== 'undefined') {
-            window.removeEventListener('keydown', onEarlyKeydown);
-        }
-    };
+    const removeEarlyKeydown = () => { if (typeof window !== 'undefined') window.removeEventListener('keydown', onEarlyKeydown); };
 
     const ensureRuntime = (mountOpts?: { autoStart?: boolean }): Promise<SequencerRuntime | null> => {
         if (runtime) return Promise.resolve(runtime);
@@ -298,7 +396,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         stopPreview(true, true);
         if (!runtimePromise) {
             isLoadingFull.value = true;
-            runtimePromise = import('./heroStatSequencerRuntime')
+            runtimePromise = import('@common/music/services/musicSequencerRuntime')
                 .then(({ createHeroStatSequencerRuntime }) => {
                     if (disposed) return null;
                     removeEarlyKeydown();
@@ -310,6 +408,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
                         userPulseSeqs,
                         djBeatMap,
                         currentTrack,
+                        timbreMode,
                         isManualMode,
                         soundEnabled,
                         autoSoundEnabled,
@@ -322,6 +421,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
                         isScrubbing,
                         options,
                         ensureAudioContext,
+                        onPlaybackSessionChange: setIosPlaybackSession,
                     });
                     runtime = instance;
                     const shouldAutoStart = mountOpts?.autoStart !== false && isAudioActive.value;
@@ -332,8 +432,9 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
                 .catch(() => {
                     runtimePromise = null;
                     if (!runtime) {
-                        soundEnabled.value = false;
-                        autoSoundEnabled.value = false;
+                        const attempted = soundEnabled.value || autoSoundEnabled.value;
+                        soundEnabled.value = false; autoSoundEnabled.value = false; isManualMode.value = false;
+                        if (attempted) { isPreviewFinished.value = false; hasActivatedAudio.value = false; setIosPlaybackSession(false); }
                     }
                     return null;
                 })
@@ -349,14 +450,20 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         if (isEditableTarget(event.target)) return;
         if (options.isInView?.value === false) return;
         if (!STAT_KEY_BINDINGS.includes(event.key as (typeof STAT_KEY_BINDINGS)[number])) return;
+        // 运行时已挂载时其自身持有 window keydown 监听，此处直接让行，避免同一按键被重复触发（双音 / 双脉冲）
+        if (getActiveRuntime()) return;
         stopPreview(true, true);
         isManualMode.value = true;
-        void ensureRuntime({ autoStart: false }).then((rt) => rt?.onKeydown(event));
+        void ensureActiveRuntime({ autoStart: false }).then((rt) => {
+            if (rt) rt.onKeydown(event);
+            else if (!disposed) { isManualMode.value = false; restartPreview(280); }
+        });
     };
 
     const clearStatPulse = (key?: string) => {
-        if (runtime) {
-            runtime.clearStatPulse(key);
+        const activeRt = getActiveRuntime();
+        if (activeRt) {
+            activeRt.clearStatPulse(key);
             return;
         }
         if (!key) {
@@ -373,12 +480,16 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     };
 
     const onStatClick = (key: string) => {
-        if (runtime) {
-            runtime.onStatClick(key);
+        const activeRt = getActiveRuntime();
+        if (activeRt) {
+            activeRt.onStatClick(key);
             return;
         }
-        // 首屏静音态轻点卡片仅做本地视觉脉冲，不触发完整演奏包下载
-        if (!isManualMode.value) {
+        // 触控端轻点即暂停自动预览交由用户交互（不触发完整演奏包下载）；桌面端仅做临时静音脉冲
+        if (options.isTouchMode() && !isManualMode.value) {
+            isManualMode.value = true;
+            stopPreview(true, false);
+        } else if (!isManualMode.value) {
             earlyMuteUntil.set(key, Date.now() + 720);
         }
         triggerEarlyUserPulse(key);
@@ -388,6 +499,10 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     };
 
     const resumeAutoMelody = () => {
+        if (engine) {
+            resumeGlobalAutoMelody();
+            return;
+        }
         if (runtime) {
             runtime.resumeAutoMelody();
             return;
@@ -395,25 +510,42 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         void ensureRuntime({ autoStart: false }).then((rt) => rt?.resumeAutoMelody());
     };
 
-    const switchTrack = () => {
-        if (runtime) {
-            runtime.switchTrack();
+    const switchTrack = (delta?: unknown) => {
+        if (engine) {
+            switchGlobalTrack(delta);
             return;
         }
-        void ensureRuntime({ autoStart: false }).then((rt) => rt?.switchTrack());
+        if (runtime) {
+            runtime.switchTrack(delta);
+            return;
+        }
+        void ensureRuntime({ autoStart: false }).then((rt) => rt?.switchTrack(delta));
+    };
+
+    const setTimbreMode = (mode: HeroTimbreMode) => {
+        if (engine) {
+            setGlobalTimbreMode(mode);
+            return;
+        }
+        timbreMode.value = mode;
+        runtime?.setTimbreMode(mode);
     };
 
     const toggleSound = () => {
-        if (runtime) {
-            if (!isAudioActive.value) hasActivatedAudio.value = true;
-            runtime.toggleSound();
+        if (engine) {
+            toggleGlobalSound();
             return;
         }
         const next = !isAudioActive.value;
+        if (next) hasActivatedAudio.value = true;
+        setIosPlaybackSession(next);
+        if (runtime) {
+            runtime.toggleSound();
+            return;
+        }
         soundEnabled.value = next;
         autoSoundEnabled.value = next;
         if (next) {
-            hasActivatedAudio.value = true;
             ensureAudioContext();
             void ensureRuntime({ autoStart: true });
         }
@@ -425,14 +557,19 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
 
     const onScrubPreview = (ratio: number) => {
         const clamped = clampRatio(ratio);
-        if (runtime) {
-            runtime.previewSeek(clamped);
+        const activeRt = getActiveRuntime();
+        if (activeRt) {
+            activeRt.previewSeek(clamped);
             return;
         }
         progress.value = clamped;
     };
 
     const onScrubCommit = (ratio: number) => {
+        if (engine) {
+            seekGlobalRatio(ratio);
+            return;
+        }
         const clamped = clampRatio(ratio);
         isScrubbing.value = false;
         if (runtime) {
@@ -447,25 +584,23 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     };
 
     const startSequencer = (delayMs?: number) => {
-        runtime?.startSequencer(delayMs);
+        getActiveRuntime()?.startSequencer(delayMs);
     };
 
     const stopSequencer = () => {
-        runtime?.stopSequencer();
+        getActiveRuntime()?.stopSequencer();
     };
 
     onMounted(() => {
         if (typeof window === 'undefined') return;
+        if (heroTarget) attachGlobalHeroTarget(heroTarget);
         stopAudioActiveWatch = watch(isAudioActive, (active) => {
             if (!active) isScrubbing.value = false;
         });
+        // 关闭全站播放器（hasActivatedAudio 归零）后从 0 秒恢复 15s 纯视觉预览
+        if (engine) stopActivatedWatch = watch(hasActivatedAudio, (active) => { if (!active) restartPreview(280); });
         window.addEventListener('keydown', onEarlyKeydown);
-        if (typeof document !== 'undefined') {
-            document.addEventListener('visibilitychange', onPreviewVisibilityChange);
-            previewVisibilityAttached = true;
-            document.addEventListener('pointerdown', handleEarlyOutsideStatPointerDown);
-            earlyListenersAttached = true;
-        }
+        attachPreviewWatchers();
         if (options.isInView) {
             stopPreviewViewWatch = watch(
                 () => options.isInView?.value,
@@ -502,13 +637,21 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         disposed = true;
         stopAudioActiveWatch?.();
         stopAudioActiveWatch = null;
+        stopActivatedWatch?.();
+        stopActivatedWatch = null;
         stopPreview(true, true);
         earlyUserPulseTimers.forEach((id) => window.clearTimeout(id));
         earlyUserPulseTimers.clear();
         earlyMuteUntil.clear();
         removeEarlyKeydown();
+        if (heroTarget) {
+            // 全站常驻模式：离开落地页仅解绑视觉目标，保留音频与运行时继续演奏
+            detachGlobalHeroTarget(heroTarget);
+            return;
+        }
         runtime?.dispose();
         runtime = null;
+        disposeIosPlaybackSession();
         if (audioCtx) {
             void audioCtx.close().catch(() => {});
             audioCtx = null;
@@ -520,6 +663,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         userPulseSeqs,
         djBeatMap,
         currentTrack,
+        timbreMode,
         isManualMode,
         soundEnabled,
         autoSoundEnabled,
@@ -540,6 +684,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         onStatClick,
         resumeAutoMelody,
         switchTrack,
+        setTimbreMode,
         toggleSound,
         onScrubStart,
         onScrubPreview,

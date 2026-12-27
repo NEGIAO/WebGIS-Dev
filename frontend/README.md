@@ -36,15 +36,18 @@
 
 ### 环境要求
 
-- Node.js 20 LTS+（Vite 8 要求 `^20.19.0 || >=22.12.0`）
-- npm 10+
+- Node.js 24（`frontend/.nvmrc` 与 `package.json` 的 `engines.node` 锁定 24.x；Vite 8 要求 `^20.19.0 || >=22.12.0`）
+- npm 11+（`package.json` 的 `packageManager` 记录 `npm@11.18.0`）
 
 ### 安装与运行
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
+
+> `package-lock.json` 是依赖版本唯一事实来源：更新 lockfile 或切换分支后请重新执行 `npm ci`，不要复用陈旧 `node_modules`。
+> `vite.config.ts` 会在构建/启动前校验已安装的 vite / rolldown / terser 与 lockfile 一致，不一致会直接报错并提示执行 `npm ci`。
 
 ### 构建与预览
 

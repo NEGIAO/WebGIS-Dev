@@ -49,6 +49,8 @@
     <GlobalLoading />
     <!-- 全局确认框宿主：confirm() 首次触发时按需挂载，全站只挂一次 -->
     <UiConfirmHost v-if="confirmHostMounted" />
+    <!-- 全站常驻琴音播放器宿主：首屏触发「完整演奏」后按需加载并跨路由保持 -->
+    <GlobalMusicDock v-if="musicDockMounted" />
 </template>
 
 <script lang="ts" src="./App.ts"></script>

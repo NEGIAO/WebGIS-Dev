@@ -47,7 +47,8 @@
    与上方流量统计（js-sdk-pro）是不同产品、不同应用 ID，互不冲突：
    - 流量统计：UV / PV 基础流量
    - 应用监控：异常、性能、资源加载、外链、可疑脚本（本段）
-   动态创建 script（async + crossorigin）而非在 index.html 直接插 <script>：
+   动态创建 script（async）而非在 index.html 直接插 <script>：
+   不设 crossOrigin，避免部分 CDN 边缘节点/缓存缺失 ACAO 头时整脚本被 CORS 拦截。
    ① 保持 defer 非阻塞链路，不把 SDK 放进首屏关键路径；
    ② 统计逻辑集中在 min-enhanced.js 单一入口，便于统一维护 / 下线。
 -------------------------- */
@@ -61,7 +62,6 @@
         s.id = 'LINGQUE_PERF_SDK';
         s.src = 'https://sdk.51.la/perf/js-sdk-perf.min.js';
         s.async = true;
-        s.crossOrigin = 'anonymous';
         s.onload = function () {
             try {
                 if (typeof window.LingQue === 'undefined' || !window.LingQue.Monitor) {

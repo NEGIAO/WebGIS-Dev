@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import importlib.util
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -14,11 +16,18 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 class GateFixtures(unittest.TestCase):
     """用独立临时源码/文档树检验扫描器边界，不触碰实际工作区。"""
 
-    def run_gate(self, script: str, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def run_gate(
+        self,
+        script: str,
+        *args: str,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         """以真实 CLI 运行门禁，捕获退出码与 UTF-8 诊断输出。"""
+        run_env = {**os.environ, **env} if env else None
         return subprocess.run(
             [sys.executable, "-X", "utf8", "-B", str(SCRIPTS / script), *args],
-            cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False,
+            cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False, env=run_env,
         )
 
     def put(self, root: Path, relative: str, content: str = "") -> Path:
@@ -220,7 +229,70 @@ backend/
         self.assertIn("domains", (gate.__doc__ or ""))
 
     def test_bundle_budget_gate_ratchet_blocks_growth(self):
-        """包体积门禁：超出基线必须退出 1；--update 拒绝回退，下降后允许收紧。"""
+        """包体积门禁：本地 --update 拒绝；CI 可收紧；真实增长超出容差必须失败且拒绝抬高基线。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "dist"
+            baseline = root / "baseline.json"
+            ci_env = {"CI": "true"}
+            self.put(dist, "index.html", '<script type="module" src="./assets/index-aaa.js"></script>')
+            self.put(dist, "assets/index-aaa.js", 'import{a}from"./dep-bbb.js";console.log(a);')
+            self.put(dist, "assets/dep-bbb.js", "export const a=" + "1+" * 300 + "0;")
+
+            local_update = self.run_gate(
+                "CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update", env={"CI": "0"}
+            )
+            self.assertEqual(local_update.returncode, 2, local_update.stdout + local_update.stderr)
+            self.assertIn("拒绝更新基线", local_update.stdout)
+
+            init_res = self.run_gate(
+                "CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update", env=ci_env
+            )
+            self.assertEqual(init_res.returncode, 0, init_res.stdout + init_res.stderr)
+
+            pass_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline))
+            self.assertEqual(pass_res.returncode, 0, pass_res.stdout + pass_res.stderr)
+
+            # 注入不可压缩增长（gzip 后 > 0.5 kB 容差），硬指标 entry_closure 必须失败
+            growth = "".join(f"{i * 7919 % 65536:04x}" for i in range(1200))
+            self.put(
+                dist,
+                "assets/index-aaa.js",
+                'import{a}from"./dep-bbb.js";console.log(a,"' + growth + '");',
+            )
+            grow_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline))
+            self.assertEqual(grow_res.returncode, 1, grow_res.stdout + grow_res.stderr)
+            self.assertIn("entry_closure_gzip_kb", grow_res.stdout)
+            refuse_res = self.run_gate(
+                "CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update", env=ci_env
+            )
+            self.assertEqual(refuse_res.returncode, 1, refuse_res.stdout + refuse_res.stderr)
+
+            allow_res = self.run_gate(
+                "CheckBundleBudget.py",
+                "--dist", str(dist),
+                "--baseline", str(baseline),
+                "--update",
+                "--allow-increase",
+                env=ci_env,
+            )
+            self.assertEqual(allow_res.returncode, 0, allow_res.stdout + allow_res.stderr)
+
+            # 已登记硬指标在当前构建缺失时，--update 必须拒绝并保留基线原值
+            data = json.loads(baseline.read_text(encoding="utf-8"))
+            data["landing_view_closure_gzip_kb"] = 10.0
+            baseline.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            drop_res = self.run_gate(
+                "CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update", env=ci_env
+            )
+            self.assertEqual(drop_res.returncode, 2, drop_res.stdout + drop_res.stderr)
+            self.assertIn("拒绝更新基线", drop_res.stdout)
+            self.assertIn("landing_view_closure_gzip_kb", drop_res.stdout)
+            kept = json.loads(baseline.read_text(encoding="utf-8"))
+            self.assertEqual(kept.get("landing_view_closure_gzip_kb"), 10.0)
+
+    def test_bundle_budget_gate_advisory_metric_does_not_block(self):
+        """entry_js 单分片仅告警：超出基线不得阻断门禁；硬指标缺失基线必须失败。"""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             dist = root / "dist"
@@ -229,18 +301,24 @@ backend/
             self.put(dist, "assets/index-aaa.js", 'import{a}from"./dep-bbb.js";console.log(a);')
             self.put(dist, "assets/dep-bbb.js", "export const a=" + "1+" * 300 + "0;")
 
-            init_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update")
+            init_res = self.run_gate(
+                "CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update", env={"CI": "true"}
+            )
             self.assertEqual(init_res.returncode, 0, init_res.stdout + init_res.stderr)
 
-            pass_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline))
-            self.assertEqual(pass_res.returncode, 0, pass_res.stdout + pass_res.stderr)
+            data = json.loads(baseline.read_text(encoding="utf-8"))
+            data["entry_js_gzip_kb"] = round(data["entry_js_gzip_kb"] - 10.0, 2)
+            baseline.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            warn_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline))
+            self.assertEqual(warn_res.returncode, 0, warn_res.stdout + warn_res.stderr)
+            self.assertIn("WARN", warn_res.stdout)
+            self.assertIn("告警指标", warn_res.stdout)
 
-            # 增大体积后必须失败，且 --update 默认拒绝抬高基线
-            self.put(dist, "assets/index-aaa.js", 'import{a}from"./dep-bbb.js";console.log(a,"' + "x" * 2000 + '");')
-            grow_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline))
-            self.assertEqual(grow_res.returncode, 1, grow_res.stdout + grow_res.stderr)
-            refuse_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline), "--update")
-            self.assertEqual(refuse_res.returncode, 1, refuse_res.stdout + refuse_res.stderr)
+            data["landing_view_closure_gzip_kb"] = 10.0
+            baseline.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            missing_res = self.run_gate("CheckBundleBudget.py", "--dist", str(dist), "--baseline", str(baseline))
+            self.assertEqual(missing_res.returncode, 1, missing_res.stdout + missing_res.stderr)
+            self.assertIn("MISSING", missing_res.stdout)
 
     def test_arch_guardrails_blocks_cycles_shims_vue_and_oversized(self):
         """架构防腐化门禁：阻断循环依赖、遗留桶回归、新增纯通配垫片、大内联 Vue 脚本与超长文件。"""

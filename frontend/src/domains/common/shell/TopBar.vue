@@ -14,6 +14,14 @@
             </a>
         </div>
 
+        <!-- 全站琴音播放器 Teleport 目标：此 div 必须保持无子节点（不要加文本/v-html），
+             否则 Vue patch 该节点时会清空 Teleport 注入的 <aside> -->
+        <div
+            v-show="showTopBarMusicSlot"
+            id="topbar-music-slot"
+            class="topbar-music-slot"
+        ></div>
+
         <div class="controls">
             <div
                 ref="menuHostRef"
@@ -489,6 +497,21 @@
 }
 
 /* ==================== 导航按钮 ==================== */
+.topbar-music-slot {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    padding: 0 14px;
+}
+
+@media (max-width: 1119px) {
+    .topbar-music-slot {
+        display: none;
+    }
+}
+
 .controls {
     display: flex;
     align-items: center;

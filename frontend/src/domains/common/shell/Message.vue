@@ -2,7 +2,7 @@
 <template>
     <div
         class="message-host"
-        :class="`message-host-${position}`"
+        :class="[`message-host-${position}`, { 'is-below-topbar': isBelowTopBar }]"
         :style="cssVars"
         role="status"
         aria-live="polite"
@@ -123,6 +123,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    transition: top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* 组件默认 position 的兜底样式（此前缺失：fixed 无偏移时位置未定义） */
@@ -132,6 +133,27 @@
     display: flex;
     flex-direction: column;
     align-items: flex-end;
+    transition: top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 地图页挂载 TopBar 且全站琴音播放器存在时下移，避开顶栏内嵌播放器；未开启音乐时回到原位 */
+.message-host-top-center.is-below-topbar,
+.message-host-top-right.is-below-topbar {
+    top: 72px;
+}
+
+@media (max-width: 768px) {
+    .message-host-top-center.is-below-topbar,
+    .message-host-top-right.is-below-topbar {
+        top: 68px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .message-host-top-center,
+    .message-host-top-right {
+        transition: none;
+    }
 }
 
 .toast-list {

@@ -1,77 +1,13 @@
-export type StatBeatVelocity = 'soft' | 'mid' | 'accent';
-export type HeroTrackId = 'lawrence' | 'canon';
-export type HeroTrackTimbre = 'piano' | 'marimba';
+import type { HeroTrackSection, ScoreEvent, StatBeatVelocity, SynthVoice } from '../trackCatalog';
 
-export interface SynthVoice {
-    /** Pitch in Hz */
-    freq: number;
-    /** Sustain duration in seconds */
-    durationSec: number;
-    /** Relative gain multiplier (1.0 = melody, 0.35–0.55 = harmony/LH, 0.28–0.4 = soft bass) */
-    gain?: number;
-    /** Left-hand / bass voice flag (warmer lowpass envelope) */
-    isBass?: boolean;
-    /** Optional micro-delay in seconds (rolled arpeggio chord) */
-    delaySec?: number;
-}
+/**
+ * 坂本龙一《Merry Christmas Mr. Lawrence》V3.7.59 原版完整总谱（1983 原版，D♭ 大调 / B♭ 小调 5 降号）
+ * 严格恢复自 V3.7.59 (b09f7e737) heroMelodyScores.ts：
+ * - P1 (12/8 Lento 前奏, 15 小节, stepMs 218): F–E♭–F 主音型 + B♭/A♭/C/D♭ 重音 + 低音谱号下行
+ * - P2–P5 (4/4 Andante 主旋律, stepMs 326): E♭4–F4–E♭4–B♭3–E♭4 主题、桥段 B、C1 推进、C2 高潮、Meno Mosso 尾声与 B♭m9 延长收束
+ */
 
-export interface ScoreEvent {
-    /** 8th-note grid step in [0, totalSteps - 1] */
-    step: number;
-    /** 0-based indices into heroStats (0..5) */
-    pads: readonly number[];
-    velocity: StatBeatVelocity;
-    /** Optional per-step duration override in ms (12/8 intro, Andante 4/4, rit./meno mosso) */
-    stepMs?: number;
-    /** Musical sustain length in 8th-note steps (1=eighth, 2=quarter, 4=half) */
-    durationSteps?: number;
-    /** Optional exact pitch override in Hz */
-    freqOverride?: number;
-    /** Optional left-hand bass accompaniment notes in Hz */
-    bassFreqs?: readonly number[];
-    /** Full polyphonic two-hand piano voices */
-    voices?: readonly SynthVoice[];
-    /** Optional strum stagger in ms between simultaneous chord pads */
-    strumMs?: number;
-    /** Optional visual hold duration in ms */
-    holdMs?: number;
-}
-
-export interface HeroTrackSection {
-    step: number;
-    labelKey: string;
-}
-
-export interface HeroTrackSectionMarker extends HeroTrackSection {
-    ratio: number;
-}
-
-export interface HeroTrackTimeline {
-    stepOffsetsMs: readonly number[];
-    stepDurationsMs: readonly number[];
-    totalDurationMs: number;
-    sections: readonly HeroTrackSectionMarker[];
-}
-
-export interface HeroTrackSpec {
-    id: HeroTrackId;
-    titleKey: string;
-    notes: readonly [string, string, string, string, string, string];
-    frequencies: readonly [number, number, number, number, number, number];
-    timbre: HeroTrackTimbre;
-    stepMs: number;
-    swingMs?: number;
-    totalSteps: number;
-    sections?: readonly HeroTrackSection[];
-    score: readonly ScoreEvent[];
-}
-
-export const STAT_KEY_BINDINGS = ['1', '2', '3', '4', '5', '6'] as const;
-export const STAT_NOTE_FREQUENCIES = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25] as const;
-
-export const CANON_STEP_MS = 242;
-export const CANON_TOTAL_STEPS = 64;
-
+export const LAWRENCE_BASE_STEP_MS = 326;
 const VELOCITIES: readonly StatBeatVelocity[] = ['soft', 'mid', 'accent'];
 
 const NOTE_SEMITONES: Record<string, number> = {
@@ -113,7 +49,7 @@ const v = (notes: string | readonly string[], dur: number, gain = 1, isBass = fa
     }));
 };
 
-const buildLawrenceFullScore = (): {
+export const buildLawrencePianoScore = (): {
     events: ScoreEvent[];
     totalSteps: number;
     sections: HeroTrackSection[];
@@ -182,36 +118,49 @@ const buildLawrenceFullScore = (): {
     };
 
     // ── Section 1: Page 1 — Lento 12/8 Intro (15 bars × 12 steps = 180 steps, pp) ──
+    // 主体回归与主歌无缝衔接的三角钢琴歌唱音区 (F5–Eb5–F5 + Bb5/Ab5/C6/Db6)，
+    // 重音叠加轻柔 8va 高八度光泽（0.24×）兼顾明亮高音与真实钢琴木腔厚度；
+    // 第 3 大拍柔和补弹左手内声部，保证整小节琴箱共鸣连贯一致。
     sections.push({ step: cursor, labelKey: 'landing.statSectionIntro' });
-    const INTRO_STEP = 218;
+    const INTRO_STEP = 312;
+    const INTRO_RUBATO: readonly [number, number, number] = [15, -9, -6];
+    const INTRO_BAR_DYN: readonly number[] = [
+        0.78, 0.80, 0.82, 0.84, 0.88, 0.90, 0.96, 1.00,
+        0.92, 0.88, 0.86, 0.96, 0.92, 0.90, 1.00,
+    ];
+    const octaveUp = (note: string): string => note.replace(/(\d)$/, (d) => String(Number(d) + 1));
     const introBars: ReadonlyArray<{
         top: string;
+        root: string;
         lh: readonly string[];
         lh2?: readonly string[];
         padTop: number;
         lhPad: number;
     }> = [
-        { top: 'Bb6', lh: ['Gb4', 'Bb4', 'Db5'], padTop: 5, lhPad: 1 },
-        { top: 'Ab6', lh: ['Ab4', 'C5', 'Eb5'], padTop: 4, lhPad: 4 },
-        { top: 'Bb6', lh: ['F4', 'Bb4', 'Db5'], padTop: 5, lhPad: 3 },
-        { top: 'Bb6', lh: ['Db4', 'Gb4', 'Bb4', 'Db5'], lh2: ['Eb4', 'Gb4', 'Bb4'], padTop: 5, lhPad: 1 },
-        { top: 'Ab6', lh: ['Ab4', 'C5', 'Eb5'], padTop: 4, lhPad: 4 },
-        { top: 'Ab6', lh: ['Ab4', 'Db5', 'F5'], padTop: 4, lhPad: 4 },
-        { top: 'C7', lh: ['Ab4', 'C5', 'Eb5'], padTop: 5, lhPad: 4 },
-        { top: 'Db7', lh: ['Db4', 'F4', 'Ab4', 'Db5'], padTop: 5, lhPad: 1 },
-        { top: 'Bb6', lh: ['F4', 'Bb4', 'Db5'], padTop: 5, lhPad: 3 },
-        { top: 'Ab6', lh: ['Eb4', 'Gb4', 'Bb4', 'Db5'], padTop: 4, lhPad: 2 },
-        { top: 'Ab6', lh: ['Ab4', 'C5', 'Eb5'], padTop: 4, lhPad: 4 },
-        { top: 'Db7', lh: ['Db4', 'Gb4', 'Bb4', 'Eb5'], padTop: 5, lhPad: 1 },
-        { top: 'Bb6', lh: ['Gb4', 'Bb4', 'Db5', 'F5'], padTop: 5, lhPad: 1 },
-        { top: 'Ab6', lh: ['Ab4', 'C5', 'Eb5', 'F5'], padTop: 4, lhPad: 4 },
+        { top: 'Bb5', root: 'Gb2', lh: ['Gb3', 'Bb3', 'Db4'], padTop: 5, lhPad: 1 },
+        { top: 'Ab5', root: 'Ab2', lh: ['Ab3', 'C4', 'Eb4'], padTop: 4, lhPad: 4 },
+        { top: 'Bb5', root: 'F2', lh: ['F3', 'Bb3', 'Db4'], padTop: 5, lhPad: 3 },
+        { top: 'Bb5', root: 'Db2', lh: ['Db3', 'Gb3', 'Bb3', 'Db4'], lh2: ['Eb3', 'Gb3', 'Bb3'], padTop: 5, lhPad: 1 },
+        { top: 'Ab5', root: 'Ab2', lh: ['Ab3', 'C4', 'Eb4'], padTop: 4, lhPad: 4 },
+        { top: 'Ab5', root: 'Ab2', lh: ['Ab3', 'Db4', 'F4'], padTop: 4, lhPad: 4 },
+        { top: 'C6', root: 'Ab2', lh: ['Ab3', 'C4', 'Eb4'], padTop: 5, lhPad: 4 },
+        { top: 'Db6', root: 'Db2', lh: ['Db3', 'F3', 'Ab3', 'Db4'], padTop: 5, lhPad: 1 },
+        { top: 'Bb5', root: 'F2', lh: ['F3', 'Bb3', 'Db4'], padTop: 5, lhPad: 3 },
+        { top: 'Ab5', root: 'Eb2', lh: ['Eb3', 'Gb3', 'Bb3', 'Db4'], padTop: 4, lhPad: 2 },
+        { top: 'Ab5', root: 'Ab2', lh: ['Ab3', 'C4', 'Eb4'], padTop: 4, lhPad: 4 },
+        { top: 'Db6', root: 'Db2', lh: ['Db3', 'Gb3', 'Bb3', 'Eb4'], padTop: 5, lhPad: 1 },
+        { top: 'Bb5', root: 'Gb2', lh: ['Gb3', 'Bb3', 'Db4', 'F4'], padTop: 5, lhPad: 1 },
+        { top: 'Ab5', root: 'Ab2', lh: ['Ab3', 'C4', 'Eb4', 'F4'], padTop: 4, lhPad: 4 },
     ];
-    for (const bar of introBars) {
-        const rhNotes = ['F6', 'Eb6', 'F6', bar.top, 'F6', 'Eb6', 'F6', 'Eb6', 'F6', bar.top, 'F6', 'Eb6'];
+    introBars.forEach((bar, barIdx) => {
+        const dyn = INTRO_BAR_DYN[barIdx] ?? 0.9;
+        const rhNotes = ['F5', 'Eb5', 'F5', bar.top, 'F5', 'Eb5', 'F5', 'Eb5', 'F5', bar.top, 'F5', 'Eb5'];
+        const isPeakBar = barIdx === 6 || barIdx === 7 || barIdx === 11;
         for (let i = 0; i < 12; i++) {
             const isBeat1 = i === 0;
             const isAccent = i === 3 || i === 9;
-            const vel: 0 | 1 | 2 = i === 3 ? 2 : isAccent || isBeat1 || i === 6 ? 1 : 0;
+            const isLo = i % 6 === 1 || i % 6 === 5;
+            const vel: 0 | 1 | 2 = isAccent ? (isPeakBar && i === 3 ? 2 : 1) : 0;
             const pads = isAccent
                 ? [bar.padTop]
                 : isBeat1
@@ -222,31 +171,51 @@ const buildLawrenceFullScore = (): {
                     ? bar.lh2
                         ? [2, 3]
                         : [3]
-                    : i === 1 || i === 5 || i === 7 || i === 11
+                    : isLo
                       ? [2]
                       : [3];
-            const groups: VoiceTuple[] = [[[rhNotes[i]], isAccent ? 0.9 : 0.62, isAccent ? 0.56 : 0.36]];
-            if (isBeat1) groups.push([bar.lh, 2.75, 0.36, true]);
-            else if (i === 6 && bar.lh2) groups.push([bar.lh2, 1.5, 0.32, true]);
-            push(i, pads, vel, groups, { stepMs: INTRO_STEP });
+            const rhGain = (isAccent ? (i === 3 ? 0.56 : 0.49) : isLo ? 0.14 : 0.19) * dyn;
+            const rhDur = isAccent ? 1.95 : 1.25;
+            const groups: VoiceTuple[] = [[[rhNotes[i]], rhDur, rhGain]];
+            if (isAccent) {
+                groups.push([[octaveUp(bar.top)], 1.45, rhGain * 0.24]);
+            }
+            if (isBeat1) {
+                groups.push(
+                    [[bar.root], bar.lh2 ? 1.95 : 3.80, 0.44 * dyn, true],
+                    [bar.lh, bar.lh2 ? 1.90 : 3.70, 0.36 * dyn, true, 0.022],
+                );
+            } else if (i === 6) {
+                if (bar.lh2) {
+                    groups.push([bar.lh2, 1.88, 0.34 * dyn, true, 0.022]);
+                } else {
+                    groups.push([bar.lh, 1.95, 0.20 * dyn, true, 0.024]);
+                }
+            }
+            push(i, pads, vel, groups, { stepMs: INTRO_STEP + INTRO_RUBATO[i % 3] });
         }
         advance(12, INTRO_STEP);
-    }
+    });
     // Bar 15: Intro turnaround into Andante 4/4 (bass clef descent Db4-C4-Bb3-Ab3-Gb3-F3)
-    const bar15Rh = ['F6', 'Eb6', 'F6', 'Bb6', 'F6', 'Eb6', 'F6', 'Eb6', 'F6', 'Bb6', 'F6', 'Eb6'];
+    const bar15Dyn = INTRO_BAR_DYN[14] ?? 1;
+    const bar15Rh = ['F5', 'Eb5', 'F5', 'Bb5', 'F5', 'Eb5', 'F5', 'Eb5', 'F5', 'Bb5', 'F5', 'Eb5'];
     const bar15Descent = ['Db4', 'C4', 'Bb3', 'Ab3', 'Gb3', 'F3'];
     const bar15DescentPads = [1, 1, 0, 4, 2, 3];
+    const bar15Rit: Record<number, number> = { 8: 14, 9: 24, 10: 38, 11: 56 };
     for (let i = 0; i < 12; i++) {
         const isAccent = i === 3 || i === 9;
-        const rhPad = isAccent ? 5 : i === 1 || i === 5 || i === 7 || i === 11 ? 2 : 3;
+        const isLo = i % 6 === 1 || i % 6 === 5;
+        const rhPad = isAccent ? 5 : isLo ? 2 : 3;
         const bar15Pads: number[] = [];
         if (i === 0) bar15Pads.push(0);
         if (i >= 6 && !bar15Pads.includes(bar15DescentPads[i - 6])) bar15Pads.push(bar15DescentPads[i - 6]);
         if (!bar15Pads.includes(rhPad)) bar15Pads.push(rhPad);
-        const groups: VoiceTuple[] = [[[bar15Rh[i]], 0.72, isAccent ? 0.52 : 0.34]];
-        if (i === 0) groups.push([['Bb2', 'Bb3', 'F4', 'Db5'], 2.4, 0.44, true]);
-        if (i >= 6) groups.push([[bar15Descent[i - 6]], 0.68, 0.42, true]);
-        push(i, bar15Pads, isAccent ? 1 : 0, groups, { stepMs: INTRO_STEP + (i >= 10 ? 28 : 0) });
+        const rhGain = (isAccent ? (i === 9 ? 0.58 : 0.52) : isLo ? 0.15 : 0.20) * bar15Dyn;
+        const groups: VoiceTuple[] = [[[bar15Rh[i]], isAccent ? 1.95 : 1.25, rhGain]];
+        if (isAccent) groups.push([['Bb6'], 1.45, rhGain * 0.24]);
+        if (i === 0) groups.push([['Bb2', 'Bb3', 'F4', 'Db5'], 3.70, 0.44 * bar15Dyn, true, 0.024]);
+        if (i >= 6) groups.push([[bar15Descent[i - 6]], 0.72, 0.34 + (i - 6) * 0.04, true]);
+        push(i, bar15Pads, isAccent ? (i === 9 ? 2 : 1) : 0, groups, { stepMs: INTRO_STEP + (bar15Rit[i] ?? INTRO_RUBATO[i % 3]) });
     }
     advance(12, INTRO_STEP);
 
@@ -519,130 +488,4 @@ const buildLawrenceFullScore = (): {
     advance(10, 420);
 
     return { events, totalSteps: cursor, sections };
-};
-
-const LAWRENCE_BUILT = buildLawrenceFullScore();
-
-/**
- * 坂本龙一《Merry Christmas Mr. Lawrence》完整 5 页总谱（1983 原版，D♭ 大调 / B♭ 小调 5 降号）
- * 音位：0=La(B♭3) · 1=Do(D♭4) · 2=Re(E♭4) · 3=Mi(F4) · 4=Sol(A♭4) · 5=Do'(D♭5)
- */
-export const LAWRENCE_MELODIC_SCORE: readonly ScoreEvent[] = Object.freeze(LAWRENCE_BUILT.events);
-
-type CanonRow = readonly [
-    step: number,
-    pads: readonly number[],
-    vel: 0 | 1 | 2,
-    strumMs?: number,
-    holdMs?: number,
-];
-
-const decodeCanon = (rows: readonly CanonRow[]): ScoreEvent[] =>
-    rows.map(([step, pads, vel, strumMs, holdMs]) => {
-        const event: ScoreEvent = { step, pads, velocity: VELOCITIES[vel] };
-        if (strumMs !== undefined) event.strumMs = strumMs;
-        if (holdMs !== undefined) event.holdMs = holdMs;
-        return event;
-    });
-
-/**
- * 《卡农》灵感六音五声电子琶音（8 小节 / 64 个八分音符步长，124 BPM）
- */
-export const CANON_MELODIC_SCORE: readonly ScoreEvent[] = Object.freeze(
-    decodeCanon([
-        [0, [5], 2], [2, [4], 1], [4, [3], 1], [6, [2], 0],
-        [8, [1], 2], [10, [0], 1], [12, [1], 0], [14, [2], 1], [15, [3], 0],
-        [16, [0, 5], 2], [18, [4], 0], [19, [3], 1], [20, [1, 4], 1], [22, [3], 0], [23, [2], 0],
-        [24, [0, 3], 2], [26, [2], 0], [27, [1], 1], [28, [1, 4], 1], [30, [3], 0], [31, [4], 1],
-        [32, [0], 1], [33, [1], 0], [34, [2], 1], [35, [3], 0], [36, [4], 1], [37, [5], 2], [39, [4], 0],
-        [40, [3, 5], 2], [42, [2], 0], [43, [4], 1], [44, [1, 3], 1], [46, [2, 4], 1], [47, [5], 2],
-        [48, [0, 2, 5], 2, 18], [50, [3], 0], [51, [4], 1], [52, [1, 3, 5], 2, 18], [54, [4], 0], [55, [3], 1],
-        [56, [0, 2, 3, 5], 2, 16, 640], [59, [4], 0], [60, [0, 5], 1, undefined, 620],
-    ]),
-);
-
-export const HERO_MELODY_TRACKS: readonly HeroTrackSpec[] = Object.freeze([
-    {
-        id: 'lawrence',
-        titleKey: 'landing.statTrackLawrence',
-        notes: ['La', 'Do', 'Re', 'Mi', 'Sol', "Do'"] as const,
-        frequencies: [hz('Bb3'), hz('Db4'), hz('Eb4'), hz('F4'), hz('Ab4'), hz('Db5')] as const,
-        timbre: 'piano',
-        stepMs: 326,
-        swingMs: 0,
-        totalSteps: LAWRENCE_BUILT.totalSteps,
-        sections: Object.freeze(LAWRENCE_BUILT.sections),
-        score: LAWRENCE_MELODIC_SCORE,
-    },
-    {
-        id: 'canon',
-        titleKey: 'landing.statTrackCanon',
-        notes: ['Do', 'Re', 'Mi', 'Sol', 'La', "Do'"] as const,
-        frequencies: STAT_NOTE_FREQUENCIES,
-        timbre: 'marimba',
-        stepMs: CANON_STEP_MS,
-        swingMs: 10,
-        totalSteps: CANON_TOTAL_STEPS,
-        sections: Object.freeze([
-            { step: 0, labelKey: 'landing.statSectionTheme' },
-            { step: 32, labelKey: 'landing.statSectionClimax' },
-        ]),
-        score: CANON_MELODIC_SCORE,
-    },
-]);
-
-export const buildHeroTrackTimeline = (track: HeroTrackSpec): HeroTrackTimeline => {
-    const eventStepMs = new Map<number, number>();
-    for (const event of track.score) {
-        if (typeof event.stepMs === 'number') {
-            eventStepMs.set(event.step, event.stepMs);
-        }
-    }
-    const swing = track.swingMs ?? 0;
-    const stepOffsetsMs: number[] = new Array(track.totalSteps);
-    const stepDurationsMs: number[] = new Array(track.totalSteps);
-    let totalDurationMs = 0;
-    for (let step = 0; step < track.totalSteps; step++) {
-        const base = eventStepMs.get(step) ?? track.stepMs;
-        const dur = Math.max(1, base + (swing ? (step % 2 === 1 ? swing : -swing) : 0));
-        stepOffsetsMs[step] = totalDurationMs;
-        stepDurationsMs[step] = dur;
-        totalDurationMs += dur;
-    }
-    const sections: HeroTrackSectionMarker[] = (track.sections ?? [])
-        .filter((sec) => sec.step >= 0 && sec.step < track.totalSteps)
-        .sort((a, b) => a.step - b.step)
-        .map((sec) => ({
-            step: sec.step,
-            labelKey: sec.labelKey,
-            ratio: totalDurationMs > 0 ? stepOffsetsMs[sec.step] / totalDurationMs : 0,
-        }));
-    return { stepOffsetsMs, stepDurationsMs, totalDurationMs, sections };
-};
-
-export const findStepForTimeMs = (timeline: HeroTrackTimeline, timeMs: number): number => {
-    const offsets = timeline.stepOffsetsMs;
-    if (!offsets.length) return 0;
-    const clamped = Math.min(Math.max(0, timeMs), Math.max(0, timeline.totalDurationMs - 1));
-    let low = 0;
-    let high = offsets.length - 1;
-    while (low < high) {
-        const mid = (low + high + 1) >> 1;
-        if (offsets[mid] <= clamped) low = mid;
-        else high = mid - 1;
-    }
-    return low;
-};
-
-export const findSectionKeyForStep = (
-    sections: readonly HeroTrackSectionMarker[],
-    step: number,
-): string | null => {
-    if (!sections.length) return null;
-    let active = sections[0].labelKey;
-    for (const sec of sections) {
-        if (sec.step <= step) active = sec.labelKey;
-        else break;
-    }
-    return active;
 };

@@ -5,13 +5,14 @@ import {
     findStepForTimeMs,
     HERO_MELODY_TRACKS,
     STAT_KEY_BINDINGS,
+    type HeroTimbreMode,
     type HeroTrackId,
     type HeroTrackSectionMarker,
     type HeroTrackSpec,
     type HeroTrackTimeline,
     type ScoreEvent,
     type StatBeatVelocity,
-} from '../data/heroMelodyScores';
+} from '../data/trackCatalog';
 
 export interface StatBeatStateRuntime {
     seq: number;
@@ -29,6 +30,7 @@ export interface HeroStatSequencerRuntimeParams {
     userPulseSeqs: Ref<Record<string, number>>;
     djBeatMap: Ref<Record<string, StatBeatStateRuntime>>;
     currentTrack: Ref<HeroTrackViewMetaRuntime>;
+    timbreMode?: Ref<HeroTimbreMode>;
     isManualMode: Ref<boolean>;
     soundEnabled: Ref<boolean>;
     autoSoundEnabled: Ref<boolean>;
@@ -47,6 +49,7 @@ export interface HeroStatSequencerRuntimeParams {
         isInView?: Ref<boolean>;
     };
     ensureAudioContext: () => AudioContext | null;
+    onPlaybackSessionChange?: (active: boolean) => void;
 }
 
 const SCORE_MAPS = new Map<HeroTrackId, Map<number, ScoreEvent>>();
@@ -81,6 +84,7 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
         userPulseSeqs,
         djBeatMap,
         currentTrack,
+        timbreMode,
         isManualMode,
         soundEnabled,
         autoSoundEnabled,
@@ -93,6 +97,7 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
         isScrubbing,
         options,
         ensureAudioContext,
+        onPlaybackSessionChange,
     } = params;
 
     let trackIndex = 0;
@@ -104,8 +109,8 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
     let lookaheadTimer: number | null = null;
     let nextNoteTime = 0;
     let lastProgressPushAt = 0;
-    let synthModule: typeof import('./heroStatSynth') | null = null;
-    let synthPromise: Promise<typeof import('./heroStatSynth')> | null = null;
+    let synthModule: typeof import('./synth/pianoSynth') | null = null;
+    let synthPromise: Promise<typeof import('./synth/pianoSynth')> | null = null;
     let stopViewWatch: WatchStopHandle | null = null;
     let disposed = false;
     const userPulseTimers = new Map<string, number>();
@@ -145,9 +150,9 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
 
     const canRunSequencer = (): boolean => {
         if (typeof window === 'undefined' || isManualMode.value) return false;
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
-        // 开启声音后只要未离开 LandingView（组件未卸载）就持续演奏
+        // 开启声音后只要引擎未关闭就跨路由与跨标签页持续演奏（后台仅清视觉节拍）
         if (isAutoAudioEnabled()) return true;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
         return isInView() && !options.isReducedMotion();
     };
 
@@ -176,9 +181,9 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
         }
     };
 
-    const loadSynth = (): Promise<typeof import('./heroStatSynth')> => {
+    const loadSynth = (): Promise<typeof import('./synth/pianoSynth')> => {
         if (!synthPromise) {
-            synthPromise = import('./heroStatSynth').then((mod) => {
+            synthPromise = import('./synth/pianoSynth').then((mod) => {
                 synthModule = mod;
                 return mod;
             });
@@ -201,10 +206,11 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
         try {
             const ctx = ensureAudioContext();
             if (!ctx) return;
-            const invoke = (mod: typeof import('./heroStatSynth')) => {
+            const invoke = (mod: typeof import('./synth/pianoSynth')) => {
                 if (!disposed && soundEnabled.value && ctx.state === 'running') {
+                    const effectiveTimbre = !timbreMode || timbreMode.value === 'auto' ? track.timbre : timbreMode.value;
                     mod.muteHeroSynth(ctx, false);
-                    mod.playHeroSynthNote(ctx, track.timbre, freq, velocity, opts);
+                    mod.playHeroSynthNote(ctx, effectiveTimbre, freq, velocity, opts);
                 }
             };
             const playReady = () => {
@@ -376,11 +382,19 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
     const getStepDurationMs = (track: HeroTrackSpec, step: number): number =>
         TRACK_TIMELINES.get(track.id)?.stepDurationsMs[step] ?? track.stepMs;
 
+    const resetToTrack = (nextIdx: number) => {
+        trackIndex = nextIdx;
+        currentTrack.value = getActiveSpec();
+        currentStep = 0;
+        hasWrapped = false;
+        userMuteUntil.clear();
+        clearVisualBeats();
+        syncTrackTimelineMeta();
+    };
+    const advanceToNextTrackAfterFinish = () => resetToTrack((trackIndex + 1) % HERO_MELODY_TRACKS.length);
+
     const runLookaheadTick = () => {
-        if (!canRunSequencer()) {
-            stopSequencer();
-            return;
-        }
+        if (!canRunSequencer()) { stopSequencer(); return; }
         const hwCtx = getHardwareClock();
         if (!hwCtx) {
             if (lookaheadTimer !== null && typeof window.clearInterval === 'function') {
@@ -390,35 +404,26 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
             scheduleNextStep(120);
             return;
         }
+        // 后台标签页定时器会被节流到 ~1000ms，放宽 lookahead 保证音频无缝连续
+        const lookaheadSec = typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 1.35 : LOOKAHEAD_WINDOW_SEC;
         // 页面挂起恢复后如果时钟滞后过多，直接对齐当下，避免连串补音
-        if (nextNoteTime < hwCtx.currentTime - 0.35) {
-            nextNoteTime = hwCtx.currentTime + 0.04;
-        }
-        while (nextNoteTime < hwCtx.currentTime + LOOKAHEAD_WINDOW_SEC) {
+        if (nextNoteTime < hwCtx.currentTime - 0.35) nextNoteTime = hwCtx.currentTime + 0.04;
+        while (nextNoteTime < hwCtx.currentTime + lookaheadSec) {
             const track = getActiveSpec();
             const playedStep = currentStep;
             playStep(playedStep, nextNoteTime, hwCtx);
             nextNoteTime += getStepDurationMs(track, playedStep) / 1000;
             if (playedStep + 1 >= track.totalSteps) {
+                if (isAutoAudioEnabled()) { advanceToNextTrackAfterFinish(); nextNoteTime += 0.55; break; }
                 hasWrapped = true;
                 currentStep = 0;
-            } else {
-                currentStep = playedStep + 1;
-            }
+            } else currentStep = playedStep + 1;
         }
         const timeline = getActiveTimeline();
         if (timeline.totalDurationMs > 0) {
-            const leadMs = Math.max(0, (nextNoteTime - hwCtx.currentTime) * 1000);
-            const rawMs = (timeline.stepOffsetsMs[currentStep] ?? 0) - leadMs;
-            if (rawMs < 0) {
-                const displayMs = hasWrapped
-                    ? ((rawMs % timeline.totalDurationMs) + timeline.totalDurationMs) % timeline.totalDurationMs
-                    : 0;
-                updateProgressAtMs(displayMs);
-            } else {
-                if (currentStep > 0) hasWrapped = false;
-                updateProgressAtMs(rawMs % timeline.totalDurationMs);
-            }
+            const rawMs = (timeline.stepOffsetsMs[currentStep] ?? 0) - Math.max(0, (nextNoteTime - hwCtx.currentTime) * 1000);
+            if (rawMs < 0) updateProgressAtMs(hasWrapped ? ((rawMs % timeline.totalDurationMs) + timeline.totalDurationMs) % timeline.totalDurationMs : 0);
+            else { if (currentStep > 0) hasWrapped = false; updateProgressAtMs(rawMs % timeline.totalDurationMs); }
         }
     };
 
@@ -426,10 +431,7 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
         if (!canRunSequencer()) return;
         const hwCtx = getHardwareClock();
         if (hwCtx) {
-            if (stepTimer !== null) {
-                window.clearTimeout(stepTimer);
-                stepTimer = null;
-            }
+            if (stepTimer !== null) { window.clearTimeout(stepTimer); stepTimer = null; }
             if (lookaheadTimer === null) {
                 nextNoteTime = hwCtx.currentTime + Math.max(0.03, Math.min(0.25, delayMs / 1000));
                 lookaheadTimer = window.setInterval(runLookaheadTick, LOOKAHEAD_INTERVAL_MS);
@@ -438,15 +440,20 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
             return;
         }
         if (stepTimer !== null) window.clearTimeout(stepTimer);
+        // timer 与 hardware lookahead 互斥：AudioContext 挂起/恢复竞态下避免双调度器叠音
+        if (lookaheadTimer !== null && typeof window.clearInterval === 'function') {
+            window.clearInterval(lookaheadTimer);
+            lookaheadTimer = null;
+        }
         stepTimer = window.setTimeout(() => {
             stepTimer = null;
             if (!canRunSequencer()) return;
             const track = getActiveSpec();
             const playedStep = currentStep;
-            const timeline = getActiveTimeline();
-            updateProgressAtMs(timeline.stepOffsetsMs[playedStep] ?? 0, playedStep);
+            updateProgressAtMs(getActiveTimeline().stepOffsetsMs[playedStep] ?? 0, playedStep);
             playStep(playedStep);
-            currentStep = (currentStep + 1) % track.totalSteps;
+            if (playedStep + 1 >= track.totalSteps && isAutoAudioEnabled()) { advanceToNextTrackAfterFinish(); scheduleNextStep(550); return; }
+            currentStep = (playedStep + 1) % track.totalSteps;
             scheduleNextStep(getStepDurationMs(track, playedStep));
         }, delayMs);
     };
@@ -524,18 +531,13 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
         startSequencer(260);
     };
 
-    const switchTrack = () => {
-        trackIndex = (trackIndex + 1) % HERO_MELODY_TRACKS.length;
-        currentTrack.value = getActiveSpec();
-        currentStep = 0;
-        hasWrapped = false;
+    const switchTrack = (delta?: unknown) => {
+        const step = typeof delta === 'number' && Number.isFinite(delta) ? Math.trunc(delta) : 1;
+        const len = HERO_MELODY_TRACKS.length;
         synthModule?.cutHeroSynthTail(ensureAudioContext());
-        userMuteUntil.clear();
-        syncTrackTimelineMeta();
         stopSequencer();
-        if (!isManualMode.value) {
-            startSequencer(180);
-        }
+        resetToTrack((((trackIndex + step) % len) + len) % len);
+        if (!isManualMode.value) startSequencer(180);
     };
 
     const startAutoAudioWhenReady = (): AudioContext | null => {
@@ -555,6 +557,7 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
         return ctx;
     };
 
+    const setTimbreMode = (mode: HeroTimbreMode) => { if (timbreMode) timbreMode.value = mode; synthModule?.cutHeroSynthTail(ensureAudioContext()); };
     const toggleSound = () => {
         const next = !isAudioActive.value;
         soundEnabled.value = next;
@@ -579,11 +582,19 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
 
     const onVisibilityChange = () => {
         if (document.visibilityState === 'hidden') {
+            if (isAutoAudioEnabled()) {
+                clearVisualBeats();
+                return;
+            }
             synthModule?.muteHeroSynth(ensureAudioContext(), true);
+            onPlaybackSessionChange?.(false);
             stopSequencer();
         } else if (canRunSequencer()) {
+            if (isAudioActive.value) onPlaybackSessionChange?.(true);
             synthModule?.muteHeroSynth(ensureAudioContext(), false);
-            startSequencer(420);
+            if (stepTimer === null && lookaheadTimer === null) {
+                startSequencer(420);
+            }
         }
     };
 
@@ -606,7 +617,10 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
 
     const onStatClick = (key: string) => {
         const padIdx = options.getKeys().indexOf(key);
-        if (!isManualMode.value) {
+        if (options.isTouchMode() && !isManualMode.value) {
+            isManualMode.value = true;
+            stopSequencer();
+        } else if (!isManualMode.value) {
             userMuteUntil.set(key, Date.now() + 720);
         }
         triggerUserPad(key, padIdx >= 0 ? padIdx : undefined, { playTone: true });
@@ -644,6 +658,8 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
                 },
             );
         }
+        // 重建运行时后 trackIndex 归零，回写曲目元数据避免标题与实际演奏曲目不一致
+        currentTrack.value = getActiveSpec();
         syncTrackTimelineMeta();
         if (mountOpts?.autoStart === false) {
             if (soundEnabled.value) {
@@ -671,18 +687,5 @@ export function createHeroStatSequencerRuntime(params: HeroStatSequencerRuntimeP
         clearStatPulse();
     };
 
-    return {
-        mount,
-        dispose,
-        clearStatPulse,
-        onStatClick,
-        onKeydown,
-        resumeAutoMelody,
-        switchTrack,
-        toggleSound,
-        previewSeek,
-        seekToRatio,
-        startSequencer,
-        stopSequencer,
-    };
+    return { mount, dispose, clearStatPulse, onStatClick, onKeydown, resumeAutoMelody, switchTrack, setTimbreMode, toggleSound, previewSeek, seekToRatio, startSequencer, stopSequencer };
 }

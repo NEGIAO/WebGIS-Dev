@@ -37,7 +37,7 @@ python Scripts/CheckVueParadigm.py frontend/src
 python Scripts/CheckUiConventions.py
 python Scripts/CheckVersionConsistency.py
 python Scripts/CheckArchGuardrails.py --quiet
-python Scripts/CheckBundleBudget.py   # run after frontend npm run build
+python Scripts/CheckBundleBudget.py   # run after frontend `npm ci && npm run build` (closure hard gates; baseline updates are CI-only)
 
 # Frontend & Backend checks
 cd frontend && npm run typecheck && npx eslint src --max-warnings=0 && npx vitest run

@@ -1,8 +1,9 @@
 /**
  * Message.vue 实例逻辑（吐司岛消息组件）
  */
-import { defineComponent, onUnmounted, ref, toRef, watch, type PropType } from 'vue';
+import { computed, defineComponent, onUnmounted, ref, toRef, watch, type PropType } from 'vue';
 import { AlertTriangle, CheckCircle, Info, Soup } from '@lucide/vue';
+import { globalMusicState } from '@common/music/services/globalMusicBridge';
 import { useMessageIslandMotion } from '@common/shell/useMessageIslandMotion';
 import { useLocale } from '@common/app/useLocale';
 
@@ -17,6 +18,9 @@ export class Instance {
     public pauseAllTimers: any;
     public resumeAllTimers: any;
     public cssVars: Record<string, string>;
+    public isBelowTopBar = computed(
+        () => globalMusicState.topBarMounted && globalMusicState.active,
+    );
     public countdownSeconds = ref<Record<string, number>>({});
     private getRemainingMs: (id: any) => number | null;
     private countdownTimer: ReturnType<typeof globalThis.setInterval> | null = null;

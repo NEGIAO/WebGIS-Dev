@@ -137,6 +137,8 @@
                         type="button"
                         class="hero-play-hint__btn hero-play-hint__btn--track"
                         :title="t('landing.statKeySwitchTrack')"
+                        @pointerenter="prefetchFullPlaybackChunks"
+                        @focus="prefetchFullPlaybackChunks"
                         @click="switchTrack"
                     >
                         <Disc3
@@ -151,7 +153,9 @@
                         :aria-label="isAudioActive ? t('landing.statKeySoundOn') : t('landing.statPlayFullTitle')"
                         :title="isAudioActive ? t('landing.statKeySoundOn') : t('landing.statPlayFullTitle')"
                         :aria-busy="isLoadingFull || undefined"
-                        @click="toggleSound"
+                        @pointerenter="prefetchFullPlaybackChunks"
+                        @focus="prefetchFullPlaybackChunks"
+                        @click="onSoundButtonClick"
                     >
                         <Volume2
                             v-if="isAudioActive"
@@ -271,6 +275,8 @@
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Disc3, GitFork, Keyboard, MapPinned, Music, Play, Rocket, Star, Volume2, VolumeX } from '@lucide/vue';
 import BrandIcon from '@common/ui/BrandIcon.vue';
+import { setGlobalMusicLaunchOrigin } from '@common/music/services/globalMusicBridge';
+import { prefetchFullPlaybackChunks } from '@common/music/services/musicPreload';
 import { useHeroRingMeteors } from '../../composables/useHeroRingMeteors';
 import { STAT_KEY_BINDINGS, useHeroStatSequencer } from '../../composables/useHeroStatSequencer';
 
@@ -371,6 +377,7 @@ const {
     isTouchMode,
     hoveredStatKey,
     isInView: isHeroInView,
+    persistGlobal: true,
 });
 
 const onStatPointerEnter = (event: PointerEvent, key: string) => {
@@ -417,6 +424,14 @@ const resetStatTilt = (event: PointerEvent) => {
 const onStatPointerLeave = (event: PointerEvent, key: string) => {
     if (hoveredStatKey.value === key) hoveredStatKey.value = null;
     resetStatTilt(event);
+};
+
+const onSoundButtonClick = (event: MouseEvent) => {
+    if (!isAudioActive.value) {
+        const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+        if (rect && rect.width > 0) setGlobalMusicLaunchOrigin({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    }
+    toggleSound();
 };
 
 defineExpose({ heroBgEl, heroStatsEl });
@@ -1870,17 +1885,68 @@ defineExpose({ heroBgEl, heroStatsEl });
     }
 
     .hero-play-hint {
-        width: min(320px, calc(100% - 1rem));
+        width: min(360px, 100%);
         padding: 0.36rem 0.65rem;
-        margin: 0 auto 1.25rem;
+        margin: 0 auto 1.15rem;
+    }
+
+    .hero-play-hint.is-audio-open {
+        padding: 0.36rem 0.65rem 0.42rem;
+    }
+
+    .hero-play-hint__row {
+        max-width: 100%;
+    }
+
+    .hero-play-hint__btn--track {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .hero-play-hint__btn--track span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .hero-section::before,
+    .hero-section::after {
+        content: '';
+        display: block;
+    }
+
+    .hero-section::before {
+        flex: 0.65 1 0;
+        max-height: clamp(1rem, 6vh, 3.5rem);
+        max-height: clamp(1rem, 6svh, 3.5rem);
+    }
+
+    .hero-section::after {
+        flex: 1 1 0;
     }
 
     .hero-inner {
-        padding-top: 3.5rem;
+        margin: 0 auto;
+        padding-top: 0;
+    }
+
+    .hero-eyebrow {
+        margin-bottom: 1.25rem;
+    }
+
+    .hero-title::after {
+        margin-top: 0.75rem;
     }
 
     .hero-actions {
-        margin-top: 1.25rem;
+        margin-top: 0.9rem;
+        margin-bottom: 1rem;
+        gap: 0.85rem;
+    }
+
+    .github-live {
+        margin-bottom: 0;
     }
 
     .hero-inner .hero-stats {
@@ -1956,17 +2022,18 @@ defineExpose({ heroBgEl, heroStatsEl });
 
 @media (max-width: 768px) {
     .hero-section {
-        padding: 3rem 1rem 0;
+        padding: 0.75rem 1rem 1rem;
     }
 
     .hero-title {
+        margin-bottom: 0.95rem;
         font-size: 1.8rem;
     }
 
     .hero-subtitle {
         max-width: 34rem;
         padding: 0 0.5rem;
-        margin-bottom: 2rem;
+        margin-bottom: 1.65rem;
         font-size: 0.88rem;
         line-height: 1.75;
     }

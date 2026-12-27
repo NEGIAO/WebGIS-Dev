@@ -33,7 +33,7 @@
 WebGIS_Dev/
 ├── .github/
 │   ├── codeql/codeql-config.yml       # CodeQL 默认高精安全套件与 paths-ignore 排除配置
-│   └── workflows/                     # CI/CD（前端多渠道静态部署 + 全栈 HF Space 单容器部署 + CodeQL）
+│   └── workflows/                     # CI/CD（PR Check + 前端多渠道静态部署 + 全栈 HF Space 单容器部署 + CodeQL + 包体积基线 CI 实测更新）
 │
 ├── frontend/                          # 前端工程（Vue 3 + Vite + OpenLayers + Cesium）
 │   └── src/                           # 详细文件树见 frontend-structure.md
@@ -60,9 +60,9 @@ WebGIS_Dev/
 │   ├── CheckVueParadigm.py            # Vue 视图/实例分离范式完整性门禁（单 script src / 样式内聚禁外置 src / 零宏 / 零保留前缀 / 零原型公有方法）
 │   ├── CheckVersionConsistency.py     # 版本号一致性门禁（README 简介行/版本表首行/页脚 ⇄ CHANGELOG 首条；版本表恒定 3 行）
 │   ├── CheckArchGuardrails.py         # 架构防腐化门禁（前后端零环、禁遗留桶/纯通配垫片、Vue 内联脚本上限、超长文件棘轮）
-│   ├── CheckBundleBudget.py           # 前端包体积棘轮门禁（entry JS / 静态闭包 / 核心分片 gzip 只降不增）
+│   ├── CheckBundleBudget.py           # 前端包体积棘轮门禁（入口/路由静态闭包 gzip 硬指标 + entry_js 告警；工具链一致性校验）
 │   ├── arch-guardrails-baseline.json  # CheckArchGuardrails 的棘轮基线（--update 收紧）
-│   ├── bundle-budget-baseline.json    # CheckBundleBudget 的棘轮基线（--update 收紧）
+│   ├── bundle-budget-baseline.json    # CheckBundleBudget 的棘轮基线（仅 bundle-budget-baseline workflow CI 实测更新）
 │   ├── BenchmarkBackend.py            # 开发期后端热点性能基准脚本（tracker/广播/瓦片下载阻塞/SQLite/SSE，不进 HF 运行时）
 │   ├── campus_fine_3d.py              # 校园正射影像 LOD2.5 精细三维建模与 GLB 直出（Blender 3.6+/4.x/5.x）
 │   ├── campus_output/                 # 建模脚本运行产物（campus_fine_3d.glb / verify_topdown.png，不入源码门禁）

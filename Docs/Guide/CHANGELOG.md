@@ -6,6 +6,17 @@
 
 ## 版本记录
 
+### V3.7.60 (2026-12-27) — 全站常驻琴音播放器与多曲目/多音色升级、包体积门禁 CI 基线与 Node 24 工具链锁步
+
+> 合并审查与发布记录见 [2026-12-27-v3760-staged-review-release.md](../LLM_record/26-12/2026-12-27/2026-12-27-v3760-staged-review-release.md)；包体积门禁与 Node 24 升级见 [2026-12-27-bundle-budget-ci-baseline.md](../LLM_record/26-12/2026-12-27/2026-12-27-bundle-budget-ci-baseline.md)、[2026-12-27-node24-upgrade-and-worktree-merge.md](../LLM_record/26-12/2026-12-27/2026-12-27-node24-upgrade-and-worktree-merge.md)；音乐域其余设计/修复日志见 `Docs/LLM_record/26-12/2026-12-27/`。
+
+- **全站常驻琴音播放器与音乐领域重构**：音乐相关文件统一收拢至 `frontend/src/domains/common/music/`（`components/`、`composables/`、`services/synth/`、`data/scores/`），新增三首钢琴曲目（默认《Are You Lost》20 小节节选、《Merry Christmas Mr. Lawrence》5 页 104 小节、《我好想你》完整版）与 7 档统一音色（默认/清透钢琴/晶莹钢琴/温润钢琴/八音盒/风琴/吉他）；全站播放器跨路由/跨标签保持播放，桌面端停靠 TopBar、窄屏/地图页自动悬浮避让，支持 Landing/Register → TopBar 彗星轨迹滑翔与 `GlobalLoading` 退场后延后起飞；补全 iOS `audioSession.type = 'playback'` 与静音 WAV 锚点外放兜底、触控点击暂停自动演奏、Message 吐司避让 TopBar 内嵌播放器，首屏完整演奏/runtime/synth/Dock 严格按需分包并在 hover/focus 意图预热。
+- **本次审查修复**：关闭全站播放器后 15s 纯视觉预览从第 0 步重新开始并重挂 `visibilitychange`/外部点击监听；runtime/synth 动态导入失败时回收幽灵播放态（`hasActivatedAudio`/Dock/iOS 会话/launchOrigin）；风琴循环缓冲按缓冲长度整数周期量化消除 2.4s 循环点爆音；节拍调度器 timer 与 hardware lookahead 互斥避免挂起恢复叠音；Dock 异步轨迹与到达脉冲增加卸载守卫；`musicPreload` 任一预热失败允许重试；`CheckBundleBudget.py --update` 拒绝静默移除已登记硬指标并补回归用例。
+- **包体积门禁本地/CI 基线根治**：定位 PR #115 门禁失败根因为本地陈旧 `node_modules`（vite 8.3.5 / rolldown 1.2.15）与 lockfile（vite 8.4.4 / rolldown 1.5.1）分包策略不同；硬指标改为分包归属无关的入口/路由静态闭包 gzip（`entry_closure` / `landing_view_closure` / `home_view_closure` / `cesium_container_closure`），`entry_js` 单分片降级为告警指标并引入 ±0.5 kB 跨平台容差；`--update` 仅允许 `CI=true`，新增 `.github/workflows/bundle-budget-baseline.yml` 作为基线唯一更新入口；基线重定：`entry_closure_gzip_kb` 83.96、`home_view_closure_gzip_kb` 577.31、`landing_view_closure_gzip_kb` 113.18、`cesium_container_closure_gzip_kb` 833.84、`entry_js_gzip_kb` 83.33（告警）。
+- **Node 24 工具链锁步**：`frontend/.nvmrc` 锁定 `24`，`frontend/package.json` 新增 `engines.node`（`>=24 <25`）与 `packageManager`（`npm@11.18.0`），新增 `frontend/.npmrc`（`engine-strict=true`）；`pre-check.yml`、`deploy.yml`、`bundle-budget-baseline.yml` 统一 `node-version-file: frontend/.nvmrc` 与 `npm ci`（移除 `npm ci || npm install` 静默回退）；`vite.config.ts` 构建/启动前校验已安装 vite/rolldown/terser 与 lockfile 一致、Node 主版本满足 engines，不一致直接报错提示 `npm ci`；`rollupOptions` 更名 `rolldownOptions` 并保留 rolldown 默认自动分包。
+- **51.la 监控 CORS 修复**：`frontend/public/min-enhanced.js` 动态加载 `sdk.51.la/perf/js-sdk-perf.min.js` 时不再强制 `crossOrigin="anonymous"`，避免 CDN 边缘缺 ACAO 头被 CORS 拦截；补回归断言。
+- **测试与文档**：`Scripts/tests/test_maintenance_gates.py` 新增本地 `--update` 拒绝、CI 收紧、真实增长拦截、告警指标不阻断、硬指标缺失基线/更新拒绝移除等回归；`frontend/tests/ui/landingStatItems.test.ts` 覆盖三曲/音色/全站 Dock/预览恢复；同步 `README.md` 三处、`AGENTS.md`、`dev-conventions.md`、`project-structure.md`、`frontend-structure.md`、`frontend/README.md`、`Docs/Architecture/cicd-pipeline.md`、`Docs/Architecture/system-architecture.md`。
+
 ### V3.7.59 (2026-12-27) — 2D/3D 路线与范围取景框升级、Cesium 渲染/TOC 闭环修复、落地页首屏 15s 预览与按需分包 GPU/移动端适配及全面审查修复
 
 > 合并审查与发布记录见 [2026-12-27-v3759-staged-review-release.md](../LLM_record/26-12/2026-12-27/2026-12-27-v3759-staged-review-release.md)；首屏 15s 预览与 GPU 优化见 [2026-12-27-landing-hero-15s-preview-ondemand-gpu.md](../LLM_record/26-12/2026-12-27/2026-12-27-landing-hero-15s-preview-ondemand-gpu.md)；其余 20 份功能与修复设计日志见 `Docs/LLM_record/26-12/2026-12-26/` 与 `Docs/LLM_record/26-12/2026-12-27/`。
