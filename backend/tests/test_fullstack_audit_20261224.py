@@ -529,12 +529,12 @@ def test_georef_restore_strips_mime_params_and_checks_magic():
     """restore 必须剥离 MIME 参数并无条件校验文件魔数，拒绝伪造 image/png。"""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from api.auth import require_login
+    from api.auth import require_api_access_or_guest_noconsume
     from domains.tiles.georef import router as georef_router
 
     app = FastAPI()
     app.include_router(georef_router.router)
-    app.dependency_overrides[require_login] = lambda: {"username": "magic-tester", "role": "registered"}
+    app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: {"username": "magic-tester", "role": "registered"}
 
     with TestClient(app) as client:
         resp = client.post(

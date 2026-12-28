@@ -247,6 +247,62 @@
                                                 />
                                             </button>
                                             <template v-if="isProviderOpen(cat.category, prov.provider)">
+                                                <div
+                                                    v-if="cat.category === 'historical' && prov.provider === 'ESRI Wayback'"
+                                                    class="wayback-filter-bar"
+                                                    @click.stop
+                                                    @mousedown.stop
+                                                >
+                                                    <div class="wayback-filter-actions">
+                                                        <button
+                                                            type="button"
+                                                            class="wayback-filter-btn"
+                                                            :class="{ active: waybackFilterActive }"
+                                                            :disabled="waybackFilterLoading"
+                                                            @click.stop="filterWaybackByView"
+                                                        >
+                                                            <LoaderCircle
+                                                                v-if="waybackFilterLoading"
+                                                                class="wayback-spin"
+                                                                :size="12"
+                                                                :stroke-width="2.2"
+                                                            />
+                                                            <FilterIcon
+                                                                v-else
+                                                                :size="12"
+                                                                :stroke-width="2.2"
+                                                            />
+                                                            <span>{{ waybackFilterLoading ? t('basemapCatalog.waybackFiltering') : t('basemapCatalog.waybackFilterView') }}</span>
+                                                        </button>
+                                                        <button
+                                                            v-if="waybackFilterActive"
+                                                            type="button"
+                                                            class="wayback-filter-reset"
+                                                            @click.stop="clearWaybackFilter"
+                                                        >
+                                                            <RotateCcw
+                                                                :size="11"
+                                                                :stroke-width="2.2"
+                                                            />
+                                                            <span>{{ t('basemapCatalog.waybackFilterReset') }}</span>
+                                                        </button>
+                                                    </div>
+                                                    <div
+                                                        v-if="waybackFilterError"
+                                                        class="wayback-filter-hint is-error"
+                                                    >{{ t('basemapCatalog.waybackFilterFailed') }}</div>
+                                                    <div
+                                                        v-else-if="waybackFilterActive && waybackFilterSummary"
+                                                        class="wayback-filter-hint"
+                                                    >{{ waybackFilterSummary.changedCount > 0
+                                                        ? t('basemapCatalog.waybackFilterSummary', {
+                                                            changed: waybackFilterSummary.changedCount,
+                                                            total: waybackFilterSummary.totalReleases,
+                                                            zoom: waybackFilterSummary.zoom,
+                                                        })
+                                                        : t('basemapCatalog.waybackFilterEmpty')
+                                                    }}</div>
+                                                </div>
                                                 <!-- V3.7.16：第三级坐标目录已整体移除，条目平铺在服务商层，坐标由条目徽标承载 -->
                                                 <div
                                                     v-for="entry in prov.entries"
@@ -401,17 +457,37 @@
             <div
                 v-if="selectedLayer === 'custom'"
                 class="custom-url-wrapper"
+                :class="{ 'is-collapsed': isCustomPanelCollapsed }"
             >
-                <div class="custom-url-head">
+                <button
+                    type="button"
+                    class="custom-url-head"
+                    :aria-expanded="!isCustomPanelCollapsed"
+                    aria-controls="custom-basemap-body"
+                    :title="isCustomPanelCollapsed ? t('layer.expandCustomService') : t('layer.collapseCustomService')"
+                    @click.stop="toggleCustomPanelCollapse"
+                >
                     <span class="custom-url-head-title">
                         <Link2
                             :size="12"
                             :stroke-width="2.2"
                         />
-                        {{ t('layer.customService') }}
+                        <span>{{ t('layer.customService') }}</span>
                     </span>
-                    <span class="custom-url-head-badge">{{ t('layer.autoDetect') }}</span>
-                </div>
+                    <span class="custom-url-head-badge">{{ detectedServiceInfo?.name || t('layer.autoDetect') }}</span>
+                    <ChevronDown
+                        class="custom-url-chevron"
+                        :class="{ open: !isCustomPanelCollapsed }"
+                        :size="14"
+                        :stroke-width="2.2"
+                    />
+                </button>
+
+                <div
+                    v-show="!isCustomPanelCollapsed"
+                    id="custom-basemap-body"
+                    class="custom-url-body"
+                >
 
                 <div class="custom-url-field">
                     <label
@@ -596,6 +672,7 @@
                         searchable
                         @change="onWmsLayerChange"
                     />
+                </div>
                 </div>
             </div>
 
@@ -1702,6 +1779,79 @@
     transition: transform var(--toc-transition-normal);
 }
 
+.wayback-filter-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 10px 6px 22px;
+    border-bottom: 1px dashed var(--toc-border-light);
+}
+
+.wayback-filter-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.wayback-filter-btn,
+.wayback-filter-reset {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--toc-border-light);
+    background: var(--toc-primary-bg);
+    color: var(--toc-text-secondary);
+    font-size: 11px;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.wayback-filter-btn:hover:not(:disabled),
+.wayback-filter-reset:hover:not(:disabled) {
+    border-color: var(--brand-primary);
+    color: var(--brand-primary);
+}
+
+.wayback-filter-btn.active {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    border-color: rgba(var(--brand-primary-rgb), 0.45);
+    color: var(--brand-primary);
+    font-weight: 600;
+}
+
+.wayback-filter-btn:disabled {
+    opacity: 0.7;
+    cursor: wait;
+}
+
+.wayback-filter-hint {
+    font-size: 10px;
+    color: var(--toc-text-light);
+    line-height: 1.3;
+}
+
+.wayback-filter-hint.is-error {
+    color: var(--danger);
+}
+
+.wayback-spin {
+    animation: wayback-spin-anim 0.9s linear infinite;
+}
+
+@keyframes wayback-spin-anim {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(360deg);
+    }
+}
+
 .year-chevron.open {
     transform: rotate(90deg);
 }
@@ -1735,17 +1885,63 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 10px;
+    padding: 8px 10px 10px;
+    min-width: 0;
     border-radius: 10px;
     background: var(--bg-brand-light);
+    box-sizing: border-box;
+}
+
+.custom-url-wrapper.is-collapsed {
+    gap: 0;
+    padding: 4px 10px;
 }
 
 .custom-url-head {
+    width: 100%;
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 0 1px 6px;
+    padding: 2px 1px 6px;
+    border: none;
     border-bottom: 1px solid rgba(var(--brand-primary-rgb), 0.12);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+    border-radius: 6px;
+    transition: background-color 0.15s ease;
+}
+
+.custom-url-head:hover {
+    background: rgba(var(--brand-primary-rgb), 0.06);
+}
+
+.custom-url-head:focus-visible {
+    outline: 2px solid rgba(var(--brand-primary-rgb), 0.45);
+    outline-offset: 1px;
+}
+
+.custom-url-wrapper.is-collapsed .custom-url-head {
+    padding: 2px 1px;
+    border-bottom-color: transparent;
+}
+
+.custom-url-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.custom-url-chevron {
+    flex-shrink: 0;
+    color: var(--toc-text-light);
+    transition: transform 0.18s ease;
+}
+
+.custom-url-chevron.open {
+    transform: rotate(180deg);
 }
 
 .custom-url-head-title {
@@ -2661,6 +2857,31 @@
         height: 44px;
     }
 
+    .custom-url-wrapper {
+        padding: 4px 10px 10px;
+        max-height: min(52vh, 360px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .custom-url-wrapper.is-collapsed {
+        padding: 0 10px;
+        overflow: visible;
+    }
+
+    .custom-url-head {
+        min-height: 40px;
+        padding: 0 2px;
+    }
+
+    .custom-url-head-badge {
+        max-width: 42%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
     .custom-url-input {
         font-size: 13px;
     }
@@ -2722,6 +2943,13 @@
 
     .history-year-toggle {
         min-height: 40px;
+    }
+
+    .wayback-filter-btn,
+    .wayback-filter-reset {
+        min-height: 40px;
+        padding: 0 12px;
+        font-size: 12px;
     }
 
     .custom-select-option {
@@ -2795,6 +3023,11 @@
     .layer-switcher:has(.custom-url-wrapper),
     .layer-switcher:has(.cesium-overlay-toggles) {
         height: auto;
+    }
+
+    .custom-url-wrapper:not(.is-collapsed) {
+        max-height: min(46vh, 220px);
+        overflow-y: auto;
     }
 
     /* 工具条：显式 40px 高 + space-evenly 均布；隐藏竖线为 320–360px 窄屏留出触控余量 */

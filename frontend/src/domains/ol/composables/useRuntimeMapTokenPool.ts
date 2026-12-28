@@ -62,8 +62,11 @@ export function createRuntimeMapTokenPool({
     getEmitBaseLayersChangeBatched,
     message,
 }: Record<string, any>) {
-    /** 应用运行时 token：token 变化时重建底图配置，并迁移既有可见性/透明度状态 */
-    function applyRuntimeMapTokens(tokens: any = {}) {
+    /** 应用运行时 token：token 变化时重建底图配置，并迁移既有可见性/透明度状态；可选重建当前活跃图层 source */
+    function applyRuntimeMapTokens(
+        tokens: any = {},
+        options: { rebuildActiveLayers?: boolean } = {},
+    ) {
         const nextTiandituTk = String(tokens.tiandituTk || '').trim();
         const nextOvitalTdtkey = String(tokens.ovitalTdtkey || '').trim();
         const nextHenuArcgisToken = String(tokens.henuArcgisToken || '').trim();
@@ -73,6 +76,11 @@ export function createRuntimeMapTokenPool({
             getHenuArcgisToken && nextHenuArcgisToken && nextHenuArcgisToken !== getHenuArcgisToken(),
         );
         if (!tiandituChanged && !ovitalChanged && !henuArcgisChanged) return;
+
+        const changedPools: string[] = [];
+        if (tiandituChanged) changedPools.push('tianditu_tk');
+        if (ovitalChanged) changedPools.push('ovital_tdtkey');
+        if (henuArcgisChanged) changedPools.push('henu_arcgis_token');
 
         /** 迁移用的旧图层 UI 状态快照 */
         type LayerUiState = { visible: boolean; opacity: number };
@@ -147,12 +155,44 @@ export function createRuntimeMapTokenPool({
             });
         });
         layerListRef.value = mergedList;
+
+        // 地图已完成初始化后才收到 token（弱网延迟重试 / 其他组件后加载）时，
+        // 必须重置受影响的活跃底图 source 并重建，否则仍保留空 token 的失败瓦片源。
+        if (options.rebuildActiveLayers && mapInstanceRef?.value) {
+            const activeStack = resolvePresetLayerIds(selectedLayerRef.value);
+            const candidateIds = Array.isArray(activeStack) && activeStack.length
+                ? activeStack
+                : [selectedLayerRef.value];
+            const affectedLayerIds = [...new Set(
+                candidateIds
+                    .map((id: any) => String(id || '').trim())
+                    .filter((id: string) => {
+                        const poolKey = resolveRuntimeTokenPoolKey(id);
+                        return !!poolKey && changedPools.includes(poolKey);
+                    }),
+            )];
+            if (affectedLayerIds.length) {
+                const previouslyMonitored = affectedLayerIds.filter(
+                    (id) => Boolean(layerInstances[id]?.get?.(`_isTimeoutMonitored_${id}`)),
+                );
+                affectedLayerIds.forEach(resetLayerSourceForRuntimeToken);
+                getSwitchLayerById()?.(selectedLayerRef.value, {
+                    onUpdated: () => {
+                        getEmitBaseLayersChangeBatched()?.();
+                        mapInstanceRef.value?.updateSize?.();
+                    },
+                });
+                previouslyMonitored.forEach(attachRuntimeTokenMonitor);
+            }
+        }
     }
 
     /** 启动时拉取运行时 token 并应用 */
-    async function hydrateRuntimeMapTokens() {
-        const tokens = await loadRuntimeMapTokens({ silent: false });
-        applyRuntimeMapTokens(tokens);
+    async function hydrateRuntimeMapTokens(
+        options: { silent?: boolean; rebuildActiveLayers?: boolean } = {},
+    ) {
+        const tokens = await loadRuntimeMapTokens({ silent: options.silent ?? false });
+        applyRuntimeMapTokens(tokens, { rebuildActiveLayers: options.rebuildActiveLayers });
     }
 
     /**

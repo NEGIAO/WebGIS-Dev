@@ -11,7 +11,10 @@ let _publicConfigCache: any = null;
 let _publicConfigPromise: Promise<any> | null = null;
 let _publicConfigSeq = 0;
 
-export async function apiGetRuntimeMapTokens() {
+export async function apiGetRuntimeMapTokens(options?: { silent?: boolean }) {
+    if (options?.silent) {
+        return backendAPI.get('/api/runtime-config/map-tokens', { silent: true } as any);
+    }
     return backendAPI.get('/api/runtime-config/map-tokens');
 }
 

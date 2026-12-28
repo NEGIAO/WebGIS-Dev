@@ -31,7 +31,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from api.auth import require_api_access_or_guest, require_login  # noqa: E402
+from api.auth import require_api_access_or_guest, require_api_access_or_guest_noconsume  # noqa: E402
 from api.crs import router as crs_router  # noqa: E402
 from domains.tiles.georef import georef_engine  # noqa: E402
 from domains.tiles.georef.metadata import GeorefMetadata  # noqa: E402
@@ -56,7 +56,7 @@ def _sidecar_field() -> tuple[str, bytes, str]:
 def _make_georef_client() -> TestClient:
     app = FastAPI()
     app.include_router(georef_router.router)
-    app.dependency_overrides[require_login] = lambda: {
+    app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: {
         "username": f"pillow-hardening-{uuid.uuid4().hex[:12]}",
         "role": "registered",
     }

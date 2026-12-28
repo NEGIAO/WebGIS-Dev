@@ -40,7 +40,7 @@ flowchart LR
 
 - 主后端承担全部重活，前端只做「建任务 → 轮询 → 取文件」三段式；
 - 本地 dev 走同源相对路径（vite proxy → 7860），线上走 HF URL，均无端口错配；
-- 前端复用主站 `backendAPI`（注入登录 token / 设备头），端点 `require_login` 鉴权统一生效。
+- 前端复用主站 `backendAPI`（注入登录 token 或游客签名 token / 设备头），端点通过 `require_api_access_or_guest_noconsume` / `require_api_access_or_guest_readonly` 允许免登录使用；`POST /tasks` 内部按配额主体（登录用户 / 游客）预扣下载额度，其余查询/估算/取消端点不扣配额。
 
 ---
 
@@ -56,7 +56,7 @@ flowchart LR
 | `GET` | `/api/download/tasks/{task_id}` | 查询进度 | 任务对象 |
 | `GET` | `/api/download/tasks/{task_id}/file` | 下载产物 | `image/tiff` 流 + `Content-Disposition` |
 | `POST` | `/api/download/tasks/{task_id}/cancel` | 取消任务 | `200` |
-| `GET` | `/api/download/tasks` | 当前用户任务列表（登录态） | `{"tasks":[...]}` |
+| `GET` | `/api/download/tasks` | 当前用户/游客任务列表 | `{"tasks":[...]}` |
 
 ### 2.1 创建任务的请求体
 

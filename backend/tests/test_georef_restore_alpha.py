@@ -33,7 +33,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from api.auth import require_login  # noqa: E402
+from api.auth import require_api_access_or_guest_noconsume  # noqa: E402
 from domains.tiles.georef.georef_engine import restore_geotiff  # noqa: E402
 from domains.tiles.georef.metadata import GeorefMetadata  # noqa: E402
 
@@ -212,7 +212,7 @@ def test_restore_response_has_no_legacy_nodata_header(monkeypatch):
     monkeypatch.setattr(georef_restore_router, "restore_geotiff", fake_restore)
     app = FastAPI()
     app.include_router(georef_restore_router.router)
-    app.dependency_overrides[require_login] = lambda: {
+    app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: {
         "username": f"georef-header-test-{uuid.uuid4().hex[:8]}",
         "role": "registered",
     }
@@ -267,7 +267,7 @@ def test_internal_exception_text_is_not_leaked_to_client(monkeypatch):
     def _make_client() -> TestClient:
         app = FastAPI()
         app.include_router(georef_restore_router.router)
-        app.dependency_overrides[require_login] = lambda: {
+        app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: {
             "username": f"georef-leak-test-{uuid.uuid4().hex[:8]}",
             "role": "registered",
         }

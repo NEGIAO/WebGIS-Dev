@@ -45,6 +45,7 @@
             :selected-layer="selectedLayer"
             :custom-map-url="customMapUrl"
             :custom-map-style-url="customMapStyleUrl"
+            :custom-load-success-seq="customLoadSuccessSeq"
             :active-graticule="showDynamicSplitLines"
             :active-tile-grid="showTileGridOverlay"
             :basemap-circuit-open="basemapCircuitOpen"

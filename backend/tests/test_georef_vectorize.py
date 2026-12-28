@@ -40,7 +40,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from api.auth import require_login  # noqa: E402
+from api.auth import require_api_access_or_guest_noconsume  # noqa: E402
 from domains.tiles.georef.metadata import GeorefMetadata, metadata_to_json  # noqa: E402
 from domains.tiles.georef.vectorize_engine import (  # noqa: E402
     DEFAULT_COLOR_TOLERANCE,
@@ -114,7 +114,7 @@ def _make_png(array: np.ndarray, mode: str = "RGB", embedded_meta: GeorefMetadat
 def _make_client() -> TestClient:
     app = FastAPI()
     app.include_router(router_module.router)
-    app.dependency_overrides[require_login] = lambda: {
+    app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: {
         "username": f"vec-test-{uuid.uuid4().hex[:10]}",
         "role": "registered",
     }
@@ -836,7 +836,7 @@ def test_oversized_classes_header_bounded_and_inspect_rate_limit():
     app = FastAPI()
     app.include_router(router_module.router)
     fixed_user = {"username": f"vec-hdr-{uuid.uuid4().hex[:10]}", "role": "registered"}
-    app.dependency_overrides[require_login] = lambda: fixed_user
+    app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: fixed_user
 
     with TestClient(app) as client:
         vec_resp = client.post(

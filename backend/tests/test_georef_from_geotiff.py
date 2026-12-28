@@ -23,7 +23,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from api.auth import require_login  # noqa: E402
+from api.auth import require_api_access_or_guest_noconsume  # noqa: E402
 from domains.tiles.georef import router as router_module  # noqa: E402
 from domains.tiles.georef.georef_engine import restore_geotiff  # noqa: E402
 from domains.tiles.georef.geotiff_import import extract_from_geotiff  # noqa: E402
@@ -69,7 +69,7 @@ def _build_client() -> TestClient:
     app = FastAPI()
     app.include_router(router_module.router)
     user = {"username": f"tif-imp-{uuid.uuid4().hex[:10]}", "role": "registered"}
-    app.dependency_overrides[require_login] = lambda: user
+    app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: user
     return TestClient(app)
 
 

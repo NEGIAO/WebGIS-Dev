@@ -39,7 +39,7 @@ frontend/src/
 │       ├── runtime.ts  # 前端运行时地图 token 配置接口
 │       ├── spatial.ts  # 空间分析接口
 │       ├── statistics.ts  # 统计/消息/公告
-│       └── historicalImagery.ts  # 历史影像（Wayback 等）接口封装（WaybackCatalogResponse/Layer 类型 + resolveWaybackTileUrl：优先 tile_url_template、回退 xyz_url）
+│       └── historicalImagery.ts  # 历史影像（Wayback 等）接口封装（目录 + tile-info/changes/viewport-changes 元数据查询类型与 API + resolveWaybackTileUrl）
 ├── app/
 │   ├── HomeView.vue  # 首页（由 lazyHomeViewLoader 加载）
 │   ├── HomeView.ts  # 首页实例层（地图/图层/面板/认证状态编排）
@@ -494,7 +494,8 @@ frontend/src/
 │   │   │   ├── basemapOptions.ts  # 底图选项常量 + 公开 1-based URL 图层编号双向 helper（底图名为中文定义层动态维护，不做英文同步）
 │   │   │   ├── basemapUrlBounds.ts # 底图 URL 编号纯数值边界（零依赖，供入口路由与 useUrlParamStore 校验，由 check-basemap-catalog 校核）
 │   │   │   ├── basemapRegistry.ts  # 双引擎底图选择规范化、旧路由兼容与历史年份分组
-│   │   │   ├── useWaybackCatalog.ts  # ESRI Wayback 动态历史影像目录（OL/Cesium 共用 composable，按需加载并映射为统一目录条目；经 resolveWaybackTileUrl 取规范模板，findByUrl 兼容 xyz_url 别名）
+│   │   │   ├── useWaybackCatalog.ts  # ESRI Wayback 动态历史影像目录与视口变更筛选（OL/Cesium 共用 composable，按需加载、viewport-changes 过滤与覆盖率标注）
+│   │   │   ├── waybackDateMatch.ts  # ESRI Wayback 日期匹配纯函数（exact/on_or_before/on_or_after/closest + maxDiffDays，迁移自 GEHi）
 │   │   │   ├── remoteServicePersistence.ts  # 自定义 XYZ/MVT 持久化、WMS 样式快照与查询源注册辅助（R2-W3 拆分）
 │   │   │   ├── remoteServices.ts  # 在线服务注册表（WMS/WMTS/MVT/XYZ/ArcGIS 元数据 SSOT：多子层选择/顺序、逐层参数、渲染签名、TOC 动作与引擎定位 API）
 │   │   │   ├── remoteServiceImport.ts  # 在线源事务：引擎 staging、共享记录更新仲裁、原子提交与旧源补偿
@@ -1147,8 +1148,8 @@ frontend/src/
 │       │   ├── useMapStateHelpers.ts  # 纯工具（debounce/参数解析格式化/默认底图序号）
 │       │   ├── useMapDecorations.ts  # 地图装饰图层（经纬网 + 中心点标记）
 │       │   ├── tileGridMath.ts  # 标准 XYZ 瓦片网格纯计算（索引范围/投影与地面分辨率/标签/tileCenterLonLat 瓦片中心经纬度，零 OL 依赖）
-│       │   ├── waybackTileStatus.ts  # Wayback 瓦片 release 探测纯函数（经 CF Worker /api/wayback/resolve，避免浏览器跨域 HEAD；结构化降级，V3.7.38 审查修复）
-│       │   ├── useMapTileGridOverlay.ts  # 瓦片网格实时可视化（OL 矢量网格 + z/x/y 与 m/px 标签 + HUD，实际瓦片像元宽度判定；Wayback 瓦片查询追加快照/上线日期与官方查询链接，V3.7.38）
+│       │   ├── waybackTileStatus.ts  # Wayback 瓦片版本与真实拍摄元数据探测（优先主后端 tile-info，失败回退 CF Worker /api/wayback/resolve）
+│       │   ├── useMapTileGridOverlay.ts  # 瓦片网格实时可视化（OL 矢量网格 + z/x/y 与 m/px 标签 + HUD；Wayback 瓦片查询展示上线版本、真实拍摄日期、来源/分辨率/精度及变更期数）
 │       │   ├── useMapBasemapInstances.ts  # 2D 底图图层实例管理（按需挂载源、显隐/ZIndex 刷新与隐藏层清理）
 │       │   ├── useMapSwipe.ts
 │       │   ├── useMapUIEventHandlers.ts

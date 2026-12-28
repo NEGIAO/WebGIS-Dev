@@ -112,7 +112,7 @@ export function createMapBasemapPipeline(options: MapBasemapPipelineOptions) {
         },
     });
 
-    const { hydrateRuntimeMapTokens, retryRuntimeTokenLayersWithNextToken } =
+    const { applyRuntimeMapTokens, hydrateRuntimeMapTokens, retryRuntimeTokenLayersWithNextToken } =
         createRuntimeMapTokenPool({
             getTiandituTk,
             setTiandituTk,
@@ -213,6 +213,7 @@ export function createMapBasemapPipeline(options: MapBasemapPipelineOptions) {
         emitBaseLayersChangeBatched,
         refreshAllBasemapSourcesForHD,
         ...mapState,
+        applyRuntimeMapTokens,
         hydrateRuntimeMapTokens,
         disposeAllMonitors,
         initializeBasemapLayers,
