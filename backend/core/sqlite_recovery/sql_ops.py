@@ -10,6 +10,33 @@ from typing import Tuple
 _ROLLBACK_LINE = re.compile(
     rb"(?m)^(?P<indent>[ \t]*)ROLLBACK;(?P<tail>[^\r\n]*)(?P<cr>\r?)$"
 )
+_RESERVED_SEQUENCE_TABLE_STMT = re.compile(
+    rb"(?im)^(?P<indent>[ \t]*)CREATE[ \t]+TABLE[ \t]+"
+    rb"(?:IF[ \t]+NOT[ \t]+EXISTS[ \t]+)?"
+    rb"(?:(?:\"main\"|`main`|\[main\]|main)\.)?"
+    rb"(?:\"sqlite_sequence\"|`sqlite_sequence`|\[sqlite_sequence\]|sqlite_sequence)"
+    rb"[ \t]*\([^;]*?\)[ \t]*;(?:[ \t]*(?:--[^\r\n]*)?)(?P<cr>\r?)$"
+)
+
+
+def _comment_out_sql_block(match: re.Match[bytes]) -> bytes:
+    """Comment out each line of a matched SQL statement, preserving line endings and count."""
+    commented_lines = []
+    for line in match.group(0).splitlines(keepends=True):
+        if line.endswith(b"\r\n"):
+            body, ending = line[:-2], b"\r\n"
+        elif line.endswith(b"\n"):
+            body, ending = line[:-1], b"\n"
+        elif line.endswith(b"\r"):
+            body, ending = line[:-1], b"\r"
+        else:
+            body, ending = line, b""
+        commented_lines.append(
+            b"-- [sqlite-recovery] skipped reserved internal table: "
+            + body.lstrip(b" \t")
+            + ending
+        )
+    return b"".join(commented_lines)
 
 
 def normalize_dump_transaction(raw_sql: bytes) -> Tuple[bytes, int]:
@@ -23,6 +50,17 @@ def normalize_dump_transaction(raw_sql: bytes) -> Tuple[bytes, int]:
         ),
         raw_sql,
     )
+
+
+def sanitize_recover_sql(raw_sql: bytes) -> Tuple[bytes, int]:
+    """Comment out reserved CREATE TABLE sqlite_sequence DDL emitted by .recover.
+
+    SQLite rejects ``CREATE TABLE sqlite_sequence(...)`` on import with
+    ``object name reserved for internal use: sqlite_sequence`` even under
+    ``PRAGMA writable_schema = on``. Keeping subsequent ``DELETE`` / ``INSERT``
+    statements preserves AUTOINCREMENT counters once normal tables are created.
+    """
+    return _RESERVED_SEQUENCE_TABLE_STMT.subn(_comment_out_sql_block, raw_sql)
 
 
 def _run_export(

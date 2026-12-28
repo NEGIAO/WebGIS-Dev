@@ -46,7 +46,14 @@ from .models import (
     logger,
 )
 from .orchestrator import recover_sqlite_database
-from .sql_ops import _ROLLBACK_LINE, _import_sql, _run_export, normalize_dump_transaction
+from .sql_ops import (
+    _RESERVED_SEQUENCE_TABLE_STMT,
+    _ROLLBACK_LINE,
+    _import_sql,
+    _run_export,
+    normalize_dump_transaction,
+    sanitize_recover_sql,
+)
 from .validation import (
     _find_sqlite_cli,
     _read_only_uri,
@@ -63,8 +70,10 @@ __all__ = [
     "is_sqlite_database_corrupted",
     "normalize_dump_transaction",
     "recover_sqlite_database",
+    "sanitize_recover_sql",
     "validate_sqlite_database",
     "_BEIJING_TZ",
+    "_RESERVED_SEQUENCE_TABLE_STMT",
     "_ROLLBACK_LINE",
     "_activate_candidate",
     "_bundle_fingerprints",

@@ -36,7 +36,7 @@ from .models import (
     _utc_stamp,
     logger,
 )
-from .sql_ops import _import_sql, normalize_dump_transaction
+from .sql_ops import _import_sql, normalize_dump_transaction, sanitize_recover_sql
 from .validation import _find_sqlite_cli
 
 
@@ -84,6 +84,18 @@ def _attempt_logical_rebuild(
             export_rc = pkg._run_export(cli, local_source, command, raw_sql, export_stderr)
             raw_bytes = raw_sql.read_bytes()
             cleaned_bytes, replacements = normalize_dump_transaction(raw_bytes)
+            reserved_table_removals = 0
+            if method == "recover":
+                cleaned_bytes, reserved_table_removals = sanitize_recover_sql(
+                    cleaned_bytes
+                )
+                if reserved_table_removals:
+                    logger.info(
+                        "[DB-RECOVERY:%s] method=recover skipped %d reserved "
+                        "sqlite_sequence DDL statement(s)",
+                        short_id,
+                        reserved_table_removals,
+                    )
             cleaned_sql.write_bytes(cleaned_bytes)
             attempt.update(
                 {
@@ -93,6 +105,8 @@ def _attempt_logical_rebuild(
                     "rollback_replacements": replacements,
                 }
             )
+            if method == "recover":
+                attempt["reserved_table_removals"] = reserved_table_removals
             if not raw_bytes.strip():
                 raise SQLiteRecoveryError(f"sqlite3 {command} produced no SQL")
 
