@@ -8,7 +8,8 @@
       restore-3d（局部 GLB → 3D Tiles 1.1 ZIP）、vectorize/inspect（影像预检与主色提取）、
       vectorize（影像矢量化为 RFC 7946 WGS84 GeoJSON，支持 raster_id 零上传复用）八个端点。
 
-约束：按用户 2026-12-11 决策，全部端点均**不扣下载配额**；仅复用登录态、限频与 SSRF 校验。
+约束：按用户决策，全部端点均**不扣下载配额**且免登录（复用 `require_api_access_or_guest_noconsume`：
+      登录态或有效游客会话 token 均可调用，并按 `username` / `guest_uid` 做限频、暂存隔离与 SSRF 校验）。
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 from rasterio.errors import RasterioError
 
-from api.auth import require_login
+from api.auth import require_api_access_or_guest_noconsume
 from api.auth.constants import resolve_quota_subject
 from core.log_sanitizer import sanitize_log_text
 from core.time_utils import BEIJING_TZ
@@ -157,7 +158,7 @@ def _enforce_rate_limit(current_user: dict, *, scope: str = "default") -> None:
     """对 georef 重型端点做按主体的频率限制（不扣配额，只拦频率）。
 
     Args:
-        current_user: `require_login` 注入的用户上下文。
+        current_user: `require_api_access_or_guest_noconsume` 注入的登录或游客上下文。
         scope: `"default"` 使用主桶（export/restore/vectorize）；
             `"inspect"` 使用独立预检桶（上限至少为 24 次/窗口），防止 64MB 预检洪泛且不消耗主桶。
 
@@ -280,7 +281,7 @@ async def estimate(
     bbox: str = Query(..., description="minLon,minLat,maxLon,maxLat"),
     max_edge: int = Query(DEFAULT_MAX_EDGE, ge=512, le=2048),
     max_zoom: Optional[int] = Query(None, ge=1, le=22),
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """预览自动选择的瓦片层级、输出尺寸与地面分辨率（不请求瓦片、不扣配额）。"""
 
@@ -312,7 +313,7 @@ async def estimate(
 @router.post("/export")
 async def export(
     payload: GeorefExportRequest,
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """按框选范围与底图导出带内嵌坐标元数据的 RGB PNG（不扣配额）。
 
@@ -403,7 +404,7 @@ async def restore(
     image: UploadFile = File(..., description="编辑后的 PNG/JPEG"),
     metadata: Optional[UploadFile] = File(None, description="可选 .georef.json"),
     defer_download: bool = Query(False, description="为 True 时仅服务端暂存 GeoTIFF 并返回 JSON 元信息与 raster_id"),
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """把编辑后的图片按同一地理范围无损写回 GeoTIFF（不扣配额）。"""
 
@@ -475,9 +476,9 @@ async def restore(
 @router.get("/staged/{raster_id}/download")
 async def download_staged_raster(
     raster_id: str,
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
-    """按需下载步骤 3 暂存在后端的 GeoTIFF（校验登录用户归属与 TTL）。"""
+    """按需下载步骤 3 暂存在后端的 GeoTIFF（校验用户/游客归属与 TTL）。"""
     owner_subject = _resolve_subject(_current_user)
     hit = await run_in_threadpool(get_staged_raster, raster_id, owner_subject)
     if hit is None:
@@ -515,7 +516,7 @@ async def restore_3d(
     scale_mode: str = Query("metric_enu", description="metric_enu / canvas_fit"),
     altitude_m: float = Query(0.0, description="相对椭球面高度偏移"),
     heading_deg: float = Query(0.0, description="绕 Z 轴水平偏航角（度）"),
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """把局部 GLB 锚定为 3D Tiles 1.1 zip（tileset.json + model.glb，不扣配额）。"""
     _enforce_rate_limit(_current_user)
@@ -614,7 +615,7 @@ async def vectorize_inspect(
     raster_id: Optional[str] = Form(None, description="可选：步骤 3 后端暂存 GeoTIFF 的 ID"),
     metadata: Optional[UploadFile] = File(None, description="可选 .georef.json"),
     max_colors: int = Query(12, ge=2, le=24),
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """预检影像空间参考、透明通道并提取去噪主色色卡（使用独立预检限频桶、不扣配额）。"""
     _enforce_rate_limit(_current_user, scope="inspect")
@@ -639,7 +640,7 @@ async def vectorize(
     raster_id: Optional[str] = Form(None, description="可选：步骤 3 后端暂存 GeoTIFF 的 ID"),
     metadata: Optional[UploadFile] = File(None, description="可选 .georef.json"),
     config: str = Form(..., description="矢量化配置 JSON"),
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """将带坐标影像矢量化为 RFC 7946（WGS84）GeoJSON 并附测地线面积/周长（不扣配额）。"""
     _enforce_rate_limit(_current_user)
@@ -685,7 +686,7 @@ async def from_geotiff(
     image: UploadFile = File(..., description="自有 GeoTIFF 文件（≤64MB）"),
     include_png: bool = Form(True, description="是否同时导出内嵌坐标 PNG（false 为零像素快路径仅提取 JSON）"),
     max_edge: int = Form(2048, description="导出 PNG 长边上限（0 表示保留原生分辨率但上限 4096px）"),
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """从自有航拍 GeoTIFF 提取 `.georef.json` 或导出带坐标 PNG（不扣配额）。"""
     _enforce_rate_limit(_current_user, scope="inspect" if not include_png else "default")

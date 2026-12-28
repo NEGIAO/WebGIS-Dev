@@ -659,6 +659,7 @@ export class Instance {
             getLayerIdByIndex: basemapPipeline.getLayerIdByIndex,
             getLayerIndexById: basemapPipeline.getLayerIndexById,
             initializeBasemapLayers: basemapPipeline.initializeBasemapLayers,
+            applyRuntimeMapTokens: basemapPipeline.applyRuntimeMapTokens,
             hydrateRuntimeMapTokens: basemapPipeline.hydrateRuntimeMapTokens,
             restoreSwipe: basemapPipeline.swipeFeature.restoreSwipe,
             clearSwipeCompareLayers: basemapPipeline.swipeFeature.clearSwipeCompareLayers,

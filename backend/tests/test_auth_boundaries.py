@@ -68,3 +68,41 @@ def test_statistics_heartbeat_rejects_revoked_session_signature(monkeypatch):
         )
     assert exc.value.status_code == 401
     assert tracker.get_online_count() == 0
+
+
+def test_no_business_routes_require_login_outside_user_center():
+    """除用户中心/管理后台/登出外，全站业务端点不得再强制 require_login(_readonly)。"""
+    import app as app_module
+    from api.auth import (
+        require_api_access_or_guest_noconsume,
+        require_api_access_or_guest_readonly,
+        require_login,
+        require_login_readonly,
+    )
+    from domains.tiles.download import download as download_module
+
+    for route in app_module.app.routes:
+        if not hasattr(route, "dependant"):
+            continue
+        dep_calls = {dep.call for dep in route.dependant.dependencies}
+        assert require_login not in dep_calls, f"{route.path} 不应强制 require_login"
+        assert require_login_readonly not in dep_calls, f"{route.path} 不应强制 require_login_readonly"
+
+    expected_download_deps = {
+        ("POST", "/api/download/tasks"): require_api_access_or_guest_noconsume,
+        ("GET", "/api/download/estimate-tiles"): require_api_access_or_guest_noconsume,
+        ("GET", "/api/download/tasks/{task_id}"): require_api_access_or_guest_readonly,
+        ("POST", "/api/download/tasks/{task_id}/cancel"): require_api_access_or_guest_noconsume,
+        ("GET", "/api/download/tasks"): require_api_access_or_guest_readonly,
+    }
+    found = {}
+    for route in download_module.router.routes:
+        if not hasattr(route, "dependant"):
+            continue
+        for method in (route.methods or ()):
+            key = (method, route.path)
+            if key in expected_download_deps:
+                found[key] = {dep.call for dep in route.dependant.dependencies}
+    assert set(found.keys()) == set(expected_download_deps.keys())
+    for key, expected_dep in expected_download_deps.items():
+        assert expected_dep in found[key], f"{key} 应使用 {expected_dep.__name__}"
