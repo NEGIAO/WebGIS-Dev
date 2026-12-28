@@ -32,10 +32,21 @@ import urllib.request
 import urllib.error
 from datetime import datetime
 
-# 源数据 URL
+# 源数据 URL（旧版 Selection 接口，作为回退）
 SOURCE_URL = (
     "https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/"
     "World_Imagery/WMTS/1.0.0/default028mm/MapServer?f=json"
+)
+
+# 官方 Wayback 完整配置 JSON（含每期 metadataLayerUrl 与 layerIdentifier）
+WAYBACK_CONFIG_URL = (
+    "https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json"
+)
+
+# 官方 Wayback tilemap 变更探测基址
+WAYBACK_TILEMAP_BASE_URL = (
+    "https://wayback.maptiles.arcgis.com/arcgis/rest/services/"
+    "World_Imagery/MapServer/tilemap"
 )
 
 # 瓦片 URL 模板（{z}/{y}/{x} 为 TileMatrix/TileRow/TileCol 顺序）
@@ -52,6 +63,85 @@ WMTS_CAPABILITIES_URL = (
     "https://wayback.maptiles.arcgis.com/arcgis/rest/services/"
     "World_Imagery/MapServer/WMTS/1.0.0/WMTSCapabilities.xml"
 )
+
+
+def normalize_wayback_url(raw_url):
+    """将 ESRI http:// URL 规范化为 https://，避免禁重定向客户端撞 301。"""
+    text = str(raw_url or "").strip()
+    if text.lower().startswith("http://"):
+        rest = text[7:]
+        authority = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].lower()
+        if not (
+            authority == "localhost"
+            or authority.startswith("localhost:")
+            or authority == "127.0.0.1"
+            or authority.startswith("127.0.0.1:")
+            or authority == "[::1]"
+            or authority.startswith("[::1]:")
+        ):
+            return f"https://{rest}"
+    return text
+
+
+def _extract_wayback_date(name):
+    """从 'World Imagery (Wayback YYYY-MM-DD)' 中提取日期字符串。"""
+    text = str(name or "")
+    marker = "(Wayback "
+    idx = text.find(marker)
+    if idx < 0:
+        return ""
+    rest = text[idx + len(marker):]
+    end = rest.find(")")
+    if end < 0:
+        return ""
+    return rest[:end].strip()
+
+
+def _sort_entries_desc(entries):
+    """按日期倒序、再按 release_num 数值倒序排列。"""
+    def sort_key(e):
+        try:
+            dt = datetime.strptime(e["date"], "%Y-%m-%d")
+        except (ValueError, IndexError):
+            dt = datetime.min
+        try:
+            rid = int(e.get("layer_id") or 0)
+        except (TypeError, ValueError):
+            rid = 0
+        return (dt, rid)
+
+    entries.sort(key=sort_key, reverse=True)
+    return entries
+
+
+def parse_wayback_config_entries(config_map):
+    """
+    解析官方 waybackconfig.json 对象，返回按日期倒序的列表。
+    每条：{ "date", "layer_id", "code", "name", "metadata_layer_url" }
+    """
+    if not isinstance(config_map, dict):
+        return []
+    entries = []
+    for key, item in config_map.items():
+        if not isinstance(item, dict):
+            continue
+        layer_id = str(key or "").strip()
+        if not layer_id.isdigit() or int(layer_id) <= 0:
+            continue
+        name = str(item.get("itemTitle") or "").strip()
+        date_str = _extract_wayback_date(name)
+        if not date_str:
+            continue
+        code = str(item.get("layerIdentifier") or "").strip()
+        metadata_url = normalize_wayback_url(item.get("metadataLayerUrl") or "").rstrip("/")
+        entries.append({
+            "date": date_str,
+            "layer_id": layer_id,
+            "code": code,
+            "name": name,
+            "metadata_layer_url": metadata_url,
+        })
+    return _sort_entries_desc(entries)
 
 
 def fetch_selection():

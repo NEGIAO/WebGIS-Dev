@@ -154,6 +154,7 @@ export class Instance {
     public selectedLayer = ref<string>(DEFAULT_BASEMAP_PRESET_ID);
     public customMapUrl!: Ref<string>;
     public customMapStyleUrl!: Ref<string>;
+    public customLoadSuccessSeq = ref(0);
     public showDynamicSplitLines = ref(false);
     /** 标准 XYZ 瓦片网格覆盖层开关（图层面板按钮驱动） */
     public showTileGridOverlay = ref(false);
@@ -525,6 +526,9 @@ export class Instance {
                     drawingActions.isGeometryEditActive?.(),
                 ),
             emitBaseLayersChange: basemapPipeline.emitBaseLayersChangeBatched,
+            onCustomLoadSuccess: () => {
+                this.customLoadSuccessSeq.value += 1;
+            },
             onIdentifyResult: (payload: any) => {
                 if (payload?.schemaVersion === 1) {
                     emit('query-result', payload);
