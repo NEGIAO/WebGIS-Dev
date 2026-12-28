@@ -177,4 +177,159 @@ describe('ground placement survives transferred 2D styles', () => {
         expect(point.position).toBe(position);
         expect(C.Cartographic.fromCartesian(point.position!.getValue(time)!).height).toBeCloseTo(120, 3);
     });
+
+    it('keeps derived polygon outline aligned with fill across clampToGround, reset, and extrusion transitions', async () => {
+        const data = source();
+        const parcel = data.entities.add({
+            id: 'parcel-1',
+            polygon: {
+                hierarchy: new C.PolygonHierarchy(ring()),
+                height: 0,
+            },
+        });
+        const scene = terrainScene();
+        const strategy = createVectorGroundStrategy();
+        const ctx = { record: { entity: data }, viewer: { terrainProvider: {}, scene }, Cesium: C };
+
+        // 模拟实际加载顺序：先编译复杂符号（此时 height=0），再执行 post 贴地策略
+        applyCesiumEntityPresentation(C, data.entities, createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#D94848',
+            fillOpacity: 0.25,
+            fillPattern: 'hatch',
+            strokeColor: '#992626',
+            strokeWidth: 2.5,
+        }), { time });
+
+        const outline = () => data.entities.getById('parcel-1:portrayal:outline:0');
+        expect(outline()?.polyline?.clampToGround?.getValue(time)).toBe(false);
+        expect(outline()?.polyline?.zIndex).toBeUndefined();
+
+        await strategy.fit(ctx);
+        expectNativeGround(parcel, scene);
+        expect(outline()?.polyline?.clampToGround?.getValue(time)).toBe(true);
+        expect(outline()?.polyline?.zIndex?.getValue(time)).toBe(2);
+
+        await strategy.reset(ctx);
+        expect(outline()?.polyline?.clampToGround?.getValue(time)).toBe(false);
+        expect(outline()?.polyline?.zIndex).toBeUndefined();
+
+        // 切换为相对地形拉伸体：移除派生折线，回退原生面描边
+        parcel.polygon!.height = new C.ConstantProperty(0);
+        parcel.polygon!.extrudedHeight = new C.ConstantProperty(25);
+        parcel.polygon!.heightReference = new C.ConstantProperty(C.HeightReference.RELATIVE_TO_GROUND);
+        parcel.polygon!.extrudedHeightReference = new C.ConstantProperty(C.HeightReference.RELATIVE_TO_GROUND);
+        expect(outline()).toBeUndefined();
+        expect(parcel.polygon?.outline?.getValue(time)).toBe(true);
+    });
+
+    it('supports manual extrusion field activation after grounded import without recreating temp outlines', async () => {
+        const { applyVectorExtrusionField } = await import('../../src/domains/cesium/composables/dataImport/vectorExtrusion');
+        const data = source();
+        const parcel = data.entities.add({
+            id: 'manual-b1',
+            properties: { height: 32 },
+            polygon: {
+                hierarchy: new C.PolygonHierarchy(ring()),
+                height: 0,
+            },
+        });
+        const scene = terrainScene();
+        const strategy = createVectorGroundStrategy();
+        await strategy.fit({ record: { entity: data }, viewer: { terrainProvider: {}, scene }, Cesium: C });
+        applyCesiumEntityPresentation(C, data.entities, createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#D94848',
+            fillOpacity: 0.3,
+            fillPattern: 'hatch',
+            strokeColor: '#992626',
+            strokeWidth: 2,
+        }), { time });
+
+        expect(data.entities.getById('manual-b1:portrayal:outline:0')?.polyline?.clampToGround?.getValue(time)).toBe(true);
+
+        // 记录集合新增事件：切换到 RELATIVE_TO_GROUND 拉伸不应再创建任何临时折线实体
+        let addedCount = 0;
+        const removeListener = data.entities.collectionChanged.addEventListener((_col, added) => {
+            addedCount += added.length;
+        });
+        try {
+            const extruded = applyVectorExtrusionField(data, C, 'height');
+            expect(extruded).toBe(1);
+            expect(addedCount).toBe(0);
+        } finally {
+            removeListener();
+        }
+        expect(parcel.polygon?.height?.getValue(time)).toBe(0);
+        expect(parcel.polygon?.extrudedHeight?.getValue(time)).toBe(32);
+        expect(parcel.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.RELATIVE_TO_GROUND);
+        expect(parcel.polygon?.extrudedHeightReference?.getValue(time)).toBe(C.HeightReference.RELATIVE_TO_GROUND);
+        expect(data.entities.getById('manual-b1:portrayal:outline:0')).toBeUndefined();
+        expect(parcel.polygon?.outline?.getValue(time)).toBe(true);
+
+        // 再取消拉伸：恢复贴地并自动重建贴地派生描边
+        applyVectorExtrusionField(data, C, '');
+        expect(parcel.polygon?.extrudedHeight).toBeUndefined();
+        expect(parcel.polygon?.height).toBeUndefined();
+        expect(parcel.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.CLAMP_TO_GROUND);
+        expect(data.entities.getById('manual-b1:portrayal:outline:0')?.polyline?.clampToGround?.getValue(time)).toBe(true);
+    });
+
+    it('suspends derived outline sync during batch extrusion and rebuilds once on resume', async () => {
+        const { applyVectorExtrusionField } = await import('../../src/domains/cesium/composables/dataImport/vectorExtrusion');
+        const { setPolygonOutlineSyncSuspended, isPolygonOutlineSyncSuspended } = await import(
+            '../../src/domains/cesium/services/portrayal/cesiumEntityCompiler'
+        );
+        const data = source();
+        const parcel = data.entities.add({
+            id: 'suspend-b1',
+            properties: { height: 20 },
+            polygon: {
+                hierarchy: new C.PolygonHierarchy(ring()),
+                height: 0,
+            },
+        });
+        const scene = terrainScene();
+        const strategy = createVectorGroundStrategy();
+        await strategy.fit({ record: { entity: data }, viewer: { terrainProvider: {}, scene }, Cesium: C });
+        const styleDoc = () => createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#D94848',
+            fillOpacity: 0.3,
+            fillPattern: 'hatch',
+            strokeColor: '#992626',
+            strokeWidth: 2,
+        });
+        applyCesiumEntityPresentation(C, data.entities, styleDoc(), { time });
+        expect(data.entities.getById('suspend-b1:portrayal:outline:0')).toBeDefined();
+
+        let added = 0;
+        let removed = 0;
+        const listener = data.entities.collectionChanged.addEventListener((_col, addedList, removedList) => {
+            added += addedList.length;
+            removed += removedList.length;
+        });
+        try {
+            setPolygonOutlineSyncSuspended(true);
+            expect(isPolygonOutlineSyncSuspended()).toBe(true);
+            const extruded = applyVectorExtrusionField(data, C, 'height');
+            expect(extruded).toBe(1);
+            // 挂起期间：既不新增也不移除派生实体，原贴地轮廓保持原样（逐属性写入本会触发重建）
+            expect(added).toBe(0);
+            expect(removed).toBe(0);
+            expect(data.entities.getById('suspend-b1:portrayal:outline:0')?.polyline?.clampToGround?.getValue(time)).toBe(true);
+            expect(parcel.polygon?.outline?.getValue(time)).toBe(false);
+        } finally {
+            setPolygonOutlineSyncSuspended(false);
+            listener();
+        }
+        expect(isPolygonOutlineSyncSuspended()).toBe(false);
+
+        // 恢复后统一重编译一次：派生折线移除，轮廓与填充落在同一表面
+        applyCesiumEntityPresentation(C, data.entities, styleDoc(), { time });
+        expect(data.entities.getById('suspend-b1:portrayal:outline:0')).toBeUndefined();
+        expect(parcel.polygon?.outline?.getValue(time)).toBe(true);
+        expect(parcel.polygon?.extrudedHeight?.getValue(time)).toBe(20);
+        expect(parcel.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.RELATIVE_TO_GROUND);
+    });
 });

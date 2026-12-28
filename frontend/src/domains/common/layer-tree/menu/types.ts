@@ -77,6 +77,7 @@ export interface TocMenuCapabilities {
     /** 三维数据专属 */
     canSetHeight?: boolean;
     canSetMaterial?: boolean;
+    canSetExtrusionField?: boolean;
     canReposition?: boolean;
     canFitTerrain?: boolean;
     canFitTerrainInView?: boolean;
@@ -85,6 +86,8 @@ export interface TocMenuCapabilities {
     heightRange?: { min?: number; max?: number; step?: number } | null;
     currentHeight?: number;
     materialMode?: string;
+    extrusionField?: string;
+    extrusionFields?: string[];
 }
 
 /** 文件夹递归勾选状态 */
@@ -116,5 +119,7 @@ export interface TocMenuNode {
     heightRange?: { min?: number; max?: number; step?: number } | null;
     baseHeight?: number;
     materialMode?: string;
+    extrusionField?: string;
+    extrusionFields?: string[];
     [key: string]: any;
 }

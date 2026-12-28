@@ -193,6 +193,7 @@
     top: 100px;
     bottom: 40px;
     width: 320px;
+    box-sizing: border-box;
     background: var(--panel-bg);
     border-radius: var(--panel-radius);
     box-shadow: var(--panel-shadow);
@@ -206,6 +207,7 @@
 
 /* 头部：DrawPanel 标准渐变顶栏 */
 .eco-header {
+    flex-shrink: 0;
     background: var(--brand-gradient-header);
     padding: 10px 12px;
     display: flex;
@@ -237,6 +239,7 @@
 }
 
 .eco-close-btn {
+    flex-shrink: 0;
     width: 22px;
     height: 22px;
     border: none;
@@ -259,6 +262,7 @@
 
 /* 搜索框：圆润、浅绿色背景 */
 .eco-search-section {
+    flex-shrink: 0;
     padding: 16px 16px 8px;
 }
 
@@ -307,6 +311,11 @@
     font-size: 12px;
 }
 
+.eco-year-row > span {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
 .eco-year-select {
     flex: 1;
     min-width: 0;
@@ -333,6 +342,7 @@
 
 /* 统计条：浅绿色胶囊样式 */
 .eco-meta-bar {
+    flex-shrink: 0;
     padding: 4px 16px 12px;
 }
 
@@ -341,8 +351,10 @@
     padding: 6px 14px;
     border-radius: 20px;
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 6px 10px;
+    max-width: 100%;
     color: var(--text-brand);
     font-size: 11px;
     font-weight: bold;
@@ -357,7 +369,10 @@
 /* 列表主体 */
 .eco-panel-body {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     padding: 0 12px 16px;
 }
 
@@ -458,10 +473,101 @@
     transform: translateY(20px) scale(0.98);
 }
 
+@media (pointer: coarse) {
+    .eco-close-btn {
+        width: 40px;
+        height: 40px;
+    }
+
+    .eco-input {
+        min-height: 40px;
+        height: 40px;
+        font-size: 14px;
+    }
+
+    .eco-retry-btn {
+        min-height: 40px;
+    }
+}
+
+/* 769px–900px（含多数手机横屏与窄平板）：父级 .sidebar-shell 仅 60px 宽，
+   必须改为 fixed 并基于视口宽度计算，避免 width: calc(100% - 20px) 塌陷成 40px。 */
 @media (max-width: 900px) {
     .eco-district-panel {
-        left: 10px;
-        width: calc(100% - 20px);
+        position: fixed;
+        left: calc(68px + env(safe-area-inset-left));
+        top: calc(68px + env(safe-area-inset-top));
+        bottom: calc(12px + env(safe-area-inset-bottom));
+        width: min(340px, calc(100vw - 80px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+        max-width: calc(100vw - 80px - env(safe-area-inset-left) - env(safe-area-inset-right));
+        max-height: calc(100dvh - 80px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    }
+}
+
+/* 手机横屏 / 短高触控视口：收紧头部与内边距，搜索与年份并排，保留充足列表滚动高度。
+   限定 pointer: coarse，避免短高的桌面浏览器窗口（无侧栏）也被切到 fixed + 400px 布局。 */
+@media (max-height: 560px) and (pointer: coarse) {
+    .eco-district-panel {
+        position: fixed;
+        left: calc(68px + env(safe-area-inset-left));
+        top: calc(68px + env(safe-area-inset-top));
+        bottom: calc(8px + env(safe-area-inset-bottom));
+        width: min(400px, calc(100vw - 80px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+        max-width: calc(100vw - 80px - env(safe-area-inset-left) - env(safe-area-inset-right));
+        max-height: calc(100dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    }
+
+    .eco-header {
+        padding: 4px 8px 4px 10px;
+    }
+
+    .eco-search-section {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px 6px;
+    }
+
+    .search-input-wrapper {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .eco-year-row {
+        flex: none;
+        margin-top: 0;
+        width: 132px;
+        gap: 4px;
+    }
+
+    .eco-meta-bar {
+        padding: 0 10px 6px;
+    }
+
+    .eco-stats {
+        padding: 4px 10px;
+    }
+
+    .eco-panel-body {
+        padding: 0 8px 8px;
+    }
+
+    .eco-loading,
+    .eco-empty-state {
+        padding: 16px 0;
+    }
+}
+
+/* 窄屏无侧边栏时左右各留 10px + 安全区，占满可用宽度。 */
+@media (max-width: 768px) {
+    .eco-district-panel {
+        position: fixed;
+        left: calc(10px + env(safe-area-inset-left));
+        right: calc(10px + env(safe-area-inset-right));
+        top: calc(68px + env(safe-area-inset-top));
+        bottom: calc(10px + env(safe-area-inset-bottom));
+        width: auto;
+        max-width: none;
     }
 }
 </style>

@@ -1,0 +1,28 @@
+# =====================================================================
+# deploy/Dockerfile.hf 专属排除（BuildKit 按 <Dockerfile路径>.dockerignore 配对）
+# HF Space 仓库根为预组装部署上下文：仅放行后端、配置、README 与预构建 dist/
+# =====================================================================
+
+**
+
+# ---- 后端源码（/app）----
+!backend/
+!backend/**
+
+# ---- 预构建同源前端产物 ----
+!dist/
+!dist/**
+
+# ---- 部署与环境文件 ----
+!deploy/
+!deploy/**
+!README.md
+
+# ==== 放行后再压回本地噪音 ====
+backend/.venv
+backend/__pycache__
+backend/.pytest_cache
+backend/data
+backend/.env
+backend/.env.local
+**/*.pyc

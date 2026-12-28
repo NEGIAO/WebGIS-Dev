@@ -52,6 +52,8 @@ export interface CesiumLayerRecord {
     heightRange?: { min: number; max: number };
     baseHeight?: number;
     materialMode?: string;
+    extrusionField?: string;
+    extrusionFields?: string[];
     labelVisible?: boolean;
     style?: CesiumLayerStylePatch;
     presentation?: StyleDocument;
@@ -74,6 +76,7 @@ export interface CesiumLayerAdapter {
     setBaseHeight?: (id: string, height: number) => void;
     fitToTerrainInView?: (id: string) => Promise<any>;
     setMaterialMode?: (id: string, mode: string) => void;
+    setExtrusionField?: (id: string, field: string) => Promise<boolean> | boolean;
     reposition?: (id: string) => void;
     stretchToHeight?: (id: string) => void;
     setNoData?: (

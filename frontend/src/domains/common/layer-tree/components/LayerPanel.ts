@@ -17,6 +17,7 @@ import {
 import { FolderTree, Search, SearchX, Inbox, X } from '@lucide/vue';
 import { useLayerStore } from '@common/layer-tree/stores/useLayerStore';
 import TOCTreeItem from '@common/layer-tree/components/TOCTreeItem.vue';
+import { isTocContextMenuSelectTarget } from '@common/layer-tree/menu/contextMenu';
 import { RSVC_NODE_PREFIX, RSVC_GROUP_NODE_ID } from '@common/basemap/remoteServices';
 import { useLocale } from '@common/app/useLocale';
 
@@ -152,9 +153,13 @@ export class Instance {
 	};
 
 	private handleGlobalPointerDown = (event: PointerEvent) => {
+		const target = event.target as Node | null;
+		// 菜单内嵌 ThemedSelect 的下拉面板 Teleport 到 body：仅当触发器确实位于 TOC 右键菜单内才豁免，
+		// 否则点击页面上其它下拉的选项会让已打开的菜单滞留
+		if (isTocContextMenuSelectTarget(target)) return;
 		const menuElements = document.querySelectorAll<HTMLElement>('.toc-context-menu');
 		for (const menuEl of menuElements) {
-			if (event.target instanceof Node && menuEl.contains(event.target)) {
+			if (target && menuEl.contains(target)) {
 				return;
 			}
 		}

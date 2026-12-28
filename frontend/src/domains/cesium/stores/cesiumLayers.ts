@@ -24,13 +24,13 @@ import {
 
 import {
     MANAGED_CATEGORIES,
-    OPACITY_SUPPORTED_TYPES,
     STYLE_SUPPORTED_TYPES,
     VECTOR_TYPES,
     type CesiumLayerAdapter,
     type CesiumLayerRecord,
     type CesiumLayerStylePatch,
 } from './cesiumLayerTypes';
+import { reconcileImportedRecords, type CesiumImportProjection } from './cesiumLayerSync';
 
 /**
  * 贴地能力判据已收口到 `terrain/groundPlacementCapabilities`（单一事实来源），
@@ -85,132 +85,11 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     /**
      * 与 loadedDataSources 差量同步（CesiumContainer watch 调用）：
      * 新增建档（默认可见/不透明），消失删档，已有记录保留用户改过的元数据。
-     * @param sources 导入层记录投影 [{ id, name, type, baseHeight?, heightRange?, materialMode?, featureCount? }]
      */
-    function syncFromImport(
-        sources: Array<{
-            id: string;
-            name?: string;
-            type?: string;
-            baseHeight?: number;
-            heightRange?: { min: number; max: number };
-            materialMode?: string;
-            featureCount?: number;
-            nodataValue?: string | null;
-            rasterBandCount?: number;
-            rasterColorRamp?: string | null;
-            canTransferTo2D?: boolean;
-            labelVisible?: boolean;
-        }> = [],
-    ): void {
-        const now = Date.now();
-        const nextIds = new Set(sources.map((item) => String(item.id)));
-        const previousIds = new Set(records.value.map((item) => item.id));
-        // 差量修剪豁免：draw / route 类记录由管理器句柄表驱动生命周期，
-        // 不随 loadedDataSources 变化被清除
-        const kept = records.value.filter(
-            (item) => nextIds.has(item.id) || MANAGED_CATEGORIES.has(item.category || 'data'),
-        );
-        const keptIds = new Set(kept.map((item) => item.id));
-
-        // 要素数量回填：数据源内容可能变化（重载/编辑后），已有记录也要刷新，
-        // 否则属性面板会一直停在首次建档时的数字
-        const featureCountById = new Map<string, number>();
-        for (const item of sources) {
-            if (Number.isFinite(item.featureCount)) {
-                featureCountById.set(String(item.id), Number(item.featureCount));
-            }
-        }
-        for (const record of kept) {
-            const next = featureCountById.get(record.id);
-            if (next !== undefined && record.featureCount !== next) record.featureCount = next;
-        }
-
-        // 栅格 NoData 状态回填：右键改值后要刷新已有记录，否则菜单一直显示旧值
-        const nodataById = new Map<string, string | null>();
-        const bandCountById = new Map<string, number>();
-        const colorRampById = new Map<string, string | null>();
-        for (const item of sources) {
-            if (String(item.type) !== 'tif') continue;
-            const nodataText =
-                item.nodataValue === null || item.nodataValue === undefined
-                    ? ''
-                    : String(item.nodataValue).trim();
-            nodataById.set(String(item.id), nodataText || null);
-            colorRampById.set(String(item.id), item.rasterColorRamp ?? null);
-            if (Number.isFinite(item.rasterBandCount)) {
-                bandCountById.set(String(item.id), Number(item.rasterBandCount));
-            }
-        }
-        for (const record of kept) {
-            if (!nodataById.has(record.id)) continue;
-            record.nodataValue = nodataById.get(record.id) ?? null;
-            record.rasterColorRamp = colorRampById.get(record.id) ?? null;
-            const bands = bandCountById.get(record.id);
-            if (bands !== undefined) record.rasterBandCount = bands;
-        }
-
-        // GeoTIFF 原始文件可用性 & 标注显隐兜底回填
-        const keptById = new Map<string, CesiumLayerRecord>();
-        for (const entry of kept) keptById.set(entry.id, entry);
-        for (const item of sources) {
-            const record = keptById.get(String(item.id));
-            if (!record) continue;
-            if (record.labelVisible === undefined && typeof item.labelVisible === 'boolean') {
-                record.labelVisible = item.labelVisible;
-            }
-            if (record.type === 'tif') {
-                const next = item.canTransferTo2D === true;
-                if (record.canTransferTo2D !== next) record.canTransferTo2D = next;
-            }
-        }
-
-        const added: CesiumLayerRecord[] = sources
-            .filter((item) => !keptIds.has(String(item.id)))
-            .map((item) => {
-                const type = String(item.type || 'geojson');
-                return {
-                    id: String(item.id),
-                    name: String(item.name || '未命名数据'),
-                    type,
-                    engine: 'cesium' as const,
-                    visible: true,
-                    opacity: 1,
-                    supportsOpacity: OPACITY_SUPPORTED_TYPES.has(type),
-                    ...(typeof item.labelVisible === 'boolean' ? { labelVisible: item.labelVisible } : {}),
-                    createdAt: now,
-                    featureCount: Number.isFinite(item.featureCount)
-                        ? Number(item.featureCount)
-                        : undefined,
-                    baseHeight:
-                        type === '3dtiles' && Number.isFinite(item.baseHeight)
-                            ? item.baseHeight
-                            : undefined,
-                    heightRange: type === '3dtiles' ? item.heightRange : undefined,
-                    materialMode:
-                        type === '3dtiles' && item.materialMode ? String(item.materialMode) : undefined,
-                    nodataValue:
-                        type === 'tif'
-                            ? item.nodataValue === null || item.nodataValue === undefined
-                                ? null
-                                : String(item.nodataValue).trim() || null
-                            : undefined,
-                    rasterBandCount:
-                        type === 'tif' && Number.isFinite(item.rasterBandCount)
-                            ? Number(item.rasterBandCount)
-                            : undefined,
-                    rasterColorRamp: type === 'tif' ? item.rasterColorRamp ?? null : undefined,
-                    canTransferTo2D: type === 'tif' ? item.canTransferTo2D === true : undefined,
-                };
-            });
-
-        records.value = [...kept, ...added];
-
-        // 注册期声明查询能力：Cesium 侧无属性表，仅提供元数据展示
-        // 仅注销真正被移除的记录；kept 中的 draw/route 豁免记录不得被误注销
-        for (const id of previousIds) {
-            if (!nextIds.has(id) && !keptIds.has(id)) unregisterQuerySource(`cesium:${id}`);
-        }
+    function syncFromImport(sources: CesiumImportProjection[] = []): void {
+        const { nextRecords, added, removedIds } = reconcileImportedRecords(records.value, sources);
+        records.value = nextRecords;
+        for (const id of removedIds) unregisterQuerySource(`cesium:${id}`);
         for (const record of added) registerRecordQuerySource(record);
     }
 
@@ -400,6 +279,26 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         const record = getRecord(id);
         if (record) record.materialMode = mode;
         adapter?.setMaterialMode?.(id, mode);
+    }
+
+    /** 三维矢量面图层高度拉伸字段切换（空字符串表示不拉伸并恢复贴地；大数据量时会弹风险确认） */
+    async function setExtrusionField(id: string, field: string): Promise<boolean> {
+        const record = getRecord(id);
+        if (!record) {
+            console.warn('[cesiumLayers] setExtrusionField 找不到记录（id 未建档或已销档）', { id, field });
+            return false;
+        }
+        const nextField = String(field ?? '').trim();
+        if (!adapter?.setExtrusionField) {
+            console.warn('[cesiumLayers] setExtrusionField 无法执行：adapter 未注册或缺该方法', { id, field: nextField });
+            return false;
+        }
+        const applied = await adapter.setExtrusionField(id, nextField);
+        if (applied) {
+            record.extrusionField = nextField;
+            records.value = [...records.value];
+        }
+        return applied;
     }
 
     /** GLTF 重定位：经 adapter 打开坐标弹窗（弹窗 UI 挂在 CesiumContainer） */
@@ -672,6 +571,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         purgeRecord,
         setBaseHeight,
         setMaterialMode,
+        setExtrusionField,
         requestReposition,
         requestStretchHeight,
         setNoData,

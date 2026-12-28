@@ -238,7 +238,13 @@ export function startImport(request: ImportRequest, operation?: ImportOperation)
                 if (changed || (loaded !== undefined && loaded > (previous?.loaded ?? -1))) resetIdleDeadline();
                 update(!changed);
             },
-            async yieldToMain() { context.assertCurrent(); await new Promise<void>((resolve) => setTimeout(resolve, 0)); context.assertCurrent(); },
+            async yieldToMain() {
+                context.assertCurrent();
+                // 让帧前强制 flush 节流中的进度更新，确保浏览器在重操作前绘制出最新阶段与进度条
+                if (progressNotification) update(false);
+                await new Promise<void>((resolve) => setTimeout(resolve, 0));
+                context.assertCurrent();
+            },
             message,
             assertCurrent() { if (!committed.length) assertCurrent(); },
             defer: (cleanup) => scope.defer(cleanup),

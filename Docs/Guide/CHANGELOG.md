@@ -6,6 +6,18 @@
 
 ## 版本记录
 
+### V3.7.61 (2026-12-28) — HF Space 复用 CI 预构建同源 dist、Cesium 边界球崩溃补丁、三维矢量高度拉伸字段与内部规模预检及审查收口
+
+> 审查与集中修复记录见 [2026-12-28-v3761-staged-review-fixes.md](../LLM_record/26-12/2026-12-28/2026-12-28-v3761-staged-review-fixes.md)。
+
+- **HF Space 复用 GitHub Actions 预构建同源 `dist`**：新增 `deploy/Dockerfile.hf` 与 `deploy/Dockerfile.hf.dockerignore`（白名单仅 `backend/`、`dist/`、`deploy/`、`README.md`），CI 在 `build` job 内用 `VITE_BACKEND_URL=/` 构建第二份 `dist` 并上传 `dist-fullstack` artifact，`sync-to-huggingface` 直接推送预构建产物，HF 侧不再执行前端构建（构建耗时 ~12 分钟 → 秒级）；HF README 以 frontmatter + 仓库 README 正文拼接，保留「当前版本 Vx.y.z」供后端 `_read_app_version()` 读取。
+- **Cesium 1.146 边界球崩溃运行时补丁**：新增 `primitiveBoundingSphereFix.ts`，包裹 `Primitive.prototype.update` 并在存在 `undefined` 实例边界球时暂缓原生 `recomputeBoundingSpheres`，改为安全重算（逐行对齐引擎原生东/西半球分桶、`GeometryOffsetAttribute` TOP/ALL 语义与 `projectTo2D`）。
+- **三维矢量高度拉伸字段**：新增 `vectorExtrusion.ts`（默认高度键探测、字段排序、`countExtrudablePolygons` 只读探测、批量拉伸/还原）与 `vectorPreflight.ts`（内部要素/顶点规模预检，超过阈值改为说明风险并由用户选择、默认跳过自动拉伸）；导入期自动拉伸 + 右键菜单「拉伸字段」手动切换/关闭，切换后轮廓与填充保持在同一表面。
+- **导入体验**：导入进度条由 `<progress>` 改为 `div` 细条（跨浏览器内边距一致），大文件确认卡片支持矢量规模明细与自定义风险文案。
+- **移动端/横屏适配**：修复手机横屏下行政区划面板塌陷成 40px 细条（`position: fixed` 视口定位 + 内部滚动）、`PortrayalShowcasePanel` 窄屏不可见、`TOCStyleTab` 拉伸字段下拉点击选项误关菜单。
+- **本次审查修复**：拉伸字段无有效值时先只读探测，失败不再先改场景再报错；批量拉伸期间挂起派生轮廓同步（`polygon.definitionChanged` 不受 `suspendEvents` 抑制），恢复后统一 `presentation.sync()` 重建一次；无导入上下文时预检不再静默放行（`unconfirmed` 降级为不自动拉伸并告警）；默认高度键改为全量扫描（其余字段采样上限 2000），修复稀疏高度字段漏检；`build` job 的 fullstack 步骤加 `grep -q` 守卫与 `continue-on-error`，恢复「HF 侧失败不阻塞 Pages」隔离；边界球补丁在未就绪分支一律保留脏标记、无有效球时不再 forceUpdate 刷新陈旧边界体，并打印一次性拦截日志；`.themed-select-menu` 的 pointerdown 豁免收窄为「触发器位于 `.toc-context-menu` 内」的共享纯函数；`AdministrativeDivisionPanel` 的 `max-height: 560px` 断点补 `and (pointer: coarse)`；`cesiumLayerSync` 回落已消失的拉伸字段；`setExtrusionField` 补 `isViewerAlive` 守卫。
+- **测试与文档**：新增/扩展 `vectorPreflight.test.ts`、`primitiveBoundingSphereFix.test.ts`、`buildingImportOpaque.test.ts`、`groundPlacementStyleReplay.test.ts`；同步 `README.md` 三处、`Docs/Guide/CHANGELOG.md`、`Docs/Guide/project-structure.md`、`Docs/Guide/frontend-structure.md`。
+
 ### V3.7.60 (2026-12-27) — 全站常驻琴音播放器与多曲目/多音色升级、包体积门禁 CI 基线与 Node 24 工具链锁步
 
 > 合并审查与发布记录见 [2026-12-27-v3760-staged-review-release.md](../LLM_record/26-12/2026-12-27/2026-12-27-v3760-staged-review-release.md)；包体积门禁与 Node 24 升级见 [2026-12-27-bundle-budget-ci-baseline.md](../LLM_record/26-12/2026-12-27/2026-12-27-bundle-budget-ci-baseline.md)、[2026-12-27-node24-upgrade-and-worktree-merge.md](../LLM_record/26-12/2026-12-27/2026-12-27-node24-upgrade-and-worktree-merge.md)；音乐域其余设计/修复日志见 `Docs/LLM_record/26-12/2026-12-27/`。

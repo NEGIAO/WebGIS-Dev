@@ -18,7 +18,7 @@
 # =====================================================================
 
 ########################  阶段一：前端构建  ########################
-FROM node:22-bookworm-slim AS web-build
+FROM node:24-bookworm-slim AS web-build
 
 WORKDIR /src/frontend
 

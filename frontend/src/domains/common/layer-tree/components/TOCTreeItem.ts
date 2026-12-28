@@ -52,6 +52,7 @@ import {
 import { parseNodataSpec } from '@common/data-import/rasterUtils';
 import { useMessage } from '@common/shell/useMessage';
 import { buildContextMenuItems, dispatchContextMenuCommand, resolveFolderSelectionState } from '../';
+import { isTocContextMenuSelectTarget } from '../menu/contextMenu';
 import { TOC_LAYER_DRAG_MIME } from '../protocol';
 import {
 	clearTocLayerDragPayload,
@@ -271,6 +272,7 @@ export class Instance {
 			// 三维数据专属（cesium:* 节点扩展字段）
 			canSetHeight: !!actions.setHeight && !!this.props.node?.heightRange,
 			canSetMaterial: !!actions.setMaterial,
+			canSetExtrusionField: !!actions.setExtrusionField,
 			canReposition: !!actions.reposition,
 			canFitTerrain: !!actions.fitTerrain,
 			canFitTerrainInView: !!actions.fitTerrainInView,
@@ -279,6 +281,8 @@ export class Instance {
 			heightRange: this.props.node?.heightRange || null,
 			currentHeight: this.props.node?.baseHeight ?? 0,
 			materialMode: this.props.node?.materialMode || 'baimo',
+			extrusionField: String(this.props.node?.extrusionField ?? ''),
+			extrusionFields: Array.isArray(this.props.node?.extrusionFields) ? this.props.node.extrusionFields : [],
 		};
 	});
 
@@ -327,9 +331,9 @@ export class Instance {
 		const menuEl = this.menuRef.value;
 		const target = event.target as Node | null;
 		if (menuEl && target && menuEl.contains(target)) return;
-		// 菜单内嵌 ThemedSelect 的下拉面板 Teleport 到 body，点击其选项不得先关掉 TOC 右键菜单
-		const targetEl = target instanceof Element ? target : target?.parentElement;
-		if (targetEl?.closest('.themed-select-menu')) return;
+		// 菜单内嵌 ThemedSelect 的下拉面板 Teleport 到 body：仅当触发器确实位于 TOC 右键菜单内才豁免，
+		// 否则点击页面上其它下拉的选项会让已打开的菜单滞留
+		if (isTocContextMenuSelectTarget(target)) return;
 		this.closeContextMenu();
 	};
 
@@ -458,6 +462,15 @@ export class Instance {
 			? (event.target as HTMLSelectElement).value
 			: String(event);
 		this.emitAction('data-set-material', { layerId: this.props.node.id, mode });
+	};
+
+	/** 三维矢量数据：切换高度拉伸字段 */
+	public handleExtrusionFieldChange = (event: Event | string | number) => {
+		const field = event && typeof event === 'object' && 'target' in event
+			? (event.target as HTMLSelectElement).value
+			: String(event ?? '');
+		this.closeContextMenu();
+		this.emitAction('data-set-extrusion-field', { layerId: this.props.node.id, field });
 	};
 
 	public handleDragStart = (evt: DragEvent) => {

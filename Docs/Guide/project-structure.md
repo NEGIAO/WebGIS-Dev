@@ -45,6 +45,8 @@ WebGIS_Dev/
 ├── deploy/                            # 部署编排与环境文件统一收敛处
 │   ├── Dockerfile                     # 全栈单镜像构建（nginx 前端静态 + FastAPI 两服务同容器）
 │   ├── Dockerfile.dockerignore        # 全栈镜像构建上下文白名单
+│   ├── Dockerfile.hf                  # HF Space 轻量镜像（复用 GitHub Actions 预构建同源 dist）
+│   ├── Dockerfile.hf.dockerignore     # HF Space 轻量镜像构建上下文白名单
 │   ├── docker-compose.yml             # 本地编排：api + web + app(prod 仿真 profile)
 │   ├── nginx.conf                     # 全栈容器 nginx 主配置（静态前端 + /api /tiles /proxy /monitor 透传 + 瓦片短缓存）
 │   ├── .env                           # L1 不涉密，tracked，生产基线

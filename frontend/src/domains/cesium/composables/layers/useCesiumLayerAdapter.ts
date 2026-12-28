@@ -9,13 +9,21 @@ import { translate as t } from '@common/app/useLocale';
 import { ImportPipelineError } from '@common/data-import/pipeline/errors';
 import { registerEngineHandlers, unregisterEngineHandlers } from '@common/layer-tree/actions/unifiedActionRouter';
 import { useAttrStore } from '@common/attribute/stores/useAttrStore';
+import { confirm } from '@common/ui/confirm';
 import { createCesiumCrsRedeclareFeature } from '../dataImport/useCesiumCrsRedeclare';
 import {
     setRecordOpacity,
     setRecordVisible,
 } from '../dataImport/dataSourceDisplay';
+import {
+    applyVectorExtrusionField,
+    checkInteractiveExtrusionScale,
+    countExtrudablePolygons,
+    detectExtrusionFields,
+    MAX_EXTRUDE_METERS,
+} from '../dataImport/vectorExtrusion';
 import { createCesiumPresentationBridge } from '../../services/portrayal/cesiumPresentationBridge';
-import { cesiumBusinessEntities } from '../../services/portrayal/cesiumEntityCompiler';
+import { cesiumBusinessEntities, setPolygonOutlineSyncSuspended } from '../../services/portrayal/cesiumEntityCompiler';
 import { registerPresentationProjectCodec, findPresentationTarget, getPresentation, setFeatureState, type TargetRef, type StyleDocument } from '@common/portrayal';
 import { createCesiumProjectCodec } from '../../services/portrayal/cesiumProjectCodec';
 import { isViewerAlive } from '../../utils/viewerGuard';
@@ -349,6 +357,14 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         const collection = toRaw(item.entity)?.entities;
         const entityValues = collection ? cesiumBusinessEntities(collection) : undefined;
         if (Array.isArray(entityValues)) base.featureCount = entityValues.length;
+        if (isCesiumVectorType(item.type)) {
+            const rawSource = toRaw(item.entity);
+            const detectedFields = detectExtrusionFields(rawSource, getCesium());
+            if (detectedFields.length > 0) {
+                base.extrusionFields = detectedFields;
+                base.extrusionField = typeof item.extrusionField === 'string' ? item.extrusionField : '';
+            }
+        }
         if (item.type === '3dtiles') {
             const rawInitial = Number.isFinite(item.currentBaseHeight)
                 ? item.currentBaseHeight
@@ -600,6 +616,70 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         },
         setMaterialMode(id: string, mode: string) {
             getRsvcHandlers().setMaterial?.({ id, mode });
+        },
+        async setExtrusionField(id: string, field: string) {
+            const record = findImportRecord(id);
+            const Cesium = getCesium();
+            const viewer = getViewer();
+            const dataSource = toRaw(record?.entity);
+            if (!record || !Cesium || !dataSource?.entities) {
+                console.warn('[useCesiumLayerAdapter] setExtrusionField 缺少有效图层句柄', {
+                    id,
+                    field,
+                    hasRecord: !!record,
+                    hasCesium: !!Cesium,
+                    hasEntities: !!dataSource?.entities,
+                });
+                message.warning('当前图层句柄未就绪，无法切换拉伸字段');
+                return false;
+            }
+            if (!isViewerAlive(viewer)) {
+                console.warn('[useCesiumLayerAdapter] setExtrusionField 场景已销毁', { id, field });
+                message.warning('三维场景已销毁，无法切换拉伸字段');
+                return false;
+            }
+            const normalizedField = String(field ?? '').trim();
+            if (normalizedField) {
+                // 先只读探测：applyVectorExtrusionField 的写入不可回滚（无有效值的面会被回落贴地），
+                // 若先写入再判 count === 0，失败时图层已被整体拔掉拉伸而 record 仍留着旧字段。
+                const eligible = countExtrudablePolygons(dataSource, Cesium, normalizedField);
+                if (eligible === 0) {
+                    message.warning(`字段「${normalizedField}」下未找到可拉伸的有效正高度值（0 < h ≤ ${MAX_EXTRUDE_METERS}m）`);
+                    return false;
+                }
+                const scale = checkInteractiveExtrusionScale(dataSource, Cesium);
+                if (scale.needsConfirm) {
+                    const agreed = await confirm({
+                        title: '大数据量拉伸风险提示',
+                        message: scale.reason || '当前面要素规模较大，继续拉伸可能导致浏览器卡顿或崩溃。是否仍要继续拉伸？',
+                        confirmText: '继续拉伸',
+                        cancelText: '取消',
+                        danger: true,
+                    });
+                    if (!agreed) return false;
+                    // 让出一帧让确认弹窗先关闭，避免大批量拉伸阻塞弹窗退场
+                    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+                }
+            }
+            // 批量写入期间挂起派生轮廓同步（polygon.definitionChanged 不受 suspendEvents 抑制），
+            // 恢复后统一 presentation.sync() 重建一次轮廓。
+            const count = (() => {
+                setPolygonOutlineSyncSuspended(true);
+                try {
+                    return applyVectorExtrusionField(dataSource, Cesium, normalizedField);
+                } finally {
+                    setPolygonOutlineSyncSuspended(false);
+                }
+            })();
+            record.extrusionField = normalizedField;
+            presentation.sync();
+            viewer?.scene?.requestRender?.();
+            if (normalizedField) {
+                message.success(`已按字段「${normalizedField}」拉伸 ${count} 个面要素`);
+            } else {
+                message.success('已取消高度拉伸并恢复贴地');
+            }
+            return true;
         },
         reposition(id: string) {
             getRsvcHandlers().reposition?.({ id });

@@ -25,6 +25,12 @@ export interface LargeFileConfirmInfo {
     fileCount: number;
     severity: 'warning' | 'critical';
     thresholdMB: number;
+    /** 可选内部规模明细（如三维矢量要素数与顶点数） */
+    detail?: string;
+    featureCount?: number;
+    vertexCount?: number;
+    /** 可选风险说明：提供时卡片优先渲染本文案，不再套用按字节阈值生成的通用提示 */
+    hint?: string;
 }
 
 export interface SizeMeasureInput {

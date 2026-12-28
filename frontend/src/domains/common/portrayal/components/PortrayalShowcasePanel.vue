@@ -380,6 +380,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    min-width: 0;
     padding: 8px;
     border: 0;
     border-radius: 10px;
@@ -476,6 +477,12 @@ button:focus-visible {
 button:disabled {
     opacity: 0.55;
     cursor: default;
+}
+
+@media (max-width: 480px) {
+    .template-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 @media (pointer: coarse) {

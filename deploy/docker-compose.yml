@@ -58,7 +58,7 @@ services:
   # 前端调试：Vite dev server（真 HMR，不产出 build 产物）
   # -----------------------------------------------------------------
   web:
-    image: node:22-bookworm-slim
+    image: node:24-bookworm-slim
     container_name: webgis-web
     restart: unless-stopped
     # 挂载点布局 = 宿主 frontend/ 目录原样映射（内含 src/ public/ vite.config.js）

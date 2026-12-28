@@ -1205,9 +1205,16 @@ button:active:not(:disabled) { transform: translateY(0); }
 button:focus-visible, input:focus-visible, .file-btn:focus-within { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
 button:disabled, fieldset:disabled, .disabled { opacity: 0.55; cursor: default; }
 
-/* ── 触屏基线 ── */
+/* ── 触屏与窄屏基线 ── */
+@media (max-width: 480px) {
+    .template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px; }
+    .tpl-visual { height: 46px; }
+    .tpl-name { font-size: 12px; }
+    .tpl-tag { font-size: 10.5px; }
+}
 @media (pointer: coarse) {
     .field-grid, .tools-grid, .break-controls-row { grid-template-columns: minmax(0, 1fr); }
+    .template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px; }
     .secondary-btn, .ghost-btn, .apply-btn, .tools-grid button, .file-btn, .label-preset-chip, .style-tab, .showcase-pill, .mode-pill, .classify-btn, .clear-btn, .ramp-chip, .mini-icon-btn, .row-del, .add-rule-btn, .numeric-chip { min-height: 40px; }
     .mini-icon-btn, .row-del { min-width: 40px; }
     .numeric-chip { min-width: 44px; height: 40px; }
@@ -1216,7 +1223,10 @@ button:disabled, fieldset:disabled, .disabled { opacity: 0.55; cursor: default; 
     .cond-bottom { grid-template-columns: 74px minmax(0, 1fr) auto; }
     .swatch-picker { width: 40px; height: 40px; }
     .rule-row { min-height: 44px; }
-    .tpl-card { min-height: 82px; padding: 9px 7px; }
+    .tpl-card { min-height: 88px; padding: 9px 8px; }
+    .tpl-visual { height: 46px; }
+    .tpl-name { font-size: 12px; }
+    .tpl-tag { font-size: 10.5px; }
     .field input:not([type='range']), .check, .text-input { min-height: 40px; }
     .check input { min-height: 20px; width: 20px; height: 20px; }
 }

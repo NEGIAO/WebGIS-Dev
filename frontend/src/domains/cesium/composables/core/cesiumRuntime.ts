@@ -11,6 +11,7 @@
 
 import { ensureCesiumLoaded, CESIUM_BASE_URL, getActiveCesiumBaseUrl } from 'cesium';
 import { installBillboardReuseFix } from './billboardReuseFix';
+import { installPrimitiveBoundingSphereFix } from './primitiveBoundingSphereFix';
 
 export { CESIUM_BASE_URL };
 
@@ -35,6 +36,7 @@ export async function loadCesiumRuntime({ ionToken }: { ionToken?: string } = {}
     }
 
     installBillboardReuseFix(Cesium);
+    installPrimitiveBoundingSphereFix(Cesium);
     applyCesiumIonToken(Cesium, ionToken);
     // eslint-disable-next-line no-console
     console.info('[Cesium][runtime] 就绪', {

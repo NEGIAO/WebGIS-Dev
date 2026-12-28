@@ -211,6 +211,18 @@
                             @change="handleMaterialChange"
                         />
                     </div>
+                    <div
+                        v-else-if="item.key === 'set-extrusion-field'"
+                        class="menu-opacity-item"
+                    >
+                        <span class="menu-item-label">{{ item.label }}</span>
+                        <ThemedSelect
+                            class="menu-material-select"
+                            :model-value="item.value"
+                            :options="item.choices || []"
+                            @change="handleExtrusionFieldChange"
+                        />
+                    </div>
                     <!-- 单波段栅格色带：点击即切换，黑白 / 经典高程 / Viridis 等 -->
                     <div
                         v-else-if="item.key === 'set-color-ramp'"

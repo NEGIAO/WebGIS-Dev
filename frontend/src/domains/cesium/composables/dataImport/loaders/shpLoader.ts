@@ -9,6 +9,7 @@ import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabil
 import { createImportPresentation, resolvePresentation } from '@common/portrayal';
 import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
 import { importContext } from '../cesiumImportResources';
+import { formatVectorStatsDetail, preflightCesiumVectorData } from '../vectorPreflight';
 
 /**
  * 加载 Shapefile 到 Cesium
@@ -82,9 +83,43 @@ export async function loadSHP({
         features: featureCollections.flatMap((fc) => fc?.features || []),
     };
 
+    context?.reportProgress({
+        stage: 'validating',
+        message: '正在预检要素数量与几何规模…',
+        loaded: 30,
+        total: 100,
+        unit: 'items',
+    });
+    await context?.yieldToMain();
+    const totalBytes = file.size + sidecarFiles.reduce((sum, item) => sum + (Number(item?.size) || 0), 0);
+    const preflight = await preflightCesiumVectorData(context, {
+        name: file.name,
+        bytes: totalBytes,
+        geojsonData: payload,
+    });
+    if (preflight.unconfirmed) {
+        // 需要风险确认但当前入口无法弹窗：必须给出可见告警（不静默放行）
+        message.warning?.(preflight.unconfirmedReason || '数据量较大，已跳过自动高度拉伸以防卡死', { duration: 8000 });
+    }
+    const statsDetail = formatVectorStatsDetail(preflight.stats);
+    context?.reportProgress({
+        stage: 'validating',
+        message: `预检通过：${statsDetail}`,
+        loaded: 80,
+        total: 100,
+        unit: 'items',
+    });
+    await context?.yieldToMain();
+
     const presentation = createImportPresentation('shp', file.name);
     const importedSymbol = resolvePresentation(presentation).symbol;
-    context?.reportProgress({ stage: 'preparing', message: '正在创建三维矢量实体…' });
+    context?.reportProgress({
+        stage: 'preparing',
+        message: `正在创建三维矢量实体（${statsDetail}）…`,
+        loaded: 20,
+        total: 100,
+        unit: 'items',
+    });
     await context?.yieldToMain();
     const dataSource = await Cesium.GeoJsonDataSource.load(payload, {
         // Preserve parsed source placement; registered strategy applies reversible clamp after TOC registration.
@@ -100,6 +135,14 @@ export async function loadSHP({
     const id = `shp_${++nextId.current}`;
     dataSource.name = file.name;
 
+    context?.reportProgress({
+        stage: 'preparing',
+        message: '正在挂载三维图层并处理贴地叠放…',
+        loaded: 75,
+        total: 100,
+        unit: 'items',
+    });
+    await context?.yieldToMain();
     await viewer.dataSources.add(dataSource);
     if (!isViewerAlive(viewer)) return null;
     // 贴地兜底：加载期选项之外再强制实体级钳制

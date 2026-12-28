@@ -78,9 +78,10 @@
                                             <span>{{ t('common.importLargeTotal', { size: formatLargeSize(entry.largeFilePrompt.fileInfo.totalBytes) }) }}</span>
                                             <span v-if="entry.largeFilePrompt.fileInfo.fileCount > 1">{{ t('common.importLargeCount', { count: entry.largeFilePrompt.fileInfo.fileCount }) }}</span>
                                             <span v-if="entry.largeFilePrompt.fileInfo.fileCount > 1 && entry.largeFilePrompt.fileInfo.largestFileName">{{ t('common.importLargeLargest', { name: entry.largeFilePrompt.fileInfo.largestFileName, size: formatLargeSize(entry.largeFilePrompt.fileInfo.maxFileBytes) }) }}</span>
+                                            <span v-if="entry.largeFilePrompt.fileInfo.detail">{{ entry.largeFilePrompt.fileInfo.detail }}</span>
                                         </div>
                                         <p class="import-crs-hint">
-                                            {{ entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeHintCritical', { limit: entry.largeFilePrompt.fileInfo.thresholdMB }) : t('common.importLargeHintWarning') }}
+                                            {{ entry.largeFilePrompt.fileInfo.hint || (entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeHintCritical', { limit: entry.largeFilePrompt.fileInfo.thresholdMB }) : t('common.importLargeHintWarning')) }}
                                         </p>
                                         <div class="import-crs-actions">
                                             <button
@@ -196,9 +197,22 @@
                                 <template v-else>
                                     <div class="import-loading-meta">
                                         <span class="hud-tag">{{ t(`common.importStage_${entry.task.stage}`) }}</span>
-                                        <span class="import-progress-counter">{{ importActivity.formatImportProgress(entry.task.progress) }}</span>
+                                        <span class="import-progress-counter">{{ importActivity.formatImportProgress(entry.task.progress) || (importActivity.importProgressPercent(entry.task.progress) !== undefined ? `${importActivity.importProgressPercent(entry.task.progress)}%` : '') }}</span>
                                     </div>
-                                    <progress :value="importActivity.importProgressPercent(entry.task.progress)" max="100" :aria-label="`${entry.task.displayName} · ${t(`common.importStage_${entry.task.stage}`)}`"></progress>
+                                    <div
+                                        class="import-progress-bar"
+                                        :class="{ 'is-indeterminate': importActivity.importProgressPercent(entry.task.progress) === undefined }"
+                                        role="progressbar"
+                                        aria-valuemin="0"
+                                        aria-valuemax="100"
+                                        :aria-valuenow="importActivity.importProgressPercent(entry.task.progress)"
+                                        :aria-label="`${entry.task.displayName} · ${t(`common.importStage_${entry.task.stage}`)}`"
+                                    >
+                                        <span
+                                            class="import-progress-fill"
+                                            :style="importActivity.importProgressPercent(entry.task.progress) !== undefined ? { width: `${importActivity.importProgressPercent(entry.task.progress)}%` } : undefined"
+                                        ></span>
+                                    </div>
                                     <p v-if="entry.task.progress?.message" class="import-progress-message">{{ entry.task.progress.message }}</p>
                                 </template>
                             </article>
@@ -407,10 +421,57 @@
 .import-cancel:active { background: rgba(var(--brand-accent-light-rgb), .25); }
 .import-cancel:focus-visible { outline: 2px solid var(--brand-accent-light); outline-offset: 2px; }
 .import-cancel:disabled { cursor: default; opacity: .5; }
-.import-loading-task progress { display: block; width: 100%; height: 5px; margin-top: 10px; border: 0; border-radius: 2px; accent-color: var(--brand-accent-light); background: rgba(var(--brand-accent-light-rgb), .12); }
-.import-loading-task progress::-webkit-progress-bar { background: rgba(var(--brand-accent-light-rgb), .12); border-radius: 2px; }
-.import-loading-task progress::-webkit-progress-value { background: var(--brand-accent-light); border-radius: 2px; }
-.import-loading-task progress::-moz-progress-bar { background: var(--brand-accent-light); border-radius: 2px; }
+.import-progress-bar {
+    position: relative;
+    width: 100%;
+    height: 6px;
+    margin-top: 10px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgba(var(--brand-accent-light-rgb), .16);
+}
+.import-progress-fill {
+    position: relative;
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--brand-accent), var(--brand-accent-light));
+    box-shadow: 0 0 8px rgba(var(--brand-accent-light-rgb), .55);
+    transition: width .22s ease-out;
+    overflow: hidden;
+}
+.import-progress-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent);
+    animation: import-sheen 1.4s ease-in-out infinite;
+}
+.import-progress-bar.is-indeterminate .import-progress-fill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 38%;
+    transition: none;
+    animation: import-indeterminate 1.25s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+.import-progress-bar.is-indeterminate .import-progress-fill::after {
+    animation: none;
+}
+@keyframes import-indeterminate {
+    0% { transform: translateX(-115%); }
+    100% { transform: translateX(285%); }
+}
+@keyframes import-sheen {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .import-progress-fill { transition: none; }
+    .import-progress-fill::after,
+    .import-progress-bar.is-indeterminate .import-progress-fill { animation: none; }
+    .import-progress-bar.is-indeterminate .import-progress-fill { width: 100%; opacity: .55; }
+}
 /* 非原生坐标系遮罩确认卡片 */
 .import-crs-card {
     margin-top: 10px;

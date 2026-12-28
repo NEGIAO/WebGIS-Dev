@@ -13,6 +13,7 @@ import {
     resolvePresentation,
 } from '@common/portrayal';
 import { presentationColor } from '../../../services/portrayal/cesiumMaterialPool';
+import { setPolygonOutlineSyncSuspended } from '../../../services/portrayal/cesiumEntityCompiler';
 import {
     detectGeoJSONProjectionDetailed,
     ensureProjectionAvailable,
@@ -23,52 +24,18 @@ import { resolveDatasetProjection, reprojectGeoJSON } from '@common/data-import/
 import { importContext } from '../cesiumImportResources';
 import { readImportJson } from '@common/data-import/jsonReader';
 import { isViewerAlive } from '../../../utils/viewerGuard';
+import {
+    applyVectorExtrusionField,
+    detectExtrusionFields,
+    hasExtrudableHeight,
+    pickDefaultExtrusionField,
+} from '../vectorExtrusion';
+import {
+    formatVectorStatsDetail,
+    preflightCesiumVectorData,
+} from '../vectorPreflight';
 
-/** 高度属性候选键（米）。缺失/非法一律保持贴地，不拉伸。 */
-const HEIGHT_PROPERTY_KEYS = ['height_m', 'height', 'HEIGHT', 'Height', 'altitude', 'elevation'];
-/** 拉伸上限（米）：防脏数据把视角炸飞 */
-const MAX_EXTRUDE_METERS = 1500;
-
-/**
- * 读取要素高度（米）。
- * @param {Cesium.Entity} entity
- * @param {Cesium} Cesium - 命名空间（取当前时间求值）
- * @returns {number|null} 合法正高度，无则 null
- */
-function readFeatureHeightMeters(entity: any, Cesium: any): number | null {
-    const bag = entity?.properties;
-    if (!bag) return null;
-    for (const key of HEIGHT_PROPERTY_KEYS) {
-        let raw;
-        try {
-            const prop = bag[key];
-            raw = prop && typeof prop.getValue === 'function'
-                ? prop.getValue(Cesium.JulianDate.now())
-                : prop;
-        } catch {
-            continue;
-        }
-        const num = Number(raw);
-        if (Number.isFinite(num) && num > 0 && num <= MAX_EXTRUDE_METERS) return num;
-    }
-    return null;
-}
-
-/**
- * 判定 GeoJSON 是否含可拉伸的建筑高度属性（与 readFeatureHeightMeters 同口径）。
- * 直接抓取入库与 2D→3D 转移导出的 GeoJSON 都保留 height_m 等属性，故两条路径共用此判定。
- */
-export function hasExtrudableHeight(geojsonData: any): boolean {
-    const features = Array.isArray(geojsonData?.features) ? geojsonData.features
-        : geojsonData?.type === 'Feature' ? [geojsonData] : [];
-    return features.some((feature: any) => {
-        const props = feature?.properties || {};
-        return HEIGHT_PROPERTY_KEYS.some((key) => {
-            const num = Number(props[key]);
-            return Number.isFinite(num) && num > 0 && num <= MAX_EXTRUDE_METERS;
-        });
-    });
-}
+export { hasExtrudableHeight };
 
 /**
  * 建筑白模表达：拉伸体必须用实体样式（不透明随机色），半透明会让相邻体块互相透色、
@@ -91,34 +58,37 @@ export function resolveBuildingImportPresentation(presentation: any, fileName: s
 }
 
 /**
- * 白模拔高：按高度属性把面拉成体（volume 起于 height=0，止于 extrudedHeight）。
+ * 白模拔高：优先按默认高度属性（height_m / height / h / elevation / altitude）把面拉成体。
  * 两端都使用相对地形高度，让整个建筑随地形更新，保持属性给出的楼高。
- * 无高度的要素保持贴地原样。
- * @returns {number} 被拉伸的要素数
+ * 无默认高度字段的要素保持贴地原样；用户可在右键菜单中切换其他数值字段或关闭拉伸。
  */
-function extrudePolygonsByHeight(dataSource: any, Cesium: any): number {
-    const entityCollection = dataSource?.entities;
-    const entities = entityCollection?.values;
-    if (!entities) return 0;
-    let count = 0;
-    entityCollection.suspendEvents?.();
-    try {
-        for (const entity of entities) {
-            if (!entity?.polygon) continue;
-            if (entity.polygon.extrudedHeight !== undefined && entity.polygon.extrudedHeight !== null) continue;
-            const heightMeters = readFeatureHeightMeters(entity, Cesium);
-            if (heightMeters === null) continue;
-            entity.polygon.height = 0;
-            entity.polygon.extrudedHeight = heightMeters;
-            entity.polygon.perPositionHeight = false;
-            entity.polygon.heightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
-            entity.polygon.extrudedHeightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
-            count += 1;
-        }
-    } finally {
-        entityCollection.resumeEvents?.();
+function extrudePolygonsByDefaultField(dataSource: any, Cesium: any): {
+    extrudedCount: number;
+    extrusionField: string;
+    extrusionFields: string[];
+} {
+    const extrusionFields = detectExtrusionFields(dataSource, Cesium);
+    const defaultField = pickDefaultExtrusionField(extrusionFields);
+    if (!defaultField) {
+        return { extrudedCount: 0, extrusionField: '', extrusionFields };
     }
-    return count;
+    // 批量写入期间挂起派生轮廓同步：polygon.definitionChanged 不受 suspendEvents 抑制，
+    // 逐属性写入会让每个面重复重建轮廓折线；导入期尚无派生轮廓时为幂等空操作。
+    const extrudedCount = (() => {
+        setPolygonOutlineSyncSuspended(true);
+        try {
+            return applyVectorExtrusionField(dataSource, Cesium, defaultField, {
+                skipAlreadyExtruded: true,
+            });
+        } finally {
+            setPolygonOutlineSyncSuspended(false);
+        }
+    })();
+    return {
+        extrudedCount,
+        extrusionField: extrudedCount > 0 ? defaultField : '',
+        extrusionFields,
+    };
 }
 
 /**
@@ -173,7 +143,11 @@ export async function loadGeoJSON({
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
     const context = importContext(getViewer);
-    context?.reportProgress({ stage: 'parsing', message: '正在解析 GeoJSON…' });
+    context?.reportProgress({
+        stage: 'parsing',
+        message: '正在解析 GeoJSON…',
+        ...(file.size > 0 ? { loaded: 0, total: file.size, unit: 'bytes' as const } : {}),
+    });
     await context?.yieldToMain();
 
     let geojsonData;
@@ -183,6 +157,36 @@ export async function loadGeoJSON({
         context?.assertCurrent();
         throw new Error('GeoJSON 文件格式无效，无法解析为 JSON');
     }
+    context?.reportProgress({
+        stage: 'parsing',
+        message: 'GeoJSON 解析完成，准备预检数据规模…',
+        ...(file.size > 0 ? { loaded: file.size, total: file.size, unit: 'bytes' as const } : {}),
+    });
+    await context?.yieldToMain();
+
+    // 预检必须在创建任何 Cesium 实体前完成：按要素数/顶点数拦住会导致卡死或崩溃的超大矢量。
+    context?.reportProgress({
+        stage: 'validating',
+        message: '正在预检要素数量与几何规模…',
+        loaded: 25,
+        total: 100,
+        unit: 'items',
+    });
+    await context?.yieldToMain();
+    const preflight = await preflightCesiumVectorData(context, {
+        name: file.name,
+        bytes: file.size,
+        geojsonData,
+    });
+    const statsDetail = formatVectorStatsDetail(preflight.stats);
+    context?.reportProgress({
+        stage: 'validating',
+        message: `预检通过：${statsDetail}`,
+        loaded: 70,
+        total: 100,
+        unit: 'items',
+    });
+    await context?.yieldToMain();
 
     // 入口统一兼容：抓取器输出的裸字符串顶层 crs（如 'WGS84'）会使
     // Cesium 以 "crs.properties is undefined" 抛错（OL 则忽略）。
@@ -297,7 +301,13 @@ export async function loadGeoJSON({
     const stroke = presentationColor(Cesium, importedSymbol.strokeColor, importedSymbol.strokeOpacity);
     // 建筑点要素与拉伸体同色，保持"一次导入共用一色"的白模口径。
     const markerColor = presentationColor(Cesium, importedSymbol.fillColor, isBuilding ? importedSymbol.fillOpacity : 1);
-    context?.reportProgress({ stage: 'preparing', message: '正在创建三维矢量实体…' });
+    context?.reportProgress({
+        stage: 'preparing',
+        message: `正在创建三维矢量实体（${statsDetail}）…`,
+        loaded: 20,
+        total: 100,
+        unit: 'items',
+    });
     await context?.yieldToMain();
     const dataSource = await Cesium.GeoJsonDataSource.load(geojsonData, {
         // Preserve parsed source placement; registered strategy applies reversible clamp after TOC registration.
@@ -313,6 +323,14 @@ export async function loadGeoJSON({
     const id = `geojson_${++nextId.current}`;
     dataSource.name = file.name;
 
+    context?.reportProgress({
+        stage: 'preparing',
+        message: '正在挂载三维图层并处理贴地叠放…',
+        loaded: 65,
+        total: 100,
+        unit: 'items',
+    });
+    await context?.yieldToMain();
     await viewer.dataSources.add(dataSource);
     if (!isViewerAlive(viewer)) return null;
     // 贴地兜底：加载期选项之外再强制实体级钳制（防文件语义绕过）
@@ -320,16 +338,51 @@ export async function loadGeoJSON({
     // 多面图层叠放定序：GeoJSON 无 Folder 结构，按文档中等分位给递进 zIndex，
     // 避免后写入的面覆盖先写入的面（GroundPrimitive 桶内先写入者胜出）
     applyGroundStackingZIndex(dataSource);
-    // 白模拔高（须在贴地兜底之后）：有高度属性的面按米拉伸，无高度保持贴地
-    const extrudedCount = extrudePolygonsByHeight(dataSource, Cesium);
+    // 白模拔高（须在贴地兜底之后）：超过自动拉伸安全阈值则跳过自动拉伸，避免卡死
+    const extrusionFields = detectExtrusionFields(dataSource, Cesium);
+    let extrudedCount = 0;
+    let extrusionField = '';
+    if (preflight.unconfirmed) {
+        // 需要风险确认但当前入口无法弹窗：预检已强制不自动拉伸，必须给出可见告警（不静默放行）
+        message?.warning?.(preflight.unconfirmedReason || '数据量较大，已跳过自动高度拉伸以防卡死', { duration: 8000 });
+    }
+    if (preflight.allowAutoExtrude) {
+        context?.reportProgress({
+            stage: 'preparing',
+            message: '正在处理高度拉伸与符号化…',
+            loaded: 85,
+            total: 100,
+            unit: 'items',
+        });
+        await context?.yieldToMain();
+        const extruded = extrudePolygonsByDefaultField(dataSource, Cesium);
+        extrudedCount = extruded.extrudedCount;
+        extrusionField = extruded.extrusionField;
+    } else if (!preflight.unconfirmed && pickDefaultExtrusionField(extrusionFields)) {
+        message?.warning?.(preflight.skipExtrudeReason || '面要素过多，已跳过自动高度拉伸以防卡死', { duration: 7000 });
+    }
     // 点要素被 Cesium 造成贴地 billboard（不是 point），斜视时下半截会被地形深度裁掉
     raiseClampedBillboards(dataSource, Cesium);
+    context?.reportProgress({
+        stage: 'preparing',
+        message: '三维矢量实体准备完成',
+        loaded: 100,
+        total: 100,
+        unit: 'items',
+    });
     // 面/线走 GroundPrimitive，点自动 heightReference=CLAMP；地形切换由 Cesium 自动跟随
     // 静默模式由调用方负责定位（重设坐标系重建时，位置要等句柄换完才有意义）
     if (!silent) flyToEntity(viewer, Cesium, dataSource, 'geojson');
 
-    const record = { id, name: file.name, type: 'geojson', entity: dataSource,
-        presentation };
+    const record = {
+        id,
+        name: file.name,
+        type: 'geojson',
+        entity: dataSource,
+        presentation,
+        extrusionField,
+        extrusionFields,
+    };
     loadedDataSources.value = [...loadedDataSources.value, record];
 
     // 快照登记在图层 id 确定之后：三维侧属性弹窗据此决定是否出现「重设源坐标系」。

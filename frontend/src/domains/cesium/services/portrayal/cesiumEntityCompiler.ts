@@ -21,6 +21,8 @@ interface SourceGraphics {
 interface CompiledState {
     sources: Map<Cesium.Entity, SourceGraphics>;
     derived: Set<Cesium.Entity>;
+    outlineParts: Map<Cesium.Entity, Cesium.Entity[]>;
+    cleanups: Array<() => void>;
     document: StyleDocument;
     states: Map<string, VisualState>;
 }
@@ -198,8 +200,154 @@ function addPart(C: typeof Cesium, collection: Cesium.EntityCollection, state: C
     return entity;
 }
 
-/** 删除旧派生部件，原业务 Entity 保持原 ID 和集合归属。 */
+/** 确认业务实体仍在当前集合中，避免异步回调往已移除实体挂载派生部件。 */
+function ownerIsAlive(collection: Cesium.EntityCollection, owner: Cesium.Entity): boolean {
+    return typeof collection.contains === 'function' ? collection.contains(owner) : collection.values.includes(owner);
+}
+
+/** 影响面轮廓高程/贴地判定的属性名（其余属性如 material/outline 变更不触发重建）。 */
+const OUTLINE_SYNC_PROPERTIES = new Set([
+    'hierarchy',
+    'height',
+    'extrudedHeight',
+    'perPositionHeight',
+    'heightReference',
+    'extrudedHeightReference',
+    'classificationType',
+]);
+
+/**
+ * 批量几何改写期间挂起派生轮廓同步。
+ *
+ * `entityCollection.suspendEvents()` 只抑制集合级事件，**不抑制** `polygon.definitionChanged`；
+ * 而按 `polygonTopSurface` 的判据，拉伸写入顺序的前几步（heightReference / extrudedHeightReference /
+ * perPositionHeight）时 `height` 与 `extrudedHeight` 仍为 undefined，`terrainReference` 仍为 false，
+ * 于是每个面都会重复触发派生折线重建（每次对所有环做 `Cartographic.fromCartesian`）。
+ * 调用方在批量写入期间置 true、结束后置 false 并统一重编译一次（`presentation.sync()`）即可。
+ * 编译入口 `syncPolygonOutlineParts` 不受本开关影响，始终按当前属性权威重建。
+ */
+let outlineSyncSuspended = false;
+
+export function setPolygonOutlineSyncSuspended(suspended: boolean): void {
+    outlineSyncSuspended = suspended;
+}
+
+export function isPolygonOutlineSyncSuspended(): boolean {
+    return outlineSyncSuspended;
+}
+
+/** 回收某业务实体的既有面轮廓派生部件。 */
+function removeEntityOutlineParts(collection: Cesium.EntityCollection, state: CompiledState, owner: Cesium.Entity): void {
+    const existing = state.outlineParts.get(owner);
+    if (!existing) return;
+    for (const part of existing) {
+        collection.remove(part);
+        state.derived.delete(part);
+    }
+    state.outlineParts.delete(owner);
+}
+
+/**
+ * 同步面的派生轮廓线与当前填充所在表面：
+ * - 静态面直接写具体 `positions` / `clampToGround`（不再用不会触发 `definitionChanged` 的 `CallbackProperty(..., true)`）；
+ * - 贴地面自动对齐 `classificationType` 并设 `zIndex: 2`，确保轮廓稳压在填充上方；
+ * - 切入地形相对高程（如 `RELATIVE_TO_GROUND` 拉伸）时自动移除派生折线并回退原生细描边。
+ */
+function syncPolygonOutlineParts(
+    C: typeof Cesium,
+    collection: Cesium.EntityCollection,
+    state: CompiledState,
+    owner: Cesium.Entity,
+    symbol: SymbolSpec,
+    time: Cesium.JulianDate,
+    diagnostics?: PresentationDiagnostic[],
+): void {
+    const polygon = owner.polygon;
+    if (!polygon) return;
+    const hierarchy = polygon.hierarchy?.getValue(time) as Cesium.PolygonHierarchy | undefined;
+    if (!hierarchy || symbol.strokeWidth <= 0) {
+        removeEntityOutlineParts(collection, state, owner);
+        polygon.outline = new C.ConstantProperty(false);
+        return;
+    }
+
+    const constant = [
+        polygon.hierarchy,
+        polygon.height,
+        polygon.extrudedHeight,
+        polygon.perPositionHeight,
+        polygon.heightReference,
+        polygon.extrudedHeightReference,
+    ].every((property) => property?.isConstant !== false);
+
+    const topRing = polygonOutlineRing(C, polygon, time, 0);
+    if (topRing.terrainReference) {
+        const hadParts = state.outlineParts.has(owner);
+        if (hadParts) removeEntityOutlineParts(collection, state, owner);
+        const alreadyNativeOutline = !hadParts && polygon.outline?.getValue?.(time) === true;
+        if (!alreadyNativeOutline) {
+            // 原生面可取得地形偏移，而普通 Polyline 无相对地形高度契约；保留原生细描边并报告。
+            polygon.outline = new C.ConstantProperty(true);
+            polygon.outlineColor = new C.ConstantProperty(color(C, symbol.strokeColor, symbol.strokeOpacity));
+            polygon.outlineWidth = new C.ConstantProperty(symbol.strokeWidth);
+        }
+        diagnostics?.push({
+            field: 'symbol.strokeWidth',
+            code: 'POLYGON_OUTLINE_TERRAIN_REFERENCE',
+            message: '地形相对高程面的宽描边需地形采样，当前保留原生面描边；Windows 可能限制为 1px。',
+            support: 'unsupported',
+        });
+        return;
+    }
+
+    polygon.outline = new C.ConstantProperty(false);
+    const rings = polygonRings(hierarchy);
+    const existing = state.outlineParts.get(owner);
+
+    // 静态面环数不变时就地更新属性，避免贴地批处理过程中频繁增删实体。
+    if (constant && existing && existing.length === rings.length) {
+        rings.forEach((_ring, ringIndex) => {
+            const part = existing[ringIndex];
+            const ringData = polygonOutlineRing(C, polygon, time, ringIndex);
+            if (!part?.polyline) return;
+            part.polyline.positions = new C.ConstantProperty(ringData.positions);
+            part.polyline.clampToGround = new C.ConstantProperty(ringData.ground);
+            part.polyline.classificationType = ringData.ground ? polygon.classificationType : undefined;
+            part.polyline.zIndex = ringData.ground ? new C.ConstantProperty(2) : undefined;
+        });
+        return;
+    }
+
+    removeEntityOutlineParts(collection, state, owner);
+    const created: Cesium.Entity[] = [];
+    rings.forEach((_ring, ringIndex) => {
+        const ringData = polygonOutlineRing(C, polygon, time, ringIndex);
+        const positions = constant
+            ? ringData.positions
+            : new C.CallbackProperty((at: Cesium.JulianDate | undefined) => polygonOutlineRing(C, polygon, at || time, ringIndex).positions, false);
+        const part = addPart(C, collection, state, owner, `outline:${ringIndex}`, {
+            polyline: {
+                positions,
+                width: symbol.strokeWidth,
+                material: lineMaterial(C, symbol),
+                // Cesium PolylineGeometryUpdater 仅对常量 clampToGround 开启贴地。
+                clampToGround: ringData.ground,
+                ...(ringData.ground && polygon.classificationType ? { classificationType: polygon.classificationType } : {}),
+                ...(ringData.ground ? { zIndex: 2 } : {}),
+            },
+        });
+        created.push(part);
+    });
+    state.outlineParts.set(owner, created);
+}
+
+/** 删除旧派生部件与属性监听，原业务 Entity 保持原 ID 和集合归属。 */
 function clearParts(collection: Cesium.EntityCollection, state: CompiledState): void {
+    for (const cleanup of state.cleanups) {
+        try { cleanup(); } catch { /* 销毁阶段忽略 */ }
+    }
+    state.cleanups = [];
+    state.outlineParts.clear();
     for (const entity of state.derived) collection.remove(entity);
     state.derived.clear();
 }
@@ -208,7 +356,7 @@ function clearParts(collection: Cesium.EntityCollection, state: CompiledState): 
 export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesium.EntityCollection, document: StyleDocument, options: { time?: Cesium.JulianDate; labelsVisible?: boolean; scope?: object; entities?: Cesium.Entity[]; geometryLabels?: boolean; polygonOutlines?: boolean; layerName?: string; omitDisabledLabels?: boolean } = {}): EntityCompileResult {
     const scope = options.scope || collection;
     let state = compiled.get(scope);
-    if (!state) { state = { sources: new Map(), derived: new Set(), document: createStyleDocument(), states: new Map() }; compiled.set(scope, state); }
+    if (!state) { state = { sources: new Map(), derived: new Set(), outlineParts: new Map(), cleanups: [], document: createStyleDocument(), states: new Map() }; compiled.set(scope, state); }
     const time = options.time || C.JulianDate.now();
     const entities = (options.entities || collection.values).filter((entity) => !generated.has(entity));
     // 先校验所有要素的最终范围，失败时保留上一帧原生图形和派生部件，交由事务层报告/恢复。
@@ -252,24 +400,25 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
                     const replaceFill = replacement || document.sourcePolicy === 'merge' && (document.symbolOverrides.fillColor !== undefined || document.symbolOverrides.fillOpacity !== undefined || document.symbolOverrides.fillPattern !== undefined || document.renderer.type !== 'single') || ['fillColor', 'fillOpacity', 'fillPattern'].some((key) => Object.hasOwn(featureSymbol, key));
                     if (pure && source.polygon?.material?.isConstant !== false || replaceFill) entity.polygon.material = symbol.fillPattern === 'solid' ? pooledCesiumMaterial(C, { color: symbol.fillColor, opacity: symbol.fillOpacity }) : new C.ImageMaterialProperty({ image: patternImage(symbol), repeat: new C.Cartesian2(20, 20), transparent: true });
                     entity.polygon.outline = new C.ConstantProperty(false);
-                    const hierarchy = entity.polygon.hierarchy?.getValue(time) as Cesium.PolygonHierarchy | undefined;
-                    if (hierarchy && symbol.strokeWidth > 0 && options.polygonOutlines !== false) {
+                    if (symbol.strokeWidth > 0 && options.polygonOutlines !== false) {
                         const polygon = entity.polygon;
-                        const constant = [polygon.hierarchy, polygon.height, polygon.extrudedHeight, polygon.perPositionHeight,
-                            polygon.heightReference, polygon.extrudedHeightReference].every((property) => property?.isConstant !== false);
-                        const topRing = polygonOutlineRing(C, polygon, time, 0);
-                        if (topRing.terrainReference) {
-                            // 原生面可取得地形偏移，而普通 Polyline 无相对地形高度契约；保留原生细描边并报告。
-                            polygon.outline = new C.ConstantProperty(true);
-                            polygon.outlineColor = new C.ConstantProperty(color(C, symbol.strokeColor, symbol.strokeOpacity));
-                            polygon.outlineWidth = new C.ConstantProperty(symbol.strokeWidth);
-                            diagnostics.push({ field: 'symbol.strokeWidth', code: 'POLYGON_OUTLINE_TERRAIN_REFERENCE',
-                                message: '地形相对高程面的宽描边需地形采样，当前保留原生面描边；Windows 可能限制为 1px。', support: 'unsupported' });
-                        } else polygonRings(hierarchy).forEach((_ring, ringIndex) => addPart(C, collection, state!, entity, `outline:${ringIndex}`, { polyline: {
-                            positions: new C.CallbackProperty((at: Cesium.JulianDate | undefined) => polygonOutlineRing(C, polygon, at || time, ringIndex).positions, constant),
-                            width: symbol.strokeWidth, material: lineMaterial(C, symbol),
-                            clampToGround: new C.CallbackProperty((at: Cesium.JulianDate | undefined) => polygonOutlineRing(C, polygon, at || time, ringIndex).ground, constant),
-                        } }));
+                        syncPolygonOutlineParts(C, collection, state!, entity, symbol, time, diagnostics);
+                        const addListener = polygon.definitionChanged?.addEventListener;
+                        if (typeof addListener === 'function') {
+                            let syncing = false;
+                            const activeState = state!;
+                            const onPolygonChanged = (_source: unknown, propertyName: string) => {
+                                if (syncing || outlineSyncSuspended || !OUTLINE_SYNC_PROPERTIES.has(propertyName) || !ownerIsAlive(collection, entity)) return;
+                                syncing = true;
+                                try {
+                                    syncPolygonOutlineParts(C, collection, activeState, entity, symbol, time);
+                                } finally {
+                                    syncing = false;
+                                }
+                            };
+                            const remove = addListener.call(polygon.definitionChanged, onPolygonChanged);
+                            if (typeof remove === 'function') activeState.cleanups.push(remove);
+                        }
                     }
                 }
                 if (entity.polyline) {

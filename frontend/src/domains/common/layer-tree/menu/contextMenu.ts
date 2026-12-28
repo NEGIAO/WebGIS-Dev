@@ -9,6 +9,23 @@ import { RSVC_NODE_PREFIX } from '@common/basemap/remoteServices';
 import { getRasterColorRampOptions } from '@common/data-import/rasterColorRamp';
 
 /**
+ * 判断全局 pointerdown 的目标是否属于「TOC 右键菜单内嵌 ThemedSelect」的下拉面板。
+ *
+ * ThemedSelect 的弹层 Teleport 到 body，点击选项时事件目标已不在 `.toc-context-menu` 内，
+ * 若不豁免会先把右键菜单关掉。仅当触发器（`aria-controls` 指向该面板）确实位于 `.toc-context-menu` 内才豁免，
+ * 避免点击页面上其它下拉的选项时让已打开的 TOC 菜单滞留。
+ */
+export function isTocContextMenuSelectTarget(target: Node | null): boolean {
+    if (typeof document === 'undefined' || typeof Element === 'undefined') return false;
+    const el = target instanceof Element ? target : target?.parentElement;
+    const menu = el?.closest<HTMLElement>('.themed-select-menu');
+    const menuId = menu?.id;
+    if (!menuId) return false;
+    const trigger = document.querySelector<HTMLElement>(`[aria-controls="${menuId.replace(/["\\]/g, '')}"]`);
+    return !!trigger?.closest('.toc-context-menu');
+}
+
+/**
  * 导出格式清单（图层级 / 批量级共用一份）
  * 用途：把「能力开关 → 展示名 → 命令 key」收在一处，避免图层菜单与批量菜单
  *      各自维护一份格式列表而出现漏项、顺序不一致。
@@ -267,6 +284,17 @@ export function buildContextMenuItems({
                     { value: 'none', label: '原始' },
                 ],
                 value: capabilities.materialMode || 'baimo',
+            });
+        }
+        if (capabilities.canSetExtrusionField && (capabilities.extrusionFields?.length ?? 0) > 0) {
+            threeD.push({
+                key: TOC_MENU_COMMANDS.EXTRUSION_FIELD,
+                label: '拉伸字段',
+                choices: [
+                    { value: '', label: '不拉伸（贴地）' },
+                    ...(capabilities.extrusionFields || []).map((field) => ({ value: field, label: field })),
+                ],
+                value: capabilities.extrusionField ?? '',
             });
         }
         if (capabilities.canFitTerrain)

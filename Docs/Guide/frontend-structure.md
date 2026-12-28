@@ -153,6 +153,7 @@ frontend/src/
 │   │   │   ├── core/
 │   │   │   │   ├── billboardReuseFix.ts  # SDK Billboard 复用兼容：新实体分配时清除标签残留宽高/偏移
 │   │   │   │   ├── cesiumRuntime.ts  # Cesium 运行时加载（await ensureCesiumLoaded()）
+│   │   │   │   ├── primitiveBoundingSphereFix.ts  # SDK Primitive.recomputeBoundingSpheres 判空补丁：跳过 undefined 实例边界球防停帧
 │   │   │   │   ├── useCesiumBootstrap.ts  # Cesium Viewer 创建、地形底图挂载与销毁生命周期
 │   │   │   │   ├── cesiumStorage.ts  # Cesium 状态持久化
 │   │   │   │   ├── cesiumTimeSystem.ts  # 时间系统
@@ -162,6 +163,8 @@ frontend/src/
 │   │   │   │   ├── cesiumImportResources.ts  # 单数据集暂存注册表、SDK 资源作用域与迟到对象补偿，提交后执行相机辅助动作
 │   │   │   │   ├── cesiumImportHealth.ts  # 导入图层公开加载事件 → owner 健康聚合；删除/卸载注销订阅
 │   │   │   │   ├── dataSourceDisplay.ts  # 显隐/透明度类型适配器（统一图层管理·句柄侧）
+│   │   │   │   ├── vectorExtrusion.ts  # 三维矢量面图层高度拉伸字段检测与应用（height_m/height/h/elevation/altitude 及右键切换）
+│   │   │   │   ├── vectorPreflight.ts  # 三维矢量内部数据规模预检（要素/顶点数硬拒绝、遮罩风险确认与自动拉伸安全阈值）
 │   │   │   │   ├── display/  # 显隐/透明度拆出的实现分片
 │   │   │   │   │   └── vectorColorScaling.ts  # 矢量颜色缩放内核（快照/默认色/动态属性包装）
 │   │   │   │   ├── geoTiffUtils.ts  # GeoTIFF 工具函数
@@ -436,6 +439,7 @@ frontend/src/
 │   │   ├── stores/
 │   │   │   ├── cesiumLayerNodeBuilder.ts  # Cesium 元数据 → TOC 树节点映射（TYPE_LABELS 含 draw/route；sourceType = cesium-draw / cesium-route / cesium-data；矢量类开放 style/label/copyCoordinates/exportLayerData（含 KML）+ soloEvent，贴合地形/恢复高程由 groundPlacementCapabilities 能力表驱动，**编辑要素判据读 drawMeasureSpec.EDITABLE_TYPES + record.shapeType**；坐标系/AOI 显式关闭）
 │   │   │   ├── cesiumLayers.ts  # Cesium 三维数据元数据店（OPACITY_SUPPORTED_TYPES 含 draw；MANAGED_CATEGORIES = {'draw','route'} 免于 loadedDataSources 清除；setStyle/setLabelVisible/solo/copyCoordinates/exportData/fitToTerrain/resetTerrainFit/requestAttributeTable/editFeature；record 增加 labelVisible/style/shapeType 留痕，registerDrawing 可携带具体几何类型）
+│   │   │   ├── cesiumLayerSync.ts  # Cesium 导入图层元数据差量同步纯函数（reconcileImportedRecords）
 │   │   │   ├── cesiumLayerTypes.ts  # Cesium 图层元数据契约类型与类型能力白名单判据（R2-W3 拆分）
 │   │   │   └── useDrawMeasureStore.ts  # 3D 绘制/测量面板↔引擎共享状态（measureOptions/style/activeType/drawing/lastResult/records；只存可序列化数据，禁止 Cartesian3/Entity 入店）
 │   │   ├── utils/

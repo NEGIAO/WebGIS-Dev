@@ -66,6 +66,30 @@ jobs:
           name: dist-files
           path: frontend/dist
 
+      # 3. 复用已热身的 node_modules，为 HF 全栈 Docker Space 预构建同源 dist
+      #    （VITE_BACKEND_URL=/ 让容器内 nginx 原样反代 /api/*，避免 HF 构建机二次 npm ci + vite build）
+      #    continue-on-error：HF 侧产物构建失败不得阻塞 Pages 部署（缺失 artifact 时 sync-to-huggingface 显式失败）
+      - name: Build Fullstack Same-Origin Frontend (for HF Space)
+        id: fullstack
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # 守卫：键缺失或改写未生效时显式失败，避免静默产出跨源包导致 HF 运行时 /api 全挂
+          grep -q '^VITE_BACKEND_URL=' deploy/.env || { echo "::error::deploy/.env 缺少 VITE_BACKEND_URL"; exit 1; }
+          grep -q '^VITE_TILE_PROXY_BASE_URL=' deploy/.env || { echo "::error::deploy/.env 缺少 VITE_TILE_PROXY_BASE_URL"; exit 1; }
+          sed -i "s|^VITE_BACKEND_URL=.*|VITE_BACKEND_URL=/|" deploy/.env
+          sed -i "s|^VITE_TILE_PROXY_BASE_URL=.*|VITE_TILE_PROXY_BASE_URL=https://vpn.negiao.cn|" deploy/.env
+          grep -q '^VITE_BACKEND_URL=/$' deploy/.env || { echo "::error::VITE_BACKEND_URL 未被改写为同源 /"; exit 1; }
+          rm -rf frontend/dist
+          npm --prefix frontend run build
+
+      - name: Upload fullstack dist artifact (for HF Space)
+        if: steps.fullstack.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-fullstack
+          path: frontend/dist
+
   # ==========================================
   # 第二步：部署到 Vue 仓库自己的 Pages
   # ==========================================
@@ -275,26 +299,29 @@ jobs:
         - name: Verify fullstack build assets
           run: |
             echo "Checking fullstack build assets..."
-            test -f deploy/Dockerfile             || (echo "Missing deploy/Dockerfile" && exit 1)
-            test -f deploy/nginx.conf             || (echo "Missing deploy/nginx.conf" && exit 1)
-            test -f deploy/.env                   || (echo "Missing deploy/.env (L1)" && exit 1)
-            test -f backend/app.py                || (echo "Missing backend/app.py" && exit 1)
-            test -f frontend/package-lock.json    || (echo "Missing frontend/package-lock.json" && exit 1)
+            test -f deploy/Dockerfile.hf             || (echo "Missing deploy/Dockerfile.hf" && exit 1)
+            test -f deploy/Dockerfile.hf.dockerignore || (echo "Missing deploy/Dockerfile.hf.dockerignore" && exit 1)
+            test -f deploy/nginx.conf                || (echo "Missing deploy/nginx.conf" && exit 1)
+            test -f deploy/.env                      || (echo "Missing deploy/.env (L1)" && exit 1)
+            test -f backend/app.py                   || (echo "Missing backend/app.py" && exit 1)
             echo "All required fullstack build assets found ✓"
 
-        # 组装 Space 上下文（git archive 只取已追踪文件 → 天然排除
-        # node_modules/dist/tiles/.venv 等本地噪音；镜像内自行 npm ci + vite build）
+        - name: Download fullstack dist artifact
+          uses: actions/download-artifact@v4
+          with:
+            name: dist-fullstack
+            path: hf_dist
+
+        # 组装 Space 上下文：复用 CI 预构建同源 dist/，不再向 HF Space 推 frontend/ 源码，
+        # HF 构建机只装 Python 依赖与 COPY dist/（免二次 npm ci + vite build）
         - name: Assemble HF Space context
           run: |
             rm -rf hf_deploy && mkdir hf_deploy
-            # README.md 必须入包：后端 _read_app_version() 与前端 Vite 版本注入
-            # 都从仓库 README 的「当前版本 Vx.y.z」读取；只写 HF frontmatter 会回退 V0.0.0。
-            git archive HEAD README.md deploy backend frontend | tar -x -C hf_deploy
-            # HF 约定 Dockerfile 位于 Space 根；路径语义与本仓库根一致。
-            # BuildKit 按 <Dockerfile路径>.dockerignore 配对 → 必须同拷，
-            # 否则白名单失效，stats.html/tileset 等噪音全部进入构建上下文
-            cp deploy/Dockerfile hf_deploy/Dockerfile
-            cp deploy/Dockerfile.dockerignore hf_deploy/Dockerfile.dockerignore
+            git archive HEAD README.md deploy backend | tar -x -C hf_deploy
+            cp -r hf_dist hf_deploy/dist
+            # HF 约定 Dockerfile 位于 Space 根；BuildKit 按 <Dockerfile路径>.dockerignore 配对
+            cp deploy/Dockerfile.hf hf_deploy/Dockerfile
+            cp deploy/Dockerfile.hf.dockerignore hf_deploy/Dockerfile.dockerignore
             # HF Space 要求 README 顶部带 YAML frontmatter；保留仓库 README 正文供版本读取
             mv hf_deploy/README.md hf_deploy/README.repo.md
             cat > hf_deploy/README.md <<EOT
@@ -321,17 +348,10 @@ jobs:
             git lfs track "*.webp" "*.png" "*.jpg" "*.jpeg" "*.gif" "*.ico"
             git lfs track "*.glb" "*.gltf" "*.b3dm" "*.i3dm" "*.pnts" "*.cmpt"
             git lfs track "*.bin" "*.wasm" "*.geojson" "*.kmz" "*.kml" "*.zip"
-            # 字体：frontend/public/fontawesome/webfonts/*.woff2 会随 git archive 一起进包，
-            # 另有 frontend/src/assets/fonts/noto-serif-sc-700.woff2；漏配同样整次拒收
             git lfs track "*.woff2" "*.woff" "*.ttf" "*.otf" "*.eot"
-            # GeoTIFF / 影像：坐标往返产物与共享示例数据（裸 blob 必被 HF 拒收）
             git lfs track "*.tif" "*.tiff"
-            # ⚠️ 本 job 的仓库根是**源码仓布局**（hf_deploy 由 git archive 生成），
-            # ShareData 位于 frontend/public/ 之下，因此必须写全路径。
-            # 上面「推送静态 dist」那个 job 的根是 dist 布局，那里才是裸 `ShareData/**`。
-            # 曾把 dist 布局的规则照搬到本 job，导致
-            # frontend/public/ShareData/**.tif 未命中 → 裸 blob → pre-receive 拒收。
-            git lfs track "frontend/public/ShareData/**"
+            # 预构建 dist/ 布局下的 ShareData 资源路径
+            git lfs track "dist/ShareData/**"
 
         - name: Push Fullstack to Hugging Face Space
           env:

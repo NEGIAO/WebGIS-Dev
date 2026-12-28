@@ -130,6 +130,13 @@ export function handleCesiumLayerTreeAction(evt: any, cesiumStore: any) {
         case 'data-set-material':
             cesiumStore.setMaterialMode(id, String(readPayloadField(evt, 'mode') || 'none'));
             return true;
+        case 'data-set-extrusion-field':
+            void Promise.resolve(
+                cesiumStore.setExtrusionField?.(id, String(readPayloadField(evt, 'field') ?? '')),
+            ).catch((error: unknown) => {
+                console.error('[cesiumTocActions] setExtrusionField 未捕获异常', { id, error });
+            });
+            return true;
         case 'data-reposition':
             // 打开 GLTF 坐标弹窗（弹窗 UI 挂在 CesiumContainer，由 adapter 触发）
             cesiumStore.requestReposition?.(id);
