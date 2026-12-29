@@ -92,7 +92,7 @@
                         :src="feature.previewKey === 'georef' ? georefPreviewUrl : previewUrl"
                         :alt="feature.title"
                         class="feature-hero-preview__img"
-                        :loading="feature.previewKey === 'georef' ? 'lazy' : undefined"
+                        loading="lazy"
                         decoding="async"
                         width="540"
                         height="313"
@@ -173,6 +173,8 @@ defineExpose({ featuresGridEl });
     max-width: 1200px;
     margin: 0 auto;
     padding: 4rem 2rem 0;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1200px;
 }
 
 .features-grid {
@@ -193,7 +195,6 @@ defineExpose({ featuresGridEl });
 @media (prefers-reduced-motion: no-preference) {
     .features-reveal .feature-card {
         opacity: 0;
-        will-change: transform, opacity;
     }
 
     .features-reveal .feature-card:nth-child(3n + 1),

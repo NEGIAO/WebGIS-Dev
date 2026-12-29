@@ -35,8 +35,66 @@ let activeTokenIndexes = {
     henu_arcgis_token: 0,
 };
 let hasLoadedRuntimeTokens = false;
+let lastLoadError: unknown = null;
 let loadPromise: Promise<RuntimeMapTokens> | null = null;
 let loadSeq = 0;
+type RuntimeMapTokensListener = (tokens: RuntimeMapTokens) => void;
+const tokenUpdateListeners = new Set<RuntimeMapTokensListener>();
+
+function notifyRuntimeMapTokensUpdated(tokens: RuntimeMapTokens) {
+    tokenUpdateListeners.forEach((listener) => {
+        try {
+            listener(tokens);
+        } catch {
+            // 单个订阅者异常不得影响其余订阅者
+        }
+    });
+}
+
+/** 是否已成功从后端加载过一次运行时地图 Token（HTTP 200 即视为已加载，避免无 key 环境反复请求） */
+export function hasLoadedRuntimeMapTokens(): boolean {
+    return hasLoadedRuntimeTokens;
+}
+
+/** 最近一次加载失败的原始错误（成功或清理后为 null） */
+export function getLastRuntimeMapTokensError(): unknown {
+    return lastLoadError;
+}
+
+/** 判断运行时地图 Token 加载错误是否属于可重试的瞬时故障 */
+export function isTransientRuntimeMapTokensError(error: any): boolean {
+    if (!error) return false;
+    if (
+        error.isSessionExpired === true
+        || error.isCredentialError === true
+        || error.isGuestInsufficient === true
+        || error.isEmailBindingRequired === true
+    ) {
+        return false;
+    }
+    if (
+        error.code === 'ERR_CANCELED'
+        || error.name === 'AbortError'
+        || error.name === 'CanceledError'
+    ) {
+        return false;
+    }
+    const status = Number(error.status ?? error.response?.status);
+    if (Number.isFinite(status) && status > 0) {
+        // 400 / 401 / 403 / 404 等客户端配置或鉴权错误不重试
+        return status === 408 || status === 429 || status >= 500;
+    }
+    // 无 HTTP 状态码（断网、DNS、CORS/连接重置等）视为瞬时错误，允许有限重试
+    return true;
+}
+
+/** 订阅运行时地图 Token 加载成功事件（返回取消订阅函数） */
+export function onRuntimeMapTokensUpdated(listener: RuntimeMapTokensListener): () => void {
+    tokenUpdateListeners.add(listener);
+    return () => {
+        tokenUpdateListeners.delete(listener);
+    };
+}
 
 function normalizeRuntimeKeyName(keyName: any) {
     const normalized = String(keyName || '')
@@ -186,15 +244,20 @@ export async function loadRuntimeMapTokens({ force = false, silent = true } = {}
     }
 
     const seq = ++loadSeq;
-    const req = apiGetRuntimeMapTokens()
+    const req = (silent ? apiGetRuntimeMapTokens({ silent: true }) : apiGetRuntimeMapTokens())
         .then((payload) => {
             if (seq === loadSeq) {
                 cachedTokens = normalizeRuntimeTokenPayload(payload);
                 hasLoadedRuntimeTokens = true;
+                lastLoadError = null;
+                notifyRuntimeMapTokensUpdated(getRuntimeMapTokensSync());
             }
             return getRuntimeMapTokensSync();
         })
         .catch((error) => {
+            if (seq === loadSeq) {
+                lastLoadError = error;
+            }
             if (!silent) {
                 console.warn('[runtimeMapTokens] Failed to load runtime map tokens:', error);
             }
@@ -222,5 +285,6 @@ export function clearRuntimeMapTokensCache() {
         henu_arcgis_token: 0,
     };
     hasLoadedRuntimeTokens = false;
+    lastLoadError = null;
     loadPromise = null;
 }

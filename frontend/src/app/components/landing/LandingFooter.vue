@@ -166,6 +166,8 @@ defineProps<{
     position: relative;
     padding: 2.6rem 2rem 2rem;
     background: var(--bg-primary);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 260px;
 }
 
 .footer::before {

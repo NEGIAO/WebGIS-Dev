@@ -2,8 +2,8 @@ name: Update Traffic Stats
 
 on:
   schedule:
-    # 建议避开 UTC 0 点的高峰期，改为 UTC 2 点（北京时间上午 10 点）执行
-    - cron: '0 2 * * *'
+    # 建议避开 UTC 0 点的高峰期，改为 UTC 21 点（北京时间凌晨 5 点）执行
+    - cron: '0 21 * * *'
   workflow_dispatch:
 
 jobs:

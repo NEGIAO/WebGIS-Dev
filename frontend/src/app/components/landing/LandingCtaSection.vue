@@ -1,5 +1,9 @@
 <template>
-    <section class="cta-section">
+    <section
+        ref="ctaSectionEl"
+        class="cta-section"
+        :class="{ 'is-offscreen': !isCtaInView }"
+    >
         <div class="cta-card">
             <div
                 ref="ctaBgEl"
@@ -48,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { Mail, Send, UserRound } from '@lucide/vue';
 import BrandIcon from '@common/ui/BrandIcon.vue';
 
@@ -64,7 +68,29 @@ const emit = defineEmits<{
     (e: 'register-click', event: MouseEvent): void;
 }>();
 
+const ctaSectionEl = ref<HTMLElement | null>(null);
 const ctaBgEl = ref<HTMLElement | null>(null);
+const isCtaInView = ref(false);
+let ctaInViewObserver: IntersectionObserver | null = null;
+
+onMounted(() => {
+    if (typeof IntersectionObserver !== 'function' || !ctaSectionEl.value) {
+        isCtaInView.value = true;
+        return;
+    }
+    ctaInViewObserver = new IntersectionObserver(
+        (entries) => {
+            isCtaInView.value = entries.some((entry) => entry.isIntersecting);
+        },
+        { threshold: 0.02 },
+    );
+    ctaInViewObserver.observe(ctaSectionEl.value);
+});
+
+onBeforeUnmount(() => {
+    ctaInViewObserver?.disconnect();
+    ctaInViewObserver = null;
+});
 
 defineExpose({ ctaBgEl });
 </script>
@@ -75,6 +101,8 @@ defineExpose({ ctaBgEl });
     max-width: 1200px;
     margin: 0 auto;
     padding: 4rem 2rem 4rem;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 420px;
 }
 
 .cta-card {
@@ -97,6 +125,7 @@ defineExpose({ ctaBgEl });
     position: absolute;
     inset: 0;
     pointer-events: none;
+    contain: layout style paint;
 }
 
 .cta-bg__grid {
@@ -113,25 +142,35 @@ defineExpose({ ctaBgEl });
 .cta-bg__blob {
     position: absolute;
     border-radius: 50%;
-    filter: blur(70px);
-    opacity: 0.25;
+    opacity: 0.55;
+    pointer-events: none;
 }
 
 .cta-bg__blob--1 {
-    width: 320px;
-    height: 320px;
-    top: -140px;
+    width: 440px;
+    height: 440px;
+    top: -200px;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(var(--brand-primary-rgb), 0.3);
+    background: radial-gradient(
+        circle at 50% 50%,
+        rgba(var(--brand-primary-rgb), 0.2) 0%,
+        rgba(var(--brand-primary-rgb), 0.08) 42%,
+        transparent 72%
+    );
 }
 
 .cta-bg__blob--2 {
-    width: 280px;
-    height: 280px;
-    bottom: -120px;
-    right: -60px;
-    background: rgba(var(--brand-accent-rgb, 87, 184, 97), 0.25);
+    width: 400px;
+    height: 400px;
+    bottom: -180px;
+    right: -120px;
+    background: radial-gradient(
+        circle at 50% 50%,
+        rgba(var(--brand-accent-rgb, 87, 184, 97), 0.16) 0%,
+        rgba(var(--brand-accent-rgb, 87, 184, 97), 0.06) 42%,
+        transparent 72%
+    );
 }
 
 .cta-bg__rings {
@@ -184,6 +223,10 @@ defineExpose({ ctaBgEl });
     .cta-bg__ring--inner {
         animation: ring-spin-rev 96s linear infinite;
     }
+}
+
+.cta-section.is-offscreen .cta-bg__ring {
+    animation-play-state: paused;
 }
 
 .cta-card h3 {

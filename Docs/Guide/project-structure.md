@@ -64,7 +64,7 @@ WebGIS_Dev/
 │   ├── CheckArchGuardrails.py         # 架构防腐化门禁（前后端零环、禁遗留桶/纯通配垫片、Vue 内联脚本上限、超长文件棘轮）
 │   ├── CheckBundleBudget.py           # 前端包体积棘轮门禁（入口/路由静态闭包 gzip 硬指标 + entry_js 告警；工具链一致性校验）
 │   ├── arch-guardrails-baseline.json  # CheckArchGuardrails 的棘轮基线（--update 收紧）
-│   ├── bundle-budget-baseline.json    # CheckBundleBudget 的棘轮基线（仅 bundle-budget-baseline workflow CI 实测更新）
+│   ├── bundle-budget-baseline.json    # CheckBundleBudget 的棘轮基线（历史 CI 实测基线存档）
 │   ├── BenchmarkBackend.py            # 开发期后端热点性能基准脚本（tracker/广播/瓦片下载阻塞/SQLite/SSE，不进 HF 运行时）
 │   ├── campus_fine_3d.py              # 校园正射影像 LOD2.5 精细三维建模与 GLB 直出（Blender 3.6+/4.x/5.x）
 │   ├── campus_output/                 # 建模脚本运行产物（campus_fine_3d.glb / verify_topdown.png，不入源码门禁）

@@ -134,11 +134,19 @@ const emit = defineEmits<{
 }
 
 .navbar.is-scrolled {
-    background: rgba(252, 253, 252, 0.82);
+    background: rgba(252, 253, 252, 0.86);
     border-bottom-color: rgba(20, 45, 25, 0.07);
     box-shadow: 0 10px 30px -22px rgba(20, 45, 25, 0.45);
-    -webkit-backdrop-filter: saturate(1.5) blur(14px);
-    backdrop-filter: saturate(1.5) blur(14px);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+}
+
+@media (hover: none), (pointer: coarse) {
+    .navbar.is-scrolled {
+        background: rgba(252, 253, 252, 0.94);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
 }
 
 .navbar-inner {

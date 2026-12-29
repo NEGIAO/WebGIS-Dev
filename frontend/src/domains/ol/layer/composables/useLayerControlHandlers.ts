@@ -35,6 +35,8 @@ export interface LayerControlHandlersOptions {
     shouldSuppressIdentify?: () => boolean;
     /** 属性查询开关 ref */
     isAttributeQueryEnabledRef?: any;
+    /** 自定义底图（XYZ / WMS / WMTS / MVT / Wayback）成功加载后通知 UI（如自动收起面板） */
+    onCustomLoadSuccess?: () => void;
 }
 
 /** loadCustomMap 的参数载荷 */
@@ -55,6 +57,8 @@ export interface LoadCustomMapPayload {
     wmsLayers?: string;
     customMapStyleUrl?: string;
     ogcOptions?: OgcServiceOptions;
+    /** 为 false 时仅静默重加载，不触发 UI 自动收起等成功回调 */
+    notifySuccess?: boolean;
 }
 
 /** handleLayerChange 的参数载荷 */
@@ -96,6 +100,7 @@ export function createLayerControlHandlers({
     onIdentifyResult,
     shouldSuppressIdentify,
     isAttributeQueryEnabledRef,
+    onCustomLoadSuccess,
 } = {} as LayerControlHandlersOptions) {
     /**
      * 【关键改动 1】：内部助手函数
@@ -244,7 +249,10 @@ export function createLayerControlHandlers({
         ].join('|');
         if (inFlightCustomLoad?.key === dedupeKey) return inFlightCustomLoad.promise;
         const cached = recentCustomLoads.get(dedupeKey);
-        if (cached && Date.now() - cached.at < CUSTOM_LOAD_DEDUPE_MS) return cached.result;
+        if (cached && Date.now() - cached.at < CUSTOM_LOAD_DEDUPE_MS) {
+            if (cached.result?.success && payload.notifySuccess !== false) onCustomLoadSuccess?.();
+            return cached.result;
+        }
 
         const task = (async () => {
             // 探测结果只存在于任务作用域内；用对象持有以便在闭包外读取（避免 let 收窄误判）。
@@ -259,6 +267,7 @@ export function createLayerControlHandlers({
                 if (payload.customMapStyleUrl !== undefined && customMapStyleUrlRef) customMapStyleUrlRef.value = payload.customMapStyleUrl.trim();
                 const latest = remoteStore.records.value.find((record) => record.url === String(payload.url ?? customMapUrlRef?.value ?? '').trim());
                 if (latest) commitRemoteServiceRecord(latest);
+                if (payload.notifySuccess !== false) onCustomLoadSuccess?.();
             }
             // 保持重构前的返回契约：kind / detail / url 供调用方（customLoadResult）按识别类型做差异化处理。
             return { success: result.success, message: result.diagnostics.find((item) => item.severity === 'error')?.message || '在线服务已加载',
@@ -574,6 +583,7 @@ export function createLayerControlHandlers({
                     payload.customMapStyleUrl !== undefined
                         ? normalizedStyleUrl
                         : customMapStyleUrlRef?.value,
+                notifySuccess: payload.source !== 'dropdown',
             });
         }
 

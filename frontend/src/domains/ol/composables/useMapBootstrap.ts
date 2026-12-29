@@ -26,20 +26,28 @@ import { createStartupUrlRestoreGuard } from '@ol/startup/useStartupUrlRestoreGu
 import { createSharedEntryResolver } from '@ol/composables/useSharedEntryResolver';
 import { createRightDragZoomController } from '@ol/composables/useRightDragZoom';
 import { tileHDRendering } from '@ol/layer/composables/useTileHDRendering';
-import { prioritizeTileSourceRequest } from '@ol/tile-source/index';
+import { abortTileSourceRequests, prioritizeTileSourceRequest } from '@ol/tile-source/index';
 import { buildRasterBasemapSource } from '@ol/basemap/composables/basemapLayerFactory';
 import { registerOverviewTokenRefresher } from '@ol/composables/useRuntimeMapTokenPool';
 import { Z_BAND } from '@ol/layer/zIndexBands';
 
 import type { CompassManager } from '@common/compass/services/CompassManager';
 import { looksLikeWmsSourceUrl } from '@common/basemap/wmsService';
+import { resolveRuntimeTokenPoolKey } from '@common/basemap/definitions';
+import {
+    getLastRuntimeMapTokensError,
+    getRuntimeMapTokensSync,
+    hasLoadedRuntimeMapTokens,
+    isTransientRuntimeMapTokensError,
+    onRuntimeMapTokensUpdated,
+} from '@common/services/runtimeMapTokens';
 import { getCurrentQuerySnapshot } from '@common/url-state/urlQueryReader';
 import {
     registerEngineHandlers,
     unregisterEngineHandlers,
 } from '@common/layer-tree/actions/unifiedActionRouter';
 
-import { SEARCH_RESULT_STYLE, URL_LAYER_OPTIONS } from '@/constants';
+import { SEARCH_RESULT_STYLE, URL_LAYER_OPTIONS, resolvePresetLayerIds } from '@/constants';
 import { apiGetRuntimeDefaults } from '@/api/backend/runtime';
 import { readCachedPreferredBasemap } from '@common/user/stores/useUserPreferencesStore';
 
@@ -47,6 +55,10 @@ declare const __APP_VERSION__: string;
 
 export const INITIAL_VIEW = { center: [114.302, 34.8146] as [number, number], zoom: 4 };
 const CRITICAL_TILE_READY_TIMEOUT_MS = 15000;
+const CRITICAL_TILE_READY_MISSING_TOKEN_TIMEOUT_MS = 3000;
+const TOKEN_QUICK_RETRY_MAX_ELAPSED_MS = 5000;
+const TOKEN_QUICK_RETRY_DELAY_MS = 800;
+const TOKEN_BACKGROUND_RETRY_DELAYS_MS = [1500, 4000, 10000];
 const APP_DISPLAY_VERSION = __APP_VERSION__;
 
 /** 概览图天地图影像底图 URL 模板（tk 为运行时动态值，token 轮换时需重设） */
@@ -108,7 +120,14 @@ export interface UseMapBootstrapDeps {
     getLayerIdByIndex: (idx: number) => string | null | undefined;
     getLayerIndexById: (id: string) => number | null | undefined;
     initializeBasemapLayers: () => any[];
-    hydrateRuntimeMapTokens: () => Promise<any>;
+    applyRuntimeMapTokens: (
+        tokens?: any,
+        options?: { rebuildActiveLayers?: boolean },
+    ) => void;
+    hydrateRuntimeMapTokens: (options?: {
+        silent?: boolean;
+        rebuildActiveLayers?: boolean;
+    }) => Promise<any>;
     restoreSwipe: () => Promise<any> | void;
     clearSwipeCompareLayers: () => void;
     detachSwipeFromLayers: () => void;
@@ -191,6 +210,7 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         getLayerIdByIndex,
         getLayerIndexById,
         initializeBasemapLayers,
+        applyRuntimeMapTokens,
         hydrateRuntimeMapTokens,
         restoreSwipe,
         clearSwipeCompareLayers,
@@ -237,8 +257,123 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
     let compassManagerRef: CompassManager | null = null;
     let _cleanupMapEventHandlers: (() => void) | null = null;
     let _resizeObserver: ResizeObserver | null = null;
+    let _unsubscribeTokenUpdates: (() => void) | null = null;
+    let _tokenRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let _tokenRetryWaitResolve: (() => void) | null = null;
+    let _tokenRetryAttempt = 0;
+    let _tokenRecoveryInFlight = false;
+    let _tokenOnlineHandler: (() => void) | null = null;
     /** 概览图影像 source：不进 layerInstances，token 轮换时单独 setUrl */
     let overviewImagerySource: XYZ | null = null;
+
+    function clearTokenRetryTimer(): void {
+        if (_tokenRetryTimer !== null) {
+            clearTimeout(_tokenRetryTimer);
+            _tokenRetryTimer = null;
+        }
+        if (_tokenRetryWaitResolve) {
+            const resolve = _tokenRetryWaitResolve;
+            _tokenRetryWaitResolve = null;
+            resolve();
+        }
+    }
+
+    function detachTokenOnlineListener(): void {
+        if (_tokenOnlineHandler && typeof window !== 'undefined') {
+            window.removeEventListener('online', _tokenOnlineHandler);
+        }
+        _tokenOnlineHandler = null;
+    }
+
+    function stopTokenRecovery(): void {
+        _tokenRecoveryInFlight = false;
+        clearTokenRetryTimer();
+        detachTokenOnlineListener();
+    }
+
+    function hasMissingTokenForActiveBasemap(): boolean {
+        const tokens = getRuntimeMapTokensSync();
+        const poolValues: Record<string, string> = {
+            tianditu_tk: String(getTiandituTk() || tokens.tiandituTk || '').trim(),
+            ovital_tdtkey: String(tokens.ovitalTdtkey || '').trim(),
+            henu_arcgis_token: String(tokens.henuArcgisToken || '').trim(),
+        };
+        const stack = resolvePresetLayerIds(selectedLayer.value);
+        const ids = stack.length ? stack : [selectedLayer.value];
+        return ids.some((id) => {
+            const poolKey = resolveRuntimeTokenPoolKey(id);
+            return !!poolKey && !poolValues[poolKey];
+        });
+    }
+
+    function isBrowserOnline(): boolean {
+        return typeof navigator === 'undefined' || navigator.onLine !== false;
+    }
+
+    function waitMs(ms: number): Promise<void> {
+        return new Promise((resolve) => {
+            clearTokenRetryTimer();
+            _tokenRetryWaitResolve = resolve;
+            _tokenRetryTimer = setTimeout(() => {
+                _tokenRetryTimer = null;
+                if (_tokenRetryWaitResolve === resolve) {
+                    _tokenRetryWaitResolve = null;
+                }
+                resolve();
+            }, ms);
+        });
+    }
+
+    async function runTokenRecoveryAttempt(): Promise<void> {
+        if (_tokenRecoveryInFlight) return;
+        if (componentUnmountedRef.value || hasLoadedRuntimeMapTokens()) {
+            stopTokenRecovery();
+            return;
+        }
+        if (!isBrowserOnline()) return;
+        _tokenRecoveryInFlight = true;
+        try {
+            await hydrateRuntimeMapTokens({ silent: true, rebuildActiveLayers: true });
+        } finally {
+            _tokenRecoveryInFlight = false;
+        }
+        if (componentUnmountedRef.value || hasLoadedRuntimeMapTokens()) {
+            stopTokenRecovery();
+            return;
+        }
+        if (!isTransientRuntimeMapTokensError(getLastRuntimeMapTokensError())) {
+            stopTokenRecovery();
+            return;
+        }
+        scheduleNextTokenRecovery();
+    }
+
+    function scheduleNextTokenRecovery(): void {
+        if (componentUnmountedRef.value || hasLoadedRuntimeMapTokens()) {
+            stopTokenRecovery();
+            return;
+        }
+        if (!isTransientRuntimeMapTokensError(getLastRuntimeMapTokensError())) {
+            stopTokenRecovery();
+            return;
+        }
+        if (!_tokenOnlineHandler && typeof window !== 'undefined') {
+            _tokenOnlineHandler = () => {
+                clearTokenRetryTimer();
+                void runTokenRecoveryAttempt();
+            };
+            window.addEventListener('online', _tokenOnlineHandler);
+        }
+        if (_tokenRetryAttempt >= TOKEN_BACKGROUND_RETRY_DELAYS_MS.length) {
+            return;
+        }
+        const delayMs = TOKEN_BACKGROUND_RETRY_DELAYS_MS[_tokenRetryAttempt++];
+        clearTokenRetryTimer();
+        _tokenRetryTimer = setTimeout(() => {
+            _tokenRetryTimer = null;
+            void runTokenRecoveryAttempt();
+        }, delayMs);
+    }
 
     // ========== 分享入口解析（via composable：useSharedEntryResolver） ==========
     const { parseSharedEntryFlagFromUrl, resolveSharedAddressByLonLat } =
@@ -380,6 +515,7 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         // 保证概览图与主图使用同一 tk（概览图层不在 layerInstances 重建路径内）
         registerOverviewTokenRefresher((nextTiandituTk: string) => {
             if (componentUnmountedRef.value || !overviewImagerySource) return;
+            abortTileSourceRequests(overviewImagerySource);
             overviewImagerySource.setUrl(buildOverviewImageryUrl(nextTiandituTk));
         });
 
@@ -591,13 +727,46 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
         rightDragZoomControllerRef.value = null;
         compassManagerRef = null;
         _cleanupMapEventHandlers = null;
+        _tokenRetryAttempt = 0;
+        stopTokenRecovery();
+        _unsubscribeTokenUpdates?.();
+        _unsubscribeTokenUpdates = onRuntimeMapTokensUpdated((tokens) => {
+            if (componentUnmountedRef.value) return;
+            stopTokenRecovery();
+            applyRuntimeMapTokens(tokens, { rebuildActiveLayers: true });
+        });
         onResetRuntimeState?.();
 
         try {
+            const hydrateStartedAt = Date.now();
             const [, defaultsRes] = await Promise.all([
-                hydrateRuntimeMapTokens(),
+                hydrateRuntimeMapTokens({ silent: true }),
                 apiGetRuntimeDefaults().catch(() => null),
             ]);
+
+            // 登录瞬间偶发弱网抖动（快速失败）时在 initMap 前静默重试一次，避免首屏直接以空 token 渲染
+            if (
+                !componentUnmountedRef.value
+                && !hasLoadedRuntimeMapTokens()
+                && isBrowserOnline()
+                && isTransientRuntimeMapTokensError(getLastRuntimeMapTokensError())
+                && Date.now() - hydrateStartedAt < TOKEN_QUICK_RETRY_MAX_ELAPSED_MS
+            ) {
+                await waitMs(TOKEN_QUICK_RETRY_DELAY_MS);
+                if (!componentUnmountedRef.value && !hasLoadedRuntimeMapTokens()) {
+                    await hydrateRuntimeMapTokens({ silent: true });
+                }
+            }
+
+            if (
+                !componentUnmountedRef.value
+                && !hasLoadedRuntimeMapTokens()
+                && isTransientRuntimeMapTokensError(getLastRuntimeMapTokensError())
+            ) {
+                console.warn(
+                    '[useMapBootstrap] 运行时地图 Token 初次加载失败，将自动后台重试恢复底图',
+                );
+            }
 
             const startupQuery = getCurrentQuerySnapshot();
             const startupSearchParams = new URLSearchParams(window.location.search || '');
@@ -629,9 +798,19 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
             setGraticuleActive(showDynamicSplitLines.value);
             syncUrlFromActiveMap();
 
-            // Phase 2: 等待真实底图首屏完成
+            // 若 initMap 时 token 仍未就绪，立即调度退避重试与联网恢复监听（成功即原地重建活跃底图与概览图）
+            const missingActiveToken = !hasLoadedRuntimeMapTokens() && hasMissingTokenForActiveBasemap();
+            if (!hasLoadedRuntimeMapTokens()) {
+                scheduleNextTokenRecovery();
+            }
+
+            // Phase 2: 等待真实底图首屏完成（缺 token 时缩短等待避免长时间卡遮罩，留给后台重试自愈）
             try {
-                await waitForCriticalTileReady();
+                await waitForCriticalTileReady(
+                    missingActiveToken
+                        ? CRITICAL_TILE_READY_MISSING_TOKEN_TIMEOUT_MS
+                        : CRITICAL_TILE_READY_TIMEOUT_MS,
+                );
             } catch {
                 // 超时兜底继续流程
             }
@@ -692,6 +871,9 @@ export function useMapBootstrap(deps: UseMapBootstrapDeps) {
     onUnmounted(() => {
         unregisterEngineHandlers('ol');
         componentUnmountedRef.value = true;
+        stopTokenRecovery();
+        _unsubscribeTokenUpdates?.();
+        _unsubscribeTokenUpdates = null;
         registerOverviewTokenRefresher(null);
         overviewImagerySource = null;
         if (_resizeObserver) {

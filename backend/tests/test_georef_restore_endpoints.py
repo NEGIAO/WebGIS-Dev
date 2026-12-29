@@ -23,7 +23,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from api.auth import require_login  # noqa: E402
+from api.auth import require_api_access_or_guest_noconsume  # noqa: E402
 from domains.tiles.georef.metadata import GeorefMetadata  # noqa: E402
 from domains.tiles.georef.raster_cache import clear_staged_rasters  # noqa: E402
 
@@ -63,7 +63,7 @@ def _make_client(username: str | None = None) -> TestClient:
     app = FastAPI()
     app.include_router(router_module.router)
     user = username or f"georef-endpoint-test-{uuid.uuid4().hex[:10]}"
-    app.dependency_overrides[require_login] = lambda: {
+    app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: {
         "username": user,
         "role": "registered",
     }
@@ -258,3 +258,51 @@ def test_restore_3d_returns_400_for_malformed_glb_and_invalid_crs():
     assert invalid_crs.status_code == 400
     assert "CRS" in invalid_crs.json()["detail"]
     assert "proj_create" not in invalid_crs.json()["detail"]
+
+
+def test_all_georef_routes_allow_guest_without_consuming_quota():
+    """全部 8 个 /api/georef/* 端点必须使用 require_api_access_or_guest_noconsume。"""
+    from api.auth import require_api_access_or_guest, require_login
+
+    georef_routes = [route for route in router_module.router.routes if hasattr(route, "dependant")]
+    assert len(georef_routes) == 8
+    for route in georef_routes:
+        dep_calls = {dep.call for dep in route.dependant.dependencies}
+        assert require_api_access_or_guest_noconsume in dep_calls, f"{route.path} 缺少免配额游客依赖"
+        assert require_login not in dep_calls, f"{route.path} 不应再强制登录"
+        assert require_api_access_or_guest not in dep_calls, f"{route.path} 不应扣减配额"
+
+
+def test_guest_sessions_can_use_georef_and_stay_isolated_by_guest_uid():
+    """游客会话（role=guest + guest_uid）可直接调用 estimate/restore/download 且互相隔离。"""
+    clear_staged_rasters()
+
+    def _make_guest_client(guest_uid: str) -> TestClient:
+        app = FastAPI()
+        app.include_router(router_module.router)
+        app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: {
+            "username": f"guest_{guest_uid}",
+            "role": "guest",
+            "guest_uid": guest_uid,
+        }
+        return TestClient(app)
+
+    uid_a = f"g-{uuid.uuid4().hex[:8]}"
+    uid_b = f"g-{uuid.uuid4().hex[:8]}"
+    with _make_guest_client(uid_a) as guest_a, _make_guest_client(uid_b) as guest_b:
+        est = guest_a.get(
+            "/api/georef/estimate",
+            params={"bbox": "114.30,34.81,114.31,34.82", "max_edge": 1024},
+        )
+        assert est.status_code == 200, est.text
+
+        staged = guest_a.post(
+            "/api/georef/restore",
+            params={"defer_download": "true"},
+            files={"image": ("guest.png", _make_png(), "image/png"), "metadata": _sidecar()},
+        )
+        assert staged.status_code == 200, staged.text
+        raster_id = staged.json()["raster_id"]
+
+        assert guest_a.get(f"/api/georef/staged/{raster_id}/download").status_code == 200
+        assert guest_b.get(f"/api/georef/staged/{raster_id}/download").status_code == 404

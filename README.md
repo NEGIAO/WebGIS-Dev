@@ -27,7 +27,7 @@
 
 ## 🎯 项目简介
 
-**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.61）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
+**NEGIAO's WebGIS** 是前后端分离的双引擎GIS平台（当前版本 V3.7.62）：同一份数据在 OpenLayers 2D 与 Cesium 3D 间切换联动。
 
 <details>
 <summary><strong>项目详解</strong> — <sub>定位 · 特色 · 技术栈 · 模块全景 · 文档说明</sub></summary>
@@ -201,9 +201,9 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 
 | 版本 | 日期 | 概要 |
 |---|---|---|
+| **V3.7.62** | 2026-12-29 | Esri Wayback 历史影像真实变更探测与视口筛选 + 首屏底图 Token 自动恢复 + 自定义底图面板折叠 + 游客开放 AI 影像重建/瓦片下载与 HF CSP 嵌入修复 + SQLite 恢复过滤 `sqlite_sequence` + 落地页首屏性能优化与移除 15s 自动预览 + 审查收口：后端新增 `wayback_helpers.py` / `wayback_probe.py`（tilemap 跳链、128×128 2D 块探测与拍摄元数据查询）与 `tile-info`/`changes`/`viewport-changes` 接口；前端新增视口筛选覆盖率展示、多世界经度折算、`waybackTileStatus` 真实拍摄元数据展示；`useMapBootstrap` 增加首屏底图 Token 有限退避自动恢复与 `online` 监听；`georef`/`download` 开放有效游客会话（仍按主体隔离与预扣退费），`deploy/nginx.conf` 改用 CSP `frame-ancestors` 兼容 HF Space 嵌入；`sqlite_recovery` 注释保留表 `sqlite_sequence` DDL；精简 `bundle-budget-baseline.yml` 与 `pre-check.yml` 包体积门禁步骤并调整 `traffic-counter.yml` 定时；落地页移除 15s 自动预览与 `hero-kenburns` 整层缩放、下调流星 Canvas 分辨率并放宽空闲绘制、CTA 去模糊与离屏暂停、导航栏减重毛玻璃并补全折叠区 `content-visibility: auto`；修复审查发现的全局 Wayback 并发信号量、`singleflight` 取消隔离、`select==0` 哨兵、`release` 白名单、目录缓存版本竞态、筛选竞态中止、非 404 误标「本次更新」、自定义底图下拉误折叠、多世界 bbox 塌缩与 `online` 并发重试计数等。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.61** | 2026-12-28 | HF Space 复用 CI 预构建同源 `dist` + Cesium 边界球崩溃补丁 + 三维矢量高度拉伸字段与内部规模预检 + 移动端横屏适配及审查收口：HF 部署改为 GitHub Actions 构建 `dist-fullstack` 后推送（新增 `deploy/Dockerfile.hf` / `.dockerignore`，删除 HF 侧前端构建，构建耗时从 ~12 分钟降到秒级，`VITE_BACKEND_URL=/` 同源）；运行时补丁 `primitiveBoundingSphereFix.ts` 拦截 Cesium 1.146 `recomputeBoundingSpheres` 对 `undefined` 实例边界球 `.clone()` 的崩溃（逐行对齐引擎原生东/西半球分桶与 offset 语义）；新增 `vectorExtrusion.ts` / `vectorPreflight.ts` 支持按属性字段批量拉伸与右键菜单切换（含 `countExtrudablePolygons` 只读探测、`setPolygonOutlineSyncSuspended` 批量写入挂起派生轮廓同步、`unconfirmed` 无上下文降级告警），内部规模预检改为说明风险并由用户选择、实时进度条改用 `div` 细条；修复手机横屏行政区划面板塌陷、`PortrayalShowcasePanel` 窄屏可见性、拉伸失败先改场景再报错、无导入上下文时静默放行、拉伸字段探测采样漏检、CI fullstack 失败阻塞 Pages 与 `sed` 静默未改写、`.themed-select-menu` 全局豁免导致右键菜单滞留等。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 | **V3.7.60** | 2026-12-27 | 全站常驻琴音播放器与多曲目/多音色升级 + 包体积门禁 CI 基线 + Node 24 工具链锁步：音乐域收拢至 `domains/common/music/`，新增《Are You Lost》《Merry Christmas Mr. Lawrence》《我好想你》三曲与 7 档音色，支持跨路由/跨标签播放、TopBar 停靠滑翔、移动端避让、iOS 外放会话与按需分包预热；修复关闭播放器后 15s 预览无法重启、动态导入失败残留播放态、风琴循环点爆音、调度双轨竞态与 Dock 卸载竞态；包体积硬指标改为入口/路由静态闭包（`entry_js` 仅告警，±0.5 kB 容差），`--update` 仅限 CI 且拒绝静默移除已登记硬指标，基线由 `bundle-budget-baseline` workflow 实测更新；`.nvmrc=24`、`engines.node ">=24 <25"`、`packageManager npm@11.18.0`，CI 统一 `npm ci` 与构建前工具链校验；51.la perf SDK 移除 `crossOrigin` 修复 CORS。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
-| **V3.7.59** | 2026-12-27 | 2D/3D 路线与范围框选全面升级、Cesium 渲染/TOC 闭环修复、落地页首屏 15s 预览/按需分包/GPU 与移动端适配优化及审查收口：新增驾车/骑行/步行流线胶囊双人字方向箭头 SVG 并统一双端采样密度与朝向，调优起终点符号尺寸，修复 Cesium 逐步演示 `fromDegrees` 崩溃与路线图层 TOC 注册/显隐/透明度/定位/清除全链路；升级 2D/3D 高对比测绘取景框，支持 `ExtentPicker` 自动桥接 Cesium 3D、EPSG:3857 画幅比例锁定、大范围 `ArcType.RHUMB` 对齐、叠加层点击穿透与完成后自动隐藏；修复 Cesium 贴地标注深度裁切、`CesiumAdvancedEffects` setup 保留前缀警告（强化 `CheckVueParadigm.py`）、逆地理标注 TOC 默认开启、`BuildingFetchPanel` 合规框迁移至 `UiDialog` 及含按钮吐司点击正文收起；落地页首屏升级为 6 枚亮点卡片、双曲真实曲调编排（默认 15s 单次视觉预览后静息，完整演奏与进度条严格按需分包）与三环指南针流星 `<canvas>`，并完成全量代码审查修复（修复 `extentTocSources` 失败、`MapDownloader` 折叠保活泄漏、`CesiumExtentPicker` 销毁/相机锁死、硬件时钟负值回绕、乐谱力度覆盖、iOS `interrupted` 音频恢复、旋转 `<canvas>` 与 `-webkit-mask` 触屏/平板合成风险、`HeroPlayProgress` 窄屏拖拽布局与 `@lostpointercapture`、`cesiumPresentationBridge` 销毁守卫及模板展板背面剔除等）。([CHANGELOG](Docs/Guide/CHANGELOG.md)) |
 ---
 
 ## 📊 项目数据
@@ -271,6 +271,6 @@ docker compose -f deploy/docker-compose.yml --profile prod up -d --build
 |:---:|:---:|:---:|
 | [GitHub](https://github.com/NEGIAO/WebGIS-Dev) | [webgis.negiao.cn](https://webgis.negiao.cn) | [Hugging Face](https://huggingface.co/spaces/NEGIAO/WebGIS) |
 
-<sub>V3.7.61 · 开发中 · 最后更新 2026-12-28</sub>
+<sub>V3.7.62 · 开发中 · 最后更新 2026-12-29</sub>
 
 </div>

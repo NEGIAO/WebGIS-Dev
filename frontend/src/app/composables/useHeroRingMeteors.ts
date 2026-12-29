@@ -75,7 +75,7 @@ export function useHeroRingMeteors(
                     idleId = null;
                     refreshMeteorStyles();
                 },
-                { timeout: 120 },
+                { timeout: 400 },
             );
             return;
         }

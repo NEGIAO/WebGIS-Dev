@@ -385,7 +385,7 @@ TopBar.vue 功能菜单 → emit('open-georef') + activate-feature('georef')
 |---|---|
 | 下载配额 | 全部 7 个 `/api/georef/*` 端点**均不扣配额** |
 | 频率闸与并发 | `estimate` 免限频；`vectorize/inspect` 走独立预检窗口（默认 24 次/60 秒）；其余 5 端点走 `throttle.py` 主窗口（默认 12 次/60 秒，`GEOREF_RATE_LIMIT_MAX` / `GEOREF_RATE_LIMIT_WINDOW_SECONDS`，超限 429 + `Retry-After`）；重 CPU 计算均经 `_GEOREF_SEMAPHORE`（15 秒排队超时→503）与 `run_in_threadpool` |
-| 登录与 SSRF | 7 端点均 `Depends(require_login)`；仅 `export` 校验瓦片模板与非内网主机；其余端点纯本地计算不访问外网 |
+| 鉴权与 SSRF | 全部 8 个端点均 `Depends(require_api_access_or_guest_noconsume)`（登录用户或有效游客会话均可免登录调用，**不扣配额**，按 `username`/`guest_uid` 做限频与暂存 GeoTIFF 隔离）；仅 `export` 校验瓦片模板与非内网主机；其余端点纯本地计算不访问外网 |
 | 上传体积与解码安全 | 回注图片 ≤32MB（≤8192px）、GeoJSON ≤16MB、GLB ≤64MB、矢量化影像 ≤64MB（≤8192px、≤16 波段）、sidecar ≤1MB、矢量化 `config` ≤64KB；全部采用 `read(LIMIT + 1)` 门禁；GeoTIFF 按魔数固定 `driver="GTiff"`，杜绝 VRT/WMS 驱动注入与 Pillow TIFF 解码风险 |
 | CORS | `backend/app.py` 的 `expose_headers` 显式暴露：`Content-Disposition`、`X-Georef-Aspect-Warning`、`X-Georef-Downscaled-Warning`、`X-Georef-Alpha-Preserved`、`X-Georef-Feature-Count`、`X-Georef-Repaired-Features`、`X-Georef-Out-Of-Bounds`、`X-Georef-3D-Scale-Mode`、`X-Georef-3D-Ground-Size`、`X-Georef-3D-Auto-Scale`、`X-Georef-Vectorize-Mode`、`X-Georef-Vectorize-Total-Area`、`X-Georef-Vectorize-Classes`、`Retry-After` |
 | 错误脱敏 | 内部异常（PIL / rasterio / Shapely / pyproj / `/vsimem` 路径）仅记服务端日志，统一返回干净 400/413/429/500/502 文案 |

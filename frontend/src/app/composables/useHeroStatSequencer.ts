@@ -15,35 +15,6 @@ import {
 } from '@common/music/composables/useGlobalMusicEngine';
 
 export const STAT_KEY_BINDINGS = ['1', '2', '3', '4', '5', '6'] as const;
-export const LAWRENCE_PREVIEW_STEP_MS = 250;
-export const LAWRENCE_PREVIEW_TOTAL_STEPS = 60;
-
-type PreviewTuple = readonly [step: number, pads: readonly number[], vel: 0 | 1 | 2, holdMs?: number];
-
-// 15s 单次纯视觉主旋律片段（60 × 250ms = 15,000ms），避免首屏自动加载完整 5 分钟总谱
-export const LAWRENCE_PREVIEW_SCORE: readonly PreviewTuple[] = Object.freeze([
-    // Bar 1
-    [0, [2], 1], [1, [3], 1], [2, [2], 0], [3, [0], 1], [4, [2], 2, 520],
-    // Bar 2
-    [8, [4], 0], [10, [2], 1], [11, [3], 1], [12, [2], 0], [13, [3], 1], [14, [4], 2], [15, [3], 1],
-    // Bar 3
-    [16, [2], 1], [17, [3], 1], [18, [2], 0], [19, [0], 1], [20, [1], 2, 520],
-    // Bar 4
-    [24, [0], 0], [26, [5], 2, 420], [28, [5], 0], [29, [4], 1], [30, [3], 1, 400],
-    // Bar 5
-    [32, [2], 1], [33, [3], 1], [34, [2], 0], [35, [0], 1], [36, [2], 2, 520],
-    // Bar 6
-    [40, [4], 0], [42, [2], 1], [43, [3], 1], [44, [2], 0], [45, [3], 1], [46, [4], 2], [47, [3], 1],
-    // Bar 7
-    [48, [2], 1], [49, [3], 1], [50, [2], 0], [51, [1], 1], [52, [0], 2, 620],
-    // Bar 8
-    [56, [0], 0], [58, [1, 3, 4], 1, 560],
-]);
-
-const PREVIEW_VELOCITIES: readonly StatBeatVelocity[] = ['soft', 'mid', 'accent'];
-const PREVIEW_STEP_MAP = new Map<number, PreviewTuple>(
-    LAWRENCE_PREVIEW_SCORE.map((entry) => [entry[0], entry]),
-);
 
 export interface StatBeatState {
     seq: number;
@@ -115,7 +86,6 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     const soundEnabled = engine ? engine.soundEnabled : ref(false);
     const autoSoundEnabled = engine ? engine.autoSoundEnabled : ref(false);
     const hasActivatedAudio = engine ? engine.hasActivatedAudio : ref(false);
-    const isPreviewFinished = engine ? engine.isPreviewFinished : ref(false);
     const isLoadingFull = engine ? engine.isLoadingFull : ref(false);
     const isAudioActive = engine
         ? engine.isAudioActive
@@ -136,21 +106,11 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     let silentUnlockAudio: HTMLAudioElement | null = null;
     let runtime: SequencerRuntime | null = null;
     let runtimePromise: Promise<SequencerRuntime | null> | null = null;
-    let previewIdleId: number | null = null;
-    let previewBootTimer: number | null = null;
-    let previewStepTimer: number | null = null;
-    let previewStep = 0;
-    let previewBeatCounter = 0;
     let earlyPulseCounter = 0;
-    let stopPreviewViewWatch: WatchStopHandle | null = null;
     let stopAudioActiveWatch: WatchStopHandle | null = null;
-    let stopActivatedWatch: WatchStopHandle | null = null;
     let earlyListenersAttached = false;
-    let previewVisibilityAttached = false;
     let disposed = false;
-    const previewBeatTimers = new Map<string, number>();
     const earlyUserPulseTimers = new Map<string, number>();
-    const earlyMuteUntil = new Map<string, number>();
 
     const clearMapKey = <T,>(mapRef: Ref<Record<string, T>>, key: string) => {
         if (!(key in mapRef.value)) return;
@@ -167,59 +127,17 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         }
     };
 
-    const clearPreviewTimers = (clearBeats: boolean) => {
-        if (typeof window !== 'undefined') {
-            const win = window as Window & { cancelIdleCallback?: (id: number) => void };
-            if (previewIdleId !== null) {
-                win.cancelIdleCallback?.(previewIdleId);
-                previewIdleId = null;
-            }
-            if (previewBootTimer !== null) {
-                window.clearTimeout(previewBootTimer);
-                previewBootTimer = null;
-            }
-            if (previewStepTimer !== null) {
-                window.clearTimeout(previewStepTimer);
-                previewStepTimer = null;
-            }
-        }
-        if (clearBeats) {
-            previewBeatTimers.forEach((id) => window.clearTimeout(id));
-            previewBeatTimers.clear();
-            djBeatMap.value = {};
-        }
+    const attachEarlyOutsideListener = () => {
+        if (typeof document === 'undefined' || earlyListenersAttached) return;
+        document.addEventListener('pointerdown', handleEarlyOutsideStatPointerDown);
+        earlyListenersAttached = true;
     };
 
-    const attachPreviewWatchers = () => {
-        if (typeof document === 'undefined') return;
-        if (!previewVisibilityAttached) {
-            document.addEventListener('visibilitychange', onPreviewVisibilityChange);
-            previewVisibilityAttached = true;
-        }
-        if (!earlyListenersAttached) {
-            document.addEventListener('pointerdown', handleEarlyOutsideStatPointerDown);
-            earlyListenersAttached = true;
-        }
+    const detachEarlyOutsideListener = () => {
+        if (typeof document === 'undefined' || !earlyListenersAttached) return;
+        document.removeEventListener('pointerdown', handleEarlyOutsideStatPointerDown);
+        earlyListenersAttached = false;
     };
-
-    const detachPreviewWatchers = (removeOutside: boolean) => {
-        stopPreviewViewWatch?.();
-        stopPreviewViewWatch = null;
-        if (typeof document !== 'undefined') {
-            if (previewVisibilityAttached) {
-                document.removeEventListener('visibilitychange', onPreviewVisibilityChange);
-                previewVisibilityAttached = false;
-            }
-            if (removeOutside && earlyListenersAttached) {
-                document.removeEventListener('pointerdown', handleEarlyOutsideStatPointerDown);
-                earlyListenersAttached = false;
-            }
-        }
-    };
-
-    const stopPreview = (clearBeats = true, removeOutside = true) => { clearPreviewTimers(clearBeats); detachPreviewWatchers(removeOutside); };
-
-    const pausePreview = () => { clearPreviewTimers(true); };
 
     const getActiveRuntime = (): SequencerRuntime | null => (engine ? engine.runtime : runtime);
     const ensureActiveRuntime = (mountOpts?: { autoStart?: boolean }): Promise<SequencerRuntime | null> => (engine ? ensureGlobalRuntime(mountOpts) : ensureRuntime(mountOpts));
@@ -228,80 +146,8 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         ? {
               getKeys: options.getKeys, isReducedMotion: options.isReducedMotion, isTouchMode: options.isTouchMode,
               hoveredStatKey: options.hoveredStatKey, isInView: options.isInView,
-              stopPreview: (clearBeats = true, removeOutside = true) => stopPreview(clearBeats, removeOutside),
           }
         : null;
-
-    const canRunPreview = (): boolean => {
-        if (disposed || getActiveRuntime() || (engine ? engine.runtimePromise : runtimePromise) || isPreviewFinished.value || isManualMode.value) return false;
-        if (typeof window === 'undefined' || options.isReducedMotion()) return false;
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
-        return options.isInView?.value ?? true;
-    };
-
-    const runPreviewStep = () => {
-        previewStepTimer = null;
-        if (!canRunPreview()) return;
-        const entry = PREVIEW_STEP_MAP.get(previewStep);
-        if (entry) {
-            const [, pads, velIdx, explicitHold] = entry;
-            const velocity = PREVIEW_VELOCITIES[velIdx];
-            const holdScale = velIdx === 2 ? 0.9 : velIdx === 1 ? 0.8 : 0.72;
-            const holdMs = explicitHold ?? Math.max(125, Math.round(LAWRENCE_PREVIEW_STEP_MS * holdScale));
-            const keys = options.getKeys();
-            const now = Date.now();
-            let nextMap: Record<string, StatBeatState> | null = null;
-
-            for (const padIdx of pads) {
-                const key = keys[padIdx];
-                if (!key || options.hoveredStatKey.value === key || now < (earlyMuteUntil.get(key) ?? 0)) continue;
-                previewBeatCounter += 1;
-                if (!nextMap) nextMap = { ...djBeatMap.value };
-                nextMap[key] = { seq: previewBeatCounter, velocity };
-                clearTimerMapKey(previewBeatTimers, key);
-                const id = window.setTimeout(() => {
-                    previewBeatTimers.delete(key);
-                    clearMapKey(djBeatMap, key);
-                }, holdMs);
-                previewBeatTimers.set(key, id);
-            }
-            if (nextMap) djBeatMap.value = nextMap;
-        }
-
-        previewStep += 1;
-        if (previewStep >= LAWRENCE_PREVIEW_TOTAL_STEPS) {
-            isPreviewFinished.value = true;
-            // 演满 15s 后停止调度并解绑监听；保留最后一个和弦的收尾 clearTimeout 自然归零
-            clearPreviewTimers(false);
-            detachPreviewWatchers(false);
-            return;
-        }
-        previewStepTimer = window.setTimeout(runPreviewStep, LAWRENCE_PREVIEW_STEP_MS);
-    };
-
-    const startPreview = (delayMs = 280) => {
-        if (!canRunPreview() || previewStepTimer !== null) return;
-        previewStepTimer = window.setTimeout(runPreviewStep, delayMs);
-    };
-
-    const restartPreview = (delayMs = 280) => {
-        if (disposed) return;
-        previewStep = 0;
-        isPreviewFinished.value = false;
-        clearPreviewTimers(true);
-        attachPreviewWatchers();
-        startPreview(delayMs);
-    };
-
-    const onPreviewVisibilityChange = () => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-            pausePreview();
-            return;
-        }
-        if (canRunPreview()) {
-            startPreview(280);
-        }
-    };
 
     const handleEarlyOutsideStatPointerDown = (event: PointerEvent) => {
         if (!activeStatKey.value) return;
@@ -314,8 +160,6 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     const triggerEarlyUserPulse = (key: string) => {
         earlyPulseCounter += 1;
         userPulseSeqs.value = { ...userPulseSeqs.value, [key]: earlyPulseCounter };
-        clearTimerMapKey(previewBeatTimers, key);
-        clearMapKey(djBeatMap, key);
         clearTimerMapKey(earlyUserPulseTimers, key);
         const id = window.setTimeout(() => {
             earlyUserPulseTimers.delete(key);
@@ -393,7 +237,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
     const ensureRuntime = (mountOpts?: { autoStart?: boolean }): Promise<SequencerRuntime | null> => {
         if (runtime) return Promise.resolve(runtime);
         if (disposed) return Promise.resolve(null);
-        stopPreview(true, true);
+        detachEarlyOutsideListener();
         if (!runtimePromise) {
             isLoadingFull.value = true;
             runtimePromise = import('@common/music/services/musicSequencerRuntime')
@@ -402,7 +246,6 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
                     removeEarlyKeydown();
                     earlyUserPulseTimers.forEach((id) => window.clearTimeout(id));
                     earlyUserPulseTimers.clear();
-                    earlyMuteUntil.clear();
                     const instance = createHeroStatSequencerRuntime({
                         activeStatKey,
                         userPulseSeqs,
@@ -434,7 +277,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
                     if (!runtime) {
                         const attempted = soundEnabled.value || autoSoundEnabled.value;
                         soundEnabled.value = false; autoSoundEnabled.value = false; isManualMode.value = false;
-                        if (attempted) { isPreviewFinished.value = false; hasActivatedAudio.value = false; setIosPlaybackSession(false); }
+                        if (attempted) { hasActivatedAudio.value = false; setIosPlaybackSession(false); }
                     }
                     return null;
                 })
@@ -452,11 +295,11 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         if (!STAT_KEY_BINDINGS.includes(event.key as (typeof STAT_KEY_BINDINGS)[number])) return;
         // 运行时已挂载时其自身持有 window keydown 监听，此处直接让行，避免同一按键被重复触发（双音 / 双脉冲）
         if (getActiveRuntime()) return;
-        stopPreview(true, true);
+        detachEarlyOutsideListener();
         isManualMode.value = true;
         void ensureActiveRuntime({ autoStart: false }).then((rt) => {
             if (rt) rt.onKeydown(event);
-            else if (!disposed) { isManualMode.value = false; restartPreview(280); }
+            else if (!disposed) { isManualMode.value = false; attachEarlyOutsideListener(); }
         });
     };
 
@@ -469,8 +312,6 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         if (!key) {
             earlyUserPulseTimers.forEach((id) => window.clearTimeout(id));
             earlyUserPulseTimers.clear();
-            previewBeatTimers.forEach((id) => window.clearTimeout(id));
-            previewBeatTimers.clear();
             userPulseSeqs.value = {};
             djBeatMap.value = {};
             return;
@@ -485,13 +326,7 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
             activeRt.onStatClick(key);
             return;
         }
-        // 触控端轻点即暂停自动预览交由用户交互（不触发完整演奏包下载）；桌面端仅做临时静音脉冲
-        if (options.isTouchMode() && !isManualMode.value) {
-            isManualMode.value = true;
-            stopPreview(true, false);
-        } else if (!isManualMode.value) {
-            earlyMuteUntil.set(key, Date.now() + 720);
-        }
+        // 未加载完整运行时前，轻点卡片仅触发本地视觉脉冲，不触发完整演奏包下载
         triggerEarlyUserPulse(key);
         if (options.isTouchMode()) {
             activeStatKey.value = activeStatKey.value === key ? null : key;
@@ -597,52 +432,17 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         stopAudioActiveWatch = watch(isAudioActive, (active) => {
             if (!active) isScrubbing.value = false;
         });
-        // 关闭全站播放器（hasActivatedAudio 归零）后从 0 秒恢复 15s 纯视觉预览
-        if (engine) stopActivatedWatch = watch(hasActivatedAudio, (active) => { if (!active) restartPreview(280); });
         window.addEventListener('keydown', onEarlyKeydown);
-        attachPreviewWatchers();
-        if (options.isInView) {
-            stopPreviewViewWatch = watch(
-                () => options.isInView?.value,
-                (visible) => {
-                    if (visible === false) {
-                        pausePreview();
-                    } else if (visible === true && canRunPreview()) {
-                        startPreview(280);
-                    }
-                },
-            );
-        }
-        const win = window as Window & {
-            requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
-            cancelIdleCallback?: (id: number) => void;
-        };
-        if (typeof win.requestIdleCallback === 'function') {
-            previewIdleId = win.requestIdleCallback(
-                () => {
-                    previewIdleId = null;
-                    startPreview(280);
-                },
-                { timeout: 650 },
-            );
-            return;
-        }
-        previewBootTimer = window.setTimeout(() => {
-            previewBootTimer = null;
-            startPreview(280);
-        }, 320);
+        attachEarlyOutsideListener();
     });
 
     onBeforeUnmount(() => {
         disposed = true;
         stopAudioActiveWatch?.();
         stopAudioActiveWatch = null;
-        stopActivatedWatch?.();
-        stopActivatedWatch = null;
-        stopPreview(true, true);
+        detachEarlyOutsideListener();
         earlyUserPulseTimers.forEach((id) => window.clearTimeout(id));
         earlyUserPulseTimers.clear();
-        earlyMuteUntil.clear();
         removeEarlyKeydown();
         if (heroTarget) {
             // 全站常驻模式：离开落地页仅解绑视觉目标，保留音频与运行时继续演奏
@@ -668,7 +468,6 @@ export function useHeroStatSequencer(options: HeroStatSequencerOptions) {
         soundEnabled,
         autoSoundEnabled,
         hasActivatedAudio,
-        isPreviewFinished,
         isLoadingFull,
         isAudioActive,
         progress,

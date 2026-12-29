@@ -13,7 +13,6 @@ export interface GlobalHeroTarget {
     isTouchMode: () => boolean;
     hoveredStatKey: Ref<string | null>;
     isInView?: Ref<boolean>;
-    stopPreview?: (clearBeats?: boolean, removeOutside?: boolean) => void;
 }
 
 export interface GlobalTrackViewMeta {
@@ -67,7 +66,6 @@ interface EngineSingleton {
     soundEnabled: Ref<boolean>;
     autoSoundEnabled: Ref<boolean>;
     hasActivatedAudio: Ref<boolean>;
-    isPreviewFinished: Ref<boolean>;
     isLoadingFull: Ref<boolean>;
     isAudioActive: ComputedRef<boolean>;
     progress: Ref<number>;
@@ -173,7 +171,6 @@ const createEngine = (): EngineSingleton => {
     const soundEnabled = ref(false);
     const autoSoundEnabled = ref(false);
     const hasActivatedAudio = ref(false);
-    const isPreviewFinished = ref(false);
     const isLoadingFull = ref(false);
     const progress = ref(0);
     const currentTimeMs = ref(0);
@@ -205,7 +202,6 @@ const createEngine = (): EngineSingleton => {
         soundEnabled,
         autoSoundEnabled,
         hasActivatedAudio,
-        isPreviewFinished,
         isLoadingFull,
         isAudioActive: reactiveState.isAudioActive,
         progress,
@@ -281,7 +277,6 @@ export const ensureGlobalRuntime = (mountOpts?: { autoStart?: boolean }): Promis
     const engine = getGlobalMusicEngine();
     if (engine.runtime) return Promise.resolve(engine.runtime);
     if (engine.disposed) return Promise.resolve(null);
-    engine.target?.stopPreview?.(true, true);
     if (!engine.runtimePromise) {
         const epoch = engine.runtimeEpoch;
         engine.isLoadingFull.value = true;
@@ -335,7 +330,6 @@ export const ensureGlobalRuntime = (mountOpts?: { autoStart?: boolean }): Promis
                     engine.autoSoundEnabled.value = false;
                     engine.isManualMode.value = false;
                     if (attemptedPlayback) {
-                        engine.isPreviewFinished.value = false;
                         engine.hasActivatedAudio.value = false;
                         globalMusicState.active = false;
                         setIosPlaybackSession(engine, false);
@@ -456,7 +450,7 @@ export const closeGlobalMusic = (): void => {
         setIosPlaybackSession(engine, false);
     }
     engine.isManualMode.value = false;
-    // 彻底回收运行时：释放其 document/window 监听与调度定时器，并让落地页 15s 预览可重新开始
+    // 彻底回收运行时：释放其 document/window 监听与调度定时器，并回到静息状态等待用户再次触发
     engine.runtimeEpoch += 1;
     engine.runtime?.dispose();
     engine.runtime = null;
@@ -466,7 +460,6 @@ export const closeGlobalMusic = (): void => {
     engine.currentTimeMs.value = 0;
     engine.currentSectionKey.value = null;
     engine.isScrubbing.value = false;
-    engine.isPreviewFinished.value = false;
     engine.hasActivatedAudio.value = false;
     globalMusicState.active = false;
     setGlobalMusicLaunchOrigin(null);

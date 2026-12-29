@@ -29,12 +29,14 @@ import {
 	ChevronRight,
 	Eye,
 	EyeOff,
+	Filter as FilterIcon,
 	Globe,
 	Globe2,
 	Grid2X2,
 	GripVertical,
 	Layers,
 	Link2,
+	LoaderCircle,
 	Palette,
 	RotateCcw,
 	Search as SearchIcon,
@@ -71,6 +73,8 @@ const propDefine = {
 	selectedLayer: { type: String, default: 'google' },
 	customMapUrl: { type: String, default: '' },
 	customMapStyleUrl: { type: String, default: '' },
+	/** 自定义底图每次成功加载时递增，用于触发面板自动折叠（加载失败不递增） */
+	customLoadSuccessSeq: { type: Number, default: 0 },
 	tiandituTk: { type: String, default: '' },
 	isDomestic: { type: Boolean, default: true },
 	services: { type: Array as PropType<any[]>, default: () : any => [] },
@@ -132,12 +136,14 @@ export default defineComponent({
 		ChevronRight,
 		Eye,
 		EyeOff,
+		FilterIcon,
 		Globe,
 		Globe2,
 		Grid2X2,
 		GripVertical,
 		Layers,
 		Link2,
+		LoaderCircle,
 		LocationSearch,
 		Palette,
 		RotateCcw,
@@ -242,6 +248,7 @@ export class Instance {
 	public onLayerTouchCancel!: () => void;
 
 	// ── 自定义 URL / WMS 与地名检索（useLayerCustomWmsAndSearch） ──
+	public isCustomPanelCollapsed: Ref<boolean> = ref(false);
 	public customUrlInput!: Ref<string>;
 	public customStyleUrlInput!: Ref<string>;
 	public ogcServiceType!: Ref<string>;
@@ -282,6 +289,12 @@ export class Instance {
 	public categoryEntryCount!: (category: any) => number;
 	public entryTitle!: (entry: any) => string;
 	public currentLayerLabel!: ComputedRef<string>;
+	public waybackFilterActive!: Ref<boolean>;
+	public waybackFilterLoading!: Ref<boolean>;
+	public waybackFilterError!: Ref<string>;
+	public waybackFilterSummary!: Ref<{ changedCount: number; totalReleases: number; mode: string; zoom: number } | null>;
+	public filterWaybackByView!: () => Promise<boolean>;
+	public clearWaybackFilter!: () => void;
 	public t!: (key: string, params?: Record<string, any>) => string;
 
 	private isUnmounted = false;
@@ -374,6 +387,7 @@ export class Instance {
 		const catalog = useBasemapCatalog({
 			selectedLayer: () => this.props.selectedLayer,
 			customMapUrl: () => this.props.customMapUrl,
+			mapInstance: () => this.props.mapInstance,
 		});
 		this.basemapQuery = catalog.basemapQuery;
 		this.catalogTree = catalog.catalogTree;
@@ -391,6 +405,12 @@ export class Instance {
 		this.categoryEntryCount = catalog.categoryEntryCount;
 		this.entryTitle = catalog.entryTitle;
 		this.currentLayerLabel = catalog.currentLayerLabel;
+		this.waybackFilterActive = catalog.waybackFilterActive;
+		this.waybackFilterLoading = catalog.waybackFilterLoading;
+		this.waybackFilterError = catalog.waybackFilterError;
+		this.waybackFilterSummary = catalog.waybackFilterSummary;
+		this.filterWaybackByView = catalog.filterWaybackByView;
+		this.clearWaybackFilter = catalog.clearWaybackFilter;
 
 		const customWmsAndSearch = useLayerCustomWmsAndSearch({
 			customMapUrl: () => this.props.customMapUrl,
@@ -401,6 +421,23 @@ export class Instance {
 			emitSearchJump: (payload) => this.ctx.emit('search-jump', payload),
 		});
 		this.customUrlInput = customWmsAndSearch.customUrlInput;
+		this.isCustomPanelCollapsed.value = Boolean(String(this.props.customMapUrl || '').trim());
+		watch(
+			() => this.props.selectedLayer,
+			(next) => {
+				if (next === 'custom' && !String(this.props.customMapUrl || '').trim()) {
+					this.isCustomPanelCollapsed.value = false;
+				}
+			},
+		);
+		watch(
+			() => this.props.customLoadSuccessSeq,
+			(seq) => {
+				if (seq > 0) {
+					this.isCustomPanelCollapsed.value = true;
+				}
+			},
+		);
 		this.customStyleUrlInput = customWmsAndSearch.customStyleUrlInput;
 		this.ogcServiceType = customWmsAndSearch.ogcServiceType;
 		this.ogcStyles = customWmsAndSearch.ogcStyles;
@@ -547,6 +584,10 @@ export class Instance {
 		this.isSelectDropdownOpen.value = false;
 	};
 
+	public toggleCustomPanelCollapse = () => {
+		this.isCustomPanelCollapsed.value = !this.isCustomPanelCollapsed.value;
+	};
+
 	public selectHistoricalSnapshot = (snapshot: any) => {
 		const tileUrl = String(snapshot?.tile_url_template || snapshot?.xyz_url || '').trim();
 		if (!tileUrl) return;
@@ -559,6 +600,7 @@ export class Instance {
 	};
 
 	public activateCustomBasemap = () => {
+		this.isCustomPanelCollapsed.value = false;
 		this.ctx.emit('change-layer', { layerId: 'custom', source: 'dropdown' });
 		this.isSelectDropdownOpen.value = false;
 		void nextTick(() => {

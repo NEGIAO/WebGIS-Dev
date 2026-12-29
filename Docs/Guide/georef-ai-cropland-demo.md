@@ -4,7 +4,7 @@
 >
 > **数据位置**：[`frontend/public/demo/`](../../frontend/public/demo/)（含全部原始导出包、AI 加工影像、矢量化 GeoJSON 与四阶段对比图）
 >
-> **视频教程**：[点击观看完整操作演示视频（腾讯会议录制）](https://meeting.tencent.com/crm/NQ8R4yyp1a)
+> **视频教程**：[点击观看完整操作演示视频（腾讯会议录制）](https://meeting.tencent.com/cw/NQ8R4yyp29)
 >
 > **线上直达**：[点击一键打开「AI 影像地理重建」面板](https://webgis.negiao.cn/#/home?view=ol&lng=114.302000&lat=34.814600&z=4.00&l=3&ui=1.xG)
 

@@ -64,7 +64,11 @@ export function useLandingObservers(deps: LandingObserversDeps) {
 		const tick = (now: number) => {
 			const progress = Math.min(1, (now - startTime) / duration);
 			const eased = easeOutCubic(progress);
-			deps.statDisplay.value = targets.map((target: number | null) => (target == null ? 0 : Math.round(target * eased)));
+			const next = targets.map((target: number | null) => (target == null ? 0 : Math.round(target * eased)));
+			const prev = deps.statDisplay.value;
+			if (next.length !== prev.length || next.some((val, i) => val !== prev[i])) {
+				deps.statDisplay.value = next;
+			}
 			if (progress < 1) statRafId = requestAnimationFrame(tick);
 		};
 		statRafId = requestAnimationFrame(tick);

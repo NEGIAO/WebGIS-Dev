@@ -2,6 +2,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ from core.sqlite_recovery import (
     SQLiteRecoveryError,
     normalize_dump_transaction,
     recover_sqlite_database,
+    sanitize_recover_sql,
     validate_sqlite_database,
 )
 from api.auth.schema import init_auth_tables_sync
@@ -94,6 +96,96 @@ class DumpNormalizationTests(unittest.TestCase):
 
         self.assertEqual(replacements, 0)
         self.assertEqual(cleaned, raw)
+
+    def test_sanitize_recover_sql_skips_reserved_sqlite_sequence_ddl(self):
+        raw = (
+            b"BEGIN;\r\n"
+            b"PRAGMA writable_schema = on;\r\n"
+            b"CREATE TABLE sqlite_sequence(name,seq);\r\n"
+            b'CREATE TABLE IF NOT EXISTS "main"."sqlite_sequence" (\r\n'
+            b"  name,\r\n"
+            b"  seq\r\n"
+            b");\r\n"
+            b"DELETE FROM sqlite_sequence;\r\n"
+            b"INSERT INTO sqlite_sequence(name, seq) VALUES ('users', 42);\r\n"
+            b"COMMIT;\r\n"
+        )
+        cleaned, removals = sanitize_recover_sql(raw)
+
+        self.assertEqual(removals, 2)
+        self.assertEqual(len(cleaned.splitlines()), len(raw.splitlines()))
+        self.assertIn(b"-- [sqlite-recovery] skipped reserved internal table: CREATE TABLE sqlite_sequence(name,seq);\r\n", cleaned)
+        self.assertIn(b"DELETE FROM sqlite_sequence;\r\n", cleaned)
+        self.assertIn(b"INSERT INTO sqlite_sequence(name, seq) VALUES ('users', 42);\r\n", cleaned)
+
+    def test_sanitize_recover_sql_ignores_text_literal_and_packed_line(self):
+        raw = (
+            b"INSERT INTO logs VALUES('CREATE TABLE sqlite_sequence(name,seq);');\n"
+            b"CREATE TABLE sqlite_sequence(name,seq); CREATE TABLE users(id INTEGER PRIMARY KEY);\n"
+            b"COMMIT;\n"
+        )
+        cleaned, removals = sanitize_recover_sql(raw)
+
+        self.assertEqual(removals, 0)
+        self.assertEqual(cleaned, raw)
+
+    @unittest.skipUnless(shutil.which("sqlite3"), "sqlite3 CLI is required")
+    def test_sanitized_recover_sql_imports_cleanly_in_sqlite3(self):
+        recover_sql = (
+            b"BEGIN;\n"
+            b"PRAGMA writable_schema = on;\n"
+            b"PRAGMA foreign_keys = off;\n"
+            b"PRAGMA encoding = 'UTF-8';\n"
+            b"PRAGMA page_size = '4096';\n"
+            b"PRAGMA auto_vacuum = '0';\n"
+            b"PRAGMA user_version = '0';\n"
+            b"CREATE TABLE sqlite_sequence(name,seq);\n"
+            b"CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL);\n"
+            b"CREATE TABLE sessions (token TEXT PRIMARY KEY, username TEXT NOT NULL);\n"
+            b"CREATE TABLE system_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);\n"
+            b"INSERT OR IGNORE INTO users(id, username, password_hash) VALUES (5, 'alice', 'hash');\n"
+            b"INSERT OR IGNORE INTO sessions(token, username) VALUES ('t1', 'alice');\n"
+            b"INSERT OR IGNORE INTO system_config(key, value) VALUES ('k1', 'v1');\n"
+            b"DELETE FROM sqlite_sequence;\n"
+            b"INSERT INTO sqlite_sequence(name, seq) VALUES ('users', 42);\n"
+            b"PRAGMA writable_schema = off;\n"
+            b"COMMIT;\n"
+        )
+        sqlite_cli = shutil.which("sqlite3")
+        assert sqlite_cli is not None
+        with tempfile.TemporaryDirectory() as temp_name:
+            raw_db = Path(temp_name) / "raw.db"
+            raw_proc = subprocess.run(
+                [sqlite_cli, str(raw_db)],
+                input=recover_sql,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(raw_proc.returncode, 0)
+            self.assertIn(b"object name reserved for internal use: sqlite_sequence", raw_proc.stderr)
+
+            cleaned_sql, removals = sanitize_recover_sql(recover_sql)
+            self.assertEqual(removals, 1)
+
+            fixed_db = Path(temp_name) / "fixed.db"
+            fixed_proc = subprocess.run(
+                [sqlite_cli, str(fixed_db)],
+                input=cleaned_sql,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(fixed_proc.returncode, 0, fixed_proc.stderr.decode("utf-8", "replace"))
+
+            conn = sqlite3.connect(fixed_db)
+            try:
+                self.assertEqual(conn.execute("PRAGMA integrity_check;").fetchall(), [("ok",)])
+                self.assertEqual(conn.execute("SELECT id, username FROM users").fetchall(), [(5, "alice")])
+                self.assertEqual(
+                    conn.execute("SELECT name, seq FROM sqlite_sequence").fetchall(),
+                    [("users", 42)],
+                )
+            finally:
+                conn.close()
 
 
 class MaintenanceManifestTests(unittest.TestCase):
@@ -380,6 +472,85 @@ class SQLiteRecoveryIntegrationTests(unittest.TestCase):
             )
             self.assertTrue(validation.valid, validation.error)
             self.assertEqual(validation.row_counts["users"], 1)
+
+    def test_recover_method_succeeds_when_output_includes_sqlite_sequence_ddl(self):
+        """dump 失败而 .recover 输出含 sqlite_sequence 建表语句时，应成功恢复而非回退老备份。"""
+        recover_sql = (
+            b"BEGIN;\n"
+            b"PRAGMA writable_schema = on;\n"
+            b"PRAGMA foreign_keys = off;\n"
+            b"PRAGMA encoding = 'UTF-8';\n"
+            b"PRAGMA page_size = '4096';\n"
+            b"PRAGMA auto_vacuum = '0';\n"
+            b"PRAGMA user_version = '0';\n"
+            b"CREATE TABLE sqlite_sequence(name,seq);\n"
+            b"CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL);\n"
+            b"CREATE TABLE sessions (token TEXT PRIMARY KEY, username TEXT NOT NULL);\n"
+            b"CREATE TABLE system_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);\n"
+            b"INSERT OR IGNORE INTO users(id, username, password_hash) VALUES (1, 'today_user', 'hash');\n"
+            b"INSERT OR IGNORE INTO sessions(token, username) VALUES ('t-today', 'today_user');\n"
+            b"INSERT OR IGNORE INTO system_config(key, value) VALUES ('k', 'today');\n"
+            b"DELETE FROM sqlite_sequence;\n"
+            b"INSERT INTO sqlite_sequence(name, seq) VALUES ('users', 99);\n"
+            b"PRAGMA writable_schema = off;\n"
+            b"COMMIT;\n"
+        )
+        with tempfile.TemporaryDirectory() as temp_name:
+            db_path = Path(temp_name) / "auth.db"
+            _create_auth_fixture(db_path)
+
+            old_dir = db_path.parent / "recovery_backups" / "previous_event"
+            old_dir.mkdir(parents=True)
+            _create_auth_fixture(old_dir / "webgis_auth.recovered.previous.backup.db")
+
+            def fake_export(cli, source, command, sql_path, stderr_path):
+                if command == ".dump" and Path(source).name == "corrupt_working_copy.db":
+                    sql_path.write_bytes(b"PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\nROLLBACK;\n")
+                    stderr_path.write_bytes(b"simulated dump failure")
+                    return 0
+                if command == ".recover --ignore-freelist":
+                    sql_path.write_bytes(recover_sql)
+                    stderr_path.write_bytes(b"")
+                    return 0
+                # Verified SQL export of recovered candidate uses real .dump
+                proc = subprocess.run(
+                    [cli, str(source), command],
+                    capture_output=True,
+                    check=False,
+                )
+                sql_path.write_bytes(proc.stdout)
+                stderr_path.write_bytes(proc.stderr)
+                return proc.returncode
+
+            with mock.patch.object(recovery_module, "_run_export", side_effect=fake_export):
+                result = recover_sqlite_database(
+                    db_path,
+                    required_tables=self.required_tables,
+                    required_columns=self.required_columns,
+                    minimum_total_rows=3,
+                    activate=True,
+                    empty_fallback_initializer=_initialize_empty_auth_schema,
+                )
+
+            self.assertTrue(result.success)
+            self.assertEqual(result.method, "recover")
+            manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+            recover_attempts = [a for a in manifest["attempts"] if a["method"] == "recover"]
+            self.assertEqual(len(recover_attempts), 1)
+            self.assertEqual(recover_attempts[0]["reserved_table_removals"], 1)
+
+            conn = sqlite3.connect(db_path)
+            try:
+                self.assertEqual(
+                    conn.execute("SELECT username FROM users").fetchall(),
+                    [("today_user",)],
+                )
+                self.assertEqual(
+                    conn.execute("SELECT seq FROM sqlite_sequence WHERE name='users'").fetchone(),
+                    (99,),
+                )
+            finally:
+                conn.close()
 
     def test_empty_fallback_can_be_disabled(self):
         """显式禁用后，恢复失败必须抛错而不是静默清空主库。"""

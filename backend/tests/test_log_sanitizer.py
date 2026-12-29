@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from api import monitor
 from api import webhook
-from api.auth import require_login
+from api.auth import require_api_access_or_guest_noconsume
 from app import _SeqFormatter
 from core.log_sanitizer import SanitizingFormatter, sanitize_log_text
 from domains.tiles.download import download as download_module
@@ -285,7 +285,7 @@ def test_sanitize_log_text_escapes_control_chars_and_handles_non_str_inputs():
 def test_georef_vectorize_validation_error_logs_single_sanitized_line(caplog):
     app = FastAPI()
     app.include_router(georef_router.router)
-    app.dependency_overrides[require_login] = lambda: {
+    app.dependency_overrides[require_api_access_or_guest_noconsume] = lambda: {
         "username": f"log-san-{uuid.uuid4().hex[:8]}",
         "role": "registered",
     }

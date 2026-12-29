@@ -141,6 +141,8 @@ const techBadgeRows = computed(() => {
     width: 100%;
     margin: 0 auto;
     padding: 4rem 0 0;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 720px;
 }
 
 .tech-inner {

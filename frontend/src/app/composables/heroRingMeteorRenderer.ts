@@ -226,10 +226,10 @@ export function renderHeroRingMeteors(
     const palette = readMeteorPalette();
     const isNarrow = matchesQuery('(max-width: 768px)');
     const rawDpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
-    const dpr = isNarrow ? Math.min(1.5, rawDpr) : Math.min(2, rawDpr);
-    const outerSize = resolveMeteorCanvasSize(outer, isNarrow ? 384 : 1024, 1536, dpr);
-    const midSize = resolveMeteorCanvasSize(mid, isNarrow ? 288 : 768, 1152, dpr);
-    const innerSize = resolveMeteorCanvasSize(inner, isNarrow ? 192 : 512, 768, dpr);
+    const dpr = Math.min(1.5, rawDpr);
+    const outerSize = resolveMeteorCanvasSize(outer, isNarrow ? 384 : 1024, 1024, dpr);
+    const midSize = resolveMeteorCanvasSize(mid, isNarrow ? 288 : 768, 768, dpr);
+    const innerSize = resolveMeteorCanvasSize(inner, isNarrow ? 192 : 512, 512, dpr);
     const signature = `${palette.gold}|${palette.primary}|${outerSize}|${midSize}|${innerSize}`;
     if (signature === prevSignature) return prevSignature;
     drawRingMeteors(outer, outerSize, OUTER_METEORS, -1, palette);

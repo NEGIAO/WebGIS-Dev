@@ -132,6 +132,8 @@ const emit = defineEmits<{
     max-width: 1200px;
     margin: 0 auto;
     padding: 4rem 2rem 0;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 640px;
 }
 
 .oss-repo-link {

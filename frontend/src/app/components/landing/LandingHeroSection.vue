@@ -128,9 +128,7 @@
                         <span>{{
                             isManualMode
                                 ? t('landing.statKeyManual')
-                                : isPreviewFinished && !isAudioActive
-                                  ? t('landing.statPreviewDoneHint')
-                                  : t('landing.statKeyHint')
+                                : t('landing.statPreviewDoneHint')
                         }}</span>
                     </span>
                     <button
@@ -353,7 +351,6 @@ const {
     currentTrack,
     isManualMode,
     hasActivatedAudio,
-    isPreviewFinished,
     isLoadingFull,
     isAudioActive,
     progress,
@@ -458,22 +455,6 @@ defineExpose({ heroBgEl, heroStatsEl });
     pointer-events: none;
     contain: layout style paint;
     view-transition-name: hero-decor;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    .hero-bg {
-        animation: hero-kenburns 9s ease-out 1 both;
-        transform-origin: 50% 40%;
-    }
-}
-
-@keyframes hero-kenburns {
-    from {
-        transform: scale(1.06);
-    }
-    to {
-        transform: scale(1);
-    }
 }
 
 .hero-bg__grid {

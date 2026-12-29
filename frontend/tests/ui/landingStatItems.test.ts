@@ -20,9 +20,6 @@ import {
     type HeroTrackSectionMarker,
 } from '../../src/domains/common/music/data/trackCatalog';
 import {
-    LAWRENCE_PREVIEW_SCORE,
-    LAWRENCE_PREVIEW_STEP_MS,
-    LAWRENCE_PREVIEW_TOTAL_STEPS,
     useHeroStatSequencer,
 } from '../../src/app/composables/useHeroStatSequencer';
 import { createHeroStatSequencerRuntime } from '../../src/domains/common/music/services/musicSequencerRuntime';
@@ -157,7 +154,6 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         const currentTrack = vue.ref(HERO_MELODY_TRACKS[0]);
         const isManualMode = vue.ref(false);
         const hasActivatedAudio = vue.ref(false);
-        const isPreviewFinished = vue.ref(false);
         const isLoadingFull = vue.ref(false);
         const isAudioActive = vue.ref(false);
         const progress = vue.ref(0.35);
@@ -227,7 +223,6 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
                     hoveredStatKey: vue.ref<string | null>(null),
                     isManualMode,
                     hasActivatedAudio,
-                    isPreviewFinished,
                     isLoadingFull,
                     isAudioActive,
                     progress,
@@ -322,7 +317,7 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         expect(findAll(autoHint[0], (n) => hasClass(n, 'hero-play-progress-stub'))).toHaveLength(0);
         expect(findAll(root, (n) => hasClass(n, 'landing-music-dock-stub'))).toHaveLength(0);
         const hintLabel = findAll(autoHint[0], (n) => hasClass(n, 'hero-play-hint__label'))[0];
-        expect(findAll(hintLabel, (n) => n.text === 'landing.statKeyHint')).toHaveLength(1);
+        expect(findAll(hintLabel, (n) => n.text === 'landing.statPreviewDoneHint')).toHaveLength(1);
 
         const soundBtns = findAll(autoHint[0], (n) => hasClass(n, 'hero-play-hint__btn--sound'));
         expect(soundBtns).toHaveLength(1);
@@ -334,11 +329,6 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         expect(prefetchFullPlaybackChunks).toHaveBeenCalledTimes(2);
         soundBtns[0].props.onClick?.();
         expect(toggleSound).toHaveBeenCalledTimes(1);
-
-        // 15s 预览演完且仍静音：提示文案切换为预览完成引导
-        isPreviewFinished.value = true;
-        await nextTick();
-        expect(findAll(hintLabel, (n) => n.text === 'landing.statPreviewDoneHint')).toHaveLength(1);
 
         const trackBtns = findAll(autoHint[0], (n) => hasClass(n, 'hero-play-hint__btn--track'));
         expect(trackBtns).toHaveLength(1);
@@ -755,7 +745,8 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         expect(style).toContain('.stat-note-pop');
         expect(style).toContain('.stat-item.is-pulsing .stat-note-pop');
         expect(style).toContain('.stat-item.is-beat .stat-note-pop');
-        expect(sequencerSource).toContain('requestIdleCallback');
+        expect(sequencerSource).not.toContain('LAWRENCE_PREVIEW_SCORE');
+        expect(sequencerSource).not.toContain('isPreviewFinished');
         expect(sequencerSource).toContain('progressTickMarkers');
         expect(descriptor.template!.content).toContain('progressTickMarkers');
         expect(descriptor.template!.content).not.toContain('.filter(');
@@ -775,34 +766,15 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         expect(synthSource).not.toMatch(/<svg\b/);
     });
 
-    it('runs the 15s visual theme preview once, pauses offscreen, handles muted taps locally, and only loads full runtime on demand', async () => {
-        // 静态校验 15s 预览曲谱完整性
-        expect(LAWRENCE_PREVIEW_STEP_MS).toBe(250);
-        expect(LAWRENCE_PREVIEW_TOTAL_STEPS).toBe(60);
-        expect(LAWRENCE_PREVIEW_STEP_MS * LAWRENCE_PREVIEW_TOTAL_STEPS).toBe(15_000);
-        const padsUsed = new Set<number>();
-        const velsUsed = new Set<number>();
-        for (const [step, pads, vel] of LAWRENCE_PREVIEW_SCORE) {
-            expect(step).toBeGreaterThanOrEqual(0);
-            expect(step).toBeLessThan(LAWRENCE_PREVIEW_TOTAL_STEPS);
-            expect(pads.length).toBeGreaterThanOrEqual(1);
-            expect(new Set(pads).size).toBe(pads.length);
-            for (const p of pads) {
-                expect(p).toBeGreaterThanOrEqual(0);
-                expect(p).toBeLessThan(6);
-                padsUsed.add(p);
-            }
-            velsUsed.add(vel);
-        }
-        expect(padsUsed.size).toBe(6);
-        expect(velsUsed.size).toBe(3);
-
+    it('stays completely idle on mount with no auto preview, handles muted taps locally, and only loads full runtime on demand', async () => {
         vi.useFakeTimers();
         const origWindow = globalThis.window;
         const origDocument = globalThis.document;
+        const requestIdleCallback = vi.fn();
         const mockWindow = {
             setTimeout: globalThis.setTimeout.bind(globalThis),
             clearTimeout: globalThis.clearTimeout.bind(globalThis),
+            requestIdleCallback,
             addEventListener: vi.fn(),
             removeEventListener: vi.fn(),
         };
@@ -835,36 +807,27 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         try {
             app.mount(nodeOps.createElement('div'));
             expect(api.hasActivatedAudio.value).toBe(false);
-            expect(api.isPreviewFinished.value).toBe(false);
             expect(api.isLoadingFull.value).toBe(false);
+            expect(requestIdleCallback).not.toHaveBeenCalled();
 
-            // 启动延迟（fallback 320ms + startPreview 280ms）后进入 15s 主题预览
-            vi.advanceTimersByTime(650);
-            expect(Object.keys(api.djBeatMap.value).length).toBeGreaterThan(0);
+            // 长时间静置不得产生任何自动节拍或加载完整运行时
+            vi.advanceTimersByTime(20_000);
+            expect(api.djBeatMap.value).toEqual({});
             expect(api.hasActivatedAudio.value).toBe(false);
             expect(api.isLoadingFull.value).toBe(false);
 
             // 静音态点击卡片仅触发本地视觉脉冲，不触发完整分包下载
             api.onStatClick('landing.statDualEngine');
             expect(api.userPulseSeqs.value['landing.statDualEngine']).toBe(1);
+            expect(api.djBeatMap.value).toEqual({});
             expect(api.hasActivatedAudio.value).toBe(false);
             expect(api.isLoadingFull.value).toBe(false);
 
-            // 离屏暂停预览与清空节拍，回屏后继续
+            // 离屏/回屏切换同样保持静息
             isInView.value = false;
             await nextTick();
-            expect(api.djBeatMap.value).toEqual({});
-            vi.advanceTimersByTime(1500);
-            expect(api.djBeatMap.value).toEqual({});
-            expect(api.isPreviewFinished.value).toBe(false);
-
             isInView.value = true;
             await nextTick();
-            vi.advanceTimersByTime(20_000);
-            expect(api.isPreviewFinished.value).toBe(true);
-            expect(api.djBeatMap.value).toEqual({});
-
-            // 演完 15s 后彻底静息：再推进时间无任何新节拍，也未加载完整包
             vi.advanceTimersByTime(5000);
             expect(api.djBeatMap.value).toEqual({});
             expect(api.hasActivatedAudio.value).toBe(false);
@@ -1178,7 +1141,7 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
             audioSession: mockAudioSession,
         });
 
-        // 1. 触控端在 15s 预览期间轻点卡片 -> 进入手动模式、清空节拍、不拉取完整分包；开声切换 playback，静音/卸载恢复 auto
+        // 1. 触控端轻点卡片 -> 触发本地脉冲与 activeStatKey 切换、不拉取完整分包；开声切换 playback，静音/卸载恢复 auto
         let api!: ReturnType<typeof useHeroStatSequencer>;
         const nodeOps = createNodeOps();
         const renderer = createRenderer<any, any>(nodeOps);
@@ -1199,10 +1162,10 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         try {
             app.mount(nodeOps.createElement('div'));
             vi.advanceTimersByTime(650);
-            expect(Object.keys(api.djBeatMap.value).length).toBeGreaterThan(0);
+            expect(api.djBeatMap.value).toEqual({});
 
             api.onStatClick(HERO_STATS[0].labelKey);
-            expect(api.isManualMode.value).toBe(true);
+            expect(api.userPulseSeqs.value[HERO_STATS[0].labelKey]).toBe(1);
             expect(api.djBeatMap.value).toEqual({});
             expect(api.activeStatKey.value).toBe(HERO_STATS[0].labelKey);
             expect(api.isLoadingFull.value).toBe(false);
@@ -2284,7 +2247,7 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         }
     });
 
-    it('fully disposes the global runtime on close, resets track metadata on rebuild, and restores the 15s landing preview', async () => {
+    it('fully disposes the global runtime on close, resets track metadata on rebuild, and stays idle without auto preview', async () => {
         const origWindow = globalThis.window;
         const origDocument = globalThis.document;
         vi.stubGlobal('window', {
@@ -2331,7 +2294,6 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
                 expect(engine.runtime).not.toBeNull();
             });
             expect(hero.hasActivatedAudio.value).toBe(true);
-            expect(hero.isPreviewFinished.value).toBe(false);
 
             // 切到第二首后再关闭
             hero.switchTrack();
@@ -2356,16 +2318,12 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
             await nextTick();
             expect(globalMusicState.trackId).toBe('areYouLost');
 
-            // 再次关闭后 15s 纯视觉预览自动恢复（watch hasActivatedAudio -> startPreview(280)）
+            // 再次关闭后保持干净静息态，不再自动恢复 15s 预览节拍
             closeGlobalMusic();
             await nextTick();
             expect(engine.runtime).toBeNull();
-            await vi.waitFor(
-                () => {
-                    expect(Object.keys(hero.djBeatMap.value).length).toBeGreaterThan(0);
-                },
-                { timeout: 1500 },
-            );
+            await new Promise((r) => setTimeout(r, 450));
+            expect(hero.djBeatMap.value).toEqual({});
         } finally {
             app.unmount();
             resetGlobalMusicEngineForTest();
@@ -2459,7 +2417,7 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
         }
     });
 
-    it('restarts the 15s preview from step 0 and reattaches visibility listeners after closing the full player', async () => {
+    it('keeps listeners clean and stays idle after closing the full player without starting any automatic preview', async () => {
         vi.useFakeTimers();
         const origWindow = globalThis.window;
         const origDocument = globalThis.document;
@@ -2474,9 +2432,6 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
             const idx = list.indexOf(handler);
             if (idx >= 0) list.splice(idx, 1);
             docListeners.set(type, list);
-        };
-        const dispatchDoc = (type: string) => {
-            for (const handler of [...(docListeners.get(type) ?? [])]) handler({});
         };
         vi.stubGlobal('window', {
             setTimeout: globalThis.setTimeout.bind(globalThis),
@@ -2512,37 +2467,20 @@ describe('LandingHeroSection six flagship stat-item cards & melodic sequencer', 
 
         try {
             app.mount(nodeOps.createElement('div'));
-            // 完整演完 15s 预览（320ms 启动 + 280ms 首拍延迟 + 60 × 250ms）
-            vi.advanceTimersByTime(320 + 280 + 15_500);
-            expect(hero.isPreviewFinished.value).toBe(true);
-            // 预览结束后 visibilitychange 监听已解绑，且不残留节拍
             expect(docListeners.get('visibilitychange')?.length ?? 0).toBe(0);
+            vi.advanceTimersByTime(16_000);
             expect(hero.djBeatMap.value).toEqual({});
 
-            // 模拟用户开声后关闭全站播放器（无 runtime 的暂停态关闭路径）
             const engine = getGlobalMusicEngine();
             engine.hasActivatedAudio.value = true;
             await nextTick();
             closeGlobalMusic();
             await nextTick();
-            expect(engine.isPreviewFinished.value).toBe(false);
             expect(engine.hasActivatedAudio.value).toBe(false);
-            expect(docListeners.get('visibilitychange')?.length ?? 0).toBe(1);
+            expect(docListeners.get('visibilitychange')?.length ?? 0).toBe(0);
 
-            // 从第 0 步重新开始，而不是停在终态
-            vi.advanceTimersByTime(300);
-            expect(Object.keys(hero.djBeatMap.value).length).toBeGreaterThan(0);
-
-            // 重新挂载的 visibilitychange 监听在切后台时暂停、回前台后继续
-            (globalThis as any).document.visibilityState = 'hidden';
-            dispatchDoc('visibilitychange');
+            vi.advanceTimersByTime(5_000);
             expect(hero.djBeatMap.value).toEqual({});
-            vi.advanceTimersByTime(1000);
-            expect(hero.djBeatMap.value).toEqual({});
-            (globalThis as any).document.visibilityState = 'visible';
-            dispatchDoc('visibilitychange');
-            vi.advanceTimersByTime(300);
-            expect(Object.keys(hero.djBeatMap.value).length).toBeGreaterThan(0);
         } finally {
             app.unmount();
             resetGlobalMusicEngineForTest();

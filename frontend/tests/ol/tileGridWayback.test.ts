@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tileCenterLonLat } from '../../src/domains/ol/composables/tileGridMath';
-import { resolveWaybackTileStatus } from '../../src/domains/ol/composables/waybackTileStatus';
+import {
+    buildWaybackTileGridExtraFields,
+    fetchWaybackTileInsight,
+    parseWaybackTileCoords,
+    resolveWaybackTileStatus,
+} from '../../src/domains/ol/composables/waybackTileStatus';
 
 const TILE_URL =
     'https://wayback-a.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/18/10/393/850';
@@ -81,5 +86,97 @@ describe('resolveWaybackTileStatus', () => {
     it('degrades to null when the Worker is unreachable', async () => {
         vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
         expect(await resolveWaybackTileStatus(TILE_URL, ENDPOINT)).toBeNull();
+    });
+});
+
+describe('parseWaybackTileCoords & fetchWaybackTileInsight', () => {
+    it('extracts release/z/y/x from a Wayback tile URL', () => {
+        expect(parseWaybackTileCoords(TILE_URL)).toEqual({
+            release: '18',
+            z: 10,
+            y: 393,
+            x: 850,
+        });
+        expect(parseWaybackTileCoords('https://example.com/10/850/393.png')).toBeNull();
+    });
+
+    it('prefers backend tile-info with real capture metadata', async () => {
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+        const insight = await fetchWaybackTileInsight(TILE_URL, {
+            workerEndpoint: ENDPOINT,
+            tileInfoLoader: vi.fn().mockResolvedValue({
+                release: '18',
+                canonical_release: '17',
+                exists: true,
+                status: 200,
+                tile: { z: 10, x: 850, y: 393, lon: 118.9, lat: 39.2 },
+                metadata: {
+                    capture_date: '2025-09-01',
+                    provider: 'Maxar / WV03',
+                    resolution_m: 0.3,
+                    accuracy_m: 4.1,
+                },
+                source: 'tilemap',
+            }),
+        });
+        expect(insight).toMatchObject({
+            ok: true,
+            status: 200,
+            release: '17',
+            source: 'backend-tilemap',
+            metadata: {
+                capture_date: '2025-09-01',
+                provider: 'Maxar / WV03',
+                resolution_m: 0.3,
+                accuracy_m: 4.1,
+            },
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('falls back to CF Worker HEAD probe when backend tile-info fails', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                ok: true,
+                status: 200,
+                release: '17',
+                finalUrl: TILE_URL.replace('/tile/18/', '/tile/17/'),
+                fetchedAt: '2026-12-28T17:00:00+08:00',
+            }),
+        }));
+        const insight = await fetchWaybackTileInsight(TILE_URL, {
+            workerEndpoint: ENDPOINT,
+            tileInfoLoader: vi.fn().mockRejectedValue(new Error('backend down')),
+        });
+        expect(insight).toMatchObject({
+            ok: true,
+            status: 200,
+            release: '17',
+            metadata: null,
+            source: 'worker-head',
+        });
+    });
+
+    it('does not fabricate "本次更新" when probe returns ok:false with non-404 status', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                ok: false,
+                status: 502,
+                release: null,
+                finalUrl: TILE_URL,
+                fetchedAt: '2026-12-28T17:00:00+08:00',
+            }),
+        }));
+        const fields = await buildWaybackTileGridExtraFields(
+            TILE_URL,
+            '18',
+            '10/850/393',
+            { '18': { id: 'esri-wayback-18', layer_id: '18', date: '2025-10-01' } },
+        );
+        const statusField = fields.find((f) => f.key === '更新状态');
+        expect(statusField?.value).toBe('查询不到');
     });
 });

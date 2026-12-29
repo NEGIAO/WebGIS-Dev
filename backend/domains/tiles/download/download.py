@@ -18,7 +18,10 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from api.auth import require_login, require_login_readonly
+from api.auth import (
+    require_api_access_or_guest_noconsume,
+    require_api_access_or_guest_readonly,
+)
 from api.auth.constants import ROLE_ADMIN, normalize_role, resolve_quota_subject
 from api.auth.dependencies import _auth_error_detail
 from api.auth.quota import (
@@ -122,9 +125,13 @@ class DownloadTaskListResponse(BaseModel):
 async def create_download_task(
     payload: CreateDownloadTaskRequest,
     background_tasks: BackgroundTasks,
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
-    """创建下载任务，并将异步拼接流程放入后台执行。"""
+    """创建下载任务，并将异步拼接流程放入后台执行。
+
+    鉴权与配额：允许登录用户或有效游客会话调用；不在依赖层扣 1 次通用额度，
+    改为在函数体内按 `estimate_download_cost(tile_count)` 统一预扣并按实际瓦片数多退少补。
+    """
     # 预扣额度的回收锚点必须定义在 try 之外：若「落任务行」阶段抛异常，
     # 任务根本不存在，`_process_download_task` 的终态退款永远不会执行，
     # 已预扣的额度会静默消失。兜底分支据此退还。
@@ -309,7 +316,7 @@ async def estimate_tile_count(
     resolution_m: float = 0,
     zoom: Optional[int] = None,
     bbox_crs: str = "EPSG:4326",
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """根据 bbox 估算瓦片总数（与任务提交时使用相同算法）。
 
@@ -338,9 +345,9 @@ async def estimate_tile_count(
 @router.get("/tasks/{task_id}")
 def get_download_task(
     task_id: str,
-    _current_user: dict = Depends(require_login_readonly),
+    _current_user: dict = Depends(require_api_access_or_guest_readonly),
 ):
-    """查询任务状态。任何登录用户均可查询。
+    """查询任务状态。登录用户或有效游客会话均可查询。
 
     前端下载进度每 500ms 自动轮询，属只读状态查询，不刷新在线活跃时间。
     """
@@ -353,7 +360,7 @@ def get_download_task(
 @router.post("/tasks/{task_id}/cancel")
 def cancel_download_task(
     task_id: str,
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """取消下载任务。仅任务所有者或管理员可取消。"""
     task = get_task(task_id)
@@ -773,7 +780,7 @@ def _build_status_response(task: DownloadTask) -> DownloadTaskStatusResponse:
 
 @router.get("/tasks", response_model=DownloadTaskListResponse)
 async def list_my_tasks(
-    _current_user: dict = Depends(require_login),
+    _current_user: dict = Depends(require_api_access_or_guest_readonly),
 ):
     """获取当前用户的有效任务列表（自动过滤过期任务）"""
     username = _current_user.get("username")

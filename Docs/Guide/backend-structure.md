@@ -43,7 +43,7 @@ backend/
 │   │   ├── tickets.py                             # SSE 连接票据签发与校验
 │   │   ├── tracker.py                             # 在线连接与同浏览器去重追踪器
 │   │   └── tracker_challenges.py                  # 空闲僵尸验证挑战混入
-│   ├── historical_imagery.py                      # 历史影像公开目录接口（ESRI Wayback 元数据只读缓存与适配；不中转瓦片/不自建 WMTS，响应附官方 wmts_capabilities_url 与 tile_scheme='zyx' 字段语义）
+│   ├── historical_imagery.py                      # 历史影像公开目录与元数据探测接口（ESRI Wayback 目录缓存 + tile-info/changes/viewport-changes 公开元数据接口；不中转瓦片/不自建 WMTS）
 │   ├── webhook.py                                 # Hugging Face Hub Webhook 接收 + Space 失败邮件告警
 │   ├── agent_chat/                                # AI 对话代理（模块化拆分）
 │   │   ├── __init__.py                            # 门面 re-export
@@ -147,7 +147,9 @@ backend/
 │
 ├── services/                                      # 共享业务服务
 │   ├── __init__.py
-│   ├── historical_imagery.py                      # ESRI Wayback 元数据同步与持久化（表创建 + 原子替换 + 每日/启动调度；build_wayback_catalog 输出 tile_url_template/tile_scheme/xyz_url 别名 + wmts_capabilities_url）
+│   ├── historical_imagery.py                      # ESRI Wayback 元数据同步与持久化（优先 waybackconfig.json 含 metadata_layer_url + 旧 Selection 回退 + 幂等列迁移 + 每日/启动调度）
+│   ├── wayback_helpers.py                         # ESRI Wayback 纯函数辅助（HTTPS 白名单校验、Web Mercator 数学、元数据解析、跳链与 2D 块切分）
+│   ├── wayback_probe.py                           # ESRI Wayback 公开元数据探测服务（Single-Flight、TTL/负缓存、tilemap 并行分段跳链、2D 块覆盖率与真实拍摄日期查询）
 │   ├── ip_geo.py                                  # IP 地理定位统一服务（四级降级 + TTL 缓存）
 │   └── request_geo.py                             # 统一 IP 地理中枢（请求级缓存 + 私网跳过，一处解析多处复用）
 │

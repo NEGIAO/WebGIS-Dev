@@ -6,6 +6,20 @@
 
 ## 版本记录
 
+### V3.7.62 (2026-12-29) — Esri Wayback 真实变更探测与视口筛选、首屏底图 Token 自动恢复、游客开放 AI 影像重建/瓦片下载、HF CSP 嵌入修复、SQLite 恢复加固、落地页性能优化及审查收口
+
+> 审查与发布记录见 [2026-12-29-v3762-staged-review-release.md](../LLM_record/26-12/2026-12-29/2026-12-29-v3762-staged-review-release.md)；落地页优化记录见 [2026-12-29-landing-perf-remove-15s-autoplay.md](../LLM_record/26-12/2026-12-29/2026-12-29-landing-perf-remove-15s-autoplay.md)；其余专题日志见 `Docs/LLM_record/26-12/2026-12-28/`。
+
+- **Esri Wayback 历史影像真实变更探测与视口筛选**：新增后端 `wayback_helpers.py`、`wayback_probe.py` 与 `/api/historical-imagery/esri-wayback/{tile-info,changes,viewport-changes}`（tilemap 跳链、128×128 2D 块探测与拍摄元数据查询，严格域名/路径白名单且禁止重定向）；前端扩展 `historicalImagery.ts`、`useWaybackCatalog.ts`、`waybackDateMatch.ts`、`waybackTileStatus.ts` 与 `LayerControlPanel.vue`，支持按当前视口筛选更新期数、展示变更覆盖率与实际拍摄日期。
+- **首屏底图 Token 自动恢复与自定义底图面板交互**：`useMapBootstrap.ts` 增加首屏底图 Token 缺失时的有界退避重试与 `online` 恢复监听，`useRuntimeMapTokenPool.ts` 支持动态到达后重建受影响图层；`LayerControlPanel` 新增自定义底图 URL 折叠态与成功加载后收起体验。
+- **游客会话开放与 HF Space 嵌入修复**：`backend/domains/tiles/georef/router.py` 与 `download.py` 改为 `require_api_access_or_guest_noconsume` / `require_api_access_or_guest_readonly`（仅接受 DB 校验的有效游客会话，保留按主体限频、暂存隔离与配额预扣退费）；`deploy/nginx.conf` 以 `Content-Security-Policy: frame-ancestors 'self' https://huggingface.co https://*.hf.space` 替代 `X-Frame-Options: SAMEORIGIN`，修复 HF Space iframe 嵌入被拒。
+- **SQLite 恢复与 CI 流程调整**：`backend/core/sqlite_recovery/` 新增 `sanitize_recover_sql`，在 `.recover` 导入前注释保留表 `sqlite_sequence` DDL 并保留 `DELETE`/`INSERT` 计数；精简移除 `.github/workflows/bundle-budget-baseline.yml` 与 `pre-check.yml` 包体积门禁步骤，并将 `traffic-counter.yml` 定时调整至 `0 21 * * *`（北京时间凌晨 5 点）。
+- **落地页首屏性能优化与移除 15s 自动预览**：移除 `useHeroStatSequencer.ts` / `useGlobalMusicEngine.ts` 的 15s 自动视觉预览逻辑，改为严格用户主动触发；`LandingHeroSection` 移除 `.hero-bg` 9s Ken Burns 整层缩放；`heroRingMeteorRenderer` DPR 封顶 `1.5`、`maxBacking` 下调至 `1024/768/512`，空闲回调放宽至 `400ms`；`LandingCtaSection` 以径向渐变替代 `filter: blur(70px)` 并补离屏动画暂停；`LandingFeaturesSection` 去常驻 `will-change` 并统一懒加载预览图；折叠以下各区块补 `content-visibility: auto`；`LandingNavbar` 滚动毛玻璃减重至 `blur(8px)` 并在触控端回退浅底；`useLandingObservers` 去重 `statDisplay` 帧更新。
+- **本次审查修复**：
+  - 后端：`wayback_probe.py` 引入按事件循环复用的全局并发信号量（上限 `12`）并透传至采样路径，`_singleflight` 等待方使用 `asyncio.shield` 并挂接异常回收回调；`wayback_helpers.py` 跳过 `select == 0 && data == 0` 空瓦片哨兵防止跳链退化为线性扫描；`api/historical_imagery.py` 在 `tile-info` 中校验 `release in release_map`；`services/historical_imagery.py` 增加 `_catalog_version` 防止冷启动空读覆盖刚同步的目录，并将 `import threading` 移至顶部。
+  - 前端：`historicalImagery.ts` 透传 `AbortSignal`，`useWaybackCatalog.ts` 新增 `filterSeq` 与 `AbortController` 防止清除后陈旧响应复活筛选态并前置 `changeFilterLoading`；`waybackTileStatus.ts` 修复非 404 失败探测（`ok: false`）误标「本次更新」；`useLayerControlHandlers.ts` 仅在非 `dropdown` 来源调用 `onCustomLoadSuccess()`，避免展开自定义面板时立刻自动折叠；`useBasemapCatalog.ts` 修复 `multiWorld` 经度直接钳制塌缩为 `invalid_bbox`；`useMapBootstrap.ts` 补 `_tokenRecoveryInFlight` 防止 `online` 并发双倍推进退避；`useMapTileGridOverlay.ts` 空目录不永久缓存；`LayerControlPanel.vue` 视口筛选条补 `engine === 'ol'` 门控及 `.wayback-spin` 的 `prefers-reduced-motion` 降级。
+- **测试与文档**：新增/补充 `test_historical_imagery.py`（未知 release 400、`select==0` 哨兵、`singleflight` 取消隔离）、`waybackCatalog.test.ts`（在途筛选中止与陈旧响应丢弃）、`tileGridWayback.test.ts`（`ok:false` 502 不误标）及 `landingStatItems.test.ts`；同步 `README.md` 三处、`Docs/Guide/CHANGELOG.md`、`Docs/Guide/project-structure.md`。
+
 ### V3.7.61 (2026-12-28) — HF Space 复用 CI 预构建同源 dist、Cesium 边界球崩溃补丁、三维矢量高度拉伸字段与内部规模预检及审查收口
 
 > 审查与集中修复记录见 [2026-12-28-v3761-staged-review-fixes.md](../LLM_record/26-12/2026-12-28/2026-12-28-v3761-staged-review-fixes.md)。
