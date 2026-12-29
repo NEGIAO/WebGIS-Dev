@@ -59,12 +59,6 @@
 @import './assets/theme.css';
 /* 骨架屏基元：依赖 theme.css 的 --shadow-rgb，必须排在其后 */
 @import './assets/skeleton.css';
-@import './assets/ui-panel-theme.css';
-@import './assets/toc-theme.css';
-/* 工具面板共享骨架：依赖 theme.css / toc-theme.css 令牌，必须排在其后 */
-@import './assets/tool-panel-theme.css';
-/* 用户中心共享原语：依赖 theme.css / skeleton.css 令牌，必须排在其后 */
-@import './assets/user-center-theme.css';
 
 /* Global Styles */
 html,

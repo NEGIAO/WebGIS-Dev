@@ -15,7 +15,9 @@ vpn.negiao.cn/proxy/*）。本 Space **不得**再挂任何 /proxy/*、/tiles/* 
 """
 
 import asyncio
+import hashlib
 import httpx
+import json
 import logging
 import re
 from contextlib import asynccontextmanager
@@ -25,18 +27,22 @@ import threading as _threading
 from typing import Any, Dict
 
 from config import build_public_config, get_settings, get_str, masked_summary
+from config.public import (
+    get_public_config_cached_fast,
+    get_public_config_payload_with_etag,
+)
 
 from core.log_sanitizer import SanitizingFormatter, sanitize_log_text
 from core.time_utils import hourly_chime_task
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from api.statistics import online_presence_mirror_task, router as statistics_router
 from api.location import router as location_router
 from api.external_proxy import router as external_proxy_router
 from api.amap_direction import router as amap_direction_router
-from api.crs import raster_upload_size_guard, router as crs_router
+from api.crs import RasterUploadSizeGuardMiddleware, router as crs_router
 from api.auth import init_auth_storage, router as auth_router, check_smtp_configured
 from api.auth.user import guest_identity_retention_task
 from api.auth.session_archive import session_archive_task
@@ -176,14 +182,14 @@ async def lifespan(app: FastAPI):
         )
 
     try:
-        init_historical_imagery_storage()
+        await asyncio.to_thread(init_historical_imagery_storage)
         app.state.historical_imagery_scheduler = start_historical_imagery_scheduler()
     except Exception as e:
         logger.error("历史影像同步服务启动失败: %s", str(e), exc_info=True)
 
     # 瓦片下载域：初始化任务库 + TTL 清理调度器（本地下载管线，非代理路由）
     try:
-        init_download_task_db()
+        await asyncio.to_thread(init_download_task_db)
         app.state.task_scheduler = start_task_cleanup_scheduler()
         logger.info("瓦片下载任务库与清理调度器已启动")
     except Exception as e:
@@ -271,6 +277,8 @@ async def lifespan(app: FastAPI):
     historical_scheduler = getattr(app.state, "historical_imagery_scheduler", None)
     if historical_scheduler is not None:
         try:
+            if hasattr(historical_scheduler, "aclose"):
+                await historical_scheduler.aclose()
             shutdown_historical_imagery_scheduler(historical_scheduler)
         except Exception as e:
             logger.warning("历史影像同步调度器关闭异常: %s", e)
@@ -279,9 +287,24 @@ async def lifespan(app: FastAPI):
     task_scheduler = getattr(app.state, "task_scheduler", None)
     if task_scheduler is not None:
         try:
+            if hasattr(task_scheduler, "aclose"):
+                await task_scheduler.aclose()
             shutdown_task_cleanup_scheduler(task_scheduler)
         except Exception as e:
             logger.warning("瓦片下载清理调度器关闭异常: %s", e)
+
+    # 优雅等待认证与 Agent 后台任务落库（IP 归属地 / Gravatar / 调用审计）
+    try:
+        from api.auth.routes_helpers import drain_auth_background_tasks
+        await drain_auth_background_tasks()
+    except Exception as e:
+        logger.warning("认证后台任务收尾异常: %s", e)
+
+    try:
+        from api.agent_chat.routes import drain_agent_background_tasks
+        await drain_agent_background_tasks()
+    except Exception as e:
+        logger.warning("Agent 后台任务收尾异常: %s", e)
 
     # 关闭 IP 定位服务（释放连接池，打印缓存统计）
     try:
@@ -435,126 +458,73 @@ class LoggingCORSMiddleware(CORSMiddleware):
         return response
 
 
-# ==================== 启动状态检查中间件 ====================
+# ==================== 启动状态检查中间件（纯 ASGI，零 BaseHTTPMiddleware 开销）====================
+
+_STARTUP_ALLOWLIST = frozenset({
+    "/", "/health", "/docs", "/redoc", "/openapi.json",
+    "/api/info", "/api/webhook", "/monitor/logs/stream", "/monitor/logs/config",
+})
+_SERVICE_UNAVAILABLE_CONTENT = {"code": 503, "message": "服务暂时不可用，请稍后重试", "data": None}
 
 
-@app.middleware("http")
-async def check_startup_state(request: Request, call_next):
+class StartupStateMiddleware:
+    """确保认证存储已初始化，并在降级模式下尝试自动恢复。
+
+    纯 ASGI 实现：非 http 作用域直通、OPTIONS 预检直通、SSE 流零任务包装缓冲。
+    动态读取模块级 `init_auth_storage`，保留单测 monkeypatch 兼容。
     """
-    确保认证存储已初始化，并在降级模式下尝试自动恢复。
-    - 正常路径：init_auth_storage() 仅做一次布尔检查即返回。
-    - 降级路径：尝试重新初始化认证存储，恢复成功则继续处理。
-    """
-    allowlist = {
-        "/",
-        "/health",
-        "/docs",
-        "/redoc",
-        "/openapi.json",
-        "/api/info",
-        "/api/webhook",
-        "/monitor/logs/stream",
-        "/monitor/logs/config",
-    }
-    if request.url.path in allowlist:
-        return await call_next(request)
 
-    # CORS 预检不得依赖数据库可用性。
-    # 跨源带凭据的 POST（如 presence/offline beacon）会先发 OPTIONS 预检；若在此
-    # 之前做存储检查，一次数据库抖动就会让预检返回 503，浏览器只报
-    # 「preflight 未通过 CORS 校验」，真实故障（503）被完全掩盖。
-    # OPTIONS 一律放行给 CORS 层直接应答，不触碰存储。
-    if request.method == "OPTIONS":
-        return await call_next(request)
+    def __init__(self, asgi_app):
+        self.app = asgi_app
 
-    # V3.7.14：IP 地理解析改为业务端点惰性调用（get_request_geo），
-    # 不在全局中间件同步 await 外部服务，避免任意请求被第三方延迟拖慢。
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
 
-    if getattr(request.app.state, "startup_error", None):
-        # 尝试自动恢复：重新初始化认证存储
+        path = scope.get("path") or ""
+        method = str(scope.get("method") or "").upper()
+        if path in _STARTUP_ALLOWLIST or method == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
+        state = scope.get("app").state if scope.get("app") is not None else app.state
+        degraded = bool(getattr(state, "startup_error", None))
         try:
             await init_auth_storage()
-            logger.info("数据库自动恢复成功，清除降级状态")
-            request.app.state.startup_error = None
-        except Exception as recovery_err:
-            logger.error("数据库自动恢复失败: %s", str(recovery_err), exc_info=True)
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "code": 503,
-                    "message": "服务暂时不可用，请稍后重试",
-                    "data": None,
-                },
-            )
-    else:
-        # 正常路径：幂等检查，_auth_storage_ready=True 时直接返回
-        try:
-            await init_auth_storage()
-        except Exception as storage_err:
-            logger.error("认证存储检查失败: %s", str(storage_err), exc_info=True)
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "code": 503,
-                    "message": "服务暂时不可用，请稍后重试",
-                    "data": None,
-                },
-            )
+            if degraded:
+                logger.info("数据库自动恢复成功，清除降级状态")
+                state.startup_error = None
+        except Exception as err:
+            logger.error("数据库自动恢复失败: %s" if degraded else "认证存储检查失败: %s", str(err), exc_info=True)
+            await JSONResponse(status_code=503, content=_SERVICE_UNAVAILABLE_CONTENT)(scope, receive, send)
+            return
 
-    return await call_next(request)
+        await self.app(scope, receive, send)
 
 
-# ==================== 栅格重投影上传体积前置检查 ====================
-# multipart 在路由依赖解析阶段就会整体落盘，处理函数内的体积检查发生在其后；
-# 这里只看声明头，超限直接 413、不读请求体。与 check_startup_state 一样必须注册在
-# CORS 之前（最后注册的中间件在最外层），否则 413 会绕过 CORS 被浏览器报成跨域失败。
-app.middleware("http")(raster_upload_size_guard)
-#
-# Starlette 的 `add_middleware` 实现是 `user_middleware.insert(0, ...)`，
-# 即「最后注册的中间件 = 最外层」。因此本段必须放在 check_startup_state 之后：
-#
-#   请求 → CORS → check_startup_state → 路由
-#
-# 只有这样，check_startup_state 在降级模式下直接返回的 503 才会被 CORS 层
-# 加上 `Access-Control-Allow-Origin` / `-Credentials`。若顺序反了（CORS 在内层），
-# 该 503 会绕过 CORS，浏览器把 503 报成 CORS 失败，排查方向被完全带偏。
-#
-# 唯一仍在 CORS 之外的是 `ServerErrorMiddleware`（兜底 500），其 CORS 头由
-# `global_exception_handler` 通过 `_cors_headers_for()` 自行补齐。
+# ==================== 中间件注册顺序（纯 ASGI）====================
+# Starlette add_middleware 是 user_middleware.insert(0, ...)，最后注册位于最外层：
+#   请求 → LoggingCORSMiddleware → RasterUploadSizeGuardMiddleware → StartupStateMiddleware → 路由
+# 确保降级 503 与超限 413 均携带精确 Access-Control-Allow-Origin / -Credentials 头；
+# 唯一在外的是 ServerErrorMiddleware，其 CORS 头由 global_exception_handler 补齐。
+app.add_middleware(StartupStateMiddleware)
+app.add_middleware(RasterUploadSizeGuardMiddleware)
 app.add_middleware(
     LoggingCORSMiddleware,
     allow_origins=_cors_origins,
-    # SSE（EventSource withCredentials）与 presence beacon（fetch credentials: 'include'）
-    # 都要求响应带 Access-Control-Allow-Credentials: true，故 credentials 恒开；
-    # 正因如此白名单必须是精确来源，不能用通配。
+    # SSE（EventSource withCredentials）与 presence beacon 要求恒开，故白名单须为精确来源。
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    # V3.7.28：跨源时浏览器默认只放行 CORS 安全列表内的响应头，业务头必须显式暴露，
-    # 否则前端 JS 读到的值是 null（不是报错，静默降级，最难排查）：
-    # - Content-Disposition：下载类端点（/api/download/*/file、/api/georef/restore）
-    #   的后端可读文件名，读不到就只能回落到前端自拼名；
-    # - X-Georef-Aspect-Warning / -Downscaled-Warning：回注后的构图/降采样告警，
-    #   读不到则「AI 改了宽高比」「像素被降采样」两个安全提示永不出现；
-    # - X-Georef-Alpha-Preserved：透明底 PNG 是否已按 RGBA 写回（V3.7.29），
-    #   读不到则「透明背景已保留」提示不出现，用户无法判断白底是回注丢的还是渲染丢的；
-    # - Retry-After：429 节流的建议等待秒数（额度/坐标往返节流）。
-    # - V3.7.38 矢量/3D 回注统计头：不暴露则前端读 null，摘要区永远空白。
+    max_age=86400,
+    # V3.7.28/29/38：显式暴露业务响应头（下载文件名、回注告警/统计与 429 Retry-After），否则跨源 JS 读为 null。
     expose_headers=[
-        "Content-Disposition",
-        "X-Georef-Aspect-Warning",
-        "X-Georef-Downscaled-Warning",
-        "X-Georef-Alpha-Preserved",
-        "X-Georef-Feature-Count",
-        "X-Georef-Repaired-Features",
-        "X-Georef-Out-Of-Bounds",
-        "X-Georef-3D-Scale-Mode",
-        "X-Georef-3D-Ground-Size",
-        "X-Georef-3D-Auto-Scale",
-        "X-Georef-Vectorize-Mode",
-        "X-Georef-Vectorize-Total-Area",
-        "X-Georef-Vectorize-Classes",
-        "Retry-After",
+        "Content-Disposition", "Retry-After",
+        "X-Georef-Aspect-Warning", "X-Georef-Downscaled-Warning", "X-Georef-Alpha-Preserved",
+        "X-Georef-Feature-Count", "X-Georef-Repaired-Features", "X-Georef-Out-Of-Bounds",
+        "X-Georef-3D-Scale-Mode", "X-Georef-3D-Ground-Size", "X-Georef-3D-Auto-Scale",
+        "X-Georef-Vectorize-Mode", "X-Georef-Vectorize-Total-Area", "X-Georef-Vectorize-Classes",
     ],
 )
 
@@ -713,17 +683,47 @@ async def health_check():
     return {"status": "healthy", "message": "WebGIS Backend is Running!"}
 
 
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """RFC 9110 If-None-Match 弱比较（支持逗号分隔多值、* 与 W/ 前缀）。"""
+    if not if_none_match or not etag:
+        return False
+    norm_target = etag.strip().removeprefix("W/").strip()
+    tokens = (p.strip() for p in if_none_match.split(","))
+    return any(t == "*" or t.removeprefix("W/").strip() == norm_target for t in tokens if t)
+
+
 # --- 功能：公开运行时配置 ---
+_DEFAULT_BUILD_PUBLIC_CONFIG = build_public_config
+
+
 @app.get("/api/config/public")
-async def get_public_config():
+async def get_public_config(request: Request, response: Response):
     """功能：下发前端可安全消费的公开配置（非密值 + 功能可用性布尔，无任何 secret 明文）。"""
-    data = build_public_config()
-    # V3.7.18：附带当前已部署版本（_read_app_version → FastAPI app.version，与前端构建期
-    # __APP_VERSION__ 同源）。前端据此识别过期 bundle；非密信息，不新增配置 key。
-    data["version"] = app.version
-    return {"code": 200, "message": "success", "data": data}
+    cache_control = "public, max-age=60, stale-while-revalidate=300"
+    if build_public_config is _DEFAULT_BUILD_PUBLIC_CONFIG:
+        cached = get_public_config_cached_fast(app.version)
+        if cached is not None:
+            payload, etag = cached
+        else:
+            payload, etag = await asyncio.to_thread(get_public_config_payload_with_etag, app.version)
+    else:
+        data = await asyncio.to_thread(build_public_config)
+        data["version"] = app.version
+        payload = {"code": 200, "message": "success", "data": data}
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache_control})
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = cache_control
+    return payload
 
 # --- 信息接口 ---
+_api_info_cache_lock = _threading.Lock()
+_api_info_cache: Dict[str, Any] = {"key": None, "payload": None, "etag": ""}
+
+
 def _iter_registered_routes(routes):
     """展开 FastAPI 的延迟路由占位（`_IncludedRouter`）。
 
@@ -749,41 +749,53 @@ def _iter_registered_routes(routes):
 
 
 @app.get("/api/info")
-async def get_api_info():
+async def get_api_info(request: Request, response: Response):
     """
-    功能：动态扫描全量接口并提取函数注释。
+    功能：动态扫描全量接口并提取函数注释（按路由数与版本缓存）。
     """
-    api_list = []
-    
-    # 遍历 FastAPI 注册的所有路由（含延迟展开的 _IncludedRouter 占位）
-    for route in _iter_registered_routes(app.routes):
-        # 确保是普通的 API 路由（排除静态文件或重定向路由）
-        if hasattr(route, "endpoint") and hasattr(route, "path"):
-            # 提取函数的 docstring (注释)
-            # .strip() 用于去除首尾换行，split('\n')[0] 只取注释的第一行作为简述
-            description = (route.endpoint.__doc__ or "暂无说明").strip().split('\n')[0]
-            
-            # 过滤掉一些不需要展示的系统级接口
-            if route.path in ["/openapi.json", "/docs", "/redoc"]:
-                continue
-                
-            methods = list(route.methods - {"HEAD", "OPTIONS"}) if route.methods else []
-            
-            api_list.append({
-                "path": route.path,
-                "methods": methods,
-                "description": description
-            })
+    cache_control = "public, max-age=3600"
+    cache_key = (len(app.routes), app.version)
+    with _api_info_cache_lock:
+        if _api_info_cache["key"] == cache_key and _api_info_cache["payload"] is not None:
+            payload = _api_info_cache["payload"]
+            etag = str(_api_info_cache["etag"])
+        else:
+            payload = None
+            etag = ""
 
-    # 按照路径排序，方便查看
-    api_list.sort(key=lambda x: x["path"])
+    if payload is None:
+        api_list = []
 
-    return {
-        "name": "WebGIS Backend",
-        # V3.7.26：与 /api/config/public 同源（app.version ← _read_app_version），
-        # 避免版本供数链路出现「0.1.0 包版本」与「真实发布版本」两个口径。
-        "version": app.version,
-        "description": "WebGIS 后端 API 服务",
-        "total_endpoints": len(api_list),
-        "endpoints": api_list
-    }
+        # 遍历 FastAPI 注册的所有路由（含延迟展开的 _IncludedRouter 占位）
+        for route in _iter_registered_routes(app.routes):
+            if hasattr(route, "endpoint") and hasattr(route, "path"):
+                description = (route.endpoint.__doc__ or "暂无说明").strip().split("\n")[0]
+                if route.path in ["/openapi.json", "/docs", "/redoc"]:
+                    continue
+                methods = sorted(route.methods - {"HEAD", "OPTIONS"}) if route.methods else []
+                api_list.append({
+                    "path": route.path,
+                    "methods": methods,
+                    "description": description,
+                })
+
+        api_list.sort(key=lambda x: x["path"])
+        payload = {
+            "name": "WebGIS Backend",
+            "version": app.version,
+            "description": "WebGIS 后端 API 服务",
+            "total_endpoints": len(api_list),
+            "endpoints": api_list,
+        }
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+        with _api_info_cache_lock:
+            _api_info_cache["key"] = cache_key
+            _api_info_cache["payload"] = payload
+            _api_info_cache["etag"] = etag
+
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache_control})
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = cache_control
+    return payload

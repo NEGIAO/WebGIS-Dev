@@ -10,6 +10,7 @@
 本模块调用对方的 `_request_amap_json`），因此该调用走函数内延迟导入，避免模块级循环依赖。
 """
 
+import asyncio
 import math
 import re
 from datetime import datetime
@@ -399,14 +400,21 @@ async def proxy_amap_direction_transit(
     normalized_destination = _normalize_amap_location(destination, "destination")
 
     origin_city = str(city or "").strip()
-    if not origin_city:
-        origin_city = await _resolve_amap_city_code(request, normalized_origin)
-
     destination_city = str(cityd or "").strip()
-    if not destination_city:
-        resolved_destination_city = await _resolve_amap_city_code(request, normalized_destination)
+    if not origin_city and not destination_city:
+        origin_city, resolved_destination_city = await asyncio.gather(
+            _resolve_amap_city_code(request, normalized_origin),
+            _resolve_amap_city_code(request, normalized_destination),
+        )
         if resolved_destination_city != origin_city:
             destination_city = resolved_destination_city
+    else:
+        if not origin_city:
+            origin_city = await _resolve_amap_city_code(request, normalized_origin)
+        if not destination_city:
+            resolved_destination_city = await _resolve_amap_city_code(request, normalized_destination)
+            if resolved_destination_city != origin_city:
+                destination_city = resolved_destination_city
 
     upstream_params: Dict[str, Any] = {
         "origin": normalized_origin,

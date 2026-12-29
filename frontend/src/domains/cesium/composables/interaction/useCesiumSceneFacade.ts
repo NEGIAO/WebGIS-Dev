@@ -497,6 +497,7 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
      */
     async function importUserData(data: {
         resources?: File[];
+        content?: unknown;
         name?: string;
         overrideCrs?: string;
         silent?: boolean;
@@ -504,14 +505,27 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
         presentation?: unknown;
     }): Promise<any> {
         const files = Array.isArray(data?.resources) ? data.resources : [];
-        if (!files.length) return null;
+        const hasStructuredContent = !files.length && data?.content !== undefined;
+        if (!files.length && !hasStructuredContent) return null;
         const presentation = data.presentation === undefined ? undefined : createStyleDocument(data.presentation);
         const beforeIds = new Set(dataImport.loadedDataSources.value.map((item: any) => item.id));
-        const outcomes = await handleDataImport({
-            files,
-            overrideCrs: data?.overrideCrs || '',
-            silent: !!data?.silent,
-        });
+        const outcomes = hasStructuredContent
+            ? (typeof dataImport.loadStructuredContent === 'function'
+                ? await dataImport.loadStructuredContent(data.content, {
+                    name: data?.name,
+                    overrideCrs: data?.overrideCrs || '',
+                    silent: !!data?.silent,
+                })
+                : await handleDataImport({
+                    files: [new File([typeof data.content === 'string' ? data.content : JSON.stringify(data.content)], data?.name || 'data.geojson', { type: 'application/geo+json' })],
+                    overrideCrs: data?.overrideCrs || '',
+                    silent: !!data?.silent,
+                }))
+            : await handleDataImport({
+                files,
+                overrideCrs: data?.overrideCrs || '',
+                silent: !!data?.silent,
+            });
         // 精确使用当前批次结果，避免并发导入时把表达投到另一个批次的新图层。
         const importedId = outcomes?.layers?.find((item: any) => !beforeIds.has(item.layerId))?.layerId;
         const imported = importedId

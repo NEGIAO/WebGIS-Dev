@@ -239,7 +239,9 @@ class DirectionEndpointTests(unittest.TestCase):
                     )
                 )
         self.assertEqual(ctx.exception.status_code, 502)
-        self.assertEqual(len(self.calls), 1)
+        # P5.4 起起点/终点均缺省时并行逆地理编码，两个 regeo 请求同时发出且未调用公交规划接口
+        self.assertEqual(len(self.calls), 2)
+        self.assertTrue(all(call[0] == "/v3/geocode/regeo" for call in self.calls))
 
 
 class RouterMountTests(unittest.TestCase):

@@ -80,27 +80,34 @@ function normalizeKmlNamespace(kmlText: string): string {
  * @param {string|null} sourceProjection - 源投影编码(例如 EPSG:3857)
  * @returns {Promise<string>} 重投影后的KML文本(解析失败原样返回)
  */
-async function reprojectKmlToWgs84(kmlText: string, sourceProjection: string | null): Promise<string> {
+async function reprojectKmlToWgs84(
+    kmlText: string,
+    sourceProjection: string | null,
+    existingDoc?: Document | null,
+): Promise<{ kmlText: string; xmlDoc: Document | null }> {
     const normalizedSource = String(normalizeProjectionCode(sourceProjection) || '').trim();
     if (!normalizedSource || normalizedSource.toUpperCase() === WGS84) {
-        return kmlText;
+        return { kmlText, xmlDoc: existingDoc ?? null };
     }
 
-    const xml = new DOMParser().parseFromString(kmlText, 'text/xml');
-    if (xml.documentElement.tagName === 'parsererror') return kmlText;
+    if (existingDoc === null) return { kmlText, xmlDoc: null };
+    const xml = existingDoc ?? (typeof DOMParser === 'function' ? new DOMParser().parseFromString(kmlText, 'text/xml') : null);
+    if (!xml || xml.documentElement.tagName === 'parsererror' || xml.getElementsByTagName('parsererror').length > 0) {
+        return { kmlText, xmlDoc: null };
+    }
 
     const coordinateNodes = Array.from(xml.getElementsByTagName('coordinates'));
-    if (!coordinateNodes.length) return kmlText;
+    if (!coordinateNodes.length) return { kmlText, xmlDoc: xml };
 
     ensureCrsDef(WGS84);
     const hasSource = ensureCrsDef(normalizedSource);
-    if (!hasSource) return kmlText;
+    if (!hasSource) return { kmlText, xmlDoc: xml };
     let converter: { forward: (coords: number[]) => number[] };
     try {
         converter = proj4(normalizedSource, WGS84);
     } catch (error) {
         console.warn(`[KML] 无法初始化投影转换器 (${normalizedSource} -> ${WGS84})，保留原始坐标:`, error);
-        return kmlText;
+        return { kmlText, xmlDoc: xml };
     }
 
     for (const node of coordinateNodes) {
@@ -136,7 +143,7 @@ async function reprojectKmlToWgs84(kmlText: string, sourceProjection: string | n
         node.textContent = converted.join('\n');
     }
 
-    return new XMLSerializer().serializeToString(xml);
+    return { kmlText: new XMLSerializer().serializeToString(xml), xmlDoc: xml };
 }
 
 
@@ -176,12 +183,15 @@ async function prepareKmlText(
         fileSizeBytes: normalized.length,
     });
 
-    // 3. 非 WGS84 时在XML层面重投影坐标
-    const finalText = await reprojectKmlToWgs84(normalized, resolved.projection);
+    // 3. 全程仅解析 1 次 DOM：供坐标重投影与后续 Folder 叠放权重复用，避免大 KML 双倍解析开销
+    const parsedDoc = typeof DOMParser === 'function' ? new DOMParser().parseFromString(normalized, 'text/xml') : null;
+    const validDoc = parsedDoc && parsedDoc.documentElement.tagName !== 'parsererror' && parsedDoc.getElementsByTagName('parsererror').length === 0 ? parsedDoc : null;
+    const { kmlText: finalText, xmlDoc } = await reprojectKmlToWgs84(normalized, resolved.projection, validDoc);
 
     return {
         kmlText: finalText,
         projection: resolved.projection,
+        xmlDoc,
     };
 }
 
@@ -248,7 +258,7 @@ export async function loadKML({
     const kmlText = decodeTextContent(buffer);
 
     // 投影检测 + 命名空间归一化 + 坐标重投影(和ol行为保持一致)
-    const { kmlText: preparedText } = await prepareKmlText(kmlText, 'KML', overrideCrs, context, file.name);
+    const { kmlText: preparedText, xmlDoc } = await prepareKmlText(kmlText, 'KML', overrideCrs, context, file.name);
     if (!isViewerAlive(viewer)) return null;
 
     context?.reportProgress({ stage: 'preparing', message: '正在创建 KML 实体…' });
@@ -266,7 +276,7 @@ export async function loadKML({
     // 保留源 altitudeMode/拉伸语义；后置策略临时钳制并保存可恢复的源 Property。
     // 地面叠放定序（对标 QGIS 图例：文档在前的 Folder 在上）：线/面同体系递进 zIndex，
     // 文档首 Folder 最高在顶、末 Folder 最低垫底，避免末尾大面覆盖顶部图层
-    applyGroundStackingZIndex(dataSource, 64, parseKmlPolygonStackingRanks(preparedText));
+    applyGroundStackingZIndex(dataSource, 64, parseKmlPolygonStackingRanks(xmlDoc ?? preparedText));
     // 点要素图标（贴地 billboard）斜视时下半截会被地形深度裁掉，关闭其深度测试
     raiseClampedBillboards(dataSource, Cesium);
     flyToEntity(viewer, Cesium, dataSource, 'kml');
@@ -327,7 +337,7 @@ export async function loadKMZ({
     }
     try {
         // 投影检测 + 命名空间归一化 + 坐标重投影
-        const { kmlText: preparedText } = await prepareKmlText(kmlString, 'KMZ', overrideCrs, context, file.name);
+        const { kmlText: preparedText, xmlDoc } = await prepareKmlText(kmlString, 'KMZ', overrideCrs, context, file.name);
         if (!isViewerAlive(viewer)) {
             for (const url of resourceBlobUrls) revokeBlobUrl(url);
             return null;
@@ -355,7 +365,7 @@ export async function loadKMZ({
         }
         // 贴地双保险：同 loadKML，加载后实体级强制钳制
         // 地面叠放定序：同 loadKML（文档在前者在上，线/面同体系）
-        applyGroundStackingZIndex(dataSource, 64, parseKmlPolygonStackingRanks(preparedText));
+        applyGroundStackingZIndex(dataSource, 64, parseKmlPolygonStackingRanks(xmlDoc ?? preparedText));
         // 同 loadKML：贴地图标关闭深度测试，避免斜视被地形裁掉下半截
         raiseClampedBillboards(dataSource, Cesium);
         flyToEntity(viewer, Cesium, dataSource, 'kmz');

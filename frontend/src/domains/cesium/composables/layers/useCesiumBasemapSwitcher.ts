@@ -69,11 +69,16 @@ export function useCesiumBasemapSwitcher({
     function switchBasemap(presetId: any, options: any = {}) {
         if (!presetId) return false;
 
-        // 检查熔断状态
-        if (circuitOpenSet.has(presetId) && !options.forceReload) {
+        // 检查熔断状态（显式用户重选且 forceReload !== false 时允许重试一次，避免永久锁死）
+        if (circuitOpenSet.has(presetId) && options.forceReload === false) {
             console.warn(`[CesiumBasemapSwitcher] 预设 "${presetId}" 已熔断，跳过`);
             isCircuitOpen.value = true;
             return false;
+        }
+        if (circuitOpenSet.has(presetId)) {
+            circuitOpenSet.delete(presetId);
+            failureCountMap.delete(presetId);
+            isCircuitOpen.value = circuitOpenSet.size > 0;
         }
 
         // 执行切换
@@ -139,25 +144,49 @@ export function useCesiumBasemapSwitcher({
             }
         };
 
-        // 绑定 tile 加载事件
+        // 绑定 Cesium 1.146 provider 错误事件与瓦片加载进度事件（不再依赖已废弃移除的 ready / readyPromise）
         for (const layer of monitoredLayers) {
             const provider = layer.imageryProvider;
-            if (provider?.errorEvent) {
-                provider.errorEvent.addEventListener(onError);
-                validationDisposers.push(() => provider.errorEvent.removeEventListener(onError));
+            if (provider?.errorEvent?.addEventListener) {
+                const removeErr = provider.errorEvent.addEventListener(onError);
+                validationDisposers.push(
+                    typeof removeErr === 'function'
+                        ? removeErr
+                        : () => provider.errorEvent.removeEventListener?.(onError),
+                );
             }
-            if (provider?.ready) {
-                onLoad();
-                return;
-            }
-            if (provider?.readyPromise?.then) {
-                provider.readyPromise.then(onLoad).catch(onError);
-            }
+        }
+
+        const tileProgressEvent = viewer?.scene?.globe?.tileLoadProgressEvent;
+        if (tileProgressEvent?.addEventListener) {
+            const onTileProgress = (pendingTiles: number) => {
+                if (seq !== validationSeq) return;
+                if (pendingTiles === 0 && !hasLoaded) {
+                    onLoad();
+                }
+            };
+            const removeProgress = tileProgressEvent.addEventListener(onTileProgress);
+            validationDisposers.push(
+                typeof removeProgress === 'function'
+                    ? removeProgress
+                    : () => tileProgressEvent.removeEventListener?.(onTileProgress),
+            );
+        }
+
+        // 局部底图不在当前视口或瓦片已就绪时，tileLoadProgressEvent 可能不再触发 0
+        viewer?.scene?.requestRender?.();
+        if (viewer?.scene?.globe?.tilesLoaded === true) {
+            onLoad();
+            return;
         }
 
         // 超时检测
         validationTimer = setTimeout(() => {
             if (seq !== validationSeq) return;
+            if (viewer?.scene?.globe?.tilesLoaded === true) {
+                onLoad();
+                return;
+            }
             if (!hasLoaded) {
                 console.warn(`[CesiumBasemapSwitcher] 预设 "${presetId}" 加载超时 (${validationTimeoutMs}ms)`);
                 recordFailure(presetId);

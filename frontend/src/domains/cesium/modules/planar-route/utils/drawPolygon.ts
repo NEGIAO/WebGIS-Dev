@@ -133,6 +133,7 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 			mapContainer.style.cursor = 'default';
 		}
 		viewer.canvas.style.cursor = 'default';
+		viewer.scene?.requestRender?.();
 	};
 
 	/** 按 Esc 放弃未完成测区并立即重新进入绘制。 */
@@ -217,6 +218,7 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 				iskinksBoolean();
 				upEntityColor(polygonEntity, lineEntity);
 			}
+			viewer.scene?.requestRender?.();
 		}, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
 		// //绘制多边形
@@ -236,6 +238,7 @@ export function drawPolygon(viewer: any, callback: any, cancelCallback: () => vo
 				});
 			}
 		}
+		viewer.scene?.requestRender?.();
 	}, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
 	//鼠标右击事件结束
@@ -451,6 +454,7 @@ export function movePolygon(entityObjPolygonObj: any, viewer: any, callback: any
 			handler.destroy();
 		}
 		finalizeStatic();
+		viewer.scene?.requestRender?.();
 	};
 
 	handler.setInputAction((event: any) => {
@@ -493,6 +497,7 @@ export function movePolygon(entityObjPolygonObj: any, viewer: any, callback: any
 			iskinksBoolean();
 			upEntityColor(entity.polygonEntity, entity.lineEntity, entity.lineLast);
 		}
+		viewer.scene?.requestRender?.();
 	}, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
 	handler.setInputAction(() => {

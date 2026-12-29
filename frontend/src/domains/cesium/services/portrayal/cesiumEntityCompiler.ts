@@ -25,9 +25,56 @@ interface CompiledState {
     cleanups: Array<() => void>;
     document: StyleDocument;
     states: Map<string, VisualState>;
+    compileEpoch: number;
+    pendingRafId: number | null;
+    pendingTimerId: ReturnType<typeof setTimeout> | null;
+}
+
+const COMPILE_BATCH_SIZE = 250;
+
+function isPlainObj(v: unknown): v is Record<string, any> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+}
+
+/** 零分配符号对象比较，忽略 undefined 键并支持数组/嵌套普通对象，替代逐要素 JSON.stringify */
+export function symbolsEqual(a: Record<string, any> | undefined, b: Record<string, any> | undefined): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    const keysA = Object.keys(a).filter((k) => a[k] !== undefined);
+    const keysB = Object.keys(b).filter((k) => b[k] !== undefined);
+    if (keysA.length !== keysB.length) return false;
+    for (let i = 0; i < keysA.length; i += 1) {
+        const key = keysA[i];
+        if (!Object.prototype.hasOwnProperty.call(b, key) || b[key] === undefined) return false;
+        const va = a[key];
+        const vb = b[key];
+        if (Object.is(va, vb)) continue;
+        if (Array.isArray(va) && Array.isArray(vb)) {
+            if (va.length !== vb.length) return false;
+            for (let j = 0; j < va.length; j += 1) {
+                if (!Object.is(va[j], vb[j])) return false;
+            }
+            continue;
+        }
+        if (isPlainObj(va) && isPlainObj(vb) && symbolsEqual(va, vb)) continue;
+        return false;
+    }
+    return true;
+}
+
+function cancelPendingCompile(state: CompiledState | undefined): void {
+    if (!state) return;
+    if (state.pendingRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(state.pendingRafId);
+    }
+    if (state.pendingTimerId !== null) clearTimeout(state.pendingTimerId);
+    state.pendingRafId = null;
+    state.pendingTimerId = null;
 }
 export interface EntityCompileResult {
     applied: boolean;
+    /** 分帧编译尚未完成时为 true，调用方不得将截断的 sourceStyles 持久化。 */
+    partial?: boolean;
     diagnostics: PresentationDiagnostic[];
     sourceStyles: Record<string, PresentationOverride>;
     labels: Array<{ entity: Cesium.Entity; spec: LabelSpec; sourceShow?: Cesium.Property; text?: string; pill?: { width: number; height: number } }>;
@@ -74,8 +121,8 @@ function portableSource(C: typeof Cesium, entity: Cesium.Entity, time: Cesium.Ju
         const strokeColor = value<Cesium.Color>(stroke.color, time);
         if (strokeColor) symbol.strokeColor = portableColor(strokeColor);
     }
-    const width = value<number>(entity.polyline?.width, time);
-    symbol.strokeWidth = bounded(width, 0, 64);
+    const width = bounded(value<number>(entity.polyline?.width, time), 0, 64);
+    if (width !== undefined) symbol.strokeWidth = width;
     if (entity.point) {
         const c = value<Cesium.Color>(entity.point.color, time);
         const size = value<number>(entity.point.pixelSize, time);
@@ -353,10 +400,12 @@ function clearParts(collection: Cesium.EntityCollection, state: CompiledState): 
 }
 
 /** 应用完整中立文档；渲染结果始终由原来源与当前文档计算。 */
-export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesium.EntityCollection, document: StyleDocument, options: { time?: Cesium.JulianDate; labelsVisible?: boolean; scope?: object; entities?: Cesium.Entity[]; geometryLabels?: boolean; polygonOutlines?: boolean; layerName?: string; omitDisabledLabels?: boolean } = {}): EntityCompileResult {
+export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesium.EntityCollection, document: StyleDocument, options: { time?: Cesium.JulianDate; labelsVisible?: boolean; scope?: object; entities?: Cesium.Entity[]; geometryLabels?: boolean; polygonOutlines?: boolean; layerName?: string; omitDisabledLabels?: boolean; isAlive?: () => boolean; onAsyncBatchComplete?: (result: EntityCompileResult) => void } = {}): EntityCompileResult {
     const scope = options.scope || collection;
     let state = compiled.get(scope);
-    if (!state) { state = { sources: new Map(), derived: new Set(), outlineParts: new Map(), cleanups: [], document: createStyleDocument(), states: new Map() }; compiled.set(scope, state); }
+    if (!state) { state = { sources: new Map(), derived: new Set(), outlineParts: new Map(), cleanups: [], document: createStyleDocument(), states: new Map(), compileEpoch: 0, pendingRafId: null, pendingTimerId: null }; compiled.set(scope, state); }
+    cancelPendingCompile(state);
+    const activeEpoch = ++state.compileEpoch;
     const time = options.time || C.JulianDate.now();
     const entities = (options.entities || collection.values).filter((entity) => !generated.has(entity));
     // 先校验所有要素的最终范围，失败时保留上一帧原生图形和派生部件，交由事务层报告/恢复。
@@ -382,17 +431,15 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
     const sourceStyles: Record<string, PresentationOverride> = {};
     const labels: EntityCompileResult['labels'] = [];
     const diagnostics: PresentationDiagnostic[] = [];
-    collection.suspendEvents();
-    try {
-        for (const { entity, source, properties, resolved } of prepared) {
-            if (state.sources.has(entity)) restore(C, entity, source);
-            else state.sources.set(entity, source);
+    const compileItem = ({ entity, source, properties, resolved }: typeof prepared[number]) => {
+            if (state!.sources.has(entity)) restore(C, entity, source);
+            else state!.sources.set(entity, source);
             sourceStyles[entity.id] = source.portable;
             const { symbol, label } = resolved;
             const replacement = document.sourcePolicy === 'replace';
             const portableBaseline = document.sourceStyles?.[entity.id]?.symbol;
-            const restoredBaseline = portableBaseline && JSON.stringify(portableBaseline) !== JSON.stringify(source.portable.symbol);
-            const modified = replacement || !!restoredBaseline || !!document.featureOverrides[entity.id]?.symbol || document.sourcePolicy === 'merge' && (Object.keys(document.symbolOverrides).length > 0 || document.renderer.type !== 'single') || !!state.states.get(entity.id);
+            const restoredBaseline = portableBaseline && !symbolsEqual(portableBaseline, source.portable.symbol);
+            const modified = replacement || !!restoredBaseline || !!document.featureOverrides[entity.id]?.symbol || document.sourcePolicy === 'merge' && (Object.keys(document.symbolOverrides).length > 0 || document.renderer.type !== 'single') || !!state!.states.get(entity.id);
             if (modified) {
                 if (entity.polygon) {
                     const pure = source.polygon?.material instanceof C.ColorMaterialProperty;
@@ -557,10 +604,53 @@ export function applyCesiumEntityPresentation(C: typeof Cesium, collection: Cesi
             }
             if (label.enabled && label.placement === 'line') diagnostics.push({ field: 'label.placement', code: 'LINE_LABEL_ANCHOR', message: '沿线排字在 Cesium 不可用，已使用线中点标签。', support: 'emulated' });
             }
-        }
+    };
+    const buildResult = (partial = false): EntityCompileResult => ({
+        applied: entities.length > 0,
+        ...(partial ? { partial: true } : {}),
+        diagnostics: [...new Map(diagnostics.map((d) => [d.code, d])).values()],
+        sourceStyles,
+        labels,
+        parts: [...state!.derived],
+    });
+    const shouldSlice = Boolean(options.onAsyncBatchComplete) && prepared.length > COMPILE_BATCH_SIZE;
+    const initialEnd = shouldSlice ? COMPILE_BATCH_SIZE : prepared.length;
+    collection.suspendEvents();
+    try {
+        for (let i = 0; i < initialEnd; i += 1) compileItem(prepared[i]);
         state.document = document;
     } finally { collection.resumeEvents(); }
-    return { applied: entities.length > 0, diagnostics: [...new Map(diagnostics.map((d) => [d.code, d])).values()], sourceStyles, labels, parts: [...state.derived] };
+    if (shouldSlice && state.compileEpoch === activeEpoch) {
+        let offset = initialEnd;
+        const schedule = (fn: () => void) => {
+            if (typeof requestAnimationFrame === 'function') state!.pendingRafId = requestAnimationFrame(fn);
+            else state!.pendingTimerId = setTimeout(fn, 0);
+        };
+        const step = () => {
+            const current = compiled.get(scope);
+            if (!current || current !== state || current.compileEpoch !== activeEpoch) return;
+            current.pendingRafId = null;
+            current.pendingTimerId = null;
+            if (options.isAlive && !options.isAlive()) return;
+            const end = Math.min(prepared.length, offset + COMPILE_BATCH_SIZE);
+            collection.suspendEvents();
+            try {
+                for (; offset < end; offset += 1) compileItem(prepared[offset]);
+            } catch {
+                return;
+            } finally {
+                try { collection.resumeEvents(); } catch { /* viewer destroyed */ }
+            }
+            if (offset < prepared.length) {
+                schedule(step);
+                return;
+            }
+            options.onAsyncBatchComplete?.(buildResult());
+        };
+        schedule(step);
+        return buildResult(true);
+    }
+    return buildResult(false);
 }
 
 /** 设置临时要素状态；下一次编译使用当前文档，不恢复过时快照。 */
@@ -579,6 +669,8 @@ export function cesiumBusinessEntities(collection: Cesium.EntityCollection): Ces
 export function disposeCesiumEntityPresentation(collection: Cesium.EntityCollection, scope: object = collection): void {
     const state = compiled.get(scope);
     if (!state) return;
+    state.compileEpoch += 1;
+    cancelPendingCompile(state);
     clearParts(collection, state);
     compiled.delete(scope);
 }

@@ -92,7 +92,7 @@ frontend/src/
 │   │   ├── useLandingGithubAndVersion.ts  # 落地页 GitHub 开源指标、Star 趋势图降级与 README 版本号拉取/本地缓存
 │   │   ├── useLandingObservers.ts  # 落地页数字滚动、入场动效、锚点 scroll spy 与视口断点监听
 │   │   ├── useLazyModules.ts  # CesiumContainer / SidePanel 懒加载 + 重试逻辑（**重试必须复用同一静态字面量 specifier**：带 `?t=${Date.now()}` 的运行时变量 specifier 无法被 Vite 分析，dev 抛 Unknown variable dynamic import、prod 指向不存在路径；瞬态失败判据覆盖 Chromium/Firefox/Safari 三种措辞 + 150ms×n 退避）
-│   │   ├── useRingPatternStyle.ts  # 轨道环旋转纹样 PNG 注入（文档级 `<style>` 承载相对 url()，绕开 scoped CSS 的 /assets/ 解析基准；Landing / 认证页共用，**单图源** `d-bg2_1.png` 桌面与移动共用（原 webp 双图源已合并），图源由 ASSET_BASE_URL 派生）
+│   │   ├── useRingPatternStyle.ts  # 轨道环旋转纹样 WebP 注入（文档级 `<style>` 承载相对 url()，绕开 scoped CSS 的 /assets/ 解析基准；Landing / 认证页共用，**单图源** `d-bg2_1.webp` 桌面与移动共用（原 PNG 与 webp 双图源已合并并转为无损 WebP），图源由 ASSET_BASE_URL 派生）
 │   │   ├── useSpinBoost.ts  # 悬停加速：对已有 CSS 动画改 playbackRate，4× 起手、按停留时长线性递增（1.5/s、16× 封顶）、指数平滑跟随、页面隐藏归位；按动画名 `ring-spin` 过滤，解决「按钮与背景环是兄弟分支，CSS `:hover` 跨不过去」与「改 animation-duration 会跳帧」两个问题
 │   │   ├── useViewTransitionNavigation.ts  # 跨页形变跳转：包 `document.startViewTransition` → `router.push` → `nextTick`（懒加载页必须等挂载，否则新快照是空白）；不支持 / reduced-motion / skip() 时降级为普通跳转
 │   │   └── useRoutePrefetch.ts  # 注册页资源预取：落地页空闲时预取 `RegisterView` chunk、入口 pointerenter/focusin/touchstart 上补会话校验，并向过渡层暴露 `isRegisterRouteReady()`；解决的问题是「过渡回调里等 chunk / `/api/auth/me` 会冻结旧快照」导致的首次点击卡顿
@@ -842,6 +842,8 @@ frontend/src/
 │   │   │   │   ├── TOCUploadAndSharedSection.ts  # TOC 上传与共享资源实例层（拖拽上传/CRS预设/进度/目录扫描）
 │   │   │   │   ├── TOCTreeItem.vue  # 递归树节点
 │   │   │   │   └── TOCTreeItem.ts  # 节点实例层（展开态/多选/可见性/右键菜单定位/重命名）
+│   │   │   ├── utils/
+│   │   │   │   └── vectorLayerGuard.ts  # 矢量受管图层轻量守卫（零 OL/Cesium 依赖，供管线判定避免静态拉入导出器）
 │   │   │   ├── menu/
 │   │   │   │   ├── commandDispatcher.ts  # 菜单命令分发
 │   │   │   │   ├── contextMenu.ts  # 右键菜单项构建
@@ -874,6 +876,7 @@ frontend/src/
 │   │   │   │   └── index.ts  # 路由与守卫
 │   │   │   └── services/
 │   │   │       ├── autoLocationMark.ts  # 进入系统自动 IP 定位并标记 loc=ip（失败静默）
+│   │   │       ├── sharedGeolocation.ts  # 浏览器 GPS 并发共享与短窗口成功缓存
 │   │   │       ├── userLocationContext.ts  # 用户定位上下文
 │   │   │       └── userPositionCache.ts  # 用户位置缓存
 │   │   ├── map-adapter/

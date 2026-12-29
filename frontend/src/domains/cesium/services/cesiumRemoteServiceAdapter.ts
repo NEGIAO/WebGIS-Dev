@@ -465,17 +465,77 @@ export function createCesiumRemoteServiceAdapter({ getViewer, getCesium }: Cesiu
         restack(records);
     }
 
+    // 浅层摘要监听：移除 { deep: true }，仅显隐/透明度变更时增量更新对应 ImageryLayer，跳过 restack(raiseToTop) 与 syncLabels
+    let lastOrderKey = '';
+    const recordMetaMap = new Map<string, { visible: boolean; opacity: number; subOpacitySig: string; renderSig: string; labelSig: string; renderable: boolean }>();
+    const snapshotRecordMeta = (record: RemoteServiceRecord) => ({
+        visible: record.visible !== false,
+        opacity: Number.isFinite(record.opacity) ? record.opacity : 1,
+        subOpacitySig: record.sublayerOpacities ? JSON.stringify(record.sublayerOpacities) : '',
+        renderSig: renderSignature(record),
+        labelSig: `${record.labelVisible === true}|${record.title || ''}|${record.layerLabel || ''}|${(record.sublayers || []).map((s: any) => `${s.name}:${s.label || s.title || ''}`).join(',')}|${record.sublayerLabelVisibilities ? JSON.stringify(record.sublayerLabelVisibilities) : ''}`,
+        renderable: hasRenderableRemoteServiceContent(record),
+    });
+    const buildRecordsDigest = (records: RemoteServiceRecord[]) =>
+        records.map((r) => {
+            const m = snapshotRecordMeta(r);
+            return `${r.id}:${m.visible ? 1 : 0}:${m.opacity}:${m.subOpacitySig}:${m.renderSig}:${m.labelSig}:${m.renderable ? 1 : 0}`;
+        }).join('||');
+    const applyRecordsChange = (records: RemoteServiceRecord[]) => {
+        const orderKey = records.map((r) => r.id).join('|');
+        let needsFullReconcile = orderKey !== lastOrderKey || recordMetaMap.size !== records.length;
+        const visualChanged: RemoteServiceRecord[] = [];
+        const nextMap = new Map<string, ReturnType<typeof snapshotRecordMeta>>();
+        for (const record of records) {
+            const meta = snapshotRecordMeta(record);
+            nextMap.set(record.id, meta);
+            const prev = recordMetaMap.get(record.id);
+            if (!prev || prev.renderSig !== meta.renderSig || prev.labelSig !== meta.labelSig || prev.renderable !== meta.renderable) {
+                needsFullReconcile = true;
+            } else if (prev.visible !== meta.visible || prev.opacity !== meta.opacity || prev.subOpacitySig !== meta.subOpacitySig) {
+                visualChanged.push(record);
+            }
+        }
+        lastOrderKey = orderKey;
+        recordMetaMap.clear();
+        nextMap.forEach((v, k) => recordMetaMap.set(k, v));
+        if (!needsFullReconcile) {
+            const viewer = getViewer?.();
+            if (!viewer?.imageryLayers) return;
+            for (const record of visualChanged) {
+                const entry = layerHandles.get(record.id);
+                if (!entry) {
+                    reconcile(records);
+                    return;
+                }
+                for (const layer of entry.layers) {
+                    layer.show = record.visible !== false;
+                    const name = sublayerByHandle.get(layer);
+                    layer.alpha = name === undefined ? (Number.isFinite(record.opacity) ? record.opacity : 1)
+                        : effectiveRemoteSublayerOpacity(record, name);
+                }
+            }
+            if (visualChanged.length) viewer.scene?.requestRender?.();
+            return;
+        }
+        reconcile(records);
+    };
+
     let stopWatch: any = null;
     stopWatch = watch(
-        () => store.records.value,
-        (next) => reconcile(next || []),
-        { deep: true, immediate: true },
+        () => buildRecordsDigest(store.records.value || []),
+        () => applyRecordsChange(store.records.value || []),
+        { immediate: true },
     );
 
     // viewer 就绪自愈：适配器可能在 viewer 创建前挂载（如引擎切换时序），
     // 直接执行一次 reconcile，并在外部重新创建适配器时自然对齐（避免死 non-reactive watch）。
     if (isViewerAlive(getViewer?.()) && getViewer?.()?.imageryLayers) {
-        reconcile(store.records.value || []);
+        const records = store.records.value || [];
+        lastOrderKey = records.map((r) => r.id).join('|');
+        recordMetaMap.clear();
+        records.forEach((r) => recordMetaMap.set(r.id, snapshotRecordMeta(r)));
+        reconcile(records);
     }
 
     const adapter = {

@@ -168,7 +168,7 @@ export function buildCesiumAttrDataset({ Cesium, entities, layerId, layerName }:
 
     const datasetRows = rows.map((row, index) => {
         const entity = entityById.get(String(row.entityId));
-        return {
+        const attrRow: Record<string, any> = {
             id: `${id}::${row.entityId}`,
             featureId: row.entityId,
             layerId: id,
@@ -179,10 +179,42 @@ export function buildCesiumAttrDataset({ Cesium, entities, layerId, layerName }:
             rawAttributes: row.values,
             statistics: {},
             geometry: null,
-            extent: entityExtent(Cesium, entity, time),
-            searchText: `${row.name} ${Object.values(row.values).join(' ')}`.toLowerCase(),
+            extent: null,
             __index: index,
         };
+        // 惰性计算 extent 与 searchText：仅在视图筛选/定位/搜索触发时求值并缓存
+        let extentResolved = false;
+        let cachedExtent: number[] | null = null;
+        Object.defineProperty(attrRow, 'extent', {
+            enumerable: true,
+            configurable: true,
+            get() {
+                if (!extentResolved) {
+                    cachedExtent = entityExtent(Cesium, entity, time);
+                    extentResolved = true;
+                }
+                return cachedExtent;
+            },
+            set(value: number[] | null) {
+                cachedExtent = value;
+                extentResolved = true;
+            },
+        });
+        let cachedSearchText: string | undefined;
+        Object.defineProperty(attrRow, 'searchText', {
+            enumerable: false,
+            configurable: true,
+            get() {
+                if (cachedSearchText === undefined) {
+                    cachedSearchText = `${row.name} ${Object.values(row.values).join(' ')}`.toLowerCase();
+                }
+                return cachedSearchText;
+            },
+            set(value: string | undefined) {
+                cachedSearchText = value;
+            },
+        });
+        return attrRow;
     });
 
     return {

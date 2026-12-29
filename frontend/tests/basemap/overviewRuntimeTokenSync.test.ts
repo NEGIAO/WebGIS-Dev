@@ -12,6 +12,9 @@ import {
     createRuntimeMapTokenPool,
     registerOverviewTokenRefresher,
 } from '../../src/domains/ol/composables/useRuntimeMapTokenPool';
+import { buildRasterBasemapSource } from '../../src/domains/ol/basemap/composables/basemapLayerFactory';
+import { tileHDRendering } from '../../src/domains/ol/layer/composables/useTileHDRendering';
+import { CompassManager } from '../../src/domains/common/compass/services/CompassManager';
 
 function makePool(markFailed: any = () => ({ switched: false, tokens: {} })) {
     let tk = 'tk-old';
@@ -93,5 +96,50 @@ describe('概览图运行时 token 同步', () => {
 
         expect(handled).toBe(true);
         expect(refresher).toHaveBeenCalledWith('tk-backup');
+    });
+
+    it('主图 tileHDRendering 默认保持 true，缩略图可通过 disableHDOversampling 免超采', () => {
+        expect(tileHDRendering.value).toBe(true);
+
+        const mainSource: any = {};
+        buildRasterBasemapSource(mainSource);
+        expect(typeof mainSource.zDirection).toBe('function');
+
+        const overviewSource: any = {};
+        buildRasterBasemapSource(overviewSource, { disableHDOversampling: true });
+        expect(overviewSource.zDirection).toBeUndefined();
+    });
+
+    it('CompassManager.init({ restoreFromUrl: false }) 保留已启用态且不被空 URL cs 关停', async () => {
+        const setEnabled = vi.fn();
+        const fakeStore: any = {
+            enabled: true,
+            mode: 'hud',
+            placementMode: false,
+            sensorEnabled: false,
+            position: { lng: 114.3, lat: 34.8 },
+            minResolution: 0,
+            physicalRadiusMeters: 100,
+            opacity: 1,
+            rotation: 0,
+            renderCacheToken: 0,
+            ensureConfigLoaded: vi.fn(async () => {}),
+            setEnabled,
+        };
+        const fakeMap: any = {
+            getViewport: () => null,
+            getView: () => ({ on: () => null, getCenter: () => null }),
+            render: vi.fn(),
+            removeLayer: vi.fn(),
+        };
+
+        const manager = new CompassManager({ map: fakeMap, store: fakeStore });
+        await manager.init({ restoreFromUrl: false });
+        try {
+            expect(setEnabled).not.toHaveBeenCalledWith(false);
+            expect(fakeStore.enabled).toBe(true);
+        } finally {
+            manager.dispose();
+        }
     });
 });

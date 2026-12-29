@@ -28,13 +28,8 @@ import {
     toGeoJsonGeometry,
     triggerTextDownload,
 } from './exportFormatting';
-/**
- * 验证图层是否为矢量图层
- */
-export function isVectorManagedLayer(layerData: any): boolean {
-    const source = layerData?.layer?.getSource?.();
-    return !!source && typeof source.getFeatures === 'function';
-}
+import { isVectorManagedLayer } from '../utils/vectorLayerGuard';
+export { isVectorManagedLayer };
 
 /**
  * 功能：读取图层权威符号文档（portrayal 服务快照优先，回退图层记录）。

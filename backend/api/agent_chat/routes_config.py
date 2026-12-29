@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from api.auth import (
     normalize_role,
-    require_account,
     require_admin,
     require_api_access_or_guest_noconsume,
     resolve_quota_subject,
@@ -226,11 +225,16 @@ async def get_agent_user_config(
 
 async def update_agent_user_config(
     payload: AgentUserConfigUpdateRequest,
-    session: Dict[str, Any] = Depends(require_account),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> Dict[str, Any]:
-    """更新当前用户的个人 Agent 配置（账号级：游客 403）。"""
+    """更新当前用户或游客的个人 Agent 配置（支持游客与登录账号）。"""
     r = _routes()
-    username = str(session.get("username") or "")
+    username = str(session.get("username") or "").strip()
+    if not username:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "SESSION_EXPIRED", "message": "登录状态异常，请重新登录"},
+        )
     updates = _model_dump_compat(payload, exclude_unset=True)
 
     if not updates:

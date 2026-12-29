@@ -18,6 +18,7 @@ import { useMessage } from '@common/shell/useMessage';
 import { saveUserPositionToCache } from '@common/map-view/services/userPositionCache';
 import { setGlobalUserLocationContext } from '@common/map-view/services/userLocationContext';
 import { fetchIpLocationCandidate, normalizeIpExtentToWgs84 } from '@common/map-view/services/autoLocationMark';
+import { requestSharedBrowserPosition } from '@common/map-view/services/sharedGeolocation';
 import {
     estimateExtentAccuracyMeters,
     getExtentCenter,
@@ -307,45 +308,45 @@ export function useUserLocation({
      * [Fix] GPS 定位，带错误分类和有意义的提示
      */
     function getCurrentLocation(enableHighAccuracy = true): Promise<GpsPosition> {
-        return new Promise((resolve, reject) => {
-            if (!navigator.geolocation) {
-                const err: any = new Error('浏览器不支持定位功能');
-                err.code = 'UNSUPPORTED';
-                return reject(err);
-            }
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+            const err: any = new Error('浏览器不支持定位功能');
+            err.code = 'UNSUPPORTED';
+            return Promise.reject(err);
+        }
 
-            navigator.geolocation.getCurrentPosition(
-                (pos) =>
-                    resolve({
-                        lon: pos.coords.longitude,
-                        lat: pos.coords.latitude,
-                        accuracy: pos.coords.accuracy,
-                    }),
-                (err) => {
-                    // [Fix] 分类 GPS 错误，给用户有意义的提示
-                    const error: any = new Error(err.message);
-                    switch (err.code) {
-                        case 1: // PERMISSION_DENIED
-                            error.code = 'PERMISSION_DENIED';
-                            error.userMessage = '定位权限被拒绝，请在浏览器设置中允许定位';
-                            break;
-                        case 2: // POSITION_UNAVAILABLE
-                            error.code = 'POSITION_UNAVAILABLE';
-                            error.userMessage = '无法获取位置信息，可能处于室内或信号弱的环境';
-                            break;
-                        case 3: // TIMEOUT
-                            error.code = 'TIMEOUT';
-                            error.userMessage = 'GPS 定位超时，将使用 IP 定位';
-                            break;
-                        default:
-                            error.code = 'UNKNOWN';
-                            error.userMessage = 'GPS 定位失败';
-                    }
-                    reject(error);
-                },
-                { enableHighAccuracy, timeout: 5000, maximumAge: 60000 },
-            );
-        });
+        return requestSharedBrowserPosition({
+            enableHighAccuracy,
+            timeout: 5000,
+            maximumAge: 60000,
+        }).then(
+            (pos) => ({
+                lon: pos.coords.longitude,
+                lat: pos.coords.latitude,
+                accuracy: pos.coords.accuracy,
+            }),
+            (err: any) => {
+                // [Fix] 分类 GPS 错误，给用户有意义的提示
+                const error: any = new Error(err?.message || 'GPS 定位失败');
+                switch (Number(err?.code)) {
+                    case 1: // PERMISSION_DENIED
+                        error.code = 'PERMISSION_DENIED';
+                        error.userMessage = '定位权限被拒绝，请在浏览器设置中允许定位';
+                        break;
+                    case 2: // POSITION_UNAVAILABLE
+                        error.code = 'POSITION_UNAVAILABLE';
+                        error.userMessage = '无法获取位置信息，可能处于室内或信号弱的环境';
+                        break;
+                    case 3: // TIMEOUT
+                        error.code = 'TIMEOUT';
+                        error.userMessage = 'GPS 定位超时，将使用 IP 定位';
+                        break;
+                    default:
+                        error.code = 'UNKNOWN';
+                        error.userMessage = 'GPS 定位失败';
+                }
+                throw error;
+            },
+        );
     }
 
     function moveViewToCandidate(selected: Pick<LocationCandidate, 'source' | 'lon' | 'lat' | 'ipResult'>): void {

@@ -190,32 +190,59 @@ def register_guest_session(
         return False
     session_username = str(username or "").strip() or uid
     now_iso = _iso(_utc_now())
+    token_sig = hashlib.sha256(str(token).encode("utf-8")).hexdigest()[:16]
     try:
         with get_auth_db_connection() as conn:
             supersede_sessions_locked(conn, keep_token=token, guest_uid=uid)
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO sessions (
-                    token, username, role, guest_uid, guest_device_id, ip,
-                    user_agent, requires_email_binding, created_at, expires_at, last_seen_at,
-                    ip_city, ip_region, ip_country
-                ) VALUES (?, ?, 'guest', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    token,
-                    session_username,
-                    uid,
-                    str(guest_device_id or "")[:128],
-                    str(ip or "")[:128],
-                    str(user_agent or "")[:512],
-                    now_iso,
-                    _guest_session_expiry_iso(token),
-                    now_iso,
-                    str(getattr(geo, "city", "") or "") if geo is not None else "",
-                    str(getattr(geo, "region", "") or "") if geo is not None else "",
-                    str(getattr(geo, "country", "") or "") if geo is not None else "",
-                ),
-            )
+            try:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO sessions (
+                        token, token_sig, username, role, guest_uid, guest_device_id, ip,
+                        user_agent, requires_email_binding, created_at, expires_at, last_seen_at,
+                        ip_city, ip_region, ip_country
+                    ) VALUES (?, ?, ?, 'guest', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        token,
+                        token_sig,
+                        session_username,
+                        uid,
+                        str(guest_device_id or "")[:128],
+                        str(ip or "")[:128],
+                        str(user_agent or "")[:512],
+                        now_iso,
+                        _guest_session_expiry_iso(token),
+                        now_iso,
+                        str(getattr(geo, "city", "") or "") if geo is not None else "",
+                        str(getattr(geo, "region", "") or "") if geo is not None else "",
+                        str(getattr(geo, "country", "") or "") if geo is not None else "",
+                    ),
+                )
+            except Exception:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO sessions (
+                        token, username, role, guest_uid, guest_device_id, ip,
+                        user_agent, requires_email_binding, created_at, expires_at, last_seen_at,
+                        ip_city, ip_region, ip_country
+                    ) VALUES (?, ?, 'guest', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        token,
+                        session_username,
+                        uid,
+                        str(guest_device_id or "")[:128],
+                        str(ip or "")[:128],
+                        str(user_agent or "")[:512],
+                        now_iso,
+                        _guest_session_expiry_iso(token),
+                        now_iso,
+                        str(getattr(geo, "city", "") or "") if geo is not None else "",
+                        str(getattr(geo, "region", "") or "") if geo is not None else "",
+                        str(getattr(geo, "country", "") or "") if geo is not None else "",
+                    ),
+                )
             conn.commit()
         return True
     except Exception as exc:

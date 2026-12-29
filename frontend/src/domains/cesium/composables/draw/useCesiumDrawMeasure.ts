@@ -1,20 +1,7 @@
 /**
- * useCesiumDrawMeasure.js — Cesium 绘制 / 测量管理器（引擎感知迁移 P0 扩展：全类型）
- *
- * 方案来源：Docs/TODO/archive/engine-aware-map-operations-migration-plan.md §3-P0
- * 扩展依据：Docs/Demo/draw_manager.html + DrawManager.js（矩形 / 圆 / 测高距 / 方位角 / 测量开关）
- * 任务日志：Docs/LLM_record/26-10/2026-10-25/2026-10-25-cesium-draw-measure-full-migration.md
- *
- * 职责：
- * - ScreenSpaceEventHandler 单例交互，三态状态机：
- *     multi     逐点取点，双击 / 右击 / 面板「完成」结束（线 / 面 / 测距 / 测面）
- *     anchor    首点定锚（矩形角点 / 圆心），移动预览，次点确认（矩形 / 圆）
- *     two-point 两点即完成，第二点落下自动出结果（测高距 / 方位角）
- * - 取点链 scene.pickPosition → camera.pickEllipsoid（见 scenePicker.js）
- * - 测距 = EllipsoidGeodesic 表面距离（对齐 OL getLength 语义）；
- *   测面 = ENU 等距投影 shoelace；矩形 / 圆 / 方位角 / 重心走 utils/drawGeometry.ts
- * - 成品实体贴地策略与语义配色见 drawEntityFactory.ts
- * - 句柄表、顶点拖拽编辑与 TOC 控制见 drawHandleRegistry.ts
+ * useCesiumDrawMeasure.ts — Cesium 绘制 / 测量管理器
+ * 三态状态机：multi(线/面/测距/测面) · anchor(矩形/圆) · two-point(测高距/方位角)
+ * 详情见 drawEntityFactory.ts / drawHandleRegistry.ts / drawMeasureSpec.ts。
  */
 
 import { formatDistanceMeasure, formatAreaMeasure } from '@common/map-view/units';
@@ -26,19 +13,8 @@ import {
 import type { DrawStyleParams } from '../../stores/useDrawMeasureStore';
 import { createDrawMeasureCalc } from './drawMeasureCalc';
 import { createDrawHandleRegistry } from './drawHandleRegistry';
-import {
-    type ShapeType,
-    MIN_POINTS,
-    MULTI_CLICK_TYPES,
-    TWO_POINT_TYPES,
-    interactionModelOf,
-    normalizeType,
-} from './drawMeasureSpec';
-import {
-    circleRingLonLats,
-    polygonAreaPerimeter,
-    rectangleMetrics,
-} from '../../utils/drawGeometry';
+import { type ShapeType, MIN_POINTS, MULTI_CLICK_TYPES, TWO_POINT_TYPES, interactionModelOf, normalizeType } from './drawMeasureSpec';
+import { circleRingLonLats, polygonAreaPerimeter, rectangleMetrics } from '../../utils/drawGeometry';
 import { createStyleDocument, resolvePresentation } from '@common/portrayal';
 import { cesiumLabelOptions } from '../../services/portrayal/cesiumLabelStyle';
 import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
@@ -115,14 +91,9 @@ export function createCesiumDrawMeasureFeature({
         labelOf: (key) => factory.labelOf(key),
     });
 
-    function getC() {
-        return getCesium?.();
-    }
-
-    function viewerAlive() {
-        const viewer = getViewer?.();
-        return !!viewer && !viewer.isDestroyed?.();
-    }
+    const getC = () => getCesium?.();
+    const viewerAlive = () => { const viewer = getViewer?.(); return !!viewer && !viewer.isDestroyed?.(); };
+    const requestSceneRender = () => { const v = getViewer?.(); if (v && !v.isDestroyed?.()) v.scene?.requestRender?.(); };
 
     function emitState() {
         try {
@@ -152,6 +123,8 @@ export function createCesiumDrawMeasureFeature({
             }
         }
         if (active) {
+            if (active.moveRafId != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(active.moveRafId);
+            active.moveRafId = null; active.pendingMovePos = null;
             active.sketch.forEach((entity: any) => {
                 try {
                     getViewer()?.entities.remove(entity);
@@ -171,6 +144,7 @@ export function createCesiumDrawMeasureFeature({
         }
         active = null;
         restoreDefaultDoubleClick();
+        requestSceneRender();
         emitState();
     }
 
@@ -471,7 +445,7 @@ export function createCesiumDrawMeasureFeature({
             active.clickPixels.push({ x: movement.position.x, y: movement.position.y });
             addClickMarker(picked);
             if (active.clicks.length >= 2) finishInteraction('gesture');
-            else emitState();
+            else { requestSceneRender(); emitState(); }
             return;
         }
 
@@ -479,6 +453,7 @@ export function createCesiumDrawMeasureFeature({
             if (!active.anchor) {
                 active.anchor = picked;
                 addClickMarker(picked);
+                requestSceneRender();
                 emitState();
             } else {
                 if (active.type === 'Rectangle') {
@@ -500,15 +475,17 @@ export function createCesiumDrawMeasureFeature({
         active.clickPixels.push({ x: movement.position.x, y: movement.position.y });
         addClickMarker(picked);
         updatePreviewLabel();
+        requestSceneRender();
         emitState();
     }
 
-    function handleMouseMove(movement: any) {
-        if (!active) return;
-        const picked = pickEarthPoint({ getCesium, getViewer, pixel: movement.endPosition });
+    function applyPendingMove() {
+        if (!active || !active.pendingMovePos) return;
+        const pos = active.pendingMovePos;
+        active.pendingMovePos = null;
+        const picked = pickEarthPoint({ getCesium, getViewer, pixel: pos });
         if (!picked) return;
         active.cursorPos = picked;
-
         if (active.model === 'anchor' && active.anchor) {
             if (active.type === 'Rectangle') {
                 const rect = rectangleFromPoints(active.anchor, picked);
@@ -520,6 +497,19 @@ export function createCesiumDrawMeasureFeature({
             }
         }
         updatePreviewLabel();
+        requestSceneRender();
+    }
+
+    function handleMouseMove(movement: any) {
+        if (!active || !movement?.endPosition) return;
+        active.pendingMovePos = { x: movement.endPosition.x, y: movement.endPosition.y };
+        if (active.moveRafId != null) return;
+        if (typeof requestAnimationFrame === 'function') {
+            active.moveRafId = requestAnimationFrame(() => {
+                if (active) active.moveRafId = null;
+                applyPendingMove();
+            });
+        } else applyPendingMove();
     }
 
     function bindEvents() {
@@ -555,6 +545,8 @@ export function createCesiumDrawMeasureFeature({
             anchor: null,
             previewRect: null,
             previewRadius: null,
+            moveRafId: null,
+            pendingMovePos: null,
         };
 
         buildPreview();

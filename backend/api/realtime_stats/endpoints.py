@@ -315,16 +315,27 @@ async def statistics_heartbeat(
         or session.get("guest_device_id")
     )
     pid = presence_id_from_session(session, guest_device_id=raw_guest_device_id)
-    sig = session_signature(_extract_token(request) or str(session.get("token") or "").strip())
+    presented_token = _extract_token(request)
+    sig = session_signature(presented_token or str(session.get("token") or "").strip())
     if sig and pid.startswith(("u:", "g:")):
-        from api.auth.session import is_session_signature_active_sync
+        from api.auth.session import (
+            _DEFAULT_IS_SESSION_SIGNATURE_ACTIVE_SYNC,
+            is_session_signature_active_sync,
+        )
 
-        is_active = await asyncio.to_thread(is_session_signature_active_sync, sig)
-        if not is_active:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=_auth_error_detail("SESSION_EXPIRED", "会话过期，请重新登陆"),
-            )
+        already_verified = (
+            session.get("_verified_active") is True
+            and bool(presented_token)
+            and presented_token == str(session.get("token") or "").strip()
+            and is_session_signature_active_sync is _DEFAULT_IS_SESSION_SIGNATURE_ACTIVE_SYNC
+        )
+        if not already_verified:
+            is_active = await asyncio.to_thread(is_session_signature_active_sync, sig)
+            if not is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail=_auth_error_detail("SESSION_EXPIRED", "会话过期，请重新登陆"),
+                )
     if pid:
         tracker.mark_heartbeat(
             pid,
@@ -336,7 +347,7 @@ async def statistics_heartbeat(
             device_presence_id=device_presence_id(raw_guest_device_id),
             role=str(session.get("role") or ""),
         )
-    return {"ok": True, "online": tracker.get_online_count()}
+    return {"ok": True, "online": tracker.get_online_count_cached()}
 
 
 async def statistics_presence_ping(request: Request):
@@ -401,7 +412,7 @@ async def statistics_presence_ping(request: Request):
             )
     response: Dict[str, Any] = {
         "ok": True,
-        "online": tracker.get_online_count(),
+        "online": tracker.get_online_count_cached(),
         "presence_id": pid,
         "throttled": bool(pid) and not allowed,
     }
@@ -474,7 +485,7 @@ async def statistics_presence_verify(request: Request):
             client_id,
             str(payload.get("client_activity_reason") or "")[:32],
         )
-        return {"ok": True, "online": tracker.get_online_count(), "mode": mode}
+        return {"ok": True, "online": tracker.get_online_count_cached(), "mode": mode}
 
     if mode == "user_dismiss":
         if not tracker.complete_challenge(
@@ -492,7 +503,7 @@ async def statistics_presence_verify(request: Request):
             pid,
             client_id,
         )
-        return {"ok": True, "online": tracker.get_online_count(), "mode": mode}
+        return {"ok": True, "online": tracker.get_online_count_cached(), "mode": mode}
 
     if not tracker.begin_challenge_verification(
         challenge_id, pid, client_id, submitted_at
@@ -511,7 +522,7 @@ async def statistics_presence_verify(request: Request):
     except BaseException:
         tracker.cancel_challenge_verification(challenge_id)
         raise
-    return {"ok": True, "online": tracker.get_online_count(), "mode": mode}
+    return {"ok": True, "online": tracker.get_online_count_cached(), "mode": mode}
 
 
 async def statistics_presence_offline(request: Request):
@@ -522,7 +533,7 @@ async def statistics_presence_offline(request: Request):
     evicted = tracker.drop_presence(pid, client_id=client_id, session_sig=sig)
     if evicted:
         await pkg.get_broadcaster().evict_conn_ids(evicted)
-    return {"ok": True, "online": tracker.get_online_count()}
+    return {"ok": True, "online": tracker.get_online_count_cached()}
 
 
 async def statistics_online_debug(

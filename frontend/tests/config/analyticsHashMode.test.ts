@@ -16,4 +16,18 @@ describe('51.la 统计口径回归', () => {
         expect(source).toContain('https://sdk.51.la/perf/js-sdk-perf.min.js');
         expect(source).not.toMatch(/\.crossOrigin\s*=/);
     });
+
+    it('min-enhanced.js 保持 screenRecord/sendSpaPv 开启且延后至 window.load 空闲注入', () => {
+        const root = fileURLToPath(new URL('../../', import.meta.url));
+        const source = readFileSync(`${root}public/min-enhanced.js`, 'utf8');
+        const indexHtml = readFileSync(`${root}index.html`, 'utf8');
+        expect(source).toMatch(/screenRecord:\s*true/);
+        expect(source).toMatch(/sendSpaPv:\s*true/);
+        expect(source).toContain("addEventListener('load'");
+        expect(source).toContain('requestIdleCallback');
+        expect(source).toContain('setTimeout(task, 1500)');
+        expect(indexHtml).toContain('src="./min-enhanced.js"');
+        expect(indexHtml).not.toContain('src="/min-enhanced.js"');
+        expect(indexHtml).not.toContain('d-bg2_1.png');
+    });
 });

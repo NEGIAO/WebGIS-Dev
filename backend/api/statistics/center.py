@@ -163,6 +163,7 @@ def _build_center_user_payload(session: Dict[str, Any], username: str, role: str
         "user_id": int(session.get("user_id") or 0),
         "username": username,
         "display_name": display_name or username,
+        "guest_no": max(0, int(session.get("guest_no") or 0)),
         "email": email,
         "email_verified": bool(session.get("email_verified")),
         "requires_email_binding": bool(session.get("requires_email_binding")),
@@ -192,7 +193,15 @@ def _dismiss_announcement_sync(username: str, announcement_id: int) -> None:
         conn.commit()
 
 
-def _get_self_stats_sync(username: str, token: str) -> Dict[str, Any]:
+def _get_self_stats_sync(
+    username: str,
+    token: str,
+    *,
+    session_created_at: str = "",
+    user_created_at: str = "",
+) -> Dict[str, Any]:
+    need_user_created = not bool(user_created_at)
+    need_session_created = not bool(session_created_at)
     with _pkg()._db_connection() as conn:
         metrics_row = conn.execute(
             """
@@ -210,18 +219,35 @@ def _get_self_stats_sync(username: str, token: str) -> Dict[str, Any]:
             (username,),
         ).fetchone()
 
-        created_row = conn.execute(
-            "SELECT created_at FROM users WHERE username = ?",
-            (username,),
-        ).fetchone()
+        created_row = (
+            conn.execute(
+                "SELECT created_at FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+            if need_user_created
+            else None
+        )
 
-        session_row = conn.execute(
-            "SELECT created_at FROM sessions WHERE token = ?",
-            (token,),
-        ).fetchone()
+        session_row = (
+            conn.execute(
+                "SELECT created_at FROM sessions WHERE token = ?",
+                (token,),
+            ).fetchone()
+            if need_session_created
+            else None
+        )
 
     metrics = dict(metrics_row) if metrics_row else {}
-    session_started_at = str((dict(session_row).get("created_at") if session_row else "") or "")
+    session_started_at = (
+        str(session_created_at)
+        if not need_session_created
+        else str((dict(session_row).get("created_at") if session_row else "") or "")
+    )
+    registered_at = (
+        str(user_created_at)
+        if not need_user_created
+        else str((dict(created_row).get("created_at") if created_row else "") or "")
+    )
 
     current_session_seconds = 0
     session_start_dt = _safe_parse_iso(session_started_at)
@@ -229,7 +255,7 @@ def _get_self_stats_sync(username: str, token: str) -> Dict[str, Any]:
         current_session_seconds = max(0, int((_utc_now() - session_start_dt).total_seconds()))
 
     return {
-        "registered_at": str((dict(created_row).get("created_at") if created_row else "") or ""),
+        "registered_at": registered_at,
         "login_count": int(metrics.get("login_count") or 0),
         "total_login_seconds": int(metrics.get("total_login_seconds") or 0),
         "total_api_calls": int(metrics.get("total_api_calls") or 0),

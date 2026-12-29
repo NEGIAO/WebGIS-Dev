@@ -33,9 +33,9 @@ import { EMERGENCY_GUEST_MODE } from '@/config/publicRuntime';
 const HomeView = () => import('./lazyHomeViewLoader').then((mod) => mod.loadHomeView());
 
 //首屏延迟map，遮罩，避免网络不好白屏
-// 首屏 Loading 隐藏延迟：map-core-ready（首张瓦片就绪）后遮罩再停留 3s，
-// 作为过渡缓冲，避免遮罩消失瞬间视口其余瓦片尚未铺满露出白底。
-const MAP_ENGINE_LOADING_HIDE_DELAY_MS = 3000;
+// 首屏 Loading 隐藏延迟：map-core-ready（首屏关键瓦片就绪）后保留短缓冲 280ms，
+// 供遮罩平滑淡出并避免刚就绪时硬切闪烁。
+const MAP_ENGINE_LOADING_HIDE_DELAY_MS = 280;
 
 const router = createRouter({
     history: createWebHashHistory(),
@@ -155,12 +155,30 @@ export async function authNavigationGuard(
     // 此前会在注入前直接 return true，导致分享链接进入时缺少游客身份。
     const isRealNavigation = !from || from.path !== to.path;
 
+    // 真实导航进入 /home 时经 lazyHomeViewLoader 并行预取 HomeView 与 runtimeMapTokens（仅已有 token 时抢跑，
+    // 避免 router/index.ts 直接引用 runtimeMapTokens 给 entry chunk 增加 preload 依赖表）。
+    const prefetchHome = (withTokens: boolean) => {
+        void import('./lazyHomeViewLoader')
+            .then((m) => m.preloadHomeEntry(withTokens))
+            .catch(() => undefined);
+    };
+
+    if (isHomeRoute && isRealNavigation) {
+        const hasBearerToken = Boolean(getAuthToken());
+        if (hasBearerToken || shareModeEnabled || EMERGENCY_GUEST_MODE) {
+            prefetchHome(hasBearerToken);
+        }
+    }
+
     // ========== CRITICAL: Share Mode Bypass (Highest Priority) ==========
     // [优先级 1] 如果 s=1（分享模式），直接注入访客令牌，绕过登录
     if (shareModeEnabled && !getAuthToken()) {
         const guestInjected = await injectGuestTokenForShareMode();
         if (guestInjected) {
             console.warn('[Router] Share mode detected: Guest token injected');
+            if (isRealNavigation) {
+                prefetchHome(true);
+            }
             // 继续到下一步（参数提取）
         } else {
             // V3.7.16：无 token 不再允许匿名浏览（后端所有 API 返回 401）。

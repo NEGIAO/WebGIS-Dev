@@ -21,11 +21,8 @@ import type { RemoteServiceRecord } from '@common/basemap/remoteServices';
 // 后果是进入 OL 约 680ms 时就会请求 geotiff，而这条路径只用到 XYZ 瓦片源。
 // 改为子路径后，dev 只会预打包 ol/source/XYZ，GeoTIFF 源不再进入首屏模块图。
 import XYZ from 'ol/source/XYZ.js';
-import WMTS, { optionsFromCapabilities } from 'ol/source/WMTS';
-import WMTSCapabilities from 'ol/format/WMTSCapabilities';
 import TileLayer from 'ol/layer/Tile';
 import { transformExtent } from 'ol/proj';
-import VectorTileLayer from 'ol/layer/VectorTile';
 import { createStyleDocument, mergePresentation, refreshPresentation } from '@common/portrayal';
 import { createOlLayerLabelOverlay } from './portrayal/olLayerLabelOverlay';
 import { createManagedLayerStyleFeature } from '@ol/layer/style/useManagedLayerStyle';
@@ -46,16 +43,9 @@ import {
 } from '@common/basemap/remoteServices';
 import { detectTileYScheme } from '@common/basemap/xyzWmtsCapabilities';
 import { buildArcgisExportTemplate, renderArcgisTileUrl } from '@common/basemap/wmsService';
-import {
-    createTileWmsSource,
-    createVectorTileSourceFromUrl,
-    normalizeWmtsOptionsProtocol,
-    resolveVectorTileUrl,
-    toOlProjection,
-    abortTileSourceRequests,
-} from '@ol/tile-source/index';
+import { createTileWmsSource, toOlProjection } from '@ol/tile-source/wmsSource';
+import { abortTileSourceRequests } from '@ol/tile-source/tileLifecycle';
 import { Z_BAND } from '@ol/layer/zIndexBands';
-import { normalizeStyleFontNames } from '@ol/basemap/composables/vectorTileStyleAdapter';
 import { stripTrailingSlash } from '@/config/publicRuntime';
 
 const REMOTE_CAPACITY = 50; // 在线服务子带容量上限（100~149），见 zIndexBands 注释
@@ -125,7 +115,16 @@ function buildSourceForRecord(record: any) {
     });
 }
 
-const wmtsParser = new WMTSCapabilities();
+let wmtsParserPromise: Promise<any> | null = null;
+function getWmtsParser() {
+    wmtsParserPromise ??= import('ol/format/WMTSCapabilities')
+        .then(({ default: WMTSCapabilities }) => new WMTSCapabilities())
+        .catch((err) => {
+            wmtsParserPromise = null;
+            throw err;
+        });
+    return wmtsParserPromise;
+}
 
 /** 拉取并解析 WMTS Capabilities；每个导入独立响应取消，缓存仅保存成功文档。 */
 async function fetchWmtsDoc(record: any, signal?: AbortSignal) {
@@ -141,7 +140,9 @@ async function fetchWmtsDoc(record: any, signal?: AbortSignal) {
     try {
         const response = await fetch(capsUrl, { signal: request.signal });
         if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, url: capsUrl });
-        const document = wmtsParser.read(await response.text());
+        const text = await response.text();
+        const wmtsParser = await getWmtsParser();
+        const document = wmtsParser.read(text);
         if (signal?.aborted) throw signal.reason ?? new DOMException('WMTS 请求已取消', 'AbortError');
         wmtsCapsCache.set(capsUrl, document);
         return document;
@@ -157,7 +158,11 @@ async function fetchWmtsDoc(record: any, signal?: AbortSignal) {
  * @returns {Promise<ol.source.WMTS>}
  */
 async function buildWmtsSourceAsync(record: any, map: any, signal?: AbortSignal) {
-    const doc = await fetchWmtsDoc(record, signal);
+    const [doc, { default: WMTS, optionsFromCapabilities }, { normalizeWmtsOptionsProtocol }] = await Promise.all([
+        fetchWmtsDoc(record, signal),
+        import('ol/source/WMTS'),
+        import('@ol/tile-source/wmtsSource'),
+    ]);
     const viewProj = map.getView()?.getProjection();
     const candidates = [record.matrixSet, 'EPSG:3857', 'urn:ogc:def:crs:EPSG::3857', 'GoogleMapsCompatible']
         .filter(Boolean);
@@ -254,6 +259,14 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         context.defer(rollback);
         if (hasRenderableRemoteServiceContent(record)) {
             if (record.kind === 'vector-tile') {
+                const [
+                    { default: VectorTileLayer },
+                    { createVectorTileSourceFromUrl, resolveVectorTileUrl },
+                ] = await Promise.all([
+                    import('ol/layer/VectorTile'),
+                    import('@ol/tile-source/xyzSource'),
+                ]);
+                ensureCurrent();
                 const layer = new VectorTileLayer({ visible: record.visible !== false, opacity: record.opacity, declutter: true });
                 staged.push(layer);
                 const tileUrl = await resolveVectorTileUrl(record.endpoint || record.url);
@@ -272,7 +285,10 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
                     if (bgColor && typeof layer.setBackground === 'function') {
                         layer.setBackground(bgColor);
                     }
-                    const { applyStyle } = await import('ol-mapbox-style');
+                    const [{ applyStyle }, { normalizeStyleFontNames }] = await Promise.all([
+                        import('ol-mapbox-style'),
+                        import('@ol/basemap/composables/vectorTileStyleAdapter'),
+                    ]);
                     ensureCurrent();
                     await applyStyle(layer, normalizeStyleFontNames(style), {
                         updateSource: false,
@@ -539,18 +555,93 @@ export function createOlRemoteServiceAdapter({ mapInstanceRef }: { mapInstanceRe
         reconcileLabels(records);
     }
 
-    // 双 watch 生命周期：地图就绪补挂 + 注册表记录同步，dispose 时一并停止
+    // 浅层摘要监听：移除 { deep: true }，仅显隐/透明度变更时增量更新目标图层而不触发全列表重排/标签重建
+    let lastOrderKey = '';
+    const recordMetaMap = new Map<string, { visible: boolean; opacity: number; subOpacitySig: string; renderSig: string; labelSig: string; renderable: boolean }>();
+    const snapshotRecordMeta = (record: any) => ({
+        visible: record.visible !== false,
+        opacity: Number.isFinite(record.opacity) ? record.opacity : 1,
+        subOpacitySig: record.sublayerOpacities ? JSON.stringify(record.sublayerOpacities) : '',
+        renderSig: renderSignature(record),
+        labelSig: `${record.labelVisible === true}|${record.title || ''}|${record.layerLabel || ''}|${(record.sublayers || []).map((s: any) => `${s.name}:${s.label || s.title || ''}`).join(',')}|${record.sublayerLabelVisibilities ? JSON.stringify(record.sublayerLabelVisibilities) : ''}`,
+        renderable: hasRenderableRemoteServiceContent(record),
+    });
+    const syncVisualOnly = (record: any, index: number, recordsCount: number) => {
+        const entry = layerMap.get(record.id);
+        if (!entry) return false;
+        (Array.isArray(entry) ? entry : [entry]).forEach((layer: any, splitIndex: number) => {
+            if (layer.getVisible() !== (record.visible !== false)) layer.setVisible(record.visible !== false);
+            const opacity = Array.isArray(entry)
+                ? effectiveRemoteSublayerOpacity(record, String(layer.get('rsvcSublayerId')))
+                : Number.isFinite(record.opacity) ? record.opacity : 1;
+            if (Math.abs((layer.getOpacity() ?? 1) - opacity) > 0.001) layer.setOpacity(opacity);
+            const targetZIndex = Array.isArray(entry)
+                ? splitZIndex(bandZIndex(index, recordsCount), splitIndex, entry.length)
+                : bandZIndex(index, recordsCount);
+            if (layer.getZIndex() !== targetZIndex) layer.setZIndex(targetZIndex);
+        });
+        const rootLabel = labels.get(`rsvc:${record.id}`);
+        if (rootLabel?.labelLayer) rootLabel.labelLayer.setOpacity(record.opacity ?? 1);
+        for (const sub of record.sublayers || []) {
+            const subLabel = labels.get(`rsvc:${record.id}:L:${encodeURIComponent(String(sub.name))}`);
+            if (subLabel?.labelLayer) subLabel.labelLayer.setOpacity(effectiveRemoteSublayerOpacity(record, String(sub.name)));
+        }
+        return true;
+    };
+    const buildRecordsDigest = (records: any[]) =>
+        records.map((r: any) => {
+            const m = snapshotRecordMeta(r);
+            return `${r.id}:${m.visible ? 1 : 0}:${m.opacity}:${m.subOpacitySig}:${m.renderSig}:${m.labelSig}:${m.renderable ? 1 : 0}`;
+        }).join('||');
+    const applyRecordsChange = (records: any[]) => {
+        const orderKey = records.map((r: any) => r.id).join('|');
+        let needsFullReconcile = orderKey !== lastOrderKey || recordMetaMap.size !== records.length;
+        const visualChanged: Array<{ record: any; index: number }> = [];
+        const nextMap = new Map<string, ReturnType<typeof snapshotRecordMeta>>();
+        records.forEach((record: any, index: number) => {
+            const meta = snapshotRecordMeta(record);
+            nextMap.set(record.id, meta);
+            const prev = recordMetaMap.get(record.id);
+            if (!prev || prev.renderSig !== meta.renderSig || prev.labelSig !== meta.labelSig || prev.renderable !== meta.renderable) {
+                needsFullReconcile = true;
+            } else if (prev.visible !== meta.visible || prev.opacity !== meta.opacity || prev.subOpacitySig !== meta.subOpacitySig) {
+                visualChanged.push({ record, index });
+            }
+        });
+        lastOrderKey = orderKey;
+        recordMetaMap.clear();
+        nextMap.forEach((v, k) => recordMetaMap.set(k, v));
+        if (!needsFullReconcile) {
+            if (!mapInstanceRef?.value) return;
+            for (const { record, index } of visualChanged) {
+                if (!syncVisualOnly(record, index, records.length)) {
+                    reconcile(records);
+                    return;
+                }
+            }
+            return;
+        }
+        reconcile(records);
+    };
+
+    // 双 watch 生命周期：地图就绪补挂 + 注册表浅摘要同步，dispose 时一并停止
     const stopWatches: any[] = [];
     // 地图就绪补挂：adapter 在 setup 阶段创建（早于 onMounted 中 new Map），
     // records watch 的首次执行必然 no-op；刷新页面后 localStorage 恢复的服务
     // 若无此回调将永远不会上图。地图实例就绪时主动补一次 reconcile。
     stopWatches.push(watch(mapInstanceRef, (map) => {
-        if (map) reconcile(store.records.value || []);
+        if (map) {
+            const records = store.records.value || [];
+            lastOrderKey = records.map((r: any) => r.id).join('|');
+            recordMetaMap.clear();
+            records.forEach((r: any) => recordMetaMap.set(r.id, snapshotRecordMeta(r)));
+            reconcile(records);
+        }
     }));
     stopWatches.push(watch(
-        () => store.records.value,
-        (next) => reconcile(next || []),
-        { deep: true, immediate: true },
+        () => buildRecordsDigest(store.records.value || []),
+        () => applyRecordsChange(store.records.value || []),
+        { immediate: true },
     ));
 
     const adapter = {

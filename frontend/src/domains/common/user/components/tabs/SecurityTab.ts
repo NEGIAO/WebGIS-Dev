@@ -18,11 +18,11 @@ import { useLocale } from '@common/app/useLocale';
 import { ASSET_BASE_URL } from '@/config/publicRuntime';
 import BrandIcon from '@common/ui/BrandIcon.vue';
 import {
-	AlertTriangle,
 	CheckCheck,
 	CreditCard,
 	Eye,
 	EyeOff,
+	Info,
 	Key,
 	Loader2,
 	Lock,
@@ -69,11 +69,11 @@ export default defineComponent({
 	name: 'SecurityTab',
 	components: {
 		BrandIcon,
-		AlertTriangle,
 		CheckCheck,
 		CreditCard,
 		Eye,
 		EyeOff,
+		Info,
 		Key,
 		Loader2,
 		Lock,

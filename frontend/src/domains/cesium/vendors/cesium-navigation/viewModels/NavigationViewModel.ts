@@ -6,6 +6,7 @@ import svgCompassOuterRing from '../svgPaths/svgCompassOuterRing'
 import svgCompassGyro from '../svgPaths/svgCompassGyro'
 import svgCompassRotationMarker from '../svgPaths/svgCompassRotationMarker'
 import Utils from '../core/Utils'
+import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode'
 var Knockout = knockout;
 
 interface NavigationViewModelInstance {
@@ -42,6 +43,7 @@ var NavigationViewModel: any = function (this: NavigationViewModelInstance, opti
   this.orbitIsLook = false
   this.orbitMouseMoveFunction = undefined
   this.orbitMouseUpFunction = undefined
+  this._releaseOrbitRenderMode = undefined
 
   this.isRotating = false
   this.rotateInitialCursorAngle = undefined
@@ -72,9 +74,26 @@ var NavigationViewModel: any = function (this: NavigationViewModelInstance, opti
 
       that.showCompass = true && that.enableCompass
 
-      that._unsubcribeFromPostRender = that.terria.scene.postRender.addEventListener(function () {
+      const camera = that.terria.scene?.camera
+      const syncHeading = () => {
+        const nextHeading = that.terria.scene?.camera?.heading
+        if (typeof nextHeading === 'number' && Math.abs(nextHeading - that.heading) > 1e-4) {
+          that.heading = nextHeading
+        }
+      }
+      if (typeof that.terria.scene?.camera?.heading === 'number') {
         that.heading = that.terria.scene.camera.heading
-      })
+      }
+      if (camera?.changed?.addEventListener) {
+        const offChanged = camera.changed.addEventListener(syncHeading)
+        const offMoveEnd = camera.moveEnd?.addEventListener?.(syncHeading)
+        that._unsubcribeFromPostRender = () => {
+          offChanged?.()
+          offMoveEnd?.()
+        }
+      } else if (that.terria.scene?.postRender?.addEventListener) {
+        that._unsubcribeFromPostRender = that.terria.scene.postRender.addEventListener(syncHeading)
+      }
     } else {
       if (that._unsubcribeFromPostRender) {
         that._unsubcribeFromPostRender()
@@ -105,6 +124,10 @@ NavigationViewModel.prototype.destroy = function (this: NavigationViewModelInsta
       this.terria.clock.onTick.removeEventListener(this.orbitTickFunction)
     } catch { /* ignore */ }
     this.orbitTickFunction = undefined
+  }
+  if (this._releaseOrbitRenderMode) {
+    try { this._releaseOrbitRenderMode() } catch { /* ignore */ }
+    this._releaseOrbitRenderMode = undefined
   }
   if (this.rotateMouseMoveFunction || this.rotateMouseUpFunction) {
     removeRotateEventListener(this)
@@ -409,6 +432,10 @@ function orbit(viewModel: any, compassElement: any, cursorVector: any) {
   if (defined(viewModel.orbitTickFunction)) {
     viewModel.terria.clock.onTick.removeEventListener(viewModel.orbitTickFunction)
   }
+  if (viewModel._releaseOrbitRenderMode) {
+    try { viewModel._releaseOrbitRenderMode() } catch { /* ignore */ }
+    viewModel._releaseOrbitRenderMode = undefined
+  }
 
   viewModel.orbitMouseMoveFunction = undefined
   viewModel.orbitMouseUpFunction = undefined
@@ -489,7 +516,7 @@ function orbit(viewModel: any, compassElement: any, cursorVector: any) {
     var easedOpacity = 0.5 * distanceFraction * distanceFraction + 0.5
     viewModel.orbitCursorOpacity = easedOpacity
 
-    // viewModel.terria.cesium.notifyRepaintRequired();
+    viewModel.terria?.scene?.requestRender?.()
   }
 
   viewModel.orbitMouseMoveFunction = function (e: any) {
@@ -509,6 +536,10 @@ function orbit(viewModel: any, compassElement: any, cursorVector: any) {
     if (defined(viewModel.orbitTickFunction)) {
       viewModel.terria.clock.onTick.removeEventListener(viewModel.orbitTickFunction)
     }
+    if (viewModel._releaseOrbitRenderMode) {
+      try { viewModel._releaseOrbitRenderMode() } catch { /* ignore */ }
+      viewModel._releaseOrbitRenderMode = undefined
+    }
 
     viewModel.orbitMouseMoveFunction = undefined
     viewModel.orbitMouseUpFunction = undefined
@@ -516,6 +547,7 @@ function orbit(viewModel: any, compassElement: any, cursorVector: any) {
   }
 
   addOrbitEventListener(viewModel)
+  viewModel._releaseOrbitRenderMode = acquireContinuous(viewModel.terria, 'navigation-orbit')
   viewModel.terria.clock.onTick.addEventListener(viewModel.orbitTickFunction)
 
   updateAngleAndOpacity(cursorVector, compassElement.getBoundingClientRect().width)
@@ -600,7 +632,10 @@ function rotate(viewModel: any, compassElement: any, cursorVector: any) {
       camera.lookAtTransform(oldTransform)
     }
 
-    // viewModel.terria.cesium.notifyRepaintRequired();
+    if (typeof camera.heading === 'number') {
+      viewModel.heading = camera.heading
+    }
+    viewModel.terria?.scene?.requestRender?.()
   }
 
   viewModel.rotateMouseUpFunction = function (_e: any) {

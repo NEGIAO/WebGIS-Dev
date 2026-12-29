@@ -455,7 +455,7 @@ describe('usePanelUrlStore 3-stage restore & sync', () => {
         expect(store.clearByPrefix('cesium.')).toBe(false);
     });
 
-    it('defers Stage 3 while auth checking, strips account.* for guest role, and clears cross-engine nodes on 2D/3D switch', async () => {
+    it('defers Stage 3 while auth checking, allows guest user-level account tabs while stripping admin nodes, and clears cross-engine nodes on 2D/3D switch', async () => {
         const initialUi = encodePanelState(['account.preferences', 'float.olDraw']);
         const { state } = stubBrowserUrl(
             `https://example.test/WebGIS/?v=3.7.50#/home?view=ol&ui=${initialUi}`,
@@ -501,17 +501,27 @@ describe('usePanelUrlStore 3-stage restore & sync', () => {
         );
         app.mount({});
         try {
-            // isAuthChecking 期间不应提前剥离 account.*
+            // isAuthChecking 期间不应提前消费 account.*
             expect(store.peekPendingByPrefix('account.')).toEqual(['account.preferences']);
             expect(deps.isAccountPanelOpen.value).toBe(false);
 
-            // 鉴权结束且为游客角色：应剥离 account.*，不打开账号面板
+            // 鉴权结束且为游客角色：放行 account.preferences 并打开面板
             authStore.user = { username: 'guest_1', role: 'guest' };
             authStore.endAuthCheck();
             await nextTick();
             expect(store.peekPendingByPrefix('account.')).toEqual([]);
-            expect(store.activeIds).not.toContain('account.preferences');
-            expect(deps.isAccountPanelOpen.value).toBe(false);
+            expect(store.activeIds).toContain('account.preferences');
+            expect(deps.isAccountPanelOpen.value).toBe(true);
+
+            // 游客仍被禁止恢复管理端节点 account.admin.system
+            store.beginRestore(encodePanelState(['account.admin.system']), 'ol');
+            expect(store.consumeAuthPending({ isAuthenticated: true, isAdmin: false })).toEqual([]);
+            expect(store.activeIds).not.toContain('account.admin.system');
+
+            // 恢复本段后续测试状态：重新挂回 float.olDraw 并关闭账号面板
+            deps.isAccountPanelOpen.value = false;
+            await nextTick();
+            store.beginRestore(encodePanelState(['float.olDraw']), 'ol');
 
             // 模拟 float.olDraw 被 ControlsPanel 认领结束恢复锁，切到 3D 时应清理 float.ol*
             store.claimByPrefix('float.ol');

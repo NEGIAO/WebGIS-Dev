@@ -28,11 +28,11 @@ import { translate as t } from '@common/app/useLocale';
 import { getRuntimeMapTokensSync } from '@common/services/runtimeMapTokens';
 import { useCompassStore } from '@common/compass/stores/useCompassStore';
 import { compassBgVars } from '@common/compass/utils/compassStyleUtils';
-import FengShuiCompassSvg from '@common/compass/svg/feng-shui-compass-svg.vue';
-import PalaceExplanationPanel from '@common/compass/components/PalaceExplanationPanel.vue';
+const FengShuiCompassSvg = defineAsyncComponent(() => import('@common/compass/svg/feng-shui-compass-svg.vue'));
+const PalaceExplanationPanel = defineAsyncComponent(() => import('@common/compass/components/PalaceExplanationPanel.vue'));
 
 const CesiumAdvancedEffects = defineAsyncComponent(() => import('./CesiumAdvancedEffects.vue'));
-import CesiumToolPanel from './CesiumToolPanel.vue';
+const CesiumToolPanel = defineAsyncComponent(() => import('./CesiumToolPanel.vue'));
 import GisDropOverlay from '@common/components/GisDropOverlay.vue';
 const CesiumDataImportDialog = defineAsyncComponent(() => import('./CesiumDataImportDialog.vue'));
 const FluidSimulationPanel = defineAsyncComponent(() => import('@cesium-domain/modules/fluid-simulation/FluidSimulationPanel.vue'));
@@ -44,7 +44,7 @@ import { registerCesiumTreePort } from '../layers/toc-adapters/registerCesiumTre
 import { useCesiumLayersStore } from '@cesium-domain/stores/cesiumLayers';
 import { useDrawMeasureStore } from '@cesium-domain/stores/useDrawMeasureStore';
 import { useCesiumLayers } from '../composables/layers/useCesiumLayers';
-import { useCesiumUrlTracking } from '../composables/layers/useCesiumUrlTracking';
+import { useCesiumUrlTracking, type CesiumResumeViewOptions } from '../composables/layers/useCesiumUrlTracking';
 import {
     PLANAR_SOURCE_ID,
     ROUTE_FLY_SOURCE_ID,
@@ -130,6 +130,8 @@ export class Instance {
     public cesiumReady = ref(false);
     public bootComplete = ref(false);
     public fluidPanelRef = ref<any>(null);
+    public fluidPanelMounted = ref(false);
+    public hasAnyAdvancedEffect!: ComputedRef<boolean>;
     public isReverseGeocodePickMode!: Ref<boolean>;
     public isDragOver!: Ref<boolean>;
     /** 拖拽类型：file = 本地文件，layer = TOC 图层跨引擎拖拽 */
@@ -197,7 +199,7 @@ export class Instance {
     public getViewer!: () => any;
     public getCesium!: () => any;
     public getCurrentViewState!: () => any;
-    public resumeView!: () => void;
+    public resumeView!: (options?: CesiumResumeViewOptions) => void;
     public waitForViewIdle!: (opts?: any) => Promise<any>;
     public setBasemapById!: (presetId: string) => Promise<boolean>;
     public focusDistrictByAdcode!: (payload?: any) => Promise<boolean>;
@@ -332,7 +334,11 @@ export class Instance {
         this.handleRemoteServiceSubmit = layers.handleRemoteServiceSubmit;
         this.zoomToRemoteService = layers.zoomToRemoteService;
 
-        const interactions = useCesiumInteractions({ getViewer, getCesium } as any);
+        const interactions = useCesiumInteractions({
+            getViewer,
+            getCesium,
+            isCoordinateHudActive: () => Boolean(this.hudVisible?.value),
+        });
         const urlTracking = useCesiumUrlTracking({
             isActive: () => props.urlSyncEnabled,
             getViewer,
@@ -429,52 +435,27 @@ export class Instance {
         this.gltfLoading = computed(() => !!dataImport.gltfLoading.value);
         this.gltfLoadError = computed(() => dataImport.gltfLoadError.value || '');
 
-        function syncPlanarSourceRecord(info: any) {
+        const syncModuleWorkingSource = (id: string, defaultName: string, info: any) => {
             const loadedSources = dataImport.loadedDataSources as Ref<any[]>;
             const list = loadedSources.value || [];
-            const exists = list.some((item: any) => item.id === PLANAR_SOURCE_ID);
+            const exists = list.some((item: any) => item.id === id);
             if (info?.present && info.dataSource && !exists) {
                 loadedSources.value = [
                     ...list,
-                    {
-                        id: PLANAR_SOURCE_ID,
-                        name: info.name || t('cesium.module.planarRoute.msg.defaultRouteName'),
-                        type: 'wayline',
-                        entity: info.dataSource,
-                        managedByModule: true,
-                    },
+                    { id, name: info.name || defaultName, type: 'wayline', entity: info.dataSource, managedByModule: true },
                 ];
             } else if (!info?.present && exists) {
-                loadedSources.value = list.filter(
-                    (item: any) => item.id !== PLANAR_SOURCE_ID,
-                );
+                loadedSources.value = list.filter((item: any) => item.id !== id);
             }
-        }
-
-        function syncRouteFlySourceRecord(info: any) {
-            const loadedSources = dataImport.loadedDataSources as Ref<any[]>;
-            const list = loadedSources.value || [];
-            const exists = list.some((item: any) => item.id === ROUTE_FLY_SOURCE_ID);
-            if (info?.present && info.dataSource && !exists) {
-                loadedSources.value = [
-                    ...list,
-                    {
-                        id: ROUTE_FLY_SOURCE_ID,
-                        name: info.name || t('cesium.module.routeFly.sourceName'),
-                        type: 'wayline',
-                        entity: info.dataSource,
-                        managedByModule: true,
-                    },
-                ];
-            } else if (!info?.present && exists) {
-                loadedSources.value = list.filter(
-                    (item: any) => item.id !== ROUTE_FLY_SOURCE_ID,
-                );
-            }
-        }
+        };
+        const syncPlanarSourceRecord = (info: any) =>
+            syncModuleWorkingSource(PLANAR_SOURCE_ID, t('cesium.module.planarRoute.msg.defaultRouteName'), info);
+        const syncRouteFlySourceRecord = (info: any) =>
+            syncModuleWorkingSource(ROUTE_FLY_SOURCE_ID, t('cesium.module.routeFly.sourceName'), info);
 
         const toolModulesFeature = useCesiumToolModules({
             fluidPanelRef: this.fluidPanelRef,
+            fluidPanelMounted: this.fluidPanelMounted,
             sceneActions,
             wind,
             playerController,
@@ -486,6 +467,10 @@ export class Instance {
 
         this.cesiumToolPanelOpen = toolModulesFeature.toolPanelOpen;
         this.advancedEffectControls = toolModulesFeature.advancedEffectControls;
+        this.hasAnyAdvancedEffect = computed(() => {
+            const c = toolModulesFeature.advancedEffectControls.value;
+            return Boolean(c?.fog || c?.hbao || c?.tiltShift || c?.atmosphere);
+        });
         this.fluidParams = toolModulesFeature.fluidParams;
         this.shallowWaterVisible = toolModulesFeature.shallowWaterVisible;
         this.shallowWaterParams = toolModulesFeature.shallowWaterParams;
@@ -566,6 +551,9 @@ export class Instance {
         this.mobileCoordinateText = hudAndAtmosphere.mobileCoordinateText;
         this.copyActiveCoordinateDisplay = hudAndAtmosphere.copyActiveCoordinateDisplay;
         this.hudVisible = hudAndAtmosphere.hudVisible;
+        watch(this.hudVisible, (visible) => {
+            if (!visible) interactions.cancelPendingMove();
+        });
         this.hudToggleTitle = hudAndAtmosphere.hudToggleTitle;
         this.displayTileZoom = hudAndAtmosphere.displayTileZoom;
         this.handleHomeClick = hudAndAtmosphere.handleHomeClick;
@@ -602,19 +590,21 @@ export class Instance {
         this.getCameraHeight = sceneFacade.getCameraHeight;
         this.setCameraHeightKeepOrientation = sceneFacade.setCameraHeightKeepOrientation;
         let pendingViewRestore = false;
-        this.resumeView = () => {
+        let pendingResumeOptions: CesiumResumeViewOptions | undefined;
+        this.resumeView = (options) => {
             const viewer = getViewer();
-            // 视图尚未真正显示或场景未就绪时只记账，等「可见且就绪」后再统一恢复，
-            // 避免在隐藏画布上抢跑，也避免把二维参数套到三维相机上。
             if (!props.active || !this.cesiumReady.value || !viewer || viewer.isDestroyed?.()) {
                 pendingViewRestore = true;
+                pendingResumeOptions = options;
                 return;
             }
+            const opts = options ?? pendingResumeOptions;
             pendingViewRestore = false;
-            viewer.resize();
+            pendingResumeOptions = undefined;
+            if (!opts?.skipResize) viewer.resize();
             urlTracking.restoreBasemapFromUrl();
-            urlTracking.restoreCameraFromUrl({ duration: 0 });
-            viewer.scene.requestRender();
+            urlTracking.applyCameraTargetOrUrl(opts);
+            viewer.scene?.requestRender?.();
         };
         watch(this.cesiumReady, (ready) => {
             // 初始化尚未完成就往返切换时，等 Viewer 就绪再应用最新的目标视点。
@@ -659,6 +649,9 @@ export class Instance {
             cameraAttitude: hudAndAtmosphere.cameraAttitude,
             syncTileZoomLevel: hudAndAtmosphere.syncTileZoomLevel,
             updateGroundAtmosphereFade: hudAndAtmosphere.updateGroundAtmosphereFade,
+            isGroundAtmosphereFadeActive: () =>
+                toolModulesFeature.baseAtmosphereParams.value.groundAtmosphereAutoFade === true &&
+                toolModulesFeature.baseAtmosphereParams.value.showGroundAtmosphere === true,
             setupInteractions: interactions.setupInteractions,
             cleanupInteractions: interactions.cleanupInteractions,
             cleanupTools: toolModulesFeature.cleanupTools,
@@ -669,6 +662,7 @@ export class Instance {
             cleanupCameraViewSync: urlTracking.cleanupCameraViewSync,
             flyToHome: sceneActions.flyToHome,
             cleanupAdapter: layerAdapter.cleanupAdapter,
+            resetPresentationForRetry: layerAdapter.resetPresentationForRetry,
             cleanupReverseGeocodePick: sceneFacade.cleanupReverseGeocodePick,
         });
 

@@ -280,7 +280,7 @@ export function useCesiumLayers({
 
     watch(activeBasemap, (value) => {
         if (!getViewer?.() || !getCesium?.()) return;
-        applyBasemap(value);
+        basemapSwitcher.switchBasemap(value);
     });
 
     watch(customXyzBasemapUrl, () => {
@@ -288,23 +288,11 @@ export function useCesiumLayers({
         bindCesiumArcgisIdentify();
     });
 
-    let rsvcInitTimer: ReturnType<typeof setInterval> | null = setInterval(() => {
-        if (getViewer?.() && getCesium?.()) {
-            if (rsvcInitTimer) {
-                clearInterval(rsvcInitTimer);
-                rsvcInitTimer = null;
-            }
-            ensureRemoteServiceAdapter();
-            bindCesiumArcgisIdentify();
-        }
-    }, 500);
-    let rsvcInitStopTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-        if (rsvcInitTimer) {
-            clearInterval(rsvcInitTimer);
-            rsvcInitTimer = null;
-        }
-        rsvcInitStopTimer = null;
-    }, 15000);
+    function initRemoteServiceBindings() {
+        if (!getViewer?.() || !getCesium?.()) return;
+        ensureRemoteServiceAdapter();
+        bindCesiumArcgisIdentify();
+    }
 
     watch(activeTerrain, async (value) => {
         if (!getViewer?.() || !getCesium?.()) return;
@@ -596,14 +584,7 @@ export function useCesiumLayers({
     }
 
     function cleanupLayers() {
-        if (rsvcInitTimer) {
-            clearInterval(rsvcInitTimer);
-            rsvcInitTimer = null;
-        }
-        if (rsvcInitStopTimer) {
-            clearTimeout(rsvcInitStopTimer);
-            rsvcInitStopTimer = null;
-        }
+        abortAllDescriptorRequests();
         basemapSwitcher.cleanup();
         cancelWmsResolve();
         cleanupTerrain();
@@ -622,6 +603,7 @@ export function useCesiumLayers({
 
     return {
         registerCapabilitiesProxyBuilder,
+        initRemoteServiceBindings,
         activeBasemap,
         activeTerrain,
         customXyzBasemapUrl,

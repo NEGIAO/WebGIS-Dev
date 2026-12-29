@@ -18,6 +18,7 @@ import { useAppStore } from '@common/app/stores/useAppStore';
 import { useAuthStore } from '@common/user/stores/useAuthStore';
 import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import { clearAuthSession, setAuthSession, syncUserRoleToUrl } from './auth';
+import { clearGuestToken } from './guestTokenStore';
 
 /**
  * 登录成功统一出口。
@@ -45,6 +46,7 @@ export function commitLoginSession(token: string, user: any): void {
  */
 export function resetAuthSessionState(): void {
     clearAuthSession();
+    clearGuestToken();
     clearCachedQuotaSnapshot();
     try {
         useAuthStore().resetValidation();

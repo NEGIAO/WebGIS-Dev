@@ -35,6 +35,7 @@ export type AttrRow = {
     rawAttributes: Record<string, unknown>;
     statistics: Record<string, unknown>;
     extent: [number, number, number, number] | null;
+    geometry?: any;
     searchText?: string;
 };
 export type AttrLayerDataset = {
@@ -344,6 +345,10 @@ function buildFieldConfig(
 
     return nextMap;
 }
+export function getRowExtent(row: AttrRow): [number, number, number, number] | null {
+    return row?.extent ?? null;
+}
+
 export function buildLayerDataset(
     layer: any,
     previousSnapshot: AttrLayerDataset | null = null,
@@ -367,7 +372,9 @@ export function buildLayerDataset(
                     ? { ...record.statistics }
                     : {};
 
-            return {
+            const rawExtent = record?.extent || null;
+            const rawGeometry = record?.geometry || null;
+            const row: AttrRow = {
                 id: String(record?.id || record?.featureId || ensureStableFeatureId(record, index)),
                 featureId: String(
                     record?.featureId || record?.id || ensureStableFeatureId(record, index),
@@ -383,14 +390,30 @@ export function buildLayerDataset(
                 properties,
                 rawAttributes,
                 statistics,
-                geometry: record?.geometry || null,
-                // 统一归一到 4326，与地图视图范围（同样归一）可靠相交比较
-                extent: normalizeExtentTo4326(
-                    record?.extent || computeGeometryExtent(record?.geometry),
-                ),
+                geometry: rawGeometry,
+                extent: null,
                 // 仅透传显式提供的 searchText；未提供时保持 undefined，待有搜索词时惰性生成
                 ...(typeof record?.searchText === 'string' ? { searchText: record.searchText } : {}),
             };
+            // 惰性范围计算：仅在开启视图筛选或定位要素时计算并缓存，避免大图层初始化期遍历全部顶点
+            let extentResolved = false;
+            let cachedExtent: [number, number, number, number] | null = null;
+            Object.defineProperty(row, 'extent', {
+                enumerable: true,
+                configurable: true,
+                get() {
+                    if (!extentResolved) {
+                        cachedExtent = normalizeExtentTo4326(rawExtent || computeGeometryExtent(rawGeometry));
+                        extentResolved = true;
+                    }
+                    return cachedExtent;
+                },
+                set(value: [number, number, number, number] | null) {
+                    cachedExtent = value;
+                    extentResolved = true;
+                },
+            });
+            return row;
         },
     );
 

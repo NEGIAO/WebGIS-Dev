@@ -88,6 +88,32 @@ def _mask_ip(ip: str) -> str:
     return "***"
 
 
+def peek_ip_geo_cached(ip: str, *, prefer_amap: bool = True) -> Optional[RequestGeo]:
+    """纯内存查询 IP 地理缓存（零网络 IO）：
+    - 空/私网/非法 IP 或命中负缓存：返回 RequestGeo.empty(ip)；
+    - 命中正缓存：返回 RequestGeo.from_geo(...)；
+    - 冷未命中：返回 None（由调用方决定是否后台异步回填）。
+    """
+    clean_ip = str(ip or "").strip()
+    if not clean_ip:
+        return RequestGeo.empty()
+    if "%" in clean_ip:
+        return RequestGeo.empty(clean_ip)
+    try:
+        parsed = ipaddress.ip_address(clean_ip)
+        if getattr(parsed, "scope_id", None) is not None or is_private_ip(clean_ip):
+            return RequestGeo.empty(clean_ip)
+    except ValueError:
+        return RequestGeo.empty(clean_ip)
+
+    cached = ip_geo_service.get_cached(clean_ip, prefer_amap=prefer_amap)
+    if cached is not None:
+        return RequestGeo.from_geo(cached)
+    if ip_geo_service.is_negative_cached(clean_ip, prefer_amap=prefer_amap):
+        return RequestGeo.empty(clean_ip)
+    return None
+
+
 async def resolve_ip_geo(ip: str, *, prefer_amap: bool = True) -> RequestGeo:
     """按 IP 解析地理信息（无 request 上下文版本，供 proxy、游客身份派生等复用）。
 

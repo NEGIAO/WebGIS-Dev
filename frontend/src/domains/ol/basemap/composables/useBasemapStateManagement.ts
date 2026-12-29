@@ -8,7 +8,7 @@
  * 中文注释遵循原有约定，保持代码可读性。
  */
 
-import { abortTileSourceRequests } from '@ol/tile-source';
+import { abortTileSourceRequests } from '@ol/tile-source/tileLifecycle';
 import { buildRasterBasemapSource, applyBasemapSourceToLayer, disposeStyleGroupLayer } from './basemapLayerFactory';
 
 /**
@@ -73,6 +73,14 @@ export function createBasemapStateManagementFeature({
         return batched;
     };
 
+    const getConfigMap = () => {
+        const map = new Map<string, any>();
+        for (const cfg of LAYER_CONFIGS || []) {
+            if (cfg?.id != null) map.set(String(cfg.id), cfg);
+        }
+        return map;
+    };
+
     /**
      * 广播底图列表状态
      *
@@ -83,13 +91,14 @@ export function createBasemapStateManagementFeature({
      * [改进] 使用批量 emit 减少重绘
      */
     function emitBaseLayersChange() {
+        const configById = getConfigMap();
         emit(
             'base-layers-change',
             layerList.value.map((item: any) => ({
                 id: item.id,
                 name: item.name,
                 visible: item.visible,
-                zBand: LAYER_CONFIGS.find((cfg: any) => cfg?.id === item.id)?.zBand ?? 'basemap',
+                zBand: configById.get(String(item.id))?.zBand ?? 'basemap',
                 active: selectedLayer.value === item.id,
             })),
         );
@@ -107,6 +116,7 @@ export function createBasemapStateManagementFeature({
      * 避免一次性拉取全部 ~110 个隐藏底图。
      */
     function refreshAllBasemapSourcesForHD() {
+        const configById = getConfigMap();
         Object.keys(layerInstances).forEach((id) => {
             const layer = layerInstances[id];
             if (!layer) return;
@@ -135,7 +145,7 @@ export function createBasemapStateManagementFeature({
             }
 
             if (typeof layer.getSource !== 'function') return;
-            const cfg = LAYER_CONFIGS.find((item: any) => item.id === id);
+            const cfg = configById.get(String(id));
             if (!cfg || typeof cfg.createSource !== 'function') return;
 
             // 先 abort 旧 source 的所有 fetch，释放 TCP 连接，再挂新 source

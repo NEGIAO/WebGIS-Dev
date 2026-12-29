@@ -48,7 +48,6 @@ import { commitLoginSession } from '@common/user/services/sessionCommit';
 // 深导入：注册页与落地页同属首屏入口，禁止经 '../stores' 聚合桶取 store
 import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
 import { apiAuthLogin, apiAuthRegister, redirectToOAuthProvider } from '../api/backend/auth';
-import { apiLocationTrackVisit } from '../api/backend/location';
 import { ASSET_BASE_URL, DEV_ADMIN_HINT, GUEST_PASSWORD } from '../config/publicRuntime';
 import AuthDecorBackground from './components/AuthDecorBackground.vue';
 import AuthGlobeStage from './components/AuthGlobeStage.vue';
@@ -413,11 +412,14 @@ export class Instance {
 
             void this.initGoogleOneTap();
 
-            // 自动发送定位追踪请求（异步，失败静默）
-            apiLocationTrackVisit({
-                userAgent: navigator?.userAgent,
-                referrer: document?.referrer,
-            })
+            // 自动发送定位追踪请求（按需动态加载，失败静默）
+            import('../api/backend/location')
+                .then(({ apiLocationTrackVisit }) =>
+                    apiLocationTrackVisit({
+                        userAgent: navigator?.userAgent,
+                        referrer: document?.referrer,
+                    }),
+                )
                 .then((result: any) => {
                     if (result?.tracked) {
                         console.warn('[Location Tracking] 访问已记录:', {
@@ -432,10 +434,13 @@ export class Instance {
                     console.warn('[Location Tracking] 追踪请求失败:', error?.message);
                 });
 
-            // 登录页就绪 1 秒后才开始后台预热 GIS 资产，避免首屏带宽争抢
+            // 登录页就绪 1 秒后才开始后台预热 GIS 资产与 HomeView 分片，避免首屏带宽争抢
             if (typeof window !== 'undefined') {
                 this.timers.later(() => {
                     if (this.route.name !== 'register') return;
+                    import('../router/lazyHomeViewLoader')
+                        .then((mod) => mod.loadHomeView())
+                        .catch(() => {});
                     import('@common/data-import/deferredGisWarmupLauncher')
                         .then((mod: any) => mod.launchDeferredGisWarmup())
                         .catch((error: any) => {

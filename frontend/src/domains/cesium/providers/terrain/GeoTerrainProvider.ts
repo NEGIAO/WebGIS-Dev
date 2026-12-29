@@ -1,5 +1,5 @@
 import { inflate } from 'pako/lib/inflate.js';
-import { DecodeWorkerPool } from './decodeWorkerPool';
+import { DecodeWorkerPool, registerTerrainDecodePoolCleanup } from './decodeWorkerPool';
 
 /**
  * 模块级共享解码 Worker 池（V3.4.x：inflate + 逐像素编码原在主线程，
@@ -14,6 +14,7 @@ function getSharedGeoDecodePool() {
             2,
             'GeoTerrain',
         );
+        registerTerrainDecodePoolCleanup(destroySharedGeoDecodePool);
     }
     return sharedGeoDecodePool;
 }

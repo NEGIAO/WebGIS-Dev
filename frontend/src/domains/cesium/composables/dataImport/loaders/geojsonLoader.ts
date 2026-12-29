@@ -105,6 +105,8 @@ function extrudePolygonsByDefaultField(dataSource: any, Cesium: any): {
  */
 export interface GeoJsonLoadOptions {
     file: File;
+    /** 已在内存中解析的结构化 GeoJSON 对象（跨引擎直传时跳过重复 JSON.parse） */
+    geojsonData?: any;
     overrideCrs?: string;
     rememberSnapshot?: boolean;
     silent?: boolean;
@@ -121,6 +123,7 @@ export interface GeoJsonLoadOptions {
 
 export async function loadGeoJSON({
     file,
+    geojsonData: preParsedGeojson,
     overrideCrs = '',
     /**
      * 是否登记「源几何快照」。默认 true；三维侧「重设源坐标系」会带着快照重建一次，
@@ -150,12 +153,16 @@ export async function loadGeoJSON({
     });
     await context?.yieldToMain();
 
-    let geojsonData;
-    try {
-        geojsonData = await readImportJson(file, { signal: context?.signal });
-    } catch {
-        context?.assertCurrent();
-        throw new Error('GeoJSON 文件格式无效，无法解析为 JSON');
+    let geojsonData: any;
+    if (preParsedGeojson && typeof preParsedGeojson === 'object') {
+        geojsonData = preParsedGeojson;
+    } else {
+        try {
+            geojsonData = await readImportJson(file, { signal: context?.signal });
+        } catch {
+            context?.assertCurrent();
+            throw new Error('GeoJSON 文件格式无效，无法解析为 JSON');
+        }
     }
     context?.reportProgress({
         stage: 'parsing',

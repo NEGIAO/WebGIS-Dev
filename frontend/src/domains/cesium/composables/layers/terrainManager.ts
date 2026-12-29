@@ -8,7 +8,6 @@
  */
 
 import { applyCesiumIonToken } from '../core/cesiumRuntime';
-import createGeoTerrainProvider from '../../providers/terrain/GeoTerrainProvider';
 import createArcGISTerrainProvider from '../../providers/terrain/ArcGISTerrainProvider';
 import { ARCGIS_WORLD_TERRAIN_URL, TDT_SERVICE_ROOT, TDT_SUBDOMAINS } from './layerUtils';
 import { CESIUM_TERRAIN_SCENE_PROFILES } from '../resourceBudget';
@@ -114,8 +113,10 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
             }
         }
 
-        const GeoTerrainProvider = createGeoTerrainProvider(Cesium);
         try {
+            const { default: createGeoTerrainProvider } = await import('../../providers/terrain/GeoTerrainProvider');
+            if (switchId !== terrainSwitchId || !isViewerAlive(viewer)) return false;
+            const GeoTerrainProvider = createGeoTerrainProvider(Cesium);
             viewer.terrainProvider = new GeoTerrainProvider({
                 url: `${TDT_SERVICE_ROOT}mapservice/swdx?T=elv_c&tk={token}&x={x}&y={y}&l={z}`,
                 subdomains: TDT_SUBDOMAINS,
@@ -125,6 +126,7 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
             viewer.scene.requestRender?.();
             return true;
         } catch (error) {
+            if (switchId !== terrainSwitchId || !isViewerAlive(viewer)) return false;
             viewer.terrainProvider = new Cesium.EllipsoidTerrainProvider();
             applyTerrainSceneFlags('ellipsoid');
             message.warning('官方地形服务加载失败，已降级为椭球地形。', { closable: true });
@@ -181,6 +183,7 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
             const onMoveEnd = () => {
                 if (!isViewerAlive(viewer)) return;
                 globe.maximumScreenSpaceError = CESIUM_TERRAIN_SCENE_PROFILES.arcgisWorld.settledMaximumScreenSpaceError;
+                viewer.scene?.requestRender?.();
             };
             camera.moveStart.addEventListener(onMoveStart);
             camera.moveEnd.addEventListener(onMoveEnd);
@@ -220,18 +223,20 @@ export function createTerrainManager(ctx: TerrainManagerCtx) {
             });
         }
 
-        const GeoTerrainProvider = createGeoTerrainProvider(Cesium);
-        try {
-            return new GeoTerrainProvider({
-                url: `${TDT_SERVICE_ROOT}mapservice/swdx?T=elv_c&tk={token}&x={x}&y={y}&l={z}`,
-                subdomains: TDT_SUBDOMAINS,
-                token: getTiandituToken(),
+        return import('../../providers/terrain/GeoTerrainProvider')
+            .then(({ default: createGeoTerrainProvider }) => {
+                const GeoTerrainProvider = createGeoTerrainProvider(Cesium);
+                return new GeoTerrainProvider({
+                    url: `${TDT_SERVICE_ROOT}mapservice/swdx?T=elv_c&tk={token}&x={x}&y={y}&l={z}`,
+                    subdomains: TDT_SUBDOMAINS,
+                    token: getTiandituToken(),
+                });
+            })
+            .catch((error) => {
+                message.warning('官方地形服务加载失败，已降级为椭球地形。', { closable: true });
+                message.error('官方地形初始化失败', error);
+                return new Cesium.EllipsoidTerrainProvider();
             });
-        } catch (error) {
-            message.warning('官方地形服务加载失败，已降级为椭球地形。', { closable: true });
-            message.error('官方地形初始化失败', error);
-            return new Cesium.EllipsoidTerrainProvider();
-        }
     }
 
     async function createCesiumWorldTerrainProvider() {

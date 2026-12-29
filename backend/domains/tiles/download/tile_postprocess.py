@@ -5,11 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
-from typing import Tuple
-
-import rasterio
-from rasterio.transform import Affine
-from rasterio.windows import Window, from_bounds as window_from_bounds, transform as window_transform
+from typing import Any, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +54,9 @@ def clip_geotiff_to_bbox(
     clip_right = max(min_x_3857, max_x_3857)
     clip_bottom = min(min_y_3857, max_y_3857)
     clip_top = max(min_y_3857, max_y_3857)
+
+    import rasterio
+    from rasterio.windows import Window, from_bounds as window_from_bounds, transform as window_transform
 
     should_replace = output_path is None
     if output_path is None:
@@ -139,6 +138,8 @@ def resample_geotiff_to_resolution(
     keep_bounds: bool = True,
 ) -> bool:
     """将 GeoTIFF 按目标像元分辨率重采样（目标更精细或相等时跳过）。"""
+    import rasterio
+    from rasterio.transform import Affine
     from rasterio.warp import Resampling, reproject
 
     if target_resolution <= 0:
@@ -217,3 +218,146 @@ def resample_geotiff_to_resolution(
         new_height,
     )
     return True
+
+
+def decode_tile(tile_bytes: bytes) -> Tuple[Any, int, str]:
+    """Decode tile bytes and apply colormap for indexed color images.
+
+    Args:
+        tile_bytes: Raw tile image bytes
+
+    Returns:
+        Tuple of (data array, band_count, dtype_string)
+        - For indexed color PNG: converts to RGB (3 bands)
+        - For grayscale: returns as-is (1 band)
+        - For RGB/RGBA: returns as-is
+
+    核心逻辑：单波段瓦片先尝试读取调色板，有则展开为 RGB；没有调色板按灰度保留，
+    由 `write_tile_array` 复制成 3 波段写出。
+
+    ⚠️ `dataset.colormap(1)` 在无调色板时**抛 ValueError（NULL color table）**，
+    不是返回 None——未捕获会让任何单波段（灰度）瓦片直接终止整个下载任务
+    （种子瓦片在 try 之外，批量瓦片只捕获 CancelledError）。故此处必须显式兜住。
+    """
+    import numpy as np
+    from rasterio.io import MemoryFile
+
+    with MemoryFile(tile_bytes) as mem:
+        with mem.open() as dataset:
+            data = dataset.read()
+            band_count = dataset.count
+            dtype = dataset.dtypes[0]
+
+            # 检测并处理索引颜色PNG (Indexed Color Palette)
+            if band_count == 1 and hasattr(dataset, 'colorinterp'):
+                # 检查是否存在颜色表(Colormap)：无调色板时 rasterio 抛 ValueError
+                try:
+                    colormap = dataset.colormap(1)
+                except ValueError:
+                    colormap = None
+                if colormap is not None:
+                    logger.debug("Detected indexed color PNG, applying colormap")
+                    max_idx = int(np.max(data)) + 1 if data.size else 256
+                    lut_size = min(max(256, max_idx), 65536)
+                    lut = np.zeros((lut_size, 3), dtype=dtype)
+                    for idx, rgb in colormap.items():
+                        if 0 <= idx < lut_size:
+                            lut[idx, :] = rgb[:3]
+
+                    indexed_data = np.clip(data[0], 0, lut_size - 1)
+                    rgb_data = lut[indexed_data]
+                    data = np.transpose(rgb_data, (2, 0, 1))
+                    band_count = 3
+                    logger.debug("Colormap applied: %d bytes -> RGB", len(tile_bytes))
+
+            return data, band_count, dtype
+
+
+def write_tile_array(
+    dst: Any,
+    data: Any,
+    tile_x: int,
+    tile_y: int,
+    min_x: int,
+    min_y: int,
+    tile_size: int,
+) -> None:
+    """Write tile array to GeoTIFF with intelligent band conversion.
+
+    Handles:
+    - 2D grayscale (H, W) → 3D RGB by replicating
+    - 1-band indexed/grayscale → RGB by replicating
+    - 4-band RGBA → 3-band RGB (remove alpha)
+    - Band count mismatch → pad or truncate
+    """
+    import numpy as np
+    from rasterio.windows import Window
+
+    # 处理2D灰度图 → 3D RGB (复制灰度到三个波段)
+    if data.ndim == 2:
+        # Grayscale (H, W) → RGB (3, H, W) by replicating
+        gray = data
+        data = np.stack([gray, gray, gray], axis=0)
+        logger.debug("Converted 2D grayscale to 3D RGB")
+
+    # 处理1波段数据(真正的灰度或已处理的索引颜色)
+    # 注意: 索引颜色PNG应该在 decode_tile() 中已转换为3波段
+    if data.shape[0] == 1:
+        logger.debug("Converting single grayscale band to RGB")
+        data = np.repeat(data, 3, axis=0)
+
+    # 处理4波段RGBA → 3波段RGB (去掉Alpha通道)
+    if data.shape[0] == 4:
+        logger.debug("Converting RGBA to RGB by removing alpha channel")
+        data = data[:3, :, :]
+    # 如果波段数超过目标，截断
+    elif data.shape[0] > dst.count:
+        logger.debug("Truncating tile from %d to %d bands", data.shape[0], dst.count)
+        data = data[: dst.count]
+
+    # 如果波段数不足目标波段数，用最后一个波段的值填充
+    if data.shape[0] < dst.count:
+        logger.debug(
+            "Padding tile from %d to %d bands", data.shape[0], dst.count
+        )
+        pad = np.full(
+            (dst.count, data.shape[1], data.shape[2]),
+            data[-1],
+            dtype=data.dtype,
+        )
+        pad[: data.shape[0]] = data
+        data = pad
+
+    # dtype转换
+    if data.dtype != dst.dtypes[0]:
+        data = data.astype(dst.dtypes[0], copy=False)
+
+    # 尺寸保护：若上游返回 512×512 Retina 瓦片与目标 256×256 不一致，先缩放避免覆盖邻瓦片
+    tile_height = data.shape[1]
+    tile_width = data.shape[2]
+    if tile_width != tile_size or tile_height != tile_size:
+        from PIL import Image
+
+        if data.dtype == np.uint8:
+            hwc = np.transpose(data, (1, 2, 0))
+            resized = Image.fromarray(hwc).resize((tile_size, tile_size), Image.Resampling.BILINEAR)
+            data = np.transpose(np.asarray(resized, dtype=data.dtype), (2, 0, 1))
+        else:
+            resized_bands = [
+                np.asarray(
+                    Image.fromarray(data[i]).resize((tile_size, tile_size), Image.Resampling.BILINEAR),
+                    dtype=data.dtype,
+                )
+                for i in range(data.shape[0])
+            ]
+            data = np.stack(resized_bands, axis=0)
+        tile_height = tile_size
+        tile_width = tile_size
+
+    # 计算写入窗口
+    col_off = (tile_x - min_x) * tile_size
+    row_off = (tile_y - min_y) * tile_size
+    if col_off < 0 or row_off < 0 or col_off + tile_width > dst.width or row_off + tile_height > dst.height:
+        return
+    window = Window(col_off, row_off, tile_width, tile_height)
+    dst.write(data, window=window)

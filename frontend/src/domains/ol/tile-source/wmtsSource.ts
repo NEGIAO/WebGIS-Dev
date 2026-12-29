@@ -6,7 +6,6 @@
 
 import WMTS, { optionsFromCapabilities } from 'ol/source/WMTS';
 import WMTSGrid from 'ol/tilegrid/WMTS';
-import WMTSCapabilities from 'ol/format/WMTSCapabilities';
 import { DEFAULT_WMTS_VERSION, type AutoTileSourceResult, type NonStandardXYZAdapter, type TileSourceLike } from './types';
 import {
     parseUrlSafe,
@@ -137,6 +136,7 @@ export async function createWmtsSourceStrict(
         if (!proxiedUrl || proxiedUrl === capabilitiesUrl) throw directError;
         xmlText = await fetchTextWithTimeout(proxiedUrl);
     }
+    const { default: WMTSCapabilities } = await import('ol/format/WMTSCapabilities');
     const parser = new WMTSCapabilities();
     const capabilities = parser.read(xmlText);
 

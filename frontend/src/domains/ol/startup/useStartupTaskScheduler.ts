@@ -19,8 +19,8 @@ import VectorTileLayer from 'ol/layer/VectorTile';
  */
 export function createStartupTaskSchedulerFeature({
     componentUnmountedRef,
-    // 与 MapContainer 的 CRITICAL_TILE_READY_TIMEOUT_MS（15s）保持一致，避免双处数值漂移。
-    criticalTileReadyTimeoutMs = 15000,
+    // 与 useMapBootstrap 的 CRITICAL_TILE_READY_TIMEOUT_MS（6s）保持一致。
+    criticalTileReadyTimeoutMs = 6000,
     mapInstanceRef = null as any,
 }: Record<string, any>) {
     // [C10] 追踪所有待执行的调度任务句柄
@@ -28,6 +28,22 @@ export function createStartupTaskSchedulerFeature({
     const criticalWaitCleanups = new Set<() => void>();
     const isIdleCallback =
         typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function';
+
+    const scheduleFrame = (cb: () => void): { id: any; isRaf: boolean } => {
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            return { id: window.requestAnimationFrame(cb), isRaf: true };
+        }
+        return { id: setTimeout(cb, 16), isRaf: false };
+    };
+
+    const cancelFrame = (handle: { id: any; isRaf: boolean } | null) => {
+        if (!handle) return;
+        if (handle.isRaf && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(handle.id);
+        } else {
+            clearTimeout(handle.id);
+        }
+    };
 
     /**
      * 在首屏关键瓦片加载后调度非关键任务
@@ -78,19 +94,29 @@ export function createStartupTaskSchedulerFeature({
      * 等待关键底图真正完成首屏渲染
      *
      * 就绪条件：
-     *
      * 1. 找到主底图 TileLayer / VectorTileLayer
-     * 2. 至少有一张底图瓦片触发 tileloadend
-     * 3. tileloadend 之后再次触发 rendercomplete
-     * 4. rendercomplete 后连续等待两帧 requestAnimationFrame
-     *
-     * 注意：
-     * tileloaderror 不参与成功判定。
+     * 2. 正常路径：至少一张瓦片 tileloadend → (全部在途完成或等待短 settle 窗口) → rendercomplete → 2× rAF
+     * 3. 错误快收口：若全部在途瓦片终结为 tileloaderror（loaded === 0 && failed > 0 && inFlight === 0）立即放行，
+     *    混合失败/挂起达到 errorSoftLimitMs（默认 1800ms）也放行，交由后台 token 恢复机制自愈
+     * 4. 兜底硬上限：默认 6000ms（缺 token 调用方传 3000ms）
      *
      * @param {number} timeoutMs - 超时时间（毫秒）
+     * @param {Object} [options] - 可选参数
+     * @param {number} [options.errorSoftLimitMs=1800] - 错误软上限（毫秒）
+     * @param {number} [options.settleDelayMs=250] - 首张瓦片完成后的短 settle 窗口（毫秒）
      * @returns {Promise<void>}
      */
-    function waitForCriticalTileReady(timeoutMs = criticalTileReadyTimeoutMs) {
+    function waitForCriticalTileReady(
+        timeoutMs = criticalTileReadyTimeoutMs,
+        options: { errorSoftLimitMs?: number; settleDelayMs?: number } = {},
+    ) {
+        const errorSoftLimitMs = Number.isFinite(options.errorSoftLimitMs)
+            ? Math.max(0, Number(options.errorSoftLimitMs))
+            : 1800;
+        const settleDelayMs = Number.isFinite(options.settleDelayMs)
+            ? Math.max(0, Number(options.settleDelayMs))
+            : 250;
+
         return new Promise<void>((resolve) => {
             const map = mapInstanceRef?.value;
 
@@ -101,8 +127,17 @@ export function createStartupTaskSchedulerFeature({
 
             let settled = false;
 
+            // 在途/已开始/成功/失败瓦片计数
+            let started = 0;
+            let inFlight = 0;
+            let loaded = 0;
+            let failed = 0;
+
             // 是否至少有一张真实底图瓦片加载完成
             let tileLoaded = false;
+
+            // 首张瓦片完成后是否满足 settle 条件（inFlight===0 或 settleDelayMs 到期）
+            let readyToFinishAfterTile = false;
 
             // tileloadend 发生后，是否又完成了一次 OL rendercomplete
             let renderedAfterTileLoad = false;
@@ -111,8 +146,10 @@ export function createStartupTaskSchedulerFeature({
             let paintConfirmPending = false;
 
             let timer: any = null;
-            let rafId1: any = null;
-            let rafId2: any = null;
+            let settleTimer: any = null;
+            let errorSoftTimer: any = null;
+            let rafId1: { id: any; isRaf: boolean } | null = null;
+            let rafId2: { id: any; isRaf: boolean } | null = null;
 
             const tileKeys: any[] = [];
             let renderCompleteKey: any = null;
@@ -130,15 +167,21 @@ export function createStartupTaskSchedulerFeature({
                     timer = null;
                 }
 
-                if (rafId1 !== null) {
-                    cancelAnimationFrame(rafId1);
-                    rafId1 = null;
+                if (settleTimer) {
+                    clearTimeout(settleTimer);
+                    settleTimer = null;
                 }
 
-                if (rafId2 !== null) {
-                    cancelAnimationFrame(rafId2);
-                    rafId2 = null;
+                if (errorSoftTimer) {
+                    clearTimeout(errorSoftTimer);
+                    errorSoftTimer = null;
                 }
+
+                cancelFrame(rafId1);
+                rafId1 = null;
+
+                cancelFrame(rafId2);
+                rafId2 = null;
 
                 if (renderCompleteKey) {
                     unByKey(renderCompleteKey);
@@ -169,7 +212,7 @@ export function createStartupTaskSchedulerFeature({
                     return;
                 }
 
-                rafId2 = window.requestAnimationFrame(() => {
+                rafId2 = scheduleFrame(() => {
                     if (settled) return;
 
                     rafId2 = null;
@@ -188,6 +231,11 @@ export function createStartupTaskSchedulerFeature({
                     return;
                 }
 
+                // 还有其他在途瓦片且短 settle 窗口尚未到期
+                if (!readyToFinishAfterTile) {
+                    return;
+                }
+
                 // tileloadend 之后还没有 rendercomplete
                 if (!renderedAfterTileLoad) {
                     return;
@@ -201,7 +249,7 @@ export function createStartupTaskSchedulerFeature({
                 paintConfirmPending = true;
 
                 // 第一帧
-                rafId1 = window.requestAnimationFrame(() => {
+                rafId1 = scheduleFrame(() => {
                     if (settled) return;
 
                     rafId1 = null;
@@ -256,6 +304,7 @@ export function createStartupTaskSchedulerFeature({
              */
             if (!primaryLayer) {
                 tileLoaded = true;
+                readyToFinishAfterTile = true;
 
                 renderCompleteKey = map.on('rendercomplete', () => {
                     if (settled) return;
@@ -272,6 +321,7 @@ export function createStartupTaskSchedulerFeature({
                  */
                 if (!source) {
                     tileLoaded = true;
+                    readyToFinishAfterTile = true;
 
                     renderCompleteKey = map.on('rendercomplete', () => {
                         if (settled) return;
@@ -280,47 +330,96 @@ export function createStartupTaskSchedulerFeature({
                         maybeFinish();
                     });
                 } else {
+                    tileKeys.push(
+                        source.on('tileloadstart', () => {
+                            if (settled) return;
+                            started += 1;
+                            inFlight += 1;
+                            if (errorSoftTimer) {
+                                clearTimeout(errorSoftTimer);
+                                errorSoftTimer = null;
+                            }
+                        }),
+                    );
+
                     /**
-                     * 关键监听：
-                     *
                      * tileloadend 表示真实底图瓦片加载完成。
-                     *
-                     * 注意：
-                     * tileloadend 本身不能 finish。
-                     * 它只负责将 tileLoaded 置为 true。
+                     * 仅当确有观察到 tileloadstart 且所有在途瓦片已清空时立即进入 rendercomplete + 双 rAF；
+                     * 否则等待短 settle 窗口（默认 250ms）。
                      */
                     tileKeys.push(
                         source.on('tileloadend', () => {
                             if (settled) return;
 
+                            inFlight = Math.max(0, inFlight - 1);
+                            loaded += 1;
                             tileLoaded = true;
 
-                            // 不在这里 finish。
-                            // 必须等 tileloadend 后的 rendercomplete。
+                            if (errorSoftTimer) {
+                                clearTimeout(errorSoftTimer);
+                                errorSoftTimer = null;
+                            }
+
+                            if (started > 0 && inFlight === 0) {
+                                if (settleTimer) {
+                                    clearTimeout(settleTimer);
+                                    settleTimer = null;
+                                }
+                                readyToFinishAfterTile = true;
+                            } else if (!settleTimer) {
+                                settleTimer = setTimeout(() => {
+                                    settleTimer = null;
+                                    readyToFinishAfterTile = true;
+                                    maybeFinish();
+                                }, Math.min(settleDelayMs, timeoutMs));
+                            }
+
                             maybeFinish();
                         }),
                     );
 
                     /**
-                     * tileloaderror 故意不处理。
-                     *
-                     * 失败瓦片不能被当作“首屏成功”。
-                     * 最终依赖 timeout 兜底。
+                     * tileloaderror 不计入成功加载，但用于快速解除首屏阻塞：
+                     * - 不在单张边角/提前到达的错误瓦片上立刻撤罩，改为启动短宽限窗口等待同批瓦片响应；
+                     * - 若仍有其他瓦片在途，启动 errorSoftLimitMs 软上限兜底。
                      */
+                    tileKeys.push(
+                        source.on('tileloaderror', () => {
+                            if (settled) return;
+
+                            inFlight = Math.max(0, inFlight - 1);
+                            failed += 1;
+
+                            if (loaded === 0) {
+                                if (started > 0 && inFlight === 0 && failed >= started) {
+                                    finish();
+                                    return;
+                                }
+                                if (!errorSoftTimer) {
+                                    const delay = inFlight === 0 && failed > 0
+                                        ? Math.min(300, errorSoftLimitMs, timeoutMs)
+                                        : Math.min(errorSoftLimitMs, timeoutMs);
+                                    errorSoftTimer = setTimeout(() => {
+                                        errorSoftTimer = null;
+                                        if (!settled && loaded === 0) {
+                                            finish();
+                                        }
+                                    }, delay);
+                                }
+                            } else if (started > 0 && inFlight === 0) {
+                                if (settleTimer) {
+                                    clearTimeout(settleTimer);
+                                    settleTimer = null;
+                                }
+                                readyToFinishAfterTile = true;
+                                maybeFinish();
+                            }
+                        }),
+                    );
 
                     /**
                      * rendercomplete：
-                     *
-                     * 第一次 rendercomplete 如果发生在 tileloadend
-                     * 之前，直接忽略。
-                     *
-                     * 只有真正的：
-                     *
-                     * tileloadend
-                     *      ↓
-                     * rendercomplete
-                     *
-                     * 才允许进入最终 Paint 确认。
+                     * 只有真正的 tileloadend → rendercomplete 才允许进入最终 Paint 确认。
                      */
                     renderCompleteKey = map.on('rendercomplete', () => {
                         if (settled) return;
@@ -337,9 +436,7 @@ export function createStartupTaskSchedulerFeature({
             }
 
             /**
-             * 最终安全兜底。
-             *
-             * MapContainer 已经把这里配置成 15000ms。
+             * 最终安全兜底（默认 6000ms；缺 token 时调用方传入 3000ms）。
              */
             timer = setTimeout(() => {
                 finish();

@@ -29,6 +29,7 @@ export interface ReconcileResult {
     nextRecords: CesiumLayerRecord[];
     added: CesiumLayerRecord[];
     removedIds: string[];
+    changed: boolean;
 }
 
 /**
@@ -70,16 +71,29 @@ export function reconcileImportedRecords(
         }
     }
 
+    let fieldsChanged = false;
     for (const record of kept) {
         const nextCount = featureCountById.get(record.id);
         if (nextCount !== undefined && record.featureCount !== nextCount) {
             record.featureCount = nextCount;
+            fieldsChanged = true;
         }
         if (!nodataById.has(record.id)) continue;
-        record.nodataValue = nodataById.get(record.id) ?? null;
-        record.rasterColorRamp = colorRampById.get(record.id) ?? null;
+        const nextNodata = nodataById.get(record.id) ?? null;
+        if (record.nodataValue !== nextNodata) {
+            record.nodataValue = nextNodata;
+            fieldsChanged = true;
+        }
+        const nextRamp = colorRampById.get(record.id) ?? null;
+        if (record.rasterColorRamp !== nextRamp) {
+            record.rasterColorRamp = nextRamp;
+            fieldsChanged = true;
+        }
         const bands = bandCountById.get(record.id);
-        if (bands !== undefined) record.rasterBandCount = bands;
+        if (bands !== undefined && record.rasterBandCount !== bands) {
+            record.rasterBandCount = bands;
+            fieldsChanged = true;
+        }
     }
 
     const keptById = new Map<string, CesiumLayerRecord>();
@@ -89,15 +103,27 @@ export function reconcileImportedRecords(
         if (!record) continue;
         if (record.labelVisible === undefined && typeof item.labelVisible === 'boolean') {
             record.labelVisible = item.labelVisible;
+            fieldsChanged = true;
         }
         if (record.type === 'tif') {
             const next = item.canTransferTo2D === true;
-            if (record.canTransferTo2D !== next) record.canTransferTo2D = next;
+            if (record.canTransferTo2D !== next) {
+                record.canTransferTo2D = next;
+                fieldsChanged = true;
+            }
         }
         if (Array.isArray(item.extrusionFields)) {
-            record.extrusionFields = item.extrusionFields;
+            const prevFields = record.extrusionFields;
+            const fieldsEqual = Array.isArray(prevFields)
+                && prevFields.length === item.extrusionFields.length
+                && prevFields.every((f, idx) => f === item.extrusionFields![idx]);
+            if (!fieldsEqual) {
+                record.extrusionFields = item.extrusionFields;
+                fieldsChanged = true;
+            }
             if (record.extrusionField === undefined && typeof item.extrusionField === 'string') {
                 record.extrusionField = item.extrusionField;
+                fieldsChanged = true;
             } else if (
                 typeof record.extrusionField === 'string' &&
                 record.extrusionField !== '' &&
@@ -105,6 +131,7 @@ export function reconcileImportedRecords(
             ) {
                 // 用户所选字段已不在新的候选列表中：回落「不拉伸」，避免菜单值落在选项之外
                 record.extrusionField = '';
+                fieldsChanged = true;
             }
         }
     }
@@ -157,5 +184,6 @@ export function reconcileImportedRecords(
         if (!nextIds.has(id) && !keptIds.has(id)) removedIds.push(id);
     }
 
-    return { nextRecords: [...kept, ...added], added, removedIds };
+    const changed = added.length > 0 || removedIds.length > 0 || fieldsChanged;
+    return { nextRecords: changed ? [...kept, ...added] : current, added, removedIds, changed };
 }

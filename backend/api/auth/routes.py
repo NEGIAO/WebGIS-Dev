@@ -32,6 +32,7 @@ from .guest_token import (
 from .oauth import (
     bind_oauth_account_to_username_sync,
     build_frontend_redirect,
+    consume_oauth_login_ticket,
     consume_oauth_ticket,
     create_oauth_ticket,
     list_user_oauth_accounts_sync,
@@ -152,6 +153,7 @@ __all__ = [
     "fetch_oauth_profile",
     "create_oauth_ticket",
     "build_frontend_redirect",
+    "consume_oauth_login_ticket",
     "consume_oauth_ticket",
     "bind_oauth_account_to_username_sync",
     "list_user_oauth_accounts_sync",

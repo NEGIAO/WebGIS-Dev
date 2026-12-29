@@ -32,7 +32,17 @@ export interface IpLocationCandidate {
     ipResult: any;
 }
 
+const IP_LOCATION_CACHE_TTL_MS = 60 * 1000;
 let autoMarkPromise: Promise<boolean> | null = null;
+const ipLocationInFlight = new Map<string, Promise<IpLocationCandidate | null>>();
+const ipLocationCache = new Map<string, { value: IpLocationCandidate; expiresAt: number }>();
+
+/** 清理 IP 定位候选缓存、在途映射与自动标记一次性 Promise（供单元测试使用）。 */
+export function clearIpLocationCandidateCache(): void {
+    autoMarkPromise = null;
+    ipLocationInFlight.clear();
+    ipLocationCache.clear();
+}
 
 /**
  * 将 IP 定位返回的城市范围统一归一化到 WGS-84（[minLon, minLat, maxLon, maxLat]）。
@@ -65,40 +75,70 @@ export async function fetchIpLocationCandidate(
     ip = '',
     preferFreeService = false,
 ): Promise<IpLocationCandidate | null> {
-    const result: any = await apiLocationIpLocate(ip, {
-        preferFreeService,
-        silent: true,
-    });
-    if (!result?.ok) return null;
-
-    const rawExtent = Array.isArray(result.extent) && result.extent.length >= 4 ? result.extent : null;
-    const coordSystem = result.coordSystem ?? (result.source === 'amap' ? 'gcj02' : null);
-    const extent = rawExtent ? normalizeIpExtentToWgs84(rawExtent, coordSystem) : null;
-    const center = extent && extent.every(Number.isFinite) ? getExtentCenter(extent) : null;
-
-    let lon: number;
-    let lat: number;
-    let accuracyMeters: number;
-
-    if (center && extent) {
-        // 旧版：范围按 coordSystem 归一化为 WGS-84 后取中心与精度估算
-        lon = center.lon;
-        lat = center.lat;
-        accuracyMeters = estimateExtentAccuracyMeters(extent);
-    } else {
-        // 新版：后端直接返回经纬度（WGS-84），无 extent 不阻断定位成功。
-        // 修复：后端可能返回 null（如高德未给经纬度），Number(null)=0 会被误判为
-        // 有效坐标 (0,0) 并把地图定位到几内亚湾——必须先校验原始值是有限数。
-        const rawLng = result.longitude;
-        const rawLat = result.latitude;
-        if (!Number.isFinite(rawLng) || !Number.isFinite(rawLat)) return null;
-        lon = Number(rawLng);
-        lat = Number(rawLat);
-        accuracyMeters = 50000;
+    const normalizedIp = String(ip || '').trim();
+    const cacheKey = `${normalizedIp}|${preferFreeService ? '1' : '0'}`;
+    const now = Date.now();
+    const cached = ipLocationCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+        return cached.value;
+    }
+    if (cached) {
+        ipLocationCache.delete(cacheKey);
     }
 
-    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
-    return { source: 'ip', lon, lat, accuracyMeters, ipResult: result };
+    const inFlight = ipLocationInFlight.get(cacheKey);
+    if (inFlight) {
+        return inFlight;
+    }
+
+    const request = (async (): Promise<IpLocationCandidate | null> => {
+        const result: any = await apiLocationIpLocate(normalizedIp, {
+            preferFreeService,
+            silent: true,
+        });
+        if (!result?.ok) return null;
+
+        const rawExtent = Array.isArray(result.extent) && result.extent.length >= 4 ? result.extent : null;
+        const coordSystem = result.coordSystem ?? (result.source === 'amap' ? 'gcj02' : null);
+        const extent = rawExtent ? normalizeIpExtentToWgs84(rawExtent, coordSystem) : null;
+        const center = extent && extent.every(Number.isFinite) ? getExtentCenter(extent) : null;
+
+        let lon: number;
+        let lat: number;
+        let accuracyMeters: number;
+
+        if (center && extent) {
+            // 旧版：范围按 coordSystem 归一化为 WGS-84 后取中心与精度估算
+            lon = center.lon;
+            lat = center.lat;
+            accuracyMeters = estimateExtentAccuracyMeters(extent);
+        } else {
+            // 新版：后端直接返回经纬度（WGS-84），无 extent 不阻断定位成功。
+            // 修复：后端可能返回 null（如高德未给经纬度），Number(null)=0 会被误判为
+            // 有效坐标 (0,0) 并把地图定位到几内亚湾——必须先校验原始值是有限数。
+            const rawLng = result.longitude;
+            const rawLat = result.latitude;
+            if (!Number.isFinite(rawLng) || !Number.isFinite(rawLat)) return null;
+            lon = Number(rawLng);
+            lat = Number(rawLat);
+            accuracyMeters = 50000;
+        }
+
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+        const candidate: IpLocationCandidate = { source: 'ip', lon, lat, accuracyMeters, ipResult: result };
+        ipLocationCache.set(cacheKey, {
+            value: candidate,
+            expiresAt: Date.now() + IP_LOCATION_CACHE_TTL_MS,
+        });
+        return candidate;
+    })().finally(() => {
+        if (ipLocationInFlight.get(cacheKey) === request) {
+            ipLocationInFlight.delete(cacheKey);
+        }
+    });
+
+    ipLocationInFlight.set(cacheKey, request);
+    return request;
 }
 
 /**

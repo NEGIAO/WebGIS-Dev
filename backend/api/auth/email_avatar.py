@@ -184,6 +184,20 @@ async def close_gravatar_client() -> None:
             await client.aclose()
 
 
+def peek_cached_gravatar_avatar_url(email: Optional[str], *, size: int = 200) -> tuple[bool, str]:
+    """纯内存查询 Gravatar 探测缓存（零网络 IO）；跳过域名或命中返回 `(True, url)`，冷未命中返回 `(False, '')`。"""
+    normalized = _normalize_email(email)
+    if not normalized or "@" not in normalized:
+        return True, ""
+    _, domain = normalized.split("@", 1)
+    if _should_skip_probe_domain(domain):
+        return True, ""
+    resolved_size = max(32, min(640, int(size)))
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    cache_key = f"{digest}:{resolved_size}"
+    return _get_cached_gravatar_probe(cache_key)
+
+
 async def probe_gravatar_avatar_url(
     email: Optional[str],
     *,

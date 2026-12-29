@@ -2,6 +2,7 @@ const AUTH_TOKEN_KEY = 'webgis_auth_token';
 const AUTH_USER_KEY = 'webgis_auth_user';
 const GUEST_DEVICE_ID_KEY = 'webgis_guest_device_id';
 const PENDING_POSITION_CODE_KEY = 'webgis_pending_position_code';
+export const RUNTIME_MAP_TOKENS_SESSION_KEY = 'webgis_runtime_map_tokens_v1';
 export const AUTH_CHANGED_EVENT = 'webgis:auth-changed';
 /** 会话过期统一事件：任意 API 检测到 token 失效后派发，由 main.ts 统一提示并跳 /register */
 export const SESSION_EXPIRED_EVENT = 'webgis:session-expired';
@@ -80,6 +81,10 @@ export function setAuthSession(payload: any = {}) {
         return;
     }
 
+    if (String(storage.getItem(AUTH_TOKEN_KEY) || '').trim() !== token) {
+        storage.removeItem(RUNTIME_MAP_TOKENS_SESSION_KEY);
+    }
+
     storage.setItem(AUTH_TOKEN_KEY, token);
     storage.setItem(AUTH_USER_KEY, JSON.stringify(user));
     // 重新登录后允许再次触发会话过期提醒（跨过上一次的合并窗口）
@@ -93,6 +98,7 @@ export function clearAuthSession() {
 
     storage.removeItem(AUTH_TOKEN_KEY);
     storage.removeItem(AUTH_USER_KEY);
+    storage.removeItem(RUNTIME_MAP_TOKENS_SESSION_KEY);
     emitAuthChanged();
 }
 

@@ -226,6 +226,7 @@ backend/
 │   ├── test_georef_pillow_hardening.py            # Pillow 解码白名单、Image.MAX_IMAGE_PIXELS 锁定、畸形 TIFF/损坏图片 400 与瓦片探测尺寸门禁回归（V3.7.54）
 │   ├── test_georef_from_geotiff.py                # 自有 GeoTIFF 提取 .georef.json 与 PNG 导出回归（UTM 零像素/16 位 RGBA 与 NoData/CGCS2000 42 带/旋转校正/非法 400）
 │   ├── test_georef_vectorize.py                   # 影像矢量化引擎与 HTTP 契约回归：GeoTIFF 直入、PNG+sidecar/内嵌 tEXt、高德浅色底图防吞没、Alpha 提取、多色合并、内环空洞与 RFC 7946 环序、CORS 响应头、400/413/VRT/500 安全边界（2026-12-25）
+│   ├── test_phase5_backend_perf.py                # Phase 5 后端性能回归：ETag/304/Cache-Control/CORS max-age、空在线零写库、token_sig 索引回填、OAuth 单查、ip_geo 总预算、/models 404 与 default_ai 跳 runtime、log_visit 单 fsync、stdlib sqlite3 download_task、Wayback 12h 跳过、纯 ASGI 中间件 413 CORS 与瓦片任务内 DNS 复用（2026-12-29）
 │
 └── core/                                          # 横切基础能力
     ├── __init__.py                                # 包初始化

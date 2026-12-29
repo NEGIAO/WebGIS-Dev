@@ -1,6 +1,6 @@
 /** 认证页挑战宿主：运行时公开配置为唯一来源，密钥永不进入前端。 */
 import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type PropType } from 'vue';
-import { apiGetPublicConfig } from '@/api/backend/runtime';
+import { BACKEND_BASE_URL, stripTrailingSlash } from '@/config/publicRuntime';
 import { useLocale } from '@common/app/useLocale';
 import {
     createTurnstileChallenge,
@@ -10,6 +10,52 @@ import {
     type TurnstileConfig,
     type TurnstileGateStatus,
 } from '../composables/useTurnstile';
+
+/** 公开配置轻量化拉取（原生 fetch，避免 /register 为读 Turnstile 开关静态拉入 axios） */
+let cachedTurnstileConfig: TurnstileConfig | null = null;
+let inflightTurnstileConfig: Promise<TurnstileConfig> | null = null;
+
+const TURNSTILE_CONFIG_TIMEOUT_MS = 10_000;
+
+function fetchTurnstilePublicConfig(): Promise<TurnstileConfig> {
+    if (cachedTurnstileConfig) return Promise.resolve(cachedTurnstileConfig);
+    if (inflightTurnstileConfig) return inflightTurnstileConfig;
+    const url = `${stripTrailingSlash(BACKEND_BASE_URL)}/api/config/public`;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timerId = controller
+        ? setTimeout(() => controller.abort(), TURNSTILE_CONFIG_TIMEOUT_MS)
+        : null;
+    inflightTurnstileConfig = fetch(url, {
+        method: 'GET',
+        credentials: 'omit',
+        headers: { Accept: 'application/json' },
+        ...(controller ? { signal: controller.signal } : {}),
+    })
+        .then(async (res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const body: any = await res.json();
+            const data = body?.data ?? body;
+            const mode = data?.turnstile?.mode ?? 'off';
+            if (!['off', 'log', 'enforce'].includes(mode)) {
+                throw new Error('auth.turnstileUnavailable');
+            }
+            const config: TurnstileConfig = {
+                mode,
+                siteKey: String(data?.turnstile?.site_key || ''),
+            };
+            cachedTurnstileConfig = config;
+            return config;
+        })
+        .catch((err) => {
+            cachedTurnstileConfig = null;
+            throw err;
+        })
+        .finally(() => {
+            if (timerId !== null) clearTimeout(timerId);
+            inflightTurnstileConfig = null;
+        });
+    return inflightTurnstileConfig;
+}
 
 export default defineComponent({
     name: 'TurnstileWidget',
@@ -33,14 +79,7 @@ export default defineComponent({
         const gateNotice = ref('');
         const isAuto = computed(() => props.auto);
         /** 公开配置复用模块级缓存；失败时允许重试。 */
-        const getConfig = (): Promise<TurnstileConfig> => {
-            return apiGetPublicConfig({ silent: true }).then((response: any) => {
-                const data = response?.data ?? response;
-                const mode = data?.turnstile?.mode ?? 'off';
-                if (!['off', 'log', 'enforce'].includes(mode)) throw new Error('auth.turnstileUnavailable');
-                return { mode, siteKey: String(data?.turnstile?.site_key || '') };
-            });
-        };
+        const getConfig = (): Promise<TurnstileConfig> => fetchTurnstilePublicConfig();
         const getContainer = async () => {
             await nextTick();
             return host.value;

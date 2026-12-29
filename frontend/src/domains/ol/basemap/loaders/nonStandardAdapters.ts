@@ -7,8 +7,8 @@
  * nonStandardAdapter 字符串 ID，不持有此表。
  */
 
-import { buildBaiduTileAdapter, buildBingQuadKeyAdapter, buildMapsForFreeAdapter } from '@ol/tile-source';
-import type { NonStandardXYZAdapter } from '@ol/tile-source';
+import { buildBaiduTileAdapter, buildBingQuadKeyAdapter, buildMapsForFreeAdapter } from '@ol/tile-source/xyzSource';
+import type { NonStandardXYZAdapter } from '@ol/tile-source/types';
 
 export const NON_STANDARD_XYZ_ADAPTERS: Record<string, NonStandardXYZAdapter> = {
     // V3.7.16：Bing 使用 quadkey 而非 XYZ，由 xyzSource 的通用适配器编码

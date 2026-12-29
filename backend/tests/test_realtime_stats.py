@@ -698,7 +698,7 @@ def test_login_readonly_dependency_does_not_mark_presence(monkeypatch):
     session = asyncio.run(dependencies.require_login_readonly(fake_request))
     assert session["username"] == "alice"
     assert calls == []
-    assert seen == [True]
+    assert seen == [False]
 
     asyncio.run(dependencies.require_login(fake_request))
     assert len(calls) == 1

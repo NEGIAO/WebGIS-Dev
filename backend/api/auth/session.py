@@ -57,6 +57,12 @@ def _apply_logout_duration_sync(
     )
 
 
+def compute_session_token_sig(token: str) -> str:
+    """计算会话 token 的 16 位 SHA-256 短指纹（用于 sessions.token_sig 索引与在线追踪）。"""
+    raw = str(token or "").strip()
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16] if raw else ""
+
+
 def _create_session_sync(
     username: str,
     role: str,
@@ -70,6 +76,7 @@ def _create_session_sync(
     now = _utc_now()
     expires_at = now + timedelta(hours=SESSION_EXPIRE_HOURS)
     token = secrets.token_urlsafe(32)
+    token_sig = compute_session_token_sig(token)
     resolved_role = normalize_role(role, username)
 
     with _db_connection() as conn:
@@ -92,43 +99,84 @@ def _create_session_sync(
             )
         except Exception:
             logger.warning("清理同设备旧会话失败，继续签发新 token", exc_info=True)
-        conn.execute(
-            """
-            INSERT INTO sessions (
-                token,
-                username,
-                role,
-                guest_uid,
-                guest_device_id,
-                ip,
-                user_agent,
-                requires_email_binding,
-                created_at,
-                expires_at,
-                last_seen_at,
-                ip_city,
-                ip_region,
-                ip_country
+        try:
+            conn.execute(
+                """
+                INSERT INTO sessions (
+                    token,
+                    token_sig,
+                    username,
+                    role,
+                    guest_uid,
+                    guest_device_id,
+                    ip,
+                    user_agent,
+                    requires_email_binding,
+                    created_at,
+                    expires_at,
+                    last_seen_at,
+                    ip_city,
+                    ip_region,
+                    ip_country
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    token,
+                    token_sig,
+                    username,
+                    resolved_role,
+                    str(guest_uid or "").strip(),
+                    _normalize_guest_device_id(guest_device_id),
+                    ip,
+                    user_agent,
+                    1 if requires_email_binding else 0,
+                    _iso(now),
+                    _iso(expires_at),
+                    _iso(now),  # 登录即在线（V3.4.60 在线判定心跳基点）
+                    str(geo.city if geo else "") or "",
+                    str(geo.region if geo else "") or "",
+                    str(geo.country if geo else "") or "",
+                ),
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                token,
-                username,
-                resolved_role,
-                str(guest_uid or "").strip(),
-                _normalize_guest_device_id(guest_device_id),
-                ip,
-                user_agent,
-                1 if requires_email_binding else 0,
-                _iso(now),
-                _iso(expires_at),
-                _iso(now),  # 登录即在线（V3.4.60 在线判定心跳基点）
-                str(geo.city if geo else "") or "",
-                str(geo.region if geo else "") or "",
-                str(geo.country if geo else "") or "",
-            ),
-        )
+        except sqlite3.OperationalError:
+            conn.execute(
+                """
+                INSERT INTO sessions (
+                    token,
+                    username,
+                    role,
+                    guest_uid,
+                    guest_device_id,
+                    ip,
+                    user_agent,
+                    requires_email_binding,
+                    created_at,
+                    expires_at,
+                    last_seen_at,
+                    ip_city,
+                    ip_region,
+                    ip_country
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    token,
+                    username,
+                    resolved_role,
+                    str(guest_uid or "").strip(),
+                    _normalize_guest_device_id(guest_device_id),
+                    ip,
+                    user_agent,
+                    1 if requires_email_binding else 0,
+                    _iso(now),
+                    _iso(expires_at),
+                    _iso(now),
+                    str(geo.city if geo else "") or "",
+                    str(geo.region if geo else "") or "",
+                    str(geo.country if geo else "") or "",
+                ),
+            )
         conn.commit()
 
     return {
@@ -290,16 +338,71 @@ def _get_session_sync(
                         "avatar_url": str(user_data.get("avatar_url") or "").strip(),
                         "user_created_at": str(user_data.get("created_at") or ""),
                         "requires_email_binding": requires_binding,
+                        "_user_row": dict(user_data),
                     }
                 )
         else:
             data["requires_email_binding"] = False
+            if resolved_role == "guest":
+                try:
+                    guest_uid_val = str(data.get("guest_uid") or "").strip()
+                    uname_val = str(data.get("username") or "").strip()
+                    if guest_uid_val:
+                        guest_row = conn.execute(
+                            "SELECT id, display_name, avatar_index FROM guest_identity_records WHERE guest_uid = ?",
+                            (guest_uid_val,),
+                        ).fetchone()
+                    elif uname_val:
+                        guest_row = conn.execute(
+                            "SELECT id, display_name, avatar_index FROM guest_identity_records WHERE username = ?",
+                            (uname_val,),
+                        ).fetchone()
+                    else:
+                        guest_row = None
+                    if guest_row is not None:
+                        g = dict(guest_row)
+                        data["guest_no"] = max(0, int(g.get("id") or 0))
+                        data["avatar_index"] = _normalize_avatar_index(g.get("avatar_index"))
+                        g_display = str(g.get("display_name") or "").strip()
+                        if g_display:
+                            data["display_name"] = g_display
+                except Exception:
+                    pass
 
+        data["_verified_active"] = True
         return data
 
 
+def _update_session_geo_if_active_sync(token: str, geo: RequestGeo) -> bool:
+    """后台异步解析完成后回填会话 IP 归属地（仅更新未过期且尚无城市的活跃会话）。"""
+    clean_token = str(token or "").strip()
+    if not clean_token or geo is None or not getattr(geo, "resolved", False):
+        return False
+    city = str(geo.city or "")
+    region = str(geo.region or "")
+    country = str(geo.country or "")
+    if not (city or region or country):
+        return False
+    now_iso = _iso(_utc_now())
+    try:
+        with _db_connection() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE sessions
+                SET ip_city = ?, ip_region = ?, ip_country = ?
+                WHERE token = ? AND expires_at > ? AND (ip_city IS NULL OR ip_city = '')
+                """,
+                (city, region, country, clean_token, now_iso),
+            )
+            conn.commit()
+            return int(cursor.rowcount or 0) > 0
+    except Exception:
+        logger.debug("异步回填会话 IP 归属地失败", exc_info=True)
+        return False
+
+
 def is_session_signature_active_sync(session_sig: str) -> bool:
-    """检查给定会话短指纹是否在 sessions 表中仍存在未过期有效会话。"""
+    """检查给定会话短指纹是否在 sessions 表中仍存在未过期有效会话（优先走 token_sig 索引）。"""
     sig = str(session_sig or "").strip()
     if not sig:
         return False
@@ -307,44 +410,109 @@ def is_session_signature_active_sync(session_sig: str) -> bool:
     now_iso = _iso(now)
     created_cutoff_iso = _iso(now - timedelta(hours=SESSION_EXPIRE_HOURS))
     with _db_connection() as conn:
-        rows = conn.execute(
-            "SELECT token FROM sessions WHERE expires_at > ? AND created_at > ?",
-            (now_iso, created_cutoff_iso),
-        ).fetchall()
+        try:
+            hit = conn.execute(
+                "SELECT 1 FROM sessions WHERE token_sig = ? AND expires_at > ? AND created_at > ? LIMIT 1",
+                (sig, now_iso, created_cutoff_iso),
+            ).fetchone()
+            if hit is not None:
+                return True
+            legacy_rows = conn.execute(
+                "SELECT token FROM sessions WHERE (token_sig IS NULL OR token_sig = '') AND expires_at > ? AND created_at > ?",
+                (now_iso, created_cutoff_iso),
+            ).fetchall()
+            matched_tokens = []
+            backfills = []
+            for row in legacy_rows:
+                token = str(row["token"] if hasattr(row, "keys") else row[0] or "")
+                if not token:
+                    continue
+                computed = compute_session_token_sig(token)
+                backfills.append((computed, token))
+                if computed == sig:
+                    matched_tokens.append(token)
+            if backfills:
+                try:
+                    conn.executemany(
+                        "UPDATE sessions SET token_sig = ? WHERE token = ?",
+                        backfills,
+                    )
+                    conn.commit()
+                except Exception:
+                    pass
+            return bool(matched_tokens)
+        except sqlite3.OperationalError:
+            rows = conn.execute(
+                "SELECT token FROM sessions WHERE expires_at > ? AND created_at > ?",
+                (now_iso, created_cutoff_iso),
+            ).fetchall()
     for row in rows:
         token = str(row["token"] if hasattr(row, "keys") else row[0] or "")
-        if token and hashlib.sha256(token.encode("utf-8")).hexdigest()[:16] == sig:
+        if token and compute_session_token_sig(token) == sig:
             return True
     return False
 
 
-def revoke_sessions_by_signature_sync(session_sig: str) -> int:
-    """按会话令牌短指纹提前失效 sessions 行（僵尸用户超时回收）。
+_DEFAULT_IS_SESSION_SIGNATURE_ACTIVE_SYNC = is_session_signature_active_sync
 
-    把匹配行的 expires_at 更新为当前时间，使令牌立即无效；后续 _get_session_sync
-    命中 expires_at <= now 会按 expired 归档并删除。返回受影响行数。
-    """
+
+def revoke_sessions_by_signature_sync(session_sig: str) -> int:
+    """按会话令牌短指纹提前失效 sessions 行（优先走 token_sig 索引）。"""
     sig = str(session_sig or "").strip()
     if not sig:
         return 0
     now_iso = _iso(_utc_now())
     with _db_connection() as conn:
-        rows = conn.execute("SELECT token FROM sessions").fetchall()
-        matched = []
-        for row in rows:
-            token = str(row["token"] if hasattr(row, "keys") else row[0] or "")
-            if not token:
-                continue
-            if hashlib.sha256(token.encode("utf-8")).hexdigest()[:16] == sig:
-                matched.append(token)
-        if not matched:
-            return 0
-        conn.executemany(
-            "UPDATE sessions SET expires_at = ? WHERE token = ?",
-            [(now_iso, token) for token in matched],
-        )
-        conn.commit()
-    return len(matched)
+        try:
+            cursor = conn.execute(
+                "UPDATE sessions SET expires_at = ? WHERE token_sig = ?",
+                (now_iso, sig),
+            )
+            revoked = int(cursor.rowcount or 0)
+            legacy_rows = conn.execute(
+                "SELECT token FROM sessions WHERE token_sig IS NULL OR token_sig = ''"
+            ).fetchall()
+            matched = []
+            backfills = []
+            for row in legacy_rows:
+                token = str(row["token"] if hasattr(row, "keys") else row[0] or "")
+                if not token:
+                    continue
+                computed = compute_session_token_sig(token)
+                backfills.append((computed, token))
+                if computed == sig:
+                    matched.append(token)
+            if backfills:
+                conn.executemany(
+                    "UPDATE sessions SET token_sig = ? WHERE token = ?",
+                    backfills,
+                )
+            if matched:
+                conn.executemany(
+                    "UPDATE sessions SET expires_at = ? WHERE token = ?",
+                    [(now_iso, token) for token in matched],
+                )
+                revoked += len(matched)
+            if revoked or backfills:
+                conn.commit()
+            return revoked
+        except sqlite3.OperationalError:
+            rows = conn.execute("SELECT token FROM sessions").fetchall()
+            matched = []
+            for row in rows:
+                token = str(row["token"] if hasattr(row, "keys") else row[0] or "")
+                if not token:
+                    continue
+                if compute_session_token_sig(token) == sig:
+                    matched.append(token)
+            if not matched:
+                return 0
+            conn.executemany(
+                "UPDATE sessions SET expires_at = ? WHERE token = ?",
+                [(now_iso, token) for token in matched],
+            )
+            conn.commit()
+            return len(matched)
 
 
 def _delete_session_sync(token: str) -> None:

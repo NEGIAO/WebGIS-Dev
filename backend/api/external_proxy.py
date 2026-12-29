@@ -693,7 +693,11 @@ async def proxy_epsg_proj4(
     # pyproj 查询含同步 SQLite 读与基准转换检索，放入线程池避免阻塞事件循环（与 api/crs.py 一致）
     local_proj4 = await asyncio.to_thread(get_epsg_proj4, code)
     if local_proj4:
-        return Response(content=local_proj4, media_type="text/plain; charset=utf-8")
+        return Response(
+            content=local_proj4,
+            media_type="text/plain; charset=utf-8",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
 
     text, _content_type = await _request_upstream_text(
         request,
@@ -705,7 +709,11 @@ async def proxy_epsg_proj4(
     if not normalized or "not found" in normalized.lower():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应 EPSG 定义")
 
-    return Response(content=normalized, media_type="text/plain; charset=utf-8")
+    return Response(
+        content=normalized,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.get("/ipapi/country")

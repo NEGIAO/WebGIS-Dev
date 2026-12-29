@@ -565,13 +565,12 @@ def test_buffer_and_multi_ring_buffer_quad_segs_64_and_finite_validation():
 def test_download_conditional_update_does_not_overwrite_cancelled(tmp_path, monkeypatch):
     """并发取消后，update_task_if_active 与 _process_download_task 不得把 cancelled 覆盖为 success。"""
     from types import SimpleNamespace
-    from sqlmodel import SQLModel, create_engine
     from domains.tiles.download import download as tile_dl
     from domains.tiles.download import download_task
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'tasks.db'}", echo=False)
-    SQLModel.metadata.create_all(engine)
-    monkeypatch.setattr(download_task, "_engine", engine)
+    monkeypatch.setattr(download_task, "_db_path", str(tmp_path / "tasks.db"))
+    monkeypatch.setattr(download_task, "_engine", None)
+    download_task.init_download_task_db()
 
     download_task.create_task("t-cancel-race", file_path=str(tmp_path / "out.tif"), username="alice", tile_count=4)
     download_task.update_task("t-cancel-race", status="cancelled", message="用户取消")

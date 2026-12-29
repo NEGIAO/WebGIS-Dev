@@ -287,6 +287,42 @@ def create_oauth_ticket(kind: str, provider: str, payload: Dict[str, Any]) -> st
     return ticket
 
 
+def consume_oauth_login_ticket(ticket: str) -> tuple[str, Dict[str, Any]]:
+    """单主键查询并原子消费一次性 OAuth 登录 ticket（消除多 provider 循环查库）。"""
+    now_ts = int(_utc_now().timestamp())
+    normalized_ticket = str(ticket or "").strip()
+    if not normalized_ticket:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth ticket 无效或已过期")
+
+    with _db_connection() as conn:
+        row = conn.execute(
+            "SELECT kind, provider, payload, expires_at FROM oauth_tickets WHERE ticket = ?",
+            (normalized_ticket,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth ticket 无效或已过期")
+        data = dict(row)
+        provider = str(data.get("provider") or "").strip().lower()
+        if data.get("kind") != "login" or provider not in SUPPORTED_OAUTH_PROVIDERS:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth ticket 类型不匹配")
+        if int(data.get("expires_at") or 0) <= now_ts:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth ticket 无效或已过期")
+        cursor = conn.execute(
+            "DELETE FROM oauth_tickets WHERE ticket = ? AND kind = 'login' AND provider = ?",
+            (normalized_ticket, provider),
+        )
+        conn.commit()
+
+    if int(cursor.rowcount or 0) <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth ticket 无效或已过期")
+
+    try:
+        payload = json.loads(str(data.get("payload") or "{}"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth ticket 数据损坏")
+    return provider, (payload if isinstance(payload, dict) else {})
+
+
 def consume_oauth_ticket(kind: str, provider: str, ticket: str) -> Dict[str, Any]:
     """
     原子消费一次性 OAuth ticket：先校验 kind/provider/过期，匹配后再以带条件的

@@ -50,6 +50,11 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
     let revealTimerHandle: ReturnType<typeof later> | null = null;
 
     const shouldLoadSidePanel = ref(false);
+    watch(isSidePanelCollapsed, (collapsed) => {
+        if (!collapsed && !shouldLoadSidePanel.value) {
+            shouldLoadSidePanel.value = true;
+        }
+    });
     const activeSidePanelTab = ref('info');
     const toolboxTab = ref('layers');
     const userLayers = shallowRef<any[]>([]);
@@ -75,6 +80,12 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         },
     );
     const isAccountPanelOpen = ref(false);
+    const hasOpenedAccountPanel = ref(false);
+    watch(isAccountPanelOpen, (open) => {
+        if (open && !hasOpenedAccountPanel.value) {
+            hasOpenedAccountPanel.value = true;
+        }
+    });
     const isAccountPanelFullscreen = ref(false);
 
     const sidePanelRatio = ref(DEFAULT_SIDE_PANEL_RATIO);
@@ -393,6 +404,7 @@ export function useHomePanels(deps: UseHomePanelsDeps) {
         latestSearchPoi,
         activeFeature,
         isAccountPanelOpen,
+        hasOpenedAccountPanel,
         isAccountPanelFullscreen,
         sidePanelRatio,
         isPanelDragging,

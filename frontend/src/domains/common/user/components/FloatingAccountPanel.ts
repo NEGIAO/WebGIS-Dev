@@ -15,7 +15,7 @@ import {
 	apiStatisticsCenter,
 	apiStatisticsRealtime,
 } from '@/api/backend/statistics';
-import { getAuthToken, getAuthUser } from '@common/user/services/auth';
+import { getAuthToken, getAuthUser, setGuestUserSnapshot } from '@common/user/services/auth';
 import { commitLoginSession } from '@common/user/services/sessionCommit';
 import { useAuthStore } from '@common/user/stores/useAuthStore';
 import { useThemeStore } from '@common/app/stores/useThemeStore';
@@ -228,6 +228,9 @@ export class Instance {
 		this.userPreferencesStore = useUserPreferencesStore();
 		this.themeStore = useThemeStore();
 		this.authStore = useAuthStore();
+		if (this.authStore.user) {
+			this.user.value = { ...(this.user.value || {}), ...this.authStore.user };
+		}
 		const { t } = useLocale();
 		this.t = t;
 		this.emit = this.ctx.emit;
@@ -416,7 +419,22 @@ export class Instance {
 	//#region 生命周期
 
 	private init() {
-		// 身份变化（重新登录 / 切换账号）时重置拒绝标记，避免一次 403 永久锁死入口
+		// 身份变化（重新登录 / 切换账号 / 退出）时重置拒绝标记并同步展示态，避免残留上一账号字段
+		watch(
+			() => this.authStore.user,
+			(nextUser) => {
+				if (!nextUser) {
+					this.user.value = null;
+					return;
+				}
+				const prev = this.user.value;
+				if (!prev || prev.username !== nextUser.username || prev.role !== nextUser.role) {
+					this.user.value = { ...nextUser };
+				} else {
+					this.user.value = { ...prev, ...nextUser };
+				}
+			},
+		);
 		watch(
 			() => this.authStore.user?.username,
 			() => {
@@ -433,6 +451,22 @@ export class Instance {
 			{ immediate: true }
 		);
 
+		let didInitialOpenLoad = false;
+		const loadOpenPanelData = () => {
+			void this.syncCurrentUser();
+			if (!this.prefsLoadedOnce.value) {
+				this.prefsLoadedOnce.value = true;
+				void this.loadUserPreferences({ silent: true });
+			}
+			if (!this.modelsLoadedOnce.value) {
+				this.modelsLoadedOnce.value = true;
+				void this.loadPreferenceModelOptions({ silent: true });
+			}
+			this.loadCenterData({ silent: true });
+			this.refreshRealtimeData({ silent: true });
+			this.refreshMessages();
+		};
+
 		// 受控模式：外部 open 变化时统一走 setOpen（联动轮询启停 + 数据加载）
 		watch(
 			() => this.props.open,
@@ -442,17 +476,8 @@ export class Instance {
 				if (this.isOpen.value === normalized) return;
 				this.setOpen(normalized);
 				if (normalized) {
-					if (!this.prefsLoadedOnce.value) {
-						this.prefsLoadedOnce.value = true;
-						void this.loadUserPreferences({ silent: true });
-					}
-					if (!this.modelsLoadedOnce.value) {
-						this.modelsLoadedOnce.value = true;
-						void this.loadPreferenceModelOptions({ silent: true });
-					}
-					this.loadCenterData({ silent: true });
-					this.refreshRealtimeData({ silent: true });
-					this.refreshMessages();
+					didInitialOpenLoad = true;
+					loadOpenPanelData();
 				} else {
 					this.setFullscreen(false);
 					this.scheduleAfterPanelClose();
@@ -462,18 +487,22 @@ export class Instance {
 		);
 
 		onMounted(() => {
-			this.syncCurrentUser();
+			const initialUser = this.authStore.user || getAuthUser();
+			if (initialUser && !this.user.value) {
+				this.user.value = { ...initialUser };
+			}
+			// 路由守卫已校验并填充 authStore.user 时，闭合态挂载不再重复发 GET /api/auth/me
+			if (!didInitialOpenLoad && (this.isOpen.value || !initialUser)) {
+				void this.syncCurrentUser();
+			}
 			this.selectedAvatarIndex.value = this.userAvatarIndex.value;
 
-			// 仅在面板打开时才拉取重型账号中心数据，避免 /home 首屏闭合状态下触发 6 个重复/非必需请求
+			// 仅在面板打开时才拉取重型账号中心数据，避免 /home 首屏闭合状态下触发重复/非必需请求
 			if (this.isOpen.value) {
-				this.prefsLoadedOnce.value = true;
-				this.modelsLoadedOnce.value = true;
-				void this.loadUserPreferences({ silent: true });
-				void this.loadPreferenceModelOptions({ silent: true });
-				this.loadCenterData({ silent: true });
-				this.refreshRealtimeData({ silent: true });
-				this.refreshMessages();
+				if (!didInitialOpenLoad) {
+					didInitialOpenLoad = true;
+					loadOpenPanelData();
+				}
 				this.startCenterPolling();
 				this.startSessionTicker();
 			}
@@ -566,7 +595,12 @@ export class Instance {
 		this.user.value = merged;
 		if (hasAvatarIndex) this.selectedAvatarIndex.value = Number(merged.avatar_index ?? this.selectedAvatarIndex.value);
 		const token = getAuthToken();
-		if (token) commitLoginSession(token, merged); // 含 URL 角色同步 + authStore 回填（V3.7.7 收口）
+		if (token) {
+			commitLoginSession(token, merged); // 含 URL 角色同步 + authStore 回填（V3.7.7 收口）
+		} else {
+			setGuestUserSnapshot(merged);
+			this.authStore.user = merged;
+		}
 		return merged;
 	};
 
@@ -699,7 +733,10 @@ export class Instance {
 	public togglePanel = () => {
 		const nextOpen = !this.isOpen.value;
 		this.setOpen(nextOpen);
-		if (nextOpen) this.loadCenterData({ silent: true });
+		if (nextOpen) {
+			void this.syncCurrentUser();
+			this.loadCenterData({ silent: true });
+		}
 		if (!nextOpen) {
 			this.setFullscreen(false);
 			this.scheduleAfterPanelClose();

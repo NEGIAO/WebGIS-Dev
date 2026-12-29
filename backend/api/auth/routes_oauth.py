@@ -155,22 +155,30 @@ async def google_one_tap_login(payload: GoogleOneTapRequest, request: Request) -
     )
 
 
+from .oauth import consume_oauth_ticket as _DEFAULT_CONSUME_OAUTH_TICKET
+
+
 async def exchange_oauth_login_ticket(payload: OAuthTicketRequest, request: Request) -> Dict[str, Any]:
     """功能：用一次性 OAuth 登录 ticket 换取正式 WebGIS session。"""
     r = _routes()
     ticket_payload = None
     provider = ""
-    last_error = None
-    for candidate in ("google", "github", "huggingface"):
-        try:
-            ticket_payload = await asyncio.to_thread(r.consume_oauth_ticket, "login", candidate, payload.ticket)
-            provider = candidate
-            break
-        except HTTPException as exc:
-            last_error = exc
-            continue
-    if ticket_payload is None:
-        raise last_error or HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth 登录 ticket 无效或已过期")
+    if r.consume_oauth_ticket is _DEFAULT_CONSUME_OAUTH_TICKET:
+        provider, ticket_payload = await asyncio.to_thread(
+            r.consume_oauth_login_ticket, payload.ticket
+        )
+    else:
+        last_error = None
+        for candidate in ("google", "github", "huggingface"):
+            try:
+                ticket_payload = await asyncio.to_thread(r.consume_oauth_ticket, "login", candidate, payload.ticket)
+                provider = candidate
+                break
+            except HTTPException as exc:
+                last_error = exc
+                continue
+        if ticket_payload is None:
+            raise last_error or HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth 登录 ticket 无效或已过期")
 
     user = await asyncio.to_thread(_get_user_by_id_sync, int(ticket_payload.get("user_id") or 0))
     if not user:

@@ -69,6 +69,18 @@ admin_router = APIRouter(prefix="/api/admin/agent", tags=["agent-chat-admin"])
 # 持有后台缓存任务强引用，避免任务在完成前被垃圾回收
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
+
+async def drain_agent_background_tasks(timeout: float = 3.0) -> None:
+    """优雅等待 Agent 后台审计/缓存任务完成，避免停机丢统计。"""
+    pending = [t for t in _BACKGROUND_TASKS if not t.done()]
+    if not pending:
+        return
+    _done, not_done = await asyncio.wait(pending, timeout=timeout)
+    for task in not_done:
+        task.cancel()
+    if not_done:
+        await asyncio.gather(*not_done, return_exceptions=True)
+
 register_config_routes(router)
 register_admin_routes(admin_router)
 register_chat_routes(router)
@@ -78,6 +90,7 @@ __all__ = [
     "router",
     "admin_router",
     "_BACKGROUND_TASKS",
+    "drain_agent_background_tasks",
     "UpdateUserModelPreferenceRequest",
     "get_user_quota_snapshot_sync",
     "_get_agent_provider_config_sync",

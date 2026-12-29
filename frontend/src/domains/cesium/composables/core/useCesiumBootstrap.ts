@@ -23,9 +23,10 @@ import { useCesiumNavigation } from './useCesiumNavigation';
 import { useCesiumInfoBoxTheme } from './useCesiumInfoBoxTheme';
 import { assertGroundPlacementRegistry } from '../terrain/groundPlacementService';
 import { destroySharedLercPool } from '../../providers/terrain/ArcGISTerrainProvider';
-import { destroySharedGeoDecodePool } from '../../providers/terrain/GeoTerrainProvider';
+import { destroyRegisteredTerrainDecodePools } from '../../providers/terrain/decodeWorkerPool';
 
 const MAX_TOKEN_RETRY = 5;
+const CESIUM_BOOT_LOADING_OWNER = 'cesium-boot';
 
 export interface UseCesiumBootstrapDeps {
     active: Ref<boolean>;
@@ -61,6 +62,7 @@ export interface UseCesiumBootstrapDeps {
     cameraAttitude: Ref<{ heading: number; pitch: number; roll: number; height: number }>;
     syncTileZoomLevel: (cam: any, viewer: any) => void;
     updateGroundAtmosphereFade: () => void;
+    isGroundAtmosphereFadeActive?: () => boolean;
     setupInteractions: () => void;
     cleanupInteractions: () => void;
     cleanupTools: () => void;
@@ -71,6 +73,7 @@ export interface UseCesiumBootstrapDeps {
     cleanupCameraViewSync: () => void;
     flyToHome: (duration?: number) => any;
     cleanupAdapter: () => void;
+    resetPresentationForRetry?: () => void;
     cleanupReverseGeocodePick: () => void;
 }
 
@@ -108,6 +111,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         cameraAttitude,
         syncTileZoomLevel,
         updateGroundAtmosphereFade,
+        isGroundAtmosphereFadeActive,
         setupInteractions,
         cleanupInteractions,
         cleanupTools,
@@ -118,6 +122,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         cleanupCameraViewSync,
         flyToHome,
         cleanupAdapter,
+        resetPresentationForRetry,
         cleanupReverseGeocodePick,
     } = deps;
 
@@ -139,6 +144,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
     let cameraAttitudeScheduler: ReturnType<typeof createCameraRefreshScheduler> | null = null;
     let cleanupGroundAtmosphereFade: (() => void) | null = null;
     let cleanupRenderErrorListener: (() => void) | null = null;
+    let savedClockShouldAnimate: boolean | null = null;
     let renderErrorWindowStart = 0;
     let renderErrorRestarts = 0;
 
@@ -194,6 +200,10 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         const viewer = getViewer();
         if (!viewer || viewer.isDestroyed?.()) return;
         if (visible) {
+            if (viewer.clock && savedClockShouldAnimate !== null) {
+                viewer.clock.shouldAnimate = savedClockShouldAnimate;
+                savedClockShouldAnimate = null;
+            }
             resumeViewerRenderLoop(viewer);
             viewer.resize();
             if (cleanupAttitudeListener) cleanupAttitudeListener();
@@ -202,6 +212,10 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
             attrViewExtentSync.start();
             viewer.scene.requestRender();
         } else {
+            if (viewer.clock && savedClockShouldAnimate === null) {
+                savedClockShouldAnimate = Boolean(viewer.clock.shouldAnimate);
+                viewer.clock.shouldAnimate = false;
+            }
             cleanupAttitudeListener?.();
             cleanupAttitudeListener = null;
             cleanupCameraViewSync();
@@ -255,6 +269,12 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
 
     function resetCesiumViewerForRetry(): void {
         cesiumReady.value = false;
+        savedClockShouldAnimate = null;
+        try {
+            resetPresentationForRetry?.();
+        } catch {
+            /* ignore */
+        }
         attrViewExtentSync.stop();
         cleanupCameraViewSync();
         cleanupInteractions();
@@ -315,7 +335,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         setViewer(null);
     }
 
-    function waitForInitialSceneReady({ timeoutMs = 30000 } = {}): Promise<void> {
+    function waitForInitialSceneReady({ timeoutMs = 8000 } = {}): Promise<void> {
         const activeViewer = getViewer();
         const scene = activeViewer?.scene;
         const globe = scene?.globe;
@@ -327,6 +347,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         if (!active.value) return Promise.resolve();
 
         return new Promise((resolve, reject) => {
+            const startedAt = Date.now();
             let settled = false;
             let renderedFrames = 0;
             let removePostRender: (() => void) | null = null;
@@ -379,12 +400,16 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                 }
 
                 const tilesLoaded = !globe || globe.tilesLoaded === true;
-                if (renderedFrames >= 2 && tilesLoaded) {
+                if (renderedFrames >= 1 && tilesLoaded) {
+                    finish();
+                    return;
+                }
+                if (renderedFrames >= 2 && Date.now() - startedAt >= 6000) {
                     finish();
                     return;
                 }
 
-                if (tilesLoaded && renderedFrames > 0) {
+                if (renderedFrames > 0) {
                     pendingRafId = frame(requestNextFrame);
                 }
             };
@@ -403,6 +428,10 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
             }
 
             timeoutId = later(() => {
+                if (renderedFrames >= 1) {
+                    finish();
+                    return;
+                }
                 finish(new Error(`Cesium initial scene load timed out after ${timeoutMs}ms`));
             }, timeoutMs);
 
@@ -455,9 +484,19 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         });
         setViewer(viewer);
 
+        // 限制超高 DPR（2x/3x Retina 或手机）的片元着色负载，保持有效分辨率上限 1.5x
+        const dpr = typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+            ? window.devicePixelRatio
+            : 1;
+        viewer.resolutionScale = Math.min(1, 1.5 / dpr);
+
         // 线上同样常开 Cesium 内置 FPS/帧耗时面板，便于实时掌握当前渲染状态。
         // 将来若启用按需渲染，空闲低 FPS 仅表示省电而非卡顿，交互时会回升。
         viewer.scene.debugShowFramesPerSecond = true;
+        // 降低 camera.changed 触发阈值（默认 0.5 ≈ 28°），确保罗盘小角度旋转即时同步航向
+        if (viewer.camera && typeof viewer.camera.percentageChanged === 'number') {
+            viewer.camera.percentageChanged = 0.005;
+        }
         viewer.scene.globe.terrainExaggeration = 1;
         viewer.scene.globe.terrainExaggerationRelativeHeight = 0.0;
         viewer.scene.globe.baseColor = Cesium.Color.WHITE;
@@ -511,10 +550,15 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
 
         bindCameraAttitude(viewer, Cesium);
 
-        cleanupGroundAtmosphereFade = viewer.scene.preRender.addEventListener(
-            updateGroundAtmosphereFade,
-        );
-        if (import.meta.env.DEV) console.warn('[大气渐隐] preRender 监听已注册');
+        const groundAtmosphereScheduler = createCameraRefreshScheduler({
+            camera: viewer.camera,
+            intervalMs: 100,
+            isActive: () => active.value && !componentUnmounted && (isGroundAtmosphereFadeActive ? isGroundAtmosphereFadeActive() : true),
+            refresh: () => updateGroundAtmosphereFade(),
+        });
+        cleanupGroundAtmosphereFade = () => groundAtmosphereScheduler.dispose();
+        groundAtmosphereScheduler.refresh();
+        if (import.meta.env.DEV) console.warn('[大气渐隐] camera.changed 调度已注册');
 
         initNavigation();
     }
@@ -526,7 +570,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         }
         bootInProgress = true;
         componentUnmounted = false;
-        showLoading(t('loading.cesiumScene'), { timeoutMs: 0 });
+        showLoading(t('loading.cesiumScene'), { timeoutMs: 0, owner: CESIUM_BOOT_LOADING_OWNER });
         if (import.meta.env.DEV) {
             console.warn('[Cesium][boot] start', {
                 ionTokenPresent: !!getCesiumIonToken(),
@@ -538,12 +582,30 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         try {
             let retryCount = 0;
             let maxRetryCount = 1;
+            const restoredFromUrl = restoreBasemapFromUrl();
+            const preferredBasemapId = restoredFromUrl ? null : readCachedPreferredBasemap();
+            const hasKnownBasemap = Boolean(
+                restoredFromUrl || (preferredBasemapId && URL_LAYER_OPTIONS.includes(preferredBasemapId)),
+            );
+
             while (retryCount < maxRetryCount) {
                 try {
-                    runtimeMapTokens.value = await loadRuntimeMapTokens({
-                        silent: false,
-                        force: retryCount > 0,
-                    });
+                    const [tokensResult, ns, defaultsRes] = await Promise.all([
+                        loadRuntimeMapTokens({
+                            silent: false,
+                            force: retryCount > 0,
+                        }),
+                        loadCesiumRuntime({ ionToken: getCesiumIonToken() }),
+                        !hasKnownBasemap && retryCount === 0
+                            ? apiGetRuntimeDefaults().catch(() => null)
+                            : Promise.resolve(null),
+                    ]);
+
+                    runtimeMapTokens.value = tokensResult;
+                    const latestIonToken = getCesiumIonToken();
+                    if (latestIonToken && ns?.Ion) {
+                        ns.Ion.defaultAccessToken = latestIonToken;
+                    }
                     maxRetryCount = Math.min(
                         MAX_TOKEN_RETRY,
                         Math.max(
@@ -569,11 +631,25 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                         henu: !!runtimeMapTokens.value.henuArcgisToken,
                         ion: !!runtimeMapTokens.value.cesiumIonToken,
                     });
-                    const ns = await loadCesiumRuntime({ ionToken: getCesiumIonToken() });
                     setCesium(ns);
                     if (componentUnmounted || !ns || !document.getElementById('cesiumContainer')) {
                         return;
                     }
+
+                    // 在 initViewer() 之前确定最终初始底图，避免建完 Viewer 后二次换底图
+                    if (!restoredFromUrl) {
+                        if (preferredBasemapId && URL_LAYER_OPTIONS.includes(preferredBasemapId)) {
+                            if (activeBasemap.value !== preferredBasemapId) {
+                                activeBasemap.value = preferredBasemapId;
+                            }
+                        } else if (defaultsRes?.data?.default_basemap_index != null) {
+                            const serverLayerId = URL_LAYER_OPTIONS[defaultsRes.data.default_basemap_index] || null;
+                            if (serverLayerId && activeBasemap.value !== serverLayerId) {
+                                activeBasemap.value = serverLayerId;
+                            }
+                        }
+                    }
+
                     console.warn('[Cesium][boot] Cesium global ready', {
                         hasViewer: typeof ns.Viewer,
                         hasMap: typeof ns.Map,
@@ -585,8 +661,9 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                     // viewer 创建 ⇆ capabilities 代理 builder 注册一一对应：
                     // cleanupLayers 注销后（resetCesiumViewerForRetry→boot 重试链）必须重注册
                     layers.registerCapabilitiesProxyBuilder?.();
+                    layers.initRemoteServiceBindings?.();
                     setupInteractions();
-                    hideLoading();
+                    hideLoading(CESIUM_BOOT_LOADING_OWNER);
 
                     layers.addBaseImageryLayers();
                     const terrainReady = await layers.initCustomTerrain();
@@ -604,43 +681,25 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                         attrViewExtentSync.start();
                     }
 
-                    const restoredFromUrl = restoreBasemapFromUrl();
-                    if (!restoredFromUrl) {
-                        const preferredBasemapId = readCachedPreferredBasemap();
-                        if (preferredBasemapId && URL_LAYER_OPTIONS.includes(preferredBasemapId)) {
-                            if (activeBasemap.value !== preferredBasemapId) {
-                                activeBasemap.value = preferredBasemapId;
-                            }
-                        } else {
-                            try {
-                                const defaultsRes = await apiGetRuntimeDefaults();
-                                if (componentUnmounted) return;
-                                const serverIndex = defaultsRes?.data?.default_basemap_index;
-                                if (serverIndex != null) {
-                                    const serverLayerId = URL_LAYER_OPTIONS[serverIndex] || null;
-                                    if (serverLayerId && activeBasemap.value !== serverLayerId) {
-                                        activeBasemap.value = serverLayerId;
-                                    }
-                                }
-                            } catch {
-                                /* 静默失败 */
-                            }
-                        }
+                    if (active.value) {
+                        syncBasemapToUrl({ id: activeBasemap.value });
                     }
-
-                    syncBasemapToUrl({ id: activeBasemap.value });
                     if (terrainReady) {
                         await waitForInitialSceneReady();
                         if (componentUnmounted) return;
                         bootSucceeded = true;
-                        message.success(t('cesium.toast.basemapTerrainOk'));
+                        if (active.value) {
+                            message.success(t('cesium.toast.basemapTerrainOk'));
+                        }
                         return;
                     }
 
                     const switchedCesium = markRuntimeMapTokenFailed('cesium_ion_token');
                     if (!switchedCesium.switched) {
                         bootError = new Error('Cesium terrain failed to initialize');
-                        message.error(t('cesium.toast.basemapTerrainFail'), { closable: true });
+                        if (active.value) {
+                            message.error(t('cesium.toast.basemapTerrainFail'), { closable: true });
+                        }
                         return;
                     }
 
@@ -673,6 +732,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
                 message.error(t('cesium.toast.initFailed'), { closable: true });
             }
         } finally {
+            hideLoading(CESIUM_BOOT_LOADING_OWNER);
             bootInProgress = false;
             bootComplete.value = true;
             if (bootSucceeded) {
@@ -691,7 +751,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
 
     onUnmounted(() => {
         componentUnmounted = true;
-        hideLoading();
+        hideLoading(CESIUM_BOOT_LOADING_OWNER);
         _cancelInitialSceneWait?.();
         _cancelInitialSceneWait = null;
         cesiumReady.value = false;
@@ -741,7 +801,7 @@ export function useCesiumBootstrap(deps: UseCesiumBootstrapDeps) {
         heightSampler.cleanup();
 
         destroySharedLercPool?.();
-        destroySharedGeoDecodePool?.();
+        destroyRegisteredTerrainDecodePools();
 
         if (cloudCleanup) {
             cloudCleanup();

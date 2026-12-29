@@ -29,47 +29,81 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
-from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
-from rasterio.errors import RasterioError
 
 from api.auth import require_api_access_or_guest_noconsume
 from api.auth.constants import resolve_quota_subject
 from core.log_sanitizer import sanitize_log_text
 from core.time_utils import BEIJING_TZ
 from ..download.download_helpers import _normalize_bbox, _validate_tile_template_async
-from .georef_engine import (
-    ALLOWED_PIL_FORMATS,
-    DEFAULT_MAX_EDGE,
-    GeorefTileUpstreamError,
-    MAX_IMAGE_EDGE,
-    export_png,
-    plan_export,
-    restore_geotiff,
-)
-from .geotiff_import import MAX_GEOTIFF_IMPORT_BYTES, extract_from_geotiff
 from .metadata import GeorefMetadata, parse_metadata
-from .model3d_engine import (
-    MAX_MODEL_BYTES as MAX_3D_UPLOAD_BYTES,
-    SCALE_MODES as MODEL3D_SCALE_MODES,
-    restore_model3d_tileset,
-)
 from .raster_cache import (
     STAGED_TTL_SECONDS,
     get_staged_raster,
     put_staged_raster,
 )
-from .vectorize_engine import (
-    MAX_CONFIG_BYTES,
-    MAX_VECTORIZE_BYTES,
-    VectorizeConfig,
-    inspect_raster_for_vectorize,
-    is_tiff_magic,
-    vectorize_raster,
-)
 from .throttle import MAX_REQUESTS as RATE_LIMIT_MAX
 from .throttle import WINDOW_SECONDS as RATE_LIMIT_WINDOW
 from .throttle import try_acquire
+from .upstream_errors import GeorefTileUpstreamError
+
+# 轻量常量与懒加载包装（延迟导入 PIL / rasterio / numpy / pyproj / shapely，保留测试 monkeypatch 契约）
+ALLOWED_PIL_FORMATS = ("PNG", "JPEG", "WEBP")
+DEFAULT_MAX_EDGE = 1024
+MAX_IMAGE_EDGE = 8192
+MAX_IMAGE_PIXELS = MAX_IMAGE_EDGE * MAX_IMAGE_EDGE
+MAX_GEOTIFF_IMPORT_BYTES = 64 * 1024 * 1024
+MAX_3D_UPLOAD_BYTES = 64 * 1024 * 1024
+MODEL3D_SCALE_MODES = ("metric_enu", "canvas_fit")
+MAX_CONFIG_BYTES = 64 * 1024
+MAX_VECTORIZE_BYTES = 64 * 1024 * 1024
+_TIFF_MAGIC_PREFIXES = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
+
+
+def is_tiff_magic(data: bytes) -> bool:
+    return len(data) >= 4 and data[:4] in _TIFF_MAGIC_PREFIXES
+
+
+def plan_export(*args, **kwargs):
+    from .georef_engine import plan_export as _impl
+
+    return _impl(*args, **kwargs)
+
+
+async def export_png(*args, **kwargs):
+    from .georef_engine import export_png as _impl
+
+    return await _impl(*args, **kwargs)
+
+
+def restore_geotiff(*args, **kwargs):
+    from .georef_engine import restore_geotiff as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def extract_from_geotiff(*args, **kwargs):
+    from .geotiff_import import extract_from_geotiff as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def restore_model3d_tileset(*args, **kwargs):
+    from .model3d_engine import restore_model3d_tileset as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def inspect_raster_for_vectorize(*args, **kwargs):
+    from .vectorize_engine import inspect_raster_for_vectorize as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def vectorize_raster(*args, **kwargs):
+    from .vectorize_engine import vectorize_raster as _impl
+
+    return _impl(*args, **kwargs)
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +260,9 @@ def _read_embedded_metadata(image_bytes: bytes) -> GeorefMetadata:
         ValueError: 图片无内嵌元数据或内容非法。
     """
 
+    from PIL import Image
+
+    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     try:
         with Image.open(io.BytesIO(image_bytes), formats=ALLOWED_PIL_FORMATS) as image:
             if (
@@ -273,7 +310,7 @@ async def _read_upload_metadata(upload: Optional[UploadFile], image_bytes: bytes
         if len(raw_meta) > _MAX_SIDECAR_BYTES:
             raise ValueError(f"坐标元数据超过 {_MAX_SIDECAR_BYTES // 1024}KB 上限")
         return parse_metadata(raw_meta)
-    return _read_embedded_metadata(image_bytes)
+    return await run_in_threadpool(_read_embedded_metadata, image_bytes)
 
 
 @router.get("/estimate")
@@ -288,7 +325,7 @@ async def estimate(
     try:
         if max_edge not in (512, 1024, 1536, 2048):
             raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
-        plan = plan_export(_parse_bbox_query(bbox), max_edge, max_zoom=max_zoom)
+        plan = await run_in_threadpool(plan_export, _parse_bbox_query(bbox), max_edge, max_zoom=max_zoom)
         return {
             "status": "success",
             "zoom": plan["zoom"],
@@ -329,7 +366,7 @@ async def export(
         # 与下载域共用 SSRF 校验：模板必须含 {z}/{x}/{y} 且目标非内网
         await _validate_tile_template_async(payload.tile_url_template)
         bbox4326 = _normalize_bbox(payload.bbox, payload.bbox_crs)
-        plan = plan_export(bbox4326, payload.max_edge, max_zoom=payload.max_zoom)
+        plan = await run_in_threadpool(plan_export, bbox4326, payload.max_edge, max_zoom=payload.max_zoom)
         exported_at = datetime.now(_BEIJING_TZ).isoformat(timespec="seconds")
         async with _acquire_georef_slot():
             result = await export_png(
@@ -646,8 +683,13 @@ async def vectorize(
     _enforce_rate_limit(_current_user)
     if len(config.encode("utf-8")) > MAX_CONFIG_BYTES:
         raise HTTPException(status_code=413, detail="矢量化配置超过 64KB 上限")
+    def _parse_vectorize_config_sync(raw_cfg: str):
+        from .vectorize_engine import VectorizeConfig
+
+        return VectorizeConfig.model_validate_json(raw_cfg)
+
     try:
-        parsed_config = VectorizeConfig.model_validate_json(config)
+        parsed_config = await run_in_threadpool(_parse_vectorize_config_sync, config)
     except ValidationError as exc:
         logger.warning("矢量化配置校验失败：%s", sanitize_log_text(exc))
         raise HTTPException(status_code=400, detail="矢量化配置格式或取值无效") from exc
@@ -698,33 +740,33 @@ async def from_geotiff(
 
     exported_at = datetime.now(_BEIJING_TZ).isoformat(timespec="seconds")
     filename = str(image.filename or "geotiff.tif")
-    try:
-        if include_png:
-            async with _acquire_georef_slot():
-                result = await run_in_threadpool(
-                    extract_from_geotiff,
-                    tif_bytes,
-                    filename=filename,
-                    include_png=True,
-                    max_edge=max_edge,
-                    exported_at=exported_at,
-                )
-        else:
-            result = await run_in_threadpool(
-                extract_from_geotiff,
+    def _extract_geotiff_worker():
+        from rasterio.errors import RasterioError
+
+        try:
+            return extract_from_geotiff(
                 tif_bytes,
                 filename=filename,
-                include_png=False,
+                include_png=include_png,
                 max_edge=max_edge,
                 exported_at=exported_at,
             )
+        except RasterioError as exc:
+            logger.warning("GeoTIFF 读取失败：%s", sanitize_log_text(exc))
+            raise HTTPException(
+                status_code=400, detail="无法解析 GeoTIFF 文件，请确认文件未损坏且为标准 GeoTIFF"
+            ) from exc
+
+    try:
+        if include_png:
+            async with _acquire_georef_slot():
+                result = await run_in_threadpool(_extract_geotiff_worker)
+        else:
+            result = await run_in_threadpool(_extract_geotiff_worker)
     except HTTPException:
         raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except RasterioError as exc:
-        logger.warning("GeoTIFF 读取失败：%s", sanitize_log_text(exc))
-        raise HTTPException(status_code=400, detail="无法解析 GeoTIFF 文件，请确认文件未损坏且为标准 GeoTIFF") from exc
     except Exception as exc:
         logger.exception("自有 GeoTIFF 转换导出失败")
         raise HTTPException(status_code=500, detail="GeoTIFF 解析失败，请稍后重试") from exc

@@ -31,6 +31,7 @@
 
     <!-- 风水宫位解释面板（贴地罗盘点选后显示） -->
     <PalaceExplanationPanel
+        v-if="compassStore.selectedPalace"
         :selected-palace="compassStore.selectedPalace"
         :theme-config="compassStore.config"
         @close="compassStore.setSelectedPalace(null)"
@@ -38,7 +39,7 @@
 
     <component
         :is="CesiumAdvancedEffects"
-        v-if="cesiumReady"
+        v-if="cesiumReady && hasAnyAdvancedEffect"
         headless
         :get-viewer="getViewer"
         :get-cesium="getCesium"
@@ -47,7 +48,7 @@
 
     <component
         :is="FluidSimulationPanel"
-        v-if="cesiumReady"
+        v-if="cesiumReady && fluidPanelMounted"
         ref="fluidPanelRef"
         headless
         :get-viewer="getViewer"

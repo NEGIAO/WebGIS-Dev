@@ -57,6 +57,8 @@ HTTP_HEADERS = {
 CACHE_TTL = get_int("IP_GEO_CACHE_TTL_SECONDS", 3600, minimum=60, maximum=24 * 3600)
 CACHE_MAX_SIZE = get_int("IP_GEO_CACHE_MAX_SIZE", 2000, minimum=1, maximum=100000)
 NEGATIVE_CACHE_TTL = 120
+# 总超时预算（避免 4 个上游串行叠加最差 24–32s 拖慢调用方）
+IP_GEO_TOTAL_BUDGET_SECONDS = 4.0
 
 
 # ==================== 数据模型 ====================
@@ -243,6 +245,18 @@ class IpGeoService:
             )
             return self._client
 
+    def get_cached(self, ip: str, *, prefer_amap: bool = True) -> Optional[IpGeoResult]:
+        """纯内存读取正缓存，不发起网络请求。"""
+        if not ip or _is_private_ip(ip):
+            return None
+        return _cache.get(_cache_key(ip, prefer_amap))
+
+    def is_negative_cached(self, ip: str, *, prefer_amap: bool = True) -> bool:
+        """纯内存检查负缓存，不发起网络请求。"""
+        if not ip or _is_private_ip(ip):
+            return False
+        return self._is_negative_cached(_cache_key(ip, prefer_amap))
+
     async def locate(
         self,
         ip: str = "",
@@ -281,9 +295,27 @@ class IpGeoService:
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future = loop.create_future()
+
+        def _consume_future_exc(fut: asyncio.Future) -> None:
+            if not fut.cancelled():
+                fut.exception()
+
+        future.add_done_callback(_consume_future_exc)
         self._inflight[key] = future
         try:
-            result = await self._locate_uncached(ip, prefer_amap=prefer_amap, key=key)
+            try:
+                result = await asyncio.wait_for(
+                    self._locate_uncached(ip, prefer_amap=prefer_amap, key=key),
+                    timeout=IP_GEO_TOTAL_BUDGET_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                self._mark_negative_cached(key)
+                logger.warning(
+                    "IP 定位超过总预算 %.1fs，已提前降级: ip=%s",
+                    IP_GEO_TOTAL_BUDGET_SECONDS,
+                    sanitize_log_text(ip),
+                )
+                result = None
             if not future.done():
                 future.set_result(result)
             return result

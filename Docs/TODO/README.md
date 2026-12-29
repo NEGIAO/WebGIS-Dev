@@ -32,6 +32,7 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
+| [`2026-12-29-performance-ux-optimization-master-plan.md`](2026-12-29-performance-ux-optimization-master-plan.md) | 🟢 活跃 | **全栈性能、加载顺序、延迟与用户体验优化总纲**（5 阶段 28 子项 · 含 [`perf-ux-2026-12/`](perf-ux-2026-12/) 详尽子文档与双账号交接协议） | 基线审计与建档已完成，锁定 51.la `screenRecord: true`、OL 主图 `tileHDRendering=true`、Cesium FPS 常开；待从 `P1.1` 串行推进 |
 | [`2026-12-18-ui-panel-url-state-plan.md`](2026-12-18-ui-panel-url-state-plan.md) | 🔵 实施中 | **UI 面板树状 ID 与 URL 压缩编码状态同步**（`ui` 参数 · 互斥组 · 三阶段懒恢复） | 一期/二期及三期（`float.ol*`、`cesium.mod.*` bits 44..53、`onPanelUrlEvent` 事件出口）与单测已落地；真机刷新/分享/无权降级待验收 |
 | [`2026-12-17-mobile-page-zoom-lock-plan.md`](2026-12-17-mobile-page-zoom-lock-plan.md) | 🔵 实施中 | 移动端整页缩放锁定（方案 B：viewport + 触屏手势锁 + iOS gesture，保留地图双指） | 用户已批准；代码/单测/门禁已落地并归并 V3.7.40，iOS 微信/浏览器真机验证待做 |
 | [`2026-12-14-large-data-import-pipeline-plan.md`](2026-12-14-large-data-import-pipeline-plan.md) | 🔵 实施中 | **大数据导入进度与性能治理** | 统一进度/取消/有界调度、JSON Worker、OL 分块/栅格采样、Cesium GLB 与影像预算、轻量样例和居中遮罩已实施；仅代码验证，最终界面/触屏与真实数据矩阵待验收 |

@@ -94,7 +94,7 @@ export interface CesiumLayerAdapter {
     exportTo2D?: (
         id: string,
     ) =>
-        | { kind: 'geojson'; text: string; name?: string }
+        | { kind: 'geojson'; data?: any; text?: string; name?: string }
         | { kind: 'file'; file: File; name?: string }
         | null;
     exportData?: (id: string, format: string) => boolean;

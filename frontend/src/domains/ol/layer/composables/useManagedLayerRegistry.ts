@@ -214,19 +214,32 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
         const featuresRef = Array.isArray(item.features) ? item.features : null;
         const featureCount = Number(item.featureCount) || 0;
         const name = String(item.name || '');
+        const explicitRevision = Number(item?.revision) || 0;
+        const sourceRevision = Number(item?.layer?.getSource?.()?.getRevision?.() ?? 0);
         const prev = layerContentStamps.get(id);
         if (!prev) {
-            layerContentStamps.set(id, { featuresRef, featureCount, name, revision: 0 });
+            layerContentStamps.set(id, {
+                featuresRef,
+                featureCount,
+                name,
+                explicitRevision,
+                sourceRevision,
+                revision: 0,
+            });
             return 0;
         }
         if (
             prev.featuresRef !== featuresRef ||
             prev.featureCount !== featureCount ||
-            prev.name !== name
+            prev.name !== name ||
+            prev.explicitRevision !== explicitRevision ||
+            prev.sourceRevision !== sourceRevision
         ) {
             prev.featuresRef = featuresRef;
             prev.featureCount = featureCount;
             prev.name = name;
+            prev.explicitRevision = explicitRevision;
+            prev.sourceRevision = sourceRevision;
             prev.revision += 1;
         }
         return prev.revision;
@@ -288,6 +301,9 @@ export function useManagedLayerRegistry({ emit, userDataLayers, drawSource, styl
                 visible: item.visible,
                 featureCount: item.featureCount,
                 features: Array.isArray(item.features) ? item.features : [],
+                ...(typeof item.resolveFeatures === 'function'
+                    ? { resolveFeatures: markRaw(item.resolveFeatures) }
+                    : {}),
                 opacity: item.opacity ?? 1,
                 autoLabel: item.autoLabel !== false,
                 labelVisible: item.labelVisible === true,

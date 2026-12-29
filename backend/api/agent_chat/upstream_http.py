@@ -481,7 +481,7 @@ async def _call_upstream_models(
         "Authorization": f"Bearer {api_key}",
     }
 
-    last_status = 0
+    last_status: Optional[int] = None
     last_detail = ""
     try:
         async with _upstream()._http_client_ctx(request) as client:

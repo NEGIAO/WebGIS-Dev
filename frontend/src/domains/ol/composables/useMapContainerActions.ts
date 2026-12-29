@@ -8,7 +8,6 @@ import { toLonLat } from 'ol/proj';
 import type Map from 'ol/Map';
 
 import { looksLikeWmsSourceUrl } from '@common/basemap/wmsService';
-import { createLayerExporter } from '@common/layer-tree/actions/layerExportService';
 import { writeFeaturesObjectWithCircles } from '@ol/layer/feature/useLayerGeometryMeasure';
 import { updateManagedVectorQuerySourceName } from '@ol/layer/composables/useManagedLayerRegistry';
 import { clampExtent4326 } from '@ol/composables/useMapStateHelpers';
@@ -151,10 +150,23 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         });
     }
 
-    // 初始化图层导出服务并包装为适配本组件的调用方式
-    const exporterFn = createLayerExporter({ message });
+    // 按需加载图层导出服务（避免静态拉入 WKT / StyledKML 导出重依赖）
+    let exporterPromise: Promise<(payload: any, ctx: { userDataLayers: any[] }) => void> | null = null;
+    const ensureExporter = () => {
+        exporterPromise ??= import('@common/layer-tree/actions/layerExportService')
+            .then((mod) => mod.createLayerExporter({ message }))
+            .catch((err) => {
+                exporterPromise = null;
+                throw err;
+            });
+        return exporterPromise;
+    };
     const exportLayerCoordinates = (payload: any): void => {
-        exporterFn(payload, { userDataLayers });
+        void ensureExporter()
+            .then((exporterFn) => exporterFn(payload, { userDataLayers }))
+            .catch((err: any) => {
+                message?.error?.(`加载图层导出模块失败：${err?.message || '未知错误'}`);
+            });
     };
 
     /**
@@ -180,9 +192,9 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
         }
     }
 
-    /** 跨引擎转换（2D → 3D）源数据快照：矢量走 GeoJSON，GeoTIFF 走原始文件/字节/URL */
+    /** 跨引擎转换（2D → 3D）源数据快照：矢量优先直传结构化 GeoJSON 对象，避免同步 stringify/parse 往返 */
     type UserLayerFor3DSource =
-        | { kind: 'geojson'; name: string; text: string }
+        | { kind: 'geojson'; name: string; data: any; text?: string }
         | { kind: 'file'; name: string; file: File }
         | { kind: 'url'; name: string; url: string };
 
@@ -215,9 +227,18 @@ export function createMapContainerActions(deps: UseMapContainerActionsDeps) {
             }
             return null;
         }
-        const geojson = exportUserLayerGeoJSON({ layerId });
-        if (!geojson?.text) return null;
-        return { kind: 'geojson', name: geojson.name, text: geojson.text };
+        const features = target?.layer?.getSource?.()?.getFeatures?.() || [];
+        if (!features.length) return null;
+        try {
+            const format = new GeoJSON();
+            const obj = writeFeaturesObjectWithCircles(format, features, {
+                dataProjection: 'EPSG:4326',
+                featureProjection: 'EPSG:3857',
+            });
+            return { kind: 'geojson', name: target.name || 'layer', data: obj };
+        } catch {
+            return null;
+        }
     }
 
     /**

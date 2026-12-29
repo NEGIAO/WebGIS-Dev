@@ -121,14 +121,17 @@ export class CompassManager {
      * 6. 设置图层可见性和放置模式光标
      * 7. 启动 URL 状态同步定时器
      */
-    async init(): Promise<void> {
+    async init(options: { restoreFromUrl?: boolean } = {}): Promise<void> {
         await this.store.ensureConfigLoaded();
         if (this.disposed) return;
 
-        // 从 URL 恢复时标记，防止 watcher 的 immediate 触发 scheduleUrlSync() 回写 cs
-        this.restoringFromUrl = true;
-        await this.restoreFromUrlState();
-        if (this.disposed) return;
+        // 按需激活时跳过 URL 恢复，避免地址栏无 cs 参数时把用户刚开启的罗盘立刻关掉
+        if (options.restoreFromUrl !== false) {
+            // 从 URL 恢复时标记，防止 watcher 的 immediate 触发 scheduleUrlSync() 回写 cs
+            this.restoringFromUrl = true;
+            await this.restoreFromUrlState();
+            if (this.disposed) return;
+        }
 
         this.ensureVectorLayer();
         this.syncFeatureGeometry();

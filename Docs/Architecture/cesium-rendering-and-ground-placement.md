@@ -68,9 +68,15 @@ glTF/GLB 继续沿用既有模型 offset/height-reference 策略；本轮的源 
 
 标签布局按 owner 保存动态性分类，只在存在动态候选且引擎活跃时订阅时钟；静态标签响应相机和内容变更。隐藏引擎停止布局和动态时钟订阅。timer、相机和 clock listener 必须跟随布局器销毁。
 
-当前全局 `ENABLE_REQUEST_RENDER_MODE` **仍为 false**。本轮完成消费者和无条件工作治理，不用自动化样例的 HUD 帧率替代开启门槛：route-fly、动态 Entity、时间光照与第三方导航插件等仍需公开 API 生命周期核验和真实 WebGL 场景验收。Cesium 内置 FPS/帧耗时面板按用户要求在生产常开，便于实时掌握当前状态；当前按需渲染总开关仍关闭，数值为真实帧率，若将来开启按需模式，空闲低 FPS 仅表示省电而非卡顿。
+当前全局 `ENABLE_REQUEST_RENDER_MODE` **已于 2026-12-29（Phase 2 `P2.2`）正式切换为 `true`**（仍保留为导出常量作为单行回退开关）。除既有云/风/流体/人物漫游外，已补齐 `FirstPersonFlyController`（`route-fly`）、`useCesiumCameraEnhanced`（`camera-enhanced`）、`NavigationViewModel`（`navigation-orbit` 及旋转 `requestRender`）、`useCesiumDrawMeasure`/`drawHandleRegistry`/`drawPolygon` 显式 `requestRender()`，以及 `useCesiumDataImport` 可见激活时序/CZML 数据源租约。Cesium 内置 `debugShowFramesPerSecond = true` 按用户锁定决策在生产环境永久常开；开启按需渲染后，空闲低 FPS 仅表示省电而非卡顿，交互与动态租约激活时会立即回升。
 
-此次没有将整套场景改为按需绘制，也没有改写高级特效与大气渐隐所有 `preRender` 路径。后续启用时仍需盘点独立 CZML/CallbackProperty、绘制预览与特效的帧请求。RouteFly 跟随会改变相机，通常能触发新帧，不能仅因它订阅 clock 就断言其会冻结。
+同时完成以下渲染与启动治理：
+- 坐标拾取（`useCesiumInteractions`）在 `hudVisible === false` 时完全跳过，开启后按 120ms 节流、优先 CPU `globe.pick`/`pickEllipsoid`，仅在存在可见 3D Tileset 时单次执行 `scene.pickPosition`；
+- 隐藏态（切回 2D）暂停并还原 `viewer.clock.shouldAnimate`（保持 `useDefaultRenderLoop = true` 自愈不改）；`cesiumTimeSystem` 按整秒/整天缓存 `Intl.DateTimeFormat.formatToParts`；
+- 保留 `useBrowserRecommendedResolution: false` 并将 `viewer.resolutionScale` 限制为 `Math.min(1, 1.5 / devicePixelRatio)`（有效 DPR 封顶 1.5×）；
+- `CesiumAdvancedEffects` 与 `FluidSimulationPanel` 改为按需 `v-if` 挂载；`updateGroundAtmosphereFade` 与 `NavigationViewModel` 航向同步迁移至 `camera.changed` 调度（带 `1e-4` rad epsilon）。
+
+真机/独立 WebGL 空闲 60s GPU 与功耗、各动态特性无冻结与 DPR 1.5× 清晰度仍需人工复核。
 
 ## 资源预算单一入口
 

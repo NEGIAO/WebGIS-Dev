@@ -22,7 +22,7 @@ import { createBasemapLayerFromSource } from '@ol/basemap/composables/basemapLay
 import { createRuntimeMapTokenPool } from '@ol/composables/useRuntimeMapTokenPool';
 import { useMapState } from '@ol/composables/useMapState';
 import { INITIAL_VIEW } from '@ol/composables/useMapBootstrap';
-import { abortTileSourceRequests } from '@ol/tile-source/index';
+import { abortTileSourceRequests } from '@ol/tile-source/tileLifecycle';
 
 import {
     DEFAULT_BASEMAP_PRESET_ID,

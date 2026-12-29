@@ -5,6 +5,8 @@ import { defineStore } from 'pinia';
 // 全量进入口 chunk）。深导入轻量 auth 门面，HTTP 调用均位于「已登录」分支之后，
 // 登录页/注册页首屏不会触发，axios 因此不进入首屏预加载图。
 import { getAuthUser, getAuthToken } from '@common/user/services/auth';
+import { getGuestToken } from '@common/user/services/guestTokenStore';
+import { EMERGENCY_GUEST_MODE } from '@/config/publicRuntime';
 import { normalizeLocaleLanguage, setLocaleLanguage, loadLocaleMessages, detectSystemLanguage } from '@common/app/useLocale';
 
 const USER_PREFERENCES_STORAGE_KEY = 'webgis_user_preferences_cache';
@@ -14,20 +16,26 @@ export const USER_PREFERENCE_UNIT_KEY = 'webgis_pref_unit_system';
 export const USER_PREFERENCE_AGENT_MODEL_KEY = 'webgis_pref_agent_model';
 
 /**
- * 偏好是否与服务端同步：仅登录账号。
+ * 偏好是否与服务端同步：有效登录会话或游客会话（Bearer / X-Guest-Token）均同步。
  *
- * 游客 token 同样是 Bearer，但偏好写接口是账号级（游客 403 ACCOUNT_REQUIRED），
- * 读接口对游客只返回默认值——拉取会用默认值覆盖本机设置、回写则必 403。
- * 因此游客的偏好只存本机，不发任何偏好请求。
+ * 后端 POST /api/auth/preferences 已对游客开放；仅在无任何会话凭证（首屏 / 或 /register）、
+ * 历史占位 token，或应急游客离线模式下保持纯本机存储，避免触发无谓网络请求。
  */
 export function canSyncPreferencesRemotely(): boolean {
-    if (!getAuthToken()) return false;
+    const rawAuthToken = getAuthToken();
     const user: any = getAuthUser();
     const role = String(user?.role || '').trim().toLowerCase();
-    if (role === 'guest' || role === 'visitor') return false;
-    // 注意：后端 _public_user_payload 对所有用户都返回 guest_uid 字段，普通账号为 ""；
-    // 不能按 `guest_uid === undefined` 判游客，否则登录账号会被误判为游客而完全停止远端同步。
-    return String(user?.guest_uid ?? '').trim() === '';
+    const authToken =
+        (role === 'guest' || role === 'visitor') && /^guest_\d+_/.test(rawAuthToken)
+            ? ''
+            : rawAuthToken;
+    const guestToken = getGuestToken();
+    if (!authToken && !guestToken) return false;
+    // 后端 _public_user_payload 对所有用户都返回 guest_uid 字段，普通账号为 ""；按非空判定游客
+    const isGuest =
+        role === 'guest' || role === 'visitor' || String(user?.guest_uid ?? '').trim() !== '';
+    if (EMERGENCY_GUEST_MODE && isGuest) return false;
+    return true;
 }
 
 export type UserPreferences = {
@@ -204,7 +212,7 @@ export const useUserPreferencesStore = defineStore('userPreferencesStore', () =>
         const localLanguageBeforeRemote =
             readCachedPreferredLanguage() || preferences.value.language;
 
-        // 无登录态或游客：偏好只存本机（游客的远端偏好恒为默认值，拉取只会覆盖本机设置）
+        // 无会话凭证（或应急游客离线模式）：偏好只存本机，不发远端请求
         if (!canSyncPreferencesRemotely()) {
             initialized.value = true;
             return preferences.value;
@@ -273,7 +281,7 @@ export const useUserPreferencesStore = defineStore('userPreferencesStore', () =>
         saving.value = true;
         try {
             if (!canSyncPreferencesRemotely()) {
-                // 游客 / 未登录：偏好只落本机并立即生效（远端写接口为账号级）
+                // 无会话凭证（或应急游客离线模式）：偏好只落本机并立即生效
                 preferences.value = {
                     ...preferences.value,
                     ...(normalizedPayload as Partial<UserPreferences>),
@@ -322,7 +330,7 @@ export const useUserPreferencesStore = defineStore('userPreferencesStore', () =>
         // 即使 store 已一致，也确保 runtime/localStorage SSOT 与 UI 对齐（注册页切换）
         setLocaleLanguage(next);
 
-        // 游客 / 未登录：上方已落本机并生效，不发账号级写请求
+        // 无会话凭证（或应急游客离线模式）：上方已落本机并生效，不发远端写请求
         if (changed && canSyncPreferencesRemotely()) {
             try {
                 await savePreferences({ language: next });
@@ -333,11 +341,12 @@ export const useUserPreferencesStore = defineStore('userPreferencesStore', () =>
         return next;
     }
 
-    async function bootstrap(): Promise<void> {
+    async function bootstrap(options: { deferRemote?: boolean } = {}): Promise<void> {
         loadFromStorage();
         applyRuntimePreferences();
         // 与 preferences 网络请求并行；main.js 已预热，此处按当前语言再确保一次
         void loadLocaleMessages();
+        if (options.deferRemote) return;
         await loadPreferences({ force: true, silent: true });
     }
 

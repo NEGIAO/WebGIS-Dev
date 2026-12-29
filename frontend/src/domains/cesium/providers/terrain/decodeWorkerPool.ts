@@ -121,3 +121,21 @@ export class DecodeWorkerPool {
         }
     }
 }
+
+const terrainDecodePoolCleanups = new Set<() => void>();
+
+/** 注册地形解码 Worker 池销毁回调，避免启动模块为卸载清理静态依赖重型 Provider/pako */
+export function registerTerrainDecodePoolCleanup(cleanup: () => void): void {
+    terrainDecodePoolCleanups.add(cleanup);
+}
+
+/** 销毁所有已按需创建并注册的地形解码 Worker 池 */
+export function destroyRegisteredTerrainDecodePools(): void {
+    for (const cleanup of Array.from(terrainDecodePoolCleanups)) {
+        try {
+            cleanup();
+        } catch {
+            /* best-effort */
+        }
+    }
+}

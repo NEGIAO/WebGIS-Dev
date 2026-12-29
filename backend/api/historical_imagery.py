@@ -3,17 +3,41 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from services.historical_imagery import (
     get_wayback_catalog,
+    get_wayback_catalog_cached_fast,
+    get_wayback_catalog_with_etag,
     get_wayback_release_list,
     get_wayback_release_map,
 )
+_DEFAULT_GET_WAYBACK_CATALOG = get_wayback_catalog
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match or not etag:
+        return False
+    norm_target = etag.strip()
+    if norm_target.startswith("W/"):
+        norm_target = norm_target[2:].strip()
+    for part in if_none_match.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if token == "*":
+            return True
+        if token.startswith("W/"):
+            token = token[2:].strip()
+        if token == norm_target:
+            return True
+    return False
 from services.wayback_probe import (
     WAYBACK_MAX_ZOOM,
     lon_lat_to_xyz,
@@ -74,9 +98,29 @@ def _parse_bbox(raw: str) -> tuple[float, float, float, float]:
         "xyz_url 为兼容旧消费方的同值别名。"
     ),
 )
-def list_esri_wayback_layers():
-    """在线程池读取 SQLite 缓存，避免阻塞 FastAPI 事件循环。"""
-    return {"code": 200, "message": "success", "data": get_wayback_catalog()}
+async def list_esri_wayback_layers(request: Request, response: Response = None):
+    """返回 SQLite/内存缓存的 Wayback 目录（命中内存零线程池切换，支持 ETag/304）。"""
+    cache_control = "public, max-age=3600, stale-while-revalidate=86400"
+    if get_wayback_catalog is _DEFAULT_GET_WAYBACK_CATALOG:
+        cached = get_wayback_catalog_cached_fast()
+        if cached is not None:
+            catalog, etag = cached
+        else:
+            catalog, etag = await asyncio.to_thread(get_wayback_catalog_with_etag)
+    else:
+        catalog = await asyncio.to_thread(get_wayback_catalog)
+        raw = json.dumps(catalog, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Cache-Control": cache_control},
+        )
+    if response is not None:
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = cache_control
+    return {"code": 200, "message": "success", "data": catalog}
 
 
 @router.get(
@@ -94,6 +138,7 @@ async def get_esri_wayback_tile_info(
     z: int = Query(..., ge=0, le=WAYBACK_MAX_ZOOM, description="Web Mercator 层级（0..23）"),
     x: int = Query(..., ge=0, description="标准 XYZ 列号"),
     y: int = Query(..., ge=0, description="标准 XYZ 行号（自北向南）"),
+    response: Response = None,
 ):
     _validate_tile_xy(z, x, y)
     release_map = await asyncio.to_thread(get_wayback_release_map)
@@ -108,6 +153,8 @@ async def get_esri_wayback_tile_info(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="ESRI 元数据探测暂不可用") from exc
+    if response is not None:
+        response.headers["Cache-Control"] = "public, max-age=3600"
     return {"code": 200, "message": "success", "data": data}
 
 
@@ -126,6 +173,7 @@ async def get_esri_wayback_tile_changes(
     y: int | None = Query(default=None, ge=0, description="标准 XYZ 行号"),
     lon: float | None = Query(default=None, ge=-180.0, le=180.0, description="WGS84 经度"),
     lat: float | None = Query(default=None, ge=-90.0, le=90.0, description="WGS84 纬度"),
+    response: Response = None,
 ):
     if x is not None and y is not None:
         _validate_tile_xy(z, x, y)
@@ -145,6 +193,8 @@ async def get_esri_wayback_tile_changes(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="ESRI 变更探测暂不可用") from exc
+    if response is not None:
+        response.headers["Cache-Control"] = "public, max-age=3600"
     return {"code": 200, "message": "success", "data": data}
 
 
@@ -160,6 +210,7 @@ async def get_esri_wayback_viewport_changes(
     request: Request,
     bbox: str = Query(..., description="WGS84 范围 west,south,east,north"),
     z: int = Query(..., ge=0, le=WAYBACK_MAX_ZOOM, description="Web Mercator 层级（0..23）"),
+    response: Response = None,
 ):
     west, south, east, north = _parse_bbox(bbox)
     releases = await asyncio.to_thread(get_wayback_release_list)
@@ -172,4 +223,6 @@ async def get_esri_wayback_viewport_changes(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="ESRI 视口变更探测暂不可用") from exc
+    if response is not None:
+        response.headers["Cache-Control"] = "public, max-age=3600"
     return {"code": 200, "message": "success", "data": data}

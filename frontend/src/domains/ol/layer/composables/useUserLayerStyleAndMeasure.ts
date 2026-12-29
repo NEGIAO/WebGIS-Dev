@@ -74,17 +74,21 @@ export function useUserLayerStyleAndMeasure({
             Object.entries(metrics).forEach(([field, value]) => feature?.set?.(field, value));
         });
 
-        const serialized = Array.isArray(target.features) ? target.features : [];
-        target.features = serialized.map((item: any) => {
-            const key = String(item?.id ?? item?.properties?._gid ?? '');
-            const metrics = byId.get(key);
-            if (!metrics) return item;
-            return {
-                ...item,
-                properties: { ...(item?.properties || {}), ...metrics },
-            };
-        });
-        target.featureCount = target.features.length;
+        if (Array.isArray(target.features)) {
+            target.features = target.features.map((item: any) => {
+                const key = String(item?.id ?? item?.properties?._gid ?? '');
+                const metrics = byId.get(key);
+                if (!metrics) return item;
+                return {
+                    ...item,
+                    properties: { ...(item?.properties || {}), ...metrics },
+                };
+            });
+            target.featureCount = target.features.length;
+        } else {
+            target.featureCount = olFeatures.length;
+        }
+        target.revision = (Number(target.revision) || 0) + 1;
         emitUserLayersChange();
         emitGraphicsOverview?.();
 

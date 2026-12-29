@@ -162,4 +162,117 @@ describe('Home engine-switch orchestration', () => {
             expect(h.route.query.z).toBe('1200.00');
         } finally { scope.stop(); }
     });
+
+    it('passes targetView + skipResize to resumeView and skips minor <=5% height correction', async () => {
+        const resumeView = vi.fn();
+        const setCameraHeightKeepOrientation = vi.fn();
+        const measureGroundResolution = vi.fn(() => 2.04); // 2% error <= 5%
+        const scope = effectScope();
+        const state = scope.run(() => useHomeEngineSwitch({
+            mapContainerRef: ref({ getCurrentViewState: () => ({ lng: 118, lat: 32, zoom: 14, size: [1000, 700] }), isStartupViewSettled: () => true }),
+            cesiumContainerRef: ref({
+                resumeView,
+                getCameraHeight: () => 1220, // ~1.7% error <= 5%
+                setCameraHeightKeepOrientation,
+                measureGroundResolution,
+                getCurrentViewState: () => null,
+            }),
+            is3DMode: ref(false),
+            isWeatherBoardMode: ref(false),
+            sharedCustomBasemapUrl: ref(''),
+            getCurrentMapView: () => String(h.route.query.view),
+            replaceMapView: h.replace,
+        }))!;
+        try {
+            expect(await state.setMapView('cesium')).toBe(true);
+            expect(resumeView).toHaveBeenCalledWith({
+                targetView: { lng: 118, lat: 32, height: 1200, heading: 0, pitch: -90, roll: 0 },
+                skipResize: true,
+            });
+            expect(setCameraHeightKeepOrientation).not.toHaveBeenCalled();
+
+            // >5% height error triggers corrective call
+            measureGroundResolution.mockReturnValue(2.3); // 15% error
+            expect(await state.setMapView('ol')).toBe(true);
+            expect(await state.setMapView('cesium')).toBe(true);
+            expect(setCameraHeightKeepOrientation).toHaveBeenCalledTimes(1);
+        } finally { scope.stop(); }
+    });
+
+    it('calls mapContainerRef.updateSize() synchronously on 3D->2D return and keeps unified loading owner on chunk load', async () => {
+        const loading = await import('@common/ui/loading');
+        const updateSize = vi.fn();
+        const scope = effectScope();
+        const state = scope.run(() => useHomeEngineSwitch({
+            mapContainerRef: ref({
+                getCurrentViewState: () => ({ lng: 118, lat: 32, zoom: 14, size: [1000, 700] }),
+                isStartupViewSettled: () => true,
+                updateSize,
+            }),
+            cesiumContainerRef: ref({ resumeView: vi.fn(), getCurrentViewState: () => null }),
+            is3DMode: ref(false),
+            isWeatherBoardMode: ref(false),
+            sharedCustomBasemapUrl: ref(''),
+            getCurrentMapView: () => String(h.route.query.view),
+            replaceMapView: h.replace,
+        }))!;
+        try {
+            expect(await state.setMapView('cesium')).toBe(true);
+            expect(loading.showLoading).toHaveBeenCalledWith('loading.cesiumAssets', { timeoutMs: 0, owner: 'cesium-boot' });
+            // Chunk loaded successfully -> do NOT hide mask prematurely (CesiumContainer bootstrap owns dismissal)
+            expect(loading.hideLoading).not.toHaveBeenCalledWith('cesium-boot');
+
+            expect(await state.setMapView('ol')).toBe(true);
+            expect(updateSize).toHaveBeenCalledTimes(1);
+            expect(loading.hideLoading).toHaveBeenCalledWith('cesium-boot');
+        } finally { scope.stop(); }
+    });
+
+    it('resolves waitForAgentMapViewReady immediately on reactive readiness change with stable component proxy', async () => {
+        let readyViewer: any = null;
+        const cesiumReady = ref(false);
+        const bootComplete = ref(false);
+        const proxy = {
+            getViewer: () => readyViewer,
+            get cesiumReady() { return cesiumReady.value; },
+            get bootComplete() { return bootComplete.value; },
+        };
+        const cesiumRef = ref<any>(proxy);
+        const scope = effectScope();
+        const state = scope.run(() => useHomeEngineSwitch({
+            mapContainerRef: ref(null),
+            cesiumContainerRef: cesiumRef,
+            is3DMode: ref(true),
+            isWeatherBoardMode: ref(false),
+            sharedCustomBasemapUrl: ref(''),
+            getCurrentMapView: () => 'cesium',
+            replaceMapView: h.replace,
+        }))!;
+        try {
+            const waiting = state.waitForAgentMapViewReady('cesium', { timeoutMs: 5000 });
+            readyViewer = { isDestroyed: () => false, camera: {} };
+            cesiumReady.value = true;
+            bootComplete.value = true;
+            expect(await waiting).toBe(true);
+        } finally { scope.stop(); }
+    });
+
+    it('preserves oblique 3D URL pose instead of overwriting with nadir targetView when already in cesium view', async () => {
+        h.route.query = { view: 'cesium', lng: '114.3', lat: '34.8', z: '4000', cv: 'oblique-token' };
+        const resumeView = vi.fn();
+        const scope = effectScope();
+        const state = scope.run(() => useHomeEngineSwitch({
+            mapContainerRef: ref(null),
+            cesiumContainerRef: ref({ resumeView }),
+            is3DMode: ref(false),
+            isWeatherBoardMode: ref(false),
+            sharedCustomBasemapUrl: ref(''),
+            getCurrentMapView: () => 'cesium',
+            replaceMapView: h.replace,
+        }))!;
+        try {
+            expect(await state.setMapView('cesium')).toBe(true);
+            expect(resumeView).toHaveBeenCalledWith({ skipResize: true });
+        } finally { scope.stop(); }
+    });
 });

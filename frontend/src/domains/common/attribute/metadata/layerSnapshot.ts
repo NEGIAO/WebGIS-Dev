@@ -29,7 +29,11 @@ export function normalizeLayerAttributeSnapshot(layer: Record<string, any> = {},
     const layerId = String(layer?.id || layer?.layerId || '').trim();
     const layerName = String(layer?.name || layer?.layerName || '未命名图层');
     const sourceType = String(layer?.sourceType || previousSnapshot?.sourceType || 'upload');
-    const features = Array.isArray(layer?.features) ? layer.features : [];
+    const features: any[] = Array.isArray(layer?.features) && layer.features.length > 0
+        ? layer.features
+        : typeof layer?.resolveFeatures === 'function'
+            ? (layer.resolveFeatures() || [])
+            : Array.isArray(layer?.features) ? layer.features : [];
     const layerMetadata = isPlainObject(layer?.metadata) ? layer.metadata : {};
     const fallbackMetadata = isPlainObject(layer?.standardTocItem?.metadata)
         ? layer.standardTocItem.metadata
@@ -91,13 +95,13 @@ export function normalizeLayerAttributeSnapshot(layer: Record<string, any> = {},
 
     const previousFieldConfig: any = previousSnapshot?.fieldConfig || layer?.fieldConfig || {};
     const fieldConfig = buildFieldConfig(records, previousFieldConfig);
-    const geometryTypeCounts = records.reduce((acc, record) => {
+    const geometryTypeCounts = records.reduce((acc: Record<string, number>, record: any) => {
         const key = String(record.geometryType || 'unknown');
         acc[key] = (acc[key] || 0) + 1;
         return acc;
     }, {});
     const aggregatedStatistics = records.reduce(
-        (acc, record) => {
+        (acc: any, record: any) => {
             acc.valueCount += Number(record.statistics?.valueCount || 0);
             acc.typeCounts = mergeTypeCounts(acc.typeCounts, record.statistics?.typeCounts || {});
             acc.numericSummary.count += Number(record.statistics?.numericSummary?.count || 0);

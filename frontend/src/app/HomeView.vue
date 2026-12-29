@@ -2,6 +2,7 @@
     <div class="home-container">
         <!-- 特效光标遮罩 -->
         <MagicCursor
+            v-if="isMagicMode"
             :active="isMagicMode"
             :effect-name="magicEffectData"
             @toggle-active="handleToggleMagicActive"
@@ -28,7 +29,7 @@
         </div>
 
         <!-- 系统公告栏 -->
-        <PersistentAnnouncementBar />
+        <PersistentAnnouncementBar :ready="mapCoreReady" />
 
         <div class="content-section">
             <!-- 侧边控制栏（左）-->
@@ -66,6 +67,7 @@
                     将用户中心面板移动到 MapContainer 内部/同级，并通过 CSS 设置其位于顶部，避免被底部控件遮挡
                 -->
                 <FloatingAccountPanel
+                    v-if="hasOpenedAccountPanel || isAccountPanelOpen"
                     v-model:open="isAccountPanelOpen"
                     class="home-account-panel"
                     :show-fab="false"
@@ -305,23 +307,32 @@
                     @toggle-panel="toggleSidePanel"
                     @close-chat="handleCloseChat"
                 />
-                <!-- 未加载时显示展开提示 -->
-                <div
+                <!-- 未挂载时显示轻量可点击展开手柄（点击即挂载 SidePanel，折叠态不拉取新闻与 TOCPanel） -->
+                <button
                     v-else
-                    class="panel-placeholder"
+                    type="button"
+                    class="side-panel-expand-handle"
+                    :title="t('shell.expandPanel')"
+                    :aria-label="t('shell.expandPanel')"
                     @click="toggleSidePanel"
                 >
-                    <div class="placeholder-content">
-                        <ChevronLeft class="placeholder-icon" :size="20" aria-hidden="true" />
-                        <span class="placeholder-text">{{ t('common.expand') }}</span>
-                    </div>
-                </div>
+                    <ChevronLeft :size="24" class="side-panel-expand-icon" aria-hidden="true" />
+                </button>
             </div>
         </div>
     </div>
 </template>
 
 <script lang="ts" src="./HomeView.ts"></script>
+
+<style>
+/* 仅 /home 路由使用的面板、TOC 与工具面板共享主题（保持与原 App.vue 一致的层叠顺序） */
+@import '../assets/ui-panel-theme.css';
+@import '../assets/toc-theme.css';
+/* 工具面板共享骨架：依赖 theme.css / toc-theme.css 令牌，必须排在其后 */
+@import '../assets/tool-panel-theme.css';
+</style>
+
 <style scoped>
 /* 
    CSS 样式 
@@ -684,87 +695,55 @@
     flex-shrink: 0;
 }
 
-/* 侧边栏占位符样式 */
-.panel-placeholder {
-    width: 100%;
-    height: 100%;
+/* 侧边栏未挂载时的轻量展开手柄（与 SidePanel.vue 的 .toggle-handle 几何一致，全令牌色） */
+.side-panel-expand-handle {
+    position: absolute;
+    left: -30px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 30px;
+    height: 60px;
+    padding: 0;
+    border: 0;
+    background: var(--bg-primary);
+    color: var(--brand-accent);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    background: linear-gradient(135deg, rgba(24, 144, 255, 0.05) 0%, rgba(24, 144, 255, 0.15) 100%);
-    border-left: 3px solid rgba(24, 144, 255, 0.55);
-    border-radius: 0 10px 10px 0;
-    box-shadow: var(--shadow-float);
-
-    transition: background 0.3s cubic-bezier(0.4, 0, 0.2, 1), height 0.3s cubic-bezier(0.4, 0, 0.2, 1), width 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    position: relative;
-    overflow: hidden;
+    border-radius: 12px 0 0 12px;
+    box-shadow:
+        -1px 0 2px rgba(var(--shadow-rgb), 0.05),
+        -6px 0 16px -12px rgba(var(--shadow-rgb), 0.45);
+    transition: background-color 0.2s ease, box-shadow 0.2s ease, color 0.2s ease;
+    z-index: var(--z-float);
 }
 
-.panel-placeholder::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: -100%;
-    width: 100%;
-    height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
-
-    transition: left 0.6s ease;
+.side-panel-expand-handle:hover {
+    background: var(--brand-accent-dark);
+    color: var(--text-on-brand);
+    box-shadow:
+        -1px 0 2px rgba(var(--shadow-rgb), 0.08),
+        -8px 0 20px -12px rgba(var(--shadow-rgb), 0.55);
 }
 
-.panel-placeholder:hover {
-    background: linear-gradient(135deg, rgba(24, 144, 255, 0.1) 0%, rgba(24, 144, 255, 0.25) 100%);
-    border-left-color: rgba(24, 144, 255, 0.6);
-    box-shadow: inset 0 0 20px rgba(24, 144, 255, 0.1);
+.side-panel-expand-handle:focus-visible {
+    outline: 2px solid var(--brand-accent);
+    outline-offset: 2px;
 }
 
-.panel-placeholder:hover::before {
-    left: 100%;
+.side-panel-expand-icon {
+    width: 20px;
+    height: 20px;
+    transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s ease;
 }
 
-.panel-placeholder:active {
-    transform: scale(0.96);
-}
-
-.placeholder-content {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 6px;
-}
-
-.placeholder-icon {
-    width: 28px;
-    height: 28px;
-    color: var(--info);
-
-    transition: color 0.3s ease, filter 0.3s ease, height 0.3s ease, width 0.3s ease;
-    filter: drop-shadow(0 2px 4px rgba(24, 144, 255, 0.2));
-}
-
-.panel-placeholder:hover .placeholder-icon {
-    color: var(--info-dark);
-    transform: translateX(-3px);
-    filter: drop-shadow(0 3px 6px rgba(24, 144, 255, 0.4));
-}
-
-.placeholder-text {
-    writing-mode: vertical-rl;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--info);
-    letter-spacing: 2px;
-    text-shadow: 0 1px 2px rgba(24, 144, 255, 0.1);
-
-    transition: color 0.3s ease, font-size 0.3s ease, font-weight 0.3s ease, letter-spacing 0.3s ease, text-shadow 0.3s ease;
-}
-
-.panel-placeholder:hover .placeholder-text {
-    color: var(--info-dark);
-    text-shadow: 0 2px 4px rgba(24, 144, 255, 0.2);
+@media (pointer: coarse) {
+    .side-panel-expand-handle {
+        min-width: 40px;
+        min-height: 44px;
+        left: -40px;
+    }
 }
 
 @keyframes sidepanel-spin {
@@ -824,27 +803,22 @@
         width: 100%;
     }
 
-    /* 移动端占位符横向布局 */
-    .placeholder-content {
-        flex-direction: row;
-        padding: 8px 16px;
-        justify-content: center;
+    /* 移动端未挂载时的底部展开手柄 */
+    .side-panel-expand-handle {
+        position: fixed;
+        bottom: 0;
+        left: 50%;
+        top: auto;
+        transform: translateX(-50%);
+        width: 80px;
+        height: 30px;
+        min-width: 80px;
+        min-height: 40px;
+        border-radius: 15px 15px 0 0;
     }
 
-    .placeholder-icon {
-        width: 24px;
-        height: 24px;
+    .side-panel-expand-icon {
         transform: rotate(90deg);
-    }
-
-    .panel-placeholder:hover .placeholder-icon {
-        transform: rotate(90deg) translateY(-3px);
-    }
-
-    .placeholder-text {
-        writing-mode: horizontal-tb;
-        font-size: 14px;
-        letter-spacing: 1px;
     }
 }
 </style>

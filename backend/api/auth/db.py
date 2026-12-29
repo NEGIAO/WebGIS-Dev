@@ -338,6 +338,10 @@ class _SelfHealingConnection(sqlite3.Connection):
       读与写提交在进程内互斥，根治网络盘撕裂读（V3.7.8）。
     """
 
+    def close(self):
+        self._closed = True
+        return super().close()
+
     def execute(self, sql, parameters=()):
         def _exec():
             return sqlite3.Connection.execute(self, sql, parameters)
@@ -371,6 +375,8 @@ class _SelfHealingConnection(sqlite3.Connection):
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         try:
+            if getattr(self, "_closed", False):
+                return False
             # 先按原语义提交/回滚，再按获取逆序放锁——提交必须发生在锁内
             return super().__exit__(exc_type, exc_val, exc_tb)
         finally:
@@ -440,6 +446,11 @@ def auth_db_generation() -> int:
     return _conn_generation
 
 
+# 快路径探活限频：同连接实例在间隔内跳过重复 sqlite_master 探测；
+# 换新句柄/测试替换 _local.conn 时仍立即探活；真实执行期损坏由 _SelfHealingConnection 兜底。
+_LIVENESS_PROBE_INTERVAL_SECONDS = 1.5
+
+
 def _drop_thread_conn() -> None:
     """关闭并清除本线程缓存连接（异常路径静默：连接可能已失效）。"""
     conn = getattr(_local, "conn", None)
@@ -449,6 +460,8 @@ def _drop_thread_conn() -> None:
         except Exception:
             pass
         _local.conn = None
+    _local.last_probe_ts = 0.0
+    _local.last_probe_conn = None
 
 
 def _get_thread_conn() -> sqlite3.Connection:
@@ -476,8 +489,20 @@ def _db_connection() -> sqlite3.Connection:
     with _db_access_lock:
         conn = getattr(_local, "conn", None)
         if conn is not None and _auth_storage_ready and getattr(_local, "gen", -1) == _conn_generation:
+            now_mono = time.monotonic()
+            last_probe_conn = getattr(_local, "last_probe_conn", None)
+            last_probe_ts = float(getattr(_local, "last_probe_ts", 0.0) or 0.0)
+            if (
+                not getattr(conn, "_closed", False)
+                and last_probe_conn is conn
+                and last_probe_ts > 0.0
+                and (now_mono - last_probe_ts) < _LIVENESS_PROBE_INTERVAL_SECONDS
+            ):
+                return conn
             try:
                 conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
+                _local.last_probe_ts = now_mono
+                _local.last_probe_conn = conn
                 return conn
             except sqlite3.DatabaseError as exc:
                 # V3.7.7：损坏类消息全集——「file is not a database」与 malformed/corrupt

@@ -100,7 +100,7 @@ export default {
         saveAvatar: '保存头像',
     },
     security: {
-        guestWarning: '游客账号不支持修改密码，请注册正式账号享受完整功能。',
+        guestWarning: '当前为游客会话，无需密码与第三方绑定；所有功能均可直接使用，登录账号仅用于提升每日额度与多端同步。',
         adminWarning: '管理员密码优先由 SUPER_USER 控制（本地未配置时默认 123456），不支持在线修改。',
         displayNameTitle: '账号昵称',
         displayNamePlaceholder: '输入新昵称',

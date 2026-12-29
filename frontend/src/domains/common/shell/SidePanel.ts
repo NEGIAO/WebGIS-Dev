@@ -226,6 +226,10 @@ export class Instance {
 	private newsLastFetchedAt = 0;
 	/** 工具箱预取定时器 */
 	private toolboxPreloadTimer: number | null = null;
+	private newsActivated = false;
+	private toolboxPreloadScheduled = false;
+	private tokensRequested = false;
+	private isUnmounted = false;
 
 	constructor(
 		private props: SidePanelProps,
@@ -351,6 +355,36 @@ export class Instance {
 
 	//#region 生命周期
 
+	private activateWhenVisible() {
+		if (this.isUnmounted || this.props.isCollapsed) return;
+
+		if (!this.tokensRequested) {
+			this.tokensRequested = true;
+			void loadRuntimeMapTokens().then((tokens: any) => {
+				if (this.isUnmounted) return;
+				const nextTiandituTk = String(tokens?.tiandituTk || '').trim();
+				if (nextTiandituTk) this.tiandituToken.value = nextTiandituTk;
+			});
+		}
+
+		if (!this.newsActivated) {
+			this.newsActivated = true;
+			// 缓存优先：先渲染上次结果，避免首屏空白
+			const hasCache = this.hydrateNewsFromCache(this.currentPlatform.value);
+			void this.fetchNews(this.currentPlatform.value, { silent: hasCache });
+			this.newsTimer = setInterval(() => {
+				if (document.hidden || this.props.isCollapsed) return; // 后台或折叠态不占带宽与代理配额
+				void this.fetchNews(this.currentPlatform.value, { silent: true });
+			}, NEWS_REFRESH_INTERVAL);
+			document.addEventListener('visibilitychange', this.handleNewsVisibilityChange);
+		}
+
+		if (!this.toolboxPreloadScheduled) {
+			this.toolboxPreloadScheduled = true;
+			this.scheduleToolboxPreload();
+		}
+	}
+
 	private init() {
 		watch(
 			() => this.props.activeTab,
@@ -360,27 +394,26 @@ export class Instance {
 			{ immediate: true }
 		);
 
+		watch(
+			() => this.props.isCollapsed,
+			(collapsed) => {
+				if (!collapsed) {
+					this.activateWhenVisible();
+				}
+			},
+		);
+
 		onMounted(() => {
-			loadRuntimeMapTokens().then((tokens: any) => {
-				const nextTiandituTk = String(tokens?.tiandituTk || '').trim();
-				if (nextTiandituTk) this.tiandituToken.value = nextTiandituTk;
-			});
-
-			// 缓存优先：先渲染上次结果，避免首屏空白
-			const hasCache = this.hydrateNewsFromCache(this.currentPlatform.value);
-			this.fetchNews(this.currentPlatform.value, { silent: hasCache });
-			this.newsTimer = setInterval(() => {
-				if (document.hidden) return; // 后台标签页不占带宽与代理配额
-				this.fetchNews(this.currentPlatform.value, { silent: true });
-			}, NEWS_REFRESH_INTERVAL);
-			document.addEventListener('visibilitychange', this.handleNewsVisibilityChange);
-
-			// 挂载时即安排工具箱资源预加载（10s 后异步执行）
-			this.scheduleToolboxPreload();
+			// 防御性可见态门控：折叠态不触发新闻双请求、10min 轮询与 10s TOCPanel 预加载
+			this.activateWhenVisible();
 		});
 
 		onUnmounted(() => {
-			if (this.newsTimer) clearInterval(this.newsTimer);
+			this.isUnmounted = true;
+			if (this.newsTimer) {
+				clearInterval(this.newsTimer);
+				this.newsTimer = null;
+			}
 			this.newsAbortController?.abort(); // 中断在途请求，防止卸载后写状态
 			document.removeEventListener('visibilitychange', this.handleNewsVisibilityChange);
 			// 组件卸载时取消未执行的预加载定时器，防止内存泄漏
@@ -593,11 +626,11 @@ export class Instance {
 		this.fetchNews(platform, { silent: hasCache });
 	};
 
-	/** 回到前台时：仅当距上次成功获取已超过刷新间隔才补刷 */
+	/** 回到前台时：仅当非折叠且距上次成功获取已超过刷新间隔才补刷 */
 	public handleNewsVisibilityChange = () => {
-		if (document.hidden) return;
+		if (document.hidden || this.props.isCollapsed) return;
 		if (Date.now() - this.newsLastFetchedAt < NEWS_REFRESH_INTERVAL) return;
-		this.fetchNews(this.currentPlatform.value, { silent: this.newsItems.value.length > 0 });
+		void this.fetchNews(this.currentPlatform.value, { silent: this.newsItems.value.length > 0 });
 	};
 
 	//#endregion

@@ -43,7 +43,13 @@ from .session import (
     _update_user_password_sync,
 )
 from .system_config import _set_admin_avatar_index_sync
-from .user import _update_user_avatar_url_sync, _update_user_display_name_sync
+from .user import (
+    _get_guest_profile_sync,
+    _update_guest_avatar_index_sync,
+    _update_guest_display_name_sync,
+    _update_user_avatar_url_sync,
+    _update_user_display_name_sync,
+)
 from .verification import verify_code
 
 
@@ -126,9 +132,9 @@ async def change_password(
 
 async def change_avatar(
     payload: ChangeAvatarRequest,
-    session: Dict[str, Any] = Depends(require_account),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> Dict[str, Any]:
-    """功能：修改当前账号头像索引（注册用户 + 管理员）。"""
+    """功能：修改当前头像索引（游客 + 注册用户 + 管理员）。"""
     r = _routes()
     username = str(session.get("username") or "").strip()
     role = normalize_role(session.get("role"), username)
@@ -140,17 +146,16 @@ async def change_avatar(
             detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
 
-    if role == ROLE_GUEST:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="游客账号不支持修改头像",
-        )
-
     new_avatar_index = _normalize_avatar_index(payload.new_avatar_index)
+    guest_uid = str(session.get("guest_uid") or "").strip()
 
     if role == ROLE_ADMIN:
         await asyncio.to_thread(_set_admin_avatar_index_sync, new_avatar_index)
         updated = True
+    elif role == ROLE_GUEST:
+        updated = await asyncio.to_thread(
+            _update_guest_avatar_index_sync, guest_uid, username, new_avatar_index
+        )
     else:
         updated = await asyncio.to_thread(_update_user_avatar_index_sync, username, new_avatar_index)
 
@@ -163,6 +168,13 @@ async def change_avatar(
     user = None
     if role == ROLE_REGISTERED:
         user = await asyncio.to_thread(r._get_user_sync, username)
+    elif role == ROLE_GUEST:
+        profile = await asyncio.to_thread(_get_guest_profile_sync, guest_uid, username) or {}
+        user = {
+            "display_name": str(profile.get("display_name") or "").strip(),
+            "avatar_index": new_avatar_index,
+            "guest_no": int(profile.get("id") or session.get("guest_no") or 0),
+        }
 
     return {
         "status": "success",
@@ -271,9 +283,9 @@ async def sync_email_avatar(
 
 async def change_display_name(
     payload: ChangeDisplayNameRequest,
-    session: Dict[str, Any] = Depends(require_account),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> Dict[str, Any]:
-    """修改当前注册用户昵称。昵称仅用于展示，允许重复。"""
+    """修改当前用户或游客昵称。昵称仅用于展示，允许重复。"""
     r = _routes()
     username = str(session.get("username") or "").strip()
     role = normalize_role(session.get("role"), username)
@@ -283,14 +295,42 @@ async def change_display_name(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
-    if role != ROLE_REGISTERED:
+    if role == ROLE_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="仅注册用户支持修改昵称",
+            detail="管理员账号不支持在线修改昵称",
         )
 
     display_name = _normalize_display_name(payload.display_name)
     _validate_display_name(display_name)
+
+    if role == ROLE_GUEST:
+        guest_uid = str(session.get("guest_uid") or "").strip()
+        profile = await asyncio.to_thread(
+            _update_guest_display_name_sync, guest_uid, username, display_name
+        )
+        if profile is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="昵称更新失败，请稍后重试",
+            )
+        avatar_index = _normalize_avatar_index(profile.get("avatar_index", session.get("avatar_index")))
+        return {
+            "status": "success",
+            "message": "昵称已更新",
+            "user": r._public_user_payload(
+                username=username,
+                role=ROLE_GUEST,
+                avatar_index=avatar_index,
+                session=session,
+                user={
+                    "display_name": display_name,
+                    "avatar_index": avatar_index,
+                    "guest_no": int(profile.get("id") or session.get("guest_no") or 0),
+                },
+                requires_email_binding=False,
+            ),
+        }
 
     user = await asyncio.to_thread(_update_user_display_name_sync, username, display_name)
     if user is None:
@@ -466,7 +506,7 @@ async def get_user_preferences(
 
 async def update_user_preferences(
     payload: UpdatePreferencesRequest,
-    session: Dict[str, Any] = Depends(require_account),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> Dict[str, Any]:
     """功能：更新当前用户偏好设置并持久化。"""
     r = _routes()

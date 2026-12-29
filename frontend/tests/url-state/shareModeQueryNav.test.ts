@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
     getAuthToken: vi.fn(() => ''),
     injectGuestTokenForShareMode: vi.fn(async () => true),
+    loadHomeView: vi.fn(async () => ({})),
+    preloadHomeEntry: vi.fn(),
+    loadRuntimeMapTokens: vi.fn(async () => ({})),
 }));
 
 vi.mock('vue-router', () => ({
@@ -10,7 +13,13 @@ vi.mock('vue-router', () => ({
     createWebHashHistory: () => ({}),
 }));
 vi.mock('../../src/app/LandingView.vue', () => ({ default: {} }));
-vi.mock('../../src/router/lazyHomeViewLoader', () => ({ loadHomeView: vi.fn(async () => ({})) }));
+vi.mock('../../src/router/lazyHomeViewLoader', () => ({
+    loadHomeView: mocks.loadHomeView,
+    preloadHomeEntry: mocks.preloadHomeEntry,
+}));
+vi.mock('@common/services/runtimeMapTokens', () => ({
+    loadRuntimeMapTokens: mocks.loadRuntimeMapTokens,
+}));
 vi.mock('@common/user/stores/useAuthStore', () => ({
     useAuthStore: () => ({
         beginAuthCheck: vi.fn(),
@@ -90,7 +99,7 @@ describe('share mode guest injection on query-only /home navigation', () => {
         expect(result).toBe(true);
     });
 
-    it('still injects on real navigation into /home?s=1', async () => {
+    it('still injects on real navigation into /home?s=1 and triggers preloadHomeEntry(false) then (true)', async () => {
         const result = await authNavigationGuard(
             route('/home', { s: '1' }),
             route('/register', {}, 'register'),
@@ -98,5 +107,48 @@ describe('share mode guest injection on query-only /home navigation', () => {
 
         expect(mocks.injectGuestTokenForShareMode).toHaveBeenCalledTimes(1);
         expect(result).toBe(true);
+        await vi.waitFor(() => {
+            expect(mocks.preloadHomeEntry.mock.calls).toEqual([[false], [true]]);
+        });
+    });
+
+    it('prefetches HomeView and runtimeMapTokens via preloadHomeEntry(true) with an existing bearer token and survives throws', async () => {
+        mocks.getAuthToken.mockReturnValue('session-token');
+        mocks.preloadHomeEntry.mockImplementationOnce(() => {
+            throw new Error('preload glitch');
+        });
+
+        await expect(
+            authNavigationGuard(route('/home'), route('/register', {}, 'register')),
+        ).resolves.toEqual({ name: 'register', query: { redirect: '/home' } });
+        await vi.waitFor(() => {
+            expect(mocks.preloadHomeEntry).toHaveBeenCalledWith(true);
+        });
+    });
+
+    it('does not prefetch without a token or share flag', async () => {
+        mocks.getAuthToken.mockReturnValue('');
+
+        await authNavigationGuard(
+            route('/home'),
+            route('/register', {}, 'register'),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(mocks.preloadHomeEntry).not.toHaveBeenCalled();
+    });
+
+    it('real lazyHomeViewLoader.preloadHomeEntry(true) loads HomeView and runtimeMapTokens without unhandled rejections', async () => {
+        vi.doMock('../../src/app/HomeView.vue', () => ({ default: { name: 'MockHomeView' } }));
+        mocks.loadRuntimeMapTokens.mockRejectedValueOnce(new Error('network glitch'));
+        const actual = await vi.importActual<typeof import('../../src/router/lazyHomeViewLoader')>(
+            '../../src/router/lazyHomeViewLoader',
+        );
+
+        actual.preloadHomeEntry(true);
+        await vi.waitFor(() => {
+            expect(mocks.loadRuntimeMapTokens).toHaveBeenCalledWith({ silent: true });
+        });
     });
 });

@@ -45,13 +45,17 @@ import { createMapDrawingActions } from '@ol/composables/useMapDrawingActions';
 import { createMapContainerActions } from '@ol/composables/useMapContainerActions';
 import { createMapBasemapPipeline } from '@ol/composables/useMapBasemapPipeline';
 import { createMapLayerAndRoutePipeline } from '@ol/composables/useMapLayerAndRoutePipeline';
-import {
-    buildRequestProxyUrl,
-    createAutoTileSourceFromUrl,
-} from '@ol/tile-source/index';
+import { buildRequestProxyUrl } from '@ol/tile-source/tileLifecycle';
+
+const createAutoTileSourceFromUrlLazy = async (
+    ...args: Parameters<typeof import('@ol/tile-source/autoTileSource').createAutoTileSourceFromUrl>
+) => {
+    const { createAutoTileSourceFromUrl } = await import('@ol/tile-source/autoTileSource');
+    return createAutoTileSourceFromUrl(...args);
+};
 
 import { defineResilientAsync } from '@common/utils/defineResilientAsync';
-import { resolvePresetLayerIds } from '@ol/basemap/constants';
+import { resolvePresetLayerIds } from '@ol/basemap/constants/basemapResolver';
 import MapControlsBar from './MapControlsBar.vue';
 import GisDropOverlay from '@common/components/GisDropOverlay.vue';
 
@@ -268,6 +272,7 @@ export class Instance {
     public syncViewFromCesium!: (...args: any[]) => any;
     public getMapSize!: () => any;
     public getOlView!: () => any;
+    public updateSize!: () => void;
     public setCustomBasemapByUrl!: (url: string) => Promise<any>;
     public zoomToRemoteService!: (id: string) => any;
 
@@ -300,6 +305,10 @@ export class Instance {
         this.customMapStyleUrl = customMapStyleUrl;
 
         const LAYER_CONFIGS = createLayerConfigs(TIANDITU_TK, OVITAL_TDTKEY, '', HENU_ARCGIS_TOKEN);
+        const layerConfigById = new globalThis.Map<string, any>();
+        for (const cfg of LAYER_CONFIGS) {
+            if (cfg?.id != null) layerConfigById.set(String(cfg.id), cfg);
+        }
         const layerList = ref(
             LAYER_CONFIGS.map((cfg: any) => ({
                 id: cfg.id,
@@ -392,20 +401,20 @@ export class Instance {
         // 注记在后（注记渲染在最上）」，而列表先位 = 更高 z——若按栈原顺序写入，
         // 底图会压住同栈注记（V3.7.16 初版实测顺序相反，即此原因）。
         const zBandOfLayer = (layerId: string) =>
-            String(
-                LAYER_CONFIGS.find((cfg: any) => cfg.id === layerId)?.zBand ?? 'basemap',
-            );
+            String(layerConfigById.get(String(layerId))?.zBand ?? 'basemap');
         const reorderLayerListForActivation = (activeStackIds: string[]) => {
             const list = layerList.value;
             if (!Array.isArray(list) || !list.length) return;
             const activeSet = new Set(activeStackIds.map((id) => String(id || '').trim()).filter(Boolean));
+            const itemById = new globalThis.Map<string, any>();
+            for (const item of list) itemById.set(String(item.id), item);
             // 标注区与激活区必须互斥：激活栈中的注记层（zBand='label'）归标注区（栈顶），
             // 否则会双重归属触发守恒校验失败、整个重排被静默放弃
             const labels = list.filter((item: any) => zBandOfLayer(item.id) === 'label');
             const active = [...activeStackIds]
                 .reverse()
                 .flatMap((id) => {
-                    const found = list.find((item: any) => item.id === id);
+                    const found = itemById.get(String(id));
                     return found && zBandOfLayer(found.id) !== 'label' ? [found] : [];
                 });
             const rest = list.filter(
@@ -413,7 +422,7 @@ export class Instance {
             );
             // 分区守恒校验：任一图层恰好归属一个分区，长度不符即放弃本次重排
             if (labels.length + active.length + rest.length !== list.length) return;
-            layerList.value.splice(0, list.length, ...labels, ...active, ...rest);
+            layerList.value = [...labels, ...active, ...rest];
             bootstrapApi?.refreshLayersState?.();
         };
         watch(
@@ -513,7 +522,7 @@ export class Instance {
             layerListRef: layerList,
             layerInstances,
             refreshLayersState: () => bootstrapApi?.refreshLayersState(),
-            createAutoTileSourceFromUrl,
+            createAutoTileSourceFromUrl: createAutoTileSourceFromUrlLazy,
             message,
             mapInstanceRef: this.mapInstance,
             isAttributeQueryEnabledRef: isAttributeQueryEnabled,
@@ -696,6 +705,7 @@ export class Instance {
             zoomToUserLayer: layerAndRoute.zoomToUserLayer,
             redeclareLayerCrs: layerAndRoute.redeclareLayerCrs,
             olRemoteServiceAdapter,
+            layerInstances,
             userDataLayers,
             disposeExtentOverlay: layerAndRoute.disposeExtentOverlay,
             disposeLayerControlHandlers,
@@ -825,6 +835,9 @@ export class Instance {
         this.syncViewFromCesium = basemapPipeline.syncViewFromCesium;
         this.getMapSize = basemapPipeline.getMapSize;
         this.getOlView = basemapPipeline.getOlView;
+        this.updateSize = () => {
+            this.mapInstance.value?.updateSize?.();
+        };
         this.setCustomBasemapByUrl = containerActions.setCustomBasemapByUrl;
         this.zoomToRemoteService = (id: string) => olRemoteServiceAdapter?.zoomTo?.(id) ?? false;
     }

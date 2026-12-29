@@ -4,10 +4,11 @@
  * 三阶段消费：
  * - Stage 1（壳层立即恢复）：恢复 SidePanel 主页签、Toolbox 子页签、weatherBoard、logMonitor；
  * - Stage 2（子面板按需认领）：保留 side.toolbox.download.* 与 cesium.console.* 待对应懒组件认领；
- * - Stage 3（鉴权就绪后校验消费）：未登录或非管理员时静默剥离受限 account.* 节点并回写 URL。
+ * - Stage 3（鉴权就绪后校验消费）：游客可恢复 account.overview/security/preferences；未获取身份或非管理员时静默剥离受限 account.* 节点并回写 URL。
  */
 
 import { onBeforeUnmount, onMounted, watch, type Ref } from 'vue';
+import { getAuthUser } from '@common/user/services/auth';
 import { useAuthStore } from '@common/user/stores/useAuthStore';
 import { usePanelUrlStore } from '@common/url-state/stores/usePanelUrlStore';
 
@@ -131,9 +132,9 @@ export function useHomePanelUrlSync(deps: UseHomePanelUrlSyncDeps): void {
     function tryConsumeAuthStage3(): void {
         if (authStore.isAuthChecking) return;
         if (panelUrlStore.peekPendingByPrefix('account.').length === 0) return;
-        const user = authStore.user;
+        const user = authStore.user || getAuthUser();
         const role = String(user?.role || '').toLowerCase();
-        const isAuthenticated = Boolean(user) && role !== 'guest';
+        const isAuthenticated = Boolean(user);
         const isAdmin = isAuthenticated && role === 'admin';
         const allowed = panelUrlStore.consumeAuthPending({ isAuthenticated, isAdmin });
         if (allowed.length > 0) {

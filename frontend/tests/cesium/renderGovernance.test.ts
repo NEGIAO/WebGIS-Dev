@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCameraRefreshScheduler } from '../../src/domains/cesium/composables/interaction/cameraRefreshScheduler';
-import { acquireContinuous, getContinuousRenderSnapshot, initRequestRenderMode } from '../../src/domains/cesium/composables/interaction/useCesiumRenderMode';
+import { ENABLE_REQUEST_RENDER_MODE, acquireContinuous, getContinuousRenderSnapshot, initRequestRenderMode } from '../../src/domains/cesium/composables/interaction/useCesiumRenderMode';
 import { createCesiumLabelLayout } from '../../src/domains/cesium/services/portrayal/cesiumLabelLayout';
 
 function event() {
@@ -15,14 +15,18 @@ function event() {
 afterEach(() => vi.useRealTimers());
 
 describe('Cesium render work governance', () => {
-    it('captures the owning viewer and returns an idempotent continuous-render lease', () => {
-        const makeViewer = () => ({ scene: { requestRenderMode: true, maximumRenderTimeChange: 9, requestRender: vi.fn() } });
+    it('enables requestRenderMode when no continuous leases remain and disables while leased', () => {
+        expect(ENABLE_REQUEST_RENDER_MODE).toBe(true);
+        const makeViewer = () => ({ scene: { requestRenderMode: false, maximumRenderTimeChange: 0, requestRender: vi.fn() } });
         const first = makeViewer(); const replacement = makeViewer();
         initRequestRenderMode(first);
+        expect(first.scene.requestRenderMode).toBe(true);
         const release = acquireContinuous(first, 'lease-test')!;
+        expect(first.scene.requestRenderMode).toBe(false);
         expect(getContinuousRenderSnapshot(first)).toEqual({ total: 1, tags: { 'lease-test': 1 } });
         expect(getContinuousRenderSnapshot(replacement).total).toBe(0);
         release(); release();
+        expect(first.scene.requestRenderMode).toBe(true);
         expect(getContinuousRenderSnapshot(first).total).toBe(0);
         expect(getContinuousRenderSnapshot(replacement).total).toBe(0);
     });

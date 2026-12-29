@@ -22,8 +22,6 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from pyproj.exceptions import CRSError
-from rasterio.errors import RasterioError
 
 from api.auth import require_api_access_or_guest
 from core.crs_service import (
@@ -63,7 +61,67 @@ RASTER_REPROJECT_PATH = "/api/geo/raster/reproject"
 def declared_upload_over_limit(content_length: Any) -> bool:
     """按请求声明的 Content-Length 判定是否超过上传上限（multipart 边界开销计入一个分块）。"""
     raw = str(content_length or "").strip()
-    return raw.isdigit() and int(raw) > MAX_RASTER_UPLOAD_BYTES + UPLOAD_CHUNK_BYTES
+    return raw.isascii() and raw.isdigit() and int(raw) > MAX_RASTER_UPLOAD_BYTES + UPLOAD_CHUNK_BYTES
+
+
+class _UploadTooLargeError(BaseException):
+    """内部控制异常：chunked 流式请求体超限，继承 BaseException 穿透 multipart 的 except Exception。"""
+
+
+class RasterUploadSizeGuardMiddleware:
+    """上传体积前置检查纯 ASGI 中间件（零 BaseHTTPMiddleware 任务/流开销）。"""
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            method = str(scope.get("method") or "").upper()
+            path = scope.get("path") or ""
+            if method == "POST" and path == RASTER_REPROJECT_PATH:
+                content_length = None
+                for key, val in scope.get("headers") or ():
+                    if key.lower() == b"content-length":
+                        content_length = val.decode("latin-1", errors="ignore")
+                        break
+                if declared_upload_over_limit(content_length):
+                    resp = JSONResponse(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        content={"detail": "GeoTIFF 文件超过 100 MB 上限"},
+                    )
+                    await resp(scope, receive, send)
+                    return
+                if content_length is None:
+                    limit = MAX_RASTER_UPLOAD_BYTES + UPLOAD_CHUNK_BYTES
+                    seen_bytes = 0
+                    response_started = False
+
+                    async def _guarded_receive():
+                        nonlocal seen_bytes
+                        msg = await receive()
+                        if msg.get("type") == "http.request":
+                            seen_bytes += len(msg.get("body") or b"")
+                            if seen_bytes > limit:
+                                raise _UploadTooLargeError()
+                        return msg
+
+                    async def _tracked_send(message):
+                        nonlocal response_started
+                        if message.get("type") == "http.response.start":
+                            response_started = True
+                        await send(message)
+
+                    try:
+                        await self.app(scope, _guarded_receive, _tracked_send)
+                    except _UploadTooLargeError:
+                        if not response_started:
+                            resp = JSONResponse(
+                                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                                content={"detail": "GeoTIFF 文件超过 100 MB 上限"},
+                            )
+                            await resp(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
 
 
 async def raster_upload_size_guard(request: Request, call_next):
@@ -86,20 +144,59 @@ async def raster_upload_size_guard(request: Request, call_next):
     return await call_next(request)
 
 
+def _resolve_crs_worker(query: str) -> dict:
+    from pyproj.exceptions import CRSError
+
+    try:
+        return resolve_crs_definition(query)
+    except (ValueError, CRSError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"无法解析坐标系定义：{exc}",
+        ) from exc
+
+
+def _reproject_raster_worker(
+    data: bytes,
+    target_crs: str,
+    source_crs: Optional[str],
+    max_pixels: Optional[int],
+    include_overviews: bool,
+):
+    from pyproj.exceptions import CRSError
+    from rasterio.errors import RasterioError
+
+    try:
+        return reproject_geotiff_bytes(
+            data,
+            target_crs=target_crs,
+            source_crs=source_crs,
+            max_pixels=max_pixels,
+            include_overviews=include_overviews,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except CRSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"无法解析坐标系定义：{exc}",
+        ) from exc
+    except RasterioError as exc:
+        logger.info("GeoTIFF 重投影失败（输入文件问题）: %s", sanitize_log_text(exc))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="GeoTIFF 文件无法读取或重投影计算失败，请确认文件为有效的 GeoTIFF",
+        ) from exc
+
+
 @router.post("/crs/resolve")
 async def resolve_crs_endpoint(
     payload: CrsResolveRequest,
     _current_user: dict = Depends(require_api_access_or_guest),
 ):
     """使用本地 pyproj 数据库解析任意 EPSG / WKT1 / WKT2 / ESRI PRJ / +proj= 字符串。"""
-    try:
-        # pyproj 解析含同步 SQLite 查询，放入线程池避免阻塞事件循环
-        return await run_in_threadpool(resolve_crs_definition, payload.query)
-    except (ValueError, CRSError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"无法解析坐标系定义：{exc}",
-        ) from exc
+    # pyproj 首次导入及解析含同步 SQLite 查询，全部放入线程池避免阻塞事件循环
+    return await run_in_threadpool(_resolve_crs_worker, payload.query)
 
 
 @router.post("/raster/reproject")
@@ -151,12 +248,12 @@ async def reproject_raster_endpoint(
         try:
             t0 = time.perf_counter()
             out_bytes, meta = await run_in_threadpool(
-                reproject_geotiff_bytes,
+                _reproject_raster_worker,
                 data,
-                target_crs=target_crs,
-                source_crs=source_crs or None,
-                max_pixels=max_pixels,
-                include_overviews=include_overviews,
+                target_crs,
+                source_crs or None,
+                max_pixels,
+                include_overviews,
             )
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             logger.info(
@@ -172,24 +269,6 @@ async def reproject_raster_endpoint(
             )
         finally:
             _raster_warp_semaphore.release()
-    except ValueError as exc:
-        # 入参问题（非 GeoTIFF / 缺地理参考 / 目标坐标系不支持 / 源坐标系无法解析）→ 400
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
-    except CRSError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"无法解析坐标系定义：{exc}",
-        ) from exc
-    except RasterioError as exc:
-        # 文件损坏 / 截断 / 重投影计算失败：属上传内容问题，不回显 GDAL 内部路径，记日志后返回 400
-        logger.info("GeoTIFF 重投影失败（输入文件问题）: %s", sanitize_log_text(exc))
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="GeoTIFF 文件无法读取或重投影计算失败，请确认文件为有效的 GeoTIFF",
-        ) from exc
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - 其余未预期异常保持 500，明细仅记录服务端日志

@@ -46,13 +46,18 @@ export function useHomeCrossEngineTransfer({
             return;
         }
 
-        let file: File;
+        let file: File | null = null;
+        let geojsonData: any = null;
         if (transferSource.kind === 'geojson') {
-            const safeName =
-                String(transferSource.name || 'layer').replace(/[\\/:*?"<>|]+/g, '_') || 'layer';
-            file = new File([transferSource.text], `${safeName}.geojson`, {
-                type: 'application/geo+json',
-            });
+            if (transferSource.data && typeof transferSource.data === 'object') {
+                geojsonData = transferSource.data;
+            } else {
+                const safeName =
+                    String(transferSource.name || 'layer').replace(/[\\/:*?"<>|]+/g, '_') || 'layer';
+                file = new File([transferSource.text], `${safeName}.geojson`, {
+                    type: 'application/geo+json',
+                });
+            }
         } else if (transferSource.kind === 'file') {
             if (!(transferSource.file instanceof Blob)) {
                 message.warning('该图层暂不支持导入到 3D（原始文件不可用）');
@@ -98,11 +103,14 @@ export function useHomeCrossEngineTransfer({
             return;
         }
 
+        const safeGeoName =
+            String(transferSource.name || 'layer').replace(/[\\/:*?"<>|]+/g, '_') || 'layer';
         await Promise.resolve(
-            cesiumContainerRef.value?.importUserData?.({
-                resources: [file],
-                presentation: transferSource.kind === 'geojson' ? presentation : undefined,
-            }),
+            cesiumContainerRef.value?.importUserData?.(
+                geojsonData
+                    ? { content: geojsonData, name: `${safeGeoName}.geojson`, presentation }
+                    : { resources: [file], presentation: transferSource.kind === 'geojson' ? presentation : undefined },
+            ),
         );
     }
 
@@ -132,7 +140,7 @@ export function useHomeCrossEngineTransfer({
         if (exported.kind === 'geojson') {
             const record = cesiumStore.getRecord(rawId);
             importPayload = {
-                content: exported.text,
+                content: exported.data ?? exported.text,
                 type: 'geojson',
                 name: /\.geojson$/i.test(safeName) ? safeName : `${safeName}.geojson`,
                 presentation: record?.presentation || null,

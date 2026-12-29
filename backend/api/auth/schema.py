@@ -3,6 +3,7 @@
 """
 
 import asyncio
+import hashlib
 import logging
 import sqlite3
 
@@ -41,7 +42,9 @@ def _rebuild_guest_identity_records_table(conn) -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 guest_uid TEXT UNIQUE NOT NULL,
                 username TEXT NOT NULL DEFAULT 'user',
+                display_name TEXT NOT NULL DEFAULT '',
                 role TEXT NOT NULL DEFAULT 'guest',
+                avatar_index INTEGER NOT NULL DEFAULT 0,
                 guest_device_id TEXT,
                 ip TEXT,
                 coord_source TEXT NOT NULL DEFAULT 'unknown',
@@ -62,7 +65,7 @@ def _rebuild_guest_identity_records_table(conn) -> None:
 
         # 新表的目标列（不含 id，它是自增的）
         new_columns = [
-            "guest_uid", "username", "role", "guest_device_id", "ip",
+            "guest_uid", "username", "display_name", "role", "avatar_index", "guest_device_id", "ip",
             "coord_source", "geo_permission", "encoded_pos",
             "last_latitude", "last_longitude", "user_agent",
             "visit_count", "first_seen_at", "last_seen_at",
@@ -273,6 +276,29 @@ def init_auth_tables_sync(conn) -> None:
     for geo_col in ("ip_city", "ip_region", "ip_country"):
         if geo_col not in session_columns:
             _safe_execute(conn, f"ALTER TABLE sessions ADD COLUMN {geo_col} TEXT NOT NULL DEFAULT ''")
+    if "token_sig" not in session_columns:
+        _safe_execute(conn, "ALTER TABLE sessions ADD COLUMN token_sig TEXT NOT NULL DEFAULT ''")
+    _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_sessions_token_sig ON sessions(token_sig)")
+    try:
+        missing_sigs = conn.execute(
+            "SELECT token FROM sessions WHERE token_sig IS NULL OR token_sig = ''"
+        ).fetchall()
+        if missing_sigs:
+            updates = [
+                (
+                    hashlib.sha256(str(r[0]).encode("utf-8")).hexdigest()[:16],
+                    str(r[0]),
+                )
+                for r in missing_sigs
+                if r and r[0]
+            ]
+            if updates:
+                conn.executemany(
+                    "UPDATE sessions SET token_sig = ? WHERE token = ?",
+                    updates,
+                )
+    except Exception:
+        logger.debug("sessions.token_sig 存量回填跳过", exc_info=True)
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON sessions(last_seen_at)")
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_sessions_username ON sessions(username)")
     _safe_execute(conn, "CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)")
@@ -427,7 +453,9 @@ def init_auth_tables_sync(conn) -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             guest_uid TEXT UNIQUE NOT NULL,
             username TEXT NOT NULL DEFAULT 'user',
+            display_name TEXT NOT NULL DEFAULT '',
             role TEXT NOT NULL DEFAULT 'guest',
+            avatar_index INTEGER NOT NULL DEFAULT 0,
             guest_device_id TEXT,
             ip TEXT,
             coord_source TEXT NOT NULL DEFAULT 'unknown',
@@ -462,8 +490,12 @@ def init_auth_tables_sync(conn) -> None:
             )
     if "username" not in guest_identity_columns:
         _safe_execute(conn, "ALTER TABLE guest_identity_records ADD COLUMN username TEXT NOT NULL DEFAULT 'user'")
+    if "display_name" not in guest_identity_columns:
+        _safe_execute(conn, "ALTER TABLE guest_identity_records ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
     if "role" not in guest_identity_columns:
         _safe_execute(conn, "ALTER TABLE guest_identity_records ADD COLUMN role TEXT NOT NULL DEFAULT 'guest'")
+    if "avatar_index" not in guest_identity_columns:
+        _safe_execute(conn, "ALTER TABLE guest_identity_records ADD COLUMN avatar_index INTEGER NOT NULL DEFAULT 0")
     if "guest_device_id" not in guest_identity_columns:
         _safe_execute(conn, "ALTER TABLE guest_identity_records ADD COLUMN guest_device_id TEXT")
     if "ip" not in guest_identity_columns:

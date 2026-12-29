@@ -117,46 +117,61 @@ export const useAttrStore = defineStore('attrStore', () => {
         });
     });
 
-    /** 各图层数据集的内容签名缓存（非响应式，仅用于增量同步比较）。 */
+    /** 各图层数据集的内容签名缓存（非响应式，仅用于无 revision 来源的增量比较）。 */
     const datasetSignatures: Record<string, string> = {};
     /** 各图层上游内容修订号缓存（来自 useManagedLayerRegistry 的 revision 契约）。 */
     const layerRevisions: Record<string, number> = {};
+    /** 待按需物化的图层原始输入快照（隐藏态 / 非激活图层不构建行数据）。 */
+    const pendingLayerInputs = new Map<string, any>();
+    /** 已有旧快照但上游已变更、等待打开/切页签时重建的图层 id。 */
+    const staleLayerIds = new Set<string>();
 
     function upsertDatasetSnapshot(layer: any): void {
         const layerId = String(layer?.id || '').trim();
         if (!layerId) return;
 
         const previous = datasets.value[layerId] || null;
-
-        // 快路径：上游修订号契约——revision 未变则内容必未变，
-        // 直接跳过整个快照构建（normalize + 行映射 + searchText 序列化）。
         const revisionRaw = (layer as { revision?: unknown })?.revision;
         const revisionNumber = Number(revisionRaw);
         const revision = Number.isFinite(revisionNumber) ? revisionNumber : null;
-        if (previous && revision !== null && layerRevisions[layerId] === revision) {
+        if (
+            previous &&
+            revision !== null &&
+            layerRevisions[layerId] === revision &&
+            !staleLayerIds.has(layerId)
+        ) {
             return;
         }
-        // 在写回缓存前先记录"revision 是否实际变化"，供下方签名守卫分流
-        const revisionChanged = revision !== null && layerRevisions[layerId] !== revision;
 
-        // 慢路径（revision 变化或上游未提供 revision）：全量构建 + 内容签名兜底。
         // buildLayerDataset 内部已按字段 key 合并 previous.fieldConfig（保留别名/可见性/列宽）
         const snapshot = buildLayerDataset(layer, previous);
-        const nextSignature = computeDatasetSignature(snapshot);
         if (revision !== null) {
+            // 有 revision 契约时直接以单调修订号为准，跳过全表全格排序哈希
             layerRevisions[layerId] = revision;
+            staleLayerIds.delete(layerId);
+            snapshot.rows = markRaw(snapshot.rows);
+            datasets.value[layerId] = snapshot;
+            return;
         }
 
-        // 签名守卫仅服务于"无 revision 契约"的来源：签名不含几何，
-        // 仅编辑形状（属性/行数不变）时签名相同但 extent 已变——revision 已变化时
-        // 必须以上游契约为准强制替换，否则视图筛选会使用过期范围（B2 修复）。
-        if (!revisionChanged && previous && datasetSignatures[layerId] === nextSignature) {
+        // 签名守卫仅服务于"无 revision 契约"的来源
+        const nextSignature = computeDatasetSignature(snapshot);
+        staleLayerIds.delete(layerId);
+        if (previous && datasetSignatures[layerId] === nextSignature) {
             return;
         }
 
         datasetSignatures[layerId] = nextSignature;
         snapshot.rows = markRaw(snapshot.rows);
         datasets.value[layerId] = snapshot;
+    }
+
+    function materializeLayer(layerId: string): void {
+        const normalizedLayerId = String(layerId || '').trim();
+        if (!normalizedLayerId || !pendingLayerInputs.has(normalizedLayerId)) return;
+        if (!datasets.value[normalizedLayerId] || staleLayerIds.has(normalizedLayerId)) {
+            upsertDatasetSnapshot(pendingLayerInputs.get(normalizedLayerId));
+        }
     }
 
     /**
@@ -195,26 +210,57 @@ export const useAttrStore = defineStore('attrStore', () => {
         }
     }
 
-    function syncLayers(layers: any[] = []): void {
+    function syncLayers(layers: any[] = [], options: { deferWhenHidden?: boolean } = {}): void {
+        const deferWhenHidden = options.deferWhenHidden !== false;
+        const list = layers || [];
         const incomingIds = new Set(
-            (layers || [])
+            list
                 .map((layer) => String(layer?.id || '').trim())
                 .filter((id) => id.length > 0),
         );
 
-        (layers || []).forEach((layer) => upsertDatasetSnapshot(layer));
+        list.forEach((layer) => {
+            const layerId = String(layer?.id || '').trim();
+            if (!layerId) return;
+            pendingLayerInputs.set(layerId, layer);
+            const shouldEagerBuild =
+                !deferWhenHidden || (visible.value && activeLayerId.value === layerId);
+            if (shouldEagerBuild) {
+                upsertDatasetSnapshot(layer);
+                return;
+            }
+            const existing = datasets.value[layerId];
+            if (!existing) {
+                staleLayerIds.add(layerId);
+                return;
+            }
+            if (layer?.name) existing.layerName = String(layer.name);
+            const revNum = Number((layer as { revision?: unknown })?.revision);
+            const rev = Number.isFinite(revNum) ? revNum : null;
+            if (rev === null || layerRevisions[layerId] !== rev) {
+                staleLayerIds.add(layerId);
+            }
+        });
 
-        // 清理已删除图层的数据集、签名与修订号，避免属性表继续展示"幽灵图层"
+        // 清理已删除图层的数据集、缓存与修订号，避免属性表继续展示"幽灵图层"
+        for (const cachedId of Array.from(pendingLayerInputs.keys())) {
+            if (!incomingIds.has(cachedId)) {
+                pendingLayerInputs.delete(cachedId);
+                staleLayerIds.delete(cachedId);
+            }
+        }
         Object.keys(datasets.value).forEach((layerId) => {
             if (externalDatasetIds.has(layerId)) return;
             if (!incomingIds.has(layerId)) {
                 delete datasets.value[layerId];
                 delete datasetSignatures[layerId];
                 delete layerRevisions[layerId];
+                pendingLayerInputs.delete(layerId);
+                staleLayerIds.delete(layerId);
             }
         });
 
-        if (activeLayerId.value && !datasets.value[activeLayerId.value]) {
+        if (activeLayerId.value && !datasets.value[activeLayerId.value] && !pendingLayerInputs.has(activeLayerId.value)) {
             activeLayerId.value = '';
             selectedFeatureId.value = '';
             visible.value = false;
@@ -248,6 +294,7 @@ export const useAttrStore = defineStore('attrStore', () => {
         const normalizedLayerId = String(layerId || '').trim();
         if (!normalizedLayerId) return;
 
+        materializeLayer(normalizedLayerId);
         ensureDataset(normalizedLayerId, layerName);
         activeLayerId.value = normalizedLayerId;
         visible.value = true;
@@ -258,6 +305,7 @@ export const useAttrStore = defineStore('attrStore', () => {
     function setActiveLayer(layerId: string): void {
         const normalizedLayerId = String(layerId || '').trim();
         if (!normalizedLayerId) return;
+        materializeLayer(normalizedLayerId);
         ensureDataset(normalizedLayerId);
         // 切换到不同图层时清除选中，避免旧图层的 featureId 残留误高亮新图层同名要素
         if (activeLayerId.value !== normalizedLayerId) {

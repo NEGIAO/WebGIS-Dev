@@ -21,7 +21,7 @@
 |---|---|---|
 | P0 | 镇远 city 样例局部观察与测量限制落文档；两点基底采样估算位移 +822.5m、残余高差 293m | HUD 自报 129–144 FPS 后台会变成 0 FPS，不能充当可靠 CPU/GPU/p50/p95 或前后对照基线 |
 | P1 | 矢量原始 Property/缺省态恢复、后置可逆 clamp、0m 有效采样、分批/代次保护；补齐 KML 高程语义、ConstantProperty 幂等、三类拉伸参考与 reset/slider 竞态 | 最后补丁和真实 KML SDK/地形解析未重测，由并行 Agent debug |
-| P2 | 相机/导航事件合并、标签 clock 生命周期、连续渲染租约、导航 listener 清理与 DEV FPS | 总开关仍 false；独立时序实体/绘制预览/全部特效帧请求覆盖和按需模式开启尚未完成 |
+| P2 | 相机/导航事件合并、标签 clock 生命周期、连续渲染租约、导航 listener 清理、鼠标拾取门控、隐藏态时钟暂停、HiDPI DPR 封顶、特效/流体懒挂载、并正式开启 `ENABLE_REQUEST_RENDER_MODE = true`（保留一键回退开关）；`debugShowFramesPerSecond = true` 按用户决定在生产环境永久常开 | 真实设备/WebGL 空闲 GPU 与帧率实测待人工复核 |
 | P3 | Tileset/terrain 参数入口统一、旧无效字段清除，保留原有有效缓存/SSE/terrain 数值 | 没有设备分档与采样预算调优，也无内存/帧时改善实测结论 |
 | P4 | 数据能力边界、残余误差解释与交接验收项成文 | 等真实问题数据、地形和目标设备，由并行调试/后续数据任务完成 |
 
@@ -61,7 +61,7 @@ flowchart TD
 
 | 优先级 | 发现 | 证据与影响 | 判断 / 建议 |
 |---|---|---|---|
-| P1 | 按需渲染已设计但总开关仍关闭 | P2 已让 acquire 返回绑定原 Viewer 的幂等 disposer；控制台姿态/瓦片层级改相机事件 10 Hz 合并，导航 HUD 不再每帧坐标变换；标签布局仅在可见动态 owner 存在时订 clock，隐藏引擎暂停布局；内置 FPS/帧耗时面板按用户要求线上常开以实时观察状态。渲染租约覆盖云/风/流体/漫游，但 RouteFly、独立 Callback/CZML 动画仍有只修改状态、不主动要帧的情况。 | **先不打开总开关**。现有测试页面 HUD 稳态自报不等于 CPU/GPU profiler；静止背景抽样和第三方 Navigation 的帧行为不替代独立 WebGL/设备验收。真实动态实体逐一登记 lease/`requestRender` 并通过功能矩阵后，单独开展可回滚开启任务。官方 Scene 要求显式请求未自动感知的更新。([Scene](https://cesium.com/learn/cesiumjs/ref-doc/Scene.html)、[显式渲染说明](https://cesium.com/blog/2018/01/24/cesium-scene-rendering-performance/)) |
+| P1 | 按需渲染开关与消费者覆盖（2026-12-29 已开启） | 已补齐 `FirstPersonFlyController`、`useCesiumCameraEnhanced`、`useCesiumDrawMeasure`/`drawHandleRegistry`、`drawPolygon`、`NavigationViewModel` 及可见动态 `CZML`/时序数据源的连续渲染租约或 `requestRender()`，正式将 `ENABLE_REQUEST_RENDER_MODE` 切换为 `true`（保留单行回退开关）。内置 `debugShowFramesPerSecond = true` 按用户锁定决策在生产环境永久常开。 | 已启用按需渲染（可一行回退 `false`）；仍需真机/独立 WebGL 实测静止 60s GPU 与各动态消费者无冻结。([Scene](https://cesium.com/learn/cesiumjs/ref-doc/Scene.html)、[显式渲染说明](https://cesium.com/blog/2018/01/24/cesium-scene-rendering-performance/)) |
 | P1 | 矢量“恢复原始高程”会丢源语义 | **已修**：GeoJSON/KML/SHP 加载不先用 `clampToGround` 改写源 Graphics；Entity 的原始 `Property` 对象及缺省 `undefined` 由 WeakMap 快照；每 250 Entity 合批 fit/reset，provider、owner 与代次守卫阻止旧批次覆盖；reset adapter/store 异步端到端等待。 | `terrainGroundPlacement`/样式回放自动化已覆盖 XYZ 几何、高度、默认值、CallbackProperty 身份、属性样式替换和 600 实体 stale cancel。真实数据 datum/地形仍归 P4。 |
 | P1 | 合法的海平面地形会被误判未就绪 | **已修**：移除“样本全为 0 即未就绪”的 Sentinel；有效样本比例/采样失败/Provider 代次决定可用性，零值正常进入 Tileset 分位配准；同一 Tileset 的采样任务有 generation guard。Cesium sampleTerrainMostDetailed 的官方契约将失败样本标为 `undefined` 或拒绝 Promise，并非通过高程数值判 ready。 | 真实 `0m` × 16m 非零 Tileset 底座回归成功下沉 `16m`，并验证无效/过期样本不误写；真实海平面地形服务待 P4。([terrain sampling](https://cesium.com/learn/cesiumjs/ref-doc/global.html#sampleTerrainMostDetailed)) |
 | P1 | 大矢量切换地形可能造成主线程长任务 | **实现已改**：贴地属性只在值实际变化时赋值；每 250 Entity 让出一帧并在继续前校验 provider/record membership/generation；跨记录补贴也逐层 yield。 | 未对真实 1k/10k/100k 数据运行 Performance profiler；端到端时延与 p95 帧时待真实数据测量，不以 600 单测 fixture 推算用户数据性能。 |

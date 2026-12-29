@@ -15,7 +15,7 @@
  */
 
 import { toRaw } from 'vue';
-import { applyTilesetMaterial } from './loaders/tilesetLoader';
+import { applyTilesetMaterial } from './loaders/tileset/tilesetMaterial';
 
 import {
     applyVectorDataSourceOpacity,

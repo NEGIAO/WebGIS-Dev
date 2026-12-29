@@ -14,6 +14,7 @@ import { hideLoading } from '@common/ui/loading';
 import { scheduleCesiumWarmup } from '@common/data-import/cesiumWarmup';
 import { useRealtimeStats } from '@common/user/composables/useRealtimeStats';
 import { useHomeTocAndAttributeActions } from './useHomeTocAndAttributeActions';
+import { loadSidePanelModule } from './useLazyModules';
 
 export interface UseHomeLayerAndMapRoutingDeps {
     mapContainerRef: Ref<any>;
@@ -21,6 +22,7 @@ export interface UseHomeLayerAndMapRoutingDeps {
     is3DMode: Ref<boolean>;
     isCesiumLoading: Ref<boolean>;
     shouldLoadSidePanel: Ref<boolean>;
+    isSidePanelCollapsed: Ref<boolean>;
     userLayers: Ref<any[]>;
     baseLayers: Ref<any[]>;
     toolboxOverview: Ref<{ drawCount: number; uploadCount: number; layers: any[] }>;
@@ -37,6 +39,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         is3DMode,
         isCesiumLoading,
         shouldLoadSidePanel,
+        isSidePanelCollapsed,
         userLayers,
         baseLayers,
         toolboxOverview,
@@ -400,6 +403,55 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
     });
 
     // ────────────────────────── MapCore 就绪与生命周期 ──────────────────────────
+    let sidePanelPrefetchHandle: number | null = null;
+    let sidePanelPrefetchUsesIdle = false;
+    let sseStarted = false;
+    let sseStartFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const { reconnect: sseReconnect, disconnect: sseDisconnect } = useRealtimeStats();
+    let isUnmounted = false;
+
+    function cancelSidePanelPrefetch(): void {
+        if (sidePanelPrefetchHandle === null || typeof window === 'undefined') return;
+        if (sidePanelPrefetchUsesIdle && typeof window.cancelIdleCallback === 'function') {
+            window.cancelIdleCallback(sidePanelPrefetchHandle);
+        } else {
+            clearTimeout(sidePanelPrefetchHandle);
+        }
+        sidePanelPrefetchHandle = null;
+        sidePanelPrefetchUsesIdle = false;
+    }
+
+    function scheduleSidePanelModulePrefetch(): void {
+        if (sidePanelPrefetchHandle !== null || typeof window === 'undefined') return;
+        const run = () => {
+            sidePanelPrefetchHandle = null;
+            sidePanelPrefetchUsesIdle = false;
+            if (isUnmounted) return;
+            void loadSidePanelModule().catch(() => undefined);
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            sidePanelPrefetchUsesIdle = true;
+            sidePanelPrefetchHandle = window.requestIdleCallback(run, { timeout: 2500 });
+        } else {
+            sidePanelPrefetchUsesIdle = false;
+            sidePanelPrefetchHandle = window.setTimeout(run, 1500);
+        }
+    }
+
+    function clearSseStartFallbackTimer(): void {
+        if (sseStartFallbackTimer !== null) {
+            clearTimeout(sseStartFallbackTimer);
+            sseStartFallbackTimer = null;
+        }
+    }
+
+    function startRealtimeStatsOnce(): void {
+        if (sseStarted || isUnmounted) return;
+        sseStarted = true;
+        clearSseStartFallbackTimer();
+        sseReconnect();
+    }
+
     function settleMapCoreLoading(payload: any = {}): void {
         if (mapCoreLoadingSettled.value) return;
         mapCoreLoadingSettled.value = true;
@@ -415,13 +467,21 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
             const detail = String(payload?.message || '').trim();
             message.error(detail || t('home.mapResourceLoadFailed'));
         }
+
+        // 首屏关键底图完成后再建立实时统计 SSE（避免首屏抢连接）
+        startRealtimeStatsOnce();
     }
 
     function handleMapCoreReady(): void {
         settleMapCoreLoading();
 
-        if (!shouldLoadSidePanel.value) {
-            shouldLoadSidePanel.value = true;
+        if (!isSidePanelCollapsed.value) {
+            if (!shouldLoadSidePanel.value) {
+                shouldLoadSidePanel.value = true;
+            }
+        } else {
+            // 折叠态仅空闲预取模块 chunk，不挂载 SidePanel（避免双新闻请求与 10s TOCPanel 预加载）
+            scheduleSidePanelModulePrefetch();
         }
 
         if (!visitLogScheduled.value) {
@@ -439,11 +499,10 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         });
     }
 
-    const { reconnect: sseReconnect, disconnect: sseDisconnect } = useRealtimeStats();
-    let isUnmounted = false;
-
     onUnmounted(() => {
         isUnmounted = true;
+        cancelSidePanelPrefetch();
+        clearSseStartFallbackTimer();
         if (typeof window === 'undefined') return;
         clearWatchdogOnUnmount();
         sseDisconnect();
@@ -452,7 +511,14 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
     onMounted(async () => {
         await setMapView(getCurrentMapView(), { writeUrl: false });
         if (isUnmounted) return;
-        sseReconnect();
+        if (mapCoreLoadingSettled.value) {
+            startRealtimeStatsOnce();
+        } else if (sseStartFallbackTimer === null && !sseStarted) {
+            sseStartFallbackTimer = setTimeout(() => {
+                sseStartFallbackTimer = null;
+                startRealtimeStatsOnce();
+            }, 3000);
+        }
     });
 
     return {
@@ -517,6 +583,7 @@ export function useHomeLayerAndMapRouting(deps: UseHomeLayerAndMapRoutingDeps) {
         handleBaseLayersChange,
         handleLayerSelected,
         syncQueryResultSelection,
+        mapCoreReady: mapCoreLoadingSettled,
         handleMapCoreReady,
         handleMapCoreFailed,
     };

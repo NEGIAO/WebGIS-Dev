@@ -9,13 +9,55 @@
 -->
 <template>
     <div class="uc-view security-view">
-        <!-- 访客 / 管理员：不提供改密，仅提示 -->
+        <!-- 游客：支持修改昵称；无需密码与第三方绑定 -->
         <div
             v-if="user?.role === 'guest'"
-            class="uc-note uc-note--warn"
+            class="uc-cols uc-cols--even"
         >
-            <AlertTriangle :size="16" aria-hidden="true" />
-            <p>{{ t('security.guestWarning') }}</p>
+            <div class="uc-col">
+                <section class="uc-card">
+                    <div class="uc-card-head">
+                        <h4 class="uc-card-title">
+                            {{ t('security.displayNameTitle') }}
+                        </h4>
+                    </div>
+                    <form
+                        class="uc-stack"
+                        @submit.prevent="handleDisplayNameSubmit"
+                    >
+                        <div class="uc-input-group">
+                            <User :size="14" aria-hidden="true" />
+                            <input
+                                v-model="displayName"
+                                class="uc-input"
+                                type="text"
+                                maxlength="40"
+                                :placeholder="t('security.displayNamePlaceholder')"
+                                :aria-label="t('security.displayNameTitle')"
+                            />
+                        </div>
+                        <button
+                            class="uc-btn uc-btn--primary uc-btn--block"
+                            type="submit"
+                            :disabled="isSubmitting"
+                        >
+                            <Loader2 v-if="isSubmitting" class="uc-spin" :size="14" aria-hidden="true" />
+                            <CreditCard v-else :size="14" aria-hidden="true" />
+                            {{
+                                isSubmitting
+                                    ? t('security.submitting')
+                                    : t('security.saveDisplayName')
+                            }}
+                        </button>
+                    </form>
+                </section>
+            </div>
+            <div class="uc-col">
+                <div class="uc-note uc-note--info">
+                    <Info :size="16" aria-hidden="true" />
+                    <p>{{ t('security.guestWarning') }}</p>
+                </div>
+            </div>
         </div>
         <div
             v-else-if="user?.role === 'admin'"

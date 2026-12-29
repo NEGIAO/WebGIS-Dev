@@ -1,4 +1,14 @@
 import { apiGetRuntimeMapTokens } from '@/api/backend/runtime';
+import {
+    AUTH_CHANGED_EVENT,
+    getAuthToken,
+    RUNTIME_MAP_TOKENS_SESSION_KEY,
+    SESSION_EXPIRED_EVENT,
+} from '@common/user/services/auth';
+import { getGuestToken } from '@common/user/services/guestTokenStore';
+
+const SESSION_CACHE_TTL_MS = 10 * 60 * 1000;
+const SESSION_CLOCK_SKEW_MS = 60 * 1000;
 
 interface RuntimeMapTokens {
     tiandituTk: string;
@@ -35,11 +45,112 @@ let activeTokenIndexes = {
     henu_arcgis_token: 0,
 };
 let hasLoadedRuntimeTokens = false;
+let hydratedFromSession = false;
+let cachedAuthScope: string | null = null;
 let lastLoadError: unknown = null;
 let loadPromise: Promise<RuntimeMapTokens> | null = null;
 let loadSeq = 0;
 type RuntimeMapTokensListener = (tokens: RuntimeMapTokens) => void;
 const tokenUpdateListeners = new Set<RuntimeMapTokensListener>();
+
+function getSessionStorageSafely(): Storage | null {
+    if (typeof window === 'undefined') return null;
+    try {
+        return window.sessionStorage || null;
+    } catch {
+        return null;
+    }
+}
+
+function getCurrentAuthScope(): string {
+    return getAuthToken() || getGuestToken() || '';
+}
+
+function readSessionCache(): RuntimeMapTokens | null {
+    const storage = getSessionStorageSafely();
+    if (!storage) return null;
+    try {
+        const raw = storage.getItem(RUNTIME_MAP_TOKENS_SESSION_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        const ts = Number(parsed?.ts);
+        const now = Date.now();
+        if (!Number.isFinite(ts) || now - ts > SESSION_CACHE_TTL_MS || ts > now + SESSION_CLOCK_SKEW_MS) {
+            storage.removeItem(RUNTIME_MAP_TOKENS_SESSION_KEY);
+            return null;
+        }
+        if (!parsed?.tokens || typeof parsed.tokens !== 'object') {
+            storage.removeItem(RUNTIME_MAP_TOKENS_SESSION_KEY);
+            return null;
+        }
+        return normalizeRuntimeTokenPayload(parsed.tokens);
+    } catch {
+        try {
+            storage.removeItem(RUNTIME_MAP_TOKENS_SESSION_KEY);
+        } catch {
+            /* ignore */
+        }
+        return null;
+    }
+}
+
+function writeSessionCache(tokens: RuntimeMapTokens): void {
+    const storage = getSessionStorageSafely();
+    if (!storage) return;
+    try {
+        storage.setItem(
+            RUNTIME_MAP_TOKENS_SESSION_KEY,
+            JSON.stringify({
+                ts: Date.now(),
+                tokens: {
+                    tianditu_tk: tokens.tiandituTk,
+                    cesium_ion_token: tokens.cesiumIonToken,
+                    amap_key: tokens.amapKey,
+                    ovital_tdtkey: tokens.ovitalTdtkey,
+                    henu_arcgis_token: tokens.henuArcgisToken,
+                    token_pools: {
+                        tianditu_tk: tokens.tiandituTokens,
+                        cesium_ion_token: tokens.cesiumIonTokens,
+                        amap_key: tokens.amapKeys,
+                        ovital_tdtkey: tokens.ovitalTdtkeys,
+                        henu_arcgis_token: tokens.henuArcgisTokens,
+                    },
+                },
+            }),
+        );
+    } catch {
+        /* 隐私模式或配额超限静默降级 */
+    }
+}
+
+function clearSessionCache(): void {
+    const storage = getSessionStorageSafely();
+    if (!storage) return;
+    try {
+        storage.removeItem(RUNTIME_MAP_TOKENS_SESSION_KEY);
+    } catch {
+        /* ignore */
+    }
+}
+
+/**
+ * 同步从 sessionStorage 预填初始 token（SWR 策略）：
+ * - 不将 hasLoadedRuntimeTokens 置为 true，保留后台静默刷新与单次失败重试契约。
+ */
+export function hydrateRuntimeMapTokensFromSession(): boolean {
+    if (hasLoadedRuntimeTokens || hydratedFromSession) return true;
+    const fromSession = readSessionCache();
+    if (!fromSession) return false;
+    cachedTokens = fromSession;
+    hydratedFromSession = true;
+    cachedAuthScope = getCurrentAuthScope();
+    return true;
+}
+
+/** 当前内存 token 是否来源于 sessionStorage SWR 预填 */
+export function hasSessionHydratedRuntimeMapTokens(): boolean {
+    return hydratedFromSession;
+}
 
 function notifyRuntimeMapTokensUpdated(tokens: RuntimeMapTokens) {
     tokenUpdateListeners.forEach((listener) => {
@@ -249,7 +360,10 @@ export async function loadRuntimeMapTokens({ force = false, silent = true } = {}
             if (seq === loadSeq) {
                 cachedTokens = normalizeRuntimeTokenPayload(payload);
                 hasLoadedRuntimeTokens = true;
+                hydratedFromSession = false;
+                cachedAuthScope = getCurrentAuthScope();
                 lastLoadError = null;
+                writeSessionCache(cachedTokens);
                 notifyRuntimeMapTokensUpdated(getRuntimeMapTokensSync());
             }
             return getRuntimeMapTokensSync();
@@ -285,6 +399,21 @@ export function clearRuntimeMapTokensCache() {
         henu_arcgis_token: 0,
     };
     hasLoadedRuntimeTokens = false;
+    hydratedFromSession = false;
+    cachedAuthScope = null;
     lastLoadError = null;
     loadPromise = null;
+    clearSessionCache();
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener(SESSION_EXPIRED_EVENT, () => {
+        clearRuntimeMapTokensCache();
+    });
+    window.addEventListener(AUTH_CHANGED_EVENT, () => {
+        const nextScope = getCurrentAuthScope();
+        if (!nextScope || (cachedAuthScope !== null && nextScope !== cachedAuthScope)) {
+            clearRuntimeMapTokensCache();
+        }
+    });
 }

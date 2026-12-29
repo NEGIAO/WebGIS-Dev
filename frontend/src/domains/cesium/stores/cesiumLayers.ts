@@ -11,7 +11,7 @@
  * （经 cesiumLayerNodeBuilder 映射，动作按 id 前缀 cesium: 分流回本 store）。
  */
 
-import { computed, ref } from 'vue';
+import { computed, markRaw, shallowRef, triggerRef } from 'vue';
 import { defineStore } from 'pinia';
 import { layerActionFailed, layerActionOk, type LayerActionResult } from '@common/map-adapter/types';
 import { createStyleDocument, mergePresentation, toLegacyStyleConfig, type StyleDocument } from '@common/portrayal';
@@ -38,7 +38,7 @@ import { reconcileImportedRecords, type CesiumImportProjection } from './cesiumL
  */
 
 export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
-    const records = ref<CesiumLayerRecord[]>([]);
+    const records = shallowRef<CesiumLayerRecord[]>([]);
 
     /** adapter 为非响应式模块级引用（回调集合，无需响应） */
     let adapter: CesiumLayerAdapter | null = null;
@@ -87,8 +87,10 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
      * 新增建档（默认可见/不透明），消失删档，已有记录保留用户改过的元数据。
      */
     function syncFromImport(sources: CesiumImportProjection[] = []): void {
-        const { nextRecords, added, removedIds } = reconcileImportedRecords(records.value, sources);
-        records.value = nextRecords;
+        const { nextRecords, added, removedIds, changed } = reconcileImportedRecords(records.value, sources);
+        if (changed) {
+            records.value = nextRecords;
+        }
         for (const id of removedIds) unregisterQuerySource(`cesium:${id}`);
         for (const record of added) registerRecordQuerySource(record);
     }
@@ -147,6 +149,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         // availableLayerIds / layerActionMap 全量重算——滑杆每跳一格就跑一遍，
         // 大图层下直接卡死（V3.6.41 修复）。
         record.opacity = clamped;
+        triggerRef(records);
         if (!adapter) {
             console.warn('[cesiumLayers] setOpacity 仅更新元数据：adapter 未注册（场景未挂载）', { id });
             return layerActionFailed(
@@ -267,6 +270,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             return;
         }
         record.baseHeight = height;
+        triggerRef(records);
         if (!adapter?.setBaseHeight) {
             console.warn('[cesiumLayers] setBaseHeight 仅更新元数据：adapter 未注册或缺该方法', { id });
             return;
@@ -277,7 +281,10 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     /** 3D Tiles 材质模式切换（回写 record 供 TOC 下拉取值） */
     function setMaterialMode(id: string, mode: string): void {
         const record = getRecord(id);
-        if (record) record.materialMode = mode;
+        if (record) {
+            record.materialMode = mode;
+            triggerRef(records);
+        }
         adapter?.setMaterialMode?.(id, mode);
     }
 
@@ -342,6 +349,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             return false;
         }
         record.nodataValue = text || null;
+        triggerRef(records);
         return true;
     }
 
@@ -363,6 +371,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             return false;
         }
         record.rasterColorRamp = colorRamp;
+        triggerRef(records);
         return true;
     }
 
@@ -383,7 +392,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         }
         const document = mergePresentation(record.presentation || createStyleDocument(record.style), patch);
         if (adapter.setStyle(id, { presentation: document }) === false) return false;
-        record.presentation = document;
+        record.presentation = markRaw(document);
         record.style = toLegacyStyleConfig(document);
         records.value = [...records.value];
         return true;
@@ -393,7 +402,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
     function setPresentation(id: string, document: StyleDocument): void {
         const record = getRecord(id);
         if (!record) return;
-        record.presentation = createStyleDocument(document);
+        record.presentation = markRaw(createStyleDocument(document));
         record.style = toLegacyStyleConfig(record.presentation);
         if (document.label.enabled !== undefined) record.labelVisible = document.label.enabled;
         records.value = [...records.value];
@@ -471,7 +480,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
      * 矢量类 → GeoJSON 文本；GeoTIFF → 导入时保留的原始 File。
      */
     function exportTo2D(id: string):
-        | { ok: true; kind: 'geojson'; text: string; name: string }
+        | { ok: true; kind: 'geojson'; data?: any; text?: string; name: string }
         | { ok: true; kind: 'file'; file: File; name: string }
         | { ok: false; reason: 'not-found' | 'no-adapter' | 'empty'; type?: string } {
         const record = getRecord(id);
@@ -483,7 +492,8 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
             return {
                 ok: true,
                 kind: 'geojson',
-                text: exported.text,
+                ...(exported.data !== undefined ? { data: exported.data } : {}),
+                ...(exported.text !== undefined ? { text: exported.text } : {}),
                 name: exported.name || record.name || record.id,
             };
         }

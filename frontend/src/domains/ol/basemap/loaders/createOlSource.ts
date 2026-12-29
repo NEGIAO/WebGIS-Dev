@@ -25,14 +25,14 @@
 
 import XYZ from 'ol/source/XYZ';
 import OSM from 'ol/source/OSM';
-import type { TileSourceLike } from '@ol/tile-source';
+import type { TileSourceLike } from '@ol/tile-source/types';
 import {
     createConfiguredServiceSource,
     createVectorTileSourceFromUrl,
-    createWmtsSourceFromDefinition,
     createXYZSourceFromUrl,
-    prioritizeTileSourceRequest,
-} from '@ol/tile-source';
+} from '@ol/tile-source/xyzSource';
+import { createWmtsSourceFromDefinition } from '@ol/tile-source/wmtsSource';
+import { prioritizeTileSourceRequest } from '@ol/tile-source/tileLifecycle';
 import { TILE_PROXY_BASE_URL } from '@/config/publicRuntime';
 import type {
     TileLayerContext,

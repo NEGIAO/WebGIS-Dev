@@ -1,13 +1,14 @@
 """Available model listing, background model caching, and user model preference endpoints."""
 
 import asyncio
+import hashlib
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
-from api.auth import require_account, require_api_access_or_guest_noconsume
+from api.auth import auth_db_generation, require_api_access_or_guest_noconsume
 from core.time_utils import iso_now
 
 from .constants import (
@@ -41,8 +42,18 @@ async def _cache_models_async(models: List[Dict[str, Any]]) -> None:
         logger.debug(f"Background model caching failed: {e}")
 
 
+_pref_table_ready_gen = -1
+_MODELS_INFLIGHT: Dict[str, asyncio.Future[Tuple[List[Dict[str, Any]], str]]] = {}
+
+
+def _models_inflight_key(base_url: str, api_key: str) -> str:
+    digest = hashlib.sha256(f"{base_url}|{api_key}".encode("utf-8")).hexdigest()[:24]
+    return digest
+
+
 def _save_user_model_preference_sync(username: str, preferred_model: str) -> None:
     """在工作线程中校验并保存用户模型偏好，避免阻塞事件循环。"""
+    global _pref_table_ready_gen
     if preferred_model:
         cached_raw = _get_system_config_values_sync([CONFIG_KEY_AVAILABLE_MODELS]).get(CONFIG_KEY_AVAILABLE_MODELS, "")
         allowed = _normalize_available_models(cached_raw)
@@ -53,19 +64,22 @@ def _save_user_model_preference_sync(username: str, preferred_model: str) -> Non
             )
 
     now_iso = iso_now()
+    gen = auth_db_generation()
     with _db_connection() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS user_preferences (
-                username TEXT PRIMARY KEY,
-                default_basemap TEXT,
-                language TEXT,
-                unit_system TEXT,
-                preferred_agent_model TEXT,
-                updated_at TEXT
+        if _pref_table_ready_gen != gen:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_preferences (
+                    username TEXT PRIMARY KEY,
+                    default_basemap TEXT,
+                    language TEXT,
+                    unit_system TEXT,
+                    preferred_agent_model TEXT,
+                    updated_at TEXT
+                )
+                """
             )
-            """
-        )
+            _pref_table_ready_gen = gen
 
         conn.execute(
             """
@@ -93,8 +107,6 @@ async def get_available_models(
     username = str(session.get("username") or "")
     fallback_reason = None
 
-    runtime = await asyncio.to_thread(r._resolve_effective_agent_runtime_sync, username)
-
     override_base_url_clean = str(override_base_url or "").strip()
     override_api_key_clean = str(override_api_key or "").strip()
 
@@ -109,9 +121,13 @@ async def get_available_models(
         api_key = str(default_config.get("api_key") or "").strip()
         api_key_candidates = [api_key] if api_key else []
         current_model = str(default_config.get("model") or "").strip()
+        timeout_seconds = DEFAULT_AGENT_TIMEOUT_SECONDS
+        api_key_source = "default_ai"
+        has_personal_key = False
         override_base_url_clean = ""
         override_api_key_clean = ""
     else:
+        runtime = await asyncio.to_thread(r._resolve_effective_agent_runtime_sync, username)
         if override_base_url_clean:
             base_url = await _validate_override_base_url_async(
                 override_base_url_clean,
@@ -129,6 +145,9 @@ async def get_available_models(
             api_key_candidates = list(runtime.get("api_key_candidates") or [api_key])
 
         current_model = str(runtime.get("model") or "").strip()
+        timeout_seconds = int(runtime.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS)
+        api_key_source = str(runtime.get("api_key_source") or "missing")
+        has_personal_key = bool(runtime.get("has_personal_key"))
 
     if not api_key:
         raise HTTPException(
@@ -139,42 +158,71 @@ async def get_available_models(
     upstream_models = []
     upstream_endpoint = ""
     upstream_error = None
+    is_leader = False
     cached_hit = None if refresh else _models_cache_get(base_url, api_key)
     if cached_hit is not None:
         upstream_models, upstream_endpoint = cached_hit
     else:
-        try:
-            upstream_models, upstream_endpoint = await r._call_upstream_models_with_key_candidates(
-                request,
-                base_url=base_url,
-                api_keys=api_key_candidates,
-                timeout_seconds=int(runtime.get("timeout_seconds") or DEFAULT_AGENT_TIMEOUT_SECONDS),
-            )
-            if upstream_models:
-                _models_cache_put(base_url, api_key, upstream_models, upstream_endpoint)
-        except Exception as e:
-            upstream_error = str(e)
-            logger.warning(f"Failed to fetch models from upstream: {e}, will try fallback cache")
+        inflight_key = _models_inflight_key(base_url, api_key)
+        existing_fut = None if refresh else _MODELS_INFLIGHT.get(inflight_key)
+        if existing_fut is not None:
+            try:
+                upstream_models, upstream_endpoint = await asyncio.shield(existing_fut)
+            except Exception as e:
+                upstream_error = str(e)
+                logger.warning(f"Failed to fetch models from upstream (shared): {e}, will try fallback cache")
+        else:
+            is_leader = True
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[Tuple[List[Dict[str, Any]], str]] = loop.create_future()
 
+            def _consume_models_exc(f: asyncio.Future) -> None:
+                if not f.cancelled():
+                    f.exception()
+
+            fut.add_done_callback(_consume_models_exc)
+            if not refresh:
+                _MODELS_INFLIGHT[inflight_key] = fut
+            try:
+                upstream_models, upstream_endpoint = await r._call_upstream_models_with_key_candidates(
+                    request,
+                    base_url=base_url,
+                    api_keys=api_key_candidates,
+                    timeout_seconds=timeout_seconds,
+                )
+                if upstream_models:
+                    _models_cache_put(base_url, api_key, upstream_models, upstream_endpoint)
+                if not fut.done():
+                    fut.set_result((upstream_models, upstream_endpoint))
+            except asyncio.CancelledError:
+                if not fut.done():
+                    fut.set_exception(RuntimeError("upstream models request cancelled"))
+                raise
+            except BaseException as e:
+                if not fut.done():
+                    fut.set_exception(e)
+                if not isinstance(e, Exception):
+                    raise
+                upstream_error = str(e)
+                logger.warning(f"Failed to fetch models from upstream: {e}, will try fallback cache")
+            finally:
+                if not refresh:
+                    _MODELS_INFLIGHT.pop(inflight_key, None)
+
+    is_custom_upstream = (
+        use_default_ai
+        or bool(override_base_url_clean or override_api_key_clean)
+        or has_personal_key
+    )
     if upstream_models and not upstream_error:
         compatible_upstream_models = [
             item for item in upstream_models if bool(item.get("chat_compatible", True))
         ]
-        is_custom_upstream = (
-            use_default_ai
-            or bool(override_base_url_clean or override_api_key_clean)
-            or bool(runtime.get("has_personal_key"))
-        )
-        if cached_hit is None and not is_custom_upstream:
+        if is_leader and cached_hit is None and not is_custom_upstream:
             cache_task = asyncio.create_task(r._cache_models_async(compatible_upstream_models))
             r._BACKGROUND_TASKS.add(cache_task)
             cache_task.add_done_callback(r._BACKGROUND_TASKS.discard)
     elif upstream_error:
-        is_custom_upstream = (
-            use_default_ai
-            or bool(override_base_url_clean or override_api_key_clean)
-            or bool(runtime.get("has_personal_key"))
-        )
         if is_custom_upstream:
             fallback_reason = f"自定义或默认 AI 上游服务暂时不可用（{upstream_error}）"
         else:
@@ -245,7 +293,7 @@ async def get_available_models(
             "models": models,
             "current_model": current_model,
             "upstream_endpoint": upstream_endpoint,
-            "api_key_source": str(runtime.get("api_key_source") or "missing"),
+            "api_key_source": api_key_source,
             "model_count": len(models),
             "upstream_model_total": len(upstream_models),
             "excluded_non_chat_models": len(incompatible_upstream_models),
@@ -256,15 +304,20 @@ async def get_available_models(
 
 async def update_user_model_preference(
     payload: UpdateUserModelPreferenceRequest,
-    session: Dict[str, Any] = Depends(require_account),
+    session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> Dict[str, Any]:
-    """保存用户的模型偏好设置到 user_preferences 表（仅已登录账号）。"""
+    """保存用户或游客的模型偏好设置到 user_preferences 表。"""
     if session.get("requires_email_binding"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="请先绑定并验证邮箱后再保存模型偏好",
         )
-    username = str(session.get("username") or "")
+    username = str(session.get("username") or "").strip()
+    if not username:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "SESSION_EXPIRED", "message": "登录状态异常，请重新登录"},
+        )
     preferred_model = _normalize_model(str(payload.preferred_model or ""))
 
     try:

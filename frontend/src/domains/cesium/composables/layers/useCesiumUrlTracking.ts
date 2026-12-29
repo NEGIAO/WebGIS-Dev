@@ -77,6 +77,11 @@ function readLocationQuerySnapshot(): Record<string, any> {
  * @param {Function} options.getCesium - 获取 Cesium 运行时
  * @returns {{restoreCameraFromUrl: Function, restoreBasemapFromUrl: Function, bindCameraViewSync: Function, syncBasemapToUrl: Function, cleanupCameraViewSync: Function}} URL 追踪 API
  */
+export interface CesiumResumeViewOptions {
+    targetView?: { lng: number; lat: number; height: number; heading?: number; pitch?: number; roll?: number };
+    skipResize?: boolean;
+}
+
 export interface CesiumUrlTrackingOptions {
     isActive?: () => boolean;
     getViewer?: (...args: any[]) => any;
@@ -192,6 +197,33 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
 
         viewer.camera.setView({ destination, orientation });
         return true;
+    }
+
+    /** 优先落位调用方传入的 targetView，否则回退 URL 恢复（避免切换期间双写相机） */
+    function applyCameraTargetOrUrl(options?: CesiumResumeViewOptions): boolean {
+        const tv = options?.targetView;
+        const viewer = getViewer?.();
+        const Cesium = getCesium?.();
+        if (
+            tv &&
+            viewer?.camera?.setView &&
+            Cesium?.Cartesian3?.fromDegrees &&
+            Cesium?.Math?.toRadians &&
+            Number.isFinite(tv.lng) &&
+            Number.isFinite(tv.lat) &&
+            Number.isFinite(tv.height)
+        ) {
+            viewer.camera.setView({
+                destination: Cesium.Cartesian3.fromDegrees(tv.lng, tv.lat, tv.height),
+                orientation: {
+                    heading: Cesium.Math.toRadians(tv.heading ?? 0),
+                    pitch: Cesium.Math.toRadians(tv.pitch ?? -90),
+                    roll: Cesium.Math.toRadians(tv.roll ?? 0),
+                },
+            });
+            return true;
+        }
+        return restoreCameraFromUrl({ duration: 0 });
     }
 
     /**
@@ -374,6 +406,7 @@ export function useCesiumUrlTracking({ getViewer, getCesium, onCameraViewSync, o
 
     return {
         restoreCameraFromUrl,
+        applyCameraTargetOrUrl,
         restoreBasemapFromUrl,
         syncBasemapToUrl,
         bindCameraViewSync,

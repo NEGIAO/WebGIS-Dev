@@ -17,7 +17,12 @@ import { useMessage } from '@common/shell/useMessage';
 import { formatDateTime } from '@common/utils/datetime';
 
 type EmitsType = [];
-const propDefine = {} as const;
+const propDefine = {
+	/** 宿主首屏关键资源是否就绪；false 时延迟启动轮询（到期由 readyFallbackMs 兜底） */
+	ready: { type: Boolean, default: true },
+	/** 兜底等待时长（ms），避免底图极慢时公告永不启动 */
+	readyFallbackMs: { type: Number, default: 3000 },
+} as const;
 export type PersistentAnnouncementBarProps = ExtractPropTypes<typeof propDefine>;
 
 export default defineComponent({
@@ -40,15 +45,35 @@ export class Instance {
 	} | null>(null);
 	private msgId: any = null;
 	private pollTimer: number | null = null;
+	private readyFallbackTimer: number | null = null;
+	private started = false;
+	private unmounted = false;
 
 	constructor(
-		_props: PersistentAnnouncementBarProps,
+		private props: PersistentAnnouncementBarProps,
 		_ctx: SetupContext<EmitsType>,
 	) {
 		this.init();
 	}
 
-	private unmounted = false;
+	private clearReadyFallbackTimer = () => {
+		if (this.readyFallbackTimer !== null && typeof window !== 'undefined') {
+			window.clearTimeout(this.readyFallbackTimer);
+			this.readyFallbackTimer = null;
+		}
+	};
+
+	private startOnce = async () => {
+		if (this.started || this.unmounted) return;
+		this.started = true;
+		this.clearReadyFallbackTimer();
+		await this.refreshAnnouncement({ silent: true });
+		if (this.unmounted) return;
+		if (typeof window !== 'undefined') {
+			this.startPolling();
+			document.addEventListener('visibilitychange', this.handleVisibilityChange);
+		}
+	};
 
 	private init() {
 		watch(this.announcement, (newVal) => {
@@ -69,17 +94,32 @@ export class Instance {
 			}
 		});
 
-		onMounted(async () => {
-			await this.refreshAnnouncement({ silent: true });
-			if (this.unmounted) return;
+		watch(
+			() => this.props.ready,
+			(isReady) => {
+				if (isReady) {
+					void this.startOnce();
+				}
+			},
+		);
+
+		onMounted(() => {
+			if (this.props.ready) {
+				void this.startOnce();
+				return;
+			}
 			if (typeof window !== 'undefined') {
-				this.startPolling();
-				document.addEventListener('visibilitychange', this.handleVisibilityChange);
+				const fallbackMs = Math.max(0, Number(this.props.readyFallbackMs ?? 3000));
+				this.readyFallbackTimer = window.setTimeout(() => {
+					this.readyFallbackTimer = null;
+					void this.startOnce();
+				}, fallbackMs);
 			}
 		});
 
 		onBeforeUnmount(() => {
 			this.unmounted = true;
+			this.clearReadyFallbackTimer();
 			this.stopPolling();
 			if (typeof window !== 'undefined') {
 				document.removeEventListener('visibilitychange', this.handleVisibilityChange);

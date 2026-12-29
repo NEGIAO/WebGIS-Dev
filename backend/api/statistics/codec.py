@@ -243,12 +243,6 @@ def get_current_shanghai_time() -> str:
 
 
 def _get_admin_contact_sync() -> str:
-    with _pkg()._db_connection() as conn:
-        row = conn.execute(
-            "SELECT value FROM system_config WHERE key = 'admin_contact'"
-        ).fetchone()
+    from api.auth.system_config import _get_system_config_value_sync
 
-    if row is None:
-        return "管理员联系方式：请联系系统管理员"
-
-    return str(dict(row).get("value") or "管理员联系方式：请联系系统管理员")
+    return _get_system_config_value_sync("admin_contact", "管理员联系方式：请联系系统管理员")

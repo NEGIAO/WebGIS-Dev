@@ -45,6 +45,7 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
         self._zombie_clients: Dict[Tuple[str, str], float] = {}
         self._lock = _ThreadLock()
         self._last_cleanup = _pkg()._time.monotonic()
+        self._last_prune = self._last_cleanup
 
     def _index_conn_locked(self, conn_id: str, client_id: str) -> None:
         if client_id:
@@ -722,11 +723,35 @@ class OnlineUserTracker(OnlineUserTrackerChallengeMixin):
         """当前在线身份集合。须持锁调用。"""
         return self._online_names_locked(_pkg()._time.monotonic())
 
+    def _prune_stale_connections_locked(self, now: float, ttl: int = SSE_CONNECTION_TTL_SECONDS) -> List[str]:
+        stale_conns: List[str] = []
+        for cid, rec in list(self._connections.items()):
+            pid = rec["presence_id"]
+            effective_seen = rec["last_seen"]
+            ext_seen = self._conn_seen.get(pid)
+            if ext_seen is not None and ext_seen < effective_seen:
+                effective_seen = ext_seen
+            if now - effective_seen > ttl:
+                stale_conns.append(cid)
+        for cid in stale_conns:
+            self._remove_conn_locked(cid)
+        self._last_prune = now
+        return stale_conns
+
     def get_online_count(self) -> int:
-        """返回当前在线独立用户数。"""
-        self.prune_stale_connections_with_ids()
+        """返回当前在线独立用户数（单次持锁）。"""
+        now = _pkg()._time.monotonic()
         with self._lock:
-            return len(self._online_names())
+            self._prune_stale_connections_locked(now)
+            return len(self._online_names_locked(now))
+
+    def get_online_count_cached(self, max_prune_age: float = 5.0) -> int:
+        """高频响应专用：单次持锁且按 >=max_prune_age 秒限频清理过期 SSE 连接。"""
+        now = _pkg()._time.monotonic()
+        with self._lock:
+            if (now - self._last_prune) >= max_prune_age:
+                self._prune_stale_connections_locked(now)
+            return len(self._online_names_locked(now))
 
     def get_online_users(self) -> list:
         """返回当前在线用户名列表。"""

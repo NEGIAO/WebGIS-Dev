@@ -3,7 +3,7 @@
  * 说    明：封装基础大气 / Tellux 月光参数同步、地面大气高度平滑渐隐（fadeActive）、
  *           相机姿态追踪、瓦片缩放级别反算及桌面/触屏坐标 HUD 格式化与剪贴板复制。
  */
-import { computed, ref, watch, type Ref } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue';
 import { translate as t } from '@common/app/useLocale';
 import { cesiumHeightToOlZoom } from '@common/utils/viewScale';
 import { copyTextToClipboard } from '../../utils/browserIo';
@@ -256,77 +256,98 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
         viewer.scene.requestRender?.();
     }
 
-    function applyBaseAtmosphereParams(params: Record<string, any>): void {
+    let lastAppliedBase: Record<string, any> | null = null;
+    let lastAppliedViewer: any = null;
+    let pendingBaseRafId: number | null = null;
+    let pendingAtmosRafId: number | null = null;
+
+    function writeIfChanged(target: any, key: string, value: any, cacheKey: string, force: boolean): boolean {
+        if (!target || !(key in target)) return false;
+        if (!force && lastAppliedBase && Object.is(lastAppliedBase[cacheKey], value)) return false;
+        target[key] = value;
+        if (lastAppliedBase) lastAppliedBase[cacheKey] = value;
+        return true;
+    }
+
+    function applyBaseAtmosphereParams(params: Record<string, any>, force = false): void {
         const viewer = getViewer();
         const Cesium = getCesium();
         if (!viewer || !Cesium || !params) return;
+        const viewerChanged = lastAppliedViewer !== viewer;
+        const shouldForce = force || viewerChanged || !lastAppliedBase;
+        if (shouldForce) {
+            lastAppliedViewer = viewer;
+            lastAppliedBase = {};
+        }
 
         const scene = viewer.scene;
         const globe = scene.globe;
+        let dirty = false;
 
         if (globe) {
-            globe.enableLighting = params.enableLighting;
-            globe.showGroundAtmosphere = params.showGroundAtmosphere;
-            if ('dynamicAtmosphereLighting' in globe) {
-                globe.dynamicAtmosphereLighting = params.dynamicAtmosphereLighting;
+            if (shouldForce || !Object.is(lastAppliedBase!.globeEnableLighting, params.enableLighting)) {
+                globe.enableLighting = params.enableLighting;
+                lastAppliedBase!.globeEnableLighting = params.enableLighting;
+                dirty = true;
             }
-            if ('dynamicAtmosphereLightingFromSun' in globe) {
-                globe.dynamicAtmosphereLightingFromSun = params.dynamicAtmosphereLightingFromSun;
+            if (shouldForce || !Object.is(lastAppliedBase!.globeShowGroundAtmosphere, params.showGroundAtmosphere)) {
+                globe.showGroundAtmosphere = params.showGroundAtmosphere;
+                lastAppliedBase!.globeShowGroundAtmosphere = params.showGroundAtmosphere;
+                dirty = true;
             }
-            if ('atmosphereLightIntensity' in globe) {
-                globe.atmosphereLightIntensity = params.atmosphereLightIntensity;
-            }
-            if ('atmosphereHueShift' in globe) globe.atmosphereHueShift = params.atmosphereHueShift;
-            if ('atmosphereSaturationShift' in globe) {
-                globe.atmosphereSaturationShift = params.atmosphereSaturationShift;
-            }
-            if ('atmosphereBrightnessShift' in globe) {
-                globe.atmosphereBrightnessShift = params.atmosphereBrightnessShift;
-            }
-            if ('lightingFadeInDistance' in globe) {
-                globe.lightingFadeInDistance = params.lightingFadeInDistance;
-            }
-            if ('lightingFadeOutDistance' in globe) {
-                globe.lightingFadeOutDistance = params.lightingFadeOutDistance;
-            }
-            if ('nightFadeInDistance' in globe) {
-                globe.nightFadeInDistance = params.nightFadeInDistance;
-            }
-            if ('nightFadeOutDistance' in globe) {
-                globe.nightFadeOutDistance = params.nightFadeOutDistance;
-            }
+            dirty = writeIfChanged(globe, 'dynamicAtmosphereLighting', params.dynamicAtmosphereLighting, 'dynamicAtmosphereLighting', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'dynamicAtmosphereLightingFromSun', params.dynamicAtmosphereLightingFromSun, 'dynamicAtmosphereLightingFromSun', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'atmosphereLightIntensity', params.atmosphereLightIntensity, 'globeAtmosphereLightIntensity', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'atmosphereHueShift', params.atmosphereHueShift, 'atmosphereHueShift', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'atmosphereSaturationShift', params.atmosphereSaturationShift, 'atmosphereSaturationShift', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'atmosphereBrightnessShift', params.atmosphereBrightnessShift, 'atmosphereBrightnessShift', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'lightingFadeInDistance', params.lightingFadeInDistance, 'lightingFadeInDistance', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'lightingFadeOutDistance', params.lightingFadeOutDistance, 'lightingFadeOutDistance', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'nightFadeInDistance', params.nightFadeInDistance, 'nightFadeInDistance', shouldForce) || dirty;
+            dirty = writeIfChanged(globe, 'nightFadeOutDistance', params.nightFadeOutDistance, 'nightFadeOutDistance', shouldForce) || dirty;
         }
 
         if (scene.fog) {
-            scene.fog.enabled = params.fogEnabled;
-            if ('density' in scene.fog) scene.fog.density = params.fogDensity;
-            if ('minimumBrightness' in scene.fog) {
-                scene.fog.minimumBrightness = params.fogMinimumBrightness;
+            if (shouldForce || !Object.is(lastAppliedBase!.fogEnabled, params.fogEnabled)) {
+                scene.fog.enabled = params.fogEnabled;
+                lastAppliedBase!.fogEnabled = params.fogEnabled;
+                dirty = true;
             }
+            dirty = writeIfChanged(scene.fog, 'density', params.fogDensity, 'fogDensity', shouldForce) || dirty;
+            dirty = writeIfChanged(scene.fog, 'minimumBrightness', params.fogMinimumBrightness, 'fogMinimumBrightness', shouldForce) || dirty;
         }
 
         const sky = scene.skyAtmosphere;
         if (sky) {
-            if ('atmosphereLightIntensity' in sky) {
-                sky.atmosphereLightIntensity = params.skyAtmosphereLightIntensity;
-            } else if ('lightIntensity' in sky) {
-                sky.lightIntensity = params.skyAtmosphereLightIntensity;
+            const skyLightKey = 'atmosphereLightIntensity' in sky ? 'atmosphereLightIntensity' : ('lightIntensity' in sky ? 'lightIntensity' : '');
+            if (skyLightKey) {
+                dirty = writeIfChanged(sky, skyLightKey, params.skyAtmosphereLightIntensity, 'skyAtmosphereLightIntensity', shouldForce) || dirty;
             }
-            if ('brightnessShift' in sky) sky.brightnessShift = params.skyAtmosphereBrightnessShift;
-            if ('saturationShift' in sky) sky.saturationShift = params.skyAtmosphereSaturationShift;
-            if ('atmosphereRayleighScaleHeight' in sky) {
-                sky.atmosphereRayleighScaleHeight = params.skyAtmosphereRayleighScaleHeight;
-            }
+            dirty = writeIfChanged(sky, 'brightnessShift', params.skyAtmosphereBrightnessShift, 'skyAtmosphereBrightnessShift', shouldForce) || dirty;
+            dirty = writeIfChanged(sky, 'saturationShift', params.skyAtmosphereSaturationShift, 'skyAtmosphereSaturationShift', shouldForce) || dirty;
+            dirty = writeIfChanged(sky, 'atmosphereRayleighScaleHeight', params.skyAtmosphereRayleighScaleHeight, 'skyAtmosphereRayleighScaleHeight', shouldForce) || dirty;
         }
 
-        if (scene.sun) scene.sun.show = params.sunShow;
-        if (scene.moon) scene.moon.show = params.moonShow;
-        if (scene.skyBox) {
+        if (scene.sun && (shouldForce || !Object.is(lastAppliedBase!.sunShow, params.sunShow))) {
+            scene.sun.show = params.sunShow;
+            lastAppliedBase!.sunShow = params.sunShow;
+            dirty = true;
+        }
+        if (scene.moon && (shouldForce || !Object.is(lastAppliedBase!.moonShow, params.moonShow))) {
+            scene.moon.show = params.moonShow;
+            lastAppliedBase!.moonShow = params.moonShow;
+            dirty = true;
+        }
+        if (scene.skyBox && (shouldForce || !Object.is(lastAppliedBase!.skyBoxShow, params.skyBoxShow))) {
             scene.skyBox.show = params.skyBoxShow;
+            lastAppliedBase!.skyBoxShow = params.skyBoxShow;
+            dirty = true;
         }
 
-        lastGroundAtmosphereFadeFactor = -1;
-        scene.requestRender?.();
+        if (dirty) {
+            lastGroundAtmosphereFadeFactor = -1;
+            scene.requestRender?.();
+        }
     }
 
     function applyAtmosphereParams(_params?: Record<string, any>): void {
@@ -343,27 +364,78 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
         scene.requestRender?.();
     }
 
+    const scheduleBaseApply = () => {
+        if (pendingBaseRafId !== null) return;
+        if (typeof requestAnimationFrame === 'function') {
+            pendingBaseRafId = requestAnimationFrame(() => {
+                pendingBaseRafId = null;
+                applyBaseAtmosphereParams(baseAtmosphereParams.value);
+                updateGroundAtmosphereFade();
+            });
+        } else {
+            applyBaseAtmosphereParams(baseAtmosphereParams.value);
+            updateGroundAtmosphereFade();
+        }
+    };
+    const scheduleAtmosApply = () => {
+        if (pendingAtmosRafId !== null) return;
+        if (typeof requestAnimationFrame === 'function') {
+            pendingAtmosRafId = requestAnimationFrame(() => {
+                pendingAtmosRafId = null;
+                applyAtmosphereParams(atmosphereParams.value);
+                lastGroundAtmosphereFadeFactor = -1;
+                updateGroundAtmosphereFade();
+            });
+        } else {
+            applyAtmosphereParams(atmosphereParams.value);
+            lastGroundAtmosphereFadeFactor = -1;
+            updateGroundAtmosphereFade();
+        }
+    };
+    if (getCurrentScope()) {
+        onScopeDispose(() => {
+            if (pendingBaseRafId !== null && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(pendingBaseRafId);
+            }
+            if (pendingAtmosRafId !== null && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(pendingAtmosRafId);
+            }
+            pendingBaseRafId = null;
+            pendingAtmosRafId = null;
+        });
+    }
+
     watch(cesiumReady, (ready) => {
         if (ready) {
-            applyBaseAtmosphereParams(baseAtmosphereParams.value);
+            lastAppliedBase = null;
+            applyBaseAtmosphereParams(baseAtmosphereParams.value, true);
             applyAtmosphereParams(atmosphereParams.value);
+            updateGroundAtmosphereFade();
         }
     });
 
+    // 浅元组监听：移除 { deep: true }，仅写入实际变更字段并 rAF 合并高频滑块更新
     watch(
-        baseAtmosphereParams,
-        (params) => {
-            applyBaseAtmosphereParams(params);
+        () => {
+            const p = baseAtmosphereParams.value || {};
+            return [
+                p.enableLighting, p.showGroundAtmosphere, p.dynamicAtmosphereLighting,
+                p.dynamicAtmosphereLightingFromSun, p.atmosphereLightIntensity, p.atmosphereHueShift,
+                p.atmosphereSaturationShift, p.atmosphereBrightnessShift, p.lightingFadeInDistance,
+                p.lightingFadeOutDistance, p.nightFadeInDistance, p.nightFadeOutDistance,
+                p.fogEnabled, p.fogDensity, p.fogMinimumBrightness,
+                p.skyAtmosphereLightIntensity, p.skyAtmosphereBrightnessShift,
+                p.skyAtmosphereSaturationShift, p.skyAtmosphereRayleighScaleHeight,
+                p.sunShow, p.moonShow, p.skyBoxShow,
+                p.groundAtmosphereAutoFade, p.groundAtmosphereFadeLowHeight, p.groundAtmosphereFadeHighHeight,
+            ];
         },
-        { deep: true },
+        () => scheduleBaseApply(),
     );
 
     watch(
-        atmosphereParams,
-        (params) => {
-            applyAtmosphereParams(params);
-        },
-        { deep: true },
+        () => Object.values(atmosphereParams.value || {}),
+        () => scheduleAtmosApply(),
     );
 
     return {

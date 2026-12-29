@@ -10,10 +10,6 @@
 
 import { toRaw } from 'vue';
 import { parseNodataSpec } from '@common/data-import/rasterUtils';
-import { isValidRasterColorRampId } from '@common/data-import/rasterColorRamp';
-import { ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
-import { getRasterPreviewLimits, warpCanvasTo4326 } from '@common/data-import/crs/rasterReproject';
-import { ensureGeoTIFF, renderGeoTiffToCanvas } from './geoTiffUtils';
 import { revokeBlobUrl } from './loaders/utils';
 import { isViewerAlive } from '../../utils/viewerGuard';
 
@@ -94,6 +90,7 @@ export function createRasterNoDataSetter({
      * @returns 是否已应用
      */
     async function setRasterColorRamp(id: string, colorRamp: string): Promise<boolean> {
+        const { isValidRasterColorRampId } = await import('@common/data-import/rasterColorRamp');
         if (!isValidRasterColorRampId(colorRamp)) {
             message.warning(`不支持的色带：${colorRamp}`);
             return false;
@@ -164,6 +161,16 @@ export function createRasterNoDataSetter({
         /** 本次 Blob URL 是否已被图层接管；未接管就必须在退出时回收 */
         let adopted = false;
         try {
+            const [
+                { ensureGeoTIFF, renderGeoTiffToCanvas },
+                { ensureProjectionAvailable },
+                { getRasterPreviewLimits, warpCanvasTo4326 },
+            ] = await Promise.all([
+                import('./geoTiffUtils'),
+                import('@common/data-import/crs/crsUtils'),
+                import('@common/data-import/crs/rasterReproject'),
+            ]);
+            if (isSuperseded() || isRemoved() || !isViewerAlive(viewer)) return false;
             const { fromBlob } = await ensureGeoTIFF();
             tiff = await fromBlob(record.file);
             const image = await tiff.getImage();

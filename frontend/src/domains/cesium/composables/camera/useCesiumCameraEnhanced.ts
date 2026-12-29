@@ -21,6 +21,7 @@
 
 import { ref, computed } from 'vue'
 import { isViewerAlive } from '../../utils/viewerGuard'
+import { acquireContinuous } from '../interaction/useCesiumRenderMode'
 
 // ======================== 缓动函数 ========================
 
@@ -173,6 +174,25 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
     const _activeFlightId = ref<number | null>(null)
     let _animationFrameId: number | null = null
     let _activeOnCancel: (() => void) | null = null
+    let _releaseRenderLease: (() => void) | null = null
+
+    function releaseCameraRenderLease() {
+        if (_releaseRenderLease) {
+            try {
+                _releaseRenderLease()
+            } catch {
+                /* ignore */
+            }
+            _releaseRenderLease = null
+        }
+    }
+
+    function acquireCameraRenderLease(viewer: any) {
+        releaseCameraRenderLease()
+        if (isViewerAlive(viewer)) {
+            _releaseRenderLease = acquireContinuous(viewer, 'camera-enhanced')
+        }
+    }
 
     // ---- 响应式状态 ----
     const flightState = ref<string>(FlightState.IDLE)
@@ -189,6 +209,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
             cancelAnimationFrame(_animationFrameId)
             _animationFrameId = null
         }
+        releaseCameraRenderLease()
         const hadActive = _activeFlightId.value !== null
         const onCancel = _activeOnCancel
         _activeFlightId.value = null
@@ -281,6 +302,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
                     roll: endRoll,
                 },
             })
+            viewer.scene?.requestRender?.()
             _activeFlightId.value = null
             _activeOnCancel = null
             flightState.value = FlightState.IDLE
@@ -293,6 +315,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
         _activeFlightId.value = flightId
         _activeOnCancel = typeof options.onCancel === 'function' ? options.onCancel : null
         flightState.value = FlightState.FLYING
+        acquireCameraRenderLease(viewer)
 
         let startTime: number | null = null
 
@@ -300,6 +323,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
             if (_activeFlightId.value !== flightId) return // 已被取消或替换
             if (!isViewerAlive(viewer)) {
                 _animationFrameId = null
+                releaseCameraRenderLease()
                 _activeFlightId.value = null
                 _activeOnCancel = null
                 flightState.value = FlightState.CANCELLED
@@ -332,6 +356,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
                     roll: currentRoll,
                 },
             })
+            viewer.scene?.requestRender?.()
 
             // 每帧回调
             options.onTick?.(rawProgress, currentPos)
@@ -342,6 +367,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
                 // 飞行完成
                 _animationFrameId = null
                 if (_activeFlightId.value === flightId) {
+                    releaseCameraRenderLease()
                     _activeFlightId.value = null
                     _activeOnCancel = null
                     flightState.value = FlightState.IDLE
@@ -476,6 +502,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
         _activeFlightId.value = flightId
         _activeOnCancel = typeof options.onCancel === 'function' ? options.onCancel : null
         flightState.value = FlightState.FLYING
+        acquireCameraRenderLease(viewer)
 
         let lastTime: number | null = null
 
@@ -483,6 +510,7 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
             if (_activeFlightId.value !== flightId) return
             if (!isViewerAlive(viewer)) {
                 _animationFrameId = null
+                releaseCameraRenderLease()
                 _activeFlightId.value = null
                 _activeOnCancel = null
                 flightState.value = FlightState.CANCELLED
@@ -512,12 +540,14 @@ export function useCesiumCameraEnhanced({ getViewer, getCesium } = {} as { getVi
                     roll: viewer.camera.roll,
                 },
             })
+            viewer.scene?.requestRender?.()
 
             if (spring.active) {
                 _animationFrameId = requestAnimationFrame(tick)
             } else {
                 _animationFrameId = null
                 if (_activeFlightId.value === flightId) {
+                    releaseCameraRenderLease()
                     _activeFlightId.value = null
                     _activeOnCancel = null
                     flightState.value = FlightState.IDLE

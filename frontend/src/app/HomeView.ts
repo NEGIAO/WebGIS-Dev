@@ -18,8 +18,6 @@ import { useRealtimeStats } from '@common/user/composables/useRealtimeStats';
 import TopBar from '@common/shell/TopBar.vue';
 import ControlsPanel from '@common/shell/ControlsPanel.vue';
 import MapContainer from '@ol/components/MapContainer.vue';
-import MagicCursor from '@common/shell/MagicCursor.vue';
-import FloatingAccountPanel from '@common/user/components/FloatingAccountPanel.vue';
 import PersistentAnnouncementBar from '@common/shell/PersistentAnnouncementBar.vue';
 import ResizeHandle from '@common/shell/ResizeHandle.vue';
 
@@ -46,6 +44,14 @@ registerDomainPanelLoader('ol-spatial-analysis', () => import('@ol/components/Sp
 
 let notifySidePanelLoadError = (_msg: string) => {};
 
+const MagicCursor = defineAsyncComponent(() => import('@common/shell/MagicCursor.vue'));
+const FloatingAccountPanel = defineResilientAsync(
+	() => import('@common/user/components/FloatingAccountPanel.vue'),
+	{
+		label: '账号中心加载失败，请检查网络后重试',
+		minHeight: 240,
+	},
+);
 const LogMonitor = defineResilientAsync(() => import('@ol/components/LogMonitor.vue'), {
 	label: '日志监控加载失败，请检查网络后重试',
 	minHeight: 120,
@@ -139,6 +145,7 @@ export class Instance {
     public latestSearchPoi!: Ref<Record<string, any>>;
     public activeFeature!: Ref<{ key: string; label: string }>;
     public isAccountPanelOpen!: Ref<boolean>;
+    public hasOpenedAccountPanel!: Ref<boolean>;
     public isAccountPanelFullscreen!: Ref<boolean>;
     public sidePanelRatio!: Ref<number>;
     public isPanelDragging!: Ref<boolean>;
@@ -249,6 +256,7 @@ export class Instance {
     public handleUserLayersChange!: (layers: any[]) => void;
     public handleBaseLayersChange!: (layers: any[]) => void;
     public handleLayerSelected!: (layerId: string) => void;
+    public mapCoreReady!: Ref<boolean>;
     public handleMapCoreReady!: () => void;
     public handleMapCoreFailed!: (payload?: any) => void;
 
@@ -299,6 +307,7 @@ export class Instance {
         this.latestSearchPoi = panels.latestSearchPoi;
         this.activeFeature = panels.activeFeature;
         this.isAccountPanelOpen = panels.isAccountPanelOpen;
+        this.hasOpenedAccountPanel = panels.hasOpenedAccountPanel;
         this.isAccountPanelFullscreen = panels.isAccountPanelFullscreen;
         this.sidePanelRatio = panels.sidePanelRatio;
         this.isPanelDragging = panels.isPanelDragging;
@@ -360,6 +369,7 @@ export class Instance {
             is3DMode: this.is3DMode,
             isCesiumLoading: engineSwitch.isCesiumLoading,
             shouldLoadSidePanel: panels.shouldLoadSidePanel,
+            isSidePanelCollapsed: panels.isSidePanelCollapsed,
             userLayers: panels.userLayers,
             baseLayers: panels.baseLayers,
             toolboxOverview: panels.toolboxOverview,
@@ -429,6 +439,7 @@ export class Instance {
         this.handleUserLayersChange = routing.handleUserLayersChange;
         this.handleBaseLayersChange = routing.handleBaseLayersChange;
         this.handleLayerSelected = routing.handleLayerSelected;
+        this.mapCoreReady = routing.mapCoreReady;
         this.handleMapCoreReady = routing.handleMapCoreReady;
         this.handleMapCoreFailed = routing.handleMapCoreFailed;
 

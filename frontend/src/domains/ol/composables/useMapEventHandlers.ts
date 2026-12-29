@@ -109,11 +109,67 @@ export function createMapEventHandlers({
         );
     }
 
+    const COORD_THROTTLE_MS = 80;
+    const COORD_EPSILON = 1e-6;
+    let lastCoordUpdateAt = 0;
+    let pendingCoordRafId: number | null = null;
+    let pendingCoordTimerId: ReturnType<typeof setTimeout> | null = null;
+    let pendingCoordValue: any = null;
+
     function updateCurrentCoordinate(olCoordinate: any) {
         if (!olCoordinate || olCoordinate.length < 2) return;
         const lonLat = toLonLat(olCoordinate);
+        const lng = wrapLongitude(lonLat[0]);
+        const lat = lonLat[1];
+        if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
         if (currentCoordinateRef?.value !== undefined) {
-            currentCoordinateRef.value = { lng: wrapLongitude(lonLat[0]), lat: lonLat[1] };
+            const prev = currentCoordinateRef.value;
+            if (
+                prev &&
+                Number.isFinite(prev.lng) &&
+                Number.isFinite(prev.lat) &&
+                Math.abs(lng - prev.lng) < COORD_EPSILON &&
+                Math.abs(lat - prev.lat) < COORD_EPSILON
+            ) {
+                return;
+            }
+            currentCoordinateRef.value = { lng, lat };
+            lastCoordUpdateAt = Date.now();
+        }
+    }
+
+    function cancelPendingCoordinateUpdate() {
+        if (pendingCoordRafId !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(pendingCoordRafId);
+        }
+        pendingCoordRafId = null;
+        if (pendingCoordTimerId !== null) {
+            clearTimeout(pendingCoordTimerId);
+            pendingCoordTimerId = null;
+        }
+        pendingCoordValue = null;
+    }
+
+    function scheduleCoordinateUpdate(olCoordinate: any) {
+        if (!olCoordinate || olCoordinate.length < 2) return;
+        pendingCoordValue = olCoordinate;
+        if (pendingCoordRafId !== null || pendingCoordTimerId !== null) return;
+        const elapsed = Date.now() - lastCoordUpdateAt;
+        const flush = () => {
+            pendingCoordRafId = null;
+            pendingCoordTimerId = null;
+            const next = pendingCoordValue;
+            pendingCoordValue = null;
+            if (next) updateCurrentCoordinate(next);
+        };
+        if (elapsed < COORD_THROTTLE_MS) {
+            pendingCoordTimerId = setTimeout(flush, COORD_THROTTLE_MS - elapsed);
+            return;
+        }
+        if (typeof requestAnimationFrame === 'function') {
+            pendingCoordRafId = requestAnimationFrame(flush);
+        } else {
+            pendingCoordTimerId = setTimeout(flush, 0);
         }
     }
 
@@ -154,7 +210,7 @@ export function createMapEventHandlers({
             emit?.('query-result', envelope);
         };
         const _touchmoveHandler = () => {
-            updateCurrentCoordinate(map.getView().getCenter());
+            scheduleCoordinateUpdate(map.getView().getCenter());
         };
 
         const olKeys: any[] = [];
@@ -258,6 +314,17 @@ export function createMapEventHandlers({
                     ? 'range'
                     : 'replace';
 
+            const hasVisibleTileGridLayer =
+                !isCtrlPressed &&
+                !isShiftPressed &&
+                Boolean(
+                    map.getLayers?.().getArray?.().some(
+                        (layer: any) =>
+                            layer?.getVisible?.() !== false &&
+                            Boolean(layer?.get?.('tileGridDebugOverlay')),
+                    ),
+                );
+            const canEarlyStop = !isCtrlPressed && !isShiftPressed && !hasVisibleTileGridLayer;
             const hits: Array<{ feature: any; layer: any }> = [];
             let clickedFeature: any = null;
             let clickedLayer: any = null;
@@ -269,7 +336,8 @@ export function createMapEventHandlers({
                     clickedFeature = f;
                     clickedLayer = layer;
                 }
-                return false; // false 才会继续遍历；truthy 会让 OL 提前停止
+                if (f.get?.('tileGridInfo')) return true;
+                return canEarlyStop; // 无修饰键且无可见网格调试层时首个命中即早停
             });
 
             // 瓦片网格标签优先：避免细线/角标抢占查询结果
@@ -335,11 +403,12 @@ export function createMapEventHandlers({
         }));
 
         olKeys.push(map.getView().on('change:center', () => {
-            updateCurrentCoordinate(map.getView().getCenter());
+            scheduleCoordinateUpdate(map.getView().getCenter());
         }));
 
-        // moveend 更新坐标和属性表范围（updateSize 由 ResizeObserver 处理）
+        // moveend 立即 flush 坐标并更新属性表范围（updateSize 由 ResizeObserver 处理）
         olKeys.push(map.on('moveend', () => {
+            cancelPendingCoordinateUpdate();
             updateCurrentCoordinate(map.getView().getCenter());
             syncAttributeTableMapExtent?.();
         }));
@@ -349,6 +418,7 @@ export function createMapEventHandlers({
 
         // 返回清理函数，组件卸载时移除 viewport 上的监听器
         return function cleanupMapEventHandlers() {
+            cancelPendingCoordinateUpdate();
             viewport.removeEventListener('mouseout', _mouseoutHandler);
             viewport.removeEventListener('contextmenu', _contextmenuHandler);
             viewport.removeEventListener('touchmove', _touchmoveHandler);

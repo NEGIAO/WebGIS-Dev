@@ -21,10 +21,10 @@
 
 /**
  * 总开关：是否启用按需渲染管理。
- * true = 计数归零时切入 requestRenderMode 按需渲染（需在全路径消费者与真实场景验证后启用）；
+ * true = 计数归零时切入 requestRenderMode 按需渲染（已补齐连续渲染租约与显式 requestRender）；
  * 出现「该动的不动 / 画面不刷新」类回归时，改回 false 即整体回退恒连续渲染。
  */
-export const ENABLE_REQUEST_RENDER_MODE = false;
+export const ENABLE_REQUEST_RENDER_MODE = true;
 
 /**
  * 按需模式下允许的最大模拟时间跳变（秒）。

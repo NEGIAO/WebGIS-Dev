@@ -1,9 +1,10 @@
 /**
- * 游客偏好只存本机（V3.7.43 修复「游客偏好 403」）
+ * 游客与登录账号偏好同步契约（2026-12-29：移除游客偏好 403 限制）
  *
- * 背景：游客 token 同样是 Bearer。偏好写接口 `POST /auth/preferences` 是账号级依赖
- * （游客 403 ACCOUNT_REQUIRED），读接口对游客只返回默认值。旧实现只判断「有 token」，
- * 于是游客登录后被远端默认值覆盖本机偏好、并回写语言必然 403 弹 toast。
+ * 后端 POST /api/auth/preferences 已对游客开放：
+ * - 有效登录会话与游客会话（Bearer 或 X-Guest-Token）均同步远端偏好；
+ * - 未登录（无任何 token）或历史占位 token 保持纯本机存储，不发远端请求；
+ * - 应急游客离线模式下游客保持本地存储，避免后端离线时阻塞。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -14,11 +15,15 @@ const mocks = vi.hoisted(() => ({
     setLocaleLanguage: vi.fn(),
     getAuthToken: vi.fn(() => 'guest-token'),
     getAuthUser: vi.fn(() => ({ role: 'guest', username: 'guest_2771' }) as any),
+    getGuestToken: vi.fn(() => ''),
 }));
 
 vi.mock('@/api/backend/auth', () => ({
     apiAuthGetPreferences: mocks.apiAuthGetPreferences,
     apiAuthUpdatePreferences: mocks.apiAuthUpdatePreferences,
+}));
+vi.mock('@/config/publicRuntime', () => ({
+    EMERGENCY_GUEST_MODE: false,
 }));
 vi.mock('@common/app/useLocale', () => ({
     normalizeLocaleLanguage: (value: unknown) => (String(value || '').toLowerCase() === 'en-us' ? 'en-US' : 'zh-CN'),
@@ -29,6 +34,9 @@ vi.mock('@common/app/useLocale', () => ({
 vi.mock('@common/user/services/auth', () => ({
     getAuthToken: mocks.getAuthToken,
     getAuthUser: mocks.getAuthUser,
+}));
+vi.mock('@common/user/services/guestTokenStore', () => ({
+    getGuestToken: mocks.getGuestToken,
 }));
 
 import {
@@ -57,6 +65,7 @@ beforeEach(() => {
     mocks.apiAuthUpdatePreferences.mockResolvedValue({});
     mocks.getAuthToken.mockReturnValue('guest-token');
     mocks.getAuthUser.mockReturnValue({ role: 'guest', username: 'guest_2771' });
+    mocks.getGuestToken.mockReturnValue('');
     storage = createMemoryStorage();
     vi.stubGlobal('window', { localStorage: storage });
     setActivePinia(createPinia());
@@ -77,13 +86,13 @@ function seedLocalPreferences() {
 }
 
 describe('canSyncPreferencesRemotely', () => {
-    it('is false for guests, legacy visitors and signed-out users, true for accounts', () => {
-        expect(canSyncPreferencesRemotely()).toBe(false); // role = guest
+    it('is true for guests (bearer or X-Guest-Token), registered users, and admins; false when signed out or legacy placeholder', () => {
+        // 游客 Bearer token
+        expect(canSyncPreferencesRemotely()).toBe(true);
         mocks.getAuthUser.mockReturnValue({ role: 'visitor' });
-        expect(canSyncPreferencesRemotely()).toBe(false);
+        expect(canSyncPreferencesRemotely()).toBe(true);
         mocks.getAuthUser.mockReturnValue({ role: 'registered', guest_uid: 'guest_abc' });
-        expect(canSyncPreferencesRemotely()).toBe(false);
-        // 后端 _public_user_payload 对普通账号返回 guest_uid: ""，不能被误判为游客
+        expect(canSyncPreferencesRemotely()).toBe(true);
         mocks.getAuthUser.mockReturnValue({ role: 'registered', guest_uid: '' });
         expect(canSyncPreferencesRemotely()).toBe(true);
         mocks.getAuthUser.mockReturnValue({ role: 'registered', guest_uid: null });
@@ -92,59 +101,66 @@ describe('canSyncPreferencesRemotely', () => {
         expect(canSyncPreferencesRemotely()).toBe(true);
         mocks.getAuthUser.mockReturnValue({ role: 'admin' });
         expect(canSyncPreferencesRemotely()).toBe(true);
+
+        // 分享模式 X-Guest-Token（无 authToken）
         mocks.getAuthToken.mockReturnValue('');
+        mocks.getGuestToken.mockReturnValue('gt1_signed_token');
+        mocks.getAuthUser.mockReturnValue({ role: 'guest', guest_uid: 'guest_abc' });
+        expect(canSyncPreferencesRemotely()).toBe(true);
+
+        // 历史占位 token（无 guestToken）
+        mocks.getGuestToken.mockReturnValue('');
+        mocks.getAuthToken.mockReturnValue('guest_123456_device');
+        mocks.getAuthUser.mockReturnValue({ role: 'guest' });
+        expect(canSyncPreferencesRemotely()).toBe(false);
+
+        // 未登录（无任何凭证）
+        mocks.getAuthToken.mockReturnValue('');
+        mocks.getGuestToken.mockReturnValue('');
+        mocks.getAuthUser.mockReturnValue(null);
         expect(canSyncPreferencesRemotely()).toBe(false);
     });
 });
 
-describe('guest preferences stay local', () => {
-    it('does not fetch or write remote preferences on load and keeps local values', async () => {
+describe('active guest preferences sync with backend', () => {
+    it('loads remote preferences and silently writes local language back for guest sessions', async () => {
         seedLocalPreferences();
+        mocks.getAuthToken.mockReturnValue('');
+        mocks.getGuestToken.mockReturnValue('gt1_signed_token');
         const store = useUserPreferencesStore();
 
         const loaded = await store.loadPreferences({ force: true });
 
-        expect(mocks.apiAuthGetPreferences).not.toHaveBeenCalled();
-        expect(mocks.apiAuthUpdatePreferences).not.toHaveBeenCalled();
-        expect(loaded).toEqual({
-            default_basemap: 'imagery_amap_preset',
-            language: 'en-US',
-            unit_system: 'imperial',
-            preferred_agent_model: 'gpt-x',
-        });
-        // 远端默认值没有写回本机缓存
-        expect(JSON.parse(storage.getItem('webgis_user_preferences_cache') || '{}').unit_system).toBe('imperial');
+        expect(mocks.apiAuthGetPreferences).toHaveBeenCalledTimes(1);
+        expect(mocks.apiAuthUpdatePreferences).toHaveBeenCalledWith({ language: 'en-US' }, { silent: true });
+        expect(loaded.language).toBe('en-US');
     });
 
-    it('applies a language switch locally without the account-level write (no 403 toast)', async () => {
+    it('saves preferences through the remote endpoint for guest sessions', async () => {
         const store = useUserPreferencesStore();
         await store.loadPreferences({ force: true });
 
-        await store.setLanguagePreference('en-US');
+        await store.savePreferences({ unit_system: 'imperial', default_basemap: 'tdt' });
 
-        expect(mocks.apiAuthUpdatePreferences).not.toHaveBeenCalled();
-        expect(mocks.setLocaleLanguage).toHaveBeenCalledWith('en-US');
-        expect(store.preferences.language).toBe('en-US');
-        expect(storage.getItem(USER_PREFERENCE_LANGUAGE_KEY)).toBe('en-US');
+        expect(mocks.apiAuthUpdatePreferences).toHaveBeenCalledWith({
+            unit_system: 'imperial',
+            default_basemap: 'tdt',
+        });
     });
 
-    it('saves other preferences locally for guests and signed-out users', async () => {
-        const store = useUserPreferencesStore();
-        await store.loadPreferences({ force: true });
-
-        await expect(store.savePreferences({ unit_system: 'imperial', default_basemap: 'tdt' })).resolves.toMatchObject({
-            unit_system: 'imperial',
-            default_basemap: 'tdt',
-        });
-        expect(mocks.apiAuthUpdatePreferences).not.toHaveBeenCalled();
-        expect(JSON.parse(storage.getItem('webgis_user_preferences_cache') || '{}')).toMatchObject({
-            unit_system: 'imperial',
-            default_basemap: 'tdt',
-        });
-
+    it('keeps signed-out preferences local without hitting the backend', async () => {
         mocks.getAuthToken.mockReturnValue('');
+        mocks.getGuestToken.mockReturnValue('');
         mocks.getAuthUser.mockReturnValue(null);
-        await expect(store.savePreferences({ unit_system: 'metric' })).resolves.toMatchObject({ unit_system: 'metric' });
+        seedLocalPreferences();
+        const store = useUserPreferencesStore();
+
+        await store.loadPreferences({ force: true });
+        await expect(store.savePreferences({ unit_system: 'metric' })).resolves.toMatchObject({
+            unit_system: 'metric',
+        });
+
+        expect(mocks.apiAuthGetPreferences).not.toHaveBeenCalled();
         expect(mocks.apiAuthUpdatePreferences).not.toHaveBeenCalled();
     });
 });
@@ -152,7 +168,6 @@ describe('guest preferences stay local', () => {
 describe('account preferences keep syncing', () => {
     beforeEach(() => {
         mocks.getAuthToken.mockReturnValue('account-token');
-        // 模拟后端 _public_user_payload 的真实账号 payload（guest_uid 为空串）
         mocks.getAuthUser.mockReturnValue({ role: 'registered', guest_uid: '' });
     });
 

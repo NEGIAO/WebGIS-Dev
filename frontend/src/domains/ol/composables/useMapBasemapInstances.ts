@@ -1,12 +1,25 @@
 import {
     buildRasterBasemapSource,
     applyBasemapSourceToLayer,
+    createBasemapLayerFromSource,
+    createVectorTileBasemapLayer,
     isStyleGroupLayer,
     disposeStyleGroupLayer,
 } from '@ol/basemap/composables/basemapLayerFactory';
 import { Z_BAND, allocateBasemapZIndex } from '@ol/layer/zIndexBands';
 import { isCustomRemoteServiceUrl } from '@common/basemap/remoteServices';
 import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';
+
+const configMapCache = new WeakMap<
+    any[],
+    { length: number; first: any; last: any; version: number; map: Map<string, any> }
+>();
+let configMapCacheVersion = 0;
+
+/** 原地 splice 更新 LAYER_CONFIGS 后调用，失效所有底图查找缓存。 */
+export function invalidateBasemapConfigMapCache(): void {
+    configMapCacheVersion += 1;
+}
 
 /**
  * OpenLayers 底图图层实例管理（按需挂载数据源、刷新显隐/层级/透明度、切换底图并回收隐藏层队列）
@@ -30,9 +43,36 @@ export function useMapBasemapInstances(
     } = {},
 ) {
     const { customBasemapUrl } = useSharedCustomBasemapUrl();
-    function findLayerConfigById(layerId: any, configs = layerConfigs) {
+    function getConfigMap(configs = layerConfigs): Map<string, any> | null {
         if (!Array.isArray(configs)) return null;
-        return configs.find((cfg) => cfg?.id === layerId) || null;
+        const first = configs[0];
+        const last = configs[configs.length - 1];
+        const cached = configMapCache.get(configs);
+        if (
+            cached
+            && cached.version === configMapCacheVersion
+            && cached.length === configs.length
+            && cached.first === first
+            && cached.last === last
+        ) {
+            return cached.map;
+        }
+        const map = new Map<string, any>();
+        for (const cfg of configs) {
+            if (cfg?.id != null) map.set(String(cfg.id), cfg);
+        }
+        configMapCache.set(configs, {
+            length: configs.length,
+            first,
+            last,
+            version: configMapCacheVersion,
+            map,
+        });
+        return map;
+    }
+
+    function findLayerConfigById(layerId: any, configs = layerConfigs) {
+        return getConfigMap(configs)?.get(String(layerId)) || null;
     }
 
     function ensureLayerSourceById(
@@ -40,11 +80,33 @@ export function useMapBasemapInstances(
         instanceMap = layerInstances,
         configs = layerConfigs,
         isVisible = true,
+        itemMeta?: { opacity?: number; zIndex?: number },
     ) {
         if (!instanceMap || !layerId) return null;
-        const layer = instanceMap[layerId];
-        if (!layer || layer.getSource?.() || (isStyleGroupLayer(layer) && layer.get('styleGroupActive') === true)) return layer;
         const cfg = findLayerConfigById(layerId, configs);
+        let layer = instanceMap[layerId];
+        if (!layer) {
+            if (!isVisible) return null;
+            const rawSource = cfg && typeof cfg.createSource === 'function' ? cfg.createSource() : null;
+            const newSource = rawSource ? buildRasterBasemapSource(rawSource) : null;
+            const zBand = cfg?.zBand === 'label' ? Z_BAND.LABEL : Z_BAND.BASEMAP;
+            const layerOptions = {
+                visible: true,
+                zIndex: itemMeta?.zIndex ?? zBand,
+                opacity: typeof itemMeta?.opacity === 'number' ? itemMeta.opacity : 1,
+                styleUrl: cfg?.styleUrl,
+                styleSource: cfg?.styleSource,
+                styleGroup: cfg?.styleGroup,
+                definitionId: layerId,
+            };
+            layer = cfg?.serviceType === 'vector-tile'
+                ? createVectorTileBasemapLayer(newSource, layerOptions)
+                : createBasemapLayerFromSource(newSource, layerOptions);
+            instanceMap[layerId] = layer;
+            mapInstance?.value?.addLayer?.(layer);
+            return layer;
+        }
+        if (layer.getSource?.() || (isStyleGroupLayer(layer) && layer.get('styleGroupActive') === true)) return layer;
         if (!cfg || typeof cfg.createSource !== 'function') return layer;
         const newSource = buildRasterBasemapSource(cfg.createSource());
         if (!newSource) return layer;
@@ -79,32 +141,36 @@ export function useMapBasemapInstances(
             if (customItem) customItem.visible = false;
         }
 
+        const configMap = getConfigMap(configs);
         // 带内 zIndex 只按「可见层」编号：全量列表现有 110 项，标注瓦片带仅 50 槽位，
         // 沿用全量索引（length-1-index）会溢出到数据几何带。语义不变：列表靠前 = 带内更高 z。
         const zIndexById = allocateBasemapZIndex(
             layerList,
-            (id: string) => configs.find((cfg: any) => cfg?.id === id)?.zBand,
+            (id: string) => configMap?.get(String(id))?.zBand,
         );
 
         layerList.forEach((item) => {
+            const band = configMap?.get(String(item.id))?.zBand;
+            const zBand = band === 'label' ? Z_BAND.LABEL : Z_BAND.BASEMAP;
+            const targetZIndex = zIndexById.get(String(item.id)) ?? zBand;
             let layer = instanceMap[item.id];
-            if (!layer) return;
 
             if (item.visible) {
                 layer =
-                    ensureLayerSourceById(item.id, instanceMap, configs, true) ||
+                    ensureLayerSourceById(item.id, instanceMap, configs, true, {
+                        opacity: item.opacity,
+                        zIndex: targetZIndex,
+                    }) ||
                     instanceMap[item.id] ||
                     layer;
             }
+            if (!layer) return;
 
             const targetVisible = !!item.visible;
             if (layer.getVisible() !== targetVisible) {
                 layer.setVisible(targetVisible);
             }
 
-            const band = configs.find((cfg: any) => cfg?.id === item.id)?.zBand;
-            const zBand = band === 'label' ? Z_BAND.LABEL : Z_BAND.BASEMAP;
-            const targetZIndex = zIndexById.get(String(item.id)) ?? zBand;
             if (layer.getZIndex() !== targetZIndex) {
                 layer.setZIndex(targetZIndex);
             }
@@ -209,10 +275,11 @@ export function useMapBasemapInstances(
             if (vectorLabelItem) vectorLabelItem.visible = needsVectorLabel;
         }
 
+        const configMap = getConfigMap(configs);
         layerList.forEach((item) => {
             if (!item.visible && item.id !== 'custom') {
                 // layerConfigs 本身就是底图配置全集，命中即底图层，无需旧 category 白名单
-                if (configs.some((cfg: any) => cfg?.id === item.id)) {
+                if (configMap?.has(String(item.id))) {
                     clearLayerSourceForced(item.id);
                 }
             }
@@ -224,7 +291,7 @@ export function useMapBasemapInstances(
             normalizedResolvedIds.forEach((id, index) => {
                 const layer = instanceMap[id];
                 if (!layer || typeof layer.setZIndex !== 'function') return;
-                const band = configs.find((cfg: any) => cfg?.id === id)?.zBand;
+                const band = configMap?.get(String(id))?.zBand;
                 const zBand = band === 'label' ? Z_BAND.LABEL : Z_BAND.BASEMAP;
                 layer.setZIndex(zBand + index);
             });

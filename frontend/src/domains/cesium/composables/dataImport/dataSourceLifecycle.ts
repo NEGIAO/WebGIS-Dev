@@ -9,6 +9,76 @@ import { toRaw } from 'vue';
 import { revokeBlobUrl, detachEntityFromScene } from './loaders/utils';
 import { disposeTilesetMaterial } from './loaders/tileset/tilesetMaterial';
 import { isViewerAlive } from '../../utils/viewerGuard';
+import { acquireContinuous } from '../interaction/useCesiumRenderMode';
+
+/** 判定导入记录是否含时间动态属性（CZML / 时钟 / 动态位置或可用区间） */
+export function isTimeDynamicRecord(record: any): boolean {
+    if (!record) return false;
+    if (record.type === 'czml') return true;
+    const source = record.entity;
+    if (!source) return false;
+    if (source.clock) return true;
+    const values = source.entities?.values;
+    if (Array.isArray(values)) {
+        const limit = Math.min(values.length, 50);
+        for (let i = 0; i < limit; i += 1) {
+            const entity = values[i];
+            if (entity?.position?.isConstant === false || entity?.availability) return true;
+        }
+    }
+    return false;
+}
+
+/** 维护可见、激活态时序/CZML 数据源的连续渲染租约 */
+export function createDynamicSourceRenderLeaseTracker({
+    getViewer,
+    isActive,
+    loadedDataSources,
+}: {
+    getViewer: () => any;
+    isActive: () => boolean;
+    loadedDataSources: { value: any[] };
+}) {
+    const leases = new Map<string, () => void>();
+    let disposed = false;
+
+    const releaseAll = () => {
+        for (const release of leases.values()) {
+            try { release(); } catch { /* ignore */ }
+        }
+        leases.clear();
+    };
+
+    const sync = () => {
+        const viewer = getViewer?.();
+        if (disposed || !isActive() || !viewer || viewer.isDestroyed?.()) {
+            releaseAll();
+            return;
+        }
+        const activeIds = new Set<string>();
+        for (const record of loadedDataSources.value || []) {
+            if (!record?.id || !isTimeDynamicRecord(record)) continue;
+            if (record.visible === false || record.entity?.show === false) continue;
+            const id = String(record.id);
+            activeIds.add(id);
+            if (!leases.has(id)) {
+                leases.set(id, acquireContinuous(viewer, `datasource:${id}`));
+            }
+        }
+        for (const [id, release] of leases) {
+            if (activeIds.has(id)) continue;
+            try { release(); } catch { /* ignore */ }
+            leases.delete(id);
+        }
+    };
+
+    const dispose = () => {
+        disposed = true;
+        releaseAll();
+    };
+
+    return { sync, releaseAll, dispose };
+}
 
 export interface DataSourceLifecycleDeps {
     getCesium: () => any;
@@ -187,9 +257,13 @@ export function createDataSourceLifecycle({
             for (let i = viewer.scene.primitives.length - 1; i >= 0; i--) {
                 const prim = viewer.scene.primitives.get(i);
                 if (!prim) continue;
+                const isI3s =
+                    (typeof CesiumRuntime.I3SDataProvider === 'function' && prim instanceof CesiumRuntime.I3SDataProvider) ||
+                    (Array.isArray(prim.layers) && typeof prim.destroy === 'function');
                 const isOur =
                     prim instanceof CesiumRuntime.Cesium3DTileset ||
                     prim instanceof CesiumRuntime.Model ||
+                    isI3s ||
                     (prim.name && /^(geojson_|kml_|kmz_|shp_|czml_|tileset_|gltf_)/.test(String(prim.name || '')));
                 if (!isOur) continue;
                 try { viewer.scene.primitives.remove(prim); } catch (e) {

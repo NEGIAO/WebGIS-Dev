@@ -1,4 +1,4 @@
-import { prioritizeTileSourceRequest } from '@ol/tile-source';
+import { prioritizeTileSourceRequest } from '@ol/tile-source/tileLifecycle';
 import { createBasemapLayerFromSource, createVectorTileBasemapLayer } from './basemapLayerFactory';
 import { resolvePresetLayerIds } from '../constants/basemapResolver';
 import { Z_BAND, allocateBasemapZIndex } from '@ol/layer/zIndexBands';
@@ -56,27 +56,34 @@ export function createBasemapLayerBootstrap({
         // 解析默认预设包含的具体图层 ID 集合，这些图层不做容灾监控
         const defaultPresetLayerIds = new Set(resolvePresetLayerIds(actualDefaultLayerId));
 
+        const configById = new Map<string, any>();
+        for (const cfg of layerConfigs) {
+            if (cfg?.id != null) configById.set(String(cfg.id), cfg);
+        }
+
         // 带内 zIndex 只按「可见层」编号（见 allocateBasemapZIndex）：
         // 全量列表现有 110 项，而标注瓦片带仅 50 槽位，用全量索引会溢出到数据几何带。
         // 语义不变：列表顶部（index 0）= 面板"置顶"目标 → 带内最高 z。
         const zIndexById = allocateBasemapZIndex(
             list,
-            (id: string) => layerConfigs.find((cfg: any) => cfg.id === id)?.zBand,
+            (id: string) => configById.get(String(id))?.zBand,
         );
 
+        const createdLayers: any[] = [];
         list.forEach((item) => {
-            const config = layerConfigs.find((cfg: any) => cfg.id === item.id);
-            const rawSource = config && item.visible ? config.createSource() : null;
+            // 惰性创建：启动期仅实例化当前可见预设栈底图（1~2 层），非活跃底图在首次切换时按需挂载
+            if (!item.visible) return;
+            const config = configById.get(String(item.id));
+            const rawSource = config && typeof config.createSource === 'function' ? config.createSource() : null;
             const source = rawSource ? prioritizeTileSourceRequest(rawSource) : null;
-            // 显示带：标注类底图归标注带（150~199），其余归底图带（0~99）；
-            // 不可见层不参与编号，回落至带基准值（不渲染，无视觉影响）
+            // 显示带：标注类底图归标注带（150~199），其余归底图带（0~99）
             const zBand = config?.zBand === 'label' ? Z_BAND.LABEL : Z_BAND.BASEMAP;
             const zIndex = zIndexById.get(String(item.id)) ?? zBand;
             const isVectorTile = config?.serviceType === 'vector-tile';
             // V3.7.34：mvt 定义走 createBasemapLayerFromSource 分支（serviceType='mvt'），
             // 样式元数据必须对该分支同样可见，否则 styleGroup 退化为单源渲染（hillshade 丢失）
             const layerOptions = {
-                visible: item.visible,
+                visible: true,
                 zIndex,
                 opacity: typeof item.opacity === 'number' ? item.opacity : 1,
                 styleUrl: config?.styleUrl,
@@ -88,7 +95,7 @@ export function createBasemapLayerBootstrap({
                 ? createVectorTileBasemapLayer(source, layerOptions)
                 : createBasemapLayerFromSource(source, layerOptions);
 
-            if (item.visible && source) {
+            if (source) {
                 // 仅对非默认预设图层启用容灾监控（默认底图瓦片不完整，报错无意义）
                 if (!defaultPresetLayerIds.has(item.id)) {
                     monitorLayerTimeout?.(layer, item.id, false, {
@@ -100,9 +107,10 @@ export function createBasemapLayerBootstrap({
             }
 
             layerInstances[item.id] = layer;
+            createdLayers.push(layer);
         });
 
-        return list.map((item) => layerInstances[item.id]);
+        return createdLayers;
     }
 
     return {

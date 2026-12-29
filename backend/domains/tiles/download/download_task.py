@@ -1,136 +1,199 @@
+from __future__ import annotations
+
 import logging
 import sqlite3
+import threading
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
-from sqlmodel import Field, SQLModel, Session, create_engine, select
-
-from config import get_str
 from api.auth.system_config import _get_system_config_value_sync, _set_system_config_value_sync
+from config import get_str
 
 logger = logging.getLogger(__name__)
 
 _db_path = get_str("DOWNLOAD_TASK_DB_PATH")
+# 兼容占位：若单测替换 _engine（如带 .url.database），_resolve_db_path 自动跟随
+_engine: Any = None
+_db_lock = threading.RLock()
 
 # 北京时间（UTC+8）
 _BEIJING_TZ = timezone(timedelta(hours=8))
 
 
 def _now_beijing() -> datetime:
-    """当前北京时间。
-
-    注意：函数名曾为 `_utc_now`，但返回的是 UTC+8——与 `download.py` 的
-    `datetime.now(_BEIJING_TZ)` 必须同一时区，否则任务 TTL 判断会整体偏移 8 小时。
-    改名只为消除误导，行为不变。
-    """
+    """当前北京时间（与 download.py 同口径）。"""
     return datetime.now(_BEIJING_TZ)
 
 
-class DownloadTask(SQLModel, table=True):
-    id: str = Field(primary_key=True, index=True)
-    username: Optional[str] = Field(default=None, index=True, nullable=True)  # 绑定账号（NULL = 匿名/历史任务）
-    status: str = Field(default="pending", index=True)
-    progress: float = Field(default=0.0)
+def _dt_to_sql(value: Optional[datetime]) -> str:
+    """与 SQLAlchemy 历史写入格式兼容（固定 26 位北京时间 naive ISO `YYYY-MM-DD HH:MM:SS.ffffff`）。"""
+    dt = value if value is not None else _now_beijing()
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(_BEIJING_TZ).replace(tzinfo=None)
+    return dt.isoformat(sep=" ", timespec="microseconds")
+
+
+def _dt_from_sql(raw: Any) -> datetime:
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=_BEIJING_TZ)
+    text = str(raw or "").strip()
+    if not text:
+        return _now_beijing()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return _now_beijing()
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=_BEIJING_TZ)
+
+
+@dataclass
+class DownloadTask:
+    id: str
+    username: Optional[str] = None
+    status: str = "pending"
+    progress: float = 0.0
     message: Optional[str] = None
     file_path: Optional[str] = None
-    tile_count: Optional[int] = Field(default=None)  # 总瓦片数（用于时间估算）
-    tiles_downloaded: Optional[int] = Field(default=None)  # 已下载瓦片数（进度细化）
-    estimated_seconds: Optional[int] = Field(default=None)  # 预计总耗时（秒）
-    basemap_name: Optional[str] = Field(default=None, max_length=100)  # 前端传入的底图名称（用于显示与文件命名）
-    created_at: datetime = Field(default_factory=_now_beijing)
-    updated_at: datetime = Field(default_factory=_now_beijing)
+    tile_count: Optional[int] = None
+    tiles_downloaded: Optional[int] = None
+    estimated_seconds: Optional[int] = None
+    basemap_name: Optional[str] = None
+    created_at: datetime = field(default_factory=_now_beijing)
+    updated_at: datetime = field(default_factory=_now_beijing)
 
 
-from sqlalchemy import event, update
+_ALLOWED_UPDATE_FIELDS = frozenset({
+    "username",
+    "status",
+    "progress",
+    "message",
+    "file_path",
+    "tile_count",
+    "tiles_downloaded",
+    "estimated_seconds",
+    "basemap_name",
+    "created_at",
+    "updated_at",
+})
 
-_engine = create_engine(
-    f"sqlite:///{_db_path}",
-    echo=False,
-    connect_args={"check_same_thread": False, "timeout": 30},
-)
+
+def _resolve_db_path() -> str:
+    if _engine is not None:
+        url = getattr(_engine, "url", None)
+        database = getattr(url, "database", None) if url is not None else None
+        if database:
+            return str(database)
+    return _db_path
 
 
-@event.listens_for(_engine, "connect")
-def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
-    cursor = dbapi_connection.cursor()
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(_resolve_db_path(), timeout=30.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
     try:
-        cursor.execute("PRAGMA busy_timeout=30000")
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
     except Exception:
         pass
-    finally:
-        cursor.close()
+    return conn
+
+
+def _row_to_task(row: sqlite3.Row) -> DownloadTask:
+    data = dict(row)
+    return DownloadTask(
+        id=str(data.get("id") or ""),
+        username=data.get("username"),
+        status=str(data.get("status") or "pending"),
+        progress=float(data.get("progress") or 0.0),
+        message=data.get("message"),
+        file_path=data.get("file_path"),
+        tile_count=data.get("tile_count"),
+        tiles_downloaded=data.get("tiles_downloaded"),
+        estimated_seconds=data.get("estimated_seconds"),
+        basemap_name=data.get("basemap_name"),
+        created_at=_dt_from_sql(data.get("created_at")),
+        updated_at=_dt_from_sql(data.get("updated_at")),
+    )
+
+
+def _ensure_table_and_migrate_locked(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS downloadtask (
+            id VARCHAR NOT NULL PRIMARY KEY,
+            username VARCHAR,
+            status VARCHAR NOT NULL DEFAULT 'pending',
+            progress FLOAT NOT NULL DEFAULT 0.0,
+            message VARCHAR,
+            file_path VARCHAR,
+            tile_count INTEGER,
+            tiles_downloaded INTEGER,
+            estimated_seconds INTEGER,
+            basemap_name VARCHAR,
+            created_at DATETIME NOT NULL,
+            updated_at DATETIME NOT NULL
+        )
+        """
+    )
+    existing_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(downloadtask)").fetchall()
+    }
+    new_columns = {
+        "username": "TEXT DEFAULT NULL",
+        "tile_count": "INTEGER DEFAULT NULL",
+        "tiles_downloaded": "INTEGER DEFAULT NULL",
+        "estimated_seconds": "INTEGER DEFAULT NULL",
+        "basemap_name": "TEXT DEFAULT NULL",
+    }
+    added = []
+    for col_name, col_def in new_columns.items():
+        if col_name not in existing_columns:
+            try:
+                conn.execute(f"ALTER TABLE downloadtask ADD COLUMN {col_name} {col_def}")
+                added.append(col_name)
+            except sqlite3.OperationalError as e:
+                logger.info("迁移跳过列 %s: %s", col_name, e)
+    if added:
+        logger.info("下载任务表迁移完成，新增列: %s", ", ".join(added))
+
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_downloadtask_id ON downloadtask (id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_downloadtask_username ON downloadtask (username)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_downloadtask_status ON downloadtask (status)")
+    conn.commit()
 
 
 def init_download_task_db() -> None:
-    """Initialize the download task table in the local sqlite database."""
-    SQLModel.metadata.create_all(_engine)
-    # L2 默认值初始化（仅在 system_config 中无值时写入）
+    """Initialize the download task table in the local sqlite database (stdlib sqlite3)."""
+    with _db_lock:
+        conn = _connect()
+        try:
+            _ensure_table_and_migrate_locked(conn)
+        finally:
+            conn.close()
+
     if not _get_system_config_value_sync("download_task_ttl_minutes", ""):
         _set_system_config_value_sync("download_task_ttl_minutes", "30")
     if not _get_system_config_value_sync("api_guest_daily_quota", ""):
         _set_system_config_value_sync("api_guest_daily_quota", "100")
     if not _get_system_config_value_sync("api_registered_daily_quota", ""):
         _set_system_config_value_sync("api_registered_daily_quota", "1000")
-    # 迁移：新增列（SQLite 不支持 ALTER TABLE ADD COLUMN IF NOT EXISTS，需要手动处理）
-    # 注意：不使用模块级标志，每次启动都执行迁移（幂等安全，适合多 worker 部署）
-    _migrate_columns()
 
 
 def _migrate_columns() -> None:
-    """执行数据库迁移，新增列不存在时添加
-
-    使用 raw sqlite3 直接操作，避免 SQLAlchemy 事务上下文与 SQLite DDL 的兼容问题。
-    每次启动幂等安全：已存在列自动跳过。
-    """
-    try:
-        raw_conn = sqlite3.connect(_db_path)
+    """兼容旧调用：执行幂等表结构迁移。"""
+    with _db_lock:
+        conn = _connect()
         try:
-            # 检查现有列
-            existing_columns = set()
-            cursor = raw_conn.execute("PRAGMA table_info(downloadtask)")
-            for row in cursor.fetchall():
-                existing_columns.add(row[1])  # name 列
-
-            # 需要新增的列
-            new_columns = {
-                "username": "TEXT DEFAULT NULL",
-                "tile_count": "INTEGER DEFAULT NULL",
-                "tiles_downloaded": "INTEGER DEFAULT NULL",
-                "estimated_seconds": "INTEGER DEFAULT NULL",
-                "basemap_name": "TEXT DEFAULT NULL",
-            }
-
-            added = []
-            for col_name, col_def in new_columns.items():
-                if col_name not in existing_columns:
-                    try:
-                        raw_conn.execute(f"ALTER TABLE downloadtask ADD COLUMN {col_name} {col_def}")
-                        added.append(col_name)
-                    except sqlite3.OperationalError as e:
-                        # 列已存在时忽略（并发场景兜底）
-                        logger.info("迁移跳过列 %s: %s", col_name, e)
-
-            if added:
-                logger.info("下载任务表迁移完成，新增列: %s", ", ".join(added))
-            else:
-                logger.debug("下载任务表无需迁移，所有列已存在")
-
-            # 创建索引
-            raw_conn.execute(
-                "CREATE INDEX IF NOT EXISTS ix_downloadtask_username ON downloadtask (username)"
-            )
-            raw_conn.commit()
+            _ensure_table_and_migrate_locked(conn)
+        except Exception as e:
+            logger.error("下载任务表迁移异常: %s", str(e), exc_info=True)
         finally:
-            raw_conn.close()
-    except Exception as e:
-        # 迁移失败不阻塞主流程，但必须记录日志
-        logger.error("下载任务表迁移异常: %s", str(e), exc_info=True)
+            conn.close()
 
 
-def get_engine():
-    """Return the shared SQLModel engine for download tasks."""
+def get_engine() -> Any:
+    """兼容占位：不再创建 SQLAlchemy Engine（已迁移至 stdlib sqlite3）。"""
     return _engine
 
 
@@ -143,74 +206,179 @@ def create_task(
     basemap_name: Optional[str] = None,
 ) -> DownloadTask:
     """Create a new download task row and return the persisted task."""
-    with Session(_engine) as session:
-        task = DownloadTask(
-            id=task_id,
-            file_path=file_path,
-            username=username,
-            tile_count=tile_count,
-            estimated_seconds=estimated_seconds,
-            basemap_name=basemap_name,
-        )
-        session.add(task)
-        session.commit()
-        session.refresh(task)
-        return task
+    now = _now_beijing()
+    now_sql = _dt_to_sql(now)
+    with _db_lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO downloadtask (
+                    id, username, status, progress, message, file_path,
+                    tile_count, tiles_downloaded, estimated_seconds, basemap_name,
+                    created_at, updated_at
+                ) VALUES (?, ?, 'pending', 0.0, NULL, ?, ?, NULL, ?, ?, ?, ?)
+                """,
+                (task_id, username, file_path, tile_count, estimated_seconds, basemap_name, now_sql, now_sql),
+            )
+            conn.commit()
+            return DownloadTask(
+                id=task_id,
+                username=username,
+                status="pending",
+                progress=0.0,
+                file_path=file_path,
+                tile_count=tile_count,
+                estimated_seconds=estimated_seconds,
+                basemap_name=basemap_name,
+                created_at=now,
+                updated_at=now,
+            )
+        finally:
+            conn.close()
 
 
 def get_task(task_id: str) -> Optional[DownloadTask]:
     """Fetch a download task by id, or None if missing."""
-    with Session(_engine) as session:
-        return session.get(DownloadTask, task_id)
+    with _db_lock:
+        conn = _connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM downloadtask WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            return _row_to_task(row) if row is not None else None
+        finally:
+            conn.close()
 
 
-def update_task(task_id: str, **fields) -> Optional[DownloadTask]:
+def update_task(task_id: str, **fields: Any) -> Optional[DownloadTask]:
     """Update selected fields on a task and return the refreshed row."""
-    with Session(_engine) as session:
-        task = session.get(DownloadTask, task_id)
-        if task is None:
-            return None
-        for key, value in fields.items():
-            setattr(task, key, value)
-        task.updated_at = _now_beijing()
-        session.add(task)
-        session.commit()
-        session.refresh(task)
-        return task
+    updates: dict[str, Any] = {}
+    for key, value in fields.items():
+        if key not in _ALLOWED_UPDATE_FIELDS:
+            continue
+        updates[key] = _dt_to_sql(value) if isinstance(value, datetime) else value
+    if "updated_at" not in updates:
+        updates["updated_at"] = _dt_to_sql(_now_beijing())
+    set_clause = ", ".join(f"{col} = ?" for col in updates)
+    params = list(updates.values()) + [task_id]
+
+    with _db_lock:
+        conn = _connect()
+        try:
+            cursor = conn.execute(
+                f"UPDATE downloadtask SET {set_clause} WHERE id = ?",
+                params,
+            )
+            conn.commit()
+            if int(cursor.rowcount or 0) <= 0:
+                return None
+            row = conn.execute("SELECT * FROM downloadtask WHERE id = ?", (task_id,)).fetchone()
+            return _row_to_task(row) if row is not None else None
+        finally:
+            conn.close()
 
 
 def update_task_if_active(
     task_id: str,
     exclude_statuses: tuple[str, ...] = ("cancelled", "failed", "expired"),
-    **fields,
+    **fields: Any,
 ) -> bool:
-    """Atomically update a task unless its status is in exclude_statuses.
+    """Atomically update a task unless its status is in exclude_statuses."""
+    updates: dict[str, Any] = {}
+    for key, value in fields.items():
+        if key not in _ALLOWED_UPDATE_FIELDS:
+            continue
+        updates[key] = _dt_to_sql(value) if isinstance(value, datetime) else value
+    if "updated_at" not in updates:
+        updates["updated_at"] = _dt_to_sql(_now_beijing())
+    set_clause = ", ".join(f"{col} = ?" for col in updates)
+    params: list[Any] = list(updates.values()) + [task_id]
+    if exclude_statuses:
+        ph = ",".join("?" for _ in exclude_statuses)
+        where_status = f"AND status NOT IN ({ph})"
+        params.extend(exclude_statuses)
+    else:
+        where_status = ""
 
-    Returns True if a row was updated, False if missing or already excluded.
-    """
-    with Session(_engine) as session:
-        values = dict(fields)
-        values["updated_at"] = _now_beijing()
-        stmt = (
-            update(DownloadTask)
-            .where(DownloadTask.id == task_id)
-            .where(DownloadTask.status.not_in(exclude_statuses))
-            .values(**values)
-        )
-        result = session.exec(stmt)
-        session.commit()
-        return bool(result.rowcount)
+    with _db_lock:
+        conn = _connect()
+        try:
+            cursor = conn.execute(
+                f"UPDATE downloadtask SET {set_clause} WHERE id = ? {where_status}",
+                params,
+            )
+            conn.commit()
+            return bool(cursor.rowcount)
+        finally:
+            conn.close()
 
 
 def list_active_tasks_by_user(username: str, cutoff: datetime) -> list[DownloadTask]:
-    """获取用户未过期的有效任务列表（按创建时间倒序，最多 100 条）"""
-    with Session(_engine) as session:
-        return list(session.exec(
-            select(DownloadTask)
-            .where(
-                DownloadTask.username == username,
-                DownloadTask.updated_at >= cutoff,
-            )
-            .order_by(DownloadTask.created_at.desc())
-            .limit(100)
-        ))
+    """获取用户未过期的有效任务列表（按创建时间倒序，最多 100 条）。"""
+    cutoff_sql = _dt_to_sql(cutoff)
+    with _db_lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT * FROM downloadtask
+                WHERE username = ? AND updated_at >= ?
+                ORDER BY created_at DESC
+                LIMIT 100
+                """,
+                (username, cutoff_sql),
+            ).fetchall()
+            return [_row_to_task(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def delete_expired_tasks_sync(
+    cutoff: datetime,
+    zombie_cutoff: datetime,
+    terminal_statuses: set[str],
+    batch_size: int = 100,
+) -> tuple[list[str], list[str]]:
+    """原子筛选并删除超期终态与僵尸任务行，返回 (removed_ids, file_paths)。"""
+    cutoff_sql = _dt_to_sql(cutoff)
+    zombie_sql = _dt_to_sql(zombie_cutoff)
+    statuses = list(terminal_statuses)
+    ph = ",".join("?" for _ in statuses)
+    removed_ids: list[str] = []
+    file_paths: list[str] = []
+
+    with _db_lock:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            term_rows = conn.execute(
+                f"""
+                SELECT id, file_path FROM downloadtask
+                WHERE updated_at < ? AND status IN ({ph})
+                LIMIT ?
+                """,
+                [cutoff_sql, *statuses, int(batch_size)],
+            ).fetchall()
+            zombie_rows = conn.execute(
+                f"""
+                SELECT id, file_path FROM downloadtask
+                WHERE updated_at < ? AND status NOT IN ({ph})
+                LIMIT ?
+                """,
+                [zombie_sql, *statuses, int(batch_size)],
+            ).fetchall()
+            all_rows = list(term_rows) + list(zombie_rows)
+            if not all_rows:
+                return [], []
+            for row in all_rows:
+                removed_ids.append(str(row["id"]))
+                if row["file_path"]:
+                    file_paths.append(str(row["file_path"]))
+            id_ph = ",".join("?" for _ in removed_ids)
+            conn.execute(f"DELETE FROM downloadtask WHERE id IN ({id_ph})", removed_ids)
+            conn.commit()
+            return removed_ids, file_paths
+        finally:
+            conn.close()

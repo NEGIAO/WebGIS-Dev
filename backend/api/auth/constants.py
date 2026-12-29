@@ -63,7 +63,7 @@ PASSWORD_HASH_ITERATIONS = get_settings().password_hash_iterations
 # 统计侧以「未过期 且 last_seen_at 落在窗口内」判在线。
 # 节流 15s：配合 SSE 广播使在线人数变化更快推送到前端；
 # 约束：ONLINE_WINDOW_MINUTES(300s) ≫ 节流(15s)，活跃用户不会因节流被误判离线。
-SESSION_TOUCH_THROTTLE_SECONDS = 15  # 距上次触活不足 15s 不写库（适配 SSE 实时推送）
+SESSION_TOUCH_THROTTLE_SECONDS = 60  # 距上次触活不足 60s 不写库（ONLINE_WINDOW_MINUTES=5 仍有 5× 裕度）
 ONLINE_WINDOW_MINUTES = 5            # 最近 5 分钟内有鉴权请求 = 在线
 
 # ─── OAuth 非密钥常量 ───

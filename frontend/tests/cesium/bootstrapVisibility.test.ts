@@ -227,4 +227,28 @@ describe('Cesium retained scene visibility', () => {
             expect(harness.deps.attrViewExtentSync.start).toHaveBeenCalledTimes(3);
         } finally { harness.scope.stop(); }
     });
+
+    it('pauses clock.shouldAnimate while hidden and restores its previous state when shown', async () => {
+        const harness = createHarness({ ready: true, complete: true });
+        (harness.viewer as any).clock = { shouldAnimate: true };
+        try {
+            harness.deps.active.value = false;
+            await nextTick();
+            expect((harness.viewer as any).clock.shouldAnimate).toBe(false);
+            expect(harness.viewer.useDefaultRenderLoop).toBe(true);
+
+            harness.deps.active.value = true;
+            await nextTick();
+            expect((harness.viewer as any).clock.shouldAnimate).toBe(true);
+
+            // Respect user-paused clock when hiding and showing again
+            (harness.viewer as any).clock.shouldAnimate = false;
+            harness.deps.active.value = false;
+            await nextTick();
+            expect((harness.viewer as any).clock.shouldAnimate).toBe(false);
+            harness.deps.active.value = true;
+            await nextTick();
+            expect((harness.viewer as any).clock.shouldAnimate).toBe(false);
+        } finally { harness.scope.stop(); }
+    });
 });

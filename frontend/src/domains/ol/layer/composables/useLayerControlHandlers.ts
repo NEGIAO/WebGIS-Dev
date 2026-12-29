@@ -8,7 +8,8 @@
 import { watch } from 'vue';
 import { executeImport, type ImportContext } from '@common/data-import/pipeline';
 import { importRemoteService } from '@common/basemap/remoteServiceImport';
-import { abortTileSourceRequests, looksLikeVectorTileUrl } from '@ol/tile-source/index';
+import { abortTileSourceRequests } from '@ol/tile-source/tileLifecycle';
+import { looksLikeVectorTileUrl } from '@ol/tile-source/urlUtils';
 import { ensureWmsServiceInfo } from '@common/basemap/wmsService';
 import { detectTileYScheme, ensureWmtsServiceInfo } from '@common/basemap/xyzWmtsCapabilities';
 import {

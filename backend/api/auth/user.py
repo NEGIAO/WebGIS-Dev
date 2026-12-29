@@ -274,9 +274,102 @@ def _canonicalize_guest_username(conn: sqlite3.Connection, guest_uid: str, row_i
     return visible
 
 
+def _get_guest_profile_sync(guest_uid: str = "", username: str = "") -> Optional[Dict[str, Any]]:
+    """读取游客资料（兼容缺少 display_name / avatar_index 列的旧库或精简测试库）。"""
+    uid = str(guest_uid or "").strip()
+    uname = str(username or "").strip()
+    if not uid and not uname:
+        return None
+    where_col = "guest_uid" if uid else "username"
+    where_val = uid if uid else uname
+    with _db_connection() as conn:
+        try:
+            row = conn.execute(
+                f"SELECT id, guest_uid, username, display_name, avatar_index FROM guest_identity_records WHERE {where_col} = ?",
+                (where_val,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            row = conn.execute(
+                f"SELECT id, guest_uid, username FROM guest_identity_records WHERE {where_col} = ?",
+                (where_val,),
+            ).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        return {
+            "id": int(data.get("id") or 0),
+            "guest_uid": str(data.get("guest_uid") or "").strip(),
+            "username": str(data.get("username") or "").strip(),
+            "display_name": str(data.get("display_name") or "").strip(),
+            "avatar_index": _normalize_avatar_index(data.get("avatar_index")),
+        }
+
+
+def _update_guest_avatar_index_sync(guest_uid: str, username: str, avatar_index: int) -> bool:
+    """更新游客预设头像索引（写入 guest_identity_records）。"""
+    normalized_avatar_index = _normalize_avatar_index(avatar_index)
+    uid = str(guest_uid or "").strip()
+    uname = str(username or "").strip()
+    if not uid and not uname:
+        return False
+    where_col = "guest_uid" if uid else "username"
+    where_val = uid if uid else uname
+    with _db_connection() as conn:
+        cursor = conn.execute(
+            f"UPDATE guest_identity_records SET avatar_index = ? WHERE {where_col} = ?",
+            (normalized_avatar_index, where_val),
+        )
+        conn.commit()
+        if int(cursor.rowcount or 0) > 0:
+            return True
+    if uid:
+        _get_or_create_guest_username_sync(uid)
+        with _db_connection() as conn:
+            cursor = conn.execute(
+                "UPDATE guest_identity_records SET avatar_index = ? WHERE guest_uid = ?",
+                (normalized_avatar_index, uid),
+            )
+            conn.commit()
+            return int(cursor.rowcount or 0) > 0
+    return False
+
+
+def _update_guest_display_name_sync(
+    guest_uid: str, username: str, display_name: str
+) -> Optional[Dict[str, Any]]:
+    """更新游客展示昵称并返回最新游客资料。"""
+    normalized_display_name = _normalize_display_name(display_name)
+    uid = str(guest_uid or "").strip()
+    uname = str(username or "").strip()
+    if not uid and not uname:
+        return None
+    where_col = "guest_uid" if uid else "username"
+    where_val = uid if uid else uname
+    updated = False
+    with _db_connection() as conn:
+        cursor = conn.execute(
+            f"UPDATE guest_identity_records SET display_name = ? WHERE {where_col} = ?",
+            (normalized_display_name, where_val),
+        )
+        conn.commit()
+        updated = int(cursor.rowcount or 0) > 0
+    if not updated and uid:
+        _get_or_create_guest_username_sync(uid)
+        with _db_connection() as conn:
+            cursor = conn.execute(
+                "UPDATE guest_identity_records SET display_name = ? WHERE guest_uid = ?",
+                (normalized_display_name, uid),
+            )
+            conn.commit()
+            updated = int(cursor.rowcount or 0) > 0
+    if not updated:
+        return None
+    return _get_guest_profile_sync(guest_uid=uid, username=uname)
+
+
 def _get_or_create_guest_username_sync(guest_uid: str) -> Dict[str, Any]:
     """
-    获取或创建游客记录，返回用户名与展示序号。
+    获取或创建游客记录，返回用户名、展示序号与已保存的昵称/头像索引。
 
     - username：规范化为 guest_<id>（guest_identity_records.id），与用户中心展示一致；
       插入时仍先用 guest_uid 派生的临时值占位（此时 id 未知），随后在同一连接内
@@ -288,10 +381,17 @@ def _get_or_create_guest_username_sync(guest_uid: str) -> Dict[str, Any]:
     now_iso = _iso(_utc_now())
 
     with _db_connection() as conn:
-        existing = conn.execute(
-            "SELECT id, username, last_seen_at FROM guest_identity_records WHERE guest_uid = ?",
-            (guest_uid,),
-        ).fetchone()
+        try:
+            existing = conn.execute(
+                "SELECT id, username, last_seen_at, display_name, avatar_index "
+                "FROM guest_identity_records WHERE guest_uid = ?",
+                (guest_uid,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            existing = conn.execute(
+                "SELECT id, username, last_seen_at FROM guest_identity_records WHERE guest_uid = ?",
+                (guest_uid,),
+            ).fetchone()
         if existing:
             row = dict(existing)
             row_id = int(row.get("id") or 0)
@@ -319,7 +419,12 @@ def _get_or_create_guest_username_sync(guest_uid: str) -> Dict[str, Any]:
                     conn.commit()
                 except Exception:
                     pass
-            return {"username": visible, "no": row_id}
+            return {
+                "username": visible,
+                "no": row_id,
+                "display_name": str(row.get("display_name") or "").strip(),
+                "avatar_index": _normalize_avatar_index(row.get("avatar_index")),
+            }
 
         try:
             conn.execute(
@@ -341,10 +446,17 @@ def _get_or_create_guest_username_sync(guest_uid: str) -> Dict[str, Any]:
         except Exception:
             pass
 
-        row = conn.execute(
-            "SELECT id, username FROM guest_identity_records WHERE guest_uid = ?",
-            (guest_uid,),
-        ).fetchone()
+        try:
+            row = conn.execute(
+                "SELECT id, username, display_name, avatar_index "
+                "FROM guest_identity_records WHERE guest_uid = ?",
+                (guest_uid,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            row = conn.execute(
+                "SELECT id, username FROM guest_identity_records WHERE guest_uid = ?",
+                (guest_uid,),
+            ).fetchone()
         if row:
             data = dict(row)
             row_id = int(data.get("id") or 0)
@@ -352,8 +464,13 @@ def _get_or_create_guest_username_sync(guest_uid: str) -> Dict[str, Any]:
             visible = _guest_visible_username(row_id)
             if stored != visible:
                 visible = _canonicalize_guest_username(conn, guest_uid, row_id)
-            return {"username": visible, "no": row_id}
-        return {"username": resolved, "no": 0}
+            return {
+                "username": visible,
+                "no": row_id,
+                "display_name": str(data.get("display_name") or "").strip(),
+                "avatar_index": _normalize_avatar_index(data.get("avatar_index")),
+            }
+        return {"username": resolved, "no": 0, "display_name": "", "avatar_index": 0}
 
 
 def _get_guest_no_sync(guest_uid: str) -> int:
@@ -419,10 +536,36 @@ def _purge_stale_guest_identities_sync(retention_days: int = 7) -> int:
         return 0
     cutoff_iso = _iso(_utc_now() - timedelta(days=days))
     with _db_connection() as conn:
+        stale_usernames: list[str] = []
+        try:
+            stale_rows = conn.execute(
+                "SELECT username FROM guest_identity_records WHERE last_seen_at < ?",
+                (cutoff_iso,),
+            ).fetchall()
+            stale_usernames = [
+                str((r["username"] if hasattr(r, "keys") else r[0]) or "").strip()
+                for r in stale_rows
+                if str((r["username"] if hasattr(r, "keys") else r[0]) or "").strip()
+            ]
+        except sqlite3.OperationalError:
+            stale_usernames = []
         cursor = conn.execute(
             "DELETE FROM guest_identity_records WHERE last_seen_at < ?",
             (cutoff_iso,),
         )
+        if stale_usernames:
+            safe_guest_usernames = [u for u in stale_usernames if u.startswith("guest_")]
+            for i in range(0, len(safe_guest_usernames), 500):
+                batch = safe_guest_usernames[i : i + 500]
+                placeholders = ", ".join(["?"] * len(batch))
+                for table in ("user_preferences", "agent_user_config"):
+                    try:
+                        conn.execute(
+                            f"DELETE FROM {table} WHERE username IN ({placeholders})",
+                            tuple(batch),
+                        )
+                    except sqlite3.OperationalError:
+                        pass
         conn.commit()
         return int(cursor.rowcount or 0)
 
@@ -439,8 +582,12 @@ async def guest_identity_retention_task() -> None:
                 # 每轮重读 L2 配置：管理员在 DB 调整保留天数后无需重启即可生效。
                 # 显式默认取 catalog 登记值（7）：get_effective_int 不传默认时回落 0
                 # 而非 catalog 默认，因此必须显式对齐，不得残留旧 90 兜底。
-                retention_days = get_effective_int(
-                    "GUEST_IDENTITY_RETENTION_DAYS", 7, minimum=1, maximum=3650
+                retention_days = await asyncio.to_thread(
+                    get_effective_int,
+                    "GUEST_IDENTITY_RETENTION_DAYS",
+                    7,
+                    minimum=1,
+                    maximum=3650,
                 )
                 deleted = await asyncio.to_thread(_purge_stale_guest_identities_sync, retention_days)
                 if deleted:

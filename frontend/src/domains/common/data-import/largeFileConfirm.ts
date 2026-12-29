@@ -7,6 +7,7 @@
  * 3. 尊重用户选择：「继续导入」放行，「取消导入」抛出 ImportPipelineError('CANCELLED')。
  */
 
+import { loadLocaleMessages } from '@common/app/useLocale';
 import { ImportPipelineError } from './pipeline/errors';
 import type { ImportContext } from './pipeline/types';
 
@@ -140,6 +141,8 @@ export async function confirmLargeFileImport(
     const measured = measureImportPayloadSize(input);
     const triggerBytes = Math.max(measured.totalBytes, measured.maxFileBytes);
     if (triggerBytes < warnBytes) return true;
+
+    await loadLocaleMessages().catch(() => {});
 
     // 高危档只看最大单文件：浏览器卡死 / 崩溃风险来自「单个超大文件整体读入内存」，
     // 大量小文件（3D Tiles 目录、GeoTIFF 金字塔等按需读取）不应因总体积被标成高危。

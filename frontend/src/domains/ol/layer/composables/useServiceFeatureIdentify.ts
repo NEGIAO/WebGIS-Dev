@@ -4,7 +4,7 @@
 import { watch } from 'vue';
 import { toLonLat, transformExtent } from 'ol/proj';
 import { unByKey } from 'ol/Observable';
-import { buildRequestProxyUrl } from '@ol/tile-source/index';
+import { buildRequestProxyUrl } from '@ol/tile-source/tileLifecycle';
 import { queryCandidateAtPoint } from '@common/basemap/wmsService';
 import { composeIdentifyHeading } from '@common/basemap/identifyPresentation';
 import { getQuerySource } from '@common/data-protocol/querySource';

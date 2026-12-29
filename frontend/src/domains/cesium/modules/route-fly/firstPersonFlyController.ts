@@ -6,6 +6,7 @@
 import { getCartographicSymbolTemplate, getPreset } from '@common/portrayal';
 import { pooledCesiumMaterial, presentationColor } from '../../services/portrayal/cesiumMaterialPool';
 import { isViewerAlive } from '../../utils/viewerGuard';
+import { acquireContinuous } from '@cesium-domain/composables/interaction/useCesiumRenderMode';
 import {
     applyRouteFlyFollowTick,
     buildRouteFlyTimeline,
@@ -66,6 +67,7 @@ export class FirstPersonFlyController {
     private _czmlDataSource: any = null;
     private _entity: any = null;
     private _unlistenTick: any = null;
+    private _releaseRenderMode: (() => void) | null = null;
     private _hasRoute = false;
     private _isFlying = false;
     private _isPaused = false;
@@ -160,6 +162,7 @@ export class FirstPersonFlyController {
             this._positions.push(cartesian);
             this._addMarker(cartesian);
             this._ensureDrawLines();
+            this._viewer?.scene?.requestRender?.();
             this._patch({ pointCount: this._positions.length });
         }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
@@ -177,7 +180,10 @@ export class FirstPersonFlyController {
                 this._pendingPos = null;
                 if (!pos) return;
                 const cartesian = this._pickPosition(pos);
-                if (cartesian) this._movingPosition = cartesian;
+                if (cartesian) {
+                    this._movingPosition = cartesian;
+                    this._viewer?.scene?.requestRender?.();
+                }
             }, wait);
         }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
@@ -224,6 +230,7 @@ export class FirstPersonFlyController {
             hasRoute: this._hasRoute,
             pointCount: this._positions.length,
         });
+        this._viewer?.scene?.requestRender?.();
     }
 
     cancelDrawing() {
@@ -286,6 +293,7 @@ export class FirstPersonFlyController {
 
     _setMarkersShow(show: any) {
         this._markers.forEach((m) => (m.show = show));
+        this._viewer?.scene?.requestRender?.();
     }
 
     _destroyHandler() {
@@ -316,6 +324,25 @@ export class FirstPersonFlyController {
             .filter((e: any) => e.polyline && e.polyline.clampToGround)
             .forEach((e: any) => this._dataSource.entities.remove(e));
         this._positions = [];
+        this._viewer?.scene?.requestRender?.();
+    }
+
+    private _releaseFlightRenderLease() {
+        if (this._releaseRenderMode) {
+            try {
+                this._releaseRenderMode();
+            } catch {
+                /* ignore */
+            }
+            this._releaseRenderMode = null;
+        }
+    }
+
+    private _acquireFlightRenderLease(viewer: any) {
+        this._releaseFlightRenderLease();
+        if (viewer && isViewerAlive(viewer)) {
+            this._releaseRenderMode = acquireContinuous(viewer, 'route-fly');
+        }
     }
 
     /* ================= 规划与飞行 ================= */
@@ -387,6 +414,7 @@ export class FirstPersonFlyController {
             this._baselineFlyHeight = Number(this._params.flyHeight) || 0;
             viewer.clock.multiplier = this._params.speed;
             viewer.clock.shouldAnimate = true;
+            this._acquireFlightRenderLease(viewer);
             this._syncCameraRig();
             this._reportWorkingSet(true);
             this._patch({
@@ -463,6 +491,10 @@ export class FirstPersonFlyController {
             this._viewHeading = (this._viewHeading + dx * 0.15 + 540) % 360 - 180;
             this._viewPitch = Math.max(-89, Math.min(89, this._viewPitch - dy * 0.15));
             this._patch({ heading: Math.round(this._viewHeading), pitch: Math.round(this._viewPitch) });
+            if (this._isPaused) {
+                this._followTick();
+                this._viewer?.scene?.requestRender?.();
+            }
         }, Cesium.ScreenSpaceEventType.LEFT_DRAG);
 
         this._wheelListener = (event: any) => {
@@ -471,6 +503,10 @@ export class FirstPersonFlyController {
             if (!step) return;
             this._viewDistance = Math.max(0, this._viewDistance * Math.pow(1.12, step));
             this._patch({ distance: Math.round(this._viewDistance * 10) / 10 });
+            if (this._isPaused) {
+                this._followTick();
+                this._viewer?.scene?.requestRender?.();
+            }
         };
         viewer.scene.canvas.addEventListener('wheel', this._wheelListener, { passive: false });
     }
@@ -610,7 +646,13 @@ export class FirstPersonFlyController {
             this._viewPitch = -30;
             this._params.showModel = true;
         }
-        if (this._isFlying) this._syncCameraRig();
+        if (this._isFlying) {
+            this._syncCameraRig();
+            if (this._isPaused) {
+                this._followTick();
+                this._viewer?.scene?.requestRender?.();
+            }
+        }
         this._patch({
             lastPreset: preset,
             distance: Math.round(this._viewDistance * 10) / 10,
@@ -672,6 +714,7 @@ export class FirstPersonFlyController {
 
         this._hasRoute = true;
         this._reportWorkingSet(true);
+        this._viewer?.scene?.requestRender?.();
         this._patch({
             isDrawing: false,
             pointCount: this._positions.length,
@@ -688,6 +731,11 @@ export class FirstPersonFlyController {
         if (!viewer || !this._isFlying) return this._isFlying;
         viewer.clock.shouldAnimate = !viewer.clock.shouldAnimate;
         this._isPaused = !viewer.clock.shouldAnimate;
+        if (this._isPaused) {
+            this._releaseFlightRenderLease();
+        } else {
+            this._acquireFlightRenderLease(viewer);
+        }
         this._patch({ isPaused: this._isPaused });
         return !this._isPaused;
     }
@@ -695,6 +743,7 @@ export class FirstPersonFlyController {
     stop() {
         this._loadingSession?.abortSilent();
         this._loadingSession = null;
+        this._releaseFlightRenderLease();
         const viewer = this._viewer;
         const alive = isViewerAlive(viewer);
         if (alive && viewer) viewer.clock.shouldAnimate = false;

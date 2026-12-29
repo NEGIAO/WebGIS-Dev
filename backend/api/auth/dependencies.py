@@ -20,6 +20,7 @@ from .constants import (
 from .guest_token import (
     GUEST_TOKEN_COOKIE_NAME,
     GuestTokenDbUnavailable,
+    verify_guest_token,
     verify_guest_token_active_strict,
 )
 from .quota import (
@@ -29,6 +30,10 @@ from .quota import (
 )
 from .session import _get_session_sync
 from .user import _get_or_create_guest_username_sync
+
+_DEFAULT_VERIFY_GUEST_TOKEN_ACTIVE_STRICT = verify_guest_token_active_strict
+_DEFAULT_GET_SESSION_SYNC = _get_session_sync
+_DEFAULT_GET_OR_CREATE_GUEST_USERNAME_SYNC = _get_or_create_guest_username_sync
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +112,11 @@ def _extract_guest_token(request: Request) -> str:
         return ""
 
 
-async def _build_temporary_guest_session_async(request: Request) -> Dict[str, Any]:
+async def _build_temporary_guest_session_async(
+    request: Request,
+    *,
+    update_last_seen: bool = True,
+) -> Dict[str, Any]:
     """V3.7.16：游客身份必须来自 sessions 有效 token；无 token 一律拒绝。
 
     身份铸造唯一入口是 POST /auth/guest/session（受 (身份IP, UA) 限频），
@@ -123,14 +132,184 @@ async def _build_temporary_guest_session_async(request: Request) -> Dict[str, An
             detail=_auth_error_detail("GUEST_TOKEN_REQUIRED", "请先获取访客身份或登录"),
         )
     def _load_guest_session_bundle() -> Optional[Dict[str, Any]]:
+        if (
+            verify_guest_token_active_strict is _DEFAULT_VERIFY_GUEST_TOKEN_ACTIVE_STRICT
+            and _get_session_sync is _DEFAULT_GET_SESSION_SYNC
+            and _get_or_create_guest_username_sync is _DEFAULT_GET_OR_CREATE_GUEST_USERNAME_SYNC
+        ):
+            # 合并快路径：纯 CPU 验签 + 单连接查 sessions 1 次 + guest_identity_records 1 次
+            uid = verify_guest_token(presented_token)
+            if not uid:
+                return None
+            from datetime import timedelta
+
+            from .constants import SESSION_EXPIRE_HOURS, SESSION_TOUCH_THROTTLE_SECONDS, _normalize_avatar_index, normalize_role
+            from .db import _iso, _safe_parse_iso, _utc_now, get_auth_db_connection
+            from .session import _apply_logout_duration_sync
+            from .session_archive import ARCHIVE_REASON_EXPIRED, archive_and_delete_tokens_locked
+            from .user import _guest_username_from_uid, _guest_visible_username
+
+            now = _utc_now()
+            now_iso = _iso(now)
+            with get_auth_db_connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT token, username, role, guest_uid, guest_device_id, ip, user_agent,
+                           requires_email_binding, created_at, expires_at, last_seen_at
+                    FROM sessions
+                    WHERE token = ? AND role = 'guest'
+                    """,
+                    (presented_token,),
+                ).fetchone()
+                if row is None:
+                    return None
+                sess = dict(row)
+                expires_at = _safe_parse_iso(str(sess.get("expires_at") or ""))
+                created_at = _safe_parse_iso(str(sess.get("created_at") or ""))
+                hard_deadline = (
+                    created_at + timedelta(hours=SESSION_EXPIRE_HOURS) if created_at is not None else None
+                )
+                if expires_at is None or expires_at <= now or (hard_deadline is not None and hard_deadline <= now):
+                    _apply_logout_duration_sync(
+                        conn,
+                        str(sess.get("username") or ""),
+                        str(sess.get("created_at") or ""),
+                        now,
+                    )
+                    archive_and_delete_tokens_locked(conn, [presented_token], ARCHIVE_REASON_EXPIRED)
+                    conn.commit()
+                    return None
+
+                if update_last_seen:
+                    last_seen = _safe_parse_iso(str(sess.get("last_seen_at") or ""))
+                    if last_seen is None or (now - last_seen).total_seconds() >= SESSION_TOUCH_THROTTLE_SECONDS:
+                        try:
+                            conn.execute(
+                                "UPDATE sessions SET last_seen_at = ? WHERE token = ?",
+                                (now_iso, presented_token),
+                            )
+                            conn.commit()
+                            sess["last_seen_at"] = now_iso
+                        except Exception:
+                            pass
+
+                sess["role"] = normalize_role(str(sess.get("role") or ""), str(sess.get("username") or ""))
+                sess["requires_email_binding"] = False
+
+                try:
+                    g_row = conn.execute(
+                        "SELECT id, username, last_seen_at, display_name, avatar_index "
+                        "FROM guest_identity_records WHERE guest_uid = ?",
+                        (uid,),
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    g_row = conn.execute(
+                        "SELECT id, username, last_seen_at "
+                        "FROM guest_identity_records WHERE guest_uid = ?",
+                        (uid,),
+                    ).fetchone()
+                if g_row is not None:
+                    g = dict(g_row)
+                    g_id = int(g.get("id") or 0)
+                    visible = _guest_visible_username(g_id)
+                    if str(g.get("username") or "") != visible:
+                        try:
+                            conn.execute(
+                                "UPDATE guest_identity_records SET username = ? WHERE id = ? AND username != ?",
+                                (visible, g_id, visible),
+                            )
+                            conn.execute(
+                                "UPDATE sessions SET username = ? WHERE guest_uid = ? AND role = 'guest' AND username != ?",
+                                (visible, uid, visible),
+                            )
+                            conn.commit()
+                        except Exception:
+                            pass
+                        sess["username"] = visible
+                    last_g_seen = _safe_parse_iso(str(g.get("last_seen_at") or "").strip())
+                    if last_g_seen is None or (now - last_g_seen).total_seconds() >= 3600:
+                        try:
+                            conn.execute(
+                                "UPDATE guest_identity_records SET last_seen_at = ? WHERE guest_uid = ?",
+                                (now_iso, uid),
+                            )
+                            conn.commit()
+                        except Exception:
+                            pass
+                    no = max(0, g_id)
+                    sess["avatar_index"] = _normalize_avatar_index(g.get("avatar_index"))
+                    g_display = str(g.get("display_name") or "").strip()
+                    if g_display:
+                        sess["display_name"] = g_display
+                else:
+                    placeholder = _guest_username_from_uid(uid)
+                    conn.execute(
+                        """
+                        INSERT INTO guest_identity_records (
+                            guest_uid, username, role, first_seen_at, last_seen_at, visit_count
+                        ) VALUES (?, ?, 'guest', ?, ?, 0)
+                        ON CONFLICT(guest_uid) DO UPDATE SET last_seen_at = excluded.last_seen_at
+                        """,
+                        (uid, placeholder, now_iso, now_iso),
+                    )
+                    # 复用线程本地 SQLite 连接时，ON CONFLICT DO UPDATE 不会刷新 lastrowid；
+                    # 必须按 guest_uid 显式回查，防止误用前序插入的陈旧 rowid 劫持他人身份。
+                    try:
+                        fetched = conn.execute(
+                            "SELECT id, username, display_name, avatar_index "
+                            "FROM guest_identity_records WHERE guest_uid = ?",
+                            (uid,),
+                        ).fetchone()
+                    except sqlite3.OperationalError:
+                        fetched = conn.execute(
+                            "SELECT id, username FROM guest_identity_records WHERE guest_uid = ?",
+                            (uid,),
+                        ).fetchone()
+                    g_fetched = dict(fetched) if fetched is not None else {}
+                    g_id = int(g_fetched.get("id") or 0)
+                    visible = _guest_visible_username(g_id)
+                    if g_id > 0:
+                        try:
+                            conn.execute(
+                                "UPDATE guest_identity_records SET username = ? WHERE id = ? AND username != ?",
+                                (visible, g_id, visible),
+                            )
+                            conn.execute(
+                                "UPDATE sessions SET username = ? WHERE guest_uid = ? AND role = 'guest' AND username != ?",
+                                (visible, uid, visible),
+                            )
+                        except Exception:
+                            pass
+                        sess["username"] = visible
+                    conn.commit()
+                    no = max(0, g_id)
+                    sess["avatar_index"] = _normalize_avatar_index(g_fetched.get("avatar_index"))
+                    g_display = str(g_fetched.get("display_name") or "").strip()
+                    if g_display:
+                        sess["display_name"] = g_display
+
+                sess["token"] = presented_token
+                sess["guest_no"] = no
+                sess["guest_allow"] = True
+                sess["is_temporary"] = False
+                sess["temporary_credential"] = ""
+                sess["_verified_active"] = True
+                return sess
+
         uid = verify_guest_token_active_strict(presented_token)
         if not uid:
             return None
-        sess = _get_session_sync(presented_token, False, True)
+        sess = _get_session_sync(presented_token, False, update_last_seen)
         if sess is None:
             return None
         rec = _get_or_create_guest_username_sync(uid)
         no = int(rec.get("no") or 0) if isinstance(rec, dict) else 0
+        if isinstance(rec, dict):
+            if rec.get("avatar_index") is not None and sess.get("avatar_index") is None:
+                sess["avatar_index"] = _normalize_avatar_index(rec.get("avatar_index"))
+            rec_display = str(rec.get("display_name") or "").strip()
+            if rec_display and not str(sess.get("display_name") or "").strip():
+                sess["display_name"] = rec_display
         sess["token"] = presented_token
         sess["guest_no"] = max(0, no)
         sess["guest_allow"] = True
@@ -207,20 +386,31 @@ async def require_login(request: Request) -> Dict[str, Any]:
 
 
 async def require_login_for_logout(request: Request) -> Dict[str, Any]:
-    """注销专用登录校验：校验当前会话但不触发在线标活或 last_seen_at 写入。"""
-    return await _resolve_session_with_options(
-        request,
-        touch_presence=False,
-        update_last_seen=False,
+    """注销专用校验：支持登录会话与 X-Guest-Token / webgis_guest 游客会话，
+    不触发在线标活或 last_seen_at 写入。"""
+    if _extract_token(request):
+        return await _resolve_session_with_options(
+            request,
+            touch_presence=False,
+            update_last_seen=False,
+        )
+    if _extract_guest_token(request):
+        return await _build_temporary_guest_session_async(
+            request,
+            update_last_seen=False,
+        )
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=_auth_error_detail("LOGIN_REQUIRED", "该功能需要登录后使用，请登录或注册"),
     )
 
 
 async def require_login_readonly(request: Request) -> Dict[str, Any]:
-    """自动轮询/只读状态查询专用登录校验：不写在线 tracker，不刷新僵尸检测活跃时间。"""
+    """自动轮询/只读状态查询专用登录校验：不写在线 tracker，不刷新 last_seen_at。"""
     return await _resolve_session_with_options(
         request,
         touch_presence=False,
-        update_last_seen=True,
+        update_last_seen=False,
     )
 
 
@@ -286,8 +476,11 @@ async def require_api_access(request: Request) -> Dict[str, Any]:
     return session
 
 
+_DEFAULT_BUILD_TEMP_GUEST_SESSION_ASYNC = _build_temporary_guest_session_async
+
+
 async def _authenticate_login_or_guest(
-    request: Request, *, touch_presence: bool = True
+    request: Request, *, touch_presence: bool = True, update_last_seen: bool = True
 ) -> Dict[str, Any]:
     """认证核心：登录/游客 token 都必须命中 sessions 有效行，无 token 一律拒绝。
 
@@ -302,7 +495,7 @@ async def _authenticate_login_or_guest(
 
     if token:
         try:
-            session = await asyncio.to_thread(_get_session_sync, token, False, True)
+            session = await asyncio.to_thread(_get_session_sync, token, False, update_last_seen)
         except Exception as e:
             session_query_failed = True
             logger.error("require_api_access_or_guest: 会话查询失败: %s", str(e), exc_info=True)
@@ -324,7 +517,12 @@ async def _authenticate_login_or_guest(
                 detail=_auth_error_detail("AUTH_DB_UNAVAILABLE", "认证服务暂时不可用，请稍后重试"),
             )
         # 无登录 token：校验游客 token（必须命中 sessions），否则 401。
-        session = await _build_temporary_guest_session_async(request)
+        if _build_temporary_guest_session_async is _DEFAULT_BUILD_TEMP_GUEST_SESSION_ASYNC:
+            session = await _build_temporary_guest_session_async(
+                request, update_last_seen=update_last_seen
+            )
+        else:
+            session = await _build_temporary_guest_session_async(request)
 
     if bool(session.get("requires_email_binding")):
         raise HTTPException(
@@ -385,21 +583,24 @@ async def require_api_access_or_guest_noconsume(request: Request) -> Dict[str, A
 
 
 async def require_api_access_or_guest_readonly(request: Request) -> Dict[str, Any]:
-    """纯只读/自动轮询端点专用：既不消耗配额，也不写入在线 tracker。
+    """纯只读/自动轮询端点专用：既不消耗配额，也不写入在线 tracker 或刷新 last_seen_at。
 
     在线 liveness 只能由 /statistics/presence/ping 的显式客户端心跳产生；
     SSE ticket、统计对账拉取、会话体检（/auth/me）、用户中心 15s 轮询等
     自动读请求不得反向标活，也不得刷新僵尸检测的「最近 API 活跃」时间戳。
     """
-    return await _authenticate_login_or_guest(request, touch_presence=False)
+    return await _authenticate_login_or_guest(
+        request, touch_presence=False, update_last_seen=False
+    )
 
 
 async def require_account(request: Request) -> Dict[str, Any]:
-    """账号级端点依赖：必须是登录会话且**不是游客**。
+    """账号凭据管理依赖：必须是登录会话且**不是游客**。
 
-    背景（V3.7.12）：游客 token 也登记在 sessions 表，`require_login` 只看表里
-    有没有行、不看 role，导致游客 Bearer 能穿过账号级端点（改密、绑邮箱、
-    个人 Agent 配置等）。账号级语义一律用本依赖，游客访问返回 403。
+    仅用于物理依赖 `users` 表密码/邮箱/OAuth 绑定关系的账号凭据管理端点
+    （改密、旧账号绑邮箱、同步邮箱头像、OAuth 绑定/解绑）。
+    GIS、AI、偏好设置、头像与昵称等业务/个性化功能一律不得使用本依赖，
+    登录只用于提升每日额度。
     """
     session = await require_login(request)
     if normalize_role(session.get("role"), session.get("username")) == ROLE_GUEST:

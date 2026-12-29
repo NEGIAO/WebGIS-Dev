@@ -85,7 +85,7 @@ export default {
         saveAvatar: 'Save avatar',
     },
     security: {
-        guestWarning: 'Guest accounts cannot change passwords. Please register a full account.',
+        guestWarning: 'Guest sessions do not require a password or linked accounts. All features are directly available; signing in only increases daily quota and enables cross-device sync.',
         adminWarning: 'Admin passwords are controlled by SUPER_USER first. Online password changes are not supported.',
         displayNameTitle: 'Display Name',
         displayNamePlaceholder: 'Enter a new display name',

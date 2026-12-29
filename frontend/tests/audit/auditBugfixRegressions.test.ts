@@ -11,21 +11,30 @@ describe('2026-12-24 深度体检修复回归', () => {
         setActivePinia(createPinia());
     });
 
-    it('useCesiumBasemapSwitcher: isCircuitOpen 为响应式 ref，旧 readyPromise 不串扰新底图', async () => {
+    it('useCesiumBasemapSwitcher: isCircuitOpen 为响应式 ref，旧 provider errorEvent 不串扰新底图（Cesium 1.146）', async () => {
         const { useCesiumBasemapSwitcher } = await import(
             '@cesium-domain/composables/layers/useCesiumBasemapSwitcher'
         );
 
-        let rejectOld!: (err: Error) => void;
-        const oldReady = new Promise<void>((_, reject) => {
-            rejectOld = reject;
-        });
-        const newReady = new Promise<void>(() => {
-            /* pending */
-        });
+        const makeEvent = () => {
+            const listeners = new Set<(err?: any) => void>();
+            return {
+                addEventListener: (fn: (err?: any) => void) => {
+                    listeners.add(fn);
+                    return () => listeners.delete(fn);
+                },
+                removeEventListener: (fn: (err?: any) => void) => listeners.delete(fn),
+                raise: (err?: any) => {
+                    for (const fn of [...listeners]) fn(err);
+                },
+            };
+        };
+
+        const oldErrorEvent = makeEvent();
+        const newErrorEvent = makeEvent();
 
         let currentLayer: any = {
-            imageryProvider: { _descriptorId: 'old_layer', ready: false, readyPromise: oldReady },
+            imageryProvider: { _descriptorId: 'old_layer', errorEvent: oldErrorEvent },
         };
         const activeBasemap = { value: 'old_preset' };
 
@@ -35,14 +44,14 @@ describe('2026-12-24 深度体检修复回归', () => {
                     length: 1,
                     get: () => currentLayer,
                 },
+                scene: { globe: { tileLoadProgressEvent: makeEvent() } },
             }),
             activeBasemap,
             applyBasemap: (presetId: string) => {
                 currentLayer = {
                     imageryProvider: {
                         _descriptorId: presetId === 'old_preset' ? 'old_layer' : 'new_layer',
-                        ready: false,
-                        readyPromise: presetId === 'old_preset' ? oldReady : newReady,
+                        errorEvent: presetId === 'old_preset' ? oldErrorEvent : newErrorEvent,
                     },
                 };
                 return true;
@@ -59,9 +68,8 @@ describe('2026-12-24 深度体检修复回归', () => {
         switcher.switchBasemap('old_preset');
         switcher.switchBasemap('new_preset');
 
-        // 旧底图 readyPromise 晚到 reject，不得触发熔断
-        rejectOld(new Error('stale failure'));
-        await Promise.resolve();
+        // 旧底图 errorEvent 晚到触发，不得触发熔断
+        oldErrorEvent.raise(new Error('stale failure'));
         await Promise.resolve();
         expect(circuitComputed.value).toBe(false);
 

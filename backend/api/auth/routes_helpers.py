@@ -20,9 +20,10 @@ from .email_avatar import (
     derive_email_avatar_url,
     is_github_avatar_url,
     is_gravatar_avatar_url,
+    peek_cached_gravatar_avatar_url,
 )
 from .oauth import get_github_avatar_url_sync
-from .session import _create_session_sync
+from .session import _create_session_sync, _update_session_geo_if_active_sync
 from .system_config import _get_admin_avatar_index_sync
 from .user import (
     _adopt_email_avatar_if_unset_sync,
@@ -30,6 +31,55 @@ from .user import (
     _get_user_by_id_sync,
     _record_login_sync,
 )
+
+# 强引用跟踪后台非阻塞回填任务（IP 归属地 / Gravatar 头像），停机时优雅 drain
+_AUTH_BG_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _schedule_auth_bg_task(coro: Any) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    _AUTH_BG_TASKS.add(task)
+    task.add_done_callback(_AUTH_BG_TASKS.discard)
+    return task
+
+
+async def drain_auth_background_tasks(timeout: float = 2.0) -> None:
+    """优雅等待认证后台回填任务完成（超时则取消，避免阻塞停机）。"""
+    pending = [t for t in _AUTH_BG_TASKS if not t.done()]
+    if not pending:
+        return
+    done, not_done = await asyncio.wait(pending, timeout=timeout)
+    for task in not_done:
+        task.cancel()
+    if not_done:
+        await asyncio.gather(*not_done, return_exceptions=True)
+
+
+async def _backfill_session_geo_async(token: str, ip: str) -> None:
+    """后台异步解析冷 IP 归属地并回填仍处于有效期的会话。"""
+    try:
+        from services.request_geo import resolve_ip_geo
+
+        geo = await resolve_ip_geo(ip)
+        if geo is not None and getattr(geo, "resolved", False):
+            await asyncio.to_thread(_update_session_geo_if_active_sync, token, geo)
+    except Exception:
+        pass
+
+
+async def _backfill_gravatar_avatar_async(user: Dict[str, Any]) -> None:
+    """后台异步探测 Gravatar 头像并在 avatar_url 仍为 NULL 时安全采纳。"""
+    try:
+        r = _routes()
+        user_id = int(user.get("id") or 0)
+        email = str(user.get("email") or "")
+        if user_id <= 0 or not email:
+            return
+        gravatar_url = await r.probe_gravatar_avatar_url(email)
+        if gravatar_url:
+            await asyncio.to_thread(_adopt_email_avatar_if_unset_sync, user_id, gravatar_url)
+    except Exception:
+        pass
 
 
 def _routes():
@@ -152,6 +202,8 @@ def _public_user_payload(
     user: Optional[Dict[str, Any]] = None,
     requires_email_binding: bool = False,
     fallback_avatar_url: str = "",
+    admin_avatar_index_override: Optional[int] = None,
+    guest_no_override: Optional[int] = None,
 ) -> Dict[str, Any]:
     """构造前端统一用户对象，保留 username 作为兼容键，新增邮箱账号字段。"""
     r = _routes()
@@ -160,7 +212,11 @@ def _public_user_payload(
     resolved_role = normalize_role(role, username)
     resolved_avatar_index = avatar_index
     if resolved_role == ROLE_ADMIN:
-        resolved_avatar_index = _get_admin_avatar_index_sync()
+        resolved_avatar_index = (
+            admin_avatar_index_override
+            if admin_avatar_index_override is not None
+            else _get_admin_avatar_index_sync()
+        )
     elif user:
         resolved_avatar_index = user.get("avatar_index")
     resolved_avatar_url = ""
@@ -192,8 +248,12 @@ def _public_user_payload(
     email_verified = bool(int(user.get("email_verified") or 0)) if user else bool(session.get("email_verified"))
     guest_no = 0
     if resolved_role == ROLE_GUEST:
-        guest_no = int(user.get("guest_no") or session.get("guest_no") or 0)
-        if not guest_no:
+        guest_no = (
+            int(guest_no_override)
+            if guest_no_override is not None
+            else int(user.get("guest_no") or session.get("guest_no") or 0)
+        )
+        if not guest_no and guest_no_override is None:
             guest_no = int(_get_guest_no_sync(str(session.get("guest_uid") or "")) or 0)
 
     return {
@@ -233,9 +293,22 @@ async def _build_login_response(
     r = _routes()
     request_ip = _extract_client_ip(request)
     request_user_agent = str(request.headers.get("User-Agent", "unknown"))
-    from services.request_geo import get_request_geo
+    from services.request_geo import RequestGeo, _STATE_CACHE_KEY, peek_ip_geo_cached
 
-    geo = await get_request_geo(request)
+    state_geo = getattr(getattr(request, "state", None), _STATE_CACHE_KEY, None)
+    if isinstance(state_geo, RequestGeo):
+        geo = state_geo
+        need_geo_backfill = False
+    else:
+        cached_geo = peek_ip_geo_cached(request_ip)
+        if cached_geo is not None:
+            geo = cached_geo
+            need_geo_backfill = False
+        else:
+            geo = RequestGeo.empty(request_ip)
+            need_geo_backfill = True
+
+    resolved_role = normalize_role(role, username)
     session = await asyncio.to_thread(
         _create_session_sync,
         username,
@@ -249,14 +322,30 @@ async def _build_login_response(
     )
     if guest_no:
         session["guest_no"] = int(guest_no)
+    if need_geo_backfill and session.get("token"):
+        _schedule_auth_bg_task(_backfill_session_geo_async(str(session["token"]), request_ip))
 
-    await asyncio.to_thread(_record_login_sync, username)
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
-    quota = await asyncio.to_thread(r.get_user_quota_snapshot_sync, username, role, quota_subject)
-    preferences = await asyncio.to_thread(r._get_user_preferences_sync, username)
-    fallback_avatar_url = ""
-    if normalize_role(role, username) == ROLE_REGISTERED and user:
-        fallback_avatar_url = await asyncio.to_thread(_resolve_user_avatar_fallback_sync, user)
+
+    def _load_login_bundle_sync():
+        _record_login_sync(username)
+        quota_val = r.get_user_quota_snapshot_sync(username, role, quota_subject)
+        prefs_val = r._get_user_preferences_sync(username)
+        fallback_val = ""
+        admin_avatar_val = None
+        guest_no_val = None
+        if resolved_role == ROLE_REGISTERED and user:
+            fallback_val = _resolve_user_avatar_fallback_sync(user)
+        elif resolved_role == ROLE_ADMIN:
+            admin_avatar_val = _get_admin_avatar_index_sync()
+        elif resolved_role == ROLE_GUEST:
+            raw_no = int((user or {}).get("guest_no") or session.get("guest_no") or 0)
+            guest_no_val = raw_no if raw_no else int(_get_guest_no_sync(str(session.get("guest_uid") or "")) or 0)
+        return quota_val, prefs_val, fallback_val, admin_avatar_val, guest_no_val
+
+    quota, preferences, fallback_avatar_url, admin_avatar_idx, guest_no_val = await asyncio.to_thread(
+        _load_login_bundle_sync
+    )
 
     return {
         "status": "success",
@@ -270,6 +359,8 @@ async def _build_login_response(
             user=user,
             requires_email_binding=requires_email_binding,
             fallback_avatar_url=fallback_avatar_url,
+            admin_avatar_index_override=admin_avatar_idx,
+            guest_no_override=guest_no_val,
         ),
         "preferences": preferences,
         "quota": quota,

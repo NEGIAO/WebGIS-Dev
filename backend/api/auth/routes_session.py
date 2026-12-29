@@ -41,7 +41,19 @@ from .models import LoginRequest
 from .session import _delete_session_sync
 from .system_config import _get_admin_avatar_index_sync
 from .throttle import clear_login_failures, record_login_failure
-from .user import _get_user_by_id_sync
+from .user import _adopt_email_avatar_if_unset_sync, _get_guest_no_sync, _get_user_by_id_sync
+from .email_avatar import (
+    derive_email_avatar_url,
+    is_github_avatar_url,
+    is_gravatar_avatar_url,
+    peek_cached_gravatar_avatar_url,
+)
+from .routes_helpers import (
+    _backfill_gravatar_avatar_async,
+    _backfill_session_geo_async,
+    _ensure_email_avatar_async as _DEFAULT_ENSURE_EMAIL_AVATAR_ASYNC,
+    _schedule_auth_bg_task,
+)
 
 
 class GuestSessionRequest(BaseModel):
@@ -104,7 +116,7 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=_auth_error_detail(
                     "GUEST_ISSUE_LIMITED",
-                    "游客身份签发过于频繁，请稍后重试或登录后使用完整功能",
+                    "游客身份签发过于频繁，请稍后重试或登录账号获得更高额度",
                 ),
             )
         guest_uid = (
@@ -125,10 +137,22 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
     guest_record = await asyncio.to_thread(r._get_or_create_guest_username_sync, guest_uid)
     username = str(guest_record.get("username") or "") if isinstance(guest_record, dict) else ""
     guest_no = int(guest_record.get("no") or 0) if isinstance(guest_record, dict) else 0
+    guest_avatar_index = (
+        _normalize_avatar_index(guest_record.get("avatar_index", 0))
+        if isinstance(guest_record, dict)
+        else 0
+    )
+    guest_display_name = (
+        str(guest_record.get("display_name") or "").strip()
+        if isinstance(guest_record, dict)
+        else ""
+    )
 
-    from services.request_geo import resolve_ip_geo
+    from services import request_geo as _request_geo_mod
 
-    geo = await resolve_ip_geo(identity_ip)
+    cached_geo = _request_geo_mod.peek_ip_geo_cached(identity_ip)
+    need_geo_backfill = cached_geo is None
+    geo = cached_geo if cached_geo is not None else _request_geo_mod.RequestGeo.empty(identity_ip)
     persisted = await asyncio.to_thread(
         r.register_guest_session,
         guest_token,
@@ -144,6 +168,8 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=_auth_error_detail("AUTH_DB_UNAVAILABLE", "认证服务暂时不可用，请稍后重试"),
         )
+    if need_geo_backfill:
+        _schedule_auth_bg_task(_backfill_session_geo_async(guest_token, identity_ip))
 
     response = JSONResponse(content={
         "status": "success",
@@ -152,10 +178,11 @@ async def create_guest_session(request: Request, payload: Optional[GuestSessionR
         "expires_in_hours": ttl_hours,
         "user": {
             "username": username or guest_uid,
+            "display_name": guest_display_name or username or guest_uid,
             "role": ROLE_GUEST,
             "guest_uid": guest_uid,
             "guest_no": max(0, guest_no),
-            "avatar_index": 1,
+            "avatar_index": guest_avatar_index,
         },
     })
     response.set_cookie(
@@ -222,14 +249,30 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
 
         guest_record = await asyncio.to_thread(r._get_or_create_guest_username_sync, guest_uid)
         resolved_username = str(guest_record.get("username") or "") if isinstance(guest_record, dict) else str(guest_record)
+        guest_no_val = int(guest_record.get("no") or 0) if isinstance(guest_record, dict) else 0
+        guest_avatar_index = (
+            _normalize_avatar_index(guest_record.get("avatar_index", 0))
+            if isinstance(guest_record, dict)
+            else 0
+        )
+        guest_display_name = (
+            str(guest_record.get("display_name") or "").strip()
+            if isinstance(guest_record, dict)
+            else ""
+        )
         return await r._build_login_response(
             request=request,
             username=resolved_username,
             role=ROLE_GUEST,
-            avatar_index=0,
+            avatar_index=guest_avatar_index,
+            user={
+                "display_name": guest_display_name,
+                "avatar_index": guest_avatar_index,
+                "guest_no": guest_no_val,
+            },
             guest_uid=guest_uid,
             guest_device_id=guest_device_id,
-            guest_no=int(guest_record.get("no") or 0) if isinstance(guest_record, dict) else 0,
+            guest_no=guest_no_val,
         )
 
     if normalized_credential == ADMIN_USERNAME:
@@ -281,7 +324,18 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
             )
 
         clear_login_failures(normalized_credential)
-        user, _ = await r._ensure_email_avatar_async(user, allow_gravatar_probe=True)
+        # 零网络 QQ 升级；Gravatar 仅在缓存命中时同步采纳，冷未命中转后台异步回填
+        user, _ = await r._ensure_email_avatar_async(user, allow_gravatar_probe=False)
+        if r._is_verified_email_user(user) and user.get("avatar_url") is None and not derive_email_avatar_url(str(user.get("email") or "")):
+            hit, cached_gravatar = peek_cached_gravatar_avatar_url(str(user.get("email") or ""))
+            if hit:
+                if cached_gravatar:
+                    uid = int(user.get("id") or 0)
+                    updated = await asyncio.to_thread(_adopt_email_avatar_if_unset_sync, uid, cached_gravatar)
+                    if updated:
+                        user = {**user, "avatar_url": cached_gravatar}
+            else:
+                _schedule_auth_bg_task(_backfill_gravatar_avatar_async(dict(user)))
         return await r._build_login_response(
             request=request,
             username=str(user.get("username") or ""),
@@ -324,29 +378,76 @@ async def login_user(payload: LoginRequest, request: Request) -> Dict[str, Any]:
 
 
 async def get_current_user(session: Dict[str, Any] = Depends(require_api_access_or_guest_readonly)) -> Dict[str, Any]:
-    """功能：获取当前登录用户信息与配额快照。"""
+    """功能：获取当前登录用户信息与配额快照（单线程合并读库，复用 session 已有 _user_row）。"""
     r = _routes()
     username = str(session.get("username") or "")
     role = str(session.get("role") or "")
+    resolved_role = normalize_role(role, username)
     quota_subject = resolve_quota_subject(username, role, session.get("guest_uid"))
 
-    quota = await asyncio.to_thread(r.get_user_quota_snapshot_sync, username, role, quota_subject)
-    preferences = await asyncio.to_thread(r._get_user_preferences_sync, username)
-    user = None
-    fallback_avatar_url = ""
-    if normalize_role(role, username) == ROLE_REGISTERED:
-        user_id = int(session.get("user_id") or 0)
-        if user_id:
-            user = await asyncio.to_thread(_get_user_by_id_sync, user_id)
-        if user is None and username:
-            user = await asyncio.to_thread(r._get_user_sync, username)
-        if user and r._is_verified_email_user(user):
-            user, fallback_avatar_url = await r._ensure_email_avatar_async(user, allow_gravatar_probe=False)
-            fallback_avatar_url = await asyncio.to_thread(
-                r._resolve_user_avatar_fallback_sync,
-                user,
-                fallback_override=fallback_avatar_url,
-            )
+    use_inline_avatar_check = r._ensure_email_avatar_async is _DEFAULT_ENSURE_EMAIL_AVATAR_ASYNC
+
+    def _load_me_bundle_sync():
+        quota_val = r.get_user_quota_snapshot_sync(username, role, quota_subject)
+        prefs_val = r._get_user_preferences_sync(username)
+        user_val = None
+        fallback_val = ""
+        admin_avatar_val = None
+        guest_no_val = None
+
+        if resolved_role == ROLE_ADMIN:
+            admin_avatar_val = _get_admin_avatar_index_sync()
+        elif resolved_role == ROLE_GUEST:
+            raw_guest_no = int(session.get("guest_no") or 0)
+            guest_no_val = raw_guest_no if raw_guest_no else int(_get_guest_no_sync(str(session.get("guest_uid") or "")) or 0)
+        elif resolved_role == ROLE_REGISTERED:
+            cached_user = session.get("_user_row")
+            if isinstance(cached_user, dict):
+                user_val = cached_user
+            else:
+                user_id = int(session.get("user_id") or 0)
+                if user_id:
+                    user_val = _get_user_by_id_sync(user_id)
+                if user_val is None and username:
+                    user_val = r._get_user_sync(username)
+
+            if use_inline_avatar_check and user_val and r._is_verified_email_user(user_val):
+                current_avatar = user_val.get("avatar_url")
+                if current_avatar != "":
+                    current_text = str(current_avatar or "").strip()
+                    is_unset = current_avatar is None
+                    is_github = bool(current_text and is_github_avatar_url(current_text))
+                    is_gravatar = bool(current_text and is_gravatar_avatar_url(current_text))
+                    if is_unset or is_github or is_gravatar:
+                        qq_avatar = derive_email_avatar_url(str(user_val.get("email") or ""))
+                        if qq_avatar and current_text != qq_avatar:
+                            uid = int(user_val.get("id") or 0)
+                            replace_target = "" if is_unset else str(current_avatar)
+                            if _adopt_email_avatar_if_unset_sync(uid, qq_avatar, replace_if_url=replace_target):
+                                user_val = {**user_val, "avatar_url": qq_avatar}
+                                if is_github:
+                                    fallback_val = current_text
+                            else:
+                                refreshed = _get_user_by_id_sync(uid)
+                                if refreshed:
+                                    user_val = refreshed
+                fallback_val = r._resolve_user_avatar_fallback_sync(
+                    user_val,
+                    fallback_override=fallback_val,
+                )
+
+        return quota_val, prefs_val, user_val, fallback_val, admin_avatar_val, guest_no_val
+
+    quota, preferences, user, fallback_avatar_url, admin_avatar_idx, guest_no_val = await asyncio.to_thread(
+        _load_me_bundle_sync
+    )
+    if not use_inline_avatar_check and resolved_role == ROLE_REGISTERED and user and r._is_verified_email_user(user):
+        user, fallback_avatar_url = await r._ensure_email_avatar_async(user, allow_gravatar_probe=False)
+        fallback_avatar_url = await asyncio.to_thread(
+            r._resolve_user_avatar_fallback_sync,
+            user,
+            fallback_override=fallback_avatar_url,
+        )
 
     return {
         "status": "success",
@@ -358,6 +459,8 @@ async def get_current_user(session: Dict[str, Any] = Depends(require_api_access_
             user=user,
             requires_email_binding=bool(session.get("requires_email_binding")),
             fallback_avatar_url=fallback_avatar_url,
+            admin_avatar_index_override=admin_avatar_idx,
+            guest_no_override=guest_no_val,
         ),
         "preferences": preferences,
         "quota": quota,

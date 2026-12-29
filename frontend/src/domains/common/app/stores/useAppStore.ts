@@ -220,6 +220,8 @@ export const useAppStore = defineStore('appStore', () => {
         loadingCancelable.value = false;
         loadingOwner.value = '';
         loadingCancelHandler = null;
+        loadingHideDelayMs = 0;
+        loadingMinDurationMs = 0;
 
         // Clear timeout when manually hiding
         if (loadingTimeoutId !== null) {
@@ -229,6 +231,7 @@ export const useAppStore = defineStore('appStore', () => {
     }
 
     function hideLoading(owner?: string) {
+        if (!loading.value) return;
         // 带 owner 时只关闭自己那一轮遮罩（已被别的任务接管则不动）
         if (owner && loadingOwner.value !== owner) return;
         // 最短持续时间：就绪事件来得太早时，推迟到时长满足后再隐藏
@@ -237,6 +240,7 @@ export const useAppStore = defineStore('appStore', () => {
             if (minDurationTimerId !== null) return; // 幂等：已挂起则不重复
             minDurationTimerId = window.setTimeout(() => {
                 minDurationTimerId = null;
+                if (!loading.value || (owner && loadingOwner.value !== owner)) return;
                 // 链式重入 hideLoading：时长已满足，会继续走 hideDelayMs 分支，
                 // 保证两个延迟机制可叠加（直接 forceHide 会绕过隐藏延迟）
                 hideLoading(owner);
@@ -249,6 +253,7 @@ export const useAppStore = defineStore('appStore', () => {
             if (hideDelayTimerId !== null) return;
             hideDelayTimerId = window.setTimeout(() => {
                 hideDelayTimerId = null;
+                if (!loading.value || (owner && loadingOwner.value !== owner)) return;
                 forceHideLoading();
             }, loadingHideDelayMs);
             return;

@@ -8,13 +8,15 @@ API 密钥管理模块 - 仅管理员可访问
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from api.auth import (
@@ -66,11 +68,45 @@ class ApiKeyBackupConfig(BaseModel):
 _candidates_cache_lock = threading.Lock()
 _candidates_cache: Dict[str, List[str]] = {}
 _candidates_cache_gen: int = -1
+_api_key_cache_version: int = 0
+_runtime_map_tokens_cache: Dict[str, Any] = {"gen": -1, "ver": -1, "payload": None, "etag": ""}
+
+
+def api_key_cache_version() -> int:
+    """单调递增的 API Key 缓存版本号，供 runtime map-tokens 与公开配置联动失效。"""
+    with _candidates_cache_lock:
+        return _api_key_cache_version
+
+
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    """RFC 9110 If-None-Match 弱比较（兼容逗号列表、* 与 W/ 前缀）。"""
+    if not if_none_match or not etag:
+        return False
+    norm_target = etag.strip()
+    if norm_target.startswith("W/"):
+        norm_target = norm_target[2:].strip()
+    for part in if_none_match.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if token == "*":
+            return True
+        if token.startswith("W/"):
+            token = token[2:].strip()
+        if token == norm_target:
+            return True
+    return False
 
 
 def invalidate_api_key_cache(key_name: Optional[str] = None) -> None:
-    """清理 api_keys 候选缓存（写删/备用更新/测试时调用）。"""
+    """清理 api_keys 候选缓存及衍生响应缓存（写删/备用更新/测试时调用）。"""
+    global _api_key_cache_version
     with _candidates_cache_lock:
+        _api_key_cache_version += 1
+        _runtime_map_tokens_cache["gen"] = -1
+        _runtime_map_tokens_cache["ver"] = -1
+        _runtime_map_tokens_cache["payload"] = None
+        _runtime_map_tokens_cache["etag"] = ""
         if key_name is None:
             _candidates_cache.clear()
         else:
@@ -212,6 +248,7 @@ def _get_api_key_candidates_sync(key_name: str) -> List[str]:
         if gen != _candidates_cache_gen:
             _candidates_cache.clear()
             _candidates_cache_gen = gen
+        ver = _api_key_cache_version
         cached = _candidates_cache.get(safe_key_name)
         if cached is not None:
             return list(cached)
@@ -224,7 +261,7 @@ def _get_api_key_candidates_sync(key_name: str) -> List[str]:
     ]
     resolved = _normalize_key_values(([primary] if primary else []) + backups)
     with _candidates_cache_lock:
-        if auth_db_generation() == gen:
+        if auth_db_generation() == gen and _api_key_cache_version == ver:
             _candidates_cache_gen = gen
             _candidates_cache[safe_key_name] = list(resolved)
     return list(resolved)
@@ -834,17 +871,40 @@ _DEFAULT_GET_API_KEY_CANDIDATES_SYNC = _get_api_key_candidates_sync
 async def get_runtime_map_tokens(
     request: Request,
     _session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
-) -> Dict[str, Any]:
+    response: Response = None,
+) -> Any:
     """返回前端直连地图服务所需的运行时 token。
 
     V3.7.27：本端点是前端启动期的本地配置读取（不调上游、不计费），
     改为免配额依赖。此前每次进站都扣 1 次额度，与「额度只计上游调用」冲突。
     """
     _assert_runtime_config_origin_allowed(request)
-    if (
+    cache_control = "private, max-age=300"
+    use_cache = (
         _get_api_keys_sync is _DEFAULT_GET_API_KEYS_SYNC
         and _get_api_key_candidates_sync is _DEFAULT_GET_API_KEY_CANDIDATES_SYNC
-    ):
+    )
+    if use_cache:
+        gen = auth_db_generation()
+        with _candidates_cache_lock:
+            ver = _api_key_cache_version
+            if (
+                _runtime_map_tokens_cache["gen"] == gen
+                and _runtime_map_tokens_cache["ver"] == ver
+                and _runtime_map_tokens_cache["payload"] is not None
+            ):
+                cached_payload = _runtime_map_tokens_cache["payload"]
+                cached_etag = str(_runtime_map_tokens_cache["etag"])
+                if _etag_matches(request.headers.get("if-none-match"), cached_etag):
+                    return Response(
+                        status_code=status.HTTP_304_NOT_MODIFIED,
+                        headers={"ETag": cached_etag, "Cache-Control": cache_control},
+                    )
+                if response is not None:
+                    response.headers["ETag"] = cached_etag
+                    response.headers["Cache-Control"] = cache_control
+                return cached_payload
+
         token_map, token_pools = await asyncio.to_thread(
             _get_api_key_pools_batch_sync, FRONTEND_RUNTIME_KEYS
         )
@@ -855,7 +915,7 @@ async def get_runtime_map_tokens(
             for key_name in FRONTEND_RUNTIME_KEYS
         }
 
-    return {
+    payload = {
         "status": "success",
         "data": {
             "tianditu_tk": token_map.get("tianditu_tk", ""),
@@ -874,6 +934,24 @@ async def get_runtime_map_tokens(
             "note": "These browser runtime tokens are returned once so the frontend can call Tianditu, Cesium, Amap, Ovital, and HENU ArcGIS directly.",
         },
     }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+    if use_cache:
+        with _candidates_cache_lock:
+            if auth_db_generation() == gen and _api_key_cache_version == ver:
+                _runtime_map_tokens_cache["gen"] = gen
+                _runtime_map_tokens_cache["ver"] = ver
+                _runtime_map_tokens_cache["payload"] = payload
+                _runtime_map_tokens_cache["etag"] = etag
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers={"ETag": etag, "Cache-Control": cache_control},
+        )
+    if response is not None:
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = cache_control
+    return payload
 
 
 @runtime_config_router.get("/defaults")

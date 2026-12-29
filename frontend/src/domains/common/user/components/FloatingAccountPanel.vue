@@ -277,6 +277,11 @@
 
 <script lang="ts" src="./FloatingAccountPanel.ts"></script>
 
+<style>
+/* 用户中心共享原语：仅在账号中心面板懒加载挂载后生效（依赖 theme.css / skeleton.css 令牌） */
+@import '../../../../assets/user-center-theme.css';
+</style>
+
 <style scoped>
 /*
   账号中心（浅色单套设计，与注册页/对话面板同一视觉语言）

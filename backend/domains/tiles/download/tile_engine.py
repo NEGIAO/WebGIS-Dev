@@ -10,11 +10,6 @@ from typing import Any, Awaitable, Callable, Iterable, List, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
-import numpy as np
-import rasterio
-from rasterio.io import MemoryFile
-from rasterio.transform import Affine
-from rasterio.windows import Window
 
 from config import get_bool
 from core.log_sanitizer import sanitize_log_text
@@ -27,8 +22,14 @@ from ..infra.net_guard import (
     SSRFBlockedError,
     build_ssrf_safe_transport,
     is_disallowed_host,
+    normalize_host,
     resolve_public_ips,
     validate_outbound_url,
+)
+from .tile_postprocess import (
+    decode_tile as _decode_tile,
+    normalize_bbox_4326 as _normalize_bbox_4326,
+    write_tile_array as _write_tile_array,
 )
 
 WEB_MERCATOR_EXTENT = 20037508.342789244
@@ -206,7 +207,9 @@ def tile_range_to_raster_info(
     max_y: int,
     zoom: int,
     tile_size: int = TILE_SIZE,
-) -> Tuple[Affine, int, int, float]:
+) -> Tuple[Any, int, int, float]:
+    from rasterio.transform import Affine
+
     resolution = INITIAL_RESOLUTION / (2**zoom)
     left = -WEB_MERCATOR_EXTENT + (min_x * tile_size * resolution)
     top = WEB_MERCATOR_EXTENT - (min_y * tile_size * resolution)
@@ -260,7 +263,8 @@ async def build_geotiff_from_tiles(
         zoom = resolution_to_zoom(resolution_m, center_lat)
 
     min_x, max_x, min_y, max_y = bbox4326_to_tile_range(bbox_4326, zoom)
-    transform, width, height, _ = tile_range_to_raster_info(
+    transform, width, height, _ = await asyncio.to_thread(
+        tile_range_to_raster_info,
         min_x,
         max_x,
         min_y,
@@ -293,6 +297,7 @@ async def build_geotiff_from_tiles(
     effective_timeout = _clamp_timeout(timeout)
     seed_url = render_tile_url(tile_url_template, zoom, min_x, min_y)
     _precheck_template_literal(seed_url)
+    validated_hosts: dict[str, float] = {}
 
     client_limits = httpx.Limits(
         max_connections=MAX_CONCURRENCY * 2,
@@ -318,6 +323,7 @@ async def build_geotiff_from_tiles(
             retries,
             effective_timeout,
             stats=stats,
+            validated_hosts=validated_hosts,
         )
 
         # 种子瓦片若命中鉴权/权限/WAF 不可重试状态码（401/403/418），立即快速失败，
@@ -371,6 +377,8 @@ async def build_geotiff_from_tiles(
 
         # GDAL open/write/close 均移至线程池，并通过单文件锁保证 DatasetWriter 串行写入，
         # 避免压缩落盘与文件关闭阻塞 asyncio 事件循环。
+        import rasterio
+
         dst_lock = asyncio.Lock()
         dst = await asyncio.to_thread(lambda: rasterio.open(output_path, "w", **profile))
         try:
@@ -403,6 +411,7 @@ async def build_geotiff_from_tiles(
                             retries,
                             timeout,
                             stats=stats,
+                            validated_hosts=validated_hosts,
                         )
                     )
                     for x, y in batch
@@ -446,11 +455,15 @@ async def build_geotiff_from_tiles(
             keep_bounds=True,
         )
         if resampled:
-            # 重采样后像元尺寸变化，回读最终栅格尺寸供上层状态展示；
-            # tile_count / downloaded_tiles 保持原始值，配额不受影响。
-            try:
+            # 重采样后像元尺寸变化，回读最终栅格尺寸供上层状态展示（移至线程池避免阻塞事件循环）
+            def _read_final_dims() -> Tuple[int, int]:
+                import rasterio
+
                 with rasterio.open(output_path) as final_ds:
-                    width, height = final_ds.width, final_ds.height
+                    return final_ds.width, final_ds.height
+
+            try:
+                width, height = await asyncio.to_thread(_read_final_dims)
             except Exception:
                 pass  # 回读失败不影响已写出的文件
 
@@ -474,19 +487,6 @@ async def build_geotiff_from_tiles(
     }
 
 
-def _normalize_bbox_4326(
-    bbox: Tuple[float, float, float, float]
-) -> Tuple[float, float, float, float]:
-    if len(bbox) != 4:
-        raise ValueError("bbox must be (min_lon, min_lat, max_lon, max_lat)")
-    min_lon, min_lat, max_lon, max_lat = bbox
-    if min_lon > max_lon:
-        min_lon, max_lon = max_lon, min_lon
-    if min_lat > max_lat:
-        min_lat, max_lat = max_lat, min_lat
-    return min_lon, min_lat, max_lon, max_lat
-
-
 def _lonlat_to_tile_xy(lon: float, lat: float, zoom: int) -> Tuple[int, int]:
     lat = _clamp(lat, -MAX_LATITUDE, MAX_LATITUDE)
     n = 2**zoom
@@ -496,143 +496,6 @@ def _lonlat_to_tile_xy(lon: float, lat: float, zoom: int) -> Tuple[int, int]:
     tile_x = _clamp_int(int(math.floor(x)), 0, n - 1)
     tile_y = _clamp_int(int(math.floor(y)), 0, n - 1)
     return tile_x, tile_y
-
-
-def _decode_tile(tile_bytes: bytes) -> Tuple[np.ndarray, int, str]:
-    """Decode tile bytes and apply colormap for indexed color images.
-
-    Args:
-        tile_bytes: Raw tile image bytes
-
-    Returns:
-        Tuple of (data array, band_count, dtype_string)
-        - For indexed color PNG: converts to RGB (3 bands)
-        - For grayscale: returns as-is (1 band)
-        - For RGB/RGBA: returns as-is
-
-    核心逻辑：单波段瓦片先尝试读取调色板，有则展开为 RGB；没有调色板按灰度保留，
-    由 `_write_tile_array` 复制成 3 波段写出。
-
-    ⚠️ `dataset.colormap(1)` 在无调色板时**抛 ValueError（NULL color table）**，
-    不是返回 None——未捕获会让任何单波段（灰度）瓦片直接终止整个下载任务
-    （种子瓦片在 try 之外，批量瓦片只捕获 CancelledError）。故此处必须显式兜住。
-    """
-    with MemoryFile(tile_bytes) as mem:
-        with mem.open() as dataset:
-            data = dataset.read()
-            band_count = dataset.count
-            dtype = dataset.dtypes[0]
-
-            # 检测并处理索引颜色PNG (Indexed Color Palette)
-            if band_count == 1 and hasattr(dataset, 'colorinterp'):
-                # 检查是否存在颜色表(Colormap)：无调色板时 rasterio 抛 ValueError
-                try:
-                    colormap = dataset.colormap(1)
-                except ValueError:
-                    colormap = None
-                if colormap is not None:
-                    logger.debug("Detected indexed color PNG, applying colormap")
-                    max_idx = int(np.max(data)) + 1 if data.size else 256
-                    lut_size = min(max(256, max_idx), 65536)
-                    lut = np.zeros((lut_size, 3), dtype=dtype)
-                    for idx, rgb in colormap.items():
-                        if 0 <= idx < lut_size:
-                            lut[idx, :] = rgb[:3]
-
-                    indexed_data = np.clip(data[0], 0, lut_size - 1)
-                    rgb_data = lut[indexed_data]
-                    data = np.transpose(rgb_data, (2, 0, 1))
-                    band_count = 3
-                    logger.debug("Colormap applied: %d bytes -> RGB", len(tile_bytes))
-            
-            return data, band_count, dtype
-
-
-def _write_tile_array(
-    dst: rasterio.DatasetWriter,
-    data: np.ndarray,
-    tile_x: int,
-    tile_y: int,
-    min_x: int,
-    min_y: int,
-    tile_size: int,
-) -> None:
-    """Write tile array to GeoTIFF with intelligent band conversion.
-    
-    Handles:
-    - 2D grayscale (H, W) → 3D RGB by replicating
-    - 1-band indexed/grayscale → RGB by replicating
-    - 4-band RGBA → 3-band RGB (remove alpha)
-    - Band count mismatch → pad or truncate
-    """
-    # 处理2D灰度图 → 3D RGB (复制灰度到三个波段)
-    if data.ndim == 2:
-        # Grayscale (H, W) → RGB (3, H, W) by replicating
-        gray = data
-        data = np.stack([gray, gray, gray], axis=0)
-        logger.debug("Converted 2D grayscale to 3D RGB")
-
-    # 处理1波段数据(真正的灰度或已处理的索引颜色)
-    # 注意: 索引颜色PNG应该在_decode_tile()中已转换为3波段
-    if data.shape[0] == 1:
-        logger.debug("Converting single grayscale band to RGB")
-        data = np.repeat(data, 3, axis=0)
-
-    # 处理4波段RGBA → 3波段RGB (去掉Alpha通道)
-    if data.shape[0] == 4:
-        logger.debug("Converting RGBA to RGB by removing alpha channel")
-        data = data[:3, :, :]
-    # 如果波段数超过目标，截断
-    elif data.shape[0] > dst.count:
-        logger.debug("Truncating tile from %d to %d bands", data.shape[0], dst.count)
-        data = data[: dst.count]
-
-    # 如果波段数不足目标波段数，用最后一个波段的值填充
-    if data.shape[0] < dst.count:
-        logger.debug(
-            "Padding tile from %d to %d bands", data.shape[0], dst.count
-        )
-        pad = np.full(
-            (dst.count, data.shape[1], data.shape[2]),
-            data[-1],
-            dtype=data.dtype,
-        )
-        pad[: data.shape[0]] = data
-        data = pad
-
-    # dtype转换
-    if data.dtype != dst.dtypes[0]:
-        data = data.astype(dst.dtypes[0], copy=False)
-
-    # 尺寸保护：若上游返回 512×512 Retina 瓦片与目标 256×256 不一致，先缩放避免覆盖邻瓦片
-    tile_height = data.shape[1]
-    tile_width = data.shape[2]
-    if tile_width != tile_size or tile_height != tile_size:
-        from PIL import Image
-
-        if data.dtype == np.uint8:
-            hwc = np.transpose(data, (1, 2, 0))
-            resized = Image.fromarray(hwc).resize((tile_size, tile_size), Image.Resampling.BILINEAR)
-            data = np.transpose(np.asarray(resized, dtype=data.dtype), (2, 0, 1))
-        else:
-            resized_bands = [
-                np.asarray(
-                    Image.fromarray(data[i]).resize((tile_size, tile_size), Image.Resampling.BILINEAR),
-                    dtype=data.dtype,
-                )
-                for i in range(data.shape[0])
-            ]
-            data = np.stack(resized_bands, axis=0)
-        tile_height = tile_size
-        tile_width = tile_size
-
-    # 计算写入窗口
-    col_off = (tile_x - min_x) * tile_size
-    row_off = (tile_y - min_y) * tile_size
-    if col_off < 0 or row_off < 0 or col_off + tile_width > dst.width or row_off + tile_height > dst.height:
-        return
-    window = Window(col_off, row_off, tile_width, tile_height)
-    dst.write(data, window=window)
 
 
 def _iter_batches(items: List[Tuple[int, int]], batch_size: int) -> Iterable[List[Tuple[int, int]]]:
@@ -650,9 +513,18 @@ async def _fetch_tile_for_coords(
     retries: int,
     timeout: float,
     stats: TileFetchStats | None = None,
+    validated_hosts: dict[str, float] | None = None,
 ) -> Tuple[int, int, bytes | None]:
     url = render_tile_url(tile_url_template, zoom, x, y)
-    content = await _fetch_tile_bytes(client, url, semaphore, retries, timeout, stats=stats)
+    content = await _fetch_tile_bytes(
+        client,
+        url,
+        semaphore,
+        retries,
+        timeout,
+        stats=stats,
+        validated_hosts=validated_hosts,
+    )
     return x, y, content
 
 
@@ -691,13 +563,34 @@ def _exceeds_content_length(headers: Any, limit: int) -> bool:
         return False
 
 
+_VALIDATED_HOST_TTL_SECONDS = 30.0
+
+
+def _precheck_url_literal(url: str) -> Tuple[str, str]:
+    """纯 CPU 协议、控制字符、端口与字面量私网主机校验（不触发 DNS）；返回 (normalized_url, host)。"""
+    raw = str(url or "").strip()
+    if not raw or any(ord(ch) < 32 or ord(ch) == 127 or ch == "\\" for ch in raw):
+        raise SSRFBlockedError("目标 URL 含非法控制字符或反斜杠")
+    try:
+        parts = urlsplit(raw)
+        _ = parts.port
+    except ValueError as exc:
+        raise SSRFBlockedError("目标 URL 格式或端口非法") from exc
+    scheme = (parts.scheme or "").lower()
+    if scheme not in {"http", "https"}:
+        raise SSRFBlockedError(f"仅允许 http/https 协议，已拒绝：{parts.scheme or '<empty>'}")
+    host = normalize_host(parts.hostname or "")
+    if not host or "%" in (parts.hostname or ""):
+        raise SSRFBlockedError("目标 URL 缺少合法主机名")
+    if not _DOWNLOAD_ALLOW_PRIVATE_HOSTS and is_disallowed_host(host):
+        raise SSRFBlockedError(f"目标主机属于本机/内网/保留地址：{host}")
+    normalized = urlunsplit((scheme, parts.netloc, parts.path or "/", parts.query, ""))
+    return normalized, host
+
+
 def _precheck_template_literal(url: str) -> None:
     """入口快速校验协议与字面量私网主机（不触发 DNS，保留 mock _fetch_tile_bytes 单测语义）。"""
-    parts = urlsplit(str(url or "").strip())
-    if (parts.scheme or "").lower() not in {"http", "https"}:
-        raise SSRFBlockedError(f"仅允许 http/https 协议，已拒绝：{parts.scheme or '<empty>'}")
-    if not _DOWNLOAD_ALLOW_PRIVATE_HOSTS and is_disallowed_host(parts.hostname or ""):
-        raise SSRFBlockedError(f"目标主机属于本机/内网/保留地址：{parts.hostname or '<empty>'}")
+    _precheck_url_literal(url)
 
 
 async def _validate_tile_url_async(url: str) -> str:
@@ -759,7 +652,10 @@ async def _perform_single_tile_request(
 async def _fetch_tile_bytes(
     client: httpx.AsyncClient, url: str, semaphore: asyncio.Semaphore,
     retries: int, timeout: float, stats: TileFetchStats | None = None,
+    validated_hosts: dict[str, float] | None = None,
 ) -> bytes | None:
+    import time as _time
+
     safe_log_url, effective_timeout = _redact_url_for_log(url), _clamp_timeout(timeout)
     last_status, last_msg, saw_network_error = None, "", False
 
@@ -768,7 +664,18 @@ async def _fetch_tile_bytes(
         try:
             async with semaphore:
                 while True:
-                    validated_url = await _validate_tile_url_async(current_url)
+                    if hops == 0 and validated_hosts is not None and not _DOWNLOAD_ALLOW_PRIVATE_HOSTS:
+                        lit_url, host = _precheck_url_literal(current_url)
+                        now_mono = _time.monotonic()
+                        # 任务内复用非重定向同 host 的 30s 预检缓存，避免 10k 瓦片重复 getaddrinfo；
+                        # 任意重定向 (hops > 0) 必走完整验证，且真实建连仍由 SafeAsyncNetworkBackend 实时防重绑定。
+                        if (now_mono - validated_hosts.get(host, -1e9)) < _VALIDATED_HOST_TTL_SECONDS:
+                            validated_url = lit_url
+                        else:
+                            validated_url = await _validate_tile_url_async(current_url)
+                            validated_hosts[host] = now_mono
+                    else:
+                        validated_url = await _validate_tile_url_async(current_url)
                     hop_log_url = _redact_url_for_log(validated_url)
                     headers = build_browser_headers_no_br()
                     headers.update(referer_headers_for(validated_url) or {})

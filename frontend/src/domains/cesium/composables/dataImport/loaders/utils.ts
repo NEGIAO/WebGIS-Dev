@@ -299,11 +299,12 @@ export function raiseClampedBillboards(dataSource: any, Cesium: any): number {
  * @param {string} kmlText - 归一化（去 kml: 前缀）后的 KML 文本
  * @returns {number[]} 每个地面几何 Placemark 的 run 序号，与文档中地面要素顺序一一对应
  */
-export function parseKmlPolygonStackingRanks(kmlText: string): number[] {
-    if (!kmlText) return [];
+export function parseKmlPolygonStackingRanks(input: string | Document): number[] {
+    if (!input) return [];
 
-    const xml = new DOMParser().parseFromString(kmlText, 'text/xml');
-    if (xml.documentElement.tagName === 'parsererror') return [];
+    if (typeof input === 'string' && typeof DOMParser !== 'function') return [];
+    const xml = typeof input === 'string' ? new DOMParser().parseFromString(input, 'text/xml') : input;
+    if (!xml?.documentElement || xml.documentElement.tagName === 'parsererror') return [];
 
     const ranks: number[] = [];
     let currentFolder: string | null = null;

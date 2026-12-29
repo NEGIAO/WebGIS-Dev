@@ -7,8 +7,7 @@
  * 高程滑杆语义：`currentBaseHeight`（模型底部目标海拔），由数据导入层记账。
  */
 
-import { refitTilesetToTerrain } from '../../dataImport/loaders/tilesetLoader';
-import { getOriginalTilesetMatrix, invalidateTilesetTerrainFit } from '../../dataImport/loaders/tileset/tilesetTerrainFit';
+import { getOriginalTilesetMatrix, invalidateTilesetTerrainFit, refitTilesetToTerrain } from '../../dataImport/loaders/tileset/tilesetTerrainFit';
 import { clearTilesetTerrainConform } from '../../dataImport/loaders/tileset/tilesetTerrainConform';
 import { syncTilesetTerrainConformShader } from '../../dataImport/loaders/tileset/tilesetMaterial';
 import {

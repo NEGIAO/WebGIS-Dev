@@ -3,9 +3,10 @@
  * 说    明：统一承载 OL↔Cesium 视角换算与 Precision 校正环、isEngineSwitching 同步冻结窗口、
  *           CesiumContainer 懒加载与 useTimerRegistry 看门狗、Agent 命令总线及跨视图状态同步。
  */
-import { computed, markRaw, nextTick, onUnmounted, provide, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, getCurrentScope, markRaw, nextTick, onScopeDispose, onUnmounted, provide, ref, shallowRef, watch, type Ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { showLoading, hideLoading } from '@common/ui/loading';
+import { registerCesiumWarmupHook } from '@common/data-import/cesiumWarmup';
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
@@ -13,7 +14,6 @@ import {
     applyMirrorFootprintFloor,
     convertCesiumViewToOl,
     canonicalScaleToOlView,
-    nearlyEqual,
     olZoomToCesiumHeight,
     resolveCesiumVerticalFov,
 } from '@common/utils/viewScale';
@@ -57,6 +57,7 @@ export interface UseHomeEngineSwitchDeps {
 }
 
 export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
+    const CESIUM_BOOT_LOADING_OWNER = 'cesium-boot';
     const {
         mapContainerRef,
         cesiumContainerRef,
@@ -71,6 +72,14 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     const { t } = useLocale();
     const route = useRoute();
     const { later, cancel } = useTimerRegistry();
+    const unregisterWarmupHook = registerCesiumWarmupHook(() => {
+        if (!isCesiumLoaded.value && !isCesiumLoading.value) {
+            void importCesiumContainerWithRetry().catch(() => {});
+        }
+    });
+    if (getCurrentScope()) {
+        onScopeDispose(unregisterWarmupHook);
+    }
 
     // 引擎状态店：Cesium 相关 store 改为按需懒加载，避免 2D 首屏同步拉入 cesiumLayers（36 kB）
     let cachedUseCesiumLayersStore: typeof UseCesiumLayersStoreFn | null = null;
@@ -334,14 +343,14 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         if (_cesiumLoadPromise) return _cesiumLoadPromise;
 
         isCesiumLoading.value = true;
-        showLoading(t('loading.cesiumAssets'), { timeoutMs: 0 });
+        showLoading(t('loading.cesiumAssets'), { timeoutMs: 0, owner: CESIUM_BOOT_LOADING_OWNER });
 
         cancel(activeWatchdogHandle);
         const watchdogHandle = later(() => {
             if (!isCesiumLoading.value) return;
             message.warning(t('loading.cesiumLoadTimeout'), { closable: true });
             isCesiumLoading.value = false;
-            hideLoading();
+            hideLoading(CESIUM_BOOT_LOADING_OWNER);
         }, 120000);
         activeWatchdogHandle = watchdogHandle;
 
@@ -351,6 +360,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         };
 
         _cesiumLoadPromise = (async () => {
+            let loaded = false;
             try {
                 const [module] = await Promise.all([
                     importCesiumContainerWithRetry(),
@@ -358,6 +368,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
                 ]);
                 CesiumContainer.value = markRaw(module.default);
                 isCesiumLoaded.value = true;
+                loaded = true;
                 return true;
             } catch (error: any) {
                 message.error(t('loading.cesiumLoadFailed', { error: error?.message || error }));
@@ -365,7 +376,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
                 return false;
             } finally {
                 isCesiumLoading.value = false;
-                hideLoading();
+                if (!loaded) hideLoading(CESIUM_BOOT_LOADING_OWNER);
                 clearWatchdog();
             }
         })();
@@ -375,13 +386,13 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
     function handleCesiumReady(): void {
         if (!isCesiumLoading.value) return;
         isCesiumLoading.value = false;
-        hideLoading();
+        hideLoading(CESIUM_BOOT_LOADING_OWNER);
     }
 
     function handleCesiumLoadFailed(): void {
         if (!isCesiumLoading.value) return;
         isCesiumLoading.value = false;
-        hideLoading();
+        hideLoading(CESIUM_BOOT_LOADING_OWNER);
     }
 
     function buildCesiumQueryPatchFromOl(): Record<string, any> {
@@ -513,6 +524,7 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
                 ? buildCesiumQueryPatchFromOl()
                 : buildOlQueryPatchFromCesium();
 
+        const fromView = getCurrentMapView();
         const preSwitchQuery = getCurrentQuerySnapshot(route.query);
 
         if (writeUrl) {
@@ -528,37 +540,44 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
             }
             is3DMode.value = true;
             setActiveEngineType('cesium');
-            // 保留的场景重新显示后，采用二维期间更新的视点和底图；首次启动由 bootstrap 恢复。
+            // 仅从 2D OL 切换至 3D 时构造俯视 targetView 单次落位；
+            // 直链打开 / 后退恢复既有 3D URL 时交由 restoreCameraFromUrl 完整还原斜视 cv/heading/pitch/roll。
             await nextTick();
-            cesiumContainerRef.value?.resumeView?.();
+            const isConvertingFromOl = fromView !== MAP_VIEW_CESIUM && writeUrl;
+            const target = isConvertingFromOl ? lastOlToCesiumTarget : null;
+            const targetLng = isConvertingFromOl ? parseFiniteNumber(queryPatch?.lng ?? readQueryValue('lng')) : null;
+            const targetLat = isConvertingFromOl ? parseFiniteNumber(queryPatch?.lat ?? readQueryValue('lat')) : null;
+            const targetHeight = isConvertingFromOl
+                ? (target && Number.isFinite(Number(target.analyticHeight)) && Number(target.analyticHeight) > 0
+                    ? Number(target.analyticHeight)
+                    : parseFiniteNumber(queryPatch?.z ?? readQueryValue('z')))
+                : null;
+            const targetView = targetLng !== null && targetLat !== null && targetHeight !== null && targetHeight > 0
+                ? { lng: targetLng, lat: targetLat, height: targetHeight, heading: 0, pitch: -90, roll: 0 }
+                : undefined;
+            cesiumContainerRef.value?.resumeView?.(
+                targetView ? { targetView, skipResize: true } : { skipResize: true },
+            );
 
-            const target = lastOlToCesiumTarget;
             if (target && target.analyticHeight > 0) {
                 await nextTick();
                 const targetG = target.canonicalResolution;
                 const analyticH = Number(target.analyticHeight);
-                /**
-                 * 尺度校正必须以**解析高度**为基准，不能以「相机当前高度」为基准。
-                 *
-                 * 旧实现 `correctedH = curH * (targetG / measured)` 是一个乘性反馈环：
-                 * 若 resumeView 后的 curH 与解析高度不完全相等，每轮都会把上一轮的
-                 * 残差再放大一次，实测出现 714.96 / 1244.69 两值交替的累积漂移。
-                 * 现在先把相机放到解析高度、在该高度测量，再按同一解析高度求解校正值，
-                 * 使结果成为「二维视点 → 三维高度」的纯函数，反复往返不再漂移。
-                 */
-                if (Number.isFinite(analyticH)) {
+                if (Number.isFinite(analyticH) && analyticH > 0) {
                     const curH = Number(cesiumContainerRef.value?.getCameraHeight?.());
-                    if (!Number.isFinite(curH) || !nearlyEqual(curH, analyticH, 1e-9, 1e-6)) {
+                    const heightRelErr = Number.isFinite(curH)
+                        ? Math.abs(curH - analyticH) / Math.max(1, analyticH)
+                        : Infinity;
+                    if (heightRelErr > 0.05) {
                         cesiumContainerRef.value?.setCameraHeightKeepOrientation?.(analyticH);
                         await nextTick();
                     }
                 }
                 const measured = cesiumContainerRef.value?.measureGroundResolution?.();
-                if (
-                    Number.isFinite(measured) &&
-                    measured > 0 &&
-                    !nearlyEqual(measured, targetG, 1e-9, 1e-6)
-                ) {
+                const scaleRelErr = Number.isFinite(measured) && measured > 0 && targetG > 0
+                    ? Math.abs(measured - targetG) / targetG
+                    : 0;
+                if (Number.isFinite(measured) && measured > 0 && scaleRelErr > 0.05) {
                     const correctedH = analyticH * (targetG / measured);
                     cesiumContainerRef.value?.setCameraHeightKeepOrientation?.(correctedH);
                     // 尺度校正误差报告：§44 误差分析的唯一数据源，刻意常驻（非调试开关门控）
@@ -603,8 +622,10 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
             }
             is3DMode.value = false;
             setActiveEngineType('openlayers');
+            await nextTick();
+            mapContainerRef.value?.updateSize?.();
             isCesiumLoading.value = false;
-            hideLoading();
+            hideLoading(CESIUM_BOOT_LOADING_OWNER);
         }
         return true;
     }
@@ -641,21 +662,48 @@ export function useHomeEngineSwitch(deps: UseHomeEngineSwitchDeps) {
         view: string,
         { timeoutMs = 10000 }: { timeoutMs?: number } = {},
     ): Promise<boolean> {
-        const startedAt = Date.now();
-        await nextTick();
-        while (Date.now() - startedAt < timeoutMs) {
+        const checkReady = () => {
             if (view === MAP_VIEW_CESIUM) {
                 const viewer = cesiumContainerRef.value?.getViewer?.();
-                if (viewer && !viewer.isDestroyed?.() && viewer.camera) return true;
-            } else {
-                const map = mapContainerRef.value?.mapInstance;
-                if (map?.getView?.() && map.getTargetElement?.()) return true;
+                return Boolean(viewer && !viewer.isDestroyed?.() && viewer.camera);
             }
-            await new Promise<void>((resolve) => {
-                later(resolve, 50);
-            });
-        }
-        return false;
+            const map = mapContainerRef.value?.mapInstance;
+            return Boolean(map?.getView?.() && map.getTargetElement?.());
+        };
+        await nextTick();
+        if (checkReady()) return true;
+        return new Promise<boolean>((resolve) => {
+            let settled = false;
+            let stopWatch: (() => void) | null = null;
+            let timerId: ReturnType<typeof setTimeout> | null = null;
+            const finish = (ok: boolean) => {
+                if (settled) return;
+                settled = true;
+                stopWatch?.();
+                stopWatch = null;
+                if (timerId !== null) {
+                    cancel(timerId);
+                    timerId = null;
+                }
+                resolve(ok);
+            };
+            stopWatch = watch(
+                [
+                    is3DMode,
+                    isCesiumLoading,
+                    isEngineSwitching,
+                    () => cesiumContainerRef.value?.cesiumReady,
+                    () => cesiumContainerRef.value?.bootComplete,
+                    () => cesiumContainerRef.value?.getViewer?.(),
+                    () => mapContainerRef.value?.mapInstance,
+                ],
+                () => {
+                    if (checkReady()) finish(true);
+                },
+                { immediate: true },
+            );
+            timerId = later(() => finish(checkReady()), timeoutMs);
+        });
     }
 
     const { agentOlMapCommandAdapter, agentCesiumMapCommandAdapter } = createHomeAgentCommandAdapters({

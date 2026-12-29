@@ -10,8 +10,20 @@ export function olPresentationCapabilities(item: { _labelOnlyOverlay?: boolean; 
         symbol: { support: 'unsupported' }, linePlacement: { support: 'unsupported' },
         declutter: { support: 'native' }, fillPattern: { support: 'unsupported' }, rules: { support: 'unsupported' }, fields: [] };
     const webgl = !!item.layer?.get?.('_useWebGL');
-    const fields = [...new Set((item.features || []).slice(0, 200).flatMap((feature) => Object.keys(feature.properties || {})))]
-        .filter((key) => !key.startsWith('_') && !key.startsWith('$') && !key.startsWith('portrayal_') && !['geometry', 'style', 'styleParams'].includes(key));
+    const excluded = new Set(['geometry', 'style', 'styleParams']);
+    let rawKeys: string[];
+    if (Array.isArray(item.features) && item.features.length > 0) {
+        rawKeys = item.features.slice(0, 200).flatMap((feature) => Object.keys(feature.properties || {}));
+    } else {
+        const olFeatures = (item.layer as any)?.getSource?.()?.getFeatures?.() || [];
+        rawKeys = olFeatures.slice(0, 200).flatMap((feature: any) => {
+            const geomName = typeof feature?.getGeometryName === 'function' ? feature.getGeometryName() : 'geometry';
+            const keys: string[] = typeof feature?.getKeys === 'function' ? feature.getKeys() : [];
+            return keys.filter((k) => k !== geomName);
+        });
+    }
+    const fields = [...new Set(rawKeys)]
+        .filter((key) => !key.startsWith('_') && !key.startsWith('$') && !key.startsWith('portrayal_') && !excluded.has(key));
     return { renderer: webgl ? 'ol-webgl' : 'ol-canvas', symbol: { support: 'native' },
         label: { support: webgl ? 'emulated' : 'native', reason: webgl ? 'Canvas companion label layer' : undefined },
         linePlacement: { support: 'native' }, declutter: { support: 'native' },

@@ -32,9 +32,10 @@ class QuotaDetailTests(unittest.TestCase):
     """402 响应体必须能直接驱动前端「登录提升额度」引导。"""
 
     def test_guest_detail_offers_login_upgrade(self):
-        detail = quota_module.quota_exceeded_detail(
-            {"limit": 100, "used": 100, "remaining": 0}, "guest"
-        )
+        with mock.patch.object(quota_module, "get_role_daily_quota", return_value=1000):
+            detail = quota_module.quota_exceeded_detail(
+                {"limit": 100, "used": 100, "remaining": 0}, "guest"
+            )
         self.assertEqual(detail["code"], "QUOTA_EXCEEDED")
         self.assertTrue(detail["can_upgrade"])
         self.assertEqual(detail["registered_limit"], 1000)
@@ -245,9 +246,10 @@ class QuotaErrorEnvelopeTests(unittest.TestCase):
         return json.loads(response.body)
 
     def test_quota_fields_survive_global_handler(self):
-        detail = quota_module.quota_exceeded_detail(
-            {"limit": 100, "used": 100, "remaining": 0}, "guest"
-        )
+        with mock.patch.object(quota_module, "get_role_daily_quota", return_value=1000):
+            detail = quota_module.quota_exceeded_detail(
+                {"limit": 100, "used": 100, "remaining": 0}, "guest"
+            )
         body = self._body(detail)
         self.assertEqual(body["code"], 402)
         self.assertEqual(body["detail_code"], "QUOTA_EXCEEDED")

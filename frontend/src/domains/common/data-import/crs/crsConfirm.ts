@@ -4,12 +4,12 @@
  * 职责：
  * 1. 判断坐标系是否属于引擎原生支持（EPSG:4326 / EPSG:3857 / CRS84 各写法）；
  * 2. 将 EPSG / WKT / PROJ 编码解析为用户可读的坐标系摘要（家族、带号、中央经线、椭球、数据量与基准风险）；
- *    文案随界面语言（core 语言包 common.importCrs*），中文界面保持原有措辞；
+ *    文案随界面语言（异步语言包 misc.common.importCrs*），中文界面保持原有措辞；
  * 3. 在执行全量几何解析与重投影之前，借助现有导入管线的 waitForInput({ display: 'overlay' })
  *    在 GlobalLoading 遮罩中暂停，等待用户决定「继续转换并导入」或「跳过此数据集」。
  */
 
-import { translate } from '@common/app/useLocale';
+import { loadLocaleMessages, translate } from '@common/app/useLocale';
 import { ImportPipelineError } from '../pipeline/errors';
 import type { ImportContext } from '../pipeline/types';
 import { buildCrsDatumWarning, describeGaussKruger } from './crsPresets';
@@ -257,6 +257,7 @@ export async function confirmNonNativeCrs(
     if (!options.forceConfirm && (options.skipIfOverride || options.confidence === 'override')) return true;
     if (isNativeCrs(options.code)) return true;
 
+    await loadLocaleMessages().catch(() => {});
     const info = describeCrsForConfirm(options);
     const answer = await context.waitForInput<{ action?: string } | string | boolean>({
         itemId: context.itemId,
@@ -306,6 +307,7 @@ export async function confirmNonNativeRasterCrs(
         return recommendation.recommended;
     }
 
+    await loadLocaleMessages().catch(() => {});
     const info: CrsConfirmInfo = {
         ...describeCrsForConfirm(options),
         reprojectChoice: {

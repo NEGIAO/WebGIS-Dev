@@ -15,8 +15,6 @@
  */
 
 import { getSourceSnapshot, updateSnapshotCrs } from '@common/data-import/crs/sourceSnapshot';
-import { ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
-import { loadGeoJSON } from './loaders/geojsonLoader';
 import { isViewerAlive } from '../../utils/viewerGuard';
 import { flyToEntity } from './loaders/utils';
 
@@ -94,8 +92,20 @@ export function createCesiumCrsRedeclareFeature({
             return false;
         }
 
-        // 与导入路径同一入口：CGCS2000 分带 / UTM 本地生成，任意 EPSG 走后端兜底
-        const resolved = await ensureProjectionAvailable(nextSource);
+        // 与导入路径同一入口：CGCS2000 分带 / UTM 本地生成，任意 EPSG 走后端兜底（按需动态加载）
+        let resolved: string | null;
+        let loadGeoJSON: typeof import('./loaders/geojsonLoader').loadGeoJSON;
+        try {
+            const [{ ensureProjectionAvailable }, geoMod] = await Promise.all([
+                import('@common/data-import/crs/crsUtils'),
+                import('./loaders/geojsonLoader'),
+            ]);
+            loadGeoJSON = geoMod.loadGeoJSON;
+            resolved = await ensureProjectionAvailable(nextSource);
+        } catch (err) {
+            message.error?.(`加载坐标系组件失败：${(err as any)?.message || err}`, { closable: true, duration: 0 });
+            return false;
+        }
         if (!resolved || !isViewerAlive(getViewer?.())) {
             if (!resolved) {
                 message.error?.(`无法获取坐标系定义：${nextSource}`, { closable: true, duration: 0 });

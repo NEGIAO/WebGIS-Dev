@@ -12,24 +12,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.auth import require_api_access_or_guest_noconsume
 
 from .models import MAX_SPATIAL_FEATURES, SpatialAnalysisRequest
-from .utils import (
-    _get_transformer,
-    geojson_features_to_shapely,
-    reproject_geoms_to_3857,
-    reproject_result_to_4326,
-)
-from .operations import (
-    do_buffer,
-    do_convex_hull,
-    do_difference,
-    do_fishnet,
-    do_intersection,
-    do_multi_ring_buffer,
-    do_simplify,
-    do_spatial_aggregation,
-    do_union,
-    do_voronoi,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +43,26 @@ def spatial_analysis(
             status_code=400,
             detail=f"图层 B 要素数量超过上限（最多 {MAX_SPATIAL_FEATURES}）",
         )
+
+    # 按需懒导入 shapely / pyproj / numpy 算子，避免拖慢后端冷启动
+    from .operations import (
+        do_buffer,
+        do_convex_hull,
+        do_difference,
+        do_fishnet,
+        do_intersection,
+        do_multi_ring_buffer,
+        do_simplify,
+        do_spatial_aggregation,
+        do_union,
+        do_voronoi,
+    )
+    from .utils import (
+        _get_transformer,
+        geojson_features_to_shapely,
+        reproject_geoms_to_3857,
+        reproject_result_to_4326,
+    )
 
     # 解析图层 A 几何（4326），转换到 3857
     geoms_a_4326 = geojson_features_to_shapely(request.features_a.features)

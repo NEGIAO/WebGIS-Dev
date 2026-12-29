@@ -251,8 +251,32 @@ export function useCreateManagedVectorLayer({
             properties: { name: `${name} · 标注`, isLabelLayer: true },
             ...(drawRankComparator ? { renderOrder: drawRankComparator } : {}) });
 
-        // 6. 序列化要素并应用 ID
-        const serializedFeatures = serializeManagedFeatures(features, name);
+        // 6. 惰性序列化：不在导入期全量深克隆要素与坐标，仅在打开属性表/导出等消费点按需物化
+        const sharedLayerSource = layer.getSource();
+        let cachedSourceRev = -1;
+        let cachedRecordRev = -1;
+        let cachedLayerName = '';
+        let cachedSerializedFeatures: any[] | null = null;
+        const resolveFeatures = (): any[] => {
+            if (Array.isArray(record?.features)) return record.features;
+            const sourceRev = Number(sharedLayerSource?.getRevision?.() ?? 0);
+            const recordRev = Number(record?.revision ?? 0);
+            const currentName = String(record?.name ?? name);
+            if (
+                cachedSerializedFeatures &&
+                cachedSourceRev === sourceRev &&
+                cachedRecordRev === recordRev &&
+                cachedLayerName === currentName
+            ) {
+                return cachedSerializedFeatures;
+            }
+            const currentFeatures = sharedLayerSource?.getFeatures?.() || [];
+            cachedSerializedFeatures = serializeManagedFeatures(currentFeatures, currentName);
+            cachedSourceRev = sourceRev;
+            cachedRecordRev = recordRev;
+            cachedLayerName = currentName;
+            return cachedSerializedFeatures!;
+        };
 
         // 7. 将图层添加到地图
         layer.set?.('managedLayerId', id);
@@ -291,7 +315,9 @@ export function useCreateManagedVectorLayer({
             visible: true,
             opacity: 1,
             featureCount: features.length,
-            features: serializedFeatures,
+            features: null as any[] | null,
+            revision: 0,
+            resolveFeatures,
             autoLabel: managedLayerState.autoLabel,
             labelVisible: initialLabelVisible,
             metadata: normalizedMetadata,

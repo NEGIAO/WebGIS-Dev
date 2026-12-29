@@ -8,7 +8,7 @@
  * - 各模块的面板定义：`./sceneModule`、`./atmosphereModule`、`./cloudModule` 等
  */
 
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import { useLocale } from '@common/app/useLocale';
 import { readStoredBoolean, writeStoredBoolean } from '../core/cesiumStorage';
 import { createSceneModule } from './sceneModule';
@@ -29,6 +29,8 @@ const CESIUM_TOOL_PANEL_OPEN_KEY = 'cesium_tool_panel_open';
 export interface CesiumToolModulesDeps {
     /** 流体面板实例（pick/floodSim/clear 等动作直驱） */
     fluidPanelRef?: { value: any } | null;
+    /** 流体面板懒挂载开关（未开启流体功能时不挂载组件） */
+    fluidPanelMounted?: Ref<boolean> | null;
     /** 场景动作（复位/珠峰等） */
     sceneActions?: any;
     /** 风场能力集（windParams / loadSimulatedWind / clearWind2D / setWindParam） */
@@ -47,6 +49,7 @@ export interface CesiumToolModulesDeps {
 
 export function useCesiumToolModules({
     fluidPanelRef = null,
+    fluidPanelMounted = null,
     sceneActions = {},
     wind = {},
     playerController: _playerController = null,
@@ -122,6 +125,36 @@ export function useCesiumToolModules({
         writeStoredBoolean(panelStorageKey, value);
     });
 
+    let cancelPendingFluidAction: (() => void) | null = null;
+
+    function invokeFluidPanelAction(methodName: 'startPickHeightMap' | 'toggleFloodSimulation' | 'clearFluid') {
+        const direct = fluidPanelRef?.value?.[methodName];
+        if (typeof direct === 'function') {
+            direct.call(fluidPanelRef?.value);
+            return;
+        }
+        if (methodName === 'clearFluid' && !fluidPanelMounted?.value && !fluidState.value.hasFluid && !fluidState.value.isPicking) {
+            return;
+        }
+        cancelPendingFluidAction?.();
+        cancelPendingFluidAction = null;
+        if (fluidPanelMounted) {
+            fluidPanelMounted.value = true;
+        }
+        if (!fluidPanelRef) return;
+        let stop: (() => void) | null = null;
+        stop = watch(
+            () => fluidPanelRef.value,
+            (instance) => {
+                if (typeof instance?.[methodName] !== 'function') return;
+                stop?.();
+                if (cancelPendingFluidAction === stop) cancelPendingFluidAction = null;
+                instance[methodName]();
+            },
+        );
+        cancelPendingFluidAction = stop;
+    }
+
     function handleToolAction({ moduleId, actionId }: { moduleId: string; actionId: string }) {
         const actionMap: Record<string, Record<string, (() => any) | undefined>> = {
             scene: {
@@ -133,9 +166,9 @@ export function useCesiumToolModules({
                 clear: wind.clearWind2D,
             },
             fluid: {
-                pick: () => fluidPanelRef?.value?.startPickHeightMap?.(),
-                floodSim: () => fluidPanelRef?.value?.toggleFloodSimulation?.(),
-                clear: () => fluidPanelRef?.value?.clearFluid?.(),
+                pick: () => invokeFluidPanelAction('startPickHeightMap'),
+                floodSim: () => invokeFluidPanelAction('toggleFloodSimulation'),
+                clear: () => invokeFluidPanelAction('clearFluid'),
             },
             shallowWater: {
                 toggle: () => {
@@ -208,6 +241,8 @@ export function useCesiumToolModules({
     }
 
     function cleanupTools() {
+        cancelPendingFluidAction?.();
+        cancelPendingFluidAction = null;
         wind.clearWind2D?.();
         cleanupControllers();
     }

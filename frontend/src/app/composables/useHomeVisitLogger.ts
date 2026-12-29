@@ -3,6 +3,7 @@
  */
 import { apiLogVisit } from '@/api/backend/statistics';
 import { sanitizeUrlParams } from '@common/url-state/urlParamSanitizer';
+import { requestSharedBrowserPosition } from '@common/map-view/services/sharedGeolocation';
 
 export async function buildVisitLogPayload() {
     const payload = {
@@ -45,12 +46,10 @@ export async function buildVisitLogPayload() {
     }
 
     try {
-        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
-                enableHighAccuracy: true,
-                timeout: 3500,
-                maximumAge: 60000,
-            });
+        const position = await requestSharedBrowserPosition({
+            enableHighAccuracy: true,
+            timeout: 3500,
+            maximumAge: 60000,
         });
 
         payload.geo_permission = 'granted';

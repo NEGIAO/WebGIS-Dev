@@ -21,14 +21,27 @@ export { CESIUM_BASE_URL };
  * @returns {Promise<object>} window.Cesium
  */
 export async function loadCesiumRuntime({ ionToken }: { ionToken?: string } = {}) {
+    // 并行拉取主脚本与同源 widgets.css，避免 JS 执行完才开始下载 CSS 的串行瀑布
+    const cssUrl = `${getActiveCesiumBaseUrl()}Widgets/widgets.css`;
+    const stylePromise = loadStyleOnce(cssUrl, 'cesium-widgets-style');
+
     if (!window.Cesium) {
         // eslint-disable-next-line no-console
         console.info('[Cesium][runtime] 触发 cesium-shim CDN 加载并等待就绪...');
-        await ensureCesiumLoaded();
+        await Promise.all([ensureCesiumLoaded(), stylePromise]);
+    } else {
+        await stylePromise;
     }
 
-    // widgets.css 必须与实际加载成功的 CDN 同源(多源回退后可能不是主源)
-    await loadStyleOnce(`${getActiveCesiumBaseUrl()}Widgets/widgets.css`, 'cesium-widgets-style');
+    // 若多源回退切换了实际 CDN 源，确保与最终成功源同源的 widgets.css 也已加载
+    const resolvedCssUrl = `${getActiveCesiumBaseUrl()}Widgets/widgets.css`;
+    if (resolvedCssUrl !== cssUrl) {
+        const prev = document.getElementById('cesium-widgets-style');
+        if (prev && prev.getAttribute('href') !== resolvedCssUrl) {
+            prev.remove();
+        }
+        await loadStyleOnce(resolvedCssUrl, 'cesium-widgets-style');
+    }
 
     const Cesium = window.Cesium;
     if (!Cesium) {

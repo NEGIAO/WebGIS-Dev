@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
@@ -215,15 +216,17 @@ _catalog_cache_lock = threading.Lock()
 _catalog_cache_gen = -1
 _catalog_version = 0
 _catalog_cache_value: dict[str, Any] | None = None
+_catalog_cache_etag: str = ""
 _release_cache_list: list[dict[str, Any]] | None = None
 _release_cache_map: dict[int, dict[str, Any]] | None = None
 
 
 def _invalidate_catalog_cache() -> None:
-    global _catalog_cache_value, _catalog_cache_gen, _catalog_version, _release_cache_list, _release_cache_map
+    global _catalog_cache_value, _catalog_cache_etag, _catalog_cache_gen, _catalog_version, _release_cache_list, _release_cache_map
     with _catalog_cache_lock:
         _catalog_version += 1
         _catalog_cache_value = None
+        _catalog_cache_etag = ""
         _catalog_cache_gen = -1
         _release_cache_list = None
         _release_cache_map = None
@@ -302,8 +305,16 @@ def build_wayback_catalog(rows: Iterable[Any], state: Any = None) -> dict[str, A
     }
 
 
-def _load_catalog_and_releases() -> tuple[dict[str, Any], list[dict[str, Any]], dict[int, dict[str, Any]]]:
-    global _catalog_cache_gen, _catalog_cache_value, _release_cache_list, _release_cache_map
+def _compute_catalog_etag(catalog: dict[str, Any], version: int) -> str:
+    layers = catalog.get("layers") or []
+    first_id = str(layers[0].get("layer_id") or "") if layers else ""
+    sync_status = str((catalog.get("sync") or {}).get("status") or "")
+    fingerprint = f"{catalog.get('total', 0)}|{catalog.get('updated_at') or ''}|{sync_status}|{first_id}|{version}"
+    return f'"{hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()[:16]}"'
+
+
+def _load_catalog_and_releases() -> tuple[dict[str, Any], list[dict[str, Any]], dict[int, dict[str, Any]], str]:
+    global _catalog_cache_gen, _catalog_cache_value, _catalog_cache_etag, _release_cache_list, _release_cache_map
     _ensure_storage_once()
     generation = auth_db_generation()
     with _catalog_cache_lock:
@@ -313,7 +324,7 @@ def _load_catalog_and_releases() -> tuple[dict[str, Any], list[dict[str, Any]], 
             and _release_cache_map is not None
             and _catalog_cache_gen == generation
         ):
-            return _catalog_cache_value, _release_cache_list, _release_cache_map
+            return _catalog_cache_value, _release_cache_list, _release_cache_map, _catalog_cache_etag
         snapshot_version = _catalog_version
     with get_auth_db_connection() as conn:
         rows = conn.execute(
@@ -332,6 +343,7 @@ def _load_catalog_and_releases() -> tuple[dict[str, Any], list[dict[str, Any]], 
             (PROVIDER_ID,),
         ).fetchone()
     catalog = build_wayback_catalog(rows, state)
+    etag = _compute_catalog_etag(catalog, snapshot_version)
     release_list: list[dict[str, Any]] = []
     release_map: dict[int, dict[str, Any]] = {}
     for row in rows:
@@ -356,49 +368,247 @@ def _load_catalog_and_releases() -> tuple[dict[str, Any], list[dict[str, Any]], 
         if auth_db_generation() == generation and _catalog_version == snapshot_version:
             _catalog_cache_gen = generation
             _catalog_cache_value = catalog
+            _catalog_cache_etag = etag
             _release_cache_list = release_list
             _release_cache_map = release_map
-    return catalog, release_list, release_map
+    return catalog, release_list, release_map, etag
+
+
+def get_wayback_catalog_cached_fast() -> tuple[dict[str, Any], str] | None:
+    """纯内存读取已缓存的 Wayback 目录与 ETag（零线程池切换、零 DB 锁）。"""
+    generation = auth_db_generation()
+    with _catalog_cache_lock:
+        if (
+            _catalog_cache_value is not None
+            and _catalog_cache_etag
+            and _catalog_cache_gen == generation
+        ):
+            return _catalog_cache_value, _catalog_cache_etag
+    return None
+
+
+def get_wayback_catalog_with_etag() -> tuple[dict[str, Any], str]:
+    """Read the cached catalog alongside its stable ETag."""
+    catalog, _, _, etag = _load_catalog_and_releases()
+    return catalog, etag
 
 
 def get_wayback_catalog() -> dict[str, Any]:
     """Read the cached catalog (memory-cached per auth DB generation) without contacting ESRI."""
-    catalog, _, _ = _load_catalog_and_releases()
+    catalog, _, _, _ = _load_catalog_and_releases()
     return catalog
 
 
 def get_wayback_release_list() -> list[dict[str, Any]]:
     """Return descending-sorted internal Wayback release records (includes metadata_layer_url)."""
-    _, release_list, _ = _load_catalog_and_releases()
+    _, release_list, _, _ = _load_catalog_and_releases()
     return release_list
 
 
 def get_wayback_release_map() -> dict[int, dict[str, Any]]:
     """Return ``release_num -> record`` map (includes metadata_layer_url)."""
-    _, _, release_map = _load_catalog_and_releases()
+    _, _, release_map, _ = _load_catalog_and_releases()
     return release_map
 
 
+def _should_skip_startup_wayback_sync(max_age_hours: float = 12.0) -> bool:
+    """若上次成功同步距今 < 12h 且缓存非空，跳过启动期全表重刷。"""
+    try:
+        with get_auth_db_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT status, layer_count, last_success_at
+                FROM historical_imagery_sync_state WHERE provider = ?
+                """,
+                (PROVIDER_ID,),
+            ).fetchone()
+        if not row:
+            return False
+        status_val = str(_row_get(row, "status", "") or "")
+        layer_count = int(_row_get(row, "layer_count", 0) or 0)
+        last_success_raw = str(_row_get(row, "last_success_at", "") or "").strip()
+        if status_val != "success" or layer_count <= 0 or not last_success_raw:
+            return False
+        last_dt = datetime.fromisoformat(last_success_raw.replace("Z", "+00:00"))
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=_BEIJING_TZ)
+        age_hours = (datetime.now(_BEIJING_TZ) - last_dt).total_seconds() / 3600.0
+        return 0.0 <= age_hours < max_age_hours
+    except Exception:
+        return False
+
+
+def _next_daily_sync_target(
+    hour: int = 3,
+    minute: int = 15,
+    last_sync_date: Any = None,
+) -> datetime:
+    now = datetime.now(_BEIJING_TZ)
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if target <= now or (last_sync_date is not None and target.date() == last_sync_date):
+        target = target + timedelta(days=1)
+    return target
+
+
+def _seconds_until_next_daily_sync(hour: int = 3, minute: int = 15) -> float:
+    target = _next_daily_sync_target(hour, minute)
+    return max(60.0, (target - datetime.now(_BEIJING_TZ)).total_seconds())
+
+
+class _WaybackSchedulerHandle:
+    """轻量 asyncio 调度句柄（兼容原 BackgroundScheduler 的 running / shutdown 接口）。"""
+
+    def __init__(
+        self,
+        task: Any = None,
+        stop_event: threading.Event | None = None,
+        loop: Any = None,
+    ):
+        self._task = task
+        self._stop_event = stop_event
+        self._loop = loop
+        self._stopped = False
+
+    @property
+    def running(self) -> bool:
+        if self._stopped:
+            return False
+        if self._task is not None:
+            if self._loop is not None and self._loop.is_closed():
+                return False
+            if self._task.done() or self._task.cancelling() > 0:
+                return False
+            return True
+        if self._stop_event is not None:
+            return not self._stop_event.is_set()
+        return False
+
+    def shutdown(self, wait: bool = False) -> None:  # noqa: ARG002
+        import asyncio
+
+        self._stopped = True
+        if self._task is not None and not self._task.done():
+            loop = self._loop
+            if loop is not None and not loop.is_closed():
+                try:
+                    current_loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    current_loop = None
+                if current_loop is loop:
+                    self._task.cancel()
+                else:
+                    try:
+                        loop.call_soon_threadsafe(self._task.cancel)
+                    except RuntimeError:
+                        pass
+            else:
+                try:
+                    self._task.cancel()
+                except RuntimeError:
+                    pass
+        if self._stop_event is not None:
+            self._stop_event.set()
+
+    async def aclose(self) -> None:
+        import asyncio
+
+        self.shutdown(wait=False)
+        if self._task is None or self._loop is None or self._loop.is_closed():
+            return
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if current_loop is not self._loop:
+            return
+        try:
+            await self._task
+        except asyncio.CancelledError:
+            pass
+
+
+async def _wayback_sync_loop(startup_delay_seconds: float = 15.0) -> None:
+    import asyncio
+
+    last_sync_date = None
+    try:
+        skip_startup = await asyncio.to_thread(_should_skip_startup_wayback_sync, 12.0)
+        if skip_startup:
+            logger.info("Historical imagery cache fresh (<12h); skipping startup Wayback sync")
+        else:
+            await asyncio.sleep(startup_delay_seconds)
+            try:
+                await asyncio.to_thread(sync_wayback_layers)
+                last_sync_date = datetime.now(_BEIJING_TZ).date()
+            except Exception:
+                logger.warning("Startup Wayback sync failed; will retry on daily schedule", exc_info=True)
+
+        while True:
+            target = _next_daily_sync_target(3, 15, last_sync_date=last_sync_date)
+            while True:
+                remaining = (target - datetime.now(_BEIJING_TZ)).total_seconds()
+                if remaining <= 0.0:
+                    break
+                await asyncio.sleep(remaining)
+            try:
+                await asyncio.to_thread(sync_wayback_layers)
+                last_sync_date = datetime.now(_BEIJING_TZ).date()
+            except Exception:
+                logger.warning("Daily Wayback sync failed", exc_info=True)
+    except asyncio.CancelledError:
+        raise
+
+
 def start_historical_imagery_scheduler() -> Any:
-    """Sync daily at 03:15 Beijing time and once immediately after startup."""
+    """Sync daily at 03:15 Beijing time and skip startup sync when cache is <12h fresh."""
+    import asyncio
+
     global _scheduler
-    from apscheduler.schedulers.background import BackgroundScheduler
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
     if _scheduler and _scheduler.running:
-        return _scheduler
-    scheduler = BackgroundScheduler(timezone=_BEIJING_TZ)
-    scheduler.add_job(
-        sync_wayback_layers, "cron", hour=3, minute=15,
-        id="historical_imagery_wayback_daily", replace_existing=True,
-        max_instances=1, coalesce=True,
-    )
-    scheduler.add_job(
-        sync_wayback_layers, "date", run_date=datetime.now(_BEIJING_TZ),
-        id="historical_imagery_wayback_startup", replace_existing=True,
-    )
-    scheduler.start()
-    _scheduler = scheduler
-    logger.info("Historical imagery scheduler started (03:15 Asia/Shanghai daily)")
-    return scheduler
+        if current_loop is None or _scheduler._loop is current_loop or _scheduler._stop_event is not None:
+            return _scheduler
+        _scheduler.shutdown(wait=False)
+
+    if current_loop is not None:
+        task = current_loop.create_task(_wayback_sync_loop(15.0))
+        _scheduler = _WaybackSchedulerHandle(task=task, loop=current_loop)
+    else:
+        stop_evt = threading.Event()
+
+        def _thread_runner() -> None:
+            last_sync_date = None
+            if not _should_skip_startup_wayback_sync(12.0):
+                if not stop_evt.wait(15.0):
+                    try:
+                        sync_wayback_layers()
+                        last_sync_date = datetime.now(_BEIJING_TZ).date()
+                    except Exception:
+                        pass
+            while not stop_evt.is_set():
+                target = _next_daily_sync_target(3, 15, last_sync_date=last_sync_date)
+                while not stop_evt.is_set():
+                    remaining = (target - datetime.now(_BEIJING_TZ)).total_seconds()
+                    if remaining <= 0.0:
+                        break
+                    if stop_evt.wait(remaining):
+                        return
+                try:
+                    sync_wayback_layers()
+                    last_sync_date = datetime.now(_BEIJING_TZ).date()
+                except Exception:
+                    pass
+
+        th = threading.Thread(target=_thread_runner, daemon=True, name="wayback-sync-scheduler")
+        th.start()
+        _scheduler = _WaybackSchedulerHandle(stop_event=stop_evt)
+
+    logger.info("Historical imagery scheduler started (lightweight asyncio, 03:15 Asia/Shanghai daily)")
+    return _scheduler
 
 
 def shutdown_historical_imagery_scheduler(

@@ -16,7 +16,7 @@ import {
     normalizeStyleFontNames,
     splitHillshadeStyle,
 } from './vectorTileStyleAdapter';
-import { abortTileSourceRequests } from '@ol/tile-source/index';
+import { abortTileSourceRequests } from '@ol/tile-source/tileLifecycle';
 
 // Basemap layer factory helpers for raster vs vector tile sources.
 const VECTOR_TILE_LAYER_KIND = 'vector-tile';
@@ -371,11 +371,15 @@ function alwaysPickFinerZoom(target: any, high: any, low: any) {
  * 构造期与切换期共用此函数，确保开关 flip 后重建的 source 与初始构造走同一套逻辑。
  *
  * @param {import('ol/source/Tile').default|null} rawSource 已套用 prioritizeTileSourceRequest 的 base source
+ * @param {Object} [options] 可选配置；缩略 OverviewMap 可传 `{ disableHDOversampling: true }` 免超采
  * @returns {import('ol/source/Tile').default|null} 最终用于挂到 layer 的 source
  */
-export function buildRasterBasemapSource(rawSource: any) {
+export function buildRasterBasemapSource(
+    rawSource: any,
+    options: { disableHDOversampling?: boolean } = {},
+) {
     if (!rawSource) return null;
-    if (tileHDRendering.value && !rawSource.skipHighResTile) {
+    if (!options.disableHDOversampling && tileHDRendering.value && !rawSource.skipHighResTile) {
         // 非整数 zoom 一律取上一层瓦片（z+1），瓦片数 ×4，清晰度提升
         // 注：注记图层 (category='label') 通过 createSource 设置 skipHighResTile=true
         //     跳过此优化，保持向下取整，避免注记文字在高清瓦片中显示过小。

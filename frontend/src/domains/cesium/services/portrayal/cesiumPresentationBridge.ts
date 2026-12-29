@@ -132,10 +132,30 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
                 layerName: record.name,
                 // 关闭态不编译/创建标签对象，避免大矢量图层（数千要素）在默认关闭时仍全量建标签。
                 omitDisabledLabels: true,
+                isAlive: () => {
+                    const v = deps.getViewer();
+                    return Boolean(v && !v.isDestroyed?.() && (imported ? sources.get(id) === collection : routeScopes.get(id) === scope));
+                },
+                onAsyncBatchComplete: (finalResult) => {
+                    if (viewer.isDestroyed?.()) return;
+                    diagnostics.set(id, finalResult.diagnostics);
+                    if (!preview && !document.sourceStyles) {
+                        const completeDoc = { ...document, sourceStyles: finalResult.sourceStyles };
+                        documents.set(id, completeDoc);
+                        deps.commit(id, completeDoc);
+                    }
+                    const latestRecord = deps.listRecords().find((item) => item.id === id);
+                    const opacityTarget = imported?.entity || { entities: { values: [...(routes || []), ...finalResult.parts] } };
+                    invalidateVectorColorSnapshots(opacityTarget, true);
+                    applyVectorDataSourceOpacity(C, opacityTarget, latestRecord?.opacity ?? record.opacity ?? 1);
+                    layout?.setLayer(id, finalResult.labels);
+                    viewer.scene.requestRender?.();
+                },
             });
             if (!result.applied) return false;
+            const isPartialCompile = Boolean(result.partial);
             diagnostics.set(id, result.diagnostics);
-            nextDocument = document.sourceStyles ? document : { ...document, sourceStyles: result.sourceStyles };
+            nextDocument = (document.sourceStyles || isPartialCompile) ? document : { ...document, sourceStyles: result.sourceStyles };
             if (!imported && routes?.length) {
                 for (const entity of routes) {
                     if (!String(entity.id || '').startsWith(ROUTE_ARROW_FEATURE_PREFIX) || !entity.billboard?.rotation) continue;
@@ -234,7 +254,7 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             refreshPresentation({ sceneId: 'cesium-main', engine: 'cesium', layerId: id }, read(id));
         }
         // TOC 重命名不修改表达文档，只重编译依赖当前显示名的兜底标注。
-        for (const record of supported) if (layerNames.get(record.id) !== (record.name || '') || CESIUM_SINGLE_LABEL_TYPES.has(record.type)) {
+        for (const record of supported) if (layerNames.get(record.id) !== (record.name || '')) {
             apply(record.id, read(record.id), true);
         }
         for (const record of supported) layerLabels?.setVisible(record.id, record.visible !== false);
@@ -257,6 +277,25 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             const applied = apply(id, mergePresentation(read(id), { label: { enabled: visible } }));
             if (applied) refreshPresentation({ sceneId: 'cesium-main', engine: 'cesium', layerId: id }, read(id));
             return applied;
+        },
+        /** 重试重建 viewer 前释放旧 viewer 上的布局与标注监听，保留 Pinia 侧端口注册。 */
+        resetViewerBindings(): void {
+            const viewer = deps.getViewer();
+            for (const collection of sources.values()) {
+                try { disposeCesiumEntityPresentation(collection); } catch { /* ignore */ }
+            }
+            if (viewer && !viewer.isDestroyed?.()) {
+                for (const scope of routeScopes.values()) {
+                    try { disposeCesiumEntityPresentation(viewer.entities, scope); } catch { /* ignore */ }
+                }
+            }
+            layout?.dispose();
+            layerLabels?.dispose();
+            layout = undefined;
+            layoutViewer = undefined;
+            layerLabels = undefined;
+            sources.clear();
+            routeScopes.clear();
         },
         /** 每个端口及布局监听器在场景销毁时撤销。 */
         dispose(): void {

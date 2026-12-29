@@ -7,18 +7,26 @@ export interface CesiumCoordinateParts {
     height: string;
 }
 
+const MOVE_THROTTLE_MS = 120;
+
 export function useCesiumInteractions({
     getViewer,
     getCesium,
     onCoordinatePick,
+    isCoordinateHudActive = () => true,
 }: {
     getViewer: () => any;
     getCesium: () => any;
     onCoordinatePick?: (coord: { lng: number; lat: number; height: number }) => void;
+    isCoordinateHudActive?: () => boolean;
 }) {
     let handler: any = null;
     let interactionCanvas: any = null;
     let canvasMouseLeaveHandler: any = null;
+    let moveTimerId: ReturnType<typeof setTimeout> | null = null;
+    let moveRafId: number | null = null;
+    let pendingMovePos: { x: number; y: number } | null = null;
+    let lastMovePickTime = -Infinity;
     const coordinateParts = ref<CesiumCoordinateParts | null>({
         lng: '0.000000',
         lat: '0.000000',
@@ -43,6 +51,36 @@ export function useCesiumInteractions({
         });
     });
 
+    function cancelPendingMove() {
+        if (moveTimerId !== null) {
+            clearTimeout(moveTimerId);
+            moveTimerId = null;
+        }
+        if (moveRafId !== null) {
+            cancelAnimationFrame(moveRafId);
+            moveRafId = null;
+        }
+        pendingMovePos = null;
+    }
+
+    function hasVisible3DTileset(viewer: any, Cesium: any): boolean {
+        const primitives = viewer?.scene?.primitives;
+        if (!primitives || typeof primitives.length !== 'number' || typeof primitives.get !== 'function') {
+            return false;
+        }
+        const TilesetCtor = Cesium?.Cesium3DTileset;
+        for (let i = 0; i < primitives.length; i += 1) {
+            const prim = primitives.get(i);
+            if (!prim || prim.show === false) continue;
+            if ((typeof TilesetCtor === 'function' && prim instanceof TilesetCtor)
+                || typeof prim.tilesLoaded === 'boolean'
+                || prim.root !== undefined) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     function setupInteractions() {
         const viewer = getViewer?.();
         const Cesium = getCesium?.();
@@ -51,14 +89,18 @@ export function useCesiumInteractions({
         cleanupInteractions();
         interactionCanvas = viewer.scene.canvas;
         handler = new Cesium.ScreenSpaceEventHandler(interactionCanvas);
-        let moveRafId: number | null = null;
-        let pendingMovePos: any = null;
-        const cancelPendingMove = () => {
-            if (moveRafId !== null) {
-                cancelAnimationFrame(moveRafId);
-                moveRafId = null;
+        lastMovePickTime = -Infinity;
+
+        const runMovePick = () => {
+            if (viewer.isDestroyed?.() || !isCoordinateHudActive()) {
+                pendingMovePos = null;
+                return;
             }
+            const pos = pendingMovePos;
             pendingMovePos = null;
+            if (!pos) return;
+            lastMovePickTime = performance.now();
+            updateCoordinateDisplay(pos, viewer, Cesium);
         };
 
         canvasMouseLeaveHandler = () => {
@@ -69,15 +111,27 @@ export function useCesiumInteractions({
         interactionCanvas.addEventListener('mouseleave', canvasMouseLeaveHandler);
 
         handler.setInputAction((movement: any) => {
-            pendingMovePos = movement.endPosition ? { x: movement.endPosition.x, y: movement.endPosition.y } : null;
-            if (moveRafId !== null) return;
-            moveRafId = requestAnimationFrame(() => {
-                moveRafId = null;
-                if (viewer.isDestroyed?.() || !pendingMovePos) return;
-                const pos = pendingMovePos;
+            if (!isCoordinateHudActive()) return;
+            if (!movement?.endPosition) {
                 pendingMovePos = null;
-                updateCoordinateDisplay(pos, viewer, Cesium);
-            });
+                return;
+            }
+            pendingMovePos = { x: movement.endPosition.x, y: movement.endPosition.y };
+            const now = performance.now();
+            const remaining = MOVE_THROTTLE_MS - (now - lastMovePickTime);
+            if (remaining <= 0) {
+                if (moveTimerId !== null) {
+                    clearTimeout(moveTimerId);
+                    moveTimerId = null;
+                }
+                runMovePick();
+                return;
+            }
+            if (moveTimerId !== null) return;
+            moveTimerId = setTimeout(() => {
+                moveTimerId = null;
+                runMovePick();
+            }, remaining);
         }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
         handler.setInputAction((movement: any) => {
@@ -128,61 +182,70 @@ export function useCesiumInteractions({
         }
     }
 
+    function isTruthyProperty(value: any): boolean {
+        if (value === true) return true;
+        if (value && typeof value.getValue === 'function') {
+            try { return value.getValue() === true; } catch { return false; }
+        }
+        return false;
+    }
+
+    function isNonInteractiveOverlayEntity(entity: any): boolean {
+        if (!entity) return false;
+        return (
+            entity.id === '__extent_picker_overlay__'
+            || entity.name === '__extent_picker_overlay__'
+            || entity.nonInteractive === true
+            || entity.isSystemOverlay === true
+            || isTruthyProperty(entity.properties?.nonInteractive)
+            || isTruthyProperty(entity.properties?.isSystemOverlay)
+        );
+    }
+
+    function hasVisibleNonInteractiveOverlay(viewer: any): boolean {
+        const entities = viewer?.entities?.values;
+        if (!Array.isArray(entities) || entities.length === 0) return false;
+        for (let i = 0; i < entities.length; i += 1) {
+            const entity = entities[i];
+            if (!entity || entity.show === false) continue;
+            if (isNonInteractiveOverlayEntity(entity)) return true;
+        }
+        return false;
+    }
+
+    function isNonInteractiveOverlayPick(picked: any): boolean {
+        if (!picked) return false;
+        const target = picked.id ?? picked.primitive ?? picked;
+        return isNonInteractiveOverlayEntity(target) || isNonInteractiveOverlayEntity(picked);
+    }
+
     function pickCartesian(windowPosition: any, viewer: any, Cesium: any) {
         if (!windowPosition) return null;
 
         const scene = viewer.scene;
-        const pickPosition = pickSceneDepthPosition(windowPosition, scene, Cesium);
-        if (pickPosition) return pickPosition;
+        // 仅在场景存在可见 3D Tileset 时才做一次深度拾取（避免无条件 scene.pick + scene.pickPosition 双 GPU 停顿）；
+        // 仅当存在可见非交互叠加层（如 ExtentPicker）时补一次 scene.pick 过滤虚假深度。
+        if (hasVisible3DTileset(viewer, Cesium) && scene.pickPositionSupported && typeof scene.pickPosition === 'function') {
+            let blockedByOverlay = false;
+            if (hasVisibleNonInteractiveOverlay(viewer) && typeof scene.pick === 'function') {
+                blockedByOverlay = isNonInteractiveOverlayPick(scene.pick(windowPosition));
+            }
+            if (!blockedByOverlay) {
+                const position = scene.pickPosition(windowPosition);
+                if (Cesium.defined(position) && isValidCartesian(position)) {
+                    return position;
+                }
+            }
+        }
 
         const ray = viewer.camera.getPickRay(windowPosition);
-        if (ray) {
+        if (ray && scene.globe?.pick) {
             const globePosition = scene.globe.pick(ray, scene);
             if (isValidCartesian(globePosition)) return globePosition;
         }
 
         const ellipsoidPosition = viewer.camera.pickEllipsoid(windowPosition, scene.globe.ellipsoid);
         return isValidCartesian(ellipsoidPosition) ? ellipsoidPosition : null;
-    }
-
-    function readEntityFlag(properties: any, key: string, time?: any): boolean {
-        if (!properties) return false;
-        const prop = properties[key];
-        if (typeof prop === 'boolean') return prop;
-        if (typeof prop?.getValue === 'function') {
-            try {
-                return Boolean(prop.getValue(time));
-            } catch {
-                return false;
-            }
-        }
-        return false;
-    }
-
-    function isNonInteractivePick(picked: any, time?: any): boolean {
-        const entity = picked?.id;
-        if (!entity) return false;
-        if (entity.name === '__extent_picker_overlay__') return true;
-        return readEntityFlag(entity.properties, 'nonInteractive', time)
-            || readEntityFlag(entity.properties, 'isSystemOverlay', time);
-    }
-
-    function pickSceneDepthPosition(windowPosition: any, scene: any, Cesium: any) {
-        if (!scene.pickPositionSupported || typeof scene.pickPosition !== 'function') {
-            return null;
-        }
-
-        const pickedObject = typeof scene.pick === 'function' ? scene.pick(windowPosition) : null;
-        if (!Cesium.defined(pickedObject)) return null;
-
-        const time = scene.frameState?.time;
-        if (isNonInteractivePick(pickedObject, time)) {
-            // 顶层非交互叠加层自身会写入深度缓冲，直接回退地形/椭球拾取避免读到叠加层假高程
-            return null;
-        }
-
-        const position = scene.pickPosition(windowPosition);
-        return isValidCartesian(position) ? position : null;
     }
 
     function isValidCartesian(position: any) {
@@ -193,8 +256,8 @@ export function useCesiumInteractions({
     }
 
     function cleanupInteractions() {
+        cancelPendingMove();
         if (typeof (interactionCanvas as any)?.__cancelCoordMoveRaf === 'function') {
-            (interactionCanvas as any).__cancelCoordMoveRaf();
             delete (interactionCanvas as any).__cancelCoordMoveRaf;
         }
         if (canvasMouseLeaveHandler && interactionCanvas) {
@@ -214,5 +277,6 @@ export function useCesiumInteractions({
         coordinateDisplay,
         setupInteractions,
         cleanupInteractions,
+        cancelPendingMove,
     };
 }

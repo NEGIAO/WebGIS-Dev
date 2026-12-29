@@ -286,7 +286,11 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
             }
             const effective = !label.field && item.metadata?.labelField ? { ...label, field: item.metadata.labelField } : label;
             const hasLabelAttributes = metadataLabelAttributes ?? layerHasLabelAttributes(item);
-            const text = getLabelText(effective, feature.getProperties?.() || {}, String(item.name || ''), {
+            const labelProps =
+                effective.field && !effective.expression
+                    ? { [effective.field]: feature.get?.(effective.field) }
+                    : feature.getProperties?.() || {};
+            const text = getLabelText(effective, labelProps, String(item.name || ''), {
                 hasLabelAttributes,
             });
             if (!text) return remember(undefined);
@@ -298,7 +302,7 @@ export function createManagedLayerStyleFeature(_options: ManagedLayerStyleOption
                 nativeCache.set(feature, { revision, text, style });
                 return remember(style);
             }
-            const key = JSON.stringify([text, effective]);
+            const key = `${text}\u001f${effective.fontFamily}\u001f${effective.fontSize}\u001f${effective.fontWeight}\u001f${effective.color}\u001f${effective.haloColor}\u001f${effective.haloWidth}\u001f${effective.backgroundEnabled ? 1 : 0}\u001f${effective.backgroundColor}\u001f${effective.borderColor ?? ''}\u001f${effective.borderWidth ?? ''}\u001f${effective.borderRadius ?? ''}\u001f${effective.padding}\u001f${effective.paddingX ?? ''}\u001f${effective.paddingY ?? ''}\u001f${effective.offsetX}\u001f${effective.offsetY}\u001f${effective.placement}\u001f${effective.repeat}\u001f${effective.maxLength}\u001f${effective.declutter ? 1 : 0}`;
             if (cache.has(key)) return remember(cache.get(key));
             const style = compileOlLabelAuto(effective, text);
             if (cache.size >= 2048) cache.delete(cache.keys().next().value!);

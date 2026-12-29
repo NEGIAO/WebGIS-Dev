@@ -15,9 +15,7 @@
  * 两者不可合并：前者不改变数据来源，后者改变坐标系归属。
  */
 
-import GeoJSON from 'ol/format/GeoJSON';
-import { reprojectGeoJSON } from '@common/data-import/crs-engine';
-import { ensureProjectionAvailable } from '@common/data-import/crs/crsUtils';
+import { readGeoJsonCooperatively } from '@ol/data-import/vector/cooperativeGeoJson';
 import {
     getSourceSnapshot,
     updateSnapshotCrs,
@@ -25,6 +23,7 @@ import {
 
 const MAP_CRS = 'EPSG:3857';
 const GEO_CRS = 'EPSG:4326';
+const redeclareSeqMap = new Map<string, number>();
 
 /**
  * 工厂函数
@@ -93,10 +92,20 @@ export function createLayerCrsRedeclareFeature({
             return false;
         }
 
+        const seq = (redeclareSeqMap.get(id) || 0) + 1;
+        redeclareSeqMap.set(id, seq);
+        const isStillValid = () =>
+            redeclareSeqMap.get(id) === seq && userDataLayers.includes(layerData);
+
         // 1. 解析并注册定义：CGCS2000 分带 / UTM 走本地公式，任意其它 EPSG 走后端兜底。
-        //    必须用异步版本 —— 导入路径用的就是它，同步的 ensureCrsDef 只认内置表，
-        //    否则会出现「同一个 EPSG 能导入、却不能重设」的能力断层。
+        //    按需动态导入 crs-engine 与 crsUtils，切断首屏对 proj4 的静态依赖。
+        const [{ reprojectGeoJSON }, { ensureProjectionAvailable }] = await Promise.all([
+            import('@common/data-import/crs-engine'),
+            import('@common/data-import/crs/crsUtils'),
+        ]);
+        if (!isStillValid()) return false;
         const resolvedSource = await ensureProjectionAvailable(nextSource);
+        if (!isStillValid()) return false;
         if (!resolvedSource) {
             message.error?.(`无法获取坐标系定义：${nextSource}`, { closable: true, duration: 0 });
             return false;
@@ -110,11 +119,12 @@ export function createLayerCrsRedeclareFeature({
             },
         });
 
-        // 3. 经纬度 → 地图投影（OL 负责，避免自己再算一次）
-        const features = new GeoJSON().readFeatures(geojson, {
+        // 3. 经纬度 → 地图投影（协作式分片，避免重投影大图层冻结主线程）
+        const features = await readGeoJsonCooperatively(geojson, {
             dataProjection: GEO_CRS,
             featureProjection: MAP_CRS,
         });
+        if (!isStillValid()) return false;
         if (!features.length) {
             message.error?.('按新坐标系转换后没有有效要素，已取消（原图层未改动）', {
                 closable: true,

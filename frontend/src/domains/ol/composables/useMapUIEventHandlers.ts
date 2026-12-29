@@ -210,12 +210,17 @@ export function createMapUIEventHandlers({
         } else {
             feature?.dispose?.();
         }
-        // 同步移除注册表中的序列化副本
+        // 同步移除注册表中的序列化副本；若尚未物化（features 为 null）则仅更新 featureCount
         if (Array.isArray(layerRec?.features)) {
             layerRec.features = layerRec.features.filter(
                 (item: any) => String(item?.id || item?._gid || '') !== String(payload.featureId),
             );
             layerRec.featureCount = layerRec.features.length;
+        } else if (layerRec) {
+            layerRec.featureCount =
+                typeof source?.getFeatures === 'function'
+                    ? source.getFeatures().length
+                    : Math.max(0, (Number(layerRec.featureCount) || 1) - 1);
         }
         bumpLayerRevision(payload.layerId);
         const attrStore = attrStoreRef?.value ?? attrStoreRef;

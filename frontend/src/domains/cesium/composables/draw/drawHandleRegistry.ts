@@ -104,6 +104,13 @@ export function createDrawHandleRegistry({
         return getCesium?.();
     }
 
+    function requestSceneRender() {
+        const viewer = getViewer?.();
+        if (viewer && !viewer.isDestroyed?.()) {
+            viewer.scene?.requestRender?.();
+        }
+    }
+
     // ────────────────────────── 成品句柄落地与标注刷新 ──────────────────────────
 
     function createHandle(payload: any, options: { entityIds?: string[] } = {}) {
@@ -182,6 +189,7 @@ export function createDrawHandleRegistry({
         } catch {
             /* 面板回调异常不得影响成图 */
         }
+        requestSceneRender();
         return handle;
     }
 
@@ -228,6 +236,7 @@ export function createDrawHandleRegistry({
         syncLabelVisibility(handle);
         opacitySnapshots.delete(handle);
         setOpacity(handle.id, currentOpacity);
+        requestSceneRender();
     }
 
     // ────────────────────────── 样式与测量开关 ──────────────────────────
@@ -399,6 +408,7 @@ export function createDrawHandleRegistry({
                 /* ignore */
             }
         });
+        requestSceneRender();
     }
 
     /**
@@ -477,14 +487,42 @@ export function createDrawHandleRegistry({
         });
 
         const handler = new C.ScreenSpaceEventHandler(viewer.scene.canvas);
+        const cancelEditMoveRaf = () => {
+            if (editSession?.moveRafId != null && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(editSession.moveRafId);
+            }
+            if (editSession) editSession.moveRafId = null;
+        };
+        const applyPendingEditMove = () => {
+            if (!editSession || editSession.dragging === null || !editSession.pendingEndPos) return;
+            const pos = editSession.pendingEndPos;
+            editSession.pendingEndPos = null;
+            const point = pickEarthPoint({ getCesium, getViewer, pixel: pos });
+            if (!point) return;
+            editSession.positions[editSession.dragging] = point;
+            applyEditGeometry();
+            viewer.scene.requestRender?.();
+        };
         const release = () => {
             if (!editSession || editSession.dragging === null) return;
+            cancelEditMoveRaf();
+            applyPendingEditMove();
             editSession.dragging = null;
             window.removeEventListener('pointerup', release);
             setCameraControlEnabled(true);
             commitEdit();
         };
-        editSession = { id: handle.id, handle, markers, handler, positions, dragging: null, releasePointerUp: release };
+        editSession = {
+            id: handle.id,
+            handle,
+            markers,
+            handler,
+            positions,
+            dragging: null,
+            releasePointerUp: release,
+            moveRafId: null,
+            pendingEndPos: null,
+        };
 
         handler.setInputAction((movement: any) => {
             if (!editSession) return;
@@ -498,15 +536,21 @@ export function createDrawHandleRegistry({
         }, C.ScreenSpaceEventType.LEFT_DOWN);
 
         handler.setInputAction((movement: any) => {
-            if (!editSession || editSession.dragging === null) return;
-            const point = pickEarthPoint({ getCesium, getViewer, pixel: movement.endPosition });
-            if (!point) return;
-            editSession.positions[editSession.dragging] = point;
-            applyEditGeometry();
-            viewer.scene.requestRender?.();
+            if (!editSession || editSession.dragging === null || !movement?.endPosition) return;
+            editSession.pendingEndPos = { x: movement.endPosition.x, y: movement.endPosition.y };
+            if (editSession.moveRafId != null) return;
+            if (typeof requestAnimationFrame === 'function') {
+                editSession.moveRafId = requestAnimationFrame(() => {
+                    if (editSession) editSession.moveRafId = null;
+                    applyPendingEditMove();
+                });
+            } else {
+                applyPendingEditMove();
+            }
         }, C.ScreenSpaceEventType.MOUSE_MOVE);
 
         handler.setInputAction(release, C.ScreenSpaceEventType.LEFT_UP);
+        requestSceneRender();
 
         return true;
     }
@@ -514,6 +558,11 @@ export function createDrawHandleRegistry({
     /** 退出顶点编辑（提交由 LEFT_UP 完成，这里只做清理） */
     function stopVertexEdit() {
         if (!editSession) return;
+        if (editSession.moveRafId != null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(editSession.moveRafId);
+        }
+        editSession.moveRafId = null;
+        editSession.pendingEndPos = null;
         if (editSession.releasePointerUp) {
             window.removeEventListener('pointerup', editSession.releasePointerUp);
         }
@@ -531,6 +580,7 @@ export function createDrawHandleRegistry({
         });
         editSession = null;
         setCameraControlEnabled(true);
+        requestSceneRender();
     }
 
     /** 是否正在编辑指定成品 */
@@ -577,6 +627,7 @@ export function createDrawHandleRegistry({
             }
         });
         syncLabelVisibility(handle);
+        requestSceneRender();
     }
 
     function setOpacity(id: string | number, opacity: unknown) {
@@ -589,6 +640,7 @@ export function createDrawHandleRegistry({
         let snapshots = opacitySnapshots.get(handle);
         if (!snapshots) { snapshots = new Map(); opacitySnapshots.set(handle, snapshots); }
         applyEntityListOpacity(C, [...handle.entities, ...(handle.parts || []), ...handle.labels, ...handle.vertices], o, snapshots);
+        requestSceneRender();
     }
 
     function flyTo(id: any) {
@@ -651,6 +703,7 @@ export function createDrawHandleRegistry({
         } catch {
             /* 回调异常不得影响移除主流程 */
         }
+        requestSceneRender();
     }
 
     function undoLastDrawing() {

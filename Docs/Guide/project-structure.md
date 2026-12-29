@@ -293,6 +293,13 @@ Docs/
 ├── Refactor.md                        # 重构记录
 └── TODO/                              # 方案与待办（入口 README.md）
     ├── README.md # 索引与状态机（唯一入口；已实现、待验收与未实施分列）
+    ├── 2026-12-29-performance-ux-optimization-master-plan.md # 🟢 活跃：全栈性能、加载顺序、延迟与体验优化总纲（5 阶段 28 子项，支持跨账号交接）
+    ├── perf-ux-2026-12/               # 性能优化总纲配套详尽阶段子文档（Phase 1–5）
+    │   ├── phase-1-home-waterfall-and-request-dedup.md # Phase 1：首屏瀑布消除、请求去重与感知 UX（P1.1–P1.6）
+    │   ├── phase-2-cesium-render-and-engine-switch.md # Phase 2：Cesium 渲染治理、冷启动并行与引擎切换（P2.1–P2.6）
+    │   ├── phase-3-bundle-css-and-assets-slim.md # Phase 3：包体积/CSS 拆分、资源提示与资产清理（P3.1–P3.5）
+    │   ├── phase-4-ol-import-and-interaction-perf.md # Phase 4：OL 大数据导入防冻屏、底图懒挂载与交互优化（P4.1–P4.5）
+    │   └── phase-5-backend-latency-sqlite-and-nginx.md # Phase 5：后端低延迟、SQLite 锁治理、冷启动与 Nginx（P5.1–P5.6）
     ├── 2026-12-18-ui-panel-url-state-plan.md # 🟡 待批准：UI 面板树状 ID 与 URL 压缩编码状态同步方案（ui 参数 + 三阶段恢复 + 统计扩展）
     ├── 2026-12-17-mobile-page-zoom-lock-plan.md # 🔵 实施中：移动端整页缩放锁定（方案 B，已归并 V3.7.40 落地代码/测试，待真机）
     ├── 2026-12-14-v3734-acceptance-test-plan.md # V3.7.34 全功能人工验收清单（A–H 八组）

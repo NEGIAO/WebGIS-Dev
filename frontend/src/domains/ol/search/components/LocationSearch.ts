@@ -8,6 +8,7 @@ import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch, type
 import { useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { isAuthenticated } from '@common/user/services/auth';
+import { getGuestToken } from '@common/user/services/guestTokenStore';
 import {
 	Check as CheckIcon,
 	ChevronDown as ChevronDownIcon,
@@ -340,13 +341,12 @@ export class Instance {
 	/**
 	 * 刷新当日额度快照。
 	 *
-	 * 仅登录用户刷新：无 token 的游客调 /me 会触发 401 提示，故直接跳过
-	 * （游客的额度判断由 `ensureApiQuota` 承担）。
+	 * 支持登录用户与持游客签名 token 的访客；无任何凭证时跳过避免触发 401。
 	 * V3.7.27：改走 `fetchQuotaSnapshot(true)`，与搜索前置预检共用同一份缓存，
 	 * 避免同一次搜索打两次 /auth/me。
 	 */
 	public refreshQuota = async () => {
-		if (!isAuthenticated()) return;
+		if (!isAuthenticated() && !getGuestToken()) return;
 		try {
 			const snapshot = await fetchQuotaSnapshot(true);
 			if (!snapshot) return;

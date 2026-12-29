@@ -5,7 +5,7 @@ import sys
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 
 from api.auth import (
     _iso,
@@ -61,9 +61,41 @@ def _pkg():
     return sys.modules["api.statistics"]
 
 
+_VISIT_BG_TASKS: set[asyncio.Task[Any]] = set()
+
+
+async def _sync_visit_to_supabase_async(event_id: int, event_record: Dict[str, Any]) -> None:
+    try:
+        supabase = SupabaseClient(SUPABASE_URL, SUPABASE_KEY, SUPABASE_VISITS_TABLE)
+        supabase_payload = _build_supabase_visit_payload({
+            **event_record,
+            "id": event_id,
+        })
+        synced, sync_error = await supabase.insert(supabase_payload)
+        if synced:
+            await asyncio.to_thread(
+                _update_visit_tracking_sync_status_sync,
+                event_id,
+                "success",
+                "",
+                _iso(_utc_now()),
+            )
+        else:
+            await asyncio.to_thread(
+                _update_visit_tracking_sync_status_sync,
+                event_id,
+                "failed",
+                str(sync_error or "Supabase 写入失败"),
+                None,
+            )
+    except Exception as exc:
+        logger.warning("异步同步访问事件到 Supabase 失败 (event_id=%s): %s", event_id, exc)
+
+
 async def log_visit(
     request: Request,
     visit_payload: Optional[VisitLogRequest] = None,
+    background_tasks: BackgroundTasks = None,
     session: Dict[str, Any] = Depends(require_api_access_or_guest_noconsume),
 ) -> VisitLogResponse:
     """功能：记录访问日志（IP/GPS）并写入本地统计表，可选同步 Supabase。"""
@@ -129,6 +161,12 @@ async def log_visit(
             "user_agent": user_agent,
         }
 
+        supabase_configured = bool(SUPABASE_URL and SUPABASE_KEY)
+        initial_supabase_status = "pending" if supabase_configured else "skipped"
+        initial_supabase_error = (
+            "" if supabase_configured else "Supabase 未配置，已仅写入本地 visit_tracking_events 表"
+        )
+
         event_record = {
             "username": username,
             "role": role,
@@ -149,8 +187,8 @@ async def log_visit(
             "visit_time": visit_time,
             "user_agent": user_agent,
             "created_at": _iso(_utc_now()),
-            "supabase_sync_status": "pending",
-            "supabase_sync_error": "",
+            "supabase_sync_status": initial_supabase_status,
+            "supabase_sync_error": initial_supabase_error,
             "supabase_synced_at": None,
         }
 
@@ -172,7 +210,7 @@ async def log_visit(
             else None
         )
 
-        # 未被测试补丁拦截时走单事务合并写（3 次 fsync -> 1 次）；保留测试 monkeypatch 兼容
+        # 未被测试补丁拦截时走单事务合并写（含 skipped 状态一次落库，零二次 fsync）
         if pkg._insert_visit_tracking_event_sync is _insert_visit_tracking_event_sync:
             event_id = await asyncio.to_thread(
                 _record_visit_bundle_sync, username, visit_record, event_record, guest_record
@@ -183,46 +221,16 @@ async def log_visit(
             if guest_record is not None:
                 await asyncio.to_thread(_upsert_guest_identity_record_sync, guest_record)
 
-        supabase_status = "skipped"
-        supabase_error = ""
+        supabase_status = initial_supabase_status
+        supabase_error = initial_supabase_error
 
-        supabase = SupabaseClient(SUPABASE_URL, SUPABASE_KEY, SUPABASE_VISITS_TABLE)
-        if not SUPABASE_URL or not SUPABASE_KEY:
-            supabase_status = "skipped"
-            supabase_error = "Supabase 未配置，已仅写入本地 visit_tracking_events 表"
-            await asyncio.to_thread(
-                _update_visit_tracking_sync_status_sync,
-                event_id,
-                supabase_status,
-                supabase_error,
-                None,
-            )
-        else:
-            supabase_payload = _build_supabase_visit_payload({
-                **event_record,
-                "id": event_id,
-            })
-
-            synced, sync_error = await supabase.insert(supabase_payload)
-            if synced:
-                supabase_status = "success"
-                await asyncio.to_thread(
-                    _update_visit_tracking_sync_status_sync,
-                    event_id,
-                    supabase_status,
-                    "",
-                    _iso(_utc_now()),
-                )
+        if supabase_configured:
+            if background_tasks is not None:
+                background_tasks.add_task(_sync_visit_to_supabase_async, event_id, dict(event_record))
             else:
-                supabase_status = "failed"
-                supabase_error = str(sync_error or "Supabase 写入失败")
-                await asyncio.to_thread(
-                    _update_visit_tracking_sync_status_sync,
-                    event_id,
-                    supabase_status,
-                    supabase_error,
-                    None,
-                )
+                bg_task = asyncio.create_task(_sync_visit_to_supabase_async(event_id, dict(event_record)))
+                _VISIT_BG_TASKS.add(bg_task)
+                bg_task.add_done_callback(_VISIT_BG_TASKS.discard)
 
         response_data = {
             **visit_record,
@@ -273,21 +281,27 @@ async def get_center_statistics(
     def _load_center_bundle_sync():
         return (
             get_user_quota_snapshot_sync(username, role, quota_subject),
-            _get_self_stats_sync(username, token),
+            _get_self_stats_sync(
+                username,
+                token,
+                session_created_at=str(session.get("created_at") or ""),
+                user_created_at=str(session.get("user_created_at") or ""),
+            ),
             pkg._get_realtime_global_stats_sync(),
             _get_admin_contact_sync(),
             _list_recent_messages_sync(30),
             _get_active_announcement_sync(username),
+            _build_center_user_payload(session, username, role),
         )
 
-    quota, self_stats, realtime, admin_contact, messages, announcement = await asyncio.to_thread(
+    quota, self_stats, realtime, admin_contact, messages, announcement, user_payload = await asyncio.to_thread(
         _load_center_bundle_sync
     )
     merged_realtime = pkg._merge_online_tracker(realtime, include_userlist=False)
 
     return {
         "status": "success",
-        "user": _build_center_user_payload(session, username, role),
+        "user": user_payload,
         "quota": quota,
         "self_stats": self_stats,
         "realtime": merged_realtime,

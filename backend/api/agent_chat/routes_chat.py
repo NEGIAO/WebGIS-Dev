@@ -437,7 +437,6 @@ async def agent_chat_default_proxy_stream(
             )
             r._BACKGROUND_TASKS.add(record_task)
             record_task.add_done_callback(r._BACKGROUND_TASKS.discard)
-            await asyncio.shield(record_task)
 
     return StreamingResponse(
         _event_generator(),
@@ -533,7 +532,6 @@ async def agent_chat_proxy_stream(
             )
             r._BACKGROUND_TASKS.add(record_task)
             record_task.add_done_callback(r._BACKGROUND_TASKS.discard)
-            await asyncio.shield(record_task)
 
     return StreamingResponse(
         _event_generator(),
@@ -700,7 +698,6 @@ async def agent_chat_completions_stream(
             )
             r._BACKGROUND_TASKS.add(record_task)
             record_task.add_done_callback(r._BACKGROUND_TASKS.discard)
-            await asyncio.shield(record_task)
 
     return StreamingResponse(
         _event_generator(),

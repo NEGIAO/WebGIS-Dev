@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { loadLocaleMessages } from '../../src/domains/common/app/useLocale';
 import {
     CRITICAL_FILE_WARN_BYTES,
     LARGE_FILE_WARN_BYTES,
@@ -10,6 +11,10 @@ import { measureUploadPayload } from '../../src/domains/common/data-import/decom
 import { startImport, submitImportInput } from '../../src/domains/common/data-import/pipeline';
 
 describe('largeFileConfirm', () => {
+    beforeAll(async () => {
+        await loadLocaleMessages();
+    });
+
     it('measures single and multi-file payload sizes accurately', () => {
         const single = measureImportPayloadSize({
             name: 'big.geojson',

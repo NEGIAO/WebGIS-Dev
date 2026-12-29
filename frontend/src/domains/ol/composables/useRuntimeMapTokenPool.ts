@@ -11,6 +11,7 @@
  * emitBaseLayersChangeBatched 在宿主组件中晚于本工厂创建，故以 getter 形式传入延迟解析。
  */
 import { resolveRuntimeTokenPoolKey } from '@common/basemap/definitions';
+import { invalidateBasemapConfigMapCache } from './useMapBasemapInstances';
 
 /** 密钥池显示名（toast 提示用） */
 const TOKEN_POOL_LABELS: Record<string, string> = {
@@ -119,6 +120,7 @@ export function createRuntimeMapTokenPool({
             getHenuArcgisToken?.() || '',
         );
         LAYER_CONFIGS.splice(0, LAYER_CONFIGS.length, ...nextLayerConfigs);
+        invalidateBasemapConfigMapCache();
         // 保留既有图层顺序（用户/激活置顶顺序），再追加新配置项
         const configById = new globalThis.Map<string, any>(
             LAYER_CONFIGS.map((cfg: any): [string, any] => [String(cfg.id), cfg]),

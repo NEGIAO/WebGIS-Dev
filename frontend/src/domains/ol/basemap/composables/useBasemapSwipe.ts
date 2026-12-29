@@ -7,7 +7,7 @@ import { ref } from 'vue';
 import { useMapSwipe } from '@ol/composables/useMapSwipe';
 import { Z_BASEMAP_SWIPE_OFFSET, BASEMAP_SWIPE_CAPACITY } from '@ol/layer/zIndexBands';
 import { disposeStyleGroupLayer, disposeVectorTileQuerySource } from './basemapLayerFactory';
-import { abortTileSourceRequests } from '@ol/tile-source/index';
+import { abortTileSourceRequests } from '@ol/tile-source/tileLifecycle';
 
 const SWIPE_COMPARE_LAYER_PREFIX = '__swipe_compare_layer__';
 
@@ -77,16 +77,25 @@ export function createBasemapSwipe({
     const getOvitalTdtkey = () => readRuntimeValue(OVITAL_TDTKEY);
     const getHenuArcgisToken = () => readRuntimeValue(HENU_ARCGIS_TOKEN);
 
+    const getConfigById = () => {
+        const map = new Map<string, any>();
+        for (const cfg of LAYER_CONFIGS || []) {
+            if (cfg?.id != null) map.set(String(cfg.id), cfg);
+        }
+        return map;
+    };
+
     function resolveSwipeLayerIds(presetId: any) {
+        const configById = getConfigById();
         const layerIds = resolvePresetLayerIds(presetId).filter((id: any) => {
-            const layerConfig = LAYER_CONFIGS.find((cfg: any) => cfg.id === id);
+            const layerConfig = configById.get(String(id));
             return !!layerConfig?.createSource;
         });
         return layerIds;
     }
 
     function createSwipeSourceByLayerId(layerId: any, customUrl?: string) {
-        const layerConfig = LAYER_CONFIGS.find((cfg: any) => cfg.id === layerId);
+        const layerConfig = getConfigById().get(String(layerId));
         if (!layerConfig) return null;
 
         const effectiveCustomUrl = layerId === 'custom'

@@ -1,5 +1,5 @@
 import { watch } from 'vue';
-import { abortTileSourceRequests } from '@ol/tile-source/index';
+import { abortTileSourceRequests } from '@ol/tile-source/tileLifecycle';
 import { disposeStyleGroupLayer } from './basemapLayerFactory';
 
 /**

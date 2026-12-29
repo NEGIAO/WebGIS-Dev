@@ -59,6 +59,7 @@ export function useCesiumCompass({
         const viewer = getViewer();
         if (isViewerAlive(viewer) && entity) {
             try { viewer.entities.remove(entity); } catch { /* ignore */ }
+            viewer.scene?.requestRender?.();
         }
         entity = null;
         lastVisualSig = '';
@@ -127,6 +128,7 @@ export function useCesiumCompass({
             entity.polygon.hierarchy = hierarchy;
             entity.polygon.material.color = new Cesium.Color(1, 1, 1, alpha);
             syncSourceRecord(entity);
+            viewer.scene?.requestRender?.();
             return;
         }
 
@@ -153,12 +155,14 @@ export function useCesiumCompass({
                 },
             });
             syncSourceRecord(entity);
+            viewer.scene?.requestRender?.();
             return;
         }
 
         entity.polygon.hierarchy = hierarchy;
         entity.polygon.material = material;
         syncSourceRecord(entity);
+        viewer.scene?.requestRender?.();
     }
 
     /** 取点击位置的地面 Cartographic：优先地形/模型命中，失败回退椭球 */

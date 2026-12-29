@@ -11,7 +11,7 @@
 import { watch } from 'vue';
 import { hideLoading, showLoading } from '@common/ui/loading';
 import { applyCesiumIonToken } from '../core/cesiumRuntime';
-import { fitTilesetToTerrain } from '../dataImport/loaders/tilesetLoader';
+import { fitTilesetToTerrain } from '../dataImport/loaders/tileset/tilesetTerrainFit';
 import { WEB_MERCATOR_WKIDS, registerI3SProjectionAdapter } from './i3sWebMercator';
 import { destroyPrimitive } from './layerUtils';
 import { withCesiumTilesetResourceBudget } from '../resourceBudget';

@@ -5,6 +5,7 @@ import router from './router';
 import { useMessage } from '@common/shell/useMessage';
 import { loadLocaleMessages, translate } from '@common/app/useLocale';
 import {
+    AUTH_CHANGED_EVENT,
     getAuthToken,
     SESSION_EXPIRED_EVENT,
 } from '@common/user/services/auth';
@@ -15,7 +16,7 @@ import { getGuestToken } from '@common/user/services/guestTokenStore';
 // `export *` 对含副作用的模块无法被 tree-shake，会把整张 store 图拖进入口 chunk。
 import { useAppStore } from '@common/app/stores/useAppStore';
 import { useAuthStore } from '@common/user/stores/useAuthStore';
-import { useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
+import { canSyncPreferencesRemotely, useUserPreferencesStore } from '@common/user/stores/useUserPreferencesStore';
 import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import { injectAppVersionToUrl } from '@common/url-state/appVersionQuery';
 import { installMobileViewportLock } from '@/utils/mobileViewportLock';
@@ -84,8 +85,46 @@ window.setInterval(async () => {
 // 尽早拉完整语言包，避免登录页等首屏在 preferences 网络返回前泄漏 auth.* key
 void loadLocaleMessages();
 
+function runWhenIdle(fn: () => void, fallbackMs: number) {
+    if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(fn, { timeout: 4000 });
+    } else {
+        window.setTimeout(fn, fallbackMs);
+    }
+}
+
 const userPreferencesStore = useUserPreferencesStore(pinia);
-void userPreferencesStore.bootstrap();
+// 本地偏好同步读取避免闪主题/语言；远端 /api/auth/preferences 延后至非 / 路由空闲后同步
+void userPreferencesStore.bootstrap({ deferRemote: true });
+
+let lastSyncedRemotePrefsScope: string | null = null;
+function currentRemotePrefsScope(): string | null {
+    const token = getAuthToken();
+    if (token) return `auth:${token.slice(-16)}`;
+    const guestToken = getGuestToken();
+    if (guestToken) return `guest:${guestToken.slice(-16)}`;
+    return null;
+}
+function scheduleRemotePreferencesSync() {
+    if (!canSyncPreferencesRemotely()) {
+        lastSyncedRemotePrefsScope = null;
+        return;
+    }
+    const scope = currentRemotePrefsScope();
+    if (!scope || lastSyncedRemotePrefsScope === scope) return;
+    lastSyncedRemotePrefsScope = scope;
+    runWhenIdle(() => {
+        if (currentRemotePrefsScope() !== scope) return;
+        void userPreferencesStore.loadPreferences({ force: true, silent: true });
+    }, 2000);
+}
+window.addEventListener(AUTH_CHANGED_EVENT, () => {
+    if (router.currentRoute.value?.path !== '/') {
+        scheduleRemotePreferencesSync();
+    } else if (!canSyncPreferencesRemotely()) {
+        lastSyncedRemotePrefsScope = null;
+    }
+});
 
 // V3.7.13 架构收敛：游客身份不再在应用入口无条件签发。
 // landing 根目录是纯展示页，零签发零验证；只有进入 /home 时由路由守卫按需签发，
@@ -95,6 +134,9 @@ void userPreferencesStore.bootstrap();
 // 仅 /home 触发（落地页 / 不需要定位标记），GPS 授权仍由既有流程覆盖为 loc=gps。
 // 失败静默不写 loc；markIpLocationFromBackend 内部保证整页只执行一次。
 router.afterEach((to) => {
+    if (to.path !== '/') {
+        scheduleRemotePreferencesSync();
+    }
     if (to.path === '/home') {
         void import('@common/map-view/services/autoLocationMark')
             .then(({ markIpLocationFromBackend }) => markIpLocationFromBackend(to.path))
@@ -115,10 +157,12 @@ router.isReady()
         queueMicrotask(() => {
             const message = useMessage();
             message.ensureMessageHost('top-center');
-            // V3.7.18：宿主就位后再按需加载并查版本，避免入口静态引入 axios / client.ts。
+            // V3.7.18：宿主就位后延后至空闲期按需加载并查版本（原生 fetch，不引入 axios / client.ts）。
             // 内部全程静默降级（后端未就绪 / 超时 / 版本回退均跳过），不阻断首屏。
-            void import('@common/app/useAppVersionCheck')
-                .then(({ checkAppVersionStale }) => checkAppVersionStale())
-                .catch(() => undefined);
+            runWhenIdle(() => {
+                void import('@common/app/useAppVersionCheck')
+                    .then(({ checkAppVersionStale }) => checkAppVersionStale())
+                    .catch(() => undefined);
+            }, 2500);
         });
     });

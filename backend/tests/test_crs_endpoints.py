@@ -166,7 +166,50 @@ def test_declared_content_length_over_limit_is_rejected_before_reading(monkeypat
     assert declared_upload_over_limit("1024") is False
     assert declared_upload_over_limit("") is False
     assert declared_upload_over_limit("abc") is False
+    assert declared_upload_over_limit("²") is False
     assert client.get("/api/geo/crs/resolve").status_code == 405
+
+    # 纯 ASGI RasterUploadSizeGuardMiddleware：chunked 无 Content-Length 超限同样前置 413
+    import asyncio
+    from api.crs import RasterUploadSizeGuardMiddleware
+
+    asgi_app = FastAPI()
+    asgi_app.include_router(crs_router)
+    asgi_app.dependency_overrides[require_api_access_or_guest] = lambda: {"role": "guest"}
+    asgi_app.add_middleware(RasterUploadSizeGuardMiddleware)
+
+    async def _send_chunked():
+        sent = False
+        messages = []
+
+        async def receive():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": b"a" * (5 * 1024 * 1024), "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(msg):
+            messages.append(msg)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/geo/raster/reproject",
+            "raw_path": b"/api/geo/raster/reproject",
+            "query_string": b"",
+            "headers": [(b"content-type", b"multipart/form-data; boundary=abc")],
+            "client": ("127.0.0.1", 1234),
+            "server": ("testserver", 80),
+        }
+        await asgi_app(scope, receive, send)
+        return messages
+
+    msgs = asyncio.run(_send_chunked())
+    assert msgs[0]["status"] == 413
 
 
 def test_oversized_source_crs_and_bad_target_are_client_errors():

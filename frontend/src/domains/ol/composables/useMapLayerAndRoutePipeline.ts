@@ -14,13 +14,11 @@ import type VectorSource from 'ol/source/Vector';
 
 import { createLayerMetadataNormalizationFeature } from '@common/attribute/useLayerMetadataNormalization';
 import { wgs84ToGcj02, gcj02ToWgs84 } from '@common/data-import/crs/coordTransform';
-import { isVectorManagedLayer } from '@common/layer-tree/actions/layerExportService';
+import { isVectorManagedLayer } from '@common/layer-tree/utils/vectorLayerGuard';
 import { registerEngineHandlers } from '@common/layer-tree/actions/unifiedActionRouter';
 
-import { createRouteRenderingFeature } from '@ol/routing/renderers/useRouteRendering';
 import { createRouteStepInteraction } from '@ol/routing/renderers/useRouteStepInteraction';
 import { createRouteInputOverlay } from '@ol/routing/renderers/useRouteInputOverlay';
-import { createSpatialAnalysisFeature } from '@ol/spatial-analysis/composables/useSpatialAnalysis';
 import { createDistrictManagerFeature } from '@ol/spatial-analysis/composables/useDistrictManager';
 import { createCoordinateSystemConversionFeature } from '@ol/utils/useCoordinateSystemConversion';
 import { createLayerCrsRedeclareFeature } from '@ol/layer/composables/useLayerCrsRedeclare';
@@ -235,28 +233,73 @@ export function createMapLayerAndRoutePipeline(options: MapLayerAndRoutePipeline
         highlightManagedFeature,
     });
 
-    const { runSpatialAnalysis } = (createSpatialAnalysisFeature as (opts: any) => any)({
-        createManagedVectorLayer,
-        emitGraphicsOverview,
-        emitUserLayersChange,
-        userDataLayers,
-        message,
+    // 惰性装配空间分析模块（避免 /home 首屏静态拉入后端分析 API 与 GeoJSON 序列化链路）
+    let spatialAnalysisInstance: { runSpatialAnalysis: (...args: any[]) => any; dispose?: () => void } | null = null;
+    let spatialAnalysisPromise: Promise<{ runSpatialAnalysis: (...args: any[]) => any; dispose?: () => void }> | null = null;
+    const ensureSpatialAnalysis = () => {
+        if (spatialAnalysisInstance) return Promise.resolve(spatialAnalysisInstance);
+        spatialAnalysisPromise ??= import('@ol/spatial-analysis/composables/useSpatialAnalysis')
+            .then(({ createSpatialAnalysisFeature }) => {
+                spatialAnalysisInstance = (createSpatialAnalysisFeature as (opts: any) => any)({
+                    createManagedVectorLayer,
+                    emitGraphicsOverview,
+                    emitUserLayersChange,
+                    userDataLayers,
+                    message,
+                });
+                return spatialAnalysisInstance!;
+            })
+            .catch((err) => {
+                spatialAnalysisPromise = null;
+                throw err;
+            });
+        return spatialAnalysisPromise;
+    };
+    const runSpatialAnalysis = async (...args: any[]) => {
+        try {
+            const api = await ensureSpatialAnalysis();
+            return await api.runSpatialAnalysis(...args);
+        } catch {
+            message?.error?.('空间分析模块加载失败，请刷新页面重试');
+            return undefined;
+        }
+    };
+    onBeforeUnmount(() => {
+        spatialAnalysisInstance?.dispose?.();
+        spatialAnalysisInstance = null;
+        spatialAnalysisPromise = null;
     });
 
-    const { drawRoutePlan } = createRouteRenderingFeature({
-        mapInstanceRef,
-        getBusRouteLayer,
-        busRouteSource,
-        resetRouteStepStates: routeStepFeature.resetRouteStepStates,
-        setStepGeometries: routeStepFeature.setStepGeometries,
-        ensureRouteBuilderApi,
-        userDataLayers,
-        addManagedLayerRecord,
-        busRouteManagedLayerIdRef,
-        serializeManagedFeatures,
-        emitUserLayersChange,
-        emitGraphicsOverview,
-    });
+    // 惰性装配路线渲染器（避免 /home 首屏静态拉入 routeDocument / portrayal 路线合并逻辑）
+    let routeRenderingPromise: Promise<{ drawRoutePlan: (...args: any[]) => any }> | null = null;
+    const ensureRouteRendering = () => {
+        routeRenderingPromise ??= import('@ol/routing/renderers/useRouteRendering')
+            .then(({ createRouteRenderingFeature }) =>
+                createRouteRenderingFeature({
+                    mapInstanceRef,
+                    getBusRouteLayer,
+                    busRouteSource,
+                    resetRouteStepStates: routeStepFeature.resetRouteStepStates,
+                    setStepGeometries: routeStepFeature.setStepGeometries,
+                    ensureRouteBuilderApi,
+                    userDataLayers,
+                    addManagedLayerRecord,
+                    busRouteManagedLayerIdRef,
+                    serializeManagedFeatures,
+                    emitUserLayersChange,
+                    emitGraphicsOverview,
+                }),
+            )
+            .catch((err) => {
+                routeRenderingPromise = null;
+                throw err;
+            });
+        return routeRenderingPromise;
+    };
+    const drawRoutePlan = async (...args: any[]) => {
+        const api = await ensureRouteRendering();
+        return api.drawRoutePlan(...args);
+    };
 
     const locationManagedLayerIdRef = ref<string | null>(null);
 

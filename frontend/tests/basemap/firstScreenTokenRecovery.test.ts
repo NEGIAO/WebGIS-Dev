@@ -12,21 +12,49 @@ vi.mock('@/api/backend/runtime', () => ({
 import {
     clearRuntimeMapTokensCache,
     getLastRuntimeMapTokensError,
+    getRuntimeMapTokensSync,
     hasLoadedRuntimeMapTokens,
+    hasSessionHydratedRuntimeMapTokens,
+    hydrateRuntimeMapTokensFromSession,
     isTransientRuntimeMapTokensError,
     loadRuntimeMapTokens,
     onRuntimeMapTokensUpdated,
 } from '../../src/domains/common/services/runtimeMapTokens';
+import { RUNTIME_MAP_TOKENS_SESSION_KEY } from '../../src/domains/common/user/services/auth';
 import {
     createRuntimeMapTokenPool,
     registerOverviewTokenRefresher,
 } from '../../src/domains/ol/composables/useRuntimeMapTokenPool';
+
+function installSessionStorageStub() {
+    const store = new Map<string, string>();
+    const sessionStorage = {
+        getItem: (key: string) => (store.has(key) ? store.get(key)! : null),
+        setItem: (key: string, value: string) => {
+            store.set(key, String(value));
+        },
+        removeItem: (key: string) => {
+            store.delete(key);
+        },
+        clear: () => {
+            store.clear();
+        },
+    };
+    vi.stubGlobal('window', {
+        sessionStorage,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+    });
+    return sessionStorage;
+}
 
 describe('首屏运行时 Token 弱网恢复', () => {
     afterEach(() => {
         clearRuntimeMapTokensCache();
         registerOverviewTokenRefresher(null);
         apiGetRuntimeMapTokensMock.mockReset();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
     });
 
     it('isTransientRuntimeMapTokensError 区分瞬时故障与鉴权/取消错误', () => {
@@ -227,5 +255,61 @@ describe('首屏运行时 Token 弱网恢复', () => {
         pool.applyRuntimeMapTokens({ tiandituTk: 'tk-new' });
         expect(abortTileSourceRequests).not.toHaveBeenCalled();
         expect(switchLayerById).not.toHaveBeenCalled();
+    });
+
+    it('sessionStorage SWR 缓存写入/预填/过期忽略/清理且不锁死重试契约', async () => {
+        vi.useFakeTimers();
+        const sessionStorage = installSessionStorageStub();
+
+        apiGetRuntimeMapTokensMock.mockResolvedValueOnce({
+            data: {
+                tianditu_tk: 'tk-swr-1',
+                henu_arcgis_token: 'henu-swr-1',
+                amap_key: 'amap-1',
+                ovital_tdtkey: 'ovital-1',
+                cesium_ion_token: 'ion-1',
+                token_pools: {
+                    tianditu_tk: ['tk-swr-1', 'tk-swr-2'],
+                    henu_arcgis_token: ['henu-swr-1'],
+                },
+            },
+        });
+
+        await loadRuntimeMapTokens({ silent: true });
+        const rawPersisted = sessionStorage.getItem(RUNTIME_MAP_TOKENS_SESSION_KEY);
+        expect(rawPersisted).toBeTruthy();
+
+        // 模拟整页刷新：先重置模块内存状态，但保留 sessionStorage 快照
+        vi.resetModules();
+        const reloaded = await import('../../src/domains/common/services/runtimeMapTokens');
+        expect(reloaded.hasLoadedRuntimeMapTokens()).toBe(false);
+        expect(reloaded.hydrateRuntimeMapTokensFromSession()).toBe(true);
+        expect(reloaded.hasSessionHydratedRuntimeMapTokens()).toBe(true);
+        // SWR 预填绝不能锁死 hasLoadedRuntimeMapTokens，以保证后台仍会刷新与单次失败重试
+        expect(reloaded.hasLoadedRuntimeMapTokens()).toBe(false);
+        const hydrated = reloaded.getRuntimeMapTokensSync();
+        expect(hydrated.tiandituTk).toBe('tk-swr-1');
+        expect(hydrated.tiandituTokens).toEqual(['tk-swr-1', 'tk-swr-2']);
+        expect(hydrated.henuArcgisToken).toBe('henu-swr-1');
+        expect(hydrated.amapKey).toBe('amap-1');
+        expect(hydrated.ovitalTdtkey).toBe('ovital-1');
+        expect(hydrated.cesiumIonToken).toBe('ion-1');
+
+        // 清理必须同步删除 sessionStorage 键
+        reloaded.clearRuntimeMapTokensCache();
+        expect(sessionStorage.getItem(RUNTIME_MAP_TOKENS_SESSION_KEY)).toBeNull();
+        expect(reloaded.hasSessionHydratedRuntimeMapTokens()).toBe(false);
+
+        // 写入过期缓存后应忽略并自动删除
+        sessionStorage.setItem(
+            RUNTIME_MAP_TOKENS_SESSION_KEY,
+            JSON.stringify({
+                ts: Date.now() - 11 * 60 * 1000,
+                tokens: { tianditu_tk: 'tk-expired' },
+            }),
+        );
+        expect(reloaded.hydrateRuntimeMapTokensFromSession()).toBe(false);
+        expect(sessionStorage.getItem(RUNTIME_MAP_TOKENS_SESSION_KEY)).toBeNull();
+        expect(reloaded.getRuntimeMapTokensSync().tiandituTk).toBe('');
     });
 });

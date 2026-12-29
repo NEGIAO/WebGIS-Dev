@@ -34,7 +34,7 @@ import { ASSET_BASE_URL } from '../../config/publicRuntime';
  * 已合并为一张——少一次请求，也少一条同断点的 @media 覆盖规则。
  * 断点差异只体现在透明度与环边框（见各页 SFC 的 @media 段）。
  */
-const RING_PATTERN_FILE = 'images/njnu-media/d-bg2_1.png';
+const RING_PATTERN_FILE = 'images/njnu-media/d-bg2_1.webp';
 
 /** 注入参数 */
 export interface RingPatternStyleOptions {

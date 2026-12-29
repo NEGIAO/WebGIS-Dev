@@ -167,7 +167,7 @@ async def create_download_task(
         if crs not in {"EPSG:4326", "EPSG:3857", "EPSG4326", "EPSG3857", "4326", "3857"}:
             logger.warning("不支持的 CRS：%s，将按 EPSG:4326 处理", sanitize_log_text(crs))
 
-        os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
+        await asyncio.to_thread(os.makedirs, DEFAULT_OUTPUT_DIR, exist_ok=True)
 
         task_id = uuid.uuid4().hex
         output_path = os.path.join(DEFAULT_OUTPUT_DIR, f"{task_id}.tif")
@@ -189,7 +189,7 @@ async def create_download_task(
 
         # 下载配额校验：使用统一 API 配额池，下载消耗 = ceil(tile_count / tiles_per_unit)
         # 提交时预扣估算额度，任务完成后按实际瓦片数多退少补；失败/取消时退还
-        download_cost = estimate_download_cost(tile_count)
+        download_cost = await asyncio.to_thread(estimate_download_cost, tile_count)
         quota_snapshot = await asyncio.to_thread(
             get_user_quota_snapshot_sync, current_username, user_role, quota_subject
         )
@@ -286,7 +286,7 @@ async def create_download_task(
             pre_deducted,
         )
 
-        return _build_status_response(task)
+        return await asyncio.to_thread(_build_status_response, task)
 
     except HTTPException:
         raise
@@ -295,8 +295,12 @@ async def create_download_task(
         # 已预扣但任务行未落库：后台流程不存在，必须就地退还，否则额度静默丢失
         if pre_deducted > 0:
             try:
-                _refund_api_quota_sync(
-                    current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
+                await asyncio.to_thread(
+                    _refund_api_quota_sync,
+                    current_username,
+                    user_role,
+                    amount=pre_deducted,
+                    quota_subject=quota_subject,
                 )
                 logger.info(
                     "创建任务失败，已退还预扣配额：用户=%s | 退还=%d",
@@ -463,12 +467,16 @@ async def _process_download_task(
 
     # === 执行前检查：任务已被取消则直接中止，避免无意义执行 ===
     # 注意：此处在 try 之前，必须自行退还预扣配额（其余退款路径都在下方 try/except 内）。
-    existing = get_task(task_id)
+    existing = await asyncio.to_thread(get_task, task_id)
     if existing and existing.status == "cancelled":
         logger.info("下载任务 %s 已被取消，跳过执行", sanitize_log_text(task_id))
         if pre_deducted > 0:
-            _refund_api_quota_sync(
-                current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
+            await asyncio.to_thread(
+                _refund_api_quota_sync,
+                current_username,
+                user_role,
+                amount=pre_deducted,
+                quota_subject=quota_subject,
             )
             logger.info(
                 "下载任务在启动前已取消，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
@@ -477,7 +485,7 @@ async def _process_download_task(
         _cancelled_tasks.pop(task_id, None)
         return
 
-    update_task_if_active(task_id, status="downloading", progress=5, message="正在下载瓦片")
+    await asyncio.to_thread(update_task_if_active, task_id, status="downloading", progress=5, message="正在下载瓦片")
 
     _last_progress_write = 0  # 时间戳节流，避免逐瓦片写 DB
 
@@ -556,12 +564,12 @@ async def _process_download_task(
                 network_errors=network_errors,
             )
 
-        update_task_if_active(task_id, status="stitching", progress=96, message="正在整理 GeoTIFF")
+        await asyncio.to_thread(update_task_if_active, task_id, status="stitching", progress=96, message="正在整理 GeoTIFF")
 
-        if not os.path.exists(output_path):
+        if not await asyncio.to_thread(os.path.exists, output_path):
             raise FileNotFoundError(f"Output file not created: {output_path}")
 
-        file_size = os.path.getsize(output_path)
+        file_size = await asyncio.to_thread(os.path.getsize, output_path)
         if file_size == 0:
             raise ValueError(f"Output file is empty: {output_path}")
 
@@ -571,9 +579,9 @@ async def _process_download_task(
         clip_message = ""
         if payload.clip_to_extent:
             try:
-                update_task_if_active(task_id, status="stitching", progress=98, message="正在裁剪到精确范围")
+                await asyncio.to_thread(update_task_if_active, task_id, status="stitching", progress=98, message="正在裁剪到精确范围")
                 await asyncio.to_thread(clip_geotiff_to_bbox, output_path, bbox_4326)
-                clipped_size = os.path.getsize(output_path)
+                clipped_size = await asyncio.to_thread(os.path.getsize, output_path)
                 clip_message = "（已裁剪到精确范围）"
                 logger.info(
                     "裁剪完成：%s | 裁剪前：%s | 裁剪后：%s",
@@ -601,7 +609,8 @@ async def _process_download_task(
             )
             partial_message = f"（部分瓦片失败：{failed_tiles} 片，{partial_reason}）"
 
-        updated = update_task_if_active(
+        updated = await asyncio.to_thread(
+            update_task_if_active,
             task_id,
             status="success",
             progress=100,
@@ -610,14 +619,18 @@ async def _process_download_task(
         )
         if not updated:
             logger.info("下载任务 %s 在完成前已进入终态或被删除，跳过 success 覆盖并执行清理退款", sanitize_log_text(task_id))
-            if output_path and os.path.exists(output_path):
+            if output_path and await asyncio.to_thread(os.path.exists, output_path):
                 try:
-                    os.remove(output_path)
+                    await asyncio.to_thread(os.remove, output_path)
                 except OSError:
                     pass
             if pre_deducted > 0:
-                _refund_api_quota_sync(
-                    current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
+                await asyncio.to_thread(
+                    _refund_api_quota_sync,
+                    current_username,
+                    user_role,
+                    amount=pre_deducted,
+                    quota_subject=quota_subject,
                 )
                 logger.info(
                     "下载任务并发取消/终态，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
@@ -628,13 +641,17 @@ async def _process_download_task(
         _cancelled_tasks.pop(task_id, None)
 
         # 下载成功：按实际瓦片数多退少补
-        actual_cost = estimate_download_cost(actual_tiles)
+        actual_cost = await asyncio.to_thread(estimate_download_cost, actual_tiles)
         if actual_cost <= pre_deducted:
             # 实际消耗 ≤ 预扣：退还差额（实际为 0 时全额退还）
             refund = pre_deducted - actual_cost
             if refund > 0:
-                _refund_api_quota_sync(
-                    current_username, user_role, amount=refund, quota_subject=quota_subject,
+                await asyncio.to_thread(
+                    _refund_api_quota_sync,
+                    current_username,
+                    user_role,
+                    amount=refund,
+                    quota_subject=quota_subject,
                 )
                 logger.info(
                     "下载配额多退少补（退还差额）：用户=%s | 预扣=%d | 实扣=%d | 退还=%d | 任务=%s",
@@ -648,9 +665,13 @@ async def _process_download_task(
         else:
             # 实际消耗 > 预扣：补扣差额
             extra = actual_cost - pre_deducted
-            consume_result = _consume_api_quota_sync(
-                current_username, user_role, quota_subject=quota_subject,
-                cost=extra, action="download",
+            consume_result = await asyncio.to_thread(
+                _consume_api_quota_sync,
+                current_username,
+                user_role,
+                quota_subject=quota_subject,
+                cost=extra,
+                action="download",
             )
             if not consume_result["allowed"]:
                 logger.warning(
@@ -671,23 +692,10 @@ async def _process_download_task(
                 await asyncio.to_thread(update_task, task_id, status="cancelled", message="已取消")
             except Exception:
                 pass
-            if output_path and os.path.exists(output_path):
-                try:
-                    os.remove(output_path)
-                except OSError:
-                    pass
-            if pre_deducted > 0:
-                await asyncio.to_thread(
-                    _refund_api_quota_sync,
-                    current_username,
-                    user_role,
-                    amount=pre_deducted,
-                    quota_subject=quota_subject,
-                )
-                logger.info(
-                    "下载任务取消，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
-                    sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id),
-                )
+            await asyncio.to_thread(_unlink_output_sync, output_path)
+            await _refund_pre_deducted(
+                "下载任务取消", current_username, user_role, pre_deducted, quota_subject, task_id
+            )
 
         cleanup_task = asyncio.create_task(_cancel_cleanup())
         _CLEANUP_TASKS.add(cleanup_task)
@@ -705,37 +713,47 @@ async def _process_download_task(
             exc.network_errors,
             sanitize_log_text(exc),
         )
-        if output_path and os.path.exists(output_path):
-            try:
-                os.remove(output_path)
-            except OSError:
-                pass
-        update_task(task_id, status="failed", progress=0, tiles_downloaded=0, message=str(exc)[:200])
-        if pre_deducted > 0:
-            _refund_api_quota_sync(
-                current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
-            )
-            logger.info(
-                "下载任务上游异常，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
-                sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id),
-            )
+        await asyncio.to_thread(_unlink_output_sync, output_path)
+        await asyncio.to_thread(update_task, task_id, status="failed", progress=0, tiles_downloaded=0, message=str(exc)[:200])
+        await _refund_pre_deducted(
+            "下载任务上游异常", current_username, user_role, pre_deducted, quota_subject, task_id
+        )
         _cancelled_tasks.pop(task_id, None)
     except Exception as exc:
         logger.exception("下载任务失败：%s | 错误：%s", sanitize_log_text(task_id), sanitize_log_text(exc))
-        if output_path and os.path.exists(output_path):
-            try:
-                os.remove(output_path)
-            except OSError:
-                pass
-        error_msg = str(exc)[:200]
-        update_task(task_id, status="failed", progress=0, tiles_downloaded=0, message=error_msg)
-        # 任务失败：退还预扣额度
-        if pre_deducted > 0:
-            _refund_api_quota_sync(
-                current_username, user_role, amount=pre_deducted, quota_subject=quota_subject,
-            )
-            logger.info("下载任务失败，已退还预扣配额：用户=%s | 退还=%d | 任务=%s", sanitize_log_text(current_username), pre_deducted, sanitize_log_text(task_id))
+        await asyncio.to_thread(_unlink_output_sync, output_path)
+        await asyncio.to_thread(update_task, task_id, status="failed", progress=0, tiles_downloaded=0, message=str(exc)[:200])
+        await _refund_pre_deducted(
+            "下载任务失败", current_username, user_role, pre_deducted, quota_subject, task_id
+        )
         _cancelled_tasks.pop(task_id, None)
+
+
+def _unlink_output_sync(output_path: str) -> None:
+    if output_path and os.path.exists(output_path):
+        try:
+            os.remove(output_path)
+        except OSError:
+            pass
+
+
+async def _refund_pre_deducted(
+    reason: str,
+    username: Optional[str],
+    user_role: str,
+    pre_deducted: int,
+    quota_subject: Optional[str],
+    task_id: str,
+) -> None:
+    if pre_deducted <= 0:
+        return
+    await asyncio.to_thread(
+        _refund_api_quota_sync, username, user_role, amount=pre_deducted, quota_subject=quota_subject
+    )
+    logger.info(
+        "%s，已退还预扣配额：用户=%s | 退还=%d | 任务=%s",
+        reason, sanitize_log_text(username), pre_deducted, sanitize_log_text(task_id),
+    )
 
 
 def _build_status_response(task: DownloadTask) -> DownloadTaskStatusResponse:
@@ -789,8 +807,11 @@ async def list_my_tasks(
             status_code=401,
             detail=_auth_error_detail("SESSION_EXPIRED", "登录状态异常，请重新登录"),
         )
-    tasks = await asyncio.to_thread(_get_active_tasks_by_user, username)
-    return {"tasks": [_build_status_response(t) for t in tasks]}
+    def _load_and_serialize_tasks():
+        return [_build_status_response(t) for t in _get_active_tasks_by_user(username)]
+
+    responses = await asyncio.to_thread(_load_and_serialize_tasks)
+    return {"tasks": responses}
 
 
 def _get_active_tasks_by_user(username: str) -> List[DownloadTask]:

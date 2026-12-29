@@ -107,6 +107,9 @@ def _invalidate_table_cache(table_name: str) -> None:
         invalidate_admin_overview_cache()
     elif normalized in {"users", "sessions"}:
         invalidate_admin_overview_cache()
+    elif normalized == "admin_online_presence":
+        from api.statistics.online_mirror import reset_online_mirror_cache
+        reset_online_mirror_cache()
 
 
 def _list_tables_sync() -> List[Dict[str, Any]]:
@@ -812,8 +815,13 @@ async def get_proxy_rate_limit(
         # 未写入 DB 时展示 env/catalog 有效默认（600）
         from config import get_effective_int
 
-        value = get_effective_int(
-            "PROXY_RATE_LIMIT", 600, db_key="proxy_rate_limit", minimum=0, maximum=100000
+        value = await asyncio.to_thread(
+            get_effective_int,
+            "PROXY_RATE_LIMIT",
+            600,
+            db_key="proxy_rate_limit",
+            minimum=0,
+            maximum=100000,
         )
     else:
         try:

@@ -1,17 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-本地离线 CRS 解析与栅格重投影服务（基于 pyproj + rasterio）。
-
-职责：
-1. 利用本地 pyproj PROJ SQLite 数据库解析任意 EPSG / URN / WKT1 / WKT2 / ESRI PRJ / +proj= 定义，
-   无需依赖外网 epsg.io，支持离线与内网部署。
-2. 对西安 80（4610）/ 北京 54（4214）及其分带投影等缺乏显式基准转换参数的老坐标系生成
-   datumWarning 提示；可用三/七参数（Helmert）表达的基准转换折算为 +towgs84 随 proj4 下发。
-3. 使用 rasterio.warp.reproject 将任意投影 GeoTIFF 重投影为规范的 EPSG:4326 或 EPSG:3857。
-
-安全约束（V3.7.43 评审 P0 修复）：上传字节只允许按 **GeoTIFF** 驱动打开。GDAL 默认按内容
-自动识别驱动，VRT（VRTRawRasterBand 可指向服务器本地文件）与 WMS / WCS 等驱动会让
-「重投影」变成任意文件读取或服务器端请求中转，必须双重拦截（文件头嗅探 + 驱动固定）。
+本地离线 CRS 解析与栅格重投影服务（基于 pyproj + rasterio，按需懒导入加速冷启动）。
 """
 
 from __future__ import annotations
@@ -22,15 +11,6 @@ import re
 import warnings
 from functools import lru_cache
 from typing import Any, Dict, Optional, Tuple
-
-import numpy as np
-import rasterio
-from pyproj import CRS
-from pyproj.transformer import TransformerGroup
-from pyproj.exceptions import CRSError
-from rasterio.enums import ColorInterp
-from rasterio.io import MemoryFile
-from rasterio.warp import Resampling, calculate_default_transform, reproject
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +59,10 @@ def _extract_epsg_code(query: str) -> Optional[int]:
     return None
 
 
-def _crs_for_datum_check(crs: CRS) -> CRS:
+def _crs_for_datum_check(crs: Any) -> Any:
     """名称未知（裸 PROJ 串解析出的 CRS）时按权威编码重建，使基准名称可用于判定。"""
+    from pyproj import CRS
+
     if str(crs.name or "").strip().lower() not in ("", "unknown", "unnamed"):
         return crs
     try:
@@ -105,13 +87,15 @@ def _has_effective_towgs84(proj4_text: str) -> bool:
     return len(values) in (3, 7) and any(abs(v) > 1e-9 for v in values)
 
 
-def _resolve_datum_shift(crs: CRS) -> str:
+def _resolve_datum_shift(crs: Any) -> str:
     """求 crs → WGS84 的最佳可用基准转换。
 
     Returns:
         ``+towgs84=...`` 片段（无可用单步 Helmert 或多步流水线则返回空串）。
         兼容 ``inv proj=helmert`` 逆变换（对 7 参数整体取反）与 coordinate_frame 旋转符号约定。
     """
+    from pyproj.transformer import TransformerGroup
+
     try:
         if not (crs.is_projected or crs.is_geographic):
             return ""
@@ -157,7 +141,7 @@ def _resolve_datum_shift(crs: CRS) -> str:
     return "+towgs84=" + ",".join(f"{v:.10g}" for v in values)
 
 
-def _build_datum_warning(crs: CRS) -> str:
+def _build_datum_warning(crs: Any) -> str:
     """检查是否为缺少显式七参数转换的老坐标系（如西安 80 / 北京 54）。"""
     try:
         checked = _crs_for_datum_check(crs)
@@ -181,7 +165,7 @@ def _build_datum_warning(crs: CRS) -> str:
     return ""
 
 
-def _crs_proj4(crs: CRS) -> str:
+def _crs_proj4(crs: Any) -> str:
     """CRS 的 proj4 串：在 PROJ 导出结果上补齐本地数据库可用的 Helmert 基准转换参数。
 
     PROJ ≥ 6 的 ``CRS.to_proj4()`` 只回写定义自带的 TOWGS84，不带 EPSG 数据库里的
@@ -206,8 +190,11 @@ def _crs_proj4(crs: CRS) -> str:
     return f"{proj4_text} {towgs84}"
 
 
-def parse_crs(query: str) -> CRS:
+def parse_crs(query: str) -> Any:
     """解析用户输入的任意坐标系定义（EPSG / URN / WKT1 / WKT2 / ESRI PRJ / +proj=）。"""
+    from pyproj import CRS
+    from pyproj.exceptions import CRSError
+
     raw = str(query or "").strip()
     if not raw:
         raise ValueError("坐标系定义不能为空")
@@ -240,6 +227,8 @@ def parse_crs(query: str) -> CRS:
 
 def get_epsg_proj4(epsg_code: str | int) -> Optional[str]:
     """从本地 pyproj 数据库查询 EPSG 对应的 proj4 字符串。"""
+    from pyproj import CRS
+
     code = str(epsg_code or "").strip()
     if not re.fullmatch(r"\d{3,6}", code):
         return None
@@ -323,8 +312,10 @@ class UnsupportedRasterError(ValueError):
     """上传内容不是可重投影的 GeoTIFF（文件头、驱动或地理参考不满足要求）。"""
 
 
-def _select_resampling(dtype: str, band_count: int, palette: bool = False) -> Resampling:
+def _select_resampling(dtype: str, band_count: int, palette: bool = False) -> Any:
     """调色板 / 单波段分类 / 非 8 位多波段整型选近邻，连续浮点与 8 位多波段影像选双线性。"""
+    from rasterio.enums import Resampling
+
     if palette:
         return Resampling.nearest
     if dtype.startswith("float"):
@@ -383,6 +374,13 @@ def reproject_geotiff_bytes(
     normalized_target = str(target_crs or "EPSG:4326").strip().upper()
     if normalized_target not in ALLOWED_TARGET_CRS:
         raise ValueError(f"不支持的目标坐标系：{normalized_target}（仅支持 EPSG:4326 / EPSG:3857）")
+
+    import numpy as np
+    import rasterio
+    from pyproj import CRS
+    from rasterio.enums import ColorInterp
+    from rasterio.io import MemoryFile
+    from rasterio.warp import Resampling, calculate_default_transform, reproject
 
     dst_crs_obj = CRS.from_user_input(normalized_target)
     dst_crs_ri = rasterio.crs.CRS.from_wkt(dst_crs_obj.to_wkt())

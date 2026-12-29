@@ -184,7 +184,8 @@ describe('ExtentPicker / CesiumExtentPicker overlay click-through & lifecycle', 
             });
             inter.setupInteractions();
             mouseMoveAction({ endPosition: { x: 10, y: 20 } });
-            expect(scene.pick).toHaveBeenCalledTimes(1);
+            // P2.1: MOUSE_MOVE 不再无条件调用 scene.pick/pickPosition，直接回退 CPU globe.pick 穿透非交互叠加层
+            expect(scene.pick).not.toHaveBeenCalled();
             expect(scene.pickPosition).not.toHaveBeenCalled();
             expect(scene.globe.pick).toHaveBeenCalledTimes(1);
             expect(onCoordinatePick).toHaveBeenCalledWith({
@@ -192,6 +193,32 @@ describe('ExtentPicker / CesiumExtentPicker overlay click-through & lifecycle', 
                 lat: expect.any(Number),
                 height: 3,
             });
+
+            // V3.7.63: 存在可见 3D Tileset 且有可见非交互叠加层时，须先 scene.pick 过滤虚假深度
+            const overlayViewer = {
+                ...viewer,
+                entities: { values: [overlayEntity] },
+                scene: {
+                    ...scene,
+                    primitives: {
+                        length: 1,
+                        get: () => ({ show: true, isCesium3DTileset: true, root: {} }),
+                    },
+                    pick: vi.fn(() => ({ id: overlayEntity })),
+                    pickPosition: vi.fn(() => ({ x: 9, y: 9, z: 9 })),
+                    globe: { ellipsoid: {}, pick: vi.fn(() => globeHit) },
+                },
+            };
+            const overlayInter = useCesiumInteractions({
+                getViewer: () => overlayViewer,
+                getCesium: () => Cesium,
+                onCoordinatePick,
+            });
+            overlayInter.setupInteractions();
+            mouseMoveAction({ endPosition: { x: 12, y: 24 } });
+            expect(overlayViewer.scene.pick).toHaveBeenCalledTimes(1);
+            expect(overlayViewer.scene.pickPosition).not.toHaveBeenCalled();
+            expect(overlayViewer.scene.globe.pick).toHaveBeenCalledTimes(1);
         } finally {
             globalThis.requestAnimationFrame = origRaf;
         }
