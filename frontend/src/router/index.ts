@@ -22,6 +22,7 @@ import { useUrlParamStore } from '@common/url-state/stores/useUrlParamStore';
 import { hideLoading, showLoading } from '@common/ui/loading';
 import { translate as t } from '@common/app/useLocale';
 import {
+    buildUserTypeTag,
     persistPositionCode,
     persistPositionCodeFromUrl,
     getAuthToken,
@@ -113,6 +114,16 @@ function readShareFlagFromRoute(route: RouteLocationNormalized) {
     return normalizeBinaryFlag(shareFlag, '0') === '1';
 }
 
+function stripUtFromPath(fullPath: string): string {
+    const [pathPart, queryPart = ''] = String(fullPath || '/home').split('?');
+    if (!queryPart) return pathPart || '/home';
+    const params = new URLSearchParams(queryPart);
+    if (!params.has('ut')) return fullPath;
+    params.delete('ut');
+    const nextQuery = params.toString();
+    return nextQuery ? `${pathPart}?${nextQuery}` : pathPart;
+}
+
 function cacheRoutePositionCode(route: RouteLocationNormalized) {
     const routePosCode = readRouteQueryValue(route, 'p');
     if (routePosCode) {
@@ -187,7 +198,7 @@ export async function authNavigationGuard(
             cacheRoutePositionCode(to);
             return {
                 name: 'register',
-                query: { redirect: to.fullPath },
+                query: { redirect: stripUtFromPath(to.fullPath) },
             };
         }
     }
@@ -223,7 +234,7 @@ export async function authNavigationGuard(
             } else {
                 return {
                     name: 'register',
-                    query: { redirect: to.fullPath },
+                    query: { redirect: stripUtFromPath(to.fullPath) },
                 };
             }
         }
@@ -232,7 +243,7 @@ export async function authNavigationGuard(
             cacheRoutePositionCode(to);
             return {
                 name: 'register',
-                query: { redirect: to.fullPath },
+                query: { redirect: stripUtFromPath(to.fullPath) },
             };
         }
 
@@ -241,7 +252,8 @@ export async function authNavigationGuard(
                 hideDelayMs: MAP_ENGINE_LOADING_HIDE_DELAY_MS,
             });
             shouldRelayLoadingToHome = true;
-            return { name: 'home' };
+            const ut = buildUserTypeTag(authStore.user || getAuthUser());
+            return ut ? { name: 'home', query: { ut } } : { name: 'home' };
         }
 
         if (isHomeRoute) {
