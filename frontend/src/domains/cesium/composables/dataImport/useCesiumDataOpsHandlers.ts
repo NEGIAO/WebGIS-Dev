@@ -10,7 +10,7 @@
  * - getCesium：Cesium 运行时获取函数
  * - isComponentUnmounted：宿主组件卸载标记 getter（卸载后拒绝异步操作）
  */
-import { setTilesetMaterialMode } from './dataSourceDisplay';
+import { setTilesetBrightness, setTilesetMaterialMode } from './dataSourceDisplay';
 
 export function createCesiumDataOpsHandlers({
     dataImport,
@@ -122,6 +122,21 @@ export function createCesiumDataOpsHandlers({
     }
 
     /**
+     * 调整 3D Tiles 环境光亮度系数（主要影响保留原始 PBR 材质的模型）
+     */
+    function handleDataSetBrightness({ id, brightness }: { id: string; brightness: number }) {
+        if (isComponentUnmounted()) return;
+        const CesiumRuntime = getCesium();
+        if (!CesiumRuntime) return;
+        const record = dataImport.loadedDataSources.value.find((ds: any) => ds.id === id);
+        if (!record || record.type !== '3dtiles') return;
+        const next = Math.min(4, Math.max(0.2, Number(brightness) || 1));
+        setTilesetBrightness(CesiumRuntime, record, next);
+        record.brightness = next;
+        dataImport.getViewer?.()?.scene?.requestRender?.();
+    }
+
+    /**
      * 打开文件选择器选择 3D Tiles ZIP 包
      * 选中后通过 loadDataFiles 自动路由到 loadTilesetFromZip
      * 注意：input 必须挂载到 DOM 中才能可靠触发 click 事件
@@ -216,6 +231,7 @@ export function createCesiumDataOpsHandlers({
         handleDataSetHeight,
         handleImportTilesetSample,
         handleDataSetMaterial,
+        handleDataSetBrightness,
         handleImportTilesetZip,
         handleImportTilesetFolder,
         handleGltfCoordConfirm,

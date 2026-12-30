@@ -218,6 +218,29 @@
                         <span class="opacity-value">{{ Math.round(item.value ?? 0) }}m</span>
                     </div>
                     <div
+                        v-else-if="item.key === 'set-brightness'"
+                        class="menu-opacity-item"
+                    >
+                        <component
+                            :is="item.icon"
+                            v-if="item.icon"
+                            class="menu-icon"
+                            :size="13"
+                            :stroke-width="1.8"
+                        />
+                        <span class="menu-item-label">{{ item.label }}</span>
+                        <input
+                            type="range"
+                            class="opacity-slider"
+                            :min="item.slider?.min ?? 0.2"
+                            :max="item.slider?.max ?? 4"
+                            :step="item.slider?.step || 0.1"
+                            :value="item.value ?? 1"
+                            @input="handleBrightnessChange"
+                        />
+                        <span class="opacity-value">{{ Number(item.value ?? 1).toFixed(1) }}×</span>
+                    </div>
+                    <div
                         v-else-if="item.key === 'set-material'"
                         class="menu-opacity-item menu-select-item"
                     >

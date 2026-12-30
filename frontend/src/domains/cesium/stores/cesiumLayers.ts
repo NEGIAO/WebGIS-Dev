@@ -288,6 +288,17 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         adapter?.setMaterialMode?.(id, mode);
     }
 
+    /** 3D Tiles 环境光亮度系数调节（回写 record 供 TOC 滑杆取值） */
+    function setBrightness(id: string, brightness: number): void {
+        const safe = Math.min(4, Math.max(0.2, Number(brightness) || 1));
+        const record = getRecord(id);
+        if (record) {
+            record.brightness = safe;
+            triggerRef(records);
+        }
+        adapter?.setBrightness?.(id, safe);
+    }
+
     /** 三维矢量面图层高度拉伸字段切换（空字符串表示不拉伸并恢复贴地；大数据量时会弹风险确认） */
     async function setExtrusionField(id: string, field: string): Promise<boolean> {
         const record = getRecord(id);
@@ -581,6 +592,7 @@ export const useCesiumLayersStore = defineStore('cesiumLayers', () => {
         purgeRecord,
         setBaseHeight,
         setMaterialMode,
+        setBrightness,
         setExtrusionField,
         requestReposition,
         requestStretchHeight,

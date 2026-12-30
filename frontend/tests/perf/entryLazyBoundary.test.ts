@@ -16,7 +16,7 @@ import {
 } from '@common/data-import/importActivityBridge';
 import { useImportActivity } from '@common/data-import/useImportActivity';
 import { confirm, confirmState, settleConfirm } from '@common/ui/confirm';
-import { Instance as AppInstance } from '@/App';
+import { overlayDialogState } from '@common/ui/overlayDialog';
 import { createPinia, setActivePinia } from 'pinia';
 import type { ImportTaskSummary } from '@common/data-import/pipeline/types';
 
@@ -93,26 +93,24 @@ describe('W1-A entry lazy boundaries', () => {
         }
     });
 
-    it('mounts UiConfirmHost lazily only after confirm() is invoked', async () => {
+    it('routes confirm() directly through the unified GlobalLoading overlay without UiConfirmHost', async () => {
         setActivePinia(createPinia());
         settleConfirm(false);
-        const scope = effectScope();
         try {
-            const app = scope.run(() => new AppInstance())!;
             expect(confirmState.open).toBe(false);
-            expect(app.confirmHostMounted.value).toBe(false);
+            expect(overlayDialogState.open).toBe(false);
 
             const pending = confirm({ message: '确认执行操作？' });
             await Promise.resolve();
             expect(confirmState.open).toBe(true);
-            expect(app.confirmHostMounted.value).toBe(true);
+            expect(overlayDialogState.open).toBe(true);
+            expect(overlayDialogState.options?.message).toBe('确认执行操作？');
 
             settleConfirm(true);
             expect(await pending).toBe(true);
-            // 挂载后保持常驻，避免二次弹窗重复异步加载
-            expect(app.confirmHostMounted.value).toBe(true);
+            expect(confirmState.open).toBe(false);
+            expect(overlayDialogState.open).toBe(false);
         } finally {
-            scope.stop();
             settleConfirm(false);
         }
     });

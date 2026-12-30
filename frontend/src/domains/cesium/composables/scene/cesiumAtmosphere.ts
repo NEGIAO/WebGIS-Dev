@@ -1,9 +1,12 @@
-export function configureSolarLighting(viewer: any) {
+export const DEFAULT_SUN_LIGHT_INTENSITY = 2.2;
+
+export function configureSolarLighting(viewer: any, Cesium?: any, intensity = DEFAULT_SUN_LIGHT_INTENSITY) {
     const scene = viewer?.scene;
     const globe = scene?.globe;
     if (!scene || !globe) return;
 
     globe.enableLighting = true;
+    configureSunLight(scene, Cesium, intensity);
 
     if (scene.sun) {
         scene.sun.show = true;
@@ -178,19 +181,20 @@ export function restoreRealisticAtmosphere(viewer: any, Cesium: any, snapshot: a
     scene.requestRender?.();
 }
 
-function configureSunLight(scene: any, Cesium: any) {
+function configureSunLight(scene: any, Cesium: any, intensity = 2.35) {
+    const safeIntensity = Number.isFinite(Number(intensity)) ? Math.max(0.2, Number(intensity)) : 2.35;
     if (Cesium?.SunLight) {
         try {
             scene.light = new Cesium.SunLight({
                 color: Cesium.Color?.WHITE,
-                intensity: 2.35,
+                intensity: safeIntensity,
             });
         } catch {
             scene.light = new Cesium.SunLight();
         }
     }
 
-    setIfExists(scene.light, 'intensity', 2.35);
+    setIfExists(scene.light, 'intensity', safeIntensity);
 }
 
 function configureSceneFog(scene: any) {

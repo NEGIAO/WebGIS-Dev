@@ -11,6 +11,7 @@ import {
 } from 'vue';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
+import { promptOverlay } from '@common/ui/loading';
 import { getRuntimeMapTokensSync } from '@common/services/runtimeMapTokens';
 
 type EmitsType = ('close' | 'open-detail' | 'submit' | 'update:poiId' | 'update:jsonText')[];
@@ -164,11 +165,15 @@ export class Instance {
 		} catch {
 			/* ignored */
 		}
-		if (typeof window.prompt === 'function') {
-			const fallbackText = window.prompt(this.t('layer.aoiPastePrompt'), this.props.jsonText || '');
-			if (fallbackText !== null) {
-				this.emit('update:jsonText', fallbackText);
-			}
+		const fallbackText = await promptOverlay({
+			title: this.t('layer.aoiInjectTitle'),
+			message: this.t('layer.aoiPastePrompt'),
+			defaultValue: this.props.jsonText || '',
+			multiline: true,
+			rows: 6,
+		});
+		if (fallbackText !== null) {
+			this.emit('update:jsonText', fallbackText);
 		}
 	};
 }

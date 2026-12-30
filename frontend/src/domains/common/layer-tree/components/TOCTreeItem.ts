@@ -97,6 +97,7 @@ const MENU_ICONS: Record<string, any> = {
 	'export-extent-layer': Layers,
 	'set-height': MoveVertical,
 	'set-material': Sparkles,
+	'set-brightness': Sparkles,
 	'set-extrusion-field': Cuboid,
 	'fit-terrain': Mountain,
 	'fit-terrain-view': Scan,
@@ -283,6 +284,7 @@ export class Instance {
 			// 三维数据专属（cesium:* 节点扩展字段）
 			canSetHeight: !!actions.setHeight && !!this.props.node?.heightRange,
 			canSetMaterial: !!actions.setMaterial,
+			canSetBrightness: !!actions.setBrightness,
 			canSetExtrusionField: !!actions.setExtrusionField,
 			canReposition: !!actions.reposition,
 			canFitTerrain: !!actions.fitTerrain,
@@ -292,6 +294,7 @@ export class Instance {
 			heightRange: this.props.node?.heightRange || null,
 			currentHeight: this.props.node?.baseHeight ?? 0,
 			materialMode: this.props.node?.materialMode || 'gradient',
+			brightness: Number.isFinite(Number(this.props.node?.brightness)) ? Number(this.props.node.brightness) : 1.0,
 			extrusionField: String(this.props.node?.extrusionField ?? ''),
 			extrusionFields: Array.isArray(this.props.node?.extrusionFields) ? this.props.node.extrusionFields : [],
 		};
@@ -473,6 +476,13 @@ export class Instance {
 			? (event.target as HTMLSelectElement).value
 			: String(event);
 		this.emitAction('data-set-material', { layerId: this.props.node.id, mode });
+	};
+
+	/** 三维数据：调节 3D Tiles 环境光亮度系数（滑杆连续交互） */
+	public handleBrightnessChange = (event: Event) => {
+		const value = (event.target as HTMLInputElement).value;
+		const brightness = Math.min(4, Math.max(0.2, Number(value) || 1));
+		this.emitAction('data-set-brightness', { layerId: this.props.node.id, brightness });
 	};
 
 	/** 三维矢量数据：切换高度拉伸字段 */

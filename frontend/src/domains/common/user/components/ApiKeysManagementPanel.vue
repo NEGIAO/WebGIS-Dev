@@ -1761,7 +1761,7 @@ textarea.key-input {
     }
 }
 
-/* 确认弹窗样式已移除（V3.7.26）：改由 ui/UiDialog + ui/UiConfirmHost 统一承载 */
+/* 确认弹窗样式已移除：改由 GlobalLoading 统一遮罩承载 */
 
 /* 触屏档：标题/状态注释新增图标 glyph 同步放大（判据 pointer: coarse） */
 @media (pointer: coarse) {

@@ -135,6 +135,17 @@ function createBaseAtmosphereControls(params: any = {}) {
             tooltip: t('cesium.module.atmosphere.enableLightingTip'),
         },
         {
+            id: 'sunLightIntensity',
+            label: t('cesium.module.atmosphere.sunLightIntensity'),
+            type: 'range',
+            min: 0.2,
+            max: 6,
+            step: 0.1,
+            value: params.sunLightIntensity ?? 2.2,
+            displayValue: Number(params.sunLightIntensity ?? 2.2).toFixed(1),
+            tooltip: t('cesium.module.atmosphere.sunLightIntensityTip'),
+        },
+        {
             id: 'showGroundAtmosphere',
             label: t('cesium.module.atmosphere.showGroundAtmosphere'),
             type: 'toggle',

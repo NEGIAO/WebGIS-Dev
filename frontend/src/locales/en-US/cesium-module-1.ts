@@ -15,6 +15,8 @@ export default {
         description: 'Cesium lighting + Tellux atmosphere + optional post-effects',
         enableLighting: 'Sun lighting',
         enableLightingTip: 'Cesium globe.enableLighting: enable sun lighting map',
+        sunLightIntensity: 'Sun light intensity',
+        sunLightIntensityTip: 'Adjust scene SunLight intensity to brighten PBR 3D models at low sun angles',
         showGroundAtmosphere: 'Ground atmosphere',
         showGroundAtmosphereTip: 'globe.showGroundAtmosphere: ground atmosphere glow',
         groundAtmosphereAutoFade: 'Atmosphere height fade',

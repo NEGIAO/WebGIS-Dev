@@ -35,6 +35,7 @@ export function createFxState({ fluidPanelRef = null, playerController = null }:
     // 基础大气参数（只开启晨昏半球，其余全部关闭）
     const baseAtmosphereParams = ref({
         enableLighting: true,       // 晨昏线 - 开启
+        sunLightIntensity: 2.2,     // 场景太阳光强度（提升 PBR 模型在低太阳角下的亮度）
         showGroundAtmosphere: true, // 地面大气 - 开启（默认随高度渐隐联动，可在面板关闭）
         // 地面大气按相机高度自动渐隐：低于下限全关（市/城乡/建筑尺度），高于上限全开（省/国家级视角），中间平滑过渡
         groundAtmosphereAutoFade: true,

@@ -280,6 +280,14 @@ export function buildContextMenuItems({
                 value: capabilities.materialMode || 'gradient',
             });
         }
+        if (capabilities.canSetBrightness) {
+            threeD.push({
+                key: TOC_MENU_COMMANDS.BRIGHTNESS,
+                label: '模型亮度',
+                slider: { min: 0.2, max: 4.0, step: 0.1 },
+                value: Number.isFinite(Number(capabilities.brightness)) ? Number(capabilities.brightness) : 1.0,
+            });
+        }
         if (capabilities.canSetExtrusionField && (capabilities.extrusionFields?.length ?? 0) > 0) {
             threeD.push({
                 key: TOC_MENU_COMMANDS.EXTRUSION_FIELD,

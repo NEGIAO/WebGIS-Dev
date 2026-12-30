@@ -333,6 +333,24 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
             lastAppliedBase!.sunShow = params.sunShow;
             dirty = true;
         }
+        const nextSunIntensity = Number(params.sunLightIntensity);
+        if (Number.isFinite(nextSunIntensity) && (shouldForce || !Object.is(lastAppliedBase!.sunLightIntensity, nextSunIntensity))) {
+            const safeIntensity = Math.max(0.2, Math.min(6, nextSunIntensity));
+            if (scene.light && 'intensity' in scene.light) {
+                scene.light.intensity = safeIntensity;
+            } else if (Cesium?.SunLight) {
+                try {
+                    scene.light = new Cesium.SunLight({
+                        color: Cesium.Color?.WHITE,
+                        intensity: safeIntensity,
+                    });
+                } catch {
+                    scene.light = new Cesium.SunLight();
+                }
+            }
+            lastAppliedBase!.sunLightIntensity = nextSunIntensity;
+            dirty = true;
+        }
         if (scene.moon && (shouldForce || !Object.is(lastAppliedBase!.moonShow, params.moonShow))) {
             scene.moon.show = params.moonShow;
             lastAppliedBase!.moonShow = params.moonShow;
@@ -419,7 +437,7 @@ export function useCesiumAtmosphereAndHud(deps: UseCesiumAtmosphereAndHudDeps) {
         () => {
             const p = baseAtmosphereParams.value || {};
             return [
-                p.enableLighting, p.showGroundAtmosphere, p.dynamicAtmosphereLighting,
+                p.enableLighting, p.sunLightIntensity, p.showGroundAtmosphere, p.dynamicAtmosphereLighting,
                 p.dynamicAtmosphereLightingFromSun, p.atmosphereLightIntensity, p.atmosphereHueShift,
                 p.atmosphereSaturationShift, p.atmosphereBrightnessShift, p.lightingFadeInDistance,
                 p.lightingFadeOutDistance, p.nightFadeInDistance, p.nightFadeOutDistance,

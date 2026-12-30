@@ -21,13 +21,22 @@ export const TILESET_JSON_INDICATOR = 'tileset.json';
 
 import { getTileLevel, readDirRecursive, rewriteTilesetContentUrls } from './tileset/tilesetPath';
 import { fitTilesetToTerrain, isGeoreferencedTileset } from './tileset/tilesetTerrainFit';
-import { applyTilesetMaterial } from './tileset/tilesetMaterial';
+import {
+    DEFAULT_GEOREF_TILESET_BRIGHTNESS,
+    applyTilesetBrightness,
+    applyTilesetMaterial,
+} from './tileset/tilesetMaterial';
 import { STABLE_TILESET_DISPLAY_OPTIONS, withCesiumTilesetResourceBudget } from '../../resourceBudget';
 import { isViewerAlive } from '../../../utils/viewerGuard';
 
 // 对外契约再导出（useCesiumDataImport / tilesetGroundStrategy / useCesiumLayers 依赖）
 export { fitTilesetToTerrain, refitTilesetToTerrain } from './tileset/tilesetTerrainFit';
-export { MATERIAL_MODES, applyTilesetMaterial } from './tileset/tilesetMaterial';
+export {
+    MATERIAL_MODES,
+    DEFAULT_GEOREF_TILESET_BRIGHTNESS,
+    applyTilesetBrightness,
+    applyTilesetMaterial,
+} from './tileset/tilesetMaterial';
 export {
     loadSampleTileset,
     loadSampleBaimoTileset,
@@ -163,7 +172,9 @@ export async function loadTilesetFromFileMap({
     viewer.scene.primitives.add(tileset);
     // V3.7.38：坐标回注产出的 3D Tiles 保留 AI/Blender 原始材质，普通建筑体默认高度渐变。
     const materialMode = isGeorefTileset ? 'none' : 'gradient';
+    const brightness = isGeorefTileset ? DEFAULT_GEOREF_TILESET_BRIGHTNESS : 1.0;
     if (!isGeorefTileset) applyTilesetMaterial(tileset, 'gradient', Cesium);
+    else applyTilesetBrightness(tileset, brightness, Cesium);
 
     const record = {
         id,
@@ -177,6 +188,7 @@ export async function loadTilesetFromFileMap({
         fitResidual,
         terrainFitSamples: baseSamples,
         materialMode,
+        brightness,
         // V3.7.38：已锁定地理坐标（root.transform 为权威位姿），导入后不再自动贴地
         georeferenced: isGeorefTileset,
     };
@@ -243,7 +255,9 @@ export async function loadTilesetJSON({
         const id = `tileset_${++nextId.current}`;
         viewer.scene.primitives.add(tileset);
         const materialMode = isGeorefTileset ? 'none' : 'gradient';
+        const brightness = isGeorefTileset ? DEFAULT_GEOREF_TILESET_BRIGHTNESS : 1.0;
         if (!isGeorefTileset) applyTilesetMaterial(tileset, 'gradient', Cesium);
+        else applyTilesetBrightness(tileset, brightness, Cesium);
 
         const record = {
             id,
@@ -256,6 +270,7 @@ export async function loadTilesetJSON({
             fitResidual,
             terrainFitSamples: baseSamples,
             materialMode,
+            brightness,
             georeferenced: isGeorefTileset,
         };
         loadedDataSources.value = [...loadedDataSources.value, record];

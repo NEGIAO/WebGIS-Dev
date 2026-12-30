@@ -67,6 +67,7 @@ export interface UseCesiumLayerAdapterDeps {
     zoomToRemoteService: (serviceId: string) => any;
     getRsvcHandlers: () => {
         setMaterial?: (payload: any) => void;
+        setBrightness?: (payload: any) => void;
         reposition?: (payload: any) => void;
         stretchHeight?: (payload: any) => void;
     };
@@ -462,6 +463,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 max: Math.max(Math.ceil(center + 100), Math.floor(center - 100) + 1),
             };
             base.materialMode = String(item.materialMode || 'gradient');
+            base.brightness = Number.isFinite(Number(item.brightness)) ? Number(item.brightness) : 1.0;
         } else if (item.type === 'gltf') {
             base.baseHeight = Number(item.modelHeightOffset) || 0;
         } else if (item.type === 'tif') {
@@ -710,6 +712,9 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         },
         setMaterialMode(id: string, mode: string) {
             getRsvcHandlers().setMaterial?.({ id, mode });
+        },
+        setBrightness(id: string, brightness: number) {
+            getRsvcHandlers().setBrightness?.({ id, brightness });
         },
         async setExtrusionField(id: string, field: string) {
             const record = findImportRecord(id);

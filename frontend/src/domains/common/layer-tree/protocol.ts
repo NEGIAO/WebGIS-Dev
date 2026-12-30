@@ -70,6 +70,7 @@ export const TOC_MENU_COMMANDS = Object.freeze({
     // 三维数据专属（cesium:* 节点，由 cesiumTocActions 消费）
     SET_HEIGHT: 'set-height',
     MATERIAL: 'set-material',
+    BRIGHTNESS: 'set-brightness',
     EXTRUSION_FIELD: 'set-extrusion-field',
     REPOSITION: 'reposition',
     STRETCH_HEIGHT: 'stretch-height',

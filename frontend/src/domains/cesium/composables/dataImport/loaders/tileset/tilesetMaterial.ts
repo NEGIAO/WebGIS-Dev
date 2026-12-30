@@ -30,6 +30,28 @@ export const MATERIAL_MODES = {
     none: '原始材质',
 };
 
+/** 坐标回注 3D Tiles（保留 PBR 原始材质）的默认环境光亮度系数 */
+export const DEFAULT_GEOREF_TILESET_BRIGHTNESS = 1.8;
+
+/**
+ * 调节 3D Tiles 模型的环境补光亮度（ImageBasedLighting）。
+ * 主要作用于保留原始 PBR 材质（materialMode === 'none'）的 GLB / glTF 模型，
+ * 避免低太阳高度角或背光面过暗，且不破坏原始贴图色相。
+ */
+export function applyTilesetBrightness(tileset: any, brightness: number, Cesium: any): void {
+    if (!tileset || !Cesium) return;
+    const raw = Number(brightness);
+    const factor = Number.isFinite(raw) ? Math.min(4, Math.max(0.2, raw)) : 1;
+    const ibl = tileset.imageBasedLighting;
+    if (ibl && Cesium.Cartesian2) {
+        ibl.imageBasedLightingFactor = new Cesium.Cartesian2(factor, factor);
+    } else if (Cesium.ImageBasedLighting && Cesium.Cartesian2) {
+        tileset.imageBasedLighting = new Cesium.ImageBasedLighting({
+            imageBasedLightingFactor: new Cesium.Cartesian2(factor, factor),
+        });
+    }
+}
+
 /**
  * 每个 tileset 上一次应用的材质状态。
  * 用途：区分「必须重建（换模式 / 跨半透明边界）」与「只改 alpha（更新 uniform）」。
