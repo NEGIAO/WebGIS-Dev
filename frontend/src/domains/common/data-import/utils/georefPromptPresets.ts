@@ -226,6 +226,25 @@ export const GEOREF_PROMPT_PRESETS: readonly GeorefPromptPreset[] = [
 /** 默认方向：超分辨率重建。 */
 export const DEFAULT_GEOREF_PROMPT_PRESET_ID: GeorefPromptPresetId = 'superResolution';
 
+/** 一键全流程中默认自动衔接第 4 步矢量化的语义提取/分类预设集合 */
+export const AUTO_VECTORIZE_PRESET_IDS: ReadonlySet<GeorefPromptPresetId> = new Set<GeorefPromptPresetId>([
+    'croplandParcel',
+    'landCoverClassify',
+    'roadExtract',
+    'buildingExtract',
+    'waterExtract',
+    'vegetationExtract',
+]);
+
+/** 判断预设是否应在默认一键模式下自动开启矢量化 */
+export function isAutoVectorizePromptPreset(id: string | null | undefined): boolean {
+    return Boolean(id && AUTO_VECTORIZE_PRESET_IDS.has(id as GeorefPromptPresetId));
+}
+
+/** 一键全流程支持的 9 项栅格 AI 任务（排除 3D Blender） */
+export const ONE_CLICK_PROMPT_PRESETS: readonly GeorefPromptPreset[] =
+    GEOREF_PROMPT_PRESETS.filter((preset) => preset.id !== 'model3dBlender');
+
 /** 按 id 取预设；未知 id 回落到默认项，避免旧持久化值导致空提示词。 */
 export function resolveGeorefPromptPreset(id: string | null | undefined): GeorefPromptPreset {
     return (

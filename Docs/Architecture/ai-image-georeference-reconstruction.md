@@ -1,6 +1,8 @@
 # AI 影像地理重建与影像矢量化架构（GeoTIFF / GeoJSON / 3D Tiles / Raster-to-Vector）
 
-> 状态：**已实现并持续加固**（设计批准 2026-12-11，V3.7.28 落地；V3.7.29–V3.7.37 陆续补强；V3.7.38 扩展 2D 矢量与 3D 模型；2026-12-25 补齐影像矢量化（Raster-to-Vector）全栈闭环、5×5 圆盘去鬼影/锁角 Taubin 平滑与真实高德样本调优；2026-12-30 集成通用 AI 生图 API 与三通道步骤 3 重构）
+> 状态：**已实现并持续加固**（设计批准 2026-12-11，V3.7.28 落地；V3.7.29–V3.7.37 陆续补强；V3.7.38 扩展 2D 矢量与 3D 模型；2026-12-25 补齐影像矢量化（Raster-to-Vector）全栈闭环、5×5 圆盘去鬼影/锁角 Taubin 平滑与真实高德样本调优；2026-12-30 集成通用 AI 生图 API 并升级为「一键全流程 + 分步/第三方」双模式）
+
+> **2026-12-30 更新（双模式重构 · 一键全流程后端异步调度）**：`GeorefStudio` 默认入口切换为 **`auto` 一键全流程模式**（`GeorefOneClickWorkbench.vue/.ts` + `useGeorefPipeline.ts`），支持用户不下载任何中间文件，由后端 `pipeline_engine.py` / `pipeline_router.py`（`POST /api/georef/pipeline/start`、`GET /api/georef/pipeline/{job_id}`、`POST /api/georef/pipeline/{job_id}/cancel`、`GET /api/georef/staged/{raster_id}/vector`）依次执行准备影像、AI 生图（平台/自定义，仅成功后扣额）、回注暂存 GeoTIFF 与可选自动矢量化（暂存 `.geojson`，0 要素或非致命错误降级保留 GeoTIFF）。前端采用面板内实时阶段时间轴与渐进前后对比（无全屏阻塞遮罩），完成后自动显示到地图且**零强制浏览器下载**，支持按需下载或一键跳转至 `manual` 分步/第三方工作台第 4 步精调参数。
 
 > **2026-12-30 更新（通用生图 API 集成）**：步骤 3（栅格 GeoTIFF 模式）新增 `platform`（平台后台 L2 配置）/ `custom`（用户自带 API URL + Token，经后端 SSRF 护栏转发）/ `manual`（外部平台手动上传）三通道。后端新增独立模块 `ai_generate_config.py`、`ai_generate_engine.py`、`ai_generate_router.py`（挂载 `/api/georef/{ai-config,ai-generate,staged/{id}/source-image}` 与 `/api/admin/georef/ai-config`），支持 `auto` / `openai_edits` / `openai_chat` / `openai_generations` / `gemini` / `generic_multipart` 多协议适配与一次往返自动回注暂存 GeoTIFF + 原图缓存。前端新增 `useGeorefAiGenerate.ts`、`GeorefAiGenerateWorkbench.vue/.ts`，并在 `ApiKeysManagementPanel` 新增管理员平台生图 API 配置卡片。
 > 功能定位：把地图框选范围导出为**无坐标 PNG**供外部 AI/Blender/Agent 编辑（超分、要素提取、语义分割、矢量建模、三维建模），再把外部产物**无损锚定回原地理范围**：栅格 → GeoTIFF、局部 GeoJSON → RFC 7946 WGS84 GeoJSON、局部 GLB → 3D Tiles 1.1 ZIP；同时支持**纯本地影像矢量化**（带坐标 GeoTIFF 直入或 AI 分类/透明底图 ± `.georef.json` 一步直出），生成精确 RFC 7946 WGS84 GeoJSON 并按类别自动分色加载至 2D 地图与 TOC 参与属性查看和量测。

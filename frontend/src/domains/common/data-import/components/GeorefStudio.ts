@@ -10,15 +10,17 @@ import {
 import {
     Archive, ArrowLeft, ArrowRight, Box, Check, CheckCircle2, ChevronDown, ChevronUp,
     Clipboard, Download, FileText, HardDrive, ImagePlus, KeyRound, Layers, Loader2, RefreshCw,
-    Shapes, Sparkles, TriangleAlert, Upload, X,
+    Shapes, SlidersHorizontal, Sparkles, TriangleAlert, Upload, X, XCircle,
 } from '@lucide/vue';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import AccordionCard from '@common/ui/AccordionCard.vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
 import GeorefAiGenerateWorkbench from './GeorefAiGenerateWorkbench.vue';
+import GeorefOneClickWorkbench from './GeorefOneClickWorkbench.vue';
+import GeorefPipelineProgress from './GeorefPipelineProgress.vue';
 import GeorefVectorizeWorkbench from './GeorefVectorizeWorkbench.vue';
 import { loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
-import { formatMetric } from '@common/data-import/utils/georefTransfer';
+import { formatMetric, metadataToBlob } from '@common/data-import/utils/georefTransfer';
 import type { GeorefAspectRatioId } from '@common/data-import/utils/georefAspectRatio';
 import {
     CROPLAND_PARCEL_SAMPLE_COLORS,
@@ -31,7 +33,16 @@ import {
 import { copyToClipboard } from '@common/utils/clipboard';
 import { useMessage } from '@common/shell/useMessage';
 import { useLocale } from '@common/app/useLocale';
-import { buildGeorefPromptText, type GeorefRestoreMode } from '../utils/georefPromptBuilder';
+import {
+    GEOREF_LOCAL_TIF_TIER_DEFS,
+    GEOREF_QUALITY_TIER_DEFS,
+    GEOREF_RATIO_PREVIEW_BOXES,
+    buildGeorefAutoParamSummary,
+    buildGeorefAutoSteps,
+    buildGeorefContextPills,
+    buildGeorefPromptText,
+    type GeorefRestoreMode,
+} from '../utils/georefPromptBuilder';
 import {
     bindBasemapSyncHost,
     pushBasemapToMapHost,
@@ -45,6 +56,8 @@ import {
 } from '../composables/useGeorefExport';
 import { useGeorefRestore } from '../composables/useGeorefRestore';
 import { useGeorefAiGenerate, type GeorefAiGenerateController } from '../composables/useGeorefAiGenerate';
+import { useGeorefPipeline, type GeorefPipelineController } from '../composables/useGeorefPipeline';
+import type { GeorefPipelineSnapshot } from '@/api/georef';
 import { useGeorefTiffSource, type GeorefTiffSourceController } from '../composables/useGeorefTiffSource';
 import {
     useGeorefVectorize,
@@ -54,33 +67,12 @@ import {
 
 type EmitsType = ['close', 'restore-ready'];
 type WizardStep = 1 | 2 | 3 | 4;
+type StudioMode = 'auto' | 'manual';
 const propDefine = {
     /** 面板当前是否处于可见激活态（SidePanel 使用 v-show 保活，切走或切步时自动暂隐范围框） */
     active: { type: Boolean, default: true },
 } as const;
 export type GeorefStudioProps = ExtractPropTypes<typeof propDefine>;
-
-const QUALITY_TIER_DEFS = [
-    { value: 1024, labelKey: 'georef.qualityTierStandard' },
-    { value: 1536, labelKey: 'georef.qualityTierHd' },
-    { value: 2048, labelKey: 'georef.qualityTierUltra' },
-] as const;
-
-const LOCAL_TIF_TIER_DEFS = [
-    { value: 2048, labelKey: 'georef.qualityTierUltra' },
-    { value: 1536, labelKey: 'georef.qualityTierHd' },
-    { value: 1024, labelKey: 'georef.qualityTierStandard' },
-    { value: 0, labelKey: 'georef.localTifTierNative' },
-] as const;
-
-const RATIO_PREVIEW_BOXES: Record<GeorefAspectRatioId, { width: string; height: string }> = {
-    '1:1': { width: '16px', height: '16px' },
-    '9:16': { width: '10px', height: '18px' },
-    '3:4': { width: '13px', height: '17px' },
-    '4:3': { width: '18px', height: '14px' },
-    '16:9': { width: '20px', height: '11px' },
-    free: { width: '18px', height: '14px' },
-};
 
 const COPY_FEEDBACK_MS = 1800;
 
@@ -96,8 +88,9 @@ export default defineComponent({
     components: {
         AccordionCard, Archive, ArrowLeft, ArrowRight, Box, Check, CheckCircle2, ChevronDown,
         ChevronUp, Clipboard, Download, ExtentPicker, FileText, GeorefAiGenerateWorkbench,
-        GeorefVectorizeWorkbench, HardDrive, ImagePlus, KeyRound, Layers, Loader2, RefreshCw,
-        Shapes, Sparkles, ThemedSelect, TriangleAlert, Upload, X,
+        GeorefOneClickWorkbench, GeorefPipelineProgress, GeorefVectorizeWorkbench, HardDrive,
+        ImagePlus, KeyRound, Layers, Loader2, RefreshCw, Shapes, SlidersHorizontal, Sparkles,
+        ThemedSelect, TriangleAlert, Upload, X, XCircle,
     },
     props: propDefine,
     emits: ['close', 'restore-ready'],
@@ -112,10 +105,14 @@ export class Instance {
     public t!: (key: string, params?: Record<string, any>) => string;
     private message: ReturnType<typeof useMessage>;
 
+    public studioMode = ref<StudioMode>('auto');
     public activeStep = ref<WizardStep>(1);
+    public autoParamsExpanded = ref(true);
     public bodyScrollRef = ref<HTMLElement | null>(null);
     public extentPickerRef = ref<{ hideOverlay?: () => void } | null>(null);
-    public isExtentPickerActive = computed<boolean>(() => Boolean(this.props.active) && this.activeStep.value === 1);
+    public isExtentPickerActive = computed<boolean>(() =>
+        Boolean(this.props.active) && (this.studioMode.value === 'auto' || this.activeStep.value === 1),
+    );
     public promptExpanded = ref(false);
     public promptJustCopied = ref(false);
     public promptCopiedOnce = ref(false);
@@ -126,6 +123,7 @@ export class Instance {
     private restoreState!: RestoreMembers;
     public exportState!: GeorefExportController;
     public aiGenerate!: GeorefAiGenerateController;
+    public pipeline!: GeorefPipelineController;
     public tiffSource!: GeorefTiffSourceController;
     public vectorize!: GeorefVectorizeController;
     public readonly landCoverPalette = LAND_COVER_FIXED_PALETTE;
@@ -188,28 +186,18 @@ export class Instance {
         const { dispose: _ed, scheduleEstimate: _se, refreshEstimate: _re, setExtractedExport: _ee, ...exportPublic } = this.exportState;
         void _ed; void _se; void _re; void _ee;
         Object.assign(this, exportPublic);
-
         this.restoreState = useGeorefRestore({
-            editedFile: this.dropzone.editedFile,
-            sidecarFile: this.dropzone.sidecarFile,
-            fileError: this.dropzone.fileError,
-            imageInput: this.dropzone.imageInput,
-            progressText: this.exportState.progressText,
-            outputBase: this.exportState.outputBase,
+            editedFile: this.dropzone.editedFile, sidecarFile: this.dropzone.sidecarFile,
+            fileError: this.dropzone.fileError, imageInput: this.dropzone.imageInput,
+            progressText: this.exportState.progressText, outputBase: this.exportState.outputBase,
             isUnmounted: () => this.isUnmounted,
-            onRestoreReady: (payload) => {
-                this.hideExtentOverlay();
-                this.emit('restore-ready', payload);
-            },
-            message: this.message,
-            t: this.t,
+            onRestoreReady: (payload) => { this.hideExtentOverlay(); this.emit('restore-ready', payload); },
+            message: this.message, t: this.t,
         });
         Object.assign(this, this.restoreState);
         this.aiGenerate = useGeorefAiGenerate({
-            exported: this.exportState.exported,
-            step2PromptText: this.promptText,
-            sidecarFile: this.dropzone.sidecarFile,
-            aspectRatioId: this.exportState.aspectRatioId,
+            exported: this.exportState.exported, step2PromptText: this.promptText,
+            sidecarFile: this.dropzone.sidecarFile, aspectRatioId: this.exportState.aspectRatioId,
             outputBase: this.exportState.outputBase,
             isBusyExternal: computed(() => this.exportState.exporting.value || this.restoreState.restoring.value),
             isUnmounted: () => this.isUnmounted,
@@ -222,146 +210,117 @@ export class Instance {
                     rasterId: staged.raster_id, filename, sizeBytes: staged.size_bytes,
                     width: staged.width, height: staged.height, bandCount: staged.band_count,
                     alphaPreserved: r.alphaPreserved.value, aspectWarning: r.aspectWarning.value,
-                    downscaledWarning: r.downscaledWarning.value, cachedBlob: null,
-                    sidecarFile: this.dropzone.sidecarFile.value,
+                    downscaledWarning: r.downscaledWarning.value, cachedBlob: null, sidecarFile: this.dropzone.sidecarFile.value,
                 };
                 r.restoreSummary.value = this.t('georef.restoreStagedSummary', { w: staged.width, h: staged.height });
             },
             onRawGenerated: (file) => { this.dropzone.editedFile.value = file; },
-            message: this.message,
-            t: this.t,
+            message: this.message, t: this.t,
         });
-
         this.tiffSource = useGeorefTiffSource({
-            outputBase: this.exportState.outputBase,
-            isUnmounted: () => this.isUnmounted,
-            message: this.message,
-            t: this.t,
+            outputBase: this.exportState.outputBase, isUnmounted: () => this.isUnmounted,
+            message: this.message, t: this.t,
             onExtracted: (payload) => {
                 this.exportState.setExtractedExport(payload);
                 this.autoFillSidecar(payload.metaBlob, payload.baseName);
             },
         });
-
         this.vectorize = useGeorefVectorize({
-            outputBase: this.exportState.outputBase,
-            isUnmounted: () => this.isUnmounted,
-            onVectorReady: (payload) => {
-                this.hideExtentOverlay();
-                this.emit('restore-ready', payload);
-            },
-            message: this.message,
-            t: this.t,
+            outputBase: this.exportState.outputBase, isUnmounted: () => this.isUnmounted,
+            onVectorReady: (payload) => { this.hideExtentOverlay(); this.emit('restore-ready', payload); },
+            message: this.message, t: this.t,
         });
-
+        this.pipeline = useGeorefPipeline({
+            sourceMode: this.tiffSource.sourceMode, tileTemplate: this.basemapSync.tileTemplate,
+            activePreset: this.basemapSync.activePreset, bbox: this.exportState.bbox,
+            hasExtent: this.exportState.hasExtent, maxEdge: this.exportState.maxEdge,
+            aspectRatioId: this.exportState.aspectRatioId, isZoomUnsupported: this.exportState.isZoomUnsupported,
+            localTifFile: this.tiffSource.localTifFile, localTifMaxEdge: this.tiffSource.localTifMaxEdge,
+            outputBase: this.exportState.outputBase, activePromptPresetId: this.activePromptPresetId,
+            aiGenerate: this.aiGenerate, vectorize: this.vectorize,
+            isBusyExternal: computed(() => this.exportState.exporting.value || this.restoreState.restoring.value || this.vectorize.vectorizing.value),
+            isUnmounted: () => this.isUnmounted,
+            onPipelineCompleted: (snap) => this.syncPipelineCompleted(snap),
+            onLoadToMap: (payload) => { this.hideExtentOverlay(); this.emit('restore-ready', payload); },
+            message: this.message, t: this.t,
+        });
         this.init();
     }
 
     // ── 派生状态 ──
 
-    public qualityTiers = computed(() =>
-        QUALITY_TIER_DEFS.map((item) => ({ value: item.value, label: this.t(item.labelKey) })),
+    public qualityTiers = computed(() => GEOREF_QUALITY_TIER_DEFS.map((i) => ({ value: i.value, label: this.t(i.labelKey) })));
+    public localTifEdgeTiers = computed(() => GEOREF_LOCAL_TIF_TIER_DEFS.map((i) => ({ value: i.value, label: this.t(i.labelKey) })));
+    public hasAutoProgressCard = computed(() =>
+        this.pipeline.running.value || Boolean(this.pipeline.snapshot.value) || Boolean(this.pipeline.errorMessage.value),
     );
-
-    public localTifEdgeTiers = computed(() =>
-        LOCAL_TIF_TIER_DEFS.map((item) => ({ value: item.value, label: this.t(item.labelKey) })),
-    );
-
+    public showAutoSetup = computed(() => !this.hasAutoProgressCard.value || this.autoParamsExpanded.value);
+    public autoSteps = computed(() => buildGeorefAutoSteps({
+        hasValidSource: this.pipeline.hasValidSource.value,
+        hasValidEngine: this.pipeline.hasValidEngine.value,
+        running: this.pipeline.running.value,
+        completed: this.pipeline.snapshot.value?.state === 'completed',
+        t: this.t,
+    }));
+    public autoParamSummary = computed(() => buildGeorefAutoParamSummary({
+        sourceMode: this.tiffSource.sourceMode.value,
+        basemapLabel: this.basemapSync.activePreset.value?.label || '',
+        localTifName: this.tiffSource.localTifFile.value?.name || '',
+        taskLabel: this.t(this.activePromptPreset.value.labelKey),
+        engineLabel: this.pipeline.engineMode.value === 'custom' ? this.t('georef.aiChannelCustom') : this.t('georef.aiChannelPlatform'),
+    }));
     public recommendedGooglePreset = computed(() => {
         const list = this.basemapSync.tilePresets.value;
-        const preferredIds = ['imagery_gac_preset', 'imagery_google_preset', 'google_Backend_Proxy_preset'];
-        for (const id of preferredIds) {
+        for (const id of ['imagery_gac_preset', 'imagery_google_preset', 'google_Backend_Proxy_preset']) {
             const match = list.find((preset) => preset.id === id);
             if (match) return match;
         }
         return list.find((preset) => isGoogleImageryPreset(preset)) ?? null;
     });
-
     public stepDone = computed(() => ({
         s1: Boolean(this.exportState.exported.value),
         s2: this.promptCopiedOnce.value,
         s3: Boolean(this.restoreState.lastRestoredRaster.value),
         s4: Boolean(this.vectorize.resultSummary.value?.featureCount),
     }));
-
     public steps = computed<Array<{ id: WizardStep; shortLabel: string; done: boolean }>>(() => [
         { id: 1, shortLabel: this.t('georef.step1Short'), done: this.stepDone.value.s1 },
         { id: 2, shortLabel: this.t('georef.step2Short'), done: this.stepDone.value.s2 },
         { id: 3, shortLabel: this.t('georef.step3Short'), done: this.stepDone.value.s3 },
         { id: 4, shortLabel: this.t('georef.step4Short'), done: this.stepDone.value.s4 },
     ]);
-
     public currentStepDone = computed(() => {
+        const d = this.stepDone.value;
         const s = this.activeStep.value;
-        if (s === 1) return this.stepDone.value.s1;
-        if (s === 2) return this.stepDone.value.s2;
-        if (s === 3) return this.stepDone.value.s3;
-        return this.stepDone.value.s4;
+        return s === 1 ? d.s1 : s === 2 ? d.s2 : s === 3 ? d.s3 : d.s4;
     });
-
-    public contextPills = computed<Array<{ id: string; step: WizardStep; label: string; tone: 'info' | 'ok' }>>(() => {
-        const pills: Array<{ id: string; step: WizardStep; label: string; tone: 'info' | 'ok' }> = [];
-        if (this.exportState.exported.value) {
-            const meta = this.exportState.exported.value.meta;
-            pills.push({
-                id: 'frame',
-                step: 1,
-                label: this.t('georef.contextBoundSpec', {
-                    w: meta.out_w,
-                    h: meta.out_h,
-                    ratio: this.exportState.aspectRatioId.value === 'free'
-                        ? `${meta.out_w}:${meta.out_h}`
-                        : this.exportState.aspectRatioId.value,
-                }),
-                tone: 'info',
-            });
-        }
-        if (this.dropzone.sidecarAutoFilled.value && this.dropzone.sidecarFile.value) {
-            pills.push({ id: 'sidecar', step: 3, label: this.t('georef.contextSidecarReady'), tone: 'ok' });
-        }
-        if (this.restoreState.lastRestoredRaster.value) {
-            pills.push({ id: 'staged', step: 3, label: this.t('georef.contextStagedReady'), tone: 'ok' });
-        }
-        return pills;
-    });
-
+    public contextPills = computed(() => buildGeorefContextPills({
+        exportedMeta: this.exportState.exported.value?.meta ?? null,
+        aspectRatioId: this.exportState.aspectRatioId.value,
+        sidecarReady: Boolean(this.dropzone.sidecarAutoFilled.value && this.dropzone.sidecarFile.value),
+        hasStagedRaster: Boolean(this.restoreState.lastRestoredRaster.value),
+        t: this.t,
+    }));
     public hasContextPills = computed(() => this.contextPills.value.length > 0);
     public activePromptPreset = computed(() => resolveGeorefPromptPreset(this.activePromptPresetId.value));
     public availableStep3StagedRaster = computed<StagedVectorizeSource | null>(() => {
-        const restored = this.restoreState.lastRestoredRaster.value;
-        if (!restored) return null;
-        return {
-            rasterId: restored.rasterId,
-            filename: restored.filename,
-            sizeBytes: restored.sizeBytes,
-            width: restored.width,
-            height: restored.height,
-        };
+        const r = this.restoreState.lastRestoredRaster.value;
+        return r ? { rasterId: r.rasterId, filename: r.filename, sizeBytes: r.sizeBytes, width: r.width, height: r.height } : null;
     });
-
     public promptText = computed(() => buildGeorefPromptText({
-        estimate: this.exportState.estimate.value,
-        expectedSize: this.exportState.expectedSize.value,
-        aspectRatioId: this.exportState.aspectRatioId.value,
-        bbox: this.exportState.bbox,
-        taskKey: this.activePromptPreset.value.taskKey,
-        presetId: this.activePromptPresetId.value,
-        t: this.t,
+        estimate: this.exportState.estimate.value, expectedSize: this.exportState.expectedSize.value,
+        aspectRatioId: this.exportState.aspectRatioId.value, bbox: this.exportState.bbox,
+        taskKey: this.activePromptPreset.value.taskKey, presetId: this.activePromptPresetId.value, t: this.t,
     }));
-
     public sidecarAutoReadyTitle = computed(() => {
         const meta = this.exportState.exported.value?.meta;
-        return meta
-            ? this.t('georef.sidecarAutoReadyTitle', { w: meta.out_w, h: meta.out_h })
-            : this.t('georef.contextSidecarReady');
+        return meta ? this.t('georef.sidecarAutoReadyTitle', { w: meta.out_w, h: meta.out_h }) : this.t('georef.contextSidecarReady');
     });
-
     public sidecarAutoHint = computed(() => {
         const meta = this.exportState.exported.value?.meta;
         if (!meta) return '';
         const box = Array.isArray(meta.bbox_4326) && meta.bbox_4326.length === 4
-            ? meta.bbox_4326.map((value) => formatMetric(value, 4)).join(', ')
-            : '';
+            ? meta.bbox_4326.map((value) => formatMetric(value, 4)).join(', ') : '';
         return this.t('georef.sidecarAutoFilled', { w: meta.out_w, h: meta.out_h, box: box || '—' });
     });
 
@@ -432,7 +391,36 @@ export class Instance {
     // ── 方法（全部箭头函数类字段，满足 Vue 模板绑定与 CheckVueParadigm） ──
 
     public restoreModeIcon = (mode: GeorefRestoreMode) => (mode === 'model3d' ? Box : Layers);
-    public aspectRatioPreviewStyle = (id: GeorefAspectRatioId) => RATIO_PREVIEW_BOXES[id];
+    public aspectRatioPreviewStyle = (id: GeorefAspectRatioId) => GEOREF_RATIO_PREVIEW_BOXES[id];
+
+    public setStudioMode = (mode: StudioMode): void => {
+        this.studioMode.value = mode;
+        if (mode === 'manual' && this.activeStep.value === 4) {
+            this.syncStep3StagedIntoStep4();
+        }
+        void nextTick(() => {
+            this.bodyScrollRef.value?.scrollTo?.({ top: 0, behavior: 'smooth' });
+        });
+    };
+
+    public selectOneClickPreset = (id: GeorefPromptPresetId): void => {
+        this.activePromptPresetId.value = id;
+    };
+
+    public toggleAutoParams = (): void => {
+        this.autoParamsExpanded.value = !this.autoParamsExpanded.value;
+    };
+
+    public jumpToAutoStep = (step: 1 | 2 | 3): void => {
+        this.autoParamsExpanded.value = true;
+        void nextTick(() => {
+            if (typeof document === 'undefined') return;
+            document.getElementById(`georef-auto-step-${step}`)?.scrollIntoView?.({
+                behavior: 'smooth',
+                block: 'nearest',
+            });
+        });
+    };
 
     public togglePromptExpanded = (): void => {
         this.promptExpanded.value = !this.promptExpanded.value;
@@ -523,6 +511,7 @@ export class Instance {
 
     public continueToVectorize = (): void => {
         if (!this.availableStep3StagedRaster.value) return;
+        this.studioMode.value = 'manual';
         this.reuseStep3StagedRaster();
         this.jumpToStep(4);
     };
@@ -566,6 +555,29 @@ export class Instance {
 
     protected async pushBasemapToMap(id: string): Promise<void> {
         await pushBasemapToMapHost(this as unknown as Parameters<typeof pushBasemapToMapHost>[0], id);
+    }
+
+    private syncPipelineCompleted(snap: GeorefPipelineSnapshot): void {
+        const res = snap.result;
+        if (!res?.staged) return;
+        const base = this.exportState.outputBase.value || res.staged.filename.replace(/\.[^.]+$/, '');
+        if (res.metadata) this.autoFillSidecar(metadataToBlob(res.metadata), base);
+        const r = this.restoreState;
+        r.aspectWarning.value = Boolean(res.staged.aspect_warning);
+        r.downscaledWarning.value = Boolean(res.staged.downscaled);
+        r.alphaPreserved.value = Boolean(res.staged.alpha_preserved);
+        r.lastRestoredRaster.value = {
+            rasterId: res.staged.raster_id, sizeBytes: res.staged.size_bytes,
+            filename: this.exportState.outputBase.value ? `${this.exportState.outputBase.value}.tif` : res.staged.filename,
+            width: res.staged.width, height: res.staged.height, bandCount: res.staged.band_count,
+            alphaPreserved: r.alphaPreserved.value, aspectWarning: r.aspectWarning.value,
+            downscaledWarning: r.downscaledWarning.value, cachedBlob: null, sidecarFile: this.dropzone.sidecarFile.value,
+        };
+        this.aiGenerate.lastGeneration.value = {
+            previewDataUrl: snap.ai_preview_data_url, width: res.staged.width, height: res.staged.height,
+            sizeBytes: res.staged.size_bytes, mimeType: 'image/png', protocolUsed: res.protocol_used,
+            textNote: res.text_note || '', restored: true, rasterId: res.staged.raster_id, rawBlob: null, filenameStem: base,
+        };
     }
 
     private autoFillSidecar(metaBlob: Blob, base: string): void {
@@ -619,6 +631,18 @@ export class Instance {
             { immediate: true },
         );
 
+        watch(
+            () => [this.pipeline.running.value, this.pipeline.snapshot.value?.state] as const,
+            ([isRunning, state], [wasRunning]) => {
+                if ((isRunning && !wasRunning) || state === 'completed') {
+                    this.autoParamsExpanded.value = false;
+                    void nextTick(() => this.bodyScrollRef.value?.scrollTo?.({ top: 0, behavior: 'smooth' }));
+                } else if (state === 'failed' || state === 'cancelled') {
+                    this.autoParamsExpanded.value = true;
+                }
+            },
+        );
+
         watch(this.restoreState.lastRestoredRaster, (restored) => {
             if (!restored) return;
             if (this.dismissedStagedRasterId && this.dismissedStagedRasterId !== restored.rasterId) {
@@ -642,6 +666,7 @@ export class Instance {
                 this.copyFeedbackTimer = null;
             }
             this.revokePreviewUrl();
+            this.pipeline.dispose();
             this.aiGenerate.dispose();
             this.exportState.dispose();
             this.basemapSync.dispose();

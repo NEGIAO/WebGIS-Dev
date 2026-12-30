@@ -18,6 +18,10 @@ const apiAiConfig = vi.hoisted(() => vi.fn().mockResolvedValue({
 }));
 const apiAiGenerate = vi.hoisted(() => vi.fn());
 const apiDownloadStagedSource = vi.hoisted(() => vi.fn());
+const apiPipelineStart = vi.hoisted(() => vi.fn());
+const apiPipelineStatus = vi.hoisted(() => vi.fn());
+const apiPipelineCancel = vi.hoisted(() => vi.fn());
+const apiDownloadStagedVector = vi.hoisted(() => vi.fn());
 const triggerDownload = vi.hoisted(() => vi.fn());
 const copyClipboard = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 
@@ -33,6 +37,10 @@ vi.mock('../../src/api/georef', () => ({
     apiGeorefAiConfig: apiAiConfig,
     apiGeorefAiGenerate: apiAiGenerate,
     apiGeorefDownloadStagedSourceImage: apiDownloadStagedSource,
+    apiGeorefPipelineStart: apiPipelineStart,
+    apiGeorefPipelineStatus: apiPipelineStatus,
+    apiGeorefPipelineCancel: apiPipelineCancel,
+    apiGeorefDownloadStagedVector: apiDownloadStagedVector,
 }));
 
 vi.mock('@common/utils/browserDownload', () => ({
@@ -136,6 +144,24 @@ vi.mock('../../src/domains/common/data-import/components/GeorefAiGenerateWorkben
             'sidecar-drop',
         ],
         template: '<div class="ai-workbench-stub"></div>',
+    },
+}));
+
+vi.mock('../../src/domains/common/data-import/components/GeorefOneClickWorkbench.vue', () => ({
+    default: {
+        name: 'GeorefOneClickWorkbench',
+        props: ['pipeline', 'aiGenerate', 'vectorize', 'exportState', 'tiffSource', 'activePromptPresetId', 'disabled'],
+        emits: ['select-preset', 'switch-manual'],
+        template: '<div class="oc-workbench-stub"></div>',
+    },
+}));
+
+vi.mock('../../src/domains/common/data-import/components/GeorefPipelineProgress.vue', () => ({
+    default: {
+        name: 'GeorefPipelineProgress',
+        props: ['pipeline', 'paramsExpanded'],
+        emits: ['toggle-setup', 'fine-tune-step4'],
+        template: '<div class="pp-card-stub"></div>',
     },
 }));
 
@@ -466,10 +492,39 @@ describe('GeorefStudio 4-step wizard & GeorefVectorizeWorkbench UI', () => {
         expect(errors).toEqual([]);
         expect(vm).not.toBeNull();
 
+        // Dual-mode defaults: 'auto' one-click mode keeps ExtentPicker active & shows 3-step readiness
+        expect(vm.studioMode.value).toBe('auto');
+        expect(vm.isExtentPickerActive.value).toBe(true);
+        expect(vm.autoSteps.value.map((s: any) => s.status)).toEqual(['active', 'done', 'warn']);
+        expect(vm.showAutoSetup.value).toBe(true);
+
+        // Running collapses setup cards to focus on top progress hero; failed re-expands setup
+        vm.pipeline.running.value = true;
+        await nextTick();
+        expect(vm.autoParamsExpanded.value).toBe(false);
+        expect(vm.showAutoSetup.value).toBe(false);
+        expect(vm.autoSteps.value[2].status).toBe('running');
+        vm.jumpToAutoStep(1);
+        expect(vm.autoParamsExpanded.value).toBe(true);
+        vm.pipeline.running.value = false;
+        vm.pipeline.snapshot.value = { state: 'completed' } as any;
+        await nextTick();
+        expect(vm.autoParamsExpanded.value).toBe(false);
+        vm.pipeline.snapshot.value = { state: 'failed' } as any;
+        await nextTick();
+        expect(vm.autoParamsExpanded.value).toBe(true);
+        vm.pipeline.snapshot.value = null;
+        await nextTick();
+
+        vm.setStudioMode('manual');
+        expect(vm.studioMode.value).toBe('manual');
+        expect(vm.isExtentPickerActive.value).toBe(true);
+
         // 4-step wizard navigation & keyboard wrapping
         expect(vm.activeStep.value).toBe(1);
         vm.nextStep();
         expect(vm.activeStep.value).toBe(2);
+        expect(vm.isExtentPickerActive.value).toBe(false);
         vm.onStepKeydown({ key: 'ArrowRight', preventDefault: vi.fn() } as unknown as KeyboardEvent);
         expect(vm.activeStep.value).toBe(3);
         vm.onStepKeydown({ key: 'End', preventDefault: vi.fn() } as unknown as KeyboardEvent);
@@ -531,9 +586,17 @@ describe('GeorefStudio 4-step wizard & GeorefVectorizeWorkbench UI', () => {
         await nextTick();
         expect(vm.contextPills.value.some((p: any) => p.id === 'staged')).toBe(true);
         vm.continueToVectorize();
+        expect(vm.studioMode.value).toBe('manual');
         expect(vm.activeStep.value).toBe(4);
         expect(vm.vectorize.stagedRaster.value?.rasterId).toBe('c'.repeat(32));
         expect(apiInspect).toHaveBeenCalledTimes(1);
+
+        // Switching back to auto mode restores ExtentPicker active and fine-tune hands off cleanly
+        vm.setStudioMode('auto');
+        expect(vm.isExtentPickerActive.value).toBe(true);
+        vm.continueToVectorize();
+        expect(vm.studioMode.value).toBe('manual');
+        expect(vm.activeStep.value).toBe(4);
 
         // Footer CTA delegates to step 4 vectorize when ready
         await nextTick();

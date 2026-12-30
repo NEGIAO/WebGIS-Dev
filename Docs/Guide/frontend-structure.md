@@ -785,12 +785,17 @@ frontend/src/
 │   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/矢量源泛化多选/合规确认/范围表单/入库）
 │   │   │   │   ├── GeorefAiGenerateWorkbench.vue  # 步骤 3 AI 生图工作台（API 配置 / 参照图 / 提示词 / 坐标元数据 / 前后对比结果卡）
 │   │   │   │   ├── GeorefAiGenerateWorkbench.ts  # 步骤 3 AI 生图工作台实例层（物理分离范式）
+│   │   │   │   ├── GeorefOneClickWorkbench.vue  # 一键全流程工作台（步骤 2 分组任务选择 / 步骤 3 引擎必填选填分层 / 统一可选参数抽屉）
+│   │   │   │   ├── GeorefOneClickWorkbench.ts  # 一键全流程工作台实例层（物理分离范式）
+│   │   │   │   ├── GeorefPipelineProgress.vue  # 一键全流程顶部运行态与交付态 Hero 卡（4 阶段分段进度条 / 前后对比 / 上屏与按需下载）
+│   │   │   │   ├── GeorefPipelineProgress.ts  # 一键全流程进度与交付 Hero 卡实例层（物理分离范式）
 │   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：四步聚焦向导（固定渐变头/步骤条/上下文胶囊 + v-show 保活滚动体 + 吸底动作坞）
 │   │   │   │   ├── GeorefStudio.ts  # 坐标回注实例层（四步向导状态机/键盘导航/复制反馈/图片预览/吸底 CTA 编排）
 │   │   │   │   ├── GeorefVectorizeWorkbench.vue  # 影像矢量化工作台（panel-surface 三卡结构 + AccordionCard 高级设置 + 填充轨滑杆 + hideActionBar）
 │   │   │   │   └── GeorefVectorizeWorkbench.ts  # 影像矢量化工作台实例层（物理分离范式）
 │   │   │   ├── composables/
 │   │   │   │   ├── useGeorefAiGenerate.ts  # 步骤 3 通用 AI 生图 API 三通道编排、参照图自动继承、提示词联动与一次往返自动回注暂存
+│   │   │   │   ├── useGeorefPipeline.ts  # 一键全流程后台异步调度状态机（启动/轮询/取消/自动上屏零强下/按需下载缓存）
 │   │   │   │   ├── useGeorefBasemapSync.ts  # 坐标回注面板底图预设与活动地图引擎双向同步
 │   │   │   │   ├── useGeorefDropzone.ts  # 坐标回注文件拖拽/校验（支持直接拖入 ZIP 自动提取 .georef.json）
 │   │   │   │   ├── useGeorefExport.ts  # 步骤 1 在线底图框选导出、画幅比例、结构化估算指标与输出摘要徽章编排

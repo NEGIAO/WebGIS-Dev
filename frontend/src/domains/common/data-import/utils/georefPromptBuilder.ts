@@ -22,6 +22,110 @@ export const MAX_SIDECAR_ZIP_BYTES = 32 * 1024 * 1024;
 export type GeorefRestoreMode = 'raster' | 'model3d';
 export type GeorefUploadMode = GeorefRestoreMode | 'vectorize';
 
+/** 在线底图输出画质档位定义（一键模式与分步模式共用） */
+export const GEOREF_QUALITY_TIER_DEFS = [
+    { value: 1024, labelKey: 'georef.qualityTierStandard' },
+    { value: 1536, labelKey: 'georef.qualityTierHd' },
+    { value: 2048, labelKey: 'georef.qualityTierUltra' },
+] as const;
+
+/** 自有 GeoTIFF 输出长边档位定义 */
+export const GEOREF_LOCAL_TIF_TIER_DEFS = [
+    { value: 2048, labelKey: 'georef.qualityTierUltra' },
+    { value: 1536, labelKey: 'georef.qualityTierHd' },
+    { value: 1024, labelKey: 'georef.qualityTierStandard' },
+    { value: 0, labelKey: 'georef.localTifTierNative' },
+] as const;
+
+/** 画幅比例缩略框尺寸定义 */
+export const GEOREF_RATIO_PREVIEW_BOXES: Record<GeorefAspectRatioId, { width: string; height: string }> = {
+    '1:1': { width: '16px', height: '16px' },
+    '9:16': { width: '10px', height: '18px' },
+    '3:4': { width: '13px', height: '17px' },
+    '4:3': { width: '18px', height: '14px' },
+    '16:9': { width: '20px', height: '11px' },
+    free: { width: '18px', height: '14px' },
+};
+
+export type GeorefAutoStepStatus = 'active' | 'done' | 'warn' | 'running';
+
+export interface GeorefAutoStepItem {
+    id: 1 | 2 | 3;
+    label: string;
+    status: GeorefAutoStepStatus;
+}
+
+/** 构造一键模式顶部 3 步状态引导条（1 选范围 → 2 选任务 → 3 生图运行）。 */
+export function buildGeorefAutoSteps(params: {
+    hasValidSource: boolean;
+    hasValidEngine: boolean;
+    running: boolean;
+    completed: boolean;
+    t: (key: string) => string;
+}): GeorefAutoStepItem[] {
+    const { hasValidSource, hasValidEngine, running, completed, t } = params;
+    const s1: GeorefAutoStepStatus = hasValidSource ? 'done' : 'active';
+    const s2: GeorefAutoStepStatus = 'done';
+    let s3: GeorefAutoStepStatus = 'done';
+    if (running) s3 = 'running';
+    else if (completed) s3 = 'done';
+    else if (!hasValidEngine) s3 = 'warn';
+    return [
+        { id: 1, label: t('georef.autoStep1Short'), status: s1 },
+        { id: 2, label: t('georef.autoStep2Short'), status: s2 },
+        {
+            id: 3,
+            label: running
+                ? t('georef.autoStep3Running')
+                : completed
+                    ? t('georef.autoStep3Done')
+                    : t('georef.autoStep3Short'),
+            status: s3,
+        },
+    ];
+}
+
+/** 构造一键模式运行态参数收起后的单行概览摘要。 */
+export function buildGeorefAutoParamSummary(params: {
+    sourceMode: 'basemap' | 'localTif';
+    basemapLabel: string;
+    localTifName: string;
+    taskLabel: string;
+    engineLabel: string;
+}): string {
+    const source = params.sourceMode === 'localTif'
+        ? (params.localTifName || 'GeoTIFF')
+        : (params.basemapLabel || 'Basemap');
+    return [source, params.taskLabel, params.engineLabel].filter(Boolean).join(' · ');
+}
+
+/** 构造分步模式顶部跨步上下文胶囊列表。 */
+export function buildGeorefContextPills(params: {
+    exportedMeta: { out_w: number; out_h: number } | null;
+    aspectRatioId: GeorefAspectRatioId;
+    sidecarReady: boolean;
+    hasStagedRaster: boolean;
+    t: (key: string, vars?: Record<string, any>) => string;
+}): Array<{ id: string; step: 1 | 2 | 3 | 4; label: string; tone: 'info' | 'ok' }> {
+    const { exportedMeta, aspectRatioId, sidecarReady, hasStagedRaster, t } = params;
+    const pills: Array<{ id: string; step: 1 | 2 | 3 | 4; label: string; tone: 'info' | 'ok' }> = [];
+    if (exportedMeta) {
+        pills.push({
+            id: 'frame',
+            step: 1,
+            label: t('georef.contextBoundSpec', {
+                w: exportedMeta.out_w,
+                h: exportedMeta.out_h,
+                ratio: aspectRatioId === 'free' ? `${exportedMeta.out_w}:${exportedMeta.out_h}` : aspectRatioId,
+            }),
+            tone: 'info',
+        });
+    }
+    if (sidecarReady) pills.push({ id: 'sidecar', step: 3, label: t('georef.contextSidecarReady'), tone: 'ok' });
+    if (hasStagedRaster) pills.push({ id: 'staged', step: 3, label: t('georef.contextStagedReady'), tone: 'ok' });
+    return pills;
+}
+
 export function buildGeorefPromptText(params: {
     estimate: GeorefEstimateResult | null;
     expectedSize: { width: number; height: number };

@@ -67,6 +67,8 @@ from domains.tiles.georef.ai_generate_router import (
     ai_generate_admin_router as georef_ai_admin_router,
     ai_generate_router as georef_ai_router,
 )
+from domains.tiles.georef.pipeline_engine import cancel_all_pipeline_jobs
+from domains.tiles.georef.pipeline_router import pipeline_router as georef_pipeline_router
 from domains.tiles.download.download_task import init_download_task_db
 from domains.tiles.download.task_scheduler import (
     start_task_cleanup_scheduler,
@@ -296,6 +298,12 @@ async def lifespan(app: FastAPI):
             shutdown_task_cleanup_scheduler(task_scheduler)
         except Exception as e:
             logger.warning("瓦片下载清理调度器关闭异常: %s", e)
+
+    # 取消运行中的 AI 影像重建一键流水线任务
+    try:
+        cancel_all_pipeline_jobs()
+    except Exception as e:
+        logger.warning("流水线任务清理异常: %s", e)
 
     # 优雅等待认证与 Agent 后台任务落库（IP 归属地 / Gravatar / 调用审计）
     try:
@@ -680,7 +688,8 @@ logger.info("已注册瓦片下载路由")
 app.include_router(georef_router)
 app.include_router(georef_ai_router)
 app.include_router(georef_ai_admin_router)
-logger.info("已注册坐标往返与 AI 生图路由")
+app.include_router(georef_pipeline_router)
+logger.info("已注册坐标往返、AI 生图与一键流水线路由")
 
 # --- 功能：健康检查 ---
 @app.get("/")

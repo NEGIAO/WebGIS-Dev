@@ -52,10 +52,13 @@ class StagedRasterRecord:
     source_image_path: Optional[str] = None
     source_image_mime: str = "image/png"
     source_image_bytes: int = 0
+    vector_path: Optional[str] = None
+    vector_filename: str = ""
+    vector_bytes: int = 0
 
     @property
     def total_disk_bytes(self) -> int:
-        return self.size_bytes + self.source_image_bytes
+        return self.size_bytes + self.source_image_bytes + self.vector_bytes
 
 
 def _ensure_cache_dir() -> str:
@@ -89,6 +92,8 @@ def _unlink_record_files(rec: "StagedRasterRecord") -> None:
     _safe_unlink(rec.file_path)
     if rec.source_image_path:
         _safe_unlink(rec.source_image_path)
+    if rec.vector_path:
+        _safe_unlink(rec.vector_path)
 
 
 def _evict_expired_locked(now: float) -> None:
@@ -248,6 +253,88 @@ def get_staged_source_image(
             _safe_unlink(record.source_image_path)
             record.source_image_path = None
             record.source_image_bytes = 0
+            return None
+        return record, data
+
+
+def put_staged_vector(
+    raster_id: str,
+    owner_subject: str,
+    geojson_bytes: bytes,
+    filename: str,
+) -> StagedRasterRecord:
+    """将一键流水线产出的 GeoJSON 绑定到既有暂存 raster_id 上。"""
+    clean_id = str(raster_id or "").strip()
+    if not _RASTER_ID_RE.fullmatch(clean_id):
+        raise KeyError("暂存 raster_id 无效")
+    if not geojson_bytes:
+        raise ValueError("待暂存 GeoJSON 字节为空")
+    vec_len = len(geojson_bytes)
+    if vec_len > MAX_STAGED_TOTAL_BYTES:
+        raise ValueError("待暂存 GeoJSON 超出缓存容量上限")
+
+    now = time.monotonic()
+    with _LOCK:
+        _evict_expired_locked(now)
+        record = _RECORDS.get(clean_id)
+        if record is None or record.owner_subject != owner_subject:
+            raise KeyError("关联的暂存 GeoTIFF 不存在或已过期")
+
+        cache_dir = _ensure_cache_dir()
+        # 计算替换旧矢量后的增量字节，仅淘汰其他最旧条目以腾出全局配额
+        delta_bytes = max(0, vec_len - record.vector_bytes)
+        total_bytes = sum(rec.total_disk_bytes for rec in _RECORDS.values())
+        while total_bytes + delta_bytes > MAX_STAGED_TOTAL_BYTES:
+            candidates = [rec for rec in _RECORDS.values() if rec.raster_id != clean_id]
+            if not candidates:
+                raise ValueError("暂存缓存空间不足，无法写入 GeoJSON")
+            oldest = min(candidates, key=lambda rec: rec.created_at)
+            _RECORDS.pop(oldest.raster_id, None)
+            total_bytes -= oldest.total_disk_bytes
+            _unlink_record_files(oldest)
+
+        vec_path = os.path.join(cache_dir, f"{clean_id}.geojson")
+        vec_tmp_path = f"{vec_path}.tmp"
+        try:
+            with open(vec_tmp_path, "wb") as vfp:
+                vfp.write(geojson_bytes)
+            os.replace(vec_tmp_path, vec_path)
+        except Exception:
+            _safe_unlink(vec_tmp_path)
+            raise
+
+        record.vector_path = vec_path
+        record.vector_filename = str(filename or f"{clean_id}_vectorized.geojson")
+        record.vector_bytes = vec_len
+        return record
+
+
+def get_staged_vector(
+    raster_id: str,
+    owner_subject: str,
+) -> Optional[Tuple[StagedRasterRecord, bytes]]:
+    """按用户隔离读取暂存条目附带的矢量化 GeoJSON；不存在/过期/越权返回 None。"""
+    clean_id = str(raster_id or "").strip()
+    if not _RASTER_ID_RE.fullmatch(clean_id):
+        return None
+    now = time.monotonic()
+    with _LOCK:
+        _evict_expired_locked(now)
+        record = _RECORDS.get(clean_id)
+        if (
+            record is None
+            or record.owner_subject != owner_subject
+            or not record.vector_path
+        ):
+            return None
+        try:
+            with open(record.vector_path, "rb") as fp:
+                data = fp.read()
+        except OSError:
+            _safe_unlink(record.vector_path)
+            record.vector_path = None
+            record.vector_filename = ""
+            record.vector_bytes = 0
             return None
         return record, data
 

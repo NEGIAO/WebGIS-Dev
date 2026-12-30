@@ -133,6 +133,8 @@ backend/
 │           ├── ai_generate_config.py              # 平台级生图 API L2 运行时配置（system_config 存取与脱敏公开投影）
 │           ├── ai_generate_engine.py              # 通用 AI 生图 API 引擎（SSRF 护栏、多协议适配、通用响应提取、安全下载与预览）
 │           ├── ai_generate_router.py              # /api/georef/{ai-config,ai-generate,staged/{id}/source-image} 与 /api/admin/georef/ai-config 路由
+│           ├── pipeline_engine.py                 # 一键全流程异步调度引擎（准备影像→AI生图→回注GeoTIFF→可选矢量化，零凭证留存与非致命降级）
+│           ├── pipeline_router.py                 # /api/georef/pipeline/{start,{job_id},{job_id}/cancel} 与 /api/georef/staged/{raster_id}/vector 路由
 │           ├── router.py                          # /api/georef/{estimate,export,from-geotiff,restore,staged/{id}/download,restore-3d,baimo-tiles,vectorize/inspect,vectorize} 路由与上传校验
 │           ├── georef_engine.py                   # 自动选 z / PNG+tEXt 导出 / 现算分辨率回注与四角自检
 │           ├── upstream_errors.py                 # 导出瓦片探测坐标抽样与上游错误结构化分类（天地图受限/封禁/超时/无影像）
@@ -170,6 +172,7 @@ backend/
 │   ├── test_cors_middleware.py                     # 跨域业务响应头暴露与 CORS 配置回归
 │   ├── test_download_quota_estimate.py             # 下载估算前 CRS 归一化与配额瓦片数回归
 │   ├── test_georef_ai_generate.py                 # 通用 AI 生图 API 协议识别、响应提取、SSRF 拦截、通道隔离、暂存原图与管理员鉴权回归
+│   ├── test_georef_pipeline.py                    # 一键后台异步流水线（底图/GeoTIFF 全链路、配额预检零扣费、SSRF、取消、跨用户 404 与零要素降级）
 │   ├── test_georef_throttle.py                     # 坐标往返滑动窗口限流、重试和身份隔离
 │   ├── test_georef_restore_endpoints.py            # restore 暂存/按需下载/跨用户隔离/raster_id 复用矢量化与 restore-3d HTTP 契约（含已移除 restore-vector 断言）
 │   ├── test_georef_restore_model3d.py              # 最小 GLB 夹具、metric_enu/canvas_fit、cos(lat)、ECEF 正交与 3D Tiles 结构、畸形容器/TRS 与无效 CRS 均 ValueError（V3.7.38）

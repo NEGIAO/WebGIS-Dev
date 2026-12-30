@@ -532,3 +532,106 @@ export async function apiAdminUpdateGeorefAiConfig(payload: {
 }): Promise<{ status: string; message?: string; data: Omit<GeorefAdminAiConfig, 'api_key'> }> {
     return backendAPI.post('/api/admin/georef/ai-config', payload);
 }
+
+/** 一键流水线阶段 ID */
+export type GeorefPipelineStageId = 'prepare' | 'generate' | 'restore' | 'vectorize';
+export type GeorefPipelineStageStatus = 'pending' | 'running' | 'done' | 'skipped' | 'error' | 'cancelled';
+
+export interface GeorefPipelineStage {
+    id: GeorefPipelineStageId;
+    status: GeorefPipelineStageStatus;
+    detail: string;
+    elapsed_ms: number;
+}
+
+export interface GeorefPipelineVectorSummary {
+    filename: string;
+    size_bytes: number;
+    feature_count: number;
+    repaired_count: number;
+    total_area_m2: number;
+    mode: string;
+    classes: GeorefVectorizeClassStat[];
+}
+
+export interface GeorefPipelineResult {
+    protocol_used: GeorefAiProtocol;
+    text_note: string;
+    metadata: GeorefMetadata;
+    staged: GeorefStagedRestoreResult & {
+        has_source_image?: boolean;
+        has_vector?: boolean;
+    };
+    vector: GeorefPipelineVectorSummary | null;
+}
+
+export interface GeorefPipelineSnapshot {
+    status?: string;
+    job_id: string;
+    state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+    current_stage: GeorefPipelineStageId;
+    auto_vectorize: boolean;
+    elapsed_ms: number;
+    stages: GeorefPipelineStage[];
+    ref_preview_data_url: string;
+    ai_preview_data_url: string;
+    warning: string;
+    error: string;
+    error_code: string;
+    quota: Record<string, any> | null;
+    quota_cost: number;
+    result: GeorefPipelineResult | null;
+}
+
+/**
+ * 启动一键后台异步流水线（准备影像 → AI 生图 → 回注 GeoTIFF → 可选矢量化）。
+ */
+export async function apiGeorefPipelineStart(
+    formData: FormData,
+    signal?: AbortSignal,
+): Promise<GeorefPipelineSnapshot> {
+    return backendAPI.post('/api/georef/pipeline/start', formData, {
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        silent: true,
+        headers: { 'Content-Type': null } as any,
+        ...(signal ? { signal } : {}),
+    });
+}
+
+/**
+ * 轻量轮询一键流水线进度与预览图。
+ */
+export async function apiGeorefPipelineStatus(
+    jobId: string,
+    signal?: AbortSignal,
+): Promise<GeorefPipelineSnapshot> {
+    return backendAPI.get(`/api/georef/pipeline/${encodeURIComponent(jobId)}`, {
+        silent: true,
+        ...(signal ? { signal } : {}),
+    } as any);
+}
+
+/**
+ * 取消运行中的一键流水线任务。
+ */
+export async function apiGeorefPipelineCancel(
+    jobId: string,
+): Promise<GeorefPipelineSnapshot> {
+    return backendAPI.post(`/api/georef/pipeline/${encodeURIComponent(jobId)}/cancel`, null, {
+        silent: true,
+    } as any);
+}
+
+/**
+ * 按需下载暂存条目关联的矢量化 GeoJSON。
+ */
+export async function apiGeorefDownloadStagedVector(
+    rasterId: string,
+    signal?: AbortSignal,
+): Promise<AxiosResponse<Blob>> {
+    return backendAPI.get(`/api/georef/staged/${encodeURIComponent(rasterId)}/vector`, {
+        responseType: 'blob',
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+    });
+}
