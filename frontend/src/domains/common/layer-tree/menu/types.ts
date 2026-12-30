@@ -14,6 +14,8 @@ export interface TocMenuItem {
     danger?: boolean;
     /** 分隔线标记 */
     divider?: boolean;
+    /** 分组小标题（不可点击） */
+    sectionLabel?: string;
     /** 子菜单项（存在即渲染为可展开分组） */
     children?: TocMenuItem[];
     /** 渲染层解析出的图标组件（Vue 组件对象） */

@@ -5,6 +5,7 @@
  */
 
 import { sampleTerrainBatch } from '../../../terrain/terrainSampling';
+import { applyStableTilesetDisplay } from '../../../resourceBudget';
 
 export const DEFAULT_CONFORM_GRID_SIZE = 33;
 export const MIN_CONFORM_GRID_SIZE = 17;
@@ -59,6 +60,8 @@ export interface TerrainConformState {
     baselineOffset: number;
     fixedToEnu: any;
     shader: any;
+    /** 解除瓦片包围盒扩展与 tileLoad 监听的清理回调 */
+    cleanupBounds?: () => void;
 }
 
 /** tileset → 当前生效的贴合状态。WeakMap 保证图层删除后随对象一起回收。 */
@@ -544,6 +547,85 @@ export function buildTerrainConformUniforms(Cesium: any, state: TerrainConformSt
     };
 }
 
+/**
+ * 顶点着色器按残差纵向推动建筑后，CPU 视锥裁剪仍使用未位移的原始包围盒，
+ * 近景平视/微移视角会把已被拉低的瓦片整块误裁掉。这里关闭动态裁剪并将
+ * 瓦片包围盒沿垂轴外扩残差幅度，清除贴合时完整恢复。
+ */
+function attachConformBoundsGuard(tileset: any, Cesium: any, grid: TerrainConformGrid): () => void {
+    applyStableTilesetDisplay(tileset);
+    const minRes = grid.minDelta - (Number(grid.baselineOffset) || 0);
+    const maxRes = grid.maxDelta - (Number(grid.baselineOffset) || 0);
+    const padMeters = Math.min(MAX_CONFORM_DELTA, Math.max(Math.abs(minRes), Math.abs(maxRes)) + 30);
+    if (!(padMeters > 0)) return () => undefined;
+
+    const saved = new Map<object, { halfAxes?: any; radius?: number }>();
+    const padTile = (tile: any) => {
+        const bv = tile?.boundingVolume;
+        if (!bv || saved.has(tile)) return;
+        const obb = bv.boundingVolume;
+        const bs = bv.boundingSphere;
+        const backup: { halfAxes?: any; radius?: number } = {};
+        if (obb?.halfAxes && Cesium.Matrix3?.clone) {
+            const h = obb.halfAxes;
+            backup.halfAxes = Cesium.Matrix3.clone(h);
+            const origLen = Math.hypot(h[6], h[7], h[8]);
+            if (origLen > 1e-6) {
+                const s = (origLen + padMeters) / origLen;
+                h[6] *= s; h[7] *= s; h[8] *= s;
+            } else if (obb.center) {
+                const mag = Math.hypot(obb.center.x, obb.center.y, obb.center.z) || 1;
+                h[6] = (obb.center.x / mag) * padMeters;
+                h[7] = (obb.center.y / mag) * padMeters;
+                h[8] = (obb.center.z / mag) * padMeters;
+            }
+            if (bs && Number.isFinite(bs.radius)) {
+                backup.radius = bs.radius;
+                bs.radius = Math.max(bs.radius, Math.hypot(
+                    Math.hypot(h[0], h[1], h[2]),
+                    Math.hypot(h[3], h[4], h[5]),
+                    Math.hypot(h[6], h[7], h[8]),
+                ));
+            }
+            saved.set(tile, backup);
+        } else if (bs && Number.isFinite(bs.radius)) {
+            backup.radius = bs.radius;
+            bs.radius += padMeters;
+            saved.set(tile, backup);
+        }
+    };
+
+    const walk = (tile: any) => {
+        if (!tile) return;
+        padTile(tile);
+        const kids = tile.children;
+        if (Array.isArray(kids)) for (const k of kids) walk(k);
+    };
+    walk(tileset.root);
+    const removeTileLoad = typeof tileset.tileLoad?.addEventListener === 'function'
+        ? tileset.tileLoad.addEventListener(padTile)
+        : null;
+    const removeTileVisible = typeof tileset.tileVisible?.addEventListener === 'function'
+        ? tileset.tileVisible.addEventListener(padTile)
+        : null;
+
+    return () => {
+        try { removeTileLoad?.(); } catch { /* ignore */ }
+        try { removeTileVisible?.(); } catch { /* ignore */ }
+        saved.forEach((backup, tile: any) => {
+            const bv = tile?.boundingVolume;
+            if (!bv) return;
+            if (backup.halfAxes && bv.boundingVolume?.halfAxes && Cesium.Matrix3?.clone) {
+                Cesium.Matrix3.clone(backup.halfAxes, bv.boundingVolume.halfAxes);
+            }
+            if (backup.radius !== undefined && bv.boundingSphere) {
+                bv.boundingSphere.radius = backup.radius;
+            }
+        });
+        saved.clear();
+    };
+}
+
 /** 登记位移网格（幂等）；不直接写 customShader，由材质模块统一合成。 */
 export function applyTilesetTerrainConform({
     tileset, viewer, Cesium, grid, detailGrid = null, baselineTranslation = null,
@@ -574,8 +656,10 @@ export function applyTilesetTerrainConform({
         console.warn('[贴地] ENU 帧构建失败，回退刚性配准:', error instanceof Error ? error.message : error);
         return null;
     }
+    const cleanupBounds = attachConformBoundsGuard(tileset, Cesium, grid);
     const state: TerrainConformState = {
-        grid, detailGrid: detailGrid ?? null, baselineOffset: Number(grid.baselineOffset) || 0, fixedToEnu, shader: null,
+        grid, detailGrid: detailGrid ?? null, baselineOffset: Number(grid.baselineOffset) || 0,
+        fixedToEnu, shader: null, cleanupBounds,
     };
     conformStates.set(tileset, state);
     return state;
@@ -589,6 +673,9 @@ export function applyTilesetTerrainConform({
  */
 export function clearTilesetTerrainConform(tileset: any) {
     if (!tileset) return false;
+    const prev = conformStates.get(tileset);
+    if (!prev) return false;
+    try { prev.cleanupBounds?.(); } catch { /* ignore */ }
     return conformStates.delete(tileset);
 }
 

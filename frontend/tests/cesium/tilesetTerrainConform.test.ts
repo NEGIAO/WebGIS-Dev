@@ -225,4 +225,61 @@ describe('3D Tiles per-vertex terrain conformance', () => {
         expect(applied).toBeNull();
         expect(conform.getTilesetTerrainConform(tileset)).toBeUndefined();
     });
+
+    it('disables dynamic culling and pads/restores tile bounding volumes for conform displacement', () => {
+        const origHalfAxes = C.Matrix3.fromScale(new C.Cartesian3(200, 200, 10));
+        const tile: any = {
+            boundingVolume: {
+                boundingVolume: {
+                    center: C.Cartesian3.fromDegrees(108.42, 27.04, 0),
+                    halfAxes: C.Matrix3.clone(origHalfAxes),
+                },
+                boundingSphere: { radius: 285 },
+            },
+            children: [],
+        };
+        const listeners = new Set<Function>();
+        const tileset: any = {
+            boundingSphere: { center: C.Cartesian3.fromDegrees(108.42, 27.04, 0), radius: 1000 },
+            root: tile,
+            tileLoad: { addEventListener: (fn: Function) => { listeners.add(fn); return () => listeners.delete(fn); } },
+            dynamicScreenSpaceError: true,
+            foveatedScreenSpaceError: true,
+            cullRequestsWhileMoving: true,
+            cullWithChildrenBounds: true,
+            skipLevelOfDetail: true,
+        };
+        const applied = conform.applyTilesetTerrainConform({
+            tileset, viewer: { scene: { context: {} } }, Cesium: C,
+            grid: { size: 3, cols: 3, rows: 3, deltas: new Float32Array(9), residualDeltas: new Float32Array(9),
+                baselineOffset: 500, validCount: 9, coverage: 1,
+                halfSpanX: 1000, halfSpanY: 1000, originLon: C.Math.toRadians(108.42), originLat: C.Math.toRadians(27.04),
+                minDelta: 300, maxDelta: 750, maxAbsDelta: 750,
+                spacingX: 1000, spacingY: 1000, spacing: 1000, baseH: 0 },
+        });
+        expect(applied).not.toBeNull();
+        expect(tileset.dynamicScreenSpaceError).toBe(false);
+        expect(tileset.foveatedScreenSpaceError).toBe(false);
+        expect(tileset.cullRequestsWhileMoving).toBe(false);
+        expect(tileset.cullWithChildrenBounds).toBe(false);
+        expect(tileset.skipLevelOfDetail).toBe(false);
+        // 残差跨度 250m + 30m 缓冲 → 原 halfZ=10m 外扩至 290m，防止平视/微移误裁剪
+        const paddedZ = Math.hypot(
+            tile.boundingVolume.boundingVolume.halfAxes[6],
+            tile.boundingVolume.boundingVolume.halfAxes[7],
+            tile.boundingVolume.boundingVolume.halfAxes[8],
+        );
+        expect(paddedZ).toBeCloseTo(290, 4);
+        expect(tile.boundingVolume.boundingSphere.radius).toBeGreaterThan(285);
+
+        conform.clearTilesetTerrainConform(tileset);
+        expect(listeners.size).toBe(0);
+        const restoredZ = Math.hypot(
+            tile.boundingVolume.boundingVolume.halfAxes[6],
+            tile.boundingVolume.boundingVolume.halfAxes[7],
+            tile.boundingVolume.boundingVolume.halfAxes[8],
+        );
+        expect(restoredZ).toBeCloseTo(10, 4);
+        expect(tile.boundingVolume.boundingSphere.radius).toBeCloseTo(285, 4);
+    });
 });

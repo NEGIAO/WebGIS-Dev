@@ -45,6 +45,29 @@ export function resolveCesiumTilesetCacheBudget(
 }
 
 /**
+ * Stable 3D Tiles display options that disable Cesium 1.146's aggressive dynamic
+ * LOD/culling defaults so local, sample, and terrain-conformed tilesets do not
+ * vanish or pop out when panning or tilting close to the ground.
+ */
+export const STABLE_TILESET_DISPLAY_OPTIONS = Object.freeze({
+    dynamicScreenSpaceError: false,
+    foveatedScreenSpaceError: false,
+    cullRequestsWhileMoving: false,
+    cullWithChildrenBounds: false,
+    skipLevelOfDetail: false,
+});
+
+/** Disable Cesium 1.146 dynamic LOD/culling flags on an existing tileset instance. */
+export function applyStableTilesetDisplay(tileset: any): void {
+    if (!tileset || typeof tileset !== 'object') return;
+    tileset.dynamicScreenSpaceError = false;
+    tileset.foveatedScreenSpaceError = false;
+    tileset.cullRequestsWhileMoving = false;
+    tileset.cullWithChildrenBounds = false;
+    tileset.skipLevelOfDetail = false;
+}
+
+/**
  * Apply a named 3D Tiles cache profile while preserving all caller options that Cesium accepts.
  * The obsolete maximumMemoryUsage field is intentionally removed; Cesium 1.146 uses byte budgets.
  */

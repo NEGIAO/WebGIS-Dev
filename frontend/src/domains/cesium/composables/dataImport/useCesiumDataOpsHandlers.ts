@@ -100,14 +100,21 @@ export function createCesiumDataOpsHandlers({
     }
 
     /**
-     * 切换 3D Tiles 材质模式（P1-2：经合成器保留当前透明度，材质与透明度互不覆盖）
+     * 切换 3D Tiles 或拉伸合批建筑图层的材质模式（保留当前透明度，互不覆盖）
      */
     function handleDataSetMaterial({ id, mode }: { id: string; mode: string }) {
         if (isComponentUnmounted()) return;
         const CesiumRuntime = getCesium();
         if (!CesiumRuntime) return;
         const record = dataImport.loadedDataSources.value.find((ds: any) => ds.id === id);
-        if (!record || record.type !== '3dtiles') return;
+        if (!record) return;
+        if (typeof record.buildingBatch?.setMaterialMode === 'function') {
+            record.buildingBatch.setMaterialMode(mode);
+            record.materialMode = mode;
+            dataImport.getViewer?.()?.scene?.requestRender?.();
+            return;
+        }
+        if (record.type !== '3dtiles') return;
         setTilesetMaterialMode(CesiumRuntime, record, mode);
         record.materialMode = mode;
         // tileset.style 直改不经 Cesium 自动触发通道，按需渲染模式下补一帧（连续模式无害）

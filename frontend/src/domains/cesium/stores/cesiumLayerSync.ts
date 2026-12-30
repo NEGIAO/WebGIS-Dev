@@ -159,7 +159,7 @@ export function reconcileImportedRecords(
                         : undefined,
                 heightRange: type === '3dtiles' ? item.heightRange : undefined,
                 materialMode:
-                    type === '3dtiles' && item.materialMode ? String(item.materialMode) : undefined,
+                    (type === '3dtiles' || item.materialMode) ? String(item.materialMode || 'gradient') : undefined,
                 extrusionField:
                     typeof item.extrusionField === 'string' ? item.extrusionField : undefined,
                 extrusionFields:

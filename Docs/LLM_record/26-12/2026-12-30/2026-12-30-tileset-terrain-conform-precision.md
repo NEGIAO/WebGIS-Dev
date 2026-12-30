@@ -55,3 +55,25 @@
 - 缩放至峡谷近景后执行「按视野贴合」，核验局域高密网格（~20 m 间距）衔接平滑、边缘无明显接缝。
 - 验证切换地形、切回椭球地形及手动拖动高程滑杆后状态可逆，无残留位移或着色器编译告警。
 - 需注意：`public/tileset/city` 本身无地下防悬空裙边与逐栋高程烘焙，极陡崖上大跨度单体建筑仍可能存在轻微斜切或下坡角露缝（属源数据物理边界）。
+
+## 4. 第二轮排查与修复（实机截图反馈）
+
+实机截图确认：
+- `GeoJSON` 合批建筑（`extrudedBuildingBatch` + 逐栋地形采样 + 5 m 下沉裙边）在 Google 影像 + 天地图地形下**严丝合缝**；
+- `镇远古城` 3D Tileset 的逐顶点着色器**实际生效**（左山坡建筑随山体爬升），但暴露两个明确缺陷：
+  1. **稍微移动视图前景整片瓦片消失**：Cesium 1.146 默认开启 `dynamicScreenSpaceError: true`、`foveatedScreenSpaceError: true`、`cullRequestsWhileMoving: true`、`cullWithChildrenBounds: true`；叠加 `Model3DTileContent.js:490`（`cull: false // The model is already culled by 3D Tiles`）与仅 `18.9 m` 高的未位移包围盒（实际建筑被残差着色器拉低/抬高 ±150~250 m），导致微移/平视视角时 CPU 视锥直接误裁整块前景瓦片。
+  2. **额外固定浮高（约 +6 m）**：`expandExternalJsonLeaves` 停在 25 个 2–6 km 外联父盒子，旧 `bvToBaseSample` 对 `box` 取 8 角 `minH`（受地球曲率沉降影响最低达 `-6.61 m`），`fitTilesetToTerrain` 再取 `p05 = -6.01 m`（而 381 个 `b3dm` 真实底面 `p50 = -0.09 m`），给整城额外叠加约 **+6 m** 固定浮高。
+
+### 追加改动
+- `frontend/src/domains/cesium/composables/resourceBudget.ts`（90 行）：新增 `STABLE_TILESET_DISPLAY_OPTIONS` 与 `applyStableTilesetDisplay(tileset)`，关闭 `dynamicScreenSpaceError` / `foveatedScreenSpaceError` / `cullRequestsWhileMoving` / `cullWithChildrenBounds` / `skipLevelOfDetail`。
+- `tilesetSampleLoaders.ts`（293 行）& `tilesetLoader.ts`（461 行）：应用 `STABLE_TILESET_DISPLAY_OPTIONS`；样例 `镇远古城` `maximumScreenSpaceError` 由 `10` 收紧至 `4`。
+- `tilesetTerrainConform.ts`（685 行）：`applyTilesetTerrainConform` 挂载 `attachConformBoundsGuard`，关闭动态裁剪并在 `tileLoad` / `tileVisible` 与初始遍历时将 `TileOrientedBoundingBox` / `boundingSphere` 沿垂轴外扩残差幅度（+30 m 缓冲，上限 `MAX_CONFORM_DELTA`），在 `clearTilesetTerrainConform` 时移除监听并完整恢复原包围盒。
+- `tilesetLeafSampling.ts`（534 行）：`bvToBaseSample` 对 `box` 改取盒心底面高程，消除宽盒子 8 角曲率沉降偏低。
+- `tilesetTerrainFit.ts`（681 行）：先写入 `tileset.modelMatrix = baselineMatrix` 再挂载包围盒外扩保护（避免 `updateTransform` 覆盖），并将逐顶点贴合 `baseH` 由 `p05` 改为 `p50`（镇远样例 `bottomH` 由 `-6.01 m` 收敛至 `-1.94 m`，消除约 **4.1 m** 固定浮高）。
+- `frontend/tests/cesium/tilesetTerrainConform.test.ts`：新增关闭动态裁剪、瓦片包围盒外扩（10 m → 290 m）与清除恢复回归单测。
+
+### 追加自动化验证
+- Vitest：`6 files / 59 tests passed (1.79s)`。
+- Typecheck：`npm run typecheck` exit 0。
+- ESLint：6 个改动文件 `--max-warnings=0` exit 0。
+- 行数确认：`90 / 461 / 293 / 534 / 685 / 681`（均 ≤ 700）。

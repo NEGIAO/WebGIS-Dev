@@ -4,7 +4,10 @@ import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import Style from 'ol/style/Style';
 import { forceEntityClampToGround } from '../../src/domains/cesium/composables/dataImport/loaders/utils';
-import { applyTilesetMaterial, disposeTilesetMaterial, getTilesetGradientFrame } from '../../src/domains/cesium/composables/dataImport/loaders/tileset/tilesetMaterial';
+import { applyTilesetMaterial, buildHeightStyle, disposeTilesetMaterial, getTilesetGradientFrame } from '../../src/domains/cesium/composables/dataImport/loaders/tileset/tilesetMaterial';
+import { buildCesiumDataGroup } from '../../src/domains/cesium/stores/cesiumLayerNodeBuilder';
+import { buildContextMenuItems } from '../../src/domains/common/layer-tree/menu/contextMenu';
+import { resolveBuildingMaterialModeId } from '../../src/domains/cesium/composables/dataImport/buildingBatchStyling';
 import { createOlDistrictStyle } from '../../src/domains/ol/services/portrayal/olDistrictStyle';
 import { olColorWithOpacity, compileOlGeometry } from '../../src/domains/ol/services/portrayal/olPresentationCompiler';
 import { applyCesiumEntityPresentation, disposeCesiumEntityPresentation } from '../../src/domains/cesium/services/portrayal/cesiumEntityCompiler';
@@ -58,6 +61,70 @@ describe('symbol rendering regressions', () => {
         disposeTilesetMaterial(tileset);
         expect(final.isDestroyed()).toBe(true);
         expect(tileset.customShader).toBeUndefined();
+    });
+
+    it('heightStyle evaluates cleanly in Cesium 1.146 without has_property errors and tiers low-rise buildings', () => {
+        const style = buildHeightStyle(C, 1);
+        const evalColor = (h: number | undefined) => style.color.evaluateColor({
+            getProperty: (k: string) => (k === 'height' ? h : undefined),
+            getPropertyInherited: (k: string) => (k === 'height' ? h : undefined),
+            getPropertyIds: () => (h === undefined ? [] : ['height']),
+            hasProperty: (k: string) => k === 'height' && h !== undefined,
+        })?.toCssColorString();
+        expect(evalColor(undefined)).toBe('rgb(112,128,148)');
+        expect(evalColor(6)).toBe('rgb(176,201,214)');
+        expect(evalColor(18)).toBe('rgb(122,178,198)');
+        expect(evalColor(30)).toBe('rgb(84,152,208)');
+        expect(evalColor(60)).toBe('rgb(237,174,73)');
+        expect(evalColor(120)).toBe('rgb(209,73,91)');
+    });
+
+    it('gradient frame uses conform terrain range instead of giant sphere diameter and pureWhite has daylight shading', () => {
+        const center = C.Cartesian3.fromDegrees(108.42, 27.04, 0);
+        const largeNonConform = getTilesetGradientFrame(C, { center, radius: 12315 });
+        expect(largeNonConform.range).toBeLessThanOrEqual(240);
+        const conformFrame = getTilesetGradientFrame(
+            C,
+            { center, radius: 12315 },
+            { grid: { minDelta: 420, maxDelta: 780, baselineOffset: 600 } },
+        );
+        expect(conformFrame.bottom).toBeCloseTo(-180, 4);
+        expect(conformFrame.range).toBeCloseTo(400, 4);
+
+        const tileset = { boundingSphere: new C.BoundingSphere(center, 100), customShader: undefined as C.CustomShader | undefined };
+        applyTilesetMaterial(tileset, 'pureWhite', C, 1);
+        expect(tileset.customShader!.vertexShaderText).toContain('v_shade');
+        disposeTilesetMaterial(tileset);
+    });
+
+    it('enables materialMode TOC action for extruded vector layers and maps all 5 mode ids', () => {
+        const [group] = buildCesiumDataGroup([
+            { id: 'b1', name: '建筑拉伸', type: 'geojson', engine: 'cesium', visible: true, opacity: 1, supportsOpacity: true, createdAt: 0, extrusionField: 'HEIGHT_M', extrusionFields: ['HEIGHT_M'] },
+            { id: 'b2', name: '平面面', type: 'geojson', engine: 'cesium', visible: true, opacity: 1, supportsOpacity: true, createdAt: 0, extrusionField: '', extrusionFields: ['HEIGHT_M'] },
+        ]);
+        expect(group.children[0].actions.setMaterial).toBe(true);
+        expect(group.children[0].materialMode).toBe('gradient');
+        expect(group.children[1].actions.setMaterial).toBe(false);
+        expect(resolveBuildingMaterialModeId('none')).toBe(0);
+        expect(resolveBuildingMaterialModeId('pureWhite')).toBe(1);
+        expect(resolveBuildingMaterialModeId('baimo')).toBe(2);
+        expect(resolveBuildingMaterialModeId('heightStyle')).toBe(3);
+        expect(resolveBuildingMaterialModeId('gradient')).toBe(4);
+        const menu = buildContextMenuItems({
+            node: group.children[0],
+            capabilities: {
+                canZoom: true,
+                canRemove: true,
+                canSetMaterial: true,
+                canSetExtrusionField: true,
+                extrusionField: 'HEIGHT_M',
+                extrusionFields: ['HEIGHT_M'],
+                canFitTerrain: true,
+            },
+        });
+        expect(menu.find((item) => item.key === 'section_3d')?.sectionLabel).toBe('三维设置');
+        expect(menu.at(-1)?.key).toBe('remove');
+        expect(menu.find((item) => item.key === 'set-material')?.value).toBe('gradient');
     });
 
     it('district and named station styles reuse objects, invalidate on text/state changes', () => {

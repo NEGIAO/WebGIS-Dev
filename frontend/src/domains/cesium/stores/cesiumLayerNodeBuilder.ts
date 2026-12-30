@@ -105,7 +105,7 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
         // 滑杆值统一取 store 的 baseHeight：3D Tiles 为基座海拔、glTF 为相对地形偏移，
         // 二者都由 CesiumContainer 的导入投影写入，节点构建不再关心类型差异
         baseHeight: supportsOffset && Number.isFinite(record.baseHeight) ? record.baseHeight : 0,
-        materialMode: record.materialMode ?? undefined,
+        materialMode: record.materialMode ?? (vector && record.extrusionField ? 'gradient' : undefined),
         extrusionField: record.extrusionField ?? '',
         extrusionFields: Array.isArray(record.extrusionFields) ? record.extrusionFields : [],
         // 栅格背景透明（NoData）：菜单内嵌输入框要显示当前规格文本与波段数
@@ -150,7 +150,7 @@ function toCesiumLayerNode(record: CesiumLayerRecord): any {
             soloPayload: { layerId: nodeId },
             // 高程调节：由能力表声明（3D Tiles 基座海拔 / glTF 相对地形偏移，共用滑杆）
             setHeight: supportsOffset,
-            setMaterial: is3DTiles,
+            setMaterial: is3DTiles || (vector && !!record.extrusionField),
             setExtrusionField: vector && Array.isArray(record.extrusionFields) && record.extrusionFields.length > 0,
             // 地形贴合：由能力表声明（矢量 clamp / 3D Tiles 配准 / glTF 相对地形）
             fitTerrain: supportsFit,

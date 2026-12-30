@@ -447,6 +447,9 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 base.extrusionFields = detectedFields;
                 base.extrusionField = typeof item.extrusionField === 'string' ? item.extrusionField : '';
             }
+            if (item.buildingBatch) {
+                base.materialMode = String(item.materialMode || item.buildingBatch.materialMode || 'gradient');
+            }
         }
         if (item.type === '3dtiles') {
             const rawInitial = Number.isFinite(item.currentBaseHeight)
@@ -458,7 +461,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 min: Math.max(Math.floor(center - 100), -10),
                 max: Math.max(Math.ceil(center + 100), Math.floor(center - 100) + 1),
             };
-            base.materialMode = String(item.materialMode || 'baimo');
+            base.materialMode = String(item.materialMode || 'gradient');
         } else if (item.type === 'gltf') {
             base.baseHeight = Number(item.modelHeightOffset) || 0;
         } else if (item.type === 'tif') {
@@ -740,6 +743,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                         : batch.setExtrusionField(normalizedField);
                     record.entity = batch.primitive;
                     record.extrusionField = normalizedField;
+                    record.materialMode = String(record.materialMode || batch.materialMode || 'gradient');
                     viewer?.scene?.requestRender?.();
                     message.success(
                         normalizedField
@@ -804,6 +808,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                     record.entity = upgraded.primitive;
                     record.extrusionField = normalizedField;
                     record.extrusionFields = upgraded.extrusionFields;
+                    record.materialMode = upgraded.materialMode || 'gradient';
                     presentation.sync();
                     viewer?.scene?.requestRender?.();
                     message.success(`已按字段「${normalizedField}」拉伸 ${upgraded.extrudedCount} 个面要素`);

@@ -151,7 +151,7 @@ describe('Georef 3D Tiles local ZIP import', () => {
         expect(record.georeferenced).toBe(true);
     });
 
-    it('still applies baimo material to ordinary tilesets without georef extras', async () => {
+    it('still applies gradient material to ordinary tilesets without georef extras', async () => {
         const state = makeOptions();
         const fileMap: Record<string, Blob> = {
             'tileset.json': new Blob([JSON.stringify({
@@ -166,8 +166,8 @@ describe('Georef 3D Tiles local ZIP import', () => {
             fileMap,
             sourceName: 'ordinary.zip',
         });
-        expect(applyTilesetMaterial).toHaveBeenCalledWith(state.tileset, 'baimo', expect.anything());
-        expect(ordinary.materialMode).toBe('baimo');
+        expect(applyTilesetMaterial).toHaveBeenCalledWith(state.tileset, 'gradient', expect.anything());
+        expect(ordinary.materialMode).toBe('gradient');
         expect(ordinary.georeferenced).toBe(false);
     });
 });

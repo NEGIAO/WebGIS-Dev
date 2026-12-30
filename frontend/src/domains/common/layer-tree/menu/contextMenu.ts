@@ -253,12 +253,6 @@ export function buildContextMenuItems({
             ops.push({ key: TOC_MENU_COMMANDS.IMPORT_TO_3D, label: '导入到 3D' });
         if (capabilities.canImportTo2D)
             ops.push({ key: TOC_MENU_COMMANDS.IMPORT_TO_2D, label: '导入到 2D' });
-        if (capabilities.canRemove)
-            ops.push({
-                key: TOC_MENU_COMMANDS.REMOVE,
-                label: capabilities.removeLabel || '移除图层',
-                danger: true,
-            });
         if (ops.length) groups.push(ops);
 
         // 三维数据专属（cesium:* 节点）：高程滑杆/材质切换/重定位/拉伸
@@ -277,13 +271,13 @@ export function buildContextMenuItems({
                 key: TOC_MENU_COMMANDS.MATERIAL,
                 label: '材质模式',
                 choices: [
-                    { value: 'pureWhite', label: '纯白' },
-                    { value: 'baimo', label: '白膜' },
-                    { value: 'heightStyle', label: '高度着色' },
                     { value: 'gradient', label: '渐变' },
+                    { value: 'baimo', label: '贴图' },
+                    { value: 'pureWhite', label: '纯白' },
+                    { value: 'heightStyle', label: '高度着色' },
                     { value: 'none', label: '原始' },
                 ],
-                value: capabilities.materialMode || 'baimo',
+                value: capabilities.materialMode || 'gradient',
             });
         }
         if (capabilities.canSetExtrusionField && (capabilities.extrusionFields?.length ?? 0) > 0) {
@@ -308,7 +302,23 @@ export function buildContextMenuItems({
             threeD.push({ key: TOC_MENU_COMMANDS.REPOSITION, label: '调整位置' });
         if (capabilities.canStretchHeight)
             threeD.push({ key: TOC_MENU_COMMANDS.STRETCH_HEIGHT, label: '拉伸至高程' });
-        if (threeD.length) groups.push(threeD);
+        if (threeD.length) {
+            groups.push([
+                { key: 'section_3d', sectionLabel: '三维设置' },
+                ...threeD,
+            ]);
+        }
+
+        // 危险操作固定置于菜单最底部，避免与常用/三维控件交错误触
+        if (capabilities.canRemove) {
+            groups.push([
+                {
+                    key: TOC_MENU_COMMANDS.REMOVE,
+                    label: capabilities.removeLabel || '移除图层',
+                    danger: true,
+                },
+            ]);
+        }
 
         return flattenMenuGroups(groups);
     }
