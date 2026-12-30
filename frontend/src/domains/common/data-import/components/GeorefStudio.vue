@@ -652,9 +652,19 @@
                     </div>
                     <p class="gs-inline-hint">{{ t('georef.platformRecommendHint') }}</p>
                 </AccordionCard>
+
+                <button
+                    type="button"
+                    class="panel-btn panel-btn-primary gs-full-btn"
+                    @click="jumpToStep(3)"
+                >
+                    <Sparkles :size="14" aria-hidden="true" />
+                    <span>{{ t('georef.nextStepAiRestore') }}</span>
+                    <ArrowRight :size="14" aria-hidden="true" />
+                </button>
             </section>
 
-            <!-- Step 3: Coordinate restore (GeoTIFF staged / 3D Tiles) -->
+            <!-- Step 3: AI image generation / Manual upload / 3D Tiles coordinate restore -->
             <section
                 v-show="activeStep === 3"
                 id="georef-step-3"
@@ -689,6 +699,50 @@
                         </button>
                     </div>
 
+                    <!-- Raster mode: 3-channel switcher (Platform API / Custom API / Manual Upload) -->
+                    <div
+                        v-if="restoreMode === 'raster'"
+                        class="panel-tabs gs-tabs-dense"
+                        role="tablist"
+                        :aria-label="t('georef.aiChannelLabel')"
+                    >
+                        <button
+                            type="button"
+                            role="tab"
+                            class="panel-tab"
+                            :class="{ active: aiGenerate.channel.value === 'platform' }"
+                            :aria-selected="aiGenerate.channel.value === 'platform'"
+                            @click="aiGenerate.setChannel('platform')"
+                        >
+                            <Sparkles :size="12" aria-hidden="true" />
+                            <span>{{ t('georef.aiChannelPlatform') }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            class="panel-tab"
+                            :class="{ active: aiGenerate.channel.value === 'custom' }"
+                            :aria-selected="aiGenerate.channel.value === 'custom'"
+                            @click="aiGenerate.setChannel('custom')"
+                        >
+                            <KeyRound :size="12" aria-hidden="true" />
+                            <span>{{ t('georef.aiChannelCustom') }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            class="panel-tab"
+                            :class="{ active: aiGenerate.channel.value === 'manual' }"
+                            :aria-selected="aiGenerate.channel.value === 'manual'"
+                            @click="aiGenerate.setChannel('manual')"
+                        >
+                            <Upload :size="12" aria-hidden="true" />
+                            <span>{{ t('georef.aiChannelManual') }}</span>
+                        </button>
+                    </div>
+
+                    <!-- Manual raster upload or 3D model inputs stay inside this surface -->
+                    <template v-if="restoreMode === 'model3d' || aiGenerate.channel.value === 'manual'">
                     <!-- Edited image or GLB dropzone with thumbnail preview -->
                     <div class="panel-field">
                         <span>{{ restoreMode === 'raster' ? t('georef.imageFile') : t('georef.modelFile') }}</span>
@@ -743,7 +797,7 @@
                         </div>
                     </div>
 
-                    <!-- Sidecar metadata: compact auto-filled bar OR full dropzone (hidden input always stays mounted) -->
+                    <!-- Sidecar metadata: compact auto-filled bar OR full dropzone -->
                     <div class="panel-field">
                         <span>{{ restoreMode === 'raster' ? t('georef.sidecarFile') : t('georef.sidecarFileRequired') }}</span>
 
@@ -801,15 +855,6 @@
                                 <X :size="13" />
                             </button>
                         </div>
-
-                        <input
-                            ref="sidecarInput"
-                            class="hidden-input"
-                            type="file"
-                            accept=".json,application/json,.zip,application/zip"
-                            @change="onSidecarInput"
-                            @click.stop
-                        />
                     </div>
 
                     <!-- 3D anchoring options -->
@@ -834,6 +879,26 @@
                         </div>
                     </div>
 
+                    <AccordionCard
+                        v-if="restoreMode === 'raster'"
+                        :title="t('georef.sectionPlatforms')"
+                        :default-open="false"
+                        variant="soft"
+                    >
+                        <p class="gs-inline-hint">{{ t('georef.platformHint') }}</p>
+                        <div class="gs-platform-list">
+                            <span class="gs-platform-chip is-recommended">
+                                <span class="gs-platform-badge">{{ t('georef.platformRecommended') }}</span>
+                                GPT-image (ChatGPT)
+                            </span>
+                            <span class="gs-platform-chip">Gemini Nano Banana</span>
+                            <span class="gs-platform-chip">{{ t('panelUx.georefPlatformQwen') }}</span>
+                            <span class="gs-platform-chip">{{ t('panelUx.georefPlatformDoubao') }}</span>
+                            <span class="gs-platform-chip">{{ t('panelUx.georefPlatformHunyuan') }}</span>
+                        </div>
+                    </AccordionCard>
+                    </template>
+
                     <div v-if="fileError" class="panel-error">
                         <TriangleAlert :size="13" aria-hidden="true" />
                         <span>{{ fileError }}</span>
@@ -852,6 +917,36 @@
                         <span>{{ t('georef.restoreAlphaPreserved') }}</span>
                     </p>
                 </section>
+
+                <!-- Always-mounted hidden sidecar input shared by AI workbench & manual upload -->
+                <input
+                    ref="sidecarInput"
+                    class="hidden-input"
+                    type="file"
+                    accept=".json,application/json,.zip,application/zip"
+                    @change="onSidecarInput"
+                    @click.stop
+                />
+
+                <!-- Platform / Custom AI Image Generation Workbench -->
+                <GeorefAiGenerateWorkbench
+                    v-if="restoreMode === 'raster' && aiGenerate.channel.value !== 'manual'"
+                    :controller="aiGenerate"
+                    :sidecar-file="sidecarFile"
+                    :sidecar-auto-filled="sidecarAutoFilled"
+                    :sidecar-auto-ready-title="sidecarAutoReadyTitle"
+                    :sidecar-dragging="sidecarDragging"
+                    :preset-label="t(activePromptPreset.labelKey)"
+                    :disabled="exporting || restoring"
+                    @go-step1="jumpToStep(1)"
+                    @go-step2="jumpToStep(2)"
+                    @switch-channel="aiGenerate.setChannel"
+                    @open-sidecar-picker="openSidecarPicker"
+                    @remove-sidecar="removeSidecar"
+                    @sidecar-drag-over="onDragOver($event, 'sidecar')"
+                    @sidecar-drag-leave="onDragLeave($event, 'sidecar')"
+                    @sidecar-drop="onSidecarDrop"
+                />
 
                 <!-- Staged GeoTIFF ready card -->
                 <section
@@ -947,6 +1042,7 @@
                     <Loader2 v-if="isFooterBusy" class="spin" :size="14" aria-hidden="true" />
                     <Check v-else-if="activeStep === 2 && promptJustCopied" :size="14" aria-hidden="true" />
                     <Clipboard v-else-if="activeStep === 2" :size="14" aria-hidden="true" />
+                    <Sparkles v-else-if="activeStep === 3 && isAiChannelActive" :size="14" aria-hidden="true" />
                     <Upload v-else-if="activeStep === 3" :size="14" aria-hidden="true" />
                     <Shapes v-else-if="activeStep === 4" :size="14" aria-hidden="true" />
                     <Archive v-else-if="(tiffSource.sourceMode.value === 'basemap' && exportFormat === 'zip') || (tiffSource.sourceMode.value === 'localTif' && tiffSource.localTifExportMode.value === 'zip')" :size="14" aria-hidden="true" />

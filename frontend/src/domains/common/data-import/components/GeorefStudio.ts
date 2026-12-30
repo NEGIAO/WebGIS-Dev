@@ -9,12 +9,13 @@ import {
 } from 'vue';
 import {
     Archive, ArrowLeft, ArrowRight, Box, Check, CheckCircle2, ChevronDown, ChevronUp,
-    Clipboard, Download, FileText, HardDrive, ImagePlus, Layers, Loader2, RefreshCw,
+    Clipboard, Download, FileText, HardDrive, ImagePlus, KeyRound, Layers, Loader2, RefreshCw,
     Shapes, Sparkles, TriangleAlert, Upload, X,
 } from '@lucide/vue';
 import ExtentPicker from '@common/components/ExtentPicker.vue';
 import AccordionCard from '@common/ui/AccordionCard.vue';
 import ThemedSelect from '@common/ui/ThemedSelect.vue';
+import GeorefAiGenerateWorkbench from './GeorefAiGenerateWorkbench.vue';
 import GeorefVectorizeWorkbench from './GeorefVectorizeWorkbench.vue';
 import { loadRuntimeMapTokens } from '@common/services/runtimeMapTokens';
 import { formatMetric } from '@common/data-import/utils/georefTransfer';
@@ -43,6 +44,7 @@ import {
     type GeorefExportController,
 } from '../composables/useGeorefExport';
 import { useGeorefRestore } from '../composables/useGeorefRestore';
+import { useGeorefAiGenerate, type GeorefAiGenerateController } from '../composables/useGeorefAiGenerate';
 import { useGeorefTiffSource, type GeorefTiffSourceController } from '../composables/useGeorefTiffSource';
 import {
     useGeorefVectorize,
@@ -93,9 +95,9 @@ export default defineComponent({
     name: 'GeorefStudio',
     components: {
         AccordionCard, Archive, ArrowLeft, ArrowRight, Box, Check, CheckCircle2, ChevronDown,
-        ChevronUp, Clipboard, Download, ExtentPicker, FileText, GeorefVectorizeWorkbench,
-        HardDrive, ImagePlus, Layers, Loader2, RefreshCw, Shapes, Sparkles, ThemedSelect,
-        TriangleAlert, Upload, X,
+        ChevronUp, Clipboard, Download, ExtentPicker, FileText, GeorefAiGenerateWorkbench,
+        GeorefVectorizeWorkbench, HardDrive, ImagePlus, KeyRound, Layers, Loader2, RefreshCw,
+        Shapes, Sparkles, ThemedSelect, TriangleAlert, Upload, X,
     },
     props: propDefine,
     emits: ['close', 'restore-ready'],
@@ -123,6 +125,7 @@ export class Instance {
     private dropzone!: DropzoneMembers;
     private restoreState!: RestoreMembers;
     public exportState!: GeorefExportController;
+    public aiGenerate!: GeorefAiGenerateController;
     public tiffSource!: GeorefTiffSourceController;
     public vectorize!: GeorefVectorizeController;
     public readonly landCoverPalette = LAND_COVER_FIXED_PALETTE;
@@ -202,6 +205,32 @@ export class Instance {
             t: this.t,
         });
         Object.assign(this, this.restoreState);
+        this.aiGenerate = useGeorefAiGenerate({
+            exported: this.exportState.exported,
+            step2PromptText: this.promptText,
+            sidecarFile: this.dropzone.sidecarFile,
+            aspectRatioId: this.exportState.aspectRatioId,
+            outputBase: this.exportState.outputBase,
+            isBusyExternal: computed(() => this.exportState.exporting.value || this.restoreState.restoring.value),
+            isUnmounted: () => this.isUnmounted,
+            onStagedRestored: (staged, filename) => {
+                const r = this.restoreState;
+                r.aspectWarning.value = Boolean(staged.aspect_warning);
+                r.downscaledWarning.value = Boolean(staged.downscaled);
+                r.alphaPreserved.value = Boolean(staged.alpha_preserved);
+                r.lastRestoredRaster.value = {
+                    rasterId: staged.raster_id, filename, sizeBytes: staged.size_bytes,
+                    width: staged.width, height: staged.height, bandCount: staged.band_count,
+                    alphaPreserved: r.alphaPreserved.value, aspectWarning: r.aspectWarning.value,
+                    downscaledWarning: r.downscaledWarning.value, cachedBlob: null,
+                    sidecarFile: this.dropzone.sidecarFile.value,
+                };
+                r.restoreSummary.value = this.t('georef.restoreStagedSummary', { w: staged.width, h: staged.height });
+            },
+            onRawGenerated: (file) => { this.dropzone.editedFile.value = file; },
+            message: this.message,
+            t: this.t,
+        });
 
         this.tiffSource = useGeorefTiffSource({
             outputBase: this.exportState.outputBase,
@@ -343,74 +372,61 @@ export class Instance {
         && !this.restoreState.restoring.value,
     );
 
+    public isAiChannelActive = computed(() =>
+        this.restoreState.restoreMode.value === 'raster' && this.aiGenerate.channel.value !== 'manual',
+    );
     public isFooterBusy = computed(() => {
         if (this.activeStep.value === 1) {
             return this.tiffSource.sourceMode.value === 'localTif'
                 ? this.tiffSource.extractingLocalTif.value
                 : this.exportState.exporting.value;
         }
-        if (this.activeStep.value === 3) return this.restoreState.restoring.value;
+        if (this.activeStep.value === 3) {
+            return this.isAiChannelActive.value ? this.aiGenerate.generating.value : this.restoreState.restoring.value;
+        }
         if (this.activeStep.value === 4) return this.vectorize.vectorizing.value;
         return false;
     });
-
     public canRunFooterPrimary = computed(() => {
         const step = this.activeStep.value;
         if (step === 1) {
-            return this.tiffSource.sourceMode.value === 'localTif'
-                ? this.tiffSource.canExtract.value
-                : this.exportState.canExport.value;
+            return this.tiffSource.sourceMode.value === 'localTif' ? this.tiffSource.canExtract.value : this.exportState.canExport.value;
         }
         if (step === 2) return true;
-        if (step === 3) return this.canRestore.value;
+        if (step === 3) return this.isAiChannelActive.value ? this.aiGenerate.canGenerate.value : this.canRestore.value;
         return this.vectorize.canVectorize.value && !this.exportState.exporting.value;
     });
-
     public footerPrimaryLabel = computed(() => {
         const step = this.activeStep.value;
         if (step === 1) {
             if (this.tiffSource.sourceMode.value === 'localTif') {
                 const mode = this.tiffSource.localTifExportMode.value;
-                return mode === 'jsonOnly'
-                    ? this.t('georef.extractJsonOnlyBtn')
-                    : mode === 'zip'
-                        ? this.t('georef.convertTifZipBtn')
-                        : this.t('georef.convertTifPngBtn');
+                return mode === 'jsonOnly' ? this.t('georef.extractJsonOnlyBtn') : mode === 'zip' ? this.t('georef.convertTifZipBtn') : this.t('georef.convertTifPngBtn');
             }
-            return this.exportState.exportFormat.value === 'zip'
-                ? this.t('georef.exportBtnZip')
-                : this.t('georef.exportBtn');
+            return this.exportState.exportFormat.value === 'zip' ? this.t('georef.exportBtnZip') : this.t('georef.exportBtn');
         }
-        if (step === 2) {
-            return this.promptJustCopied.value ? this.t('georef.promptCopiedState') : this.t('georef.copyPrompt');
-        }
-        if (step === 3) return this.restoreState.restoreBtnLabel.value;
+        if (step === 2) return this.promptJustCopied.value ? this.t('georef.promptCopiedState') : this.t('georef.copyPrompt');
+        if (step === 3) return this.isAiChannelActive.value ? this.t('georef.aiGenerateAndRestoreBtn') : this.restoreState.restoreBtnLabel.value;
         return this.t('georef.vectorizeBtn');
     });
-
     public footerStatusText = computed(() => {
         const step = this.activeStep.value;
         if (step === 1) {
             if (this.tiffSource.sourceMode.value === 'localTif') {
-                return this.tiffSource.extractingLocalTif.value
-                    ? this.tiffSource.localTifProgressText.value
-                    : (this.tiffSource.summaryText.value || this.t('georef.quotaFree'));
+                return this.tiffSource.extractingLocalTif.value ? this.tiffSource.localTifProgressText.value : (this.tiffSource.summaryText.value || this.t('georef.quotaFree'));
             }
             if (this.exportState.exporting.value) return this.exportState.progressText.value;
             return this.exportState.hasExtent.value ? this.t('georef.quotaFree') : this.t('georef.extentHint');
         }
-        if (step === 2) {
-            return this.t('georef.footStep2Ready', { preset: this.t(this.activePromptPreset.value.labelKey) });
-        }
+        if (step === 2) return this.t('georef.footStep2Ready', { preset: this.t(this.activePromptPreset.value.labelKey) });
         if (step === 3) {
+            if (this.isAiChannelActive.value) return this.aiGenerate.statusText.value;
             if (this.restoreState.restoring.value) return this.exportState.progressText.value;
             if (this.restoreState.lastRestoredRaster.value) return this.t('georef.stagedReadyMeta');
             return this.canRestore.value ? this.t('georef.footStep3Ready') : this.t('georef.footStep3NeedFile');
         }
         if (this.vectorize.vectorizing.value) return this.vectorize.progressText.value;
-        return this.vectorize.canVectorize.value
-            ? this.t('georef.footStep4Ready')
-            : this.t('georef.footStep4NeedSource');
+        return this.vectorize.canVectorize.value ? this.t('georef.footStep4Ready') : this.t('georef.footStep4NeedSource');
     });
 
     // ── 方法（全部箭头函数类字段，满足 Vue 模板绑定与 CheckVueParadigm） ──
@@ -519,7 +535,11 @@ export class Instance {
             return;
         }
         if (step === 2) { void this.copyPrompt(); return; }
-        if (step === 3) { void this.restoreState.restoreTif(); return; }
+        if (step === 3) {
+            if (this.isAiChannelActive.value) void this.aiGenerate.generateAndRestore();
+            else void this.restoreState.restoreTif();
+            return;
+        }
         void this.vectorize.executeVectorize();
     };
 
@@ -608,6 +628,7 @@ export class Instance {
         });
 
         onMounted(async () => {
+            void this.aiGenerate.loadPlatformConfig();
             const tokens: any = await loadRuntimeMapTokens();
             if (this.isUnmounted) return;
             this.basemapSync.refreshLayerConfigs(tokens?.tiandituTk, tokens?.ovitalTdtkey, tokens?.henuArcgisToken);
@@ -621,6 +642,7 @@ export class Instance {
                 this.copyFeedbackTimer = null;
             }
             this.revokePreviewUrl();
+            this.aiGenerate.dispose();
             this.exportState.dispose();
             this.basemapSync.dispose();
             this.vectorize.dispose();

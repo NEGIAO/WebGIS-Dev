@@ -49,6 +49,13 @@ class StagedRasterRecord:
     downscaled: bool
     created_at: float
     expires_at: float
+    source_image_path: Optional[str] = None
+    source_image_mime: str = "image/png"
+    source_image_bytes: int = 0
+
+    @property
+    def total_disk_bytes(self) -> int:
+        return self.size_bytes + self.source_image_bytes
 
 
 def _ensure_cache_dir() -> str:
@@ -78,12 +85,18 @@ def _cleanup_on_exit() -> None:
 atexit.register(_cleanup_on_exit)
 
 
+def _unlink_record_files(rec: "StagedRasterRecord") -> None:
+    _safe_unlink(rec.file_path)
+    if rec.source_image_path:
+        _safe_unlink(rec.source_image_path)
+
+
 def _evict_expired_locked(now: float) -> None:
     expired = [rid for rid, rec in _RECORDS.items() if rec.expires_at <= now]
     for rid in expired:
         rec = _RECORDS.pop(rid, None)
         if rec is not None:
-            _safe_unlink(rec.file_path)
+            _unlink_record_files(rec)
 
 
 def _evict_over_limits_locked(owner_subject: str, incoming_bytes: int) -> None:
@@ -95,21 +108,21 @@ def _evict_over_limits_locked(owner_subject: str, incoming_bytes: int) -> None:
     while len(user_records) >= MAX_STAGED_PER_USER:
         victim = user_records.pop(0)
         _RECORDS.pop(victim.raster_id, None)
-        _safe_unlink(victim.file_path)
+        _unlink_record_files(victim)
 
     # 全局条目上限
     while len(_RECORDS) >= MAX_STAGED_ENTRIES:
         oldest = min(_RECORDS.values(), key=lambda rec: rec.created_at)
         _RECORDS.pop(oldest.raster_id, None)
-        _safe_unlink(oldest.file_path)
+        _unlink_record_files(oldest)
 
     # 全局字节上限
-    total_bytes = sum(rec.size_bytes for rec in _RECORDS.values())
+    total_bytes = sum(rec.total_disk_bytes for rec in _RECORDS.values())
     while _RECORDS and total_bytes + incoming_bytes > MAX_STAGED_TOTAL_BYTES:
         oldest = min(_RECORDS.values(), key=lambda rec: rec.created_at)
         _RECORDS.pop(oldest.raster_id, None)
-        total_bytes -= oldest.size_bytes
-        _safe_unlink(oldest.file_path)
+        total_bytes -= oldest.total_disk_bytes
+        _unlink_record_files(oldest)
 
 
 def put_staged_raster(
@@ -123,12 +136,16 @@ def put_staged_raster(
     alpha_preserved: bool,
     aspect_warning: bool,
     downscaled: bool,
+    source_image_bytes: Optional[bytes] = None,
+    source_image_mime: str = "image/png",
 ) -> StagedRasterRecord:
-    """将重建完成的 GeoTIFF 写入当前用户隔离暂存区并返回元信息。"""
+    """将重建完成的 GeoTIFF（及可选 AI 原始生成图）写入当前用户隔离暂存区并返回元信息。"""
     if not tif_bytes:
         raise ValueError("待暂存 GeoTIFF 字节为空")
     size_bytes = len(tif_bytes)
-    if size_bytes > MAX_STAGED_TOTAL_BYTES:
+    src_len = len(source_image_bytes) if source_image_bytes else 0
+    total_incoming = size_bytes + src_len
+    if total_incoming > MAX_STAGED_TOTAL_BYTES:
         raise ValueError("待暂存 GeoTIFF 超出缓存容量上限")
 
     now = time.monotonic()
@@ -136,15 +153,28 @@ def put_staged_raster(
     with _LOCK:
         cache_dir = _ensure_cache_dir()
         _evict_expired_locked(now)
-        _evict_over_limits_locked(owner_subject, size_bytes)
+        _evict_over_limits_locked(owner_subject, total_incoming)
         file_path = os.path.join(cache_dir, f"{raster_id}.tif")
         tmp_path = f"{file_path}.tmp"
+        src_path: Optional[str] = None
+        src_tmp_path: Optional[str] = None
         try:
             with open(tmp_path, "wb") as fp:
                 fp.write(tif_bytes)
             os.replace(tmp_path, file_path)
+            if source_image_bytes:
+                src_path = os.path.join(cache_dir, f"{raster_id}.src")
+                src_tmp_path = f"{src_path}.tmp"
+                with open(src_tmp_path, "wb") as sfp:
+                    sfp.write(source_image_bytes)
+                os.replace(src_tmp_path, src_path)
         except Exception:
             _safe_unlink(tmp_path)
+            _safe_unlink(file_path)
+            if src_tmp_path:
+                _safe_unlink(src_tmp_path)
+            if src_path:
+                _safe_unlink(src_path)
             raise
 
         record = StagedRasterRecord(
@@ -161,6 +191,9 @@ def put_staged_raster(
             downscaled=bool(downscaled),
             created_at=now,
             expires_at=now + STAGED_TTL_SECONDS,
+            source_image_path=src_path,
+            source_image_mime=str(source_image_mime or "image/png"),
+            source_image_bytes=src_len,
         )
         _RECORDS[raster_id] = record
         return record
@@ -185,7 +218,36 @@ def get_staged_raster(
                 data = fp.read()
         except OSError:
             _RECORDS.pop(clean_id, None)
-            _safe_unlink(record.file_path)
+            _unlink_record_files(record)
+            return None
+        return record, data
+
+
+def get_staged_source_image(
+    raster_id: str,
+    owner_subject: str,
+) -> Optional[Tuple[StagedRasterRecord, bytes]]:
+    """按用户隔离读取暂存条目附带的 AI 原始生成图；不存在/过期/越权返回 None。"""
+    clean_id = str(raster_id or "").strip()
+    if not _RASTER_ID_RE.fullmatch(clean_id):
+        return None
+    now = time.monotonic()
+    with _LOCK:
+        _evict_expired_locked(now)
+        record = _RECORDS.get(clean_id)
+        if (
+            record is None
+            or record.owner_subject != owner_subject
+            or not record.source_image_path
+        ):
+            return None
+        try:
+            with open(record.source_image_path, "rb") as fp:
+                data = fp.read()
+        except OSError:
+            _safe_unlink(record.source_image_path)
+            record.source_image_path = None
+            record.source_image_bytes = 0
             return None
         return record, data
 
@@ -194,5 +256,5 @@ def clear_staged_rasters() -> None:
     """清空全部暂存条目与临时文件（供单元测试隔离使用）。"""
     with _LOCK:
         for rec in _RECORDS.values():
-            _safe_unlink(rec.file_path)
+            _unlink_record_files(rec)
         _RECORDS.clear()

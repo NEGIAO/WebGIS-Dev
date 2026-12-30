@@ -509,6 +509,18 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "secret": False,
         "description": "坐标往返请求节流的滑动窗口秒数",
     },
+    "GEOREF_AI_GENERATE_TIMEOUT_SECONDS": {
+        "layer": "L1",
+        "default": 180,
+        "secret": False,
+        "description": "AI 影像重建调用外部生图 API 的超时秒数（15–300）",
+    },
+    "GEOREF_AI_QUOTA_COST": {
+        "layer": "L2",
+        "default": 10,
+        "secret": False,
+        "description": "AI 影像重建使用平台生图 API 每次消耗的 API 额度（管理员可调，写入 system_config: georef_ai_quota_cost）",
+    },
     "DOWNLOAD_TILES_PER_UNIT": {
         "layer": "L2",
         "default": 100,

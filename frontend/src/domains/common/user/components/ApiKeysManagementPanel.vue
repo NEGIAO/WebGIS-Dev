@@ -1008,6 +1008,188 @@
             </div>
         </div>
 
+        <div class="agent-config-section">
+            <div class="section-header-row">
+                <h3>
+                    <KeyRound
+                        :size="16"
+                        aria-hidden="true"
+                    />{{ t('apiKeys.georefAiTitle') }}
+                </h3>
+                <span :class="['status-badge', georefAiConfig.is_configured ? 'set' : 'unset']">
+                    {{ georefAiConfig.is_configured ? t('apiKeys.configured') : t('apiKeys.notConfigured') }}
+                </span>
+                <div class="section-actions">
+                    <button
+                        type="button"
+                        class="btn btn-edit"
+                        @click="loadGeorefAiConfig"
+                    >{{ t('apiKeys.refresh') }}</button>
+                    <button
+                        v-if="!editingGeorefAi"
+                        type="button"
+                        class="btn btn-edit"
+                        @click="startEditGeorefAi"
+                    >{{ t('apiKeys.editConfig') }}</button>
+                </div>
+            </div>
+
+            <p
+                class="config-note"
+                style="margin-bottom: 12px"
+            >{{ t('apiKeys.georefAiDesc') }}</p>
+
+            <div
+                v-if="georefAiLoading"
+                class="config-skeleton"
+                role="status"
+                aria-busy="true"
+                :aria-label="t('apiKeys.loadingConfig')"
+            >
+                <div
+                    v-for="i in 3"
+                    :key="`sk-georef-ai-${i}`"
+                    class="sk-stack"
+                    aria-hidden="true"
+                >
+                    <span class="sk sk-line-sm sk-w-30"></span>
+                    <span class="sk sk-field"></span>
+                </div>
+            </div>
+
+            <div
+                v-else-if="editingGeorefAi"
+                class="edit-form"
+            >
+                <div class="config-grid">
+                    <label class="config-item config-item-full">
+                        <span>API URL</span>
+                        <input
+                            v-model="georefAiDraft.api_url"
+                            class="key-input"
+                            :placeholder="t('georef.aiUrlPlaceholder')"
+                        />
+                    </label>
+                    <label class="config-item config-item-full">
+                        <span>API Key</span>
+                        <!-- 避开 type="password"，防浏览器密码管理器把登录密码自动填入密钥表 -->
+                        <input
+                            v-model="georefAiDraft.api_key"
+                            type="text"
+                            class="key-input key-input--masked"
+                            name="georef-platform-ai-api-key"
+                            autocomplete="off"
+                            autocorrect="off"
+                            autocapitalize="off"
+                            spellcheck="false"
+                            data-lpignore="true"
+                            data-1p-ignore="true"
+                            data-bwignore="true"
+                            :placeholder="t('georef.aiTokenPlaceholder')"
+                        />
+                    </label>
+                    <label class="config-item">
+                        <span>{{ t('georef.aiProtocolLabel') }}</span>
+                        <ThemedSelect
+                            v-model="georefAiDraft.protocol"
+                            :options="georefAiProtocolOptions"
+                            :aria-label="t('georef.aiProtocolLabel')"
+                            style="margin-top: 8px;"
+                        />
+                    </label>
+                    <label class="config-item">
+                        <span>Model</span>
+                        <input
+                            v-model="georefAiDraft.model"
+                            class="key-input"
+                            :placeholder="t('georef.aiModelPlaceholder')"
+                        />
+                    </label>
+                    <label class="config-item">
+                        <span>{{ t('apiKeys.georefAiQuotaCost') }}</span>
+                        <input
+                            v-model.number="georefAiDraft.quota_cost"
+                            type="number"
+                            min="1"
+                            max="1000"
+                            class="key-input"
+                        />
+                    </label>
+                    <label class="config-item config-item-full">
+                        <span>Extra Body (JSON)</span>
+                        <textarea
+                            v-model="georefAiDraft.extra_body"
+                            rows="2"
+                            class="key-input"
+                            placeholder='{"quality":"high"}'
+                        ></textarea>
+                    </label>
+                </div>
+
+                <div class="button-group">
+                    <button
+                        type="button"
+                        class="btn btn-save"
+                        @click="saveGeorefAiConfig"
+                    >{{ t('apiKeys.saveConfig') }}</button>
+                    <button
+                        type="button"
+                        class="btn btn-cancel"
+                        @click="cancelEditGeorefAi"
+                    >{{ t('apiKeys.cancel') }}</button>
+                </div>
+            </div>
+
+            <div
+                v-else
+                class="config-view"
+            >
+                <div class="config-grid">
+                    <div class="config-item config-item-full">
+                        <span>API URL</span>
+                        <strong>{{ georefAiConfig.api_url || t('apiKeys.notConfigured') }}</strong>
+                    </div>
+                    <div class="config-item">
+                        <span>API Key</span>
+                        <strong>{{ georefAiConfig.api_key ? t('apiKeys.masked') : t('apiKeys.notConfigured') }}</strong>
+                    </div>
+                    <div class="config-item">
+                        <span>{{ t('georef.aiProtocolLabel') }}</span>
+                        <strong>{{ georefAiConfig.protocol }}</strong>
+                    </div>
+                    <div class="config-item">
+                        <span>Model</span>
+                        <strong>{{ georefAiConfig.model || t('apiKeys.notConfigured') }}</strong>
+                    </div>
+                    <div class="config-item">
+                        <span>{{ t('apiKeys.georefAiQuotaCost') }}</span>
+                        <strong>{{ georefAiConfig.quota_cost }}</strong>
+                    </div>
+                    <div class="config-item">
+                        <span>Extra Body</span>
+                        <strong>{{ georefAiConfig.extra_body || t('apiKeys.notConfigured') }}</strong>
+                    </div>
+                </div>
+                <p class="config-note">
+                    <CheckCircle2
+                        v-if="georefAiConfig.is_configured"
+                        :size="14"
+                        aria-hidden="true"
+                    />
+                    <AlertTriangle
+                        v-else
+                        :size="14"
+                        aria-hidden="true"
+                    />
+                    {{
+                        georefAiConfig.is_configured
+                            ? t('apiKeys.georefAiReady')
+                            : t('apiKeys.georefAiMissing')
+                    }}
+                </p>
+            </div>
+        </div>
+
         <div class="warning-box">
             <span class="warning-icon">
                 <AlertTriangle :size="16" />

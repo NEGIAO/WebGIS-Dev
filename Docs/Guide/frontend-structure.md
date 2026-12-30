@@ -783,11 +783,14 @@ frontend/src/
 │   │   │   ├── components/
 │   │   │   │   ├── BuildingFetchPanel.vue  # 建筑抓取面板（腾讯/高德/天地图三源通用 + 高德/天地图分层多选 + 入库/下载）
 │   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/矢量源泛化多选/合规确认/范围表单/入库）
+│   │   │   │   ├── GeorefAiGenerateWorkbench.vue  # 步骤 3 AI 生图工作台（API 配置 / 参照图 / 提示词 / 坐标元数据 / 前后对比结果卡）
+│   │   │   │   ├── GeorefAiGenerateWorkbench.ts  # 步骤 3 AI 生图工作台实例层（物理分离范式）
 │   │   │   │   ├── GeorefStudio.vue  # SidePanel 独立面板：四步聚焦向导（固定渐变头/步骤条/上下文胶囊 + v-show 保活滚动体 + 吸底动作坞）
 │   │   │   │   ├── GeorefStudio.ts  # 坐标回注实例层（四步向导状态机/键盘导航/复制反馈/图片预览/吸底 CTA 编排）
 │   │   │   │   ├── GeorefVectorizeWorkbench.vue  # 影像矢量化工作台（panel-surface 三卡结构 + AccordionCard 高级设置 + 填充轨滑杆 + hideActionBar）
 │   │   │   │   └── GeorefVectorizeWorkbench.ts  # 影像矢量化工作台实例层（物理分离范式）
 │   │   │   ├── composables/
+│   │   │   │   ├── useGeorefAiGenerate.ts  # 步骤 3 通用 AI 生图 API 三通道编排、参照图自动继承、提示词联动与一次往返自动回注暂存
 │   │   │   │   ├── useGeorefBasemapSync.ts  # 坐标回注面板底图预设与活动地图引擎双向同步
 │   │   │   │   ├── useGeorefDropzone.ts  # 坐标回注文件拖拽/校验（支持直接拖入 ZIP 自动提取 .georef.json）
 │   │   │   │   ├── useGeorefExport.ts  # 步骤 1 在线底图框选导出、画幅比例、结构化估算指标与输出摘要徽章编排

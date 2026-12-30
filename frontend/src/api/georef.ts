@@ -408,3 +408,127 @@ export async function apiGeorefVectorize(
         ...(signal ? { signal } : {}),
     });
 }
+
+/** 通用 AI 生图 API 协议类型 */
+export type GeorefAiProtocol =
+    | 'auto'
+    | 'openai_edits'
+    | 'openai_chat'
+    | 'openai_generations'
+    | 'gemini'
+    | 'generic_multipart';
+
+/** 步骤 3 栅格模式三通道 */
+export type GeorefAiChannel = 'platform' | 'custom' | 'manual';
+
+/** 公开态平台生图 API 状态（不含密钥与完整 URL） */
+export interface GeorefPlatformAiConfig {
+    is_configured: boolean;
+    model: string;
+    protocol: GeorefAiProtocol;
+    api_host: string;
+    quota_cost?: number;
+}
+
+/** 管理员态平台生图 API 配置 */
+export interface GeorefAdminAiConfig {
+    api_url: string;
+    api_key: string;
+    model: string;
+    protocol: GeorefAiProtocol;
+    extra_body: Record<string, any>;
+    quota_cost?: number;
+    is_configured: boolean;
+}
+
+/** /api/georef/ai-generate 响应 */
+export interface GeorefAiGenerateResult {
+    status: string;
+    restored: boolean;
+    protocol_used: GeorefAiProtocol;
+    quota?: Record<string, any> | null;
+    quota_cost?: number;
+    generated: {
+        width: number;
+        height: number;
+        mime_type: string;
+        size_bytes: number;
+        preview_data_url: string;
+        text_note: string;
+        image_base64?: string;
+    };
+    staged: (GeorefStagedRestoreResult & { has_source_image?: boolean }) | null;
+}
+
+/**
+ * 读取平台生图 API 公开状态（不含 API Key 与完整路径）。
+ */
+export async function apiGeorefAiConfig(): Promise<{ status: string; data: GeorefPlatformAiConfig }> {
+    return backendAPI.get('/api/georef/ai-config', { silent: true } as any);
+}
+
+/**
+ * 调用平台或自定义生图 API，并在存在坐标元数据时一次往返自动回注暂存 GeoTIFF。
+ */
+export async function apiGeorefAiGenerate(
+    formData: FormData,
+    onProgress?: (detail: GeorefRestoreProgress) => void,
+    signal?: AbortSignal,
+): Promise<GeorefAiGenerateResult> {
+    return backendAPI.post('/api/georef/ai-generate', formData, {
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        silent: true,
+        headers: { 'Content-Type': null } as any,
+        ...(signal ? { signal } : {}),
+        ...(onProgress
+            ? {
+                  onUploadProgress: (event: any) => {
+                      const loaded = Number(event?.loaded);
+                      if (!Number.isFinite(loaded)) return;
+                      const total = Number(event?.total);
+                      onProgress({
+                          phase: 'upload',
+                          loaded,
+                          ...(Number.isFinite(total) && total > 0 ? { total } : {}),
+                      });
+                  },
+              }
+            : {}),
+    });
+}
+
+/**
+ * 按需下载与暂存 GeoTIFF 关联的 AI 原始生成图。
+ */
+export async function apiGeorefDownloadStagedSourceImage(
+    rasterId: string,
+    signal?: AbortSignal,
+): Promise<AxiosResponse<Blob>> {
+    return backendAPI.get(`/api/georef/staged/${encodeURIComponent(rasterId)}/source-image`, {
+        responseType: 'blob',
+        timeout: UPLOAD_REQUEST_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+    });
+}
+
+/**
+ * 管理员：读取平台生图 API 配置（含 api_key 完整值）。
+ */
+export async function apiAdminGetGeorefAiConfig(): Promise<{ status: string; data: GeorefAdminAiConfig }> {
+    return backendAPI.get('/api/admin/georef/ai-config');
+}
+
+/**
+ * 管理员：更新平台生图 API 配置。
+ */
+export async function apiAdminUpdateGeorefAiConfig(payload: {
+    api_url?: string;
+    api_key?: string;
+    model?: string;
+    protocol?: GeorefAiProtocol;
+    extra_body?: Record<string, any> | string;
+    quota_cost?: number;
+    clear_api_key?: boolean;
+}): Promise<{ status: string; message?: string; data: Omit<GeorefAdminAiConfig, 'api_key'> }> {
+    return backendAPI.post('/api/admin/georef/ai-config', payload);
+}

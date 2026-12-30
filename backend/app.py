@@ -63,6 +63,10 @@ from services.historical_imagery import (
 # 瓦片下载域（本地下载管线，非代理；只挂 download/georef，不挂任何 /proxy/*、/tiles/*）
 from domains.tiles.download.download import router as download_router
 from domains.tiles.georef.router import router as georef_router
+from domains.tiles.georef.ai_generate_router import (
+    ai_generate_admin_router as georef_ai_admin_router,
+    ai_generate_router as georef_ai_router,
+)
 from domains.tiles.download.download_task import init_download_task_db
 from domains.tiles.download.task_scheduler import (
     start_task_cleanup_scheduler,
@@ -674,7 +678,9 @@ logger.info("已注册瓦片下载路由")
 
 # 挂载坐标往返路由（PNG 导出 / 回注 GeoTIFF；本地计算，不扣配额、非代理中转）
 app.include_router(georef_router)
-logger.info("已注册坐标往返路由")
+app.include_router(georef_ai_router)
+app.include_router(georef_ai_admin_router)
+logger.info("已注册坐标往返与 AI 生图路由")
 
 # --- 功能：健康检查 ---
 @app.get("/")

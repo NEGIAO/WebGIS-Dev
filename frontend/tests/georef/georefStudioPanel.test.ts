@@ -12,6 +12,12 @@ const apiVectorize = vi.hoisted(() => vi.fn());
 const apiRestoreStaged = vi.hoisted(() => vi.fn());
 const apiDownloadStaged = vi.hoisted(() => vi.fn());
 const apiFromGeoTiff = vi.hoisted(() => vi.fn());
+const apiAiConfig = vi.hoisted(() => vi.fn().mockResolvedValue({
+    status: 'success',
+    data: { is_configured: false, model: '', protocol: 'auto', api_host: '' },
+}));
+const apiAiGenerate = vi.hoisted(() => vi.fn());
+const apiDownloadStagedSource = vi.hoisted(() => vi.fn());
 const triggerDownload = vi.hoisted(() => vi.fn());
 const copyClipboard = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 
@@ -24,6 +30,9 @@ vi.mock('../../src/api/georef', () => ({
     apiGeorefVectorizeInspect: apiInspect,
     apiGeorefVectorize: apiVectorize,
     apiGeorefFromGeoTiff: apiFromGeoTiff,
+    apiGeorefAiConfig: apiAiConfig,
+    apiGeorefAiGenerate: apiAiGenerate,
+    apiGeorefDownloadStagedSourceImage: apiDownloadStagedSource,
 }));
 
 vi.mock('@common/utils/browserDownload', () => ({
@@ -101,6 +110,32 @@ vi.mock('../../src/domains/common/data-import/components/GeorefVectorizeWorkbenc
         props: ['controller', 'disabled', 'hideActionBar', 'availableStagedRaster'],
         emits: ['use-staged', 'clear-staged'],
         template: '<div class="vec-workbench-stub"></div>',
+    },
+}));
+
+vi.mock('../../src/domains/common/data-import/components/GeorefAiGenerateWorkbench.vue', () => ({
+    default: {
+        name: 'GeorefAiGenerateWorkbench',
+        props: [
+            'controller',
+            'sidecarFile',
+            'sidecarAutoFilled',
+            'sidecarAutoReadyTitle',
+            'sidecarDragging',
+            'presetLabel',
+            'disabled',
+        ],
+        emits: [
+            'go-step1',
+            'go-step2',
+            'switch-channel',
+            'open-sidecar-picker',
+            'remove-sidecar',
+            'sidecar-drag-over',
+            'sidecar-drag-leave',
+            'sidecar-drop',
+        ],
+        template: '<div class="ai-workbench-stub"></div>',
     },
 }));
 
