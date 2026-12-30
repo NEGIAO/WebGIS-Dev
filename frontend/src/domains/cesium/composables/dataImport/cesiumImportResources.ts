@@ -5,6 +5,22 @@ import { isViewerAlive } from '../../utils/viewerGuard';
 
 interface ImportResources { context: ImportContext; ownBlob: (url: string) => void }
 const resources = new WeakMap<() => any, ImportResources>();
+const RAW_VIEWER_SYMBOL = Symbol('cesiumImportRawViewer');
+const proxyContexts = new WeakMap<object, ImportContext>();
+
+/** 解包导入暂存代理，返回真实 Cesium Viewer（非代理原样返回）。 */
+export function unwrapImportViewer(viewer: any): any {
+    return viewer && viewer[RAW_VIEWER_SYMBOL] ? viewer[RAW_VIEWER_SYMBOL] : viewer;
+}
+
+/** 仅当 viewer 为导入暂存代理时注册一次性回滚清理；已取消时立即清理并抛错。 */
+export function registerImportRollback(viewer: any, cleanup: () => void): boolean {
+    const context = viewer && typeof viewer === 'object' ? proxyContexts.get(viewer) : undefined;
+    if (!context) return false;
+    try { context.assertCurrent(); } catch (error) { cleanup(); throw error; }
+    context.defer(cleanup);
+    return true;
+}
 
 /** Register each Blob immediately, before the next async operation can fail. */
 export function ownImportBlob(getViewer: () => any, url: string): string {
@@ -60,7 +76,7 @@ export function createCesiumImportResources(context: ImportContext, viewer: any,
         return wrapped;
     }
     const scene = new Proxy(viewer.scene || {}, { get(target, key) {
-        if (key === 'primitives') return wrapCollection(target[key]);
+        if (key === 'primitives' || key === 'groundPrimitives') return wrapCollection(target[key]);
         const value = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
     } });
@@ -80,6 +96,7 @@ export function createCesiumImportResources(context: ImportContext, viewer: any,
         return typeof value === 'function' ? value.bind(target) : value;
     } });
     const wrappedViewer = new Proxy(viewer, { get(target, key) {
+        if (key === RAW_VIEWER_SYMBOL) return target;
         if (key === 'scene') return scene;
         if (key === 'camera') return camera;
         if (['dataSources', 'entities', 'imageryLayers'].includes(String(key))) return wrapCollection(target[key]);
@@ -87,6 +104,7 @@ export function createCesiumImportResources(context: ImportContext, viewer: any,
         const value = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
     } });
+    proxyContexts.set(wrappedViewer, context);
     const factoryKeys = new Set(['fromUrl', 'fromIonAssetId', 'fromGltfAsync', 'load']);
     const sdkKeys = new Set(['Cesium3DTileset', 'I3SDataProvider', 'Model', 'GeoJsonDataSource', 'KmlDataSource', 'CzmlDataSource']);
     const wrappedCesium = new Proxy(Cesium, { get(target, key) {

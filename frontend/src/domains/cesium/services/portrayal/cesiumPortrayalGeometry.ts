@@ -30,6 +30,18 @@ export function polygonRings(hierarchy: Cesium.PolygonHierarchy): Cesium.Cartesi
     return output.filter((ring) => ring.length > 1);
 }
 
+/** 判断面图形当前是否处于有效三维拉伸态（存在非零拉伸高差）。 */
+export function isPolygonExtruded(
+    polygon: Pick<Cesium.PolygonGraphics, 'height' | 'extrudedHeight'>,
+    time: Cesium.JulianDate,
+): boolean {
+    const rawExtruded = polygon.extrudedHeight?.getValue?.(time);
+    if (typeof rawExtruded !== 'number' || !Number.isFinite(rawExtruded)) return false;
+    const rawHeight = polygon.height?.getValue?.(time);
+    const baseHeight = typeof rawHeight === 'number' && Number.isFinite(rawHeight) ? rawHeight : 0;
+    return Math.abs(rawExtruded - baseHeight) > 0;
+}
+
 /** 统一求解常高面的顶部与高度参考；逐点高程面保持原顶点，不将 height 混入。 */
 export function polygonTopSurface(C: typeof Cesium, polygon: AreaGraphics, time: Cesium.JulianDate) {
     const perPosition = polygon.perPositionHeight?.getValue(time) === true;
@@ -46,19 +58,66 @@ export function polygonTopSurface(C: typeof Cesium, polygon: AreaGraphics, time:
     return { perPosition, top, reference, ground, terrainReference };
 }
 
+const RING_DEDUPE_ABSOLUTE_EPSILON = 1e-6;
+
+/** 去重连续近重合顶点并按需补闭环（使用绝对米制容差，避免 ECEF 大数值误吞小多边形）。 */
+function normalizeOutlineRing(
+    C: typeof Cesium,
+    ring: readonly Cesium.Cartesian3[],
+    perPosition: boolean,
+    ground: boolean,
+    top: number,
+): Cesium.Cartesian3[] {
+    if (ring.length < 2) return [];
+    const positions: Cesium.Cartesian3[] = [];
+    for (let i = 0; i < ring.length; i += 1) {
+        const raw = ring[i];
+        if (!raw) continue;
+        let nextPos: Cesium.Cartesian3;
+        if (perPosition || ground) {
+            nextPos = C.Cartesian3.clone(raw);
+        } else {
+            const cartographic = C.Cartographic.fromCartesian(raw);
+            nextPos = cartographic
+                ? C.Cartesian3.fromRadians(cartographic.longitude, cartographic.latitude, top)
+                : C.Cartesian3.clone(raw);
+        }
+        if (positions.length > 0 && C.Cartesian3.equalsEpsilon(nextPos, positions[positions.length - 1], 0, RING_DEDUPE_ABSOLUTE_EPSILON)) {
+            continue;
+        }
+        positions.push(nextPos);
+    }
+    if (positions.length < 2) return [];
+    if (!C.Cartesian3.equalsEpsilon(positions[0], positions[positions.length - 1], 0, RING_DEDUPE_ABSOLUTE_EPSILON)) {
+        positions.push(C.Cartesian3.clone(positions[0]));
+    }
+    return positions.length >= 2 ? positions : [];
+}
+
+/** 一次性计算面的全部顶部闭环（外环与孔洞），跳过地形参考面与贴地面的经纬度往返。 */
+export function polygonOutlineRings(C: typeof Cesium, polygon: Cesium.PolygonGraphics, time: Cesium.JulianDate): { rings: Cesium.Cartesian3[][]; ground: boolean; terrainReference: boolean } {
+    const surface = polygonTopSurface(C, polygon, time);
+    if (surface.terrainReference) return { rings: [], ground: surface.ground, terrainReference: true };
+    const hierarchy = polygon.hierarchy?.getValue(time) as Cesium.PolygonHierarchy | undefined;
+    if (!hierarchy) return { rings: [], ground: surface.ground, terrainReference: false };
+    const rawRings = polygonRings(hierarchy);
+    const rings: Cesium.Cartesian3[][] = [];
+    for (let i = 0; i < rawRings.length; i += 1) {
+        const normalized = normalizeOutlineRing(C, rawRings[i], surface.perPosition, surface.ground, surface.top);
+        if (normalized.length >= 2) rings.push(normalized);
+    }
+    return { rings, ground: surface.ground, terrainReference: false };
+}
+
 /** 计算当前面的顶部闭环：常高面取较高端，逐点高程面保留原顶点；地形参考交由原生面处理。 */
 export function polygonOutlineRing(C: typeof Cesium, polygon: Cesium.PolygonGraphics, time: Cesium.JulianDate, ringIndex: number): { positions: Cesium.Cartesian3[]; ground: boolean; terrainReference: boolean } {
+    const surface = polygonTopSurface(C, polygon, time);
+    if (surface.terrainReference) return { positions: [], ground: surface.ground, terrainReference: true };
     const hierarchy = polygon.hierarchy?.getValue(time) as Cesium.PolygonHierarchy | undefined;
     const ring = hierarchy && polygonRings(hierarchy)[ringIndex];
-    const { perPosition, top, ground, terrainReference } = polygonTopSurface(C, polygon, time);
-    if (!ring?.length || terrainReference) return { positions: [], ground, terrainReference };
-    const positions = ring.map((position) => {
-        if (perPosition) return C.Cartesian3.clone(position);
-        const cartographic = C.Cartographic.fromCartesian(position);
-        return cartographic ? C.Cartesian3.fromRadians(cartographic.longitude, cartographic.latitude, ground ? 0 : top) : C.Cartesian3.clone(position);
-    });
-    positions.push(C.Cartesian3.clone(positions[0]));
-    return { positions, ground, terrainReference };
+    if (!ring?.length) return { positions: [], ground: surface.ground, terrainReference: false };
+    const positions = normalizeOutlineRing(C, ring, surface.perPosition, surface.ground, surface.top);
+    return { positions, ground: surface.ground, terrainReference: false };
 }
 
 /** 在水平扫描线上选位于实体面内的最宽区间中点，避免凹面及孔洞的质心错误。 */

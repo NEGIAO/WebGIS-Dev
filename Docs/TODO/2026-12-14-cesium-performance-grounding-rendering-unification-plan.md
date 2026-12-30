@@ -1,11 +1,13 @@
 # Cesium 性能、贴地与渲染历史问题统一调研及修复方案
 
-> 状态：🔵 实施中（本轮代码实施与文档已交付；用户指定最终 debug/验证由并行 Agent 负责；完整性能基线、按需渲染开启、设备调优与 P4 真实数据验收待续）
-> 日期：2026-12-14
-> 版本基线：V3.7.35（本批统一版本；过程编号 V3.7.34 仅作追溯）
+> 状态：🔵 实施中（V3.7.64 核心治理均已落地：按需渲染 `ENABLE_REQUEST_RENDER_MODE = true`、四层渲染金字塔、`ExtrudedBuildingBatch` 逐栋真地形贴地+裙边、`VectorPrimitiveBatch` 异步贴地、3D Tiles 贴地 3.0 精修与四路审查修复；仅剩真实多设备 GPU 性能基线与陡崖/倾斜摄影实机验收待补）
+> 日期：2026-12-14（2026-12-30 V3.7.64 进展回填）
+> 版本基线：V3.7.35（当前对照：V3.7.64）
 > 调研依据：仓库静态代码与现有测试、现存 Cesium TODO/维护记录、安装的 Cesium 1.146 类型和源码、Cesium 官方在线 API 文档。
 
 ## 结论先行
+
+> **V3.7.64 最新进展（2026-12-30）**：原 P1–P3 关键债务已全部在当前代码中解决——① `ENABLE_REQUEST_RENDER_MODE = true` 已启用（`debugShowFramesPerSecond = true` 按用户决定生产常开）；② 大规模矢量与建筑迁入四层渲染金字塔（`vectorRenderPipeline.ts` / `VectorPrimitiveBatch` / `ExtrudedBuildingBatch` / 3D Tiles 1.1 切片引擎）；③ GeoJSON/SHP 建筑群已落地真逐栋 DEM 贴地 + 立面裙边，3D Tiles 已升级为紧包络各向异性网格 + 基线/残差拆分 + 视野高密子网格的贴地 3.0；完整现状架构见 [`cesium-rendering-and-ground-placement.md`](../Architecture/cesium-rendering-and-ground-placement.md)。
 
 调研时的问题来自三类历史债务；以下描述为实施前发现，修复现状见紧随其后的阶段交付表：
 
@@ -68,7 +70,7 @@ flowchart TD
 | P1 | Tileset 全零采样 sentinel 与地形误差相混 | 除海平面问题外，当前 fit 采用有限底座采样，再以 p75 对整个 Tileset 做单一垂直平移；V3.7.36 起新增残差跨度/覆盖率保护与逐顶点贴合兜底（`tilesetTerrainConform.ts`），底部平坦的建筑类数据可逐顶点贴合，倾斜摄影/超覆盖范围仍保留原始高程并告警。 | 把“整体偏移”和“逐建筑/逐节点贴合”作为不同能力。残余 span 大时报告数据局限；按视野/用户选区局部 fit 仅限定估算样本，不改变整幅位移，且仍校验视野外残差。不能把 p75 调成 p100 当成完全贴地。 |
 | P1 | Tileset 内存和 SSE 参数分散，旧字段疑似无效 | **P3 已修**：所有本地/样例/URL/Ion/I3S/OSM/Google tileset 入口统一经过 `resourceBudget.ts`；清除无效 `maximumMemoryUsage: 5120`；标准 profile 保持 Cesium 1.146 有效默认 `512+512 MiB`，Photorealistic 保留 `1536+512 MiB`。Terrain tile count 与 Tileset bytes 分开命名；既有 SSE/cache 细节值不改。 | 单测验证覆盖优先、错误值 fallback、保留其他 Cesium options；没有显存实测，预算仅是 tileset LOD 缓存值而非整个 GPU 上限。([Cesium3DTileset](https://cesium.com/learn/cesiumjs/ref-doc/Cesium3DTileset.html)) |
 | P2 | 持续渲染下每帧更新 UI 派生数据 | `useCesiumBootstrap.ts` 有 `postRender` 相机姿态/瓦片层级同步；大气渐隐有 `preRender` listener。即使当前没有活动动画，逐帧工作值得按事件变化门控或降采样。 | 先 Flame Chart 核实 CPU 贡献；姿态改为相机变化监听或 5–10 Hz 采样，值未变化不写 Vue ref；大气过渡结束后移除或停更逐帧监听。所有 listener 用 disposer/可见态收口。 |
-| P2 | 标签、相机派生 UI 与第三方导航存在多余每帧/监听工作 | **已修当前宿主代码**：静态标签由相机/内容事件触发布局，动态标签只在可见 owner 下订 clock，隐藏态停止；相机姿态 10Hz 合并、导航目标相机变化更新并比较值；Viewer owning lease disposer 幂等。内嵌 Navigation 的 `postRender` disposer 在 destroy 时解绑，未启用 DistanceLegend 不订阅。FPS overlay 线上常开（用户要求实时可见）。 | 另有 GLB/CZML、route fly、独立 CallbackProperty/绘制 preview 与动态场景需实机确认帧请求；全局 requestRenderMode 保持 false，待全路径消费者登记。完整边界记录见[当前态架构](../Architecture/cesium-rendering-and-ground-placement.md)。 |
+| P2 | 标签、相机派生 UI 与第三方导航存在多余每帧/监听工作 | **已修当前宿主代码**：静态标签由相机/内容事件触发布局，动态标签只在可见 owner 下订 clock，隐藏态停止；相机姿态 10Hz 合并、导航目标相机变化更新并比较值；Viewer owning lease disposer 幂等。内嵌 Navigation 的 `postRender` disposer 在 destroy 时解绑，未启用 DistanceLegend 不订阅。FPS overlay 线上常开（用户要求实时可见）。 | `ENABLE_REQUEST_RENDER_MODE` 已于 V3.7.63 切换为 `true`（保留单行回退开关），并补齐 `VectorPrimitiveBatch` 异步就绪租约（V3.7.64）；真机空闲 GPU 与各动态特性仍需人工复核。完整边界记录见[当前态架构](../Architecture/cesium-rendering-and-ground-placement.md)。 |
 | P2 | Terrain LOD 常驻高细节/大缓存 | `terrainManager.ts:145–169` ArcGIS 地形使用 SSE 3、缓存 1000，其他源恢复 SSE 2、缓存 100；相机移动暂时放宽到 SSE 6。越低 SSE 越积极细分；精细地形会增加移动设备和大区域的请求/内存成本。 | 与官方 Globe 参数对齐，以冷/热视角、地形源和设备 profile 量测后决定动态策略；这是可测质量选择，不能仅凭参数值判定缺陷。 |
 | P2 | 高 DPR 渲染与全屏特效需要纳入设备预算 | Viewer 使用 `useBrowserRecommendedResolution:false` 保留 DPR 分辨率；云开启后有云影 + 云两个后处理 stage（不再接管原生天空）与逐帧 BSM 同步，`CloudRenderBudget` 以像素预算与自适应分辨率约束云通道；流体激活也设置 resolutionScale=1、MSAA=4。 | 比较不同 DPR/特效 profile 的 GPU pass 成本；按需提供质量档，不开特效时不要把它混同为基础 Cesium 性能。 |
 | P2 | 地形采样量可能放大加载峰值 | Tileset fit 对叶子包围体采样（最多 256 个基底点），后续地形范围采样会构建至 `48×48` 的 ENU 网格；`sampleTerrainMostDetailed` 会按所需最高地形层级取数。多个 Tileset/快速切地形会增加请求和解析量。 | 这项是静态代码估算出的热点，需 profiler 验证实际瓦片去重/请求数。为任务建采样预算、合批去重、取消/过期隔离和可视等待反馈；最高精度采样只用于确有必要的交互。([terrain sampling API](https://cesium.com/learn/cesiumjs/ref-doc/global.html)) |
@@ -78,7 +80,8 @@ flowchart TD
 
 - **矢量点/线/面**：按要素类型和源高度语义选择 clamp 或 preserve；“恢复原始高程”必须可逆，测地地形切换后由 Cesium 的贴地表达自然跟随。
 - **单体 GLB/GLTF**：可以将整个模型视作刚体，以锚点贴合并保持相对内部几何；模型原点在中心时不能把“原点贴地”等同“模型底面贴地”。相对地形高度和椭球绝对高度必须区分。
-- **一个 Tileset / 合批 GLB 内含多栋独立建筑**：根 `modelMatrix` 只提供整体变换，数学上不能同时匹配不同局部地形；高度采样更密也解决不了表达能力问题。要逐栋贴地，需可靠的 feature/node 拆分或数据端分块，并承担 TOC、样式、拾取、LOD、内存和拓扑连续性成本。
+- **GeoJSON / SHP 合批建筑群（V3.7.64 已突破）**：通过 `ExtrudedBuildingBatch` + `buildingBatchTerrain.ts` 实现逐栋真实地形采样（`≤ 6,000` 栋分批质心/四角，`> 6,000` 栋自适应 DEM 规则网格双线性插值）+ 防悬空立面裙边，切换拉伸字段与分类样式保留已烘焙高程。
+- **3D Tiles / 合批 GLB 内含多栋独立建筑**：3D Tiles 已通过「贴地 3.0」（紧包络各向异性网格 + 基线 `modelMatrix` 抬升 + 残差 `R32F` 逐顶点位移 + 视野高密子网格）覆盖城市级建筑白膜，无裙边源数据在极陡崖处仍存在物理边界；单文件打包多栋建筑的任意 GLB 仍维持刚体边界，不以私有缓冲字段承诺通用拆栋。
 - **倾斜摄影/连续表面**：不能按建筑方式把顶点拉到地面；先验证数据本身的垂直基准、全局定位与 terrain datum。允许的方案是整体/低频基准校正，并在质量信息中公开残余误差。
 
 ## 批准的统一实施阶段（原目标，完成状态以上表为准）

@@ -14,6 +14,7 @@ import {
     CESIUM_VECTOR_MAX_INTERACTIVE_EXTRUDE_POLYGONS,
     CESIUM_VECTOR_MAX_INTERACTIVE_EXTRUDE_VERTICES,
 } from './vectorPreflight';
+import { yieldSlice } from '@common/data-import/yieldUi';
 
 /** 默认高度属性优先级（小写归一化比较）。 */
 export const DEFAULT_HEIGHT_PROPERTY_KEYS = ['height_m', 'height', 'h', 'elevation', 'altitude'] as const;
@@ -211,12 +212,146 @@ export function checkInteractiveExtrusionScale(dataSource: any, Cesium: any): {
     return { needsConfirm: false, polygonCount, vertexCount };
 }
 
+interface ExtrusionConstants {
+    zero: unknown;
+    isFalse: unknown;
+    relGround: unknown;
+    clampGround: unknown;
+    useGroundRef: boolean;
+}
+
+interface PolygonPlacementSnapshot {
+    polygon: any;
+    height: unknown;
+    extrudedHeight: unknown;
+    perPositionHeight: unknown;
+    heightReference: unknown;
+    extrudedHeightReference: unknown;
+}
+
+/** 构造批处理共享 ConstantProperty，避免逐实体分配冗余包装对象（兼容无 ConstantProperty 的单测替身）。 */
+function makeExtrusionConstants(Cesium: any, useGroundRef: boolean): ExtrusionConstants {
+    const wrap = (val: unknown) =>
+        typeof Cesium?.ConstantProperty === 'function' ? new Cesium.ConstantProperty(val) : val;
+    return {
+        zero: wrap(0),
+        isFalse: wrap(false),
+        relGround: wrap(Cesium.HeightReference.RELATIVE_TO_GROUND),
+        clampGround: wrap(Cesium.HeightReference.CLAMP_TO_GROUND),
+        useGroundRef,
+    };
+}
+
+function writePropIfChanged(polygon: any, key: string, value: unknown, rawValue: unknown, time: any): void {
+    const current = readPropertyValue(polygon, key, time);
+    if (key in polygon && current === rawValue) return;
+    polygon[key] = value;
+}
+
+function applyOnePolygonExtrusion(
+    entity: any,
+    normalizedField: string,
+    time: any,
+    consts: ExtrusionConstants,
+    options: { skipAlreadyExtruded?: boolean; useGroundRef: boolean },
+    snapshots?: PolygonPlacementSnapshot[],
+): boolean {
+    const polygon = entity?.polygon;
+    if (!polygon) return false;
+    if (options.skipAlreadyExtruded && polygon.extrudedHeight !== undefined && polygon.extrudedHeight !== null) {
+        return false;
+    }
+
+    const capture = () => {
+        if (!snapshots) return;
+        snapshots.push({
+            polygon,
+            height: polygon.height,
+            extrudedHeight: polygon.extrudedHeight,
+            perPositionHeight: polygon.perPositionHeight,
+            heightReference: polygon.heightReference,
+            extrudedHeightReference: polygon.extrudedHeightReference,
+        });
+    };
+
+    if (!normalizedField) {
+        capture();
+        writePropIfChanged(polygon, 'extrudedHeight', undefined, undefined, time);
+        writePropIfChanged(polygon, 'height', undefined, undefined, time);
+        writePropIfChanged(polygon, 'perPositionHeight', consts.isFalse, false, time);
+        if (options.useGroundRef) {
+            const curHr = readPropertyValue(polygon, 'heightReference', time);
+            const clampRaw = typeof (consts.clampGround as any)?.getValue === 'function'
+                ? (consts.clampGround as any).getValue(time)
+                : consts.clampGround;
+            if (curHr !== clampRaw) polygon.heightReference = consts.clampGround;
+        } else {
+            writePropIfChanged(polygon, 'heightReference', undefined, undefined, time);
+        }
+        writePropIfChanged(polygon, 'extrudedHeightReference', undefined, undefined, time);
+        return false;
+    }
+
+    const heightMeters = toValidHeightMeters(readPropertyValue(entity.properties, normalizedField, time));
+    if (heightMeters !== null) {
+        capture();
+        // 椭球地形（无真实地形）下省略 RELATIVE_TO_GROUND，规避 Cesium 逐栋构造
+        // TerrainOffsetProperty（每栋 2 个场景监听 + 逐帧 updatersWithAttributes 遍历），
+        // 让数千栋建筑合批进单个静态 GPU Primitive；后续开启真实地形时由 vectorGroundStrategy.fit() 自动升级。
+        if (options.useGroundRef) {
+            const relRaw = typeof (consts.relGround as any)?.getValue === 'function'
+                ? (consts.relGround as any).getValue(time)
+                : consts.relGround;
+            if (readPropertyValue(polygon, 'heightReference', time) !== relRaw) polygon.heightReference = consts.relGround;
+            if (readPropertyValue(polygon, 'extrudedHeightReference', time) !== relRaw) polygon.extrudedHeightReference = consts.relGround;
+        } else {
+            writePropIfChanged(polygon, 'heightReference', undefined, undefined, time);
+            writePropIfChanged(polygon, 'extrudedHeightReference', undefined, undefined, time);
+        }
+        writePropIfChanged(polygon, 'perPositionHeight', consts.isFalse, false, time);
+        writePropIfChanged(polygon, 'height', consts.zero, 0, time);
+        writePropIfChanged(polygon, 'extrudedHeight', heightMeters, heightMeters, time);
+        return true;
+    }
+    if (!options.skipAlreadyExtruded) {
+        capture();
+        writePropIfChanged(polygon, 'extrudedHeight', undefined, undefined, time);
+        writePropIfChanged(polygon, 'height', undefined, undefined, time);
+        writePropIfChanged(polygon, 'perPositionHeight', consts.isFalse, false, time);
+        if (options.useGroundRef) {
+            const clampRaw = typeof (consts.clampGround as any)?.getValue === 'function'
+                ? (consts.clampGround as any).getValue(time)
+                : consts.clampGround;
+            if (readPropertyValue(polygon, 'heightReference', time) !== clampRaw) polygon.heightReference = consts.clampGround;
+        } else {
+            writePropIfChanged(polygon, 'heightReference', undefined, undefined, time);
+        }
+        writePropIfChanged(polygon, 'extrudedHeightReference', undefined, undefined, time);
+    }
+    return false;
+}
+
+function rollbackPolygonSnapshots(snapshots: PolygonPlacementSnapshot[]): void {
+    for (let i = snapshots.length - 1; i >= 0; i -= 1) {
+        const s = snapshots[i];
+        s.polygon.heightReference = s.heightReference;
+        s.polygon.extrudedHeightReference = s.extrudedHeightReference;
+        s.polygon.perPositionHeight = s.perPositionHeight;
+        s.polygon.height = s.height;
+        s.polygon.extrudedHeight = s.extrudedHeight;
+    }
+}
+
+export interface ExtrusionApplyOptions {
+    skipAlreadyExtruded?: boolean;
+    /** 是否写入 RELATIVE_TO_GROUND / CLAMP_TO_GROUND；无真实地形时传 false 走纯静态 GPU 合批 */
+    useGroundReference?: boolean;
+}
+
 /**
  * 按指定属性字段批量拉伸/还原数据源中的面要素。
  * - `field === ''`：取消拉伸并恢复贴地。
- * - `field !== ''`：合法正高度按 `RELATIVE_TO_GROUND` 从 0 拉伸至该高度；无合法值的面回落贴地。
- *
- * ⚠️ 写入是**不可回滚**的：`field !== ''` 时无有效值的面会被回落贴地。
+ * - `field !== ''`：合法正高度拉伸至该高度；无合法值的面回落贴地。
  * 调用方若要「失败时保持原状」，必须先用 `countExtrudablePolygons` 只读探测。
  * @returns 被拉伸的要素数量
  */
@@ -224,52 +359,23 @@ export function applyVectorExtrusionField(
     dataSource: any,
     Cesium: any,
     field: string,
-    options: { skipAlreadyExtruded?: boolean } = {},
+    options: ExtrusionApplyOptions = {},
 ): number {
     const entityCollection = dataSource?.entities;
     const entities = entityCollection?.values;
     if (!Array.isArray(entities) || !Cesium?.HeightReference) return 0;
 
     const normalizedField = String(field || '').trim();
+    const useGroundRef = options.useGroundReference !== false;
     const time = Cesium?.JulianDate?.now?.();
+    const consts = makeExtrusionConstants(Cesium, useGroundRef);
     let extrudedCount = 0;
 
     entityCollection.suspendEvents?.();
     try {
-        for (const entity of entities) {
-            const polygon = entity?.polygon;
-            if (!polygon) continue;
-
-            if (options.skipAlreadyExtruded) {
-                if (polygon.extrudedHeight !== undefined && polygon.extrudedHeight !== null) continue;
-            }
-
-            if (!normalizedField) {
-                polygon.extrudedHeight = undefined;
-                polygon.height = undefined;
-                polygon.perPositionHeight = false;
-                polygon.heightReference = Cesium.HeightReference.CLAMP_TO_GROUND;
-                polygon.extrudedHeightReference = undefined;
-                continue;
-            }
-
-            const heightMeters = toValidHeightMeters(readPropertyValue(entity.properties, normalizedField, time));
-            if (heightMeters !== null) {
-                // 先写高度参考再写高度值：让首个几何属性变化更接近 terrainReference 稳态。
-                // 注意 polygon.definitionChanged 不受 suspendEvents 抑制，批量写入期间
-                // 调用方应挂起派生轮廓同步（setPolygonOutlineSyncSuspended），结束后统一重编译一次。
-                polygon.heightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
-                polygon.extrudedHeightReference = Cesium.HeightReference.RELATIVE_TO_GROUND;
-                polygon.perPositionHeight = false;
-                polygon.height = 0;
-                polygon.extrudedHeight = heightMeters;
+        for (let i = 0; i < entities.length; i += 1) {
+            if (applyOnePolygonExtrusion(entities[i], normalizedField, time, consts, { skipAlreadyExtruded: options.skipAlreadyExtruded, useGroundRef })) {
                 extrudedCount += 1;
-            } else if (!options.skipAlreadyExtruded) {
-                polygon.extrudedHeight = undefined;
-                polygon.height = undefined;
-                polygon.perPositionHeight = false;
-                polygon.heightReference = Cesium.HeightReference.CLAMP_TO_GROUND;
-                polygon.extrudedHeightReference = undefined;
             }
         }
     } finally {
@@ -277,4 +383,55 @@ export function applyVectorExtrusionField(
     }
 
     return extrudedCount;
+}
+
+/**
+ * 分片异步拉伸/还原面要素（支持实时进度与 AbortSignal 取消回滚）。
+ * 取消时按轻量快照逆序恢复已修改面要素，避免图层停留在半拉伸状态。
+ */
+export async function applyVectorExtrusionFieldAsync(
+    dataSource: any,
+    Cesium: any,
+    field: string,
+    options: ExtrusionApplyOptions & {
+        chunkSize?: number;
+        signal?: AbortSignal;
+        onProgress?: (done: number, total: number) => void;
+    } = {},
+): Promise<{ count: number; cancelled: boolean }> {
+    const entityCollection = dataSource?.entities;
+    const entities = entityCollection?.values;
+    if (!Array.isArray(entities) || !Cesium?.HeightReference) return { count: 0, cancelled: false };
+
+    const normalizedField = String(field || '').trim();
+    const useGroundRef = options.useGroundReference !== false;
+    const chunkSize = Math.max(50, Number(options.chunkSize) || 400);
+    const total = entities.length;
+    const time = Cesium?.JulianDate?.now?.();
+    const consts = makeExtrusionConstants(Cesium, useGroundRef);
+    const snapshots: PolygonPlacementSnapshot[] = [];
+    let extrudedCount = 0;
+
+    for (let start = 0; start < total; start += chunkSize) {
+        if (options.signal?.aborted) {
+            entityCollection.suspendEvents?.();
+            try { rollbackPolygonSnapshots(snapshots); } finally { entityCollection.resumeEvents?.(); }
+            return { count: 0, cancelled: true };
+        }
+        const end = Math.min(total, start + chunkSize);
+        entityCollection.suspendEvents?.();
+        try {
+            for (let i = start; i < end; i += 1) {
+                if (applyOnePolygonExtrusion(entities[i], normalizedField, time, consts, { skipAlreadyExtruded: options.skipAlreadyExtruded, useGroundRef }, snapshots)) {
+                    extrudedCount += 1;
+                }
+            }
+        } finally {
+            entityCollection.resumeEvents?.();
+        }
+        options.onProgress?.(end, total);
+        if (end < total) await yieldSlice();
+    }
+
+    return { count: extrudedCount, cancelled: false };
 }

@@ -6,6 +6,23 @@
 
 ## 版本记录
 
+### V3.7.64 (2026-12-30) — Cesium 四层渲染金字塔、逐栋真地形贴地与贴地 3.0 精修、后端 3D Tiles 1.1 切片引擎、架构文档更新与四路审查收口
+
+> 审查与发布记录见 [2026-12-30-v3764-staged-review-release.md](../LLM_record/26-12/2026-12-30/2026-12-30-v3764-staged-review-release.md)；专题日志见 `Docs/LLM_record/26-12/2026-12-30/` 与 [url-ut-lifecycle-fix](../LLM_record/26-12/2026-12-29/2026-12-29-url-ut-lifecycle-fix.md)；权威贴地与渲染架构见 [cesium-rendering-and-ground-placement.md](../Architecture/cesium-rendering-and-ground-placement.md)。
+
+- **Cesium 四层渲染金字塔与合批架构**：
+  - 新增统一分流管线 `vectorRenderPipeline.ts` 与 `VectorPrimitiveBatch`（`PointPrimitiveCollection` / 共享图集 `BillboardCollection` / `GroundPolylinePrimitive` / `GroundPrimitive` / `PolylineCollection` 降级，双容器挂载 `scene.primitives` / `scene.groundPrimitives`、不重叠矩形分批防 ShadowVolume 串色与异步就绪租约）。
+  - 新增 `ExtrudedBuildingBatch`（单 `Primitive` + GPU `u_extrudeScale` 拉伸、`CullFace.BACK`、微 AO 与 `fwidth` 楼层韵律线），补齐空间网格 + 3D 射线棱柱单栋拾取高亮（`buildingBatchPicking.ts` + `useCesiumBatchPicking.ts`）、自动用途/高度分类设色（`buildingBatchStyling.ts`）以及平原/丘陵逐栋真地形贴地 + 防悬空裙边（`buildingBatchTerrain.ts`）。
+  - 通视分析视线迁入 `Cesium.PolylineCollection`（复用可见/不可见材质，零 `Entity` 增删）。
+- **后端 3D Tiles 1.1 四叉树切片引擎**：新增 `backend/domains/tiles/georef/baimo_tiles_engine.py`、`POST /api/georef/baimo-tiles` 与离线 CLI `Scripts/geojson_to_3dtiles.py`，输出 glTF 2.0 `.glb` + 3D Tiles 1.1 ZIP。
+- **3D Tiles 逐顶点地形贴合 3.0 精修与文档全面更新**：`tilesetLeafSampling.ts` 受限 BFS 展开外联子 JSON，`tilesetTerrainConform.ts` 升级紧包络各向异性 ENU 网格、基线/残差拆分（`modelMatrix` 抬升 + `R32F` 残差纹理、修正 UV 公式消除半像素错位）与视野局域高密子网格平滑融合；全面同步 `cesium-rendering-and-ground-placement.md`、`2026-08-22-clamp-to-ground-strategy.md` 与三份历史贴地 TODO 方案及 `Docs/TODO/README.md`。
+- **其余体验与修复合入**：高基数唯一值支持、URL `ut` 身份参数生命周期修复、`HomeView`/`MapContainer` 2D/3D 骨架屏、`ExtentPicker`/`CesiumExtentPicker` 叠加层生命周期与 `UiDialog` 标题色修复、建筑抓取精简属性字段与流量统计同步。
+- **本次四路审查集中修复**：
+  - 后端与脚本：`router.py` 将 `utf-8-sig` 解码、`json.loads` 与切片一并移入信号量保护的线程池并早释缓冲、捕获 `RecursionError` 返回 400；`baimo_tiles_engine.py` 补 `MAX_TOTAL_VERTICES=2_000_000`、保留 `(E, N, U)` 地球曲率基准 `base_u`、跨 ±180° 经度展开、`.glb` 改 `ZIP_STORED` 流式写入、sRGB→linear 色彩与静态错误文案、`shapely.prepare`、`Polygon` 异常保护、`_extract_height` 大小写防遮蔽与线程局部 `pyproj.Transformer`；`Scripts/geojson_to_3dtiles.py` 补同路径与友好退出码守卫。
+  - Cesium 合批与地形/图层/表达：拆分 `vectorBatchHelpers.ts`（`vectorPrimitiveBatch.ts` 765→649 行）与 `cesiumEntitySnapshot.ts`（`cesiumEntityCompiler.ts` 739→618 行）恢复 `CheckArchGuardrails` 全绿；`buildingBatchPicking` 斜视/仰视补相机原点候选；`vectorPrimitiveBatch` 补 `terrainFitted` 切模式保 `NONE`、30% 有效采样阈值与零有效保原 Z、重置异步超时定时器、销毁守卫与 `setOpacity` 高亮重放；`extrudedBuildingBatch` 补销毁守卫与 `resetTerrain` 释缓存；`useCesiumBatchPicking` 空检 `getPickRay` 并清匹配 `selectedEntity`；`tilesetLeafSampling` 统一 `new URL` 严格同源 `http(s)` 校验、`visitedUrls` 防环与 10s 超时/`redirect: 'error'`；`tilesetTerrainConform` 改仅用有效样本算 `baselineOffset`、双缓冲含边缘填洞、解除 `MAX_CONFORM_SPAN` 死代码钳制并按 1,500 点分片采样；`tilesetMaterial` 与 `tilesetTerrainFit` 补外部 Tileset shader 销毁与异常回滚；`useCesiumLayerAdapter` / `cesiumPresentationBridge` 改用批句柄令牌重绑并复核异步 `isViewerAlive`；`vectorGroundStrategy` 识别过期/0 有效、`terrainClampService` 保护动态 `heightReference`、`cesiumEntityCompiler` 修复非 Color/Image 材质恢复与可重入挂起计数、`cesiumPortrayalGeometry` 先投影再比对、`cesiumMaterialPool` 命中刷新 LRU、`cesiumLabelLayout` 空椭球体守卫、`dataSourceLifecycle` 死 viewer 批句柄销毁、`geojsonLoader` 对齐 `allowAutoExtrude`、CSV/WKT `rawBytes` 预检及 `useCesiumCrsRedeclare` 免冗余序列化。
+  - 前端公共/认证/符号/UI：`guestIdentity` / `main` / `FloatingAccountPanel` 补 `getAuthToken()` 保护与 `AUTH_CHANGED_EVENT` 写入顺序；`auth` / `RegisterView` / `router` 拒绝 `//` 与 `/\` 开放重定向并保留 `#hash`；`classification` 阻止空白数值规则匹配 `0`；`usePresentationEditor` 非 `single` 短路 `legend` 并以字段级对比替代 `JSON.stringify(rules)`；`TOCStyleTab` `showAllRules` 上限 `500` 防假死；`cesiumExtentFrame` / `ExtentPicker` capture 阶段拦截 `Escape` 防关父弹窗、`CesiumExtentPicker` 卸载清理旧 `activeViewer`；`tdtBuildingTopology` 补 `Number.isFinite`。
+- **测试与门禁**：`CheckUiConventions` 将 SVG 豁免精确迁至 `cesiumEntitySnapshot.ts`；同步 `Docs/Guide/frontend-structure.md`；补齐后端 `test_baimo_tiles_engine.py`（7 条回归）与前端 `vectorPrimitiveBatch.test.ts` 回归用例。
+
 ### V3.7.63 (2026-12-29) — 全站游客功能解禁、全栈 5 阶段性能/加载/渲染/后端深度优化与暂存区四路审查收口
 
 > 审查与发布记录见 [2026-12-29-v3763-staged-review-release.md](../LLM_record/26-12/2026-12-29/2026-12-29-v3763-staged-review-release.md)；游客解禁与 5 阶段专题记录见 [remove-guest-feature-gates](../LLM_record/26-12/2026-12-29/2026-12-29-remove-guest-feature-gates.md) 与同目录 `2026-12-29-perf-ux-phase-1..5-*.md`。

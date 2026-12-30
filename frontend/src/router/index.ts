@@ -22,6 +22,7 @@ import { useUrlParamStore } from '@common/url-state/stores/useUrlParamStore';
 import { hideLoading, showLoading } from '@common/ui/loading';
 import { translate as t } from '@common/app/useLocale';
 import {
+    buildUserTypeTag,
     persistPositionCode,
     persistPositionCodeFromUrl,
     getAuthToken,
@@ -113,6 +114,23 @@ function readShareFlagFromRoute(route: RouteLocationNormalized) {
     return normalizeBinaryFlag(shareFlag, '0') === '1';
 }
 
+function stripUtFromPath(fullPath: string): string {
+    const raw = String(fullPath || '/home');
+    const hashIdx = raw.indexOf('#');
+    const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+    const hashFragment = hashIdx >= 0 ? raw.slice(hashIdx) : '';
+    const queryIdx = withoutHash.indexOf('?');
+    if (queryIdx < 0) return raw || '/home';
+    const pathPart = withoutHash.slice(0, queryIdx);
+    const queryPart = withoutHash.slice(queryIdx + 1);
+    if (!queryPart) return `${pathPart || '/home'}${hashFragment}`;
+    const params = new URLSearchParams(queryPart);
+    if (!params.has('ut')) return fullPath;
+    params.delete('ut');
+    const nextQuery = params.toString();
+    return `${nextQuery ? `${pathPart}?${nextQuery}` : pathPart}${hashFragment}`;
+}
+
 function cacheRoutePositionCode(route: RouteLocationNormalized) {
     const routePosCode = readRouteQueryValue(route, 'p');
     if (routePosCode) {
@@ -187,7 +205,7 @@ export async function authNavigationGuard(
             cacheRoutePositionCode(to);
             return {
                 name: 'register',
-                query: { redirect: to.fullPath },
+                query: { redirect: stripUtFromPath(to.fullPath) },
             };
         }
     }
@@ -223,7 +241,7 @@ export async function authNavigationGuard(
             } else {
                 return {
                     name: 'register',
-                    query: { redirect: to.fullPath },
+                    query: { redirect: stripUtFromPath(to.fullPath) },
                 };
             }
         }
@@ -232,7 +250,7 @@ export async function authNavigationGuard(
             cacheRoutePositionCode(to);
             return {
                 name: 'register',
-                query: { redirect: to.fullPath },
+                query: { redirect: stripUtFromPath(to.fullPath) },
             };
         }
 
@@ -241,7 +259,8 @@ export async function authNavigationGuard(
                 hideDelayMs: MAP_ENGINE_LOADING_HIDE_DELAY_MS,
             });
             shouldRelayLoadingToHome = true;
-            return { name: 'home' };
+            const ut = buildUserTypeTag(authStore.user || getAuthUser());
+            return ut ? { name: 'home', query: { ut } } : { name: 'home' };
         }
 
         if (isHomeRoute) {

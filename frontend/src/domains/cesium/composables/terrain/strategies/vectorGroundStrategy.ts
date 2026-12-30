@@ -7,9 +7,11 @@
  * - 恢复：取消实体级 clamp，图元回到数据自带坐标高度
  */
 
-import { clampEntityToGround } from '../terrainClampService';
+import { clampEntityToGround, isEntityGrounded } from '../terrainClampService';
 import { forceEntityClampToGround } from '../../dataImport/loaders/utils';
 import { restoreSourcePlacement, yieldPlacementFrame } from '../sourcePlacementSnapshot';
+import { isGeneratedPortrayalEntity, setPolygonOutlineSyncSuspended } from '../../../services/portrayal/cesiumEntityCompiler';
+import { isTerrainReady } from '../terrainReadiness';
 import {
     GROUND_REASON,
     groundFail,
@@ -19,7 +21,7 @@ import type { GroundCtx, GroundResult, GroundStrategy } from '../groundPlacement
 
 /** 本策略负责的类型（与能力表同名条目对应） */
 const TYPES = ['geojson', 'kml', 'kmz', 'czml', 'shp', 'wayline'];
-const ENTITY_BATCH_SIZE = 250;
+const ENTITY_BATCH_SIZE = 2000;
 const activeGenerations = new WeakMap<object, number>();
 
 /** Start the latest fit/reset operation for one data source. */
@@ -40,20 +42,23 @@ function isCurrent(dataSource: any, viewer: any, provider: any, generation: numb
  * @returns 被改动的实体数
  */
 async function unclampDataSource(Cesium: any, dataSource: any, viewer: any): Promise<{ touched: number; stale: boolean }> {
-    const entities = dataSource?.entities?.values;
-    if (!Cesium || !Array.isArray(entities)) return { touched: 0, stale: false };
+    const rawEntities = dataSource?.entities?.values;
+    if (!Cesium || !Array.isArray(rawEntities)) return { touched: 0, stale: false };
+    const entities = rawEntities.filter((entity: any) => !isGeneratedPortrayalEntity(entity));
     const provider = viewer?.terrainProvider;
     const generation = nextGeneration(dataSource);
     let touched = 0;
     for (let start = 0; start < entities.length; start += ENTITY_BATCH_SIZE) {
         if (!isCurrent(dataSource, viewer, provider, generation)) return { touched, stale: true };
         dataSource?.entities?.suspendEvents?.();
+        setPolygonOutlineSyncSuspended(true);
         try {
             for (const entity of entities.slice(start, start + ENTITY_BATCH_SIZE)) {
                 try { if (restoreSourcePlacement(entity)) touched += 1; }
                 catch { /* 单个实体失败不影响其余 */ }
             }
         } finally {
+            setPolygonOutlineSyncSuspended(false, { flush: true });
             dataSource?.entities?.resumeEvents?.();
         }
         if (start + ENTITY_BATCH_SIZE < entities.length) {
@@ -69,17 +74,60 @@ export function createVectorGroundStrategy(): GroundStrategy {
         types: TYPES,
 
         async fit(ctx: GroundCtx): Promise<GroundResult> {
+            const vectorBatch = ctx.record?.vectorBatch;
+            if (vectorBatch && typeof vectorBatch.fitToTerrain === 'function') {
+                const fittedCount = await vectorBatch.fitToTerrain(ctx.viewer, ctx.Cesium);
+                if (ctx.viewer?.isDestroyed?.()) return groundFail(GROUND_REASON.STALE);
+                const pointCount = Number(vectorBatch.pointCount) || 0;
+                if (fittedCount === 0 && pointCount > 0) {
+                    return groundFail(GROUND_REASON.SAMPLE_FAILED);
+                }
+                ctx.viewer?.scene?.requestRender?.();
+                const count = Number(vectorBatch.featureCount) || 0;
+                return groundOk({ clamped: 1, grounded: count, total: count, dynamic: 0, terrainEnabled: true });
+            }
+            const batch = ctx.record?.buildingBatch;
+            if (batch && typeof batch.fitToTerrain === 'function') {
+                const res = await batch.fitToTerrain(ctx.viewer, ctx.Cesium);
+                if (res?.stale) return groundFail(GROUND_REASON.STALE);
+                if (ctx.record && batch.primitive) ctx.record.entity = batch.primitive;
+                ctx.viewer?.scene?.requestRender?.();
+                const count = Number(batch.featureCount) || 0;
+                if ((!res || res.validCount === 0) && isTerrainReady(ctx.viewer, ctx.Cesium)) {
+                    return groundFail(GROUND_REASON.SAMPLE_FAILED, { mode: res?.mode ?? 'none' });
+                }
+                return groundOk({
+                    clamped: 1,
+                    grounded: count,
+                    total: count,
+                    dynamic: 0,
+                    terrainEnabled: true,
+                    mode: res?.mode,
+                    minHeight: res?.minHeight,
+                    maxHeight: res?.maxHeight,
+                    medianHeight: res?.medianHeight,
+                });
+            }
+            if (batch && typeof batch.setTerrainOffset === 'function') {
+                batch.setTerrainOffset(0);
+                ctx.viewer?.scene?.requestRender?.();
+                const count = Number(batch.featureCount) || 0;
+                return groundOk({ clamped: 1, grounded: count, total: count, dynamic: 0, terrainEnabled: true });
+            }
             const dataSource = ctx.record?.entity;
             if (!dataSource) return groundFail(GROUND_REASON.NO_HANDLE);
             const provider = ctx.viewer?.terrainProvider;
             const generation = nextGeneration(dataSource);
-            const entities = dataSource?.entities?.values;
-            if (!Array.isArray(entities)) return groundFail(GROUND_REASON.NO_HANDLE);
+            const rawEntities = dataSource?.entities?.values;
+            if (!Array.isArray(rawEntities)) return groundFail(GROUND_REASON.NO_HANDLE);
+            const entities = rawEntities.filter((entity: any) => !isGeneratedPortrayalEntity(entity));
             let clamped = 0;
+            let grounded = 0;
             let dynamic = 0;
             for (let start = 0; start < entities.length; start += ENTITY_BATCH_SIZE) {
                 if (!isCurrent(dataSource, ctx.viewer, provider, generation)) return groundFail(GROUND_REASON.STALE);
                 dataSource?.entities?.suspendEvents?.();
+                setPolygonOutlineSyncSuspended(true);
                 try {
                     for (const entity of entities.slice(start, start + ENTITY_BATCH_SIZE)) {
                         // 时间动态实体不参与贴地（贴地会拍平动画语义高度），单独计数供导入降级判定排除
@@ -93,9 +141,11 @@ export function createVectorGroundStrategy(): GroundStrategy {
                             const forced = forceEntityClampToGround(entity, ctx.Cesium);
                             const clampedEntity = clampEntityToGround(ctx.Cesium, entity);
                             if (forced || clampedEntity) clamped += 1;
+                            if (isEntityGrounded(ctx.Cesium, entity)) grounded += 1;
                         } catch { /* 单个坏实体不影响同图层其它实体 */ }
                     }
                 } finally {
+                    setPolygonOutlineSyncSuspended(false, { flush: true });
                     dataSource?.entities?.resumeEvents?.();
                 }
                 ctx.viewer?.scene?.requestRender?.();
@@ -103,10 +153,27 @@ export function createVectorGroundStrategy(): GroundStrategy {
             }
             if (!isCurrent(dataSource, ctx.viewer, provider, generation)) return groundFail(GROUND_REASON.STALE);
             ctx.viewer?.scene?.requestRender?.();
-            return groundOk({ clamped, total: entities.length, dynamic, terrainEnabled: true });
+            return groundOk({ clamped, grounded, total: entities.length, dynamic, terrainEnabled: true });
         },
 
         async reset(ctx: GroundCtx): Promise<GroundResult> {
+            const vectorBatch = ctx.record?.vectorBatch;
+            if (vectorBatch && typeof vectorBatch.resetTerrain === 'function') {
+                vectorBatch.resetTerrain(ctx.viewer, ctx.Cesium);
+                ctx.viewer?.scene?.requestRender?.();
+                return groundOk({ touched: 1 });
+            }
+            const batch = ctx.record?.buildingBatch;
+            if (batch && typeof batch.resetTerrain === 'function') {
+                batch.resetTerrain();
+                ctx.viewer?.scene?.requestRender?.();
+                return groundOk({ touched: 1 });
+            }
+            if (batch && typeof batch.setTerrainOffset === 'function') {
+                batch.setTerrainOffset(0);
+                ctx.viewer?.scene?.requestRender?.();
+                return groundOk({ touched: 1 });
+            }
             const dataSource = ctx.record?.entity;
             if (!dataSource) return groundFail(GROUND_REASON.NO_HANDLE);
             const result = await unclampDataSource(ctx.Cesium, dataSource, ctx.viewer);

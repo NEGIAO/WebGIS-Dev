@@ -1,6 +1,6 @@
 /** 既有 Cesium 数据源/绘制注册到中立表达端口；这里不创建第二份业务图层。 */
 import type * as Cesium from 'cesium';
-import { watch } from 'vue';
+import { toRaw, watch } from 'vue';
 import {
     createStyleDocument, createImportPresentation, mergePresentation, registerPresentationPort, resolvePresentation, refreshPresentation,
     ROUTE_ARROW_FEATURE_PREFIX,
@@ -15,7 +15,7 @@ export interface PortrayalLayerRecord {
     id: string; name?: string; type: string; opacity?: number; visible?: boolean; labelVisible?: boolean;
     presentation?: StyleDocument; style?: unknown;
 }
-interface ImportRecord { entity: any; presentation?: StyleDocument; rectangle?: Cesium.Rectangle; tileset?: any; position?: { lng: number; lat: number; height?: number }; }
+interface ImportRecord { entity: any; buildingBatch?: any; vectorBatch?: any; presentation?: StyleDocument; rectangle?: Cesium.Rectangle; tileset?: any; position?: { lng: number; lat: number; height?: number }; }
 interface DrawingPort {
     isManaged: (id: string) => boolean;
     getPresentation?: (id: string) => StyleDocument | null;
@@ -51,13 +51,28 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
     let layoutViewer: Cesium.Viewer | undefined;
     const stopActiveWatch = deps.isActive ? watch(deps.isActive, (active) => layout?.setActive(active), { immediate: true, flush: 'sync' }) : undefined;
     const sources = new Map<string, Cesium.EntityCollection>();
+    const sourceTokens = new Map<string, any>();
+    const sourceIdentityToken = (imported: ImportRecord | null | undefined) =>
+        toRaw(imported?.buildingBatch || imported?.vectorBatch || imported?.entity?.entities || imported?.entity);
     const diagnostics = new Map<string, PresentationDiagnostic[]>();
     const layerNames = new Map<string, string>();
     let layerLabels: ReturnType<typeof createCesiumLayerLabel> | undefined;
 
     /** 从可用集合抽取字段，不将 Cesium PropertyBag 暴露给共用层。 */
     function fieldsFor(id: string): string[] {
-        const values: Cesium.Entity[] = deps.findImport(id)?.entity?.entities?.values || deps.route.getEntitiesById?.(id) || [];
+        const imported = deps.findImport(id);
+        const batch = imported?.vectorBatch || imported?.buildingBatch;
+        if (batch) {
+            const features: any[] = batch.getGeoJson?.()?.features || [];
+            const keys = new Set<string>(batch.extrusionFields || []);
+            const sampleLimit = imported?.buildingBatch ? 200 : 100;
+            for (const f of features.slice(0, sampleLimit)) {
+                const props = f?.properties;
+                if (props && typeof props === 'object') for (const k of Object.keys(props)) keys.add(k);
+            }
+            return [...keys].sort();
+        }
+        const values: Cesium.Entity[] = imported?.entity?.entities?.values || deps.route.getEntitiesById?.(id) || [];
         return [...new Set(values.slice(0, 100).flatMap((entity) => entity.properties?.propertyNames || []))].sort();
     }
 
@@ -120,6 +135,25 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             drawLabels.set(id, candidates); layout.setLayer(id, candidates);
         } else {
             const imported = deps.findImport(id);
+            if (imported?.vectorBatch && typeof imported.vectorBatch.applyPresentation === 'function') {
+                imported.vectorBatch.applyPresentation(document, record.opacity ?? 1);
+                if (!preview) { documents.set(id, document); deps.commit(id, document); }
+                layerNames.set(id, record.name || '');
+                viewer.scene.requestRender();
+                return true;
+            }
+            if (imported?.buildingBatch) {
+                if (typeof imported.buildingBatch.applyPresentation === 'function') {
+                    imported.buildingBatch.applyPresentation(document, record.opacity ?? 1);
+                } else {
+                    const resolved = resolvePresentation(document);
+                    imported.buildingBatch.setFillColor(resolved.symbol.fillColor, record.opacity ?? 1);
+                }
+                if (!preview) { documents.set(id, document); deps.commit(id, document); }
+                layerNames.set(id, record.name || '');
+                viewer.scene.requestRender();
+                return true;
+            }
             const routes = deps.route.getEntitiesById?.(id);
             const collection = imported?.entity?.entities || viewer.entities;
             if (!imported && !routes?.length) return false;
@@ -147,7 +181,10 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
                     const latestRecord = deps.listRecords().find((item) => item.id === id);
                     const opacityTarget = imported?.entity || { entities: { values: [...(routes || []), ...finalResult.parts] } };
                     invalidateVectorColorSnapshots(opacityTarget, true);
-                    applyVectorDataSourceOpacity(C, opacityTarget, latestRecord?.opacity ?? record.opacity ?? 1);
+                    const effectiveOpacity = latestRecord?.opacity ?? record.opacity ?? 1;
+                    if (effectiveOpacity < 1) {
+                        applyVectorDataSourceOpacity(C, opacityTarget, effectiveOpacity);
+                    }
                     layout?.setLayer(id, finalResult.labels);
                     viewer.scene.requestRender?.();
                 },
@@ -169,7 +206,10 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             }
             const opacitySource = imported?.entity || { entities: { values: [...(routes || []), ...result.parts] } };
             invalidateVectorColorSnapshots(opacitySource, true);
-            applyVectorDataSourceOpacity(C, opacitySource, record.opacity ?? 1);
+            const effectiveOpacity = record.opacity ?? 1;
+            if (effectiveOpacity < 1) {
+                applyVectorDataSourceOpacity(C, opacitySource, effectiveOpacity);
+            }
             layout.setLayer(id, result.labels);
         }
         if (!preview) { documents.set(id, nextDocument); deps.commit(id, nextDocument); }
@@ -194,24 +234,30 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             if (scope && viewer && !viewer.isDestroyed?.()) disposeCesiumEntityPresentation(viewer.entities, scope);
             dispose(); unregister.delete(id); documents.delete(id); routeScopes.delete(id); drawLabels.delete(id); layout?.removeLayer(id);
             sources.delete(id);
+            sourceTokens.delete(id);
             diagnostics.delete(id);
             layerNames.delete(id);
             layerLabels?.remove(id);
         }
-        // 重设坐标系等路径沿用图层 ID、替换数据源句柄，须重绑场景与字段能力并保留已提交文档。
+        // 重设坐标系或 vectorBatch -> buildingBatch 升格沿用图层 ID、替换句柄，须重绑端口与字段能力并保留已提交文档。
         for (const id of ids) {
-            const nextCollection = deps.findImport(id)?.entity?.entities;
+            const nextToken = sourceIdentityToken(deps.findImport(id));
+            const previousToken = sourceTokens.get(id);
+            if (!unregister.has(id) || nextToken === previousToken) continue;
             const previousCollection = sources.get(id);
-            if (!unregister.has(id) || nextCollection === previousCollection) continue;
             if (previousCollection) disposeCesiumEntityPresentation(previousCollection);
             unregister.get(id)!();
             unregister.delete(id);
             sources.delete(id);
+            sourceTokens.delete(id);
             layout?.removeLayer(id);
         }
         for (const id of ids) if (!unregister.has(id)) {
-            const collection = deps.findImport(id)?.entity?.entities;
+            const importedForBind = deps.findImport(id);
+            const collection = importedForBind?.entity?.entities;
             if (collection) sources.set(id, collection);
+            const token = sourceIdentityToken(importedForBind);
+            if (token !== undefined) sourceTokens.set(id, token);
             const capabilities: TargetCapabilities = cesiumEntityCapabilities(fieldsFor(id));
             if (supported.some((record) => record.id === id && CESIUM_SINGLE_LABEL_TYPES.has(record.type))) {
                 capabilities.symbol = { support: 'unsupported', reason: '此图层的外观由原生模型或影像承载，仅支持单锚点标注。' };
@@ -221,19 +267,36 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             const dispose = registerPresentationPort({
                 target: { sceneId: 'cesium-main', engine: 'cesium', layerId: id }, capabilities,
                 exists: () => id === 'draw' || deps.listRecords().some((item) => item.id === id),
-                hasFeature: (featureId) => !!deps.findImport(id)?.entity.entities?.getById(featureId)
-                    || !!deps.draw.getEntitiesById?.(id)?.entities.some((entity) => entity.id === featureId)
-                    || !!deps.route.getEntitiesById?.(id)?.some((entity) => entity.id === featureId),
+                hasFeature: (featureId) => {
+                    const imported = deps.findImport(id);
+                    const batch = imported?.buildingBatch || imported?.vectorBatch;
+                    if (batch?.getFeatureById) return Boolean(batch.getFeatureById(featureId));
+                    return !!imported?.entity?.entities?.getById(featureId)
+                        || !!deps.draw.getEntitiesById?.(id)?.entities.some((entity) => entity.id === featureId)
+                        || !!deps.route.getEntitiesById?.(id)?.some((entity) => entity.id === featureId);
+                },
                 isReady: () => !!deps.getCesium() && !!deps.getViewer() && !deps.getViewer()?.isDestroyed(),
                 read: () => read(id),
                 resolveContext: (featureId) => {
+                    const imported = deps.findImport(id);
+                    const batch = imported?.buildingBatch || imported?.vectorBatch;
+                    if (batch?.getFeatureById && featureId) {
+                        const hit = batch.getFeatureById(featureId);
+                        return { properties: hit?.properties || {} };
+                    }
                     const entity = featureId
-                        ? deps.findImport(id)?.entity.entities?.getById(featureId)
+                        ? imported?.entity?.entities?.getById(featureId)
                             || deps.route.getEntitiesById?.(id)?.find((item) => item.id === featureId)
                         : undefined;
                     return { properties: entity?.properties?.getValue(deps.getViewer()?.clock.currentTime) || {} };
                 },
                 readFieldValues: (field) => {
+                    const imported = deps.findImport(id);
+                    const batch = imported?.buildingBatch || imported?.vectorBatch;
+                    if (batch) {
+                        const features: any[] = batch.getGeoJson?.()?.features || [];
+                        return features.map((feature) => feature?.properties?.[field]);
+                    }
                     const time = deps.getViewer()?.clock.currentTime;
                     const values: Cesium.Entity[] = deps.findImport(id)?.entity?.entities?.values || deps.route.getEntitiesById?.(id) || [];
                     return values.map((entity) => {
@@ -244,7 +307,17 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
                 apply: (document, context) => apply(id, document, context.preview),
                 getDiagnostics: () => diagnostics.get(id) || [],
                 setFeatureState(featureId: string, state: VisualState) {
-                    const imported = deps.findImport(id); const scope = imported?.entity.entities || routeScopes.get(id);
+                    const imported = deps.findImport(id);
+                    if (imported?.buildingBatch?.setSelectedFeature) {
+                        const hit = state === 'selected' ? imported.buildingBatch.getFeatureById?.(featureId) : null;
+                        imported.buildingBatch.setSelectedFeature(hit ? hit.featureIndex : -1);
+                        return;
+                    }
+                    if (imported?.vectorBatch?.setSelectedFeature) {
+                        imported.vectorBatch.setSelectedFeature(state === 'selected' ? featureId : null);
+                        return;
+                    }
+                    const scope = imported?.entity?.entities || routeScopes.get(id);
                     if (scope) { setCesiumEntityState(scope, featureId, state); apply(id, read(id), true); }
                 },
             });
@@ -295,19 +368,20 @@ export function createCesiumPresentationBridge(deps: CesiumPresentationBridgeDep
             layoutViewer = undefined;
             layerLabels = undefined;
             sources.clear();
+            sourceTokens.clear();
             routeScopes.clear();
         },
         /** 每个端口及布局监听器在场景销毁时撤销。 */
         dispose(): void {
             for (const [id, release] of unregister) {
                 const imported = deps.findImport(id);
-                if (imported?.entity.entities) disposeCesiumEntityPresentation(imported.entity.entities);
+                if (imported?.entity?.entities) disposeCesiumEntityPresentation(imported.entity.entities);
                 const scope = routeScopes.get(id); const viewer = deps.getViewer();
                 if (scope && viewer) disposeCesiumEntityPresentation(viewer.entities, scope);
                 release();
             }
             stopActiveWatch?.();
-            unregister.clear(); documents.clear(); routeScopes.clear(); drawLabels.clear(); sources.clear(); diagnostics.clear(); layerNames.clear(); layerLabels?.dispose(); layout?.dispose();
+            unregister.clear(); documents.clear(); routeScopes.clear(); drawLabels.clear(); sources.clear(); sourceTokens.clear(); diagnostics.clear(); layerNames.clear(); layerLabels?.dispose(); layout?.dispose();
         },
     };
 }

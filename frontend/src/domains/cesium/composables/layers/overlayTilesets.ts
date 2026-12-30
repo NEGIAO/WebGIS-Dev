@@ -159,6 +159,9 @@ export function createOverlayTilesetManager(ctx: OverlayTilesetCtx) {
         if (isViewerAlive(viewer) && viewer?.scene?.globe && !osmBuildingsVisible.value) {
             viewer.scene.globe.show = true;
         }
+        if (isViewerAlive(viewer)) {
+            viewer.scene?.requestRender?.();
+        }
     }
 
     async function ensureOsmBuildingsLayer() {

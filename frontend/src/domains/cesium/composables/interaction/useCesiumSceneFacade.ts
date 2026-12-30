@@ -26,6 +26,7 @@ import { olZoomToCesiumHeight } from '@common/utils/viewScale';
 import { useTimerRegistry } from '@common/composables/useTimerRegistry';
 import { cesiumLabelOptions } from '../../services/portrayal/cesiumLabelStyle';
 import { presentationColor } from '../../services/portrayal/cesiumMaterialPool';
+import { mountCesiumVectorData } from '../dataImport/vectorRenderPipeline';
 import {
     buildAmapAoiImport,
     buildCoordinatePointImport,
@@ -271,31 +272,61 @@ export function useCesiumSceneFacade(deps: UseCesiumSceneFacadeDeps) {
                 labelEnabled: false,
             });
             const districtResolved = resolvePresentation(districtPresentation);
-            // 村级可能是点也可能是面：GeoJsonDataSource 按每个 feature 的 geometry 自动分流，
-            // marker* 只作用于点、stroke/fill 只作用于面，因此两套参数同时给出即可。
-            const dataSource = await Cesium.GeoJsonDataSource.load(wgs84GeoJSON, {
-                clampToGround: true,
-                stroke: presentationColor(Cesium, districtResolved.symbol.strokeColor, districtResolved.symbol.strokeOpacity),
-                fill: presentationColor(Cesium, districtResolved.symbol.fillColor, districtResolved.symbol.fillOpacity),
-                markerColor: presentationColor(Cesium, districtResolved.symbol.fillColor, 1),
-                markerSize: districtResolved.symbol.iconSize,
+            // 高顶点行政区边界优先走 GPU 合批（GroundPrimitive / PointPrimitive），小边界回退 GeoJsonDataSource
+            const mounted = mountCesiumVectorData({
+                id: `geojson_district_${Date.now()}`,
+                fileName: districtName,
+                geojsonData: wgs84GeoJSON,
+                presentation: districtPresentation,
+                Cesium,
+                viewer,
+                allowAutoExtrude: false,
+                opacity: 1,
             });
-
-            dataSource.name = districtName;
-            if (!isViewerAlive(viewer)) return false;
-            await viewer.dataSources.add(dataSource);
-            if (!isViewerAlive(viewer)) return false;
-
-            if (dataImport?.registerExternalDataSource) {
-                dataImport.registerExternalDataSource({
-                    name: districtName,
-                    entity: dataSource,
-                    type: 'geojson',
-                    presentation: districtPresentation,
+            let dataSource: any = null;
+            if (mounted) {
+                if (!isViewerAlive(viewer)) {
+                    mounted.buildingBatch?.dispose?.();
+                    mounted.vectorBatch?.dispose?.();
+                    return false;
+                }
+                if (dataImport?.registerExternalDataSource) {
+                    dataImport.registerExternalDataSource({
+                        name: districtName,
+                        entity: mounted.entity,
+                        type: 'geojson',
+                        presentation: districtPresentation,
+                        ...(mounted.buildingBatch ? { buildingBatch: mounted.buildingBatch } : {}),
+                        ...(mounted.vectorBatch ? { vectorBatch: mounted.vectorBatch } : {}),
+                    });
+                }
+            } else {
+                // 村级可能是点也可能是面：GeoJsonDataSource 按每个 feature 的 geometry 自动分流，
+                // marker* 只作用于点、stroke/fill 只作用于面，因此两套参数同时给出即可。
+                dataSource = await Cesium.GeoJsonDataSource.load(wgs84GeoJSON, {
+                    clampToGround: true,
+                    stroke: presentationColor(Cesium, districtResolved.symbol.strokeColor, districtResolved.symbol.strokeOpacity),
+                    fill: presentationColor(Cesium, districtResolved.symbol.fillColor, districtResolved.symbol.fillOpacity),
+                    markerColor: presentationColor(Cesium, districtResolved.symbol.fillColor, 1),
+                    markerSize: districtResolved.symbol.iconSize,
                 });
+
+                dataSource.name = districtName;
+                if (!isViewerAlive(viewer)) return false;
+                await viewer.dataSources.add(dataSource);
+                if (!isViewerAlive(viewer)) return false;
+
+                if (dataImport?.registerExternalDataSource) {
+                    dataImport.registerExternalDataSource({
+                        name: districtName,
+                        entity: dataSource,
+                        type: 'geojson',
+                        presentation: districtPresentation,
+                    });
+                }
             }
 
-            const entities = dataSource.entities.values;
+            const entities = dataSource?.entities?.values || [];
             // 取景：按数据实际范围算包围球，再与级别的最小距离取较大者。
             // 旧实现固定 maximumHeight=50000（≈ 县尺度），乡镇 / 村一律被压到县级视野。
             const bounds = readDistrictBounds(wgs84GeoJSON);

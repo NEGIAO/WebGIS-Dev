@@ -4,12 +4,15 @@
 > 日期：2026-08-22
 > 关联：`Docs/TODO/bugfix-optimization-plan.md`
 
-> **当前落地状态（以工作区代码为准，历史方案本身不改写）**：
+> **当前落地状态（以 V3.7.64 工作区代码为准，完整架构见 [`cesium-rendering-and-ground-placement.md`](../cesium-rendering-and-ground-placement.md)）**：
 >
-> - 第 4–5 节的目标架构未按原方案命名落地：`terrainSampling.ts` 实际导出 `sampleTerrainBatch` / `sampleTerrainHeight`；`terrainClampService.ts` 仅导出 `isTerrainEnabled` / `clampEntityToGround` / `clampDataSourceToGround`。`clampRecord` / `liftModelToTerrain` / `sampleTerrainSafe` 三个符号在当前代码中未找到。
-> - 实际落地另增 `groundPlacementService` / `groundPlacementRegistry` / `groundPlacementCapabilities`，以及 `strategies/`（`modelGroundStrategy` / `tilesetGroundStrategy` / `vectorGroundStrategy`）。
-> - 第 2.1 / 2.2 / 5 节所述 gltfLoader「采样失败关闭全局地形」兜底已不存在：现改为 Entity `ModelGraphics.heightReference`（语义高度 > 0 → `RELATIVE_TO_GROUND`，否则 `CLAMP_TO_GROUND`，见 `gltfLoader.ts`）。
-> - 第 4.1 节「`clampToGround.js` 并入后删除」的记述准确，保留。
+> - 原方案第 4–5 节的命名未按字面落地：`terrainSampling.ts` 实际导出 `sampleTerrainBatch` / `sampleTerrainHeight`；`terrainClampService.ts` 导出 `isTerrainEnabled` / `clampEntityToGround` / `clampDataSourceToGround`。
+> - 实际落地统一门面为 `groundPlacementService` + `groundPlacementRegistry` + `groundPlacementCapabilities`，按类型分发至 `strategies/`（`vectorGroundStrategy` / `tilesetGroundStrategy` / `modelGroundStrategy`），并配备 `sourcePlacementSnapshot` 弱引用精确恢复矢量原 `Property` 与 `importTerrainFallback` 异常降级。
+> - **V3.7.64 新增/升级**：
+>   - `ExtrudedBuildingBatch`（GeoJSON/SHP `≥ 200` 建筑面）通过 `buildingBatchTerrain.ts` 实现**逐栋真地形采样 + 立面裙边**（`≤ 6,000` 栋分批采样质心/四角，`> 6,000` 栋自适应 DEM 规则网格双线性插值），并保留高程跨样式/拉伸字段切换；
+>   - `VectorPrimitiveBatch`（大批量点/线/面）实现面/线原生 `GroundPrimitive` / `GroundPolylinePrimitive` 贴地 + 点要素异步分批采样（`≥ 30%` 有效率、`terrainFitted` 状态保护）；
+>   - 3D Tiles 升级为**贴地 3.0**（`tilesetLeafSampling.ts` 受限 BFS + `tilesetTerrainConform.ts` 紧包络各向异性 ENU 网格 + 基线/残差拆分 + 可选视野高密子网格 + `tilesetMaterial.buildCustomShader` 统一合成）；
+>   - glTF/GLB 维持 Entity `ModelGraphics.heightReference`（语义高度 > 0 → `RELATIVE_TO_GROUND`，否则 `CLAMP_TO_GROUND`），彻底移除了早期「采样失败关闭全局地形」兜底。
 
 ---
 

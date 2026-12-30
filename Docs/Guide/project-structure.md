@@ -67,6 +67,7 @@ WebGIS_Dev/
 │   ├── bundle-budget-baseline.json    # CheckBundleBudget 的棘轮基线（历史 CI 实测基线存档）
 │   ├── BenchmarkBackend.py            # 开发期后端热点性能基准脚本（tracker/广播/瓦片下载阻塞/SQLite/SSE，不进 HF 运行时）
 │   ├── campus_fine_3d.py              # 校园正射影像 LOD2.5 精细三维建模与 GLB 直出（Blender 3.6+/4.x/5.x）
+│   ├── geojson_to_3dtiles.py          # 大体量建筑 GeoJSON → 3D Tiles 1.1 ZIP 离线切片 CLI（复用 baimo_tiles_engine）
 │   ├── campus_output/                 # 建模脚本运行产物（campus_fine_3d.glb / verify_topdown.png，不入源码门禁）
 │   ├── SyncStructureTree.py           # 结构树文档 .js → .ts 批量同步辅助脚本
 │   ├── ui-conventions-baseline.json   # CheckUiConventions 的棘轮基线（四项指标当前值，--update 收紧）

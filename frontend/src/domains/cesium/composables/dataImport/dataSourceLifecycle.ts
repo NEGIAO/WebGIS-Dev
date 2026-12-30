@@ -119,32 +119,38 @@ export function createDataSourceLifecycle({
             const type = record.type;
             disposeTilesetMaterial(toRaw(record.tileset || entity));
 
-            // ── 对象级宿主探测优先（V3.5.32 不同步修复）──
-            // 以句柄的真实容器挂载关系分派卸载，消除注册方 type 错配
-            // （如影像/地形被记成 '3dtiles'）造成的 primitives.remove 静默 no-op。
-            // 未命中任何容器时才回退到按 type 的兼容分支（100% 向后兼容）。
-            const detached = detachEntityFromScene({ viewer, Cesium, entity, type });
+            if (typeof record.vectorBatch?.dispose === 'function') {
+                record.vectorBatch.dispose();
+            } else if (typeof record.buildingBatch?.dispose === 'function') {
+                record.buildingBatch.dispose();
+            } else {
+                // ── 对象级宿主探测优先（V3.5.32 不同步修复）──
+                // 以句柄的真实容器挂载关系分派卸载，消除注册方 type 错配
+                // （如影像/地形被记成 '3dtiles'）造成的 primitives.remove 静默 no-op。
+                // 未命中任何容器时才回退到按 type 的兼容分支（100% 向后兼容）。
+                const detached = detachEntityFromScene({ viewer, Cesium, entity, type });
 
-            if (!detached) {
-                if (type === '3dtiles') {
-                    viewer.scene.primitives.remove(entity);
-                } else if (type === 'gltf') {
-                    // Entity 模型：从 viewer.entities 移除（兼容历史 primitive 记录）
-                    if (entity?.model) {
-                        viewer.entities.remove(entity);
-                    } else {
+                if (!detached) {
+                    if (type === '3dtiles') {
                         viewer.scene.primitives.remove(entity);
-                    }
-                } else if (type === 'tif') {
-                    if (entity instanceof Cesium.ImageryLayer) {
-                        viewer.imageryLayers.remove(entity);
+                    } else if (type === 'gltf') {
+                        // Entity 模型：从 viewer.entities 移除（兼容历史 primitive 记录）
+                        if (entity?.model) {
+                            viewer.entities.remove(entity);
+                        } else {
+                            viewer.scene.primitives.remove(entity);
+                        }
+                    } else if (type === 'tif') {
+                        if (entity instanceof Cesium.ImageryLayer) {
+                            viewer.imageryLayers.remove(entity);
+                        } else {
+                            viewer.scene.primitives.remove(entity);
+                        }
                     } else {
-                        viewer.scene.primitives.remove(entity);
+                        viewer.dataSources.remove(entity, true);
                     }
-                } else {
-                    viewer.dataSources.remove(entity, true);
+                    console.warn('[CesiumDataImport] 数据源句柄未命中场景宿主容器，已回退 type 分支处理', { id, type });
                 }
-                console.warn('[CesiumDataImport] 数据源句柄未命中场景宿主容器，已回退 type 分支处理', { id, type });
             }
         } catch (e) {
             console.warn('[CesiumDataImport] 移除数据源失败:', e);
@@ -165,6 +171,7 @@ export function createDataSourceLifecycle({
         rasterCache.delete(id);
 
         loadedDataSources.value = loadedDataSources.value.filter((ds) => ds.id !== id);
+        try { viewer.scene?.requestRender?.(); } catch { /* ignore */ }
         message.info(`已移除 "${getLayerName?.(id, record.name) ?? record.name}"`);
         return true;
     }
@@ -173,9 +180,9 @@ export function createDataSourceLifecycle({
         const viewer = getViewer();
         if (!isViewerAlive(viewer)) {
             for (const record of loadedDataSources.value) {
-                try {
-                    record.disposeImport?.();
-                } catch { /* ignore */ }
+                try { record.vectorBatch?.dispose?.(); } catch { /* ignore */ }
+                try { record.buildingBatch?.dispose?.(); } catch { /* ignore */ }
+                try { record.disposeImport?.(); } catch { /* ignore */ }
                 if (record.blobUrl) revokeBlobUrl(record.blobUrl);
                 if (Array.isArray(record.blobUrls)) {
                     for (const u of record.blobUrls) revokeBlobUrl(u);
@@ -195,32 +202,38 @@ export function createDataSourceLifecycle({
                 const type = record.type;
                 disposeTilesetMaterial(toRaw(record.tileset || entity));
 
-                // ── 对象级宿主探测优先（与 removeDataSource 同构）：──
-                // 防注册方 type 错配时的 primitives.remove(ImageryLayer/TerrainProvider)
-                // 静默 no-op 造成清空后场景残留
-                const detached = detachEntityFromScene({ viewer, Cesium, entity, type });
+                if (typeof record.vectorBatch?.dispose === 'function') {
+                    record.vectorBatch.dispose();
+                } else if (typeof record.buildingBatch?.dispose === 'function') {
+                    record.buildingBatch.dispose();
+                } else {
+                    // ── 对象级宿主探测优先（与 removeDataSource 同构）：──
+                    // 防注册方 type 错配时的 primitives.remove(ImageryLayer/TerrainProvider)
+                    // 静默 no-op 造成清空后场景残留
+                    const detached = detachEntityFromScene({ viewer, Cesium, entity, type });
 
-                if (!detached) {
-                    if (type === '3dtiles') {
-                        viewer.scene.primitives.remove(entity);
-                    } else if (type === 'gltf') {
-                        // Entity 模型：从 viewer.entities 移除（兼容历史 primitive 记录），
-                        // 与 removeDataSource 同构——primitives.remove 对 Entity 是静默 no-op
-                        if (entity?.model) {
-                            viewer.entities.remove(entity);
-                        } else {
+                    if (!detached) {
+                        if (type === '3dtiles') {
                             viewer.scene.primitives.remove(entity);
-                        }
-                    } else if (type === 'tif') {
-                        if (Cesium && entity instanceof Cesium.ImageryLayer) {
-                            viewer.imageryLayers.remove(entity);
+                        } else if (type === 'gltf') {
+                            // Entity 模型：从 viewer.entities 移除（兼容历史 primitive 记录），
+                            // 与 removeDataSource 同构——primitives.remove 对 Entity 是静默 no-op
+                            if (entity?.model) {
+                                viewer.entities.remove(entity);
+                            } else {
+                                viewer.scene.primitives.remove(entity);
+                            }
+                        } else if (type === 'tif') {
+                            if (Cesium && entity instanceof Cesium.ImageryLayer) {
+                                viewer.imageryLayers.remove(entity);
+                            } else {
+                                viewer.scene.primitives.remove(entity);
+                            }
                         } else {
-                            viewer.scene.primitives.remove(entity);
+                            viewer.dataSources.remove(entity, true);
                         }
-                    } else {
-                        viewer.dataSources.remove(entity, true);
+                        console.warn('[CesiumDataImport] 数据源句柄未命中场景宿主容器，已回退 type 分支处理', { id: record.id, type });
                     }
-                    console.warn('[CesiumDataImport] 数据源句柄未命中场景宿主容器，已回退 type 分支处理', { id: record.id, type });
                 }
             } catch (e) {
                 console.warn('[CesiumDataImport] 清除数据源失败:', e);
@@ -268,6 +281,18 @@ export function createDataSourceLifecycle({
                 if (!isOur) continue;
                 try { viewer.scene.primitives.remove(prim); } catch (e) {
                     console.warn('[CesiumDataImport] 兜底清理 Primitive 失败:', e);
+                }
+            }
+        }
+
+        // 兜底：清除 scene.groundPrimitives 中的贴地矢量合批容器
+        const groundPrimitives = viewer.scene?.groundPrimitives;
+        if (groundPrimitives && typeof groundPrimitives.get === 'function') {
+            for (let i = groundPrimitives.length - 1; i >= 0; i--) {
+                const prim = groundPrimitives.get(i);
+                if (!prim?.name || !/^(geojson_|kml_|kmz_|shp_|czml_|tileset_|gltf_)/.test(String(prim.name))) continue;
+                try { groundPrimitives.remove(prim); } catch (e) {
+                    console.warn('[CesiumDataImport] 兜底清理 GroundPrimitive 失败:', e);
                 }
             }
         }

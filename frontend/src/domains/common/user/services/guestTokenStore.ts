@@ -10,6 +10,7 @@
  */
 
 const GUEST_TOKEN_KEY = 'webgis_guest_token';
+const GUEST_USER_KEY = 'webgis_guest_user';
 
 function safeLocal(): Storage | null {
     if (typeof window === 'undefined') return null;
@@ -25,12 +26,48 @@ export function getGuestToken(): string {
     return String(safeLocal()?.getItem(GUEST_TOKEN_KEY) || '').trim();
 }
 
-/** 写入游客身份 token（空值视为清除） */
+/** 读取跨标签页缓存的游客用户快照 */
+export function getStoredGuestUser(): Record<string, any> | null {
+    const storage = safeLocal();
+    if (!storage) return null;
+    try {
+        const raw = storage.getItem(GUEST_USER_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+        storage.removeItem(GUEST_USER_KEY);
+        return null;
+    } catch {
+        try { storage.removeItem(GUEST_USER_KEY); } catch { /* ignore */ }
+        return null;
+    }
+}
+
+/** 写入或清除跨标签页游客用户快照 */
+export function setStoredGuestUser(user: Record<string, any> | null): void {
+    const storage = safeLocal();
+    if (!storage) return;
+    try {
+        if (user && typeof user === 'object') {
+            storage.setItem(GUEST_USER_KEY, JSON.stringify(user));
+        } else {
+            storage.removeItem(GUEST_USER_KEY);
+        }
+    } catch {
+        /* localStorage 不可用时静默 */
+    }
+}
+
+/** 写入游客身份 token（空值视为清除，换号或清除时同步移除旧游客快照） */
 export function setGuestToken(token: string): void {
     const storage = safeLocal();
     if (!storage) return;
     const normalized = String(token || '').trim();
     try {
+        const existing = String(storage.getItem(GUEST_TOKEN_KEY) || '').trim();
+        if (!normalized || normalized !== existing) {
+            storage.removeItem(GUEST_USER_KEY);
+        }
         if (normalized) {
             storage.setItem(GUEST_TOKEN_KEY, normalized);
         } else {

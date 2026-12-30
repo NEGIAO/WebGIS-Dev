@@ -36,7 +36,7 @@ export function createDataSourceOps({
     loaderCtx,
     getLayerName,
 }: DataSourceOpsDeps) {
-    function registerExternalDataSource({ name, entity, type: customType, presentation, tilesetGeo, currentBaseHeight, terrainElevation, terrainFitSamples, tilesetOverride }: {
+    function registerExternalDataSource({ name, entity, type: customType, presentation, tilesetGeo, currentBaseHeight, terrainElevation, terrainFitSamples, tilesetOverride, vectorBatch, buildingBatch }: {
         name?: string;
         entity?: any;
         type?: string;
@@ -46,6 +46,8 @@ export function createDataSourceOps({
         terrainElevation?: any;
         terrainFitSamples?: any;
         tilesetOverride?: any;
+        vectorBatch?: any;
+        buildingBatch?: any;
     }) {
         const id = `tileset_${++nextId.current}`;
         const record = {
@@ -60,6 +62,8 @@ export function createDataSourceOps({
             ...(currentBaseHeight !== undefined ? { currentBaseHeight } : {}),
             ...(terrainElevation ? { terrainElevation } : {}),
             ...(terrainFitSamples ? { terrainFitSamples } : {}),
+            ...(vectorBatch ? { vectorBatch } : {}),
+            ...(buildingBatch ? { buildingBatch } : {}),
         };
         loadedDataSources.value = [...loadedDataSources.value, record];
         return id;
@@ -85,7 +89,8 @@ export function createDataSourceOps({
             return;
         }
 
-        flyToEntity(viewer, Cesium, toRaw(record.entity), record.type);
+        const targetEntity = toRaw(record.buildingBatch?.primitive || record.vectorBatch?.primitive || record.entity);
+        flyToEntity(viewer, Cesium, targetEntity, record.type);
         message.info(`已定位到 "${getLayerName?.(id, record.name) ?? record.name}"`);
     }
 

@@ -81,8 +81,61 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
     const annotationLat = ref<number | null>(null);
     let preview: PreviewSession | null = null;
     let generation = 0;
-    let rulesBaseline = '';
+    interface RulesBaselineSnapshot {
+        rendererType: RendererSpec['type'];
+        rendererField: string;
+        defaultColor: string;
+        rules: RuleForm[];
+    }
+    let rulesBaseline: RulesBaselineSnapshot | null = null;
     let formRevision = -1;
+
+    function cloneRuleRow(row: RuleForm): RuleForm {
+        return {
+            id: row.id,
+            value: row.value,
+            numeric: row.numeric,
+            valueType: row.valueType,
+            min: row.min,
+            max: row.max,
+            color: row.color,
+            title: row.title,
+            operator: row.operator,
+        };
+    }
+
+    function isRuleRowEqual(a: RuleForm, b: RuleForm): boolean {
+        return (
+            a.id === b.id &&
+            a.value === b.value &&
+            a.numeric === b.numeric &&
+            a.valueType === b.valueType &&
+            Object.is(a.min, b.min) &&
+            Object.is(a.max, b.max) &&
+            a.color === b.color &&
+            a.title === b.title &&
+            a.operator === b.operator
+        );
+    }
+
+    function hasRulesChanged(): boolean {
+        if (!rulesBaseline) return true;
+        const currentDefault = defaultRuleColorDirty.value ? defaultRuleColor.value : '';
+        if (
+            rulesBaseline.rendererType !== rendererType.value ||
+            rulesBaseline.rendererField !== rendererField.value ||
+            rulesBaseline.defaultColor !== currentDefault ||
+            rulesBaseline.rules.length !== rules.value.length
+        ) {
+            return true;
+        }
+        const current = rules.value;
+        const base = rulesBaseline.rules;
+        for (let i = 0; i < current.length; i += 1) {
+            if (!isRuleRowEqual(current[i], base[i])) return true;
+        }
+        return false;
+    }
 
     /** 当前TOC身份转换到实际已注册场景；要素目标由同一owner接收。 */
     function readTarget(): TargetRef | null {
@@ -125,8 +178,14 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         hydratedDefaultRuleColor.value = initialDefaultColor;
         defaultRuleColor.value = initialDefaultColor;
         uniqueTruncated.value = false;
-        rules.value = toRuleRows(next.document.renderer, next.resolved.symbol.fillColor);
-        rulesBaseline = JSON.stringify([rendererType.value, rendererField.value, rules.value, defaultRuleColorDirty.value ? defaultRuleColor.value : '']);
+        const rows = toRuleRows(next.document.renderer, next.resolved.symbol.fillColor);
+        rules.value = rows;
+        rulesBaseline = {
+            rendererType: rendererType.value,
+            rendererField: rendererField.value,
+            defaultColor: defaultRuleColorDirty.value ? defaultRuleColor.value : '',
+            rules: rows.map(cloneRuleRow),
+        };
         formRevision = next.revision;
         if (rendererType.value === 'unique' || rendererType.value === 'class-breaks') {
             loadFieldStats(rendererField.value);
@@ -327,7 +386,11 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         const previous = snapshot.value?.document.renderer;
         const original = previous?.type === type ? previous : undefined;
         const baseline = original ? toRuleRows(original, snapshot.value!.resolved.symbol.fillColor) : [];
-        const originalField = rulesBaseline ? (JSON.parse(rulesBaseline) as [string, string])[1] : '';
+        const baselineIndexById = new Map<string, number>();
+        for (let i = 0; i < baseline.length; i += 1) {
+            if (!baselineIndexById.has(baseline[i].id)) baselineIndexById.set(baseline[i].id, i);
+        }
+        const originalField = rulesBaseline ? rulesBaseline.rendererField : '';
         if (!field && type !== 'rules') throw new Error('portrayal.fieldRequired');
         const literal = (row: RuleForm): string | number | boolean => {
             if (row.valueType === 'boolean') {
@@ -352,19 +415,19 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
                     ? { defaultSymbol: { fillColor: defaultRuleColor.value, strokeColor: defaultRuleColor.value } }
                     : {};
         if (type === 'unique') return { type, field, ...defaults, values: rules.value.map((row) => {
-            const index = baseline.findIndex((entry) => entry.id === row.id);
+            const index = baselineIndexById.get(row.id) ?? -1;
             const prior = original?.type === 'unique' ? original.values[index] : undefined;
             const unchanged = prior && row.value === baseline[index]?.value && row.numeric === baseline[index]?.numeric;
             return { ...appearance(row, index, prior), value: unchanged ? prior.value : literal(row) };
         }) };
         if (type === 'class-breaks') return { type, field, ...defaults, breaks: rules.value.map((row) => {
             if (!Number.isFinite(row.min) || !Number.isFinite(row.max)) throw new Error('portrayal.invalidNumber');
-            const index = baseline.findIndex((entry) => entry.id === row.id);
+            const index = baselineIndexById.get(row.id) ?? -1;
             const prior = original?.type === 'class-breaks' ? original.breaks[index] : undefined;
             return { ...appearance(row, index, prior), min: row.min, max: row.max };
         }) };
         return { type, ...defaults, rules: rules.value.map((row) => {
-            const index = baseline.findIndex((entry) => entry.id === row.id);
+            const index = baselineIndexById.get(row.id) ?? -1;
             const prior = original?.type === 'rules' ? original.rules[index] : undefined;
             const initial = baseline[index];
             const comparison = prior ? editableComparison(prior.filter) : null;
@@ -382,7 +445,7 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         const patch = editor.buildPatch() as Record<string, unknown>;
         const base = snapshot.value?.document;
         if (!featureId.value && sourcePolicy.value !== base?.sourcePolicy) patch.sourcePolicy = sourcePolicy.value;
-        if (!featureId.value && rulesBaseline !== JSON.stringify([rendererType.value, rendererField.value, rules.value, defaultRuleColorDirty.value ? defaultRuleColor.value : ''])) {
+        if (!featureId.value && hasRulesChanged()) {
             patch.renderer = buildRenderer();
             if (rendererType.value !== 'single') patch.reset = ['symbol.fillColor', 'symbol.strokeColor'];
         }
@@ -538,7 +601,7 @@ export function usePresentationEditor(editor: ReturnType<typeof useStyleEditor>,
         catch { return null; }
     });
     const legend = computed(() => {
-        if (!mergedDraft.value) return [];
+        if (rendererType.value !== 'single' || !mergedDraft.value) return [];
         try { return buildLegend(mergedDraft.value); }
         catch { return []; }
     });

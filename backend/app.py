@@ -525,6 +525,7 @@ app.add_middleware(
         "X-Georef-Feature-Count", "X-Georef-Repaired-Features", "X-Georef-Out-Of-Bounds",
         "X-Georef-3D-Scale-Mode", "X-Georef-3D-Ground-Size", "X-Georef-3D-Auto-Scale",
         "X-Georef-Vectorize-Mode", "X-Georef-Vectorize-Total-Area", "X-Georef-Vectorize-Classes",
+        "X-Baimo-Feature-Count", "X-Baimo-Tile-Count",
     ],
 )
 

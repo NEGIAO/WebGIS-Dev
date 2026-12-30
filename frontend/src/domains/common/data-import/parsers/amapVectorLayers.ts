@@ -26,32 +26,32 @@ export const AMAP_VECTOR_LAYER_META: Record<string, AmapVectorLayerMeta> = {
     poi: {
         label: 'POI 兴趣点',
         geom: 'point',
-        keys: ['mainKey', 'subKey', 'poi_class', 'name', 'uid'],
-        desc: '兴趣点/单位点位（需 type=2 变体）；poi_class 按官方样式表 (mainKey|subKey) 联合分类',
+        keys: ['name'],
+        desc: '兴趣点/单位点位（需 type=2 变体）；导出仅保留 name',
     },
     road: {
         label: '道路线',
         geom: 'polyline',
-        keys: ['mainKey', 'subKey', 'name', 'shield', 'style_class'],
-        desc: '道路中心线（含路名/路牌/等级样式字段），type=1 变体',
+        keys: ['name'],
+        desc: '道路中心线（type=1 变体）；导出仅保留 name',
     },
     region: {
         label: '区域/地块面线',
         geom: 'polygon/polyline',
-        keys: ['mainKey', 'subKey', 'region_class', 'region_class2', 'name'],
-        desc: '地块/水面/绿地等面要素与区域线；region_class 按官方填色细分为 water/green/parcel/top/line 等',
+        keys: ['region_class'],
+        desc: '地块/水面/绿地等面要素与区域线；导出仅保留 region_class（water/green/parcel/top/line 等）',
     },
     building: {
         label: '建筑面',
         geom: 'polygon',
-        keys: ['mainKey', 'subKey', 'height_m', 'name', 'uid'],
-        desc: '建筑轮廓 + 楼高（height_m 米，另有 mainBuildingHeight 原始字段），type=1 变体',
+        keys: ['height_m'],
+        desc: '建筑轮廓 + 楼高（type=1 变体）；导出仅保留 height_m（米）',
     },
     transit: {
         label: '交通设施',
         geom: 'point/line/polygon',
-        keys: ['mainKey', 'subKey', 'name', 'uid'],
-        desc: '轨道交通/站点等交通要素（点/线/面混合）；两个数据变体均可能下发，按变体去重',
+        keys: ['name'],
+        desc: '轨道交通/站点等交通要素（点/线/面混合）；导出仅保留 name',
     },
 };
 

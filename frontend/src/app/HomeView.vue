@@ -203,6 +203,8 @@
                 <!-- readonly 跟随引擎：3D 的 entity.properties 无回写通道，禁改值/删要素，
                      避免表格乐观改值却写不回地图的假成功 -->
                 <AttributeTable
+                    v-if="shouldMountAttributeTable"
+                    class="home-attribute-table-host"
                     :readonly="is3DMode"
                     @focus-feature="handleAttributeTableFocusFeature"
                     @highlight-feature="handleAttributeTableHighlightFeature"
@@ -213,6 +215,7 @@
 
             <!-- 日志监控面板 -->
             <LogMonitor
+                v-if="shouldMountLogMonitor"
                 v-show="logMonitorVisible"
             />
 
@@ -449,6 +452,28 @@
     clip-path: none !important;
 }
 
+:deep(.home-account-panel.async-skeleton),
+:deep(.home-account-panel.async-placeholder) {
+    width: min(430px, calc(100% - 230px)) !important;
+    height: auto !important;
+    background: var(--panel-bg);
+    border-radius: 16px !important;
+    box-shadow: var(--shadow-float);
+}
+
+:deep(.home-attribute-table-host.async-skeleton),
+:deep(.home-attribute-table-host.async-placeholder) {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+    width: min(940px, calc(100% - 32px)) !important;
+    height: 360px !important;
+    z-index: var(--z-modal);
+    background: var(--panel-bg);
+    border-radius: 12px !important;
+    box-shadow: var(--shadow-float);
+}
+
 @media (max-width: 768px) {
     :deep(.home-account-panel) {
         top: 8px !important;
@@ -459,6 +484,11 @@
         max-height: calc(100% - 16px) !important;
         /* 移动端 top:8px，上下各留 8px 对称（V3.4.53） */
         /* Mobile follows the map area width and sits just under the top bar */
+    }
+
+    :deep(.home-account-panel.async-skeleton),
+    :deep(.home-account-panel.async-placeholder) {
+        width: auto !important;
     }
 
     /* 隐藏控制面板 */

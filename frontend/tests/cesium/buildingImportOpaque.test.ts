@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { nextTick, ref } from 'vue';
+import * as Cesium from '../../node_modules/cesium/Source/Cesium.js';
+import { useAppStore } from '../../src/domains/common/app/stores/useAppStore';
+import { useCesiumLayersStore } from '../../src/domains/cesium/stores/cesiumLayers';
+import { useCesiumLayerAdapter } from '../../src/domains/cesium/composables/layers/useCesiumLayerAdapter';
 import { createImportPresentation, resolvePresentation, deterministicColor } from '../../src/domains/common/portrayal';
 import { hasExtrudableHeight, resolveBuildingImportPresentation } from '../../src/domains/cesium/composables/dataImport/loaders/geojsonLoader';
 import {
@@ -37,6 +43,7 @@ describe('建筑白模导入不透明实体样式', () => {
         const symbol = resolvePresentation(presentation).symbol;
         expect(symbol.fillOpacity).toBe(1);
         expect(symbol.strokeOpacity).toBe(1);
+        expect(symbol.fillPattern).toBe('solid');
         expect(symbol.fillColor).toBe(deterministicColor(fileName));
         expect(symbol.strokeColor).toBe(symbol.fillColor);
         // presentation 仍是可编辑文档，不被裸 Color 替换
@@ -263,5 +270,161 @@ describe('建筑白模导入不透明实体样式', () => {
         );
         expect(synced.nextRecords[0].extrusionField).toBe('');
         expect(synced.nextRecords[0].extrusionFields).toEqual(['h', 'floors_h']);
+    });
+
+    it('拉伸与取消拉伸全程复用全局 loading 遮罩并同步切换纯色/2D 纹理与防重入', async () => {
+        setActivePinia(createPinia());
+        const appStore = useAppStore();
+        const showSpy = vi.spyOn(appStore, 'showLoading');
+        const hideSpy = vi.spyOn(appStore, 'hideLoading');
+        const cesiumLayersStore = useCesiumLayersStore();
+
+        const dataSource = new Cesium.CustomDataSource('buildings');
+        const ring = Cesium.Cartesian3.fromDegreesArray([
+            118.78, 32.06,
+            118.781, 32.06,
+            118.781, 32.061,
+            118.78, 32.061,
+        ]);
+        const entity = dataSource.entities.add({
+            id: 'b-mask-1',
+            properties: { h: 28 },
+            polygon: {
+                hierarchy: new Cesium.PolygonHierarchy(ring),
+                height: 0,
+            },
+        });
+        const styleDoc = {
+            ...createImportPresentation('geojson', 'b.geojson'),
+            sourcePolicy: 'replace' as const,
+            symbolOverrides: {
+                fillColor: '#D94848',
+                fillOpacity: 0.54,
+                fillPattern: 'hatch' as const,
+                strokeColor: '#992626',
+                strokeWidth: 2,
+                lineDash: 'dash' as const,
+            },
+        };
+        const record = {
+            id: 'geojson_mask_1',
+            name: 'b.geojson',
+            type: 'geojson',
+            entity: dataSource,
+            presentation: styleDoc,
+            extrusionField: '',
+            extrusionFields: ['h'],
+        };
+        let destroyed = false;
+        const viewer = {
+            isDestroyed: () => destroyed,
+            clock: { currentTime: Cesium.JulianDate.now(), onTick: new Cesium.Event() },
+            scene: {
+                requestRender: vi.fn(),
+                globe: { ellipsoid: Cesium.Ellipsoid.WGS84 },
+                canvas: { clientWidth: 1280, clientHeight: 720 },
+                camera: { changed: new Cesium.Event(), moveEnd: new Cesium.Event() },
+                cartesianToCanvasCoordinates: vi.fn(),
+            },
+            camera: {
+                positionWC: Cesium.Cartesian3.fromDegrees(118.78, 32.06, 1000),
+                positionCartographic: Cesium.Cartographic.fromDegrees(118.78, 32.06, 1000),
+                frustum: { fovy: Math.PI / 3 },
+                heading: 0,
+                pitch: -Math.PI / 2,
+                roll: 0,
+                changed: new Cesium.Event(),
+                moveEnd: new Cesium.Event(),
+                flyToBoundingSphere: vi.fn(),
+                flyTo: vi.fn(),
+            },
+            entities: new Cesium.EntityCollection(),
+        };
+        const dataImport = {
+            loadedDataSources: ref<any[]>([]),
+            nextId: ref(1),
+            setRegistrationValidator: vi.fn(),
+        };
+        const adapter = useCesiumLayerAdapter({
+            getCesium: () => Cesium,
+            getViewer: () => viewer,
+            message: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), error: vi.fn() },
+            dataImport,
+            cesiumLayersStore,
+            drawMeasureFeature: { isManaged: () => false, getEntitiesById: () => null, getShapesById: () => [] },
+            routeFeature: { isManaged: () => false, getEntitiesById: () => [] },
+            getRsvcHandlers: () => ({}),
+        } as any);
+
+        try {
+            dataImport.loadedDataSources.value = [record];
+            await nextTick();
+            // 初始未拉伸：保留 2D 斜纹纹理
+            expect(entity.polygon?.material).toBeInstanceOf(Cesium.ImageMaterialProperty);
+            showSpy.mockClear();
+            hideSpy.mockClear();
+
+            // 开启拉伸：显示不可取消遮罩 → 防重入拦截并发调用 → 切换纯色 → 关闭遮罩
+            const firstRun = cesiumLayersStore.setExtrusionField('geojson_mask_1', 'h');
+            const duplicateRun = await cesiumLayersStore.setExtrusionField('geojson_mask_1', 'h');
+            expect(duplicateRun).toBe(false);
+            expect(await firstRun).toBe(true);
+
+            expect(showSpy).toHaveBeenCalledTimes(1);
+            expect(showSpy.mock.calls[0][0]).toContain('h');
+            expect(showSpy.mock.calls[0][1]).toMatchObject({
+                owner: 'cesium-extrusion:geojson_mask_1',
+                cancelable: true,
+                progress: 0,
+                timeoutMs: 0,
+            });
+            expect(hideSpy).toHaveBeenCalledWith('cesium-extrusion:geojson_mask_1');
+            expect(entity.polygon?.material).toBeInstanceOf(Cesium.ColorMaterialProperty);
+            // 椭球地形快路径：不挂载 RELATIVE_TO_GROUND，规避 TerrainOffsetProperty 开销
+            expect(entity.polygon?.heightReference).toBeUndefined();
+            expect(entity.polygon?.extrudedHeightReference).toBeUndefined();
+
+            // 取消拉伸：再次显示遮罩并恢复原 2D 斜纹纹理
+            showSpy.mockClear();
+            hideSpy.mockClear();
+            expect(await cesiumLayersStore.setExtrusionField('geojson_mask_1', '')).toBe(true);
+            expect(showSpy).toHaveBeenCalledTimes(1);
+            expect(showSpy.mock.calls[0][0]).toContain('取消高度拉伸');
+            expect(hideSpy).toHaveBeenCalledWith('cesium-extrusion:geojson_mask_1');
+            expect(entity.polygon?.material).toBeInstanceOf(Cesium.ImageMaterialProperty);
+        } finally {
+            destroyed = true;
+            adapter.cleanupAdapter();
+        }
+    });
+
+    it('applyVectorExtrusionFieldAsync 支持分片取消并按快照回滚已改写面要素', async () => {
+        const { applyVectorExtrusionFieldAsync } = await import('../../src/domains/cesium/composables/dataImport/vectorExtrusion');
+        const ds = new Cesium.CustomDataSource('cancel-test');
+        const ring = Cesium.Cartesian3.fromDegreesArray([
+            118.78, 32.06,
+            118.781, 32.06,
+            118.781, 32.061,
+            118.78, 32.061,
+        ]);
+        const list = Array.from({ length: 160 }, (_, idx) =>
+            ds.entities.add({
+                id: `b-${idx}`,
+                properties: { h: 20 + (idx % 10) },
+                polygon: { hierarchy: new Cesium.PolygonHierarchy(ring), height: 0 },
+            }),
+        );
+        const controller = new AbortController();
+        const res = await applyVectorExtrusionFieldAsync(ds, Cesium, 'h', {
+            chunkSize: 50,
+            signal: controller.signal,
+            useGroundReference: false,
+            onProgress: (done) => {
+                if (done >= 50) controller.abort();
+            },
+        });
+        expect(res.cancelled).toBe(true);
+        expect(list.every((e) => e.polygon?.extrudedHeight === undefined)).toBe(true);
+        expect(list.every((e) => e.polygon?.height?.getValue(Cesium.JulianDate.now()) === 0)).toBe(true);
     });
 });

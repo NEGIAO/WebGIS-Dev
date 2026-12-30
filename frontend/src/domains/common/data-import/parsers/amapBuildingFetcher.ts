@@ -31,7 +31,6 @@ import {
 import {
     AREA_EPS,
     GEOM_EPS,
-    closeRing,
     nestRingsToPolygons,
 } from './topology/planarRing';
 import { cleanRingToPolygons } from './topology/planarBoolean';
@@ -40,18 +39,11 @@ const AMAP_UTF8_DECODER = new TextDecoder('utf-8');
 
 export const AMAP_TILE_SIZE = 256;
 
-/** 输出要素：底面面（WGS-84，RFC 7946 单次闭合）+ 楼高（米） */
+/** 输出要素：底面面（WGS-84，RFC 7946 单次闭合）+ 仅保留楼高 `height_m`（米） */
 export interface AmapBuildingFeature {
     type: 'Feature';
     properties: {
-        height_m: number;
-        tile: string;
-        name?: string;
-        _seam_merged?: number;
-        _fused_from?: number;
-        _topo_review?: number;
-        _topo_overlap?: number;
-        _sanitized?: number;
+        height_m?: number;
     };
     geometry:
         | { type: 'Polygon'; coordinates: number[][][] }
@@ -441,20 +433,13 @@ export async function fetchAmapBuildings(
                             for (const sf of it.shapeFeatures || []) {
                                 if (!sf.polygon || sf.polygon.length < 6) continue;
                                 const intPts = path2GlobalInt(sf.polygon, lx, ly, lz, res2);
-                                const closedLen = closeRing(intPts, GEOM_EPS).length;
                                 const cp = cleanRingToPolygons(intPts, GEOM_EPS, AREA_EPS);
-                                const sanitized =
-                                    cp.length !== 1 ||
-                                    cp[0].length !== 1 ||
-                                    cp[0][0].length !== closedLen;
                                 const polys = nestRingsToPolygons(
                                     cp.flatMap((p) => p),
                                     GEOM_EPS,
                                     AREA_EPS,
                                 );
                                 if (!polys.length) continue;
-                                const name =
-                                    (sf.nameZh && sf.nameZh[0] && sf.nameZh[0].name) || '';
                                 const height = sf.mainBuildingHeight ?? 6;
                                 out.push({
                                     kind: 'polygon',
@@ -468,9 +453,6 @@ export async function fetchAmapBuildings(
                                         tile: tileTag,
                                         layer_tile: `${lz}_${lx}_${ly}`,
                                         ...(sf.bz ? { bz: sf.bz } : {}),
-                                        ...(sf.uid != null ? { uid: sf.uid } : {}),
-                                        ...(name ? { name } : {}),
-                                        ...(sanitized ? { _sanitized: 1 } : {}),
                                     },
                                 });
                             }

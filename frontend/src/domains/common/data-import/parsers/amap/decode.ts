@@ -2,7 +2,7 @@
  * 高德矢量瓦片解码与五层统一 GeoJSON 出口（浏览器版）。
  *
  * 功能：帧解包（4 字节大端帧长 + gzip + protobuf）→ 按层 schema 解码 → 五层（poi/road/region/building/transit）
- *   统一提取为 WGS-84 GeoJSON 要素（含全字段属性、键补全标记、样式派生字段、区域子类）。
+ *   统一提取为 WGS-84 GeoJSON 要素（精简输出：building 仅 height_m，region 仅 region_class，其余仅 name）。
  * 参数：瓦片二进制（`decodeAmapTile` / `parseAmapTile`）与解析结果 + 层名（`layerFeatures`）。
  * 返回：见各导出函数签名。
  * 核心逻辑：逐函数对齐参考脚本 `amap_vector_fetch.mjs` 的 `decodeTile` / `parseTile` / `layerFeatures` /
@@ -15,7 +15,6 @@ import { getAmapStyleMap, type AmapStyleRegionSeg } from './styleMap';
 import {
     AREA_EPS,
     GEOM_EPS,
-    closeRing as coreCloseRing,
     nestRingsToPolygons,
     type Ring,
 } from '../topology/planarRing';
@@ -382,27 +381,13 @@ function itemsOf(group: any): Array<{ meta: Record<string, any>; feats: any[] }>
     return out;
 }
 
-/** 全字段属性提取：除几何流外全部进 properties（含未知字段 fN），不丢任何属性 */
-const GEO_KEYS = new Set(['pos', 'polygon', 'line', 'polygons']);
-const STRUCT_KEYS = new Set(['uid', 'rank']);
-function propsOf(f: any): Record<string, any> {
-    const p: Record<string, any> = {};
-    for (const [k, v] of Object.entries(f)) {
-        if (GEO_KEYS.has(k)) continue;
-        if (Array.isArray(v)) {
-            if (v.length) p[k] = v.length === 1 ? v[0] : v;
-        } else if (v !== '' && v !== null && v !== undefined) {
-            p[k] = v;
-        }
-    }
-    for (const k of STRUCT_KEYS) if (!(k in p)) p[k] = null;
-    const nm =
+/** 仅提取名称字段（nameZh 优先，其次 nameLoc），不再复制多语言对象与其余非必要属性 */
+function extractFeatureName(f: any): string {
+    return (
         (f.nameZh && f.nameZh[0] && f.nameZh[0].name) ||
         (f.nameLoc && f.nameLoc[0] && f.nameLoc[0].name) ||
-        '';
-    if (nm) p.name = nm;
-    if (f.mainBuildingHeight !== undefined) p.height_m = f.mainBuildingHeight; // 语义别名
-    return p;
+        ''
+    );
 }
 
 /**
@@ -440,14 +425,13 @@ export function extractAmapTileFeaturesInt(
         for (const [cont, gs] of groupSets) {
             for (const g of gs || []) {
                 const res = g.resolution ?? 12;
-                const resAssumed = g.resolution == null;
                 const bounds = tileBoundsInt(l.x, l.y, l.z, res);
                 for (const { meta, feats: its } of itemsOf(g)) {
                     const isLine = l.type === 2 && cont === 'lines';
                     const rk = resolveKeys(l.name, g.mainKey, g.subKey);
-                    const sm = getAmapStyleMap();
                     let styleSeg: AmapStyleRegionSeg | null = null;
                     if (l.type === 2 && !isLine) {
+                        const sm = getAmapStyleMap();
                         const segs = sm.regionSub[`${rk.mk}|${rk.sk}`] || [];
                         const z0 = parsed.z;
                         styleSeg =
@@ -472,51 +456,28 @@ export function extractAmapTileFeaturesInt(
                     if (wantClass && regionClass !== wantClass) continue;
                     for (const f of its) {
                         if (!f || typeof f !== 'object') continue;
+                        // 仅保留内部拓扑（去重/接缝/LOD/审计）必需键与每层单一导出键；
+                        // 最终 GeoJSON 出口由 emitAmapGeoJsonFeature -> slimAmapProperties 统一裁剪。
                         const rec: Record<string, any> = {
                             layer: l.name,
-                            sub: l.type === 2 ? (isLine ? 'line' : 'poly') : cont,
                             mainKey: rk.mk,
                             subKey: rk.sk,
-                            resolution: res,
                             tile: `${parsed.z}_${parsed.x}_${parsed.y}`,
                             layer_tile: `${l.z}_${l.x}_${l.y}`,
                         };
-                        if (meta.minZoom != null) rec.minZoom = meta.minZoom;
-                        if (meta.maxZoom != null) rec.maxZoom = meta.maxZoom;
-                        if (meta.drawOrder != null) rec.drawOrder = meta.drawOrder;
-                        if (resAssumed) rec._resAssumed = true;
-                        if (rk.mkSrc !== 'wire' || rk.skSrc !== 'wire') {
-                            rec.keySrc = `${rk.mkSrc}/${rk.skSrc}`;
+                        if (l.name === 'region') {
+                            rec.resolution = res;
+                            if (meta.minZoom != null) rec.minZoom = meta.minZoom;
+                            if (meta.drawOrder != null) rec.drawOrder = meta.drawOrder;
+                            if (regionClass) rec.region_class = regionClass;
+                        } else if (l.name === 'building') {
+                            if (f.mainBuildingHeight !== undefined) rec.height_m = f.mainBuildingHeight;
+                            if (f.bz) rec.bz = f.bz;
+                        } else {
+                            const nm = extractFeatureName(f);
+                            if (nm) rec.name = nm;
+                            if (l.name === 'poi' && f.rti !== undefined && f.rti !== '') rec.rti = f.rti;
                         }
-                        if (rk.mkSrc !== 'wire') rec.mainKeyWire = g.mainKey ?? null;
-                        if (rk.skSrc !== 'wire') rec.subKeyWire = g.subKey ?? null;
-                        if (regionClass) rec.region_class = regionClass;
-                        const mkInfo = rk.mk != null ? sm.mainKey[String(rk.mk)] : null;
-                        if (mkInfo) {
-                            rec.style_kind = mkInfo.kind;
-                            rec.style_class = mkInfo.class;
-                            if (mkInfo.conf) rec.style_conf = mkInfo.conf;
-                            if (mkInfo.color) rec.style_color = mkInfo.color;
-                            if (mkInfo.zoom) rec.style_zoom = `${mkInfo.zoom[0]}-${mkInfo.zoom[1]}`;
-                        }
-                        if (l.name === 'poi') {
-                            const pk = sm.poiKey && sm.poiKey[`${rk.mk}|${rk.sk}`];
-                            const pc =
-                                pk ||
-                                (rk.mk === 12024 && sm.poiSubKey
-                                    ? sm.poiSubKey[String(rk.sk)]
-                                    : null);
-                            if (pc) {
-                                rec.poi_class = pc.class;
-                                if (pc.conf) rec.poi_conf = pc.conf;
-                                if (pc.source) rec.poi_source = pc.source;
-                            }
-                        }
-                        if (styleSeg) {
-                            rec.style_color = styleSeg.color;
-                            rec.region_class2 = styleSeg.cls;
-                        }
-                        Object.assign(rec, propsOf(f));
                         if (
                             (l.type === 0 || (l.type === 4 && cont === 'points')) &&
                             f.pos &&
@@ -528,15 +489,10 @@ export function extractAmapTileFeaturesInt(
                             }
                         } else if (f.polygons) {
                             const rawRings: Ring[] = [];
-                            let sanitized = false;
                             for (const gp of f.polygons) {
                                 if (!gp.polygon || gp.polygon.length < 6) continue;
                                 const intPts = path2GlobalInt(gp.polygon, l.x, l.y, l.z, res);
-                                const closedLen = coreCloseRing(intPts, GEOM_EPS).length;
                                 const cp = cleanRingToPolygons(intPts, GEOM_EPS, AREA_EPS);
-                                if (cp.length !== 1 || cp[0].length !== 1 || cp[0][0].length !== closedLen) {
-                                    sanitized = true;
-                                }
                                 for (const poly of cp) for (const rr of poly) rawRings.push(rr);
                             }
                             for (const poly of nestRingsToPolygons(rawRings, GEOM_EPS, AREA_EPS)) {
@@ -544,27 +500,20 @@ export function extractAmapTileFeaturesInt(
                                     kind: 'polygon',
                                     polys: [poly],
                                     bounds,
-                                    properties: sanitized
-                                        ? { ...rec, geom: 'poly', _sanitized: 1 }
-                                        : { ...rec, geom: 'poly' },
+                                    properties: rec,
                                 });
                             }
                         } else if (f.polygon) {
                             if (f.polygon.length < 6) continue;
                             const intPts = path2GlobalInt(f.polygon, l.x, l.y, l.z, res);
-                            const closedLen = coreCloseRing(intPts, GEOM_EPS).length;
                             const cp = cleanRingToPolygons(intPts, GEOM_EPS, AREA_EPS);
-                            const sanitized =
-                                cp.length !== 1 || cp[0].length !== 1 || cp[0][0].length !== closedLen;
                             const polys = nestRingsToPolygons(cp.flatMap((p) => p), GEOM_EPS, AREA_EPS);
                             if (polys.length) {
                                 recs.push({
                                     kind: 'polygon',
                                     polys,
                                     bounds,
-                                    properties: sanitized
-                                        ? { ...rec, geom: 'poly', _sanitized: 1 }
-                                        : { ...rec, geom: 'poly' },
+                                    properties: rec,
                                 });
                             }
                         } else if (f.line) {
@@ -574,7 +523,7 @@ export function extractAmapTileFeaturesInt(
                                 recs.push({
                                     kind: 'line',
                                     line: intPts,
-                                    properties: { ...rec, geom: 'line' },
+                                    properties: rec,
                                 });
                             }
                         }

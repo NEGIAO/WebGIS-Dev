@@ -7,10 +7,13 @@ import { loadLocaleMessages, translate } from '@common/app/useLocale';
 import {
     AUTH_CHANGED_EVENT,
     getAuthToken,
+    getAuthUser,
     SESSION_EXPIRED_EVENT,
+    setGuestUserSnapshot,
+    syncUserRoleToUrl,
 } from '@common/user/services/auth';
 import { apiAuthMe } from '@/api/backend/auth';
-import { getGuestToken } from '@common/user/services/guestTokenStore';
+import { getGuestToken, getStoredGuestUser, setStoredGuestUser } from '@common/user/services/guestTokenStore';
 // 深导入：禁止从 './stores' 聚合桶取 store。
 // 该桶以 `export *` 汇总 14 个 store（含 OL / chat / data-import 域），
 // `export *` 对含副作用的模块无法被 tree-shake，会把整张 store 图拖进入口 chunk。
@@ -118,7 +121,49 @@ function scheduleRemotePreferencesSync() {
         void userPreferencesStore.loadPreferences({ force: true, silent: true });
     }, 2000);
 }
+let _guestUserBackfillInFlight = false;
+function syncHomeUserRoleToUrl(): void {
+    const authStore = useAuthStore(pinia);
+    const activeUser = authStore.user || getAuthUser();
+    if (activeUser) {
+        syncUserRoleToUrl(activeUser);
+        return;
+    }
+    if (getAuthToken()) return;
+    const guestToken = getGuestToken();
+    if (!guestToken) return;
+    const storedGuest = getStoredGuestUser();
+    if (storedGuest) {
+        authStore.user = storedGuest;
+        setGuestUserSnapshot(storedGuest);
+        syncUserRoleToUrl(storedGuest);
+        return;
+    }
+    if (_guestUserBackfillInFlight) return;
+    _guestUserBackfillInFlight = true;
+    void apiAuthMe({ silent: true })
+        .then((result: any) => {
+            const payload =
+                result && typeof result === 'object' && 'data' in result ? result.data : result;
+            const nextUser =
+                payload && typeof payload === 'object' && 'user' in payload ? payload.user : null;
+            if (!nextUser || typeof nextUser !== 'object') return;
+            if (getAuthToken() || getGuestToken() !== guestToken) return;
+            setStoredGuestUser(nextUser);
+            useAuthStore(pinia).user = nextUser;
+            setGuestUserSnapshot(nextUser);
+            if (router.currentRoute.value?.path === '/home') syncUserRoleToUrl(nextUser);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+            _guestUserBackfillInFlight = false;
+        });
+}
+
 window.addEventListener(AUTH_CHANGED_EVENT, () => {
+    if (router.currentRoute.value?.path === '/home') {
+        syncHomeUserRoleToUrl();
+    }
     if (router.currentRoute.value?.path !== '/') {
         scheduleRemotePreferencesSync();
     } else if (!canSyncPreferencesRemotely()) {
@@ -138,6 +183,7 @@ router.afterEach((to) => {
         scheduleRemotePreferencesSync();
     }
     if (to.path === '/home') {
+        syncHomeUserRoleToUrl();
         void import('@common/map-view/services/autoLocationMark')
             .then(({ markIpLocationFromBackend }) => markIpLocationFromBackend(to.path))
             .catch(() => {

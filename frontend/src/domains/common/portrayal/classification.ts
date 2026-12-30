@@ -69,6 +69,9 @@ export interface ClassBreakDraftResult {
 
 export const DEFAULT_OTHER_COLOR = '#94a3b8';
 
+/** 唯一值分类默认与校验上限（支持全国县级等数千要素唯一值渲染）。 */
+export const MAX_UNIQUE_CLASSES = 50000;
+
 export const COLOR_RAMPS: readonly ColorRampDefinition[] = Object.freeze([
     // 定性色带（唯一值分类）
     {
@@ -254,7 +257,7 @@ export function buildUniqueRuleDrafts(
     rampId: ColorRampId = 'pastel',
     options: { reverse?: boolean; maxClasses?: number } = {},
 ): UniqueDraftResult {
-    const maxClasses = Math.max(1, Math.min(256, options.maxClasses ?? 60));
+    const maxClasses = Math.max(1, Math.min(MAX_UNIQUE_CLASSES, options.maxClasses ?? MAX_UNIQUE_CLASSES));
     const analysis = analyzeFieldValues(values);
     const chosen = analysis.uniqueValues.slice(0, maxClasses);
     const colors = sampleRampColors(rampId, chosen.length, options.reverse);
@@ -439,6 +442,7 @@ export function countRuleMatches(
                 else if (row.value === 'false') key = false;
                 else continue;
             } else if (row.numeric || row.valueType === 'number') {
+                if (!row.value.trim()) continue;
                 key = Number(row.value);
                 if (!Number.isFinite(key as number)) continue;
             } else {

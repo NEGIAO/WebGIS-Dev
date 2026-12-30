@@ -48,8 +48,8 @@ HEX_EXEMPT_FILES = {
 }
 
 # 地图表达纹理是提供给Cesium的图像资源，并非Vue模板的UI图标。
-# 只豁免此编译器；所有组件和其它TS中的SVG仍纳入棘轮。
-SVG_ASSET_FILES = {'domains/cesium/services/portrayal/cesiumEntityCompiler.ts'}
+# 只豁免此编译器的SVG数据URL助手；所有组件和其它TS中的SVG仍纳入棘轮。
+SVG_ASSET_FILES = {'domains/cesium/services/portrayal/cesiumEntitySnapshot.ts'}
 
 CONFIRM_RE = re.compile(r'\bwindow\.(?:confirm|alert)\s*\(')
 TRANSITION_ALL_RE = re.compile(r'transition\s*:\s*all\b')

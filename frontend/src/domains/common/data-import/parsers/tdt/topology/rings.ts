@@ -117,7 +117,6 @@ export function mergeIdPolygons(records: any[], opt: any) {
             uniquePolys.length > 1 && ((group.tileKeys.size > 1 && group.seam) || hasTouch);
 
         let merged: PolygonRings[] = uniquePolys;
-        let mergedFlag = false;
         if (needsUnion) {
             const areas = uniquePolys.map((p) => polysNetArea([p]));
             const sumArea = areas.reduce((s, a) => s + a, 0);
@@ -128,7 +127,6 @@ export function mergeIdPolygons(records: any[], opt: any) {
                 const uArea = polysNetArea(u);
                 if (u.length && uArea >= minExpected && uArea <= sumArea * 1.01 + 1) {
                     merged = u;
-                    mergedFlag = true;
                     unionCount += 1;
                 } else {
                     fallbackCount += 1;
@@ -145,9 +143,9 @@ export function mergeIdPolygons(records: any[], opt: any) {
         );
         if (!wgsPolys.length) continue;
 
-        const properties = { [opt.idProp]: id, ...opt.props(group.extra || {}) };
-        if (mergedFlag) properties._seam_merged = 1;
-        if (group.partial) properties._geom_partial = 1;
+        const properties: Record<string, any> = opt.idProp
+            ? { [opt.idProp]: id, ...opt.props(group.extra || {}) }
+            : { ...opt.props(group.extra || {}) };
         features.push({
             type: 'Feature',
             properties,
@@ -187,7 +185,7 @@ export function allInsideOrOnRings(srcRings: number[][][], dstRings: number[][][
 }
 
 /**
- * 残余严格重叠审计：两两存在正面积重叠（含十字交叉边）才打标 `_topo_review`（不改几何）。
+ * 残余严格重叠审计：两两存在正面积重叠（含十字交叉边）时计入统计并返回数量（不改几何、不污染 properties）。
  * `opt.allowContainment=true` 时跳过纯包含关系（如 AP 行政区划父子层级）。
  */
 export function auditResidualOverlap(features: any[], opt: any = {}) {
@@ -228,6 +226,5 @@ export function auditResidualOverlap(features: any[], opt: any = {}) {
             flag.add(B.idx);
         }
     }
-    for (const idx of flag) features[idx].properties._topo_review = 1;
     return flag.size;
 }

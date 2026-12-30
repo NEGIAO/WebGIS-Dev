@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+    CESIUM_BATCH_WARN_FEATURES,
     CESIUM_VECTOR_HARD_MAX_FEATURES,
     CESIUM_VECTOR_MAX_AUTO_EXTRUDE_POLYGONS,
     CESIUM_VECTOR_MAX_INTERACTIVE_EXTRUDE_POLYGONS,
@@ -7,6 +8,7 @@ import {
     inspectGeoJsonStats,
     preflightCesiumVectorData,
 } from '../../src/domains/cesium/composables/dataImport/vectorPreflight';
+import { createDataSourceLifecycle } from '../../src/domains/cesium/composables/dataImport/dataSourceLifecycle';
 import { checkInteractiveExtrusionScale } from '../../src/domains/cesium/composables/dataImport/vectorExtrusion';
 import { startImport, submitImportInput, subscribeImportTasks, listImportTaskSummaries } from '../../src/domains/common/data-import/pipeline';
 
@@ -204,5 +206,77 @@ describe('vectorPreflight', () => {
         } finally {
             unsubscribe();
         }
+    });
+
+    it('GPU 合批路径对 19,952 栋建筑静默放行并允许自动拉伸，超过 25,000 才弹准确标题', async () => {
+        const city19k = makePolygonCollection(19_952);
+        const res19k = await preflightCesiumVectorData(null, {
+            name: 'gaode_19k.geojson',
+            bytes: 22 * 1024 * 1024,
+            geojsonData: city19k,
+            pipeline: 'building-batch',
+        });
+        expect(res19k.unconfirmed).toBeUndefined();
+        expect(res19k.allowAutoExtrude).toBe(true);
+
+        const city25k = makePolygonCollection(CESIUM_BATCH_WARN_FEATURES);
+        const handle = startImport(
+            { sceneId: 'preflight-batch', engine: 'cesium', source: { kind: 'upload' }, displayName: 'city25k.geojson' },
+            async (context) => {
+                await preflightCesiumVectorData(context, {
+                    name: 'city25k.geojson',
+                    bytes: 30 * 1024 * 1024,
+                    geojsonData: city25k,
+                    pipeline: 'building-batch',
+                });
+                return context.commit({
+                    sceneId: 'preflight-batch',
+                    engine: 'cesium',
+                    layerId: 'b1',
+                    tocNodeId: 'cesium:b1',
+                });
+            },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const pending = handle.pendingInputs();
+        expect(pending).toHaveLength(1);
+        expect((pending[0].meta as any).title).toBe('数据规模较大（GPU 合批）');
+        expect((pending[0].meta as any).detail).not.toContain('较慢或导致卡顿');
+        expect((pending[0].meta as any).hint).toContain('GPU 合批');
+
+        await submitImportInput(handle.taskId, {
+            itemId: pending[0].itemId,
+            requestId: pending[0].requestId,
+            value: { action: 'confirm' },
+        });
+        expect((await handle.result).status).toBe('succeeded');
+    });
+
+    it('removeDataSource 移除图层后立即调用 viewer.scene.requestRender()', () => {
+        const requestRender = vi.fn();
+        const dispose = vi.fn();
+        const viewer = {
+            isDestroyed: () => false,
+            scene: { requestRender, primitives: { contains: () => false, remove: vi.fn() } },
+            entities: { contains: () => false, remove: vi.fn() },
+            dataSources: { contains: () => false, remove: vi.fn() },
+            imageryLayers: { contains: () => false, remove: vi.fn() },
+        };
+        const loadedDataSources = {
+            value: [{ id: 'geojson_1', name: '建筑层', type: 'geojson', entity: {}, buildingBatch: { dispose } }],
+        };
+        const { removeDataSource } = createDataSourceLifecycle({
+            getCesium: () => ({}),
+            getViewer: () => viewer,
+            loadedDataSources,
+            rasterCache: new Map(),
+            cancelPendingGltf: vi.fn(),
+            message: { info: vi.fn(), error: vi.fn() },
+        });
+
+        expect(removeDataSource('geojson_1')).toBe(true);
+        expect(dispose).toHaveBeenCalledTimes(1);
+        expect(loadedDataSources.value).toHaveLength(0);
+        expect(requestRender).toHaveBeenCalledTimes(1);
     });
 });

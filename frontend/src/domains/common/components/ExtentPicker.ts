@@ -273,6 +273,7 @@ export class Instance {
 
     // ========== OL 交互实例（非响应式） ==========
     private dragBoxInteraction: DragBox | null = null;
+    private detachPickEscape: (() => void) | null = null;
     private dragStartCoord: [number, number] | null = null;
     private constrainedDragExtent: Extent3857 | null = null;
     private previewLayer: VectorLayer<VectorSource> | null = null;
@@ -613,7 +614,10 @@ export class Instance {
 
     private removePreviewLayer(): void {
         const map = this.getMap();
-        if (this.previewLayer && map) map.removeLayer(this.previewLayer);
+        if (this.previewLayer && map) {
+            map.removeLayer(this.previewLayer);
+            map.render?.();
+        }
         this.previewLayer = null;
         this.previewSource = null;
     }
@@ -622,6 +626,7 @@ export class Instance {
         if (!this.previewSource) return;
         this.previewSource.clear();
         if (geometry) this.previewSource.addFeature(new Feature({ geometry }));
+        this.getMap()?.render?.();
     }
 
     // ========== 持久化覆盖层管理 ==========
@@ -645,16 +650,27 @@ export class Instance {
             },
         });
         map.addLayer(this.overlayLayer);
+        map.render?.();
     }
 
     private clearOverlayLayer(): void {
         const map = this.getMap();
-        if (this.overlayLayer && map) map.removeLayer(this.overlayLayer);
+        if (this.overlayLayer && map) {
+            map.removeLayer(this.overlayLayer);
+            map.render?.();
+        }
         this.overlayLayer = null;
         this.overlaySource = null;
     }
 
+    private isOverlayLayerAttached(map: OlMap | null): boolean {
+        if (!this.overlayLayer || !map) return false;
+        const arr = map.getLayers?.().getArray?.();
+        return !Array.isArray(arr) || arr.includes(this.overlayLayer);
+    }
+
     private syncOverlayVisibility(): void {
+        const map = this.getMap();
         const shouldShow = Boolean(
             this.props.showOverlay
             && this.props.active
@@ -663,10 +679,12 @@ export class Instance {
         );
         if (!shouldShow) {
             this.overlayLayer?.setVisible(false);
+            map?.render?.();
             return;
         }
-        if (this.overlayLayer) {
+        if (this.overlayLayer && this.isOverlayLayerAttached(map)) {
             this.overlayLayer.setVisible(true);
+            map?.render?.();
             return;
         }
         this.showExtentOverlay(
@@ -730,6 +748,8 @@ export class Instance {
     // ========== 框选交互 ==========
 
     private cleanupInteraction(): void {
+        try { this.detachPickEscape?.(); } catch { /* 忽略 */ }
+        this.detachPickEscape = null;
         const map = this.getMap();
         if (this.dragBoxInteraction && map) map.removeInteraction(this.dragBoxInteraction);
         this.dragBoxInteraction = null;
@@ -918,9 +938,10 @@ export class Instance {
         const map = this.getMap();
         if (!map) return;
 
-        // 清除上一次的交互和覆盖层
+        // 清除上一次的交互，暂隐已有覆盖层（取消或短点击时可无损恢复）
         this.cleanupInteraction();
-        this.clearOverlayLayer();
+        this.overlayLayer?.setVisible(false);
+        map.render?.();
 
         this.picking.value = true;
         this.dragBoxInteraction = new DragBox({
@@ -932,6 +953,19 @@ export class Instance {
                 Math.hypot(endPixel[0] - startPixel[0], endPixel[1] - startPixel[1]) >= 8,
         });
         map.addInteraction(this.dragBoxInteraction);
+
+        if (typeof window !== 'undefined') {
+            const onEscape = (event: KeyboardEvent) => {
+                if (event.key === 'Escape' && this.picking.value) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.cleanupInteraction();
+                    this.syncOverlayVisibility();
+                }
+            };
+            window.addEventListener('keydown', onEscape, true);
+            this.detachPickEscape = () => window.removeEventListener('keydown', onEscape, true);
+        }
 
         this.dragBoxInteraction.on('boxstart', (evt: DragBoxEvent) => {
             this.dragStartCoord = [evt.coordinate[0], evt.coordinate[1]];
@@ -957,6 +991,12 @@ export class Instance {
                 this.ensurePreviewLayer();
                 this.updatePreview(geom);
             }
+        });
+
+        // 短点击（< 8px）或拖拽取消：退出拾取并恢复原范围框，避免 picking 永久卡死
+        this.dragBoxInteraction.on('boxcancel', () => {
+            this.cleanupInteraction();
+            this.syncOverlayVisibility();
         });
 
         // 框选完成
@@ -986,7 +1026,10 @@ export class Instance {
             // 移除交互和预览
             this.cleanupInteraction();
 
-            if (!resolvedExt) return;
+            if (!resolvedExt) {
+                this.syncOverlayVisibility();
+                return;
+            }
             this.sourceKind.value = 'draw';
             this.ctx.emit('extent-source', 'draw');
             this.commitExtent3857(resolvedExt, this.props.showOverlay);
@@ -1000,7 +1043,10 @@ export class Instance {
             return;
         }
         const map = this.getMap();
-        if (!map) return;
+        if (!map) {
+            this.message.warning(this.t('extent.viewUnavailable'));
+            return;
+        }
 
         const size = map.getSize?.();
         if (!Array.isArray(size) || size.length < 2 || !(size[0] > 0) || !(size[1] > 0)) {

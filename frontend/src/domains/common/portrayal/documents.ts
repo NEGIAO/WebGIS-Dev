@@ -1,6 +1,7 @@
 import type { LabelSpec, LegacyStyleConfig, PresentationOverride, RendererSpec, SourcePolicy, StyleDocument, SymbolSpec } from './types';
 import { getPreset } from './presets';
 import { isSafeExpression } from './expressions';
+import { MAX_UNIQUE_CLASSES } from './classification';
 
 /** 无效表达配置以明确code拒绝，禁止静默写入不可执行的文档。 */
 export class PortrayalValidationError extends Error {
@@ -128,7 +129,7 @@ export function normalizeRenderer(value: unknown): RendererSpec {
     if (type === 'single') return { type };
     const defaultSymbol = input.defaultSymbol === undefined ? undefined : normalizeSymbol(input.defaultSymbol);
     if (type === 'unique') {
-        if (typeof input.field !== 'string' || input.field.length > 256 || unsafe.has(input.field) || !Array.isArray(input.values) || input.values.length > 256) throw new PortrayalValidationError('renderer', '无效分类规则');
+        if (typeof input.field !== 'string' || input.field.length > 256 || unsafe.has(input.field) || !Array.isArray(input.values) || input.values.length > MAX_UNIQUE_CLASSES) throw new PortrayalValidationError('renderer', '无效分类规则');
         return { type, field: input.field, defaultSymbol, values: input.values.map((item) => {
             const entry = asRecord(item);
             if (entry.value !== null && !['string', 'number', 'boolean'].includes(typeof entry.value) || typeof entry.value === 'number' && !Number.isFinite(entry.value)) throw new PortrayalValidationError('renderer.values', '分类键需为JSON标量');

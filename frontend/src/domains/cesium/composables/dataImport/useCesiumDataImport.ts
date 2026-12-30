@@ -307,7 +307,9 @@ export function useCesiumDataImport({
                 dropPendingGroundFit(id);
             });
         },
-        { flush: 'post' },
+        // 优先于 useCesiumLayerAdapter 的 presentation.sync()（同为 pre flush，本 watcher 注册更早），
+        // 让贴地状态先就绪再进行符号编译，避免先编非贴地轮廓再翻贴地的双倍重建。
+        { flush: 'pre' },
     );
     // ============================================================
     // 主入口：按扩展名分发
@@ -329,7 +331,8 @@ export function useCesiumDataImport({
                 ]);
                 const data = ext === 'csv' ? parseCsvToGeoJSON(text) : parseWktToGeoJSON(text);
                 if (!data?.features?.length) throw new Error('没有可识别的坐标或 WKT 几何数据');
-                return loadGeoJSON({ file: new File([JSON.stringify(data)], `${file.name}.geojson`, { type: 'application/geo+json' }), overrideCrs: overrideCrs || detectSridHeader(text), ...baseCtx });
+                const rawBytes = file.size || new TextEncoder().encode(text).byteLength;
+                return loadGeoJSON({ file: new File([], `${file.name}.geojson`, { type: 'application/geo+json' }), geojsonData: data, rawBytes, overrideCrs: overrideCrs || detectSridHeader(text), ...baseCtx });
             }
             case 'kml': return (await import('./loaders/kmlLoader')).loadKML({ file, overrideCrs, ...baseCtx });
             case 'kmz': return (await import('./loaders/kmlLoader')).loadKMZ({ file, overrideCrs, ...baseCtx });
@@ -408,6 +411,7 @@ export function useCesiumDataImport({
         await registrationValidator(records);
         context.commit(refs);
         await owned.afterCommit();
+        viewer.scene?.requestRender?.();
         return refs;
     }
 

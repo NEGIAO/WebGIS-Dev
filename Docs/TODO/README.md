@@ -32,12 +32,13 @@
 
 | 文件 | 状态 | 一句话 | 已完成 / 待做 |
 |---|:---:|---|---|
+| [`2026-12-30-cesium-instanced-rendering-pipeline-plan.md`](2026-12-30-cesium-instanced-rendering-pipeline-plan.md) | 🔵 实施中 | **Cesium 渲染引擎实例化 / 合批架构升级**（四层渲染金字塔：`PointPrimitiveCollection`/`BillboardCollection`、`GroundPrimitive`/`GroundPolylinePrimitive`、`ExtrudedBuildingBatch`、后端/离线 3D Tiles 1.1 四叉树切片、`VisibilityAnalysis` `PolylineCollection`） | Phase 1（P1.1–P1.9）代码与自动化验证已全绿；待浏览器 WebGL 实机验收；Phase 2（KML 静态旁路/航线密集点/前端一键切片 UI/大点标注）建档跟踪 |
 | [`2026-12-29-performance-ux-optimization-master-plan.md`](2026-12-29-performance-ux-optimization-master-plan.md) | 🟢 活跃 | **全栈性能、加载顺序、延迟与用户体验优化总纲**（5 阶段 28 子项 · 含 [`perf-ux-2026-12/`](perf-ux-2026-12/) 详尽子文档与双账号交接协议） | 基线审计与建档已完成，锁定 51.la `screenRecord: true`、OL 主图 `tileHDRendering=true`、Cesium FPS 常开；待从 `P1.1` 串行推进 |
 | [`2026-12-18-ui-panel-url-state-plan.md`](2026-12-18-ui-panel-url-state-plan.md) | 🔵 实施中 | **UI 面板树状 ID 与 URL 压缩编码状态同步**（`ui` 参数 · 互斥组 · 三阶段懒恢复） | 一期/二期及三期（`float.ol*`、`cesium.mod.*` bits 44..53、`onPanelUrlEvent` 事件出口）与单测已落地；真机刷新/分享/无权降级待验收 |
 | [`2026-12-17-mobile-page-zoom-lock-plan.md`](2026-12-17-mobile-page-zoom-lock-plan.md) | 🔵 实施中 | 移动端整页缩放锁定（方案 B：viewport + 触屏手势锁 + iOS gesture，保留地图双指） | 用户已批准；代码/单测/门禁已落地并归并 V3.7.40，iOS 微信/浏览器真机验证待做 |
 | [`2026-12-14-large-data-import-pipeline-plan.md`](2026-12-14-large-data-import-pipeline-plan.md) | 🔵 实施中 | **大数据导入进度与性能治理** | 统一进度/取消/有界调度、JSON Worker、OL 分块/栅格采样、Cesium GLB 与影像预算、轻量样例和居中遮罩已实施；仅代码验证，最终界面/触屏与真实数据矩阵待验收 |
 | [`2026-12-14-unified-data-import-pipeline-plan.md`](2026-12-14-unified-data-import-pipeline-plan.md) | 🔵 实施中 | **外部数据导入统一生命周期** | P0–P4 代码与 R2-W5 回滚/租约/取消竞态/健康恢复单测已落地；待真实 WebGL、大文件与触屏验收 |
-| [`2026-12-14-cesium-performance-grounding-rendering-unification-plan.md`](2026-12-14-cesium-performance-grounding-rendering-unification-plan.md) | 🔵 实施中 | **Cesium 性能、贴地与渲染历史债务统一调研** | 本轮贴地可逆/0m、预算与 R2-W5 贴地代次/云像素预算/渲染引用计数单测已落地；P0 完整基线、按需模式开启与 P4 真实数据/设备验收仍待续 |
+| [`2026-12-14-cesium-performance-grounding-rendering-unification-plan.md`](2026-12-14-cesium-performance-grounding-rendering-unification-plan.md) | 🔵 实施中 | **Cesium 性能、贴地与渲染历史债务统一调研** | V3.7.64 已开启 `ENABLE_REQUEST_RENDER_MODE = true`、上线四层渲染金字塔、逐栋建筑贴地与贴地 3.0 精修；仅剩真实多设备 GPU 性能基线与陡崖/倾斜摄影实机验收 |
 | [`2026-12-14-v3734-acceptance-test-plan.md`](2026-12-14-v3734-acceptance-test-plan.md) | 🟢 活跃 | **V3.7.34 全功能人工验收清单**（A–H 八组） | 方案已成文；A 组与 B1/C5/C10/D2/D5/F1–F3 为关键回归，G 组须真机，结果待执行回填 |
 | [`2026-12-13-unified-symbolization-labeling-plan.md`](2026-12-13-unified-symbolization-labeling-plan.md) | 🔵 实施中 | **OL/Cesium 统一符号化与标注系统** | P0–P4 代码与 R2-W5 分类极值/表达式截断/持久化兼容单测已落地；待视觉/GPU/真机验收 |
 | `bugfix-optimization-plan.md` | 🟢 活跃 | **滚动修复主规划**（P0–P3）+ **2026-12-18 配置口径与行为决策台账**（7/7 已闭环） | 7 项决策台账已全部在代码中落地（#4 于 W5-A 收口）；真机/密钥验收项保留跟踪 |
@@ -55,7 +56,7 @@
 | `guest-identity-governance-plan.md` | 🔵 实施中 | 游客身份治理：require_login fail-closed + 服务端签发游客 token（限频）+ 废随机 uid + 记录 90 天清理（P1-4 三项打包，V3.7.6 已落地） | 实机八步验证待用户（含 HF Secrets 配置 `GUEST_TOKEN_SECRET`） |
 | `2026-11-30-five-level-administrative-divisions-plan.md` | 🔵 实施中 | 五级行政区划扩展 | P1–P4、层级徽标、跨层级搜索与坐标落区 UI 均已实施；公开 Worker 实测 403/1010，待部署/访问与真机验收 |
 | `2026-12-08-ui-primitives-plan.md` | 🔵 实施中 | UI 原语层建设 | P0–P2 已实施；R2-W4 当前 z-index 0、SVG 12、hex **172**（自 712 → 435 → 319 → 172 棘轮收紧），Top 15 面板补 132 个显式按钮 `type`；桌面触屏待验收 |
-| `2026-11-08-per-model-terrain-clamp-plan.md` | ⏸ 搁置 | 逐体 3D Tiles / 多模型 GLB 真地形贴合 | 已授权核验；尚无逐体实现，原路线依赖私有 GPU/节点结构，需代表性数据与兼容性/GPU验收后重启 |
+| `2026-11-08-per-model-terrain-clamp-plan.md` | ⏸ 部分替代 | 逐体 3D Tiles / 多模型 GLB 真地形贴合 | GeoJSON/SHP 建筑群已落地真逐栋贴地+裙边，3D Tiles 已落地贴地 3.0；仅单文件多栋打包 GLB 与私有缓冲改写路线搁置 |
 | `account-panel-ui-optimization.md` | 🔵 实施中 | 账号面板 UI 优化 | 代码已于 V3.4.55 实施；仅待本文第 4 节桌面/触屏/全屏实机验收，旧 2/8 计数失效 |
 | `loading-performance-optimization-plan.md` | 🔵 实施中 | 登录页 / 首屏加载性能 | 批次 1+2 与关闭录屏已实施；批次 3 资源/仓库治理建议仍待处理，旧 1/4 计数失效 |
 | `plan-download-async-l2-ttl.md` | 🔵 实施中 | 下载异步任务 + L2 TTL + 账号绑定 | V3.5.13 已实现，V3.7.28 恢复主后端；剩真实图源/账号隔离/TTL 验收，旧 7/5 计数失效 |
@@ -65,7 +66,7 @@
 | `plan-ovital-tdtkey-l2.md` | 🔵 实施中 | 奥维 tdtkey L2 主/备用密钥池 | V3.5.24 综合版已实现池化及失败自动轮换；真实 key、双引擎与下载器实机验收待完成 |
 | `route-fly-module-plan.md` | 🔵 实施中 | 路线漫游 RouteFly | 控制器、工作集 TOC 与工具面板已落地；待地形采样、第一/第三人称和退出清理实机验收 |
 | `tencent-building-import-plan.md` | 🔵 实施中 | 腾讯建筑抓取自动入库 | V3.6.11 已落地且扩为多源面板；真实源/取消/自动入库/双引擎 TOC 与 GeoJSON 回环待验收 |
-| `2026-10-25-tileset-large-area-terrain-fit-plan.md` | 🔵 实施中 | 3D Tiles 大范围地形贴合 | P0/P1 已于 V3.6.26 落地；未实现的 P2 由逐体贴地后续方案承接，不再笼统列未施工 |
+| `2026-10-25-tileset-large-area-terrain-fit-plan.md` | ✅ 主体落地 | 3D Tiles 大范围地形贴合 | P0/P1 已于 V3.6.26 落地；V3.7.36–V3.7.64 已以「贴地 3.0」（紧包络各向异性网格 + 基线/残差拆分 + 视野局域高密子网格 + 统一 shader 槽位）解决大起伏贴合 |
 | `remote-service-sublayer-independent-layers-plan.md` | 🔵 实施中 | 在线服务子图层独立渲染与透明度 | 保留一服务一记录；WMS/WMTS/ArcGIS 动态子层独立句柄，10 项双引擎回归完成，真实图源待验收 |
 | `2026-10-17-landing-njnu-14-items-plan.md` | 🔵 实施中 | 落地页 14 条借鉴清单 | V3.6.20 已落地主要条目；尚缺完整逐项视觉验收记录，不以旧 Vue 行数推断状态 |
 | `OverPassApiIntegration/` | 🔵 调研 | OverPass API 集成调研目录 | 非方案文件，保留 |

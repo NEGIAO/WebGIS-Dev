@@ -11,6 +11,7 @@ import {
     getAuthToken,
     isGuestSession,
     markSessionExpired,
+    syncUserRoleToUrl,
 } from '@common/user/services/auth';
 import { EMERGENCY_GUEST_MODE } from '@/config/publicRuntime';
 
@@ -99,6 +100,7 @@ export const useAuthStore = defineStore('authStore', () => {
                 }
             }
             validatedToken.value = token;
+            if (user.value) syncUserRoleToUrl(user.value);
             return true;
         } catch (error: any) {
             // 会话过期 / token 失效走统一出口（提示 + 跳 /register 由 main.ts 事件监听负责）。

@@ -265,18 +265,18 @@ describe('terrain ground placement', () => {
         const frames: FrameRequestCallback[] = [];
         vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
         const data = new C.CustomDataSource();
-        const entities = Array.from({ length: 600 }, () => data.entities.add({ polygon: { hierarchy: ring(), height: 30 } }));
+        const entities = Array.from({ length: 2200 }, () => data.entities.add({ polygon: { hierarchy: ring(), height: 30 } }));
         const viewer: any = { terrainProvider: {}, scene: terrainScene().scene, dataSources: { contains: () => true } };
         try {
             const fitting = createVectorGroundStrategy().fit({ record: { entity: data }, viewer, Cesium: C });
-            expect(entities[249].polygon?.height).toBeUndefined();
-            expect(entities[250].polygon?.height?.getValue(time)).toBe(30);
+            expect(entities[1999].polygon?.height).toBeUndefined();
+            expect(entities[2000].polygon?.height?.getValue(time)).toBe(30);
             expect(frames).toHaveLength(1);
             viewer.terrainProvider = new C.EllipsoidTerrainProvider();
             frames.shift()!(performance.now());
             expect((await fitting).reason).toBe('stale-operation');
-            expect(entities[250].polygon?.height?.getValue(time)).toBe(30);
-            expect(entities[599].polygon?.height?.getValue(time)).toBe(30);
+            expect(entities[2000].polygon?.height?.getValue(time)).toBe(30);
+            expect(entities[2199].polygon?.height?.getValue(time)).toBe(30);
         } finally { vi.unstubAllGlobals(); }
     });
 
@@ -396,5 +396,51 @@ describe('terrain ground placement', () => {
         expect(namespace.sampleTerrainMostDetailed).not.toHaveBeenCalled();
         expect(tileset.modelMatrix).toEqual(original);
         expect(record.currentBaseHeight).toBe(16);
+    });
+
+    it('keeps flat ground polygons free of redundant heightReference while reporting grounded count and disabling billboard depth test', async () => {
+        const data = new C.CustomDataSource();
+        const flatPoly = data.entities.add({ polygon: { hierarchy: ring(), height: 0, heightReference: C.HeightReference.CLAMP_TO_GROUND } });
+        const billboard = data.entities.add({ position: C.Cartesian3.fromDegrees(110, 30, 10), billboard: { image: 'data:image/png;base64,AA==' } });
+        const scene = terrainScene(200).scene;
+        const strategy = createVectorGroundStrategy();
+        const ctx = { record: { entity: data }, viewer: { terrainProvider: {}, scene }, Cesium: C };
+
+        const first = await strategy.fit(ctx);
+        expect(first.ok).toBe(true);
+        expect(first.detail.grounded).toBe(2);
+        expect(flatPoly.polygon?.height).toBeUndefined();
+        expect(flatPoly.polygon?.heightReference).toBeUndefined();
+        const updater = new C.PolygonGeometryUpdater(flatPoly, scene as unknown as C.Scene);
+        try { expect(updater.onTerrain).toBe(true); } finally { updater.destroy(); }
+        expect(billboard.billboard?.heightReference?.getValue(time)).toBe(C.HeightReference.CLAMP_TO_GROUND);
+        expect(billboard.billboard?.disableDepthTestDistance?.getValue(time)).toBe(Number.POSITIVE_INFINITY);
+
+        // 幂等二次贴地：clamped 为 0 但 grounded 仍为 2
+        const second = await strategy.fit(ctx);
+        expect(second.detail.clamped).toBe(0);
+        expect(second.detail.grounded).toBe(2);
+
+        // 复位可还原原始 heightReference 与 billboard 深度测试状态
+        await strategy.reset(ctx);
+        expect(flatPoly.polygon?.height?.getValue(time)).toBe(0);
+        expect(flatPoly.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.CLAMP_TO_GROUND);
+        expect(billboard.billboard?.disableDepthTestDistance).toBeUndefined();
+    });
+
+    it('keeps flat GeoJSON/SHP polygons at default zIndex while preserving multi-folder KML stacking ranks', async () => {
+        const { applyGroundStackingZIndex } = await import('../../src/domains/cesium/composables/dataImport/loaders/utils');
+        const flat = new C.CustomDataSource();
+        const p1 = flat.entities.add({ polygon: { hierarchy: ring() } });
+        const p2 = flat.entities.add({ polygon: { hierarchy: ring() } });
+        applyGroundStackingZIndex(flat);
+        expect(p1.polygon?.zIndex).toBeUndefined();
+        expect(p2.polygon?.zIndex).toBeUndefined();
+
+        const kml = new C.CustomDataSource();
+        const k1 = kml.entities.add({ polygon: { hierarchy: ring() } });
+        const k2 = kml.entities.add({ polygon: { hierarchy: ring() } });
+        applyGroundStackingZIndex(kml, 64, [0, 1]);
+        expect(k1.polygon?.zIndex?.getValue(time)).toBeGreaterThan(k2.polygon?.zIndex?.getValue(time));
     });
 });

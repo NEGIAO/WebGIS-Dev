@@ -333,7 +333,7 @@ describe('Amap vector coordinate math', () => {
 });
 
 describe('Amap vector tile decoding', () => {
-    it('decodes all five layers and extracts WGS-84 features with full attributes', async () => {
+    it('decodes all five layers and emits WGS-84 features with a single key attribute per layer', async () => {
         const buf = buildTile([
             { type: 0, data: poiData() },
             { type: 1, data: roadData() },
@@ -347,36 +347,16 @@ describe('Amap vector tile decoding', () => {
         expect(parsed.y).toBe(TY);
         expect(parsed.layers.map((l) => l.name)).toEqual(['poi', 'road', 'region', 'building', 'transit']);
 
-        // POI：点坐标纠偏 + 样式表 (mainKey|subKey) 联合分类
+        // POI：点坐标纠偏，导出仅保留 name
         const poi = layerFeatures(parsed, 'poi');
         expect(poi).toHaveLength(1);
         const expectedPoint = gcj02ToWgs84(...amapInnerToLngLat(LX, LY, LZ, 1983, 948, RES));
         expect(poi[0].geometry.type).toBe('Point');
         expect(poi[0].geometry.coordinates[0]).toBeCloseTo(expectedPoint[0], 9);
         expect(poi[0].geometry.coordinates[1]).toBeCloseTo(expectedPoint[1], 9);
-        expect(poi[0].properties).toMatchObject({
-            layer: 'poi',
-            sub: null,
-            mainKey: 10001,
-            subKey: 24,
-            resolution: RES,
-            tile: `${TZ}_${TX}_${TY}`,
-            layer_tile: `${LZ}_${LX}_${LY}`,
-            uid: 12345,
-            drawOrder: 3,
-            rank: null,
-            name: '测试公交站',
-            poi_class: '公交站点',
-            poi_conf: '高',
-            poi_source: '用户确认',
-            style_kind: 'poi',
-            style_class: '公共交通',
-            style_color: '#62718A',
-            style_zoom: '2-30',
-        });
-        expect(poi[0].properties.nameZh).toEqual({ name: '测试公交站', lang: 'zh' });
+        expect(poi[0].properties).toEqual({ name: '测试公交站' });
 
-        // 道路：线差分解码 + 缺失 subKey 补 1 并打标
+        // 道路：线差分解码，导出仅保留 name
         const road = layerFeatures(parsed, 'road');
         expect(road).toHaveLength(1);
         expect(road[0].geometry.type).toBe('LineString');
@@ -384,98 +364,36 @@ describe('Amap vector tile decoding', () => {
         const roadEnd = gcj02ToWgs84(...amapInnerToLngLat(LX, LY, LZ, 1985, 952, RES));
         expect(road[0].geometry.coordinates[2][0]).toBeCloseTo(roadEnd[0], 9);
         expect(road[0].geometry.coordinates[2][1]).toBeCloseTo(roadEnd[1], 9);
-        expect(road[0].properties).toMatchObject({
-            layer: 'road',
-            mainKey: 20009,
-            subKey: 1,
-            keySrc: 'wire/default',
-            subKeyWire: null,
-            name: '测试路',
-            shield: 'G1',
-            rank: 4,
-            uid: 888,
-            geom: 'line',
-        });
-        expect(road[0].properties.style_class).toBe('巷道/内部道路');
+        expect(road[0].properties).toEqual({ name: '测试路' });
 
-        // region：面按官方填色分 water，线按容器分 line；region_<class> 过滤可用
+        // region：按官方填色分 water / line，导出仅保留 region_class；region_<class> 过滤可用
         const region = layerFeatures(parsed, 'region');
         expect(region).toHaveLength(2);
         const regionPoly = region.find((f) => f.geometry.type === 'Polygon');
         const regionLine = region.find((f) => f.geometry.type === 'LineString');
-        expect(regionPoly?.properties).toMatchObject({
-            layer: 'region',
-            sub: 'poly',
-            mainKey: 30001,
-            subKey: 2,
-            region_class: 'water',
-            region_class2: '水面',
-            style_color: '#B2CEFE',
-            name: '测试湖',
-            drawOrder: 10,
-            rank: 5,
-            uid: 777,
-            geom: 'poly',
-        });
+        expect(regionPoly?.properties).toEqual({ region_class: 'water' });
         expect(regionPoly?.geometry.coordinates[0]).toHaveLength(5);
         expect(regionPoly?.geometry.coordinates[0][0]).toEqual(
             regionPoly?.geometry.coordinates[0][4],
         );
-        expect(regionLine?.properties).toMatchObject({
-            layer: 'region',
-            sub: 'line',
-            mainKey: 20017,
-            subKey: 1,
-            region_class: 'line',
-            name: '区界线',
-            geom: 'line',
-        });
+        expect(regionLine?.properties).toEqual({ region_class: 'line' });
         expect(layerFeatures(parsed, 'region_water')).toHaveLength(1);
         expect(layerFeatures(parsed, 'region_line')).toHaveLength(1);
         expect(layerFeatures(parsed, 'region_green')).toHaveLength(0);
 
-        // 建筑：缺省 mainKey/subKey 补 55001/1，height_m 语义别名 + 原始楼高保留
+        // 建筑：导出仅保留 height_m
         const building = layerFeatures(parsed, 'building');
         expect(building).toHaveLength(1);
         expect(building[0].geometry.type).toBe('Polygon');
         expect(building[0].geometry.coordinates[0]).toHaveLength(5);
-        expect(building[0].properties).toMatchObject({
-            layer: 'building',
-            sub: null,
-            mainKey: 55001,
-            subKey: 1,
-            keySrc: 'absent/default',
-            mainKeyWire: null,
-            subKeyWire: null,
-            height_m: 45,
-            mainBuildingHeight: 45,
-            uid: 555,
-            rank: 7,
-            name: '测试楼',
-            geom: 'poly',
-        });
+        expect(building[0].properties).toEqual({ height_m: 45 });
 
-        // transit：点/线/面三容器混合
+        // transit：点/线/面三容器混合，导出仅保留 name（无名称要素为 {}）
         const transit = layerFeatures(parsed, 'transit');
         expect(transit.map((f) => f.geometry.type)).toEqual(['LineString', 'Point', 'Polygon']);
-        expect(transit[0].properties).toMatchObject({ layer: 'transit', sub: 'lines', name: '地铁1号线' });
-        expect(transit[1].properties).toMatchObject({
-            layer: 'transit',
-            sub: 'points',
-            mainKey: 10001,
-            subKey: 24,
-            name: '测试站',
-            uid: 654,
-        });
-        expect(transit[1].properties.poi_class).toBeUndefined();
-        expect(transit[2].properties).toMatchObject({
-            layer: 'transit',
-            sub: 'polygons',
-            mainKey: null,
-            subKey: 1,
-            keySrc: 'absent/default',
-            geom: 'poly',
-        });
+        expect(transit[0].properties).toEqual({ name: '地铁1号线' });
+        expect(transit[1].properties).toEqual({ name: '测试站' });
+        expect(transit[2].properties).toEqual({});
     });
 
     it('decodes gzip-compressed tile frames', async () => {
@@ -677,7 +595,9 @@ describe('Amap global integer grid topology', () => {
         const stitched = stitchAmapBuildings([leftHalf, rightHalf]);
         expect(stitched.seamUnion).toBe(1);
         expect(stitched.features).toHaveLength(1);
-        expect(stitched.features[0].properties._seam_merged).toBe(1);
+        expect(stitched.features[0].properties._seam_merged).toBeUndefined();
+        expect(stitched.features[0].properties._fused_from).toBeUndefined();
+        expect(stitched.features[0].properties.height_m).toBe(30);
 
         const separated = stitchAmapBuildings([leftHalf, diffHeight]);
         expect(separated.seamUnion).toBe(0);
@@ -829,7 +749,7 @@ describe('Amap global integer grid topology', () => {
         expect(isRingSimple(opened[0][0], WGS_EPS)).toBe(true);
     });
 
-    it('stitches regions when layer_tile is undefined and backfills missing name/uid from peer tile', () => {
+    it('stitches regions when layer_tile is undefined without injecting seam/auxiliary tags', () => {
         const bW = tileBoundsInt(TX, TY, TZ, 12);
         const bE = tileBoundsInt(TX + 1, TY, TZ, 12);
         const seamR = bW.maxR;
@@ -860,28 +780,17 @@ describe('Amap global integer grid topology', () => {
                 subKey: 2,
                 drawOrder: 10,
                 tile: `${TZ}_${TX + 1}_${TY}`,
-                name: '玄武湖',
-                uid: 9001,
-                nameZh: { name: '玄武湖', lang: 'zh' },
-                nameEng: { name: 'Xuanwu Lake', lang: 'en' },
-                nameLoc: { name: '玄武湖', lang: 'zh' },
             },
         };
         const stitched = stitchAmapRegions([west, east]);
         expect(stitched.seamUnion).toBe(1);
         expect(stitched.features).toHaveLength(1);
-        expect(stitched.features[0].properties).toMatchObject({
-            _seam_merged: 1,
-            _fused_from: 2,
-            name: '玄武湖',
-            uid: 9001,
-            nameZh: { name: '玄武湖', lang: 'zh' },
-            nameEng: { name: 'Xuanwu Lake', lang: 'en' },
-            nameLoc: { name: '玄武湖', lang: 'zh' },
-        });
+        expect(stitched.features[0].properties.region_class).toBe('water');
+        expect(stitched.features[0].properties._seam_merged).toBeUndefined();
+        expect(stitched.features[0].properties._fused_from).toBeUndefined();
     });
 
-    it('reports auditAmapPolygons overlap count equal to actual _topo_overlap tagged features', () => {
+    it('reports auditAmapPolygons review/overlap counts without mutating feature properties', () => {
         const recs = [
             {
                 kind: 'polygon' as const,
@@ -900,11 +809,8 @@ describe('Amap global integer grid topology', () => {
             },
         ];
         const stats = auditAmapPolygons(recs, true);
-        const taggedReview = recs.filter((r) => r.properties._topo_review === 1).length;
-        const taggedOverlap = recs.filter((r) => r.properties._topo_overlap === 1).length;
         expect(stats.review).toBe(2);
         expect(stats.overlap).toBe(1);
-        expect(stats.review).toBe(taggedReview);
-        expect(stats.overlap).toBe(taggedOverlap);
+        expect(recs.every((r) => !r.properties._topo_review && !r.properties._topo_overlap)).toBe(true);
     });
 });

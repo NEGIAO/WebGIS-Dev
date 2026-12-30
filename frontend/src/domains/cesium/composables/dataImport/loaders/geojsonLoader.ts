@@ -4,6 +4,7 @@
  */
 
 import { flyToEntity, applyGroundStackingZIndex, raiseClampedBillboards } from './utils';
+import { frameBoundingSphere } from '../../camera/blenderFrameCamera';
 import { VECTOR_SOURCE_LOAD_OPTIONS } from '../../terrain/groundPlacementCapabilities';
 import {
     createImportPresentation,
@@ -32,8 +33,11 @@ import {
 } from '../vectorExtrusion';
 import {
     formatVectorStatsDetail,
+    inspectGeoJsonStats,
     preflightCesiumVectorData,
 } from '../vectorPreflight';
+import { resolveCesiumVectorRenderStrategy } from '../vectorBatchGeometry';
+import { mountCesiumVectorData } from '../vectorRenderPipeline';
 
 export { hasExtrudableHeight };
 
@@ -53,6 +57,7 @@ export function resolveBuildingImportPresentation(presentation: any, fileName: s
         strokeColor: hex,
         fillOpacity: 1,
         strokeOpacity: 1,
+        fillPattern: 'solid',
     });
     return { presentation: buildingDoc, isBuilding: true };
 }
@@ -107,6 +112,8 @@ export interface GeoJsonLoadOptions {
     file: File;
     /** 已在内存中解析的结构化 GeoJSON 对象（跨引擎直传时跳过重复 JSON.parse） */
     geojsonData?: any;
+    /** 原始数据字节数（当 file 为空壳 File 时用于大文件预检与进度报告） */
+    rawBytes?: number;
     overrideCrs?: string;
     rememberSnapshot?: boolean;
     silent?: boolean;
@@ -124,6 +131,7 @@ export interface GeoJsonLoadOptions {
 export async function loadGeoJSON({
     file,
     geojsonData: preParsedGeojson,
+    rawBytes,
     overrideCrs = '',
     /**
      * 是否登记「源几何快照」。默认 true；三维侧「重设源坐标系」会带着快照重建一次，
@@ -145,11 +153,12 @@ export async function loadGeoJSON({
     const Cesium = getCesium();
     const viewer = getViewer();
     if (!Cesium || !viewer) throw new Error('Cesium 未初始化');
+    const effectiveBytes = typeof rawBytes === 'number' && Number.isFinite(rawBytes) && rawBytes >= 0 ? rawBytes : file.size;
     const context = importContext(getViewer);
     context?.reportProgress({
         stage: 'parsing',
         message: '正在解析 GeoJSON…',
-        ...(file.size > 0 ? { loaded: 0, total: file.size, unit: 'bytes' as const } : {}),
+        ...(effectiveBytes > 0 ? { loaded: 0, total: effectiveBytes, unit: 'bytes' as const } : {}),
     });
     await context?.yieldToMain();
 
@@ -167,7 +176,7 @@ export async function loadGeoJSON({
     context?.reportProgress({
         stage: 'parsing',
         message: 'GeoJSON 解析完成，准备预检数据规模…',
-        ...(file.size > 0 ? { loaded: file.size, total: file.size, unit: 'bytes' as const } : {}),
+        ...(effectiveBytes > 0 ? { loaded: effectiveBytes, total: effectiveBytes, unit: 'bytes' as const } : {}),
     });
     await context?.yieldToMain();
 
@@ -180,10 +189,15 @@ export async function loadGeoJSON({
         unit: 'items',
     });
     await context?.yieldToMain();
+    const preStats = inspectGeoJsonStats(geojsonData);
+    const { strategy: preStrategy } = resolveCesiumVectorRenderStrategy(geojsonData, Cesium, preStats);
     const preflight = await preflightCesiumVectorData(context, {
         name: file.name,
-        bytes: file.size,
+        bytes: effectiveBytes,
+        rawBytes: effectiveBytes,
         geojsonData,
+        stats: preStats,
+        pipeline: preStrategy,
     });
     const statsDetail = formatVectorStatsDetail(preflight.stats);
     context?.reportProgress({
@@ -248,7 +262,7 @@ export async function loadGeoJSON({
             skipIfOverride: !!overrideCrs,
             datumWarning: projection.datumWarning,
             featureCount: Array.isArray(rawGeojson?.features) ? rawGeojson.features.length : undefined,
-            fileSizeBytes: file.size,
+            fileSizeBytes: effectiveBytes,
         });
         // 与 2D 管线能力对齐：本地生成表只覆盖 CGCS2000 分带 / UTM / 少数基准面，
         // 任意 EPSG（如 2154）必须先经 ensureProjectionAvailable 注册 —— 它内部会走
@@ -304,10 +318,92 @@ export async function loadGeoJSON({
         ? { presentation: importedPresentation, isBuilding: false }
         : resolveBuildingImportPresentation(createImportPresentation('geojson', file.name), file.name, geojsonData);
     const importedSymbol = resolvePresentation(presentation).symbol;
-    const fill = presentationColor(Cesium, importedSymbol.fillColor, importedSymbol.fillOpacity);
+    const isSolidBuilding = isBuilding || hasExtrudableHeight(geojsonData);
+    const fill = presentationColor(Cesium, importedSymbol.fillColor, isSolidBuilding ? 1 : importedSymbol.fillOpacity);
     const stroke = presentationColor(Cesium, importedSymbol.strokeColor, importedSymbol.strokeOpacity);
     // 建筑点要素与拉伸体同色，保持"一次导入共用一色"的白模口径。
-    const markerColor = presentationColor(Cesium, importedSymbol.fillColor, isBuilding ? importedSymbol.fillOpacity : 1);
+    const markerColor = presentationColor(Cesium, importedSymbol.fillColor, 1);
+
+    // 大规模矢量统一走 GPU 合批管线（零 Entity）：
+    // - 纯建筑面 ≥200 栋 + 默认高度键 → extrudedBuildingBatch（u_extrudeScale 秒切拉伸）
+    // - 静态点/线/面/混合 ≥200 要素或 ≥5,000 顶点 → vectorPrimitiveBatch（Point/Billboard/GroundPrimitive）
+    // - 小图层返回 null，继续走 GeoJsonDataSource
+    const idCandidate = `geojson_${nextId.current + 1}`;
+    const mounted = mountCesiumVectorData({
+        id: idCandidate,
+        fileName: file.name,
+        geojsonData,
+        presentation,
+        Cesium,
+        viewer,
+        stats: preflight.stats,
+        allowAutoExtrude: !preflight.unconfirmed && preflight.allowAutoExtrude,
+        autoThematicBuilding: !importedPresentation,
+        opacity: 1,
+    });
+    if (mounted) {
+        nextId.current += 1;
+        if (!isViewerAlive(viewer)) {
+            mounted.buildingBatch?.dispose?.();
+            mounted.vectorBatch?.dispose?.();
+            return null;
+        }
+        if (preflight.unconfirmed) {
+            message?.warning?.(preflight.unconfirmedReason || '数据量较大，已跳过自动高度拉伸以防卡死', { duration: 8000 });
+        }
+        if (mounted.recommendTileset) {
+            message?.warning?.(
+                `数据规模极大（${statsDetail}），建议升级为 3D Tiles 1.1 切片（POST /api/georef/baimo-tiles 或 Scripts/geojson_to_3dtiles.py）以获得最佳流式加载性能`,
+                { duration: 9000 },
+            );
+        }
+        context?.reportProgress({
+            stage: 'preparing',
+            message: mounted.backend === 'building-batch' ? 'GPU 合批建筑体准备完成' : 'GPU 合批矢量图元准备完成',
+            loaded: 100,
+            total: 100,
+            unit: 'items',
+        });
+        if (!silent && mounted.boundingSphere) {
+            frameBoundingSphere(viewer, Cesium, mounted.boundingSphere, {
+                duration: 1.2,
+                is3D: mounted.backend === 'building-batch',
+                minRadius: 20,
+            });
+        }
+        const record = {
+            id: idCandidate,
+            name: file.name,
+            type: 'geojson',
+            entity: mounted.entity,
+            ...(mounted.buildingBatch ? { buildingBatch: mounted.buildingBatch } : {}),
+            ...(mounted.vectorBatch ? { vectorBatch: mounted.vectorBatch } : {}),
+            presentation: mounted.presentation ?? presentation,
+            extrusionField: mounted.extrusionField,
+            extrusionFields: mounted.extrusionFields,
+        };
+        loadedDataSources.value = [...loadedDataSources.value, record];
+        if (rememberSnapshot && rawGeojson) {
+            const rawCount = Array.isArray(rawGeojson?.features) ? rawGeojson.features.length : 1;
+            rememberSourceSnapshot(idCandidate, {
+                geojson: rawGeojson,
+                sourceCrs: projection.sourceCrs,
+                targetCrs: 'EPSG:4326',
+                featureCount: rawCount,
+            });
+        }
+        if (!silent) {
+            message?.success?.(
+                mounted.backend === 'building-batch'
+                    ? (mounted.extrudedCount > 0
+                        ? `GeoJSON "${file.name}" 加载成功（GPU 合批渲染 ${mounted.extrudedCount} 栋）`
+                        : `GeoJSON "${file.name}" 加载成功（GPU 合批渲染 ${mounted.featureCount} 栋）`)
+                    : `GeoJSON "${file.name}" 加载成功（GPU 合批渲染 ${mounted.featureCount} 个要素）`,
+            );
+        }
+        return record;
+    }
+
     context?.reportProgress({
         stage: 'preparing',
         message: `正在创建三维矢量实体（${statsDetail}）…`,

@@ -28,6 +28,8 @@ export default { portrayal: {
     breakCount: 'Classes', fieldTypeNumeric: 'Numeric', fieldTypeCategory: 'Category',
     fieldStatsSummary: '{type} · {unique} values / {total} features',
     truncatedHint: 'Too many unique values; showing top {shown} of {total}.',
+    showMoreRules: 'Show more ({remaining} remaining)',
+    showAllRules: 'Show all',
     noFieldValuesHint: 'No feature values found for this field. Pick another field or add rules manually.',
     noNumericValuesHint: 'No numeric values detected. Switch to Unique values or choose a numeric field.',
     addRule: 'Add class / rule', removeRule: 'Remove', comparison: 'Condition', fieldRequired: 'Choose or enter a classification field.',

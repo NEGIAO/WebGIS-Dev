@@ -17,6 +17,52 @@ export function labelFromProps(props: any) {
     return null;
 }
 
+/**
+ * 天地图各图层导出时唯一保留的核心属性映射（CE 建筑统一输出 `height_m`）。
+ * 其余原始字段与全部拓扑/瓦片辅助字段（`_layer`/`_tile`/`_geom_partial`/`_seam_merged`/`_fused_from`/`_topo_review` 等）
+ * 均不写入最终 GeoJSON `properties`。
+ */
+export const TDT_PRIMARY_PROP_KEY: Record<string, string> = {
+    BI: 'Z5',
+    BV: 'Z5',
+    CE: 'height_m',
+    CK: 'S8',
+    BM: 'S8',
+    BK: 'Z5',
+    AA: 'Z5',
+    AB: 'X3',
+    AP: 'objectid',
+    AD: 'Z5',
+    AM: 'Z5',
+    respt: 'lzh',
+    BA: 'Z5',
+    AN: 'S8',
+    AR: 'S8',
+    AW: 'S8',
+    AF: 'B7',
+    CA: 'Z5',
+    BN: 'B7',
+    AX: 'Z5',
+};
+
+/** 按图层提取最多 1 个关键导出属性（CE 仅在正高度时保留 `height_m`；`objectid` 转为数值）。 */
+export function slimTdtProperties(layer: string, props: Record<string, any> | undefined): Record<string, any> {
+    if (!props) return {};
+    if (layer === 'CE') {
+        const h = typeof props.h === 'number' ? props.h : props.height_m;
+        return typeof h === 'number' && Number.isFinite(h) && h > 0 ? { height_m: h } : {};
+    }
+    const key = TDT_PRIMARY_PROP_KEY[layer];
+    if (!key) return {};
+    const val = props[key];
+    if (val === null || val === undefined || val === '') return {};
+    if (key === 'objectid') {
+        const num = Number(val);
+        return { objectid: Number.isFinite(num) ? num : val };
+    }
+    return { [key]: val };
+}
+
 /** 属性稳定键（对齐 mjs stableProps：key 排序 + 对象序列化）。 */
 export function stableProps(props: any) {
     const o: Record<string, any> = {};

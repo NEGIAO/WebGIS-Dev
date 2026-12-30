@@ -61,7 +61,8 @@ import GisDropOverlay from '@common/components/GisDropOverlay.vue';
 
 const LayerControlPanel = defineResilientAsync(() => import('@ol/layer/components/LayerControlPanel.vue'), {
     label: '图层控制面板加载失败，请检查网络后重试',
-    minHeight: 88,
+    minHeight: 36,
+    variant: 'map-control',
 });
 const FengShuiCompassSvg = defineAsyncComponent(() => import('@common/compass/svg/feng-shui-compass-svg.vue'));
 const PalaceExplanationPanel = defineAsyncComponent(() => import('@common/compass/components/PalaceExplanationPanel.vue'));

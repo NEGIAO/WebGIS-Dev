@@ -324,9 +324,19 @@ export function consumePersistedPositionCode() {
 
 export function injectPositionCodeToPath(path = '/home', code = '') {
     const normalizedPath = String(path || '/home').trim();
-    const safePath = normalizedPath.startsWith('/') ? normalizedPath : '/home';
+    const isSafeRelative =
+        normalizedPath.startsWith('/') &&
+        !normalizedPath.startsWith('//') &&
+        !normalizedPath.startsWith('/\\');
+    const safePath = isSafeRelative ? normalizedPath : '/home';
 
-    const [pathnameRaw, queryRaw = ''] = safePath.split('?');
+    const hashIdx = safePath.indexOf('#');
+    const withoutHash = hashIdx >= 0 ? safePath.slice(0, hashIdx) : safePath;
+    const hashFragment = hashIdx >= 0 ? safePath.slice(hashIdx) : '';
+
+    const queryIdx = withoutHash.indexOf('?');
+    const pathnameRaw = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
+    const queryRaw = queryIdx >= 0 ? withoutHash.slice(queryIdx + 1) : '';
     const pathname = pathnameRaw || '/home';
     const params = new URLSearchParams(queryRaw);
 
@@ -337,9 +347,16 @@ export function injectPositionCodeToPath(path = '/home', code = '') {
         params.set('p', normalizedCode);
     }
 
+    // 剥离 redirect 携带的旧/伪造 ut；目标为 /home 时写入当前会话真实身份标签。
+    params.delete('ut');
+    if (pathname === '/home') {
+        const currentUt = buildUserTypeTag(getAuthUser());
+        if (currentUt) params.set('ut', currentUt);
+    }
+
     sanitizeUrlParams(params);
     const query = params.toString();
-    return query ? `${pathname}?${query}` : pathname;
+    return `${query ? `${pathname}?${query}` : pathname}${hashFragment}`;
 }
 
 // ============ Share Mode 访客身份注入 ============
@@ -419,24 +436,30 @@ function sanitizeDisplayNameForUrlTag(raw: unknown): string {
  * @returns ut 参数值
  */
 export function buildUserTypeTag(user: any): string {
-    const roleRaw = String(user?.role || '')
+    if (!user || typeof user !== 'object') return '';
+    const roleRaw = String(user.role || '')
         .trim()
         .toLowerCase();
     if (roleRaw === 'admin') return 'admin';
 
-    if (roleRaw === 'guest') {
-        const no = Number(user?.guest_no);
+    if (
+        roleRaw === 'guest' ||
+        roleRaw === 'visitor' ||
+        (!roleRaw && String(user.guest_uid ?? '').trim() !== '')
+    ) {
+        const no = Number(user.guest_no);
         if (Number.isFinite(no) && no > 0) return `guest_${no}`;
         // 兜底：username 已是 guest_<id>（上一轮统一后的形态），提取数字部分
-        const matched = /^guest_(\d+)$/.exec(String(user?.username || '').trim());
+        const matched = /^guest_(\d+)$/.exec(String(user.username || '').trim());
         return matched ? `guest_${matched[1]}` : 'guest';
     }
 
     // V3.7.13：优先展示名；OAuth 用户的 username 带唯一性 hash，不适合出现在 URL 标签。
-    const displayName = sanitizeDisplayNameForUrlTag(user?.display_name);
+    const displayName = sanitizeDisplayNameForUrlTag(user.display_name);
     if (displayName) return `registered_${displayName}`;
-    const username = String(user?.username || '').trim();
-    return username ? `registered_${username}` : 'registered';
+    const username = String(user.username || '').trim();
+    if (username) return `registered_${username}`;
+    return roleRaw ? 'registered' : '';
 }
 
 /**
@@ -448,20 +471,28 @@ export function buildUserTypeTag(user: any): string {
  *
  * @param {Object} user - 用户对象，包含 role / guest_no / username 字段
  */
-export function syncUserRoleToUrl(user: any) {
-    if (typeof window === 'undefined') return;
+export function syncUserRoleToUrl(user: any): boolean {
+    if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function') {
+        return false;
+    }
 
     const ut = buildUserTypeTag(user);
+    if (!ut) return false;
 
     try {
-        const hash = String(window.location.hash || '#/home');
+        const hash = String(window.location.hash || '');
         const hashWithoutSharp = hash.startsWith('#') ? hash.slice(1) : hash;
         const [hashPathRaw, hashQueryRaw = ''] = hashWithoutSharp.split('?');
-        const hashPath = hashPathRaw || '/home';
-        const normalizedHashPath = hashPath.startsWith('/') ? hashPath : `/${hashPath}`;
+        const normalizedHashPath = hashPathRaw
+            ? (hashPathRaw.startsWith('/') ? hashPathRaw : `/${hashPathRaw}`)
+            : '/';
+        if (normalizedHashPath !== '/home') return false;
+
         const params = new URLSearchParams(hashQueryRaw);
+        if (params.get('ut') === ut) return false;
 
         params.set('ut', ut);
+        sanitizeUrlParams(params);
 
         const nextHashQuery = params.toString();
         const nextHash = nextHashQuery
@@ -470,7 +501,9 @@ export function syncUserRoleToUrl(user: any) {
 
         const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
         window.history.replaceState(window.history.state, '', nextUrl);
+        return true;
     } catch {
         // ignore URL sync errors
+        return false;
     }
 }

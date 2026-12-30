@@ -54,6 +54,7 @@ import { useCesiumHeightSampler } from '../composables/terrain/useCesiumHeightSa
 import { useCesiumDataImport } from '../composables/dataImport/useCesiumDataImport';
 import { createCesiumDataOpsHandlers } from '../composables/dataImport/useCesiumDataOpsHandlers';
 import { useCesiumInteractions } from '../composables/interaction/useCesiumInteractions';
+import { useCesiumBatchPicking } from '../composables/interaction/useCesiumBatchPicking';
 import { useCesiumSceneFacade } from '../composables/interaction/useCesiumSceneFacade';
 import { useCesiumSceneActions } from '../composables/camera/useCesiumSceneActions';
 import { useCesiumCameraEnhanced } from '../composables/camera/useCesiumCameraEnhanced';
@@ -615,6 +616,12 @@ export class Instance {
             if (active && this.cesiumReady.value && pendingViewRestore) this.resumeView();
         });
 
+        const batchPicking = useCesiumBatchPicking({
+            getViewer, getCesium,
+            getImportRecords: () => dataImport.loadedDataSources.value,
+            getLayerName: (id: string) => cesiumLayersStore.getRecord(id)?.name || id,
+            isPickingSuspended: () => Boolean(drawMeasureFeature.getState().drawing || drawMeasureFeature.isEditing() || sceneFacade.isReverseGeocodePickMode.value),
+        });
         bootstrapApi = useCesiumBootstrap({
             active: computed(() => props.active),
             getCesium,
@@ -652,8 +659,8 @@ export class Instance {
             isGroundAtmosphereFadeActive: () =>
                 toolModulesFeature.baseAtmosphereParams.value.groundAtmosphereAutoFade === true &&
                 toolModulesFeature.baseAtmosphereParams.value.showGroundAtmosphere === true,
-            setupInteractions: interactions.setupInteractions,
-            cleanupInteractions: interactions.cleanupInteractions,
+            setupInteractions: () => { interactions.setupInteractions(); batchPicking.setupBatchPicking(); },
+            cleanupInteractions: () => { batchPicking.cleanupBatchPicking(); interactions.cleanupInteractions(); },
             cleanupTools: toolModulesFeature.cleanupTools,
             restoreCameraFromUrl: urlTracking.restoreCameraFromUrl,
             restoreBasemapFromUrl: urlTracking.restoreBasemapFromUrl,

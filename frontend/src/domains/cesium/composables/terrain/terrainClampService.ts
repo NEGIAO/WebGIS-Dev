@@ -87,11 +87,15 @@ export function clampEntityToGround(Cesium: any, entity: any) {
         }
     }
 
-    // ---- billboard（KML 图标点）：贴地 ----
+    // ---- billboard（KML 图标点）：贴地 + 关闭深度测试 ----
     if (entity.billboard) {
         const hr = getConstantValue(entity.billboard.heightReference);
         if (hr === undefined || hr === Cesium.HeightReference.NONE) {
             modified = assignPlacement(entity, entity.billboard, 'heightReference', HR) || modified;
+        }
+        const ddt = getConstantValue(entity.billboard.disableDepthTestDistance);
+        if (ddt === undefined || ddt === 0) {
+            modified = assignPlacement(entity, entity.billboard, 'disableDepthTestDistance', Number.POSITIVE_INFINITY) || modified;
         }
     }
 
@@ -128,9 +132,26 @@ export function clampEntityToGround(Cesium: any, entity: any) {
             continue;
         }
         if (perPosH !== true) {
-            if (graphics === entity.polygon && perPosH !== false) {
-                modified = assignPlacement(entity, graphics, 'perPositionHeight', false) || modified;
+            if (graphics === entity.polygon) {
+                if (perPosH !== false) {
+                    modified = assignPlacement(entity, graphics, 'perPositionHeight', false) || modified;
+                }
+                if (graphics.height !== undefined) {
+                    modified = assignPlacement(entity, graphics, 'height', undefined) || modified;
+                }
+                // Cesium GroundGeometryUpdater._isOnTerrain 仅依赖 !defined(height) && !defined(extrudedHeight) && !perPositionHeight；
+                // 无 height 却设 heightReference 会触发 SDK 告警并为每个面挂载 TerrainOffsetProperty 地形监听。
+                if (graphics.heightReference?.isConstant === false) continue;
+                const hr = getConstantValue(graphics.heightReference);
+                if (
+                    graphics.heightReference !== undefined
+                    && (hr === undefined || hr === Cesium.HeightReference.NONE || hr === HR)
+                ) {
+                    modified = assignPlacement(entity, graphics, 'heightReference', undefined) || modified;
+                }
+                continue;
             }
+            if (graphics.heightReference?.isConstant === false) continue;
             const hr = getConstantValue(graphics.heightReference);
             if (hr === undefined || hr === Cesium.HeightReference.NONE) {
                 modified = assignPlacement(entity, graphics, 'heightReference', HR) || modified;
@@ -152,6 +173,52 @@ export function clampEntityToGround(Cesium: any, entity: any) {
     }
 
     return modified;
+}
+
+/**
+ * 判定单个静态业务实体当前是否已处于贴地 / 相对地形稳态（纯只读）。
+ * 供 vectorGroundStrategy 统计真实贴地终态 `grounded`，避免导入期已拉伸/已贴地的图层被误判为贴地失败。
+ */
+export function isEntityGrounded(Cesium: any, entity: any): boolean {
+    if (!Cesium?.HeightReference || !entity) return false;
+    if (
+        entity.position?.isConstant === false ||
+        entity.polyline?.positions?.isConstant === false ||
+        entity.polygon?.hierarchy?.isConstant === false
+    ) {
+        return false;
+    }
+    const clampRef = Cesium.HeightReference.CLAMP_TO_GROUND;
+    const relativeRef = Cesium.HeightReference.RELATIVE_TO_GROUND;
+    const isTerrainRef = (ref: unknown) => ref === clampRef || ref === relativeRef;
+
+    for (const marker of [entity.point, entity.billboard, entity.label, entity.model]) {
+        if (marker && isTerrainRef(getConstantValue(marker.heightReference))) return true;
+    }
+    if (entity.polyline && getConstantValue(entity.polyline.clampToGround) === true) return true;
+
+    for (const graphics of [entity.polygon, entity.corridor, entity.rectangle, entity.ellipse]) {
+        if (!graphics) continue;
+        if ([graphics.height, graphics.extrudedHeight, graphics.perPositionHeight]
+            .some((property) => property?.isConstant === false)) continue;
+        const extrusion = getConstantValue(graphics.extrudedHeight);
+        const isExtruded = typeof extrusion === 'number' && Number.isFinite(extrusion);
+        const perPosH = getConstantValue(graphics.perPositionHeight);
+        if (isExtruded) {
+            if (graphics === entity.polygon && perPosH === true) continue;
+            if (
+                isTerrainRef(getConstantValue(graphics.heightReference))
+                && isTerrainRef(getConstantValue(graphics.extrudedHeightReference))
+            ) {
+                return true;
+            }
+            continue;
+        }
+        if (getConstantValue(graphics.height) === undefined && perPosH !== true) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**

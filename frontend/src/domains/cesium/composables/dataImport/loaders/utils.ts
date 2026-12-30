@@ -56,6 +56,12 @@ export function flyToEntity(viewer: any, Cesium: any, entity: any, format?: stri
                 return;
             }
             viewer.camera.flyToBoundingSphere(entity.boundingSphere, { duration: 1.2 });
+        } else if (entity.boundingSphere || entity._batchBoundingSphere) {
+            const sphere = entity.boundingSphere || entity._batchBoundingSphere;
+            if (frameBoundingSphere(viewer, Cesium, sphere, { duration: 1.2, is3D: true, minRadius: 20 })) {
+                return;
+            }
+            viewer.camera?.flyToBoundingSphere?.(sphere, { duration: 1.2 });
         } else if (format === 'gltf' && entity.model) {
             if (frameEntities(viewer, Cesium, [entity], { duration: 1.2, is3D: true, minRadius: 15 })) {
                 return;
@@ -131,6 +137,13 @@ export function detachEntityFromScene({ viewer, Cesium, entity, type }: DetachEn
     const primitives = viewer.scene?.primitives;
     if (primitives?.contains?.(entity)) {
         primitives.remove(entity);
+        return true;
+    }
+
+    // 4b) 贴地合批图元（GroundPrimitive / GroundPolylinePrimitive / groundCollection）：scene.groundPrimitives
+    const groundPrimitives = viewer.scene?.groundPrimitives;
+    if (groundPrimitives?.contains?.(entity)) {
+        groundPrimitives.remove(entity);
         return true;
     }
 
@@ -350,12 +363,11 @@ export function parseKmlPolygonStackingRanks(input: string | Document): number[]
  *   zIndex = (buckets - 1) - floor((rank + 1) / (maxRank + 2) * buckets)
  *   例 HENU：8 个 run（maxRank=7, span=9, buckets=64）→ 56/49/42/35/28/21/14/0，
  *   文档首 Folder（道路线层）最高在顶，文档末 Folder（学校基底）最低垫底。
- * 策略 B（回退，无 ranks 或数量不一致）：按面实体序号等分位
- *   zIndex = floor(index / total * buckets)，保持文档顺序（先画垫底）——
- *   扁平单层（GeoJSON/SHP 无 Folder 结构）在 QGIS/OL 均是先画垫底，故此处不反转。
  *
- * 仅当存在多于一个 run（策略 A）或多于一个面（策略 B）时才生效；
- * 单一图层保持默认 zIndex，避免跨数据源引入无意义的定序副作用。
+ * 扁平单层（GeoJSON/SHP 无 Folder ranks）保持默认 zIndex，确保所有同材质面合并进单个
+ * GroundPrimitive 批处理，并避免高 zIndex 桶盖住派生描边折线（zIndex: 2）。
+ *
+ * 仅当存在多于一个 run（策略 A）时才生效；单一图层保持默认 zIndex。
  *
  * @param {Cesium.CustomDataSource|Cesium.GeoJsonDataSource|Cesium.KmlDataSource} dataSource
  * @param {number} [buckets=64] - zIndex 量化档位数（0~63，留余量给其它业务层）
@@ -394,18 +406,5 @@ export function applyGroundStackingZIndex(
         // 全部同 run（单一地面图层），无需定序
         return;
     }
-
-    // 策略 B：按面实体序号等分位（保持文档顺序，先画垫底；扁平层不反转）
-    const polygons: any[] = groundEntities.filter((entity: any) => entity.polygon);
-    const total = polygons.length;
-    if (total > 1) {
-        dataSource?.entities?.suspendEvents?.();
-        try {
-            polygons.forEach((entity: any, index: number) => {
-                entity.polygon.zIndex = clampZ((index / total) * buckets);
-            });
-        } finally {
-            dataSource?.entities?.resumeEvents?.();
-        }
-    }
+    // 扁平单层无 Folder 结构：保留默认 zIndex，交由 Cesium GroundPrimitive 单批次渲染
 }

@@ -22,13 +22,21 @@ export const CESIUM_VECTOR_MAX_AUTO_EXTRUDE_VERTICES = 120_000;
 export const CESIUM_VECTOR_MAX_INTERACTIVE_EXTRUDE_POLYGONS = 10_000;
 export const CESIUM_VECTOR_MAX_INTERACTIVE_EXTRUDE_VERTICES = 300_000;
 
-/** 风险确认阈值：在创建 Cesium 实体前弹出遮罩确认。 */
+/** Entity 路径风险确认阈值：未命中 GPU 合批时，在创建 Cesium 实体前弹出遮罩确认。 */
 export const CESIUM_VECTOR_WARN_FEATURES = 8_000;
 export const CESIUM_VECTOR_WARN_VERTICES = 200_000;
 
-/** 高危提示阈值：强警示并说明卡死/崩溃风险，仍由用户确认是否继续导入。 */
+/** Entity 路径高危提示阈值：强警示并说明卡死/崩溃风险，仍由用户确认是否继续导入。 */
 export const CESIUM_VECTOR_HARD_MAX_FEATURES = 50_000;
 export const CESIUM_VECTOR_HARD_MAX_VERTICES = 1_000_000;
+
+/** GPU 合批路径（building-batch / vector-batch）阈值：渲染为单/少 Draw Call，仅需防护构建缓冲期停顿与内存占用。 */
+export const CESIUM_BATCH_WARN_FEATURES = 25_000;
+export const CESIUM_BATCH_WARN_VERTICES = 600_000;
+export const CESIUM_BATCH_HARD_MAX_FEATURES = 80_000;
+export const CESIUM_BATCH_HARD_MAX_VERTICES = 2_000_000;
+
+export type CesiumPreflightPipeline = 'building-batch' | 'vector-batch' | 'entity';
 
 export interface GeoJsonVectorStats {
     featureCount: number;
@@ -171,51 +179,71 @@ export async function preflightCesiumVectorData(
     input: {
         name: string;
         bytes: number;
+        rawBytes?: number;
         geojsonData: any;
         stats?: GeoJsonVectorStats;
+        /** 目标渲染管线：合批路径采用更高阈值与准确文案，未传时默认按 conservative entity 阈值校验 */
+        pipeline?: CesiumPreflightPipeline;
     },
 ): Promise<VectorPreflightResult> {
+    const effectiveBytes = Math.max(0, Number(input.rawBytes ?? input.bytes) || 0);
     const stats = input.stats ?? inspectGeoJsonStats(input.geojsonData);
     const detail = formatVectorStatsDetail(stats);
+    const isBatched = input.pipeline === 'building-batch' || input.pipeline === 'vector-batch';
+    const isBuildingBatch = input.pipeline === 'building-batch';
+
+    const warnFeatures = isBatched ? CESIUM_BATCH_WARN_FEATURES : CESIUM_VECTOR_WARN_FEATURES;
+    const warnVertices = isBatched ? CESIUM_BATCH_WARN_VERTICES : CESIUM_VECTOR_WARN_VERTICES;
+    const hardFeatures = isBatched ? CESIUM_BATCH_HARD_MAX_FEATURES : CESIUM_VECTOR_HARD_MAX_FEATURES;
+    const hardVertices = isBatched ? CESIUM_BATCH_HARD_MAX_VERTICES : CESIUM_VECTOR_HARD_MAX_VERTICES;
 
     const isCritical =
-        stats.featureCount > CESIUM_VECTOR_HARD_MAX_FEATURES ||
-        stats.vertexCount > CESIUM_VECTOR_HARD_MAX_VERTICES;
+        stats.featureCount > hardFeatures ||
+        stats.vertexCount > hardVertices;
     const needsConfirm =
         isCritical ||
-        stats.featureCount >= CESIUM_VECTOR_WARN_FEATURES ||
-        stats.vertexCount >= CESIUM_VECTOR_WARN_VERTICES;
+        stats.featureCount >= warnFeatures ||
+        stats.vertexCount >= warnVertices;
 
     let unconfirmedReason: string | undefined;
 
     if (needsConfirm) {
         if (context && typeof context.waitForInput === 'function') {
+            const title = isBatched
+                ? (isCritical ? '数据规模超出推荐上限（GPU 合批）' : '数据规模较大（GPU 合批）')
+                : (isCritical ? '三维矢量数据规模超出推荐上限' : '三维矢量数据规模较大');
+            const detailText = isCritical
+                ? `${detail}（已超安全参考上限 ${formatCount(hardFeatures)} 要素 / ${formatCount(hardVertices)} 顶点，强行导入极易导致标签页卡死或崩溃）`
+                : detail;
+            const hintText = isBatched
+                ? (isCritical
+                    ? '当前规模已超浏览器合批推荐上限，建议先抽稀、拆分或转为 3D Tiles 1.1 切片（POST /api/georef/baimo-tiles 或 Scripts/geojson_to_3dtiles.py）。'
+                    : '将采用 GPU 合批渲染（单/少 Draw Call），构建几何缓冲时可能短暂停顿，完成后渲染流畅；更大体量建议转为 3D Tiles 1.1 切片。')
+                : (isCritical
+                    ? '该数据量已超三维矢量安全参考上限，强行导入极易导致标签页卡死或崩溃；建议先抽稀、拆分或使用 3D Tiles 1.1 切片（POST /api/georef/baimo-tiles 或 Scripts/geojson_to_3dtiles.py）。'
+                    : '当前将走逐要素实体（Entity）渲染，可能较慢或导致卡顿，可继续导入或取消。');
+
             const info: LargeFileConfirmInfo = {
                 datasetName: input.name,
-                totalBytes: Math.max(0, Number(input.bytes) || 0),
-                maxFileBytes: Math.max(0, Number(input.bytes) || 0),
+                totalBytes: effectiveBytes,
+                maxFileBytes: effectiveBytes,
                 largestFileName: input.name,
                 fileCount: 1,
                 severity: isCritical ? 'critical' : 'warning',
-                // 字节阈值仅用于沿用卡片字段语义；矢量预检的真实风险文案走 hint。
+                // 字节阈值仅用于沿用卡片字段语义；矢量预检的真实风险文案走 title / hint。
                 thresholdMB: Math.round((isCritical ? CRITICAL_FILE_WARN_BYTES : LARGE_FILE_WARN_BYTES) / MB_BYTES),
+                title,
                 featureCount: stats.featureCount,
                 vertexCount: stats.vertexCount,
-                detail: isCritical
-                    ? `${detail}（已超安全参考上限 ${formatCount(CESIUM_VECTOR_HARD_MAX_FEATURES)} 要素 / ${formatCount(CESIUM_VECTOR_HARD_MAX_VERTICES)} 顶点，强行导入极易导致标签页卡死或崩溃；建议抽稀、拆分或改用 3D Tiles）`
-                    : `${detail}（三维矢量渲染可能较慢或导致卡顿）`,
-                hint: isCritical
-                    ? '该数据量已超三维矢量安全参考上限，强行导入极易导致标签页卡死或崩溃；建议先抽稀、拆分或改用 3D Tiles。'
-                    : '三维矢量渲染可能较慢或导致卡顿，可继续导入或取消。',
+                detail: detailText,
+                hint: hintText,
             };
 
             const answer = await context.waitForInput<{ action?: string } | string | boolean>({
                 itemId: context.itemId,
                 kind: 'large-file-confirm',
                 display: 'overlay',
-                prompt: isCritical
-                    ? `三维矢量数据量极大（${detail}），强行导入可能导致标签页卡死或崩溃，是否仍要继续？`
-                    : `三维矢量数据量较大（${detail}），继续导入可能导致页面卡顿或崩溃`,
+                prompt: `${title}（${detail}）`,
                 meta: info as unknown as Record<string, unknown>,
             });
 
@@ -243,11 +271,11 @@ export async function preflightCesiumVectorData(
         }
     }
 
-    const extrudeCheck = evaluateAutoExtrudeLimit(stats);
+    const extrudeCheck = isBuildingBatch ? { allowAutoExtrude: true } : evaluateAutoExtrudeLimit(stats);
     return {
         stats,
         allowAutoExtrude: unconfirmedReason ? false : extrudeCheck.allowAutoExtrude,
-        skipExtrudeReason: extrudeCheck.reason,
+        skipExtrudeReason: 'reason' in extrudeCheck ? extrudeCheck.reason : undefined,
         ...(unconfirmedReason ? { unconfirmed: true, unconfirmedReason } : {}),
     };
 }

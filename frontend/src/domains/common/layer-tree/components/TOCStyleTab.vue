@@ -429,7 +429,7 @@
 
                             <div v-if="presentation.rules.value.length" class="rule-list">
                                 <template v-if="presentation.rendererType.value === 'unique'">
-                                    <div v-for="(rule, index) in presentation.rules.value" :key="rule.id" class="rule-row">
+                                    <div v-for="(rule, index) in visibleRules" :key="rule.id" class="rule-row">
                                         <label class="swatch-picker" :style="{ backgroundColor: rule.color }" :title="t('portrayal.fill')">
                                             <input v-model="rule.color" type="color" :aria-label="`${rule.title || rule.value} ${t('portrayal.fill')}`" />
                                         </label>
@@ -519,6 +519,14 @@
                                 </template>
 
                                 <!-- 其它 / 无值汇总行 -->
+                                <div v-if="presentation.rendererType.value === 'unique' && hiddenRuleCount > 0" class="rule-pager">
+                                    <button type="button" class="secondary-btn pager-btn" @click="showMoreRules">
+                                        {{ t('portrayal.showMoreRules', { remaining: hiddenRuleCount }) }}
+                                    </button>
+                                    <button type="button" class="ghost-btn pager-btn" @click="showAllRules">
+                                        {{ t('portrayal.showAllRules') }}
+                                    </button>
+                                </div>
                                 <div v-if="presentation.rendererType.value !== 'rules'" class="rule-row other-row">
                                     <label class="swatch-picker" :style="{ backgroundColor: presentation.defaultRuleColor.value }" :title="t('portrayal.otherLegend')">
                                         <input :value="presentation.defaultRuleColor.value" type="color" :aria-label="t('portrayal.otherLegend')" @input="onDefaultColorInput" />
@@ -1144,6 +1152,12 @@
 }
 .other-row:hover { border-color: rgba(var(--shadow-rgb), 0.16); }
 .other-label { flex: 1; font-size: 11.5px; color: var(--text-secondary); }
+.rule-pager {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.rule-pager .pager-btn { flex: 1; font-size: 11.5px; }
 .add-rule-btn {
     width: 100%;
     border: 1px dashed rgba(var(--brand-primary-rgb), 0.36);

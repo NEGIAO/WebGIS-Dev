@@ -28,6 +28,8 @@ export default { portrayal: {
     breakCount: '分级数', fieldTypeNumeric: '数值', fieldTypeCategory: '文本',
     fieldStatsSummary: '{type} · {unique} 类 / {total} 条',
     truncatedHint: '类别较多，已自动截取前 {shown} 类（共 {total} 类）',
+    showMoreRules: '显示更多（剩余 {remaining} 条）',
+    showAllRules: '显示全部',
     noFieldValuesHint: '当前字段暂无可统计的要素值，可手动添加分类或切换字段。',
     noNumericValuesHint: '当前字段未检测到数值，请改用「唯一值」或选择数值字段。',
     addRule: '添加分类 / 规则', removeRule: '移除', comparison: '条件', fieldRequired: '请先选择或输入分类字段。',

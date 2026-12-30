@@ -17,7 +17,7 @@ import {
 } from '../../topology/planarRing';
 import { cleanRingToPolygons, unionPolygons } from '../../topology/planarBoolean';
 import { clipPolylineToTile, fc, globalRing, globalTileToLngLat, round7, tilePointToLngLat } from './geometry';
-import { bufferClippedRingsOf, closedRingsOf, labelFromProps, mergeRawProperties, stableProps, validLabel } from './props';
+import { bufferClippedRingsOf, closedRingsOf, slimTdtProperties, stableProps } from './props';
 import { auditResidualOverlap, mergeIdPolygons } from './rings';
 
 export function topoPoints(records: any[], zoom: number, layer: string) {
@@ -49,11 +49,9 @@ export function topoPoints(records: any[], zoom: number, layer: string) {
             continue;
         }
         seen.add(key);
-        const props = { ...record.props, _tile: `${zoom}_${record.tx}_${record.ty}` };
-        if (record.partial) props._geom_partial = 1;
         features.push({
             type: 'Feature',
-            properties: props,
+            properties: slimTdtProperties(layer, record.props),
             geometry: pts.length > 1
                 ? { type: 'MultiPoint', coordinates: pts }
                 : { type: 'Point', coordinates: pts[0] },
@@ -70,19 +68,19 @@ export function topoLines(records: any[], zoom: number, layer: string) {
     const features: any[] = [];
     for (const record of records) {
         if (record.type !== 1) continue;
+        const slim = slimTdtProperties(layer, record.props);
+        const propKey = stableProps(slim);
         for (const p of record.paths || []) {
             const pieces = clipPolylineToTile(p.points);
             for (const piece of pieces) {
                 const ll = piece.map(([px, py]: number[]) => tilePointToLngLat(px, py, record.tx, record.ty, zoom));
-                const key = ll.map((q: any) => q.map(round7).join(',')).join(';') + '|' + stableProps(record.props);
+                const key = ll.map((q: any) => q.map(round7).join(',')).join(';') + '|' + propKey;
                 if (seen.has(key)) {
                     stats.dedup += 1;
                     continue;
                 }
                 seen.add(key);
-                const props = { ...record.props, _layer: layer, _tile: `${zoom}_${record.tx}_${record.ty}` };
-                if (record.partial) props._geom_partial = 1;
-                features.push({ type: 'Feature', properties: props, geometry: { type: 'LineString', coordinates: ll } });
+                features.push({ type: 'Feature', properties: { ...slim }, geometry: { type: 'LineString', coordinates: ll } });
             }
             if (!pieces.length) stats.clipped += 1;
         }
@@ -91,8 +89,8 @@ export function topoLines(records: any[], zoom: number, layer: string) {
     return { features, stats };
 }
 
-/** BV 原样直出：不裁剪、不去重、不嵌套、不审计（补 _tile/_geom_partial）。 */
-export function topoPassthrough(records: any[], zoom: number) {
+/** BV / AR 原样直出：不裁剪、不去重、不嵌套、不审计（仅保留该层唯一关键属性）。 */
+export function topoPassthrough(records: any[], zoom: number, layer = 'BV') {
     const features: any[] = [];
     for (const record of records) {
         if (record.type !== 2) continue;
@@ -107,11 +105,9 @@ export function topoPassthrough(records: any[], zoom: number) {
             ll.push(ring);
         }
         if (!ll.length) continue;
-        const props = { ...record.props, _tile: `${zoom}_${record.tx}_${record.ty}` };
-        if (record.partial) props._geom_partial = 1;
         features.push({
             type: 'Feature',
-            properties: props,
+            properties: slimTdtProperties(layer, record.props),
             geometry: ll.length > 1
                 ? { type: 'MultiPolygon', coordinates: ll.map((r) => [r]) }
                 : { type: 'Polygon', coordinates: [ll[0]] },
@@ -120,11 +116,11 @@ export function topoPassthrough(records: any[], zoom: number) {
     return { features, stats: { in: records.length, out: features.length, union: 0, fallback: 0, fused: 0, dedup: 0, review: 0 } };
 }
 
-/** CK/BM 覆盖面融合：核心裁剪 → 逐记录清洗与孔洞嵌套 → S8 分组 → 规范去重 → 接触/交叉并查集 → 孔感知 Union → RFC 7946 输出。 */
+/** CK/BM 覆盖面融合：核心裁剪 → 逐记录清洗与孔洞嵌套 → S8 分组 → 规范去重 → 接触/交叉并查集 → 孔感知 Union → RFC 7946 输出（仅保留 `S8`）。 */
 export function fuseByS8(records: any[], zoom: number) {
     const stats = { in: records.length, out: 0, union: 0, fallback: 0, fused: 0, dedup: 0, review: 0, clipped: 0, fused_skip: 0 };
     const byS8 = new Map<string, any[]>();
-    for (const [sourceOrder, record] of records.entries()) {
+    for (const record of records) {
         if (record.type !== 2) continue;
         const s8 = String(record.props?.S8 ?? '__none__');
         if (!byS8.has(s8)) byS8.set(s8, []);
@@ -147,10 +143,7 @@ export function fuseByS8(records: any[], zoom: number) {
                 tx: record.tx,
                 ty: record.ty,
                 zoom,
-                partial: !!record.partial,
                 s8v: record.props?.S8 ?? null,
-                sourceOrder,
-                props: { ...record.props },
             });
         }
     }
@@ -161,9 +154,6 @@ export function fuseByS8(records: any[], zoom: number) {
         const globals = items.map((it: any) => ({
             poly: (it.poly as PolygonRings).map((r) => globalRing(r, it.tx, it.ty) as Ring),
             s8v: it.s8v,
-            propSources: [{ order: it.sourceOrder, props: { ...it.props } }],
-            tile: `${it.zoom}_${it.tx}_${it.ty}`,
-            partial: it.partial,
         }));
         const seenR = new Map<string, any>();
         const uniq: any[] = [];
@@ -172,9 +162,7 @@ export function fuseByS8(records: any[], zoom: number) {
             if (!key) continue;
             const duplicate = seenR.get(key);
             if (duplicate) {
-                // 去掉重复面之前先补属性源，保留按原 records 顺序的首值优先规则。
-                duplicate.propSources.push(...g.propSources);
-                duplicate.partial ||= g.partial;
+                if (duplicate.s8v == null && g.s8v != null) duplicate.s8v = g.s8v;
                 stats.dedup += 1;
                 continue;
             }
@@ -207,9 +195,6 @@ export function fuseByS8(records: any[], zoom: number) {
         for (const [, members] of comps) {
             const memberPolys: PolygonRings[] = members.map((mb: any) => mb.poly);
             let outPolys: PolygonRings[] = memberPolys;
-            let fused = false;
-            let partial = false;
-            for (const mb of members) if (mb.partial) partial = true;
             if (members.length > 1) {
                 const edgeCount = polyVertexCount(memberPolys);
                 if (edgeCount <= 20000) {
@@ -231,7 +216,6 @@ export function fuseByS8(records: any[], zoom: number) {
                         const uArea = polysNetArea(u);
                         if (u.length && uArea >= minExpected && uArea <= sumArea * 1.01 + 1) {
                             outPolys = u;
-                            fused = true;
                             stats.fused += 1;
                         } else {
                             stats.fallback += 1;
@@ -249,16 +233,8 @@ export function fuseByS8(records: any[], zoom: number) {
                 ),
             );
             if (!wgsPolys.length) continue;
-            const props: Record<string, any> = {};
-            const propSources = members
-                .flatMap((member: any) => member.propSources)
-                .sort((a: any, b: any) => a.order - b.order);
-            for (const source of propSources) mergeRawProperties(props, source.props);
-            if (props.S8 == null && members[0].s8v != null) props.S8 = members[0].s8v;
-            props._tile = members[0].tile;
-            if (members.length > 1) props._fused_from = members.length;
-            if (fused) props._seam_merged = 1;
-            if (partial) props._geom_partial = 1;
+            const s8Val = members.find((mb: any) => mb.s8v !== null && mb.s8v !== undefined && mb.s8v !== '')?.s8v;
+            const props: Record<string, any> = s8Val !== undefined ? { S8: s8Val } : {};
             features.push({
                 type: 'Feature',
                 properties: props,
@@ -306,48 +282,20 @@ export function topoTdtVectorLayers(perLayer: Map<string, any[]>, zoom: number):
                     ty: r.ty,
                     zoom: r.zoom,
                     extra: {
-                        raw: { ...(r.rawProps || r.props) },
-                        h: typeof r.props.h === 'number' ? r.props.h : null,
-                        floors: r.props.floors ?? r.props.floor ?? null,
-                        A6: r.props.A6 ?? null,
-                        name: validLabel(r.props.Z5) || validLabel(r.props.name),
+                        h: typeof r.props?.h === 'number' ? r.props.h : null,
                     },
                     partial: !!r.partial,
                 });
             }
-            // respt 挂名（同瓦 elemid → label；跨瓦同 id 在 fillExtra 互补）
-            const nameById = new Map();
-            const respts = perLayer.get('respt') || [];
-            for (const f of respts) {
-                const id = f.props?.elemid;
-                const label = labelFromProps(f.props || {});
-                if (id != null && label && !nameById.has(String(id))) nameById.set(String(id), label);
-            }
             const { features, unionCount, fallbackCount } = mergeIdPolygons(recs, {
-                idProp: 'elemid',
                 fillExtra: (dst: any, src: any) => {
-                    mergeRawProperties(dst.raw, src.raw);
                     if (dst.h == null && src.h != null) dst.h = src.h;
-                    if (dst.floors == null && src.floors != null) dst.floors = src.floors;
-                    if (dst.A6 == null && src.A6 != null) dst.A6 = src.A6;
-                    if (!dst.name && src.name) dst.name = src.name;
                 },
-                props: (ex: any) => {
-                    const p: any = { ...ex.raw, _layer: name };
-                    if (ex.h != null && ex.h > 0) p.height_m = ex.h;
-                    if (ex.floors != null) p.floors = Number(ex.floors);
-                    if (ex.A6 != null) p.A6 = ex.A6;
-                    if (ex.name) p.name = ex.name;
-                    return p;
-                },
+                props: (ex: any) =>
+                    typeof ex.h === 'number' && Number.isFinite(ex.h) && ex.h > 0
+                        ? { height_m: ex.h }
+                        : {},
             });
-            // 完成同 id 全片属性互补后才用 respt 回填，后片自带楼名仍高于挂接标注。
-            for (const feature of features) {
-                if (!validLabel(feature.properties.name)) {
-                    const label = nameById.get(String(feature.properties.elemid));
-                    if (label) feature.properties.name = label;
-                }
-            }
             result = { features, stats: { in: records.length, out: features.length, union: unionCount, fallback: fallbackCount, fused: 0, dedup: 0, review: 0 } };
         } else if (name === 'AP') {
             const recs = [];
@@ -357,20 +305,22 @@ export function topoTdtVectorLayers(perLayer: Map<string, any[]>, zoom: number):
                 if (id == null || (typeof id === 'object')) continue;
                 const rings = bufferClippedRingsOf(r);
                 if (!rings.length) continue;
-                recs.push({ id: String(id), rings, tx: r.tx, ty: r.ty, zoom: r.zoom, extra: { raw: { ...r.props } }, partial: !!r.partial });
+                recs.push({ id: String(id), rings, tx: r.tx, ty: r.ty, zoom: r.zoom, extra: {}, partial: !!r.partial });
             }
             const { features, unionCount, fallbackCount } = mergeIdPolygons(recs, {
                 idProp: 'objectid',
-                fillExtra: (dst: any, src: any) => mergeRawProperties(dst.raw, src.raw),
-                props: (ex: any) => ({ ...ex.raw, _layer: name }),
+                props: () => ({}),
             });
-            for (const ft of features) ft.properties.objectid = Number(ft.properties.objectid);
+            for (const ft of features) {
+                const num = Number(ft.properties.objectid);
+                ft.properties.objectid = Number.isFinite(num) ? num : ft.properties.objectid;
+            }
             result = { features, stats: { in: records.length, out: features.length, union: unionCount, fallback: fallbackCount, fused: 0, dedup: 0, review: 0 } };
         } else if (name === 'CK' || name === 'BM') {
             result = fuseByS8(records, zoom);
         } else if (name === 'BV' || name === 'AR') {
             // BV 行政区划/国界面、AR 低 zoom 面状水体：原样直出，不裁剪不融合
-            result = topoPassthrough(records, zoom);
+            result = topoPassthrough(records, zoom, name);
         } else if (['BI', 'AD', 'respt', 'AF', 'CA', 'BN', 'AX'].includes(name)) {
             result = topoPoints(records, zoom, name);
         } else {

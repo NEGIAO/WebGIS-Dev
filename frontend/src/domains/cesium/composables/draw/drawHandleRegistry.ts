@@ -583,9 +583,9 @@ export function createDrawHandleRegistry({
         requestSceneRender();
     }
 
-    /** 是否正在编辑指定成品 */
-    function isEditing(id: any) {
-        return !!editSession && editSession.id === String(id || '');
+    /** 是否正在编辑指定成品（未传 id 时返回是否有任意成品处于编辑态） */
+    function isEditing(id?: any) {
+        return id === undefined ? !!editSession : !!editSession && editSession.id === String(id || '');
     }
 
     // ────────────────────────── TOC 与句柄控制 ──────────────────────────

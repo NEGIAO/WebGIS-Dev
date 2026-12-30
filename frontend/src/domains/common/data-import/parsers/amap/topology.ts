@@ -104,13 +104,34 @@ export function extractSeamEdges(
     return edges;
 }
 
-/** 整数域要素一次性转 WGS-84 GeoJSON（面要素执行 RFC 7946 绕向与单次闭合）。 */
+/**
+ * 按图层精简高德要素导出属性：
+ * - building 仅保留高度 `height_m`；
+ * - region 仅保留分类 `region_class`；
+ * - poi / road / transit 仅保留名称 `name`；
+ * 其余内部拓扑与瓦片辅助键（tile/layer_tile/mainKey/subKey/_* 等）统一剥离。
+ */
+export function slimAmapProperties(properties: Record<string, any> | undefined): Record<string, any> {
+    if (!properties) return {};
+    const layer = properties.layer;
+    if (layer === 'building') {
+        const h = properties.height_m ?? properties.mainBuildingHeight;
+        return h != null ? { height_m: h } : {};
+    }
+    if (layer === 'region' || (typeof layer === 'string' && layer.startsWith('region_'))) {
+        return properties.region_class ? { region_class: properties.region_class } : {};
+    }
+    return properties.name ? { name: properties.name } : {};
+}
+
+/** 整数域要素一次性转 WGS-84 GeoJSON（面要素执行 RFC 7946 绕向与单次闭合，属性经 slimAmapProperties 精简）。 */
 export function emitAmapGeoJsonFeature(rec: AmapIntFeature): any | null {
     const sw0 = rec.sw0 ?? 0;
+    const properties = slimAmapProperties(rec.properties);
     if (rec.kind === 'point') {
         return {
             type: 'Feature',
-            properties: rec.properties,
+            properties,
             geometry: { type: 'Point', coordinates: globalIntToWgs84(rec.point[0], rec.point[1], sw0) },
         };
     }
@@ -118,7 +139,7 @@ export function emitAmapGeoJsonFeature(rec: AmapIntFeature): any | null {
         if (rec.line.length < 2) return null;
         return {
             type: 'Feature',
-            properties: rec.properties,
+            properties,
             geometry: {
                 type: 'LineString',
                 coordinates: rec.line.map(([r, n]) => globalIntToWgs84(r, n, sw0)),
@@ -133,7 +154,7 @@ export function emitAmapGeoJsonFeature(rec: AmapIntFeature): any | null {
     if (!wgsPolys.length) return null;
     return {
         type: 'Feature',
-        properties: rec.properties,
+        properties,
         geometry:
             wgsPolys.length > 1
                 ? { type: 'MultiPolygon', coordinates: wgsPolys }
@@ -265,16 +286,10 @@ export function stitchAmapBuildings(
         }
         seamUnion += 1;
         const base = recs[idxs[0]];
-        const props: Record<string, any> = {
-            ...base.properties,
-            _seam_merged: 1,
-            _fused_from: idxs.length,
-        };
+        const props: Record<string, any> = { ...base.properties };
         for (const i of idxs) {
             const p = recs[i].properties;
             if (!props.bz && p.bz) props.bz = p.bz;
-            if (!props.name && p.name) props.name = p.name;
-            if (props.uid == null && p.uid != null) props.uid = p.uid;
         }
         out.push({ ...base, polys: merged, properties: props });
     }
@@ -508,20 +523,7 @@ export function stitchAmapRegions(
             }
             seamUnion += 1;
             const base = g[idxs[0]];
-            const props: Record<string, any> = {
-                ...base.properties,
-                _seam_merged: 1,
-                _fused_from: idxs.length,
-            };
-            for (let k = 1; k < idxs.length; k += 1) {
-                const p = g[idxs[k]].properties;
-                if (!props.name && p.name) props.name = p.name;
-                if (props.uid == null && p.uid != null) props.uid = p.uid;
-                if (!props.nameZh && p.nameZh) props.nameZh = p.nameZh;
-                if (!props.nameEng && p.nameEng) props.nameEng = p.nameEng;
-                if (!props.nameLoc && p.nameLoc) props.nameLoc = p.nameLoc;
-            }
-            out.push({ ...base, polys: merged, properties: props });
+            out.push({ ...base, polys: merged });
         }
     }
     return { features: out, seamUnion, fallback };
@@ -563,13 +565,9 @@ export function auditAmapPolygons(
             target.add(B.idx);
         }
     }
-    for (const idx of rev) recs[idx].properties._topo_review = 1;
     let taggedOverlap = 0;
     for (const idx of ovl) {
-        if (!rev.has(idx)) {
-            recs[idx].properties._topo_overlap = 1;
-            taggedOverlap += 1;
-        }
+        if (!rev.has(idx)) taggedOverlap += 1;
     }
     return { review: rev.size, overlap: taggedOverlap };
 }

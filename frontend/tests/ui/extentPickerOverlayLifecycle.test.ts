@@ -47,6 +47,11 @@ vi.mock('@ol/layer/composables/useTileHDRendering', () => ({
 
 import { Instance as ExtentPickerInstance } from '../../src/domains/common/components/ExtentPicker';
 import { Instance as CesiumExtentPickerInstance } from '../../src/domains/common/components/CesiumExtentPicker';
+import {
+    cancelCesiumExtentRenderPump,
+    flushCesiumExtentRender,
+    readCesiumViewExtent,
+} from '../../src/domains/common/components/cesiumExtentFrame';
 import { createMapEventHandlers } from '../../src/domains/ol/composables/useMapEventHandlers';
 import { useCesiumInteractions } from '../../src/domains/cesium/composables/interaction/useCesiumInteractions';
 
@@ -430,5 +435,225 @@ describe('ExtentPicker / CesiumExtentPicker overlay click-through & lifecycle', 
         const saVue = read('src/domains/ol/components/SpatialAnalysisPanel.vue');
         expect(saVue).toContain('ref="extentPickerRef"');
         expect(saTs.match(/this\.extentPickerRef\.value\?\.hideOverlay\?\.\(\)/g)).toHaveLength(2);
+    });
+
+    it('pumps bounded postRender frames and calls dataSourceDisplay.update without stacking listeners', () => {
+        const postRenderListeners: Array<() => void> = [];
+        const update = vi.fn();
+        const requestRender = vi.fn();
+        const viewer = {
+            clock: { currentTime: { tick: 1 } },
+            dataSourceDisplay: { update },
+            scene: {
+                requestRender,
+                postRender: {
+                    addEventListener: vi.fn((fn: () => void) => {
+                        postRenderListeners.push(fn);
+                        return () => {
+                            const idx = postRenderListeners.indexOf(fn);
+                            if (idx >= 0) postRenderListeners.splice(idx, 1);
+                        };
+                    }),
+                    removeEventListener: vi.fn((fn: () => void) => {
+                        const idx = postRenderListeners.indexOf(fn);
+                        if (idx >= 0) postRenderListeners.splice(idx, 1);
+                    }),
+                },
+            },
+        };
+
+        flushCesiumExtentRender(viewer, 3);
+        flushCesiumExtentRender(viewer, 2);
+        expect(update).toHaveBeenCalledTimes(2);
+        expect(update).toHaveBeenCalledWith(viewer.clock.currentTime);
+        expect(postRenderListeners).toHaveLength(1);
+        expect(requestRender).toHaveBeenCalledTimes(2);
+
+        // Pump until remaining reaches 0 -> listener removes itself cleanly.
+        postRenderListeners[0]();
+        postRenderListeners[0]();
+        postRenderListeners[0]();
+        expect(postRenderListeners).toHaveLength(0);
+        expect(requestRender).toHaveBeenCalledTimes(4);
+
+        // Manual cancel detaches active pump immediately.
+        flushCesiumExtentRender(viewer, 5);
+        expect(postRenderListeners).toHaveLength(1);
+        cancelCesiumExtentRenderPump(viewer);
+        expect(postRenderListeners).toHaveLength(0);
+    });
+
+    it('falls back to viewport sampling when computeViewRectangle returns null and rebuilds stale Cesium overlays', async () => {
+        const entities: any[] = [];
+        const handlers: Record<string, (m?: any) => void> = {};
+        const requestRender = vi.fn();
+        const controller = { enableRotate: true, enableTranslate: true, enableTilt: true };
+        const viewer: any = {
+            clock: { currentTime: 1 },
+            dataSourceDisplay: { update: vi.fn() },
+            scene: {
+                canvas: { clientWidth: 1000, clientHeight: 800 },
+                globe: {
+                    ellipsoid: {},
+                    pick: vi.fn((ray: any) => ({ x: 112 + ray.x / 1000, y: 34 + (800 - ray.y) / 800 })),
+                },
+                screenSpaceCameraController: controller,
+                requestRender,
+            },
+            camera: {
+                computeViewRectangle: vi.fn(() => undefined),
+                getPickRay: vi.fn((pos: any) => pos),
+                pickEllipsoid: vi.fn(() => null),
+            },
+            entities: {
+                add: vi.fn((def: any) => {
+                    const e = { ...def, show: true };
+                    entities.push(e);
+                    return e;
+                }),
+                contains: (e: any) => entities.includes(e),
+                remove: vi.fn((e: any) => {
+                    const idx = entities.indexOf(e);
+                    if (idx >= 0) entities.splice(idx, 1);
+                }),
+            },
+        };
+        const Cesium = {
+            Cartesian2: class { constructor(public x: number, public y: number) {} },
+            Cartographic: { fromCartesian: (p: any) => ({ longitude: p.x, latitude: p.y }) },
+            Math: { toDegrees: (v: number) => v },
+            Rectangle: { fromDegrees: (w: number, s: number, e: number, n: number) => ({ w, s, e, n }) },
+            Color: { fromCssColorString: () => ({}) },
+            ScreenSpaceEventHandler: class {
+                setInputAction(fn: any, type: string) { handlers[type] = fn; }
+                destroy() {}
+            },
+            ScreenSpaceEventType: {
+                LEFT_DOWN: 'LEFT_DOWN',
+                MOUSE_MOVE: 'MOUSE_MOVE',
+                LEFT_UP: 'LEFT_UP',
+                RIGHT_CLICK: 'RIGHT_CLICK',
+            },
+        };
+
+        const sampled = readCesiumViewExtent(
+            viewer,
+            null,
+            (b) => b,
+            (b) => b,
+            Cesium,
+        );
+        expect(sampled).not.toBeNull();
+        expect(sampled![2]).toBeGreaterThan(sampled![0]);
+        expect(sampled![3]).toBeGreaterThan(sampled![1]);
+
+        const props = reactive({
+            getViewer: () => viewer,
+            getCesium: () => Cesium,
+            showOverlay: true,
+            active: true,
+            disabled: false,
+            aspectRatio: null as number | null,
+            currentViewAspectRatio: null as number | null,
+            allowFile: true,
+            allowToc: true,
+            tocExtentSources: [] as any[],
+        });
+        const scope = effectScope();
+        let instance!: CesiumExtentPickerInstance;
+        scope.run(() => {
+            instance = new CesiumExtentPickerInstance(props as any, { emit: vi.fn() } as any);
+        });
+
+        instance.getMapViewExtent();
+        expect(entities.length).toBeGreaterThan(0);
+        expect(viewer.dataSourceDisplay.update).toHaveBeenCalled();
+
+        // Simulate external entities.removeAll() -> revealOverlay must rebuild entities rather than toggling ghosts.
+        instance.hideOverlay();
+        entities.length = 0;
+        instance.revealOverlay();
+        expect(entities.length).toBeGreaterThan(0);
+        expect(entities.every((e) => e.show === true)).toBe(true);
+
+        // startPick locks all three camera controls; RIGHT_CLICK cancels, restores controls and previous overlay.
+        instance.startPick();
+        expect(instance.picking.value).toBe(true);
+        expect(controller.enableRotate).toBe(false);
+        expect(controller.enableTranslate).toBe(false);
+        expect(controller.enableTilt).toBe(false);
+        handlers.RIGHT_CLICK();
+        expect(instance.picking.value).toBe(false);
+        expect(controller.enableRotate).toBe(true);
+        expect(controller.enableTranslate).toBe(true);
+        expect(controller.enableTilt).toBe(true);
+        expect(entities.length).toBeGreaterThan(0);
+        scope.stop();
+    });
+
+    it('recovers OL ExtentPicker on DragBox boxcancel and rebuilds detached overlay layer on reveal', () => {
+        const layers: any[] = [];
+        let activeInteraction: any = null;
+        const render = vi.fn();
+        const map = {
+            addLayer: vi.fn((l: any) => layers.push(l)),
+            removeLayer: vi.fn((l: any) => {
+                const idx = layers.indexOf(l);
+                if (idx >= 0) layers.splice(idx, 1);
+            }),
+            addInteraction: vi.fn((inter: any) => { activeInteraction = inter; }),
+            removeInteraction: vi.fn((inter: any) => {
+                if (activeInteraction === inter) activeInteraction = null;
+            }),
+            getLayers: () => ({ getArray: () => layers }),
+            render,
+        };
+        const props = reactive({
+            showOverlay: true,
+            active: true,
+            disabled: false,
+            aspectRatio: null as number | null,
+            currentViewAspectRatio: 1 as number | null,
+            allowFile: true,
+            allowToc: true,
+            tocExtentSources: [] as any[],
+        });
+        const scope = effectScope();
+        let instance!: ExtentPickerInstance;
+        scope.run(() => {
+            instance = new ExtentPickerInstance(props as any, { emit: vi.fn() } as any);
+        });
+        (instance as any).olMapRef = ref(map);
+
+        instance.applyExtent4326([114.0, 34.0, 114.1, 34.1], 'draw');
+        expect(layers).toHaveLength(1);
+        expect(render).toHaveBeenCalled();
+
+        // Short click triggers boxcancel -> picking must exit and prior overlay must be restored.
+        const origDocument = (globalThis as any).document;
+        (globalThis as any).document = {
+            createElement: () => ({ className: '', style: {} }),
+            documentElement: { dataset: {}, className: '' },
+        };
+        try {
+            instance.startPick();
+            expect(instance.picking.value).toBe(true);
+            expect(layers[0].getVisible()).toBe(false);
+            activeInteraction.dispatchEvent({ type: 'boxcancel' });
+            expect(instance.picking.value).toBe(false);
+            expect(layers[0].getVisible()).toBe(true);
+        } finally {
+            (globalThis as any).document = origDocument;
+        }
+
+        // External removal of overlay layer -> revealOverlay must recreate it and trigger render.
+        instance.hideOverlay();
+        layers.length = 0;
+        render.mockClear();
+        instance.revealOverlay();
+        expect(layers).toHaveLength(1);
+        expect(layers[0].getVisible()).toBe(true);
+        expect(render).toHaveBeenCalled();
+        scope.stop();
     });
 });

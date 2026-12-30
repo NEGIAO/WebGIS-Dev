@@ -1,66 +1,63 @@
 /**
  * 功能名称：3D Tiles 逐顶点地形贴合（贴地 3.0）
- * 日    期：2026/12/14
- *
- * 背景：整体 `modelMatrix` 只能做一次刚性垂直平移。当一整套 Tileset 共享同一底部
- * 高度、而地形起伏达到数百米时，数学上不存在能同时贴合的单一平移量（p75 配准必然
- * 留下一半悬空或一半埋入）。本模块把「配准」从刚体变换升级为顶点位移：
- *
- *   1. 按 Tileset 足迹构建 ENU 规则网格，经统一地形网关采样地面高程；
- *   2. 把 `地形高程 - 数据底部高程` 编码成单通道浮点纹理；
- *   3. 用 Cesium 官方 `CustomShader` 在顶点着色器里双线性采样该位移量，
- *      沿当地法线（ECEF 径向）推动顶点，从而逐顶点贴合地形。
- *
- * 约束与边界（与 Docs/Architecture/cesium-rendering-and-ground-placement.md 一致）：
- * - 只适用于「底部近似平坦」的模型类数据（建筑白膜 / 分块城市模型）。倾斜摄影等
- *   连续表面若逐顶点拉平会破坏真实几何，调用方必须先用 `isConformEligible` 判断；
- * - 位移量是低频（网格间距 100~1000m）校正，不能消除单体建筑自身的高程错误；
- * - 网格纹理常驻显存（33×33×4B ≈ 4KB），切换地形时重建，删除图层时释放。
- *
- * 不使用任何瓦片私有字段或 GPU Buffer 回读，仅依赖公开 API：
- * `Cesium3DTileset.customShader`、`Cesium.CustomShader`、`Cesium.Texture`。
+ * 仅依赖公开 API：`Cesium3DTileset.customShader`、`Cesium.CustomShader`、`Cesium.TextureUniform`。
+ * 只适用于底部近似平坦的建筑类模型（需先经 `isConformEligible` 判断）。
  */
 
 import { sampleTerrainBatch } from '../../../terrain/terrainSampling';
 
-/** 默认网格边长（采样点数 = size²）。33² = 1089 点，与既有配准采样预算同量级。 */
 export const DEFAULT_CONFORM_GRID_SIZE = 33;
-/** 网格上限：65² = 4225 点，仅在极大范围且用户显式要求时使用。 */
-export const MAX_CONFORM_GRID_SIZE = 65;
-/** 单边最大覆盖范围（米）：超过此值网格间距过粗，逐顶点校正失去意义。 */
+export const MIN_CONFORM_GRID_SIZE = 17;
+export const MAX_CONFORM_GRID_SIZE = 193;
+export const MAX_CONFORM_POINTS = 16641;
+export const TARGET_CONFORM_SPACING = 50;
+export const TARGET_DETAIL_SPACING = 20;
+export const MAX_DETAIL_POINTS = 9409;
 export const MAX_CONFORM_SPAN = 40000;
-/** 有效采样覆盖率下限：地形空洞过多时不得用半张图位移整幅模型。 */
 export const MIN_CONFORM_COVERAGE = 0.7;
-/** 位移量钳位（米）：超出量级基本意味着垂直基准错误，不应靠顶点位移掩盖。 */
 export const MAX_CONFORM_DELTA = 1200;
+const TERRAIN_SAMPLE_CHUNK_SIZE = 1500;
 
 export interface TerrainConformGrid {
-    /** 网格边长（每边采样点数） */
     size: number;
-    /** 行主序位移量（米），index = row * size + col，row 沿北、col 沿东 */
+    cols: number;
+    rows: number;
+    /** 行主序完整位移量（米）：terrain - baseH（row 沿北、col 沿东） */
     deltas: Float32Array;
-    /** 有效采样数 */
+    /** 扣除 baselineOffset 后的残差位移量（米），上传至着色器纹理 */
+    residualDeltas: Float32Array;
+    /** 刚性基线抬升（米）：由 modelMatrix 承担 */
+    baselineOffset: number;
     validCount: number;
-    /** 有效采样占比 0~1 */
     coverage: number;
-    /** ENU 覆盖半边长（米） */
     halfSpanX: number;
     halfSpanY: number;
-    /** 位移统计，用于提示与诊断 */
+    originLon: number;
+    originLat: number;
     minDelta: number;
     maxDelta: number;
     maxAbsDelta: number;
-    /** 网格间距（米），等于 2*halfSpan/(size-1) */
+    spacingX: number;
+    spacingY: number;
     spacing: number;
-    /** 数据底部高程（米），位移基准 */
     baseH: number;
+    detailOffsetX?: number;
+    detailOffsetY?: number;
+}
+
+export interface TightConformBounds {
+    originLon: number;
+    originLat: number;
+    center: any;
+    halfSpanX: number;
+    halfSpanY: number;
 }
 
 export interface TerrainConformState {
     grid: TerrainConformGrid;
-    /** ECEF → 网格 ENU 的逆变换 */
+    detailGrid?: TerrainConformGrid | null;
+    baselineOffset: number;
     fixedToEnu: any;
-    /** 材质模块合成的 shader（仅记录引用，便于诊断） */
     shader: any;
 }
 
@@ -98,73 +95,189 @@ export function isConformEligible(baseHeights: number[], terrainRelief: number) 
     return dataRelief <= Math.max(8, Math.min(30, relief * 0.1));
 }
 
-/**
- * 构建 ENU 地形高度网格。
- *
- * @param options.viewer Cesium Viewer
- * @param options.Cesium Cesium 命名空间
- * @param options.center 数据包围球中心（ECEF，米）
- * @param options.radius 数据包围球半径（米）
- * @param options.baseH 数据底部高程（米），位移 = 地形高程 - baseH
- * @param options.size 网格边长，缺省 33
- * @returns 网格；采样覆盖不足/地形不可用时返回 null
- */
-export async function buildTerrainConformGrid({
-    viewer,
-    Cesium,
-    center,
-    radius,
-    baseH,
-    size = DEFAULT_CONFORM_GRID_SIZE,
+/** 计算紧贴采样足迹（或根 boundingVolume）的 ENU 矩形包络并重居中。 */
+export function computeTightConformBounds({
+    Cesium, tileset, samples = [], rootJson = null,
 }: {
-    viewer: any;
     Cesium: any;
-    center: any;
-    radius: number;
-    baseH: number;
-    size?: number;
-}): Promise<TerrainConformGrid | null> {
-    if (!viewer?.terrainProvider || !Cesium?.Cartographic || !center) return null;
-    const provider = viewer.terrainProvider;
-    if (provider.constructor === Cesium.EllipsoidTerrainProvider) return null;
+    tileset: any;
+    samples?: Array<{ lonRad?: number; latRad?: number; footprint?: { west: number; south: number; east: number; north: number } }>;
+    rootJson?: any;
+}): TightConformBounds | null {
+    const rawCenter = tileset?.boundingSphere?.center;
+    const fallbackCarto = Cesium?.Cartographic && rawCenter ? Cesium.Cartographic.fromCartesian(rawCenter) : null;
+    if (!fallbackCarto) return null;
 
-    const n = Math.max(5, Math.min(MAX_CONFORM_GRID_SIZE, Math.round(Number(size) || DEFAULT_CONFORM_GRID_SIZE)));
-    const halfSpan = Math.max(50, Math.min(MAX_CONFORM_SPAN / 2, Number(radius) || 0));
-    const base = Number(baseH);
-    if (!Number.isFinite(base)) return null;
+    const initOrigin = Cesium.Cartesian3.fromRadians(fallbackCarto.longitude, fallbackCarto.latitude, 0.0);
+    const initEnuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(initOrigin);
+    const initFixedToEnu = Cesium.Matrix4.inverse(initEnuToFixed, new Cesium.Matrix4());
+    const tmpEnu = new Cesium.Cartesian3();
+    let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+    const extendPoint = (world: any) => {
+        Cesium.Matrix4.multiplyByPoint(initFixedToEnu, world, tmpEnu);
+        if (!Number.isFinite(tmpEnu.x) || !Number.isFinite(tmpEnu.y)) return;
+        if (tmpEnu.x < minE) minE = tmpEnu.x;
+        if (tmpEnu.x > maxE) maxE = tmpEnu.x;
+        if (tmpEnu.y < minN) minN = tmpEnu.y;
+        if (tmpEnu.y > maxN) maxN = tmpEnu.y;
+    };
+    const extendLonLat = (lonRad: number, latRad: number) => {
+        if (Number.isFinite(lonRad) && Number.isFinite(latRad)) extendPoint(Cesium.Cartesian3.fromRadians(lonRad, latRad, 0.0));
+    };
 
-    const carto = Cesium.Cartographic.fromCartesian(center);
-    if (!carto) return null;
-    const origin = Cesium.Cartesian3.fromRadians(carto.longitude, carto.latitude, 0.0);
-    const enuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(origin);
-
-    const denom = n - 1;
-    const positions: any[] = [];
-    // 行沿北（+y）、列沿东（+x）；行主序上传，v 轴与北向一致。
-    for (let row = 0; row < n; row++) {
-        const north = ((row / denom) - 0.5) * halfSpan * 2;
-        for (let col = 0; col < n; col++) {
-            const east = ((col / denom) - 0.5) * halfSpan * 2;
-            const world = Cesium.Matrix4.multiplyByPoint(
-                enuToFixed, new Cesium.Cartesian3(east, north, 0), new Cesium.Cartesian3(),
-            );
-            positions.push(Cesium.Cartographic.fromCartesian(world));
+    for (const s of samples || []) {
+        const fp = s?.footprint;
+        if (fp && [fp.west, fp.south, fp.east, fp.north].every(Number.isFinite)) {
+            extendLonLat(fp.west, fp.south); extendLonLat(fp.east, fp.south);
+            extendLonLat(fp.west, fp.north); extendLonLat(fp.east, fp.north);
+        } else if (Number.isFinite(Number(s?.lonRad)) && Number.isFinite(Number(s?.latRad))) {
+            extendLonLat(Number(s.lonRad), Number(s.latRad));
         }
     }
 
-    const results = await sampleTerrainBatch(viewer, Cesium, positions);
-    if (!Array.isArray(results) || results.length !== positions.length) return null;
+    if (!Number.isFinite(maxE - minE) || maxE - minE < 10 || maxN - minN < 10) {
+        minE = Infinity; maxE = -Infinity; minN = Infinity; maxN = -Infinity;
+        const bv = rootJson?.root?.boundingVolume;
+        if (Array.isArray(bv?.region) && bv.region.length >= 6) {
+            const r = bv.region.map(Number);
+            if (r.slice(0, 4).every(Number.isFinite)) {
+                extendLonLat(r[0], r[1]); extendLonLat(r[2], r[1]);
+                extendLonLat(r[0], r[3]); extendLonLat(r[2], r[3]);
+            }
+        } else if (Array.isArray(bv?.box) && bv.box.length >= 12) {
+            const b = bv.box.map(Number);
+            if (b.every(Number.isFinite)) {
+                const t = Array.isArray(rootJson?.root?.transform) && rootJson.root.transform.length === 16
+                    ? Cesium.Matrix4.fromColumnMajorArray(rootJson.root.transform) : Cesium.Matrix4.IDENTITY;
+                const corner = new Cesium.Cartesian3(), world = new Cesium.Cartesian3();
+                for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+                    corner.x = b[0] + sx * b[3] + sy * b[6] + sz * b[9];
+                    corner.y = b[1] + sx * b[4] + sy * b[7] + sz * b[10];
+                    corner.z = b[2] + sx * b[5] + sy * b[8] + sz * b[11];
+                    extendPoint(Cesium.Matrix4.multiplyByPoint(t, corner, world));
+                }
+            }
+        }
+    }
 
-    const deltas = new Float32Array(n * n);
-    const validMask = new Uint8Array(n * n);
-    let validCount = 0;
-    let minDelta = Infinity;
-    let maxDelta = -Infinity;
+    const spanX = maxE - minE, spanY = maxN - minN;
+    if (!Number.isFinite(spanX) || !Number.isFinite(spanY) || spanX < 10 || spanY < 10) {
+        const r = Math.max(50, Number(tileset?.boundingSphere?.radius) || 0);
+        return { originLon: fallbackCarto.longitude, originLat: fallbackCarto.latitude, center: initOrigin, halfSpanX: r, halfSpanY: r };
+    }
+    const midWorld = Cesium.Matrix4.multiplyByPoint(
+        initEnuToFixed, new Cesium.Cartesian3((minE + maxE) * 0.5, (minN + maxN) * 0.5, 0), new Cesium.Cartesian3(),
+    );
+    const midCarto = Cesium.Cartographic.fromCartesian(midWorld) || fallbackCarto;
+    const pad = Math.min(250, Math.max(30, Math.max(spanX, spanY) * 0.02));
+    return {
+        originLon: midCarto.longitude, originLat: midCarto.latitude,
+        center: Cesium.Cartesian3.fromRadians(midCarto.longitude, midCarto.latitude, 0.0),
+        halfSpanX: Math.max(50, spanX * 0.5 + pad),
+        halfSpanY: Math.max(50, spanY * 0.5 + pad),
+    };
+}
+
+/**
+ * 按矩形长宽比计算各向异性网格行列数（先按总点数缩放，再钳位单轴上限）。
+ */
+export function resolveConformGridDimensions(
+    halfSpanX: number,
+    halfSpanY: number,
+    options: { size?: number; targetSpacing?: number; maxPoints?: number } = {},
+): { cols: number; rows: number } {
+    if (options.size !== undefined && Number.isFinite(Number(options.size))) {
+        const n = Math.max(5, Math.min(MAX_CONFORM_GRID_SIZE, Math.round(Number(options.size))));
+        return { cols: n, rows: n };
+    }
+    const spacing = Math.max(1, Number(options.targetSpacing) || TARGET_CONFORM_SPACING);
+    const maxPts = Math.max(25, Math.round(Number(options.maxPoints) || MAX_CONFORM_POINTS));
+    let cols = Math.max(MIN_CONFORM_GRID_SIZE, Math.ceil((halfSpanX * 2) / spacing) + 1);
+    let rows = Math.max(MIN_CONFORM_GRID_SIZE, Math.ceil((halfSpanY * 2) / spacing) + 1);
+    if (cols * rows > maxPts) {
+        const scale = Math.sqrt(maxPts / (cols * rows));
+        cols = Math.max(MIN_CONFORM_GRID_SIZE, Math.floor(cols * scale));
+        rows = Math.max(MIN_CONFORM_GRID_SIZE, Math.floor(rows * scale));
+    }
+    cols = Math.min(MAX_CONFORM_GRID_SIZE, cols);
+    rows = Math.min(MAX_CONFORM_GRID_SIZE, rows);
+    while (cols * rows > maxPts && (cols > MIN_CONFORM_GRID_SIZE || rows > MIN_CONFORM_GRID_SIZE)) {
+        if (cols >= rows && cols > MIN_CONFORM_GRID_SIZE) cols--;
+        else if (rows > MIN_CONFORM_GRID_SIZE) rows--;
+    }
+    return { cols, rows };
+}
+
+function computeMedianValid(values: Float32Array, validMask: Uint8Array): number {
+    const valid: number[] = [];
+    for (let i = 0; i < values.length; i++) {
+        if (validMask[i]) valid.push(values[i]);
+    }
+    if (!valid.length) return 0;
+    valid.sort((a, b) => a - b);
+    const mid = (valid.length - 1) * 0.5;
+    const lo = Math.floor(mid);
+    const hi = Math.ceil(mid);
+    return valid[lo] + (valid[hi] - valid[lo]) * (mid - lo);
+}
+
+export async function buildTerrainConformGrid({
+    viewer, Cesium, center, radius, baseH, size,
+    halfSpanX: optHalfSpanX, halfSpanY: optHalfSpanY,
+    originLon: optOriginLon, originLat: optOriginLat,
+    targetSpacing = TARGET_CONFORM_SPACING, maxPoints = MAX_CONFORM_POINTS, forcedBaselineOffset,
+}: {
+    viewer: any; Cesium: any; center: any; radius: number; baseH: number; size?: number;
+    halfSpanX?: number; halfSpanY?: number; originLon?: number; originLat?: number;
+    targetSpacing?: number; maxPoints?: number; forcedBaselineOffset?: number;
+}): Promise<TerrainConformGrid | null> {
+    if (!viewer?.terrainProvider || !Cesium?.Cartographic || !center) return null;
+    if (viewer.terrainProvider.constructor === Cesium.EllipsoidTerrainProvider) return null;
+
+    const fallbackHalfSpan = Math.max(50, Math.min(MAX_CONFORM_SPAN / 2, Number(radius) || 0));
+    const clampSpan = (v: number | undefined) => Number.isFinite(Number(v))
+        ? Math.max(50, Math.min(MAX_CONFORM_SPAN / 2, Number(v))) : fallbackHalfSpan;
+    const halfSpanX = clampSpan(optHalfSpanX), halfSpanY = clampSpan(optHalfSpanY);
+    const base = Number(baseH);
+    if (!Number.isFinite(base)) return null;
+
+    let originLon = Number(optOriginLon), originLat = Number(optOriginLat);
+    if (!Number.isFinite(originLon) || !Number.isFinite(originLat)) {
+        const carto = Cesium.Cartographic.fromCartesian(center);
+        if (!carto) return null;
+        originLon = carto.longitude; originLat = carto.latitude;
+    }
+
+    const { cols, rows } = resolveConformGridDimensions(halfSpanX, halfSpanY, { size, targetSpacing, maxPoints });
+    const enuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromRadians(originLon, originLat, 0.0));
+    const denomX = Math.max(1, cols - 1), denomY = Math.max(1, rows - 1);
+    const positions: any[] = [];
+    for (let row = 0; row < rows; row++) {
+        const north = ((row / denomY) - 0.5) * halfSpanY * 2;
+        for (let col = 0; col < cols; col++) {
+            const east = ((col / denomX) - 0.5) * halfSpanX * 2;
+            positions.push(Cesium.Cartographic.fromCartesian(
+                Cesium.Matrix4.multiplyByPoint(enuToFixed, new Cesium.Cartesian3(east, north, 0), new Cesium.Cartesian3()),
+            ));
+        }
+    }
+
+    const results: any[] = [];
+    for (let start = 0; start < positions.length; start += TERRAIN_SAMPLE_CHUNK_SIZE) {
+        const chunk = positions.slice(start, start + TERRAIN_SAMPLE_CHUNK_SIZE);
+        const chunkResults = await sampleTerrainBatch(viewer, Cesium, chunk);
+        if (!Array.isArray(chunkResults) || chunkResults.length !== chunk.length) return null;
+        for (let i = 0; i < chunkResults.length; i++) results.push(chunkResults[i]);
+    }
+    if (results.length !== positions.length) return null;
+
+    const deltas = new Float32Array(rows * cols);
+    const validMask = new Uint8Array(rows * cols);
+    let validCount = 0, minDelta = Infinity, maxDelta = -Infinity;
     for (let i = 0; i < results.length; i++) {
         const h = Number(results[i]?.height);
         if (!Number.isFinite(h)) continue;
-        validCount++;
-        validMask[i] = 1;
+        validCount++; validMask[i] = 1;
         const delta = Math.max(-MAX_CONFORM_DELTA, Math.min(MAX_CONFORM_DELTA, h - base));
         deltas[i] = delta;
         if (delta < minDelta) minDelta = delta;
@@ -173,63 +286,120 @@ export async function buildTerrainConformGrid({
     const coverage = validCount / positions.length;
     if (coverage < MIN_CONFORM_COVERAGE || !Number.isFinite(minDelta)) return null;
 
-    // 空洞点用邻域均值补齐：留 0 会在模型上留下一个「钉住」的顶点。
-    fillHoles(deltas, validMask, n);
-
+    fillHoles(deltas, validMask, cols, rows);
+    const baselineOffset = Number.isFinite(Number(forcedBaselineOffset))
+        ? Number(forcedBaselineOffset)
+        : computeMedianValid(deltas, validMask);
+    const residualDeltas = new Float32Array(deltas.length);
     let maxAbsDelta = 0;
     for (let i = 0; i < deltas.length; i++) {
+        if (!validMask[i]) deltas[i] = baselineOffset;
+        residualDeltas[i] = deltas[i] - baselineOffset;
         const abs = Math.abs(deltas[i]);
         if (abs > maxAbsDelta) maxAbsDelta = abs;
     }
-
+    const spacingX = (halfSpanX * 2) / denomX, spacingY = (halfSpanY * 2) / denomY;
     return {
-        size: n,
-        deltas,
-        validCount,
-        coverage,
-        halfSpanX: halfSpan,
-        halfSpanY: halfSpan,
-        minDelta,
-        maxDelta,
-        maxAbsDelta,
-        spacing: (halfSpan * 2) / denom,
-        baseH: base,
+        size: Math.max(cols, rows), cols, rows, deltas, residualDeltas, baselineOffset,
+        validCount, coverage, halfSpanX, halfSpanY, originLon, originLat,
+        minDelta, maxDelta, maxAbsDelta, spacingX, spacingY, spacing: Math.max(spacingX, spacingY), baseH: base,
     };
 }
 
+/** 构建视野局部高密子网格（与全局网格共享 baselineOffset，边缘平滑融合）。 */
+export async function buildDetailConformGrid({
+    viewer, Cesium, globalGrid, region, baseH,
+}: {
+    viewer: any; Cesium: any; globalGrid: TerrainConformGrid;
+    region: { west: number; south: number; east: number; north: number }; baseH: number;
+}): Promise<TerrainConformGrid | null> {
+    if (!globalGrid || !region || !Cesium?.Cartographic || globalGrid.spacing <= TARGET_DETAIL_SPACING * 1.25) return null;
+    const wRad = Cesium.Math.toRadians(Number(region.west)), eRad = Cesium.Math.toRadians(Number(region.east));
+    const sRad = Cesium.Math.toRadians(Number(region.south)), nRad = Cesium.Math.toRadians(Number(region.north));
+    if (![wRad, eRad, sRad, nRad].every(Number.isFinite) || sRad > nRad) return null;
+
+    const globalEnuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(
+        Cesium.Cartesian3.fromRadians(globalGrid.originLon, globalGrid.originLat, 0.0),
+    );
+    const globalFixedToEnu = Cesium.Matrix4.inverse(globalEnuToFixed, new Cesium.Matrix4());
+    const tmp = new Cesium.Cartesian3();
+    let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+    for (const lat of [sRad, nRad]) for (const lon of [wRad, eRad]) {
+        Cesium.Matrix4.multiplyByPoint(globalFixedToEnu, Cesium.Cartesian3.fromRadians(lon, lat, 0.0), tmp);
+        if (!Number.isFinite(tmp.x) || !Number.isFinite(tmp.y)) continue;
+        if (tmp.x < minE) minE = tmp.x;
+        if (tmp.x > maxE) maxE = tmp.x;
+        if (tmp.y < minN) minN = tmp.y;
+        if (tmp.y > maxN) maxN = tmp.y;
+    }
+    if (!Number.isFinite(maxE - minE) || !Number.isFinite(maxN - minN)) return null;
+
+    const marginX = (maxE - minE) * 0.1, marginY = (maxN - minN) * 0.1;
+    const cMinE = Math.max(-globalGrid.halfSpanX, minE - marginX), cMaxE = Math.min(globalGrid.halfSpanX, maxE + marginX);
+    const cMinN = Math.max(-globalGrid.halfSpanY, minN - marginY), cMaxN = Math.min(globalGrid.halfSpanY, maxN + marginY);
+    if (cMaxE - cMinE < 50 || cMaxN - cMinN < 50) return null;
+    const halfSpanX = (cMaxE - cMinE) * 0.5, halfSpanY = (cMaxN - cMinN) * 0.5;
+    if (halfSpanX >= globalGrid.halfSpanX * 0.85 && halfSpanY >= globalGrid.halfSpanY * 0.85) return null;
+
+    const detailOffsetX = (cMinE + cMaxE) * 0.5, detailOffsetY = (cMinN + cMaxN) * 0.5;
+    const detailCarto = Cesium.Cartographic.fromCartesian(
+        Cesium.Matrix4.multiplyByPoint(globalEnuToFixed, new Cesium.Cartesian3(detailOffsetX, detailOffsetY, 0.0), new Cesium.Cartesian3()),
+    );
+    if (!detailCarto) return null;
+    const detailGrid = await buildTerrainConformGrid({
+        viewer, Cesium,
+        center: Cesium.Cartesian3.fromRadians(detailCarto.longitude, detailCarto.latitude, 0.0),
+        radius: Math.max(halfSpanX, halfSpanY), halfSpanX, halfSpanY,
+        originLon: detailCarto.longitude, originLat: detailCarto.latitude,
+        targetSpacing: TARGET_DETAIL_SPACING, maxPoints: MAX_DETAIL_POINTS,
+        forcedBaselineOffset: globalGrid.baselineOffset, baseH,
+    });
+    if (!detailGrid) return null;
+    detailGrid.detailOffsetX = detailOffsetX; detailGrid.detailOffsetY = detailOffsetY;
+    return detailGrid;
+}
+
 /**
- * 用邻域均值补齐采样失败点。只有 `validMask === 0` 的点会被改写，
- * 合法的高程（含真实 0 位移）不受影响；边缘无效点保持 0（不位移），避免外扩。
- * @param deltas 行主序位移量（原地修改）
- * @param validMask 行主序有效位（1 = 采样成功）
- * @param n 边长
+ * 用邻域均值补齐采样失败点（支持矩形 cols × rows，双缓冲避免光栅序污染，含边缘点）。
+ * 只有 `validMask === 0` 的点会被改写，合法的高程（含真实 0 位移）不受影响。
  */
-function fillHoles(deltas: Float32Array, validMask: Uint8Array, n: number) {
+function fillHoles(deltas: Float32Array, validMask: Uint8Array, cols: number, rows: number) {
     for (let pass = 0; pass < 2; pass++) {
+        const nextDeltas = new Float32Array(deltas);
+        const nextValid = new Uint8Array(validMask);
         let changed = false;
-        for (let row = 1; row < n - 1; row++) {
-            for (let col = 1; col < n - 1; col++) {
-                const idx = row * n + col;
+        for (let row = 0; row < rows; row++) {
+            const isBorderRow = row === 0 || row === rows - 1;
+            const rMin = Math.max(0, row - 1);
+            const rMax = Math.min(rows - 1, row + 1);
+            for (let col = 0; col < cols; col++) {
+                const idx = row * cols + col;
                 if (validMask[idx]) continue;
+                const isBorder = isBorderRow || col === 0 || col === cols - 1;
+                const cMin = Math.max(0, col - 1);
+                const cMax = Math.min(cols - 1, col + 1);
                 let sum = 0;
                 let count = 0;
-                for (let dr = -1; dr <= 1; dr++) {
-                    for (let dc = -1; dc <= 1; dc++) {
-                        if (!dr && !dc) continue;
-                        const nIdx = (row + dr) * n + (col + dc);
+                for (let nr = rMin; nr <= rMax; nr++) {
+                    for (let nc = cMin; nc <= cMax; nc++) {
+                        if (nr === row && nc === col) continue;
+                        const nIdx = nr * cols + nc;
                         if (!validMask[nIdx]) continue;
                         sum += deltas[nIdx];
                         count++;
                     }
                 }
-                if (count >= 3) {
-                    deltas[idx] = sum / count;
-                    validMask[idx] = 1;
+                const minNeighbors = isBorder ? 2 : 3;
+                if (count >= minNeighbors) {
+                    nextDeltas[idx] = sum / count;
+                    nextValid[idx] = 1;
                     changed = true;
                 }
             }
         }
         if (!changed) break;
+        deltas.set(nextDeltas);
+        validMask.set(nextValid);
     }
 }
 
@@ -246,17 +416,36 @@ function fillHoles(deltas: Float32Array, validMask: Uint8Array, n: number) {
  */
 export const TERRAIN_CONFORM_GLSL = `
 // R32F 纹理在 WebGL2 中默认不可线性过滤，这里手工做 4 抽头双线性。
+// uv=0 精准对齐 texel 0 中心、uv=1 对齐 texel (res-1) 中心，消除半像素缩放错位。
 float conformSample(vec2 uv) {
     vec2 res = u_conformTexSize;
-    vec2 p = clamp(uv, vec2(0.0), vec2(1.0)) * res - 0.5;
+    vec2 maxIdx = max(res - vec2(1.0), vec2(0.0));
+    vec2 p = clamp(uv, vec2(0.0), vec2(1.0)) * maxIdx;
     vec2 base = floor(p);
     vec2 f = p - base;
+    vec2 nextIdx = min(base + vec2(1.0), maxIdx);
     vec2 t00 = (base + 0.5) / res;
-    vec2 t11 = (base + 1.5) / res;
+    vec2 t11 = (nextIdx + 0.5) / res;
     float h00 = texture(u_conformHeight, t00).r;
     float h10 = texture(u_conformHeight, vec2(t11.x, t00.y)).r;
     float h01 = texture(u_conformHeight, vec2(t00.x, t11.y)).r;
     float h11 = texture(u_conformHeight, t11).r;
+    return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+
+float conformSampleDetail(vec2 uv) {
+    vec2 res = u_conformDetailTexSize;
+    vec2 maxIdx = max(res - vec2(1.0), vec2(0.0));
+    vec2 p = clamp(uv, vec2(0.0), vec2(1.0)) * maxIdx;
+    vec2 base = floor(p);
+    vec2 f = p - base;
+    vec2 nextIdx = min(base + vec2(1.0), maxIdx);
+    vec2 t00 = (base + 0.5) / res;
+    vec2 t11 = (nextIdx + 0.5) / res;
+    float h00 = texture(u_conformDetailHeight, t00).r;
+    float h10 = texture(u_conformDetailHeight, vec2(t11.x, t00.y)).r;
+    float h01 = texture(u_conformDetailHeight, vec2(t00.x, t11.y)).r;
+    float h11 = texture(u_conformDetailHeight, t11).r;
     return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
@@ -267,7 +456,16 @@ vec3 terrainConformDisplace(vec3 positionMC) {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return positionMC;
     }
-    float delta = conformSample(uv) * u_conformStrength;
+    float delta = conformSample(uv);
+    if (u_conformDetailEnabled > 0.5) {
+        vec2 detailUv = enu.xy * u_conformDetailUvScale + u_conformDetailUvOffset;
+        float detailEdge = min(min(detailUv.x, 1.0 - detailUv.x), min(detailUv.y, 1.0 - detailUv.y));
+        if (detailEdge > 0.0) {
+            float blend = smoothstep(0.0, 0.08, detailEdge);
+            delta = mix(delta, conformSampleDetail(detailUv), blend);
+        }
+    }
+    delta *= u_conformStrength;
     if (abs(delta) < 0.005) {
         return positionMC;
     }
@@ -296,12 +494,11 @@ void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
  * 它只接受 `TextureUniform`（url 或 typedArray），不识别外部 Texture 实例。
  * 由 `TextureUniform` 承载后，纹理生命周期归 shader 所有，重建/销毁自动回收。
  */
-export function buildTerrainConformUniforms(Cesium: any, state: TerrainConformState) {
-    const { grid } = state;
-    const heightTexture = new Cesium.TextureUniform({
-        typedArray: grid.deltas,
-        width: grid.size,
-        height: grid.size,
+function makeR32FUniform(Cesium: any, data: Float32Array, width: number, height: number) {
+    return new Cesium.TextureUniform({
+        typedArray: data,
+        width,
+        height,
         pixelFormat: Cesium.PixelFormat.RED,
         pixelDatatype: Cesium.PixelDatatype.FLOAT,
         // 位移图必须钳边且不插值：R32F 在 WebGL2 默认不可线性过滤，
@@ -310,64 +507,76 @@ export function buildTerrainConformUniforms(Cesium: any, state: TerrainConformSt
         minificationFilter: Cesium.TextureMinificationFilter.NEAREST,
         magnificationFilter: Cesium.TextureMagnificationFilter.NEAREST,
     });
+}
+
+export function buildTerrainConformUniforms(Cesium: any, state: TerrainConformState) {
+    const { grid, detailGrid } = state;
+    const cols = grid.cols || grid.size;
+    const rows = grid.rows || grid.size;
+    const heightTexture = makeR32FUniform(Cesium, grid.residualDeltas || grid.deltas, cols, rows);
+
+    const hasDetail = !!detailGrid;
+    const dCols = hasDetail ? (detailGrid.cols || detailGrid.size) : 1;
+    const dRows = hasDetail ? (detailGrid.rows || detailGrid.size) : 1;
+    const detailTexture = hasDetail
+        ? makeR32FUniform(Cesium, detailGrid.residualDeltas || detailGrid.deltas, dCols, dRows)
+        : makeR32FUniform(Cesium, new Float32Array(1), 1, 1);
+    const dSpanX = hasDetail ? detailGrid.halfSpanX * 2 : 1;
+    const dSpanY = hasDetail ? detailGrid.halfSpanY * 2 : 1;
+    const dOffsetX = hasDetail ? (Number(detailGrid.detailOffsetX) || 0) : 0;
+    const dOffsetY = hasDetail ? (Number(detailGrid.detailOffsetY) || 0) : 0;
+
     return {
         u_conformHeight: { type: Cesium.UniformType.SAMPLER_2D, value: heightTexture },
-        u_conformTexSize: {
+        u_conformTexSize: { type: Cesium.UniformType.VEC2, value: new Cesium.Cartesian2(cols, rows) },
+        u_conformUvScale: { type: Cesium.UniformType.VEC2, value: new Cesium.Cartesian2(1 / (grid.halfSpanX * 2), 1 / (grid.halfSpanY * 2)) },
+        u_conformUvOffset: { type: Cesium.UniformType.VEC2, value: new Cesium.Cartesian2(0.5, 0.5) },
+        u_conformDetailEnabled: { type: Cesium.UniformType.FLOAT, value: hasDetail ? 1.0 : 0.0 },
+        u_conformDetailHeight: { type: Cesium.UniformType.SAMPLER_2D, value: detailTexture },
+        u_conformDetailTexSize: { type: Cesium.UniformType.VEC2, value: new Cesium.Cartesian2(dCols, dRows) },
+        u_conformDetailUvScale: { type: Cesium.UniformType.VEC2, value: new Cesium.Cartesian2(hasDetail ? 1 / dSpanX : 1, hasDetail ? 1 / dSpanY : 1) },
+        u_conformDetailUvOffset: {
             type: Cesium.UniformType.VEC2,
-            value: new Cesium.Cartesian2(grid.size, grid.size),
-        },
-        u_conformUvScale: {
-            type: Cesium.UniformType.VEC2,
-            value: new Cesium.Cartesian2(1 / (grid.halfSpanX * 2), 1 / (grid.halfSpanY * 2)),
-        },
-        u_conformUvOffset: {
-            type: Cesium.UniformType.VEC2,
-            value: new Cesium.Cartesian2(0.5, 0.5),
+            value: new Cesium.Cartesian2(hasDetail ? 0.5 - dOffsetX / dSpanX : 0.5, hasDetail ? 0.5 - dOffsetY / dSpanY : 0.5),
         },
         u_conformFixedToEnu: { type: Cesium.UniformType.MAT4, value: state.fixedToEnu },
         u_conformStrength: { type: Cesium.UniformType.FLOAT, value: 1.0 },
     };
 }
 
-/**
- * 登记位移网格（幂等）。
- *
- * 注意：本函数**不**写 `tileset.customShader`——材质模式（白模/高度渐变/贴图）
- * 同样拥有该字段，两者必须由 `tilesetMaterial` 统一合成。调用方在成功后应
- * 调用 `syncTilesetTerrainConformShader` 重建 shader。
- *
- * @returns 成功时返回状态；上下文/包围球不可用时返回 null（调用方回退刚性配准）
- */
+/** 登记位移网格（幂等）；不直接写 customShader，由材质模块统一合成。 */
 export function applyTilesetTerrainConform({
-    tileset,
-    viewer,
-    Cesium,
-    grid,
+    tileset, viewer, Cesium, grid, detailGrid = null, baselineTranslation = null,
 }: {
-    tileset: any;
-    viewer: any;
-    Cesium: any;
-    grid: TerrainConformGrid;
+    tileset: any; viewer: any; Cesium: any; grid: TerrainConformGrid;
+    detailGrid?: TerrainConformGrid | null;
+    baselineTranslation?: { x: number; y: number; z: number } | null;
 }): TerrainConformState | null {
     if (!tileset || !viewer || !Cesium || !grid) return null;
-    const context = viewer.scene?.context;
-    if (!context || !Cesium.TextureUniform || !Cesium.CustomShader) return null;
-
+    if (!viewer.scene?.context || !Cesium.TextureUniform || !Cesium.CustomShader) return null;
     clearTilesetTerrainConform(tileset);
-
     let fixedToEnu: any;
     try {
-        const carto = Cesium.Cartographic.fromCartesian(tileset.boundingSphere.center);
-        if (!carto) return null;
-        const origin = Cesium.Cartesian3.fromRadians(carto.longitude, carto.latitude, 0.0);
-        const enuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(origin);
+        let originLon = Number(grid.originLon), originLat = Number(grid.originLat);
+        if (!Number.isFinite(originLon) || !Number.isFinite(originLat)) {
+            const carto = Cesium.Cartographic.fromCartesian(tileset.boundingSphere.center);
+            if (!carto) return null;
+            originLon = carto.longitude; originLat = carto.latitude;
+        }
+        const enuToFixed = Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromRadians(originLon, originLat, 0.0));
+        if (baselineTranslation) {
+            enuToFixed[12] += Number(baselineTranslation.x) || 0;
+            enuToFixed[13] += Number(baselineTranslation.y) || 0;
+            enuToFixed[14] += Number(baselineTranslation.z) || 0;
+        }
         fixedToEnu = Cesium.Matrix4.inverse(enuToFixed, new Cesium.Matrix4());
     } catch (error) {
         console.warn('[贴地] ENU 帧构建失败，回退刚性配准:', error instanceof Error ? error.message : error);
         return null;
     }
-
-    const state: TerrainConformState = { grid, fixedToEnu, shader: null };
+    const state: TerrainConformState = {
+        grid, detailGrid: detailGrid ?? null, baselineOffset: Number(grid.baselineOffset) || 0, fixedToEnu, shader: null,
+    };
     conformStates.set(tileset, state);
     return state;
 }

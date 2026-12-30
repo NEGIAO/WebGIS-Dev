@@ -163,6 +163,15 @@ frontend/src/
 │   │   │   │   ├── cesiumImportResources.ts  # 单数据集暂存注册表、SDK 资源作用域与迟到对象补偿，提交后执行相机辅助动作
 │   │   │   │   ├── cesiumImportHealth.ts  # 导入图层公开加载事件 → owner 健康聚合；删除/卸载注销订阅
 │   │   │   │   ├── dataSourceDisplay.ts  # 显隐/透明度类型适配器（统一图层管理·句柄侧）
+│   │   │   │   ├── buildingBatchGeometry.ts  # 大规模纯建筑面 GPU 合批几何构建（PolygonPipeline 耳切、孔洞与外法向、baseHeight/featureColor/featureIdx 缓冲、高度字段探测）
+│   │   │   │   ├── buildingBatchPicking.ts  # 合批建筑 2D 空间网格 + 3D ECEF 射线棱柱求交 + HTML 转义瞬态 InfoBox 实体构造
+│   │   │   │   ├── buildingBatchStyling.ts  # 合批建筑按用途（unique）/高度（class-breaks 5 级）自动主题色与逐栋 RGBA 顶点色计算
+│   │   │   │   ├── buildingBatchTerrain.ts  # 合批建筑平原 + 丘陵真地形分批采样（≤6000 逐栋质心/大跨度四角，>6000 自适应网格双线性插值，陡坡裙边防悬空）
+│   │   │   │   ├── extrudedBuildingBatch.ts  # 大规模纯建筑面 GPU 合批 Primitive 与 uniform 秒级拉伸（1 Draw Call、背面剔除、u_selectedFeatureIdx 瞬时高亮、逐栋地形与分类设色）
+│   │   │   │   ├── vectorBatchGeometry.ts  # 通用静态矢量四层策略判定、点/线/面提取、共享 AttrLayerDataset 与 LayerShape 工具
+│   │   │   │   ├── vectorBatchHelpers.ts  # 通用矢量 GPU 合批纯辅助工具（符号解析、色值/属性构建、度数数组、外接矩形与图集图像缓存）
+│   │   │   │   ├── vectorPrimitiveBatch.ts  # 大规模点/线/面/混合 GPU 合批管线（PointPrimitive/Billboard/GroundPrimitive/GroundPolylinePrimitive 与异步就绪租约）
+│   │   │   │   ├── vectorRenderPipeline.ts  # Cesium 矢量统一渲染路由（building-batch / vector-batch / entity 回退）
 │   │   │   │   ├── vectorExtrusion.ts  # 三维矢量面图层高度拉伸字段检测与应用（height_m/height/h/elevation/altitude 及右键切换）
 │   │   │   │   ├── vectorPreflight.ts  # 三维矢量内部数据规模预检（要素/顶点数硬拒绝、遮罩风险确认与自动拉伸安全阈值）
 │   │   │   │   ├── display/  # 显隐/透明度拆出的实现分片
@@ -198,6 +207,7 @@ frontend/src/
 │   │   │   ├── interaction/
 │   │   │   │   ├── cameraRefreshScheduler.ts  # 相机派生 UI 事件合并、频率限制与清理
 │   │   │   │   ├── useCesiumSceneFacade.ts  # Cesium 场景外观协调（渲染/图层/视角导出统一门面；文件/TOC 图层拖放与跨引擎导入落点）
+│   │   │   │   ├── useCesiumBatchPicking.ts  # GPU 合批图层（buildingBatch / vectorBatch）统一点击拾取、高亮同步、双击定位与瞬态 InfoBox
 │   │   │   │   ├── useCesiumInteractions.ts  # 交互管理
 │   │   │   │   └── useCesiumRenderMode.ts  # 按需渲染计数器管理器（requestRenderMode，总开关一行可回退）
 │   │   │   ├── layers/
@@ -269,6 +279,7 @@ frontend/src/
 │   │   │   ├── portrayal/  # Cesium 表达编译、标签布局、项目编解码与模板实景预览
 │   │   │   │   ├── cesiumDrawSnapshot.ts  # 绘制与测量快照导出/恢复
 │   │   │   │   ├── cesiumEntityCompiler.ts  # Entity 表达编译器（派生描边、动态属性保护、图层级标注兜底与关闭态零标签省略）
+│   │   │   │   ├── cesiumEntitySnapshot.ts  # Entity 源图形快照、便携符号提取、材质克隆/恢复与 SVG 矢量图元生成辅助
 │   │   │   │   ├── cesiumLabelLayout.ts  # 三维视口标签预算与屏幕避让（关闭/隐藏/超额前置拒绝；排序/静态锚点缓存（动态 position 不入缓存）与视口经纬度快速拒绝）
 │   │   │   │   ├── cesiumLabelStyle.ts  # LabelSpec → Cesium LabelGraphics 编译
 │   │   │   │   ├── cesiumLayerLabel.ts  # 无业务要素的模型/影像/在线服务单锚点标签，空间锚点与 owner 生命周期联动
@@ -1357,6 +1368,10 @@ V3.7.36 Cesium 贴地与体积云回归：`frontend/tests/cesium/tilesetTerrainC
 
 搜索结果标注例外：`frontend/tests/ol/searchResultLabels.test.ts`（搜索命中落图默认开启标注的性能例外：presentation label.enabled/field 与 sourceType、autoLabel 断言，防止源头治理误伤）。
 
+大规模纯建筑 GPU 合批回归：`frontend/tests/cesium/extrudedBuildingBatch.test.ts`（200 栋纯面阈值判定、带孔多边形/MultiPolygon 合并缓冲与外法向、Uint16/Uint32 索引位宽、u_extrudeScale 0↔1 零重建瞬时切换、u_color/translucent 与 u_terrainOffset 更新、AttrLayerDataset 契约、loadGeoJSON 直走 Primitive 零 Entity、vectorGroundStrategy 与 cesiumPresentationBridge 协同）；`frontend/tests/cesium/buildingBatchInteractiveTerrainThematic.test.ts`（3D 射线棱柱求交/斜视遮挡/孔洞穿透/u_selectedFeatureIdx 高亮、vectorBatch 全几何拾取令牌与高亮还原、useCesiumBatchPicking 挂起/透传/InfoBox 转义、平原/丘陵 sampleTerrainMostDetailed 逐栋 baseHeight 与大跨度裙边防悬空及 stale 作废、用途/高度自动分类设色与 2D→3D 不覆盖、背面剔除与 batchId 保留）。
+
+通用矢量合批与通视射线回归：`frontend/tests/cesium/vectorPrimitiveBatch.test.ts`（四层分流策略与 3D Tiles 推荐阈值、PointPrimitiveCollection/共享图集 BillboardCollection、GroundPolylinePrimitive/PolylineCollection 降级、GroundPrimitive 单色 uniform 与分类着色、异步就绪租约释放、混合图层双容器同步与销毁、detachEntityFromScene 清理 groundPrimitives、loadGeoJSON/loadSHP 合批路由、useCesiumLayerAdapter 统一批句柄与纯面手动升格拉伸）；`frontend/tests/cesium/visibilityAnalysisPrimitive.test.ts`（VisibilityAnalysis 射线走 PolylineCollection 零折线实体增删、pickFromRay 排除集合与 clear/destroy 清理）。
+
 建筑白模导入样式：`frontend/tests/cesium/buildingImportOpaque.test.ts`（含高度属性建筑的拉伸体恢复不透明实体样式：高度键识别、确定性随机不透明 fill/stroke、presentation 结构保留、普通面数据不波及）。
 
 落地页版本基线：`frontend/tests/config/appVersion.test.ts`（`config/appVersion.ts` 必须逐字等于构建期 `__APP_VERSION__`，杜绝第二份手写版本号；旧版本、同版本与非法候选均不得覆盖本地基线，只有更新的 URL `?v=` / 远端 / Worker / 缓存版本才被采用；`readUrlAppVersion()` 对缺省、非法与 `0.0.0` 退化值返回空串；`useLandingGithubAndVersion` 的首屏徽章 `heroVersion` 在退化构建下隐藏、页脚改走无版本号兜底文案）。
@@ -1376,3 +1391,5 @@ V3.7.43 修复与评审回归：`frontend/tests/map-view/viewScaleMirrorFraming.
 2026-12-20 移动端图层切换器展开骨架修复回归（归入 V3.7.44）：`frontend/tests/ui/layerControlPanelExpandSkeleton.test.ts`（移动端默认折叠、双帧 `rAF` + `LocationSearch` 分片就绪前不提前拆掉骨架、1200ms 超时兜底不卡死、展开中途收起取消旧代次与帧回调、`.is-expanding` / `@pointerdown.passive` / `v-if="isSelectDropdownOpen"` / 移动端三段高度与 `.async-skeleton` 单行白底兜底契约）；`frontend/tests/auth/presenceActivity.test.ts`（前端交互与非侵入 URL 追踪、`backend_idle` 活跃自动确认、`frontend_idle` 主动触发/立即关闭及触发失败重试）。
 
 2026-12-24 全栈深度体检回归：`frontend/tests/audit/fullstackAudit20261224.test.ts`（`dataDispatcher` 预解析 GeoJSON 后缀豁免、`useMarkdownRenderer` 代码块防误伤/XSS 转义/`docker→dockerfile` 别名、WMS 1.3.0 EPSG:4326 I/J 像素轴序、`computeJenksBreaks` 半开区间内断点、`useMessage` `strictDuration` 与 `clearAll` 结算 `onClose`、`adminTableFormat.highlightText` Unicode 展开映射、OL WMTS/XYZ 原点与 4326 分辨率、`styleGroup` 容灾校验与 `multiWorld` 经度归一化、Cesium `isViewerAlive` / `{a-d}` 模板归一化 / `rasterHeightMesh` 翻转与 1px 守卫 / `DecodeWorkerPool` 销毁 reject 与禁重建）。
+
+2026-12-29 URL `ut` 参数全生命周期修复回归：`frontend/tests/auth/urlUtLifecycle.test.ts`（`buildUserTypeTag` 全分支与空对象返回空串、`syncUserRoleToUrl` 仅 `/home` 写入/幂等/覆盖伪造 `ut=admin`/清洗占位符、`injectPositionCodeToPath` 剥离旧 `ut` 并按会话补写、`guestTokenStore` 跨标签游客快照随 token 轮换/清除同步失效、`ensureGuestSession` 复用免重发并纠偏 `ut`、`useAuthStore.ensureValidSession` 校验后纠偏）；`frontend/tests/url-state/shareModeQueryNav.test.ts` 新增未登录/分享失败剥离旧 `ut` 及已登录 `/register` 重定向携带 `ut` 用例。

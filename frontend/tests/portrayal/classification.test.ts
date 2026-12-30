@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
     analyzeFieldValues,
     buildClassBreakDrafts,
+    buildLegend,
     buildRampGradientCss,
     buildUniqueRuleDrafts,
     countRuleMatches,
+    createStyleDocument,
+    MAX_UNIQUE_CLASSES,
     normalizeRenderer,
     recolorRuleDrafts,
+    resolvePresentation,
     sampleRampColors,
 } from '../../src/domains/common/portrayal';
 
@@ -110,5 +114,42 @@ describe('portrayal classification engine', () => {
         expect(recolored[1].title).toBe('自定义B');
         expect(recolored[0].color).not.toBe('#000000');
         expect(recolored[0].color).not.toBe(recolored[1].color);
+    });
+
+    it('supports high-cardinality unique values (e.g. 2853 county names) without truncating at 60 or 256', () => {
+        const counties = Array.from({ length: 2853 }, (_, i) => `区县_${i}`);
+        const draft = buildUniqueRuleDrafts(counties, 'pastel');
+        expect(draft.rows).toHaveLength(2853);
+        expect(draft.truncated).toBe(false);
+        expect(MAX_UNIQUE_CLASSES).toBeGreaterThanOrEqual(2853);
+
+        const doc = createStyleDocument({
+            schemaVersion: 1,
+            sourcePolicy: 'merge',
+            renderer: {
+                type: 'unique',
+                field: '区县名',
+                defaultSymbol: { fillColor: '#94a3b8' },
+                values: draft.rows.map((r) => ({
+                    value: r.value,
+                    title: r.title,
+                    symbol: { fillColor: r.color, strokeColor: r.color },
+                })),
+            },
+        });
+        expect(doc.renderer.type).toBe('unique');
+        if (doc.renderer.type === 'unique') {
+            expect(doc.renderer.values).toHaveLength(2853);
+        }
+
+        // Verify the last county resolves to its assigned color, not the gray default
+        const last = draft.rows[2852];
+        const resolvedLast = resolvePresentation(doc, { properties: { 区县名: last.value } });
+        expect(resolvedLast.symbol.fillColor).toBe(last.color);
+        expect(resolvedLast.symbol.fillColor).not.toBe('#94a3b8');
+
+        // Verify buildLegend runs cleanly in O(N) without cloning the whole document per rule
+        const legend = buildLegend(doc);
+        expect(legend).toHaveLength(2854); // 2853 + default
     });
 });

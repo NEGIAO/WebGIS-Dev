@@ -28,6 +28,7 @@ import AccordionCard from '@common/ui/AccordionCard.vue';
 type EmitsType = ('apply-style-template' | 'update-draw-style' | 'update-layer-style' | 'update-cesium-layer-style')[];
 const propDefine = { selectedLayerIds: { type: Array as PropType<string[]>, default: () => [] } } as const;
 export type TOCStyleTabProps = ExtractPropTypes<typeof propDefine>;
+export const MAX_VISIBLE_RULE_ROWS = 500;
 
 export default defineComponent({
     name: 'TOCStyleTab',
@@ -50,6 +51,10 @@ export class Instance {
     public showcaseOpen = ref(false);
     public selectedTemplateId = ref<string | null>(null);
     public selectedLabelPresetId = ref<LabelPresetId | null>(null);
+    /** 规则列表前端分页上限：仅控制 DOM 渲染条数，全部规则仍完整参与地图渲染与提交。 */
+    public visibleRuleLimit = ref(60);
+    public visibleRules = computed(() => this.presentation.rules.value.slice(0, this.visibleRuleLimit.value));
+    public hiddenRuleCount = computed(() => Math.max(0, this.presentation.rules.value.length - this.visibleRuleLimit.value));
     public labelTemplates = CARTOGRAPHIC_LABEL_TEMPLATES;
     public symbolCards = computed(() => {
         const toRgba = (hex: string, alpha: number): string => {
@@ -182,6 +187,10 @@ export class Instance {
             if (support === 'unsupported' && this.presentation.tab.value !== 'label') this.presentation.tab.value = 'label';
         }, { immediate: true });
 
+        watch(() => [this.presentation.rendererType.value, this.presentation.rendererField.value] as const, () => {
+            this.visibleRuleLimit.value = 60;
+        });
+
         // TOC 单击的活动层由 HomeView 写入 store 的 activeTocLayerId；样式页未挂载时
         // 单击也会保存，挂载后 immediate 读回即可跟随。selectedLayerIds 是复选框多选列表，
         // attributeTableLayerId 是属性表图层，两者作为回退来源。
@@ -283,5 +292,13 @@ export class Instance {
         const input = event.target;
         if (!(input instanceof HTMLInputElement)) return;
         this.presentation.selectRendererField(input.value.trim());
+    };
+
+    public showMoreRules = (): void => {
+        this.visibleRuleLimit.value += 200;
+    };
+
+    public showAllRules = (): void => {
+        this.visibleRuleLimit.value = Math.min(this.presentation.rules.value.length, MAX_VISIBLE_RULE_ROWS);
     };
 }

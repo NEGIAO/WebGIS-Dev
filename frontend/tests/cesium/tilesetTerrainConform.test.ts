@@ -98,17 +98,129 @@ describe('3D Tiles per-vertex terrain conformance', () => {
         expect(source).toContain('return positionMC + upMC * (delta / modelScale)');
         // R32F 纹理不可线性过滤，必须手工双线性
         expect(source).toContain('texture(u_conformHeight');
+        // 修复半像素缩放错位：uv=0..1 映射到 0..(res-1)，不再使用 * res - 0.5
+        expect(source).toContain('res - vec2(1.0)');
+        expect(source).not.toContain('* res - 0.5');
+        // 支持嵌套视野高密子网格融合
+        expect(source).toContain('u_conformDetailEnabled');
+        expect(source).toContain('texture(u_conformDetailHeight');
         // 材质模块合成时复用同一段 GLSL，保证贴地函数只有一份实现
         expect(conform.TERRAIN_CONFORM_GLSL).toContain('vec3 terrainConformDisplace(vec3 positionMC)');
+    });
+
+    it('computes tight rectangular ENU bounds and anisotropic grid sizing within point budget', () => {
+        const origin = C.Cartesian3.fromDegrees(108.42, 27.04, 0);
+        const enuToFixed = C.Transforms.eastNorthUpToFixedFrame(origin);
+        const corner = (e: number, n: number) => C.Cartographic.fromCartesian(
+            C.Matrix4.multiplyByPoint(enuToFixed, new C.Cartesian3(e, n, 0), new C.Cartesian3()),
+        );
+        const sw = corner(-9568, -7753);
+        const ne = corner(9568, 7753);
+        const bounds = conform.computeTightConformBounds({
+            Cesium: C,
+            tileset: { boundingSphere: { center: origin, radius: 12315 } },
+            samples: [{ lonRad: sw.longitude, latRad: sw.latitude }, { lonRad: ne.longitude, latRad: ne.latitude }],
+        });
+        expect(bounds).not.toBeNull();
+        expect(bounds!.halfSpanX).toBeGreaterThan(9568);
+        expect(bounds!.halfSpanX).toBeLessThan(9900);
+        expect(bounds!.halfSpanY).toBeGreaterThan(7753);
+        expect(bounds!.halfSpanY).toBeLessThan(8100);
+
+        const dims = conform.resolveConformGridDimensions(bounds!.halfSpanX, bounds!.halfSpanY);
+        expect(dims.cols).toBeGreaterThan(dims.rows);
+        expect(dims.cols).toBeLessThanOrEqual(conform.MAX_CONFORM_GRID_SIZE);
+        expect(dims.cols * dims.rows).toBeLessThanOrEqual(conform.MAX_CONFORM_POINTS);
+        const spacingX = (bounds!.halfSpanX * 2) / (dims.cols - 1);
+        expect(spacingX).toBeLessThan(160);
+    });
+
+    it('splits baselineOffset and residualDeltas and shifts fixedToEnu by baselineTranslation', async () => {
+        sampleTerrainBatch.mockReset();
+        sampleTerrainBatch.mockImplementation(async (_v: any, _C: any, cartos: any[]) =>
+            cartos.map((_c: any, i: number) => ({ height: 400 + i * 10 })));
+        const origin = C.Cartesian3.fromDegrees(108.42, 27.04, 0);
+        const grid = await conform.buildTerrainConformGrid({
+            viewer: viewer(), Cesium: C, center: origin, radius: 1000, baseH: 0, size: 5,
+        });
+        expect(grid).not.toBeNull();
+        expect(grid!.baselineOffset).toBeCloseTo(520, 6);
+        for (let i = 0; i < grid!.deltas.length; i++) {
+            expect(grid!.baselineOffset + grid!.residualDeltas[i]).toBeCloseTo(grid!.deltas[i], 5);
+        }
+
+        const tileset: any = { boundingSphere: { center: origin, radius: 1000 } };
+        const up = C.Cartesian3.normalize(origin, new C.Cartesian3());
+        const baselineTranslation = C.Cartesian3.multiplyByScalar(up, grid!.baselineOffset, new C.Cartesian3());
+        const state = conform.applyTilesetTerrainConform({
+            tileset,
+            viewer: { scene: { context: {} } },
+            Cesium: C,
+            grid: grid!,
+            baselineTranslation,
+        });
+        expect(state).not.toBeNull();
+        const enuToFixed = C.Transforms.eastNorthUpToFixedFrame(origin);
+        const origPt = C.Matrix4.multiplyByPoint(enuToFixed, new C.Cartesian3(250, -180, 0), new C.Cartesian3());
+        const shiftedPt = C.Cartesian3.add(origPt, baselineTranslation, new C.Cartesian3());
+        const mapped = C.Matrix4.multiplyByPoint(state!.fixedToEnu, shiftedPt, new C.Cartesian3());
+        expect(mapped.x).toBeCloseTo(250, 5);
+        expect(mapped.y).toBeCloseTo(-180, 5);
+    });
+
+    it('builds a nested detail grid sharing baselineOffset and maps its region corners to [0, 1]', async () => {
+        sampleTerrainBatch.mockReset();
+        sampleTerrainBatch.mockImplementation(async (_v: any, _C: any, cartos: any[]) =>
+            cartos.map((_c: any, i: number) => ({ height: 500 + (i % 5) * 30 })));
+        const origin = C.Cartesian3.fromDegrees(108.42, 27.04, 0);
+        const globalGrid = await conform.buildTerrainConformGrid({
+            viewer: viewer(), Cesium: C, center: origin, radius: 8000, halfSpanX: 8000, halfSpanY: 6000, baseH: 0,
+        });
+        expect(globalGrid).not.toBeNull();
+
+        const enuToFixed = C.Transforms.eastNorthUpToFixedFrame(origin);
+        const toDeg = (e: number, n: number) => {
+            const c = C.Cartographic.fromCartesian(C.Matrix4.multiplyByPoint(enuToFixed, new C.Cartesian3(e, n, 0), new C.Cartesian3()));
+            return { lon: C.Math.toDegrees(c.longitude), lat: C.Math.toDegrees(c.latitude) };
+        };
+        const sw = toDeg(1000, -1500);
+        const ne = toDeg(2000, -500);
+        const detailGrid = await conform.buildDetailConformGrid({
+            viewer: viewer(), Cesium: C, globalGrid: globalGrid!,
+            region: { west: sw.lon, south: sw.lat, east: ne.lon, north: ne.lat }, baseH: 0,
+        });
+        expect(detailGrid).not.toBeNull();
+        expect(detailGrid!.baselineOffset).toBe(globalGrid!.baselineOffset);
+        expect(detailGrid!.spacing).toBeLessThan(25);
+
+        const state = conform.applyTilesetTerrainConform({
+            tileset: { boundingSphere: { center: origin, radius: 8000 } },
+            viewer: { scene: { context: {} } },
+            Cesium: C,
+            grid: globalGrid!,
+            detailGrid,
+        });
+        const uniforms = conform.buildTerrainConformUniforms(C, state!);
+        expect(uniforms.u_conformDetailEnabled.value).toBe(1.0);
+        const scale = uniforms.u_conformDetailUvScale.value;
+        const offset = uniforms.u_conformDetailUvOffset.value;
+        const dcx = detailGrid!.detailOffsetX!;
+        const dcy = detailGrid!.detailOffsetY!;
+        expect((dcx - detailGrid!.halfSpanX) * scale.x + offset.x).toBeCloseTo(0, 6);
+        expect((dcx + detailGrid!.halfSpanX) * scale.x + offset.x).toBeCloseTo(1, 6);
+        expect((dcy - detailGrid!.halfSpanY) * scale.y + offset.y).toBeCloseTo(0, 6);
+        expect((dcy + detailGrid!.halfSpanY) * scale.y + offset.y).toBeCloseTo(1, 6);
     });
 
     it('refuses to apply without a WebGL context so callers can fall back to rigid fitting', () => {
         const tileset: any = { boundingSphere: { center: C.Cartesian3.fromDegrees(110, 30, 900), radius: 1000 } };
         const applied = conform.applyTilesetTerrainConform({
             tileset, viewer: { scene: {} }, Cesium: C,
-            grid: { size: 3, deltas: new Float32Array(9), validCount: 9, coverage: 1,
-                halfSpanX: 100, halfSpanY: 100, minDelta: 0, maxDelta: 0, maxAbsDelta: 0,
-                spacing: 100, baseH: 900 },
+            grid: { size: 3, cols: 3, rows: 3, deltas: new Float32Array(9), residualDeltas: new Float32Array(9),
+                baselineOffset: 0, validCount: 9, coverage: 1,
+                halfSpanX: 100, halfSpanY: 100, originLon: C.Math.toRadians(110), originLat: C.Math.toRadians(30),
+                minDelta: 0, maxDelta: 0, maxAbsDelta: 0,
+                spacingX: 100, spacingY: 100, spacing: 100, baseH: 900 },
         });
         expect(applied).toBeNull();
         expect(conform.getTilesetTerrainConform(tileset)).toBeUndefined();

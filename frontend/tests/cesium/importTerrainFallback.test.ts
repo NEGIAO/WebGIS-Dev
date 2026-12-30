@@ -104,6 +104,57 @@ describe('import terrain fallback verdict', () => {
         // glTF 的 offset 0 是 CLAMP_TO_GROUND 正常语义，不触发降级
         expect(evaluateImportTerrainFallback({ id: 'm', type: 'gltf', modelHeightOffset: 0 },
             { ok: true, reason: 'ok', detail: { offset: 0 } }).disableTerrain).toBe(false);
+        // 导入期已拉伸/已贴地时 clamped=0 但 grounded>0，不得误判贴地失败关闭地形
+        expect(evaluateImportTerrainFallback({ id: 'b', type: 'geojson' },
+            { ok: true, reason: 'ok', detail: { clamped: 0, grounded: 8, total: 8 } }).disableTerrain).toBe(false);
+        // grounded 显式为 0 时仍判定为贴地失败
+        expect(evaluateImportTerrainFallback({ id: 'b2', type: 'geojson' },
+            { ok: true, reason: 'ok', detail: { clamped: 0, grounded: 0, total: 3 } }))
+            .toMatchObject({ disableTerrain: true, reason: 'ground-failed' });
+    });
+
+    it('keeps terrain enabled when a building GeoJSON with height_m is already extruded before import watch runs', async () => {
+        const { loadGeoJSON } = await import('../../src/domains/cesium/composables/dataImport/loaders/geojsonLoader');
+        const disableTerrain = vi.fn(() => true);
+        const { scope, message, dataImport } = setupImport(disableTerrain);
+        const data = new C.CustomDataSource();
+        data.entities.add({
+            polygon: { hierarchy: ring() },
+            properties: { height_m: 36 },
+        });
+        const namespace = { ...C, GeoJsonDataSource: { load: vi.fn(async () => data) } };
+        const viewer: any = {
+            terrainProvider: {},
+            scene: terrainScene(),
+            dataSources: { add: vi.fn(async (source) => source), contains: () => true },
+        };
+        const file = {
+            name: 'campus-buildings.geojson',
+            size: 256,
+            text: async () => JSON.stringify({
+                type: 'FeatureCollection',
+                features: [{
+                    type: 'Feature',
+                    properties: { height_m: 36 },
+                    geometry: { type: 'Polygon', coordinates: [[[110, 30], [110.001, 30], [110.001, 30.001], [110, 30]]] },
+                }],
+            }),
+        } as File;
+        try {
+            await loadGeoJSON({
+                file,
+                silent: true,
+                getCesium: () => namespace,
+                getViewer: () => viewer,
+                loadedDataSources: dataImport.loadedDataSources,
+                nextId: { current: 0 },
+            });
+            await flushImport();
+            expect(disableTerrain).not.toHaveBeenCalled();
+            expect(message.warning).not.toHaveBeenCalled();
+        } finally {
+            scope.stop();
+        }
     });
 });
 

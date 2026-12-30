@@ -15,7 +15,13 @@ import {
 	apiStatisticsCenter,
 	apiStatisticsRealtime,
 } from '@/api/backend/statistics';
-import { getAuthToken, getAuthUser, setGuestUserSnapshot } from '@common/user/services/auth';
+import {
+	getAuthToken,
+	getAuthUser,
+	setGuestUserSnapshot,
+	syncUserRoleToUrl,
+} from '@common/user/services/auth';
+import { getGuestToken, setStoredGuestUser } from '@common/user/services/guestTokenStore';
 import { commitLoginSession } from '@common/user/services/sessionCommit';
 import { useAuthStore } from '@common/user/stores/useAuthStore';
 import { useThemeStore } from '@common/app/stores/useThemeStore';
@@ -598,8 +604,10 @@ export class Instance {
 		if (token) {
 			commitLoginSession(token, merged); // 含 URL 角色同步 + authStore 回填（V3.7.7 收口）
 		} else {
-			setGuestUserSnapshot(merged);
+			if (getGuestToken()) setStoredGuestUser(merged);
 			this.authStore.user = merged;
+			setGuestUserSnapshot(merged);
+			syncUserRoleToUrl(merged);
 		}
 		return merged;
 	};

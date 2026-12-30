@@ -150,4 +150,73 @@ describe('tileset terrain fit safety', () => {
         expect(range).toEqual({ min: 0, max: 0, centerHeight: 0 });
         expect(namespace.sampleTerrainMostDetailed.mock.calls[0][1]).toHaveLength(256);
     });
+
+    it('expands bounded external sub-tileset JSONs and falls back cleanly on fetch failure', async () => {
+        const origFetch = globalThis.fetch;
+        const mockFetch = vi.fn(async (url: string) => {
+            if (url.endsWith('sub_ok.json')) {
+                return { ok: true, json: async () => ({ root: { children: [
+                    { boundingVolume: regionVolume(110.0, 110.02, 20) },
+                    { boundingVolume: regionVolume(110.02, 110.04, 21) },
+                ] } }) };
+            }
+            return { ok: false, json: async () => null };
+        });
+        globalThis.fetch = mockFetch as any;
+        try {
+            const rootJson = { root: { children: [
+                { boundingVolume: regionVolume(110.0, 110.04, 0), content: { uri: 'sub_ok.json' } },
+                { boundingVolume: regionVolume(110.04, 110.08, 15), content: { uri: 'sub_fail.json' } },
+            ] } };
+            const { samples } = await collectTilesetBaseSamples({
+                tileset: makeTileset(), Cesium: C, rootJson, rootJsonUrl: './tileset/city/tileset.json',
+            });
+            expect(mockFetch).toHaveBeenCalledTimes(2);
+            expect(samples.length).toBe(15);
+            expect(samples.some((s) => s.baseH === 20)).toBe(true);
+            expect(samples.some((s) => s.baseH === 15)).toBe(true);
+        } finally {
+            globalThis.fetch = origFetch;
+        }
+    });
+
+    it('shifts modelMatrix by baselineOffset and attaches detailSpacing on rugged region conform', async () => {
+        const tileset: any = makeTileset();
+        const original = C.Matrix4.clone(tileset.modelMatrix);
+        const contextViewer = { terrainProvider: { availability: {} }, scene: { context: {}, requestRender: vi.fn() } };
+        const children = [
+            ...Array.from({ length: 4 }, (_, i) => ({
+                boundingVolume: regionVolume(110.02 + i * 0.002, 110.021 + i * 0.002, 16),
+            })),
+            ...Array.from({ length: 4 }, (_, i) => ({
+                boundingVolume: regionVolume(110.0 + i * 0.025, 110.02 + i * 0.025, 16),
+            })),
+        ];
+        const namespace = { ...C, sampleTerrainMostDetailed: vi.fn(async (_provider: unknown, positions: C.Cartographic[]) =>
+            positions.map((position) => new C.Cartographic(
+                position.longitude, position.latitude,
+                position.longitude < C.Math.toRadians(110.05) ? 400 : 700,
+            ))) };
+        const region = { west: 110.019, south: 29.99, east: 110.032, north: 30.11 };
+        const fit = await fitTilesetToTerrain({
+            tileset, viewer: contextViewer, Cesium: namespace,
+            rootJson: { root: { children } }, region,
+        });
+        expect(fit.fitResidual?.conform?.mode).toBe('conform');
+        expect(fit.fitResidual?.conform?.baselineOffset).toBeGreaterThan(300);
+        expect(fit.fitResidual?.conform?.detailSpacing).toBeLessThan(fit.fitResidual?.conform?.globalSpacing);
+        expect(fit.currentBaseHeight).toBeCloseTo(16 + fit.fitResidual.conform.baselineOffset, 1);
+        expect(tileset.modelMatrix).not.toEqual(original);
+
+        const record: any = {
+            entity: tileset, terrainFitSamples: fit.baseSamples,
+            tilesetGeo: { bottomH: 16, initialBaseHeight: 16 }, currentBaseHeight: 16,
+        };
+        const refitOk = await refitTilesetToTerrain({
+            record, tileset, viewer: contextViewer, Cesium: namespace, region,
+        });
+        expect(refitOk).toBe(true);
+        expect(record.fitResidual?.conform?.detailSpacing).toBeDefined();
+        expect(record.currentBaseHeight).toBeCloseTo(16 + record.fitResidual.conform.baselineOffset, 1);
+    });
 });

@@ -16,6 +16,7 @@ export class VisibilityAnalysis {
     _emitState: any;
     _getCesium: any;
     _getViewer: any;
+    _lineCollection: any = null;
     _lineEntities: any;
     _observerEntity: any;
     _pickHandler: any;
@@ -56,7 +57,8 @@ export class VisibilityAnalysis {
 
         this._observerEntity = null;   // 观察点标记
         this._sectorEntity = null;     // 扇形覆盖面
-        this._lineEntities = [];       // 可见/遮挡线段集合
+        this._lineCollection = null;   // 合批视线集合（1 Draw Call）
+        this._lineEntities = [];       // Entity 兜底线段集合
         this._pickHandler = null;      // 选点专用事件 handler
     }
 
@@ -115,6 +117,21 @@ export class VisibilityAnalysis {
         const visColor = Cesium.Color.fromCssColorString(this.params.visibleColor);
         const invisColor = Cesium.Color.fromCssColorString(this.params.invisibleColor);
         const scratchDir = new Cesium.Cartesian3();
+
+        const useCollection = typeof Cesium.PolylineCollection === 'function' && !!viewer.scene?.primitives?.add;
+        if (useCollection) {
+            if (!this._lineCollection || this._lineCollection.isDestroyed?.()) {
+                this._lineCollection = new Cesium.PolylineCollection();
+                viewer.scene.primitives.add(this._lineCollection);
+            } else {
+                this._lineCollection.removeAll?.();
+            }
+        } else if (this._lineCollection) {
+            this._removeLineCollection(viewer);
+        }
+        const canBuildMat = useCollection && typeof Cesium.Material?.fromType === 'function';
+        const visMaterial = canBuildMat ? Cesium.Material.fromType('Color', { color: visColor }) : undefined;
+        const invisMaterial = canBuildMat ? Cesium.Material.fromType('Color', { color: invisColor }) : undefined;
         const excludes = this._collectExcludes();
 
         const from = Math.min(startAngle, endAngle);
@@ -123,20 +140,29 @@ export class VisibilityAnalysis {
         let blocked = 0;
         let total = 0;
 
-        viewer.entities.suspendEvents();
-        try {
+        const runLoop = () => {
             for (let angle = from; angle <= to; angle += safeStep) {
                 total += 1;
                 const dest = destinationPoint(latitude, longitude, angle, distance);
                 const end = Cesium.Cartesian3.fromDegrees(dest.longitude, dest.latitude, height);
-                if (this._castSight(Cesium, viewer, origin, end, excludes, visColor, invisColor, scratchDir)) {
+                if (this._castSight(Cesium, viewer, origin, end, excludes, visColor, invisColor, scratchDir, visMaterial, invisMaterial)) {
                     blocked += 1;
                 }
             }
-        } finally {
-            viewer.entities.resumeEvents();
+        };
+
+        if (useCollection) {
+            runLoop();
+        } else {
+            viewer.entities.suspendEvents();
+            try {
+                runLoop();
+            } finally {
+                viewer.entities.resumeEvents();
+            }
         }
 
+        viewer.scene?.requestRender?.();
         this._emitState({
             hasResult: true,
             statusText: `通视：${total} 条射线，遮挡 ${blocked} 条（半径 ${distance}m）`,
@@ -156,6 +182,8 @@ export class VisibilityAnalysis {
         visColor: Color,
         invisColor: Color,
         scratchDir: Cartesian3,
+        visMaterial?: any,
+        invisMaterial?: any,
     ) {
         const direction = Cesium.Cartesian3.normalize(
             Cesium.Cartesian3.subtract(end, origin, scratchDir),
@@ -176,17 +204,25 @@ export class VisibilityAnalysis {
             const hitPosition = result.position;
             const hitDistance = Cesium.Cartesian3.distance(hitPosition, origin);
             if (hitDistance < this.params.distance) {
-                this._drawLine(viewer, origin, hitPosition, visColor);
-                this._drawLine(viewer, hitPosition, end, invisColor);
+                this._drawLine(Cesium, viewer, origin, hitPosition, visColor, visMaterial);
+                this._drawLine(Cesium, viewer, hitPosition, end, invisColor, invisMaterial);
                 return true;
             }
         }
-        this._drawLine(viewer, origin, end, visColor);
+        this._drawLine(Cesium, viewer, origin, end, visColor, visMaterial);
         return false;
     }
 
-    /** 画一段视线（depthFail 同色保证遮挡处仍可见轨迹） */
-    _drawLine(viewer: Viewer, p1: Cartesian3, p2: Cartesian3, color: Color) {
+    /** 画一段视线（优先合批 PolylineCollection，缺失时回退 Entity） */
+    _drawLine(_Cesium: any, viewer: Viewer, p1: Cartesian3, p2: Cartesian3, color: Color, material?: any) {
+        if (this._lineCollection) {
+            this._lineCollection.add({
+                positions: [p1, p2],
+                width: this.params.lineWidth,
+                material,
+            });
+            return;
+        }
         const line = viewer.entities.add({
             polyline: {
                 positions: [p1, p2],
@@ -249,12 +285,27 @@ export class VisibilityAnalysis {
     }
 
     _syncSectorVisibility() {
-        if (this._sectorEntity) this._sectorEntity.show = this.params.showSector;
+        if (this._sectorEntity) {
+            this._sectorEntity.show = this.params.showSector;
+            this._getViewer()?.scene?.requestRender?.();
+        }
     }
 
     /** pickFromRay 需排除自身辅助实体，避免射线打在自己画的线/面上 */
     _collectExcludes() {
-        return [this._observerEntity, this._sectorEntity, ...this._lineEntities].filter(Boolean);
+        return [this._observerEntity, this._sectorEntity, this._lineCollection, ...this._lineEntities].filter(Boolean);
+    }
+
+    _removeLineCollection(viewer: any) {
+        if (!this._lineCollection) return;
+        const collection = this._lineCollection;
+        this._lineCollection = null;
+        const primitives = viewer?.scene?.primitives;
+        if (primitives?.contains?.(collection)) {
+            primitives.remove?.(collection);
+        } else if (!collection.isDestroyed?.()) {
+            collection.destroy?.();
+        }
     }
 
     _clearLines() {
@@ -263,19 +314,32 @@ export class VisibilityAnalysis {
             this._lineEntities = [];
             return;
         }
-        viewer.entities.suspendEvents();
-        try {
-            for (const entity of this._lineEntities) viewer.entities.remove(entity);
-        } finally {
-            viewer.entities.resumeEvents();
+        if (this._lineCollection && !this._lineCollection.isDestroyed?.()) {
+            this._lineCollection.removeAll?.();
         }
-        this._lineEntities = [];
+        if (this._lineEntities.length > 0) {
+            viewer.entities.suspendEvents();
+            try {
+                for (const entity of this._lineEntities) viewer.entities.remove(entity);
+            } finally {
+                viewer.entities.resumeEvents();
+            }
+            this._lineEntities = [];
+        }
     }
 
     /** 清除全部结果（保留参数与观察点坐标不变） */
     clear() {
         const viewer = this._getViewer();
         if (!viewer || viewer.isDestroyed?.()) {
+            if (this._lineCollection && !this._lineCollection.isDestroyed?.()) {
+                try {
+                    this._lineCollection.destroy?.();
+                } catch {
+                    // viewer 已销毁期间忽略已释放图元
+                }
+            }
+            this._lineCollection = null;
             this._lineEntities = [];
             this._observerEntity = null;
             this._sectorEntity = null;
@@ -284,9 +348,11 @@ export class VisibilityAnalysis {
             return;
         }
         this._clearLines();
+        this._removeLineCollection(viewer);
         if (this._observerEntity) { viewer.entities.remove(this._observerEntity); this._observerEntity = null; }
         if (this._sectorEntity) { viewer.entities.remove(this._sectorEntity); this._sectorEntity = null; }
         this.observer = null;
+        viewer.scene?.requestRender?.();
         this._emitState({ hasResult: false, observerText: '', statusText: '通视：结果已清除' });
     }
 

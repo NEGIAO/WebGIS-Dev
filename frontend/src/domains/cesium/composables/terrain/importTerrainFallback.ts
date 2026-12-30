@@ -96,15 +96,18 @@ export function evaluateImportTerrainFallback(
     // 被新操作取代的结果不可信，不做后续高度/计数判定，避免覆盖用户刚做的调整
     if (reason === GROUND_REASON.STALE) return noFallback();
 
-    // 2) 矢量结果成功但没有任何静态实体真正贴地（total > 0 且 clamped === 0，排除动态实体）
+    // 2) 矢量结果成功但没有任何静态实体真正贴地（优先读 grounded 终态，缺省回退 clamped）
     const detail = result.detail;
+    const effectiveGrounded = detail?.grounded !== undefined
+        ? Number(detail.grounded)
+        : Number(detail?.clamped);
     if (ok && VECTOR_TYPES.has(String(record?.type || ''))
-        && Number(detail?.total) > 0 && Number(detail?.clamped) === 0
+        && Number(detail?.total) > 0 && effectiveGrounded === 0
         && Number(detail?.total) > (Number(detail?.dynamic) || 0)) {
         return {
             disableTerrain: true,
             reason: 'ground-failed',
-            detail: `vector clamped=0 total=${Number(detail.total)}`,
+            detail: `vector grounded=0 total=${Number(detail.total)}`,
         };
     }
 

@@ -40,9 +40,16 @@ const tilesetMaterialState = new WeakMap();
 export function disposeTilesetMaterial(tileset: any): void {
     if (!tileset || typeof tileset !== 'object') return;
     const shader = tilesetMaterialState.get(tileset)?.shader;
+    const conformShader = getTilesetTerrainConform(tileset)?.shader;
     tilesetMaterialState.delete(tileset);
-    if (shader && !shader.isDestroyed?.()) shader.destroy?.();
+    if (shader && !shader.isDestroyed?.()) {
+        try { shader.destroy?.(); } catch { /* ignore */ }
+    }
     if (tileset.customShader === shader) tileset.customShader = undefined;
+    if (conformShader && conformShader !== shader && !conformShader.isDestroyed?.()) {
+        try { conformShader.destroy?.(); } catch { /* ignore */ }
+    }
+    if (conformShader && tileset.customShader === conformShader) tileset.customShader = undefined;
     // 逐顶点位移纹理随图层一起释放，避免 WeakMap 键失效后 Cesium.Texture 泄漏
     clearTilesetTerrainConform(tileset);
 }
@@ -158,9 +165,13 @@ export function syncTilesetTerrainConformShader(tileset: any, Cesium: any): void
     if (reapplyTilesetMaterial(tileset, Cesium)) return;
     const conform = getTilesetTerrainConform(tileset);
     if (conform) {
+        const previousShader = tileset.customShader;
         const shader = buildCustomShader('none', Cesium, 1, null, conform);
         tileset.customShader = shader;
         conform.shader = shader;
+        if (previousShader && previousShader !== shader && !previousShader.isDestroyed?.()) {
+            try { previousShader.destroy?.(); } catch { /* ignore */ }
+        }
         return;
     }
     // 仅在「刚刚清除贴合」时走到这里：当前 shader 必然是上一轮的位移 shader。

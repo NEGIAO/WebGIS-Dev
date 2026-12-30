@@ -249,13 +249,10 @@ function properties(layer: any, feature: any): Record<string, any> {
 interface TdtBuildingRecord {
     id: string;
     h: number | null;
-    floors: any;
-    A6: any;
     rings: any;
     tx: number;
     ty: number;
     zoom: number;
-    name?: string | null;
 }
 
 function decodeTile(arrayBuffer: any, tx: number, ty: number, zoom: number) {
@@ -273,8 +270,6 @@ function decodeTile(arrayBuffer: any, tx: number, ty: number, zoom: number) {
             if (rings.length) records.push({
                 id: String(props.elemid),
                 h: typeof props.h === 'number' ? props.h : null,
-                floors: props.floor ?? null,
-                A6: props.A6 ?? null,
                 rings,
                 tx,
                 ty,
@@ -282,19 +277,6 @@ function decodeTile(arrayBuffer: any, tx: number, ty: number, zoom: number) {
             });
         }
     }
-    const names = new Map();
-    for (const layerBytes of detectLayers(raw.slice(5))) {
-        const layer = parseLayer(layerBytes);
-        if (layer.name !== 'respt') continue;
-        for (const feature of layer.features) {
-            const props = properties(layer, feature);
-            const label = ['lzh', 'name', 'label', 'title', 'Z5']
-                .map((key) => props[key])
-                .find((value) => typeof value === 'string' && value.trim() && !value.includes('\ufffd'));
-            if (props.elemid && label) names.set(String(props.elemid), label.trim());
-        }
-    }
-    for (const record of records) record.name = names.get(record.id) || null;
     return records;
 }
 

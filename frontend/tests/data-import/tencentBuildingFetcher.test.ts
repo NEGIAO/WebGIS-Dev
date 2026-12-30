@@ -65,7 +65,7 @@ describe('Tencent building integer-grid pipeline', () => {
         const fc = processTxBuildingIntRecords(parseTxTileBuildingsInt(payload, TX, TY, ZOOM), ZOOM);
         expect(fc.stats.sanitized).toBe(1);
         expect(fc.features).toHaveLength(1);
-        expect(fc.features[0].properties._sanitized).toBe(1);
+        expect(fc.features[0].properties).toEqual({ height_m: 18 });
         const coords = fc.features[0].geometry.coordinates[0] as [number, number][];
         expect(coords.length).toBeLessThan(8);
         expect(coords.length).toBeLessThanOrEqual(6);
@@ -128,7 +128,8 @@ describe('Tencent building integer-grid pipeline', () => {
         const fc = processTxBuildingIntRecords([...simple, ...richer, ...tower], ZOOM);
         expect(fc.stats.near_dedup).toBe(1);
         expect(fc.features).toHaveLength(2);
-        expect(fc.features.every((f: any) => f.properties._topo_overlap === 1)).toBe(true);
+        expect(fc.stats.overlap).toBe(2);
+        expect(fc.features.every((f: any) => Object.keys(f.properties).join(',') === 'height_m')).toBe(true);
         expect(fc.features.some((f: any) => f.geometry.coordinates[0].length >= 6)).toBe(true);
     });
 
@@ -142,7 +143,7 @@ describe('Tencent building integer-grid pipeline', () => {
         };
         const fc = processTxBuildingIntRecords(parseTxTileBuildingsInt(payload, TX, TY, ZOOM), ZOOM);
         expect(fc.stats.review).toBe(2);
-        expect(fc.features.every((f: any) => f.properties._topo_review === 1)).toBe(true);
+        expect(fc.features.every((f: any) => Object.keys(f.properties).join(',') === 'height_m')).toBe(true);
     });
 
     it('normalizes polygons with holes to RFC 7946 CCW outer and CW hole winding', () => {
@@ -198,10 +199,10 @@ describe('Tencent building integer-grid pipeline', () => {
         expect(fc.features).toHaveLength(2);
         expect(fc.stats.review).toBe(0);
         expect(fc.stats.overlap).toBe(0);
-        expect(fc.features.every((f: any) => !f.properties._topo_review && !f.properties._topo_overlap)).toBe(true);
+        expect(fc.features.every((f: any) => Object.keys(f.properties).join(',') === 'height_m')).toBe(true);
     });
 
-    it('aligns stats.overlap with actual _topo_overlap tags and guards non-finite heights', () => {
+    it('keeps stats.review/overlap accurate without polluting feature properties and guards non-finite heights', () => {
         const payload = {
             ret: 0,
             features: [
@@ -213,11 +214,12 @@ describe('Tencent building integer-grid pipeline', () => {
         const parsed = parseTxTileBuildingsInt(payload, TX, TY, ZOOM);
         expect(parsed[2].height).toBe(0);
         const fc = processTxBuildingIntRecords(parsed, ZOOM);
-        const taggedReview = fc.features.filter((f: any) => f.properties._topo_review === 1).length;
-        const taggedOverlap = fc.features.filter((f: any) => f.properties._topo_overlap === 1).length;
         expect(fc.stats.review).toBe(2);
         expect(fc.stats.overlap).toBe(1);
-        expect(fc.stats.review).toBe(taggedReview);
-        expect(fc.stats.overlap).toBe(taggedOverlap);
+        expect(fc.features.map((f: any) => f.properties)).toEqual([
+            { height_m: 20 },
+            { height_m: 20 },
+            { height_m: 0 },
+        ]);
     });
 });

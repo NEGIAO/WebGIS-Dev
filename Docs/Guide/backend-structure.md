@@ -130,7 +130,7 @@ backend/
 │       │   └── task_scheduler.py                  # APScheduler 过期任务清理调度器
 │       └── georef/                                # 坐标回注与影像矢量化（四阶段：ZIP 导出 → AI 编辑 → GeoTIFF 暂存/3D Tiles → 可选矢量化；均不扣配额）
 │           ├── __init__.py                        # 子域出口
-│           ├── router.py                          # /api/georef/{estimate,export,from-geotiff,restore,staged/{id}/download,restore-3d,vectorize/inspect,vectorize} 路由与上传校验
+│           ├── router.py                          # /api/georef/{estimate,export,from-geotiff,restore,staged/{id}/download,restore-3d,baimo-tiles,vectorize/inspect,vectorize} 路由与上传校验
 │           ├── georef_engine.py                   # 自动选 z / PNG+tEXt 导出 / 现算分辨率回注与四角自检
 │           ├── upstream_errors.py                 # 导出瓦片探测坐标抽样与上游错误结构化分类（天地图受限/封禁/超时/无影像）
 │           ├── geotiff_import.py                  # 自有 GeoTIFF 提取 .georef.json（零像素快路径）与导出内嵌坐标 PNG（含非正北自动转正北）
@@ -139,6 +139,7 @@ backend/
 │           ├── vectorize_geometry.py              # 影像矢量化纯几何、形态学清洗与 CRS 往返/RFC 7946 环序共享工具
 │           ├── vectorize_seamless.py              # 无缝全图分类分区矢量化（像素空间碎斑吞并 + 共享拓扑弧单次简化回退，零缝隙零重叠）
 │           ├── model3d_engine.py                  # 局部 GLB → ENU/ECEF root.transform → 3D Tiles 1.1 ZIP（region 取变换后 8 角点包络，节点遍历防环与负索引拒绝；蒙皮/morph/实例显式拒绝；畸形容器/TRS/accessor 字段统一 ValueError→400、无效 CRS 归一 400 干净文案，V3.7.38）
+│           ├── baimo_tiles_engine.py              # 大体量 GeoJSON 建筑群四叉树 → ENU/glTF Y-up `.glb` → 3D Tiles 1.1 ZIP 切片引擎（shapely CDT 屋顶三角化 + 孔洞硬边立面）
 │           ├── metadata.py                        # .georef.json v1 契约（Pydantic 解析/校验）
 │           └── throttle.py                        # export/restore*/vectorize 按配额主体的进程内滑动窗口限流（不扣配额）
 │
@@ -168,6 +169,7 @@ backend/
 │   ├── test_georef_throttle.py                     # 坐标往返滑动窗口限流、重试和身份隔离
 │   ├── test_georef_restore_endpoints.py            # restore 暂存/按需下载/跨用户隔离/raster_id 复用矢量化与 restore-3d HTTP 契约（含已移除 restore-vector 断言）
 │   ├── test_georef_restore_model3d.py              # 最小 GLB 夹具、metric_enu/canvas_fit、cos(lat)、ECEF 正交与 3D Tiles 结构、畸形容器/TRS 与无效 CRS 均 ValueError（V3.7.38）
+│   ├── test_baimo_tiles_engine.py                  # GeoJSON 建筑四叉树切片、凹多边形孔洞 CDT、glTF Y-up 朝向与对齐校验、3D Tiles 1.1 与 /api/georef/baimo-tiles 契约
 │   ├── test_location_inconsistency_fix.py          # 定位中枢复用、访问事件与服务端时间戳契约
 │   ├── test_oauth_avatar_url.py                    # OAuth 头像 URL 归一化与来源安全回归
 │   ├── test_email_avatar.py                        # 邮箱头像自动解析（QQ/OAuth/Gravatar/预设统一优先级、TTL 缓存、二级兜底、三态契约）回归

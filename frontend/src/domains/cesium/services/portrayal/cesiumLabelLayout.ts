@@ -118,7 +118,9 @@ export function createCesiumLabelLayout(C: typeof Cesium, viewer: Cesium.Viewer)
         if (disposed || !active || viewer.isDestroyed()) return;
         const time = viewer.clock.currentTime;
         const canvas = viewer.scene.canvas;
-        const occluder = new C.EllipsoidalOccluder(viewer.scene.globe.ellipsoid, viewer.camera.positionWC);
+        const ellipsoid = viewer.scene.globe?.ellipsoid;
+        if (!ellipsoid || !viewer.camera?.positionWC) return;
+        const occluder = new C.EllipsoidalOccluder(ellipsoid, viewer.camera.positionWC);
         const frustum = viewer.camera.frustum as Cesium.PerspectiveFrustum;
         const resolution = cesiumCameraToGroundResolution({ height: Math.max(0, viewer.camera.positionCartographic.height),
             pitch: C.Math.toDegrees(viewer.camera.pitch), fovY: frustum.fovy, viewportHeight: canvas.clientHeight });

@@ -64,11 +64,11 @@
                                         :class="{ 'is-critical': entry.largeFilePrompt.fileInfo.severity === 'critical' }"
                                         role="group"
                                         aria-live="assertive"
-                                        :aria-label="entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeTitleCritical') : t('common.importLargeTitleWarning')"
+                                        :aria-label="entry.largeFilePrompt.fileInfo.title || (entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeTitleCritical') : t('common.importLargeTitleWarning'))"
                                     >
                                         <div class="import-crs-head" :class="{ 'is-critical': entry.largeFilePrompt.fileInfo.severity === 'critical' }">
                                             <AlertTriangle :size="15" aria-hidden="true" />
-                                            <span>{{ entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeTitleCritical') : t('common.importLargeTitleWarning') }}</span>
+                                            <span>{{ entry.largeFilePrompt.fileInfo.title || (entry.largeFilePrompt.fileInfo.severity === 'critical' ? t('common.importLargeTitleCritical') : t('common.importLargeTitleWarning')) }}</span>
                                         </div>
                                         <div class="import-crs-title">
                                             <strong>{{ entry.largeFilePrompt.fileInfo.datasetName }}</strong>

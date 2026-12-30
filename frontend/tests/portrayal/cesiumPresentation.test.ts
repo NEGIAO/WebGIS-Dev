@@ -361,4 +361,63 @@ describe('Cesium expression SDK integration', () => {
         applyCesiumEntityPresentation(C, data.entities, createStyleDocument({ sourcePolicy: 'preserve' }), { time });
         expect(explicitEntity.label?.disableDepthTestDistance?.getValue(time)).toBe(5000);
     });
+
+    it('recreates derived polygon outline parts when clampToGround flips so Cesium switches geometry updaters', () => {
+        const data = source();
+        const entity = data.entities.add({
+            id: 'poly-clamp-flip',
+            polygon: {
+                hierarchy: C.Cartesian3.fromDegreesArray([110, 30, 110.5, 30, 110.5, 30.5]),
+                height: 0,
+                material: C.Color.ORANGE,
+            },
+        });
+        const doc = createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#f28e2b',
+            strokeColor: '#f28e2b',
+            strokeWidth: 2,
+        });
+        applyCesiumEntityPresentation(C, data.entities, doc, { time });
+        const initialOutline = data.entities.getById('poly-clamp-flip:portrayal:outline:0')!;
+        expect(initialOutline.polyline?.clampToGround?.getValue(time)).toBe(false);
+
+        // Simulate clamping to terrain (clearing explicit height triggers definitionChanged -> syncPolygonOutlineParts)
+        entity.polygon!.height = undefined;
+        const nextOutline = data.entities.getById('poly-clamp-flip:portrayal:outline:0')!;
+        expect(nextOutline).not.toBe(initialOutline);
+        expect(nextOutline.polyline?.clampToGround?.getValue(time)).toBe(true);
+        expect(nextOutline.polyline?.classificationType?.getValue(time)).toBe(C.ClassificationType.BOTH);
+    });
+
+    it('recreates derived polyline casing when clampToGround flips and keeps relative zIndex', () => {
+        const data = source();
+        const line = data.entities.add({
+            id: 'line-clamp-flip',
+            polyline: {
+                positions: C.Cartesian3.fromDegreesArray([110, 30, 110.5, 30.5]),
+                clampToGround: false,
+                width: 3,
+                material: C.Color.BLUE,
+                zIndex: 4,
+            },
+        });
+        const doc = createStyleDocument({
+            sourcePolicy: 'replace',
+            strokeColor: '#2563eb',
+            strokeWidth: 3,
+            casingColor: '#ffffff',
+            casingWidth: 2,
+        });
+        applyCesiumEntityPresentation(C, data.entities, doc, { time });
+        const initialCasing = data.entities.getById('line-clamp-flip:portrayal:casing')!;
+        expect(initialCasing.polyline?.clampToGround?.getValue(time)).toBe(false);
+
+        line.polyline!.clampToGround = new C.ConstantProperty(true);
+        const nextCasing = data.entities.getById('line-clamp-flip:portrayal:casing')!;
+        expect(nextCasing).not.toBe(initialCasing);
+        expect(nextCasing.polyline?.clampToGround?.getValue(time)).toBe(true);
+        expect(nextCasing.polyline?.classificationType?.getValue(time)).toBe(C.ClassificationType.BOTH);
+        expect(nextCasing.polyline?.zIndex?.getValue(time)).toBe(3);
+    });
 });

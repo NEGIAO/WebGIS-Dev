@@ -20,14 +20,22 @@ import {
 	fitCenteredLonLatAspectExtent,
 } from '@common/data-import/utils/georefAspectRatio';
 import {
+	areCesiumExtentEntitiesAlive,
 	attachExtentSelectedEntityGuard,
+	attachExtentWindowPickGuards,
+	cancelCesiumExtentRenderPump,
 	createCesiumExtentFrame,
+	createCesiumExtentPickHandler,
 	disposeExtentPickHandler,
 	ensureExtentRectEntity,
+	flushCesiumExtentRender,
+	formatCesiumExtentBox,
 	isCesiumViewerAlive,
+	loadExtentTocCandidates,
+	lockExtentCameraControls,
 	pickScreenBoxLonLat,
 	readCesiumViewExtent,
-	safeCesiumRequestRender,
+	type CameraControlSnapshot,
 } from './cesiumExtentFrame';
 import {
 	EXTENT_FILE_ACCEPT,
@@ -138,7 +146,8 @@ export class Instance {
 	private dragRect: any = null;
 	private lastDragBbox: number[] | null = null;
 	private lastSourceLabel = '';
-	private savedEnableRotate: any = null;
+	private savedCameraControls: CameraControlSnapshot | null = null;
+	private windowPickGuards: { detach: () => void; clearReleaseTimer: () => void } | null = null;
 	private dragDepth = 0;
 	private selectedEntityWatcherViewer: any = null;
 	private removeSelectedEntityListener: (() => void) | null = null;
@@ -172,19 +181,7 @@ export class Instance {
 	);
 	public tocLoading = ref(false);
 	/** 空态诊断：把「为什么没有候选」直接显示在界面上，不依赖控制台 */
-	public tocDiag = ref<{
-		hasMap: boolean;
-		mapLayers: number;
-		managed: number;
-		noExtent: number;
-		noBbox: number;
-	}>({
-		hasMap: false,
-		mapLayers: 0,
-		managed: 0,
-		noExtent: 0,
-		noBbox: 0,
-	});
+	public tocDiag = ref({ hasMap: false, mapLayers: 0, managed: 0, noExtent: 0, noBbox: 0 });
 
 	constructor(
 		private props: CesiumExtentPickerProps,
@@ -227,10 +224,18 @@ export class Instance {
 		onUnmounted(() => {
 			const viewer = this.props.getViewer?.();
 			const Cesium = this.props.getCesium?.();
-			const targetViewer = viewer ?? this.activeViewer;
+			const previousActiveViewer = this.activeViewer;
+			const targetViewer = viewer ?? previousActiveViewer;
+			const savedControls = this.savedCameraControls;
 			this.finishPick(targetViewer, Cesium, false);
 			this.detachSelectedEntityGuard();
 			this.removePreviewEntity(targetViewer);
+			cancelCesiumExtentRenderPump(targetViewer);
+			if (previousActiveViewer && previousActiveViewer !== targetViewer) {
+				disposeExtentPickHandler(null, previousActiveViewer, savedControls);
+				this.removePreviewEntity(previousActiveViewer);
+				cancelCesiumExtentRenderPump(previousActiveViewer);
+			}
 			this.activeViewer = null;
 		});
 	}
@@ -285,7 +290,7 @@ export class Instance {
 	//#region 预览实体
 
 	private isViewerReady(viewer: any): boolean { return isCesiumViewerAlive(viewer); }
-	private safeRequestRender(viewer: any): void { safeCesiumRequestRender(viewer); }
+	private flushRender(viewer: any, frames = 10): void { flushCesiumExtentRender(viewer, frames); }
 
 	private stylePreviewEntity(entity: any, Cesium: any, done: boolean, bbox?: number[]) {
 		if (!entity) return;
@@ -306,6 +311,7 @@ export class Instance {
 		const entity = this.ensurePreviewEntity(viewer, Cesium);
 		entity.rectangle.coordinates = Cesium.Rectangle.fromDegrees(bbox[0], bbox[1], bbox[2], bbox[3]);
 		this.stylePreviewEntity(entity, Cesium, true, bbox);
+		this.flushRender(viewer, 10);
 	}
 
 	private detachSelectedEntityGuard(): void {
@@ -335,7 +341,8 @@ export class Instance {
 		const shouldShow = this.picking.value || Boolean(
 			this.props.showOverlay && this.props.active && this.overlayVisible.value && this.hasExtent.value,
 		);
-		if (shouldShow && !this.picking.value && !this.previewEntity && this.extent4326.value) {
+		if (shouldShow && !this.picking.value && this.extent4326.value
+			&& !areCesiumExtentEntitiesAlive(targetViewer, this.previewEntity, this.frame.entities)) {
 			const Cesium = this.props.getCesium?.();
 			if (this.isViewerReady(targetViewer) && Cesium) {
 				this.rebuildCommittedVisuals(targetViewer, Cesium, this.extent4326.value);
@@ -343,7 +350,7 @@ export class Instance {
 		}
 		if (this.previewEntity) this.previewEntity.show = shouldShow;
 		this.frame.setVisible(shouldShow);
-		this.safeRequestRender(targetViewer);
+		this.flushRender(targetViewer, shouldShow ? 10 : 4);
 	}
 
 	/** 仅切换三维覆盖层显隐，不修改或清空已选范围数值 */
@@ -373,6 +380,7 @@ export class Instance {
 			if (this.previewEntity) {
 				try { targetViewer.entities?.remove?.(this.previewEntity); } catch { /* 视图已销毁 */ }
 			}
+			this.flushRender(targetViewer, 4);
 		} else {
 			this.frame.clear(null);
 		}
@@ -383,12 +391,29 @@ export class Instance {
 
 	//#region 拾取生命周期
 
-	/** 结束拾取：销交互、恢复旋转（覆盖层按需保留） */
+	private clearWindowPickGuards(): void {
+		try { this.windowPickGuards?.detach(); } catch { /* 忽略 */ }
+		this.windowPickGuards = null;
+	}
+
+	private restorePreviousOverlayIfVisible(viewer: any, Cesium: any): void {
+		if (this.extent4326.value && this.props.active && this.props.showOverlay && this.overlayVisible.value) {
+			this.rebuildCommittedVisuals(viewer, Cesium, this.extent4326.value);
+		}
+	}
+
+	private cancelPickAndRestore(viewer: any, Cesium: any): void {
+		this.finishPick(viewer, Cesium, false);
+		this.restorePreviousOverlayIfVisible(viewer, Cesium);
+	}
+
+	/** 结束拾取：销交互、清理窗口兜底监听、恢复相机控制（覆盖层按需保留） */
 	private finishPick(viewer: any, Cesium: any, keepOverlay: boolean) {
 		const targetViewer = viewer ?? this.activeViewer;
-		disposeExtentPickHandler(this.pickHandler, targetViewer, this.savedEnableRotate);
+		this.clearWindowPickGuards();
+		disposeExtentPickHandler(this.pickHandler, targetViewer, this.savedCameraControls);
 		this.pickHandler = null;
-		this.savedEnableRotate = null;
+		this.savedCameraControls = null;
 		this.dragStart = null;
 		this.dragRect = null;
 		this.lastDragBbox = null;
@@ -408,7 +433,7 @@ export class Instance {
 		this.overlayVisible.value = true;
 		this.hasExtent.value = true;
 		this.lastSourceLabel = sourceLabel;
-		const box = `${bbox[0].toFixed(4)},${bbox[1].toFixed(4)} → ${bbox[2].toFixed(4)},${bbox[3].toFixed(4)}`;
+		const box = formatCesiumExtentBox(bbox, 4);
 		this.extentLabel.value = sourceLabel ? `${sourceLabel} · ${box}` : box;
 		this.extent4326.value = [bbox[0], bbox[1], bbox[2], bbox[3]];
 		this.sourceKind.value = source;
@@ -436,7 +461,7 @@ export class Instance {
 	public startPick = () => {
 		const viewer = this.props.getViewer?.();
 		const Cesium = this.props.getCesium?.();
-		if (!this.isViewerReady(viewer) || !Cesium) {
+		if (!this.isViewerReady(viewer) || !Cesium || !viewer.scene?.canvas) {
 			this.message.warning(this.t('shell.buildings.viewEmpty'));
 			return;
 		}
@@ -449,54 +474,49 @@ export class Instance {
 		this.dragRect = null;
 
 		this.picking.value = true;
-		const controller = viewer.scene.screenSpaceCameraController;
-		if (controller) {
-			this.savedEnableRotate = controller.enableRotate;
-			controller.enableRotate = false;
-		}
+		this.savedCameraControls = lockExtentCameraControls(viewer);
 
-		this.pickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-		this.pickHandler.setInputAction((movement: any) => {
-			this.dragStart = movement.position?.clone?.() || movement.position;
-			this.lastDragBbox = null;
-			this.dragRect = null;
-		}, Cesium.ScreenSpaceEventType.LEFT_DOWN);
-
-		this.pickHandler.setInputAction((movement: any) => {
-			if (!this.picking.value || !this.dragStart) return;
-			const bbox = this.boxFromScreenPoints(viewer, Cesium, this.dragStart, movement.endPosition);
-			if (!bbox) return;
-			this.lastDragBbox = bbox;
-			const rect = Cesium.Rectangle.fromDegrees(bbox[0], bbox[1], bbox[2], bbox[3]);
-			this.dragRect = rect;
-			const entity = this.ensurePreviewEntity(viewer, Cesium, true);
-			if (typeof Cesium.CallbackProperty !== 'function') {
-				entity.rectangle.coordinates = rect;
-			}
-			this.frame.updatePreviewBorder(viewer, Cesium, bbox);
-			this.safeRequestRender(viewer);
-		}, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
-
-		this.pickHandler.setInputAction((movement: any) => {
-			const fallbackBbox = this.lastDragBbox;
-			const bbox = this.dragStart
-				? (this.boxFromScreenPoints(viewer, Cesium, this.dragStart, movement.position) ?? fallbackBbox)
-				: null;
+		const finalizeBox = (bbox: number[] | null) => {
 			const keep = this.props.showOverlay && !!bbox;
 			this.finishPick(viewer, Cesium, false);
 			if (bbox) {
-				if (keep) {
-					this.rebuildCommittedVisuals(viewer, Cesium, bbox);
-				}
+				if (keep) this.rebuildCommittedVisuals(viewer, Cesium, bbox);
 				this.commitExtent(viewer, bbox as [number, number, number, number], 'draw');
 				return;
 			}
-			// 未形成有效新框选（如点击/取消）：若已有范围则恢复既有覆盖层
-			if (this.extent4326.value && this.props.active && this.props.showOverlay && this.overlayVisible.value) {
-				this.rebuildCommittedVisuals(viewer, Cesium, this.extent4326.value);
-				this.safeRequestRender(viewer);
-			}
-		}, Cesium.ScreenSpaceEventType.LEFT_UP);
+			this.restorePreviousOverlayIfVisible(viewer, Cesium);
+		};
+
+		this.windowPickGuards = attachExtentWindowPickGuards({
+			isActive: () => this.picking.value && Boolean(this.dragStart),
+			onReleaseFallback: () => { if (this.picking.value) finalizeBox(this.lastDragBbox); },
+			onCancel: () => { if (this.picking.value) this.cancelPickAndRestore(viewer, Cesium); },
+		});
+
+		this.pickHandler = createCesiumExtentPickHandler({
+			viewer,
+			Cesium,
+			isPicking: () => this.picking.value,
+			onDown: (pos) => { this.dragStart = pos; this.lastDragBbox = null; this.dragRect = null; },
+			onMove: (endPos) => {
+				if (!this.dragStart) return;
+				const bbox = this.boxFromScreenPoints(viewer, Cesium, this.dragStart, endPos);
+				if (!bbox) return;
+				this.lastDragBbox = bbox;
+				const rect = Cesium.Rectangle.fromDegrees(bbox[0], bbox[1], bbox[2], bbox[3]);
+				this.dragRect = rect;
+				const entity = this.ensurePreviewEntity(viewer, Cesium, true);
+				if (typeof Cesium.CallbackProperty !== 'function') entity.rectangle.coordinates = rect;
+				this.frame.updatePreviewBorder(viewer, Cesium, bbox);
+				this.flushRender(viewer, 4);
+			},
+			onUp: (pos) => {
+				this.windowPickGuards?.clearReleaseTimer();
+				const bbox = this.dragStart ? (this.boxFromScreenPoints(viewer, Cesium, this.dragStart, pos) ?? this.lastDragBbox) : null;
+				finalizeBox(bbox);
+			},
+			onCancel: () => this.cancelPickAndRestore(viewer, Cesium),
+		});
 	};
 
 	/**
@@ -529,8 +549,11 @@ export class Instance {
 	public getMapViewExtent = (): void => {
 		const viewer = this.props.getViewer?.();
 		const Cesium = this.props.getCesium?.();
-		if (!viewer || !Cesium) return;
-		const next = readCesiumViewExtent(viewer, this.getCurrentViewAspectRatio(), fitCenteredLonLatAspectExtent, insetExtent);
+		if (!this.isViewerReady(viewer) || !Cesium) {
+			this.message.warning(this.t('extent.viewUnavailable'));
+			return;
+		}
+		const next = readCesiumViewExtent(viewer, this.getCurrentViewAspectRatio(), fitCenteredLonLatAspectExtent, insetExtent, Cesium);
 		if (!next) {
 			this.message.warning(this.t('extent.viewUnavailable'));
 			return;
@@ -610,15 +633,9 @@ export class Instance {
 	private async consumeFiles(files: File[]): Promise<void> {
 		this.fileBusy.value = true;
 		try {
-			const result = await readExtentFromFile(files);
-			this.applyExtent4326(
-				result.bbox,
-				'file',
-				`${result.sourceLabel}（${result.featureCount} 个要素）`,
-			);
-			this.message.success(
-				this.t('extent.fileLoaded', { name: result.sourceLabel, count: result.featureCount }),
-			);
+			const r = await readExtentFromFile(files);
+			this.applyExtent4326(r.bbox, 'file', `${r.sourceLabel}（${r.featureCount} 个要素）`);
+			this.message.success(this.t('extent.fileLoaded', { name: r.sourceLabel, count: r.featureCount }));
 		} catch (error) {
 			const detail = error instanceof ExtentFileError ? error.message : String((error as Error)?.message || error);
 			this.message.error(this.t('extent.fileFailed', { detail }));
@@ -650,34 +667,19 @@ export class Instance {
 		}
 		this.tocLoading.value = true;
 		try {
-			// 依次尝试：inject 读取器 → 注册表 → 自己用 olMap 直接枚举
-			if (this.tocSourceLoader) {
-				const list = await this.tocSourceLoader();
-				this.tocCandidates.value = Array.isArray(list) ? list : [];
-			} else if (hasExtentSourceReader()) {
-				this.tocCandidates.value = readRegisteredExtentSources();
-			}
-			if (!this.tocCandidates.value.length) {
-				this.tocCandidates.value = buildExtentSourcesFromMap(this.getOlMap());
-			}
-		} catch (error) {
-			console.warn('[extent] 读取图层清单失败', error);
-			this.tocCandidates.value = [];
+			const res = await loadExtentTocCandidates({
+				fromProp,
+				tocSourceLoader: this.tocSourceLoader,
+				hasRegisteredReader: hasExtentSourceReader,
+				readRegistered: readRegisteredExtentSources,
+				buildFromMap: buildExtentSourcesFromMap,
+				getDiagnostics: () => lastExtentDiagnostics,
+				olMap: this.getOlMap(),
+			});
+			this.tocCandidates.value = res.candidates;
+			if (res.diag) this.tocDiag.value = res.diag;
 		} finally {
 			this.tocLoading.value = false;
-		}
-		const olMap = this.getOlMap();
-		const allLayers = olMap?.getLayers?.().getArray?.() || [];
-		this.tocDiag.value = {
-			hasMap: Boolean(olMap),
-			mapLayers: allLayers.length,
-			managed: lastExtentDiagnostics.managed
-				|| allLayers.filter((layer: any) => layer?.get?.('managedLayerId')).length,
-			noExtent: lastExtentDiagnostics.managedWithoutExtent,
-			noBbox: lastExtentDiagnostics.managedWithoutBbox,
-		};
-		if (!this.tocCandidates.value.length) {
-			console.warn('[extent] 候选为空', this.tocDiag.value);
 		}
 	}
 
@@ -688,10 +690,7 @@ export class Instance {
 		this.applyExtent4326(source.bbox, 'toc', source.label);
 	};
 
-	public formatTocBbox = (bbox: [number, number, number, number]): string => {
-		if (!Array.isArray(bbox) || bbox.length < 4) return '';
-		return `${bbox[0].toFixed(3)}, ${bbox[1].toFixed(3)} → ${bbox[2].toFixed(3)}, ${bbox[3].toFixed(3)}`;
-	};
+	public formatTocBbox = (bbox: [number, number, number, number]): string => formatCesiumExtentBox(bbox, 3);
 
 	//#endregion
 }

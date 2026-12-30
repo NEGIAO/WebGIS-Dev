@@ -20,11 +20,12 @@
  *   options.timeoutMs    —— 超时判定的展示阈值，默认 25000ms
  *   options.minHeight    —— 占位块最小高度，默认 160px（避免布局塌陷）
  *   options.variant      —— 占位骨架的**结构形态**，默认 'panel'
- *                           'panel' 通用面板（标题 + 正文行 + 卡片）
- *                           'chat'  AI 对话（左气泡 / 右气泡 / 输入栏）
- *                           'cards' 数据看板（指标卡 + 图表块）
- *                           'table' 数据表格（表头 + 数据行）
- *                           'list'  列表（图标 + 两行文本）
+ *                           'panel'       通用面板（标题 + 正文行 + 卡片）
+ *                           'chat'        AI 对话（左气泡 / 右气泡 / 输入栏）
+ *                           'cards'       数据看板（指标卡 + 图表块）
+ *                           'table'       数据表格（表头 + 数据行）
+ *                           'list'        列表（图标 + 两行文本）
+ *                           'map-control' 地图图层控制条轻量占位（尺寸与圆角由宿主 CSS 控制）
  * 返回：可直接在模板中使用的异步组件。
  * 核心逻辑：
  *   loader 外层包一层「线性退避重试」；占位与失败态均使用**内联布局样式**渲染，
@@ -36,11 +37,11 @@
  *   若全局 CSS 也缺失，骨架退化为无动画的灰块（`var()` 已带兜底色），仍可辨识。
  */
 
-import { defineAsyncComponent, h, type Component, type VNode, type CSSProperties } from 'vue';
+import { defineAsyncComponent, h, type Component, type VNode, type CSSProperties, type StyleValue } from 'vue';
 import { translate } from '@common/app/useLocale';
 
 /** 占位骨架的结构形态 */
-export type SkeletonVariant = 'panel' | 'chat' | 'cards' | 'table' | 'list';
+export type SkeletonVariant = 'panel' | 'chat' | 'cards' | 'table' | 'list' | 'map-control';
 
 export interface ResilientAsyncOptions {
     /** 加载失败时展示的文案；缺省只显示占位块 */
@@ -310,39 +311,62 @@ function buildListSkeleton(): VNode {
     );
 }
 
+/** 地图控件轻量占位：单块扫光，桌面/移动端尺寸与圆角交由宿主 CSS 控制 */
+function buildMapControlSkeleton(): VNode {
+    return h('span', {
+        class: 'sk sk-map-control',
+        'aria-hidden': 'true',
+        style: {
+            display: 'block',
+            width: '100%',
+            height: '100%',
+            borderRadius: 'inherit',
+        },
+    });
+}
+
 /**
  * 按 variant 生成骨架树。
  * @param variant 结构形态
  * @param minHeight 最小高度（px）
  */
-function createSkeletonTree(variant: SkeletonVariant, minHeight: number): VNode {
+function createSkeletonTree(
+    variant: SkeletonVariant,
+    minHeight: number,
+    extraClass?: unknown,
+    extraStyle?: unknown,
+): VNode {
     const builders: Record<SkeletonVariant, () => VNode> = {
         panel: buildPanelSkeleton,
         chat: buildChatSkeleton,
         cards: buildCardsSkeleton,
         table: buildTableSkeleton,
         list: buildListSkeleton,
+        'map-control': buildMapControlSkeleton,
     };
     const build = builders[variant] || builders.panel;
     return h(
         'div',
         {
-            class: 'async-skeleton',
+            class: ['async-skeleton', extraClass],
             role: 'status',
             'aria-busy': 'true',
             // 读屏语言必须跟随界面语言：translate 在 render 期读取 messages ref，
             // 因此切换语言会触发本节点重渲染（不再硬编码中文）
             'aria-label': translate('common.loading'),
-            style: {
-                minHeight: `${minHeight}px`,
-                width: '100%',
-                height: '100%',
-                display: 'flex',
-                flexDirection: 'column',
-                boxSizing: 'border-box',
-                borderRadius: '12px',
-                overflow: 'hidden',
-            },
+            style: [
+                {
+                    minHeight: `${minHeight}px`,
+                    width: '100%',
+                    height: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    boxSizing: 'border-box',
+                    borderRadius: '12px',
+                    overflow: 'hidden',
+                },
+                extraStyle as StyleValue,
+            ],
         },
         [build()],
     );
@@ -377,30 +401,33 @@ function createPlaceholder(
         // 否则 DOM 上会多出 error="[object Object]"
         inheritAttrs: false,
         props: failed ? { error: { type: Object, default: null } } : {},
-        setup(): () => VNode {
-            if (!failed) return () => createSkeletonTree(variant, minHeight);
+        setup(_props, { attrs }): () => VNode {
+            if (!failed) return () => createSkeletonTree(variant, minHeight, attrs.class, attrs.style);
 
             return () =>
                 h(
                     'div',
                     {
-                        class: 'async-placeholder async-placeholder--failed',
+                        class: ['async-placeholder', 'async-placeholder--failed', attrs.class],
                         // 失败态是结果而非操作入口：不加 role="button" / cursor: pointer
                         role: 'alert',
-                        style: {
-                            minHeight: `${minHeight}px`,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '8px',
-                            padding: '0 12px',
-                            textAlign: 'center',
-                            borderRadius: '12px',
-                            background: 'rgba(198, 40, 40, 0.06)',
-                            color: '#c62828',
-                            fontSize: '12px',
-                            letterSpacing: '0.02em',
-                        },
+                        style: [
+                            {
+                                minHeight: `${minHeight}px`,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '8px',
+                                padding: '0 12px',
+                                textAlign: 'center',
+                                borderRadius: '12px',
+                                background: 'rgba(198, 40, 40, 0.06)',
+                                color: '#c62828',
+                                fontSize: '12px',
+                                letterSpacing: '0.02em',
+                            },
+                            attrs.style as StyleValue,
+                        ],
                     },
                     label || translate('common.loadFailed'),
                 );

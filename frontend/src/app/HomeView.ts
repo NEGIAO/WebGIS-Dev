@@ -4,10 +4,11 @@
  *           具体状态与路由分发下沉至 useHomePanels、useHomeEngineSwitch 与 useHomeLayerAndMapRouting，
  *           本文件负责组件注册、核心引用装配与模板统一暴露。
  */
-import { computed, defineAsyncComponent, defineComponent, ref, type ComputedRef, type Ref } from 'vue';
+import { computed, defineAsyncComponent, defineComponent, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { Leaf, ChevronLeft } from '@lucide/vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '@common/app/stores/useAppStore';
+import { useAttrStore } from '@common/attribute/stores/useAttrStore';
 import { translate as t, useLocale } from '@common/app/useLocale';
 import { useMessage } from '@common/shell/useMessage';
 import { useSharedCustomBasemapUrl } from '@common/basemap/useSharedCustomBasemapUrl';
@@ -117,6 +118,11 @@ export class Instance {
     public MAX_SIDE_PANEL_RATIO = MAX_SIDE_PANEL_RATIO;
 
     public logMonitorVisible!: Ref<boolean>;
+    public hasOpenedLogMonitor = ref(false);
+    public shouldMountLogMonitor!: ComputedRef<boolean>;
+    public isAttributeTableOpen!: ComputedRef<boolean>;
+    public hasOpenedAttributeTable = ref(false);
+    public shouldMountAttributeTable!: ComputedRef<boolean>;
     public hasPresenceChallenge!: ComputedRef<boolean>;
     public sharedCustomBasemapUrl!: Ref<string>;
     public is3DMode!: Ref<boolean>;
@@ -269,6 +275,28 @@ export class Instance {
 
         const { logMonitorVisible } = storeToRefs(useAppStore());
         this.logMonitorVisible = logMonitorVisible;
+        watch(
+            this.logMonitorVisible,
+            (open) => {
+                if (open && !this.hasOpenedLogMonitor.value) this.hasOpenedLogMonitor.value = true;
+            },
+            { immediate: true },
+        );
+        this.shouldMountLogMonitor = computed(() => this.hasOpenedLogMonitor.value || this.logMonitorVisible.value);
+
+        const attrStore = useAttrStore();
+        this.isAttributeTableOpen = computed(() => attrStore.visible && !!attrStore.activeDataset);
+        watch(
+            this.isAttributeTableOpen,
+            (open) => {
+                if (open && !this.hasOpenedAttributeTable.value) this.hasOpenedAttributeTable.value = true;
+            },
+            { immediate: true },
+        );
+        this.shouldMountAttributeTable = computed(
+            () => this.hasOpenedAttributeTable.value || this.isAttributeTableOpen.value,
+        );
+
         const { presenceVerification } = useRealtimeStats();
         this.hasPresenceChallenge = computed(() => Boolean(presenceVerification.value));
 

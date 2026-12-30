@@ -19,11 +19,8 @@ import {
     type TilesetBaseSample,
 } from './tilesetLeafSampling';
 import {
-    applyTilesetTerrainConform,
-    buildTerrainConformGrid,
-    clearTilesetTerrainConform,
-    isConformEligible,
-    MAX_CONFORM_SPAN,
+    applyTilesetTerrainConform, buildDetailConformGrid, buildTerrainConformGrid,
+    clearTilesetTerrainConform, computeTightConformBounds, isConformEligible, MAX_CONFORM_SPAN,
 } from './tilesetTerrainConform';
 import { syncTilesetTerrainConformShader } from './tilesetMaterial';
 
@@ -238,61 +235,63 @@ export async function estimateTerrainOffset(samples: TilesetBaseSample[], viewer
 }
 
 /**
- * 刚性配准无解时的逐顶点贴合兜底。
- *
- * 触发条件（全部满足才启用，否则保持「保留原始高程 + 告警」的旧行为）：
- * 1. 地形高差跨度超过 `MAX_RIGID_FIT_SPAN`（单一平移必然留下埋入/悬空）；
- * 2. 数据自身底部近似平坦（`isConformEligible`），即建筑类模型而非倾斜摄影；
- * 3. 覆盖范围不超过 `MAX_CONFORM_SPAN`，网格间距仍具有校正意义。
- *
- * 成功时清除刚性位移（位移由顶点着色器承担），返回诊断信息写入 `fitResidual.conform`。
+ * 刚性配准无解时的逐顶点贴合兜底：紧 ENU 各向异性网格 + 基线刚性抬升/着色器残差 +
+ * 可选视野局域高密子网格。成功时返回诊断信息写入 `fitResidual.conform`。
  */
 async function tryApplyTerrainConform({
-    tileset,
-    viewer,
-    Cesium,
-    samples,
-    baseH,
-    terrainRelief,
-    isCurrent,
+    tileset, viewer, Cesium, samples, baseH, terrainRelief, rootJson = null, region = null, isCurrent,
 }: {
-    tileset: any;
-    viewer: any;
-    Cesium: any;
-    samples: TilesetBaseSample[];
-    baseH: number;
-    terrainRelief: number;
+    tileset: any; viewer: any; Cesium: any; samples: TilesetBaseSample[]; baseH: number;
+    terrainRelief: number; rootJson?: any;
+    region?: { west: number; south: number; east: number; north: number } | null;
     isCurrent?: () => boolean;
 }) {
     const heights = (samples || []).map((s) => Number(s.baseH)).filter((v) => Number.isFinite(v));
     if (!isConformEligible(heights, terrainRelief)) return null;
-    const radius = Number(tileset?.boundingSphere?.radius) || 0;
-    if (!(radius > 0) || radius * 2 > MAX_CONFORM_SPAN) return null;
-
+    const bounds = computeTightConformBounds({ Cesium, tileset, samples, rootJson });
+    if (!bounds || Math.max(bounds.halfSpanX, bounds.halfSpanY) * 2 > MAX_CONFORM_SPAN) return null;
     const grid = await buildTerrainConformGrid({
-        viewer,
-        Cesium,
-        center: tileset.boundingSphere.center,
-        radius,
-        baseH,
+        viewer, Cesium, center: bounds.center, radius: Math.max(bounds.halfSpanX, bounds.halfSpanY),
+        halfSpanX: bounds.halfSpanX, halfSpanY: bounds.halfSpanY,
+        originLon: bounds.originLon, originLat: bounds.originLat, baseH,
     });
     if (!grid || (isCurrent && !isCurrent())) return null;
-    const conformState = applyTilesetTerrainConform({ tileset, viewer, Cesium, grid });
+    const detailGrid = region
+        ? await buildDetailConformGrid({ viewer, Cesium, globalGrid: grid, region, baseH })
+        : null;
+    if (isCurrent && !isCurrent()) return null;
+    const baselineOffset = Number(grid.baselineOffset) || 0;
+    const baselineMatrix = withGroundTranslation(tileset, Cesium, baselineOffset);
+    const transMat = baselineOffset !== 0 ? buildVerticalTranslation(Cesium, tileset.boundingSphere.center, baselineOffset) : null;
+    const baselineTranslation = transMat ? { x: transMat[12], y: transMat[13], z: transMat[14] } : null;
+    const conformState = applyTilesetTerrainConform({ tileset, viewer, Cesium, grid, detailGrid, baselineTranslation });
     if (!conformState) return null;
-    // customShader 由材质模块独占，位移通过合成进入当前材质模式
-    syncTilesetTerrainConformShader(tileset, Cesium);
-
-    // 顶点位移已包含全部地形起伏，必须撤掉刚性平移，否则两者叠加会二次抬高。
-    tileset.modelMatrix = getOriginalTilesetMatrix(tileset, Cesium);
+    // 基线由 modelMatrix 承担，残差由顶点着色器承担，两者互补不叠加。
+    const prevMatrix = Cesium.Matrix4.clone(tileset.modelMatrix || Cesium.Matrix4.IDENTITY);
+    const prevOriginMatrix = tileset._originMatrix ? Cesium.Matrix4.clone(tileset._originMatrix) : undefined;
+    tileset.modelMatrix = baselineMatrix;
     tileset._originMatrix = Cesium.Matrix4.clone(tileset.modelMatrix);
+    try {
+        syncTilesetTerrainConformShader(tileset, Cesium);
+    } catch (error) {
+        tileset.modelMatrix = prevMatrix;
+        if (prevOriginMatrix) tileset._originMatrix = prevOriginMatrix;
+        else delete tileset._originMatrix;
+        clearTilesetTerrainConform(tileset);
+        console.warn('[贴地] 逐顶点贴合着色器构建失败，已回滚位姿:', error instanceof Error ? error.message : error);
+        return null;
+    }
     return {
         mode: 'conform',
-        spacing: Math.round(grid.spacing * 10) / 10,
+        spacing: Math.round((detailGrid?.spacing ?? grid.spacing) * 10) / 10,
+        globalSpacing: Math.round(grid.spacing * 10) / 10,
+        detailSpacing: detailGrid ? Math.round(detailGrid.spacing * 10) / 10 : undefined,
         coverage: Math.round(grid.coverage * 1000) / 1000,
         minDelta: Math.round(grid.minDelta * 10) / 10,
         maxDelta: Math.round(grid.maxDelta * 10) / 10,
         maxAbsDelta: Math.round(grid.maxAbsDelta * 10) / 10,
-        gridSize: grid.size,
+        baselineOffset: Math.round(baselineOffset * 10) / 10,
+        gridSize: grid.size, cols: grid.cols, rows: grid.rows,
     };
 }
 
@@ -394,26 +393,15 @@ export async function fitTilesetToTerrain({
                 // 单一刚性平移无解：先尝试逐顶点贴合，失败才退回「保留原始高程」。
                 const conform = await tryApplyTerrainConform({
                     tileset, viewer, Cesium, samples, baseH: bottomH,
-                    terrainRelief: Number(est.residual.span) || 0,
+                    terrainRelief: Number(est.residual.span) || 0, rootJson, region,
                     isCurrent: () => isCurrentTerrainFit(tileset, viewer, terrainProvider, generation),
                 });
                 if (conform && isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) {
+                    appliedOffset = conform.baselineOffset;
                     fitResidual.applied = true;
-                    // 已由逐顶点贴合消化地形起伏：不再是失败原因，仅保留跨度等诊断数据
                     fitResidual.reason = null;
                     fitResidual.conform = conform;
-                    console.warn(
-                        '[贴地] 逐顶点地形贴合:',
-                        conform.gridSize + '×' + conform.gridSize,
-                        '网格, 间距',
-                        conform.spacing,
-                        'm, 位移 [',
-                        conform.minDelta,
-                        ',',
-                        conform.maxDelta,
-                        ']m, 覆盖率',
-                        (conform.coverage * 100).toFixed(0) + '%',
-                    );
+                    console.warn('[贴地] 逐顶点地形贴合:', `${conform.cols}×${conform.rows}`, '间距', conform.spacing, 'm, 基线', conform.baselineOffset, 'm, 位移 [', conform.minDelta, ',', conform.maxDelta, ']m, 覆盖率', (conform.coverage * 100).toFixed(0) + '%');
                 } else if (isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) {
                     message?.warning?.(
                         `数据基底与地形的高差跨度约 ${Number(est.residual.span).toFixed(0)} m，已保留原始高程。` +
@@ -516,21 +504,18 @@ export async function refitTilesetToTerrain({
             console.warn('[贴地] 重贴地: 新地形采样失败，保持当前位置');
             return false;
         }
-        record.fitResidual = est.residual;
-        if (est.terrainElevation) record.terrainElevation = est.terrainElevation;
         if (est.residual.reason === 'terrain-relief') {
             // 新地形起伏同样超出刚性配准能力：重建逐顶点网格（位移量依赖具体地形）。
             const conform = await tryApplyTerrainConform({
                 tileset, viewer, Cesium, samples, baseH: Number(geo.bottomH) || 0,
-                terrainRelief: Number(est.residual.span) || 0,
+                terrainRelief: Number(est.residual.span) || 0, region,
                 isCurrent: () => isCurrentTerrainFit(tileset, viewer, terrainProvider, generation),
             });
             if (!isCurrentTerrainFit(tileset, viewer, terrainProvider, generation)) return false;
             if (conform) {
-                record.fitResidual.applied = true;
-                record.fitResidual.reason = null;
-                record.fitResidual.conform = conform;
-                record.currentBaseHeight = Number(geo.bottomH) || 0;
+                record.fitResidual = { ...est.residual, applied: true, reason: null, conform };
+                if (est.terrainElevation) record.terrainElevation = est.terrainElevation;
+                record.currentBaseHeight = (Number(geo.bottomH) || 0) + conform.baselineOffset;
                 geo.initialBaseHeight = record.currentBaseHeight;
                 console.warn('[贴地] 地形切换后重建逐顶点贴合:', conform);
                 viewer.scene?.requestRender?.();
@@ -539,6 +524,10 @@ export async function refitTilesetToTerrain({
         }
         if (est.residual.reason) {
             record.terrainFitReason = est.residual.reason;
+            if (!record.fitResidual?.applied) {
+                record.fitResidual = est.residual;
+                if (est.terrainElevation) record.terrainElevation = est.terrainElevation;
+            }
             console.warn('[贴地] 保留当前位置:', est.residual.reason, est.residual);
             return false;
         }
@@ -546,7 +535,8 @@ export async function refitTilesetToTerrain({
         if (clearTilesetTerrainConform(tileset)) syncTilesetTerrainConformShader(tileset, Cesium);
         offset = est.offset;
         terrainElevation = est.terrainElevation;
-        record.fitResidual.applied = true;
+        record.fitResidual = { ...est.residual, applied: true };
+        if (est.terrainElevation) record.terrainElevation = est.terrainElevation;
         console.warn(
             '[贴地] 地形切换重贴:',
             est.count,

@@ -16,7 +16,7 @@
 
 import { getSourceSnapshot, updateSnapshotCrs } from '@common/data-import/crs/sourceSnapshot';
 import { isViewerAlive } from '../../utils/viewerGuard';
-import { flyToEntity } from './loaders/utils';
+import { detachEntityFromScene, flyToEntity } from './loaders/utils';
 
 /** TOC 三维节点 id 前缀（与 cesiumLayerNodeBuilder 的 CESIUM_NODE_PREFIX 同值） */
 const CESIUM_NODE_PREFIX = 'cesium:';
@@ -114,14 +114,19 @@ export function createCesiumCrsRedeclareFeature({
         }
 
         const fileName = String(record.name || 'redeclare.geojson');
-        const file = new File([JSON.stringify(snapshot.geojson)], fileName, {
+        const file = new File([], fileName, {
             type: 'application/json',
         });
+        const estimatedBytes = Array.isArray(snapshot.geojson?.features)
+            ? snapshot.geojson.features.length * 256
+            : (snapshot.featureCount || 1) * 256;
 
         let rebuilt;
         try {
             rebuilt = await loadGeoJSON({
                 file,
+                geojsonData: snapshot.geojson,
+                rawBytes: estimatedBytes,
                 overrideCrs: resolved,
                 // 快照已按原 id 存在，这次重建不得再登记一份（否则临时 id 会挤掉 LRU）
                 rememberSnapshot: false,
@@ -146,8 +151,18 @@ export function createCesiumCrsRedeclareFeature({
         const latestList = loadedDataSources?.value || [];
         const latestRecord = latestList.find((item: any) => String(item?.id) === id);
         if (!rebuilt || !latestRecord || !isViewerAlive(currentViewer)) {
-            if (rebuilt?.entity && isViewerAlive(currentViewer)) {
-                try { currentViewer.dataSources?.remove(rebuilt.entity, true); } catch { /* ignore */ }
+            if (rebuilt && isViewerAlive(currentViewer)) {
+                try {
+                    if (typeof (rebuilt as any).vectorBatch?.dispose === 'function') {
+                        (rebuilt as any).vectorBatch.dispose();
+                    } else if (typeof (rebuilt as any).buildingBatch?.dispose === 'function') {
+                        (rebuilt as any).buildingBatch.dispose();
+                    } else if (rebuilt.entity) {
+                        if (!detachEntityFromScene({ viewer: currentViewer, Cesium: getCesium(), entity: rebuilt.entity, type: rebuilt.type })) {
+                            currentViewer.dataSources?.remove(rebuilt.entity, true);
+                        }
+                    }
+                } catch { /* ignore */ }
             }
             if (rebuilt?.id && Array.isArray(loadedDataSources?.value)) {
                 loadedDataSources.value = loadedDataSources.value.filter((item: any) => item?.id !== rebuilt.id);
@@ -157,7 +172,15 @@ export function createCesiumCrsRedeclareFeature({
 
         // 新数据源已就位再卸旧的：中途失败时原图层仍然完好
         try {
-            currentViewer?.dataSources?.remove(latestRecord.entity, true);
+            if (typeof latestRecord.vectorBatch?.dispose === 'function') {
+                latestRecord.vectorBatch.dispose();
+            } else if (typeof latestRecord.buildingBatch?.dispose === 'function') {
+                latestRecord.buildingBatch.dispose();
+            } else if (latestRecord.entity) {
+                if (!detachEntityFromScene({ viewer: currentViewer, Cesium: getCesium(), entity: latestRecord.entity, type: latestRecord.type })) {
+                    currentViewer?.dataSources?.remove(latestRecord.entity, true);
+                }
+            }
         } catch {
             /* 句柄可能已随场景销毁，忽略 */
         }

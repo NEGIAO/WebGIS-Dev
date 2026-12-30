@@ -83,91 +83,121 @@ function ceTile(rawProps: Record<string, string>): Uint8Array {
     return raw;
 }
 
-describe('TDT polygon properties', () => {
-    it('retains original decoded CE fields while numeric height/floors stay compatible', () => {
+describe('TDT minimal output properties', () => {
+    it('emits only height_m for decoded CE buildings without rawProps or auxiliary metadata', () => {
         const source = { elemid: '31000001379373', H: '12m', floor: '4', A6: '003103', Z5: '和平新村２栋', I8: '无底座' };
         const records = decodeTdtVectorTile(ceTile(source), 50000, 26000, ZOOM);
         expect(records).toHaveLength(1);
-        expect(records[0].rawProps).toEqual(source);
+        expect(records[0]).not.toHaveProperty('rawProps');
         expect(records[0].props).toMatchObject({ h: 12, floors: 4 });
         expect(records[0].props).not.toHaveProperty('H');
         expect(records[0].props).not.toHaveProperty('floor');
 
         const [feature] = topology('CE', records);
-        expect(feature.properties).toMatchObject({ ...source, height_m: 12, floors: 4, name: '和平新村２栋', _layer: 'CE' });
-        expect(records[0].rawProps).toEqual(source);
+        expect(feature.properties).toEqual({ height_m: 12 });
     });
 
-    it('fills same-id CE fields without overwriting first non-nullish values or mutating inputs', () => {
-        const first = polygon({ elemid: 'ce-same', h: 18, floor: null, I8: null, Z5: '首片楼名', count: 0, enabled: false, note: '' });
-        const second = polygon({ elemid: 'ce-same', h: 24, floor: '6', I8: '无底座', Z5: '后片楼名', count: 7, enabled: true, note: 'changed', extra: 'kept' }, 400);
-        const original = JSON.stringify([first, second]);
-        const [feature] = topology('CE', [first, second]);
-        expect(feature.properties).toMatchObject({
-            elemid: 'ce-same', h: 18, floor: '6', height_m: 18, floors: 6,
-            I8: '无底座', Z5: '首片楼名', name: '首片楼名', count: 0, enabled: false, note: '', extra: 'kept',
-        });
-        expect(JSON.stringify([first, second])).toBe(original);
+    it('keeps first non-nullish height_m when merging same-id CE parts without leaking other fields', () => {
+        const first = polygon({ elemid: 'ce-same', h: null, floor: '4', Z5: '首片楼名', I8: '无底座' });
+        const second = polygon({ elemid: 'ce-same', h: 24, floor: '6', Z5: '后片楼名', extra: 'dropped' }, 400);
+        const third = polygon({ elemid: 'ce-same', h: 36 }, 800);
+        const [feature] = topology('CE', [first, second, third]);
+        expect(feature.properties).toEqual({ height_m: 24 });
     });
 
-    it('uses respt labels only when CE has no valid own name', () => {
-        const named = polygon({ elemid: 'named', Z5: ' 自带楼名 ' });
-        const unnamed = polygon({ elemid: 'unnamed', Z5: '' }, 400);
-        const labels = [{ type: 4, paths: [], props: { elemid: 'named', Z5: '标注覆盖' } }, { type: 4, paths: [], props: { elemid: 'unnamed', Z5: '挂接楼名' } }];
-        const features = topoTdtVectorLayers(new Map([['CE', [named, unnamed]], ['respt', labels]]), ZOOM).layers.CE.features;
-        expect(features.map((feature: any) => feature.properties.name)).toEqual(['自带楼名', '挂接楼名']);
-        expect(features[0].properties.Z5).toBe(' 自带楼名 ');
+    it('outputs empty properties for CE buildings without positive height and omits respt joins', () => {
+        const unnamed = polygon({ elemid: 'unnamed', Z5: '楼名', h: 0 }, 400);
+        const labels = [{ type: 4, paths: [{ points: [[1, 1]], closed: false }], props: { elemid: 'unnamed', lzh: '12栋', Z5: '挂接楼名' } }];
+        const out = topoTdtVectorLayers(new Map([['CE', [unnamed]], ['respt', labels]]), ZOOM);
+        expect(out.layers.CE.features[0].properties).toEqual({});
     });
 
-    it('keeps a later same-id CE own label ahead of an earlier respt fallback', () => {
-        const parts = [polygon({ elemid: 'same' }), polygon({ elemid: 'same', Z5: '后片自带楼名' }, 400)];
-        const labels = [{ type: 4, paths: [], props: { elemid: 'same', Z5: '标注楼名' } }];
-        const [feature] = topoTdtVectorLayers(new Map([['CE', parts], ['respt', labels]]), ZOOM).layers.CE.features;
-        expect(feature.properties.name).toBe('后片自带楼名');
+    it('emits only height_m in mergeTdtBuildings', () => {
+        const fc = mergeTdtBuildings([
+            {
+                id: 'b-1',
+                rings: [[[100, 100], [200, 100], [200, 200], [100, 200], [100, 100]]],
+                tx: 50000,
+                ty: 26000,
+                zoom: ZOOM,
+                h: 32,
+            },
+        ]);
+        expect(fc.features).toHaveLength(1);
+        expect(fc.features[0].properties).toEqual({ height_m: 32 });
     });
 
-    it('retains and complements all AP attributes with the existing numeric objectid contract', () => {
+    it('emits only numeric objectid for AP without raw or auxiliary fields', () => {
         const first = polygon({ objectid: '123', Z5: '片区', A6: '003103', note: null });
         const second = polygon({ objectid: '123', Z5: '后片', note: '补充', extra: { source: 'tile' } }, 400);
         const [feature] = topology('AP', [first, second]);
-        expect(feature.properties).toMatchObject({ objectid: 123, Z5: '片区', A6: '003103', note: '补充', extra: { source: 'tile' }, _layer: 'AP' });
-        expect(first.props.note).toBeNull();
+        expect(feature.properties).toEqual({ objectid: 123 });
     });
 
-    it.each(['CK', 'BM'])('retains %s connected-ring attributes and takes first non-nullish values', (layer) => {
+    it.each(['CK', 'BM'])('emits only S8 for %s connected-ring polygons', (layer) => {
         const first = polygon({ S8: '01', Z5: '首片', nullable: null, count: 0, enabled: false, note: '' });
-        const second = polygon({ S8: '01', Z5: '后片', nullable: '补齐', count: 9, enabled: true, note: 'changed', extra: 'kept' }, 200);
+        const second = polygon({ S8: '01', Z5: '后片', nullable: '补齐', extra: 'dropped' }, 200);
         const features = topology(layer, [first, second]);
         expect(features).toHaveLength(1);
-        expect(features[0].properties).toMatchObject({ S8: '01', Z5: '首片', nullable: '补齐', count: 0, enabled: false, note: '', extra: 'kept', _fused_from: 2 });
-        expect(first.props.nullable).toBeNull();
+        expect(features[0].properties).toEqual({ S8: '01' });
     });
 
-    it('complements attributes before discarding duplicate CK geometry', () => {
-        const first = polygon({ S8: '01', Z5: '同一面', extra: null });
-        const duplicate = polygon({ S8: '01', Z5: '重复面', extra: '来自重复瓦片', I8: '原始键' });
-        const [feature] = topology('CK', [first, duplicate]);
-        expect(feature.properties).toMatchObject({ S8: '01', Z5: '同一面', extra: '来自重复瓦片', I8: '原始键' });
-        expect(feature.properties).not.toHaveProperty('_fused_from');
+    it('keeps a single primary key for point, line, and passthrough layers without _tile/_layer/_geom_partial', () => {
+        const mkPoint = (props: Record<string, unknown>, x = 100) => ({
+            type: 4,
+            paths: [{ points: [[x, 100]], closed: false }],
+            props,
+            tx: 50000,
+            ty: 26000,
+            zoom: ZOOM,
+            partial: true,
+        });
+        const mkLine = (props: Record<string, unknown>, x = 100) => ({
+            type: 1,
+            paths: [{ points: [[x, 100], [x + 100, 100]], closed: false }],
+            props,
+            tx: 50000,
+            ty: 26000,
+            zoom: ZOOM,
+            partial: true,
+        });
+        const out = topoTdtVectorLayers(
+            new Map<string, any[]>([
+                ['BI', [mkPoint({ Z5: '中心医院', B1: '090100', F5: 'id-1', S8: '9' })]],
+                ['AF', [mkPoint({ B7: '上海市', O4: 2, I8: 'x' })]],
+                ['BN', [mkPoint({ B7: '黄河', S8: '1' })]],
+                ['respt', [mkPoint({ elemid: '123', lzh: '5号楼', Z5: '冗余' })]],
+                ['AA', [mkLine({ Z5: '中山路', A6: 'batch', X3: '1', J9: 'G1' })]],
+                ['AB', [mkLine({ X3: '4', V1: 'batch', D3: '2' })]],
+                ['AN', [mkLine({ S8: '3', extra: 'x' })]],
+                ['BV', [{ ...polygon({ Z5: '中国', extra: 'x' }), partial: true }]],
+                ['AR', [{ ...polygon({ S8: 2, Z8: 'drop' }), partial: true }]],
+            ]),
+            ZOOM,
+        );
+        expect(out.layers.BI.features[0].properties).toEqual({ Z5: '中心医院' });
+        expect(out.layers.AF.features[0].properties).toEqual({ B7: '上海市' });
+        expect(out.layers.BN.features[0].properties).toEqual({ B7: '黄河' });
+        expect(out.layers.respt.features[0].properties).toEqual({ lzh: '5号楼' });
+        expect(out.layers.AA.features[0].properties).toEqual({ Z5: '中山路' });
+        expect(out.layers.AB.features[0].properties).toEqual({ X3: '4' });
+        expect(out.layers.AN.features[0].properties).toEqual({ S8: '3' });
+        expect(out.layers.BV.features[0].properties).toEqual({ Z5: '中国' });
+        expect(out.layers.AR.features[0].properties).toEqual({ S8: 2 });
     });
 
-    it('keeps input property precedence when a later record repeats earlier geometry', () => {
-        const first = polygon({ S8: '01', extra: null });
-        const second = polygon({ S8: '01', extra: 'second record' }, 200);
-        const laterDuplicate = polygon({ S8: '01', extra: 'third record' });
-        const [feature] = topology('CK', [first, second, laterDuplicate]);
-        expect(feature.properties.extra).toBe('second record');
-    });
-
-    it('does not leak properties between disconnected rings or different S8 groups', () => {
+    it('isolates different S8 groups when merging polygons', () => {
         const features = topology('BM', [
             polygon({ S8: '01', firstOnly: 'a' }),
             polygon({ S8: '01', secondOnly: 'b' }, 500),
             polygon({ S8: '02', thirdOnly: 'c' }, 1000),
         ]);
         expect(features).toHaveLength(3);
-        expect(features.map((feature: any) => Object.keys(feature.properties).filter((key) => key.endsWith('Only'))))
-            .toEqual([['firstOnly'], ['secondOnly'], ['thirdOnly']]);
+        expect(features.map((feature: any) => feature.properties)).toEqual([
+            { S8: '01' },
+            { S8: '01' },
+            { S8: '02' },
+        ]);
     });
 });
 
@@ -254,7 +284,7 @@ describe('TDT global-grid topology invariants', () => {
         };
         const out = topoTdtVectorLayers(new Map([['CE', [horiz, vert]]]), ZOOM);
         expect(out.stats.CE.review).toBe(2);
-        expect(out.layers.CE.features.every((f: any) => f.properties._topo_review === 1)).toBe(true);
+        expect(out.layers.CE.features.every((f: any) => Object.keys(f.properties).length === 0)).toBe(true);
     });
 
     it('fuses plus-crossing same-S8 polygons into one polygon with conserved area', () => {
@@ -278,7 +308,8 @@ describe('TDT global-grid topology invariants', () => {
         };
         const out = topoTdtVectorLayers(new Map([['CK', [horiz, vert]]]), ZOOM);
         expect(out.layers.CK.features).toHaveLength(1);
-        expect(out.layers.CK.features[0].properties._seam_merged).toBe(1);
+        expect(out.layers.CK.features[0].properties).toEqual({ S8: 'water' });
+        expect(out.stats.CK.fused).toBe(1);
         expect(out.stats.CK.review).toBe(0);
     });
 

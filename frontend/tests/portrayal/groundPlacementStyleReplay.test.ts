@@ -332,4 +332,195 @@ describe('ground placement survives transferred 2D styles', () => {
         expect(parcel.polygon?.extrudedHeight?.getValue(time)).toBe(20);
         expect(parcel.polygon?.heightReference?.getValue(time)).toBe(C.HeightReference.RELATIVE_TO_GROUND);
     });
+
+    it('batches outline sync during vectorGroundStrategy.fit, aligns zIndex above polygon, deduplicates closing vertices, and skips opacity rewrite at 1', async () => {
+        const { polygonOutlineRings } = await import('../../src/domains/cesium/services/portrayal/cesiumPortrayalGeometry');
+        const data = source();
+        const rawRing = ring();
+        const dupRing = [rawRing[0], rawRing[0], rawRing[1], rawRing[2], rawRing[0]];
+        const parcel = data.entities.add({
+            id: 'batch-p1',
+            polygon: {
+                hierarchy: new C.PolygonHierarchy(dupRing),
+                height: 0,
+                zIndex: 10,
+            },
+        });
+        const parcel2 = data.entities.add({
+            id: 'batch-p2',
+            polygon: {
+                hierarchy: new C.PolygonHierarchy(rawRing),
+                height: 0,
+            },
+        });
+        const scene = terrainScene();
+        const styleDoc = createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#D94848',
+            fillOpacity: 0.4,
+            fillPattern: 'hatch',
+            strokeColor: '#992626',
+            strokeWidth: 2,
+        });
+        applyCesiumEntityPresentation(C, data.entities, styleDoc, { time });
+        // 共享图案纹理常量属性引用
+        expect((parcel.polygon!.material as C.ImageMaterialProperty).image)
+            .toBe((parcel2.polygon!.material as C.ImageMaterialProperty).image);
+
+        // 连续重复顶点去重且保留正确闭合首尾点（4 个有效点 = 3 顶点 + 闭合点）
+        const computedRings = polygonOutlineRings(C, parcel.polygon!, time);
+        expect(computedRings.rings[0]).toHaveLength(4);
+
+        const listener = vi.fn();
+        const remove = data.entities.collectionChanged.addEventListener(listener);
+        try {
+            await createVectorGroundStrategy().fit({ record: { entity: data }, viewer: { terrainProvider: {}, scene }, Cesium: C });
+        } finally {
+            remove();
+        }
+        // 批处理挂起期间仅在 resumeEvents() 时发出一次集合变更，派生轮廓 zIndex 严格高于所在面
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(data.entities.getById('batch-p1:portrayal:outline:0')?.polyline?.zIndex?.getValue(time)).toBe(11);
+        expect(data.entities.getById('batch-p2:portrayal:outline:0')?.polyline?.zIndex?.getValue(time)).toBe(2);
+
+        // opacity === 1 时不触发 applyVectorDataSourceOpacity 颜色二次改写
+        const viewer = { scene, entities: new C.EntityCollection(), isDestroyed: () => false,
+            terrainProvider: {}, clock: { currentTime: time, onTick: new C.Event() },
+            camera: { changed: new C.Event(), moveEnd: new C.Event() } };
+        const records = [{ id: 'op-1', type: 'geojson', opacity: 1, visible: true, presentation: styleDoc }];
+        const bridge = createCesiumPresentationBridge({
+            getCesium: () => C, getViewer: () => viewer as unknown as C.Viewer,
+            listRecords: () => records, findImport: () => ({ entity: data, presentation: styleDoc }),
+            commit: vi.fn(), draw: { isManaged: () => false, updateStyleById: () => false }, route: { isManaged: () => false },
+        });
+        try {
+            const colorBefore = (parcel.polygon!.material as C.ImageMaterialProperty).color;
+            expect(bridge.apply('op-1', styleDoc, true)).toBe(true);
+            expect((parcel.polygon!.material as C.ImageMaterialProperty).color).toBe(colorBefore);
+        } finally {
+            bridge.dispose();
+        }
+    });
+
+    it('renders extruded polygons with opaque solid primary fillColor without mutating 2D StyleDocument', () => {
+        const data = source();
+        const extruded = data.entities.add({
+            id: 'ext-hatch',
+            polygon: {
+                hierarchy: new C.PolygonHierarchy(ring()),
+                height: 0,
+                extrudedHeight: 36,
+            },
+        });
+        const flat = data.entities.add({
+            id: 'flat-hatch',
+            polygon: {
+                hierarchy: new C.PolygonHierarchy(ring()),
+                height: 0,
+            },
+        });
+        const doc = createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#D94848',
+            fillOpacity: 0.54,
+            fillPattern: 'hatch',
+            strokeColor: '#992626',
+            strokeWidth: 2,
+            lineDash: 'dash',
+            casingWidth: 1,
+        });
+
+        applyCesiumEntityPresentation(C, data.entities, doc, { time });
+
+        // 拉伸面：强制不透明纯色复用 2D 主色，无 ImageMaterialProperty，且派生描边不使用虚线材质
+        expect(extruded.polygon!.material).toBeInstanceOf(C.ColorMaterialProperty);
+        const extrudedColor = (extruded.polygon!.material as C.ColorMaterialProperty).color!.getValue(time) as C.Color;
+        const expected = C.Color.fromCssColorString('#D94848');
+        expect(extrudedColor.red).toBeCloseTo(expected.red, 5);
+        expect(extrudedColor.green).toBeCloseTo(expected.green, 5);
+        expect(extrudedColor.blue).toBeCloseTo(expected.blue, 5);
+        expect(extrudedColor.alpha).toBeCloseTo(1, 5);
+        expect(data.entities.getById('ext-hatch:portrayal:outline:0')?.polyline?.material).toBeInstanceOf(C.ColorMaterialProperty);
+
+        // 混合图层中未拉伸面仍保留 2D 纹理符号；原始 StyleDocument 未被改写
+        expect(flat.polygon!.material).toBeInstanceOf(C.ImageMaterialProperty);
+        expect(doc.symbolOverrides.fillPattern).toBe('hatch');
+        expect(doc.symbolOverrides.fillOpacity).toBe(0.54);
+        expect(doc.symbolOverrides.lineDash).toBe('dash');
+
+        // 取消拉伸后按原 StyleDocument 重编译，完整恢复 2D 纹理与虚线符号
+        extruded.polygon!.extrudedHeight = undefined;
+        applyCesiumEntityPresentation(C, data.entities, doc, { time });
+        expect(extruded.polygon!.material).toBeInstanceOf(C.ImageMaterialProperty);
+        expect(data.entities.getById('ext-hatch:portrayal:outline:0')?.polyline?.material).toBeInstanceOf(C.PolylineDashMaterialProperty);
+    });
+
+    it('downgrades preserved ImageMaterialProperty to opaque solid fill on extruded polygons', () => {
+        const data = source();
+        const preserved = data.entities.add({
+            id: 'ext-preserve',
+            polygon: {
+                hierarchy: new C.PolygonHierarchy(ring()),
+                height: 0,
+                extrudedHeight: 24,
+                material: new C.ImageMaterialProperty({
+                    image: 'data:image/svg+xml;charset=utf-8,<svg></svg>',
+                    transparent: true,
+                }),
+            },
+        });
+        const doc = createStyleDocument({ sourcePolicy: 'preserve', fillColor: '#2E9E6E' });
+
+        applyCesiumEntityPresentation(C, data.entities, doc, { time });
+
+        expect(preserved.polygon!.material).toBeInstanceOf(C.ColorMaterialProperty);
+        const col = (preserved.polygon!.material as C.ColorMaterialProperty).color!.getValue(time) as C.Color;
+        const expected = C.Color.fromCssColorString('#2E9E6E');
+        expect(col.red).toBeCloseTo(expected.red, 5);
+        expect(col.green).toBeCloseTo(expected.green, 5);
+        expect(col.blue).toBeCloseTo(expected.blue, 5);
+        expect(col.alpha).toBeCloseTo(1, 5);
+    });
+
+    it('skips native outlines and batches clearParts inside suspendEvents for large extruded layers (>=300)', () => {
+        const data = source();
+        const doc = createStyleDocument({
+            sourcePolicy: 'replace',
+            fillColor: '#2E9E6E',
+            fillOpacity: 0.6,
+            fillPattern: 'dots',
+            strokeColor: '#1B6647',
+            strokeWidth: 1.5,
+        });
+        const items = Array.from({ length: 320 }, (_, i) =>
+            data.entities.add({
+                id: `lg-${i}`,
+                polygon: {
+                    hierarchy: new C.PolygonHierarchy(ring()),
+                    height: 0,
+                },
+            }),
+        );
+        // 先以平铺面编译产生 320 个派生描边实体
+        applyCesiumEntityPresentation(C, data.entities, doc, { time, omitDisabledLabels: true });
+        expect(data.entities.values.length).toBeGreaterThan(320);
+
+        // 切换为拉伸态并重编译：clearParts 必须合并在 suspendEvents 内，仅发 1 次集合事件；且跳过原生 outline
+        for (const entity of items) {
+            entity.polygon!.extrudedHeight = new C.ConstantProperty(25);
+            entity.polygon!.heightReference = new C.ConstantProperty(C.HeightReference.RELATIVE_TO_GROUND);
+            entity.polygon!.extrudedHeightReference = new C.ConstantProperty(C.HeightReference.RELATIVE_TO_GROUND);
+        }
+        const changedSpy = vi.fn();
+        const remove = data.entities.collectionChanged.addEventListener(changedSpy);
+        try {
+            applyCesiumEntityPresentation(C, data.entities, doc, { time, omitDisabledLabels: true });
+        } finally {
+            remove();
+        }
+        expect(changedSpy).toHaveBeenCalledTimes(1);
+        expect(data.entities.values).toHaveLength(320);
+        expect(items.every((e) => e.polygon?.outline?.getValue(time) === false)).toBe(true);
+        expect(items.every((e) => e.polygon?.material instanceof C.ColorMaterialProperty)).toBe(true);
+    });
 });

@@ -4,27 +4,32 @@
  *           三维属性表数据集生命周期管理（build/open/drop/focusAttributeFeature）、坐标系重设与 Action Router。
  */
 import { ref, toRaw, watch } from 'vue';
-import { frameEntities } from '../camera/blenderFrameCamera';
+import { frameBoundingSphere, frameEntities } from '../camera/blenderFrameCamera';
 import { translate as t } from '@common/app/useLocale';
 import { ImportPipelineError } from '@common/data-import/pipeline/errors';
 import { registerEngineHandlers, unregisterEngineHandlers } from '@common/layer-tree/actions/unifiedActionRouter';
 import { useAttrStore } from '@common/attribute/stores/useAttrStore';
 import { confirm } from '@common/ui/confirm';
+import { nextPaint, withImportMask } from '@common/data-import/yieldUi';
+import { setLoadingProgress, setLoadingProgressDetail } from '@common/ui/loading';
+import { isTerrainReady } from '../terrain/terrainReadiness';
 import { createCesiumCrsRedeclareFeature } from '../dataImport/useCesiumCrsRedeclare';
 import {
     setRecordOpacity,
     setRecordVisible,
 } from '../dataImport/dataSourceDisplay';
 import {
-    applyVectorExtrusionField,
+    applyVectorExtrusionFieldAsync,
     checkInteractiveExtrusionScale,
     countExtrudablePolygons,
     detectExtrusionFields,
     MAX_EXTRUDE_METERS,
 } from '../dataImport/vectorExtrusion';
+import { createExtrudedBuildingBatch } from '../dataImport/extrudedBuildingBatch';
+import { convertGeoJsonToLayerShapes } from '../dataImport/vectorBatchGeometry';
 import { createCesiumPresentationBridge } from '../../services/portrayal/cesiumPresentationBridge';
 import { cesiumBusinessEntities, setPolygonOutlineSyncSuspended } from '../../services/portrayal/cesiumEntityCompiler';
-import { registerPresentationProjectCodec, findPresentationTarget, getPresentation, setFeatureState, type TargetRef, type StyleDocument } from '@common/portrayal';
+import { registerPresentationProjectCodec, findPresentationTarget, getPresentation, resolvePresentation, setFeatureState, type TargetRef, type StyleDocument } from '@common/portrayal';
 import { createCesiumProjectCodec } from '../../services/portrayal/cesiumProjectCodec';
 import { isViewerAlive } from '../../utils/viewerGuard';
 import { registerCesiumTemplateShowcase } from '../../services/portrayal/cesiumTemplateShowcase';
@@ -127,13 +132,17 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         commit: (id, document) => {
             cesiumLayersStore.setPresentation(id, document);
             const source = findImportRecord(id);
-            if (source) source.presentation = document;
+            if (source) {
+                source.presentation = document;
+                if (source.buildingBatch?.primitive) source.entity = source.buildingBatch.primitive;
+            }
         },
         draw: drawMeasureFeature, route: routeFeature,
     });
     let lastStructuralFingerprint = '';
     let lastVisibilityFingerprint = '';
     const lastEntityCollections = new Map<string, any>();
+    const sourceIdentityToken = (s: any) => toRaw(s?.buildingBatch || s?.vectorBatch || s?.entity?.entities || s?.entity);
     const stopPresentationSync = watch(
         () => [cesiumLayersStore.records, dataImport.loadedDataSources.value],
         () => {
@@ -145,7 +154,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             let collectionChanged = srcs.length !== lastEntityCollections.size;
             if (!collectionChanged) {
                 for (const s of srcs) {
-                    if (lastEntityCollections.get(String(s.id)) !== toRaw(s.entity)?.entities) {
+                    if (lastEntityCollections.get(String(s.id)) !== sourceIdentityToken(s)) {
                         collectionChanged = true;
                         break;
                     }
@@ -160,7 +169,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 lastStructuralFingerprint = structuralFingerprint;
                 lastVisibilityFingerprint = visibilityFingerprint;
                 lastEntityCollections.clear();
-                for (const s of srcs) lastEntityCollections.set(String(s.id), toRaw(s.entity)?.entities);
+                for (const s of srcs) lastEntityCollections.set(String(s.id), sourceIdentityToken(s));
                 presentation.sync();
                 const aliveIds = new Set<string>([
                     ...srcs.map((item: any) => String(item.id)),
@@ -243,6 +252,8 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         return record && Array.isArray(entities) ? { entities, name: record.name } : null;
     }
 
+    const getBatchHandle = (record: any): any => record?.buildingBatch || record?.vectorBatch || null;
+
     function collectLayerShapes(id: string) {
         if (drawMeasureFeature.isManaged(id)) return drawMeasureFeature.getShapesById(id);
         if (routeFeature.isManaged(id)) {
@@ -251,6 +262,10 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 : collectEntityShapes(getCesium(), routeFeature.getEntitiesById?.(id) || []);
         }
         const record = findImportRecord(id);
+        const batch = getBatchHandle(record);
+        if (batch && typeof batch.getGeoJson === 'function') {
+            return convertGeoJsonToLayerShapes(batch.getGeoJson());
+        }
         const collection = toRaw(record?.entity)?.entities;
         const entities = collection ? cesiumBusinessEntities(collection) : undefined;
         return Array.isArray(entities) ? collectEntityShapes(getCesium(), entities) : [];
@@ -299,6 +314,21 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     }
 
     function showAttributeTable(id: string): boolean {
+        const batch = getBatchHandle(findImportRecord(id));
+        if (batch && typeof batch.buildAttrDataset === 'function') {
+            const recordName = cesiumLayersStore.getRecord(id)?.name || findImportRecord(id)?.name || id;
+            const { dataset, truncated, rowCount } = batch.buildAttrDataset(id, recordName);
+            if (!dataset || !rowCount) {
+                message.warning(t('cesium.attributeTable.empty'));
+                return false;
+            }
+            attrStore.setExternalDataset(dataset as any);
+            attrStore.openTable(dataset.id, dataset.layerName);
+            openedAttrDatasetIds.add(dataset.id);
+            attrTableRecordId.value = id;
+            if (truncated) message.info(t('cesium.attributeTable.truncated'));
+            return true;
+        }
         const resolved = resolveLayerEntities(id);
         if (!resolved || !resolved.entities.length) {
             message.warning(t('cesium.attributeTable.empty'));
@@ -323,6 +353,16 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
     }
 
     function focusAttributeFeature(entityId: string): void {
+        const batch = getBatchHandle(findImportRecord(attrTableRecordId.value));
+        if (batch && typeof batch.getFeatureBoundingSphere === 'function') {
+            const sphere = batch.getFeatureBoundingSphere(entityId);
+            const viewer = getViewer();
+            const C = getCesium();
+            if (sphere && viewer && C) {
+                frameBoundingSphere(viewer, C, sphere, { duration: 0.85, fillFactor: 1.45, is3D: true, minRadius: 25 });
+            }
+            return;
+        }
         const resolved = resolveLayerEntities(attrTableRecordId.value);
         const entity = resolved?.entities.find((item: any) => String(item?.id || '') === String(entityId || ''));
         if (!entity) return;
@@ -376,6 +416,9 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
      * 现在：先同步元数据店 → 若 adapter 尚未就绪则让出一个微任务重试一次 → 仍不满足时
      * 按**具体原因**抛出可操作错误（并带上记录名与店内条数，便于定位）。
      */
+    /** 正在执行批量拉伸/取消拉伸的图层 ID，防重复点击触发并发重编译 */
+    const activeExtrusionIds = new Set<string>();
+
     const projectImportSource = (item: any): Record<string, any> => {
         const base: Record<string, any> = {
             id: String(item.id),
@@ -384,6 +427,15 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
         };
         if (typeof item.presentation?.label?.enabled === 'boolean') {
             base.labelVisible = item.presentation.label.enabled;
+        }
+        const batch = getBatchHandle(item);
+        if (batch) {
+            base.featureCount = batch.featureCount;
+            if (Array.isArray(batch.extrusionFields) && batch.extrusionFields.length > 0) {
+                base.extrusionFields = [...batch.extrusionFields];
+                base.extrusionField = typeof item.extrusionField === 'string' ? item.extrusionField : '';
+            }
+            return base;
         }
         const collection = toRaw(item.entity)?.entities;
         const entityValues = collection ? cesiumBusinessEntities(collection) : undefined;
@@ -519,6 +571,11 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 routeFeature.flyTo(id);
                 return;
             }
+            const batchSphere = getBatchHandle(findImportRecord(id))?.boundingSphere;
+            if (batchSphere && getViewer() && getCesium()) {
+                frameBoundingSphere(getViewer(), getCesium(), batchSphere, { duration: 1.2, is3D: true, minRadius: 20 });
+                return;
+            }
             dataImport.flyToDataSource(id);
         },
         remove(id: string) {
@@ -538,6 +595,7 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                 detachRouteFlyWorkingSet?.();
             }
             dataImport.removeDataSource(id);
+            getViewer()?.scene?.requestRender?.();
         },
         setBaseHeight(id: string, height: number) {
             const record = findImportRecord(id);
@@ -654,6 +712,106 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             const record = findImportRecord(id);
             const Cesium = getCesium();
             const viewer = getViewer();
+            const batch = record?.buildingBatch;
+            if (batch && typeof batch.setExtrusionField === 'function') {
+                if (!isViewerAlive(viewer)) {
+                    message.warning('三维场景已销毁，无法切换拉伸字段');
+                    return false;
+                }
+                const normalizedField = String(field ?? '').trim();
+                if (normalizedField && !batch.extrusionFields.includes(normalizedField)) {
+                    message.warning(`字段「${normalizedField}」下未找到可拉伸的有效正高度值（0 < h ≤ ${MAX_EXTRUDE_METERS}m）`);
+                    return false;
+                }
+                if (activeExtrusionIds.has(id)) return false;
+                activeExtrusionIds.add(id);
+                try {
+                    const willRebuild = Boolean(normalizedField) && normalizedField !== batch.builtField;
+                    const result = willRebuild
+                        ? await withImportMask(
+                            `正在按字段「${normalizedField}」切换拉伸高度…`,
+                            async () => {
+                                const res = batch.setExtrusionField(normalizedField);
+                                await nextPaint();
+                                return res;
+                            },
+                            { owner: `cesium-extrusion:${id}`, cancelable: false },
+                        )
+                        : batch.setExtrusionField(normalizedField);
+                    record.entity = batch.primitive;
+                    record.extrusionField = normalizedField;
+                    viewer?.scene?.requestRender?.();
+                    message.success(
+                        normalizedField
+                            ? `已按字段「${normalizedField}」拉伸 ${result.extrudedCount} 个面要素`
+                            : '已取消高度拉伸并恢复贴地',
+                    );
+                    return true;
+                } finally {
+                    activeExtrusionIds.delete(id);
+                }
+            }
+            // vectorBatch（纯面但非默认高度键）：手动选择高度字段时原地升格为 buildingBatch
+            const vectorBatch = record?.vectorBatch;
+            if (vectorBatch && typeof vectorBatch.getGeoJson === 'function'
+                && vectorBatch.pointCount === 0 && vectorBatch.lineCount === 0 && vectorBatch.polygonCount > 0) {
+                if (!isViewerAlive(viewer)) {
+                    message.warning('三维场景已销毁，无法切换拉伸字段');
+                    return false;
+                }
+                const normalizedField = String(field ?? '').trim();
+                if (!normalizedField) return true;
+                if (!Cesium || !vectorBatch.extrusionFields?.includes(normalizedField)) {
+                    message.warning(`字段「${normalizedField}」下未找到可拉伸的有效正高度值（0 < h ≤ ${MAX_EXTRUDE_METERS}m）`);
+                    return false;
+                }
+                if (activeExtrusionIds.has(id)) return false;
+                activeExtrusionIds.add(id);
+                try {
+                    const geojsonData = vectorBatch.getGeoJson();
+                    const existingDoc = resolveCesiumPresentation(id, record);
+                    const fillColor = existingDoc ? resolvePresentation(existingDoc).symbol.fillColor : 'rgb(110, 130, 150)';
+                    const upgraded = await withImportMask(
+                        `正在按字段「${normalizedField}」升格为 GPU 拉伸建筑体…`,
+                        async () => {
+                            const nextBatch = createExtrudedBuildingBatch({
+                                geojsonData,
+                                Cesium,
+                                viewer,
+                                fillColor,
+                                opacity: cesiumLayersStore.getRecord(id)?.opacity ?? 1,
+                                initialField: normalizedField,
+                                primitiveName: id,
+                                presentation: existingDoc,
+                            });
+                            if (isTerrainReady(viewer, Cesium) && typeof nextBatch.fitToTerrain === 'function') {
+                                await nextBatch.fitToTerrain(viewer, Cesium);
+                            }
+                            await nextPaint();
+                            return nextBatch;
+                        },
+                        { owner: `cesium-extrusion:${id}`, cancelable: false },
+                    );
+                    if (!isViewerAlive(viewer) || findImportRecord(id) !== record) {
+                        upgraded.dispose?.();
+                        return false;
+                    }
+                    const wasVisible = cesiumLayersStore.getRecord(id)?.visible !== false;
+                    upgraded.setVisible(wasVisible);
+                    vectorBatch.dispose?.();
+                    record.buildingBatch = upgraded;
+                    delete record.vectorBatch;
+                    record.entity = upgraded.primitive;
+                    record.extrusionField = normalizedField;
+                    record.extrusionFields = upgraded.extrusionFields;
+                    presentation.sync();
+                    viewer?.scene?.requestRender?.();
+                    message.success(`已按字段「${normalizedField}」拉伸 ${upgraded.extrudedCount} 个面要素`);
+                    return true;
+                } finally {
+                    activeExtrusionIds.delete(id);
+                }
+            }
             const dataSource = toRaw(record?.entity);
             if (!record || !Cesium || !dataSource?.entities) {
                 console.warn('[useCesiumLayerAdapter] setExtrusionField 缺少有效图层句柄', {
@@ -690,23 +848,81 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
                         danger: true,
                     });
                     if (!agreed) return false;
-                    // 让出一帧让确认弹窗先关闭，避免大批量拉伸阻塞弹窗退场
-                    await new Promise<void>((resolve) => setTimeout(resolve, 0));
                 }
             }
-            // 批量写入期间挂起派生轮廓同步（polygon.definitionChanged 不受 suspendEvents 抑制），
-            // 恢复后统一 presentation.sync() 重建一次轮廓。
-            const count = (() => {
-                setPolygonOutlineSyncSuspended(true);
-                try {
-                    return applyVectorExtrusionField(dataSource, Cesium, normalizedField);
-                } finally {
-                    setPolygonOutlineSyncSuspended(false);
+            if (activeExtrusionIds.has(id)) return false;
+            activeExtrusionIds.add(id);
+            const owner = `cesium-extrusion:${id}`;
+            const maskText = normalizedField
+                ? `正在按字段「${normalizedField}」拉伸三维要素…`
+                : '正在取消高度拉伸并恢复贴地…';
+            const totalEntities = Array.isArray(dataSource.entities?.values) ? dataSource.entities.values.length : 0;
+            const useGroundReference = isTerrainReady(viewer, Cesium);
+            let outcome: { count: number; cancelled: boolean };
+            try {
+                // 复用全局 loading 遮罩：真实取消按钮 + 实时分片进度；取消时逆序回滚已改写面要素。
+                outcome = await withImportMask(
+                    maskText,
+                    async (signal) => {
+                        if (!isViewerAlive(viewer)) return { count: -1, cancelled: false };
+                        setPolygonOutlineSyncSuspended(true);
+                        let res: { count: number; cancelled: boolean };
+                        try {
+                            res = await applyVectorExtrusionFieldAsync(dataSource, Cesium, normalizedField, {
+                                signal,
+                                useGroundReference,
+                                onProgress: (done, total) => {
+                                    const fraction = total > 0 ? done / total : 1;
+                                    setLoadingProgress(fraction, owner);
+                                    setLoadingProgressDetail({
+                                        loaded: done,
+                                        total,
+                                        unit: 'items',
+                                        label: normalizedField ? '拉伸' : '恢复',
+                                        message: `已处理 ${done.toLocaleString('en-US')} / ${total.toLocaleString('en-US')} 个要素`,
+                                    }, owner);
+                                },
+                            });
+                        } finally {
+                            setPolygonOutlineSyncSuspended(false);
+                        }
+                        if (res.cancelled) {
+                            viewer?.scene?.requestRender?.();
+                            return res;
+                        }
+                        record.extrusionField = normalizedField;
+                        presentation.sync();
+                        // 切换拉伸态后按原 StyleDocument 预览重编译（不覆写源文档）：
+                        // 开启拉伸时自动降级为不透明纯色，关闭拉伸时恢复原 2D 复合符号。
+                        presentation.apply(id, presentation.read(id), true);
+                        viewer?.scene?.requestRender?.();
+                        await nextPaint();
+                        return res;
+                    },
+                    {
+                        owner,
+                        cancelable: true,
+                        progress: totalEntities > 0 ? 0 : null,
+                        progressDetail: totalEntities > 0
+                            ? { loaded: 0, total: totalEntities, unit: 'items', label: normalizedField ? '拉伸' : '恢复' }
+                            : null,
+                    },
+                );
+            } catch (error: unknown) {
+                if ((error as { name?: string })?.name === 'AbortError') {
+                    message.info('已取消拉伸操作并恢复原状');
+                    return false;
                 }
-            })();
-            record.extrusionField = normalizedField;
-            presentation.sync();
-            viewer?.scene?.requestRender?.();
+                throw error;
+            } finally {
+                activeExtrusionIds.delete(id);
+            }
+            if (outcome.cancelled) {
+                message.info('已取消拉伸操作并恢复原状');
+                return false;
+            }
+            if (outcome.count < 0) return false;
+            const count = outcome.count;
             if (normalizedField) {
                 message.success(`已按字段「${normalizedField}」拉伸 ${count} 个面要素`);
             } else {
@@ -794,6 +1010,12 @@ export function useCesiumLayerAdapter(deps: UseCesiumLayerAdapterDeps) {
             if (!record) return null;
             // 矢量类（含绘制 / 路线）：无头序列化为 WGS-84 GeoJSON，由二维引擎重建图层
             if (isCesiumVectorType(record.type)) {
+                const batch = getBatchHandle(findImportRecord(id));
+                if (batch && typeof batch.getGeoJson === 'function') {
+                    const data = batch.getGeoJson();
+                    if (!Array.isArray(data?.features) || !data.features.length) return null;
+                    return { kind: 'geojson' as const, data, name: record.name || id };
+                }
                 const shapes = collectLayerShapes(id);
                 // 跨引擎投递直传结构化 GeoJSON 对象（保留来源要素 ID 与纯业务属性），避免同步 stringify/parse 往返
                 const fc = buildGeoJSONFeatureCollection(shapes, { id, name: record.name }, {

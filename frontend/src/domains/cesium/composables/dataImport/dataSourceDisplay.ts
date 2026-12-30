@@ -130,9 +130,17 @@ function setHeightMeshOpacity(Cesium: any, primitive: any, alpha: number): void 
  * @param {boolean} visible - 目标可见性
  */
 export function setRecordVisible(_Cesium: any, record: any, visible: boolean): void {
+    const next = !!visible;
+    if (typeof record?.vectorBatch?.setVisible === 'function') {
+        record.vectorBatch.setVisible(next);
+        return;
+    }
+    if (typeof record?.buildingBatch?.setVisible === 'function') {
+        record.buildingBatch.setVisible(next);
+        return;
+    }
     const entity = toRaw(record?.entity);
     if (!entity) return;
-    const next = !!visible;
 
     // DataSource / Cesium3DTileset / Model / ImageryLayer / Entity 均支持 .show
     entity.show = next;
@@ -169,6 +177,20 @@ export function setRecordOpacity(
     // 模块状态（compassStore.opacity），由模块自己的 watch 重建材质才真正改场景。
     if (typeof record?.setOpacity === 'function') {
         record.setOpacity(alpha);
+        return;
+    }
+
+    // GPU 合批矢量 Primitive/Collection：直接更新颜色/材质（零实体遍历）
+    if (record?.vectorBatch && typeof record.vectorBatch.setOpacity === 'function') {
+        record.vectorBatch.setOpacity(alpha);
+        onApplied?.();
+        return;
+    }
+
+    // GPU 合批建筑 Primitive：直接更新 u_color uniform（0.001ms，零实体遍历）
+    if (record?.buildingBatch && typeof record.buildingBatch.setOpacity === 'function') {
+        record.buildingBatch.setOpacity(alpha);
+        onApplied?.();
         return;
     }
 

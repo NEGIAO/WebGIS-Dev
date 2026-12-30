@@ -40,6 +40,7 @@
         />
 
         <LayerControlPanel
+            class="map-layer-control-host"
             :map-instance="mapInstance"
             :layer-list="layerList"
             :selected-layer="selectedLayer"
@@ -596,6 +597,42 @@
         transition: none;
     }
 }
+/* LayerControlPanel 轻量占位：桌面右上紧凑块，移动端收束为折叠胶囊 */
+:deep(.map-layer-control-host.async-skeleton),
+:deep(.map-layer-control-host.async-placeholder) {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 320px !important;
+    max-width: calc(100vw - 16px);
+    height: 112px !important;
+    min-height: 112px !important;
+    border-radius: 16px !important;
+    z-index: var(--z-local-overlay);
+    background: var(--panel-bg);
+    box-shadow: var(--shadow-float);
+}
+
+@media (max-width: 768px) {
+    :deep(.map-layer-control-host.async-skeleton),
+    :deep(.map-layer-control-host.async-placeholder) {
+        top: 6px;
+        right: 8px;
+        width: 112px !important;
+        height: 36px !important;
+        min-height: 36px !important;
+        border-radius: 999px !important;
+    }
+}
+
+@media (max-width: 380px) {
+    :deep(.map-layer-control-host.async-skeleton),
+    :deep(.map-layer-control-host.async-placeholder) {
+        right: 6px;
+        max-width: calc(100vw - 144px);
+    }
+}
+
 /* 移动端适配鹰眼视图 */
 @media (max-width: 768px) {
     .compass-hud-wrapper {

@@ -1,14 +1,18 @@
 # L3 架构改造方案：3D Tiles 与多模型 GLB 逐体按真实地形高程贴地引擎
 
-> 状态：⏸ 搁置（已授权核验，原私有 GPU/节点改造路线尚不具备验收条件）
-> 日期：2026-11-08
-> 任务等级：L3（用户已授权遗留核验；本方案逐体实现尚未施工）
-> 版本基线：V3.6.42
-> 前序关联：[`2026-10-25-tileset-large-area-terrain-fit-plan.md`](2026-10-25-tileset-large-area-terrain-fit-plan.md)（P0 分位数加权与 P1 视野局部贴合已于 V3.6.26 落地；原 P2「多 tileset 切片」由本方案升级为**逐建筑单体 / 逐子模型空间贴地引擎**）
+> 状态：⏸ 部分被更优公开路径替代（截至 V3.7.64：GeoJSON/SHP 建筑群已落地真逐栋贴地+裙边，3D Tiles 已落地贴地 3.0 逐顶点贴合；**仅**「单文件打包多栋建筑的任意 GLB」与私有 GPU 缓冲改写路线仍搁置）
+> 日期：2026-11-08（2026-12-30 V3.7.64 状态核实）
+> 任务等级：L3
+> 版本基线：V3.6.42（当前对照：V3.7.64）
+> 前序关联：[`2026-10-25-tileset-large-area-terrain-fit-plan.md`](2026-10-25-tileset-large-area-terrain-fit-plan.md) · 当前权威架构见 [`cesium-rendering-and-ground-placement.md`](../Architecture/cesium-rendering-and-ground-placement.md)
 
 ---
 
-> 2026-12-12 核验：源码仍无 tilesetPerEntityClamper / gltfMultiEntityClamper；统一贴地与整体高程偏移不能替代逐体贴地。重启条件：提供代表性 3D Tiles/合批 GLB 与真实地形、确认当前 Cesium 支持的实现路线，再以 GPU 实测验证节点/包围体/资源释放与性能。不得用未经验证的私有缓冲改写宣称完成。
+> **2026-12-30 核实（V3.7.64）**：
+> - **GeoJSON / SHP 建筑群（已解决）**：通过 `ExtrudedBuildingBatch` + `buildingBatchTerrain.ts` 实现**原生逐栋真实地形贴地 + 立面防悬空裙边**（`≤ 6,000` 栋分批采样质心/四角，`> 6,000` 栋自适应 DEM 规则网格双线性插值），并支持 3D 射线单栋拾取高亮与分类设色，无需私有缓冲改写。
+> - **3D Tiles 建筑白膜（已通过贴地 3.0 缓解至可用）**：采用公开 `CustomShader` + `R32F` 残差纹理（紧包络各向异性网格 + 基线 `modelMatrix` 抬升 + 视野局域 `detailGrid` 嵌套融合），不再尝试修改 `tile.content._model._sceneGraph` 等私有字段；无裙边源数据在极陡崖处仍存在源数据物理边界。
+> - **历史 5 处结构缺陷（已修复）**：椭球切回短路复位、`flushPendingGroundFits` 与地形切换监听、GLB 高度语义、Ion/I3S 统一门面与滑杆代次竞态均已在 V3.7.35–V3.7.64 收口。
+> - **仍搁置项**：单文件打包多栋建筑的任意 `.glb`/`.gltf`（如无元数据合批园区 `base.glb`）仍维持刚体放置；如未来重启，须先在公开 API/离线预处理前提下评估拆栋与性能成本。
 
 ## 一、核心痛点与完整事件逻辑链条
 

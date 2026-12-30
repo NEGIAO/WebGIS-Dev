@@ -9,8 +9,8 @@
  * - 逐面清洗 180° 折返毛刺与 T 型自相交尖点，并执行孔洞嵌套；
  * - 执行起点/绕向无关的规范化整数指纹去重；
  * - 执行跨瓦片同高高 IoU (≥0.75) 近重复建筑去重（保留顶点数更丰富的版本）；
- * - 非破坏性严格重叠审计（同高标 `_topo_review=1`，异高裙楼+塔楼标 `_topo_overlap=1`）；
- * - 最后一次性转 GCJ-02 → WGS-84 并执行 RFC 7946 绕向与单次闭合规范化。
+ * - 非破坏性严格重叠审计（仅累计 stats，不向导出要素写辅助标记）；
+ * - 最后一次性转 GCJ-02 → WGS-84 并执行 RFC 7946 绕向与单次闭合规范化，导出属性仅保留 `height_m`。
  */
 
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../crs/coordTransform';
@@ -362,16 +362,13 @@ export function processTxBuildingIntRecords(records: TxIntBuilding[], zoom: numb
             ),
         );
         if (!wgsPolys.length) return;
-        const properties: Record<string, any> = { height_m: rec.height, tile: rec.tile };
+        const properties: Record<string, any> = { height_m: rec.height };
         if (rec.sanitized) {
-            properties._sanitized = 1;
             stats.sanitized += 1;
         }
         if (reviewSet.has(idx)) {
-            properties._topo_review = 1;
             stats.review += 1;
         } else if (overlapSet.has(idx)) {
-            properties._topo_overlap = 1;
             stats.overlap += 1;
         }
         features.push({

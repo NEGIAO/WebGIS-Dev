@@ -18,7 +18,7 @@
                     :aria-label="labelledBy ? undefined : ariaLabel"
                     tabindex="-1"
                 >
-                    <!-- 头部：默认制图纹理 + 语气色带 + 可选图标徽章；传 #header 时整体接管 -->
+                    <!-- 头部：与项目对话框统一 140° 渐变 + 经纬网格基因 + 可选图标徽章；传 #header 时整体接管 -->
                     <slot name="header">
                         <header class="ui-dialog__head">
                             <div
@@ -78,7 +78,7 @@
 <style scoped>
 /* ==========================================================================
    对话框原语（UiDialog）
-   视觉基因：制图经纬网格微纹理头栏 + 顶部语气色带 + 去描边四层投影 + 全令牌配色。
+   视觉基因：统一 140° 品牌/语义渐变头栏 + 静态经纬网格纹理 + 去描边四层投影 + 全令牌配色。
    行为约定：焦点陷阱 / 滚动锁 / Esc / 外部点击 / 焦点归还，由 ui/composables 提供。
    ========================================================================== */
 
@@ -123,38 +123,17 @@
     width: min(760px, 100%);
 }
 
-/* ===== 头部：顶部语气色带 + 柔和渐变底 + 静态经纬网格（iOS Safari 安全） ===== */
+/* ===== 头部：与 LayerPropertiesDialog / ui-panel-theme 同源 140° 渐变 + 静态经纬网格（iOS Safari 安全） ===== */
 .ui-dialog__head {
     position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
     flex-shrink: 0;
-    padding: 17px 18px 14px;
+    padding: 15px 16px;
     overflow: hidden;
-    background: linear-gradient(
-        135deg,
-        rgba(var(--brand-primary-rgb), 0.09) 0%,
-        rgba(var(--brand-primary-rgb), 0.025) 60%,
-        transparent 100%
-    );
-    box-shadow: inset 0 -1px 0 rgba(var(--shadow-rgb, 20, 45, 25), 0.06);
-}
-
-.ui-dialog__head::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 3px;
-    background: linear-gradient(
-        90deg,
-        var(--brand-primary) 0%,
-        var(--brand-accent-light) 55%,
-        var(--brand-primary-dark) 100%
-    );
-    pointer-events: none;
+    background: linear-gradient(140deg, var(--brand-accent-muted) 0%, var(--brand-primary-dark) 100%);
+    color: var(--text-on-brand);
 }
 
 .ui-dialog__head::after {
@@ -162,11 +141,11 @@
     position: absolute;
     inset: 0;
     background-image:
-        linear-gradient(rgba(var(--shadow-rgb, 20, 45, 25), 0.04) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(var(--shadow-rgb, 20, 45, 25), 0.04) 1px, transparent 1px);
-    background-size: 20px 20px;
-    -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, transparent 100%);
-    mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, transparent 100%);
+        linear-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+    background-size: 24px 24px;
+    -webkit-mask-image: radial-gradient(ellipse 95% 120% at 50% 0%, #000 30%, transparent 100%);
+    mask-image: radial-gradient(ellipse 95% 120% at 50% 0%, #000 30%, transparent 100%);
     pointer-events: none;
 }
 
@@ -175,31 +154,24 @@
     z-index: var(--z-local-content);
 }
 
-/* 语气变体 */
+/* 语气变体：danger 为深红渐变（微暗遮罩确保左上角白字 ≥4.5:1）；
+   warning 令牌为亮黄 #f8b600（配白字不可读），改用暖琥珀浅底 + 深琥珀字 */
 .ui-dialog.is-tone-danger .ui-dialog__head {
-    background: linear-gradient(
-        135deg,
-        rgba(var(--danger-rgb), 0.1) 0%,
-        rgba(var(--danger-rgb), 0.02) 62%,
-        transparent 100%
-    );
-}
-
-.ui-dialog.is-tone-danger .ui-dialog__head::before {
-    background: linear-gradient(90deg, var(--danger) 0%, var(--danger-dark) 100%);
+    background:
+        linear-gradient(140deg, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.04) 100%),
+        linear-gradient(140deg, var(--danger) 0%, var(--danger-dark) 100%);
 }
 
 .ui-dialog.is-tone-warning .ui-dialog__head {
-    background: linear-gradient(
-        135deg,
-        rgba(var(--warning-rgb), 0.13) 0%,
-        rgba(var(--warning-rgb), 0.03) 62%,
-        transparent 100%
-    );
+    background: linear-gradient(140deg, rgba(var(--warning-rgb), 0.16) 0%, var(--warning-bg) 100%);
+    color: var(--warning-dark);
+    box-shadow: inset 0 -1px 0 var(--warning-border);
 }
 
-.ui-dialog.is-tone-warning .ui-dialog__head::before {
-    background: linear-gradient(90deg, var(--warning) 0%, var(--warning-dark) 100%);
+.ui-dialog.is-tone-warning .ui-dialog__head::after {
+    background-image:
+        linear-gradient(rgba(var(--warning-rgb), 0.11) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(var(--warning-rgb), 0.11) 1px, transparent 1px);
 }
 
 /* 语义图标方圆徽章 */
@@ -211,27 +183,15 @@
     width: 36px;
     height: 36px;
     border-radius: 10px;
-    background: rgba(var(--brand-primary-rgb), 0.12);
-    color: var(--brand-primary-dark);
-    box-shadow:
-        inset 0 0 0 1px rgba(var(--brand-primary-rgb), 0.18),
-        0 2px 6px -2px rgba(var(--brand-primary-rgb), 0.22);
-}
-
-.ui-dialog.is-tone-danger .ui-dialog__icon {
-    background: rgba(var(--danger-rgb), 0.12);
-    color: var(--danger-dark);
-    box-shadow:
-        inset 0 0 0 1px rgba(var(--danger-rgb), 0.2),
-        0 2px 6px -2px rgba(var(--danger-rgb), 0.24);
+    background: rgba(255, 255, 255, 0.16);
+    color: var(--text-on-brand);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
 }
 
 .ui-dialog.is-tone-warning .ui-dialog__icon {
-    background: rgba(var(--warning-rgb), 0.16);
+    background: rgba(var(--warning-rgb), 0.2);
     color: var(--warning-dark);
-    box-shadow:
-        inset 0 0 0 1px rgba(var(--warning-rgb), 0.24),
-        0 2px 6px -2px rgba(var(--warning-rgb), 0.22);
+    box-shadow: inset 0 0 0 1px rgba(var(--warning-rgb), 0.34);
 }
 
 .ui-dialog__heading {
@@ -242,23 +202,33 @@
 .ui-dialog__title {
     margin: 0;
     font-size: 15.5px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
+    font-weight: 600;
+    letter-spacing: 0.01em;
     line-height: 1.35;
-    color: var(--text-primary);
+    color: var(--text-on-brand);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+.ui-dialog.is-tone-warning .ui-dialog__title {
+    color: var(--warning-dark);
+    text-shadow: none;
+}
+
 .ui-dialog__subtitle {
     margin: 2px 0 0;
-    font-size: 12px;
-    line-height: 1.4;
-    color: var(--text-secondary);
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: rgba(255, 255, 255, 0.84);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.ui-dialog.is-tone-warning .ui-dialog__subtitle {
+    color: var(--text-secondary);
 }
 
 .ui-dialog__close {
@@ -270,26 +240,24 @@
     height: 30px;
     padding: 0;
     border: 0;
-    border-radius: 9px;
-    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.05);
-    color: var(--text-secondary);
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text-on-brand);
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
 }
 
 .ui-dialog__close:hover {
-    background: rgba(var(--brand-primary-rgb), 0.12);
-    color: var(--brand-primary-dark);
+    background: rgba(255, 255, 255, 0.28);
 }
 
-.ui-dialog.is-tone-danger .ui-dialog__close:hover {
-    background: rgba(var(--danger-rgb), 0.12);
-    color: var(--danger-dark);
+.ui-dialog.is-tone-warning .ui-dialog__close {
+    background: rgba(var(--warning-rgb), 0.16);
+    color: var(--warning-dark);
 }
 
 .ui-dialog.is-tone-warning .ui-dialog__close:hover {
-    background: rgba(var(--warning-rgb), 0.18);
-    color: var(--warning-dark);
+    background: rgba(var(--warning-rgb), 0.28);
 }
 
 .ui-dialog__close:active {
@@ -297,8 +265,12 @@
 }
 
 .ui-dialog__close:focus-visible {
-    outline: 2px solid var(--brand-primary);
-    outline-offset: 1px;
+    outline: 2px solid rgba(255, 255, 255, 0.88);
+    outline-offset: 2px;
+}
+
+.ui-dialog.is-tone-warning .ui-dialog__close:focus-visible {
+    outline-color: var(--warning-dark);
 }
 
 /* ===== 内容区 ===== */
@@ -397,7 +369,7 @@
     }
 
     .ui-dialog__head {
-        padding: 15px 16px 12px;
+        padding: 14px 16px;
     }
 
     .ui-dialog__body.is-padded {

@@ -10,11 +10,20 @@
 import { apiAuthGuestSession } from '@/api/backend/auth';
 import { clearCachedQuotaSnapshot } from '@/api/quotaNotice';
 import {
+    getAuthToken,
+    getAuthUser,
     getOrCreateGuestDeviceId,
+    isGuestSession,
     setGuestUserSnapshot,
     syncUserRoleToUrl,
 } from '@common/user/services/auth';
-import { clearGuestToken, getGuestToken, setGuestToken } from '@common/user/services/guestTokenStore';
+import {
+    clearGuestToken,
+    getGuestToken,
+    getStoredGuestUser,
+    setGuestToken,
+    setStoredGuestUser,
+} from '@common/user/services/guestTokenStore';
 
 export interface GuestSessionResult {
     token: string;
@@ -39,7 +48,13 @@ export async function ensureGuestSession(options: { force?: boolean } = {}): Pro
         // 返回 401 SESSION_EXPIRED，前端统一清游客身份并强制跳 /register。
         // 本项目明确**不做静默续签**（否则被撤销的身份可借续签绕回），
         // 只有显式 force（分享模式首次注入）才重新签发。
-        return { token: existing, user: null };
+        const sessionUser = getAuthUser();
+        const cachedUser = sessionUser && isGuestSession() ? sessionUser : getStoredGuestUser();
+        if (cachedUser && !getAuthToken()) {
+            if (!sessionUser || !isGuestSession()) setGuestUserSnapshot(cachedUser);
+            syncUserRoleToUrl(cachedUser);
+        }
+        return { token: existing, user: cachedUser };
     }
 
     if (!ensurePromise) {
@@ -52,6 +67,7 @@ export async function ensureGuestSession(options: { force?: boolean } = {}): Pro
                 const user = (result?.user && typeof result.user === 'object') ? result.user : null;
                 if (!token || !user) return null;
                 setGuestToken(token);
+                setStoredGuestUser(user);
                 setGuestUserSnapshot(user);
                 // 新游客身份对应全新配额桶，旧快照立即失效
                 clearCachedQuotaSnapshot();

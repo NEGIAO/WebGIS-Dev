@@ -5,8 +5,9 @@
       from-geotiff（自有 GeoTIFF 提取 .georef.json 或导出内嵌坐标 PNG）、
       restore（编辑后的 PNG/JPEG/WebP 回注 GeoTIFF，支持 defer_download 后端暂存）、
       staged/{raster_id}/download（按需下载暂存 GeoTIFF）、
-      restore-3d（局部 GLB → 3D Tiles 1.1 ZIP）、vectorize/inspect（影像预检与主色提取）、
-      vectorize（影像矢量化为 RFC 7946 WGS84 GeoJSON，支持 raster_id 零上传复用）八个端点。
+      restore-3d（局部 GLB → 3D Tiles 1.1 ZIP）、baimo-tiles（GeoJSON 白模 → 3D Tiles 1.1 ZIP）、
+      vectorize/inspect（影像预检与主色提取）、
+      vectorize（影像矢量化为 RFC 7946 WGS84 GeoJSON，支持 raster_id 零上传复用）九个端点。
 
 约束：按用户决策，全部端点均**不扣下载配额**且免登录（复用 `require_api_access_or_guest_noconsume`：
       登录态或有效游客会话 token 均可调用，并按 `username` / `guest_uid` 做限频、暂存隔离与 SSRF 校验）。
@@ -90,6 +91,12 @@ def extract_from_geotiff(*args, **kwargs):
 
 def restore_model3d_tileset(*args, **kwargs):
     from .model3d_engine import restore_model3d_tileset as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def slice_geojson_to_3dtiles(*args, **kwargs):
+    from .baimo_tiles_engine import slice_geojson_to_3dtiles as _impl
 
     return _impl(*args, **kwargs)
 
@@ -591,6 +598,62 @@ async def restore_3d(
         "X-Georef-3D-Auto-Scale": f"{result['scale']:.4f}",
     }
     return Response(content=result["zip_bytes"], media_type="application/zip", headers=headers)
+
+
+@router.post("/baimo-tiles")
+async def baimo_tiles(
+    file: UploadFile = File(..., description="WGS84 GeoJSON 建筑面（≤64MB）"),
+    max_leaf_features: int = Form(500, description="单瓦片最大要素数（50..5000）"),
+    default_height_m: float = Form(0.0, description="缺失高度属性时的默认挤出高度（米）"),
+    fill_color: str = Form("#6E8296", description="白模填充色（#RGB / #RRGGBB）"),
+    _current_user: dict = Depends(require_api_access_or_guest_noconsume),
+):
+    """将 GeoJSON 建筑白模切片为 3D Tiles 1.1 四叉树 ZIP（不扣配额）。"""
+    _enforce_rate_limit(_current_user)
+    if not (50 <= max_leaf_features <= 5000):
+        raise HTTPException(status_code=400, detail="max_leaf_features 必须在 50..5000 范围内")
+    raw = await file.read(MAX_3D_UPLOAD_BYTES + 1)
+    if not raw:
+        raise HTTPException(status_code=400, detail="GeoJSON 文件为空")
+    if len(raw) > MAX_3D_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="GeoJSON 文件超过 64MB 上限")
+    stem = _safe_name(re.sub(r"\.[^.]+$", "", str(file.filename or "baimo")))
+    raw_holder = [raw]
+    del raw
+
+    def _baimo_worker() -> dict:
+        raw_bytes = raw_holder.pop()
+        try:
+            geojson_data = json.loads(raw_bytes.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise ValueError("GeoJSON 文件不是合法的 UTF-8 JSON") from exc
+        del raw_bytes
+        return slice_geojson_to_3dtiles(
+            geojson_data,
+            max_leaf_features=max_leaf_features,
+            default_height_m=default_height_m,
+            fill_color=fill_color,
+            dataset_name=stem,
+        )
+
+    try:
+        async with _acquire_georef_slot():
+            res = await run_in_threadpool(_baimo_worker)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("建筑白模 3D Tiles 切片失败")
+        raise HTTPException(status_code=500, detail="白模切片失败，请稍后重试") from exc
+    encoded_name = quote(f"{stem}_baimo_3dtiles.zip".encode("utf-8"), safe="")
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "X-Baimo-Feature-Count": str(res["feature_count"]),
+        "X-Baimo-Tile-Count": str(res["tile_count"]),
+    }
+    return Response(content=res["zip_bytes"], media_type="application/zip", headers=headers)
 
 
 # --------------------------------------------------------------------------- #

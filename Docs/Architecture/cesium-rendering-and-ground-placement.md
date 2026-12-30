@@ -1,8 +1,6 @@
 # Cesium 渲染、贴地与资源预算
 
-本页记录当前 Cesium 场景的性能治理边界和模块职责。调研与阶段验收见[已批准方案](../TODO/2026-12-14-cesium-performance-grounding-rendering-unification-plan.md)，实施记录与验证范围见[实施日志](../LLM_record/26-12/2026-12-14/2026-12-14-cesium-performance-grounding-rendering-implementation.md)。
-
-2026-12-14 交付约定：本轮代码实施与文档收口已完成；用户明确要求停止测试，由另一个并行 Agent 负责 debug。本页说明实现契约；最终运行验证、真实数据与多设备性能结论由该调试任务回填。
+本页记录当前 Cesium 场景的**四层渲染金字塔、全类型贴地策略矩阵、按需渲染调度与资源预算**权威架构（基线：V3.7.64）。历史调研与阶段验收见[统一治理方案](../TODO/2026-12-14-cesium-performance-grounding-rendering-unification-plan.md)和[实例化/合批渲染方案](../TODO/2026-12-30-cesium-instanced-rendering-pipeline-plan.md)，相关实现与修复日志见 `Docs/LLM_record/26-12/2026-12-30/`。
 
 ## 模块关系
 
@@ -11,16 +9,27 @@ flowchart TD
     Container[CesiumContainer 装配] --> Bootstrap[useCesiumBootstrap 场景生命周期]
     Bootstrap --> Camera[cameraRefreshScheduler 相机 UI 调度]
     Bootstrap --> Mode[useCesiumRenderMode 连续渲染租约]
-    FX[云 / 风 / 流体 / 人物漫游] --> Mode
+    Container --> BatchPick[useCesiumBatchPicking 合批拾取与高亮]
+    FX[云 / 风 / 流体 / 人物漫游 / 动态 CZML] --> Mode
     Bridge[cesiumPresentationBridge] --> Labels[cesiumLabelLayout 标签布局]
     Container --> Bridge
     Labels --> Scene[Scene.requestRender]
     Camera --> HUD[相机姿态 / 导航 HUD]
-    Import[统一导入 / TOC 操作] --> Ground[groundPlacementService]
+    Import[统一导入 / 行政区划 / TOC] --> Pipeline[vectorRenderPipeline 四层路由]
+    Pipeline --> Tier1[Tier 1: Entity / GeoJsonDataSource]
+    Pipeline --> Tier2[Tier 2: VectorPrimitiveBatch]
+    Pipeline --> Tier3[Tier 3: ExtrudedBuildingBatch]
+    Pipeline --> Tier4[Tier 4: 3D Tiles 1.1 四叉树切片]
+    Import --> Ground[groundPlacementService 唯一门面]
     Ground --> Vector[vectorGroundStrategy]
-    Vector --> Snapshot[sourcePlacementSnapshot 按 Entity 弱键保存原 Property]
+    Vector --> Snapshot[sourcePlacementSnapshot 矢量原 Property 快照]
+    Vector --> BldTerrain[buildingBatchTerrain 逐栋 DEM + 裙边]
+    Vector --> VecTerrain[VectorPrimitiveBatch 异步点采样]
     Ground --> Tiles[tilesetGroundStrategy / tilesetTerrainFit]
-    Ground --> Model[modelGroundStrategy]
+    Tiles --> Leaf[tilesetLeafSampling 受限 BFS 外联展开]
+    Tiles --> Conform[tilesetTerrainConform 逐顶点贴地 3.0]
+    Conform --> Mat[tilesetMaterial.buildCustomShader 统一槽位]
+    Ground --> Model[modelGroundStrategy 单体 GLB/GLTF]
     Provider[地形 Provider 切换] --> Ground
     Loaders[Tileset URL / 文件 / 样例 / Ion / I3S / OSM / Google] --> Budget[resourceBudget 参数单一入口]
     Budget --> Scene
@@ -28,7 +37,33 @@ flowchart TD
     Vector --> Scene
 ```
 
-## 贴地与恢复
+## 四层渲染金字塔
+
+静态大批量数据不再一律走 `Entity` / `DataSource`，由 `vectorRenderPipeline.ts` 统一分流（交互编辑、绘制测量、CZML 时序动画与小数据集保留 `Entity` 语义）：
+
+| 层级 | 适用条件 | 渲染载体 | 挂载容器 | 交互与样式 |
+|---|---|---|---|---|
+| **Tier 1** | `< 200` 要素且 `< 5,000` 顶点（或需逐要素编辑 / 动画） | `GeoJsonDataSource` / `Entity` | `viewer.dataSources` | 原生 `Entity` 拾取与 `cesiumEntityCompiler`（已拆出 `cesiumEntitySnapshot.ts`） |
+| **Tier 2** | 静态点/线/面/混合 `≥ 200` 要素或 `≥ 5,000` 顶点 | `VectorPrimitiveBatch`（`PointPrimitiveCollection` / 共享图集 `BillboardCollection` / `GroundPolylinePrimitive` / `GroundPrimitive` / `PolylineCollection` 降级） | 点/降级线 → `scene.primitives`；贴地面/贴地线 → `scene.groundPrimitives` | `__cesiumVectorBatchPick` 拾取令牌、按不重叠外接矩形分批防 ShadowVolume 串色、异步就绪租约（含定时器重置） |
+| **Tier 3** | 纯面建筑 `≥ 200` 要素且含默认高度键 | `ExtrudedBuildingBatch`（单 `Primitive` + GPU `u_extrudeScale` / `baseHeight` / `featureColor` / `featureIdx` + `CullFace.BACK`） | `scene.primitives` | 空间网格 + 3D 射线棱柱求交（`buildingBatchPicking.ts`）、微 AO 与 `fwidth` 韵律线、自动用途/高度分类设色（`buildingBatchStyling.ts`） |
+| **Tier 4** | 超大体量（建筑 `≥ 20,000` 或要素 `≥ 50,000`） | 3D Tiles 1.1 四叉树 `.glb` ZIP（`baimo_tiles_engine.py` + `Scripts/geojson_to_3dtiles.py`） | `Cesium3DTileset` | 流式 LOD、`ZIP_STORED` 存二进制 GLB、保留 ENU `(E, N, U)` 基准高度与 sRGB→linear 色彩 |
+
+通视分析视线已迁入 `Cesium.PolylineCollection`（复用可见/不可见材质，零 `Entity` 增删）。
+
+## 全类型贴地策略矩阵（V3.7.64）
+
+`groundPlacementService` 是宿主唯一门面；所有类型差异收敛在策略与加载器模块中，严禁单点失败关闭全局地形（仅走显式 `importTerrainFallback` 降级提示）。
+
+| 数据类型 | 策略模块 | 贴地算法 | 复位 / 切回椭球 | 能力边界与注意事项 |
+|---|---|---|---|---|
+| **矢量 Entity**（GeoJSON / KML / SHP / CZML） | `vectorGroundStrategy` + `terrainClampService` + `sourcePlacementSnapshot` | SDK 加载保持 `clampToGround: false`；贴地前 WeakMap 快照原 `Property` 引用（含 `undefined`），按 250 实体分批 + 代次守卫写入 `CLAMP_TO_GROUND` / `clampToGround` | 精确恢复原 `Property`（动态 Property 原样保留，含 Z 坐标语义） | 派生表达部件（描边/胶囊标注）跳过贴地；修改外观编译器不回放旧贴地字段；动态 `heightReference` 受保护不覆写 |
+| **合批建筑群**（`ExtrudedBuildingBatch`） | `buildingBatchTerrain.ts` + `extrudedBuildingBatch.ts` | `≤ 6,000` 栋分批 `sampleTerrainBatch` 采质心（跨度 `> 35 m` 补采 4 角取低）；`> 6,000` 栋自适应 DEM 规则网格（9..65，上限 4,225 点）双线性插值；立面裙边底边 `max(centroidH - 30, min(centroidH, minCornerH) - 5)`；回退链 `globe.getHeight` → 5 点中位数 | `resetTerrain()` 置 `u_terrainActive = 0` 并释放缓存高程数组，瞬时归零 | 切拉伸字段 / 分类样式时保留已烘焙高程；`≤ 30%` 有效采样不盲目改写 |
+| **合批矢量**（`VectorPrimitiveBatch`） | `vectorPrimitiveBatch.ts` + `vectorGroundStrategy.ts` | 面/线由 `GroundPrimitive` / `GroundPolylinePrimitive` 原生贴地；点要素 `≤ 1,000` 且地形就绪可用 `CLAMP_TO_GROUND`，执行 `fitToTerrain()` 后走异步分批 `sampleTerrainBatch`（1,500/批，要求 `≥ 30%` 有效，失败回退 `globe.getHeight`，全失败不覆写原 Z）并置 `terrainFitted = true` | `resetTerrain()` 递增 `terrainEpoch`、清 `terrainFitted` 并还原原始 `coords` Z 值 | 切 `point-collection` ↔ `billboard-collection` 时保留 `terrainFitted` 的 `NONE` 高程语义；过期或 0 有效向门面返回失败/过期状态 |
+| **3D Tiles（建筑白膜 / 城市级）** | `tilesetGroundStrategy` + `tilesetLeafSampling` + `tilesetTerrainFit` + `tilesetTerrainConform` | **贴地 3.0**：受限 BFS 展开外联子 JSON → 紧包络各向异性 ENU 网格 → 中位 `baselineOffset` 交给 `modelMatrix` 刚性平移 + 残差编码 `R32F` 纹理逐顶点位移；可选视野局域高密子网格平滑融合 | 切回椭球或 `reset` 恢复原始 `modelMatrix`、清 `conform` 状态并销毁 shader / R32F 纹理 | 见下方“逐顶点地形贴合（贴地 3.0）”三条启用判据与 `MAX_CONFORM_SPAN` 保护；`tileset.customShader` 统一归 `tilesetMaterial.buildCustomShader` 所有 |
+| **3D Tiles（倾斜摄影 / 连续表面）** | 同上（自动识别跳过顶点拉平） | 底部采样极差与地形跨度同量级时自动拒绝逐顶点拉平，仅做安全基准高程配准并告警残余高差 | 恢复原始 `modelMatrix` | 不得按建筑方式压平真实连续地形/曲面 |
+| **单体 GLB / GLTF** | `modelGroundStrategy` + `gltfLoader` | Entity `ModelGraphics.heightReference`（相对偏移 `> 0` → `RELATIVE_TO_GROUND`，否则 `CLAMP_TO_GROUND`） | 复位高度偏移 | 刚体放置：原点高度不等于几何底面高度；单文件打包多栋建筑的 GLB 暂不做通用拆栋逐体贴地 |
+
+## 贴地与恢复契约
 
 `groundPlacementService` 是宿主唯一门面；类型差异留在策略中。矢量贴地前以 `sourcePlacementSnapshot` 保存会被覆盖的原始 `Property` 引用，包括缺省 `undefined`；不能把“恢复原始高程”实现为写一组猜测默认值。快照通过 Entity 键的 WeakMap 持有，Cesium 原对象不进入 TOC 或 Vue 深响应式状态。
 
@@ -36,29 +71,27 @@ GeoJSON/KML/SHP 的 SDK 加载选项使用 `clampToGround:false`，避免快照�
 
 矢量策略把大型实体列表分批执行；每批检查当前 provider、数据源存活与任务代次。新 fit/reset 必须使旧批次失效，移除图层后也不能有迟到写入。切回椭球地形应撤回本次贴地覆盖；恢复后的字段、含 Z 坐标的几何与源位置语义要保持一致。修改外观的编译器不得回放旧的贴地字段。
 
-3D Tiles 以有效 terrain samples 与基底样本估算单一垂直位移；合法海平面高度 `0` 必须参与计算，不能把全零样本作为 provider 未就绪的哨兵。失败、不可用、过期采样由明确状态和代次判断。配准矩阵必须组合原始 `modelMatrix`，切回椭球或 reset 后恢复原始矩阵。
+3D Tiles 以有效 terrain samples 与基底样本估算垂直位移；合法海平面高度 `0` 必须参与计算，不能把全零样本作为 provider 未就绪的哨兵。失败、不可用、过期采样由明确状态和代次判断。配准矩阵必须组合原始 `modelMatrix`，切回椭球或 reset 后恢复原始矩阵。
 
 用户重置或通过 `setTilesetHeight` 手动改高时，先递增该 Tileset 的 fit generation，再改矩阵与高程记账，防止同一个 provider 上的迟到采样覆盖更新的操作。关闭地形直接走 reset，不依赖旧记录必须带有基底采样。采样任务失效表示后续结果不再提交，并不表示网络传输已物理取消。
 
 导入贴地异常降级（V3.7.38）：`useCesiumDataImport` 捕获 `applyOnImport` 的结果，由 `terrain/importTerrainFallback.ts` 纯函数判定——非良性 `GROUND_REASON` 失败、矢量 `clamped === 0 && total > 0`、或 3D Tiles 结果高度 `|h| ≤ 0.01 m`（含坐标回注锁定但 `altitude_m=0`）——命中且当前仍为真实地形时，经宿主 `disableTerrain` 回调把 `activeTerrain` 切到 `ellipsoid` 并 `message.warning` 可关闭提示；随后 `terrainProviderChanged → reapplyAllOnTerrainChange` 复位 Tileset 原始矩阵与矢量 clamp。该降级不改变「合法海平面 0 m 参与配准」的采样契约，`georeferenced` 跳过配准本身、`terrain-off/deferred/stale-operation/unsupported` 与 glTF `modelHeightOffset === 0` 均不触发。
 
-单体 GLB 是刚体放置：原点高度不等于几何底面高度。一个 Tileset 的根矩阵无法表达不同建筑在起伏地形中的每栋独立位移。连续倾斜摄影也不宜按建筑方式拉平顶点。真实数据需先核验 CRS、垂直基准、原点、采样密度与残余误差，再决定全局配准、局部区域配准或数据预处理；不使用私有 GPU/瓦片字段承诺通用逐栋贴地。
+CRS 重声明与批句柄升格（V3.7.64）：`useCesiumLayerAdapter` 与 `cesiumPresentationBridge` 使用 `toRaw(buildingBatch || vectorBatch || entity?.entities || entity)` 作为身份令牌，保证 `vectorBatch → buildingBatch` 升格或 `redeclareLayerCrs` 后正确重绑端口并重新应用表达文档；`setExtrusionField` 异步完成后复核 `isViewerAlive(viewer)` 与记录归属，避免场景销毁或删层后泄漏图元。
 
 ### 逐顶点地形贴合（贴地 3.0）
 
-当「整套 Tileset 共享同一底部高度、地形起伏数百米」时，刚性平移数学上无解：p75 配准必然留下一半悬空或一半埋入。`tilesetTerrainConform.ts` 用公开 API 把配准从刚体变换升级为顶点位移：
+当「整套 Tileset 共享同一底部高度、地形起伏数百米」时，刚性平移数学上无解：p75 配准必然留下一半悬空或一半埋入。`tilesetTerrainConform.ts` 用公开 API 把配准从刚体变换升级为「刚性基线 + 残差顶点位移」：
 
-1. 按包围球足迹构建 ENU 规则网格（默认 33×33，单边上限 40 km），经 `terrainSampling` 网关采样地面高程；
-2. 位移量 `地形高程 − 数据底部高程` 编码为单通道 `R32F` 纹理（手工双线性，因 R32F 在 WebGL2 默认不可线性过滤），采样空洞用邻域均值补齐；
-3. 通过 `Cesium3DTileset.customShader` 的顶点着色器逐顶点沿**当地法线**（ECEF 径向）推动顶点，位移方向用 `transpose(mat3(czm_model))` 逐瓦片求解，适配每块瓦片自己的 RTC 与朝向。
+1. **受限外联子 JSON 展开与安全校验**：`tilesetLeafSampling.ts` 对根内联叶子不足的 Tileset 做受限 BFS（上限 3 层 / 20 次请求），统一 `new URL(uri, baseUrl)` 校验仅允许 `http(s):` 且与 `rootJsonUrl` 同源（跳过 `file:` 及跨源 URI），以 `visitedUrls` 去重防环并加 10s 超时中止与 `redirect: 'error'`；退化时回退根 `boundingVolume`。
+2. **紧包络各向异性 ENU 网格**：基于采样足迹重居中构造矩形 ENU 网格（**保留真实跨度不内部截断**，交由 `MAX_CONFORM_SPAN = 40 km` 守卫正确拒绝超限数据），按 `50 m` 目标间距与 `16,641` 总点数预算（单轴上限 `193`）自适应生成 `cols × rows`（如镇远古城 `19.1 km × 15.5 km` 自动约 `142 × 116` / `~139 m` 间距，较旧版 `33×33` 提升约 5.7×）。
+3. **分片采样、基线/残差拆分与边缘无偏填洞**：采样按 `1,500` 点/批分片调用 `sampleTerrainBatch`；仅以**有效样本**计算中位数 `baselineOffset` 交给 `tileset.modelMatrix` 刚性抬升（同步平移 `fixedToEnu` 原点相同 ECEF 向量，避免包围盒滞留地下），空洞使用**双缓冲**邻域均值补齐（含边缘 texel），仍无法补齐的无效格置为 `baselineOffset`（残差为 `0`，杜绝 `-baselineOffset` 边界坠落），编码为单通道 `R32F` 纹理并按 `clamp(uv, 0.0, 1.0) * max(res - 1.0, 0.0)` 精确对齐首尾 texel 中心。
+4. **可选视野高密子网格**：传入 `region`（如「按视野贴合」）且局域小于全局 85% 时，构建 `20 m` 目标间距 / `9,409` 总点数预算的嵌套 `detailGrid`，与全局网格共享 `baselineOffset`，在顶点着色器内以边缘 `smoothstep(0.0, 0.08, detailEdge)` 平滑融合。
+5. **着色器唯一所有权与异常回滚**：位移由 `tilesetMaterial.buildCustomShader` 统一合成，贴地模块只提供 uniform 与 `terrainConformDisplace()`；`tilesetTerrainFit.ts` 在 `syncTilesetTerrainConformShader` 抛错时回滚 `modelMatrix` 并清除残余贴合状态；`tilesetMaterial.ts` 在无材质状态的外部 Tileset 重贴合和 `disposeTilesetMaterial` 时同步销毁旧 conform shader 与 R32F 纹理，防止显存泄漏。
 
-启用判据（三条同时满足，否则维持「保留原始高程 + 告警」）：地形高差跨度 > 50 m、数据自身底部采样极差 ≤ max(8, min(30, 地形跨度×0.1))、覆盖范围 ≤ 40 km。第二条是区分「建筑白膜」与「倾斜摄影」的关键——连续地表的底部采样极差与地形同量级，逐顶点拉平会破坏真实几何。
+启用判据（三条同时满足，否则维持「保留原始高程 + 告警」）：地形高差跨度 `> 50 m`、数据自身底部采样极差 `≤ max(8, min(30, 地形跨度×0.1))`、真实覆盖跨度 `≤ 40 km`。第二条是区分「建筑白膜」与「倾斜摄影」的关键——连续地表的底部采样极差与地形同量级，逐顶点拉平会破坏真实几何。
 
-`tileset.customShader` 是单一所有者字段：材质模式（纯白膜/白膜贴图/高度渐变/高度分层/原始材质）同样拥有它，因此位移由 `tilesetMaterial.buildCustomShader` 统一合成，贴地模块只提供 uniform 与 `terrainConformDisplace()`。任何一侧直接赋值都会静默丢弃另一侧。切地形时位移网格必须重建（位移量依赖具体地形），切回椭球或 reset 时同时释放纹理并重建 shader。
-
-能力边界：位移是**低频校正**（网格间距 100~1000 m），不能修正单体建筑自身的高程错误，也不消除瓦片间接缝；倾斜摄影与连续表面不适用。逐栋贴合仍要求数据端分块或可靠 feature 拆分。
-
-glTF/GLB 继续沿用既有模型 offset/height-reference 策略；本轮的源 Property 快照精确恢复承诺针对矢量 Entity，不把模型高度偏移复位表述为所有模型的 absolute/relative 语义已无损往返。
+能力边界：位移是**中低频校正**（全局 50~200 m、视野局域可达 ~20 m），不能修正无裙边源数据在极陡崖上的斜切或下坡角露缝，也不消除瓦片间接缝；倾斜摄影与连续表面不适用。底图若为 GCJ-02（如高德影像）与 WGS84 地形/白膜存在数百米水平偏移，实测贴地须切至 WGS84 影像底图。逐栋贴合在 GeoJSON 建筑群上已通过 `ExtrudedBuildingBatch` + `buildingBatchTerrain.ts` 原生落地；对于 3D Tiles 无裙边数据仍建议数据端分块烘焙高程与裙边。
 
 ## 渲染调度与生命周期
 

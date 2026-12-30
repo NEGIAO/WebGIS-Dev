@@ -105,9 +105,6 @@ interface TdtBuildingGroup {
     touchesSeam: boolean;
     zoom: number;
     height: number | null | undefined;
-    floors: number | string | null | undefined;
-    A6: string | number | null | undefined;
-    name: string | null | undefined;
 }
 
 /** Merge decoded CE fragments by elemid, Union seam-crossing or touching multi-tile groups. */
@@ -122,9 +119,6 @@ export function mergeTdtBuildings(records: TdtBuildingRecord[]) {
                 touchesSeam: false,
                 zoom: record.zoom,
                 height: record.h,
-                floors: record.floors,
-                A6: record.A6,
-                name: record.name,
             });
         }
         const group = groups.get(record.id)!;
@@ -151,9 +145,6 @@ export function mergeTdtBuildings(records: TdtBuildingRecord[]) {
             }
         }
         if (group.height == null && record.h != null) group.height = record.h;
-        if (group.floors == null && record.floors != null) group.floors = record.floors;
-        if (group.A6 == null && record.A6 != null) group.A6 = record.A6;
-        if (!group.name && record.name) group.name = record.name;
     }
 
     const features = [];
@@ -204,17 +195,8 @@ export function mergeTdtBuildings(records: TdtBuildingRecord[]) {
         );
         if (!wgsPolys.length) continue;
 
-        const properties: {
-            elemid: string | number;
-            A6?: string | number;
-            floors?: number;
-            height_m?: number;
-            name?: string;
-        } = { elemid: id };
-        if (group.height != null && group.height > 0) properties.height_m = group.height;
-        if (group.floors != null) properties.floors = Number(group.floors);
-        if (group.A6 != null) properties.A6 = group.A6;
-        if (group.name) properties.name = group.name;
+        const properties: { height_m?: number } = {};
+        if (typeof group.height === 'number' && Number.isFinite(group.height) && group.height > 0) properties.height_m = group.height;
 
         features.push({
             type: 'Feature',

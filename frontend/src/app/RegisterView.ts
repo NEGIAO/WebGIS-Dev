@@ -491,7 +491,11 @@ export class Instance {
 
     private resolveRedirectTarget(): string {
         const redirect = String(this.route.query?.redirect || '/home').trim();
-        const safeRedirect = redirect.startsWith('/') ? redirect : '/home';
+        const isSafeRelative =
+            redirect.startsWith('/') &&
+            !redirect.startsWith('//') &&
+            !redirect.startsWith('/\\');
+        const safeRedirect = isSafeRelative ? redirect : '/home';
         const persistedPositionCode = peekPersistedPositionCode();
         return injectPositionCodeToPath(safeRedirect, persistedPositionCode);
     }

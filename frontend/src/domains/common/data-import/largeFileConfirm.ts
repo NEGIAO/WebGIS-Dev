@@ -26,6 +26,8 @@ export interface LargeFileConfirmInfo {
     fileCount: number;
     severity: 'warning' | 'critical';
     thresholdMB: number;
+    /** 可选弹窗标题：提供时卡片优先渲染本文案，避免小体积多要素文件误报“文件体积较大” */
+    title?: string;
     /** 可选内部规模明细（如三维矢量要素数与顶点数） */
     detail?: string;
     featureCount?: number;

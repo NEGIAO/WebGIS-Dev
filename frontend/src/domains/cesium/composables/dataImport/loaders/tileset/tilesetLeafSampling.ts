@@ -14,6 +14,10 @@ export const MAX_SANE_VERTICAL_SPAN = 10000;
 export const MAX_PAIR_SAMPLES = 256;
 /** 瓦片树遍历节点数上限（防御超大内联树卡死主线程） */
 const MAX_TREE_VISITS = 20000;
+/** 外联子 JSON 受限 BFS 展开上限（防止镇远类数百子文件引发请求风暴） */
+const MAX_EXTERNAL_JSON_DEPTH = 3;
+const MAX_EXTERNAL_JSON_FETCHES = 20;
+const MIN_INLINE_LEAVES_BEFORE_EXPAND = 24;
 
 export interface TilesetBaseSample {
     lonRad: number;
@@ -163,14 +167,114 @@ function bvToBaseSample(bv: any, M: any, Cesium: any): TilesetBaseSample | null 
     return null;
 }
 
+interface ExternalJsonLeafCandidate {
+    node: any;
+    M: any;
+    baseUrl: string;
+    uri: string;
+    sample: TilesetBaseSample | null;
+}
+
+/** 读取节点 content 上的外联 .json URI（忽略数组或非 JSON 内容）。 */
+function getExternalJsonUri(node: any): string | null {
+    const content = !Array.isArray(node?.content) ? node?.content : null;
+    const uri = typeof content?.uri === 'string'
+        ? content.uri
+        : (typeof content?.url === 'string' ? content.url : '');
+    return uri && /\.json([?#].*)?$/i.test(uri) ? uri : null;
+}
+
+/** 归一化子 tileset JSON URL，用于 visitedUrls 去重（忽略 fragment）。 */
+function normalizeTilesetUrlKey(url: string, rootJsonUrl?: string | null): string {
+    try {
+        const base = rootJsonUrl && /^https?:\/\//i.test(rootJsonUrl)
+            ? rootJsonUrl
+            : (typeof window !== 'undefined' && window.location?.href ? window.location.href : 'http://__relative.local/');
+        const parsed = new URL(url, base);
+        parsed.hash = '';
+        return parsed.href;
+    } catch {
+        return url.split('#')[0];
+    }
+}
+
+/** 解析子 tileset JSON 地址；仅允许 http(s) 且与 rootJsonUrl 同源（拒绝 file: 及跨源协议相对 URL）。 */
+function resolveSubTilesetUrl(baseUrl: string, uri: string, rootJsonUrl?: string | null): string | null {
+    if (!baseUrl || !uri) return null;
+    if (/^file:/i.test(baseUrl)) return null;
+
+    const browserHref = typeof window !== 'undefined' && window.location?.href && /^https?:\/\//i.test(window.location.href)
+        ? window.location.href
+        : null;
+    const isHttpUrl = (value: string | null | undefined): boolean =>
+        typeof value === 'string' && /^https?:\/\//i.test(value);
+
+    let rootOrigin: string | null = null;
+    if (typeof rootJsonUrl === 'string' && isHttpUrl(rootJsonUrl)) {
+        try { rootOrigin = new URL(rootJsonUrl).origin; } catch { return null; }
+    } else if (browserHref) {
+        try { rootOrigin = new URL(browserHref).origin; } catch { rootOrigin = null; }
+    }
+
+    const SENTINEL_ORIGIN = 'http://__relative.local';
+    const isAbsoluteBase = /^[a-z][a-z0-9+.-]*:/i.test(baseUrl) || baseUrl.startsWith('//');
+    let resolvedBase: URL;
+    let relativeMode = false;
+    try {
+        if (isHttpUrl(baseUrl)) {
+            resolvedBase = new URL(baseUrl);
+        } else if (baseUrl.startsWith('//')) {
+            if (!rootOrigin) return null;
+            resolvedBase = new URL(baseUrl, rootOrigin);
+        } else if (isAbsoluteBase) {
+            return null;
+        } else if (browserHref) {
+            resolvedBase = new URL(baseUrl, browserHref);
+        } else {
+            relativeMode = true;
+            resolvedBase = new URL(baseUrl, `${SENTINEL_ORIGIN}/`);
+        }
+    } catch {
+        return null;
+    }
+
+    // 显式绝对 scheme（含 file:、javascript: 等）或协议相对 URL 严格校验协议与同源
+    if (uri.startsWith('//')) {
+        if (relativeMode || !rootOrigin) return null;
+        try {
+            const target = new URL(uri, rootOrigin);
+            if (target.protocol !== 'http:' && target.protocol !== 'https:') return null;
+            if (target.origin !== rootOrigin) return null;
+            return target.href;
+        } catch {
+            return null;
+        }
+    }
+
+    let resolved: URL;
+    try {
+        resolved = new URL(uri, resolvedBase);
+    } catch {
+        return null;
+    }
+
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null;
+    if (relativeMode) {
+        if (resolved.origin !== SENTINEL_ORIGIN) return null;
+        const rel = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+        return baseUrl.startsWith('./') && rel.startsWith('/') ? `.${rel}` : rel;
+    }
+    if (rootOrigin && resolved.origin !== rootOrigin) return null;
+    return resolved.href;
+}
+
 /**
- * 遍历 tileset JSON 树，收集所有叶子节点的基底采样
+ * 遍历 tileset JSON 树，收集内联叶子采样与外联子 JSON 叶子候选。
  */
-function collectJsonLeafSamples(rootNode: any, Cesium: any): TilesetBaseSample[] {
-    const out: TilesetBaseSample[] = [];
-    const stack: Array<{ node: any; M: any }> = [
-        { node: rootNode, M: Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY) },
-    ];
+function collectJsonLeafNodes(rootNode: any, initialM: any, baseUrl: string, Cesium: any) {
+    const leaves: TilesetBaseSample[] = [];
+    const externalLeaves: ExternalJsonLeafCandidate[] = [];
+    const stack: Array<{ node: any; M: any }> = [{ node: rootNode, M: initialM }];
     let visited = 0;
 
     while (stack.length && visited < MAX_TREE_VISITS) {
@@ -193,12 +297,81 @@ function collectJsonLeafSamples(rootNode: any, Cesium: any): TilesetBaseSample[]
         if (kids.length === 0) {
             const contentBv = !Array.isArray(node.content) ? node.content?.boundingVolume : null;
             const sample = bvToBaseSample(contentBv || node.boundingVolume, M2, Cesium);
-            if (sample) out.push(sample);
+            const extUri = getExternalJsonUri(node);
+            if (extUri) {
+                externalLeaves.push({ node, M: M2, baseUrl, uri: extUri, sample });
+            } else if (sample) {
+                leaves.push(sample);
+            }
         } else {
             for (const k of kids) stack.push({ node: k, M: M2 });
         }
     }
-    return out;
+    return { leaves, externalLeaves };
+}
+
+/**
+ * 对根内联叶子过少且包含外联子 JSON 的瓦片树做受限 BFS 展开，
+ * 避免停留在 1~2 个超大根包围盒导致基底偏低及视野采样为空。
+ */
+async function expandExternalJsonLeaves(rootNode: any, rootJsonUrl: string | null | undefined, Cesium: any): Promise<TilesetBaseSample[]> {
+    const initial = collectJsonLeafNodes(rootNode, Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY), rootJsonUrl || '', Cesium);
+    const leaves = [...initial.leaves];
+    let frontier = initial.externalLeaves;
+
+    if (!rootJsonUrl || leaves.length >= MIN_INLINE_LEAVES_BEFORE_EXPAND || frontier.length === 0) {
+        for (const ext of frontier) {
+            if (ext.sample) leaves.push(ext.sample);
+        }
+        return leaves;
+    }
+
+    const visitedUrls = new Set<string>([normalizeTilesetUrlKey(rootJsonUrl, rootJsonUrl)]);
+    let remaining = MAX_EXTERNAL_JSON_FETCHES;
+    for (let depth = 0; depth < MAX_EXTERNAL_JSON_DEPTH && frontier.length > 0; depth++) {
+        const resolvable: Array<{ entry: ExternalJsonLeafCandidate; url: string }> = [];
+        const skipped: ExternalJsonLeafCandidate[] = [];
+        for (const entry of frontier) {
+            const url = resolveSubTilesetUrl(entry.baseUrl, entry.uri, rootJsonUrl);
+            if (!url) {
+                skipped.push(entry);
+                continue;
+            }
+            const urlKey = normalizeTilesetUrlKey(url, rootJsonUrl);
+            if (visitedUrls.has(urlKey)) continue;
+            visitedUrls.add(urlKey);
+            resolvable.push({ entry, url });
+        }
+        if (resolvable.length === 0 || resolvable.length > remaining) break;
+
+        for (const s of skipped) {
+            if (s.sample) leaves.push(s.sample);
+        }
+        remaining -= resolvable.length;
+        const fetched = await Promise.all(resolvable.map(({ url }) => fetchTilesetJson(url)));
+        const nextFrontier: ExternalJsonLeafCandidate[] = [];
+        for (let i = 0; i < resolvable.length; i++) {
+            const subJson = fetched[i];
+            const { entry, url } = resolvable[i];
+            if (!subJson?.root) {
+                if (entry.sample) leaves.push(entry.sample);
+                continue;
+            }
+            const sub = collectJsonLeafNodes(subJson.root, entry.M, url, Cesium);
+            if (sub.leaves.length === 0 && sub.externalLeaves.length === 0) {
+                if (entry.sample) leaves.push(entry.sample);
+                continue;
+            }
+            leaves.push(...sub.leaves);
+            nextFrontier.push(...sub.externalLeaves);
+        }
+        frontier = nextFrontier;
+    }
+
+    for (const ext of frontier) {
+        if (ext.sample) leaves.push(ext.sample);
+    }
+    return leaves;
 }
 
 /**
@@ -233,15 +406,24 @@ function collectRuntimeLeafSamples(tileset: any, Cesium: any): TilesetBaseSample
     return out;
 }
 
-/** 受保护地 fetch 并解析根 tileset.json */
+const TILESET_JSON_FETCH_TIMEOUT_MS = 10_000;
+
+/** 受保护地 fetch 并解析根/子 tileset.json（超时 + 禁止跨源重定向） */
 export async function fetchTilesetJson(url: any) {
     if (!url) return null;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), TILESET_JSON_FETCH_TIMEOUT_MS) : null;
     try {
-        const resp = await fetch(url);
+        const resp = await fetch(url, {
+            ...(controller ? { signal: controller.signal } : {}),
+            redirect: 'error',
+        });
         if (!resp.ok) return null;
         return await resp.json();
     } catch {
         return null;
+    } finally {
+        if (timer !== null) clearTimeout(timer);
     }
 }
 
@@ -265,13 +447,13 @@ export async function collectTilesetBaseSamples({
     let source = 'none';
 
     if (rootJson?.root) {
-        raw = collectJsonLeafSamples(rootJson.root, Cesium);
+        raw = await expandExternalJsonLeaves(rootJson.root, rootJsonUrl, Cesium);
         source = 'leaf-json';
     }
     if (!raw.length && rootJsonUrl) {
         const fetched = await fetchTilesetJson(rootJsonUrl);
         if (fetched?.root) {
-            raw = collectJsonLeafSamples(fetched.root, Cesium);
+            raw = await expandExternalJsonLeaves(fetched.root, rootJsonUrl, Cesium);
             source = 'leaf-json-fetch';
         }
     }

@@ -261,11 +261,11 @@ def test_restore_3d_returns_400_for_malformed_glb_and_invalid_crs():
 
 
 def test_all_georef_routes_allow_guest_without_consuming_quota():
-    """全部 8 个 /api/georef/* 端点必须使用 require_api_access_or_guest_noconsume。"""
+    """全部 9 个 /api/georef/* 端点必须使用 require_api_access_or_guest_noconsume。"""
     from api.auth import require_api_access_or_guest, require_login
 
     georef_routes = [route for route in router_module.router.routes if hasattr(route, "dependant")]
-    assert len(georef_routes) == 8
+    assert len(georef_routes) == 9
     for route in georef_routes:
         dep_calls = {dep.call for dep in route.dependant.dependencies}
         assert require_api_access_or_guest_noconsume in dep_calls, f"{route.path} 缺少免配额游客依赖"

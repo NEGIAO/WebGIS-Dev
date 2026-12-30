@@ -125,6 +125,7 @@ export function createTdtOverlayManager(ctx: TdtOverlayCtx) {
             } catch (error) {
                 console.warn('TDT boundary layer remove warning:', error);
             }
+            viewer.scene?.requestRender?.();
         }
         tdtBoundaryLayer = null;
     }
@@ -139,6 +140,7 @@ export function createTdtOverlayManager(ctx: TdtOverlayCtx) {
             } catch (error) {
                 console.warn('TDT text label layer remove warning:', error);
             }
+            viewer.scene?.requestRender?.();
         }
         tdtTextLabelLayer = null;
     }

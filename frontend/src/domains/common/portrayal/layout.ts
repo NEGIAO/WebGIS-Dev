@@ -1,6 +1,5 @@
 import type { LabelCandidate, LegendEntry, StyleDocument } from './types';
 import { resolvePresentation } from './resolve';
-import { mergePresentation } from './documents';
 
 /** 使用空间网格做稳定优先级避让，复杂度受可见候选和显示预算约束。 */
 export function layoutLabels(candidates: readonly LabelCandidate[], options: { maxLabels?: number; padding?: number; declutter?: boolean; cellSize?: number } = {}): LabelCandidate[] {
@@ -39,7 +38,14 @@ export function buildLegend(document: StyleDocument): LegendEntry[] {
     const base = resolvePresentation(document).symbol;
     if (renderer.type === 'single') return [{ id: 'single', title: '默认', symbol: base }];
     const entries: LegendEntry[] = [];
-    const symbolFor = (symbol: unknown) => resolvePresentation(mergePresentation(document, { renderer: { type: 'single' }, symbolOverrides: { ...((symbol && typeof symbol === 'object') ? symbol : {}), ...document.symbolOverrides } })).symbol;
+    const singleDoc: StyleDocument = { ...document, renderer: { type: 'single' } };
+    const symbolFor = (symbol: unknown) => resolvePresentation({
+        ...singleDoc,
+        symbolOverrides: {
+            ...((symbol && typeof symbol === 'object') ? symbol : {}),
+            ...document.symbolOverrides,
+        },
+    }).symbol;
     if (renderer.type === 'unique') renderer.values.forEach((entry, index) => entries.push({ id: String(index), title: entry.title ?? String(entry.value ?? '空值'), symbol: symbolFor(entry.symbol) }));
     if (renderer.type === 'class-breaks') renderer.breaks.forEach((entry, index) => entries.push({ id: String(index), title: entry.title ?? `${entry.min} – ${entry.max}`, symbol: symbolFor(entry.symbol) }));
     if (renderer.type === 'rules') renderer.rules.forEach((entry) => entries.push({ id: entry.id, title: entry.title ?? entry.id, symbol: symbolFor(entry.symbol) }));

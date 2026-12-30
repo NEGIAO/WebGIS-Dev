@@ -519,6 +519,7 @@ export function createCustomIonLayerManager(ctx: CustomIonLayerCtx) {
             isRemoteServiceLoad = false;
             customIonTilesetReady.value = false;
         }
+        if (viewerAlive) viewer.scene?.requestRender?.();
     }
 
     const ION_ASSET_LOADING_OWNER = 'ion-asset';
