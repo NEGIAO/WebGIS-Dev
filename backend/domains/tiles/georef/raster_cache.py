@@ -24,7 +24,7 @@ import uuid
 STAGED_TTL_SECONDS = 2400  # 40 分钟（较旧版 20 分钟加倍，对齐断点续跑窗口）
 MAX_STAGED_ENTRIES = 24
 MAX_STAGED_PER_USER = 4
-MAX_STAGED_TOTAL_BYTES = 256 * 1024 * 1024  # 256 MB
+MAX_STAGED_TOTAL_BYTES = 384 * 1024 * 1024  # 384 MB（容纳 4×4 高清拼接 GeoTIFF）
 
 _RASTER_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _LOCK = threading.Lock()

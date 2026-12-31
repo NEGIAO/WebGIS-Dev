@@ -137,6 +137,10 @@ const propDefine = {
         type: Array as PropType<ExtentTocSource[]>,
         default: () => [],
     },
+    /** 可选分幅预览网格列数（>1 时在选区覆盖层内绘制虚线切分线） */
+    gridCols: { type: Number, default: 1 },
+    /** 可选分幅预览网格行数（>1 时在选区覆盖层内绘制虚线切分线） */
+    gridRows: { type: Number, default: 1 },
 } as const;
 
 export type ExtentPickerProps = ExtractPropTypes<typeof propDefine>;
@@ -321,6 +325,15 @@ export class Instance {
         watch(
             () => this.props.showOverlay,
             () => this.syncOverlayVisibility(),
+        );
+
+        watch(
+            () => [this.props.gridCols, this.props.gridRows] as const,
+            () => {
+                this.cachedOverlayFrameKey = '';
+                this.overlayLayer?.changed?.();
+                this.getMap()?.render?.();
+            },
         );
 
         // 从 OL 切到 Cesium 时清理隐藏画布上的旧选区交互与覆盖层，避免残留幽灵框
@@ -522,7 +535,9 @@ export class Instance {
         }
         const [minX, minY, maxX, maxY] = ext;
         const labelRaw = String(feature.get?.('frameLabel') || '');
-        const frameKey = `${p.key}|${resolution}|${minX},${minY},${maxX},${maxY}|${labelRaw}`;
+        const gCols = Math.max(1, Math.floor(Number(this.props.gridCols) || 1));
+        const gRows = Math.max(1, Math.floor(Number(this.props.gridRows) || 1));
+        const frameKey = `${p.key}|${resolution}|${minX},${minY},${maxX},${maxY}|${labelRaw}|${gCols}x${gRows}`;
         if (this.cachedOverlayFrameStyles && this.cachedOverlayFrameKey === frameKey) {
             return this.cachedOverlayFrameStyles;
         }
@@ -531,6 +546,23 @@ export class Instance {
         const pxW = w / resolution;
         const pxH = h / resolution;
         const styles = [...this.cachedOverlayBaseStyles];
+
+        if (gCols > 1 || gRows > 1) {
+            const gridLines: number[][][] = [];
+            for (let c = 1; c < gCols; c += 1) {
+                const gx = minX + (w * c) / gCols;
+                gridLines.push([[gx, minY], [gx, maxY]]);
+            }
+            for (let r = 1; r < gRows; r += 1) {
+                const gy = minY + (h * r) / gRows;
+                gridLines.push([[minX, gy], [maxX, gy]]);
+            }
+            const gridGeom = new MultiLineString(gridLines);
+            styles.push(
+                new Style({ geometry: gridGeom, stroke: new Stroke({ color: p.overlayHalo, width: 3.2, lineCap: 'butt' }) }),
+                new Style({ geometry: gridGeom, stroke: new Stroke({ color: p.overlayStroke, width: 1.5, lineDash: [6, 4] }) }),
+            );
+        }
 
         const cornerLen = computeAdaptiveCornerLength(Math.min(w, h), resolution, 10, 22);
         if (cornerLen > 0) {

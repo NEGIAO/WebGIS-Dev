@@ -133,9 +133,10 @@ export function buildGeorefPromptText(params: {
     bbox: { minLat: number; maxLat: number };
     taskKey: string;
     presetId?: GeorefPromptPresetId;
+    gridCount?: number;
     t: (key: string, params?: Record<string, any>) => string;
 }): string {
-    const { estimate: info, expectedSize: expected, aspectRatioId, bbox, taskKey, presetId, t } = params;
+    const { estimate: info, expectedSize: expected, aspectRatioId, bbox, taskKey, presetId, gridCount, t } = params;
     const w = info?.out_w ?? expected.width;
     const h = info?.out_h ?? expected.height;
     const preset = GEOREF_PROMPT_PRESETS.find((item) => item.id === presetId || item.taskKey === taskKey)
@@ -169,12 +170,13 @@ export function buildGeorefPromptText(params: {
         modeRule,
     };
     const task = t(taskKey, taskParams);
-    return t('georef.prompt', {
+    const base = t('georef.prompt', {
         ...taskParams,
         ratioRule,
         modeRule,
         task,
     });
+    return gridCount && gridCount > 1 ? `${base}\n${t('georef.promptGridConsistency')}` : base;
 }
 
 /** 人类可读文件大小（拖拽区展示）。 */

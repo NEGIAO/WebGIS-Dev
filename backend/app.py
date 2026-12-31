@@ -69,6 +69,7 @@ from domains.tiles.georef.ai_generate_router import (
 )
 from domains.tiles.georef.pipeline_engine import cancel_all_pipeline_jobs
 from domains.tiles.georef.pipeline_router import pipeline_router as georef_pipeline_router
+from domains.tiles.georef.grid_router import grid_router as georef_grid_router
 from domains.tiles.download.download_task import init_download_task_db
 from domains.tiles.download.task_scheduler import (
     start_task_cleanup_scheduler,
@@ -689,7 +690,8 @@ app.include_router(georef_router)
 app.include_router(georef_ai_router)
 app.include_router(georef_ai_admin_router)
 app.include_router(georef_pipeline_router)
-logger.info("已注册坐标往返、AI 生图与一键流水线路由")
+app.include_router(georef_grid_router)
+logger.info("已注册坐标往返、AI 生图、一键流水线与分幅拼接路由")
 
 # --- 功能：健康检查 ---
 @app.get("/")

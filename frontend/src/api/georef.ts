@@ -12,6 +12,8 @@ import {
     UPLOAD_REQUEST_TIMEOUT_MS,
 } from '../config/publicRuntime';
 
+import type { GeorefPipelineTileGrid } from './georefGrid';
+
 /** 后端 estimate 响应 */
 export interface GeorefEstimateResult {
     status: string;
@@ -23,6 +25,12 @@ export interface GeorefEstimateResult {
     ground_width_m: number;
     ground_height_m: number;
     clipped: boolean;
+    grid_cols?: number;
+    grid_rows?: number;
+    sub_count?: number;
+    mosaic_w?: number;
+    mosaic_h?: number;
+    overlap_ratio?: number;
 }
 
 /** 与后端 metadata.py 的 v1 契约一致 */
@@ -110,6 +118,8 @@ export async function apiGeorefEstimate(
     bbox: number[],
     maxEdge: number,
     maxZoom?: number,
+    aspectRatio?: string,
+    grid?: { cols: number; rows: number; overlapRatio?: number },
 ): Promise<GeorefEstimateResult> {
     const params: Record<string, string | number> = {
         bbox: bbox.join(','),
@@ -117,6 +127,12 @@ export async function apiGeorefEstimate(
     };
     if (typeof maxZoom === 'number' && Number.isFinite(maxZoom) && maxZoom >= 1 && maxZoom <= 22) {
         params.max_zoom = Math.floor(maxZoom);
+    }
+    if (aspectRatio) params.aspect_ratio = aspectRatio;
+    if (grid && grid.cols * grid.rows > 1) {
+        params.grid_cols = grid.cols;
+        params.grid_rows = grid.rows;
+        if (Number.isFinite(grid.overlapRatio)) params.overlap_ratio = Number(grid.overlapRatio);
     }
     return backendAPI.get('/api/georef/estimate', { params });
 }
@@ -132,6 +148,7 @@ export async function apiGeorefExport(
         bbox_crs?: string;
         max_edge?: number;
         max_zoom?: number;
+        aspect_ratio?: string;
         basemap_name?: string;
     },
     onProgress?: (detail: { loaded: number; total?: number }) => void,
@@ -589,6 +606,7 @@ export interface GeorefPipelineSnapshot {
     resume_from_stage?: GeorefPipelineStageId | null;
     resume_expires_in_sec?: number;
     resumed_from_job_id?: string;
+    tile_grid?: GeorefPipelineTileGrid | null;
     result: GeorefPipelineResult | null;
 }
 

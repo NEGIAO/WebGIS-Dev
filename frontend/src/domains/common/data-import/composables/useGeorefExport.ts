@@ -9,6 +9,12 @@ import {
     type GeorefEstimateResult,
     type GeorefMetadata,
 } from '@/api/georef';
+import {
+    apiGeorefExportGrid,
+    type GeorefBlendMode,
+    type GeorefGridManifest,
+} from '@/api/georefGrid';
+import { extractGridManifestFromZip } from '@common/data-import/utils/georefGridUtils';
 import type { DownloadablePreset } from '@common/data-import/utils/basemapTemplate';
 import {
     base64ToBlob,
@@ -106,6 +112,7 @@ export interface GeorefExportDeps {
     isBusyExternal: Ref<boolean>;
     isUnmounted: () => boolean;
     onAutoFillSidecar: (metaBlob: Blob, baseName: string) => void;
+    onGridExported?: (zipFile: File, manifest: GeorefGridManifest) => void;
     message: ReturnType<typeof useMessage>;
     t: (key: string, params?: Record<string, any>) => string;
 }
@@ -116,6 +123,12 @@ export function useGeorefExport(deps: GeorefExportDeps) {
     const aspectRatioId = ref<GeorefAspectRatioId>('1:1');
     const aspectRatioPresets = GEOREF_ASPECT_RATIO_PRESETS;
     const maxEdge = ref<number>(1024);
+    const gridCols = ref<number>(1);
+    const gridRows = ref<number>(1);
+    const overlapRatio = ref<number>(0.06);
+    const blendMode = ref<GeorefBlendMode>('auto');
+    const subCount = computed(() => Math.max(1, gridCols.value * gridRows.value));
+    const isTiled = computed(() => subCount.value > 1);
     const exportFormat = ref<'zip' | 'png'>('zip');
     const estimate = ref<GeorefEstimateResult | null>(null);
     const estimating = ref(false);
@@ -230,6 +243,21 @@ export function useGeorefExport(deps: GeorefExportDeps) {
         exportFormat.value = fmt;
     };
 
+    const setGridPreset = (cols: number, rows: number): void => {
+        gridCols.value = Math.max(1, Math.min(4, Math.floor(cols)));
+        gridRows.value = Math.max(1, Math.min(4, Math.floor(rows)));
+        scheduleEstimate(0);
+    };
+
+    const setOverlapRatio = (ratio: number): void => {
+        overlapRatio.value = Math.max(0, Math.min(0.2, Number(ratio) || 0));
+        scheduleEstimate(0);
+    };
+
+    const setBlendMode = (mode: GeorefBlendMode): void => {
+        blendMode.value = mode;
+    };
+
     const refreshEstimate = async (): Promise<void> => {
         const seq = ++estimateSeq;
         if (!hasExtent.value) {
@@ -246,6 +274,8 @@ export function useGeorefExport(deps: GeorefExportDeps) {
                 box,
                 Number(maxEdge.value),
                 deps.activePreset.value?.maxZoom,
+                aspectRatioId.value,
+                isTiled.value ? { cols: gridCols.value, rows: gridRows.value, overlapRatio: overlapRatio.value } : undefined,
             );
             if (seq !== estimateSeq || deps.isUnmounted()) return;
             estimate.value = result?.status === 'success' ? result : null;
@@ -343,6 +373,37 @@ export function useGeorefExport(deps: GeorefExportDeps) {
         let activeSignal: AbortSignal | null = null;
         try {
             const maxZoom = deps.activePreset.value?.maxZoom;
+            if (isTiled.value) {
+                const gridOwner = 'georef-export-grid';
+                const resp = await withImportMask(progressText.value, (signal) => {
+                    activeSignal = signal;
+                    return apiGeorefExportGrid({
+                        tile_url_template: template,
+                        bbox: [bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat],
+                        bbox_crs: 'EPSG:4326',
+                        max_edge: Number(maxEdge.value),
+                        ...(maxZoom !== undefined ? { max_zoom: maxZoom } : {}),
+                        aspect_ratio: aspectRatioId.value,
+                        basemap_name: deps.activePreset.value?.label || '',
+                        grid_cols: gridCols.value,
+                        grid_rows: gridRows.value,
+                        overlap_ratio: overlapRatio.value,
+                        output_name: outputBase.value || undefined,
+                    }, (detail) => {
+                        if (deps.isUnmounted()) return;
+                        setLoadingProgressDetail({ loaded: detail.loaded, total: detail.total, unit: 'bytes', label: '下载数据' }, gridOwner);
+                    }, signal);
+                }, { owner: gridOwner, progress: 0, progressDetail: { loaded: 0, unit: 'bytes', label: '下载数据' } });
+                if (deps.isUnmounted() || isGeorefAbortError(null, activeSignal)) return;
+                const zipName = `${outputBase.value || safeFileName(deps.activePreset.value?.label || 'georef')}_grid_${gridCols.value}x${gridRows.value}.zip`;
+                triggerBrowserDownload(resp.data, zipName);
+                const manifest = await extractGridManifestFromZip(resp.data);
+                if (manifest && deps.onGridExported) {
+                    deps.onGridExported(new File([resp.data], zipName, { type: 'application/zip' }), manifest);
+                }
+                deps.message.success(deps.t('georef.gridExportSuccess', { count: subCount.value }));
+                return;
+            }
             const georefOwner = 'georef-export';
             const result = await withImportMask(progressText.value, (signal) => {
                 activeSignal = signal;
@@ -352,6 +413,7 @@ export function useGeorefExport(deps: GeorefExportDeps) {
                     bbox_crs: 'EPSG:4326',
                     max_edge: Number(maxEdge.value),
                     ...(maxZoom !== undefined ? { max_zoom: maxZoom } : {}),
+                    aspect_ratio: aspectRatioId.value,
                     basemap_name: deps.activePreset.value?.label || '',
                 }, (detail) => {
                     if (deps.isUnmounted()) return;
@@ -450,6 +512,12 @@ export function useGeorefExport(deps: GeorefExportDeps) {
         aspectRatioId,
         aspectRatioPresets,
         maxEdge,
+        gridCols,
+        gridRows,
+        overlapRatio,
+        blendMode,
+        subCount,
+        isTiled,
         exportFormat,
         estimate,
         estimating,
@@ -473,6 +541,9 @@ export function useGeorefExport(deps: GeorefExportDeps) {
         canExport,
         selectAspectRatio,
         selectExportFormat,
+        setGridPreset,
+        setOverlapRatio,
+        setBlendMode,
         scheduleEstimate,
         refreshEstimate,
         applyExtentFromPicker,

@@ -20,6 +20,7 @@ frontend/src/
 │   ├── blobError.ts  # blob/JSON 错误体解析（后端文案还原；主站 client 与下载节点共用）
 │   ├── download.ts  # 底图下载任务 API
 │   ├── georef.ts  # 坐标回注 API（estimate / export PNG / restore GeoTIFF / restore-vector / restore-3d，不扣下载配额；V3.7.38 增两类端点）
+│   ├── georefGrid.ts  # 大范围分幅切割 ZIP 导出、多子图融合合并与分幅进度类型 API
 │   ├── geocoding.ts  # 天地图/高德地理编码
 │   ├── httpStatusMap.ts  # HTTP 状态码 + 高德 infocode 统一映射
 │   ├── index.ts  # 路由与守卫
@@ -601,6 +602,7 @@ frontend/src/
 │   │   │   │   └── tileIntentPresets.ts  # 瓦片语义预设表（自然语言→presetId/URL，禁模型拼参数）
 │   │   │   ├── skills/
 │   │   │   │   ├── georefSkill.ts  # AI 影像重建 Skill 渐进披露契约（触发词 / 3 流水线工具 + export_layer_tif / SOP 提示词 / 快捷技能项）
+│   │   │   │   ├── georefSkillHelpers.ts  # AI 影像重建 Skill 纯辅助函数（bbox 裁剪 / 参数规范化 / 分幅解析 / 错误脱敏）
 │   │   │   │   └── georefSkillExecutor.ts  # AI 影像重建 Skill 前端执行器（预检 / 启动与轮询上屏 / 断点续跑 / rasterId 导出，100% 前端执行）
 │   │   │   └── stores/
 │   │   │       └── useChatStore.ts  # Chat 状态
@@ -789,6 +791,8 @@ frontend/src/
 │   │   │   │   ├── BuildingFetchPanel.ts  # 建筑抓取实例层（三源桥接/矢量源泛化多选/合规确认/范围表单/入库）
 │   │   │   │   ├── GeorefAiGenerateWorkbench.vue  # 步骤 3 AI 生图工作台（API 配置 / 参照图 / 提示词 / 坐标元数据 / 前后对比结果卡）
 │   │   │   │   ├── GeorefAiGenerateWorkbench.ts  # 步骤 3 AI 生图工作台实例层（物理分离范式）
+│   │   │   │   ├── GeorefGridRestoreBox.vue  # 步骤 3 第三方分幅合并面板（manifest 自动回填 / 多图或 ZIP 拖入 / 槽位匹配矩阵 / 融合策略）
+│   │   │   │   ├── GeorefGridRestoreBox.ts  # 步骤 3 第三方分幅合并面板实例层（物理分离范式）
 │   │   │   │   ├── GeorefOneClickWorkbench.vue  # 一键全流程工作台（步骤 2 分组任务选择 / 步骤 3 引擎必填选填分层 / 统一可选参数抽屉）
 │   │   │   │   ├── GeorefOneClickWorkbench.ts  # 一键全流程工作台实例层（物理分离范式）
 │   │   │   │   ├── GeorefPipelineProgress.vue  # 一键全流程顶部运行态与交付态 Hero 卡（4 阶段分段进度条 / 前后对比 / 上屏与按需下载）
@@ -804,6 +808,7 @@ frontend/src/
 │   │   │   │   ├── useGeorefBasemapSync.ts  # 坐标回注面板底图预设与活动地图引擎双向同步
 │   │   │   │   ├── useGeorefDropzone.ts  # 坐标回注文件拖拽/校验（支持直接拖入 ZIP 自动提取 .georef.json）
 │   │   │   │   ├── useGeorefExport.ts  # 步骤 1 在线底图框选导出、画幅比例、结构化估算指标与输出摘要徽章编排
+│   │   │   │   ├── useGeorefGridRestore.ts  # 步骤 3 第三方多子图融合合并状态编排（清单解包 / 槽位匹配 / restore-grid）
 │   │   │   │   ├── useGeorefRestore.ts  # 步骤 3 坐标重建编排（raster 暂存缓存/按需下载/加载到地图 + model3d）
 │   │   │   │   ├── useGeorefTiffSource.ts  # 步骤 1 自有 GeoTIFF 来源编排（仅提取 .georef.json 或转换导出 PNG/ZIP）
 │   │   │   │   ├── useGeorefVectorize.ts  # 步骤 4 矢量化预检防竞态、raster_id 免重传复用、四模式状态与自动分色上图
@@ -817,6 +822,7 @@ frontend/src/
 │   │   │   │   ├── extentFrameStyle.ts  # 范围框高对比测绘取景框共享色板与角标/标牌纯几何助手（零引擎依赖）
 │   │   │   │   ├── extentSourceRegistry.ts  # 范围候选读取器的模块级注册表（provide/inject 失效时的兜底）
 │   │   │   │   ├── extentFromLayers.ts  # 从地图图层枚举范围候选（managedLayerId 口径，选择器自行调用）
+│   │   │   │   ├── georefGridUtils.ts  # 分幅网格预设常量、ZIP manifest 解包与文件名槽位匹配纯函数
 │   │   │   │   ├── georefPipelineSession.ts  # 流水线最近任务 sessionStorage 追踪（40min TTL / 零凭证）与跨组件响应式快照引用
 │   │   │   │   ├── georefPromptPresets.ts  # 坐标回注提示词预设（含 croplandParcel 耕地地块与 landCoverClassify 6 类固定 RGB 色表单一事实来源）
 │   │   │   │   ├── georefTransfer.ts  # 坐标往返字节/元数据/文件名及 ZIP 打包与解包纯函数

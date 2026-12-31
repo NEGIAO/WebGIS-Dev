@@ -521,6 +521,12 @@ CONFIG_CATALOG: Dict[str, ConfigMeta] = {
         "secret": False,
         "description": "AI 影像重建调用外部生图 API 的超时秒数（15–900）",
     },
+    "GEOREF_TILE_CONCURRENCY": {
+        "layer": "L1",
+        "default": 9,
+        "secret": False,
+        "description": "大范围分幅并行 AI 生图单任务最大并发子图数（1–16）",
+    },
     "GEOREF_AI_QUOTA_COST": {
         "layer": "L2",
         "default": 10,

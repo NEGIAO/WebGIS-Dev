@@ -89,6 +89,28 @@
             </li>
         </ol>
 
+        <!-- 分幅并行子图状态矩阵 -->
+        <div v-if="tileGrid" class="pp-tile-grid-wrap">
+            <div class="pp-tile-grid-head">
+                <span>{{ t('georef.pipelineTileGridTitle', { cols: tileGrid.cols, rows: tileGrid.rows }) }}</span>
+                <span class="code-font">{{ tileGrid.completed }}/{{ tileGrid.total }}</span>
+            </div>
+            <div class="pp-tile-grid" :style="tileGridStyle">
+                <div
+                    v-for="tile in tileGrid.tiles"
+                    :key="tile.id"
+                    class="pp-tile-cell"
+                    :class="`is-${tile.status}`"
+                    :title="tile.error || tile.id.toUpperCase()"
+                >
+                    <Loader2 v-if="tile.status === 'running'" class="spin" :size="10" aria-hidden="true" />
+                    <Check v-else-if="tile.status === 'done'" :size="10" aria-hidden="true" />
+                    <XCircle v-else-if="tile.status === 'error'" :size="10" aria-hidden="true" />
+                    <span class="code-font">R{{ tile.row }}C{{ tile.col }}</span>
+                </div>
+            </div>
+        </div>
+
         <!-- 渐进式前后对比预览 -->
         <div v-if="showPreviewGrid" class="pp-compare-grid">
             <figure class="pp-compare-slot">
@@ -514,6 +536,18 @@
     color: var(--text-secondary);
     overflow-wrap: anywhere;
 }
+
+.pp-tile-grid-wrap { display: flex; flex-direction: column; gap: 5px; }
+.pp-tile-grid-head { display: flex; justify-content: space-between; font-size: 10.5px; font-weight: 600; color: var(--text-secondary); }
+.pp-tile-grid { display: grid; gap: 4px; }
+.pp-tile-cell {
+    display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+    padding: 5px 2px; border-radius: 6px; font-size: 10px; font-weight: 700;
+    background: rgba(var(--shadow-rgb, 20, 45, 25), 0.05); color: var(--text-secondary);
+}
+.pp-tile-cell.is-running { background: rgba(var(--brand-primary-rgb), 0.14); color: var(--brand-primary-dark); }
+.pp-tile-cell.is-done { background: rgba(var(--brand-primary-rgb), 0.22); color: var(--brand-primary-dark); }
+.pp-tile-cell.is-error { background: rgba(var(--danger-rgb), 0.14); color: var(--danger-dark); }
 
 /* ── Before / After comparison ── */
 .pp-compare-grid {

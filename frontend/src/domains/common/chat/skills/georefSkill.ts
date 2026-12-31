@@ -21,6 +21,7 @@ export const GEOREF_SKILL_TRIGGERS: readonly string[] = Object.freeze([
     '水体提取', '提取水体', '植被提取', '提取植被',
     '土地利用', '土地覆盖', '超分', '超分辨率', '风格化',
     '地形晕渲', '地物提取', 'georef', 'vectorize', 'reconstruct',
+    '分幅', '切分', '切片', '拼接', '大范围', '四宫格', '九宫格', '十六宫格',
     '续跑', '断点续跑', '恢复任务', '继续重建', '继续解译', '继续矢量化',
 ]);
 
@@ -97,6 +98,9 @@ export const GEOREF_SKILL_TOOLS = [
                         enum: ASPECT_RATIO_ENUM,
                         description: '可选画幅比例，默认 1:1。',
                     },
+                    gridCols: { type: 'number', minimum: 1, maximum: 4, description: '可选分幅列数（1..4），大范围建议 2/3/4。' },
+                    gridRows: { type: 'number', minimum: 1, maximum: 4, description: '可选分幅行数（1..4），大范围建议 2/3/4。' },
+                    overlapRatio: { type: 'number', minimum: 0, maximum: 0.2, description: '可选内边重叠比例，默认 0.06。' },
                 },
                 additionalProperties: false,
             },
@@ -134,6 +138,10 @@ export const GEOREF_SKILL_TOOLS = [
                         default: 1024,
                         description: '输出长边像素上限（1024 标准 / 1536 高清 / 2048 超清），默认 1024。',
                     },
+                    gridCols: { type: 'number', minimum: 1, maximum: 4, default: 1, description: '分幅列数（1..4）；2x2=4幅，3x3=9幅，4x4=16幅。' },
+                    gridRows: { type: 'number', minimum: 1, maximum: 4, default: 1, description: '分幅行数（1..4）。' },
+                    overlapRatio: { type: 'number', minimum: 0, maximum: 0.2, default: 0.06, description: '内边对称重叠比例（0..0.2），默认 0.06。' },
+                    blendMode: { type: 'string', enum: ['auto', 'feather', 'center_crop'], default: 'auto', description: '拼接策略：auto(推荐)/feather(余弦羽化+色彩均衡)/center_crop(分类中线直裁)。' },
                     basemapPresetId: {
                         type: 'string',
                         description: '可选底图预设 ID；省略则自动选取可用高清卫星影像。',
@@ -262,12 +270,12 @@ export const GEOREF_SKILL_PROMPT = `
 
 **阶段 3：参数确认与主动调用**
 - **直接执行**：当意图清晰、目标范围尺度合理（例如幅面 100 m – 8 km）、可用影像与生图通道已就绪时，直接调用 \`run_georef_pipeline\`（不要反复无意义追问）。
-- **先确认再执行**：当需求过于模糊（如仅说“帮我做影像重建”未说明任务类型），或当前视野过大（\`scaleAdvisory\` 提示 > 15 km 不适合精细地物提取），先用简明清单列出建议参数（地点/范围、任务预设、像素档位、底图、是否矢量化、预计消耗额度）请用户确认或补充地点；用户一旦确认即可在下一轮直接执行。
+- **先确认再执行**：当需求过于模糊（如仅说“帮我做影像重建”未说明任务类型），或当前视野过大（\`scaleAdvisory\` 提示 > 15 km 不适合单幅精细地物提取），或用户要求多幅并行切分（如 \`2×2=4幅\` / \`3×3=9幅\` / \`4×4=16幅\`）消耗较多额度时，先用简明清单列出建议参数（地点/范围、任务预设、分幅网格、重叠比例、像素档位、底图、是否矢量化、预计总像素与总消耗额度 = 幅数 × 单价）请用户确认后再调用；大范围（如 > 3 km）或高精度场景应主动推荐分幅并行重建（\`gridCols\`/\`gridRows\`）。
 - **严禁向用户索要、猜测或回显任何 API Key / Token**。
 
 **阶段 4：结果交付与断点续跑**
 - 成功后汇报具体实测结果：范围 bbox、底图与层级、各阶段耗时、GeoTIFF 尺寸与大小、矢量化要素数与总面积（m²）、已加入 TOC 的图层名称、剩余额度（若有）；告知用户可直接在图层树右键导出 \`.tif\`（GeoTIFF）或 \`.geojson\`，也可直接让你调用 \`export_layer_tif\` / \`export_layer_geojson\` 导出。
-- 若任一阶段失败、超时或中断，且返回 \`resumable=true\`：明确说明哪一步已成功、从 \`resumeFromStage\` 续跑的剩余分钟数（若已过生图阶段则说明不会重复扣额度），并主动询问或直接按用户指令调用 \`resume_georef_pipeline\`。
+- 若任一阶段失败、超时或中断，且返回 \`resumable=true\`：明确说明哪一步已成功、从 \`resumeFromStage\` 续跑的剩余分钟数（分幅部分失败时说明仅补跑未完成子图且失败额度已退还、续跑不重复扣费），并主动询问或直接按用户指令调用 \`resume_georef_pipeline\`。
 `;
 
 /** 快捷技能引导模板（供 ChatInputBar 技能弹层与空态引导卡复用） */

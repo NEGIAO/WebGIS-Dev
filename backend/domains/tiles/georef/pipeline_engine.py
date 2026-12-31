@@ -48,35 +48,15 @@ from .ai_generate_engine import (
 from .ai_generate_router import _acquire_ai_gen_slot
 from .metadata import GeorefMetadata, parse_metadata
 from .pipeline_checkpoint import (
-    CHECKPOINT_TTL_SECONDS,
-    PipelineCheckpointRecord,
-    clear_checkpoints,
-    compute_resume_stage,
-    delete_checkpoint,
-    get_checkpoint,
-    get_checkpoint_remaining_sec,
-    init_checkpoint,
-    read_checkpoint_gen_bytes,
-    read_checkpoint_ref_bytes,
-    save_checkpoint_generate,
-    save_checkpoint_prepare,
-    save_checkpoint_restore,
+    CHECKPOINT_TTL_SECONDS, PipelineCheckpointRecord, clear_checkpoints, compute_resume_stage,
+    delete_checkpoint, get_checkpoint, get_checkpoint_remaining_sec, init_checkpoint,
+    read_checkpoint_gen_bytes, read_checkpoint_ref_bytes, save_checkpoint_generate,
+    save_checkpoint_prepare, save_checkpoint_restore,
 )
-from .raster_cache import (
-    STAGED_TTL_SECONDS,
-    get_staged_raster,
-    put_staged_raster,
-    put_staged_vector,
-    touch_staged_raster,
-)
+from .raster_cache import STAGED_TTL_SECONDS, get_staged_raster, put_staged_raster, put_staged_vector, touch_staged_raster
 from .router import (
-    _acquire_georef_slot,
-    _safe_name,
-    export_png,
-    extract_from_geotiff,
-    inspect_raster_for_vectorize,
-    restore_geotiff,
-    vectorize_raster,
+    _acquire_georef_slot, _safe_name, export_png, extract_from_geotiff,
+    inspect_raster_for_vectorize, restore_geotiff, vectorize_raster,
 )
 from .upstream_errors import GeorefTileUpstreamError
 
@@ -149,6 +129,7 @@ class PipelineJob:
     quota: Optional[Dict[str, Any]] = None
     quota_cost: int = 0
     resumed_from_job_id: str = ""
+    tile_grid: Optional[Dict[str, Any]] = None
     result: Optional[Dict[str, Any]] = None
     task: Optional[asyncio.Task[None]] = None
 
@@ -331,24 +312,13 @@ def serialize_pipeline_job(job: PipelineJob) -> Dict[str, Any]:
                 resumable = True
                 resume_expires_in_sec = get_checkpoint_remaining_sec(cp)
     return {
-        "job_id": job.job_id,
-        "state": job.state,
-        "current_stage": job.current_stage,
-        "auto_vectorize": job.auto_vectorize,
-        "elapsed_ms": elapsed_ms,
-        "stages": [stage.to_dict() for stage in job.stages],
-        "ref_preview_data_url": job.ref_preview_data_url,
-        "ai_preview_data_url": job.ai_preview_data_url,
-        "warning": job.warning,
-        "error": job.error,
-        "error_code": job.error_code,
-        "quota": job.quota,
-        "quota_cost": job.quota_cost,
-        "resumable": resumable,
-        "resume_from_stage": resume_from_stage,
-        "resume_expires_in_sec": resume_expires_in_sec,
-        "resumed_from_job_id": job.resumed_from_job_id,
-        "result": job.result,
+        "job_id": job.job_id, "state": job.state, "current_stage": job.current_stage,
+        "auto_vectorize": job.auto_vectorize, "elapsed_ms": elapsed_ms, "stages": [s.to_dict() for s in job.stages],
+        "ref_preview_data_url": job.ref_preview_data_url, "ai_preview_data_url": job.ai_preview_data_url,
+        "warning": job.warning, "error": job.error, "error_code": job.error_code, "quota": job.quota,
+        "quota_cost": job.quota_cost, "resumable": resumable, "resume_from_stage": resume_from_stage,
+        "resume_expires_in_sec": resume_expires_in_sec, "resumed_from_job_id": job.resumed_from_job_id,
+        "tile_grid": job.tile_grid, "result": job.result,
     }
 
 
@@ -514,11 +484,16 @@ async def run_pipeline_job(
     raw_vectorize_config: Optional[str] = None,
     resume_checkpoint: Optional[PipelineCheckpointRecord] = None,
     resume_from_stage: Optional[str] = None,
+    grid_cols: int = 1,
+    grid_rows: int = 1,
+    overlap_ratio: float = 0.06,
+    blend_mode: str = "auto",
 ) -> None:
     """在后台异步执行完整或断点续跑流水线，保证凭证不落盘且失败不重复扣额度。"""
     local_token = str(target_token or "")
     local_url = str(target_url or "")
     quota_precharged = False
+    is_tiled = (grid_cols * grid_rows > 1) or bool(resume_checkpoint and resume_checkpoint.is_tiled)
     skip_prepare = bool(resume_checkpoint and resume_from_stage in {"generate", "restore", "vectorize"})
     skip_generate = bool(resume_checkpoint and resume_from_stage in {"restore", "vectorize"})
     skip_restore = bool(resume_checkpoint and resume_from_stage == "vectorize")
@@ -553,194 +528,220 @@ async def run_pipeline_job(
                 merged_extra=merged_extra,
                 auto_vectorize=job.auto_vectorize,
                 raw_vectorize_config=raw_vectorize_config,
+                grid_cols=grid_cols, grid_rows=grid_rows,
+                overlap_ratio=overlap_ratio, blend_mode=blend_mode,
             )
 
-        # ── 阶段 1：准备影像与地理坐标 ──
+        # ── 阶段 1–3：分幅并行分支或单幅分支 ──
         exported_at = datetime.now(BEIJING_TZ).isoformat(timespec="seconds")
-        ref_bytes: Optional[bytes] = None
-        meta: GeorefMetadata
-        ref_filename: str
-        stem: str
-        if skip_prepare and resume_checkpoint is not None:
-            meta = parse_metadata(resume_checkpoint.metadata_dict or {})
-            ref_filename = resume_checkpoint.ref_filename
-            stem = resume_checkpoint.stem
-            job.ref_preview_data_url = resume_checkpoint.ref_preview_data_url
-            if not skip_generate:
-                ref_bytes = await run_in_threadpool(read_checkpoint_ref_bytes, resume_checkpoint)
-                if not ref_bytes:
-                    raise ValueError("断点参照影像已失效，请重新运行")
-            prep_stage = _get_stage(job, "prepare")
-            prep_stage.status = "done"
-            prep_stage.elapsed_ms = 0
-            prep_stage.detail = f"复用已完成结果 · {resume_checkpoint.prepare_detail}".strip(" ·")
-        elif source_mode == "basemap":
-            _mark_stage_running(job, "prepare", "正在准备参照影像与坐标元数据…")
-            assert plan is not None
-            async with _acquire_georef_slot():
-                exp = await export_png(tile_url_template, plan, basemap_name=basemap_name, exported_at=exported_at)
-            ref_bytes = exp["png_bytes"]
-            meta = exp["metadata"]
-            info = exp["info"]
-            if isinstance(info.get("planned_zoom"), int) and int(info["zoom"]) < int(info["planned_zoom"]):
-                _append_warning(job, f"所选底图在 z{info['planned_zoom']} 无有效影像，已自动回退至 z{info['zoom']}")
-            stem_seed = output_name or f"georef_{basemap_name or 'basemap'}_{info['out_w']}"
-            stem = _safe_name(stem_seed)
-            ref_filename = f"{stem}.png"
-            preview_info = await run_in_threadpool(_validate_and_build_preview, ref_bytes)
-            job.ref_preview_data_url = preview_info["preview_data_url"]
-            prep_detail = f"z{info['zoom']} · {info['tile_count']} 瓦片 · {info['out_w']}×{info['out_h']}"
-            _mark_stage_done(job, "prepare", prep_detail)
-            await run_in_threadpool(
-                save_checkpoint_prepare, job.job_id, job.owner_subject,
-                ref_bytes=ref_bytes, ref_filename=ref_filename, stem=stem,
-                metadata_dict=meta.model_dump(), ref_preview_data_url=job.ref_preview_data_url,
-                detail=prep_detail, elapsed_ms=_get_stage(job, "prepare").elapsed_ms,
-            )
-        else:
-            _mark_stage_running(job, "prepare", "正在准备参照影像与坐标元数据…")
-            assert geotiff_bytes is not None
-            async with _acquire_georef_slot():
-                extracted = await run_in_threadpool(
-                    extract_from_geotiff, geotiff_bytes, filename=geotiff_filename,
-                    include_png=True, max_edge=geotiff_max_edge, exported_at=exported_at,
-                )
-            geotiff_bytes = None
-            ref_bytes = await run_in_threadpool(base64.b64decode, extracted["image_base64"])
-            meta = parse_metadata(extracted["metadata"])
-            info = extracted["info"]
-            if info.get("north_up_warped"):
-                _append_warning(job, "输入 GeoTIFF 含旋转/斜切参数，已自动校正为正北影像")
-            stem = _safe_name(output_name or re.sub(r"\.[^.]+$", "", geotiff_filename))
-            ref_filename = f"{stem}.png"
-            preview_info = await run_in_threadpool(_validate_and_build_preview, ref_bytes)
-            job.ref_preview_data_url = preview_info["preview_data_url"]
-            prep_detail = f"GeoTIFF · {info['out_w']}×{info['out_h']}"
-            _mark_stage_done(job, "prepare", prep_detail)
-            await run_in_threadpool(
-                save_checkpoint_prepare, job.job_id, job.owner_subject,
-                ref_bytes=ref_bytes, ref_filename=ref_filename, stem=stem,
-                metadata_dict=meta.model_dump(), ref_preview_data_url=job.ref_preview_data_url,
-                detail=prep_detail, elapsed_ms=_get_stage(job, "prepare").elapsed_ms,
-            )
+        if is_tiled:
+            from .pipeline_grid_runner import run_tiled_pipeline_stages
 
-        # ── 阶段 2：调用 AI 生图 API ──
-        gen_bytes: Optional[bytes] = None
-        gen_mime = "image/png"
-        protocol_used = "auto"
-        text_note = ""
-        if skip_generate and resume_checkpoint is not None:
-            protocol_used = resume_checkpoint.protocol_used
-            text_note = resume_checkpoint.text_note
-            job.ai_preview_data_url = resume_checkpoint.ai_preview_data_url
-            if resume_checkpoint.quota_snapshot:
-                job.quota = resume_checkpoint.quota_snapshot
-            if not skip_restore:
-                gen_bytes = await run_in_threadpool(read_checkpoint_gen_bytes, resume_checkpoint)
-                gen_mime = resume_checkpoint.gen_mime_type
-                if not gen_bytes:
-                    raise ValueError("断点生图结果已失效，请从生图阶段重试")
-            gen_stage = _get_stage(job, "generate")
-            gen_stage.status = "done"
-            gen_stage.elapsed_ms = 0
-            gen_stage.detail = "复用已生成影像（不重复扣费）"
+            tiled_out = await run_tiled_pipeline_stages(
+                job, mark_stage_running=_mark_stage_running, mark_stage_done=_mark_stage_done,
+                get_stage=_get_stage, append_warning=_append_warning, finish_failed=_finish_failed,
+                source_mode=source_mode, tile_url_template=tile_url_template, tiled_plan=plan,
+                basemap_name=basemap_name, geotiff_bytes=geotiff_bytes, geotiff_filename=geotiff_filename,
+                geotiff_max_edge=geotiff_max_edge, output_name=output_name, task_preset=task_preset,
+                prompt=prompt, ai_mode=ai_mode, target_url=local_url, target_token=local_token,
+                target_model=target_model, target_protocol=target_protocol, size=size, merged_extra=merged_extra,
+                username=username, role=role, unit_quota_cost=quota_cost,
+                grid_cols=(resume_checkpoint.grid_cols if resume_checkpoint else grid_cols),
+                grid_rows=(resume_checkpoint.grid_rows if resume_checkpoint else grid_rows),
+                overlap_ratio=(resume_checkpoint.overlap_ratio if resume_checkpoint else overlap_ratio),
+                blend_mode=blend_mode, exported_at=exported_at,
+                resume_checkpoint=resume_checkpoint, resume_from_stage=resume_from_stage,
+            )
+            local_token = ""
+            local_url = ""
+            if tiled_out is None:
+                return
+            rec, tif_bytes, meta, stem, protocol_used, text_note = tiled_out
         else:
-            _mark_stage_running(job, "generate", "正在调用 AI 生图服务…")
-            if ai_mode == "platform":
-                precheck = await asyncio.to_thread(
-                    _precheck_api_quota_sync, username, role, job.owner_subject, quota_cost
+            ref_bytes: Optional[bytes] = None
+            meta: GeorefMetadata
+            ref_filename: str
+            stem: str
+            if skip_prepare and resume_checkpoint is not None:
+                meta = parse_metadata(resume_checkpoint.metadata_dict or {})
+                ref_filename = resume_checkpoint.ref_filename
+                stem = resume_checkpoint.stem
+                job.ref_preview_data_url = resume_checkpoint.ref_preview_data_url
+                if not skip_generate:
+                    ref_bytes = await run_in_threadpool(read_checkpoint_ref_bytes, resume_checkpoint)
+                    if not ref_bytes:
+                        raise ValueError("断点参照影像已失效，请重新运行")
+                prep_stage = _get_stage(job, "prepare")
+                prep_stage.status = "done"
+                prep_stage.elapsed_ms = 0
+                prep_stage.detail = f"复用已完成结果 · {resume_checkpoint.prepare_detail}".strip(" ·")
+            elif source_mode == "basemap":
+                _mark_stage_running(job, "prepare", "正在准备参照影像与坐标元数据…")
+                assert plan is not None
+                async with _acquire_georef_slot():
+                    exp = await export_png(tile_url_template, plan, basemap_name=basemap_name, exported_at=exported_at)
+                ref_bytes = exp["png_bytes"]
+                meta = exp["metadata"]
+                info = exp["info"]
+                if isinstance(info.get("planned_zoom"), int) and int(info["zoom"]) < int(info["planned_zoom"]):
+                    _append_warning(job, f"所选底图在 z{info['planned_zoom']} 无有效影像，已自动回退至 z{info['zoom']}")
+                stem_seed = output_name or f"georef_{basemap_name or 'basemap'}_{info['out_w']}"
+                stem = _safe_name(stem_seed)
+                ref_filename = f"{stem}.png"
+                preview_info = await run_in_threadpool(_validate_and_build_preview, ref_bytes)
+                job.ref_preview_data_url = preview_info["preview_data_url"]
+                prep_detail = f"z{info['zoom']} · {info['tile_count']} 瓦片 · {info['out_w']}×{info['out_h']}"
+                _mark_stage_done(job, "prepare", prep_detail)
+                await run_in_threadpool(
+                    save_checkpoint_prepare, job.job_id, job.owner_subject,
+                    ref_bytes=ref_bytes, ref_filename=ref_filename, stem=stem,
+                    metadata_dict=meta.model_dump(), ref_preview_data_url=job.ref_preview_data_url,
+                    detail=prep_detail, elapsed_ms=_get_stage(job, "prepare").elapsed_ms,
                 )
-                if not precheck.get("sufficient", True):
-                    detail = quota_exceeded_detail(precheck, role)
-                    job.quota = {
-                        "limit": precheck.get("limit"),
-                        "used": precheck.get("used"),
-                        "remaining": precheck.get("remaining"),
-                        "usage_date": precheck.get("usage_date"),
-                        "quota_subject": precheck.get("quota_subject"),
-                    }
-                    _finish_failed("generate", detail["message"], "QUOTA_EXCEEDED")
-                    return
-                if quota_cost > 0:
-                    precharged = await asyncio.to_thread(
-                        _consume_api_quota_sync, username, role, job.owner_subject,
-                        cost=quota_cost, action="georef_ai_generate", cap_on_exceed=False,
+            else:
+                _mark_stage_running(job, "prepare", "正在准备参照影像与坐标元数据…")
+                assert geotiff_bytes is not None
+                async with _acquire_georef_slot():
+                    extracted = await run_in_threadpool(
+                        extract_from_geotiff, geotiff_bytes, filename=geotiff_filename,
+                        include_png=True, max_edge=geotiff_max_edge, exported_at=exported_at,
                     )
-                    if not precharged.get("allowed", True):
-                        detail = quota_exceeded_detail(precharged, role)
+                geotiff_bytes = None
+                ref_bytes = await run_in_threadpool(base64.b64decode, extracted["image_base64"])
+                meta = parse_metadata(extracted["metadata"])
+                info = extracted["info"]
+                if info.get("north_up_warped"):
+                    _append_warning(job, "输入 GeoTIFF 含旋转/斜切参数，已自动校正为正北影像")
+                stem = _safe_name(output_name or re.sub(r"\.[^.]+$", "", geotiff_filename))
+                ref_filename = f"{stem}.png"
+                preview_info = await run_in_threadpool(_validate_and_build_preview, ref_bytes)
+                job.ref_preview_data_url = preview_info["preview_data_url"]
+                prep_detail = f"GeoTIFF · {info['out_w']}×{info['out_h']}"
+                _mark_stage_done(job, "prepare", prep_detail)
+                await run_in_threadpool(
+                    save_checkpoint_prepare, job.job_id, job.owner_subject,
+                    ref_bytes=ref_bytes, ref_filename=ref_filename, stem=stem,
+                    metadata_dict=meta.model_dump(), ref_preview_data_url=job.ref_preview_data_url,
+                    detail=prep_detail, elapsed_ms=_get_stage(job, "prepare").elapsed_ms,
+                )
+
+            # ── 阶段 2：调用 AI 生图 API ──
+            gen_bytes: Optional[bytes] = None
+            gen_mime = "image/png"
+            protocol_used = "auto"
+            text_note = ""
+            if skip_generate and resume_checkpoint is not None:
+                protocol_used = resume_checkpoint.protocol_used
+                text_note = resume_checkpoint.text_note
+                job.ai_preview_data_url = resume_checkpoint.ai_preview_data_url
+                if resume_checkpoint.quota_snapshot:
+                    job.quota = resume_checkpoint.quota_snapshot
+                if not skip_restore:
+                    gen_bytes = await run_in_threadpool(read_checkpoint_gen_bytes, resume_checkpoint)
+                    gen_mime = resume_checkpoint.gen_mime_type
+                    if not gen_bytes:
+                        raise ValueError("断点生图结果已失效，请从生图阶段重试")
+                gen_stage = _get_stage(job, "generate")
+                gen_stage.status = "done"
+                gen_stage.elapsed_ms = 0
+                gen_stage.detail = "复用已生成影像（不重复扣费）"
+            else:
+                _mark_stage_running(job, "generate", "正在调用 AI 生图服务…")
+                if ai_mode == "platform":
+                    precheck = await asyncio.to_thread(
+                        _precheck_api_quota_sync, username, role, job.owner_subject, quota_cost
+                    )
+                    if not precheck.get("sufficient", True):
+                        detail = quota_exceeded_detail(precheck, role)
                         job.quota = {
-                            "limit": precharged.get("limit"),
-                            "used": precharged.get("used"),
-                            "remaining": precharged.get("remaining"),
-                            "usage_date": precharged.get("usage_date"),
-                            "quota_subject": precharged.get("quota_subject"),
+                            "limit": precheck.get("limit"),
+                            "used": precheck.get("used"),
+                            "remaining": precheck.get("remaining"),
+                            "usage_date": precheck.get("usage_date"),
+                            "quota_subject": precheck.get("quota_subject"),
                         }
                         _finish_failed("generate", detail["message"], "QUOTA_EXCEEDED")
                         return
-                    job.quota = precharged
-                    quota_precharged = True
-            assert ref_bytes is not None
-            async with _acquire_ai_gen_slot():
-                gen = await generate_image_via_api(
-                    api_url=local_url, api_token=local_token, ref_bytes=ref_bytes,
-                    ref_filename=ref_filename, prompt=prompt, model=target_model,
-                    protocol=target_protocol, size=size, extra_body=merged_extra or {},
+                    if quota_cost > 0:
+                        precharged = await asyncio.to_thread(
+                            _consume_api_quota_sync, username, role, job.owner_subject,
+                            cost=quota_cost, action="georef_ai_generate", cap_on_exceed=False,
+                        )
+                        if not precharged.get("allowed", True):
+                            detail = quota_exceeded_detail(precharged, role)
+                            job.quota = {
+                                "limit": precharged.get("limit"),
+                                "used": precharged.get("used"),
+                                "remaining": precharged.get("remaining"),
+                                "usage_date": precharged.get("usage_date"),
+                                "quota_subject": precharged.get("quota_subject"),
+                            }
+                            _finish_failed("generate", detail["message"], "QUOTA_EXCEEDED")
+                            return
+                        job.quota = precharged
+                        quota_precharged = True
+                assert ref_bytes is not None
+                async with _acquire_ai_gen_slot():
+                    gen = await generate_image_via_api(
+                        api_url=local_url, api_token=local_token, ref_bytes=ref_bytes,
+                        ref_filename=ref_filename, prompt=prompt, model=target_model,
+                        protocol=target_protocol, size=size, extra_body=merged_extra or {},
+                    )
+                local_token = ""
+                local_url = ""
+                gen_bytes = gen["image_bytes"]
+                gen_mime = gen["mime_type"]
+                protocol_used = gen["protocol_used"]
+                text_note = gen.get("text_note") or ""
+                job.ai_preview_data_url = gen["preview_data_url"]
+                gen_detail = f"{gen['width']}×{gen['height']} · {protocol_used}"
+                _mark_stage_done(job, "generate", gen_detail)
+                # 先持久化生成图检查点，再确认扣费已固化（若保存失败/取消则退费）
+                await run_in_threadpool(
+                    save_checkpoint_generate, job.job_id, job.owner_subject,
+                    gen_bytes=gen_bytes, gen_mime_type=gen_mime,
+                    width=gen["width"], height=gen["height"], protocol_used=protocol_used,
+                    text_note=text_note, ai_preview_data_url=job.ai_preview_data_url,
+                    detail=gen_detail, elapsed_ms=_get_stage(job, "generate").elapsed_ms,
+                    quota_charged=quota_precharged, quota_snapshot=job.quota,
                 )
-            local_token = ""
-            local_url = ""
-            gen_bytes = gen["image_bytes"]
-            gen_mime = gen["mime_type"]
-            protocol_used = gen["protocol_used"]
-            text_note = gen.get("text_note") or ""
-            job.ai_preview_data_url = gen["preview_data_url"]
-            gen_detail = f"{gen['width']}×{gen['height']} · {protocol_used}"
-            _mark_stage_done(job, "generate", gen_detail)
-            # 先持久化生成图检查点，再确认扣费已固化（若保存失败/取消则退费）
-            await run_in_threadpool(
-                save_checkpoint_generate, job.job_id, job.owner_subject,
-                gen_bytes=gen_bytes, gen_mime_type=gen_mime,
-                width=gen["width"], height=gen["height"], protocol_used=protocol_used,
-                text_note=text_note, ai_preview_data_url=job.ai_preview_data_url,
-                detail=gen_detail, elapsed_ms=_get_stage(job, "generate").elapsed_ms,
-                quota_charged=quota_precharged, quota_snapshot=job.quota,
-            )
-            quota_precharged = False
+                quota_precharged = False
 
-        # ── 阶段 3：无损回注 GeoTIFF 并暂存 ──
-        if skip_restore and resume_checkpoint is not None:
-            hit = await run_in_threadpool(get_staged_raster, resume_checkpoint.staged_raster_id, job.owner_subject)
-            if hit is None:
-                raise ValueError("关联的暂存 GeoTIFF 已过期，请从回注阶段续跑")
-            rec, tif_bytes = hit
-            touched = await run_in_threadpool(touch_staged_raster, rec.raster_id, job.owner_subject)
-            if not touched:
-                raise ValueError("关联的暂存 GeoTIFF 已过期，请从回注阶段续跑")
-            restore_stage = _get_stage(job, "restore")
-            restore_stage.status = "done"
-            restore_stage.elapsed_ms = 0
-            restore_stage.detail = f"复用暂存 GeoTIFF · {rec.width}×{rec.height}"
-        else:
-            _mark_stage_running(job, "restore", "正在回注地理坐标并生成 GeoTIFF…")
-            assert gen_bytes is not None
-            async with _acquire_georef_slot():
-                restored = await run_in_threadpool(restore_geotiff, gen_bytes, meta)
-            tif_bytes = restored["tif_bytes"]
-            rec = await run_in_threadpool(
-                put_staged_raster, owner_subject=job.owner_subject, tif_bytes=tif_bytes,
-                filename=f"{stem}_ai_restored.tif", width=restored["width"],
-                height=restored["height"], band_count=restored["band_count"],
-                alpha_preserved=bool(restored.get("alpha_preserved")),
-                aspect_warning=bool(restored["aspect_warning"]),
-                downscaled=bool(restored["downscaled"]),
-                source_image_bytes=gen_bytes, source_image_mime=gen_mime,
-            )
-            restore_detail = f"{rec.width}×{rec.height} · {rec.size_bytes / (1024 * 1024):.1f} MB"
-            _mark_stage_done(job, "restore", restore_detail)
-            await run_in_threadpool(
-                save_checkpoint_restore, job.job_id, job.owner_subject,
-                staged_raster_id=rec.raster_id, detail=restore_detail,
-                elapsed_ms=_get_stage(job, "restore").elapsed_ms,
-            )
+            # ── 阶段 3：无损回注 GeoTIFF 并暂存 ──
+            if skip_restore and resume_checkpoint is not None:
+                hit = await run_in_threadpool(get_staged_raster, resume_checkpoint.staged_raster_id, job.owner_subject)
+                if hit is None:
+                    raise ValueError("关联的暂存 GeoTIFF 已过期，请从回注阶段续跑")
+                rec, tif_bytes = hit
+                touched = await run_in_threadpool(touch_staged_raster, rec.raster_id, job.owner_subject)
+                if not touched:
+                    raise ValueError("关联的暂存 GeoTIFF 已过期，请从回注阶段续跑")
+                restore_stage = _get_stage(job, "restore")
+                restore_stage.status = "done"
+                restore_stage.elapsed_ms = 0
+                restore_stage.detail = f"复用暂存 GeoTIFF · {rec.width}×{rec.height}"
+            else:
+                _mark_stage_running(job, "restore", "正在回注地理坐标并生成 GeoTIFF…")
+                assert gen_bytes is not None
+                async with _acquire_georef_slot():
+                    restored = await run_in_threadpool(restore_geotiff, gen_bytes, meta)
+                tif_bytes = restored["tif_bytes"]
+                rec = await run_in_threadpool(
+                    put_staged_raster, owner_subject=job.owner_subject, tif_bytes=tif_bytes,
+                    filename=f"{stem}_ai_restored.tif", width=restored["width"],
+                    height=restored["height"], band_count=restored["band_count"],
+                    alpha_preserved=bool(restored.get("alpha_preserved")),
+                    aspect_warning=bool(restored["aspect_warning"]),
+                    downscaled=bool(restored["downscaled"]),
+                    source_image_bytes=gen_bytes, source_image_mime=gen_mime,
+                )
+                restore_detail = f"{rec.width}×{rec.height} · {rec.size_bytes / (1024 * 1024):.1f} MB"
+                _mark_stage_done(job, "restore", restore_detail)
+                await run_in_threadpool(
+                    save_checkpoint_restore, job.job_id, job.owner_subject,
+                    staged_raster_id=rec.raster_id, detail=restore_detail,
+                    elapsed_ms=_get_stage(job, "restore").elapsed_ms,
+                )
 
         # ── 阶段 4：自动矢量化（可选，非致命降级） ──
         vector_summary: Optional[Dict[str, Any]] = None

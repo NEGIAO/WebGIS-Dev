@@ -50,7 +50,7 @@ from ..download.tile_engine import (
 from ..download.tile_postprocess import clip_geotiff_to_bbox
 from ..infra.http_headers import BROWSER_USER_AGENT
 from ..infra.net_guard import build_ssrf_safe_transport
-from .metadata import GeorefMetadata, metadata_to_json
+from .metadata import GeorefMetadata, compute_export_dimensions, metadata_to_json, parse_aspect_ratio_spec
 from .upstream_errors import (
     GeorefTileUpstreamError,
     HARD_BLOCK_STATUS_CODES as _HARD_BLOCK_STATUS_CODES,
@@ -264,31 +264,15 @@ def plan_export(
     bbox: Sequence[float],
     max_edge: int = DEFAULT_MAX_EDGE,
     max_zoom: Optional[int] = None,
+    aspect_ratio: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """规划导出层级与输出尺寸（estimate 与 export 共用，避免预览漂移）。
-
-    Args:
-        bbox: WGS84 范围。
-        max_edge: PNG 长边上限像素。UI 三档为 1024（标准）/ 1536（高清）/ 2048（超清）；
-            512 仅保留 API 兼容，不再在 UI 暴露。
-        max_zoom: 可选底图最大有效缩放层级（1..22），避免对仅支持 z18 的底图请求 z20/z21。
-
-    Returns:
-        含 zoom / tile_count / out_w / out_h / 3857 幅面等字段的字典。
-
-    核心逻辑：
-        1. 目标分辨率 = 地面长边 / max_edge；
-        2. `resolution_to_zoom` 用 ceil 选「不劣于目标」的层级——**高档位必须真正请求更精细的瓦片**；
-        3. 若提供 `max_zoom`，将层级封顶至 `min(zoom, max_zoom)`；
-        4. 若该层级瓦片数超过 256，直接报错要求缩小框选范围，**不静默降级到低清层级**；
-        5. 输出长边取 min(max_edge, 裁剪后原生长边)，因 z 由 ceil 选出，原生长边已 ≥ max_edge；
-        6. 幅面过小（< MIN_EXPORT_EDGE）直接报错。
-    """
+    """规划导出层级与精确输出尺寸（estimate 与 export 共用，避免预览漂移与 1px 误差）。"""
 
     if max_edge not in (512, 1024, 1536, 2048):
         raise ValueError("max_edge 只能是 512 / 1024 / 1536 / 2048")
     if max_zoom is not None and not (1 <= int(max_zoom) <= MAX_ZOOM):
         raise ValueError(f"max_zoom 必须在 1~{MAX_ZOOM} 之间")
+    norm_aspect = parse_aspect_ratio_spec(aspect_ratio)
 
     bbox4326 = normalize_bbox_4326(bbox)
     center_lat = (bbox4326[1] + bbox4326[3]) / 2.0
@@ -300,8 +284,6 @@ def plan_export(
     if width_m <= 0 or height_m <= 0:
         raise ValueError("bbox 在 EPSG:3857 下幅面无效")
 
-    # resolution_to_zoom 的入参是「地面分辨率」（3857 米 × cos(lat) ÷ 像素），
-    # 不能直接用 3857 平面幅面——否则高档位会少请求一层瓦片，实际输出达不到所选档位。
     target_res = max(width_m, height_m) * math.cos(math.radians(center_lat)) / float(max_edge)
     zoom = resolution_to_zoom(target_res, center_lat)
     if max_zoom is not None:
@@ -317,9 +299,7 @@ def plan_export(
 
     planar_res = INITIAL_RESOLUTION / (2 ** zoom)
     native_long_px = max(width_m, height_m) / planar_res
-    out_long = min(max_edge, native_long_px)
-    out_w = max(1, int(round(out_long * width_m / max(width_m, height_m))))
-    out_h = max(1, int(round(out_long * height_m / max(width_m, height_m))))
+    out_w, out_h = compute_export_dimensions(width_m, height_m, max_edge, native_long_px, norm_aspect)
     if max(out_w, out_h) < MIN_EXPORT_EDGE:
         raise ValueError("框选范围过大，导出分辨率过低；请缩小范围后重试")
 
@@ -332,14 +312,12 @@ def plan_export(
         "width_m": width_m,
         "height_m": height_m,
         "planar_resolution": planar_res,
-        # 展示口径 = 最终 PNG 的地面分辨率（幅面 ÷ 输出像元数 × cos(lat)），
-        # 与 export 返回的 info.resolution_m 保持一致；瓦片原生平面分辨率另存 planar_resolution。
-        "resolution_m": (max(width_m, height_m) / out_long)
-        * math.cos(math.radians(center_lat)),
+        "resolution_m": (width_m / out_w) * math.cos(math.radians(center_lat)),
         "native_long_px": native_long_px,
         "out_w": out_w,
         "out_h": out_h,
         "max_edge": max_edge,
+        "aspect_ratio": norm_aspect,
     }
 
 
@@ -481,28 +459,44 @@ def _compose_exported_png_sync(
     basemap_name: str,
     exported_at: str,
 ) -> Dict[str, Any]:
+    # clip 仅作读窗裁剪加速（保留 0~1px 源像元外扩），绝不用其吸附后 bounds 覆盖目标范围与比例
     clip_geotiff_to_bbox(tif_path, bbox4326)
 
     with rasterio.open(tif_path) as src:
         native_w, native_h = src.width, src.height
         transform = src.transform
         crs_wkt = src.crs.wkt if src.crs else "EPSG:3857"
-        left, bottom, right, top = (
+        src_left, src_bottom, src_right, src_top = (
             src.bounds.left, src.bounds.bottom, src.bounds.right, src.bounds.top,
         )
-        # tile_engine 统一输出 3 波段；防御性处理 1/4 波段的异常瓦片源
         indexes = (1, 2, 3) if src.count >= 3 else (1, 1, 1)
         data = src.read(indexes=indexes)
 
-    width_m = right - left
-    height_m = top - bottom
-    max_edge = int(plan["max_edge"])
-    out_long = min(max_edge, max(native_w, native_h))
-    out_w = max(1, int(round(out_long * width_m / max(width_m, height_m))))
-    out_h = max(1, int(round(out_long * height_m / max(width_m, height_m))))
+    if all(k in plan for k in ("x0", "y0", "width_m", "height_m")):
+        left, top = float(plan["x0"]), float(plan["y0"])
+        width_m, height_m = float(plan["width_m"]), float(plan["height_m"])
+        right, bottom = left + width_m, top - height_m
+    else:
+        left, bottom, right, top = transform_bounds("EPSG:4326", "EPSG:3857", *bbox4326, densify_pts=21)
+        width_m, height_m = right - left, top - bottom
 
-    if (out_w, out_h) != (native_w, native_h):
-        # 降采样保持 bounds 不变：目标 transform 由实际幅面 / 目标像素数反推
+    max_edge = int(plan["max_edge"])
+    actual_planar_res = INITIAL_RESOLUTION / (2 ** actual_zoom)
+    native_long_px = max(width_m, height_m) / actual_planar_res
+    if actual_zoom == planned_zoom and "out_w" in plan and "out_h" in plan:
+        out_w, out_h = int(plan["out_w"]), int(plan["out_h"])
+    else:
+        out_w, out_h = compute_export_dimensions(
+            width_m, height_m, max_edge, native_long_px, plan.get("aspect_ratio"),
+        )
+
+    bounds_drift = max(
+        abs(src_left - left), abs(src_bottom - bottom),
+        abs(src_right - right), abs(src_top - top),
+    )
+    resampled = (out_w, out_h) != (native_w, native_h) or bounds_drift > 1e-6
+    if resampled:
+        # 严格对齐精确目标四至与整数像素比例，消除 clip 整像元吸附造成的 1px 误差
         dst_transform = Affine(
             width_m / out_w, 0.0, left,
             0.0, -height_m / out_h, top,
@@ -553,7 +547,7 @@ def _compose_exported_png_sync(
         # 最终地面分辨率按实际幅面 / 实际像素数现算
         "resolution_m": (width_m / out_w)
         * math.cos(math.radians((bbox4326[1] + bbox4326[3]) / 2.0)),
-        "resampled": (out_w, out_h) != (native_w, native_h),
+        "resampled": resampled,
     }
     logger.info(
         "坐标 PNG 导出完成：z=%d | 瓦片=%d | %dx%d → %dx%d | 范围=%.4f x %.4f",

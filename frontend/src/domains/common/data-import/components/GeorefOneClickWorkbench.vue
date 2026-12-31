@@ -66,6 +66,30 @@
                 </div>
             </div>
 
+            <!-- 大范围分幅网格控制 -->
+            <div v-if="exportState" class="oc-task-group">
+                <div class="oc-group-label">
+                    <Layers :size="11" aria-hidden="true" />
+                    <span>{{ t('georef.gridPresetLabel') }}</span>
+                </div>
+                <div class="panel-tabs gs-tabs-dense" role="radiogroup" :aria-label="t('georef.gridPresetLabel')">
+                    <button
+                        v-for="gp in gridPresets"
+                        :key="gp.id"
+                        type="button"
+                        role="radio"
+                        class="panel-tab"
+                        :class="{ active: activeGridPresetId === gp.id }"
+                        :aria-checked="activeGridPresetId === gp.id"
+                        :disabled="isLocked"
+                        @click="exportState.setGridPreset(gp.cols, gp.rows)"
+                    >
+                        {{ t(gp.labelKey) }}
+                    </button>
+                </div>
+                <p v-if="gridQuotaSummary" class="oc-quiet-note oc-grid-summary code-font">{{ gridQuotaSummary }}</p>
+            </div>
+
             <!-- 简洁结果预期条 + 轻量化自动矢量开关 -->
             <div class="oc-outcome-bar">
                 <p class="oc-outcome-desc">{{ t(activePreset.hintKey) }}</p>
@@ -419,6 +443,45 @@
                             </button>
                         </div>
                     </div>
+
+                    <template v-if="exportState.isTiled?.value">
+                        <div class="panel-field">
+                            <span>{{ t('georef.gridOverlapLabel') }}</span>
+                            <div class="panel-tabs gs-tabs-dense" role="radiogroup" :aria-label="t('georef.gridOverlapLabel')">
+                                <button
+                                    v-for="ov in overlapPresets"
+                                    :key="`ov-${ov.value}`"
+                                    type="button"
+                                    role="radio"
+                                    class="panel-tab"
+                                    :class="{ active: exportState.overlapRatio.value === ov.value }"
+                                    :aria-checked="exportState.overlapRatio.value === ov.value"
+                                    :disabled="isLocked"
+                                    @click="exportState.setOverlapRatio(ov.value)"
+                                >
+                                    {{ ov.label }}
+                                </button>
+                            </div>
+                        </div>
+                        <div class="panel-field">
+                            <span>{{ t('georef.blendModeLabel') }}</span>
+                            <div class="panel-tabs gs-tabs-dense" role="radiogroup" :aria-label="t('georef.blendModeLabel')">
+                                <button
+                                    v-for="bm in blendModes"
+                                    :key="`bm-${bm.value}`"
+                                    type="button"
+                                    role="radio"
+                                    class="panel-tab"
+                                    :class="{ active: exportState.blendMode.value === bm.value }"
+                                    :aria-checked="exportState.blendMode.value === bm.value"
+                                    :disabled="isLocked"
+                                    @click="exportState.setBlendMode(bm.value)"
+                                >
+                                    {{ t(bm.labelKey) }}
+                                </button>
+                            </div>
+                        </div>
+                    </template>
                 </template>
 
                 <div v-else-if="tiffSource && isLocalTifMode" class="panel-field">
@@ -1205,6 +1268,8 @@
     background: rgba(var(--shadow-rgb, 20, 45, 25), 0.055);
     color: var(--brand-primary-dark);
 }
+
+.oc-grid-summary { margin: 2px 0 0; color: var(--brand-primary-dark); font-size: 10.5px; font-weight: 600; }
 
 .code-font {
     font-family: var(--font-mono);

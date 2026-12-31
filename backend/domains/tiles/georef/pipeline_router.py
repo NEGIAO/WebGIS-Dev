@@ -37,9 +37,16 @@ from .ai_generate_engine import (
     validate_model_name,
 )
 from .geotiff_import import ALLOWED_TIF_EXPORT_EDGES
+from .grid_engine import (
+    DEFAULT_OVERLAP_RATIO,
+    plan_tiled_export,
+    resolve_blend_mode,
+    validate_grid_params,
+)
 from .pipeline_checkpoint import (
     clone_checkpoint_for_resume,
     compute_resume_stage,
+    count_pending_grid_tiles,
     delete_checkpoint,
     get_checkpoint,
     new_checkpoint_job_id,
@@ -100,6 +107,10 @@ async def start_pipeline(
     extra_body: Optional[str] = Form(None, description="可选扩展 JSON 参数"),
     auto_vectorize: bool = Form(False, description="是否自动衔接阶段 4 矢量化"),
     vectorize_config: Optional[str] = Form(None, description="可选矢量化配置 JSON"),
+    grid_cols: int = Form(1, description="大范围分幅列数（1..4）"),
+    grid_rows: int = Form(1, description="大范围分幅行数（1..4）"),
+    overlap_ratio: float = Form(DEFAULT_OVERLAP_RATIO, description="内边对称重叠比例（0..0.2）"),
+    blend_mode: str = Form("auto", description="分幅拼接策略：auto | feather | center_crop"),
     _current_user: dict = Depends(require_api_access_or_guest_noconsume),
 ):
     """入队前同步校验来源、SSRF、限频与配额，校验通过后异步启动 4 阶段流水线。"""
@@ -143,8 +154,13 @@ async def start_pipeline(
     try:
         req_extra = parse_extra_body_json(extra_body)
         req_protocol = normalize_protocol(protocol)
+        clean_cols, clean_rows, clean_overlap = validate_grid_params(grid_cols, grid_rows, overlap_ratio)
+        clean_blend = str(blend_mode or "auto").strip().lower()
+        resolve_blend_mode(clean_blend, str(task_preset or ""))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    sub_count = clean_cols * clean_rows
+    is_tiled = sub_count > 1
 
     clean_vec_cfg = str(vectorize_config or "").strip()
     if clean_vec_cfg:
@@ -178,7 +194,15 @@ async def start_pipeline(
             await _validate_tile_template_async(clean_template)
             raw_bbox = _parse_bbox_query(str(bbox or ""))
             bbox4326 = _normalize_bbox(raw_bbox, bbox_crs)
-            plan = await run_in_threadpool(plan_export, bbox4326, clean_max_edge, max_zoom=max_zoom)
+            if is_tiled:
+                plan = await run_in_threadpool(
+                    plan_tiled_export, bbox4326, clean_max_edge, clean_cols, clean_rows, clean_overlap,
+                    max_zoom=max_zoom, aspect_ratio=aspect_ratio,
+                )
+            else:
+                plan = await run_in_threadpool(
+                    plan_export, bbox4326, clean_max_edge, max_zoom=max_zoom, aspect_ratio=aspect_ratio,
+                )
         except HTTPException:
             raise
         except ValueError as exc:
@@ -215,8 +239,9 @@ async def start_pipeline(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         quota_cost = int(platform_cfg.get("quota_cost") or get_georef_ai_quota_cost_sync())
+        total_precheck_cost = quota_cost * sub_count
         precheck = await asyncio.to_thread(
-            _precheck_api_quota_sync, username, role, owner_subject, quota_cost
+            _precheck_api_quota_sync, username, role, owner_subject, total_precheck_cost
         )
         if not precheck.get("sufficient", True):
             raise HTTPException(
@@ -242,7 +267,6 @@ async def start_pipeline(
         target_protocol = req_protocol
         merged_extra = req_extra
 
-    _ = aspect_ratio  # 保留表单兼容位
     # 同步复核并发槽位，消除前面 await 间隙的 TOCTOU
     global_active, user_active = count_active_jobs(owner_subject)
     if user_active >= MAX_ACTIVE_JOBS_PER_USER:
@@ -264,7 +288,7 @@ async def start_pipeline(
     job = create_pipeline_job(
         owner_subject=owner_subject,
         auto_vectorize=_parse_bool_form(auto_vectorize),
-        quota_cost=quota_cost,
+        quota_cost=quota_cost * sub_count,
     )
     job.task = asyncio.create_task(
         run_pipeline_job(
@@ -290,6 +314,10 @@ async def start_pipeline(
             role=role,
             quota_cost=quota_cost,
             raw_vectorize_config=clean_vec_cfg or None,
+            grid_cols=clean_cols,
+            grid_rows=clean_rows,
+            overlap_ratio=clean_overlap,
+            blend_mode=clean_blend,
         )
     )
     return {"status": "success", **await run_in_threadpool(serialize_pipeline_job, job)}
@@ -426,14 +454,16 @@ async def resume_pipeline(
                     },
                 )
             quota_cost = int(platform_cfg.get("quota_cost") or get_georef_ai_quota_cost_sync())
-            precheck = await asyncio.to_thread(
-                _precheck_api_quota_sync, username, role, owner_subject, quota_cost
-            )
-            if not precheck.get("sufficient", True):
-                raise HTTPException(
-                    status_code=STATUS_QUOTA_EXHAUSTED,
-                    detail=quota_exceeded_detail(precheck, role),
+            resume_units = count_pending_grid_tiles(cp) if cp.is_tiled else 1
+            if resume_units > 0:
+                precheck = await asyncio.to_thread(
+                    _precheck_api_quota_sync, username, role, owner_subject, quota_cost * resume_units
                 )
+                if not precheck.get("sufficient", True):
+                    raise HTTPException(
+                        status_code=STATUS_QUOTA_EXHAUSTED,
+                        detail=quota_exceeded_detail(precheck, role),
+                    )
             target_url = platform_cfg["api_url"]
             target_token = platform_cfg["api_key"]
             # 平台续跑强制锁定平台配置，禁止从 custom 模式继承模型/协议/extra_body
@@ -509,7 +539,7 @@ async def resume_pipeline(
     new_job = create_pipeline_job(
         owner_subject=owner_subject,
         auto_vectorize=effective_auto_vec,
-        quota_cost=quota_cost,
+        quota_cost=quota_cost * (count_pending_grid_tiles(cloned) if cloned.is_tiled else 1),
         resumed_from_job_id=job_id,
         job_id=new_job_id,
     )
@@ -535,6 +565,10 @@ async def resume_pipeline(
                 raw_vectorize_config=clean_vec_cfg,
                 resume_checkpoint=cloned,
                 resume_from_stage=effective_from,
+                grid_cols=cloned.grid_cols,
+                grid_rows=cloned.grid_rows,
+                overlap_ratio=cloned.overlap_ratio,
+                blend_mode=cloned.blend_mode,
             )
         )
     except Exception:

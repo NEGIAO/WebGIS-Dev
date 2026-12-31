@@ -235,6 +235,8 @@
                                 ref="extentPickerRef"
                                 :active="isExtentPickerActive"
                                 :aspect-ratio="activeAspectRatio"
+                                :grid-cols="gridCols"
+                                :grid-rows="gridRows"
                                 @extent-change="applyExtentFromPicker"
                                 @extent-clear="clearExtent"
                             />
@@ -419,7 +421,25 @@
                             </div>
                         </div>
 
-                        <div v-if="studioMode === 'manual' && tiffSource.localTifExportMode.value !== 'jsonOnly'" class="panel-field">
+                        <div v-if="studioMode === 'manual'" class="panel-field">
+                            <span>{{ t('georef.gridPresetLabel') }}</span>
+                            <div class="panel-tabs gs-tabs-dense" role="radiogroup" :aria-label="t('georef.gridPresetLabel')">
+                                <button
+                                    v-for="gp in gridPresets"
+                                    :key="`tif-gp-${gp.id}`"
+                                    type="button"
+                                    role="radio"
+                                    class="panel-tab"
+                                    :class="{ active: activeGridPresetId === gp.id }"
+                                    :aria-checked="activeGridPresetId === gp.id"
+                                    @click="setGridPreset(gp.cols, gp.rows)"
+                                >
+                                    {{ t(gp.labelKey) }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-if="studioMode === 'manual' && (tiffSource.localTifExportMode.value !== 'jsonOnly' || isTiled)" class="panel-field">
                             <span>{{ t('georef.maxEdge') }}</span>
                             <div
                                 class="panel-tabs gs-tabs-dense"
@@ -536,6 +556,27 @@
                             </button>
                         </div>
                         <p class="gs-inline-hint" :class="{ 'is-warn': isFreeAspectRatio }">{{ aspectRatioHint }}</p>
+                    </div>
+
+                    <div class="panel-field">
+                        <span>{{ t('georef.gridPresetLabel') }}</span>
+                        <div class="panel-tabs gs-tabs-dense" role="radiogroup" :aria-label="t('georef.gridPresetLabel')">
+                            <button
+                                v-for="gp in gridPresets"
+                                :key="`bm-gp-${gp.id}`"
+                                type="button"
+                                role="radio"
+                                class="panel-tab"
+                                :class="{ active: activeGridPresetId === gp.id }"
+                                :aria-checked="activeGridPresetId === gp.id"
+                                @click="setGridPreset(gp.cols, gp.rows)"
+                            >
+                                {{ t(gp.labelKey) }}
+                            </button>
+                        </div>
+                        <p v-if="isTiled" class="gs-inline-hint">
+                            {{ t('georef.gridManualExportHint', { cols: gridCols, rows: gridRows, count: subCount }) }}
+                        </p>
                     </div>
 
                     <div class="panel-field">
@@ -913,6 +954,41 @@
 
                     <!-- Manual raster upload or 3D model inputs stay inside this surface -->
                     <template v-if="restoreMode === 'model3d' || aiGenerate.channel.value === 'manual'">
+                    <div
+                        v-if="restoreMode === 'raster'"
+                        class="panel-tabs gs-tabs-dense"
+                        role="tablist"
+                        :aria-label="t('georef.manualSubModeLabel')"
+                    >
+                        <button
+                            type="button"
+                            role="tab"
+                            class="panel-tab"
+                            :class="{ active: manualRasterSubMode === 'single' }"
+                            :aria-selected="manualRasterSubMode === 'single'"
+                            @click="manualRasterSubMode = 'single'"
+                        >
+                            <span>{{ t('georef.manualSingleTab') }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            class="panel-tab"
+                            :class="{ active: manualRasterSubMode === 'grid' }"
+                            :aria-selected="manualRasterSubMode === 'grid'"
+                            @click="manualRasterSubMode = 'grid'"
+                        >
+                            <span>{{ t('georef.manualGridTab') }}</span>
+                        </button>
+                    </div>
+                    <GeorefGridRestoreBox
+                        v-if="restoreMode === 'raster' && manualRasterSubMode === 'grid'"
+                        :controller="gridRestore"
+                        :blend-mode="blendMode"
+                        :disabled="exporting || restoring"
+                        @update:blend-mode="setBlendMode"
+                    />
+                    <template v-else>
                     <!-- Edited image or GLB dropzone with thumbnail preview -->
                     <div class="panel-field">
                         <span>{{ restoreMode === 'raster' ? t('georef.imageFile') : t('georef.modelFile') }}</span>
@@ -1067,6 +1143,7 @@
                             <span class="gs-platform-chip">{{ t('panelUx.georefPlatformHunyuan') }}</span>
                         </div>
                     </AccordionCard>
+                    </template>
                     </template>
 
                     <div v-if="fileError" class="panel-error">

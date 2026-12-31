@@ -66,6 +66,10 @@ export interface GeorefPipelineDeps {
     localTifFile: Ref<File | null>;
     localTifMaxEdge: Ref<number>;
     outputBase: ComputedRef<string>;
+    gridCols?: Ref<number>;
+    gridRows?: Ref<number>;
+    overlapRatio?: Ref<number>;
+    blendMode?: Ref<string>;
     activePromptPresetId: Ref<GeorefPromptPresetId>;
     aiGenerate: GeorefAiGenerateController;
     vectorize: GeorefVectorizeController;
@@ -213,9 +217,11 @@ export function useGeorefPipeline(deps: GeorefPipelineDeps) {
         }
         if (!deps.aiGenerate.promptDraft.value.trim()) return deps.t('georef.aiNeedPrompt');
         if (engineMode.value === 'platform') {
-            return deps.t('georef.pipelineReadyPlatform', {
-                cost: deps.aiGenerate.platformConfig.value.quota_cost ?? 10,
-            });
+            const unitCost = deps.aiGenerate.platformConfig.value.quota_cost ?? 10;
+            const tiles = Math.max(1, (deps.gridCols?.value ?? 1) * (deps.gridRows?.value ?? 1));
+            return tiles > 1
+                ? deps.t('georef.pipelineReadyPlatformGrid', { total: unitCost * tiles, count: tiles, cost: unitCost })
+                : deps.t('georef.pipelineReadyPlatform', { cost: unitCost });
         }
         return deps.t('georef.pipelineReadyCustom');
     });
@@ -488,6 +494,10 @@ export function useGeorefPipeline(deps: GeorefPipelineDeps) {
                 autoVectorize: autoVectorize.value,
                 isExtractPreset: isExtractPreset.value,
                 vectorize: deps.vectorize,
+                gridCols: deps.gridCols?.value ?? 1,
+                gridRows: deps.gridRows?.value ?? 1,
+                overlapRatio: deps.overlapRatio?.value ?? 0.06,
+                blendMode: deps.blendMode?.value ?? 'auto',
             });
         } catch {
             const msg = deps.t('georef.pipelineNeedLocalTif');
